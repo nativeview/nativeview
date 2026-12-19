@@ -209,6 +209,21 @@ final class AppleNotificationsPushTests: XCTestCase {
         // Drain whatever the last teardown window buffered so later tests start clean.
         _ = AppleNotificationsHost()
     }
+
+    func testPushDidRegisterZeroCopySurvivesTokenBufferPoison() throws {
+        let host = AppleNotificationsHost()
+        let rawToken: [UInt8] = (0..<32).map { UInt8(($0 * 11 + 7) & 0xFF) }
+        let expectedHex = rawToken.map { String(format: "%02x", $0) }.joined()
+        let buf = UnsafeMutablePointer<UInt8>.allocate(capacity: rawToken.count)
+        for i in 0..<rawToken.count { buf[i] = rawToken[i] }
+        nv_notifications_apple_push_did_register(buf, rawToken.count)
+        // Poison and free immediately after call: push.m borrows synchronously via dataWithBytesNoCopy:NO.
+        buf.initialize(repeating: 0xDE, count: rawToken.count)
+        buf.deallocate()
+
+        let reg = try XCTUnwrap(host.currentPushRegistration(surface: testSurface))
+        XCTAssertEqual(reg.token, expectedHex)
+    }
 }
 
 extension SinkCapture {

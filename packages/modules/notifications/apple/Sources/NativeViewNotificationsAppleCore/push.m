@@ -248,7 +248,11 @@ void nvn_bridge_listen(void) {
 void nv_notifications_apple_push_did_register(const uint8_t* token, size_t token_len) {
   nvn_bridge_listen();
   @autoreleasepool {
-    NSData* data = (token != NULL && token_len > 0u) ? [NSData dataWithBytes:token length:token_len] : [NSData data];
+    /* Both `nvn_local_did_register` and the synchronous `kNvnBridgeName` observer (`queue:nil`)
+     * hex-encode `data` synchronously without retaining it past this call. */
+    NSData* data = (token != NULL && token_len > 0u)
+        ? [NSData dataWithBytesNoCopy:(void*)token length:token_len freeWhenDone:NO]
+        : [NSData data];
     nvn_local_did_register(data);
     nvn_bridge_post(@"register", data);
   }

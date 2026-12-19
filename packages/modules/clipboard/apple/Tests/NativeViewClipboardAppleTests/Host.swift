@@ -252,4 +252,22 @@ final class AppleClipboardHostTests: XCTestCase {
         XCTAssertNotNil(ClipboardValidation.validateFilePaths(["file://evil.host/etc/passwd"]))
         XCTAssertNotNil(ClipboardValidation.validateFilePaths(["file:///tmp/bad%00.txt"]))
     }
+
+    func testWritePngAndRtfZeroCopySurvivesCallerBufferPoison() throws {
+        let pbName = "io.github.nativeview.test.clipboard.zerocopy.\(getpid()).\(UUID().uuidString)"
+        let host = AppleClipboardHost(pasteboardName: pbName)
+        defer { try? host.clear(surface: surface) }
+
+        var png = ClipboardValidation.pngSignature
+        png.append(contentsOf: (0..<1024).map { UInt8($0 & 0xFF) })
+        let expectedPng = png
+        try host.writeImagePng(surface: surface, png: png)
+        // Mutate caller buffer immediately; NSPasteboard must have serialized synchronously.
+        for i in 0..<png.count { png[i] = 0xDE }
+        XCTAssertEqual(try host.readImagePng(surface: surface), expectedPng)
+
+        let rtf = #"{\rtf1\ansi Zero-copy macOS pasteboard payload}"#
+        try host.writeRich(surface: surface, payload: RichClipboardPayload(plainText: nil, html: nil, rtf: rtf))
+        XCTAssertEqual(try host.readRich(surface: surface)?.rtf, rtf)
+    }
 }

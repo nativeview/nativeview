@@ -187,7 +187,8 @@ uint32_t nvn_tracked_action(NSDictionary* user_info, NSString* action, BOOL* for
 uint32_t nvn_tracked_action_for_testing(const char* user_info_json, const char* action, uint8_t* foreground) {
   if (user_info_json == NULL || action == NULL || foreground == NULL) return NV_NOTIFICATIONS_NO_ACTION_INDEX;
   @autoreleasepool {
-    NSData* json = [NSData dataWithBytes:user_info_json length:strlen(user_info_json)];
+    /* `NSJSONSerialization` reads synchronously and never retains `json`. */
+    NSData* json = [NSData dataWithBytesNoCopy:(void*)user_info_json length:strlen(user_info_json) freeWhenDone:NO];
     id user_info = [NSJSONSerialization JSONObjectWithData:json options:0 error:NULL];
     BOOL fg = *foreground != 0u;
     uint32_t idx = nvn_tracked_action(user_info, [NSString stringWithUTF8String:action], &fg);

@@ -77,58 +77,86 @@ private func saveDoneTrampoline(
     }
 }
 
-private func withPackedFilters<R>(
+/// Packs all filter structs, extension pointer/length tables, and UTF-8 strings into a single
+/// contiguous raw allocation (1 heap allocation total, down from `5 + 4*F + 2*E`).
+internal func withPackedFilters<R>(
     _ filters: [FileFilter],
     _ body: (UnsafePointer<NvFsAppleFilter>?, Int) -> R
 ) -> R {
     if filters.isEmpty {
         return body(nil, 0)
     }
-    var nameBufs: [UnsafeMutableBufferPointer<CChar>] = []
-    var extStrBufs: [UnsafeMutableBufferPointer<CChar>] = []
-    var extPtrArrays: [UnsafeMutableBufferPointer<UnsafePointer<CChar>?>] = []
-    var extLenArrays: [UnsafeMutableBufferPointer<Int>] = []
-    var cFilters: [NvFsAppleFilter] = []
-    cFilters.reserveCapacity(filters.count)
-
-    defer {
-        for b in nameBufs { b.deallocate() }
-        for b in extStrBufs { b.deallocate() }
-        for b in extPtrArrays { b.deallocate() }
-        for b in extLenArrays { b.deallocate() }
-    }
-
+    var totalExts = 0
+    var totalBytes = 0
     for f in filters {
-        let nBytes = Array(f.name.utf8)
-        let nBuf = UnsafeMutableBufferPointer<CChar>.allocate(capacity: max(1, nBytes.count))
-        for i in 0 ..< nBytes.count { nBuf[i] = CChar(bitPattern: nBytes[i]) }
-        nameBufs.append(nBuf)
-
-        let pArr = UnsafeMutableBufferPointer<UnsafePointer<CChar>?>.allocate(capacity: max(1, f.extensions.count))
-        let lArr = UnsafeMutableBufferPointer<Int>.allocate(capacity: max(1, f.extensions.count))
-        for (idx, ext) in f.extensions.enumerated() {
-            let eBytes = Array(ext.utf8)
-            let eBuf = UnsafeMutableBufferPointer<CChar>.allocate(capacity: max(1, eBytes.count))
-            for i in 0 ..< eBytes.count { eBuf[i] = CChar(bitPattern: eBytes[i]) }
-            extStrBufs.append(eBuf)
-            pArr[idx] = UnsafePointer(eBuf.baseAddress)
-            lArr[idx] = eBytes.count
+        totalBytes += f.name.utf8.count
+        totalExts += f.extensions.count
+        for ext in f.extensions {
+            totalBytes += ext.utf8.count
         }
-        extPtrArrays.append(pArr)
-        extLenArrays.append(lArr)
-
-        cFilters.append(NvFsAppleFilter(
-            name: nBytes.isEmpty ? nil : UnsafePointer(nBuf.baseAddress),
-            name_len: nBytes.count,
-            extensions: f.extensions.isEmpty ? nil : UnsafePointer(pArr.baseAddress),
-            extension_lens: f.extensions.isEmpty ? nil : UnsafePointer(lArr.baseAddress),
-            extension_count: f.extensions.count
-        ))
     }
 
-    return cFilters.withUnsafeBufferPointer { buf in
-        body(buf.baseAddress, buf.count)
+    let filterStride = MemoryLayout<NvFsAppleFilter>.stride
+    let ptrStride = MemoryLayout<UnsafePointer<CChar>?>.stride
+    let lenStride = MemoryLayout<Int>.stride
+    let align = max(
+        MemoryLayout<NvFsAppleFilter>.alignment,
+        max(MemoryLayout<UnsafePointer<CChar>?>.alignment, MemoryLayout<Int>.alignment)
+    )
+    let filtersSize = filters.count * filterStride
+    let ptrsOffset = (filtersSize + align - 1) & ~(align - 1)
+    let ptrsSize = totalExts * ptrStride
+    let lensOffset = (ptrsOffset + ptrsSize + align - 1) & ~(align - 1)
+    let lensSize = totalExts * lenStride
+    let bytesOffset = lensOffset + lensSize
+    let slabSize = max(1, bytesOffset + totalBytes)
+
+    let slab = UnsafeMutableRawPointer.allocate(byteCount: slabSize, alignment: align)
+    defer { slab.deallocate() }
+
+    let cFilters = slab.bindMemory(to: NvFsAppleFilter.self, capacity: filters.count)
+    let extPtrs = totalExts > 0
+        ? slab.advanced(by: ptrsOffset).bindMemory(to: UnsafePointer<CChar>?.self, capacity: totalExts)
+        : nil
+    let extLens = totalExts > 0
+        ? slab.advanced(by: lensOffset).bindMemory(to: Int.self, capacity: totalExts)
+        : nil
+    let charBase = slab.advanced(by: bytesOffset).bindMemory(to: CChar.self, capacity: max(1, totalBytes))
+
+    var byteCursor = 0
+    var extCursor = 0
+    for (fi, f) in filters.enumerated() {
+        let nameStart = byteCursor
+        for b in f.name.utf8 {
+            charBase[byteCursor] = CChar(bitPattern: b)
+            byteCursor += 1
+        }
+        let nameLen = byteCursor - nameStart
+
+        let extStart = extCursor
+        for ext in f.extensions {
+            let eStart = byteCursor
+            for b in ext.utf8 {
+                charBase[byteCursor] = CChar(bitPattern: b)
+                byteCursor += 1
+            }
+            let eLen = byteCursor - eStart
+            extPtrs?[extCursor] = eLen > 0 ? UnsafePointer(charBase.advanced(by: eStart)) : nil
+            extLens?[extCursor] = eLen
+            extCursor += 1
+        }
+        let extCount = extCursor - extStart
+
+        cFilters[fi] = NvFsAppleFilter(
+            name: nameLen > 0 ? UnsafePointer(charBase.advanced(by: nameStart)) : nil,
+            name_len: nameLen,
+            extensions: extCount > 0 ? UnsafePointer(extPtrs!.advanced(by: extStart)) : nil,
+            extension_lens: extCount > 0 ? UnsafePointer(extLens!.advanced(by: extStart)) : nil,
+            extension_count: extCount
+        )
     }
+
+    return body(UnsafePointer(cFilters), filters.count)
 }
 
 private func withOptUtf8<R>(_ s: String?, _ body: (UnsafePointer<CChar>?, Int) -> R) -> R {
@@ -154,14 +182,14 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
     }
 
     public static func sanitizeExtension(_ raw: String) -> String? {
-        let bytes = Array(raw.utf8)
-        var start = 0
-        var len = 0
-        let ok = bytes.withUnsafeBufferPointer { buf in
-            nv_fs_apple_sanitize_extension(buf.baseAddress, buf.count, &start, &len)
+        var copy = raw
+        return copy.withUTF8 { buf in
+            var start = 0
+            var len = 0
+            let ok = nv_fs_apple_sanitize_extension(buf.baseAddress, buf.count, &start, &len)
+            guard ok != 0 else { return nil }
+            return String(decoding: buf[start ..< (start + len)], as: UTF8.self)
         }
-        guard ok != 0 else { return nil }
-        return String(decoding: bytes[start ..< (start + len)], as: UTF8.self)
     }
 
     public func standardPath(surface: NvSurfaceToken, kind: StandardPathKind) throws -> String {

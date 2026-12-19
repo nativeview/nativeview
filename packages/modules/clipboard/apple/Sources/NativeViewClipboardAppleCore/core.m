@@ -404,8 +404,9 @@ int32_t nv_clip_apple_write_rich(
     if (has_plain && ![item setString:ns_plain forType:NSPasteboardTypeString]) return NV_CLIP_APPLE_IO_ERROR;
     if (has_html && ![item setString:ns_html forType:NSPasteboardTypeHTML]) return NV_CLIP_APPLE_IO_ERROR;
     if (has_rtf) {
+      /* macOS `NSPasteboardItem` + `writeObjects:` serializes synchronously to `pboard`. */
       NSData *rtf_data = (rtf_len > 0u && rtf != NULL)
-          ? [NSData dataWithBytes:rtf length:(NSUInteger)rtf_len] : [NSData data];
+          ? [NSData dataWithBytesNoCopy:(void *)rtf length:(NSUInteger)rtf_len freeWhenDone:NO] : [NSData data];
       if (![item setData:rtf_data forType:NSPasteboardTypeRTF]) return NV_CLIP_APPLE_IO_ERROR;
     }
     [pb clearContents];
@@ -514,13 +515,16 @@ int32_t nv_clip_apple_write_image_png(
   if (!is_valid_png_bytes(png, png_len)) return NV_CLIP_APPLE_INVALID_ARG;
   @autoreleasepool {
     int32_t err = NV_CLIP_APPLE_OK;
-    NSData *data = [NSData dataWithBytes:png length:(NSUInteger)png_len];
 #if TARGET_OS_OSX
+    /* macOS `[NSPasteboard setData:forType:]` serializes to `pboard` synchronously — borrow without copy. */
+    NSData *data = [NSData dataWithBytesNoCopy:(void *)png length:(NSUInteger)png_len freeWhenDone:NO];
     NSPasteboard *pb = resolve_pasteboard(pb_name, pb_name_len, &err);
     if (err != NV_CLIP_APPLE_OK) return err;
     [pb clearContents];
     return [pb setData:data forType:NSPasteboardTypePNG] ? NV_CLIP_APPLE_OK : NV_CLIP_APPLE_IO_ERROR;
 #else
+    /* iOS `UIPasteboard.items` may retain across XPC serialization; copy is forced here. */
+    NSData *data = [NSData dataWithBytes:png length:(NSUInteger)png_len];
     UIPasteboard *pb = resolve_pasteboard(pb_name, pb_name_len, &err);
     if (err != NV_CLIP_APPLE_OK) return err;
     pb.items = @[ @{@"public.png" : data} ];

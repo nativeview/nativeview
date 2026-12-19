@@ -114,4 +114,75 @@ final class AppleFilesystemHostTests: XCTestCase {
         XCTAssertEqual(displacedBox.count, 1)
         XCTAssertEqual(deinitBox.count, 1)
     }
+
+    func testWithPackedFiltersPacksIntoSingleContiguousSlab() {
+        let filters = [
+            FileFilter(name: "Images", extensions: ["png", "jpg", "webp"]),
+            FileFilter(name: "Documents", extensions: ["pdf", "txt", "md"]),
+            FileFilter(name: "", extensions: ["json"]),
+            FileFilter(name: "EmptyExts", extensions: []),
+        ]
+        withPackedFilters(filters) { ptr, count in
+            XCTAssertEqual(count, filters.count)
+            guard let base = ptr else {
+                XCTFail("expected non-null packed filter pointer")
+                return
+            }
+            let baseAddr = UInt(bitPattern: base)
+            let maxSpan: UInt = 4096
+            for (i, expected) in filters.enumerated() {
+                let cFilter = base[i]
+                XCTAssertEqual(cFilter.name_len, expected.name.utf8.count)
+                if expected.name.isEmpty {
+                    XCTAssertNil(cFilter.name)
+                } else {
+                    let namePtr = cFilter.name!
+                    let nameAddr = UInt(bitPattern: namePtr)
+                    XCTAssertGreaterThanOrEqual(nameAddr, baseAddr)
+                    XCTAssertLessThan(nameAddr - baseAddr, maxSpan, "name bytes must reside in single slab")
+                    let gotName = String(
+                        decoding: UnsafeBufferPointer(
+                            start: UnsafeRawPointer(namePtr).assumingMemoryBound(to: UInt8.self),
+                            count: cFilter.name_len
+                        ),
+                        as: UTF8.self
+                    )
+                    XCTAssertEqual(gotName, expected.name)
+                }
+                XCTAssertEqual(cFilter.extension_count, expected.extensions.count)
+                if expected.extensions.isEmpty {
+                    XCTAssertNil(cFilter.extensions)
+                    XCTAssertNil(cFilter.extension_lens)
+                } else {
+                    let extPtrsAddr = UInt(bitPattern: cFilter.extensions!)
+                    let extLensAddr = UInt(bitPattern: cFilter.extension_lens!)
+                    XCTAssertGreaterThanOrEqual(extPtrsAddr, baseAddr)
+                    XCTAssertLessThan(extPtrsAddr - baseAddr, maxSpan)
+                    XCTAssertGreaterThanOrEqual(extLensAddr, baseAddr)
+                    XCTAssertLessThan(extLensAddr - baseAddr, maxSpan)
+                    for (j, expExt) in expected.extensions.enumerated() {
+                        let ePtr = cFilter.extensions![j]!
+                        let eLen = cFilter.extension_lens![j]
+                        let eAddr = UInt(bitPattern: ePtr)
+                        XCTAssertGreaterThanOrEqual(eAddr, baseAddr)
+                        XCTAssertLessThan(eAddr - baseAddr, maxSpan, "extension bytes must reside in single slab")
+                        XCTAssertEqual(eLen, expExt.utf8.count)
+                        let gotExt = String(
+                            decoding: UnsafeBufferPointer(
+                                start: UnsafeRawPointer(ePtr).assumingMemoryBound(to: UInt8.self),
+                                count: eLen
+                            ),
+                            as: UTF8.self
+                        )
+                        XCTAssertEqual(gotExt, expExt)
+                    }
+                }
+            }
+        }
+        // Empty filters passes (nil, 0) with 0 allocations.
+        withPackedFilters([]) { ptr, count in
+            XCTAssertNil(ptr)
+            XCTAssertEqual(count, 0)
+        }
+    }
 }

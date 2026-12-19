@@ -4,14 +4,6 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_image_flutter/src/hybrid_asset_ffi.dart';
 
-typedef _ResolveOwnedNative = ffi.Int32 Function(
-  ffi.Pointer<ffi.Uint8> uriPtr,
-  ffi.Size uriLen,
-  ffi.Uint64 maxBytes,
-  ffi.Pointer<ffi.Uint64> sizeOut,
-  ffi.Pointer<ffi.Void> out,
-);
-
 /// Compiles a tiny C mock of `nv_assets_hybrid_resolve_default_owned` + `nv_assets_owned_bytes_release`
 /// to verify zero-copy external typed data transfer and 0 steady-state URI scratch `malloc`s.
 String? _compileMockDylib(Directory tmp) {

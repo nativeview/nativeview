@@ -60,11 +60,21 @@ static inline bool nvKeepIf(NvNotificationsAppleStr s, int (*valid)(const uint8_
     return true;
 }
 
-/* Copies the writer's bytes into a channel payload and frees the writer; nil when encoding failed. */
+/* Moves a heap-spilled writer buffer into NSData with zero copy (or copies stack-resident
+ * inline_buf <= 512 B), frees the writer, and returns nil when encoding failed. */
 static inline FlutterStandardTypedData *_Nullable nvFinishWire(NvC11WireWriter *writer, bool ok) {
     FlutterStandardTypedData *out = nil;
     if (ok && nv_c11_writer_ok(writer)) {
-        NSData *bytes = [NSData dataWithBytes:writer->buf length:writer->len];
+        NSData *bytes = nil;
+        if (writer->heap && writer->buf != NULL) {
+            bytes = [NSData dataWithBytesNoCopy:writer->buf length:writer->len freeWhenDone:YES];
+            writer->buf = writer->inline_buf;
+            writer->len = 0u;
+            writer->cap = NV_C11_WIRE_INLINE_CAP;
+            writer->heap = false;
+        } else {
+            bytes = [NSData dataWithBytes:writer->buf length:writer->len];
+        }
         out = [FlutterStandardTypedData typedDataWithBytes:bytes];
     }
     nv_c11_writer_free(writer);
