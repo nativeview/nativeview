@@ -1,0 +1,5 @@
+module GraphLayoutHybridAbi [system] {
+  header "nv/graph_layout/GraphLayoutHybridAbi.generated.h"
+  header "nv/graph_layout/GraphLayoutHybridWire.generated.h"
+  export *
+}

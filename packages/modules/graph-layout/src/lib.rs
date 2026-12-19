@@ -58,9 +58,13 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+#[macro_use]
+pub mod spec;
+
 pub mod adjacency;
 pub mod bundle;
 pub mod codec;
+pub mod direct;
 pub mod focus;
 pub mod force;
 pub mod forest;
@@ -68,18 +72,29 @@ pub mod geom;
 pub mod overview;
 pub mod pack;
 mod quadtree;
+pub mod runtime_service;
 pub mod types;
+
+#[cfg(all(feature = "cdylib", nv_runtime_module))]
+mod cdylib_exports;
 
 pub use adjacency::{Adjacency, Arc, Neighbourhood, Step, neighbourhood, shortest_path};
 pub use bundle::{Bundle, bundles};
 pub use codec::{CodecError, FORMAT, decode, encode, layout_digest};
+pub use direct::DirectGraphLayoutEngine;
 pub use focus::{FocusEdge, FocusLayout, FocusParams, focus};
 pub use forest::Forest;
 pub use geom::Pt;
 pub use overview::{OverviewLayout, OverviewParams, overview};
+pub use runtime_service::{
+    GraphLayoutRuntimeServiceHandle, GraphLayoutRuntimeServiceOps, graph_layout_runtime_service,
+    register_graph_layout_direct_service, unregister_graph_layout_direct_service,
+    wire_to_direct_graph_layout_service,
+};
 pub use types::{Edge, EdgeIndex, EdgeKind, Graph, NodeIndex};
 
 #[cfg(doctest)]
+#[allow(rustdoc::invalid_codeblock_attributes)]
 mod mdx_doctests {
     #[doc = include_str!("../docs/index.mdx")]
     mod index {}

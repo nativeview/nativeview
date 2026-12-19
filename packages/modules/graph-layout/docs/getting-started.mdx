@@ -6,14 +6,118 @@ order: 1
 
 # Building Graphs & Layouts
 
-## Installation
+`graph-layout` computes deterministic nested hex/Barnes-Hut overview layouts, layered Sugiyama k-hop focus views, shortest-path routing, cluster-level LOD edge bundles, and XXH64-verified binary layout caches from a single Rust implementation shared across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
 
-Add `nativeview-graph-layout` to your crate's `Cargo.toml`:
+## Adding the Dependency
 
-```toml
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
 [dependencies]
 nativeview-graph-layout = "0.1"
 ```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/graph-layout"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewGraphLayoutDirect", package: "graph-layout"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/graph-layout/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-graph-layout-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_graph_layout_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/modules/graph-layout/cxx)
+target_link_libraries(my_app PRIVATE nv::graph_layout_cxx nv::graph_layout_lib nv::runtime_shared)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/graph-layout": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+## Quick Start
+
+Create a two-cluster hierarchical graph, compute its deterministic overview layout, and route a directed shortest path between leaves:
+
+<LangTabs>
+
+```rust
+use nativeview_graph_layout::{
+    Adjacency, EdgeKind, Forest, Graph, OverviewParams, overview, shortest_path,
+};
+
+let mut graph = Graph::with_capacity(5, 3);
+let core = graph.add_node_ordered(None, 0);
+let ui = graph.add_node_ordered(None, 1);
+let store = graph.add_node_ordered(Some(core), 10);
+let reactive = graph.add_node_ordered(Some(core), 20);
+let view = graph.add_node_ordered(Some(ui), 0);
+
+graph.add_edge(store, reactive, EdgeKind::new(1));
+graph.add_edge(reactive, view, EdgeKind::new(2));
+graph.add_edge(store, view, EdgeKind::new(1));
+
+let forest = Forest::new(&graph);
+let layout = overview(&graph, &forest, &OverviewParams::default());
+assert_eq!(layout.pos.len(), 5);
+
+let adj = Adjacency::new(&graph);
+let path = shortest_path(&adj, store, view, true, |_, _| true).expect("path");
+assert_eq!(path.len(), 2);
+```
+
+```swift file=../examples/swift/Sources/GraphLayoutSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+## Loading the Module Library
+
+Non-Rust hosts execute the Rust layout engine through the standalone `graph-layout` module library dynamically linked against `libnv_runtime` (or `nativeview_graph_layout.wasm` in browsers and Node.js):
+
+- **Swift**: call `GraphLayoutModule.load(path:)` (or link the framework and call `GraphLayoutModule.linked()`), then construct `GraphLayoutClient(transport: router)`.
+- **Kotlin / Android**: call `GraphLayoutModule.load()`, then construct `GraphLayoutClient(JniNvTransport(runtimeHandle))`.
+- **Dart / Flutter**: call `GraphLayoutModule.load(path)` and use `GraphLayoutClient.transport(router)` or `GraphLayoutClient.resolve(module.library)`.
+- **C++20**: link `nv::graph_layout_lib` and `nv::runtime_shared` (auto-registers on library load), then construct `nv::hybrid::GraphLayoutClient(router)`.
+- **TypeScript / Web**: call `await loadGraphLayoutWasm(wasmBytes, router)` and use `loaded.client` or `GraphLayoutClient.fromTransport(router)`.
 
 ## Constructing a Hierarchical `Graph`
 
