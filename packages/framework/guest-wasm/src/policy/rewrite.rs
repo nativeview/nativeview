@@ -15,10 +15,12 @@ use super::events::read_u32_head;
 use super::store::Capability;
 use super::web_net::is_allowed_linking_url;
 use super::{
-    OriginPolicyProxy, PostReplyAction, ProxyAction, SVC_AI, SVC_APP_SCENE, SVC_CAMERA,
-    SVC_CLIPBOARD, SVC_DESKTOP_MENU, SVC_FILESYSTEM, SVC_GPU_CANVAS, SVC_HAPTICS, SVC_HTTP,
-    SVC_LINKING, SVC_MEDIA_PICKER, SVC_NOTIFICATIONS, SVC_SECURE_STORE, SVC_SHARE, SVC_SPLASH,
-    SVC_STORAGE, SVC_SYSTEM_ENV, SVC_VIDEO, SVC_WEBVIEW, SVC_WEB_AUTH, SVC_WIDGETS,
+    OriginPolicyProxy, PostReplyAction, ProxyAction, SVC_AI, SVC_APP_SCENE, SVC_ASSETS, SVC_CAMERA,
+    SVC_CLIPBOARD, SVC_DESKTOP_MENU, SVC_DOCUMENT_EXTRACT, SVC_FILESYSTEM, SVC_GPU_CANVAS,
+    SVC_GRAPH_LAYOUT, SVC_HAPTICS, SVC_HTTP, SVC_I18N, SVC_ICONS, SVC_LINKING, SVC_MATH, SVC_MDX,
+    SVC_MEDIA_FIT, SVC_MEDIA_PICKER, SVC_MOTION, SVC_NOTIFICATIONS, SVC_QUERY, SVC_ROUTER,
+    SVC_SECURE_STORE, SVC_SHARE, SVC_SHORTCUTS, SVC_SPLASH, SVC_STORAGE, SVC_SYNC, SVC_SYSTEM_ENV,
+    SVC_TV, SVC_VAULT, SVC_VIDEO, SVC_WEBVIEW, SVC_WEB_AUTH, SVC_WIDGETS,
 };
 
 /// Wire byte length of `CpuFrameDescriptor` (`#[nv_hybrid_struct(size = 32)]`).
@@ -34,13 +36,31 @@ impl OriginPolicyProxy {
         req: &'a [u8],
     ) -> ProxyAction<'a> {
         match service_id {
-            SVC_AI | SVC_HAPTICS | SVC_SPLASH | SVC_SYSTEM_ENV => ProxyAction::Forward {
+            SVC_AI
+            | SVC_GRAPH_LAYOUT
+            | SVC_HAPTICS
+            | SVC_I18N
+            | SVC_ICONS
+            | SVC_MATH
+            | SVC_MDX
+            | SVC_MEDIA_FIT
+            | SVC_MOTION
+            | SVC_QUERY
+            | SVC_ROUTER
+            | SVC_SHORTCUTS
+            | SVC_SPLASH
+            | SVC_SYNC
+            | SVC_SYSTEM_ENV
+            | SVC_TV => ProxyAction::Forward {
                 req: Cow::Borrowed(req),
                 post_reply: PostReplyAction::None,
             },
+            SVC_DOCUMENT_EXTRACT => self.handle_document_extract(method_id, req),
             SVC_GPU_CANVAS => self.handle_gpu_canvas(method_id, req),
             SVC_FILESYSTEM => ProxyAction::Deny(NvModStatus::Unsupported),
-            SVC_DESKTOP_MENU | SVC_WIDGETS => ProxyAction::Deny(NvModStatus::PermissionDenied),
+            SVC_ASSETS | SVC_DESKTOP_MENU | SVC_VAULT | SVC_WIDGETS => {
+                ProxyAction::Deny(NvModStatus::PermissionDenied)
+            }
             SVC_STORAGE => self.handle_storage(method_id, req),
             SVC_SECURE_STORE => self.handle_secure_store(method_id, req),
             SVC_LINKING => self.handle_linking(method_id, req),
@@ -56,6 +76,30 @@ impl OriginPolicyProxy {
             SVC_HTTP => self.handle_http(method_id, req),
             // Deny-by-default for any unknown service_id.
             _ => ProxyAction::Deny(NvModStatus::PermissionDenied),
+        }
+    }
+
+    fn handle_document_extract<'a>(&self, method_id: u32, req: &'a [u8]) -> ProxyAction<'a> {
+        use nativeview_document_extract::spec::{
+            NV_MOD_DOCUMENT_EXTRACT_METHOD_DETECT_KIND,
+            NV_MOD_DOCUMENT_EXTRACT_METHOD_DETECT_MIME,
+            NV_MOD_DOCUMENT_EXTRACT_METHOD_EXTRACT_BYTES,
+            NV_MOD_DOCUMENT_EXTRACT_METHOD_EXTRACT_BYTES_ASYNC,
+            NV_MOD_DOCUMENT_EXTRACT_METHOD_EXTRACT_FILE_ASYNC,
+        };
+        match method_id {
+            NV_MOD_DOCUMENT_EXTRACT_METHOD_DETECT_KIND
+            | NV_MOD_DOCUMENT_EXTRACT_METHOD_DETECT_MIME
+            | NV_MOD_DOCUMENT_EXTRACT_METHOD_EXTRACT_BYTES
+            | NV_MOD_DOCUMENT_EXTRACT_METHOD_EXTRACT_BYTES_ASYNC => ProxyAction::Forward {
+                req: Cow::Borrowed(req),
+                post_reply: PostReplyAction::None,
+            },
+            // Host filesystem extraction is forbidden for untrusted WASM guests.
+            NV_MOD_DOCUMENT_EXTRACT_METHOD_EXTRACT_FILE_ASYNC => {
+                ProxyAction::Deny(NvModStatus::PermissionDenied)
+            }
+            _ => ProxyAction::Deny(NvModStatus::InvalidArg),
         }
     }
 

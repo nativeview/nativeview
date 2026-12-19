@@ -1,4 +1,4 @@
-//! Cryptographic 128-bit `OriginId`, explicit 21-module Direct-FFI policy matrix,
+//! Cryptographic 128-bit `OriginId`, explicit Direct-FFI policy matrix,
 //! [`PermissionStore`], and [`OriginPolicyProxy`].
 
 pub mod camera;
@@ -10,7 +10,6 @@ pub mod store;
 mod types;
 pub mod web_net;
 
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::Path;
@@ -74,6 +73,37 @@ pub const SVC_MEDIA_PICKER: u32 = nativeview_media_picker::NV_MOD_MEDIA_PICKER_S
 pub const SVC_HTTP: u32 = nativeview_http::NV_MOD_HTTP_SERVICE_ID.raw();
 /// Generated Direct-FFI module interface ID for `ai`.
 pub const SVC_AI: u32 = nativeview_ai::NV_MOD_AI_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `assets`.
+pub const SVC_ASSETS: u32 = nativeview_assets::spec::NV_MOD_ASSETS_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `document-extract`.
+pub const SVC_DOCUMENT_EXTRACT: u32 =
+    nativeview_document_extract::spec::NV_MOD_DOCUMENT_EXTRACT_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `graph-layout`.
+pub const SVC_GRAPH_LAYOUT: u32 = nativeview_graph_layout::spec::NV_MOD_GRAPH_LAYOUT_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `icons`.
+pub const SVC_ICONS: u32 = nativeview_icons::spec::NV_MOD_ICONS_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `media-fit`.
+pub const SVC_MEDIA_FIT: u32 = nativeview_media_fit::spec::NV_MOD_MEDIA_FIT_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `motion`.
+pub const SVC_MOTION: u32 = nativeview_motion::spec::NV_MOD_MOTION_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `shortcuts`.
+pub const SVC_SHORTCUTS: u32 = nativeview_shortcuts::spec::NV_MOD_SHORTCUTS_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `tv`.
+pub const SVC_TV: u32 = nativeview_tv::spec::NV_MOD_TV_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `i18n`.
+pub const SVC_I18N: u32 = nativeview_i18n::spec::NV_MOD_I18N_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `math`.
+pub const SVC_MATH: u32 = nativeview_math::spec::NV_MOD_MATH_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `mdx`.
+pub const SVC_MDX: u32 = nativeview_mdx::spec::NV_MOD_MDX_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `query`.
+pub const SVC_QUERY: u32 = nativeview_query::spec::NV_MOD_QUERY_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `router`.
+pub const SVC_ROUTER: u32 = nativeview_router::spec::NV_MOD_ROUTER_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `sync`.
+pub const SVC_SYNC: u32 = nativeview_sync::spec::NV_MOD_SYNC_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `vault`.
+pub const SVC_VAULT: u32 = nativeview_vault::spec::NV_MOD_VAULT_SERVICE_ID.raw();
 
 /// High-level sandbox policy tier assigned to each Direct-FFI capability module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,6 +175,25 @@ pub const ORIGIN_POLICY_TABLE: &[ModulePolicyEntry] = &[
     ModulePolicyEntry { interface_id: SVC_HTTP, module_dir: "http", tier: PolicyTier::HttpOriginFiltered },
     // Auto-granted like the browser Prompt API (`LanguageModel`), which any page may call.
     ModulePolicyEntry { interface_id: SVC_AI, module_dir: "ai", tier: PolicyTier::AutoGranted },
+    // Arbitrary local-directory / remote-URL asset sources require per-origin isolation first.
+    ModulePolicyEntry { interface_id: SVC_ASSETS, module_dir: "assets", tier: PolicyTier::Denied },
+    // Pure in-memory byte extraction is allowed; host-filesystem `extract_file_async` is denied.
+    ModulePolicyEntry { interface_id: SVC_DOCUMENT_EXTRACT, module_dir: "document-extract", tier: PolicyTier::Restricted },
+    // Pure in-memory computation / UI-helper Rust modules.
+    ModulePolicyEntry { interface_id: SVC_GRAPH_LAYOUT, module_dir: "graph-layout", tier: PolicyTier::AutoGranted },
+    ModulePolicyEntry { interface_id: SVC_ICONS, module_dir: "icons", tier: PolicyTier::AutoGranted },
+    ModulePolicyEntry { interface_id: SVC_MEDIA_FIT, module_dir: "media-fit", tier: PolicyTier::AutoGranted },
+    ModulePolicyEntry { interface_id: SVC_MOTION, module_dir: "motion", tier: PolicyTier::AutoGranted },
+    ModulePolicyEntry { interface_id: SVC_SHORTCUTS, module_dir: "shortcuts", tier: PolicyTier::AutoGranted },
+    ModulePolicyEntry { interface_id: SVC_TV, module_dir: "tv", tier: PolicyTier::AutoGranted },
+    ModulePolicyEntry { interface_id: SVC_I18N, module_dir: "i18n", tier: PolicyTier::AutoGranted },
+    ModulePolicyEntry { interface_id: SVC_MATH, module_dir: "math", tier: PolicyTier::AutoGranted },
+    ModulePolicyEntry { interface_id: SVC_MDX, module_dir: "mdx", tier: PolicyTier::AutoGranted },
+    ModulePolicyEntry { interface_id: SVC_QUERY, module_dir: "query", tier: PolicyTier::AutoGranted },
+    ModulePolicyEntry { interface_id: SVC_ROUTER, module_dir: "router", tier: PolicyTier::AutoGranted },
+    ModulePolicyEntry { interface_id: SVC_SYNC, module_dir: "sync", tier: PolicyTier::AutoGranted },
+    // Keychain-backed vault lacks per-origin isolation; guests use origin-isolated `secure-store`.
+    ModulePolicyEntry { interface_id: SVC_VAULT, module_dir: "vault", tier: PolicyTier::Denied },
 ];
 
 /// Looks up the explicit [`ModulePolicyEntry`] for `interface_id` (`None` => deny-by-default).
@@ -512,6 +561,12 @@ impl DirectCallPolicy for OriginPolicyProxy {
             }
             SVC_CLIPBOARD if matches!(method_id, 16..=19) => Err(NvModStatus::PermissionDenied),
             SVC_NOTIFICATIONS if matches!(method_id, 11..=17) => {
+                Err(NvModStatus::PermissionDenied)
+            }
+            SVC_DOCUMENT_EXTRACT
+                if method_id
+                    == nativeview_document_extract::spec::NV_MOD_DOCUMENT_EXTRACT_METHOD_EXTRACT_FILE_ASYNC =>
+            {
                 Err(NvModStatus::PermissionDenied)
             }
             _ => Ok(()),

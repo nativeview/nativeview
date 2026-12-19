@@ -369,8 +369,10 @@ nativeview-http-web = { version = "=0.1.0", path = "packages/framework/http-web"
 nativeview-http-wasip2 = { version = "=0.1.0", path = "packages/framework/http-wasip2" }
 nativeview-query = { version = "=0.1.0", path = "packages/framework/query" }
 nativeview-query-view = { version = "=0.1.0", path = "packages/framework/query-view" }
+nativeview-router = { version = "=0.1.0", path = "packages/framework/router" }
 nativeview-sync = { version = "=0.1.0", path = "packages/framework/sync" }
 nativeview-sync-view = { version = "=0.1.0", path = "packages/framework/sync-view" }
+nativeview-vault = { version = "=0.1.0", path = "packages/framework/vault" }
 nativeview-i18n = { version = "=0.1.0", path = "packages/framework/i18n" }
 nativeview-math = { version = "=0.1.0", path = "packages/framework/math" }
 nativeview-mdx = { version = "=0.1.0", path = "packages/framework/mdx" }
@@ -428,6 +430,7 @@ nativeview-date-text-tui = { version = "=0.1.0", path = "packages/modules/date-t
 nativeview-date-text-web = { path = "packages/modules/date-text/web" }
 nativeview-desktop-menu = { path = "packages/modules/desktop-menu" }
 nativeview-desktop-menu-web = { path = "packages/modules/desktop-menu/web" }
+nativeview-document-extract = { version = "=0.1.0", path = "packages/modules/document-extract" }
 nativeview-filesystem = { path = "packages/modules/filesystem" }
 nativeview-gauge = { version = "=0.1.0", path = "packages/modules/gauge" }
 nativeview-gauge-skia = { path = "packages/modules/gauge/skia" }

@@ -9,9 +9,11 @@ use nativeview_codec::{ByteReader, ByteSink, ByteWriter, NvDecode, NvEncode, DEF
 use nativeview_guest_wasm::policy::{
     lookup_module_policy, Capability, OriginId, OriginPolicyConfig, OriginPolicyProxy,
     PermissionDecision, PermissionStore, PolicyTier, PostReplyAction, ProxyAction,
-    ORIGIN_POLICY_TABLE, SVC_AI, SVC_APP_SCENE, SVC_CAMERA, SVC_CLIPBOARD, SVC_DESKTOP_MENU,
-    SVC_FILESYSTEM, SVC_GPU_CANVAS, SVC_HAPTICS, SVC_HTTP, SVC_LINKING, SVC_MEDIA_PICKER,
-    SVC_NOTIFICATIONS, SVC_SECURE_STORE, SVC_SHARE, SVC_SPLASH, SVC_STORAGE, SVC_SYSTEM_ENV,
+    ORIGIN_POLICY_TABLE, SVC_AI, SVC_APP_SCENE, SVC_ASSETS, SVC_CAMERA, SVC_CLIPBOARD,
+    SVC_DESKTOP_MENU, SVC_DOCUMENT_EXTRACT, SVC_FILESYSTEM, SVC_GPU_CANVAS, SVC_GRAPH_LAYOUT,
+    SVC_HAPTICS, SVC_HTTP, SVC_I18N, SVC_ICONS, SVC_LINKING, SVC_MATH, SVC_MDX, SVC_MEDIA_FIT,
+    SVC_MEDIA_PICKER, SVC_MOTION, SVC_NOTIFICATIONS, SVC_QUERY, SVC_ROUTER, SVC_SECURE_STORE,
+    SVC_SHARE, SVC_SHORTCUTS, SVC_SPLASH, SVC_STORAGE, SVC_SYNC, SVC_SYSTEM_ENV, SVC_TV, SVC_VAULT,
     SVC_VIDEO, SVC_WEBVIEW, SVC_WEB_AUTH, SVC_WIDGETS,
 };
 use nativeview_http::HttpRequest;
@@ -40,8 +42,8 @@ fn origin_id_is_128_bit_sha256_hex_and_collision_resistant() {
 }
 
 #[test]
-fn policy_table_covers_all_21_direct_modules_and_denies_unknown() {
-    assert_eq!(ORIGIN_POLICY_TABLE.len(), 21);
+fn policy_table_covers_all_direct_modules_and_denies_unknown() {
+    assert_eq!(ORIGIN_POLICY_TABLE.len(), 36);
     let mut unique = std::collections::BTreeSet::new();
     for entry in ORIGIN_POLICY_TABLE {
         assert!(
@@ -128,13 +130,42 @@ fn auto_granted_unsupported_and_denied_modules() {
     let perms = Arc::new(PermissionStore::in_memory());
     let proxy = make_proxy("https://nativeview.org", perms);
 
-    for id in [SVC_SYSTEM_ENV, SVC_HAPTICS, SVC_SPLASH] {
+    for id in [
+        SVC_SYSTEM_ENV,
+        SVC_HAPTICS,
+        SVC_SPLASH,
+        SVC_GRAPH_LAYOUT,
+        SVC_ICONS,
+        SVC_MEDIA_FIT,
+        SVC_MOTION,
+        SVC_SHORTCUTS,
+        SVC_TV,
+        SVC_I18N,
+        SVC_MATH,
+        SVC_MDX,
+        SVC_QUERY,
+        SVC_ROUTER,
+        SVC_SYNC,
+    ] {
         assert_eq!(lookup_module_policy(id).unwrap().tier, PolicyTier::AutoGranted);
         assert!(matches!(
             proxy.evaluate_call(id, 1, &[]),
             ProxyAction::Forward { .. }
         ));
     }
+    assert_eq!(lookup_module_policy(SVC_DOCUMENT_EXTRACT).unwrap().tier, PolicyTier::Restricted);
+    assert!(matches!(
+        proxy.evaluate_call(SVC_DOCUMENT_EXTRACT, 1, &[]),
+        ProxyAction::Forward { .. }
+    ));
+    assert!(matches!(
+        proxy.evaluate_call(
+            SVC_DOCUMENT_EXTRACT,
+            nativeview_document_extract::spec::NV_MOD_DOCUMENT_EXTRACT_METHOD_EXTRACT_FILE_ASYNC,
+            &[]
+        ),
+        ProxyAction::Deny(NvModStatus::PermissionDenied)
+    ));
     assert_eq!(lookup_module_policy(SVC_GPU_CANVAS).unwrap().tier, PolicyTier::Restricted);
     assert!(matches!(
         proxy.evaluate_call(SVC_GPU_CANVAS, 1, &[]),
@@ -145,15 +176,14 @@ fn auto_granted_unsupported_and_denied_modules() {
         proxy.evaluate_call(SVC_FILESYSTEM, 1, &[]),
         ProxyAction::Deny(NvModStatus::Unsupported)
     ));
-    // desktop-menu, widgets -> Denied
-    assert!(matches!(
-        proxy.evaluate_call(SVC_DESKTOP_MENU, 1, &[]),
-        ProxyAction::Deny(NvModStatus::PermissionDenied)
-    ));
-    assert!(matches!(
-        proxy.evaluate_call(SVC_WIDGETS, 1, &[]),
-        ProxyAction::Deny(NvModStatus::PermissionDenied)
-    ));
+    // desktop-menu, widgets, assets, vault -> Denied
+    for id in [SVC_DESKTOP_MENU, SVC_WIDGETS, SVC_ASSETS, SVC_VAULT] {
+        assert_eq!(lookup_module_policy(id).unwrap().tier, PolicyTier::Denied);
+        assert!(matches!(
+            proxy.evaluate_call(id, 1, &[]),
+            ProxyAction::Deny(NvModStatus::PermissionDenied)
+        ));
+    }
 }
 
 #[test]
