@@ -1,6 +1,7 @@
 //! Modular Kitchen Sink gallery sections and shared v2 stage primitives (`SectionHeader`,
 //! `DemoStage`, responsive two-column grid helpers).
 
+pub mod angular_drag_card;
 pub mod animation_card;
 mod effects;
 pub mod camera;

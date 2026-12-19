@@ -196,3 +196,34 @@ fn main() -> Result<(), GraphError> {
 ```
 
 `GraphError` variants: `Empty`, `EmptyGroup`, `TooManyLeaves` (`> 16`), `TooManyGroups` (`> 16`), `TooManyRelations` (`> 16`), and `InvalidRecognizer { slot }` (for example `min_pointers == 0`, `min_pointers > max_pointers`, `max_pointers > 10`, or `NaN` thresholds).
+
+## Angular Drag (`AngularDrag` & `NodeAngularDragExt`)
+
+For single-pointer rotation around a center point (rotary dials, circular sliders, knobs, and inertial spinners), use `AngularDrag` directly or attach `NodeAngularDragExt::on_angular_drag` (`view` feature) to any `Node`:
+
+```rust
+use core::f32::consts::TAU;
+use nativeview_gestures::{
+    AngularBounds, AngularDetents, AngularDrag, AngularDragConfig, AngularPivot,
+};
+
+fn main() {
+    let config = AngularDragConfig::new()
+        .pivot(AngularPivot::Center)
+        .min_radius(12.0)
+        .bounds(AngularBounds::unbounded())
+        .detents(Some(AngularDetents::every_deg(15.0)));
+
+    let mut drag = AngularDrag::new(config);
+    drag.pointer_down(170.0, 100.0, 200.0, 200.0, 0);
+    let sample = drag.pointer_move(100.0, 170.0, 200.0, 200.0, 16);
+    assert!(sample.angle_rad > 1.5);
+    assert!(sample.wrapped_angle_rad < TAU);
+    assert!(sample.detent_crossed.is_some());
+}
+```
+
+- **Continuous unwrapping**: angles unwrap across the `±π` boundary without jumps; each `AngularDragSample` reports `angle_rad` (cumulative), `delta_rad`, `wrapped_angle_rad` (`[0, 2π)`), `turns`, `radius`, `velocity_rad_s`, `overscroll_rad`, `detent_index`, and `detent_crossed`.
+- **Center dead-zone**: samples inside `min_radius` do not update the angle and re-anchor cleanly on exit so dragging across the origin never flips 180°.
+- **Bounds, inertia, and reduced motion**: choose `AngularBounds::bounded_apple(min, max)` for asymptotic rubber-band overscroll with spring-back on release, or `AngularBounds::unbounded()` for multi-turn coasting. When `reduced_motion` is enabled, release snaps directly to bounds or the nearest detent without inertial spin.
+- **View integration**: `NodeAngularDragExt::on_angular_drag` and `AngularDragModifier` automatically set `PointerCaptureMode::OnPrimaryDown` and `TouchAction::NONE` and drive coasting/settling on the host frame clock (`TickDemand::Idle` while resting).

@@ -17,7 +17,7 @@ When you want platform-native OS widgets (such as `<input type="date">`, `NSSwit
 | :--- | :--- | :--- |
 | **Layout & Surface** | `Stack`, `Row`, `Col`, `Separator`, `Card`, `AppShell`, `SplitPane`, `Dock` | Token-driven spacing, `CardVariant` (`Elevated`, `Outlined`, `Subtle`), resizable panes and dockable layouts |
 | **Actions & Status** | `Pressable`, `Button`, `IconButton`, `Badge`, `Progress`, `Gauge` | `ButtonVariant`, `ButtonSize`, `BadgeVariant`, disabled/focus states, progress bars and gauges |
-| **Form Controls** | `Input`, `Checkbox`, `Switch`, `RadioGroup`, `Slider`, `RangeSlider`, `Select`, `Combobox`, `DatePicker`, `DateRangePicker`, `Form` | Native `TextInput` / ARIA semantics, keyboard navigation, typed form controller & draft persistence |
+| **Form Controls** | `Input`, `Checkbox`, `Switch`, `RadioGroup`, `Slider`, `RangeSlider`, `RotaryDial`, `Select`, `Combobox`, `DatePicker`, `DateRangePicker`, `Form` | Native `TextInput` / ARIA semantics, keyboard navigation, circular angular drag with detents & inertia, typed form controller & draft persistence |
 | **Navigation & Overlays** | `TabsRoot`/`TabList`/`TabTrigger`/`TabPanel`, `Accordion`, `Collapsible`, `Navbar`, `Toolbar`, `Dialog`/`Modal`, `Sheet`/`SheetPresenter`, `BottomSheet`, `Popover`, `Tooltip`, `HoverCard`, `DropdownMenu`, `ContextMenu`, `ToastProvider`/`ToastViewport` | `RovingFocus` arrow-key navigation, `FocusTrap` + `Escape`/Back dismissal, edge-anchored sheets (`SheetEdge::{Bottom, Top, Leading, Trailing}` with RTL resolution, drag-to-dismiss, presenter scale/corner-rounding/dim/blur), `aria_modal`, `aria_live` polite/assertive toasts (`use_toast`) |
 | **Data & Virtualization** | `Table`, `DataGrid`, `TreeView`, `CommandPalette`, `CodeEditor`, `VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView` | O(log N) `FenwickSizeTree` auto-measured lists, grids, masonry, 2D grids, and composable slivers |
 
@@ -160,6 +160,51 @@ fn TriggerRow() -> impl View {
 
 - **Cutout anchoring**: On Dynamic Island displays, `IslandToastViewport` anchors to the exact hardware pill rect and springs open with content padded below the camera area; on top-notch displays (iPhone Notch and MacBook Pro camera notch), it emerges from and drops below the notch lip; on Android punch-hole or un-notched displays, it floats at top-center while shifting below any intersecting cutout rect.
 - **Interactions & accessibility**: Supports swipe-up and tap-to-dismiss with spring velocity, hover/focus/drag auto-dismiss pausing, velocity-preserving mid-flight retargeting when a new toast arrives, `prefers-reduced-motion` in-place cross-fade, optional Liquid Glass (`ToastSurface::Glass` or `ChromeMaterial::Glass`), and `role="status"` / `aria-live="polite"` (or `role="alert"` / `aria-live="assertive"` for `ToastVariant::Danger`).
+
+## Rotary Dials & Inertial Spinners (`RotaryDial`)
+
+`RotaryDial` composes `nativeview_primitives::rotary_dial::Root` and `nativeview_gestures::AngularDrag` into an accessible circular control with a vector arc track (`nv.svg`), active fill sweep, radial detent ticks, orbiting thumb, and optional Liquid Glass knob styling (`RotaryDialVariant::Glass` or `ChromeMaterial::Glass`):
+
+```rust title="Bounded savings dial and unbounded inertial spinner"
+use std::borrow::Cow;
+use nativeview::prelude::*;
+use nativeview_ui::prelude::*;
+
+#[component]
+pub fn DialDemo() -> impl View {
+    let target = LocalSignal::new(35.0_f64);
+    let wheel = LocalSignal::new(0.0_f64);
+
+    view! {
+        Row(gap: 24.0) {
+            RotaryDial(
+                value: move || Some(target.get()),
+                min: 0.0,
+                max: 100.0,
+                step: 5.0,
+                detent_count: Some(20),
+                rubber_band: true,
+                accessibility_label: "Savings target",
+                value_text: move || Some(Cow::Owned(format!("£{:.0}", target.get()))),
+                on_change: move |v| target.set(v),
+            )
+            RotaryDial(
+                value: move || Some(wheel.get()),
+                unbounded: true,
+                value_per_turn: 360.0,
+                detent_count: Some(24),
+                inertia: true,
+                variant: RotaryDialVariant::Glass,
+                accessibility_label: "Jog wheel",
+                on_change: move |v| wheel.set(v),
+            )
+        }
+    }
+}
+```
+
+- **Accessibility & keyboard**: exposes `role="slider"`, `aria-valuemin`, `aria-valuemax`, `aria-valuenow`, `aria-valuetext`, AccessKit `setnumericvalue`, and RTL-aware `Arrow*`, `PageUp`/`PageDown`, `Home`, and `End` stepping.
+- **Scroll isolation & reduced motion**: sets `PointerCaptureMode::OnPrimaryDown` and `TouchAction::NONE` so dragging vertically around the dial never scrolls a parent page; snaps directly to the nearest detent without inertial spin when `ReducedMotion` is active.
 
 ## Keyboard Accessibility: `FocusTrap` & `RovingFocus`
 

@@ -21,6 +21,7 @@ use nativeview_view::{
 };
 
 use crate::i18n_copy::copy;
+use crate::sections::angular_drag_card::AngularDragCard;
 use crate::sections::animation_card::AnimationCard;
 use crate::sections::effects::{CornerShapeCard, FiltersCard, GlassCard, Transform3DCard};
 use crate::sections::hero_zoom_card::HeroZoomCard;
@@ -142,6 +143,9 @@ pub fn MotionSection(handle: AppHandle) -> impl View {
                 ),
                 tag: "4 Engine Systems",
             )
+
+            // Single-pointer angular drag, rotary dial, and inertial spinner showcase
+            AngularDragCard(handle: handle)
 
             // Liquid Glass material primitive, ChromeMaterial, and merging pills
             GlassCard(handle: handle)

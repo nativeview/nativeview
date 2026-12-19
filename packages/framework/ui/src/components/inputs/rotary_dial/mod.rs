@@ -12,9 +12,11 @@ use std::borrow::Cow;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_primitives::rotary_dial::{
-    use_rotary_dial, AngularDragSample, Root as PrimitiveRotaryDialRoot, RotaryDialMapping,
+    use_rotary_dial, AngularDragSample, Root as PrimitiveRotaryDialRoot,
     DEFAULT_DIAL_START_ANGLE_RAD, DEFAULT_DIAL_SWEEP_ANGLE_RAD,
 };
+#[cfg(feature = "svg")]
+use nativeview_primitives::rotary_dial::RotaryDialMapping;
 use nativeview_reactive::{untrack, Callback, LocalSignal};
 use nativeview_store::Rgba;
 use nativeview_style::{StyleSpec, TypedStyle};
@@ -379,6 +381,7 @@ fn DialVisuals(
     };
 
     // Layer 2: Centered circular dial cap with value readout & optional subtitle.
+    #[cfg_attr(not(feature = "glass"), allow(unused_mut))]
     let mut center_mods = ModifierList::new();
     #[cfg(feature = "glass")]
     center_mods.push(nativeview_glass::glass_modifier(move || {
@@ -458,6 +461,7 @@ fn DialVisuals(
         );
 
     // Layer 3: Tactile circular thumb orbiting along the arc track.
+    #[cfg_attr(not(feature = "glass"), allow(unused_mut))]
     let mut thumb_mods = ModifierList::new();
     #[cfg(feature = "glass")]
     thumb_mods.push(nativeview_glass::glass_modifier(move || {
