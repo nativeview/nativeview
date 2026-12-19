@@ -188,7 +188,8 @@ class NvGtkHost {
   [[nodiscard]] bool is_subtree_disabled(const GtkNodeView* view) const noexcept;
   [[nodiscard]] std::shared_ptr<std::atomic<bool>> alive_token() const noexcept { return alive_; }
   bool dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, float content_width, float content_height);
-  bool dispatch_scroll_snap(uint32_t node_id, float offset_x, float offset_y, float content_width, float content_height);
+  bool dispatch_scroll_snap(uint32_t node_id, float offset_x, float offset_y, float content_width, float content_height,
+                            uint32_t item_index_plus_one = 0u);
   bool dispatch_scroll_prepare(uint32_t node_id, float x, float y, float width, float height);
   void settle_scroll_snap(uint32_t node_id);
   bool dispatch_external_drag(uint32_t node_id, NvDragDropEvent kind, float x, float y, uint32_t session_id,

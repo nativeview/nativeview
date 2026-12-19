@@ -10,7 +10,7 @@
 #include <QTimer>
 #include <QWheelEvent>
 
-#include <nv/host/scrollbar.hpp>
+#include <nv/host/scroll_snap.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -213,14 +213,14 @@ void NvQtWidget::Impl::on_native_scroll(QtNodeView& v) {
     return;
   }
   const uint32_t id = v.id;
-  const bool paging = v.scroll_paging;
+  const bool snapping = v.has_scroll_snap();
   const QWidget* inner = v.scroll->widget();
   const auto alive = alive_token();
   (void)dispatch_scroll(id, static_cast<float>(v.scroll->horizontalScrollBar()->value()),
                         static_cast<float>(v.scroll->verticalScrollBar()->value()), static_cast<float>(inner->width()),
                         static_cast<float>(inner->height()));
-  if (!alive->load(std::memory_order_acquire) || !paging) return;
-  if (QtNodeView* cur = find(id); cur != nullptr && cur->scroll != nullptr && cur->scroll_paging &&
+  if (!alive->load(std::memory_order_acquire) || !snapping) return;
+  if (QtNodeView* cur = find(id); cur != nullptr && cur->scroll != nullptr && cur->has_scroll_snap() &&
       !cur->sem.disabled && cur->widget->isEnabled() && cur->scroll_settle_timer != nullptr) {
     cur->scroll_settle_timer->start(kScrollSettleMs);
   }
@@ -229,7 +229,8 @@ void NvQtWidget::Impl::on_native_scroll(QtNodeView& v) {
 void NvQtWidget::Impl::on_scroll_settled(uint32_t node_id) {
   if (syncing()) return;
   QtNodeView* v = find(node_id);
-  if (v == nullptr || v->scroll == nullptr || !v->scroll_paging || v->sem.disabled || !v->widget->isEnabled()) return;
+  if (v == nullptr || v->scroll == nullptr || !v->has_scroll_snap() || v->sem.disabled || !v->widget->isEnabled()) return;
+  const bool has_item_snap = v->scroll_snap_axis != NV_SCROLL_SNAP_AXIS_NONE;
   QScrollBar* hbar = v->scroll->horizontalScrollBar();
   QScrollBar* vbar = v->scroll->verticalScrollBar();
   if (hbar->isSliderDown() || vbar->isSliderDown()) {
@@ -242,9 +243,9 @@ void NvQtWidget::Impl::on_scroll_settled(uint32_t node_id) {
   const float vp_h = vp != nullptr && vp->height() > 0 ? static_cast<float>(vp->height()) : v->local.height;
   const float cw = std::max(vp_w, inner != nullptr ? static_cast<float>(inner->width()) : vp_w);
   const float ch = std::max(vp_h, inner != nullptr ? static_cast<float>(inner->height()) : vp_h);
-  const float cur_x = static_cast<float>(hbar->value());
-  const float cur_y = static_cast<float>(vbar->value());
-  const host::PagingSnapTarget snap = host::paging_snap_target(v->axes, cur_x, cur_y, vp_w, vp_h, cw, ch);
+  const float cur_x = static_cast<float>(hbar->value()), cur_y = static_cast<float>(vbar->value());
+  const host::SceneScrollSnapResult snap = host::resolve_session_scroll_snap(
+      session().runtime(), node_id, cur_x, cur_y, cur_x, cur_y, 0.0f, 0.0f, vp_w, vp_h, cw, ch);
   const auto alive = alive_token();
   if (std::abs(snap.x - cur_x) > 0.5f || std::abs(snap.y - cur_y) > 0.5f) {
     {
@@ -256,9 +257,9 @@ void NvQtWidget::Impl::on_scroll_settled(uint32_t node_id) {
     if (!alive->load(std::memory_order_acquire)) return;
     v = find(node_id);
   }
-  if (v != nullptr && v->scroll != nullptr && v->scroll_paging && v->wants_scroll_snap &&
-      !v->sem.disabled && v->widget->isEnabled()) {
-    (void)dispatch_scroll_snap(node_id, snap.x, snap.y, cw, ch);
+  if (v != nullptr && v->scroll != nullptr && (v->scroll_paging || (has_item_snap && snap.snapped())) &&
+      v->wants_scroll_snap && !v->sem.disabled && v->widget->isEnabled()) {
+    (void)dispatch_scroll_snap(node_id, snap.x, snap.y, cw, ch, snap.item_index_plus_one);
   }
 }
 
@@ -296,7 +297,7 @@ QtNodeView* NvQtWidget::Impl::Adapter::create(const host::NodeData& node) {
       for (QScrollBar* bar : {v->scroll->horizontalScrollBar(), v->scroll->verticalScrollBar()}) {
         QObject::connect(bar, &QScrollBar::valueChanged, v->scroll, [h = host, v](int) { h->on_native_scroll(*v); });
         QObject::connect(bar, &QScrollBar::sliderReleased, v->scroll, [v]() {
-          if (v->scroll_paging && v->scroll_settle_timer != nullptr) v->scroll_settle_timer->start(0);
+          if (v->has_scroll_snap() && v->scroll_settle_timer != nullptr) v->scroll_settle_timer->start(0);
         });
       }
       v->scroll->viewport()->installEventFilter(new NvQtOverscrollFilter(v, v->scroll));
@@ -514,9 +515,10 @@ void NvQtWidget::Impl::update_scroll(QtNodeView& v, const host::NodeData& node) 
   v.overscroll_behavior_x = node.scroll.overscroll_behavior_x;
   v.overscroll_behavior_y = node.scroll.overscroll_behavior_y;
   v.scroll_paging = node.scroll.paging;
+  v.scroll_snap_axis = node.scroll.scroll_snap_axis;
   v.wants_scroll_snap = node.wants(NV_SCROLL_EVENT_SNAP);
   v.wants_scroll_prepare = node.wants(NV_SCROLL_EVENT_PREPARE);
-  if (!v.scroll_paging && v.scroll_settle_timer != nullptr) v.scroll_settle_timer->stop();
+  if (!v.has_scroll_snap() && v.scroll_settle_timer != nullptr) v.scroll_settle_timer->stop();
   if (v.fading_edge_length != node.scroll.fading_edge_length) {
     v.fading_edge_length = node.scroll.fading_edge_length;
     QWidget* vp = v.scroll->viewport();

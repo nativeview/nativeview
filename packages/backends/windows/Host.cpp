@@ -1,6 +1,7 @@
 #include <nv/windows/host.hpp>
 
 #include <nv/host/drag_events.hpp>
+#include <nv/host/scroll_snap.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -14,6 +15,10 @@ namespace nv::win {
 namespace {
 
 using host::positive_or;
+
+bool has_scroll_snap(const host::ScrollData& s) noexcept {
+  return s.paging || s.scroll_snap_axis != NV_SCROLL_SNAP_AXIS_NONE;
+}
 
 bool is_click_focusable(const NvWinVisualTree& tree, const WinNodeVisual& v) noexcept {
   if (v.interaction.disabled || v.native_semantics.disabled) return false;
@@ -172,11 +177,11 @@ void NvWinHost::sync_views() {
         }
         if (pending_snap_node_ != 0u) {
           const WinNodeVisual* pv = tree_.find(pending_snap_node_);
-          if (pv == nullptr || !pv->scrollable() || !pv->scroll.paging) pending_snap_node_ = 0u;
+          if (pv == nullptr || !pv->scrollable() || !has_scroll_snap(pv->scroll)) pending_snap_node_ = 0u;
         }
         if (drag_snap_node_ != 0u) {
           const WinNodeVisual* dv = tree_.find(drag_snap_node_);
-          if (dv == nullptr || !dv->scrollable() || !dv->scroll.paging) drag_snap_node_ = 0u;
+          if (dv == nullptr || !dv->scrollable() || !has_scroll_snap(dv->scroll)) drag_snap_node_ = 0u;
         }
         if (focused_ != 0u && tree_.find(focused_) == nullptr) focused_ = 0u;
         modal_focus_.update(tree_.top_layer(), focused_);
@@ -250,7 +255,7 @@ uint32_t NvWinHost::pointer(NvInteractionEvent kind, float x, float y, uint32_t 
       }
     }
     for (const WinNodeVisual* v = tree_.hit_test(x, y); v != nullptr; v = tree_.parent_in_layer(v)) {
-      if (v->scrollable() && v->scroll.paging && !is_node_disabled(v->id)) {
+      if (v->scrollable() && has_scroll_snap(v->scroll) && !is_node_disabled(v->id)) {
         drag_snap_candidates_.push_back(v->id);
       }
     }
@@ -276,7 +281,7 @@ uint32_t NvWinHost::pointer(NvInteractionEvent kind, float x, float y, uint32_t 
       !drag_snap_candidates_.empty()) {
     before_offsets.reserve(drag_snap_candidates_.size());
     for (const uint32_t cid : drag_snap_candidates_) {
-      if (const WinNodeVisual* v = tree_.find(cid); v != nullptr && v->scrollable() && v->scroll.paging) {
+      if (const WinNodeVisual* v = tree_.find(cid); v != nullptr && v->scrollable() && has_scroll_snap(v->scroll)) {
         before_offsets.push_back(PagingBefore{cid, v->scroll_x, v->scroll_y, v->scroll.requested_seq});
       }
     }
@@ -289,7 +294,7 @@ uint32_t NvWinHost::pointer(NvInteractionEvent kind, float x, float y, uint32_t 
   if (!alive->load(std::memory_order_acquire)) return outcome;
   for (const PagingBefore& pb : before_offsets) {
     if (const WinNodeVisual* v = tree_.find(pb.id);
-        v != nullptr && v->scrollable() && v->scroll.paging && !is_node_disabled(pb.id) &&
+        v != nullptr && v->scrollable() && has_scroll_snap(v->scroll) && !is_node_disabled(pb.id) &&
         v->scroll.requested_seq == pb.requested_seq &&
         (std::abs(v->scroll_x - pb.x) > 0.5f || std::abs(v->scroll_y - pb.y) > 0.5f)) {
       drag_snap_node_ = pb.id;
@@ -370,7 +375,7 @@ bool NvWinHost::wheel_at(float x, float y, float dx, float dy, uint64_t timestam
   std::vector<uint32_t> prepare_candidates;
   for (const WinNodeVisual* v = hit; v != nullptr; v = tree_.parent_in_layer(v)) {
     if (v->scrollable() && !is_node_disabled(v->id)) {
-      if (v->scroll.paging) {
+      if (has_scroll_snap(v->scroll)) {
         paging_before.push_back(WheelPagingBefore{v->id, v->scroll_x, v->scroll_y, v->scroll.requested_seq});
       }
       if (v->wants(NV_SCROLL_EVENT_PREPARE)) prepare_candidates.push_back(v->id);
@@ -395,7 +400,7 @@ bool NvWinHost::wheel_at(float x, float y, float dx, float dy, uint64_t timestam
     }
     for (const WheelPagingBefore& pb : paging_before) {
       if (const WinNodeVisual* v = tree_.find(pb.id);
-          v != nullptr && v->scrollable() && v->scroll.paging && !is_node_disabled(pb.id) &&
+          v != nullptr && v->scrollable() && has_scroll_snap(v->scroll) && !is_node_disabled(pb.id) &&
           v->scroll.requested_seq == pb.requested_seq &&
           (std::abs(v->scroll_x - pb.x) > 0.5f || std::abs(v->scroll_y - pb.y) > 0.5f)) {
         pending_snap_node_ = pb.id;
@@ -416,12 +421,16 @@ bool NvWinHost::settle_scroll_snap(uint32_t node_id) {
   if (drag_snap_node_ == node_id) drag_snap_node_ = 0u;
   if (syncing_ || node_id == 0u) return false;
   const WinNodeVisual* node = tree_.find(node_id);
-  if (node == nullptr || !node->scrollable() || !node->scroll.paging || is_node_disabled(node_id)) return false;
+  if (node == nullptr || !node->scrollable() || !has_scroll_snap(node->scroll) || is_node_disabled(node_id)) {
+    return false;
+  }
+  const bool has_item_snap = node->scroll.scroll_snap_axis != NV_SCROLL_SNAP_AXIS_NONE;
   const auto [cw, ch] = tree_.content_size(*node);
   const float cur_x = node->scroll_x;
   const float cur_y = node->scroll_y;
-  const host::PagingSnapTarget snap = host::paging_snap_target(
-      node->scroll.axes, cur_x, cur_y, node->local.width, node->local.height, cw, ch);
+  const host::SceneScrollSnapResult snap = host::resolve_session_scroll_snap(
+      session_->runtime(), node_id, cur_x, cur_y, cur_x, cur_y, 0.0f, 0.0f,
+      node->local.width, node->local.height, cw, ch);
   const auto alive = alive_;
   bool acted = false;
   if (std::abs(snap.x - cur_x) > 0.5f || std::abs(snap.y - cur_y) > 0.5f) {
@@ -429,9 +438,9 @@ bool NvWinHost::settle_scroll_snap(uint32_t node_id) {
     if (!alive->load(std::memory_order_acquire)) return acted;
     node = tree_.find(node_id);
   }
-  if (node != nullptr && node->scrollable() && node->scroll.paging && node->wants(NV_SCROLL_EVENT_SNAP) &&
-      !is_node_disabled(node_id)) {
-    (void)dispatch(session_->events().scroll_snap(node_id, snap.x, snap.y, cw, ch));
+  if (node != nullptr && node->scrollable() && (node->scroll.paging || (has_item_snap && snap.snapped())) &&
+      node->wants(NV_SCROLL_EVENT_SNAP) && !is_node_disabled(node_id)) {
+    (void)dispatch(session_->events().scroll_snap(node_id, snap.x, snap.y, cw, ch, snap.item_index_plus_one));
     acted = true;
   }
   return acted;

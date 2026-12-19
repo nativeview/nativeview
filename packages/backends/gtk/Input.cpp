@@ -3,6 +3,7 @@
 #include <nv/gtk/internal.hpp>
 
 #include <nv/host/drag_events.hpp>
+#include <nv/host/scroll_snap.hpp>
 #include <nv/host/scrollbar.hpp>
 
 #include <gdk/gdkkeysyms.h>
@@ -500,9 +501,10 @@ void NvGtkHost::drain_pending_scrolls() {
 }
 
 bool NvGtkHost::dispatch_scroll_snap(uint32_t node_id, float offset_x, float offset_y, float content_width,
-                                      float content_height) {
+                                      float content_height, uint32_t item_index_plus_one) {
   if (syncing_) return false;
-  return dispatch(session_->events().scroll_snap(node_id, offset_x, offset_y, content_width, content_height));
+  return dispatch(
+      session_->events().scroll_snap(node_id, offset_x, offset_y, content_width, content_height, item_index_plus_one));
 }
 
 bool NvGtkHost::dispatch_scroll_prepare(uint32_t node_id, float x, float y, float width, float height) {
@@ -539,7 +541,8 @@ void NvGtkHost::settle_scroll_snap(uint32_t node_id) {
     return f != nullptr ? *f : nullptr;
   };
   GtkNodeView* v = find_view(node_id);
-  if (v == nullptr || v->kind != WidgetKind::Scrolled || !v->scroll_paging || is_subtree_disabled(v)) return;
+  if (v == nullptr || v->kind != WidgetKind::Scrolled || !v->has_scroll_snap() || is_subtree_disabled(v)) return;
+  const bool has_item_snap = v->scroll_snap_axis != NV_SCROLL_SNAP_AXIS_NONE;
   gtk_internal::cancel_scroll_settle(*v);
   GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
   GtkAdjustment* hadj = gtk_scrolled_window_get_hadjustment(sw);
@@ -558,8 +561,8 @@ void NvGtkHost::settle_scroll_snap(uint32_t node_id) {
   const float ch = std::max(vp_h, vadj != nullptr && gtk_adjustment_get_upper(vadj) > 0.0
                                       ? static_cast<float>(gtk_adjustment_get_upper(vadj))
                                       : v->content_height());
-  const host::PagingSnapTarget snap =
-      host::paging_snap_target(v->scroll_axes, cur_x, cur_y, vp_w, vp_h, cw, ch);
+  const host::SceneScrollSnapResult snap = host::resolve_session_scroll_snap(
+      session_->runtime(), node_id, cur_x, cur_y, cur_x, cur_y, 0.0f, 0.0f, vp_w, vp_h, cw, ch);
   const auto alive = alive_;
   if (std::abs(snap.x - cur_x) > 0.5f || std::abs(snap.y - cur_y) > 0.5f) {
     {
@@ -571,9 +574,9 @@ void NvGtkHost::settle_scroll_snap(uint32_t node_id) {
     if (!alive->load(std::memory_order_acquire)) return;
     v = find_view(node_id);
   }
-  if (v != nullptr && v->kind == WidgetKind::Scrolled && v->scroll_paging && v->wants_scroll_snap &&
-      !is_subtree_disabled(v)) {
-    (void)dispatch_scroll_snap(node_id, snap.x, snap.y, cw, ch);
+  if (v != nullptr && v->kind == WidgetKind::Scrolled &&
+      (v->scroll_paging || (has_item_snap && snap.snapped())) && v->wants_scroll_snap && !is_subtree_disabled(v)) {
+    (void)dispatch_scroll_snap(node_id, snap.x, snap.y, cw, ch, snap.item_index_plus_one);
   }
 }
 

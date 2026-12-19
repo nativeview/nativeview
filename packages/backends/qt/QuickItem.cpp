@@ -377,9 +377,10 @@ void NvQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData& 
     v.overscroll_behavior_x = node.scroll.overscroll_behavior_x;
     v.overscroll_behavior_y = node.scroll.overscroll_behavior_y;
     v.scroll_paging = node.scroll.paging;
+    v.scroll_snap_axis = node.scroll.scroll_snap_axis;
     v.wants_scroll_snap = node.wants(NV_SCROLL_EVENT_SNAP);
     v.wants_scroll_prepare = node.wants(NV_SCROLL_EVENT_PREPARE);
-    if (!v.scroll_paging) cancel_scroll_snap(v.id);
+    if (!v.has_scroll_snap()) cancel_scroll_snap(v.id);
     if (v.fading_edge_length != node.scroll.fading_edge_length) {
       v.fading_edge_length = node.scroll.fading_edge_length;
       repaint = true;
@@ -397,6 +398,7 @@ void NvQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData& 
     cancel_scroll_snap(v.id);
     scrollers_.erase(&v);
     v.scroll_paging = false;
+    v.scroll_snap_axis = NV_SCROLL_SNAP_AXIS_NONE;
     v.wants_scroll_snap = false;
     v.wants_scroll_prepare = false;
     if (v.fading_edge_length != 0.0f) { v.fading_edge_length = 0.0f; repaint = true; }

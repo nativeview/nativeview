@@ -92,14 +92,14 @@ void on_scroll_value_changed(GtkAdjustment*, gpointer data) {
   const auto x = static_cast<float>(gtk_adjustment_get_value(gtk_scrolled_window_get_hadjustment(sw)));
   const auto y = static_cast<float>(gtk_adjustment_get_value(gtk_scrolled_window_get_vadjustment(sw)));
   const uint32_t id = v->id;
-  const bool paging = v->scroll_paging;
+  const bool snapping = v->has_scroll_snap();
   const auto alive = v->host->alive_token();
   NvGtkHost* host = v->host;
   (void)host->dispatch_scroll(id, x, y, v->content_width(), v->content_height());
-  if (!alive->load(std::memory_order_acquire) || !paging) return;
+  if (!alive->load(std::memory_order_acquire) || !snapping) return;
   GtkWidget* w = host->widget_for_node_id(id);
   auto* cur = w != nullptr ? static_cast<GtkNodeView*>(g_object_get_data(G_OBJECT(w), kViewKey)) : nullptr;
-  if (cur != nullptr && cur->kind == WidgetKind::Scrolled && cur->scroll_paging && !host->is_subtree_disabled(cur)) {
+  if (cur != nullptr && cur->kind == WidgetKind::Scrolled && cur->has_scroll_snap() && !host->is_subtree_disabled(cur)) {
     gtk_internal::cancel_scroll_settle(*cur);
     cur->scroll_settle_source = g_timeout_add(60u, &on_scroll_settle_timeout, cur);
   }

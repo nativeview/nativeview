@@ -230,10 +230,11 @@ class QtHost {
   [[nodiscard]] std::shared_ptr<std::atomic<bool>> alive_token() const noexcept { return alive_; }
   /// Moves the runtime's scroll offset of `node_id` to the native one, then dispatches Scroll.
   bool dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, float content_width, float content_height);
-  /// Dispatches `NV_SCROLL_EVENT_SNAP` for `node_id` after a paging scroll settles.
+  /// Dispatches `NV_SCROLL_EVENT_SNAP` for `node_id` after a scroll snap settles.
   bool dispatch_scroll_snap(uint32_t node_id, float offset_x, float offset_y, float content_width,
-                            float content_height) {
-    return dispatch(session_->events().scroll_snap(node_id, offset_x, offset_y, content_width, content_height));
+                            float content_height, uint32_t item_index_plus_one = 0u) {
+    return dispatch(
+        session_->events().scroll_snap(node_id, offset_x, offset_y, content_width, content_height, item_index_plus_one));
   }
   /// Dispatches a speculative `NV_SCROLL_EVENT_PREPARE` content rect without mutating scroll offset.
   bool dispatch_scroll_prepare(uint32_t node_id, float x, float y, float width, float height) {

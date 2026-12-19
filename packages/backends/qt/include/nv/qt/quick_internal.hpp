@@ -56,7 +56,11 @@ struct QuickNodeView {
 
   bool scrollable = false;
   bool scroll_paging = false;
+  uint8_t scroll_snap_axis = NV_SCROLL_SNAP_AXIS_NONE;
   bool wants_scroll_snap = false;
+  [[nodiscard]] bool has_scroll_snap() const noexcept {
+    return scroll_paging || scroll_snap_axis != NV_SCROLL_SNAP_AXIS_NONE;
+  }
   bool wants_scroll_prepare = false;
   uint8_t scroll_axes = NV_SCROLL_AXES_VERTICAL;
   uint8_t overscroll_behavior_x = NV_OVERSCROLL_BEHAVIOR_AUTO;

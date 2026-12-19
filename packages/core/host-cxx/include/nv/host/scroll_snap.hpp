@@ -202,4 +202,24 @@ inline void for_each_snap_child(const SceneReader& scene, const BoundTable& layo
   return out;
 }
 
+/// Acquires the current scene from `runtime` and resolves 2D scroll-snap landing target for `node_id`.
+[[nodiscard]] inline SceneScrollSnapResult resolve_session_scroll_snap(
+    const RuntimeSession& runtime, uint32_t node_id, float current_x, float current_y, float projected_x,
+    float projected_y, float velocity_x, float velocity_y, float viewport_w, float viewport_h, float content_w,
+    float content_h, bool force_mandatory = false) noexcept {
+  SceneScrollSnapResult out{projected_x, projected_y, false, false, 0u};
+  if (node_id == 0u) return out;
+  if (auto guard = runtime.acquire_scene()) {
+    const uint32_t idx = node_index(node_id);
+    if (guard->reader().is_live(idx)) {
+      SceneTables tables;
+      tables.bind(guard->reader());
+      out = resolve_scene_scroll_snap(guard->reader(), tables, idx, current_x, current_y, projected_x, projected_y,
+                                      velocity_x, velocity_y, viewport_w, viewport_h, content_w, content_h,
+                                      force_mandatory);
+    }
+  }
+  return out;
+}
+
 }  // namespace nv::host
