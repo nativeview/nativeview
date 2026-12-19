@@ -148,8 +148,10 @@ pub fn function_records(rel: &str, lang: Lang, text: &str, buf: &mut Vec<u8>) ->
             .collect();
         Arc::from(items)
     });
+    let is_cargo_build_script = rel == "build.rs" || rel.ends_with("/build.rs");
     templates
         .iter()
+        .filter(|tpl| !(is_cargo_build_script && tpl.name == "main" && tpl.tokens < R1_MIN_TOKENS))
         .map(|tpl| FnRecord {
             path: rel.to_string(),
             name: tpl.name.clone(),

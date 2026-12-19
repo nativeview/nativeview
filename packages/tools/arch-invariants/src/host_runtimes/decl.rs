@@ -91,8 +91,41 @@ fn integer(s: &str) -> Option<(i64, &str)> {
     Some((if neg { -value } else { value }, rest))
 }
 
+/// `(value, rest)` for a generated ABI constant reference such as `NvAbi.HOST_SCHEMA_MISMATCH`
+/// or `NV_HOST_STATUS.SCHEMA_MISMATCH`, resolved against `want` so host runtimes can delegate
+/// directly to generated ABI files instead of hand-copying integer literals.
+fn generated_const_ref<'a>(s: &'a str, want: &BTreeMap<String, i64>) -> Option<(i64, &'a str)> {
+    let s = s.trim_start();
+    let (qual, rest) = ident(s)?;
+    let rest = rest.strip_prefix('.')?;
+    let (member, rest) = ident(rest)?;
+    if qual != "NvAbi" && !qual.starts_with("NV_") {
+        return None;
+    }
+    let norm = normalize(member);
+    if let Some(&v) = want.get(&norm) {
+        return Some((v, rest));
+    }
+    for pfx in ["host", "nvhost", "mod", "nvmod"] {
+        if let Some(stripped) = norm.strip_prefix(pfx)
+            && let Some(&v) = want.get(stripped)
+        {
+            return Some((v, rest));
+        }
+    }
+    None
+}
+
 /// Every `(raw name, value)` declared in `body` with `syntax` (`Ordered` yields list positions).
 pub fn declarations(body: &str, syntax: Syntax) -> Vec<(String, i64)> {
+    declarations_with_refs(body, syntax, &BTreeMap::new())
+}
+
+fn declarations_with_refs(
+    body: &str,
+    syntax: Syntax,
+    want: &BTreeMap<String, i64>,
+) -> Vec<(String, i64)> {
     let body = strip_comments(body);
     if syntax == Syntax::Ordered {
         let Some(open) = body.find('{') else {
@@ -123,7 +156,7 @@ pub fn declarations(body: &str, syntax: Syntax) -> Vec<(String, i64)> {
                 if open == "=" && r.starts_with('=') {
                     return None; // `==` is a comparison, not a declaration
                 }
-                let (value, r) = integer(r)?;
+                let (value, r) = integer(r).or_else(|| generated_const_ref(r, want))?;
                 r.trim_start().strip_prefix(close).map(|_| value)
             });
             if let Some(value) = parsed {
@@ -162,7 +195,7 @@ pub fn check_block(
     let prefix = normalize(prefix);
     let mut found: BTreeMap<String, i64> = BTreeMap::new();
     let mut problems = Vec::new();
-    for (name, value) in declarations(body, syntax) {
+    for (name, value) in declarations_with_refs(body, syntax, &want) {
         let key = normalize(&name);
         let key = key.strip_prefix(&prefix).map_or(key.clone(), str::to_owned);
         if found.insert(key.clone(), value).is_some() {

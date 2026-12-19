@@ -167,7 +167,7 @@ fn unit_direct_batch_parity_guard_catches_missing_locks_and_non_batch_leaks() {
         r#"
         #[nativeview_hybrid_spec(namespace = "unit_batch")]
         pub mod ffi {
-            #[nv_hybrid_module(name = "Mini", binding = "direct", impl = "host", interface_id = 0x2201)]
+            #[nv_hybrid_module(name = "Mini", binding = "direct", impl = "host")]
             #[batchable]
             pub trait MiniSpec {
                 fn ping(&self, x: u32) -> Result<(), NvModStatus>;
@@ -180,7 +180,7 @@ fn unit_direct_batch_parity_guard_catches_missing_locks_and_non_batch_leaks() {
         r#"
         #[nativeview_hybrid_spec(namespace = "unit_plain")]
         pub mod ffi {
-            #[nv_hybrid_module(name = "Plain", binding = "direct", impl = "host", interface_id = 0x2202)]
+            #[nv_hybrid_module(name = "Plain", binding = "direct", impl = "host")]
             pub trait PlainSpec {
                 fn ping(&self, x: u32) -> Result<(), NvModStatus>;
             }

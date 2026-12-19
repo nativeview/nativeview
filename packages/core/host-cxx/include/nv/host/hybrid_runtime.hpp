@@ -26,6 +26,7 @@ enum class HostStatus : int32_t {
   Cancelled = -6,
   IoError = -7,
   InternalError = -8,
+  SchemaMismatch = -9,
 };
 
 /// `Ok` when a peer's schema hash matches the generated one, else `SchemaMismatch`.
