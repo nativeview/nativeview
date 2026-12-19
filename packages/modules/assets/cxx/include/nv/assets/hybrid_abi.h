@@ -37,10 +37,6 @@ int32_t nv_assets_hybrid_load_owned(const NvHybridAssetSource *handle, const cha
                                     size_t uri_len, uint64_t max_bytes, uint64_t *size_out,
                                     NvAssetOwnedBytes *out);
 
-int32_t nv_assets_hybrid_load_owned(const NvHybridAssetSource *handle, const char *uri_ptr,
-                                    size_t uri_len, uint64_t max_bytes, uint64_t *size_out,
-                                    NvAssetOwnedBytes *out);
-
 int32_t nv_assets_hybrid_resolve_default(const char *uri_ptr, size_t uri_len, uint64_t max_bytes,
                                          uint64_t *size_out, NvAssetBytesCb on_bytes, void *ctx);
 
