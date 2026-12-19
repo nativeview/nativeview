@@ -192,6 +192,10 @@ members = [
     "packages/modules/notifications/web",
     "packages/modules/paint-effects",
     "packages/modules/paint-effects/web",
+    "packages/modules/particles",
+    "packages/modules/particles/skia",
+    "packages/modules/particles/tui",
+    "packages/modules/particles/web",
     "packages/modules/progress",
     "packages/modules/progress/skia",
     "packages/modules/progress/tui",
@@ -461,6 +465,10 @@ nativeview-native-component-web = { version = "=0.1.0", path = "packages/modules
 nativeview-notifications = { version = "=0.1.0", path = "packages/modules/notifications" }
 nativeview-paint-effects = { version = "=0.1.0", path = "packages/modules/paint-effects" }
 nativeview-paint-effects-web = { version = "=0.1.0", path = "packages/modules/paint-effects/web" }
+nativeview-particles = { path = "packages/modules/particles" }
+nativeview-particles-skia = { path = "packages/modules/particles/skia" }
+nativeview-particles-tui = { path = "packages/modules/particles/tui" }
+nativeview-particles-web = { path = "packages/modules/particles/web" }
 nativeview-progress = { version = "=0.1.0", path = "packages/modules/progress" }
 nativeview-progress-skia = { version = "=0.1.0", path = "packages/modules/progress/skia" }
 nativeview-progress-tui = { version = "=0.1.0", path = "packages/modules/progress/tui" }

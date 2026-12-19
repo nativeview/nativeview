@@ -4319,6 +4319,7 @@ dependencies = [
  "nativeview-native-component",
  "nativeview-notifications",
  "nativeview-paint-effects",
+ "nativeview-particles",
  "nativeview-progress",
  "nativeview-runtime",
  "nativeview-secure-store",
@@ -7240,6 +7241,67 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-particles"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-reactive",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-view",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-particles-skia"
+version = "0.1.0"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-particles",
+ "nativeview-resources",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-particles-tui"
+version = "0.1.0"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-compositor",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-particles",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-particles-web"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "nativeview-backend-web",
+ "nativeview-particles",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-workspace-hack",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "nativeview-physics"
 version = "0.1.0"
 dependencies = [
@@ -7962,6 +8024,7 @@ dependencies = [
  "nativeview-macos-dmg-installer",
  "nativeview-motion",
  "nativeview-notifications",
+ "nativeview-particles-skia",
  "nativeview-progress",
  "nativeview-progress-skia",
  "nativeview-reactive",
@@ -8878,6 +8941,7 @@ dependencies = [
  "nativeview-image",
  "nativeview-image-tui",
  "nativeview-layout",
+ "nativeview-particles-tui",
  "nativeview-reactive",
  "nativeview-runtime",
  "nativeview-select",
@@ -9431,6 +9495,7 @@ dependencies = [
  "nativeview-linking-web",
  "nativeview-motion-web",
  "nativeview-paint-effects-web",
+ "nativeview-particles-web",
  "nativeview-progress-web",
  "nativeview-reactive",
  "nativeview-segmented-control-web",

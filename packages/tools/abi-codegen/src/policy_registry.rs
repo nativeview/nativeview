@@ -31,6 +31,7 @@ pub const POLICIES: &[&Policy] = &[
     &nativeview_context_menu::policy::CONTEXT_MENU_POLICY,
     &nativeview_context_menu::CONTEXT_MENU_WIRE_POLICY,
     &nativeview_date_picker::policy::DATE_PICKER_POLICY,
+    &nativeview_particles::policy::PARTICLES_POLICY,
     &nativeview_progress::policy::PROGRESS_POLICY,
     &nativeview_segmented_control::policy::SEGMENTED_CONTROL_POLICY,
     &nativeview_select::policy::SELECT_POLICY,

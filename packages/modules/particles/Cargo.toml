@@ -1,0 +1,38 @@
+[package]
+name = "nativeview-particles"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Declarative particle emitter table (nv.particles), zero-alloc deterministic simulation pool, and view modifiers."
+publish = false
+
+[features]
+default = []
+# Opt-in `nativeview-view` modifiers (`NodeParticlesExt`, `ParticleEmitter`).
+view = ["dep:nativeview-view", "dep:nativeview-reactive", "dep:nativeview-tables"]
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-engine = { workspace = true, default-features = false }
+nativeview-reactive = { workspace = true, optional = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true, optional = true }
+nativeview-view = { workspace = true, optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-test-support = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true
+
+[package.metadata.nativeview]
+host_module = "particles"
+swift_target = "NativeViewParticlesApple"
+java_package = "io.github.nativeview.modules.particles"
+tables = ["Particles"]
