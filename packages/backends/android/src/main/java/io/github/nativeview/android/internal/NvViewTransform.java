@@ -38,11 +38,14 @@ public final class NvViewTransform {
             boolean backfaceCulled,
             NvViewNode node) {
         final float density = rawDensity > 0f && Float.isFinite(rawDensity) ? rawDensity : 1f;
+        if (view instanceof NvBoxViews.BoxFrameLayout) {
+            ((NvBoxViews.BoxFrameLayout) view).setBackfaceCulled(backfaceCulled);
+        }
         if (node != null) {
-            if (backfaceCulled && !node.backfaceCulled) {
+            if (backfaceCulled) {
                 node.backfaceCulled = true;
                 if (view.getVisibility() == View.VISIBLE) view.setVisibility(View.INVISIBLE);
-            } else if (!backfaceCulled && node.backfaceCulled) {
+            } else if (node.backfaceCulled) {
                 node.backfaceCulled = false;
                 if (view.getVisibility() == View.INVISIBLE) view.setVisibility(View.VISIBLE);
             }
@@ -67,9 +70,16 @@ public final class NvViewTransform {
         }
         view.setPivotX(t.originX * wPx);
         view.setPivotY(t.originY * hPx);
+        // `View.setCameraDistance(d)` divides `d` by `densityDpi` when forwarding to `RenderNode`,
+        // where `Sk3DView` multiplies by 72 px/inch -> effective eye Z = d * (72 / densityDpi).
+        // Match CSS `perspective: P dp` (`P * density` px) via `d = (P * density / 72) * densityDpi`.
+        final float dpi = view.getResources() != null && view.getResources().getDisplayMetrics() != null
+                && view.getResources().getDisplayMetrics().densityDpi > 0
+                ? view.getResources().getDisplayMetrics().densityDpi
+                : (160f * density);
         final float persp = Float.isFinite(effectivePerspectiveDp) && effectivePerspectiveDp > 1e-6f
-                ? Math.max(1f, effectivePerspectiveDp * density)
-                : ((Math.abs(t.rotateX) > 1e-6f || Math.abs(t.rotateY) > 1e-6f) ? 1e5f * density : 1280f * density);
+                ? Math.max(1f, (effectivePerspectiveDp * density / 72f) * dpi)
+                : ((Math.abs(t.rotateX) > 1e-6f || Math.abs(t.rotateY) > 1e-6f) ? 1e4f * dpi : 1280f * density);
         if (view.getCameraDistance() != persp) view.setCameraDistance(persp);
         setProperties(view, t.translateX * density, t.translateY * density, t.translateZ * density,
                 t.scaleX, t.scaleY, t.rotateDeg, t.rotateX, t.rotateY);

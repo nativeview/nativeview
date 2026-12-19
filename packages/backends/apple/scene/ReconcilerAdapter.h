@@ -570,6 +570,7 @@ struct NvAppleAdapter {
     for (const AppleView *k : sorted) {
       if (k->view.superview == container) continue;
       [container addSubview:k->view];
+      nv::apple::sync_sublayer_transform_on_attach(k->view);
       nv::apple::sync_outline_layer_host(k->view.layer);
     }
     order(container, sorted);

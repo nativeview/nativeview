@@ -220,19 +220,21 @@ void set_view_transform(NvPlatformView *view, const nv::host::Transform2D &trans
   // If this stage's `sublayerTransform` changed, refresh any direct `preserve-3d` subviews whose
   // composed `sublayerTransform` inherited it.
   if (sub_changed) {
-    for (NvPlatformView *sub in view.subviews) {
-      CALayer *sub_layer = sub.layer;
-      if (sub_layer == nil || objc_getAssociatedObject(sub_layer, &kPreserve3dFlagKey) == nil) continue;
-      NSValue *own_val = objc_getAssociatedObject(sub_layer, &kOwnMat3dKey);
-      const nv::host::Mat4 own_local = own_val != nil ? from_ca(own_val.CATransform3DValue) : nv::host::Mat4::identity();
-      const CGSize sub_sz = untransformed_frame(sub).size;
-      const auto sax = static_cast<float>(sub_layer.anchorPoint.x * sub_sz.width);
-      const auto say = static_cast<float>(sub_layer.anchorPoint.y * sub_sz.height);
-      const nv::host::Mat4 inherited = parent_sublayer_in_child(sub, sax, say);
-      const CATransform3D composed = to_ca((inherited * own_local).about(sax, say));
-      if (!CATransform3DEqualToTransform(sub_layer.sublayerTransform, composed)) sub_layer.sublayerTransform = composed;
-    }
+    for (NvPlatformView *sub in view.subviews) sync_sublayer_transform_on_attach(sub);
   }
+}
+
+void sync_sublayer_transform_on_attach(NvPlatformView *view) {
+  CALayer *sub_layer = view != nil ? view.layer : nil;
+  if (sub_layer == nil || objc_getAssociatedObject(sub_layer, &kPreserve3dFlagKey) == nil) return;
+  NSValue *own_val = objc_getAssociatedObject(sub_layer, &kOwnMat3dKey);
+  const nv::host::Mat4 own_local = own_val != nil ? from_ca(own_val.CATransform3DValue) : nv::host::Mat4::identity();
+  const CGSize sub_sz = untransformed_frame(view).size;
+  const auto sax = static_cast<float>(sub_layer.anchorPoint.x * sub_sz.width);
+  const auto say = static_cast<float>(sub_layer.anchorPoint.y * sub_sz.height);
+  const nv::host::Mat4 inherited = parent_sublayer_in_child(view, sax, say);
+  const CATransform3D composed = to_ca((inherited * own_local).about(sax, say));
+  if (!CATransform3DEqualToTransform(sub_layer.sublayerTransform, composed)) sub_layer.sublayerTransform = composed;
 }
 
 bool view_is_backface_culled(NvPlatformView *view) noexcept {

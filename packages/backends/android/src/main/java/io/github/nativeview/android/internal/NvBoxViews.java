@@ -140,6 +140,7 @@ public final class NvBoxViews {
             final View c = g.getChildAt(i);
             if (c.getVisibility() == View.GONE) continue;
             if (c.getVisibility() != View.VISIBLE && !(c instanceof BoxFrameLayout)) continue;
+            if (c instanceof BoxFrameLayout && ((BoxFrameLayout) c).isBackfaceCulled()) continue;
             final float ox = g.getScrollX() - c.getLeft() - c.getTranslationX();
             final float oy = g.getScrollY() - c.getTop() - c.getTranslationY();
             final float cx = x + ox, cy = y + oy;
@@ -239,6 +240,7 @@ public final class NvBoxViews {
         private boolean clipOverflow;
         private boolean continuousCorners;
         private boolean pointerEventsNone;
+        private boolean backfaceCulled;
         private final NvBorderShapeClip shapeClip = new NvBorderShapeClip();
         private float clipRadiusPx;
         private float clipBorderPx;
@@ -286,6 +288,8 @@ public final class NvBoxViews {
 
         @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
+        public void setBackfaceCulled(boolean culled) { backfaceCulled = culled; }
+        public boolean isBackfaceCulled() { return backfaceCulled; }
 
         @Override
         public void setOnTouchListener(OnTouchListener l) {
@@ -300,7 +304,7 @@ public final class NvBoxViews {
             if (action == MotionEvent.ACTION_DOWN) {
                 touchTarget = null;
                 touchSelf = false;
-                if (getVisibility() == View.GONE) return false;
+                if (getVisibility() == View.GONE || backfaceCulled) return false;
                 final float x = ev.getX();
                 final float y = ev.getY();
                 final boolean inBounds = x >= 0f && y >= 0f && x < getWidth() && y < getHeight();
@@ -376,6 +380,7 @@ public final class NvBoxViews {
         private boolean tryDispatchDownToChild(View child, MotionEvent ev, float x, float y) {
             final int vis = child.getVisibility();
             if (vis == View.GONE || (vis != View.VISIBLE && !(child instanceof BoxFrameLayout))) return false;
+            if (child instanceof BoxFrameLayout && ((BoxFrameLayout) child).isBackfaceCulled()) return false;
             if (!(child instanceof BoxFrameLayout) && isFallbackPointerEventsNone(child)) return false;
             final float ox = getScrollX() - child.getLeft() - child.getTranslationX();
             final float oy = getScrollY() - child.getTop() - child.getTranslationY();

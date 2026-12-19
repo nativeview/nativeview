@@ -1,7 +1,9 @@
 package io.github.nativeview.android
 
+import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
+import io.github.nativeview.android.internal.NvBoxViews
 import io.github.nativeview.android.internal.NvViewTransform
 import io.github.nativeview.host.PackedTable
 import io.github.nativeview.host.Transform2D
@@ -153,5 +155,100 @@ class NvViewTransformTest {
         val values = FloatArray(9)
         v.animationMatrix!!.getValues(values)
         for (x in values) assertTrue(x.isFinite())
+    }
+
+    @Test
+    fun applies3DRotationSignCameraDistanceAndBackfaceCulling() {
+        val s = TestScene(frameId = 1L)
+            .node(2, 1, 0f, 0f, 320f, 240f)
+            .node(3, 2, 20f, 20f, 200f, 120f) // stage with perspective 800
+            .node(4, 3, 20f, 20f, 200f, 120f) // tilted card rx=-16, ry=22
+            .node(5, 3, 20f, 20f, 200f, 120f) // backface-hidden face at ry=180
+        val t = s.table(NvTables.Transform.KEY, NvTables.Transform.WORDS)
+        s.transform(t, 3)
+        s.transform(t, 4)
+        s.transform(t, 5)
+        s.set(t, 3, NvTables.Transform.PERSPECTIVE, 800f)
+        s.set(t, 4, NvTables.Transform.ROTATE_X, -16f)
+            .set(t, 4, NvTables.Transform.ROTATE_Y, 22f)
+        s.set(t, 5, NvTables.Transform.ROTATE_Y, 180f)
+            .set(t, 5, NvTables.Transform.BACKFACE_VISIBILITY, NvTables.Values.BackfaceVisibility.HIDDEN)
+        renderer.apply(s.reader(), host)
+
+        val card = renderer.viewOf(s.id(4))!!
+        assertEquals(-16f, card.rotationX, 1e-4f)
+        assertEquals(22f, card.rotationY, 1e-4f)
+        val dpi = card.resources.displayMetrics.densityDpi.toFloat()
+        assertEquals((800f * 2f / 72f) * dpi, card.cameraDistance, 1f)
+
+        val back = renderer.viewOf(s.id(5))!!
+        assertEquals(View.INVISIBLE, back.visibility)
+        // Even if another pass flips visibility back to VISIBLE, re-applying keeps backface culled.
+        back.visibility = View.VISIBLE
+        val s2 = TestScene(frameId = 2L)
+            .node(2, 1, 0f, 0f, 320f, 240f)
+            .node(3, 2, 20f, 20f, 200f, 120f)
+            .node(4, 3, 20f, 20f, 200f, 120f)
+            .node(5, 3, 20f, 20f, 200f, 120f)
+        val t2 = s2.table(NvTables.Transform.KEY, NvTables.Transform.WORDS)
+        s2.transform(t2, 3); s2.transform(t2, 4); s2.transform(t2, 5)
+        s2.set(t2, 3, NvTables.Transform.PERSPECTIVE, 800f)
+        s2.set(t2, 5, NvTables.Transform.ROTATE_Y, 180f)
+            .set(t2, 5, NvTables.Transform.BACKFACE_VISIBILITY, NvTables.Values.BackfaceVisibility.HIDDEN)
+        renderer.apply(s2.reader(), host)
+        assertEquals(View.INVISIBLE, back.visibility)
+    }
+
+    @Test
+    fun backfaceCulledBoxSkipsTouchDispatchToChildren() {
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val card = NvBoxViews.BoxFrameLayout(activity)
+        val frontFace = NvBoxViews.BoxFrameLayout(activity)
+        val backFace = NvBoxViews.BoxFrameLayout(activity)
+        val frontBtn = FrameLayout(activity)
+        val backBtn = FrameLayout(activity)
+        var frontClicks = 0
+        var backClicks = 0
+        frontBtn.setOnClickListener { frontClicks++ }
+        backBtn.setOnClickListener { backClicks++ }
+        frontFace.addView(frontBtn, FrameLayout.LayoutParams(200, 120))
+        backFace.addView(backBtn, FrameLayout.LayoutParams(200, 120))
+        card.addView(frontFace, FrameLayout.LayoutParams(200, 120))
+        card.addView(backFace, FrameLayout.LayoutParams(200, 120))
+        activity.setContentView(card, FrameLayout.LayoutParams(200, 120))
+        val specW = View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY)
+        val specH = View.MeasureSpec.makeMeasureSpec(120, View.MeasureSpec.EXACTLY)
+        card.measure(specW, specH)
+        card.layout(0, 0, 200, 120)
+
+        val identity = Transform2D()
+        val flipped = Transform2D().apply { rotateY = 180f }
+
+        // 0 deg: front visible, back culled -> tap must hit frontBtn, never backBtn.
+        NvViewTransform.apply(frontFace, identity, 200, 120, 1f, 900f, false, null)
+        NvViewTransform.apply(backFace, flipped, 200, 120, 1f, 900f, true, null)
+        backFace.visibility = View.INVISIBLE
+        val down1 = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 100f, 60f, 0)
+        val up1 = MotionEvent.obtain(0L, 10L, MotionEvent.ACTION_UP, 100f, 60f, 0)
+        assertTrue(card.dispatchTouchEvent(down1))
+        assertTrue(card.dispatchTouchEvent(up1))
+        down1.recycle(); up1.recycle()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(1, frontClicks)
+        assertEquals(0, backClicks)
+
+        // 180 deg: front culled, back visible -> tap must hit backBtn, never frontBtn.
+        NvViewTransform.apply(frontFace, identity, 200, 120, 1f, 900f, true, null)
+        frontFace.visibility = View.INVISIBLE
+        NvViewTransform.apply(backFace, flipped, 200, 120, 1f, 900f, false, null)
+        backFace.visibility = View.VISIBLE
+        val down2 = MotionEvent.obtain(20L, 20L, MotionEvent.ACTION_DOWN, 100f, 60f, 0)
+        val up2 = MotionEvent.obtain(20L, 30L, MotionEvent.ACTION_UP, 100f, 60f, 0)
+        assertTrue(card.dispatchTouchEvent(down2))
+        assertTrue(card.dispatchTouchEvent(up2))
+        down2.recycle(); up2.recycle()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(1, frontClicks)
+        assertEquals(1, backClicks)
     }
 }

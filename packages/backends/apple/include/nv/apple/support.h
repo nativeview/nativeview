@@ -306,6 +306,9 @@ bool set_view_frame(NvPlatformView *_Nullable view, CGRect frame);
 /// view's untransformed box) as `view.layer.transform`, around the layer's anchor point and in
 /// its parent's orientation; identity clears it. Call after `set_view_frame`.
 void set_view_transform(NvPlatformView *_Nullable view, const nv::host::Transform2D &transform);
+/// Re-composes a `preserve-3d` view's `sublayerTransform` against its newly attached superlayer
+/// (O(1) no-op for non-`preserve-3d` views). Call after `addSubview:`.
+void sync_sublayer_transform_on_attach(NvPlatformView *_Nullable view);
 /// Returns `true` when `view`'s layer has `doubleSided == NO` (`backface-visibility: hidden`) and
 /// its accumulated 3D layer transform faces away from the viewer, so hit-testing skips it.
 [[nodiscard]] bool view_is_backface_culled(NvPlatformView *_Nullable view) noexcept;
