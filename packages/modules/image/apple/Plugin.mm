@@ -104,7 +104,15 @@ struct ImagePluginSharedState : std::enable_shared_from_this<ImagePluginSharedSt
       return imm;
     }
     if (src->encoded.empty()) return nil;
-    NSData *enc_data = [NSData dataWithBytes:src->encoded.data() length:src->encoded.size()];
+    /* Zero-copy sub-slice retaining the immutable resource `NSData` for both sync and async decode. */
+    NSData *owner = [bytes copy];
+    const ptrdiff_t offset = src->encoded.data() - static_cast<const uint8_t *>(bytes.bytes);
+    const uint8_t *base = static_cast<const uint8_t *>(owner.bytes) + offset;
+    NSData *enc_data = [[NSData alloc] initWithBytesNoCopy:(void *)base
+                                                    length:src->encoded.size()
+                                               deallocator:^(__unused void *ptr, __unused NSUInteger len) {
+                                                 (void)owner;
+                                               }];
     if (is_tiny_encoded(enc_data)) {
       NvPlatformImage *image = decode_image_data_scaled(enc_data, target_px, fit);
       if (image != nil) {

@@ -127,8 +127,8 @@ NvPlatformImage * _Nullable AppleImageCache::lookup_or_load_encoded(
 #endif
   ReadyBox *b = (async_allowed && on_ready) ? new ReadyBox{[on_ready copy]} : nullptr;
   NvAppleDecodedImage out{};
-  const bool hit = nv_apple_image_cache_lookup_or_load_encoded(
-      core_, key.data(), key.size(), static_cast<const uint8_t *>(data.bytes), data.length,
+  const bool hit = nv_apple_image_cache_lookup_or_load_encoded_cfdata(
+      core_, key.data(), key.size(), (__bridge CFDataRef)data,
       target_px, to_core_fit(fit), async_allowed && b, b ? &ready_cb : nullptr, b, b ? &del_ready : nullptr, &out);
   return hit ? take_decoded(out) : nil;
 }
@@ -169,7 +169,8 @@ NvPlatformImage * _Nullable decode_image_data_scaled(
     size_t * _Nullable out_bytes, uint16_t * _Nullable out_bucket, bool * _Nullable out_is_natural) {
   NvAppleDecodedImage res{};
   if (data && data.length > 0u) {
-    (void)nv_apple_image_decode_data(static_cast<const uint8_t *>(data.bytes), data.length, target_px, to_core_fit(fit), -1, &res);
+    NSData *immutable = [data copy];
+    (void)nv_apple_image_decode_cfdata((__bridge CFDataRef)immutable, target_px, to_core_fit(fit), -1, &res);
   }
   if (out_bytes) *out_bytes = res.byte_count;
   if (out_bucket) *out_bucket = res.bucket_px;

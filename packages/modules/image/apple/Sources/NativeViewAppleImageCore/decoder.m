@@ -291,24 +291,50 @@ bool nv_apple_image_is_tiny_inline_source(const char *src, size_t len) {
     return nv_apple_image_is_tiny_encoded((const uint8_t *)u.data.bytes, u.data.length);
   }
 }
+static CGImageRef _Nullable nv_create_raw_rgba_cfdata(CFDataRef data, uint32_t w, uint32_t h) {
+  const uint64_t exp = (uint64_t)w * (uint64_t)h * 4u;
+  if (!data || !w || !h || w > NV_APPLE_IMAGE_MAX_DIMENSION || h > NV_APPLE_IMAGE_MAX_DIMENSION ||
+      exp > NV_APPLE_IMAGE_MAX_RAW_RGBA_BYTES || (size_t)CFDataGetLength(data) != (size_t)exp) {
+    return NULL;
+  }
+  CGDataProviderRef pr = CGDataProviderCreateWithCFData(data);
+  if (!pr) return NULL;
+  CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+  CGImageRef cg = CGImageCreate(w, h, 8, 32, (size_t)w * 4u, cs,
+                                (CGBitmapInfo)(kCGBitmapByteOrder32Big | (uint32_t)kCGImageAlphaLast),
+                                pr, NULL, true, kCGRenderingIntentDefault);
+  CGColorSpaceRelease(cs);
+  CGDataProviderRelease(pr);
+  return cg;
+}
 CGImageRef nv_apple_image_create_raw_rgba(const uint8_t *bytes, size_t len, uint32_t w, uint32_t h) {
   const uint64_t exp = (uint64_t)w * (uint64_t)h * 4u;
   if (!bytes || !w || !h || w > NV_APPLE_IMAGE_MAX_DIMENSION || h > NV_APPLE_IMAGE_MAX_DIMENSION || exp > NV_APPLE_IMAGE_MAX_RAW_RGBA_BYTES || len != (size_t)exp) return NULL;
   @autoreleasepool {
-    CGDataProviderRef pr = CGDataProviderCreateWithCFData((__bridge CFDataRef)[NSData dataWithBytes:bytes length:len]);
-    if (!pr) return NULL;
-    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    CGImageRef cg = CGImageCreate(w, h, 8, 32, (size_t)w * 4u, cs, (CGBitmapInfo)(kCGBitmapByteOrder32Big | (uint32_t)kCGImageAlphaLast), pr, NULL, true, kCGRenderingIntentDefault);
-    CGColorSpaceRelease(cs); CGDataProviderRelease(pr); return cg;
+    return nv_create_raw_rgba_cfdata((__bridge CFDataRef)[NSData dataWithBytes:bytes length:len], w, h);
+  }
+}
+bool nv_apple_image_decode_cfdata(CFDataRef data, CGSize target, NvAppleImageFit fit, int32_t expB, NvAppleDecodedImage *out) {
+  memset(out, 0, sizeof(*out));
+  if (!data || CFDataGetLength(data) <= 0) return false;
+  @autoreleasepool {
+    /* Zero-copy retain: `CGImageSourceCreateImageAtIndex` may retain the backing `CFDataRef`
+     * for the lifetime of the returned `CGImageRef` (even with `ShouldCacheImmediately: @YES`),
+     * so passing an owned immutable `CFDataRef` avoids copying while remaining memory-safe. */
+    CGImageSourceRef src = nv_data_src((__bridge NSData *)data);
+    if (!src) return false;
+    const bool ok = nv_decode_cg(src, target, fit, expB, out); CFRelease(src); return ok;
   }
 }
 bool nv_apple_image_decode_data(const uint8_t *bytes, size_t len, CGSize target, NvAppleImageFit fit, int32_t expB, NvAppleDecodedImage *out) {
   memset(out, 0, sizeof(*out));
   if (!bytes || !len) return false;
   @autoreleasepool {
-    CGImageSourceRef src = nv_data_src([NSData dataWithBytes:bytes length:len]);
-    if (!src) return false;
-    const bool ok = nv_decode_cg(src, target, fit, expB, out); CFRelease(src); return ok;
+    /* Raw borrowed pointer: ImageIO can retain the CFData past `CFRelease(src)`, so a single
+     * owning `NSData` copy is forced here. Callers that already hold `NSData`/`CFData` must use
+     * `nv_apple_image_decode_cfdata` for zero-copy decode. */
+    NSData *owned = [NSData dataWithBytes:bytes length:len];
+    return nv_apple_image_decode_cfdata((__bridge CFDataRef)owned, target, fit, expB, out);
   }
 }
 bool nv_apple_image_decode_source(const char *src, size_t len, CGSize target, NvAppleImageFit fit, int32_t expB, NvAppleDecodedImage *out) {
@@ -321,12 +347,13 @@ bool nv_apple_image_decode_source(const char *src, size_t len, CGSize target, Nv
       NvDataUri u;
       if (!nv_parse_data_uri(src, len, &u)) return false;
       if ([u.mime isEqualToString:@"image/rgba"]) {
-        CGImageRef cg = (u.hw && u.hh) ? nv_apple_image_create_raw_rgba((const uint8_t *)u.data.bytes, u.data.length, u.rw, u.rh) : NULL;
+        /* `u.data` is already a freshly owned NSData from base64 decode — avoid a 2nd copy. */
+        CGImageRef cg = (u.hw && u.hh) ? nv_create_raw_rgba_cfdata((__bridge CFDataRef)u.data, u.rw, u.rh) : NULL;
         if (!cg) return false;
         const size_t b = CGImageGetBytesPerRow(cg) * CGImageGetHeight(cg);
         *out = (NvAppleDecodedImage){cg, CGSizeMake(u.rw, u.rh), b > 0u ? b : 1u, 0u, true}; return true;
       }
-      return [u.mime hasPrefix:@"image/"] && nv_apple_image_decode_data((const uint8_t *)u.data.bytes, u.data.length, target, fit, expB, out);
+      return [u.mime hasPrefix:@"image/"] && nv_apple_image_decode_cfdata((__bridge CFDataRef)u.data, target, fit, expB, out);
     }
     if (nv_ci_prefix(src, len, "file://")) {
       NSString *s = [[NSString alloc] initWithBytes:src length:len encoding:NSUTF8StringEncoding];
@@ -348,11 +375,11 @@ bool nv_apple_image_decode_source(const char *src, size_t len, CGSize target, Nv
       if (!bytes.length && status == NV_ASSET_NOT_FOUND) {
         bytes = nv_asset_apple_read_remote_in_root(root, src, len, NV_ASSET_DEFAULT_MAX_BYTES);
       }
-      return bytes.length && nv_apple_image_decode_data((const uint8_t *)bytes.bytes, bytes.length, target, fit, expB, out);
+      return bytes.length && nv_apple_image_decode_cfdata((__bridge CFDataRef)bytes, target, fit, expB, out);
     }
     if (nv_ci_prefix(src, len, "http://") || nv_ci_prefix(src, len, "https://")) {
       NSData *bytes = nv_apple_fetch_http_image(src, len);
-      return bytes.length && nv_apple_image_decode_data((const uint8_t *)bytes.bytes, bytes.length, target, fit, expB, out);
+      return bytes.length && nv_apple_image_decode_cfdata((__bridge CFDataRef)bytes, target, fit, expB, out);
     }
   }
   return false;

@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import NativeViewAppleImageCore
 import NativeViewHost
 import NativeViewImageApple
 import NativeViewImageSwiftUI
@@ -270,6 +271,55 @@ final class NvImageCacheRegressionTests: XCTestCase {
         XCTAssertEqual(wakes.count, 1, "a right-sized decode was scheduled")
         let right = try XCTUnwrap(cache.decodedImage(for: url.absoluteString, targetSizePx: small, fit: .contain, asyncAllowed: false))
         XCTAssertEqual(right.bucketPx, 64)
+    }
+
+    func testDecodeDataZeroCopySafeAfterSourceBufferFreedAndCfDataAsyncRetain() throws {
+        // 1. Poison-buffer safety guard: `nv_apple_image_decode_data` uses `dataWithBytesNoCopy:NO`
+        //    and decodes synchronously (`kCGImageSourceShouldCacheImmediately`); poisoning + freeing
+        //    the source buffer immediately after return must never corrupt or UAF the CGImage.
+        for imgType in [UTType.png, UTType.jpeg] {
+            let encoded = makeImageData(width: 128, height: 128, type: imgType)
+            let buf = UnsafeMutablePointer<UInt8>.allocate(capacity: encoded.count)
+            encoded.copyBytes(to: buf, count: encoded.count)
+            var out = NvAppleDecodedImage()
+            let ok = nv_apple_image_decode_data(buf, encoded.count, .zero, NV_APPLE_IMAGE_FIT_NONE, -1, &out)
+            XCTAssertTrue(ok)
+            let cg = try XCTUnwrap(out.image?.takeRetainedValue())
+            buf.initialize(repeating: 0xDE, count: encoded.count)
+            buf.deallocate()
+
+            var pixel = [UInt8](repeating: 0, count: 4)
+            pixel.withUnsafeMutableBytes { raw in
+                let ctx = CGContext(
+                    data: raw.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )!
+                ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+            XCTAssertEqual(pixel[3], 255, "alpha for \(imgType.identifier)")
+            XCTAssertGreaterThan(pixel[2], pixel[0], "decoded blue channel for \(imgType.identifier) must survive source buffer free")
+        }
+
+        // 2. `nv_apple_image_cache_lookup_or_load_encoded_cfdata` decodes asynchronously retaining CFData.
+        let png = makeImageData(width: 128, height: 128)
+        let core = nv_apple_image_cache_create(nil)
+        defer { nv_apple_image_cache_destroy(core) }
+        let nsData = png as NSData
+        let key = "cfdata-zero-copy-test"
+        var imm = NvAppleDecodedImage()
+        let hit = key.utf8CString.withUnsafeBufferPointer { kbuf in
+            nv_apple_image_cache_lookup_or_load_encoded_cfdata(
+                core, kbuf.baseAddress, key.utf8.count, nsData as CFData,
+                CGSize(width: 64, height: 64), NV_APPLE_IMAGE_FIT_CONTAIN,
+                false, nil, nil, nil, &imm
+            )
+        }
+        XCTAssertTrue(hit)
+        let decoded = try XCTUnwrap(imm.image?.takeRetainedValue())
+        XCTAssertGreaterThan(decoded.width, 0)
+        XCTAssertTrue(key.utf8CString.withUnsafeBufferPointer { kbuf in
+            nv_apple_image_cache_contains(core, kbuf.baseAddress, key.utf8.count)
+        })
     }
 }
 

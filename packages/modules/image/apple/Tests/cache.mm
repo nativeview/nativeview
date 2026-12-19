@@ -606,6 +606,34 @@ int main() {
       nv_apple_image_http_cache_clear();
       srv.join();
     }
+
+    // 11. Zero-copy `nv_apple_image_decode_cfdata` + safe raw-pointer `nv_apple_image_decode_data`
+    //     after poisoning/freeing caller buffer.
+    {
+      NSData *png = make_test_png(128, 128, 0x20, 0x40, 0x90);
+      uint8_t *buf = static_cast<uint8_t *>(std::malloc(png.length));
+      std::memcpy(buf, png.bytes, png.length);
+      NvAppleDecodedImage dec{};
+      CHECK(nv_apple_image_decode_data(buf, png.length, CGSizeZero, NV_APPLE_IMAGE_FIT_NONE, -1, &dec));
+      CHECK(dec.image != nullptr);
+      // Poison + free raw caller buffer; CGImageRef must still draw exact pixels cleanly.
+      std::memset(buf, 0xDE, png.length);
+      std::free(buf);
+      uint8_t px[4] = {0, 0, 0, 0};
+      CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+      CGContextRef ctx = CGBitmapContextCreate(px, 1, 1, 8, 4, cs, kCGImageAlphaPremultipliedLast);
+      CGContextDrawImage(ctx, CGRectMake(0, 0, 1, 1), dec.image);
+      CGContextRelease(ctx);
+      CGColorSpaceRelease(cs);
+      CGImageRelease(dec.image);
+      CHECK(px[2] == 0x90 && px[3] == 0xFF);
+
+      // Zero-copy CFData decode retains immutable NSData directly with zero extra copy.
+      NvAppleDecodedImage cfdec{};
+      CHECK(nv_apple_image_decode_cfdata((__bridge CFDataRef)png, CGSizeZero, NV_APPLE_IMAGE_FIT_NONE, -1, &cfdec));
+      CHECK(cfdec.image != nullptr);
+      CGImageRelease(cfdec.image);
+    }
   }
 
   if (gFailures > 0) {

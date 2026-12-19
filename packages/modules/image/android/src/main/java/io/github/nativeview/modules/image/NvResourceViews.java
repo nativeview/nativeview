@@ -173,6 +173,23 @@ final class NvResourceViews {
             return;
         }
 
+        // Fast zero-copy cache hit path for inline encoded bytes: compute the cache key directly
+        // over the DirectByteBuffer slice and skip `src.bytes()` copy whenever already cached.
+        if (src.encoded != null) {
+            final String fastKey = NvBitmapCache.encodedKey(res, src.encoded);
+            final Bitmap hit = cache.getSync(fastKey, reqW, reqH, fit);
+            if (hit != null) {
+                setImageBitmapWithSampling(view, hit, slot.filterBitmap);
+                return;
+            }
+            final byte[] inline = src.bytes();
+            final ImageRequest request = new ImageRequest(this, view, slot, fastKey, inline, null, reqW, reqH, fit, res, reqSeq);
+            final Bitmap immediate = request.issue();
+            if (immediate != null) setImageBitmapWithSampling(view, immediate, slot.filterBitmap);
+            else view.setImageDrawable(null);
+            return;
+        }
+
         final byte[] inline = src.bytes();
         final String url = inline == null ? src.url : null;
         final String cacheKey = inline != null ? NvBitmapCache.encodedKey(res, inline) : url;

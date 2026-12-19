@@ -222,7 +222,7 @@ static void nv_fire_retry(void *raw) {
   return bp ? [self lruTouch:nv_ckey(srcKey, (int32_t)bp)] : nil;
 }
 
-- (bool)resolve:(NSString *)srcKey payload:(const void *)payload plen:(size_t)plen encoded:(bool)encoded
+- (bool)resolve:(NSString *)srcKey payload:(const void *)payload plen:(size_t)plen ownedData:(NSData * _Nullable)ownedData encoded:(bool)encoded
          target:(CGSize)target fit:(NvAppleImageFit)fit async:(bool)async
          waiter:(NvImgWaiter *)waiter out:(NvAppleDecodedImage *)outImm {
   uint16_t needed = 0u; int32_t expB = -1; uint64_t gen = 1u; double deadline = 0.0;
@@ -283,7 +283,8 @@ static void nv_fire_retry(void *raw) {
                             : nv_apple_image_is_tiny_inline_source((const char *)payload, plen);
   if (!async || !waiter || tiny) {
     NvAppleDecodedImage dec = {0};
-    const bool ok = encoded ? nv_apple_image_decode_data((const uint8_t *)payload, plen, target, fit, expB, &dec)
+    const bool ok = encoded ? (ownedData ? nv_apple_image_decode_cfdata((__bridge CFDataRef)[ownedData copy], target, fit, expB, &dec)
+                                         : nv_apple_image_decode_data((const uint8_t *)payload, plen, target, fit, expB, &dec))
                             : nv_apple_image_decode_source((const char *)payload, plen, target, fit, expB, &dec);
     [_lock lock];
     if (!ok || !dec.image) { [self recordFail:reqKey]; [_lock unlock]; return nv_give(outImm, imm, hasImm); }
@@ -304,7 +305,8 @@ static void nv_fire_retry(void *raw) {
   NvImgSlot *ns = [NvImgSlot new]; ns->gen = gen; ns->waiters = [NSMutableArray arrayWithObject:waiter];
   _inFlight[reqKey] = ns; _pendingJobs += 1u; [_lock unlock];
 
-  NSData *copy = [NSData dataWithBytes:payload length:plen];
+  /* When caller already owns an immutable NSData, `[ownedData copy]` is an O(1) retain (0 copies). */
+  NSData *copy = ownedData ? [ownedData copy] : [NSData dataWithBytes:payload length:plen];
   __weak NvImgCacheState *ws = self;
   [_queue addOperationWithBlock:^{
     NvImgCacheState *st = ws; if (!st) return;
@@ -316,7 +318,7 @@ static void nv_fire_retry(void *raw) {
 
     [st->_lock lock]; const bool skip = st->_destroyed || (st->_generation != gen); [st->_lock unlock];
     NvAppleDecodedImage dec = {0};
-    const bool ok = !skip && (encoded ? nv_apple_image_decode_data((const uint8_t *)copy.bytes, copy.length, target, fit, expB, &dec)
+    const bool ok = !skip && (encoded ? nv_apple_image_decode_cfdata((__bridge CFDataRef)copy, target, fit, expB, &dec)
                                       : nv_apple_image_decode_source((const char *)copy.bytes, copy.length, target, fit, expB, &dec));
     NSArray<NvImgWaiter *> *waiters = nil, *woken = nil; NvAppleImageReadyStatus status = NV_APPLE_IMAGE_READY_FAILED; bool notify = false;
     [st->_lock lock];
@@ -355,7 +357,7 @@ struct NvAppleImageCacheCore { void *state; };
 static NvImgCacheState *nv_st(const NvAppleImageCacheCore *c) { return (__bridge NvImgCacheState *)c->state; }
 
 static bool nv_lookup_common(
-    NvAppleImageCacheCore *c, const char *key, size_t klen, const void *payload, size_t plen, bool encoded,
+    NvAppleImageCacheCore *c, const char *key, size_t klen, const void *payload, size_t plen, NSData * _Nullable ownedData, bool encoded,
     CGSize target, NvAppleImageFit fit, bool async, NvAppleImageReadyFn fn, void *ctx, NvAppleImageCtxDestroyFn destroy, NvAppleDecodedImage *outImm) {
   @autoreleasepool {
     NvImgWaiter *w = (fn || destroy) ? [NvImgWaiter new] : nil;
@@ -363,7 +365,7 @@ static bool nv_lookup_common(
     if (!key || !klen || !payload || !plen) return false;
     NSString *k = [[NSString alloc] initWithBytes:key length:klen encoding:NSUTF8StringEncoding];
     if (!k.length) return false;
-    return [nv_st(c) resolve:k payload:payload plen:plen encoded:encoded target:target fit:fit async:async waiter:fn ? w : nil out:outImm];
+    return [nv_st(c) resolve:k payload:payload plen:plen ownedData:ownedData encoded:encoded target:target fit:fit async:async waiter:fn ? w : nil out:outImm];
   }
 }
 
@@ -388,19 +390,26 @@ static void nv_prefetch_noop(void *ctx, NvAppleImageReadyStatus st, const NvAppl
 bool nv_apple_image_cache_lookup_or_load_source(
     NvAppleImageCacheCore *c, const char *src, size_t len, CGSize target, NvAppleImageFit fit, bool async,
     NvAppleImageReadyFn fn, void *ctx, NvAppleImageCtxDestroyFn destroy, NvAppleDecodedImage *outImm) {
-  return nv_lookup_common(c, src, len, src, len, false, target, fit, async, fn, ctx, destroy, outImm);
+  return nv_lookup_common(c, src, len, src, len, nil, false, target, fit, async, fn, ctx, destroy, outImm);
 }
 void nv_apple_image_cache_prefetch_source(
     NvAppleImageCacheCore *c, const char *src, size_t len, CGSize target, NvAppleImageFit fit, float mult) {
   if (!c || !src || !len) return;
   const CGFloat m = (CGFloat)nv_apple_image_clamp_resize_multiplier(mult);
   const CGSize scaled = CGSizeMake(target.width * m, target.height * m);
-  (void)nv_lookup_common(c, src, len, src, len, false, scaled, fit, true, &nv_prefetch_noop, NULL, NULL, NULL);
+  (void)nv_lookup_common(c, src, len, src, len, nil, false, scaled, fit, true, &nv_prefetch_noop, NULL, NULL, NULL);
 }
 bool nv_apple_image_cache_lookup_or_load_encoded(
     NvAppleImageCacheCore *c, const char *key, size_t klen, const uint8_t *bytes, size_t blen, CGSize target, NvAppleImageFit fit,
     bool async, NvAppleImageReadyFn fn, void *ctx, NvAppleImageCtxDestroyFn destroy, NvAppleDecodedImage *outImm) {
-  return nv_lookup_common(c, key, klen, bytes, blen, true, target, fit, async, fn, ctx, destroy, outImm);
+  return nv_lookup_common(c, key, klen, bytes, blen, nil, true, target, fit, async, fn, ctx, destroy, outImm);
+}
+bool nv_apple_image_cache_lookup_or_load_encoded_cfdata(
+    NvAppleImageCacheCore *c, const char *key, size_t klen, CFDataRef data, CGSize target, NvAppleImageFit fit,
+    bool async, NvAppleImageReadyFn fn, void *ctx, NvAppleImageCtxDestroyFn destroy, NvAppleDecodedImage *outImm) {
+  if (!data) return nv_lookup_common(c, key, klen, NULL, 0u, nil, true, target, fit, async, fn, ctx, destroy, outImm);
+  NSData *nsData = (__bridge NSData *)data;
+  return nv_lookup_common(c, key, klen, nsData.bytes, nsData.length, nsData, true, target, fit, async, fn, ctx, destroy, outImm);
 }
 void nv_apple_image_cache_trim(NvAppleImageCacheCore *c, NvAppleMemoryPressureLevel lvl) { @autoreleasepool { [nv_st(c) trim:lvl]; } }
 void nv_apple_image_cache_clear(NvAppleImageCacheCore *c) {

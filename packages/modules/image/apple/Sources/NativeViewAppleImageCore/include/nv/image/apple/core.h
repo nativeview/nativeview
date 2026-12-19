@@ -72,6 +72,7 @@ CGSize nv_apple_image_encoded_natural_size(const uint8_t * _Nullable bytes, size
 bool nv_apple_image_is_tiny_encoded(const uint8_t * _Nullable bytes, size_t len);
 bool nv_apple_image_is_tiny_inline_source(const char * _Nullable src, size_t src_len);
 CGImageRef _Nullable nv_apple_image_create_raw_rgba(const uint8_t * _Nullable bytes, size_t len, uint32_t width, uint32_t height) CF_RETURNS_RETAINED;
+bool nv_apple_image_decode_cfdata(CFDataRef _Nullable data, CGSize target_size_px, NvAppleImageFit fit, int32_t explicit_bucket, NvAppleDecodedImage * _Nonnull out_image);
 bool nv_apple_image_decode_data(const uint8_t * _Nullable bytes, size_t len, CGSize target_size_px, NvAppleImageFit fit, int32_t explicit_bucket, NvAppleDecodedImage * _Nonnull out_image);
 bool nv_apple_image_decode_source(const char * _Nullable src, size_t src_len, CGSize target_size_px, NvAppleImageFit fit, int32_t explicit_bucket, NvAppleDecodedImage * _Nonnull out_image);
 
@@ -86,6 +87,11 @@ void nv_apple_image_cache_prefetch_source(
 void nv_apple_image_http_cache_clear(void);
 bool nv_apple_image_cache_lookup_or_load_encoded(
     NvAppleImageCacheCore * _Nonnull cache, const char * _Nullable key, size_t key_len, const uint8_t * _Nullable bytes, size_t bytes_len,
+    CGSize target_size_px, NvAppleImageFit fit, bool async_allowed, NvAppleImageReadyFn _Nullable on_ready, void * _Nullable ready_ctx, NvAppleImageCtxDestroyFn _Nullable ready_destroy, NvAppleDecodedImage * _Nullable out_immediate);
+/* Zero-copy variant for callers that already hold an immutable `CFDataRef` / `NSData *`:
+ * retains the `CFDataRef` across async decode instead of copying the encoded bytes. */
+bool nv_apple_image_cache_lookup_or_load_encoded_cfdata(
+    NvAppleImageCacheCore * _Nonnull cache, const char * _Nullable key, size_t key_len, CFDataRef _Nullable data,
     CGSize target_size_px, NvAppleImageFit fit, bool async_allowed, NvAppleImageReadyFn _Nullable on_ready, void * _Nullable ready_ctx, NvAppleImageCtxDestroyFn _Nullable ready_destroy, NvAppleDecodedImage * _Nullable out_immediate);
 void nv_apple_image_cache_trim(NvAppleImageCacheCore * _Nonnull cache, NvAppleMemoryPressureLevel level);
 void nv_apple_image_cache_clear(NvAppleImageCacheCore * _Nonnull cache);

@@ -479,4 +479,62 @@ class NvAndroidBitmapCacheTest {
             queuedDeliveries.isEmpty(),
         )
     }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun encodedKeyByteBufferMatchesByteArrayAndInlineLookupSkipsDefensiveClone() {
+        // 1. Zero-copy ByteBuffer key matches byte[] key identically (heap, sliced, and direct).
+        val bmp = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(0xFF4488CC.toInt())
+        }
+        val baos = java.io.ByteArrayOutputStream()
+        assertTrue(bmp.compress(Bitmap.CompressFormat.PNG, 100, baos))
+        // Pad after IEND to make payload 256 KiB so any defensive `.clone()` is unmistakable.
+        val rawPng = baos.toByteArray()
+        val payload = ByteArray(maxOf(256 * 1024, rawPng.size))
+        System.arraycopy(rawPng, 0, payload, 0, rawPng.size)
+
+        val expectedKey = NvBitmapCache.encodedKey(7, payload)
+        val direct = java.nio.ByteBuffer.allocateDirect(payload.size + 8)
+        direct.position(4)
+        direct.put(payload)
+        direct.position(4)
+        direct.limit(4 + payload.size)
+        assertEquals(expectedKey, NvBitmapCache.encodedKey(7, direct.slice()))
+
+        // 2. Cold async miss + 10 inFlight dedup lookups must NOT clone `payload` (would be 11 * 256 KiB = 2.8 MiB).
+        val gated = ManualExecutor()
+        val cache = NvBitmapCache(16 * 1024 * 1024, gated)
+        val fit = NvMediaFitValues.ImageFit.CONTAIN
+        val threadAllocBytes: () -> Long = run {
+            try {
+                val mf = Class.forName("java.lang.management.ManagementFactory")
+                val mx = mf.getMethod("getThreadMXBean").invoke(null)
+                val getter = mx.javaClass.getMethod("getThreadAllocatedBytes", Long::class.javaPrimitiveType)
+                val tid = Thread.currentThread().id
+                getter.isAccessible = true
+                ({ (getter.invoke(mx, tid) as Long) })
+            } catch (_: Throwable) {
+                ({ -1L })
+            }
+        }
+        val allocBefore = threadAllocBytes()
+        val delivered = mutableListOf<Bitmap?>()
+        repeat(11) {
+            cache.lookupOrLoad(null, expectedKey, payload, null, 128, 128, fit, true) { delivered += it }
+        }
+        val allocAfter = threadAllocBytes()
+        if (allocBefore >= 0L && allocAfter >= allocBefore) {
+            val delta = allocAfter - allocBefore
+            assertTrue(
+                "lookupOrLoad must not clone 256 KiB inlineBytes (allocated $delta bytes across 11 calls)",
+                delta < payload.size,
+            )
+        }
+        assertEquals("inFlight dedup must enqueue exactly 1 decode job", 1, gated.submitted)
+        gated.settle()
+        assertEquals(11, delivered.size)
+        assertTrue(delivered.all { it != null })
+        cache.close()
+    }
 }

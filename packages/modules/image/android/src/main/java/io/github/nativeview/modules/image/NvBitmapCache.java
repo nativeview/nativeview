@@ -12,6 +12,7 @@ import io.github.nativeview.host.generated.NvAbi;
 import io.github.nativeview.modules.image.generated.NvImageCacheAbi;
 import io.github.nativeview.modules.image.generated.NvImageCachePolicy;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -156,6 +157,20 @@ public final class NvBitmapCache implements AutoCloseable {
     /** Cache key of an inline {@code ImageSrc::EncodedBytes} resource. */
     public static String encodedKey(int resource, byte[] bytes) {
         return "nv-res://enc/" + resource + "/" + bytes.length + "/" + Arrays.hashCode(bytes);
+    }
+
+    /**
+     * Zero-copy cache key of an inline {@code ImageSrc::EncodedBytes} {@link ByteBuffer}, producing
+     * the exact same key as {@link #encodedKey(int, byte[])} without copying into a {@code byte[]}.
+     */
+    public static String encodedKey(int resource, ByteBuffer encoded) {
+        final int pos = encoded.position();
+        final int lim = encoded.limit();
+        int hash = 1;
+        for (int i = pos; i < lim; i++) {
+            hash = 31 * hash + encoded.get(i);
+        }
+        return "nv-res://enc/" + resource + "/" + (lim - pos) + "/" + hash;
     }
 
     public static int requestedBucket(int reqW, int reqH, int fit) { return NvBitmapDecoder.requestedBucket(reqW, reqH, fit); }
@@ -334,6 +349,10 @@ public final class NvBitmapCache implements AutoCloseable {
      * synchronous callers decode immediately; larger / {@code file://} / {@code asset://} loads run
      * off-UI with {@code applicationContext} only and call {@code onReady} on the main thread with
      * the bitmap, or with {@code null} meaning "request again" (see the class protocol).
+     *
+     * <p>{@code inlineBytes}, when non-null, is treated as immutable read-only bytes owned by the
+     * caller (e.g. freshly decoded from {@link ImageSource#bytes()} or wrapped in
+     * {@code NvImmutableBytes}) and is passed to the decode worker without defensive cloning.
      */
     public Bitmap lookupOrLoad(
             Context context,
@@ -385,7 +404,6 @@ public final class NvBitmapCache implements AutoCloseable {
                 ? bucketKey(srcKey, neededBucket(srcKey, reqW, reqH, fit))
                 : srcKey + "#b?";
         final long expectedGen = generation.get();
-        final byte[] bytesCopy = inlineBytes != null ? inlineBytes.clone() : null;
         final InFlight owner;
         synchronized (inflightLock) {
             if (closed) return null;
@@ -408,7 +426,7 @@ public final class NvBitmapCache implements AutoCloseable {
         try {
             executor.execute(() -> {
                 final NvBitmapDecoder.Decoded decoded = !closed && generation.get() == expectedGen
-                        ? NvBitmapDecoder.decodeScaledSync(appContext, bytesCopy, url, reqW, reqH, fit)
+                        ? NvBitmapDecoder.decodeScaledSync(appContext, inlineBytes, url, reqW, reqH, fit)
                         : null;
                 final List<Consumer<Bitmap>> callbacks;
                 final List<Consumer<Bitmap>> woken;

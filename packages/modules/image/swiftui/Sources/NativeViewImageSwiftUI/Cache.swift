@@ -150,12 +150,10 @@ public enum NvImageDecoder {
         maxEdgePx: Int? = nil
     ) -> NvDecodedImage? {
         var out = NvAppleDecodedImage()
-        let ok = data.withUnsafeBytes { raw in
-            nv_apple_image_decode_data(
-                raw.bindMemory(to: UInt8.self).baseAddress, data.count, targetSizePx, coreFit(fit),
-                maxEdgePx.map { Int32(clamping: $0) } ?? -1, &out
-            )
-        }
+        let ok = nv_apple_image_decode_cfdata(
+            data as CFData, targetSizePx, coreFit(fit),
+            maxEdgePx.map { Int32(clamping: $0) } ?? -1, &out
+        )
         return ok ? takeDecoded(out) : nil
     }
 
