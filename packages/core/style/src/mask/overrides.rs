@@ -92,6 +92,8 @@ pub const OVERRIDE_SCROLL_PADDING: u64 = 1 << 38;
 pub const OVERRIDE_SCROLL_SNAP_ALIGN: u64 = 1 << 39;
 /// Standalone modifier override bit for `Layout::scroll_snap_stop`.
 pub const OVERRIDE_SCROLL_SNAP_STOP: u64 = 1 << 40;
+/// Standalone modifier override bit for `Scroll::axes` (set by `ScrollProps::axes`).
+pub const OVERRIDE_SCROLL_AXES: u64 = 1 << 41;
 
 /// Combined override bits for both overflow axes (`X | Y`).
 pub const OVERRIDE_OVERFLOW_BOTH: u64 = OVERRIDE_OVERFLOW_X | OVERRIDE_OVERFLOW_Y;
@@ -125,7 +127,8 @@ pub const OVERRIDE_SCROLL_EXTRA_BITS: u64 = OVERRIDE_OVERSCROLL_X
     | OVERRIDE_FADING_EDGE_LENGTH
     | OVERRIDE_SCROLL_SNAP_AXIS
     | OVERRIDE_SCROLL_SNAP_STRICTNESS
-    | OVERRIDE_SCROLL_PADDING;
+    | OVERRIDE_SCROLL_PADDING
+    | OVERRIDE_SCROLL_AXES;
 /// Combined extra override bits affecting the `Interaction` table.
 pub const OVERRIDE_INTERACTION_EXTRA_BITS: u64 = OVERRIDE_CURSOR
     | OVERRIDE_CAPTURE_MODE

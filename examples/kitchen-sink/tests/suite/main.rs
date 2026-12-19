@@ -10,6 +10,8 @@ mod native_controls_render;
 mod native_controls_time_stepper;
 #[cfg(not(target_arch = "wasm32"))]
 mod parity_yoga;
+#[cfg(not(target_arch = "wasm32"))]
+mod scroll_snap;
 mod showcase;
 mod shell_v2;
 mod slice2_sections;

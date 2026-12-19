@@ -199,6 +199,9 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                 tag: "4 Layout Engines",
             )
 
+            // Scroll Snapping Showcase (carousel + wheel picker with native platform scroll physics)
+            ScrollSnapShowcase(pseudo: pseudo)
+
             // Tabs Showcase (persisted active_tab)
             DemoStage(
                 test_id: "ks-tabs-card",
@@ -476,9 +479,6 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                     }
                 }
             }
-
-            // Scroll Snapping Showcase (carousel + wheel picker with native platform scroll physics)
-            ScrollSnapShowcase(pseudo: pseudo)
 
             // Layout Observer Showcase (`use_node_rect` + `on_layout` via lazy `ResizeObserver`)
             LayoutObserverShowcase(pseudo: pseudo)

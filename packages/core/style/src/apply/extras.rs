@@ -16,7 +16,7 @@ use crate::mask::overrides::{
     StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_SHADOWS,
     OVERRIDE_CAPTURE_MODE, OVERRIDE_CLIP_PATH, OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH,
     OVERRIDE_IS_GROUP, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y,
-    OVERRIDE_HIT_OUTSET, OVERRIDE_POINTER_EVENTS, OVERRIDE_SCROLL_PADDING,
+    OVERRIDE_HIT_OUTSET, OVERRIDE_POINTER_EVENTS, OVERRIDE_SCROLL_AXES, OVERRIDE_SCROLL_PADDING,
     OVERRIDE_SCROLL_SNAP_AXIS, OVERRIDE_SCROLL_SNAP_STRICTNESS, OVERRIDE_TOUCH_ACTION,
 };
 use crate::{pack_media_query, AnchorStyle, TypedStyle};
@@ -220,8 +220,8 @@ impl TypedStyle {
         overrides: Option<&StyleOverrideMask>,
     ) {
         let ex = self.extra.as_deref();
-        if let Some(e) = ex {
-            if e.overscroll_behavior_x.is_some()
+        let has_scroll_extras = ex.is_some_and(|e| {
+            e.overscroll_behavior_x.is_some()
                 || e.overscroll_behavior_y.is_some()
                 || e.overflow_anchor.is_some()
                 || e.fading_edge_length.is_some()
@@ -231,9 +231,14 @@ impl TypedStyle {
                 || e.scroll_padding_right.is_some()
                 || e.scroll_padding_bottom.is_some()
                 || e.scroll_padding_left.is_some()
-            {
-                self.apply_scroll_extras(tx, node, overrides);
-            }
+        });
+        let has_overflow_axes_sync = self.overflow.is_some()
+            && overrides.is_none_or(|o| o.extra & OVERRIDE_SCROLL_AXES == 0)
+            && tx.store().has::<Scroll>(node);
+        if has_scroll_extras || has_overflow_axes_sync {
+            self.apply_scroll_extras(tx, node, overrides);
+        }
+        if let Some(e) = ex {
             if let Some(tf) = e.transform
                 && overrides.is_none_or(|o| !o.has_transform())
             {
@@ -268,61 +273,51 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
-        let Some(ref extra) = self.extra else {
-            return;
-        };
+        let extra = self.extra.as_deref();
         let ov_extra = overrides.map_or(0, |o| o.extra);
-        let write_ox = extra
-            .overscroll_behavior_x
-            .filter(|_| ov_extra & OVERRIDE_OVERSCROLL_X == 0);
-        let write_oy = extra
-            .overscroll_behavior_y
-            .filter(|_| ov_extra & OVERRIDE_OVERSCROLL_Y == 0);
-        let write_oa = extra
-            .overflow_anchor
-            .filter(|_| ov_extra & OVERRIDE_OVERFLOW_ANCHOR == 0);
-        let write_fe = extra
-            .fading_edge_length
-            .filter(|_| ov_extra & OVERRIDE_FADING_EDGE_LENGTH == 0);
-        let write_sa = extra
-            .scroll_snap_axis
-            .filter(|_| ov_extra & OVERRIDE_SCROLL_SNAP_AXIS == 0);
-        let write_ss = extra
-            .scroll_snap_strictness
-            .filter(|_| ov_extra & OVERRIDE_SCROLL_SNAP_STRICTNESS == 0);
+        let write_ox = extra.and_then(|e| e.overscroll_behavior_x).filter(|_| ov_extra & OVERRIDE_OVERSCROLL_X == 0);
+        let write_oy = extra.and_then(|e| e.overscroll_behavior_y).filter(|_| ov_extra & OVERRIDE_OVERSCROLL_Y == 0);
+        let write_oa = extra.and_then(|e| e.overflow_anchor).filter(|_| ov_extra & OVERRIDE_OVERFLOW_ANCHOR == 0);
+        let write_fe = extra.and_then(|e| e.fading_edge_length).filter(|_| ov_extra & OVERRIDE_FADING_EDGE_LENGTH == 0);
+        let write_sa = extra.and_then(|e| e.scroll_snap_axis).filter(|_| ov_extra & OVERRIDE_SCROLL_SNAP_AXIS == 0);
+        let write_ss = extra.and_then(|e| e.scroll_snap_strictness).filter(|_| ov_extra & OVERRIDE_SCROLL_SNAP_STRICTNESS == 0);
         let allow_sp = ov_extra & OVERRIDE_SCROLL_PADDING == 0;
-        let write_spt = extra.scroll_padding_top.filter(|_| allow_sp);
-        let write_spr = extra.scroll_padding_right.filter(|_| allow_sp);
-        let write_spb = extra.scroll_padding_bottom.filter(|_| allow_sp);
-        let write_spl = extra.scroll_padding_left.filter(|_| allow_sp);
-        if write_ox.is_none()
-            && write_oy.is_none()
-            && write_oa.is_none()
-            && write_fe.is_none()
-            && write_sa.is_none()
-            && write_ss.is_none()
-            && write_spt.is_none()
-            && write_spr.is_none()
-            && write_spb.is_none()
-            && write_spl.is_none()
-        {
+        let write_spt = extra.and_then(|e| e.scroll_padding_top).filter(|_| allow_sp);
+        let write_spr = extra.and_then(|e| e.scroll_padding_right).filter(|_| allow_sp);
+        let write_spb = extra.and_then(|e| e.scroll_padding_bottom).filter(|_| allow_sp);
+        let write_spl = extra.and_then(|e| e.scroll_padding_left).filter(|_| allow_sp);
+        let has_any_extra = write_ox.is_some()
+            || write_oy.is_some()
+            || write_oa.is_some()
+            || write_fe.is_some()
+            || write_sa.is_some()
+            || write_ss.is_some()
+            || write_spt.is_some()
+            || write_spr.is_some()
+            || write_spb.is_some()
+            || write_spl.is_some();
+        let allow_axes = ov_extra & OVERRIDE_SCROLL_AXES == 0;
+        let has_scroll = tx.store().has::<Scroll>(node);
+        let derived_axes = (allow_axes && (!has_scroll || self.overflow.is_some()))
+            .then(|| {
+                tx.store().try_row::<Visual>(node).and_then(|v| {
+                    let sx = matches!(v.overflow_x(), Overflow::Scroll | Overflow::Auto);
+                    let sy = matches!(v.overflow_y(), Overflow::Scroll | Overflow::Auto);
+                    match (sx, sy) {
+                        (true, true) => Some(ScrollAxes::Both),
+                        (true, false) => Some(ScrollAxes::Horizontal),
+                        (false, true) => Some(ScrollAxes::Vertical),
+                        (false, false) => None,
+                    }
+                })
+            })
+            .flatten();
+        if !has_any_extra && !(has_scroll && derived_axes.is_some()) {
             return;
         }
-        let derived_axes = (!tx.store().has::<Scroll>(node)).then(|| {
-            tx.store().try_row::<Visual>(node).and_then(|v| {
-                let sx = matches!(v.overflow_x(), Overflow::Scroll | Overflow::Auto);
-                let sy = matches!(v.overflow_y(), Overflow::Scroll | Overflow::Auto);
-                match (sx, sy) {
-                    (true, true) => Some(ScrollAxes::Both),
-                    (true, false) => Some(ScrollAxes::Horizontal),
-                    (false, true) => Some(ScrollAxes::Vertical),
-                    (false, false) => None,
-                }
-            })
-        });
-        if tx.store().has::<Scroll>(node) || matches!(derived_axes, Some(Some(_))) {
+        if has_scroll || derived_axes.is_some() {
             let mut sc = tx.edit::<Scroll>(node);
-            if let Some(Some(axes)) = derived_axes { sc = sc.axes(axes); }
+            if let Some(axes) = derived_axes { sc = sc.axes(axes); }
             if let Some(ox) = write_ox { sc = sc.overscroll_behavior_x(ox); }
             if let Some(oy) = write_oy { sc = sc.overscroll_behavior_y(oy); }
             if let Some(oa) = write_oa { sc = sc.overflow_anchor(oa); }

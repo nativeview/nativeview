@@ -6002,6 +6002,7 @@ dependencies = [
  "nativeview-progress-web",
  "nativeview-reactive",
  "nativeview-router",
+ "nativeview-scroll-physics",
  "nativeview-segmented-control",
  "nativeview-segmented-control-skia",
  "nativeview-segmented-control-web",
