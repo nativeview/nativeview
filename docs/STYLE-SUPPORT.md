@@ -85,7 +85,7 @@ All examples in this file are verified mechanically by `packages/core/style-synt
 | Decoration & case | `underline` `line-through` `no-underline` `overline` `uppercase` `lowercase` `capitalize` `normal-case` |
 | Wrapping, truncation & selection | `whitespace-normal` `whitespace-nowrap` `whitespace-pre` `whitespace-pre-line` `whitespace-pre-wrap` `whitespace-break-spaces` `break-normal` `break-words` `break-all` `break-keep` `truncate` `select-none` `select-text` `select-all` `select-auto` |
 
-### Effects, Overflow, Interaction, 2D Transforms & Visibility
+### Effects, Overflow, Interaction, 2D/3D Transforms & Visibility
 
 | Feature | Examples |
 | :--- | :--- |
@@ -96,7 +96,8 @@ All examples in this file are verified mechanically by `packages/core/style-synt
 | Overflow & overscroll | `overflow-auto` `overflow-hidden` `overflow-clip` `overflow-visible` `overflow-scroll` `overflow-x-auto` `overflow-y-hidden` `overscroll-auto` `overscroll-contain` `overscroll-none` `overscroll-x-contain` `overscroll-y-none` |
 | Cursor | `cursor-auto` `cursor-default` `cursor-pointer` `cursor-text` `cursor-grab` `cursor-grabbing` `cursor-not-allowed` `cursor-col-resize` `cursor-row-resize` `cursor-wait` `cursor-move` `cursor-crosshair` |
 | Pointer & touch policy | `pointer-events-none` `pointer-events-auto` `touch-auto` `touch-none` `touch-pan-x` `touch-pan-y` `touch-manipulation` `touch-pinch-zoom` |
-| 2D transforms | `scale-95` `scale-110` `scale-x-90` `scale-y-105` `-scale-100` `scale-[1.15]` `rotate-45` `-rotate-90` `rotate-[12deg]` `translate-x-4` `-translate-y-2` `translate-x-1/2` `translate-y-[12px]` |
+| 2D & 3D transforms | `scale-95` `scale-110` `scale-x-90` `scale-y-105` `-scale-100` `scale-[1.15]` `rotate-45` `-rotate-90` `rotate-[12deg]` `rotate-x-45` `-rotate-x-12` `rotate-y-180` `-rotate-y-[30deg]` `rotate-z-90` `translate-x-4` `-translate-y-2` `translate-x-1/2` `translate-y-[12px]` `translate-z-4` `-translate-z-[24px]` |
+| Perspective & 3D context | `perspective-dramatic` `perspective-near` `perspective-normal` `perspective-midrange` `perspective-distant` `perspective-none` `perspective-500` `perspective-[800px]` `perspective-origin-center` `perspective-origin-top-left` `transform-3d` `transform-flat` `backface-hidden` `backface-visible` |
 | Transform origin | `origin-center` `origin-top` `origin-top-right` `origin-right` `origin-bottom-right` `origin-bottom` `origin-bottom-left` `origin-left` `origin-top-left` |
 | Visibility & isolation | `visible` `invisible` `collapse` `isolate` `isolation-auto` |
 
@@ -253,7 +254,6 @@ These CSS features are intentionally outside the compile-time styling subset:
 - **Runtime CSS selector matching and runtime `var()` re-parsing**: All utility parsing happens at compile time; runtime state cascades evaluate fixed bitmasks in `StyleCascade` and `InteractionTracker`.
 - **Runtime string class merging (`tailwind-merge`)**: Compose conditional styles using typed tuples or `TypedStyle::merge` bitmask last-writer-wins.
 - **Legacy document flow layouts**: CSS floats (`float-*`, `clear-*`), HTML table layout (`table-auto`, `table-fixed`), and multi-column flow (`columns-*`).
-- **3D perspective transforms**: Only 2D affine transforms (`translate`, `scale`, `rotate`, `origin`) are in the core transform table.
 - **Arbitrary DOM selector combinators**: `peer-*`, `has-[...]`, `not-[...]`, and child combinators (`*:...`) are not supported; use explicit `group-*` / `group-*/<name>` and semantic state flags.
 
 ```unsupported
@@ -261,7 +261,6 @@ float-left
 clear-both
 table-auto
 columns-2
-perspective-500
 peer-checked:bg-primary
 has-[input]:border-primary
 ```

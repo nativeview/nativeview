@@ -568,14 +568,6 @@ pub fn write_interaction_css(inter: InteractionRef<'_>, out: &mut String) {
 
 /// Appends CSS `transform` and `transform-origin` declarations for `tf` into `out`.
 pub fn write_transform_css(tf: nativeview_tables::tables::TransformRef<'_>, out: &mut String) {
-    let tf = nativeview_tables::transform::Transform2D {
-        translate_x: tf.translate_x(),
-        translate_y: tf.translate_y(),
-        scale_x: tf.scale_x(),
-        scale_y: tf.scale_y(),
-        rotate_deg: tf.rotate_deg(),
-        origin_x: tf.origin_x(),
-        origin_y: tf.origin_y(),
-    };
+    let tf = nativeview_tables::transform::Transform2D::from_ref(tf);
     crate::css::write_transform_decls(&tf, false, out);
 }

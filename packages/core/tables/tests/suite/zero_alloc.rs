@@ -113,6 +113,19 @@ fn transforms_gradients_patch_views_and_row_patches_allocate_zero_bytes() {
             let p = affine_map_point(&m, 50.0, 25.0);
             let _ = black_box(affine_inverse_map_point(&m, p.0, p.1));
 
+            // 3D projective Mat4 composition, backface culling, and unprojection (0 allocs).
+            let t3d = Transform2D::perspective(800.0)
+                .with_rotate_x(15.0)
+                .with_rotate_y(45.0)
+                .with_translate_z(20.0)
+                .preserve_3d()
+                .backface_hidden();
+            let m3 = black_box(&t3d).to_surface_matrix_3d(10.0, 20.0, 200.0, 120.0);
+            let _ = black_box(m3.is_backface(110.0, 80.0));
+            if let Some((sx, sy)) = m3.map_point_2d(110.0, 80.0) {
+                let _ = black_box(m3.unproject_point_2d(sx, sy));
+            }
+
             for i in 0..8 {
                 let c = sample_normalized_stops(black_box(&stops), i as f32 / 7.0);
                 sum = sum.wrapping_add(u64::from(c.to_u32()));

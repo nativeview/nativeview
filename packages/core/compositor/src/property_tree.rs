@@ -76,7 +76,10 @@ pub(crate) const TF_IS_STICKY: u8 = 1 << 1;
 pub(crate) const TF_IS_TOP_LAYER: u8 = 1 << 2;
 pub(crate) const TF_SHOW_SCROLLBARS: u8 = 1 << 3;
 
-/// Hot transform, layout origin, and sticky-offset property node (strictly `Copy` POD, <= 64 B).
+/// Sentinel [`TransformNode::transform_idx`] value indicating identity (no sparse transform slot).
+pub const TRANSFORM_SLOT_NONE: u16 = u16::MAX;
+
+/// Hot transform, layout origin, and sticky-offset property node (strictly `Copy` POD, <= 32 B).
 #[derive(Debug, Clone, Copy)]
 pub struct TransformNode {
     /// Unscrolled layout X origin in world coordinates.
@@ -93,8 +96,8 @@ pub struct TransformNode {
     pub sticky_y: f32,
     /// Optional sparse index into [`PropertyTrees::scrolls`] (`ScrollPropIdx::NONE` if non-scroll).
     pub scroll_idx: ScrollPropIdx,
-    /// Local 2D affine transform around the node's transform origin.
-    pub local_transform: Transform2D,
+    /// Sparse index into [`PropertyTrees::transform_slots`] ([`TRANSFORM_SLOT_NONE`] when identity).
+    pub transform_idx: u16,
     /// Packed `TF_*` property bitflags.
     pub flags: u8,
 }
@@ -109,14 +112,14 @@ impl Default for TransformNode {
             sticky_x: 0.0,
             sticky_y: 0.0,
             scroll_idx: ScrollPropIdx::NONE,
-            local_transform: Transform2D::IDENTITY,
+            transform_idx: TRANSFORM_SLOT_NONE,
             flags: 0,
         }
     }
 }
 
 impl TransformNode {
-    /// Returns `true` if a non-identity 2D transform is active on this node.
+    /// Returns `true` if a non-identity 2D/3D transform is active on this node.
     #[inline]
     pub const fn has_transform(&self) -> bool {
         (self.flags & TF_HAS_TRANSFORM) != 0
@@ -145,21 +148,6 @@ impl TransformNode {
     pub const fn size_eq(&self, rect: LayoutRect) -> bool {
         self.width.to_bits() == rect.width.to_bits()
             && self.height.to_bits() == rect.height.to_bits()
-    }
-
-    /// Sets or clears `local_transform` and synchronizes the internal transform flag.
-    #[inline]
-    pub fn set_transform(&mut self, tf: Option<Transform2D>) {
-        match tf {
-            Some(t) if !t.is_identity() => {
-                self.local_transform = t;
-                self.flags |= TF_HAS_TRANSFORM;
-            }
-            _ => {
-                self.local_transform = Transform2D::IDENTITY;
-                self.flags &= !TF_HAS_TRANSFORM;
-            }
-        }
     }
 }
 
@@ -316,7 +304,7 @@ pub fn outline_outset_px_of(style: &nativeview_engine::snapshots::VisualSnapshot
     }
 }
 
-const _: () = assert!(std::mem::size_of::<TransformNode>() <= 64);
+const _: () = assert!(std::mem::size_of::<TransformNode>() <= 32);
 const _: () = assert!(std::mem::size_of::<ScrollPropertyNode>() <= 40);
 const _: () = assert!(std::mem::size_of::<ClipNode>() <= 8);
 const _: () = assert!(std::mem::size_of::<EffectNode>() <= 12);
@@ -332,6 +320,10 @@ pub struct PropertyTrees {
     pub effects: Vec<EffectNode>,
     /// Sparse scroll state referenced by `TransformNode::scroll_idx`.
     pub scrolls: Vec<ScrollPropertyNode>,
+    /// Sparse non-identity 2D/3D transforms referenced by `TransformNode::transform_idx`.
+    pub transform_slots: Vec<Transform2D>,
+    /// Recycled `transform_slots` indices freed when a node returns to identity or resets.
+    pub free_transform_slots: Vec<u16>,
     /// Sparse `clip-path` / `border-shape` slots referenced by `ClipNode::clip_path_idx`.
     pub clip_slots: Vec<ClipSlot>,
     /// Recycled `clip_slots` indices freed when both shapes clear or a chunk resets.
@@ -353,12 +345,70 @@ impl PropertyTrees {
         self.clips.clear();
         self.effects.clear();
         self.scrolls.clear();
+        self.transform_slots.clear();
+        self.free_transform_slots.clear();
         self.clip_slots.clear();
         self.free_clip_slots.clear();
         self.filter_slots.clear();
         self.free_filter_slots.clear();
         self.sticky_chunks.clear();
         self.top_layer_chunks.clear();
+    }
+
+    /// Returns the sparse non-identity [`Transform2D`] of `tf`, or `None` when identity.
+    #[inline]
+    pub fn local_transform(&self, tf: &TransformNode) -> Option<Transform2D> {
+        if tf.transform_idx == TRANSFORM_SLOT_NONE {
+            None
+        } else {
+            self.transform_slots.get(usize::from(tf.transform_idx)).copied()
+        }
+    }
+
+    /// Returns the sparse [`Transform2D`] of `tf`, or [`Transform2D::IDENTITY`] when unset.
+    #[inline]
+    pub fn local_transform_or_identity(&self, tf: &TransformNode) -> Transform2D {
+        self.local_transform(tf).unwrap_or(Transform2D::IDENTITY)
+    }
+
+    /// Stores or clears `next` in `transform_slots` and updates `tf.transform_idx` + `TF_HAS_TRANSFORM`.
+    #[inline]
+    pub fn set_transform_slot(
+        slots: &mut Vec<Transform2D>,
+        free: &mut Vec<u16>,
+        tf: &mut TransformNode,
+        next: Option<Transform2D>,
+    ) {
+        let active = next.filter(|t| !t.is_identity());
+        let idx = tf.transform_idx;
+        match active {
+            None => {
+                if idx != TRANSFORM_SLOT_NONE {
+                    if let Some(slot) = slots.get_mut(usize::from(idx)) {
+                        *slot = Transform2D::IDENTITY;
+                        free.push(idx);
+                    }
+                    tf.transform_idx = TRANSFORM_SLOT_NONE;
+                }
+                tf.flags &= !TF_HAS_TRANSFORM;
+            }
+            Some(val) => {
+                if idx != TRANSFORM_SLOT_NONE
+                    && let Some(slot) = slots.get_mut(usize::from(idx))
+                {
+                    *slot = val;
+                } else if let Some(reused) = free.pop()
+                    && let Some(slot) = slots.get_mut(usize::from(reused))
+                {
+                    *slot = val;
+                    tf.transform_idx = reused;
+                } else if slots.len() < usize::from(TRANSFORM_SLOT_NONE) {
+                    tf.transform_idx = slots.len() as u16;
+                    slots.push(val);
+                }
+                tf.flags |= TF_HAS_TRANSFORM;
+            }
+        }
     }
 
     /// Looks up the sparse [`BoxShape`] for `idx`, returning `None` when unset or out of range.
@@ -490,6 +540,13 @@ impl PropertyTrees {
     #[inline]
     pub fn reset_slot(&mut self, cidx: ChunkIdx) {
         let i = cidx.index();
+        let old_tf = self.transforms[i].transform_idx;
+        if old_tf != TRANSFORM_SLOT_NONE
+            && let Some(slot) = self.transform_slots.get_mut(usize::from(old_tf))
+        {
+            *slot = Transform2D::IDENTITY;
+            self.free_transform_slots.push(old_tf);
+        }
         let old_clip = self.clips[i].clip_path_idx;
         if old_clip != CLIP_PATH_NONE
             && let Some(slot) = self.clip_slots.get_mut(old_clip as usize)

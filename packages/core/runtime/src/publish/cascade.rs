@@ -6,9 +6,10 @@
 
 use nativeview_abi::NodeId;
 use nativeview_engine::{
-    NodePublishOverride, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS, OVERRIDE_RESOURCES,
-    OVERRIDE_OPACITY, OVERRIDE_ROTATE_DEG, OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y, OVERRIDE_TRANSFORM,
-    OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y,
+    NodePublishOverride, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS,
+    OVERRIDE_OPACITY, OVERRIDE_PERSPECTIVE, OVERRIDE_RESOURCES, OVERRIDE_ROTATE_DEG,
+    OVERRIDE_ROTATE_X, OVERRIDE_ROTATE_Y, OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y, OVERRIDE_TRANSFORM,
+    OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y, OVERRIDE_TRANSLATE_Z,
 };
 use nativeview_layout::{DynLayoutEngine, LaidOutScene, StyleCascade};
 use nativeview_store::{prop_written, NodeStore, NvTable, Rgba};
@@ -255,6 +256,14 @@ pub(super) fn patch_transform_motion(row: &mut [u32], entry: &NodePublishOverrid
         patch_row_prop(row, Transform::ROTATE_DEG, tf.rotate_deg);
         patch_row_prop(row, Transform::ORIGIN_X, tf.origin_x);
         patch_row_prop(row, Transform::ORIGIN_Y, tf.origin_y);
+        patch_row_prop(row, Transform::ROTATE_X, tf.rotate_x);
+        patch_row_prop(row, Transform::ROTATE_Y, tf.rotate_y);
+        patch_row_prop(row, Transform::TRANSLATE_Z, tf.translate_z);
+        patch_row_prop(row, Transform::PERSPECTIVE, tf.perspective);
+        patch_row_prop(row, Transform::PERSPECTIVE_ORIGIN_X, tf.perspective_origin_x);
+        patch_row_prop(row, Transform::PERSPECTIVE_ORIGIN_Y, tf.perspective_origin_y);
+        patch_row_prop(row, Transform::TRANSFORM_STYLE, tf.transform_style);
+        patch_row_prop(row, Transform::BACKFACE_VISIBILITY, tf.backface_visibility);
     } else {
         if (m & OVERRIDE_TRANSLATE_X) != 0 {
             patch_row_prop(row, Transform::TRANSLATE_X, tf.translate_x);
@@ -270,6 +279,18 @@ pub(super) fn patch_transform_motion(row: &mut [u32], entry: &NodePublishOverrid
         }
         if (m & OVERRIDE_ROTATE_DEG) != 0 {
             patch_row_prop(row, Transform::ROTATE_DEG, tf.rotate_deg);
+        }
+        if (m & OVERRIDE_ROTATE_X) != 0 {
+            patch_row_prop(row, Transform::ROTATE_X, tf.rotate_x);
+        }
+        if (m & OVERRIDE_ROTATE_Y) != 0 {
+            patch_row_prop(row, Transform::ROTATE_Y, tf.rotate_y);
+        }
+        if (m & OVERRIDE_TRANSLATE_Z) != 0 {
+            patch_row_prop(row, Transform::TRANSLATE_Z, tf.translate_z);
+        }
+        if (m & OVERRIDE_PERSPECTIVE) != 0 {
+            patch_row_prop(row, Transform::PERSPECTIVE, tf.perspective);
         }
     }
 }

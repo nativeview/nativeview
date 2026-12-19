@@ -393,12 +393,17 @@ impl CompositorScene {
                 (prev_tf.width, prev_tf.height, true)
             };
             let was_has_tf = prev_tf.has_transform();
+            let prev_local_tf = self.props.local_transform(&prev_tf);
             let is_top_layer = prev_tf.is_top_layer();
-            let eff_tf = env.frame_hooks.resolve_transform(
-                id,
-                env.layout_scene.effective_transform(env.store, id),
-            );
-            new_tf.set_transform(eff_tf);
+            let eff_tf = env
+                .frame_hooks
+                .resolve_transform(id, env.layout_scene.effective_transform(env.store, id))
+                .filter(|t| !t.is_identity());
+            if eff_tf.is_some() {
+                new_tf.flags |= crate::property_tree::TF_HAS_TRANSFORM;
+            } else {
+                new_tf.flags &= !crate::property_tree::TF_HAS_TRANSFORM;
+            }
 
             let is_contents = style_src.is_display_contents(env.store, id);
             let now_clips = if !is_layout {
@@ -484,7 +489,7 @@ impl CompositorScene {
                 }
             }
 
-            let tf_changed = prev_tf.local_transform != new_tf.local_transform
+            let tf_changed = prev_local_tf != eff_tf
                 || was_has_tf != new_tf.has_transform()
                 || prev_tf.sticky_x.to_bits() != new_tf.sticky_x.to_bits()
                 || prev_tf.sticky_y.to_bits() != new_tf.sticky_y.to_bits()
@@ -516,6 +521,12 @@ impl CompositorScene {
                 self.record_chunk_damage(cidx, damage);
             }
 
+            PropertyTrees::set_transform_slot(
+                &mut self.props.transform_slots,
+                &mut self.props.free_transform_slots,
+                &mut new_tf,
+                eff_tf,
+            );
             self.props.transforms[ci] = new_tf;
             let clip = &mut self.props.clips[ci];
             clip.radius = new_radius;

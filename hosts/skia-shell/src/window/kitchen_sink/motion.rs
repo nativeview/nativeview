@@ -91,8 +91,8 @@ fn painted(s: &Session, id: &str) -> (f32, f32) {
     let n = node(s, id).unwrap_or_else(|| panic!("{id}"));
     s.backend()
         .scene()
-        .transform_for_node(n)
-        .map_or((0.0, 1.0), |t| (t.local_transform.translate_x, t.local_transform.scale_y))
+        .local_transform_for_node(n)
+        .map_or((0.0, 1.0), |t| (t.translate_x, t.scale_y))
 }
 
 fn save_png(s: &mut Session, name: &str) {

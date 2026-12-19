@@ -227,7 +227,9 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         }
     }
 
-    /// Populates `TransformNode`, `ClipNode`, `EffectNode`, and (sparsely) `scrolls` for `id`.
+    /// Populates `TransformNode`, `ClipNode`, `EffectNode`, and (sparsely) `scrolls` for `id`,
+    /// returning the resolved non-identity local transform (if any) so callers can compare/damage
+    /// before committing it via [`PropertyTrees::set_transform_slot`].
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn fill_property_nodes(
         &self,
@@ -243,7 +245,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         free_clip_slots: &mut Vec<u16>,
         filter_slots: &mut Vec<FilterSlot>,
         free_filter_slots: &mut Vec<u16>,
-    ) {
+    ) -> Option<Transform2D> {
         let style_src = CompositorStackingStyleSource::new(self.layout_scene, self.frame_hooks);
         let top_layer_box = self.top_layer_box(id);
         let (stx, sty, eff_w, eff_h, is_sticky) = if let Some(tl) = top_layer_box {
@@ -254,7 +256,8 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         };
         let effective_tf = self
             .frame_hooks
-            .resolve_transform(id, self.layout_scene.effective_transform(self.store, id));
+            .resolve_transform(id, self.layout_scene.effective_transform(self.store, id))
+            .filter(|t| !t.is_identity());
 
         let has_scroll_table = self.store.has::<Scroll>(id);
         let scroll_idx = if has_scroll_table || style_src.is_scrollable(self.store, id) {
@@ -273,13 +276,8 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         tf_node.sticky_y = sty;
         tf_node.scroll_idx = scroll_idx;
         tf_node.flags = 0;
-        if let Some(t) = effective_tf
-            && !t.is_identity()
-        {
-            tf_node.local_transform = t;
+        if effective_tf.is_some() {
             tf_node.flags |= TF_HAS_TRANSFORM;
-        } else {
-            tf_node.local_transform = Transform2D::IDENTITY;
         }
         if is_sticky {
             tf_node.flags |= TF_IS_STICKY;
@@ -312,6 +310,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         effect_node.paint_outset_px = outline_outset_px_of(style).saturating_add(filters.outset_px());
         effect_node.effective_hidden = effective_hidden;
         PropertyTrees::set_filter_slot(filter_slots, free_filter_slots, effect_node, filters);
+        effective_tf
     }
 
     /// Re-emits all node-local shadow and body paint ops for `meta` into `arenas`.

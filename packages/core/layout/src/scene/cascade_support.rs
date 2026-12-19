@@ -110,32 +110,17 @@ pub(crate) struct OverlayBoxLayout {
 }
 
 #[inline]
-pub(crate) fn transform_from_words(store: &NodeStore, words: &[Word; 7]) -> Option<Transform2D> {
-    let t = store.row_from_words::<TransformTable>(words);
-    let tf = Transform2D {
-        translate_x: t.translate_x(),
-        translate_y: t.translate_y(),
-        scale_x: t.scale_x(),
-        scale_y: t.scale_y(),
-        rotate_deg: t.rotate_deg(),
-        origin_x: t.origin_x(),
-        origin_y: t.origin_y(),
-    };
+pub(crate) fn transform_from_words(
+    store: &NodeStore,
+    words: &[Word; nativeview_tables::tables::TRANSFORM_WORDS],
+) -> Option<Transform2D> {
+    let tf = Transform2D::from_ref(store.row_from_words::<TransformTable>(words));
     (!tf.is_identity()).then_some(tf)
 }
 
 #[inline]
 pub(crate) fn transform_of_row(store: &NodeStore, id: NodeId) -> Option<Transform2D> {
-    let t = store.try_row::<TransformTable>(id)?;
-    let tf = Transform2D {
-        translate_x: t.translate_x(),
-        translate_y: t.translate_y(),
-        scale_x: t.scale_x(),
-        scale_y: t.scale_y(),
-        rotate_deg: t.rotate_deg(),
-        origin_x: t.origin_x(),
-        origin_y: t.origin_y(),
-    };
+    let tf = Transform2D::from_ref(store.try_row::<TransformTable>(id)?);
     (!tf.is_identity()).then_some(tf)
 }
 

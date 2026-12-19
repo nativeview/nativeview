@@ -12,11 +12,11 @@ use crate::interaction::CursorKind;
 use crate::layout_ext::{sanitize, GridTrackPlacement, LayoutDirection, PositionMode};
 use crate::style_layers::dim_to_length;
 use crate::tables::{
-    AlignSelf, ColorSchemeHint, ContainerType, CornerCurve, Direction,
+    AlignSelf, BackfaceVisibility, ColorSchemeHint, ContainerType, CornerCurve, Direction,
     Display, FlexWrap, FontStyle, GridItem, GridLayout, Interaction, Isolation,
     Layout, ListStylePosition, ListStyleType, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
     HitOutset, PointerCaptureMode, PointerEvents, Scroll, TextAlign, TextDecoration, TextOverflow, TextTransform,
-    TouchAction, Transform, Typography, UserSelect, VerticalAlign, Visibility, Visual, WhiteSpace,
+    TouchAction, Transform, TransformStyle, Typography, UserSelect, VerticalAlign, Visibility, Visual, WhiteSpace,
 };
 use crate::transform::Transform2D;
 
@@ -215,6 +215,18 @@ pub trait StylePatchExt: Sized {
         scale_y(sy: f32) => Transform::SCALE_Y, if sy.is_finite() { sy } else { 1.0 };
         /// Sets `Transform::rotate_deg` in degrees.
         rotate(deg: f32) => Transform::ROTATE_DEG, sanitize(deg);
+        /// Sets `Transform::rotate_x` in degrees.
+        rotate_x(deg: f32) => Transform::ROTATE_X, sanitize(deg);
+        /// Sets `Transform::rotate_y` in degrees.
+        rotate_y(deg: f32) => Transform::ROTATE_Y, sanitize(deg);
+        /// Sets `Transform::translate_z` in logical points.
+        translate_z(z: f32) => Transform::TRANSLATE_Z, sanitize(z);
+        /// Sets `Transform::perspective` in logical points (`<= 0` disables perspective).
+        perspective(d: f32) => Transform::PERSPECTIVE, if d.is_finite() && d > 0.0 { d } else { 0.0 };
+        /// Sets `Transform::transform_style` (`Flat` or `Preserve3d`).
+        transform_style(style: TransformStyle) => Transform::TRANSFORM_STYLE, style;
+        /// Sets `Transform::backface_visibility` (`Visible` or `Hidden`).
+        backface_visibility(vis: BackfaceVisibility) => Transform::BACKFACE_VISIBILITY, vis;
     }
 
     patch_res! {
@@ -586,7 +598,47 @@ pub trait StylePatchExt: Sized {
             .set(Transform::SCALE_Y, tf.scale_y)
             .set(Transform::ROTATE_DEG, tf.rotate_deg)
             .set(Transform::ORIGIN_X, tf.origin_x)
-            .set(Transform::ORIGIN_Y, tf.origin_y);
+            .set(Transform::ORIGIN_Y, tf.origin_y)
+            .set(Transform::ROTATE_X, tf.rotate_x)
+            .set(Transform::ROTATE_Y, tf.rotate_y)
+            .set(Transform::TRANSLATE_Z, tf.translate_z)
+            .set(Transform::PERSPECTIVE, tf.perspective)
+            .set(Transform::PERSPECTIVE_ORIGIN_X, tf.perspective_origin_x)
+            .set(Transform::PERSPECTIVE_ORIGIN_Y, tf.perspective_origin_y)
+            .set(Transform::TRANSFORM_STYLE, tf.transform_style)
+            .set(Transform::BACKFACE_VISIBILITY, tf.backface_visibility);
+        self
+    }
+    /// Sets `Transform::perspective_origin_x` and `Transform::perspective_origin_y` (default `0.5`).
+    #[inline]
+    fn perspective_origin(mut self, ox: f32, oy: f32) -> Self {
+        self.row_patch_mut()
+            .set(Transform::PERSPECTIVE_ORIGIN_X, if ox.is_finite() { ox.clamp(0.0, 1.0) } else { 0.5 })
+            .set(Transform::PERSPECTIVE_ORIGIN_Y, if oy.is_finite() { oy.clamp(0.0, 1.0) } else { 0.5 });
+        self
+    }
+    /// Enables `transform-style: preserve-3d`.
+    #[inline]
+    fn preserve_3d(mut self) -> Self {
+        self.row_patch_mut().set(Transform::TRANSFORM_STYLE, TransformStyle::Preserve3d);
+        self
+    }
+    /// Sets `transform-style: flat`.
+    #[inline]
+    fn flat_3d(mut self) -> Self {
+        self.row_patch_mut().set(Transform::TRANSFORM_STYLE, TransformStyle::Flat);
+        self
+    }
+    /// Sets `backface-visibility: hidden`.
+    #[inline]
+    fn backface_hidden(mut self) -> Self {
+        self.row_patch_mut().set(Transform::BACKFACE_VISIBILITY, BackfaceVisibility::Hidden);
+        self
+    }
+    /// Sets `backface-visibility: visible`.
+    #[inline]
+    fn backface_visible(mut self) -> Self {
+        self.row_patch_mut().set(Transform::BACKFACE_VISIBILITY, BackfaceVisibility::Visible);
         self
     }
     /// Sets `Transform::translate_x` and `Transform::translate_y` in logical points.

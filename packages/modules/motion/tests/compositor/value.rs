@@ -63,7 +63,7 @@ fn bound_values_drive_the_compositor_scene_and_sleep_when_settled() {
     x.animate(with_timing(100.0, 200, EasingCurve::Linear));
     assert!(backend.needs_next_frame());
     assert!(backend.advance_animations(&store, 0.1));
-    let tf = backend.scene().transform_for_node(node).expect("transform").local_transform;
+    let tf = backend.scene().local_transform_for_node(node).unwrap_or_default();
     assert!((tf.translate_x - 50.0).abs() < 1e-3, "{}", tf.translate_x);
     assert_eq!(tf.translate_y, 3.0, "unbound channels keep the authored transform");
     let opacity = backend.scene().effect_for_node(node).expect("effect").opacity;
@@ -73,7 +73,7 @@ fn bound_values_drive_the_compositor_scene_and_sleep_when_settled() {
     while backend.needs_next_frame() {
         backend.advance_animations(&store, 1.0 / 120.0);
     }
-    let tf = backend.scene().transform_for_node(node).expect("transform").local_transform;
+    let tf = backend.scene().local_transform_for_node(node).unwrap_or_default();
     assert_eq!(tf.translate_x, 100.0);
     assert!(store.try_row::<Transform>(node).is_some_and(|t| t.translate_x() == 0.0), "store untouched");
 
@@ -81,7 +81,7 @@ fn bound_values_drive_the_compositor_scene_and_sleep_when_settled() {
     x.set(-30.0);
     assert!(backend.needs_next_frame());
     backend.advance_animations(&store, 1.0 / 120.0);
-    let tf = backend.scene().transform_for_node(node).expect("transform").local_transform;
+    let tf = backend.scene().local_transform_for_node(node).unwrap_or_default();
     assert_eq!(tf.translate_x, -30.0);
 
     // Color bindings repaint on the paint tier.
@@ -100,7 +100,7 @@ fn bound_values_drive_the_compositor_scene_and_sleep_when_settled() {
     while backend.needs_next_frame() {
         backend.advance_animations(&store, 1.0 / 120.0);
     }
-    let tf = backend.scene().transform_for_node(node).expect("transform").local_transform;
+    let tf = backend.scene().local_transform_for_node(node).unwrap_or_default();
     assert_eq!(tf.translate_x, 0.0);
 }
 

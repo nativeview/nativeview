@@ -123,6 +123,26 @@ fn match_static_effect_keyword(raw: &str) -> Option<UtilityDecl> {
         "origin-bottom-left" => UtilityDecl::TransformOrigin(TransformOrigin::BottomLeft),
         "origin-left" => UtilityDecl::TransformOrigin(TransformOrigin::Left),
         "origin-top-left" => UtilityDecl::TransformOrigin(TransformOrigin::TopLeft),
+        // 3D perspective presets, perspective origin, transform-style, backface-visibility
+        "perspective-dramatic" => UtilityDecl::Perspective(100.0),
+        "perspective-near" => UtilityDecl::Perspective(300.0),
+        "perspective-normal" => UtilityDecl::Perspective(500.0),
+        "perspective-midrange" => UtilityDecl::Perspective(800.0),
+        "perspective-distant" => UtilityDecl::Perspective(1200.0),
+        "perspective-none" => UtilityDecl::Perspective(0.0),
+        "perspective-origin-center" => UtilityDecl::PerspectiveOrigin(TransformOrigin::Center),
+        "perspective-origin-top" => UtilityDecl::PerspectiveOrigin(TransformOrigin::Top),
+        "perspective-origin-top-right" => UtilityDecl::PerspectiveOrigin(TransformOrigin::TopRight),
+        "perspective-origin-right" => UtilityDecl::PerspectiveOrigin(TransformOrigin::Right),
+        "perspective-origin-bottom-right" => UtilityDecl::PerspectiveOrigin(TransformOrigin::BottomRight),
+        "perspective-origin-bottom" => UtilityDecl::PerspectiveOrigin(TransformOrigin::Bottom),
+        "perspective-origin-bottom-left" => UtilityDecl::PerspectiveOrigin(TransformOrigin::BottomLeft),
+        "perspective-origin-left" => UtilityDecl::PerspectiveOrigin(TransformOrigin::Left),
+        "perspective-origin-top-left" => UtilityDecl::PerspectiveOrigin(TransformOrigin::TopLeft),
+        "transform-3d" => UtilityDecl::TransformStyle3d(true),
+        "transform-flat" => UtilityDecl::TransformStyle3d(false),
+        "backface-hidden" => UtilityDecl::BackfaceHidden(true),
+        "backface-visible" => UtilityDecl::BackfaceHidden(false),
         // Isolation & visibility
         "isolate" => UtilityDecl::Isolate(true),
         "isolation-auto" => UtilityDecl::Isolate(false),
@@ -284,6 +304,18 @@ fn try_parse_transform(
         return Ok(Some(UtilityDecl::Scale { axis, factor }));
     }
 
+    if let Some(rest) = unsigned.strip_prefix("rotate-x-") {
+        let deg = parse_rotate_deg(rest, negative, raw, span)?;
+        return Ok(Some(UtilityDecl::RotateX(deg)));
+    }
+    if let Some(rest) = unsigned.strip_prefix("rotate-y-") {
+        let deg = parse_rotate_deg(rest, negative, raw, span)?;
+        return Ok(Some(UtilityDecl::RotateY(deg)));
+    }
+    if let Some(rest) = unsigned.strip_prefix("rotate-z-") {
+        let deg = parse_rotate_deg(rest, negative, raw, span)?;
+        return Ok(Some(UtilityDecl::Rotate(deg)));
+    }
     if let Some(rest) = unsigned.strip_prefix("rotate-") {
         let deg = parse_rotate_deg(rest, negative, raw, span)?;
         return Ok(Some(UtilityDecl::Rotate(deg)));
@@ -304,6 +336,16 @@ fn try_parse_transform(
             value,
             negative,
         }));
+    }
+    if let Some(rest) = unsigned.strip_prefix("translate-z-") {
+        let value = parse_translate_value(rest, raw, span)?;
+        return Ok(Some(UtilityDecl::TranslateZ { value, negative }));
+    }
+    if !negative
+        && let Some(rest) = raw.strip_prefix("perspective-")
+    {
+        let px = parse_perspective_px(rest, raw, span)?;
+        return Ok(Some(UtilityDecl::Perspective(px)));
     }
 
     Ok(None)
@@ -402,6 +444,35 @@ fn parse_rotate_deg(
     Err(StyleSyntaxError::new(
         span,
         format!("invalid rotation `{rest}` in `{full}`"),
+    ))
+}
+
+fn parse_perspective_px(rest: &str, full: &str, span: ByteSpan) -> Result<f32, StyleSyntaxError> {
+    if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let t = inner.trim();
+        let px = if let Some(n) = t.strip_suffix("px") {
+            parse_strict_non_neg_f32(n)
+        } else if let Some(n) = t.strip_suffix("rem") {
+            parse_strict_non_neg_f32(n).map(|v| v * 16.0)
+        } else {
+            parse_strict_non_neg_f32(t)
+        };
+        if let Some(d) = px
+            && d.is_finite()
+        {
+            return Ok(d);
+        }
+        return Err(StyleSyntaxError::new(
+            span,
+            format!("invalid arbitrary perspective `[{inner}]` in `{full}` (expected e.g. `[800px]` or `[50rem]`)"),
+        ));
+    }
+    if let Some(d) = parse_strict_non_neg_f32(rest) {
+        return Ok(d);
+    }
+    Err(StyleSyntaxError::new(
+        span,
+        format!("invalid perspective `{rest}` in `{full}` (expected `dramatic`, `near`, `normal`, `midrange`, `distant`, `none`, `<px>`, or `[<len>]`)"),
     ))
 }
 

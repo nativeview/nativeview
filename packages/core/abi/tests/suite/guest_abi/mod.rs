@@ -251,6 +251,8 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
         scale_y: 1.0,
         origin_x: 0.5,
         origin_y: 0.5,
+        perspective_origin_x: 0.5,
+        perspective_origin_y: 0.5,
         ..NvPublishOverride::default()
     };
     encode_publish_overrides(&[opacity_only], &[], ResourceOverrideSlice::default(), &mut buf).unwrap();
@@ -275,6 +277,8 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
         rotate_deg: 45.0,
         origin_x: 0.5,
         origin_y: 0.5,
+        perspective_origin_x: 0.5,
+        perspective_origin_y: 0.5,
         ..NvPublishOverride::default()
     };
     let mut per_channel_neg_zero = per_channel;
@@ -312,6 +316,13 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
         clip_width: 100.0,
         clip_height: 150.0,
         clip_radius: 8.0,
+        rotate_x: 15.0,
+        rotate_y: 180.0,
+        translate_z: 32.0,
+        perspective: 800.0,
+        perspective_origin_x: 0.25,
+        perspective_origin_y: 0.75,
+        transform_flags: 3,
     };
     let settled = vec![
         (NodeId::new(20, 1), NV_SETTLED_VISUAL | NV_SETTLED_TRANSFORM),
@@ -352,7 +363,7 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
     bad_wire.extend_from_slice(&0u32.to_le_bytes());
     bad_wire.extend_from_slice(&0u32.to_le_bytes());
     bad_wire.extend_from_slice(&NodeId::new(1, 1).raw().to_le_bytes());
-    bad_wire.extend_from_slice(&(1u32 << 15).to_le_bytes());
+    bad_wire.extend_from_slice(&(NV_OVERRIDE_ALL_MASK + 1).to_le_bytes());
     assert!(matches!(
         decode_publish_overrides(&bad_wire),
         Err(CodecError::NonZeroReserved(_))

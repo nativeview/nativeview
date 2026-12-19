@@ -503,3 +503,42 @@ fn hit_outset_parses_scale_px_arbitrary_and_axes_and_rejects_bad_values() {
         assert!(parse_class_token(bad, 0).is_err(), "`{bad}` must be rejected");
     }
 }
+
+#[test]
+fn transform_3d_utilities_parse_and_reject_invalid() {
+    let parse = |t: &str| parse_class_token(t, 0).unwrap_or_else(|e| panic!("`{t}`: {e:?}")).utility;
+    assert_eq!(parse("rotate-x-45"), UtilityDecl::RotateX(45.0));
+    assert_eq!(parse("-rotate-x-12"), UtilityDecl::RotateX(-12.0));
+    assert_eq!(parse("rotate-x-[0.5turn]"), UtilityDecl::RotateX(180.0));
+    assert_eq!(parse("rotate-y-180"), UtilityDecl::RotateY(180.0));
+    assert_eq!(parse("-rotate-y-[30deg]"), UtilityDecl::RotateY(-30.0));
+    assert_eq!(parse("rotate-z-90"), UtilityDecl::Rotate(90.0));
+    assert_eq!(
+        parse("translate-z-4"),
+        UtilityDecl::TranslateZ { value: SizeValue::Scale(4.0), negative: false }
+    );
+    assert_eq!(
+        parse("-translate-z-[24px]"),
+        UtilityDecl::TranslateZ { value: SizeValue::Length(CssLength::new(24.0, LengthUnit::Px)), negative: true }
+    );
+    assert_eq!(parse("perspective-dramatic"), UtilityDecl::Perspective(100.0));
+    assert_eq!(parse("perspective-near"), UtilityDecl::Perspective(300.0));
+    assert_eq!(parse("perspective-normal"), UtilityDecl::Perspective(500.0));
+    assert_eq!(parse("perspective-midrange"), UtilityDecl::Perspective(800.0));
+    assert_eq!(parse("perspective-distant"), UtilityDecl::Perspective(1200.0));
+    assert_eq!(parse("perspective-none"), UtilityDecl::Perspective(0.0));
+    assert_eq!(parse("perspective-900"), UtilityDecl::Perspective(900.0));
+    assert_eq!(parse("perspective-[1000px]"), UtilityDecl::Perspective(1000.0));
+    assert_eq!(parse("perspective-[50rem]"), UtilityDecl::Perspective(800.0));
+    assert_eq!(
+        parse("perspective-origin-top-left"),
+        UtilityDecl::PerspectiveOrigin(TransformOrigin::TopLeft)
+    );
+    assert_eq!(parse("transform-3d"), UtilityDecl::TransformStyle3d(true));
+    assert_eq!(parse("transform-flat"), UtilityDecl::TransformStyle3d(false));
+    assert_eq!(parse("backface-hidden"), UtilityDecl::BackfaceHidden(true));
+    assert_eq!(parse("backface-visible"), UtilityDecl::BackfaceHidden(false));
+    for bad in ["perspective-", "perspective-foo", "perspective-[-10px]", "-perspective-500", "rotate-x-abc"] {
+        assert!(parse_class_token(bad, 0).is_err(), "`{bad}` must be rejected");
+    }
+}

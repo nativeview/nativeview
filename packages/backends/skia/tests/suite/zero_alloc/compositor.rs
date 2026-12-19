@@ -283,8 +283,8 @@ fn composite_only_opacity_transform_and_hook_node_commit_zero_allocs() {
     assert_eq!(backend.scene().stats().chunks_emitted, emitted_before);
     let eff = backend.scene().effect_for_node(target).expect("target effect live");
     assert!((eff.opacity - 0.9).abs() < 1e-4, "opacity mismatch: {}", eff.opacity);
-    let tf = backend.scene().transform_for_node(target).expect("target transform live");
-    assert!((tf.local_transform.translate_x - 20.0).abs() < 1e-4);
+    let tf = backend.scene().local_transform_for_node(target).expect("target transform live");
+    assert!((tf.translate_x - 20.0).abs() < 1e-4);
     assert_eq!(allocs, 0, "10x COMPOSITE-only commits must perform 0 allocs, got {allocs}");
 }
 

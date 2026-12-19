@@ -101,13 +101,8 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                     .frame_hooks
                     .resolve_transform(id, self.layout_tree.effective_transform(store, id))
                     .filter(|t| !t.is_identity());
-                match self.scene.transform_for_node(id) {
-                    Some(prev) => {
-                        let prev_tf = prev.has_transform().then_some(prev.local_transform);
-                        prev_tf != eff_tf
-                    }
-                    None => eff_tf.is_some(),
-                }
+                let prev_tf = self.scene.local_transform_for_node(id);
+                prev_tf != eff_tf
             });
             if any_tf_changed {
                 let frame_hooks = &self.frame_hooks;

@@ -6,6 +6,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use nativeview_abi::ColorRgba;
 use nativeview_physics::EasingCurve;
+use nativeview_tables::tables::{BackfaceVisibility, TransformStyle};
 use nativeview_tables::transform::Transform2D;
 
 use crate::clock::TimedTransition;
@@ -120,7 +121,7 @@ impl ChannelValue for ColorRgba {
 }
 
 #[inline]
-fn tf_to_axes(tf: &Transform2D) -> [f32; 7] {
+fn tf_to_axes(tf: &Transform2D) -> [f32; 13] {
     [
         tf.translate_x,
         tf.translate_y,
@@ -129,25 +130,76 @@ fn tf_to_axes(tf: &Transform2D) -> [f32; 7] {
         tf.rotate_deg,
         tf.origin_x,
         tf.origin_y,
+        tf.rotate_x,
+        tf.rotate_y,
+        tf.translate_z,
+        tf.perspective,
+        tf.perspective_origin_x,
+        tf.perspective_origin_y,
     ]
 }
 
+/// 13-axis 2D/3D spring state carrying the target's discrete `transform_style` and
+/// `backface_visibility` so `preserve-3d` and `backface-hidden` remain active mid-flight.
+#[derive(Debug, Clone, Copy)]
+pub struct TransformSprings {
+    axes: [SpringState; 13],
+    transform_style: TransformStyle,
+    backface_visibility: BackfaceVisibility,
+}
+
+impl AsRef<[SpringState]> for TransformSprings {
+    #[inline]
+    fn as_ref(&self) -> &[SpringState] {
+        &self.axes
+    }
+}
+
+impl AsMut<[SpringState]> for TransformSprings {
+    #[inline]
+    fn as_mut(&mut self) -> &mut [SpringState] {
+        &mut self.axes
+    }
+}
+
 impl ChannelValue for Transform2D {
-    type Springs = [SpringState; 7];
+    type Springs = TransformSprings;
 
     #[inline]
     fn springs_between(from: Self, to: Self) -> Self::Springs {
-        let (src, dst) = (tf_to_axes(&from), tf_to_axes(&to));
-        core::array::from_fn(|i| SpringState::new(src[i], dst[i]))
-    }
-    #[inline]
-    fn retarget_springs(springs: &mut Self::Springs, to: Self) {
-        for (s, d) in springs.iter_mut().zip(tf_to_axes(&to)) {
-            s.retarget(d);
+        let mut src = tf_to_axes(&from);
+        let dst = tf_to_axes(&to);
+        // Avoid springing perspective across 0 (disabling/enabling perspective snaps to the active distance).
+        if (from.perspective <= 0.0) != (to.perspective <= 0.0) {
+            src[10] = dst[10];
+        }
+        TransformSprings {
+            axes: core::array::from_fn(|i| SpringState::new(src[i], dst[i])),
+            transform_style: to.transform_style,
+            backface_visibility: to.backface_visibility,
         }
     }
     #[inline]
-    fn from_springs(a: &Self::Springs) -> Self {
+    fn retarget_springs(springs: &mut Self::Springs, to: Self) {
+        let dst = tf_to_axes(&to);
+        for (i, (s, d)) in springs.axes.iter_mut().zip(dst).enumerate() {
+            if i == 10 && ((s.value <= 0.0) != (d <= 0.0)) {
+                *s = SpringState::new(d, d);
+            } else {
+                s.retarget(d);
+            }
+        }
+        springs.transform_style = to.transform_style;
+        springs.backface_visibility = to.backface_visibility;
+    }
+    #[inline]
+    fn from_springs(s: &Self::Springs) -> Self {
+        let a = &s.axes;
+        let persp = if a[10].target <= 0.0 {
+            0.0
+        } else {
+            a[10].value.max(1.0)
+        };
         Transform2D {
             translate_x: a[0].value,
             translate_y: a[1].value,
@@ -156,6 +208,14 @@ impl ChannelValue for Transform2D {
             rotate_deg: a[4].value,
             origin_x: a[5].value.clamp(0.0, 1.0),
             origin_y: a[6].value.clamp(0.0, 1.0),
+            rotate_x: a[7].value,
+            rotate_y: a[8].value,
+            translate_z: a[9].value,
+            perspective: persp,
+            perspective_origin_x: a[11].value.clamp(0.0, 1.0),
+            perspective_origin_y: a[12].value.clamp(0.0, 1.0),
+            transform_style: s.transform_style,
+            backface_visibility: s.backface_visibility,
         }
     }
     #[inline]

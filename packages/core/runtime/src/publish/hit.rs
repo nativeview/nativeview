@@ -6,8 +6,9 @@ use std::hash::Hasher;
 
 use nativeview_abi::Xxh64Hasher;
 use nativeview_engine::{
-    LayoutRect, OVERRIDE_CLIP_RECT, OVERRIDE_ROTATE_DEG, OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y,
-    OVERRIDE_TRANSFORM, OVERRIDE_TRANSFORM_ANY_MASK, OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y,
+    LayoutRect, OVERRIDE_CLIP_RECT, OVERRIDE_PERSPECTIVE, OVERRIDE_ROTATE_DEG, OVERRIDE_ROTATE_X,
+    OVERRIDE_ROTATE_Y, OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y, OVERRIDE_TRANSFORM,
+    OVERRIDE_TRANSFORM_ANY_MASK, OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y, OVERRIDE_TRANSLATE_Z,
     ScenePublishOverrides,
 };
 use nativeview_layout::{HitOverrideSourceId, HitOverrides};
@@ -17,11 +18,11 @@ use nativeview_tables::transform::Transform2D;
 use super::{PublishOverrideBuffers, TopLayerShadow};
 use crate::state::SurfaceState;
 
-/// Maps per-channel `OVERRIDE_*` transform bits to the 5-bit layout of
+/// Maps per-channel `OVERRIDE_*` transform bits to the bit layout of
 /// [`Transform2D::non_identity_channel_mask`].
 #[inline]
-const fn transform_channel_mask(override_mask: u32) -> u8 {
-    let mut m = 0u8;
+const fn transform_channel_mask(override_mask: u32) -> u16 {
+    let mut m = 0u16;
     if (override_mask & OVERRIDE_TRANSLATE_X) != 0 {
         m |= 1 << 0;
     }
@@ -36,6 +37,18 @@ const fn transform_channel_mask(override_mask: u32) -> u8 {
     }
     if (override_mask & OVERRIDE_ROTATE_DEG) != 0 {
         m |= 1 << 4;
+    }
+    if (override_mask & OVERRIDE_ROTATE_X) != 0 {
+        m |= 1 << 5;
+    }
+    if (override_mask & OVERRIDE_ROTATE_Y) != 0 {
+        m |= 1 << 6;
+    }
+    if (override_mask & OVERRIDE_TRANSLATE_Z) != 0 {
+        m |= 1 << 7;
+    }
+    if (override_mask & OVERRIDE_PERSPECTIVE) != 0 {
+        m |= 1 << 8;
     }
     m
 }
@@ -67,7 +80,7 @@ pub(crate) fn stacking_override_fingerprint(
         } else if (entry.mask & OVERRIDE_TRANSFORM_ANY_MASK) != 0 {
             let chan_mask = transform_channel_mask(entry.mask);
             let non_id = entry.transform.non_identity_channel_mask() & chan_mask;
-            2u32 | (u32::from(non_id) << 2) | (u32::from(chan_mask) << 8)
+            2u32 | (u32::from(non_id) << 2) | (u32::from(chan_mask) << 14)
         } else {
             0
         };

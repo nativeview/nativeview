@@ -71,15 +71,7 @@ impl ChannelValues {
             out.text_color = ColorRgba::from(t.color());
         }
         if let Some(t) = store.try_row::<Transform>(id) {
-            out.transform = Transform2D {
-                translate_x: t.translate_x(),
-                translate_y: t.translate_y(),
-                scale_x: t.scale_x(),
-                scale_y: t.scale_y(),
-                rotate_deg: t.rotate_deg(),
-                origin_x: t.origin_x(),
-                origin_y: t.origin_y(),
-            };
+            out.transform = Transform2D::from_ref(t);
         }
         out
     }

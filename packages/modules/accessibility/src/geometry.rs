@@ -90,16 +90,7 @@ pub trait A11yGeometryProvider {
     /// [`Self::layout_rect`]. Hosts with dynamic `StateRules` or frame-hook animations override
     /// this as the single source of truth.
     fn node_affine(&self, store: &NodeStore, id: NodeId) -> Option<Affine> {
-        let t = store.try_row::<Transform>(id)?;
-        let tf = Transform2D {
-            translate_x: t.translate_x(),
-            translate_y: t.translate_y(),
-            scale_x: t.scale_x(),
-            scale_y: t.scale_y(),
-            rotate_deg: t.rotate_deg(),
-            origin_x: t.origin_x(),
-            origin_y: t.origin_y(),
-        };
+        let tf = Transform2D::from_ref(store.try_row::<Transform>(id)?);
         if tf.is_identity() {
             return None;
         }

@@ -562,3 +562,29 @@ fn semantic_color_with_animate_preset_stays_store_semantic() {
     let dark = spec.resolve(&ThemeValues::dark(), &env);
     assert_eq!(dark.motion_style().and_then(|m| m.animation), Some(AnimationPreset::Spin));
 }
+
+#[test]
+fn tw_3d_transform_utilities_lower_to_typed_style_and_state_rules() {
+    use nativeview_tables::tables::{BackfaceVisibility, Transform, TransformStyle};
+
+    let spec = tw!(
+        "perspective-midrange perspective-origin-top-left transform-3d rotate-x-15 -rotate-y-180 translate-z-4 backface-hidden hover:rotate-y-0"
+    );
+    let resolved = spec.resolve(&ThemeValues::light(), &StyleEnv::default());
+    let tf = resolved.transform_value().expect("3D transform must be set");
+    assert_eq!(tf.perspective, 800.0);
+    assert_eq!(tf.perspective_origin_x, 0.0);
+    assert_eq!(tf.perspective_origin_y, 0.0);
+    assert_eq!(tf.transform_style, TransformStyle::Preserve3d);
+    assert_eq!(tf.rotate_x, 15.0);
+    assert_eq!(tf.rotate_y, -180.0);
+    assert_eq!(tf.translate_z, 16.0);
+    assert_eq!(tf.backface_visibility, BackfaceVisibility::Hidden);
+
+    let rules = resolved.state_rules_arc().expect("hover state rule");
+    assert_eq!(rules.len(), 1);
+    let mut words = Vec::new();
+    assert!(nativeview_store::FlatResource::write_words(&rules[0].patch.patch, &mut words));
+    let pv = nativeview_store::RowPatchView::from_words(&words).unwrap();
+    assert_eq!(pv.get_prop(Transform::ROTATE_Y), Some(0.0));
+}

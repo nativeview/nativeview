@@ -124,9 +124,8 @@ fn motion_driver_compositor_120hz_composite_ticks_and_retargets_are_zero_alloc()
         .opacity;
     let start_tx = backend
         .scene()
-        .transform_for_node(probe_node)
-        .expect("probe tf")
-        .local_transform
+        .local_transform_for_node(probe_node)
+        .unwrap_or_default()
         .translate_x;
     let mut prev_op = start_op;
     let mut prev_tx = start_tx;
@@ -142,9 +141,8 @@ fn motion_driver_compositor_120hz_composite_ticks_and_retargets_are_zero_alloc()
                 .opacity;
             let cur_tx = backend
                 .scene()
-                .transform_for_node(probe_node)
-                .unwrap()
-                .local_transform
+                .local_transform_for_node(probe_node)
+                .unwrap_or_default()
                 .translate_x;
             if !(cur_op < prev_op && cur_tx > prev_tx) {
                 monotonic = false;

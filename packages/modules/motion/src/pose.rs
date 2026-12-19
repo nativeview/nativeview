@@ -3,6 +3,7 @@
 
 use nativeview_abi::{ColorRgba, Key64};
 use nativeview_store::{FlatResource, ValidatedWords};
+use nativeview_tables::tables::{BackfaceVisibility, TransformStyle};
 use nativeview_tables::transform::Transform2D;
 
 use crate::engine::{Channel, ChannelMask, ChannelValues};
@@ -111,8 +112,8 @@ impl MotionPose {
 }
 
 /// Words of an encoded [`StartingPose`]:
-/// `[mask, background, border_color, border_radius, opacity, text_color, tx, ty, sx, sy, rot, ox, oy]`.
-pub(crate) const POSE_WORDS: usize = 13;
+/// `[mask, background, border_color, border_radius, opacity, text_color, tx, ty, sx, sy, rot, ox, oy, rx, ry, tz, persp, pox, poy, tf_flags]`.
+pub(crate) const POSE_WORDS: usize = 20;
 
 /// A node's mount entry pose (`nv.res.starting_pose`, CSS `@starting-style`): when a node is
 /// created with this pose on [`crate::Motion`], its first frame shows the pose and every set
@@ -152,15 +153,32 @@ pub(crate) fn decode_pose(w: &[u32]) -> MotionPose {
             rotate_deg: f(10),
             origin_x: f(11),
             origin_y: f(12),
+            rotate_x: f(13),
+            rotate_y: f(14),
+            translate_z: f(15),
+            perspective: f(16),
+            perspective_origin_x: f(17),
+            perspective_origin_y: f(18),
+            transform_style: if (w[19] & 1) != 0 {
+                TransformStyle::Preserve3d
+            } else {
+                TransformStyle::Flat
+            },
+            backface_visibility: if (w[19] & 2) != 0 {
+                BackfaceVisibility::Hidden
+            } else {
+                BackfaceVisibility::Visible
+            },
         }),
     }
 }
 
-/// Encodes `pose` as `[mask, background, border_color, border_radius, opacity, text_color, tx, ty,
-/// sx, sy, rot, ox, oy]` (an empty pose has `mask == 0`).
+/// Encodes `pose` as 20 words (an empty pose has `mask == 0`).
 pub(crate) fn encode_pose(pose: &MotionPose) -> [u32; POSE_WORDS] {
     let (mask, v) = pose.split(ChannelValues::default());
     let tf = v.transform;
+    let tf_flags = u32::from(tf.transform_style == TransformStyle::Preserve3d)
+        | (u32::from(tf.backface_visibility == BackfaceVisibility::Hidden) << 1);
     [
         u32::from(mask.0),
         v.background.to_u32(),
@@ -175,16 +193,23 @@ pub(crate) fn encode_pose(pose: &MotionPose) -> [u32; POSE_WORDS] {
         tf.rotate_deg.to_bits(),
         tf.origin_x.to_bits(),
         tf.origin_y.to_bits(),
+        tf.rotate_x.to_bits(),
+        tf.rotate_y.to_bits(),
+        tf.translate_z.to_bits(),
+        tf.perspective.to_bits(),
+        tf.perspective_origin_x.to_bits(),
+        tf.perspective_origin_y.to_bits(),
+        tf_flags,
     ]
 }
 
 /// Whether `words` encode a pose (possibly empty) with finite channel values.
 pub(crate) fn validate_pose_words(words: &[u32]) -> bool {
-    if words.len() != POSE_WORDS || words[0] >= (1 << Channel::ALL.len()) {
+    if words.len() != POSE_WORDS || words[0] >= (1 << Channel::ALL.len()) || (words[19] & !3) != 0 {
         return false;
     }
     let finite = |i: usize| f32::from_bits(words[i]).is_finite();
-    (3..=4).chain(6..POSE_WORDS).all(finite)
+    (3..=4).chain(6..19).all(finite)
 }
 
 impl StartingPose {

@@ -80,6 +80,109 @@ fn transform2d_matrix_map_and_inverse_roundtrip_all_modes() {
 }
 
 #[test]
+fn transform3d_mat4_projection_unprojection_and_backface_culling() {
+    use nativeview_store::{FlatResource, RowPatchView};
+    use nativeview_tables::tables::{BackfaceVisibility, Transform, TransformStyle};
+    use nativeview_tables::transform::Mat4;
+
+    // 1. Perspective + rotateY(45) forward/unproject roundtrip on a 200x100 card at (100, 50).
+    let card = Transform2D::perspective(800.0)
+        .with_rotate_y(45.0)
+        .with_rotate_x(-12.0)
+        .with_translate_z(24.0)
+        .preserve_3d()
+        .backface_hidden();
+    assert!(!card.is_identity());
+    assert!(card.has_3d());
+    assert!(card.has_perspective());
+    assert!(card.has_transform_ops());
+    let m = card.to_surface_matrix_3d(100.0, 50.0, 200.0, 100.0);
+    assert!(!m.is_backface(200.0, 100.0), "45 deg Y rotation must be front-facing");
+    for (lx, ly) in [(110.0, 60.0), (200.0, 100.0), (290.0, 140.0)] {
+        let (sx, sy) = m.map_point_2d(lx, ly).expect("in front of camera");
+        let (ux, uy) = m.unproject_point_2d(sx, sy).expect("invertible homography");
+        assert_close(ux, lx, 1e-3, "unproject x");
+        assert_close(uy, ly, 1e-3, "unproject y");
+    }
+
+    // 2. Perspective foreshortening: at rotateY(45), left edge (x=100) comes toward viewer (+Z)
+    // and right edge (x=300) recedes (-Z), so left edge height > right edge height in screen space.
+    let ry45 = Transform2D::perspective(600.0).with_rotate_y(45.0);
+    let m45 = ry45.to_surface_matrix_3d(100.0, 50.0, 200.0, 100.0);
+    let tl = m45.map_point_2d(100.0, 50.0).unwrap();
+    let bl = m45.map_point_2d(100.0, 150.0).unwrap();
+    let tr = m45.map_point_2d(300.0, 50.0).unwrap();
+    let br = m45.map_point_2d(300.0, 150.0).unwrap();
+    assert!(
+        (bl.1 - tl.1) > (br.1 - tr.1) + 5.0,
+        "left edge must appear taller than receding right edge: left={} right={}",
+        bl.1 - tl.1,
+        br.1 - tr.1
+    );
+
+    // 3. Card flip: stage perspective + preserve-3d flipper + front + back (rotateY 180).
+    let stage_p = Transform2D::perspective(1000.0)
+        .to_child_perspective_matrix(100.0, 50.0, 200.0, 100.0)
+        .expect("stage produces child perspective");
+    let back_local = Transform2D::rotate_y(180.0).to_surface_matrix_3d(100.0, 50.0, 200.0, 100.0);
+
+    for (angle, front_back, back_back) in [
+        (0.0, false, true),
+        (45.0, false, true),
+        (90.0, true, true),
+        (135.0, true, false),
+        (180.0, true, false),
+    ] {
+        let flipper = Transform2D::rotate_y(angle)
+            .preserve_3d()
+            .to_surface_matrix_3d(100.0, 50.0, 200.0, 100.0);
+        let front_world = stage_p.mul(&flipper);
+        let back_world = front_world.mul(&back_local);
+        assert_eq!(
+            front_world.is_backface(200.0, 100.0),
+            front_back,
+            "front backface at angle={angle}"
+        );
+        assert_eq!(
+            back_world.is_backface(200.0, 100.0),
+            back_back,
+            "back backface at angle={angle}"
+        );
+    }
+
+    // 4. Pure negative 2D scale (`scaleX(-1)`) is NOT back-facing per CSS Transforms 2.
+    let mirror = Transform2D::scale_xy(-1.0, 1.0).to_surface_matrix_3d(0.0, 0.0, 100.0, 100.0);
+    assert!(!mirror.is_backface(50.0, 50.0));
+    // Behind-camera translateZ >= perspective is culled.
+    let behind = Mat4::perspective(200.0).mul(&Mat4::translation(0.0, 0.0, 250.0));
+    assert!(behind.is_backface(0.0, 0.0));
+    assert!(behind.map_point_2d(0.0, 0.0).is_none());
+
+    // 5. StylePatchExt 3D fields roundtrip through RowPatchView.
+    let mut words = Vec::new();
+    assert!(
+        RowPatch::new()
+            .rotate_x(20.0)
+            .rotate_y(180.0)
+            .translate_z(40.0)
+            .perspective(900.0)
+            .perspective_origin(0.25, 0.75)
+            .preserve_3d()
+            .backface_hidden()
+            .write_words(&mut words)
+    );
+    let view = RowPatchView::from_words(&words).unwrap();
+    assert_eq!(view.get_prop(Transform::ROTATE_X), Some(20.0));
+    assert_eq!(view.get_prop(Transform::ROTATE_Y), Some(180.0));
+    assert_eq!(view.get_prop(Transform::TRANSLATE_Z), Some(40.0));
+    assert_eq!(view.get_prop(Transform::PERSPECTIVE), Some(900.0));
+    assert_eq!(view.get_prop(Transform::PERSPECTIVE_ORIGIN_X), Some(0.25));
+    assert_eq!(view.get_prop(Transform::PERSPECTIVE_ORIGIN_Y), Some(0.75));
+    assert_eq!(view.get_prop(Transform::TRANSFORM_STYLE), Some(TransformStyle::Preserve3d));
+    assert_eq!(view.get_prop(Transform::BACKFACE_VISIBILITY), Some(BackfaceVisibility::Hidden));
+}
+
+#[test]
 fn rtl_logical_inline_edges_resolve_deterministically() {
     let physical = EdgeInsets {
         top: 4.0,

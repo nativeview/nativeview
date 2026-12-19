@@ -364,7 +364,7 @@ const _: () = {
     assert!(Typography::DESC.words() <= TYPOGRAPHY_WORDS_MAX);
     assert!(Layout::DESC.words() <= 32);
     assert!(GridItem::DESC.words() <= 8);
-    assert!(Transform::DESC.words() <= 8);
+    assert!(Transform::DESC.words() <= 16);
 };
 
 /// Zero-cost abstraction over owned [`RowPatch`] and borrowed [`RowPatchView`] so every
@@ -437,21 +437,12 @@ fn apply_to_layout_ext<P: PatchSource>(patch: &P, ext: &mut LayoutExt) {
 }
 
 fn transform_from<P: PatchSource>(patch: &P) -> Option<Transform2D> {
-    let n = Transform::DESC.words();
-    let mut w = [0u32; 8];
-    w[..n].copy_from_slice(Transform::DESC.defaults);
-    if !patch.apply_table::<Transform>(&mut w[..n]) {
+    let mut w = [0u32; nativeview_tables::tables::TRANSFORM_WORDS];
+    w.copy_from_slice(Transform::DESC.defaults);
+    if !patch.apply_table::<Transform>(&mut w) {
         return None;
     }
-    Some(Transform2D {
-        translate_x: Transform::TRANSLATE_X.get(&w[..n]),
-        translate_y: Transform::TRANSLATE_Y.get(&w[..n]),
-        scale_x: Transform::SCALE_X.get(&w[..n]),
-        scale_y: Transform::SCALE_Y.get(&w[..n]),
-        rotate_deg: Transform::ROTATE_DEG.get(&w[..n]),
-        origin_x: Transform::ORIGIN_X.get(&w[..n]),
-        origin_y: Transform::ORIGIN_Y.get(&w[..n]),
-    })
+    Some(Transform2D::from_words(&w))
 }
 
 /// Applies all present visual + typography overrides from `patch` onto `style`.

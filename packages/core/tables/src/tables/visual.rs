@@ -286,7 +286,31 @@ impl OutlineOuterBox {
     }
 }
 
-/// 2D affine transform (compositor-only).
+/// CSS `transform-style` mode controlling whether children render in the element's 3D space or
+/// flatten onto its 2D plane.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum TransformStyle {
+    /// Flatten children into the element's 2D plane (`transform-style: flat`).
+    #[default]
+    Flat = 0,
+    /// Preserve children in the element's 3D space (`transform-style: preserve-3d`).
+    Preserve3d = 1,
+}
+
+/// CSS `backface-visibility` mode controlling whether a box remains visible and hit-testable when
+/// rotated to face away from the viewer.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum BackfaceVisibility {
+    /// Back face remains visible (`backface-visibility: visible`).
+    #[default]
+    Visible = 0,
+    /// Back face is hidden from paint and hit-testing (`backface-visibility: hidden`).
+    Hidden = 1,
+}
+
+/// 2D/3D affine & projective transform (compositor-only).
 #[derive(NvTable)]
 #[nv_table(name = "nv.transform", storage = "sparse", flags = "publish")]
 pub struct Transform {
@@ -304,7 +328,7 @@ pub struct Transform {
     #[effect(composite)]
     #[default(1.0)]
     pub scale_y: f32,
-    /// Clockwise rotation angle in degrees.
+    /// Clockwise Z-axis rotation angle in degrees (`rotate` / `rotateZ`).
     #[effect(composite)]
     pub rotate_deg: f32,
     /// Horizontal transform origin as a fraction of the box (`0.5` = center).
@@ -315,8 +339,38 @@ pub struct Transform {
     #[effect(composite)]
     #[default(0.5)]
     pub origin_y: f32,
+    /// X-axis rotation angle in degrees (`rotateX`).
+    #[effect(composite)]
+    pub rotate_x: f32,
+    /// Y-axis rotation angle in degrees (`rotateY`).
+    #[effect(composite)]
+    pub rotate_y: f32,
+    /// Z-axis translation in logical pixels (`translateZ`, positive = toward viewer).
+    #[effect(composite)]
+    pub translate_z: f32,
+    /// Perspective distance in logical pixels (`<= 0.0` = none / orthographic).
+    #[effect(composite)]
+    pub perspective: f32,
+    /// Horizontal perspective origin as a fraction of the box (`0.5` = center).
+    #[effect(composite)]
+    #[default(0.5)]
+    pub perspective_origin_x: f32,
+    /// Vertical perspective origin as a fraction of the box (`0.5` = center).
+    #[effect(composite)]
+    #[default(0.5)]
+    pub perspective_origin_y: f32,
+    /// Whether children share this node's 3D rendering space (`Flat` vs `Preserve3d`).
+    #[effect(composite)]
+    pub transform_style: TransformStyle,
+    /// Whether the back face is visible or culled from paint and hit-testing (`Visible` vs `Hidden`).
+    #[effect(composite)]
+    pub backface_visibility: BackfaceVisibility,
 }
+
+/// Number of `u32` words occupied by one [`Transform`] table row.
+pub const TRANSFORM_WORDS: usize = <Transform as NvTable>::DESC.words();
 
 pub use super::responsive::{Responsive, ResponsiveMut, ResponsiveRef};
 
 const _: () = assert!(<Visual as NvTable>::DESC.words() <= 32);
+const _: () = assert!(TRANSFORM_WORDS <= 16);

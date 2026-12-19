@@ -482,12 +482,37 @@ pub(crate) fn lower_utility(
             Axis2D::Y => quote! { #target.scale_y(#factor) },
         },
         UtilityDecl::Rotate(deg) => quote! { #target.rotate(#deg) },
+        UtilityDecl::RotateX(deg) => quote! { #target.rotate_x(#deg) },
+        UtilityDecl::RotateY(deg) => quote! { #target.rotate_y(#deg) },
         UtilityDecl::Translate { axis, value, negative } => {
             let px = lower_size_px(value, *negative, themed);
             match axis {
                 Axis2D::X => quote! { #target.translate_x(#px) },
                 Axis2D::Y => quote! { #target.translate_y(#px) },
                 Axis2D::Both => quote! { #target.translate(#px, #px) },
+            }
+        }
+        UtilityDecl::TranslateZ { value, negative } => {
+            let px = lower_size_px(value, *negative, themed);
+            quote! { #target.translate_z(#px) }
+        }
+        UtilityDecl::Perspective(px) => quote! { #target.perspective(#px) },
+        UtilityDecl::PerspectiveOrigin(o) => {
+            let (ox, oy) = transform_origin_coords(*o);
+            quote! { #target.perspective_origin(#ox, #oy) }
+        }
+        UtilityDecl::TransformStyle3d(preserve) => {
+            if *preserve {
+                quote! { #target.preserve_3d() }
+            } else {
+                quote! { #target.flat_3d() }
+            }
+        }
+        UtilityDecl::BackfaceHidden(hidden) => {
+            if *hidden {
+                quote! { #target.backface_hidden() }
+            } else {
+                quote! { #target.backface_visible() }
             }
         }
         UtilityDecl::TransformOrigin(o) => {

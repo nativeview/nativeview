@@ -4,13 +4,15 @@
 use nativeview_abi::{
     NvAnimKeyframe, NvCompositorAnimation, NvPublishOverride,
     ColorRgba, NodeId, NvLayoutRect, NV_OVERRIDE_BACKGROUND, NV_OVERRIDE_BORDER_COLOR,
-    NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_RESOURCES, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_RES_FIELDS, ResourceOverrideRecord, NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG,
-    NV_OVERRIDE_TOP_LAYER_PROMOTE,
+    NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_RESOURCES, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_RES_FIELDS, ResourceOverrideRecord, NV_OVERRIDE_OPACITY, NV_OVERRIDE_PERSPECTIVE, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG,
+    NV_OVERRIDE_ROTATE_X, NV_OVERRIDE_ROTATE_Y, NV_OVERRIDE_TOP_LAYER_PROMOTE,
     NV_OVERRIDE_SCALE_X, NV_OVERRIDE_SCALE_Y, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TRANSFORM,
     NV_OVERRIDE_TRANSFORM_ANY_MASK, NV_OVERRIDE_TRANSFORM_CHANNELS_MASK, NV_OVERRIDE_TRANSLATE_X,
-    NV_OVERRIDE_TRANSLATE_Y, NV_OVERRIDE_VISUAL_MASK, NV_OVERRIDE_ALL_MASK,
+    NV_OVERRIDE_TRANSLATE_Y, NV_OVERRIDE_TRANSLATE_Z, NV_OVERRIDE_VISUAL_MASK, NV_OVERRIDE_ALL_MASK,
+    NV_TRANSFORM_FLAG_BACKFACE_HIDDEN, NV_TRANSFORM_FLAG_PRESERVE_3D,
 };
 use nativeview_store::ResourceId;
+use nativeview_tables::tables::{BackfaceVisibility, TransformStyle};
 use nativeview_tables::transform::Transform2D;
 
 /// Override `Visual::background`.
@@ -37,6 +39,14 @@ pub const OVERRIDE_SCALE_X: u32 = NV_OVERRIDE_SCALE_X;
 pub const OVERRIDE_SCALE_Y: u32 = NV_OVERRIDE_SCALE_Y;
 /// Override only `Transform::rotate_deg`.
 pub const OVERRIDE_ROTATE_DEG: u32 = NV_OVERRIDE_ROTATE_DEG;
+/// Override only `Transform::rotate_x`.
+pub const OVERRIDE_ROTATE_X: u32 = NV_OVERRIDE_ROTATE_X;
+/// Override only `Transform::rotate_y`.
+pub const OVERRIDE_ROTATE_Y: u32 = NV_OVERRIDE_ROTATE_Y;
+/// Override only `Transform::translate_z`.
+pub const OVERRIDE_TRANSLATE_Z: u32 = NV_OVERRIDE_TRANSLATE_Z;
+/// Override only `Transform::perspective`.
+pub const OVERRIDE_PERSPECTIVE: u32 = NV_OVERRIDE_PERSPECTIVE;
 /// Paint the node as an extra top-layer root, escaping ancestor clips and stacking contexts without
 /// reparenting it or running layout (`NV_OVERRIDE_TOP_LAYER_PROMOTE`).
 pub const OVERRIDE_TOP_LAYER_PROMOTE: u32 = NV_OVERRIDE_TOP_LAYER_PROMOTE;
@@ -125,6 +135,21 @@ impl NodePublishOverride {
             clip_width: self.clip_rect.width,
             clip_height: self.clip_rect.height,
             clip_radius: self.clip_radius,
+            rotate_x: self.transform.rotate_x,
+            rotate_y: self.transform.rotate_y,
+            translate_z: self.transform.translate_z,
+            perspective: self.transform.perspective,
+            perspective_origin_x: self.transform.perspective_origin_x,
+            perspective_origin_y: self.transform.perspective_origin_y,
+            transform_flags: (if self.transform.transform_style == TransformStyle::Preserve3d {
+                NV_TRANSFORM_FLAG_PRESERVE_3D
+            } else {
+                0
+            }) | (if self.transform.backface_visibility == BackfaceVisibility::Hidden {
+                NV_TRANSFORM_FLAG_BACKFACE_HIDDEN
+            } else {
+                0
+            }),
         }
     }
 
@@ -169,6 +194,22 @@ impl NodePublishOverride {
                 rotate_deg: raw.rotate_deg,
                 origin_x: raw.origin_x,
                 origin_y: raw.origin_y,
+                rotate_x: raw.rotate_x,
+                rotate_y: raw.rotate_y,
+                translate_z: raw.translate_z,
+                perspective: raw.perspective,
+                perspective_origin_x: raw.perspective_origin_x,
+                perspective_origin_y: raw.perspective_origin_y,
+                transform_style: if (raw.transform_flags & NV_TRANSFORM_FLAG_PRESERVE_3D) != 0 {
+                    TransformStyle::Preserve3d
+                } else {
+                    TransformStyle::Flat
+                },
+                backface_visibility: if (raw.transform_flags & NV_TRANSFORM_FLAG_BACKFACE_HIDDEN) != 0 {
+                    BackfaceVisibility::Hidden
+                } else {
+                    BackfaceVisibility::Visible
+                },
             },
             rect: NvLayoutRect {
                 x: if rect_valid { raw.rect_x } else { 0.0 },
@@ -460,6 +501,18 @@ impl ScenePublishOverrides {
                     }
                     if (entry.mask & OVERRIDE_ROTATE_DEG) != 0 {
                         tf.rotate_deg = entry.transform.rotate_deg;
+                    }
+                    if (entry.mask & OVERRIDE_ROTATE_X) != 0 {
+                        tf.rotate_x = entry.transform.rotate_x;
+                    }
+                    if (entry.mask & OVERRIDE_ROTATE_Y) != 0 {
+                        tf.rotate_y = entry.transform.rotate_y;
+                    }
+                    if (entry.mask & OVERRIDE_TRANSLATE_Z) != 0 {
+                        tf.translate_z = entry.transform.translate_z;
+                    }
+                    if (entry.mask & OVERRIDE_PERSPECTIVE) != 0 {
+                        tf.perspective = entry.transform.perspective;
                     }
                     out = Some(tf);
                 }

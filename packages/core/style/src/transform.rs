@@ -1,11 +1,12 @@
-//! Typed 2D affine [`Transform2D`] builders on [`TypedStyle`].
+//! Typed 2D/3D [`Transform2D`] / [`Transform3D`] builders on [`TypedStyle`].
 
+use nativeview_tables::tables::{BackfaceVisibility, TransformStyle};
 use nativeview_tables::transform::Transform2D;
 
 use crate::TypedStyle;
 
 impl TypedStyle {
-    /// Sets the explicit 2D affine [`Transform2D`].
+    /// Sets the explicit 2D/3D [`Transform2D`].
     pub fn transform(mut self, tf: Transform2D) -> Self {
         self.extra_mut().transform = Some(tf);
         self
@@ -31,6 +32,13 @@ impl TypedStyle {
         let slot = &mut self.extra_mut().transform;
         let cur = slot.unwrap_or(Transform2D::IDENTITY);
         *slot = Some(cur.with_translate(cur.translate_x, y));
+        self
+    }
+
+    /// Sets Z-axis translation `z` in logical points (positive = toward viewer).
+    pub fn translate_z(mut self, z: f32) -> Self {
+        let slot = &mut self.extra_mut().transform;
+        *slot = Some(slot.unwrap_or(Transform2D::IDENTITY).with_translate_z(z));
         self
     }
 
@@ -64,11 +72,73 @@ impl TypedStyle {
         self
     }
 
-    /// Composes a clockwise rotation in degrees `deg` onto [`Self::transform`].
+    /// Composes a clockwise Z-axis rotation in degrees `deg` onto [`Self::transform`].
     pub fn rotate(mut self, deg: f32) -> Self {
         let slot = &mut self.extra_mut().transform;
         *slot = Some(slot.unwrap_or(Transform2D::IDENTITY).with_rotate(deg));
         self
+    }
+
+    /// Composes an X-axis 3D rotation in degrees `deg` onto [`Self::transform`].
+    pub fn rotate_x(mut self, deg: f32) -> Self {
+        let slot = &mut self.extra_mut().transform;
+        *slot = Some(slot.unwrap_or(Transform2D::IDENTITY).with_rotate_x(deg));
+        self
+    }
+
+    /// Composes a Y-axis 3D rotation in degrees `deg` onto [`Self::transform`].
+    pub fn rotate_y(mut self, deg: f32) -> Self {
+        let slot = &mut self.extra_mut().transform;
+        *slot = Some(slot.unwrap_or(Transform2D::IDENTITY).with_rotate_y(deg));
+        self
+    }
+
+    /// Sets the 3D perspective distance `px` in logical points (`<= 0` disables perspective).
+    pub fn perspective(mut self, px: f32) -> Self {
+        let slot = &mut self.extra_mut().transform;
+        *slot = Some(slot.unwrap_or(Transform2D::IDENTITY).with_perspective(px));
+        self
+    }
+
+    /// Sets the normalized perspective origin `(ox, oy)` (default `(0.5, 0.5)`).
+    pub fn perspective_origin(mut self, ox: f32, oy: f32) -> Self {
+        let slot = &mut self.extra_mut().transform;
+        *slot = Some(slot.unwrap_or(Transform2D::IDENTITY).with_perspective_origin(ox, oy));
+        self
+    }
+
+    /// Sets `transform-style` (`Flat` or `Preserve3d`).
+    pub fn transform_style(mut self, style: TransformStyle) -> Self {
+        let slot = &mut self.extra_mut().transform;
+        *slot = Some(slot.unwrap_or(Transform2D::IDENTITY).with_transform_style(style));
+        self
+    }
+
+    /// Enables `transform-style: preserve-3d`.
+    pub fn preserve_3d(self) -> Self {
+        self.transform_style(TransformStyle::Preserve3d)
+    }
+
+    /// Sets `transform-style: flat`.
+    pub fn flat_3d(self) -> Self {
+        self.transform_style(TransformStyle::Flat)
+    }
+
+    /// Sets `backface-visibility` (`Visible` or `Hidden`).
+    pub fn backface_visibility(mut self, vis: BackfaceVisibility) -> Self {
+        let slot = &mut self.extra_mut().transform;
+        *slot = Some(slot.unwrap_or(Transform2D::IDENTITY).with_backface_visibility(vis));
+        self
+    }
+
+    /// Sets `backface-visibility: hidden`.
+    pub fn backface_hidden(self) -> Self {
+        self.backface_visibility(BackfaceVisibility::Hidden)
+    }
+
+    /// Sets `backface-visibility: visible`.
+    pub fn backface_visible(self) -> Self {
+        self.backface_visibility(BackfaceVisibility::Visible)
     }
 
     /// Sets the normalized transform origin `(ox, oy)` (default `(0.5, 0.5)`).

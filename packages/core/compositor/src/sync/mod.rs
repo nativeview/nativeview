@@ -25,7 +25,7 @@ use crate::hooks::{
     CompositorFrameHooks, CompositorPlugins, HookOverrides,
 };
 use crate::paragraph_arena::lift_inline_to_paragraph;
-use crate::property_tree::ChunkIdx;
+use crate::property_tree::{ChunkIdx, PropertyTrees};
 use crate::{CompositorScene, SceneDirtyKind};
 
 /// Constructor returning a [`SceneStackingStyleSource`] layering `StateRules` and live
@@ -116,7 +116,12 @@ impl CompositorScene {
                 id,
                 env.layout_scene.effective_transform(env.store, id),
             );
-            tf.set_transform(eff_tf);
+            PropertyTrees::set_transform_slot(
+                &mut self.props.transform_slots,
+                &mut self.props.free_transform_slots,
+                tf,
+                eff_tf,
+            );
 
             let was_real_sc = self.chunks[cidx.index()].is_real_sc();
             let (is_real_sc, sc_z, has_tf) =
@@ -407,10 +412,11 @@ impl CompositorScene {
             env.frame_hooks.apply_visual(id, &mut style);
 
             let prev_filters = self.props.filters(&prev_eff).copied();
+            let prev_local_tf = self.props.local_transform(&prev_tf);
             let mut tf_node = prev_tf;
             let mut clip_node = prev_clip;
             let mut effect_node = prev_eff;
-            env.fill_property_nodes(
+            let next_local_tf = env.fill_property_nodes(
                 id,
                 base_rect,
                 inherited_hidden,
@@ -438,7 +444,7 @@ impl CompositorScene {
                         .has_clip_slot()
                         .then(|| &self.props.clip_slots[clip_node.clip_path_idx as usize]));
             let parent_tf_changed = was_live
-                && (prev_tf.local_transform != tf_node.local_transform
+                && (prev_local_tf != next_local_tf
                     || prev_tf.has_transform() != tf_node.has_transform()
                     || prev_tf.sticky_x.to_bits() != tf_node.sticky_x.to_bits()
                     || prev_tf.sticky_y.to_bits() != tf_node.sticky_y.to_bits()
@@ -465,6 +471,12 @@ impl CompositorScene {
                     self.record_subtree_damage(env.store, id, damage);
                 }
             }
+            PropertyTrees::set_transform_slot(
+                &mut self.props.transform_slots,
+                &mut self.props.free_transform_slots,
+                &mut tf_node,
+                next_local_tf,
+            );
             if tf_node.is_sticky() {
                 self.props.sticky_chunks.push((id, cidx));
             }

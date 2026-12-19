@@ -604,7 +604,10 @@ pub mod __macro_support {
         ListStylePosition, ListStyleType, Overflow, OverflowWrap, OverscrollBehavior, PointerEvents, Side, TextAlign, TextDecoration,
         TextOverflow, TextTransform, TouchAction, UserSelect, VerticalAlign, Visibility, WhiteSpace,
     };
-    pub use nativeview_tables::transform::Transform2D;
+    pub use nativeview_tables::tables::{
+        BackfaceVisibility, TransformStyle,
+    };
+    pub use nativeview_tables::transform::{Mat4, Transform2D, Transform3D};
     pub use nativeview_tables::StylePatchExt;
 
     pub use crate::tokens::IntoTokenValue;

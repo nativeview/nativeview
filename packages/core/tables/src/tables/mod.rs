@@ -70,9 +70,10 @@ pub use text::{
     resolve_inherited_text_overflow,
 };
 pub use visual::{
-    CornerCurve, Isolation, OPACITY_OPAQUE_THRESHOLD, OutlineOuterBox, Overflow, Transform,
-    TransformMut, TransformRef, TransformValue, Visibility, Visual, VisualMut, VisualRef,
-    is_translucent_opacity, outline_outset_extent,
+    BackfaceVisibility, CornerCurve, Isolation, OPACITY_OPAQUE_THRESHOLD, OutlineOuterBox,
+    Overflow, TRANSFORM_WORDS, Transform, TransformMut, TransformRef, TransformStyle,
+    TransformValue, Visibility, Visual, VisualMut, VisualRef, is_translucent_opacity,
+    outline_outset_extent,
 };
 
 pub use nativeview_abi::{DragDropEvent, EventSet, InteractionEvent, LayoutEvent, ScrollEvent};

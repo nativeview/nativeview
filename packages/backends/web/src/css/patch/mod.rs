@@ -328,15 +328,7 @@ fn emit_row_patch_decls(
     }
 
     if t.has_tf {
-        let tf = Transform2D {
-            translate_x: Transform::TRANSLATE_X.get(t.tfw),
-            translate_y: Transform::TRANSLATE_Y.get(t.tfw),
-            scale_x: Transform::SCALE_X.get(t.tfw),
-            scale_y: Transform::SCALE_Y.get(t.tfw),
-            rotate_deg: Transform::ROTATE_DEG.get(t.tfw),
-            origin_x: Transform::ORIGIN_X.get(t.tfw),
-            origin_y: Transform::ORIGIN_Y.get(t.tfw),
-        };
+        let tf = Transform2D::from_words(t.tfw);
         crate::css::write_transform_decls(&tf, true, out);
     }
 
@@ -390,7 +382,7 @@ const _: () = {
     assert!(Layout::DESC.words() <= 32);
     assert!(Visual::DESC.words() <= nativeview_engine::snapshots::VISUAL_WORDS_MAX);
     assert!(Typography::DESC.words() <= nativeview_engine::snapshots::TYPOGRAPHY_WORDS_MAX);
-    assert!(Transform::DESC.words() <= 8);
+    assert!(Transform::DESC.words() <= 16);
     assert!(GridItem::DESC.words() <= 8);
     assert!(Interaction::DESC.words() <= 8);
     assert!(Scroll::DESC.words() <= 16);
@@ -444,7 +436,7 @@ pub(crate) fn write_patch_decls_opts(
     tw[..tn].copy_from_slice(Typography::DESC.defaults);
     let has_t = patch.apply_table_with_mask::<Typography>(&mut tw[..tn], &mut tm[..tn]);
 
-    let mut tfw = [0u32; 8];
+    let mut tfw = [0u32; 16];
     tfw[..tfn].copy_from_slice(Transform::DESC.defaults);
     let has_tf = patch.apply_table::<Transform>(&mut tfw[..tfn]);
 

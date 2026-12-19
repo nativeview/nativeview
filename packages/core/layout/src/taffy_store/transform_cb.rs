@@ -6,7 +6,7 @@
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeId, NodeStore, Word};
 use nativeview_tables::tables::{
-    Responsive, Transform as TransformTable, TransformRef,
+    Responsive, TRANSFORM_WORDS, Transform as TransformTable, TransformRef,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -15,21 +15,15 @@ use crate::scene::{NoResponsivePatches, ResponsivePatches, StyleCascade};
 
 #[inline]
 fn transform_ref_non_identity(t: TransformRef<'_>) -> bool {
-    !Transform2D {
-        translate_x: t.translate_x(),
-        translate_y: t.translate_y(),
-        scale_x: t.scale_x(),
-        scale_y: t.scale_y(),
-        rotate_deg: t.rotate_deg(),
-        origin_x: t.origin_x(),
-        origin_y: t.origin_y(),
-    }
-    .is_identity()
+    Transform2D::from_ref(t).establishes_containing_block()
 }
 
-/// Returns `true` when raw `Transform` word slice `tf_words` is non-identity.
+/// Returns `true` when raw `Transform` word slice `tf_words` establishes a containing block.
 #[inline]
-pub(super) fn transform_words_non_identity(store: &NodeStore, tf_words: &[Word; 7]) -> bool {
+pub(super) fn transform_words_non_identity(
+    store: &NodeStore,
+    tf_words: &[Word; TRANSFORM_WORDS],
+) -> bool {
     transform_ref_non_identity(store.row_from_words::<TransformTable>(tf_words))
 }
 
@@ -54,7 +48,7 @@ pub(super) fn has_effective_transform(
     responsive: &impl ResponsivePatches,
     interaction: Option<&InteractionTracker>,
 ) -> bool {
-    let mut words = [0u32; 7];
+    let mut words = [0u32; TRANSFORM_WORDS];
     let mut patched = false;
     if store.has::<Responsive>(id) {
         responsive.visit_responsive_patches(store, id, &mut |_, pv| {

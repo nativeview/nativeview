@@ -443,7 +443,12 @@ impl CompositorScene {
             let eff_tf = env
                 .frame_hooks
                 .resolve_transform(id, env.layout_scene.effective_transform(env.store, id));
-            self.props.transforms[cidx.index()].set_transform(eff_tf);
+            crate::property_tree::PropertyTrees::set_transform_slot(
+                &mut self.props.transform_slots,
+                &mut self.props.free_transform_slots,
+                &mut self.props.transforms[cidx.index()],
+                eff_tf,
+            );
             let op_idx = (meta.op_start + meta.op_len.get() - 1) as usize;
             if let Some(LocalPaintOp::DrawParagraph {
                 para_slot,

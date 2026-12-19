@@ -59,7 +59,7 @@ impl Fixture {
     }
 
     fn transform(&self, id: NodeId) -> Transform2D {
-        self.backend.scene().transform_for_node(id).map_or(Transform2D::IDENTITY, |t| t.local_transform)
+        self.backend.scene().local_transform_for_node(id).unwrap_or(Transform2D::IDENTITY)
     }
 
     fn opacity(&self, id: NodeId) -> f32 {

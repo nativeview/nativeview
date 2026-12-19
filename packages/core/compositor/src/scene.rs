@@ -313,6 +313,13 @@ impl CompositorScene {
         self.props.transforms.get(cidx.index())
     }
 
+    /// Returns the non-identity local [`Transform2D`] for `id`, or `None` when absent or identity.
+    #[inline]
+    pub fn local_transform_for_node(&self, id: NodeId) -> Option<nativeview_tables::transform::Transform2D> {
+        let tf = self.transform_for_node(id)?;
+        self.props.local_transform(tf)
+    }
+
     /// Returns the live [`EffectNode`] for `id`, or `None` if not present.
     #[inline]
     pub fn effect_for_node(&self, id: NodeId) -> Option<&EffectNode> {

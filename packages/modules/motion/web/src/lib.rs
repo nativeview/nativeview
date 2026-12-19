@@ -155,15 +155,7 @@ const fn naming_tag(naming: CssClassNaming) -> u8 {
 
 #[inline]
 fn authored_transform(store: &NodeStore, node: NodeId) -> Option<Transform2D> {
-    store.try_row::<Transform>(node).map(|t| Transform2D {
-        translate_x: t.translate_x(),
-        translate_y: t.translate_y(),
-        scale_x: t.scale_x(),
-        scale_y: t.scale_y(),
-        rotate_deg: t.rotate_deg(),
-        origin_x: t.origin_x(),
-        origin_y: t.origin_y(),
-    })
+    store.try_row::<Transform>(node).map(Transform2D::from_ref)
 }
 
 #[inline]

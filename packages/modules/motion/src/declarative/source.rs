@@ -453,15 +453,7 @@ impl MotionSource for CommitViewSource<'_> {
         if let Some(view) = self.transform
             && let Some(w) = self.table_row_words(view, id, Transform::DESC.words())
         {
-            out.transform = Transform2D {
-                translate_x: Transform::TRANSLATE_X.get(w),
-                translate_y: Transform::TRANSLATE_Y.get(w),
-                scale_x: Transform::SCALE_X.get(w),
-                scale_y: Transform::SCALE_Y.get(w),
-                rotate_deg: Transform::ROTATE_DEG.get(w),
-                origin_x: Transform::ORIGIN_X.get(w),
-                origin_y: Transform::ORIGIN_Y.get(w),
-            };
+            out.transform = Transform2D::from_words(w);
         }
         out
     }
@@ -514,14 +506,6 @@ impl crate::projection::ProjectionSource for CommitViewSource<'_> {
 
     fn transform(&self, id: NodeId) -> Option<Transform2D> {
         let w = self.table_row_words(self.transform?, id, Transform::DESC.words())?;
-        Some(Transform2D {
-            translate_x: Transform::TRANSLATE_X.get(w),
-            translate_y: Transform::TRANSLATE_Y.get(w),
-            scale_x: Transform::SCALE_X.get(w),
-            scale_y: Transform::SCALE_Y.get(w),
-            rotate_deg: Transform::ROTATE_DEG.get(w),
-            origin_x: Transform::ORIGIN_X.get(w),
-            origin_y: Transform::ORIGIN_Y.get(w),
-        })
+        Some(Transform2D::from_words(w))
     }
 }

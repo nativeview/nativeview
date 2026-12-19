@@ -414,7 +414,9 @@ fn enter_scope<S: ReplaySink>(
     let any_tf = parent_any_tf || pushed_tf;
     if pushed_tf {
         sink.push_transform(
-            tf.local_transform
+            scene
+                .props
+                .local_transform_or_identity(&tf)
                 .to_surface_matrix_2d(wx, wy, tf.width, tf.height),
         );
         if let Some(shape) = clip_path_shape {

@@ -246,8 +246,12 @@ pub enum UtilityDecl {
         /// Scale multiplier (`scale-95` -> `0.95`, `scale-110` -> `1.1`).
         factor: f32,
     },
-    /// 2D rotation in degrees (`rotate-*`, `-rotate-*`).
+    /// 2D/Z-axis rotation in degrees (`rotate-*`, `-rotate-*`, `rotate-z-*`, `-rotate-z-*`).
     Rotate(f32),
+    /// 3D X-axis rotation in degrees (`rotate-x-*`, `-rotate-x-*`).
+    RotateX(f32),
+    /// 3D Y-axis rotation in degrees (`rotate-y-*`, `-rotate-y-*`).
+    RotateY(f32),
     /// 2D translation (`translate-x-*`, `translate-y-*`, `-translate-x-*`, `-translate-y-*`).
     Translate {
         /// Axis (`Axis2D::X` or `Axis2D::Y`).
@@ -257,6 +261,23 @@ pub enum UtilityDecl {
         /// `true` for `-translate-x-*` / `-translate-y-*`.
         negative: bool,
     },
+    /// 3D Z-axis translation (`translate-z-*`, `-translate-z-*`).
+    TranslateZ {
+        /// Translation magnitude.
+        value: SizeValue,
+        /// `true` for `-translate-z-*`.
+        negative: bool,
+    },
+    /// 3D perspective distance in pixels (`perspective-dramatic`, `perspective-near`,
+    /// `perspective-normal`, `perspective-midrange`, `perspective-distant`, `perspective-none`,
+    /// `perspective-*`, `perspective-[<len>]`). `0.0` = `none`.
+    Perspective(f32),
+    /// Perspective origin (`perspective-origin-*`).
+    PerspectiveOrigin(TransformOrigin),
+    /// 3D transform style (`transform-3d` = `true`, `transform-flat` = `false`).
+    TransformStyle3d(bool),
+    /// Backface visibility (`backface-hidden` = `true`, `backface-visible` = `false`).
+    BackfaceHidden(bool),
     /// Transform origin (`origin-*`).
     TransformOrigin(TransformOrigin),
     /// Stacking context isolation (`isolate` = `true`, `isolation-auto` = `false`).

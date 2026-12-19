@@ -437,6 +437,12 @@ fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::HitOutset { .. }
         | UtilityDecl::Scale { .. }
         | UtilityDecl::Rotate(_)
+        | UtilityDecl::RotateX(_)
+        | UtilityDecl::RotateY(_)
+        | UtilityDecl::Perspective(_)
+        | UtilityDecl::PerspectiveOrigin(_)
+        | UtilityDecl::TransformStyle3d(_)
+        | UtilityDecl::BackfaceHidden(_)
         | UtilityDecl::TransformOrigin(_)
         | UtilityDecl::Isolate(_)
         | UtilityDecl::Visibility(_)
@@ -453,7 +459,9 @@ fn utility_is_static(u: &UtilityDecl) -> bool {
         UtilityDecl::Gap { value, .. }
         | UtilityDecl::Padding { value, .. }
         | UtilityDecl::Margin { value, .. } => spacing_is_static(value),
-        UtilityDecl::Size { value, .. } | UtilityDecl::Translate { value, .. } => {
+        UtilityDecl::Size { value, .. }
+        | UtilityDecl::Translate { value, .. }
+        | UtilityDecl::TranslateZ { value, .. } => {
             size_is_static(value)
         }
         UtilityDecl::BgColor(c)

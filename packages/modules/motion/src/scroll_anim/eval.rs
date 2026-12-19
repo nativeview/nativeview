@@ -162,8 +162,7 @@ impl ScrollDrivenValues {
             scale_x: self.scale_x.unwrap_or(base.scale_x),
             scale_y: self.scale_y.unwrap_or(base.scale_y),
             rotate_deg: self.rotate_deg.unwrap_or(base.rotate_deg),
-            origin_x: base.origin_x,
-            origin_y: base.origin_y,
+            ..base
         }
     }
 }

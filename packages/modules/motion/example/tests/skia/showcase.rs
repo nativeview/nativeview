@@ -302,7 +302,7 @@ fn drag_rubber_bands_and_snaps_to_detents() {
     let node = fx.node("drag-knob").expect("knob");
     // The knob's painted translation (the drag's motion value).
     let knob_x = |fx: &mut Fx| {
-        fx.backend.scene().transform_for_node(node).map_or(0.0, |t| t.local_transform.translate_x)
+        fx.backend.scene().local_transform_for_node(node).map_or(0.0, |t| t.translate_x)
     };
 
     // A slow drag to +150 that stops before lifting settles on the nearest detent (120).

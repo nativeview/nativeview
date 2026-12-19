@@ -11,9 +11,10 @@ use crate::runtime::{
     NvPublishOverride, MAX_ACTIVE_POINTERS, NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_BACKGROUND,
     NV_OVERRIDE_RES_FIELDS, NV_OVERRIDE_RES_MAX_WORDS, ResourceOverrideRecord,
     NV_OVERRIDE_BORDER_COLOR, NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_CLIP_RECT,
-    NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG, NV_OVERRIDE_SCALE_X,
-    NV_OVERRIDE_SCALE_Y, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TRANSFORM, NV_OVERRIDE_TRANSLATE_X,
-    NV_OVERRIDE_TRANSLATE_Y,
+    NV_OVERRIDE_OPACITY, NV_OVERRIDE_PERSPECTIVE, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG,
+    NV_OVERRIDE_ROTATE_X, NV_OVERRIDE_ROTATE_Y, NV_OVERRIDE_SCALE_X, NV_OVERRIDE_SCALE_Y,
+    NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TRANSFORM, NV_OVERRIDE_TRANSLATE_X,
+    NV_OVERRIDE_TRANSLATE_Y, NV_OVERRIDE_TRANSLATE_Z,
 };
 
 use super::{MAX_HOST_RPC_PAYLOAD_BYTES, NV_SETTLED_ALL_MASK};
@@ -317,6 +318,13 @@ pub fn encode_publish_overrides(
                 w.write_f32(ov.rotate_deg);
                 w.write_f32(ov.origin_x);
                 w.write_f32(ov.origin_y);
+                w.write_f32(ov.rotate_x);
+                w.write_f32(ov.rotate_y);
+                w.write_f32(ov.translate_z);
+                w.write_f32(ov.perspective);
+                w.write_f32(ov.perspective_origin_x);
+                w.write_f32(ov.perspective_origin_y);
+                w.write_u32(ov.transform_flags);
             } else {
                 if (m & NV_OVERRIDE_TRANSLATE_X) != 0 {
                     w.write_f32(ov.translate_x);
@@ -332,6 +340,18 @@ pub fn encode_publish_overrides(
                 }
                 if (m & NV_OVERRIDE_ROTATE_DEG) != 0 {
                     w.write_f32(ov.rotate_deg);
+                }
+                if (m & NV_OVERRIDE_ROTATE_X) != 0 {
+                    w.write_f32(ov.rotate_x);
+                }
+                if (m & NV_OVERRIDE_ROTATE_Y) != 0 {
+                    w.write_f32(ov.rotate_y);
+                }
+                if (m & NV_OVERRIDE_TRANSLATE_Z) != 0 {
+                    w.write_f32(ov.translate_z);
+                }
+                if (m & NV_OVERRIDE_PERSPECTIVE) != 0 {
+                    w.write_f32(ov.perspective);
                 }
             }
             if (m & NV_OVERRIDE_RECT) != 0 {
@@ -410,6 +430,8 @@ fn decode_one_override(r: &mut ByteReader<'_>) -> Result<NvPublishOverride, Code
         scale_y: 1.0,
         origin_x: 0.5,
         origin_y: 0.5,
+        perspective_origin_x: 0.5,
+        perspective_origin_y: 0.5,
         ..NvPublishOverride::default()
     };
     if (mask & NV_OVERRIDE_BACKGROUND) != 0 {
@@ -435,6 +457,13 @@ fn decode_one_override(r: &mut ByteReader<'_>) -> Result<NvPublishOverride, Code
         ov.rotate_deg = read_finite_f32(r)?;
         ov.origin_x = read_finite_f32(r)?;
         ov.origin_y = read_finite_f32(r)?;
+        ov.rotate_x = read_finite_f32(r)?;
+        ov.rotate_y = read_finite_f32(r)?;
+        ov.translate_z = read_finite_f32(r)?;
+        ov.perspective = read_finite_f32(r)?;
+        ov.perspective_origin_x = read_finite_f32(r)?;
+        ov.perspective_origin_y = read_finite_f32(r)?;
+        ov.transform_flags = r.read_u32()?;
     } else {
         if (mask & NV_OVERRIDE_TRANSLATE_X) != 0 {
             ov.translate_x = read_finite_f32(r)?;
@@ -450,6 +479,18 @@ fn decode_one_override(r: &mut ByteReader<'_>) -> Result<NvPublishOverride, Code
         }
         if (mask & NV_OVERRIDE_ROTATE_DEG) != 0 {
             ov.rotate_deg = read_finite_f32(r)?;
+        }
+        if (mask & NV_OVERRIDE_ROTATE_X) != 0 {
+            ov.rotate_x = read_finite_f32(r)?;
+        }
+        if (mask & NV_OVERRIDE_ROTATE_Y) != 0 {
+            ov.rotate_y = read_finite_f32(r)?;
+        }
+        if (mask & NV_OVERRIDE_TRANSLATE_Z) != 0 {
+            ov.translate_z = read_finite_f32(r)?;
+        }
+        if (mask & NV_OVERRIDE_PERSPECTIVE) != 0 {
+            ov.perspective = read_finite_f32(r)?;
         }
     }
     if (mask & NV_OVERRIDE_RECT) != 0 {

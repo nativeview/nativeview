@@ -489,23 +489,19 @@ impl CompositorScene {
             }
         }
 
-        // Apply self 2D affine transform.
-        if tf.has_transform() {
-            let m = tf
-                .local_transform
-                .to_surface_matrix_2d(wx, wy, tf.width, tf.height);
+        // Apply self 2D/3D transform.
+        if let Some(ltf) = self.props.local_transform(&tf) {
+            let m = ltf.to_surface_matrix_2d(wx, wy, tf.width, tf.height);
             bounds = map_rect_aabb(&m, bounds)?;
         }
 
-        // Apply ancestor 2D affine transforms bottom-up.
+        // Apply ancestor 2D/3D transforms bottom-up.
         for i in 0..anc_len {
             let ac = ancestors[i].index();
             let atf = self.props.transforms[ac];
-            if atf.has_transform() {
+            if let Some(ltf) = self.props.local_transform(&atf) {
                 let (awx, awy) = anc_world[i];
-                let m = atf
-                    .local_transform
-                    .to_surface_matrix_2d(awx, awy, atf.width, atf.height);
+                let m = ltf.to_surface_matrix_2d(awx, awy, atf.width, atf.height);
                 bounds = map_rect_aabb(&m, bounds)?;
             }
         }

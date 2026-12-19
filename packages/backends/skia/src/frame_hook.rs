@@ -131,10 +131,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 if !composite_dirty.is_empty() {
                     if let Some(out) = transform_dirty {
                         for &id in &composite_dirty {
-                            let prev_tf = self
-                                .scene
-                                .transform_for_node(id)
-                                .and_then(|n| n.has_transform().then_some(n.local_transform));
+                            let prev_tf = self.scene.local_transform_for_node(id);
                             let next_tf = self.effective_transform(store, id);
                             if prev_tf != next_tf && !out.contains(&id) {
                                 out.push(id);

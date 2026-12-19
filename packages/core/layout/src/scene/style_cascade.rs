@@ -77,7 +77,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         };
         let mut filter = visual.is_some_and(|v| !v.filter().is_none());
         let mut backdrop = visual.is_some_and(|v| !v.backdrop_filter().is_none());
-        let mut tf_words = [0u32; 7];
+        let mut tf_words = [0u32; nativeview_tables::tables::TRANSFORM_WORDS];
         let mut tf_patched = false;
         let effective = self.fold_box(store, id, |_, pv| {
             if let Some(z) = pv.get_prop(Visual::Z_INDEX) { style.z_index = z; }
@@ -190,7 +190,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         if self.is_display_contents(store, id) {
             return None;
         }
-        let mut tf_words = [0u32; 7];
+        let mut tf_words = [0u32; nativeview_tables::tables::TRANSFORM_WORDS];
         let mut tf_patched = false;
         self.visit(store, id, |_, pv| {
             if pv.has_table::<TransformTable>() {
@@ -216,10 +216,10 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         &self,
         store: &NodeStore,
         id: NodeId,
-        base_words: Option<&[Word; 7]>,
+        base_words: Option<&[Word; nativeview_tables::tables::TRANSFORM_WORDS]>,
         base_has_tf: bool,
     ) -> bool {
-        let mut tf_words = [0u32; 7];
+        let mut tf_words = [0u32; nativeview_tables::tables::TRANSFORM_WORDS];
         let mut patched = false;
         self.visit_state(store, id, |pv| {
             if pv.has_table::<TransformTable>() {

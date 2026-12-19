@@ -118,6 +118,7 @@ impl LocalFlip {
             rotate_deg: base.rotate_deg,
             origin_x: 0.5,
             origin_y: 0.5,
+            ..*base
         }
     }
 }

@@ -178,10 +178,10 @@ fn skia_scroll_driven_compositor_updates_are_zero_alloc_and_respect_reduced_moti
     assert!((backend.animated_transform(&store, bar).unwrap().scale_x - 0.5).abs() < 1e-3);
 
     // Inspect materialized CompositorScene nodes directly.
-    let hero_tf_node = backend.scene().transform_for_node(hero).expect("hero TransformNode");
-    assert!((hero_tf_node.local_transform.translate_x - 20.0).abs() < 1e-3);
-    assert!((hero_tf_node.local_transform.translate_y - (-40.0)).abs() < 1e-3);
-    assert!((hero_tf_node.local_transform.rotate_deg - 45.0).abs() < 1e-3);
+    let hero_tf = backend.scene().local_transform_for_node(hero).expect("hero Transform2D");
+    assert!((hero_tf.translate_x - 20.0).abs() < 1e-3);
+    assert!((hero_tf.translate_y - (-40.0)).abs() < 1e-3);
+    assert!((hero_tf.rotate_deg - 45.0).abs() < 1e-3);
     let hero_eff = backend.scene().effect_for_node(hero).expect("hero EffectNode");
     assert!((hero_eff.opacity - 0.6).abs() < 1e-3);
     let dl = backend.materialize_display_list();

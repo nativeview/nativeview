@@ -397,8 +397,8 @@ fn run_motion_values_smoke(
     }
     let translate = backend
         .scene()
-        .transform_for_node(puck)
-        .map(|t| t.local_transform.translate_x);
+        .local_transform_for_node(puck)
+        .map(|t| t.translate_x);
     if translate != Some(crate::values_card::TRAVEL) {
         return Err(format!("puck must rest at {} px, got {translate:?}", crate::values_card::TRAVEL));
     }

@@ -109,7 +109,9 @@ pub fn lerp_style_property(
     }
 }
 
-/// Linearly interpolates every component of [`Transform2D`] at progress `t`.
+/// Linearly interpolates every continuous component of [`Transform2D`] / 3D transform at progress
+/// `t`. When transitioning between `perspective == 0` (none) and a positive perspective, holds the
+/// active positive distance rather than passing through `0` (`1/d -> ∞`).
 #[inline]
 pub fn lerp_transform_2d(from: &Transform2D, to: &Transform2D, t: f32) -> Transform2D {
     if !t.is_finite() || t == 0.0 {
@@ -118,6 +120,15 @@ pub fn lerp_transform_2d(from: &Transform2D, to: &Transform2D, t: f32) -> Transf
     if t == 1.0 {
         return *to;
     }
+    let perspective = if from.has_perspective() && to.has_perspective() {
+        lerp_f32(from.perspective, to.perspective, t).max(1.0)
+    } else if to.has_perspective() {
+        to.perspective
+    } else if from.has_perspective() {
+        from.perspective
+    } else {
+        0.0
+    };
     Transform2D {
         translate_x: lerp_f32(from.translate_x, to.translate_x, t),
         translate_y: lerp_f32(from.translate_y, to.translate_y, t),
@@ -126,5 +137,15 @@ pub fn lerp_transform_2d(from: &Transform2D, to: &Transform2D, t: f32) -> Transf
         rotate_deg: lerp_f32(from.rotate_deg, to.rotate_deg, t),
         origin_x: lerp_f32(from.origin_x, to.origin_x, t).clamp(0.0, 1.0),
         origin_y: lerp_f32(from.origin_y, to.origin_y, t).clamp(0.0, 1.0),
+        rotate_x: lerp_f32(from.rotate_x, to.rotate_x, t),
+        rotate_y: lerp_f32(from.rotate_y, to.rotate_y, t),
+        translate_z: lerp_f32(from.translate_z, to.translate_z, t),
+        perspective,
+        perspective_origin_x: lerp_f32(from.perspective_origin_x, to.perspective_origin_x, t)
+            .clamp(0.0, 1.0),
+        perspective_origin_y: lerp_f32(from.perspective_origin_y, to.perspective_origin_y, t)
+            .clamp(0.0, 1.0),
+        transform_style: to.transform_style,
+        backface_visibility: to.backface_visibility,
     }
 }
