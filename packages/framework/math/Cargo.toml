@@ -16,22 +16,27 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["view"]
+# Loadable per-module cdylib/WASM exports (`cargo xtask module build math`).
+cdylib = []
 # Declarative `MathView` NativeView component (`Node`, `Text`, `TypedStyle`, `AriaProps`).
-# Disable default features for a pure-Rust parser, speech, layout, and SVG crate whose only
-# dependency is the zero-runtime-dependency `nativeview-codec`.
+# Disable default features for a pure-Rust parser, speech, layout, SVG, and Direct-FFI crate.
 view = [
-    "dep:nativeview-abi",
     "dep:nativeview-style",
     "dep:nativeview-tables",
     "dep:nativeview-view",
 ]
 
 [dependencies]
-nativeview-abi = { workspace = true, optional = true }
+nativeview-abi = { workspace = true, default-features = false }
 nativeview-codec = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
 nativeview-style = { workspace = true, optional = true }
 nativeview-tables = { workspace = true, optional = true }
 nativeview-view = { workspace = true, optional = true, features = ["macros"] }
+
+[build-dependencies]
+nativeview-codegen = { workspace = true }
+nativeview-module-build = { workspace = true }
 
 [dev-dependencies]
 nativeview-abi = { workspace = true }
@@ -50,3 +55,8 @@ harness = false
 
 [lints]
 workspace = true
+
+[package.metadata.nativeview]
+spec = "src/spec.rs"
+swift_target = "NativeViewMathDirect"
+java_package = "io.github.nativeview.math"

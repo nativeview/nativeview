@@ -1,0 +1,2 @@
+-keep class io.github.nativeview.hybrid.MathClient { *; }
+-keep class io.github.nativeview.math.MathModule { *; }

@@ -86,29 +86,45 @@
 //!   rendering native text and flexbox across Skia, Web, Apple/SwiftUI, Android/Compose, GTK4,
 //!   Qt 6, Windows, and Flutter with reactive `AriaRole::Image` spoken labels.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![warn(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 
+#[allow(unsafe_code)]
+#[macro_use]
+pub mod spec;
+
 pub mod ast;
+pub mod direct;
 pub mod layout;
 mod lexer;
 pub mod parser;
+#[allow(unsafe_code)]
+pub mod runtime_service;
 pub mod speech;
 pub mod svg;
 pub mod symbols;
 #[cfg(feature = "view")]
 pub mod view;
 
+#[allow(unsafe_code)]
+#[cfg(all(feature = "cdylib", nv_runtime_module))]
+mod cdylib_exports;
+
 pub use ast::{
-    AccentKind, MathDiagnosticSeverity, LimitsMode, MathDiagnostic, MathDisplayMode, MathFontStyle,
+    AccentKind, LimitsMode, MathDiagnostic, MathDiagnosticSeverity, MathDisplayMode, MathFontStyle,
     MathNode, MathSpace, MatrixEnv, ParseResult, MAX_INPUT_BYTES, MAX_MATH_DEPTH, MAX_MATRIX_COLS,
     MAX_MATRIX_ROWS, MAX_TOKENS,
 };
+pub use direct::{to_wire_svg_config, DirectMathEngine};
 pub use layout::{layout_math, GlyphStyle, MathBox, MathDrawItem, MathLayoutConfig};
 pub use parser::parse_math;
+pub use runtime_service::{
+    math_runtime_service, register_math_direct_service, unregister_math_direct_service,
+    wire_to_direct_math_service, MathRuntimeServiceHandle, MathRuntimeServiceOps,
+};
 pub use speech::{math_to_spoken_text, math_to_spoken_text_into, tex_to_spoken_text};
 pub use svg::{
     math_svg_string, render_math_box_svg_into, render_math_svg, tex_to_svg, MathSvgConfig,
@@ -123,3 +139,10 @@ pub use symbols::{
 pub use nativeview_abi::ColorRgba;
 #[cfg(feature = "view")]
 pub use view::{math_view, MathRenderMode, MathView, MathViewProps};
+
+#[cfg(doctest)]
+#[allow(rustdoc::invalid_codeblock_attributes)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    pub struct GettingStartedMdx;
+}

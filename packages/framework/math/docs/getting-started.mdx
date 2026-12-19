@@ -1,0 +1,123 @@
+---
+title: "Getting Started"
+description: "Install Math in Rust, Swift, Kotlin, Dart, C++, or TypeScript to render LaTeX expressions to vector SVG, generate spoken screen-reader text, and validate TeX syntax."
+order: 1
+---
+
+# Getting Started
+
+`math` parses LaTeX mathematical expressions, renders self-contained XML-escaped vector SVGs with baseline metrics, generates natural spoken English for screen readers, and reports syntax diagnostics from a single pure-Rust implementation shared across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
+
+## Adding the Dependency
+
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+[dependencies]
+nativeview-math = "0.1"
+# Pure-Rust parser, speech, layout, and SVG without MathView UI dependencies:
+# nativeview-math = { version = "0.1", default-features = false }
+```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/framework/math"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewMathDirect", package: "math"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/framework/math/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-math-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_math_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/framework/math/cxx)
+target_link_libraries(my_app PRIVATE nv::math_cxx nv::math_lib nv::runtime_shared)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/math": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+## Quick Start
+
+Render the quadratic formula to an accessible vector SVG, generate spoken screen-reader text, and check a LaTeX string for parse diagnostics:
+
+<LangTabs>
+
+```rust
+use nativeview_math::{
+    parse_math, render_math_svg, tex_to_spoken_text, MathDisplayMode, MathSvgConfig,
+};
+
+let tex = r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}";
+let parsed = parse_math(tex);
+assert!(parsed.diagnostics.is_empty());
+
+let rendered = render_math_svg(
+    &parsed.ast,
+    &MathSvgConfig {
+        display: MathDisplayMode::Display,
+        font_size: 20.0,
+        color: "#1e293b".to_owned(),
+        padding: 4.0,
+        ..MathSvgConfig::default()
+    },
+);
+assert!(rendered.svg.starts_with("<svg "));
+assert!(rendered.width > 0.0 && rendered.height > 0.0);
+
+let spoken = tex_to_spoken_text(tex);
+assert!(spoken.contains("square root of"));
+```
+
+```swift file=../examples/swift/Sources/MathSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+## Loading the Module Library
+
+Non-Rust hosts execute the Rust implementation through the standalone `math` module library dynamically linked against `libnv_runtime` (or `nativeview_math.wasm` in browsers and Node.js):
+
+- **Swift**: call `MathModule.load(path:)` (or link `NvMath.xcframework` and use `MathModule.linked()`), then construct `MathClient(transport: router)`.
+- **Kotlin / Android**: call `MathModule.load()`, then construct `MathClient(JniNvTransport(runtimeHandle))`.
+- **Dart / Flutter**: call `MathModule.load(path)` and use `MathClient.transport(router)` or `MathClient.resolve(module.library)`.
+- **C++20**: link `nv::math_lib` and `nv::runtime_shared` (auto-registers on library load), then construct `nv::hybrid::MathClient(router)`.
+- **TypeScript / Web**: call `await loadMathWasm(wasmBytes, router)` and use `loaded.client` or `MathClient.fromTransport(router)`.

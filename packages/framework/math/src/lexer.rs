@@ -62,6 +62,9 @@ pub(crate) fn tokenize<'a>(
     };
 
     let bytes = slice.as_bytes();
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Vec::new();
+    }
     let mut tokens = Vec::with_capacity((slice.len() / 2).min(256));
     let mut i = 0;
 

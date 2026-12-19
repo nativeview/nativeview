@@ -7,6 +7,9 @@ use crate::symbols::{lookup_named_function, spoken_for_glyph};
 /// Converts a parsed [`MathNode`] into natural, unambiguous spoken English for screen readers.
 #[must_use]
 pub fn math_to_spoken_text(node: &MathNode) -> String {
+    if matches!(node, MathNode::Row(items) if items.is_empty()) {
+        return String::new();
+    }
     let mut out = String::with_capacity(64);
     math_to_spoken_text_into(node, &mut out);
     out

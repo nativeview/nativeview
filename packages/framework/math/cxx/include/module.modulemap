@@ -1,0 +1,5 @@
+module MathHybridAbi [system] {
+  header "nv/math/MathHybridAbi.generated.h"
+  header "nv/math/MathHybridWire.generated.h"
+  export *
+}
