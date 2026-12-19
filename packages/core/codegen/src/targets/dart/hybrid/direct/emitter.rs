@@ -100,6 +100,12 @@ fn emit_dart_direct_rust_client(
     writeln!(out, "typedef _{pascal}AbiVerDart = int Function();");
     writeln!(out, "typedef _{pascal}HashNative = ffi.Uint64 Function();");
     writeln!(out, "typedef _{pascal}HashDart = int Function();");
+    if !m.stateless {
+        writeln!(out, "typedef _{pascal}CreateNative = ffi.Pointer<ffi.Void> Function();");
+        writeln!(out, "typedef _{pascal}CreateDart = ffi.Pointer<ffi.Void> Function();");
+        writeln!(out, "typedef _{pascal}DestroyNative = ffi.Void Function(ffi.Pointer<ffi.Void>);");
+        writeln!(out, "typedef _{pascal}DestroyDart = void Function(ffi.Pointer<ffi.Void>);");
+    }
     for method in &m.methods {
         let mp = to_pascal_case(&method.name);
         let ret = DirectReturnSpec::classify(method, spec);
@@ -215,7 +221,7 @@ fn emit_dart_direct_rust_client(
     writeln!(out);
     if !m.stateless {
         writeln!(out, "  ffi.Pointer<ffi.Void> _handle;");
-        writeln!(out, "  final HybridDestroyDart _destroy;");
+        writeln!(out, "  final _{pascal}DestroyDart _destroy;");
     }
     if has_async {
         writeln!(out, "  final DirectAsyncBridge _asyncBridge;");
@@ -280,12 +286,12 @@ fn emit_dart_direct_rust_client(
     if !m.stateless {
         writeln!(
             out,
-            "    final _create = library.lookupFunction<HybridCreateNative, HybridCreateDart>('{0}');",
+            "    final _create = library.lookupFunction<_{pascal}CreateNative, _{pascal}CreateDart>('{0}');",
             mod_c_fn_name(&m.name, "create")
         );
         writeln!(
             out,
-            "    final _destroy = library.lookupFunction<HybridDestroyNative, HybridDestroyDart>('{0}');",
+            "    final _destroy = library.lookupFunction<_{pascal}DestroyNative, _{pascal}DestroyDart>('{0}');",
             mod_c_fn_name(&m.name, "destroy")
         );
     }
