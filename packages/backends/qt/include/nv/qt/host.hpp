@@ -57,8 +57,8 @@ struct AppliedResources {
   uint32_t clip_path = 0u;
   uint32_t border_shape = 0u;
   uint32_t background_fill = 0u;
+  uint32_t filter = 0u;
   std::optional<QColor> background_fill_override;
-  std::optional<host::BackgroundFill> background_fill_decoded;
 };
 
 struct QtHostConfig {
@@ -343,10 +343,10 @@ class QtHost {
   /// `node_id`/`primary_slot`/`active_paint`; `true` when the node's painted state changed and
   /// requires repaint.
   bool resolve_content(NodePaint& paint, AppliedResources& applied, const host::NodeData& node);
-  /// `node`'s box visuals; box shadows are re-decoded only when their resource changed (else
-  /// taken from `previous`).
-  [[nodiscard]] BoxVisual resolve_visual(const host::NodeData& node, AppliedResources& applied,
-                                         const BoxVisual& previous) const;
+  /// Updates `target` in place from `node`'s box visuals; core resources (`box_shadows`,
+  /// `clip_path`, `border_shape`, `background_fill`) are re-decoded/copied only when changed
+  /// (zero heap allocation on unchanged resources). Returns `true` iff `target` changed.
+  bool resolve_visual(BoxVisual& target, const host::NodeData& node, AppliedResources& applied) const;
   /// Mirrors the current scene without ticking.
   size_t sync();
 

@@ -350,12 +350,11 @@ void NvQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData& 
   v.visible = node.visual.visibility != NV_VISIBILITY_HIDDEN;
   v.opacity = node.visual.opacity;
 
-  BoxVisual visual = resolve_visual(node, v.applied, v.paint.visual);
+  const bool visual_changed = resolve_visual(v.paint.visual, node, v.applied);
   const QRectF content = qrect(node.content);
   const bool overflow_clips =
       node.visual.overflow_x != NV_OVERFLOW_VISIBLE || node.visual.overflow_y != NV_OVERFLOW_VISIBLE;
-  if (!(visual == v.paint.visual) || content != v.paint.content_box || overflow_clips != v.paint.clip_rounded) {
-    v.paint.visual = std::move(visual);
+  if (visual_changed || content != v.paint.content_box || overflow_clips != v.paint.clip_rounded) {
     v.paint.content_box = content;
     v.paint.clip_rounded = overflow_clips;
     repaint = true;

@@ -445,13 +445,16 @@ void NvQtWidget::Impl::update_geometry(QtNodeView& v, const host::NodeData& node
   v.visible = node.visual.visibility != NV_VISIBILITY_HIDDEN;
   if (parent != nullptr) v.widget->setVisible(v.visible);
   v.opacity = node.visual.opacity;  // sealed to [0, 1] by `read_node`
-  v.filter = node.visual.filter == 0u ? host::FilterStages{}
-      : host::decode_filter_stages(scene_resource(node.visual.filter, host::kFilterListKind)).value_or(host::FilterStages{});
+  if (const uint32_t fid = node.visual.filter; !resource_unchanged(fid, v.applied.filter)) {
+    v.filter = fid == 0u ? host::FilterStages{}
+                         : host::decode_filter_stages(scene_resource(fid, host::kFilterListKind)).value_or(host::FilterStages{});
+    v.applied.filter = fid;
+  }
   sync_layer_effect(v);  // the transform's origin follows the box
 }
 
 void NvQtWidget::Impl::update_visual(QtNodeView& v, const host::NodeData& node) {
-  v.visual = resolve_visual(node, v.applied, v.visual);
+  (void)resolve_visual(v.visual, node, v.applied);
   v.clips = node.visual.overflow_x != NV_OVERFLOW_VISIBLE || node.visual.overflow_y != NV_OVERFLOW_VISIBLE;
   QWidget* parent = v.widget->parentWidget();
   if (!v.visual.has_outer_decoration()) {

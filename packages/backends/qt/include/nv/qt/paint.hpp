@@ -80,6 +80,61 @@ struct BoxVisual {
                                    std::vector<uint8_t> border_shape_bytes = {},
                                    std::optional<host::BackgroundFill> background_fill = std::nullopt);
 
+/// Solid / wide-solid override color for an already-decoded `BackgroundFill` (`nullopt` for gradients).
+[[nodiscard]] inline std::optional<QColor> background_fill_override_color(
+    const std::optional<host::BackgroundFill>& fill) noexcept {
+  if (!fill) return std::nullopt;
+  if (fill->kind == host::BackgroundFill::Kind::WideSolid) return qcolor_from_wide(fill->wide_solid);
+  if (fill->kind == host::BackgroundFill::Kind::Solid) return qcolor(fill->solid_rgba);
+  return std::nullopt;
+}
+
+/// Updates `target`'s scalar visual properties from `node` and optional `background_override` in place;
+/// returns `true` iff any scalar field changed.
+inline bool update_box_visual_scalars(BoxVisual& target, const host::NodeData& node,
+                                      const std::optional<QColor>& background_override) noexcept {
+  const host::VisualStyle& vs = node.visual;
+  bool changed = false;
+  const auto set = [&changed](auto& field, const auto& value) noexcept {
+    if (field != value) {
+      field = value;
+      changed = true;
+    }
+  };
+  set(target.background, background_override.value_or(qcolor(vs.background)));
+  set(target.border_color, qcolor(vs.border_color));
+  set(target.border_width, static_cast<qreal>(vs.border_width));
+  set(target.radius, static_cast<qreal>(vs.border_radius));
+  set(target.corner_curve, vs.corner_curve);
+  set(target.outline_color, qcolor(vs.outline_color));
+  set(target.outline_width, static_cast<qreal>(vs.outline_width));
+  set(target.outline_offset, static_cast<qreal>(vs.outline_offset));
+  return changed;
+}
+
+/// Copies `src` into `dst` without reallocating or copying equal heap-backed fields (`shadows`,
+/// `clip_path_bytes`, `border_shape_bytes`, `background_fill`), reusing existing vector capacity.
+inline void assign_box_visual(BoxVisual& dst, const BoxVisual& src) {
+  dst.background = src.background;
+  if (dst.background_fill != src.background_fill) dst.background_fill = src.background_fill;
+  dst.border_color = src.border_color;
+  dst.border_width = src.border_width;
+  dst.radius = src.radius;
+  dst.corner_curve = src.corner_curve;
+  if (dst.clip_path_bytes != src.clip_path_bytes) {
+    dst.clip_path_bytes.assign(src.clip_path_bytes.begin(), src.clip_path_bytes.end());
+  }
+  if (dst.border_shape_bytes != src.border_shape_bytes) {
+    dst.border_shape_bytes.assign(src.border_shape_bytes.begin(), src.border_shape_bytes.end());
+  }
+  dst.outline_color = src.outline_color;
+  dst.outline_width = src.outline_width;
+  dst.outline_offset = src.outline_offset;
+  if (dst.shadows != src.shadows) {
+    dst.shadows.assign(src.shadows.begin(), src.shadows.end());
+  }
+}
+
 /// Paints the background (rounded) and the inset shadows clipped to `box`; the border is separate
 /// so content can sit between them.
 void paint_box_background(QPainter& p, const QRectF& box, const BoxVisual& v);

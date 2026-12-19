@@ -93,7 +93,7 @@ void NvQtNodeWidget::set_visual(const BoxVisual& visual, const QRectF& content_b
   const bool mask_changed = clip_rounded != n.clip_rounded || visual.radius != n.visual.radius ||
                             visual.corner_curve != n.visual.corner_curve || visual.clip_path_bytes != n.visual.clip_path_bytes ||
                             visual.border_shape_bytes != n.visual.border_shape_bytes;
-  n.visual = visual;
+  assign_box_visual(n.visual, visual);
   n.content_box = content_box;
   n.clip_rounded = clip_rounded;
   if (mask_changed) update_mask();
@@ -342,7 +342,7 @@ void NvQtShadowWidget::set_shadow(const BoxVisual& visual, const QRectF& box) {
   const QRect px(QPoint(static_cast<int>(std::floor(area.left())), static_cast<int>(std::floor(area.top()))),
                  QPoint(static_cast<int>(std::ceil(area.right())) - 1, static_cast<int>(std::ceil(area.bottom())) - 1));
   if (visual == visual_ && box == box_ && geometry() == px) return;
-  visual_ = visual;
+  assign_box_visual(visual_, visual);
   box_ = box;
   setGeometry(px);
   update();

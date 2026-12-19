@@ -544,38 +544,37 @@ bool QtHost::resource_unchanged(uint32_t id, uint32_t applied) const noexcept {
          resource_unchanged_fn_(active_tree_, scene_->reader(), id, applied);
 }
 
-BoxVisual QtHost::resolve_visual(const host::NodeData& node, AppliedResources& applied,
-                                 const BoxVisual& previous) const {
-  const uint32_t id = node.visual.box_shadows;
-  std::vector<host::BoxShadow> shadows;
-  if (resource_unchanged(id, applied.box_shadows)) shadows = previous.shadows;
-  else if (auto decoded = host::decode_box_shadows(scene_resource(id, host::kBoxShadowsKind))) shadows = std::move(*decoded);
-  applied.box_shadows = id;
-  // `clip_path` and `border_shape` are both `nv.res.box_shape` resources.
-  auto box_shape_bytes = [&](uint32_t res_id, uint32_t& applied_id, const std::vector<uint8_t>& prev) {
-    std::vector<uint8_t> bytes;
-    if (resource_unchanged(res_id, applied_id)) bytes = prev;
-    else if (res_id != 0u) {
-      const auto raw = scene_resource(res_id, host::kBoxShapeKind);
-      bytes.assign(raw.begin(), raw.end());
+bool QtHost::resolve_visual(BoxVisual& target, const host::NodeData& node, AppliedResources& applied) const {
+  bool changed = false;
+  if (const uint32_t id = node.visual.box_shadows; !resource_unchanged(id, applied.box_shadows)) {
+    auto decoded = id != 0u ? host::decode_box_shadows(scene_resource(id, host::kBoxShadowsKind)) : std::nullopt;
+    if (decoded) {
+      if (target.shadows != *decoded) { target.shadows = std::move(*decoded); changed = true; }
+    } else if (!target.shadows.empty()) {
+      target.shadows.clear(); changed = true;
     }
-    applied_id = res_id;
-    return bytes;
-  };
-  std::vector<uint8_t> clip_path_bytes =
-      box_shape_bytes(node.visual.clip_path, applied.clip_path, previous.clip_path_bytes);
-  std::vector<uint8_t> border_shape_bytes =
-      box_shape_bytes(node.visual.border_shape, applied.border_shape, previous.border_shape_bytes);
-  const uint32_t bf_id = node.visual.background_fill;
-  if (bf_id == 0u) { applied.background_fill_override.reset(); applied.background_fill_decoded.reset(); }
-  else if (!resource_unchanged(bf_id, applied.background_fill)) {
-    const auto raw = scene_resource(bf_id, host::kBackgroundFillKind);
-    applied.background_fill_override = resolve_background_fill_color(raw);
-    applied.background_fill_decoded = host::decode_background_fill(raw);
+    applied.box_shadows = id;
   }
-  applied.background_fill = bf_id;
-  return box_visual(node, std::move(shadows), std::move(clip_path_bytes), applied.background_fill_override,
-                    std::move(border_shape_bytes), applied.background_fill_decoded);
+  const auto update_shape = [&](uint32_t res_id, uint32_t& applied_id, std::vector<uint8_t>& bytes) {
+    if (!resource_unchanged(res_id, applied_id)) {
+      const auto raw = res_id != 0u ? scene_resource(res_id, host::kBoxShapeKind) : std::span<const uint8_t>{};
+      if (!std::ranges::equal(bytes, raw)) { bytes.assign(raw.begin(), raw.end()); changed = true; }
+      applied_id = res_id;
+    }
+  };
+  update_shape(node.visual.clip_path, applied.clip_path, target.clip_path_bytes);
+  update_shape(node.visual.border_shape, applied.border_shape, target.border_shape_bytes);
+  if (const uint32_t bf_id = node.visual.background_fill; bf_id == 0u) {
+    applied.background_fill_override.reset();
+    if (target.background_fill.has_value()) { target.background_fill.reset(); changed = true; }
+    applied.background_fill = 0u;
+  } else if (!resource_unchanged(bf_id, applied.background_fill)) {
+    auto fill = host::decode_background_fill(scene_resource(bf_id, host::kBackgroundFillKind));
+    applied.background_fill_override = background_fill_override_color(fill);
+    if (target.background_fill != fill) { target.background_fill = std::move(fill); changed = true; }
+    applied.background_fill = bf_id;
+  }
+  return update_box_visual_scalars(target, node, applied.background_fill_override) || changed;
 }
 
 bool QtHost::resolve_content(NodePaint& paint, AppliedResources&, const host::NodeData& node) {

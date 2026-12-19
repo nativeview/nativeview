@@ -256,8 +256,12 @@ void update_clip(NodeSG& sg, const QuickNodeView& v) {
   sg.clip_radius = radius;
   sg.clip_curve = curve;
   sg.clip_overflow = v.clips;
-  sg.clip_shape = v.paint.visual.clip_path_bytes;
-  sg.clip_border_shape = v.paint.visual.border_shape_bytes;
+  if (sg.clip_shape != v.paint.visual.clip_path_bytes) {
+    sg.clip_shape.assign(v.paint.visual.clip_path_bytes.begin(), v.paint.visual.clip_path_bytes.end());
+  }
+  if (sg.clip_border_shape != v.paint.visual.border_shape_bytes) {
+    sg.clip_border_shape.assign(v.paint.visual.border_shape_bytes.begin(), v.paint.visual.border_shape_bytes.end());
+  }
   sg.clip_border_width = bw;
   auto* clip = static_cast<QSGClipNode*>(sg.clip_parent);
   const QRectF r(QPointF(), v.local.size());
