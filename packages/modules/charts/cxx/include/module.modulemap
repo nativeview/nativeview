@@ -1,0 +1,5 @@
+module ChartsHybridAbi [system] {
+  header "nv/charts/ChartsHybridAbi.generated.h"
+  header "nv/charts/ChartsHybridWire.generated.h"
+  export *
+}

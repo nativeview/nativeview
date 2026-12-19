@@ -230,7 +230,7 @@ pub(crate) fn emit_swift_wire_read(
             }
             writeln!(out, "{indent}    var _nvArr{depth}: [{}] = []", swift_type(inner));
             if min_elem > 0 {
-                writeln!(out, "{indent}    _nvArr{depth}.reserveCapacity(min(Int(_nvCnt{depth}), _nvMaxFit{depth}))");
+                writeln!(out, "{indent}    _nvArr{depth}.reserveCapacity(Swift.min(Int(_nvCnt{depth}), _nvMaxFit{depth}))");
             }
             writeln!(out, "{indent}    for _ in 0..<_nvCnt{depth} {{");
             writeln!(out, "{indent}        let _nvEl{depth}: {}", swift_type(inner));

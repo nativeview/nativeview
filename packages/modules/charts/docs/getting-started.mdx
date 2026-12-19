@@ -6,7 +6,123 @@ order: 1
 
 # Getting Started & App Wiring
 
-## Installation
+## Headless Multi-Language SDK (`ChartsClient`)
+
+Render standalone SVG documents, compute 2-level squarified treemap layouts, hit-test treemaps and heatmaps, and format nice-tick axes from Rust, Swift, Kotlin, Dart, C++, or TypeScript using the same pure-Rust engine.
+
+### Adding the Dependency
+
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+[dependencies]
+nativeview-charts = "0.1"
+```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/charts"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewChartsDirect", package: "charts"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/charts/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-charts-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_charts_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/modules/charts/cxx)
+target_link_libraries(my_app PRIVATE nv::charts_cxx nv::charts_lib nv::runtime_shared)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/charts": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+### Headless Quick Start
+
+Render a standalone bar chart SVG, lay out a treemap, and format a byte-scale axis label:
+
+<LangTabs>
+
+```rust
+use nativeview_charts::{
+    format_axis_value, layout_treemap, render_standalone_svg, AxisFormat, ChartColorSlot,
+    ChartPalette, ChartSeries, ChartSpec, TreemapGroupInput, TreemapTileInput, TreemapWeighting,
+};
+
+let spec = ChartSpec::bar()
+    .show_grid(true)
+    .show_axes(true)
+    .show_legend(true)
+    .y_format(AxisFormat::Number)
+    .x_labels(["Q1", "Q2", "Q3", "Q4"])
+    .series(ChartSeries::from_ys("Revenue", ChartColorSlot::Series0, [42.0, 58.0, 71.0, 84.0]));
+
+let svg = render_standalone_svg(&spec, &ChartPalette::DEFAULT_DARK, 640.0, 320.0);
+assert!(svg.starts_with("<svg ") && svg.contains("Revenue"));
+
+let treemap = layout_treemap(
+    &[TreemapGroupInput { group_idx: 0, color_slot: ChartColorSlot::Series0, label: "Core" }],
+    &[TreemapTileInput {
+        group_idx: 0,
+        item_idx: 0,
+        weight: 60.0,
+        color_slot: ChartColorSlot::Series0,
+        hatched: false,
+        label: "runtime",
+        detail: "60 KB",
+    }],
+    TreemapWeighting::Sqrt,
+    640.0,
+    360.0,
+);
+assert_eq!(treemap.tiles.len(), 1);
+assert_eq!(format_axis_value(2048.0, AxisFormat::Bytes), "2KB");
+```
+
+```swift file=../examples/swift/Sources/ChartsSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+## Installation (UI Component & Host Renderers)
 
 Add `nativeview-charts` to your `Cargo.toml`, along with the host adapter crates your targets use:
 

@@ -7,6 +7,7 @@ let package = Package(
     products: [
         .library(name: "NativeViewChartsApple", targets: ["NativeViewChartsApple"]),
         .library(name: "NativeViewChartsSwiftUI", targets: ["NativeViewChartsSwiftUI"]),
+        .library(name: "NativeViewChartsDirect", targets: ["NativeViewChartsDirect"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
@@ -14,6 +15,24 @@ let package = Package(
         .package(path: "../../tools/test-support/swift"),
     ],
     targets: [
+        .target(
+            name: "ChartsHybridAbi",
+            dependencies: [
+                .product(name: "CNvAbi", package: "host-swift"),
+            ],
+            path: "apple/Sources/ChartsHybridAbi"
+        ),
+        .target(
+            name: "NativeViewChartsDirect",
+            dependencies: [
+                "ChartsHybridAbi",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
+            ],
+            path: "apple/Sources/NativeViewChartsDirect",
+            swiftSettings: [.define("NV_NO_DIRECT_C_CLIENT"), .define("NV_MODULE_AUTOREGISTER")]
+        ),
         .target(
             name: "NativeViewChartsApple",
             dependencies: [
@@ -29,6 +48,17 @@ let package = Package(
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],
             path: "swiftui/Sources/NativeViewChartsSwiftUI"
+        ),
+        .testTarget(
+            name: "NativeViewChartsDirectTests",
+            dependencies: [
+                "NativeViewChartsDirect",
+                "ChartsHybridAbi",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
+            ],
+            path: "apple/Tests/NativeViewChartsDirectTests"
         ),
         .testTarget(
             name: "NativeViewChartsAppleTests",

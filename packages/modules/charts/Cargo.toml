@@ -9,16 +9,26 @@ readme = "README.md"
 description = "Declarative data-oriented chart primitives and typed table schemas for Native View Engine."
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
-include = ["Cargo.toml", "README.md", "docs/**", "src/**", "tests/**", "benches/**"]
+include = ["Cargo.toml", "README.md", "build.rs", "docs/**", "src/**", "tests/**", "benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[features]
+default = []
+# Loadable per-module cdylib/WASM exports (`cargo xtask module build charts`).
+cdylib = []
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
 nativeview-store = { workspace = true }
+
+[build-dependencies]
+nativeview-codegen = { workspace = true }
+nativeview-module-build = { workspace = true }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }
@@ -35,7 +45,9 @@ harness = false
 workspace = true
 
 [package.metadata.nativeview]
-swift_target = "NativeViewChartsApple"
+spec = "src/spec.rs"
+swift_target = "NativeViewChartsDirect"
+swift_tables_target = "NativeViewChartsApple"
 java_package = "io.github.nativeview.modules.charts"
 tables = ["Chart"]
 codecs = ["CHART_SPEC_CODEC_DESC"]

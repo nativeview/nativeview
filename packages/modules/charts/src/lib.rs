@@ -52,15 +52,29 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+#[macro_use]
+pub mod spec;
+
 pub mod axes;
+pub mod direct;
 pub mod model;
 mod desc;
 mod flat;
 pub mod geometry;
 pub mod palette;
 pub mod parity;
+pub mod runtime_service;
 pub mod svg;
 pub mod treemap;
+
+#[cfg(all(feature = "cdylib", nv_runtime_module))]
+mod cdylib_exports;
+
+pub use direct::DirectChartsEngine;
+pub use runtime_service::{
+    charts_runtime_service, register_charts_direct_service, unregister_charts_direct_service,
+    wire_to_direct_charts_service, ChartsRuntimeServiceHandle, ChartsRuntimeServiceOps,
+};
 
 pub use axes::{
     AxisFormat, AxisLayout, AxisScale, AxisTick, PlotRect, compute_nice_axis, format_axis_value,
