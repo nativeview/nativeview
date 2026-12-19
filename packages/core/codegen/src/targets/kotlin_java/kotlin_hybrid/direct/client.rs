@@ -114,19 +114,19 @@ pub(crate) fn emit_kotlin_unified_client(
     match (model.has_in_process_host, model.is_rust_impl) {
         (true, true) => writeln!(
             out,
-            "    {default_sig} : this(io.github.nativeview.host.NvServiceRegistry.run {{ ensureModuleLoaded({pascal}DirectConstants.SERVICE_ID); provider({pascal}DirectConstants.SERVICE_ID, {provider}::class.java) }}, 0L, null, io.github.nativeview.host.NvServiceRegistry.run {{ io.github.nativeview.host.NvDefaultTransportFactory.ensureRustModuleLoaded(\"nativeview_{snake}\", \"NV_{upper}_LIB\"); defaultTransport() }}, {reg_ev_true}true)"
+            "    {default_sig} : this(io.github.nativeview.host.NvServiceRegistry.resolveProvider({pascal}DirectConstants.SERVICE_ID, {provider}::class.java), 0L, null, io.github.nativeview.host.NvDefaultTransportFactory.resolveRustTransport({pascal}DirectConstants.SERVICE_ID, \"nativeview_{snake}\", \"NV_{upper}_LIB\"), {reg_ev_true}true)"
         ),
         (true, false) => writeln!(
             out,
-            "    {default_sig} : this(io.github.nativeview.host.NvServiceRegistry.run {{ ensureModuleLoaded({pascal}DirectConstants.SERVICE_ID); provider({pascal}DirectConstants.SERVICE_ID, {provider}::class.java) }}, 0L, io.github.nativeview.host.NvServiceRegistry.defaultTransport(), {reg_ev_true}true)"
+            "    {default_sig} : this(io.github.nativeview.host.NvServiceRegistry.resolveProvider({pascal}DirectConstants.SERVICE_ID, {provider}::class.java), 0L, io.github.nativeview.host.NvServiceRegistry.defaultTransport(), {reg_ev_true}true)"
         ),
         (false, true) => writeln!(
             out,
-            "    {default_sig} : this(null, io.github.nativeview.host.NvServiceRegistry.run {{ ensureModuleLoaded({pascal}DirectConstants.SERVICE_ID); io.github.nativeview.host.NvDefaultTransportFactory.ensureRustModuleLoaded(\"nativeview_{snake}\", \"NV_{upper}_LIB\"); defaultTransport() }}, {reg_ev_true}true)"
+            "    {default_sig} : this(null, io.github.nativeview.host.NvDefaultTransportFactory.resolveRustTransport({pascal}DirectConstants.SERVICE_ID, \"nativeview_{snake}\", \"NV_{upper}_LIB\"), {reg_ev_true}true)"
         ),
         (false, false) => writeln!(
             out,
-            "    {default_sig} : this(io.github.nativeview.host.NvServiceRegistry.run {{ ensureModuleLoaded({pascal}DirectConstants.SERVICE_ID); defaultTransport() }}, {reg_ev_true}true)"
+            "    {default_sig} : this(io.github.nativeview.host.NvServiceRegistry.resolveDefaultTransport({pascal}DirectConstants.SERVICE_ID), {reg_ev_true}true)"
         ),
     }
     writeln!(out);

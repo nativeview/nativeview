@@ -4,6 +4,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Zero-config module client auto-registration across all 5 SDK languages
+
+- **Unified `NvServiceRegistry`, `NvLocalEventHub`, and headless runtime transport helpers (`host-swift`, `host-java`, `host-dart`, `host-cxx`, `host-ts`)**: added layered lazy default loaders/providers/event-hubs under explicit overrides, identity-checked `clearDefaultTransportIf`, `clear()` / `restoreDefaults()`, native `NvDirectEventSink` local bridges (`LocalEventSink.swift`, `local_event_sink.dart`, `LocalEventHub::direct_event_sink()`), and lazy Rust-module loading (`NvDefaultRuntimeTransport`, JDK 11/22 `NvDefaultTransportFactory`, `ServiceRegistry::ensure_linked_runtime_transport`, `getDefaultWasmRouter`). Fixed C++ `ServiceRegistry` `static_pointer_cast` type-unsafety (`std::type_index` check), static-destruction order (leaky heap state), and DSO visibility (`NV_HOST_EXPORT`).
+- **Per-language automatic registration (`clipboard`, `system-env`, `storage`, `http`)**:
+  - **Swift**: `NV_MODULE_AUTOREGISTER` build define + `_nvEnsure<Pascal>Registered()` lazy hooks in `NativeView{Clipboard,SystemEnv}Apple` and `NativeView{Storage,Http}Direct`, plus `NvRuntimeSession` default transport and `standard-swift` live OS host registration.
+  - **Android/Kotlin**: `androidx.startup` initializers (`Startup.kt` + merged `AndroidManifest.xml`), `AndroidSystemEnvHost.attachLocalEventHub` + `ComponentCallbacks`, `RuntimeSurface` default transport, and `standard-android` live OS host registration.
+  - **Dart/Flutter**: `dartPluginClass` auto-registration in `nativeview_clipboard_flutter` and the new web-safe `nativeview_system_env_flutter` plugin, `RuntimeSession` default transport, and `standard-flutter` live OS host registration.
+  - **C++**: `AUTOREGISTER` linker-anchored static registrars in `NvModuleCxx.cmake` and all platform leaves (`apple`, `windows`, `linux`, `gtk`, `qt`) plus `HostSession` RAII default transport guard.
+  - **Web/TS**: module-import lazy factories/WASM loaders with bundler-safe `package.json` `sideEffects`.
+- **Error parity, fresh-app tests & docs**: unified unconfigured method and event errors to `ModStatus.Unsupported` (`-2`) with actionable dependency hints across all 5 codegen targets, added fresh-app auto-registration tests across all 5 languages, verified live on macOS, iOS Simulator (SwiftUI & Flutter), Android Emulator, and Chrome CDP, and updated `docs/design/multilang-sdks.md`, `docs/content/sdks/*.mdx`, and module quick starts.
+
 ## Phase 5 Wave 0b: Hybrid FFI extensions (`EXT-2..6`) and `media-fit` multi-language pilot
 
 - **Tagged unions (`EXT-5`, `#[nv_hybrid_tagged_enum]`)**: added spec parsing, validation, recursion boxing (`Box<Self>`, `Vec<Self>`), and canonical wire codecs across Rust, C++20 (`std::variant` + `nv::host::Box<T>`), Swift 6 (`enum` / `indirect enum`), Kotlin (`sealed interface`), Dart (`sealed class` with value equality), and TypeScript (discriminated unions), with recursion depth limits and malformed-wire rejection.

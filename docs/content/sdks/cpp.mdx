@@ -146,6 +146,26 @@ void read_latest_frame(nv::host::RuntimeSession& session) {
 }
 ```
 
+## Module Clients (Zero-Config Registration)
+
+Linking a module's canonical CMake target (`nv::clipboard`, `nv::system_env`, or a Rust-implemented module target) pulls in a static registrar anchored by `NvModuleCxx.cmake` (`AUTOREGISTER`), so zero-argument clients work without manual setup:
+
+```cpp title="Using zero-arg module clients in C++20"
+#include <nv/clipboard/ClipboardHybridSpec.generated.hpp>
+#include <nv/system_env/SystemEnvHybridSpec.generated.hpp>
+
+nv::hybrid::ClipboardClient clipboard{};
+(void)clipboard.write_text("Hello from C++");
+
+nv::hybrid::SystemEnvClient env{};
+auto theme = env.get_theme();
+auto sub = env.on_theme_changed([](const nv::hybrid::SystemEnvThemeChangedEvent& ev) {
+  (void)ev.snapshot.colorScheme;
+});
+```
+
+`nv::host::HostSession` sets `nv::host::ServiceRegistry::default_transport()` via an RAII guard for the lifetime of the session. Calling an unconfigured client returns `nv::host::Unexpected<DirectError>` with `NV_MOD_UNSUPPORTED` (`-2`) on both methods and event subscriptions.
+
 ## Verification
 
 ```bash title="Build and test nv::host_cxx (C11, C++20, ASan/UBSan)"

@@ -25,15 +25,17 @@ let _defaultBrowserSystemEnv: DefaultBrowserSystemEnv | null = null;
 
 function createWiredBrowserSystemEnv(): DefaultBrowserSystemEnv {
   const hub = new NvLocalEventHub();
-  const emitTheme = (snapshot: RawThemeSnapshot): void => {
+  const emitTheme = (snapshot: RawThemeSnapshot): number => {
     const w = new WireWriter();
     encodeRawThemeSnapshotWire(w, snapshot);
     hub.emit(SystemEnvClient.SERVICE_ID, SystemEnvEvents.themeChanged, RETAINED_EVENT_FLAG, w.toBytes());
+    return 0;
   };
-  const emitLocale = (snapshot: LocaleSnapshot): void => {
+  const emitLocale = (snapshot: LocaleSnapshot): number => {
     const w = new WireWriter();
     encodeLocaleSnapshotWire(w, snapshot);
     hub.emit(SystemEnvClient.SERVICE_ID, SystemEnvEvents.localeChanged, RETAINED_EVENT_FLAG, w.toBytes());
+    return 0;
   };
   const host = createSystemEnvHost(
     {

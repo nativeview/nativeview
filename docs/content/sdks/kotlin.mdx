@@ -186,6 +186,26 @@ Close your `NvSurfaceController` or `NvAndroidViewSurface` before closing the `N
 
 For custom Kotlin module clients or exported `@Composable` wrappers, run `cargo nv codegen hybrid <spec.rs> --target kotlin` or `cargo nv codegen export <spec.rs> --target compose,rn`. Generated code imports `io.github.nativeview.host` (`BinWriter`, `BinReader`, `HybridRuntime`, `HybridRuntime.DynamicValue`) directly.
 
+## Module Clients (Zero-Config Registration)
+
+Every Android module AAR (`nativeview-clipboard-android`, `nativeview-system-env-android`, `nativeview-storage-android`, `nativeview-http-android`) declares an `androidx.startup` initializer that registers a lazy provider or native library loader in `NvServiceRegistry`. Constructing `ClipboardClient()`, `SystemEnvClient()`, `StorageClient()`, or `HttpClient()` works with no Activity or Application setup:
+
+```kotlin title="Using zero-arg module clients on Android"
+import io.github.nativeview.hybrid.ClipboardClient
+import io.github.nativeview.hybrid.SystemEnvClient
+
+val clipboard = ClipboardClient()
+clipboard.writeText("Hello from Android")
+
+val env = SystemEnvClient()
+val locale = env.getLocale()
+env.themeChanged.collect { event ->
+    val scheme = event.snapshot.colorScheme
+}
+```
+
+When a `RuntimeSurface` is active, it sets `NvServiceRegistry.defaultTransport()` via `NvDefaultTransportFactory` (JNI on Android, FFM with JNI fallback on JDK 22+). Unconfigured clients throw `WireCodec.DirectException` with `ModStatus.UNSUPPORTED` (`-2`) on both methods and event flows.
+
 ## Verification
 
 ```bash title="Run JVM, Android Views, Compose, and Standard Pack tests"

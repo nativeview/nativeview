@@ -31,16 +31,16 @@ Keep `native` disabled on dynamically loaded app libraries, and build your app c
 
 ## 2. Platform Setup
 
-Standard Native View desktop and mobile shells register the OS system-environment host automatically. If you embed Native View in a custom shell or target Web/Android/Dart, wire the leaf for your platform:
+Adding the platform module package registers the OS system-environment host and local event hub automatically on every SDK language, so `SystemEnvClient()` (both `getTheme` / `getLocale` and `themeChanged` / `localeChanged` streams) works with zero manual registration. Standard Native View desktop and mobile shells also attach the live runtime transport automatically. If you embed Native View in a custom shell or override the default host, wire the leaf for your platform:
 
 <Tabs default="Apple">
   <Tab label="Apple">
-In a Swift host (macOS or iOS), instantiate `AppleSystemEnvHost` from the `NativeViewSystemEnvApple` package target and register it with your host ops table. Calling its observer lifecycle methods pushes live `theme_changed` and `locale_changed` events whenever appearance, accessibility settings, display scale, locale, or timezone change.
+Add the `NativeViewSystemEnvApple` SwiftPM product (`packages/modules/system-env`) and construct `SystemEnvClient()` directly. On first use it lazily creates `AppleSystemEnvHost` and starts observing appearance, accessibility, display scale, and locale notifications.
 
 For Rust-only macOS/iOS host binaries, enable the `native` feature and use `NativeSystemEnv::new()`, which links `NativeViewSystemEnvAppleCore` (AppKit on macOS, UIKit on iOS).
   </Tab>
   <Tab label="Android">
-Create `AndroidSystemEnvHost(applicationContext)` from the `nativeview-system-env` Android module, attach the Direct-FFI event sink, and forward Activity configuration updates so dark mode, font scale, and locale changes emit live events:
+Add `io.github.nativeview:nativeview-system-env-android` (`packages/modules/system-env/android`). Its `androidx.startup` initializer registers a lazy `AndroidSystemEnvHost` + `NvLocalEventHub` and subscribes to application `ComponentCallbacks`, so `SystemEnvClient()` works with zero Activity boilerplate. When embedding inside a custom shell with an explicit runtime event sink, instantiate `AndroidSystemEnvHost(applicationContext)` and forward `onConfigurationChanged(newConfig)`:
 
 ```kotlin
 override fun onConfigurationChanged(newConfig: Configuration) {
@@ -50,7 +50,7 @@ override fun onConfigurationChanged(newConfig: Configuration) {
 ```
   </Tab>
   <Tab label="Web">
-Add `nativeview-system-env-web` to your `wasm32` crate, box `WebSystemEnv` into Direct-FFI ops, and subscribe `WebSystemEnvHost` to your surface's event sink:
+Import `SystemEnvClient` from `@nativeview/system-env` — importing the package registers a lazy browser `SystemEnvProvider` and `NvLocalEventHub` watching `matchMedia`, DPR, font scale, and `languagechange`. For Rust `wasm32` hosts, add `nativeview-system-env-web` to your crate, box `WebSystemEnv` into Direct-FFI ops, and subscribe `WebSystemEnvHost` to your surface's event sink:
 
 ```rust,ignore
 use std::sync::Arc;
@@ -68,15 +68,13 @@ let _sub = WebSystemEnvHost::subscribe(direct.event_sink(), surface)
 For standalone browser apps without a Direct-FFI event queue, use `nativeview_system_env_web::observe` (covered in [Live Events, Theme & Locale](/modules/system-env/events-and-styling#wasm32-vs-native-wiring)).
   </Tab>
   <Tab label="Windows">
-Enable the `native` feature in your Windows host binary to link `nv_system_env_win_core` (`advapi32`, `dwmapi`, `user32`, `kernel32`), or use the C++ Windows host leaf (`windows/Core.cpp`) which forwards `WM_SETTINGCHANGE`, `WM_THEMECHANGED`, `WM_DWMCOLORIZATIONCOLORCHANGED`, and `WM_DPICHANGED` into retained events.
+Link `nv::system_env` in CMake (`packages/modules/system-env`) for automatic static registration of `WinSystemEnvHost` (watching `WM_SETTINGCHANGE`, `WM_THEMECHANGED`, `WM_DWMCOLORIZATIONCOLORCHANGED`, and `WM_DPICHANGED`), or enable the `native` feature in a Rust Windows host binary to link `nv_system_env_win_core` (`advapi32`, `dwmapi`, `user32`, `kernel32`).
   </Tab>
   <Tab label="Linux">
-Enable the `native` feature on Linux. When `gio-2.0` is found via `pkg-config` at build time, `build.rs` sets `nv_linux_gio` and links the XDG Desktop Portal D-Bus core. If `gio-2.0` is absent, `NativeSystemEnv` compiles a pure-Rust fallback reading `GTK_THEME`, `NV_TEXT_SCALE`, `GTK_TEXT_SCALE`, `gtk-3.0/settings.ini`, and `LC_*`/`LANG`/`TZ`.
-
-C++ shells on Linux can use the GTK4 leaf (`gtk/Core.cpp`) or Qt6 leaf (`qt/Core.cpp`) for live signal-driven events.
+Link `nv::system_env` in CMake (`packages/modules/system-env`) for automatic static registration on Linux (or `nv::system_env_gtk` / `nv::system_env_qt` for GTK4 / Qt 6 signal-driven events). For Rust host binaries, enable the `native` feature: when `gio-2.0` is found via `pkg-config` at build time, `build.rs` sets `nv_linux_gio` and links the XDG Desktop Portal D-Bus core; otherwise `NativeSystemEnv` falls back to reading `GTK_THEME`, `NV_TEXT_SCALE`, `GTK_TEXT_SCALE`, `gtk-3.0/settings.ini`, and `LC_*`/`LANG`/`TZ`.
   </Tab>
   <Tab label="Dart & Flutter">
-Import `package:nativeview_system_env_dart/nativeview_system_env_dart.dart` on Dart VM / Flutter mobile & desktop (or `package:nativeview_system_env_dart/web.dart` on Flutter Web). Create `DartSystemEnvHost` with a `SystemEnvSnapshotProvider` that reads your Flutter `MediaQueryData` / `PlatformDispatcher`, attach the event sink via `attachEventSink`, and call `notifyThemeChanged()` / `notifyLocaleChanged()` when metrics change.
+Add `nativeview_system_env_flutter` (`packages/modules/system-env/flutter`) in `pubspec.yaml`. Flutter's plugin registrant calls `NvSystemEnvFlutterPlugin.registerWith()` automatically before `main()`, wiring `PlatformDispatcher` snapshots and `WidgetsBindingObserver` change events into `SystemEnvClient()`. For pure-Dart hosts without Flutter, import `package:nativeview_system_env_dart/nativeview_system_env_dart.dart` (or `/web.dart` on Web) and construct `DartSystemEnvHost`.
   </Tab>
 </Tabs>
 

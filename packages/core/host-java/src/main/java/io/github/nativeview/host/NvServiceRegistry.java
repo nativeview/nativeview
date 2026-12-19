@@ -68,6 +68,18 @@ public final class NvServiceRegistry {
         }
     }
 
+    /** Ensures the module for {@code serviceId} is loaded, then returns its registered provider. */
+    public static <T> T resolveProvider(int serviceId, Class<T> type) {
+        ensureModuleLoaded(serviceId);
+        return provider(serviceId, type);
+    }
+
+    /** Ensures the module for {@code serviceId} is loaded, then returns the default transport. */
+    public static NvTransport resolveDefaultTransport(int serviceId) {
+        ensureModuleLoaded(serviceId);
+        return defaultTransport();
+    }
+
     /** Registers an explicit in-process provider override for {@code serviceId} (zero FFI hop). */
     public static void registerProvider(int serviceId, Object provider) {
         Objects.requireNonNull(provider, "provider");

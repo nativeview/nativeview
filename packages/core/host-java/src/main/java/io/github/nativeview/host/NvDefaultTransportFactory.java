@@ -51,6 +51,13 @@ public final class NvDefaultTransportFactory {
         return ensureHeadlessRuntimeTransport() != null;
     }
 
+    /** Loads any module initializer and Rust native library once, then returns the default transport. */
+    public static NvTransport resolveRustTransport(int serviceId, String libStem, String envVar) {
+        NvServiceRegistry.ensureModuleLoaded(serviceId);
+        ensureRustModuleLoaded(libStem, envVar);
+        return NvServiceRegistry.defaultTransport();
+    }
+
     /** Creates an {@link AutoCloseable} {@link NvTransport} for an existing {@link RuntimeSurface}. */
     public static NvTransport create(long surfaceHandle, long rawRuntimeHandle) {
         return new JniNvTransport(surfaceHandle);

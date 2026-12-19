@@ -217,6 +217,27 @@ func inspectScene(api: UnsafePointer<NvRuntimeApi>, handle: NvRuntimeHandle) thr
 }
 ```
 
+## Module Clients (Zero-Config Registration)
+
+Generated module clients (`ClipboardClient()`, `SystemEnvClient()`, `StorageClient()`, `HttpClient()`) resolve their provider and default transport automatically once you add the module's SwiftPM product (`NativeView<Name>Apple` for platform-implemented modules, `NativeView<Name>Direct` for Rust-implemented modules):
+
+```swift title="Using zero-arg module clients in Swift"
+import NativeViewClipboardApple
+import NativeViewSystemEnvApple
+
+let clipboard = ClipboardClient()
+try clipboard.writeText("Hello from Swift")
+
+let env = SystemEnvClient()
+let theme = try env.getTheme()
+for try await event in env.themeChanged {
+    _ = event.snapshot.colorScheme
+    break
+}
+```
+
+When an `NvRuntimeSession` is created, it attaches itself as `NvServiceRegistry.shared.defaultTransport()` and clears itself on `deinit`. If a client is called without its module package or runtime attached, both methods and event streams fail with `DirectError.unavailable` (`ModStatus.unsupported`, `-2`).
+
 ## Verification
 
 ```bash title="Run Swift SDK test suites"

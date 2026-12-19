@@ -48,12 +48,15 @@ dependencies {
 
 ```yaml title="pubspec.yaml" sdk=dart
 dependencies:
-  nativeview_clipboard_dart: ^0.1.0
+  # Flutter apps (auto-registers ClipboardClient() via Flutter plugin registration):
+  nativeview_clipboard_flutter: ^0.1.0
+  # Pure Dart VM / Web apps without Flutter:
+  # nativeview_clipboard_dart: ^0.1.0
 ```
 
 ```cmake title="CMakeLists.txt" sdk=cpp
 add_subdirectory(packages/modules/clipboard)
-target_link_libraries(my_app PRIVATE nv_mod_clipboard)
+target_link_libraries(my_app PRIVATE nv::clipboard)
 ```
 
 ```json title="package.json" sdk=typescript
@@ -78,7 +81,7 @@ Keep `native` disabled in dynamically loaded app `cdylib`s. Only the host proces
 
 ## Quick Start
 
-Create a clipboard client to read and write plain text, async entries, and rich HTML payloads:
+Adding the package registers the platform clipboard provider automatically — construct `ClipboardClient()` with zero arguments to read and write plain text, async entries, and rich HTML payloads:
 
 <LangTabs>
 

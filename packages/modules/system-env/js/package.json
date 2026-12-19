@@ -14,7 +14,9 @@
   "type": "module",
   "sideEffects": [
     "./dist/js/web.js",
-    "./dist/js/index.js"
+    "./dist/js/index.js",
+    "./web.ts",
+    "./index.ts"
   ],
   "main": "./dist/js/index.js",
   "types": "./dist/js/index.d.ts",

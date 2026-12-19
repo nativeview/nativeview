@@ -186,6 +186,24 @@ class _FullHostScreenState extends State<FullHostScreen> {
 
 To generate typed Flutter widgets or Dart hybrid clients from a Rust `#[nativeview_hybrid_spec]` file, run `cargo nv codegen export <spec.rs> --target flutter` or `cargo nv codegen hybrid <spec.rs> --target dart` (see [Bi-Directional Codegen](/interop/codegen)).
 
+## Module Clients (Zero-Config Registration)
+
+Flutter module plugins (`nativeview_clipboard_flutter`, `nativeview_system_env_flutter`) declare a `dartPluginClass` invoked automatically by Flutter's plugin registrant before `main()`, registering lazy providers and local event hubs on `NvServiceRegistry`. Rust-implemented Dart modules (`nativeview_storage_dart`, `nativeview_http_dart`) load their native library lazily on first client construction:
+
+```dart title="Using zero-arg module clients in Flutter"
+import 'package:nativeview_clipboard_flutter/nativeview_clipboard_flutter.dart';
+import 'package:nativeview_system_env_flutter/nativeview_system_env_flutter.dart';
+
+final clipboard = ClipboardClient();
+await clipboard.writeTextAsync('Hello from Flutter');
+
+final env = SystemEnvClient();
+final theme = env.getTheme();
+final firstEvent = await env.themeChanged.first;
+```
+
+Opening a `RuntimeSession` attaches `NvRuntimeRouterTransport` as `NvServiceRegistry.defaultTransport` and clears it on `dispose()`. Calling an unregistered client throws `DirectException` with `ModStatus.unsupported` (`-2`) on both methods and event streams.
+
 ## Verification
 
 ```bash title="Run Dart and Flutter SDK test suites"

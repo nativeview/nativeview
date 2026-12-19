@@ -169,6 +169,27 @@ const encoded = encodeJsValue({ title: 'Hello', count: 3, active: true });
 const decoded = decodeJsValue(encoded);
 ```
 
+## Module Clients (Zero-Config Registration)
+
+Importing a module package (`@nativeview/clipboard`, `@nativeview/system-env`, `@nativeview/storage`, `@nativeview/http`) registers a lazy browser provider, local event hub, or WASM loader on `NvServiceRegistry` (preserved by bundlers via `package.json` `sideEffects`), so zero-argument clients work with no setup call:
+
+```typescript title="Using zero-arg module clients in TypeScript"
+import { ClipboardClient } from '@nativeview/clipboard';
+import { SystemEnvClient } from '@nativeview/system-env';
+
+const clipboard = new ClipboardClient();
+await clipboard.writeTextAsync('Hello from TypeScript');
+
+const env = new SystemEnvClient();
+const theme = env.getTheme();
+for await (const event of env.themeChanged()) {
+  console.log(event.snapshot.colorScheme);
+  break;
+}
+```
+
+Calling an unregistered client throws `DirectError` with `ModStatus.Unsupported` (`-2`) on both methods and async event iterators.
+
 ## Verification
 
 ```bash title="Run TypeScript host tests, typechecks, and Web Kit E2E"

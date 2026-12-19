@@ -137,7 +137,7 @@ class AndroidSystemEnvHost(
             SystemEnvDirectConstants.SERVICE_ID,
             SystemEnvDirectConstants.EVENT_THEME_CHANGED,
             RETAINED_EVENT_FLAG,
-            w.toBytes(),
+            w.toByteArray(),
         )
         return WireCodec.ModStatus.OK.code
     }
@@ -155,7 +155,7 @@ class AndroidSystemEnvHost(
             SystemEnvDirectConstants.SERVICE_ID,
             SystemEnvDirectConstants.EVENT_LOCALE_CHANGED,
             RETAINED_EVENT_FLAG,
-            w.toBytes(),
+            w.toByteArray(),
         )
         return WireCodec.ModStatus.OK.code
     }
