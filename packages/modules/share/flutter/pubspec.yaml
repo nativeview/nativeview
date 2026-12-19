@@ -27,9 +27,16 @@ flutter:
       android:
         package: io.github.nativeview.share.flutter
         pluginClass: ShareFlutterPlugin
+        dartPluginClass: NvShareFlutterPlugin
       ios:
         pluginClass: NvShareFlutterPlugin
+        dartPluginClass: NvShareFlutterPlugin
         sharedDarwinSource: true
       macos:
         pluginClass: NvShareFlutterPlugin
+        dartPluginClass: NvShareFlutterPlugin
         sharedDarwinSource: true
+      linux:
+        dartPluginClass: NvShareFlutterPlugin
+      windows:
+        dartPluginClass: NvShareFlutterPlugin

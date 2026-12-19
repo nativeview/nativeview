@@ -27,9 +27,16 @@ flutter:
       android:
         package: io.github.nativeview.notifications.flutter
         pluginClass: NotificationsFlutterPlugin
+        dartPluginClass: NvNotificationsFlutterPlugin
       ios:
         pluginClass: NvNotificationsFlutterPlugin
+        dartPluginClass: NvNotificationsFlutterPlugin
         sharedDarwinSource: true
       macos:
         pluginClass: NvNotificationsFlutterPlugin
+        dartPluginClass: NvNotificationsFlutterPlugin
         sharedDarwinSource: true
+      linux:
+        dartPluginClass: NvNotificationsFlutterPlugin
+      windows:
+        dartPluginClass: NvNotificationsFlutterPlugin

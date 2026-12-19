@@ -277,4 +277,34 @@ void LinuxNotificationsHost::cancel(NvSurfaceToken /*surface*/, uint64_t request
   cancel_tracker_.cancel(request_id);
 }
 
+namespace {
+struct NotificationsLinuxAutoRegister {
+  NotificationsLinuxAutoRegister() {
+    auto shared_host = std::make_shared<std::shared_ptr<LinuxNotificationsHost>>();
+    auto shared_mu = std::make_shared<std::mutex>();
+    auto ensure_host = [shared_host, shared_mu]() -> std::shared_ptr<LinuxNotificationsHost> {
+      std::lock_guard<std::mutex> lock(*shared_mu);
+      if (!*shared_host) *shared_host = std::make_shared<LinuxNotificationsHost>();
+      return *shared_host;
+    };
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::NotificationsProvider>(
+        nv::hybrid::NotificationsClient::kServiceId,
+        [ensure_host]() -> std::shared_ptr<nv::hybrid::NotificationsProvider> {
+          return ensure_host();
+        });
+    nv::host::ServiceRegistry::register_default_event_transport_factory(
+        nv::hybrid::NotificationsClient::kServiceId,
+        [ensure_host]() -> std::shared_ptr<nv::host::ServiceTransport> {
+          auto host = ensure_host();
+          auto hub = std::make_shared<nv::host::LocalEventHub>();
+          host->set_event_sink(hub->direct_event_sink());
+          return hub;
+        });
+  }
+};
+const NotificationsLinuxAutoRegister g_notifications_linux_autoregister{};
+}  // namespace
+
 }  // namespace nv::notifications::linux_host
+
+extern "C" void nv_notifications_linux_autoregister_anchor() noexcept {}

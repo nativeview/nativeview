@@ -94,4 +94,19 @@ void WindowsWebAuthHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id)
   }
 }
 
+namespace {
+struct WebAuthWinAutoRegister {
+  WebAuthWinAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::WebAuthProvider>(
+        nv::hybrid::WebAuthClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::WebAuthProvider> {
+          return std::make_shared<WindowsWebAuthHost>();
+        });
+  }
+};
+const WebAuthWinAutoRegister g_web_auth_win_autoregister{};
+}  // namespace
+
 }  // namespace nv::web_auth::windows
+
+extern "C" void nv_web_auth_win_autoregister_anchor() noexcept {}

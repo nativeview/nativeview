@@ -284,6 +284,9 @@ final class _AdapterLocalProvider implements NotificationsLocalProvider {
 /// Adapts any pure-Dart/Flutter [NotificationsPlatformAdapter] into a zero-FFI
 /// [NotificationsClient].
 extension NotificationsPlatformAdapterClientExt on NotificationsPlatformAdapter {
+  /// Wraps this adapter as a [NotificationsLocalProvider] for `NvServiceRegistry` / in-process clients.
+  NotificationsLocalProvider toLocalProvider() => _AdapterLocalProvider(this);
+
   /// Returns an in-process [NotificationsClient] backed by this adapter (web-safe, zero FFI hop).
   NotificationsClient toClient({NvServiceTransport? events}) =>
       NotificationsClient.inProcess(_AdapterLocalProvider(this), events: events);

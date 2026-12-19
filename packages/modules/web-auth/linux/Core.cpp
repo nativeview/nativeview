@@ -94,4 +94,19 @@ void LinuxWebAuthHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
   }
 }
 
+namespace {
+struct WebAuthLinuxAutoRegister {
+  WebAuthLinuxAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::WebAuthProvider>(
+        nv::hybrid::WebAuthClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::WebAuthProvider> {
+          return std::make_shared<LinuxWebAuthHost>();
+        });
+  }
+};
+const WebAuthLinuxAutoRegister g_web_auth_linux_autoregister{};
+}  // namespace
+
 }  // namespace nv::web_auth::linux_host
+
+extern "C" void nv_web_auth_linux_autoregister_anchor() noexcept {}

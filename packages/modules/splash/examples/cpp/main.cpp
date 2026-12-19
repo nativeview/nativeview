@@ -48,7 +48,7 @@ SplashState run_quickstart() {
 
 int main() {
   auto provider = std::make_shared<DemoSplashProvider>();
-  nv::host::ServiceRegistry::register_provider(SplashClient::kServiceId, provider);
+  SplashClient::register_provider(provider);
   const auto state = run_quickstart();
   assert(provider->prevented);
   assert(state == SplashState::Hidden);

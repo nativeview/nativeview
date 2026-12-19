@@ -335,6 +335,9 @@ final class _AdapterLocalProvider implements WebAuthLocalProvider {
 
 /// Adapts any pure-Dart/Flutter [WebAuthPlatformAdapter] into a zero-FFI [WebAuthClient].
 extension WebAuthPlatformAdapterClientExt on WebAuthPlatformAdapter {
+  /// Wraps this adapter as a [WebAuthLocalProvider] for `NvServiceRegistry` / in-process clients.
+  WebAuthLocalProvider toLocalProvider() => _AdapterLocalProvider(this);
+
   /// Returns an in-process [WebAuthClient] backed by this adapter (web-safe, zero FFI hop).
   WebAuthClient toClient() => WebAuthClient.inProcess(_AdapterLocalProvider(this));
 

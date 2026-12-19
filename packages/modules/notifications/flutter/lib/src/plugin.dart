@@ -535,3 +535,67 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
     return _pushBuffer.drainSync(_fetchPushMessages, _trackBackground);
   }
 }
+
+/// Invoked automatically by Flutter's generated plugin registrant before `main()`, so
+/// `NotificationsClient()` (methods and event streams) works in any fresh Flutter app with zero
+/// manual setup.
+abstract final class NvNotificationsFlutterPlugin {
+  static FlutterNotificationsAdapter? _adapter;
+  static NotificationsLocalProvider? _provider;
+  static NvLocalEventHub? _hub;
+
+  static FlutterNotificationsAdapter _ensureAdapter() =>
+      _adapter ??= FlutterNotificationsAdapter();
+
+  static NvLocalEventHub _ensureHub() {
+    final existing = _hub;
+    if (existing != null) return existing;
+    final adapter = _ensureAdapter();
+    final hub = NvLocalEventHub();
+    adapter.clicked.listen((ev) {
+      hub.emit(
+        NotificationsDirectConstants.serviceId,
+        NotificationsDirectConstants.eventClicked,
+        0,
+        ev.encodeWire(),
+      );
+    });
+    adapter.dismissed.listen((ev) {
+      hub.emit(
+        NotificationsDirectConstants.serviceId,
+        NotificationsDirectConstants.eventDismissed,
+        0,
+        ev.encodeWire(),
+      );
+    });
+    adapter.pushTokenChanged.listen((ev) {
+      hub.emit(
+        NotificationsDirectConstants.serviceId,
+        NotificationsDirectConstants.eventPushTokenChanged,
+        1,
+        ev.encodeWire(),
+      );
+    });
+    adapter.pushReceived.listen((ev) {
+      hub.emit(
+        NotificationsDirectConstants.serviceId,
+        NotificationsDirectConstants.eventPushReceived,
+        0,
+        ev.encodeWire(),
+      );
+    });
+    _hub = hub;
+    return hub;
+  }
+
+  static void registerWith() {
+    NvServiceRegistry.registerDefaultProviderFactory(
+      NotificationsDirectConstants.serviceId,
+      () => _provider ??= _ensureAdapter().toLocalProvider(),
+    );
+    NvServiceRegistry.registerDefaultEventTransportFactory(
+      NotificationsDirectConstants.serviceId,
+      _ensureHub,
+    );
+  }
+}

@@ -128,4 +128,19 @@ void AppleFilesystemHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id
   }
 }
 
+namespace {
+struct FilesystemAppleAutoRegister {
+  FilesystemAppleAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::FilesystemProvider>(
+        nv::hybrid::FilesystemClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::FilesystemProvider> {
+          return std::make_shared<AppleFilesystemHost>();
+        });
+  }
+};
+const FilesystemAppleAutoRegister g_filesystem_apple_autoregister{};
+}  // namespace
+
 }  // namespace nv::filesystem::apple
+
+extern "C" void nv_filesystem_apple_autoregister_anchor() noexcept {}

@@ -233,6 +233,9 @@ final class _AdapterLocalProvider implements ShareLocalProvider {
 
 /// Adapts any pure-Dart/Flutter [SharePlatformAdapter] into a zero-FFI [ShareClient].
 extension SharePlatformAdapterClientExt on SharePlatformAdapter {
+  /// Wraps this adapter as a [ShareLocalProvider] for `NvServiceRegistry` / in-process clients.
+  ShareLocalProvider toLocalProvider() => _AdapterLocalProvider(this);
+
   /// Returns an in-process [ShareClient] backed by this adapter (web-safe, zero FFI hop).
   ShareClient toClient() => ShareClient.inProcess(_AdapterLocalProvider(this));
 

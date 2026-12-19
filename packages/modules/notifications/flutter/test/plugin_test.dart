@@ -307,4 +307,15 @@ void main() {
     expect(all.first.id, 'n-0');
     expect(all.last.id, 'm-4');
   });
+
+  test('NvNotificationsFlutterPlugin.registerWith wires zero-arg NotificationsClient()', () async {
+    NvServiceRegistry.clear();
+    addTearDown(NvServiceRegistry.clear);
+    NvServiceRegistry.restoreDefaults();
+    NvNotificationsFlutterPlugin.registerWith();
+    final client = NotificationsClient();
+    expect(client.capabilities().maxActions, isNonNegative);
+    final sub = client.dismissed.listen((_) {});
+    await sub.cancel();
+  });
 }

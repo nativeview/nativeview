@@ -49,7 +49,7 @@ std::optional<std::vector<uint8_t>> run_quickstart() {
 
 int main() {
   auto provider = std::make_shared<DemoSecureStoreProvider>();
-  nv::host::ServiceRegistry::register_provider(SecureStoreClient::kServiceId, provider);
+  SecureStoreClient::register_provider(provider);
   const auto got = run_quickstart();
   assert(got.has_value() && got->size() == 7u);
   assert(provider->map.empty());

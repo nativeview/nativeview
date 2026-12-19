@@ -41,7 +41,7 @@ class DemoNotificationsProvider final : public NotificationsProvider {
 
 int main() {
   auto provider = std::make_shared<DemoNotificationsProvider>();
-  nv::host::ServiceRegistry::register_provider(NotificationsClient::kServiceId, provider);
+  NotificationsClient::register_provider(provider);
 
   std::promise<nv::host::Expected<NotificationPermission, DirectError>> perm_promise;
   auto perm_fut = perm_promise.get_future();

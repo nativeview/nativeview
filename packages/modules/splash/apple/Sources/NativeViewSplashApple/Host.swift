@@ -143,3 +143,21 @@ public final class AppleSplashHost: SplashProvider, @unchecked Sendable {
         )
     }
 }
+
+private let _nvDefaultSplashHost = NvLockedState<AppleSplashHost?>(nil)
+
+private let _nvRegisterSplashOnce: Void = {
+    NvServiceRegistry.shared.registerDefaultProviderFactory(for: SplashDirectConstants.serviceId) {
+        _nvDefaultSplashHost.withLock { slot in
+            if let existing = slot { return existing }
+            let host = AppleSplashHost()
+            slot = host
+            return host
+        }
+    }
+}()
+
+@inline(__always)
+internal func _nvEnsureSplashRegistered() {
+    _ = _nvRegisterSplashOnce
+}

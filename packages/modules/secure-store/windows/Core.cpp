@@ -86,4 +86,19 @@ bool WinSecureStoreHost::delete_(
   return deleted != 0u;
 }
 
+namespace {
+struct SecureStoreWinAutoRegister {
+  SecureStoreWinAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::SecureStoreProvider>(
+        nv::hybrid::SecureStoreClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::SecureStoreProvider> {
+          return std::make_shared<WinSecureStoreHost>();
+        });
+  }
+};
+const SecureStoreWinAutoRegister g_secure_store_win_autoregister{};
+}  // namespace
+
 }  // namespace nv::secure_store_win
+
+extern "C" void nv_secure_store_win_autoregister_anchor() noexcept {}

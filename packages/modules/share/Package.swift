@@ -43,7 +43,8 @@ let package = Package(
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "apple/Sources/NativeViewShareApple"
+            path: "apple/Sources/NativeViewShareApple",
+            swiftSettings: [.define("NV_MODULE_AUTOREGISTER")]
         ),
         .testTarget(
             name: "NativeViewShareAppleTests",

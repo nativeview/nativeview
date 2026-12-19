@@ -1,10 +1,14 @@
 cmake_minimum_required(VERSION 3.24)
 project(nativeview_notifications LANGUAGES C CXX)
+if(APPLE)
+  enable_language(OBJC OBJCXX)
+endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NvModuleCxx.cmake")
 
 nv_define_os_module(
   NAME notifications
+  AUTOREGISTER
   WIN_SOURCES   windows/core.c windows/balloon.c windows/activation.c windows/push_payload.c
                 windows/toast_args.c windows/toast_ops.c windows/toast_push.c windows/toast_winrt.c
                 windows/toast_xml.c windows/validate.c windows/winrt.c windows/Core.cpp

@@ -71,4 +71,19 @@ bool LinuxSecureStoreHost::delete_(
   return deleted != 0u;
 }
 
+namespace {
+struct SecureStoreLinuxAutoRegister {
+  SecureStoreLinuxAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::SecureStoreProvider>(
+        nv::hybrid::SecureStoreClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::SecureStoreProvider> {
+          return std::make_shared<LinuxSecureStoreHost>();
+        });
+  }
+};
+const SecureStoreLinuxAutoRegister g_secure_store_linux_autoregister{};
+}  // namespace
+
 }  // namespace nv::secure_store_linux
+
+extern "C" void nv_secure_store_linux_autoregister_anchor() noexcept {}

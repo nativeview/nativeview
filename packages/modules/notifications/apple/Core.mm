@@ -484,4 +484,34 @@ void AppleNotificationsHost::track_seq(uint64_t request_id, uint64_t seq) {
   core_seqs_.emplace_back(request_id, seq);
 }
 
+namespace {
+struct NotificationsAppleAutoRegister {
+  NotificationsAppleAutoRegister() {
+    auto shared_host = std::make_shared<std::shared_ptr<AppleNotificationsHost>>();
+    auto shared_mu = std::make_shared<std::mutex>();
+    auto ensure_host = [shared_host, shared_mu]() -> std::shared_ptr<AppleNotificationsHost> {
+      std::lock_guard<std::mutex> lock(*shared_mu);
+      if (!*shared_host) *shared_host = std::make_shared<AppleNotificationsHost>();
+      return *shared_host;
+    };
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::NotificationsProvider>(
+        nv::hybrid::NotificationsClient::kServiceId,
+        [ensure_host]() -> std::shared_ptr<nv::hybrid::NotificationsProvider> {
+          return ensure_host();
+        });
+    nv::host::ServiceRegistry::register_default_event_transport_factory(
+        nv::hybrid::NotificationsClient::kServiceId,
+        [ensure_host]() -> std::shared_ptr<nv::host::ServiceTransport> {
+          auto host = ensure_host();
+          auto hub = std::make_shared<nv::host::LocalEventHub>();
+          host->set_event_sink(hub->direct_event_sink());
+          return hub;
+        });
+  }
+};
+const NotificationsAppleAutoRegister g_notifications_apple_autoregister{};
+}  // namespace
+
 }  // namespace nv::notifications::apple
+
+extern "C" void nv_notifications_apple_autoregister_anchor() noexcept {}

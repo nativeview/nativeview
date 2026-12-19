@@ -210,47 +210,47 @@ final class NotificationsClientTests: XCTestCase {
         tx.emit(eventId: NotificationsDirectConstants.eventLivePushToStartToken, payload: Array("pts-hex".utf8), retained: true)
 
         var tokIter = client.pushTokenChanged.makeAsyncIterator()
-        let gotTok = await tokIter.next()
+        let gotTok = try await tokIter.next()
         XCTAssertEqual(gotTok?.registration.token, "apns-retained")
 
         var ptsIter = client.livePushToStartToken.makeAsyncIterator()
-        let gotPts = await ptsIter.next()
+        let gotPts = try await ptsIter.next()
         XCTAssertEqual(gotPts?.tokenHex, "pts-hex")
 
         // Fan-out + unsubscribe on dismissed.
         let s1Box = NvLockedState<[String]>([])
         let s2Box = NvLockedState<[String]>([])
         let task1 = Task {
-            for await ev in client.dismissed {
+            for try await ev in client.dismissed {
                 s1Box.withLock { $0.append(ev.id) }
                 break
             }
         }
         let task2 = Task {
-            for await ev in client.dismissed {
+            for try await ev in client.dismissed {
                 s2Box.withLock { $0.append(ev.id) }
                 if s2Box.withLock({ $0.count }) == 2 { break }
             }
         }
         try await Task.sleep(for: .milliseconds(20))
         tx.emit(eventId: NotificationsDirectConstants.eventDismissed, payload: Array("d-1".utf8))
-        await task1.value
+        try await task1.value
         tx.emit(eventId: NotificationsDirectConstants.eventDismissed, payload: Array("d-2".utf8))
-        await task2.value
+        try await task2.value
         XCTAssertEqual(s1Box.withLock { $0 }, ["d-1"])
         XCTAssertEqual(s2Box.withLock { $0 }, ["d-1", "d-2"])
 
         // Malformed payload resilience + clicked + pushReceived + livePushToken.
-        let clickTask = Task { () -> String? in
-            for await ev in client.clicked { return ev.event.id }
+        let clickTask = Task { () throws -> String? in
+            for try await ev in client.clicked { return ev.event.id }
             return nil
         }
-        let pushTask = Task { () -> String? in
-            for await ev in client.pushReceived { return ev.message.id }
+        let pushTask = Task { () throws -> String? in
+            for try await ev in client.pushReceived { return ev.message.id }
             return nil
         }
-        let liveTask = Task { () -> String? in
-            for await ev in client.livePushToken { return "\(ev.id):\(ev.tokenHex)" }
+        let liveTask = Task { () throws -> String? in
+            for try await ev in client.livePushToken { return "\(ev.id):\(ev.tokenHex)" }
             return nil
         }
         try await Task.sleep(for: .milliseconds(20))
@@ -267,17 +267,17 @@ final class NotificationsClientTests: XCTestCase {
         try NotificationsLivePushTokenEvent(id: "dl-1", tokenHex: "cafe").encodeWire(into: &wLive)
         tx.emit(eventId: NotificationsDirectConstants.eventLivePushToken, payload: wLive.bytes)
 
-        let gotClick = await clickTask.value
-        let gotPush = await pushTask.value
-        let gotLive = await liveTask.value
+        let gotClick = try await clickTask.value
+        let gotPush = try await pushTask.value
+        let gotLive = try await liveTask.value
         XCTAssertEqual(gotClick, "c-ok")
         XCTAssertEqual(gotPush, "p-1")
         XCTAssertEqual(gotLive, "dl-1:cafe")
 
         // Stress: 200 rapid dismissed events in order.
-        let stressTask = Task { () -> [String] in
+        let stressTask = Task { () throws -> [String] in
             var out: [String] = []
-            for await ev in client.dismissed {
+            for try await ev in client.dismissed {
                 out.append(ev.id)
                 if out.count == 200 { break }
             }
@@ -287,7 +287,7 @@ final class NotificationsClientTests: XCTestCase {
         for i in 0..<200 {
             tx.emit(eventId: NotificationsDirectConstants.eventDismissed, payload: Array("s-\(i)".utf8))
         }
-        let stressOut = await stressTask.value
+        let stressOut = try await stressTask.value
         XCTAssertEqual(stressOut.count, 200)
         XCTAssertEqual(stressOut.first, "s-0")
         XCTAssertEqual(stressOut.last, "s-199")
@@ -354,8 +354,8 @@ final class NotificationsClientTests: XCTestCase {
         let client = NotificationsClient(transport: router)
         XCTAssertEqual(try client.checkPermission(), .notDetermined)
 
-        let task = Task { () -> String? in
-            for await ev in client.dismissed { return ev.id }
+        let task = Task { () throws -> String? in
+            for try await ev in client.dismissed { return ev.id }
             return nil
         }
         try await Task.sleep(for: .milliseconds(20))
@@ -370,7 +370,7 @@ final class NotificationsClientTests: XCTestCase {
             )
         }
         XCTAssertEqual(rc, 0)
-        let got = await task.value
+        let got = try await task.value
         XCTAssertEqual(got, "rt-swift-1")
     }
 }

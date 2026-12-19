@@ -6,25 +6,28 @@
 
 #include <nv/host/ascii.hpp>
 #include <nv/host/direct_hybrid.hpp>
-#include <nv/host/linking_queue_abi.h>
 #include <nv/linking/nv_deep_link_policy.generated.h>
+#include <nv/linking/url_validate_c.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
+#include <deque>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
 
 namespace nv::linking_cxx {
 
-/// Validates a deep link via `nv_linking_validate_url` in `libnv_runtime`, returning the trimmed
-/// slice. On failure writes a static reason to `*err_msg` (when non-null).
+/// Validates a deep link per `nativeview_linking::contract`, returning the trimmed slice.
+/// On failure writes a static reason to `*err_msg` (when non-null).
 [[nodiscard]] inline std::optional<std::string_view> try_validate_linking_url(
     std::string_view url, const char** err_msg = nullptr) noexcept {
   size_t start = 0u;
   size_t len = 0u;
-  if (nv_linking_validate_url(reinterpret_cast<const uint8_t*>(url.data()), url.size(), &start, &len) == 0u) {
+  if (nv_linking_c_validate_url(reinterpret_cast<const uint8_t*>(url.data()), url.size(),
+                                NV_MAX_URL_BYTES, &start, &len, nullptr) == 0u) {
     if (err_msg != nullptr) *err_msg = "invalid deep-link URL";
     return std::nullopt;
   }
@@ -40,63 +43,96 @@ namespace nv::linking_cxx {
   return *trimmed;
 }
 
-struct LinkingQueueDeleter {
-  void operator()(NvLinkingQueue* q) const noexcept {
-    if (q != nullptr) nv_linking_queue_destroy(q);
-  }
-};
-
-/// Thread-safe bounded FIFO of validated deep links backed by `nv_linking_queue_*` in
-/// `libnv_runtime`. Every operation is `noexcept` (safe inside GLib / AppKit / JNI callbacks).
+/// Thread-safe bounded FIFO of validated deep links (standalone, zero `libnv_runtime` link
+/// dependency). Every operation is `noexcept` (safe inside GLib / AppKit / JNI callbacks).
 class LinkingQueue {
  public:
-  /// Bounded FIFO capacity enforced by `libnv_runtime`'s `NvLinkingQueue`.
+  /// Bounded FIFO capacity enforced by `nv_deep_link_policy`.
   [[nodiscard]] static constexpr size_t capacity() noexcept { return NV_MAX_PENDING_URLS; }
 
-  LinkingQueue() noexcept : queue_(nv_linking_queue_create()) {}
+  LinkingQueue() noexcept = default;
 
   [[nodiscard]] bool try_enqueue(std::string_view url, uint32_t target) noexcept {
-    return queue_ != nullptr &&
-           nv_linking_queue_enqueue(queue_.get(), target,
-                                     reinterpret_cast<const uint8_t*>(url.data()), url.size(),
-                                     0u) != 0u;
+    return enqueue_impl(url, target, false);
   }
 
   [[nodiscard]] bool try_enqueue_launch(std::string_view url, uint32_t target) noexcept {
-    return queue_ != nullptr &&
-           nv_linking_queue_enqueue(queue_.get(), target,
-                                     reinterpret_cast<const uint8_t*>(url.data()), url.size(),
-                                     1u) != 0u;
+    return enqueue_impl(url, target, true);
   }
 
   [[nodiscard]] std::optional<std::string> take(uint32_t surface_id) noexcept {
-    if (queue_ == nullptr) return std::nullopt;
-    uint8_t buf[NV_MAX_URL_BYTES];
-    size_t len = 0u;
-    if (nv_linking_queue_take(queue_.get(), surface_id, buf, sizeof(buf), &len) == 0u) {
-      return std::nullopt;
-    }
     try {
-      return std::string(reinterpret_cast<const char*>(buf), len);
+      std::lock_guard<std::mutex> lock(mu_);
+      for (auto it = entries_.begin(); it != entries_.end(); ++it) {
+        if (it->target == 0u || it->target == surface_id) {
+          std::string out = std::move(it->url);
+          entries_.erase(it);
+          return out;
+        }
+      }
+      return std::nullopt;
     } catch (...) {
       return std::nullopt;
     }
   }
 
   void discard_surface(uint32_t surface_id) noexcept {
-    if (queue_ != nullptr) nv_linking_queue_discard_surface(queue_.get(), surface_id);
+    if (surface_id == 0u) return;
+    try {
+      std::lock_guard<std::mutex> lock(mu_);
+      entries_.erase(
+          std::remove_if(entries_.begin(), entries_.end(),
+                         [surface_id](const Entry& e) { return e.target == surface_id; }),
+          entries_.end());
+    } catch (...) {
+    }
   }
 
   [[nodiscard]] size_t size() const noexcept {
-    return queue_ != nullptr ? nv_linking_queue_len(queue_.get()) : 0u;
+    try {
+      std::lock_guard<std::mutex> lock(mu_);
+      return entries_.size();
+    } catch (...) {
+      return 0u;
+    }
   }
 
   void clear() noexcept {
-    if (queue_ != nullptr) nv_linking_queue_clear(queue_.get());
+    try {
+      std::lock_guard<std::mutex> lock(mu_);
+      entries_.clear();
+    } catch (...) {
+    }
   }
 
  private:
-  std::unique_ptr<NvLinkingQueue, LinkingQueueDeleter> queue_;
+  struct Entry {
+    uint32_t target;
+    std::string url;
+  };
+
+  [[nodiscard]] bool enqueue_impl(std::string_view url, uint32_t target, bool is_launch) noexcept {
+    const auto trimmed = try_validate_linking_url(url);
+    if (!trimmed.has_value()) return false;
+    try {
+      std::lock_guard<std::mutex> lock(mu_);
+      if (is_launch) {
+        for (const auto& e : entries_) {
+          if (e.target == target && e.url == *trimmed) return true;
+        }
+      }
+      if (entries_.size() >= NV_MAX_PENDING_URLS) {
+        entries_.pop_front();
+      }
+      entries_.push_back(Entry{target, std::string(*trimmed)});
+      return true;
+    } catch (...) {
+      return false;
+    }
+  }
+
+  mutable std::mutex mu_;
+  std::deque<Entry> entries_;
 };
 
 /// Returns the RFC 3986 scheme prefix of an already-validated URL slice.

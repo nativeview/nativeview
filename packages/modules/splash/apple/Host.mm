@@ -101,4 +101,23 @@ void AppleSplashHost::notifyFirstFrame() noexcept {
   nv_splash_apple_notify_first_frame_handle(ensureHandle());
 }
 
+namespace {
+struct SplashAppleAutoRegister {
+  SplashAppleAutoRegister() {
+    auto shared_host = std::make_shared<std::shared_ptr<AppleSplashHost>>();
+    auto shared_mu = std::make_shared<std::mutex>();
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::SplashProvider>(
+        nv::hybrid::SplashClient::kServiceId,
+        [shared_host, shared_mu]() -> std::shared_ptr<nv::hybrid::SplashProvider> {
+          std::lock_guard<std::mutex> lock(*shared_mu);
+          if (!*shared_host) *shared_host = std::make_shared<AppleSplashHost>();
+          return *shared_host;
+        });
+  }
+};
+const SplashAppleAutoRegister g_splash_apple_autoregister{};
+}  // namespace
+
 }  // namespace nv::splash::apple
+
+extern "C" void nv_splash_apple_autoregister_anchor() noexcept {}

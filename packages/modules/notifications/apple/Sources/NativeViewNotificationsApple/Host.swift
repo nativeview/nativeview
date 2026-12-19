@@ -428,3 +428,30 @@ private func withUtf8<R>(_ s: String?, _ body: ((ptr: UnsafePointer<UInt8>?, len
         }
     }
 }
+
+private let _nvDefaultNotificationsHost = NvLockedState<AppleNotificationsHost?>(nil)
+
+private func _nvSharedDefaultNotificationsHost() -> AppleNotificationsHost {
+    _nvDefaultNotificationsHost.withLock { slot in
+        if let existing = slot { return existing }
+        let host = AppleNotificationsHost()
+        slot = host
+        return host
+    }
+}
+
+private let _nvRegisterNotificationsOnce: Void = {
+    NvServiceRegistry.shared.registerDefaultProviderFactory(for: NotificationsDirectConstants.serviceId) {
+        _nvSharedDefaultNotificationsHost()
+    }
+    NvServiceRegistry.shared.registerDefaultEventTransportFactory(for: NotificationsDirectConstants.serviceId) {
+        let hub = NvLocalEventHub()
+        _nvSharedDefaultNotificationsHost().setEventSink(hub.directEventSink)
+        return hub
+    }
+}()
+
+@inline(__always)
+internal func _nvEnsureNotificationsRegistered() {
+    _ = _nvRegisterNotificationsOnce
+}

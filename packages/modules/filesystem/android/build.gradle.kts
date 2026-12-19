@@ -45,6 +45,7 @@ android {
 dependencies {
     api("io.github.nativeview:nativeview-host-java")
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
+    implementation("androidx.startup:startup-runtime:1.2.0")
     implementation("androidx.activity:activity:1.10.0")
 
     testImplementation("junit:junit:4.13.2")

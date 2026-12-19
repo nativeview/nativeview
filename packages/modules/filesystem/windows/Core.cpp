@@ -103,4 +103,19 @@ void WinFilesystemHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) 
   state_->pool->cancel(request_id);
 }
 
+namespace {
+struct FilesystemWinAutoRegister {
+  FilesystemWinAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::FilesystemProvider>(
+        nv::hybrid::FilesystemClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::FilesystemProvider> {
+          return std::make_shared<WinFilesystemHost>();
+        });
+  }
+};
+const FilesystemWinAutoRegister g_filesystem_win_autoregister{};
+}  // namespace
+
 }  // namespace nv::filesystem_win
+
+extern "C" void nv_filesystem_win_autoregister_anchor() noexcept {}

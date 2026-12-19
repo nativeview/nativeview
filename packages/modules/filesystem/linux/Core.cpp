@@ -105,4 +105,19 @@ void LinuxFilesystemHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id
   state_->pool->cancel(request_id);
 }
 
+namespace {
+struct FilesystemLinuxAutoRegister {
+  FilesystemLinuxAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::FilesystemProvider>(
+        nv::hybrid::FilesystemClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::FilesystemProvider> {
+          return std::make_shared<LinuxFilesystemHost>();
+        });
+  }
+};
+const FilesystemLinuxAutoRegister g_filesystem_linux_autoregister{};
+}  // namespace
+
 }  // namespace nv::filesystem_linux
+
+extern "C" void nv_filesystem_linux_autoregister_anchor() noexcept {}

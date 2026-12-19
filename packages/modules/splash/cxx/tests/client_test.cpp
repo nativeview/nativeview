@@ -132,7 +132,7 @@ class MockSplashTransport final : public ServiceTransport {
 
 void test_in_process_and_default_registry() {
   auto provider = std::make_shared<InMemorySplashProvider>();
-  ServiceRegistry::register_provider(SplashClient::kServiceId, provider);
+  SplashClient::register_provider(provider);
 
   SplashClient client;
   auto st = client.state();

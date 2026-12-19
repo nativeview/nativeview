@@ -4,6 +4,10 @@
   "description": "NativeView Share browser/WASM Direct-FFI TypeScript client and provider bindings backed by @nativeview/host.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
+  "sideEffects": [
+    "./dist/js/web.js",
+    "./dist/js/index.js"
+  ],
   "main": "./dist/js/index.js",
   "types": "./dist/js/index.d.ts",
   "exports": {

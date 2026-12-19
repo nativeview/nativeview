@@ -85,4 +85,19 @@ bool AppleSecureStoreHost::delete_(
   return deleted != 0u;
 }
 
+namespace {
+struct SecureStoreAppleAutoRegister {
+  SecureStoreAppleAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::SecureStoreProvider>(
+        nv::hybrid::SecureStoreClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::SecureStoreProvider> {
+          return std::make_shared<AppleSecureStoreHost>();
+        });
+  }
+};
+const SecureStoreAppleAutoRegister g_secure_store_apple_autoregister{};
+}  // namespace
+
 }  // namespace nv::secure_store::apple
+
+extern "C" void nv_secure_store_apple_autoregister_anchor() noexcept {}

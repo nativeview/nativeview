@@ -173,3 +173,16 @@ final class FlutterWebAuthAdapter implements WebAuthPlatformAdapter {
     );
   }
 }
+
+/// Invoked automatically by Flutter's generated plugin registrant before `main()`, so
+/// `WebAuthClient()` works in any fresh Flutter app with zero manual setup.
+abstract final class NvWebAuthFlutterPlugin {
+  static WebAuthLocalProvider? _provider;
+
+  static void registerWith() {
+    NvServiceRegistry.registerDefaultProviderFactory(
+      WebAuthDirectConstants.serviceId,
+      () => _provider ??= FlutterWebAuthAdapter().toLocalProvider(),
+    );
+  }
+}

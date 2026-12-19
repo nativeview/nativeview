@@ -21,3 +21,11 @@ export function createBrowserShareClient(
 ): ShareClient {
   return ShareClient.fromProvider(createShareHost(undefined, rt));
 }
+
+let _defaultShareHost: ShareProvider | null = null;
+NvServiceRegistry.registerDefaultProviderFactory(ShareClient.SERVICE_ID, () => {
+  if (!_defaultShareHost) {
+    _defaultShareHost = createShareHost(undefined, createHybridHostRuntime());
+  }
+  return _defaultShareHost;
+});

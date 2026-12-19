@@ -122,4 +122,19 @@ void AppleWebAuthHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
   }
 }
 
+namespace {
+struct WebAuthAppleAutoRegister {
+  WebAuthAppleAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::WebAuthProvider>(
+        nv::hybrid::WebAuthClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::WebAuthProvider> {
+          return std::make_shared<AppleWebAuthHost>();
+        });
+  }
+};
+const WebAuthAppleAutoRegister g_web_auth_apple_autoregister{};
+}  // namespace
+
 }  // namespace nv::web_auth::apple
+
+extern "C" void nv_web_auth_apple_autoregister_anchor() noexcept {}

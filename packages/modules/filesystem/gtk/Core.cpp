@@ -463,4 +463,19 @@ void GtkFilesystemHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) 
   }
 }
 
+namespace {
+struct FilesystemGtkAutoRegister {
+  FilesystemGtkAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::FilesystemProvider>(
+        nv::hybrid::FilesystemClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::FilesystemProvider> {
+          return std::make_shared<GtkFilesystemHost>();
+        });
+  }
+};
+const FilesystemGtkAutoRegister g_filesystem_gtk_autoregister{};
+}  // namespace
+
 }  // namespace nv::filesystem_gtk
+
+extern "C" void nv_filesystem_gtk_autoregister_anchor() noexcept {}

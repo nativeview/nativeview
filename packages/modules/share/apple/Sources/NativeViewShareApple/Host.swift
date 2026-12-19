@@ -174,3 +174,14 @@ public final class AppleShareHost: ShareProvider, Sendable {
         cancelState.cancel(requestId: requestId)
     }
 }
+
+private let _nvRegisterShareOnce: Void = {
+    NvServiceRegistry.shared.registerDefaultProviderFactory(for: ShareDirectConstants.serviceId) {
+        AppleShareHost()
+    }
+}()
+
+@inline(__always)
+internal func _nvEnsureShareRegistered() {
+    _ = _nvRegisterShareOnce
+}

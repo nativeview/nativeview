@@ -137,7 +137,7 @@ void exercise_client(const SecureStoreClient& client) {
 
 void test_in_process_and_default_registry() {
   auto provider = std::make_shared<MemorySecureStoreProvider>();
-  ServiceRegistry::register_provider(SecureStoreClient::kServiceId, provider);
+  SecureStoreClient::register_provider(provider);
   SecureStoreClient client;
   exercise_client(client);
   ServiceRegistry::unregister_provider(SecureStoreClient::kServiceId);

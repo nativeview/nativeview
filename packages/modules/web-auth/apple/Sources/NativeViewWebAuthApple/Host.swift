@@ -118,3 +118,14 @@ public final class AppleWebAuthHost: WebAuthProvider, Sendable {
         }
     }
 }
+
+private let _nvRegisterWebAuthOnce: Void = {
+    NvServiceRegistry.shared.registerDefaultProviderFactory(for: WebAuthDirectConstants.serviceId) {
+        AppleWebAuthHost()
+    }
+}()
+
+@inline(__always)
+internal func _nvEnsureWebAuthRegistered() {
+    _ = _nvRegisterWebAuthOnce
+}

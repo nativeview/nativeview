@@ -152,7 +152,7 @@ class MockFilesystemTransport final : public ServiceTransport {
 
 void test_in_process_and_cancel() {
   auto provider = std::make_shared<StubFilesystemProvider>();
-  ServiceRegistry::register_provider(FilesystemClient::kServiceId, provider);
+  FilesystemClient::register_provider(provider);
 
   FilesystemClient client;
   assert(client.standard_path(StandardPathKind::Documents).value() == "/mem/documents");

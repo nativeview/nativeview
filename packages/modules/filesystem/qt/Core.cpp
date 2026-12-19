@@ -372,4 +372,19 @@ void QtFilesystemHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
   }
 }
 
+namespace {
+struct FilesystemQtAutoRegister {
+  FilesystemQtAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::FilesystemProvider>(
+        nv::hybrid::FilesystemClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::FilesystemProvider> {
+          return std::make_shared<QtFilesystemHost>();
+        });
+  }
+};
+const FilesystemQtAutoRegister g_filesystem_qt_autoregister{};
+}  // namespace
+
 }  // namespace nv::filesystem_qt
+
+extern "C" void nv_filesystem_qt_autoregister_anchor() noexcept {}

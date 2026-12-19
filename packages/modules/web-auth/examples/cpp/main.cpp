@@ -25,7 +25,7 @@ class DemoWebAuthProvider final : public WebAuthProvider {
 
 int main() {
   auto provider = std::make_shared<DemoWebAuthProvider>();
-  nv::host::ServiceRegistry::register_provider(WebAuthClient::kServiceId, provider);
+  WebAuthClient::register_provider(provider);
 
   std::promise<nv::host::Expected<WebAuthResult, DirectError>> done;
   auto fut = done.get_future();

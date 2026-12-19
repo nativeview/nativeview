@@ -286,3 +286,5 @@ void QtSplashOverlay::on_hide_complete_cb(void* user_data) {
 }  // namespace nv::splash::qt_host
 
 #endif  // NV_HAVE_QT6
+
+extern "C" void nv_splash_qt_autoregister_anchor() noexcept {}

@@ -59,4 +59,19 @@ void WinHapticsHost::prepare(NvSurfaceToken /*surface*/, nv::hybrid::HapticStyle
   check_win_haptics_rc("prepare", nv_haptics_win_prepare(static_cast<uint8_t>(style)));
 }
 
+namespace {
+struct HapticsWinAutoRegister {
+  HapticsWinAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::HapticsProvider>(
+        nv::hybrid::HapticsClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::HapticsProvider> {
+          return std::make_shared<WinHapticsHost>();
+        });
+  }
+};
+const HapticsWinAutoRegister g_haptics_win_autoregister{};
+}  // namespace
+
 }  // namespace nv::haptics_win
+
+extern "C" void nv_haptics_win_autoregister_anchor() noexcept {}

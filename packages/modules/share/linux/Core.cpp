@@ -133,4 +133,19 @@ void LinuxShareHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
   cancel_tracker_->cancel(request_id);
 }
 
+namespace {
+struct ShareLinuxAutoRegister {
+  ShareLinuxAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::ShareProvider>(
+        nv::hybrid::ShareClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::ShareProvider> {
+          return std::make_shared<LinuxShareHost>();
+        });
+  }
+};
+const ShareLinuxAutoRegister g_share_linux_autoregister{};
+}  // namespace
+
 }  // namespace nv::share::linux_host
+
+extern "C" void nv_share_linux_autoregister_anchor() noexcept {}

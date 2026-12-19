@@ -113,3 +113,14 @@ public final class AppleSecureStoreHost: SecureStoreProvider, Sendable {
         return deleted != 0
     }
 }
+
+private let _nvRegisterSecureStoreOnce: Void = {
+    NvServiceRegistry.shared.registerDefaultProviderFactory(for: SecureStoreDirectConstants.serviceId) {
+        AppleSecureStoreHost()
+    }
+}()
+
+@inline(__always)
+internal func _nvEnsureSecureStoreRegistered() {
+    _ = _nvRegisterSecureStoreOnce
+}

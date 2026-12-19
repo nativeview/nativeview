@@ -36,7 +36,8 @@ let package = Package(
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "apple/Sources/NativeViewSecureStoreApple"
+            path: "apple/Sources/NativeViewSecureStoreApple",
+            swiftSettings: [.define("NV_MODULE_AUTOREGISTER")]
         ),
         .testTarget(
             name: "NativeViewSecureStoreAppleTests",

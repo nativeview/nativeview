@@ -134,3 +134,16 @@ final class FlutterShareAdapter implements SharePlatformAdapter {
     );
   }
 }
+
+/// Invoked automatically by Flutter's generated plugin registrant before `main()`, so
+/// `ShareClient()` works in any fresh Flutter app with zero manual setup.
+abstract final class NvShareFlutterPlugin {
+  static ShareLocalProvider? _provider;
+
+  static void registerWith() {
+    NvServiceRegistry.registerDefaultProviderFactory(
+      ShareDirectConstants.serviceId,
+      () => _provider ??= FlutterShareAdapter().toLocalProvider(),
+    );
+  }
+}

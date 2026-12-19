@@ -41,7 +41,7 @@ std::string run_quickstart() {
 
 int main() {
   auto provider = std::make_shared<DemoFilesystemProvider>();
-  nv::host::ServiceRegistry::register_provider(FilesystemClient::kServiceId, provider);
+  FilesystemClient::register_provider(provider);
   const auto docs = run_quickstart();
   assert(docs == "/mem/documents");
   nv::host::ServiceRegistry::unregister_provider(FilesystemClient::kServiceId);

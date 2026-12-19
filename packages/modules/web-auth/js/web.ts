@@ -21,3 +21,11 @@ export function createBrowserWebAuthClient(
 ): WebAuthClient {
   return WebAuthClient.fromProvider(createWebAuthHost(undefined, rt));
 }
+
+let _defaultWebAuthHost: WebAuthProvider | null = null;
+NvServiceRegistry.registerDefaultProviderFactory(WebAuthClient.SERVICE_ID, () => {
+  if (!_defaultWebAuthHost) {
+    _defaultWebAuthHost = createWebAuthHost(undefined, createHybridHostRuntime());
+  }
+  return _defaultWebAuthHost;
+});

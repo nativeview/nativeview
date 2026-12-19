@@ -46,7 +46,8 @@ let package = Package(
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "apple/Sources/NativeViewNotificationsApple"
+            path: "apple/Sources/NativeViewNotificationsApple",
+            swiftSettings: [.define("NV_MODULE_AUTOREGISTER")]
         ),
         .target(
             name: "NativeViewNotificationsExtensionApple",

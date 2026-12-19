@@ -102,4 +102,19 @@ void WindowsShareHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
   cancel_tracker_.cancel(request_id);
 }
 
+namespace {
+struct ShareWinAutoRegister {
+  ShareWinAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::ShareProvider>(
+        nv::hybrid::ShareClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::ShareProvider> {
+          return std::make_shared<WindowsShareHost>();
+        });
+  }
+};
+const ShareWinAutoRegister g_share_win_autoregister{};
+}  // namespace
+
 }  // namespace nv::share::windows
+
+extern "C" void nv_share_win_autoregister_anchor() noexcept {}

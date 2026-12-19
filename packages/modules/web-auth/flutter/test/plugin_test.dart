@@ -82,4 +82,13 @@ void main() {
     expect(res.outcome, WebAuthOutcome.completed);
     expect(res.callbackUrl, startsWith('nvauth://'));
   });
+
+  test('NvWebAuthFlutterPlugin.registerWith wires zero-arg WebAuthClient()', () {
+    NvServiceRegistry.clear();
+    addTearDown(NvServiceRegistry.clear);
+    NvServiceRegistry.restoreDefaults();
+    NvWebAuthFlutterPlugin.registerWith();
+    final client = WebAuthClient();
+    expect(client.canAuthenticate(), isA<bool>());
+  });
 }

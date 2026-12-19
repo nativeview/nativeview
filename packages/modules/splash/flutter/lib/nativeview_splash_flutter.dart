@@ -8,4 +8,5 @@ library;
 export 'package:nativeview_splash_dart/web.dart';
 
 export 'src/adapter.dart';
+export 'src/plugin.dart';
 export 'src/widget.dart';

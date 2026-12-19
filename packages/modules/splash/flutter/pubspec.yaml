@@ -28,3 +28,17 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        dartPluginClass: NvSplashFlutterPlugin
+      ios:
+        dartPluginClass: NvSplashFlutterPlugin
+      macos:
+        dartPluginClass: NvSplashFlutterPlugin
+      linux:
+        dartPluginClass: NvSplashFlutterPlugin
+      windows:
+        dartPluginClass: NvSplashFlutterPlugin

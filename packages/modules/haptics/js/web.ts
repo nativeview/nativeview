@@ -21,3 +21,11 @@ export function createBrowserHapticsClient(
 ): HapticsClient {
   return HapticsClient.fromProvider(createHapticsHost(undefined, rt));
 }
+
+let _defaultHapticsHost: HapticsProvider | null = null;
+NvServiceRegistry.registerDefaultProviderFactory(HapticsClient.SERVICE_ID, () => {
+  if (!_defaultHapticsHost) {
+    _defaultHapticsHost = createHapticsHost(undefined, createHybridHostRuntime());
+  }
+  return _defaultHapticsHost;
+});

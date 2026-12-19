@@ -2,6 +2,10 @@
   "name": "@nativeview/splash",
   "version": "0.1.0",
   "type": "module",
+  "sideEffects": [
+    "./web.ts",
+    "./index.ts"
+  ],
   "exports": {
     ".": "./index.ts",
     "./web": "./web.ts"

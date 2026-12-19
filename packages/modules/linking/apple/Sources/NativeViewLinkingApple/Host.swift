@@ -421,3 +421,30 @@ public final class AppleLinkingHost: LinkingProvider, @unchecked Sendable {
         pthread_mutex_unlock(mutex)
     }
 }
+
+private let _nvDefaultLinkingHost = NvLockedState<AppleLinkingHost?>(nil)
+
+private func _nvSharedDefaultLinkingHost() -> AppleLinkingHost {
+    _nvDefaultLinkingHost.withLock { slot in
+        if let existing = slot { return existing }
+        let host = AppleLinkingHost()
+        slot = host
+        return host
+    }
+}
+
+private let _nvRegisterLinkingOnce: Void = {
+    NvServiceRegistry.shared.registerDefaultProviderFactory(for: LinkingDirectConstants.serviceId) {
+        _nvSharedDefaultLinkingHost()
+    }
+    NvServiceRegistry.shared.registerDefaultEventTransportFactory(for: LinkingDirectConstants.serviceId) {
+        let hub = NvLocalEventHub()
+        _nvSharedDefaultLinkingHost().setEventSink(hub.directEventSink)
+        return hub
+    }
+}()
+
+@inline(__always)
+internal func _nvEnsureLinkingRegistered() {
+    _ = _nvRegisterLinkingOnce
+}

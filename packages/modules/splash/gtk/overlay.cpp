@@ -292,3 +292,5 @@ gboolean GtkSplashOverlay::on_tick_cb(GtkWidget* /*widget*/, GdkFrameClock* /*cl
 }  // namespace nv::splash::gtk_host
 
 #endif  // NV_HAVE_GTK4
+
+extern "C" void nv_splash_gtk_autoregister_anchor() noexcept {}

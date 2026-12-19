@@ -41,3 +41,14 @@ public final class AppleHapticsHost: HapticsProvider, Sendable {
         }
     }
 }
+
+private let _nvRegisterHapticsOnce: Void = {
+    NvServiceRegistry.shared.registerDefaultProviderFactory(for: HapticsDirectConstants.serviceId) {
+        AppleHapticsHost()
+    }
+}()
+
+@inline(__always)
+internal func _nvEnsureHapticsRegistered() {
+    _ = _nvRegisterHapticsOnce
+}

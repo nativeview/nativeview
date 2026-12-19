@@ -21,3 +21,11 @@ export function createBrowserSplashClient(
 ): SplashClient {
   return SplashClient.fromProvider(createSplashHost(undefined, rt) as SplashProvider);
 }
+
+let _defaultSplashHost: SplashProvider | null = null;
+NvServiceRegistry.registerDefaultProviderFactory(SplashClient.SERVICE_ID, () => {
+  if (!_defaultSplashHost) {
+    _defaultSplashHost = createSplashHost(undefined, createHybridHostRuntime()) as SplashProvider;
+  }
+  return _defaultSplashHost;
+});

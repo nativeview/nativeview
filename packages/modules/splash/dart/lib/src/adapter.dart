@@ -205,6 +205,9 @@ final class _AdapterLocalProvider implements SplashLocalProvider {
 
 /// Adapts any pure-Dart/Flutter [SplashPlatformAdapter] into a zero-FFI [SplashClient].
 extension SplashPlatformAdapterClientExt on SplashPlatformAdapter {
+  /// Wraps this adapter as a [SplashLocalProvider] for `NvServiceRegistry` / in-process clients.
+  SplashLocalProvider toLocalProvider() => _AdapterLocalProvider(this);
+
   /// Returns an in-process [SplashClient] backed by this adapter (web-safe, zero FFI hop).
   SplashClient toClient() => SplashClient.inProcess(_AdapterLocalProvider(this));
 

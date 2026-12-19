@@ -1,10 +1,14 @@
 cmake_minimum_required(VERSION 3.24)
 project(nativeview_web_auth LANGUAGES C CXX)
+if(APPLE)
+  enable_language(OBJC OBJCXX)
+endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NvModuleCxx.cmake")
 
 nv_define_os_module(
   NAME web_auth
+  AUTOREGISTER
   WIN_SOURCES   windows/core.c windows/Core.cpp
   WIN_LIBS      ws2_32 shell32 ole32 kernel32
   LINUX_SOURCES linux/core.c linux/Core.cpp

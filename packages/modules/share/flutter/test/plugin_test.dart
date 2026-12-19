@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nativeview_host/nativeview_host.dart' show DirectException, ModStatus;
+import 'package:nativeview_host/nativeview_host.dart'
+    show DirectException, ModStatus, NvServiceRegistry;
 import 'package:nativeview_share_flutter/nativeview_share_flutter.dart';
 
 void main() {
@@ -87,5 +88,14 @@ void main() {
     );
     expect(res.outcome, ShareOutcome.dismissed);
     expect(fallback.sharedPayloads, hasLength(1));
+  });
+
+  test('NvShareFlutterPlugin.registerWith wires zero-arg ShareClient()', () {
+    NvServiceRegistry.clear();
+    addTearDown(NvServiceRegistry.clear);
+    NvServiceRegistry.restoreDefaults();
+    NvShareFlutterPlugin.registerWith();
+    final client = ShareClient();
+    expect(client.canShare(), isA<bool>());
   });
 }

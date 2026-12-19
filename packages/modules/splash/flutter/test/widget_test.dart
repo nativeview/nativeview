@@ -201,4 +201,13 @@ void main() {
     );
     expect(adapter.state(), SplashState.visible);
   });
+
+  test('NvSplashFlutterPlugin.registerWith wires zero-arg SplashClient()', () {
+    NvServiceRegistry.clear();
+    addTearDown(NvServiceRegistry.clear);
+    NvServiceRegistry.restoreDefaults();
+    NvSplashFlutterPlugin.registerWith();
+    final client = SplashClient();
+    expect(client.state(), isA<SplashState>());
+  });
 }

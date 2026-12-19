@@ -27,9 +27,16 @@ flutter:
       android:
         package: io.github.nativeview.webauth.flutter
         pluginClass: WebAuthFlutterPlugin
+        dartPluginClass: NvWebAuthFlutterPlugin
       ios:
         pluginClass: NvWebAuthFlutterPlugin
+        dartPluginClass: NvWebAuthFlutterPlugin
         sharedDarwinSource: true
       macos:
         pluginClass: NvWebAuthFlutterPlugin
+        dartPluginClass: NvWebAuthFlutterPlugin
         sharedDarwinSource: true
+      linux:
+        dartPluginClass: NvWebAuthFlutterPlugin
+      windows:
+        dartPluginClass: NvWebAuthFlutterPlugin

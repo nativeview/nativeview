@@ -98,4 +98,34 @@ void InboundUrlListener::reset() noexcept {
   impl_.reset();
 }
 
+namespace {
+struct LinkingWinAutoRegister {
+  LinkingWinAutoRegister() {
+    auto shared_host = std::make_shared<std::shared_ptr<WinLinkingHost>>();
+    auto shared_mu = std::make_shared<std::mutex>();
+    auto ensure_host = [shared_host, shared_mu]() -> std::shared_ptr<WinLinkingHost> {
+      std::lock_guard<std::mutex> lock(*shared_mu);
+      if (!*shared_host) *shared_host = std::make_shared<WinLinkingHost>();
+      return *shared_host;
+    };
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::LinkingProvider>(
+        nv::hybrid::LinkingClient::kServiceId,
+        [ensure_host]() -> std::shared_ptr<nv::hybrid::LinkingProvider> {
+          return ensure_host();
+        });
+    nv::host::ServiceRegistry::register_default_event_transport_factory(
+        nv::hybrid::LinkingClient::kServiceId,
+        [ensure_host]() -> std::shared_ptr<nv::host::ServiceTransport> {
+          auto host = ensure_host();
+          auto hub = std::make_shared<nv::host::LocalEventHub>();
+          host->set_event_sink(hub->direct_event_sink());
+          return hub;
+        });
+  }
+};
+const LinkingWinAutoRegister g_linking_win_autoregister{};
+}  // namespace
+
 }  // namespace nv::linking_win
+
+extern "C" void nv_linking_win_autoregister_anchor() noexcept {}

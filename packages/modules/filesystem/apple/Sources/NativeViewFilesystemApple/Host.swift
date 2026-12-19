@@ -241,3 +241,14 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
         nv_fs_apple_cancel(core, requestId)
     }
 }
+
+private let _nvRegisterFilesystemOnce: Void = {
+    NvServiceRegistry.shared.registerDefaultProviderFactory(for: FilesystemDirectConstants.serviceId) {
+        AppleFilesystemHost()
+    }
+}()
+
+@inline(__always)
+internal func _nvEnsureFilesystemRegistered() {
+    _ = _nvRegisterFilesystemOnce
+}

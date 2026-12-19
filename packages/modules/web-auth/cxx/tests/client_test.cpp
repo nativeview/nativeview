@@ -182,7 +182,7 @@ void exercise_client(const WebAuthClient& client, MemoryWebAuthProvider& provide
 
 void test_in_process_and_registry() {
   auto provider = std::make_shared<MemoryWebAuthProvider>();
-  nv::host::ServiceRegistry::register_provider(WebAuthClient::kServiceId, provider);
+  WebAuthClient::register_provider(provider);
   WebAuthClient client;
   exercise_client(client, *provider);
   nv::host::ServiceRegistry::unregister_provider(WebAuthClient::kServiceId);

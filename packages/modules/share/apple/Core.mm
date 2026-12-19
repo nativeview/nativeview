@@ -156,4 +156,19 @@ void AppleShareHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
   ensure_cancel_tracker()->cancel(request_id);
 }
 
+namespace {
+struct ShareAppleAutoRegister {
+  ShareAppleAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::ShareProvider>(
+        nv::hybrid::ShareClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::ShareProvider> {
+          return std::make_shared<AppleShareHost>();
+        });
+  }
+};
+const ShareAppleAutoRegister g_share_apple_autoregister{};
+}  // namespace
+
 }  // namespace nv::share::apple
+
+extern "C" void nv_share_apple_autoregister_anchor() noexcept {}

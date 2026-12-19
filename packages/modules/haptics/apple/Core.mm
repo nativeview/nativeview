@@ -53,4 +53,19 @@ void AppleHapticsHost::prepare(NvSurfaceToken /*surface*/, nv::hybrid::HapticSty
                  "Apple haptics prepare failed");
 }
 
+namespace {
+struct HapticsAppleAutoRegister {
+  HapticsAppleAutoRegister() {
+    nv::host::ServiceRegistry::register_default_provider_factory<nv::hybrid::HapticsProvider>(
+        nv::hybrid::HapticsClient::kServiceId,
+        []() -> std::shared_ptr<nv::hybrid::HapticsProvider> {
+          return std::make_shared<AppleHapticsHost>();
+        });
+  }
+};
+const HapticsAppleAutoRegister g_haptics_apple_autoregister{};
+}  // namespace
+
 }  // namespace nv::haptics::apple
+
+extern "C" void nv_haptics_apple_autoregister_anchor() noexcept {}

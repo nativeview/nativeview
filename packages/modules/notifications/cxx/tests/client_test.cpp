@@ -207,7 +207,7 @@ class MockNotificationsTransport final : public nv::host::ServiceTransport {
 
 void test_in_process_and_registry() {
   auto provider = std::make_shared<MemoryNotificationsProvider>();
-  nv::host::ServiceRegistry::register_provider(NotificationsClient::kServiceId, provider);
+  NotificationsClient::register_provider(provider);
   NotificationsClient client;
 
   auto caps = client.capabilities();
@@ -260,11 +260,11 @@ void test_mock_transport_all_six_events_fanout_unsubscribe_retained_malformed_st
   std::vector<std::string> tokens;
   auto sub_tok = client.on_push_token_changed([&](const NotificationsPushTokenChangedEvent& e) {
     tokens.push_back(e.registration.token);
-  });
+  }).value();
   std::vector<std::string> pts_tokens;
   auto sub_pts = client.on_live_push_to_start_token([&](const NotificationsLivePushToStartTokenEvent& e) {
     pts_tokens.push_back(e.tokenHex);
-  });
+  }).value();
   assert(tokens.size() == 1 && tokens[0] == "apns-retained-hex");
   assert(pts_tokens.size() == 1 && pts_tokens[0] == "deadbeef01");
 
@@ -272,8 +272,8 @@ void test_mock_transport_all_six_events_fanout_unsubscribe_retained_malformed_st
   std::vector<std::string> d1;
   std::vector<std::string> d2;
   {
-    auto s1 = client.on_dismissed([&](const NotificationsDismissedEvent& e) { d1.push_back(e.id); });
-    auto s2 = client.on_dismissed([&](const NotificationsDismissedEvent& e) { d2.push_back(e.id); });
+    auto s1 = client.on_dismissed([&](const NotificationsDismissedEvent& e) { d1.push_back(e.id); }).value();
+    auto s2 = client.on_dismissed([&](const NotificationsDismissedEvent& e) { d2.push_back(e.id); }).value();
     const std::string first = "n-1";
     tx->emit(NV_MOD_NOTIFICATIONS_EVENT_DISMISSED,
              std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(first.data()), first.size()));
@@ -289,7 +289,7 @@ void test_mock_transport_all_six_events_fanout_unsubscribe_retained_malformed_st
   std::vector<std::string> clicked_ids;
   auto sub_click = client.on_clicked([&](const NotificationsClickedEvent& e) {
     clicked_ids.push_back(e.event.id);
-  });
+  }).value();
   const std::array<uint8_t, 3> garbage{0xFF, 0xFE, 0xFD};
   tx->emit(NV_MOD_NOTIFICATIONS_EVENT_CLICKED, garbage);
   {
@@ -306,7 +306,7 @@ void test_mock_transport_all_six_events_fanout_unsubscribe_retained_malformed_st
   std::vector<std::string> push_ids;
   auto sub_push = client.on_push_received([&](const NotificationsPushReceivedEvent& e) {
     push_ids.push_back(e.message.id);
-  });
+  }).value();
   {
     NotificationsPushReceivedEvent ev{};
     ev.message.id = "push-42";
@@ -321,7 +321,7 @@ void test_mock_transport_all_six_events_fanout_unsubscribe_retained_malformed_st
   std::vector<std::pair<std::string, std::string>> live_tokens;
   auto sub_live = client.on_live_push_token([&](const NotificationsLivePushTokenEvent& e) {
     live_tokens.emplace_back(e.id, e.tokenHex);
-  });
+  }).value();
   {
     NotificationsLivePushTokenEvent ev{};
     ev.id = "dl-1";
@@ -336,7 +336,7 @@ void test_mock_transport_all_six_events_fanout_unsubscribe_retained_malformed_st
   std::vector<std::string> stress;
   auto sub_stress = client.on_dismissed([&](const NotificationsDismissedEvent& e) {
     stress.push_back(e.id);
-  });
+  }).value();
   for (int i = 0; i < 250; ++i) {
     std::string id = "s-" + std::to_string(i);
     tx->emit(NV_MOD_NOTIFICATIONS_EVENT_DISMISSED,
@@ -393,7 +393,7 @@ void test_live_runtime_router() {
   std::string got_id;
   auto sub = client.on_dismissed([&](const NotificationsDismissedEvent& e) {
     got_id = e.id;
-  });
+  }).value();
   const std::string id = "rt-live-1";
   const std::vector<uint8_t> bytes(id.begin(), id.end());
   assert(session->push_host_event(
