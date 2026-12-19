@@ -431,7 +431,9 @@
   if (kind == NV_SCROLL_EVENT_PREPARE) {
     return (r.events(NV_TABLE_SCROLL_EVENTS_WORD) & NV_SCROLL_EVENT_SET_PREPARE) != 0u;
   }
-  return r.boolean(NV_TABLE_SCROLL_PAGING) &&
+  const bool hasSnap = r.boolean(NV_TABLE_SCROLL_PAGING) ||
+                       r.bits(NV_TABLE_SCROLL_SCROLL_SNAP_AXIS) != NV_SCROLL_SNAP_AXIS_NONE;
+  return hasSnap &&
          (r.events(NV_TABLE_SCROLL_EVENTS_WORD) & NV_SCROLL_EVENT_SET_SNAP) != 0u;
 }
 
