@@ -27,7 +27,7 @@ class LottieTablePlugin final : public nv::apple::NativeViewComponent {
     const nv::host::RowRef row = table_.at(ctx.node_index);
     if (!row.present()) return;
 
-    const uint32_t res_id = row.resource(NV_TABLE_LOTTIE_ASSET).value_or(0u);
+    const uint32_t res_id = row.bits(NV_TABLE_LOTTIE_ASSET);
     NSData *assetData =
         (res_id != 0u && ctx.resources != nil)
             ? ctx.resources(res_id, NV_TABLE_LOTTIE_ASSET_RESOURCE_KIND)

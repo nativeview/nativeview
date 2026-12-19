@@ -326,16 +326,18 @@ fn step_raf(ts_ms: f64) -> bool {
     });
 
     if !completed_events.is_empty() {
-        DRIVER.with(|cell| {
+        let to_emit: Vec<(WebRootEventSinks, NodeId)> = DRIVER.with(|cell| {
             let st = cell.borrow();
-            for (sid, nid) in completed_events {
-                if let Some(sinks) = st.sinks.get(&sid) {
-                    sinks.emit(|buf, surface, ts| {
-                        buf.push_lottie_complete(surface, nid, ts);
-                    });
-                }
-            }
+            completed_events
+                .into_iter()
+                .filter_map(|(sid, nid)| st.sinks.get(&sid).cloned().map(|s| (s, nid)))
+                .collect()
         });
+        for (sinks, nid) in to_emit {
+            sinks.emit(|buf, surface, ts| {
+                buf.push_lottie_complete(surface, nid, ts);
+            });
+        }
     }
 
     keep

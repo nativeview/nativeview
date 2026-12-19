@@ -17,6 +17,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nativeview_lottie::{Lottie, LottieFit, LottieLoopMode};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_tables::tables::{Layout, Position};
 
 #[cfg(target_arch = "wasm32")]
 static NEXT_SYSTEM_ID: AtomicU64 = AtomicU64::new(1);
@@ -72,9 +73,25 @@ impl WebTableSystem for LottieWebSystem {
 
     fn capabilities(&self) -> WebTableCaps {
         WebTableCaps::DECORATION
+            | WebTableCaps::INLINE_CSS
             | WebTableCaps::SSR_ATTRS
             | WebTableCaps::REMOVE_NODE
             | WebTableCaps::ROOT_LISTENERS
+    }
+
+    fn write_inline_css(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+        if store.try_row::<Lottie>(node).is_none() {
+            return;
+        }
+        let has_positioned_layout = store.try_row::<Layout>(node).is_some_and(|l| {
+            matches!(
+                l.position(),
+                Position::Absolute | Position::Fixed | Position::Sticky
+            )
+        });
+        if !has_positioned_layout {
+            out.push_str("position:relative;");
+        }
     }
 
     fn write_ssr_attrs(

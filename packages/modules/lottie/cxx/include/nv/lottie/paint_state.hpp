@@ -77,7 +77,7 @@ class LottiePaintState final {
         drop_owner(nid);
         return;
       }
-      const uint32_t res_id = table.resource(*row, NV_TABLE_LOTTIE_ASSET).value_or(0u);
+      const uint32_t res_id = table.bits(*row, NV_TABLE_LOTTIE_ASSET);
       binder.set_one(nid, res_id);
       auto [it, inserted] = entries_.try_emplace(nid);
       Entry& e = it->second;

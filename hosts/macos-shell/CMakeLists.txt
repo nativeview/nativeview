@@ -125,6 +125,7 @@ foreach(_entry
   motion_card:platform/motion_card
   rolling_balance:platform/rolling_balance
   glass:rendering/glass
+  lottie:rendering/lottie
   particles:rendering/particles
   conformance:conformance
   pack_conformance:pack_conformance
@@ -151,6 +152,7 @@ target_link_libraries(nv_macos_markdown_editor_test PRIVATE nv::text_input_apple
 target_link_libraries(nv_macos_motion_card_test PRIVATE nv::text_input_apple nv::svg_apple nv::image_apple "-framework QuartzCore")
 target_link_libraries(nv_macos_rolling_balance_test PRIVATE nv::text_input_apple nv::svg_apple nv::image_apple "-framework QuartzCore")
 target_link_libraries(nv_macos_glass_test PRIVATE nv::glass_apple)
+target_link_libraries(nv_macos_lottie_test PRIVATE nv::lottie_apple)
 target_link_libraries(nv_macos_particles_test PRIVATE nv::particles_apple)
 target_link_libraries(nv_macos_text_fit_test PRIVATE nv::text_input_apple)
 target_link_libraries(nv_macos_paint_components_test PRIVATE

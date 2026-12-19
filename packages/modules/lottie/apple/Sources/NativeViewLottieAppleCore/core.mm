@@ -165,7 +165,11 @@ struct NvMacDisplayLinkBox {
   BOOL _usingReducedMotion;
   float _currentFrame;
 #if TARGET_OS_OSX
+  CADisplayLink *_caDisplayLink API_AVAILABLE(macos(14.0));
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
   CVDisplayLinkRef _cvDisplayLink;
+#pragma clang diagnostic pop
   std::shared_ptr<NvMacDisplayLinkBox> _cvBox;
   std::shared_ptr<NvMacDisplayLinkBox> *_cvHeapBox;
   NSTimer *_fallbackTimer;
@@ -177,6 +181,8 @@ struct NvMacDisplayLinkBox {
 @end
 
 #if TARGET_OS_OSX
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
 static CVReturn nv_mac_display_link_cb(CVDisplayLinkRef,
                                        const CVTimeStamp *,
                                        const CVTimeStamp *,
@@ -197,6 +203,7 @@ static CVReturn nv_mac_display_link_cb(CVDisplayLinkRef,
   });
   return kCVReturnSuccess;
 }
+#pragma clang diagnostic pop
 #endif
 
 @implementation NvAppleLottieView
@@ -366,6 +373,17 @@ static CVReturn nv_mac_display_link_cb(CVDisplayLinkRef,
 
   _hasLastTick = NO;
 #if TARGET_OS_OSX
+  if (@available(macOS 14.0, *)) {
+    CADisplayLink *caLink = [self displayLinkWithTarget:self selector:@selector(_onDisplayTick)];
+    if (caLink != nil) {
+      [caLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+      _caDisplayLink = caLink;
+      _displayLinkActive = YES;
+      return;
+    }
+  }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
   CVDisplayLinkRef link = nullptr;
   if (CVDisplayLinkCreateWithActiveCGDisplays(&link) == kCVReturnSuccess && link != nullptr) {
     _cvBox = std::make_shared<NvMacDisplayLinkBox>();
@@ -383,6 +401,7 @@ static CVReturn nv_mac_display_link_cb(CVDisplayLinkRef,
     CVDisplayLinkRelease(link);
     _cvBox.reset();
   }
+#pragma clang diagnostic pop
   // Headless / CI fallback timer (stopped immediately at rest).
   __weak NvAppleLottieView *weakSelf = self;
   _fallbackTimer = [NSTimer scheduledTimerWithTimeInterval:(1.0 / 60.0)
@@ -408,14 +427,23 @@ static CVReturn nv_mac_display_link_cb(CVDisplayLinkRef,
   _displayLinkActive = NO;
   _hasLastTick = NO;
 #if TARGET_OS_OSX
+  if (@available(macOS 14.0, *)) {
+    if (_caDisplayLink != nil) {
+      [_caDisplayLink invalidate];
+      _caDisplayLink = nil;
+    }
+  }
   if (_cvBox) {
     _cvBox->alive.store(false, std::memory_order_release);
   }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
   if (_cvDisplayLink != nullptr) {
     CVDisplayLinkStop(_cvDisplayLink);
     CVDisplayLinkRelease(_cvDisplayLink);
     _cvDisplayLink = nullptr;
   }
+#pragma clang diagnostic pop
   if (_cvHeapBox != nullptr) {
     delete _cvHeapBox;
     _cvHeapBox = nullptr;
