@@ -11,55 +11,50 @@ This guide covers installing the filesystem module, resolving standard OS direct
 ## 1. Add the Dependency
 
 <LangTabs>
-  <LangTab lang="rust">
-```toml
+
+```toml title="Cargo.toml" sdk=rust
 [dependencies]
 # Default (`spec` feature only): client types, traits, MemoryFilesystem, and StandardPathAssetSource.
 nativeview-filesystem = "0.1"
 ```
-  </LangTab>
-  <LangTab lang="cpp">
-```cmake
+
+```cmake title="CMakeLists.txt" sdk=cpp
 add_subdirectory(packages/modules/filesystem)
 target_link_libraries(my_app PRIVATE nativeview_filesystem_cxx)
 ```
-  </LangTab>
-  <LangTab lang="swift">
-```swift
+
+```swift title="Package.swift"
 dependencies: [
     .package(path: "packages/modules/filesystem"),
 ]
 ```
-  </LangTab>
-  <LangTab lang="kotlin">
-```kotlin
+
+```kotlin title="build.gradle.kts"
 dependencies {
     implementation("io.github.nativeview:nativeview-filesystem-android:0.1.0")
 }
 ```
-  </LangTab>
-  <LangTab lang="dart">
-```yaml
+
+```yaml title="pubspec.yaml" sdk=dart
 dependencies:
   nativeview_filesystem_dart:
     path: packages/modules/filesystem/dart
 ```
-  </LangTab>
-  <LangTab lang="typescript">
-```json
+
+```json title="package.json" sdk=typescript
 {
   "dependencies": {
     "@nativeview/filesystem": "workspace:*"
   }
 }
 ```
-  </LangTab>
+
 </LangTabs>
 
 ## 2. Quickstart
 
 <LangTabs>
-  <LangTab lang="rust">
+
 ```rust
 use nativeview_filesystem::{FilesystemBackend, MemoryFilesystem, StandardPathKind};
 
@@ -68,12 +63,22 @@ let docs = fs.standard_path(StandardPathKind::Documents)?;
 assert_eq!(docs, "/mem/documents");
 # Ok::<(), nativeview_abi::NvModStatus>(())
 ```
-  </LangTab>
-  <LangTab lang="cpp" file="../examples/cpp/main.cpp" region="quickstart" />
-  <LangTab lang="swift" file="../examples/swift/Sources/FilesystemSwiftExample/main.swift" region="quickstart" />
-  <LangTab lang="kotlin" file="../examples/kotlin/Main.kt" region="quickstart" />
-  <LangTab lang="dart" file="../examples/dart/main.dart" region="quickstart" />
-  <LangTab lang="typescript" file="../examples/typescript/main.ts" region="quickstart" />
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```swift file=../examples/swift/Sources/FilesystemSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
 </LangTabs>
 
 ## 3. Standard OS Directories

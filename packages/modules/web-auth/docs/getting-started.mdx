@@ -9,8 +9,8 @@ order: 1
 ## 1. Add the Dependency
 
 <LangTabs>
-  <LangTab lang="rust">
-```toml
+
+```toml title="Cargo.toml" sdk=rust
 # App crate (pure spec, zero OS frameworks):
 [dependencies]
 nativeview-web-auth = { workspace = true }
@@ -22,55 +22,50 @@ nativeview-web-auth = { workspace = true }
 # [target.'cfg(target_arch = "wasm32")'.dependencies]
 # nativeview-web-auth-web = { workspace = true }
 ```
-  </LangTab>
-  <LangTab lang="swift">
-```swift
+
+```swift title="Package.swift"
 // Package.swift
 .package(path: "packages/modules/web-auth")
 // target dependency:
 .product(name: "NativeViewWebAuthApple", package: "web-auth")
 ```
-  </LangTab>
-  <LangTab lang="kotlin">
-```kotlin
+
+```kotlin title="build.gradle.kts"
 // build.gradle.kts
 dependencies {
     implementation("io.github.nativeview:nativeview-web-auth-android")
 }
 ```
-  </LangTab>
-  <LangTab lang="dart">
-```yaml
+
+```yaml title="pubspec.yaml" sdk=dart
 # pubspec.yaml
 dependencies:
   nativeview_web_auth_dart:
     path: packages/modules/web-auth/dart
 ```
-  </LangTab>
-  <LangTab lang="cpp">
-```cmake
+
+```cmake title="CMakeLists.txt" sdk=cpp
 # CMakeLists.txt
 target_include_directories(my_app PRIVATE
   ${NATIVEVIEW_ROOT}/packages/modules/web-auth/cxx/include
   ${NATIVEVIEW_ROOT}/packages/core/host-cxx/include
 )
 ```
-  </LangTab>
-  <LangTab lang="typescript">
-```json
+
+```json title="package.json" sdk=typescript
 {
   "dependencies": {
     "@nativeview/web-auth": "0.1.0"
   }
 }
 ```
-  </LangTab>
+
 </LangTabs>
 
 ## 2. Start an Authentication Session
 
 <LangTabs>
-  <LangTab lang="rust">
+
 ```rust,ignore
 use nativeview_app::use_direct_host;
 use nativeview_web_auth::{
@@ -91,12 +86,22 @@ if let Some(client) = host.client::<DirectWebAuthClient>() {
     }
 }
 ```
-  </LangTab>
-  <LangTab lang="swift" file="../examples/swift/Sources/WebAuthSwiftExample/main.swift" region="quickstart" />
-  <LangTab lang="kotlin" file="../examples/kotlin/Main.kt" region="quickstart" />
-  <LangTab lang="dart" file="../examples/dart/main.dart" region="quickstart" />
-  <LangTab lang="cpp" file="../examples/cpp/main.cpp" region="quickstart" />
-  <LangTab lang="typescript" file="../examples/typescript/main.ts" region="quickstart" />
+
+```swift file=../examples/swift/Sources/WebAuthSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
 </LangTabs>
 
 <LangOnly lang="rust">

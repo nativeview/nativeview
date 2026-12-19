@@ -11,54 +11,49 @@ This guide covers installing `nativeview-secure-store`, storing and retrieving b
 ## 1. Add the Dependency
 
 <LangTabs>
-  <LangTab lang="rust">
-```toml
+
+```toml title="Cargo.toml" sdk=rust
 [dependencies]
 nativeview-secure-store = { workspace = true }
 ```
-  </LangTab>
-  <LangTab lang="cpp">
-```cmake
+
+```cmake title="CMakeLists.txt" sdk=cpp
 add_subdirectory(packages/modules/secure-store)
 target_link_libraries(my_app PRIVATE nativeview_secure_store_cxx)
 ```
-  </LangTab>
-  <LangTab lang="swift">
-```swift
+
+```swift title="Package.swift"
 dependencies: [
     .package(path: "packages/modules/secure-store"),
 ]
 ```
-  </LangTab>
-  <LangTab lang="kotlin">
-```kotlin
+
+```kotlin title="build.gradle.kts"
 dependencies {
     implementation("io.github.nativeview:nativeview-secure-store-android:0.1.0")
 }
 ```
-  </LangTab>
-  <LangTab lang="dart">
-```yaml
+
+```yaml title="pubspec.yaml" sdk=dart
 dependencies:
   nativeview_secure_store_dart:
     path: packages/modules/secure-store/dart
 ```
-  </LangTab>
-  <LangTab lang="typescript">
-```json
+
+```json title="package.json" sdk=typescript
 {
   "dependencies": {
     "@nativeview/secure-store": "workspace:*"
   }
 }
 ```
-  </LangTab>
+
 </LangTabs>
 
 ## 2. Quickstart
 
 <LangTabs>
-  <LangTab lang="rust">
+
 ```rust
 use nativeview_secure_store::{MemorySecureStore, SecureStoreBackend};
 
@@ -69,12 +64,22 @@ assert_eq!(secret, Some(b"sk_demo".to_vec()));
 assert!(store.delete("com.example.myapp", "api-token")?);
 # Ok::<(), nativeview_abi::NvModStatus>(())
 ```
-  </LangTab>
-  <LangTab lang="cpp" file="../examples/cpp/main.cpp" region="quickstart" />
-  <LangTab lang="swift" file="../examples/swift/Sources/SecureStoreSwiftExample/main.swift" region="quickstart" />
-  <LangTab lang="kotlin" file="../examples/kotlin/Main.kt" region="quickstart" />
-  <LangTab lang="dart" file="../examples/dart/main.dart" region="quickstart" />
-  <LangTab lang="typescript" file="../examples/typescript/main.ts" region="quickstart" />
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```swift file=../examples/swift/Sources/SecureStoreSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
 </LangTabs>
 
 ## 3. Platform Setup & Build Requirements

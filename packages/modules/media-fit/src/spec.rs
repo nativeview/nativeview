@@ -18,7 +18,7 @@ pub mod ffi {
         Fill = 2,
         /// Keeps natural pixel dimensions centered in the destination box without scaling.
         None = 3,
-        /// Behaves like `Contain` when larger than the destination box, or `None` otherwise.
+        /// Behaves like `ImageFit::Contain` when larger than the destination box, or `ImageFit::None` otherwise.
         ScaleDown = 4,
     }
 

@@ -1,3 +1,1 @@
-title = "Particles"
-description = "Declarative particle emitter (confetti, sparkles, coin bursts) with native CAEmitterLayer on Apple and zero-alloc deterministic simulation elsewhere."
-order = 55
+getting-started = "Getting Started"
