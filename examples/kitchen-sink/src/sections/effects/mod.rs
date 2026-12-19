@@ -13,5 +13,8 @@ pub(crate) use corner_shape::CornerShapeCard;
 pub(crate) use filters::FiltersCard;
 pub(crate) use glass::GlassCard;
 pub(crate) use lottie::LottieCard;
+pub(crate) use lottie_assets::{
+    bouncing_orbit_asset, coin_star_burst_asset, trim_checkmark_morph_asset,
+};
 pub(crate) use particles::ParticlesCard;
 pub(crate) use transform_3d::Transform3DCard;

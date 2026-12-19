@@ -16,6 +16,7 @@ pub mod markdown;
 pub mod motion;
 pub mod overview;
 pub mod overlays;
+pub mod pocket_money;
 pub mod portal_clip_card;
 pub mod selection;
 pub mod styling_card;

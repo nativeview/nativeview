@@ -12,3 +12,4 @@ mod lottie;
 mod markdown;
 mod motion;
 mod particles;
+mod pocket_money;

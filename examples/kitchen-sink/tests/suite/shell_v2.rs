@@ -55,6 +55,7 @@ fn env_bootstrap_parses_demo_aliases_theme_and_chrome() {
         ("camera", GallerySection::Motion),
         ("vector", GallerySection::Vector),
         ("markdown", GallerySection::Markdown),
+        ("pocket-money", GallerySection::PocketMoney),
     ] {
         assert_eq!(
             GallerySection::from_id(slug),
