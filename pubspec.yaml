@@ -12,6 +12,7 @@ workspace:
   # Wave 1 Pure-Dart Modules
   - packages/modules/glass/dart
   - packages/modules/particles/dart
+  - packages/modules/lottie/dart
   - packages/modules/button/dart
   - packages/modules/camera/dart
   - packages/modules/canvas/dart
@@ -50,6 +51,7 @@ workspace:
   # Wave 1 Flutter Module Leaves
   - packages/modules/glass/flutter
   - packages/modules/particles/flutter
+  - packages/modules/lottie/flutter
   - packages/modules/button/flutter
   - packages/modules/camera/flutter
   - packages/modules/canvas/flutter

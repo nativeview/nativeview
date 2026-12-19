@@ -54,6 +54,8 @@ dependencies {
     api("io.github.nativeview:nativeview-glass-compose")
     api("io.github.nativeview:nativeview-particles-android")
     api("io.github.nativeview:nativeview-particles-compose")
+    api("io.github.nativeview:nativeview-lottie-android")
+    api("io.github.nativeview:nativeview-lottie-compose")
     api("io.github.nativeview:nativeview-button-android")
     api("io.github.nativeview:nativeview-button-compose")
     api("io.github.nativeview:nativeview-canvas-android")

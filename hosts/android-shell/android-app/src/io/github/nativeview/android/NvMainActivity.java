@@ -81,6 +81,7 @@ public final class NvMainActivity extends Activity {
         surfaceView.registerComponent(new io.github.nativeview.modules.context_menu.NvContextMenuAndroidComponent());
         surfaceView.registerComponent(new io.github.nativeview.modules.glass.NvGlassAndroidComponent());
         surfaceView.registerComponent(new io.github.nativeview.modules.particles.NvParticlesAndroidComponent());
+        surfaceView.registerComponent(new io.github.nativeview.modules.lottie.NvLottieAndroidComponent());
         surfaceView.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(surfaceView);
 

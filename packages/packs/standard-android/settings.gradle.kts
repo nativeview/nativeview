@@ -30,6 +30,8 @@ if (gradle.parent == null) {
     includeBuild("../../modules/glass/compose") { name = "nativeview-glass-compose" }
     includeBuild("../../modules/particles/android") { name = "nativeview-particles-android" }
     includeBuild("../../modules/particles/compose") { name = "nativeview-particles-compose" }
+    includeBuild("../../modules/lottie/android") { name = "nativeview-lottie-android" }
+    includeBuild("../../modules/lottie/compose") { name = "nativeview-lottie-compose" }
     includeBuild("../../modules/button/android") { name = "nativeview-button-android" }
     includeBuild("../../modules/button/compose") { name = "nativeview-button-compose" }
     includeBuild("../../modules/canvas/android") { name = "nativeview-canvas-android" }

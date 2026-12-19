@@ -1,0 +1,31 @@
+name: nativeview_lottie_flutter
+description: >-
+  Flutter nv.lottie module leaf: NvLottieTablePainter with typed-data flat evaluator,
+  on-demand VSync ticks, reduced-motion poster frame, and 0 Hz idle.
+version: 0.1.0
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - flutter
+  - lottie
+  - graphics
+  - ui
+
+environment:
+  sdk: ^3.6.0
+  flutter: ">=3.27.0"
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+  nativeview_flutter: ^0.1.0
+  nativeview_host: ^0.1.0
+  nativeview_lottie_dart: ^0.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  nativeview_flutter_test_support: ^0.1.0

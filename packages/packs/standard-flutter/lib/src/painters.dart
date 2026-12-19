@@ -14,6 +14,7 @@ import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_gauge_flutter/nativeview_gauge_flutter.dart';
 import 'package:nativeview_glass_flutter/nativeview_glass_flutter.dart';
 import 'package:nativeview_image_flutter/nativeview_image_flutter.dart';
+import 'package:nativeview_lottie_flutter/nativeview_lottie_flutter.dart';
 import 'package:nativeview_native_component_flutter/nativeview_native_component_flutter.dart';
 import 'package:nativeview_particles_flutter/nativeview_particles_flutter.dart';
 import 'package:nativeview_progress_flutter/nativeview_progress_flutter.dart';
@@ -43,6 +44,7 @@ void registerStandardFlutterPainters(
     NvCanvasTablePainter(),
     NvShaderTablePainter(),
     NvParticlesTablePainter(),
+    NvLottieTablePainter(),
     NvToggleTablePainter(),
     NvGaugeTablePainter(),
     NvProgressTablePainter(nowEpochSeconds: nowEpochSeconds),
