@@ -378,8 +378,45 @@ pub(crate) fn apply_compositor_properties_live(store: &NodeStore, id: NodeId, el
         if sc.maintain_visible_content_position() { let _ = style.set_property("overflow-anchor", "auto"); }
         else if sc.overflow_anchor() == OverflowAnchor::None { let _ = style.set_property("overflow-anchor", "none"); }
         else { let _ = style.remove_property("overflow-anchor"); }
+        let snap_type = match sc.scroll_snap_axis() {
+            nativeview_tables::tables::ScrollSnapAxis::X => match sc.scroll_snap_strictness() {
+                nativeview_tables::tables::ScrollSnapStrictness::Mandatory => Some("x mandatory"),
+                nativeview_tables::tables::ScrollSnapStrictness::Proximity => Some("x proximity"),
+            },
+            nativeview_tables::tables::ScrollSnapAxis::Y => match sc.scroll_snap_strictness() {
+                nativeview_tables::tables::ScrollSnapStrictness::Mandatory => Some("y mandatory"),
+                nativeview_tables::tables::ScrollSnapStrictness::Proximity => Some("y proximity"),
+            },
+            nativeview_tables::tables::ScrollSnapAxis::Both => match sc.scroll_snap_strictness() {
+                nativeview_tables::tables::ScrollSnapStrictness::Mandatory => Some("both mandatory"),
+                nativeview_tables::tables::ScrollSnapStrictness::Proximity => Some("both proximity"),
+            },
+            nativeview_tables::tables::ScrollSnapAxis::None if sc.paging() => match sc.axes() {
+                nativeview_tables::tables::ScrollAxes::Horizontal => Some("x mandatory"),
+                nativeview_tables::tables::ScrollAxes::Vertical => Some("y mandatory"),
+                nativeview_tables::tables::ScrollAxes::Both => Some("both mandatory"),
+                nativeview_tables::tables::ScrollAxes::None => None,
+            },
+            nativeview_tables::tables::ScrollSnapAxis::None => None,
+        };
+        if let Some(val) = snap_type { let _ = style.set_property("scroll-snap-type", val); }
+        else { let _ = style.remove_property("scroll-snap-type"); }
+        for (prop, px) in [
+            ("scroll-padding-top", sc.scroll_padding_top()),
+            ("scroll-padding-right", sc.scroll_padding_right()),
+            ("scroll-padding-bottom", sc.scroll_padding_bottom()),
+            ("scroll-padding-left", sc.scroll_padding_left()),
+        ] {
+            if px > 0 { let _ = style.set_property(prop, &format!("{px}px")); }
+            else { let _ = style.remove_property(prop); }
+        }
     } else {
         let _ = style.remove_property("overflow-anchor");
+        let _ = style.remove_property("scroll-snap-type");
+        let _ = style.remove_property("scroll-padding-top");
+        let _ = style.remove_property("scroll-padding-right");
+        let _ = style.remove_property("scroll-padding-bottom");
+        let _ = style.remove_property("scroll-padding-left");
     }
     if crate::css::layout_ext::node_uses_stylesheet_compositor(store, id) {
         let _ = style.remove_property("opacity");
