@@ -126,15 +126,40 @@ public final class PairJniTest {
                 req.append((char) ch);
             }
             String key = "";
+            String offeredProtocol = "";
             for (String line : req.toString().split("\r\n")) {
-                if (line.toLowerCase(java.util.Locale.ROOT).startsWith("sec-websocket-key:")) key = line.substring(18).trim();
+                final String lower = line.toLowerCase(java.util.Locale.ROOT);
+                if (lower.startsWith("sec-websocket-key:")) {
+                    key = line.substring(18).trim();
+                } else if (lower.startsWith("sec-websocket-protocol:") && offeredProtocol.isEmpty()) {
+                    offeredProtocol = line.substring(23).trim();
+                }
+            }
+            // RFC 6455 4.2.2: select the first offered subprotocol; clients that offer
+            // `Sec-WebSocket-Protocol` (such as `nv.v2` since 81f348f9fe) reject a 101 without one.
+            String protocol = "";
+            if (!offeredProtocol.isEmpty()) {
+                for (String token : offeredProtocol.split(",")) {
+                    final String trimmed = token.trim();
+                    if (!trimmed.isEmpty()) {
+                        protocol = trimmed;
+                        break;
+                    }
+                }
             }
             final byte[] digest = MessageDigest.getInstance("SHA-1")
                     .digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").getBytes(StandardCharsets.US_ASCII));
-            out.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "
-                    + Base64.getEncoder().encodeToString(digest) + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            final StringBuilder resp = new StringBuilder()
+                    .append("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ")
+                    .append(Base64.getEncoder().encodeToString(digest))
+                    .append("\r\n");
+            if (!protocol.isEmpty()) {
+                resp.append("Sec-WebSocket-Protocol: ").append(protocol).append("\r\n");
+            }
+            resp.append("\r\n");
+            out.write(resp.toString().getBytes(StandardCharsets.US_ASCII));
             out.flush();
-            in.read(new byte[1024]);  // client Hello
+            if (in.read(new byte[1024]) < 0) return;  // client Hello
             final ByteBuffer ack = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN).putInt(1).put((byte) 2).put(new byte[3]).putInt(0);
             sendBinary(out, wire(0, 2, 1, ack.array()));  // Control / HelloAck
             sendBinary(out, wire(1, 4, 2, keyframe));     // UiScene / SceneKeyframe
