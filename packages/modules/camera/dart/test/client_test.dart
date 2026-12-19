@@ -15,7 +15,7 @@ final class _StubCameraTransport implements NvServiceTransport {
       throw DirectException(ModStatus.unsupported.code, 'unknown service');
     }
     switch (methodId) {
-      case CameraDirectConstants.method_capabilities:
+      case CameraDirectConstants.methodCapabilities:
         final w = WireWriter();
         const CameraCapabilities(
           hasCamera: true,
@@ -28,7 +28,7 @@ final class _StubCameraTransport implements NvServiceTransport {
           maxConcurrentSessions: 1,
         ).encodeWire(w);
         return w.toBytes();
-      case CameraDirectConstants.method_listDevices:
+      case CameraDirectConstants.methodListDevices:
         final w = WireWriter()..putU32(1);
         const CameraDeviceInfo(
           id: 'dart-back',
@@ -54,7 +54,7 @@ final class _StubCameraTransport implements NvServiceTransport {
           virtualSwitchOverZoomFactors: <double>[],
         ).encodeWire(w);
         return w.toBytes();
-      case CameraDirectConstants.method_closeSession:
+      case CameraDirectConstants.methodCloseSession:
         final r = WireReader(request);
         final sid = r.readU32();
         r.requireEnd();
@@ -72,7 +72,7 @@ final class _StubCameraTransport implements NvServiceTransport {
     Uint8List request, {
     NvCancelToken? cancelToken,
   }) async {
-    if (methodId == CameraDirectConstants.method_openSession) {
+    if (methodId == CameraDirectConstants.methodOpenSession) {
       final r = WireReader(request);
       final cfg = CameraSessionConfig.decodeWire(r);
       r.requireEnd();
@@ -84,13 +84,13 @@ final class _StubCameraTransport implements NvServiceTransport {
         ..putU8(CameraSessionState.active.rawValue);
       _events.add(NvRawHostEvent(
         serviceId: serviceId,
-        eventId: CameraDirectConstants.event_sessionStateChanged,
+        eventId: CameraDirectConstants.eventSessionStateChanged,
         flags: 0,
         payload: ew.toBytes(),
       ));
       return (WireWriter()..putU32(5)).toBytes();
     }
-    if (methodId == CameraDirectConstants.method_takePhoto) {
+    if (methodId == CameraDirectConstants.methodTakePhoto) {
       final r = WireReader(request);
       final sid = r.readU32();
       PhotoCaptureOptions.decodeWire(r);
