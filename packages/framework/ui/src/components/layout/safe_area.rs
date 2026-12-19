@@ -5,7 +5,9 @@
 use nativeview_abi::EdgeInsets;
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 pub use nativeview_view::{
-    use_safe_area_insets, use_window_safe_area_insets, SafeArea, SafeAreaEdges, SafeAreaInsets,
+    use_display_cutout, use_safe_area_insets, use_window_display_cutout,
+    use_window_safe_area_insets, DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags,
+    DisplayCutoutKind, NvDisplayCutoutRect, SafeArea, SafeAreaEdges, SafeAreaInsets,
 };
 use nativeview_view::{
     component, AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, TraitValueScope, View,

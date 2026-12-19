@@ -7,6 +7,7 @@
 //! and consumed directly by `nativeview-codegen` to emit all checked-in C11/C++20, Swift, Dart, Java,
 //! and TypeScript ABI bindings with zero duplicated spec files.
 
+use crate::display_cutout::{DisplayCutoutEdge, DisplayCutoutKind, NvDisplayCutoutRect};
 use crate::event::{
     DragDropEvent, InteractionEvent, LayoutEvent, NvEvent, NvEventBatch, RawEventBytes,
     ScrollEvent, DRAG_ABI_CONSTS, EVENT_ABI_CONSTS, EVENT_FLAG_ABI_CONSTS, POINTER_ABI_CONSTS,
@@ -418,6 +419,8 @@ const CORE_ENUMS: &[AbiEnumDescriptor] = &[
     <FrameColorRange as NvEnumSchema>::SCHEMA,
     <FrameBackingKind as NvEnumSchema>::SCHEMA,
     <MemoryPressureLevel as NvEnumSchema>::SCHEMA,
+    <DisplayCutoutKind as NvEnumSchema>::SCHEMA,
+    <DisplayCutoutEdge as NvEnumSchema>::SCHEMA,
 ];
 
 const CORE_RECORDS: &[AbiRecordDescriptor] = &[
@@ -449,6 +452,7 @@ const CORE_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NvMappedPlane as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvVideoFrame as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvMemoryTrimReport as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvDisplayCutoutRect as NvStructSchema>::SCHEMA),
 ];
 
 const CORE_VTABLES: &[AbiVtableDescriptor] = &[

@@ -472,15 +472,17 @@ fn tv_watch_spatial_platform_os_form_factor_and_pointer_discriminants() {
 }
 
 #[test]
-fn builtin_traits_20_slots_host_defaults_and_resolver_form_factors() {
-    assert_eq!(BUILTIN_TRAIT_COUNT, 20);
-    assert_eq!(BuiltinTraitSlot::ALL.len(), 20);
+fn builtin_traits_21_slots_host_defaults_and_resolver_form_factors() {
+    assert_eq!(BUILTIN_TRAIT_COUNT, 21);
+    assert_eq!(BuiltinTraitSlot::ALL.len(), 21);
     assert_eq!(BuiltinTraitSlot::DeviceFormFactor.index(), 17);
     assert_eq!(BuiltinTraitSlot::DeviceFormFactor.bit(), 1u32 << 17);
     assert_eq!(BuiltinTraitSlot::KeyboardInsets.index(), 18);
     assert_eq!(BuiltinTraitSlot::KeyboardInsets.bit(), 1u32 << 18);
     assert_eq!(BuiltinTraitSlot::DeviceTier.index(), 19);
     assert_eq!(BuiltinTraitSlot::DeviceTier.bit(), 1u32 << 19);
+    assert_eq!(BuiltinTraitSlot::DisplayCutout.index(), 20);
+    assert_eq!(BuiltinTraitSlot::DisplayCutout.bit(), 1u32 << 20);
 
     let mut tier_store = TraitStore::new();
     assert_eq!(

@@ -2,14 +2,14 @@
 //! zero-allocation `TraitKey` implementations.
 
 use super::types::{
-    f32_changed, CanHover, ColorScheme, ContainerSize, DeviceFormFactor, DeviceTier,
+    f32_changed, CanHover, ColorScheme, ContainerSize, DeviceFormFactor, DeviceTier, DisplayCutout,
     HasHardwareKeyboard, HighContrast, HostToolkit, KeyboardInsets, Locale, PlatformOs,
     PointerKind, ReducedMotion, SafeAreaInsets, ScaleFactor, SizeClass, TextScale, UiDensity,
     VerticalSizeClass, ViewportOrientation,
 };
 
 /// Number of built-in fast-path trait slots stored directly inside [`BuiltinTraits`].
-pub const BUILTIN_TRAIT_COUNT: usize = 20;
+pub const BUILTIN_TRAIT_COUNT: usize = 21;
 
 /// Compile-time slot index for every built-in fast-path trait.
 #[repr(u8)]
@@ -55,6 +55,8 @@ pub enum BuiltinTraitSlot {
     KeyboardInsets = 18,
     /// Coarse client device/network capability tier (`DeviceTier`).
     DeviceTier = 19,
+    /// Exact hardware display cutout geometry (`DisplayCutout`).
+    DisplayCutout = 20,
 }
 
 impl BuiltinTraitSlot {
@@ -92,6 +94,7 @@ impl BuiltinTraitSlot {
         Self::DeviceFormFactor,
         Self::KeyboardInsets,
         Self::DeviceTier,
+        Self::DisplayCutout,
     ];
 }
 
@@ -186,6 +189,8 @@ pub struct BuiltinTraits {
     pub locale: Locale,
     /// Coarse client device/network capability tier.
     pub device_tier: DeviceTier,
+    /// Exact hardware display cutout geometry (notch, Dynamic Island, punch-hole, waterfall).
+    pub display_cutout: DisplayCutout,
 }
 
 impl Default for BuiltinTraits {
@@ -211,6 +216,7 @@ impl Default for BuiltinTraits {
             ui_density: UiDensity::Comfortable,
             locale: Locale::EN_US,
             device_tier: DeviceTier::Standard,
+            display_cutout: DisplayCutout::NONE,
         }
     }
 }
@@ -381,6 +387,12 @@ impl BuiltinTraits {
                 self.device_tier = src.device_tier;
                 changed
             }
+            BuiltinTraitSlot::DisplayCutout => {
+                let next = src.display_cutout.sanitized();
+                let changed = self.display_cutout != next;
+                self.display_cutout = next;
+                changed
+            }
         }
     }
 
@@ -428,6 +440,7 @@ impl BuiltinTraits {
                     && self.keyboard_insets.flags == other.keyboard_insets.flags
             }
             BuiltinTraitSlot::DeviceTier => self.device_tier == other.device_tier,
+            BuiltinTraitSlot::DisplayCutout => self.display_cutout == other.display_cutout,
         }
     }
 }
@@ -624,6 +637,30 @@ impl TraitKey for KeyboardInsets {
             || builtins.keyboard_insets.animation_duration_ms != value.animation_duration_ms
             || builtins.keyboard_insets.flags != value.flags;
         builtins.keyboard_insets = *value;
+        Some(changed)
+    }
+}
+
+impl TraitKey for DisplayCutout {
+    type Value = DisplayCutout;
+
+    #[inline]
+    fn default_value() -> DisplayCutout {
+        DisplayCutout::NONE
+    }
+
+    const BUILTIN_SLOT: Option<BuiltinTraitSlot> = Some(BuiltinTraitSlot::DisplayCutout);
+
+    #[inline]
+    fn read_builtin(builtins: &BuiltinTraits) -> Option<DisplayCutout> {
+        Some(builtins.display_cutout)
+    }
+
+    #[inline]
+    fn write_builtin(builtins: &mut BuiltinTraits, value: &DisplayCutout) -> Option<bool> {
+        let next = value.sanitized();
+        let changed = builtins.display_cutout != next;
+        builtins.display_cutout = next;
         Some(changed)
     }
 }

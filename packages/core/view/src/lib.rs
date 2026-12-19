@@ -146,7 +146,9 @@ pub use prop::{
 };
 pub use region::{ChildGroupTree, Region, RegionChild, RegionId};
 pub use safe_area::{
-    use_safe_area_insets, use_window_safe_area_insets, SafeArea, SafeAreaEdges, SafeAreaInsets,
+    use_display_cutout, use_safe_area_insets, use_window_display_cutout,
+    use_window_safe_area_insets, DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags,
+    DisplayCutoutKind, NvDisplayCutoutRect, SafeArea, SafeAreaEdges, SafeAreaInsets,
 };
 pub use nativeview_tables::tables::AriaRole;
 pub use surface::{
@@ -205,7 +207,9 @@ pub mod prelude {
         OptTextProp, Prop, TextProp,
     };
     pub use crate::safe_area::{
-        use_safe_area_insets, use_window_safe_area_insets, SafeArea, SafeAreaEdges, SafeAreaInsets,
+        use_display_cutout, use_safe_area_insets, use_window_display_cutout,
+        use_window_safe_area_insets, DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags,
+        DisplayCutoutKind, NvDisplayCutoutRect, SafeArea, SafeAreaEdges, SafeAreaInsets,
     };
     pub use crate::surface::{
         on_memory_pressure, on_memory_pressure_in_scope, MemoryPressureBridge, ReactiveSurface,

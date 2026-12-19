@@ -90,7 +90,11 @@ fn derive_nv_abi_handles_downstream_struct_union_and_signed_enum() {
 fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     let core = core_abi_descriptor();
     assert_eq!(core.namespace, Some("NvCoreAbi"));
-    assert_eq!(core.consts.len(), 121);
+    assert_eq!(core.consts.len(), 129);
+    assert!(core
+        .consts
+        .iter()
+        .any(|c| c.name == "NV_EVENT_WINDOW_DISPLAY_CUTOUT" && c.value == 5));
     assert!(core
         .consts
         .iter()
@@ -138,14 +142,26 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     assert_eq!(core.aliases[12].name, "NvHostServiceId");
     assert_eq!(core.aliases[13].name, "NvHostRequestId");
     assert_eq!(core.aliases[14].name, "NvExternalTextureId");
-    assert_eq!(core.callbacks.len(), 21);
+    assert_eq!(core.callbacks.len(), 22);
     assert!(core.callbacks.iter().any(|cb| cb.name == "NvSurfaceWakeFn"));
     assert!(core
         .callbacks
         .iter()
         .any(|cb| cb.name == "NvDirectSurfaceTeardownFn"));
-    assert_eq!(core.enums.len(), 18);
-    assert_eq!(core.records.len(), 27);
+    assert_eq!(core.enums.len(), 20);
+    assert_eq!(core.records.len(), 29);
+    assert!(core
+        .enums
+        .iter()
+        .any(|e| e.name == "NvDisplayCutoutKind" && e.repr == "u8" && e.variants.len() == 5));
+    assert!(core
+        .enums
+        .iter()
+        .any(|e| e.name == "NvDisplayCutoutEdge" && e.repr == "u8" && e.variants.len() == 5));
+    assert!(core
+        .records
+        .iter()
+        .any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NvDisplayCutoutRect" && s.size == 24)));
     assert!(core.consts.iter().any(|c| c.name == "NV_TABLE_GESTURE"));
     assert!(core
         .enums
@@ -228,7 +244,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
 
     let rt = runtime_abi_descriptor();
     assert_eq!(rt.namespace, Some("NvRuntimeAbi"));
-    assert_eq!(rt.consts.len(), 181);
+    assert_eq!(rt.consts.len(), 189);
     assert!(rt
         .consts
         .iter()
@@ -323,9 +339,9 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     assert_eq!(ev_schema.explicit_align, Some(64));
     assert_eq!(ev_schema.fields.len(), 8);
 
-    // Union NvValueData stays in exact declaration slot 4 between NvValueMap and NvValue
+    // Union NvValueData stays in exact declaration slot 5 between NvValueMap and NvValue
     assert!(matches!(
-        core.records[4],
+        core.records[5],
         AbiRecordDescriptor::Union(u) if u.name == "NvValueData"
     ));
 

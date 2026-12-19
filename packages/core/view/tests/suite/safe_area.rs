@@ -220,3 +220,42 @@ fn view_safe_area_inherited_rtl_preserves_logical_inline_and_asymmetric_notch() 
     assert_eq!(inh_l2.padding_right().value(), 0.0);
     assert_eq!((inh_l2.padding_phys_left(), inh_l2.padding_phys_right()), (0.0, 0.0));
 }
+
+#[test]
+fn display_cutout_hooks_read_scoped_simulation_and_raw_os_cutout() {
+    use nativeview_view::{
+        use_display_cutout, use_window_display_cutout, DisplayCutout,
+    };
+
+    let mut raw = TraitStore::new();
+    raw.set::<DisplayCutout>(DisplayCutout::iphone_notch(390.0));
+    let store = ReactiveTraitStore::new_root(raw);
+    let store_for_mount = store.clone();
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        TraitProvider::new(
+            store_for_mount,
+            TraitValueScope::<DisplayCutout, _>::new(
+                || DisplayCutout::dynamic_island(393.0).as_simulated(),
+                (
+                    Text(|| {
+                        let c = use_display_cutout();
+                        format!("{}:{}", c.kind.as_str(), c.is_simulated())
+                    })
+                    .test_id("scoped-cutout"),
+                    Text(|| {
+                        let c = use_window_display_cutout();
+                        format!("{}:{}", c.kind.as_str(), c.is_simulated())
+                    })
+                    .test_id("raw-cutout"),
+                ),
+            ),
+        )
+    });
+
+    surface.reconcile(FrameId(1));
+    let scoped = surface.store().find_by_test_id("scoped-cutout").expect("scoped");
+    let raw_node = surface.store().find_by_test_id("raw-cutout").expect("raw");
+    assert_eq!(surface.store().row::<TextContent>(scoped).text(), "dynamic-island:true");
+    assert_eq!(surface.store().row::<TextContent>(raw_node).text(), "notch:false");
+}

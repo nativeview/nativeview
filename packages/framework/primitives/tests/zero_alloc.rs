@@ -216,3 +216,52 @@ fn sheet_drag_and_presenter_hot_path_is_zero_alloc() {
         "SheetState drag + spring + SheetPresenterState hot path must be 0-alloc"
     );
 }
+
+#[test]
+fn island_toast_spring_morph_retarget_and_swipe_hot_path_is_zero_alloc() {
+    use nativeview_abi::DisplayCutout;
+    use nativeview_interop::SafeAreaInsets;
+    use nativeview_primitives::toast::{resolve_island_geometry, IslandToastPhysics};
+
+    let di = DisplayCutout::dynamic_island(393.0);
+    let notch = DisplayCutout::macbook_notch(1280.0);
+    let ph = DisplayCutout::android_punch_hole(412.0);
+    let sa = SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0);
+    let mut phys = IslandToastPhysics::new();
+
+    let ((), stats) = measure_allocs(|| {
+        for cycle in 0..20u64 {
+            let cutout = match cycle % 3 {
+                0 => di,
+                1 => notch,
+                _ => ph,
+            };
+            let g1 = resolve_island_geometry(cutout, sa, 393.0, 336.0, 56.0);
+            let g2 = resolve_island_geometry(cutout, sa, 393.0, 356.0, 84.0);
+            phys.present(cycle * 2 + 1, g1, true);
+            for _ in 0..8 {
+                let _ = phys.step(1.0 / 60.0);
+                let _ = phys.frame();
+            }
+            // Mid-flight retarget
+            phys.present(cycle * 2 + 2, g2, true);
+            for _ in 0..40 {
+                let _ = phys.step(1.0 / 60.0);
+                let _ = phys.frame();
+            }
+            // Swipe up + dismiss
+            phys.begin_drag(80.0, 0);
+            phys.update_drag(-14.0, 66.0, 16);
+            phys.update_drag(-32.0, 48.0, 32);
+            let _ = phys.end_drag();
+            for _ in 0..60 {
+                let _ = phys.step(1.0 / 60.0);
+                let _ = phys.frame();
+            }
+        }
+    });
+    assert_eq!(
+        stats.allocs, 0,
+        "IslandToastPhysics spring morphing, mid-flight retargeting, and swipe-up dismiss must be strictly 0-alloc"
+    );
+}

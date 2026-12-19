@@ -7,7 +7,10 @@
 //! consumable safe-area mechanism with zero double-padding.
 
 use nativeview_abi::EdgeInsets;
-pub use nativeview_interop::traits::{SafeAreaEdges, SafeAreaInsets};
+pub use nativeview_interop::traits::{
+    DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags, DisplayCutoutKind, NvDisplayCutoutRect,
+    SafeAreaEdges, SafeAreaInsets,
+};
 use nativeview_interop::traits::{use_trait, use_trait_store};
 use nativeview_style::TypedStyle;
 
@@ -39,6 +42,26 @@ pub fn use_window_safe_area_insets() -> SafeAreaInsets {
         store.read_reactive::<SafeAreaInsets>().sanitized()
     } else {
         use_safe_area_insets()
+    }
+}
+
+/// Subscribes strictly to the active [`DisplayCutout`] in the nearest [`TraitScope`](crate::TraitScope)
+/// (allowing simulated cutout previews) or the root `ReactiveTraitStore`.
+#[track_caller]
+#[inline]
+pub fn use_display_cutout() -> DisplayCutout {
+    use_trait::<DisplayCutout>().sanitized()
+}
+
+/// Subscribes to the physical OS [`DisplayCutout`] published on the root `ReactiveTraitStore`,
+/// ignoring ancestor simulation scopes.
+#[track_caller]
+#[inline]
+pub fn use_window_display_cutout() -> DisplayCutout {
+    if let Some(store) = use_trait_store() {
+        store.read_reactive::<DisplayCutout>().sanitized()
+    } else {
+        use_display_cutout()
     }
 }
 

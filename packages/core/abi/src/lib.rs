@@ -83,6 +83,7 @@ extern crate self as nativeview_abi;
 pub mod a11y_action;
 pub mod appearance;
 pub mod bitflags;
+pub mod display_cutout;
 pub mod document_head;
 pub mod event;
 pub mod external_frame;
@@ -110,6 +111,9 @@ pub mod value;
 
 pub use a11y_action::{char_index_to_byte_offset, A11yAction, ResolvedA11yAction};
 pub use appearance::{ColorScheme, ContrastLevel, DeviceTier};
+pub use display_cutout::{
+    DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags, DisplayCutoutKind, NvDisplayCutoutRect,
+};
 pub use keyboard::{
     effective_bottom_inset, AnimationDurationMs, KeyboardInsetFlags, KeyboardInsets, KeyboardMode,
 };
@@ -195,8 +199,11 @@ pub use host::{
     NvHostEventRecordHeader, NvHostInvokeFn, NvHostStatus, METHOD_WINDOW_REQUEST_FRAME,
     METHOD_WINDOW_SET_INSPECTOR,
     encode_host_environment, host_environment_batch, HostEnvironmentRef, NV_CHANNEL_FLAG_RETAIN,
-    NV_EVENT_WINDOW_HOST_ENVIRONMENT, NV_EVENT_WINDOW_KEYBOARD_INSETS,
-    NV_EVENT_WINDOW_REDUCED_MOTION, NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_HOST_ENVIRONMENT_HEADER_BYTES,
+    NV_EVENT_WINDOW_DISPLAY_CUTOUT, NV_EVENT_WINDOW_HOST_ENVIRONMENT,
+    NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_REDUCED_MOTION,
+    NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_DISPLAY_CUTOUT_FLAG_SIMULATED,
+    NV_DISPLAY_CUTOUT_FLAG_WATERFALL, NV_DISPLAY_CUTOUT_HEADER_BYTES, NV_DISPLAY_CUTOUT_MAX_BYTES,
+    NV_DISPLAY_CUTOUT_MAX_RECTS, NV_DISPLAY_CUTOUT_RECT_BYTES, NV_HOST_ENVIRONMENT_HEADER_BYTES,
     NV_HOST_ENVIRONMENT_MAX_TABLES, NV_HOST_CAP_NATIVE_OVERLAY, NV_HOST_CAP_NATIVE_ZOOM_TRANSITION,
     NV_HOST_TOOLKIT_ANDROID_COMPOSE, NV_HOST_TOOLKIT_ANDROID_VIEWS,
     NV_HOST_TOOLKIT_APPKIT, NV_HOST_TOOLKIT_FLUTTER, NV_HOST_TOOLKIT_GTK, NV_HOST_TOOLKIT_HEADLESS,

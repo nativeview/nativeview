@@ -42,14 +42,16 @@ pub use host::RealizedTables;
 pub use resolver::TraitResolver;
 pub use store::{TraitStore, ViewportChangeMask};
 pub use window::{
-    decode_host_environment_payload, decode_keyboard_insets_payload, decode_reduced_motion_payload,
-    decode_safe_area_insets_payload, dispatch_window_records, WindowEventSink, WindowTraitDispatch,
+    decode_display_cutout_payload, decode_host_environment_payload, decode_keyboard_insets_payload,
+    decode_reduced_motion_payload, decode_safe_area_insets_payload, dispatch_window_records,
+    WindowEventSink, WindowTraitDispatch,
 };
 pub use types::{
     clear_runtime_platform_os, effective_bottom_inset,
     scoped_runtime_platform_os, set_runtime_platform_os, CanHover, ColorScheme, ContainerSize,
-    DeviceFormFactor, DeviceTier, HasHardwareKeyboard, HighContrast, HostToolkit,
-    KeyboardInsetFlags, KeyboardInsets, Locale, PlatformOs, PointerKind, ReducedMotion,
+    DeviceFormFactor, DeviceTier, DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags,
+    DisplayCutoutKind, HasHardwareKeyboard, HighContrast, HostToolkit, KeyboardInsetFlags,
+    KeyboardInsets, Locale, NvDisplayCutoutRect, PlatformOs, PointerKind, ReducedMotion,
     RuntimePlatformOsGuard, SafeAreaEdges, SafeAreaInsets, ScaleFactor, SizeClass, TextScale,
     UiDensity, VerticalSizeClass, ViewportOrientation,
 };

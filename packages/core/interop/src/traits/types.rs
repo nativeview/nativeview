@@ -15,6 +15,9 @@ pub use super::platform::{
     RuntimePlatformOsGuard,
 };
 pub use crate::surface::{SafeAreaEdges, SafeAreaInsets};
+pub use nativeview_abi::display_cutout::{
+    DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags, DisplayCutoutKind, NvDisplayCutoutRect,
+};
 pub use nativeview_abi::keyboard::{
     effective_bottom_inset, KeyboardInsetFlags, KeyboardInsets,
 };

@@ -107,9 +107,10 @@ pub use window::{
 pub use traits::{
     BUILTIN_TRAIT_COUNT, BuiltinTraitSlot, BuiltinTraits, CanHover, ChromeRect, ContainerSize,
     DEFAULT_RESIZE_BORDER_DP, DeviceFormFactor, DeviceTier, DisplayCapabilities, DisplayColorGamut,
-    DisplayHdrHeadroom, DisplayRefreshRate, HasHardwareKeyboard, HighContrast, HostToolkit,
-    KeyboardInsetFlags, KeyboardInsets, LINUX_TITLEBAR_HEIGHT_DP, Locale, MACOS_TITLEBAR_HEIGHT_DP,
-    MACOS_TRAFFIC_LIGHTS_WIDTH_DP, PlatformOs, PointerKind, ReducedMotion,
+    DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags, DisplayCutoutKind, DisplayHdrHeadroom,
+    DisplayRefreshRate, HasHardwareKeyboard, HighContrast, HostToolkit, KeyboardInsetFlags,
+    KeyboardInsets, LINUX_TITLEBAR_HEIGHT_DP, Locale, MACOS_TITLEBAR_HEIGHT_DP,
+    MACOS_TRAFFIC_LIGHTS_WIDTH_DP, NvDisplayCutoutRect, PlatformOs, PointerKind, ReducedMotion,
     RuntimePlatformOsGuard, ScaleFactor, SizeClass,
     TextScale, TitlebarHitTestInput, TitlebarInsets, TraitEnvironment, TraitKey, TraitOverrides,
     TraitResolver, TraitStore, UiDensity, VerticalSizeClass,

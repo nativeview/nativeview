@@ -232,8 +232,9 @@ pub use keyboard::toolbar::{
     KeyboardToolbarPrev,
 };
 pub use safe_area::{
-    use_safe_area_insets, use_window_safe_area_insets, AppShell, SafeArea, SafeAreaEdges,
-    SafeAreaInsets,
+    use_display_cutout, use_safe_area_insets, use_window_display_cutout,
+    use_window_safe_area_insets, AppShell, DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags,
+    DisplayCutoutKind, NvDisplayCutoutRect, SafeArea, SafeAreaEdges, SafeAreaInsets,
 };
 pub use layout::{Card, CardVariant, Col, Row, ScaledRow, Separator, Spacer, Stack, ZStack};
 pub use listbox::{first_enabled_index, last_enabled_index, step_enabled_index, ListOption};

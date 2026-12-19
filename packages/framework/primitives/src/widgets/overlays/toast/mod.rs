@@ -5,6 +5,13 @@
 //! Provides a bounded, deterministic toast queue with `duration_ms` auto-dismiss timers gated by
 //! viewport hover pause (`tick(dt_ms)`), top-layer `Overlay` mounting, and WAI-ARIA live regions.
 
+pub mod island;
+pub use island::{
+    resolve_island_geometry, IslandToastAnchor, IslandToastFrame, IslandToastGeometry,
+    IslandToastPhase, IslandToastPhysics, IslandToastRect, CUTOUT_AVOIDANCE_MARGIN_PT,
+    SWIPE_DISMISS_DISTANCE_PT, SWIPE_DISMISS_VELOCITY_PT_S, VIEWPORT_SIDE_MARGIN_PT,
+};
+
 use std::cell::Cell;
 use std::rc::Rc;
 

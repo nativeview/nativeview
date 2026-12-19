@@ -266,3 +266,39 @@ fn dispatch_window_events_updates_reduced_motion() {
     });
     assert!(!seen.get());
 }
+
+#[test]
+fn display_cutout_window_event_updates_reactive_trait_and_dedups() {
+    use nativeview_abi::{DisplayCutout, DisplayCutoutKind, NV_EVENT_WINDOW_DISPLAY_CUTOUT};
+
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    let store = rt.run(|| ReactiveTraitStore::new_root(TraitStore::new()));
+    let seen = Rc::new(Cell::new(DisplayCutout::NONE));
+    let seen_c = Rc::clone(&seen);
+    let store_c = store.clone();
+    rt.run(|| {
+        provide_root_trait_store(store_c);
+        create_effect(move || {
+            seen_c.set(use_trait::<DisplayCutout>());
+        });
+        flush();
+    });
+    assert_eq!(seen.get(), DisplayCutout::NONE);
+
+    let di = DisplayCutout::dynamic_island(393.0);
+    let (buf, len) = di.to_le_bytes();
+    let mut b = NvHostEventBatchBuilder::with_capacity(160);
+    b.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_DISPLAY_CUTOUT, &buf[..len])
+        .expect("push cutout");
+    let bytes = b.into_bytes();
+
+    rt.run(|| {
+        let d = dispatch_window_events(&bytes, &store).expect("valid batch");
+        assert!(d.any_trait_changed && !d.has_other_records);
+        flush();
+        let d2 = dispatch_window_events(&bytes, &store).expect("valid batch");
+        assert!(!d2.any_trait_changed);
+    });
+    assert_eq!(seen.get().kind, DisplayCutoutKind::DynamicIsland);
+    assert_eq!(seen.get(), di);
+}

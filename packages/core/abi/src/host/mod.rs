@@ -128,6 +128,23 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_EVENT_WINDOW_REDUCED_MOTION: u32 = 4;
     /// Exact byte length of an `NV_EVENT_WINDOW_REDUCED_MOTION` payload (`u32`).
     pub const NV_WINDOW_REDUCED_MOTION_BYTES: u32 = 4;
+    /// `NV_SERVICE_WINDOW` push event carrying exact hardware display cutout geometry: a
+    /// 20-byte little-endian header (`safe_top/right/bottom/left: f32`, `kind: u8`,
+    /// `rect_count: u8`, `flags: u16`) followed by `rect_count` (`0..=4`) 24-byte
+    /// `NvDisplayCutoutRect` records in window-local logical points.
+    pub const NV_EVENT_WINDOW_DISPLAY_CUTOUT: u32 = 5;
+    /// Byte length of the `NV_EVENT_WINDOW_DISPLAY_CUTOUT` header (`4 × f32 + u8 + u8 + u16`).
+    pub const NV_DISPLAY_CUTOUT_HEADER_BYTES: u32 = 20;
+    /// Byte length of one `NvDisplayCutoutRect` record (`5 × f32 + u8 + u8 + u16`).
+    pub const NV_DISPLAY_CUTOUT_RECT_BYTES: u32 = 24;
+    /// Maximum cutout bounding rectangles carried in one `NV_EVENT_WINDOW_DISPLAY_CUTOUT` payload.
+    pub const NV_DISPLAY_CUTOUT_MAX_RECTS: u32 = 4;
+    /// Maximum byte length of an `NV_EVENT_WINDOW_DISPLAY_CUTOUT` payload (`20 + 4 × 24 = 116`).
+    pub const NV_DISPLAY_CUTOUT_MAX_BYTES: u32 = 116;
+    /// `DisplayCutout` flag: display has curved waterfall edge insets.
+    pub const NV_DISPLAY_CUTOUT_FLAG_WATERFALL: u32 = 1 << 0;
+    /// `DisplayCutout` flag: geometry is simulated / preview-overridden.
+    pub const NV_DISPLAY_CUTOUT_FLAG_SIMULATED: u32 = 1 << 1;
     /// Key a host lists in `NV_EVENT_WINDOW_HOST_ENVIRONMENT` when it presents overlays flagged
     /// `NvOverlayFlags::NATIVE` (`OverlayPresentation::Native`) in an OS popover window (`NSPopover`,
     /// `UIPopoverPresentationController`) that draws the popover's background and border. Popovers

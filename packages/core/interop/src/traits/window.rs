@@ -4,11 +4,11 @@
 
 use nativeview_abi::codec::{ByteReader, NvDecode};
 use nativeview_abi::{
-    finite_non_neg_f32, HostEnvironmentRef, NvHostEventBatchRef, NvHostEventKind,
-    NV_EVENT_WINDOW_HOST_ENVIRONMENT, NV_EVENT_WINDOW_KEYBOARD_INSETS,
-    NV_EVENT_WINDOW_REDUCED_MOTION, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
-    NV_WINDOW_KEYBOARD_INSETS_BYTES, NV_WINDOW_REDUCED_MOTION_BYTES,
-    NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
+    finite_non_neg_f32, DisplayCutout, HostEnvironmentRef, NvHostEventBatchRef, NvHostEventKind,
+    NV_EVENT_WINDOW_DISPLAY_CUTOUT, NV_EVENT_WINDOW_HOST_ENVIRONMENT,
+    NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_REDUCED_MOTION,
+    NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_WINDOW_KEYBOARD_INSETS_BYTES,
+    NV_WINDOW_REDUCED_MOTION_BYTES, NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
 };
 
 use super::{HostToolkit, KeyboardInsets, RealizedTables, SafeAreaInsets};
@@ -60,6 +60,13 @@ pub fn decode_reduced_motion_payload(payload: &[u8]) -> Option<bool> {
     Some(u32::from_le_bytes(bytes) != 0)
 }
 
+/// Decodes a canonical `NV_EVENT_WINDOW_DISPLAY_CUTOUT` payload (`20 + rect_count * 24` bytes,
+/// zero heap allocations) into a sanitized [`DisplayCutout`].
+#[inline]
+pub fn decode_display_cutout_payload(payload: &[u8]) -> Option<DisplayCutout> {
+    DisplayCutout::decode_le(payload)
+}
+
 /// Summary of scanning one canonical `NvHostEventBatch` for window trait records.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WindowTraitDispatch {
@@ -79,6 +86,8 @@ pub trait WindowEventSink {
     fn set_host_environment(&self, toolkit: HostToolkit, tables: RealizedTables) -> bool;
     /// Applies the OS reduced-motion preference, returning `true` if the stored value changed.
     fn set_reduced_motion(&self, reduced: bool) -> bool;
+    /// Applies updated hardware [`DisplayCutout`] geometry, returning `true` if it changed.
+    fn set_display_cutout(&self, cutout: DisplayCutout) -> bool;
 }
 
 /// Scans `batch`, forwarding canonical `SERVICE_WINDOW` push records into `sink` (zero heap
@@ -113,6 +122,12 @@ pub fn dispatch_window_records(
                 NV_EVENT_WINDOW_REDUCED_MOTION => {
                     if let Some(reduced) = decode_reduced_motion_payload(rec.payload) {
                         out.any_trait_changed |= sink.set_reduced_motion(reduced);
+                    }
+                    continue;
+                }
+                NV_EVENT_WINDOW_DISPLAY_CUTOUT => {
+                    if let Some(cutout) = decode_display_cutout_payload(rec.payload) {
+                        out.any_trait_changed |= sink.set_display_cutout(cutout);
                     }
                     continue;
                 }

@@ -209,3 +209,56 @@ fn reduced_motion_is_latched_normalized_and_replayed_on_attach() {
     latch.clear();
     assert!(!latch.rearm());
 }
+
+#[test]
+fn display_cutout_is_latched_deduped_and_replayed_on_attach() {
+    use crate::DisplayCutout;
+
+    let latch = WindowStateLatch::new();
+    let di = DisplayCutout::dynamic_island(393.0);
+    let (di_buf, di_len) = di.to_le_bytes();
+    let di_slice = &di_buf[..di_len];
+
+    assert_eq!(
+        latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_DISPLAY_CUTOUT, di_slice),
+        LatchIntercept::Updated
+    );
+    assert_eq!(
+        latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_DISPLAY_CUTOUT, di_slice),
+        LatchIntercept::Unchanged
+    );
+    assert_eq!(
+        latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_DISPLAY_CUTOUT, &[1, 2, 3]),
+        LatchIntercept::IgnoredInvalid
+    );
+
+    let mut b = NvHostEventBatchBuilder::new();
+    assert_eq!(latch.drain_into(&mut b), 1);
+    assert_eq!(
+        records(&b),
+        vec![(NV_EVENT_WINDOW_DISPLAY_CUTOUT, di_slice.to_vec())]
+    );
+    b.clear();
+    assert_eq!(latch.drain_into(&mut b), 0);
+    assert!(latch.rearm());
+    assert_eq!(latch.drain_into(&mut b), 1);
+    assert_eq!(
+        records(&b),
+        vec![(NV_EVENT_WINDOW_DISPLAY_CUTOUT, di_slice.to_vec())]
+    );
+
+    let notch = DisplayCutout::iphone_notch(390.0);
+    let (n_buf, n_len) = notch.to_le_bytes();
+    assert_eq!(
+        latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_DISPLAY_CUTOUT, &n_buf[..n_len]),
+        LatchIntercept::Updated
+    );
+    b.clear();
+    assert_eq!(latch.drain_into(&mut b), 1);
+    assert_eq!(
+        records(&b),
+        vec![(NV_EVENT_WINDOW_DISPLAY_CUTOUT, n_buf[..n_len].to_vec())]
+    );
+    latch.clear();
+    assert!(!latch.rearm());
+}

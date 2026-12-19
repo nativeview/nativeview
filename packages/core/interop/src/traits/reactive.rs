@@ -15,13 +15,13 @@ use nativeview_reactive::{
 };
 
 pub use super::window::{
-    decode_keyboard_insets_payload, decode_safe_area_insets_payload, WindowTraitDispatch,
+    decode_display_cutout_payload, decode_keyboard_insets_payload, decode_safe_area_insets_payload,
+    WindowTraitDispatch,
 };
 use super::window::{dispatch_window_records, WindowEventSink};
 use super::{
-    BuiltinTraitSlot, BuiltinTraits, HostToolkit, KeyboardInsets, PlatformOs, RealizedTables,
-    ReducedMotion, SafeAreaInsets,
-    TraitEnvironment, TraitKey, TraitOverrides,
+    BuiltinTraitSlot, BuiltinTraits, DisplayCutout, HostToolkit, KeyboardInsets, PlatformOs,
+    RealizedTables, ReducedMotion, SafeAreaInsets, TraitEnvironment, TraitKey, TraitOverrides,
     TraitStore, ViewportChangeMask, BUILTIN_TRAIT_COUNT,
 };
 
@@ -445,6 +445,11 @@ impl WindowEventSink for ReactiveTraitStore {
     #[inline]
     fn set_reduced_motion(&self, reduced: bool) -> bool {
         self.set::<ReducedMotion>(reduced)
+    }
+
+    #[inline]
+    fn set_display_cutout(&self, cutout: DisplayCutout) -> bool {
+        self.set::<DisplayCutout>(cutout)
     }
 }
 

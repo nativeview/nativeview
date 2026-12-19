@@ -13,9 +13,11 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
+use crate::display_cutout::DisplayCutout;
 use super::batch::{NvHostEventBatchBuilder, NvHostEventBatchRef, NvHostEventKind};
 use super::{
-    HostEnvironmentRef, NV_EVENT_WINDOW_HOST_ENVIRONMENT, NV_EVENT_WINDOW_KEYBOARD_INSETS,
+    HostEnvironmentRef, NV_DISPLAY_CUTOUT_MAX_BYTES, NV_EVENT_WINDOW_DISPLAY_CUTOUT,
+    NV_EVENT_WINDOW_HOST_ENVIRONMENT, NV_EVENT_WINDOW_KEYBOARD_INSETS,
     NV_EVENT_WINDOW_REDUCED_MOTION, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
     NV_HOST_ENVIRONMENT_HEADER_BYTES, NV_HOST_ENVIRONMENT_MAX_TABLES,
     NV_KEYBOARD_INSET_FLAG_VISIBLE, NV_WINDOW_KEYBOARD_INSETS_BYTES,
@@ -25,6 +27,7 @@ use super::{
 const KEYBOARD_LEN: usize = NV_WINDOW_KEYBOARD_INSETS_BYTES as usize;
 const SAFE_AREA_LEN: usize = NV_WINDOW_SAFE_AREA_INSETS_BYTES as usize;
 const REDUCED_MOTION_LEN: usize = NV_WINDOW_REDUCED_MOTION_BYTES as usize;
+const CUTOUT_MAX_LEN: usize = NV_DISPLAY_CUTOUT_MAX_BYTES as usize;
 const HOST_ENV_MAX_LEN: usize =
     NV_HOST_ENVIRONMENT_HEADER_BYTES as usize + NV_HOST_ENVIRONMENT_MAX_TABLES as usize * 8;
 
@@ -77,6 +80,8 @@ struct LatchState {
     host_env_dirty: bool,
     reduced_motion: Option<[u8; REDUCED_MOTION_LEN]>,
     reduced_motion_dirty: bool,
+    display_cutout: Option<([u8; CUTOUT_MAX_LEN], u8)>,
+    display_cutout_dirty: bool,
 }
 
 /// Latest-wins latch of the `SERVICE_WINDOW` state a host reported (see the module docs).
@@ -104,6 +109,8 @@ impl WindowStateLatch {
             host_env_dirty: false,
             reduced_motion: None,
             reduced_motion_dirty: false,
+            display_cutout: None,
+            display_cutout_dirty: false,
         });
         // Prime OS mutex storage eagerly so 120 Hz hot-path pushes never lazily allocate.
         drop(state.lock());
@@ -189,6 +196,23 @@ impl WindowStateLatch {
                 self.has_dirty.store(true, Ordering::Release);
                 LatchIntercept::Updated
             }
+            NV_EVENT_WINDOW_DISPLAY_CUTOUT => {
+                if !DisplayCutout::is_valid_payload_len(payload) {
+                    return LatchIntercept::IgnoredInvalid;
+                }
+                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some((ref prev, prev_len)) = g.display_cutout
+                    && &prev[..prev_len as usize] == payload
+                {
+                    return LatchIntercept::Unchanged;
+                }
+                let mut buf = [0u8; CUTOUT_MAX_LEN];
+                buf[..payload.len()].copy_from_slice(payload);
+                g.display_cutout = Some((buf, payload.len() as u8));
+                g.display_cutout_dirty = true;
+                self.has_dirty.store(true, Ordering::Release);
+                LatchIntercept::Updated
+            }
             _ => LatchIntercept::PassThrough,
         }
     }
@@ -234,6 +258,10 @@ impl WindowStateLatch {
             g.reduced_motion_dirty = true;
             any = true;
         }
+        if g.display_cutout.is_some() {
+            g.display_cutout_dirty = true;
+            any = true;
+        }
         if any {
             self.has_dirty.store(true, Ordering::Release);
         }
@@ -247,7 +275,7 @@ impl WindowStateLatch {
             return 0;
         }
         let mut written = 0usize;
-        let (kb, sa, rm) = {
+        let (kb, sa, rm, dc) = {
             let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             // The environment goes first: controls mounted by the same batch's re-render must
             // already see the host's toolkit and tables.
@@ -279,8 +307,14 @@ impl WindowStateLatch {
             } else {
                 None
             };
+            let dc = if g.display_cutout_dirty {
+                g.display_cutout_dirty = false;
+                g.display_cutout
+            } else {
+                None
+            };
             self.has_dirty.store(false, Ordering::Release);
-            (kb, sa, rm)
+            (kb, sa, rm, dc)
         };
         if let Some(bytes) = rm
             && builder
@@ -292,6 +326,13 @@ impl WindowStateLatch {
         if let Some(bytes) = sa
             && builder
                 .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_SAFE_AREA_INSETS, &bytes)
+                .is_ok()
+        {
+            written += 1;
+        }
+        if let Some((bytes, len)) = dc
+            && builder
+                .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_DISPLAY_CUTOUT, &bytes[..len as usize])
                 .is_ok()
         {
             written += 1;
@@ -316,6 +357,13 @@ impl WindowStateLatch {
         if let Some(bytes) = g.safe_area {
             let _ = builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_SAFE_AREA_INSETS, &bytes);
         }
+        if let Some((bytes, len)) = g.display_cutout {
+            let _ = builder.push_push(
+                SERVICE_WINDOW,
+                NV_EVENT_WINDOW_DISPLAY_CUTOUT,
+                &bytes[..len as usize],
+            );
+        }
         if let Some(bytes) = g.keyboard {
             let _ = builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &bytes);
         }
@@ -335,6 +383,8 @@ impl WindowStateLatch {
         g.host_env_dirty = false;
         g.reduced_motion = None;
         g.reduced_motion_dirty = false;
+        g.display_cutout = None;
+        g.display_cutout_dirty = false;
         self.has_dirty.store(false, Ordering::Release);
     }
 }
