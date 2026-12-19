@@ -165,6 +165,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx hygiene::purity::check_codegen_hygiene_and_dart_53bit,
     idx scene::abi_guard::check_no_legacy_single_run_text_abi,
     idx scene::core_tables::check_core_tables_minimal_box_set,
+    idx scene::schema_only::check_core_tables_schema_only,
     idx scene::facts_guard::check_scene_facts_registered,
     idx scene::abi_guard::check_single_scene_abi,
     idx single_source_abi_guard::check_single_source_generated_abi,

@@ -1,14 +1,15 @@
 //! Cross-platform core word tables ([`tables`]), responsive/state style patches ([`StylePatchExt`]),
-//! typed paint fills ([`paint`]), 2D transforms ([`transform`]), and accessibility semantics
-//! ([`semantics`]) for Native View Engine.
+//! typed paint fills ([`paint`]), minimal shape IR ([`shape`]), and 2D transforms ([`transform`])
+//! for Native View Engine.
 //!
 //! ![NodeStore Data-Oriented Layout](https://nativeview.org/assets/docs/nodestore-layout.svg)
 //!
 //! Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
 //! crate. Depend on `nativeview-tables` directly when building layout engines, compositors,
 //! accessibility adapters, or capability modules that read/write core [`nativeview_store::NodeStore`]
-//! tables (`Layout`, `Visual`, `Typography`, `TextContent`, `Interaction`, `Scroll`, `Overlay`,
-//! `Transform`, `Responsive`, `Accessibility`, `DragDrop`) with zero runtime CSS string parsing.
+//! tables (`Layout`, `GridLayout`, `GridItem`, `Visual`, `Typography`, `TextContent`, `Transform`,
+//! `Responsive`, `Interaction`, `DragDrop`, `Accessibility`, `DebugId`, `Scroll`, `Overlay`,
+//! `SharedTransition`) with zero runtime CSS string parsing.
 //!
 //! ## Quick Start
 //!
@@ -53,9 +54,9 @@
 //!
 //! ## Architecture & Key Modules
 //!
-//! - [`tables`] — Core `#[derive(NvTable)]` schemas (`Layout`, `Visual`, `Typography`,
-//!   `TextContent`, `Transform`, `Scroll`, `Overlay`, `Interaction`, `Accessibility`, `DragDrop`,
-//!   `Responsive`, `DebugId`) and their flat resources.
+//! - [`tables`] — Core `#[derive(NvTable)]` schemas (`Layout`, `GridLayout`, `GridItem`, `Visual`,
+//!   `Typography`, `TextContent`, `Transform`, `Responsive`, `Interaction`, `DragDrop`,
+//!   `Accessibility`, `DebugId`, `Scroll`, `Overlay`, `SharedTransition`) and their flat resources.
 //! - [`style`] — Ergonomic [`StylePatchExt`] fluent builder over [`RowPatch`] and cascade layer
 //!   helpers ([`style_layers`]).
 //! - [`media`] & [`container`] — Zero-string CSS `@media` and `@container` size/name query
@@ -64,15 +65,11 @@
 //!   `:focus-visible` modality rules, and zero-alloc cascade traversal.
 //! - [`filter`] — CSS `filter` / `backdrop-filter` lists, their spec color matrices, lowering to
 //!   blur / color-matrix / drop-shadow stages, and list interpolation.
-//! - [`paint`] & [`transform`] — Linear/radial gradients, premultiplied color interpolation, and
-//!   2D affine transforms.
-//! - [`semantics`] & [`a11y_action`] — WAI-ARIA role/accname resolution, semantic queries, and
-//!   platform-independent assistive-technology actions.
-//! - [`snapshots`] & [`layout_ext`] — Compact layout/visual snapshots, CSS Grid types, and
-//!   `position: sticky` clamping math; [`reveal`] — one-axis scroll-into-view deltas.
-//! - [`keyboard`] & [`client_hints`] — Cross-platform soft-keyboard insets, [`keyboard::KeyboardMode`],
-//!   browser keyboard geometry, and RFC 8941 SSR
-//!   `Sec-CH-*` Client Hints parsing.
+//! - [`font_settings`] & [`wide_color`] — OpenType font variation/feature `FlatResource` codecs
+//!   and wide-gamut color space encodings.
+//! - [`paint`], [`shape`], [`layout_ext`], & [`transform`] — Linear/radial gradients, minimal
+//!   `BoxShapeRes` wire/table IR, CSS Grid & sticky layout types, and 2D affine transforms.
+//! - [`test_id`] — `DebugId::test_id` lookup helper ([`TestIdExt`]).
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]

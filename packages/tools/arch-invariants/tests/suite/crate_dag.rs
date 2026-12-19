@@ -178,7 +178,18 @@ fn core_tables_minimal_box_set() {
     let idx = repo_index();
     let violations = core_tables_guard::check_core_tables_minimal_box_set(idx);
     assert_no_violations(
-        "CORE_TABLE_DESCS must contain the exact 14 universal box/style/interaction/a11y/scroll/overlay core tables ([INV:core-tables-minimal-box-set])",
+        "CORE_TABLE_DESCS must contain the exact 15 universal box/style/interaction/a11y/scroll/overlay/shared-transition core tables ([INV:core-tables-minimal-box-set])",
+        &violations,
+    );
+}
+
+/// Enforces [INV:core-tables-schema-only].
+#[test]
+fn core_tables_schema_only() {
+    let idx = repo_index();
+    let violations = nativeview_arch_invariants::scene::schema_only::check_core_tables_schema_only(idx);
+    assert_no_violations(
+        "packages/core/tables/src/ must contain only allowlisted core table schemas, direct field codecs, RowPatch builders, and cascade predicates ([INV:core-tables-schema-only])",
         &violations,
     );
 }

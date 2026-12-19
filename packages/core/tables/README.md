@@ -11,8 +11,8 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 [Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-tables) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/core/tables)
 
 Cross-platform core word tables ([`tables`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=tables)), responsive/state style patches ([`StylePatchExt`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=StylePatchExt)),
-typed paint fills ([`paint`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=paint)), 2D transforms ([`transform`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=transform)), and accessibility semantics
-([`semantics`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=semantics)) for Native View Engine.
+typed paint fills ([`paint`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=paint)), minimal shape IR ([`shape`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=shape)), and 2D transforms ([`transform`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=transform))
+for Native View Engine.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/nodestore-layout-dark.svg">
@@ -23,8 +23,9 @@ typed paint fills ([`paint`](https://docs.rs/nativeview-tables/latest/nativeview
 Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
 crate. Depend on `nativeview-tables` directly when building layout engines, compositors,
 accessibility adapters, or capability modules that read/write core [`nativeview_store::NodeStore`](https://docs.rs/nativeview-store/latest/nativeview_store/?search=NodeStore)
-tables (`Layout`, `Visual`, `Typography`, `TextContent`, `Interaction`, `Scroll`, `Overlay`,
-`Transform`, `Responsive`, `Accessibility`, `DragDrop`) with zero runtime CSS string parsing.
+tables (`Layout`, `GridLayout`, `GridItem`, `Visual`, `Typography`, `TextContent`, `Transform`,
+`Responsive`, `Interaction`, `DragDrop`, `Accessibility`, `DebugId`, `Scroll`, `Overlay`,
+`SharedTransition`) with zero runtime CSS string parsing.
 
 ## Quick Start
 
@@ -69,9 +70,9 @@ assert_eq!(store.row::<Visual>(node).background(), Rgba::rgb(15, 23, 42));
 
 ## Architecture & Key Modules
 
-- [`tables`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=tables) — Core `#[derive(NvTable)]` schemas (`Layout`, `Visual`, `Typography`,
-  `TextContent`, `Transform`, `Scroll`, `Overlay`, `Interaction`, `Accessibility`, `DragDrop`,
-  `Responsive`, `DebugId`) and their flat resources.
+- [`tables`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=tables) — Core `#[derive(NvTable)]` schemas (`Layout`, `GridLayout`, `GridItem`, `Visual`,
+  `Typography`, `TextContent`, `Transform`, `Responsive`, `Interaction`, `DragDrop`,
+  `Accessibility`, `DebugId`, `Scroll`, `Overlay`, `SharedTransition`) and their flat resources.
 - [`style`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=style) — Ergonomic [`StylePatchExt`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=StylePatchExt) fluent builder over [`RowPatch`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=RowPatch) and cascade layer
   helpers ([`style_layers`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=style_layers)).
 - [`media`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=media) & [`container`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=container) — Zero-string CSS `@media` and `@container` size/name query
@@ -80,15 +81,11 @@ assert_eq!(store.row::<Visual>(node).background(), Rgba::rgb(15, 23, 42));
   `:focus-visible` modality rules, and zero-alloc cascade traversal.
 - [`filter`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=filter) — CSS `filter` / `backdrop-filter` lists, their spec color matrices, lowering to
   blur / color-matrix / drop-shadow stages, and list interpolation.
-- [`paint`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=paint) & [`transform`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=transform) — Linear/radial gradients, premultiplied color interpolation, and
-  2D affine transforms.
-- [`semantics`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=semantics) & [`a11y_action`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=a11y_action) — WAI-ARIA role/accname resolution, semantic queries, and
-  platform-independent assistive-technology actions.
-- [`snapshots`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=snapshots) & [`layout_ext`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=layout_ext) — Compact layout/visual snapshots, CSS Grid types, and
-  `position: sticky` clamping math; [`reveal`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=reveal) — one-axis scroll-into-view deltas.
-- [`keyboard`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=keyboard) & [`client_hints`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=client_hints) — Cross-platform soft-keyboard insets, [`keyboard::KeyboardMode`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=keyboard%3A%3AKeyboardMode),
-  browser keyboard geometry, and RFC 8941 SSR
-  `Sec-CH-*` Client Hints parsing.
+- [`font_settings`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=font_settings) & [`wide_color`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=wide_color) — OpenType font variation/feature `FlatResource` codecs
+  and wide-gamut color space encodings.
+- [`paint`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=paint), [`shape`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=shape), [`layout_ext`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=layout_ext), & [`transform`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=transform) — Linear/radial gradients, minimal
+  `BoxShapeRes` wire/table IR, CSS Grid & sticky layout types, and 2D affine transforms.
+- [`test_id`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=test_id) — `DebugId::test_id` lookup helper ([`TestIdExt`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=TestIdExt)).
 
 ## License
 
