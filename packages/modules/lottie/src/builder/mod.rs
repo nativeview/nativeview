@@ -217,6 +217,20 @@ pub struct TransformTracks {
     pub opacity: u32,
 }
 
+impl Default for TransformTracks {
+    /// Identity transform using compact `LOTTIE_NONE_INDEX` sentinels (zero extra tracks).
+    #[inline]
+    fn default() -> Self {
+        Self {
+            anchor: LOTTIE_NONE_INDEX,
+            position: LOTTIE_NONE_INDEX,
+            scale: LOTTIE_NONE_INDEX,
+            rotation: LOTTIE_NONE_INDEX,
+            opacity: LOTTIE_NONE_INDEX,
+        }
+    }
+}
+
 impl TransformTracks {
     /// Identity transform tracks (`anchor=[0,0], pos=[0,0], scale=[100,100], rot=0, opacity=100`).
     pub fn identity(w: &mut FlatAssetWriter) -> Self {

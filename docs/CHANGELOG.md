@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Lottie vector animation player (`nv.lottie`) across all platforms
+
+- **Standalone capability module (`packages/modules/lottie/`, `nativeview-lottie`)**: added sparse `Lottie` (`nv.lottie`) `NvTable`, `LottieEvent::Complete`, single-source `LOTTIE_POLICY` (`nv_policy!`), and `LottieAsset` (`nv.res.lottie` flat `FlatResource`), regenerating all C/Swift/Java/Dart/TS ABI mirrors via `cargo xtask codegen abi`.
+- **Zero-`serde_json` Lottie JSON parser, builder, and zero-allocation evaluator**: implemented standard Lottie JSON parsing over `nativeview_codec::json::JsonScanner` (supporting precomps, solids, parent-child transform chains, cubic-bezier keyframe tracks, path morphing, `rc`/`el`/`sr`/`sh`/`fl`/`st`/`tm`/`gr`), a procedural `LottieBuilder` API, and a scratch-reusing `LottieEvalScratch` guarded at 0 heap allocations per frame by `CountingAlloc` with a Criterion frame evaluation benchmark and `TickDemand::Idle` (0 Hz) at rest. Added `LottieView` and `NodeLottieExt` for `view!`.
+- **All-platform rendering parity**:
+  - **Skia**: `LottieSkiaSystem` painting evaluated paths onto `skia_safe::Canvas` with `CoalescedWake` and `CountingAlloc == 0` warm frames.
+  - **Web**: `LottieWebSystem` mounting a DPR-scaled `<canvas data-nv-decoration>` with on-demand `requestAnimationFrame` (0 Hz at rest), `prefers-reduced-motion` poster snapping, and `LottieEvent::Complete` dispatch.
+  - **Apple (iOS UIKit, macOS AppKit, SwiftUI)**: shared C++20 evaluator header wired to CoreGraphics `CGContext` (`NvAppleLottieView`, `NvLottieOverlayComponent`) with on-demand `CADisplayLink`/`CVDisplayLink`.
+  - **Android Views & Jetpack Compose**: shared JVM `LottieEvaluator` wired to `NvLottieView` (`Choreographer`) and `NvLottieComposeComponent` (`withFrameNanos`), emitting `LottieEvent.COMPLETE` and honoring system reduced motion.
+  - **Flutter & Dart**: typed-data `LottieEvaluator` and `NvLottieTablePainter` scheduling `SchedulerBinding` frames only while playing.
+  - **Windows Direct2D, GTK4, Qt 6, TUI**: shared C++20 `nv::lottie::Evaluator` wired to Direct2D (`ID2D1PathGeometry`), GTK4 (`Cairo`), Qt 6 (`QPainterPath`), and `LottieTuiSystem`.
+- **Kitchen Sink & docs**: added `LottieCard` in `examples/kitchen-sink` (`examples/kitchen-sink/src/sections/effects/lottie.rs`) with three embedded Lottie JSON animations (Trim Checkmark morph, Star Burst badge, Bouncing Orbit), Play/Pause, Loop/Once/PingPong, `-1x`/`1x`/`2x` speed, interactive `0%..100%` progress scrub slider, Reduced Motion poster toggle, and `on_complete` counter; added `packages/modules/lottie/README.md` and `packages/modules/lottie/docs/getting-started.mdx`.
+
 ## Particle emitter (`nv.particles`) across all platforms
 
 - **Standalone capability module (`packages/modules/particles/`, `nativeview-particles`)**: added sparse `Particles` (`nv.particles`) `NvTable` and single-source `PARTICLES_POLICY` (`nv_policy!`) supporting `ParticleShape` (`Confetti`, `Circle`, `Star`, `Sparkle`, `Ring`), `EmitterShape` (`Point`, `Line`, `Rect`, `Circle`), `EmissionMode` (`Burst` via monotonic `burst_seq` or continuous `Stream` with `birth_rate`), physics parameters (`count`, `lifetime_ms`, `velocity`, `spread_deg`, `direction_deg`, `gravity`, `drag`, `spin_speed`, `scale`, `origin_x/y`), inline 6-color RGBA palette, and reduced-motion/pause/clip flags. Regenerated C/Swift/Java/Dart/TS ABI mirrors via `cargo xtask codegen abi`.

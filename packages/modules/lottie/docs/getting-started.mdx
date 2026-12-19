@@ -1,0 +1,109 @@
+---
+title: "Lottie Vector Animations"
+description: "Play, loop, and scrub Lottie JSON vector animations via nv.lottie across all platforms."
+---
+
+`nativeview-lottie` provides a declarative `nv.lottie` table, a `LottieAsset` compiler for standard Lottie JSON, a procedural `LottieBuilder` API, and the `LottieView` component.
+
+## Loading and playing Lottie JSON
+
+Compile Lottie JSON bytes once into a `LottieAsset` (for example in a `OnceLock` or app state) and pass it to `LottieView`. `LottieAsset::from_json` validates the asset into a compact flat resource without using `serde_json`.
+
+```rust
+use std::sync::OnceLock;
+
+use nativeview_lottie::{LottieAsset, LottieFit, LottieLoopMode, LottieView};
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_view::{view, View};
+
+const CHECK_JSON: &str = r#"{
+  "v": "5.9.0", "fr": 60, "ip": 0, "op": 60, "w": 120, "h": 120,
+  "layers": [{
+    "ty": 4, "ind": 1, "ip": 0, "op": 60,
+    "ks": { "p": {"a":0,"k":[60,60]}, "a": {"a":0,"k":[0,0]}, "s": {"a":0,"k":[100,100]}, "r": {"a":0,"k":0}, "o": {"a":0,"k":100} },
+    "shapes": [{
+      "ty": "gr",
+      "it": [
+        { "ty": "el", "p": {"a":0,"k":[0,0]}, "s": {"a":0,"k":[80,80]} },
+        { "ty": "fl", "c": {"a":0,"k":[0.13,0.77,0.37]}, "o": {"a":0,"k":100} },
+        { "ty": "tr", "p": {"a":0,"k":[0,0]}, "a": {"a":0,"k":[0,0]}, "s": {"a":0,"k":[100,100]}, "r": {"a":0,"k":0}, "o": {"a":0,"k":100} }
+      ]
+    }]
+  }]
+}"#;
+
+fn badge_asset() -> LottieAsset {
+    static ASSET: OnceLock<LottieAsset> = OnceLock::new();
+    ASSET.get_or_init(|| LottieAsset::from_json(CHECK_JSON).expect("valid lottie")).clone()
+}
+
+pub fn badge_player() -> impl View {
+    let completed = LocalSignal::new(0u32);
+
+    view! {
+        LottieView(
+            asset: badge_asset(),
+            playing: true,
+            loop_mode: LottieLoopMode::Once,
+            fit: LottieFit::Contain,
+            reduced_motion_frame: 60.0,
+            on_complete: move |()| completed.set(completed.get() + 1),
+            style: Some(TypedStyle::new().width_px(160.0).height_px(160.0)),
+        )
+    }
+}
+```
+
+Supported Lottie JSON constructs:
+
+- Composition metadata (`fr`, `ip`, `op`, `w`, `h`) and precomposition assets (`assets` / `ty: 0`), solid layers (`ty: 1`), null transform parents (`ty: 3`), and shape layers (`ty: 4`).
+- Layer and group transforms (`ks`: anchor, position, scale, rotation, opacity) with parent-child chains (`parent` / `ind`) and cubic-bezier easing keyframes (`o` / `i`).
+- Shape primitives: bezier paths (`sh`) including animated path morphing, rounded rectangles (`rc`), ellipses (`el`), polystars/polygons (`sr`), fills (`fl`), strokes (`st` with linecap, linejoin, and miter limit), trim paths (`tm` in Simultaneous and Individual modes), and nested groups (`gr`).
+
+## Scrubbing, segments, and playback speed
+
+- **Progress scrubbing**: pass `progress: Some(p)` (`0.0..=1.0`) to pin the player to an exact normalized frame inside the active segment. Pass `progress: None` to return to the free-running playback clock.
+- **Loop modes**: `LottieLoopMode::Loop` wraps continuously, `LottieLoopMode::PingPong` reverses cleanly at segment bounds, and `LottieLoopMode::Once` stops on the final frame and fires `on_complete`. Increment `play_seq` to replay a completed `Once` animation.
+- **Speed and segments**: set `speed` to any finite multiplier (negative values play in reverse, `0.0` holds position), and narrow playback to a sub-range with `start_frame` and `end_frame`.
+- **Node modifier API**: attach `nv.lottie` directly to any `Node` via `NodeLottieExt::lottie(Some(LottieSpec::new(asset)...))` and `NodeLottieExt::on_lottie_complete(...)`.
+
+## Procedural assets with `LottieBuilder`
+
+When you want an embedded vector animation without bundling JSON, construct a `LottieAsset` directly in Rust:
+
+```rust
+use nativeview_lottie::{LottieBuilder, LottieFillRule, TransformTracks};
+use nativeview_store::Rgba;
+
+let mut builder = LottieBuilder::new(120.0, 120.0, 60.0, 0.0, 60.0);
+let pos = builder.static_vec2([60.0, 60.0]);
+let size = builder.static_vec2([72.0, 72.0]);
+let radius = builder.static_scalar(16.0);
+let color = builder.static_color(Rgba::rgb(59, 130, 246));
+let opacity = builder.static_scalar(100.0);
+builder.add_shape_layer(None, TransformTracks::default(), |shapes| {
+    shapes.group(TransformTracks::default(), |g| {
+        g.rect(pos, size, radius);
+        g.fill(color, opacity, LottieFillRule::NonZero);
+    });
+});
+let asset = builder.build();
+```
+
+## Reduced motion and idle power
+
+- **Reduced motion**: set `reduced_motion: true` (or rely on OS/browser reduced-motion preferences on Web, Apple, Android, and Flutter) along with `reduced_motion_frame` to show a static poster frame instead of running motion.
+- **0 Hz at rest**: when paused, scrubbed (`progress: Some(_)`), completed in `Once` mode, or in reduced-motion poster mode, `LottiePlaybackState::step` returns `TickDemand::Idle`, and every host stops scheduling VSync or `requestAnimationFrame` callbacks.
+
+## Platform rendering
+
+| Platform | Implementation |
+| --- | --- |
+| Skia | `LottieSkiaSystem` (`skia_safe::Canvas`, `CoalescedWake`) |
+| Web | `LottieWebSystem` (DPR-scaled `<canvas data-nv-decoration>`, on-demand `rAF`, `prefers-reduced-motion`) |
+| Apple (iOS UIKit, macOS AppKit, SwiftUI) | `NvAppleLottieView` & `NvLottieOverlayComponent` (CoreGraphics `CGContext`, `CADisplayLink`/`CVDisplayLink`) |
+| Android Views & Jetpack Compose | Shared JVM `LottieEvaluator`, `NvLottieView` (`Choreographer`), `NvLottieComposeComponent` (`withFrameNanos`) |
+| Flutter | Pure-Dart typed-data `LottieEvaluator` and `NvLottieTablePainter` (`SchedulerBinding`) |
+| Windows Direct2D, GTK4, Qt 6 | Shared C++20 `nv::lottie::Evaluator` wired to Direct2D (`ID2D1PathGeometry`), GTK4 (`Cairo`), and Qt 6 (`QPainterPath`) |
+| TUI | `LottieTuiSystem` frame progress indicator cell |

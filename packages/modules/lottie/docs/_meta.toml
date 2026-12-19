@@ -1,0 +1,3 @@
+title = "Lottie"
+description = "Declarative Lottie vector animation player with flat compiled assets, zero-allocation frame evaluation, progress scrubbing, and reduced-motion poster frames."
+order = 56

@@ -23,7 +23,9 @@ use nativeview_view::{
 use crate::i18n_copy::copy;
 use crate::sections::angular_drag_card::AngularDragCard;
 use crate::sections::animation_card::AnimationCard;
-use crate::sections::effects::{CornerShapeCard, FiltersCard, GlassCard, ParticlesCard, Transform3DCard};
+use crate::sections::effects::{
+    CornerShapeCard, FiltersCard, GlassCard, LottieCard, ParticlesCard, Transform3DCard,
+};
 use crate::sections::hero_zoom_card::HeroZoomCard;
 use crate::sections::camera::CameraShowcaseCard;
 use crate::sections::{responsive_two_col, responsive_two_col_cell, DemoStage, SectionHeader};
@@ -143,6 +145,9 @@ pub fn MotionSection(handle: AppHandle) -> impl View {
                 ),
                 tag: "4 Engine Systems",
             )
+
+            // Lottie vector animations (nv.lottie): JSON playback, scrubbing, trim paths & poster frame
+            LottieCard(handle: handle)
 
             // Particle emitter (nv.particles): confetti bursts, sparkles, coins, stream & pass-through
             ParticlesCard(handle: handle)

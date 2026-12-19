@@ -42,6 +42,7 @@ pub fn register_web_systems(registry: &mut nativeview_backend_web::WebTableRegis
     nativeview_color_picker_web::register(registry);
     registry.register(nativeview_image_web::ImageWebSystem::new());
     registry.register(nativeview_glass_web::GlassWebSystem::new());
+    registry.register(nativeview_lottie_web::LottieWebSystem::new());
     registry.register(nativeview_particles_web::ParticlesWebSystem::new());
     registry.register(nativeview_camera_web::CameraWebSystem::new());
     registry.register(nativeview_canvas_web::CanvasWebSystem::new());
