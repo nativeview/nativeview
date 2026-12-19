@@ -576,11 +576,12 @@ void test_host_side_invoke_async_cancel_and_events() {
   CHECK(std::string_view(reinterpret_cast<const char*>(out_buf.data()), out_len) == req_sv);
 
   // 2. Async Pending + complete_host_request
-  auto on_done = [](void* ctx, NvHostRequestId /*req_id*/, int32_t status, NvBufferSlice payload) {
+  auto on_done = [](void* ctx, NvHostRequestId /*req_id*/, int32_t status, NvOwnedBuf payload) {
     auto* s = static_cast<BridgeState*>(ctx);
     ++s->completions;
     s->last_status = status;
     s->last_payload.assign(reinterpret_cast<const char*>(payload.ptr), payload.len);
+    if (payload.release != nullptr) payload.release(payload.release_ctx);
   };
   uint64_t req_id = 0u;
   CHECK(sess->invoke_host_service(10u, 0x0010u, 2u, {}, out_buf, &out_len, &req_id, on_done, &st) ==
@@ -606,12 +607,13 @@ void test_host_side_invoke_async_cancel_and_events() {
   CHECK(st.completions == 2 && st.last_status == NV_HOST_CANCELLED && st.last_payload.empty());
 
   // 4. Event observer receives push_host_event
-  auto on_event = [](void* ctx, NvHostServiceId svc, uint32_t ev, uint32_t /*flags*/, NvBufferSlice payload) {
+  auto on_event = [](void* ctx, NvHostServiceId svc, uint32_t ev, uint32_t /*flags*/, NvOwnedBuf payload) {
     auto* s = static_cast<BridgeState*>(ctx);
     ++s->events;
     s->last_event_svc = svc;
     s->last_event_id = ev;
     s->last_event_payload.assign(reinterpret_cast<const char*>(payload.ptr), payload.len);
+    if (payload.release != nullptr) payload.release(payload.release_ctx);
   };
   CHECK(sess->set_host_event_callback(on_event, &st) == NV_RUNTIME_OK);
   const std::string_view ev_msg = "ev-ping";
