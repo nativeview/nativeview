@@ -578,7 +578,7 @@ using nv::apple::NodeView;
                                                                         forceMandatory:NO];
   const BOOL moved = std::abs(snap.x - curX) > 0.5f || std::abs(snap.y - curY) > 0.5f;
   if (moved) {
-    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion || scroll.window == nil || !scroll.window.isVisible) {
       _updatingScrollFrame = YES;
       [scroll.contentView scrollToPoint:NSMakePoint(snap.x, snap.y)];
       [scroll reflectScrolledClipView:scroll.contentView];
