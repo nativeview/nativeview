@@ -2,8 +2,8 @@
 
 use nativeview_style_syntax::{
     AspectValue, Axis2D, ContainerKind, Corner, CornerCurveKind, FlexDir, FlexShorthand,
-    FontFamilyKind, InsetEdge, ShadowKind, SizeProperty, TextOverflowValue,
-    UtilityDecl,
+    FontFamilyKind, InsetEdge, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop,
+    ScrollSnapStrictness, ShadowKind, SizeProperty, SpacingEdge, TextOverflowValue, UtilityDecl,
     ZIndexValue,
 };
 use proc_macro2::{Span, TokenStream};
@@ -453,6 +453,39 @@ pub(crate) fn lower_utility(
                 Axis2D::Both => quote! { #target.overscroll_behavior(#ob) },
                 Axis2D::X => quote! { #target.overscroll_behavior_x(#ob) },
                 Axis2D::Y => quote! { #target.overscroll_behavior_y(#ob) },
+            }
+        }
+        UtilityDecl::ScrollSnapAxis(axis) => match axis {
+            ScrollSnapAxis::None => quote! { #target.scroll_snap_none() },
+            ScrollSnapAxis::X => quote! { #target.scroll_snap_x() },
+            ScrollSnapAxis::Y => quote! { #target.scroll_snap_y() },
+            ScrollSnapAxis::Both => quote! { #target.scroll_snap_both() },
+        },
+        UtilityDecl::ScrollSnapStrictness(s) => match s {
+            ScrollSnapStrictness::Proximity => quote! { #target.scroll_snap_proximity() },
+            ScrollSnapStrictness::Mandatory => quote! { #target.scroll_snap_mandatory() },
+        },
+        UtilityDecl::ScrollSnapAlign(a) => match a {
+            ScrollSnapAlign::None => quote! { #target.snap_align_none() },
+            ScrollSnapAlign::Start => quote! { #target.snap_start() },
+            ScrollSnapAlign::Center => quote! { #target.snap_center() },
+            ScrollSnapAlign::End => quote! { #target.snap_end() },
+        },
+        UtilityDecl::ScrollSnapStop(s) => match s {
+            ScrollSnapStop::Normal => quote! { #target.snap_normal() },
+            ScrollSnapStop::Always => quote! { #target.snap_always() },
+        },
+        UtilityDecl::ScrollPadding { edge, value } => {
+            let px = lower_spacing_px(value, themed);
+            match edge {
+                SpacingEdge::All => quote! { #target.scroll_padding(#px) },
+                SpacingEdge::X => quote! { #target.scroll_padding_x(#px) },
+                SpacingEdge::Y => quote! { #target.scroll_padding_y(#px) },
+                SpacingEdge::Top => quote! { #target.scroll_padding_top(#px) },
+                SpacingEdge::Right => quote! { #target.scroll_padding_right(#px) },
+                SpacingEdge::Bottom => quote! { #target.scroll_padding_bottom(#px) },
+                SpacingEdge::Left | SpacingEdge::Start => quote! { #target.scroll_padding_left(#px) },
+                SpacingEdge::End => quote! { #target.scroll_padding_right(#px) },
             }
         }
         UtilityDecl::Cursor(c) => {

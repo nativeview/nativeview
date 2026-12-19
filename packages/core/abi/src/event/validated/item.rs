@@ -97,6 +97,13 @@ impl<'a> ValidatedEvent<'a> {
     #[inline(always)] pub const fn width(&self) -> f32 { self.raw.payload_f32(2) }
     /// Returns the layout/content height (`payload_f32(3)`).
     #[inline(always)] pub const fn height(&self) -> f32 { self.raw.payload_f32(3) }
+    /// Returns the 0-based snapped item index carried by a [`ScrollEvent::Snap`] event
+    /// (`payload_u32(4)` encoded as `index + 1`; `0` = none/unspecified).
+    #[inline(always)]
+    pub const fn scroll_snap_index(&self) -> Option<u32> {
+        let raw = self.raw.payload_u32(4);
+        if raw > 0 { Some(raw - 1) } else { None }
+    }
     /// Returns the pointer contact identifier (`payload_u32(2)`).
     #[inline(always)] pub const fn pointer_id(&self) -> u32 { self.raw.payload_u32(2) }
     /// Returns the pressed pointer buttons bitmask (`payload[3]` bits `0..=15`).

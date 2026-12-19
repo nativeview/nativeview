@@ -218,6 +218,14 @@ pub enum ShadowKind {
 
 /// Overflow mode (`overflow-*`, alias of canonical [`nativeview_tables::tables::Overflow`]).
 pub use nativeview_tables::tables::Overflow as OverflowKind;
+/// Scroll-snap container axis (`snap-none`, `snap-x`, `snap-y`, `snap-both`).
+pub use nativeview_tables::tables::ScrollSnapAxis;
+/// Scroll-snap container strictness (`snap-proximity`, `snap-mandatory`).
+pub use nativeview_tables::tables::ScrollSnapStrictness;
+/// Scroll-snap child alignment (`snap-align-none`, `snap-start`, `snap-center`, `snap-end`).
+pub use nativeview_tables::tables::ScrollSnapAlign;
+/// Scroll-snap child stop behavior (`snap-normal`, `snap-always`).
+pub use nativeview_tables::tables::ScrollSnapStop;
 
 /// Overscroll behavior (`overscroll-*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

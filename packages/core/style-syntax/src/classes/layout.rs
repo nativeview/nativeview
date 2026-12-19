@@ -155,7 +155,17 @@ pub(crate) fn try_parse_layout(
         }));
     }
 
-    // 10. Padding & Margin (`p-*`, `px-*`, ..., `m-*`, `-mt-*`, `p-safe`, `pb-kb`)
+    // 10. Scroll Padding (`scroll-p-*`, `scroll-px-*`, `scroll-py-*`, `scroll-pt/pr/pb/pl-*`)
+    if !negative
+        && let Some(scroll_rest) = raw.strip_prefix("scroll-")
+        && let Some((false, edge, rest)) = split_spacing_prefix(scroll_rest)
+        && !matches!(edge, SpacingEdge::Start | SpacingEdge::End)
+    {
+        let val = parse_spacing_value(rest, false, false, raw, span)?;
+        return Ok(Some(UtilityDecl::ScrollPadding { edge, value: val }));
+    }
+
+    // 11. Padding & Margin (`p-*`, `px-*`, ..., `m-*`, `-mt-*`, `p-safe`, `pb-kb`)
     if let Some((is_margin, edge, rest)) = split_spacing_prefix(unsigned) {
         if !is_margin && negative {
             return Err(StyleSyntaxError::new(

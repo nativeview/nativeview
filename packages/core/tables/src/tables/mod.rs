@@ -36,8 +36,8 @@ pub use interaction::{
 pub use layout::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, ContainerType, Direction, Display,
     FlexDirection, FlexWrap, GridItem, GridItemMut, GridItemRef, GridLayout, GridLayoutMut,
-    GridLayoutRef, GridLine, JustifyContent, Layout, LayoutMut, LayoutRef, Position,
-    has_visual_children, is_node_rtl, resolve_node_rtl,
+    GridLayoutRef, GridLine, JustifyContent, LAYOUT_WORDS, Layout, LayoutMut, LayoutRef, Position,
+    ScrollSnapAlign, ScrollSnapStop, has_visual_children, is_node_rtl, resolve_node_rtl,
 };
 pub use overlay::{
     Alignment, AnchorFallbackKind, AnchorFlags, AnchorPlacement, AnchorSizeMatch, Overlay,
@@ -54,8 +54,9 @@ pub use resources::{
 pub use responsive::{Responsive, ResponsiveMut, ResponsiveRef};
 pub use scroll::{
     FadingEdgeExtents, KeyboardDismissMode, MaintainVisibleContentPosition, OverflowAnchor,
-    OverscrollBehavior, Scroll, ScrollAxes, ScrollChildIndex, ScrollMut, ScrollRef, Scrollbars,
-    compute_fading_edge_extents, fading_edge_mask_stops,
+    OverscrollBehavior, Scroll, ScrollAxes, ScrollChildIndex, ScrollMut, ScrollRef,
+    ScrollSnapAxis, ScrollSnapStrictness, Scrollbars, compute_fading_edge_extents,
+    fading_edge_mask_stops,
 };
 pub use shared_transition::{
     HeroTransitionMode, SharedTransition, SharedTransitionMut, SharedTransitionRef,

@@ -82,11 +82,22 @@ pub const OVERRIDE_IS_GROUP: u64 = 1 << 32;
 pub const OVERRIDE_TEXT_TRANSFORM: u64 = 1 << 33;
 /// Standalone modifier override bit for `Visual::border_shape`.
 pub const OVERRIDE_BORDER_SHAPE: u64 = 1 << 34;
+/// Standalone modifier override bit for `Scroll::scroll_snap_axis`.
+pub const OVERRIDE_SCROLL_SNAP_AXIS: u64 = 1 << 36;
+/// Standalone modifier override bit for `Scroll::scroll_snap_strictness`.
+pub const OVERRIDE_SCROLL_SNAP_STRICTNESS: u64 = 1 << 37;
+/// Standalone modifier override bit for `Scroll::scroll_padding_{top,right,bottom,left}`.
+pub const OVERRIDE_SCROLL_PADDING: u64 = 1 << 38;
+/// Standalone modifier override bit for `Layout::scroll_snap_align`.
+pub const OVERRIDE_SCROLL_SNAP_ALIGN: u64 = 1 << 39;
+/// Standalone modifier override bit for `Layout::scroll_snap_stop`.
+pub const OVERRIDE_SCROLL_SNAP_STOP: u64 = 1 << 40;
 
 /// Combined override bits for both overflow axes (`X | Y`).
 pub const OVERRIDE_OVERFLOW_BOTH: u64 = OVERRIDE_OVERFLOW_X | OVERRIDE_OVERFLOW_Y;
 /// Combined extra override bits affecting the `Layout` table.
-pub const OVERRIDE_LAYOUT_EXTRA_BITS: u64 = OVERRIDE_FLEX_WRAP;
+pub const OVERRIDE_LAYOUT_EXTRA_BITS: u64 =
+    OVERRIDE_FLEX_WRAP | OVERRIDE_SCROLL_SNAP_ALIGN | OVERRIDE_SCROLL_SNAP_STOP;
 /// Combined extra override bits affecting the `Visual` table.
 pub const OVERRIDE_VISUAL_EXTRA_BITS: u64 = OVERRIDE_OVERFLOW_X
     | OVERRIDE_OVERFLOW_Y
@@ -111,7 +122,10 @@ pub const OVERRIDE_TYPO_EXTRA_BITS: u64 = OVERRIDE_FONT_FAMILY
 pub const OVERRIDE_SCROLL_EXTRA_BITS: u64 = OVERRIDE_OVERSCROLL_X
     | OVERRIDE_OVERSCROLL_Y
     | OVERRIDE_OVERFLOW_ANCHOR
-    | OVERRIDE_FADING_EDGE_LENGTH;
+    | OVERRIDE_FADING_EDGE_LENGTH
+    | OVERRIDE_SCROLL_SNAP_AXIS
+    | OVERRIDE_SCROLL_SNAP_STRICTNESS
+    | OVERRIDE_SCROLL_PADDING;
 /// Combined extra override bits affecting the `Interaction` table.
 pub const OVERRIDE_INTERACTION_EXTRA_BITS: u64 = OVERRIDE_CURSOR
     | OVERRIDE_CAPTURE_MODE

@@ -27,7 +27,8 @@ use crate::mask::overrides::{
     StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_SHADOWS,
     OVERRIDE_CLIP_PATH, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE,
     OVERRIDE_FONT_VARIATIONS, OVERRIDE_FONT_WEIGHT, OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT,
-    OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_TEXT_ALIGN,
+    OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_SCROLL_SNAP_ALIGN,
+    OVERRIDE_SCROLL_SNAP_STOP, OVERRIDE_TEXT_ALIGN,
     OVERRIDE_TEXT_DECORATION, OVERRIDE_TEXT_TRANSFORM, OVERRIDE_USER_SELECT, OVERRIDE_WHITE_SPACE,
 };
 use crate::TypedStyle;
@@ -61,6 +62,12 @@ impl TypedStyle {
                 || e.overscroll_behavior_y.is_some()
                 || e.overflow_anchor.is_some()
                 || e.fading_edge_length.is_some()
+                || e.scroll_snap_axis.is_some()
+                || e.scroll_snap_strictness.is_some()
+                || e.scroll_padding_top.is_some()
+                || e.scroll_padding_right.is_some()
+                || e.scroll_padding_bottom.is_some()
+                || e.scroll_padding_left.is_some()
             {
                 self.clear_scroll_diff(next, tx, node, ov_extra);
             }
@@ -147,6 +154,14 @@ impl TypedStyle {
         let dropped_wrap = (ov_extra & OVERRIDE_FLEX_WRAP == 0)
             && self.flex_wrap.is_some()
             && next.is_none_or(|n| n.flex_wrap.is_none());
+        let self_ex = self.extra.as_deref();
+        let next_ex = next.and_then(|n| n.extra.as_deref());
+        let dropped_snap_align = (ov_extra & OVERRIDE_SCROLL_SNAP_ALIGN == 0)
+            && self_ex.is_some_and(|e| e.scroll_snap_align.is_some())
+            && next_ex.is_none_or(|n| n.scroll_snap_align.is_none());
+        let dropped_snap_stop = (ov_extra & OVERRIDE_SCROLL_SNAP_STOP == 0)
+            && self_ex.is_some_and(|e| e.scroll_snap_stop.is_some())
+            && next_ex.is_none_or(|n| n.scroll_snap_stop.is_none());
         let dropped_ext = dropped_em & E_LAYOUT_TABLE_BITS;
         let drop_pad_logical = (self_em & E_PAD_INLINE_ANY) != 0
             && (next_em & E_PAD_INLINE_ANY) == 0
@@ -154,7 +169,7 @@ impl TypedStyle {
         let drop_mar_logical = (self_em & E_MAR_INLINE_ANY) != 0
             && (next_em & E_MAR_INLINE_ANY) == 0
             && (ov_em & E_MAR_INLINE_ANY) == 0;
-        if dropped == 0 && !dropped_wrap && dropped_ext == 0 {
+        if dropped == 0 && !dropped_wrap && !dropped_snap_align && !dropped_snap_stop && dropped_ext == 0 {
             return;
         }
         let keep_lm = next_lm | ov_lm;
@@ -193,6 +208,8 @@ impl TypedStyle {
             row = row.margin_left(Length::ZERO);
         }
         if dropped_wrap { row = row.flex_wrap(FlexWrap::NoWrap); }
+        if dropped_snap_align { row = row.scroll_snap_align(nativeview_tables::tables::ScrollSnapAlign::None); }
+        if dropped_snap_stop { row = row.scroll_snap_stop(nativeview_tables::tables::ScrollSnapStop::Normal); }
         if dropped_ext & E_DISPLAY != 0 { row = row.display(Display::Flex); }
         if dropped_ext & E_POSITION != 0 { row = row.position(Position::Static); }
         if dropped_ext & E_FLEX_BASIS != 0 { row = row.flex_basis(Length::AUTO); }

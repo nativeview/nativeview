@@ -25,7 +25,7 @@ fn vp(width: f32) -> Viewport {
 
 #[test]
 fn layout_table_stays_28_words() {
-    assert_eq!(Layout::DESC.defaults.len(), 28);
+    assert_eq!(Layout::DESC.defaults.len(), nativeview_tables::tables::LAYOUT_WORDS);
     assert_eq!(Responsive::DESC.defaults.len(), 12);
 }
 

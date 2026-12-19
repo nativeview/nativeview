@@ -387,6 +387,8 @@ fn bake_row_patch(style: &TypedStyle) -> (RowPatch, bool) {
             patch.set(Interaction::HIT_OUTSET_BOTTOM, o.bottom);
             patch.set(Interaction::HIT_OUTSET_LEFT, o.left);
         }
+        if let Some(sa) = extra.scroll_snap_align { patch.set(Layout::SCROLL_SNAP_ALIGN, sa); }
+        if let Some(ss) = extra.scroll_snap_stop { patch.set(Layout::SCROLL_SNAP_STOP, ss); }
         if let Some(g) = extra.is_group { patch.set(Interaction::IS_GROUP, g); }
         if let Some(q) = extra.show_on {
             let (w, env) = pack_media_query(q);
@@ -405,6 +407,12 @@ fn bake_row_patch(style: &TypedStyle) -> (RowPatch, bool) {
             || extra.overscroll_behavior_y.is_some()
             || extra.overflow_anchor.is_some()
             || extra.fading_edge_length.is_some()
+            || extra.scroll_snap_axis.is_some()
+            || extra.scroll_snap_strictness.is_some()
+            || extra.scroll_padding_top.is_some()
+            || extra.scroll_padding_right.is_some()
+            || extra.scroll_padding_bottom.is_some()
+            || extra.scroll_padding_left.is_some()
             || extra.container_name.is_some()
             || extra.anchor.is_some()
             || extra.state_rules.as_ref().is_some_and(|r| !r.is_empty())

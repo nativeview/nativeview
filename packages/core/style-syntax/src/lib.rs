@@ -87,6 +87,7 @@ pub use classes::utility::{
     CursorValue, DisplayKind, EasingKind, FlexDir, FlexShorthand, FlexWrapKind, FontFamilyKind,
     FontSizeValue, GridLineValue, GridSpan, GridTemplate, InsetEdge, JustifyContentKind,
     LineHeightValue, NamedSizeToken, OverflowKind, OverscrollKind, PositionKind, RadiusValue,
+    ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness,
     ShadowKind, SizeProperty, SizeValue, SpacingEdge, SpacingValue, StrokeWidth, TextAlignKind,
     TextDecorationKind, TextOverflowValue, TextTransformKind, TouchActionKind, TrackingValue, TransformOrigin,
     TransitionPreset, UserSelectKind, UtilityDecl, VisibilityKind, WhiteSpaceKind, WordBreakKind,

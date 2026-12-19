@@ -99,6 +99,52 @@ pub enum KeyboardDismissMode {
     Interactive = 2,
 }
 
+/// Active scroll-snap axes for a [`Scroll`] container (CSS `scroll-snap-type` axis component).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum ScrollSnapAxis {
+    /// Scroll snapping disabled (`scroll-snap-type: none`).
+    #[default]
+    None = 0,
+    /// Snap along the horizontal axis (`scroll-snap-type: x ...`).
+    X = 1,
+    /// Snap along the vertical axis (`scroll-snap-type: y ...`).
+    Y = 2,
+    /// Snap independently along both axes (`scroll-snap-type: both ...`).
+    Both = 3,
+}
+
+impl ScrollSnapAxis {
+    /// Returns `(snap_x, snap_y)` flags.
+    #[inline(always)]
+    pub const fn axes(self) -> (bool, bool) {
+        match self {
+            Self::None => (false, false),
+            Self::X => (true, false),
+            Self::Y => (false, true),
+            Self::Both => (true, true),
+        }
+    }
+
+    /// Returns `true` when snapping is active on at least one axis.
+    #[inline(always)]
+    pub const fn is_active(self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
+
+/// Strictness policy for a [`Scroll`] container's scroll snapping (CSS `scroll-snap-type`
+/// strictness component). Defaults to [`Self::Proximity`] per W3C CSS Scroll Snap and Tailwind v4.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum ScrollSnapStrictness {
+    /// Snap only when the resting offset falls within the proximity threshold of a snap position.
+    #[default]
+    Proximity = 0,
+    /// Always settle onto a valid snap position after any scroll gesture.
+    Mandatory = 1,
+}
+
 /// CSS `overflow-anchor` scroll-anchoring opt-out.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
@@ -214,6 +260,24 @@ pub struct Scroll {
     /// Soft-keyboard dismissal policy when a user drags this scroll container.
     #[effect(composite)]
     pub keyboard_dismiss_mode: KeyboardDismissMode,
+    /// Active item-level scroll-snap axes (`None | X | Y | Both`).
+    #[effect(composite)]
+    pub scroll_snap_axis: ScrollSnapAxis,
+    /// Scroll-snap strictness (`Proximity | Mandatory`).
+    #[effect(composite)]
+    pub scroll_snap_strictness: ScrollSnapStrictness,
+    /// Top scroll-snap snapport inset in logical pixels (`scroll-padding-top`).
+    #[effect(composite)]
+    pub scroll_padding_top: u16,
+    /// Right scroll-snap snapport inset in logical pixels (`scroll-padding-right`).
+    #[effect(composite)]
+    pub scroll_padding_right: u16,
+    /// Bottom scroll-snap snapport inset in logical pixels (`scroll-padding-bottom`).
+    #[effect(composite)]
+    pub scroll_padding_bottom: u16,
+    /// Left scroll-snap snapport inset in logical pixels (`scroll-padding-left`).
+    #[effect(composite)]
+    pub scroll_padding_left: u16,
     /// Optional leading-edge threshold in px for `maintainVisibleContentPosition` auto-pin to 0.
     #[effect(composite)]
     pub autoscroll_to_top_threshold: Option<f32>,
@@ -359,4 +423,4 @@ pub fn fading_edge_mask_stops(
     Some(([0.0, s, 1.0 - e, 1.0], [start_alpha, 1.0, 1.0, end_alpha]))
 }
 
-const _: () = assert!(Scroll::DESC.defaults.len() == 13);
+const _: () = assert!(Scroll::DESC.defaults.len() == 15);

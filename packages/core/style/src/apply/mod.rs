@@ -22,7 +22,8 @@ use crate::mask::{
 use crate::mask::overrides::{
     StyleOverrideMask, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE,
     OVERRIDE_FONT_VARIATIONS, OVERRIDE_FONT_WEIGHT, OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT,
-    OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_TEXT_ALIGN,
+    OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_SCROLL_SNAP_ALIGN,
+    OVERRIDE_SCROLL_SNAP_STOP, OVERRIDE_TEXT_ALIGN,
     OVERRIDE_TEXT_DECORATION, OVERRIDE_TEXT_TRANSFORM, OVERRIDE_USER_SELECT, OVERRIDE_WHITE_SPACE,
 };
 use crate::TypedStyle;
@@ -126,7 +127,17 @@ impl TypedStyle {
             lm &= !L_GAP;
         }
         let write_wrap = self.flex_wrap.filter(|_| ov_extra & OVERRIDE_FLEX_WRAP == 0);
-        if lm != 0 || write_wrap.is_some() {
+        let write_snap_align = self
+            .extra
+            .as_deref()
+            .and_then(|e| e.scroll_snap_align)
+            .filter(|_| ov_extra & OVERRIDE_SCROLL_SNAP_ALIGN == 0);
+        let write_snap_stop = self
+            .extra
+            .as_deref()
+            .and_then(|e| e.scroll_snap_stop)
+            .filter(|_| ov_extra & OVERRIDE_SCROLL_SNAP_STOP == 0);
+        if lm != 0 || write_wrap.is_some() || write_snap_align.is_some() || write_snap_stop.is_some() {
             let l = &self.layout;
             let mut row = tx.edit::<Layout>(node);
             if lm & L_WIDTH != 0 { row = row.width(dim_to_length(l.width)); }
@@ -155,6 +166,8 @@ impl TypedStyle {
             if lm & L_MAR_BOTTOM != 0 { row = row.margin_bottom(Length::points(l.margin.bottom)); }
             if lm & L_MAR_LEFT != 0 { row = row.margin_left(Length::points(l.margin.left)); }
             if let Some(fw) = write_wrap { row = row.flex_wrap(fw); }
+            if let Some(sa) = write_snap_align { row = row.scroll_snap_align(sa); }
+            if let Some(ss) = write_snap_stop { row = row.scroll_snap_stop(ss); }
             let _ = row;
         }
 

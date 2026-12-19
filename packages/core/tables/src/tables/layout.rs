@@ -140,6 +140,44 @@ pub enum ContainerType {
     Size = 2,
 }
 
+/// Child item alignment within an ancestor scroll-snap container (CSS `scroll-snap-align`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum ScrollSnapAlign {
+    /// This box does not define a snap position (`scroll-snap-align: none`).
+    #[default]
+    None = 0,
+    /// Align this box's start edge with the snapport's start edge (`scroll-snap-align: start`).
+    Start = 1,
+    /// Align this box's center with the snapport's center (`scroll-snap-align: center`).
+    Center = 2,
+    /// Align this box's end edge with the snapport's end edge (`scroll-snap-align: end`).
+    End = 3,
+}
+
+impl ScrollSnapAlign {
+    /// Flips [`Self::Start`] and [`Self::End`] for RTL inline axes; preserves `None` and `Center`.
+    #[inline(always)]
+    pub const fn flip_start_end(self) -> Self {
+        match self {
+            Self::Start => Self::End,
+            Self::End => Self::Start,
+            other => other,
+        }
+    }
+}
+
+/// Whether a scroll container may skip past this snap item during a fast fling (CSS `scroll-snap-stop`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum ScrollSnapStop {
+    /// Fast flings may pass over this item to land on a further snap target (`scroll-snap-stop: normal`).
+    #[default]
+    Normal = 0,
+    /// Scroll gestures must stop on this item rather than skipping past it (`scroll-snap-stop: always`).
+    Always = 1,
+}
+
 /// Box geometry of every node (Flexbox / Grid item / absolute position). Dense: every node lays
 /// out, and keeping insets here keeps the layout loop free of presence branches.
 #[derive(NvTable)]
@@ -273,6 +311,12 @@ pub struct Layout {
     /// CSS `container-type` containment mode (2 bits packed into existing Word 24; 0 extra words).
     #[effect(layout)]
     pub container_type: ContainerType,
+    /// Child scroll-snap alignment (`scroll-snap-align`, packed with `scroll_snap_stop`).
+    #[effect(paint, composite)]
+    pub scroll_snap_align: ScrollSnapAlign,
+    /// Child scroll-snap stop behavior (`scroll-snap-stop`, packed with `scroll_snap_align`).
+    #[effect(paint, composite)]
+    pub scroll_snap_stop: ScrollSnapStop,
     /// Additive physical left padding in points (never flipped under RTL; combined with logical
     /// `padding-inline-*` when `direction == Inherit`).
     #[effect(layout)]
@@ -351,7 +395,10 @@ pub fn is_node_rtl(store: &NodeStore, node: NodeId) -> bool {
     resolve_node_rtl(store, node).unwrap_or(false)
 }
 
+/// Canonical word count of the dense [`Layout`] table.
+pub const LAYOUT_WORDS: usize = Layout::DESC.defaults.len();
+
 const _: () = {
-    assert!(Layout::DESC.defaults.len() == 28);
+    assert!(LAYOUT_WORDS == 29);
     assert!(GridItem::DESC.defaults.len() == 2);
 };

@@ -58,11 +58,12 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
     );
     // Scroll overscroll_behavior_{x,y} and overflow_anchor must pack into Word 2 (PAINT, 0 extra words).
     // Layout::container_type packs into the bitfield word alongside display/position/direction.
-    assert_eq!(Layout::DESC.defaults.len(), 28);
+    assert_eq!(Layout::DESC.defaults.len(), 29);
     assert_eq!(Layout::CONTAINER_TYPE.word(), Layout::DIRECTION.word());
+    assert_eq!(Layout::SCROLL_SNAP_ALIGN.word(), Layout::SCROLL_SNAP_STOP.word());
     assert_eq!(Responsive::DESC.defaults.len(), 12);
     assert_eq!(Overlay::DESC.words(), 9);
-    assert_eq!(Scroll::DESC.defaults.len(), 13);
+    assert_eq!(Scroll::DESC.defaults.len(), 15);
     let sb_word = Scroll::DESC
         .fields
         .iter()
@@ -92,6 +93,8 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
         "maintain_visible_content_position",
         "maintain_min_index",
         "keyboard_dismiss_mode",
+        "scroll_snap_axis",
+        "scroll_snap_strictness",
     ] {
         let f = Scroll::DESC.fields.iter().find(|f| f.name == name).unwrap();
         assert_eq!(f.word, paging_word, "{name} must share Word 3 with paging");

@@ -13,6 +13,7 @@ use crate::mask::overrides::{
     StyleOverrideMask, OVERRIDE_CAPTURE_MODE, OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR,
     OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_IS_GROUP, OVERRIDE_OVERFLOW_ANCHOR,
     OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_HIT_OUTSET, OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE,
+    OVERRIDE_SCROLL_PADDING, OVERRIDE_SCROLL_SNAP_AXIS, OVERRIDE_SCROLL_SNAP_STRICTNESS,
     OVERRIDE_STATE_RULES, OVERRIDE_TOUCH_ACTION,
 };
 use crate::apply::extras::write_hit_outset;
@@ -97,12 +98,29 @@ impl TypedStyle {
         let drop_fe = (ov_extra & OVERRIDE_FADING_EDGE_LENGTH == 0)
             && extra.fading_edge_length.is_some()
             && next_ex.is_none_or(|n| n.fading_edge_length.is_none());
-        if drop_ox || drop_oy || drop_oa || drop_fe {
+        let drop_sa = (ov_extra & OVERRIDE_SCROLL_SNAP_AXIS == 0)
+            && extra.scroll_snap_axis.is_some()
+            && next_ex.is_none_or(|n| n.scroll_snap_axis.is_none());
+        let drop_ss = (ov_extra & OVERRIDE_SCROLL_SNAP_STRICTNESS == 0)
+            && extra.scroll_snap_strictness.is_some()
+            && next_ex.is_none_or(|n| n.scroll_snap_strictness.is_none());
+        let allow_sp = ov_extra & OVERRIDE_SCROLL_PADDING == 0;
+        let drop_spt = allow_sp && extra.scroll_padding_top.is_some() && next_ex.is_none_or(|n| n.scroll_padding_top.is_none());
+        let drop_spr = allow_sp && extra.scroll_padding_right.is_some() && next_ex.is_none_or(|n| n.scroll_padding_right.is_none());
+        let drop_spb = allow_sp && extra.scroll_padding_bottom.is_some() && next_ex.is_none_or(|n| n.scroll_padding_bottom.is_none());
+        let drop_spl = allow_sp && extra.scroll_padding_left.is_some() && next_ex.is_none_or(|n| n.scroll_padding_left.is_none());
+        if drop_ox || drop_oy || drop_oa || drop_fe || drop_sa || drop_ss || drop_spt || drop_spr || drop_spb || drop_spl {
             let mut sc = tx.edit::<Scroll>(node);
             if drop_ox { sc = sc.overscroll_behavior_x(OverscrollBehavior::Auto); }
             if drop_oy { sc = sc.overscroll_behavior_y(OverscrollBehavior::Auto); }
             if drop_oa { sc = sc.overflow_anchor(OverflowAnchor::Auto); }
             if drop_fe { sc = sc.fading_edge_length(0.0); }
+            if drop_sa { sc = sc.scroll_snap_axis(nativeview_tables::tables::ScrollSnapAxis::None); }
+            if drop_ss { sc = sc.scroll_snap_strictness(nativeview_tables::tables::ScrollSnapStrictness::Proximity); }
+            if drop_spt { sc = sc.scroll_padding_top(0); }
+            if drop_spr { sc = sc.scroll_padding_right(0); }
+            if drop_spb { sc = sc.scroll_padding_bottom(0); }
+            if drop_spl { sc = sc.scroll_padding_left(0); }
             let _ = sc;
         }
     }

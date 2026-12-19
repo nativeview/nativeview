@@ -321,13 +321,21 @@ impl EventBatchBuf {
     /// Pushes a [`ScrollEvent::Scroll`] event carrying scroll offset and content dimensions.
     #[inline]
     pub fn push_scroll(&mut self, input: ScrollEventInput) {
-        self.push_scroll_event(ScrollEvent::Scroll, input);
+        self.push_scroll_event(ScrollEvent::Scroll, input, 0);
     }
 
     /// Pushes a [`ScrollEvent::Snap`] event carrying the settled scroll offset and content dimensions.
     #[inline]
     pub fn push_scroll_snap(&mut self, input: ScrollEventInput) {
-        self.push_scroll_event(ScrollEvent::Snap, input);
+        self.push_scroll_event(ScrollEvent::Snap, input, 0);
+    }
+
+    /// Pushes a [`ScrollEvent::Snap`] event carrying the settled scroll offset, content dimensions,
+    /// and optional 0-based snapped item index (encoded in `payload[4]` as `index + 1`; `0` = none).
+    #[inline]
+    pub fn push_scroll_snap_at(&mut self, input: ScrollEventInput, item_index: Option<u32>) {
+        let encoded = item_index.map_or(0, |i| i.saturating_add(1));
+        self.push_scroll_event(ScrollEvent::Snap, input, encoded);
     }
 
     /// Pushes a [`ScrollEvent::Prepare`] event carrying a speculative content rect `(x, y, width, height)`.
@@ -344,11 +352,12 @@ impl EventBatchBuf {
                 content_width: input.width,
                 content_height: input.height,
             },
+            0,
         );
     }
 
     #[inline]
-    fn push_scroll_event(&mut self, event: ScrollEvent, input: ScrollEventInput) {
+    fn push_scroll_event(&mut self, event: ScrollEvent, input: ScrollEventInput, word4: u32) {
         self.push_event(
             TableEventInput {
                 table: NV_TABLE_SCROLL,
@@ -361,7 +370,7 @@ impl EventBatchBuf {
                     input.y.to_bits(),
                     input.content_width.to_bits(),
                     input.content_height.to_bits(),
-                    0,
+                    word4,
                     0,
                 ],
             },

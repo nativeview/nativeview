@@ -15,7 +15,8 @@ use crate::tables::{
     AlignSelf, BackfaceVisibility, ColorSchemeHint, ContainerType, CornerCurve, Direction,
     Display, FlexWrap, FontStyle, GridItem, GridLayout, Interaction, Isolation,
     Layout, ListStylePosition, ListStyleType, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
-    HitOutset, PointerCaptureMode, PointerEvents, Scroll, TextAlign, TextDecoration, TextOverflow, TextTransform,
+    HitOutset, PointerCaptureMode, PointerEvents, Scroll, ScrollSnapAlign, ScrollSnapAxis,
+    ScrollSnapStop, ScrollSnapStrictness, TextAlign, TextDecoration, TextOverflow, TextTransform,
     TouchAction, Transform, TransformStyle, Typography, UserSelect, VerticalAlign, Visibility, Visual, WhiteSpace,
 };
 use crate::transform::Transform2D;
@@ -161,6 +162,22 @@ pub trait StylePatchExt: Sized {
         overscroll_behavior_y(mode: OverscrollBehavior) => Scroll::OVERSCROLL_BEHAVIOR_Y, mode;
         /// Sets `Scroll::overflow_anchor`.
         overflow_anchor(mode: OverflowAnchor) => Scroll::OVERFLOW_ANCHOR, mode;
+        /// Sets `Scroll::scroll_snap_axis`.
+        scroll_snap_axis(axis: ScrollSnapAxis) => Scroll::SCROLL_SNAP_AXIS, axis;
+        /// Sets `Scroll::scroll_snap_strictness`.
+        scroll_snap_strictness(strictness: ScrollSnapStrictness) => Scroll::SCROLL_SNAP_STRICTNESS, strictness;
+        /// Sets `Scroll::scroll_padding_top` in logical pixels (`0..=65535`).
+        scroll_padding_top(px: f32) => Scroll::SCROLL_PADDING_TOP, sanitize(px).clamp(0.0, u16::MAX as f32).round() as u16;
+        /// Sets `Scroll::scroll_padding_right` in logical pixels (`0..=65535`).
+        scroll_padding_right(px: f32) => Scroll::SCROLL_PADDING_RIGHT, sanitize(px).clamp(0.0, u16::MAX as f32).round() as u16;
+        /// Sets `Scroll::scroll_padding_bottom` in logical pixels (`0..=65535`).
+        scroll_padding_bottom(px: f32) => Scroll::SCROLL_PADDING_BOTTOM, sanitize(px).clamp(0.0, u16::MAX as f32).round() as u16;
+        /// Sets `Scroll::scroll_padding_left` in logical pixels (`0..=65535`).
+        scroll_padding_left(px: f32) => Scroll::SCROLL_PADDING_LEFT, sanitize(px).clamp(0.0, u16::MAX as f32).round() as u16;
+        /// Sets `Layout::scroll_snap_align`.
+        scroll_snap_align(align: ScrollSnapAlign) => Layout::SCROLL_SNAP_ALIGN, align;
+        /// Sets `Layout::scroll_snap_stop`.
+        scroll_snap_stop(stop: ScrollSnapStop) => Layout::SCROLL_SNAP_STOP, stop;
         /// Sets inherited `Typography::color`.
         color(c: ColorRgba) => Typography::COLOR, Rgba::from(c);
         /// Sets `Typography::font_size` in logical points (`>= 1.0`).
@@ -585,6 +602,71 @@ pub trait StylePatchExt: Sized {
         self.row_patch_mut().set(Scroll::OVERSCROLL_BEHAVIOR_X, mode).set(Scroll::OVERSCROLL_BEHAVIOR_Y, mode);
         self
     }
+    /// Disables scroll snapping (`scroll-snap-type: none`).
+    #[inline]
+    fn scroll_snap_none(self) -> Self { self.scroll_snap_axis(ScrollSnapAxis::None) }
+    /// Enables horizontal scroll snapping (`scroll-snap-type: x ...`).
+    #[inline]
+    fn scroll_snap_x(self) -> Self { self.scroll_snap_axis(ScrollSnapAxis::X) }
+    /// Enables vertical scroll snapping (`scroll-snap-type: y ...`).
+    #[inline]
+    fn scroll_snap_y(self) -> Self { self.scroll_snap_axis(ScrollSnapAxis::Y) }
+    /// Enables dual-axis scroll snapping (`scroll-snap-type: both ...`).
+    #[inline]
+    fn scroll_snap_both(self) -> Self { self.scroll_snap_axis(ScrollSnapAxis::Both) }
+    /// Sets scroll-snap strictness to `Mandatory`.
+    #[inline]
+    fn scroll_snap_mandatory(self) -> Self { self.scroll_snap_strictness(ScrollSnapStrictness::Mandatory) }
+    /// Sets scroll-snap strictness to `Proximity`.
+    #[inline]
+    fn scroll_snap_proximity(self) -> Self { self.scroll_snap_strictness(ScrollSnapStrictness::Proximity) }
+    /// Sets uniform scroll padding on all four edges (`scroll-padding`).
+    #[inline]
+    fn scroll_padding(mut self, px: f32) -> Self {
+        let v = sanitize(px).clamp(0.0, u16::MAX as f32).round() as u16;
+        self.row_patch_mut()
+            .set(Scroll::SCROLL_PADDING_TOP, v)
+            .set(Scroll::SCROLL_PADDING_RIGHT, v)
+            .set(Scroll::SCROLL_PADDING_BOTTOM, v)
+            .set(Scroll::SCROLL_PADDING_LEFT, v);
+        self
+    }
+    /// Sets horizontal scroll padding (`scroll-padding-left` and `scroll-padding-right`).
+    #[inline]
+    fn scroll_padding_x(mut self, px: f32) -> Self {
+        let v = sanitize(px).clamp(0.0, u16::MAX as f32).round() as u16;
+        self.row_patch_mut()
+            .set(Scroll::SCROLL_PADDING_LEFT, v)
+            .set(Scroll::SCROLL_PADDING_RIGHT, v);
+        self
+    }
+    /// Sets vertical scroll padding (`scroll-padding-top` and `scroll-padding-bottom`).
+    #[inline]
+    fn scroll_padding_y(mut self, px: f32) -> Self {
+        let v = sanitize(px).clamp(0.0, u16::MAX as f32).round() as u16;
+        self.row_patch_mut()
+            .set(Scroll::SCROLL_PADDING_TOP, v)
+            .set(Scroll::SCROLL_PADDING_BOTTOM, v);
+        self
+    }
+    /// Sets child `scroll-snap-align: start`.
+    #[inline]
+    fn snap_start(self) -> Self { self.scroll_snap_align(ScrollSnapAlign::Start) }
+    /// Sets child `scroll-snap-align: center`.
+    #[inline]
+    fn snap_center(self) -> Self { self.scroll_snap_align(ScrollSnapAlign::Center) }
+    /// Sets child `scroll-snap-align: end`.
+    #[inline]
+    fn snap_end(self) -> Self { self.scroll_snap_align(ScrollSnapAlign::End) }
+    /// Sets child `scroll-snap-align: none`.
+    #[inline]
+    fn snap_align_none(self) -> Self { self.scroll_snap_align(ScrollSnapAlign::None) }
+    /// Sets child `scroll-snap-stop: always`.
+    #[inline]
+    fn snap_always(self) -> Self { self.scroll_snap_stop(ScrollSnapStop::Always) }
+    /// Sets child `scroll-snap-stop: normal`.
+    #[inline]
+    fn snap_normal(self) -> Self { self.scroll_snap_stop(ScrollSnapStop::Normal) }
     /// Marks this node as a `group` ancestor (`Interaction::is_group = true`).
     #[inline]
     fn group(mut self) -> Self { self.row_patch_mut().set(Interaction::IS_GROUP, true); self }

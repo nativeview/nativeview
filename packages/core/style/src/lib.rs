@@ -148,6 +148,8 @@ pub use mask::overrides::{
     OVERRIDE_ANCHOR, OVERRIDE_ANCHOR_DECL, OVERRIDE_ANCHOR_POS, OVERRIDE_BACKGROUND_FILL,
     OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_CLIP_PATH,
     OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_FLEX_WRAP,
+    OVERRIDE_SCROLL_PADDING, OVERRIDE_SCROLL_SNAP_ALIGN, OVERRIDE_SCROLL_SNAP_AXIS,
+    OVERRIDE_SCROLL_SNAP_STOP, OVERRIDE_SCROLL_SNAP_STRICTNESS,
     OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE, OVERRIDE_FONT_VARIATIONS, OVERRIDE_FONT_WEIGHT,
     OVERRIDE_HIT_OUTSET,
     OVERRIDE_INTERACTION_EXTRA_BITS, OVERRIDE_IS_GROUP, OVERRIDE_LAYOUT_EXTRA_BITS,
@@ -601,7 +603,8 @@ pub mod __macro_support {
     };
     pub use nativeview_tables::tables::{
         AlignSelf, BoxShadow, ContainerType, CornerCurve, Display, FlexWrap, FontStyle, Isolation,
-        ListStylePosition, ListStyleType, Overflow, OverflowWrap, OverscrollBehavior, PointerEvents, Side, TextAlign, TextDecoration,
+        ListStylePosition, ListStyleType, Overflow, OverflowWrap, OverscrollBehavior, PointerEvents,
+        ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, Side, TextAlign, TextDecoration,
         TextOverflow, TextTransform, TouchAction, UserSelect, VerticalAlign, Visibility, WhiteSpace,
     };
     pub use nativeview_tables::tables::{

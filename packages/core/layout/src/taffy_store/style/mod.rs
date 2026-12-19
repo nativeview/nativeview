@@ -45,16 +45,16 @@ define_bitflags! {
 }
 
 /// Static default words for nodes without an attached `Layout` row.
-pub(crate) const DEFAULT_LAYOUT_WORDS: &[Word; 28] =
-    match NvLayout::DESC.defaults.first_chunk::<28>() {
+pub(crate) const DEFAULT_LAYOUT_WORDS: &[Word; nativeview_tables::tables::LAYOUT_WORDS] =
+    match NvLayout::DESC.defaults.first_chunk::<{ nativeview_tables::tables::LAYOUT_WORDS }>() {
         Some(w) => w,
-        None => panic!("Layout table must have 28 words"),
+        None => panic!("Layout table word count mismatch"),
     };
 
-/// Pre-fetched `Layout` word source: either a direct `&[Word; 28]` slice from `NodeStore`
+/// Pre-fetched `Layout` word source: either a direct `&[Word; LAYOUT_WORDS]` slice from `NodeStore`
 /// (or static defaults) or a shared `Ref` into a per-node responsive memo slot.
 pub(crate) enum LayoutSource<'a> {
-    Direct(&'a [Word; 28]),
+    Direct(&'a [Word; nativeview_tables::tables::LAYOUT_WORDS]),
     Responsive(Ref<'a, ResolvedResponsiveStyle>),
 }
 
@@ -94,7 +94,7 @@ impl<'a> StyleView<'a> {
 
     #[inline(always)]
     pub(crate) fn layout(&self) -> nativeview_tables::tables::LayoutRef<'_> {
-        let words: &[Word; 28] = match &self.source {
+        let words: &[Word; nativeview_tables::tables::LAYOUT_WORDS] = match &self.source {
             LayoutSource::Direct(w) => w,
             LayoutSource::Responsive(r) => &r.layout_words,
         };

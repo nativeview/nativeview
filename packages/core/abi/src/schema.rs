@@ -11,6 +11,7 @@ use crate::display_cutout::{DisplayCutoutEdge, DisplayCutoutKind, NvDisplayCutou
 use crate::event::{
     DragDropEvent, InteractionEvent, LayoutEvent, NvEvent, NvEventBatch, RawEventBytes,
     ScrollEvent, DRAG_ABI_CONSTS, EVENT_ABI_CONSTS, EVENT_FLAG_ABI_CONSTS, POINTER_ABI_CONSTS,
+    SCROLL_SNAP_ABI_CONSTS,
     NvPointerExt, NvPointerSample,
     EVENT_TABLE_ABI_CONSTS, GESTURE_ABI_CONSTS, GestureEventKind, NvGesturePhase, NvGestureTouch,
     NvGestureTouchPhase, NvPanExt, NvTrackpadPhase,
@@ -357,6 +358,7 @@ concat_abi_slices!(CORE_CONSTS: [AbiConstDescriptor] = [
     BATCH_ABI_CONSTS,
     TABLE_ABI_CONSTS,
     EVENT_ABI_CONSTS,
+    SCROLL_SNAP_ABI_CONSTS,
     EVENT_FLAG_ABI_CONSTS,
     EVENT_TABLE_ABI_CONSTS,
     DRAG_ABI_CONSTS,

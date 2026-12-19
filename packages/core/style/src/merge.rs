@@ -22,10 +22,13 @@ use nativeview_tables::shape::{BoxShape, DimCoord};
 
 impl TypedStyle {
     #[inline]
-    pub(crate) const fn any_layout(&self) -> bool {
+    pub(crate) fn any_layout(&self) -> bool {
         !self.layout_mask.is_empty()
             || self.flex_wrap.is_some()
             || (self.layout_ext_mask.bits() & E_LAYOUT_TABLE_BITS) != 0
+            || self.extra.as_deref().is_some_and(|e| {
+                e.scroll_snap_align.is_some() || e.scroll_snap_stop.is_some()
+            })
     }
 
     #[inline]
@@ -219,6 +222,14 @@ impl TypedStyle {
         if let Some(v) = other_ex.overscroll_behavior_y { dst.overscroll_behavior_y = Some(v); }
         if let Some(v) = other_ex.overflow_anchor { dst.overflow_anchor = Some(v); }
         if let Some(v) = other_ex.fading_edge_length { dst.fading_edge_length = Some(v); }
+        if let Some(v) = other_ex.scroll_snap_axis { dst.scroll_snap_axis = Some(v); }
+        if let Some(v) = other_ex.scroll_snap_strictness { dst.scroll_snap_strictness = Some(v); }
+        if let Some(v) = other_ex.scroll_padding_top { dst.scroll_padding_top = Some(v); }
+        if let Some(v) = other_ex.scroll_padding_right { dst.scroll_padding_right = Some(v); }
+        if let Some(v) = other_ex.scroll_padding_bottom { dst.scroll_padding_bottom = Some(v); }
+        if let Some(v) = other_ex.scroll_padding_left { dst.scroll_padding_left = Some(v); }
+        if let Some(v) = other_ex.scroll_snap_align { dst.scroll_snap_align = Some(v); }
+        if let Some(v) = other_ex.scroll_snap_stop { dst.scroll_snap_stop = Some(v); }
         if let Some(v) = other_ex.transform { dst.transform = Some(v); }
         if let Some(ref v) = other_ex.background_fill { dst.background_fill = Some(v.clone()); }
         if let Some(ref v) = other_ex.clip_path { dst.clip_path = Some(v.clone()); }

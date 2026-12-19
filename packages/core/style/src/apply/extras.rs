@@ -16,7 +16,8 @@ use crate::mask::overrides::{
     StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_SHADOWS,
     OVERRIDE_CAPTURE_MODE, OVERRIDE_CLIP_PATH, OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH,
     OVERRIDE_IS_GROUP, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y,
-    OVERRIDE_HIT_OUTSET, OVERRIDE_POINTER_EVENTS, OVERRIDE_TOUCH_ACTION,
+    OVERRIDE_HIT_OUTSET, OVERRIDE_POINTER_EVENTS, OVERRIDE_SCROLL_PADDING,
+    OVERRIDE_SCROLL_SNAP_AXIS, OVERRIDE_SCROLL_SNAP_STRICTNESS, OVERRIDE_TOUCH_ACTION,
 };
 use crate::{pack_media_query, AnchorStyle, TypedStyle};
 
@@ -224,6 +225,12 @@ impl TypedStyle {
                 || e.overscroll_behavior_y.is_some()
                 || e.overflow_anchor.is_some()
                 || e.fading_edge_length.is_some()
+                || e.scroll_snap_axis.is_some()
+                || e.scroll_snap_strictness.is_some()
+                || e.scroll_padding_top.is_some()
+                || e.scroll_padding_right.is_some()
+                || e.scroll_padding_bottom.is_some()
+                || e.scroll_padding_left.is_some()
             {
                 self.apply_scroll_extras(tx, node, overrides);
             }
@@ -277,7 +284,28 @@ impl TypedStyle {
         let write_fe = extra
             .fading_edge_length
             .filter(|_| ov_extra & OVERRIDE_FADING_EDGE_LENGTH == 0);
-        if write_ox.is_none() && write_oy.is_none() && write_oa.is_none() && write_fe.is_none() {
+        let write_sa = extra
+            .scroll_snap_axis
+            .filter(|_| ov_extra & OVERRIDE_SCROLL_SNAP_AXIS == 0);
+        let write_ss = extra
+            .scroll_snap_strictness
+            .filter(|_| ov_extra & OVERRIDE_SCROLL_SNAP_STRICTNESS == 0);
+        let allow_sp = ov_extra & OVERRIDE_SCROLL_PADDING == 0;
+        let write_spt = extra.scroll_padding_top.filter(|_| allow_sp);
+        let write_spr = extra.scroll_padding_right.filter(|_| allow_sp);
+        let write_spb = extra.scroll_padding_bottom.filter(|_| allow_sp);
+        let write_spl = extra.scroll_padding_left.filter(|_| allow_sp);
+        if write_ox.is_none()
+            && write_oy.is_none()
+            && write_oa.is_none()
+            && write_fe.is_none()
+            && write_sa.is_none()
+            && write_ss.is_none()
+            && write_spt.is_none()
+            && write_spr.is_none()
+            && write_spb.is_none()
+            && write_spl.is_none()
+        {
             return;
         }
         let derived_axes = (!tx.store().has::<Scroll>(node)).then(|| {
@@ -299,6 +327,12 @@ impl TypedStyle {
             if let Some(oy) = write_oy { sc = sc.overscroll_behavior_y(oy); }
             if let Some(oa) = write_oa { sc = sc.overflow_anchor(oa); }
             if let Some(fe) = write_fe { sc = sc.fading_edge_length(fe); }
+            if let Some(sa) = write_sa { sc = sc.scroll_snap_axis(sa); }
+            if let Some(ss) = write_ss { sc = sc.scroll_snap_strictness(ss); }
+            if let Some(v) = write_spt { sc = sc.scroll_padding_top(v); }
+            if let Some(v) = write_spr { sc = sc.scroll_padding_right(v); }
+            if let Some(v) = write_spb { sc = sc.scroll_padding_bottom(v); }
+            if let Some(v) = write_spl { sc = sc.scroll_padding_left(v); }
             let _ = sc;
         }
     }

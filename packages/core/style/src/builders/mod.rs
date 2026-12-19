@@ -17,7 +17,8 @@ use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
     BoxShadow, FontStyle, Isolation, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
-    HitOutset, PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, TextTransform, TouchAction,
+    HitOutset, PointerCaptureMode, PointerEvents, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop,
+    ScrollSnapStrictness, TextAlign, TextDecoration, TextTransform, TouchAction,
     UserSelect, Visibility, WhiteSpace,
 };
 
@@ -376,6 +377,148 @@ impl TypedStyle {
     pub fn overflow_anchor(mut self, mode: OverflowAnchor) -> Self {
         self.extra_mut().overflow_anchor = Some(mode);
         self
+    }
+
+    /// Sets `Scroll::scroll_snap_axis` (`None`, `X`, `Y`, `Both`).
+    pub fn scroll_snap_axis(mut self, axis: ScrollSnapAxis) -> Self {
+        self.extra_mut().scroll_snap_axis = Some(axis);
+        self
+    }
+
+    /// Disables item-level scroll snapping (`scroll-snap-type: none`).
+    pub fn scroll_snap_none(self) -> Self {
+        self.scroll_snap_axis(ScrollSnapAxis::None)
+    }
+
+    /// Enables horizontal item-level scroll snapping (`scroll-snap-type: x ...`).
+    pub fn scroll_snap_x(self) -> Self {
+        self.scroll_snap_axis(ScrollSnapAxis::X)
+    }
+
+    /// Enables vertical item-level scroll snapping (`scroll-snap-type: y ...`).
+    pub fn scroll_snap_y(self) -> Self {
+        self.scroll_snap_axis(ScrollSnapAxis::Y)
+    }
+
+    /// Enables dual-axis item-level scroll snapping (`scroll-snap-type: both ...`).
+    pub fn scroll_snap_both(self) -> Self {
+        self.scroll_snap_axis(ScrollSnapAxis::Both)
+    }
+
+    /// Sets `Scroll::scroll_snap_strictness` (`Proximity` or `Mandatory`).
+    pub fn scroll_snap_strictness(mut self, strictness: ScrollSnapStrictness) -> Self {
+        self.extra_mut().scroll_snap_strictness = Some(strictness);
+        self
+    }
+
+    /// Sets scroll-snap strictness to `Mandatory`.
+    pub fn scroll_snap_mandatory(self) -> Self {
+        self.scroll_snap_strictness(ScrollSnapStrictness::Mandatory)
+    }
+
+    /// Sets scroll-snap strictness to `Proximity`.
+    pub fn scroll_snap_proximity(self) -> Self {
+        self.scroll_snap_strictness(ScrollSnapStrictness::Proximity)
+    }
+
+    #[inline]
+    fn sanitize_scroll_pad(px: f32) -> u16 {
+        Self::sanitize(px).clamp(0.0, u16::MAX as f32).round() as u16
+    }
+
+    /// Sets uniform scroll padding on all four edges (`scroll-padding`).
+    pub fn scroll_padding(mut self, px: f32) -> Self {
+        let v = Self::sanitize_scroll_pad(px);
+        let ex = self.extra_mut();
+        ex.scroll_padding_top = Some(v);
+        ex.scroll_padding_right = Some(v);
+        ex.scroll_padding_bottom = Some(v);
+        ex.scroll_padding_left = Some(v);
+        self
+    }
+
+    /// Sets horizontal scroll padding (`scroll-padding-left` and `scroll-padding-right`).
+    pub fn scroll_padding_x(mut self, px: f32) -> Self {
+        let v = Self::sanitize_scroll_pad(px);
+        let ex = self.extra_mut();
+        ex.scroll_padding_left = Some(v);
+        ex.scroll_padding_right = Some(v);
+        self
+    }
+
+    /// Sets vertical scroll padding (`scroll-padding-top` and `scroll-padding-bottom`).
+    pub fn scroll_padding_y(mut self, px: f32) -> Self {
+        let v = Self::sanitize_scroll_pad(px);
+        let ex = self.extra_mut();
+        ex.scroll_padding_top = Some(v);
+        ex.scroll_padding_bottom = Some(v);
+        self
+    }
+
+    /// Sets `scroll-padding-top` in logical pixels.
+    pub fn scroll_padding_top(mut self, px: f32) -> Self {
+        self.extra_mut().scroll_padding_top = Some(Self::sanitize_scroll_pad(px));
+        self
+    }
+
+    /// Sets `scroll-padding-right` in logical pixels.
+    pub fn scroll_padding_right(mut self, px: f32) -> Self {
+        self.extra_mut().scroll_padding_right = Some(Self::sanitize_scroll_pad(px));
+        self
+    }
+
+    /// Sets `scroll-padding-bottom` in logical pixels.
+    pub fn scroll_padding_bottom(mut self, px: f32) -> Self {
+        self.extra_mut().scroll_padding_bottom = Some(Self::sanitize_scroll_pad(px));
+        self
+    }
+
+    /// Sets `scroll-padding-left` in logical pixels.
+    pub fn scroll_padding_left(mut self, px: f32) -> Self {
+        self.extra_mut().scroll_padding_left = Some(Self::sanitize_scroll_pad(px));
+        self
+    }
+
+    /// Sets child `Layout::scroll_snap_align`.
+    pub fn scroll_snap_align(mut self, align: ScrollSnapAlign) -> Self {
+        self.extra_mut().scroll_snap_align = Some(align);
+        self
+    }
+
+    /// Sets child `scroll-snap-align: start`.
+    pub fn snap_start(self) -> Self {
+        self.scroll_snap_align(ScrollSnapAlign::Start)
+    }
+
+    /// Sets child `scroll-snap-align: center`.
+    pub fn snap_center(self) -> Self {
+        self.scroll_snap_align(ScrollSnapAlign::Center)
+    }
+
+    /// Sets child `scroll-snap-align: end`.
+    pub fn snap_end(self) -> Self {
+        self.scroll_snap_align(ScrollSnapAlign::End)
+    }
+
+    /// Sets child `scroll-snap-align: none`.
+    pub fn snap_align_none(self) -> Self {
+        self.scroll_snap_align(ScrollSnapAlign::None)
+    }
+
+    /// Sets child `Layout::scroll_snap_stop`.
+    pub fn scroll_snap_stop(mut self, stop: ScrollSnapStop) -> Self {
+        self.extra_mut().scroll_snap_stop = Some(stop);
+        self
+    }
+
+    /// Sets child `scroll-snap-stop: always`.
+    pub fn snap_always(self) -> Self {
+        self.scroll_snap_stop(ScrollSnapStop::Always)
+    }
+
+    /// Sets child `scroll-snap-stop: normal`.
+    pub fn snap_normal(self) -> Self {
+        self.scroll_snap_stop(ScrollSnapStop::Normal)
     }
 
     // --- Responsive visibility & `@media` style rules ---

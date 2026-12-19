@@ -12,7 +12,8 @@ use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{
     AnchorPlacement, AnchorSizeMatch, BoxShadow, Isolation, OverflowAnchor, OverscrollBehavior,
-    HitOutset, PointerCaptureMode, TouchAction,
+    HitOutset, PointerCaptureMode, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop,
+    ScrollSnapStrictness, TouchAction,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -89,6 +90,22 @@ pub struct TypedStyleExtra {
     pub overflow_anchor: Option<OverflowAnchor>,
     /// Scroll container fading-edge length in logical pixels (`0.0` = disabled).
     pub fading_edge_length: Option<f32>,
+    /// Scroll container item-level snap axes (`scroll-snap-type` axis component).
+    pub scroll_snap_axis: Option<ScrollSnapAxis>,
+    /// Scroll container snap strictness (`scroll-snap-type` strictness component).
+    pub scroll_snap_strictness: Option<ScrollSnapStrictness>,
+    /// Scroll container snapport top inset in logical pixels (`scroll-padding-top`).
+    pub scroll_padding_top: Option<u16>,
+    /// Scroll container snapport right inset in logical pixels (`scroll-padding-right`).
+    pub scroll_padding_right: Option<u16>,
+    /// Scroll container snapport bottom inset in logical pixels (`scroll-padding-bottom`).
+    pub scroll_padding_bottom: Option<u16>,
+    /// Scroll container snapport left inset in logical pixels (`scroll-padding-left`).
+    pub scroll_padding_left: Option<u16>,
+    /// Child item scroll-snap alignment (`scroll-snap-align`).
+    pub scroll_snap_align: Option<ScrollSnapAlign>,
+    /// Child item scroll-snap stop behavior (`scroll-snap-stop`).
+    pub scroll_snap_stop: Option<ScrollSnapStop>,
     pub(crate) layout_ext: Option<Arc<LayoutExt>>,
     /// Explicit 2D affine transform (translate, scale, rotate, origin).
     pub transform: Option<Transform2D>,
@@ -136,6 +153,14 @@ impl TypedStyleExtra {
             && self.overscroll_behavior_y.is_none()
             && self.overflow_anchor.is_none()
             && self.fading_edge_length.is_none()
+            && self.scroll_snap_axis.is_none()
+            && self.scroll_snap_strictness.is_none()
+            && self.scroll_padding_top.is_none()
+            && self.scroll_padding_right.is_none()
+            && self.scroll_padding_bottom.is_none()
+            && self.scroll_padding_left.is_none()
+            && self.scroll_snap_align.is_none()
+            && self.scroll_snap_stop.is_none()
             && self.layout_ext.is_none()
             && self.transform.is_none()
             && self.background_fill.is_none()

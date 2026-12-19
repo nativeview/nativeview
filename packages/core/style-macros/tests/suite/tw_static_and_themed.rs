@@ -588,3 +588,64 @@ fn tw_3d_transform_utilities_lower_to_typed_style_and_state_rules() {
     let pv = nativeview_store::RowPatchView::from_words(&words).unwrap();
     assert_eq!(pv.get_prop(Transform::ROTATE_Y), Some(0.0));
 }
+
+#[test]
+fn tw_scroll_snap_utilities_lower_and_apply_to_scroll_and_layout() {
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_tables::tables::{
+        Layout, Scroll, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness,
+    };
+
+    let container = tw!("overflow-x-auto snap-x snap-mandatory scroll-px-4 scroll-pt-2")
+        .resolve(&ThemeValues::light(), &StyleEnv::default());
+    let item = tw!("snap-center snap-always")
+        .resolve(&ThemeValues::light(), &StyleEnv::default());
+    let prox = tw!("overflow-y-auto snap-y snap-proximity scroll-p-3")
+        .resolve(&ThemeValues::light(), &StyleEnv::default());
+    let none_item = tw!("snap-align-none snap-normal")
+        .resolve(&ThemeValues::light(), &StyleEnv::default());
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (c_id, i_id, p_id) = {
+        let mut tx = store.tx();
+        let c = tx.create();
+        let i = tx.create();
+        let p = tx.create();
+        tx.set_children(NodeId::ROOT, &[c, p]);
+        tx.set_children(c, &[i]);
+        container.apply_to_tx(&mut tx, c);
+        item.apply_to_tx(&mut tx, i);
+        prox.apply_to_tx(&mut tx, p);
+        tx.commit_into(&mut changes);
+        (c, i, p)
+    };
+
+    let sc = store.row::<Scroll>(c_id);
+    assert_eq!(sc.scroll_snap_axis(), ScrollSnapAxis::X);
+    assert_eq!(sc.scroll_snap_strictness(), ScrollSnapStrictness::Mandatory);
+    assert_eq!(sc.scroll_padding_left(), 16);
+    assert_eq!(sc.scroll_padding_right(), 16);
+    assert_eq!(sc.scroll_padding_top(), 8);
+    assert_eq!(sc.scroll_padding_bottom(), 0);
+
+    let lay = store.row::<Layout>(i_id);
+    assert_eq!(lay.scroll_snap_align(), ScrollSnapAlign::Center);
+    assert_eq!(lay.scroll_snap_stop(), ScrollSnapStop::Always);
+
+    let sp = store.row::<Scroll>(p_id);
+    assert_eq!(sp.scroll_snap_axis(), ScrollSnapAxis::Y);
+    assert_eq!(sp.scroll_snap_strictness(), ScrollSnapStrictness::Proximity);
+    assert_eq!(sp.scroll_padding_top(), 12);
+    assert_eq!(sp.scroll_padding_bottom(), 12);
+
+    // Clearing/overwriting child snap resets back to defaults.
+    {
+        let mut tx = store.tx();
+        none_item.apply_to_tx(&mut tx, i_id);
+        tx.commit_into(&mut changes);
+    }
+    let lay2 = store.row::<Layout>(i_id);
+    assert_eq!(lay2.scroll_snap_align(), ScrollSnapAlign::None);
+    assert_eq!(lay2.scroll_snap_stop(), ScrollSnapStop::Normal);
+}

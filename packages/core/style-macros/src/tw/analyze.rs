@@ -431,6 +431,10 @@ fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::Filter { .. }
         | UtilityDecl::Overflow { .. }
         | UtilityDecl::Overscroll { .. }
+        | UtilityDecl::ScrollSnapAxis(_)
+        | UtilityDecl::ScrollSnapStrictness(_)
+        | UtilityDecl::ScrollSnapAlign(_)
+        | UtilityDecl::ScrollSnapStop(_)
         | UtilityDecl::Cursor(_)
         | UtilityDecl::PointerEvents(_)
         | UtilityDecl::TouchAction(_)
@@ -458,6 +462,7 @@ fn utility_is_static(u: &UtilityDecl) -> bool {
         }
         UtilityDecl::Gap { value, .. }
         | UtilityDecl::Padding { value, .. }
+        | UtilityDecl::ScrollPadding { value, .. }
         | UtilityDecl::Margin { value, .. } => spacing_is_static(value),
         UtilityDecl::Size { value, .. }
         | UtilityDecl::Translate { value, .. }

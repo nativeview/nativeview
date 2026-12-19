@@ -132,7 +132,7 @@ impl<'s> LayoutView<'s> {
                 (LayoutSource::Responsive(r), base, tf)
             }
             None => {
-                let raw = self.store.words(id, NvLayout::slot()).and_then(|w| w.first_chunk::<28>());
+                let raw = self.store.words(id, NvLayout::slot()).and_then(|w| w.first_chunk::<{ nativeview_tables::tables::LAYOUT_WORDS }>());
                 let layout = raw.map(|w| self.store.row_from_words::<NvLayout>(w));
                 let base = EffectiveBox::from_layout(self.store, id, layout, false);
                 let tf = super::transform_cb::has_store_transform(self.store, id);

@@ -73,6 +73,17 @@ nativeview_abi_macros::abi_consts! {
 }
 
 nativeview_abi_macros::abi_consts! {
+    pub(crate) const SCROLL_SNAP_ABI_CONSTS;
+
+    /// Numerator of the proximity scroll-snap snapport ratio (`30 / 100 = 0.30`).
+    pub const NV_SCROLL_SNAP_PROXIMITY_RATIO_NUM: u32 = 30;
+    /// Denominator of the proximity scroll-snap snapport ratio (`30 / 100 = 0.30`).
+    pub const NV_SCROLL_SNAP_PROXIMITY_RATIO_DEN: u32 = 100;
+    /// Maximum proximity scroll-snap capture distance in logical pixels (`200 px`).
+    pub const NV_SCROLL_SNAP_PROXIMITY_MAX_PX: u32 = 200;
+}
+
+nativeview_abi_macros::abi_consts! {
     pub(crate) const EVENT_TABLE_ABI_CONSTS;
 
     /// Canonical compile-time table key for `Interaction` (`nv.interaction`).

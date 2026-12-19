@@ -90,7 +90,11 @@ fn derive_nv_abi_handles_downstream_struct_union_and_signed_enum() {
 fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     let core = core_abi_descriptor();
     assert_eq!(core.namespace, Some("NvCoreAbi"));
-    assert_eq!(core.consts.len(), 129);
+    assert_eq!(core.consts.len(), 132);
+    assert!(core
+        .consts
+        .iter()
+        .any(|c| c.name == "NV_SCROLL_SNAP_PROXIMITY_RATIO_NUM" && c.value == 30));
     assert!(core
         .consts
         .iter()

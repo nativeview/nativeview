@@ -4,7 +4,8 @@
 use crate::classes::layout::parse_size_value;
 use crate::classes::parse_util::{decode_tailwind_underscores, parse_strict_non_neg_f32};
 use crate::classes::utility::{
-    AnimationPreset, Axis2D, CursorValue, EasingKind, OverflowKind, OverscrollKind, ShadowKind,
+    AnimationPreset, Axis2D, CursorValue, EasingKind, OverflowKind, OverscrollKind,
+    ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, ShadowKind,
     SizeValue, TouchActionKind, TransformOrigin, TransitionPreset, UtilityDecl, VisibilityKind,
 };
 use crate::error::StyleSyntaxError;
@@ -236,6 +237,21 @@ fn try_parse_overflow(raw: &str) -> Option<UtilityDecl> {
     }
     if let Some(r) = raw.strip_prefix("overscroll-") {
         return parse_os(r).map(|kind| UtilityDecl::Overscroll { axis: Axis2D::Both, kind });
+    }
+    match raw {
+        "snap-none" => return Some(UtilityDecl::ScrollSnapAxis(ScrollSnapAxis::None)),
+        "snap-x" => return Some(UtilityDecl::ScrollSnapAxis(ScrollSnapAxis::X)),
+        "snap-y" => return Some(UtilityDecl::ScrollSnapAxis(ScrollSnapAxis::Y)),
+        "snap-both" => return Some(UtilityDecl::ScrollSnapAxis(ScrollSnapAxis::Both)),
+        "snap-mandatory" => return Some(UtilityDecl::ScrollSnapStrictness(ScrollSnapStrictness::Mandatory)),
+        "snap-proximity" => return Some(UtilityDecl::ScrollSnapStrictness(ScrollSnapStrictness::Proximity)),
+        "snap-start" => return Some(UtilityDecl::ScrollSnapAlign(ScrollSnapAlign::Start)),
+        "snap-center" => return Some(UtilityDecl::ScrollSnapAlign(ScrollSnapAlign::Center)),
+        "snap-end" => return Some(UtilityDecl::ScrollSnapAlign(ScrollSnapAlign::End)),
+        "snap-align-none" => return Some(UtilityDecl::ScrollSnapAlign(ScrollSnapAlign::None)),
+        "snap-normal" => return Some(UtilityDecl::ScrollSnapStop(ScrollSnapStop::Normal)),
+        "snap-always" => return Some(UtilityDecl::ScrollSnapStop(ScrollSnapStop::Always)),
+        _ => {}
     }
     None
 }

@@ -71,7 +71,7 @@ impl MediaBreakpoints {
 }
 
 const _: () = {
-    assert!(NvLayout::DESC.defaults.len() == 28);
+    assert!(NvLayout::DESC.defaults.len() == nativeview_tables::tables::LAYOUT_WORDS);
     assert!(GridItem::DESC.defaults.len() == 2);
     assert!(TransformTable::DESC.defaults.len() == nativeview_tables::tables::TRANSFORM_WORDS);
 };
@@ -82,7 +82,7 @@ const _: () = {
 #[derive(Clone, Copy)]
 pub(crate) struct ResolvedResponsiveStyle {
     pub(crate) show_on_hidden: bool,
-    pub(crate) layout_words: [Word; 28],
+    pub(crate) layout_words: [Word; nativeview_tables::tables::LAYOUT_WORDS],
     pub(crate) border_width: f32,
     pub(crate) overflow_x: NvOverflow,
     pub(crate) overflow_y: NvOverflow,
@@ -97,7 +97,7 @@ pub(crate) struct ResolvedResponsiveStyle {
 impl ResolvedResponsiveStyle {
     #[inline]
     fn from_store_base(store: &NodeStore, id: NodeId) -> Self {
-        let mut layout_words = [0u32; 28];
+        let mut layout_words = [0u32; nativeview_tables::tables::LAYOUT_WORDS];
         store.copy_row_words::<NvLayout>(id, &mut layout_words);
         let vis = store.row::<Visual>(id);
         let (grid_template_columns, grid_template_rows) = store
@@ -127,7 +127,7 @@ impl ResolvedResponsiveStyle {
 
     #[inline]
     fn hidden_only() -> Self {
-        let mut layout_words = [0u32; 28];
+        let mut layout_words = [0u32; nativeview_tables::tables::LAYOUT_WORDS];
         layout_words.copy_from_slice(NvLayout::DESC.defaults);
         let mut grid_item_words = [0u32; 2];
         grid_item_words.copy_from_slice(GridItem::DESC.defaults);

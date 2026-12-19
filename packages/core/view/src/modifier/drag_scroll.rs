@@ -11,11 +11,12 @@ use nativeview_reactive::{
 use nativeview_store::{NodeId, NvTable};
 use nativeview_style::{
     OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X,
-    OVERRIDE_OVERSCROLL_Y,
+    OVERRIDE_OVERSCROLL_Y, OVERRIDE_SCROLL_PADDING, OVERRIDE_SCROLL_SNAP_AXIS,
+    OVERRIDE_SCROLL_SNAP_STRICTNESS,
 };
 use nativeview_tables::tables::{
     DragAcceptMask, DragDrop, DropEffect, MaintainVisibleContentPosition, OverflowAnchor,
-    OverscrollBehavior, Scroll, ScrollAxes, Scrollbars,
+    OverscrollBehavior, Scroll, ScrollAxes, ScrollSnapAxis, ScrollSnapStrictness, Scrollbars,
 };
 
 use crate::context::{with_mount_cx, MountCx};
@@ -128,6 +129,18 @@ pub struct ScrollProps {
     pub maintain_visible_content_position: Option<OptProp<MaintainVisibleContentPosition>>,
     /// Scroll container fading-edge length in logical pixels (`0.0` = disabled).
     pub fading_edge_length: Option<Prop<f32>>,
+    /// Active item-level scroll-snap axes (`None`, `X`, `Y`, `Both`).
+    pub scroll_snap_axis: Option<Prop<ScrollSnapAxis>>,
+    /// Scroll-snap strictness (`Proximity`, `Mandatory`).
+    pub scroll_snap_strictness: Option<Prop<ScrollSnapStrictness>>,
+    /// Scroll-snap snapport top inset in logical pixels.
+    pub scroll_padding_top: Option<Prop<f32>>,
+    /// Scroll-snap snapport right inset in logical pixels.
+    pub scroll_padding_right: Option<Prop<f32>>,
+    /// Scroll-snap snapport bottom inset in logical pixels.
+    pub scroll_padding_bottom: Option<Prop<f32>>,
+    /// Scroll-snap snapport left inset in logical pixels.
+    pub scroll_padding_left: Option<Prop<f32>>,
     /// Automatically persist and restore this scroll container's `(x, y)` offset in `StateSlab`.
     ///
     /// Enabled by default (`None` => `true`); call [`.restore_scroll(false)`](Self::restore_scroll)
@@ -208,6 +221,58 @@ impl ScrollProps {
         self
     }
 
+    /// Sets item-level scroll-snap axes (`None`, `X`, `Y`, `Both`).
+    #[inline]
+    pub fn scroll_snap_axis<M>(mut self, v: impl IntoProp<ScrollSnapAxis, M>) -> Self {
+        self.scroll_snap_axis = Some(v.into_prop());
+        self
+    }
+
+    /// Sets item-level scroll-snap strictness (`Proximity`, `Mandatory`).
+    #[inline]
+    pub fn scroll_snap_strictness<M>(mut self, v: impl IntoProp<ScrollSnapStrictness, M>) -> Self {
+        self.scroll_snap_strictness = Some(v.into_prop());
+        self
+    }
+
+    /// Sets uniform scroll-snap snapport padding on all four edges in logical pixels.
+    #[inline]
+    pub fn scroll_padding(mut self, px: f32) -> Self {
+        self.scroll_padding_top = Some(Prop::Static(px));
+        self.scroll_padding_right = Some(Prop::Static(px));
+        self.scroll_padding_bottom = Some(Prop::Static(px));
+        self.scroll_padding_left = Some(Prop::Static(px));
+        self
+    }
+
+    /// Sets `scroll-padding-top` in logical pixels.
+    #[inline]
+    pub fn scroll_padding_top<M>(mut self, v: impl IntoProp<f32, M>) -> Self {
+        self.scroll_padding_top = Some(v.into_prop());
+        self
+    }
+
+    /// Sets `scroll-padding-right` in logical pixels.
+    #[inline]
+    pub fn scroll_padding_right<M>(mut self, v: impl IntoProp<f32, M>) -> Self {
+        self.scroll_padding_right = Some(v.into_prop());
+        self
+    }
+
+    /// Sets `scroll-padding-bottom` in logical pixels.
+    #[inline]
+    pub fn scroll_padding_bottom<M>(mut self, v: impl IntoProp<f32, M>) -> Self {
+        self.scroll_padding_bottom = Some(v.into_prop());
+        self
+    }
+
+    /// Sets `scroll-padding-left` in logical pixels.
+    #[inline]
+    pub fn scroll_padding_left<M>(mut self, v: impl IntoProp<f32, M>) -> Self {
+        self.scroll_padding_left = Some(v.into_prop());
+        self
+    }
+
     /// Enables or disables automatic `StateSlab` scroll-offset persistence and restoration.
     ///
     /// Enabled by default (`true`). Pass `false` for containers that manage semantic scroll
@@ -233,6 +298,19 @@ impl Modifier for ScrollProps {
         }
         if self.fading_edge_length.is_some() {
             extra |= OVERRIDE_FADING_EDGE_LENGTH;
+        }
+        if self.scroll_snap_axis.is_some() {
+            extra |= OVERRIDE_SCROLL_SNAP_AXIS;
+        }
+        if self.scroll_snap_strictness.is_some() {
+            extra |= OVERRIDE_SCROLL_SNAP_STRICTNESS;
+        }
+        if self.scroll_padding_top.is_some()
+            || self.scroll_padding_right.is_some()
+            || self.scroll_padding_bottom.is_some()
+            || self.scroll_padding_left.is_some()
+        {
+            extra |= OVERRIDE_SCROLL_PADDING;
         }
         if extra != 0 {
             cx.mark_style_override(node, |m| {
@@ -272,6 +350,31 @@ impl Modifier for ScrollProps {
         bind_prop(cx, node, self.fading_edge_length, |tx, n, v| {
             let safe = if v.is_finite() { v.max(0.0) } else { 0.0 };
             tx.edit::<Scroll>(n).fading_edge_length(safe);
+        });
+        bind_prop(cx, node, self.scroll_snap_axis, |tx, n, v| {
+            tx.edit::<Scroll>(n).scroll_snap_axis(v);
+        });
+        bind_prop(cx, node, self.scroll_snap_strictness, |tx, n, v| {
+            tx.edit::<Scroll>(n).scroll_snap_strictness(v);
+        });
+        fn to_u16_pad(v: f32) -> u16 {
+            if v.is_finite() {
+                v.clamp(0.0, u16::MAX as f32).round() as u16
+            } else {
+                0
+            }
+        }
+        bind_prop(cx, node, self.scroll_padding_top, |tx, n, v| {
+            tx.edit::<Scroll>(n).scroll_padding_top(to_u16_pad(v));
+        });
+        bind_prop(cx, node, self.scroll_padding_right, |tx, n, v| {
+            tx.edit::<Scroll>(n).scroll_padding_right(to_u16_pad(v));
+        });
+        bind_prop(cx, node, self.scroll_padding_bottom, |tx, n, v| {
+            tx.edit::<Scroll>(n).scroll_padding_bottom(to_u16_pad(v));
+        });
+        bind_prop(cx, node, self.scroll_padding_left, |tx, n, v| {
+            tx.edit::<Scroll>(n).scroll_padding_left(to_u16_pad(v));
         });
         if self.restore_scroll.unwrap_or(true) {
             let saved_offset = Signal::new((0.0f32, 0.0f32));

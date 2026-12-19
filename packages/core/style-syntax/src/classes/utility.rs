@@ -11,7 +11,8 @@ use crate::span::ByteSpan;
 
 pub use crate::classes::effects::{
     AnimationPreset, Corner, CornerCurveKind, CursorValue, EasingKind, FontFamilyKind,
-    FontSizeValue, LineHeightValue, OverflowKind, OverscrollKind, RadiusValue, ShadowKind,
+    FontSizeValue, LineHeightValue, OverflowKind, OverscrollKind, RadiusValue, ScrollSnapAlign,
+    ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, ShadowKind,
     StrokeWidth, TextAlignKind, TextDecorationKind, TextTransformKind, TouchActionKind,
     TrackingValue, TransformOrigin, TransitionPreset, UserSelectKind, VisibilityKind,
     TextOverflowValue, WhiteSpaceKind, WordBreakKind,
@@ -224,6 +225,21 @@ pub enum UtilityDecl {
         axis: Axis2D,
         /// Overscroll mode.
         kind: OverscrollKind,
+    },
+    /// Scroll-snap container axis (`snap-none`, `snap-x`, `snap-y`, `snap-both`).
+    ScrollSnapAxis(ScrollSnapAxis),
+    /// Scroll-snap container strictness (`snap-mandatory`, `snap-proximity`).
+    ScrollSnapStrictness(ScrollSnapStrictness),
+    /// Scroll-snap child alignment (`snap-start`, `snap-center`, `snap-end`, `snap-align-none`).
+    ScrollSnapAlign(ScrollSnapAlign),
+    /// Scroll-snap child stop behavior (`snap-normal`, `snap-always`).
+    ScrollSnapStop(ScrollSnapStop),
+    /// Scroll-snap container snapport padding (`scroll-p-*`, `scroll-px-*`, `scroll-py-*`, `scroll-pt/pr/pb/pl-*`).
+    ScrollPadding {
+        /// Target edge(s) (`All`, `X`, `Y`, `Top`, `Right`, `Bottom`, `Left`).
+        edge: SpacingEdge,
+        /// Spacing magnitude.
+        value: SpacingValue,
     },
     /// Pointer cursor (`cursor-*`).
     Cursor(CursorValue),
