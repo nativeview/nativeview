@@ -1,0 +1,114 @@
+---
+title: "Getting Started"
+description: "Install NativeView MDX in Rust, Swift, Kotlin, Dart, C++, or TypeScript to compile Markdown/MDX documents into typed ASTs, highlight code, stream LLM output, and search docs."
+order: 1
+---
+
+# Getting Started
+
+`mdx` compiles CommonMark, GFM, fenced directives, and declarative MDX component tags into a strongly typed recursive AST (`Block`, `Inline`, `DirectiveBlock`, `PropValue`), runs incremental streaming Markdown parsing, highlights code blocks, and builds binary full-text search indexes from a single Rust implementation shared across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
+
+## Adding the Dependency
+
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+[dependencies]
+nativeview-mdx = "0.1"
+```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/framework/mdx"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewMdxDirect", package: "mdx"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/framework/mdx/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-mdx-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_mdx_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/framework/mdx/cxx)
+target_link_libraries(my_app PRIVATE nv::mdx_cxx nv::mdx_lib nv::runtime_shared)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/mdx": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+## Quick Start
+
+Compile an MDX document with frontmatter into typed AST blocks, highlight a code snippet, and query an in-memory search index:
+
+<LangTabs>
+
+```rust
+use nativeview_mdx::{Block, SearchIndex, compile_document, highlight_code};
+
+let page = compile_document(
+    "/intro",
+    "intro.mdx",
+    "---\ntitle: Intro\n---\n\n# Welcome\n\nBuild **native** docs.",
+);
+assert_eq!(page.title, "Intro");
+assert!(matches!(page.blocks.first(), Some(Block::Heading { level: 1, .. })));
+
+let lines = highlight_code(Some("rust"), "fn main() {}", &[]);
+assert_eq!(lines.len(), 1);
+
+let index = SearchIndex::build(&[page]);
+let hits = index.query("native", 5);
+assert_eq!(hits[0].route, "/intro");
+```
+
+```swift file=../examples/swift/Sources/MdxSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+## Loading the Module Library
+
+Non-Rust hosts execute the Rust MDX compiler and search engine through the standalone `mdx` module library dynamically linked against `libnv_runtime` (or `nativeview_mdx.wasm` in browsers and Node.js):
+
+- **Swift**: call `MdxModule.load(path:)` (or link the framework and call `MdxModule.linked()`), then construct `MdxClient(transport: router)`.
+- **Kotlin / Android**: call `MdxModule.load()`, then construct `MdxClient(JniNvTransport(runtimeHandle))`.
+- **Dart / Flutter**: call `MdxModule.load(path)` and use `MdxClient.transport(router)` or `MdxClient.resolve(module.library)`.
+- **C++20**: link `nv::mdx_lib` and `nv::runtime_shared` (auto-registers on library load), then construct `nv::hybrid::MdxClient(router)`.
+- **TypeScript / Web**: call `await loadMdxWasm(wasmBytes, router)` and use `loaded.client` or `MdxClient.fromTransport(router)`.

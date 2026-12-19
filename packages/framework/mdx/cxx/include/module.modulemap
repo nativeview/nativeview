@@ -1,0 +1,5 @@
+module MdxHybridAbi [system] {
+  header "nv/mdx/MdxHybridAbi.generated.h"
+  header "nv/mdx/MdxHybridWire.generated.h"
+  export *
+}

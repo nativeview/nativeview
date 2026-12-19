@@ -6361,8 +6361,13 @@ name = "nativeview-graph-layout"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nativeview-abi",
  "nativeview-codec",
+ "nativeview-codegen",
  "nativeview-hash",
+ "nativeview-hybrid-macros",
+ "nativeview-module-build",
+ "nativeview-test-support",
  "nativeview-workspace-hack",
 ]
 
@@ -6677,7 +6682,11 @@ dependencies = [
  "criterion",
  "nativeview-abi",
  "nativeview-abi-macros",
+ "nativeview-codec",
+ "nativeview-codegen",
  "nativeview-engine",
+ "nativeview-hybrid-macros",
+ "nativeview-module-build",
  "nativeview-reactive",
  "nativeview-store",
  "nativeview-tables",
@@ -7098,9 +7107,13 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "limn-hl",
+ "nativeview-abi",
  "nativeview-codec",
+ "nativeview-codegen",
  "nativeview-hash",
+ "nativeview-hybrid-macros",
  "nativeview-island",
+ "nativeview-module-build",
  "nativeview-test-support",
  "nativeview-workspace-hack",
 ]

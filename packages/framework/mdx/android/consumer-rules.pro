@@ -1,0 +1,2 @@
+-keep class io.github.nativeview.hybrid.MdxClient { *; }
+-keep class io.github.nativeview.mdx.MdxModule { *; }

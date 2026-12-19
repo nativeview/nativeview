@@ -17,6 +17,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 # Lean default highlighting subset (13 common languages via direct lazy grammar refs; zero `limn::lang::all()`).
 default = ["highlight-core"]
+# Loadable per-module cdylib/WASM exports (`cargo xtask module build mdx`).
+cdylib = []
 # Core highlighting languages: Rust, Swift, Kotlin, Dart, C/C++, TypeScript, Bash, Diff, TOML,
 # JSON, YAML, SQL, HTML, XML, CSS, Markdown.
 # `limn-hl` gates grammars by pack; only the referenced grammar functions are linked so LTO drops
@@ -41,9 +43,15 @@ highlight-full = [
 
 [dependencies]
 limn-hl = { workspace = true }
+nativeview-abi = { version = "=0.1.0", path = "../../core/abi", default-features = false }
 nativeview-codec = { workspace = true }
 nativeview-hash = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
 nativeview-island = { workspace = true }
+
+[build-dependencies]
+nativeview-codegen = { workspace = true }
+nativeview-module-build = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -58,3 +66,8 @@ nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true
+
+[package.metadata.nativeview]
+spec = "src/spec.rs"
+swift_target = "NativeViewMdxDirect"
+java_package = "io.github.nativeview.mdx"

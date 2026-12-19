@@ -73,9 +73,13 @@
 use std::fmt;
 use std::sync::Arc;
 
+#[macro_use]
+pub mod spec;
+
 pub mod api;
 pub mod ast;
 pub mod codegen;
+pub mod direct;
 mod directive;
 pub mod frontmatter;
 pub mod highlight;
@@ -86,10 +90,20 @@ mod meta_toml;
 pub mod nav;
 pub mod parser;
 pub mod relative_links;
+pub mod runtime_service;
 pub mod search;
 pub mod stream;
 pub mod to_markdown;
 pub mod validate;
+
+#[cfg(all(feature = "cdylib", nv_runtime_module))]
+mod cdylib_exports;
+
+pub use direct::DirectMdxEngine;
+pub use runtime_service::{
+    MdxRuntimeServiceHandle, MdxRuntimeServiceOps, mdx_runtime_service,
+    register_mdx_direct_service, unregister_mdx_direct_service, wire_to_direct_mdx_service,
+};
 
 pub use api::{
     API_INDEX_FILE_NAME, API_INDEX_MAGIC, API_INDEX_VERSION, API_MANIFEST_FILE_NAME, ApiCrate,
@@ -474,4 +488,11 @@ pub fn compile_site_with_validation(
     let site = compile_site(source, options);
     let diagnostics = validate_site(&site, registry);
     (site, diagnostics)
+}
+
+#[cfg(doctest)]
+#[allow(rustdoc::invalid_codeblock_attributes)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    pub struct GettingStartedMdx;
 }
