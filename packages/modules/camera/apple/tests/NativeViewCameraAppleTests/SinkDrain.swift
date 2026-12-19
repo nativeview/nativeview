@@ -54,6 +54,15 @@ final class EventSinkDrainBarrierTests: XCTestCase {
         )
         nv_camera_apple_core_set_event_sink(core.ptr, sink)
 
+        // Lazy init contract: `core_create` + `set_event_sink` defers global observer
+        // registration until the ObjC core is first materialized.
+        NotificationCenter.default.post(name: ProcessInfo.thermalStateDidChangeNotification, object: nil)
+        XCTAssertEqual(state.entered.wait(timeout: .now()), .timedOut)
+
+        // Materialize the lazy ObjC core so `installGlobalObservers` registers the thermal
+        // notification observer and installs `pending_sink`.
+        XCTAssertNotNil(nv_camera_apple_core_objc_handle(core.ptr))
+
         let postDone = DispatchSemaphore(value: 0)
         DispatchQueue.global(qos: .userInitiated).async {
             NotificationCenter.default.post(name: ProcessInfo.thermalStateDidChangeNotification, object: nil)
