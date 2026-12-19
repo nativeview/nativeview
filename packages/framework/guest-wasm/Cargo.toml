@@ -27,12 +27,14 @@ nativeview-ai = { workspace = true }
 nativeview-app-scene = { workspace = true }
 nativeview-assets = { workspace = true }
 nativeview-camera = { workspace = true }
+nativeview-charts = { workspace = true }
 nativeview-clipboard = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-desktop-menu = { workspace = true }
 nativeview-document-extract = { workspace = true }
 nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false }
 nativeview-filesystem = { workspace = true }
+nativeview-gestures = { workspace = true }
 nativeview-gpu-canvas = { workspace = true }
 nativeview-graph-layout = { workspace = true }
 nativeview-haptics = { workspace = true }

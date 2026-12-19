@@ -9,12 +9,12 @@ use nativeview_codec::{ByteReader, ByteSink, ByteWriter, NvDecode, NvEncode, DEF
 use nativeview_guest_wasm::policy::{
     lookup_module_policy, Capability, OriginId, OriginPolicyConfig, OriginPolicyProxy,
     PermissionDecision, PermissionStore, PolicyTier, PostReplyAction, ProxyAction,
-    ORIGIN_POLICY_TABLE, SVC_AI, SVC_APP_SCENE, SVC_ASSETS, SVC_CAMERA, SVC_CLIPBOARD,
-    SVC_DESKTOP_MENU, SVC_DOCUMENT_EXTRACT, SVC_FILESYSTEM, SVC_GPU_CANVAS, SVC_GRAPH_LAYOUT,
-    SVC_HAPTICS, SVC_HTTP, SVC_I18N, SVC_ICONS, SVC_LINKING, SVC_MATH, SVC_MDX, SVC_MEDIA_FIT,
-    SVC_MEDIA_PICKER, SVC_MOTION, SVC_NOTIFICATIONS, SVC_QUERY, SVC_ROUTER, SVC_SECURE_STORE,
-    SVC_SHARE, SVC_SHORTCUTS, SVC_SPLASH, SVC_STORAGE, SVC_SYNC, SVC_SYSTEM_ENV, SVC_TV, SVC_VAULT,
-    SVC_VIDEO, SVC_WEBVIEW, SVC_WEB_AUTH, SVC_WIDGETS,
+    ORIGIN_POLICY_TABLE, SVC_AI, SVC_APP_SCENE, SVC_ASSETS, SVC_CAMERA, SVC_CHARTS, SVC_CLIPBOARD,
+    SVC_DESKTOP_MENU, SVC_DOCUMENT_EXTRACT, SVC_FILESYSTEM, SVC_GESTURES, SVC_GPU_CANVAS,
+    SVC_GRAPH_LAYOUT, SVC_HAPTICS, SVC_HTTP, SVC_I18N, SVC_ICONS, SVC_LINKING, SVC_MATH, SVC_MDX,
+    SVC_MEDIA_FIT, SVC_MEDIA_PICKER, SVC_MOTION, SVC_NOTIFICATIONS, SVC_QUERY, SVC_ROUTER,
+    SVC_SECURE_STORE, SVC_SHARE, SVC_SHORTCUTS, SVC_SPLASH, SVC_STORAGE, SVC_SYNC, SVC_SYSTEM_ENV,
+    SVC_TV, SVC_VAULT, SVC_VIDEO, SVC_WEBVIEW, SVC_WEB_AUTH, SVC_WIDGETS,
 };
 use nativeview_http::HttpRequest;
 use nativeview_storage::spec::{
@@ -43,7 +43,7 @@ fn origin_id_is_128_bit_sha256_hex_and_collision_resistant() {
 
 #[test]
 fn policy_table_covers_all_direct_modules_and_denies_unknown() {
-    assert_eq!(ORIGIN_POLICY_TABLE.len(), 36);
+    assert_eq!(ORIGIN_POLICY_TABLE.len(), 38);
     let mut unique = std::collections::BTreeSet::new();
     for entry in ORIGIN_POLICY_TABLE {
         assert!(
@@ -134,6 +134,8 @@ fn auto_granted_unsupported_and_denied_modules() {
         SVC_SYSTEM_ENV,
         SVC_HAPTICS,
         SVC_SPLASH,
+        SVC_CHARTS,
+        SVC_GESTURES,
         SVC_GRAPH_LAYOUT,
         SVC_ICONS,
         SVC_MEDIA_FIT,

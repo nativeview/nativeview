@@ -75,9 +75,13 @@ pub const SVC_HTTP: u32 = nativeview_http::NV_MOD_HTTP_SERVICE_ID.raw();
 pub const SVC_AI: u32 = nativeview_ai::NV_MOD_AI_SERVICE_ID.raw();
 /// Generated Direct-FFI module interface ID for `assets`.
 pub const SVC_ASSETS: u32 = nativeview_assets::spec::NV_MOD_ASSETS_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `charts`.
+pub const SVC_CHARTS: u32 = nativeview_charts::spec::NV_MOD_CHARTS_SERVICE_ID.raw();
 /// Generated Direct-FFI module interface ID for `document-extract`.
 pub const SVC_DOCUMENT_EXTRACT: u32 =
     nativeview_document_extract::spec::NV_MOD_DOCUMENT_EXTRACT_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `gestures`.
+pub const SVC_GESTURES: u32 = nativeview_gestures::spec::NV_MOD_GESTURES_SERVICE_ID.raw();
 /// Generated Direct-FFI module interface ID for `graph-layout`.
 pub const SVC_GRAPH_LAYOUT: u32 = nativeview_graph_layout::spec::NV_MOD_GRAPH_LAYOUT_SERVICE_ID.raw();
 /// Generated Direct-FFI module interface ID for `icons`.
@@ -180,6 +184,8 @@ pub const ORIGIN_POLICY_TABLE: &[ModulePolicyEntry] = &[
     // Pure in-memory byte extraction is allowed; host-filesystem `extract_file_async` is denied.
     ModulePolicyEntry { interface_id: SVC_DOCUMENT_EXTRACT, module_dir: "document-extract", tier: PolicyTier::Restricted },
     // Pure in-memory computation / UI-helper Rust modules.
+    ModulePolicyEntry { interface_id: SVC_CHARTS, module_dir: "charts", tier: PolicyTier::AutoGranted },
+    ModulePolicyEntry { interface_id: SVC_GESTURES, module_dir: "gestures", tier: PolicyTier::AutoGranted },
     ModulePolicyEntry { interface_id: SVC_GRAPH_LAYOUT, module_dir: "graph-layout", tier: PolicyTier::AutoGranted },
     ModulePolicyEntry { interface_id: SVC_ICONS, module_dir: "icons", tier: PolicyTier::AutoGranted },
     ModulePolicyEntry { interface_id: SVC_MEDIA_FIT, module_dir: "media-fit", tier: PolicyTier::AutoGranted },
