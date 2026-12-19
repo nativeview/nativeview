@@ -198,6 +198,16 @@ function resolveDefaultHttpWasmSource(): _nv.WasmModuleSource | null {
 }
 
 function ensureLazyHttpRegistered(): void {
+  if (
+    _nv.tryAutoLoadNativeModule('nativeview_http', {
+      envVar: 'NV_HTTP_LIB',
+      moduleUrl: import.meta.url,
+      reregisterSymbol: 'nv_mod_http_reregister_runtime',
+      unregisterSymbol: 'nv_mod_http_unregister_runtime',
+    })
+  ) {
+    return;
+  }
   const router = _nv.getDefaultWasmRouter();
   if (router.has(HttpClient.SERVICE_ID)) return;
   router.register(HttpClient.SERVICE_ID, {
