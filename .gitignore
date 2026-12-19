@@ -1,51 +1,29 @@
 # Build artifacts
 # Gradle project caches, wherever a build or test leaves them.
-.gradle/
-/target
-/build
-/cxx/build
-/.dart_tool/
-/pubspec.lock
-build-logic/build/
-gradle/android-runtime/build/
-gradle/build/
-packages/modules/camera/flutter/darwin/nv_camera_vendor/
-packages/core/host-cxx/build/
-packages/core/host-java/build/
-packages/core/host-java/jni/build/
-hosts/*/build/
-packages/backends/*/.build/
-packages/packs/*/.build/
-packages/backends/android/.kotlin/
-packages/backends/android/build/
-packages/backends/compose/.kotlin/
-packages/backends/compose/build/
-packages/backends/flutter/.dart_tool/
-packages/backends/flutter/pubspec.lock
-packages/backends/flutter/build/
-packages/packs/*/.dart_tool/
-packages/packs/*/.kotlin/
-packages/packs/*/pubspec.lock
-packages/packs/*/build/
-packages/modules/*/flutter/.dart_tool/
-packages/modules/*/flutter/pubspec.lock
-packages/modules/*/flutter/build/
-packages/modules/*/dart/.dart_tool/
-packages/modules/*/dart/pubspec.lock
-packages/modules/*/dart/build/
-packages/modules/*/android/.cxx/
-packages/modules/*/android/.kotlin/
-packages/modules/*/android/build/
-packages/modules/*/android/local.properties
-packages/modules/*/compose/.kotlin/
-packages/modules/*/compose/build/
-packages/modules/*/compose/local.properties
-**/*.o
-**/*.a
-**/*.dylib
-**/*.so
-**/*.xcframework
-**/*.profraw
+.gradle
+target
+build
+.build/
+.playwright*
+cxx/build
+.dart_tool
+pubspec.lock
+
+.kotlin
+build
+local.properties
+.build
+.cxx
+Pods
+build-host
+
+nv_camera_vendor/
+*.o
+*.a
+*.dylib
+*.so
+*.xcframework
+*.profraw
 
 # IDE & OS
 .DS_Store
@@ -69,10 +47,7 @@ packages/tools/cache-cdn/wrangler.toml
 /packages/tools/module-build/apple/
 
 # Mobile & desktop shells
-hosts/ios-shell/Pods/
-hosts/ios-shell/*.xcworkspace
 hosts/android-shell/build-host/
-hosts/android-shell/local.properties
 
 # JVM / OpenJ9 crash dumps
 core.*.dmp
@@ -80,7 +55,7 @@ javacore.*.txt
 Snap.*.trc
 hs_err_pid*.log
 
-.build/
 
 # rustc_codegen_js: compiled examples, the backend-built sysroot and logs.
-packages/tools/rustc-codegen-js/build/
+
+
