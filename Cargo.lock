@@ -6583,6 +6583,8 @@ dependencies = [
  "nativeview-http",
  "nativeview-workspace-hack",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wasm-bindgen-test",
 ]
 
 [[package]]

@@ -53,12 +53,12 @@ export function nvHttpBrowserFetch(method, url, headerNames, headerValues, body,
       const res = await globalThis.fetch(url, init);
       if (!followRedirects && res.type === "opaqueredirect") {
         try { await res.body?.cancel(); } catch (_) {}
-        return [res.status || 302, [], [], new Uint8Array(0), res.url || url];
+        return [res.status || 302, [], [], [], 0, res.url || url];
       }
-      let out;
+      const chunks = [];
+      let total = 0;
       if (method === "HEAD" || res.status === 204 || res.status === 304) {
         try { await res.body?.cancel(); } catch (_) {}
-        out = new Uint8Array(0);
       } else {
         const cl = res.headers?.get("content-length");
         if (cl !== null && cl !== undefined) {
@@ -70,8 +70,6 @@ export function nvHttpBrowserFetch(method, url, headerNames, headerValues, body,
         }
         if (res.body && typeof res.body.getReader === "function") {
           const reader = res.body.getReader();
-          const chunks = [];
-          let total = 0;
           for (;;) {
             const { done, value } = await reader.read();
             if (done) break;
@@ -83,19 +81,13 @@ export function nvHttpBrowserFetch(method, url, headerNames, headerValues, body,
             }
             chunks.push(value);
           }
-          if (chunks.length === 0) out = new Uint8Array(0);
-          else if (chunks.length === 1) out = chunks[0];
-          else {
-            out = new Uint8Array(total);
-            let off = 0;
-            for (const c of chunks) { out.set(c, off); off += c.byteLength; }
-          }
         } else {
           const ab = await res.arrayBuffer();
           if (ab.byteLength > maxBytes) {
             throw { code: -7, message: "response body exceeded max_response_bytes" };
           }
-          out = new Uint8Array(ab);
+          total = ab.byteLength;
+          if (total > 0) chunks.push(new Uint8Array(ab));
         }
       }
       const outNames = [];
@@ -103,7 +95,7 @@ export function nvHttpBrowserFetch(method, url, headerNames, headerValues, body,
       if (res.headers && typeof res.headers.forEach === "function") {
         res.headers.forEach((v, k) => { outNames.push(k); outVals.push(v); });
       }
-      return [res.status, outNames, outVals, out, res.url || url];
+      return [res.status, outNames, outVals, chunks, total, res.url || url];
     } catch (e) {
       if (e && typeof e === "object" && typeof e.code === "number") throw e;
       if (timedOut) throw { code: -7, message: "browser fetch timed out" };
@@ -223,7 +215,7 @@ fn decode_ok_response(val: JsValue) -> Result<HttpResponse, NvModStatus> {
         return Err(NvModStatus::Codec);
     }
     let arr: Array = val.dyn_into().map_err(|_| NvModStatus::Codec)?;
-    if arr.length() < 5 {
+    if arr.length() < 6 {
         return Err(NvModStatus::Codec);
     }
     let status_f64 = arr.get(0).as_f64().ok_or(NvModStatus::Codec)?;
@@ -251,14 +243,69 @@ fn decode_ok_response(val: JsValue) -> Result<HttpResponse, NvModStatus> {
         let value = vals.get(i).as_string().ok_or(NvModStatus::Codec)?;
         headers.push(HttpHeader { name, value });
     }
-    let body_arr: Uint8Array = arr.get(3).dyn_into().map_err(|_| NvModStatus::Codec)?;
-    let final_url = arr.get(4).as_string().ok_or(NvModStatus::Codec)?;
+    let chunks_val = arr.get(3);
+    if !Array::is_array(&chunks_val) {
+        return Err(NvModStatus::Codec);
+    }
+    let chunks: Array = chunks_val.dyn_into().map_err(|_| NvModStatus::Codec)?;
+    let total_f64 = arr.get(4).as_f64().ok_or(NvModStatus::Codec)?;
+    if !total_f64.is_finite()
+        || total_f64 < 0.0
+        || total_f64 > f64::from(MAX_RESPONSE_BYTES)
+        || total_f64.fract() != 0.0
+    {
+        return Err(NvModStatus::Codec);
+    }
+    let total = total_f64 as usize;
+    let body = copy_chunks_into_vec(&chunks, total)?;
+    let final_url = arr.get(5).as_string().ok_or(NvModStatus::Codec)?;
     Ok(HttpResponse {
         status,
         headers,
-        body: body_arr.to_vec(),
+        body,
         final_url,
     })
+}
+
+/// Copies every `Uint8Array` chunk in `chunks` directly into one exact-sized WASM `Vec<u8>`
+/// (the single forced JS -> WASM linear-memory copy, avoiding JS chunk concatenation).
+fn copy_chunks_into_vec(chunks: &Array, total: usize) -> Result<Vec<u8>, NvModStatus> {
+    if total == 0 {
+        for i in 0..chunks.length() {
+            let chunk: Uint8Array = chunks.get(i).dyn_into().map_err(|_| NvModStatus::Codec)?;
+            if chunk.byte_length() != 0 {
+                return Err(NvModStatus::Codec);
+            }
+        }
+        return Ok(Vec::new());
+    }
+    let mut body = Vec::<u8>::with_capacity(total);
+    let mut off = 0usize;
+    for i in 0..chunks.length() {
+        let chunk: Uint8Array = chunks.get(i).dyn_into().map_err(|_| NvModStatus::Codec)?;
+        let len = chunk.byte_length() as usize;
+        if len == 0 {
+            continue;
+        }
+        let next = off.checked_add(len).ok_or(NvModStatus::Codec)?;
+        if next > total {
+            return Err(NvModStatus::Codec);
+        }
+        // SAFETY: `body` has capacity `>= total >= next`, and `raw_copy_to_ptr` writes
+        // `len` bytes into `body[off..next]` without reading uninitialized memory.
+        unsafe {
+            chunk.raw_copy_to_ptr(body.as_mut_ptr().add(off));
+        }
+        off = next;
+    }
+    if off != total {
+        return Err(NvModStatus::Codec);
+    }
+    // SAFETY: Every byte in `0..total` was initialized by `raw_copy_to_ptr` above.
+    unsafe {
+        body.set_len(total);
+    }
+    Ok(body)
 }
 
 fn decode_err_status(err: &JsValue) -> NvModStatus {

@@ -105,7 +105,7 @@ pub(crate) use palette::PaletteSheet;
 #[cfg(target_arch = "wasm32")]
 pub use wasm::{
     discard_replay, find_owned_by_id, owned_target, publish_channel, subscribe_channel,
-    ChannelHandler, ChannelSubscription,
+    subscribe_channel_bytes, ChannelHandler, ChannelSubscription,
 };
 
 #[cfg(test)]

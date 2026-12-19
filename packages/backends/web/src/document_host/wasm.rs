@@ -1,9 +1,10 @@
 //! `wasm32` side of [`super`]: the `document.__nvHost` rendezvous record and its retained byte
 //! channels. The cascade (`super::cascade`) and the key dispatcher (`super::keys`) live on it.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
-use js_sys::{Array, Function, Set};
+use js_sys::{Array, Function, Object, Set};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -35,18 +36,32 @@ function nv_channel(h, id) {
   if (!c) h.channels.set(id, (c = { last: undefined, subs: new Set() }));
   return c;
 }
-export function nv_publish(h, id, bytes) {
+export function nv_module_tag() {
+  return Symbol('nvMod');
+}
+export function nv_publish(h, id, bytes, originTag) {
   const c = nv_channel(h, id);
   c.last = bytes;
+  const n = c.subs.size;
+  if (n === 0) return;
+  if (n === 1) {
+    for (const f of c.subs) {
+      if (originTag !== undefined && f.__nvMod === originTag) return;
+      try { f(bytes); } catch (e) { console.error(e); }
+    }
+    return;
+  }
   for (const f of [...c.subs]) {
-    try { f(bytes.slice()); } catch (e) { console.error(e); }
+    if (originTag !== undefined && f.__nvMod === originTag) continue;
+    try { f(bytes); } catch (e) { console.error(e); }
   }
 }
-export function nv_subscribe(h, id, f) {
+export function nv_subscribe(h, id, f, modTag) {
+  if (modTag !== undefined) f.__nvMod = modTag;
   const c = nv_channel(h, id);
   c.subs.add(f);
   if (c.last !== undefined) {
-    try { f(c.last.slice()); } catch (e) { console.error(e); }
+    try { f(c.last); } catch (e) { console.error(e); }
   }
 }
 export function nv_unsubscribe(h, id, f) {
@@ -59,8 +74,9 @@ extern "C" {
 
     fn nv_document_host(doc: &web_sys::Document, version: u32) -> DocumentHost;
     pub(super) fn nv_remove(list: &Array, item: &JsValue);
-    fn nv_publish(host: &DocumentHost, id: u32, bytes: &js_sys::Uint8Array);
-    fn nv_subscribe(host: &DocumentHost, id: u32, f: &Function);
+    fn nv_module_tag() -> JsValue;
+    fn nv_publish(host: &DocumentHost, id: u32, bytes: &js_sys::Uint8Array, origin_tag: &JsValue);
+    fn nv_subscribe(host: &DocumentHost, id: u32, f: &Function, mod_tag: &JsValue);
     fn nv_unsubscribe(host: &DocumentHost, id: u32, f: &Function);
 
     #[wasm_bindgen(method, getter)]
@@ -98,8 +114,74 @@ extern "C" {
     fn set_caps(this: &DocumentHost, value: &Array);
 }
 
+struct LocalSub {
+    sub_id: u64,
+    doc: web_sys::Document,
+    channel_id: u32,
+    handler: Rc<dyn Fn(&[u8])>,
+}
+
 thread_local! {
     static PROTOCOL_MISMATCH_LOGGED: Cell<bool> = const { Cell::new(false) };
+    static LOCAL_MOD_TAG: RefCell<Option<JsValue>> = const { RefCell::new(None) };
+    static NEXT_LOCAL_SUB_ID: Cell<u64> = const { Cell::new(1) };
+    static LOCAL_SUBS: RefCell<Vec<LocalSub>> = const { RefCell::new(Vec::new()) };
+}
+
+fn local_mod_tag() -> JsValue {
+    LOCAL_MOD_TAG.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        guard.get_or_insert_with(nv_module_tag).clone()
+    })
+}
+
+fn next_local_sub_id() -> u64 {
+    NEXT_LOCAL_SUB_ID.with(|c| {
+        let id = c.get();
+        c.set(id.wrapping_add(1).max(1));
+        id
+    })
+}
+
+fn copy_js_bytes_and_call(bytes: &js_sys::Uint8Array, handler: &dyn Fn(&[u8])) {
+    const STACK_CAP: usize = 256;
+    let len = bytes.byte_length() as usize;
+    if len <= STACK_CAP {
+        let mut stack = [0u8; STACK_CAP];
+        if len > 0 {
+            bytes.copy_to(&mut stack[..len]);
+        }
+        handler(&stack[..len]);
+    } else {
+        let owned = bytes.to_vec();
+        handler(&owned);
+    }
+}
+
+fn dispatch_local_subs(doc: &web_sys::Document, id: u32, bytes: &[u8]) {
+    let mut single: Option<Rc<dyn Fn(&[u8])>> = None;
+    let mut many: Vec<Rc<dyn Fn(&[u8])>> = Vec::new();
+    LOCAL_SUBS.with(|subs| {
+        for sub in subs.borrow().iter() {
+            if sub.channel_id == id && Object::is(doc.as_ref(), sub.doc.as_ref()) {
+                if !many.is_empty() {
+                    many.push(Rc::clone(&sub.handler));
+                } else if let Some(first) = single.take() {
+                    many.push(first);
+                    many.push(Rc::clone(&sub.handler));
+                } else {
+                    single = Some(Rc::clone(&sub.handler));
+                }
+            }
+        }
+    });
+    if let Some(f) = single {
+        f(bytes);
+    } else {
+        for f in many {
+            f(bytes);
+        }
+    }
 }
 
 /// The document's rendezvous record, created on first use by whichever module comes first.
@@ -149,38 +231,86 @@ pub fn discard_replay(doc: &web_sys::Document, mount_id: &str) {
     let _ = js_sys::Reflect::delete_property(&replay, &key);
 }
 
-/// Publishes `bytes` on the document channel `id` (ids follow `nativeview_interop::channel`): a copy is
-/// retained as the channel's latest value and every subscriber, whichever module, gets its own.
+/// Publishes `bytes` on the document channel `id` (ids follow `nativeview_interop::channel`).
+///
+/// Same-module subscribers registered via [`subscribe_channel_bytes`] receive `bytes` directly in
+/// Rust with zero copies and zero JS round-trip. One read-only `Uint8Array` copy is retained on
+/// `document.__nvHost.channels` and shared (without per-subscriber `.slice()`) across external JS
+/// or other-module WASM subscribers, which must treat the view as immutable.
 pub fn publish_channel(doc: &web_sys::Document, id: u32, bytes: &[u8]) {
-    nv_publish(&document_host(doc), id, &js_sys::Uint8Array::from(bytes));
+    dispatch_local_subs(doc, id, bytes);
+    let tag = local_mod_tag();
+    nv_publish(&document_host(doc), id, &js_sys::Uint8Array::from(bytes), &tag);
 }
 
-/// Callback of a document channel subscription; receives a module-independent byte copy.
+/// Callback of a document channel subscription; receives a shared read-only `Uint8Array` view.
 pub type ChannelHandler = dyn Fn(js_sys::Uint8Array);
 
 /// Live subscription to a document channel; dropping it unsubscribes.
 pub struct ChannelSubscription {
     host: DocumentHost,
     id: u32,
+    local_sub_id: Option<u64>,
     handler: Closure<ChannelHandler>,
 }
 
 impl Drop for ChannelSubscription {
     fn drop(&mut self) {
+        if let Some(sub_id) = self.local_sub_id {
+            LOCAL_SUBS.with(|subs| subs.borrow_mut().retain(|s| s.sub_id != sub_id));
+        }
         nv_unsubscribe(&self.host, self.id, self.handler.as_ref().unchecked_ref());
     }
 }
 
 /// Subscribes `handler` to the document channel `id`; it runs at once with the retained value,
-/// when one exists, then on every publish. A throwing handler is logged, never propagated.
+/// when one exists, then on every publish with a shared read-only `Uint8Array` (no per-subscriber
+/// `.slice()`). A throwing handler is logged, never propagated.
 pub fn subscribe_channel(
     doc: &web_sys::Document,
     id: u32,
     handler: Closure<ChannelHandler>,
 ) -> ChannelSubscription {
     let host = document_host(doc);
-    nv_subscribe(&host, id, handler.as_ref().unchecked_ref());
-    ChannelSubscription { host, id, handler }
+    nv_subscribe(&host, id, handler.as_ref().unchecked_ref(), &JsValue::UNDEFINED);
+    ChannelSubscription {
+        host,
+        id,
+        local_sub_id: None,
+        handler,
+    }
+}
+
+/// Subscribes a Rust byte-slice callback to document channel `id`: same-module publishes dispatch
+/// directly in Rust (`&[u8]`, zero copies / zero JS bounce), while cross-module publishes copy
+/// once into a 256-byte stack buffer (or `Vec<u8>` above 256 bytes) with zero JS `.slice()`.
+pub fn subscribe_channel_bytes(
+    doc: &web_sys::Document,
+    id: u32,
+    handler: impl Fn(&[u8]) + 'static,
+) -> ChannelSubscription {
+    let host = document_host(doc);
+    let shared: Rc<dyn Fn(&[u8])> = Rc::new(handler);
+    let sub_id = next_local_sub_id();
+    LOCAL_SUBS.with(|subs| {
+        subs.borrow_mut().push(LocalSub {
+            sub_id,
+            doc: doc.clone(),
+            channel_id: id,
+            handler: Rc::clone(&shared),
+        });
+    });
+    let js_cb = Closure::<ChannelHandler>::new(move |bytes: js_sys::Uint8Array| {
+        copy_js_bytes_and_call(&bytes, &*shared);
+    });
+    let tag = local_mod_tag();
+    nv_subscribe(&host, id, js_cb.as_ref().unchecked_ref(), &tag);
+    ChannelSubscription {
+        host,
+        id,
+        local_sub_id: Some(sub_id),
+        handler: js_cb,
+    }
 }
 
 /// True when `el` is inside `root` and no nested `[data-nv-root]` sits between `el` and `root`.

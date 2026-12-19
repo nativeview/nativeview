@@ -9,7 +9,7 @@ use nativeview_abi::{ColorScheme, ContrastLevel, NV_DIRECT_EVENT_FLAG_RETAINED};
 use nativeview_backend_web_runtime::WebAppSession;
 use nativeview_system_env::{EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID, RawThemeSnapshot, SystemEnvBackend, SystemEnvThemeChangedEvent, ThemeSnapshot};
 use nativeview_system_env_web::WebSystemEnv;
-use wasm_bindgen::{JsValue, closure::Closure};
+use wasm_bindgen::JsValue;
 
 pub(crate) type HostThemeOverride = Rc<Cell<Option<(Option<ColorScheme>, ContrastLevel)>>>;
 
@@ -33,15 +33,14 @@ pub(crate) fn apply_host_theme_override_to_events(override_slot: &HostThemeOverr
 
 pub(crate) fn subscribe_host_theme_channel(window: &web_sys::Window, session: Weak<RefCell<WebAppSession>>, theme_override: HostThemeOverride, system_env: Arc<WebSystemEnv>) -> Option<nativeview_backend_web::document_host::ChannelSubscription> {
     let doc = window.document()?;
-    let cb = Closure::<nativeview_backend_web::document_host::ChannelHandler>::new(move |bytes: js_sys::Uint8Array| {
-        let Ok(incoming) = ThemeSnapshot::from_repr_c_bytes(&bytes.to_vec()) else { return };
+    Some(nativeview_backend_web::document_host::subscribe_channel_bytes(&doc, nativeview_interop::CHANNEL_ID_THEME, move |bytes: &[u8]| {
+        let Ok(incoming) = ThemeSnapshot::from_repr_c_bytes(bytes) else { return };
         theme_override.set(Some((incoming.color_scheme, incoming.contrast)));
         let mut merged = live_theme(&system_env);
         merged.color_scheme = incoming.color_scheme;
         merged.contrast = incoming.contrast;
         if let Some(s) = session.upgrade() && let Ok(mut g) = s.try_borrow_mut() { dispatch_appearance(&mut g, merged); }
-    });
-    Some(nativeview_backend_web::document_host::subscribe_channel(&doc, nativeview_interop::CHANNEL_ID_THEME, cb))
+    }))
 }
 
 /// Pins the document's `color-scheme` to the app's active scheme, so browser-drawn UI (canvas,
