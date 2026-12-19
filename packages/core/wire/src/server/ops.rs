@@ -3,11 +3,14 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use bytes::Bytes;
+
 use nativeview_wire_core::{
     NvWireChannel, NvWireFrame, NvWireKind, NV_WIRE_FLAG_DATAGRAM, NV_WIRE_FLAG_XXH64,
 };
 
 use super::runtime::NvWireServer;
+use super::state::PeerDatagramSink;
 use crate::framing::{build_wire_header, encode_wire_frame_bytes, encode_wire_frame_parts};
 use crate::{NvWireInboundMessage, NvWireTransportError};
 
@@ -22,6 +25,85 @@ impl NvWireServer {
         }
         let encoded = encode_wire_frame_bytes(header, &frame.payload)?;
         Ok(self.broadcast_raw_datagram(encoded))
+    }
+
+    /// Sends one pre-encoded unreliable datagram directly to `session_id` (direct
+    /// `conn.send_datagram` on QUIC/WebTransport, 1-slot coalesced `LatestBytesSlot` on WSS/WS).
+    pub fn send_raw_datagram_to_peer(&self, session_id: u32, encoded: Bytes) -> bool {
+        let len = encoded.len() as u64;
+        let sink = {
+            let table = self.state.peers.lock().unwrap_or_else(|e| e.into_inner());
+            table.active.get(&session_id).map(|p| p.datagram_sink.clone())
+        };
+        let Some(sink) = sink else {
+            return false;
+        };
+        if sink.send_datagram(encoded) {
+            self.state
+                .coalesced_presence
+                .fetch_add(1, Ordering::Relaxed);
+        }
+        self.state.datagrams_sent.fetch_add(1, Ordering::Relaxed);
+        self.state.wire_bytes_tx.fetch_add(len, Ordering::Relaxed);
+        true
+    }
+
+    /// Sends an unreliable RFC 9221 datagram to a single peer (1-slot coalesced on WSS/WS)
+    /// without cloning `frame`.
+    pub fn send_datagram_to_peer(
+        &self,
+        session_id: u32,
+        frame: &NvWireFrame,
+    ) -> Result<bool, NvWireTransportError> {
+        let mut header = frame.header()?;
+        header.flags |= NV_WIRE_FLAG_DATAGRAM;
+        let encoded = encode_wire_frame_bytes(header, &frame.payload)?;
+        Ok(self.send_raw_datagram_to_peer(session_id, encoded))
+    }
+
+    /// Broadcasts one pre-encoded unreliable datagram (`Bytes`) to all connected peers.
+    pub fn broadcast_raw_datagram(&self, encoded: Bytes) -> usize {
+        const INLINE_SINKS: usize = 8;
+        let len = encoded.len();
+        let mut inline: [Option<PeerDatagramSink>; INLINE_SINKS] = [const { None }; INLINE_SINKS];
+        let mut inline_len = 0usize;
+        let mut overflow: Vec<PeerDatagramSink> = Vec::new();
+        {
+            let table = self.state.peers.lock().unwrap_or_else(|e| e.into_inner());
+            if table.active.len() <= INLINE_SINKS {
+                for p in table.active.values() {
+                    inline[inline_len] = Some(p.datagram_sink.clone());
+                    inline_len += 1;
+                }
+            } else {
+                overflow = table.active.values().map(|p| p.datagram_sink.clone()).collect();
+            }
+        }
+        let mut delivered = 0usize;
+        let mut coalesced = 0u64;
+        if overflow.is_empty() {
+            for sink in inline[..inline_len].iter_mut().filter_map(Option::take) {
+                if sink.send_datagram(encoded.clone()) {
+                    coalesced += 1;
+                }
+                delivered += 1;
+            }
+        } else {
+            for sink in overflow {
+                if sink.send_datagram(encoded.clone()) {
+                    coalesced += 1;
+                }
+                delivered += 1;
+            }
+        }
+        if delivered > 0 {
+            self.state.datagrams_sent.fetch_add(delivered as u64, Ordering::Relaxed);
+            self.state.wire_bytes_tx.fetch_add((len * delivered) as u64, Ordering::Relaxed);
+        }
+        if coalesced > 0 {
+            self.state.coalesced_presence.fetch_add(coalesced, Ordering::Relaxed);
+        }
+        delivered
     }
 
     /// Broadcasts a full `NV02` `SceneKeyframe` on `UiScene` to all connected peers directly from

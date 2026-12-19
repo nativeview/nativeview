@@ -315,14 +315,8 @@ impl SharedServerState {
             server_capabilities: caps,
         };
         let ack_bytes = ack.encode();
-        encode_wire_frame_parts(
-            NvWireChannel::Control,
-            NvWireKind::HelloAck,
-            NV_WIRE_FLAG_XXH64,
-            1,
-            &ack_bytes,
-        )
-        .unwrap_or_default()
+        encode_wire_frame_parts(NvWireChannel::Control, NvWireKind::HelloAck, NV_WIRE_FLAG_XXH64, 1, &ack_bytes)
+            .unwrap_or_default()
     }
 
     pub(crate) fn make_reject(reason: NvWireRejectReason, detail: &str) -> Bytes {
@@ -578,11 +572,7 @@ impl SharedServerState {
         match frame.kind {
             NvWireKind::Ping => {
                 if let Ok(pong) = encode_wire_frame_parts(
-                    NvWireChannel::Control,
-                    NvWireKind::Pong,
-                    NV_WIRE_FLAG_XXH64,
-                    frame.sequence,
-                    &frame.payload,
+                    NvWireChannel::Control, NvWireKind::Pong, NV_WIRE_FLAG_XXH64, frame.sequence, &frame.payload,
                 ) {
                     let _ = reply_tx.try_send(pong);
                 }
