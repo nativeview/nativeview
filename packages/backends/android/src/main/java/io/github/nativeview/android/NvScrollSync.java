@@ -94,13 +94,28 @@ final class NvScrollSync {
      * instead; either way the scroll it causes is not user input.
      */
     private void scrollTo(NvSceneRenderer r, NvViewNode n, float x, float y) {
-        final boolean changed = NvViewStyle.scrollPositionDiffers(n, x, y, r.density());
+        final float density = r.density();
+        final boolean changed = NvViewStyle.scrollPositionDiffers(n, x, y, density);
+        if (changed && NvBoxViews.isUserScrollActive(n.view) && n.hasUserScrollRange) {
+            // Rust echoes our own in-flight `surface.scrollBy` deltas asynchronously; never let a
+            // stale echo inside the active gesture range cancel `NvScrollSettleHelper` or abort an
+            // in-flight `smoothScrollTo` / `OverScroller` animation.
+            final float eps = 2.0f;
+            if (x >= n.userScrollMinX - eps && x <= n.userScrollMaxX + eps
+                    && y >= n.userScrollMinY - eps && y <= n.userScrollMaxY + eps) {
+                n.scrollX = x;
+                n.scrollY = y;
+                return;
+            }
+        }
         n.scrollX = x;
         n.scrollY = y;
         if (!changed) {
             disarmPendingScroll(n);
             return;
         }
+        n.hasUserScrollRange = false;
+        n.flingSnapped = false;
         NvBoxViews.cancelScrollSettle(n.view);
         final View outer = n.view;
         final boolean contentLaidOutThisPass =
@@ -146,8 +161,22 @@ final class NvScrollSync {
             if (r.reconciling() || (x == oldX && y == oldY)) return;  // content resizes clamp scroll too
             if (scroller instanceof NvBoxViews.ScrollSettleTarget) ((NvBoxViews.ScrollSettleTarget) scroller).notifyUserScrollChanged();
             final float density = r.density();
+            final float cx = across.getScrollX() / density, cy = down.getScrollY() / density;
+            final float prevX = cx - (x - oldX) / density, prevY = cy - (y - oldY) / density;
+            if (!node.hasUserScrollRange) {
+                node.hasUserScrollRange = true;
+                node.userScrollMinX = Math.min(prevX, cx);
+                node.userScrollMaxX = Math.max(prevX, cx);
+                node.userScrollMinY = Math.min(prevY, cy);
+                node.userScrollMaxY = Math.max(prevY, cy);
+            } else {
+                node.userScrollMinX = Math.min(node.userScrollMinX, Math.min(prevX, cx));
+                node.userScrollMaxX = Math.max(node.userScrollMaxX, Math.max(prevX, cx));
+                node.userScrollMinY = Math.min(node.userScrollMinY, Math.min(prevY, cy));
+                node.userScrollMaxY = Math.max(node.userScrollMaxY, Math.max(prevY, cy));
+            }
             surface.scrollBy(node.id, (x - oldX) / density, (y - oldY) / density);
-            surface.send(ev -> ev.scroll(node.id, NvSceneRenderer.now(), across.getScrollX() / density, down.getScrollY() / density,
+            surface.send(ev -> ev.scroll(node.id, NvSceneRenderer.now(), cx, cy,
                     content.getWidth() / density, content.getHeight() / density));
         });
         if (scroller instanceof NvBoxViews.ScrollSettleTarget) {
@@ -220,14 +249,21 @@ final class NvScrollSync {
         }
         final int projectedPx = vertical ? probe.getFinalY() : probe.getFinalX();
         probe.abortAnimation();
-        final float originDp = vertical ? n.dragStartScrollY : n.dragStartScrollX;
+        final float curDp = curPx / density;
         final ScrollSnap.AxisResult res = ScrollSnap.resolveAxis(
-                cfg, !vertical, originDp, projectedPx / density, velocityPx / density, vp, 0f, maxDp, false);
-        if (res == null) return -1;
+                cfg, !vertical, curDp, projectedPx / density, velocityPx / density, vp, 0f, maxDp, false);
+        if (res == null) {
+            n.flingSnapped = false;
+            return -1;
+        }
+        n.flingSnapped = true;
         return Math.max(0, Math.min(maxPx, Math.round(res.offset * density)));
     }
 
     private void onUserScrollSettled(NvSceneRenderer r, NvViewNode n, View across, View down, FrameHost surface) {
+        final boolean wasFlingSnapped = n.flingSnapped;
+        n.flingSnapped = false;
+        n.hasUserScrollRange = false;
         if (r.reconciling() || r.node(n.id) != n || !n.hasScrollSnap() || r.isSubtreeDisabled(n.view)) return;
         final float density = r.density();
         final float vpW = across != null && across.getWidth() > 0 ? across.getWidth() / density : n.w;
@@ -236,8 +272,8 @@ final class NvScrollSync {
         final float cx = across != null ? across.getScrollX() / density : 0f, cy = down != null ? down.getScrollY() / density : 0f;
         final ScrollSnap.Result snap = ScrollSnap.resolve2D(
                 n.scrollSnap, n.axes, n.scrollPaging,
-                n.dragStartScrollX, n.dragStartScrollY, cx, cy, cx - n.dragStartScrollX, cy - n.dragStartScrollY,
-                vpW, vpH, cw, ch, false);
+                cx, cy, cx, cy, 0f, 0f,
+                vpW, vpH, cw, ch, wasFlingSnapped);
         final float sx = snap.x, sy = snap.y;
         if (Math.abs(sx - cx) > 0.5f || Math.abs(sy - cy) > 0.5f) {
             r.quietly(() -> { n.scrollX = sx; n.scrollY = sy; showScroll(r, n); });

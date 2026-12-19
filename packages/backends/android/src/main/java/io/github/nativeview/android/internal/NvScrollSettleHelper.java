@@ -37,6 +37,24 @@ final class NvScrollSettleHelper {
     void setListener(Runnable listener) { onSettled = listener; }
     void setDragCallbacks(NvBoxViews.DragCallbacks callbacks) { dragCallbacks = callbacks; }
 
+    boolean isUserActive() { return dragging || pending; }
+
+    void onInterceptDown(MotionEvent ev) {
+        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            lastTouchY = ev.getRawY();
+            movedSinceDown = false;
+            dragNotified = false;
+        }
+    }
+
+    void armSettle() {
+        dragging = false;
+        movedSinceDown = false;
+        pending = true;
+        lastX = host.getScrollX(); lastY = host.getScrollY();
+        MAIN.removeCallbacks(check); MAIN.postDelayed(check, SETTLE_DELAY_MS);
+    }
+
     void onTouchEvent(MotionEvent ev) {
         final int action = ev.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {

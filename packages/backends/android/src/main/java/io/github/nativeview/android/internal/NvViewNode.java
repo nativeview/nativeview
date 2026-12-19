@@ -31,6 +31,12 @@ public final class NvViewNode {
     public ScrollSnap.Config scrollSnap;
     public float dragStartScrollX;
     public float dragStartScrollY;
+    public boolean flingSnapped;
+    public float userScrollMinX;
+    public float userScrollMaxX;
+    public float userScrollMinY;
+    public float userScrollMaxY;
+    public boolean hasUserScrollRange;
     public int keyboardDismissMode;
     public boolean wantsScrollSnap;
     public boolean wantsScrollPrepare;

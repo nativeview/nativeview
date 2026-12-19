@@ -73,6 +73,16 @@ public final class NvBoxViews {
         default void setDragCallbacks(DragCallbacks callbacks) {}
         void cancelUserScrollSettle();
         void notifyUserScrollChanged();
+        default boolean isUserScrollActive() { return false; }
+    }
+
+    public static boolean isUserScrollActive(View view) {
+        if (view instanceof ScrollSettleTarget && ((ScrollSettleTarget) view).isUserScrollActive()) return true;
+        if (view instanceof ViewGroup && ((ViewGroup) view).getChildCount() > 0) {
+            final View child = ((ViewGroup) view).getChildAt(0);
+            if (child instanceof ScrollSettleTarget && ((ScrollSettleTarget) child).isUserScrollActive()) return true;
+        }
+        return false;
     }
 
     public static void cancelScrollSettle(View view) {
@@ -503,12 +513,14 @@ public final class NvBoxViews {
         @Override public void setDragCallbacks(DragCallbacks callbacks) { settle.setDragCallbacks(callbacks); }
         @Override public void cancelUserScrollSettle() { settle.cancel(); }
         @Override public void notifyUserScrollChanged() { settle.onUserScrollChanged(); }
+        @Override public boolean isUserScrollActive() { return settle.isUserActive(); }
         @Override public void fling(int velocityY) {
             final int t = flingSnapTarget != null ? flingSnapTarget.applyAsInt(velocityY) : -1;
-            if (t >= 0) smoothScrollTo(getScrollX(), t); else super.fling(velocityY);
+            if (t >= 0) { smoothScrollTo(getScrollX(), t); settle.armSettle(); } else super.fling(velocityY);
             if (onFling != null) onFling.accept(velocityY);
         }
         @Override protected void onDetachedFromWindow() { settle.cancel(); super.onDetachedFromWindow(); }
+        @Override public boolean onInterceptTouchEvent(MotionEvent ev) { settle.onInterceptDown(ev); return super.onInterceptTouchEvent(ev); }
         @Override public boolean onTouchEvent(MotionEvent ev) { settle.onTouchEvent(ev); return super.onTouchEvent(ev); }
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {
             return dispatchScrollerTouch(this, clipHelper, shapeClip, pointerEventsNone, ev, superTouch);
@@ -542,12 +554,14 @@ public final class NvBoxViews {
         @Override public void setDragCallbacks(DragCallbacks callbacks) { settle.setDragCallbacks(callbacks); }
         @Override public void cancelUserScrollSettle() { settle.cancel(); }
         @Override public void notifyUserScrollChanged() { settle.onUserScrollChanged(); }
+        @Override public boolean isUserScrollActive() { return settle.isUserActive(); }
         @Override public void fling(int velocityX) {
             final int t = flingSnapTarget != null ? flingSnapTarget.applyAsInt(velocityX) : -1;
-            if (t >= 0) smoothScrollTo(t, getScrollY()); else super.fling(velocityX);
+            if (t >= 0) { smoothScrollTo(t, getScrollY()); settle.armSettle(); } else super.fling(velocityX);
             if (onFling != null) onFling.accept(velocityX);
         }
         @Override protected void onDetachedFromWindow() { settle.cancel(); super.onDetachedFromWindow(); }
+        @Override public boolean onInterceptTouchEvent(MotionEvent ev) { settle.onInterceptDown(ev); return super.onInterceptTouchEvent(ev); }
         @Override public boolean onTouchEvent(MotionEvent ev) { settle.onTouchEvent(ev); return super.onTouchEvent(ev); }
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {
             return dispatchScrollerTouch(this, clipHelper, shapeClip, pointerEventsNone, ev, superTouch);
