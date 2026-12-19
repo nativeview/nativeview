@@ -27,9 +27,12 @@ typedef struct NvAppleParticlesParams {
   uint32_t shape;
   uint32_t emitter_shape;
   uint32_t mode;
-  uint32_t flags;
+  bool reduced_motion;
+  bool paused;
+  bool clip_to_bounds;
   uint32_t burst_seq;
   uint32_t count;
+  uint32_t reduced_max_count;
   float birth_rate;
   uint32_t lifetime_ms;
   float velocity;

@@ -47,3 +47,24 @@ raw_targets = ["nv_particles_apple"]
 header = "<nv/particles/apple/emitter_view.h>"
 objc = true
 factory = "nv::particles::apple::make_particles_table_plugin"
+
+[package.metadata.nativeview.component.gtk]
+subdir = "particles/gtk"
+target = "nv::particles_gtk"
+raw_targets = ["nv_particles_gtk"]
+header = "<nv/particles/gtk/paint_component.hpp>"
+factory = "nv::particles_gtk::make_particles_paint_component"
+
+[package.metadata.nativeview.component.qt]
+subdir = "particles/qt"
+target = "nv::particles_qt"
+raw_targets = ["nv_particles_qt"]
+header = "<nv/particles/qt/paint_component.hpp>"
+factory = "nv::particles_qt::make_particles_paint_component"
+
+[package.metadata.nativeview.component.windows]
+subdir = "particles/windows"
+target = "nv::particles_windows"
+raw_targets = ["nv_particles_windows"]
+header = "<nv/particles/windows/paint_component.hpp>"
+factory = "nv::particles_windows::make_particles_paint_component"

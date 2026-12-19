@@ -8,12 +8,6 @@
 
 #if !TARGET_OS_WATCH
 
-static const uint32_t kNvParticlesFlagReducedMotion = 1u << 0;
-static const uint32_t kNvParticlesFlagPaused = 1u << 1;
-static const uint32_t kNvParticlesFlagClipToBounds = 1u << 2;
-static const uint32_t kNvParticlesMaxPool = 512u;
-static const uint32_t kNvParticlesMaxPalette = 6u;
-static const uint32_t kNvParticlesReducedMaxCount = 24u;
 static const float kNvBurstPulseSeconds = 0.06f;
 
 static float nv_clampf(float v, float lo, float hi, float fallback) {
@@ -254,10 +248,9 @@ NS_ASSUME_NONNULL_BEGIN
   _hasParams = YES;
   _nvLastBurstSeq = params.burst_seq;
 
-  const BOOL reduced =
-      ((params.flags & kNvParticlesFlagReducedMotion) != 0u) || nv_os_prefers_reduced_motion();
-  const BOOL paused = (params.flags & kNvParticlesFlagPaused) != 0u;
-  const BOOL clipToBounds = (params.flags & kNvParticlesFlagClipToBounds) != 0u;
+  const BOOL reduced = params.reduced_motion || nv_os_prefers_reduced_motion();
+  const BOOL paused = params.paused;
+  const BOOL clipToBounds = params.clip_to_bounds;
   _nvUsingReducedMotion = reduced;
 
 #if TARGET_OS_OSX
@@ -272,33 +265,32 @@ NS_ASSUME_NONNULL_BEGIN
 
   [self updateEmitterGeometry];
 
-  const uint32_t plen = (params.palette_len >= 1u && params.palette_len <= kNvParticlesMaxPalette)
-                            ? params.palette_len
-                            : kNvParticlesMaxPalette;
+  const uint32_t palCap = (uint32_t)(sizeof(params.palette) / sizeof(params.palette[0]));
+  const uint32_t plen = (params.palette_len >= 1u && params.palette_len <= palCap) ? params.palette_len : 1u;
   const uint32_t effShape = reduced ? 3u : (params.shape < 5u ? params.shape : 0u);
   CGImageRef sprite = nv_cached_shape_image(effShape);
 
-  const float lifetimeS = nv_clampf((float)params.lifetime_ms * 0.001f, 0.1f, 15.0f, 1.6f);
-  const float velocity = reduced ? 0.0f : nv_clampf(params.velocity, 0.0f, 2400.0f, 340.0f);
+  const float lifetimeS = nv_clampf((float)params.lifetime_ms * 0.001f, 0.1f, 15.0f, 1.0f);
+  const float velocity = reduced ? 0.0f : nv_clampf(params.velocity, 0.0f, 2400.0f, 0.0f);
   const float spreadRad =
-      nv_clampf(params.spread_deg, 0.0f, 360.0f, 70.0f) * (float)(M_PI / 180.0);
+      nv_clampf(params.spread_deg, 0.0f, 360.0f, 0.0f) * (float)(M_PI / 180.0);
   const float dirRad = (isfinite(params.direction_deg) ? params.direction_deg : -90.0f) *
                        (float)(M_PI / 180.0);
-  const float gravity = reduced ? 0.0f : nv_clampf(params.gravity, -2000.0f, 4000.0f, 420.0f);
+  const float gravity = reduced ? 0.0f : nv_clampf(params.gravity, -2000.0f, 4000.0f, 0.0f);
   const float spinRad =
-      nv_clampf(params.spin_speed, 0.0f, 2160.0f, 240.0f) * (float)(M_PI / 180.0);
+      nv_clampf(params.spin_speed, 0.0f, 2160.0f, 0.0f) * (float)(M_PI / 180.0);
   const float scaleMul = nv_clampf(params.scale, 0.2f, 6.0f, 1.0f);
   // 32px sprite -> base ~12pt at scale = 1.0
   const CGFloat cellScale = (CGFloat)(0.38f * scaleMul);
 
-  uint32_t rawCount = params.count > 0u ? params.count : 64u;
-  if (rawCount > kNvParticlesMaxPool) rawCount = kNvParticlesMaxPool;
-  if (reduced && rawCount > kNvParticlesReducedMaxCount) rawCount = kNvParticlesReducedMaxCount;
+  uint32_t rawCount = params.count > 0u ? params.count : 1u;
+  if (reduced && params.reduced_max_count > 0u && rawCount > params.reduced_max_count) {
+    rawCount = params.reduced_max_count;
+  }
 
   const BOOL isStream = (params.mode == 1u);
-  const float streamRate =
-      reduced ? fminf(nv_clampf(params.birth_rate, 0.0f, 512.0f, 24.0f), 8.0f)
-              : nv_clampf(params.birth_rate, 0.0f, 512.0f, 24.0f);
+  const float clampedRate = nv_clampf(params.birth_rate, 0.0f, 512.0f, 0.0f);
+  const float streamRate = reduced ? fminf(clampedRate, 8.0f) : clampedRate;
 
   const float totalRate = isStream ? streamRate : ((float)rawCount / kNvBurstPulseSeconds);
   const float perCellRate = totalRate / (float)plen;

@@ -244,6 +244,7 @@ pub(crate) fn build_android_view_apk(
         sdk.join("packages/modules/image/android/src/main/java"),
         sdk.join("packages/modules/linking/android/src/main/java"),
         sdk.join("packages/modules/media-fit/android/src/main/java"),
+        sdk.join("packages/modules/particles/android/src/main/java"),
         sdk.join("packages/modules/progress/android/src/main/java"),
         sdk.join("packages/modules/segmented-control/android/src/main/java"),
         sdk.join("packages/modules/select/android/src/main/java"),

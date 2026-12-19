@@ -66,6 +66,8 @@ val testProjects = linkedMapOf(
     "nativeview-app-scene-example-android" to "packages/modules/app-scene/example/android",
     "nativeview-glass-android" to "packages/modules/glass/android",
     "nativeview-glass-compose" to "packages/modules/glass/compose",
+    "nativeview-particles-android" to "packages/modules/particles/android",
+    "nativeview-particles-compose" to "packages/modules/particles/compose",
     "nativeview-button-android" to "packages/modules/button/android",
     "nativeview-button-compose" to "packages/modules/button/compose",
     "nativeview-camera-android" to "packages/modules/camera/android",

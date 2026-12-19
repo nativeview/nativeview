@@ -12,6 +12,7 @@ object NvStandardAndroidComponents {
     @JvmOverloads
     fun composeRegistry(videoHost: AndroidVideoHost? = null): NvComposeComponentRegistry = NvComposeComponentRegistry()
         .register(io.github.nativeview.modules.glass.compose.NvGlassComposeComponent())
+        .register(io.github.nativeview.modules.particles.compose.NvParticlesComposeComponent())
         .register(io.github.nativeview.modules.canvas.compose.NvCanvasComposeComponent())
         .register(io.github.nativeview.modules.image.compose.NvImageComposeComponent())
         .register(io.github.nativeview.modules.shader.compose.NvShaderComposeComponent())
@@ -38,6 +39,7 @@ object NvStandardAndroidComponents {
         videoHost: AndroidVideoHost? = null,
     ): NvAndroidComponentRegistry = NvAndroidComponentRegistry()
         .register(io.github.nativeview.modules.glass.NvGlassAndroidComponent())
+        .register(io.github.nativeview.modules.particles.NvParticlesAndroidComponent())
         .register(io.github.nativeview.modules.canvas.NvCanvasAndroidComponent())
         .register(io.github.nativeview.modules.image.NvImageAndroidComponent())
         .register(io.github.nativeview.modules.shader.NvShaderAndroidComponent())

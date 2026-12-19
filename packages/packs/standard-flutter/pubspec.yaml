@@ -34,6 +34,7 @@ dependencies:
   nativeview_flutter: ^0.1.0
   nativeview_gauge_flutter: ^0.1.0
   nativeview_glass_flutter: ^0.1.0
+  nativeview_particles_flutter: ^0.1.0
   nativeview_haptics_dart: ^0.1.0
   nativeview_host: ^0.1.0
   nativeview_image_flutter: ^0.1.0
