@@ -10,6 +10,10 @@ order: 0
 
 Use `nativeview-image` when your app displays raster images from bundled assets (`asset://`), local files (`file://`), inline `data:` URIs, raw encoded bytes (`ImageSrc::EncodedBytes`), or remote `http(s)://` URLs. For bundled asset path policies see `nativeview-assets`; for shared resource chains and memory-pressure coordination see `nativeview-resources`; for low-level object-fit and sampling math without caching see `nativeview-media-fit`.
 
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-image` is a UI component crate: foreign-language apps render `nv.image` by embedding a NativeView surface (with the standard host pack or `image` host leaf) or exporting a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export`. Unlike callable service SDKs (`<Name>Client`, such as `MediaFitClient` for placement math or `AssetsClient` for bundle loading) or Rust-only engine crates, `nativeview-image` ships no standalone RPC client. See [Getting Started](/modules/image/getting-started#using-from-other-languages) for per-language wiring.
+</Callout>
+
 ## Quickstart
 
 Encode a PNG, cache and decode it with `ImageCache`, and store an `Image` node in `NodeStore`:

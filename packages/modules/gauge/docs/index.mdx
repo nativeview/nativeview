@@ -308,3 +308,78 @@ For pixel-level headless Skia verification and browser DOM tests, see `packages/
 - **Gauge stays stuck at `0%`**: Check that `max > min` and that `value`, `min`, and `max` are all finite (`NaN` and `±inf` normalize to `0.0`).
 - **Tint color does not appear**: When `tint` is `None`, the gauge inherits its ancestor's `Typography::color` (or `currentColor` on Web). Set an explicit `tint: Some(Rgba::rgb(...))` or style `color(...)` on an ancestor container.
 - **Linear bar is thinner than the node height**: Canvas renderers vertically center an `8px` pill bar when node height exceeds `12px`, and fill the full node height when `height <= 12px`. On Web, the base linear `<meter>` rule sets `height: 8px`; override it via `TypedStyle::height_px(...)`.
+
+## Using from Other Languages
+
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-gauge` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.gauge` (via the standard host packs or individual paint leaves) or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
+</Callout>
+
+<LangTabs>
+
+```rust title="Rust (NodeStore attachment)"
+use nativeview_gauge::{Gauge, GaugeStyle};
+use nativeview_store::{NodeId, NodeStore};
+
+fn attach_gauge(store: &mut NodeStore, node: NodeId) {
+    let mut tx = store.tx();
+    tx.edit::<Gauge>(node)
+        .value(0.72)
+        .min(0.0)
+        .max(1.0)
+        .style(GaugeStyle::Circular);
+}
+```
+
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewGaugeSwiftUI and call registry.register(NvGaugePaintComponent()).
+// NativeViewGaugeApple also exports standalone SwiftUI NvGaugeView(model:).
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register directly from nativeview-gauge-compose / nativeview-gauge-android:
+// NvComposeComponentRegistry().register(io.github.nativeview.modules.gauge.compose.NvGaugeComposeComponent())
+// NvAndroidComponentRegistry().register(io.github.nativeview.modules.gauge.NvGaugeAndroidComponent())
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (standard pack or individual leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Individual leaf: package:nativeview_gauge_flutter/nativeview_gauge_flutter.dart
+// provides NvGaugeTablePainter() (paint-only, no overlay required).
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/gauge/gtk/paint_component.hpp>      // nv::gauge_gtk::make_gauge_paint_component()
+// #include <nv/gauge/qt/paint_component.hpp>    // nv::gauge_qt::make_gauge_paint_component()
+// #include <nv/gauge/windows/paint_component.hpp> // nv::gauge_windows::make_gauge_paint_component()
+
+void register_gauge(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::gauge_gtk::make_gauge_paint_component());
+}
+```
+
+```typescript title="TypeScript (Web & React Native exported surface)"
+// `nativeview-gauge` has no standalone TS wrapper package.
+// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
+// `--target rn-pkg` (@nativeview/rn), or export a wrapper via `cargo nv codegen export --target web,rn`.
+// Web renders linear `<meter>` and circular `<svg>` gauges via `nativeview-gauge-web`.
+export {};
+```
+
+</LangTabs>

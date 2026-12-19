@@ -241,3 +241,80 @@ fn main() {
     assert!(inner.contains("aria-pressed=\"true\""));
 }
 ```
+
+## Using from Other Languages
+
+The interactive `nv.chart` UI component is consumed across languages through embedded NativeView surfaces, standard host packs, or `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export` wrappers—distinct from Direct-FFI `<Name>Client` service SDKs (such as any separate headless SVG/treemap spec) and Rust-only internal crates.
+
+<LangTabs>
+
+```rust title="Rust (NodeStore attachment)"
+use nativeview_charts::{Chart, ChartColorSlot, ChartPalette, ChartSeries, ChartSpec};
+use nativeview_store::{NodeId, NodeStore};
+
+fn attach_bar_chart(store: &mut NodeStore, node: NodeId) {
+    let spec = ChartSpec::bar().series(ChartSeries::from_ys(
+        "Revenue",
+        ChartColorSlot::Series0,
+        [42.0, 58.0, 71.0, 84.0],
+    ));
+    let mut tx = store.tx();
+    tx.edit::<Chart>(node)
+        .spec(Some(spec))
+        .palette(Some(ChartPalette::DEFAULT_DARK));
+}
+```
+
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewChartsSwiftUI and call registry.register(NvChartPaintComponent()).
+// NativeViewChartsApple also exports standalone SwiftUI NvChartView(model:onSelect:).
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register directly from nativeview-charts-compose / nativeview-charts-android:
+// NvComposeComponentRegistry().register(io.github.nativeview.modules.charts.compose.NvChartsComposeComponent())
+// NvAndroidComponentRegistry().register(io.github.nativeview.modules.charts.NvChartsAndroidComponent())
+// Android Views also exports standalone ChartCanvasView.
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (standard pack or individual leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Individual leaf: package:nativeview_charts_flutter/nativeview_charts_flutter.dart
+// provides NvChartTablePainter() and NvChartPainter (paint-only, no overlay required).
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/charts/gtk/paint_component.hpp>      // nv::charts_gtk::make_charts_paint_component()
+// #include <nv/charts/qt/paint_component.hpp>    // nv::charts_qt::make_charts_paint_component()
+// #include <nv/charts/windows/paint_component.hpp> // nv::charts_windows::make_charts_paint_component()
+
+void register_charts(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::charts_gtk::make_charts_paint_component());
+}
+```
+
+```typescript title="TypeScript (Web & React Native exported surface)"
+// The `nv.chart` UI component has no standalone TS wrapper package.
+// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
+// `--target rn-pkg` (@nativeview/rn), or export a typed wrapper with `cargo nv codegen export --target web,rn`.
+// Web renders inline `<svg>` with `--nv-chart-*` variables via `nativeview-charts-web`.
+export {};
+```
+
+</LangTabs>

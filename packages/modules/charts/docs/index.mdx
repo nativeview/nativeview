@@ -11,6 +11,10 @@ stage: module-charts
 
 Use `nativeview-charts` when your app needs structured data visualizations—metrics dashboards, sparklines, breakdown treemaps, or 2D heatmaps—with shared layout math across every host backend. For arbitrary freeform vector drawing or custom shaders, use a `canvas` node instead.
 
+<Callout kind="info" title="UI Component Crate (Surface & Export Wrappers)">
+The `nv.chart` UI component in `nativeview-charts` is a UI component crate: foreign-language apps render it by embedding a NativeView surface (with the standard host pack or `charts` paint leaf) or exporting a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export`, rather than calling a Direct-FFI `<Name>Client` service SDK or a Rust-only internal crate. (Any headless stateless SVG/layout service spec is documented separately from the UI component surface.) See [Getting Started & App Wiring](/modules/charts/getting-started#using-from-other-languages) for per-language wiring.
+</Callout>
+
 ## Quickstart
 
 Build a `ChartSpec` and render a standalone SVG document with zero OS or browser setup:

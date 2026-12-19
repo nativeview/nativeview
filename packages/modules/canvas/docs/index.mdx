@@ -11,6 +11,10 @@ stage: module-canvas
 
 Use `nativeview-canvas` when you need procedural 2D shapes, data visualizations, or frame-driven vector graphics. For standard layout, text, borders, and interactive controls, use `view!` and `TypedStyle`.
 
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-canvas` is a UI component crate: foreign-language apps consume it by embedding a NativeView surface (with the standard host pack or `canvas` paint leaf) or exporting a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export`. Unlike callable service SDKs (`<Name>Client`) or Rust-only engine crates, it ships no standalone RPC client. See [Getting Started](/modules/canvas/getting-started#using-from-other-languages) for per-language wiring.
+</Callout>
+
 ## Quickstart
 
 Record a vector scene with `DrawListRecorder`, attach it to a `Canvas` node in `NodeStore`, and verify the encoded stream:

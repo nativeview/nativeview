@@ -11,6 +11,10 @@ stage: module-svg
 
 Use `nativeview-svg` for icons, brand marks, and vector illustrations. For curated icon packs built on top of `SvgPicture`, see `nativeview-icons`; for bitmaps (PNG, JPEG, WebP), see `nativeview-image`; for frame-by-frame imperative 2D drawing, see `nativeview-canvas`.
 
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-svg` is a UI component crate: foreign-language apps render `nv.svg` by embedding a NativeView surface (with the standard host pack or `svg` paint leaf) or exporting a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export`. Unlike callable service SDKs (`<Name>Client`, such as `IconsClient` for binary icon pack lookup) or Rust-only engine crates, `nativeview-svg` ships no standalone RPC client. See [Getting Started](/modules/svg/getting-started#using-from-other-languages) for per-language wiring.
+</Callout>
+
 ## Quickstart
 
 Build an `SvgPicture` from SVG path data, attach it to an `Svg` node in `NodeStore` with a `currentColor` tint, and emit an inline `<svg>` fragment:

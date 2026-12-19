@@ -122,3 +122,74 @@ fn main() {
 </Cards>
 
 A runnable showcase app demonstrating all 5 presets, a multi-file WESL shader, animation controls, and squircle clipping lives in `packages/modules/shader/example/`.
+
+## Using from Other Languages
+
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-shader` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.shader` (via the standard host packs or individual paint leaves) or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`. Multi-target WESL shader lowering (`nativeview-shader-compiler`) runs at Rust build time.
+</Callout>
+
+<LangTabs>
+
+```rust title="Rust (NodeStore attachment)"
+use nativeview_shader::{Shader, ShaderPreset};
+use nativeview_store::{NodeId, NodeStore};
+
+fn attach_aurora(store: &mut NodeStore, node: NodeId) {
+    let mut tx = store.tx();
+    tx.edit::<Shader>(node).preset(ShaderPreset::Aurora);
+}
+```
+
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewShaderSwiftUI and call registry.register(NvShaderSwiftUIPaintComponent()).
+// NativeViewShaderApple also exposes NvShaderMetalRenderer and NvShaderUniformsView.
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register directly from nativeview-shader-compose / nativeview-shader-android:
+// NvComposeComponentRegistry().register(io.github.nativeview.modules.shader.compose.NvShaderComposeComponent())
+// NvAndroidComponentRegistry().register(io.github.nativeview.modules.shader.NvShaderAndroidComponent())
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (standard pack or individual leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Individual leaf: package:nativeview_shader_flutter/nativeview_shader_flutter.dart
+// provides NvShaderTablePainter() (paint-only, no overlay required).
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/shader/gtk/paint_component.hpp>      // nv::shader_gtk::make_shader_paint_component()
+// #include <nv/shader/qt/paint_component.hpp>    // nv::shader_qt::make_shader_paint_component()
+// #include <nv/shader/windows/paint_component.hpp> // nv::shader_windows::make_shader_paint_component()
+
+void register_shader(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::shader_gtk::make_shader_paint_component());
+}
+```
+
+```typescript title="TypeScript (Web & React Native exported surface)"
+// `nativeview-shader` has no standalone TS wrapper package.
+// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
+// `--target rn-pkg` (@nativeview/rn), or export a wrapper via `cargo nv codegen export --target web,rn`.
+// Web renders presets and GLSL ES 3.00 shaders on WebGL2 (with CSS SSR fallbacks) via `nativeview-shader-web`.
+export {};
+```
+
+</LangTabs>
