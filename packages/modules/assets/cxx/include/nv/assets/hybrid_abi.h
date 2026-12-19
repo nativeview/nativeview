@@ -17,6 +17,15 @@ typedef struct NvHybridAssetSource NvHybridAssetSource;
 
 typedef void (*NvAssetBytesCb)(void *ctx, const uint8_t *ptr, size_t len);
 
+/* Zero-copy owned asset bytes; pass `token` to `nv_assets_owned_bytes_release` when done. */
+typedef struct NvAssetOwnedBytes {
+  const uint8_t *ptr;
+  size_t len;
+  void *token;
+} NvAssetOwnedBytes;
+
+void nv_assets_owned_bytes_release(void *token);
+
 NvHybridAssetSource *nv_assets_hybrid_create(const char *root_ptr, size_t root_len,
                                              const char *cache_dir_ptr, size_t cache_dir_len);
 
@@ -26,8 +35,16 @@ int32_t nv_assets_hybrid_load(const NvHybridAssetSource *handle, const char *uri
                               uint64_t max_bytes, uint64_t *size_out, NvAssetBytesCb on_bytes,
                               void *ctx);
 
+int32_t nv_assets_hybrid_load_owned(const NvHybridAssetSource *handle, const char *uri_ptr,
+                                    size_t uri_len, uint64_t max_bytes, uint64_t *size_out,
+                                    NvAssetOwnedBytes *out);
+
 int32_t nv_assets_hybrid_resolve_default(const char *uri_ptr, size_t uri_len, uint64_t max_bytes,
                                          uint64_t *size_out, NvAssetBytesCb on_bytes, void *ctx);
+
+int32_t nv_assets_hybrid_resolve_default_owned(const char *uri_ptr, size_t uri_len,
+                                               uint64_t max_bytes, uint64_t *size_out,
+                                               NvAssetOwnedBytes *out);
 
 #ifdef __cplusplus
 }
