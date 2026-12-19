@@ -416,18 +416,10 @@ export class EventBatchBuilder {
     table: Key64, surface: number, node: number, timestamp: Key64, eventId: number, flags: number,
     payload: readonly [number, number, number, number, number, number] = ZERO_PAYLOAD, data: Uint8Array = EMPTY_BYTES,
   ): void {
-    const cleanFlags = (flags & ~INTERNAL_FRAMING_MASK) >>> 0;
     const len = data.byteLength;
     const off = this.reserveEventAndArena(len);
-    if (len > 0) {
-      this.arenaBuf.set(data, off);
-      this.arenaLen = off + len;
-    }
-    this.writeRecord(
-      table, surface, node, timestamp, eventId, cleanFlags,
-      payload[0], payload[1], payload[2], payload[3], payload[4], payload[5],
-      off, len,
-    );
+    if (len > 0) { this.arenaBuf.set(data, off); this.arenaLen = off + len; }
+    this.writeRecord(table, surface, node, timestamp, eventId, (flags & ~INTERNAL_FRAMING_MASK) >>> 0, payload[0], payload[1], payload[2], payload[3], payload[4], payload[5], off, len);
   }
 
   pushEventText(
@@ -437,16 +429,8 @@ export class EventBatchBuilder {
     requireWellFormed(text);
     const len = text.length === 0 ? 0 : utf8ByteLen(text);
     const off = this.reserveEventAndArena(len);
-    if (len > 0) {
-      encodeUtf8Into(text, this.arenaBuf, off);
-      this.arenaLen = off + len;
-    }
-    const f = ((flags & ~INTERNAL_FRAMING_MASK) | NV_EVENT_FLAG_UTF8_BYTES) >>> 0;
-    this.writeRecord(
-      table, surface, node, timestamp, eventId, f,
-      payload[0], payload[1], payload[2], payload[3], payload[4], payload[5],
-      off, len,
-    );
+    if (len > 0) { encodeUtf8Into(text, this.arenaBuf, off); this.arenaLen = off + len; }
+    this.writeRecord(table, surface, node, timestamp, eventId, ((flags & ~INTERNAL_FRAMING_MASK) | NV_EVENT_FLAG_UTF8_BYTES) >>> 0, payload[0], payload[1], payload[2], payload[3], payload[4], payload[5], off, len);
   }
 
   pushTableEventText(
@@ -478,10 +462,7 @@ export class EventBatchBuilder {
     if (keyLen <= NV_EVENT_INLINE_KEY_CAP) {
       const f = (baseFlags | NV_EVENT_FLAG_INLINE_KEY_UTF8 | (codeLen > 0 ? NV_EVENT_FLAG_UTF8_BYTES : 0)) >>> 0;
       const off = this.reserveEventAndArena(codeLen);
-      if (codeLen > 0) {
-        encodeUtf8Into(code, this.arenaBuf, off);
-        this.arenaLen = off + codeLen;
-      }
+      if (codeLen > 0) { encodeUtf8Into(code, this.arenaBuf, off); this.arenaLen = off + codeLen; }
       const base = this.writeRecord(NV_TABLE_INTERACTION, surface, node, timestamp, event, f, keyCode >>> 0, keyLen, 0, 0, 0, 0, off, codeLen);
       if (keyLen > 0) encodeUtf8Into(key, this.evBuf, base + INLINE_KEY_OFF);
     } else {
@@ -506,12 +487,7 @@ export class EventBatchBuilder {
     surface: number, node: number, timestamp: Key64, event: NvInteractionEvent,
     x: number, y: number, pointerId: number, flags: number, buttons = 0, pointerType = 0, isPrimary = false,
   ): void {
-    const p3 = pointerWord3(buttons, pointerType, isPrimary);
-    this.pushWords(
-      NV_TABLE_INTERACTION, surface, node, timestamp, event,
-      (flags & ~POINTER_BUILDER_BITS & ~INTERNAL_FRAMING_MASK) >>> 0,
-      f32ToBits(x), f32ToBits(y), pointerId >>> 0, p3, 0, 0,
-    );
+    this.pushWords(NV_TABLE_INTERACTION, surface, node, timestamp, event, (flags & ~POINTER_BUILDER_BITS & ~INTERNAL_FRAMING_MASK) >>> 0, f32ToBits(x), f32ToBits(y), pointerId >>> 0, pointerWord3(buttons, pointerType, isPrimary), 0, 0);
   }
   /**
    * An untargeted OS pointer sample (`RAW_POINTER`, Rust `push_pointer_raw` / `try_push_pointer_raw_ext`)
@@ -525,15 +501,8 @@ export class EventBatchBuilder {
     const f = (((flags & ~POINTER_BUILDER_BITS) | NV_EVENT_FLAG_RAW_POINTER | (ext ? NV_EVENT_FLAG_POINTER_EXT : 0)) & ~INTERNAL_FRAMING_MASK) >>> 0;
     const len = ext ? NV_POINTER_EXT_SIZE : 0;
     const off = this.reserveEventAndArena(len);
-    if (ext) {
-      writePointerExt(this.arenaView, off, ext);
-      this.arenaLen = off + NV_POINTER_EXT_SIZE;
-    }
-    this.writeRecord(
-      NV_TABLE_INTERACTION, surface, 0, timestamp, event, f,
-      f32ToBits(x), f32ToBits(y), pointerId >>> 0, pointerWord3(buttons, pointerType, false), 0, 0,
-      off, len,
-    );
+    if (ext) { writePointerExt(this.arenaView, off, ext); this.arenaLen = off + NV_POINTER_EXT_SIZE; }
+    this.writeRecord(NV_TABLE_INTERACTION, surface, 0, timestamp, event, f, f32ToBits(x), f32ToBits(y), pointerId >>> 0, pointerWord3(buttons, pointerType, false), 0, 0, off, len);
   }
   /**
    * An untargeted OS trackpad sample (`RAW_POINTER`, Rust `try_push_trackpad_raw`) the core hit-tests at its
@@ -546,9 +515,7 @@ export class EventBatchBuilder {
     phase: NvTrackpadPhase, flags = 0,
   ): boolean {
     // Checked after rounding to `f32`, the width ingress sees (`1e39` is infinite there, `1e-50` zero).
-    const fx = Math.fround(x);
-    const fy = Math.fround(y);
-    const fd = Math.fround(delta);
+    const fx = Math.fround(x), fy = Math.fround(y), fd = Math.fround(delta);
     if (!isTrackpadKind(event) || !Number.isFinite(fx) || !Number.isFinite(fy) || !Number.isFinite(fd)
       || (event === NV_INTERACTION_EVENT.MAGNIFY && !(fd > 0)) || !isIntIn(phase, 0, NV_TRACKPAD_PHASE.CANCELLED)) {
       return false;
