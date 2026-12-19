@@ -150,6 +150,32 @@ public final class HybridRuntime {
             w.raw(bytes, 0, bytes.length);
         }
 
+        /**
+         * Encodes this value directly into {@code w} as a length-prefixed wire bytes field with
+         * zero temporary buffers and a single copy.
+         */
+        public void writeWireTo(WireCodec.Writer w) {
+            w.putBytes(bytes);
+        }
+
+        /**
+         * Reads and validates a length-prefixed {@code NvBinValue} directly from {@code r} with a
+         * single copy (zero copies and zero allocations for {@link #NULL}).
+         */
+        public static DynamicValue readWire(WireCodec.Reader r) {
+            final int n = r.readU32();
+            if (n < 0 || n > WireCodec.DEFAULT_MAX_BYTES) {
+                throw new DirectException(WireCodec.ModStatus.CODEC.code, "bytes exceed 16 MiB cap");
+            }
+            if (n == 1 && r.remaining() >= 1 && r.peekU8() == 0) {
+                r.readU8();
+                return NULL;
+            }
+            final byte[] raw = r.readRawBytes(n);
+            BinReader.validate(raw);
+            return new DynamicValue(raw);
+        }
+
         /** Direct buffer of the encoded bytes, for a JNI argument. */
         public ByteBuffer toDirectBuffer() {
             return directBuffer(bytes);

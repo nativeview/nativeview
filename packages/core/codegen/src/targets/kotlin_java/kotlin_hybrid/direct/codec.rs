@@ -40,11 +40,7 @@ pub(crate) fn emit_kotlin_wire_write(
             writeln!(out, "{indent}{w}.putU64({expr}.requireRawValue())");
         }
         HybridType::Value => {
-            writeln!(out, "{indent}run {{");
-            writeln!(out, "{indent}    val _nvBw{depth} = BinWriter()");
-            writeln!(out, "{indent}    {expr}.writeTo(_nvBw{depth})");
-            writeln!(out, "{indent}    {w}.putBytes(_nvBw{depth}.toByteArray())");
-            writeln!(out, "{indent}}}");
+            writeln!(out, "{indent}{expr}.writeWireTo({w})");
         }
         HybridType::Optional(inner) => {
             writeln!(out, "{indent}run {{");
@@ -162,7 +158,7 @@ pub(crate) fn emit_kotlin_wire_read(
             writeln!(out, "{indent}}}");
         }
         HybridType::Value => {
-            writeln!(out, "{indent}{dst} = DynamicValue.read(BinReader({r}.readBytes()))");
+            writeln!(out, "{indent}{dst} = DynamicValue.readWire({r})");
         }
         HybridType::Optional(inner) => {
             writeln!(out, "{indent}{r}.enterDepth()");

@@ -517,11 +517,12 @@ public final class WireCodec {
             return Double.longBitsToDouble(canonicalF64Bits(Double.longBitsToDouble(readU64())));
         }
 
-        public byte[] readBytes() {
-            final int n = readU32();
-            if (n < 0 || n > DEFAULT_MAX_BYTES) {
-                throw new DirectException(ModStatus.CODEC.code, "bytes exceed 16 MiB cap");
-            }
+        int peekU8() {
+            ensure(1);
+            return byteAt(pos);
+        }
+
+        byte[] readRawBytes(int n) {
             ensure(n);
             if (n == 0) return EMPTY_BYTES;
             final byte[] out;
@@ -535,6 +536,14 @@ public final class WireCodec {
             }
             pos += n;
             return out;
+        }
+
+        public byte[] readBytes() {
+            final int n = readU32();
+            if (n < 0 || n > DEFAULT_MAX_BYTES) {
+                throw new DirectException(ModStatus.CODEC.code, "bytes exceed 16 MiB cap");
+            }
+            return readRawBytes(n);
         }
 
         public String readStr() {

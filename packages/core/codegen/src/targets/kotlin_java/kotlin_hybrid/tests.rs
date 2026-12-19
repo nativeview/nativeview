@@ -151,3 +151,31 @@ pub trait DocsSpec {
         assert!(kt.contains(needle), "missing `{needle}` in:\n{kt}");
     }
 }
+
+#[test]
+fn direct_wire_dynamic_value_uses_zero_intermediate_copy_helpers() {
+    let kt = kotlin(
+        "#[nv_hybrid_struct]
+pub struct Envelope {
+    pub payload: NvValue,
+}
+
+#[nv_hybrid_module(name = \"DynTest\", binding = \"direct\", impl = \"rust\")]
+pub trait DynTestSpec {
+    fn roundtrip(&self, env: Envelope) -> Result<Envelope, NvModStatus>;
+}",
+    )
+    .expect("generates");
+    assert!(
+        kt.contains(".writeWireTo("),
+        "expected `.writeWireTo(` in generated Kotlin:\n{kt}"
+    );
+    assert!(
+        kt.contains("DynamicValue.readWire("),
+        "expected `DynamicValue.readWire(` in generated Kotlin:\n{kt}"
+    );
+    assert!(
+        !kt.contains("BinWriter()"),
+        "wire codec must not allocate temporary `BinWriter()` for HybridType::Value:\n{kt}"
+    );
+}

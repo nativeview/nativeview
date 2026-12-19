@@ -434,6 +434,68 @@ final class BinCodecTest {
         final java.nio.ByteBuffer part = HybridRuntime.directBuffer(golden, 1, 4);
         c.that(part.capacity() == 4 && part.getInt() == 0x34, "direct window, little-endian");
         c.eq(v.toDirectBuffer().capacity(), golden.length, "dynamic direct buffer");
+
+        // Zero-copy wire codec parity + allocation guards (#33).
+        final WireCodec.Writer ww = new WireCodec.Writer(128);
+        v.writeWireTo(ww);
+        HybridRuntime.DynamicValue.NULL.writeWireTo(ww);
+        final byte[] wireBytes = ww.toByteArray();
+        // Bit-identical to legacy BinWriter + toByteArray + putBytes wire format.
+        final WireCodec.Writer legacyW = new WireCodec.Writer(128);
+        final BinWriter bw = new BinWriter();
+        v.writeTo(bw);
+        legacyW.putBytes(bw.toByteArray());
+        bw.clear();
+        HybridRuntime.DynamicValue.NULL.writeTo(bw);
+        legacyW.putBytes(bw.toByteArray());
+        c.that(Arrays.equals(wireBytes, legacyW.toByteArray()), "writeWireTo matches legacy wire framing");
+        // Round-trip from byte[] and DirectByteBuffer WireCodec.Reader.
+        final WireCodec.Reader wr = new WireCodec.Reader(wireBytes);
+        final HybridRuntime.DynamicValue decV = HybridRuntime.DynamicValue.readWire(wr);
+        final HybridRuntime.DynamicValue decNull = HybridRuntime.DynamicValue.readWire(wr);
+        wr.requireEnd();
+        c.that(decV.equals(v) && decNull == HybridRuntime.DynamicValue.NULL, "readWire byte[] round-trip & NULL singleton");
+        final java.nio.ByteBuffer wireDirect = HybridRuntime.directBuffer(wireBytes);
+        final WireCodec.Reader wrDirect = new WireCodec.Reader(wireDirect);
+        c.that(HybridRuntime.DynamicValue.readWire(wrDirect).equals(v)
+                && HybridRuntime.DynamicValue.readWire(wrDirect) == HybridRuntime.DynamicValue.NULL,
+                "readWire DirectByteBuffer round-trip");
+        wrDirect.requireEnd();
+        // Hostile wire payloads rejected (empty, invalid tag, trailing bytes inside length prefix).
+        final WireCodec.Writer badEmpty = new WireCodec.Writer();
+        badEmpty.putU32(0);
+        c.binError(BinCodecException.Kind.TRUNCATED,
+                () -> HybridRuntime.DynamicValue.readWire(new WireCodec.Reader(badEmpty.toByteArray())), "readWire empty");
+        final WireCodec.Writer badTrail = new WireCodec.Writer();
+        badTrail.putBytes(new byte[] {0, 0});
+        c.binError(BinCodecException.Kind.TRAILING_BYTES,
+                () -> HybridRuntime.DynamicValue.readWire(new WireCodec.Reader(badTrail.toByteArray())), "readWire trailing");
+        if (Alloc.supported()) {
+            final WireCodec.Writer steadyW = new WireCodec.Writer(256);
+            final Runnable encLoop = () -> {
+                for (int i = 0; i < 200; i++) {
+                    steadyW.clear();
+                    v.writeWireTo(steadyW);
+                    HybridRuntime.DynamicValue.NULL.writeWireTo(steadyW);
+                }
+            };
+            encLoop.run();
+            c.eq(Alloc.bytes(encLoop), 0L, "DynamicValue.writeWireTo steady-state allocates 0 bytes");
+            final WireCodec.Writer manyNulls = new WireCodec.Writer(512);
+            for (int i = 0; i < 100; i++) HybridRuntime.DynamicValue.NULL.writeWireTo(manyNulls);
+            final byte[] manyNullBytes = manyNulls.toByteArray();
+            final WireCodec.Reader warmR = new WireCodec.Reader(manyNullBytes);
+            for (int i = 0; i < 100; i++) HybridRuntime.DynamicValue.readWire(warmR);
+            final WireCodec.Reader measR = new WireCodec.Reader(manyNullBytes);
+            final long nullAlloc = Alloc.bytes(() -> {
+                for (int i = 0; i < 100; i++) {
+                    if (HybridRuntime.DynamicValue.readWire(measR) != HybridRuntime.DynamicValue.NULL) {
+                        throw new AssertionError("expected NULL");
+                    }
+                }
+            });
+            c.eq(nullAlloc, 0L, "DynamicValue.readWire(NULL) allocates 0 bytes");
+        }
     }
 
     static void utf8(Check c) {
