@@ -17,6 +17,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["builtin-fallback", "web-dom"]
+# Loadable per-module cdylib/WASM exports (`cargo xtask module build i18n`).
+cdylib = []
 # Pure-Rust CLDR plural rules and number/currency/calendar/relative-time formatting tables.
 # Disable on `wasm32` (`default-features = false, features = ["web-dom"]`) to rely solely on
 # browser `Intl.*` with zero bundled CLDR tables.
@@ -29,10 +31,17 @@ web-dom = ["dep:wasm-bindgen"]
 devtools = ["dep:nativeview-engine", "dep:nativeview-view", "dep:nativeview-reactive"]
 
 [dependencies]
+nativeview-abi = { version = "=0.1.0", path = "../../core/abi", default-features = false }
 nativeview-abi-macros = { workspace = true }
+nativeview-codec = { workspace = true }
 nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false, features = ["devtools"], optional = true }
+nativeview-hybrid-macros = { workspace = true }
 nativeview-reactive = { version = "=0.1.0", path = "../../core/reactive", default-features = false, features = ["devtools"], optional = true }
 nativeview-view = { version = "=0.1.0", path = "../../core/view", default-features = false, features = ["devtools"], optional = true }
+
+[build-dependencies]
+nativeview-codegen = { workspace = true }
+nativeview-module-build = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true, optional = true }
@@ -56,3 +65,8 @@ nativeview-test-support = { workspace = true, features = ["text"] }
 
 [lints]
 workspace = true
+
+[package.metadata.nativeview]
+spec = "src/spec.rs"
+swift_target = "NativeViewI18nDirect"
+java_package = "io.github.nativeview.i18n"

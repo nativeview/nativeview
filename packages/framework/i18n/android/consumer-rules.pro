@@ -1,0 +1,2 @@
+-keep class io.github.nativeview.hybrid.I18nClient { *; }
+-keep class io.github.nativeview.i18n.I18nModule { *; }

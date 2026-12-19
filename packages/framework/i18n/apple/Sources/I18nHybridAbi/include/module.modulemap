@@ -1,0 +1,1 @@
+extern module I18nHybridAbi "../../../../cxx/include/module.modulemap"

@@ -1,0 +1,122 @@
+---
+title: "Getting Started"
+description: "Install NativeView I18n in Rust, Swift, Kotlin, Dart, C++, or TypeScript for BCP-47 locale negotiation, ICU MessageFormat catalogs, CLDR plurals, and formatting."
+order: 1
+---
+
+# Getting Started
+
+`i18n` provides BCP-47 locale parsing and negotiation, ICU MessageFormat catalogs with typed `MessageArg` arguments, CLDR plural rules, locale-aware number/currency/date/time/relative-time formatting, and QA pseudo-localization from a single Rust implementation shared across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
+
+## Adding the Dependency
+
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+[dependencies]
+nativeview-i18n = "0.1"
+```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/framework/i18n"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewI18nDirect", package: "i18n"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/framework/i18n/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-i18n-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_i18n_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/framework/i18n/cxx)
+target_link_libraries(my_app PRIVATE nv::i18n_cxx nv::i18n_lib nv::runtime_shared)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/i18n": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+## Quick Start
+
+Parse a BCP-47 locale, register an ICU MessageFormat plural template, format a message with typed arguments, and evaluate a CLDR plural category:
+
+<LangTabs>
+
+```rust
+use nativeview_i18n::{
+    BuiltinI18nBackend, LocaleId, MessageArgs, MessageCatalog, PluralCategory, PluralKind,
+    PluralOperands, Translator, plural_category,
+};
+
+let en = LocaleId::parse("en-US").expect("valid locale");
+let mut catalog = MessageCatalog::new(en.clone());
+catalog
+    .insert(
+        en.clone(),
+        "items",
+        "Hi {user}, {count, plural, =0 {no items} one {# item} other {# items}}",
+    )
+    .expect("valid template");
+
+let tr = Translator::with_backend(catalog, en, BuiltinI18nBackend);
+let args = MessageArgs::new().with("user", "Ada").with("count", 3);
+assert_eq!(tr.t_args("items", &args), "Hi Ada, 3 items");
+
+let pl = LocaleId::parse("pl-PL").expect("valid locale");
+assert_eq!(
+    plural_category(&pl, PluralKind::Cardinal, PluralOperands::from_int(3)),
+    PluralCategory::Few
+);
+```
+
+```swift file=../examples/swift/Sources/I18nSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+## Loading the Module Library
+
+Non-Rust hosts execute the Rust localization engine through the standalone `i18n` module library dynamically linked against `libnv_runtime` (or `nativeview_i18n.wasm` in browsers and Node.js):
+
+- **Swift**: call `I18nModule.load(path:)` (or link the framework and call `I18nModule.linked()`), then construct `I18nClient(transport: router)`.
+- **Kotlin / Android**: call `I18nModule.load()`, then construct `I18nClient(JniNvTransport(runtimeHandle))`.
+- **Dart / Flutter**: call `I18nModule.load(path)` and use `I18nClient.transport(router)` or `I18nClient.resolve(module.library)`.
+- **C++20**: link `nv::i18n_lib` and `nv::runtime_shared` (auto-registers on library load), then construct `nv::hybrid::I18nClient(router)`.
+- **TypeScript / Web**: call `await loadI18nWasm(wasmBytes, router)` and use `loaded.client` or `I18nClient.fromTransport(router)`.

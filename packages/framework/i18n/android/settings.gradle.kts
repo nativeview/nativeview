@@ -19,3 +19,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "nativeview-i18n-android"
+
+includeBuild("../../../core/host-java")

@@ -1,0 +1,5 @@
+module I18nHybridAbi [system] {
+  header "nv/i18n/I18nHybridAbi.generated.h"
+  header "nv/i18n/I18nHybridWire.generated.h"
+  export *
+}

@@ -86,16 +86,30 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+#[macro_use]
+pub mod spec;
+
 pub mod backend;
 pub mod catalog;
 #[cfg(feature = "devtools")]
 pub mod devtools;
+pub mod direct;
 pub mod error;
 pub mod format;
 pub mod locale;
 pub mod message;
 pub mod plural;
 pub mod pseudo;
+pub mod runtime_service;
+
+#[cfg(all(feature = "cdylib", nv_runtime_module))]
+mod cdylib_exports;
+
+pub use direct::DirectI18nEngine;
+pub use runtime_service::{
+    I18nRuntimeServiceHandle, I18nRuntimeServiceOps, i18n_runtime_service,
+    register_i18n_direct_service, unregister_i18n_direct_service, wire_to_direct_i18n_service,
+};
 
 #[cfg(feature = "builtin-fallback")]
 pub use backend::BuiltinI18nBackend;
@@ -134,3 +148,10 @@ pub use plural::{
 pub use pseudo::{
     PseudoLocaleOptions, PseudoLocalizer, pseudo_localize, pseudo_localize_with_options,
 };
+
+#[cfg(doctest)]
+#[allow(rustdoc::invalid_codeblock_attributes)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    pub struct GettingStartedMdx;
+}

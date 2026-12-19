@@ -1,0 +1,21 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "I18nSwiftExample",
+    platforms: [
+        .macOS(.v13),
+        .iOS(.v16),
+    ],
+    dependencies: [
+        .package(path: "../.."),
+    ],
+    targets: [
+        .executableTarget(
+            name: "I18nSwiftExample",
+            dependencies: [
+                .product(name: "NativeViewI18nDirect", package: "i18n"),
+            ]
+        ),
+    ]
+)
