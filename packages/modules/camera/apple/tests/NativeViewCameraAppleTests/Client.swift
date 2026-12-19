@@ -13,7 +13,7 @@ private final class StubCameraTransport: NvServiceTransport, @unchecked Sendable
             throw DirectError.status(ModStatus.unsupported.rawValue)
         }
         switch methodId {
-        case CameraDirectConstants.method_capabilities:
+        case CameraDirectConstants.methodCapabilities:
             var w = WireWriter()
             try CameraCapabilities(
                 hasCamera: true,
@@ -26,7 +26,7 @@ private final class StubCameraTransport: NvServiceTransport, @unchecked Sendable
                 maxConcurrentSessions: 1
             ).encodeWire(into: &w)
             return w.bytes
-        case CameraDirectConstants.method_listDevices:
+        case CameraDirectConstants.methodListDevices:
             var w = WireWriter()
             w.putU32(1)
             try CameraDeviceInfo(
@@ -41,7 +41,7 @@ private final class StubCameraTransport: NvServiceTransport, @unchecked Sendable
                 neutralZoom: 1.0
             ).encodeWire(into: &w)
             return w.bytes
-        case CameraDirectConstants.method_closeSession:
+        case CameraDirectConstants.methodCloseSession:
             var r = WireReader(request)
             let sid = try r.readU32()
             try r.requireEnd()
@@ -57,7 +57,7 @@ private final class StubCameraTransport: NvServiceTransport, @unchecked Sendable
             throw DirectError.status(ModStatus.unsupported.rawValue)
         }
         switch methodId {
-        case CameraDirectConstants.method_openSession:
+        case CameraDirectConstants.methodOpenSession:
             var r = WireReader(request)
             let cfg = try CameraSessionConfig.decodeWire(from: &r)
             try r.requireEnd()
@@ -67,7 +67,7 @@ private final class StubCameraTransport: NvServiceTransport, @unchecked Sendable
             var w = WireWriter()
             w.putU32(42)
             return w.bytes
-        case CameraDirectConstants.method_takePhoto:
+        case CameraDirectConstants.methodTakePhoto:
             var r = WireReader(request)
             let sid = try r.readU32()
             let _ = try PhotoCaptureOptions.decodeWire(from: &r)
@@ -95,7 +95,7 @@ private final class StubCameraTransport: NvServiceTransport, @unchecked Sendable
             try? CameraSessionStateChangedEvent(sessionId: 42, state: .active).encodeWire(into: &w)
             cont.yield(NvRawHostEvent(
                 serviceId: serviceId,
-                eventId: CameraDirectConstants.event_sessionStateChanged,
+                eventId: CameraDirectConstants.eventSessionStateChanged,
                 flags: 0,
                 payload: w.bytes
             ))
@@ -117,7 +117,7 @@ final class CameraClientTests: XCTestCase {
         XCTAssertEqual(devices.count, 1)
         XCTAssertEqual(devices[0].id, "stub-back")
 
-        let sid = try await client.openSession(config: CameraSessionConfig(
+        let sid = try await client.openSession(CameraSessionConfig(
             deviceId: "stub-back",
             position: .back,
             lensKind: .wide,
@@ -139,13 +139,13 @@ final class CameraClientTests: XCTestCase {
         XCTAssertEqual(seenState, .active)
 
         do {
-            _ = try await client.openSession(config: CameraSessionConfig(deviceId: "missing"))
+            _ = try await client.openSession(CameraSessionConfig(deviceId: "missing"))
             XCTFail("expected notFound error")
         } catch let DirectError.status(code) {
             XCTAssertEqual(code, ModStatus.notFound.rawValue)
         }
 
-        try client.closeSession(sessionId: sid)
+        try client.closeSession(sid)
         XCTAssertEqual(tx.closedSessions, [42])
     }
 
@@ -154,7 +154,7 @@ final class CameraClientTests: XCTestCase {
         let client = host.client()
         let caps = try client.capabilities()
         let devices = try client.listDevices()
-        let perm = try client.checkPermission(includeAudio: false)
+        let perm = try client.checkPermission(false)
         // Honest hardware invariant: `hasCamera` matches whether AVFoundation reports video devices.
         XCTAssertEqual(caps.hasCamera, !devices.isEmpty)
         XCTAssertTrue([
