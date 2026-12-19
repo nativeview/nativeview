@@ -203,3 +203,75 @@ fn main() {
     href="./style-and-view"
   />
 </Cards>
+
+## Using from Other Languages
+
+<Callout kind="info" title="UI Styling Table Crate (Not a Service Client)">
+`nativeview-adaptive-paint` is a declarative UI styling crate (`nv.adaptive_paint`), not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Unlike widget overlays registered in `standard-*` packs, host apps consume its generated per-language table constants and 3-tier color resolvers directly alongside an embedded NativeView surface (or `nv codegen export` wrapper).
+</Callout>
+
+<LangTabs>
+
+```rust title="Rust (TypedStyle / NodeStore)"
+use nativeview_adaptive_paint::{AdaptiveColor, AdaptivePaint, SystemColor};
+use nativeview_store::{NodeId, NodeStore};
+
+fn style_surface(store: &mut NodeStore, node: NodeId) {
+    let _ = AdaptiveColor::system(SystemColor::SurfaceElevated);
+    let mut tx = store.tx();
+    tx.edit::<AdaptivePaint>(node).bg_system(SystemColor::SurfaceElevated);
+}
+```
+
+```swift title="Swift (NativeViewAdaptivePaintApple table constants)"
+import NativeViewAdaptivePaintApple
+
+// Generated Swift 6 table schema and semantic enums for host palette lookup:
+let tableName = NvAdaptivePaintTables.all[0].name // "nv.adaptive_paint"
+let role = NvAdaptivePaintTables.Values.SystemColor.surfaceElevated
+let tone = NvAdaptivePaintTables.Values.SemanticTone.emphasis
+```
+
+```kotlin title="Kotlin / Java (AdaptivePaintResolver)"
+import io.github.nativeview.modules.adaptivepaint.AdaptivePaintResolver
+import io.github.nativeview.modules.adaptivepaint.generated.NvAdaptivePaintTables.Values.SystemColor
+
+// Resolves OS SystemColor -> darkRgba -> lightRgba in packed RGBA8888:
+val color = AdaptivePaintResolver.resolveChannel(
+    SystemColor.SURFACE_ELEVATED,
+    0xFFFFFFFF.toInt(),
+    0x27272AFF,
+    /* darkMode = */ true,
+    /* systemLookup = */ null,
+)
+```
+
+```dart title="Dart / Flutter (nativeview_adaptive_paint_dart)"
+import 'package:nativeview_adaptive_paint_dart/nativeview_adaptive_paint_dart.dart';
+
+// Pure-Dart, web-safe 3-tier color channel resolver:
+const channel = AdaptivePaintChannel(
+  systemRole: NvSystemColor.surfaceElevated,
+  tone: NvSemanticTone.defaultValue,
+  lightRgba: 0xFFFFFFFF,
+  darkRgba: 0x27272AFF,
+);
+final resolved = channel.resolve(isDark: true);
+```
+
+```cpp title="C++20 (nv::adaptive_paint_cxx header-only constants)"
+// CMake: add_subdirectory(packages/modules/adaptive-paint/cxx)
+// Provides header-only `nv_adaptive_paint_tables.generated.h` with `nv.adaptive_paint`
+// field descriptors, `SystemColor`, and `SemanticTone` constants (no widget plugin needed).
+#include <nv/adaptive_paint/nv_adaptive_paint_tables.generated.h>
+```
+
+```typescript title="TypeScript (Web & React Native exported surface)"
+// `nativeview-adaptive-paint` has no standalone TS package.
+// `AdaptivePaint` rows travel over `NodeStore` / `NV02` inside surfaces packaged with
+// `nv build --target web-pkg` (@nativeview/web) or `--target rn-pkg` (@nativeview/rn);
+// renderers without a native palette lookup use the Light fallback RGBA or host theme state.
+export {};
+```
+
+</LangTabs>

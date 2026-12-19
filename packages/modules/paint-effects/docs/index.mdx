@@ -20,3 +20,56 @@ Choose `pattern_dots`, `pattern_grid`, `pattern_stripes`, or `pattern_rings`. Ch
 Drop shadows and backdrop filters are part of the core style: see `TypedStyle::drop_shadow`, `TypedStyle::backdrop_blur` and the filters section of the styling guide.
 
 For a standalone `WebBackend`, call `nativeview_paint_effects_web::register_paint_effects_web(backend.table_registry_mut())` before rendering.
+
+## Using from Other Languages
+
+<Callout kind="info" title="Web-Only UI Styling Crate (Not a Service Client)">
+`nativeview-paint-effects` is a declarative UI styling crate (`nv.background_pattern`), not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal engine crate. It ships a Web CSS leaf (`nativeview-paint-effects-web`) only; native Swift, Kotlin, Dart/Flutter, and C++ hosts currently ignore `BackgroundPattern` rows (use core `TypedStyle::drop_shadow` / `backdrop_blur`, `nativeview-glass`, or `nativeview-shader` for cross-platform effects).
+</Callout>
+
+<LangTabs>
+
+```rust title="Rust (TypedStyle + Web registration)"
+use nativeview_abi::ColorRgba;
+use nativeview_paint_effects::TypedStylePaintExt;
+use nativeview_style::TypedStyle;
+
+let style = TypedStyle::new()
+    .pattern_dots(12.0, 1.5, ColorRgba::rgba(15, 23, 42, 40))
+    .mask_fade(180.0, 0.0, 0.6);
+// Standard Web preset installs `nativeview-paint-effects-web` automatically.
+```
+
+```swift title="Swift (no native leaf)"
+// `nativeview-paint-effects` has no SwiftUI/Apple host leaf.
+// Swift surfaces embedded via NativeViewSwiftUI ignore `nv.background_pattern` rows;
+// use `nativeview-glass`, `nativeview-shader`, or core `TypedStyle` effects instead.
+```
+
+```kotlin title="Kotlin / Android (no native leaf)"
+// `nativeview-paint-effects` has no Android Views or Jetpack Compose host leaf.
+// Android surfaces ignore `nv.background_pattern` rows; use `nativeview-glass`,
+// `nativeview-shader`, or core `TypedStyle` effects for cross-platform visuals.
+```
+
+```dart title="Dart / Flutter (no native leaf)"
+// `nativeview-paint-effects` has no Flutter painter leaf.
+// Flutter surfaces ignore `nv.background_pattern` rows; use `nativeview-glass`,
+// `nativeview-shader`, or core `TypedStyle` effects instead.
+```
+
+```cpp title="C++20 (no native leaf)"
+// `nativeview-paint-effects` has no GTK4, Qt 6, or Windows C++ leaf.
+// Native desktop surfaces ignore `nv.background_pattern` rows; use `nativeview-shader`
+// or core `TypedStyle` effects for cross-platform rendering.
+```
+
+```typescript title="TypeScript / Web (embedded surface)"
+// `nativeview-paint-effects` has no standalone TS package.
+// Patterns and fade masks render automatically as CSS inside Web surfaces packaged
+// with `nv build --target web-pkg` (@nativeview/web) or `nv codegen export --target web`
+// when `nativeview-paint-effects-web` is registered in the Rust web entry point.
+export {};
+```
+
+</LangTabs>

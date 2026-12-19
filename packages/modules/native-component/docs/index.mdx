@@ -14,6 +14,10 @@ Each `nv.native_component` node stores a component name and a binary `NvBinValue
 Use `nativeview-native-component` for app-specific or third-party native views and imported React Native Fabric specs. For built-in OS capabilities that already have cross-platform Rust APIs, prefer their dedicated crates such as `nativeview-webview`, `nativeview-camera`, or `nativeview-media`.
 </Callout>
 
+<Callout kind="info" title="UI Interop Crate (Not a Service Client)">
+`nativeview-native-component` is the reverse UI interop companion to `nv codegen export`: instead of generating a callable Direct-FFI `<Name>Client` service SDK (or staying Rust-only), it lets a NativeView scene host platform-native views registered in Swift, Kotlin/Java, Dart/Flutter, C++, or Web Custom Elements. See [Getting Started](/modules/native-component/getting-started#using-from-other-languages) and [Host Registries](/modules/native-component/host-registries) for per-language factory registration.
+</Callout>
+
 ## Quick Start
 
 Encode a props map with `NativeComponentProps::from_map` and write a `NativeComponent` row into a `NodeStore`:

@@ -106,3 +106,76 @@ let frosted = TypedStyle::new()
     .backdrop_material(BlurMaterial::Regular)
     .radius(16.0);
 ```
+
+## Using from Other Languages
+
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-glass` is a UI material crate (`nv.glass`), not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering glass nodes with the standard host packs (or individual `glass` host leaves), or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
+</Callout>
+
+<LangTabs>
+
+```rust title="Rust (view! node modifier)"
+use nativeview_ui::{GlassSpec, NodeGlassExt};
+use nativeview_view::{Node, Text, View};
+
+pub fn GlassBadge() -> impl View {
+    Node::new()
+        .glass(Some(GlassSpec::regular().continuous_corners(true)))
+        .child(Text("Liquid Glass"))
+}
+```
+
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewGlassSwiftUI and call registry.register(NvGlassOverlayComponent()).
+// NativeViewGlassApple also exposes NvGlassProps for AppKit/UIKit surfaces.
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register directly from nativeview-glass-compose / nativeview-glass-android:
+// NvComposeComponentRegistry().register(io.github.nativeview.modules.glass.compose.NvGlassComposeComponent())
+// NvAndroidComponentRegistry().register(io.github.nativeview.modules.glass.NvGlassAndroidComponent())
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (layer painter via standard pack or leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Individual leaf: package:nativeview_glass_flutter/nativeview_glass_flutter.dart
+// exports NvGlassTableLayerPainter(), wired via `layerPainters:` on NvCanvasView.
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  layerPainters: standardFlutterLayerPainters(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/glass/gtk/component.hpp>             // nv::glass_gtk::make_glass_component()
+// #include <nv/glass/qt/component.hpp>           // nv::glass_qt::make_glass_component()
+// #include <nv/glass/windows/paint_component.hpp> // nv::glass_windows::make_glass_paint_component()
+
+void register_glass(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::glass_gtk::make_glass_component());
+}
+```
+
+```typescript title="TypeScript (Web & React Native exported surface)"
+// `nativeview-glass` has no standalone TS wrapper package.
+// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
+// `--target rn-pkg` (@nativeview/rn), or export a wrapper via `cargo nv codegen export --target web,rn`.
+// Web renders glass layers through `nativeview-glass-web`.
+export {};
+```
+
+</LangTabs>
