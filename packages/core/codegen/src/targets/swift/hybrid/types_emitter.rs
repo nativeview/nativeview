@@ -323,7 +323,7 @@ pub(super) fn emit_swift_struct(
         writeln!(out, "#endif");
     }
 
-    if all_fields_have_default {
+    if all_fields_have_default && crate::targets::struct_supports_bin_codec(s, spec) {
         // `NvBinValue` map codec (field names reach the codec only through `self.` / `_nvOut.`).
         writeln!(out);
         writeln!(out, "    public func encodeBin(into w: inout BinWriter) throws(BinError) {{");

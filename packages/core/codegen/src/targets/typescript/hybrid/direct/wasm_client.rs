@@ -359,9 +359,9 @@ fn emit_direct_return(out: &mut CodeWriter, c_fn: &str, args: &[String], ret: &D
         }
         DirectOkKind::Scalar(HybridType::U64) => writeln!(out, "      return BigInt.asUintN(64, {call});"),
         DirectOkKind::Scalar(HybridType::Handle(h)) => {
-            writeln!(out, "      const _h = BigInt.asUintN(64, {call});");
-            writeln!(out, "      if (_h === 0n) throw new _nv.DirectError(_nv.ModStatus.Codec, 'zero {h} returned from WASM');");
-            writeln!(out, "      return new {h}(_h);");
+            writeln!(out, "      const _hv = BigInt.asUintN(64, {call});");
+            writeln!(out, "      if (_hv === 0n) throw new _nv.DirectError(_nv.ModStatus.Codec, 'zero {h} returned from WASM');");
+            writeln!(out, "      return new {h}(_hv);");
         }
         _ => writeln!(out, "      return {call};"),
     }

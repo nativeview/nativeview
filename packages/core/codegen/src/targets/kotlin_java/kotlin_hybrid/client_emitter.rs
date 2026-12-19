@@ -30,12 +30,13 @@ pub(super) fn emit_kotlin_tagged_enum(
     let name = &te.name;
     let has_direct = spec_has_direct_modules(spec);
     let has_list_variant = te.variants.iter().any(|v| v.name == "List");
+    let variant_names: std::collections::BTreeSet<&str> =
+        te.variants.iter().map(|v| v.name.as_str()).collect();
     let kt_field_ty = |ty: &HybridType| -> String {
-        let s = kotlin_type(ty);
-        if has_list_variant && s.contains("List<") {
-            s.replace("List<", "kotlin.collections.List<")
+        if has_list_variant || !variant_names.is_empty() {
+            kotlin_qualified_type(ty)
         } else {
-            s
+            kotlin_type(ty)
         }
     };
     let sig = format!("sealed interface {name}");
@@ -221,6 +222,7 @@ pub(super) fn emit_kotlin_struct(
         s.doc.as_deref(),
     );
     let all_have_default = s.fields.iter().all(|f| kotlin_type_has_default(&f.ty, spec));
+    let emit_bin = all_have_default && crate::targets::struct_supports_bin_codec(s, spec);
     for (idx, f) in s.fields.iter().enumerate() {
         let fname = kotlin_ident(&f.name);
         let fty = kotlin_type(&f.ty);
@@ -236,7 +238,7 @@ pub(super) fn emit_kotlin_struct(
         api.push_member(&s.name, &fname, GeneratedApiKind::Field, fsig, f.doc.as_deref());
     }
     writeln!(out, ") {{");
-    if all_have_default {
+    if emit_bin {
         // Fields are read through `this.`, so a field named like the writer (`w`) never resolves to it.
         writeln!(out, "    fun encodeBin(w: BinWriter) {{");
         writeln!(out, "        val _nvM = w.beginMap({})", s.fields.len());
@@ -260,7 +262,7 @@ pub(super) fn emit_kotlin_struct(
     }
     writeln!(out);
     writeln!(out, "    companion object {{");
-    if all_have_default {
+    if emit_bin {
         writeln!(out, "        fun decodeBin(r: BinReader): {} {{", s.name);
         // `_f_<field>` never collides with the codec's `_nv*` locals; it uses the unescaped name
         // (`_f_object`, never `` _f_`object` ``).

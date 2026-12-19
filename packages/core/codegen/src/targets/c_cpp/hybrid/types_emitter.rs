@@ -11,7 +11,7 @@ use crate::targets::direct_model::enum_repr_c_type;
 use crate::writer::CodeWriter;
 
 use super::direct::codec::{emit_cpp_wire_read, emit_cpp_wire_write};
-use super::type_helpers::cpp_owned_type;
+use super::type_helpers::cpp_ns_owned_type;
 
 pub(super) fn emit_cpp_enum(
     out: &mut CodeWriter,
@@ -124,11 +124,11 @@ pub(super) fn emit_cpp_tagged_enum_decl(
             HybridTaggedVariantFields::Tuple(tys) => {
                 writeln!(out, "  struct {vname} {{");
                 if tys.len() == 1 {
-                    let fty = cpp_owned_type(&tys[0]);
+                    let fty = cpp_ns_owned_type(&tys[0]);
                     writeln!(out, "    {fty} value{{}};");
                 } else {
                     for (idx, ty) in tys.iter().enumerate() {
-                        let fty = cpp_owned_type(ty);
+                        let fty = cpp_ns_owned_type(ty);
                         writeln!(out, "    {fty} v{idx}{{}};");
                     }
                 }
@@ -146,7 +146,7 @@ pub(super) fn emit_cpp_tagged_enum_decl(
                 writeln!(out, "  struct {vname} {{");
                 for f in fields {
                     let fname = cpp_ident(&f.name);
-                    let fty = cpp_owned_type(&f.ty);
+                    let fty = cpp_ns_owned_type(&f.ty);
                     write_triple_slash_doc(out, "    ", f.doc.as_deref());
                     writeln!(out, "    {fty} {fname}{{}};");
                 }

@@ -1,6 +1,7 @@
 use crate::writer::CodeWriter;
 
 use super::client_emitter::{emit_cpp_module, emit_cpp_struct, emit_cpp_view};
+use super::direct::codec::emit_cpp_struct_wire_impl;
 use super::types_emitter::{
     emit_cpp_enum, emit_cpp_handle, emit_cpp_tagged_enum_decl, emit_cpp_tagged_enum_wire_impl,
 };
@@ -91,7 +92,23 @@ pub(super) fn emit_cpp20_spec(
         }
     }
 
-    if has_direct {
+    if !spec.tagged_enums.is_empty() {
+        for s in &spec.structs {
+            if !s.is_union {
+                writeln!(
+                    &mut out,
+                    "inline bool {}::operator==(const {}&) const = default;",
+                    s.name, s.name
+                );
+            }
+        }
+        writeln!(&mut out);
+    }
+
+    if has_direct && !spec.tagged_enums.is_empty() {
+        for s in &spec.structs {
+            emit_cpp_struct_wire_impl(&mut out, s, spec);
+        }
         for te in &spec.tagged_enums {
             emit_cpp_tagged_enum_wire_impl(&mut out, te, spec);
         }
@@ -136,7 +153,9 @@ fn emit_order_structs_and_tagged_enums(spec: &HybridFileSpec) -> Vec<CppRecordOr
                 HybridType::Struct(dep) | HybridType::TaggedEnum(dep) => {
                     visit(dep.as_str(), spec, visited, out);
                 }
-                HybridType::Optional(inner) | HybridType::FixedArray { elem: inner, .. } => {
+                HybridType::Optional(inner)
+                | HybridType::Vec(inner)
+                | HybridType::FixedArray { elem: inner, .. } => {
                     walk_direct(inner, spec, visited, out);
                 }
                 _ => {}

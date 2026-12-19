@@ -153,6 +153,24 @@ pub(super) fn kotlin_type(ty: &HybridType) -> String {
     }
 }
 
+/// Fully-qualified Kotlin type spelling for use inside `sealed interface` scopes where a nested
+/// variant class (e.g. `Block.List` or `Block.CodeBlock`) could shadow `List` or a top-level type.
+pub(super) fn kotlin_qualified_type(ty: &HybridType) -> String {
+    match ty {
+        HybridType::Optional(inner) => format!("{}?", kotlin_qualified_type(inner)),
+        HybridType::Vec(inner) | HybridType::FixedArray { elem: inner, .. } => {
+            format!("kotlin.collections.List<{}>", kotlin_qualified_type(inner))
+        }
+        HybridType::Result { ok, .. } => kotlin_qualified_type(ok),
+        HybridType::Box(inner) => kotlin_qualified_type(inner),
+        HybridType::Struct(name)
+        | HybridType::Enum(name)
+        | HybridType::TaggedEnum(name)
+        | HybridType::Handle(name) => format!("{KOTLIN_PACKAGE}.{name}"),
+        other => kotlin_type(other),
+    }
+}
+
 fn jni_scalar_types(ty: &HybridType) -> Option<(&'static str, &'static str)> {
     Some(match ty {
         HybridType::Bool => ("Boolean", "jboolean"),

@@ -25,7 +25,7 @@ use super::host::ops::rust_batch_err_type;
 use super::wasm_emitter::emit_direct_rust_wasm_export_fn;
 use super::super::{GENERATED_ALLOW_ATTR, emit_doc_comments};
 use super::super::type_map::{
-    DEFAULT, RESULT, c_zero_value, raw_c_type_with_prefix, raw_encode_expr_with_prefix,
+    DEFAULT, RESULT, default_expr, raw_c_type_with_prefix, raw_encode_expr_with_prefix,
     rust_owned_type, rust_owned_type_with_prefix, rust_param_type,
 };
 
@@ -325,7 +325,7 @@ fn emit_direct_rust_export_fn(
         } else if matches!(ret.ok, DirectOkKind::Void) {
             "return;".to_owned()
         } else {
-            format!("return {};", qualify_crate_zero(&method.return_type, spec, prefix))
+            format!("return {};", default_expr(&method.return_type))
         }
     };
 
@@ -390,7 +390,7 @@ fn emit_direct_rust_export_fn(
     } else if matches!(ret.ok, DirectOkKind::Void) {
         "()".to_owned()
     } else {
-        qualify_crate_zero(&method.return_type, spec, prefix)
+        default_expr(&method.return_type)
     });
     writeln!(out, "            }}");
     writeln!(out, "        }}");
@@ -416,11 +416,6 @@ fn emit_direct_rust_export_fn(
         writeln!(out, "            }}));");
         writeln!(out, "        }}");
     }
-}
-
-fn qualify_crate_zero(ty: &HybridType, spec: &HybridFileSpec, prefix: &str) -> String {
-    let z = c_zero_value(ty, spec);
-    z.replace("NvHybridOpt", &format!("{prefix}NvHybridOpt"))
 }
 
 fn emit_sync_rust_export_call(

@@ -21,7 +21,50 @@ use crate::schema::export::{
     write_generated_files, ExportRnOutput, GeneratedFile, ImportRnOutput, ParsedRnSpec,
     RnComponentSpec, TurboModuleSpec,
 };
-use crate::schema::hybrid::{HybridFileSpec, HybridTarget, HybridViewSpec};
+use crate::schema::hybrid::{HybridFileSpec, HybridStructSpec, HybridTarget, HybridType, HybridViewSpec};
+
+/// Returns true if `s` and all transitively reachable fields support the legacy `NvBinValue`
+/// map codec (`encodeBin` / `decodeBin`). Excludes EXT-4 serializable handles, EXT-5 tagged
+/// unions, `Box<T>`, and raw pointers (which use the Direct-FFI binary wire codec exclusively).
+pub(crate) fn struct_supports_bin_codec(s: &HybridStructSpec, spec: &HybridFileSpec) -> bool {
+    let mut visited = std::collections::BTreeSet::new();
+    visited.insert(s.name.as_str());
+    s.fields
+        .iter()
+        .all(|f| type_supports_bin_codec(&f.ty, spec, &mut visited))
+}
+
+fn type_supports_bin_codec<'a>(
+    ty: &'a HybridType,
+    spec: &'a HybridFileSpec,
+    visited: &mut std::collections::BTreeSet<&'a str>,
+) -> bool {
+    match ty {
+        HybridType::TaggedEnum(_)
+        | HybridType::Box(_)
+        | HybridType::ConstPtr(_)
+        | HybridType::MutPtr(_) => false,
+        HybridType::Handle(name) => !spec.is_serializable_handle(name),
+        HybridType::Optional(inner)
+        | HybridType::Vec(inner)
+        | HybridType::FixedArray { elem: inner, .. } => {
+            type_supports_bin_codec(inner, spec, visited)
+        }
+        HybridType::Struct(name) => {
+            if !visited.insert(name.as_str()) {
+                return false;
+            }
+            let ok = spec.find_struct(name).is_some_and(|st| {
+                st.fields
+                    .iter()
+                    .all(|f| type_supports_bin_codec(&f.ty, spec, visited))
+            });
+            visited.remove(name.as_str());
+            ok
+        }
+        _ => true,
+    }
+}
 
 pub use c_cpp::{generate_hybrid_cpp, generate_hybrid_cpp_with_api};
 pub use dart::{generate_export_flutter, generate_hybrid_dart, generate_hybrid_dart_with_api};

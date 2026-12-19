@@ -8,7 +8,8 @@ use crate::targets::direct_model::{
 };
 use crate::writer::CodeWriter;
 
-use super::super::type_helpers::kotlin_type;
+use super::super::KOTLIN_PACKAGE;
+use super::super::type_helpers::{kotlin_qualified_type, kotlin_type};
 
 /// Emits Kotlin statements writing `expr` of type `ty` into `WireCodec.Writer` `w`.
 pub(crate) fn emit_kotlin_wire_write(
@@ -135,12 +136,12 @@ pub(crate) fn emit_kotlin_wire_read(
                 "i32" => "readI32",
                 _ => "readU32",
             };
-            writeln!(out, "{indent}{dst} = {name}.fromRaw({r}.{method}())");
+            writeln!(out, "{indent}{dst} = {KOTLIN_PACKAGE}.{name}.fromRaw({r}.{method}())");
         }
         HybridType::String => writeln!(out, "{indent}{dst} = {r}.readStr()"),
         HybridType::Bytes => writeln!(out, "{indent}{dst} = {r}.readBytes()"),
         HybridType::Struct(name) | HybridType::TaggedEnum(name) => {
-            writeln!(out, "{indent}{dst} = {name}.decodeWire({r})")
+            writeln!(out, "{indent}{dst} = {KOTLIN_PACKAGE}.{name}.decodeWire({r})")
         }
         HybridType::Box(inner) => {
             writeln!(out, "{indent}{r}.enterDepth()");
@@ -157,7 +158,7 @@ pub(crate) fn emit_kotlin_wire_read(
                 out,
                 "{indent}    if (_nvH{depth} == 0L) throw DirectException(WireCodec.ModStatus.CODEC.code, \"zero {name} on wire\")"
             );
-            writeln!(out, "{indent}    {name}(_nvH{depth})");
+            writeln!(out, "{indent}    {KOTLIN_PACKAGE}.{name}(_nvH{depth})");
             writeln!(out, "{indent}}}");
         }
         HybridType::Value => {
@@ -167,7 +168,7 @@ pub(crate) fn emit_kotlin_wire_read(
             writeln!(out, "{indent}{r}.enterDepth()");
             writeln!(out, "{indent}try {{");
             writeln!(out, "{indent}    {dst} = if (!{r}.readBool()) null else {{");
-            writeln!(out, "{indent}        val _nvOv{depth}: {}", kotlin_type(inner));
+            writeln!(out, "{indent}        val _nvOv{depth}: {}", kotlin_qualified_type(inner));
             emit_kotlin_wire_read(
                 out,
                 &format!("{indent}        "),
@@ -184,7 +185,7 @@ pub(crate) fn emit_kotlin_wire_read(
             writeln!(out, "{indent}}}");
         }
         HybridType::Vec(inner) => {
-            let elem = kotlin_type(inner);
+            let elem = kotlin_qualified_type(inner);
             let min_elem = wire_min_bytes(inner, spec);
             writeln!(out, "{indent}{r}.enterDepth()");
             writeln!(out, "{indent}try {{");

@@ -6,7 +6,7 @@ use crate::schema::hybrid::{HybridFileSpec, HybridType};
 use crate::targets::direct_model::{enum_repr, enum_repr_c_type, wire_min_bytes};
 use crate::writer::CodeWriter;
 
-use super::super::type_helpers::cpp_owned_type;
+use super::super::type_helpers::cpp_ns_owned_type;
 
 pub(crate) fn emit_cpp_wire_write(
     out: &mut CodeWriter,
@@ -147,10 +147,10 @@ pub(crate) fn emit_cpp_wire_read(
                 writeln!(out, "{indent}  if ({r}.ok() && !({})) {{", conds.join(" || "));
                 writeln!(out, "{indent}    {r}.fail(nv::host::WireError::InvalidEnum);");
                 writeln!(out, "{indent}  }} else {{");
-                writeln!(out, "{indent}    {dst} = static_cast<{name}>(_raw{d});");
+                writeln!(out, "{indent}    {dst} = static_cast<nv::hybrid::{name}>(_raw{d});");
                 writeln!(out, "{indent}  }}");
             } else {
-                writeln!(out, "{indent}  {dst} = static_cast<{name}>(_raw{d});");
+                writeln!(out, "{indent}  {dst} = static_cast<nv::hybrid::{name}>(_raw{d});");
             }
             writeln!(out, "{indent}}}");
         }
@@ -162,20 +162,20 @@ pub(crate) fn emit_cpp_wire_read(
             writeln!(out, "{indent}}}");
         }
         HybridType::Struct(s) | HybridType::TaggedEnum(s) => {
-            writeln!(out, "{indent}{dst} = {s}::decode_wire({r});")
+            writeln!(out, "{indent}{dst} = nv::hybrid::{s}::decode_wire({r});")
         }
         HybridType::Handle(name) if spec.is_serializable_handle(name) => {
             writeln!(out, "{indent}{{");
             writeln!(out, "{indent}  const uint64_t _h{d} = {r}.read_u64();");
             writeln!(
                 out,
-                "{indent}  if ({r}.ok() && _h{d} == 0u) {{ {r}.fail(nv::host::WireError::InvalidHandle); }} else if ({r}.ok()) {{ {dst} = {name}(_h{d}); }}"
+                "{indent}  if ({r}.ok() && _h{d} == 0u) {{ {r}.fail(nv::host::WireError::InvalidHandle); }} else if ({r}.ok()) {{ {dst} = nv::hybrid::{name}(_h{d}); }}"
             );
             writeln!(out, "{indent}}}");
         }
         HybridType::Box(inner) => {
             writeln!(out, "{indent}if ({r}.enter_depth()) {{");
-            writeln!(out, "{indent}  auto _box{d} = nv::host::Box<{}>::make();", cpp_owned_type(inner));
+            writeln!(out, "{indent}  auto _box{d} = nv::host::Box<{}>::make();", cpp_ns_owned_type(inner));
             emit_cpp_wire_read(out, &format!("{indent}  "), r, &format!("(*_box{d})"), inner, spec);
             writeln!(out, "{indent}  if ({r}.ok()) {dst} = std::move(_box{d});");
             writeln!(out, "{indent}  {r}.leave_depth();");
@@ -184,7 +184,7 @@ pub(crate) fn emit_cpp_wire_read(
         HybridType::Optional(inner) => {
             writeln!(out, "{indent}if ({r}.enter_depth()) {{");
             writeln!(out, "{indent}  if ({r}.read_bool()) {{");
-            writeln!(out, "{indent}    {} _opt{d}{{}};", cpp_owned_type(inner));
+            writeln!(out, "{indent}    {} _opt{d}{{}};", cpp_ns_owned_type(inner));
             emit_cpp_wire_read(out, &format!("{indent}    "), r, &format!("_opt{d}"), inner, spec);
             writeln!(out, "{indent}    {dst} = std::move(_opt{d});");
             writeln!(out, "{indent}  }} else {{");
@@ -213,7 +213,7 @@ pub(crate) fn emit_cpp_wire_read(
                 );
             }
             writeln!(out, "{indent}    for (uint32_t _i{d} = 0; _i{d} < _cnt{d} && {r}.ok(); ++_i{d}) {{");
-            writeln!(out, "{indent}      {} _item{d}{{}};", cpp_owned_type(inner));
+            writeln!(out, "{indent}      {} _item{d}{{}};", cpp_ns_owned_type(inner));
             emit_cpp_wire_read(out, &format!("{indent}      "), r, &format!("_item{d}"), inner, spec);
             writeln!(out, "{indent}      if ({r}.ok()) {dst}.push_back(std::move(_item{d}));");
             writeln!(out, "{indent}    }}");
@@ -228,6 +228,39 @@ pub(crate) fn emit_cpp_wire_read(
         }
         _ => {}
     }
+}
+
+pub(crate) fn emit_cpp_struct_wire_decls(
+    out: &mut CodeWriter,
+    s: &crate::schema::hybrid::HybridStructSpec,
+) {
+    writeln!(out, "  inline void encode_wire(WireWriter& w) const;");
+    writeln!(out, "  [[nodiscard]] static inline {} decode_wire(WireReader& r);", s.name);
+}
+
+pub(crate) fn emit_cpp_struct_wire_impl(
+    out: &mut CodeWriter,
+    s: &crate::schema::hybrid::HybridStructSpec,
+    spec: &HybridFileSpec,
+) {
+    let w_arg = if s.fields.is_empty() { "/*w*/" } else { "w" };
+    let r_arg = if s.fields.is_empty() { "/*r*/" } else { "r" };
+    writeln!(out, "inline void {}::encode_wire(WireWriter& {w_arg}) const {{", s.name);
+    for f in &s.fields {
+        let fname = cpp_ident(&f.name);
+        emit_cpp_wire_write(out, "  ", "w", &format!("this->{fname}"), &f.ty, spec);
+    }
+    writeln!(out, "}}");
+    writeln!(out);
+    writeln!(out, "inline {} {}::decode_wire(WireReader& {r_arg}) {{", s.name, s.name);
+    writeln!(out, "  {} out{{}};", s.name);
+    for f in &s.fields {
+        let fname = cpp_ident(&f.name);
+        emit_cpp_wire_read(out, "  ", "r", &format!("out.{fname}"), &f.ty, spec);
+    }
+    writeln!(out, "  return out;");
+    writeln!(out, "}}");
+    writeln!(out);
 }
 
 pub(crate) fn emit_cpp_struct_wire_methods(

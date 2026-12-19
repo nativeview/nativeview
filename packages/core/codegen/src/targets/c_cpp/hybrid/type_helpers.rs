@@ -67,6 +67,28 @@ pub(crate) fn cpp_owned_type(ty: &HybridType) -> String {
     }
 }
 
+/// Namespace-qualified C++ owned type spelling (`nv::hybrid::T`) for use inside nested tagged-union
+/// variant structs and decoders where a variant name (e.g. `Block::CodeBlock`) could shadow
+/// top-level `nv::hybrid::CodeBlock`.
+pub(crate) fn cpp_ns_owned_type(ty: &HybridType) -> String {
+    match ty {
+        HybridType::Optional(inner) => format!("std::optional<{}>", cpp_ns_owned_type(inner)),
+        HybridType::Vec(inner) => format!("std::vector<{}>", cpp_ns_owned_type(inner)),
+        HybridType::Box(inner) => format!("nv::host::Box<{}>", cpp_ns_owned_type(inner)),
+        HybridType::Result { ok, .. } => cpp_ns_owned_type(ok),
+        HybridType::Struct(name)
+        | HybridType::Enum(name)
+        | HybridType::TaggedEnum(name)
+        | HybridType::Handle(name) => format!("nv::hybrid::{name}"),
+        HybridType::ConstPtr(inner) => format!("const {}*", cpp_ns_owned_type(inner)),
+        HybridType::MutPtr(inner) => format!("{}*", cpp_ns_owned_type(inner)),
+        HybridType::FixedArray { elem, len } => {
+            format!("std::array<{}, {len}>", cpp_ns_owned_type(elem))
+        }
+        other => cpp_owned_type(other),
+    }
+}
+
 pub(super) fn cpp_param_type(ty: &HybridType) -> String {
     match ty {
         HybridType::String => "std::string_view".to_string(),

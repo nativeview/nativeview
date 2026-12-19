@@ -3,7 +3,7 @@ use crate::writer::CodeWriter;
 
 use super::bin_emitter::{emit_cpp_bin_read, emit_cpp_bin_write, emit_cpp_struct_codec};
 use super::direct::cpp::emitter::emit_cpp_direct_module;
-use super::direct::codec::emit_cpp_struct_wire_methods;
+use super::direct::codec::{emit_cpp_struct_wire_decls, emit_cpp_struct_wire_methods};
 use super::type_helpers::*;
 use super::*;
 
@@ -63,10 +63,23 @@ pub(super) fn emit_cpp_struct(
         writeln!(out);
     }
 
-    if spec_has_direct_modules(spec) {
-        emit_cpp_struct_wire_methods(out, s, spec);
+    if !s.is_union {
+        if spec.tagged_enums.is_empty() {
+            writeln!(out, "  bool operator==(const {}&) const = default;", s.name);
+        } else {
+            writeln!(out, "  inline bool operator==(const {}&) const;", s.name);
+        }
     }
-    emit_cpp_struct_codec(out, s);
+    if spec_has_direct_modules(spec) {
+        if spec.tagged_enums.is_empty() {
+            emit_cpp_struct_wire_methods(out, s, spec);
+        } else {
+            emit_cpp_struct_wire_decls(out, s);
+        }
+    }
+    if crate::targets::struct_supports_bin_codec(s, spec) {
+        emit_cpp_struct_codec(out, s);
+    }
     writeln!(out, "}};");
     writeln!(out);
 }

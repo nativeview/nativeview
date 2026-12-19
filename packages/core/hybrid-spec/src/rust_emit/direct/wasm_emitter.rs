@@ -19,7 +19,7 @@ use super::common::{
     emit_async_send_result, emit_sync_err_delivery, emit_sync_ok_delivery,
 };
 use super::super::type_map::{
-    RESULT, c_zero_value, raw_c_type_with_prefix, raw_decode_expr_with_prefix,
+    RESULT, default_expr, raw_c_type_with_prefix, raw_decode_expr_with_prefix,
     raw_encode_expr_with_prefix, rust_owned_type_with_prefix,
 };
 
@@ -99,7 +99,7 @@ pub(crate) fn emit_direct_rust_wasm_export_fn(
         } else if matches!(ret.ok, DirectOkKind::Void) {
             "return;".to_owned()
         } else {
-            format!("return {};", c_zero_value(&method.return_type, spec))
+            format!("return {};", default_expr(&method.return_type))
         }
     };
 
@@ -240,7 +240,7 @@ pub(crate) fn emit_direct_rust_wasm_export_fn(
         } else if matches!(ret.ok, DirectOkKind::Void) {
             "()".to_owned()
         } else {
-            c_zero_value(&method.return_type, spec)
+            default_expr(&method.return_type)
         }
     );
     writeln!(out, "            }}");

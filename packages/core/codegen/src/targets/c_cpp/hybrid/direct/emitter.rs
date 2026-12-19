@@ -155,10 +155,10 @@ fn emit_c11_direct_rust_protos(
         let c_name = mod_c_fn_name(&m.name, &method.name);
         let mut params = Vec::new();
         if !m.stateless {
-            params.push("NvAppHandle handle".to_owned());
+            params.push("NvAppHandle _nv_handle".to_owned());
         }
         if method.is_async {
-            params.push("uint64_t request_id".to_owned());
+            params.push("uint64_t _nv_request_id".to_owned());
         }
         for p in &method.params {
             push_c11_direct_params(&mut params, &p.name, &p.ty, spec);
