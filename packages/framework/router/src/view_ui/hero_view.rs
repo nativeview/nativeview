@@ -254,6 +254,7 @@ impl View for Hero {
             node.mount(cx, target);
             return;
         };
+        registry.attach_to_surface(cx);
 
         let tag = self.tag;
         let spring = self.spring;

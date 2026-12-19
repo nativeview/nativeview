@@ -14,7 +14,7 @@ use nativeview_abi::{ColorRgba, NodeId, SurfaceId};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_skia::{CursorKind, FocusModality, InteractionState};
 use nativeview_engine::{LayoutRect, Viewport};
-use nativeview_tables::tables::Scroll;
+use nativeview_tables::tables::{Scroll, ScrollAxes};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::window::{DesktopSession, RuntimeAppDesktopBridge};
@@ -37,7 +37,8 @@ fn visible_band(session: &KitchenSinkSession, id: NodeId) -> (f32, f32, Option<N
     while scene.resolved_overlay(cur).is_none()
         && let Some(p) = store.parent(cur).filter(|&p| p != cur)
     {
-        if store.try_row::<Scroll>(p).is_some()
+        if let Some(scroll_row) = store.try_row::<Scroll>(p)
+            && matches!(scroll_row.axes(), ScrollAxes::Vertical | ScrollAxes::Both)
             && let Some(r) = scene.visual_rect_of(store, p)
         {
             top = top.max(r.y);
@@ -65,7 +66,8 @@ pub(in crate::window) fn ensure_visible_in_viewport(session: &mut KitchenSinkSes
         };
         let sr = visual_rect_of_id(session, scroll);
         let mid = (top + bottom) * 0.5;
-        let delta = (cy - mid).clamp(-(bottom - top) * 0.8, (bottom - top) * 0.8);
+        let max_step = ((bottom - top) * 0.8).max(1.0);
+        let delta = (cy - mid).clamp(-max_step, max_step);
         let _ = session
             .handle_scroll_logical(sr.x + sr.width * 0.5, mid, 0.0, delta)
             .expect("scroll viewport");

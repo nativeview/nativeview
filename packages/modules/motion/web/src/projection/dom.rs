@@ -14,8 +14,9 @@ use js_sys::{Array, Object};
 use nativeview_abi::hash::HashMap;
 use nativeview_backend_web::performance_now_ms;
 use nativeview_engine::LayoutRect;
-use nativeview_motion::projection::ProjectionCommand;
+use nativeview_motion::projection::{read_layout_projection, ProjectionCommand};
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::Transform;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{AddEventListenerOptions, Animation, AnimationPlayState, Document, Element, EventTarget};
@@ -204,25 +205,72 @@ fn rect_of(el: &Element) -> Option<LayoutRect> {
 
 /// Runs `f` with a measurement of layout boxes: the authored transforms of tracked nodes are
 /// held at `none` meanwhile (the engine applies them itself, so a measured box must not include
-/// them; ancestors without projection stay measured as painted).
+/// them). Non-shared `layout` / `layout_position` nodes additionally neutralize transformed
+/// ancestors (such as sliding `Sheet`s, scaled `SheetPresenter`s, or 3D flip cards) so ancestor
+/// transforms never trigger bogus FLIP layout flights, while shared-element (`Hero`) nodes retain
+/// their visual viewport boxes across transformed containers.
 fn measure_layout<R>(
     proj: &WebProjection,
+    store: &NodeStore,
     live: &HashMap<NodeId, Element>,
     f: impl FnOnce(&dyn Fn(NodeId) -> Option<LayoutRect>) -> R,
 ) -> R {
     let mut neutral: Vec<Animation> = Vec::new();
+    let mut shared_nodes: Vec<NodeId> = Vec::new();
+    let mut layout_nodes: Vec<NodeId> = Vec::new();
     proj.for_each_tracked(|id, transformed| {
         if transformed && let Some(el) = live.get(&id) {
             let frame = Object::new();
             set(&frame, "transform", &JsValue::from_str("none"));
             neutral.extend(element_hold(el, &frame));
         }
+        if read_layout_projection(store, id).is_some_and(|p| p.is_shared()) {
+            shared_nodes.push(id);
+        } else {
+            layout_nodes.push(id);
+        }
     });
-    let out = f(&|id| live.get(&id).and_then(rect_of));
+
+    let mut rects: HashMap<NodeId, LayoutRect> = HashMap::default();
+    for &id in &shared_nodes {
+        if let Some(r) = live.get(&id).and_then(rect_of) {
+            rects.insert(id, r);
+        }
+    }
+
+    // Neutralize transformed ancestors while measuring non-shared layout-projection nodes so
+    // ancestor transform animations (e.g. Sheet slide-up) match native transform-free layout boxes.
+    let mut anc_neutral: Vec<Animation> = Vec::new();
+    if !layout_nodes.is_empty() {
+        let mut seen_ancs: Vec<NodeId> = Vec::new();
+        for &id in &layout_nodes {
+            let mut cur = store.parent(id);
+            while let Some(anc) = cur {
+                if !seen_ancs.contains(&anc) {
+                    seen_ancs.push(anc);
+                    if store.has::<Transform>(anc) && let Some(el) = live.get(&anc) {
+                        let frame = Object::new();
+                        set(&frame, "transform", &JsValue::from_str("none"));
+                        anc_neutral.extend(element_hold(el, &frame));
+                    }
+                }
+                cur = store.parent(anc).filter(|&p| p != anc);
+            }
+        }
+        for &id in &layout_nodes {
+            if let Some(r) = live.get(&id).and_then(rect_of) {
+                rects.insert(id, r);
+            }
+        }
+    }
+
+    for a in anc_neutral {
+        a.cancel();
+    }
     for a in neutral {
         a.cancel();
     }
-    out
+    f(&|id| rects.get(&id).copied())
 }
 
 fn keyframes(a: &ProjectionAnimation) -> Array {
@@ -383,7 +431,7 @@ pub(crate) fn before_live_commit(proj: &WebProjection, store: &NodeStore, change
         elapsed
     });
     proj.set_reduced_motion(prefers_reduced_motion());
-    measure_layout(proj, live, |m| proj.before_commit(store, changes, performance_now_ms(), elapsed, m));
+    measure_layout(proj, store, live, |m| proj.before_commit(store, changes, performance_now_ms(), elapsed, m));
 }
 
 /// Frame hook after the DOM is reconciled: measure, plan, and launch before paint.
@@ -391,7 +439,7 @@ pub(crate) fn after_live_commit(proj: &WebProjection, store: &NodeStore, live: &
     if proj.take_skipped_commit() {
         return;
     }
-    let animations = measure_layout(proj, live, |m| proj.after_commit(store, m));
+    let animations = measure_layout(proj, store, live, |m| proj.after_commit(store, m));
     let inst = proj.id();
     with(inst, |r| {
         r.elements.clear();

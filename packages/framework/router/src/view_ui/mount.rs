@@ -8,7 +8,8 @@ use std::rc::Rc;
 
 #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 use nativeview_reactive::{current_surface_waker, register_drain_hook, SurfaceWaker};
-use nativeview_reactive::{provide_context_in_scope, ScopeId};
+use nativeview_interop::traits::{use_trait, ReducedMotion};
+use nativeview_reactive::{create_effect_in_scope, provide_context_in_scope, ScopeId};
 use nativeview_view::{AnyView, ChildTarget, MountCx, View};
 
 use crate::gesture::EdgeSwipeConfig;
@@ -43,6 +44,10 @@ pub(crate) fn mount_router_subtree<R: Routable>(
     let gesture =
         BackGestureState::new_in_scope(router_scope, subtree.edge_swipe.unwrap_or_default());
     let hero = HeroRegistry::new_in_scope(router_scope);
+    hero.attach_to_surface(cx);
+    create_effect_in_scope(router_scope, move || {
+        hero.set_reduced_motion(use_trait::<ReducedMotion>());
+    });
     provide_context_in_scope(router_scope, gesture);
     provide_context_in_scope(router_scope, hero);
     provide_context_in_scope(

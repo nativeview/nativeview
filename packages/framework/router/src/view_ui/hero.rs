@@ -3,13 +3,16 @@
 //! Provided automatically by [`super::RouterProvider`] and [`super::Tabs`], and usable standalone
 //! via [`HeroRegistry::provide`].
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
 
+use nativeview_abi::{GuestTickDemand, Key64, SurfaceId};
 use nativeview_reactive::{
     batch, current_scope_id, provide_context_in_scope, try_use_context, LocalSignal, ScopeId,
     Signal,
 };
+use nativeview_store::NodeStore;
+use nativeview_view::{MountCx, ViewFrameTick};
 
 use crate::hero::{FlipTransform, HeroRect, HeroStore, HeroTag, SpringSpec};
 
@@ -469,4 +472,86 @@ pub fn use_hero_registry() -> HeroRegistry {
 /// Fallible variant of [`use_hero_registry`].
 pub fn try_use_hero_registry() -> Option<HeroRegistry> {
     try_use_context::<HeroRegistry>()
+}
+
+const HERO_TICK_STATE_KEY: u64 = Key64::of("nv.router.hero.tick_state").0;
+const HERO_TICK_KEY: u64 = Key64::of("nv.router.hero.frame_tick").0;
+
+#[derive(Default)]
+struct SurfaceHeroTickState {
+    registries: RefCell<Vec<(HeroRegistry, Weak<RefCell<HeroStore>>)>>,
+    last_ms: Cell<Option<u64>>,
+}
+
+impl SurfaceHeroTickState {
+    fn register(&self, reg: HeroRegistry) {
+        let Ok(store_rc) = reg.store.try_with_untracked(Rc::clone) else {
+            return;
+        };
+        let mut regs = self.registries.borrow_mut();
+        regs.retain(|(_, w)| w.strong_count() > 0);
+        if !regs.iter().any(|(r, _)| r.rev == reg.rev) {
+            regs.push((reg, Rc::downgrade(&store_rc)));
+        }
+    }
+}
+
+struct HeroFrameTick(Rc<SurfaceHeroTickState>);
+
+impl ViewFrameTick for HeroFrameTick {
+    fn tick(&mut self, _store: &NodeStore, _surface: SurfaceId, now_ms: u64) -> bool {
+        let dt_s = match self.0.last_ms.replace(Some(now_ms)) {
+            Some(prev) if now_ms > prev => ((now_ms - prev) as f32 / 1000.0).clamp(0.001, 0.05),
+            _ => 1.0 / 60.0,
+        };
+        let snapshot: Vec<HeroRegistry> = {
+            let mut regs = self.0.registries.borrow_mut();
+            regs.retain(|(_, w)| w.strong_count() > 0);
+            regs.iter()
+                .filter_map(|(r, w)| {
+                    let s = w.upgrade()?;
+                    s.borrow().has_active_flights().then_some(*r)
+                })
+                .collect()
+        };
+        let mut stepped = false;
+        let mut any_still_active = false;
+        for reg in snapshot {
+            stepped = true;
+            if reg.step_frame(dt_s) {
+                any_still_active = true;
+            }
+        }
+        if !any_still_active {
+            self.0.last_ms.set(None);
+        }
+        stepped
+    }
+
+    fn demand(&self, _now_ms: u64) -> GuestTickDemand {
+        let regs = self.0.registries.borrow();
+        let any_active = regs.iter().any(|(_, w)| {
+            w.upgrade()
+                .is_some_and(|s| s.borrow().has_active_flights())
+        });
+        if any_active {
+            GuestTickDemand::NextFrame
+        } else {
+            self.0.last_ms.set(None);
+            GuestTickDemand::Idle
+        }
+    }
+}
+
+impl HeroRegistry {
+    /// Registers this registry with the surface's [`ViewFrameTick`] loop so active client-side
+    /// [`Hero`] spring FLIP flights advance automatically on VSync across Web, Skia, and native
+    /// hosts while idling at 0 Hz when settled.
+    pub(crate) fn attach_to_surface(self, cx: &mut MountCx<'_>) {
+        if let Some(state) = cx.surface_state(HERO_TICK_STATE_KEY, SurfaceHeroTickState::default) {
+            state.register(self);
+            let tick_state = Rc::clone(&state);
+            cx.ensure_frame_tick(HERO_TICK_KEY, move || Box::new(HeroFrameTick(tick_state)));
+        }
+    }
 }
