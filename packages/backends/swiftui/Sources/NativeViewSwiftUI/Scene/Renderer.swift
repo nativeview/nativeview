@@ -29,10 +29,15 @@ public enum NvSceneRenderer {
 
     public static func resolveBackgroundColor(_ t: NvRuntimeTables, _ i: Int, store: NvSceneStore? = nil) -> Color? {
         let fillRes = t.backgroundFillResourceId(i)
-        if fillRes != 0,
-           let bytes = t.flatResource(fillRes, kind: NvBackgroundFillView.resourceKind) ?? store?.flatResource(fillRes, kind: NvBackgroundFillView.resourceKind, in: t.scene),
-           let fill = NvBackgroundFillView.decode(bytes)
-        {
+        let decodedFill: NvBackgroundFillView? = if fillRes != 0 {
+            (store?.withFlatResource(fillRes, kind: NvBackgroundFillView.resourceKind, in: t.scene) {
+                NvBackgroundFillView.decode($0)
+            } ?? nil)
+                ?? t.flatResource(fillRes, kind: NvBackgroundFillView.resourceKind).flatMap { NvBackgroundFillView.decode($0) }
+        } else {
+            nil
+        }
+        if let fill = decodedFill {
             switch fill {
             case let .wideSolid(wc): return wideColor(wc)
             case let .solid(rgba): return color(NvColor(rgba))
@@ -48,11 +53,10 @@ public enum NvSceneRenderer {
         _ resourceId: UInt32, features: Bool, scene: NvScene, store: NvSceneStore
     ) -> [NvOpenTypeSetting] {
         let kind = features ? NvFontSettingsView.featuresKind : NvFontSettingsView.variationsKind
-        guard resourceId != 0,
-              let bytes = store.flatResource(resourceId, kind: kind, in: scene),
-              let decoded = NvFontSettingsView.decode(bytes, features: features)
-        else { return [] }
-        return decoded.settings
+        guard resourceId != 0 else { return [] }
+        return (store.withFlatResource(resourceId, kind: kind, in: scene) {
+            NvFontSettingsView.decodeSettings($0, features: features)
+        } ?? nil) ?? []
     }
 
     /// `style`'s decoded `(variations, features)`.
@@ -95,11 +99,13 @@ public enum NvSceneRenderer {
             let radius = min(t.borderRadius(i), min(rect.width, rect.height) / 2)
             let cornerStyle: RoundedCornerStyle = t.cornerCurveContinuous(i) ? .continuous : .circular
             let bw = t.borderWidth(i)
-            let borderShapeBytes = hasArea ? NvShapePaint.resolveBorderShapeBytes(t, i, store: store) : nil
-            let boxShapeOuter = borderShapeBytes.flatMap { NvShapePaint.boxShapePath($0, in: rect, inset: 0) }
-            let boxShapeInner = borderShapeBytes.flatMap { bytes in
-                boxShapeOuter.map { NvShapePaint.boxShapeInnerPath(bytes, outer: $0, in: rect, borderWidth: bw) }
-            }
+            let borderShapeRes = hasArea ? t.borderShapeResourceId(i) : 0
+            let resolvedBox: (outer: Path, inner: Path)? = NvShapePaint.withBoxShape(borderShapeRes, t, store: store) { raw -> (Path, Path)? in
+                guard let outer = NvShapePaint.boxShapePath(raw, in: rect, inset: 0) else { return nil }
+                return (outer, NvShapePaint.boxShapeInnerPath(raw, outer: outer, in: rect, borderWidth: bw))
+            } ?? nil
+            let boxShapeOuter = resolvedBox?.outer
+            let boxShapeInner = resolvedBox?.inner
             let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius, style: cornerStyle) : Path(rect)
             var ctx = context; ctx.translateBy(x: -rect.origin.x, y: -rect.origin.y)
             let children = t.paintOrderedChildren(i)
@@ -216,16 +222,18 @@ public enum NvSceneRenderer {
         let radius = min(t.borderRadius(i), min(rect.width, rect.height) / 2)
         let cornerStyle: RoundedCornerStyle = t.cornerCurveContinuous(i) ? .continuous : .circular
         let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius, style: cornerStyle) : Path(rect)
-        let borderShapeBytes = hasArea ? NvShapePaint.resolveBorderShapeBytes(t, i, store: store) : nil
-        let boxShapeOuter = borderShapeBytes.flatMap { NvShapePaint.boxShapePath($0, in: rect, inset: 0) }
         let bw = t.borderWidth(i)
-        let boxShapeInner: Path? = if let bytes = borderShapeBytes, let outer = boxShapeOuter {
-            NvShapePaint.boxShapeInnerPath(bytes, outer: outer, in: rect, borderWidth: bw)
-        } else {
-            nil
-        }
-        if hasArea, let clipBytes = NvShapePaint.resolveBoxShapeBytes(t.clipPathResourceId(i), t, store: store) {
-            ctx.clip(to: NvShapePaint.boxShapePath(clipBytes, in: rect) ?? Path(), style: FillStyle(eoFill: true))
+        let borderShapeRes = hasArea ? t.borderShapeResourceId(i) : 0
+        let resolvedBox: (outer: Path, inner: Path)? = NvShapePaint.withBoxShape(borderShapeRes, t, store: store) { raw -> (Path, Path)? in
+            guard let outer = NvShapePaint.boxShapePath(raw, in: rect, inset: 0) else { return nil }
+            return (outer, NvShapePaint.boxShapeInnerPath(raw, outer: outer, in: rect, borderWidth: bw))
+        } ?? nil
+        let boxShapeOuter = resolvedBox?.outer
+        let boxShapeInner = resolvedBox?.inner
+        if hasArea {
+            _ = NvShapePaint.withBoxShape(t.clipPathResourceId(i), t, store: store) { clipRaw in
+                ctx.clip(to: NvShapePaint.boxShapePath(clipRaw, in: rect) ?? Path(), style: FillStyle(eoFill: true))
+            }
         }
         let component = t.registeredPaintComponent(at: i)
         let overlay = component == nil ? t.registeredOverlayComponent(at: i) : nil
@@ -234,12 +242,14 @@ public enum NvSceneRenderer {
 
         if ownVisible && hasArea {
             let shadows = (boxShapeOuter != nil && !overlayOwnsChrome) ? NvShapePaint.resolveBoxShadows(t, i, store: store) : []
-            if let bytes = borderShapeBytes, let outerPath = boxShapeOuter, !overlayOwnsChrome {
-                NvShapePaint.drawOuterShadows(shadows, bytes: bytes, outerPath: outerPath, in: rect, into: &ctx)
-                if let bg = NvShapePaint.resolveBackgroundShading(t, i, in: rect, store: store) {
-                    ctx.fill(outerPath, with: bg)
+            if let outerPath = boxShapeOuter, !overlayOwnsChrome {
+                _ = NvShapePaint.withBoxShape(borderShapeRes, t, store: store) { raw in
+                    NvShapePaint.drawOuterShadows(shadows, bytes: raw, outerPath: outerPath, in: rect, into: &ctx)
+                    if let bg = NvShapePaint.resolveBackgroundShading(t, i, in: rect, store: store) {
+                        ctx.fill(outerPath, with: bg)
+                    }
+                    NvShapePaint.drawInsetShadows(shadows, bytes: raw, innerPath: boxShapeInner ?? outerPath, borderWidth: bw, in: rect, into: &ctx)
                 }
-                NvShapePaint.drawInsetShadows(shadows, bytes: bytes, innerPath: boxShapeInner ?? outerPath, borderWidth: bw, in: rect, into: &ctx)
             } else if !overlayOwnsChrome, let bg = NvShapePaint.resolveBackgroundShading(t, i, in: rect, store: store) {
                 ctx.fill(shape, with: bg)
             }
@@ -346,8 +356,10 @@ public enum NvSceneRenderer {
                rect.origin.x.isFinite && rect.origin.y.isFinite && rect.width.isFinite && rect.height.isFinite
             {
                 let rawOff = t.outlineOffset(i), off = rawOff.isFinite ? rawOff : 0
-                if let bytes = borderShapeBytes, boxShapeOuter != nil {
-                    NvShapePaint.drawOutline(bytes: bytes, in: rect, width: ow, offset: off, color: oc, into: &ctx)
+                if boxShapeOuter != nil {
+                    _ = NvShapePaint.withBoxShape(borderShapeRes, t, store: store) { raw in
+                        NvShapePaint.drawOutline(bytes: raw, in: rect, width: ow, offset: off, color: oc, into: &ctx)
+                    }
                 } else {
                     let outset = off + ow, mid = off + ow / 2
                     let ox = rect.origin.x - mid, oy = rect.origin.y - mid, sw = rect.width + 2 * mid, sh = rect.height + 2 * mid

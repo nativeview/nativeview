@@ -7,26 +7,26 @@ import SwiftUI
 /// Renders `Visual::border_shape` (`nv.res.box_shape`) geometry, `box-shadow` stacks, gradient
 /// fills, concave-safe inner borders, and offset focus outlines via `NvBoxShape`.
 internal enum NvShapePaint {
-    static func resolveBorderShapeBytes(_ t: NvRuntimeTables, _ i: Int, store: NvSceneStore) -> [UInt8]? {
-        resolveBoxShapeBytes(t.borderShapeResourceId(i), t, store: store)
-    }
-
-    /// Active `nv.res.box_shape` bytes of resource `resId` (`Visual::clip_path` or `border_shape`).
-    static func resolveBoxShapeBytes(_ resId: UInt32, _ t: NvRuntimeTables, store: NvSceneStore) -> [UInt8]? {
-        guard resId != 0,
-              let bytes = store.flatResource(resId, kind: NvBoxShape.resourceKind, in: t.scene),
-              NvBoxShape.isActive(bytes)
-        else { return nil }
-        return bytes
+    /// Borrows active `nv.res.box_shape` bytes of resource `resId` directly from the runtime scene
+    /// without copying into `[UInt8]`.
+    static func withBoxShape<R>(
+        _ resId: UInt32,
+        _ t: NvRuntimeTables,
+        store: NvSceneStore,
+        _ body: (UnsafeRawBufferPointer) -> R
+    ) -> R? {
+        guard resId != 0 else { return nil }
+        return store.withFlatResource(resId, kind: NvBoxShape.resourceKind, in: t.scene) { raw -> R? in
+            NvBoxShape.isActive(raw) ? body(raw) : nil
+        } ?? nil
     }
 
     static func resolveBoxShadows(_ t: NvRuntimeTables, _ i: Int, store: NvSceneStore) -> [NvBoxShadow] {
         let resId = t.boxShadowsResourceId(i)
-        guard resId != 0,
-              let bytes = store.flatResource(resId, kind: NvBoxShadowsView.resourceKind, in: t.scene),
-              let shadows = NvBoxShadowsView.decode(bytes)
-        else { return [] }
-        return shadows
+        guard resId != 0 else { return [] }
+        return (store.withFlatResource(resId, kind: NvBoxShadowsView.resourceKind, in: t.scene) {
+            NvBoxShadowsView.decode($0)
+        } ?? nil) ?? []
     }
 
     /// `Visual.filter` as `GraphicsContext` filters: `.blur(radius:)` (the deviation),
@@ -35,8 +35,9 @@ internal enum NvShapePaint {
     static func addFilters(_ t: NvRuntimeTables, _ i: Int, store: NvSceneStore, into ctx: inout GraphicsContext) {
         let resId = t.filterResourceId(i)
         guard resId != 0,
-              let bytes = store.flatResource(resId, kind: NvFilterStagesView.resourceKind, in: t.scene),
-              let stages = NvFilterStagesView.decode(bytes)
+              let stages = (store.withFlatResource(resId, kind: NvFilterStagesView.resourceKind, in: t.scene) {
+                  NvFilterStagesView.decode($0)
+              } ?? nil)
         else { return }
         for s in stages {
             switch s.kind {
@@ -60,8 +61,8 @@ internal enum NvShapePaint {
         }
     }
 
-    /// Builds a SwiftUI `Path` for `nv.res.box_shape` bytes anchored at `rect` with signed `inset`.
-    static func boxShapePath(_ bytes: [UInt8], in rect: CGRect, inset: CGFloat = 0) -> Path? {
+    /// Builds a SwiftUI `Path` for borrowed `nv.res.box_shape` bytes anchored at `rect` with signed `inset`.
+    static func boxShapePath(_ bytes: UnsafeRawBufferPointer, in rect: CGRect, inset: CGFloat = 0) -> Path? {
         guard rect.width > 0, rect.height > 0, rect.origin.x.isFinite, rect.origin.y.isFinite,
               rect.width.isFinite, rect.height.isFinite, inset.isFinite
         else { return nil }
@@ -93,11 +94,15 @@ internal enum NvShapePaint {
         store: NvSceneStore? = nil
     ) -> GraphicsContext.Shading? {
         let fillRes = t.backgroundFillResourceId(i)
-        if fillRes != 0,
-           let bytes = t.flatResource(fillRes, kind: NvBackgroundFillView.resourceKind)
-               ?? store?.flatResource(fillRes, kind: NvBackgroundFillView.resourceKind, in: t.scene),
-           let fill = NvBackgroundFillView.decode(bytes)
-        {
+        let decodedFill: NvBackgroundFillView? = if fillRes != 0 {
+            (store?.withFlatResource(fillRes, kind: NvBackgroundFillView.resourceKind, in: t.scene) {
+                NvBackgroundFillView.decode($0)
+            } ?? nil)
+                ?? t.flatResource(fillRes, kind: NvBackgroundFillView.resourceKind).flatMap { NvBackgroundFillView.decode($0) }
+        } else {
+            nil
+        }
+        if let fill = decodedFill {
             switch fill {
             case let .wideSolid(wc):
                 return NvSceneRenderer.wideColor(wc).map { .color($0) }
@@ -141,14 +146,14 @@ internal enum NvShapePaint {
     /// Padding-box path (`inset = borderWidth`) that children clip to and inset shadows paint in.
     /// A border wide enough to collapse the shape yields an empty path (children clip to nothing,
     /// no inset shadows), never the outer path.
-    static func boxShapeInnerPath(_ bytes: [UInt8], outer: Path, in rect: CGRect, borderWidth: CGFloat) -> Path {
+    static func boxShapeInnerPath(_ bytes: UnsafeRawBufferPointer, outer: Path, in rect: CGRect, borderWidth: CGFloat) -> Path {
         borderWidth > 0 ? (boxShapePath(bytes, in: rect, inset: borderWidth) ?? Path()) : outer
     }
 
     /// Paints CSS outer drop shadows for a `border_shape` node, excluding the border-box interior.
     static func drawOuterShadows(
         _ shadows: [NvBoxShadow],
-        bytes: [UInt8],
+        bytes: UnsafeRawBufferPointer,
         outerPath: Path,
         in rect: CGRect,
         into ctx: inout GraphicsContext
@@ -179,7 +184,7 @@ internal enum NvShapePaint {
     /// Paints CSS inset shadows clipped to `innerPath` (`inset = borderWidth`).
     static func drawInsetShadows(
         _ shadows: [NvBoxShadow],
-        bytes: [UInt8],
+        bytes: UnsafeRawBufferPointer,
         innerPath: Path,
         borderWidth: CGFloat,
         in rect: CGRect,
@@ -230,7 +235,7 @@ internal enum NvShapePaint {
     /// Focus `outline` around `border_shape`: clips a nested `GraphicsContext` to the outer offset
     /// contour (`inset = -(offset + width)`) and strokes at `2 * width` with `.round` joins.
     static func drawOutline(
-        bytes: [UInt8],
+        bytes: UnsafeRawBufferPointer,
         in rect: CGRect,
         width: CGFloat,
         offset: CGFloat,

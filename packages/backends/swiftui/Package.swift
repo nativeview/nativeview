@@ -33,10 +33,15 @@ let package = Package(
             ],
             path: "Sources/NativeViewSwiftUI"
         ),
+        .target(
+            name: "CNvSwiftUITestAlloc",
+            path: "Tests/CNvSwiftUITestAlloc"
+        ),
         .testTarget(
             name: "NativeViewSwiftUITests",
             dependencies: [
                 "NativeViewSwiftUI",
+                "CNvSwiftUITestAlloc",
                 .product(name: "CNvAbi", package: "host-swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "NativeViewHostAbi", package: "host-swift"),

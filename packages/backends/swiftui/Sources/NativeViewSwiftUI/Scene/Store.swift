@@ -161,17 +161,16 @@ public final class NvSceneStore: ObservableObject {
     /// `true` when no active `nv.res.box_shape` resource `shapeRes` is attached to `index` or
     /// `point` lies inside it.
     private func boxShapeContains(_ shapeRes: UInt32, _ t: NvRuntimeTables, _ index: Int, at point: CGPoint) -> Bool {
-        guard shapeRes != 0,
-              let bytes = flatResource(shapeRes, kind: NvBoxShape.resourceKind, in: t.scene),
-              NvBoxShape.isActive(bytes),
-              NvBoxShape.isAvailable
-        else { return true }
+        guard shapeRes != 0, NvBoxShape.isAvailable else { return true }
         let rect = t.rect(index)
-        return NvBoxShape.containsPoint(
-            bytes: bytes,
-            x: Float(point.x - rect.minX), y: Float(point.y - rect.minY),
-            width: Float(rect.width), height: Float(rect.height)
-        )
+        return withFlatResource(shapeRes, kind: NvBoxShape.resourceKind, in: t.scene) { raw in
+            guard NvBoxShape.isActive(raw) else { return true }
+            return NvBoxShape.containsPoint(
+                bytes: raw,
+                x: Float(point.x - rect.minX), y: Float(point.y - rect.minY),
+                width: Float(rect.width), height: Float(rect.height)
+            )
+        } ?? true
     }
 
     /// Returns `true` when `point` passes both `clip_path` and `border_shape` hit-testing for `index`.
@@ -221,6 +220,31 @@ public final class NvSceneStore: ObservableObject {
             }
         }
         private func fire() { kind == .paint ? store?.bumpPaintRevision() : store?.notifyComponentsChanged() }
+    }
+
+    /// Zero-copy kind-checked borrow of a flat resource directly from the runtime's scene buffer
+    /// (never allocates `[UInt8]` or populates `flatResources`).
+    public func withFlatResource<R>(
+        _ id: UInt32,
+        kind: Key64,
+        in scene: NvScene? = nil,
+        _ body: (UnsafeRawBufferPointer) -> R
+    ) -> R? {
+        guard id != 0 else { return nil }
+        if let cached = flatResources[id] {
+            guard cached.kind == kind, !cached.bytes.isEmpty else { return nil }
+            return cached.bytes.withUnsafeBytes { body($0) }
+        }
+        if let scene {
+            return (try? session.withResource(id, kind: kind, in: scene) { raw -> R? in
+                raw.isEmpty ? nil : body(raw)
+            }) ?? nil
+        }
+        return (try? session.withScene { s -> R? in
+            (try? session.withResource(id, kind: kind, in: s) { raw -> R? in
+                raw.isEmpty ? nil : body(raw)
+            }) ?? nil
+        }) ?? nil
     }
 
     /// Kind-checked, bounded-cache lookup for flat module resource bytes (e.g. `nv.res.draw_list`,

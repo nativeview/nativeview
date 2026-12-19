@@ -293,16 +293,24 @@ public final class NvRuntimeSession {
         }
     }
 
-    /// Canonical payload (and kind) of resource `id` referenced by a published `Resource` field.
-    /// `scene` proves the `scene_acquire` borrow the runtime's zero-copy slice lives in (it is only
-    /// reachable inside `withScene`); the bytes are copied out before that borrow ends.
-    public func resource(_ id: UInt32, in scene: NvScene) throws -> (kind: Key64, bytes: [UInt8]) {
+    /// Borrows resource `id` from `scene` without copying (`nil` on kind mismatch).
+    public func withResource<R>(_ id: UInt32, kind expectedKind: Key64? = nil, in scene: NvScene, _ body: (Key64, UnsafeRawBufferPointer) throws -> R) throws -> R? {
         _ = scene
-        var kind: UInt64 = 0
-        var payload = NvBufferSlice(ptr: nil, len: 0)
+        var kind: UInt64 = 0, payload = NvBufferSlice(ptr: nil, len: 0)
         try check(api.pointee.resource_payload(handle, id, &kind, &payload))
-        let bytes = payload.ptr.map { Array(UnsafeBufferPointer(start: $0, count: payload.len)) } ?? []
-        return (Key64(kind), bytes)
+        let k = Key64(kind)
+        if let expectedKind, k != expectedKind { return nil }
+        return try body(k, UnsafeRawBufferPointer(start: payload.len > 0 ? UnsafeRawPointer(payload.ptr) : nil, count: payload.len))
+    }
+
+    /// Borrows resource `id` matching `kind` from `scene` without copying (`nil` on mismatch).
+    public func withResource<R>(_ id: UInt32, kind: Key64, in scene: NvScene, _ body: (UnsafeRawBufferPointer) throws -> R) throws -> R? {
+        try withResource(id, kind: Optional(kind), in: scene) { _, raw in try body(raw) }
+    }
+
+    /// Copies resource `id`'s payload out of the active `scene` borrow.
+    public func resource(_ id: UInt32, in scene: NvScene) throws -> (kind: Key64, bytes: [UInt8]) {
+        try withResource(id, in: scene) { k, raw in (k, raw.isEmpty ? [] : Array(raw)) }!
     }
 
     // MARK: Callbacks
