@@ -115,7 +115,17 @@ export function loadStorageWasmSync(
   return wrapLoadedStorage(exports, host, router ?? undefined);
 }
 
-function tryAutoLoadStorageWasmSync(): void {
+function tryAutoLoadStorageSync(): void {
+  if (
+    _nv.tryAutoLoadNativeModule('nativeview_storage', {
+      envVar: 'NV_STORAGE_LIB',
+      moduleUrl: import.meta.url,
+      reregisterSymbol: 'nv_mod_storage_reregister_runtime',
+      unregisterSymbol: 'nv_mod_storage_unregister_runtime',
+    })
+  ) {
+    return;
+  }
   const proc = (globalThis as { process?: NodeProcessLike }).process;
   const fs = proc?.getBuiltinModule?.('node:fs');
   if (!fs?.readFileSync) return;
@@ -138,5 +148,5 @@ function tryAutoLoadStorageWasmSync(): void {
 
 _nv.NvServiceRegistry.registerDefaultModuleLoader(
   StorageClient.SERVICE_ID,
-  tryAutoLoadStorageWasmSync,
+  tryAutoLoadStorageSync,
 );

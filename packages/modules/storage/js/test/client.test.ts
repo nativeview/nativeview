@@ -146,3 +146,59 @@ test('StorageClient.fromWasm + WasmServiceRouter execute live Rust DirectStorage
     loaded.dispose();
   }
 });
+
+test('StorageClient.fromTransport over live Node-API libnv_runtime + libnativeview_storage cdylib', (t) => {
+  if (!_nv.loadNapiAddon()) {
+    t.skip('nv_host_napi.node not built; run `node packages/core/host-ts/napi/build.mjs`');
+    return;
+  }
+  const rtPath = _nv.resolveRuntimeLibraryPath();
+  if (!rtPath) {
+    t.skip('libnv_runtime not built; run `cargo xtask module build storage --release`');
+    return;
+  }
+  const here = dirname(fileURLToPath(import.meta.url));
+  const ext = process.platform === 'darwin' ? 'dylib' : process.platform === 'win32' ? 'dll' : 'so';
+  const prefix = process.platform === 'win32' ? '' : 'lib';
+  const modCandidates = [
+    process.env.NV_STORAGE_LIB,
+    resolve(here, `../../../../../target/release/${prefix}nativeview_storage.${ext}`),
+    resolve(here, `../../../../../target/debug/${prefix}nativeview_storage.${ext}`),
+  ].filter((p): p is string => typeof p === 'string' && p.length > 0);
+  const modPath = modCandidates.find((p) => existsSync(p));
+  if (!modPath) {
+    t.skip('libnativeview_storage not built; run `cargo xtask module build storage --release`');
+    return;
+  }
+
+  const session = _nv.NapiRuntimeSession.open(rtPath);
+  const mod = session.loadModule(modPath, {
+    reregisterSymbol: 'nv_mod_storage_reregister_runtime',
+    unregisterSymbol: 'nv_mod_storage_unregister_runtime',
+  });
+  const tx = session.createTransport(4102n);
+  const client = StorageClient.fromTransport(tx);
+
+  try {
+    const key = utf8('napi_storage_key');
+    const big = new Uint8Array(64 * 1024);
+    for (let i = 0; i < big.length; i += 1) big[i] = (i * 19 + 5) & 0xff;
+
+    assert.equal(client.get('napi_ns', key), null);
+    client.put('napi_ns', key, big);
+    const got = client.get('napi_ns', key);
+    assert.ok(got !== null);
+    assert.deepEqual(got, big);
+    assert.equal(client.delete('napi_ns', key), true);
+    assert.equal(client.get('napi_ns', key), null);
+
+    assert.throws(
+      () => client.put('../escape', key, big),
+      (e: unknown) => e instanceof _nv.DirectError && e.code === _nv.ModStatus.InvalidArg,
+    );
+  } finally {
+    tx.dispose();
+    mod.dispose();
+    session.dispose();
+  }
+});

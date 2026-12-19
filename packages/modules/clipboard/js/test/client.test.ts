@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import * as _nv from '@nativeview/host';
 import type { NvRawHostEvent, NvServiceTransport } from '@nativeview/host';
@@ -229,4 +232,81 @@ test('ClipboardClient.fromTransport over mock transport round-trips wire payload
   client.clear();
   assert.equal(client.hasText(), false);
   assert.ok(tx.calls > 10);
+});
+
+test('ClipboardClient.fromTransport over live Node-API libnv_runtime + libnv_os_modules native OS clipboard', async (t) => {
+  if (!_nv.loadNapiAddon()) {
+    t.skip('nv_host_napi.node not built; run `node packages/core/host-ts/napi/build.mjs`');
+    return;
+  }
+  const rtPath = _nv.resolveRuntimeLibraryPath();
+  if (!rtPath) {
+    t.skip('libnv_runtime not built; run `cargo build -p nativeview-runtime-cdylib`');
+    return;
+  }
+  const here = dirname(fileURLToPath(import.meta.url));
+  const ext = process.platform === 'darwin' ? 'dylib' : process.platform === 'win32' ? 'dll' : 'so';
+  const prefix = process.platform === 'win32' ? '' : 'lib';
+  const osModCandidates = [
+    process.env.NV_OS_MODULES_LIB,
+    resolve(here, `../../../../../target/os-modules-build/${prefix}nv_os_modules.${ext}`),
+    resolve(here, `../../../../../target/release/${prefix}nv_os_modules.${ext}`),
+    resolve(here, `../../../../../target/debug/${prefix}nv_os_modules.${ext}`),
+  ].filter((p): p is string => typeof p === 'string' && p.length > 0);
+  const osModPath = osModCandidates.find((p) => existsSync(p));
+  if (!osModPath) {
+    t.skip('libnv_os_modules not built; set NV_OS_MODULES_LIB or build cxx/os-modules');
+    return;
+  }
+
+  const pbName = `io.github.nativeview.napi.clipboard.test.${process.pid ?? 0}.${Date.now()}`;
+  const session = _nv.NapiRuntimeSession.open(rtPath);
+  const osMods = session.attachOsModules(osModPath, { clipboardPasteboardName: pbName });
+  const tx = session.createTransport(4103n);
+  const client = ClipboardClient.fromTransport(tx);
+
+  try {
+    if (process.platform === 'darwin' || process.platform === 'win32') {
+      client.clear();
+      assert.equal(client.hasText(), false);
+      assert.equal(client.readText(), null);
+
+      const sample = 'live-napi-os-clipboard-🚀-' + 'A'.repeat(6000);
+      client.writeText(sample);
+      assert.equal(client.hasText(), true);
+      assert.equal(client.readText(), sample);
+
+      // Async round-trip through DirectWireBridgeRegistry -> NvOwnedBuf -> external ArrayBuffer.
+      assert.equal(await client.readTextAsync(), sample);
+
+      const rich: RichClipboardPayload = {
+        plainText: 'Rich N-API',
+        html: '<b>Rich N-API</b>',
+        rtf: null,
+      };
+      client.writeRich(rich);
+      assert.equal(client.hasFormat(ClipboardFormat.Html), true);
+      const gotRich = client.readRich();
+      assert.ok(gotRich !== null);
+      assert.equal(gotRich.plainText, 'Rich N-API');
+      assert.ok(gotRich.html?.includes('Rich N-API'));
+
+      assert.throws(
+        () => client.writeText('bad\0nul'),
+        (e: unknown) => e instanceof _nv.DirectError && e.code === _nv.ModStatus.InvalidArg,
+      );
+
+      client.clear();
+      assert.equal(client.hasText(), false);
+    } else {
+      assert.throws(
+        () => client.readText(),
+        (e: unknown) => e instanceof _nv.DirectError && e.code === _nv.ModStatus.Unsupported,
+      );
+    }
+  } finally {
+    tx.dispose();
+    osMods.dispose();
+    session.dispose();
+  }
 });

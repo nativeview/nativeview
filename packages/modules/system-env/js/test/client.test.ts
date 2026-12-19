@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import * as _nv from '@nativeview/host';
 import type { NvRawHostEvent, NvServiceTransport } from '@nativeview/host';
@@ -296,4 +299,65 @@ test('NvEventChannel bounded maxBuffer drops oldest under burst backpressure and
   assert.equal(stressDisposed, 500);
   sharedAc.abort();
   assert.equal(stressDisposed, 500);
+});
+
+test('SystemEnvClient.fromTransport over live Node-API libnv_runtime + libnv_os_modules native OS theme/locale and retained push events', async (t) => {
+  if (!_nv.loadNapiAddon()) {
+    t.skip('nv_host_napi.node not built; run `node packages/core/host-ts/napi/build.mjs`');
+    return;
+  }
+  const rtPath = _nv.resolveRuntimeLibraryPath();
+  if (!rtPath) {
+    t.skip('libnv_runtime not built; run `cargo build -p nativeview-runtime-cdylib`');
+    return;
+  }
+  const here = dirname(fileURLToPath(import.meta.url));
+  const ext = process.platform === 'darwin' ? 'dylib' : process.platform === 'win32' ? 'dll' : 'so';
+  const prefix = process.platform === 'win32' ? '' : 'lib';
+  const osModCandidates = [
+    process.env.NV_OS_MODULES_LIB,
+    resolve(here, `../../../../../target/os-modules-build/${prefix}nv_os_modules.${ext}`),
+    resolve(here, `../../../../../target/release/${prefix}nv_os_modules.${ext}`),
+    resolve(here, `../../../../../target/debug/${prefix}nv_os_modules.${ext}`),
+  ].filter((p): p is string => typeof p === 'string' && p.length > 0);
+  const osModPath = osModCandidates.find((p) => existsSync(p));
+  if (!osModPath) {
+    t.skip('libnv_os_modules not built; set NV_OS_MODULES_LIB or build cxx/os-modules');
+    return;
+  }
+
+  const session = _nv.NapiRuntimeSession.open(rtPath);
+  const osMods = session.attachOsModules(osModPath, { watchSystemEnv: true });
+  const tx = session.createTransport(4104n);
+  const client = SystemEnvClient.fromTransport(tx);
+
+  try {
+    const theme = client.getTheme();
+    assert.ok(theme.fontScaleX1000 >= 500 && theme.fontScaleX1000 <= 3500);
+    assert.ok(theme.scaleFactorX100 >= 50 && theme.scaleFactorX100 <= 800);
+    assert.notEqual(theme.accentRgba, 0);
+
+    const locale = client.getLocale();
+    assert.ok(locale.tag.length > 0);
+    assert.ok(locale.language.length > 0);
+
+    // Retained `themeChanged` and `localeChanged` snapshots seeded by OS watcher arrive over
+    // DirectEventHub -> NvOwnedBuf -> zero-copy external ArrayBuffer.
+    const ac = new AbortController();
+    const themeIter = client.themeChanged(ac.signal)[Symbol.asyncIterator]();
+    const firstTheme = await themeIter.next();
+    assert.equal(firstTheme.done, false);
+    assert.equal(firstTheme.value.snapshot.colorScheme, theme.colorScheme);
+    assert.equal(firstTheme.value.snapshot.fontScaleX1000, theme.fontScaleX1000);
+
+    const locIter = client.localeChanged(ac.signal)[Symbol.asyncIterator]();
+    const firstLoc = await locIter.next();
+    assert.equal(firstLoc.done, false);
+    assert.equal(firstLoc.value.locale.tag, locale.tag);
+    ac.abort();
+  } finally {
+    tx.dispose();
+    osMods.dispose();
+    session.dispose();
+  }
 });

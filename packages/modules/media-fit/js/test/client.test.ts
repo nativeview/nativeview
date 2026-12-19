@@ -114,3 +114,71 @@ test('MediaFitClient.fromWasm + WasmServiceRouter execute live Rust DirectMediaF
     loaded.dispose();
   }
 });
+
+test('MediaFitClient.fromTransport over live Node-API libnv_runtime + libnativeview_media_fit cdylib', (t) => {
+  if (!_nv.loadNapiAddon()) {
+    t.skip('nv_host_napi.node not built; run `node packages/core/host-ts/napi/build.mjs`');
+    return;
+  }
+  const rtPath = _nv.resolveRuntimeLibraryPath();
+  if (!rtPath) {
+    t.skip('libnv_runtime not built; run `cargo xtask module build media-fit --release`');
+    return;
+  }
+  const here = dirname(fileURLToPath(import.meta.url));
+  const ext = process.platform === 'darwin' ? 'dylib' : process.platform === 'win32' ? 'dll' : 'so';
+  const prefix = process.platform === 'win32' ? '' : 'lib';
+  const modCandidates = [
+    process.env.NV_MEDIA_FIT_LIB,
+    resolve(here, `../../../../../target/release/${prefix}nativeview_media_fit.${ext}`),
+    resolve(here, `../../../../../target/debug/${prefix}nativeview_media_fit.${ext}`),
+  ].filter((p): p is string => typeof p === 'string' && p.length > 0);
+  const modPath = modCandidates.find((p) => existsSync(p));
+  if (!modPath) {
+    t.skip('libnativeview_media_fit not built; run `cargo xtask module build media-fit --release`');
+    return;
+  }
+
+  const session = _nv.NapiRuntimeSession.open(rtPath);
+  const mod = session.loadModule(modPath, {
+    reregisterSymbol: 'nv_mod_media_fit_reregister_runtime',
+    unregisterSymbol: 'nv_mod_media_fit_unregister_runtime',
+  });
+  const tx = session.createTransport(4101n);
+  const client = MediaFitClient.fromTransport(tx);
+
+  try {
+    const cover = client.computePlacement(0, 0, 100, 100, 200, 100, plainFraming(ImageFit.Cover));
+    assert.ok(cover !== null);
+    assert.equal(cover.srcX, 50);
+    assert.equal(cover.srcW, 100);
+    assert.equal(cover.srcH, 100);
+    assert.equal(client.computePlacement(0, 0, 0, 100, 200, 100, plainFraming(ImageFit.Cover)), null);
+    assert.deepEqual(client.computeScaledDimensions(4000, 2000, 512), { width: 512, height: 256 });
+    assert.equal(client.resolveSamplingMode(ImageSampling.High, false, false), ResolvedSampling.Cubic);
+    assert.deepEqual(
+      client.computeMatrixSamplingFlags(1, 0, 0, 1, 0, 0, 1, 64, 64, 64, 64, true),
+      { isExact: true, isMinifying: false },
+    );
+    assert.equal(client.parseImageFit('  SCALE-DOWN '), ImageFit.ScaleDown);
+    assert.equal(client.parseImageSampling('pixelated'), ImageSampling.Nearest);
+    assert.equal(client.parseImageFit('bogus'), null);
+  } finally {
+    tx.dispose();
+    mod.dispose();
+    session.dispose();
+  }
+
+  // Zero-arg `new MediaFitClient()` auto-resolves to the native Node-API runtime in Node.
+  _nv.NvServiceRegistry.clear();
+  _nv.disposeDefaultNativeRuntime();
+  _nv.NvServiceRegistry.restoreDefaults();
+  try {
+    const autoClient = new MediaFitClient();
+    assert.deepEqual(autoClient.computeScaledDimensions(4000, 2000, 512), { width: 512, height: 256 });
+  } finally {
+    _nv.disposeDefaultNativeRuntime();
+    _nv.NvServiceRegistry.clear();
+    _nv.NvServiceRegistry.restoreDefaults();
+  }
+});

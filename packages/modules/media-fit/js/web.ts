@@ -171,3 +171,12 @@ export async function loadMediaFitWasm(
 
   return { client, host, dispose };
 }
+
+_nv.NvServiceRegistry.registerDefaultModuleLoader(MediaFitClient.SERVICE_ID, () => {
+  _nv.tryAutoLoadNativeModule('nativeview_media_fit', {
+    envVar: 'NV_MEDIA_FIT_LIB',
+    moduleUrl: import.meta.url,
+    reregisterSymbol: 'nv_mod_media_fit_reregister_runtime',
+    unregisterSymbol: 'nv_mod_media_fit_unregister_runtime',
+  });
+});
