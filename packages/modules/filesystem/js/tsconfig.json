@@ -29,6 +29,6 @@
     "index.ts",
     "test/*.ts",
     "../../../core/host-ts/test/node.d.ts",
-    "../web/ts/filesystem_hybrid.generated.ts"
+    "filesystem_hybrid.generated.ts"
   ]
 }

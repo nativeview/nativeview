@@ -1,1 +1,1 @@
-export * from '../web/ts/filesystem_hybrid.generated.ts';
+export * from './filesystem_hybrid.generated.ts';
