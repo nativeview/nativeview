@@ -121,6 +121,7 @@ using nv::apple::NodeView;
 @property (nonatomic, assign) uint8_t nvScrollAxes;
 @property (nonatomic, assign) float nvFadingEdgeLength;
 @property (nonatomic, assign) BOOL nvScrollPaging;
+@property (nonatomic, assign) uint8_t nvScrollSnapAxis;
 @property (nonatomic, assign) BOOL nvWantsScrollSnap;
 @property (nonatomic, assign) BOOL nvWantsScrollPrepare;
 @property (nonatomic, assign) BOOL nvScrollDisabled;
@@ -319,7 +320,14 @@ using nv::apple::NodeView;
     scroll.alwaysBounceVertical =
         allow_y && node.scroll_bounce && node.overscroll_behavior_y != NV_OVERSCROLL_BEHAVIOR_NONE;
 #if !TARGET_OS_TV
-    scroll.pagingEnabled = node.scroll_paging ? YES : NO;
+    scroll.pagingEnabled = (node.scroll_paging && node.scroll_snap_axis == NV_SCROLL_SNAP_AXIS_NONE) ? YES : NO;
+    const UIScrollViewDecelerationRate desiredDecel =
+        (node.scroll_snap_axis != NV_SCROLL_SNAP_AXIS_NONE && [self.nvHost scrollNodeHasAlwaysStop:node.node_id])
+            ? UIScrollViewDecelerationRateFast
+            : UIScrollViewDecelerationRateNormal;
+    if (scroll.decelerationRate != desiredDecel) {
+      scroll.decelerationRate = desiredDecel;
+    }
     UIScrollViewKeyboardDismissMode dismissMode = UIScrollViewKeyboardDismissModeNone;
     if (node.scroll_keyboard_dismiss_mode == NV_KEYBOARD_DISMISS_MODE_ON_DRAG) {
       dismissMode = UIScrollViewKeyboardDismissModeOnDrag;
@@ -335,6 +343,7 @@ using nv::apple::NodeView;
       nvScroll.nvScrollAxes = node.scroll_axes;
       nvScroll.nvFadingEdgeLength = node.scroll_fading_edge_length;
       nvScroll.nvScrollPaging = node.scroll_paging ? YES : NO;
+      nvScroll.nvScrollSnapAxis = node.scroll_snap_axis;
       nvScroll.nvWantsScrollSnap = (node.scroll_events & NV_SCROLL_EVENT_SET_SNAP) != 0u ? YES : NO;
       nvScroll.nvWantsScrollPrepare = (node.scroll_events & NV_SCROLL_EVENT_SET_PREPARE) != 0u ? YES : NO;
       nvScroll.nvScrollDisabled = node.semantics.disabled ? YES : NO;
@@ -423,28 +432,67 @@ using nv::apple::NodeView;
 - (void)_emitScrollSnapIfNeeded:(UIScrollView *)scrollView {
   if (_updatingScrollFrame || ![scrollView isKindOfClass:[NvIosScrollView class]]) return;
   NvIosScrollView *nvScroll = (NvIosScrollView *)scrollView;
-  if (!nvScroll.nvScrollPaging || !nvScroll.nvWantsScrollSnap || nvScroll.nvScrollDisabled) return;
+  const BOOL hasItemSnap = nvScroll.nvScrollSnapAxis != NV_SCROLL_SNAP_AXIS_NONE;
+  if ((!nvScroll.nvScrollPaging && !hasItemSnap) || !nvScroll.nvWantsScrollSnap || nvScroll.nvScrollDisabled) return;
   const auto nodeId = static_cast<uint32_t>(scrollView.tag);
   if (nodeId == 0u) return;
+  const float ox = static_cast<float>(scrollView.contentOffset.x);
+  const float oy = static_cast<float>(scrollView.contentOffset.y);
+  const float cw = static_cast<float>(scrollView.contentSize.width);
+  const float ch = static_cast<float>(scrollView.contentSize.height);
+  uint32_t itemIndexPlusOne = 0u;
+  if (hasItemSnap) {
+    const auto resolved = [self.nvHost resolveScrollSnapForNodeId:nodeId
+                                                         currentX:ox
+                                                         currentY:oy
+                                                       projectedX:ox
+                                                       projectedY:oy
+                                                        velocityX:0.0f
+                                                        velocityY:0.0f
+                                                    viewportWidth:static_cast<float>(scrollView.bounds.size.width)
+                                                   viewportHeight:static_cast<float>(scrollView.bounds.size.height)
+                                                     contentWidth:cw
+                                                    contentHeight:ch
+                                                   forceMandatory:YES];
+    itemIndexPlusOne = resolved.item_index_plus_one;
+  }
   [self.nvHost dispatchScrollSnapOnNodeId:nodeId
-                                        x:static_cast<float>(scrollView.contentOffset.x)
-                                        y:static_cast<float>(scrollView.contentOffset.y)
-                             contentWidth:static_cast<float>(scrollView.contentSize.width)
-                            contentHeight:static_cast<float>(scrollView.contentSize.height)];
+                                        x:ox
+                                        y:oy
+                             contentWidth:cw
+                            contentHeight:ch
+                         itemIndexPlusOne:itemIndexPlusOne];
 }
 
 - (void)scrollViewWillEndDragging:(UIScrollView *)scrollView
                      withVelocity:(CGPoint)velocity
               targetContentOffset:(inout CGPoint *)targetContentOffset {
-  (void)velocity;
   if (_updatingScrollFrame || targetContentOffset == nullptr || ![scrollView isKindOfClass:[NvIosScrollView class]]) {
     return;
   }
   NvIosScrollView *nvScroll = (NvIosScrollView *)scrollView;
-  if (!nvScroll.nvWantsScrollPrepare || nvScroll.nvScrollDisabled) return;
+  if (nvScroll.nvScrollDisabled) return;
   const auto nodeId = static_cast<uint32_t>(scrollView.tag);
   if (nodeId == 0u) return;
-  // Never mutate `*targetContentOffset`: preserve 100% native UIKit deceleration physics.
+
+  if (nvScroll.nvScrollSnapAxis != NV_SCROLL_SNAP_AXIS_NONE) {
+    const auto snap = [self.nvHost resolveScrollSnapForNodeId:nodeId
+                                                     currentX:static_cast<float>(scrollView.contentOffset.x)
+                                                     currentY:static_cast<float>(scrollView.contentOffset.y)
+                                                   projectedX:static_cast<float>(targetContentOffset->x)
+                                                   projectedY:static_cast<float>(targetContentOffset->y)
+                                                    velocityX:static_cast<float>(velocity.x * 1000.0)
+                                                    velocityY:static_cast<float>(velocity.y * 1000.0)
+                                                viewportWidth:static_cast<float>(scrollView.bounds.size.width)
+                                               viewportHeight:static_cast<float>(scrollView.bounds.size.height)
+                                                 contentWidth:static_cast<float>(scrollView.contentSize.width)
+                                                contentHeight:static_cast<float>(scrollView.contentSize.height)
+                                               forceMandatory:NO];
+    if (snap.snapped_x) targetContentOffset->x = snap.x;
+    if (snap.snapped_y) targetContentOffset->y = snap.y;
+  }
+
+  if (!nvScroll.nvWantsScrollPrepare) return;
   const CGPoint target = *targetContentOffset;
   const auto prep = nv::apple::fling_prepare_rect(
       nvScroll.nvScrollAxes,

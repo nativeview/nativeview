@@ -23,6 +23,7 @@ struct PendingScrollEvent {
   float y{0.0f};
   float cw{0.0f};
   float ch{0.0f};
+  uint32_t item_index_plus_one{0u};
 };
 
 }  // namespace nv::apple

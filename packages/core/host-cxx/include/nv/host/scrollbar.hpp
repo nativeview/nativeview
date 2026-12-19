@@ -9,8 +9,10 @@
 #ifdef __cplusplus
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <utility>
 #include <vector>
+#include "../generated/nv_abi.generated.h"
 #include "../generated/nv_tables.generated.h"
 #endif
 
@@ -90,6 +92,156 @@ struct PagingSnapTarget {
       allow_x ? paging_snap_axis(x, viewport_w, content_w) : (std::isfinite(x) && x > 0.0f ? x : 0.0f),
       allow_y ? paging_snap_axis(y, viewport_h, content_h) : (std::isfinite(y) && y > 0.0f ? y : 0.0f),
   };
+}
+
+/// One snap-eligible child span along a single axis (container-relative logical px).
+struct ItemSnapSpan {
+  float start = 0.0f;
+  float extent = 0.0f;
+  uint8_t align = NV_SCROLL_SNAP_ALIGN_NONE;
+  uint8_t stop = NV_SCROLL_SNAP_STOP_NORMAL;
+  uint32_t index = 0u;
+};
+
+/// Single-axis item-level scroll-snap parameters matching Rust `AxisSnapParams`.
+struct ItemSnapAxisParams {
+  float current_offset = 0.0f;
+  float projected_offset = 0.0f;
+  float velocity = 0.0f;
+  float viewport = 0.0f;
+  float min_offset = 0.0f;
+  float max_offset = 0.0f;
+  float pad_start = 0.0f;
+  float pad_end = 0.0f;
+  uint8_t strictness = NV_SCROLL_SNAP_STRICTNESS_PROXIMITY;
+  bool is_rtl = false;
+};
+
+/// Resolved single-axis snap offset and 0-based snapped item index.
+struct ItemSnapAxisResult {
+  float offset = 0.0f;
+  uint32_t item_index = 0u;
+};
+
+/// Resolved 2D scroll-snap landing target `(x, y)` and optional 0-based snapped item index (`0` = none).
+struct SceneScrollSnapResult {
+  float x = 0.0f;
+  float y = 0.0f;
+  bool snapped_x = false;
+  bool snapped_y = false;
+  uint32_t item_index_plus_one = 0u;
+
+  [[nodiscard]] constexpr bool snapped() const noexcept { return snapped_x || snapped_y; }
+};
+
+/// Single-source proximity threshold derived from `NV_SCROLL_SNAP_PROXIMITY_*` ABI constants.
+[[nodiscard]] inline float scroll_snap_proximity_threshold(float snapport_size) noexcept {
+  if (!std::isfinite(snapport_size) || !(snapport_size > 0.0f)) return 0.0f;
+  const float ratio = static_cast<float>(NV_SCROLL_SNAP_PROXIMITY_RATIO_NUM) /
+                      static_cast<float>(NV_SCROLL_SNAP_PROXIMITY_RATIO_DEN);
+  return std::min(snapport_size * ratio, static_cast<float>(NV_SCROLL_SNAP_PROXIMITY_MAX_PX));
+}
+
+/// Clamped target scroll offset for a single child span along one axis (matches Rust `item_snap_offset`).
+[[nodiscard]] inline std::optional<float> item_snap_offset(float item_start, float item_extent, uint8_t align,
+                                                           float viewport, float min_offset, float max_offset,
+                                                           float pad_start, float pad_end, bool is_rtl) noexcept {
+  if (align == NV_SCROLL_SNAP_ALIGN_NONE || !std::isfinite(item_start) || !std::isfinite(item_extent) ||
+      !std::isfinite(viewport) || !(viewport > 0.0f) || !std::isfinite(min_offset) || !std::isfinite(max_offset)) {
+    return std::nullopt;
+  }
+  const float ps = std::isfinite(pad_start) ? std::clamp(pad_start, 0.0f, viewport) : 0.0f;
+  const float pe = std::isfinite(pad_end) ? std::clamp(pad_end, 0.0f, viewport - ps) : 0.0f;
+  const float snapport_start = ps;
+  const float snapport_end = std::max(snapport_start, viewport - pe);
+  const float snapport_size = snapport_end - snapport_start;
+  uint8_t eff = align;
+  if (is_rtl) {
+    if (eff == NV_SCROLL_SNAP_ALIGN_START) eff = NV_SCROLL_SNAP_ALIGN_END;
+    else if (eff == NV_SCROLL_SNAP_ALIGN_END) eff = NV_SCROLL_SNAP_ALIGN_START;
+  }
+  float raw = 0.0f;
+  switch (eff) {
+    case NV_SCROLL_SNAP_ALIGN_START:
+      raw = item_start - snapport_start;
+      break;
+    case NV_SCROLL_SNAP_ALIGN_CENTER:
+      raw = (item_start + 0.5f * item_extent) - (snapport_start + 0.5f * snapport_size);
+      break;
+    case NV_SCROLL_SNAP_ALIGN_END:
+      raw = (item_start + item_extent) - snapport_end;
+      break;
+    default:
+      return std::nullopt;
+  }
+  if (!std::isfinite(raw)) return std::nullopt;
+  const float lo = std::min(min_offset, max_offset);
+  const float hi = std::max(min_offset, max_offset);
+  return std::clamp(raw, lo, hi);
+}
+
+/// Single-pass zero-allocation item-level snap target solver matching Rust `resolve_axis_snap_iter`.
+template <class EmitItemsFn>
+[[nodiscard]] inline std::optional<ItemSnapAxisResult> resolve_item_snap_axis(const ItemSnapAxisParams& p,
+                                                                              EmitItemsFn&& for_each_item) noexcept {
+  constexpr float kSnapEps = 0.5f;
+  constexpr float kTieEps = 1e-4f;
+  if (!std::isfinite(p.viewport) || !(p.viewport > 0.0f) || !std::isfinite(p.min_offset) ||
+      !std::isfinite(p.max_offset)) {
+    return std::nullopt;
+  }
+  const float lo = std::min(p.min_offset, p.max_offset);
+  const float hi = std::max(p.min_offset, p.max_offset);
+  const float origin = std::isfinite(p.current_offset) ? std::clamp(p.current_offset, lo, hi) : lo;
+  const float projected = std::isfinite(p.projected_offset) ? std::clamp(p.projected_offset, lo, hi) : origin;
+  const float ps = std::isfinite(p.pad_start) ? std::clamp(p.pad_start, 0.0f, p.viewport) : 0.0f;
+  const float pe = std::isfinite(p.pad_end) ? std::clamp(p.pad_end, 0.0f, p.viewport - ps) : 0.0f;
+  const float snapport_size = std::max(0.0f, p.viewport - ps - pe);
+  const bool moving_forward = projected > origin + kSnapEps;
+  const bool moving_backward = projected < origin - kSnapEps;
+
+  bool has_best = false;
+  float best_dist = 0.0f;
+  ItemSnapAxisResult best{};
+  bool has_barrier = false;
+  ItemSnapAxisResult barrier{};
+
+  for_each_item([&](const ItemSnapSpan& item) noexcept {
+    const auto target_opt =
+        item_snap_offset(item.start, item.extent, item.align, p.viewport, lo, hi, ps, pe, p.is_rtl);
+    if (!target_opt) return;
+    const float target = *target_opt;
+    const float dist = std::abs(target - projected);
+    if (!has_best || dist + kTieEps < best_dist ||
+        (std::abs(dist - best_dist) <= kTieEps && item.index < best.item_index)) {
+      has_best = true;
+      best_dist = dist;
+      best = ItemSnapAxisResult{target, item.index};
+    }
+    if (item.stop == NV_SCROLL_SNAP_STOP_ALWAYS) {
+      if (moving_forward && target > origin + kSnapEps && target < projected - kSnapEps) {
+        if (!has_barrier || target + kTieEps < barrier.offset ||
+            (std::abs(target - barrier.offset) <= kTieEps && item.index < barrier.item_index)) {
+          has_barrier = true;
+          barrier = ItemSnapAxisResult{target, item.index};
+        }
+      } else if (moving_backward && target < origin - kSnapEps && target > projected + kSnapEps) {
+        if (!has_barrier || target > barrier.offset + kTieEps ||
+            (std::abs(target - barrier.offset) <= kTieEps && item.index < barrier.item_index)) {
+          has_barrier = true;
+          barrier = ItemSnapAxisResult{target, item.index};
+        }
+      }
+    }
+  });
+
+  if (has_barrier) return barrier;
+  if (!has_best) return std::nullopt;
+  if (p.strictness == NV_SCROLL_SNAP_STRICTNESS_PROXIMITY &&
+      best_dist > scroll_snap_proximity_threshold(snapport_size)) {
+    return std::nullopt;
+  }
+  return best;
 }
 
 /// RAII save-restore guard for a boolean flag (e.g. `scrolling_programmatically`).

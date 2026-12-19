@@ -414,20 +414,49 @@ void test_scene_reader_and_session_mock() {
 
 void test_scroll_snap_events() {
   nv::host::OwnedEvents evs;
-  CHECK(evs.push_scroll_snap(2u, 9u, 61u, 320.0f, 0.0f, 960.0f, 200.0f));
+  CHECK(evs.push_scroll_snap(2u, 9u, 61u, 320.0f, 0.0f, 960.0f, 200.0f, 3u));
   const auto dec = nv::host::OwnedEvents::decode_wire(evs.to_wire_bytes());
   CHECK(dec.has_value() && dec->size() == 1u);
   if (dec) {
     const NvEvent& e = dec->events()[0];
     CHECK(nv::host::is_scroll_event(e, NV_SCROLL_EVENT_SNAP) && e.surface == 2u && e.node == 9u && e.timestamp == 61u);
     CHECK(nv::host::event_payload_f32(e, 0u) == 320.0f && nv::host::event_payload_f32(e, 1u) == 0.0f &&
-          nv::host::event_payload_f32(e, 2u) == 960.0f && nv::host::event_payload_f32(e, 3u) == 200.0f);
+          nv::host::event_payload_f32(e, 2u) == 960.0f && nv::host::event_payload_f32(e, 3u) == 200.0f &&
+          e.payload[4] == 3u);
   }
   const nv::host::EventFactory f{2u};
-  const NvEvent snap = f.scroll_snap(9u, 320.0f, 0.0f, 960.0f, 200.0f);
+  const NvEvent snap = f.scroll_snap(9u, 320.0f, 0.0f, 960.0f, 200.0f, 4u);
   CHECK(nv::host::is_scroll_event(snap, NV_SCROLL_EVENT_SNAP) && snap.surface == 2u && snap.node == 9u);
   CHECK(nv::host::event_payload_f32(snap, 0u) == 320.0f && nv::host::event_payload_f32(snap, 1u) == 0.0f &&
-        nv::host::event_payload_f32(snap, 2u) == 960.0f && nv::host::event_payload_f32(snap, 3u) == 200.0f);
+        nv::host::event_payload_f32(snap, 2u) == 960.0f && nv::host::event_payload_f32(snap, 3u) == 200.0f &&
+        snap.payload[4] == 4u);
+  // Item-level snap solver: Center alignment, Proximity threshold, Always barrier, RTL Start/End flip.
+  {
+    const std::array<nv::host::ItemSnapSpan, 4> cards = {{
+        {0.0f, 200.0f, NV_SCROLL_SNAP_ALIGN_CENTER, NV_SCROLL_SNAP_STOP_NORMAL, 0u},
+        {220.0f, 200.0f, NV_SCROLL_SNAP_ALIGN_CENTER, NV_SCROLL_SNAP_STOP_ALWAYS, 1u},
+        {440.0f, 200.0f, NV_SCROLL_SNAP_ALIGN_CENTER, NV_SCROLL_SNAP_STOP_NORMAL, 2u},
+        {660.0f, 200.0f, NV_SCROLL_SNAP_ALIGN_CENTER, NV_SCROLL_SNAP_STOP_NORMAL, 3u},
+    }};
+    auto emit_cards = [&](auto&& fn) noexcept {
+      for (const auto& c : cards) fn(c);
+    };
+    // Fast fling from 0 past card 1 (Always) toward card 3 must stop at card 1 (center = 320 - 150 = 170).
+    const nv::host::ItemSnapAxisParams p_always{0.0f, 560.0f, 1200.0f, 300.0f, 0.0f, 560.0f, 0.0f, 0.0f,
+                                                NV_SCROLL_SNAP_STRICTNESS_MANDATORY, false};
+    const auto r_always = nv::host::resolve_item_snap_axis(p_always, emit_cards);
+    CHECK(r_always.has_value() && r_always->item_index == 1u && std::abs(r_always->offset - 170.0f) < 0.01f);
+
+    // Proximity miss: midpoint between 170 and 390 is 280 (dist = 110 > 300*0.30 = 90) -> nullopt.
+    const nv::host::ItemSnapAxisParams p_prox{280.0f, 280.0f, 0.0f, 300.0f, 0.0f, 560.0f, 0.0f, 0.0f,
+                                              NV_SCROLL_SNAP_STRICTNESS_PROXIMITY, false};
+    CHECK(!nv::host::resolve_item_snap_axis(p_prox, emit_cards).has_value());
+
+    // RTL Start aligns item right edge with snapport end (viewport - pad_end).
+    const auto rtl_off = nv::host::item_snap_offset(200.0f, 100.0f, NV_SCROLL_SNAP_ALIGN_START, 300.0f, 0.0f, 500.0f,
+                                                    0.0f, 20.0f, true);
+    CHECK(rtl_off.has_value() && std::abs(*rtl_off - 20.0f) < 0.01f);
+  }
   const NvEvent prep = f.scroll_prepare(9u, 0.0f, 600.0f, 400.0f, 900.0f);
   CHECK(nv::host::is_scroll_event(prep, NV_SCROLL_EVENT_PREPARE) && prep.surface == 2u && prep.node == 9u);
   CHECK(nv::host::event_payload_f32(prep, 0u) == 0.0f && nv::host::event_payload_f32(prep, 1u) == 600.0f &&

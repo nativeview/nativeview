@@ -27,6 +27,9 @@ using nv::apple::NodeView;
 @property (nonatomic, assign) uint8_t nvOverscrollBehaviorY;
 @property (nonatomic, assign) float nvFadingEdgeLength;
 @property (nonatomic, assign) BOOL nvScrollPaging;
+@property (nonatomic, assign) uint8_t nvScrollSnapAxis;
+@property (nonatomic, assign) float nvLiveScrollStartX;
+@property (nonatomic, assign) float nvLiveScrollStartY;
 @property (nonatomic, assign) BOOL nvWantsScrollSnap;
 @property (nonatomic, assign) BOOL nvWantsScrollPrepare;
 @property (nonatomic, assign) BOOL nvSuppressLiveScrollEnd;
@@ -366,6 +369,7 @@ using nv::apple::NodeView;
       nvScroll.nvOverscrollBehaviorY = node.overscroll_behavior_y;
       nvScroll.nvFadingEdgeLength = node.scroll_fading_edge_length;
       nvScroll.nvScrollPaging = node.scroll_paging ? YES : NO;
+      nvScroll.nvScrollSnapAxis = node.scroll_snap_axis;
       nvScroll.nvWantsScrollSnap = (node.scroll_events & NV_SCROLL_EVENT_SET_SNAP) != 0u ? YES : NO;
       const BOOL wantsPrepare = (node.scroll_events & NV_SCROLL_EVENT_SET_PREPARE) != 0u ? YES : NO;
       if (nvScroll.nvWantsScrollPrepare != wantsPrepare && !wantsPrepare &&
@@ -537,7 +541,11 @@ using nv::apple::NodeView;
 
 - (void)_handleScrollViewWillStartLiveScroll:(NSNotification *)note {
   if ([note.object isKindOfClass:[NvMacScrollView class]]) {
-    ((NvMacScrollView *)note.object).nvSuppressLiveScrollEnd = NO;
+    NvMacScrollView *scroll = (NvMacScrollView *)note.object;
+    scroll.nvSuppressLiveScrollEnd = NO;
+    const NSRect clip = scroll.contentView.bounds;
+    scroll.nvLiveScrollStartX = static_cast<float>(clip.origin.x);
+    scroll.nvLiveScrollStartY = static_cast<float>(clip.origin.y);
   }
 }
 
@@ -548,31 +556,56 @@ using nv::apple::NodeView;
     scroll.nvSuppressLiveScrollEnd = NO;
     return;
   }
-  if (!scroll.nvScrollPaging) return;
+  const BOOL hasItemSnap = scroll.nvScrollSnapAxis != NV_SCROLL_SNAP_AXIS_NONE;
+  if (!scroll.nvScrollPaging && !hasItemSnap) return;
   const uint32_t nodeId = scroll.nvNodeId != 0u ? scroll.nvNodeId : [self.nvHost nodeIdForNativeView:scroll];
   if (nodeId == 0u || _disabledNodes.contains(nodeId) || [self.nvHost isSubtreeDisabledForNodeId:nodeId]) return;
   const NSSize doc = scroll.documentView != nil ? scroll.documentView.frame.size : NSZeroSize;
   const NSRect clip = scroll.contentView.bounds;
-  const nv::host::PagingSnapTarget snap = nv::host::paging_snap_target(
-      scroll.nvScrollAxes, static_cast<float>(clip.origin.x), static_cast<float>(clip.origin.y),
-      static_cast<float>(clip.size.width), static_cast<float>(clip.size.height),
-      static_cast<float>(doc.width), static_cast<float>(doc.height));
-  if (std::abs(snap.x - static_cast<float>(clip.origin.x)) > 0.5f ||
-      std::abs(snap.y - static_cast<float>(clip.origin.y)) > 0.5f) {
-    _updatingScrollFrame = YES;
-    [scroll.contentView scrollToPoint:NSMakePoint(snap.x, snap.y)];
-    [scroll reflectScrolledClipView:scroll.contentView];
-    _updatingScrollFrame = NO;
-    [scroll nvSyncFadingEdgeMask];
+  const float curX = static_cast<float>(clip.origin.x);
+  const float curY = static_cast<float>(clip.origin.y);
+  const nv::host::SceneScrollSnapResult snap = [self.nvHost resolveScrollSnapForNodeId:nodeId
+                                                                              currentX:scroll.nvLiveScrollStartX
+                                                                              currentY:scroll.nvLiveScrollStartY
+                                                                            projectedX:curX
+                                                                            projectedY:curY
+                                                                             velocityX:curX - scroll.nvLiveScrollStartX
+                                                                             velocityY:curY - scroll.nvLiveScrollStartY
+                                                                         viewportWidth:static_cast<float>(clip.size.width)
+                                                                        viewportHeight:static_cast<float>(clip.size.height)
+                                                                          contentWidth:static_cast<float>(doc.width)
+                                                                         contentHeight:static_cast<float>(doc.height)
+                                                                        forceMandatory:NO];
+  const BOOL moved = std::abs(snap.x - curX) > 0.5f || std::abs(snap.y - curY) > 0.5f;
+  if (moved) {
+    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+      _updatingScrollFrame = YES;
+      [scroll.contentView scrollToPoint:NSMakePoint(snap.x, snap.y)];
+      [scroll reflectScrolledClipView:scroll.contentView];
+      _updatingScrollFrame = NO;
+      [scroll nvSyncFadingEdgeMask];
+    } else {
+      [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+        ctx.duration = 0.22;
+        ctx.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        ctx.allowsImplicitAnimation = YES;
+        [scroll.contentView.animator setBoundsOrigin:NSMakePoint(snap.x, snap.y)];
+      } completionHandler:^{
+        [scroll reflectScrolledClipView:scroll.contentView];
+        [scroll nvSyncFadingEdgeMask];
+      }];
+    }
     [self.nvHost dispatchScrollOnNodeId:nodeId x:snap.x y:snap.y
                            contentWidth:static_cast<float>(doc.width)
                           contentHeight:static_cast<float>(doc.height)];
   }
-  if (scroll.nvScrollPaging && scroll.nvWantsScrollSnap && !_disabledNodes.contains(nodeId) &&
-      ![self.nvHost isSubtreeDisabledForNodeId:nodeId] && [self.nvHost nodeIdForNativeView:scroll] == nodeId) {
+  if ((scroll.nvScrollPaging || (hasItemSnap && snap.snapped())) && scroll.nvWantsScrollSnap &&
+      !_disabledNodes.contains(nodeId) && ![self.nvHost isSubtreeDisabledForNodeId:nodeId] &&
+      [self.nvHost nodeIdForNativeView:scroll] == nodeId) {
     [self.nvHost dispatchScrollSnapOnNodeId:nodeId x:snap.x y:snap.y
                                contentWidth:static_cast<float>(doc.width)
-                              contentHeight:static_cast<float>(doc.height)];
+                              contentHeight:static_cast<float>(doc.height)
+                           itemIndexPlusOne:snap.item_index_plus_one];
   }
 }
 

@@ -4,6 +4,7 @@
 
 #ifdef __cplusplus
 #include <nv/host/owned_events.hpp>
+#include <nv/host/scrollbar.hpp>
 #endif
 
 NS_ASSUME_NONNULL_BEGIN
@@ -127,6 +128,12 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
                                  y:(float)y
                       contentWidth:(float)contentWidth
                      contentHeight:(float)contentHeight;
+- (void)dispatchScrollSnapOnNodeId:(uint32_t)nodeId
+                                 x:(float)x
+                                 y:(float)y
+                      contentWidth:(float)contentWidth
+                     contentHeight:(float)contentHeight
+                  itemIndexPlusOne:(uint32_t)itemIndexPlusOne;
 /// Dispatches a speculative `NV_SCROLL_EVENT_PREPARE` lookahead rect when the scroll node
 /// subscribes (`NV_SCROLL_EVENT_SET_PREPARE`). Never mutates runtime `scroll_offset`.
 - (void)dispatchScrollPrepareOnNodeId:(uint32_t)nodeId
@@ -163,6 +170,21 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 - (void)dispatchOwnedEvents:(nv::host::OwnedEvents)events;
 /// Runs `fn` against the active or acquired `SceneReader`; returns `NO` when no scene is live.
 - (BOOL)withSceneReader:(void (^)(const nv::host::SceneReader &scene))fn;
+/// Resolves item-level or paging scroll-snap target for `nodeId` against the current scene.
+- (nv::host::SceneScrollSnapResult)resolveScrollSnapForNodeId:(uint32_t)nodeId
+                                                     currentX:(float)currentX
+                                                     currentY:(float)currentY
+                                                   projectedX:(float)projectedX
+                                                   projectedY:(float)projectedY
+                                                    velocityX:(float)velocityX
+                                                    velocityY:(float)velocityY
+                                                viewportWidth:(float)viewportW
+                                               viewportHeight:(float)viewportH
+                                                 contentWidth:(float)contentW
+                                                contentHeight:(float)contentH
+                                               forceMandatory:(BOOL)forceMandatory;
+/// YES when any snap-aligned child of `nodeId` declares `ScrollSnapStop::Always`.
+- (BOOL)scrollNodeHasAlwaysStop:(uint32_t)nodeId;
 #endif
 
 @end

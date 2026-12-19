@@ -139,6 +139,9 @@ struct ScrollData {
   float requested_y = NAN;
   uint32_t requested_seq = 0u;
   float fading_edge_length = 0.0f;
+  uint8_t scroll_snap_axis = NV_SCROLL_SNAP_AXIS_NONE;
+  uint8_t scroll_snap_strictness = NV_SCROLL_SNAP_STRICTNESS_PROXIMITY;
+  float scroll_padding_top = 0.0f, scroll_padding_right = 0.0f, scroll_padding_bottom = 0.0f, scroll_padding_left = 0.0f;
 };
 
 /// Physical pointer hit-area outset past the border box in logical px (`Interaction::hit_outset_*`).
@@ -624,7 +627,13 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                           detail::opt_finite_or_nan(r, NV_TABLE_SCROLL_REQUESTED_SCROLL_X),
                           detail::opt_finite_or_nan(r, NV_TABLE_SCROLL_REQUESTED_SCROLL_Y),
                           r.bits(NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ),
-                          extent(r.f32(NV_TABLE_SCROLL_FADING_EDGE_LENGTH))};
+                          extent(r.f32(NV_TABLE_SCROLL_FADING_EDGE_LENGTH)),
+                          static_cast<uint8_t>(r.bits(NV_TABLE_SCROLL_SCROLL_SNAP_AXIS)),
+                          static_cast<uint8_t>(r.bits(NV_TABLE_SCROLL_SCROLL_SNAP_STRICTNESS)),
+                          static_cast<float>(r.bits(NV_TABLE_SCROLL_SCROLL_PADDING_TOP)),
+                          static_cast<float>(r.bits(NV_TABLE_SCROLL_SCROLL_PADDING_RIGHT)),
+                          static_cast<float>(r.bits(NV_TABLE_SCROLL_SCROLL_PADDING_BOTTOM)),
+                          static_cast<float>(r.bits(NV_TABLE_SCROLL_SCROLL_PADDING_LEFT))};
   }
   if (const RowRef r = t.debug_id.at(index, *row); r.present()) {
     n.debug_id = DebugIdData{r.str(NV_TABLE_DEBUG_ID_TEST_ID, scene), r.str(NV_TABLE_DEBUG_ID_ID, scene),

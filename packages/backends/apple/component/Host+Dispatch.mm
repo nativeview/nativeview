@@ -1,6 +1,7 @@
 #import "HostInternal.h"
 
 #include <nv/host/drag_events.hpp>
+#include <nv/host/scroll_snap.hpp>
 
 #include <algorithm>
 #include <array>
@@ -166,6 +167,7 @@
       slot.y = ev.y;
       slot.cw = ev.cw;
       slot.ch = ev.ch;
+      slot.item_index_plus_one = ev.item_index_plus_one;
       return;
     }
   }
@@ -204,7 +206,7 @@
     [_reconciler updateScrollViewportForNodeId:ev.node_id offset:CGPointMake(rx, ry) scene:guard->reader()];
   }
   if (ev.kind == NV_SCROLL_EVENT_SCROLL && !wantsScrollEvent) return std::nullopt;
-  return ev.kind == NV_SCROLL_EVENT_SNAP ? f.scroll_snap(ev.node_id, rx, ry, scw, sch)
+  return ev.kind == NV_SCROLL_EVENT_SNAP ? f.scroll_snap(ev.node_id, rx, ry, scw, sch, ev.item_index_plus_one)
                                          : f.scroll(ev.node_id, sx, sy, scw, sch);
 }
 
@@ -252,14 +254,20 @@
   _drainingPendingScrolls = NO;
 }
 
-- (void)_dispatchScrollKind:(NvScrollEvent)kind nodeId:(uint32_t)nodeId x:(float)x y:(float)y cw:(float)cw ch:(float)ch {
+- (void)_dispatchScrollKind:(NvScrollEvent)kind
+                     nodeId:(uint32_t)nodeId
+                          x:(float)x
+                          y:(float)y
+                         cw:(float)cw
+                         ch:(float)ch
+           itemIndexPlusOne:(uint32_t)itemIndexPlusOne {
   if (nodeId == 0u || _tornDown) return;
   if (kind == NV_SCROLL_EVENT_PREPARE &&
       (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(cw) || !std::isfinite(ch) ||
        cw < 0.0f || ch < 0.0f)) {
     return;
   }
-  const nv::apple::PendingScrollEvent pending{kind, nodeId, x, y, cw, ch};
+  const nv::apple::PendingScrollEvent pending{kind, nodeId, x, y, cw, ch, itemIndexPlusOne};
   if (_reconciling) {
     [self _enqueuePendingScroll:pending];
     return;
@@ -279,15 +287,63 @@
 }
 
 - (void)dispatchScrollOnNodeId:(uint32_t)nodeId x:(float)x y:(float)y contentWidth:(float)cw contentHeight:(float)ch {
-  [self _dispatchScrollKind:NV_SCROLL_EVENT_SCROLL nodeId:nodeId x:x y:y cw:cw ch:ch];
+  [self _dispatchScrollKind:NV_SCROLL_EVENT_SCROLL nodeId:nodeId x:x y:y cw:cw ch:ch itemIndexPlusOne:0u];
 }
 
 - (void)dispatchScrollSnapOnNodeId:(uint32_t)nodeId x:(float)x y:(float)y contentWidth:(float)cw contentHeight:(float)ch {
-  [self _dispatchScrollKind:NV_SCROLL_EVENT_SNAP nodeId:nodeId x:x y:y cw:cw ch:ch];
+  [self _dispatchScrollKind:NV_SCROLL_EVENT_SNAP nodeId:nodeId x:x y:y cw:cw ch:ch itemIndexPlusOne:0u];
+}
+
+- (void)dispatchScrollSnapOnNodeId:(uint32_t)nodeId
+                                 x:(float)x
+                                 y:(float)y
+                      contentWidth:(float)cw
+                     contentHeight:(float)ch
+                  itemIndexPlusOne:(uint32_t)itemIndexPlusOne {
+  [self _dispatchScrollKind:NV_SCROLL_EVENT_SNAP nodeId:nodeId x:x y:y cw:cw ch:ch itemIndexPlusOne:itemIndexPlusOne];
 }
 
 - (void)dispatchScrollPrepareOnNodeId:(uint32_t)nodeId x:(float)x y:(float)y width:(float)width height:(float)height {
-  [self _dispatchScrollKind:NV_SCROLL_EVENT_PREPARE nodeId:nodeId x:x y:y cw:width ch:height];
+  [self _dispatchScrollKind:NV_SCROLL_EVENT_PREPARE nodeId:nodeId x:x y:y cw:width ch:height itemIndexPlusOne:0u];
+}
+
+- (nv::host::SceneScrollSnapResult)resolveScrollSnapForNodeId:(uint32_t)nodeId
+                                                     currentX:(float)currentX
+                                                     currentY:(float)currentY
+                                                   projectedX:(float)projectedX
+                                                   projectedY:(float)projectedY
+                                                    velocityX:(float)velocityX
+                                                    velocityY:(float)velocityY
+                                                viewportWidth:(float)viewportW
+                                               viewportHeight:(float)viewportH
+                                                 contentWidth:(float)contentW
+                                                contentHeight:(float)contentH
+                                               forceMandatory:(BOOL)forceMandatory {
+  __block nv::host::SceneScrollSnapResult result{projectedX, projectedY, false, false, 0u};
+  if (nodeId == 0u || _tornDown) return result;
+  [self withSceneReader:^(const nv::host::SceneReader &scene) {
+    const uint32_t idx = nv::host::node_index(nodeId);
+    if (!scene.is_live(idx)) return;
+    nv::host::SceneTables tables;
+    tables.bind(scene);
+    result = nv::host::resolve_scene_scroll_snap(
+        scene, tables, idx, currentX, currentY, projectedX, projectedY, velocityX, velocityY,
+        viewportW, viewportH, contentW, contentH, forceMandatory == YES);
+  }];
+  return result;
+}
+
+- (BOOL)scrollNodeHasAlwaysStop:(uint32_t)nodeId {
+  if (nodeId == 0u || _tornDown) return NO;
+  __block BOOL hasAlways = NO;
+  [self withSceneReader:^(const nv::host::SceneReader &scene) {
+    const uint32_t idx = nv::host::node_index(nodeId);
+    if (!scene.is_live(idx)) return;
+    nv::host::SceneTables tables;
+    tables.bind(scene);
+    hasAlways = nv::host::scene_scroll_has_always_stop(scene, tables, idx) ? YES : NO;
+  }];
+  return hasAlways;
 }
 
 - (void)dispatchTableEvent:(uint32_t)eventId

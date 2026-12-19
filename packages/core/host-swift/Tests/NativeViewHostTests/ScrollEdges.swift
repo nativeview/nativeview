@@ -47,4 +47,44 @@ final class ScrollEdgesTests: XCTestCase {
         let b = NvPagingSnapTarget.resolve(axes: .both, x: 160, y: 290, viewportW: 200, viewportH: 200, contentW: 600, contentH: 600)
         XCTAssertEqual(b, NvPagingSnapTarget(x: 200, y: 200))
     }
+
+    func testItemSnapAxisSolverAndEventIndex() throws {
+        let cards: [NvItemSnapSpan] = [
+            NvItemSnapSpan(start: 0, extent: 200, align: .center, stop: .normal, index: 0),
+            NvItemSnapSpan(start: 220, extent: 200, align: .center, stop: .always, index: 1),
+            NvItemSnapSpan(start: 440, extent: 200, align: .center, stop: .normal, index: 2),
+            NvItemSnapSpan(start: 660, extent: 200, align: .center, stop: .normal, index: 3),
+        ]
+        // Fast fling from 0 past card 1 (Always) must stop at card 1 (center = 320 - 150 = 170).
+        let alwaysParams = NvItemSnapAxisParams(
+            currentOffset: 0, projectedOffset: 560, velocity: 1200, viewport: 300,
+            minOffset: 0, maxOffset: 560, strictness: .mandatory
+        )
+        let alwaysRes = nvResolveItemSnapAxis(params: alwaysParams) { emit in cards.forEach(emit) }
+        XCTAssertEqual(alwaysRes?.itemIndex, 1)
+        XCTAssertEqual(alwaysRes?.offset ?? -1, 170, accuracy: 0.01)
+
+        // Proximity miss (dist = 110 > 300 * 0.30 = 90) -> nil.
+        let proxParams = NvItemSnapAxisParams(
+            currentOffset: 280, projectedOffset: 280, velocity: 0, viewport: 300,
+            minOffset: 0, maxOffset: 560, strictness: .proximity
+        )
+        XCTAssertNil(nvResolveItemSnapAxis(params: proxParams) { emit in cards.forEach(emit) })
+
+        // RTL Start aligns item right edge with snapport end (viewport - padEnd).
+        let rtlOff = nvItemSnapOffset(
+            itemStart: 200, itemExtent: 100, align: .start, viewport: 300,
+            minOffset: 0, maxOffset: 500, padStart: 0, padEnd: 20, isRtl: true
+        )
+        XCTAssertEqual(rtlOff ?? -1, 20, accuracy: 0.01)
+
+        // EventCodec pushScrollSnap encodes itemIndexPlusOne in payload word 4.
+        var batch = EventBatchBuilder()
+        batch.pushScrollSnap(surface: 1, node: 7, timestamp: 99, x: 170, y: 0, contentWidth: 860, contentHeight: 200, itemIndexPlusOne: 2)
+        let wire = batch.toWireBytes()
+        try EventBatchReader.withValidatedWire(wire) { r in
+            let rec = try XCTUnwrap(r.record(at: 0))
+            XCTAssertEqual(rec.p4, 2)
+        }
+    }
 }

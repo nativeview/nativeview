@@ -551,8 +551,8 @@ public struct EventBatchBuilder: Sendable {
         pushTableEvent(table: Key64(nvTableScroll), surface: surface, node: node, timestamp: timestamp, event: ScrollEventId.scroll.rawValue, p0: x.bitPattern, p1: y.bitPattern, p2: contentWidth.bitPattern, p3: contentHeight.bitPattern)
     }
 
-    public mutating func pushScrollSnap(surface: UInt32, node: UInt32, timestamp: UInt64, x: Float, y: Float, contentWidth: Float = 0, contentHeight: Float = 0) {
-        pushTableEvent(table: Key64(nvTableScroll), surface: surface, node: node, timestamp: timestamp, event: ScrollEventId.snap.rawValue, p0: x.bitPattern, p1: y.bitPattern, p2: contentWidth.bitPattern, p3: contentHeight.bitPattern)
+    public mutating func pushScrollSnap(surface: UInt32, node: UInt32, timestamp: UInt64, x: Float, y: Float, contentWidth: Float = 0, contentHeight: Float = 0, itemIndexPlusOne: UInt32 = 0) {
+        pushTableEvent(table: Key64(nvTableScroll), surface: surface, node: node, timestamp: timestamp, event: ScrollEventId.snap.rawValue, p0: x.bitPattern, p1: y.bitPattern, p2: contentWidth.bitPattern, p3: contentHeight.bitPattern, p4: itemIndexPlusOne)
     }
 
     public mutating func pushScrollPrepare(surface: UInt32, node: UInt32, timestamp: UInt64, x: Float, y: Float, width: Float, height: Float) {

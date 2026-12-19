@@ -288,6 +288,27 @@ public struct NvRuntimeTables {
         i >= 0 && UInt32(scene.facts.boxKindsAt(UInt32(i))) == nvBoxKindNone
     }
 
+    public func isDisplayContents(_ i: Int) -> Bool {
+        i > 0 && UInt32(scene.facts.boxKindsAt(UInt32(i))) == nvBoxKindContents
+    }
+
+    public func effectiveIsRtl(_ i: Int) -> Bool {
+        if i >= 0 && UInt32(scene.facts.layoutDirectionAt(UInt32(i))) == NvDirection.rtl.rawValue {
+            return true
+        }
+        guard let layout else { return false }
+        var cur = i, depth = 0
+        while scene.isLive(cur), depth < scene.nodeCapacity {
+            if let r = row(layout, cur), let raw = layout.enumValue(r, NvTables.Layout.direction) {
+                if raw == NvDirection.rtl.rawValue { return true }
+                if raw == NvDirection.ltr.rawValue { return false }
+            }
+            guard let p = scene.row(cur)?.parentId, let next = scene.index(of: p), next != cur else { break }
+            cur = next; depth += 1
+        }
+        return false
+    }
+
     public func visibility(_ i: Int) -> NvVisibility {
         if isDisplayNone(i) { return .hidden }
         return NvVisibility(rawValue: visualField(i) { $0.enumValue($1, NvTables.Visual.visibility) } ?? 0) ?? .inherit
@@ -336,6 +357,42 @@ public struct NvRuntimeTables {
     public func scrollPaging(_ i: Int) -> Bool {
         guard let scroll, let r = row(scroll, i) else { return false }
         return scroll.bool(r, NvTables.Scroll.paging) == true
+    }
+    public func scrollSnapAxis(_ i: Int) -> NvScrollSnapAxis {
+        guard let scroll, let r = row(scroll, i),
+              let raw = scroll.enumValue(r, NvTables.Scroll.scrollSnapAxis)
+        else { return .none_ }
+        return NvScrollSnapAxis(rawValue: raw) ?? .none_
+    }
+    public func scrollSnapStrictness(_ i: Int) -> NvScrollSnapStrictness {
+        guard let scroll, let r = row(scroll, i),
+              let raw = scroll.enumValue(r, NvTables.Scroll.scrollSnapStrictness)
+        else { return .proximity }
+        return NvScrollSnapStrictness(rawValue: raw) ?? .proximity
+    }
+    public func scrollPadding(_ i: Int) -> (top: Float, right: Float, bottom: Float, left: Float) {
+        guard let scroll, let r = row(scroll, i) else { return (0, 0, 0, 0) }
+        return (
+            Float(scroll.u32(r, NvTables.Scroll.scrollPaddingTop) ?? 0),
+            Float(scroll.u32(r, NvTables.Scroll.scrollPaddingRight) ?? 0),
+            Float(scroll.u32(r, NvTables.Scroll.scrollPaddingBottom) ?? 0),
+            Float(scroll.u32(r, NvTables.Scroll.scrollPaddingLeft) ?? 0)
+        )
+    }
+    public func scrollSnapAlign(_ i: Int) -> NvScrollSnapAlign {
+        guard let layout, let r = row(layout, i),
+              let raw = layout.enumValue(r, NvTables.Layout.scrollSnapAlign)
+        else { return .none_ }
+        return NvScrollSnapAlign(rawValue: raw) ?? .none_
+    }
+    public func scrollSnapStop(_ i: Int) -> NvScrollSnapStop {
+        guard let layout, let r = row(layout, i),
+              let raw = layout.enumValue(r, NvTables.Layout.scrollSnapStop)
+        else { return .normal }
+        return NvScrollSnapStop(rawValue: raw) ?? .normal
+    }
+    public func hasScrollSnapOrPaging(_ i: Int) -> Bool {
+        scrollPaging(i) || scrollSnapAxis(i) != .none_
     }
     public func scrollKeyboardDismissMode(_ i: Int) -> NvKeyboardDismissMode {
         guard let scroll, let r = row(scroll, i),

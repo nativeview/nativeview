@@ -87,3 +87,189 @@ public struct NvPagingSnapTarget: Equatable, Sendable {
         )
     }
 }
+
+/// One snap-eligible child span along a single axis (container-relative logical px).
+public struct NvItemSnapSpan: Equatable, Sendable {
+    public let start: Float
+    public let extent: Float
+    public let align: NvScrollSnapAlign
+    public let stop: NvScrollSnapStop
+    public let index: UInt32
+
+    public init(start: Float, extent: Float, align: NvScrollSnapAlign, stop: NvScrollSnapStop, index: UInt32) {
+        self.start = start
+        self.extent = extent
+        self.align = align
+        self.stop = stop
+        self.index = index
+    }
+}
+
+/// Single-axis item-level scroll-snap parameters matching Rust `AxisSnapParams`.
+public struct NvItemSnapAxisParams: Equatable, Sendable {
+    public let currentOffset: Float
+    public let projectedOffset: Float
+    public let velocity: Float
+    public let viewport: Float
+    public let minOffset: Float
+    public let maxOffset: Float
+    public let padStart: Float
+    public let padEnd: Float
+    public let strictness: NvScrollSnapStrictness
+    public let isRtl: Bool
+
+    public init(
+        currentOffset: Float, projectedOffset: Float, velocity: Float, viewport: Float,
+        minOffset: Float, maxOffset: Float, padStart: Float = 0, padEnd: Float = 0,
+        strictness: NvScrollSnapStrictness = .proximity, isRtl: Bool = false
+    ) {
+        self.currentOffset = currentOffset
+        self.projectedOffset = projectedOffset
+        self.velocity = velocity
+        self.viewport = viewport
+        self.minOffset = minOffset
+        self.maxOffset = maxOffset
+        self.padStart = padStart
+        self.padEnd = padEnd
+        self.strictness = strictness
+        self.isRtl = isRtl
+    }
+}
+
+/// Resolved single-axis snap target and 0-based snapped item index.
+public struct NvItemSnapAxisResult: Equatable, Sendable {
+    public let offset: Float
+    public let itemIndex: UInt32
+
+    public init(offset: Float, itemIndex: UInt32) {
+        self.offset = offset
+        self.itemIndex = itemIndex
+    }
+}
+
+/// Resolved 2D scroll-snap landing target `(x, y)` and optional 0-based snapped item index (`0` = none).
+public struct NvSceneScrollSnapResult: Equatable, Sendable {
+    public let x: Float
+    public let y: Float
+    public let snappedX: Bool
+    public let snappedY: Bool
+    public let itemIndexPlusOne: UInt32
+
+    public var snapped: Bool { snappedX || snappedY }
+
+    public init(x: Float, y: Float, snappedX: Bool, snappedY: Bool, itemIndexPlusOne: UInt32) {
+        self.x = x
+        self.y = y
+        self.snappedX = snappedX
+        self.snappedY = snappedY
+        self.itemIndexPlusOne = itemIndexPlusOne
+    }
+}
+
+/// Single-source proximity threshold derived from generated `nvScrollSnapProximity*` ABI constants.
+public func nvScrollSnapProximityThreshold(snapportSize: Float) -> Float {
+    guard snapportSize.isFinite, snapportSize > 0 else { return 0 }
+    let ratio = Float(nvScrollSnapProximityRatioNum) / Float(nvScrollSnapProximityRatioDen)
+    return min(snapportSize * ratio, Float(nvScrollSnapProximityMaxPx))
+}
+
+/// Clamped target scroll offset for a single child span along one axis (matches Rust `item_snap_offset`).
+public func nvItemSnapOffset(
+    itemStart: Float, itemExtent: Float, align: NvScrollSnapAlign,
+    viewport: Float, minOffset: Float, maxOffset: Float,
+    padStart: Float = 0, padEnd: Float = 0, isRtl: Bool = false
+) -> Float? {
+    guard align != .none_, itemStart.isFinite, itemExtent.isFinite,
+          viewport.isFinite, viewport > 0, minOffset.isFinite, maxOffset.isFinite
+    else { return nil }
+    let ps = padStart.isFinite ? min(max(padStart, 0), viewport) : 0
+    let pe = padEnd.isFinite ? min(max(padEnd, 0), viewport - ps) : 0
+    let snapportStart = ps
+    let snapportEnd = max(snapportStart, viewport - pe)
+    let snapportSize = snapportEnd - snapportStart
+    let eff: NvScrollSnapAlign
+    if isRtl {
+        switch align {
+        case .start: eff = .end
+        case .end: eff = .start
+        default: eff = align
+        }
+    } else {
+        eff = align
+    }
+    let raw: Float
+    switch eff {
+    case .start: raw = itemStart - snapportStart
+    case .center: raw = (itemStart + 0.5 * itemExtent) - (snapportStart + 0.5 * snapportSize)
+    case .end: raw = (itemStart + itemExtent) - snapportEnd
+    case .none_: return nil
+    }
+    guard raw.isFinite else { return nil }
+    let lo = min(minOffset, maxOffset)
+    let hi = max(minOffset, maxOffset)
+    return min(max(raw, lo), hi)
+}
+
+/// Single-pass zero-allocation item-level snap target solver matching Rust `resolve_axis_snap_iter`.
+public func nvResolveItemSnapAxis(
+    params p: NvItemSnapAxisParams,
+    forEachItem: ((NvItemSnapSpan) -> Void) -> Void
+) -> NvItemSnapAxisResult? {
+    let snapEps: Float = 0.5
+    let tieEps: Float = 1e-4
+    guard p.viewport.isFinite, p.viewport > 0, p.minOffset.isFinite, p.maxOffset.isFinite else { return nil }
+    let lo = min(p.minOffset, p.maxOffset)
+    let hi = max(p.minOffset, p.maxOffset)
+    let origin = p.currentOffset.isFinite ? min(max(p.currentOffset, lo), hi) : lo
+    let projected = p.projectedOffset.isFinite ? min(max(p.projectedOffset, lo), hi) : origin
+    let ps = p.padStart.isFinite ? min(max(p.padStart, 0), p.viewport) : 0
+    let pe = p.padEnd.isFinite ? min(max(p.padEnd, 0), p.viewport - ps) : 0
+    let snapportSize = max(0, p.viewport - ps - pe)
+    let movingForward = projected > origin + snapEps
+    let movingBackward = projected < origin - snapEps
+
+    var best: (dist: Float, result: NvItemSnapAxisResult)? = nil
+    var barrier: NvItemSnapAxisResult? = nil
+
+    forEachItem { item in
+        guard let target = nvItemSnapOffset(
+            itemStart: item.start, itemExtent: item.extent, align: item.align,
+            viewport: p.viewport, minOffset: lo, maxOffset: hi,
+            padStart: ps, padEnd: pe, isRtl: p.isRtl
+        ) else { return }
+        let dist = abs(target - projected)
+        if let cur = best {
+            if dist + tieEps < cur.dist || (abs(dist - cur.dist) <= tieEps && item.index < cur.result.itemIndex) {
+                best = (dist, NvItemSnapAxisResult(offset: target, itemIndex: item.index))
+            }
+        } else {
+            best = (dist, NvItemSnapAxisResult(offset: target, itemIndex: item.index))
+        }
+        if item.stop == .always {
+            if movingForward && target > origin + snapEps && target < projected - snapEps {
+                if let b = barrier {
+                    if target + tieEps < b.offset || (abs(target - b.offset) <= tieEps && item.index < b.itemIndex) {
+                        barrier = NvItemSnapAxisResult(offset: target, itemIndex: item.index)
+                    }
+                } else {
+                    barrier = NvItemSnapAxisResult(offset: target, itemIndex: item.index)
+                }
+            } else if movingBackward && target < origin - snapEps && target > projected + snapEps {
+                if let b = barrier {
+                    if target > b.offset + tieEps || (abs(target - b.offset) <= tieEps && item.index < b.itemIndex) {
+                        barrier = NvItemSnapAxisResult(offset: target, itemIndex: item.index)
+                    }
+                } else {
+                    barrier = NvItemSnapAxisResult(offset: target, itemIndex: item.index)
+                }
+            }
+        }
+    }
+
+    if let barrier { return barrier }
+    guard let best else { return nil }
+    if p.strictness == .proximity && best.dist > nvScrollSnapProximityThreshold(snapportSize: snapportSize) {
+        return nil
+    }
+    return best.result
+}

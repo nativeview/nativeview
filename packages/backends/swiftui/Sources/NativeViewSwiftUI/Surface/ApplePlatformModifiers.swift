@@ -303,4 +303,37 @@ public extension View {
         self
         #endif
     }
+
+    /// Applies native SwiftUI `.scrollTargetBehavior(.viewAligned)` on iOS 17+/macOS 14+
+    /// (with `.always` limit behavior when `alwaysStop` is true) and falls back cleanly on older OS.
+    @ViewBuilder
+    func nvScrollSnapTargetBehavior(enabled: Bool, alwaysStop: Bool = false) -> some View {
+        if enabled {
+            if #available(iOS 17.0, macOS 14.0, tvOS 17.0, watchOS 10.0, visionOS 1.0, *) {
+                if alwaysStop {
+                    self.scrollTargetBehavior(.viewAligned(limitBehavior: .always))
+                } else {
+                    self.scrollTargetBehavior(.viewAligned)
+                }
+            } else {
+                self
+            }
+        } else {
+            self
+        }
+    }
+
+    /// Applies native SwiftUI `.scrollTargetLayout()` on iOS 17+/macOS 14+ with clean fallback on older OS.
+    @ViewBuilder
+    func nvScrollSnapTargetLayout(enabled: Bool = true) -> some View {
+        if enabled {
+            if #available(iOS 17.0, macOS 14.0, tvOS 17.0, watchOS 10.0, visionOS 1.0, *) {
+                self.scrollTargetLayout()
+            } else {
+                self
+            }
+        } else {
+            self
+        }
+    }
 }
