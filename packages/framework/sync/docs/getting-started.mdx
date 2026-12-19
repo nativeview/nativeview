@@ -1,0 +1,124 @@
+---
+title: "Getting Started"
+description: "Install Sync in Rust, Swift, Kotlin, Dart, C++, or TypeScript for offline-first CRDT registers, ordered lists, counters, ephemeral presence, and push change events."
+order: 1
+---
+
+# Getting Started
+
+`sync` provides an offline-first CRDT multiplayer and ephemeral presence engine (Last-Write-Wins registers, ordered RGA lists, PN-Counters, cursor/metadata presence frames, and push change events) implemented once in Rust and callable from Rust, Swift, Kotlin, Dart, C++, and TypeScript.
+
+## Adding the Dependency
+
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+[dependencies]
+nativeview-sync = "0.1"
+```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/framework/sync"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewSyncDirect", package: "sync"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/framework/sync/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-sync-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_sync_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/framework/sync/cxx)
+target_link_libraries(my_app PRIVATE nv::sync_cxx nv::sync_lib nv::runtime_shared)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/sync": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+## Quick Start
+
+Create a room, write typed `SyncValue` entries into Last-Write-Wins registers, and increment a convergent PN-Counter:
+
+<LangTabs>
+
+```rust
+use nativeview_sync::{
+    MemorySyncHub, PeerId, RoomConfig, RoomId, SyncClient, SyncKey, StateKey,
+};
+
+const TITLE: SyncKey<String> = SyncKey::of("doc.title");
+const VOTES: StateKey = StateKey::of("votes");
+
+let room_id = RoomId::of("design-review");
+let mut hub = MemorySyncHub::new(RoomConfig::new(room_id));
+
+let alice = hub.add_client(SyncClient::new(room_id, PeerId::new(1)));
+let bob = hub.add_client(SyncClient::new(room_id, PeerId::new(2)));
+hub.pump_until_idle(1_000, 8).unwrap();
+
+hub.client_mut(alice)
+    .unwrap()
+    .set_lww(TITLE.state_key(), &"Launch Plan".to_owned(), 1_010)
+    .unwrap();
+hub.client_mut(alice)
+    .unwrap()
+    .pn_increment(VOTES, 3)
+    .unwrap();
+hub.pump_until_idle(1_020, 8).unwrap();
+
+assert_eq!(hub.client(bob).unwrap().doc().read_lww_str(TITLE.state_key()), Some("Launch Plan"));
+assert_eq!(hub.client(bob).unwrap().doc().read_pn_counter(VOTES), Some(3));
+```
+
+```swift file=../examples/swift/Sources/SyncSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+## Events and Loading the Module Library
+
+Subscribe to push events via `docChanged`, `presenceChanged`, and `outboundReady` (`on_doc_changed` / `on_presence_changed` / `on_outbound_ready` in C++). Non-Rust hosts execute the Rust engine through the standalone `sync` library linked against `libnv_runtime` (or `nativeview_sync.wasm` on the web):
+
+- **Swift**: call `SyncModule.load(path:)` (or `SyncModule.linked()`), then construct `SyncClient(transport: router)`.
+- **Kotlin / Android**: call `SyncModule.load()`, then construct `SyncClient(JniNvTransport(runtimeHandle))`.
+- **Dart / Flutter**: call `SyncModule.load(path)` and construct `SyncClient.transport(router)`.
+- **C++20**: link `nv::sync_lib` and `nv::runtime_shared`, then construct `nv::hybrid::SyncClient(router)`.
+- **TypeScript / Web**: call `await loadSyncWasm(wasmBytes, router)` and use `loaded.client` or `SyncClient.fromTransport(router)`.

@@ -1,0 +1,5 @@
+module SyncHybridAbi [system] {
+  header "nv/sync/SyncHybridAbi.generated.h"
+  header "nv/sync/SyncHybridWire.generated.h"
+  export *
+}

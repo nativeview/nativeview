@@ -1,0 +1,2 @@
+-keep class io.github.nativeview.sync.** { *; }
+-keep class io.github.nativeview.hybrid.Sync* { *; }

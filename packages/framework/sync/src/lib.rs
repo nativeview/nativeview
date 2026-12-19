@@ -73,10 +73,15 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+#[macro_use]
+pub mod spec;
+#[cfg(feature = "cdylib")]
+mod cdylib_exports;
 pub mod client;
 pub mod clock;
 #[cfg(feature = "devtools")]
 pub mod devtools;
+pub mod direct;
 pub mod doc;
 pub mod error;
 pub mod handles;
@@ -84,12 +89,20 @@ pub mod hub;
 pub mod presence;
 pub mod room;
 pub mod runtime;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod runtime_service;
 pub mod value;
 pub mod wire;
 
 pub use presence::state as presence_state;
 
 pub use client::{RejectedOp, RoomStatus, SyncClient};
+pub use direct::DirectSyncEngine;
+#[cfg(not(target_arch = "wasm32"))]
+pub use runtime_service::{
+    register_sync_direct_service, sync_runtime_service, unregister_sync_direct_service,
+    wire_to_direct_sync_service, SyncRuntimeServiceHandle, SyncRuntimeServiceOps,
+};
 #[cfg(feature = "devtools")]
 pub use devtools::{
     register_sync_devtools_plugin, sync_devtools_plugin, sync_devtools_plugin_with_log,

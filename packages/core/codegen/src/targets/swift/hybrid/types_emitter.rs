@@ -266,6 +266,7 @@ pub(super) fn emit_swift_struct(
 
     if s.is_pod(spec) {
         writeln!(out);
+        writeln!(out, "#if !NV_NO_DIRECT_C_CLIENT");
         // Throws when a `[T]` standing for a spec `[T; N]` holds another count (`.truncated` /
         // `.tooLarge`, like the binary codec). `self.` keeps a field named `self` from meaning
         // the receiver.
@@ -319,6 +320,7 @@ pub(super) fn emit_swift_struct(
         }
         writeln!(out, ")");
         writeln!(out, "    }}");
+        writeln!(out, "#endif");
     }
 
     if all_fields_have_default {

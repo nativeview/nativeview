@@ -16,6 +16,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
+# Loadable per-module cdylib/WASM exports (`cargo xtask module build sync`).
+cdylib = []
 # Opt-in runtime NativeView DevTools plugin (`sync_devtools_plugin`, zero release bloat when off).
 devtools = [
     "dep:nativeview-engine",
@@ -33,6 +35,7 @@ nativeview-codec = { workspace = true }
 nativeview-crdt = { workspace = true }
 nativeview-engine = { version = "=0.1.0", path = "../../core/engine", default-features = false, optional = true }
 nativeview-hash = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
 nativeview-reactive = { workspace = true, optional = true }
 nativeview-style = { workspace = true, optional = true }
 nativeview-tables = { workspace = true, optional = true }
@@ -40,6 +43,10 @@ nativeview-view = { workspace = true, optional = true }
 nativeview-wire-core = { workspace = true }
 minicbor = { workspace = true }
 bytes = { workspace = true }
+
+[build-dependencies]
+nativeview-codegen = { workspace = true }
+nativeview-module-build = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -55,3 +62,8 @@ nativeview-test-support = { workspace = true, features = ["text"] }
 
 [lints]
 workspace = true
+
+[package.metadata.nativeview]
+spec = "src/spec.rs"
+swift_target = "NativeViewSyncDirect"
+java_package = "io.github.nativeview.sync"

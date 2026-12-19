@@ -1,0 +1,193 @@
+import CNvAbi
+import Foundation
+import NativeViewHost
+import NativeViewHostAbi
+import NativeViewSyncDirect
+import XCTest
+
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
+private typealias NvRuntimeGetInterfaceFn = @convention(c) (UInt32) -> UnsafePointer<NvRuntimeApi>?
+
+private func findRepoRoot() -> URL? {
+    var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    for _ in 0..<8 {
+        if FileManager.default.fileExists(atPath: dir.appendingPathComponent("Cargo.lock").path) {
+            return dir
+        }
+        dir.deleteLastPathComponent()
+    }
+    return nil
+}
+
+private func runScopedRoom(_ client: SyncClient) throws {
+    let scoped = try client.createRoom(roomName: "scoped-room", peerId: 99)
+    XCTAssertEqual(try client.liveRoomCount(), 1)
+    _ = scoped
+}
+
+final class SyncClientTests: XCTestCase {
+    func testLiveRuntimeSyncClient() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let repoRoot = findRepoRoot()
+        let runtimePath = env["NV_RUNTIME_LIB"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? repoRoot?.appendingPathComponent("target/debug/libnv_runtime.dylib").path
+        let modulePath = env["NV_SYNC_LIB"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? env["NV_SYNC_DYLIB"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? repoRoot?.appendingPathComponent("target/debug/libnativeview_sync.dylib").path
+
+        guard let runtimePath, FileManager.default.fileExists(atPath: runtimePath),
+              let modulePath, FileManager.default.fileExists(atPath: modulePath)
+        else {
+            throw XCTSkip("Run `cargo xtask module build sync` to run live libnv_runtime SyncClient test")
+        }
+
+        guard let rtLib = dlopen(runtimePath, RTLD_NOW | RTLD_GLOBAL) else {
+            XCTFail("dlopen(\(runtimePath)) failed")
+            return
+        }
+        let syncMod = try SyncModule.load(path: modulePath)
+
+        guard let getApiSym = dlsym(rtLib, "nv_runtime_get_interface") else {
+            XCTFail("nv_runtime_get_interface missing")
+            return
+        }
+        let getApi = unsafeBitCast(getApiSym, to: NvRuntimeGetInterfaceFn.self)
+        guard let api = getApi(NV_RUNTIME_ABI_VERSION) else {
+            XCTFail("nv_runtime_get_interface returned nil")
+            return
+        }
+
+        var cfg = NvRuntimeConfig()
+        cfg.surface_id = 1
+        cfg.width = 390
+        cfg.height = 844
+        cfg.scale_factor = 2
+        cfg.flags = 0
+        guard let runtimeHandle = api.pointee.create(&cfg) else {
+            XCTFail("nv_runtime create failed")
+            return
+        }
+        defer { api.pointee.destroy(runtimeHandle) }
+
+        let router = NvRuntimeRouterTransport(api: api, handle: runtimeHandle)
+        defer {
+            router.shutdown()
+            syncMod.unregister()
+        }
+        let client = SyncClient(transport: router)
+
+        // 1. Subscribe to push events (fan-out + early unsubscribe).
+        let sub1Events = NvLockedState<[SyncDocChangedEvent]>([])
+        let sub2Events = NvLockedState<[SyncDocChangedEvent]>([])
+        let t1 = Task {
+            for try await ev in client.docChanged {
+                let n = sub1Events.withLock { arr -> Int in
+                    arr.append(ev)
+                    return arr.count
+                }
+                if n >= 2 { break }
+            }
+        }
+        let t2 = Task {
+            for try await ev in client.docChanged {
+                sub2Events.withLock { $0.append(ev) }
+                break
+            }
+        }
+        try await Task.sleep(nanoseconds: 20_000_000)
+
+        let alice = try client.createRoom(roomName: "design-review", peerId: 1)
+        let bob = try client.createRoom(roomName: "design-review", peerId: 2)
+        XCTAssertEqual(try client.liveRoomCount(), 2)
+        XCTAssertEqual(try client.status(alice), .offline)
+
+        // 2. EXT-5 SyncValue tagged enum: all 7 variants round-trip.
+        let variants: [(String, SyncValue)] = [
+            ("v.null", .null),
+            ("v.bool", .bool(true)),
+            ("v.u32", .uint32(42)),
+            ("v.u64", .uint64(9_000_000_000)),
+            ("v.i64", .int64(-12345)),
+            ("v.text", .text("Launch Plan")),
+            ("v.bytes", .bytes([0xde, 0xad, 0xbe, 0xef])),
+        ]
+        for (i, (k, v)) in variants.enumerated() {
+            let op = try client.setLww(room: alice, key: k, value: v, nowMs: 1_000 + UInt64(i))
+            XCTAssertEqual(op.peerId, 1)
+            XCTAssertEqual(try client.getLww(room: alice, key: k), v)
+        }
+        try await t1.value
+        try await t2.value
+        XCTAssertEqual(sub1Events.withLock { $0.count }, 2)
+        XCTAssertEqual(sub2Events.withLock { $0.count }, 1)
+
+        // 3. RGA list + PN-Counter + snapshot convergence.
+        let i1 = try client.listPush(room: alice, key: "tasks", value: .text("Ship SDK"))
+        _ = try client.listPush(room: alice, key: "tasks", value: .text("Write docs"))
+        _ = try client.listDelete(room: alice, key: "tasks", target: i1)
+        let items = try client.listRead(room: alice, key: "tasks")
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items[0].value, .text("Write docs"))
+
+        _ = try client.counterIncrement(room: alice, key: "likes", delta: 10)
+        _ = try client.counterDecrement(room: alice, key: "likes", delta: 3)
+        XCTAssertEqual(try client.counterValue(room: alice, key: "likes"), 7)
+
+        let snap = try client.exportSnapshot(alice)
+        try client.ingestSyncFrame(room: bob, bytes: snap, nowMs: 2_000)
+        XCTAssertEqual(try client.getLww(room: bob, key: "v.text"), .text("Launch Plan"))
+        XCTAssertEqual(try client.counterValue(room: bob, key: "likes"), 7)
+
+        // 4. Presence push event + burst stress.
+        let presenceEvs = NvLockedState<[SyncPresenceChangedEvent]>([])
+        let pt = Task {
+            for try await ev in client.presenceChanged {
+                presenceEvs.withLock { $0.append(ev) }
+                break
+            }
+        }
+        let outEvs = NvLockedState<Int>(0)
+        let ot = Task {
+            for try await ev in client.outboundReady where ev.isPresence {
+                let c = outEvs.withLock { n -> Int in
+                    n += 1
+                    return n
+                }
+                if c >= 25 { break }
+            }
+        }
+        try await Task.sleep(nanoseconds: 20_000_000)
+
+        let meta = Array("alice".utf8)
+        try client.setPresenceMeta(room: alice, meta: meta)
+        for k in 0..<25 {
+            try client.setCursor(room: alice, x: Float(10 + k), y: Float(20 + k))
+        }
+        try await ot.value
+        XCTAssertEqual(outEvs.withLock { $0 }, 25)
+
+        let pframe = try XCTUnwrap(try client.pollPresenceFrame(room: alice, nowMs: 3_000))
+        XCTAssertEqual(try client.ingestPresenceFrame(room: bob, bytes: pframe, nowMs: 3_010), 1)
+        try await pt.value
+        XCTAssertEqual(presenceEvs.withLock { $0.first?.peers.first?.meta }, meta)
+
+        // 5. EXT-4 explicit close, double-close, use-after-close, ARC deinit auto-close.
+        try alice.close()
+        try bob.close()
+        XCTAssertEqual(try client.liveRoomCount(), 0)
+        XCTAssertThrowsError(try alice.close())
+        XCTAssertThrowsError(try client.status(alice))
+
+        try runScopedRoom(client)
+        XCTAssertEqual(try client.liveRoomCount(), 0)
+
+        // 6. Malformed wire rejected.
+        var bad = WireReader([0xFF])
+        XCTAssertThrowsError(try SyncValue.decodeWire(from: &bad))
+    }
+}

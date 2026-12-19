@@ -1,0 +1,285 @@
+import * as _nv from '@nativeview/host';
+import {
+  SyncClient,
+  SyncMethods,
+  SyncRoomHandle,
+  decodeSyncOpIdWire,
+  decodeSyncValueWire,
+  encodePeerPresenceWire,
+  encodeSyncListItemWire,
+  encodeSyncOpIdWire,
+  encodeSyncValueWire,
+  type SyncDirectWasmExports,
+} from './sync_hybrid.generated.ts';
+
+export * from './sync_hybrid.generated.ts';
+
+export interface LoadedSyncModule {
+  readonly client: SyncClient;
+  readonly host: _nv.DirectWasmHost;
+  dispose(): void;
+}
+
+/**
+ * Loads the standalone `nativeview_sync.wasm` module against `@nativeview/host`'s shared
+ * `DirectWasmHost` and optionally registers `SyncClient.SERVICE_ID` (both sync methods and
+ * push events) on a shared `WasmServiceRouter`.
+ */
+export async function loadSyncWasm(
+  source: _nv.WasmModuleSource,
+  router?: _nv.WasmServiceRouter,
+): Promise<LoadedSyncModule> {
+  const host = new _nv.DirectWasmHost();
+  const instance = await _nv.instantiateWasmModule(source, host.imports());
+  const exports = instance.exports as unknown as SyncDirectWasmExports;
+  const client = SyncClient.fromWasm(exports, host);
+  let unregister: (() => void) | null = null;
+  let disposed = false;
+
+  const dispose = (): void => {
+    if (disposed) return;
+    disposed = true;
+    const unreg = unregister;
+    unregister = null;
+    if (unreg) {
+      unreg();
+    } else {
+      client.dispose();
+    }
+  };
+
+  if (router) {
+    unregister = router.register(SyncClient.SERVICE_ID, {
+      invokeSync(methodId: number, request: Uint8Array): Uint8Array {
+        switch (methodId) {
+          case SyncMethods.createRoom: {
+            const r = new _nv.WireReader(request);
+            const roomName = r.readStr();
+            const peerId = r.readU64();
+            r.requireEnd();
+            const h = client.createRoom(roomName, peerId);
+            const w = new _nv.WireWriter();
+            w.putU64(h.requireRawValue());
+            return w.toBytes();
+          }
+          case SyncMethods.destroyRoom: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            r.requireEnd();
+            client.destroyRoom(new SyncRoomHandle(raw));
+            return new Uint8Array(0);
+          }
+          case SyncMethods.status: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            r.requireEnd();
+            const out = client.status(new SyncRoomHandle(raw));
+            const w = new _nv.WireWriter();
+            w.putU32(out);
+            return w.toBytes();
+          }
+          case SyncMethods.connect: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            r.requireEnd();
+            client.connect(new SyncRoomHandle(raw));
+            return new Uint8Array(0);
+          }
+          case SyncMethods.disconnect: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            r.requireEnd();
+            client.disconnect(new SyncRoomHandle(raw));
+            return new Uint8Array(0);
+          }
+          case SyncMethods.setLww: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const key = r.readStr();
+            const value = decodeSyncValueWire(r);
+            const nowMs = r.readU64();
+            r.requireEnd();
+            const op = client.setLww(new SyncRoomHandle(raw), key, value, nowMs);
+            const w = new _nv.WireWriter();
+            encodeSyncOpIdWire(w, op);
+            return w.toBytes();
+          }
+          case SyncMethods.getLww: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const key = r.readStr();
+            r.requireEnd();
+            const val = client.getLww(new SyncRoomHandle(raw), key);
+            const w = new _nv.WireWriter();
+            if (val === null) {
+              w.putU8(0);
+            } else {
+              w.putU8(1);
+              encodeSyncValueWire(w, val);
+            }
+            return w.toBytes();
+          }
+          case SyncMethods.listPush: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const key = r.readStr();
+            const value = decodeSyncValueWire(r);
+            r.requireEnd();
+            const op = client.listPush(new SyncRoomHandle(raw), key, value);
+            const w = new _nv.WireWriter();
+            encodeSyncOpIdWire(w, op);
+            return w.toBytes();
+          }
+          case SyncMethods.listDelete: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const key = r.readStr();
+            const target = decodeSyncOpIdWire(r);
+            r.requireEnd();
+            const op = client.listDelete(new SyncRoomHandle(raw), key, target);
+            const w = new _nv.WireWriter();
+            encodeSyncOpIdWire(w, op);
+            return w.toBytes();
+          }
+          case SyncMethods.listRead: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const key = r.readStr();
+            r.requireEnd();
+            const items = client.listRead(new SyncRoomHandle(raw), key);
+            const w = new _nv.WireWriter();
+            w.putU32(items.length);
+            for (const item of items) encodeSyncListItemWire(w, item);
+            return w.toBytes();
+          }
+          case SyncMethods.counterIncrement: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const key = r.readStr();
+            const delta = r.readU64();
+            r.requireEnd();
+            const op = client.counterIncrement(new SyncRoomHandle(raw), key, delta);
+            const w = new _nv.WireWriter();
+            encodeSyncOpIdWire(w, op);
+            return w.toBytes();
+          }
+          case SyncMethods.counterDecrement: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const key = r.readStr();
+            const delta = r.readU64();
+            r.requireEnd();
+            const op = client.counterDecrement(new SyncRoomHandle(raw), key, delta);
+            const w = new _nv.WireWriter();
+            encodeSyncOpIdWire(w, op);
+            return w.toBytes();
+          }
+          case SyncMethods.counterValue: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const key = r.readStr();
+            r.requireEnd();
+            const total = client.counterValue(new SyncRoomHandle(raw), key);
+            const w = new _nv.WireWriter();
+            w.putI64(total);
+            return w.toBytes();
+          }
+          case SyncMethods.setCursor: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const x = r.readF32();
+            const y = r.readF32();
+            r.requireEnd();
+            client.setCursor(new SyncRoomHandle(raw), x, y);
+            return new Uint8Array(0);
+          }
+          case SyncMethods.setPresenceMeta: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const meta = r.readBytes();
+            r.requireEnd();
+            client.setPresenceMeta(new SyncRoomHandle(raw), meta);
+            return new Uint8Array(0);
+          }
+          case SyncMethods.peers: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            r.requireEnd();
+            const list = client.peers(new SyncRoomHandle(raw));
+            const w = new _nv.WireWriter();
+            w.putU32(list.length);
+            for (const p of list) encodePeerPresenceWire(w, p);
+            return w.toBytes();
+          }
+          case SyncMethods.exportSnapshot: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            r.requireEnd();
+            return client.exportSnapshot(new SyncRoomHandle(raw));
+          }
+          case SyncMethods.ingestSyncFrame: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const bytes = r.readBytes();
+            const nowMs = r.readU64();
+            r.requireEnd();
+            client.ingestSyncFrame(new SyncRoomHandle(raw), bytes, nowMs);
+            return new Uint8Array(0);
+          }
+          case SyncMethods.ingestPresenceFrame: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const bytes = r.readBytes();
+            const nowMs = r.readU64();
+            r.requireEnd();
+            const applied = client.ingestPresenceFrame(new SyncRoomHandle(raw), bytes, nowMs);
+            const w = new _nv.WireWriter();
+            w.putU32(applied);
+            return w.toBytes();
+          }
+          case SyncMethods.popSyncOutbound: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            r.requireEnd();
+            const out = client.popSyncOutbound(new SyncRoomHandle(raw));
+            if (out === null) return new Uint8Array([0]);
+            const reply = new Uint8Array(1 + out.byteLength);
+            reply[0] = 1;
+            reply.set(out, 1);
+            return reply;
+          }
+          case SyncMethods.pollPresenceFrame: {
+            const r = new _nv.WireReader(request);
+            const raw = r.readU64();
+            const nowMs = r.readU64();
+            r.requireEnd();
+            const out = client.pollPresenceFrame(new SyncRoomHandle(raw), nowMs);
+            if (out === null) return new Uint8Array([0]);
+            const reply = new Uint8Array(1 + out.byteLength);
+            reply[0] = 1;
+            reply.set(out, 1);
+            return reply;
+          }
+          case SyncMethods.liveRoomCount: {
+            const r = new _nv.WireReader(request);
+            r.requireEnd();
+            const count = client.liveRoomCount();
+            const w = new _nv.WireWriter();
+            w.putU32(count);
+            return w.toBytes();
+          }
+          default:
+            throw new _nv.DirectError(_nv.ModStatus.Unsupported, `unknown sync method ${methodId}`);
+        }
+      },
+      events(signal?: AbortSignal) {
+        return host.events(SyncClient.SERVICE_ID, signal);
+      },
+      dispose() {
+        client.dispose();
+      },
+    });
+  }
+
+  return { client, host, dispose };
+}
