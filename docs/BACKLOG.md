@@ -78,8 +78,8 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 - [ ] **Per-Side Borders, Border Styles & Per-Corner Radii**
   - Extend `Visual` (or add a sparse border table to keep `Visual` compact) with independent per-side border widths/colors (`top`/`right`/`bottom`/`left`), non-solid border styles (`dashed`, `dotted`), and independent per-corner radii (`top-left`/`top-right`/`bottom-right`/`bottom-left`) across `TypedStyle`, `tw!`/`class:`, Web CSS, Skia, C++20/GTK4/Qt 6/Windows, Apple AppKit/UIKit/SwiftUI, Android Views/Compose, and Dart/Flutter.
 
-- [ ] **Element Visual Effects & 3D / Skew Transforms**
-  - Add element-level CSS `filter` (`blur`, `drop-shadow`, `grayscale`, `brightness`, `saturate`), `mix-blend-mode`, alpha/luminance `mask-image`, `conic-gradient`, arbitrary SVG path `clip-path: path(...)`, and 3D/skew transforms (`skew`, `perspective`, `rotateX`/`rotateY`, `translateZ`, `backface-visibility`) with all-platform host parity.
+- [ ] **Element Visual Effects & Skew Transforms**
+  - 3D transforms (`rotate_x`, `rotate_y`, `translate_z`, `perspective`, `perspective_origin`, `transform_style: preserve-3d`, `backface_visibility: hidden`) with 4×4 projective math, backface hit-test culling, motion interpolation, and all-platform host parity are landed (see [CHANGELOG.md](./CHANGELOG.md)); remaining: element-level CSS `filter` (`blur`, `drop-shadow`, `grayscale`, `brightness`, `saturate`), `mix-blend-mode`, alpha/luminance `mask-image`, `conic-gradient`, arbitrary SVG path `clip-path: path(...)`, and 2D `skew` transforms with all-platform host parity.
 
 - [ ] **Cross-Platform Selectable Text (`SelectionArea`) Follow-Ups**
   - `nativeview_primitives::SelectionArea` / `SelectionController` (cross-paragraph drag, double-click word, triple-click paragraph, `Cmd/Ctrl+A`, `Escape`, `Cmd/Ctrl+C` copy) and `Typography::user_select` on Web, Apple, Android/Compose, GTK4 (`gtk_label_set_selectable`), and Flutter (`NvTextStyle.userSelect`) are landed; remaining: paint selection highlight rects & touch handles on Skia/Qt/Windows/Flutter canvas text painters.
