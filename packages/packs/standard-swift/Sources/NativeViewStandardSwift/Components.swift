@@ -10,6 +10,7 @@ import NativeViewGaugeSwiftUI
 import NativeViewGlassSwiftUI
 import NativeViewImageSwiftUI
 import NativeViewNativeComponentSwiftUI
+import NativeViewParticlesSwiftUI
 import NativeViewProgressSwiftUI
 import NativeViewSegmentedControlSwiftUI
 import NativeViewSelectSwiftUI
@@ -45,7 +46,7 @@ public enum NvStandardComponents {
             NvSelectOverlayComponent(), NvDatePickerOverlayComponent(),
             NvTimePickerOverlayComponent(), NvStepperOverlayComponent(),
             NvSegmentedControlOverlayComponent(), NvColorPickerOverlayComponent(),
-            NvGlassOverlayComponent(), NvWebViewOverlayComponent(), NvVideoOverlayComponent(),
+            NvGlassOverlayComponent(), NvParticlesOverlayComponent(), NvWebViewOverlayComponent(), NvVideoOverlayComponent(),
             NvNativeComponentOverlayComponent(), NvContextMenuOverlayComponent(),
         ])
     }

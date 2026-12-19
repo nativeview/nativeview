@@ -13,6 +13,10 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::C,
             path: "packages/modules/particles/cxx/include/nv/particles/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::Swift,
+            path: "packages/modules/particles/apple/Sources/NativeViewParticlesApple/",
+        },
     ];
     /// Flag bit enabling gentle stationary sparkle fade for reduced motion.
     pub const PARTICLES_FLAG_REDUCED_MOTION: u32 = 1 << 0;

@@ -36,3 +36,14 @@ host_module = "particles"
 swift_target = "NativeViewParticlesApple"
 java_package = "io.github.nativeview.modules.particles"
 tables = ["Particles"]
+
+[package.metadata.nativeview.component]
+optional = true
+
+[package.metadata.nativeview.component.apple]
+subdir = "particles/apple"
+target = "nv::particles_apple"
+raw_targets = ["nv_particles_apple"]
+header = "<nv/particles/apple/emitter_view.h>"
+objc = true
+factory = "nv::particles::apple::make_particles_table_plugin"
