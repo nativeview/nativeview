@@ -34,7 +34,7 @@ pub const CORE_TABLES_ALLOWED_MODULES: &[(&str, &str)] = &[
     ("style", "StylePatchExt direct RowPatch word-table builder (ext.rs) and cascade layer helpers (layers.rs)"),
     ("tables", "The 15 locked universal core #[derive(NvTable)] schemas and their direct FlatResource codecs"),
     ("test_id.rs", "DebugId::test_id lookup helper (TestIdExt)"),
-    ("transform.rs", "Transform2D field type and 2D affine math for the Transform core table"),
+    ("transform", "Transform2D/Transform3D field type, Mat4 projective math, and 2D affine helpers for the Transform core table"),
     ("wide_color", "WideColor, ColorSpace, and f16 field codec for wide-gamut colors (BackgroundFill)"),
 ];
 

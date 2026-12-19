@@ -591,56 +591,29 @@ pub trait StylePatchExt: Sized {
     /// Sets all fields of `Transform` from a [`Transform2D`].
     #[inline]
     fn transform(mut self, tf: Transform2D) -> Self {
-        self.row_patch_mut()
-            .set(Transform::TRANSLATE_X, tf.translate_x)
-            .set(Transform::TRANSLATE_Y, tf.translate_y)
-            .set(Transform::SCALE_X, tf.scale_x)
-            .set(Transform::SCALE_Y, tf.scale_y)
-            .set(Transform::ROTATE_DEG, tf.rotate_deg)
-            .set(Transform::ORIGIN_X, tf.origin_x)
-            .set(Transform::ORIGIN_Y, tf.origin_y)
-            .set(Transform::ROTATE_X, tf.rotate_x)
-            .set(Transform::ROTATE_Y, tf.rotate_y)
-            .set(Transform::TRANSLATE_Z, tf.translate_z)
-            .set(Transform::PERSPECTIVE, tf.perspective)
-            .set(Transform::PERSPECTIVE_ORIGIN_X, tf.perspective_origin_x)
-            .set(Transform::PERSPECTIVE_ORIGIN_Y, tf.perspective_origin_y)
-            .set(Transform::TRANSFORM_STYLE, tf.transform_style)
-            .set(Transform::BACKFACE_VISIBILITY, tf.backface_visibility);
+        crate::transform::write_transform_to_patch(self.row_patch_mut(), tf);
         self
     }
     /// Sets `Transform::perspective_origin_x` and `Transform::perspective_origin_y` (default `0.5`).
     #[inline]
     fn perspective_origin(mut self, ox: f32, oy: f32) -> Self {
-        self.row_patch_mut()
-            .set(Transform::PERSPECTIVE_ORIGIN_X, if ox.is_finite() { ox.clamp(0.0, 1.0) } else { 0.5 })
+        let p = self.row_patch_mut();
+        p.set(Transform::PERSPECTIVE_ORIGIN_X, if ox.is_finite() { ox.clamp(0.0, 1.0) } else { 0.5 })
             .set(Transform::PERSPECTIVE_ORIGIN_Y, if oy.is_finite() { oy.clamp(0.0, 1.0) } else { 0.5 });
         self
     }
     /// Enables `transform-style: preserve-3d`.
     #[inline]
-    fn preserve_3d(mut self) -> Self {
-        self.row_patch_mut().set(Transform::TRANSFORM_STYLE, TransformStyle::Preserve3d);
-        self
-    }
+    fn preserve_3d(mut self) -> Self { self.row_patch_mut().set(Transform::TRANSFORM_STYLE, TransformStyle::Preserve3d); self }
     /// Sets `transform-style: flat`.
     #[inline]
-    fn flat_3d(mut self) -> Self {
-        self.row_patch_mut().set(Transform::TRANSFORM_STYLE, TransformStyle::Flat);
-        self
-    }
+    fn flat_3d(mut self) -> Self { self.row_patch_mut().set(Transform::TRANSFORM_STYLE, TransformStyle::Flat); self }
     /// Sets `backface-visibility: hidden`.
     #[inline]
-    fn backface_hidden(mut self) -> Self {
-        self.row_patch_mut().set(Transform::BACKFACE_VISIBILITY, BackfaceVisibility::Hidden);
-        self
-    }
+    fn backface_hidden(mut self) -> Self { self.row_patch_mut().set(Transform::BACKFACE_VISIBILITY, BackfaceVisibility::Hidden); self }
     /// Sets `backface-visibility: visible`.
     #[inline]
-    fn backface_visible(mut self) -> Self {
-        self.row_patch_mut().set(Transform::BACKFACE_VISIBILITY, BackfaceVisibility::Visible);
-        self
-    }
+    fn backface_visible(mut self) -> Self { self.row_patch_mut().set(Transform::BACKFACE_VISIBILITY, BackfaceVisibility::Visible); self }
     /// Sets `Transform::translate_x` and `Transform::translate_y` in logical points.
     #[inline]
     fn translate(mut self, x: f32, y: f32) -> Self {

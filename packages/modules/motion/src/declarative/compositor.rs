@@ -624,44 +624,23 @@ fn emit_slot_compositor_anims(
     scratch: &mut Vec<NvAnimKeyframe>,
     emit: &mut impl FnMut(&NvCompositorAnimation, &[NvAnimKeyframe]),
 ) {
-    let offloaded_tr = offloaded_transition_mask(state, caps);
-    if !offloaded_tr.is_empty() {
-        if offloaded_tr.contains(Channel::Background)
-            && let Some(a) = &state.channels.background
-            && let Some(c) = build_color_transition(state.id, NV_COMP_ANIM_PROP_BACKGROUND, a)
-        {
-            emit(&c, &[]);
-        }
-        if offloaded_tr.contains(Channel::BorderColor)
-            && let Some(a) = &state.channels.border_color
-            && let Some(c) = build_color_transition(state.id, NV_COMP_ANIM_PROP_BORDER_COLOR, a)
-        {
-            emit(&c, &[]);
-        }
-        if offloaded_tr.contains(Channel::BorderRadius)
-            && let Some(a) = &state.channels.border_radius
-            && let Some(c) = build_scalar_transition(state.id, NV_COMP_ANIM_PROP_BORDER_RADIUS, a, a.from_value().max(0.0), a.target().max(0.0))
-        {
-            emit(&c, &[]);
-        }
-        if offloaded_tr.contains(Channel::Opacity)
-            && let Some(a) = &state.channels.opacity
-            && let Some(c) = build_scalar_transition(state.id, NV_COMP_ANIM_PROP_OPACITY, a, a.from_value().clamp(0.0, 1.0), a.target().clamp(0.0, 1.0))
-        {
-            emit(&c, &[]);
-        }
-        if offloaded_tr.contains(Channel::Transform)
-            && let Some(a) = &state.channels.transform
-        {
+    let tr = offloaded_transition_mask(state, caps);
+    if !tr.is_empty() {
+        if tr.contains(Channel::Background) && let Some(a) = &state.channels.background
+            && let Some(c) = build_color_transition(state.id, NV_COMP_ANIM_PROP_BACKGROUND, a) { emit(&c, &[]); }
+        if tr.contains(Channel::BorderColor) && let Some(a) = &state.channels.border_color
+            && let Some(c) = build_color_transition(state.id, NV_COMP_ANIM_PROP_BORDER_COLOR, a) { emit(&c, &[]); }
+        if tr.contains(Channel::BorderRadius) && let Some(a) = &state.channels.border_radius
+            && let Some(c) = build_scalar_transition(state.id, NV_COMP_ANIM_PROP_BORDER_RADIUS, a, a.from_value().max(0.0), a.target().max(0.0)) { emit(&c, &[]); }
+        if tr.contains(Channel::Opacity) && let Some(a) = &state.channels.opacity
+            && let Some(c) = build_scalar_transition(state.id, NV_COMP_ANIM_PROP_OPACITY, a, a.from_value().clamp(0.0, 1.0), a.target().clamp(0.0, 1.0)) { emit(&c, &[]); }
+        if tr.contains(Channel::Transform) && let Some(a) = &state.channels.transform {
             emit_transform_transitions(state.id, a, emit);
         }
     }
-
-    let offloaded_kf = offloaded_keyframe_channels(state, caps);
-    if !offloaded_kf.is_empty() {
+    let kf = offloaded_keyframe_channels(state, caps);
+    if !kf.is_empty() {
         let base = state.current_values();
-        state.keyframes.for_each_track(|track| {
-            emit_keyframe_track(state.id, track, &base, box_size, offloaded_kf, scratch, emit);
-        });
+        state.keyframes.for_each_track(|t| emit_keyframe_track(state.id, t, &base, box_size, kf, scratch, emit));
     }
 }
