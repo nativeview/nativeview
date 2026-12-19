@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Multi-language UI component export & host wrapper docs (Phase 6)
+
+- **All 24 `(a)` UI capability modules (`packages/modules/*/docs/`)**: audited every wrapper API across `packages/packs/standard-{swift,android,flutter}`, per-module host leaves (`swiftui/`, `apple/`, `compose/`, `android/`, `flutter/`, `dart/`, `gtk/`, `qt/`, `windows/`, `ts/`, `js/`, `web/`), and `nv codegen export`, and added verified 6-language `<LangTabs>` plus UI-component classification notes (distinguishing surface/export wrappers from callable `<Name>Client` Direct-FFI service SDKs and Rust-only internal crates) across `adaptive-paint`, `button`, `canvas`, `charts` (UI side), `checkbox`, `color-picker`, `context-menu` (noting opt-in `NvContextMenuFlutterOverlay`), `date-picker`, `date-text`, `gauge`, `glass` (noting `standardFlutterLayerPainters()`), `image`, `native-component`, `paint-effects` (noting Web-only CSS rendering), `progress`, `segmented-control`, `select`, `shader`, `slider`, `stepper`, `svg`, `text-input`, `time-picker`, and `toggle`.
+- **Framework UI component guides (`docs/content/guides/{primitives,ui-components,native-controls}.mdx`)**: documented multi-language surface embedding and `nv codegen export` workflows for `nativeview-primitives`, `nativeview-ui`, `nativeview-virtual-list`, and `nativeview-markdown` (contrasting `nativeview-markdown` UI views with the callable `nativeview-mdx` `MdxClient` service SDK). Kept both `docs/langtabs-allowlist.txt` and `SPEC_DOCS_LANGUAGE_NEUTRAL_ALLOWLIST` empty and verified with `cargo run --locked -p nativeview-docs-site -- check`.
+
 ## Rust-only crate docs & SDK classification (Phase 5 Wave 2 Family F)
 
 - **SDK classification guide (`docs/content/sdks/index.mdx`)**: added a crate categories table distinguishing multi-language callable SDKs (`src/spec.rs`), UI components & styling tables (`nv codegen export`), and Rust-only engine, server, and glue crates, with a role-by-role mapping to their multi-language equivalents.

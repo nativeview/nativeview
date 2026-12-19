@@ -226,3 +226,87 @@ Rendering 100,000 rows directly overwhelms layout and host node trees. `nativevi
 Test 100,000 rows live below:
 
 <LiveDemo id="virtual-list-100k" hydrate="visible" height={340} />
+
+## Rich Markdown Views (`nativeview-markdown`)
+
+`packages/framework/markdown` (`nativeview-markdown`, re-exported as `nativeview::markdown` behind `features = ["markdown"]`) renders `nativeview-mdx` ASTs inside `view!` + `nativeview-ui` with compile-time `recipe!` styling (`MarkdownRecipeTheme`, `MarkdownThemeProvider`), read-only prose (`MarkdownView`), incremental LLM streaming (`StreamingMarkdownView`), and an editable Markdown field (`MarkdownInput`).
+
+- Use **`nativeview-markdown`** when rendering Markdown or MDX inside a NativeView UI surface (consumed from other languages through embedded surfaces or `nv codegen export` wrappers, just like `nativeview-ui` and `nativeview-virtual-list`).
+- Use **`nativeview-mdx`** (`MdxClient`) when foreign Swift, Kotlin, Dart, C++, or TypeScript code needs direct programmatic parsing, syntax highlighting, incremental streaming AST deltas, or BM25 search without mounting a NativeView UI surface.
+
+## Using `nativeview-ui`, `nativeview-virtual-list`, and `nativeview-markdown` from Other Languages
+
+<Callout kind="info" title="UI Component Crates (Not Service Clients)">
+`nativeview-ui`, `nativeview-virtual-list`, and `nativeview-markdown` are `view!` UI component crates, not callable Direct-FFI service SDKs (`<Name>Client`) and not Rust-only internal crates. Foreign apps embed a Rust surface (with the standard host packs registered) or export a typed component wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn,nitro-ui --out generated/export` (see [Bi-Directional Codegen](/interop/codegen) and `examples/embed-card`).
+</Callout>
+
+<LangTabs>
+
+```rust title="Rust (export a view! component via #[nv_hybrid_view])"
+// 1. Author UI with `nativeview_ui`, `nativeview_virtual_list`, or `nativeview_markdown`.
+// 2. Declare typed props/events/commands with `#[nv_hybrid_view]` in `src/spec.rs`.
+// 3. Export wrappers for all 6 host ecosystems:
+//    cargo nv codegen export src/spec.rs --target all --out generated/export
+use nativeview_markdown::MarkdownView;
+use nativeview_ui::prelude::*;
+```
+
+```swift title="Swift (SwiftUI surface + standard pack)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+
+// Embed an exported SwiftUI wrapper (`--target swiftui`) or host a Rust library directly:
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+// Mount `NvSurfaceRepresentable(..., controller: controller)` inside any SwiftUI view.
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvSource
+import io.github.nativeview.compose.NvStandardAndroidComponents
+import io.github.nativeview.compose.NvSurface
+import io.github.nativeview.compose.rememberNvSurfaceController
+
+// Embed an exported @Composable (`--target compose`) or mount NvSurface directly:
+// val controller = rememberNvSurfaceController(
+//     source = NvSource.App("$nativeLibDir/libmy_app.so"),
+//     components = NvStandardAndroidComponents.composeRegistry(),
+// )
+// NvSurface(controller = controller)
+```
+
+```dart title="Dart / Flutter (NvCanvasView + standard pack)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+
+// Embed an exported Flutter widget (`--target flutter`) or mount NvCanvasView directly:
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  layerPainters: standardFlutterLayerPainters(),
+  overlays: standardFlutterOverlays(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/gtk/host.hpp>
+// #include <nv/qt/widget.hpp>
+// #include <nv/windows/host_window.hpp>
+
+// Load the compiled Rust UI library into NvGtkHost, NvQtWidget, or NvWinHostWindow,
+// registering the module leaves (`nv::button_gtk`, `nv::text_input_gtk`, etc.) your views use:
+void attach_ui(nv::gtk::NvGtkHost& host) {
+  host.load_dylib("libmy_app.so");
+}
+```
+
+```typescript title="TypeScript (Web & React Native exported packages)"
+// Build and install an embeddable Web or React Native Fabric package (`@nativeview/web` / `@nativeview/rn`):
+//   cargo nv build examples/embed-card --target web-pkg --out target/embed-card-web-pkg
+//   cargo nv build examples/embed-card --target rn-pkg --platforms ios-sim,android-arm64 --out target/embed-card-rn-pkg
+// Then mount the generated Custom Element / React `.tsx` or RN Fabric component directly.
+export {};
+```
+
+</LangTabs>

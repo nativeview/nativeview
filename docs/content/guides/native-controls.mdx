@@ -352,3 +352,67 @@ Each native control measures itself using its host platform's intrinsic metrics,
 - **Light and dark `color_scheme`**: Native controls inherit the active light or dark appearance of the nearest `ThemeProvider` (which declares it for everything below it), or the OS appearance outside one, including browser `color-scheme` styling on Web and system palettes on desktop and mobile hosts.
 - **Form participation**: `NativeSwitch`, `NativeCheckbox`, `NativeSlider`, `NativeStepper`, `NativeSelect`, `NativeSegmentedControl`, `NativeDatePicker`, `NativeTimePicker`, and `NativeColorPicker` accept an optional `name` prop so they integrate with `Form` submission and draft restoration.
 - **Keyboard and screen-reader support**: Every interactive control supports `focusable`, `tab_index`, `disabled`, `accessibility_label` (falling back to `label` where provided), and `aria_describedby`; `NativeProgress` is a read-only indicator supporting `accessibility_label`. Keyboard interactions follow platform and WAI-ARIA conventions (`Space`/`Enter` for buttons, switches, and checkboxes; arrow keys, `Home`, `End`, and `PageUp`/`PageDown` for sliders, steppers, selects, segmented controls, and date/time pickers), and horizontal controls respect explicit `direction: nativeview_tables::LayoutDirection` or ambient RTL locale settings.
+
+## Using Native Controls from Other Languages
+
+<Callout kind="info" title="UI Component Crates (Surface & Export Wrappers)">
+The 11 `Native*` controls are backed by UI component crates under `packages/modules/` (`button`, `checkbox`, `toggle`, `slider`, `stepper`, `select`, `segmented-control`, `progress`, `date-picker`, `time-picker`, `color-picker`) rather than Direct-FFI `<Name>Client` service SDKs or Rust-only engine crates. Register the standard host pack in your Swift, Kotlin, Flutter, C++, or Web/RN host (or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export`) so every control mounts its real platform widget.
+</Callout>
+
+<LangTabs>
+
+```rust title="Rust (view! Native* controls)"
+use nativeview_ui::prelude::*;
+// Use NativeButton, NativeSwitch, NativeCheckbox, NativeProgress, NativeSlider,
+// NativeStepper, NativeSelect, NativeSegmentedControl, NativeDatePicker,
+// NativeTimePicker, and NativeColorPicker inside view! components.
+```
+
+```swift title="Swift (NativeViewStandardSwift registers all 11 controls)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (NvStandardAndroidComponents registers all 11 controls)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (nativeview_standard_flutter registers all 11 controls)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  overlays: standardFlutterOverlays(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+// Register the module components your surface mounts, for example on GTK4:
+#include <nv/button/gtk/component.hpp>
+#include <nv/checkbox/gtk/component.hpp>
+#include <nv/slider/gtk/component.hpp>
+
+void register_controls(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::button_gtk::make_button_components());
+  host.register_component(nv::checkbox_gtk::make_checkbox_component());
+  host.register_component(nv::slider_gtk::make_slider_component());
+}
+```
+
+```typescript title="TypeScript (Web & React Native exported surface)"
+// Native controls render as real HTML elements (`<button>`, `<input>`, `<select>`, `<progress>`)
+// inside Web packages (`nv build --target web-pkg` + `@nativeview/web`) and as native iOS/Android
+// controls inside React Native Fabric packages (`nv build --target rn-pkg` + `@nativeview/rn`).
+export {};
+```
+
+</LangTabs>
