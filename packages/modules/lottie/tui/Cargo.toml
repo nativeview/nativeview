@@ -1,0 +1,25 @@
+[package]
+name = "nativeview-lottie-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "TUI TuiTableSystem adapter for nativeview-lottie (nv.lottie) rendering vector strokes/fills as terminal cells with 0 Hz idle."
+publish = false
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-backend-tui = { workspace = true }
+nativeview-compositor = { workspace = true }
+nativeview-layout = { workspace = true }
+nativeview-lottie = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+
+[dev-dependencies]
+nativeview-engine = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true

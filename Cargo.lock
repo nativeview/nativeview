@@ -4314,6 +4314,7 @@ dependencies = [
  "nativeview-layout",
  "nativeview-layout-yoga",
  "nativeview-linking",
+ "nativeview-lottie",
  "nativeview-media-fit",
  "nativeview-media-picker",
  "nativeview-native-component",
@@ -6951,6 +6952,70 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-lottie"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-engine",
+ "nativeview-hash",
+ "nativeview-reactive",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-view",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-lottie-skia"
+version = "0.1.0"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-lottie",
+ "nativeview-resources",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-lottie-tui"
+version = "0.1.0"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-backend-tui",
+ "nativeview-compositor",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-lottie",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-lottie-web"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "nativeview-backend-web",
+ "nativeview-lottie",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-workspace-hack",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "nativeview-macos-dmg-installer"
 version = "0.1.0"
 dependencies = [
@@ -8025,6 +8090,7 @@ dependencies = [
  "nativeview-layout",
  "nativeview-layout-yoga",
  "nativeview-linking",
+ "nativeview-lottie-skia",
  "nativeview-macos-dmg-installer",
  "nativeview-motion",
  "nativeview-notifications",
@@ -8945,6 +9011,7 @@ dependencies = [
  "nativeview-image",
  "nativeview-image-tui",
  "nativeview-layout",
+ "nativeview-lottie-tui",
  "nativeview-particles-tui",
  "nativeview-reactive",
  "nativeview-runtime",
@@ -9497,6 +9564,7 @@ dependencies = [
  "nativeview-island-web",
  "nativeview-linking",
  "nativeview-linking-web",
+ "nativeview-lottie-web",
  "nativeview-motion-web",
  "nativeview-paint-effects-web",
  "nativeview-particles-web",

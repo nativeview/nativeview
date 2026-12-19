@@ -53,6 +53,7 @@ nativeview-media-picker = { workspace = true }
 nativeview-native-component = { workspace = true }
 nativeview-notifications = { workspace = true }
 nativeview-paint-effects = { workspace = true }
+nativeview-lottie = { workspace = true }
 nativeview-particles = { workspace = true }
 nativeview-progress = { workspace = true }
 nativeview-secure-store = { workspace = true }

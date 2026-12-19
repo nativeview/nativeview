@@ -192,6 +192,10 @@ members = [
     "packages/modules/notifications/web",
     "packages/modules/paint-effects",
     "packages/modules/paint-effects/web",
+    "packages/modules/lottie",
+    "packages/modules/lottie/skia",
+    "packages/modules/lottie/tui",
+    "packages/modules/lottie/web",
     "packages/modules/particles",
     "packages/modules/particles/skia",
     "packages/modules/particles/tui",
@@ -465,6 +469,10 @@ nativeview-native-component-web = { version = "=0.1.0", path = "packages/modules
 nativeview-notifications = { version = "=0.1.0", path = "packages/modules/notifications" }
 nativeview-paint-effects = { version = "=0.1.0", path = "packages/modules/paint-effects" }
 nativeview-paint-effects-web = { version = "=0.1.0", path = "packages/modules/paint-effects/web" }
+nativeview-lottie = { path = "packages/modules/lottie" }
+nativeview-lottie-skia = { path = "packages/modules/lottie/skia" }
+nativeview-lottie-tui = { path = "packages/modules/lottie/tui" }
+nativeview-lottie-web = { path = "packages/modules/lottie/web" }
 nativeview-particles = { path = "packages/modules/particles" }
 nativeview-particles-skia = { path = "packages/modules/particles/skia" }
 nativeview-particles-tui = { path = "packages/modules/particles/tui" }

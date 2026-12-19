@@ -1,0 +1,37 @@
+[package]
+name = "nativeview-lottie-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Web DOM & Canvas2D WebTableSystem adapter for nativeview-lottie (nv.lottie) with DPR scaling, 0 Hz idle rAF, and prefers-reduced-motion."
+publish = false
+
+[dependencies]
+nativeview-backend-web = { workspace = true }
+nativeview-lottie = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = [
+    "CanvasRenderingContext2d",
+    "CanvasWindingRule",
+    "CssStyleDeclaration",
+    "Document",
+    "Element",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "MediaQueryList",
+    "Window",
+] }
+
+[dev-dependencies]
+nativeview-backend-web = { workspace = true, features = ["ssr"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true

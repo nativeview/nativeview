@@ -94,6 +94,7 @@ dev = [
     "nativeview-backend-web-runtime/dev",
     "dep:nativeview-accessibility-web",
     "dep:nativeview-glass-web",
+    "dep:nativeview-lottie-web",
     "dep:nativeview-particles-web",
     "dep:nativeview-button-web",
     "dep:nativeview-canvas",
@@ -130,6 +131,7 @@ nativeview-tables = { workspace = true }
 nativeview-text-input = { workspace = true }
 nativeview-accessibility-web = { workspace = true, optional = true }
 nativeview-glass-web = { workspace = true, optional = true }
+nativeview-lottie-web = { workspace = true, optional = true }
 nativeview-particles-web = { workspace = true, optional = true }
 nativeview-button-web = { workspace = true, optional = true }
 nativeview-canvas = { workspace = true, optional = true }

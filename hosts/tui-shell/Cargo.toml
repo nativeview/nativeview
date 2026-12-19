@@ -19,6 +19,7 @@ nativeview-abi = { workspace = true }
 nativeview-app-scene = { workspace = true }
 nativeview-backend-tui = { workspace = true }
 nativeview-glass-tui = { workspace = true }
+nativeview-lottie-tui = { workspace = true }
 nativeview-particles-tui = { workspace = true }
 nativeview-camera-tui = { workspace = true }
 nativeview-clipboard = { workspace = true }

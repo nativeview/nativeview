@@ -78,7 +78,7 @@ pub(crate) fn register_shell_skia_capabilities_with_motion(
     let _ = CameraPreviewTable::slot();
     backend
         .register_table_system(ImageSkiaSystem::new()).register_table_system(nativeview_canvas_skia::CanvasSkiaSystem::new())
-        .register_table_system(nativeview_glass_skia::GlassSkiaSystem::new()).register_table_system(nativeview_particles_skia::ParticlesSkiaSystem::new()).register_table_system(nativeview_shader_skia::ShaderSkiaSystem::new())
+        .register_table_system(nativeview_glass_skia::GlassSkiaSystem::new()).register_table_system(nativeview_lottie_skia::LottieSkiaSystem::new()).register_table_system(nativeview_particles_skia::ParticlesSkiaSystem::new()).register_table_system(nativeview_shader_skia::ShaderSkiaSystem::new())
         .register_table_system(nativeview_charts_skia::ChartSkiaSystem).register_table_system(nativeview_progress_skia::ProgressSkiaSystem::new())
         .register_table_system(nativeview_gauge_skia::GaugeSkiaSystem).register_table_system(SvgSkiaSystem)
         .register_table_system(nativeview_text_input_skia::TextInputSkiaSystem::new()).register_table_system(nativeview_button_skia::ButtonSkiaSystem)

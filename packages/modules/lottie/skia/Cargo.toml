@@ -1,0 +1,27 @@
+[package]
+name = "nativeview-lottie-skia"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Skia SkiaTableSystem adapter for nativeview-lottie (nv.lottie) with zero-alloc evaluation and 0 Hz idle."
+publish = false
+
+[dependencies]
+nativeview-backend-skia = { workspace = true }
+nativeview-lottie = { workspace = true }
+nativeview-resources = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+skia-safe = { workspace = true }
+
+[dev-dependencies]
+nativeview-abi = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-layout = { workspace = true, features = ["taffy"] }
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true
