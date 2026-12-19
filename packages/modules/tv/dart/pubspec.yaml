@@ -1,0 +1,18 @@
+name: nativeview_tv_dart
+description: >-
+  NativeView TV Direct-FFI client for 2D spatial focus navigation, remote/gamepad
+  input normalization, and title-safe overscan math.
+version: 0.1.0
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+
+environment:
+  sdk: ^3.6.0
+resolution: workspace
+
+dependencies:
+  nativeview_host: ^0.1.0
+
+dev_dependencies:
+  test: ^1.25.0

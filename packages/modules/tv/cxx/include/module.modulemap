@@ -1,0 +1,4 @@
+module TvHybridAbi [system] {
+    header "nv/tv/TvHybridAbi.generated.h"
+    export *
+}

@@ -1,0 +1,2 @@
+-keep class io.github.nativeview.tv.** { *; }
+-keep class io.github.nativeview.hybrid.TvClient { *; }

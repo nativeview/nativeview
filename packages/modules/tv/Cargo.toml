@@ -9,17 +9,18 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
-include = ["Cargo.toml", "README.md", "docs/**", "src/**", "tests/**", "benches/**"]
+include = ["Cargo.toml", "README.md", "build.rs", "docs/**", "src/**", "tests/**", "benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["runtime"]
-runtime = ["dep:nativeview-abi", "dep:nativeview-engine", "dep:nativeview-runtime"]
+default = []
+# Loadable per-module cdylib/WASM exports (`cargo xtask module build tv`).
+cdylib = []
+runtime = ["dep:nativeview-engine", "dep:nativeview-runtime"]
 devtools = [
-    "dep:nativeview-abi",
     "dep:nativeview-engine",
     "dep:nativeview-reactive",
     "dep:nativeview-style",
@@ -30,15 +31,21 @@ devtools = [
 ]
 
 [dependencies]
+nativeview-abi = { version = "=0.1.0", path = "../../core/abi", default-features = false }
+nativeview-codec = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
 nativeview-layout = { workspace = true }
 nativeview-store = { workspace = true }
-nativeview-abi = { workspace = true, optional = true }
 nativeview-engine = { workspace = true, optional = true }
 nativeview-reactive = { workspace = true, optional = true }
 nativeview-runtime = { version = "=0.1.0", path = "../../core/runtime", default-features = false, optional = true }
 nativeview-style = { workspace = true, optional = true }
 nativeview-tables = { workspace = true, optional = true }
 nativeview-view = { workspace = true, optional = true }
+
+[build-dependencies]
+nativeview-codegen = { workspace = true }
+nativeview-module-build = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -56,3 +63,8 @@ nativeview-test-support = { workspace = true }
 
 [lints]
 workspace = true
+
+[package.metadata.nativeview]
+spec = "src/spec.rs"
+swift_target = "NativeViewTvDirect"
+java_package = "io.github.nativeview.tv"

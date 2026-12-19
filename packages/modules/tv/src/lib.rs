@@ -55,15 +55,22 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+#[macro_use]
+pub mod spec;
+
 pub mod action;
+#[cfg(all(feature = "cdylib", nv_runtime_module))]
+mod cdylib_exports;
 #[cfg(feature = "devtools")]
 #[cfg_attr(docsrs, doc(cfg(feature = "devtools")))]
 pub mod devtools;
+pub mod direct;
 pub mod gamepad;
 pub mod geometry;
 pub mod overscan;
 #[cfg(feature = "runtime")]
 pub mod runtime_input;
+pub mod runtime_service;
 pub mod spatial_focus;
 pub mod spatial_policy;
 pub mod throttle;

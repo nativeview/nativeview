@@ -20,3 +20,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "nativeview-tv-android"
+includeBuild("../../../core/host-java")

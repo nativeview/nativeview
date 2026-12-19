@@ -9,10 +9,11 @@ description = "NativeView Android TV spatial D-Pad focus module."
 
 android {
     namespace = "io.github.nativeview.tv"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 24
+        consumerProguardFiles("consumer-rules.pro")
     }
 
     compileOptions {
@@ -22,6 +23,7 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
+        freeCompilerArgs += listOf("-Werror")
     }
 
     buildFeatures {
@@ -43,6 +45,9 @@ android {
 }
 
 dependencies {
+    api("io.github.nativeview:nativeview-host-java")
+    api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
+
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
 }
