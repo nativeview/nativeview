@@ -1,10 +1,19 @@
 ---
 title: "Tree Projection & Geometry"
 description: "Manage AccessKitTreeBridge lifecycle, implement A11yGeometryProvider, handle CSS visibility and transforms, and project top-layer modal overlays."
+badge: "Rust-only"
 order: 1
 ---
 
 # Tree Projection & Geometry
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Rust-only guide">
+This guide covers Rust APIs in `nativeview-accessibility`. Native host shells map `NodeStore` accessibility tables directly to OS accessibility APIs; see the [Accessibility overview](/modules/accessibility) and [Language SDKs](/sdks).
+</Callout>
+
+</LangOnly>
 
 `AccessKitTreeBridge` converts a `NodeStore` and a renderer-provided `A11yGeometryProvider` into `accesskit::TreeUpdate` batches. It stays decoupled from any layout engine or GPU backend by querying bounds, transforms, scroll offsets, focus, and open overlays through a single trait.
 

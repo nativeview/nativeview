@@ -1,6 +1,7 @@
 ---
 title: "Web Element"
 description: "Apply existing CSS classes, choose HTML tags and pass sanitized attributes to Web Components in the browser and during SSR."
+badge: "Rust-only"
 order: 0
 ---
 
@@ -8,11 +9,17 @@ order: 0
 
 Use `WebElement` to apply classes from your stylesheet, choose an HTML or Web Component tag, or pass attributes to a node. Each is optional. Register `WebElementWebSystem` on both the server and the browser to render them. Other platforms ignore this table, so you can keep the same view and `TypedStyle` across targets.
 
+<Callout kind="info" title="Rust-only crate">
+`nativeview-web-element` is a **Rust-only** Web/SSR `NodeStore` escape hatch with no Swift, Kotlin, Dart, C++, or TypeScript client bindings. Native hosts ignore `WebElement` rows. For embedded web content across iOS, macOS, Android, Windows, and Linux from any SDK language, use [WebView](/modules/webview); for TypeScript browser host embedding, see [TypeScript SDK](/sdks/typescript) and [Language SDKs](/sdks).
+</Callout>
+
 ## When to Use It
 
 - **Use `nativeview-web-element`** when your Web/SSR UI needs to mount custom elements (Lit, Stencil, Shoelace, or hand-written `HTMLElement` subclasses) or specific HTML tags directly inside a `view!` tree.
 - **Use `nativeview-webview`** when you need an embedded OS browser view on iOS, macOS, Android, Windows, or Linux.
 - **Use `nativeview-island`** when you are embedding a NativeView surface inside an existing web page or external frontend framework.
+
+<LangOnly lang="rust">
 
 ## Quickstart
 
@@ -61,6 +68,8 @@ fn main() {
     assert_eq!(pairs, vec![("count", "3"), ("tone", "info")]);
 }
 ```
+
+</LangOnly>
 
 ## Using an existing stylesheet
 

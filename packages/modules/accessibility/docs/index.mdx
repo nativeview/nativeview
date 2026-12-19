@@ -1,12 +1,17 @@
 ---
 title: "Accessibility"
 description: "Platform-agnostic AccessKit tree projection, semantic roles, live regions, incremental diffing, and epoch-guarded action translation over NodeStore."
+badge: "Rust-only"
 order: 0
 ---
 
 # Accessibility (`nativeview-accessibility`)
 
 `nativeview-accessibility` projects a `nativeview_store::NodeStore` scene into an `accesskit::TreeUpdate` stream, computes minimal incremental diffs on each frame, and translates incoming assistive-technology `ActionRequest`s into epoch-validated host actions.
+
+<Callout kind="info" title="Rust-only crate">
+`nativeview-accessibility` is a **Rust-only** engine crate with no Swift, Kotlin, Dart, C++, or TypeScript client bindings. It couples directly to `NodeStore` and AccessKit for the Skia desktop shell, Windows UI Automation bridge, and Web ARIA table attributes. Native host backends (Apple, Android, GTK4, Qt 6, Flutter, Web) map `NodeStore` accessibility tables directly to OS accessibility APIs; see [Platform Hosts Overview](/hosts/overview) and [Language SDKs](/sdks).
+</Callout>
 
 Most applications author accessibility declaratively through `AriaProps` in `nativeview-view` (`view!`) and inherit platform wiring automatically through the `nativeview` umbrella crate and host shells. Use `nativeview-accessibility` directly when you:
 
@@ -15,6 +20,8 @@ Most applications author accessibility declaratively through `AriaProps` in `nat
 - Run headless accessibility audits and action round-trip tests in CI without opening a window or screen reader.
 
 For related APIs, see `nativeview-tables` (core `Accessibility`, `AriaRole`, `AriaLive`, and `AriaRelations` tables), `nativeview-text-input` (`TextInput` editing state projected into synthetic `TextRun` nodes), and `nativeview-view` (`AriaProps` and `table_fn` modifiers).
+
+<LangOnly lang="rust">
 
 ## Quickstart
 
@@ -62,6 +69,8 @@ fn main() {
     assert_eq!(resolved.action, A11yAction::Click);
 }
 ```
+
+</LangOnly>
 
 ## Capabilities
 

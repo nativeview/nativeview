@@ -6,6 +6,12 @@
 //! [`NodeHeat`]) shared by the Skia (`nativeview-inspector-skia`) and Web
 //! (`nativeview-inspector-web`) overlay leaves.
 //!
+//! **Rust-only crate:** `nativeview-inspector` exposes internal `nativeview-layout` diagnostic
+//! types consumed by the Rust Skia and Web backends and does not ship Swift, Kotlin, Dart, C++, or
+//! TypeScript client bindings. For runtime inspection and foreign host integration, see
+//! [DevTools & Runtime Plugins](https://nativeview.org/docs/guides/devtools) and
+//! [Language SDKs](https://nativeview.org/docs/sdks).
+//!
 //! ## Quickstart
 //!
 //! ```rust

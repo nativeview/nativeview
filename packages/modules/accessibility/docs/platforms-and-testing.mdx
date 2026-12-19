@@ -1,10 +1,19 @@
 ---
 title: "Platform Wiring & Headless Testing"
 description: "Connect accessibility across Skia desktop, Web, and Windows UI Automation, and verify trees and check allocation behavior in headless CI tests."
+badge: "Rust-only"
 order: 5
 ---
 
 # Platform Wiring & Headless Testing
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Rust-only guide">
+This guide covers Rust APIs in `nativeview-accessibility`. Native host shells map `NodeStore` accessibility tables directly to OS accessibility APIs; see the [Accessibility overview](/modules/accessibility) and [Language SDKs](/sdks).
+</Callout>
+
+</LangOnly>
 
 `nativeview-accessibility` ships with two companion platform crates (`nativeview-accessibility-web` and `nativeview-accessibility-windows`) and integrates with `hosts/skia-shell` for cross-platform desktop apps.
 

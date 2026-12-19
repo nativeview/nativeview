@@ -16,6 +16,12 @@ render HTML tags, CSS classes and sanitized attributes in the browser and during
 Use `.classes("status-card is-idle")` to match an existing stylesheet. Omit `.tag(...)`
 to keep the node's usual tag. Use `.classes("")` to clear the app's classes.
 
+**Rust-only crate:** `nativeview-web-element` is a Web and SSR-only `NodeStore` escape hatch
+ignored by native hosts and ships no Swift, Kotlin, Dart, C++, or TypeScript client bindings.
+For embedded web content on native platforms across all SDK languages, use
+[`nativeview-webview`](https://nativeview.org/docs/modules/webview); for TypeScript browser
+host embedding, see [TypeScript SDK](https://nativeview.org/docs/sdks/typescript).
+
 # Quickstart
 
 ```rust

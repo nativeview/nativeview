@@ -19,6 +19,13 @@ zero tree walks and zero heap allocations, targeted edits rebuild only dirty nod
 time, and [`StoreEpoch`](https://docs.rs/nativeview-accessibility/latest/nativeview_accessibility/?search=StoreEpoch)-tagged IDs reject stale in-flight assistive-technology actions after
 store resets or hot reloads.
 
+**Rust-only crate:** `nativeview-accessibility` couples directly to `NodeStore` and AccessKit
+for the Skia desktop shell, Windows UI Automation bridge, and Web ARIA table attributes, so it
+does not ship Swift, Kotlin, Dart, C++, or TypeScript client bindings. Native host backends
+(Apple, Android, GTK4, Qt 6, Flutter, Web) map `NodeStore` accessibility tables directly to OS
+accessibility APIs; see [Platform Hosts Overview](https://nativeview.org/docs/hosts/overview)
+and [Language SDKs](https://nativeview.org/docs/sdks).
+
 ## Quick Start
 
 ```rust

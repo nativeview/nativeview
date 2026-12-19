@@ -1,6 +1,7 @@
 ---
 title: "Visual Layout Inspector"
 description: "Backend-agnostic visual layout inspector flags, box-model snapshots, recomposition heat tracking, and layout warning diagnostics for Native View Engine."
+badge: "Rust-only"
 order: 0
 ---
 
@@ -8,9 +9,15 @@ order: 0
 
 `nativeview-inspector` provides the platform-agnostic data model for inspecting live Native View Engine node trees: overlay toggle bitflags, resolved CSS box-model snapshots, per-node dirty/paint heat tracking, and layout anomaly warnings.
 
+<Callout kind="info" title="Rust-only crate">
+`nativeview-inspector` is a **Rust-only** diagnostic crate with no Swift, Kotlin, Dart, C++, or TypeScript client bindings. It re-exports internal `nativeview-layout` overlay types consumed by the Rust Skia (`nativeview-inspector-skia`) and Web (`nativeview-inspector-web`) rendering backends. For app-level runtime inspection and foreign host integration, see [DevTools & Runtime Plugins](/guides/devtools) and [Language SDKs](/sdks).
+</Callout>
+
 Use this crate when you want to expose an in-app layout inspector, build custom debug telemetry panels, or drive the Skia (`nativeview-inspector-skia`) and Web (`nativeview-inspector-web`) overlay leaves. Both leaves render strictly outside `NodeStore` so enabling the inspector never mutates your scene tree or triggers extra commits.
 
 For lower-level layout engine primitives (`ResolvedBoxEdges`, `StackingReasonFlags`, `SceneDirtyKind`), see `nativeview-layout`. A complete interactive desktop and Web showcase lives in `packages/modules/inspector/example/`.
+
+<LangOnly lang="rust">
 
 ## Quickstart
 
@@ -53,6 +60,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Capabilities
 
 - **Overlay control (`InspectorFlags`)**: Independently enable `BOX_MODEL`, `PAINT_FLASHES`, `STACKING_BADGES`, `LAYOUT_WARNINGS`, and `PICKER_MODE`, or toggle the full set with `InspectorFlags::ALL` and `InspectorFlags::NONE`. Includes `InspectorFlags::is_toggle_shortcut` matching `F12` and `Cmd/Ctrl+Shift+I` (without `Alt`).
@@ -62,6 +71,8 @@ fn main() {
   - `OVERFLOW_CLIP`: non-scrollable clipping container (`overflow: hidden`) whose content exceeds its padding box.
   - `OFFSCREEN`: node's visual box lies completely outside the active viewport.
 - **Recomposition & paint-flash heat (`InspectorHeatTracker`, `NodeHeat`)**: Tracks per-node `dirty_commits`, `paint_reemits`, and `layout_commits` with decaying flash borders (`DEFAULT_FLASH_TTL = 18` frames, capped at `MAX_FLASH_RECTS = 256`).
+
+<LangOnly lang="rust">
 
 ## Core Usage Patterns
 
@@ -150,6 +161,8 @@ fn main() {
     assert_eq!(heat.total_commits(), 0);
 }
 ```
+
+</LangOnly>
 
 ## Supported Platforms
 

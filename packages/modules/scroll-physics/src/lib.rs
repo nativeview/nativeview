@@ -8,6 +8,13 @@
 //! of state; up to [`MAX_ACTIVE_SCROLL_ENTRIES`] concurrently animating or stretched containers
 //! live in the fixed-capacity [`PooledScrollPhysics`] pool.
 //!
+//! **Rust-only crate:** `nativeview-scroll-physics` plugs directly into Rust `LaidOutScene` and
+//! Skia scroll containers and does not ship Swift, Kotlin, Dart, C++, or TypeScript client
+//! bindings. Native hosts (SwiftUI/AppKit, Android/Compose, Flutter, Web DOM) use their platform
+//! scroll views; for standalone spring, decay, and rubber-band animation solvers, see
+//! [Motion](https://nativeview.org/docs/modules/motion) and
+//! [Language SDKs](https://nativeview.org/docs/sdks).
+//!
 //! ![NativeView Scroll Decay and Overscroll Physics](https://nativeview.org/assets/docs/module-physics.svg)
 //!
 //! ## Quick Start

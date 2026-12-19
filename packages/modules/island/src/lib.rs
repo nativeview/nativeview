@@ -7,6 +7,12 @@
 //! apps access it through the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate
 //! (`features = ["web"]` or `features = ["docs"]`) or depend on `nativeview-island` directly.
 //!
+//! **Rust-only crate:** `nativeview-island` defines Web SSR and `wasm32` partial-hydration tables
+//! realized only by `nativeview-island-web`; native hosts ignore island tables and ship no foreign
+//! client bindings. To embed Native View surfaces in Swift, Kotlin, Dart, C++, or TypeScript apps,
+//! see [Language SDKs](https://nativeview.org/docs/sdks) and
+//! [Islands & Web Embedding](https://nativeview.org/docs/interop/islands).
+//!
 //! ## Quick Start
 //!
 //! ```rust

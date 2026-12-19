@@ -20,6 +20,13 @@ streaming SSR slots directly in `NodeStore`. Register the companion
 [`nativeview-web-html-web`](https://docs.rs/nativeview-web-html-web) crate via
 `register_web_html_systems` to realize every table across live WASM DOM and SSR HTML.
 
+**Rust-only crate:** `nativeview-web-html` provides Web and SSR-only `NodeStore` schemas and
+`view!` builders ignored by native hosts, with no Swift, Kotlin, Dart, C++, or TypeScript
+client bindings. For embedded browser content across all SDK languages, use
+[`nativeview-webview`](https://nativeview.org/docs/modules/webview); for cross-platform UI
+controls, see [Native OS Controls](https://nativeview.org/docs/guides/native-controls) and
+[Language SDKs](https://nativeview.org/docs/sdks).
+
 ## Quick Start
 
 ```rust

@@ -20,6 +20,13 @@ easing, momentum chaining across nested containers, and snap-point settling (`Pa
 of state; up to [`MAX_ACTIVE_SCROLL_ENTRIES`](https://docs.rs/nativeview-scroll-physics/latest/nativeview_scroll_physics/?search=MAX_ACTIVE_SCROLL_ENTRIES) concurrently animating or stretched containers
 live in the fixed-capacity [`PooledScrollPhysics`](https://docs.rs/nativeview-scroll-physics/latest/nativeview_scroll_physics/?search=PooledScrollPhysics) pool.
 
+**Rust-only crate:** `nativeview-scroll-physics` plugs directly into Rust `LaidOutScene` and
+Skia scroll containers and does not ship Swift, Kotlin, Dart, C++, or TypeScript client
+bindings. Native hosts (SwiftUI/AppKit, Android/Compose, Flutter, Web DOM) use their platform
+scroll views; for standalone spring, decay, and rubber-band animation solvers, see
+[Motion](https://nativeview.org/docs/modules/motion) and
+[Language SDKs](https://nativeview.org/docs/sdks).
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-physics-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-physics-light.svg">

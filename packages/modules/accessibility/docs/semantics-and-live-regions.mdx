@@ -1,10 +1,19 @@
 ---
 title: "Roles, Live Regions & Relations"
 description: "Project ARIA roles, states, live announcements, IDREF relations with AccName 1.2 hidden fallback, TableSemantics, and SetSemantics."
+badge: "Rust-only"
 order: 2
 ---
 
 # Roles, Live Regions & Relations
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Rust-only guide">
+This guide covers Rust APIs in `nativeview-accessibility`. Native host shells map `NodeStore` accessibility tables directly to OS accessibility APIs; see the [Accessibility overview](/modules/accessibility) and [Language SDKs](/sdks).
+</Callout>
+
+</LangOnly>
 
 `nativeview-accessibility` reads core semantics from `nativeview_tables::tables::{Accessibility, AriaRelations, DebugId, Interaction}` and extends them with two sparse module tables: `TableSemantics` and `SetSemantics`.
 

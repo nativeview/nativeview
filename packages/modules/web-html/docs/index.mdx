@@ -1,6 +1,7 @@
 ---
 title: "Web HTML & Streaming Boundaries"
 description: "Semantic HTML5 element overrides, native forms, table cells, custom data-* attributes, trusted raw HTML fragments, and Declarative Shadow DOM streaming SSR boundaries for Native View Engine."
+badge: "Rust-only"
 order: 0
 ---
 
@@ -8,7 +9,13 @@ order: 0
 
 `nativeview-web-html` provides HTML5-specific `NodeStore` table schemas and optional `nativeview-view` builders so Web and SSR apps can emit native `<dialog>`, `[popover]`, `<details>`, `<form>`, `<table>`, `data-*` attributes, trusted raw HTML fragments, and Declarative Shadow DOM streaming slots without pulling browser-only concepts into the cross-platform `nativeview-tables` crate.
 
+<Callout kind="info" title="Rust-only crate">
+`nativeview-web-html` is a **Rust-only** Web/SSR `NodeStore` schema crate with no Swift, Kotlin, Dart, C++, or TypeScript client bindings. Native desktop and mobile hosts ignore HTML5-specific tables. For embedded browser content across all SDK languages, use [WebView](/modules/webview); for cross-platform UI controls and host embedding, see [Native OS Controls](/guides/native-controls) and [Language SDKs](/sdks).
+</Callout>
+
 Use `nativeview-web-html` when you need HTML5 element semantics or streaming SSR boundaries on the Web target. For cross-platform layout, text, focus, accessibility, and overlay state shared across desktop and mobile hosts, use `nativeview-tables`. To realize these tables in live WASM DOM and SSR HTML output, register the companion `nativeview-web-html-web` crate onto `nativeview-backend-web`'s `WebTableRegistry`.
+
+<LangOnly lang="rust">
 
 ## Quickstart
 
@@ -55,6 +62,8 @@ fn main() {
     assert_eq!(slot_row.slot_role(), Some(StreamSlotRole::Output));
 }
 ```
+
+</LangOnly>
 
 ## Capabilities
 

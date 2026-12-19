@@ -27,6 +27,8 @@ pub struct ModuleEntry {
     pub crate_name: String,
     /// Frontmatter description of the module overview page.
     pub description: String,
+    /// Optional frontmatter badge (e.g. `"Rust-only"`).
+    pub badge: Option<String>,
     /// Index into [`ModuleCatalog::categories`].
     pub category: usize,
 }
@@ -41,6 +43,7 @@ impl ModuleEntry {
         contains_ascii_ci(&self.title, token)
             || contains_ascii_ci(&self.crate_name, token)
             || contains_ascii_ci(&self.description, token)
+            || self.badge.as_deref().is_some_and(|b| contains_ascii_ci(b, token))
     }
 }
 
@@ -97,11 +100,13 @@ impl ModuleCatalog {
                 catalog.categories.push(String::from("Modules"));
             }
             let description = page.description.clone();
+            let badge = page.frontmatter.badge.clone();
             catalog.modules.push(ModuleEntry {
                 slug: slug.to_owned(),
                 title: title.clone(),
                 crate_name: format!("nativeview-{slug}"),
                 description,
+                badge,
                 category: catalog.categories.len() - 1,
             });
         }
@@ -192,6 +197,19 @@ mod tests {
         assert_eq!(camera.content_route(), "/modules/camera");
         let button = &c.modules[index_of(&c, "button")];
         assert_eq!(button.category, 0, "UI controls come first in the sidebar");
+        for slug in [
+            "accessibility",
+            "inspector",
+            "island",
+            "layout-yoga",
+            "scroll-physics",
+            "web-element",
+            "web-html",
+        ] {
+            let idx = index_of(&c, slug);
+            assert_eq!(c.modules[idx].badge.as_deref(), Some("Rust-only"), "{slug} should carry Rust-only badge");
+            assert!(c.matches(idx, None, "rust-only"), "{slug} should match rust-only query");
+        }
     }
 
     #[test]

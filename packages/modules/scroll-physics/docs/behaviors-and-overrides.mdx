@@ -1,10 +1,19 @@
 ---
 title: "Custom Behaviors & Per-Container Overrides"
 description: "Compose BoundaryPhysics, FlingPhysics, SnapPhysics, and WheelPhysics decorators, attach sparse nv.scroll_physics overrides, and use rubber-band math directly."
+badge: "Rust-only"
 order: 2
 ---
 
 # Custom Behaviors & Per-Container Overrides
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Rust-only guide">
+This guide covers Rust `LaidOutScene` scroll physics behaviors. Native hosts use platform scroll views directly; see the [Scroll Physics overview](/modules/scroll-physics), [Motion](/modules/motion), and [Language SDKs](/sdks).
+</Callout>
+
+</LangOnly>
 
 `nativeview-scroll-physics` supports customization at three levels:
 

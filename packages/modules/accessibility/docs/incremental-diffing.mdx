@@ -1,10 +1,19 @@
 ---
 title: "Incremental Sync & Performance"
 description: "Keep accessibility updates cheap with inactive and composite fast paths, O(dirty) targeted syncs, XXH64 content hashing, and virtualized scroll support."
+badge: "Rust-only"
 order: 4
 ---
 
 # Incremental Sync & Performance
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Rust-only guide">
+This guide covers Rust APIs in `nativeview-accessibility`. Native host shells map `NodeStore` accessibility tables directly to OS accessibility APIs; see the [Accessibility overview](/modules/accessibility) and [Language SDKs](/sdks).
+</Callout>
+
+</LangOnly>
 
 `AccessKitTreeBridge` is structured so accessibility imposes no measurable frame-time penalty during normal rendering and scales with the number of modified nodes rather than total scene size when assistive technology is active.
 

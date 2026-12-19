@@ -1,10 +1,19 @@
 ---
 title: "Skia & Web Integration"
 description: "Wire nativeview-inspector-skia into SkiaBackend and DesktopWindowHost, attach nativeview-inspector-web to WebBackend on WASM, and verify overlays headlessly."
+badge: "Rust-only"
 order: 1
 ---
 
 # Skia & Web Integration
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Rust-only guide">
+This guide covers Rust backend integration for `nativeview-inspector-skia` and `nativeview-inspector-web`. For cross-language runtime inspection and host embedding, see the [Inspector overview](/modules/inspector), [DevTools & Runtime Plugins](/guides/devtools), and [Language SDKs](/sdks).
+</Callout>
+
+</LangOnly>
 
 `nativeview-inspector` ships two backend leaves inside `packages/modules/inspector/`:
 

@@ -1,10 +1,19 @@
 ---
 title: "Elements, Forms & Streaming SSR"
 description: "Complete recipes for HtmlSemantics, HtmlInvoker, HtmlForm, HtmlFormControl, HtmlTableCell, HtmlDataAttrs, WebHtml, and StreamBoundary."
+badge: "Rust-only"
 order: 2
 ---
 
 # Elements, Forms & Streaming SSR
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Rust-only guide">
+This guide covers Rust Web/SSR `NodeStore` tables in `nativeview-web-html`. Native hosts ignore HTML5-specific tables; see the [Web HTML overview](/modules/web-html), [WebView](/modules/webview), and [Language SDKs](/sdks).
+</Callout>
+
+</LangOnly>
 
 Each capability in `nativeview-web-html` is stored in a sparse `NodeStore` table so nodes pay zero memory when they do not use HTML5-specific fields.
 

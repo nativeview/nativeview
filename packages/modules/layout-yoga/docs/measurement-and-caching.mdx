@@ -1,10 +1,19 @@
 ---
 title: "Measurement, Caching & Diagnostics"
 description: "Configure TextMeasurer and LeafMeasureHook callbacks, run scratch-tree measure_root, understand incremental caching, and read engine diagnostics."
+badge: "Rust-only"
 order: 2
 ---
 
 # Measurement, Caching & Diagnostics
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Rust-only guide">
+This guide covers Rust engine APIs in `nativeview-layout-yoga`. Native host shells read computed `LayoutRect` values directly; see the [Yoga Layout Engine overview](/modules/layout-yoga) and [Language SDKs](/sdks).
+</Callout>
+
+</LangOnly>
 
 `YogaLayoutEngine` connects Yoga's C++ layout pass directly to `NodeStore`. This guide covers text measurement, custom leaf hooks, dry-run sizing, caching, and built-in diagnostic counters.
 

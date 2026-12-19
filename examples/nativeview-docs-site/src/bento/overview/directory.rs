@@ -151,10 +151,11 @@ fn status_line(catalog: &ModuleCatalog, filter: Filter) -> String {
 fn module_row(catalog: Rc<ModuleCatalog>, index: usize, filter: Filter) -> AnyView {
     let entry = &catalog.modules[index];
     let category_label = catalog.categories[entry.category].clone();
-    let (title, crate_name, description) = (
+    let (title, crate_name, description, badge) = (
         entry.title.clone(),
         entry.crate_name.clone(),
         entry.description.clone(),
+        entry.badge.clone(),
     );
     let content_route = entry.content_route();
     let test_id = format!("modules-directory-card-{}", entry.slug);
@@ -233,10 +234,31 @@ fn module_row(catalog: Rc<ModuleCatalog>, index: usize, filter: Filter) -> AnyVi
                             }),
                         )),
                 )
-                .child(Text(category_label).style(|| {
-                    let theme = use_theme();
-                    text(theme.typography.caption.size, 500, theme.text.tertiary).flex_shrink(0.0)
-                })),
+                .child(
+                    Node::new()
+                        .style(
+                            TypedStyle::new()
+                                .flex_row()
+                                .align_items(FlexAlign::Center)
+                                .gap(6.0)
+                                .flex_shrink(0.0),
+                        )
+                        .child(badge.map(|label| {
+                            Text(label).style(|| {
+                                let theme = use_theme();
+                                text(theme.typography.caption.size, 500, theme.status.accent.text)
+                                    .padding_xy(6.0, 1.0)
+                                    .radius(999.0)
+                                    .bg(theme.status.accent.subtle)
+                                    .flex_shrink(0.0)
+                            })
+                        }))
+                        .child(Text(category_label).style(|| {
+                            let theme = use_theme();
+                            text(theme.typography.caption.size, 500, theme.text.tertiary)
+                                .flex_shrink(0.0)
+                        })),
+                ),
         )
         .child(Node::new().with(line_clamp(1)).child(Text(description).style(|| {
             let theme = use_theme();
