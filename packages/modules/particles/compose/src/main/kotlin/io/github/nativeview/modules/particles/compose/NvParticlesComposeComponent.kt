@@ -88,11 +88,11 @@ class NvParticlesComposeComponent : NvComposeNativeViewComponent {
         if (pool.syncConfig(props, w, h, false)) {
             frameTick += 1L
         }
-        val active = pool.isActive()
+        val shouldRun = pool.isActive() || (!props.isPaused() && props.isStream() && props.birthRate > 0f)
 
-        LaunchedEffect(props.burstSeq, props.mode, props.flags, active) {
+        LaunchedEffect(props.burstSeq, props.mode, props.flags, props.birthRate, shouldRun) {
             var lastNanos = 0L
-            while (pool.isActive()) {
+            while (pool.isActive() || (!props.isPaused() && props.isStream() && props.birthRate > 0f)) {
                 withFrameNanos { now ->
                     val dtS = if (lastNanos == 0L) 0.016f else ((now - lastNanos) * 1e-9f).coerceAtLeast(0f)
                     lastNanos = now

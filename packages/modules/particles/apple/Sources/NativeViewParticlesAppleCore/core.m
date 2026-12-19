@@ -8,7 +8,7 @@
 
 #if !TARGET_OS_WATCH
 
-static const float kNvBurstPulseSeconds = 0.06f;
+static const float kNvBurstPulseSeconds = 0.08f;
 
 static float nv_clampf(float v, float lo, float hi, float fallback) {
   if (!isfinite(v)) return fallback;
@@ -338,13 +338,12 @@ NS_ASSUME_NONNULL_BEGIN
     _nvEffectiveBirthRate = 0.0f;
   } else if (isStream) {
     _burstGeneration += 1u;
-    _emitterLayer.beginTime = CACurrentMediaTime();
     _emitterLayer.birthRate = (streamRate > 0.0f) ? 1.0f : 0.0f;
     _nvEffectiveBirthRate = (streamRate > 0.0f) ? streamRate : 0.0f;
   } else if (isNewBurst) {
     _burstGeneration += 1u;
     const uint64_t gen = _burstGeneration;
-    _emitterLayer.beginTime = CACurrentMediaTime();
+    _emitterLayer.seed = (uint32_t)(params.burst_seq * 2654435761u + 1u);
     _emitterLayer.birthRate = 1.0f;
     _nvEffectiveBirthRate = totalRate;
     __weak NvAppleParticlesView *weakSelf = self;

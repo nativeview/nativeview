@@ -33,6 +33,7 @@ public final class NvParticlesView extends View {
         strokePaint.setStyle(Paint.Style.STROKE);
         setClickable(false);
         setFocusable(false);
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         setWillNotDraw(false);
     }
 
@@ -71,7 +72,8 @@ public final class NvParticlesView extends View {
         if (bursted) {
             lastTickNanos = 0L;
         }
-        if (pool.isActive()) {
+        if (pool.isActive()
+                || (!next.isPaused() && next.isStream() && next.birthRate > 0.0f)) {
             postInvalidateOnAnimation();
         }
     }

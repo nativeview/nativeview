@@ -4,7 +4,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use nativeview_particles::{
-    Particle, ParticleConfig, ParticlePool, ParticleShape, PARTICLE_FLAG_REDUCED_MOTION,
+    EmissionMode, Particle, ParticleConfig, ParticlePool, ParticleShape,
+    PARTICLE_FLAG_REDUCED_MOTION,
 };
 use nativeview_store::NodeId;
 use wasm_bindgen::prelude::*;
@@ -183,7 +184,12 @@ pub(crate) fn sync_node(
             entry.last_ts_ms = None;
         }
         update_active_attr(entry);
-        st.emitters.values().any(|e| e.pool.is_active())
+        st.emitters.values().any(|e| {
+            e.pool.is_active()
+                || (!e.config.paused()
+                    && e.config.mode == EmissionMode::Stream
+                    && e.config.birth_rate > 0.0)
+        })
     });
 
     if should_arm {

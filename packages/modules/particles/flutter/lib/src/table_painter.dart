@@ -18,6 +18,7 @@ final class _NodeEmitter {
   final ParticlePool pool;
   int? lastTickMicros;
   bool seenThisFrame = false;
+  bool streaming = false;
 }
 
 /// Paints `nv.particles` onto Flutter's [Canvas] with 3D confetti tumble, stars, sparkles,
@@ -51,7 +52,7 @@ final class NvParticlesTablePainter extends NvTablePainter {
   bool _disposed = false;
 
   @visibleForTesting
-  bool get hasActiveEmitters => _emitters.values.any((e) => e.pool.isActive);
+  bool get hasActiveEmitters => _emitters.values.any((e) => e.pool.isActive || e.streaming);
 
   @visibleForTesting
   int activeParticleCount(int nodeId) => _emitters[nodeId]?.pool.activeCount ?? 0;
@@ -158,7 +159,8 @@ final class NvParticlesTablePainter extends NvTablePainter {
       rect.height,
       forceReducedMotion: forceReduced,
     );
-    if (!active) {
+    entry.streaming = !props.paused && props.mode == NvEmissionMode.stream && props.birthRate > 0.0;
+    if (!active && !entry.streaming) {
       entry.lastTickMicros = null;
     }
 

@@ -90,6 +90,10 @@ public final class ParticlesProps {
         return (flags & NvParticlesPolicy.PARTICLES_FLAG_PAUSED) != 0;
     }
 
+    public boolean isStream() {
+        return mode == NvParticlesTables.Values.EmissionMode.STREAM;
+    }
+
     public boolean clipsToBounds() {
         return (flags & NvParticlesPolicy.PARTICLES_FLAG_CLIP_TO_BOUNDS) != 0;
     }
