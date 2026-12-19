@@ -176,17 +176,20 @@ using nv::apple::NodeView;
   [super didMoveToWindow];
   if (self.window != nil) {
     [_windowInsetsObserver pushSafeAreaInsets:self.safeAreaInsets];
+    [_windowInsetsObserver pushDisplayCutoutForView:self];
   }
 }
 
 - (void)safeAreaInsetsDidChange {
   [super safeAreaInsetsDidChange];
   [_windowInsetsObserver pushSafeAreaInsets:self.safeAreaInsets];
+  [_windowInsetsObserver pushDisplayCutoutForView:self];
 }
 
 - (void)layoutSubviews {
   [super layoutSubviews];
   [_windowInsetsObserver pushSafeAreaInsets:self.safeAreaInsets];
+  [_windowInsetsObserver pushDisplayCutoutForView:self];
   [_windowInsetsObserver syncInteractiveKeyboardLayoutGuide];
 }
 

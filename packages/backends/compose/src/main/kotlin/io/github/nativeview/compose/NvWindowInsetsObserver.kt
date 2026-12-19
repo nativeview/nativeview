@@ -108,6 +108,7 @@ internal fun NvWindowInsetsObserver(
         }.collect { sample ->
             publisher.safeArea(sample.topDp, sample.rightDp, sample.bottomDp, sample.leftDp)
             publisher.keyboard(sample.imeBottomDp, sample.imeBottomDp > 0.5f, 0, osAdjustsResize)
+            NvWindowInsetsBridge.publishDisplayCutout(view, view.rootWindowInsets, pxScale, publisher)
         }
     }
 }

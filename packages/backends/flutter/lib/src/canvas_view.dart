@@ -4,6 +4,8 @@
 /// close-request keys (`Escape`, system Back as `GoBack`), and exposes live semantics.
 library;
 
+import 'dart:ui' show DisplayFeatureType;
+
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
@@ -70,6 +72,62 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
     _syncOverlayListener(null);
     widget.controller.focusedNode.addListener(_onFocusedNodeChanged);
     _captureOverlays();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncMediaQueryMetrics();
+  }
+
+  @override
+  void didChangeMetrics() {
+    super.didChangeMetrics();
+    if (mounted) _syncMediaQueryMetrics();
+  }
+
+  void _syncMediaQueryMetrics() {
+    final mq = MediaQuery.maybeOf(context);
+    if (mq == null || widget.controller.isDisposed) return;
+    final vp = mq.viewPadding;
+    final w = mq.size.width, h = mq.size.height;
+    final rects = <NvDisplayCutoutRectData>[];
+    var primaryKind = NvDisplayCutoutKind.none;
+    for (final df in mq.displayFeatures) {
+      if (df.type != DisplayFeatureType.cutout) continue;
+      final b = df.bounds;
+      if (b.isEmpty) continue;
+      final (k, e, r) = classifyDisplayCutoutRect(b.left, b.top, b.width, b.height, w, h);
+      rects.add(NvDisplayCutoutRectData(x: b.left, y: b.top, width: b.width, height: b.height, cornerRadius: r, kind: k, edge: e));
+      if (primaryKind == NvDisplayCutoutKind.none) primaryKind = k;
+    }
+    // iOS Flutter leaves `displayFeatures` empty; infer Dynamic Island / Notch from `viewPadding`.
+    if (rects.isEmpty && vp.top >= 54 && w > 0 && w <= 460) {
+      final py = vp.top >= 61 ? 14.0 : 11.0;
+      rects.add(NvDisplayCutoutRectData(
+        x: (w - 126) * 0.5, y: py, width: 126, height: 37, cornerRadius: 18.5,
+        kind: NvDisplayCutoutKind.dynamicIsland, edge: NvDisplayCutoutEdge.top,
+      ));
+      primaryKind = NvDisplayCutoutKind.dynamicIsland;
+    } else if (rects.isEmpty && vp.top >= 40 && w > 0 && w <= 460) {
+      rects.add(NvDisplayCutoutRectData(
+        x: (w - 162) * 0.5, y: 0, width: 162, height: 34, cornerRadius: 18,
+        kind: NvDisplayCutoutKind.notch, edge: NvDisplayCutoutEdge.top,
+      ));
+      primaryKind = NvDisplayCutoutKind.notch;
+    }
+    final payload = encodeDisplayCutout(
+      safeTop: rects.isEmpty ? 0 : vp.top,
+      safeRight: rects.isEmpty ? 0 : vp.right,
+      safeBottom: rects.isEmpty ? 0 : vp.bottom,
+      safeLeft: rects.isEmpty ? 0 : vp.left,
+      kind: primaryKind,
+      rects: rects,
+    );
+    widget.controller.reportWindowMetrics(
+      safeTop: vp.top, safeRight: vp.right, safeBottom: vp.bottom, safeLeft: vp.left,
+      displayCutoutPayload: payload,
+    );
   }
 
   void _dispatchMemoryPressure(NvMemoryPressureLevel level) {

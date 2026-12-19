@@ -4,6 +4,10 @@ part of 'canvas_controller.dart';
 final class _HostEnvironment {
   /// Table keys last pushed to the runtime (`null` before the first successful push).
   List<Key64>? reported;
+  /// Last pushed safe-area insets `(top, right, bottom, left)`.
+  (double, double, double, double)? lastSafeArea;
+  /// Last pushed display cutout wire payload.
+  List<int>? lastCutout;
   /// Set once a view reported its leaves through [NvCanvasHostEnvironment.reportHostLeaves].
   bool viewReported = false;
   /// Set while an attached app waits for a view's leaf report before its first scheduled tick.
@@ -54,6 +58,28 @@ extension NvCanvasHostEnvironment on NvCanvasController {
 
   /// Whether scheduled ticks wait for a view's leaf report (see [reportHostLeaves]).
   bool get _awaitingHostLeaves => _hostEnvironment[this]?.awaitingLeaves ?? false;
+
+  /// Pushes deduplicated `SafeAreaInsets` and `DisplayCutout` payloads from Flutter `MediaQueryData`.
+  void reportWindowMetrics({
+    required double safeTop, required double safeRight, required double safeBottom, required double safeLeft,
+    required Uint8List displayCutoutPayload,
+  }) {
+    final env = _hostEnvironment[this];
+    if (env == null || isDisposed) return;
+    final sa = (safeTop, safeRight, safeBottom, safeLeft);
+    if (env.lastSafeArea != sa) {
+      try {
+        session.pushSafeAreaInsets(safeTop, safeRight, safeBottom, safeLeft);
+        env.lastSafeArea = sa;
+      } on RuntimeException catch (e, st) { _report(e, st); }
+    }
+    if (env.lastCutout == null || !listEquals(env.lastCutout, displayCutoutPayload)) {
+      try {
+        session.pushDisplayCutout(displayCutoutPayload);
+        env.lastCutout = displayCutoutPayload;
+      } on RuntimeException catch (e, st) { _report(e, st); }
+    }
+  }
 
   /// Schedules a just-attached app's first tick, or holds it until a view reports its leaves.
   void _scheduleAttachedTick() {

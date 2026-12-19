@@ -17,8 +17,8 @@ mod reveal;
 mod tests;
 
 use nativeview_abi::{
-    ColorScheme, NvHostEventBatchBuilder, NV_EVENT_WINDOW_KEYBOARD_INSETS,
-    NV_EVENT_WINDOW_SAFE_AREA_INSETS, SERVICE_WINDOW,
+    ColorScheme, DisplayCutout, NvHostEventBatchBuilder, NV_EVENT_WINDOW_DISPLAY_CUTOUT,
+    NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_SAFE_AREA_INSETS, SERVICE_WINDOW,
 };
 use nativeview_interop::SafeAreaInsets;
 use nativeview_abi::keyboard::KeyboardInsets;
@@ -52,6 +52,8 @@ pub(crate) fn parse_css_px(raw: &str) -> f32 {
 pub struct WindowEnv {
     /// `env(safe-area-inset-*)`.
     pub safe_area: SafeAreaInsets,
+    /// Inferred or configured hardware display cutout geometry (`DisplayCutout::NONE` on desktop).
+    pub display_cutout: DisplayCutout,
     /// Soft-keyboard occlusion.
     pub keyboard: KeyboardInsets,
     /// `prefers-color-scheme`; `None` until delivered (SSR hydration defers it past Frame 1 so
@@ -63,6 +65,7 @@ impl WindowEnv {
     /// What a session assumes before the first delivery.
     pub const INITIAL: Self = Self {
         safe_area: SafeAreaInsets::ZERO,
+        display_cutout: DisplayCutout::NONE,
         keyboard: KeyboardInsets::HIDDEN,
         color_scheme: None,
     };
@@ -116,14 +119,22 @@ impl EnvSignals {
 pub fn encode_inset_changes(prev: &WindowEnv, next: &WindowEnv) -> Option<Vec<u8>> {
     let safe_area = next.safe_area.sanitized();
     let safe_area_changed = safe_area != prev.safe_area.sanitized();
+    let cutout = next.display_cutout.sanitized();
+    let cutout_changed = cutout != prev.display_cutout.sanitized();
     let keyboard_changed = next.keyboard != prev.keyboard;
-    if !safe_area_changed && !keyboard_changed {
+    if !safe_area_changed && !cutout_changed && !keyboard_changed {
         return None;
     }
-    let mut builder = NvHostEventBatchBuilder::with_capacity(96);
+    let mut builder = NvHostEventBatchBuilder::with_capacity(224);
     if safe_area_changed {
         builder
             .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_SAFE_AREA_INSETS, &safe_area.to_le_bytes())
+            .ok()?;
+    }
+    if cutout_changed {
+        let (buf, len) = cutout.to_le_bytes();
+        builder
+            .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_DISPLAY_CUTOUT, &buf[..len])
             .ok()?;
     }
     if keyboard_changed {

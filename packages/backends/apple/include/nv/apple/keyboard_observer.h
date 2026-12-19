@@ -45,6 +45,19 @@ void encode_safe_area_insets_le(
     float left,
     uint8_t out[_Nonnull NV_WINDOW_SAFE_AREA_INSETS_BYTES]) noexcept;
 
+/// Computes and encodes iOS Dynamic Island / Notch geometry into `out`, returning byte length (`20..=116`).
+size_t encode_ios_display_cutout_le(
+    CGSize view_size,
+    float safe_top, float safe_right, float safe_bottom, float safe_left,
+    bool is_phone,
+    uint8_t out[_Nonnull NV_DISPLAY_CUTOUT_MAX_BYTES]) noexcept;
+
+/// Computes and encodes macOS MacBook Pro camera notch overlap (macOS 12+ `NSScreen.auxiliaryTopLeftArea` /
+/// `auxiliaryTopRightArea` / `safeAreaInsets`) in flipped view-local coordinates, returning byte length.
+size_t encode_macos_notch_cutout_le(
+    CGRect screen_frame, CGRect aux_left, CGRect aux_right, CGFloat safe_top,
+    CGRect view_in_screen, uint8_t out[_Nonnull NV_DISPLAY_CUTOUT_MAX_BYTES]) noexcept;
+
 }  // namespace nv::apple
 
 #if !TARGET_OS_OSX
@@ -61,6 +74,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Pushes updated safe-area insets (deduped against the last sent 16-byte payload).
 - (void)pushSafeAreaInsets:(UIEdgeInsets)insets;
+
+/// Pushes updated hardware display cutout geometry for `view` (deduped against last sent payload).
+- (void)pushDisplayCutoutForView:(UIView *)view;
 
 /// Syncs interactive drag-to-dismiss height from `view.keyboardLayoutGuide.layoutFrame` (iOS 15+).
 - (void)syncInteractiveKeyboardLayoutGuide;

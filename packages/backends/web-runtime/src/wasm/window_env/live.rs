@@ -154,6 +154,16 @@ impl EnvState {
         let mut follow_up = None;
         if signals.contains(EnvSignals::SAFE_AREA) {
             next.safe_area = self.measure_safe_area();
+            let vw = self.window.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            let vh = self.window.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            next.display_cutout = nativeview_abi::DisplayCutout::from_ios_safe_area(
+                vw,
+                vh,
+                next.safe_area.top,
+                next.safe_area.right,
+                next.safe_area.bottom,
+                next.safe_area.left,
+            );
         }
         if signals.contains(EnvSignals::KEYBOARD) {
             let sample = self.viewport_sample();

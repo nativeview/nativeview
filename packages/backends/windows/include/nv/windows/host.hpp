@@ -112,6 +112,15 @@ class NvWinHost {
   void push_host_environment() const {
     (void)host::push_host_environment(*session_, config_.host_toolkit, tree_.components().table_keys());
   }
+  /// Reports window display cutout geometry (`NV_DISPLAY_CUTOUT_KIND_NONE` on desktop unless simulated).
+  void push_display_cutout(
+      float safe_top = 0.0f, float safe_right = 0.0f, float safe_bottom = 0.0f, float safe_left = 0.0f,
+      uint8_t kind = NV_DISPLAY_CUTOUT_KIND_NONE, uint16_t flags = 0u,
+      std::span<const NvDisplayCutoutRect> rects = {}) const {
+    if (session_) {
+      (void)host::push_display_cutout(*session_, safe_top, safe_right, safe_bottom, safe_left, kind, flags, rects);
+    }
+  }
   /// Registers a `WinPaintComponent` or `WinNativeViewComponent` plugin.
   bool register_paint_component(std::unique_ptr<WinPaintComponent> component);
   bool register_native_view_component(std::unique_ptr<WinNativeViewComponent> component);

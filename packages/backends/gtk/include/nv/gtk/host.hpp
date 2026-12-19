@@ -343,6 +343,11 @@ class NvGtkHost {
   /// Reports the GTK toolkit and every registered plugin's table to the runtime, which replays it to
   /// every app it attaches: controls choose their OS-native leaf only for declared tables.
   void push_host_environment() const;
+  /// Reports window display cutout geometry (`NV_DISPLAY_CUTOUT_KIND_NONE` on desktop unless simulated).
+  void push_display_cutout(
+      float safe_top = 0.0f, float safe_right = 0.0f, float safe_bottom = 0.0f, float safe_left = 0.0f,
+      uint8_t kind = NV_DISPLAY_CUTOUT_KIND_NONE, uint16_t flags = 0u,
+      std::span<const NvDisplayCutoutRect> rects = {}) const;
   void report_gesture_settings();
   [[nodiscard]] GtkScrimSlot& scrim_slot(size_t index);
   void set_overlay_inert(GtkNodeView& view, bool inert);

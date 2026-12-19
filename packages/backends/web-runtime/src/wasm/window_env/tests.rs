@@ -126,6 +126,7 @@ fn keyboard_samples_reach_the_trait_store_through_window_host_events() {
     let mut last = WindowEnv::INITIAL;
     let boot = WindowEnv {
         safe_area: SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
+        display_cutout: DisplayCutout::from_ios_safe_area(393.0, 852.0, 59.0, 0.0, 34.0, 0.0),
         keyboard: tracker.read(sample(852.0, 852.0, false)).insets,
         color_scheme: Some(ColorScheme::Light),
     };

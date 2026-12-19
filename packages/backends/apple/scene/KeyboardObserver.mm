@@ -2,6 +2,7 @@
 #import <nv/apple/component_host.h>
 
 #include <nv/host/api.h>
+#include <nv/host/environment.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -98,6 +99,76 @@ void encode_safe_area_insets_le(
   store_non_negative_f32_le(out + 12, left);
 }
 
+size_t encode_ios_display_cutout_le(
+    CGSize view_size, float safe_top, float safe_right, float safe_bottom, float safe_left,
+    bool is_phone, uint8_t out[NV_DISPLAY_CUTOUT_MAX_BYTES]) noexcept {
+  const float vw = sanitize_non_negative(static_cast<float>(view_size.width));
+  const float vh = sanitize_non_negative(static_cast<float>(view_size.height));
+  if (!is_phone || vw <= 0.0f || vh <= 0.0f) {
+    return nv::host::encode_display_cutout(0, 0, 0, 0, NV_DISPLAY_CUTOUT_KIND_NONE, 0, {}, out);
+  }
+  const float t = sanitize_non_negative(safe_top), r = sanitize_non_negative(safe_right);
+  const float b = sanitize_non_negative(safe_bottom), l = sanitize_non_negative(safe_left);
+  if (t >= 54.0f) {
+    const float pw = 126.0f, ph = 37.0f, py = t >= 61.0f ? 14.0f : 11.0f;
+    const NvDisplayCutoutRect rect{vw > pw ? (vw - pw) * 0.5f : 0.0f, py, pw, ph, ph * 0.5f,
+                                   NV_DISPLAY_CUTOUT_KIND_DYNAMIC_ISLAND, NV_DISPLAY_CUTOUT_EDGE_TOP, 0u};
+    return nv::host::encode_display_cutout(t, 0, 0, 0, NV_DISPLAY_CUTOUT_KIND_DYNAMIC_ISLAND, 0,
+                                           std::span<const NvDisplayCutoutRect>(&rect, 1u), out);
+  }
+  if (t >= 40.0f && vw <= 460.0f) {
+    const float nw = (t <= 44.5f && vw <= 415.0f) ? 209.0f : 162.0f, nh = t <= 44.5f ? 30.0f : 34.0f;
+    const NvDisplayCutoutRect rect{vw > nw ? (vw - nw) * 0.5f : 0.0f, 0.0f, nw, nh, 18.0f,
+                                   NV_DISPLAY_CUTOUT_KIND_NOTCH, NV_DISPLAY_CUTOUT_EDGE_TOP, 0u};
+    return nv::host::encode_display_cutout(t, 0, 0, 0, NV_DISPLAY_CUTOUT_KIND_NOTCH, 0,
+                                           std::span<const NvDisplayCutoutRect>(&rect, 1u), out);
+  }
+  if ((l >= 40.0f || r >= 40.0f) && vh <= 460.0f) {
+    const bool on_left = l >= r;
+    const float inset = on_left ? l : r;
+    const bool is_island = inset >= 54.0f;
+    const uint8_t kind = is_island ? NV_DISPLAY_CUTOUT_KIND_DYNAMIC_ISLAND : NV_DISPLAY_CUTOUT_KIND_NOTCH;
+    const uint8_t edge = on_left ? NV_DISPLAY_CUTOUT_EDGE_LEFT : NV_DISPLAY_CUTOUT_EDGE_RIGHT;
+    const float thick = is_island ? 37.0f : 34.0f, span = is_island ? 126.0f : 162.0f;
+    const float gap = is_island ? (inset >= 61.0f ? 14.0f : 11.0f) : 0.0f;
+    const float rx = on_left ? gap : std::max(0.0f, vw - thick - gap);
+    const float ry = vh > span ? (vh - span) * 0.5f : 0.0f;
+    const NvDisplayCutoutRect rect{rx, ry, thick, span, is_island ? thick * 0.5f : 18.0f, kind, edge, 0u};
+    return nv::host::encode_display_cutout(
+        0, on_left ? 0.0f : r, (b > 0.0f && l == 0.0f && r == 0.0f) ? b : 0.0f, on_left ? l : 0.0f,
+        kind, 0, std::span<const NvDisplayCutoutRect>(&rect, 1u), out);
+  }
+  return nv::host::encode_display_cutout(0, 0, 0, 0, NV_DISPLAY_CUTOUT_KIND_NONE, 0, {}, out);
+}
+
+size_t encode_macos_notch_cutout_le(
+    CGRect screen_frame, CGRect aux_left, CGRect aux_right, CGFloat safe_top,
+    CGRect view_in_screen, uint8_t out[NV_DISPLAY_CUTOUT_MAX_BYTES]) noexcept {
+  const float notch_h = sanitize_non_negative(static_cast<float>(safe_top > 0.0 ? safe_top : aux_left.size.height));
+  const float notch_min_x = static_cast<float>(CGRectGetMaxX(aux_left));
+  const float notch_max_x = static_cast<float>(CGRectGetMinX(aux_right));
+  const float vw = sanitize_non_negative(static_cast<float>(view_in_screen.size.width));
+  const float vh = sanitize_non_negative(static_cast<float>(view_in_screen.size.height));
+  if (notch_h <= 0.0f || notch_max_x <= notch_min_x || vw <= 0.0f || vh <= 0.0f) {
+    return nv::host::encode_display_cutout(0, 0, 0, 0, NV_DISPLAY_CUTOUT_KIND_NONE, 0, {}, out);
+  }
+  const float view_min_x = static_cast<float>(CGRectGetMinX(view_in_screen));
+  const float view_max_y = static_cast<float>(CGRectGetMaxY(view_in_screen));
+  const float screen_max_y = static_cast<float>(CGRectGetMaxY(screen_frame));
+  const float lx0 = std::max(0.0f, notch_min_x - view_min_x);
+  const float lx1 = std::min(vw, notch_max_x - view_min_x);
+  const float ly0 = std::max(0.0f, view_max_y - screen_max_y);
+  const float ly1 = std::min(vh, view_max_y - (screen_max_y - notch_h));
+  const float w = lx1 - lx0, h = ly1 - ly0;
+  if (w <= 0.5f || h <= 0.5f) {
+    return nv::host::encode_display_cutout(0, 0, 0, 0, NV_DISPLAY_CUTOUT_KIND_NONE, 0, {}, out);
+  }
+  const NvDisplayCutoutRect rect{lx0, ly0, w, h, std::min(10.0f, h * 0.4f),
+                                 NV_DISPLAY_CUTOUT_KIND_NOTCH, NV_DISPLAY_CUTOUT_EDGE_TOP, 0u};
+  return nv::host::encode_display_cutout(ly1, 0, 0, 0, NV_DISPLAY_CUTOUT_KIND_NOTCH, 0,
+                                         std::span<const NvDisplayCutoutRect>(&rect, 1u), out);
+}
+
 }  // namespace nv::apple
 
 #if !TARGET_OS_OSX
@@ -140,8 +211,10 @@ void encode_safe_area_insets_le(
   uint8_t _lastKb[NV_WINDOW_KEYBOARD_INSETS_BYTES];
 #endif
   __weak NvAppleComponentHost *_host;
-  bool _hasLastSafeArea, _invalidated;
+  bool _hasLastSafeArea, _hasLastCutout, _invalidated;
   uint8_t _lastSafeArea[NV_WINDOW_SAFE_AREA_INSETS_BYTES];
+  uint8_t _lastCutout[NV_DISPLAY_CUTOUT_MAX_BYTES];
+  size_t _lastCutoutLen;
 }
 
 - (instancetype)initWithView:(UIView *)view host:(NvAppleComponentHost *)host {
@@ -351,6 +424,22 @@ void encode_safe_area_insets_le(
   std::memcpy(_lastSafeArea, buf, sizeof(buf));
   _hasLastSafeArea = true;
   (void)[host pushHostEvent:NV_EVENT_WINDOW_SAFE_AREA_INSETS serviceId:NV_SERVICE_WINDOW bytes:buf length:sizeof(buf)];
+}
+
+- (void)pushDisplayCutoutForView:(UIView *)view {
+  NvAppleComponentHost *host = _host;
+  if (host == nil || view == nil) return;
+  const UIEdgeInsets sa = view.safeAreaInsets;
+  const bool isPhone = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
+  uint8_t buf[NV_DISPLAY_CUTOUT_MAX_BYTES];
+  const size_t len = nv::apple::encode_ios_display_cutout_le(
+      view.bounds.size, static_cast<float>(sa.top), static_cast<float>(sa.right),
+      static_cast<float>(sa.bottom), static_cast<float>(sa.left), isPhone, buf);
+  if (_hasLastCutout && _lastCutoutLen == len && std::memcmp(_lastCutout, buf, len) == 0) return;
+  std::memcpy(_lastCutout, buf, len);
+  _lastCutoutLen = len;
+  _hasLastCutout = true;
+  (void)[host pushHostEvent:NV_EVENT_WINDOW_DISPLAY_CUTOUT serviceId:NV_SERVICE_WINDOW bytes:buf length:len];
 }
 
 @end

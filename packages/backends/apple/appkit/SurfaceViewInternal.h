@@ -30,6 +30,9 @@ struct MacDropTargetInfo {
   NSInteger _cachedDragSeq;
   NSArray<NSString *> *_cachedDragFiles;
   NSString *_cachedDragText;
+  BOOL _hasLastCutout;
+  size_t _lastCutoutLen;
+  uint8_t _lastCutout[NV_DISPLAY_CUTOUT_MAX_BYTES];
 }
 @end
 

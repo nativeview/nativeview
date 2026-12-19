@@ -5,6 +5,8 @@ import SwiftUI
 
 #if canImport(UIKit) && !os(watchOS) && !os(tvOS)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
 #endif
 
 /// Resolved keyboard inset fields matching the canonical 8-byte `NV_EVENT_WINDOW_KEYBOARD_INSETS` wire format.
@@ -115,6 +117,10 @@ internal struct NvWindowInsetsBridge: View {
         NvUIKitWindowInsetsRepresentable(controller: controller)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+        #elseif canImport(AppKit)
+        NvAppKitWindowInsetsRepresentable(controller: controller)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         #else
         EmptyView()
         #endif
@@ -130,6 +136,7 @@ private final class NvUIKitWindowInsetsHostView: UIView {
     private var showInFlight = false
     private var interactiveGuideActive = false
     private var lastSafeAreaPayload: Data?
+    private var lastCutoutPayload: Data?
     private var observersInstalled = false
 
     init(controller: NvSurfaceController) {
@@ -174,9 +181,9 @@ private final class NvUIKitWindowInsetsHostView: UIView {
         NotificationCenter.default.removeObserver(self)
     }
 
-    override func didMoveToWindow() { super.didMoveToWindow(); if window != nil { pushSafeArea(safeAreaInsets) } }
-    override func safeAreaInsetsDidChange() { super.safeAreaInsetsDidChange(); pushSafeArea(safeAreaInsets) }
-    override func layoutSubviews() { super.layoutSubviews(); pushSafeArea(safeAreaInsets); syncInteractiveGuide() }
+    override func didMoveToWindow() { super.didMoveToWindow(); if window != nil { pushSafeArea(safeAreaInsets); pushDisplayCutout() } }
+    override func safeAreaInsetsDidChange() { super.safeAreaInsetsDidChange(); pushSafeArea(safeAreaInsets); pushDisplayCutout() }
+    override func layoutSubviews() { super.layoutSubviews(); pushSafeArea(safeAreaInsets); pushDisplayCutout(); syncInteractiveGuide() }
     @objc private func onKeyboardChange(_ note: Notification) { processKeyboardNotification(note, isHide: false) }
     @objc private func onKeyboardHide(_ note: Notification) { processKeyboardNotification(note, isHide: true) }
 
@@ -228,6 +235,19 @@ private final class NvUIKitWindowInsetsHostView: UIView {
         lastSafeAreaPayload = data
         controller.pushHostEvent(serviceId: nvServiceWindow, eventId: nvEventWindowSafeAreaInsets, payload: data)
     }
+
+    private func pushDisplayCutout() {
+        guard let controller else { return }
+        let bytes = NvDisplayCutout.encodeIOS(
+            viewWidth: Float(bounds.width), viewHeight: Float(bounds.height),
+            safeTop: Float(safeAreaInsets.top), safeRight: Float(safeAreaInsets.right),
+            safeBottom: Float(safeAreaInsets.bottom), safeLeft: Float(safeAreaInsets.left),
+            isPhone: UIDevice.current.userInterfaceIdiom == .phone)
+        let data = Data(bytes)
+        guard data != lastCutoutPayload else { return }
+        lastCutoutPayload = data
+        controller.pushHostEvent(serviceId: nvServiceWindow, eventId: nvEventWindowDisplayCutout, payload: data)
+    }
 }
 
 private struct NvUIKitWindowInsetsRepresentable: UIViewRepresentable {
@@ -244,6 +264,65 @@ private struct NvUIKitWindowInsetsRepresentable: UIViewRepresentable {
     static func dismantleUIView(_ uiView: NvUIKitWindowInsetsHostView, coordinator: ()) {
         uiView.removeObservers()
     }
+}
+
+#elseif canImport(AppKit)
+
+private final class NvAppKitWindowInsetsHostView: NSView {
+    weak var controller: NvSurfaceController?
+    private var lastCutoutPayload: Data?
+
+    init(controller: NvSurfaceController) {
+        self.controller = controller
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let nc = NotificationCenter.default
+        nc.removeObserver(self)
+        if let win = window {
+            for name in [NSWindow.didChangeScreenNotification, NSWindow.didResizeNotification, NSWindow.didMoveNotification] {
+                nc.addObserver(self, selector: #selector(syncCutout), name: name, object: win)
+            }
+            syncCutout()
+        }
+    }
+
+    override func layout() { super.layout(); syncCutout() }
+
+    @objc private func syncCutout() {
+        guard let controller, let win = window else { return }
+        let screen = win.screen
+        var auxL = NSRect.zero, auxR = NSRect.zero, safeTop: CGFloat = 0
+        if #available(macOS 12.0, *), let screen {
+            auxL = screen.auxiliaryTopLeftArea ?? .zero
+            auxR = screen.auxiliaryTopRightArea ?? .zero
+            safeTop = screen.safeAreaInsets.top
+        }
+        let inScreen = win.convertToScreen(convert(bounds, to: nil))
+        let bytes = NvDisplayCutout.encodeMacOSNotch(
+            screenMaxY: Float(screen?.frame.maxY ?? 0),
+            auxLeftMaxX: Float(auxL.maxX), auxRightMinX: Float(auxR.minX),
+            auxHeight: Float(auxL.height), safeTop: Float(safeTop),
+            viewInScreenMinX: Float(inScreen.minX), viewInScreenMaxY: Float(inScreen.maxY),
+            viewWidth: Float(inScreen.width), viewHeight: Float(inScreen.height))
+        let data = Data(bytes)
+        guard data != lastCutoutPayload else { return }
+        lastCutoutPayload = data
+        controller.pushHostEvent(serviceId: nvServiceWindow, eventId: nvEventWindowDisplayCutout, payload: data)
+    }
+}
+
+private struct NvAppKitWindowInsetsRepresentable: NSViewRepresentable {
+    let controller: NvSurfaceController
+    func makeNSView(context: Context) -> NvAppKitWindowInsetsHostView { NvAppKitWindowInsetsHostView(controller: controller) }
+    func updateNSView(_ nsView: NvAppKitWindowInsetsHostView, context: Context) { nsView.controller = controller }
 }
 
 #endif

@@ -1,6 +1,7 @@
 #import "SurfaceViewInternal.h"
 #import "../component/HostInternal.h"
 #import <nv/apple/component_host.h>
+#import <nv/apple/keyboard_observer.h>
 #import <nv/apple/node_press.h>
 #import <nv/apple/mac_label_field.h>
 
@@ -199,9 +200,50 @@ using nv::apple::NodeView;
   return [super intrinsicContentSize];
 }
 
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+  [nc removeObserver:self name:NSWindowDidChangeScreenNotification object:nil];
+  [nc removeObserver:self name:NSWindowDidResizeNotification object:nil];
+  [nc removeObserver:self name:NSWindowDidMoveNotification object:nil];
+  if (self.window != nil) {
+    for (NSNotificationName name in @[NSWindowDidChangeScreenNotification, NSWindowDidResizeNotification, NSWindowDidMoveNotification]) {
+      [nc addObserver:self selector:@selector(_syncMacDisplayCutout) name:name object:self.window];
+    }
+    [self _syncMacDisplayCutout];
+  }
+}
+
 - (void)layout {
   [super layout];
   [self propagateBoundsToNvHost];
+  [self _syncMacDisplayCutout];
+}
+
+- (void)_syncMacDisplayCutout {
+  NvAppleComponentHost *host = self.nvHost;
+  NSWindow *win = self.window;
+  if (host == nil || win == nil) return;
+  NSScreen *screen = win.screen;
+  CGRect auxLeft = CGRectZero, auxRight = CGRectZero;
+  CGFloat safeTop = 0.0;
+  if (@available(macOS 12.0, *)) {
+    if (screen != nil) {
+      auxLeft = screen.auxiliaryTopLeftArea;
+      auxRight = screen.auxiliaryTopRightArea;
+      safeTop = screen.safeAreaInsets.top;
+    }
+  }
+  const NSRect inWin = [self convertRect:self.bounds toView:nil];
+  const NSRect inScreen = [win convertRectToScreen:inWin];
+  uint8_t buf[NV_DISPLAY_CUTOUT_MAX_BYTES];
+  const size_t len = nv::apple::encode_macos_notch_cutout_le(
+      screen != nil ? screen.frame : CGRectZero, auxLeft, auxRight, safeTop, inScreen, buf);
+  if (_hasLastCutout && _lastCutoutLen == len && std::memcmp(_lastCutout, buf, len) == 0) return;
+  std::memcpy(_lastCutout, buf, len);
+  _lastCutoutLen = len;
+  _hasLastCutout = YES;
+  (void)[host pushHostEvent:NV_EVENT_WINDOW_DISPLAY_CUTOUT serviceId:NV_SERVICE_WINDOW bytes:buf length:len];
 }
 
 #pragma mark - NvAppleComponentViewAdapter (AppKit)

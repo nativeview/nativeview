@@ -443,6 +443,28 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.app.dispatch_host_batch(&batch)
     }
 
+    /// Pushes hardware or simulated [`nativeview_abi::DisplayCutout`] geometry to the app via the
+    /// canonical zero-alloc `NV_EVENT_WINDOW_DISPLAY_CUTOUT` host event.
+    pub fn set_display_cutout(&mut self, cutout: nativeview_abi::DisplayCutout) -> bool {
+        let (payload, len) = cutout.to_le_bytes();
+        const MAX_BATCH: usize = match nativeview_abi::single_record_batch_len(
+            nativeview_abi::NV_DISPLAY_CUTOUT_MAX_BYTES as usize,
+        ) {
+            Some(n) => n,
+            None => 0,
+        };
+        let mut buf = [0u8; MAX_BATCH];
+        match nativeview_abi::encode_single_push_into(
+            &mut buf,
+            nativeview_abi::NV_SERVICE_WINDOW,
+            nativeview_abi::NV_EVENT_WINDOW_DISPLAY_CUTOUT,
+            &payload[..len],
+        ) {
+            Ok(batch) => self.app.dispatch_host_batch(batch),
+            Err(_) => false,
+        }
+    }
+
     /// Drains queued Direct-First (`NV_IFACE_DIRECT_HOST = 6`) completions and push events.
     pub fn drain_direct_host_events(&mut self) -> bool {
         self.app.drain_direct_host_events()

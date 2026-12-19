@@ -3,7 +3,9 @@ package io.github.nativeview.android.internal;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Insets;
+import android.graphics.Path;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.os.Build;
 import android.os.CancellationSignal;
 import android.view.DisplayCutout;
@@ -37,6 +39,11 @@ public final class NvWindowInsetsBridge {
     private final boolean osAdjustsResize;
     private final int[] locInWindow = new int[2];
     private final Rect visibleFrame = new Rect();
+    private final float[] cutoutRectsF = new float[20];
+    private final int[] cutoutKindEdge = new int[8];
+    private final int[] tmpKindEdge = new int[2];
+    private final float[] tmpRadius = new float[1];
+    private final RectF tmpPathBounds = new RectF();
     private boolean imeAnimating;
     private int activeImeDurationMs;
     private ViewTreeObserver.OnGlobalLayoutListener legacyListener;
@@ -177,6 +184,7 @@ public final class NvWindowInsetsBridge {
         if (Build.VERSION.SDK_INT < 30 || insets == null) return;
         final Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
         publisher.safeArea(safe.top / density, safe.right / density, safe.bottom / density, safe.left / density);
+        publishDisplayCutout(v, insets, density, publisher, locInWindow, cutoutRectsF, cutoutKindEdge, tmpKindEdge, tmpRadius, tmpPathBounds);
         if (!imeAnimating) {
             applyImeApi30(v, insets, durationMs);
         }
@@ -209,6 +217,94 @@ public final class NvWindowInsetsBridge {
             }
         }
         publisher.safeArea(top / density, right / density, bottom / density, left / density);
+        publishDisplayCutout(target, insets, density, publisher, locInWindow, cutoutRectsF, cutoutKindEdge, tmpKindEdge, tmpRadius, tmpPathBounds);
+    }
+
+    /**
+     * Reads {@link DisplayCutout} (API 28+: bounding rects & safe insets, API 30+: waterfall insets,
+     * API 31+: {@code getCutoutPath} bounds refinement) and pushes a deduplicated
+     * {@code NV_EVENT_WINDOW_DISPLAY_CUTOUT} payload through {@code publisher}.
+     */
+    public static void publishDisplayCutout(
+            View view, WindowInsets insets, float density, WindowEvents.InsetsPublisher publisher) {
+        publishDisplayCutout(view, insets, density, publisher,
+                new int[2], new float[20], new int[8], new int[2], new float[1], new RectF());
+    }
+
+    private static void publishDisplayCutout(
+            View view, WindowInsets insets, float density, WindowEvents.InsetsPublisher publisher,
+            int[] loc, float[] rectsF, int[] rectsKindEdge, int[] tmpKE, float[] tmpRad, RectF tmpPathBounds) {
+        final float d = density > 0f && Float.isFinite(density) ? density : 1f;
+        if (Build.VERSION.SDK_INT < 28 || insets == null) {
+            publisher.displayCutout(0f, 0f, 0f, 0f, io.github.nativeview.host.generated.NvAbi.DISPLAY_CUTOUT_KIND_NONE, 0, 0, rectsF, rectsKindEdge);
+            return;
+        }
+        final DisplayCutout cutout = insets.getDisplayCutout();
+        if (cutout == null) {
+            publisher.displayCutout(0f, 0f, 0f, 0f, io.github.nativeview.host.generated.NvAbi.DISPLAY_CUTOUT_KIND_NONE, 0, 0, rectsF, rectsKindEdge);
+            return;
+        }
+        final float safeTop = cutout.getSafeInsetTop() / d;
+        final float safeRight = cutout.getSafeInsetRight() / d;
+        final float safeBottom = cutout.getSafeInsetBottom() / d;
+        final float safeLeft = cutout.getSafeInsetLeft() / d;
+        int flags = 0;
+        if (Build.VERSION.SDK_INT >= 30) {
+            final Insets wf = cutout.getWaterfallInsets();
+            if (wf.left > 0 || wf.top > 0 || wf.right > 0 || wf.bottom > 0) {
+                flags |= io.github.nativeview.host.generated.NvAbi.DISPLAY_CUTOUT_FLAG_WATERFALL;
+            }
+        }
+        int viewOffX = 0, viewOffY = 0;
+        float vwDp = 0f, vhDp = 0f;
+        if (view != null) {
+            view.getLocationInWindow(loc);
+            viewOffX = loc[0];
+            viewOffY = loc[1];
+            vwDp = view.getWidth() / d;
+            vhDp = view.getHeight() / d;
+        }
+        final List<Rect> bounding = cutout.getBoundingRects();
+        int count = 0;
+        int primaryKind = io.github.nativeview.host.generated.NvAbi.DISPLAY_CUTOUT_KIND_NONE;
+        for (int i = 0; i < bounding.size() && count < io.github.nativeview.host.generated.NvAbi.DISPLAY_CUTOUT_MAX_RECTS; i++) {
+            final Rect r = bounding.get(i);
+            if (r == null || r.isEmpty()) continue;
+            float rx = (r.left - viewOffX) / d;
+            float ry = (r.top - viewOffY) / d;
+            float rw = r.width() / d;
+            float rh = r.height() / d;
+            // Refine single-cutout tight bounds via API 31+ getCutoutPath() when available.
+            if (Build.VERSION.SDK_INT >= 31 && bounding.size() == 1) {
+                final Path p = cutout.getCutoutPath();
+                if (p != null && !p.isEmpty()) {
+                    p.computeBounds(tmpPathBounds, true);
+                    if (!tmpPathBounds.isEmpty()) {
+                        rx = (tmpPathBounds.left - viewOffX) / d;
+                        ry = (tmpPathBounds.top - viewOffY) / d;
+                        rw = tmpPathBounds.width() / d;
+                        rh = tmpPathBounds.height() / d;
+                    }
+                }
+            }
+            WindowEvents.classifyCutoutRect(rx, ry, rw, rh, vwDp, vhDp, tmpKE, tmpRad);
+            rectsF[count * 5] = rx;
+            rectsF[count * 5 + 1] = ry;
+            rectsF[count * 5 + 2] = rw;
+            rectsF[count * 5 + 3] = rh;
+            rectsF[count * 5 + 4] = tmpRad[0];
+            rectsKindEdge[count * 2] = tmpKE[0];
+            rectsKindEdge[count * 2 + 1] = tmpKE[1];
+            if (primaryKind == io.github.nativeview.host.generated.NvAbi.DISPLAY_CUTOUT_KIND_NONE) {
+                primaryKind = tmpKE[0];
+            }
+            count++;
+        }
+        if (primaryKind == io.github.nativeview.host.generated.NvAbi.DISPLAY_CUTOUT_KIND_NONE
+                && (flags & io.github.nativeview.host.generated.NvAbi.DISPLAY_CUTOUT_FLAG_WATERFALL) != 0) {
+            primaryKind = io.github.nativeview.host.generated.NvAbi.DISPLAY_CUTOUT_KIND_WATERFALL;
+        }
+        publisher.displayCutout(safeTop, safeRight, safeBottom, safeLeft, primaryKind, flags, count, rectsF, rectsKindEdge);
     }
 
     @SuppressWarnings("deprecation")

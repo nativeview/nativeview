@@ -126,6 +126,15 @@ class QtHost {
   void push_host_environment() const {
     (void)host::push_host_environment(*session_, NV_HOST_TOOLKIT_QT, native_table_keys(paint_components_.table_keys()));
   }
+  /// Reports window display cutout geometry (`NV_DISPLAY_CUTOUT_KIND_NONE` on desktop unless simulated).
+  void push_display_cutout(
+      float safe_top = 0.0f, float safe_right = 0.0f, float safe_bottom = 0.0f, float safe_left = 0.0f,
+      uint8_t kind = NV_DISPLAY_CUTOUT_KIND_NONE, uint16_t flags = 0u,
+      std::span<const NvDisplayCutoutRect> rects = {}) const {
+    if (session_) {
+      (void)host::push_display_cutout(*session_, safe_top, safe_right, safe_bottom, safe_left, kind, flags, rects);
+    }
+  }
   /// Broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to the runtime hub and component caches.
   void notify_memory_pressure(NvMemoryPressureLevel level) noexcept {
     if (session_) (void)session_->notify_memory_pressure(level);
