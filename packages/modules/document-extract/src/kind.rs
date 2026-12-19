@@ -257,15 +257,10 @@ fn trim_leading_bom_and_ws(mut bytes: &[u8]) -> &[u8] {
 }
 
 fn is_html_magic(trimmed: &[u8]) -> bool {
-    let prefix_len = trimmed.len().min(64);
-    let prefix: String = trimmed[..prefix_len]
-        .iter()
-        .map(|&b| (b as char).to_ascii_lowercase())
-        .collect();
-    prefix.starts_with("<!doctype html")
-        || prefix.starts_with("<html")
-        || prefix.starts_with("<head")
-        || prefix.starts_with("<body")
+    const PREFIXES: &[&[u8]] = &[b"<!doctype html", b"<html", b"<head", b"<body"];
+    PREFIXES.iter().any(|prefix| {
+        trimmed.len() >= prefix.len() && trimmed[..prefix.len()].eq_ignore_ascii_case(prefix)
+    })
 }
 
 fn looks_like_text(bytes: &[u8]) -> bool {

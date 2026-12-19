@@ -1,0 +1,24 @@
+name: nativeview_document_extract_dart
+description: >-
+  Pure-Dart NativeView document format detection and bounded UTF-8 text extraction
+  client bindings backed by nativeview-document-extract.
+version: 0.1.0
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - document
+  - pdf
+  - docx
+  - cross-platform
+
+environment:
+  sdk: ^3.6.0
+resolution: workspace
+
+dependencies:
+  nativeview_host: ^0.1.0
+
+dev_dependencies:
+  test: ^1.25.0

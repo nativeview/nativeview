@@ -1,0 +1,2 @@
+-keep class io.github.nativeview.hybrid.DocumentExtractClient { *; }
+-keep class io.github.nativeview.documentextract.DocumentExtractModule { *; }

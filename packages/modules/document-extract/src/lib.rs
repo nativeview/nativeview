@@ -31,6 +31,10 @@
 
 #![warn(missing_docs)]
 
+#[macro_use]
+pub mod spec;
+
+pub mod direct;
 mod docx;
 mod error;
 mod kind;
@@ -38,17 +42,27 @@ mod kind;
 pub mod native;
 mod ocr;
 mod pdf;
+pub mod runtime_service;
 mod text;
 mod zip;
+
+#[cfg(all(feature = "cdylib", nv_runtime_module))]
+mod cdylib_exports;
 
 use std::fs;
 use std::path::Path;
 
+pub use direct::{extract_error_to_status, to_wire_options, DirectDocumentExtractEngine};
 pub use error::ExtractError;
 pub use kind::{detect_kind, detect_mime, DocumentKind};
 #[cfg(feature = "native")]
 pub use native::NativeDocumentOcr;
 pub use ocr::{DocumentOcrBackend, MemoryOcrBackend, NoopOcrBackend, OcrResult};
+pub use runtime_service::{
+    document_extract_runtime_service, register_document_extract_direct_service,
+    unregister_document_extract_direct_service, wire_to_direct_document_extract_service,
+    DocumentExtractRuntimeServiceHandle, DocumentExtractRuntimeServiceOps,
+};
 
 /// Default maximum input file size accepted by [`ExtractOptions`] (32 MiB).
 pub const DEFAULT_MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
@@ -251,6 +265,7 @@ fn extract_pdf_with_fallback(
 }
 
 #[cfg(doctest)]
+#[allow(rustdoc::invalid_codeblock_attributes)]
 mod mdx_doctests {
     #[doc = include_str!("../docs/index.mdx")]
     mod index {}

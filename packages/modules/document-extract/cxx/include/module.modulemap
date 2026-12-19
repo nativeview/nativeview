@@ -1,0 +1,5 @@
+module DocumentExtractHybridAbi [system] {
+  header "nv/document_extract/DocumentExtractHybridAbi.generated.h"
+  header "nv/document_extract/DocumentExtractHybridWire.generated.h"
+  export *
+}

@@ -5807,7 +5807,12 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "flate2",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-codegen",
+ "nativeview-hybrid-macros",
  "nativeview-module-build",
+ "nativeview-test-support",
  "nativeview-workspace-hack",
  "roxmltree 0.20.0",
  "tempfile",

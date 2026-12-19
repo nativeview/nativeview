@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Multi-language SDKs for `math` and `document-extract` (Phase 5 Wave 1 Family A)
+
+- **`nativeview-math` (`packages/framework/math/`)**: added `src/spec.rs` (`#[nv_hybrid_module(name = "Math", binding = "direct", impl = "rust", stateless = true)]`, automatic XXH64 ID, language-neutral docs), `build.rs` (`emit_spec_bindings` + `configure_rust_module_cdylib`), stateless `DirectMathEngine`, `runtime_service.rs`, `cdylib_exports.rs`, and `tests/direct_zero_alloc.rs` (`CountingAlloc` 0-alloc wire dispatch guard), plus 5-language leaves (`cxx`, `apple`, `android`, `dart`, `js`), live runtime/WASM client tests, 5 compiled examples (`// #region quickstart`), and 6-language `<LangTabs>` in `docs/getting-started.mdx`. Release outputs: `libnativeview_math.dylib` (560 KiB, dynamically linked against `@rpath/libnv_runtime.dylib`), `nativeview_math.wasm` (157 KiB).
+- **`nativeview-document-extract` (`packages/modules/document-extract/`)**: added `src/spec.rs` (`#[nv_hybrid_module(name = "DocumentExtract", binding = "direct", impl = "rust", stateless = true)]`, automatic XXH64 ID, language-neutral docs) covering `detect_kind`, `detect_mime`, `extract_bytes`, and EXT-2 off-thread cancellable async `extract_bytes_async` / `extract_file_async`; eliminated heap allocation in `is_html_magic` so `detect_kind` wire dispatch allocates 0 times under `CountingAlloc` (`tests/direct_zero_alloc.rs`); added `build.rs` codegen + cdylib config alongside optional Apple `PDFKit`/`Vision` core, 5-language leaves (`cxx`, `apple`, `android`, `dart`, `js`), live runtime/WASM client tests, 5 compiled examples (`// #region quickstart`), and 6-language `<LangTabs>` in `docs/getting-started.mdx`. Release outputs: `libnativeview_document_extract.dylib` (671 KiB, dynamically linked against `@rpath/libnv_runtime.dylib`), `nativeview_document_extract.wasm` (217 KiB).
+
 ## Lottie vector animation player (`nv.lottie`) across all platforms
 
 - **Standalone capability module (`packages/modules/lottie/`, `nativeview-lottie`)**: added sparse `Lottie` (`nv.lottie`) `NvTable`, `LottieEvent::Complete`, single-source `LOTTIE_POLICY` (`nv_policy!`), and `LottieAsset` (`nv.res.lottie` flat `FlatResource`), regenerating all C/Swift/Java/Dart/TS ABI mirrors via `cargo xtask codegen abi`.

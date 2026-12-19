@@ -1,8 +1,15 @@
+//! Emits multi-language bindings from `src/spec.rs`, configures dynamic linking against the
+//! shared `libnv_runtime` when building `nativeview-document-extract` as a loadable per-module
+//! `cdylib`, and compiles the optional Apple PDFKit + Vision core when feature `native` is enabled.
+
 use nativeview_module_build::{
-    AppleCoreConfig, compile_apple_core, native_feature_enabled,
+    AppleCoreConfig, compile_apple_core, configure_rust_module_cdylib, native_feature_enabled,
 };
 
 fn main() {
+    nativeview_codegen::build::emit_spec_bindings();
+    configure_rust_module_cdylib("nativeview_document_extract");
+
     if !native_feature_enabled() {
         return;
     }
