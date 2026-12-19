@@ -57,7 +57,11 @@ const fn keyframe_channel_cap(ch: MotionChannel) -> u32 {
         MotionChannel::Opacity => NV_COMP_ANIM_CAP_KEYFRAMES_OPACITY,
         MotionChannel::Background | MotionChannel::BorderColor => NV_COMP_ANIM_CAP_KEYFRAMES_COLOR,
         MotionChannel::BorderRadius => NV_COMP_ANIM_CAP_KEYFRAMES_BORDER_RADIUS,
-        MotionChannel::TextColor => 0,
+        MotionChannel::TextColor
+        | MotionChannel::RotateX
+        | MotionChannel::RotateY
+        | MotionChannel::TranslateZ
+        | MotionChannel::Perspective => 0,
     }
 }
 
@@ -73,7 +77,11 @@ const fn keyframe_channel_prop(ch: MotionChannel) -> Option<u8> {
         MotionChannel::Background => Some(NV_COMP_ANIM_PROP_BACKGROUND),
         MotionChannel::BorderColor => Some(NV_COMP_ANIM_PROP_BORDER_COLOR),
         MotionChannel::BorderRadius => Some(NV_COMP_ANIM_PROP_BORDER_RADIUS),
-        MotionChannel::TextColor => None,
+        MotionChannel::TextColor
+        | MotionChannel::RotateX
+        | MotionChannel::RotateY
+        | MotionChannel::TranslateZ
+        | MotionChannel::Perspective => None,
     }
 }
 
@@ -89,7 +97,11 @@ const fn keyframe_channel_engine_channel(ch: MotionChannel) -> Channel {
         | MotionChannel::TranslateY
         | MotionChannel::ScaleX
         | MotionChannel::ScaleY
-        | MotionChannel::RotateDeg => Channel::Transform,
+        | MotionChannel::RotateDeg
+        | MotionChannel::RotateX
+        | MotionChannel::RotateY
+        | MotionChannel::TranslateZ
+        | MotionChannel::Perspective => Channel::Transform,
     }
 }
 
@@ -133,6 +145,9 @@ fn can_offload_transform_anim(anim: &ChannelAnim<Transform2D>, caps: u32) -> boo
         return false;
     }
     let (from, to) = (anim.from_value(), anim.target());
+    if from.has_3d() || to.has_3d() {
+        return false;
+    }
     if f32::differs(from.origin_x, to.origin_x) || f32::differs(from.origin_y, to.origin_y) {
         return false;
     }
@@ -413,6 +428,10 @@ fn underlying_keyframe_value(ch: MotionChannel, base: &ChannelValues) -> (f32, u
         MotionChannel::ScaleX => (base.transform.scale_x, 0),
         MotionChannel::ScaleY => (base.transform.scale_y, 0),
         MotionChannel::RotateDeg => (base.transform.rotate_deg, 0),
+        MotionChannel::RotateX => (base.transform.rotate_x, 0),
+        MotionChannel::RotateY => (base.transform.rotate_y, 0),
+        MotionChannel::TranslateZ => (base.transform.translate_z, 0),
+        MotionChannel::Perspective => (base.transform.perspective, 0),
         MotionChannel::TextColor => (0.0, base.text_color.to_u32()),
     }
 }

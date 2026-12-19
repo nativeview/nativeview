@@ -78,7 +78,14 @@ fn codec_round_trips_presets_and_custom_specs() {
         [
             KeyframeStep::at(0.0).background(ColorRgba::rgb(1, 2, 3)).easing(EasingCurve::EaseIn),
             KeyframeStep::at(0.4).border_color(ColorRgba::WHITE).text_color(ColorRgba::BLACK),
-            KeyframeStep::at(1.0).border_radius(12.0).translate(4.0, -4.0).rotate_deg(-90.0),
+            KeyframeStep::at(1.0)
+                .border_radius(12.0)
+                .translate(4.0, -4.0)
+                .rotate_deg(-90.0)
+                .rotate_x(15.0)
+                .rotate_y(180.0)
+                .translate_z(24.0)
+                .perspective(900.0),
         ],
     )
     .delay_ms(120)
@@ -122,7 +129,7 @@ fn validation_rejects_malformed_words() {
     assert!(Animations::validate(&good));
     let header = 1;
     let step0 = header + 12;
-    let step1 = step0 + 16;
+    let step1 = step0 + 6 + MotionChannel::ALL.len();
     let mut cases: Vec<(&str, Vec<u32>)> = Vec::new();
     let mut push = |name, f: &dyn Fn(&mut Vec<u32>)| {
         let mut w = good.clone();
@@ -133,7 +140,7 @@ fn validation_rejects_malformed_words() {
     push("offset > 1", &|w| w[step1 + 1] = 1.5f32.to_bits());
     push("NaN value", &|w| w[step0 + 6] = f32::NAN.to_bits());
     push("value without mask bit", &|w| w[step0 + 7] = 1);
-    push("unknown step bits", &|w| w[step0] |= 1 << 12);
+    push("unknown step bits", &|w| w[step0] |= 1 << MotionChannel::ALL.len());
     push("unknown flags", &|w| w[header + 5] |= 1 << 9);
     push("negative iterations", &|w| w[header + 4] = (-1.0f32).to_bits());
     push("bad easing tag", &|w| w[header + 6] = 99);

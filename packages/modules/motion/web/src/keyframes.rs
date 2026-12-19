@@ -46,21 +46,45 @@ fn write_pct(v: f32, out: &mut String) {
     out.push('%');
 }
 
-/// `transform:translate(x,y) scale(sx,sy) rotate(r);` — always the full list in fixed order, so
-/// every keyframe interpolates per function (a `rotate(360deg)` spin stays a spin).
-fn write_full_transform(tx: (f32, bool), ty: (f32, bool), tf: &Transform2D, out: &mut String) {
+/// `transform:[perspective(d)] translate(x,y) [translateZ(z)] scale(sx,sy) rotate(r) [rotateX(rx) rotateY(ry)];`
+/// — always emitted in canonical function order so every keyframe interpolates per function.
+fn write_full_transform(tx: (f32, bool), ty: (f32, bool), tf: &Transform2D, has_3d: bool, out: &mut String) {
     let len = |(v, pct): (f32, bool), out: &mut String| if pct { write_pct(v, out) } else { write_px(v, out) };
-    out.push_str("transform:translate(");
-    len(tx, out);
-    out.push(',');
-    len(ty, out);
-    out.push_str(") scale(");
+    out.push_str("transform:");
+    if has_3d && tf.has_perspective() {
+        out.push_str("perspective(");
+        write_px(tf.perspective, out);
+        out.push_str(") ");
+    }
+    if has_3d {
+        out.push_str("translate3d(");
+        len(tx, out);
+        out.push(',');
+        len(ty, out);
+        out.push(',');
+        write_px(tf.translate_z, out);
+        out.push_str(") scale(");
+    } else {
+        out.push_str("translate(");
+        len(tx, out);
+        out.push(',');
+        len(ty, out);
+        out.push_str(") scale(");
+    }
     write_f32(out, tf.scale_x);
     out.push(',');
     write_f32(out, tf.scale_y);
     out.push_str(") rotate(");
     write_f32(out, tf.rotate_deg);
-    out.push_str("deg);");
+    out.push_str("deg)");
+    if has_3d {
+        out.push_str(" rotateX(");
+        write_f32(out, tf.rotate_x);
+        out.push_str("deg) rotateY(");
+        write_f32(out, tf.rotate_y);
+        out.push_str("deg)");
+    }
+    out.push(';');
 }
 
 fn write_timing_fn(curve: EasingCurve, out: &mut String) {
@@ -82,7 +106,7 @@ fn write_color_decl(name: &str, c: ColorRgba, out: &mut String) {
 }
 
 /// Writes the declarations of step `i` restricted to `bits`.
-fn write_step_decls(spec: AnimationSpecView<'_>, i: usize, bits: u16, authored: &Transform2D, out: &mut String) {
+fn write_step_decls(spec: AnimationSpecView<'_>, i: usize, bits: u16, authored: &Transform2D, has_3d: bool, out: &mut String) {
     let has = |ch: MotionChannel| bits & ch.bit() != 0;
     let f = |ch: MotionChannel| f32::from_bits(spec.step_value(i, ch));
     let c = |ch: MotionChannel| ColorRgba::from_u32(spec.step_value(i, ch));
@@ -112,11 +136,15 @@ fn write_step_decls(spec: AnimationSpecView<'_>, i: usize, bits: u16, authored: 
             scale_x: if has(MotionChannel::ScaleX) { f(MotionChannel::ScaleX) } else { authored.scale_x },
             scale_y: if has(MotionChannel::ScaleY) { f(MotionChannel::ScaleY) } else { authored.scale_y },
             rotate_deg: if has(MotionChannel::RotateDeg) { f(MotionChannel::RotateDeg) } else { authored.rotate_deg },
+            rotate_x: if has(MotionChannel::RotateX) { f(MotionChannel::RotateX) } else { authored.rotate_x },
+            rotate_y: if has(MotionChannel::RotateY) { f(MotionChannel::RotateY) } else { authored.rotate_y },
+            translate_z: if has(MotionChannel::TranslateZ) { f(MotionChannel::TranslateZ) } else { authored.translate_z },
+            perspective: if has(MotionChannel::Perspective) { f(MotionChannel::Perspective).max(0.0) } else { authored.perspective },
             ..*authored
         };
         let tx = axis(MotionChannel::TranslateX, authored.translate_x);
         let ty = axis(MotionChannel::TranslateY, authored.translate_y);
-        write_full_transform(tx, ty, &tf, out);
+        write_full_transform(tx, ty, &tf, has_3d, out);
     }
 }
 
@@ -128,13 +156,18 @@ fn keyframes_body(spec: AnimationSpecView<'_>, authored: &Transform2D, filter: u
         return None;
     }
     let tf_present = present & TRANSFORM_CHANNEL_BITS != 0;
+    const TF_3D_BITS: u16 = MotionChannel::RotateX.bit()
+        | MotionChannel::RotateY.bit()
+        | MotionChannel::TranslateZ.bit()
+        | MotionChannel::Perspective.bit();
+    let has_3d = authored.has_3d() || (present & TF_3D_BITS != 0);
     let sets_tf_at = |offset: f32| {
         (0..spec.step_count()).any(|i| spec.step_offset(i) == offset && spec.step_mask(i) & present & TRANSFORM_CHANNEL_BITS != 0)
     };
     let authored_frame = |offset: &str, out: &mut String| {
         out.push_str(offset);
         out.push('{');
-        write_full_transform((authored.translate_x, false), (authored.translate_y, false), authored, out);
+        write_full_transform((authored.translate_x, false), (authored.translate_y, false), authored, has_3d, out);
         out.push('}');
     };
     let mut body = String::with_capacity(64 * (spec.step_count() + 2));
@@ -148,7 +181,7 @@ fn keyframes_body(spec: AnimationSpecView<'_>, authored: &Transform2D, filter: u
         }
         write_pct(spec.step_offset(i) * 100.0, &mut body);
         body.push('{');
-        write_step_decls(spec, i, bits, authored, &mut body);
+        write_step_decls(spec, i, bits, authored, has_3d, &mut body);
         if spec.step(i).is_some_and(|s| s.easing.is_some()) {
             write_timing_fn(spec.step_easing(i), &mut body);
         }

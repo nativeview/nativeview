@@ -288,3 +288,89 @@ fn rect_channels_retarget_shift_and_cancel_per_axis() {
     assert!(!r.is_active());
     assert_eq!(RectChannels::default().current([1.0, 2.0, -3.0, 4.0]), [1.0, 2.0, 0.0, 4.0]);
 }
+
+#[test]
+fn transform_3d_spring_and_keyframe_preserve_flags_and_respect_reduced_motion() {
+    use nativeview_store::FlatResource;
+    use nativeview_tables::tables::{BackfaceVisibility, TransformStyle};
+
+    use crate::keyframes::{
+        evaluate_animation, AnimationSpec, Animations, AnimationsView, KeyframeStep, MotionChannel,
+        ReducedMotionBehavior,
+    };
+
+    // 1. 3D spring flip (0 deg -> 180 deg): smoothly interpolates rotate_y, rotate_x, translate_z,
+    //    and perspective while preserving `Preserve3d` and `BackfaceVisibility::Hidden` on every frame!
+    let from = Transform2D::perspective(900.0)
+        .with_rotate_y(0.0)
+        .with_rotate_x(0.0)
+        .with_translate_z(0.0)
+        .preserve_3d()
+        .backface_hidden();
+    let to = Transform2D::perspective(600.0)
+        .with_rotate_y(180.0)
+        .with_rotate_x(12.0)
+        .with_translate_z(40.0)
+        .preserve_3d()
+        .backface_hidden();
+    let spec = spring_spec();
+    let mut anim = ChannelAnim::start_or_retarget(None, from, to, &spec, FULL).expect("3D spring starts");
+    anim.clear_just_started();
+    let mut saw_mid = false;
+    for _ in 0..600 {
+        let (settled, _) = anim.step(DT, FULL);
+        let cur = anim.current();
+        assert_eq!(cur.transform_style, TransformStyle::Preserve3d);
+        assert_eq!(cur.backface_visibility, BackfaceVisibility::Hidden);
+        assert!(cur.perspective >= 500.0 && cur.perspective <= 950.0, "persp={}", cur.perspective);
+        if cur.rotate_y > 30.0 && cur.rotate_y < 150.0 {
+            saw_mid = true;
+            assert!(cur.translate_z > 0.0);
+        }
+        if settled {
+            break;
+        }
+    }
+    assert!(saw_mid, "3D card flip spring must pass smoothly through intermediate angles");
+    assert!((anim.current().rotate_y - 180.0).abs() < 1e-2);
+
+    // 2. Under reduced motion, default 3D spring snaps immediately (no spinning).
+    assert!(ChannelAnim::start_or_retarget(None, from, to, &spec, REDUCE).is_none());
+
+    // 3. Keyframes with 3D channels (`rotate_x`, `rotate_y`, `translate_z`, `perspective`) + FadeOnly.
+    let anim_spec = AnimationSpec::new(
+        "flip-3d",
+        400,
+        [
+            KeyframeStep::at(0.0).opacity(0.2).rotate_y(0.0).rotate_x(0.0).translate_z(0.0).perspective(1000.0),
+            KeyframeStep::at(1.0).opacity(1.0).rotate_y(180.0).rotate_x(20.0).translate_z(30.0).perspective(800.0),
+        ],
+    )
+    .easing(EasingCurve::Linear)
+    .reduced_motion(ReducedMotionBehavior::FadeOnly);
+    let mut words = Vec::new();
+    assert!(Animations::new([anim_spec]).write_words(&mut words));
+    let view = AnimationsView::from_words(&words).expect("valid 3D keyframe words");
+    let spec_view = view.get(0).unwrap();
+
+    // Full motion evaluates all 3D channels at t=0.5.
+    let (vals, mask) = evaluate_animation(spec_view, 0.5, ChannelValues::default(), [200.0, 120.0], MotionChannel::ALL_BITS);
+    assert!(mask.contains(Channel::Transform) && mask.contains(Channel::Opacity));
+    assert!((vals.transform.rotate_y - 90.0).abs() < 1e-3);
+    assert!((vals.transform.rotate_x - 10.0).abs() < 1e-3);
+    assert!((vals.transform.translate_z - 15.0).abs() < 1e-3);
+    assert!((vals.transform.perspective - 900.0).abs() < 1e-3);
+    assert!((vals.opacity - 0.6).abs() < 1e-3);
+
+    // Reduced motion `FadeOnly` cross-fades opacity without applying 3D rotation!
+    let (reduced_vals, reduced_mask) = evaluate_animation(
+        spec_view,
+        0.5,
+        ChannelValues::default(),
+        [200.0, 120.0],
+        MotionChannel::Opacity.bit(),
+    );
+    assert!(reduced_mask.contains(Channel::Opacity) && !reduced_mask.contains(Channel::Transform));
+    assert_eq!(reduced_vals.transform.rotate_y, 0.0);
+    assert!((reduced_vals.opacity - 0.6).abs() < 1e-3);
+}

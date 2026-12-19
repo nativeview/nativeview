@@ -7,7 +7,8 @@
 use nativeview_abi::NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS;
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{Interaction, PointerEvents};
+use nativeview_tables::tables::{BackfaceVisibility, Interaction, PointerEvents, TransformStyle};
+use nativeview_tables::transform::Mat4;
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
@@ -115,6 +116,9 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
         &self,
         scope_idx: ScopeIdx,
         point: (f32, f32),
+        screen_point: (f32, f32),
+        parent_child_mat: Mat4,
+        parent_has_3d: bool,
         verified_clip: ClipScrollIdx,
         verified_offset: (f32, f32),
         depth: u16,
@@ -128,24 +132,82 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
         let entry_clip = scope.min_descendant_clip;
         let entry_offset =
             self.eval_clip_chain(verified_clip, verified_offset, entry_clip, point, clip_chain)?;
-        let (scope_point, own_offset) = if scope.has_transform {
+        let eff_tf = if scope.has_transform {
+            self.ov.resolve_transform(
+                scope.node_id,
+                self.scene.effective_transform(self.store, scope.node_id),
+            )
+        } else {
+            None
+        };
+        let is_3d = parent_has_3d || eff_tf.is_some_and(|t| t.has_3d());
+        let (scope_point, own_offset, child_mat, own_hidden_backface) = if is_3d {
             let (rect, delta) =
                 self.box_rect_and_delta(scope.node_id, scope.is_top_layer(), scope.is_sticky())?;
             let wx = rect.x + entry_offset.0 + delta.0;
             let wy = rect.y + entry_offset.1 + delta.1;
-            let eff_tf = self.ov.resolve_transform(
-                scope.node_id,
-                self.scene.effective_transform(self.store, scope.node_id),
-            );
+            let local_mat = match eff_tf {
+                Some(tf) if tf.has_transform_ops() => {
+                    tf.to_surface_matrix_3d(wx, wy, rect.width, rect.height)
+                }
+                _ => Mat4::IDENTITY,
+            };
+            let own_mat = if parent_has_3d {
+                parent_child_mat.mul(&local_mat)
+            } else {
+                local_mat
+            };
+            let preserve_3d = eff_tf
+                .is_some_and(|t| t.transform_style == TransformStyle::Preserve3d);
+            let hide_backface = eff_tf
+                .is_some_and(|t| t.backface_visibility == BackfaceVisibility::Hidden);
+            let cx = wx + rect.width * 0.5;
+            let cy = wy + rect.height * 0.5;
+            let mut own_culled = hide_backface && own_mat.is_backface(cx, cy);
+            if own_culled && !preserve_3d {
+                // Flattened element (default `transform-style: flat`) facing away from the viewer
+                // with `backface-visibility: hidden`: cull the box and its entire subtree.
+                return None;
+            }
+            let mapped = match own_mat.unproject_point_2d(screen_point.0, screen_point.1) {
+                Some(pt) => pt,
+                None if preserve_3d => {
+                    // Edge-on `preserve-3d` container cannot hit its own plane, but perpendicular
+                    // 3D children may still face the viewer.
+                    own_culled = true;
+                    point
+                }
+                None => return None,
+            };
+            let next_child_mat = if let Some(p_mat) =
+                eff_tf.and_then(|tf| tf.to_child_perspective_matrix(wx, wy, rect.width, rect.height))
+            {
+                own_mat.mul(&p_mat)
+            } else if preserve_3d {
+                own_mat
+            } else {
+                own_mat.flatten_z()
+            };
+            (mapped, Some(entry_offset), next_child_mat, own_culled)
+        } else if scope.has_transform {
+            let (rect, delta) =
+                self.box_rect_and_delta(scope.node_id, scope.is_top_layer(), scope.is_sticky())?;
+            let wx = rect.x + entry_offset.0 + delta.0;
+            let wy = rect.y + entry_offset.1 + delta.1;
             let mapped = match eff_tf {
                 Some(tf) if !tf.is_identity() => tf.inverse_map_surface_point(
                     point.0, point.1, wx, wy, rect.width, rect.height,
                 )?,
                 _ => point,
             };
-            (mapped, Some(entry_offset))
+            (mapped, Some(entry_offset), Mat4::IDENTITY, false)
         } else {
-            (point, (scope.clip_scroll == entry_clip).then_some(entry_offset))
+            (
+                point,
+                (scope.clip_scroll == entry_clip).then_some(entry_offset),
+                Mat4::IDENTITY,
+                false,
+            )
         };
         // CSS Masking 1: a `clip-path` establishes a stacking context and clips the entire painted
         // scope — including `position: fixed`/`absolute` descendants that escape intermediate
@@ -252,9 +314,12 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
             entry_offset,
             scope_point,
             own_offset,
+            child_mat,
             depth,
             checked_fg: false,
             use_spatial,
+            has_3d: is_3d,
+            own_hidden_backface,
         })
     }
 
@@ -396,6 +461,9 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
         let root_frame = self.make_frame(
             start_scope,
             start_point,
+            start_point,
+            Mat4::IDENTITY,
+            false,
             ClipScrollIdx::NONE,
             (0.0, 0.0),
             0,
@@ -422,6 +490,7 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
             {
                 top.checked_fg = true;
                 if !scope.hidden
+                    && !top.own_hidden_backface
                     && !self.pointer_events_none(scope.node_id)
                     && let Some(off) = self.point_in_step7_foreground(scope, top, clip_chain)
                 {
@@ -446,12 +515,21 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
             };
             if let Some(item_idx) = next_item_idx {
                 let item = self.plan.ordered_items[item_idx as usize];
-                let (pt, ec, eo, nd) =
-                    (top.scope_point, top.entry_clip, top.entry_offset, top.depth.saturating_add(1));
+                let (pt, cm, h3d, ec, eo, nd) = (
+                    top.scope_point,
+                    top.child_mat,
+                    top.has_3d,
+                    top.entry_clip,
+                    top.entry_offset,
+                    top.depth.saturating_add(1),
+                );
                 if item.child_scope.is_some() {
                     if let Some(cf) = self.make_frame(
                         item.child_scope,
                         pt,
+                        start_point,
+                        cm,
+                        h3d,
                         ec,
                         eo,
                         nd,
@@ -475,7 +553,7 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
                     spatial_cands.truncate(done.spatial_start as usize);
                 }
                 let scope = self.plan.scopes[done.scope_idx.index()];
-                if !scope.hidden && !self.pointer_events_none(scope.node_id) {
+                if !scope.hidden && !done.own_hidden_backface && !self.pointer_events_none(scope.node_id) {
                     let own_off = done.own_offset.or_else(|| {
                         self.eval_clip_chain(
                             done.entry_clip,

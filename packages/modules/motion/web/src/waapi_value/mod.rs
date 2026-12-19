@@ -247,6 +247,10 @@ pub const fn channel_css(channel: MotionChannel) -> ChannelCss {
         MotionChannel::ScaleX => ("--nv-mv-sx", "--nv-mv-sx", ""),
         MotionChannel::ScaleY => ("--nv-mv-sy", "--nv-mv-sy", ""),
         MotionChannel::RotateDeg => ("--nv-mv-r", "--nv-mv-r", "deg"),
+        MotionChannel::RotateX => ("--nv-mv-rx", "--nv-mv-rx", "deg"),
+        MotionChannel::RotateY => ("--nv-mv-ry", "--nv-mv-ry", "deg"),
+        MotionChannel::TranslateZ => ("--nv-mv-tz", "--nv-mv-tz", "px"),
+        MotionChannel::Perspective => ("--nv-mv-p", "--nv-mv-p", "px"),
         MotionChannel::Opacity => ("opacity", "opacity", ""),
         MotionChannel::BorderRadius => ("border-radius", "borderRadius", "px"),
         MotionChannel::Background => ("background-color", "backgroundColor", ""),
@@ -260,18 +264,24 @@ pub const fn channel_css(channel: MotionChannel) -> ChannelCss {
 /// them numerically).
 pub const TRANSFORM_PROPERTIES_CSS: &str = "@property --nv-mv-tx{syntax:'<length>';inherits:false;initial-value:0px}\
 @property --nv-mv-ty{syntax:'<length>';inherits:false;initial-value:0px}\
+@property --nv-mv-tz{syntax:'<length>';inherits:false;initial-value:0px}\
 @property --nv-mv-sx{syntax:'<number>';inherits:false;initial-value:1}\
 @property --nv-mv-sy{syntax:'<number>';inherits:false;initial-value:1}\
-@property --nv-mv-r{syntax:'<angle>';inherits:false;initial-value:0deg}";
+@property --nv-mv-r{syntax:'<angle>';inherits:false;initial-value:0deg}\
+@property --nv-mv-rx{syntax:'<angle>';inherits:false;initial-value:0deg}\
+@property --nv-mv-ry{syntax:'<angle>';inherits:false;initial-value:0deg}\
+@property --nv-mv-p{syntax:'<length>';inherits:false;initial-value:0px}";
 
 /// Declarations composing the transform custom properties on a bound element, one per
 /// [`transform_group`] (each held by a zero-duration animation while a channel of its group is
 /// bound, never written inline). They compose on top of the backend's `transform` declaration;
 /// an unbound group keeps its stylesheet value.
-pub const TRANSFORM_STYLE: [(&str, &str); 3] = [
-    ("translate", "var(--nv-mv-tx) var(--nv-mv-ty)"),
+pub const TRANSFORM_STYLE: [(&str, &str); 5] = [
+    ("translate", "var(--nv-mv-tx) var(--nv-mv-ty) var(--nv-mv-tz)"),
     ("scale", "var(--nv-mv-sx) var(--nv-mv-sy)"),
     ("rotate", "var(--nv-mv-r)"),
+    ("transform", "rotateX(var(--nv-mv-rx)) rotateY(var(--nv-mv-ry))"),
+    ("perspective", "var(--nv-mv-p)"),
 ];
 
 /// Index into [`TRANSFORM_STYLE`] of a transform channel's CSS property (`None` otherwise).
@@ -281,9 +291,13 @@ pub const fn transform_group(channel: MotionChannel) -> Option<usize> {
         let mut t = [None; MotionChannel::ALL.len()];
         t[MotionChannel::TranslateX as usize] = Some(0);
         t[MotionChannel::TranslateY as usize] = Some(0);
+        t[MotionChannel::TranslateZ as usize] = Some(0);
         t[MotionChannel::ScaleX as usize] = Some(1);
         t[MotionChannel::ScaleY as usize] = Some(1);
         t[MotionChannel::RotateDeg as usize] = Some(2);
+        t[MotionChannel::RotateX as usize] = Some(3);
+        t[MotionChannel::RotateY as usize] = Some(3);
+        t[MotionChannel::Perspective as usize] = Some(4);
         t
     };
     GROUPS[channel as usize]

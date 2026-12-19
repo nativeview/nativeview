@@ -3,8 +3,8 @@
 //!
 //! Layout: `[count, spec*]` where each spec is a 12-word header
 //! `[id_lo, id_hi, duration_ms, delay_ms, iterations_f32, flags, easing_tag, easing[4], steps]`
-//! followed by `steps` 16-word keyframe steps
-//! `[mask | has_easing << 15 | easing_tag << 16, offset_f32, easing[4], value[10]]`.
+//! followed by `steps` 20-word keyframe steps
+//! `[mask | has_easing << 15 | easing_tag << 16, offset_f32, easing[4], value[14]]`.
 
 use std::sync::Arc;
 
@@ -22,8 +22,8 @@ use super::{
 const MAX_ANIMATIONS: usize = 32;
 const MAX_STEPS: usize = 64;
 const HEADER_WORDS: usize = 12;
-const STEP_WORDS: usize = 16;
 const STEP_VALUES: usize = 6;
+const STEP_WORDS: usize = STEP_VALUES + MotionChannel::ALL.len();
 /// Largest valid encoding: the count word plus `MAX_ANIMATIONS` full specs.
 const MAX_WORDS: usize = 1 + MAX_ANIMATIONS * (HEADER_WORDS + MAX_STEPS * STEP_WORDS);
 const CHANNEL_MASK: u32 = (1 << MotionChannel::ALL.len()) - 1;

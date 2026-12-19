@@ -179,6 +179,10 @@ fn resolve_transform(arena: &MotionValueArena, node: NodeId, target: Option<Tran
             MotionChannel::ScaleX => tf.scale_x = v,
             MotionChannel::ScaleY => tf.scale_y = v,
             MotionChannel::RotateDeg => tf.rotate_deg = v,
+            MotionChannel::RotateX => tf.rotate_x = v,
+            MotionChannel::RotateY => tf.rotate_y = v,
+            MotionChannel::TranslateZ => tf.translate_z = v,
+            MotionChannel::Perspective => tf.perspective = v.max(0.0),
             _ => {}
         }
     }

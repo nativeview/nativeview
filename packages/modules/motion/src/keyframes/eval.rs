@@ -94,6 +94,10 @@ fn step_transform(spec: AnimationSpecView<'_>, i: usize, underlying: Transform2D
         scale_x: get(MotionChannel::ScaleX, underlying.scale_x),
         scale_y: get(MotionChannel::ScaleY, underlying.scale_y),
         rotate_deg: get(MotionChannel::RotateDeg, underlying.rotate_deg),
+        rotate_x: get(MotionChannel::RotateX, underlying.rotate_x),
+        rotate_y: get(MotionChannel::RotateY, underlying.rotate_y),
+        translate_z: get(MotionChannel::TranslateZ, underlying.translate_z),
+        perspective: get(MotionChannel::Perspective, underlying.perspective).max(0.0),
         ..underlying
     }
 }

@@ -6,6 +6,7 @@ use std::cell::Cell;
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{TextAlign, TextContent, Typography};
+use nativeview_tables::transform::Mat4;
 
 use crate::{MAX_TREE_DEPTH, ResolvedTextStyle, TextMeasurer, resolve_inherited_text};
 
@@ -25,9 +26,12 @@ pub(crate) struct HitFrame {
     pub(crate) entry_offset: (f32, f32),
     pub(crate) scope_point: (f32, f32),
     pub(crate) own_offset: Option<(f32, f32)>,
+    pub(crate) child_mat: Mat4,
     pub(crate) depth: u16,
     pub(crate) checked_fg: bool,
     pub(crate) use_spatial: bool,
+    pub(crate) has_3d: bool,
+    pub(crate) own_hidden_backface: bool,
 }
 
 const EMPTY_HIT_FRAME: HitFrame = HitFrame {
@@ -40,9 +44,12 @@ const EMPTY_HIT_FRAME: HitFrame = HitFrame {
     entry_offset: (0.0, 0.0),
     scope_point: (0.0, 0.0),
     own_offset: None,
+    child_mat: Mat4::IDENTITY,
     depth: 0,
     checked_fg: false,
     use_spatial: false,
+    has_3d: false,
+    own_hidden_backface: false,
 };
 
 /// Reusable heap scratch for deep (> 64) hit-test stacks, clip chains, spatial-grid candidates,
@@ -515,5 +522,127 @@ mod tests {
         assert_eq!(scene.hit_test(&store, 25.0, 20.0), Some(under_btn));
         // Clicking over the explicit `PointerEvents::Auto` child hits `hud_btn`.
         assert_eq!(scene.hit_test(&store, 85.0, 85.0), Some(hud_btn));
+    }
+
+    #[test]
+    fn hit_test_3d_card_flip_unprojects_perspective_and_culls_hidden_backface() {
+        use nativeview_tables::tables::{BackfaceVisibility, Transform, TransformStyle};
+
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let (_stage, flipper, front_btn, back_btn) = {
+            let mut tx = store.tx();
+            let stage = tx.create();
+            tx.edit::<Layout>(stage)
+                .position(Position::Absolute)
+                .inset_left(Length::points(100.0))
+                .inset_top(Length::points(50.0))
+                .width(Length::points(200.0))
+                .height(Length::points(100.0));
+            tx.edit::<Transform>(stage).perspective(800.0);
+
+            let flipper = tx.create();
+            tx.edit::<Layout>(flipper)
+                .position(Position::Absolute)
+                .inset_left(Length::points(0.0))
+                .inset_top(Length::points(0.0))
+                .width(Length::points(200.0))
+                .height(Length::points(100.0));
+            tx.edit::<Transform>(flipper)
+                .transform_style(TransformStyle::Preserve3d)
+                .rotate_y(0.0);
+
+            let front = tx.create();
+            tx.edit::<Layout>(front)
+                .position(Position::Absolute)
+                .inset_left(Length::points(0.0))
+                .inset_top(Length::points(0.0))
+                .width(Length::points(200.0))
+                .height(Length::points(100.0));
+            tx.edit::<Transform>(front)
+                .backface_visibility(BackfaceVisibility::Hidden);
+
+            let front_btn = tx.create();
+            tx.edit::<Layout>(front_btn)
+                .position(Position::Absolute)
+                .inset_left(Length::points(20.0))
+                .inset_top(Length::points(20.0))
+                .width(Length::points(160.0))
+                .height(Length::points(60.0));
+            tx.edit::<Interaction>(front_btn)
+                .listeners(EventSet::one(InteractionEvent::Press));
+
+            let back = tx.create();
+            tx.edit::<Layout>(back)
+                .position(Position::Absolute)
+                .inset_left(Length::points(0.0))
+                .inset_top(Length::points(0.0))
+                .width(Length::points(200.0))
+                .height(Length::points(100.0));
+            tx.edit::<Transform>(back)
+                .rotate_y(180.0)
+                .backface_visibility(BackfaceVisibility::Hidden);
+
+            let back_btn = tx.create();
+            tx.edit::<Layout>(back_btn)
+                .position(Position::Absolute)
+                .inset_left(Length::points(20.0))
+                .inset_top(Length::points(20.0))
+                .width(Length::points(160.0))
+                .height(Length::points(60.0));
+            tx.edit::<Interaction>(back_btn)
+                .listeners(EventSet::one(InteractionEvent::Press));
+
+            tx.set_children(front, &[front_btn]);
+            tx.set_children(back, &[back_btn]);
+            // Note: `front` is AFTER `back` in DOM order so without backface culling `front` would
+            // ALWAYS win and steal clicks from `back`!
+            tx.set_children(flipper, &[back, front]);
+            tx.set_children(stage, &[flipper]);
+            tx.set_children(NodeId::ROOT, &[stage]);
+            tx.commit_into(&mut changes);
+            (stage, flipper, front_btn, back_btn)
+        };
+
+        let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+        scene.set_viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 });
+        assert!(scene.commit_frame(&store, &changes).layout_ran);
+
+        // At 0 deg: front faces viewer, back is backface-culled -> hits `front_btn`.
+        assert_eq!(scene.hit_test(&store, 200.0, 100.0), Some(front_btn));
+
+        // Rotate flipper to 45 deg: front is foreshortened horizontally (~cos(45)*100 = 70px from center).
+        {
+            let mut tx = store.tx();
+            tx.edit::<Transform>(flipper).rotate_y(45.0);
+            tx.commit_into(&mut changes);
+        }
+        scene.commit_frame(&store, &changes);
+        assert_eq!(scene.hit_test(&store, 200.0, 100.0), Some(front_btn));
+        // Right edge recedes in perspective so x=295 is now outside the projected card!
+        assert_eq!(scene.hit_test(&store, 295.0, 100.0), None);
+
+        // Rotate flipper to 90 deg: both faces are edge-on -> neither hits.
+        {
+            let mut tx = store.tx();
+            tx.edit::<Transform>(flipper).rotate_y(90.0);
+            tx.commit_into(&mut changes);
+        }
+        scene.commit_frame(&store, &changes);
+        assert_eq!(scene.hit_test(&store, 200.0, 100.0), None);
+
+        // Rotate flipper to 180 deg: front is backface-culled even though it is later in DOM order,
+        // and back (180 + 180 = 360 deg) faces viewer -> hits `back_btn`!
+        {
+            let mut tx = store.tx();
+            tx.edit::<Transform>(flipper).rotate_y(180.0);
+            tx.commit_into(&mut changes);
+        }
+        scene.commit_frame(&store, &changes);
+        assert_eq!(
+            scene.hit_test(&store, 200.0, 100.0),
+            Some(back_btn),
+            "flipped card's hidden front face must never steal clicks from visible back face"
+        );
     }
 }

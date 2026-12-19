@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use nativeview_engine::{
     FrameTickHook, NodePublishOverride, SlotWaker, ScenePublishOverrides, TickDemand, TickPriority, OVERRIDE_BACKGROUND,
-    OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_ROTATE_DEG,
-    OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y, OVERRIDE_TEXT_COLOR, OVERRIDE_TRANSLATE_X,
-    OVERRIDE_TRANSLATE_Y,
+    OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_PERSPECTIVE,
+    OVERRIDE_ROTATE_DEG, OVERRIDE_ROTATE_X, OVERRIDE_ROTATE_Y, OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y,
+    OVERRIDE_TEXT_COLOR, OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y, OVERRIDE_TRANSLATE_Z,
 };
 use nativeview_store::Transaction;
 
@@ -30,6 +30,10 @@ impl MotionChannel {
             Self::ScaleX => OVERRIDE_SCALE_X,
             Self::ScaleY => OVERRIDE_SCALE_Y,
             Self::RotateDeg => OVERRIDE_ROTATE_DEG,
+            Self::RotateX => OVERRIDE_ROTATE_X,
+            Self::RotateY => OVERRIDE_ROTATE_Y,
+            Self::TranslateZ => OVERRIDE_TRANSLATE_Z,
+            Self::Perspective => OVERRIDE_PERSPECTIVE,
             Self::Opacity => OVERRIDE_OPACITY,
             Self::BorderRadius => OVERRIDE_BORDER_RADIUS,
             Self::Background => OVERRIDE_BACKGROUND,
@@ -48,6 +52,10 @@ impl MotionChannel {
             Self::ScaleX => ov.transform.scale_x = value,
             Self::ScaleY => ov.transform.scale_y = value,
             Self::RotateDeg => ov.transform.rotate_deg = value,
+            Self::RotateX => ov.transform.rotate_x = value,
+            Self::RotateY => ov.transform.rotate_y = value,
+            Self::TranslateZ => ov.transform.translate_z = value,
+            Self::Perspective => ov.transform.perspective = value.max(0.0),
             Self::Opacity => ov.opacity = value.clamp(0.0, 1.0),
             Self::BorderRadius => ov.border_radius = value.max(0.0),
             Self::Background => ov.background = color,

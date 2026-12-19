@@ -150,13 +150,21 @@ pub enum MotionChannel {
     ScaleX = 7,
     /// Vertical scale factor.
     ScaleY = 8,
-    /// Clockwise rotation in degrees.
+    /// Clockwise Z-axis rotation in degrees.
     RotateDeg = 9,
+    /// 3D X-axis rotation in degrees (`rotateX`).
+    RotateX = 10,
+    /// 3D Y-axis rotation in degrees (`rotateY`).
+    RotateY = 11,
+    /// 3D Z-axis translation in logical px (`translateZ`).
+    TranslateZ = 12,
+    /// 3D perspective distance in logical px (`<= 0` disables perspective).
+    Perspective = 13,
 }
 
 impl MotionChannel {
     /// Every channel in word order.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 14] = [
         Self::Opacity,
         Self::Background,
         Self::BorderColor,
@@ -167,6 +175,10 @@ impl MotionChannel {
         Self::ScaleX,
         Self::ScaleY,
         Self::RotateDeg,
+        Self::RotateX,
+        Self::RotateY,
+        Self::TranslateZ,
+        Self::Perspective,
     ];
 
     /// Presence mask of every channel.
@@ -196,7 +208,11 @@ pub const TRANSFORM_CHANNEL_BITS: u16 = MotionChannel::TranslateX.bit()
     | MotionChannel::TranslateY.bit()
     | MotionChannel::ScaleX.bit()
     | MotionChannel::ScaleY.bit()
-    | MotionChannel::RotateDeg.bit();
+    | MotionChannel::RotateDeg.bit()
+    | MotionChannel::RotateX.bit()
+    | MotionChannel::RotateY.bit()
+    | MotionChannel::TranslateZ.bit()
+    | MotionChannel::Perspective.bit();
 
 /// One `@keyframes` step: an `offset` in `0.0..=1.0`, the optional easing of the segment that
 /// starts here, and any subset of channel values. Channels a step leaves unset interpolate
@@ -237,8 +253,16 @@ pub struct KeyframeStep {
     pub scale_x: Option<f32>,
     /// Vertical scale.
     pub scale_y: Option<f32>,
-    /// Clockwise rotation in degrees.
+    /// Clockwise Z-axis rotation in degrees.
     pub rotate_deg: Option<f32>,
+    /// 3D X-axis rotation in degrees (`rotateX`).
+    pub rotate_x: Option<f32>,
+    /// 3D Y-axis rotation in degrees (`rotateY`).
+    pub rotate_y: Option<f32>,
+    /// 3D Z-axis translation in logical px (`translateZ`).
+    pub translate_z: Option<f32>,
+    /// 3D perspective distance in logical px.
+    pub perspective: Option<f32>,
 }
 
 macro_rules! step_setters {
@@ -279,8 +303,16 @@ impl KeyframeStep {
         scale_x: f32,
         /// Sets the vertical scale.
         scale_y: f32,
-        /// Sets the rotation in degrees.
+        /// Sets the Z-axis rotation in degrees.
         rotate_deg: f32,
+        /// Sets the 3D X-axis rotation in degrees.
+        rotate_x: f32,
+        /// Sets the 3D Y-axis rotation in degrees.
+        rotate_y: f32,
+        /// Sets the 3D Z-axis translation in logical px.
+        translate_z: f32,
+        /// Sets the 3D perspective distance in logical px.
+        perspective: f32,
         /// Sets the easing of the segment starting at this step.
         easing: EasingCurve,
     );
@@ -322,6 +354,10 @@ impl KeyframeStep {
             MotionChannel::ScaleX => f(self.scale_x),
             MotionChannel::ScaleY => f(self.scale_y),
             MotionChannel::RotateDeg => f(self.rotate_deg),
+            MotionChannel::RotateX => f(self.rotate_x),
+            MotionChannel::RotateY => f(self.rotate_y),
+            MotionChannel::TranslateZ => f(self.translate_z),
+            MotionChannel::Perspective => f(self.perspective),
         }
     }
 
@@ -339,6 +375,10 @@ impl KeyframeStep {
             MotionChannel::ScaleX => self.scale_x = Some(f),
             MotionChannel::ScaleY => self.scale_y = Some(f),
             MotionChannel::RotateDeg => self.rotate_deg = Some(f),
+            MotionChannel::RotateX => self.rotate_x = Some(f),
+            MotionChannel::RotateY => self.rotate_y = Some(f),
+            MotionChannel::TranslateZ => self.translate_z = Some(f),
+            MotionChannel::Perspective => self.perspective = Some(f),
         }
     }
 }

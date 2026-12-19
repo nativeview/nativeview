@@ -237,6 +237,30 @@ pub trait NodeMotionExt: Sized {
         self.motion_bind(value, MotionChannel::RotateDeg)
     }
 
+    /// Drives 3D `rotate_x` (degrees) from `value`.
+    #[inline]
+    fn motion_rotate_x(self, value: MotionValue<f32>) -> Self {
+        self.motion_bind(value, MotionChannel::RotateX)
+    }
+
+    /// Drives 3D `rotate_y` (degrees) from `value`.
+    #[inline]
+    fn motion_rotate_y(self, value: MotionValue<f32>) -> Self {
+        self.motion_bind(value, MotionChannel::RotateY)
+    }
+
+    /// Drives 3D `translate_z` (logical px) from `value`.
+    #[inline]
+    fn motion_translate_z(self, value: MotionValue<f32>) -> Self {
+        self.motion_bind(value, MotionChannel::TranslateZ)
+    }
+
+    /// Drives 3D `perspective` (logical px) from `value`.
+    #[inline]
+    fn motion_perspective(self, value: MotionValue<f32>) -> Self {
+        self.motion_bind(value, MotionChannel::Perspective)
+    }
+
     /// Drives `opacity` (clamped to `0..=1`) from `value`.
     #[inline]
     fn motion_opacity(self, value: MotionValue<f32>) -> Self {

@@ -115,15 +115,7 @@ pub(crate) fn targets(store: &NodeStore) -> impl Fn(NodeId) -> NodeTargets + '_ 
                     .map_or(ColorRgba::BLACK, |t| t.color().into()),
                 ..VisualSnapshot::default()
             },
-            transform: t.map_or(Transform2D::IDENTITY, |t| Transform2D {
-                translate_x: t.translate_x(),
-                translate_y: t.translate_y(),
-                scale_x: t.scale_x(),
-                scale_y: t.scale_y(),
-                rotate_deg: t.rotate_deg(),
-                origin_x: t.origin_x(),
-                origin_y: t.origin_y(),
-            }),
+            transform: t.map_or(Transform2D::IDENTITY, Transform2D::from_ref),
             border_shape: v.as_ref().map_or(nativeview_store::ResourceId::NONE, |v| v.border_shape()),
             filter: v.as_ref().map_or(nativeview_store::ResourceId::NONE, |v| v.filter()),
             backdrop_filter: v.as_ref().map_or(nativeview_store::ResourceId::NONE, |v| v.backdrop_filter()),
