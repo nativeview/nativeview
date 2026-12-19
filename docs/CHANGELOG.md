@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Particle emitter (`nv.particles`) across all platforms
+
+- **Standalone capability module (`packages/modules/particles/`, `nativeview-particles`)**: added sparse `Particles` (`nv.particles`) `NvTable` and single-source `PARTICLES_POLICY` (`nv_policy!`) supporting `ParticleShape` (`Confetti`, `Circle`, `Star`, `Sparkle`, `Ring`), `EmitterShape` (`Point`, `Line`, `Rect`, `Circle`), `EmissionMode` (`Burst` via monotonic `burst_seq` or continuous `Stream` with `birth_rate`), physics parameters (`count`, `lifetime_ms`, `velocity`, `spread_deg`, `direction_deg`, `gravity`, `drag`, `spin_speed`, `scale`, `origin_x/y`), inline 6-color RGBA palette, and reduced-motion/pause/clip flags. Regenerated C/Swift/Java/Dart/TS ABI mirrors via `cargo xtask codegen abi`.
+- **Zero-allocation simulation core (`ParticlePool`) & `view!` presets**: fixed-capacity 512-particle inline pool seeded deterministically from `burst_seq`, guarded at 0 heap allocations per frame with `CountingAlloc`, returning `TickDemand::Idle` at rest (0 Hz), simulating gravity, exponential drag, 2D spin, 3D confetti tumble (`cos(tumble_phase)`), scale/alpha life curves, and reduced-motion stationary sparkle fade, with Criterion benchmarks for 256/512 particles and ergonomic `ParticleEmitter` (`PointerEvents::None` default) / `NodeParticlesExt` / `ParticleSpec::{confetti,sparkles,celebration_burst,coin_burst}`.
+- **All-platform rendering parity**:
+  - **Apple (iOS UIKit, macOS AppKit, SwiftUI)**: native `CAEmitterLayer` + multi-color `CAEmitterCell`s (`NvAppleParticlesView`, `NvParticlesOverlayComponent`) with cached 32×32 `CGImage` shape sprites, burst `birthRate` pulse, hit-test pass-through, and OS/flag reduced-motion fallback.
+  - **Skia**: `ParticlesSkiaSystem` (`SkiaPaintPhase::Foreground`, `CoalescedWake`, 0 Hz at rest, `CountingAlloc == 0` warm draw).
+  - **Web**: `ParticlesWebSystem` mounting a non-interactive `<canvas data-nv-decoration>` overlay (`pointer-events: none`), DPR scaling, `prefers-reduced-motion`, and shared `rAF` active only while particles are live (0 Hz at rest).
+  - **Android Views & Jetpack Compose**: shared zero-alloc JVM `ParticlePool`, `NvParticlesView` (`Canvas`, touch pass-through), and `NvParticlesComposeComponent` (`Canvas` with `withFrameNanos` only while active).
+  - **Flutter**: pure-Dart typed-data `ParticlePool` and `NvParticlesTablePainter` (0 Hz at rest).
+  - **Windows Direct2D, GTK4, Qt 6, TUI**: shared C++20 `ParticlePool` wired to Direct2D `WinPaintComponent`, GTK4 `GtkPaintComponent`, Qt 6 `QtPaintComponent`, and `ParticlesTuiSystem` Unicode/Braille confetti cells.
+- **Kitchen Sink & docs**: added `ParticlesCard` in `examples/kitchen-sink` (`examples/kitchen-sink/src/sections/effects/particles.rs`) with Confetti Burst, Sparkles, Coin Burst, Continuous Stream toggle, Reduced Motion toggle, burst counter, and an interactive pass-through click target underneath the emitter overlay; added `packages/modules/particles/docs/getting-started.mdx`.
+
 ## Angular drag, headless `rotary_dial`, and styled `RotaryDial`
 
 - **Zero-allocation `AngularDrag` primitive (`nativeview-gestures`)**: added `AngularDrag`, `AngularDragConfig`, `AngularPivot`, `AngularBounds`, `AngularDetents`, `AngularDragSample`, and `view!` integration (`AngularDragModifier` / `NodeAngularDragExt::on_angular_drag`). Supports center-relative polar geometry (`atan2`), continuous `±π` angle unwrapping (`angle_rad`, `delta_rad`, `wrapped_angle_rad`, `turns`, `radius`), center dead-zone filtering (`min_radius`), bounded Apple rubber-band overscroll with `SpringState` rebound, unbounded multi-turn `DecayState` inertial coasting with velocity-projected detent settling (`detent_crossed` ticks), `prefers-reduced-motion` instant snapping, `CountingAlloc` zero-allocation guards, and Criterion benchmarks.

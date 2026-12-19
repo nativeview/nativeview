@@ -30,6 +30,7 @@ web = [
     "dep:nativeview-image-web",
     "dep:nativeview-linking-web",
     "dep:nativeview-motion-web",
+    "dep:nativeview-particles-web",
     "dep:nativeview-progress-web",
     "dep:nativeview-segmented-control-web",
     "dep:nativeview-select-web",
@@ -57,6 +58,8 @@ nativeview-glass-web = { workspace = true, optional = true }
 nativeview-image-web = { workspace = true, optional = true }
 nativeview-linking-web = { workspace = true, optional = true }
 nativeview-motion-web = { workspace = true, optional = true }
+nativeview-particles = { workspace = true, features = ["view"] }
+nativeview-particles-web = { workspace = true, optional = true }
 nativeview-progress-web = { workspace = true, optional = true }
 nativeview-segmented-control-web = { workspace = true, optional = true }
 nativeview-select-web = { workspace = true, optional = true }
@@ -115,6 +118,8 @@ nativeview-date-picker-skia = { workspace = true }
 nativeview-date-picker-web = { workspace = true }
 nativeview-glass-skia = { workspace = true }
 nativeview-glass-web = { workspace = true }
+nativeview-particles-skia = { workspace = true }
+nativeview-particles-web = { workspace = true }
 nativeview-image-skia = { workspace = true }
 nativeview-image-web = { workspace = true }
 nativeview-linking-web = { workspace = true }

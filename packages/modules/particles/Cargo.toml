@@ -9,13 +9,14 @@ publish = false
 [features]
 default = []
 # Opt-in `nativeview-view` modifiers (`NodeParticlesExt`, `ParticleEmitter`).
-view = ["dep:nativeview-view", "dep:nativeview-reactive", "dep:nativeview-tables"]
+view = ["dep:nativeview-view", "dep:nativeview-reactive", "dep:nativeview-tables", "dep:nativeview-style"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-engine = { workspace = true, default-features = false }
 nativeview-reactive = { workspace = true, optional = true }
 nativeview-store = { workspace = true }
+nativeview-style = { workspace = true, optional = true }
 nativeview-tables = { workspace = true, optional = true }
 nativeview-view = { workspace = true, optional = true }
 

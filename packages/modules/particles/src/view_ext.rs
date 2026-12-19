@@ -3,6 +3,7 @@
 //! default so overlays never block taps or clicks underneath).
 
 use nativeview_store::NodeId;
+use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{Interaction, PointerEvents};
 use nativeview_view::{
     component, table_cleanup, table_effect, IntoProp, Modifier, ModifierList, MountCx, Node, Prop,
@@ -86,20 +87,30 @@ impl Modifier for HitTestModifier {
 #[component]
 pub fn ParticleEmitter(
     #[prop(default = ParticleSpec::confetti())] spec: Prop<ParticleSpec>,
-    #[prop(default)] burst_seq: Option<Prop<u32>>,
+    #[prop(default = 0u32)] burst_seq: Prop<u32>,
     #[prop(default = PointerEvents::None)] hit_test: PointerEvents,
+    #[prop(default)] test_id: Option<&'static str>,
+    #[prop(default)] style: Option<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
     let spec = spec.into_copy();
-    let burst_seq = burst_seq.map(Prop::into_copy);
-    Node::new()
+    let burst_seq = burst_seq.into_copy();
+    let mut node = Node::new()
         .with(with)
         .with(HitTestModifier(hit_test))
         .particles(move || {
             let mut s = spec.get();
-            if let Some(seq) = burst_seq.as_ref() {
-                s = s.burst_seq(seq.get());
+            let seq = burst_seq.get();
+            if seq > s.burst_seq {
+                s = s.burst_seq(seq);
             }
             Some(s)
-        })
+        });
+    if let Some(st) = style {
+        node = node.style(st);
+    }
+    if let Some(tid) = test_id {
+        node = node.test_id(tid);
+    }
+    node
 }

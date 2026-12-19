@@ -1,0 +1,96 @@
+---
+title: "Particles"
+description: "Declarative confetti, sparkle, and celebration bursts via nv.particles."
+---
+
+`nativeview-particles` adds a declarative `nv.particles` table and `ParticleEmitter` view component for celebration bursts, sparkles, and continuous ambient streams.
+
+## One-shot bursts
+
+Mount `ParticleEmitter` over a stage container and increment a monotonic `burst_seq` counter whenever you want to fire a burst. Because `ParticleEmitter` sets `PointerEvents::None` by default, taps and clicks pass through to controls underneath the overlay.
+
+```rust
+use nativeview_abi::Dimension;
+use nativeview_particles::{ParticleEmitter, ParticleSpec};
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_ui::{Button, ButtonVariant};
+use nativeview_view::{view, View};
+
+pub fn celebration_stage() -> impl View {
+    let burst_seq = LocalSignal::new(0u32);
+
+    view! {
+        Node(style: TypedStyle::new().position_relative().width_pct(100.0).height_px(220.0)) {
+            Button(
+                variant: ButtonVariant::Primary,
+                on_press: move |()| burst_seq.set(burst_seq.get().saturating_add(1)),
+            ) {
+                Text("Celebrate")
+            }
+            ParticleEmitter(
+                spec: ParticleSpec::confetti(),
+                burst_seq: move || burst_seq.get(),
+                style: Some(
+                    TypedStyle::new()
+                        .position_absolute()
+                        .inset_top(Dimension::Points(0.0))
+                        .inset_right(Dimension::Points(0.0))
+                        .inset_bottom(Dimension::Points(0.0))
+                        .inset_left(Dimension::Points(0.0)),
+                ),
+            )
+        }
+    }
+}
+```
+
+## Presets and customization
+
+Four presets cover common effects, and every parameter can be customized with fluent builder methods:
+
+- `ParticleSpec::confetti()` — tumbling rectangular confetti ribbons launched upward from a horizontal line with gravity and air drag.
+- `ParticleSpec::sparkles()` — four-point sparkles drifting across a circular region.
+- `ParticleSpec::celebration_burst()` — 360-degree star burst from the center point.
+- `ParticleSpec::coin_burst()` — metallic gold discs arcing upward under heavier gravity.
+
+```rust
+use nativeview_abi::ColorRgba;
+use nativeview_particles::{EmissionMode, EmitterShape, ParticleShape, ParticleSpec};
+
+let custom = ParticleSpec::confetti()
+    .shape(ParticleShape::Star)
+    .emitter_shape(EmitterShape::Rect)
+    .mode(EmissionMode::Stream)
+    .birth_rate(20.0)
+    .lifetime_ms(1400)
+    .velocity(280.0)
+    .gravity(320.0)
+    .drag(1.1)
+    .spin_speed(200.0)
+    .scale(1.1)
+    .colors(&[
+        ColorRgba::rgb(250, 204, 21),
+        ColorRgba::rgb(56, 189, 248),
+        ColorRgba::rgb(244, 63, 94),
+    ]);
+```
+
+You can also attach `nv.particles` to any `Node` directly using `NodeParticlesExt::particles`.
+
+## Reduced motion and idle power
+
+- **Reduced motion**: call `.reduced_motion(true)` on `ParticleSpec` (or rely on OS/browser reduced-motion preferences on Apple, Web, Android, and Flutter). Reduced-motion mode caps burst count and replaces high-velocity ballistic motion with stationary sparkles that fade in and out gently.
+- **0 Hz at rest**: when all burst particles have expired and `mode` is `EmissionMode::Burst`, `ParticlePool::tick_demand()` returns `TickDemand::Idle`, and every host stops scheduling animation frames (`rAF`, VSync wakes, `Choreographer`, `withFrameNanos`, `SchedulerBinding`, and `CAEmitterLayer.birthRate = 0`).
+
+## Platform rendering
+
+| Platform | Implementation |
+| --- | --- |
+| iOS UIKit, macOS AppKit, SwiftUI | Native `CAEmitterLayer` + `CAEmitterCell` (`NvAppleParticlesView`, `NvParticlesOverlayComponent`) |
+| Skia | `ParticlesSkiaSystem` (`SkiaPaintPhase::Foreground`, `CoalescedWake`) |
+| Web | `ParticlesWebSystem` Canvas2D overlay (`pointer-events: none`, DPR-scaled, on-demand `rAF`) |
+| Android Views & Jetpack Compose | Shared JVM `ParticlePool`, `NvParticlesView` (`Canvas`), `NvParticlesComposeComponent` (`withFrameNanos`) |
+| Flutter | `NvParticlesTablePainter` with typed-data `ParticlePool` |
+| Windows Direct2D, GTK4, Qt 6 | Shared C++20 `ParticlePool` wired to Direct2D, `GtkSnapshot`/Cairo, and `QPainter` |
+| TUI | `ParticlesTuiSystem` rendering Unicode confetti and sparkle glyphs |
