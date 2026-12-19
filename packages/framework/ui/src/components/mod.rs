@@ -301,9 +301,11 @@ pub use theme_studio::ThemeStudio;
 #[cfg(feature = "button")]
 pub use tabs::{TabList, TabListVariant, TabPanel, TabTrigger, TabsRoot};
 #[cfg(feature = "overlays")]
+pub use feedback::island_toast::IslandToastViewport;
+#[cfg(feature = "overlays")]
 pub use toast::{
-    use_toast, ToastController, ToastItem, ToastLive, ToastOptions, ToastProvider, ToastQueue,
-    ToastVariant, ToastViewport,
+    use_toast, ToastAction, ToastController, ToastItem, ToastLive, ToastMeta, ToastOptions,
+    ToastPresentation, ToastProvider, ToastQueue, ToastSurface, ToastVariant, ToastViewport,
 };
 #[cfg(feature = "virtual-list")]
 pub use tree_view::TreeView;

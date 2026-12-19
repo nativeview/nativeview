@@ -116,6 +116,51 @@ pub fn InspectorScreen() -> impl View {
 - **Detents & interactive drag**: Configure `detents` with `SheetDetent::{FitContent, Px(f32), Fraction(f32), Peek, Half, Full}`. Dragging along the edge axis supports velocity projection, rubber-banding past the open limit, and inner-scroll handoff.
 - **Presenter & reduced motion**: `PresenterEffectConfig` configures `scale`, `translate_px`, `corner_radius_px`, `dim_alpha`, `blur_px`, and stacked sheet depth. Under `prefers-reduced-motion`, slide and presenter scaling are replaced by an opacity cross-fade.
 
+## Display Cutout Geometry & Island Toasts (`DisplayCutout`, `IslandToastViewport`)
+
+Read exact window-local hardware cutout bounds (`DisplayCutout`, `DisplayCutoutKind::{None, DynamicIsland, Notch, PunchHole, Waterfall}`, `NvDisplayCutoutRect`) with `use_display_cutout()` (respects `TraitScope` overrides for desktop/web simulation) or `use_window_display_cutout()` (raw OS geometry).
+
+`ToastProvider` supports `ToastPresentation::{Corner, Island, Adaptive}` over the same `use_toast()` queue and `ToastOptions` API (`.with_action(...)`, `.with_surface(ToastSurface::{Auto, Opaque, Glass})`, `.with_glass()`), or mount `IslandToastViewport` directly:
+
+```rust
+use nativeview_ui::prelude::*;
+use nativeview_view::{component, view, View};
+
+#[component]
+pub fn CutoutToastDemo() -> impl View {
+    view! {
+        ToastProvider(presentation: ToastPresentation::Adaptive) {
+            TriggerRow()
+        }
+    }
+}
+
+#[component]
+fn TriggerRow() -> impl View {
+    let toast = use_toast();
+    let cutout = use_display_cutout();
+
+    view! {
+        Col(gap: 8.0) {
+            Text(format!("Cutout: {}", cutout.kind.label()))
+            Button(on_press: move |()| {
+                toast.push(
+                    ToastOptions::new("Sync Complete")
+                        .with_description("Snapshot persisted.")
+                        .with_variant(ToastVariant::Success)
+                        .with_action("Undo", move |()| {}),
+                );
+            }) {
+                Text("Show Island Toast")
+            }
+        }
+    }
+}
+```
+
+- **Cutout anchoring**: On Dynamic Island displays, `IslandToastViewport` anchors to the exact hardware pill rect and springs open with content padded below the camera area; on top-notch displays (iPhone Notch and MacBook Pro camera notch), it emerges from and drops below the notch lip; on Android punch-hole or un-notched displays, it floats at top-center while shifting below any intersecting cutout rect.
+- **Interactions & accessibility**: Supports swipe-up and tap-to-dismiss with spring velocity, hover/focus/drag auto-dismiss pausing, velocity-preserving mid-flight retargeting when a new toast arrives, `prefers-reduced-motion` in-place cross-fade, optional Liquid Glass (`ToastSurface::Glass` or `ChromeMaterial::Glass`), and `role="status"` / `aria-live="polite"` (or `role="alert"` / `aria-live="assertive"` for `ToastVariant::Danger`).
+
 ## Keyboard Accessibility: `FocusTrap` & `RovingFocus`
 
 `packages/framework/ui/src/focus.rs` ships pure-Rust keyboard focus managers that work identically on Skia, AppKit, Win32, GTK4, Qt 6, and Web:

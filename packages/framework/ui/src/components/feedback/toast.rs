@@ -2,9 +2,12 @@
 //! `ToastViewport`) composed directly over [`nativeview_primitives::toast`].
 
 use nativeview_abi::Dimension;
-use nativeview_interop::traits::{use_trait, SizeClass};
+use nativeview_interop::traits::{use_trait, HostToolkit, SizeClass};
 use nativeview_primitives::toast as prim_toast;
-use nativeview_reactive::{provide_context, try_use_context, untrack, ReadSignal};
+use nativeview_reactive::{
+    create_effect, on_cleanup, provide_context, try_use_context, untrack, Callback, ReadSignal,
+    StoredValue, Task,
+};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::{RowPatch, StylePatchExt};
@@ -12,6 +15,8 @@ use nativeview_view::{
     component, AnyView, For, Node, OptProp, OptTextProp, Prop, Show, Text, View,
 };
 
+use super::island_toast::IslandToastViewport;
+use crate::components::layout::safe_area::use_display_cutout;
 use crate::recipes::{
     merge_slot_and_class, try_use_recipe_theme, ToastRecipe, ToastRecipeProps, ToastSlots,
 };
@@ -31,13 +36,77 @@ pub enum ToastVariant {
     Danger,
 }
 
+/// Visual material surface for a toast item (especially [`IslandToastViewport`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToastSurface {
+    /// Automatically chooses obsidian pill on Dynamic Island / notch or honors `ChromeMaterial`.
+    #[default]
+    Auto,
+    /// Solid high-contrast opaque surface.
+    Opaque,
+    /// Translucent Liquid Glass (`nv.glass`) material.
+    Glass,
+}
+
+/// Presentation layout used by [`ToastProvider`] when `render_viewport` is `true`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToastPresentation {
+    /// Traditional corner stack ([`ToastViewport`]).
+    #[default]
+    Corner,
+    /// Cutout-anchored spring-morphing capsule ([`IslandToastViewport`]).
+    Island,
+    /// Uses [`IslandToastViewport`] whenever a hardware cutout is active or on compact viewports,
+    /// and [`ToastViewport`] on un-notched desktop viewports.
+    Adaptive,
+}
+
+/// Optional interactive action button attached to a toast notification.
+#[derive(Clone)]
+pub struct ToastAction {
+    /// Short action button label (e.g. `"Undo"`, `"Retry"`, `"Open"`).
+    pub label: String,
+    /// Callback invoked when the user presses the action button.
+    pub on_action: Callback<()>,
+    /// Whether pressing the action button also dismisses the toast (default `true`).
+    pub dismiss_on_press: bool,
+}
+
+impl std::fmt::Debug for ToastAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ToastAction")
+            .field("label", &self.label)
+            .field("dismiss_on_press", &self.dismiss_on_press)
+            .finish()
+    }
+}
+
+impl PartialEq for ToastAction {
+    fn eq(&self, other: &Self) -> bool {
+        self.label == other.label && self.dismiss_on_press == other.dismiss_on_press
+    }
+}
+
+impl Eq for ToastAction {}
+
+/// Styled metadata carried by each [`ToastItem`] in [`ToastQueue`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ToastMeta {
+    /// Visual severity variant.
+    pub variant: ToastVariant,
+    /// Visual surface material (`Auto`, `Opaque`, `Glass`).
+    pub surface: ToastSurface,
+    /// Optional interactive action button.
+    pub action: Option<ToastAction>,
+}
+
 /// ARIA live region politeness level for a toast item (unified with
 /// [`nativeview_primitives::toast::ToastPriority`]).
 pub type ToastLive = prim_toast::ToastPriority;
 
 /// Active toast entry stored in [`ToastQueue`] (unified with
 /// [`nativeview_primitives::toast::ToastRecord`]).
-pub type ToastItem = prim_toast::ToastRecord<ToastVariant>;
+pub type ToastItem = prim_toast::ToastRecord<ToastMeta>;
 
 /// Options used to enqueue a toast notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +117,10 @@ pub struct ToastOptions {
     pub description: Option<String>,
     /// Visual severity variant.
     pub variant: ToastVariant,
+    /// Visual surface material (`Auto`, `Opaque`, `Glass`).
+    pub surface: ToastSurface,
+    /// Optional interactive action button (`"Undo"`, `"Retry"`, etc.).
+    pub action: Option<ToastAction>,
     /// Optional explicit ARIA live politeness override.
     pub live: Option<ToastLive>,
     /// Auto-dismiss duration in milliseconds (`None` = sticky until dismissed).
@@ -61,6 +134,8 @@ impl ToastOptions {
             title: title.into(),
             description: None,
             variant: ToastVariant::Info,
+            surface: ToastSurface::Auto,
+            action: None,
             live: None,
             duration_ms: Some(prim_toast::DEFAULT_TOAST_DURATION_MS),
         }
@@ -75,6 +150,32 @@ impl ToastOptions {
     /// Sets the visual [`ToastVariant`].
     pub fn with_variant(mut self, variant: ToastVariant) -> Self {
         self.variant = variant;
+        self
+    }
+
+    /// Sets the visual [`ToastSurface`] (`Auto`, `Opaque`, or `Glass`).
+    pub fn with_surface(mut self, surface: ToastSurface) -> Self {
+        self.surface = surface;
+        self
+    }
+
+    /// Enables translucent Liquid Glass (`nv.glass`) material for this toast.
+    pub fn with_glass(mut self) -> Self {
+        self.surface = ToastSurface::Glass;
+        self
+    }
+
+    /// Attaches an interactive action button to this toast.
+    pub fn with_action(
+        mut self,
+        label: impl Into<String>,
+        on_action: impl Into<Callback<()>>,
+    ) -> Self {
+        self.action = Some(ToastAction {
+            label: label.into(),
+            on_action: on_action.into(),
+            dismiss_on_press: true,
+        });
         self
     }
 
@@ -97,13 +198,24 @@ impl ToastOptions {
             ToastVariant::Info | ToastVariant::Success | ToastVariant::Warning => ToastLive::Polite,
         })
     }
+
+    #[inline]
+    fn into_meta(self) -> (String, Option<String>, ToastLive, Option<u64>, ToastMeta) {
+        let priority = self.resolved_priority();
+        let meta = ToastMeta {
+            variant: self.variant,
+            surface: self.surface,
+            action: self.action,
+        };
+        (self.title, self.description, priority, self.duration_ms, meta)
+    }
 }
 
 /// Pure, deterministic toast queue state machine backed by
 /// [`nativeview_primitives::toast::ToastQueue`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ToastQueue {
-    inner: prim_toast::ToastQueue<ToastVariant>,
+    inner: prim_toast::ToastQueue<ToastMeta>,
 }
 
 impl ToastQueue {
@@ -146,14 +258,9 @@ impl ToastQueue {
 
     /// Enqueues a toast and returns its monotonic ID. Drops oldest entries beyond `max_visible`.
     pub fn push(&mut self, opts: ToastOptions) -> u64 {
-        let priority = opts.resolved_priority();
-        self.inner.push_record(
-            opts.title,
-            opts.description,
-            priority,
-            opts.duration_ms,
-            opts.variant,
-        )
+        let (title, description, priority, duration_ms, meta) = opts.into_meta();
+        self.inner
+            .push_record(title, description, priority, duration_ms, meta)
     }
 
     /// Dismisses a toast by ID, returning `true` if removed.
@@ -179,20 +286,15 @@ impl ToastQueue {
 /// backed directly by [`nativeview_primitives::toast::ToastController`].
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ToastController {
-    inner: prim_toast::ToastController<ToastVariant>,
+    inner: prim_toast::ToastController<ToastMeta>,
 }
 
 impl ToastController {
     /// Enqueues a toast with full [`ToastOptions`] and returns its ID.
     pub fn push(&self, opts: ToastOptions) -> u64 {
-        let priority = opts.resolved_priority();
-        self.inner.push_with_meta(
-            opts.title,
-            opts.description,
-            priority,
-            opts.duration_ms,
-            opts.variant,
-        )
+        let (title, description, priority, duration_ms, meta) = opts.into_meta();
+        self.inner
+            .push_with_meta(title, description, priority, duration_ms, meta)
     }
 
     /// Enqueues an informational toast and returns its ID.
@@ -213,6 +315,18 @@ impl ToastController {
     /// Enqueues a danger/error toast and returns its ID.
     pub fn danger(&self, title: impl Into<String>) -> u64 {
         self.push(ToastOptions::new(title).with_variant(ToastVariant::Danger))
+    }
+
+    /// Schedules `opts` to be pushed after `delay_ms` milliseconds on the reactive timer driver
+    /// (useful for mid-flight spring retargeting demos and deferred confirmations).
+    pub fn push_after_ms(&self, delay_ms: u32, opts: ToastOptions) {
+        let ctrl = *self;
+        let _ = nativeview_reactive::spawn(async move {
+            nativeview_timer::sleep_ms(delay_ms).await;
+            if ctrl.inner.is_alive() {
+                let _ = ctrl.push(opts);
+            }
+        });
     }
 
     /// Dismisses the toast matching `id`, returning `true` if removed.
@@ -264,11 +378,14 @@ impl ToastController {
     }
 }
 
-/// Provides a [`ToastController`] context and optionally renders [`ToastViewport`].
+/// Provides a [`ToastController`] context and optionally renders [`ToastViewport`] or
+/// [`IslandToastViewport`] (selected via `presentation`).
 #[component]
 pub fn ToastProvider(
     #[prop(default = 5)] max_visible: usize,
     #[prop(default = true)] render_viewport: bool,
+    #[prop(default)] presentation: Prop<ToastPresentation>,
+    #[prop(default = true)] auto_dismiss: bool,
     #[prop(default)] test_id: OptTextProp,
     children: AnyView,
 ) -> impl View {
@@ -276,9 +393,78 @@ pub fn ToastProvider(
         inner: prim_toast::ToastController::new(max_visible),
     };
     provide_context(ctrl);
+    let pres_copy = presentation.into_copy();
+
+    // Live auto-dismiss timer loop (respects hover/focus/drag pause, no-op in headless tests).
+    if auto_dismiss {
+        let timer_task = StoredValue::new(Option::<Task>::None);
+        on_cleanup(move || {
+            if let Some(t) = timer_task.try_write(Option::take).ok().flatten() {
+                t.cancel();
+            }
+        });
+        create_effect(move || {
+            let is_live = use_trait::<HostToolkit>() != HostToolkit::Headless;
+            let has_timed = ctrl.items().iter().any(|it| it.duration_ms.is_some());
+            if !is_live || !has_timed {
+                if let Some(t) = timer_task.try_write(Option::take).ok().flatten() {
+                    t.cancel();
+                }
+                return;
+            }
+            if timer_task.try_with(|t| t.is_some()).unwrap_or(false) {
+                return;
+            }
+            let task = nativeview_reactive::spawn(async move {
+                loop {
+                    nativeview_timer::sleep_ms(100).await;
+                    if !ctrl.inner.is_alive() {
+                        break;
+                    }
+                    let _ = ctrl.tick(100);
+                    let still_timed = untrack(|| {
+                        ctrl.items().iter().any(|it| it.duration_ms.is_some())
+                    });
+                    if !still_timed {
+                        break;
+                    }
+                }
+                let _ = timer_task.try_write(|slot| slot.take());
+            });
+            let _ = timer_task.try_write(|slot| *slot = task);
+        });
+    }
 
     let viewport = if render_viewport {
-        Some(ToastViewport::builder().test_id(test_id).build())
+        let tid_init = untrack(|| test_id.get()).map(std::borrow::Cow::into_owned);
+        let tid_island = tid_init.clone();
+        let use_island = move || match pres_copy.get() {
+            ToastPresentation::Corner => false,
+            ToastPresentation::Island => true,
+            ToastPresentation::Adaptive => {
+                use_display_cutout().has_cutout()
+                    || matches!(use_trait::<SizeClass>(), SizeClass::Compact)
+            }
+        };
+        Some((
+            Show::new(
+                move || !use_island(),
+                move || {
+                    let mut b = ToastViewport::builder();
+                    if let Some(t) = tid_init.clone() {
+                        b = b.test_id(t);
+                    }
+                    b.build()
+                },
+            ),
+            Show::new(use_island, move || {
+                let mut b = IslandToastViewport::builder();
+                if let Some(t) = tid_island.clone() {
+                    b = b.test_id(t);
+                }
+                b.build()
+            }),
+        ))
     } else {
         None
     };
@@ -344,7 +530,8 @@ pub fn ToastViewport(
                 move |item_sig: ReadSignal<ToastItem>| {
                     let item = item_sig.peek();
                     let id = item.id;
-                    let variant = item.meta;
+                    let variant = item.meta.variant;
+                    let action = item.meta.action.clone();
                     let priority = item.priority;
                     let toast_tid = format!("{base_id_items}-item-{id}");
                     let dismiss_tid = format!("{base_id_items}-dismiss-{id}");
@@ -382,6 +569,9 @@ pub fn ToastViewport(
                                 })
                         }));
 
+                    let sdism_act_base = sdism_row.clone();
+                    let sdism_lbl_act_base = sdism_lbl_row.clone();
+
                     let dismiss_btn = prim_toast::Close::builder()
                         .toast_id(id)
                         .on_dismiss(move |tid| {
@@ -405,13 +595,42 @@ pub fn ToastViewport(
                         ))
                         .build();
 
+                    let action_btn = action.map(|act| {
+                        let action_tid = format!("{base_id_items}-action-{id}");
+                        let sdism_act = sdism_act_base.clone();
+                        let sdism_lbl_act = sdism_lbl_act_base.clone();
+                        prim_toast::Action::builder()
+                            .toast_id(id)
+                            .dismiss_on_press(act.dismiss_on_press)
+                            .on_action(act.on_action)
+                            .on_dismiss(move |tid| {
+                                let _ = ctrl.dismiss(tid);
+                            })
+                            .test_id(action_tid)
+                            .class(Prop::Derived(Box::new(move || {
+                                resolve_toast(&item_props())
+                                    .dismiss
+                                    .merge(sdism_act.clone())
+                            })))
+                            .children(AnyView::new(
+                                Text(act.label)
+                                    .data_slot("toast-action-label")
+                                    .class(move || {
+                                        resolve_toast(&item_props())
+                                            .dismiss_label
+                                            .merge(sdism_lbl_act.clone())
+                                    }),
+                            ))
+                            .build()
+                    });
+
                     prim_toast::Root::builder()
                         .priority(priority)
                         .test_id(toast_tid)
                         .class(Prop::Derived(Box::new(move || {
                             resolve_toast(&item_props()).item.merge(si_row.clone())
                         })))
-                        .children(AnyView::new((body_col, dismiss_btn)))
+                        .children(AnyView::new((body_col, action_btn, dismiss_btn)))
                         .build()
                 },
             );
