@@ -10,7 +10,10 @@ import 'package:flutter/rendering.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'scene_style.dart';
+import 'scene_transform_3d.dart';
 import 'scene_tree.dart' show NvSceneResources;
+
+export 'scene_transform_3d.dart';
 
 /// 2D affine surface matrix `[a, b, c, d, tx, ty]` (`x' = a*x + c*y + tx`, `y' = b*x + d*y + ty`).
 typedef NvAffine2D = ({double a, double b, double c, double d, double tx, double ty});
@@ -71,8 +74,13 @@ Rect nvTransformRectBounds(NvAffine2D m, Rect r) {
   );
 }
 
-/// Inverse-maps [point] through node [row]'s transform for [rect], or `null` when singular.
+/// Inverse-maps [point] through node [row]'s 2D or 3D transform for [rect], or `null` when singular.
 Offset? nvInverseTransformPoint(TableReader tf, int row, Rect rect, Offset point) {
+  if (nvTransformHas3D(tf, row)) {
+    final m = nvSurfaceTransformMatrix3D(tf, row, rect);
+    if (nvTransformBackfaceHidden(tf, row) && nvMat4IsBackface(m, rect.center.dx, rect.center.dy)) return null;
+    return nvMat4Unproject2D(m, point);
+  }
   final m = nvSurfaceTransformMatrix(tf, row, rect);
   final det = m.a * m.d - m.b * m.c;
   if (!det.isFinite || det.abs() < 1e-8) return null;

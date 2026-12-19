@@ -14,10 +14,15 @@ const _blue = (0, 0, 255, 255);
 
 void _fill(SceneBuilder b, int node, int color) => b.bits(visualShape, node, VisualTable.background, color);
 
-Future<Uint8List> _paint(SceneBuilder b, {Map<int, (Key64, Uint8List)> payloads = const <int, (Key64, Uint8List)>{}}) {
+Future<Uint8List> _paint(
+  SceneBuilder b, {
+  Map<int, (Key64, Uint8List)> payloads = const <int, (Key64, Uint8List)>{},
+  int width = 100,
+  int height = 100,
+}) {
   final painter = NvScenePainter();
   final res = InMemorySceneResources(payloads);
-  return rasterize(100, 100, (canvas) => painter.paint(canvas, b.tree(), Offset.zero, resources: res));
+  return rasterize(width, height, (canvas) => painter.paint(canvas, b.tree(), Offset.zero, resources: res));
 }
 
 final class _KeyFakeController extends ChangeNotifier implements NvCanvasController {
@@ -460,6 +465,57 @@ void main() {
       expect(s2.transform, isNotNull, reason: 'ancestor scale attaches affine transform to snapshot');
       expect(s2.transform!.a, closeTo(2.0, 1e-5));
       expect(s2.transform!.d, closeTo(2.0, 1e-5));
+    });
+
+    test('3D card flip perspective foreshortening, backface culling, and projective hit-testing', () async {
+      Future<(int red, int blue, int leftH, int rightH, int? hitId, int frontId, int backId)> runFlip(
+          double angle) async {
+        final b = SceneBuilder();
+        final root = b.node(const Rect.fromLTWH(0, 0, 200, 160));
+        final stage = b.node(const Rect.fromLTWH(40, 30, 120, 100), parent: root);
+        final card = b.node(const Rect.fromLTWH(40, 30, 120, 100), parent: stage);
+        final front = b.node(const Rect.fromLTWH(40, 30, 120, 100), parent: card);
+        final back = b.node(const Rect.fromLTWH(40, 30, 120, 100), parent: card);
+        _fill(b, root, packRgba(255, 255, 255));
+        _fill(b, front, packRgba(220, 30, 30));
+        _fill(b, back, packRgba(30, 80, 220));
+        b
+          ..f32(transformShape, stage, TransformTable.perspective, 400)
+          ..f32(transformShape, card, TransformTable.rotateY, angle)
+          ..bits(transformShape, card, TransformTable.transformStyle, NvTransformStyle.preserve3d)
+          ..bits(transformShape, front, TransformTable.backfaceVisibility, NvBackfaceVisibility.hidden)
+          ..f32(transformShape, back, TransformTable.rotateY, 180)
+          ..bits(transformShape, back, TransformTable.backfaceVisibility, NvBackfaceVisibility.hidden);
+        final px = await _paint(b, width: 200, height: 160);
+        var red = 0, blue = 0, leftH = 0, rightH = 0;
+        for (var y = 0; y < 160; y++) {
+          for (var x = 0; x < 200; x++) {
+            final p = pixelAt(px, 200, x, y);
+            final isRed = p.$1 > 180 && p.$2 < 80 && p.$3 < 80;
+            final isBlue = p.$3 > 180 && p.$1 < 80 && p.$2 < 120;
+            if (isRed) red++;
+            if (isBlue) blue++;
+            if (x == 65 && (isRed || isBlue)) leftH++;
+            if (x == 135 && (isRed || isBlue)) rightH++;
+          }
+        }
+        final tree = b.tree();
+        final hitIdx = tree.deepestAt(const Offset(100, 80), (idx) => idx == front || idx == back);
+        return (red, blue, leftH, rightH, hitIdx, front, back);
+      }
+
+      final at0 = await runFlip(0);
+      expect(at0.$1 > 2000 && at0.$2 == 0, isTrue, reason: '0deg shows front only: $at0');
+      expect(at0.$5, at0.$6, reason: '0deg hit-tests front face');
+
+      final at45 = await runFlip(45);
+      expect(at45.$1 > 2000 && at45.$2 == 0, isTrue, reason: '45deg shows front only: $at45');
+      expect(at45.$3 > at45.$4 + 10, isTrue, reason: '45deg perspective foreshortens left > right: $at45');
+      expect(at45.$5, at45.$6, reason: '45deg hit-tests front face');
+
+      final at180 = await runFlip(180);
+      expect(at180.$2 > 2000 && at180.$1 == 0, isTrue, reason: '180deg shows back only: $at180');
+      expect(at180.$5, at180.$7, reason: '180deg hit-tests back face (front culled)');
     });
   });
 }

@@ -3,32 +3,58 @@ package io.github.nativeview.host;
 import io.github.nativeview.host.generated.NvTables;
 
 /**
- * One node's sealed {@code nv.transform} row and its 2D affine paint matrix, mirroring
- * {@code Transform2D::to_surface_matrix_2d} ({@code packages/core/tables/src/transform.rs}) and
- * {@code nv/host/transform.hpp} exactly:
+ * One node's sealed {@code nv.transform} row and its 2D affine / 4x4 projective 3D paint matrices,
+ * mirroring {@code Transform2D} and {@code Mat4} ({@code packages/core/tables/src/transform.rs})
+ * and {@code nv/host/transform.hpp} exactly:
  *
- * <pre>M = T(origin) * T(translate) * S(scale) * R(rotate_deg) * T(-origin)</pre>
+ * <pre>M = T(origin) * P_self * T(tx, ty, tz) * S(sx, sy, 1) * Rz(deg) * Rx(rx) * Ry(ry) * T(-origin)</pre>
  *
- * in the node's box coordinates ({@code 0..width}, {@code 0..height}, Y down, clockwise degrees),
- * with {@code origin = (originX * width, originY * height)}. Mutable and reused across frames, so
- * reading a node's transform allocates nothing.
+ * Mutable and reused across frames, so reading a node's transform allocates nothing.
  */
 public final class Transform2D {
+    private static final float EPS = 1e-6f;
+
     public float translateX, translateY, scaleX = 1f, scaleY = 1f, rotateDeg, originX = 0.5f, originY = 0.5f;
+    public float rotateX, rotateY, translateZ, perspective, perspectiveOriginX = 0.5f, perspectiveOriginY = 0.5f;
+    public int transformStyle = NvTables.Values.TransformStyle.FLAT;
+    public int backfaceVisibility = NvTables.Values.BackfaceVisibility.VISIBLE;
 
     /** Resets to identity (a node without a row). */
     public Transform2D clear() {
         translateX = 0f; translateY = 0f; scaleX = 1f; scaleY = 1f; rotateDeg = 0f; originX = 0.5f; originY = 0.5f;
+        rotateX = 0f; rotateY = 0f; translateZ = 0f; perspective = 0f;
+        perspectiveOriginX = 0.5f; perspectiveOriginY = 0.5f;
+        transformStyle = NvTables.Values.TransformStyle.FLAT;
+        backfaceVisibility = NvTables.Values.BackfaceVisibility.VISIBLE;
         return this;
     }
 
-    /** Sets every channel, sealing non-finite values to identity and clamping the origin to {@code 0..1}. */
+    /** Sets 2D channels (resets 3D channels to identity), sealing non-finite values and clamping origins to {@code 0..1}. */
     public Transform2D set(float tx, float ty, float sx, float sy, float deg, float ox, float oy) {
+        return set3D(tx, ty, sx, sy, deg, ox, oy, 0f, 0f, 0f, 0f, 0.5f, 0.5f,
+                NvTables.Values.TransformStyle.FLAT, NvTables.Values.BackfaceVisibility.VISIBLE);
+    }
+
+    /** Sets all 2D and 3D channels, sealing non-finite values and clamping origins to {@code 0..1}. */
+    public Transform2D set3D(
+            float tx, float ty, float sx, float sy, float deg, float ox, float oy,
+            float rx, float ry, float tz, float persp, float pox, float poy,
+            int style, int backface) {
         translateX = fin(tx, 0f); translateY = fin(ty, 0f);
         scaleX = fin(sx, 1f); scaleY = fin(sy, 1f);
         rotateDeg = fin(deg, 0f);
-        originX = Math.max(0f, Math.min(1f, fin(ox, 0.5f)));
-        originY = Math.max(0f, Math.min(1f, fin(oy, 0.5f)));
+        originX = clamp01(fin(ox, 0.5f));
+        originY = clamp01(fin(oy, 0.5f));
+        rotateX = fin(rx, 0f); rotateY = fin(ry, 0f);
+        translateZ = fin(tz, 0f);
+        final float p = fin(persp, 0f);
+        perspective = p > EPS ? p : 0f;
+        perspectiveOriginX = clamp01(fin(pox, 0.5f));
+        perspectiveOriginY = clamp01(fin(poy, 0.5f));
+        transformStyle = style == NvTables.Values.TransformStyle.PRESERVE3D
+                ? NvTables.Values.TransformStyle.PRESERVE3D : NvTables.Values.TransformStyle.FLAT;
+        backfaceVisibility = backface == NvTables.Values.BackfaceVisibility.HIDDEN
+                ? NvTables.Values.BackfaceVisibility.HIDDEN : NvTables.Values.BackfaceVisibility.VISIBLE;
         return this;
     }
 
@@ -36,38 +62,57 @@ public final class Transform2D {
     public Transform2D read(SceneReader s, TableReader table, int index) {
         final int r = s.rowOf(table, index);
         if (r < 0) return clear();
-        return set(table.f32Or(r, NvTables.Transform.TRANSLATE_X, 0f), table.f32Or(r, NvTables.Transform.TRANSLATE_Y, 0f),
+        return set3D(
+                table.f32Or(r, NvTables.Transform.TRANSLATE_X, 0f), table.f32Or(r, NvTables.Transform.TRANSLATE_Y, 0f),
                 table.f32Or(r, NvTables.Transform.SCALE_X, 1f), table.f32Or(r, NvTables.Transform.SCALE_Y, 1f),
                 table.f32Or(r, NvTables.Transform.ROTATE_DEG, 0f),
-                table.f32Or(r, NvTables.Transform.ORIGIN_X, 0.5f), table.f32Or(r, NvTables.Transform.ORIGIN_Y, 0.5f));
+                table.f32Or(r, NvTables.Transform.ORIGIN_X, 0.5f), table.f32Or(r, NvTables.Transform.ORIGIN_Y, 0.5f),
+                table.f32Or(r, NvTables.Transform.ROTATE_X, 0f), table.f32Or(r, NvTables.Transform.ROTATE_Y, 0f),
+                table.f32Or(r, NvTables.Transform.TRANSLATE_Z, 0f), table.f32Or(r, NvTables.Transform.PERSPECTIVE, 0f),
+                table.f32Or(r, NvTables.Transform.PERSPECTIVE_ORIGIN_X, 0.5f),
+                table.f32Or(r, NvTables.Transform.PERSPECTIVE_ORIGIN_Y, 0.5f),
+                table.u32(r, NvTables.Transform.TRANSFORM_STYLE),
+                table.u32(r, NvTables.Transform.BACKFACE_VISIBILITY));
     }
 
-    /** Maps every point to itself (the origin is irrelevant), within the reference's {@code 1e-6}. */
+    public boolean hasPerspective() { return Float.isFinite(perspective) && perspective > EPS; }
+    public boolean isPreserve3D() { return transformStyle == NvTables.Values.TransformStyle.PRESERVE3D; }
+    public boolean isBackfaceHidden() { return backfaceVisibility == NvTables.Values.BackfaceVisibility.HIDDEN; }
+
+    public boolean hasTransformOps() {
+        return Math.abs(translateX) > EPS || Math.abs(translateY) > EPS || Math.abs(translateZ) > EPS
+                || Math.abs(scaleX - 1f) > EPS || Math.abs(scaleY - 1f) > EPS
+                || Math.abs(rotateDeg) > EPS || Math.abs(rotateX) > EPS || Math.abs(rotateY) > EPS;
+    }
+
+    public boolean has3D() {
+        return Math.abs(rotateX) > EPS || Math.abs(rotateY) > EPS || Math.abs(translateZ) > EPS
+                || hasPerspective() || isPreserve3D() || isBackfaceHidden();
+    }
+
+    /** Complete no-op ({@code Flat}, {@code Visible}, no ops, no perspective), within {@code 1e-6}. */
     public boolean isIdentity() {
-        return Math.abs(translateX) <= 1e-6f && Math.abs(translateY) <= 1e-6f && Math.abs(scaleX - 1f) <= 1e-6f
-                && Math.abs(scaleY - 1f) <= 1e-6f && Math.abs(rotateDeg) <= 1e-6f;
+        return !hasTransformOps() && !hasPerspective() && !isPreserve3D() && !isBackfaceHidden();
     }
 
-    /**
-     * True when the matrix is {@code T * R * S} about one pivot (what Android {@code View} /
-     * Compose {@code graphicsLayer} properties express): no rotation, or a uniform scale.
-     * {@code S * R} with a non-uniform scale and a rotation shears the box.
-     */
+    /** True when the 2D matrix is {@code T * R * S} about one pivot (no shear) and no 3D skew conflicts. */
     public boolean isRotateScaleSeparable() {
-        return Math.abs(rotateDeg) <= 1e-6f || scaleX == scaleY;
+        return (Math.abs(rotateDeg) <= EPS && Math.abs(rotateX) <= EPS && Math.abs(rotateY) <= EPS)
+                || scaleX == scaleY;
     }
 
     /**
-     * Writes {@code [a, b, c, d, tx, ty]} ({@code x' = a*x + c*y + tx}, {@code y' = b*x + d*y + ty})
-     * for a {@code width} x {@code height} box at {@code (x, y)} into {@code out[0..6]}.
+     * Writes {@code [a, b, c, d, tx, ty]} for a {@code width} x {@code height} box at {@code (x, y)}
+     * into {@code out[0..6]}.
      */
     public float[] matrix(float x, float y, float width, float height, float[] out) {
-        if (isIdentity()) {
+        if (Math.abs(translateX) <= EPS && Math.abs(translateY) <= EPS && Math.abs(scaleX - 1f) <= EPS
+                && Math.abs(scaleY - 1f) <= EPS && Math.abs(rotateDeg) <= EPS) {
             out[0] = 1f; out[1] = 0f; out[2] = 0f; out[3] = 1f; out[4] = 0f; out[5] = 0f;
             return out;
         }
         float sin = 0f, cos = 1f;
-        if (Math.abs(rotateDeg) > 1e-6f) {
+        if (Math.abs(rotateDeg) > EPS) {
             final double rad = Math.toRadians(rotateDeg);
             sin = (float) Math.sin(rad);
             cos = (float) Math.cos(rad);
@@ -81,5 +126,171 @@ public final class Transform2D {
         return out;
     }
 
+    /** Writes column-major 4x4 projective surface matrix into {@code out[0..16]}. */
+    public float[] matrix3D(float x, float y, float width, float height, float[] out) {
+        mat4Identity(out);
+        if (!hasTransformOps()) return out;
+        final float w = Float.isFinite(width) ? Math.max(width, 0f) : 0f;
+        final float h = Float.isFinite(height) ? Math.max(height, 0f) : 0f;
+        final float ox = fin(x, 0f) + originX * w, oy = fin(y, 0f) + originY * h;
+        final float[] tmp = new float[16];
+        final float[] rhs = new float[16];
+        mat4Translate(out, ox, oy, 0f);
+        if (hasPerspective()) { mat4Perspective(rhs, perspective); mat4Mul(out, rhs, tmp); System.arraycopy(tmp, 0, out, 0, 16); }
+        if (Math.abs(translateX) > EPS || Math.abs(translateY) > EPS || Math.abs(translateZ) > EPS) {
+            mat4Translate(rhs, translateX, translateY, translateZ); mat4Mul(out, rhs, tmp); System.arraycopy(tmp, 0, out, 0, 16);
+        }
+        if (Math.abs(scaleX - 1f) > EPS || Math.abs(scaleY - 1f) > EPS) {
+            mat4Scale(rhs, scaleX, scaleY, 1f); mat4Mul(out, rhs, tmp); System.arraycopy(tmp, 0, out, 0, 16);
+        }
+        if (Math.abs(rotateDeg) > EPS) { mat4RotateZ(rhs, rotateDeg); mat4Mul(out, rhs, tmp); System.arraycopy(tmp, 0, out, 0, 16); }
+        if (Math.abs(rotateX) > EPS) { mat4RotateX(rhs, rotateX); mat4Mul(out, rhs, tmp); System.arraycopy(tmp, 0, out, 0, 16); }
+        if (Math.abs(rotateY) > EPS) { mat4RotateY(rhs, rotateY); mat4Mul(out, rhs, tmp); System.arraycopy(tmp, 0, out, 0, 16); }
+        mat4Translate(rhs, -ox, -oy, 0f); mat4Mul(out, rhs, tmp); System.arraycopy(tmp, 0, out, 0, 16);
+        return out;
+    }
+
+    /** Writes child-only stage perspective matrix into {@code out[0..16]} when {@code hasPerspective() && !hasTransformOps()}. */
+    public boolean childPerspectiveMatrix(float x, float y, float width, float height, float[] out) {
+        if (!hasPerspective() || hasTransformOps()) return false;
+        final float w = Float.isFinite(width) ? Math.max(width, 0f) : 0f;
+        final float h = Float.isFinite(height) ? Math.max(height, 0f) : 0f;
+        final float cx = fin(x, 0f) + perspectiveOriginX * w, cy = fin(y, 0f) + perspectiveOriginY * h;
+        final float[] p = new float[16], t = new float[16], tmp = new float[16];
+        mat4Translate(out, cx, cy, 0f);
+        mat4Perspective(p, perspective);
+        mat4Mul(out, p, tmp);
+        mat4Translate(t, -cx, -cy, 0f);
+        mat4Mul(tmp, t, out);
+        return true;
+    }
+
+    /** Returns this node's own perspective or the nearest enclosing perspective stage's perspective (dp). */
+    public float effectivePerspective(SceneReader s, TableReader table, int index) {
+        if (hasPerspective()) return perspective;
+        if (table == null) return 0f;
+        final Transform2D anc = new Transform2D();
+        int cur = SceneSemantics.boxParentIndex(s, index);
+        for (int depth = 0; depth < 16 && cur > 0; depth++) {
+            anc.read(s, table, cur);
+            if (anc.hasPerspective() && !anc.hasTransformOps()) return anc.perspective;
+            if (!anc.isPreserve3D()) break;
+            cur = SceneSemantics.boxParentIndex(s, cur);
+        }
+        return 0f;
+    }
+
+    /**
+     * Returns {@code true} when this node has {@code backface-visibility: hidden} and its
+     * accumulated 4x4 surface matrix faces away from the viewer.
+     */
+    public boolean isBackfaceCulled(SceneReader s, TableReader table, int index) {
+        if (!isBackfaceHidden() || table == null) return false;
+        final int[] chain = new int[16];
+        int n = 0;
+        for (int cur = index; cur > 0 && n < 16; cur = SceneSemantics.boxParentIndex(s, cur)) {
+            chain[n++] = cur;
+            if (SceneSemantics.isHoisted(s, cur)) break;
+        }
+        final float[] mat = new float[16], local = new float[16], tmp = new float[16];
+        mat4Identity(mat);
+        final Transform2D tf = new Transform2D();
+        for (int k = n - 1; k >= 0; k--) {
+            final int ci = chain[k];
+            tf.read(s, table, ci);
+            final float rx = fin(s.x(ci), 0f), ry = fin(s.y(ci), 0f);
+            final float rw = Math.max(0f, fin(s.width(ci), 0f)), rh = Math.max(0f, fin(s.height(ci), 0f));
+            if (tf.hasTransformOps()) {
+                tf.matrix3D(rx, ry, rw, rh, local);
+                mat4Mul(mat, local, tmp);
+                System.arraycopy(tmp, 0, mat, 0, 16);
+            }
+            if (k > 0) {
+                if (!tf.isPreserve3D()) mat4FlattenZ(mat);
+                if (tf.childPerspectiveMatrix(rx, ry, rw, rh, local)) {
+                    mat4Mul(mat, local, tmp);
+                    System.arraycopy(tmp, 0, mat, 0, 16);
+                }
+            }
+        }
+        final float cx = fin(s.x(index), 0f) + Math.max(0f, fin(s.width(index), 0f)) * 0.5f;
+        final float cy = fin(s.y(index), 0f) + Math.max(0f, fin(s.height(index), 0f)) * 0.5f;
+        return mat4IsBackface(mat, cx, cy);
+    }
+
+    /** CSS Transforms Level 2 backface check on a column-major 4x4 matrix {@code m[0..16]}. */
+    public static boolean mat4IsBackface(float[] m, float cx, float cy) {
+        final double wCenter = (double) m[3] * cx + (double) m[7] * cy + m[15];
+        if (!Double.isFinite(wCenter) || wCenter <= 1e-6) return true;
+        final double h00 = m[0], h01 = m[4], h02 = m[12];
+        final double h10 = m[1], h11 = m[5], h12 = m[13];
+        final double h20 = m[3], h21 = m[7], h22 = m[15];
+        final double c22 = h00 * (h11 * h22 - h12 * h21) - h01 * (h10 * h22 - h12 * h20) + h02 * (h10 * h21 - h11 * h20);
+        final double s0 = (double) m[0] * m[5] - (double) m[1] * m[4];
+        final double s1 = (double) m[0] * m[6] - (double) m[2] * m[4];
+        final double s2 = (double) m[0] * m[7] - (double) m[3] * m[4];
+        final double s3 = (double) m[1] * m[6] - (double) m[2] * m[5];
+        final double s4 = (double) m[1] * m[7] - (double) m[3] * m[5];
+        final double s5 = (double) m[2] * m[7] - (double) m[3] * m[6];
+        final double c5 = (double) m[10] * m[15] - (double) m[11] * m[14];
+        final double c4 = (double) m[9] * m[15] - (double) m[11] * m[13];
+        final double c3 = (double) m[9] * m[14] - (double) m[10] * m[13];
+        final double c2 = (double) m[8] * m[15] - (double) m[11] * m[12];
+        final double c1 = (double) m[8] * m[14] - (double) m[10] * m[12];
+        final double c0 = (double) m[8] * m[13] - (double) m[9] * m[12];
+        final double det = s0 * c5 - s1 * c4 + s2 * c3 + s3 * c2 - s4 * c1 + s5 * c0;
+        if (!Double.isFinite(det) || Math.abs(det) < 1e-10) return !Double.isFinite(c22) || c22 <= 1e-6;
+        final double inv22 = c22 / det;
+        return !Double.isFinite(inv22) || inv22 <= 1e-6;
+    }
+
+    public static void mat4Identity(float[] m) {
+        for (int i = 0; i < 16; i++) m[i] = 0f;
+        m[0] = m[5] = m[10] = m[15] = 1f;
+    }
+
+    public static void mat4FlattenZ(float[] m) { m[8] = m[9] = m[10] = m[11] = 0f; }
+
+    public static void mat4Mul(float[] a, float[] b, float[] out) {
+        for (int col = 0; col < 4; col++) {
+            final float b0 = b[col * 4], b1 = b[col * 4 + 1], b2 = b[col * 4 + 2], b3 = b[col * 4 + 3];
+            out[col * 4]     = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
+            out[col * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
+            out[col * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+            out[col * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+        }
+    }
+
+    private static void mat4Translate(float[] m, float tx, float ty, float tz) {
+        mat4Identity(m); m[12] = tx; m[13] = ty; m[14] = tz;
+    }
+
+    private static void mat4Scale(float[] m, float sx, float sy, float sz) {
+        mat4Identity(m); m[0] = sx; m[5] = sy; m[10] = sz;
+    }
+
+    private static void mat4Perspective(float[] m, float d) {
+        mat4Identity(m); if (Float.isFinite(d) && d > EPS) m[11] = -1f / d;
+    }
+
+    private static void mat4RotateX(float[] m, float deg) {
+        mat4Identity(m);
+        final double r = Math.toRadians(deg); final float s = (float) Math.sin(r), c = (float) Math.cos(r);
+        m[5] = c; m[6] = s; m[9] = -s; m[10] = c;
+    }
+
+    private static void mat4RotateY(float[] m, float deg) {
+        mat4Identity(m);
+        final double r = Math.toRadians(deg); final float s = (float) Math.sin(r), c = (float) Math.cos(r);
+        m[0] = c; m[2] = -s; m[8] = s; m[10] = c;
+    }
+
+    private static void mat4RotateZ(float[] m, float deg) {
+        mat4Identity(m);
+        final double r = Math.toRadians(deg); final float s = (float) Math.sin(r), c = (float) Math.cos(r);
+        m[0] = c; m[1] = s; m[4] = -s; m[5] = c;
+    }
+
     private static float fin(float v, float fallback) { return Float.isFinite(v) ? v : fallback; }
+    private static float clamp01(float v) { return Math.max(0f, Math.min(1f, v)); }
 }

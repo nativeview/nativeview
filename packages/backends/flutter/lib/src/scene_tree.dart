@@ -4,7 +4,7 @@
 /// queries. Valid only inside the `withScene` scope that produced the reader.
 library;
 
-import 'dart:typed_data' show Uint32List, Uint8List;
+import 'dart:typed_data' show Float64List, Uint32List, Uint8List;
 import 'dart:ui' show Offset, Rect, Size;
 
 import 'package:nativeview_host/nativeview_host.dart';
@@ -319,24 +319,50 @@ final class NvSceneTree {
     return resolver.containsPoint(bytes, localPoint.dx - rect.left, localPoint.dy - rect.top, rect.width, rect.height);
   }
 
-  int? _deepestAt(NvTreeWalk w, int index, Offset point, Offset shift, bool Function(int index) accept) {
+  int? _deepestAt(NvTreeWalk w, int index, Offset point, Offset shift, bool Function(int index) accept,
+      {Float64List? parentMat3D}) {
     if (!w.enter(index) || isDisplayNone(index)) {
       return null;
     }
     final rect = rectOf(index).shift(-shift);
     final tr = s.rowOf(transform, index);
-    final localPoint = tr >= 0 ? nvInverseTransformPoint(transform!, tr, rect, point) : point;
-    if (localPoint == null || !_boxShapeContains(index, VisualTable.clipPath, rect, localPoint)) {
+    final hasOwn3D = tr >= 0 && nvTransformHas3D(transform!, tr);
+    final scopeHas3D = parentMat3D != null || hasOwn3D;
+    Offset? localPoint;
+    Float64List? childMat3D;
+    var ownBackfaceCulled = false;
+    if (scopeHas3D) {
+      final pMat = parentMat3D ?? nvMat4Identity();
+      final ownHasOps = tr >= 0 && nvTransformHasOps(transform!, tr);
+      final ownLocal = ownHasOps ? nvSurfaceTransformMatrix3D(transform!, tr, rect) : nvMat4Identity();
+      final ownMat = ownHasOps ? nvMat4Mul(pMat, ownLocal) : pMat;
+      final preserve3D = tr >= 0 && nvTransformPreserve3D(transform!, tr);
+      ownBackfaceCulled = tr >= 0 && nvTransformBackfaceHidden(transform!, tr) &&
+          nvMat4IsBackface(ownMat, rect.center.dx, rect.center.dy);
+      if (ownBackfaceCulled && !preserve3D) return null;
+      localPoint = nvMat4Unproject2D(ownMat, point);
+      if (localPoint == null && !preserve3D) return null;
+      var cm = preserve3D ? ownMat : nvMat4FlattenZ(ownMat);
+      final childPersp = tr >= 0 ? nvChildPerspectiveMatrix(transform!, tr, rect) : null;
+      if (childPersp != null) cm = nvMat4Mul(cm, childPersp);
+      childMat3D = cm;
+    } else {
+      localPoint = tr >= 0 ? nvInverseTransformPoint(transform!, tr, rect, point) : point;
+      if (localPoint == null) return null;
+    }
+    if (localPoint != null && !_boxShapeContains(index, VisualTable.clipPath, rect, localPoint)) {
       return null;
     }
-    final inside = rect.contains(localPoint) && _boxShapeContains(index, VisualTable.borderShape, rect, localPoint);
+    final inside = !ownBackfaceCulled && localPoint != null && rect.contains(localPoint) &&
+        _boxShapeContains(index, VisualTable.borderShape, rect, localPoint);
     if (!inside && clipsChildren(index)) {
       return null;
     }
     final kids = paintOrder(index);
     final childShift = shift + scrollShift(index);
+    final nextPoint = scopeHas3D ? point : localPoint!;
     for (var i = kids.length - 1; i >= 0; i--) {
-      final hit = _deepestAt(w, kids[i], localPoint, childShift, accept);
+      final hit = _deepestAt(w, kids[i], nextPoint, childShift, accept, parentMat3D: childMat3D);
       if (hit != null) {
         return hit;
       }

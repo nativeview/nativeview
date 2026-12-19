@@ -198,7 +198,8 @@ final class NvScenePainter {
     }
   }
 
-  void _node(int index, Offset shift, bool parentHidden, NvTextStyle inherited) {
+  void _node(int index, Offset shift, bool parentHidden, NvTextStyle inherited,
+      {Float64List? parentMat3D, bool parentKeepZ = false}) {
     final t = _tree, s = t.s;
     if (!_walk.enter(index) || t.isDisplayNone(index)) return;
     final v = t.visual;
@@ -214,6 +215,36 @@ final class NvScenePainter {
     if (opacity <= 0.001) return;
     final rect = t.rectOf(index).shift(_origin - shift);
     final tr = s.rowOf(_transform, index);
+    final hasOwn3D = tr >= 0 && nvTransformHas3D(_transform!, tr);
+    final scopeHas3D = parentMat3D != null || hasOwn3D;
+    final ownHasOps = tr >= 0 && nvTransformHasOps(_transform!, tr);
+    final scopePreserve3D = tr >= 0 && nvTransformPreserve3D(_transform!, tr);
+    Float64List? pushMatrix;
+    Float64List? childMat3D;
+    var ownBackfaceCulled = false;
+    var childrenKeepZ = false;
+    if (scopeHas3D) {
+      final pMat = parentMat3D ?? nvMat4Identity();
+      final ownLocal = ownHasOps ? nvSurfaceTransformMatrix3D(_transform!, tr, rect) : nvMat4Identity();
+      final ownMat = ownHasOps ? nvMat4Mul(pMat, ownLocal) : pMat;
+      ownBackfaceCulled = tr >= 0 && nvTransformBackfaceHidden(_transform!, tr) &&
+          nvMat4IsBackface(ownMat, rect.center.dx, rect.center.dy);
+      if (ownBackfaceCulled && !scopePreserve3D) return;
+      final childPersp = tr >= 0 ? nvChildPerspectiveMatrix(_transform!, tr, rect) : null;
+      final flattenPrefix = parentMat3D != null && !parentKeepZ;
+      if (ownHasOps) {
+        pushMatrix = flattenPrefix ? nvMat4Mul(nvMat4FlattenZPrefix(), ownLocal) : ownLocal;
+      } else if (childPersp != null) {
+        pushMatrix = (parentMat3D != null && !scopePreserve3D) ? nvMat4Mul(nvMat4FlattenZPrefix(), childPersp) : childPersp;
+      }
+      var cm = scopePreserve3D ? ownMat : nvMat4FlattenZ(ownMat);
+      if (childPersp != null) cm = nvMat4Mul(cm, childPersp);
+      childMat3D = cm;
+      childrenKeepZ = scopePreserve3D || childPersp != null;
+    } else if (tr >= 0 && ownHasOps) {
+      pushMatrix = _matrix(_transform!, tr, rect);
+    }
+    final ownHidden = hidden || ownBackfaceCulled;
     final radius = vr < 0 ? 0.0 : math.max(0.0, v!.f32(vr, VisualTable.borderRadius));
     final borderShapeBytes = vr >= 0 ? _boxShapeBytes(v!, vr, VisualTable.borderShape) : null;
     final borderShapePath = (borderShapeBytes != null && _boxShapes != null && rect.width > 0 && rect.height > 0)
@@ -243,7 +274,7 @@ final class NvScenePainter {
     final innerCollapsed = borderShapePath != null && resolveInnerShapePath() == null;
 
     void paintContent() {
-      if (!hidden && rect.width > 0 && rect.height > 0) {
+      if (!ownHidden && rect.width > 0 && rect.height > 0) {
         final shadows = vr >= 0 ? _boxShadows(v!, vr) : null;
         if (shadows != null) {
           _effects.paintOuterShadows(_canvas, rect, rrect, radius, shadows,
@@ -264,7 +295,11 @@ final class NvScenePainter {
       if (kids.isNotEmpty) {
         final scrollShift = t.scrollShift(index);
         final childShift = shift + scrollShift;
-        void paintKids() { for (final kid in kids) { _node(kid, childShift, hidden, style); } }
+        void paintKids() {
+          for (final kid in kids) {
+            _node(kid, childShift, hidden, style, parentMat3D: childMat3D, parentKeepZ: childrenKeepZ);
+          }
+        }
 
         NvFadingEdgeStops? fadeX, fadeY;
         final sr = s.rowOf(t.scroll, index);
@@ -350,7 +385,7 @@ final class NvScenePainter {
       }
       // Paint CSS outline after children (and outside child clip) so inset outlines remain
       // visible above opaque child cells and outward outlines are never clipped by `clipsChildren`.
-      if (!hidden && vr >= 0 && rect.width > 0 && rect.height > 0) {
+      if (!ownHidden && vr >= 0 && rect.width > 0 && rect.height > 0) {
         _boxOutline(v!, vr, rect, radius, continuous, borderShapeBytes);
       }
     }
@@ -359,8 +394,8 @@ final class NvScenePainter {
       void runClip(PaintingContext c, Offset _) => clipShapePath != null
           ? c.pushClipPath(true, Offset.zero, rect, clipShapePath, (cc, _) => _withContext(cc, paintContent))
           : _withContext(c, paintContent);
-      void runTransform(PaintingContext c, Offset _) => tr >= 0
-          ? c.pushTransform(true, Offset.zero, Matrix4.fromFloat64List(_matrix(_transform!, tr, rect)), runClip)
+      void runTransform(PaintingContext c, Offset _) => pushMatrix != null
+          ? c.pushTransform(true, Offset.zero, Matrix4.fromFloat64List(pushMatrix), runClip)
           : runClip(c, Offset.zero);
       final filter = vr < 0 ? null : nvVisualImageFilter(_resources, v!, vr, VisualTable.filter);
       void runFilter(PaintingContext c, Offset o) =>
@@ -374,8 +409,8 @@ final class NvScenePainter {
       _canvas.saveLayer(null, _fill..color = Color.fromRGBO(0, 0, 0, opacity));
       saves++;
     }
-    if (tr >= 0) {
-      _canvas..save()..transform(_matrix(_transform!, tr, rect));
+    if (pushMatrix != null) {
+      _canvas..save()..transform(pushMatrix);
       saves++;
     }
     if (clipShapePath != null) {

@@ -30,5 +30,16 @@ final class Transform2DTest {
         c.that(t.isIdentity() && t.originX == 1f && t.originY == 0.5f && t.scaleY == 1f, "sealing");
         t.set(5, 0, 2, 2, 45, 0.5f, 0.5f).matrix(0, 0, Float.NaN, -3f, m);
         c.that(Math.abs(m[4] - 5f) < 1e-4f && Math.abs(m[5]) < 1e-4f, "degenerate box keeps a finite pivot at 0");
+        // 3D matrix composition & backface check.
+        final float[] m4 = new float[16];
+        t.set3D(0, 0, 1, 1, 0, 0.5f, 0.5f, 0, 45f, 0, 500f, 0.5f, 0.5f,
+                io.github.nativeview.host.generated.NvTables.Values.TransformStyle.PRESERVE3D,
+                io.github.nativeview.host.generated.NvTables.Values.BackfaceVisibility.HIDDEN);
+        c.that(t.has3D() && t.isPreserve3D() && t.isBackfaceHidden(), "3D flags");
+        t.matrix3D(0, 0, 100, 100, m4);
+        c.that(!Transform2D.mat4IsBackface(m4, 50, 50), "45deg faces forward");
+        t.set3D(0, 0, 1, 1, 0, 0.5f, 0.5f, 0, 180f, 0, 500f, 0.5f, 0.5f, 0, 1);
+        t.matrix3D(0, 0, 100, 100, m4);
+        c.that(Transform2D.mat4IsBackface(m4, 50, 50), "180deg faces backward");
     }
 }

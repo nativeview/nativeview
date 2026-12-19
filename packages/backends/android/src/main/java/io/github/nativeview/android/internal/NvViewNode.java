@@ -40,6 +40,8 @@ public final class NvViewNode {
     public float h = -1f;
     /** Sealed {@code nv.transform} last painted ({@link NvViewTransform}); identity without a row. */
     public final Transform2D transform = new Transform2D();
+    /** True when {@link NvViewTransform} hid this view via {@code backface-visibility: hidden}. */
+    public boolean backfaceCulled;
 
     /** Published table slot for a component node, or {@code -1} for core views. */
     public final int componentSlot;

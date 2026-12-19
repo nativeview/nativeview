@@ -173,6 +173,20 @@ object NvSceneCapture {
                 rebuilt.add(id)
                 markScrollParent(i)
             }
+            // If any dirty or moved 3D perspective stage / preserve-3d container changed, refresh its
+            // direct children so inherited perspective and backface culling stay current.
+            for (parentId in rebuilt.toList()) {
+                val built = into[parentId] ?: continue
+                val tf = built.transform
+                if (tf != null && (tf.preserve3d || tf.perspective > 1e-6f)) {
+                    for (cid in built.children) {
+                        val ci = s.resolve(cid)
+                        if (ci > root && !s.isInline(ci) && rebuilt.add(cid)) {
+                            into.put(node(s, t, ci, resources, components, into[cid], reusable, style))
+                        }
+                    }
+                }
+            }
             // A resource rewritten in place leaves its users' rows clean: rebuild them from the index.
             for (k in 0 until s.dirtyResourceCount()) {
                 val resId = s.dirtyResource(k)
@@ -415,9 +429,16 @@ object NvSceneCapture {
                 }
             }
         }
+        val tf = NvTransform.of(s, t, i)
+        val nodeBox = box(s, t, i, resources, prev?.box, reusable)
+        val effectiveBox = if (tf != null && tf.backfaceCulled && !tf.preserve3d && nodeBox.visible) {
+            nodeBox.copy(visible = false)
+        } else {
+            nodeBox
+        }
         return NvNode(
             id = s.nodeId(i), kind = kind, x = g[0], y = g[1], width = g[2], height = g[3],
-            box = box(s, t, i, resources, prev?.box, reusable), semantics = semantics(s, t, i, SceneSemantics.disabled(s, t, i)),
+            box = effectiveBox, semantics = semantics(s, t, i, SceneSemantics.disabled(s, t, i)),
             pressable = SceneSemantics.pressable(s, t, i), ownDisabled = SceneSemantics.ownDisabled(s, t, i),
             pointerEventsNone = SceneSemantics.pointerEventsNone(s, t, i),
             children = children(s, t, i),
@@ -432,7 +453,7 @@ object NvSceneCapture {
             wantsScrollSnap = wantsScrollSnap,
             wantsScrollPrepare = wantsScrollPrepare,
             layoutDirection = s.facts().layoutDirectionAt(i),
-            transform = NvTransform.of(s, t, i),
+            transform = tf,
             sharedTransitionTag = sharedTransitionTag,
             sharedTransitionRole = sharedTransitionRole,
         )

@@ -532,7 +532,27 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         final int wPx = NvViewStyle.px(w, density);
         final int hPx = NvViewStyle.px(h, density);
         NvViewText.bindTextHandoff(n, textMeasurer, wPx);
-        NvViewTransform.apply(n.view, n.transform.read(s, tables.transform, i), wPx, hPx, density);
+        n.transform.read(s, tables.transform, i);
+        final float effPersp = n.transform.effectivePerspective(s, tables.transform, i);
+        final boolean culled = n.transform.isBackfaceCulled(s, tables.transform, i) && !n.transform.isPreserve3D();
+        NvViewTransform.apply(n.view, n.transform, wPx, hPx, density, effPersp, culled, n);
+        if (n.transform.isPreserve3D() || n.transform.hasPerspective()) {
+            final int childCount = s.childCount(i);
+            for (int k = 0; k < childCount; k++) {
+                final int cid = s.childId(i, k);
+                final int ci = s.resolve(cid);
+                final NvViewNode cn = nodes.get(cid);
+                if (ci > 0 && cn != null) {
+                    cn.transform.read(s, tables.transform, ci);
+                    final float cp = cn.transform.effectivePerspective(s, tables.transform, ci);
+                    final boolean cc = cn.transform.isBackfaceCulled(s, tables.transform, ci) && !cn.transform.isPreserve3D();
+                    NvViewTransform.apply(cn.view, cn.transform,
+                            NvViewStyle.px(Math.max(0f, SceneSemantics.finite(s.width(ci), 0f)), density),
+                            NvViewStyle.px(Math.max(0f, SceneSemantics.finite(s.height(ci), 0f)), density),
+                            density, cp, cc, cn);
+                }
+            }
+        }
         if (!forcePlace && x == n.x && y == n.y && w == n.w && h == n.h) {
             if (nested && n.view.isLayoutRequested()) markEnclosingScrollLayoutDirty(s, parentIndex);
             return;
