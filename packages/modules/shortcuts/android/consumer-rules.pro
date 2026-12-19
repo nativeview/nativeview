@@ -1,0 +1,2 @@
+-keep class io.github.nativeview.shortcuts.** { *; }
+-keep class io.github.nativeview.hybrid.ShortcutsClient { *; }

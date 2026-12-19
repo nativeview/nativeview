@@ -49,8 +49,17 @@ fn sink_wire_type(ret: &DirectReturnSpec) -> Option<&HybridType> {
 fn sink_out(ret: &DirectReturnSpec, decoder: &str) -> (&'static str, String) {
     match &ret.ok {
         DirectOkKind::Str | DirectOkKind::OptStr => ("Str", "null".to_owned()),
-        DirectOkKind::Bytes | DirectOkKind::OptBytes => ("Bytes", "null".to_owned()),
-        _ => ("Wire", decoder.to_owned()),
+        DirectOkKind::Bytes | DirectOkKind::OptBytes | DirectOkKind::Void => {
+            ("Bytes", "null".to_owned())
+        }
+        _ => (
+            "Wire",
+            if decoder.is_empty() {
+                "null".to_owned()
+            } else {
+                decoder.to_owned()
+            },
+        ),
     }
 }
 

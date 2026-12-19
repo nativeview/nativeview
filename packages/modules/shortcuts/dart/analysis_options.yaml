@@ -1,0 +1,5 @@
+linter:
+  rules:
+    - avoid_dynamic_calls
+    - cancel_subscriptions
+    - close_sinks

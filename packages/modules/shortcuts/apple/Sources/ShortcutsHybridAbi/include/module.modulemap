@@ -1,0 +1,1 @@
+extern module ShortcutsHybridAbi "../../../../cxx/include/module.modulemap"

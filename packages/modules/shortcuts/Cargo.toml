@@ -9,7 +9,7 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
-include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
+include = ["Cargo.toml", "README.md", "build.rs", "src/**", "tests/**", "benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -17,6 +17,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
+# Loadable per-module cdylib/WASM exports (`cargo xtask module build shortcuts`).
+cdylib = []
 runtime = ["dep:nativeview-engine", "dep:nativeview-runtime"]
 devtools = [
     "dep:nativeview-engine",
@@ -29,7 +31,9 @@ devtools = [
 ]
 
 [dependencies]
-nativeview-abi = { workspace = true }
+nativeview-abi = { version = "=0.1.0", path = "../../core/abi", default-features = false }
+nativeview-codec = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-engine = { workspace = true, optional = true }
 nativeview-reactive = { workspace = true, optional = true }
@@ -37,6 +41,10 @@ nativeview-runtime = { version = "=0.1.0", path = "../../core/runtime", default-
 nativeview-style = { workspace = true, optional = true }
 nativeview-tables = { workspace = true, optional = true }
 nativeview-view = { workspace = true, optional = true }
+
+[build-dependencies]
+nativeview-codegen = { workspace = true }
+nativeview-module-build = { workspace = true }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }
@@ -51,3 +59,8 @@ harness = false
 
 [lints]
 workspace = true
+
+[package.metadata.nativeview]
+spec = "src/spec.rs"
+swift_target = "NativeViewShortcutsDirect"
+java_package = "io.github.nativeview.shortcuts"

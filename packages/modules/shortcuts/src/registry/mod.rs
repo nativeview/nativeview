@@ -4,8 +4,12 @@
 //! - [`ShortcutRegistry::resolve`] (UI dispatch in `nativeview-ui`), and
 //! - `WebEventState::matches_prevent_default_shortcut` (synchronous Web `preventDefault()`).
 
+mod conflicts;
 mod spec;
 
+pub use conflicts::{detect_shortcut_conflicts, ShortcutConflict};
+#[cfg(feature = "devtools")]
+pub(crate) use conflicts::format_rule_labels;
 pub use spec::{
     KeyTrigger, PackedShortcutRule, ShortcutInput, ShortcutInputPolicy, ShortcutSpec,
 };
@@ -250,7 +254,18 @@ impl ShortcutRegistry {
         self.bindings.is_empty()
     }
 
-    #[cfg(feature = "devtools")]
+    /// Returns `true` when `id` refers to a currently registered scope.
+    #[inline]
+    pub fn has_scope(&self, id: ShortcutScopeId) -> bool {
+        self.scopes.iter().any(|s| s.id == id)
+    }
+
+    /// Removes all registered scopes and bindings while keeping allocated capacity.
+    pub fn clear(&mut self) {
+        self.scopes.clear();
+        self.bindings.clear();
+    }
+
     pub(crate) fn raw_scopes(&self) -> Vec<(ShortcutScopeId, i16, u32, bool, bool)> {
         self.scopes
             .iter()
@@ -258,7 +273,6 @@ impl ShortcutRegistry {
             .collect()
     }
 
-    #[cfg(feature = "devtools")]
     pub(crate) fn raw_bindings(&self) -> Vec<(ShortcutId, ShortcutScopeId, PackedShortcutRule)> {
         self.bindings
             .iter()

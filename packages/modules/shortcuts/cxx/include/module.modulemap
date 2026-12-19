@@ -1,0 +1,4 @@
+module ShortcutsHybridAbi [system] {
+    header "nv/shortcuts/ShortcutsHybridAbi.generated.h"
+    export *
+}

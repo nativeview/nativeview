@@ -58,30 +58,36 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+#[macro_use]
+pub mod spec;
+
 pub mod bindings;
+#[cfg(all(feature = "cdylib", nv_runtime_module))]
+mod cdylib_exports;
 #[cfg(feature = "devtools")]
 #[cfg_attr(docsrs, doc(cfg(feature = "devtools")))]
 pub mod devtools;
+pub mod direct;
 pub mod keys;
 pub mod registry;
 #[cfg(feature = "runtime")]
 pub mod runtime_interceptor;
+pub mod runtime_service;
 
 pub use bindings::{
     ShortcutBindings, ShortcutBindingsIter, ShortcutBindingsView, MAX_SHORTCUT_BINDINGS,
 };
 #[cfg(feature = "devtools")]
 pub use devtools::{
-    detect_shortcut_conflicts, inspect_shortcuts_store, shortcuts_devtools_plugin,
-    ShortcutBindingInfo, ShortcutConflict, ShortcutRegistryAccess, ShortcutScopeInfo,
-    ShortcutStoreNodeInfo, SimulatedKeyResult,
+    inspect_shortcuts_store, shortcuts_devtools_plugin, ShortcutBindingInfo,
+    ShortcutRegistryAccess, ShortcutScopeInfo, ShortcutStoreNodeInfo, SimulatedKeyResult,
 };
 pub use keys::{
     KeyMatchKind, ModFlags, NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle, ResolvedMods,
 };
 pub use registry::{
-    KeyTrigger, PackedShortcutRule, ShortcutId, ShortcutInput, ShortcutInputPolicy,
-    ShortcutRegistry, ShortcutScopeId, ShortcutSpec,
+    detect_shortcut_conflicts, KeyTrigger, PackedShortcutRule, ShortcutConflict, ShortcutId,
+    ShortcutInput, ShortcutInputPolicy, ShortcutRegistry, ShortcutScopeId, ShortcutSpec,
 };
 #[cfg(feature = "runtime")]
 pub use runtime_interceptor::{install_shortcuts_runtime, ShortcutsRuntimeInterceptor};
