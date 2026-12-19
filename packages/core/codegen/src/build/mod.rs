@@ -370,7 +370,12 @@ pub fn emit_spec_bindings_with(opts: &EmitSpecOptions<'_>) -> Result<EmitSpecRep
                 Err(e) => drifted.push(format!("{} ({e})", stamp::SPEC_STAMP_FILE)),
             }
         } else {
-            let _ = write_if_changed_optional(&stamp_path, stamp_content.as_bytes())?;
+            let outcome = write_if_changed_optional(&stamp_path, stamp_content.as_bytes())?;
+            if outcome == Some(WriteOutcome::Unchanged)
+                && let Ok(file) = std::fs::OpenOptions::new().write(true).open(&stamp_path)
+            {
+                let _ = file.set_modified(std::time::SystemTime::now());
+            }
         }
     }
 
@@ -433,7 +438,17 @@ fn leaf_dir_for_file(
             Ok(("android", "android/src/main/kotlin/io/github/nativeview/hybrid".to_owned()))
         }
         HybridTarget::Kotlin => Ok(("android", "android/jni".to_owned())),
-        HybridTarget::TypeScript => Ok(("web", "web/ts".to_owned())),
+        HybridTarget::TypeScript => {
+            if crate_dir.join("web").is_dir() {
+                Ok(("web", "web/ts".to_owned()))
+            } else if crate_dir.join("js").is_dir() {
+                Ok(("js", "js".to_owned()))
+            } else if crate_dir.join("ts").is_dir() {
+                Ok(("ts", "ts".to_owned()))
+            } else {
+                Ok(("web", "web/ts".to_owned()))
+            }
+        }
         HybridTarget::Dart => Ok(("dart", "dart/lib/src".to_owned())),
     }
 }
@@ -467,6 +482,12 @@ fn collect_crate_stale_spec_files(
     }
     if !read_only_leaves.contains("web") {
         scan_dir_for_stale(&crate_dir.join("web/ts"), expected, &mut stale);
+    }
+    if !read_only_leaves.contains("js") {
+        scan_dir_for_stale(&crate_dir.join("js"), expected, &mut stale);
+    }
+    if !read_only_leaves.contains("ts") {
+        scan_dir_for_stale(&crate_dir.join("ts"), expected, &mut stale);
     }
     if !read_only_leaves.contains("dart") {
         scan_dir_for_stale(&crate_dir.join("dart/lib/src"), expected, &mut stale);

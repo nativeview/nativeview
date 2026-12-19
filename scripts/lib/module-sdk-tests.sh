@@ -552,7 +552,7 @@ EOF
       (
         cd "$mod_dir" &&
         dart analyze --fatal-infos &&
-        dart test
+        NV_REPO_ROOT="$MODULE_SDK_ROOT" dart test
       ) || return 1
     done
 

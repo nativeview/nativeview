@@ -166,6 +166,23 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
     writeln!(out, "#[macro_export]");
     writeln!(out, "macro_rules! export_{snake}_direct {{");
     writeln!(out, "    ($impl_ty:ty) => {{");
+    emit_direct_export_body(out, m, batch.as_ref(), spec, &hash_const, "$crate::");
+    writeln!(out, "    }};");
+    writeln!(out, "    ($impl_ty:ty, $($spec:ident)::+) => {{");
+    emit_direct_export_body(out, m, batch.as_ref(), spec, &hash_const, "$($spec)::+::");
+    writeln!(out, "    }};");
+    writeln!(out, "}}");
+    writeln!(out);
+}
+
+fn emit_direct_export_body(
+    out: &mut CodeWriter,
+    m: &HybridModuleSpec,
+    batch: Option<&DirectBatchSpec<'_>>,
+    spec: &HybridFileSpec,
+    hash_const: &str,
+    prefix: &str,
+) {
     writeln!(out, "        #[unsafe(no_mangle)]");
     writeln!(
         out,
@@ -175,7 +192,7 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
     writeln!(out, "        #[unsafe(no_mangle)]");
     writeln!(
         out,
-        "        pub extern \"C\" fn {}() -> u64 {{ $crate::{hash_const} }}",
+        "        pub extern \"C\" fn {}() -> u64 {{ {prefix}{hash_const} }}",
         mod_c_fn_name(&m.name, "schema_hash")
     );
     if !m.stateless {
@@ -206,11 +223,11 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
         writeln!(out, "        }}");
     }
     for method in &m.methods {
-        emit_direct_rust_export_fn(out, m, method, spec);
-        emit_direct_rust_wasm_export_fn(out, m, method, spec);
+        emit_direct_rust_export_fn(out, m, method, spec, prefix);
+        emit_direct_rust_wasm_export_fn(out, m, method, spec, prefix);
     }
-    if let Some(ref b) = batch {
-        emit_direct_rust_batch_export_fns(out, b);
+    if let Some(b) = batch {
+        emit_direct_rust_batch_export_fns(out, b, prefix);
     }
     if m.methods.iter().any(|mt| mt.is_async) {
         let create_fn = mod_c_fn_name(&m.name, "async_copy_create");
@@ -254,9 +271,6 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
         writeln!(out, "            unsafe {{ nativeview_abi::direct_async_release_buf(buf) }}");
         writeln!(out, "        }}");
     }
-    writeln!(out, "    }};");
-    writeln!(out, "}}");
-    writeln!(out);
 }
 
 fn emit_direct_rust_export_fn(
@@ -264,6 +278,7 @@ fn emit_direct_rust_export_fn(
     m: &HybridModuleSpec,
     method: &HybridMethodSpec,
     spec: &HybridFileSpec,
+    prefix: &str,
 ) {
     let pascal = to_pascal_case(&m.name);
     let c_name = mod_c_fn_name(&m.name, &method.name);
@@ -276,14 +291,14 @@ fn emit_direct_rust_export_fn(
         c_params.push("_nv_request_id: u64".to_owned());
     }
     for p in &method.params {
-        push_rust_direct_c_params(&mut c_params, &p.name, &p.ty, spec, "$crate::");
+        push_rust_direct_c_params(&mut c_params, &p.name, &p.ty, spec, prefix);
     }
     if method.is_async {
         c_params.push("_nv_on_done: ::core::option::Option<nativeview_abi::NvAsyncBytesDone>".to_owned());
         c_params.push("_nv_done_ctx: *mut ::core::ffi::c_void".to_owned());
     } else {
         if let Some(pod) = ret.sync_out_pod() {
-            c_params.push(format!("_nv_out_ok: *mut {}", raw_c_type_with_prefix(pod, spec, "$crate::")));
+            c_params.push(format!("_nv_out_ok: *mut {}", raw_c_type_with_prefix(pod, spec, prefix)));
         }
         if ret.uses_sync_ok_sink() {
             c_params.push("_nv_on_ok: ::core::option::Option<nativeview_abi::NvBytesSink>".to_owned());
@@ -299,8 +314,8 @@ fn emit_direct_rust_export_fn(
     } else {
         match &ret.ok {
             DirectOkKind::Void => String::new(),
-            DirectOkKind::Scalar(ty) => format!(" -> {}", raw_c_type_with_prefix(ty, spec, "$crate::")),
-            DirectOkKind::OptPod { suffix, .. } => format!(" -> $crate::NvHybridOpt{suffix}"),
+            DirectOkKind::Scalar(ty) => format!(" -> {}", raw_c_type_with_prefix(ty, spec, prefix)),
+            DirectOkKind::OptPod { suffix, .. } => format!(" -> {prefix}NvHybridOpt{suffix}"),
             _ => " -> i32".to_owned(),
         }
     };
@@ -310,7 +325,7 @@ fn emit_direct_rust_export_fn(
         } else if matches!(ret.ok, DirectOkKind::Void) {
             "return;".to_owned()
         } else {
-            format!("return {};", qualify_crate_zero(&method.return_type, spec))
+            format!("return {};", qualify_crate_zero(&method.return_type, spec, prefix))
         }
     };
 
@@ -345,14 +360,14 @@ fn emit_direct_rust_export_fn(
             p,
             spec,
             &err_ret("nativeview_abi::NvModStatus::InvalidArg.as_i32()"),
-            "$crate::",
+            prefix,
         );
         call_args.push(arg);
     }
 
-    let trait_fn = format!("<$impl_ty as $crate::{pascal}Hybrid>::{}", rust_ident(&method.name));
+    let trait_fn = format!("<$impl_ty as {prefix}{pascal}Hybrid>::{}", rust_ident(&method.name));
     if method.is_async {
-        let cb_ty = rust_owned_type_with_prefix(&method.return_type, "$crate::");
+        let cb_ty = rust_owned_type_with_prefix(&method.return_type, prefix);
         writeln!(out, "                let (mut _nv_sender, _nv_scope) = nativeview_abi::DirectAsyncSender::new(_nv_done_fn, _nv_done_ctx, _nv_request_id);");
         call_args.push("_nv_cb".to_owned());
         writeln!(out, "                let _nv_cb = move |_nv_res: {cb_ty}| {{");
@@ -364,7 +379,7 @@ fn emit_direct_rust_export_fn(
         writeln!(out, "                }}));");
         writeln!(out, "                _nv_scope.finish(_nv_call)");
     } else {
-        emit_sync_rust_export_call(out, &trait_fn, &call_args, &ret, spec);
+        emit_sync_rust_export_call(out, &trait_fn, &call_args, &ret, spec, prefix);
     }
 
     writeln!(out, "            }}));");
@@ -375,7 +390,7 @@ fn emit_direct_rust_export_fn(
     } else if matches!(ret.ok, DirectOkKind::Void) {
         "()".to_owned()
     } else {
-        qualify_crate_zero(&method.return_type, spec)
+        qualify_crate_zero(&method.return_type, spec, prefix)
     });
     writeln!(out, "            }}");
     writeln!(out, "        }}");
@@ -394,18 +409,18 @@ fn emit_direct_rust_export_fn(
         if !m.stateless {
             writeln!(out, "                if _nv_handle.is_null() {{ return; }}");
             writeln!(out, "                // A cancel from inside a call on this handle runs when that call ends.");
-            writeln!(out, "                unsafe {{ nativeview_abi::DirectHandle::<$impl_ty>::cancel_or_defer(_nv_handle, _nv_request_id, |_nv_i, _nv_id| <$impl_ty as $crate::{pascal}Hybrid>::{}_cancel(_nv_i, _nv_id)) }};", rust_ident(&method.name));
+            writeln!(out, "                unsafe {{ nativeview_abi::DirectHandle::<$impl_ty>::cancel_or_defer(_nv_handle, _nv_request_id, |_nv_i, _nv_id| <$impl_ty as {prefix}{pascal}Hybrid>::{}_cancel(_nv_i, _nv_id)) }};", rust_ident(&method.name));
         } else {
-            writeln!(out, "                <$impl_ty as $crate::{pascal}Hybrid>::{}_cancel(_nv_request_id);", rust_ident(&method.name));
+            writeln!(out, "                <$impl_ty as {prefix}{pascal}Hybrid>::{}_cancel(_nv_request_id);", rust_ident(&method.name));
         }
         writeln!(out, "            }}));");
         writeln!(out, "        }}");
     }
 }
 
-fn qualify_crate_zero(ty: &HybridType, spec: &HybridFileSpec) -> String {
+fn qualify_crate_zero(ty: &HybridType, spec: &HybridFileSpec, prefix: &str) -> String {
     let z = c_zero_value(ty, spec);
-    z.replace("NvHybridOpt", "$crate::NvHybridOpt")
+    z.replace("NvHybridOpt", &format!("{prefix}NvHybridOpt"))
 }
 
 fn emit_sync_rust_export_call(
@@ -414,26 +429,27 @@ fn emit_sync_rust_export_call(
     call_args: &[String],
     ret: &DirectReturnSpec,
     spec: &HybridFileSpec,
+    prefix: &str,
 ) {
     let call = format!("{trait_fn}({})", call_args.join(", "));
     if ret.err == DirectErrKind::None {
         match &ret.ok {
             DirectOkKind::Void => writeln!(out, "                {call};"),
             DirectOkKind::Scalar(ty) => {
-                let enc = raw_encode_expr_with_prefix("_nv_ok", ty, spec, "$crate::");
+                let enc = raw_encode_expr_with_prefix("_nv_ok", ty, spec, prefix);
                 writeln!(out, "                let _nv_ok = {call};");
                 writeln!(out, "                {enc}");
             }
             DirectOkKind::OptPod { suffix, inner } => {
-                let enc = raw_encode_expr_with_prefix("_nv_v", inner, spec, "$crate::");
+                let enc = raw_encode_expr_with_prefix("_nv_v", inner, spec, prefix);
                 writeln!(out, "                match {call} {{");
-                writeln!(out, "                    ::core::option::Option::Some(_nv_v) => $crate::NvHybridOpt{suffix} {{ is_some: 1, value: {enc} }},");
-                writeln!(out, "                    ::core::option::Option::None => <$crate::NvHybridOpt{suffix} as {DEFAULT}>::default(),");
+                writeln!(out, "                    ::core::option::Option::Some(_nv_v) => {prefix}NvHybridOpt{suffix} {{ is_some: 1, value: {enc} }},");
+                writeln!(out, "                    ::core::option::Option::None => <{prefix}NvHybridOpt{suffix} as {DEFAULT}>::default(),");
                 writeln!(out, "                }}");
             }
             _ => {
                 writeln!(out, "                let _nv_ok = {call};");
-                emit_sync_ok_delivery(out, "                ", "_nv_ok", &ret.ok, spec, "$crate::");
+                emit_sync_ok_delivery(out, "                ", "_nv_ok", &ret.ok, spec, prefix);
             }
         }
         return;
@@ -441,7 +457,7 @@ fn emit_sync_rust_export_call(
     writeln!(
         out,
         "                nativeview_abi::deliver_sync_result({call}, |_nv_ok| {}, |_nv_err| {})",
-        super::common::sync_ok_delivery_expr("_nv_ok", &ret.ok, spec, "$crate::"),
+        super::common::sync_ok_delivery_expr("_nv_ok", &ret.ok, spec, prefix),
         super::common::sync_err_delivery_expr("_nv_err", &ret.err),
     );
 }

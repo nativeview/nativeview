@@ -225,7 +225,11 @@ pub(crate) fn emit_box_host_ops_batch_fn(
 }
 
 /// Emits native and `wasm32` `nv_mod_<snake>_submit_batch` inside `export_<snake>_direct!`.
-pub(crate) fn emit_direct_rust_batch_export_fns(out: &mut CodeWriter, batch: &DirectBatchSpec<'_>) {
+pub(crate) fn emit_direct_rust_batch_export_fns(
+    out: &mut CodeWriter,
+    batch: &DirectBatchSpec<'_>,
+    prefix: &str,
+) {
     let m = batch.module;
     let pascal = to_pascal_case(&m.name);
     let c_name = mod_c_fn_name(&m.name, "submit_batch");
@@ -249,7 +253,7 @@ pub(crate) fn emit_direct_rust_batch_export_fns(out: &mut CodeWriter, batch: &Di
     writeln!(out, "        #[cfg(not(target_arch = \"wasm32\"))]");
     writeln!(out, "        #[unsafe(no_mangle)]");
     writeln!(out, "        pub unsafe extern \"C\" fn {c_name}({}) -> i32 {{", c_params.join(", "));
-    emit_export_batch_body(out, batch, &pascal);
+    emit_export_batch_body(out, batch, &pascal, prefix);
     writeln!(out, "        }}");
 
     let mut w_params = Vec::new();
@@ -277,11 +281,11 @@ pub(crate) fn emit_direct_rust_batch_export_fns(out: &mut CodeWriter, batch: &Di
         writeln!(out, "            let _nv_on_err: ::core::option::Option<nativeview_abi::NvBytesSink> = ::core::option::Option::Some(nativeview_abi::wasm_bytes_sink_trampoline);");
         writeln!(out, "            let _nv_err_ctx: *mut ::core::ffi::c_void = _nv_on_err_cb as usize as *mut ::core::ffi::c_void;");
     }
-    emit_export_batch_body(out, batch, &pascal);
+    emit_export_batch_body(out, batch, &pascal, prefix);
     writeln!(out, "        }}");
 }
 
-fn emit_export_batch_body(out: &mut CodeWriter, batch: &DirectBatchSpec<'_>, pascal: &str) {
+fn emit_export_batch_body(out: &mut CodeWriter, batch: &DirectBatchSpec<'_>, pascal: &str, prefix: &str) {
     let m = batch.module;
     let handle_ok = if m.stateless { "true" } else { "!_nv_handle.is_null()" };
     let on_ok_arg = if batch.has_replies { "_nv_on_ok" } else { "::core::option::Option::None" };
@@ -293,10 +297,10 @@ fn emit_export_batch_body(out: &mut CodeWriter, batch: &DirectBatchSpec<'_>, pas
     let mapper = rust_batch_err_mapper(&batch.err_kind);
     writeln!(out, "            let _nv_body = |_nv_cmds: &[u8]| -> i32 {{");
     let call_prefix = if m.stateless {
-        format!("<$impl_ty as $crate::{pascal}Hybrid>::execute_batch(_nv_cmds")
+        format!("<$impl_ty as {prefix}{pascal}Hybrid>::execute_batch(_nv_cmds")
     } else {
         writeln!(out, "                let ::core::result::Result::Ok(mut _nv_inst) = (unsafe {{ nativeview_abi::DirectHandle::<$impl_ty>::enter(_nv_handle) }}) else {{ return nativeview_abi::NvModStatus::InvalidArg.as_i32(); }};");
-        format!("<$impl_ty as $crate::{pascal}Hybrid>::execute_batch(&mut *_nv_inst, _nv_cmds")
+        format!("<$impl_ty as {prefix}{pascal}Hybrid>::execute_batch(&mut *_nv_inst, _nv_cmds")
     };
     if batch.has_replies {
         writeln!(

@@ -28,6 +28,7 @@ pub(crate) fn emit_direct_rust_wasm_export_fn(
     m: &HybridModuleSpec,
     method: &HybridMethodSpec,
     spec: &HybridFileSpec,
+    prefix: &str,
 ) {
     let pascal = to_pascal_case(&m.name);
     let c_name = mod_c_fn_name(&m.name, &method.name);
@@ -49,7 +50,7 @@ pub(crate) fn emit_direct_rust_wasm_export_fn(
             DirectParamKind::Scalar if !matches!(p.ty, HybridType::Struct(_)) => {
                 c_params.push(format!(
                     "_nv_p{idx}: {}",
-                    raw_c_type_with_prefix(&p.ty, spec, "$crate::")
+                    raw_c_type_with_prefix(&p.ty, spec, prefix)
                 ));
             }
             DirectParamKind::OptStr | DirectParamKind::OptBytes => {
@@ -69,7 +70,7 @@ pub(crate) fn emit_direct_rust_wasm_export_fn(
         if let Some(pod) = out_scalar {
             c_params.push(format!(
                 "_nv_out_ok: *mut {}",
-                raw_c_type_with_prefix(pod, spec, "$crate::")
+                raw_c_type_with_prefix(pod, spec, prefix)
             ));
         }
         if uses_ok_sink {
@@ -84,7 +85,7 @@ pub(crate) fn emit_direct_rust_wasm_export_fn(
         match &ret.ok {
             DirectOkKind::Void => String::new(),
             DirectOkKind::Scalar(ty) => {
-                format!(" -> {}", raw_c_type_with_prefix(ty, spec, "$crate::"))
+                format!(" -> {}", raw_c_type_with_prefix(ty, spec, prefix))
             }
             _ => " -> i32".to_owned(),
         }
@@ -140,7 +141,7 @@ pub(crate) fn emit_direct_rust_wasm_export_fn(
         match classify_direct_param(&p.ty, spec) {
             DirectParamKind::Scalar if !matches!(p.ty, HybridType::Struct(_)) => {
                 if let Some(dec) =
-                    raw_decode_expr_with_prefix(&format!("_nv_p{idx}"), &p.ty, spec, "$crate::")
+                    raw_decode_expr_with_prefix(&format!("_nv_p{idx}"), &p.ty, spec, prefix)
                 {
                     writeln!(
                         out,
@@ -175,7 +176,7 @@ pub(crate) fn emit_direct_rust_wasm_export_fn(
                 );
             }
             _ => {
-                let owned_ty = rust_owned_type_with_prefix(&p.ty, "$crate::");
+                let owned_ty = rust_owned_type_with_prefix(&p.ty, prefix);
                 writeln!(
                     out,
                     "                let {local} = match unsafe {{ nativeview_abi::direct_wire_arg::<{owned_ty}>(_nv_p{idx}_ptr, _nv_p{idx}_len) }} {{ {RESULT}::Ok(_v) => _v, {RESULT}::Err(_) => {{ {invalid_arg} }} }};"
@@ -185,9 +186,9 @@ pub(crate) fn emit_direct_rust_wasm_export_fn(
         call_args.push(local);
     }
 
-    let trait_fn = format!("<$impl_ty as $crate::{pascal}Hybrid>::{}", rust_ident(&method.name));
+    let trait_fn = format!("<$impl_ty as {prefix}{pascal}Hybrid>::{}", rust_ident(&method.name));
     if method.is_async {
-        let cb_ty = rust_owned_type_with_prefix(&method.return_type, "$crate::");
+        let cb_ty = rust_owned_type_with_prefix(&method.return_type, prefix);
         writeln!(
             out,
             "                let (mut _nv_sender, _nv_scope) = nativeview_abi::DirectAsyncSender::new(nativeview_abi::wasm_async_done_trampoline, _nv_on_done_cb as usize as *mut ::core::ffi::c_void, _nv_request_id);"
@@ -225,7 +226,7 @@ pub(crate) fn emit_direct_rust_wasm_export_fn(
                 "                let _nv_err_ctx: *mut ::core::ffi::c_void = _nv_on_err_cb as usize as *mut ::core::ffi::c_void;"
             );
         }
-        emit_wasm_sync_call(out, &trait_fn, &call_args, &ret, spec);
+        emit_wasm_sync_call(out, &trait_fn, &call_args, &ret, spec, prefix);
     }
 
     writeln!(out, "            }}));");
@@ -252,6 +253,7 @@ fn emit_wasm_sync_call(
     call_args: &[String],
     ret: &DirectReturnSpec,
     spec: &HybridFileSpec,
+    prefix: &str,
 ) {
     let call = format!("{trait_fn}({})", call_args.join(", "));
     if ret.err == DirectErrKind::None {
@@ -259,7 +261,7 @@ fn emit_wasm_sync_call(
             match &ret.ok {
                 DirectOkKind::Void => writeln!(out, "                {call};"),
                 DirectOkKind::Scalar(ty) => {
-                    let enc = raw_encode_expr_with_prefix("_nv_ok", ty, spec, "$crate::");
+                    let enc = raw_encode_expr_with_prefix("_nv_ok", ty, spec, prefix);
                     writeln!(out, "                let _nv_ok = {call};");
                     writeln!(out, "                {enc}");
                 }
@@ -268,12 +270,12 @@ fn emit_wasm_sync_call(
             return;
         }
         writeln!(out, "                let _nv_ok = {call};");
-        emit_wasm_ok_delivery(out, "                ", "_nv_ok", ret, spec);
+        emit_wasm_ok_delivery(out, "                ", "_nv_ok", ret, spec, prefix);
         return;
     }
     writeln!(out, "                match {call} {{");
     writeln!(out, "                    {RESULT}::Ok(_nv_ok) => {{");
-    emit_wasm_ok_delivery(out, "                        ", "_nv_ok", ret, spec);
+    emit_wasm_ok_delivery(out, "                        ", "_nv_ok", ret, spec, prefix);
     writeln!(out, "                    }}");
     writeln!(out, "                    {RESULT}::Err(_nv_err) => {{");
     emit_sync_err_delivery(out, "                        ", "_nv_err", &ret.err);
@@ -287,6 +289,7 @@ fn emit_wasm_ok_delivery(
     val: &str,
     ret: &DirectReturnSpec,
     spec: &HybridFileSpec,
+    prefix: &str,
 ) {
     if ret.wasm_uses_sync_ok_sink() {
         match &ret.ok {
@@ -307,5 +310,5 @@ fn emit_wasm_ok_delivery(
             _ => {}
         }
     }
-    emit_sync_ok_delivery(out, indent, val, &ret.ok, spec, "$crate::");
+    emit_sync_ok_delivery(out, indent, val, &ret.ok, spec, prefix);
 }
