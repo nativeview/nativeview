@@ -29,7 +29,8 @@ pub(crate) mod virtual_window;
 pub mod workbench;
 
 pub use inputs::{
-    actions, drag_drop, form_view, forms, range_slider, slider, slider_state, stepper, suggestions,
+    actions, drag_drop, form_view, forms, range_slider, rotary_dial, slider, slider_state, stepper,
+    suggestions,
 };
 #[cfg(feature = "button")]
 pub use inputs::{attachment_picker, radio};
@@ -274,6 +275,7 @@ pub use select::Select;
 #[cfg(feature = "overlays")]
 pub use select_state::{enabled_index_of, SelectAction, SelectState, SELECT_PAGE_STEP};
 pub use range_slider::RangeSlider;
+pub use rotary_dial::{RotaryDial, RotaryDialVariant};
 pub use segmented_control::SegmentedControl;
 pub use slider::Slider;
 pub use slider_state::{parse_slider_key, pick_range_thumb, SliderKeyStep, SliderRange};

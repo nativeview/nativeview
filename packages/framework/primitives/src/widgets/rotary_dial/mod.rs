@@ -21,7 +21,7 @@ use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
 use nativeview_gestures::view::{AngularDragHandle, AngularDragModifier};
-use nativeview_gestures::{AngularDragPhase, AngularDragSample, DEFAULT_ANGULAR_MIN_RADIUS};
+use nativeview_gestures::DEFAULT_ANGULAR_MIN_RADIUS;
 use nativeview_interop::traits::{use_trait, Locale, ReducedMotion};
 use nativeview_reactive::{
     create_effect, provide_context, try_use_context, untrack, Callback, LocalSignal,
@@ -34,6 +34,9 @@ use nativeview_view::{
     ControlledSignal, ModifierList, Node, OptProp, OptTextProp, Prop, View,
 };
 
+pub use nativeview_gestures::{
+    wrap_angle_0_tau, wrap_angle_delta, AngularDragPhase, AngularDragSample,
+};
 pub use state::{
     parse_rotary_dial_key, RotaryDialKeyAction, RotaryDialMapping, RotaryDialSnapshot,
     DEFAULT_DIAL_START_ANGLE_RAD, DEFAULT_DIAL_SWEEP_ANGLE_RAD,
