@@ -216,9 +216,13 @@ pub(super) fn default_expr(ty: &HybridType) -> String {
     }
 }
 
-/// Crosses a vtable signature by value (scalars, enums, POD structs). A top-level fixed-size array
-/// does not (C passes arrays by pointer), so it crosses as `NvBinValue` like other aggregates.
+/// Crosses a vtable signature by value (scalars, enums, POD structs, serializable handles).
+/// A top-level fixed-size array does not (C passes arrays by pointer), so it crosses as
+/// `NvBinValue` like other aggregates.
 pub(super) fn is_by_value(ty: &HybridType, spec: &HybridFileSpec) -> bool {
+    if matches!(ty, HybridType::Handle(name) if spec.is_serializable_handle(name)) {
+        return true;
+    }
     ty.is_pod(spec) && !matches!(ty, HybridType::FixedArray { .. })
 }
 
@@ -252,6 +256,9 @@ pub(super) fn c_return_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
 
 /// Value a trampoline returns when it cannot call the implementation (null handle, bad argument).
 pub(super) fn c_zero_value(ty: &HybridType, spec: &HybridFileSpec) -> String {
+    if matches!(ty, HybridType::Handle(name) if spec.is_serializable_handle(name)) {
+        return "0u64".to_owned();
+    }
     if returns_owned_bytes(ty, spec) {
         "NvHybridOwnedBytes::EMPTY".to_owned()
     } else {

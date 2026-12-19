@@ -128,6 +128,9 @@ final class NvRuntimeRouterTransport implements NvDirectDecodeTransport, NvSchem
       return;
     }
     final call = _pending.remove(reqId);
+    if (_pending.isEmpty) {
+      _completeCallable.keepIsolateAlive = false;
+    }
     if (call == null) {
       _releaseOwned(payload);
       return;
@@ -398,6 +401,7 @@ final class NvRuntimeRouterTransport implements NvDirectDecodeTransport, NvSchem
           () {},
         );
         _pending[reqId] = call;
+        _completeCallable.keepIsolateAlive = true;
         if (cancelToken != null && reqId != 0) {
           call.detachCancel = cancelToken.onCancel(() {
             if (!_closed) {
@@ -504,6 +508,7 @@ final class NvRuntimeRouterTransport implements NvDirectDecodeTransport, NvSchem
       call.onError(DirectException(ModStatus.cancelled.code, 'transport disposed'));
     }
     _pending.clear();
+    _completeCallable.keepIsolateAlive = false;
     for (final list in _eventStreams.values) {
       for (final ctrl in list) {
         ctrl.close();

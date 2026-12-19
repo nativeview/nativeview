@@ -200,6 +200,9 @@ void _dispatchDirectAsyncOwned(
   NvOwnedBuf payload,
 ) {
   final entry = _activeDirectAsync.remove(ctx.address);
+  if (_activeDirectAsync.isEmpty) {
+    _sharedDirectAsyncCallable.keepIsolateAlive = false;
+  }
   if (entry == null) {
     if (payload.release != ffi.nullptr) {
       final rel = payload.release.asFunction<void Function(ffi.Pointer<ffi.Void>)>();
@@ -305,6 +308,7 @@ final class DirectAsyncBridge {
       },
       releaseBuf,
     );
+    _sharedDirectAsyncCallable.keepIsolateAlive = true;
 
     if (cancelToken != null && onCancel != null) {
       detachCancel = cancelToken.onCancel(() {
@@ -324,6 +328,7 @@ final class DirectAsyncBridge {
       detachCancel?.call();
       detachCancel = null;
       _activeDirectAsync.remove(callId);
+      if (_activeDirectAsync.isEmpty) _sharedDirectAsyncCallable.keepIsolateAlive = false;
       return Future<T>.error(const DirectException(-8, 'failed to allocate direct async bridge'));
     }
 
@@ -336,6 +341,7 @@ final class DirectAsyncBridge {
       final alreadyFired = afterStart(bridge, 1);
       if (alreadyFired == 0) {
         _activeDirectAsync.remove(callId);
+        if (_activeDirectAsync.isEmpty) _sharedDirectAsyncCallable.keepIsolateAlive = false;
       }
       rethrow;
     }
@@ -345,6 +351,7 @@ final class DirectAsyncBridge {
       detachCancel?.call();
       detachCancel = null;
       _activeDirectAsync.remove(callId);
+      if (_activeDirectAsync.isEmpty) _sharedDirectAsyncCallable.keepIsolateAlive = false;
       completer.completeError(
         DirectException(rc < 0 ? rc : ModStatus.codec.code, 'direct async start error ($rc)'),
       );
