@@ -95,8 +95,9 @@ struct HttpSwiftExample {
             followRedirects: true
         ))
         let body = String(decoding: response.body, as: UTF8.self)
-        precondition(response.status == 200 && body == "hello-from-swift-example-server")
         // #endregion quickstart
+
+        precondition(response.status == 200 && body == "hello-from-swift-example-server")
         print("Swift HttpClient example passed (\(response.status)): \(body)")
     }
 }

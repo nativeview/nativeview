@@ -69,20 +69,19 @@ int main() {
   auto theme = sys.get_theme();
   auto locale = sys.get_locale();
 
-  // Subscribe with an RAII handle; unsubscribes automatically on scope exit.
+  // Subscribe with an RAII handle; unsubscribes automatically on reset or scope exit.
   std::vector<nv::hybrid::RawColorScheme> seen;
-  {
-    auto sub = sys.on_theme_changed([&](const nv::hybrid::SystemEnvThemeChangedEvent& ev) {
-      seen.push_back(ev.snapshot.colorScheme);
-    });
-    assert(sub.has_value());
-    transport->push_theme({nv::hybrid::RawColorScheme::Light, nv::hybrid::RawContrastLevel::High,
-                           true, false, 0x007AFFFFu, 1250u, 200u});
-  }
+  auto sub = sys.on_theme_changed([&](const nv::hybrid::SystemEnvThemeChangedEvent& ev) {
+    seen.push_back(ev.snapshot.colorScheme);
+  });
   // #endregion quickstart
 
   assert(theme.has_value() && theme->colorScheme == nv::hybrid::RawColorScheme::Dark);
   assert(locale.has_value() && locale->tag == "en-US");
+  assert(sub.has_value());
+  transport->push_theme({nv::hybrid::RawColorScheme::Light, nv::hybrid::RawContrastLevel::High,
+                         true, false, 0x007AFFFFu, 1250u, 200u});
+  sub->reset();
   transport->push_theme({nv::hybrid::RawColorScheme::Dark, nv::hybrid::RawContrastLevel::Standard,
                          false, false, 0x007AFFFFu, 1000u, 200u});
 

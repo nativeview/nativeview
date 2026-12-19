@@ -1,0 +1,146 @@
+---
+title: "Getting Started"
+description: "Add the HTTP module to your project, send outbound requests with SSRF and redirect controls, configure TLS and browser support, and handle errors."
+order: 1
+---
+
+# Getting Started
+
+## Adding the Dependency
+
+Add the HTTP package to your project:
+
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+[dependencies]
+# Add `features = ["https"]` on native targets to enable TLS for `https://` requests:
+nativeview-http = { version = "0.1", features = ["https"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+nativeview-http-browser = "0.1"
+```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/http"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewHttpDirect", package: "http"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/http/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-http-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_http_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/modules/http/cxx)
+target_link_libraries(my_app PRIVATE nv_http_cxx)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/http": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+## Quick Start
+
+Construct `HttpClient` and send an asynchronous `HttpRequest` with timeout, response-size, and redirect bounds:
+
+<LangTabs>
+
+```rust,no_run
+use nativeview_http::{HttpClient, HttpHeader, HttpRequest, SsrfPolicy};
+
+let http = HttpClient::with_ssrf_policy(SsrfPolicy::BlockNonGlobal);
+let mut req = HttpRequest::get("https://example.com/hello");
+req.headers.push(HttpHeader {
+    name: "X-Client".into(),
+    value: "nativeview-rust".into(),
+});
+req.timeout_ms = 5_000;
+req.max_response_bytes = 65_536;
+req.follow_redirects = true;
+
+let response = http.send(&req)?;
+let body = String::from_utf8_lossy(&response.body);
+println!("{} -> {}", response.status, body);
+# Ok::<(), nativeview_http::HttpError>(())
+```
+
+```swift file=../examples/swift/Sources/HttpSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+## Request Bounds and Security Controls
+
+Every outbound request enforces the same safety limits across native and Web hosts:
+
+| Control | Behavior |
+| :--- | :--- |
+| **SSRF protection** | Denies loopback, RFC 1918 private networks, CGNAT, link-local / cloud metadata addresses, IPv6 ULA, multicast, broadcast, and IPv4-mapped / NAT64 IPv6 wrappers of denied IPv4 addresses. |
+| **DNS-rebinding defense** | Resolves DNS once per hop, validates every resolved address, dials the validated IP directly, and uses the original hostname for TLS SNI and the `Host` header. |
+| **Redirect validation** | Re-validates scheme, URL length, DNS, and SSRF policy on every 3xx hop (up to `MAX_REDIRECTS`) and strips `Authorization`, `Proxy-Authorization`, and `Cookie` on cross-origin redirects. |
+| **Streaming size cap** | Enforces `max_response_bytes` (hard cap `16 MiB`; `0` selects the default cap) on raw wire bytes and while streaming `br`, `gzip`, and `deflate` decompression. |
+| **Timeouts & cancellation** | Setting `timeout_ms` to `0` applies the default request timeout; cancelling an in-flight call aborts the active socket or browser `AbortController`. |
+
+## Error Codes
+
+HTTP requests report failures using a shared status code across platforms:
+
+| Status | Common Causes |
+| :--- | :--- |
+| `InvalidArg` | Unsupported URL scheme, oversized URL, invalid header token, or header containing CR/LF/NUL bytes. |
+| `PermissionDenied` | Target IP or redirect hop blocked by SSRF policy. |
+| `IoError` | DNS resolution failure, connection failure, TLS handshake error, timeout, redirect limit exceeded, or response exceeding `max_response_bytes`. |
+| `Cancelled` | In-flight request was cancelled before completion. |
+| `Unsupported` | `https://` requested on a native build without the `https` TLS feature enabled. |
+
+<LangOnly lang="rust">
+
+## Cargo Feature Flags
+
+| Feature | Default | What It Includes |
+| :--- | :---: | :--- |
+| `https` | No | Enables `rustls` TLS for `https://` requests on native targets using OS trust roots. |
+| `rpc` | No | Enables `HttpRpcTransport` adapting any `HttpAsyncBackend` (`DirectHttpEngine`, `WireHttpClient`) to `nativeview_rpc::Transport`. |
+| `devtools` | No | Enables `HttpDevToolsRecorder`, `DevToolsHttpClient`, and `http_devtools_plugin` (`"nv.http"`). |
+
+For browser (`wasm32`) hosts, use `nativeview-http-browser`, which executes requests through `fetch()` with `AbortController` timeouts, cancellation, and streaming `ReadableStream` byte caps.
+
+</LangOnly>

@@ -93,7 +93,6 @@ Future<void> main() async {
   final camera = CameraClient();
   final caps = camera.capabilities();
   final devices = camera.listDevices();
-  assert(caps.hasCamera && devices.isNotEmpty);
 
   final sid = await camera.openSession(CameraSessionConfig(
     deviceId: devices.first.id,
@@ -129,7 +128,9 @@ Future<void> main() async {
     ),
   );
   camera.closeSession(sid);
-  assert(photo.width == 1920 && photo.height == 1080);
   // #endregion quickstart
+
+  assert(caps.hasCamera && devices.isNotEmpty);
+  assert(photo.width == 1920 && photo.height == 1080);
   print('Dart CameraClient example passed: ${devices.first.name} ${photo.width}x${photo.height}');
 }

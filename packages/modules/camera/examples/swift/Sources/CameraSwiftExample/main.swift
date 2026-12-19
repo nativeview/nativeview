@@ -15,8 +15,9 @@ struct CameraSwiftExample {
         let caps = try camera.capabilities()
         let permission = try camera.checkPermission(false)
         let devices = try camera.listDevices()
-        precondition(caps.hasCamera == !devices.isEmpty)
         // #endregion quickstart
+
+        precondition(caps.hasCamera == !devices.isEmpty)
         print("Swift CameraClient example passed: hasCamera=\(caps.hasCamera) devices=\(devices.count) perm=\(permission)")
     }
 }

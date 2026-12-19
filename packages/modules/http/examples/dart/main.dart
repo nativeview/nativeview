@@ -78,8 +78,9 @@ Future<void> main() async {
       followRedirects: true,
     ));
     final body = utf8.decode(response.body);
-    assert(response.status == 200 && body == 'hello-from-dart-example-server');
     // #endregion quickstart
+
+    assert(response.status == 200 && body == 'hello-from-dart-example-server');
     print('Dart HttpClient example passed (${response.status}): $body');
   } finally {
     await server.close(force: true);

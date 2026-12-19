@@ -1,24 +1,119 @@
 ---
 title: "Getting Started"
-description: "Install nativeview-storage, open persistent or namespaced stores, perform CRUD operations, enforce limits, and match StorageError variants."
+description: "Add the Storage module to your project, read, write, and delete namespaced binary key-value entries, enforce limits, and handle storage errors."
 order: 1
 ---
 
 # Getting Started
 
-This guide covers adding `nativeview-storage`, choosing between `KvStore`, `KvStoreManager`, and `NativeStorage`, performing CRUD operations, and handling errors.
-
 ## Adding the Dependency
 
-Add `nativeview-storage` to your `Cargo.toml`. If your app also targets `wasm32` browsers, add `nativeview-storage-web` for `window.localStorage` persistence:
+Add the Storage package to your project:
 
-```toml
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
 [dependencies]
 nativeview-storage = "0.1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 nativeview-storage-web = "0.1"
 ```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/storage"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewStorageDirect", package: "storage"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/storage/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-storage-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_storage_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/modules/storage/cxx)
+target_link_libraries(my_app PRIVATE nv_storage_cxx)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/storage": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+## Quick Start
+
+Construct `StorageClient` to store, read, and delete namespaced binary entries in the crash-safe write-ahead log (WAL):
+
+<LangTabs>
+
+```rust
+use nativeview_storage::{MemoryStorage, StorageBackend};
+
+let storage = MemoryStorage::new();
+
+storage.put("prefs", b"session:theme", b"dark")?;
+let loaded = storage.get("prefs", b"session:theme")?;
+
+let deleted = storage.delete("prefs", b"session:theme")?;
+let after_delete = storage.get("prefs", b"session:theme")?;
+# Ok::<(), nativeview_storage::StorageError>(())
+```
+
+```swift file=../examples/swift/Sources/StorageSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+## Namespaces and Documented Limits
+
+Every namespace, key, value, and batch is validated before any disk or memory mutation occurs:
+
+| Constant | Value | Validation Rule |
+| :--- | :--- | :--- |
+| `MAX_NAMESPACE_LEN` | `128` bytes | Non-empty ASCII `[A-Za-z0-9._-]`; no `.` or `..` segments; no trailing `.`; no Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`) |
+| `MAX_KEY_LEN` | `65_536` bytes (64 KiB) | Non-empty arbitrary byte sequence (empty keys are rejected) |
+| `MAX_VALUE_LEN` | `16_777_216` bytes (16 MiB) | Arbitrary byte sequence; empty values are allowed |
+| `MAX_BATCH_OPS` | `65_536` operations | Maximum operations per batch commit and maximum entries returned by a prefix scan |
+
+<LangOnly lang="rust">
+
+You can also validate user-supplied inputs ahead of time with `validate_namespace`, `validate_key`, `validate_value`, and `validate_batch`.
 
 ## Choosing an API Entry Point
 
@@ -85,19 +180,6 @@ pub fn open_app_storage(data_dir: &str) -> Arc<dyn StorageBackend> {
 <Callout kind="tip" title="Lazy namespace opening">
 On `NativeStorage` and `MemoryStorage`, methods like `get`, `put`, `delete`, `scan_prefix`, `commit_batch`, and `compact` call `get_or_open` internally. Calling `open(namespace)` explicitly is optional, and is useful at startup when you want to inspect `StorageOpenInfo` (`key_count`, `log_bytes`, `recovered_torn_tail`) or surface I/O errors early.
 </Callout>
-
-## Namespaces and Documented Limits
-
-Every namespace, key, value, and batch is validated before any disk or memory mutation occurs. The limits are exported as public constants:
-
-| Constant | Value | Validation Rule |
-| :--- | :--- | :--- |
-| `MAX_NAMESPACE_LEN` | `128` bytes | Non-empty ASCII `[A-Za-z0-9._-]`; no `.` or `..` segments; no trailing `.`; no Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`) |
-| `MAX_KEY_LEN` | `65_536` bytes (64 KiB) | Non-empty arbitrary byte slice (`b""` is rejected) |
-| `MAX_VALUE_LEN` | `16_777_216` bytes (16 MiB) | Arbitrary byte slice; empty values (`b""`) are allowed |
-| `MAX_BATCH_OPS` | `65_536` operations | Maximum operations per `commit_batch` call and maximum entries returned by `scan_prefix` |
-
-You can also validate user-supplied inputs ahead of time with `validate_namespace`, `validate_key`, `validate_value`, and `validate_batch`.
 
 ## Basic CRUD Operations
 
@@ -180,3 +262,5 @@ let action = match err {
 
 assert!(action.starts_with("fix caller input:"));
 ```
+
+</LangOnly>

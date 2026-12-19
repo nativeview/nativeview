@@ -124,10 +124,11 @@ int main() {
   auto fut = prom.get_future();
   (void)http.send(req, [&](auto res) { prom.set_value(std::move(res)); });
   auto res = fut.get();
+  // #endregion quickstart
+
   assert(res.has_value() && res->status == 200u);
   const std::string body(reinterpret_cast<const char*>(res->body.data()), res->body.size());
   assert(body == "hello-from-cpp-example-server");
-  // #endregion quickstart
 
   srv.join();
   ::close(srv_fd);

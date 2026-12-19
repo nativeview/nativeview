@@ -10,7 +10,3 @@
 #   2. As soon as an allowlisted module satisfies `[INV:langtabs-complete]`, remove
 #      its slug from this list (stale entries fail the check).
 #   3. Keep entries sorted alphabetically with no duplicates.
-camera
-http
-storage
-system-env

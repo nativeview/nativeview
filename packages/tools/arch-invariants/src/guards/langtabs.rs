@@ -20,9 +20,7 @@ const MIN_EXPECTED_SPEC_MODULES: usize = 15;
 /// whose `///` comments still mention Rust-only idioms (`Ok(`, `Err(`, `None`, `Some(`, `&str`,
 /// `Vec<`, `Result<`). Remove a slug as soon as its spec docs are made language-neutral (stale
 /// entries fail the guard). New modules must be language-neutral on day one.
-const SPEC_DOCS_LANGUAGE_NEUTRAL_ALLOWLIST: &[&str] = &[
-    "storage",
-];
+const SPEC_DOCS_LANGUAGE_NEUTRAL_ALLOWLIST: &[&str] = &[];
 
 const RUST_ONLY_DOC_TOKENS: &[&str] = &["Ok(", "Err(", "Some(", "&str", "Vec<", "Result<"];
 
@@ -425,28 +423,37 @@ const x = 1;
         );
 
         // 3. Making an allowlisted module complete fails until removed from allowlist.
-        let sample_slug = parse_langtabs_allowlist(
+        let mut with_stale = enumerate_spec_crates_from_graph(base);
+        with_stale.push(SpecDocTarget {
+            slug: "probe-stale".into(),
+            crate_rel: "packages/modules/probe-stale".into(),
+            spec_rel: "packages/modules/probe-stale/src/spec.rs".into(),
+        });
+        let mut stale_entries = parse_langtabs_allowlist(
             &base
                 .read_text(LANGTABS_ALLOWLIST_PATH)
                 .expect("allowlist present"),
-        )
-        .into_iter()
-        .next()
-        .expect("at least one allowlisted module");
+        );
+        stale_entries.insert("probe-stale".into());
+        let stale_allowlist = stale_entries.into_iter().collect::<Vec<_>>().join("\n") + "\n";
         let stale_idx = base.overlaid(
-            [(
-                format!("packages/modules/{sample_slug}/docs/getting-started.mdx"),
-                COMPLETE_MDX.into(),
-            )],
+            [
+                (LANGTABS_ALLOWLIST_PATH.into(), stale_allowlist),
+                ("packages/modules/probe-stale/src/spec.rs".into(), "// spec\n".into()),
+                (
+                    "packages/modules/probe-stale/docs/getting-started.mdx".into(),
+                    COMPLETE_MDX.into(),
+                ),
+            ],
             &dir.join("stale"),
         );
-        let stale_v = check_langtabs_complete(&stale_idx);
-        let expected_reason = format!("Stale allowlist entry `{sample_slug}`");
+        let stale_v = check_langtabs_complete_for(&stale_idx, &with_stale);
+        let expected_reason = "Stale allowlist entry `probe-stale`";
         assert!(
             stale_v
                 .iter()
-                .any(|v| v.path == LANGTABS_ALLOWLIST_PATH && v.reason.contains(&expected_reason)),
-            "expected stale allowlist violation when {sample_slug} becomes complete: {stale_v:?}"
+                .any(|v| v.path == LANGTABS_ALLOWLIST_PATH && v.reason.contains(expected_reason)),
+            "expected stale allowlist violation when probe-stale becomes complete: {stale_v:?}"
         );
 
         let _ = std::fs::remove_dir_all(&dir);

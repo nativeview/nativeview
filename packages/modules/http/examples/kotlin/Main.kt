@@ -74,8 +74,8 @@ fun main() {
         NvServiceRegistry.setDefaultTransport(UrlConnectionHttpTransport())
         runBlocking {
             // #region quickstart
-            HttpClient().use { http ->
-                val response = http.send(
+            val response = HttpClient().use { http ->
+                http.send(
                     HttpRequest(
                         method = HttpMethod.Get,
                         url = "http://127.0.0.1:$port/hello",
@@ -86,11 +86,12 @@ fun main() {
                         followRedirects = true,
                     ),
                 )
-                val body = response.body.toString(Charsets.UTF_8)
-                check(response.status == 200 && body == "hello-from-kotlin-example-server")
-                // #endregion quickstart
-                println("Kotlin HttpClient example passed (${response.status}): $body")
             }
+            val body = response.body.toString(Charsets.UTF_8)
+            // #endregion quickstart
+
+            check(response.status == 200 && body == "hello-from-kotlin-example-server")
+            println("Kotlin HttpClient example passed (${response.status}): $body")
         }
     } finally {
         server.close()

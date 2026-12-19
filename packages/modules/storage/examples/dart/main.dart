@@ -60,11 +60,13 @@ void main() {
 
   storage.put('prefs', key, value);
   final loaded = storage.getValue('prefs', key);
-  assert(loaded != null && utf8.decode(loaded) == 'dark');
 
   final deleted = storage.delete('prefs', key);
-  assert(deleted);
-  assert(storage.getValue('prefs', key) == null);
+  final afterDelete = storage.getValue('prefs', key);
   // #endregion quickstart
+
+  assert(loaded != null && utf8.decode(loaded) == 'dark');
+  assert(deleted);
+  assert(afterDelete == null);
   print('Dart StorageClient example passed: ${utf8.decode(loaded!)}');
 }

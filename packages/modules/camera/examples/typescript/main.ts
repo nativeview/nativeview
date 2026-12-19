@@ -98,7 +98,6 @@ async function main(): Promise<void> {
   const camera = new CameraClient();
   const caps = camera.capabilities();
   const devices = camera.listDevices();
-  if (!caps.hasCamera || devices.length === 0) throw new Error('expected camera');
 
   const sid = await camera.openSession({
     deviceId: devices[0].id,
@@ -131,8 +130,10 @@ async function main(): Promise<void> {
     preserveExif: true,
   });
   camera.closeSession(sid);
-  if (photo.width !== 1920 || photo.height !== 1080) throw new Error('unexpected photo size');
   // #endregion quickstart
+
+  if (!caps.hasCamera || devices.length === 0) throw new Error('expected camera');
+  if (photo.width !== 1920 || photo.height !== 1080) throw new Error('unexpected photo size');
   console.log(`TypeScript CameraClient example passed: ${devices[0].name} ${photo.width}x${photo.height}`);
 }
 

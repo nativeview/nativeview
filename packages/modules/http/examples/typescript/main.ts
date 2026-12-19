@@ -59,11 +59,12 @@ async function main(): Promise<void> {
       maxResponseBytes: 65_536,
       followRedirects: true,
     });
-    const body = _nv.decodeUtf8Strict(response.body);
+    const body = new TextDecoder().decode(response.body);
+    // #endregion quickstart
+
     if (response.status !== 200 || body !== 'hello-from-ts-example-server') {
       throw new Error(`unexpected HTTP response: ${response.status} ${body}`);
     }
-    // #endregion quickstart
     console.log(`TypeScript HttpClient example passed (${response.status}): ${body}`);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));

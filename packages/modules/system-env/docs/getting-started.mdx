@@ -1,6 +1,6 @@
 ---
 title: "Installation & Quickstart"
-description: "Add nativeview-system-env to your app, configure feature flags and platform hosts, query snapshots over DirectSystemEnvClient or ServiceSlots, and handle errors."
+description: "Add the System Environment module to your project, read theme, accessibility, and locale snapshots, subscribe to live change events, and handle errors."
 order: 1
 ---
 
@@ -8,28 +8,113 @@ order: 1
 
 ## 1. Add the Dependency
 
-Add `nativeview-system-env` to your app crate with its default `spec` feature:
+Add the System Environment package to your project:
 
-```toml
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+# In an app crate or hot-reloaded cdylib (default `spec` feature — zero OS links):
 [dependencies]
-nativeview-system-env = { workspace = true }
+nativeview-system-env = "0.1"
+
+# In a standalone native host binary (macOS, iOS, Windows, Linux):
+[dependencies]
+nativeview-system-env = { version = "0.1", features = ["native"] }
 ```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/system-env"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewSystemEnvApple", package: "system-env"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/system-env/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-system-env-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  # Flutter apps (auto-registers SystemEnvClient() via Flutter plugin registration):
+  nativeview_system_env_flutter: ^0.1.0
+  # Pure Dart VM / Web apps without Flutter:
+  # nativeview_system_env_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/modules/system-env)
+target_link_libraries(my_app PRIVATE nv::system_env)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/system-env": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
 
 The default `spec` feature includes `ThemeSnapshot`, `RawThemeSnapshot`, `LocaleSnapshot`, `TextDirection`, `SystemEnvBackend`, `DirectSystemEnvClient`, `SystemEnvService`, `SystemEnvBridge`, `MemorySystemEnv`, and the pure-Rust parsers. It links no OS libraries.
 
-Only host binaries that need the compiled Apple, Win32, or Linux GIO OS cores should enable the `native` feature:
-
-```toml
-# Host binaries only (for example a custom desktop shell):
-[dependencies]
-nativeview-system-env = { workspace = true, features = ["native"] }
-```
+Only host binaries that need the compiled Apple, Win32, or Linux GIO OS cores should enable the `native` feature.
 
 <Callout kind="warning" title="Hot-reloadable app libraries">
 Keep `native` disabled on dynamically loaded app libraries, and build your app crate with `cargo build -p <your-app>`. Building it alongside a host binary in one command unifies Cargo features and links the OS core into the app dylib.
 </Callout>
 
-## 2. Platform Setup
+</LangOnly>
+
+## 2. Quick Start
+
+Adding the package registers the platform system-environment provider automatically — construct `SystemEnvClient` to read theme and locale snapshots and subscribe to live theme updates:
+
+<LangTabs>
+
+```rust
+use nativeview_system_env::{MemorySystemEnv, SystemEnvBackend as _, ThemeSnapshot};
+
+let system_env = MemorySystemEnv::new();
+let theme = ThemeSnapshot::from(system_env.get_theme()?);
+let locale = system_env.get_locale()?;
+println!("scheme={:?} scale={}x locale={}", theme.color_scheme, theme.font_scale(), locale.tag);
+# Ok::<(), nativeview_abi::NvModStatus>(())
+```
+
+```swift file=../examples/swift/Sources/SystemEnvSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+## 3. Platform Setup
 
 Adding the platform module package registers the OS system-environment host and local event hub automatically on every SDK language, so `SystemEnvClient()` (both `getTheme` / `getLocale` and `themeChanged` / `localeChanged` streams) works with zero manual registration. Standard Native View desktop and mobile shells also attach the live runtime transport automatically. If you embed Native View in a custom shell or override the default host, wire the leaf for your platform:
 
@@ -78,7 +163,9 @@ Add `nativeview_system_env_flutter` (`packages/modules/system-env/flutter`) in `
   </Tab>
 </Tabs>
 
-## 3. Query from a `view!` Component
+<LangOnly lang="rust">
+
+## 4. Query from a `view!` Component
 
 Inside a `view!` component, call `use_direct_host()` to resolve a `DirectSystemEnvClient`, and register `use_direct_event` handlers for `EVENT_THEME_CHANGED` and `EVENT_LOCALE_CHANGED`:
 
@@ -127,7 +214,7 @@ pub fn use_system_env() -> (LocalSignal<ThemeSnapshot>, LocalSignal<LocaleSnapsh
 }
 ```
 
-## 4. Query via `ServiceSlots` or `NativeSystemEnv`
+## 5. Query via `ServiceSlots` or `NativeSystemEnv`
 
 Outside `view!` (for example in a host binary or background service), you can bind any `SystemEnvBackend` into `ServiceSlots` via `SystemEnvService` and read `theme_snapshot()` directly:
 
@@ -174,7 +261,7 @@ fn main() {
 }
 ```
 
-## 5. Error Handling
+## 6. Error Handling
 
 Backend calls (`SystemEnvBackend::get_theme`, `SystemEnvBackend::get_locale`, `SystemEnvService::theme_snapshot`) return `Result<T, NvModStatus>`. Bridge and codec helpers (`SystemEnvBridge::sync_from_backend`, `ThemeSnapshot::from_repr_c_bytes`, `decode_locale_changed_event`) return `Result<T, ServiceError>`.
 
@@ -196,3 +283,5 @@ fn main() {
     assert_eq!(snap.font_scale(), 1.0);
 }
 ```
+
+</LangOnly>

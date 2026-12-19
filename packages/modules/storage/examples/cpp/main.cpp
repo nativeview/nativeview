@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -73,10 +74,6 @@ class LocalStorageTransport final : public nv::host::ServiceTransport {
   std::map<std::string, std::map<std::vector<uint8_t>, std::vector<uint8_t>>> store_;
 };
 
-std::vector<uint8_t> utf8(std::string_view s) {
-  return std::vector<uint8_t>(s.begin(), s.end());
-}
-
 }  // namespace
 
 int main() {
@@ -85,17 +82,22 @@ int main() {
   // #region quickstart
   nv::hybrid::StorageClient storage;
 
-  const auto key = utf8("session:theme");
-  const auto value = utf8("dark");
+  const std::string_view key_sv = "session:theme";
+  const std::string_view val_sv = "dark";
+  const std::vector<uint8_t> key(key_sv.begin(), key_sv.end());
+  const std::vector<uint8_t> value(val_sv.begin(), val_sv.end());
 
-  assert(storage.put("prefs", key, value).has_value());
+  auto put = storage.put("prefs", key, value);
   auto loaded = storage.get("prefs", key);
-  assert(loaded.has_value() && loaded->has_value() && **loaded == value);
 
   auto deleted = storage.delete_("prefs", key);
-  assert(deleted.has_value() && *deleted == true);
-  assert(storage.get("prefs", key)->has_value() == false);
+  auto after_delete = storage.get("prefs", key);
   // #endregion quickstart
+
+  assert(put.has_value());
+  assert(loaded.has_value() && loaded->has_value() && **loaded == value);
+  assert(deleted.has_value() && *deleted == true);
+  assert(after_delete.has_value() && !after_delete->has_value());
   const std::string text(reinterpret_cast<const char*>((*loaded)->data()), (*loaded)->size());
   std::cout << "C++ StorageClient example passed: " << text << "\n";
   return 0;

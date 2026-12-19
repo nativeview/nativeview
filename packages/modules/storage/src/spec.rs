@@ -1,10 +1,10 @@
 #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "storage")]
 pub mod ffi {
-    /// Embedded crash-safe binary KV WAL store.
+    /// Embedded crash-safe binary key-value WAL store.
     ///
-    /// Contiguous `put` / `delete` runs inside a `StorageBatch` coalesce automatically into one
-    /// atomic WAL `commit_batch` frame (1 `sync_data()` fsync), while `get` streams borrowed values
-    /// directly into `BatchReplyWriter` with zero callee heap allocations.
+    /// Contiguous `put` / `delete` operations inside a `StorageBatch` coalesce automatically into
+    /// one atomic WAL commit frame (one fsync), while `get` streams values directly into the reply
+    /// buffer without intermediate copies.
     #[nv_hybrid_module(
         name = "Storage",
         binding = "direct",
@@ -12,11 +12,11 @@ pub mod ffi {
     )]
     #[batchable]
     pub trait StorageSpec {
-        /// Reads the binary value stored under `(namespace, key)`, or `None` if absent.
+        /// Reads the binary value stored under `(namespace, key)`, or returns empty when absent.
         fn get(&self, namespace: String, key: Vec<u8>) -> Result<Option<Vec<u8>>, NvModStatus>;
         /// Inserts or replaces `(namespace, key) -> value` in the crash-safe WAL.
         fn put(&self, namespace: String, key: Vec<u8>, value: Vec<u8>) -> Result<(), NvModStatus>;
-        /// Removes `(namespace, key)` from the WAL, returning `true` iff the key existed.
+        /// Removes `(namespace, key)` from the WAL, returning `true` if the key existed.
         fn delete(&self, namespace: String, key: Vec<u8>) -> Result<bool, NvModStatus>;
     }
 }

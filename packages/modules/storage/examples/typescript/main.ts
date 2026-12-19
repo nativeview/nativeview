@@ -66,17 +66,20 @@ function main(): void {
 
   storage.put('prefs', key, value);
   const loaded = storage.get('prefs', key);
+
+  const deleted = storage.delete('prefs', key);
+  const afterDelete = storage.get('prefs', key);
+  // #endregion quickstart
+
   if (!loaded || _nv.decodeUtf8Strict(loaded) !== 'dark') {
     throw new Error('expected round-tripped storage value');
   }
-
-  if (!storage.delete('prefs', key)) {
+  if (!deleted) {
     throw new Error('expected key to be deleted');
   }
-  if (storage.get('prefs', key) !== null) {
+  if (afterDelete !== null) {
     throw new Error('expected deleted key to return null');
   }
-  // #endregion quickstart
   console.log(`TypeScript StorageClient example passed: ${_nv.decodeUtf8Strict(loaded)}`);
 }
 

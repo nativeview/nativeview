@@ -1,6 +1,6 @@
 ---
 title: "Installation & Permissions"
-description: "Add nativeview-camera to your app, configure permissions in nativeview.toml, connect to the camera host, and request camera and microphone access at runtime."
+description: "Add the Camera module to your project, configure platform permissions, inspect capabilities and devices, open capture sessions, and request camera access at runtime."
 order: 1
 ---
 
@@ -8,20 +8,70 @@ order: 1
 
 ## 1. Add the Dependency
 
-Add `nativeview-camera` to your app crate's `Cargo.toml`:
+Add the Camera package to your project:
 
-```toml
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+# In an app crate or hot-reloaded cdylib (default `spec` feature — zero OS links):
 [dependencies]
-nativeview-camera = { workspace = true }
+nativeview-camera = "0.1"
+
+# In a standalone native host binary (macOS, iOS, Windows, Linux):
+[dependencies]
+nativeview-camera = { version = "0.1", features = ["native"] }
 ```
 
-By default (`spec` feature), `nativeview-camera` compiles only the Rust client API, preview table, format negotiation, orientation math, lifecycle helpers, and `MemoryCameraBackend`, without linking OS camera frameworks into your app dynamic library. Only host shell binaries enable the `native` feature:
-
-```toml
-# Host shell binaries (e.g. desktop Skia shell) only:
-[dependencies]
-nativeview-camera = { workspace = true, features = ["native"] }
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/modules/camera"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewCameraApple", package: "camera"),
+        ]
+    ),
+]
 ```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/modules/camera/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-camera-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  # Flutter apps (bridges CameraPreviewTable to Flutter TextureLayer):
+  nativeview_camera_flutter: ^0.1.0
+  # Pure Dart VM / Web apps without Flutter:
+  # nativeview_camera_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/modules/camera)
+target_link_libraries(my_app PRIVATE nv::camera_cxx)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/camera": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+By default (`spec` feature), `nativeview-camera` compiles only the Rust client API, preview table, format negotiation, orientation math, lifecycle helpers, and `MemoryCameraBackend`, without linking OS camera frameworks into your app dynamic library. Only host shell binaries enable the `native` feature.
 
 Enable the optional `serde` feature if you need `Serialize`/`Deserialize` on preview enum types.
 
@@ -29,7 +79,54 @@ Enable the optional `serde` feature if you need `Serialize`/`Deserialize` on pre
 Build hot-reloadable app crates in their own `cargo build -p <your-app>` command rather than alongside a host shell binary or `--workspace`. Cargo feature unification across a single build would pull `nativeview-camera/native` into the app dylib.
 </Callout>
 
-## 2. Declare Platform Permissions
+</LangOnly>
+
+## 2. Quick Start
+
+Query hardware capabilities, enumerate devices, open a capture session, and capture a photo:
+
+<LangTabs>
+
+```rust,no_run
+use nativeview_camera::{
+    CameraBackend, CameraSessionConfig, DirectCameraClient, PhotoCaptureOptions,
+};
+
+if let Some(camera) = DirectCameraClient::new() {
+    let caps = camera.capabilities()?;
+    let devices = camera.list_devices()?;
+    if caps.has_camera && !devices.is_empty() {
+        let mut config = CameraSessionConfig::default();
+        config.device_id = Some(devices[0].id.clone());
+        config.enable_photo = true;
+        config.active = true;
+        let _req_id = camera.open_session(config, Box::new(|result| {
+            if let Ok(session_id) = result {
+                let _ = (session_id, PhotoCaptureOptions::default());
+            }
+        }));
+    }
+}
+```
+
+```swift file=../examples/swift/Sources/CameraSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+## 3. Declare Platform Permissions
 
 Declare camera and microphone access once in your app's `nativeview.toml`. The text is what iOS and macOS show in the permission prompt:
 
@@ -69,7 +166,9 @@ Browser camera access requires a secure context (`https://` or `http://localhost
   </Tab>
 </Tabs>
 
-## 3. Check Capabilities & Request Permission
+## 4. Check Capabilities & Request Permission
+
+<LangOnly lang="rust">
 
 Connect to the camera with `DirectCameraClient::new()`, inspect hardware capabilities, and request permission when `check_permission` returns `NotDetermined`. `new()` returns `None` when the app runs without a camera host, for example in a unit test:
 
@@ -121,11 +220,13 @@ let on_open = move || {
 };
 ```
 
-### Asynchronous Requests & Cancellation
+</LangOnly>
 
-Each asynchronous client call returns `Option<u64>` holding a request ID. If a view unmounts before a request completes, pass that ID to `client.cancel(req_id)`.
+### Asynchronous Operations
 
-| Method | Purpose |
+The following camera operations complete asynchronously and support cancellation when a view or task is cancelled:
+
+| Operation | Purpose |
 | :--- | :--- |
 | `request_permission` | Prompt the user for camera and optional microphone access |
 | `open_session` | Open a capture session for a device and configuration |
@@ -135,10 +236,16 @@ Each asynchronous client call returns `Option<u64>` holding a request ID. If a v
 | `start_recording` | Begin recording video to an output file |
 | `stop_recording` | Finalize an active recording and return clip metadata |
 
+<LangOnly lang="rust">
+
+Each asynchronous Rust client call returns `Option<u64>` holding a request ID. If a view unmounts before a request completes, pass that ID to `client.cancel(req_id)`.
+
+</LangOnly>
+
 <Callout kind="info" title="Denied Permissions">
-On iOS, macOS, and Android, `request_permission` only displays the system dialog when `check_permission` is `NotDetermined`. Once denied, show a button that opens OS Settings (for example with `nativeview-linking`).
+On iOS, macOS, and Android, `request_permission` only displays the system dialog when `check_permission` is `NotDetermined`. Once denied, show a button that opens OS Settings (for example with the Linking module).
 </Callout>
 
-## 4. Next Steps
+## 5. Next Steps
 
-Once permission is granted, open a session with `CameraSessionConfig` (including optional `barcode_scan: BarcodeScanConfig` for live QR and barcode scanning via `CameraEvent::BarcodeDetected`) and subscribe to `NV_MOD_CAMERA_SERVICE_ID` events. See the [Frame Processors](/modules/camera/frame-processors) guide for live barcode detection and custom `FrameLease` processing.
+Once permission is granted, open a session with `CameraSessionConfig` (including optional `BarcodeScanConfig` for live QR and barcode scanning) and subscribe to camera events. See the [Frame Processors](/modules/camera/frame-processors) guide for live barcode detection and custom frame processing.

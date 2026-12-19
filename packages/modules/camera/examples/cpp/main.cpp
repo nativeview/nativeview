@@ -75,23 +75,27 @@ int main() {
 
   auto caps = camera.capabilities();
   auto devices = camera.list_devices();
-  assert(caps.has_value() && caps->hasCamera && devices.has_value() && !devices->empty());
 
   nv::hybrid::CameraSessionConfig cfg{};
-  cfg.deviceId = (*devices)[0].id;
+  if (devices && !devices->empty()) cfg.deviceId = (*devices)[0].id;
   cfg.enablePhoto = true;
   cfg.active = true;
 
   uint32_t sid = 0u;
-  (void)camera.open_session(cfg, [&](auto res) { assert(res.has_value()); sid = *res; });
+  (void)camera.open_session(cfg, [&](auto res) {
+    if (res) sid = *res;
+  });
   nv::hybrid::CapturedPhoto photo{};
   (void)camera.take_photo(sid, nv::hybrid::PhotoCaptureOptions{}, [&](auto res) {
-    assert(res.has_value());
-    photo = *res;
+    if (res) photo = *res;
   });
-  assert(camera.close_session(sid).has_value());
-  assert(photo.width == 1920u && photo.height == 1080u);
+  auto closed = camera.close_session(sid);
   // #endregion quickstart
+
+  assert(caps.has_value() && caps->hasCamera && devices.has_value() && !devices->empty());
+  assert(sid != 0u);
+  assert(closed.has_value());
+  assert(photo.width == 1920u && photo.height == 1080u);
   std::cout << "C++ CameraClient example passed: " << (*devices)[0].name
             << " " << photo.width << "x" << photo.height << "\n";
   return 0;

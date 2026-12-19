@@ -12,9 +12,7 @@ import io.github.nativeview.hybrid.CameraPosition
 import io.github.nativeview.hybrid.CameraSessionConfig
 import io.github.nativeview.hybrid.CapturedPhoto
 import io.github.nativeview.hybrid.PhotoCaptureOptions
-import kotlin.coroutines.Continuation
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.coroutines.startCoroutine
+import kotlinx.coroutines.runBlocking
 
 /**
  * Minimal standalone wire [NvTransport] for desktop JVM execution.
@@ -67,13 +65,11 @@ private class DemoCameraTransport : NvTransport {
 fun main() {
     NvServiceRegistry.setDefaultTransport(DemoCameraTransport())
     // #region quickstart
-    CameraClient().use { camera ->
-        val caps = camera.capabilities()
-        val devices = camera.listDevices()
-        check(caps.hasCamera && devices.isNotEmpty())
+    val (caps, devices, photo) = runBlocking {
+        CameraClient().use { camera ->
+            val caps = camera.capabilities()
+            val devices = camera.listDevices()
 
-        var photo: CapturedPhoto? = null
-        suspend {
             val sid = camera.openSession(
                 CameraSessionConfig(
                     deviceId = devices.first().id,
@@ -83,15 +79,14 @@ fun main() {
                     active = true,
                 ),
             )
-            photo = camera.takePhoto(sid, PhotoCaptureOptions())
+            val photo = camera.takePhoto(sid, PhotoCaptureOptions())
             camera.closeSession(sid)
-        }.startCoroutine(object : Continuation<Unit> {
-            override val context = EmptyCoroutineContext
-            override fun resumeWith(result: Result<Unit>) { result.getOrThrow() }
-        })
-        val captured = checkNotNull(photo)
-        check(captured.width == 1920)
-        // #endregion quickstart
-        println("Kotlin CameraClient example passed: ${devices.first().name} ${captured.width}x${captured.height}")
+            Triple(caps, devices, photo)
+        }
     }
+    // #endregion quickstart
+
+    check(caps.hasCamera && devices.isNotEmpty())
+    check(photo.width == 1920)
+    println("Kotlin CameraClient example passed: ${devices.first().name} ${photo.width}x${photo.height}")
 }
