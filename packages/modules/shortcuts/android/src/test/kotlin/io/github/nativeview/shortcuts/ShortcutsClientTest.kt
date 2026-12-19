@@ -3,6 +3,7 @@ package io.github.nativeview.shortcuts
 import io.github.nativeview.host.JniNvTransport
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.NvTransport
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.KeyTrigger
 import io.github.nativeview.hybrid.NamedShortcutKey
@@ -124,7 +125,7 @@ private class LocalShortcutsWireTransport : NvTransport {
                 bindings.clear()
                 ByteArray(0)
             }
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "method $methodId")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "method $methodId")
         }
     }
 

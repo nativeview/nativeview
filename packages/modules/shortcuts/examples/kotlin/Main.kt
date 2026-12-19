@@ -2,6 +2,7 @@ package io.github.nativeview.shortcuts.example
 
 import io.github.nativeview.host.NvServiceRegistry
 import io.github.nativeview.host.NvTransport
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.KeyTrigger
 import io.github.nativeview.hybrid.PhysicalKeyCode
@@ -53,7 +54,7 @@ private class LocalShortcutsTransport : NvTransport {
                 if (hit == null) w.putBool(false) else { w.putBool(true); w.putU32(hit) }
                 w.toByteArray()
             }
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
         }
     }
 

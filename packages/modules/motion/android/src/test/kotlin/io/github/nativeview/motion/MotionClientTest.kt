@@ -3,6 +3,7 @@ package io.github.nativeview.motion
 import io.github.nativeview.host.JniNvTransport
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.NvTransport
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.DecaySpec
 import io.github.nativeview.hybrid.EasingCurve
@@ -74,7 +75,7 @@ private class LocalMotionWireTransport : NvTransport {
                 w.putF32(if (raw < 0f) -mag else mag)
                 w.toByteArray()
             }
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "method $methodId")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "method $methodId")
         }
     }
 

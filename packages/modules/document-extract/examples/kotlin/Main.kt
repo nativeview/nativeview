@@ -2,6 +2,7 @@ package io.github.nativeview.documentextract.example
 
 import io.github.nativeview.host.NvServiceRegistry
 import io.github.nativeview.host.NvTransport
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.DocumentExtractClient
 import io.github.nativeview.hybrid.DocumentExtractDirectConstants
@@ -16,7 +17,7 @@ import io.github.nativeview.hybrid.ExtractedDocument
 private class LocalDocumentExtractTransport : NvTransport {
     override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray {
         if (serviceId != DocumentExtractDirectConstants.SERVICE_ID) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
+            throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
         }
         return when (methodId) {
             DocumentExtractDirectConstants.METHOD_DETECT_KIND -> {
@@ -46,7 +47,7 @@ private class LocalDocumentExtractTransport : NvTransport {
                 )
                 WireCodec.Writer().apply { doc.encodeWire(this) }.toByteArray()
             }
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
         }
     }
 

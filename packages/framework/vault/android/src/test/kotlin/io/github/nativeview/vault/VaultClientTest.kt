@@ -3,6 +3,7 @@ package io.github.nativeview.vault
 import io.github.nativeview.host.JniNvTransport
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.NvTransport
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.KdfParams
 import io.github.nativeview.hybrid.KdfPreset
@@ -41,7 +42,7 @@ private class LocalVaultWireTransport : NvTransport {
 
     override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray {
         if (serviceId != VaultDirectConstants.SERVICE_ID) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
+            throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
         }
         val w = WireCodec.Writer()
         return when (methodId) {
@@ -56,7 +57,7 @@ private class LocalVaultWireTransport : NvTransport {
                 val id = r.readU64()
                 r.requireEnd()
                 if (!openKeys.remove(id)) {
-                    throw WireCodec.DirectException(WireCodec.ModStatus.NULL_HANDLE.code, "closed")
+                    throw DirectException(WireCodec.ModStatus.NULL_HANDLE.code, "closed")
                 }
                 ByteArray(0)
             }
@@ -72,7 +73,7 @@ private class LocalVaultWireTransport : NvTransport {
                 params.encodeWire(w)
                 w.toByteArray()
             }
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "method $methodId")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "method $methodId")
         }
     }
 

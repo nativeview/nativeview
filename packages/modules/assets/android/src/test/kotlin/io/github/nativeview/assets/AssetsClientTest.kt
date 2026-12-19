@@ -3,6 +3,7 @@ package io.github.nativeview.assets
 import io.github.nativeview.host.JniNvTransport
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.NvTransport
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.AssetPayload
 import io.github.nativeview.hybrid.AssetSourceConfig
@@ -42,7 +43,7 @@ private class LocalAssetsWireTransport : NvTransport {
 
     override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray {
         if (serviceId != AssetsDirectConstants.SERVICE_ID) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
+            throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
         }
         val w = WireCodec.Writer()
         return when (methodId) {
@@ -57,14 +58,14 @@ private class LocalAssetsWireTransport : NvTransport {
                 val id = r.readU64()
                 r.requireEnd()
                 if (!openSources.remove(id)) {
-                    throw WireCodec.DirectException(WireCodec.ModStatus.NULL_HANDLE.code, "closed")
+                    throw DirectException(WireCodec.ModStatus.NULL_HANDLE.code, "closed")
                 }
                 ByteArray(0)
             }
             AssetsDirectConstants.METHOD_VALIDATE_REL_PATH -> {
                 val path = String(request, Charsets.UTF_8)
                 if (path.contains("..")) {
-                    throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "traversal")
+                    throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "traversal")
                 }
                 ByteArray(0)
             }
@@ -79,7 +80,7 @@ private class LocalAssetsWireTransport : NvTransport {
                     byteArrayOf(1) + (base + uri.removePrefix("asset://").replace(" ", "%20")).toByteArray()
                 }
             }
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "method $methodId")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "method $methodId")
         }
     }
 

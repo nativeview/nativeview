@@ -2,6 +2,7 @@ package io.github.nativeview.motion.example
 
 import io.github.nativeview.host.NvServiceRegistry
 import io.github.nativeview.host.NvTransport
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.EasingCurve
 import io.github.nativeview.hybrid.MotionClient
@@ -47,7 +48,7 @@ private class LocalMotionTransport : NvTransport {
                 w.putF32(if (raw < 0f) -mag else mag)
                 w.toByteArray()
             }
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
         }
     }
 

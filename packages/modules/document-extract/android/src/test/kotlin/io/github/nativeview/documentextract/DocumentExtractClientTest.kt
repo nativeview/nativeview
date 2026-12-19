@@ -3,6 +3,7 @@ package io.github.nativeview.documentextract
 import io.github.nativeview.host.JniNvTransport
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.NvTransport
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.DocumentExtractClient
 import io.github.nativeview.hybrid.DocumentExtractDirectConstants
@@ -50,7 +51,7 @@ private fun defaultOpts(): ExtractOptions = ExtractOptions(
 private class LoopbackDocumentExtractTransport : NvTransport {
     override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray {
         if (serviceId != DocumentExtractDirectConstants.SERVICE_ID) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
+            throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
         }
         return when (methodId) {
             DocumentExtractDirectConstants.METHOD_DETECT_KIND -> {
@@ -78,7 +79,7 @@ private class LoopbackDocumentExtractTransport : NvTransport {
                 val opts = ExtractOptions.decodeWire(r)
                 r.requireEnd()
                 if (opts.maxFileBytes > 0 && bytes.size > opts.maxFileBytes) {
-                    throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "file too large")
+                    throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "file too large")
                 }
                 val doc = ExtractedDocument(
                     name = name,
@@ -109,7 +110,7 @@ private class LoopbackDocumentExtractTransport : NvTransport {
                 )
                 WireCodec.Writer().apply { doc.encodeWire(this) }.toByteArray()
             }
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "method $methodId")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "method $methodId")
         }
     }
 
@@ -121,7 +122,7 @@ private class LoopbackDocumentExtractTransport : NvTransport {
     ): NvTransport.CancelHandle {
         try {
             onComplete.onComplete(0, invokeSync(serviceId, methodId, request))
-        } catch (e: WireCodec.DirectException) {
+        } catch (e: DirectException) {
             onComplete.onComplete(e.statusCode(), ByteArray(0))
         }
         return NvTransport.CancelHandle {}

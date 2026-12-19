@@ -3,6 +3,7 @@ package io.github.nativeview.tv
 import io.github.nativeview.host.JniNvTransport
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.NvTransport
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.FocusDirection
 import io.github.nativeview.hybrid.FocusOutcome
@@ -99,7 +100,7 @@ private class LocalTvWireTransport : NvTransport {
                 nodes.clear(); focused = null
                 ByteArray(0)
             }
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "method $methodId")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "method $methodId")
         }
     }
 

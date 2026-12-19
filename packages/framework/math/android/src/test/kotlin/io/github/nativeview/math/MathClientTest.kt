@@ -3,6 +3,7 @@ package io.github.nativeview.math
 import io.github.nativeview.host.JniNvTransport
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.NvTransport
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.MathClient
 import io.github.nativeview.hybrid.MathDiagnostic
@@ -44,7 +45,7 @@ private fun dylibName(stem: String): String {
 private class LoopbackMathWireTransport : NvTransport {
     override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray {
         if (serviceId != MathDirectConstants.SERVICE_ID) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
+            throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown service")
         }
         return when (methodId) {
             MathDirectConstants.METHOD_TEX_TO_SVG -> {
@@ -79,7 +80,7 @@ private class LoopbackMathWireTransport : NvTransport {
                     for (d in diags) d.encodeWire(this)
                 }.toByteArray()
             }
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "method $methodId")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "method $methodId")
         }
     }
 

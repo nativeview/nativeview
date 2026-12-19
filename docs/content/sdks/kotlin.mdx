@@ -204,7 +204,7 @@ env.themeChanged.collect { event ->
 }
 ```
 
-When a `RuntimeSurface` is active, it sets `NvServiceRegistry.defaultTransport()` via `NvDefaultTransportFactory` (JNI on Android, FFM with JNI fallback on JDK 22+). Unconfigured clients throw `WireCodec.DirectException` with `ModStatus.UNSUPPORTED` (`-2`) on both methods and event flows.
+When a `RuntimeSurface` is active, it sets `NvServiceRegistry.defaultTransport()` via `NvDefaultTransportFactory` (JNI on Android, FFM with JNI fallback on JDK 22+). Unconfigured clients throw `DirectException` with `ModStatus.UNSUPPORTED` (`-2`) on both methods and event flows.
 
 ## Verification
 

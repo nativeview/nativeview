@@ -2,6 +2,7 @@ package io.github.nativeview.assets.example
 
 import io.github.nativeview.host.NvServiceRegistry
 import io.github.nativeview.host.NvTransport
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.AssetPayload
 import io.github.nativeview.hybrid.AssetSourceConfig
@@ -29,7 +30,7 @@ private class LocalAssetsTransport : NvTransport {
             AssetsDirectConstants.METHOD_ASSET_WEB_URL -> {
                 byteArrayOf(1) + "assets/icons/a%20b.png".toByteArray()
             }
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
         }
     }
 

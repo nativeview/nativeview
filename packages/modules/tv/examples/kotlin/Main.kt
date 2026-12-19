@@ -2,6 +2,7 @@ package io.github.nativeview.tv.example
 
 import io.github.nativeview.host.NvServiceRegistry
 import io.github.nativeview.host.NvTransport
+import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.FocusOutcome
 import io.github.nativeview.hybrid.RemoteAction
@@ -39,7 +40,7 @@ private class LocalTvTransport : NvTransport {
                 SpatialRect(ins.left, ins.top, width - ins.left - ins.right, height - ins.top - ins.bottom).encodeWire(w)
                 w.toByteArray()
             }
-            else -> throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
+            else -> throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "unknown method")
         }
     }
 
