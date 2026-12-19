@@ -70,7 +70,11 @@ pub use widgets::selection_area::{
     use_selection_controller, SelectableParagraph, SelectionArea, SelectionController,
     SelectionHandle, SelectionPoint, SelectionRange,
 };
-pub use widgets::{selection_area, slider};
+pub use widgets::rotary_dial::{
+    use_rotary_dial, RotaryDialKeyAction, RotaryDialMapping, RotaryDialSnapshot,
+    DEFAULT_DIAL_START_ANGLE_RAD, DEFAULT_DIAL_SWEEP_ANGLE_RAD,
+};
+pub use widgets::{rotary_dial, selection_area, slider};
 #[cfg(feature = "overlays")]
 pub use widgets::{hover_card, tooltip};
 #[cfg(feature = "button")]

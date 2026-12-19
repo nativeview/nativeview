@@ -18,6 +18,7 @@ pub mod overlays;
 pub mod popover;
 #[cfg(feature = "button")]
 pub mod radio_group;
+pub mod rotary_dial;
 #[cfg(feature = "button")]
 pub mod select;
 pub mod selection_area;

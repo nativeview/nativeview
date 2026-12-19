@@ -7260,6 +7260,7 @@ dependencies = [
  "nativeview-checkbox",
  "nativeview-context-menu",
  "nativeview-engine",
+ "nativeview-gestures",
  "nativeview-haptics",
  "nativeview-interop",
  "nativeview-layout",
