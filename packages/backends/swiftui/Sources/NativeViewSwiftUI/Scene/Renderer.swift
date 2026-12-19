@@ -145,6 +145,15 @@ public enum NvSceneRenderer {
         ctx.fill(Path(rect), with: .linearGradient(Gradient(stops: stops), startPoint: start, endPoint: end))
     }
 
+    private static func projectionTransform(of mat: NvMat4) -> ProjectionTransform {
+        var ca = CATransform3DIdentity
+        ca.m11 = CGFloat(mat.m.0);  ca.m12 = CGFloat(mat.m.1);  ca.m13 = CGFloat(mat.m.2);  ca.m14 = CGFloat(mat.m.3)
+        ca.m21 = CGFloat(mat.m.4);  ca.m22 = CGFloat(mat.m.5);  ca.m23 = CGFloat(mat.m.6);  ca.m24 = CGFloat(mat.m.7)
+        ca.m31 = CGFloat(mat.m.8);  ca.m32 = CGFloat(mat.m.9);  ca.m33 = CGFloat(mat.m.10); ca.m34 = CGFloat(mat.m.11)
+        ca.m41 = CGFloat(mat.m.12); ca.m42 = CGFloat(mat.m.13); ca.m43 = CGFloat(mat.m.14); ca.m44 = CGFloat(mat.m.15)
+        return ProjectionTransform(ca)
+    }
+
     /// Paints node `i` and its paint-ordered descendants (shared by Pass 1 and top-layer Pass 2).
     static func drawNode(
         _ t: NvRuntimeTables,
@@ -156,6 +165,8 @@ public enum NvSceneRenderer {
         skipNodeIds: Set<NodeId> = [],
         displayScale: CGFloat,
         asyncAllowed: Bool,
+        parentMat3D: NvMat4 = .identity,
+        parentHas3D: Bool = false,
         into context: inout GraphicsContext
     ) {
         guard !t.isDisplayNone(i) else { return }
@@ -167,14 +178,39 @@ public enum NvSceneRenderer {
 
         let rect = t.rect(i)
         let transform = t.transform2D(i)
-        if !transform.isIdentity {
-            // The node's paint matrix in surface coordinates (its own box, shadows, outline and
-            // descendants), exactly as Skia / Flutter / the Web compose `nv.transform`.
+        let scopeHas3D = parentHas3D || transform.has3D
+        var ownMat3D = parentMat3D
+        var childMat3D = parentMat3D
+        var ownBackfaceCulled = false
+        var baseCtxForChildren = ctx
+
+        if scopeHas3D {
+            let ownLocal = transform.hasTransformOps
+                ? transform.matrix3D(x: Float(rect.minX), y: Float(rect.minY), width: Float(rect.width), height: Float(rect.height))
+                : .identity
+            ownMat3D = parentMat3D * ownLocal
+            let isPreserve3D = transform.transformStyle == .preserve3d
+            ownBackfaceCulled = transform.backfaceVisibility == .hidden
+                && ownMat3D.isBackface(cx: Float(rect.midX), cy: Float(rect.midY))
+            if ownBackfaceCulled && !isPreserve3D { return }
+            if !ownMat3D.isInvertible2D && !isPreserve3D { return }
+            var cm = isPreserve3D ? ownMat3D : ownMat3D.flattenZ()
+            if let p = transform.childPerspectiveMatrix(x: Float(rect.minX), y: Float(rect.minY), width: Float(rect.width), height: Float(rect.height)) {
+                cm = cm * p
+            }
+            childMat3D = cm
+            baseCtxForChildren = ctx
+            if ownMat3D != .identity {
+                ctx.addFilter(.projectionTransform(projectionTransform(of: ownMat3D)))
+            }
+        } else if !transform.isIdentity {
+            // Pure 2D fast path: concatenate directly onto the GraphicsContext CTM.
             let m = transform.matrix(x: Float(rect.minX), y: Float(rect.minY), width: Float(rect.width), height: Float(rect.height))
-            // A zero scale collapses the subtree to nothing (and would poison the context's CTM).
             guard m.isInvertible else { return }
             ctx.concatenate(CGAffineTransform(a: CGFloat(m.a), b: CGFloat(m.b), c: CGFloat(m.c), d: CGFloat(m.d), tx: CGFloat(m.tx), ty: CGFloat(m.ty)))
+            baseCtxForChildren = ctx
         }
+        let ownVisible = visible && !ownBackfaceCulled
         NvShapePaint.addFilters(t, i, store: store, into: &ctx)
         let hasArea = rect.width > 0 && rect.height > 0
         let radius = min(t.borderRadius(i), min(rect.width, rect.height) / 2)
@@ -196,7 +232,7 @@ public enum NvSceneRenderer {
         let overlayOwnsChildren = visible && overlay != nil && skipOverlayIds.contains(id) && overlay!.component.rendersChildrenInOverlay
         let overlayOwnsChrome = visible && overlay != nil && overlay!.component.paintsOwnChrome && !t.hasVisualChildren(i)
 
-        if visible && hasArea {
+        if ownVisible && hasArea {
             let shadows = (boxShapeOuter != nil && !overlayOwnsChrome) ? NvShapePaint.resolveBoxShadows(t, i, store: store) : []
             if let bytes = borderShapeBytes, let outerPath = boxShapeOuter, !overlayOwnsChrome {
                 NvShapePaint.drawOuterShadows(shadows, bytes: bytes, outerPath: outerPath, in: rect, into: &ctx)
@@ -270,14 +306,18 @@ public enum NvSceneRenderer {
                 fadeY = stops.y
             }
             let paintChildren = { (target: inout GraphicsContext) in
-                if scrollOffset != .zero { target.translateBy(x: -scrollOffset.x, y: -scrollOffset.y) }
+                let nextMat3D = (scopeHas3D && scrollOffset != .zero)
+                    ? childMat3D * .translation(Float(-scrollOffset.x), Float(-scrollOffset.y))
+                    : childMat3D
+                if !scopeHas3D && scrollOffset != .zero { target.translateBy(x: -scrollOffset.x, y: -scrollOffset.y) }
                 for c in children {
                     drawNode(t, c, store: store, inheritedVisible: visible, skipOverlayIds: skipOverlayIds,
-                             skipTextIds: skipTextIds, displayScale: displayScale, asyncAllowed: asyncAllowed, into: &target)
+                             skipTextIds: skipTextIds, displayScale: displayScale, asyncAllowed: asyncAllowed,
+                             parentMat3D: nextMat3D, parentHas3D: scopeHas3D, into: &target)
                 }
             }
-            var childCtx = ctx
-            if t.clipsChildren(i) && hasArea { childCtx.clip(to: boxShapeInner ?? shape) }
+            var childCtx = scopeHas3D ? baseCtxForChildren : ctx
+            if t.clipsChildren(i) && hasArea && !scopeHas3D { childCtx.clip(to: boxShapeInner ?? shape) }
             if fadeX != nil || fadeY != nil {
                 childCtx.drawLayer { layer in
                     var inner = layer
@@ -291,7 +331,7 @@ public enum NvSceneRenderer {
             }
         }
 
-        if visible && hasArea, let comp = component, comp.component.phase == .foreground {
+        if ownVisible && hasArea, let comp = component, comp.component.phase == .foreground {
             comp.component.paint(NvSwiftUIPaintContext(
                 tables: t, table: comp.table, rowIndex: comp.row, nodeIndex: i, nodeId: id, rect: rect,
                 cornerRadius: radius, store: store, phase: .foreground, displayScale: displayScale, asyncAllowed: asyncAllowed
@@ -300,7 +340,7 @@ public enum NvSceneRenderer {
 
         // Paint CSS outline after children (and outside child clip) so inset outlines remain
         // visible above opaque child cells and outward outlines are never clipped by `clipsChildren`.
-        if visible && hasArea {
+        if ownVisible && hasArea {
             let ow = t.outlineWidth(i)
             if ow.isFinite && ow > 0, let oc = color(t.outlineColor(i)),
                rect.origin.x.isFinite && rect.origin.y.isFinite && rect.width.isFinite && rect.height.isFinite

@@ -25,14 +25,21 @@ final class NvTransformPaintTests: XCTestCase {
         return (px[0], px[1], px[2])
     }
 
-    private func transform(_ s: inout SceneBuilder, _ id: NodeId, tx: Float = 0, ty: Float = 0, sx: Float = 1, sy: Float = 1,
-                           deg: Float = 0, ox: Float = 0.5, oy: Float = 0.5) {
+    private func transform(
+        _ s: inout SceneBuilder, _ id: NodeId, tx: Float = 0, ty: Float = 0, sx: Float = 1, sy: Float = 1,
+        deg: Float = 0, ox: Float = 0.5, oy: Float = 0.5, rx: Float = 0, ry: Float = 0, tz: Float = 0,
+        perspective: Float = 0, preserve3D: Bool = false, backfaceHidden: Bool = false
+    ) {
         typealias T = NvTables.Transform
         s.sparse(T.key, words: T.words, defaults: T.defaults, id) {
             SceneBuilder.put(&$0, T.translateX, tx); SceneBuilder.put(&$0, T.translateY, ty)
             SceneBuilder.put(&$0, T.scaleX, sx); SceneBuilder.put(&$0, T.scaleY, sy)
             SceneBuilder.put(&$0, T.rotateDeg, deg)
             SceneBuilder.put(&$0, T.originX, ox); SceneBuilder.put(&$0, T.originY, oy)
+            SceneBuilder.put(&$0, T.rotateX, rx); SceneBuilder.put(&$0, T.rotateY, ry)
+            SceneBuilder.put(&$0, T.translateZ, tz); SceneBuilder.put(&$0, T.perspective, perspective)
+            SceneBuilder.put(&$0, T.transformStyle, preserve3D ? NvTransformStyle.preserve3d.rawValue : NvTransformStyle.flat.rawValue)
+            SceneBuilder.put(&$0, T.backfaceVisibility, backfaceHidden ? NvBackfaceVisibility.hidden.rawValue : NvBackfaceVisibility.visible.rawValue)
         }
     }
 
@@ -98,5 +105,51 @@ final class NvTransformPaintTests: XCTestCase {
             let p = pixel(img, x, y)
             XCTAssertTrue(p.r > 230 && p.g > 230 && p.b > 230, "(\(x), \(y)) shows only the root: \(p)")
         }
+    }
+
+    @MainActor
+    func test3DCardFlipPerspectiveAndBackfaceCulling() throws {
+        func render(angle: Float) throws -> (red: Int, blue: Int, leftH: Int, rightH: Int) {
+            var s = SceneBuilder()
+            let root = s.node(rect: CGRect(x: 0, y: 0, width: 200, height: 160))
+            let stage = s.node(parent: root, rect: CGRect(x: 40, y: 30, width: 120, height: 100))
+            let card = s.node(parent: stage, rect: CGRect(x: 40, y: 30, width: 120, height: 100))
+            let front = s.node(parent: card, rect: CGRect(x: 40, y: 30, width: 120, height: 100))
+            let back = s.node(parent: card, rect: CGRect(x: 40, y: 30, width: 120, height: 100))
+            s.setChildren(root, [stage]); s.setChildren(stage, [card]); s.setChildren(card, [front, back])
+            s.visual(root) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(255, 255, 255)) }
+            s.visual(front) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(220, 30, 30)) }
+            s.visual(back) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(30, 80, 220)) }
+            transform(&s, stage, perspective: 400)
+            transform(&s, card, ry: angle, preserve3D: true)
+            transform(&s, front, backfaceHidden: true)
+            transform(&s, back, ry: 180, backfaceHidden: true)
+            MockRuntime.shared.scenesBySurface[72] = s
+            let c = try NvSurfaceController(surfaceId: 72, getInterface: noApp, runtimeApi: MockRuntime.api)
+            c.store.sync()
+            let v = Canvas { ctx, _ in NvSceneRenderer.draw(store: c.store, into: &ctx) }.frame(width: 200, height: 160)
+            let r = ImageRenderer(content: v); r.scale = 1
+            let img = try XCTUnwrap(r.cgImage)
+            var red = 0, blue = 0, leftH = 0, rightH = 0
+            for y in 0..<160 {
+                for x in 0..<200 {
+                    let p = pixel(img, x, y)
+                    let isRed = p.r > 180 && p.g < 80 && p.b < 80
+                    let isBlue = p.b > 180 && p.r < 80 && p.g < 120
+                    if isRed { red += 1 }
+                    if isBlue { blue += 1 }
+                    if x == 65 && (isRed || isBlue) { leftH += 1 }
+                    if x == 135 && (isRed || isBlue) { rightH += 1 }
+                }
+            }
+            return (red, blue, leftH, rightH)
+        }
+        let at0 = try render(angle: 0)
+        XCTAssertTrue(at0.red > 2000 && at0.blue == 0, "0deg shows front only: \(at0)")
+        let at45 = try render(angle: 45)
+        XCTAssertTrue(at45.red > 2000 && at45.blue == 0, "45deg shows front only: \(at45)")
+        XCTAssertTrue(at45.leftH > at45.rightH + 10, "45deg perspective foreshortens left > right: \(at45)")
+        let at180 = try render(angle: 180)
+        XCTAssertTrue(at180.blue > 2000 && at180.red == 0, "180deg shows back only: \(at180)")
     }
 }

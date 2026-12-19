@@ -322,14 +322,47 @@ NodeSG& ensure(RootSG& root, QuickNodeView& v, SceneGraphStats& stats) {
   return *v.sg;
 }
 
-/// `v`'s node matrix: its box at `pos` in the parent, then its `nv.transform` (the reference
-/// matrix over the box) in its own coordinates.
+QMatrix4x4 to_qmat4(const host::Mat4& m) {
+  return QMatrix4x4(
+      m.m[0], m.m[4], m.m[8],  m.m[12],
+      m.m[1], m.m[5], m.m[9],  m.m[13],
+      m.m[2], m.m[6], m.m[10], m.m[14],
+      m.m[3], m.m[7], m.m[11], m.m[15]);
+}
+
+bool is_backface_culled(const QuickNodeView& v) noexcept {
+  if (!v.transform.is_backface_hidden()) return false;
+  const QuickNodeView* chain[16];
+  int n = 0;
+  for (const QuickNodeView* cur = &v; cur != nullptr && n < 16; cur = cur->parent) {
+    chain[n++] = cur;
+    if (cur->top_layer) break;
+  }
+  host::Mat4 mat = host::Mat4::identity();
+  for (int i = n - 1; i >= 0; --i) {
+    const QuickNodeView* cur = chain[i];
+    const float w = static_cast<float>(cur->local.width()), h = static_cast<float>(cur->local.height());
+    const float px = static_cast<float>(cur->top_layer ? cur->top_layer_pos.x() : cur->local.x());
+    const float py = static_cast<float>(cur->top_layer ? cur->top_layer_pos.y() : cur->local.y());
+    mat = mat * host::Mat4::translation(px, py);
+    if (cur->transform.has_transform_ops()) mat = mat * cur->transform.matrix_3d(w, h);
+    if (i > 0) {
+      if (!cur->transform.is_preserve_3d()) mat = mat.flatten_z();
+      host::Mat4 p{};
+      if (cur->transform.child_perspective_matrix(0.0f, 0.0f, w, h, p)) mat = mat * p;
+      mat = mat * host::Mat4::translation(static_cast<float>(-cur->scroll.x()), static_cast<float>(-cur->scroll.y()));
+    }
+  }
+  return mat.is_backface(static_cast<float>(v.local.width()) * 0.5f, static_cast<float>(v.local.height()) * 0.5f);
+}
+
+/// `v`'s node matrix: its box at `pos` in the parent, then its 2D/3D `nv.transform`.
 QMatrix4x4 placement(const QuickNodeView& v, QPointF pos) {
   QMatrix4x4 m;
   m.translate(static_cast<float>(pos.x()), static_cast<float>(pos.y()));
-  if (v.transform.is_identity()) return m;
-  const host::Affine2D a = v.transform.matrix(static_cast<float>(v.local.width()), static_cast<float>(v.local.height()));
-  return m * QMatrix4x4(a.a, a.c, 0.0f, a.tx, a.b, a.d, 0.0f, a.ty, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
+  if (!v.transform.has_transform_ops()) return m;
+  const float w = static_cast<float>(v.local.width()), h = static_cast<float>(v.local.height());
+  return m * to_qmat4(v.transform.matrix_3d(w, h));
 }
 
 /// Returns `false` while `v`'s raster is stale (see `update_visual`).
@@ -338,10 +371,15 @@ bool update_node(RootSG& root, QuickNodeView& v, QQuickWindow& window, SceneGrap
   const QPointF pos = v.top_layer ? v.top_layer_pos : v.local.topLeft();
   const QMatrix4x4 m = placement(v, pos);
   if (sg.matrix() != m) sg.setMatrix(m);
-  const qreal opacity = v.visible ? v.opacity : 0.0;
+  const qreal opacity = (v.visible && !is_backface_culled(v)) ? v.opacity : 0.0;
   if (sg.opacity->opacity() != opacity) sg.opacity->setOpacity(opacity);
   update_clip(sg, v);
   QMatrix4x4 s;
+  host::Mat4 persp{};
+  if (v.transform.child_perspective_matrix(0.0f, 0.0f, static_cast<float>(v.local.width()),
+                                           static_cast<float>(v.local.height()), persp)) {
+    s = to_qmat4(persp);
+  }
   s.translate(static_cast<float>(-v.scroll.x()), static_cast<float>(-v.scroll.y()));
   if (sg.scroll->matrix() != s) sg.scroll->setMatrix(s);
   return update_visual(sg, v, window, stats);

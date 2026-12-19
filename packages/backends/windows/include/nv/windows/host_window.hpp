@@ -122,6 +122,8 @@ class D2DPaintCache {
   /// graphs are reused across frames per drawing context. Borrowed; null when unavailable.
   ID2D1Image* filter_output(ID2D1DeviceContext* dc, uint32_t node, bool backdrop,
                             std::span<const host::FilterStage> stages, ID2D1Image* input, const Rect* crop);
+  /// Composites a recorded command list through `CLSID_D2D13DTransform` using the 4x4 matrix `mat`.
+  void draw_3d_transform(ID2D1DeviceContext* dc, ID2D1CommandList* list, const host::Mat4& mat);
   /// After the frame's `EndDraw`: unhooks the recordings from the filter graphs (so the cache does
   /// not keep them alive) and starts the next frame's graph uses.
   void end_frame() noexcept;

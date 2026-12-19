@@ -310,4 +310,17 @@ void D2DPaintCache::prune(const NvWinVisualTree& tree) {
   std::erase_if(filters_, gone);
 }
 
+void D2DPaintCache::draw_3d_transform(ID2D1DeviceContext* dc, ID2D1CommandList* list, const host::Mat4& mat) {
+  if (dc == nullptr || list == nullptr) return;
+  ComPtr<ID2D1Effect> fx;
+  if (FAILED(dc->CreateEffect(CLSID_D2D13DTransform, &fx)) || !fx) return;
+  fx->SetInput(0, list);
+  const D2D1_MATRIX_4X4_F m = D2D1::Matrix4x4F(
+      mat.m[0], mat.m[1], mat.m[2], mat.m[3], mat.m[4], mat.m[5], mat.m[6], mat.m[7],
+      mat.m[8], mat.m[9], mat.m[10], mat.m[11], mat.m[12], mat.m[13], mat.m[14], mat.m[15]);
+  (void)fx->SetValue(D2D1_3DTRANSFORM_PROP_TRANSFORM_MATRIX, m);
+  (void)fx->SetValue(D2D1_3DTRANSFORM_PROP_INTERPOLATION_MODE, D2D1_3DTRANSFORM_INTERPOLATION_MODE_LINEAR);
+  dc->DrawImage(fx.Get(), nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+}
+
 }  // namespace nv::win

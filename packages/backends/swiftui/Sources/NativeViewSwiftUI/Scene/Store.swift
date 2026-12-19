@@ -279,7 +279,9 @@ public final class NvSceneStore: ObservableObject {
         if transform != .identity {
             translate.x += CGFloat(transform.translateX)
             translate.y += CGFloat(transform.translateY)
-            if transform.scaleX != 1 || transform.scaleY != 1 || transform.rotateDeg != 0 { includeSelectable = false }
+            if transform.scaleX != 1 || transform.scaleY != 1 || transform.rotateDeg != 0 || transform.has3D {
+                includeSelectable = false
+            }
         }
         let rect = t.rect(i).offsetBy(dx: translate.x, dy: translate.y)
         let clipped = clip.map { rect.intersection($0) } ?? rect

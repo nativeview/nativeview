@@ -40,7 +40,7 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
 }
 - (nullable NSView *)_nvHitTest:(NSPoint)point outsetCandidate:(NSView *_Nullable *_Nonnull)outset {
   NSView *superview = self.superview;
-  if (self.hidden || superview == nil) return nil;
+  if (self.hidden || superview == nil || nv::apple::view_is_backface_culled(self)) return nil;
   const NSPoint local = [self convertPoint:point fromView:superview];
   const NSRect bounds = self.bounds;
   const BOOL inside = NSPointInRect(local, bounds);
@@ -80,7 +80,7 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
 - (nullable UIView *)_nvHitTest:(CGPoint)point
                       withEvent:(nullable UIEvent *)event
                 outsetCandidate:(UIView *_Nullable *_Nonnull)outset {
-  if (!self.userInteractionEnabled || self.hidden) return nil;
+  if (!self.userInteractionEnabled || self.hidden || nv::apple::view_is_backface_culled(self)) return nil;
   const CGRect bounds = self.bounds;
   const BOOL inside = [self pointInside:point withEvent:event];
   const bool clips = nv::apple::clips_overflow(self);

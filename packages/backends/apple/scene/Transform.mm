@@ -5,8 +5,8 @@
 
 #include <nv/host/transform.hpp>
 
-#if TARGET_OS_OSX
 #import <objc/runtime.h>
+#if TARGET_OS_OSX
 #include <os/lock.h>
 
 #include <string>
@@ -46,7 +46,11 @@ bool parent_space_y_down(NvPlatformView *view) {
 // `setTransform:` (`setAffineTransform:` lands there too) substitutes the node's matrix, the
 // mechanism KVO uses for its observed objects. KVO-swizzled layers keep their class.
 char kOwnedTransformKey;
+#endif
+char kPreserve3dFlagKey;
+char kOwnMat3dKey;
 
+#if TARGET_OS_OSX
 /// Owned subclass -> its base class's `setTransform:`. Layers are main-thread objects, but
 /// `CATransaction` may commit (and call `setTransform:`) off the main thread: guard the map.
 std::unordered_map<Class, IMP> &owned_classes() {
@@ -97,15 +101,42 @@ bool own_layer_transform(CALayer *layer) {
 }
 #endif
 
-CATransform3D to_ca(const nv::host::Affine2D &m) {
+CATransform3D to_ca(const nv::host::Mat4 &mat) {
   CATransform3D t = CATransform3DIdentity;
-  t.m11 = m.a;
-  t.m12 = m.b;
-  t.m21 = m.c;
-  t.m22 = m.d;
-  t.m41 = m.tx;
-  t.m42 = m.ty;
+  t.m11 = mat.m[0];  t.m12 = mat.m[1];  t.m13 = mat.m[2];  t.m14 = mat.m[3];
+  t.m21 = mat.m[4];  t.m22 = mat.m[5];  t.m23 = mat.m[6];  t.m24 = mat.m[7];
+  t.m31 = mat.m[8];  t.m32 = mat.m[9];  t.m33 = mat.m[10]; t.m34 = mat.m[11];
+  t.m41 = mat.m[12]; t.m42 = mat.m[13]; t.m43 = mat.m[14]; t.m44 = mat.m[15];
   return t;
+}
+
+nv::host::Mat4 from_ca(const CATransform3D &t) noexcept {
+  return nv::host::Mat4{{
+      static_cast<float>(t.m11), static_cast<float>(t.m12), static_cast<float>(t.m13), static_cast<float>(t.m14),
+      static_cast<float>(t.m21), static_cast<float>(t.m22), static_cast<float>(t.m23), static_cast<float>(t.m24),
+      static_cast<float>(t.m31), static_cast<float>(t.m32), static_cast<float>(t.m33), static_cast<float>(t.m34),
+      static_cast<float>(t.m41), static_cast<float>(t.m42), static_cast<float>(t.m43), static_cast<float>(t.m44),
+  }};
+}
+
+nv::host::Mat4 conjugate_y_up(const nv::host::Mat4 &m, float h) noexcept {
+  const nv::host::Mat4 flip = nv::host::Mat4::translation(0.0f, h, 0.0f) * nv::host::Mat4::scale(1.0f, -1.0f, 1.0f);
+  return flip * m * flip;
+}
+
+nv::host::Mat4 parent_sublayer_in_child(NvPlatformView *view, float ax, float ay) noexcept {
+  CALayer *layer = view.layer;
+  CALayer *sup = layer != nil ? layer.superlayer : nil;
+  if (sup == nil || CATransform3DIsIdentity(sup.sublayerTransform)) return nv::host::Mat4::identity();
+  const nv::host::Mat4 p = from_ca(sup.sublayerTransform);
+  const CGFloat sup_ax = sup.bounds.size.width * sup.anchorPoint.x;
+  const CGFloat sup_ay = sup.bounds.size.height * sup.anchorPoint.y;
+  const float dx = static_cast<float>(layer.position.x - sup_ax);
+  const float dy = static_cast<float>(layer.position.y - sup_ay);
+  // Express `sup.sublayerTransform` (about `sup`'s anchor) around `layer`'s anchor:
+  // `T(-dx, -dy) * P * T(dx, dy)` in anchor-relative coords, then shift to `layer`'s local (0,0) box.
+  const nv::host::Mat4 about_anchor = nv::host::Mat4::translation(-dx, -dy, 0.0f) * p * nv::host::Mat4::translation(dx, dy, 0.0f);
+  return nv::host::Mat4::translation(ax, ay, 0.0f) * about_anchor * nv::host::Mat4::translation(-ax, -ay, 0.0f);
 }
 
 }  // namespace
@@ -134,21 +165,43 @@ void set_view_transform(NvPlatformView *view, const nv::host::Transform2D &trans
 #endif
   CALayer *layer = view.layer;
   if (layer == nil) return;
+  const CGSize size = untransformed_frame(view).size;
+  const auto w = static_cast<float>(size.width), h = static_cast<float>(size.height);
+  const auto ax = static_cast<float>(layer.anchorPoint.x) * w;
+  const auto ay = static_cast<float>(layer.anchorPoint.y) * h;
+  const bool y_down = parent_space_y_down(view);
+  const auto to_layer_ca = [&](const nv::host::Mat4 &m) -> CATransform3D {
+    const nv::host::Mat4 adj = y_down ? m : conjugate_y_up(m, h);
+    return to_ca(adj.about(ax, ay));
+  };
+
   CATransform3D next = CATransform3DIdentity;
-  if (!transform.is_identity()) {
-    const CGSize size = untransformed_frame(view).size;
-    const auto w = static_cast<float>(size.width), h = static_cast<float>(size.height);
-    nv::host::Affine2D m = transform.matrix(w, h);
-    const auto ax = static_cast<float>(layer.anchorPoint.x) * w;
-    const auto ay = static_cast<float>(layer.anchorPoint.y) * h;
-    if (parent_space_y_down(view)) {
-      next = to_ca(m.about(ax, ay));
-    } else {
-      // Y-up parent: conjugate by the flip `(x, y) -> (x, h - y)` of the layer's own bounds.
-      m = nv::host::Affine2D{m.a, -m.b, -m.c, m.d, m.tx + m.c * h, h - m.ty - m.d * h};
-      next = to_ca(m.about(ax, ay));
-    }
+  CATransform3D next_sub = CATransform3DIdentity;
+  nv::host::Mat4 persp{};
+  if (transform.child_perspective_matrix(0.0f, 0.0f, w, h, persp)) {
+    next_sub = to_layer_ca(persp);
+  } else if (transform.is_preserve_3d()) {
+    // Core Animation flattens sublayers of a regular `CALayer` unless the 3D transform lives on
+    // `sublayerTransform`. Composing an enclosing stage's `sublayerTransform` with this node's 3D
+    // matrix into `sublayerTransform` keeps 3D child faces (e.g. a card flip's front & back)
+    // unflattened and natively backface-culled via `doubleSided = NO` on both UIKit and AppKit.
+    const nv::host::Mat4 own_local = transform.has_transform_ops()
+                                         ? (y_down ? transform.matrix_3d(w, h) : conjugate_y_up(transform.matrix_3d(w, h), h))
+                                         : nv::host::Mat4::identity();
+    const nv::host::Mat4 inherited = parent_sublayer_in_child(view, ax, ay);
+    next_sub = to_ca((inherited * own_local).about(ax, ay));
+    objc_setAssociatedObject(layer, &kPreserve3dFlagKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(layer, &kOwnMat3dKey, [NSValue valueWithCATransform3D:to_ca(own_local)],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  } else if (transform.has_transform_ops()) {
+    next = to_layer_ca(transform.matrix_3d(w, h));
+    objc_setAssociatedObject(layer, &kPreserve3dFlagKey, nil, OBJC_ASSOCIATION_ASSIGN);
+    objc_setAssociatedObject(layer, &kOwnMat3dKey, nil, OBJC_ASSOCIATION_ASSIGN);
+  } else {
+    objc_setAssociatedObject(layer, &kPreserve3dFlagKey, nil, OBJC_ASSOCIATION_ASSIGN);
+    objc_setAssociatedObject(layer, &kOwnMat3dKey, nil, OBJC_ASSOCIATION_ASSIGN);
   }
+
 #if TARGET_OS_OSX
   const bool identity = CATransform3DIsIdentity(next);
   if (!identity || owned_super_imp(layer) != nullptr) {
@@ -159,6 +212,54 @@ void set_view_transform(NvPlatformView *view, const nv::host::Transform2D &trans
   }
 #endif
   if (!CATransform3DEqualToTransform(layer.transform, next)) layer.transform = next;
+  const bool sub_changed = !CATransform3DEqualToTransform(layer.sublayerTransform, next_sub);
+  if (sub_changed) layer.sublayerTransform = next_sub;
+  const BOOL next_double_sided = transform.is_backface_hidden() ? NO : YES;
+  if (layer.doubleSided != next_double_sided) layer.doubleSided = next_double_sided;
+
+  // If this stage's `sublayerTransform` changed, refresh any direct `preserve-3d` subviews whose
+  // composed `sublayerTransform` inherited it.
+  if (sub_changed) {
+    for (NvPlatformView *sub in view.subviews) {
+      CALayer *sub_layer = sub.layer;
+      if (sub_layer == nil || objc_getAssociatedObject(sub_layer, &kPreserve3dFlagKey) == nil) continue;
+      NSValue *own_val = objc_getAssociatedObject(sub_layer, &kOwnMat3dKey);
+      const nv::host::Mat4 own_local = own_val != nil ? from_ca(own_val.CATransform3DValue) : nv::host::Mat4::identity();
+      const CGSize sub_sz = untransformed_frame(sub).size;
+      const auto sax = static_cast<float>(sub_layer.anchorPoint.x * sub_sz.width);
+      const auto say = static_cast<float>(sub_layer.anchorPoint.y * sub_sz.height);
+      const nv::host::Mat4 inherited = parent_sublayer_in_child(sub, sax, say);
+      const CATransform3D composed = to_ca((inherited * own_local).about(sax, say));
+      if (!CATransform3DEqualToTransform(sub_layer.sublayerTransform, composed)) sub_layer.sublayerTransform = composed;
+    }
+  }
+}
+
+bool view_is_backface_culled(NvPlatformView *view) noexcept {
+  if (view == nil) return false;
+  CALayer *layer = view.layer;
+  if (layer == nil || layer.doubleSided) return false;
+  nv::host::Mat4 cum = from_ca(layer.transform);
+  CALayer *cur = layer;
+  for (int depth = 0; depth < 8 && cur.superlayer != nil; ++depth) {
+    CALayer *sup = cur.superlayer;
+    if (!CATransform3DIsIdentity(sup.sublayerTransform)) {
+      const CGFloat sup_ax = sup.bounds.size.width * sup.anchorPoint.x;
+      const CGFloat sup_ay = sup.bounds.size.height * sup.anchorPoint.y;
+      const float dx = static_cast<float>(cur.position.x - sup_ax);
+      const float dy = static_cast<float>(cur.position.y - sup_ay);
+      const nv::host::Mat4 p =
+          nv::host::Mat4::translation(-dx, -dy, 0.0f) * from_ca(sup.sublayerTransform) * nv::host::Mat4::translation(dx, dy, 0.0f);
+      cum = p * cum;
+      // A `preserve-3d` layer already folded its parent's `sublayerTransform`, so stop before double-applying.
+      if (objc_getAssociatedObject(sup, &kPreserve3dFlagKey) != nil) break;
+    }
+    if (!CATransform3DIsIdentity(sup.transform)) {
+      cum = from_ca(sup.transform) * cum;
+    }
+    cur = sup;
+  }
+  return cum.is_backface(0.0f, 0.0f);
 }
 
 void mirror_layer_geometry(CALayer *sibling, CALayer *layer) {
@@ -178,6 +279,10 @@ void mirror_layer_geometry(CALayer *sibling, CALayer *layer) {
   if (!CGPointEqualToPoint(sibling.anchorPoint, anchor)) sibling.anchorPoint = anchor;
   if (!CGPointEqualToPoint(sibling.position, position)) sibling.position = position;
   if (!CATransform3DEqualToTransform(sibling.transform, layer.transform)) sibling.transform = layer.transform;
+  if (!CATransform3DEqualToTransform(sibling.sublayerTransform, layer.sublayerTransform)) {
+    sibling.sublayerTransform = layer.sublayerTransform;
+  }
+  if (sibling.doubleSided != layer.doubleSided) sibling.doubleSided = layer.doubleSided;
   if (sibling.opacity != layer.opacity) sibling.opacity = layer.opacity;
   if (sibling.hidden != layer.hidden) sibling.hidden = layer.hidden;
   if (sibling.zPosition != layer.zPosition) sibling.zPosition = layer.zPosition;

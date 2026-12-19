@@ -212,6 +212,10 @@ struct PaintFrame {
   float opacity = 1.0f; // accumulated
   host::Affine2D transform{};
   host::Affine2D clip_transform{};
+  host::Mat4 transform_3d{};
+  host::Mat4 child_mat_3d{};
+  bool has_3d = false;
+  bool backface_culled = false;
 
   /// The frame of `node` under a parent painted at `*this`, scrolled by `(sx, sy)`, clipping
   /// its children when `parent_clips`.
@@ -219,9 +223,10 @@ struct PaintFrame {
   /// The frame of a top-layer overlay root `node` hoisted at `at`.
   [[nodiscard]] static PaintFrame overlay(const Rect& at, const WinNodeVisual& node) noexcept;
   /// `(px, py)` in surface coordinates back in this node's untransformed space; `false` when the
-  /// matrix is singular (the node paints nothing to hit).
+  /// matrix is singular or the node is backface-culled (paints nothing to hit).
   [[nodiscard]] bool local_point(float px, float py, float& lx, float& ly) const noexcept {
-    return transform.inverse_map(px, py, lx, ly);
+    if (backface_culled) return false;
+    return has_3d ? transform_3d.unproject_2d(px, py, lx, ly) : transform.inverse_map(px, py, lx, ly);
   }
   [[nodiscard]] bool hit(float px, float py) const noexcept;
   [[nodiscard]] bool hit_outset(float px, float py, host::HitOutset outset) const noexcept;

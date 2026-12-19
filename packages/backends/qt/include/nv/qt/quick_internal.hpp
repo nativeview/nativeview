@@ -114,6 +114,28 @@ inline void mark_children_dirty(QuickNodeView& v) noexcept {
   return a->z != b->z ? a->z < b->z : a->order < b->order;
 }
 
+/// Evaluates `v`'s 3D projective hit-test step under `parent_mat`. Returns `false` when the entire
+/// subtree is culled or uninvertible; sets `local`, `child_mat`, and `backface_culled` otherwise.
+inline bool pick_step_3d(const QuickNodeView& v, QPointF p, const host::Mat4& parent_mat, QPointF& local,
+                         host::Mat4& child_mat, bool& backface_culled) noexcept {
+  const float w = static_cast<float>(v.local.width()), h = static_cast<float>(v.local.height());
+  const host::Mat4 shifted = parent_mat * host::Mat4::translation(static_cast<float>(v.local.x()), static_cast<float>(v.local.y()));
+  const host::Mat4 own_mat = v.transform.has_transform_ops() ? shifted * v.transform.matrix_3d(w, h) : shifted;
+  backface_culled = v.transform.is_backface_hidden() && own_mat.is_backface(w * 0.5f, h * 0.5f);
+  if (backface_culled && !v.transform.is_preserve_3d()) return false;
+  float ux = 0.0f, uy = 0.0f;
+  if (!own_mat.unproject_2d(static_cast<float>(p.x()), static_cast<float>(p.y()), ux, uy)) {
+    if (!v.transform.is_preserve_3d()) return false;
+  } else {
+    local = QPointF(ux, uy);
+  }
+  child_mat = v.transform.is_preserve_3d() ? own_mat : own_mat.flatten_z();
+  host::Mat4 persp{};
+  if (v.transform.child_perspective_matrix(0.0f, 0.0f, w, h, persp)) child_mat = child_mat * persp;
+  child_mat = child_mat * host::Mat4::translation(static_cast<float>(-v.scroll.x()), static_cast<float>(-v.scroll.y()));
+  return true;
+}
+
 class NvQtQuickItem::Impl final : public QtHost {
  public:
   Impl(NvQtQuickItem* owner, QtHostConfig config);

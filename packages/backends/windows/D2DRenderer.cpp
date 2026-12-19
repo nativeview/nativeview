@@ -52,6 +52,7 @@ struct Pushed {
   bool transformed = false;  // `enter` set the frame's `nv.transform`; `leave` restores `prev`
   bool skip = false;         // the walk halted (backdrop replay): nothing pushed, no descent
   bool filtering = false;    // the subtree records for the node's `filter`
+  bool recording_3d = false; // the flattened 3D plane records for `CLSID_D2D13DTransform`
   D2D1::Matrix3x2F prev = D2D1::Matrix3x2F::Identity();
   // While `filtering`: what the painter drew to before.
   ID2D1RenderTarget* outer_rt = nullptr;
@@ -98,65 +99,57 @@ class Painter {
 
   Pushed enter(const WinNodeVisual& n, const PaintFrame& f) {
     Pushed p;
-    if (halted_ || n.id == halt_at_) {  // a backdrop replay ends where its node starts
-      halted_ = true;
-      p.skip = true;
-      return p;
+    if (halted_ || n.id == halt_at_ || (f.backface_culled && !n.transform.is_preserve_3d())) {
+      if (n.id == halt_at_) halted_ = true;
+      p.skip = true; return p;
     }
     const Rect& r = f.rect;
     rt_->GetTransform(&p.prev);
+    const bool use_3d_fx = f.has_3d && !f.transform_3d.is_2d_affine() && !n.transform.is_preserve_3d() && !f.backface_culled && dc_ != nullptr;
     const host::Affine2D& m = f.transform;
-    const D2D1::Matrix3x2F world(m.a, m.b, m.c, m.d, m.tx, m.ty);
-    const D2D1::Matrix3x2F next = world * base_inv_;  // relative to an enclosing recording
-    if (!(next.IsIdentity() && p.prev.IsIdentity())) {  // the node and its subtree paint through it
-      rt_->SetTransform(next);
-      p.transformed = true;
+    const D2D1::Matrix3x2F world = use_3d_fx ? D2D1::Matrix3x2F::Identity() : D2D1::Matrix3x2F(m.a, m.b, m.c, m.d, m.tx, m.ty);
+    if (use_3d_fx) {
+      if (ID2D1DeviceContext* rec = cache_.begin_recording(dc_, depth_)) {
+        p.recording_3d = true; p.outer_rt = rt_; p.outer_dc = dc_; p.outer_dirty = dirty_; p.outer_base = base_inv_;
+        rt_ = rec; dc_ = rec; dirty_ = nullptr; base_inv_ = D2D1::Matrix3x2F::Identity(); ++depth_;
+        rt_->SetTransform(D2D1::Matrix3x2F::Identity());
+      }
+    } else {
+      const D2D1::Matrix3x2F next = world * base_inv_;
+      if (!(next.IsIdentity() && p.prev.IsIdentity())) { rt_->SetTransform(next); p.transformed = true; }
     }
     if (n.visual.opacity < 0.999f) p.group = push_layer(nullptr, n.visual.opacity, nullptr);
     if (n.has_clip_path() && !r.empty()) {
       if (ID2D1Geometry* cg = build_box_shape_geometry(factory_, r, n.clip_path_bytes, 0.0f)) {
         p.clip_path = push_layer(cg, 1.0f, &r);
-      } else {
-        rt_->PushAxisAlignedClip(D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f), D2D1_ANTIALIAS_MODE_ALIASED);
-        p.clip_path_empty = true;
-      }
+      } else { rt_->PushAxisAlignedClip(D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f), D2D1_ANTIALIAS_MODE_ALIASED); p.clip_path_empty = true; }
     }
     const float radius = corner_radius(n, r);
     const bool has_shape = n.has_border_shape();
     const bool continuous = !has_shape && n.visual.corner_curve == NV_CORNER_CURVE_CONTINUOUS && radius > 0.0f;
-    if (!n.backdrop_filter.empty() && f.visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(f.painted(r)))) {
+    const bool own_visible = f.visible && !f.backface_culled;
+    if (!n.backdrop_filter.empty() && own_visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(f.painted(r)))) {
       paint_backdrop(n, f, world, radius, continuous);
     }
     if (!n.filter.empty()) begin_filter(p, world);
-    if (f.visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(f.painted(r.inflate(n.shadow_reach))))) {
+    if (own_visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(f.painted(r.inflate(n.shadow_reach))))) {
       cache_.paint_shadows(root_rt_, dc_, n, r, radius, false);
       paint_background(n, r, radius, continuous);
       cache_.paint_shadows(root_rt_, dc_, n, r, radius, true);
-      // Content draws in the content box (inside border and padding), clipped to the box.
       const Rect content{r.x + n.content.x, r.y + n.content.y, n.content.width, n.content.height};
       const bool has_realizing = tree_.components().has_realizing_paint(n.primary_slot);
-      const bool has_before_paint = (n.active_paint & tree_.components().paint_before_mask()).any();
-      if (has_before_paint) {
-        paint_before_components(n, r, content, radius, continuous);
-      }
+      if ((n.active_paint & tree_.components().paint_before_mask()).any()) paint_before_components(n, r, content, radius, continuous);
       if (!has_realizing && n.kind == host::NodeKind::Text) text(n, content);
     }
     if (n.clips() && !r.empty()) {
       if (has_shape) {
         const float bw = (n.visual.border_width > 0.0f && (n.visual.border_color >> 24u) != 0u)
-                             ? std::min(n.visual.border_width, 0.5f * std::min(r.width, r.height))
-                             : 0.0f;
+                             ? std::min(n.visual.border_width, 0.5f * std::min(r.width, r.height)) : 0.0f;
         if (ID2D1PathGeometry* inner_geom = build_box_shape_geometry(factory_, r, n.border_shape_bytes, bw)) {
           p.shape_clip = D2DGeometryClipGuard(rt_, inner_geom, to_d2d(r), /*take_mask=*/true);
-        } else {
-          rt_->PushAxisAlignedClip(D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f), D2D1_ANTIALIAS_MODE_ALIASED);
-          p.axis_clip = true;
-        }
-      } else if (radius > 0.0f) {
-        p.clip = push_layer(box_geometry(r, radius, continuous), 1.0f, &r);
-      } else {
-        p.axis_clip = push_rect_clip(r, p.clip);
-      }
+        } else { rt_->PushAxisAlignedClip(D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f), D2D1_ANTIALIAS_MODE_ALIASED); p.axis_clip = true; }
+      } else if (radius > 0.0f) { p.clip = push_layer(box_geometry(r, radius, continuous), 1.0f, &r); }
+      else { p.axis_clip = push_rect_clip(r, p.clip); }
     }
     if (n.scrollable() && n.scroll.fading_edge_length > 0.0f && !r.empty()) {
       const auto [cw, ch] = tree_.content_size(n);
@@ -179,11 +172,19 @@ class Painter {
     if (p.axis_clip) rt_->PopAxisAlignedClip();
     p.shape_clip.reset();
     pop_layer(p.clip);
-    if (!halted_) paint_after_children(n, f);
+    if (!halted_ && !f.backface_culled) paint_after_children(n, f);
     if (p.filtering) end_filter(n, p);
     if (p.clip_path_empty) rt_->PopAxisAlignedClip();
     pop_layer(p.clip_path);
     pop_layer(p.group);
+    if (p.recording_3d) {
+      --depth_; rt_ = p.outer_rt; dc_ = p.outer_dc; dirty_ = p.outer_dirty; base_inv_ = p.outer_base;
+      if (const Microsoft::WRL::ComPtr<ID2D1CommandList> list = cache_.end_recording(depth_)) {
+        rt_->SetTransform(base_inv_);
+        cache_.draw_3d_transform(dc_, list.Get(), f.transform_3d);
+        rt_->SetTransform(p.prev);
+      }
+    }
     if (p.transformed) rt_->SetTransform(p.prev);
   }
 

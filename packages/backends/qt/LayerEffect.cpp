@@ -223,7 +223,9 @@ class NvQtLayerEffect final : public QGraphicsOpacityEffect {
   host::FilterStages filter_;
 };
 
-QTransform to_qt(const host::Affine2D& m) { return QTransform(m.a, m.b, m.c, m.d, m.tx, m.ty); }
+QTransform to_qt(const host::Mat4& m) {
+  return QTransform(m.m[0], m.m[1], m.m[3], m.m[4], m.m[5], m.m[7], m.m[12], m.m[13], m.m[15]);
+}
 
 void set_effect(QWidget* w, qreal opacity, const QTransform& transform, const host::FilterStages& filter = {}) {
   if (w == nullptr) return;
@@ -242,13 +244,15 @@ void set_effect(QWidget* w, qreal opacity, const QTransform& transform, const ho
 }  // namespace
 
 void sync_layer_effect(QtNodeView& v) {
-  const host::Affine2D m = v.transform.matrix(v.local.width, v.local.height);
-  set_effect(v.widget, v.opacity, to_qt(m), v.filter);
+  const host::Mat4 m = v.transform.matrix_3d(v.local.width, v.local.height);
+  const bool culled = v.transform.is_backface_hidden() && m.is_backface(v.local.width * 0.5f, v.local.height * 0.5f);
+  const qreal eff_opacity = culled ? 0.0 : v.opacity;
+  set_effect(v.widget, eff_opacity, to_qt(m), v.filter);
   if (v.shadow == nullptr) return;
   // The shadow widget sits at its own position in the parent: `T(d) * M * T(-d)`, `d` its offset
   // from the node box it paints around (nested or in the top layer alike).
   const QPointF d = QPointF(v.shadow->pos()) - v.shadow->box().topLeft();
-  set_effect(v.shadow, v.opacity, to_qt(m.about(static_cast<float>(d.x()), static_cast<float>(d.y()))));
+  set_effect(v.shadow, eff_opacity, to_qt(m.about(static_cast<float>(d.x()), static_cast<float>(d.y()))));
 }
 
 }  // namespace nv::qt

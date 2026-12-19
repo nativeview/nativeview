@@ -179,20 +179,68 @@ void cancel_scroll_settle(GtkNodeView& v) noexcept;
 }  // namespace gtk_internal
 
 /// Allocation transform placing `v` at `(x, y)` in its parent and painting its `nv.transform`:
-/// `T(x, y) * T(origin) * T(translate) * S(scale) * R(rotate) * T(-origin)`, the reference
-/// matrix over `v.local`'s size, built from GSK primitives so it stays a 2D transform (the
-/// Cairo renderer draws a generic `gsk_transform_matrix` node as an error pink). Owned by the caller.
+/// pure 2D transforms stay on 2D GSK primitives (so the Cairo renderer never hits its error-pink
+/// fallback), while 3D transforms use `gsk_transform_perspective`, `translate_3d`, and `rotate_3d`.
+/// Owned by the caller.
 inline GskTransform* placement(const GtkNodeView& v, float x, float y) {
   const host::Transform2D& tf = v.transform;
   graphene_point_t pt = GRAPHENE_POINT_INIT(x, y);
-  if (tf.is_identity()) return gsk_transform_translate(nullptr, &pt);
-  const float ox = tf.origin_x * std::max(0.0f, v.local.width), oy = tf.origin_y * std::max(0.0f, v.local.height);
-  pt = GRAPHENE_POINT_INIT(x + ox + tf.translate_x, y + oy + tf.translate_y);
+  if (!tf.has_transform_ops() && !tf.has_perspective()) return gsk_transform_translate(nullptr, &pt);
+  const float w = std::max(0.0f, v.local.width), h = std::max(0.0f, v.local.height);
+  if (!tf.has_3d()) {
+    const float ox = tf.origin_x * w, oy = tf.origin_y * h;
+    pt = GRAPHENE_POINT_INIT(x + ox + tf.translate_x, y + oy + tf.translate_y);
+    GskTransform* t = gsk_transform_translate(nullptr, &pt);
+    t = gsk_transform_scale(t, tf.scale_x, tf.scale_y);
+    if (std::fabs(tf.rotate_deg) > 1e-6f) t = gsk_transform_rotate(t, tf.rotate_deg);
+    pt = GRAPHENE_POINT_INIT(-ox, -oy);
+    return gsk_transform_translate(t, &pt);
+  }
+  const float ox = tf.origin_x * w, oy = tf.origin_y * h;
+  pt = GRAPHENE_POINT_INIT(x + ox, y + oy);
   GskTransform* t = gsk_transform_translate(nullptr, &pt);
-  t = gsk_transform_scale(t, tf.scale_x, tf.scale_y);
+  if (tf.has_perspective() && tf.has_transform_ops()) t = gsk_transform_perspective(t, tf.perspective);
+  if (std::fabs(tf.translate_x) > 1e-6f || std::fabs(tf.translate_y) > 1e-6f || std::fabs(tf.translate_z) > 1e-6f) {
+    graphene_point3d_t p3 = GRAPHENE_POINT3D_INIT(tf.translate_x, tf.translate_y, tf.translate_z);
+    t = gsk_transform_translate_3d(t, &p3);
+  }
+  if (std::fabs(tf.scale_x - 1.0f) > 1e-6f || std::fabs(tf.scale_y - 1.0f) > 1e-6f) {
+    t = gsk_transform_scale(t, tf.scale_x, tf.scale_y);
+  }
   if (std::fabs(tf.rotate_deg) > 1e-6f) t = gsk_transform_rotate(t, tf.rotate_deg);
+  if (std::fabs(tf.rotate_x) > 1e-6f) t = gsk_transform_rotate_3d(t, tf.rotate_x, graphene_vec3_x_axis());
+  if (std::fabs(tf.rotate_y) > 1e-6f) t = gsk_transform_rotate_3d(t, tf.rotate_y, graphene_vec3_y_axis());
   pt = GRAPHENE_POINT_INIT(-ox, -oy);
   return gsk_transform_translate(t, &pt);
+}
+
+/// Returns `true` when `v` has `backface-visibility: hidden` and its accumulated 3D matrix faces
+/// away from the viewer.
+inline bool is_backface_culled(const GtkNodeView& v) noexcept {
+  if (!v.transform.is_backface_hidden()) return false;
+  const GtkNodeView* chain[16];
+  int n = 0;
+  for (GtkWidget* w = v.widget; w != nullptr && n < 16; w = gtk_widget_get_parent(w)) {
+    if (const GtkNodeView* nv = gtk_internal::view_at_or_above(w)) {
+      if (n == 0 || chain[n - 1] != nv) chain[n++] = nv;
+      w = nv->widget;
+    }
+  }
+  host::Mat4 mat = host::Mat4::identity();
+  for (int i = n - 1; i >= 0; --i) {
+    const GtkNodeView* cur = chain[i];
+    if (cur->transform.has_transform_ops()) {
+      mat = mat * cur->transform.surface_matrix_3d(cur->local.x, cur->local.y, cur->local.width, cur->local.height);
+    }
+    if (i > 0) {
+      if (!cur->transform.is_preserve_3d()) mat = mat.flatten_z();
+      host::Mat4 p{};
+      if (cur->transform.child_perspective_matrix(cur->local.x, cur->local.y, cur->local.width, cur->local.height, p)) {
+        mat = mat * p;
+      }
+    }
+  }
+  return mat.is_backface(v.local.x + v.local.width * 0.5f, v.local.y + v.local.height * 0.5f);
 }
 
 /// Places `v` at `(x, y)` in `GtkFixed` `parent` with its `nv.transform` (re-inserting a child
@@ -201,6 +249,9 @@ inline void place_in_fixed(GtkWidget* parent, const GtkNodeView& v, float x, flo
   GskTransform* t = placement(v, x, y);
   gtk_fixed_set_child_transform(GTK_FIXED(parent), v.widget, t);
   gsk_transform_unref(t);
+  const bool culled = is_backface_culled(v);
+  gtk_widget_set_child_visible(v.widget, !culled);
+  gtk_widget_set_can_target(v.widget, !culled);
 }
 
 }  // namespace nv::gtk

@@ -1,5 +1,5 @@
-// `PaintFrame`: where a node paints, and its accumulated `nv.transform` (the reference matrix of
-// `nv::host::Transform2D` composed from the root down, in surface coordinates, like Skia).
+// `PaintFrame`: where a node paints, and its accumulated `nv.transform` (2D affine and 4x4
+// projective 3D matrices of `nv::host::Transform2D` composed from the root down, like Skia).
 #include <nv/windows/visual_tree.hpp>
 
 #include <algorithm>
@@ -8,10 +8,33 @@ namespace nv::win {
 
 namespace {
 
-/// `node`'s own `nv.transform` as a surface matrix for its box at `rect`: `T(r) * M * T(-r)`.
+/// `node`'s own 2D `nv.transform` as a surface matrix for its box at `rect`: `T(r) * M * T(-r)`.
 host::Affine2D own_matrix(const WinNodeVisual& node, const Rect& rect) noexcept {
-  if (node.transform.is_identity()) return {};
+  if (!node.transform.has_transform_ops()) return {};
   return node.transform.matrix(rect.width, rect.height).about(-rect.x, -rect.y);
+}
+
+void compose_3d(PaintFrame& f, const host::Mat4& parent_child_mat, bool parent_has_3d,
+                const WinNodeVisual& node) noexcept {
+  f.has_3d = parent_has_3d || node.transform.has_3d();
+  if (!f.has_3d) {
+    f.transform_3d = host::Mat4::from_affine_2d(f.transform);
+    f.child_mat_3d = f.transform_3d;
+    return;
+  }
+  const host::Mat4 own_local = node.transform.has_transform_ops()
+                                   ? node.transform.surface_matrix_3d(f.rect.x, f.rect.y, f.rect.width, f.rect.height)
+                                   : host::Mat4::identity();
+  f.transform_3d = parent_child_mat * own_local;
+  f.backface_culled = node.transform.is_backface_hidden() &&
+                      f.transform_3d.is_backface(f.rect.x + f.rect.width * 0.5f, f.rect.y + f.rect.height * 0.5f);
+  f.transform = f.transform_3d.to_affine_2d();
+  host::Mat4 cm = node.transform.is_preserve_3d() ? f.transform_3d : f.transform_3d.flatten_z();
+  host::Mat4 persp{};
+  if (node.transform.child_perspective_matrix(f.rect.x, f.rect.y, f.rect.width, f.rect.height, persp)) {
+    cm = cm * persp;
+  }
+  f.child_mat_3d = cm;
 }
 
 }  // namespace
@@ -35,6 +58,8 @@ PaintFrame PaintFrame::child(float sx, float sy, bool parent_clips, const WinNod
                                               : visible;
   f.opacity = opacity * node.visual.opacity;
   f.transform = transform * own_matrix(node, f.rect);
+  const host::Mat4 parent_mat = has_3d ? child_mat_3d : host::Mat4::from_affine_2d(transform);
+  compose_3d(f, parent_mat, has_3d, node);
   return f;
 }
 
@@ -44,18 +69,19 @@ PaintFrame PaintFrame::overlay(const Rect& at, const WinNodeVisual& node) noexce
   f.visible = !node.display_none && node.visual.visibility != NV_VISIBILITY_HIDDEN;
   f.opacity = node.visual.opacity;
   f.transform = own_matrix(node, at);
+  compose_3d(f, host::Mat4::identity(), false, node);
   return f;
 }
 
 bool PaintFrame::hit(float px, float py) const noexcept {
-  if (!visible || opacity <= 0.0f) return false;
+  if (!visible || opacity <= 0.0f || backface_culled) return false;
   float lx = 0.0f, ly = 0.0f, cx = px, cy = py;
   if (!local_point(px, py, lx, ly) || !rect.contains(lx, ly)) return false;
   return !clipped || (clip_transform.inverse_map(px, py, cx, cy) && clip.contains(cx, cy));
 }
 
 bool PaintFrame::hit_outset(float px, float py, host::HitOutset outset) const noexcept {
-  if (outset.is_zero() || !visible || opacity <= 0.0f) return false;
+  if (outset.is_zero() || !visible || opacity <= 0.0f || backface_culled) return false;
   float lx = 0.0f, ly = 0.0f, cx = px, cy = py;
   if (!local_point(px, py, lx, ly) || !outset.contains(lx - rect.x, ly - rect.y, rect.width, rect.height)) {
     return false;
@@ -64,7 +90,19 @@ bool PaintFrame::hit_outset(float px, float py, host::HitOutset outset) const no
 }
 
 Rect PaintFrame::painted(const Rect& r) const noexcept {
-  if (transform.is_identity()) return r;
+  if (!has_3d && transform.is_identity()) return r;
+  if (has_3d) {
+    const float xs[4] = {r.x, r.right(), r.x, r.right()};
+    const float ys[4] = {r.y, r.y, r.bottom(), r.bottom()};
+    float l = 0.0f, t = 0.0f, rr = 0.0f, b = 0.0f;
+    for (int i = 0; i < 4; ++i) {
+      float px = 0.0f, py = 0.0f;
+      if (!transform_3d.map_point_2d(xs[i], ys[i], px, py)) return Rect{-1e6f, -1e6f, 2e6f, 2e6f};
+      if (i == 0) { l = rr = px; t = b = py; }
+      else { l = std::min(l, px); t = std::min(t, py); rr = std::max(rr, px); b = std::max(b, py); }
+    }
+    return Rect{l, t, rr - l, b - t};
+  }
   const auto map = [&](float x, float y) {
     return std::pair{transform.a * x + transform.c * y + transform.tx, transform.b * x + transform.d * y + transform.ty};
   };

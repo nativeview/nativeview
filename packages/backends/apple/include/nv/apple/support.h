@@ -306,9 +306,12 @@ bool set_view_frame(NvPlatformView *_Nullable view, CGRect frame);
 /// view's untransformed box) as `view.layer.transform`, around the layer's anchor point and in
 /// its parent's orientation; identity clears it. Call after `set_view_frame`.
 void set_view_transform(NvPlatformView *_Nullable view, const nv::host::Transform2D &transform);
+/// Returns `true` when `view`'s layer has `doubleSided == NO` (`backface-visibility: hidden`) and
+/// its accumulated 3D layer transform faces away from the viewer, so hit-testing skips it.
+[[nodiscard]] bool view_is_backface_culled(NvPlatformView *_Nullable view) noexcept;
 
-/// Mirrors `layer`'s geometry (bounds size, anchor, position, transform), opacity, hidden state
-/// and zPosition onto a `sibling` layer in the same superlayer (outline / shaped paint hosts).
+/// Mirrors `layer`'s geometry (bounds size, anchor, position, transform, sublayerTransform,
+/// doubleSided), opacity, hidden state and zPosition onto a `sibling` layer in the same superlayer.
 void mirror_layer_geometry(CALayer *_Nullable sibling, CALayer *_Nullable layer);
 
 /// Synchronizes an attached outward `nv.outline` sibling layer with `layer`'s current superlayer,

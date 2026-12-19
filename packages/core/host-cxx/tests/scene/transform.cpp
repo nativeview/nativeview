@@ -29,8 +29,11 @@ bool maps(const Affine2D& m, float x, float y, float ex, float ey) {
 uint32_t bits(float f) { return std::bit_cast<uint32_t>(f); }
 
 /// One dense `nv.transform` row through a real `TableReader`.
-Transform2D read_row(float tx, float ty, float sx, float sy, float deg, float ox, float oy) {
-  const std::vector<uint32_t> rows{bits(tx), bits(ty), bits(sx), bits(sy), bits(deg), bits(ox), bits(oy)};
+Transform2D read_row(float tx, float ty, float sx, float sy, float deg, float ox, float oy,
+                     float rx = 0.0f, float ry = 0.0f, float tz = 0.0f, float persp = 0.0f,
+                     float pox = 0.5f, float poy = 0.5f, uint32_t style_vis = 0u) {
+  const std::vector<uint32_t> rows{bits(tx), bits(ty), bits(sx), bits(sy), bits(deg), bits(ox), bits(oy),
+                                   bits(rx), bits(ry), bits(tz), bits(persp), bits(pox), bits(poy), style_vis};
   const std::optional<TableReader> t =
       TableReader::make(Key64{NV_TABLE_TRANSFORM_KEY}, 0u, NV_TABLE_TRANSFORM_WORDS, 1u, rows, {}, {});
   CHECK(t.has_value());
@@ -110,6 +113,34 @@ void test_inverse_map() {
   CHECK(!read_row(0, 0, 0, 1, 0, 0.5f, 0.5f).matrix(80, 40).inverse_map(10, 10, x, y));
 }
 
+void test_3d_projection_unprojection_and_backface() {
+  using nv::host::Mat4;
+  // Stage perspective (no ops) yields child perspective matrix and identity own matrix.
+  const Transform2D stage = read_row(0, 0, 1, 1, 0, 0.5f, 0.5f, 0, 0, 0, 500.0f, 0.5f, 0.5f, 0u);
+  CHECK(stage.has_perspective() && !stage.has_transform_ops() && stage.has_3d());
+  CHECK(stage.matrix_3d(100, 100).is_identity());
+  Mat4 p{};
+  CHECK(stage.child_perspective_matrix(0, 0, 100, 100, p));
+
+  // Self 3D rotateY(45) + perspective(500) foreshortens left vs right and unprojects cleanly.
+  const Transform2D card = read_row(0, 0, 1, 1, 0, 0.5f, 0.5f, 0, 45.0f, 0, 500.0f, 0.5f, 0.5f,
+                                    NV_TRANSFORM_STYLE_PRESERVE3D | (NV_BACKFACE_VISIBILITY_HIDDEN << 1u));
+  CHECK(card.is_preserve_3d() && card.is_backface_hidden());
+  const Mat4 m = card.matrix_3d(100, 100);
+  float sx = 0, sy = 0, ux = 0, uy = 0;
+  CHECK(m.map_point_2d(20, 30, sx, sy));
+  CHECK(m.unproject_2d(sx, sy, ux, uy) && near(ux, 20) && near(uy, 30));
+  CHECK(!m.is_backface(50, 50));
+
+  // Flipped 180deg is back-facing; double flip (card 180 * back 180) faces forward again.
+  const Transform2D flip180 = read_row(0, 0, 1, 1, 0, 0.5f, 0.5f, 0, 180.0f, 0, 0, 0.5f, 0.5f,
+                                       (NV_BACKFACE_VISIBILITY_HIDDEN << 1u));
+  const Mat4 m_flip = p * flip180.matrix_3d(100, 100);
+  CHECK(m_flip.is_backface(50, 50));
+  const Mat4 m_back = m_flip * flip180.matrix_3d(100, 100);
+  CHECK(!m_back.is_backface(50, 50));
+}
+
 }  // namespace
 
 int main() {
@@ -120,6 +151,7 @@ int main() {
   test_sealing();
   test_about_pivot();
   test_inverse_map();
+  test_3d_projection_unprojection_and_backface();
   if (g_failures != 0) {
     fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;

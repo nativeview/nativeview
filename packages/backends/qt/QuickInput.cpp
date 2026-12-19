@@ -54,23 +54,29 @@ bool passes_border_shape(const QuickNodeView& v, QPointF local) noexcept {
                                         static_cast<float>(v.local.height()));
 }
 
-QuickNodeView* pick_in(QuickNodeView& parent, QPointF p, QuickNodeView*& outset) {
+QuickNodeView* pick_in(QuickNodeView& parent, QPointF p, QuickNodeView*& outset,
+                       const host::Mat4& parent_mat = host::Mat4::identity(), bool parent_has_3d = false) {
   for (QuickNodeView* v : topmost_first(parent)) {
     if (!v->visible) continue;
+    const bool has_3d = parent_has_3d || v->transform.has_3d();
     QPointF local = p - v->local.topLeft();
-    if (!v->transform.is_identity()) {  // hit where it paints: through the inverse `nv.transform`
+    host::Mat4 child_mat = parent_mat;
+    bool backface_culled = false;
+    if (has_3d) {
+      if (!pick_step_3d(*v, p, parent_mat, local, child_mat, backface_culled)) continue;
+    } else if (!v->transform.is_identity()) {
       const host::Affine2D m = v->transform.matrix(static_cast<float>(v->local.width()), static_cast<float>(v->local.height()));
       float x = 0.0f, y = 0.0f;
       if (!m.inverse_map(static_cast<float>(local.x()), static_cast<float>(local.y()), x, y)) continue;
       local = QPointF(x, y);
     }
     if (!passes_clip_path(*v, local)) continue;
-    const bool inside = local.x() >= 0.0 && local.y() >= 0.0 && local.x() <= v->local.width() &&
+    const bool inside = !backface_culled && local.x() >= 0.0 && local.y() >= 0.0 && local.x() <= v->local.width() &&
                         local.y() <= v->local.height() && v->local.width() > 0.0 && v->local.height() > 0.0 &&
                         passes_border_shape(*v, local);
     if (!inside && v->clips) continue;
     QuickNodeView* sub_outset = nullptr;
-    if (QuickNodeView* hit = pick_in(*v, local + v->scroll, sub_outset)) return hit;
+    if (QuickNodeView* hit = pick_in(*v, has_3d ? p : (local + v->scroll), sub_outset, child_mat, has_3d)) return hit;
     const bool self_hittable = inside && !v->pointer_events_none;
     if (sub_outset != nullptr) {
       if (self_hittable) return sub_outset;
@@ -108,8 +114,14 @@ QuickNodeView* NvQtQuickItem::Impl::pick(QPointF item_pos) {
     bool mapped = true;  // hit where it paints: through the overlay root's inverse `nv.transform`
     if (!ov->transform.is_identity()) {
       float x = 0.0f, y = 0.0f;
-      mapped = ov->transform.matrix(item.width, item.height)
-                   .inverse_map(static_cast<float>(local.x()), static_cast<float>(local.y()), x, y);
+      if (ov->transform.has_3d()) {
+        const host::Mat4 m3 = ov->transform.matrix_3d(item.width, item.height);
+        mapped = !(ov->transform.is_backface_hidden() && m3.is_backface(item.width * 0.5f, item.height * 0.5f)) &&
+                 m3.unproject_2d(static_cast<float>(local.x()), static_cast<float>(local.y()), x, y);
+      } else {
+        mapped = ov->transform.matrix(item.width, item.height)
+                     .inverse_map(static_cast<float>(local.x()), static_cast<float>(local.y()), x, y);
+      }
       local = QPointF(x, y);
     }
     if (!mapped || !passes_clip_path(*ov, local)) {
