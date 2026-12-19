@@ -16,6 +16,10 @@
 namespace nv::particles_cxx {
 
 constexpr float kPi = 3.14159265358979323846f;
+
+[[nodiscard]] constexpr host::Rgba pack_rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a) noexcept {
+  return host::Rgba{uint32_t{r} | (uint32_t{g} << 8u) | (uint32_t{b} << 16u) | (uint32_t{a} << 24u)};
+}
 constexpr float kTau = 6.28318530717958647692f;
 
 enum class ParticleShape : uint8_t {
@@ -58,12 +62,12 @@ struct ParticleConfig {
   float origin_y = 0.5f;
   uint8_t palette_len = static_cast<uint8_t>(NV_PARTICLES_MAX_PALETTE_COLORS);
   std::array<host::Rgba, NV_PARTICLES_MAX_PALETTE_COLORS> palette = {
-      host::Rgba::from_rgba(244, 63, 94, 255),
-      host::Rgba::from_rgba(251, 191, 36, 255),
-      host::Rgba::from_rgba(16, 185, 129, 255),
-      host::Rgba::from_rgba(56, 189, 248, 255),
-      host::Rgba::from_rgba(168, 85, 247, 255),
-      host::Rgba::from_rgba(249, 115, 22, 255),
+      pack_rgba(244, 63, 94, 255),
+      pack_rgba(251, 191, 36, 255),
+      pack_rgba(16, 185, 129, 255),
+      pack_rgba(56, 189, 248, 255),
+      pack_rgba(168, 85, 247, 255),
+      pack_rgba(249, 115, 22, 255),
   };
 
   [[nodiscard]] bool reduced_motion() const noexcept {
@@ -109,50 +113,62 @@ struct ParticleConfig {
 
 [[nodiscard]] inline ParticleConfig decode_config(const host::TableReader& table, uint32_t row) noexcept {
   ParticleConfig cfg{};
-  const host::RowRef r = table.row(row);
-  cfg.shape = decode_shape(r.bits(NV_TABLE_PARTICLES_SHAPE));
-  cfg.emitter_shape = decode_emitter_shape(r.bits(NV_TABLE_PARTICLES_EMITTER_SHAPE));
-  cfg.mode = decode_mode(r.bits(NV_TABLE_PARTICLES_MODE));
-  cfg.flags = static_cast<uint8_t>(r.bits(NV_TABLE_PARTICLES_PARTICLE_FLAGS));
-  cfg.burst_seq = r.bits(NV_TABLE_PARTICLES_BURST_SEQ);
-  const uint32_t raw_count = r.bits(NV_TABLE_PARTICLES_COUNT);
+  const auto bits = [&](host::FieldSpec f, uint32_t fallback = 0u) noexcept -> uint32_t {
+    return table.bits(row, f).value_or(fallback);
+  };
+  const auto f32 = [&](host::FieldSpec f, float fallback) noexcept -> float {
+    return table.f32(row, f).value_or(fallback);
+  };
+  cfg.shape = decode_shape(bits(NV_TABLE_PARTICLES_SHAPE));
+  cfg.emitter_shape = decode_emitter_shape(bits(NV_TABLE_PARTICLES_EMITTER_SHAPE));
+  cfg.mode = decode_mode(bits(NV_TABLE_PARTICLES_MODE));
+  cfg.flags = static_cast<uint8_t>(bits(NV_TABLE_PARTICLES_PARTICLE_FLAGS));
+  cfg.burst_seq = bits(NV_TABLE_PARTICLES_BURST_SEQ);
+  const uint32_t raw_count = bits(NV_TABLE_PARTICLES_COUNT);
   cfg.count = static_cast<uint16_t>(
       std::clamp<uint32_t>(raw_count == 0u ? NV_PARTICLES_DEFAULT_COUNT : raw_count, 1u,
                            static_cast<uint32_t>(NV_PARTICLES_MAX_POOL_CAPACITY)));
-  cfg.birth_rate = clamp_finite(r.f32(NV_TABLE_PARTICLES_BIRTH_RATE), 0.0f, 512.0f,
-                                static_cast<float>(NV_PARTICLES_DEFAULT_BIRTH_RATE));
+  cfg.birth_rate = clamp_finite(f32(NV_TABLE_PARTICLES_BIRTH_RATE,
+                                    static_cast<float>(NV_PARTICLES_DEFAULT_BIRTH_RATE)),
+                                0.0f, 512.0f, static_cast<float>(NV_PARTICLES_DEFAULT_BIRTH_RATE));
   const uint32_t life_ms = std::clamp<uint32_t>(
-      r.bits(NV_TABLE_PARTICLES_LIFETIME_MS), 100u, 15000u);
+      bits(NV_TABLE_PARTICLES_LIFETIME_MS, NV_PARTICLES_DEFAULT_LIFETIME_MS), 100u, 15000u);
   cfg.lifetime_s = static_cast<float>(life_ms) * 0.001f;
-  cfg.velocity = clamp_finite(r.f32(NV_TABLE_PARTICLES_VELOCITY), 0.0f, 2400.0f,
-                              static_cast<float>(NV_PARTICLES_DEFAULT_VELOCITY_PX));
-  const float spread_deg = clamp_finite(r.f32(NV_TABLE_PARTICLES_SPREAD_DEG), 0.0f, 360.0f,
-                                        static_cast<float>(NV_PARTICLES_DEFAULT_SPREAD_DEG));
-  const float dir_raw = r.f32(NV_TABLE_PARTICLES_DIRECTION_DEG);
+  cfg.velocity = clamp_finite(f32(NV_TABLE_PARTICLES_VELOCITY,
+                                  static_cast<float>(NV_PARTICLES_DEFAULT_VELOCITY_PX)),
+                              0.0f, 2400.0f, static_cast<float>(NV_PARTICLES_DEFAULT_VELOCITY_PX));
+  const float spread_deg = clamp_finite(f32(NV_TABLE_PARTICLES_SPREAD_DEG,
+                                            static_cast<float>(NV_PARTICLES_DEFAULT_SPREAD_DEG)),
+                                        0.0f, 360.0f, static_cast<float>(NV_PARTICLES_DEFAULT_SPREAD_DEG));
+  const float dir_raw = f32(NV_TABLE_PARTICLES_DIRECTION_DEG, -90.0f);
   const float dir_deg = std::isfinite(dir_raw) ? dir_raw : -90.0f;
   cfg.spread_rad = spread_deg * (kPi / 180.0f);
   cfg.direction_rad = dir_deg * (kPi / 180.0f);
-  cfg.gravity = clamp_finite(r.f32(NV_TABLE_PARTICLES_GRAVITY), -2000.0f, 4000.0f,
-                             static_cast<float>(NV_PARTICLES_DEFAULT_GRAVITY_PX));
-  cfg.drag = clamp_finite(r.f32(NV_TABLE_PARTICLES_DRAG), 0.0f, 12.0f,
-                          static_cast<float>(NV_PARTICLES_DEFAULT_DRAG_PCT) / 100.0f);
-  const float spin_deg = clamp_finite(r.f32(NV_TABLE_PARTICLES_SPIN_SPEED), 0.0f, 2160.0f,
-                                      static_cast<float>(NV_PARTICLES_DEFAULT_SPIN_DEG));
+  cfg.gravity = clamp_finite(f32(NV_TABLE_PARTICLES_GRAVITY,
+                                 static_cast<float>(NV_PARTICLES_DEFAULT_GRAVITY_PX)),
+                             -2000.0f, 4000.0f, static_cast<float>(NV_PARTICLES_DEFAULT_GRAVITY_PX));
+  cfg.drag = clamp_finite(f32(NV_TABLE_PARTICLES_DRAG,
+                              static_cast<float>(NV_PARTICLES_DEFAULT_DRAG_PCT) / 100.0f),
+                          0.0f, 12.0f, static_cast<float>(NV_PARTICLES_DEFAULT_DRAG_PCT) / 100.0f);
+  const float spin_deg = clamp_finite(f32(NV_TABLE_PARTICLES_SPIN_SPEED,
+                                          static_cast<float>(NV_PARTICLES_DEFAULT_SPIN_DEG)),
+                                      0.0f, 2160.0f, static_cast<float>(NV_PARTICLES_DEFAULT_SPIN_DEG));
   cfg.spin_speed_rad = spin_deg * (kPi / 180.0f);
-  cfg.scale = clamp_finite(r.f32(NV_TABLE_PARTICLES_SCALE), 0.2f, 6.0f,
-                           static_cast<float>(NV_PARTICLES_DEFAULT_SCALE_PCT) / 100.0f);
-  cfg.origin_x = clamp_finite(r.f32(NV_TABLE_PARTICLES_ORIGIN_X), 0.0f, 1.0f, 0.5f);
-  cfg.origin_y = clamp_finite(r.f32(NV_TABLE_PARTICLES_ORIGIN_Y), 0.0f, 1.0f, 0.5f);
+  cfg.scale = clamp_finite(f32(NV_TABLE_PARTICLES_SCALE,
+                               static_cast<float>(NV_PARTICLES_DEFAULT_SCALE_PCT) / 100.0f),
+                           0.2f, 6.0f, static_cast<float>(NV_PARTICLES_DEFAULT_SCALE_PCT) / 100.0f);
+  cfg.origin_x = clamp_finite(f32(NV_TABLE_PARTICLES_ORIGIN_X, 0.5f), 0.0f, 1.0f, 0.5f);
+  cfg.origin_y = clamp_finite(f32(NV_TABLE_PARTICLES_ORIGIN_Y, 0.5f), 0.0f, 1.0f, 0.5f);
   const uint32_t plen = std::clamp<uint32_t>(
-      r.bits(NV_TABLE_PARTICLES_PALETTE_LEN), 1u,
+      bits(NV_TABLE_PARTICLES_PALETTE_LEN, NV_PARTICLES_MAX_PALETTE_COLORS), 1u,
       static_cast<uint32_t>(NV_PARTICLES_MAX_PALETTE_COLORS));
   cfg.palette_len = static_cast<uint8_t>(plen);
-  cfg.palette[0] = r.color(NV_TABLE_PARTICLES_COLOR0);
-  cfg.palette[1] = r.color(NV_TABLE_PARTICLES_COLOR1);
-  cfg.palette[2] = r.color(NV_TABLE_PARTICLES_COLOR2);
-  cfg.palette[3] = r.color(NV_TABLE_PARTICLES_COLOR3);
-  cfg.palette[4] = r.color(NV_TABLE_PARTICLES_COLOR4);
-  cfg.palette[5] = r.color(NV_TABLE_PARTICLES_COLOR5);
+  cfg.palette[0] = table.color(row, NV_TABLE_PARTICLES_COLOR0).value_or(cfg.palette[0]);
+  cfg.palette[1] = table.color(row, NV_TABLE_PARTICLES_COLOR1).value_or(cfg.palette[1]);
+  cfg.palette[2] = table.color(row, NV_TABLE_PARTICLES_COLOR2).value_or(cfg.palette[2]);
+  cfg.palette[3] = table.color(row, NV_TABLE_PARTICLES_COLOR3).value_or(cfg.palette[3]);
+  cfg.palette[4] = table.color(row, NV_TABLE_PARTICLES_COLOR4).value_or(cfg.palette[4]);
+  cfg.palette[5] = table.color(row, NV_TABLE_PARTICLES_COLOR5).value_or(cfg.palette[5]);
   return cfg;
 }
 
@@ -169,7 +185,7 @@ struct Particle {
   float tumble_vel = 0.0f;
   float size = static_cast<float>(NV_PARTICLES_BASE_SIZE_PX);
   ParticleShape shape = ParticleShape::Confetti;
-  host::Rgba color = host::Rgba::from_rgba(255, 255, 255, 255);
+  host::Rgba color = pack_rgba(255, 255, 255, 255);
   bool reduced_motion = false;
 
   [[nodiscard]] float progress() const noexcept {

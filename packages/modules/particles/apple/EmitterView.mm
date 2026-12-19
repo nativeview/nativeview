@@ -59,12 +59,12 @@ class ParticlesTablePlugin final : public nv::apple::NativeViewComponent {
     p.origin_x = row.f32(NV_TABLE_PARTICLES_ORIGIN_X);
     p.origin_y = row.f32(NV_TABLE_PARTICLES_ORIGIN_Y);
     p.palette_len = clampedPal;
-    p.palette[0] = row.color(NV_TABLE_PARTICLES_COLOR0).packed;
-    p.palette[1] = row.color(NV_TABLE_PARTICLES_COLOR1).packed;
-    p.palette[2] = row.color(NV_TABLE_PARTICLES_COLOR2).packed;
-    p.palette[3] = row.color(NV_TABLE_PARTICLES_COLOR3).packed;
-    p.palette[4] = row.color(NV_TABLE_PARTICLES_COLOR4).packed;
-    p.palette[5] = row.color(NV_TABLE_PARTICLES_COLOR5).packed;
+    p.palette[0] = row.bits(NV_TABLE_PARTICLES_COLOR0);
+    p.palette[1] = row.bits(NV_TABLE_PARTICLES_COLOR1);
+    p.palette[2] = row.bits(NV_TABLE_PARTICLES_COLOR2);
+    p.palette[3] = row.bits(NV_TABLE_PARTICLES_COLOR3);
+    p.palette[4] = row.bits(NV_TABLE_PARTICLES_COLOR4);
+    p.palette[5] = row.bits(NV_TABLE_PARTICLES_COLOR5);
     p.base_opacity = ctx.view_data != nullptr ? ctx.view_data->style.opacity : 1.0f;
     p.visible = (ctx.view_data == nullptr || ctx.view_data->style.visible);
 

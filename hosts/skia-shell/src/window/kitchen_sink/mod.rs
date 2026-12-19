@@ -10,3 +10,4 @@ mod edge_sheets;
 mod hover_card;
 mod markdown;
 mod motion;
+mod particles;

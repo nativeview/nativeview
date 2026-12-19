@@ -25,7 +25,7 @@ class ParticlesPaintState final {
     explicit Entry(uint32_t node_id) noexcept : pool(static_cast<uint64_t>(node_id)) {}
   };
 
-  void prepare_batch(const host::SceneReader& scene, const host::TableReader& table,
+  void prepare_batch(const host::SceneReader&, const host::TableReader& table,
                      std::span<const uint32_t> dirty_owners,
                      std::span<const uint32_t> detached_owners,
                      host::PaintInvalidator invalidator, bool full) {
@@ -33,8 +33,9 @@ class ParticlesPaintState final {
       std::unordered_map<uint32_t, Entry> next;
       const uint32_t rows = table.row_count();
       for (uint32_t r = 0; r < rows; ++r) {
-        const uint32_t owner = table.owner(r);
-        if (owner == 0u) continue;
+        const std::optional<uint32_t> owner_opt = table.owner(r);
+        if (!owner_opt || *owner_opt == 0u) continue;
+        const uint32_t owner = *owner_opt;
         auto it = entries_.find(owner);
         if (it != entries_.end()) {
           it->second.config = decode_config(table, r);
@@ -54,9 +55,8 @@ class ParticlesPaintState final {
       entries_.erase(id);
     }
     for (const uint32_t id : dirty_owners) {
-      const int32_t idx = scene.resolve(id);
-      const int32_t row = idx > 0 ? scene.row_of(table, static_cast<uint32_t>(idx)) : -1;
-      if (row < 0) {
+      const std::optional<uint32_t> row = table.row_of(id);
+      if (!row) {
         entries_.erase(id);
         continue;
       }
@@ -64,7 +64,7 @@ class ParticlesPaintState final {
       if (it == entries_.end()) {
         it = entries_.emplace(id, Entry(id)).first;
       }
-      it->second.config = decode_config(table, static_cast<uint32_t>(row));
+      it->second.config = decode_config(table, *row);
       mark_dirty_if_needed(it->second, id, invalidator);
     }
   }

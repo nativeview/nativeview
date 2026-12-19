@@ -242,13 +242,20 @@ NS_ASSUME_NONNULL_BEGIN
 }
 
 - (void)applyParticlesParams:(NvAppleParticlesParams)params {
+  const BOOL reduced = params.reduced_motion || nv_os_prefers_reduced_motion();
   const uint32_t prevBurstSeq = _nvLastBurstSeq;
   const BOOL isNewBurst = (params.burst_seq > prevBurstSeq && params.burst_seq > 0u);
+  // Avoid reassigning `emitterCells` when nothing changed so mid-flight CAEmitterLayer
+  // particles stay uninterrupted when sibling UI (e.g. a pass-through button) re-renders.
+  if (_hasParams && !isNewBurst && _nvUsingReducedMotion == reduced &&
+      memcmp(&_params, &params, sizeof(params)) == 0) {
+    [self updateEmitterGeometry];
+    return;
+  }
   _params = params;
   _hasParams = YES;
   _nvLastBurstSeq = params.burst_seq;
 
-  const BOOL reduced = params.reduced_motion || nv_os_prefers_reduced_motion();
   const BOOL paused = params.paused;
   const BOOL clipToBounds = params.clip_to_bounds;
   _nvUsingReducedMotion = reduced;
