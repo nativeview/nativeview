@@ -9,7 +9,8 @@ use nativeview_tables::tables::{
     is_translucent_opacity, BackgroundFillRes,
     BoxShadows, ColorSchemeHint, CornerCurve,
     HitOutset, Interaction, InteractionRef, Isolation, Overflow, OverflowAnchor, OverflowWrap,
-    OverscrollBehavior, PointerEvents, Scroll, ScrollAxes, Scrollbars,
+    OverscrollBehavior, PointerEvents, Scroll, ScrollAxes, ScrollSnapAxis, ScrollSnapStrictness,
+    Scrollbars,
     TextContent, Transform, Typography, Visibility, Visual, WhiteSpace,
     WordBreak, resolve_inherited_text_overflow,
 };
@@ -63,13 +64,84 @@ pub(super) fn write_scroll_fading_edge_css(axes: ScrollAxes, len_dp: f32, out: &
     }
 }
 
+fn write_scroll_snap_type_css(axis: ScrollSnapAxis, strictness: ScrollSnapStrictness, out: &mut String) {
+    match axis {
+        ScrollSnapAxis::None => out.push_str("scroll-snap-type:none;"),
+        axis => {
+            out.push_str("scroll-snap-type:");
+            out.push_str(match axis {
+                ScrollSnapAxis::X => "x ",
+                ScrollSnapAxis::Y => "y ",
+                ScrollSnapAxis::Both => "both ",
+                ScrollSnapAxis::None => unreachable!(),
+            });
+            out.push_str(match strictness {
+                ScrollSnapStrictness::Proximity => "proximity;",
+                ScrollSnapStrictness::Mandatory => "mandatory;",
+            });
+        }
+    }
+}
+
+fn write_scroll_padding_css(top: u16, right: u16, bottom: u16, left: u16, out: &mut String) {
+    if top == 0 && right == 0 && bottom == 0 && left == 0 {
+        return;
+    }
+    if top == right && right == bottom && bottom == left {
+        out.push_str("scroll-padding:");
+        write_u64(out, u64::from(top));
+        out.push_str("px;");
+        return;
+    }
+    for (prop, val) in [
+        ("scroll-padding-top:", top),
+        ("scroll-padding-right:", right),
+        ("scroll-padding-bottom:", bottom),
+        ("scroll-padding-left:", left),
+    ] {
+        if val > 0 {
+            out.push_str(prop);
+            write_u64(out, u64::from(val));
+            out.push_str("px;");
+        }
+    }
+}
+
 pub(super) fn write_patch_scroll_css(
     scw: &[nativeview_store::Word],
     scm: &[u32],
     has_sc: bool,
     out: &mut String,
 ) {
-    if !has_sc || !nativeview_store::prop_written(scm, Scroll::FADING_EDGE_LENGTH) {
+    if !has_sc {
+        return;
+    }
+    if nativeview_store::prop_written(scm, Scroll::SCROLL_SNAP_AXIS)
+        || nativeview_store::prop_written(scm, Scroll::SCROLL_SNAP_STRICTNESS)
+    {
+        write_scroll_snap_type_css(
+            Scroll::SCROLL_SNAP_AXIS.get(scw),
+            Scroll::SCROLL_SNAP_STRICTNESS.get(scw),
+            out,
+        );
+    }
+    for (prop_name, field) in [
+        ("scroll-padding-top:", Scroll::SCROLL_PADDING_TOP),
+        ("scroll-padding-right:", Scroll::SCROLL_PADDING_RIGHT),
+        ("scroll-padding-bottom:", Scroll::SCROLL_PADDING_BOTTOM),
+        ("scroll-padding-left:", Scroll::SCROLL_PADDING_LEFT),
+    ] {
+        if nativeview_store::prop_written(scm, field) {
+            out.push_str(prop_name);
+            let v = field.get(scw);
+            write_u64(out, u64::from(v));
+            if v > 0 {
+                out.push_str("px");
+            }
+            out.push(';');
+        }
+    }
+    if !nativeview_store::prop_written(scm, Scroll::FADING_EDGE_LENGTH) {
         return;
     }
     let raw = Scroll::FADING_EDGE_LENGTH.get(scw);
@@ -337,7 +409,9 @@ pub(super) fn write_visual_and_typography_css(
             ScrollAxes::Both => out.push_str("overflow:auto;"),
             ScrollAxes::None => out.push_str("overflow:hidden;"),
         }
-        if sc.paging() {
+        if sc.scroll_snap_axis() != ScrollSnapAxis::None {
+            write_scroll_snap_type_css(sc.scroll_snap_axis(), sc.scroll_snap_strictness(), out);
+        } else if sc.paging() {
             match sc.axes() {
                 ScrollAxes::Horizontal => out.push_str("scroll-snap-type:x mandatory;"),
                 ScrollAxes::Vertical => out.push_str("scroll-snap-type:y mandatory;"),
@@ -345,6 +419,13 @@ pub(super) fn write_visual_and_typography_css(
                 ScrollAxes::None => {}
             }
         }
+        write_scroll_padding_css(
+            sc.scroll_padding_top(),
+            sc.scroll_padding_right(),
+            sc.scroll_padding_bottom(),
+            sc.scroll_padding_left(),
+            out,
+        );
         if sc.scrollbars() == Scrollbars::Never {
             out.push_str("scrollbar-width:none;");
         }

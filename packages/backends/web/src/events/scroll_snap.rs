@@ -180,6 +180,111 @@ mod wasm_impl {
 
     const SCROLL_SNAP_DEBOUNCE_MS: i32 = 120;
 
+    fn collect_snap_children(el: &web_sys::Element, out: &mut Vec<(web_sys::Element, String)>) {
+        let Some(win) = web_sys::window() else { return };
+        let children = el.children();
+        for i in 0..children.length() {
+            let Some(child) = children.item(i) else { continue };
+            let Ok(Some(cs)) = win.get_computed_style(&child) else { continue };
+            let disp = cs.get_property_value("display").unwrap_or_default();
+            if disp == "none" {
+                continue;
+            }
+            if disp == "contents" {
+                collect_snap_children(&child, out);
+                continue;
+            }
+            let align = cs.get_property_value("scroll-snap-align").unwrap_or_default();
+            let trimmed = align.trim();
+            if !trimmed.is_empty() && trimmed != "none" && trimmed != "none none" {
+                out.push((child, trimmed.to_owned()));
+            }
+        }
+    }
+
+    /// Resolves the 0-based snapped item index among `container`'s snap-aligned box children.
+    /// Prefers Chromium 129+ `SnapEvent.{snapTargetInline,snapTargetBlock}` when present, and
+    /// falls back to viewport-relative child rect alignment distance on `scrollend` / Safari.
+    fn resolve_dom_snap_index(
+        container: &web_sys::Element,
+        snap_ev: Option<&web_sys::Event>,
+    ) -> Option<u32> {
+        let mut items = Vec::new();
+        collect_snap_children(container, &mut items);
+        if items.is_empty() {
+            return None;
+        }
+        if let Some(ev) = snap_ev {
+            for prop in ["snapTargetInline", "snapTargetBlock"] {
+                if let Ok(val) = js_sys::Reflect::get(ev.as_ref(), &wasm_bindgen::JsValue::from_str(prop))
+                    && let Ok(target_el) = val.dyn_into::<web_sys::Element>()
+                    && let Some(pos) = items.iter().position(|(el, _)| el == &target_el)
+                {
+                    return Some(pos as u32);
+                }
+            }
+        }
+        let win = web_sys::window()?;
+        let cs = win.get_computed_style(container).ok().flatten()?;
+        let snap_type = cs.get_property_value("scroll-snap-type").unwrap_or_default();
+        let snap_x = snap_type.contains('x') || snap_type.contains("inline") || snap_type.contains("both");
+        let snap_y = snap_type.contains('y') || snap_type.contains("block") || snap_type.contains("both");
+        if !snap_x && !snap_y {
+            return None;
+        }
+        let is_rtl = cs.get_property_value("direction").unwrap_or_default().trim() == "rtl";
+        let parse_px = |prop: &str| -> f64 {
+            cs.get_property_value(prop)
+                .ok()
+                .and_then(|s| s.trim().trim_end_matches("px").parse::<f64>().ok())
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .unwrap_or(0.0)
+        };
+        let cr = container.get_bounding_client_rect();
+        let sp_l = cr.left() + parse_px("scroll-padding-left");
+        let sp_r = cr.right() - parse_px("scroll-padding-right");
+        let sp_t = cr.top() + parse_px("scroll-padding-top");
+        let sp_b = cr.bottom() - parse_px("scroll-padding-bottom");
+        let sp_cx = 0.5 * (sp_l + sp_r);
+        let sp_cy = 0.5 * (sp_t + sp_b);
+
+        let mut best: Option<(f64, u32)> = None;
+        for (idx, (child, align)) in items.iter().enumerate() {
+            let r = child.get_bounding_client_rect();
+            let mut parts = align.split_whitespace();
+            let first = parts.next().unwrap_or("center");
+            let second = parts.next().unwrap_or(first);
+            let mut d = 0.0;
+            if snap_x {
+                let eff = if is_rtl {
+                    match second {
+                        "start" => "end",
+                        "end" => "start",
+                        other => other,
+                    }
+                } else {
+                    second
+                };
+                d += match eff {
+                    "start" => (r.left() - sp_l).abs(),
+                    "end" => (r.right() - sp_r).abs(),
+                    _ => (0.5 * (r.left() + r.right()) - sp_cx).abs(),
+                };
+            }
+            if snap_y {
+                d += match first {
+                    "start" => (r.top() - sp_t).abs(),
+                    "end" => (r.bottom() - sp_b).abs(),
+                    _ => (0.5 * (r.top() + r.bottom()) - sp_cy).abs(),
+                };
+            }
+            if best.is_none_or(|(bd, _)| d < bd - 1e-3) {
+                best = Some((d, idx as u32));
+            }
+        }
+        best.map(|(_, idx)| idx)
+    }
+
     struct PendingDebounce {
         handle: i32,
         _cb: Closure<dyn FnMut()>,
@@ -281,7 +386,8 @@ mod wasm_impl {
                     t.scroll_width() as f32,
                     t.scroll_height() as f32,
                 );
-                sinks.emit(|q, sid, ts| q.push_scroll_snap(nativeview_abi::ScrollEventInput { surface: sid, node: id, timestamp: ts, x, y, content_width: w, content_height: h }));
+                let item_idx = resolve_dom_snap_index(t, Some(&ev));
+                sinks.emit(|q, sid, ts| q.push_scroll_snap_at(nativeview_abi::ScrollEventInput { surface: sid, node: id, timestamp: ts, x, y, content_width: w, content_height: h }, item_idx));
             });
             let listener =
                 DomListenerGuard::attach(root.clone().into(), "scrollsnapchange", true, cb);
@@ -323,7 +429,8 @@ mod wasm_impl {
                     t.scroll_width() as f32,
                     t.scroll_height() as f32,
                 );
-                sinks.emit(|q, sid, ts| q.push_scroll_snap(nativeview_abi::ScrollEventInput { surface: sid, node: id, timestamp: ts, x, y, content_width: w, content_height: h }));
+                let item_idx = resolve_dom_snap_index(t, Some(&ev));
+                sinks.emit(|q, sid, ts| q.push_scroll_snap_at(nativeview_abi::ScrollEventInput { surface: sid, node: id, timestamp: ts, x, y, content_width: w, content_height: h }, item_idx));
             });
             let listener = DomListenerGuard::attach(root.clone().into(), "scrollend", true, cb);
             return ScrollSnapListenerGuard {
@@ -388,7 +495,8 @@ mod wasm_impl {
                     t.scroll_width() as f32,
                     t.scroll_height() as f32,
                 );
-                sinks_t.emit(|q, sid, ts| q.push_scroll_snap(nativeview_abi::ScrollEventInput { surface: sid, node: id, timestamp: ts, x, y, content_width: w, content_height: h }));
+                let item_idx = resolve_dom_snap_index(&t, None);
+                sinks_t.emit(|q, sid, ts| q.push_scroll_snap_at(nativeview_abi::ScrollEventInput { surface: sid, node: id, timestamp: ts, x, y, content_width: w, content_height: h }, item_idx));
             });
             if let Ok(handle) = win.set_timeout_with_callback_and_timeout_and_arguments_0(
                 timer_cb.as_ref().unchecked_ref(),

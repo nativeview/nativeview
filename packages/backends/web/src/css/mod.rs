@@ -6,7 +6,7 @@ use nativeview_abi::EdgeInsets;
 use nativeview_tables::tables::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, ContainerType, Direction, Display,
     FlexDirection, FlexWrap, GridItem, GridLayout, GridLine, GridTracks, JustifyContent, Layout,
-    Position,
+    Position, ScrollSnapAlign, ScrollSnapStop,
 };
 use nativeview_store::{Length, NodeId, NodeStore};
 
@@ -453,6 +453,15 @@ pub(crate) fn write_store_node_css_scoped_opts(
                 write_compact_edges(mar, out);
                 out.push(';');
             }
+        }
+        match l.scroll_snap_align() {
+            ScrollSnapAlign::None => {}
+            ScrollSnapAlign::Start => out.push_str("scroll-snap-align:start;"),
+            ScrollSnapAlign::Center => out.push_str("scroll-snap-align:center;"),
+            ScrollSnapAlign::End => out.push_str("scroll-snap-align:end;"),
+        }
+        if l.scroll_snap_stop() == ScrollSnapStop::Always {
+            out.push_str("scroll-snap-stop:always;");
         }
     } else if composed_hpad {
         layout_ext::write_composed_base_hpad(None, out);

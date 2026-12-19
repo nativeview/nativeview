@@ -188,3 +188,84 @@ fn base_reset_defaults_the_document_to_both_color_schemes_at_zero_specificity() 
     let base = NV_BASE_RESET_CSS.split_once("@layer nv-base{").expect("base layer").1;
     assert!(base.contains(":where(:root){color-scheme:light dark}"), "{base}");
 }
+
+#[test]
+fn web_ssr_and_row_patch_emit_scroll_snap_css() {
+    use nativeview_tables::tables::{
+        ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness,
+    };
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let carousel = tx.create();
+    tx.edit::<Scroll>(carousel)
+        .axes(ScrollAxes::Horizontal)
+        .scroll_snap_axis(ScrollSnapAxis::X)
+        .scroll_snap_strictness(ScrollSnapStrictness::Mandatory)
+        .scroll_padding_left(16)
+        .scroll_padding_right(16);
+    let card = tx.create();
+    tx.edit::<Layout>(card)
+        .scroll_snap_align(ScrollSnapAlign::Center)
+        .scroll_snap_stop(ScrollSnapStop::Always);
+    let picker = tx.create();
+    tx.edit::<Scroll>(picker)
+        .axes(ScrollAxes::Vertical)
+        .scroll_snap_axis(ScrollSnapAxis::Y)
+        .scroll_snap_strictness(ScrollSnapStrictness::Proximity)
+        .scroll_padding_top(12)
+        .scroll_padding_right(12)
+        .scroll_padding_bottom(12)
+        .scroll_padding_left(12);
+    tx.set_children(carousel, &[card]);
+    tx.set_children(NodeId::ROOT, &[carousel, picker]);
+    tx.commit_into(&mut changes);
+
+    let mut web = WebBackend::new();
+    web.commit(&store, &changes).unwrap();
+    let ssr = web.render_ssr(&store);
+    assert!(
+        ssr.style_css.contains("scroll-snap-type:x mandatory;"),
+        "expected x mandatory:\n{}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("scroll-padding-left:16px;")
+            && ssr.style_css.contains("scroll-padding-right:16px;"),
+        "expected horizontal scroll padding:\n{}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("scroll-snap-align:center;")
+            && ssr.style_css.contains("scroll-snap-stop:always;"),
+        "expected child snap align & stop:\n{}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("scroll-snap-type:y proximity;")
+            && ssr.style_css.contains("scroll-padding:12px;"),
+        "expected y proximity + compact scroll-padding:\n{}",
+        ssr.style_css
+    );
+
+    // State/responsive RowPatch emission for both Scroll and Layout snap fields.
+    let mut patch = RowPatch::new();
+    patch.set(Scroll::SCROLL_SNAP_AXIS, ScrollSnapAxis::Both);
+    patch.set(Scroll::SCROLL_SNAP_STRICTNESS, ScrollSnapStrictness::Mandatory);
+    patch.set(Scroll::SCROLL_PADDING_TOP, 8u16);
+    patch.set(Layout::SCROLL_SNAP_ALIGN, ScrollSnapAlign::End);
+    patch.set(Layout::SCROLL_SNAP_STOP, ScrollSnapStop::Always);
+    let mut words = Vec::new();
+    nativeview_store::FlatResource::write_words(&patch, &mut words);
+    let mut css = String::new();
+    write_row_patch_view_decls(
+        nativeview_store::RowPatchView::from_words(&words).unwrap(),
+        Some(&store),
+        &mut css,
+    );
+    assert!(css.contains("scroll-snap-type:both mandatory;"), "{css}");
+    assert!(css.contains("scroll-padding-top:8px;"), "{css}");
+    assert!(css.contains("scroll-snap-align:end;"), "{css}");
+    assert!(css.contains("scroll-snap-stop:always;"), "{css}");
+}

@@ -4,6 +4,7 @@ use nativeview_abi::EdgeInsets;
 use nativeview_store::{prop_written, Length, Word};
 use nativeview_tables::tables::{
     AlignItems, AlignSelf, Direction, FlexDirection, FlexWrap, JustifyContent, Layout,
+    ScrollSnapAlign, ScrollSnapStop,
 };
 
 use crate::css::layout_ext::{
@@ -330,5 +331,19 @@ pub(super) fn emit_layout_decls(lw: &[Word], lm: &[u32], composed_hpad: bool, ou
             Direction::Rtl => out.push_str("direction:rtl;--nv-rtl:1;"),
             Direction::Inherit => out.push_str("direction:inherit;--nv-rtl:inherit;"),
         }
+    }
+    if prop_written(lm, Layout::SCROLL_SNAP_ALIGN) {
+        out.push_str(match Layout::SCROLL_SNAP_ALIGN.get(lw) {
+            ScrollSnapAlign::None => "scroll-snap-align:none;",
+            ScrollSnapAlign::Start => "scroll-snap-align:start;",
+            ScrollSnapAlign::Center => "scroll-snap-align:center;",
+            ScrollSnapAlign::End => "scroll-snap-align:end;",
+        });
+    }
+    if prop_written(lm, Layout::SCROLL_SNAP_STOP) {
+        out.push_str(match Layout::SCROLL_SNAP_STOP.get(lw) {
+            ScrollSnapStop::Normal => "scroll-snap-stop:normal;",
+            ScrollSnapStop::Always => "scroll-snap-stop:always;",
+        });
     }
 }
