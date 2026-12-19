@@ -7,6 +7,11 @@
 //! It lives in its own crate because the HTTP/JSON client stack it pulls in (`reqwest`, `serde_json`)
 //! has no place in the capability module itself; apps that only use on-device engines never build it.
 //!
+//! **Rust-only crate:** `nativeview-ai-genai` is a Rust `AiProvider` plugin for non-`wasm32` Rust
+//! targets and ships no standalone Swift, Kotlin, Dart, C++, or TypeScript client bindings.
+//! Multi-language apps invoke AI generation through the
+//! [`nativeview-ai`](https://nativeview.org/docs/modules/ai) SDK (`AiClient`).
+//!
 //! ## Providers and locality
 //!
 //! - **Cloud models ([`GenAiProvider::new`])** resolve the provider from the model name and read

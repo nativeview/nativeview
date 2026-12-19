@@ -11,6 +11,12 @@
 //!   speculation rules, and island hydration assets).
 //! - [`font`]: web font delivery (inlined critical `.woff2` or external files) and `@font-face` CSS.
 //!
+//! **Rust-only crate:** `nativeview-web-delivery` is build-time and SSR asset delivery policy
+//! shared internally by Rust web tooling (`nativeview-ssr`, `nativeview-web-pack`, `nv serve`)
+//! and does not ship Swift, Kotlin, Dart, C++, or TypeScript client bindings. See
+//! [Web WASM & SSR Host](https://nativeview.org/docs/hosts/web-wasm-ssr) and
+//! [TypeScript SDK](https://nativeview.org/docs/sdks/typescript).
+//!
 //! ```rust
 //! use nativeview_web_delivery::manifest::{resolve_asset_url, AssetManifest, AssetRecord};
 //!

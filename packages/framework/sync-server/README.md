@@ -39,6 +39,13 @@ Applications typically assemble their server binary with `nativeview-server`,
 `nativeview-http-hyper`, and `nativeview-sync-server` (or via the
 `nativeview` umbrella crate).
 
+**Rust-only crate:** `nativeview-sync-server` is the Rust backend server runtime for
+authoritative multiplayer rooms and SDUI projections, and does not ship Swift, Kotlin, Dart,
+C++, or TypeScript client bindings. Multi-language client apps connect to
+`nativeview-sync-server` using the wire-compatible
+[`nativeview-sync`](https://github.com/nativeview/nativeview/tree/main/packages/framework/sync)
+SDK (`SyncClient`); see [Language SDKs](https://nativeview.org/docs/sdks).
+
 ## Quick Start
 
 ```rust

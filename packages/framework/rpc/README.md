@@ -25,6 +25,14 @@ Most fullstack applications access this crate through the
 [`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `rpc` or
 `fullstack` feature.
 
+**Rust-only crate:** `nativeview-rpc` defines compile-time generic Rust RPC traits
+(`Procedure`, `procedures!`, `minicbor` codecs, `Transport`, `FormDecode`) and does not ship
+Swift, Kotlin, Dart, C++, or TypeScript client bindings. Multi-language apps call
+`nativeview-server` RPC endpoints through
+[`nativeview-query`](https://github.com/nativeview/nativeview/tree/main/packages/framework/query)
+(`QueryClient`, byte-erased CBOR payloads) or
+[`nativeview-http`](https://nativeview.org/docs/modules/http) (`HttpClient`).
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/fullstack-flow-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/fullstack-flow-light.svg">

@@ -21,6 +21,12 @@
 //! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `ssr` or
 //! `fullstack` feature.
 //!
+//! **Rust-only crate:** `nativeview-ssr` is a Rust server-side rendering orchestrator over
+//! `!Send` `nativeview_view::ReactiveSurface` trees and does not ship Swift, Kotlin, Dart, C++,
+//! or TypeScript client bindings. See
+//! [Web WASM & SSR Host](https://nativeview.org/docs/hosts/web-wasm-ssr) and
+//! [Language SDKs](https://nativeview.org/docs/sdks).
+//!
 //! ![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
 //!
 //! ## Quick Start

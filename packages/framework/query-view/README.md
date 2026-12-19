@@ -26,6 +26,14 @@ Most fullstack applications access this crate through the
 [`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `query`, `ssr`, or
 `fullstack` feature.
 
+**Rust-only crate:** `nativeview-query-view` provides Rust `nativeview-reactive` and `view!`
+hook bindings (`QueryClientProvider`, `use_query`, `use_action`, `QuerySuspense`, `ActionForm`)
+and does not ship Swift, Kotlin, Dart, C++, or TypeScript client bindings. Multi-language apps
+should use the headless
+[`nativeview-query`](https://github.com/nativeview/nativeview/tree/main/packages/framework/query)
+SDK (`QueryClient`) and bind its `slots_changed` push events to their native UI state layer;
+see [Language SDKs](https://nativeview.org/docs/sdks).
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/fullstack-flow-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/fullstack-flow-light.svg">

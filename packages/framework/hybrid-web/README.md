@@ -15,6 +15,12 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 `packages/modules/<cap>/web/js/host.js`) reached through `wasm-bindgen` structural
 externs.
 
+**Rust-only crate:** `nativeview-hybrid-web` is internal `wasm32` FFI glue called by generated
+macro expansions and does not expose a standalone app SDK in Swift, Kotlin, Dart, C++, or
+TypeScript. App developers use the generated per-module clients documented in
+[Language SDKs](https://nativeview.org/docs/sdks) and
+[Bi-Directional Codegen](https://nativeview.org/docs/interop/codegen).
+
 - **Errors**: a JS host signals failure by throwing an object whose numeric `code` is a
   negative `NvModStatus` ([`status_of`](https://docs.rs/nativeview-hybrid-web/latest/nativeview_hybrid_web/?search=status_of)); anything else maps to `InternalError`.
 - **Async**: one token table and one completion closure for every module ([`settle`](https://docs.rs/nativeview-hybrid-web/latest/nativeview_hybrid_web/?search=settle),

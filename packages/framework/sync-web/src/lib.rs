@@ -21,6 +21,13 @@
 //! Most web applications consume this crate indirectly through `nativeview` or
 //! pair [`BrowserSyncClient`] with `nativeview-sync-view`'s `RoomProvider`.
 //!
+//! **Rust-only crate:** `nativeview-sync-web` is a Rust `wasm32` WebTransport/WebSocket driver
+//! binding `nativeview_sync::RoomHandle` to browser sockets and does not ship Swift, Kotlin, Dart,
+//! C++, or TypeScript client bindings. Multi-language apps (including TypeScript) should use the
+//! [`nativeview-sync`](https://github.com/nativeview/nativeview/tree/main/packages/framework/sync)
+//! SDK (`SyncClient`) and its frame ingestion/polling methods; see
+//! [Language SDKs](https://nativeview.org/docs/sdks).
+//!
 //! ## Quick Start
 //!
 //! ```rust

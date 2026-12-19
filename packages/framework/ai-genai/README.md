@@ -19,6 +19,11 @@ or any OpenAI-compatible endpoint (LM Studio, vLLM, OpenRouter) into an
 It lives in its own crate because the HTTP/JSON client stack it pulls in (`reqwest`, `serde_json`)
 has no place in the capability module itself; apps that only use on-device engines never build it.
 
+**Rust-only crate:** `nativeview-ai-genai` is a Rust `AiProvider` plugin for non-`wasm32` Rust
+targets and ships no standalone Swift, Kotlin, Dart, C++, or TypeScript client bindings.
+Multi-language apps invoke AI generation through the
+[`nativeview-ai`](https://nativeview.org/docs/modules/ai) SDK (`AiClient`).
+
 ## Providers and locality
 
 - **Cloud models ([`GenAiProvider::new`](https://docs.rs/nativeview-ai-genai/latest/nativeview_ai_genai/?search=GenAiProvider%3A%3Anew))** resolve the provider from the model name and read

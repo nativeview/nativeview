@@ -7,6 +7,13 @@
 //! hosts. Re-exported from the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate
 //! as `nativeview::docs` (behind the `docs` feature).
 //!
+//! **Rust-only crate:** `nativeview-docs` is a Rust `view!` and `nativeview-ui` documentation site
+//! application framework and does not ship Swift, Kotlin, Dart, C++, or TypeScript client
+//! bindings. Multi-language apps that need Markdown/MDX compilation, incremental streaming
+//! parsing, syntax highlighting, or binary full-text search should use the
+//! [`nativeview-mdx`](https://github.com/nativeview/nativeview/tree/main/packages/framework/mdx)
+//! SDK (`MdxClient`); see [Language SDKs](https://nativeview.org/docs/sdks).
+//!
 //! ![MDX and NativeView Docs Pipeline](https://nativeview.org/assets/docs/framework-docs-mdx.svg)
 //!
 //! ## Quick Start

@@ -1,6 +1,13 @@
 //! Native View Companion Shell: canonical URI router, [`CompanionController`], binary
 //! `nativeview-storage` recents & origin store, declarative `nativeview-view` + `nativeview-ui`
 //! Launcher and host-isolated Dev Sheet apps, and the `nv_companion_*` C ABI.
+//!
+//! **Rust-only crate:** `nativeview-companion` is the Rust state machine, `view!` UI, and
+//! shell-specific C ABI for the Native View Companion Shell application; it does not ship
+//! standalone Swift, Kotlin, Dart, C++, or TypeScript app SDKs. For embedding Native View
+//! surfaces or calling multi-language modules, see
+//! [Language SDKs](https://nativeview.org/docs/sdks) and
+//! [Live Pairing](https://nativeview.org/docs/interop/live-pairing).
 
 #![warn(missing_docs)]
 

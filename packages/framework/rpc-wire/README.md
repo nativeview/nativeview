@@ -21,6 +21,13 @@ frames. It pairs [`nativeview_rpc`](https://docs.rs/nativeview-rpc/latest/native
 Most fullstack applications access this crate through the
 [`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `rpc-wire` feature.
 
+**Rust-only crate:** `nativeview-rpc-wire` is a Rust QUIC/WebTransport/WebSocket RPC wire
+transport and server-side `Tag64` invalidation hub with no Swift, Kotlin, Dart, C++, or
+TypeScript client bindings. Multi-language client apps should use
+[`nativeview-query`](https://github.com/nativeview/nativeview/tree/main/packages/framework/query)
+(`QueryClient`) or [`nativeview-http`](https://nativeview.org/docs/modules/http) (`HttpClient`);
+see [Language SDKs](https://nativeview.org/docs/sdks).
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/fullstack-flow-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/fullstack-flow-light.svg">

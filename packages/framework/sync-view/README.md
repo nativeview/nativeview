@@ -38,6 +38,14 @@ dependencies.
 Most applications access these primitives through the `nativeview` umbrella
 crate or import `nativeview_sync_view::prelude::*`.
 
+**Rust-only crate:** `nativeview-sync-view` provides Rust `nativeview-reactive` and `view!`
+hook bindings (`RoomProvider`, `use_synced_state`, `use_synced_list`, `use_synced_counter`,
+`use_presence`, `LiveSlot`) and does not ship Swift, Kotlin, Dart, C++, or TypeScript client
+bindings. Multi-language apps should use the headless
+[`nativeview-sync`](https://github.com/nativeview/nativeview/tree/main/packages/framework/sync)
+SDK (`SyncClient`) and subscribe to its push events (`doc_changed`, `presence_changed`,
+`outbound_ready`) in their native UI layer; see [Language SDKs](https://nativeview.org/docs/sdks).
+
 ## Quick Start
 
 ```rust

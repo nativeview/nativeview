@@ -17,6 +17,12 @@ query retry backoffs, and debouncing without pulling in Tokio or any async runti
 Re-exported from the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate as
 `nativeview::timer`.
 
+**Rust-only crate:** `nativeview-timer` is an executor-agnostic Rust `Future` sleep utility
+shared internally by Rust UI and query crates. Foreign languages do not ship bindings for it
+because each language provides native async sleep (`Task.sleep` in Swift, `delay` in Kotlin,
+`Future.delayed` in Dart, `std::this_thread::sleep_for` in C++, `setTimeout` in TypeScript);
+see [Language SDKs](https://nativeview.org/docs/sdks).
+
 ## Quick Start
 
 Add `nativeview-timer` directly or enable `ui` / `query` on `nativeview`:

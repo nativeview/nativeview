@@ -1,5 +1,11 @@
 //! Sandboxed `wasmi` 2.0.x guest runner, per-origin Direct-FFI policy proxy, `NV02` URI
 //! sanitizer, and manifest loader for Native View Companion Shell.
+//!
+//! **Rust-only crate:** `nativeview-guest-wasm` is an internal Rust `RuntimeApp` sandbox embedded
+//! inside `nativeview-companion` to run `wasm32` guest bundles; it does not ship Swift, Kotlin,
+//! Dart, C++, or TypeScript client bindings. See
+//! [Platform Hosts Overview](https://nativeview.org/docs/hosts/overview) and
+//! [Language SDKs](https://nativeview.org/docs/sdks).
 
 #![warn(missing_docs)]
 

@@ -2,6 +2,8 @@
 
 Sandboxed `wasmi` 2.0.x guest runtime for Native View Engine applications compiled to `wasm32-unknown-unknown` via `export_nv_wasm_app!`.
 
+> **Rust-only crate:** `nativeview-guest-wasm` is an internal Rust `RuntimeApp` sandbox embedded by `nativeview-companion` to host `wasm32` guest apps and enforces per-origin Direct-FFI policy inside Rust. It does not ship Swift, Kotlin, Dart, C++, or TypeScript client bindings. See [Platform Hosts Overview](https://nativeview.org/docs/hosts/overview) and [Language SDKs](https://nativeview.org/docs/sdks).
+
 ## Components
 
 - `WasmGuestApp`: implements `nativeview_runtime::RuntimeApp` over a fuel- and memory-bounded `wasmi` instance, exposing the 5 non-re-entrant `nv_host` imports and driving `DeclarativeMotionTickHook` plus lazy `nv_guest_collect_overrides`.

@@ -12,6 +12,13 @@
 //! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `rpc` or `ssr`
 //! feature.
 //!
+//! **Rust-only crate:** `nativeview-http-hyper` is a Rust Tokio + Hyper server adapter and
+//! `nativeview_rpc::Transport` implementation with no Swift, Kotlin, Dart, C++, or TypeScript
+//! client bindings. Multi-language apps making HTTP requests or cached RPC queries should use
+//! [`nativeview-http`](https://nativeview.org/docs/modules/http) (`HttpClient`) or
+//! [`nativeview-query`](https://github.com/nativeview/nativeview/tree/main/packages/framework/query)
+//! (`QueryClient`).
+//!
 //! ![Native View Engine Fullstack Architecture](https://nativeview.org/assets/docs/fullstack-flow.svg)
 //!
 //! ## Quick Start
