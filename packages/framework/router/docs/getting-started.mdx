@@ -1,0 +1,116 @@
+---
+title: "Getting Started"
+description: "Install Router in Rust, Swift, Kotlin, Dart, C++, or TypeScript for pattern-based navigation stacks, declarative guards, deep-link extraction, binary NavPackets, and retained route events."
+order: 1
+---
+
+# Getting Started
+
+`router` provides a history and modal navigation engine with `:param` and `*wildcard` route patterns, declarative redirect/block guard rules with cycle protection, RFC 3986 deep-link extraction, compact binary `NavPacket` encoding, and retained push navigation events shared across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
+
+## Adding the Dependency
+
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+[dependencies]
+nativeview-router = "0.1"
+```
+
+```swift title="Package.swift"
+dependencies: [
+    .package(path: "../packages/framework/router"),
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "NativeViewRouterDirect", package: "router"),
+        ]
+    ),
+]
+```
+
+```kotlin title="settings.gradle.kts & build.gradle.kts"
+// settings.gradle.kts
+includeBuild("../packages/framework/router/android")
+
+// build.gradle.kts
+dependencies {
+    implementation("io.github.nativeview:nativeview-router-android")
+}
+```
+
+```yaml title="pubspec.yaml" sdk=dart
+dependencies:
+  nativeview_router_dart: ^0.1.0
+```
+
+```cmake title="CMakeLists.txt" sdk=cpp
+add_subdirectory(packages/framework/router/cxx)
+target_link_libraries(my_app PRIVATE nv::router_cxx nv::router_lib nv::runtime_shared)
+```
+
+```json title="package.json" sdk=typescript
+{
+  "dependencies": {
+    "@nativeview/router": "^0.1.0"
+  }
+}
+```
+
+</LangTabs>
+
+## Quick Start
+
+Register route patterns, push a parameterized route, and navigate back through the history stack:
+
+<LangTabs>
+
+```rust
+use nativeview_router::{RouterState, Routable, define_routes};
+
+define_routes! {
+    pub enum AppRoute {
+        #[route("/", title = "Home")]
+        Home,
+        #[route("/issues/:id", title = "Issue")]
+        Issue { id: u64 },
+    }
+}
+
+let mut router = RouterState::new(AppRoute::Home);
+let issue = AppRoute::parse_uri("/issues/42").expect("valid route");
+router.push(issue).unwrap();
+assert!(router.can_go_back());
+
+router.pop().unwrap();
+assert_eq!(router.current_route(), &AppRoute::Home);
+```
+
+```swift file=../examples/swift/Sources/RouterSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+## Declarative Guards, Events, and Loading the Library
+
+Register declarative redirect and block rules via `setGuardRules` (`set_guard_rules` in C++) or evaluate transitions non-destructively via `checkNavigation` (`check_navigation` in C++), and subscribe to retained navigation updates via `routeChanged` (`on_route_changed` in C++).
+
+- **Swift**: call `RouterModule.load(path:)` (or `RouterModule.linked()`), then construct `RouterClient(transport: router)`.
+- **Kotlin / Android**: call `RouterModule.load()`, then construct `RouterClient(JniNvTransport(runtimeHandle))`.
+- **Dart / Flutter**: call `RouterModule.load(path)` and construct `RouterClient.transport(router)`.
+- **C++20**: link `nv::router_lib` and `nv::runtime_shared`, then construct `nv::hybrid::RouterClient(router)`.
+- **TypeScript / Web**: call `await loadRouterWasm(wasmBytes, router)` and use `loaded.client` or `RouterClient.fromTransport(router)`.

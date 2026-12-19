@@ -158,6 +158,13 @@ fn run_module(action: ModuleAction) -> Result<PathBuf, String> {
         "--locked",
         "-p",
         &package,
+    ]);
+    if is_wasm {
+        // Standalone `wasm32` Direct-FFI modules instantiate directly without `wasm-bindgen`
+        // JS glue; omit default browser-only features (e.g. `web-dom` / `view`).
+        mod_cmd.arg("--no-default-features");
+    }
+    mod_cmd.args([
         "--features",
         &feat_arg,
         "--lib",

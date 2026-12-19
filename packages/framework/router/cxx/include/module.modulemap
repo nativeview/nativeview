@@ -1,0 +1,5 @@
+module RouterHybridAbi [system] {
+  header "nv/router/RouterHybridAbi.generated.h"
+  header "nv/router/RouterHybridWire.generated.h"
+  export *
+}

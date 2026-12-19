@@ -1,0 +1,24 @@
+name: nativeview_router_dart
+description: >-
+  Pure-Dart NativeView navigation, declarative guard, deep-link, and binary NavPacket client
+  bindings backed by nativeview-router.
+version: 0.1.0
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - router
+  - navigation
+  - deeplink
+  - cross-platform
+
+environment:
+  sdk: ^3.6.0
+resolution: workspace
+
+dependencies:
+  nativeview_host: ^0.1.0
+
+dev_dependencies:
+  test: ^1.25.0

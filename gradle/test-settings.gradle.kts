@@ -59,6 +59,7 @@ val testProjects = linkedMapOf(
     "nativeview-companion-android" to "packages/framework/companion/android",
     "nativeview-i18n-android" to "packages/framework/i18n/android",
     "nativeview-math-android" to "packages/framework/math/android",
+    "nativeview-router-android" to "packages/framework/router/android",
     "nativeview-sync-android" to "packages/framework/sync/android",
     "nativeview-vault-android" to "packages/framework/vault/android",
     // Modules

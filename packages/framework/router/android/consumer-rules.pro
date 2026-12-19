@@ -1,0 +1,2 @@
+-keep class io.github.nativeview.router.** { *; }
+-keep class io.github.nativeview.hybrid.Router* { *; }

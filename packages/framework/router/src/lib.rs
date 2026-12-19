@@ -76,10 +76,16 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+#[macro_use]
+pub mod spec;
+
+#[cfg(feature = "cdylib")]
+mod cdylib_exports;
 pub mod channel;
 pub mod deeplink;
 #[cfg(feature = "devtools")]
 pub mod devtools;
+pub mod direct;
 pub mod drain;
 pub mod gesture;
 pub mod guard;
@@ -88,6 +94,8 @@ pub mod nav_codec;
 pub mod query;
 pub mod route;
 mod route_macro;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod runtime_service;
 pub mod stack;
 pub mod tabs;
 pub mod view_ui;
@@ -96,6 +104,12 @@ pub mod web;
 #[doc(hidden)]
 pub use nativeview_view as __nativeview_view;
 
+pub use direct::DirectRouterEngine;
+#[cfg(not(target_arch = "wasm32"))]
+pub use runtime_service::{
+    register_router_direct_service, router_runtime_service, unregister_router_direct_service,
+    wire_to_direct_router_service, RouterRuntimeServiceHandle, RouterRuntimeServiceOps,
+};
 pub use channel::{
     decode_nav_packet, decode_nav_packet_ref, encode_nav_packet, encode_nav_packet_into,
     BridgeError, InboundApplyOutcome, InboundNavCommand, NavDecodeError, NavEncodeError, NavPacket,
