@@ -8,7 +8,7 @@ let osModules = [
 let visualModules = [
     "media-fit", "svg", "image", "canvas", "shader", "toggle", "gauge", "progress", "checkbox", "slider",
     "select", "date-picker", "time-picker", "stepper", "segmented-control", "color-picker",
-    "date-text", "charts", "text-input", "button", "glass", "particles", "webview", "video", "native-component",
+    "date-text", "charts", "text-input", "button", "glass", "lottie", "particles", "webview", "video", "native-component",
     "context-menu",
 ]
 let visualProducts: [(String, String)] = [
@@ -18,7 +18,7 @@ let visualProducts: [(String, String)] = [
     ("Select", "select"), ("DatePicker", "date-picker"), ("TimePicker", "time-picker"),
     ("Stepper", "stepper"), ("SegmentedControl", "segmented-control"),
     ("ColorPicker", "color-picker"), ("DateText", "date-text"), ("Charts", "charts"),
-    ("TextInput", "text-input"), ("Button", "button"), ("Glass", "glass"), ("Particles", "particles"),
+    ("TextInput", "text-input"), ("Button", "button"), ("Glass", "glass"), ("Lottie", "lottie"), ("Particles", "particles"),
     ("WebView", "webview"), ("Video", "video"), ("NativeComponent", "native-component"),
     ("ContextMenu", "context-menu"),
 ]

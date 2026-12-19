@@ -39,3 +39,35 @@ host_module = "lottie"
 swift_target = "NativeViewLottieApple"
 java_package = "io.github.nativeview.modules.lottie"
 tables = ["Lottie"]
+
+[package.metadata.nativeview.component]
+optional = true
+
+[package.metadata.nativeview.component.apple]
+subdir = "lottie/apple"
+target = "nv::lottie_apple"
+raw_targets = ["nv_lottie_apple"]
+header = "<nv/lottie/apple/player_view.h>"
+objc = true
+factory = "nv::lottie::apple::make_lottie_table_plugin"
+
+[package.metadata.nativeview.component.gtk]
+subdir = "lottie/gtk"
+target = "nv::lottie_gtk"
+raw_targets = ["nv_lottie_gtk"]
+header = "<nv/lottie/gtk/paint_component.hpp>"
+factory = "nv::lottie_gtk::make_lottie_paint_component"
+
+[package.metadata.nativeview.component.qt]
+subdir = "lottie/qt"
+target = "nv::lottie_qt"
+raw_targets = ["nv_lottie_qt"]
+header = "<nv/lottie/qt/paint_component.hpp>"
+factory = "nv::lottie_qt::make_lottie_paint_component"
+
+[package.metadata.nativeview.component.windows]
+subdir = "lottie/windows"
+target = "nv::lottie_windows"
+raw_targets = ["nv_lottie_windows"]
+header = "<nv/lottie/windows/paint_component.hpp>"
+factory = "nv::lottie_windows::make_lottie_paint_component"
