@@ -14,13 +14,13 @@ use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{AriaRole, WhiteSpace};
-use nativeview_view::{component, AnyView, AriaProps, Match, Node, TextProp, View};
+use nativeview_view::{AnyView, AriaProps, Match, Node, TextProp, View, component};
 
 use crate::ast::{MathDisplayMode, MathNode};
 use crate::parser::parse_math;
 use crate::speech::math_to_spoken_text;
 
-use self::render::{render_node, ViewCtx};
+use self::render::{ViewCtx, render_node};
 
 /// Rendering density for [`MathView`] / [`math_view`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -195,6 +195,8 @@ pub fn MathView(
         root_style = root_style
             .justify_content(FlexJustify::Center)
             .padding_y(pad_y);
+    } else {
+        root_style = root_style.padding_x(base_size * 0.08);
     }
     if let Some(c) = color {
         root_style = root_style.color(c);
@@ -227,8 +229,7 @@ pub fn MathView(
                 let tex_for_aria = Rc::clone(&tex_rc);
                 let cache_for_aria = Rc::clone(&cache);
                 AriaProps::new().role(AriaRole::Image).label(move || {
-                    let spoken = tex_for_aria
-                        .with_str(|src| get_or_parse(&cache_for_aria, src).1);
+                    let spoken = tex_for_aria.with_str(|src| get_or_parse(&cache_for_aria, src).1);
                     Some(spoken)
                 })
             };

@@ -152,6 +152,7 @@ const SYMBOLS: &[SymbolInfo] = &[
     sym!("equiv", "≡", "equivalent to", Operator),
     sym!("sim", "∼", "similar to", Operator),
     sym!("simeq", "≃", "asymptotically equal to", Operator),
+    sym!("asymp", "≍", "asymptotically equal to", Operator),
     sym!("cong", "≅", "congruent to", Operator),
     sym!("propto", "∝", "proportional to", Operator),
     sym!("ll", "≪", "much less than", Operator),
@@ -200,6 +201,9 @@ const SYMBOLS: &[SymbolInfo] = &[
     sym!("Leftrightarrow", "⇔", "if and only if", Operator),
     sym!("mapsto", "↦", "maps to", Operator),
     sym!("implies", "⟹", "implies", Operator),
+    sym!("Longrightarrow", "⟹", "implies", Operator),
+    sym!("Longleftarrow", "⟸", "implied by", Operator),
+    sym!("Longleftrightarrow", "⟺", "if and only if", Operator),
     sym!("iff", "⟺", "if and only if", Operator),
     sym!("longrightarrow", "⟶", "right arrow", Operator),
     sym!("longleftarrow", "⟵", "left arrow", Operator),
@@ -245,31 +249,156 @@ const SYMBOLS: &[SymbolInfo] = &[
 
 /// Large operator table (`\sum`, `\prod`, `\int`, `\lim`, etc.).
 const BIG_OPS: &[BigOpInfo] = &[
-    BigOpInfo { tex: "sum", symbol: "∑", spoken: "sum", default_limits: LimitsMode::DisplayLimits },
-    BigOpInfo { tex: "prod", symbol: "∏", spoken: "product", default_limits: LimitsMode::DisplayLimits },
-    BigOpInfo { tex: "coprod", symbol: "∐", spoken: "coproduct", default_limits: LimitsMode::DisplayLimits },
-    BigOpInfo { tex: "int", symbol: "∫", spoken: "integral", default_limits: LimitsMode::NoLimits },
-    BigOpInfo { tex: "iint", symbol: "∬", spoken: "double integral", default_limits: LimitsMode::NoLimits },
-    BigOpInfo { tex: "iiint", symbol: "∭", spoken: "triple integral", default_limits: LimitsMode::NoLimits },
-    BigOpInfo { tex: "oint", symbol: "∮", spoken: "contour integral", default_limits: LimitsMode::NoLimits },
-    BigOpInfo { tex: "lim", symbol: "lim", spoken: "limit", default_limits: LimitsMode::DisplayLimits },
-    BigOpInfo { tex: "limsup", symbol: "lim sup", spoken: "limit superior", default_limits: LimitsMode::DisplayLimits },
-    BigOpInfo { tex: "liminf", symbol: "lim inf", spoken: "limit inferior", default_limits: LimitsMode::DisplayLimits },
-    BigOpInfo { tex: "sup", symbol: "sup", spoken: "supremum", default_limits: LimitsMode::DisplayLimits },
-    BigOpInfo { tex: "inf", symbol: "inf", spoken: "infimum", default_limits: LimitsMode::DisplayLimits },
-    BigOpInfo { tex: "max", symbol: "max", spoken: "maximum", default_limits: LimitsMode::DisplayLimits },
-    BigOpInfo { tex: "min", symbol: "min", spoken: "minimum", default_limits: LimitsMode::DisplayLimits },
-    BigOpInfo { tex: "arg", symbol: "arg", spoken: "argument", default_limits: LimitsMode::DisplayLimits },
-    BigOpInfo { tex: "det", symbol: "det", spoken: "determinant", default_limits: LimitsMode::DisplayLimits },
-    BigOpInfo { tex: "gcd", symbol: "gcd", spoken: "greatest common divisor", default_limits: LimitsMode::DisplayLimits },
-    BigOpInfo { tex: "Pr", symbol: "Pr", spoken: "probability", default_limits: LimitsMode::DisplayLimits },
-    BigOpInfo { tex: "bigcup", symbol: "⋃", spoken: "union", default_limits: LimitsMode::DisplayLimits },
-    BigOpInfo { tex: "bigcap", symbol: "⋂", spoken: "intersection", default_limits: LimitsMode::DisplayLimits },
-    BigOpInfo { tex: "bigoplus", symbol: "⨁", spoken: "direct sum", default_limits: LimitsMode::DisplayLimits },
-    BigOpInfo { tex: "bigotimes", symbol: "⨂", spoken: "tensor product", default_limits: LimitsMode::DisplayLimits },
-    BigOpInfo { tex: "bigsqcup", symbol: "⨆", spoken: "disjoint union", default_limits: LimitsMode::DisplayLimits },
-    BigOpInfo { tex: "bigvee", symbol: "⋁", spoken: "logical or", default_limits: LimitsMode::DisplayLimits },
-    BigOpInfo { tex: "bigwedge", symbol: "⋀", spoken: "logical and", default_limits: LimitsMode::DisplayLimits },
+    BigOpInfo {
+        tex: "sum",
+        symbol: "∑",
+        spoken: "sum",
+        default_limits: LimitsMode::DisplayLimits,
+    },
+    BigOpInfo {
+        tex: "prod",
+        symbol: "∏",
+        spoken: "product",
+        default_limits: LimitsMode::DisplayLimits,
+    },
+    BigOpInfo {
+        tex: "coprod",
+        symbol: "∐",
+        spoken: "coproduct",
+        default_limits: LimitsMode::DisplayLimits,
+    },
+    BigOpInfo {
+        tex: "int",
+        symbol: "∫",
+        spoken: "integral",
+        default_limits: LimitsMode::NoLimits,
+    },
+    BigOpInfo {
+        tex: "iint",
+        symbol: "∬",
+        spoken: "double integral",
+        default_limits: LimitsMode::NoLimits,
+    },
+    BigOpInfo {
+        tex: "iiint",
+        symbol: "∭",
+        spoken: "triple integral",
+        default_limits: LimitsMode::NoLimits,
+    },
+    BigOpInfo {
+        tex: "oint",
+        symbol: "∮",
+        spoken: "contour integral",
+        default_limits: LimitsMode::NoLimits,
+    },
+    BigOpInfo {
+        tex: "lim",
+        symbol: "lim",
+        spoken: "limit",
+        default_limits: LimitsMode::DisplayLimits,
+    },
+    BigOpInfo {
+        tex: "limsup",
+        symbol: "lim sup",
+        spoken: "limit superior",
+        default_limits: LimitsMode::DisplayLimits,
+    },
+    BigOpInfo {
+        tex: "liminf",
+        symbol: "lim inf",
+        spoken: "limit inferior",
+        default_limits: LimitsMode::DisplayLimits,
+    },
+    BigOpInfo {
+        tex: "sup",
+        symbol: "sup",
+        spoken: "supremum",
+        default_limits: LimitsMode::DisplayLimits,
+    },
+    BigOpInfo {
+        tex: "inf",
+        symbol: "inf",
+        spoken: "infimum",
+        default_limits: LimitsMode::DisplayLimits,
+    },
+    BigOpInfo {
+        tex: "max",
+        symbol: "max",
+        spoken: "maximum",
+        default_limits: LimitsMode::DisplayLimits,
+    },
+    BigOpInfo {
+        tex: "min",
+        symbol: "min",
+        spoken: "minimum",
+        default_limits: LimitsMode::DisplayLimits,
+    },
+    BigOpInfo {
+        tex: "arg",
+        symbol: "arg",
+        spoken: "argument",
+        default_limits: LimitsMode::DisplayLimits,
+    },
+    BigOpInfo {
+        tex: "det",
+        symbol: "det",
+        spoken: "determinant",
+        default_limits: LimitsMode::DisplayLimits,
+    },
+    BigOpInfo {
+        tex: "gcd",
+        symbol: "gcd",
+        spoken: "greatest common divisor",
+        default_limits: LimitsMode::DisplayLimits,
+    },
+    BigOpInfo {
+        tex: "Pr",
+        symbol: "Pr",
+        spoken: "probability",
+        default_limits: LimitsMode::DisplayLimits,
+    },
+    BigOpInfo {
+        tex: "bigcup",
+        symbol: "⋃",
+        spoken: "union",
+        default_limits: LimitsMode::DisplayLimits,
+    },
+    BigOpInfo {
+        tex: "bigcap",
+        symbol: "⋂",
+        spoken: "intersection",
+        default_limits: LimitsMode::DisplayLimits,
+    },
+    BigOpInfo {
+        tex: "bigoplus",
+        symbol: "⨁",
+        spoken: "direct sum",
+        default_limits: LimitsMode::DisplayLimits,
+    },
+    BigOpInfo {
+        tex: "bigotimes",
+        symbol: "⨂",
+        spoken: "tensor product",
+        default_limits: LimitsMode::DisplayLimits,
+    },
+    BigOpInfo {
+        tex: "bigsqcup",
+        symbol: "⨆",
+        spoken: "disjoint union",
+        default_limits: LimitsMode::DisplayLimits,
+    },
+    BigOpInfo {
+        tex: "bigvee",
+        symbol: "⋁",
+        spoken: "logical or",
+        default_limits: LimitsMode::DisplayLimits,
+    },
+    BigOpInfo {
+        tex: "bigwedge",
+        symbol: "⋀",
+        spoken: "logical and",
+        default_limits: LimitsMode::DisplayLimits,
+    },
 ];
 
 /// Standard upright named functions (`\sin`, `\cos`, `\log`, etc.).
@@ -443,8 +572,43 @@ pub const fn calligraphic_char(ch: char) -> Option<char> {
     }
 }
 
+/// Maps an ASCII letter to its Unicode Mathematical Fraktur code point (`\mathfrak`).
+#[must_use]
+pub const fn fraktur_char(ch: char) -> Option<char> {
+    match ch {
+        'A' => Some('𝔄'),
+        'B' => Some('𝔅'),
+        'C' => Some('ℭ'),
+        'D' => Some('𝔇'),
+        'E' => Some('𝔈'),
+        'F' => Some('𝔉'),
+        'G' => Some('𝔊'),
+        'H' => Some('ℌ'),
+        'I' => Some('ℑ'),
+        'J' => Some('𝔍'),
+        'K' => Some('𝔎'),
+        'L' => Some('𝔏'),
+        'M' => Some('𝔐'),
+        'N' => Some('𝔑'),
+        'O' => Some('𝔒'),
+        'P' => Some('𝔓'),
+        'Q' => Some('𝔔'),
+        'R' => Some('ℜ'),
+        'S' => Some('𝔖'),
+        'T' => Some('𝔗'),
+        'U' => Some('𝔘'),
+        'V' => Some('𝔙'),
+        'W' => Some('𝔚'),
+        'X' => Some('𝔛'),
+        'Y' => Some('𝔜'),
+        'Z' => Some('ℨ'),
+        'a'..='z' => char::from_u32(0x1D51E + (ch as u32 - 'a' as u32)),
+        _ => None,
+    }
+}
+
 /// Converts text using Unicode mathematical alphabet code points when `style` requires it
-/// (`\mathbb` and `\mathcal`). Other styles are applied via typography attributes.
+/// (`\mathbb`, `\mathcal`, and `\mathfrak`). Other styles are applied via typography attributes.
 #[must_use]
 pub fn apply_unicode_math_alphabet(text: &str, style: MathFontStyle) -> String {
     match style {
@@ -455,6 +619,10 @@ pub fn apply_unicode_math_alphabet(text: &str, style: MathFontStyle) -> String {
         MathFontStyle::Calligraphic => text
             .chars()
             .map(|ch| calligraphic_char(ch).unwrap_or(ch))
+            .collect(),
+        MathFontStyle::Fraktur => text
+            .chars()
+            .map(|ch| fraktur_char(ch).unwrap_or(ch))
             .collect(),
         _ => text.to_owned(),
     }

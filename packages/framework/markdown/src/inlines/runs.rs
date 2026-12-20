@@ -1,11 +1,11 @@
 //! Run typography, flattened run / piece representation, `NvParagraphSpan` paragraph segments,
 //! and wrapping rows interleaving segments with inline widget boxes.
 
-use nativeview_abi::{ColorRgba, FlexAlign};
+use nativeview_abi::ColorRgba;
 use nativeview_reactive::CopyProp;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{
-    AriaRole, Display, FlexWrap, FontStyle, OverflowWrap, TextContent, TextDecoration, WhiteSpace,
+    AriaRole, Display, FontStyle, OverflowWrap, TextContent, TextDecoration, WhiteSpace,
 };
 use nativeview_ui::Theme;
 use nativeview_view::{AnyView, AriaProps, Node, Text, table_fn};
@@ -15,9 +15,6 @@ use crate::host::MarkdownHostContext;
 use crate::html::{data_slot_mod, html_semantic};
 use crate::recipes::ProseCx;
 use crate::view::MarkdownSelectable;
-
-/// No-break space pinning a widget-adjacent segment edge space.
-const NBSP: char = '\u{00A0}';
 
 /// Accumulated inline formatting threaded down while flattening nested inlines into runs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -149,12 +146,7 @@ pub(super) fn text_view(text: String, st: RunStyle, rt: &ResolvedRunTheme) -> An
 
 /// Inline code run (`md-inline-code`) styled with the pre-resolved prose `inline_code` slot
 /// (chip background + radius) and the theme code font.
-pub(super) fn code_run(
-    code: String,
-    rt: &ResolvedRunTheme,
-    st: RunStyle,
-    prefix: &str,
-) -> AnyView {
+pub(super) fn code_run(code: String, rt: &ResolvedRunTheme, st: RunStyle, prefix: &str) -> AnyView {
     let run_style = rt.style(st, true);
     let combined = match &rt.inline_code_slot {
         Some(slot) => {
@@ -215,7 +207,7 @@ pub(super) fn paragraph_segment(
     if fill {
         st = st.width_pct(100.0);
     } else {
-        st = st.flex_shrink(1.0);
+        st = st.display(Display::Inline);
     }
     let inline_root_mod = table_fn(|tx, node| {
         tx.edit::<TextContent>(node).text("");
@@ -229,35 +221,8 @@ pub(super) fn paragraph_segment(
         .child(AnyView::new(views))
 }
 
-/// Replaces a collapsible edge space of a segment touching an inline widget with a no-break
-/// space: each segment is its own block box, and block layout trims leading / trailing collapsible
-/// whitespace, which would glue `"Before "` / `" after"` onto the widget.
-fn pin_widget_edge_spaces(pieces: &mut [Piece]) {
-    for i in 0..pieces.len() {
-        let widget_before = i > 0 && matches!(pieces[i - 1], Piece::Widget(_));
-        let widget_after = matches!(pieces.get(i + 1), Some(Piece::Widget(_)));
-        let Piece::Segment { runs, .. } = &mut pieces[i] else {
-            continue;
-        };
-        if widget_before
-            && let Some(Run::Text(text, _)) = runs.first_mut()
-            && text.starts_with(' ')
-        {
-            *text = format!("{NBSP}{}", text.trim_start_matches(' '));
-        }
-        if widget_after
-            && let Some(Run::Text(text, _)) = runs.last_mut()
-            && text.ends_with(' ')
-        {
-            text.truncate(text.trim_end_matches(' ').len());
-            text.push(NBSP);
-        }
-    }
-}
-
-/// Wrapping row interleaving paragraph segments with inline widget boxes.
-pub(super) fn mixed_row(mut pieces: Vec<Piece>, cx: &InlineCx, fill: bool) -> Node {
-    pin_widget_edge_spaces(&mut pieces);
+/// Inline-flow paragraph interleaving text segments with inline widget boxes (math, images).
+pub(super) fn mixed_row(pieces: Vec<Piece>, cx: &InlineCx, fill: bool) -> Node {
     let children: Vec<AnyView> = pieces
         .into_iter()
         .map(|piece| match piece {
@@ -267,11 +232,14 @@ pub(super) fn mixed_row(mut pieces: Vec<Piece>, cx: &InlineCx, fill: bool) -> No
             Piece::Widget(view) => view,
         })
         .collect();
+    let line_height = cx
+        .line_height
+        .unwrap_or_else(|| default_line_height(cx.rt.font_size));
     let st = TypedStyle::new()
+        .display(Display::Block)
         .min_width_px(0.0)
-        .flex_row()
-        .align_items(FlexAlign::Center)
-        .flex_wrap(FlexWrap::Wrap)
+        .line_height_ratio(line_height)
+        .overflow_wrap(OverflowWrap::BreakWord)
         .user_select(cx.selectable.user_select());
     let st = if fill { st.width_pct(100.0) } else { st };
     Node::new()

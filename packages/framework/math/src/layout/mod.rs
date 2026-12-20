@@ -199,7 +199,10 @@ impl LayoutCtx {
                 ..GlyphStyle::default()
             },
             Some(
-                MathFontStyle::Roman | MathFontStyle::BlackboardBold | MathFontStyle::Calligraphic,
+                MathFontStyle::Roman
+                | MathFontStyle::BlackboardBold
+                | MathFontStyle::Calligraphic
+                | MathFontStyle::Fraktur,
             ) => GlyphStyle::default(),
         }
     }
@@ -255,7 +258,13 @@ pub(super) fn layout_node(node: &MathNode, ctx: &LayoutCtx) -> MathBox {
             den,
             display_override,
             has_rule,
-        } => layout_frac(num, den, display_override.unwrap_or(ctx.display), *has_rule, ctx),
+        } => layout_frac(
+            num,
+            den,
+            display_override.unwrap_or(ctx.display),
+            *has_rule,
+            ctx,
+        ),
         MathNode::Sqrt { index, radicand } => layout_sqrt(index.as_deref(), radicand, ctx),
         MathNode::Script { base, sup, sub } => {
             layout_script(base, sup.as_deref(), sub.as_deref(), ctx)
