@@ -1,15 +1,19 @@
 //! Parser AST, symbol coverage, error recovery, and adversarial DoS boundary tests.
 
 use nativeview_math::{
-    apply_unicode_math_alphabet, parse_color_rgba, parse_math, validate_color, AccentKind,
-    DiagnosticSeverity, LimitsMode, MathDisplayMode, MathFontStyle, MathNode, MathSpace,
-    MatrixEnv, MAX_INPUT_BYTES, MAX_MATH_DEPTH,
+    AccentKind, DiagnosticSeverity, LimitsMode, MAX_INPUT_BYTES, MAX_MATH_DEPTH, MathDisplayMode,
+    MathFontStyle, MathNode, MathSpace, MatrixEnv, apply_unicode_math_alphabet, parse_color_rgba,
+    parse_math, validate_color,
 };
 
 #[test]
 fn parses_quadratic_formula_cleanly() {
     let res = parse_math(r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}");
-    assert!(res.diagnostics.is_empty(), "unexpected diagnostics: {:?}", res.diagnostics);
+    assert!(
+        res.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        res.diagnostics
+    );
     let MathNode::Row(items) = &res.ast else {
         unreachable!("expected Row, got {:?}", res.ast);
     };
@@ -39,7 +43,11 @@ fn parses_maxwell_equations_symbols_and_vectors() {
     ];
     for eq in eqs {
         let res = parse_math(eq);
-        assert!(res.diagnostics.is_empty(), "eq `{eq}` diagnostics: {:?}", res.diagnostics);
+        assert!(
+            res.diagnostics.is_empty(),
+            "eq `{eq}` diagnostics: {:?}",
+            res.diagnostics
+        );
     }
 }
 
@@ -85,7 +93,10 @@ fn parses_nested_radicals_with_index() {
         unreachable!("expected outer Sqrt");
     };
     assert_eq!(index.as_deref(), Some(&MathNode::Number("3".to_owned())));
-    let MathNode::Sqrt { index: inner_idx, .. } = *radicand else {
+    let MathNode::Sqrt {
+        index: inner_idx, ..
+    } = *radicand
+    else {
         unreachable!("expected inner Sqrt");
     };
     assert_eq!(inner_idx.as_deref(), Some(&MathNode::Ident("n".to_owned())));
@@ -93,7 +104,8 @@ fn parses_nested_radicals_with_index() {
 
 #[test]
 fn parses_big_ops_and_limits_modifiers() {
-    let res = parse_math(r"\sum_{i=1}^{n} \int\limits_0^\infty \oint \lim_{x \to 0} \bigcup_{k=1}^m A_k");
+    let res =
+        parse_math(r"\sum_{i=1}^{n} \int\limits_0^\infty \oint \lim_{x \to 0} \bigcup_{k=1}^m A_k");
     assert!(res.diagnostics.is_empty());
     let MathNode::Row(items) = res.ast else {
         unreachable!("expected Row");
@@ -144,7 +156,11 @@ fn parses_all_delimited_pairs_and_invisible_dot() {
     ];
     for (src, exp_l, exp_r) in cases {
         let res = parse_math(src);
-        assert!(res.diagnostics.is_empty(), "`{src}` had diagnostics: {:?}", res.diagnostics);
+        assert!(
+            res.diagnostics.is_empty(),
+            "`{src}` had diagnostics: {:?}",
+            res.diagnostics
+        );
         match res.ast {
             MathNode::Delimited { left, right, .. } => {
                 assert_eq!(left, exp_l);
@@ -167,36 +183,109 @@ fn parses_accents_spaces_text_styles_and_colors() {
     let res = parse_math(
         r"\hat{x} + \widehat{AB} + \bar{y} + \overline{z} + \underline{w} + \vec{v} + \tilde{a} + \widetilde{bc} + \dot{q} + \ddot{q} \, \: \; \! \ \quad \qquad \text{hello world} \operatorname{argmax} \mathbb{R} \mathbf{M} \color{#1d4ed8}{x} \textcolor{crimson}{y}",
     );
-    assert!(res.diagnostics.is_empty(), "diagnostics: {:?}", res.diagnostics);
+    assert!(
+        res.diagnostics.is_empty(),
+        "diagnostics: {:?}",
+        res.diagnostics
+    );
     let MathNode::Row(items) = res.ast else {
         unreachable!("expected Row");
     };
-    assert!(items.iter().any(|n| matches!(n, MathNode::Accent { kind: AccentKind::WideHat, .. })));
-    assert!(items.iter().any(|n| matches!(n, MathNode::Accent { kind: AccentKind::Ddot, .. })));
-    assert!(items.iter().any(|n| matches!(n, MathNode::Space(MathSpace::QQuad))));
-    assert!(items.iter().any(|n| matches!(n, MathNode::Text(t) if t == "hello world")));
-    assert!(items.iter().any(|n| matches!(n, MathNode::Text(t) if t == "argmax")));
-    assert!(items.iter().any(|n| matches!(n, MathNode::Styled { style: MathFontStyle::BlackboardBold, .. })));
-    assert!(items.iter().any(|n| matches!(n, MathNode::Colored { color, .. } if color == "#1d4ed8")));
-    assert!(items.iter().any(|n| matches!(n, MathNode::Colored { color, .. } if color == "crimson")));
-    assert_eq!(apply_unicode_math_alphabet("RNZQCPEHF", MathFontStyle::BlackboardBold), "ℝℕℤℚℂℙ𝔼ℍ𝔽");
+    assert!(items.iter().any(|n| matches!(
+        n,
+        MathNode::Accent {
+            kind: AccentKind::WideHat,
+            ..
+        }
+    )));
+    assert!(items.iter().any(|n| matches!(
+        n,
+        MathNode::Accent {
+            kind: AccentKind::Ddot,
+            ..
+        }
+    )));
+    assert!(
+        items
+            .iter()
+            .any(|n| matches!(n, MathNode::Space(MathSpace::QQuad)))
+    );
+    assert!(
+        items
+            .iter()
+            .any(|n| matches!(n, MathNode::Text(t) if t == "hello world"))
+    );
+    assert!(
+        items
+            .iter()
+            .any(|n| matches!(n, MathNode::Text(t) if t == "argmax"))
+    );
+    assert!(items.iter().any(|n| matches!(
+        n,
+        MathNode::Styled {
+            style: MathFontStyle::BlackboardBold,
+            ..
+        }
+    )));
+    assert!(
+        items
+            .iter()
+            .any(|n| matches!(n, MathNode::Colored { color, .. } if color == "#1d4ed8"))
+    );
+    assert!(
+        items
+            .iter()
+            .any(|n| matches!(n, MathNode::Colored { color, .. } if color == "crimson"))
+    );
+    assert_eq!(
+        apply_unicode_math_alphabet("RNZQCPEHF", MathFontStyle::BlackboardBold),
+        "ℝℕℤℚℂℙ𝔼ℍ𝔽"
+    );
 }
 
 #[test]
 fn parses_matrices_cases_and_aligned() {
     let envs = [
-        (r"\begin{matrix} a & b \\ c & d \end{matrix}", MatrixEnv::Matrix),
-        (r"\begin{pmatrix} 1 & 0 \\ 0 & 1 \end{pmatrix}", MatrixEnv::PMatrix),
-        (r"\begin{bmatrix} a & b \\ c & d \end{bmatrix}", MatrixEnv::BMatrix),
-        (r"\begin{Bmatrix} a & b \\ c & d \end{Bmatrix}", MatrixEnv::BracesMatrix),
-        (r"\begin{vmatrix} a & b \\ c & d \end{vmatrix}", MatrixEnv::VMatrix),
-        (r"\begin{Vmatrix} a & b \\ c & d \end{Vmatrix}", MatrixEnv::DoubleVMatrix),
-        (r"\begin{cases} x & \text{if } x \geq 0 \\ -x & \text{otherwise} \end{cases}", MatrixEnv::Cases),
-        (r"\begin{aligned} a &= b + c \\ d &= e + f \end{aligned}", MatrixEnv::Aligned),
+        (
+            r"\begin{matrix} a & b \\ c & d \end{matrix}",
+            MatrixEnv::Matrix,
+        ),
+        (
+            r"\begin{pmatrix} 1 & 0 \\ 0 & 1 \end{pmatrix}",
+            MatrixEnv::PMatrix,
+        ),
+        (
+            r"\begin{bmatrix} a & b \\ c & d \end{bmatrix}",
+            MatrixEnv::BMatrix,
+        ),
+        (
+            r"\begin{Bmatrix} a & b \\ c & d \end{Bmatrix}",
+            MatrixEnv::BracesMatrix,
+        ),
+        (
+            r"\begin{vmatrix} a & b \\ c & d \end{vmatrix}",
+            MatrixEnv::VMatrix,
+        ),
+        (
+            r"\begin{Vmatrix} a & b \\ c & d \end{Vmatrix}",
+            MatrixEnv::DoubleVMatrix,
+        ),
+        (
+            r"\begin{cases} x & \text{if } x \geq 0 \\ -x & \text{otherwise} \end{cases}",
+            MatrixEnv::Cases,
+        ),
+        (
+            r"\begin{aligned} a &= b + c \\ d &= e + f \end{aligned}",
+            MatrixEnv::Aligned,
+        ),
     ];
     for (src, expected_env) in envs {
         let res = parse_math(src);
-        assert!(res.diagnostics.is_empty(), "`{src}` diagnostics: {:?}", res.diagnostics);
+        assert!(
+            res.diagnostics.is_empty(),
+            "`{src}` diagnostics: {:?}",
+            res.diagnostics
+        );
         match res.ast {
             MathNode::Matrix { env, rows } => {
                 assert_eq!(env, expected_env);
@@ -255,7 +344,12 @@ fn gracefully_recovers_from_malformed_and_adversarial_inputs() {
     }
 
     // Deep nesting beyond MAX_MATH_DEPTH must emit an error diagnostic and never overflow stack.
-    let deep = format!("{}{}{}", "{".repeat(MAX_MATH_DEPTH + 40), "x", "}".repeat(MAX_MATH_DEPTH + 40));
+    let deep = format!(
+        "{}{}{}",
+        "{".repeat(MAX_MATH_DEPTH + 40),
+        "x",
+        "}".repeat(MAX_MATH_DEPTH + 40)
+    );
     let deep_res = parse_math(&deep);
     assert!(
         deep_res
@@ -430,10 +524,18 @@ fn parses_operatorname_star_limits_color_in_sqrt_tie_and_escaped_dollar() {
     ));
 
     let op_limits = parse_math(r"\operatorname{argmax}\limits_x + \sin\limits_y + \limits");
-    assert!(op_limits.diagnostics.is_empty(), "{:?}", op_limits.diagnostics);
+    assert!(
+        op_limits.diagnostics.is_empty(),
+        "{:?}",
+        op_limits.diagnostics
+    );
 
     let colored_sqrt = parse_math(r"\sqrt[\color{red} 3]{x}");
-    assert!(colored_sqrt.diagnostics.is_empty(), "{:?}", colored_sqrt.diagnostics);
+    assert!(
+        colored_sqrt.diagnostics.is_empty(),
+        "{:?}",
+        colored_sqrt.diagnostics
+    );
     assert_eq!(
         colored_sqrt.ast,
         MathNode::Sqrt {

@@ -30,7 +30,11 @@ fn checkbox_for(store: &NodeStore, text: &str) -> NodeId {
     *store
         .children(item)
         .iter()
-        .find(|&&c| store.try_row::<Accessibility>(c).is_some_and(|a| a.role() == Some(AriaRole::Checkbox)))
+        .find(|&&c| {
+            store
+                .try_row::<Accessibility>(c)
+                .is_some_and(|a| a.role() == Some(AriaRole::Checkbox))
+        })
         .expect("task checkbox")
 }
 

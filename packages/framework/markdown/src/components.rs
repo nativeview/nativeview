@@ -8,12 +8,12 @@ use nativeview_mdx::{
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Display;
 use nativeview_ui::use_theme;
-use nativeview_view::{component, AnyView, Node, Text, View};
+use nativeview_view::{AnyView, Node, Text, View, component};
 use nativeview_web_html::SemanticElement;
 
 use crate::blocks::BlocksView;
-use crate::cards::{card_columns, CardsGridView};
-use crate::directives::{render_demo_block, CalloutView, StepsView, TabsDirectiveView};
+use crate::cards::{CardsGridView, card_columns};
+use crate::directives::{CalloutView, StepsView, TabsDirectiveView, render_demo_block};
 use crate::host::{test_id_prefix, try_use_markdown_host_context};
 use crate::html::html_semantic;
 

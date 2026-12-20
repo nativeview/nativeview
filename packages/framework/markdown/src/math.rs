@@ -15,12 +15,12 @@ use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{AriaRole, FontStyle, TextDecoration, WhiteSpace};
 use nativeview_tables::tables::{Display, Layout, Overflow, ScrollAxes};
 use nativeview_ui::use_theme;
-#[cfg(feature = "math")]
-use nativeview_view::{component, table_fn, AnyModifier, Match, Node, Prop, ScrollProps, View};
 #[cfg(not(feature = "math"))]
 use nativeview_view::{
-    component, table_fn, AnyModifier, AriaProps, Node, Prop, ScrollProps, Text, View,
+    AnyModifier, AriaProps, Node, Prop, ScrollProps, Text, View, component, table_fn,
 };
+#[cfg(feature = "math")]
+use nativeview_view::{AnyModifier, Match, Node, Prop, ScrollProps, View, component, table_fn};
 
 use crate::host::test_id_prefix;
 use crate::recipes::use_prose_cx;

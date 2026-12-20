@@ -2,12 +2,12 @@ use nativeview_abi::{FrameId, NodeId, SurfaceId};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_markdown::{MarkdownView, StreamingMarkdownHandle, StreamingMarkdownView};
 use nativeview_store::Length;
+use nativeview_tables::TestIdExt;
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{
     Accessibility, AriaRole, Direction, JustifyContent, Layout, Overflow, Visual,
 };
-use nativeview_tables::TestIdExt;
-use nativeview_test_support::text::{subtree_texts, TextScope};
+use nativeview_test_support::text::{TextScope, subtree_texts};
 use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
 use nativeview_view::ReactiveSurface;
 
@@ -65,20 +65,18 @@ $$
             .expect("display MathView accessibility");
         assert_eq!(block_aria.role(), Some(AriaRole::Image));
         assert!(!block_aria.hidden());
-        assert!(block_aria
-            .label()
-            .contains("square root of b squared minus 4 a c"));
+        assert!(
+            block_aria
+                .label()
+                .contains("square root of b squared minus 4 a c")
+        );
 
         for math_root in [inline_math_id, block_math_id] {
-            let hidden_child = store
-                .children(math_root)
-                .iter()
-                .copied()
-                .find(|&cid| {
-                    store
-                        .try_row::<Accessibility>(cid)
-                        .is_some_and(|a| a.hidden())
-                });
+            let hidden_child = store.children(math_root).iter().copied().find(|&cid| {
+                store
+                    .try_row::<Accessibility>(cid)
+                    .is_some_and(|a| a.hidden())
+            });
             assert!(hidden_child.is_some());
         }
     }
@@ -92,9 +90,11 @@ $$
             .try_row::<Accessibility>(block_id)
             .expect("fallback math block aria");
         assert_eq!(block_aria.role(), Some(AriaRole::Code));
-        assert!(block_aria
-            .label()
-            .contains(r"\frac{-b \pm \sqrt{b^2 - 4ac}}{2a}"));
+        assert!(
+            block_aria
+                .label()
+                .contains(r"\frac{-b \pm \sqrt{b^2 - 4ac}}{2a}")
+        );
 
         let inline_id = store
             .get_by_test_id("md-inline-math")
@@ -180,17 +180,24 @@ $$
         .get_by_test_id("rtl-math-article")
         .expect("rtl math article");
     assert_eq!(
-        store.try_row::<Layout>(root_id).expect("root layout").direction(),
+        store
+            .try_row::<Layout>(root_id)
+            .expect("root layout")
+            .direction(),
         Direction::Rtl
     );
 
     let block_id = store
         .get_by_test_id("md-math-block-rtlmath-1")
         .expect("math block container");
-    let block_layout = store.try_row::<Layout>(block_id).expect("math block layout");
+    let block_layout = store
+        .try_row::<Layout>(block_id)
+        .expect("math block layout");
     assert_eq!(block_layout.direction(), Direction::Ltr);
     assert_ne!(block_layout.justify_content(), JustifyContent::Center);
-    let block_visual = store.try_row::<Visual>(block_id).expect("math block visual");
+    let block_visual = store
+        .try_row::<Visual>(block_id)
+        .expect("math block visual");
     assert_eq!(block_visual.overflow_x(), Overflow::Auto);
 
     let inner_wrapper = store.children(block_id)[0];

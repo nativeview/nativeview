@@ -30,45 +30,46 @@ pub mod view;
 pub use nativeview_mdx::{CodeHighlighter, LimnHighlighter};
 
 pub use blocks::BlocksView;
+pub use cards::CardsGridView;
 pub use code_block::{
-    has_ambient_code_highlighter, has_matching_ambient_code_highlighter,
-    has_mutable_ambient_code_highlighter, highlight_with_ambient_highlighter,
-    provide_ambient_code_highlighter, provide_defer_code_highlighting,
-    provide_mutable_ambient_code_highlighter, try_use_ambient_code_highlighter,
-    AmbientCodeHighlighter, CodeBlockView, HighlightedCodeView,
+    AmbientCodeHighlighter, CodeBlockView, HighlightedCodeView, has_ambient_code_highlighter,
+    has_matching_ambient_code_highlighter, has_mutable_ambient_code_highlighter,
+    highlight_with_ambient_highlighter, provide_ambient_code_highlighter,
+    provide_defer_code_highlighting, provide_mutable_ambient_code_highlighter,
+    try_use_ambient_code_highlighter,
 };
 pub use components::{ComponentBlockView, InlineComponentView};
-pub use cards::CardsGridView;
 pub use directives::{CalloutView, DirectiveBlockView, StepsView, TabsDirectiveView};
 pub use editor::{
-    active_markdown_formats, active_mention_query, apply_indent, apply_markdown_format,
-    apply_mention_completion, apply_smart_enter, highlight_markdown_spans, locate_insertion,
-    markdown_shortcut_modifier, toggle_task_checkbox, ActiveMarkdownFormats, MarkdownEdit,
-    MarkdownEditKind, MarkdownEditorHistory, MarkdownFormatAction, MarkdownInput,
-    MarkdownInputMode, MarkdownMentionProvider, TextSelection, DEFAULT_MAX_HISTORY,
+    ActiveMarkdownFormats, DEFAULT_MAX_HISTORY, MarkdownEdit, MarkdownEditKind,
+    MarkdownEditorHistory, MarkdownFormatAction, MarkdownInput, MarkdownInputMode,
+    MarkdownMentionProvider, TextSelection, active_markdown_formats, active_mention_query,
+    apply_indent, apply_markdown_format, apply_mention_completion, apply_smart_enter,
+    highlight_markdown_spans, locate_insertion, markdown_shortcut_modifier, toggle_task_checkbox,
 };
 pub use host::{
-    provide_markdown_host_context, try_use_markdown_host_context, CodeReference, MarkdownHost,
-    MarkdownHostContext, ResolvedMarkdownImage, ResolvedMarkdownLink, DEFAULT_TEST_ID_PREFIX,
+    CodeReference, DEFAULT_TEST_ID_PREFIX, MarkdownHost, MarkdownHostContext,
+    ResolvedMarkdownImage, ResolvedMarkdownLink, provide_markdown_host_context,
+    try_use_markdown_host_context,
 };
 pub use html::{
     data_slot_mod, focusable_mod, html_data_attrs, html_data_attrs_reactive,
     html_data_attrs_static, html_data_attrs_with, html_hard_nav_mod, html_semantic, scroll_y,
 };
-pub use inlines::{inlines_plain_text, InlinesView};
+pub use inlines::{InlinesView, inlines_plain_text};
 pub use math::{InlineMathView, MathBlockView};
 pub use recipes::{
-    try_use_markdown_recipe_theme, use_markdown_recipe_theme, CalloutRecipe, CalloutRecipeProps,
-    CalloutRecipeResolved, CalloutRecipeSlots, CalloutSlots, CodeBlockRecipe, CodeBlockRecipeProps,
-    CodeBlockRecipeResolved, CodeBlockRecipeSlots, CodeBlockSlots, MarkdownInputRecipe,
-    MarkdownInputRecipeProps, MarkdownInputRecipeResolved, MarkdownInputRecipeSlots,
-    MarkdownInputSlots, MarkdownProseRecipe, MarkdownProseRecipeProps, MarkdownProseRecipeResolved,
-    MarkdownProseRecipeSlots, MarkdownProseSlots, MarkdownRecipeResolver, MarkdownRecipeTheme,
-    MarkdownThemeProvider,
+    CalloutRecipe, CalloutRecipeProps, CalloutRecipeResolved, CalloutRecipeSlots, CalloutSlots,
+    CodeBlockRecipe, CodeBlockRecipeProps, CodeBlockRecipeResolved, CodeBlockRecipeSlots,
+    CodeBlockSlots, MarkdownInputRecipe, MarkdownInputRecipeProps, MarkdownInputRecipeResolved,
+    MarkdownInputRecipeSlots, MarkdownInputSlots, MarkdownProseRecipe, MarkdownProseRecipeProps,
+    MarkdownProseRecipeResolved, MarkdownProseRecipeSlots, MarkdownProseSlots,
+    MarkdownRecipeResolver, MarkdownRecipeTheme, MarkdownThemeProvider,
+    try_use_markdown_recipe_theme, use_markdown_recipe_theme,
 };
-pub use theme::{callout_tone, syntax_color, CalloutTone};
+pub use theme::{CalloutTone, callout_tone, syntax_color};
 pub use view::{
-    try_use_markdown_callbacks, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
-    MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback,
-    MarkdownToggleTaskCallback, MarkdownView, StreamingMarkdownHandle, StreamingMarkdownView,
+    MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn, MarkdownLinkCallback,
+    MarkdownLinkContext, MarkdownLinkContextCallback, MarkdownToggleTaskCallback, MarkdownView,
+    StreamingMarkdownHandle, StreamingMarkdownView, try_use_markdown_callbacks,
 };

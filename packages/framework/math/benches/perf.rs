@@ -8,11 +8,10 @@ fn main() {}
 mod native {
     use std::hint::black_box;
 
-    use criterion::{criterion_group, Criterion};
+    use criterion::{Criterion, criterion_group};
     use nativeview_math::{
-        layout_math, math_to_spoken_text, math_to_spoken_text_into, parse_math,
-        render_math_box_svg_into, render_math_svg, MathDisplayMode, MathLayoutConfig,
-        MathSvgConfig,
+        MathDisplayMode, MathLayoutConfig, MathSvgConfig, layout_math, math_to_spoken_text,
+        math_to_spoken_text_into, parse_math, render_math_box_svg_into, render_math_svg,
     };
 
     const QUADRATIC: &str = r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}";
@@ -75,5 +74,7 @@ mod native {
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
     native::benches();
-    criterion::Criterion::default().configure_from_args().final_summary();
+    criterion::Criterion::default()
+        .configure_from_args()
+        .final_summary();
 }

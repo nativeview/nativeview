@@ -103,23 +103,23 @@ pub mod symbols;
 pub mod view;
 
 pub use ast::{
-    AccentKind, DiagnosticSeverity, LimitsMode, MathDiagnostic, MathDisplayMode, MathFontStyle,
-    MathNode, MathSpace, MatrixEnv, ParseResult, MAX_INPUT_BYTES, MAX_MATH_DEPTH, MAX_MATRIX_COLS,
-    MAX_MATRIX_ROWS, MAX_TOKENS,
+    AccentKind, DiagnosticSeverity, LimitsMode, MAX_INPUT_BYTES, MAX_MATH_DEPTH, MAX_MATRIX_COLS,
+    MAX_MATRIX_ROWS, MAX_TOKENS, MathDiagnostic, MathDisplayMode, MathFontStyle, MathNode,
+    MathSpace, MatrixEnv, ParseResult,
 };
-pub use layout::{layout_math, GlyphStyle, MathBox, MathDrawItem, MathLayoutConfig};
+pub use layout::{GlyphStyle, MathBox, MathDrawItem, MathLayoutConfig, layout_math};
+#[cfg(feature = "view")]
+pub use nativeview_abi::ColorRgba;
 pub use parser::parse_math;
 pub use speech::{math_to_spoken_text, math_to_spoken_text_into, tex_to_spoken_text};
 pub use svg::{
-    math_svg_string, render_math_box_svg_into, render_math_svg, tex_to_svg, MathSvgConfig,
-    RenderedMathSvg,
+    MathSvgConfig, RenderedMathSvg, math_svg_string, render_math_box_svg_into, render_math_svg,
+    tex_to_svg,
 };
 pub use symbols::{
-    apply_unicode_math_alphabet, blackboard_bold_char, calligraphic_char, lookup_big_op,
-    lookup_named_function, lookup_symbol, parse_color_rgba, resolve_delimiter, spoken_for_glyph,
-    validate_color, BigOpInfo, SymbolInfo, SymbolKind,
+    BigOpInfo, SymbolInfo, SymbolKind, apply_unicode_math_alphabet, blackboard_bold_char,
+    calligraphic_char, lookup_big_op, lookup_named_function, lookup_symbol, parse_color_rgba,
+    resolve_delimiter, spoken_for_glyph, validate_color,
 };
 #[cfg(feature = "view")]
-pub use nativeview_abi::ColorRgba;
-#[cfg(feature = "view")]
-pub use view::{math_view, MathRenderMode, MathView, MathViewProps};
+pub use view::{MathRenderMode, MathView, MathViewProps, math_view};

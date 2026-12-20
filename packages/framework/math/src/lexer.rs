@@ -1,6 +1,6 @@
 //! Bounded LaTeX math tokenizer.
 
-use crate::ast::{DiagnosticSeverity, MathDiagnostic, MAX_INPUT_BYTES, MAX_TOKENS};
+use crate::ast::{DiagnosticSeverity, MAX_INPUT_BYTES, MAX_TOKENS, MathDiagnostic};
 
 /// Token emitted by the LaTeX math lexer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,35 +92,67 @@ pub(crate) fn tokenize<'a>(
         match b {
             b'{' => {
                 i += 1;
-                tokens.push(Token { kind: TokenKind::LBrace, offset: start, end: i });
+                tokens.push(Token {
+                    kind: TokenKind::LBrace,
+                    offset: start,
+                    end: i,
+                });
             }
             b'}' => {
                 i += 1;
-                tokens.push(Token { kind: TokenKind::RBrace, offset: start, end: i });
+                tokens.push(Token {
+                    kind: TokenKind::RBrace,
+                    offset: start,
+                    end: i,
+                });
             }
             b'[' => {
                 i += 1;
-                tokens.push(Token { kind: TokenKind::LBracket, offset: start, end: i });
+                tokens.push(Token {
+                    kind: TokenKind::LBracket,
+                    offset: start,
+                    end: i,
+                });
             }
             b']' => {
                 i += 1;
-                tokens.push(Token { kind: TokenKind::RBracket, offset: start, end: i });
+                tokens.push(Token {
+                    kind: TokenKind::RBracket,
+                    offset: start,
+                    end: i,
+                });
             }
             b'^' => {
                 i += 1;
-                tokens.push(Token { kind: TokenKind::Caret, offset: start, end: i });
+                tokens.push(Token {
+                    kind: TokenKind::Caret,
+                    offset: start,
+                    end: i,
+                });
             }
             b'_' => {
                 i += 1;
-                tokens.push(Token { kind: TokenKind::Underscore, offset: start, end: i });
+                tokens.push(Token {
+                    kind: TokenKind::Underscore,
+                    offset: start,
+                    end: i,
+                });
             }
             b'&' => {
                 i += 1;
-                tokens.push(Token { kind: TokenKind::Ampersand, offset: start, end: i });
+                tokens.push(Token {
+                    kind: TokenKind::Ampersand,
+                    offset: start,
+                    end: i,
+                });
             }
             b'\'' => {
                 i += 1;
-                tokens.push(Token { kind: TokenKind::Prime, offset: start, end: i });
+                tokens.push(Token {
+                    kind: TokenKind::Prime,
+                    offset: start,
+                    end: i,
+                });
             }
             b'\\' => {
                 i += 1;
@@ -182,7 +214,11 @@ pub(crate) fn tokenize<'a>(
                 } else {
                     TokenKind::Char(ch)
                 };
-                tokens.push(Token { kind, offset: start, end: i });
+                tokens.push(Token {
+                    kind,
+                    offset: start,
+                    end: i,
+                });
             }
         }
     }

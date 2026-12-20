@@ -8,13 +8,13 @@ mod resolved;
 use std::fmt;
 use std::sync::{Arc, LazyLock};
 
-use nativeview_reactive::{try_use_context, LocalSignal};
-use nativeview_style::{recipe, SlotRecipe};
+use nativeview_reactive::{LocalSignal, try_use_context};
+use nativeview_style::{SlotRecipe, recipe};
 use nativeview_ui::recipes::provide_reactive_theme_signal;
-use nativeview_view::{component, AnyView, Prop, View};
+use nativeview_view::{AnyView, Prop, View, component};
 
 pub(crate) use resolved::{
-    callout_styles, code_block_styles, use_prose_cx, CodeStyles, ProseCx, ProseStyles,
+    CodeStyles, ProseCx, ProseStyles, callout_styles, code_block_styles, use_prose_cx,
 };
 
 recipe! {
@@ -284,7 +284,8 @@ pub struct MarkdownRecipeTheme {
 
 impl fmt::Debug for MarkdownRecipeTheme {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MarkdownRecipeTheme").finish_non_exhaustive()
+        f.debug_struct("MarkdownRecipeTheme")
+            .finish_non_exhaustive()
     }
 }
 

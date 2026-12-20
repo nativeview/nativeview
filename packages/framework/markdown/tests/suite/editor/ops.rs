@@ -290,8 +290,16 @@ fn toggle_task_checkbox_skips_fenced_code_and_counts_nested_items() {
     assert_eq!(toggle_task_checkbox("~~~\n- [ ] x\n~~~", 0, true), None);
     // Indices match `MarkdownView`'s checkbox numbering across directives and MDX components.
     let rendered = "- [ ] a\n:::callout{kind=\"info\"}\n- [ ] b\n:::\n<Callout kind=\"tip\">\n- [x] c\n</Callout>";
-    assert!(toggle_task_checkbox(rendered, 1, true).unwrap().contains("- [x] b"));
-    assert!(toggle_task_checkbox(rendered, 2, false).unwrap().contains("- [ ] c"));
+    assert!(
+        toggle_task_checkbox(rendered, 1, true)
+            .unwrap()
+            .contains("- [x] b")
+    );
+    assert!(
+        toggle_task_checkbox(rendered, 2, false)
+            .unwrap()
+            .contains("- [ ] c")
+    );
     assert_eq!(
         toggle_task_checkbox("- [ ] 🚀\r\n- [ ] b", 1, true).as_deref(),
         Some("- [ ] 🚀\r\n- [x] b")

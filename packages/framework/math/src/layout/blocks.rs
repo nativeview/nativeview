@@ -3,7 +3,7 @@
 use crate::ast::{AccentKind, LimitsMode, MathDisplayMode, MathFontStyle, MathNode, MatrixEnv};
 
 use super::geometry::{append_delimiter, delimiter_width};
-use super::{layout_node, layout_side_scripts, layout_text, LayoutCtx, MathBox, MathDrawItem};
+use super::{LayoutCtx, MathBox, MathDrawItem, layout_node, layout_side_scripts, layout_text};
 
 pub(super) fn layout_big_op(
     symbol: &str,
@@ -83,7 +83,12 @@ pub(super) fn layout_big_op(
     out
 }
 
-pub(super) fn layout_delimited(left: &str, right: &str, body: &MathNode, ctx: &LayoutCtx) -> MathBox {
+pub(super) fn layout_delimited(
+    left: &str,
+    right: &str,
+    body: &MathNode,
+    ctx: &LayoutCtx,
+) -> MathBox {
     let body_box = layout_node(body, ctx);
     wrap_with_delimiters(body_box, left, right, ctx.font_size * 0.08, ctx)
 }
@@ -104,7 +109,11 @@ fn wrap_with_delimiters(
 
     let left_w = delimiter_width(left, total_h, ctx.font_size);
     let right_w = delimiter_width(right, total_h, ctx.font_size);
-    let inner_x = if left_w > 0.0 { left_w + delim_pad } else { 0.0 };
+    let inner_x = if left_w > 0.0 {
+        left_w + delim_pad
+    } else {
+        0.0
+    };
     let right_x = inner_x + inner_box.width + if right_w > 0.0 { delim_pad } else { 0.0 };
     let width = right_x + right_w;
 
@@ -119,7 +128,16 @@ fn wrap_with_delimiters(
     }
     out.shift_and_append(inner_box, inner_x, extra_top);
     if !right.is_empty() {
-        append_delimiter(&mut out.items, right, right_x, 0.0, right_w, total_h, stroke, ctx);
+        append_delimiter(
+            &mut out.items,
+            right,
+            right_x,
+            0.0,
+            right_w,
+            total_h,
+            stroke,
+            ctx,
+        );
     }
     out
 }

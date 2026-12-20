@@ -5,16 +5,16 @@ use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_island::IslandTrigger;
 use nativeview_markdown::{
-    provide_markdown_host_context, CodeBlockSlots, CodeBlockView, MarkdownHost,
-    MarkdownHostContext, MarkdownInput, MarkdownInputMode, MarkdownInputSlots, MarkdownProseSlots,
-    MarkdownRecipeTheme, MarkdownThemeProvider, MarkdownView, ResolvedMarkdownImage,
-    ResolvedMarkdownLink,
+    CodeBlockSlots, CodeBlockView, MarkdownHost, MarkdownHostContext, MarkdownInput,
+    MarkdownInputMode, MarkdownInputSlots, MarkdownProseSlots, MarkdownRecipeTheme,
+    MarkdownThemeProvider, MarkdownView, ResolvedMarkdownImage, ResolvedMarkdownLink,
+    provide_markdown_host_context,
 };
 use nativeview_mdx::{Block, CodeBlock};
 use nativeview_store::{Length, NodeStore};
-use nativeview_style::{tw, SemanticRadius};
-use nativeview_tables::tables::{DebugId, Layout, Visual};
+use nativeview_style::{SemanticRadius, tw};
 use nativeview_tables::TestIdExt;
+use nativeview_tables::tables::{DebugId, Layout, Visual};
 use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
 use nativeview_view::{AnyView, Node, Prop, ReactiveSurface, Text};
 
@@ -81,14 +81,12 @@ Styled via CalloutRecipe.
             ..Default::default()
         };
         ThemeProvider::new().theme(theme).children(
-            MarkdownThemeProvider::new()
-                .theme(md_theme)
-                .children(
-                    MarkdownView::new(src.to_owned())
-                        .test_id(Some("themed-md".to_owned()))
-                        .class(tw!("p-6"))
-                        .slots(prose_slots),
-                ),
+            MarkdownThemeProvider::new().theme(md_theme).children(
+                MarkdownView::new(src.to_owned())
+                    .test_id(Some("themed-md".to_owned()))
+                    .class(tw!("p-6"))
+                    .slots(prose_slots),
+            ),
         )
     });
 
@@ -296,9 +294,9 @@ let n = 7;
             links: Rc::clone(&links_c),
             copies: Rc::clone(&copies_c),
         }));
-        ThemeProvider::new().theme(theme).children(
-            MarkdownView::new(src.to_owned()).scope_prefix("host".to_owned()),
-        )
+        ThemeProvider::new()
+            .theme(theme)
+            .children(MarkdownView::new(src.to_owned()).scope_prefix("host".to_owned()))
     });
 
     let mut backend = HeadlessBackend::new();

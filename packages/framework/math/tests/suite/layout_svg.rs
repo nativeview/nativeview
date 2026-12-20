@@ -1,9 +1,9 @@
 //! Box layout metrics, display vs inline big operators, SVG emission, and XML XSS escaping tests.
 
 use nativeview_math::{
+    GlyphStyle, MathBox, MathDisplayMode, MathDrawItem, MathLayoutConfig, MathSvgConfig,
     layout_math, math_svg_string, parse_math, render_math_box_svg_into, render_math_svg,
-    tex_to_svg, GlyphStyle, MathBox, MathDisplayMode, MathDrawItem, MathLayoutConfig,
-    MathSvgConfig,
+    tex_to_svg,
 };
 
 #[test]
@@ -36,9 +36,21 @@ fn display_vs_inline_big_op_layout_differs_in_height() {
 fn fraction_radical_delimited_and_accents_emit_vector_primitives() {
     let parsed = parse_math(r"\left(\frac{\sqrt[3]{x + 1}}{\hat{y} + \overline{z}}\right)");
     let laid = layout_math(&parsed.ast, &MathLayoutConfig::default());
-    assert!(laid.items.iter().any(|it| matches!(it, MathDrawItem::Rule { .. })));
-    assert!(laid.items.iter().any(|it| matches!(it, MathDrawItem::Path { .. })));
-    assert!(laid.items.iter().any(|it| matches!(it, MathDrawItem::Glyph { .. })));
+    assert!(
+        laid.items
+            .iter()
+            .any(|it| matches!(it, MathDrawItem::Rule { .. }))
+    );
+    assert!(
+        laid.items
+            .iter()
+            .any(|it| matches!(it, MathDrawItem::Path { .. }))
+    );
+    assert!(
+        laid.items
+            .iter()
+            .any(|it| matches!(it, MathDrawItem::Glyph { .. }))
+    );
 
     let rendered = render_math_svg(&parsed.ast, &MathSvgConfig::default());
     assert!(rendered.svg.starts_with("<svg "));
@@ -111,8 +123,14 @@ fn all_accents_delimiters_and_matrix_envs_render_valid_svg() {
     ];
     for eq in equations {
         let rendered = tex_to_svg(eq, &MathSvgConfig::default());
-        assert!(rendered.svg.starts_with("<svg "), "failed svg start for `{eq}`");
-        assert!(rendered.svg.ends_with("</svg>"), "failed svg end for `{eq}`");
+        assert!(
+            rendered.svg.starts_with("<svg "),
+            "failed svg start for `{eq}`"
+        );
+        assert!(
+            rendered.svg.ends_with("</svg>"),
+            "failed svg end for `{eq}`"
+        );
         assert!(rendered.width > 0.0 && rendered.width.is_finite());
         assert!(rendered.height > 0.0 && rendered.height.is_finite());
         assert!(!rendered.svg.contains("NaN"));
@@ -188,17 +206,21 @@ fn assert_box_geometry_valid(laid: &MathBox, label: &str) {
     for item in &laid.items {
         match item {
             MathDrawItem::Glyph {
-                x,
-                y,
-                font_size,
-                ..
+                x, y, font_size, ..
             } => {
                 assert!(
                     x.is_finite() && y.is_finite() && font_size.is_finite(),
                     "{label}: non-finite glyph"
                 );
-                assert!(*x >= -eps && *x <= laid.width + eps, "{label}: glyph x={x} out of [0, {}]", laid.width);
-                assert!(*y >= -eps && *y <= h + eps, "{label}: glyph y={y} out of [0, {h}]");
+                assert!(
+                    *x >= -eps && *x <= laid.width + eps,
+                    "{label}: glyph x={x} out of [0, {}]",
+                    laid.width
+                );
+                assert!(
+                    *y >= -eps && *y <= h + eps,
+                    "{label}: glyph y={y} out of [0, {h}]"
+                );
             }
             MathDrawItem::Rule {
                 x,
@@ -211,8 +233,17 @@ fn assert_box_geometry_valid(laid: &MathBox, label: &str) {
                     x.is_finite() && y.is_finite() && width.is_finite() && height.is_finite(),
                     "{label}: non-finite rule"
                 );
-                assert!(*x >= -eps && *x + *width <= laid.width + eps, "{label}: rule x=[{x}, {}] out of [0, {}]", x + width, laid.width);
-                assert!(*y >= -eps && *y + *height <= h + eps, "{label}: rule y=[{y}, {}] out of [0, {h}]", y + height);
+                assert!(
+                    *x >= -eps && *x + *width <= laid.width + eps,
+                    "{label}: rule x=[{x}, {}] out of [0, {}]",
+                    x + width,
+                    laid.width
+                );
+                assert!(
+                    *y >= -eps && *y + *height <= h + eps,
+                    "{label}: rule y=[{y}, {}] out of [0, {h}]",
+                    y + height
+                );
             }
             MathDrawItem::Path { d, .. } => {
                 let mut expect_y = false;
@@ -222,9 +253,16 @@ fn assert_box_geometry_valid(laid: &MathBox, label: &str) {
                     } else if let Ok(v) = tok.parse::<f32>() {
                         assert!(v.is_finite(), "{label}: non-finite path coord in `{d}`");
                         if expect_y {
-                            assert!(v >= -eps && v <= h + eps, "{label}: path y={v} out of [0, {h}] in `{d}`");
+                            assert!(
+                                v >= -eps && v <= h + eps,
+                                "{label}: path y={v} out of [0, {h}] in `{d}`"
+                            );
                         } else {
-                            assert!(v >= -eps && v <= laid.width + eps, "{label}: path x={v} out of [0, {}] in `{d}`", laid.width);
+                            assert!(
+                                v >= -eps && v <= laid.width + eps,
+                                "{label}: path x={v} out of [0, {}] in `{d}`",
+                                laid.width
+                            );
                         }
                         expect_y = !expect_y;
                     }
@@ -239,14 +277,30 @@ fn layout_geometry_invariants_prevent_overlaps_and_clipping() {
     let cases = [
         (r"\sqrt[n+1]{x}", 18.0, MathDisplayMode::Display),
         (r"\sqrt[\frac{a}{b}]{x}", 18.0, MathDisplayMode::Display),
-        (r"x_{\frac{1}{2}}^{\frac{3}{4}}", 18.0, MathDisplayMode::Display),
+        (
+            r"x_{\frac{1}{2}}^{\frac{3}{4}}",
+            18.0,
+            MathDisplayMode::Display,
+        ),
         (r"x_{\sum_{i=1}^n}", 18.0, MathDisplayMode::Display),
         (r"x^{\frac{1}{\frac{2}{3}}}", 18.0, MathDisplayMode::Display),
-        (r"\int_{\frac{1}{2}}^{\frac{3}{4}} f(x)\,dx", 18.0, MathDisplayMode::Inline),
+        (
+            r"\int_{\frac{1}{2}}^{\frac{3}{4}} f(x)\,dx",
+            18.0,
+            MathDisplayMode::Inline,
+        ),
         (r"\left(\right)", 18.0, MathDisplayMode::Display),
-        (r"\begin{pmatrix} x \end{pmatrix}", 18.0, MathDisplayMode::Display),
+        (
+            r"\begin{pmatrix} x \end{pmatrix}",
+            18.0,
+            MathDisplayMode::Display,
+        ),
         (r"\dot{i} + \ddot{i}", 7.0, MathDisplayMode::Inline),
-        (r"\dot{i} + \ddot{i} + \left\|x\right\|", 4.0, MathDisplayMode::Inline),
+        (
+            r"\dot{i} + \ddot{i} + \left\|x\right\|",
+            4.0,
+            MathDisplayMode::Inline,
+        ),
         (r"x\!", 18.0, MathDisplayMode::Display),
     ];
     for (tex, font_size, display) in cases {
@@ -277,7 +331,10 @@ fn layout_geometry_invariants_prevent_overlaps_and_clipping() {
     );
 
     // Verify wide radical index sits strictly left of the radicand.
-    let wide_sqrt = layout_math(&parse_math(r"\sqrt[n+1]{x}").ast, &MathLayoutConfig::default());
+    let wide_sqrt = layout_math(
+        &parse_math(r"\sqrt[n+1]{x}").ast,
+        &MathLayoutConfig::default(),
+    );
     let x_glyph = wide_sqrt.items.iter().find_map(|it| match it {
         MathDrawItem::Glyph { x, text, .. } if text == "x" => Some(*x),
         _ => None,

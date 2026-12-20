@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use nativeview_abi::hash::{FxBuildHasher, HashMap};
-use nativeview_mdx::{highlight_code, highlight_code_with, CodeHighlighter, HighlightLine};
+use nativeview_mdx::{CodeHighlighter, HighlightLine, highlight_code, highlight_code_with};
 use nativeview_reactive::{provide_context, try_use_context};
 
 use crate::host::try_use_markdown_host_context;

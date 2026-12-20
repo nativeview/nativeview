@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::ast::{MathDisplayMode, MathNode};
-use crate::layout::{layout_math, GlyphStyle, MathBox, MathDrawItem, MathLayoutConfig};
+use crate::layout::{GlyphStyle, MathBox, MathDrawItem, MathLayoutConfig, layout_math};
 use crate::parser::parse_math;
 use crate::speech::math_to_spoken_text;
 use crate::symbols::validate_color;

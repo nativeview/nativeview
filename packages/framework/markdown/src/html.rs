@@ -2,12 +2,12 @@
 //! modifiers used across `nativeview-markdown` and downstream shells such as `nativeview-docs`.
 
 use nativeview_tables::tables::{DebugId, Interaction, ScrollAxes};
-use nativeview_view::{table_fn, AnyModifier, IntoProp, ModifierList, Node, ScrollProps};
 #[cfg(feature = "web-dom")]
 use nativeview_view::table_effect;
+use nativeview_view::{AnyModifier, IntoProp, ModifierList, Node, ScrollProps, table_fn};
+use nativeview_web_html::SemanticElement;
 #[cfg(feature = "web-dom")]
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs, HtmlSemantics};
-use nativeview_web_html::SemanticElement;
 
 /// Attaches a semantic HTML5 tag hint (`nativeview-web-html`) to a node on `web-dom` builds.
 /// On non-`web-dom` targets (native / WASM guest), this is a zero-allocation no-op.
@@ -90,9 +90,7 @@ pub fn html_data_attrs_with(f: impl FnOnce() -> Vec<(String, String)>) -> AnyMod
 /// Attaches reactive `data-*` attribute pairs (`HtmlDataAttrs`) to a node on `web-dom` builds.
 /// On non-`web-dom` targets, attaches zero reactive effects and never evaluates `prop`.
 #[inline]
-pub fn html_data_attrs_reactive<M>(
-    prop: impl IntoProp<Vec<(String, String)>, M>,
-) -> AnyModifier {
+pub fn html_data_attrs_reactive<M>(prop: impl IntoProp<Vec<(String, String)>, M>) -> AnyModifier {
     #[cfg(feature = "web-dom")]
     {
         AnyModifier::new(table_effect(prop, |tx, node, pairs| {

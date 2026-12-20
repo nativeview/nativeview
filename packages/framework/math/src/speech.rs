@@ -113,7 +113,9 @@ impl SpeechWriter<'_> {
                     self.prev_was_operand = true;
                 }
             }
-            MathNode::Frac { num, den, has_rule, .. } => {
+            MathNode::Frac {
+                num, den, has_rule, ..
+            } => {
                 if !*has_rule {
                     let simple = is_simple_atom(num) && is_simple_atom(den);
                     if !simple {
@@ -208,7 +210,11 @@ impl SpeechWriter<'_> {
                 upper,
                 ..
             } => {
-                let spoken_name = if name.is_empty() { symbol.as_str() } else { *name };
+                let spoken_name = if name.is_empty() {
+                    symbol.as_str()
+                } else {
+                    *name
+                };
                 self.push_word(spoken_name);
                 if let Some(lo) = lower {
                     self.push_word("from");
@@ -358,7 +364,9 @@ impl SpeechWriter<'_> {
     }
 
     fn write_delimited(&mut self, left: &str, right: &str, body: &MathNode) {
-        if let MathNode::Frac { has_rule: false, .. } = body
+        if let MathNode::Frac {
+            has_rule: false, ..
+        } = body
             && left == "("
             && right == ")"
         {
@@ -611,10 +619,8 @@ fn spoken_delimiter(delim: &str) -> &str {
 }
 
 fn is_postfix_or_close_op(op: &str) -> bool {
-    matches!(
-        op,
-        ")" | "]" | "}" | "⟩" | "⌋" | "⌉" | "!" | "°"
-    ) || (!op.is_empty() && op.chars().all(|c| c == '′'))
+    matches!(op, ")" | "]" | "}" | "⟩" | "⌋" | "⌉" | "!" | "°")
+        || (!op.is_empty() && op.chars().all(|c| c == '′'))
 }
 
 fn find_matching_paren(items: &[MathNode], open_idx: usize) -> Option<usize> {
@@ -628,8 +634,7 @@ fn find_matching_paren(items: &[MathNode], open_idx: usize) -> Option<usize> {
                     return Some(idx);
                 }
             }
-            MathNode::Script { base, .. }
-                if matches!(base.as_ref(), MathNode::Operator(op) if op == ")") =>
+            MathNode::Script { base, .. } if matches!(base.as_ref(), MathNode::Operator(op) if op == ")") =>
             {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {

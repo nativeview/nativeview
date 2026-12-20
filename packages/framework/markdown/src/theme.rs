@@ -44,5 +44,9 @@ pub const fn callout_tone(theme: &Theme, kind: CalloutKind) -> CalloutTone {
         CalloutKind::Danger => (s.danger, "DANGER", "×"),
         CalloutKind::Note => (s.accent, "NOTE", "•"),
     };
-    CalloutTone { colors, label, icon }
+    CalloutTone {
+        colors,
+        label,
+        icon,
+    }
 }

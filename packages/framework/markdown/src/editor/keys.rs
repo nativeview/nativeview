@@ -144,8 +144,8 @@ pub(crate) fn handle_key_down(
 #[cfg(test)]
 mod runtime_platform_shortcut_tests {
     use super::*;
-    use nativeview_interop::traits::{scoped_runtime_platform_os, PlatformOs};
-    use nativeview_style::{scoped_runtime_platform_kind, PlatformKind};
+    use nativeview_interop::traits::{PlatformOs, scoped_runtime_platform_os};
+    use nativeview_style::{PlatformKind, scoped_runtime_platform_kind};
 
     #[test]
     fn markdown_shortcut_modifier_resolves_from_runtime_platform() {

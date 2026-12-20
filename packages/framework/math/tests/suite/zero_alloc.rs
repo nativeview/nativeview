@@ -4,8 +4,9 @@ use std::hint::black_box;
 use std::sync::Mutex;
 
 use nativeview_math::{
-    layout_math, lookup_big_op, lookup_symbol, math_to_spoken_text_into, parse_math,
-    render_math_box_svg_into, spoken_for_glyph, validate_color, MathLayoutConfig, MathSvgConfig,
+    MathLayoutConfig, MathSvgConfig, layout_math, lookup_big_op, lookup_symbol,
+    math_to_spoken_text_into, parse_math, render_math_box_svg_into, spoken_for_glyph,
+    validate_color,
 };
 use nativeview_test_support::count_allocs;
 
@@ -48,7 +49,10 @@ fn symbol_lookups_and_warm_buffer_speech_svg_perform_zero_allocations() {
             black_box(validate_color("crimson"));
         }
     });
-    assert_eq!(lookup_allocs, 0, "symbol/color lookups must allocate 0 times");
+    assert_eq!(
+        lookup_allocs, 0,
+        "symbol/color lookups must allocate 0 times"
+    );
 
     let (speech_len, speech_allocs) = count_allocs(|| {
         math_to_spoken_text_into(&parsed.ast, &mut speech_buf);

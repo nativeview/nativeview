@@ -3,10 +3,10 @@
 mod commands;
 
 use crate::ast::{
-    DiagnosticSeverity, LimitsMode, MathDiagnostic, MathNode, MathSpace, ParseResult,
-    MAX_INPUT_BYTES, MAX_MATH_DEPTH,
+    DiagnosticSeverity, LimitsMode, MAX_INPUT_BYTES, MAX_MATH_DEPTH, MathDiagnostic, MathNode,
+    MathSpace, ParseResult,
 };
-use crate::lexer::{tokenize, Token, TokenKind};
+use crate::lexer::{Token, TokenKind, tokenize};
 use crate::symbols::lookup_named_function;
 
 /// Parses a LaTeX mathematical expression into a structured [`MathNode`] AST.
@@ -120,8 +120,9 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn peek_offset(&self) -> usize {
-        self.peek()
-            .map_or(self.input.len(), |t| t.offset.saturating_add(self.num_offset))
+        self.peek().map_or(self.input.len(), |t| {
+            t.offset.saturating_add(self.num_offset)
+        })
     }
 
     pub(super) fn bump(&mut self) -> Option<&Token<'a>> {
@@ -210,12 +211,12 @@ impl<'a> Parser<'a> {
                         let color_off = tok.offset;
                         self.bump();
                         let raw_color = self.read_raw_brace_arg().unwrap_or_default();
-                        let body = if matches!(self.peek().map(|t| &t.kind), Some(TokenKind::LBrace))
-                        {
-                            self.parse_atom()
-                        } else {
-                            self.parse_sequence(stop)
-                        };
+                        let body =
+                            if matches!(self.peek().map(|t| &t.kind), Some(TokenKind::LBrace)) {
+                                self.parse_atom()
+                            } else {
+                                self.parse_sequence(stop)
+                            };
                         items.push(self.wrap_color(color_off, raw_color, body));
                         continue;
                     }

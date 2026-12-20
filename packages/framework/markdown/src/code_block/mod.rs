@@ -20,8 +20,8 @@ use nativeview_tables::tables::{
 };
 use nativeview_ui::{Separator, use_theme};
 use nativeview_view::{
-    AnyView, AriaProps, Match, Node, Prop, ScrollProps, Show, Text, View, component,
-    use_style_env, use_theme_values,
+    AnyView, AriaProps, Match, Node, Prop, ScrollProps, Show, Text, View, component, use_style_env,
+    use_theme_values,
 };
 
 use crate::host::{MarkdownHostContext, test_id_prefix, try_use_markdown_host_context};
@@ -174,11 +174,10 @@ pub fn HighlightedCodeView(
             }))
     });
 
-    let body_view: AnyView = if lines.is_empty() {
-        AnyView::new(
-            Node::new()
-                .style(TypedStyle::new().padding_x(14.0))
-                .child(Text(code).style(move || {
+    let body_view: AnyView =
+        if lines.is_empty() {
+            AnyView::new(Node::new().style(TypedStyle::new().padding_x(14.0)).child(
+                Text(code).style(move || {
                     let theme = use_theme();
                     TypedStyle::new()
                         .font_size(theme.typography.code.size)
@@ -186,57 +185,57 @@ pub fn HighlightedCodeView(
                         .white_space(WhiteSpace::Pre)
                         .color(theme.syntax.plain)
                         .user_select(selectable.user_select())
-                })),
-        )
-    } else {
-        let body = CodeLines {
-            gutter_digits: lines
-                .iter()
-                .map(|l| l.line_no)
-                .max()
-                .unwrap_or(0)
-                .to_string()
-                .len(),
-            line_numbers: display_line_numbers,
-            selectable,
-            prefix,
+                }),
+            ))
+        } else {
+            let body = CodeLines {
+                gutter_digits: lines
+                    .iter()
+                    .map(|l| l.line_no)
+                    .max()
+                    .unwrap_or(0)
+                    .to_string()
+                    .len(),
+                line_numbers: display_line_numbers,
+                selectable,
+                prefix,
+            };
+            // Single theme + host-reference reactive boundary per code block: resolves syntax palette
+            // and slot styles once, then emits static-styled lines and token runs (0 per-token effects).
+            let host_for_refs =
+                host_for_refs.filter(|_| lang.as_deref().is_some_and(|l| !l.trim().is_empty()));
+            let host_for_key = host_for_refs.clone();
+            let styles_for_key = styles.clone();
+            let styles_for_render = styles.clone();
+            AnyView::new(Match::new(
+                move || CodeLinesKey {
+                    theme: use_theme(),
+                    tv: use_theme_values(),
+                    env: use_style_env(),
+                    styles_ptr: styles_for_key.with(|s| core::ptr::from_ref(s) as usize),
+                    host_rev: host_for_key
+                        .as_ref()
+                        .map_or(0, MarkdownHostContext::inline_code_revision),
+                },
+                move |key: &CodeLinesKey| {
+                    let resolved = styles_for_render.with(|s| {
+                        ResolvedCodeLineStyles::resolve(
+                            s,
+                            &key.theme,
+                            &key.tv,
+                            &key.env,
+                            body.gutter_digits,
+                            body.selectable,
+                        )
+                    });
+                    let refs = host_for_refs
+                        .as_ref()
+                        .map(|h| h.code_references(lang.as_deref(), &highlighted_source(&lines)))
+                        .unwrap_or_default();
+                    body.render(&lines, &refs, &resolved)
+                },
+            ))
         };
-        // Single theme + host-reference reactive boundary per code block: resolves syntax palette
-        // and slot styles once, then emits static-styled lines and token runs (0 per-token effects).
-        let host_for_refs =
-            host_for_refs.filter(|_| lang.as_deref().is_some_and(|l| !l.trim().is_empty()));
-        let host_for_key = host_for_refs.clone();
-        let styles_for_key = styles.clone();
-        let styles_for_render = styles.clone();
-        AnyView::new(Match::new(
-            move || CodeLinesKey {
-                theme: use_theme(),
-                tv: use_theme_values(),
-                env: use_style_env(),
-                styles_ptr: styles_for_key.with(|s| core::ptr::from_ref(s) as usize),
-                host_rev: host_for_key
-                    .as_ref()
-                    .map_or(0, MarkdownHostContext::inline_code_revision),
-            },
-            move |key: &CodeLinesKey| {
-                let resolved = styles_for_render.with(|s| {
-                    ResolvedCodeLineStyles::resolve(
-                        s,
-                        &key.theme,
-                        &key.tv,
-                        &key.env,
-                        body.gutter_digits,
-                        body.selectable,
-                    )
-                });
-                let refs = host_for_refs
-                    .as_ref()
-                    .map(|h| h.code_references(lang.as_deref(), &highlighted_source(&lines)))
-                    .unwrap_or_default();
-                body.render(&lines, &refs, &resolved)
-            },
-        ))
-    };
 
     Node::new()
         .test_id(frame_tid)

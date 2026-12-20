@@ -251,7 +251,11 @@ fn find_double_delim(bytes: &[u8], start: usize, delim: u8) -> Option<usize> {
     }
     let mut j = start;
     while j + 1 < len {
-        if bytes[j] == delim && bytes[j + 1] == delim && j > start && !bytes[j - 1].is_ascii_whitespace() {
+        if bytes[j] == delim
+            && bytes[j + 1] == delim
+            && j > start
+            && !bytes[j - 1].is_ascii_whitespace()
+        {
             return Some(j);
         }
         j += 1;
@@ -397,9 +401,12 @@ fn highlight_block_and_inline_line(
             let title_start = hashes + 1;
             if title_start < len {
                 out.push(
-                    TextInputSpan::new((line_start + title_start) as u32, (line_start + len) as u32)
-                        .with_color(theme.status.accent.text)
-                        .with_font_weight(700),
+                    TextInputSpan::new(
+                        (line_start + title_start) as u32,
+                        (line_start + len) as u32,
+                    )
+                    .with_color(theme.status.accent.text)
+                    .with_font_weight(700),
                 );
             }
             return;
@@ -422,9 +429,12 @@ fn highlight_block_and_inline_line(
         let marker_end = line[..q].trim_end().len();
         if marker_end > indent {
             out.push(
-                TextInputSpan::new((line_start + indent) as u32, (line_start + marker_end) as u32)
-                    .with_color(theme.status.accent.solid)
-                    .with_font_weight(700),
+                TextInputSpan::new(
+                    (line_start + indent) as u32,
+                    (line_start + marker_end) as u32,
+                )
+                .with_color(theme.status.accent.solid)
+                .with_font_weight(700),
             );
         }
         if q < len {
@@ -434,14 +444,15 @@ fn highlight_block_and_inline_line(
     }
 
     // 3. Unordered / task list marker: `- `, `* `, `+ `, `- [ ] `, `- [x] `
-    if indent + 1 < len
-        && matches!(bytes[indent], b'-' | b'*' | b'+')
-        && bytes[indent + 1] == b' '
+    if indent + 1 < len && matches!(bytes[indent], b'-' | b'*' | b'+') && bytes[indent + 1] == b' '
     {
         out.push(
-            TextInputSpan::new((line_start + indent) as u32, (line_start + indent + 1) as u32)
-                .with_color(theme.status.accent.text)
-                .with_font_weight(700),
+            TextInputSpan::new(
+                (line_start + indent) as u32,
+                (line_start + indent + 1) as u32,
+            )
+            .with_color(theme.status.accent.text)
+            .with_font_weight(700),
         );
         let mut body_start = indent + 2;
         if body_start + 3 <= len
@@ -458,10 +469,13 @@ fn highlight_block_and_inline_line(
                 theme.text.tertiary
             };
             out.push(
-                TextInputSpan::new((line_start + body_start) as u32, (line_start + box_end) as u32)
-                    .with_color(color)
-                    .with_font_weight(700)
-                    .monospace(),
+                TextInputSpan::new(
+                    (line_start + body_start) as u32,
+                    (line_start + box_end) as u32,
+                )
+                .with_color(color)
+                .with_font_weight(700)
+                .monospace(),
             );
             body_start = (box_end + 1).min(len);
         }
@@ -480,9 +494,12 @@ fn highlight_block_and_inline_line(
         if d + 1 < len && matches!(bytes[d], b'.' | b')') && bytes[d + 1] == b' ' {
             let marker_end = d + 1;
             out.push(
-                TextInputSpan::new((line_start + indent) as u32, (line_start + marker_end) as u32)
-                    .with_color(theme.status.accent.text)
-                    .with_font_weight(700),
+                TextInputSpan::new(
+                    (line_start + indent) as u32,
+                    (line_start + marker_end) as u32,
+                )
+                .with_color(theme.status.accent.text)
+                .with_font_weight(700),
             );
             let body_start = d + 2;
             if body_start < len {

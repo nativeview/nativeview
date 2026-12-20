@@ -107,7 +107,10 @@ fn link_labels_hold_images_and_code_and_destinations_balance_parentheses() {
 
     let rust = "see [Rust](https://en.wikipedia.org/wiki/Rust_(programming_language)) now";
     assert!(at(rust, "Rust").link);
-    assert!(at(rust, "language").link, "caret inside the inner parentheses");
+    assert!(
+        at(rust, "language").link,
+        "caret inside the inner parentheses"
+    );
     assert!(!at(rust, "now").link, "the link ends at the outer `)`");
     let off = apply_markdown_format(rust, caret(rust.find("Rust").unwrap() + 1), A::Link);
     assert_eq!(off.text, "see Rust now");
@@ -133,7 +136,10 @@ fn link_labels_hold_images_and_code_and_destinations_balance_parentheses() {
 fn emphasis_openers_beyond_the_stack_evict_the_oldest_and_long_backtick_runs_pair_exactly() {
     for n in [32, 40, 200] {
         let t = format!("{}**bold**", "*a ".repeat(n));
-        assert!(at(&t, "bold").bold, "{n} unclosed openers before `**bold**`");
+        assert!(
+            at(&t, "bold").bold,
+            "{n} unclosed openers before `**bold**`"
+        );
     }
     let t = format!("{}*it*", "_x ".repeat(100));
     assert!(at(&t, "it*").italic);

@@ -4,16 +4,16 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
-use nativeview_math::{math_view, MathDisplayMode, MathRenderMode, MathView, MathViewProps};
+use nativeview_math::{MathDisplayMode, MathRenderMode, MathView, MathViewProps, math_view};
 use nativeview_reactive::Signal;
 use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{
-    register_core_tables, Accessibility, AlignSelf, AriaRole, Direction, Layout, TextContent,
-    Typography,
+    Accessibility, AlignSelf, AriaRole, Direction, Layout, TextContent, Typography,
+    register_core_tables,
 };
-use nativeview_view::{view, Node, ReactiveSurface};
+use nativeview_view::{Node, ReactiveSurface, view};
 
 #[test]
 fn math_view_mounts_and_sets_accessible_spoken_label() {
@@ -39,7 +39,10 @@ fn math_view_mounts_and_sets_accessible_spoken_label() {
                 && a.label().contains("square root of b squared minus 4 a c")
         })
     });
-    assert!(img_node.is_some(), "expected visible AriaRole::Image root with spoken math label");
+    assert!(
+        img_node.is_some(),
+        "expected visible AriaRole::Image root with spoken math label"
+    );
 
     let hidden_wrapper = store.live_nodes().find(|&id| {
         store
@@ -81,7 +84,10 @@ fn math_view_mounts_and_sets_accessible_spoken_label() {
             .try_row::<TextContent>(id)
             .is_some_and(|t| t.text().contains('√') || t.text().contains('±'))
     });
-    assert!(has_radical_text, "expected native text nodes for rendered equation");
+    assert!(
+        has_radical_text,
+        "expected native text nodes for rendered equation"
+    );
 }
 
 #[test]
@@ -167,13 +173,19 @@ fn math_view_renders_big_ops_accents_styles_colors_and_cases() {
 
     let store = surface.store();
     assert!(store.live_nodes().any(|id| {
-        store.try_row::<TextContent>(id).is_some_and(|t| t.text().contains('∑'))
+        store
+            .try_row::<TextContent>(id)
+            .is_some_and(|t| t.text().contains('∑'))
     }));
     assert!(store.live_nodes().any(|id| {
-        store.try_row::<TextContent>(id).is_some_and(|t| t.text().contains('∫'))
+        store
+            .try_row::<TextContent>(id)
+            .is_some_and(|t| t.text().contains('∫'))
     }));
     assert!(store.live_nodes().any(|id| {
-        store.try_row::<TextContent>(id).is_some_and(|t| t.text().contains('ℝ'))
+        store
+            .try_row::<TextContent>(id)
+            .is_some_and(|t| t.text().contains('ℝ'))
     }));
 }
 
@@ -277,15 +289,20 @@ fn math_view_compact_mode_script_alignment_currentcolor_and_matrix_columns() {
     matrix_surface.reconcile(FrameId(1));
     let mstore = matrix_surface.store();
     let cell_min_width_for = |target: &str| {
-        let text_id = mstore
-            .live_nodes()
-            .find(|&id| mstore.try_row::<TextContent>(id).is_some_and(|t| t.text() == target))?;
+        let text_id = mstore.live_nodes().find(|&id| {
+            mstore
+                .try_row::<TextContent>(id)
+                .is_some_and(|t| t.text() == target)
+        })?;
         let cell_id = mstore.parent(text_id)?;
         mstore.try_row::<Layout>(cell_id).map(|l| l.min_width())
     };
     let w_100 = cell_min_width_for("100");
     let w_1 = cell_min_width_for("1");
-    assert!(w_100.is_some() && w_100 == w_1, "matrix col 0 min_widths must match: {w_100:?} vs {w_1:?}");
+    assert!(
+        w_100.is_some() && w_100 == w_1,
+        "matrix col 0 min_widths must match: {w_100:?} vs {w_1:?}"
+    );
 }
 
 #[test]

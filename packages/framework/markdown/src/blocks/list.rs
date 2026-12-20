@@ -7,7 +7,7 @@
 use nativeview_mdx::{Block, ListItem};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, ListStyleType, UserSelect};
-use nativeview_ui::{use_theme, Checkbox, CheckboxState};
+use nativeview_ui::{Checkbox, CheckboxState, use_theme};
 use nativeview_view::{AnyView, AriaProps, ListMarker, Node, View, component};
 
 use super::BlocksView;
@@ -52,7 +52,11 @@ pub(super) fn ListView(
                     .checked(CheckboxState::from(is_checked))
                     .accessibility_label(task_label(&item))
                     .disabled(!interactive)
-                    .nv_style(TypedStyle::new().flex_shrink(0.0).user_select(UserSelect::None));
+                    .nv_style(
+                        TypedStyle::new()
+                            .flex_shrink(0.0)
+                            .user_select(UserSelect::None),
+                    );
                 if interactive && let Some(index) = task_index {
                     cb = cb
                         .test_id(format!("{prefix}-task-checkbox-{index}"))
@@ -81,11 +85,22 @@ pub(super) fn ListView(
                 // A task shows its checkbox, not a marker.
                 li = li.style(TypedStyle::new().list_style_type(ListStyleType::None));
             }
-            AnyView::new(li.children(checkbox).child(
-                Node::new()
-                    .style(TypedStyle::new().flex_grow(1.0).min_width_px(0.0).flex_col().gap(6.0))
-                    .child(BlocksView::new(item.blocks, format!("{scope_prefix}-li-{idx}")).task_base(body_base)),
-            ))
+            AnyView::new(
+                li.children(checkbox).child(
+                    Node::new()
+                        .style(
+                            TypedStyle::new()
+                                .flex_grow(1.0)
+                                .min_width_px(0.0)
+                                .flex_col()
+                                .gap(6.0),
+                        )
+                        .child(
+                            BlocksView::new(item.blocks, format!("{scope_prefix}-li-{idx}"))
+                                .task_base(body_base),
+                        ),
+                ),
+            )
         })
         .collect();
 
@@ -101,7 +116,11 @@ pub(super) fn ListView(
         .class(prose.class(|s| &s.slots.list))
         .style(move || {
             TypedStyle::new()
-                .list_style_type(if ordered { ListStyleType::Decimal } else { ListStyleType::Disc })
+                .list_style_type(if ordered {
+                    ListStyleType::Decimal
+                } else {
+                    ListStyleType::Disc
+                })
                 .marker_color(use_theme().status.accent.text)
         })
         .children(item_views)

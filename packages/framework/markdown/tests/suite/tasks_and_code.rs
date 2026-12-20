@@ -138,8 +138,17 @@ fn tasks_are_read_only_checkboxes_without_on_toggle_task() {
     assert_eq!(checkboxes.len(), 6, "one read-only checkbox per task");
     for cb in checkboxes {
         let inter = store.try_row::<Interaction>(cb);
-        assert!(inter.is_some_and(|i| i.disabled()), "static tasks cannot be toggled");
-        assert!(store.try_row::<Accessibility>(cb).unwrap().checked().is_some());
+        assert!(
+            inter.is_some_and(|i| i.disabled()),
+            "static tasks cannot be toggled"
+        );
+        assert!(
+            store
+                .try_row::<Accessibility>(cb)
+                .unwrap()
+                .checked()
+                .is_some()
+        );
     }
     // Every item keeps its engine marker; tasks switch it off (`list-none`), bullets keep it.
     let items = by_slot(store, "md-list-item");
@@ -148,7 +157,11 @@ fn tasks_are_read_only_checkboxes_without_on_toggle_task() {
         .iter()
         .map(|&li| {
             let marker = store.children(li)[0];
-            assert!(store.try_row::<DebugId>(marker).is_some_and(|d| d.slot() == "md-list-marker"));
+            assert!(
+                store
+                    .try_row::<DebugId>(marker)
+                    .is_some_and(|d| d.slot() == "md-list-marker")
+            );
             assert_eq!(own_user_select(store, marker), UserSelect::None);
             store.try_row::<Typography>(li).map(|t| t.list_style_type())
         })
@@ -364,4 +377,3 @@ impl Default for AppConfig {
         "non-web-dom build must emit 0 HtmlDataAttrs rows"
     );
 }
-

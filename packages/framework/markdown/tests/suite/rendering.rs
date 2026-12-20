@@ -1,23 +1,23 @@
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_markdown::{
-    syntax_color, AmbientCodeHighlighter, MarkdownCallbacks, MarkdownLinkContext, MarkdownView,
-    StreamingMarkdownHandle, StreamingMarkdownView,
+    AmbientCodeHighlighter, MarkdownCallbacks, MarkdownLinkContext, MarkdownView,
+    StreamingMarkdownHandle, StreamingMarkdownView, syntax_color,
 };
 use nativeview_mdx::{
-    highlight_lines_from_tokens, Block, CodeHighlighter, HighlightLine, HighlightTokenRef,
-    MdxTokenKind,
+    Block, CodeHighlighter, HighlightLine, HighlightTokenRef, MdxTokenKind,
+    highlight_lines_from_tokens,
 };
 use nativeview_store::NodeStore;
+use nativeview_tables::TestIdExt;
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{Direction, Layout, TextContent, Typography};
-use nativeview_tables::TestIdExt;
-use nativeview_test_support::text::{subtree_texts, TextScope};
+use nativeview_test_support::text::{TextScope, subtree_texts};
 use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
 use nativeview_view::{AnyView, Node, ReactiveSurface, Text};
 
@@ -140,14 +140,22 @@ Works outside DocsShell.
     surface
         .commit_to(FrameId(2), &mut backend)
         .expect("commit after copy");
-    assert_eq!(copied_code.borrow().as_slice(), &["fn hello() -> u32 { 42 }"]);
-    assert!(subtree_texts(surface.store(), NodeId::ROOT, TextScope::All)
-        .join("\n")
-        .contains("✓ Copied"));
+    assert_eq!(
+        copied_code.borrow().as_slice(),
+        &["fn hello() -> u32 { 42 }"]
+    );
+    assert!(
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All)
+            .join("\n")
+            .contains("✓ Copied")
+    );
 
     let link_node = find_link_node(surface.store(), "https://nativeview.org");
     press_node(&mut surface, link_node);
-    assert_eq!(clicked_links.borrow().as_slice(), &["https://nativeview.org"]);
+    assert_eq!(
+        clicked_links.borrow().as_slice(),
+        &["https://nativeview.org"]
+    );
 }
 
 #[test]
@@ -165,7 +173,9 @@ fn streaming_markdown_view_updates_tail_without_rebuilding_committed_prefix() {
     });
 
     let mut backend = HeadlessBackend::new();
-    surface.commit_to(FrameId(1), &mut backend).expect("frame 1");
+    surface
+        .commit_to(FrameId(1), &mut backend)
+        .expect("frame 1");
 
     let stream_root = surface
         .store()
@@ -183,10 +193,14 @@ fn streaming_markdown_view_updates_tail_without_rebuilding_committed_prefix() {
     let d1 = handle.push_chunk("# AI Answer\n");
     assert_eq!(d1.committed_range, 0..1);
     assert_eq!(handle.committed_revision(), 1);
-    surface.commit_to(FrameId(2), &mut backend).expect("frame 2");
-    assert!(subtree_texts(surface.store(), NodeId::ROOT, TextScope::All)
-        .join("\n")
-        .contains("AI Answer"));
+    surface
+        .commit_to(FrameId(2), &mut backend)
+        .expect("frame 2");
+    assert!(
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All)
+            .join("\n")
+            .contains("AI Answer")
+    );
 
     let rev_before = handle.committed_revision();
     let tail_before = handle.tail_revision();
@@ -197,7 +211,9 @@ fn streaming_markdown_view_updates_tail_without_rebuilding_committed_prefix() {
     assert_eq!(handle.committed_len(), 1);
     assert_eq!(handle.tail_len(), 1);
 
-    surface.commit_to(FrameId(3), &mut backend).expect("frame 3");
+    surface
+        .commit_to(FrameId(3), &mut backend)
+        .expect("frame 3");
     let mid_text = subtree_texts(surface.store(), NodeId::ROOT, TextScope::All).join("\n");
     assert!(mid_text.contains("Streaming "));
     assert!(mid_text.contains("fast tokens"));
@@ -206,10 +222,14 @@ fn streaming_markdown_view_updates_tail_without_rebuilding_committed_prefix() {
     let _ = handle.finish();
     assert_eq!(handle.committed_len(), 2);
     assert_eq!(handle.tail_len(), 0);
-    surface.commit_to(FrameId(4), &mut backend).expect("frame 4");
-    assert!(subtree_texts(surface.store(), NodeId::ROOT, TextScope::All)
-        .join("\n")
-        .contains("done."));
+    surface
+        .commit_to(FrameId(4), &mut backend)
+        .expect("frame 4");
+    assert!(
+        subtree_texts(surface.store(), NodeId::ROOT, TextScope::All)
+            .join("\n")
+            .contains("done.")
+    );
 
     handle.reset();
     assert_eq!(handle.committed_len(), 0);
@@ -276,9 +296,15 @@ fn markdown_view_supports_rtl_dynamic_type_scaling_and_link_context_menu() {
     let scaled_body_px = find_text_font_size(rtl_surface.store(), "Read ");
     let scaled_code_px = find_text_font_size(rtl_surface.store(), "inline_code");
     assert!(scaled_heading_px > base_heading_px);
-    assert_eq!(scaled_heading_px, scaled_theme.typography.heading.size.round());
+    assert_eq!(
+        scaled_heading_px,
+        scaled_theme.typography.heading.size.round()
+    );
     assert!(scaled_body_px > base_body_px);
-    assert_eq!(scaled_body_px, scaled_theme.typography.docs_body.size.round());
+    assert_eq!(
+        scaled_body_px,
+        scaled_theme.typography.docs_body.size.round()
+    );
     assert!(scaled_code_px > base_code_px);
 
     let link_node = find_link_node(rtl_surface.store(), "https://nativeview.org/guide");

@@ -57,13 +57,19 @@ pub(crate) fn visit_tasks(blocks: &[Block], demo_fallback: bool, f: &mut impl Fn
                 }
             }
             Block::Directive(DirectiveBlock::Tabs { items, .. }) => {
-                items.iter().for_each(|i| visit_tasks(&i.blocks, demo_fallback, f));
+                items
+                    .iter()
+                    .for_each(|i| visit_tasks(&i.blocks, demo_fallback, f));
             }
             Block::Directive(DirectiveBlock::Steps { items, .. }) => {
-                items.iter().for_each(|i| visit_tasks(&i.blocks, demo_fallback, f));
+                items
+                    .iter()
+                    .for_each(|i| visit_tasks(&i.blocks, demo_fallback, f));
             }
             Block::Directive(DirectiveBlock::Cards { items, .. }) => {
-                items.iter().for_each(|i| visit_tasks(&i.blocks, demo_fallback, f));
+                items
+                    .iter()
+                    .for_each(|i| visit_tasks(&i.blocks, demo_fallback, f));
             }
             Block::Component(comp) => rendered_component_children(comp, demo_fallback)
                 .into_iter()

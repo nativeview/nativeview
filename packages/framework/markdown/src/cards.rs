@@ -4,15 +4,15 @@
 use nativeview_abi::FlexAlign;
 use nativeview_mdx::CardItem;
 use nativeview_style::TypedStyle;
+use nativeview_tables::StylePatchExt;
 use nativeview_tables::layout_ext::{GridSingleTrack, GridTrack, GridTrackUnit};
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, CursorKind, OverflowWrap};
-use nativeview_tables::StylePatchExt;
 use nativeview_ui::{hover_bg, link_href_modifier, use_theme};
-use nativeview_view::{component, AnyView, AriaProps, Node, Text, View};
+use nativeview_view::{AnyView, AriaProps, Node, Text, View, component};
 
-use crate::blocks::tasks::task_offsets;
 use crate::blocks::BlocksView;
+use crate::blocks::tasks::task_offsets;
 use crate::host::{resolve_safe_link, test_id_prefix, try_use_markdown_host_context};
 use crate::html::{focusable_mod, html_hard_nav_mod, on_enter};
 use crate::view::dispatch_markdown_link;

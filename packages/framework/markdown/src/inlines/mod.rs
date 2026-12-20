@@ -79,10 +79,7 @@ fn needs_prose_slots(inline: &Inline) -> bool {
         Inline::Strong(c) | Inline::Emphasis(c) | Inline::Strikethrough(c) => {
             c.iter().any(needs_prose_slots)
         }
-        Inline::Text(_)
-        | Inline::HardBreak
-        | Inline::Math(_)
-        | Inline::InlineComponent(_) => false,
+        Inline::Text(_) | Inline::HardBreak | Inline::Math(_) | Inline::InlineComponent(_) => false,
     }
 }
 

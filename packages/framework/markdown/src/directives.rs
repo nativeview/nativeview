@@ -3,20 +3,18 @@
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_island::IslandTrigger;
 use nativeview_mdx::{Block, CalloutKind, DirectiveBlock, StepItem, TabItem};
-use nativeview_reactive::{provide_context, LocalSignal};
+use nativeview_reactive::{LocalSignal, provide_context};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, FlexWrap, UserSelect};
-use nativeview_ui::{
-    use_theme, TabList, TabPanel, TabTrigger, TabsRoot,
-};
-use nativeview_view::{component, AnyView, AriaProps, Node, Prop, Text, View};
+use nativeview_ui::{TabList, TabPanel, TabTrigger, TabsRoot, use_theme};
+use nativeview_view::{AnyView, AriaProps, Node, Prop, Text, View, component};
 
-use crate::blocks::tasks::task_offsets;
 use crate::blocks::BlocksView;
-use crate::cards::{card_columns, CardsGridView};
+use crate::blocks::tasks::task_offsets;
+use crate::cards::{CardsGridView, card_columns};
 use crate::host::{test_id_prefix, try_use_markdown_host_context};
 use crate::html::html_data_attrs_static;
-use crate::recipes::{callout_styles, CalloutSlots};
+use crate::recipes::{CalloutSlots, callout_styles};
 use crate::theme::callout_tone;
 use crate::view::try_use_markdown_callbacks;
 
@@ -58,13 +56,15 @@ pub(crate) fn render_demo_block(
     let heading = title.unwrap_or_else(|| format!("Live Demo: {id}"));
     let body: AnyView = if fallback_blocks.is_empty() {
         AnyView::new(
-            Text(format!("Interactive demo '{id}' requires a registered host demo provider."))
-                .style(move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .font_size(theme.typography.ui.size)
-                        .color(theme.text.secondary)
-                }),
+            Text(format!(
+                "Interactive demo '{id}' requires a registered host demo provider."
+            ))
+            .style(move || {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .font_size(theme.typography.ui.size)
+                    .color(theme.text.secondary)
+            }),
         )
     } else {
         AnyView::new(
@@ -76,7 +76,11 @@ pub(crate) fn render_demo_block(
     AnyView::new(
         Node::new()
             .test_id(format!("{}-demo-{id}", test_id_prefix()))
-            .aria(AriaProps::new().role(AriaRole::Region).label(heading.clone()))
+            .aria(
+                AriaProps::new()
+                    .role(AriaRole::Region)
+                    .label(heading.clone()),
+            )
             .style(move || {
                 let theme = use_theme();
                 TypedStyle::new()
