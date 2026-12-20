@@ -1,13 +1,13 @@
 //! TeX command, delimiter, accent, style, color, and matrix environment parsers.
 
 use crate::ast::{
-    AccentKind, LimitsMode, MathDisplayMode, MathFontStyle, MathNode, MathSpace, MatrixEnv,
-    MAX_MATRIX_COLS, MAX_MATRIX_ROWS,
+    AccentKind, LimitsMode, MAX_MATRIX_COLS, MAX_MATRIX_ROWS, MathDisplayMode, MathFontStyle,
+    MathNode, MathSpace, MatrixEnv,
 };
 use crate::lexer::TokenKind;
 use crate::symbols::{
-    lookup_big_op, lookup_named_function, lookup_symbol, resolve_delimiter, validate_color,
-    SymbolKind,
+    SymbolKind, lookup_big_op, lookup_named_function, lookup_symbol, resolve_delimiter,
+    validate_color,
 };
 
 use super::{Parser, StopAt};
@@ -41,6 +41,27 @@ impl<'a> Parser<'a> {
             "mathit" | "it" => self.parse_styled(MathFontStyle::Italic),
             "mathcal" | "cal" => self.parse_styled(MathFontStyle::Calligraphic),
             "mathbb" | "Bbb" => self.parse_styled(MathFontStyle::BlackboardBold),
+            "mathfrak" | "frak" => self.parse_styled(MathFontStyle::Fraktur),
+            "pmod" => {
+                if !self.enter_depth() {
+                    return MathNode::Row(Vec::new());
+                }
+                let arg = self.parse_single_arg();
+                self.leave_depth();
+                MathNode::Row(vec![
+                    MathNode::Space(MathSpace::Medium),
+                    MathNode::Operator("(".to_owned()),
+                    MathNode::Text("mod".to_owned()),
+                    MathNode::Space(MathSpace::Thin),
+                    arg,
+                    MathNode::Operator(")".to_owned()),
+                ])
+            }
+            "bmod" => MathNode::Row(vec![
+                MathNode::Space(MathSpace::Thin),
+                MathNode::Text("mod".to_owned()),
+                MathNode::Space(MathSpace::Thin),
+            ]),
             "mathsf" | "sf" => self.parse_styled(MathFontStyle::SansSerif),
             "mathtt" | "tt" => self.parse_styled(MathFontStyle::Monospace),
             "boldsymbol" | "bm" => self.parse_styled(MathFontStyle::BoldItalic),
@@ -145,7 +166,11 @@ impl<'a> Parser<'a> {
         self.wrap_color(offset, raw_color, body)
     }
 
-    fn parse_frac(&mut self, display_override: Option<MathDisplayMode>, has_rule: bool) -> MathNode {
+    fn parse_frac(
+        &mut self,
+        display_override: Option<MathDisplayMode>,
+        has_rule: bool,
+    ) -> MathNode {
         if !self.enter_depth() {
             return MathNode::Row(Vec::new());
         }
@@ -203,7 +228,10 @@ impl<'a> Parser<'a> {
             String::new()
         });
         let body = self.parse_sequence(StopAt::RightCmd);
-        let right = if matches!(self.peek().map(|t| &t.kind), Some(TokenKind::Command("right"))) {
+        let right = if matches!(
+            self.peek().map(|t| &t.kind),
+            Some(TokenKind::Command("right"))
+        ) {
             let right_off = self.peek_offset();
             self.bump();
             self.parse_delimiter_token().unwrap_or_else(|| {
@@ -270,7 +298,12 @@ impl<'a> Parser<'a> {
         }
     }
 
-    pub(super) fn wrap_color(&mut self, offset: usize, raw_color: String, body: MathNode) -> MathNode {
+    pub(super) fn wrap_color(
+        &mut self,
+        offset: usize,
+        raw_color: String,
+        body: MathNode,
+    ) -> MathNode {
         let trimmed = raw_color.trim();
         if validate_color(trimmed) {
             MathNode::Colored {
@@ -301,7 +334,10 @@ impl<'a> Parser<'a> {
         };
 
         if !self.enter_depth() {
-            return MathNode::Matrix { env, rows: Vec::new() };
+            return MathNode::Matrix {
+                env,
+                rows: Vec::new(),
+            };
         }
 
         if env_name == "array" && matches!(self.peek().map(|t| &t.kind), Some(TokenKind::LBrace)) {
