@@ -98,6 +98,37 @@ impl SemanticColorSlot {
         }
     }
 
+    /// Raw 16-bit packed representation of this slot (for `WordOpKind::SemanticColor`).
+    #[inline(always)]
+    pub const fn raw(self) -> u16 {
+        self.0
+    }
+
+    /// Reconstructs a [`SemanticColorSlot`] from its raw 16-bit encoding, returning `None` if the
+    /// bits are non-canonical (invalid role index or non-zero alpha byte without `SLOT_ALPHA_FLAG`).
+    #[inline(always)]
+    pub const fn from_raw(raw: u16) -> Option<Self> {
+        if raw == SLOT_NONE_RAW {
+            return Some(Self::NONE);
+        }
+        Self::from_bound_raw(raw)
+    }
+
+    /// Reconstructs a bound (`is_some() == true`) [`SemanticColorSlot`] from its raw 16-bit
+    /// encoding, rejecting [`Self::NONE`], out-of-range roles, and non-zero upper bytes when no
+    /// alpha multiplier flag is set.
+    #[inline(always)]
+    pub const fn from_bound_raw(raw: u16) -> Option<Self> {
+        let idx = (raw & SLOT_ROLE_MASK) as usize;
+        if idx >= SEMANTIC_COLOR_COUNT {
+            return None;
+        }
+        if (raw & SLOT_ALPHA_FLAG) == 0 && (raw >> 8) != 0 {
+            return None;
+        }
+        Some(Self(raw))
+    }
+
     /// Returns `true` when this slot is unbound.
     #[inline]
     pub const fn is_none(self) -> bool {

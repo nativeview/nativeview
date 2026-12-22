@@ -558,6 +558,18 @@ impl NodeStore {
         self.resources.get::<R>(id)
     }
 
+    /// Zero-copy UTF-8 lookup for a [`crate::TextRes`] resource id (returns `""` if `id` is
+    /// `ResourceId::NONE`, stale, or not a `TextRes`).
+    #[inline]
+    pub fn text_res(&self, id: ResourceId) -> &str {
+        if id.is_none() {
+            return "";
+        }
+        self.resources
+            .get::<crate::resource::TextRes>(id)
+            .map_or("", |v| v.as_str())
+    }
+
     /// Descriptor of a compiled/static table slot used in this store.
     #[inline]
     pub fn table_desc(&self, slot: TableSlot) -> Option<&'static TableDesc> {

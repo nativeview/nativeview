@@ -15,16 +15,19 @@
 //!     table_key_hi: u32
 //!     op_count: u32 (1..=MAX_TABLE_WORDS)
 //!     For each op (strictly ascending word_idx < 32):
-//!         word_and_flags: u32  // bits 0..16 = word_idx, bits 16..32 = flags (0=scalar, 1=resource)
-//!         clear_mask: u32      // non-zero; u32::MAX when flags == WORD_OP_RESOURCE
-//!         set_bits: u32        // invariant: (set_bits & !clear_mask) == 0
+//!         word_and_flags: u32  // bits 0..16 = word_idx, bits 16..32 = flags (0=scalar, 1=resource, 2=semantic_color)
+//!         clear_mask: u32      // non-zero; u32::MAX when flags == WORD_OP_RESOURCE or WORD_OP_SEMANTIC_COLOR
+//!         set_bits: u32        // invariant: (set_bits & !clear_mask) == 0; packed SemanticColorSlot when flags == WORD_OP_SEMANTIC_COLOR
 //! ```
 
+use nativeview_abi::ColorRgba;
 use nativeview_abi::table::{TableKey, Word, MAX_TABLE_WORDS};
 
 use crate::id::ResourceId;
 use crate::resource::FlatResource;
 use crate::table::{NvTable, Prop, ResProp, ScalarField};
+use crate::tokens::{SemanticColorSlot, SEMANTIC_COLOR_COUNT};
+use crate::value::Rgba;
 
 mod view;
 
@@ -59,7 +62,8 @@ impl WordMask {
     }
 }
 
-/// Discriminator distinguishing scalar/bitfield word updates from [`ResourceId`] word updates.
+/// Discriminator distinguishing scalar/bitfield word updates, [`ResourceId`] word updates, and
+/// live [`SemanticColorSlot`] word updates.
 #[repr(u16)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WordOpKind {
@@ -67,12 +71,18 @@ pub enum WordOpKind {
     Scalar = 0,
     /// Full-word replacement of a [`ResourceId`] slot (`clear_mask == WordMask::ALL`).
     Resource = 1,
+    /// Full-word live semantic color binding (`clear_mask == WordMask::ALL`,
+    /// `set_bits = SemanticColorSlot::raw() as u32`), resolved against the node's active
+    /// [`crate::TokenPalette`] at cascade/publish time and lowered to `var(--nv-<role>)` on Web.
+    SemanticColor = 2,
 }
 
 /// Scalar / packed-bitfield word op wire tag.
 pub const WORD_OP_SCALAR: u16 = WordOpKind::Scalar as u16;
 /// `ResourceId` word op wire tag (`clear_mask == WordMask::ALL`; `set_bits` is a `ResourceId`).
 pub const WORD_OP_RESOURCE: u16 = WordOpKind::Resource as u16;
+/// `SemanticColorSlot` word op wire tag (`clear_mask == WordMask::ALL`; `set_bits` is a bound `SemanticColorSlot`).
+pub const WORD_OP_SEMANTIC_COLOR: u16 = WordOpKind::SemanticColor as u16;
 
 /// One validated masked word update targeting a single word inside an `NvTable` row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +123,21 @@ impl WordOp {
             kind: WordOpKind::Resource,
             clear_mask: WordMask::ALL,
             set_bits: id.0,
+        })
+    }
+
+    /// Constructs a validated [`SemanticColorSlot`] word op (`clear_mask == WordMask::ALL`),
+    /// returning `None` if `word >= MAX_TABLE_WORDS` or `!slot.is_some()`.
+    #[inline(always)]
+    pub const fn semantic_color(word: u8, slot: SemanticColorSlot) -> Option<Self> {
+        if (word as usize) >= MAX_TABLE_WORDS || !slot.is_some() {
+            return None;
+        }
+        Some(Self {
+            word,
+            kind: WordOpKind::SemanticColor,
+            clear_mask: WordMask::ALL,
+            set_bits: slot.raw() as u32,
         })
     }
 
@@ -159,6 +184,21 @@ impl WordOp {
     #[inline(always)]
     pub const fn is_resource(self) -> bool {
         matches!(self.kind, WordOpKind::Resource)
+    }
+
+    /// Returns `true` if this operation writes a live [`SemanticColorSlot`] color word.
+    #[inline(always)]
+    pub const fn is_semantic_color(self) -> bool {
+        matches!(self.kind, WordOpKind::SemanticColor)
+    }
+
+    /// Returns the bound [`SemanticColorSlot`] if [`Self::kind`] is [`WordOpKind::SemanticColor`].
+    #[inline(always)]
+    pub const fn semantic_color_slot(self) -> Option<SemanticColorSlot> {
+        if !self.is_semantic_color() || (self.set_bits >> 16) != 0 {
+            return None;
+        }
+        SemanticColorSlot::from_bound_raw(self.set_bits as u16)
     }
 }
 
@@ -237,6 +277,10 @@ impl RowPatch {
         match ops.binary_search_by_key(&word, |o| o.word) {
             Ok(oi) => {
                 let existing = &mut ops[oi];
+                if existing.kind != kind && clear_mask != WordMask::ALL {
+                    // Never corrupt a full-word resource/semantic op with partial scalar bits.
+                    return;
+                }
                 existing.kind = kind;
                 existing.clear_mask = WordMask(existing.clear_mask.0 | clear_mask.0);
                 existing.set_bits = clear_mask.apply(existing.set_bits, set_bits);
@@ -315,6 +359,46 @@ impl RowPatch {
         self
     }
 
+    /// Records a live [`SemanticColorSlot`] override for an [`Rgba`] color property of table `T`
+    /// (`WordOpKind::SemanticColor`), setting word-0's explicit bit on `#[nv_table(inherited)]`
+    /// tables. No-op when `slot.is_none()`.
+    #[inline]
+    pub fn set_semantic_color<T: NvTable>(
+        &mut self,
+        prop: Prop<T, Rgba>,
+        slot: SemanticColorSlot,
+    ) -> &mut Self {
+        debug_assert_eq!(prop.mask, u32::MAX, "SemanticColor op requires a full 32-bit Rgba word");
+        if !slot.is_some() {
+            return self;
+        }
+        let _ = T::slot();
+        let key = T::DESC.key;
+        self.push_raw_op(
+            key,
+            prop.word,
+            WordOpKind::SemanticColor,
+            WordMask::ALL,
+            u32::from(slot.raw()),
+        );
+        if prop.explicit_bit < 32 {
+            let bit = 1u32 << prop.explicit_bit;
+            self.push_raw_op(key, 0, WordOpKind::Scalar, WordMask(bit), bit);
+        }
+        self
+    }
+
+    /// Fluent by-value counterpart to [`Self::set_semantic_color`].
+    #[inline]
+    pub fn with_semantic_color<T: NvTable>(
+        mut self,
+        prop: Prop<T, Rgba>,
+        slot: SemanticColorSlot,
+    ) -> Self {
+        self.set_semantic_color(prop, slot);
+        self
+    }
+
     /// Merges all operations from `other` on top of `self` (last-writer-wins cascade).
     pub fn merge(&mut self, other: &Self) {
         for tp in &other.tables {
@@ -334,42 +418,88 @@ impl RowPatch {
         }
     }
 
-    /// Applies every op targeting table `T` onto `out` (skipping string words and mismatched
-    /// resource/scalar flags). Returns `true` if `T` was present in this patch.
+    /// Applies every op targeting table `T` onto `out` (skipping string words, mismatched
+    /// resource/scalar flags, and unresolved [`WordOpKind::SemanticColor`] ops). Returns `true` if
+    /// `T` was present in this patch.
     pub fn apply_table<T: NvTable>(&self, out: &mut [Word]) -> bool {
+        self.apply_table_with_palette::<T>(None, out)
+    }
+
+    /// Palette-aware counterpart to [`Self::apply_table`]: resolves [`WordOpKind::SemanticColor`]
+    /// ops against `palette` in O(1) with zero heap allocations.
+    pub fn apply_table_with_palette<T: NvTable>(
+        &self,
+        palette: Option<&[ColorRgba; SEMANTIC_COLOR_COUNT]>,
+        out: &mut [Word],
+    ) -> bool {
         let Ok(idx) = self.tables.binary_search_by_key(&T::DESC.key.0, |t| t.key.0) else {
             return false;
         };
-        apply_ops_checked::<T>(&self.tables[idx].ops, out, None);
+        apply_ops_checked::<T>(&self.tables[idx].ops, palette, out, None);
         true
     }
 
-    /// Applies ops targeting table `T` onto `out` and ORs each op's `clear_mask` into
+    /// Applies ops targeting table `T` onto `out` and ORs each applied op's `clear_mask` into
     /// `written_masks[w]` so backends (e.g. Web CSS) know exactly which packed bits were patched.
     pub fn apply_table_with_mask<T: NvTable>(
         &self,
         out: &mut [Word],
         written_masks: &mut [u32],
     ) -> bool {
+        self.apply_table_with_mask_and_palette::<T>(None, out, written_masks)
+    }
+
+    /// Palette-aware counterpart to [`Self::apply_table_with_mask`].
+    pub fn apply_table_with_mask_and_palette<T: NvTable>(
+        &self,
+        palette: Option<&[ColorRgba; SEMANTIC_COLOR_COUNT]>,
+        out: &mut [Word],
+        written_masks: &mut [u32],
+    ) -> bool {
         let Ok(idx) = self.tables.binary_search_by_key(&T::DESC.key.0, |t| t.key.0) else {
             return false;
         };
-        apply_ops_checked::<T>(&self.tables[idx].ops, out, Some(written_masks));
+        apply_ops_checked::<T>(&self.tables[idx].ops, palette, out, Some(written_masks));
         true
     }
 
     /// Reads `prop` if all bits/words belonging to `prop` were set in this patch.
     pub fn get_prop<T: NvTable, V: ScalarField>(&self, prop: Prop<T, V>) -> Option<V> {
+        self.get_prop_with_palette(prop, None)
+    }
+
+    /// Palette-aware counterpart to [`Self::get_prop`]: resolves [`WordOpKind::SemanticColor`]
+    /// ops against `palette` with zero heap allocations.
+    pub fn get_prop_with_palette<T: NvTable, V: ScalarField>(
+        &self,
+        prop: Prop<T, V>,
+        palette: Option<&[ColorRgba; SEMANTIC_COLOR_COUNT]>,
+    ) -> Option<V> {
         let idx = self.tables.binary_search_by_key(&T::DESC.key.0, |t| t.key.0).ok()?;
         let mut row = [0u32; MAX_TABLE_WORDS];
         let mut masks = [0u32; MAX_TABLE_WORDS];
         let n = T::DESC.words();
         row[..n].copy_from_slice(T::DESC.defaults);
-        apply_ops_checked::<T>(&self.tables[idx].ops, &mut row[..n], Some(&mut masks[..n]));
+        apply_ops_checked::<T>(
+            &self.tables[idx].ops,
+            palette,
+            &mut row[..n],
+            Some(&mut masks[..n]),
+        );
         if !prop_written(&masks[..n], prop) {
             return None;
         }
         Some(prop.get(&row[..n]))
+    }
+
+    /// Reads the live [`SemanticColorSlot`] bound to `prop`, if set via [`Self::set_semantic_color`].
+    pub fn get_semantic_color<T: NvTable>(&self, prop: Prop<T, Rgba>) -> Option<SemanticColorSlot> {
+        let idx = self.tables.binary_search_by_key(&T::DESC.key.0, |t| t.key.0).ok()?;
+        let oi = self.tables[idx]
+            .ops
+            .binary_search_by_key(&prop.word, |o| o.word)
+            .ok()?;
+        self.tables[idx].ops[oi].semantic_color_slot()
     }
 
     /// Reads the patched [`ResourceId`] for `prop`, if set in this patch.

@@ -192,13 +192,32 @@ fn row_patch_validation_rejects_corrupt_and_hostile_wire_inputs() {
         0x0000_FFFF,
         1
     ]));
-    // Bad unknown flag = 2.
+    // Bad semantic color op with partial clear_mask or upper 16 bits set.
     assert!(!RowPatch::validate(&[
         1,
         key.lo(),
         key.hi(),
         1,
         2u32 << 16,
+        0x0000_FFFF,
+        1
+    ]));
+    assert!(!RowPatch::validate(&[
+        1,
+        key.lo(),
+        key.hi(),
+        1,
+        2u32 << 16,
+        u32::MAX,
+        (1u32 << 16) | 1
+    ]));
+    // Bad unknown flag = 3.
+    assert!(!RowPatch::validate(&[
+        1,
+        key.lo(),
+        key.hi(),
+        1,
+        3u32 << 16,
         u32::MAX,
         1
     ]));

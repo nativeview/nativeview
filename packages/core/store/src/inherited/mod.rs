@@ -237,4 +237,15 @@ impl<'a, T: InheritedTable> ResolvedRow<'a, T> {
     pub fn apply_patch(&mut self, patch: RowPatchView<'_>) -> bool {
         patch.apply_table::<T>(self.words.as_mut())
     }
+
+    /// Palette-aware counterpart to [`Self::apply_patch`]: resolves [`crate::WordOpKind::SemanticColor`]
+    /// ops against `palette` in O(1) with zero heap allocations.
+    #[inline]
+    pub fn apply_patch_with_palette(
+        &mut self,
+        palette: Option<&[nativeview_abi::ColorRgba; crate::SEMANTIC_COLOR_COUNT]>,
+        patch: RowPatchView<'_>,
+    ) -> bool {
+        patch.apply_table_with_palette::<T>(palette, self.words.as_mut())
+    }
 }

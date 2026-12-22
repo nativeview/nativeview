@@ -112,7 +112,10 @@ pub use nativeview_abi::table::{
     ValueSetDesc, Word,
 };
 pub use nativeview_abi_macros::{NvTable, ReprEnum, WordEnum};
-pub use resource::{words_as_le_bytes, FlatResource, ResourceStore, MAX_RESOURCE_WORDS};
+pub use resource::{
+    words_as_le_bytes, FlatResource, FlatRuleList, FlatStrideList, ResourceStore, TextRes,
+    TextResView, MAX_RESOURCE_WORDS, MAX_TEXT_RES_BYTES,
+};
 pub use resource::option_list::{
     OptionItem, OptionList, OptionListIter, OptionListKind, OptionListView, OptionRef,
     OPTION_FLAG_DISABLED,
@@ -129,7 +132,7 @@ pub use shared_slot_table::SharedNodeSlotTable;
 pub use slot_table::NodeSlotTable;
 pub use row::patch::{
     prop_written, RowPatch, RowPatchView, TableOpsIter, TableOpsView, WordMask, WordOp, WordOpKind,
-    WordOpsIter, MAX_PATCH_TABLES, WORD_OP_RESOURCE, WORD_OP_SCALAR,
+    WordOpsIter, MAX_PATCH_TABLES, WORD_OP_RESOURCE, WORD_OP_SCALAR, WORD_OP_SEMANTIC_COLOR,
 };
 pub use span_pool::{class_cap, ChildSpan, Span, SpanPool, StrArena, StrSpan};
 pub use node::row::{NodeRow, CONNECTED, INLINE, LIVE};

@@ -489,18 +489,29 @@ impl TxCore<'_> {
                 if inherited && wi == 0 {
                     return false;
                 }
-                if !op.is_resource() {
-                    return true;
+                match op.kind() {
+                    crate::row::patch::WordOpKind::Scalar => true,
+                    crate::row::patch::WordOpKind::Resource => {
+                        let rid = ResourceId(op.set_bits());
+                        rid.is_none()
+                            || desc
+                                .resource_kind(wi)
+                                .is_some_and(|k| self.store.resources.is_live_with_kind(rid, k))
+                    }
+                    crate::row::patch::WordOpKind::SemanticColor => op
+                        .semantic_color_slot()
+                        .and_then(|slot| self.store.resolve_semantic_color(id, slot))
+                        .is_some(),
                 }
-                let rid = ResourceId(op.set_bits());
-                rid.is_none()
-                    || desc
-                        .resource_kind(wi)
-                        .is_some_and(|k| self.store.resources.is_live_with_kind(rid, k))
             });
             if !has_valid {
                 continue;
             }
+            let palette_colors = table
+                .ops()
+                .any(WordOp::is_semantic_color)
+                .then(|| self.store.resolve_node_palette(id).map(|p| p.colors))
+                .flatten();
             let mut w = writer_at(self.store, id.node_index(), slot);
             let mut explicit_op: Option<WordOp> = None;
             let mut skipped_words_mask = 0u32;
@@ -525,6 +536,17 @@ impl TxCore<'_> {
                     {
                         w.put_resource_id_wire(wi, rid);
                         applied_masks[wi] |= op.clear_mask().raw();
+                    } else {
+                        skipped_words_mask |= bit;
+                    }
+                } else if op.is_semantic_color() {
+                    if let Some(color) = palette_colors
+                        .as_ref()
+                        .and_then(|pal| op.semantic_color_slot().and_then(|s| s.resolve(pal)))
+                    {
+                        let rgba = crate::value::Rgba::from(color).0;
+                        w.put(wi, 0, u32::MAX, rgba);
+                        applied_masks[wi] |= u32::MAX;
                     } else {
                         skipped_words_mask |= bit;
                     }

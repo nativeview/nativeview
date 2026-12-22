@@ -150,6 +150,12 @@ impl<'a> NodeRef<'a> {
         self.store.resources.get::<R>(id)
     }
 
+    /// Zero-copy UTF-8 lookup for a [`crate::TextRes`] resource id (returns `""` if `NONE`/stale).
+    #[inline(always)]
+    pub fn text_res(self, id: ResourceId) -> &'a str {
+        self.store.text_res(id)
+    }
+
     #[inline(always)]
     pub(crate) fn text_arena(self) -> &'a StrArena {
         &self.store.text

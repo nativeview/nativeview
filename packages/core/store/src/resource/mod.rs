@@ -14,12 +14,16 @@ use nativeview_abi::Key64;
 use rustc_hash::FxHashMap;
 
 use crate::id::ResourceId;
+pub(crate) mod flat_list;
 pub(crate) mod ingress;
 mod intern;
 pub(crate) mod option_list;
+pub(crate) mod text;
 mod wire;
 
+pub use flat_list::{FlatRuleList, FlatStrideList};
 pub use ingress::{words_as_le_bytes, FlatResource};
+pub use text::{TextRes, TextResView, MAX_TEXT_RES_BYTES};
 use ingress::ValidatedWords;
 use crate::span_pool::{Span, SpanPool, MAX_SPAN_LEN};
 
@@ -210,6 +214,13 @@ impl ResourceStore {
     /// children and schedules slot/span recycling at the next frame boundary.
     pub fn release(&mut self, id: ResourceId) {
         if id.is_none() {
+            return;
+        }
+        if let Some(e) = self.entry_mut(id)
+            && e.refs > 1
+            && e.refs < u32::MAX
+        {
+            e.refs -= 1;
             return;
         }
         self.work_stack.clear();

@@ -1,4 +1,5 @@
 use super::*;
+use crate::table::NvTable;
 
 #[test]
 fn hostile_wire_cpu_budget_and_multiframe_sparse_id_ram_bound() {
@@ -217,6 +218,88 @@ fn row_patch_unbounded_merge_word_mask_and_view_hardening() {
     // 3. `RowPatchView::from_words` rejects invalid slices and unknown flags / word >= 32.
     assert!(RowPatchView::from_words(&[]).is_none());
     assert!(RowPatchView::from_words(&[1, 1, 0, 1, 256, u32::MAX, 1]).is_none());
-    assert!(RowPatchView::from_words(&[1, 1, 0, 1, 2u32 << 16, u32::MAX, 1]).is_none());
+    assert!(RowPatchView::from_words(&[1, 1, 0, 1, 3u32 << 16, u32::MAX, 1]).is_none());
+
+    // 4. `WORD_OP_SEMANTIC_COLOR` strict ingress validation & replay guards.
+    let sem_wf = |w: u32| w | (u32::from(crate::WORD_OP_SEMANTIC_COLOR) << 16);
+    let valid_slot = crate::SemanticColorSlot::role_alpha(0, 0.8);
+    assert!(RowPatchView::from_words(&[
+        1, 1, 0, 1, sem_wf(0), u32::MAX, u32::from(valid_slot.raw()),
+    ]).is_some());
+    // Rejects clear_mask != u32::MAX.
+    assert!(RowPatchView::from_words(&[
+        1, 1, 0, 1, sem_wf(0), 0x0000_FFFF, u32::from(valid_slot.raw()),
+    ]).is_none());
+    // Rejects upper 16 bits set in set_bits (`(set_bits >> 16) != 0`).
+    assert!(RowPatchView::from_words(&[
+        1, 1, 0, 1, sem_wf(0), u32::MAX, u32::from(valid_slot.raw()) | (1u32 << 16),
+    ]).is_none());
+    // Rejects SemanticColorSlot::NONE and out-of-range role indices.
+    assert!(RowPatchView::from_words(&[
+        1, 1, 0, 1, sem_wf(0), u32::MAX, u32::from(crate::SemanticColorSlot::NONE.raw()),
+    ]).is_none());
+    assert!(RowPatchView::from_words(&[
+        1, 1, 0, 1, sem_wf(0), u32::MAX, crate::SEMANTIC_COLOR_COUNT as u32,
+    ]).is_none());
+    // Rejects non-zero alpha byte when alpha flag (bit 7) is clear.
+    assert!(RowPatchView::from_words(&[
+        1, 1, 0, 1, sem_wf(0), u32::MAX, (128u32 << 8) | 0,
+    ]).is_none());
+
+    // Replay ignores SemanticColor ops targeting str_words or res_words, and resolves valid words.
+    let mut palette = [nativeview_abi::ColorRgba::TRANSPARENT; crate::SEMANTIC_COLOR_COUNT];
+    palette[0] = nativeview_abi::ColorRgba::rgb(20, 40, 200);
+    palette[1] = nativeview_abi::ColorRgba::rgb(220, 30, 60);
+    let mut bad_targets = RowPatch::new();
+    let bad_words = vec![
+        1,
+        PatchBox::KEY.lo(),
+        PatchBox::KEY.hi(),
+        2,
+        sem_wf(u32::from(PatchBox::LABEL.word)),
+        u32::MAX,
+        u32::from(crate::SemanticColorSlot::role(0).raw()),
+        sem_wf(u32::from(PatchBox::CHILD_BLOB.word)),
+        u32::MAX,
+        u32::from(crate::SemanticColorSlot::role(0).raw()),
+    ];
+    let bad_view = RowPatchView::from_words(&bad_words).expect("wire-valid semantic ops");
+    bad_targets.merge_view(bad_view);
+    let mut row = [0u32; 16];
+    let n = PatchBox::DESC.words();
+    row[..n].copy_from_slice(PatchBox::DESC.defaults);
+    let mut masks = [0u32; 16];
+    assert!(bad_view.apply_table_with_mask_and_palette::<PatchBox>(
+        Some(&palette),
+        &mut row[..n],
+        &mut masks[..n],
+    ));
+    assert_eq!(masks[PatchBox::LABEL.word as usize], 0, "SemanticColor must never write str_words");
+    assert_eq!(masks[PatchBox::CHILD_BLOB.word as usize], 0, "SemanticColor must never write res_words");
+
+    // Valid SemanticColor op resolves live against switching palettes and skips when palette is None.
+    let mut sem_patch = RowPatch::new();
+    let slot_p0_80 = crate::SemanticColorSlot::role_alpha(0, 0.8);
+    sem_patch.set_semantic_color(PatchBox::BG, slot_p0_80);
+    let mut sem_words = Vec::new();
+    assert!(sem_patch.write_words(&mut sem_words));
+    let sem_view = RowPatchView::from_words(&sem_words).unwrap();
+    assert!(sem_view.has_semantic_colors());
+    assert_eq!(sem_view.get_semantic_color(PatchBox::BG), Some(slot_p0_80));
+    assert_eq!(sem_view.get_prop(PatchBox::BG), None, "without palette, semantic color is unresolved");
+    let resolved_a = sem_view.get_prop_with_palette(PatchBox::BG, Some(&palette)).unwrap();
+    assert_eq!(resolved_a, Rgba::from(slot_p0_80.resolve(&palette).unwrap()));
+    palette[0] = nativeview_abi::ColorRgba::rgb(10, 250, 90);
+    let resolved_b = sem_view.get_prop_with_palette(PatchBox::BG, Some(&palette)).unwrap();
+    assert_eq!(resolved_b, Rgba::from(slot_p0_80.resolve(&palette).unwrap()));
+    assert_ne!(resolved_a, resolved_b);
+
+    // const fn WordOp::semantic_color checks.
+    const CONST_OP: Option<crate::WordOp> =
+        crate::WordOp::semantic_color(1, crate::SemanticColorSlot::role(0));
+    const CONST_NONE_OP: Option<crate::WordOp> =
+        crate::WordOp::semantic_color(1, crate::SemanticColorSlot::NONE);
+    assert!(CONST_OP.is_some());
+    assert!(CONST_NONE_OP.is_none());
 }
 

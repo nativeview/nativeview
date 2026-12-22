@@ -674,3 +674,99 @@ fn warm_path_multi_node_detach_and_reattach_performs_zero_heap_allocations() {
         "warm-path multi-node detach + re-attach (propagate_connected) must allocate 0 bytes, saw {allocs}"
     );
 }
+
+#[test]
+fn text_res_and_semantic_color_patch_are_zero_alloc() {
+    use nativeview_abi::ColorRgba;
+    use nativeview_store::{
+        SemanticColorSlot, TextRes, SEMANTIC_COLOR_COUNT,
+    };
+
+    #[derive(NvTable)]
+    #[nv_table(name = "bench.text_sem_box", storage = "sparse")]
+    struct TextSemBox {
+        #[effect(paint)]
+        bg: Rgba,
+        #[effect(paint)]
+        marker: Res<TextRes>,
+    }
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut palette_a = [ColorRgba::TRANSPARENT; SEMANTIC_COLOR_COUNT];
+    palette_a[0] = ColorRgba::rgb(24, 96, 240);
+    let mut palette_b = palette_a;
+    palette_b[0] = ColorRgba::rgb(220, 48, 84);
+
+    let (n1, n2, marker_id) = {
+        let mut tx = store.tx();
+        tx.set_root_token_palette(palette_a);
+        let n1 = tx.create();
+        let n2 = tx.create();
+        tx.set_children(NodeId::ROOT, &[n1, n2]);
+        tx.edit::<TextSemBox>(n1)
+            .bg(Rgba::BLACK)
+            .marker_with(|out| TextRes::write_str(out, "Step {n}: "));
+        let mid = tx.store().row::<TextSemBox>(n1).marker();
+        tx.edit::<TextSemBox>(n2).bg(Rgba::BLACK);
+        tx.commit_into(&mut changes);
+        (n1, n2, mid)
+    };
+    assert_eq!(store.text_res(marker_id), "Step {n}: ");
+
+    let slot = SemanticColorSlot::role_alpha(0, 0.8);
+    let mut rp = RowPatch::new();
+    rp.set_semantic_color(TextSemBox::BG, slot);
+    let mut patch_words = Vec::new();
+    assert!(rp.write_words(&mut patch_words));
+    let pv = RowPatchView::from_words(&patch_words).unwrap();
+
+    // Warm tx.apply_row_patch + dedup interning on n2.
+    {
+        let mut tx = store.tx();
+        tx.edit::<TextSemBox>(n2)
+            .marker_with(|out| TextRes::write_str(out, "Step {n}: "));
+        tx.apply_row_patch(n2, pv);
+        tx.commit_into(&mut changes);
+    }
+    let expected_a = Rgba::from(slot.resolve(&palette_a).unwrap());
+    let expected_b = Rgba::from(slot.resolve(&palette_b).unwrap());
+    assert_eq!(store.row::<TextSemBox>(n2).bg(), expected_a);
+
+    let (acc, allocs) = count_allocs(|| {
+        let mut sum = 0u64;
+        let mut row_buf = [0u32; 8];
+        let n = TextSemBox::DESC.words();
+        for i in 0..100u32 {
+            // Zero-copy TextRes::as_str read.
+            let s = store.text_res(marker_id);
+            sum = sum.wrapping_add(s.len() as u64);
+
+            // Zero-alloc dedup interning of identical TextRes string via marker_with.
+            let mut tx = store.tx();
+            tx.update_token_palette(
+                nativeview_store::TokenPaletteId::ROOT,
+                if i % 2 == 0 { palette_b } else { palette_a },
+            );
+            tx.edit::<TextSemBox>(n2)
+                .marker_with(|out| TextRes::write_str(out, "Step {n}: "));
+            tx.apply_row_patch(n2, pv);
+            tx.commit_into(&mut changes);
+
+            // Zero-alloc palette-aware RowPatchView replay.
+            let pal = store.resolve_node_palette(n1).map(|p| &p.colors);
+            row_buf[..n].copy_from_slice(TextSemBox::DESC.defaults);
+            pv.apply_table_with_palette::<TextSemBox>(pal, &mut row_buf[..n]);
+            let resolved = pv.get_prop_with_palette(TextSemBox::BG, pal).unwrap();
+            sum = sum.wrapping_add(u64::from(resolved.0));
+        }
+        sum
+    });
+    assert!(acc > 0);
+    assert_eq!(store.row::<TextSemBox>(n2).bg(), expected_a);
+    assert_ne!(expected_a, expected_b);
+    assert_eq!(
+        allocs, 0,
+        "steady-state TextRes read/dedup + SemanticColor RowPatch replay must allocate 0 bytes, saw {allocs}"
+    );
+}
