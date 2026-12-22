@@ -12,14 +12,14 @@ use nativeview_view::{view, Node, ReactiveSurface, Text};
 use nativeview_web_html_web::register_web_html_systems;
 
 use super::{PresenterEffectConfig, Sheet, SheetDetent, SheetEdge, SheetPresenter, SheetVariant};
-use crate::theme::{AppBrand, Polarity, Theme, ThemeProvider};
+use crate::theme::{Polarity, Skin, TenantBrand, Theme, ThemeProvider};
 
 #[test]
 fn sheet_emits_fixed_side_anchored_modal_dialog_and_closes_on_escape() {
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
         let open = Signal::new(true);
         view! {
-            ThemeProvider(theme: Theme::preset(Polarity::Dark, AppBrand::Docs)) {
+            ThemeProvider(theme: Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::DOCS)) {
                 Sheet(
                     open: open,
                     edge: SheetEdge::Leading,
@@ -126,7 +126,7 @@ fn sheet_close_button_supports_custom_a11y_label_and_enter_keydown() {
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
         let open = Signal::new(true);
         view! {
-            ThemeProvider(theme: Theme::preset(Polarity::Dark, AppBrand::Docs)) {
+            ThemeProvider(theme: Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::DOCS)) {
                 Sheet(
                     open: open,
                     edge: SheetEdge::Trailing,
@@ -172,7 +172,7 @@ fn dialog_keep_mounted_clearing_previous_focus_clears_overlay_return_focus_id() 
             .on_press(move |_| prev.set(None))
             .child(Text("Clear"));
         view! {
-            ThemeProvider(theme: Theme::preset(Polarity::Dark, AppBrand::Docs)) {
+            ThemeProvider(theme: Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::DOCS)) {
                 {clear_btn}
                 Dialog(
                     open: true,
@@ -236,7 +236,7 @@ fn sheet_presenter_applies_scale_corners_blur_and_flips_leading_edge_in_rtl() {
         let open = Signal::new(true);
         let dir = LocalSignal::new(LayoutDirection::Rtl);
         view! {
-            ThemeProvider(theme: Theme::preset(Polarity::Dark, AppBrand::Docs)) {
+            ThemeProvider(theme: Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::DOCS)) {
                 SheetPresenter(
                     test_id: "presenter-surface",
                     effect: PresenterEffectConfig::blurred(8.0),

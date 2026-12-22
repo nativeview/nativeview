@@ -8,13 +8,12 @@ use nativeview_abi::ColorRgba;
 use nativeview_interop::traits::UiDensity;
 use nativeview_interop::{ColorScheme, ContrastLevel};
 use nativeview_ui::{
-    apca_contrast, composite, relative_luminance, wcag_contrast, Accent, AppBrand, Appearance,
+    apca_contrast, composite, relative_luminance, wcag_contrast, Accent, Appearance,
     accent_indicator, badge_colors, badge_subtle_colors, button_colors, calendar_day_colors,
     checkbox_colors, error_indicator, error_text, radio_colors, select_colors, selected_text,
     slider_colors, switch_colors, tab_colors, toast_tone, BadgeVariant, Breakpoint, ButtonVariant,
-    ControlColors, FontStack, Layer, Oklch, PlatformLook, Polarity, Scale, Theme, ThemeConfig,
-    ThemeMode,
-    ToastVariant,
+    ControlColors, FontStack, Layer, Oklch, PlatformLook, Polarity, Scale, Skin, TenantBrand,
+    Theme, ThemeConfig, ThemeMode, ToastVariant,
 };
 
 /// `(min WCAG ratio, min |APCA Lc|)` per role.
@@ -56,17 +55,26 @@ const STUDIO_ACCENTS: [(&str, Accent); 8] = [
 fn all_themes() -> Vec<(String, Theme)> {
     let mut out = Vec::new();
     for p in Polarity::ALL {
-        for b in AppBrand::ALL {
-            out.push((format!("{p:?}/{b:?}"), Theme::preset(p, b)));
+        for s in Skin::ALL {
+            out.push((format!("{p:?}/{s:?}"), Theme::preset(p, s)));
         }
         for (name, accent) in STUDIO_ACCENTS {
-            let t = Theme::preset(p, AppBrand::Studio).with_accent(accent);
+            let t = Theme::preset(p, Skin::Precision).with_accent(accent);
             out.push((format!("{p:?}/Studio+{name}"), t));
         }
+        out.push((
+            format!("{p:?}/Tenant:Docs"),
+            Theme::preset(p, Skin::Precision).with_tenant(TenantBrand::DOCS),
+        ));
+        out.push((
+            format!("{p:?}/Tenant:WarmHue"),
+            Theme::preset(p, Skin::Precision)
+                .with_tenant(TenantBrand::from_srgb(ColorRgba::rgb(0xe1, 0x1d, 0x48)).with_neutral_hue(45.0)),
+        ));
         for look in PlatformLook::ALL {
-            for b in AppBrand::ALL {
-                let t = Theme::preset(p, b).with_platform_look(look);
-                out.push((format!("{p:?}/{b:?}+look:{}", look.as_str()), t));
+            for s in Skin::ALL {
+                let t = Theme::preset(p, s).with_platform_look(look);
+                out.push((format!("{p:?}/{s:?}+look:{}", look.as_str()), t));
             }
         }
     }
@@ -304,7 +312,7 @@ fn every_role_pair_meets_wcag_and_apca_in_every_preset() {
 fn surface_elevation_and_state_layers_are_ordered() {
     let lum = relative_luminance;
     for p in Polarity::ALL {
-        let t = Theme::preset(p, AppBrand::Default);
+        let t = Theme::preset(p, Skin::Precision);
         let s = t.surface;
         if p == Polarity::Light {
             // Fixed inverted light elevation: tinted canvas under crisp white surfaces.
@@ -339,7 +347,7 @@ fn surface_elevation_and_state_layers_are_ordered() {
 /// Checks an accent's every accent-bound role in all four polarities.
 fn check_accent(rep: &mut Report, name: &str, accent: Accent) {
     for p in Polarity::ALL {
-        let t = Theme::preset(p, AppBrand::Default).with_accent(accent);
+        let t = Theme::preset(p, Skin::Precision).with_accent(accent);
         let bar = if t.is_high_contrast() { &HIGH } else { &STANDARD };
         let tone = t.status.accent;
         rep.text(&format!("{name} {p:?} on_solid/solid"), tone.on_solid, tone.solid, bar.readable);
@@ -417,14 +425,17 @@ fn oklch_and_accent_inputs_are_sanitized() {
 }
 
 #[test]
-fn presets_are_compile_time_tables_and_brands_share_one_base_scale() {
+fn presets_are_compile_time_tables_and_tenants_share_one_base_scale() {
     for p in Polarity::ALL {
-        let docs = Theme::preset(p, AppBrand::Docs);
-        let studio = Theme::preset(p, AppBrand::Studio);
-        assert_eq!(docs, Theme::build(p, AppBrand::Docs));
+        let docs = Theme::preset(p, Skin::Precision).with_tenant(TenantBrand::DOCS);
+        let studio = Theme::preset(p, Skin::Precision).with_tenant(TenantBrand::STUDIO);
+        assert_eq!(Theme::preset(p, Skin::Precision), Theme::build(p, Skin::Precision));
+        assert_eq!(Theme::preset(p, Skin::Shadcn), Theme::build(p, Skin::Shadcn));
+        assert_eq!(Theme::preset(p, Skin::Editorial), Theme::build(p, Skin::Editorial));
+        assert_eq!(Theme::preset(p, Skin::Soft), Theme::build(p, Skin::Soft));
         assert_eq!(docs.surface, studio.surface, "{p:?}: shared neutral base scale");
         assert_eq!(docs.text.primary, studio.text.primary);
-        assert_ne!(docs.status.accent.solid, studio.status.accent.solid, "{p:?}: distinct brand accents");
+        assert_ne!(docs.status.accent.solid, studio.status.accent.solid, "{p:?}: distinct tenant accents");
         let violet = studio.with_accent(Accent::VIOLET);
         assert_ne!(violet.border.focus, studio.border.focus);
         assert_eq!(violet.text.link, violet.status.accent.text);
@@ -434,7 +445,7 @@ fn presets_are_compile_time_tables_and_brands_share_one_base_scale() {
 
 #[test]
 fn theme_config_follows_os_by_default_and_honors_explicit_overrides() {
-    let docs = ThemeConfig::new(AppBrand::Docs);
+    let docs = ThemeConfig::new(Skin::Precision).with_tenant(TenantBrand::DOCS);
     assert_eq!(docs.mode, ThemeMode::System);
     assert!(docs.resolve(Appearance::DARK).is_dark());
     assert!(!docs.resolve(Appearance::LIGHT).is_dark());
@@ -444,13 +455,12 @@ fn theme_config_follows_os_by_default_and_honors_explicit_overrides() {
     let forced = ThemeConfig { mode: ThemeMode::Light, contrast: Some(ContrastLevel::Standard), ..docs };
     assert_eq!(forced.resolve(os_hc).polarity, Polarity::Light);
 
-    let studio = ThemeConfig {
-        accent: Some(Accent::AMBER),
-        density: UiDensity::Compact,
-        ..ThemeConfig::new(AppBrand::Studio)
-    };
+    let studio = ThemeConfig::new(Skin::Precision)
+        .with_tenant(TenantBrand::STUDIO)
+        .with_accent(Accent::AMBER)
+        .with_density(UiDensity::Compact);
     let t = studio.resolve(Appearance::DARK);
-    assert_eq!(t.status.accent, Theme::preset(Polarity::Dark, AppBrand::Studio).with_accent(Accent::AMBER).status.accent);
+    assert_eq!(t.status.accent, Theme::preset(Polarity::Dark, Skin::Precision).with_accent(Accent::AMBER).status.accent);
     assert!(t.spacing.md < Theme::DARK.spacing.md);
 }
 
@@ -540,15 +550,15 @@ fn role_paint_border_width_is_identical_in_every_state_including_focus() {
 }
 
 #[test]
-fn editorial_brand_resolves_distinct_high_contrast_light_and_dark_tokens_and_serif_stack() {
-    let cfg = ThemeConfig::new(AppBrand::Editorial);
+fn editorial_skin_resolves_distinct_high_contrast_light_and_dark_tokens_and_serif_stack() {
+    let cfg = ThemeConfig::new(Skin::Editorial);
     assert_eq!(cfg.mode, ThemeMode::System);
 
     let light = cfg.resolve(Appearance::LIGHT);
     let dark = cfg.resolve(Appearance::DARK);
 
-    assert_eq!(light.brand, AppBrand::Editorial);
-    assert_eq!(dark.brand, AppBrand::Editorial);
+    assert_eq!(light.skin, Skin::Editorial);
+    assert_eq!(dark.skin, Skin::Editorial);
     assert!(!light.is_dark());
     assert!(dark.is_dark());
 
@@ -569,7 +579,7 @@ fn editorial_brand_resolves_distinct_high_contrast_light_and_dark_tokens_and_ser
     assert_ne!(light.surface.base, dark.surface.base);
     assert_ne!(light.text.primary, dark.text.primary);
     assert_ne!(light.border.default, dark.border.default);
-    assert_ne!(light.status.accent.solid, Theme::preset(Polarity::Light, AppBrand::Default).status.accent.solid);
+    assert_ne!(light.status.accent.solid, Theme::preset(Polarity::Light, Skin::Precision).status.accent.solid);
 
     // High contrast check in both polarities.
     assert!(wcag_contrast(light.text.primary, light.surface.base) >= 15.0);

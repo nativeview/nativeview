@@ -197,7 +197,7 @@ export async function runSsrAndHydrationSuites({ debugPort, origin, shotsDir }) 
   await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-option-light"]').click()`);
   await cdp.waitFor(`window.__NV_DOCS__.dark_mode === false`, 4000, "light theme switch");
   const lightBg = await cdp.eval(`getComputedStyle(document.querySelector('[data-testid="docs-root"]')).backgroundColor`);
-  // `Theme::preset(Polarity::Light, AppBrand::Docs).surface.canvas` (#f6f6f8).
+  // `Theme::preset(Polarity::Light, Skin::Precision).with_tenant(TenantBrand::DOCS).surface.canvas` (#f6f6f8).
   assert(lightBg === "rgb(246, 246, 248)", `Expected light canvas rgb(246, 246, 248), got ${lightBg}`);
   await cdp.capturePng(path.join(shotsDir, "landing-desktop-light.png"));
   console.log(`    ✓ Landing light mode verified (landing-desktop-light.png captured)`);

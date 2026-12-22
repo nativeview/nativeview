@@ -376,7 +376,7 @@ mod tests {
     use nativeview_style::{S_BORDER_COLOR, S_BORDER_WIDTH};
     use nativeview_tables::interaction::InteractionState;
     use nativeview_tables::tables::{TextDecoration, Typography, Visual};
-    use nativeview_ui::{AppBrand, Placement, Polarity, Theme};
+    use nativeview_ui::{Placement, Polarity, Skin, TenantBrand, Theme};
 
     use super::{
         SymbolStyle, inline_code_chip_label_style, quick_help_position_options, symbol_style,
@@ -404,7 +404,7 @@ mod tests {
             Polarity::HighContrastLight,
             Polarity::HighContrastDark,
         ] {
-            let theme = Theme::preset(polarity, AppBrand::Docs);
+            let theme = Theme::preset(polarity, Skin::Precision).with_tenant(TenantBrand::DOCS);
             let chip = symbol_style(&theme, SymbolStyle::Chip(CopyProp::from_static(15)));
 
             // Quiet neutral fill with zero border at rest (never a loud accent pill box).

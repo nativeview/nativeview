@@ -11,7 +11,7 @@ use nativeview_desktop_menu::DesktopMenuCapabilities;
 use nativeview_i18n::CalendarDate;
 use nativeview_tables::LayoutDirection;
 use nativeview_ui::{
-    AppBrand, Appearance, DateRange, PlatformLook, PresentationPresetKey, Theme, ThemeConfig,
+    Appearance, DateRange, PlatformLook, PresentationPresetKey, Skin, Theme, ThemeConfig,
 };
 
 pub use codec::{
@@ -203,7 +203,7 @@ impl KitchenSinkState {
             mode: self.theme_mode,
             density: self.density,
             accent: self.accent.accent(),
-            ..ThemeConfig::new(AppBrand::Default)
+            ..ThemeConfig::new(Skin::Precision)
         }
         .resolve(self.os);
         if self.platform_look != PlatformLook::Auto {

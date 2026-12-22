@@ -14,7 +14,7 @@ The log at the bottom of the last panel lists the last eight transitions of ever
 the app (`source · recognizer · phase · contacts · velocity`); consecutive `Update` events of one
 recognizer collapse into one row (`Update ×12`).
 
-The app follows the light or dark appearance the host reports (`ThemeProvider(config: ThemeConfig::new(AppBrand::Default))`); the web host does not report `prefers-color-scheme` to the app, so the web page is always light.
+The app follows the light or dark appearance the host reports (`ThemeProvider(config: ThemeConfig::new(Skin::Precision))`); the web host does not report `prefers-color-scheme` to the app, so the web page is always light.
 
 `src/state.rs` holds the rules the panels apply (transform composition, dismiss threshold,
 reorder slots, the log). The panels are in `src/panels/`.

@@ -19,7 +19,7 @@ use nativeview_native_component::NATIVE_COMPONENT_PLACEHOLDER_FILL_RGBA;
 use nativeview_native_component_skia::NativeComponentSkiaSystem;
 use nativeview_store::Rgba;
 use nativeview_tables::TestIdExt;
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig};
+use nativeview_ui::{Appearance, Skin, TenantBrand, ThemeConfig};
 use skia_safe::{Color, Paint, PaintStyle, RRect, Rect};
 
 use crate::app::NativeComponentShowcaseApp;
@@ -259,7 +259,8 @@ pub struct NativeComponentSmokeReport {
 pub fn run_native_component_smoke(
     screenshot_path: Option<&Path>,
 ) -> Result<NativeComponentSmokeReport, String> {
-    let clear = ThemeConfig::new(AppBrand::Docs)
+    let clear = ThemeConfig::new(Skin::Precision)
+        .with_tenant(TenantBrand::DOCS)
         .resolve(Appearance::DARK)
         .surface
         .base;

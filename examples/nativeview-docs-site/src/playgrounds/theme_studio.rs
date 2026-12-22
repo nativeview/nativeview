@@ -7,23 +7,24 @@ use nativeview_reactive::{Callback, LocalSignal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
-    Badge, BadgeVariant, PresentationPresetKey, StylePreset, ThemeMode, ThemePresetCode,
-    ThemeStudio, use_theme,
+    Badge, BadgeVariant, PresentationPresetKey, Skin, ThemeMode, ThemePresetCode, ThemeStudio,
+    use_theme,
 };
 use nativeview_view::{Node, Text, View, component};
 
 pub const THEME_STUDIO_SOURCE: &str = r#"use nativeview_interop::traits::UiDensity;
 use nativeview_reactive::{Callback, LocalSignal};
 use nativeview_ui::{
-    PresentationPresetKey, StylePreset, ThemeMode, ThemePresetCode, ThemeStudio,
+    PresentationPresetKey, Skin, ThemeMode, ThemePresetCode, ThemeStudio,
 };
 use nativeview_view::{View, component};
 
 #[component]
 pub fn ThemeStudioDemo() -> impl View {
     let initial = ThemePresetCode {
-        preset: StylePreset::Precision,
+        skin: Skin::Precision,
         mode: ThemeMode::System,
+        high_contrast: false,
         density: UiDensity::Comfortable,
         radius_px: 8,
         accent: None,
@@ -42,8 +43,9 @@ pub fn ThemeStudioDemo() -> impl View {
 #[component]
 pub fn ThemeStudioDemo() -> impl View {
     let initial = ThemePresetCode {
-        preset: StylePreset::Precision,
+        skin: Skin::Precision,
         mode: ThemeMode::Dark,
+        high_contrast: false,
         density: UiDensity::Comfortable,
         radius_px: 8,
         accent: None,

@@ -23,7 +23,7 @@ use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
 use nativeview_export_fonts::bundled_export_text_engine;
 use nativeview_golden::{RgbaView, encode_png};
 use nativeview_svg_skia::SvgSkiaSystem;
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
+use nativeview_ui::{Appearance, Skin, TenantBrand, ThemeConfig, ThemeProvider};
 use nativeview_view::{Node, ReactiveSurface};
 
 const RETINA_SCALE: f32 = 2.0;
@@ -122,7 +122,7 @@ fn build_bento_surface(
     mode: BentoMode,
     appearance: Appearance,
 ) -> (ReactiveSurface, nativeview_abi::ColorRgba) {
-    let theme_cfg = ThemeConfig::new(AppBrand::Docs);
+    let theme_cfg = ThemeConfig::new(Skin::Precision).with_tenant(TenantBrand::DOCS);
     let resolved_theme = theme_cfg.resolve(appearance);
     let palette = BentoPalette::resolve(&resolved_theme, spec.accent);
     let clear_color = palette.canvas;

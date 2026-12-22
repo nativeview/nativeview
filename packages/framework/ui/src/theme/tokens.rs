@@ -367,10 +367,9 @@ impl Spacing {
         }
     }
 
-    /// Gently scales spacing rhythm with Dynamic Type (`1.0 + (s - 1.0) * 0.25` above `1.0×`).
+    /// Scales every spacing step by a constant multiplier `factor`.
     #[inline]
-    pub const fn scaled(self, scale: f32) -> Self {
-        let factor = gentle_scale_factor(scale);
+    pub const fn mul(self, factor: f32) -> Self {
         Self {
             xs: self.xs * factor,
             sm: self.sm * factor,
@@ -379,6 +378,12 @@ impl Spacing {
             xl: self.xl * factor,
             xxl: self.xxl * factor,
         }
+    }
+
+    /// Gently scales spacing rhythm with Dynamic Type (`1.0 + (s - 1.0) * 0.25` above `1.0×`).
+    #[inline]
+    pub const fn scaled(self, scale: f32) -> Self {
+        self.mul(gentle_scale_factor(scale))
     }
 }
 

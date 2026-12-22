@@ -22,7 +22,7 @@ use nativeview_system_env::{
     box_system_env_host_ops, emit_system_env_locale_changed, emit_system_env_theme_changed,
     MemorySystemEnv, NvModSystemEnvHostOps, RawThemeSnapshot, SystemEnvEvent, TextDirection,
 };
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig};
+use nativeview_ui::{Skin, Appearance, ThemeConfig};
 use nv_runtime::nv_runtime_direct_event_sink;
 
 use crate::app::system_env_showcase_with_memory;
@@ -133,7 +133,7 @@ pub struct SystemEnvSmokeReport {
 pub fn run_system_env_smoke(
     screenshot_path: Option<&Path>,
 ) -> Result<SystemEnvSmokeReport, String> {
-    let clear = ThemeConfig::new(AppBrand::Default)
+    let clear = ThemeConfig::new(Skin::Precision)
         .resolve(Appearance::DARK)
         .surface
         .base;

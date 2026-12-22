@@ -12,8 +12,9 @@ use nativeview_store::Rgba;
 use nativeview_tables::tables::BoxShadow;
 
 use super::lch::{with_alpha, Oklch};
-use super::presets::{AppBrand, Theme};
-use super::scale::{Accent, Polarity, Scale, NEUTRAL_HUE};
+use super::presets::Theme;
+use super::scale::{polarity_profile, Accent, Polarity, Scale, NEUTRAL_HUE};
+use super::skin::Skin;
 use super::tokens::{Elevation, Motion, Radius, Spacing, Surface};
 
 /// Operating-system design language applied on top of a [`Theme`].
@@ -307,13 +308,13 @@ impl Theme {
     pub const fn with_platform_look(self, look: PlatformLook) -> Self {
         let polarity = self.polarity;
         let Some(spec) = look.spec() else {
-            let reference = Theme::preset(polarity, self.brand);
+            let reference = Theme::preset(polarity, self.skin);
             let mut t = self.with_neutral_roles(&reference);
             t.look = PlatformLook::Auto;
             t.elevation = reference.elevation;
             t.motion = reference.motion;
             t.spacing = t.base_spacing().scaled(t.text_scale);
-            // Brand presets (Editorial) may hand-tune accent roles, so copy them verbatim.
+            // Skins (Editorial, Shadcn) may hand-tune accent roles, so copy them verbatim.
             t.accent = reference.accent;
             t.status.accent = reference.status.accent;
             t.text.link = reference.text.link;
@@ -326,7 +327,7 @@ impl Theme {
             t.state.selected = reference.state.selected;
             return t.with_radius(reference.base_radius());
         };
-        let reference = Theme::build_on(polarity, AppBrand::Default, spec.tint);
+        let reference = Theme::build_on(polarity, Skin::Precision, spec.tint);
         let n = Scale::neutral_tinted(polarity, spec.tint);
         let mut t = self.with_neutral_roles(&reference);
         t.look = look;
@@ -389,7 +390,7 @@ impl Theme {
 /// The light neutral halfway (in OKLCH) between Radix steps 2 and 3 tinted by `tint`: one tone
 /// below the step-2 containers while secondary text on it keeps 7:1.
 const fn tonal_well(tint: NeutralTint) -> ColorRgba {
-    let p = Polarity::Light.profile();
+    let p = polarity_profile(Polarity::Light);
     let l = (p.neutral_l[1] + p.neutral_l[2]) * 0.5;
     let c = (p.neutral_c[1] + p.neutral_c[2]) * 0.5;
     Oklch::new(l, tint.chroma(c), tint.hue).to_srgb()

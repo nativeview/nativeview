@@ -14,7 +14,7 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Interaction;
 use nativeview_tables::tables::{AriaLive, AriaRole, AriaTriState, FlexWrap, TextAlign};
 use nativeview_ui::{
-    use_theme, AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
+    use_theme, Skin, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
     ThemeConfig, ThemeProvider,
 };
 #[cfg(target_arch = "wasm32")]
@@ -165,7 +165,7 @@ fn data_row_view(row_idx: usize, state: LocalSignal<A11yShowcaseState>) -> AnyVi
 #[component]
 pub fn AccessibilityShowcaseApp() -> impl View {
     let state = LocalSignal::new(A11yShowcaseState::default());
-    let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
 
     let table_bounds = table_fn(|tx, node| {
         tx.edit::<TableSemantics>(node).row_count(4).col_count(3);

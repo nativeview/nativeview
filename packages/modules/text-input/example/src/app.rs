@@ -8,7 +8,7 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_text_input::InputKind;
 use nativeview_ui::{
-    AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, NativeTextInput,
+    Skin, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, NativeTextInput,
     ReplySuggestions, SuggestionDisplayMode, SuggestionItem, ThemeConfig, ThemeProvider, use_theme,
 };
 use nativeview_view::{AnyView, View, component, view};
@@ -86,7 +86,7 @@ pub fn ShowcaseApp() -> impl View {
         })
         .collect();
 
-    let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
 
     view! {
         ThemeProvider(theme: theme) {

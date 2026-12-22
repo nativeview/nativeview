@@ -10,7 +10,7 @@ use nativeview_backend_skia_desktop::{
     render_reactive_headless_screenshot_with_bridge, run_reactive_app, DesktopHostError,
     DesktopPreviewOptions, MinimalDesktopHostBridge,
 };
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig};
+use nativeview_ui::{Skin, Appearance, ThemeConfig};
 
 use crate::app::TvShowcaseApp;
 use crate::create_tv_surface;
@@ -45,7 +45,7 @@ pub fn tv_window_options() -> DesktopPreviewOptions {
 /// Runs a headless CPU-Skia verification pass driving `TvShowcaseApp` through D-Pad navigation,
 /// modal focus trap activation, and Tizen Back dismissal, verifying distinct rendered pixels.
 pub fn run_tv_smoke(screenshot_path: Option<&Path>) -> Result<TvSmokeReport, String> {
-    let clear = ThemeConfig::new(AppBrand::Default)
+    let clear = ThemeConfig::new(Skin::Precision)
         .resolve(Appearance::DARK)
         .surface
         .base;

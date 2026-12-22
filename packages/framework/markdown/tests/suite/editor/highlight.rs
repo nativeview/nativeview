@@ -8,7 +8,7 @@ use nativeview_tables::TestIdExt;
 use nativeview_text_input::{
     TextInput as TextInputTable, TextInputEventBufExt, TextInputSpans, TextInputSpansView,
 };
-use nativeview_ui::{AppBrand, Appearance, Theme, ThemeConfig, ThemeProvider};
+use nativeview_ui::{Skin, Appearance, Theme, ThemeConfig, ThemeProvider};
 use nativeview_view::ReactiveSurface;
 
 #[test]
@@ -68,7 +68,7 @@ fn highlight_markdown_spans_covers_blocks_inline_utf8_and_wire_decode_parity() {
 #[test]
 fn markdown_input_wires_live_reactive_spans_into_text_input_node() {
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::LIGHT);
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::LIGHT);
         ThemeProvider::new().theme(theme).children(
             MarkdownInput::new()
                 .initial_value("# Title\n\nHello **world** and `code`".to_owned())

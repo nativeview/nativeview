@@ -21,7 +21,7 @@ use nativeview_desktop_menu_showcase::desktop::{
     global_direct_host_env, run_desktop_menu_smoke, DesktopMenuDesktopBridge, WINDOW_HEIGHT,
     WINDOW_WIDTH,
 };
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig};
+use nativeview_ui::{Skin, Appearance, ThemeConfig};
 
 static BRIDGE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -44,7 +44,7 @@ fn skia_cropped_inspector_card_updates_pixels_across_menu_and_tray_actions() {
     let _ = app.bind_direct_host_sync(Some(global_direct_host_env()));
 
     let mut backend = SkiaBackend::new();
-    let clear = ThemeConfig::new(AppBrand::Default)
+    let clear = ThemeConfig::new(Skin::Precision)
         .resolve(Appearance::DARK)
         .surface
         .base;

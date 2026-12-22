@@ -11,8 +11,8 @@ use nativeview_abi::EdgeInsets;
 use nativeview_interop::traits::{ReactiveTraitStore, SafeAreaEdges, SafeAreaInsets, TraitStore};
 use nativeview_reactive::Signal;
 use nativeview_ui::{
-    use_safe_area_insets, use_window_safe_area_insets, AppBrand, Appearance, AppShell,
-    KeyboardAvoidingView, Navbar, SafeArea, ThemeConfig, ThemeProvider,
+    use_safe_area_insets, use_window_safe_area_insets, Appearance, AppShell,
+    KeyboardAvoidingView, Navbar, SafeArea, Skin, ThemeConfig, ThemeProvider,
 };
 use nativeview_view::{component, view, AnyView, Text, TraitProvider, View};
 
@@ -45,7 +45,7 @@ where
     raw.set::<SafeAreaInsets>(initial);
     let store = ReactiveTraitStore::new_root(raw);
     SAFE_STORE.with(|slot| *slot.borrow_mut() = Some(store.clone()));
-    let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
     TraitProvider::new(store, ThemeProvider::new().theme(theme).children(body()))
 }
 

@@ -69,9 +69,9 @@
 //! densities, or Dynamic Type scales performs zero heap allocations:
 //!
 //! ```rust
-//! use nativeview_ui::{Accent, Appearance, AppBrand, FormState, ThemeConfig, ThemeMode, UiDensity};
+//! use nativeview_ui::{Accent, Appearance, FormState, Skin, ThemeConfig, ThemeMode, UiDensity};
 //!
-//! let mut cfg = ThemeConfig::new(AppBrand::Default);
+//! let mut cfg = ThemeConfig::new(Skin::Precision);
 //! cfg.mode = ThemeMode::Dark;
 //! cfg.accent = Some(Accent::CYAN);
 //! cfg.density = UiDensity::Compact;
@@ -451,7 +451,7 @@ pub use recipes::{
     RadioGroupRecipeResolved, RadioGroupRecipeSlots, RadioGroupSlots, RecipeResolver, RecipeTheme,
     RecipeThemeProvider, SeparatorRecipe, SeparatorRecipeProps, SeparatorRecipeResolved,
     SeparatorRecipeSlots, SeparatorSlots, SliderRecipe, SliderRecipeProps, SliderRecipeResolved,
-    SliderRecipeSlots, SliderSlots, StylePreset, SwitchRecipe, SwitchRecipeProps,
+    SliderRecipeSlots, SliderSlots, SwitchRecipe, SwitchRecipeProps,
     SwitchRecipeResolved, SwitchRecipeSlots, SwitchSlots, TableRecipe, TableRecipeProps,
     TableRecipeResolved, TableRecipeSlots, TableSlots, TabsRecipe, TabsRecipeProps,
     TabsRecipeResolved, TabsRecipeSlots, TabsSlots, ToolbarRecipe, ToolbarRecipeProps,
@@ -461,12 +461,11 @@ pub use recipes::{
 pub use theme::ChartPalette;
 pub use theme::{
     apca_contrast, composite, relative_luminance, use_system_appearance, use_theme,
-    use_theme_signal, wcag_contrast, with_alpha, Accent, AppBrand, Appearance, Border, Breakpoint,
+    use_theme_signal, wcag_contrast, with_alpha, Accent, Appearance, Border, Breakpoint,
     ColorHex, ChromeMaterial, CubicBezier, Elevation, FontStack, Hex, Layer, Motion, Oklch,
-    PlatformLook, Polarity,
-    PresentationPresetKey, PresetCodeError, Radius, Scale, Spacing, SpringSpec, StateLayer, Status,
-    Surface, Syntax, Text, Theme, ThemeConfig, ThemeMode, ThemePresetCode, ThemeProvider, Tone,
-    TypeStyle, Typography,
+    PlatformLook, Polarity, PresentationPresetKey, PresetCodeError, Radius, Scale, Skin, Spacing,
+    SpringSpec, StateLayer, Status, Surface, Syntax, TenantBrand, Text, Theme, ThemeConfig,
+    ThemeMode, ThemePresetCode, ThemeProvider, Tone, TypeStyle, Typography,
 };
 
 pub mod prelude;

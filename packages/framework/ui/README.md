@@ -73,9 +73,9 @@ fn profile_card() -> impl nativeview_view::View {
 densities, or Dynamic Type scales performs zero heap allocations:
 
 ```rust
-use nativeview_ui::{Accent, Appearance, AppBrand, FormState, ThemeConfig, ThemeMode, UiDensity};
+use nativeview_ui::{Accent, Appearance, FormState, Skin, ThemeConfig, ThemeMode, UiDensity};
 
-let mut cfg = ThemeConfig::new(AppBrand::Default);
+let mut cfg = ThemeConfig::new(Skin::Precision);
 cfg.mode = ThemeMode::Dark;
 cfg.accent = Some(Accent::CYAN);
 cfg.density = UiDensity::Compact;

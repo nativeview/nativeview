@@ -1,20 +1,21 @@
 //! Unified compile-time OKLCH design-token system for the whole NV product family.
 //!
-//! One neutral graphite base scale and per-brand accent hues generate every preset at compile
-//! time ([`Theme::preset`]): Light / Dark / High-Contrast Light / High-Contrast Dark ×
-//! [`AppBrand::Default`] / [`AppBrand::Docs`] / [`AppBrand::Studio`] / [`AppBrand::Editorial`].
-//! [`ThemeConfig`] follows the OS [`Appearance`] by default ([`ThemeMode::System`]) and accepts
-//! a runtime accent override. Contrast of every role pair is verified by `tests/theme_contrast.rs`
-//! (WCAG 2.1 + APCA).
+//! Orthogonal `Skin × Polarity × TenantBrand` axes generate every preset at compile time
+//! ([`Theme::preset`]): Light / Dark / High-Contrast Light / High-Contrast Dark ×
+//! [`Skin::Precision`] / [`Skin::Shadcn`] / [`Skin::Editorial`] / [`Skin::Soft`], plus optional
+//! runtime contrast-clamped [`TenantBrand`] overrides. [`ThemeConfig`] follows the OS
+//! [`Appearance`] by default ([`ThemeMode::System`]). Contrast of every role pair is verified by
+//! `tests/suite/theme/contrast.rs` (WCAG 2.1 + APCA).
 
 pub(crate) mod bridge;
+mod config;
 mod editorial;
 mod lch;
 mod platform_look;
 mod preset_code;
 mod presets;
 mod scale;
-pub(crate) mod style_presets;
+mod skin;
 mod tokens;
 
 use core::fmt;
@@ -28,13 +29,15 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Display;
 use nativeview_view::{component, AnyView, Node, OptProp, Prop, ScopedTheme, View};
 
+pub use config::{Appearance, ThemeConfig, ThemeMode};
 pub use lch::{apca_contrast, composite, relative_luminance, wcag_contrast, with_alpha, Oklch};
 #[cfg(feature = "charts")]
 pub use nativeview_charts::ChartPalette;
 pub use platform_look::{ChromeMaterial, PlatformLook};
 pub use preset_code::{PresentationPresetKey, PresetCodeError, ThemePresetCode};
-pub use presets::{AppBrand, Appearance, Theme, ThemeConfig, ThemeMode};
+pub use presets::Theme;
 pub use scale::{Accent, Polarity, Scale, Tone};
+pub use skin::{Skin, TenantBrand};
 pub use tokens::{
     Border, Breakpoint, CubicBezier, Elevation, FontStack, Layer, Motion, Radius, Spacing,
     SpringSpec, StateLayer, Status, Surface, Syntax, Text, TypeStyle, Typography,
@@ -88,7 +91,7 @@ pub fn use_system_appearance() -> Appearance {
 
 /// Provides a reactive [`Theme`] to all descendants; updates propagate without remounting subtrees.
 ///
-/// Pass `config: ThemeConfig` (e.g. `ThemeConfig::new(AppBrand::Editorial)`) to automatically
+/// Pass `config: ThemeConfig` (e.g. `ThemeConfig::new(Skin::Editorial)`) to automatically
 /// follow the live OS Light/Dark and High-Contrast appearance via [`use_system_appearance`], or
 /// pass `theme: ...` for an explicit [`Theme`] value or reactive signal.
 ///

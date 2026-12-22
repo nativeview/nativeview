@@ -19,7 +19,7 @@ fn theme_context_bridge_toast_queue_and_typed_style_invariants() {
             tokens: BTreeMap::new(),
         },
         ColorScheme::Dark,
-        AppBrand::Default,
+        Skin::Precision,
     );
     assert!(!bright.is_dark() && bright.is_high_contrast());
     let hue = Oklch::from_srgb(bright.status.accent.solid).h;

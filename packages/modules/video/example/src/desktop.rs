@@ -15,7 +15,7 @@ use nativeview_backend_skia_desktop::{
 };
 use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig};
+use nativeview_ui::{Skin, Appearance, ThemeConfig};
 use nativeview_video::{
     box_video_host_ops, MemoryVideo, NvModVideoHostOps, VideoPlaybackState,
 };
@@ -105,7 +105,7 @@ fn read_video_text(app: &ReactiveRuntimeApp, test_id: &str) -> Result<String, St
 /// non-blank paint, cropped inspector-card pixel diffs, playback controls, live push events,
 /// invalid URI & rate rejections (`InvalidArg`), and clean session closure.
 pub fn run_video_smoke(screenshot_path: Option<&Path>) -> Result<VideoSmokeReport, String> {
-    let clear = ThemeConfig::new(AppBrand::Default)
+    let clear = ThemeConfig::new(Skin::Precision)
         .resolve(Appearance::DARK)
         .surface
         .base;

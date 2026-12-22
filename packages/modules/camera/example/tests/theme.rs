@@ -16,7 +16,7 @@ use nativeview_system_env::{
 use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{Typography, Visual};
 use nativeview_test_support::text::{TextScope, subtree_texts};
-use nativeview_ui::{AppBrand, Appearance, Theme, ThemeConfig, ThemeMode};
+use nativeview_ui::{Skin, Appearance, Theme, ThemeConfig, ThemeMode};
 use nv_runtime::direct::{
     DirectDrainScratch, DirectSurfaceBinding, next_global_reload_gen, nv_runtime_direct_event_sink,
 };
@@ -186,7 +186,7 @@ fn camera_demo_follows_os_light_dark_high_contrast_and_supports_manual_toggle() 
         NvModStatus::Ok
     );
     drain_and_render(&mut app, &binding, &mut scratch, &mut frame);
-    let expected_hc_dark = ThemeConfig::new(AppBrand::Default).resolve(Appearance {
+    let expected_hc_dark = ThemeConfig::new(Skin::Precision).resolve(Appearance {
         scheme: ColorScheme::Dark,
         contrast: ContrastLevel::High,
     });
@@ -204,7 +204,7 @@ fn camera_demo_follows_os_light_dark_high_contrast_and_supports_manual_toggle() 
     assert_eq!(button_label(&app, "cam-btn-theme-mode"), "Theme: Light");
     let expected_hc_light = ThemeConfig {
         mode: ThemeMode::Light,
-        ..ThemeConfig::new(AppBrand::Default)
+        ..ThemeConfig::new(Skin::Precision)
     }
     .resolve(Appearance {
         scheme: ColorScheme::Dark,

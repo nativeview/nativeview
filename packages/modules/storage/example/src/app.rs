@@ -8,7 +8,7 @@ use nativeview_storage::{MemoryStorage, StorageBackend, StorageWriteOp};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
-    use_theme, AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
+    use_theme, Skin, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
     ThemeConfig, ThemeProvider,
 };
 use nativeview_view::{component, view, AnyView, View};
@@ -86,7 +86,7 @@ pub fn storage_showcase_with_backend(backend: Arc<dyn StorageBackend>) -> impl V
     let b_compact = Arc::clone(&backend);
     let b_clear = Arc::clone(&backend);
 
-    let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
 
     view! {
         ThemeProvider(theme: theme) {

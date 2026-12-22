@@ -32,7 +32,7 @@ use nativeview_ui::primitives::context_menu::{
     self, CheckboxItem, Content, ContextMenuItem, ContextMenuSpec, Item, MenuAction,
     MenuActionAttributes, MenuItemState, Root, Separator, Trigger,
 };
-use nativeview_ui::{PresentationPolicy, StylePreset, ThemeMode, UiProvider};
+use nativeview_ui::{PresentationPolicy, Skin, ThemeMode, UiProvider};
 use nativeview_view::{AnyView, ChildrenFn, Node, Text, View, component};
 
 #[component]
@@ -53,7 +53,7 @@ pub fn CardWithMenu() -> impl View {
     };
 
     UiProvider::builder()
-        .preset(StylePreset::Precision)
+        .skin(Skin::Precision)
         .mode(ThemeMode::System)
         .presentation(PresentationPolicy::ADAPTIVE)
         .children(AnyView::new(

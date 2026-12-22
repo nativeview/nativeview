@@ -10,7 +10,7 @@ use nativeview_interop::CHANNEL_ID_THEME;
 use nativeview_island::attr as island_attr;
 use nativeview_mdx::{API_MANIFEST_FILE_NAME, ApiLanguage, CompiledSite, api_crate_shard_path};
 use nativeview_system_env::{ColorScheme, ContrastLevel, ThemeSnapshot};
-use nativeview_ui::{AppBrand, Polarity, Theme};
+use nativeview_ui::{Polarity, Skin, TenantBrand, Theme};
 use nativeview_web_delivery::boot_plan::{IslandAssetSpec, SpeculationPolicy, WebBootPlan};
 use nativeview_web_delivery::manifest::{AssetManifest, resolve_asset_url};
 
@@ -18,7 +18,8 @@ use nativeview_web_delivery::manifest::{AssetManifest, resolve_asset_url};
 /// Appearance-varying colors (canvas, ink, focus ring, landing hero glow) live in
 /// `nativeview_docs_site::ssr` keyed on `html[data-nv-appearance]` and OS media queries.
 pub(crate) fn docs_head_chrome() -> String {
-    let code_font = Theme::preset(Polarity::Dark, AppBrand::Docs)
+    let code_font = Theme::preset(Polarity::Dark, Skin::Precision)
+        .with_tenant(TenantBrand::DOCS)
         .typography
         .code
         .family

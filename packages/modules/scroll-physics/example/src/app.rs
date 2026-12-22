@@ -10,7 +10,7 @@ use nativeview_store::{NodeId, Transaction};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{FlexWrap, OverscrollBehavior, ScrollAxes};
 use nativeview_ui::{
-    AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ThemeConfig,
+    Skin, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ThemeConfig,
     ThemeProvider, use_theme,
 };
 use nativeview_view::{AnyView, ModifierList, ScrollProps, View, component, table_effect, view};
@@ -269,7 +269,7 @@ pub fn ShowcaseApp() -> impl View {
         move |tx, node, &(cur_profile, cur_snap)| sync_scroll_physics_table(tx, node, cur_profile, cur_snap),
     ));
 
-    let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
 
     view! {
         ThemeProvider(theme: theme) {

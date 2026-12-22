@@ -24,7 +24,7 @@ use nativeview_reactive::provide_context;
 use nativeview_store::NodeStore;
 use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{TextContent, Typography};
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
+use nativeview_ui::{Appearance, Skin, ThemeConfig, ThemeProvider};
 use nativeview_view::{AnyView, ReactiveSurface, Text};
 
 struct CountingTokenHighlighter {

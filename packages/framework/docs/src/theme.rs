@@ -1,5 +1,6 @@
-//! Docs bridges onto the unified [`nativeview_ui::Theme`]: [`AppBrand::Docs`] accent, OS-following
-//! polarity via `nativeview-system-env`, MDX syntax-token and callout-tone lookups.
+//! Docs bridges onto the unified [`nativeview_ui::Theme`]: [`TenantBrand::DOCS`] on
+//! [`Skin::Precision`], OS-following polarity via `nativeview-system-env`, MDX syntax-token and
+//! callout-tone lookups.
 
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -9,7 +10,7 @@ use nativeview_clipboard::ClipboardService;
 use nativeview_host_services::{ServiceSlots, TypedEventBus};
 pub use nativeview_markdown::theme::{callout_tone, syntax_color, CalloutTone};
 use nativeview_system_env::{SystemEnvService, ThemeSnapshot};
-use nativeview_ui::{AppBrand, Appearance, PlatformLook, Theme, ThemeConfig, ThemeMode};
+use nativeview_ui::{Appearance, PlatformLook, Skin, TenantBrand, Theme, ThemeConfig, ThemeMode};
 
 /// Direct zero-serialization host-service bundle (`ServiceSlots` + `TypedEventBus`) for `nativeview-docs`.
 #[derive(Clone, Default)]
@@ -143,9 +144,12 @@ pub type ThemeModeCell = PrefCell<ThemeMode>;
 #[derive(Clone)]
 pub struct LayoutInspectorHook(pub Arc<dyn Fn(bool) + Send + Sync>);
 
-/// Docs theme preferences: Docs brand, following the OS unless the user toggles a mode.
+/// Docs theme preferences: Docs tenant brand on Precision skin, following the OS unless the user
+/// toggles a mode.
 pub const fn docs_theme_config(mode: ThemeMode) -> ThemeConfig {
-    ThemeConfig { mode, ..ThemeConfig::new(AppBrand::Docs) }
+    ThemeConfig::new(Skin::Precision)
+        .with_tenant(TenantBrand::DOCS)
+        .with_mode(mode)
 }
 
 /// The resolved docs theme: Docs brand in `mode` on the host `appearance`, with the user's

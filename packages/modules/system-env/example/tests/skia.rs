@@ -27,7 +27,7 @@ use nativeview_system_env_showcase::desktop::{
     run_system_env_smoke, system_env_direct_host_env, SystemEnvDesktopBridge, WINDOW_HEIGHT,
     WINDOW_WIDTH,
 };
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig};
+use nativeview_ui::{Skin, Appearance, ThemeConfig};
 use nv_runtime::direct::{next_global_reload_gen, DirectDrainScratch, DirectSurfaceBinding};
 
 static BRIDGE_TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -52,7 +52,7 @@ fn skia_cropped_inspector_card_changes_pixels_across_refresh_and_presets() {
     let _ = app.bind_direct_host_sync(Some(system_env_direct_host_env()));
 
     let mut backend = SkiaBackend::new();
-    let clear = ThemeConfig::new(AppBrand::Default)
+    let clear = ThemeConfig::new(Skin::Precision)
         .resolve(Appearance::DARK)
         .surface
         .base;
@@ -128,7 +128,7 @@ fn skia_push_events_update_inspector_card_pixels_without_refresh() {
     let _ = app.bind_direct_host_sync(Some(binding.env()));
 
     let mut backend = SkiaBackend::new();
-    let clear = ThemeConfig::new(AppBrand::Default)
+    let clear = ThemeConfig::new(Skin::Precision)
         .resolve(Appearance::DARK)
         .surface
         .base;

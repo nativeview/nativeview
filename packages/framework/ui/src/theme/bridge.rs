@@ -9,7 +9,7 @@ use std::sync::{Arc, LazyLock};
 
 use nativeview_abi::ColorRgba;
 use nativeview_style::{
-    SemanticColor, SemanticRadius, SemanticShadow, SemanticTextSize, ThemeValues,
+    SemanticColor, SemanticRadius, SemanticShadow, SemanticTextSize, ThemeOverride, ThemeValues,
 };
 use nativeview_tables::tables::BoxShadow;
 
@@ -107,6 +107,34 @@ impl Theme {
     /// `tw!(...)`, `recipe!`, and `use_token(...)` stay in lockstep with `use_theme()`.
     pub fn to_theme_values(&self) -> ThemeValues {
         self.build_theme_values_normalized(1.0, 1.0)
+    }
+
+    /// Converts this [`Theme`] 1:1 into a complete [`nativeview_style::ThemeOverride`] for use
+    /// inside a [`nativeview_view::ScopedTheme`].
+    pub fn to_theme_override(&self) -> ThemeOverride {
+        let tv = self.to_theme_values();
+        let mut ov = ThemeOverride::new()
+            .dark(tv.is_dark)
+            .high_contrast(tv.high_contrast)
+            .spacing_unit(tv.spacing_unit)
+            .base_radius(tv.base_radius)
+            .font_sans(tv.font_sans.clone())
+            .font_serif(tv.font_serif.clone())
+            .font_mono(tv.font_mono.clone());
+        for role in SemanticColor::ALL {
+            ov = ov.color(role, tv.color(role));
+        }
+        for step in SemanticRadius::ALL {
+            ov = ov.radius(step, tv.radius(step));
+        }
+        for step in SemanticTextSize::ALL {
+            let (sz, lh) = tv.text_size(step);
+            ov = ov.text_size(step, sz, lh);
+        }
+        for level in SemanticShadow::ALL {
+            ov.shadows[level.index()] = Some(Arc::clone(tv.shadow(level)));
+        }
+        ov
     }
 
     /// Converts this [`Theme`] into [`ThemeValues`], normalizing `text_sizes` and `spacing_unit`

@@ -14,7 +14,7 @@ use nativeview_backend_skia_desktop::{
     CoreHostServices, DesktopHostBridge, DesktopHostError, DesktopPreviewOptions,
 };
 use nativeview_tables::TestIdExt;
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig};
+use nativeview_ui::{Appearance, Skin, TenantBrand, ThemeConfig};
 use nativeview_webview::{box_web_view_host_ops, MemoryWebView, NvModWebViewHostOps};
 use nv_runtime::direct::DirectHostPump;
 use nv_runtime::nv_runtime_direct_event_sink;
@@ -95,7 +95,8 @@ pub struct WebViewSmokeReport {
 /// non-blank paint, cropped inspector-card pixel transitions, session lifecycle, URL blocking,
 /// and async `evaluate_script` completion.
 pub fn run_webview_smoke(screenshot_path: Option<&Path>) -> Result<WebViewSmokeReport, String> {
-    let clear = ThemeConfig::new(AppBrand::Docs)
+    let clear = ThemeConfig::new(Skin::Precision)
+        .with_tenant(TenantBrand::DOCS)
         .resolve(Appearance::DARK)
         .surface
         .base;

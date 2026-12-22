@@ -13,7 +13,7 @@ use nativeview_view::{component, view, View};
 #[component]
 fn EditorialSurface() -> impl View {
     view! {
-        ThemeProvider(config: ThemeConfig::new(AppBrand::Editorial)) {
+        ThemeProvider(config: ThemeConfig::new(Skin::Editorial)) {
             Node(
                 test_id: "editorial-root",
                 style: move || {

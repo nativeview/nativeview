@@ -15,7 +15,7 @@ use nativeview_backend_skia_desktop::{
 use nativeview_filesystem::{
     box_filesystem_host_ops, MemoryFilesystem, NvModFilesystemHostOps,
 };
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig};
+use nativeview_ui::{Skin, Appearance, ThemeConfig};
 use nv_runtime::direct::DirectHostPump;
 
 use crate::app::FilesystemShowcaseApp;
@@ -96,7 +96,7 @@ pub fn filesystem_window_options() -> DesktopPreviewOptions {
 pub fn run_filesystem_smoke(
     screenshot_path: Option<&Path>,
 ) -> Result<FilesystemSmokeReport, String> {
-    let clear = ThemeConfig::new(AppBrand::Default)
+    let clear = ThemeConfig::new(Skin::Precision)
         .resolve(Appearance::DARK)
         .surface
         .base;

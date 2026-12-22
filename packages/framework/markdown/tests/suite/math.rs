@@ -8,7 +8,7 @@ use nativeview_tables::tables::{
 };
 use nativeview_tables::TestIdExt;
 use nativeview_test_support::text::{subtree_texts, TextScope};
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
+use nativeview_ui::{Skin, Appearance, ThemeConfig, ThemeProvider};
 use nativeview_view::ReactiveSurface;
 
 #[test]
@@ -21,7 +21,7 @@ $$
 $$
 ";
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
         ThemeProvider::new().theme(theme).children(
             MarkdownView::new(src.to_owned())
                 .scope_prefix("math".to_owned())
@@ -109,7 +109,7 @@ $$
     let handle = StreamingMarkdownHandle::new();
     let handle_for_view = handle.clone();
     let mut stream_surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::LIGHT);
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::LIGHT);
         ThemeProvider::new()
             .theme(theme)
             .children(StreamingMarkdownView::new(handle_for_view.clone()))
@@ -161,7 +161,7 @@ $$
 $$
 ";
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::LIGHT);
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::LIGHT);
         ThemeProvider::new().theme(theme).children(
             MarkdownView::new(src.to_owned())
                 .scope_prefix("rtlmath".to_owned())

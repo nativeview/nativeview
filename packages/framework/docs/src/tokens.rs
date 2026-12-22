@@ -286,14 +286,14 @@ mod tests {
     use nativeview_abi::ColorRgba;
     use nativeview_tables::interaction::InteractionState;
     use nativeview_tables::tables::{Typography, Visual};
-    use nativeview_ui::{AppBrand, Polarity, Theme};
+    use nativeview_ui::{Polarity, Skin, TenantBrand, Theme};
 
     use super::{composite, control, layer_state, surface};
 
     #[test]
     fn control_transparent_bg_never_composites_onto_black_in_light_or_dark() {
         for polarity in [Polarity::Light, Polarity::Dark, Polarity::HighContrastLight, Polarity::HighContrastDark] {
-            let theme = Theme::preset(polarity, AppBrand::Docs);
+            let theme = Theme::preset(polarity, Skin::Precision).with_tenant(TenantBrand::DOCS);
             assert_eq!(
                 layer_state(&theme, theme.state.hover, ColorRgba::TRANSPARENT),
                 theme.state.hover,
@@ -328,14 +328,14 @@ mod tests {
 
     #[test]
     fn control_translucent_active_bg_preserves_polarity_luminance() {
-        let light = Theme::preset(Polarity::Light, AppBrand::Docs);
+        let light = Theme::preset(Polarity::Light, Skin::Precision).with_tenant(TenantBrand::DOCS);
         let light_hover = layer_state(&light, light.state.hover, light.state.active);
         assert!(
             light_hover.r > 180 && light_hover.g > 180 && light_hover.b > 180,
             "light-mode hover on translucent active fill must stay bright, got {light_hover:?}"
         );
 
-        let dark = Theme::preset(Polarity::Dark, AppBrand::Docs);
+        let dark = Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::DOCS);
         let dark_hover = layer_state(&dark, dark.state.hover, dark.state.active);
         assert!(
             dark_hover.r < 110 && dark_hover.g < 110 && dark_hover.b < 110,
@@ -353,7 +353,7 @@ mod tests {
     #[test]
     fn control_solid_accent_preserves_caller_ink_on_hover_and_active() {
         for polarity in [Polarity::Light, Polarity::Dark, Polarity::HighContrastLight, Polarity::HighContrastDark] {
-            let theme = Theme::preset(polarity, AppBrand::Docs);
+            let theme = Theme::preset(polarity, Skin::Precision).with_tenant(TenantBrand::DOCS);
             let style = control(&theme, theme.status.accent.solid);
             for state in [InteractionState::HOVER, InteractionState::ACTIVE] {
                 let rule = style

@@ -11,7 +11,7 @@ use nativeview_reactive::{SharedSignal, SharedSignalHandle, create_effect, untra
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
-    AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ThemeConfig,
+    Skin, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ThemeConfig,
     ThemeProvider, use_theme,
 };
 use nativeview_view::{AnyView, View, component, view};
@@ -329,7 +329,7 @@ pub fn NotificationsShowcaseApp() -> impl View {
     let (snap_perm_var, snap_perm_lbl, snap_op_var, snap_op_lbl) =
         (snap.clone(), snap.clone(), snap.clone(), snap.clone());
     let (snap_count, snap_events) = (snap.clone(), snap.clone());
-    let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
     view! {
         ThemeProvider(theme: theme) {
             Node(

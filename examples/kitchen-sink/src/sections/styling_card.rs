@@ -1,5 +1,5 @@
 //! Compile-time Styling System showcase card for Kitchen Sink (`OverviewSection`):
-//! demonstrates unified `UiProvider` (`StylePreset` + `ScopedTheme` + `RecipeTheme` +
+//! demonstrates unified `UiProvider` (`Skin` + `ScopedTheme` + `RecipeTheme` +
 //! `PresentationPolicy`), `recipe!`, `class:`, `slots:`, `group` + `group-hover:`,
 //! `focus-within:`, `transition-*`, and `use_token`.
 
@@ -7,7 +7,7 @@ use nativeview_reactive::LocalSignal;
 use nativeview_style::{recipe, tw, SemanticColor, SlotRecipe};
 use nativeview_ui::{
     use_theme, use_theme_signal, use_toast, Badge, BadgeVariant, Button, ButtonSize, ButtonSlots,
-    ButtonVariant, Card, CardSlots, CardVariant, Input, PresentationPolicy, ScaledRow, StylePreset,
+    ButtonVariant, Card, CardSlots, CardVariant, Input, PresentationPolicy, ScaledRow, Skin,
     ThemeMode, ToastOptions, ToastVariant, UiProvider,
 };
 use nativeview_view::{component, use_token, view, Prop, View};
@@ -57,7 +57,7 @@ fn TokenSwatch(tone: SwatchTone, label: &'static str) -> impl View {
     }
 }
 
-/// Interactive showcase for unified `UiProvider` (`StylePreset`, `ScopedTheme`, `RecipeTheme`,
+/// Interactive showcase for unified `UiProvider` (`Skin`, `ScopedTheme`, `RecipeTheme`,
 /// `PresentationPolicy`), `recipe!`, `class:` / `slots:`, `group-hover:`, `focus-within:`, and
 /// `use_token`.
 #[component]
@@ -65,45 +65,45 @@ pub fn StylingShowcaseCard(pseudo: Prop<bool>) -> impl View {
     let pseudo = pseudo.into_copy();
     let toast = use_toast();
     let outer_theme = use_theme_signal();
-    let active_preset = LocalSignal::new(StylePreset::Precision);
+    let active_skin = LocalSignal::new(Skin::Precision);
     let focus_draft = LocalSignal::new(String::new());
     let slot_clicks = LocalSignal::new(0u32);
 
     view! {
         DemoStage(
             test_id: "ks-styling-showcase",
-            title: move || Some(copy("UiProvider, StylePreset & Recipes", pseudo.get())),
+            title: move || Some(copy("UiProvider, Skin & Recipes", pseudo.get())),
             description: move || Some(copy(
-                "Switch visual presets inside an isolated UiProvider subtree without altering the outer shell theme.",
+                "Switch visual skins inside an isolated UiProvider subtree without altering the outer shell theme.",
                 pseudo.get(),
             )),
         ) {
             ScaledRow(justify: "space-between", align: "center") {
-                // StylePreset selector bar
+                // Skin selector bar
                 Node(
                     test_id: "ks-styling-preset-bar",
                     class: "flex-row flex-wrap items-center gap-1.5",
                 ) {
-                    for preset in StylePreset::ALL {
+                    for skin in Skin::ALL {
                         Button(
-                            test_id: format!("ks-style-preset-{}", preset.id()),
+                            test_id: format!("ks-style-preset-{}", skin.id()),
                             variant: move || {
-                                if active_preset.get() == preset {
+                                if active_skin.get() == skin {
                                     ButtonVariant::Primary
                                 } else {
                                     ButtonVariant::Outline
                                 }
                             },
                             size: ButtonSize::Sm,
-                            on_press: move |()| active_preset.set(preset),
+                            on_press: move |()| active_skin.set(skin),
                         ) {
-                            Text(preset.label())
+                            Text(skin.label())
                         }
                     }
                 }
                 Badge(
                     test_id: "ks-styling-active-preset",
-                    label: move || format!("Preset: {}", active_preset.get().label()),
+                    label: move || format!("Skin: {}", active_skin.get().label()),
                     variant: BadgeVariant::Accent,
                 )
             }
@@ -112,7 +112,7 @@ pub fn StylingShowcaseCard(pseudo: Prop<bool>) -> impl View {
             // recipes (RecipeTheme), and PresentationPolicy in one wrapper without altering the
             // outer Kitchen Sink shell.
             UiProvider(
-                preset: active_preset,
+                skin: active_skin,
                 mode: move || {
                     let dark = outer_theme
                         .map_or_else(|| use_theme().is_dark(), |sig| sig.get().is_dark());
@@ -169,11 +169,11 @@ pub fn StylingShowcaseCard(pseudo: Prop<bool>) -> impl View {
                                     on_press: move |()| {
                                         let next = slot_clicks.peek().saturating_add(1);
                                         slot_clicks.set(next);
-                                        let preset_lbl = active_preset.peek().label();
+                                        let skin_lbl = active_skin.peek().label();
                                         toast.push(
                                             ToastOptions::new("Slot Action Triggered")
                                                 .with_description(format!(
-                                                    "Preset: {preset_lbl} · invocation #{next}"
+                                                    "Skin: {skin_lbl} · invocation #{next}"
                                                 ))
                                                 .with_variant(ToastVariant::Info),
                                         );

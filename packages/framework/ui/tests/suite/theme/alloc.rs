@@ -10,7 +10,7 @@ use nativeview_abi::{ColorScheme, ContrastLevel, FrameId, SurfaceId};
 use nativeview_interop::traits::{TextScale, TraitOverrides};
 use nativeview_reactive::{create_effect, Signal};
 use nativeview_ui::{
-    use_theme, Accent, AppBrand, Appearance, ColorHex, Polarity, Theme, ThemeConfig, ThemeProvider,
+    use_theme, Accent, Appearance, ColorHex, Polarity, Skin, Theme, ThemeConfig, ThemeProvider,
     Typography,
 };
 use nativeview_view::{component, AnyView, ReactiveSurface, TraitScope, View};
@@ -42,9 +42,9 @@ fn theme_resolution_accent_override_and_hex_bridge_allocate_nothing() {
     let (checksum, allocs) = count_allocs(|| {
         let mut sum = 0u32;
         for _ in 0..200 {
-            for brand in AppBrand::ALL {
+            for skin in Skin::ALL {
                 for os in appearances {
-                    let theme = black_box(ThemeConfig::new(brand)).resolve(black_box(os));
+                    let theme = black_box(ThemeConfig::new(skin)).resolve(black_box(os));
                     let custom = theme.with_accent(black_box(Accent::VIOLET));
                     sum = sum.wrapping_add(custom.status.accent.solid.to_u32());
                     buf.clear();
@@ -53,7 +53,7 @@ fn theme_resolution_accent_override_and_hex_bridge_allocate_nothing() {
                 }
             }
             for p in Polarity::ALL {
-                sum = sum.wrapping_add(Theme::preset(p, AppBrand::Docs).surface.canvas.to_u32());
+                sum = sum.wrapping_add(Theme::preset(p, Skin::Precision).surface.canvas.to_u32());
             }
             for scale in [0.85_f32, 1.0, 1.5, 2.0, 3.0] {
                 let scaled = Theme::DARK.with_text_scale(black_box(scale));
@@ -152,17 +152,17 @@ fn use_theme_context_reads_allocate_nothing_across_rerenders() {
 }
 
 #[test]
-fn recipe_theme_default_look_and_preset_construction_allocate_nothing() {
-    use nativeview_ui::{PlatformLook, RecipeTheme, StylePreset};
+fn recipe_theme_default_look_and_skin_construction_allocate_nothing() {
+    use nativeview_ui::{PlatformLook, RecipeTheme, Skin};
 
     let (themes, allocs) = count_allocs(|| {
         black_box((
             RecipeTheme::default(),
             RecipeTheme::new(),
             RecipeTheme::for_platform_look(PlatformLook::Terminal),
-            RecipeTheme::for_preset(StylePreset::Soft),
-            RecipeTheme::for_preset(StylePreset::Shadcn),
-            RecipeTheme::for_preset(StylePreset::Editorial),
+            RecipeTheme::for_skin(Skin::Soft),
+            RecipeTheme::for_skin(Skin::Shadcn),
+            RecipeTheme::for_skin(Skin::Editorial),
         ))
     });
     drop(themes);

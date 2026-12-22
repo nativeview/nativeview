@@ -12,7 +12,7 @@ use nativeview_markdown::MarkdownView;
 use nativeview_store::NodeStore;
 use nativeview_tables::tables::{TextContent, Typography, UserSelect};
 use nativeview_tables::test_id::visit_by_test_id;
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
+use nativeview_ui::{Skin, Appearance, ThemeConfig, ThemeProvider};
 use nativeview_view::{ReactiveSurface, View};
 use std::ops::ControlFlow;
 
@@ -23,7 +23,7 @@ pub fn mount<V: View + 'static>(
     build: impl FnOnce() -> V + 'static,
 ) -> (ReactiveSurface, HeadlessBackend) {
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::LIGHT);
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::LIGHT);
         ThemeProvider::new().theme(theme).children(build())
     });
     let mut backend = HeadlessBackend::new();
@@ -180,7 +180,7 @@ pub fn key_down(surface: &mut ReactiveSurface, id: NodeId, key: &str) {
 /// Commits `build()` under a light theme into a [`WebBackend`] and returns `(html, css)` SSR.
 pub fn web_ssr<V: View + 'static>(build: impl FnOnce() -> V + 'static) -> (String, String) {
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::LIGHT);
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::LIGHT);
         ThemeProvider::new().theme(theme).children(build())
     });
     let mut web = WebBackend::new();

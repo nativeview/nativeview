@@ -138,15 +138,15 @@ Map `ThemeSnapshot` and `LocaleSnapshot` onto `nativeview_ui::ThemeProvider` and
 ```rust,ignore
 use nativeview_style::TypedStyle;
 use nativeview_system_env::{ColorScheme, ContrastLevel, LocaleSnapshot, TextDirection, ThemeSnapshot};
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
+use nativeview_ui::{Appearance, Skin, ThemeConfig, ThemeProvider};
 use nativeview_view::{view, View};
 
 pub fn themed_card(theme: ThemeSnapshot, locale: LocaleSnapshot) -> impl View {
-    let appearance = match theme.color_scheme {
-        Some(ColorScheme::Dark) => Appearance::Dark,
-        _ => Appearance::Light,
+    let appearance = Appearance {
+        scheme: theme.color_scheme.unwrap_or(ColorScheme::Light),
+        contrast: theme.contrast,
     };
-    let config = ThemeConfig::new(AppBrand::Default, appearance);
+    let resolved = ThemeConfig::new(Skin::Precision).resolve(appearance);
     let border_width = if theme.contrast == ContrastLevel::High { 2.0 } else { 1.0 };
     let body_font_px = 14.0 * theme.font_scale();
     let is_rtl = locale.text_direction == TextDirection::Rtl;
@@ -157,7 +157,7 @@ pub fn themed_card(theme: ThemeSnapshot, locale: LocaleSnapshot) -> impl View {
         .border_radius(10.0);
 
     view! {
-        ThemeProvider(config: config) {
+        ThemeProvider(theme: resolved) {
             View(style: card_style) {
                 Text(
                     format!(

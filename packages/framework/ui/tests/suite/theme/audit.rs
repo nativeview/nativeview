@@ -12,7 +12,7 @@ use nativeview_ui::audit::{
     forced_colors_boundary_violations, indicator_contrast_violations, text_contrast_violations,
 };
 use nativeview_ui::prelude::*;
-use nativeview_ui::{AppBrand, Polarity};
+use nativeview_ui::{Polarity, Skin};
 use nativeview_view::{component, view, AnyView, Text, View};
 
 thread_local! {
@@ -21,7 +21,7 @@ thread_local! {
 
 #[component]
 fn Showcase() -> impl View {
-    let theme = Theme::preset(POLARITY.with(Cell::get), AppBrand::Default);
+    let theme = Theme::preset(POLARITY.with(Cell::get), Skin::Precision);
     let toast = use_toast();
     for v in [
         ToastVariant::Info,
@@ -158,7 +158,7 @@ fn every_component_state_is_readable_and_visible_in_every_polarity() {
         POLARITY.with(|c| c.set(p));
         let h = UiHarness::new(|| Root::builder().build());
         let store = h.surface.store();
-        let theme = Theme::preset(p, AppBrand::Default);
+        let theme = Theme::preset(p, Skin::Precision);
         let text_min = if theme.is_high_contrast() { 7.0 } else { 4.5 };
         runs += store
             .live_nodes()

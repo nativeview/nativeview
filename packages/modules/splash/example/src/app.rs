@@ -3,7 +3,7 @@
 use nativeview_motion::projection::LayoutGroup;
 use nativeview_reactive::LocalSignal;
 use nativeview_splash::{provide_splash, use_splash, SplashHandoff, SplashHandle};
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
+use nativeview_ui::{Skin, Appearance, ThemeConfig, ThemeProvider};
 use nativeview_view::{component, view, View};
 
 use crate::cards::{HandoffMode, NavTab, WalletCard, LAYOUT_GROUP_NAME};
@@ -39,7 +39,7 @@ pub fn CoveSplashApp() -> impl View {
             } else {
                 Appearance::LIGHT
             };
-            ThemeConfig::new(AppBrand::Default).resolve(appearance)
+            ThemeConfig::new(Skin::Precision).resolve(appearance)
         }) {
             {SplashHandoff::new(
                 ready,

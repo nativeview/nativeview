@@ -8,7 +8,7 @@ use nativeview_clipboard::ClipboardBackend;
 use nativeview_docs::tokens::COMPACT_MAX_PX;
 use nativeview_docs::{DocsViewport, LayoutInspectorHook};
 use nativeview_tables::media::MediaQuery;
-use nativeview_ui::{AppBrand, PlatformLook, Polarity, Theme};
+use nativeview_ui::{PlatformLook, Polarity, Skin, TenantBrand, Theme};
 
 use crate::common::{build_config, DocsHarness};
 
@@ -27,7 +27,7 @@ fn open(h: &mut DocsHarness) {
 fn platform_look_rethemes_the_whole_app_and_auto_restores_docs_tokens() {
     let mut h = DocsHarness::mount("/guides/quickstart", DocsViewport::desktop_default());
     assert_eq!(attr(&h, "data-platform-look").as_deref(), Some("auto"));
-    let docs = Theme::preset(Polarity::Light, AppBrand::Docs);
+    let docs = Theme::preset(Polarity::Light, Skin::Precision).with_tenant(TenantBrand::DOCS);
     assert_eq!(h.bg(h.find("docs-root")), docs.surface.canvas);
     open(&mut h);
     for look in [PlatformLook::Apple, PlatformLook::Material, PlatformLook::Fluent, PlatformLook::Adwaita] {
@@ -102,7 +102,7 @@ fn reduce_motion_zeroes_press_transitions() {
     assert_eq!(attr(&h, "data-reduced-motion").as_deref(), Some("true"));
     h.press("docs-workbench-reduced-motion");
     assert_eq!(attr(&h, "data-reduced-motion").as_deref(), Some("false"));
-    let docs = Theme::preset(Polarity::Light, AppBrand::Docs);
+    let docs = Theme::preset(Polarity::Light, Skin::Precision).with_tenant(TenantBrand::DOCS);
     assert_eq!(nativeview_docs::tokens::press_ms(&docs), u32::from(docs.motion.fast_ms));
     let mut reduced = docs;
     reduced.motion = docs.motion.reduced();
@@ -186,7 +186,7 @@ fn toc_surface_sidebar_debug_id_toggle_hover_and_group_hover_actions() {
 
     let h = DocsHarness::mount("/guides/quickstart", DocsViewport::desktop_default());
     let store = h.surface.store();
-    let light = Theme::preset(Polarity::Light, AppBrand::Docs);
+    let light = Theme::preset(Polarity::Light, Skin::Precision).with_tenant(TenantBrand::DOCS);
 
     // ToC matches docs-body using surface::sidebar(&theme).
     let toc = h.find("docs-toc");

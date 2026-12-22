@@ -26,7 +26,7 @@ fn streaming_markdown_view_resets_defer_context_for_committed_branch_and_syncs_t
     let outer_stream_for_view = outer_stream.clone();
     let inner_stream_for_view = inner_stream.clone();
     let mut nested_surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
         let inner_stream_cb = inner_stream_for_view.clone();
         let outer_callbacks = MarkdownCallbacks::new().with_custom_block(move |_block| {
             let inner_callbacks = MarkdownCallbacks::new().with_custom_block(|_inner_block| {
@@ -64,7 +64,7 @@ fn streaming_markdown_view_resets_defer_context_for_committed_branch_and_syncs_t
         .commit_to(FrameId(1), &mut nested_backend)
         .expect("nested stream frame");
 
-    let dark_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let dark_theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
     let diff_add_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffAdd);
     assert!(
         has_colored_text(nested_surface.store(), "let committed_nested = 9;", diff_add_color),
@@ -225,7 +225,7 @@ fn docs_shell_nested_in_markdown_view_with_same_highlighter_invokes_config_highl
         .commit_to(FrameId(1), &mut backend)
         .expect("nested docs shell in MarkdownView frame");
 
-    let dark_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let dark_theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
     let hl_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffAdd);
     assert!(
         has_colored_text(surface.store(), "let shell_prehighlighted = 123;", hl_color),
@@ -309,7 +309,7 @@ fn docs_shell_nested_in_streaming_markdown_view_with_same_highlighter_isolated_f
         .commit_to(FrameId(1), &mut backend)
         .expect("frame 1");
 
-    let dark_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let dark_theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
     let h1_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffAdd);
     let h2_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffDel);
     assert!(
@@ -422,7 +422,7 @@ fn docs_shell_none_highlighter_shadows_outer_markdown_view_and_streaming_swap() 
         .commit_to(FrameId(1), &mut backend)
         .expect("md shadow frame");
 
-    let dark_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let dark_theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
     let h1_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffAdd);
     let h2_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffDel);
     assert_eq!(h1_calls.load(Ordering::Relaxed), 0);
@@ -561,7 +561,7 @@ fn docs_shell_none_highlighter_shadows_outer_ambient_and_resets_deferred_tail() 
     let mut backend = HeadlessBackend::new();
     surface.commit_to(FrameId(1), &mut backend).expect("frame 1");
 
-    let dark_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let dark_theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
     let outer_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffAdd);
     let kw_color = syntax_color(&dark_theme.syntax, MdxTokenKind::Keyword);
 

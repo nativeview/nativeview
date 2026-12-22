@@ -21,7 +21,7 @@ use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{
     Accessibility, AriaRole, FontStyle, TextDecoration, UserSelect, WhiteSpace,
 };
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
+use nativeview_ui::{Skin, Appearance, ThemeConfig, ThemeProvider};
 use nativeview_view::{AnyView, Node, Prop, ReactiveSurface, Text};
 use nativeview_web_html_web::register_web_html_systems;
 
@@ -340,7 +340,7 @@ fn headings_lists_quotes_and_cells_share_inline_paragraph_roots() {
 #[test]
 fn web_ssr_emits_inline_paragraph_semantics_and_user_select() {
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::LIGHT);
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::LIGHT);
         ThemeProvider::new()
             .theme(theme)
             .children(MarkdownView::new(RICH.to_owned()))
@@ -371,7 +371,7 @@ fn web_ssr_emits_inline_paragraph_semantics_and_user_select() {
 #[test]
 fn skia_compiles_markdown_paragraph_and_hit_tests_link_run() {
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::LIGHT);
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::LIGHT);
         ThemeProvider::new()
             .theme(theme)
             .children(MarkdownView::new(

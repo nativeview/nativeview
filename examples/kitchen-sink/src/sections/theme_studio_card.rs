@@ -4,7 +4,7 @@
 
 use nativeview_reactive::{Callback, LocalSignal};
 use nativeview_ui::{
-    use_toast, Badge, BadgeVariant, PresentationPresetKey, ScaledRow, StylePreset, ThemeMode,
+    use_toast, Badge, BadgeVariant, PresentationPresetKey, ScaledRow, Skin, ThemeMode,
     ThemePresetCode, ThemeStudio, ToastOptions, ToastVariant, UiDensity,
 };
 use nativeview_view::{component, view, Prop, View};
@@ -18,8 +18,9 @@ pub fn ThemeStudioCard(pseudo: Prop<bool>) -> impl View {
     let pseudo = pseudo.into_copy();
     let toast = use_toast();
     let initial = ThemePresetCode {
-        preset: StylePreset::Shadcn,
+        skin: Skin::Shadcn,
         mode: ThemeMode::System,
+        high_contrast: false,
         density: UiDensity::Comfortable,
         radius_px: 8,
         accent: None,

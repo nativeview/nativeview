@@ -12,7 +12,7 @@ use nativeview_system_env::{
 };
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
-    use_theme, AppBrand, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ThemeConfig,
+    use_theme, Skin, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ThemeConfig,
     ThemeProvider,
 };
 use nativeview_view::{component, view, AnyView, View};
@@ -179,7 +179,7 @@ pub fn system_env_showcase_with_memory(memory: Option<Arc<MemorySystemEnv>>) -> 
     view! {
         ThemeProvider(theme: move || {
             let appearance = resolve_showcase_appearance(state.get().raw_theme);
-            ThemeConfig::new(AppBrand::Default).resolve(appearance)
+            ThemeConfig::new(Skin::Precision).resolve(appearance)
         }) {
             Node(
                 test_id: "system-env-showcase-root",

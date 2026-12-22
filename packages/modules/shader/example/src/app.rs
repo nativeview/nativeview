@@ -7,7 +7,7 @@ use nativeview_shader::{ShaderView, shader_modifier};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{CornerCurve, FlexWrap};
 use nativeview_ui::{
-    AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ThemeConfig,
+    Skin, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ThemeConfig,
     ThemeProvider, use_theme,
 };
 use nativeview_view::{AnyView, View, component, view};
@@ -64,7 +64,7 @@ pub fn ShowcaseApp() -> impl View {
         .collect();
 
     let shader_mod = shader_modifier(move || shader_view_memo.get());
-    let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
 
     view! {
         ThemeProvider(theme: theme) {

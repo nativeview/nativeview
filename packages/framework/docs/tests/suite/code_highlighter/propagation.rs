@@ -69,7 +69,7 @@ let tab_beta = 20;
     let mut backend = HeadlessBackend::new();
     surface.commit_to(FrameId(1), &mut backend).expect("frame 1");
 
-    let dark_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let dark_theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
     let custom_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffAdd);
 
     // 1. Top-level fenced block and initial CodeGroup tab use custom highlighter; empty block skipped.
@@ -179,7 +179,7 @@ fn streaming_markdown_view_highlights_n_blocks_in_linear_o_n_calls_not_o_n_squar
     let hl_for_view = Arc::clone(&highlighter);
 
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
         let callbacks = MarkdownCallbacks::new().with_shared_code_highlighter(Arc::clone(&hl_for_view));
         ThemeProvider::new().theme(theme).children(
             StreamingMarkdownView::new(stream_for_view.clone())
@@ -209,7 +209,7 @@ fn streaming_markdown_view_highlights_n_blocks_in_linear_o_n_calls_not_o_n_squar
         "StreamingMarkdownView must invoke custom CodeHighlighter O(1) per block ({block_count}), not O(N^2)"
     );
 
-    let dark_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let dark_theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
     let macro_color = syntax_color(&dark_theme.syntax, MdxTokenKind::Macro);
     for i in 0..block_count {
         assert!(
@@ -239,7 +239,7 @@ SECOND_OP
 "#;
     let hl_for_view = Arc::clone(&highlighter);
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
         let callbacks = MarkdownCallbacks::new().with_shared_code_highlighter(Arc::clone(&hl_for_view));
         ThemeProvider::new().theme(theme).children(
             MarkdownView::new(src.to_owned())
@@ -254,7 +254,7 @@ SECOND_OP
     // Both blocks inside CodeGroup were highlighted once during parse (2 calls total).
     assert_eq!(calls.load(Ordering::Relaxed), 2);
 
-    let dark_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let dark_theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
     let attr_color = syntax_color(&dark_theme.syntax, MdxTokenKind::Attribute);
     assert!(has_colored_text(surface.store(), "FIRST_OP", attr_color));
 
@@ -338,7 +338,7 @@ fn markdown_callbacks_highlighter_overrides_outer_docs_app_highlighter() {
     let mut backend = HeadlessBackend::new();
     surface.commit_to(FrameId(1), &mut backend).expect("override frame");
 
-    let dark_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let dark_theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
     let h1_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffAdd);
     let h2_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffDel);
 
@@ -371,7 +371,7 @@ fn streaming_markdown_view_defers_unclosed_fence_highlighting_until_commit() {
     let stream_for_view = stream.clone();
 
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
         ThemeProvider::new().theme(theme).children(
             StreamingMarkdownView::new(stream_for_view.clone()).scope_prefix("defer-hl".to_owned()),
         )
@@ -379,7 +379,7 @@ fn streaming_markdown_view_defers_unclosed_fence_highlighting_until_commit() {
     let mut backend = HeadlessBackend::new();
     surface.commit_to(FrameId(1), &mut backend).expect("frame 1");
 
-    let dark_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let dark_theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
     let plain_color = dark_theme.syntax.plain;
     let macro_color = syntax_color(&dark_theme.syntax, MdxTokenKind::Macro);
 
@@ -441,7 +441,7 @@ fn streaming_markdown_view_syncs_set_code_highlighter_after_mount_and_invalidate
     let stream_for_view = stream.clone();
 
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
         ThemeProvider::new().theme(theme).children(
             StreamingMarkdownView::new(stream_for_view.clone()).scope_prefix("swap-hl".to_owned()),
         )
@@ -449,7 +449,7 @@ fn streaming_markdown_view_syncs_set_code_highlighter_after_mount_and_invalidate
     let mut backend = HeadlessBackend::new();
     surface.commit_to(FrameId(1), &mut backend).expect("frame 1");
 
-    let dark_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let dark_theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
     let h1_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffAdd);
     let h2_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffDel);
 
@@ -546,7 +546,7 @@ fn docs_shell_honors_own_code_highlighter_even_under_outer_ambient() {
     let mut backend = HeadlessBackend::new();
     surface.commit_to(FrameId(1), &mut backend).expect("nested shell frame");
 
-    let dark_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
+    let dark_theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::DARK);
     let h1_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffAdd);
     let h2_color = syntax_color(&dark_theme.syntax, MdxTokenKind::DiffDel);
 

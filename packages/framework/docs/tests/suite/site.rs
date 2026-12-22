@@ -16,7 +16,7 @@ use nativeview_clipboard::ClipboardBackend;
 use nativeview_host_services::ServiceSlots;
 use nativeview_interop::ContrastLevel;
 use nativeview_mdx::{CalloutKind, MdxTokenKind};
-use nativeview_ui::{AppBrand, Appearance, Polarity, Theme, ThemeMode, relative_luminance, wcag_contrast};
+use nativeview_ui::{Appearance, Polarity, Skin, TenantBrand, Theme, ThemeMode, relative_luminance, wcag_contrast};
 use nativeview_router::Routable;
 use nativeview_system_env::{ColorScheme, MemorySystemEnv, SystemEnvService, ThemeSnapshot};
 
@@ -58,11 +58,11 @@ fn route_normalization_and_routable_roundtrip() {
 fn docs_theme_follows_os_with_docs_brand_and_syntax_and_callout_tones() {
     let dark = docs_theme_config(ThemeMode::System).resolve(Appearance::DARK);
     let light = docs_theme_config(ThemeMode::System).resolve(Appearance::LIGHT);
-    assert_eq!(dark, Theme::preset(Polarity::Dark, AppBrand::Docs));
-    assert_eq!(light, Theme::preset(Polarity::Light, AppBrand::Docs));
+    assert_eq!(dark, Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::DOCS));
+    assert_eq!(light, Theme::preset(Polarity::Light, Skin::Precision).with_tenant(TenantBrand::DOCS));
     assert_eq!(dark.surface.canvas, ColorRgba::rgb(0x09, 0x09, 0x0b));
     assert_eq!(light.surface.base, ColorRgba::WHITE);
-    assert_ne!(dark.status.accent.solid, Theme::preset(Polarity::Dark, AppBrand::Studio).status.accent.solid);
+    assert_ne!(dark.status.accent.solid, Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::STUDIO).status.accent.solid);
     // An explicit user mode overrides the OS.
     assert!(!docs_theme_config(ThemeMode::Light).resolve(Appearance::DARK).is_dark());
 
@@ -83,7 +83,7 @@ fn docs_theme_follows_os_with_docs_brand_and_syntax_and_callout_tones() {
     // Light elevation reads canvas (tinted) → base (white card).
     assert!(relative_luminance(light.surface.canvas) < relative_luminance(light.surface.base));
     for p in Polarity::ALL {
-        let theme = Theme::preset(p, AppBrand::Docs);
+        let theme = Theme::preset(p, Skin::Precision).with_tenant(TenantBrand::DOCS);
         let min = if theme.is_high_contrast() { 7.0 } else { 4.5 };
         for kind in all_kinds {
             let c = syntax_color(&theme.syntax, kind);
@@ -379,7 +379,7 @@ fn cmd_k_search_modal_filters_search_index_and_navigates() {
     h.press("docs-search-trigger");
     // The dialog owns its elevated overlay surface (no shell override).
     let dialog = h.find("docs-search-dialog");
-    assert_eq!(h.bg(dialog), Theme::preset(Polarity::Light, AppBrand::Docs).surface.overlay);
+    assert_eq!(h.bg(dialog), Theme::preset(Polarity::Light, Skin::Precision).with_tenant(TenantBrand::DOCS).surface.overlay);
 
     // Type unique query present only in /guides/components
     h.type_text("docs-search-input", "quantum-flux-capacitor");
@@ -404,7 +404,7 @@ fn cmd_k_search_modal_filters_search_index_and_navigates() {
     h.set_os_theme(ColorScheme::Dark, ContrastLevel::Standard);
     h.press("docs-search-trigger");
     let dialog = h.find("docs-search-dialog");
-    let dark = Theme::preset(Polarity::Dark, AppBrand::Docs);
+    let dark = Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::DOCS);
     assert_eq!(h.bg(dialog), dark.surface.overlay);
     assert_ne!(dark.surface.overlay, dark.surface.base, "overlay elevation is distinct in Dark");
 }
@@ -425,7 +425,7 @@ fn live_os_appearance_changes_rethemes_mounted_docs_until_user_pins_a_mode() {
         h.set_os_theme(scheme, contrast);
         let root = h.find("docs-root");
         assert_eq!(h.raw_str(root, "data-theme").as_deref(), Some(attr), "{polarity:?}");
-        assert_eq!(h.bg(root), Theme::preset(polarity, AppBrand::Docs).surface.canvas, "{polarity:?}");
+        assert_eq!(h.bg(root), Theme::preset(polarity, Skin::Precision).with_tenant(TenantBrand::DOCS).surface.canvas, "{polarity:?}");
     }
 
     // The user pins Dark via Workbench Appearance; later OS changes no longer override it.
@@ -435,7 +435,7 @@ fn live_os_appearance_changes_rethemes_mounted_docs_until_user_pins_a_mode() {
     let root = h.find("docs-root");
     assert_eq!(h.raw_str(root, "data-theme").as_deref(), Some("dark"));
     assert_eq!(h.raw_str(root, "data-theme-mode").as_deref(), Some("dark"));
-    assert_eq!(h.bg(root), Theme::preset(Polarity::Dark, AppBrand::Docs).surface.canvas);
+    assert_eq!(h.bg(root), Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::DOCS).surface.canvas);
 
     // Back to System: the OS appearance applies again immediately.
     h.press("docs-theme-mode-option-system");
@@ -548,8 +548,8 @@ fn every_rendered_text_run_is_readable_in_all_four_polarities() {
 fn theme_follows_os_then_toggle_pins_canvas_and_surface_colors() {
     // The harness host reports a light OS appearance: System mode follows it on mount.
     let mut h = DocsHarness::mount("/", DocsViewport::desktop_default());
-    let dark = Theme::preset(Polarity::Dark, AppBrand::Docs);
-    let light = Theme::preset(Polarity::Light, AppBrand::Docs);
+    let dark = Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::DOCS);
+    let light = Theme::preset(Polarity::Light, Skin::Precision).with_tenant(TenantBrand::DOCS);
     let root_id = h.find("docs-root");
     let nav_id = h.find("docs-navbar");
     assert_eq!(h.raw_str(root_id, "data-theme").as_deref(), Some("light"));
@@ -563,7 +563,7 @@ fn theme_follows_os_then_toggle_pins_canvas_and_surface_colors() {
     h.set_os_theme(ColorScheme::Light, ContrastLevel::High);
     let root_id = h.find("docs-root");
     assert_eq!(h.raw_str(root_id, "data-theme").as_deref(), Some("dark"));
-    assert_eq!(h.bg(root_id), Theme::preset(Polarity::HighContrastDark, AppBrand::Docs).surface.canvas);
+    assert_eq!(h.bg(root_id), Theme::preset(Polarity::HighContrastDark, Skin::Precision).with_tenant(TenantBrand::DOCS).surface.canvas);
     h.set_os_theme(ColorScheme::Light, ContrastLevel::Standard);
     let root_id = h.find("docs-root");
     let nav_id = h.find("docs-navbar");

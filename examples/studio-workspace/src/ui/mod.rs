@@ -40,7 +40,7 @@ use nativeview_sync_view::{RoomProvider, use_presence};
 use nativeview_ui::{
     Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant,
     ModFlags, PhysicalKeyCode, PlatformKeyStyle, RecipeTheme, RecipeThemeProvider, ShortcutHint,
-    ShortcutProvider, ShortcutSpec, StylePreset, ThemeProvider, use_platform_key_style,
+    ShortcutProvider, ShortcutSpec, Skin, ThemeProvider, use_platform_key_style,
     use_shortcut,
 };
 use nativeview_view::{
@@ -267,7 +267,7 @@ fn StudioShell(local_meta: StudioPeerMeta, live_sync: bool) -> impl View {
 
     view! {
         ThemeProvider(theme: theme_prop) {
-            RecipeThemeProvider(theme: RecipeTheme::for_preset(StylePreset::Precision)) {
+            RecipeThemeProvider(theme: RecipeTheme::for_skin(Skin::Precision)) {
                 ShortcutProvider() {
                     StudioGlobalShortcuts();
                     {root_node}

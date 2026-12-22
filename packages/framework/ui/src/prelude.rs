@@ -243,7 +243,7 @@ pub use crate::recipes::{
     InputRecipeProps, InputSlots, NavbarRecipe, NavbarRecipeProps, NavbarSlots, ProgressRecipe,
     ProgressRecipeProps, ProgressSlots, RadioGroupRecipe, RadioGroupRecipeProps,
     RadioGroupSlots, RecipeTheme, RecipeThemeProvider, SeparatorRecipe, SeparatorRecipeProps,
-    SeparatorSlots, SliderRecipe, SliderRecipeProps, SliderSlots, StylePreset, SwitchRecipe,
+    SeparatorSlots, SliderRecipe, SliderRecipeProps, SliderSlots, SwitchRecipe,
     SwitchRecipeProps, SwitchSlots, TableRecipe, TableRecipeProps, TableSlots, TabsRecipe,
     TabsRecipeProps, TabsSlots, ToolbarRecipe, ToolbarRecipeProps, ToolbarSlots,
 };
@@ -261,7 +261,7 @@ pub use crate::provider::UiProvider;
 #[cfg(feature = "charts")]
 pub use crate::theme::ChartPalette;
 pub use crate::theme::{
-    use_system_appearance, use_theme, use_theme_signal, Accent, AppBrand, Appearance,
-    ChromeMaterial, ColorHex, FontStack, PlatformLook, PresentationPresetKey, PresetCodeError,
-    Theme, ThemeConfig, ThemeMode, ThemePresetCode, ThemeProvider,
+    use_system_appearance, use_theme, use_theme_signal, Accent, Appearance, ChromeMaterial,
+    ColorHex, FontStack, PlatformLook, Polarity, PresentationPresetKey, PresetCodeError, Skin,
+    TenantBrand, Theme, ThemeConfig, ThemeMode, ThemePresetCode, ThemeProvider,
 };

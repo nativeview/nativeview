@@ -140,7 +140,7 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
             THEME_STUDIO_SOURCE,
         )
         .with_description(
-            "Tune StylePreset, light/dark/system mode, corner radius, OKLCH accents, density, and PresentationPolicy with live WCAG/APCA contrast readouts and Rust/TOML export.",
+            "Tune Skin, light/dark/system mode, corner radius, OKLCH accents, density, and PresentationPolicy with live WCAG/APCA contrast readouts and Rust/TOML export.",
         )
         .with_default_height(640),
         ThemeStudioDemo::new,

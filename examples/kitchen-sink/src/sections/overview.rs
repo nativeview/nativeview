@@ -49,7 +49,7 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
             SectionHeader(
                 title: move || copy("Overview & Primitives", pseudo()),
                 subtitle: move || copy(
-                    "Core nativeview-ui building blocks: fine-grained signals, Button/IconButton matrices, pseudo-states + CursorKind, ScopedTheme & StylePreset recipes, Badges, Cards, Separators, and Flex Stack/Row/Col.",
+                    "Core nativeview-ui building blocks: fine-grained signals, Button/IconButton matrices, pseudo-states + CursorKind, ScopedTheme & Skin recipes, Badges, Cards, Separators, and Flex Stack/Row/Col.",
                     pseudo(),
                 ),
                 tag: "9 Primitives",
@@ -155,7 +155,7 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                 }
             }
 
-            // UiProvider, StylePreset, RecipeTheme & Compile-Time Recipes Showcase
+            // UiProvider, Skin, RecipeTheme & Compile-Time Recipes Showcase
             StylingShowcaseCard(pseudo: pseudo)
 
             // Engine-numbered lists: nested, start, reversed, templates, marker colors

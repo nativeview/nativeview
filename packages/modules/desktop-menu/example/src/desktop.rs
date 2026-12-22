@@ -18,7 +18,7 @@ use nativeview_backend_skia_desktop::{
 use nativeview_desktop_menu::{
     box_desktop_menu_host_ops, MemoryDesktopMenu, NvModDesktopMenuHostOps,
 };
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig};
+use nativeview_ui::{Skin, Appearance, ThemeConfig};
 
 use crate::app::DesktopMenuShowcaseApp;
 use crate::create_desktop_menu_surface;
@@ -92,7 +92,7 @@ pub struct DesktopMenuSmokeReport {
 }
 
 fn theme_clear_color() -> ColorRgba {
-    ThemeConfig::new(AppBrand::Default)
+    ThemeConfig::new(Skin::Precision)
         .resolve(Appearance::DARK)
         .surface
         .base

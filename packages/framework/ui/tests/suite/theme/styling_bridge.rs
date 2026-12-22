@@ -1,6 +1,6 @@
 //! End-to-end verification of Slice S5:
-//! - 1:1 `Theme::to_theme_values()` contrast & token fidelity across all polarities, brands, and
-//!   all 5 `StylePreset` presets.
+//! - 1:1 `Theme::to_theme_values()` contrast & token fidelity across all 4 `Polarity` × 4 `Skin`
+//!   combinations (including `TenantBrand` overrides).
 //! - `ThemeProvider` reactive `ThemeScope` synchronization across `Theme` switches and `TextScale`
 //!   updates with zero double-scaling.
 //! - Nested `ScopedTheme` isolation (dark card + pasted `css_theme!` card inside a light surface).
@@ -26,7 +26,7 @@ use nativeview_tables::tables::{AriaTriState, Layout, Typography as TypographyTa
 use nativeview_tables::TestIdExt;
 use nativeview_ui::prelude::*;
 use nativeview_ui::{
-    apca_contrast, composite, wcag_contrast, AppBrand, Polarity, Theme, ThemeProvider,
+    apca_contrast, composite, wcag_contrast, Polarity, Skin, TenantBrand, Theme, ThemeProvider,
 };
 use nativeview_view::{
     component, use_theme_values, use_token, view, AriaProps, ChildrenFn, ReactiveSurface,
@@ -188,8 +188,8 @@ fn verify_theme_values_contrast(name: &str, tv: &ThemeValues, violations: &mut V
 fn theme_to_theme_values_and_all_style_presets_pass_wcag_and_apca() {
     let mut violations = Vec::new();
     for polarity in Polarity::ALL {
-        for brand in AppBrand::ALL {
-            let theme = Theme::preset(polarity, brand);
+        for skin in Skin::ALL {
+            let theme = Theme::preset(polarity, skin);
             let tv = theme.to_theme_values();
             assert_eq!(tv.is_dark, theme.is_dark());
             assert_eq!(tv.high_contrast, theme.is_high_contrast());
@@ -211,19 +211,23 @@ fn theme_to_theme_values_and_all_style_presets_pass_wcag_and_apca() {
             assert_eq!(tv.radius(SemanticRadius::Lg), theme.radius.lg);
             assert_eq!(tv.spacing_unit, theme.spacing.xs);
 
-            verify_theme_values_contrast(&format!("{polarity:?}/{brand:?}"), &tv, &mut violations);
-        }
-    }
-
-    for preset in StylePreset::ALL {
-        for dark in [false, true] {
-            let tv = preset.theme_values(dark);
-            assert_eq!(tv.is_dark, dark, "{preset:?} dark={dark}");
-            let ov = preset.override_for(dark);
+            let ov = skin.override_for(polarity);
             let via_ov = ThemeValues::light().with_override(&ov);
-            assert_eq!(via_ov.colors, tv.colors, "{preset:?} override colors mismatch");
-            assert_eq!(via_ov.radii, tv.radii, "{preset:?} override radii mismatch");
-            verify_theme_values_contrast(&format!("{preset:?}/dark={dark}"), &tv, &mut violations);
+            assert_eq!(via_ov.colors, tv.colors, "{skin:?}/{polarity:?} override colors mismatch");
+            assert_eq!(via_ov.radii, tv.radii, "{skin:?}/{polarity:?} override radii mismatch");
+
+            verify_theme_values_contrast(&format!("{polarity:?}/{skin:?}"), &tv, &mut violations);
+        }
+        // Verify TenantBrand overrides preserve contrast across polarities.
+        for (label, tenant) in [
+            ("docs", TenantBrand::DOCS),
+            ("studio", TenantBrand::STUDIO),
+            ("rose", TenantBrand::from_srgb(ColorRgba::rgb(0xe1, 0x1d, 0x48))),
+        ] {
+            let tv = Theme::preset(polarity, Skin::Precision)
+                .with_tenant(tenant)
+                .to_theme_values();
+            verify_theme_values_contrast(&format!("{polarity:?}/tenant:{label}"), &tv, &mut violations);
         }
     }
 
@@ -390,7 +394,7 @@ fn flagship_controls_recipe_theme_slots_class_scoped_theme_and_web_data_slot() {
                     }
 
                     // Nested ScopedTheme: isolated dark Shadcn card inside light surface
-                    ScopedTheme(override_with: StylePreset::Shadcn.override_for(true)) {
+                    ScopedTheme(override_with: Skin::Shadcn.override_for(Polarity::Dark)) {
                         Card(test_id: "nested-dark-card") {
                             Button(test_id: "nested-dark-btn", variant: ButtonVariant::Primary) {
                                 "Shadcn Dark"
@@ -446,7 +450,7 @@ fn flagship_controls_recipe_theme_slots_class_scoped_theme_and_web_data_slot() {
     let css_btn_bg = ColorRgba::from(store.row::<Visual>(css_btn).background());
 
     assert_ne!(main_bg, dark_bg, "nested dark ScopedTheme card must differ from light card");
-    assert_eq!(dark_bg, StylePreset::Shadcn.theme_values(true).color(SemanticColor::Card));
+    assert_eq!(dark_bg, Skin::Shadcn.theme_values(Polarity::Dark).color(SemanticColor::Card));
     assert_eq!(css_bg, ColorRgba::rgb(0x11, 0x5E, 0x59));
     assert_eq!(css_btn_bg, ColorRgba::rgb(0x2D, 0xD4, 0xBF));
 
@@ -507,7 +511,7 @@ fn skia_offscreen_render_distinguishes_light_dark_scoped_theme_and_zero_rerender
                         Card(test_id: "skia-light-card", class: "w-[140px] h-[90px]") {
                             Text("Surface", class: "text-sm font-semibold text-foreground")
                         }
-                        ScopedTheme(override_with: StylePreset::Shadcn.override_for(true)) {
+                        ScopedTheme(override_with: Skin::Shadcn.override_for(Polarity::Dark)) {
                             Card(test_id: "skia-scoped-dark", class: "w-[140px] h-[90px]") {
                                 Text("Scoped Dark", class: "text-sm font-semibold text-foreground")
                             }

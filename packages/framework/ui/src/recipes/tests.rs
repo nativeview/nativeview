@@ -16,6 +16,7 @@ use nativeview_view::{view, ReactiveSurface};
 
 use super::*;
 use crate::components::BadgeVariant;
+use crate::theme::Skin;
 use crate::{Badge, PlatformLook, Theme, ThemeProvider};
 
 fn resolve(spec: &StyleSpec, tv: &nativeview_style::ThemeValues) -> nativeview_style::TypedStyle {
@@ -341,11 +342,10 @@ fn recipe_theme_lazy_constructors_allocate_nothing() {
         let b = RecipeTheme::new();
         let c = RecipeTheme::for_platform_look(PlatformLook::Terminal);
         let d = RecipeTheme::for_platform_look(PlatformLook::Auto);
-        let e = RecipeTheme::for_preset(StylePreset::Soft);
-        let f = RecipeTheme::for_preset(StylePreset::Shadcn);
-        let g = RecipeTheme::for_preset(StylePreset::Editorial);
-        let h = RecipeTheme::for_preset(StylePreset::Precision);
-        let i = RecipeTheme::for_preset(StylePreset::HighContrast);
+        let e = RecipeTheme::for_skin(Skin::Soft);
+        let f = RecipeTheme::for_skin(Skin::Shadcn);
+        let g = RecipeTheme::for_skin(Skin::Editorial);
+        let h = RecipeTheme::for_skin(Skin::Precision);
         black_box((
             a.clone(),
             b.clone(),
@@ -355,7 +355,6 @@ fn recipe_theme_lazy_constructors_allocate_nothing() {
             f.clone(),
             g.clone(),
             h.clone(),
-            i.clone(),
         ))
     });
     drop(themes);
@@ -370,8 +369,8 @@ fn style_preset_recipe_themes_match_expected_slots() {
     let tv = Theme::DARK.to_theme_values();
     let default_rt = RecipeTheme::default();
 
-    for preset in [StylePreset::Precision, StylePreset::HighContrast] {
-        let rt = RecipeTheme::for_preset(preset);
+    {
+        let rt = RecipeTheme::for_skin(Skin::Precision);
         assert_eq!(
             resolve(&rt.resolve_button(&ButtonRecipeProps::default()).root, &tv).style().border_radius,
             resolve(&default_rt.resolve_button(&ButtonRecipeProps::default()).root, &tv).style().border_radius,
@@ -382,7 +381,7 @@ fn style_preset_recipe_themes_match_expected_slots() {
         );
     }
 
-    let shadcn = RecipeTheme::for_preset(StylePreset::Shadcn);
+    let shadcn = RecipeTheme::for_skin(Skin::Shadcn);
     assert_eq!(
         resolve(&shadcn.resolve_card(&CardRecipeProps::default()).root, &tv).style().border_radius,
         resolve(&tw!("rounded-lg"), &tv).style().border_radius,
@@ -396,7 +395,7 @@ fn style_preset_recipe_themes_match_expected_slots() {
         "Shadcn button rounded-md"
     );
 
-    let editorial = RecipeTheme::for_preset(StylePreset::Editorial);
+    let editorial = RecipeTheme::for_skin(Skin::Editorial);
     assert_eq!(
         resolve(&editorial.resolve_card(&CardRecipeProps::default()).root, &tv)
             .style()
@@ -424,7 +423,7 @@ fn style_preset_recipe_themes_match_expected_slots() {
         "Editorial button tracking-wide"
     );
 
-    let soft = RecipeTheme::for_preset(StylePreset::Soft);
+    let soft = RecipeTheme::for_skin(Skin::Soft);
     let soft_card = resolve(&soft.resolve_card(&CardRecipeProps::default()).root, &tv);
     assert_eq!(
         soft_card.style().border_radius,
@@ -494,8 +493,8 @@ fn chained_extend_layers_on_top_of_base_look_and_preset() {
     );
     assert_eq!(term_input.style().border_radius, 0.0, "unmodified input stays terminal-tuned");
 
-    // Extending on top of StylePreset::Soft layers over Soft's rounded-full button.
-    let soft_ext = RecipeTheme::for_preset(StylePreset::Soft).extend_button(|_, slots| {
+    // Extending on top of Skin::Soft layers over Soft's rounded-full button.
+    let soft_ext = RecipeTheme::for_skin(Skin::Soft).extend_button(|_, slots| {
         slots.root = core::mem::take(&mut slots.root).merge(tw!("px-8"));
     });
     let btn_root = resolve(&soft_ext.resolve_button(&ButtonRecipeProps::default()).root, &tv);
@@ -540,19 +539,15 @@ fn recipe_theme_partial_eq_across_looks_presets_and_overrides() {
         RecipeTheme::default(),
     );
     assert_ne!(
-        RecipeTheme::for_preset(StylePreset::Soft),
-        RecipeTheme::for_preset(StylePreset::Precision),
+        RecipeTheme::for_skin(Skin::Soft),
+        RecipeTheme::for_skin(Skin::Precision),
     );
     assert_ne!(
-        RecipeTheme::for_preset(StylePreset::Shadcn),
-        RecipeTheme::for_preset(StylePreset::Editorial),
+        RecipeTheme::for_skin(Skin::Shadcn),
+        RecipeTheme::for_skin(Skin::Editorial),
     );
     assert_eq!(
-        RecipeTheme::for_preset(StylePreset::Precision),
-        RecipeTheme::default(),
-    );
-    assert_eq!(
-        RecipeTheme::for_preset(StylePreset::HighContrast),
+        RecipeTheme::for_skin(Skin::Precision),
         RecipeTheme::default(),
     );
 
