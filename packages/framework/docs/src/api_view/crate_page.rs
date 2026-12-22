@@ -19,7 +19,6 @@ use crate::primitives::CrateDocSource;
 use crate::primitives::rustdoc::{
     CrateItemDoc, CrateItemGroup, compiled_crate_docs, crate_key_items,
 };
-use crate::primitives::platform_showcase::PlatformShowcase;
 use crate::primitives::search_field::SearchField;
 use crate::primitives::zoom::DocsLinkExt;
 use crate::render::{BlocksView, html_data_attrs_with};
@@ -291,15 +290,6 @@ pub fn ApiCrateView(
             .max_width_px(360.0),
     );
 
-    let showcase_view = krate
-        .name
-        .strip_prefix("nativeview-")
-        .filter(|demo_id| state.demo_manifest().has_captures(demo_id))
-        .map(|demo_id| {
-            PlatformShowcase::new(demo_id.to_owned())
-                .title(Some(format!("{} across platforms", krate.name)))
-        });
-
     AnyView::new(
         Node::new()
             .test_id(format!("docs-api-crate-page-{}", krate.name))
@@ -308,7 +298,6 @@ pub fn ApiCrateView(
             .child(header)
             .child(Separator::new())
             .child(docs_blocks)
-            .child(showcase_view)
             .child(filter)
             .child(sections),
     )

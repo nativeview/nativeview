@@ -263,8 +263,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
             "Spring motion",
             MODULE_MOTION_SOURCE,
         )
-        .with_default_height(400)
-        .with_demo_id("stage-motion"),
+        .with_default_height(400),
         MotionStageDemo::new,
     );
 

@@ -335,11 +335,6 @@ impl DocsHarness {
             .collect()
     }
 
-    /// `aria-pressed` of a node (`None` when the node does not declare it).
-    pub fn aria_pressed(&self, id: NodeId) -> Option<bool> {
-        tri_bool(self.surface.store().try_row::<Accessibility>(id)?.pressed()?)
-    }
-
     /// `aria-selected` of a node (`None` when the node does not declare it).
     pub fn aria_selected(&self, id: NodeId) -> Option<bool> {
         tri_bool(self.surface.store().try_row::<Accessibility>(id)?.selected()?)

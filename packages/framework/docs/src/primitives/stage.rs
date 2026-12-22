@@ -7,12 +7,10 @@
 //! inherits its module overview's stage across sibling guide routes (see [`active_stage_slot`]);
 //! pages without one keep the plain reading column.
 
-use std::cell::Cell;
-
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_island::IslandTrigger;
 use nativeview_mdx::CompiledPage;
-use nativeview_reactive::{LocalSignal, create_effect, try_use_context};
+use nativeview_reactive::try_use_context;
 use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::PositionMode;
 use nativeview_tables::media::MediaQuery;
@@ -21,14 +19,10 @@ use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{use_theme, Separator};
 use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 
-use crate::hooks::try_use_docs_state;
 use crate::primitives::module::part;
-use crate::primitives::platform_showcase::{ShowcaseTab, ShowcaseTabOpts, build_showcase_parts};
 use crate::primitives::{DeviceHandoffQr, ZoomNodeExt};
 use crate::render::live_demo::{island_region, registered_playground};
-use crate::state::{
-    stage_key_for, stage_slot_for_state, try_use_stage_context, DocsState, StageSlot,
-};
+use crate::state::{stage_slot_for_state, try_use_stage_context, DocsState, StageSlot};
 use crate::tokens::{card_radius, control, surface, text};
 
 /// Marker provided by [`crate::shell::DocsShell`] when the shell itself owns the persistent
@@ -152,88 +146,28 @@ pub fn SplitStageLayout(
 }
 
 /// The playground registered as `id`, live in a framed panel: a compact single-row header
-/// (`● <title>` + mode badge or platform switcher when [`crate::DemoManifest`] has captures for
-/// `demo_id`), the playground edge to edge, and a footer with [`DeviceHandoffQr`].
-/// With `zoom_key` the frame is the `stage` part of that zoom destination.
+/// (`● <title>` + optional status text), the live playground edge to edge, and a footer with
+/// [`DeviceHandoffQr`]. With `zoom_key` the frame is the `stage` part of that zoom destination.
 #[component]
 pub fn InteractiveStage(
     /// [`crate::PlaygroundRegistry`] id.
     id: String,
     /// Zoom destination key whose `stage` part the frame is.
     zoom_key: Option<String>,
-    /// Optional [`crate::DemoManifest`] identifier (e.g. `"camera"`, `"motion"`) enabling
-    /// per-platform screenshot switching in the stage header.
-    #[prop(default)]
-    demo_id: Option<String>,
 ) -> impl View {
     let (meta, content) = registered_playground(&id);
     let title = meta.as_ref().map_or_else(|| id.clone(), |m| m.title.clone());
     let stage_ctx = try_use_stage_context();
-    let effective_demo_id = demo_id
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| meta.as_ref().and_then(|m| m.demo_id.clone()))
-        .unwrap_or_else(|| stage_key_for(&id).to_owned());
-
-    let showcase = try_use_docs_state().and_then(|state| {
-        let config = state.config();
-        let entries: Vec<_> = config
-            .demo_manifest
-            .entries_for(&effective_demo_id)
-            .iter()
-            .filter(|e| e.has_any_capture())
-            .cloned()
-            .collect();
-        if entries.is_empty() {
-            return None;
-        }
-        Some((config, entries))
-    });
-
-    let (switcher_tabs, stage_body) = match showcase {
-        Some((config, entries)) => {
-            let active_tab = LocalSignal::new(ShowcaseTab::Live);
-            // When the user presses an "Apply to Stage" action while inspecting a platform
-            // capture, switch back to `Live` immediately so they see the live stage respond.
-            if let Some(ctx) = stage_ctx {
-                let stage_key = stage_key_for(&id).to_owned();
-                let last_cmd_seq = Cell::new(ctx.latest_command_seq());
-                create_effect(move || {
-                    let Some(cmd) = ctx.last_command() else { return };
-                    if cmd.seq == last_cmd_seq.get() || !cmd.matches_stage(&stage_key) {
-                        return;
-                    }
-                    last_cmd_seq.set(cmd.seq);
-                    if active_tab.with_untracked(|t| *t != ShowcaseTab::Live) {
-                        active_tab.set(ShowcaseTab::Live);
-                    }
-                });
-            }
-            match build_showcase_parts(
-                format!("docs-stage-{id}-platforms"),
-                effective_demo_id,
-                title.clone(),
-                config,
-                entries,
-                Some(content),
-                ShowcaseTabOpts {
-                    active: Some(active_tab),
-                    compact: true,
-                },
-            ) {
-                Ok(parts) => (Some(parts.tab_list), AnyView::new(parts.body)),
-                Err(returned_live) => (None, returned_live.unwrap_or_else(|| AnyView::new(()))),
-            }
-        }
-        None => (None, content),
-    };
-    let title_row = Node::new()
+    let header = Node::new()
         .style(
             TypedStyle::new()
                 .width_pct(100.0)
+                .min_width_px(0.0)
                 .flex_row()
                 .align_items(FlexAlign::Center)
                 .justify_content(FlexJustify::SpaceBetween)
-                .gap(8.0),
+                .gap(8.0)
+                .padding_xy(14.0, 10.0),
         )
         .child(
             Node::new()
@@ -270,17 +204,6 @@ pub fn InteractiveStage(
                 })),
         )
         .child(stage_status_pill(&id, stage_ctx));
-    let header = Node::new()
-        .style(
-            TypedStyle::new()
-                .width_pct(100.0)
-                .min_width_px(0.0)
-                .flex_col()
-                .gap(8.0)
-                .padding_xy(14.0, 10.0),
-        )
-        .child(title_row)
-        .child(switcher_tabs);
     let footer = Node::new()
         .style(
             TypedStyle::new()
@@ -320,7 +243,7 @@ pub fn InteractiveStage(
                     let theme = use_theme();
                     TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col().bg(theme.surface.canvas)
                 })
-                .child(stage_body),
+                .child(content),
         )
         .child(Separator::new())
         .child(footer);

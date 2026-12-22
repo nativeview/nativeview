@@ -13,8 +13,8 @@ use nativeview_abi::SurfaceId;
 use nativeview_clipboard::{ClipboardAsyncBackend, ClipboardBackend, DirectClipboardClient};
 use nativeview_clipboard::{ClipboardService, MemoryClipboard};
 use nativeview_docs::{
-    DemoManifest, DocsAppState, DocsHostServices, DocsLanguage, DocsLanguageCell, DocsRoute,
-    DocsStateHandle, DocsViewport, LayoutInspectorHook, SearchIndexSource, ThemeModeCell,
+    DocsAppState, DocsHostServices, DocsLanguage, DocsLanguageCell, DocsRoute, DocsStateHandle,
+    DocsViewport, LayoutInspectorHook, SearchIndexSource, ThemeModeCell,
     create_docs_surface_with_state, docs_theme_config, system_appearance,
 };
 #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
@@ -187,7 +187,6 @@ pub struct DocsHost {
     state_handle: DocsStateHandle,
     cached_search_index: Mutex<Option<Arc<SearchIndex>>>,
     cached_api_index: Mutex<Option<Arc<ApiIndex>>>,
-    cached_demo_manifest: Mutex<Option<Arc<DemoManifest>>>,
     default_dark: bool,
     #[cfg(all(target_arch = "wasm32", feature = "web"))]
     _theme_watcher: Option<nativeview_system_env_web::SystemEnvObservation>,
@@ -216,7 +215,6 @@ impl DocsHost {
             state_handle: DocsStateHandle::new(),
             cached_search_index: Mutex::new(None),
             cached_api_index: Mutex::new(None),
-            cached_demo_manifest: Mutex::new(None),
             default_dark,
             #[cfg(all(target_arch = "wasm32", feature = "web"))]
             _theme_watcher: None,
@@ -278,7 +276,6 @@ impl DocsHost {
                 state_handle: DocsStateHandle::new(),
                 cached_search_index: Mutex::new(None),
                 cached_api_index: Mutex::new(initial_api),
-                cached_demo_manifest: Mutex::new(None),
                 default_dark: true,
             }
         }
@@ -345,7 +342,6 @@ impl DocsHost {
             state_handle: DocsStateHandle::new(),
             cached_search_index: Mutex::new(None),
             cached_api_index: Mutex::new(None),
-            cached_demo_manifest: Mutex::new(None),
             default_dark,
             _theme_watcher: watcher,
             on_theme_change,
@@ -423,24 +419,6 @@ impl DocsHost {
             .clone()
     }
 
-    /// Attaches a pre-decoded [`DemoManifest`] to this host before its first [`Self::mount`]
-    /// (SSR and browser hydration mount against the same manifest).
-    pub fn with_demo_manifest(self, manifest: Arc<DemoManifest>) -> Self {
-        *self
-            .cached_demo_manifest
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(manifest);
-        self
-    }
-
-    /// Returns the currently cached [`DemoManifest`], if loaded.
-    pub fn demo_manifest(&self) -> Option<Arc<DemoManifest>> {
-        self.cached_demo_manifest
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-    }
-
     /// Decodes a binary `api-manifest.nv-api` (or full `api.nv-api`) payload, caches the resulting
     /// `Arc<ApiIndex>` across future [`Self::mount`] / `popstate` rebuilds, and installs it into
     /// the live docs state.
@@ -502,16 +480,8 @@ impl DocsHost {
         base_path: &str,
         viewport: DocsViewport,
     ) -> ReactiveSurface {
-        let mut config = nv_docs_site_config_with_theme(base_path, self.default_dark)
+        let config = nv_docs_site_config_with_theme(base_path, self.default_dark)
             .with_state_handle(self.state_handle.clone());
-        if let Some(manifest) = self
-            .cached_demo_manifest
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-        {
-            config = config.with_shared_demo_manifest(manifest);
-        }
         let mut initial_state = DocsAppState::new_with_pages(
             config,
             site,

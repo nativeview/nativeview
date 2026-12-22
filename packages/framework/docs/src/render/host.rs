@@ -20,7 +20,6 @@ use crate::primitives::lang::{
     lang_group_selection, language_for_label, parse_lang_only_list, LangOnly, LangTabs,
     LANG_ONLY_TAG, LANG_TABS_TAG,
 };
-use crate::primitives::platform_showcase::{PlatformShowcase, PLATFORM_SHOWCASE_TAG};
 use crate::render::live_demo::{LiveDemoView, ModuleBentoView};
 use crate::route::DocsRoute;
 use crate::shell::route_test_id_slug;
@@ -217,11 +216,6 @@ impl MarkdownHost for DocsMarkdownHost {
                 prop("id").unwrap_or_else(|| "module".to_owned()),
                 hydrate(IslandTrigger::Visible),
             ))),
-            PLATFORM_SHOWCASE_TAG => Some(AnyView::new(
-                PlatformShowcase::new(prop("demo").unwrap_or_default())
-                    .title(prop("title"))
-                    .scope_key(Some(scope_key.to_owned())),
-            )),
             LANG_TABS_TAG => Some(AnyView::new(LangTabs::new(comp.children.clone(), scope_key.to_owned()))),
             LANG_ONLY_TAG => {
                 let languages = prop("lang")

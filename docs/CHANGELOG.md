@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Live-only docs demos (removed demo screenshot capture & platform switcher)
+
+- **Capture pipeline & CI removal (`.github/workflows/docs.yml`, `scripts/`, `examples/nativeview-docs-site/`)**: removed the multi-OS `capture-demos` CI matrix, `demo_screenshot_run_id` dispatch input, `--demos-dir` flag, the demo screenshot capture harness scripts, `StageCaptureApp`, and the `nativeview-docs-site-stage-cdylib` workspace crate.
+- **Live-only `LiveDemo` and `InteractiveStage` (`packages/framework/docs`, `packages/framework/mdx`, `examples/nativeview-docs-site`)**: deleted `PlatformShowcase`, `DemoManifest`, `DemoPlatform`, `demos.rs`, `window.__NV_DEMOS_MANIFEST__` hydration plumbing, `data-theme-variant` SSR CSS rules, and `<PlatformShowcase>` MDX schema/auto-rendering on module overview and `/docs/api/<crate>` pages. Simplified `InteractiveStage` to a single-row header + always-live playground body (retaining `StageActionStrip` and hardware camera `StageStatus`), kept `LiveDemo` (`Preview | Code` tabs, island hydration), and kept module bento SVGs and OpenGraph PNGs.
+
 ## Module-declared permissions (`[package.metadata.nativeview] permissions`)
 
 - **Apps inherit their modules' OS permissions**: modules list the `[permissions]` keys they cannot work without (`nativeview-camera`: `camera`, `microphone`; `nativeview-notifications`: `notifications`). `nv build` / `nv run` / `nv dev` collect them over the same normal-dependency walk as `host_module` (`AppContext::module_permissions`, `AppContext::load_manifest`) and lower them like `key = true` into Info.plist, macOS entitlements, AndroidManifest and AppxManifest; the app's own `[permissions]` entry wins (custom reason, or `false` to opt out). Fixes the macOS TCC abort (`NSCameraUsageDescription` missing) when enabling the camera in `cargo nv run -p nativeview-docs-site`, which has no `nativeview.toml`.

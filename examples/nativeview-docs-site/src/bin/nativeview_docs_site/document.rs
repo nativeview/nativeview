@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use nativeview_backend_web::{SsrDocumentOptions, WebBackend};
-use nativeview_docs::{DemoManifest, DocsSiteConfig, DocsViewport};
+use nativeview_docs::{DocsSiteConfig, DocsViewport};
 use nativeview_interop::CHANNEL_ID_THEME;
 use nativeview_island::attr as island_attr;
 use nativeview_mdx::{API_MANIFEST_FILE_NAME, ApiLanguage, CompiledSite, api_crate_shard_path};
@@ -44,7 +44,7 @@ pub(crate) fn docs_head_chrome() -> String {
             "[data-testid=\"landing-hero-h1\"] span,[data-testid=\"examples-hero-h1\"] span{{letter-spacing:-0.03em;line-height:1.1;}}",
             "[data-testid=\"docs-inlines\"] a{{text-underline-offset:3px;}}",
             "[data-testid^=\"docs-code-\"][data-testid$=\"-link\"]{{text-decoration-style:dotted;text-decoration-thickness:1px;text-underline-offset:3px;}}",
-            "[data-testid=\"landing-cta-row\"] a,[data-testid=\"hero-tab-live\"],[data-testid=\"hero-tab-code\"],[data-testid=\"hero-tab-ir\"],[data-testid=\"landing-cli-copy\"],[data-testid^=\"examples-pg-tab-\"],[data-testid^=\"hero-host-\"]{{white-space:nowrap;}}",
+            "[data-testid=\"landing-cta-row\"] a,[data-testid=\"hero-tab-live\"],[data-testid=\"hero-tab-code\"],[data-testid=\"hero-tab-ir\"],[data-testid=\"landing-cli-copy\"],[data-testid^=\"examples-pg-tab-\"]{{white-space:nowrap;}}",
             "a,button,[role=\"button\"],[role=\"link\"],[role=\"tab\"]{{cursor:pointer;}}",
             "a{{color:inherit;text-decoration:none;}}",
             "code,pre{{font-family:{code_font};}}",
@@ -97,17 +97,6 @@ pub(crate) fn escape_xml(raw: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
-}
-
-/// Escapes JSON text for safe embedding inside an inline HTML `<script>` element.
-///
-/// Replaces `<`, `>`, U+2028, and U+2029 with standard RFC 8259 / JavaScript Unicode escapes so
-/// `</script>`, `<!--`, `-->`, and line-separator characters can never break out of `<script>`.
-pub(crate) fn escape_inline_script_json(json: &str) -> String {
-    json.replace('<', "\\u003c")
-        .replace('>', "\\u003e")
-        .replace('\u{2028}', "\\u2028")
-        .replace('\u{2029}', "\\u2029")
 }
 
 fn escape_inline_js_string(raw: &str) -> String {
@@ -323,7 +312,6 @@ pub(crate) fn hydration_bootstrap_script(
     base_path: &str,
     wasm_manifest: &AssetManifest,
     encoded_island_srcs: &str,
-    demos_manifest_json: &str,
     include_api_index: bool,
     api_crate_shard: Option<&str>,
 ) -> String {
@@ -331,11 +319,6 @@ pub(crate) fn hydration_bootstrap_script(
     let escaped_entry = escape_inline_js_string(&entry_url);
     let escaped_base = escape_inline_js_string(base_path);
     let escaped_srcs = escape_inline_js_string(encoded_island_srcs);
-    let safe_manifest = if demos_manifest_json.trim().is_empty() {
-        "{}".to_owned()
-    } else {
-        escape_inline_script_json(demos_manifest_json)
-    };
     let (mut api_fetch_stmt, api_arg) = if include_api_index {
         let api_index_url = resolve_asset_url(base_path, API_MANIFEST_FILE_NAME);
         let escaped_api_index = escape_inline_js_string(&api_index_url);
@@ -363,21 +346,18 @@ pub(crate) fn hydration_bootstrap_script(
         ""
     };
     // SSR rendered API links from `api-manifest.nv-api` (on `/docs/**`) plus the per-crate
-    // `api/<crate>.nv-api` shard (on `/docs/api/<crate>/**`) and platform showcases from
-    // `demos_manifest_json`: inline the demos manifest on `window.__NV_DEMOS_MANIFEST__` (zero
-    // extra fetch) and hand `apiIndex` / `apiShard` only when this route requires them so Frame 0
-    // adopts every node unchanged without fetching API data on custom non-docs routes.
+    // `api/<crate>.nv-api` shard (on `/docs/api/<crate>/**`): hand `apiIndex` / `apiShard` only
+    // when this route requires them so Frame 0 adopts every node unchanged without fetching API
+    // data on custom non-docs routes.
     format!(
-        "<script>window.__NV_DEMOS_MANIFEST__={safe_manifest};</script>\n\
-         <script type=\"module\">\n\
+        "<script type=\"module\">\n\
          import init, {{ hydrate_docs_app }} from \"{escaped_entry}\";\n\
          (async () => {{\n\
            try {{\n\
 {api_fetch_stmt}\
              await init();\n\
              while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;\n\
-             const manifestJson = window.__NV_DEMOS_MANIFEST__ ? JSON.stringify(window.__NV_DEMOS_MANIFEST__) : undefined;\n\
-             const controller = hydrate_docs_app(\"app\", \"{escaped_base}\", \"{escaped_srcs}\", {api_arg}, manifestJson{shard_arg});\n\
+             const controller = hydrate_docs_app(\"app\", \"{escaped_base}\", \"{escaped_srcs}\", {api_arg}{shard_arg});\n\
              window.__NV_DOCS__ = controller;\n\
              window.dispatchEvent(new CustomEvent(\"nv:docs-hydrated\", {{ detail: {{ adopted: controller.adopted_nodes, mismatches: controller.mismatches, replayed_events: controller.replayed_events, reconciled_dirty_controls: controller.reconciled_dirty_controls }} }}));\n\
            }} catch (err) {{\n\
@@ -393,7 +373,6 @@ pub(crate) fn hydration_bootstrap_script(
 pub(crate) fn render_404_page(
     backend: &WebBackend,
     site: &Arc<CompiledSite>,
-    demo_manifest: Option<&Arc<DemoManifest>>,
     base_path: &str,
     site_root: &str,
     head_chrome: &str,
@@ -403,7 +382,6 @@ pub(crate) fn render_404_page(
         backend,
         site,
         None,
-        demo_manifest,
         "/",
         base_path,
         DocsViewport::desktop_default(),
@@ -468,7 +446,6 @@ pub(crate) fn build_minimal_favicon_ico() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nativeview_docs::DemoManifest;
     use nativeview_web_delivery::manifest::AssetRecord;
 
     fn sample_manifest() -> AssetManifest {
@@ -493,47 +470,25 @@ mod tests {
     }
 
     #[test]
-    fn escape_inline_script_json_uses_valid_json_unicode_escapes() {
-        let raw = r#"{"camera":[{"platform":"macos","dark":"</script><!--x-->\u0020"}]}"#
-            .replace("\\u0020", "\u{2028}\u{2029}");
-        let escaped = escape_inline_script_json(&raw);
-        assert!(!escaped.contains('<'), "raw '<' leaked: {escaped}");
-        assert!(!escaped.contains('>'), "raw '>' leaked: {escaped}");
-        assert!(!escaped.contains("</script>"));
-        assert!(!escaped.contains("<!--"));
-        assert!(!escaped.contains("-->"));
-        assert!(!escaped.contains("\\!"), "must not emit invalid JSON \\! escape");
-        assert!(escaped.contains("\\u003c/script\\u003e"));
-        assert!(escaped.contains("\\u003c!--x--\\u003e"));
-        assert!(escaped.contains("\\u2028\\u2029"));
-
-        // Must remain strictly valid JSON parseable by `DemoManifest`.
-        let parsed = DemoManifest::from_json(&escaped).expect("escaped JSON must remain valid");
-        assert_eq!(parsed.entries_for("camera").len(), 1);
-    }
-
-    #[test]
-    fn hydration_bootstrap_script_inlines_safe_manifest_and_hashed_entry() {
+    fn hydration_bootstrap_script_inlines_hashed_entry_and_escapes_strings() {
         let manifest = sample_manifest();
-        let empty = hydration_bootstrap_script("", &manifest, "", "", false, None);
-        assert!(empty.contains("<script>window.__NV_DEMOS_MANIFEST__={};</script>"));
+        let empty = hydration_bootstrap_script("", &manifest, "", false, None);
+        assert!(!empty.contains("__NV_DEMOS_MANIFEST__"));
         assert!(empty.contains("from \"/assets/nativeview_docs_site.a1b2c3d4e5f6.js\""));
         assert!(
             !empty.contains(API_MANIFEST_FILE_NAME),
             "custom route bootstrap must not fetch api-manifest.nv-api: {empty}"
         );
-        assert!(empty.contains("hydrate_docs_app(\"app\", \"\", \"\", undefined, manifestJson)"));
+        assert!(empty.contains("hydrate_docs_app(\"app\", \"\", \"\", undefined)"));
 
-        let tricky = r#"{"studio":[{"platform":"macos","dark":"/a/</script><!--b-->"}]}"#;
         let script =
-            hydration_bootstrap_script("/nv", &manifest, "studio=/nv/assets/s.js", tricky, true, None);
+            hydration_bootstrap_script("/nv", &manifest, "studio=/nv/assets/s.js", true, None);
         assert!(script.contains("from \"/nv/assets/nativeview_docs_site.a1b2c3d4e5f6.js\""));
         assert!(script.contains(&format!("fetch(\"/nv/{API_MANIFEST_FILE_NAME}\")")));
         assert!(!script.contains("apiShard"));
         assert!(script.contains("while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;"));
-        assert!(script.contains("hydrate_docs_app(\"app\", \"/nv\", \"studio=/nv/assets/s.js\", await apiIndex, manifestJson)"));
-        // Exactly two closing </script> tags (one for manifest script, one for module script).
-        assert_eq!(script.matches("</script>").count(), 2, "script breakout detected: {script}");
+        assert!(script.contains("hydrate_docs_app(\"app\", \"/nv\", \"studio=/nv/assets/s.js\", await apiIndex)"));
+        assert_eq!(script.matches("</script>").count(), 1, "script breakout detected: {script}");
         assert!(!script.contains("<!--"), "raw HTML comment leaked into script: {script}");
 
         // Per-crate API page fetches both `api-manifest.nv-api` and `api/<crate>.nv-api`.
@@ -541,21 +496,20 @@ mod tests {
             "/nv",
             &manifest,
             "",
-            "{}",
             true,
             Some("nativeview-camera"),
         );
         assert!(shard_script.contains(&format!("fetch(\"/nv/{API_MANIFEST_FILE_NAME}\")")));
         assert!(shard_script.contains("fetch(\"/nv/api/rust/nativeview-camera.nv-api\")"));
-        assert!(shard_script.contains("hydrate_docs_app(\"app\", \"/nv\", \"\", await apiIndex, manifestJson, await apiShard)"));
+        assert!(shard_script.contains("hydrate_docs_app(\"app\", \"/nv\", \"\", await apiIndex, await apiShard)"));
 
         // Escapes `<` in `<script type="module">` string interpolations & normalizes base_path == "/".
         let breakout =
-            hydration_bootstrap_script("/", &manifest, "x=</script><!--y-->", "{}", true, None);
+            hydration_bootstrap_script("/", &manifest, "x=</script><!--y-->", true, None);
         assert!(breakout.contains(&format!("fetch(\"/{API_MANIFEST_FILE_NAME}\")")));
         assert!(!breakout.contains(&format!("fetch(\"//{API_MANIFEST_FILE_NAME}\")")));
         assert!(breakout.contains("x=\\u003c/script\\u003e\\u003c!--y--\\u003e"));
-        assert_eq!(breakout.matches("</script>").count(), 2, "module script breakout: {breakout}");
+        assert_eq!(breakout.matches("</script>").count(), 1, "module script breakout: {breakout}");
         assert!(!breakout.contains("<!--"), "HTML comment leaked into module script: {breakout}");
     }
 

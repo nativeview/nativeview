@@ -8,7 +8,7 @@ use nativeview_mdx::{CodeHighlighter, NavNode, normalize_route};
 
 use crate::route::DocsRoute;
 use crate::scroll_spy::DEFAULT_COPY_RESET_MS;
-use crate::state::{DemoManifest, DocsStateHandle};
+use crate::state::DocsStateHandle;
 
 /// Top-level documentation section displayed in the sticky navbar tab bar.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,9 +135,6 @@ pub struct DocsSiteConfig {
     /// Optional internal route (e.g. `"/download"`) or external URL for downloading the Native View
     /// Companion Shell (defaults to `<github_repo_url>/releases` when unset).
     pub companion_download_url: Option<String>,
-    /// Per-platform demo capture manifest driving [`crate::PlatformShowcase`] and
-    /// [`crate::InteractiveStage`] platform switchers.
-    pub demo_manifest: Arc<DemoManifest>,
 }
 
 impl fmt::Debug for DocsSiteConfig {
@@ -162,7 +159,6 @@ impl fmt::Debug for DocsSiteConfig {
             .field("native_package", &self.native_package)
             .field("site_url", &self.site_url)
             .field("companion_download_url", &self.companion_download_url)
-            .field("demo_manifest_len", &self.demo_manifest.len())
             .finish()
     }
 }
@@ -189,7 +185,6 @@ impl PartialEq for DocsSiteConfig {
             && self.native_package == other.native_package
             && self.site_url == other.site_url
             && self.companion_download_url == other.companion_download_url
-            && self.demo_manifest == other.demo_manifest
             && same_hl
     }
 }
@@ -215,7 +210,6 @@ impl Default for DocsSiteConfig {
             native_package: None,
             site_url: None,
             companion_download_url: None,
-            demo_manifest: Arc::new(DemoManifest::default()),
         }
     }
 }
@@ -370,18 +364,6 @@ impl DocsSiteConfig {
         self
     }
 
-    /// Attaches a [`DemoManifest`] describing available per-platform demo captures.
-    pub fn with_demo_manifest(mut self, manifest: DemoManifest) -> Self {
-        self.demo_manifest = Arc::new(manifest);
-        self
-    }
-
-    /// Attaches a shared [`DemoManifest`] describing available per-platform demo captures.
-    pub fn with_shared_demo_manifest(mut self, manifest: Arc<DemoManifest>) -> Self {
-        self.demo_manifest = manifest;
-        self
-    }
-
     /// Build the "Edit this page" URL for a compiled page's `source_path`, if configured.
     ///
     /// Checks [`Self::edit_url_overrides`] first so colocated module docs resolve straight to
@@ -467,7 +449,7 @@ impl DocsSiteConfig {
         }
     }
 
-    /// Resolve a static asset path (e.g. `"/assets/docs/demos/camera/macos-dark.webp"`) against
+    /// Resolve a static asset path (e.g. `"/assets/docs/bento/camera-dark.png"`) against
     /// [`Self::base_path`], preserving file extensions and query strings while passing absolute
     /// URLs (`http://`, `https://`, `asset://`, `data:`, `//`) through unchanged.
     #[must_use]

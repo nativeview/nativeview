@@ -2,7 +2,7 @@
 //! (`/examples/studio/`, `/examples/kitchen-sink/`) and all 6 live interactive docs playgrounds.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_docs::{DocsRoute, DocsState, PlatformShowcase, navigate_to, use_docs_state};
+use nativeview_docs::{DocsRoute, DocsState, navigate_to, use_docs_state};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
@@ -46,7 +46,6 @@ fn spec_for(id: &str) -> &'static PlaygroundCardSpec {
 }
 
 struct StandaloneAppSpec {
-    demo_id: &'static str,
     card_test_id: &'static str,
     launch_test_id: &'static str,
     eyebrow: &'static str,
@@ -62,7 +61,6 @@ struct StandaloneAppSpec {
 
 const STANDALONE_APPS: [StandaloneAppSpec; 2] = [
     StandaloneAppSpec {
-        demo_id: "studio",
         card_test_id: "example-card-studio",
         launch_test_id: "example-launch-studio",
         eyebrow: "WORKSPACE EXAMPLE",
@@ -82,7 +80,6 @@ const STANDALONE_APPS: [StandaloneAppSpec; 2] = [
         ],
     },
     StandaloneAppSpec {
-        demo_id: "kitchen-sink",
         card_test_id: "example-card-kitchen-sink",
         launch_test_id: "example-launch-kitchen-sink",
         eyebrow: "COMPONENT GALLERY",
@@ -187,11 +184,6 @@ fn standalone_app_card(state: DocsState, base_path: &str, spec: &'static Standal
                                     .padding_top(2.0),
                             )
                             .children(badge_views),
-                    )
-                    .child(
-                        PlatformShowcase::new(spec.demo_id.to_owned())
-                            .title(Some(format!("{} captures", spec.title)))
-                            .frameless(true),
                     ),
             )
             .child(
@@ -443,11 +435,7 @@ pub fn ExamplesGalleryPage() -> impl View {
                                 .padding(20.0)
                                 .bg(state.theme().surface.canvas)
                         })
-                        .child(
-                            PlatformShowcase::new(spec.id.to_owned())
-                                .live_slot(entry_view)
-                                .frameless(true),
-                        ),
+                        .child(entry_view),
                 )
         },
     );
