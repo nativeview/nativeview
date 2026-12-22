@@ -273,7 +273,11 @@ pub(super) fn determine_container_main_size(
                     .map(|item| {
                         let flex_fraction = item.content_flex_fraction;
                         let flex_contribution = if flex_fraction > 0.0 {
-                            1.0f32.max(item.flex_grow) * flex_fraction
+                            if item.flex_grow == 0.0 {
+                                0.0
+                            } else {
+                                1.0f32.max(item.flex_grow) * flex_fraction
+                            }
                         } else if flex_fraction < 0.0 {
                             let scaled_shrink_factor =
                                 1.0f32.max(item.flex_shrink) * item.inner_flex_basis;
@@ -285,7 +289,13 @@ pub(super) fn determine_container_main_size(
                         } else {
                             0.0
                         };
-                        item.flex_basis + flex_contribution + item.margin.main_sum(dir)
+                        // CSS Flexbox §9.9.1 step 4: clamp by max main size floored by min main size.
+                        (item.flex_basis + flex_contribution)
+                            .maybe_clamp(
+                                Some(item.resolved_minimum_main_size),
+                                item.max_size.main_val(dir),
+                            )
+                            + item.margin.main_sum(dir)
                     })
                     .sum();
                 let gap_sum = sum_axis_gaps(c.gap.main_val(dir), count);
@@ -303,7 +313,7 @@ pub(super) fn determine_container_main_size(
     c.node_inner_size.set_main_val(dir, Some(inner_main_size));
 }
 
-/// Step 6: Resolve flexible lengths (exact CSS Flexbox §9.7 / Taffy 0.16.1 freeze loop).
+/// Step 6: Resolve flexible lengths (exact CSS Flexbox §9.7 / Taffy 0.17.0 freeze loop).
 #[inline]
 pub(super) fn resolve_flexible_lengths(items: &mut [FlexItem1D], c: &Algo1D) {
     let dir = c.dir;
@@ -374,10 +384,10 @@ pub(super) fn resolve_flexible_lengths(items: &mut [FlexItem1D], c: &Algo1D) {
 
         let used_space = total_main_axis_gap + items_space;
         let free_space = if growing && sum_flex_grow < 1.0 {
-            (initial_free_space * sum_flex_grow - total_main_axis_gap)
+            (initial_free_space * sum_flex_grow)
                 .maybe_min(node_inner_main.maybe_sub(used_space))
         } else if shrinking && sum_flex_shrink < 1.0 {
-            (initial_free_space * sum_flex_shrink - total_main_axis_gap)
+            (initial_free_space * sum_flex_shrink)
                 .maybe_max(node_inner_main.maybe_sub(used_space))
         } else {
             node_inner_main

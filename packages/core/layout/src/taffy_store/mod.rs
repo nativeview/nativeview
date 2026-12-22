@@ -1,4 +1,4 @@
-//! Direct Taffy 0.16 low-level layout (`LayoutPartialTree` / `CoreStyle`) over `NodeStore` columns.
+//! Direct Taffy 0.17 low-level layout (`LayoutPartialTree` / `CoreStyle`) over `NodeStore` columns.
 //!
 //! Eliminates `TaffyTree`, per-change 560 B `taffy::Style` rebuilds, `TaffySlot`, `TaffyNodeContext`,
 //! and `unsafe impl Send`. Holds only dense `Vec<taffy::Cache>`, 16 B unrounded boxes, 16 B absolute
@@ -74,7 +74,7 @@ pub(super) fn gen_tag(id: NodeId) -> u16 {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct RespMemoLen(usize);
 
-/// Direct Taffy 0.16 layout engine reading `NodeStore` word columns zero-copy.
+/// Direct Taffy 0.17 layout engine reading `NodeStore` word columns zero-copy.
 pub struct TaffyStoreLayout {
     caches: Vec<Cache>,
     boxes: Vec<UnroundedBox>,
@@ -202,7 +202,7 @@ pub struct TaffyStoreLayout {
     inherit_must_visit_marks: Vec<u32>,
     inherit_must_visit_epoch: u32,
     /// Set when any cache entry was invalidated since the last full pass; when clear,
-    /// `compute_layout` is a no-op (Taffy 0.16 re-runs the root positioning pass for unclaimed
+    /// `compute_layout` is a no-op (Taffy 0.17 re-runs the root positioning pass for unclaimed
     /// `position: fixed` boxes even on a full cache hit, allocating every frame).
     layout_dirty: bool,
     /// Root of the layout pass in flight; still set on entry only when that pass unwound.
@@ -213,7 +213,7 @@ pub struct TaffyStoreLayout {
     flex_scratch: flex1d::FlexScratch,
     /// Inside the one re-run a pass may take after `@container` flipped the hoisted set.
     top_layer_rerun: bool,
-    /// Test-only switch to bypass `SIMPLE_FLEX_1D` and run pure Taffy 0.16.1 for differential parity.
+    /// Test-only switch to bypass `SIMPLE_FLEX_1D` and run pure Taffy 0.17.0 for differential parity.
     #[cfg(test)]
     pub(super) force_taffy_flexbox: bool,
     /// Test-only counter of completed `SIMPLE_FLEX_1D` invocations (proves fast path ran).

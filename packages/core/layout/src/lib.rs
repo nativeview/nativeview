@@ -53,7 +53,7 @@
 //! - [`LaidOutScene`] — Per-surface laid-out view combining a [`StoreLayoutEngine`], viewport,
 //!   [`TextMeasurer`], scroll offsets & [`ScrollPhysicsEngine`], top-layer [`OverlayState`],
 //!   CSS 2.1 Appendix E [`StackingPlan`], hit-testing, and [`FocusTraversalPolicy`].
-//! - `TaffyStoreLayout` (behind `feature = "taffy"`) — Opt-in incremental Taffy 0.16 layout
+//! - `TaffyStoreLayout` (behind `feature = "taffy"`) — Opt-in incremental Taffy 0.17 layout
 //!   engine operating directly over `NodeStore` word columns with zero tree copies.
 //! - [`ParagraphStore`] — Zero-allocation steady-state inline paragraph compiler and run slabs.
 //! - [`overlay`] — Pure-Rust anchored overlay flip/shift/auto-size solver and submenu safe-polygon

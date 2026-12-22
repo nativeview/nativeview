@@ -10,9 +10,9 @@ use taffy::style::Contain;
 use taffy::tree::{LayoutInput, LayoutOutput, RequestedAxis, RunMode};
 use taffy::util::{MaybeResolve, ResolveOrZero};
 use taffy::{
-    CoreStyle, LayoutContainingBlock, TraversePartialTree, compute_cached_layout,
-    compute_flexbox_layout, compute_grid_layout, compute_hidden_layout, compute_leaf_layout,
-    compute_oof_layout,
+    CoreStyle, LayoutContainingBlock, LayoutPartialTree, TraversePartialTree,
+    compute_cached_layout, compute_flexbox_layout, compute_grid_layout, compute_hidden_layout,
+    compute_leaf_layout, compute_oof_layout,
 };
 
 use super::super::boundary::BoundaryLayoutInfo;
@@ -188,18 +188,18 @@ impl<'s> LayoutView<'s> {
                     true
                 } else {
                     let (ox, oy) = p_style.effective_overflow();
-                    let no_calc = |_, _| 0.0;
+                    let calc = |val, basis| tree.resolve_calc_value(val, basis);
                     is_scroll_container_overflow(ox)
                         && is_scroll_container_overflow(oy)
                         && !sz.width.is_auto()
                         && !sz.height.is_auto()
                         && sz
                             .width
-                            .maybe_resolve(original_inputs.parent_size.width, no_calc)
+                            .maybe_resolve(original_inputs.parent_size.width, calc)
                             .is_some()
                         && sz
                             .height
-                            .maybe_resolve(original_inputs.parent_size.height, no_calc)
+                            .maybe_resolve(original_inputs.parent_size.height, calc)
                             .is_some()
                 }
             } else {
@@ -209,8 +209,9 @@ impl<'s> LayoutView<'s> {
             let mut saved_active = None;
             let mut saved_record: Option<Option<ContainerRecord>> = None;
             if p_ct != ContainerType::Normal && !is_contents {
+                let calc = |val, basis| tree.resolve_calc_value(val, basis);
                 let contained =
-                    compute_leaf_layout(inputs, &p_style, |_, _| 0.0, |_, _| Size::ZERO);
+                    compute_leaf_layout(inputs, &p_style, calc, |_, _| Size::ZERO);
                 if inputs.run_mode == RunMode::ComputeSize
                     && (p_ct == ContainerType::Size
                         || (p_ct == ContainerType::InlineSize
@@ -218,13 +219,12 @@ impl<'s> LayoutView<'s> {
                 {
                     return contained;
                 }
-                let no_calc = |_, _| 0.0;
                 let pb = (p_style
                     .padding()
-                    .resolve_or_zero(inputs.parent_size.width, no_calc)
+                    .resolve_or_zero(inputs.parent_size.width, calc)
                     + p_style
                         .border()
-                        .resolve_or_zero(inputs.parent_size.width, no_calc))
+                        .resolve_or_zero(inputs.parent_size.width, calc))
                 .sum_axes();
                 let padding_border = PaddingBorder {
                     x: pb.width,
@@ -314,7 +314,11 @@ impl<'s> LayoutView<'s> {
                         }
                     };
                     let prepared = allow_fast
-                        .then(|| prepare_simple_flex_1d(&p_style, inputs))
+                        .then(|| {
+                            prepare_simple_flex_1d(&p_style, inputs, |val, basis| {
+                                tree.resolve_calc_value(val, basis)
+                            })
+                        })
                         .flatten();
                     drop(p_style);
                     match prepared {
@@ -351,7 +355,7 @@ impl<'s> LayoutView<'s> {
                     compute_leaf_layout(
                         inputs,
                         &p_style,
-                        |_, _| 0.0,
+                        |val, basis| ro.resolve_calc_value(val, basis),
                         |k, a| ro.measure(n, k, a, inputs.parent_size.width),
                     )
                 }

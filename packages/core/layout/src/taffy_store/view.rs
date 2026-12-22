@@ -12,7 +12,7 @@ use nativeview_tables::tables::{
 };
 
 use taffy::geometry::Size;
-use taffy::style::{AvailableSpace, BoxSizing};
+use taffy::style::{AvailableSpace, BoxSizing, CalcHandle};
 use taffy::tree::{Cache, Layout, LayoutInput, LayoutOutput, RunMode};
 use taffy::util::ResolveOrZero;
 use taffy::{
@@ -89,6 +89,11 @@ pub(super) struct LayoutView<'s> {
     pub(super) force_taffy_flexbox: bool,
     #[cfg(test)]
     pub(super) flex1d_hits: &'s mut u64,
+}
+
+#[inline(always)]
+fn rect_edges(r: taffy::geometry::Rect<f32>) -> [f32; 4] {
+    [r.top, r.right, r.bottom, r.left]
 }
 
 #[inline(always)]
@@ -362,7 +367,7 @@ impl<'s> LayoutView<'s> {
         }
     }
 
-    /// Taffy 0.16 drops `aspect_ratio` when sizing a leaf under `SizingMode::ContentSize` (flex
+    /// Taffy 0.17 drops `aspect_ratio` when sizing a leaf under `SizingMode::ContentSize` (flex
     /// item hypothetical cross size from `flex-basis` / `flex-grow`, DioxusLabs/taffy#804), so an
     /// empty leaf collapses to 0. Transfer the single known axis through the ratio and report the
     /// content box Taffy adds padding + border back onto.
@@ -405,9 +410,9 @@ impl<'s> LayoutView<'s> {
         let style = self.style(n);
         let ratio = style.aspect_ratio()?;
         let finite = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
-        let no_calc = |_, _| 0.0;
-        let pb = (style.padding().resolve_or_zero(parent_width, no_calc)
-            + style.border().resolve_or_zero(parent_width, no_calc))
+        let calc = |val, basis| self.resolve_calc_value(val, basis);
+        let pb = (style.padding().resolve_or_zero(parent_width, calc)
+            + style.border().resolve_or_zero(parent_width, calc))
         .sum_axes();
         let (width, height) = match (style.box_sizing(), known.width, known.height) {
             (BoxSizing::BorderBox, Some(w), None) => {
@@ -536,6 +541,12 @@ impl LayoutPartialTree for LayoutView<'_> {
         self.style(n)
     }
 
+    /// Resolves a Taffy `calc()` handle against `basis` (S5 `CalcTable` hook; `0.0` until wired).
+    #[inline(always)]
+    fn resolve_calc_value(&self, _val: CalcHandle, _basis: f32) -> f32 {
+        0.0
+    }
+
     #[inline]
     fn set_unrounded_layout(&mut self, n: taffy::NodeId, layout: &Layout) {
         if self.dry_run {
@@ -551,24 +562,9 @@ impl LayoutPartialTree for LayoutView<'_> {
         if let Some(edges) = self.box_edges.as_deref_mut() {
             let ov = layout.scrollable_overflow_rect.rect();
             edges[i] = ResolvedBoxEdges {
-                margin: [
-                    layout.margin.top,
-                    layout.margin.right,
-                    layout.margin.bottom,
-                    layout.margin.left,
-                ],
-                border: [
-                    layout.border.top,
-                    layout.border.right,
-                    layout.border.bottom,
-                    layout.border.left,
-                ],
-                padding: [
-                    layout.padding.top,
-                    layout.padding.right,
-                    layout.padding.bottom,
-                    layout.padding.left,
-                ],
+                margin: rect_edges(layout.margin),
+                border: rect_edges(layout.border),
+                padding: rect_edges(layout.padding),
                 content_w: (ov.right - ov.left).max(0.0),
                 content_h: (ov.bottom - ov.top).max(0.0),
             };
