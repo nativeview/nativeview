@@ -6,13 +6,15 @@ order: 0
 
 # Vault (`nativeview-vault`)
 
-`nativeview-vault` provides domain-separated XChaCha20-Poly1305 authenticated encryption (`NVVT` v1 envelopes), OS keychain master-key storage backed by `nativeview-secure-store`, Argon2id passphrase-wrapped portable transfer bundles, and checksummed Crockford Base32 (`NVVK-...`) recovery keys.
+`nativeview-vault` provides domain-separated XChaCha20-Poly1305 authenticated encryption (`NVVT` v1 envelopes), OS keychain master-key storage backed by `nativeview-secure-store`, Argon2id passphrase-wrapped portable transfer bundles, and checksummed Crockford Base32 (`NVVK-...`) recovery keys across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
 
 Use it to encrypt local user data, offline caches, credentials, or cross-device export files while keeping raw 256-bit master keys zeroized inside Rust and off managed language heaps.
 
 ## Quickstart
 
-Add `nativeview-vault` to your `Cargo.toml`, generate a `MasterKey`, round-trip its checksummed recovery key, seal and open a domain-separated envelope, and create a passphrase-wrapped portable bundle:
+Generate a master key, round-trip its checksummed recovery key, seal and open a domain-separated envelope, and create a passphrase-wrapped portable bundle:
+
+<LangTabs>
 
 ```rust
 use nativeview_vault::{
@@ -34,6 +36,23 @@ fn main() -> Result<(), VaultError> {
     Ok(())
 }
 ```
+
+```swift file=../examples/swift/Sources/VaultSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
 
 ## Capabilities
 

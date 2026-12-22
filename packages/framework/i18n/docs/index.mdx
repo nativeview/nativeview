@@ -6,13 +6,15 @@ order: 0
 
 # I18n (`nativeview-i18n`)
 
-`nativeview-i18n` provides BCP-47 locale parsing and negotiation, ICU MessageFormat message catalogs, CLDR plural rules, locale-aware number, currency, date, time, and relative-time formatting, RTL direction metadata, and QA pseudo-localization.
+`nativeview-i18n` provides BCP-47 locale parsing and negotiation, ICU MessageFormat message catalogs, CLDR plural rules, locale-aware number, currency, date, time, and relative-time formatting, RTL direction metadata, and QA pseudo-localization across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
 
 Use it when localizing multi-language apps, formatting numbers, currencies, and calendar dates according to user locales, supporting RTL mirroring, or running pseudo-localization checks in CI. Formatting delegates to native OS and browser APIs first (Apple `CoreFoundation`, Windows `icu.dll`, Android `libicu.so` locale discovery, and browser `Intl.*` on WebAssembly) and falls back to the built-in pure-Rust CLDR backend (`BuiltinI18nBackend`) on Linux, SSR, and deterministic headless tests.
 
 ## Quickstart
 
-Add `nativeview-i18n` to your `Cargo.toml`, parse BCP-47 locales, populate a `MessageCatalog` with ICU plural templates, and format messages, currencies, and dates through `Translator`:
+Parse BCP-47 locales, populate a message catalog with ICU plural templates, and format localized messages:
+
+<LangTabs>
 
 ```rust
 use nativeview_i18n::{
@@ -46,6 +48,23 @@ fn main() -> Result<(), I18nError> {
     Ok(())
 }
 ```
+
+```swift file=../examples/swift/Sources/I18nSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
 
 ## Capabilities
 

@@ -6,7 +6,7 @@ order: 0
 
 # Splash Screen (`nativeview-splash`)
 
-`nativeview-splash` configures your application's native OS launch screen from `nativeview.toml`, holds it across cold start until your app is ready, exposes the live OS splash icon bounds (`SplashMetrics`), and orchestrates exit or shared-element handoff transitions across mobile, desktop, Web, and Flutter targets.
+`nativeview-splash` configures your application's native OS launch screen, holds it across cold start until your app is ready, exposes the live OS splash icon bounds (`SplashMetrics`), and orchestrates exit or shared-element handoff transitions across Rust, Swift, Kotlin, Dart, C++, and TypeScript on mobile, desktop, Web, and Flutter targets.
 
 ## Choosing Between `[app.splash]` and `SplashHandoff`
 
@@ -23,18 +23,9 @@ iOS `UILaunchScreen` and Android 12+ `SplashScreen` render before your applicati
 
 ## Quickstart
 
-Declare your launch screen once in `nativeview.toml`:
+Hold the launch screen during startup and dismiss it with a fade transition once your app is ready:
 
-```toml
-[app.splash]
-background = "#1D42FF"
-dark_background = "#1128A8"
-image = "assets/logo.svg"
-image_width = 120
-hold = "first-frame"
-```
-
-Then hold and dismiss the launch screen from Rust using `SplashHandle` (or wrap your root view with `SplashHandoff` when `features = ["view"]` is enabled):
+<LangTabs>
 
 ```rust
 use std::sync::Arc;
@@ -53,6 +44,38 @@ assert_eq!(splash.state()?, SplashState::Hidden);
 assert_eq!(backend.last_exit(), Some(SplashExit::fade(240)));
 # Ok::<(), nativeview_splash::SplashError>(())
 ```
+
+```swift file=../examples/swift/Sources/SplashSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+Declare your build-time launch screen once in `nativeview.toml`, or wrap your root view with `SplashHandoff` when `features = ["view"]` is enabled:
+
+```toml
+[app.splash]
+background = "#1D42FF"
+dark_background = "#1128A8"
+image = "assets/logo.svg"
+image_width = 120
+hold = "first-frame"
+```
+
+</LangOnly>
 
 ## Supported Platforms
 

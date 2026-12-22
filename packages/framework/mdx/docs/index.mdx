@@ -6,13 +6,15 @@ order: 0
 
 # MDX (`nativeview-mdx`)
 
-`nativeview-mdx` compiles CommonMark, GitHub Flavored Markdown, fenced `:::` directives, and declarative `<Component />` MDX tags into a typed Rust AST without a JavaScript runtime. It also includes frontmatter parsing, incremental streaming Markdown parsing, syntax highlighting, `_meta.toml` navigation builders, compile-time link and component validation, and a compact binary full-text search index.
+`nativeview-mdx` compiles CommonMark, GitHub Flavored Markdown, fenced `:::` directives, and declarative `<Component />` MDX tags into a typed AST without a JavaScript runtime across Rust, Swift, Kotlin, Dart, C++, and TypeScript. It also includes frontmatter parsing, incremental streaming Markdown parsing, syntax highlighting, `_meta.toml` navigation builders, compile-time link and component validation, and a compact binary full-text search index.
 
 Use it to build documentation sites, in-app help centers, Markdown editors, knowledge bases, or streaming LLM response viewers across desktop, mobile, and WebAssembly targets.
 
 ## Quickstart
 
-Add `nativeview-mdx` to your `Cargo.toml`, compile a single `.mdx` document into typed AST blocks, and compile a validated site with a full-text `SearchIndex`:
+Compile an MDX document with frontmatter into typed AST blocks and query a full-text search index:
+
+<LangTabs>
 
 ```rust
 use nativeview_mdx::{
@@ -39,6 +41,23 @@ fn main() {
     assert!(!site.search_index.query("searchable", 5).is_empty());
 }
 ```
+
+```swift file=../examples/swift/Sources/MdxSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
 
 ## Capabilities
 

@@ -6,13 +6,15 @@ order: 0
 
 # Query (`nativeview-query`)
 
-`nativeview-query` is a headless, runtime-agnostic query and mutation cache supporting typed RPC procedures and byte-erased payloads, tag-based invalidation, in-flight request deduplication, rebaseable optimistic updates, offline snapshot persistence, multi-tab cache synchronization, and binary `NV0Q` v2 SSR dehydration and hydration.
+`nativeview-query` is a headless, runtime-agnostic query and mutation cache supporting typed RPC procedures and byte-erased payloads, tag-based invalidation, in-flight request deduplication, rebaseable optimistic updates, offline snapshot persistence, multi-tab cache synchronization, and binary `NV0Q` v2 SSR dehydration and hydration across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
 
 Use it when an application fetches, caches, invalidates, or mutates remote data across screens, tabs, or server-rendered boundaries without coupling cache state to a specific async runtime or UI framework.
 
 ## Quickstart
 
-Add `nativeview-query` and `nativeview-rpc` to your `Cargo.toml`, define a typed query procedure, construct a `QueryClient`, and subscribe to a query slot:
+Construct a query cache client and subscribe to a cached procedure slot:
+
+<LangTabs>
 
 ```rust
 use nativeview_query::{ManualClock, QueryClient, QueryClientConfig, QueryOptions, Shared};
@@ -51,6 +53,29 @@ fn main() {
     client.unsubscribe(handle);
 }
 ```
+
+```swift file=../examples/swift/Sources/QuerySwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+The Rust example requires `nativeview-query` and `nativeview-rpc` in `Cargo.toml`; it defines a typed query procedure and subscribes to a query slot using `ManualClock`.
+
+</LangOnly>
 
 ## Capabilities
 

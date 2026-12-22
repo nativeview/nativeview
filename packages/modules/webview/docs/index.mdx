@@ -6,13 +6,15 @@ order: 0
 
 # WebView (`nativeview-webview`)
 
-`nativeview-webview` embeds OS-native web views inside a `view!` layout with a shared Rust control plane for navigation, inline HTML, bidirectional JavaScript messaging, URL allowlist enforcement, and deterministic headless testing.
+`nativeview-webview` embeds OS-native web views across Rust, Swift, Kotlin, Dart, C++, and TypeScript with a shared control plane for navigation, inline HTML, bidirectional JavaScript messaging, URL allowlist enforcement, and deterministic headless testing.
 
 Use `nativeview-webview` when your app needs to render live web content in-window — such as OAuth sign-in flows, payment checkouts, rich HTML previews, or documentation panels. If you only need raw HTTP requests without rendering a browser engine, use an HTTP client instead.
 
 ## Quickstart
 
 Create a WebView session, navigate to a validated URL, inspect navigation state, and close the session:
+
+<LangTabs>
 
 ```rust
 use std::sync::Arc;
@@ -55,6 +57,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+```swift file=../examples/swift/Sources/WebViewSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
 
 ## Capabilities
 

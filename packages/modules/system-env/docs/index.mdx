@@ -6,13 +6,21 @@ order: 0
 
 # System Environment (`nativeview-system-env`)
 
-`nativeview-system-env` reads live operating-system appearance, accessibility, display scaling, and regional preferences and pushes change events to your app as the user switches dark mode, contrast, reduced motion, text size, display DPI, language, or timezone.
+`nativeview-system-env` reads live operating-system appearance, accessibility, display scaling, and regional preferences and pushes change events to your app across Rust, Swift, Kotlin, Dart, C++, and TypeScript as the user switches dark mode, contrast, reduced motion, text size, display DPI, language, or timezone.
 
-Use it when your app needs to adapt styling, motion, typography, or formatting to the host OS. Pair it with `nativeview-ui` (`ThemeProvider` / `ThemeConfig`) to drive component themes, `nativeview-style` (`TypedStyle`) for conditional layout and motion rules, and `nativeview-app` (`use_direct_host` / `use_direct_event`) inside `view!` components.
+Use it when your app needs to adapt styling, motion, typography, or formatting to the host OS.
+
+<LangOnly lang="rust">
+
+Pair it with `nativeview-ui` (`ThemeProvider` / `ThemeConfig`) to drive component themes, `nativeview-style` (`TypedStyle`) for conditional layout and motion rules, and `nativeview-app` (`use_direct_host` / `use_direct_event`) inside `view!` components.
+
+</LangOnly>
 
 ## Quickstart
 
-Paste this into `src/main.rs` to query theme and locale state, publish retained updates on `TypedEventBus`, and parse a POSIX/BCP-47 locale tag:
+Read live OS theme and locale snapshots and observe environment updates:
+
+<LangTabs>
 
 ```rust
 use nativeview_host_services::TypedEventBus;
@@ -48,6 +56,29 @@ fn main() {
     assert!(retained.reduced_motion);
 }
 ```
+
+```swift file=../examples/swift/Sources/SystemEnvSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+The Rust example runs against `MemorySystemEnv` with `TypedEventBus` and `parse_locale_tag` so you can paste and run it headlessly in `src/main.rs`.
+
+</LangOnly>
 
 ## Capabilities
 

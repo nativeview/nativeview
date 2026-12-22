@@ -6,7 +6,7 @@ order: 0
 
 # Storage (`nativeview-storage`)
 
-`nativeview-storage` is a standalone, pure-Rust binary key-value store for persistent application state, offline caches, and structured local records. It stores each namespace in an append-only write-ahead log (WAL) with per-record checksums, automatic torn-tail recovery on reopen, atomic multi-key write batches, lexicographical prefix scans, and explicit log compaction.
+`nativeview-storage` is a crash-safe binary key-value store for persistent application state, offline caches, and structured local records across Rust, Swift, Kotlin, Dart, C++, and TypeScript. It stores each namespace in an append-only write-ahead log (WAL) with per-record checksums, automatic torn-tail recovery on reopen, atomic multi-key write batches, lexicographical prefix scans, and explicit log compaction.
 
 <Callout kind="info" title="Storing credentials or secrets?">
 	`nativeview-storage` stores unencrypted application data on disk or in browser `localStorage`. For passwords, OAuth tokens, API keys, or
@@ -15,6 +15,10 @@ order: 0
 </Callout>
 
 ## Quickstart
+
+Store, read, and delete binary entries in the write-ahead log:
+
+<LangTabs>
 
 ```rust
 use nativeview_storage::{KvStore, StorageError, StorageWriteOp};
@@ -47,7 +51,28 @@ fn main() -> Result<(), StorageError> {
 }
 ```
 
+```swift file=../examples/swift/Sources/StorageSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
 To persist to disk on non-WASM targets, replace `KvStore::in_memory()` with `KvStore::open("data/app.nv-wal")?` or manage multiple namespaces through `NativeStorage::with_root_dir("data")`.
+
+</LangOnly>
 
 ## Key Capabilities
 

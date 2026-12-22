@@ -6,13 +6,21 @@ order: 0
 
 # Math (`nativeview-math`)
 
-`nativeview-math` parses LaTeX mathematical expressions into a typed AST with syntax diagnostics, lays out TeX boxes into self-contained XML-escaped vector SVGs with baseline metrics, generates natural spoken English for screen readers, and includes a declarative `MathView` component for NativeView surfaces.
+`nativeview-math` parses LaTeX mathematical expressions into a typed AST with syntax diagnostics, lays out TeX boxes into self-contained XML-escaped vector SVGs with baseline metrics, and generates natural spoken English for screen readers across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
 
-Use it when displaying equations in documentation, notebooks, scientific tools, educational apps, or chat interfaces without embedding a WebView or JavaScript runtime. Disabling the default `view` feature leaves a standalone pure-Rust parser, speech generator, layout engine, and SVG renderer that compiles cleanly to WebAssembly.
+Use it when displaying equations in documentation, notebooks, scientific tools, educational apps, or chat interfaces without embedding a WebView or JavaScript runtime.
+
+<LangOnly lang="rust">
+
+In Rust apps, enabling the default `view` feature also provides a declarative `MathView` component for NativeView surfaces; disabling it leaves a standalone pure-Rust parser, speech generator, layout engine, and SVG renderer that compiles cleanly to WebAssembly.
+
+</LangOnly>
 
 ## Quickstart
 
-Add `nativeview-math` to your `Cargo.toml`, parse a LaTeX expression, generate screen-reader speech, and render a vector SVG:
+Parse a LaTeX expression, generate screen-reader speech, and render a vector SVG:
+
+<LangTabs>
 
 ```rust
 use nativeview_math::{
@@ -39,6 +47,23 @@ fn main() {
     assert!(rendered.width > 0.0 && rendered.height > 0.0);
 }
 ```
+
+```swift file=../examples/swift/Sources/MathSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
 
 ## Capabilities
 

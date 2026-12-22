@@ -6,13 +6,21 @@ order: 0
 
 # Router (`nativeview-router`)
 
-`nativeview-router` provides typed route matching, cursor history stacks, multi-tab back-stacks, isolated modal stacks, cycle-checked navigation guards, deep-link extraction, browser History API synchronization, and binary `NavPacket` bridging across surfaces.
+`nativeview-router` provides typed route matching, cursor history stacks, multi-tab back-stacks, isolated modal stacks, cycle-checked navigation guards, deep-link extraction, browser History API synchronization, and binary `NavPacket` bridging across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
 
-Use it to manage navigation state, URL parsing, deep links, and guarded transitions in desktop, mobile, and web applications, either headlessly via `RouterState` and `TabRouterState` or declaratively inside `view!` components.
+Use it to manage navigation state, URL parsing, deep links, and guarded transitions in desktop, mobile, and web applications.
+
+<LangOnly lang="rust">
+
+In Rust apps, drive navigation headlessly via `RouterState` and `TabRouterState`, or declaratively inside `view!` components.
+
+</LangOnly>
 
 ## Quickstart
 
-Add `nativeview-router` to your `Cargo.toml`, declare typed routes with `define_routes!`, parse URIs with path and query parameters, and drive history transitions with `RouterState`:
+Define parameterized routes, push a route onto the history stack, and navigate back:
+
+<LangTabs>
 
 ```rust
 use nativeview_router::{NavigationError, Routable, RouterState, define_routes};
@@ -45,6 +53,23 @@ fn main() -> Result<(), NavigationError> {
     Ok(())
 }
 ```
+
+```swift file=../examples/swift/Sources/RouterSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
 
 ## Capabilities
 

@@ -6,13 +6,15 @@ order: 0
 
 # Video (`nativeview-video`)
 
-`nativeview-video` provides cross-platform video playback for Native View Engine. It splits playback into two layers: a synchronous **control plane** (`DirectVideoClient` / `VideoBackend`) for session lifecycle, transport controls, seeking, and push events, and a slim **presentation table** (`VideoPlayer`) that binds a live `session_id` to a layout node with aspect fit, poster, and SSR bootstrap fields.
+`nativeview-video` provides cross-platform video playback across Rust, Swift, Kotlin, Dart, C++, and TypeScript. It splits playback into two layers: a synchronous **control plane** for session lifecycle, transport controls, seeking, and push events, and a **presentation layer** (`VideoPlayer`) that binds a live session to a layout surface with aspect fit, poster, and SSR bootstrap fields.
 
-Use `nativeview-video` when your app needs to play remote (`https://`, `http://`), local (`file://`), or browser (`blob:`) video inside a `view!` hierarchy. For audio-only playback or recording, use `nativeview-audio`; for live camera preview and capture, use `nativeview-camera`; for selecting media from the user's library, use `nativeview-media-picker`.
+Use `nativeview-video` when your app needs to play remote (`https://`, `http://`), local (`file://`), or browser (`blob:`) video. For audio-only playback or recording, use `nativeview-audio`; for live camera preview and capture, use `nativeview-camera`; for selecting media from the user's library, use `nativeview-media-picker`.
 
 ## Quickstart
 
-This complete example runs against the in-memory `MemoryVideo` backend with no OS window or media files required. In a live app, call the same methods on `DirectVideoClient` from `use_direct_host()`.
+Create a video session, start playback, seek, inspect playback state, and close the session:
+
+<LangTabs>
 
 ```rust
 use nativeview_abi::{NvModStatus, SurfaceId, SurfaceToken};
@@ -51,6 +53,29 @@ fn main() -> Result<(), NvModStatus> {
     Ok(())
 }
 ```
+
+```swift file=../examples/swift/Sources/VideoSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+The Rust example runs against the in-memory `MemoryVideo` backend with no OS window or media files required. In a live app, call the same methods on `DirectVideoClient` from `use_direct_host()`.
+
+</LangOnly>
 
 ## Capabilities
 
