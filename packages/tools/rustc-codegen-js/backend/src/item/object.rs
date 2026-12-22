@@ -15,9 +15,6 @@ pub(crate) struct LinkItem {
     pub(crate) zombies: Vec<FlatZombie>,
     pub(crate) linkage: Linkage,
     pub(crate) debug_path: String,
-    /// Where this item has to be declared, for the kinds whose order is observable. See
-    /// [`SourceOrder`].
-    pub(crate) order: Option<SourceOrder>,
     /// The source map entries for `js`, relative to its first line. Empty unless source maps were
     /// on when the object was written.
     pub(crate) map: ItemMap,
@@ -68,7 +65,6 @@ pub(super) struct SerItem {
     pub(super) root: bool,
     pub(super) exported: bool,
     pub(super) debug_path: String,
-    pub(super) order: Option<SourceOrder>,
     pub(super) map: ItemMap,
     pub(super) dts: Option<crate::dts::Dts>,
 }
@@ -107,7 +103,6 @@ pub(crate) fn write_object(prologue: &str, items: &[JsItem], comments: bool) -> 
             root: item.linkage.root,
             exported: item.linkage.exported,
             debug_path: item.debug_path.clone(),
-            order: item.order.clone(),
             map: ItemMap::of(mappings),
             dts: item.dts.clone(),
         });
@@ -193,7 +188,6 @@ pub(crate) fn read_object(text: &str) -> Result<Option<Vec<LinkItem>>, String> {
                 exported: entry.exported,
             },
             debug_path: entry.debug_path,
-            order: entry.order,
             map: entry.map,
             dts: entry.dts,
         });

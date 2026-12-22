@@ -1,6 +1,8 @@
 //! A function body's control flow: structuring the block graph, or the dispatch loop when the
 //! graph cannot be structured, and the terminators that end each block.
 
+use rustc_middle::mir::BasicBlock;
+
 use super::*;
 
 /// The names a finished body declares for itself, at the level the prelude would declare them.
@@ -31,114 +33,12 @@ pub(super) fn mentioned_names(body: &[Stmt]) -> std::collections::HashSet<String
     names
 }
 
-/// Which blocks of a body lie on a control flow cycle, indexed by block number.
-///
-/// The graph is the one `cfg::build` hands the structurizer -- every non-cleanup block, and
-/// only the edges between two of them -- so "inside a loop" here means the same thing as "inside a
-/// loop" in the emitted JavaScript. Cleanup blocks are never lowered, so they are never asked
-/// about, and they stay `false`.
-///
-/// Tarjan's algorithm, run iteratively because a MIR body can be deeper than the stack: a block is
-/// on a cycle when its strongly connected component has more than one member, or when it is its own
-/// successor.
-pub(super) fn cyclic_blocks(mir: &Body<'_>) -> Vec<bool> {
-    let count = mir.basic_blocks.len();
-    let mut successors: Vec<Vec<usize>> = vec![Vec::new(); count];
-    for (bb, data) in mir.basic_blocks.iter_enumerated() {
-        if data.is_cleanup {
-            continue;
-        }
-        for target in data.terminator.successors() {
-            if !mir.basic_blocks[target].is_cleanup {
-                successors[bb.as_usize()].push(target.as_usize());
-            }
-        }
-    }
-
-    let mut cyclic = vec![false; count];
-    // The depth first numbering, `None` for a block the walk has not reached yet, and the lowest
-    // number reachable from a block's subtree through at most one back edge.
-    let mut index: Vec<Option<usize>> = vec![None; count];
-    let mut low = vec![0usize; count];
-    let mut on_component = vec![false; count];
-    // The blocks whose component is still open, and the walk's own stack of `(block, successor)`.
-    let mut component: Vec<usize> = Vec::new();
-    let mut work: Vec<(usize, usize)> = Vec::new();
-    let mut next = 0;
-
-    for root in 0..count {
-        if index[root].is_some() || mir.basic_blocks[BasicBlock::from_usize(root)].is_cleanup {
-            continue;
-        }
-        index[root] = Some(next);
-        low[root] = next;
-        next += 1;
-        component.push(root);
-        on_component[root] = true;
-        work.push((root, 0));
-
-        while let Some((node, cursor)) = work.pop() {
-            if let Some(&target) = successors[node].get(cursor) {
-                work.push((node, cursor + 1));
-                match index[target] {
-                    None => {
-                        index[target] = Some(next);
-                        low[target] = next;
-                        next += 1;
-                        component.push(target);
-                        on_component[target] = true;
-                        work.push((target, 0));
-                    }
-                    Some(number) if on_component[target] => low[node] = low[node].min(number),
-                    Some(_) => {}
-                }
-                continue;
-            }
-
-            // Every successor is done, so this block's component is complete when nothing below it
-            // reached higher up than the block itself.
-            if Some(low[node]) == index[node] {
-                let start = component
-                    .iter()
-                    .rposition(|member| *member == node)
-                    .expect("an open block is on the component stack");
-                let members = component.split_off(start);
-                for &member in &members {
-                    on_component[member] = false;
-                }
-                if members.len() > 1 || successors[node].contains(&node) {
-                    for member in members {
-                        cyclic[member] = true;
-                    }
-                }
-            }
-            if let Some(&(parent, _)) = work.last() {
-                low[parent] = low[parent].min(low[node]);
-            }
-        }
-    }
-    cyclic
-}
-
 impl<'a, 'tcx> FnCx<'a, 'tcx> {
     /// The whole function body: local declarations, then the structured control flow.
     pub(super) fn codegen_body(&self) -> Vec<Stmt> {
         // The body is lowered first: it is what decides how many temporaries get hoisted, and —
         // once the expression queue has run — which locals are left to declare at all.
         let (body, structure_temps) = self.codegen_control_flow();
-        // A shared effect buffers its holes until the last one arrives (`abi/`). One still
-        // waiting means writes were buffered and never emitted, so the DOM this body builds is
-        // missing them; that is a defect in the payload or in this pass, not an optimization that
-        // did not fire, and it is reported rather than left silent.
-        for instantiation in self.templates.borrow().values() {
-            if let Some(group) = instantiation.incomplete_group() {
-                self.span.set(self.mir.span);
-                self.zombie(format!(
-                    "the holes of `view!` effect group {group} are not all filled in this body, so \
-                     the effect that carries them was never emitted"
-                ));
-            }
-        }
         let mentioned = mentioned_names(&body);
 
         // Every local is declared once, up front: the cases of a dispatch's `switch` share a

@@ -101,7 +101,6 @@ pub(super) fn shim_import() -> LinkItem {
             exported: false,
         },
         debug_path: source,
-        order: None,
         map: ItemMap::default(),
         dts: None,
     }

@@ -39,8 +39,8 @@ use std::cell::{Cell, RefCell};
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{
-    self, AssertKind, BasicBlock, BasicBlockData, Body, Local, START_BLOCK, Statement,
-    StatementKind, SwitchTargets, Terminator, TerminatorKind,
+    self, AssertKind, BasicBlockData, Body, Local, Statement, StatementKind, SwitchTargets,
+    Terminator, TerminatorKind,
 };
 use rustc_middle::ty::print::with_no_trimmed_paths;
 use rustc_middle::ty::{self, Instance, TyCtxt, TypeFoldable};
@@ -57,8 +57,6 @@ use crate::value::typing_env;
 
 mod flow;
 mod statement;
-
-use flow::*;
 
 /// Lower a single monomorphized function.
 pub(crate) fn codegen_fn<'tcx>(cgu: &CguCx<'tcx>, instance: Instance<'tcx>) -> JsItem {
@@ -141,11 +139,6 @@ pub(crate) struct FnCx<'a, 'tcx> {
     pub(crate) names: LocalNames,
     /// The span lowering is currently at. See the module docs.
     span: Cell<Span>,
-    /// The block lowering is currently at, for the lowerings that need to know whether the code
-    /// they emit runs more than once. See [`FnCx::in_cycle`].
-    block: Cell<BasicBlock>,
-    /// Which blocks lie on a control flow cycle, indexed by block. See [`cyclic_blocks`].
-    cyclic: Vec<bool>,
     /// The hoisted temporaries this body has asked for, in allocation order.
     temps: RefCell<Vec<String>>,
     /// What the body does with each of its locals. See `body/uses.rs`.
@@ -154,15 +147,6 @@ pub(crate) struct FnCx<'a, 'tcx> {
     pub(crate) tag_discrs: crate::body::tag::TagDiscrs<'tcx>,
     /// Which locals are boxed, indexed by local. See [`FnCx::is_boxed`].
     boxed: Vec<bool>,
-    /// Which locals only carry an argument to a `view-abi` marker that reads it instead of
-    /// lowering it, indexed by local. See [`crate::abi::consumed_locals`].
-    consumed: Vec<bool>,
-    /// The `view!` templates this body has instantiated, by the local each one's root landed in.
-    ///
-    /// A template arrives as one marker call and its holes as one call each, so what the first
-    /// call worked out — the cloner, the walk, where every hole writes — has to be waiting when
-    /// the later ones are lowered. See `abi/`.
-    pub(crate) templates: RefCell<std::collections::HashMap<Local, crate::abi::Instantiation>>,
 }
 
 impl<'a, 'tcx> FnCx<'a, 'tcx> {
@@ -171,7 +155,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         instance: Instance<'tcx>,
         mir: &'tcx Body<'tcx>,
     ) -> FnCx<'a, 'tcx> {
-        let uses = crate::body::uses::Uses::of(cgu.tcx, instance, mir, &[]);
+        let uses = crate::body::uses::Uses::of(cgu.tcx, instance, mir);
         let mut fx = FnCx {
             cgu,
             tcx: cgu.tcx,
@@ -180,23 +164,11 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             zombies: ZombieLog::default(),
             names: LocalNames::new(mir, crate::opts::get().names),
             span: Cell::new(mir.span),
-            block: Cell::new(START_BLOCK),
-            cyclic: cyclic_blocks(mir),
             temps: RefCell::new(Vec::new()),
             uses,
             tag_discrs: crate::body::tag::TagDiscrs::of(cgu.tcx, instance, mir),
             boxed: Vec::new(),
-            consumed: Vec::new(),
-            templates: RefCell::new(std::collections::HashMap::new()),
         };
-        fx.consumed = crate::abi::consumed_locals(fx.tcx, mir, &fx.uses);
-        // Counted a second time now that the dropped assignments are known, because a borrow one of
-        // them takes is not in the emitted program and so needs no box to point at. The first round
-        // is what named them, and it answers every other question the same way either round would:
-        // only the boxing flag moves. See `body/uses.rs`.
-        if fx.consumed.iter().any(|consumed| *consumed) {
-            fx.uses = crate::body::uses::Uses::of(fx.tcx, instance, mir, &fx.consumed);
-        }
         // A local whose address is taken and whose value is a JS primitive has no place a
         // `{ buf, off }` slot could name, so it is declared as a one element array instead. An
         // aggregate needs no box: its own object is the thing pointers point at.
@@ -219,12 +191,6 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         self.boxed.get(local.as_usize()).copied().unwrap_or(false)
     }
 
-    /// Whether this local only carries an argument to a `view-abi` marker that read it instead of
-    /// lowering it, so that the assignment filling it has nothing left to feed.
-    fn is_consumed(&self, local: Local) -> bool {
-        self.consumed.get(local.as_usize()).copied().unwrap_or(false)
-    }
-
     /// Substitutes the instance's generic arguments into a type read off the MIR body.
     pub(crate) fn monomorphize<T>(&self, value: T) -> T
     where
@@ -238,17 +204,6 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     /// For the lowerings that have to hand a span to a rustc query rather than to a zombie.
     pub(crate) fn span(&self) -> Span {
         self.span.get()
-    }
-
-    /// Whether the block being lowered lies on a control flow cycle, so that everything it emits
-    /// may run more than once in one call of this function.
-    ///
-    /// Every local is declared once, in the function prelude, and a loop assigns to the same
-    /// binding on every turn. A lowering that hands a *binding* to something outliving the
-    /// iteration -- a closure over the environment of a `view!` handler -- therefore has to
-    /// snapshot the value instead; see `abi/::closure_thunk`.
-    pub(crate) fn in_cycle(&self) -> bool {
-        self.cyclic.get(self.block.get().as_usize()).copied().unwrap_or(false)
     }
 
     /// Runs `f` with the current span narrowed to `span`.

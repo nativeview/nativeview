@@ -96,7 +96,6 @@ pub(super) fn stub_missing(table: &BTreeMap<JsName, LinkItem>, reachable: &[JsNa
                     zombies: Vec::new(),
                     linkage: Linkage::internal(),
                     debug_path: format!("stub for `{}`", referenced.as_str()),
-                    order: None,
                     map: ItemMap::default(),
                     dts: None,
                 },
@@ -263,24 +262,12 @@ pub(super) fn report_zombies(
 /// reads another binding has to come after it. The dependency order among bindings is a
 /// depth-first post-order over `refs`; a cycle (which Rust's `static` rules make impossible) would
 /// simply keep the discovery order.
-///
-/// A binding carrying a [`SourceOrder`] is placed before the rest and among its own kind in that
-/// order. `view!` template cloners are what need it: a trace numbers them in declaration order, so
-/// a program that declares the same cloners in another order is observably different from the
-/// reference one. Nothing else is disturbed, because such a binding's initializer reads only
-/// imports.
 pub(super) fn order<'a>(
     table: &'a BTreeMap<JsName, LinkItem>,
     reachable: &'a [JsName],
 ) -> Vec<&'a LinkItem> {
     let mut names: Vec<&JsName> = reachable.iter().collect();
     names.sort();
-    // The ordered bindings first, in their own order; the rest keep the name order above. The sort
-    // is stable, which is what leaves everything without an order where it already was.
-    names.sort_by_key(|name| {
-        let order = table.get(*name).and_then(|item| item.order.clone());
-        (order.is_none(), order)
-    });
 
     let mut out: Vec<&LinkItem> = Vec::with_capacity(names.len());
     let mut placed: std::collections::HashSet<&JsName> = std::collections::HashSet::new();

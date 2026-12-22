@@ -20,7 +20,6 @@
 //! without knowing which allocation the pointer belongs to.
 
 pub(crate) mod raw;
-pub(crate) mod read;
 
 use rustc_abi::Size;
 use rustc_hir::def_id::DefId;

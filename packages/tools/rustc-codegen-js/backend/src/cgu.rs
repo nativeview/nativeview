@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 
 use rustc_middle::ty::TyCtxt;
 
-use crate::item::{ItemKind, JsItem, JsName, Linkage, SourceOrder};
+use crate::item::{ItemKind, JsItem, JsName, Linkage};
 use crate::jsast::{self, Expr};
 use crate::naming::Namer;
 use crate::opts::Opts;
@@ -28,8 +28,6 @@ pub(crate) struct CguCx<'tcx> {
     extra: RefCell<Vec<JsItem>>,
     /// The names already emitted into this unit, so an interned item is built exactly once.
     emitted: RefCell<BTreeSet<JsName>>,
-    /// How many keyed loops have been numbered in this unit. See [`CguCx::next_keyed_site`].
-    keyed_sites: RefCell<u32>,
 }
 
 impl<'tcx> CguCx<'tcx> {
@@ -40,49 +38,12 @@ impl<'tcx> CguCx<'tcx> {
             opts,
             extra: RefCell::new(Vec::new()),
             emitted: RefCell::new(BTreeSet::new()),
-            keyed_sites: RefCell::new(0),
         }
-    }
-
-    /// The next keyed loop's site, which is what separates one keyed loop's row cache from
-    /// another's at run time.
-    ///
-    /// Per `push_keyed` call site, and a keyed `for` contains exactly one of those, so per call
-    /// site is per loop. The counter is per codegen unit, so the CRATE NAME is part of the site:
-    /// every unit would otherwise start at zero and two loops compiled in different crates would
-    /// share one row cache, which is a wrong-rows bug rather than a slow one.
-    pub(crate) fn next_keyed_site(&self) -> String {
-        let mut sites = self.keyed_sites.borrow_mut();
-        let site = *sites;
-        *sites += 1;
-        format!("{}#{site}", self.tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE))
     }
 
     /// Records that `name` has an item in this unit. Returns `false` if it already had one.
     pub(crate) fn claim(&self, name: &JsName) -> bool {
         self.emitted.borrow_mut().insert(name.clone())
-    }
-
-    /// Moves an already interned item to `order` if that is earlier than where it is now.
-    ///
-    /// An item whose declaration order matters is interned by the first *codegenned* use, and
-    /// codegen order is a symbol-hash order. The reference compiler declares one per template in
-    /// the order the module first *writes* them, so every use offers its own position and the
-    /// earliest wins. See [`crate::item::SourceOrder`].
-    ///
-    /// Only uses in this codegen unit can offer one: two units that build the same template each
-    /// emit an item, and `link/` keeps one of the two. With one unit per crate, which is what the
-    /// suites compile with, that is every use in the crate.
-    pub(crate) fn order_at_most(&self, name: &JsName, order: SourceOrder) {
-        for item in self.extra.borrow_mut().iter_mut() {
-            if item.name != *name {
-                continue;
-            }
-            if item.order.as_ref().is_none_or(|current| order < *current) {
-                item.order = Some(order);
-            }
-            return;
-        }
     }
 
     /// Builds the item named `name` if this unit does not have it yet.

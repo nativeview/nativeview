@@ -159,11 +159,6 @@ impl Printer {
                         self.spaced_around("=>");
                         self.expr(value, PREC_ASSIGN);
                     }
-                    // A block writes its own leading space, so the arrow must not write one too.
-                    ArrowBody::Block(stmts) => {
-                        self.out.push_str(if self.compact() { "=>" } else { " =>" });
-                        self.body(stmts);
-                    }
                 }
             }
             Expr::Seq(items) => {

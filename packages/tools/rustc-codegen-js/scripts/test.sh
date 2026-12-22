@@ -90,7 +90,7 @@ emit_args() {
 	local arg
 	for arg in $1; do
 		case "$arg" in
-		js-modules=* | js-shim-module=* | js-dom-module=*) continue ;;
+		js-modules=* | js-shim-module=*) continue ;;
 		esac
 		out="$out${out:+ }$arg"
 	done

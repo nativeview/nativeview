@@ -109,7 +109,7 @@ pub(crate) fn build<'tcx>(fx: &FnCx<'_, 'tcx>) -> Option<BodyCfg<'tcx>> {
 
     let mut out = Vec::with_capacity(order.len());
     for bb in order {
-        let (stmts, term) = fx.codegen_block(bb, &mir.basic_blocks[bb], &blocks);
+        let (stmts, term) = fx.codegen_block(&mir.basic_blocks[bb], &blocks);
         // Unwind edges are not edges of this graph; they are what the try/catch pass will read.
         out.push(Block { stmts, term, unwind: None });
     }

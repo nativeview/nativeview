@@ -43,14 +43,10 @@
 //! anything ambiguous counts as a use. Cleanup blocks are counted too, even though the backend
 //! never lowers them, for the same reason.
 
-use std::collections::HashSet;
-
 use rustc_middle::mir::visit::{
     MutatingUseContext, NonMutatingUseContext, PlaceContext, Visitor,
 };
-use rustc_middle::mir::{
-    Body, Local, Location, Place, PlaceElem, RETURN_PLACE, StatementKind,
-};
+use rustc_middle::mir::{Body, Local, Location, Place, PlaceElem, RETURN_PLACE};
 use rustc_middle::ty::{self, Instance, Ty, TyCtxt, TypeFoldable};
 
 use crate::value::{transparent_field, typing_env};
@@ -84,23 +80,13 @@ impl Uses {
     ///
     /// The instance is what makes the type questions below answerable: the body is the generic
     /// one, so a place's type has to be monomorphized before anything may be concluded from it.
-    ///
-    /// `dropped` flags the locals whose assignments the backend will not lower, indexed by local;
-    /// pass `&[]` for a body that has none. See the module docs for what those discount and what
-    /// they deliberately do not.
-    pub(crate) fn of<'tcx>(
-        tcx: TyCtxt<'tcx>,
-        instance: Instance<'tcx>,
-        mir: &Body<'tcx>,
-        dropped: &[bool],
-    ) -> Uses {
+    pub(crate) fn of<'tcx>(tcx: TyCtxt<'tcx>, instance: Instance<'tcx>, mir: &Body<'tcx>) -> Uses {
         let mut collector = Collector {
             tcx,
             instance,
             local_decls: mir.local_decls.iter().map(|decl| decl.ty).collect(),
             locals: vec![LocalUse::default(); mir.local_decls.len()],
             through_deref: false,
-            dropped: dropped_locations(mir, dropped),
         };
         collector.visit_body(mir);
         Uses { locals: collector.locals, arg_count: mir.arg_count }
@@ -193,9 +179,6 @@ struct Collector<'tcx> {
     /// Whether the place being visited starts with a `Deref`, so that a write into it is a write
     /// *through* the local rather than to it. See [`Collector::visit_local`].
     through_deref: bool,
-    /// The statements the backend will not lower, so that a borrow one of them takes forces no
-    /// box. See the module docs.
-    dropped: HashSet<Location>,
 }
 
 impl<'tcx> Collector<'tcx> {
@@ -277,7 +260,6 @@ impl<'tcx> Visitor<'tcx> for Collector<'tcx> {
     fn visit_place(&mut self, place: &Place<'tcx>, context: PlaceContext, location: Location) {
         if (is_borrow(context) || self.drops_with_glue(place, context))
             && self.names_the_local(place)
-            && !self.dropped.contains(&location)
             && let Some(slot) = self.locals.get_mut(place.local.as_usize()) {
                 slot.bare_borrowed = true;
             }
@@ -328,28 +310,6 @@ impl<'tcx> Visitor<'tcx> for Collector<'tcx> {
             },
         }
     }
-}
-
-/// Where the assignments to `dropped` locals are, so the visitor can tell a borrow that reaches the
-/// emitted program from one that does not.
-///
-/// Only an `Assign` counts: those are the statements `base/` skips, and every other statement is
-/// lowered whatever its target.
-fn dropped_locations<'tcx>(mir: &Body<'tcx>, dropped: &[bool]) -> HashSet<Location> {
-    let mut locations = HashSet::new();
-    if dropped.iter().all(|flag| !flag) {
-        return locations;
-    }
-    for (block, data) in mir.basic_blocks.iter_enumerated() {
-        for (statement_index, statement) in data.statements.iter().enumerate() {
-            let StatementKind::Assign(assignment) = &statement.kind else { continue };
-            let Some(local) = assignment.0.as_local() else { continue };
-            if dropped.get(local.as_usize()).copied().unwrap_or(false) {
-                locations.insert(Location { block, statement_index });
-            }
-        }
-    }
-    locations
 }
 
 /// Whether this context takes a pointer to the place, of the kind that has to be able to name it.

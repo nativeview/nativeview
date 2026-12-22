@@ -114,14 +114,7 @@ pub(super) fn each_ident(expr: &Expr, f: &mut dyn FnMut(&str)) {
                 each_ident(item, f);
             }
         }
-        Expr::Arrow(_, body) => match body {
-            ArrowBody::Expr(body) => each_ident(body, f),
-            ArrowBody::Block(body) => {
-                for stmt in body {
-                    each_ident_stmt(stmt, f);
-                }
-            }
-        },
+        Expr::Arrow(_, ArrowBody::Expr(body)) => each_ident(body, f),
         Expr::Num(_)
         | Expr::BigInt(_)
         | Expr::Str(_)

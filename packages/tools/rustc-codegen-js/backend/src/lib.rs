@@ -64,7 +64,6 @@ mod place;
 mod ptr;
 mod rvalue;
 mod sourcemap;
-mod template;
 mod unsize;
 mod value;
 mod vtable;

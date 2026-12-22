@@ -120,7 +120,6 @@ impl<F: FnMut(&str)> Visitor<'_, F> {
             }
             Expr::Arrow(_, body) => match body {
                 ArrowBody::Expr(body) => self.expr(body),
-                ArrowBody::Block(body) => self.stmts(body),
             },
             Expr::Num(_)
             | Expr::BigInt(_)

@@ -16,26 +16,13 @@
 //! function prelude, so both shapes agree with the same call sites.
 
 use rustc_abi::ExternAbi;
-use rustc_hir::def_id::DefId;
 use rustc_middle::mir;
-use rustc_middle::mir::interpret::GlobalAlloc;
-use rustc_middle::ty::{self, Instance, Ty, TyCtxt};
+use rustc_middle::ty::{self, Instance};
 use rustc_span::Spanned;
 
 use crate::base::FnCx;
 use crate::jsast::{self, Expr, Stmt};
 use crate::value::typing_env;
-
-mod holes;
-mod markers;
-mod operands;
-mod reactive;
-#[cfg(test)]
-mod tests;
-
-pub(crate) use holes::*;
-pub(crate) use markers::*;
-use operands::*;
 
 /// What a `Call` terminator's callee turned out to be.
 pub(crate) enum Callee {
@@ -54,13 +41,6 @@ pub(crate) enum Callee {
 /// The vtable slot holding the drop glue, which `vtable.rs` fills and dropping a `dyn Trait`
 /// reads. `rustc_middle::ty::vtable::COMMON_VTABLE_ENTRIES_DROPINPLACE`.
 const VTABLE_DROP_SLOT: f64 = 0.0;
-
-/// The parameter a closure thunk built inside a loop takes its environment as.
-///
-/// In the `$` namespace the backend reserves for its own names (`names.rs`), beside the `$aN` a
-/// thunk forwards and the `$tN` a lowering hoists, so it can never shadow a local. See
-/// [`FnCx::closure_thunk`].
-const CAPTURED_ENVIRONMENT: &str = "$c";
 
 impl<'tcx> FnCx<'_, 'tcx> {
     /// Lowers a `Call` terminator's callee and arguments into the statements that perform it.
@@ -83,13 +63,6 @@ impl<'tcx> FnCx<'_, 'tcx> {
         let mut tracks_caller = false;
 
         let callee = match func_ty.kind() {
-            // A `view-abi` marker is recognized before anything else asks what the callee is: it
-            // has a body, it resolves, and calling it would compile — it would just abort at run
-            // time instead of building any DOM. See [`marker_section`].
-            ty::FnDef(def_id, _) if marker_section(tcx, def_id).is_some() => {
-                let marker = marker_section(tcx, def_id).expect("just matched");
-                return self.codegen_marker(&marker, def_id, args, destination);
-            }
             // A `nativeview-js-host` collection marker is recognized here for the same reason: it is an
             // ordinary generic Rust function, which a foreign declaration cannot be. See
             // `crate::interop::map`.
@@ -316,31 +289,3 @@ impl<'tcx> FnCx<'_, 'tcx> {
 fn vtable_slot(receiver: Expr, slot: f64) -> Expr {
     jsast::index(jsast::member(receiver, "meta"), jsast::num(slot))
 }
-
-// -------------------------------------------------------------------------------------------
-// `view-abi` markers
-// -------------------------------------------------------------------------------------------
-//
-// A `view!` compiled for the client reaches codegen as calls to the marker functions in
-// `view-abi`, each carrying a `link_section` naming what it is. The functions themselves are
-// ordinary Rust with unreachable bodies: nothing about them stops a call from compiling, so the
-// call is intercepted here, ahead of `is_foreign_item` and of resolution, and replaced with
-// dom-expressions emission. See `crate::template` for what the payload holds.
-//
-// # The payload static is consumed, not referenced
-//
-// `template(&DATA)` is the one marker whose argument the backend reads at *compile* time. The
-// emitted JavaScript therefore mentions nothing of `DATA`, and the `static` holding it should not
-// be in the program at all. Dead code elimination is what removes it, and dead code elimination
-// works on references: the MIR that feeds the call assigns the payload's address to a temporary
-// first, and lowering that assignment is what would keep the `static` alive. So the assignment is
-// dropped along with the call it fed. [`payload_locals`] is the rule, and it can only ever drop a
-// store nothing else can observe.
-//
-// # Reaching a handler's body
-//
-// The monomorphization collector walks into a closure only through a call, so a closure handed to
-// a marker is collected exactly when the marker's body calls it. `effect` and `each` do; `hole`
-// cannot, because the value it takes is generic and an event handler is only one of the things it
-// may be. So an event handler and everything it calls are emitted by [`FnCx::intern_reachable`],
-// which walks the body the way the collector would. See `CONTRACT.md`, "Templates".

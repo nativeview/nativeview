@@ -1044,7 +1044,6 @@ fn visit_idents_reaches_into_every_nested_position() {
                 )],
                 vec![while_(id("e"), vec![throw(id("g"))])],
             ),
-            expr_stmt(arrow_block(vec![], vec![expr_stmt(id("h"))])),
             expr_stmt(arrow(vec![], cond(id("i"), id("j"), id("k")))),
             expr_stmt(array(vec![index(id("l"), id("m"))])),
         ],
@@ -1052,7 +1051,7 @@ fn visit_idents_reaches_into_every_nested_position() {
 
     let mut seen = Vec::new();
     visit_idents(&decl, &mut |name| seen.push(name.to_owned()));
-    assert_eq!(seen, ["a", "b", "c", "d", "e", "g", "h", "i", "j", "k", "l", "m"]);
+    assert_eq!(seen, ["a", "b", "c", "d", "e", "g", "i", "j", "k", "l", "m"]);
 }
 
 // ---------------------------------------------------------------------------------------

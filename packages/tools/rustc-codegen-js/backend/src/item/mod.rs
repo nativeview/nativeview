@@ -56,7 +56,7 @@ const FOOTER_PREFIX: &str = "//# rcgjs: ";
 /// Bump it whenever the shape of [`SerItem`] or of anything it holds changes. Every rlib in a
 /// program carries a table, so a bump makes every object built by an older backend unreadable —
 /// which is the point, and why the message says how to rebuild them.
-const FORMAT_VERSION: u16 = 6;
+const FORMAT_VERSION: u16 = 7;
 
 /// A JavaScript identifier the backend owns: the name of a top level item.
 ///
@@ -115,31 +115,6 @@ impl ItemKind {
     pub(crate) fn is_binding(self) -> bool {
         matches!(self, ItemKind::Static | ItemKind::Vtable | ItemKind::Const)
     }
-}
-
-/// Where a declaration whose *order* is part of what it means came from.
-///
-/// A `view!` template cloner is the case, and the only one so far. The reference compiler declares
-/// one per distinct template in the order the module first uses them, and a trace numbers them in
-/// declaration order, so the order is observable. This backend names a cloner after a hash of its
-/// HTML, which orders it arbitrarily, so it carries the source position of the `view!` that built
-/// it instead and `link/` sorts on that.
-///
-/// The position is the *expansion's*, not the generated item's, so every template one `view!` built
-/// shares it; [`SourceOrder::within`] is what then keeps them in the order the expansion declared
-/// them, which is the order the view mentions them in.
-///
-/// A template several views use takes the *earliest* position of any of them, which is what "first
-/// use" means. It cannot be the first one codegenned: items are codegenned in a symbol-hash order
-/// that has nothing to do with the source.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-pub(crate) struct SourceOrder {
-    pub(crate) file: String,
-    pub(crate) line: u32,
-    pub(crate) col: u32,
-    /// Which declaration of that one expansion this is, for two that share the position above.
-    /// See [`crate::abi::FnCx::source_order`] for where the number comes from.
-    pub(crate) within: u32,
 }
 
 /// How an item joins the program: its name, its rooting and its visibility.
@@ -242,9 +217,6 @@ pub(crate) struct JsItem {
     pub(crate) linkage: Linkage,
     /// The Rust def path, for comments and for `required by` chains.
     pub(crate) debug_path: String,
-    /// Where this item has to be declared, for the kinds whose order is observable. `None` for
-    /// everything else, which is ordered by dependency and then by name. See [`SourceOrder`].
-    pub(crate) order: Option<SourceOrder>,
     /// Where the item was declared, which is the location its header line maps to. `None` for a
     /// synthesized item (a vtable, an allocator shim) and whenever source maps are off.
     pub(crate) loc: Option<Loc>,
@@ -279,7 +251,6 @@ impl JsItem {
             zombies,
             linkage,
             debug_path,
-            order: None,
             loc: None,
             names: Vec::new(),
             dts: None,
@@ -289,12 +260,6 @@ impl JsItem {
     /// Attaches the TypeScript signature `js-dts=on` writes into the `.d.ts`.
     pub(crate) fn with_dts(mut self, dts: Option<crate::dts::Dts>) -> JsItem {
         self.dts = dts;
-        self
-    }
-
-    /// Fixes where this item is declared relative to the others that carry one. See [`SourceOrder`].
-    pub(crate) fn with_order(mut self, order: SourceOrder) -> JsItem {
-        self.order = Some(order);
         self
     }
 

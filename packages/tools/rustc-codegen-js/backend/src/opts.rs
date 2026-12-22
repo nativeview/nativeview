@@ -19,7 +19,6 @@
 //! -Cllvm-args=js-hoist-consts=off on|off             share repeated constants (cgu.rs)
 //! -Cllvm-args=js-modules=script   esm|script         ES module or plain script (link/)
 //! -Cllvm-args=js-shim-module=...  a module specifier where `__rt` is imported from
-//! -Cllvm-args=js-dom-module=...   a module specifier where the DOM runtime is imported from
 //! -Cllvm-args=js-chunk=NAME:ENTRY repeatable         split the program per entry point (link/)
 //! -Cllvm-args=js-chunk-shared=... a chunk name       where two chunks' common items go
 //! ```
@@ -121,8 +120,6 @@ pub(crate) struct Opts {
     pub(crate) modules: Modules,
     /// The module the runtime shim's `__rt` namespace is imported from, in ES module output.
     pub(crate) shim_module: String,
-    /// The module the DOM runtime's bindings are imported from, in ES module output.
-    pub(crate) dom_module: String,
     /// The chunks to split the program into, as `(name, entry)` pairs in request order.
     ///
     /// Empty means one file, which is every compilation that does not ask to be split. See
@@ -160,7 +157,6 @@ impl Default for Opts {
             hoist_consts: false,
             modules: Modules::Script,
             shim_module: "./shim.js".to_owned(),
-            dom_module: "topcoat-dom".to_owned(),
             chunks: Vec::new(),
             dts: false,
             shared_chunk: "shared".to_owned(),
@@ -263,10 +259,6 @@ fn parse(sess: &EarlySession) -> Opts {
             },
             "js-shim-module" => match value {
                 Some(spec) if !spec.is_empty() => opts.shim_module = spec.to_owned(),
-                other => bad_value(sess, key, other, "a module specifier"),
-            },
-            "js-dom-module" => match value {
-                Some(spec) if !spec.is_empty() => opts.dom_module = spec.to_owned(),
                 other => bad_value(sess, key, other, "a module specifier"),
             },
             "js-chunk" => match value.and_then(|value| value.split_once(':')) {

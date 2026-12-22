@@ -18,15 +18,11 @@ fn assert_message<O>(msg: &AssertKind<O>) -> &'static str {
 
 impl<'a, 'tcx> FnCx<'a, 'tcx> {
     /// One basic block, as the payload and the edge the structurizer takes it apart into.
-    ///
-    /// `bb` is the block's MIR number, which the lowerings read back through [`FnCx::in_cycle`].
     pub(crate) fn codegen_block(
         &self,
-        bb: BasicBlock,
         data: &BasicBlockData<'tcx>,
         blocks: &Blocks,
     ) -> (Vec<Stmt>, Term<Scrutinee<'tcx>>) {
-        self.block.set(bb);
         let mut stmts = Vec::new();
         // `-Cllvm-args=js-line-comments`: one `// file.rs:LINE` per run of statements that came
         // from the same line, which is where a source map would point. Emitted here, at the seam
@@ -94,12 +90,6 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         self.span.set(statement.source_info.span);
         match &statement.kind {
             StatementKind::Assign(assignment) => {
-                // An argument on its way to a marker that reads it at codegen time. Emitting it
-                // would be a dead store, and a dead store naming a `static` is what keeps that
-                // `static` in the program.
-                if assignment.0.as_local().is_some_and(|local| self.is_consumed(local)) {
-                    return Vec::new();
-                }
                 let value = self.codegen_rvalue(&assignment.1, assignment.0.as_local());
                 self.write_place(assignment.0, value)
             }

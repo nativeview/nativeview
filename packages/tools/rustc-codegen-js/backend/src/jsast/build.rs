@@ -195,11 +195,6 @@ pub fn arrow(params: Vec<String>, body: Expr) -> Expr {
     Expr::Arrow(params, ArrowBody::Expr(Box::new(body)))
 }
 
-/// An arrow function with a block body.
-pub fn arrow_block(params: Vec<String>, body: Vec<Stmt>) -> Expr {
-    Expr::Arrow(params, ArrowBody::Block(body))
-}
-
 /// A comma expression.
 pub fn seq(items: Vec<Expr>) -> Expr {
     Expr::Seq(items)

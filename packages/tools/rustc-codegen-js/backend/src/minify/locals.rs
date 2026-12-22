@@ -321,7 +321,6 @@ pub(super) fn walk_expr<V: Visit>(expr: &mut Expr, v: &mut V) {
             }
             match body {
                 ArrowBody::Expr(body) => walk_expr(body, v),
-                ArrowBody::Block(body) => walk_stmts(body, v),
             }
         }
         Expr::Raw(_) => v.raw(),

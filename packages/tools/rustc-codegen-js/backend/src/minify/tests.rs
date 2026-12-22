@@ -87,7 +87,6 @@ fn an_item_sharing_a_name_with_a_field_keeps_it() {
         zombies: Vec::new(),
         linkage: crate::item::Linkage::internal(),
         debug_path: String::new(),
-        order: None,
         map: crate::item::ItemMap::default(),
         dts: None,
     };
@@ -117,7 +116,6 @@ fn one_map_spells_a_shared_name_the_same_way_in_every_file() {
         zombies: Vec::new(),
         linkage: crate::item::Linkage::internal(),
         debug_path: String::new(),
-        order: None,
         map: crate::item::ItemMap::default(),
         dts: None,
     };
@@ -158,7 +156,6 @@ fn a_variant_tag_string_is_never_renamed() {
         zombies: Vec::new(),
         linkage: crate::item::Linkage::internal(),
         debug_path: String::new(),
-        order: None,
         map: crate::item::ItemMap::default(),
         dts: None,
     };

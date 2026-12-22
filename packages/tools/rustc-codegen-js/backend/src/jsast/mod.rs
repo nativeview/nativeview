@@ -169,8 +169,6 @@ impl fmt::Display for BinOp {
 pub enum ArrowBody {
     /// A single expression, printed on one line.
     Expr(Box<Expr>),
-    /// A statement block, printed over several lines.
-    Block(Vec<Stmt>),
 }
 
 /// A JavaScript expression.
