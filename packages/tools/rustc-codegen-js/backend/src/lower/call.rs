@@ -20,6 +20,45 @@ pub(super) fn lower_call(
     caller_loc: Option<&(String, u32, u32)>,
 ) -> Vec<Stmt> {
     let mut out = Vec::new();
+    if let IrCallee::Marker { section, type_args } = callee
+        && section == "rcgjs.transmute_copy"
+        && type_args.len() == 2
+    {
+        let (src_ty, dst_ty) = (type_args[0], type_args[1]);
+        let val = match args.first() {
+            Some(IrOperand::Copy(p) | IrOperand::Move(p)) => {
+                let mut deref = p.clone();
+                deref.projections.push(IrPlaceElem::Deref);
+                let (mut pre, v) = super::place::read_place(cx, &deref);
+                out.append(&mut pre);
+                v
+            }
+            Some(op) => {
+                let (mut pre, raw) = lower_operand(cx, op);
+                out.append(&mut pre);
+                if cx.byte_set.contains(src_ty)
+                    || cx.types.get(src_ty).is_some_and(|i| i.is_indirect_js)
+                {
+                    raw
+                } else {
+                    let (bind, tmp) = cx.temp(raw);
+                    out.push(bind);
+                    let is_num =
+                        jsast::method_call(jsast::id("Number"), "isInteger", vec![tmp.clone()]);
+                    jsast::cond(
+                        is_num,
+                        cx.load_linear(src_ty, tmp.clone()),
+                        jsast::index(jsast::member(tmp.clone(), "buf"), jsast::member(tmp, "off")),
+                    )
+                }
+            }
+            None => jsast::undefined(),
+        };
+        let (mut pre, transmuted) = lower_transmute(cx, src_ty, dst_ty, val);
+        out.append(&mut pre);
+        out.extend(write_place(cx, dest, transmuted));
+        return out;
+    }
     let mut arg_exprs = Vec::with_capacity(args.len() + 1);
     let last_idx = args.len().saturating_sub(1);
     for (idx, arg) in args.iter().enumerate() {

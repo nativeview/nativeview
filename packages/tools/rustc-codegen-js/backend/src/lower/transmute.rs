@@ -78,6 +78,12 @@ pub(super) fn lower_transmute(
     }
     if !from_agg
         && !to_agg
+        && let Some(elided) = elide_dyn_fat_pair_transmute(cx, from_inner, to_inner, &val)
+    {
+        return (Vec::new(), elided);
+    }
+    if !from_agg
+        && !to_agg
         && let Some(elided) =
             elide_niche_enum_transmute(cx, from_inner, to_inner, &val)
     {
@@ -231,6 +237,96 @@ fn lower_thin_ptr_transmute(
         return (Vec::new(), jsast::rt_call("unscale", vec![base, jsast::num(to_sz as f64), mk]));
     }
     (Vec::new(), base)
+}
+
+/// Elides `transmute::<(usize, usize), &dyn Trait>` and `&dyn Trait -> (usize, usize)` (and
+/// `Box<dyn Trait>` / 2-word struct equivalents) via `from_handle` / `handle_of` with zero `sp_alloc`.
+fn elide_dyn_fat_pair_transmute(
+    cx: &LowerCx<'_>,
+    from_inner: TypeId,
+    to_inner: TypeId,
+    val: &Expr,
+) -> Option<Expr> {
+    if cx.type_size(from_inner) != 8 || cx.type_size(to_inner) != 8 {
+        return None;
+    }
+    let is_dyn = |ty: TypeId| {
+        ptr_pointee(cx.types, ty)
+            .and_then(|p| cx.types.get(p))
+            .is_some_and(|i| matches!(i.kind, TypeKind::DynTrait))
+    };
+    let word_pair = |ty: TypeId| -> Option<(Option<[String; 2]>, [ScalarKind; 2])> {
+        let info = cx.types.get(ty)?;
+        let is_word = |ft: TypeId| match peel_scalar_kind(cx.types, ft) {
+            Some(s @ ScalarKind::Int { bits: 32, .. }) => Some(s),
+            _ => None,
+        };
+        match &info.kind {
+            TypeKind::Tuple { fields } => {
+                let live: Vec<_> = fields
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| !cx.is_zst(f.ty))
+                    .collect();
+                if live.len() == 2 && live[0].0 == 0 && live[1].0 == 1 {
+                    return Some((None, [is_word(live[0].1.ty)?, is_word(live[1].1.ty)?]));
+                }
+                None
+            }
+            TypeKind::Array { elem, len: 2 } => {
+                let s = is_word(*elem)?;
+                Some((None, [s, s]))
+            }
+            TypeKind::Struct { fields, transparent_field: None, .. } => {
+                let live: Vec<_> = fields.iter().filter(|f| !cx.is_zst(f.ty)).collect();
+                if live.len() == 2 {
+                    return Some((
+                        Some([live[0].name.clone(), live[1].name.clone()]),
+                        [is_word(live[0].ty)?, is_word(live[1].ty)?],
+                    ));
+                }
+                None
+            }
+            _ => None,
+        }
+    };
+    if is_dyn(to_inner)
+        && let Some((keys, _)) = word_pair(from_inner)
+    {
+        let p = jsast::id("$p");
+        let r0 = match &keys {
+            Some(k) => jsast::member(p.clone(), k[0].clone()),
+            None => jsast::index(p.clone(), jsast::num(0)),
+        };
+        let r1 = match &keys {
+            Some(k) => jsast::member(p, k[1].clone()),
+            None => jsast::index(p, jsast::num(1)),
+        };
+        let body = jsast::object_of(vec![
+            ("ptr", jsast::rt_call("from_handle", vec![r0])),
+            ("meta", jsast::rt_call("from_handle", vec![r1])),
+        ]);
+        return Some(jsast::call(jsast::arrow(vec!["$p".to_owned()], body), vec![val.clone()]));
+    }
+    if is_dyn(from_inner)
+        && let Some((keys, scalars)) = word_pair(to_inner)
+    {
+        let p = jsast::id("$p");
+        let w0 = mask_scalar(
+            scalars[0],
+            jsast::rt_call("handle_of", vec![jsast::member(p.clone(), "ptr")]),
+        );
+        let w1 = mask_scalar(
+            scalars[1],
+            jsast::rt_call("handle_of", vec![jsast::member(p, "meta")]),
+        );
+        let body = match keys {
+            Some([k0, k1]) => jsast::object(vec![(k0, w0), (k1, w1)]),
+            None => jsast::array(vec![w0, w1]),
+        };
+        return Some(jsast::call(jsast::arrow(vec!["$p".to_owned()], body), vec![val.clone()]));
+    }
+    None
 }
 
 /// Elides `transmute::<uN, Option<NonZero<uN>>>(v)` (and similar single-niche scalar-to-enum

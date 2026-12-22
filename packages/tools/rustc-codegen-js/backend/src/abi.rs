@@ -104,6 +104,39 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 let marker = crate::interop::hmap::hmap_section(tcx, def_id).expect("just matched");
                 return self.codegen_hmap_marker(&marker, args, destination);
             }
+            ty::FnDef(def_id, generic_args)
+                if !args.is_empty()
+                    && generic_args
+                        .no_bound_vars()
+                        .and_then(|ga| {
+                            crate::intrinsics::is_same_size_transmute_copy(tcx, def_id, ga)
+                        })
+                        .is_some() =>
+            {
+                let (src_ty, dst_ty) = generic_args
+                    .no_bound_vars()
+                    .and_then(|ga| crate::intrinsics::is_same_size_transmute_copy(tcx, def_id, ga))
+                    .expect("just matched");
+                let src_ref = self.codegen_operand(&args[0].node);
+                let val = if crate::value::is_zst(tcx, src_ty) {
+                    jsast::undefined()
+                } else if crate::value::is_indirect(tcx, src_ty) {
+                    src_ref
+                } else {
+                    let s = jsast::id("$s");
+                    jsast::call(
+                        jsast::arrow(vec!["$s".to_owned()], crate::ptr::slot_element(s)),
+                        vec![src_ref],
+                    )
+                };
+                let transmuted = crate::intrinsics::codegen_transmute(self, src_ty, dst_ty, val);
+                let out = if crate::value::needs_clone(tcx, dst_ty) {
+                    crate::value::clone_expr(tcx, dst_ty, transmuted)
+                } else {
+                    transmuted
+                };
+                return self.write_place(destination, out);
+            }
             // A `#[js_extern]` declaration is recognized here for the same reason, and it has to be
             // here rather than later: its marker is an ordinary Rust function, so without this it
             // would resolve and emit a call to a body whose only statement is `unreachable!`.

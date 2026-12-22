@@ -82,7 +82,8 @@ globalThis.__rt.f2i_big = (x, bits, signed) => {
 // truncates instead, since `delete` cannot remove its `length`.
 globalThis.__rt.overwrite = (target, value) => {
   if (target !== null && typeof target === "object" && target._enumLinAddr !== undefined) {
-    if (value !== null && typeof value === "object") target.TAG = value.TAG;
+    if (target._enumWrite !== undefined) target._enumWrite(value);
+    else if (value !== null && typeof value === "object") target.TAG = value.TAG;
     return target;
   }
   if (Array.isArray(target)) {

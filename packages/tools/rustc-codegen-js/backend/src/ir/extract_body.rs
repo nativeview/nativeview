@@ -434,6 +434,21 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
                         );
                     }
                 }
+                if let Some(args) = generic_args.no_bound_vars()
+                    && let Some((src_ty, dst_ty)) =
+                        crate::intrinsics::is_same_size_transmute_copy(self.tcx, def_id, args)
+                {
+                    return (
+                        IrCallee::Marker {
+                            section: "rcgjs.transmute_copy".to_owned(),
+                            type_args: vec![
+                                self.cgu.intern_type(src_ty),
+                                self.cgu.intern_type(dst_ty),
+                            ],
+                        },
+                        false,
+                    );
+                }
                 if self.tcx.is_foreign_item(def_id) {
                     let sig = func_ty.fn_sig(self.tcx);
                     if sig.abi() == ExternAbi::Rust {

@@ -89,6 +89,18 @@ pub(super) fn resolve(
     }
     let mut hybrid_lowered: BTreeSet<JsName> = BTreeSet::new();
     if !byte_set.is_empty() || !reachable_seeds.is_empty() {
+        let mut linear_unsized: std::collections::HashSet<crate::ir::TypeId> =
+            std::collections::HashSet::new();
+        for name in &reachable {
+            if let Some(ir) = table.get(name).and_then(|it| it.ir.as_ref()) {
+                crate::lower::collect_linear_unsized_targets(
+                    ir,
+                    types,
+                    &byte_set,
+                    &mut linear_unsized,
+                );
+            }
+        }
         let mut forced_hybrid: BTreeSet<JsName> = BTreeSet::new();
         let mut visited_vtables: BTreeSet<JsName> = BTreeSet::new();
         let mut lin_statics = crate::lower::LinStaticPool::default();
@@ -103,10 +115,9 @@ pub(super) fn resolve(
                 if let Some(item) = table.get_mut(name)
                     && (forced_hybrid.contains(name)
                         || !item.seeds.is_empty()
-                        || item
-                            .ir
-                            .as_ref()
-                            .is_some_and(|ir| crate::lower::touches_byte_set(ir, types, &byte_set)))
+                        || item.ir.as_ref().is_some_and(|ir| {
+                            crate::lower::touches_byte_set(ir, types, &byte_set, &linear_unsized)
+                        }))
                 {
                     if let Some(ir) = item.ir.as_ref() {
                         crate::lower::collect_hybrid_callees(ir, &mut new_vtables, &mut new_forced);

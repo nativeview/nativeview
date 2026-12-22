@@ -1,6 +1,6 @@
 //! Enum discriminant and fieldless/all-ZST-field enum linear-memory helpers.
 
-use crate::classify::ByteSet;
+use crate::classify::{ByteSet, ScalarNichePayload, scalar_niche_enum};
 use crate::ir::types::{EnumByteLayout, EnumJsRepr, ScalarKind, VariantLayout};
 use crate::ir::{TypeId, TypeInfo, TypeKind, TypeTable};
 use crate::jsast::{self, BinOp, Expr, Stmt};
@@ -36,19 +36,95 @@ pub(super) fn is_simple_u8_direct_enum(info: &TypeInfo) -> Option<&[VariantLayou
     seq.then_some(variants.as_slice())
 }
 
+fn scalar_niche_meta_args(
+    types: &TypeTable,
+    niche: &crate::classify::ScalarNicheEnum<'_>,
+    mut pool: Option<&mut LinStaticPool>,
+) -> Option<Vec<Expr>> {
+    let name_refs: Vec<&str> = niche.variants.iter().map(|v| v.name.as_str()).collect();
+    let names = variant_names_expr(&name_refs, pool.as_deref_mut());
+    let (n_start, n_end, n_val) = match niche.niche {
+        Some((s, e, v)) => (f64::from(s), f64::from(e), (v as u32) as f64),
+        None => (-1.0, -1.0, 0.0),
+    };
+    let mut args = vec![
+        names,
+        jsast::num(f64::from(niche.untagged_variant)),
+        jsast::num(n_start),
+        jsast::num(n_end),
+        jsast::num(n_val),
+        jsast::string(niche.field_name),
+    ];
+    match niche.payload {
+        ScalarNichePayload::Bool => args.push(jsast::string("bool")),
+        ScalarNichePayload::Int8 { signed: false } => args.push(jsast::string("u8")),
+        ScalarNichePayload::Int8 { signed: true } => args.push(jsast::string("i8")),
+        ScalarNichePayload::FieldlessTag(p_id) => {
+            args.push(jsast::string("tag"));
+            let p_info = types.get(p_id)?;
+            if let TypeKind::Enum { variants: p_vs, byte_layout: p_layout, .. } = &p_info.kind {
+                let p_refs: Vec<&str> = p_vs.iter().map(|v| v.name.as_str()).collect();
+                args.push(variant_names_expr(&p_refs, pool));
+                if let EnumByteLayout::Direct { discriminants, .. } = p_layout {
+                    let is_seq = p_vs.iter().enumerate().all(|(idx, _)| {
+                        discriminants
+                            .iter()
+                            .find(|(v, _)| *v == idx as u32)
+                            .is_none_or(|(_, d)| (*d as u8) == idx as u8)
+                    });
+                    if !is_seq {
+                        let discrs: Vec<Expr> = (0..p_vs.len())
+                            .map(|idx| {
+                                let val = discriminants
+                                    .iter()
+                                    .find(|(v, _)| *v == idx as u32)
+                                    .map(|(_, d)| *d)
+                                    .unwrap_or(idx as u128);
+                                jsast::num(f64::from(val as u8))
+                            })
+                            .collect();
+                        args.push(jsast::array(discrs));
+                    }
+                }
+            }
+        }
+    }
+    Some(args)
+}
+
 pub(super) fn load_object_enum(
     types: &TypeTable,
     byte_set: &ByteSet,
+    ty: TypeId,
     info: &TypeInfo,
-    fieldless: bool,
-    variants: &[VariantLayout],
     addr: Expr,
     mut pool: Option<&mut LinStaticPool>,
 ) -> Expr {
+    let TypeKind::Enum { js_repr: EnumJsRepr::Tag { fieldless }, variants, .. } = &info.kind else {
+        return jsast::undefined();
+    };
+    let fieldless = *fieldless;
     if fieldless && let Some(vs) = is_simple_u8_direct_enum(info) {
         let name_refs: Vec<&str> = vs.iter().map(|v| v.name.as_str()).collect();
         let names = variant_names_expr(&name_refs, pool);
         return jsast::index(names, jsast::index(rt_member("U8"), addr));
+    }
+    if !fieldless
+        && let Some(vs) = is_simple_u8_direct_enum(info)
+        && vs.iter().all(|v| v.fields.iter().all(|f| types.get(f.ty).is_some_and(|fi| fi.is_zst)))
+    {
+        let name_refs: Vec<&str> = vs.iter().map(|v| v.name.as_str()).collect();
+        let names = variant_names_expr(&name_refs, pool);
+        return jsast::object_of(vec![("TAG", jsast::index(names, jsast::index(rt_member("U8"), addr)))]);
+    }
+    if !fieldless
+        && let Some(niche) = scalar_niche_enum(types, ty)
+        && let Some(meta) = scalar_niche_meta_args(types, &niche, pool.as_deref_mut())
+    {
+        let mut args = Vec::with_capacity(1 + meta.len());
+        args.push(addr);
+        args.extend(meta);
+        return jsast::rt_call("lin_load_niche", args);
     }
     let a = jsast::id("$a");
     let mut build_variant = |v: &VariantLayout| -> Expr {
@@ -104,18 +180,38 @@ pub(super) fn load_object_enum(
     jsast::call(jsast::arrow(vec!["$a".to_owned()], expr), vec![addr])
 }
 
-/// Fast path for storing a sequential 1-byte `fieldless: true` enum into linear memory.
+/// Fast path for storing a scalar-like non-`ByteSet` enum (`fieldless: true` sequential u8,
+/// all-ZST-field sequential u8, or 1-byte `ScalarNicheEnum`) into linear memory.
 pub(super) fn try_store_simple_fieldless_enum(
+    types: &TypeTable,
+    ty: TypeId,
     info: &TypeInfo,
     addr: &Expr,
     value: &Expr,
-    pool: Option<&mut LinStaticPool>,
+    mut pool: Option<&mut LinStaticPool>,
 ) -> Option<Vec<Stmt>> {
-    let TypeKind::Enum { js_repr: EnumJsRepr::Tag { fieldless: true }, .. } = &info.kind else {
+    if let Some(niche) = scalar_niche_enum(types, ty)
+        && let Some(meta) = scalar_niche_meta_args(types, &niche, pool.as_deref_mut())
+    {
+        let mut args = Vec::with_capacity(2 + meta.len());
+        args.push(addr.clone());
+        args.push(value.clone());
+        args.extend(meta);
+        return Some(vec![jsast::expr_stmt(jsast::rt_call("lin_store_niche", args))]);
+    }
+    let TypeKind::Enum { js_repr: EnumJsRepr::Tag { fieldless }, .. } = &info.kind else {
         return None;
     };
     let variants = is_simple_u8_direct_enum(info)?;
-    if let Expr::Str(lit) = value
+    if !*fieldless
+        && !variants
+            .iter()
+            .all(|v| v.fields.iter().all(|f| types.get(f.ty).is_some_and(|fi| fi.is_zst)))
+    {
+        return None;
+    }
+    if *fieldless
+        && let Expr::Str(lit) = value
         && let Some(idx) = variants.iter().position(|v| v.name == *lit)
     {
         return Some(vec![jsast::assign_stmt(
@@ -125,7 +221,8 @@ pub(super) fn try_store_simple_fieldless_enum(
     }
     let name_refs: Vec<&str> = variants.iter().map(|v| v.name.as_str()).collect();
     let names = variant_names_expr(&name_refs, pool);
-    let idx_expr = jsast::method_call(names, "indexOf", vec![value.clone()]);
+    let tag_val = if *fieldless { value.clone() } else { jsast::member(value.clone(), "TAG") };
+    let idx_expr = jsast::method_call(names, "indexOf", vec![tag_val]);
     Some(vec![jsast::assign_stmt(jsast::index(rt_member("U8"), addr.clone()), idx_expr)])
 }
 
@@ -176,16 +273,26 @@ pub(in crate::lower) fn load_discriminant(info: &TypeInfo, addr: Expr) -> Expr {
                 )
             } else {
                 let count = (*niche_end - *niche_start) as f64;
-                let rel = jsast::binary(
+                let sub = jsast::binary(
                     BinOp::Sub,
                     raw,
                     int_lit(u16::from(*tag_size) * 8, *niche_value_start),
                 );
-                let in_range = jsast::binary(
-                    BinOp::BitAnd,
-                    jsast::binary(BinOp::Ge, rel.clone(), jsast::num(0)),
-                    jsast::binary(BinOp::Le, rel.clone(), jsast::num(count)),
-                );
+                let rel = match *tag_size {
+                    1 => jsast::binary(BinOp::BitAnd, sub, jsast::num(0xff)),
+                    2 => jsast::binary(BinOp::BitAnd, sub, jsast::num(0xffff)),
+                    4 => jsast::binary(BinOp::UShr, sub, jsast::num(0)),
+                    _ => sub,
+                };
+                let in_range = if *tag_size <= 4 {
+                    jsast::binary(BinOp::Le, rel.clone(), jsast::num(count))
+                } else {
+                    jsast::binary(
+                        BinOp::BitAnd,
+                        jsast::binary(BinOp::Ge, rel.clone(), jsast::num(0)),
+                        jsast::binary(BinOp::Le, rel.clone(), jsast::num(count)),
+                    )
+                };
                 jsast::cond(
                     in_range,
                     jsast::binary(BinOp::Add, rel, jsast::num(*niche_start as f64)),
@@ -243,44 +350,27 @@ pub(in crate::lower) fn store_discriminant(
     }
 }
 
-/// Whether `ty` (after peeling transparent wrappers) is a fieldless or all-ZST-field tagged enum
-/// whose linear-memory layout is a pure tag (`Direct` or `Single`).
-pub(in crate::lower) fn is_zst_only_tag_enum(types: &TypeTable, ty: TypeId) -> bool {
-    let ty = super::super::cast::peel_transparent(types, ty);
-    let Some(info) = types.get(ty) else { return false };
-    if info.is_zst {
-        return false;
-    }
-    match &info.kind {
-        TypeKind::Enum {
-            js_repr: EnumJsRepr::Tag { fieldless: true },
-            byte_layout: EnumByteLayout::Direct { .. } | EnumByteLayout::Single { .. },
-            ..
-        } => true,
-        TypeKind::Enum {
-            js_repr: EnumJsRepr::Tag { fieldless: false },
-            byte_layout: EnumByteLayout::Direct { .. } | EnumByteLayout::Single { .. },
-            variants,
-        } => variants.iter().all(|v| {
-            v.fields.iter().all(|f| types.get(f.ty).is_some_and(|fi| fi.is_zst))
-        }),
-        _ => false,
-    }
-}
-
 /// Builds a live linear-memory reference slot (`__rt.lin_tag_slot`) or object view
-/// (`__rt.lin_zst_enum`) when taking `&E` / `&mut E` of a non-`ByteSet` fieldless or all-ZST-field
-/// enum stored inside a linear-memory aggregate.
+/// (`__rt.lin_zst_enum` / `__rt.lin_niche_enum`) when taking `&E` / `&mut E` of a non-`ByteSet`
+/// scalar-like enum stored inside a linear-memory aggregate.
 pub(in crate::lower) fn zst_tag_enum_view_call(
     types: &TypeTable,
     ty: TypeId,
     addr: Expr,
-    pool: Option<&mut LinStaticPool>,
+    mut pool: Option<&mut LinStaticPool>,
 ) -> Option<Expr> {
     let ty = super::super::cast::peel_transparent(types, ty);
     let info = types.get(ty)?;
     if info.is_zst {
         return None;
+    }
+    if let Some(niche) = scalar_niche_enum(types, ty)
+        && let Some(meta) = scalar_niche_meta_args(types, &niche, pool.as_deref_mut())
+    {
+        let mut args = Vec::with_capacity(1 + meta.len());
+        args.push(addr);
+        args.extend(meta);
+        return Some(jsast::rt_call("lin_niche_enum", args));
     }
     let TypeKind::Enum {
         js_repr: EnumJsRepr::Tag { fieldless },

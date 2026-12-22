@@ -216,18 +216,38 @@ pub(super) fn transmute_scalar<'tcx>(
         {
             value
         }
+        // Two-word integer pair `(usize, usize)` / `[usize; 2]` / 2-word struct <-> fat `&dyn` /
+        // `Box<dyn>` pointer (`wasm_bindgen::convert::closures::_::invoke` and `IntoWasmAbi`).
+        (ReprClass::Other, ReprClass::Pointer(false))
+            if super::transmute_fat::is_dyn_fat_ptr(inner_to) =>
+        {
+            super::transmute_fat::transmute_pair_to_dyn(tcx, inner_from, value)
+                .unwrap_or_else(|| record_unsupported_transmute(fx, from_ty, to_ty))
+        }
+        (ReprClass::Pointer(false), ReprClass::Other)
+            if super::transmute_fat::is_dyn_fat_ptr(inner_from) =>
+        {
+            super::transmute_fat::transmute_dyn_to_pair(tcx, inner_to, value)
+                .unwrap_or_else(|| record_unsupported_transmute(fx, from_ty, to_ty))
+        }
         _ => match niche_from_scalar(fx, inner_from, inner_to, value) {
             Some(decoded) => decoded,
-            None => {
-                let from_id = fx.cgu.intern_type(from_ty);
-                let to_id = fx.cgu.intern_type(to_ty);
-                fx.record_seed(crate::ir::ByteSeed::Transmute { from: from_id, to: to_id });
-                fx.zombie(format!(
-                    "`transmute` from `{from_ty}` to `{to_ty}` is not supported by rustc_codegen_js"
-                ))
-            }
+            None => record_unsupported_transmute(fx, from_ty, to_ty),
         },
     }
+}
+
+fn record_unsupported_transmute<'tcx>(
+    fx: &FnCx<'_, 'tcx>,
+    from_ty: Ty<'tcx>,
+    to_ty: Ty<'tcx>,
+) -> Expr {
+    let from_id = fx.cgu.intern_type(from_ty);
+    let to_id = fx.cgu.intern_type(to_ty);
+    fx.record_seed(crate::ir::ByteSeed::Transmute { from: from_id, to: to_id });
+    fx.zombie(format!(
+        "`transmute` from `{from_ty}` to `{to_ty}` is not supported by rustc_codegen_js"
+    ))
 }
 
 /// Whether `ty` is `core::any::TypeId` (`#[lang = "type_id"]`).

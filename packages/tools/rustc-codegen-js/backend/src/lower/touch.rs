@@ -1,9 +1,44 @@
 //! Reachability check for link-time hybrid lowering: decides whether an [`IrItem`] touches any
 //! type in [`ByteSet`].
 
+use std::collections::HashSet;
+
 use crate::classify::ByteSet;
 use crate::ir::body::*;
 use crate::ir::{TypeId, TypeKind, TypeTable};
+
+/// Collects unsized-tail struct types (e.g. `RcInner<dyn Trait>`, `ArcInner<dyn Trait>`,
+/// `RcInner<[T]>`) that are produced by an `IrCastKind::Unsize` coercion from a `ByteSet`
+/// pointee. Even though the unsized-tail struct itself is outside `ByteSet`, any function
+/// dereferencing it (such as `Rc::<dyn Trait>::drop`, `drop_slow`, or `clone`) may receive a
+/// linear-memory address at runtime and must therefore be lowered by Pass 2 in dual mode.
+pub(crate) fn collect_linear_unsized_targets(
+    ir: &IrItem,
+    types: &TypeTable,
+    byte_set: &ByteSet,
+    out: &mut HashSet<TypeId>,
+) {
+    let IrItem::Fn(f) = ir else { return };
+    for block in &f.blocks {
+        for stmt in &block.stmts {
+            if let IrStmt::Assign {
+                rvalue: IrRvalue::Cast { kind: IrCastKind::Unsize { .. }, from_ty, to_ty, .. },
+                ..
+            } = stmt
+                && let Some(from_p) = super::cast::smart_ptr_pointee(types, *from_ty)
+                && let Some(to_p) = super::cast::smart_ptr_pointee(types, *to_ty)
+                && byte_set.contains(from_p)
+                && !byte_set.contains(to_p)
+                && matches!(
+                    types.get(to_p).map(|i| &i.kind),
+                    Some(TypeKind::Struct { unsized_tail: Some(_), .. })
+                )
+            {
+                out.insert(to_p);
+            }
+        }
+    }
+}
 
 /// Collects `ByteSeed::PtrCast` seeds for `as_chunks`-style slice/element-to-array pointer casts
 /// (`*const [T]` / `*const T` -> `*const [T; N]`) only when the source slice or element type is
@@ -44,19 +79,27 @@ pub(crate) fn collect_chunk_cast_seeds(
     }
 }
 
-/// Whether `ir` mentions any non-scalar type in `byte_set` or any pointer to a type in `byte_set`.
-pub(crate) fn touches_byte_set(ir: &IrItem, types: &TypeTable, byte_set: &ByteSet) -> bool {
-    if byte_set.is_empty() {
+/// Whether `ir` mentions any non-scalar type in `byte_set`, any pointer to a type in `byte_set`,
+/// or any pointer to an unsized-tail struct in `linear_unsized`.
+pub(crate) fn touches_byte_set(
+    ir: &IrItem,
+    types: &TypeTable,
+    byte_set: &ByteSet,
+    linear_unsized: &HashSet<TypeId>,
+) -> bool {
+    if byte_set.is_empty() && linear_unsized.is_empty() {
         return false;
     }
     let hit = |mut ty: TypeId| {
         for _ in 0..8 {
             let Some(info) = types.get(ty) else { return false };
-            if byte_set.contains(ty) {
+            if byte_set.contains(ty) || linear_unsized.contains(&ty) {
                 return true;
             }
             match &info.kind {
-                TypeKind::Ptr { pointee, .. } => return byte_set.contains(*pointee),
+                TypeKind::Ptr { pointee, .. } => {
+                    return byte_set.contains(*pointee) || linear_unsized.contains(pointee);
+                }
                 TypeKind::Scalar(_) => return false,
                 TypeKind::Struct { fields, transparent_field: Some(idx), .. }
                 | TypeKind::Union { fields, transparent_field: Some(idx) } => {
@@ -269,5 +312,69 @@ mod tests {
         );
         collect_chunk_cast_seeds(&ir, &types, &bs_slice, &mut seeds);
         assert_eq!(seeds, vec![ByteSeed::PtrCast { from: slice_u32, to: arr7_u32 }]);
+    }
+
+    #[test]
+    fn collect_linear_unsized_targets_marks_rc_inner_dyn_when_unsized_from_byteset() {
+        use crate::ir::types::FieldLayout;
+
+        let mut types = TypeTable::default();
+        let u32_ty = TypeId(1);
+        let dyn_ty = TypeId(2);
+        let concrete_inner = TypeId(3);
+        let dyn_inner = TypeId(4);
+        let ptr_concrete = TypeId(5);
+        let ptr_dyn = TypeId(6);
+        let rc_concrete = TypeId(7);
+        let rc_dyn = TypeId(8);
+
+        types.insert(u32_ty, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int { bits: 32, signed: false }) });
+        types.insert(dyn_ty, TypeInfo { size: 0, align: 1, is_sized: false, is_zst: false, is_indirect_js: true, kind: TypeKind::DynTrait });
+        types.insert(concrete_inner, TypeInfo { size: 12, align: 4, is_sized: true, is_zst: false, is_indirect_js: true, kind: TypeKind::Struct { fields: vec![FieldLayout { name: "strong".into(), ty: u32_ty, offset: 0 }], transparent_field: None, unsized_tail: None } });
+        types.insert(dyn_inner, TypeInfo { size: 8, align: 4, is_sized: false, is_zst: false, is_indirect_js: true, kind: TypeKind::Struct { fields: vec![FieldLayout { name: "strong".into(), ty: u32_ty, offset: 0 }, FieldLayout { name: "value".into(), ty: dyn_ty, offset: 8 }], transparent_field: None, unsized_tail: Some(1) } });
+        types.insert(ptr_concrete, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: concrete_inner, is_raw: true, is_mut: false } });
+        types.insert(ptr_dyn, TypeInfo { size: 8, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: dyn_inner, is_raw: true, is_mut: false } });
+        types.insert(rc_concrete, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: true, kind: TypeKind::Struct { fields: vec![FieldLayout { name: "ptr".into(), ty: ptr_concrete, offset: 0 }], transparent_field: None, unsized_tail: None } });
+        types.insert(rc_dyn, TypeInfo { size: 8, align: 4, is_sized: true, is_zst: false, is_indirect_js: true, kind: TypeKind::Struct { fields: vec![FieldLayout { name: "ptr".into(), ty: ptr_dyn, offset: 0 }], transparent_field: None, unsized_tail: None } });
+
+        let unsize_ir = IrItem::Fn(IrFn {
+            arg_count: 1,
+            tracks_caller: false,
+            locals: vec![
+                IrLocal { name: "_0".into(), ty: rc_dyn, is_param: false, bare_borrowed: false, spread_arity: None },
+                IrLocal { name: "r".into(), ty: rc_concrete, is_param: true, bare_borrowed: false, spread_arity: None },
+            ],
+            blocks: vec![IrBlock {
+                stmts: vec![IrStmt::Assign {
+                    place: IrPlace { local: 0, projections: vec![] },
+                    rvalue: IrRvalue::Cast {
+                        kind: IrCastKind::Unsize { vtable: None },
+                        operand: IrOperand::Move(IrPlace { local: 1, projections: vec![] }),
+                        from_ty: rc_concrete,
+                        to_ty: rc_dyn,
+                    },
+                }],
+                term: IrTerm::Return,
+            }],
+        });
+        let drop_ir = IrItem::Fn(IrFn {
+            arg_count: 1,
+            tracks_caller: false,
+            locals: vec![
+                IrLocal { name: "_0".into(), ty: u32_ty, is_param: false, bare_borrowed: false, spread_arity: None },
+                IrLocal { name: "p".into(), ty: ptr_dyn, is_param: true, bare_borrowed: false, spread_arity: None },
+            ],
+            blocks: vec![IrBlock { stmts: vec![], term: IrTerm::Return }],
+        });
+
+        let bs = crate::classify::classify_program(
+            &types,
+            &[ByteSeed::ByteIntrinsic { ty: concrete_inner }],
+        );
+        let mut linear_unsized = HashSet::new();
+        collect_linear_unsized_targets(&unsize_ir, &types, &bs, &mut linear_unsized);
+        assert!(linear_unsized.contains(&dyn_inner));
+        assert!(!bs.contains(dyn_inner));
+        assert!(touches_byte_set(&drop_ir, &types, &bs, &linear_unsized));
     }
 }

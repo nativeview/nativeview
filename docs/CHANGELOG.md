@@ -4,6 +4,22 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `rustc_codegen_js` Phase 2G: Direct `catch_unwind`, 1-Byte Niche/Single Enum Boundaries, Fat-Pointer `transmute_copy` & Linear-Unsized `Rc`/`Arc`
+
+- **Direct `catch_unwind` sysroot patch (`patches/0007-catch-unwind-direct.patch`)**:
+  - Replaced `std::panicking::catch_unwind` on `not(panic = "unwind")` targets with a direct `Ok(f())` call, removing `union Data<F, R>` (`MultiFieldUnion` seeds across `MountCx::in_component_scope`, `KeyedRows::acquire`, and every component wrapper) without changing `panic = "unwind"` targets.
+- **1-byte `EnumByteLayout::Niche` and `EnumByteLayout::Single` scalar-enum `ByteSet` boundaries (`backend/src/classify/scalar_enum.rs`, `backend/src/lower/mem/enum_mem.rs`, `backend/src/lower/place/mod.rs`, `runtime/{linear,core}.js`)**:
+  - Extended scalar-like enum `ByteSet` boundaries from fieldless / all-ZST-field enums to 1-byte `Niche` enums (niche variants carrying only ZST fields and untagged variant carrying one 1-byte fieldless enum, `bool`, `u8`/`i8`, or `EnumJsRepr::Number` payload — e.g. `Result<(), ReactiveError>`, `Option<FieldlessEnum>`, `Option<bool>`) and 1-byte `Single` enums wrapping the same payloads (e.g. `Result<Infallible, ReactiveError>`).
+  - Lowered linear load/store/borrow/overwrite and nested field projection on `DualEnumPtr` via compact `lin_load_niche`, `lin_store_niche`, and `lin_niche_enum` runtime helpers (plus `{ TAG: $names[$u[addr]] }` for simple 1-byte ZST-field enums), keeping emitted JS smaller than Phase 2E+2F despite lower hybrid share.
+- **Two-word `(usize, usize)` ↔ `dyn Trait` fat-pointer `transmute` and same-size `core::mem::transmute_copy` (`backend/src/intrinsics/transmute_fat.rs`, `backend/src/{abi,ir/extract_body,lower/{call,transmute}}.rs`, `patches/0008-transmute-copy-noinline.patch`)**:
+  - Handled `(usize, usize)` / `[usize; 2]` / 2-word struct ↔ `&dyn Trait` / `*const dyn Trait` / `Box<dyn Trait>` transmutes through `__rt.from_handle` / `__rt.handle_of` and intercepted same-size `core::mem::transmute_copy` in both Pass 1 and Pass 2, eliminating all `wasm_bindgen::convert::closures::_::invoke`, `OwnedClosure::into_abi`, and `__wbindgen_destroy_closure` `ByteSeed`s.
+- **Linear-unsized `Rc<dyn Trait>` / `Arc<dyn Trait>` lowering (`backend/src/lower/{cast,touch,mod}.rs`, `backend/src/link/graph.rs`)**:
+  - Tracked `ByteSet` concrete `Rc<T>` / `Arc<T>` types unsized to `Rc<dyn Trait>` / `Arc<dyn Trait>` (`collect_linear_unsized_targets`) so `Rc<dyn Trait>::{drop, drop_slow, clone}` lower through Pass 2 dual mode without pulling `RcInner<dyn Trait>` into `ByteSet`.
+- **Verified live in headless Chrome `--js-flags=--jitless` (`WebAssembly` undefined, `js-minify=on`, `shim.js` `164.5 KiB` raw / `41.9 KiB` gzip)**:
+  - `nativeview-embed-card` (`--features web`): `5.64 MiB` raw / `1.02 MiB` gzip (`11,753 / 14,849` hybrid = `79.2%`, `9,364` `ByteSet` types, `20/20` seeds — down from `5.66 MiB` raw, `10,619` `ByteSet` types, `40/38` seeds), `4.3 ms` init / `214.7 ms` mount, 0 errors, SVG + button click verified.
+  - `nativeview-docs-site` (default features): `46.13 MiB` raw / `6.73 MiB` gzip (`110,871 / 126,048` hybrid = `88.0%`, `51,143` `ByteSet` types, `336/322` seeds — down from `46.48 MiB` raw / `6.75 MiB` gzip, `113,345 / 127,026` hybrid = `89.2%`, `62,385` `ByteSet` types, `987/678` seeds), `10.7 ms` init / `8.39 s` mount, 0 errors, 603 DOM nodes / 327 scene nodes verified.
+  - All suites pass: `cargo clippy -D warnings`, 132/132 Rust unit tests, 16/16 Node runtime tests (`linear.test.mjs`, `wbg.test.mjs`), and 65/65 `scripts/test.sh` tests (including new `40_phase2g_boundaries`).
+
 ## Style IR v2 — Unified Rules, AOT `ConstPackedStyle`, 2D Theming, `calc()` / `subgrid` & All-Host Box Decorations / Paint Effects (`S0a`–`S10a`)
 
 - **Pillar 1 — Unified `StyleRules`, Typed Selectors & Universal `RowPatch` (`S0a`, `S0b`, `S1`, `S2`)**:

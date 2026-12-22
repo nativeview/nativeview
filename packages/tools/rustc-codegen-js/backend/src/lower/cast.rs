@@ -282,6 +282,12 @@ struct SmartPtrChain {
     layers: Vec<(TypeId, usize)>,
 }
 
+/// Returns the underlying `TypeKind::Ptr` pointee of a smart pointer (`Rc<T>`, `Arc<T>`, `Box<T>`,
+/// `Pin<P>`, `NonNull<T>`, `&T`, `*const T`).
+pub(super) fn smart_ptr_pointee(types: &crate::ir::TypeTable, ty: TypeId) -> Option<TypeId> {
+    unwrap_smart_ptr_chain(types, ty).map(|c| c.pointee)
+}
+
 /// Unwraps a smart pointer (`Rc<T>`, `Arc<T>`, `Box<T>`, `Pin<P>`, `NonNull<T>`, `&T`, `*const T`)
 /// to its underlying `TypeKind::Ptr`, recording total byte offset and any non-transparent struct
 /// layers along the chain.

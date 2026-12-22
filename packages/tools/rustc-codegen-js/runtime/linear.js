@@ -155,6 +155,13 @@
           addr = addr._linAddr >>> 0;
         } else if (addr._enumLinAddr !== undefined) {
           addr = addr._enumLinAddr >>> 0;
+        } else if (
+          Array.isArray(addr.buf) &&
+          addr.buf[addr.off] &&
+          typeof addr.buf[addr.off] === "object" &&
+          addr.buf[addr.off]._enumLinAddr !== undefined
+        ) {
+          addr = addr.buf[addr.off]._enumLinAddr >>> 0;
         } else if (addr.buf === boolView) {
           addr = addr.off >>> 0;
         } else if (buf !== null && addr.buf && addr.buf.buffer === buf && addr.buf.BYTES_PER_ELEMENT) {
@@ -249,6 +256,79 @@
       set TAG(v) { writeTagVal(p, tagKind, encodeTag(v, names, discrs)); },
     };
     Object.defineProperty(obj, "_enumLinAddr", { value: base, enumerable: false });
+    return obj;
+  };
+
+  const decodeNichePayload = (raw, pKind, pNames, pDiscrs) => {
+    if (pKind === "tag") return decodeTag(raw, pNames, pDiscrs);
+    if (pKind === "bool") return raw !== 0;
+    if (pKind === "i8") return (raw << 24) >> 24;
+    return raw & 0xff;
+  };
+
+  const encodeNichePayload = (v, pKind, pNames, pDiscrs) => {
+    if (pKind === "tag") return encodeTag(v, pNames, pDiscrs);
+    if (pKind === "bool") return v ? 1 : 0;
+    return v & 0xff;
+  };
+
+  const linLoadNiche = (addr, names, untagged, nStart, nEnd, nVal, field, pKind, pNames, pDiscrs) => {
+    const raw = globalThis.__rt.U8[addr >>> 0];
+    if (nStart >= 0) {
+      const rel = (raw - nVal) & 0xff;
+      if (rel <= ((nEnd - nStart) >>> 0)) return { TAG: names[nStart + rel] };
+    }
+    return { TAG: names[untagged], [field]: decodeNichePayload(raw, pKind, pNames, pDiscrs) };
+  };
+
+  const linStoreNiche = (addr, val, names, untagged, nStart, nEnd, nVal, field, pKind, pNames, pDiscrs) => {
+    if (val === null || typeof val !== "object") return;
+    const p = addr >>> 0;
+    const idx = names.indexOf(val.TAG);
+    if (idx === untagged) {
+      globalThis.__rt.U8[p] = encodeNichePayload(val[field], pKind, pNames, pDiscrs);
+    } else if (nStart >= 0 && idx >= nStart && idx <= nEnd) {
+      globalThis.__rt.U8[p] = (nVal + (idx - nStart)) & 0xff;
+    }
+  };
+
+  const linNicheEnum = (addr, names, untagged, nStart, nEnd, nVal, field, pKind, pNames, pDiscrs) => {
+    if (typeof addr !== "number") return addr;
+    init();
+    const p = addr >>> 0;
+    const hasNiche = nStart >= 0;
+    const nCount = hasNiche ? ((nEnd - nStart) >>> 0) : -1;
+    const obj = {
+      get TAG() {
+        if (!hasNiche) return names[untagged];
+        const raw = globalThis.__rt.U8[p];
+        const rel = (raw - nVal) & 0xff;
+        return rel <= nCount ? names[nStart + rel] : names[untagged];
+      },
+      set TAG(v) {
+        if (!hasNiche) return;
+        const idx = names.indexOf(v);
+        if (idx >= nStart && idx <= nEnd) {
+          globalThis.__rt.U8[p] = (nVal + (idx - nStart)) & 0xff;
+        }
+      },
+      get [field]() {
+        const raw = globalThis.__rt.U8[p];
+        return hasNiche && ((raw - nVal) & 0xff) <= nCount
+          ? undefined
+          : decodeNichePayload(raw, pKind, pNames, pDiscrs);
+      },
+      set [field](v) {
+        if (v !== undefined) {
+          globalThis.__rt.U8[p] = encodeNichePayload(v, pKind, pNames, pDiscrs);
+        }
+      },
+    };
+    Object.defineProperty(obj, "_enumLinAddr", { value: p, enumerable: false });
+    Object.defineProperty(obj, "_enumWrite", {
+      value: (val) => linStoreNiche(p, val, names, untagged, nStart, nEnd, nVal, field, pKind, pNames, pDiscrs),
+      enumerable: false,
+    });
     return obj;
   };
 
@@ -503,6 +583,14 @@
     if (typeof p === "number") return p >>> 0;
     if (p === null || typeof p !== "object") return 0;
     if (p._enumLinAddr !== undefined) return p._enumLinAddr >>> 0;
+    if (
+      Array.isArray(p.buf) &&
+      p.buf[p.off] &&
+      typeof p.buf[p.off] === "object" &&
+      p.buf[p.off]._enumLinAddr !== undefined
+    ) {
+      return p.buf[p.off]._enumLinAddr >>> 0;
+    }
     if (buf !== null && p.buf && p.buf.buffer === buf && p.buf.BYTES_PER_ELEMENT) {
       return ((p.off | 0) * p.buf.BYTES_PER_ELEMENT) >>> 0;
     }
@@ -591,6 +679,14 @@
           if (value._linAddr !== undefined) {
             return value._linAddr >>> 0;
           }
+          if (
+            Array.isArray(value.buf) &&
+            value.buf[value.off] &&
+            typeof value.buf[value.off] === "object" &&
+            value.buf[value.off]._enumLinAddr !== undefined
+          ) {
+            return value.buf[value.off]._enumLinAddr >>> 0;
+          }
           if (value.buf === boolView) {
             return (value.off | 0) >>> 0;
           }
@@ -659,6 +755,16 @@
     if (typeof p === "number") return p >>> 0;
     if (p !== null && typeof p === "object" && p._enumLinAddr !== undefined) {
       return p._enumLinAddr >>> 0;
+    }
+    if (
+      p !== null &&
+      typeof p === "object" &&
+      Array.isArray(p.buf) &&
+      p.buf[p.off] &&
+      typeof p.buf[p.off] === "object" &&
+      p.buf[p.off]._enumLinAddr !== undefined
+    ) {
+      return p.buf[p.off]._enumLinAddr >>> 0;
     }
     if (p === null || typeof p !== "object" || p.buf === undefined) {
       return handleOf(p);
@@ -778,6 +884,7 @@
     lin_static: linStatic, _ls: [],
     lin_copy: linCopy, lin_write_bytes: linWriteBytes, lin_compare_bytes: linCompareBytes,
     lin_eq: linEq, lin_slot: linSlot, lin_tag_slot: linTagSlot, lin_zst_enum: linZstEnum,
+    lin_niche_enum: linNicheEnum, lin_load_niche: linLoadNiche, lin_store_niche: linStoreNiche,
     lin_slice: linSlice,
     lin_store_slice: linStoreSlice, lin_load_slice: linLoadSlice, lin_load_str: linLoadStr,
     ptr_off: ptrOff, sp_alloc: spAlloc, sp_restore: spRestore,

@@ -198,8 +198,37 @@ pub(in crate::lower) fn resolve_place(
                     ResolvedPlace::DualPtr { ptr, .. } => {
                         ResolvedPlace::DualPtr { ptr, ty: *field_ty }
                     }
-                    ResolvedPlace::DualEnumPtr { ptr, .. } => {
-                        ResolvedPlace::DualEnumPtr { ptr, ty: *field_ty }
+                    ResolvedPlace::DualEnumPtr { ptr, ty } => {
+                        if is_transparent(cx.types, ty) {
+                            ResolvedPlace::DualEnumPtr { ptr, ty: *field_ty }
+                        } else {
+                            let off = field_offset(cx.types, ty, variant, idx);
+                            let fname = field_name_opt(cx.types, ty, variant, idx)
+                                .unwrap_or_else(|| format!("_{idx}"));
+                            let is_num = jsast::method_call(
+                                jsast::id("Number"),
+                                "isInteger",
+                                vec![ptr.clone()],
+                            );
+                            let js_slot = jsast::object_of(vec![
+                                (
+                                    "buf",
+                                    jsast::index(
+                                        jsast::member(ptr.clone(), "buf"),
+                                        jsast::member(ptr.clone(), "off"),
+                                    ),
+                                ),
+                                ("off", jsast::string(fname)),
+                            ]);
+                            let (bind, fptr) =
+                                cx.temp(jsast::cond(is_num, addr_offset(ptr, off), js_slot));
+                            pre.push(bind);
+                            if let Some(scalar) = peel_scalar_kind(cx.types, *field_ty) {
+                                ResolvedPlace::DualScalarPtr { ptr: fptr, scalar, ty: *field_ty }
+                            } else {
+                                ResolvedPlace::DualEnumPtr { ptr: fptr, ty: *field_ty }
+                            }
+                        }
                     }
                     ResolvedPlace::DualSlotPtr { ptr, ty } => {
                         if is_transparent(cx.types, ty) {

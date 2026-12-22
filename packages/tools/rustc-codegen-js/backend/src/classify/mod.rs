@@ -22,11 +22,16 @@
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
+use crate::ir::types::EnumJsRepr;
 use crate::ir::{ByteSeed, TypeId, TypeInfo, TypeKind, TypeTable};
 
 mod report;
+mod scalar_enum;
 
 pub(crate) use report::format_byteset_report;
+pub(crate) use scalar_enum::{
+    ScalarNicheEnum, ScalarNichePayload, is_scalar_tag_enum, scalar_niche_enum,
+};
 
 /// The set of monomorphic types that must use the linear `ArrayBuffer` representation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -150,7 +155,7 @@ pub(super) fn transparent_inner(info: &TypeInfo) -> Option<TypeId> {
     }
 }
 
-fn peel_transparent_id(table: &TypeTable, mut id: TypeId) -> TypeId {
+pub(super) fn peel_transparent_id(table: &TypeTable, mut id: TypeId) -> TypeId {
     for _ in 0..16 {
         let Some(info) = table.get(id) else { break };
         if let Some(inner) = transparent_inner(info) {
@@ -167,25 +172,6 @@ pub(super) fn is_scalar(table: &TypeTable, id: TypeId) -> bool {
     matches!(table.get(peeled).map(|info| &info.kind), Some(TypeKind::Scalar(_)))
 }
 
-fn is_zst_only_tag_enum(table: &TypeTable, info: &TypeInfo) -> bool {
-    use crate::ir::types::{EnumByteLayout, EnumJsRepr};
-    match &info.kind {
-        TypeKind::Enum {
-            js_repr: EnumJsRepr::Tag { fieldless: true },
-            byte_layout: EnumByteLayout::Direct { .. } | EnumByteLayout::Single { .. },
-            ..
-        } => true,
-        TypeKind::Enum {
-            js_repr: EnumJsRepr::Tag { fieldless: false },
-            byte_layout: EnumByteLayout::Direct { .. } | EnumByteLayout::Single { .. },
-            variants,
-        } => variants.iter().all(|v| {
-            v.fields.iter().all(|f| table.get(f.ty).is_some_and(|fi| fi.is_zst))
-        }),
-        _ => false,
-    }
-}
-
 fn is_pointer_or_scalar_boundary(table: &TypeTable, id: TypeId) -> bool {
     let peeled = peel_transparent_id(table, id);
     let Some(info) = table.get(peeled) else { return false };
@@ -193,11 +179,11 @@ fn is_pointer_or_scalar_boundary(table: &TypeTable, id: TypeId) -> bool {
         &info.kind,
         TypeKind::Ptr { .. }
             | TypeKind::Scalar(_)
-            | TypeKind::Enum { js_repr: crate::ir::types::EnumJsRepr::Number, .. }
+            | TypeKind::Enum { js_repr: EnumJsRepr::Number, .. }
             | TypeKind::Str
             | TypeKind::DynTrait
             | TypeKind::Zst
-    ) || is_zst_only_tag_enum(table, info)
+    ) || is_scalar_tag_enum(table, peeled)
 }
 
 pub(super) fn inline_children(info: &TypeInfo) -> Vec<TypeId> {
@@ -467,6 +453,137 @@ mod tests {
         assert!(set.contains(seed_parent_id));
         assert!(!set.contains(fieldless_id));
         assert!(!set.contains(res_unit_id));
+        assert!(!set.contains(sibling_parent_id));
+    }
+
+    #[test]
+    fn niche_1byte_scalar_and_fieldless_payload_enums_act_as_byteset_boundaries() {
+        let mut table = TypeTable::default();
+        let zst_id = TypeId(1);
+        let bool_id = TypeId(2);
+        let err_id = TypeId(3);
+        let res_err_id = TypeId(4);
+        let opt_bool_id = TypeId(5);
+        let seed_parent_id = TypeId(6);
+        let sibling_parent_id = TypeId(7);
+
+        table.insert(
+            zst_id,
+            TypeInfo {
+                size: 0,
+                align: 1,
+                is_sized: true,
+                is_zst: true,
+                is_indirect_js: false,
+                kind: TypeKind::Zst,
+            },
+        );
+        table.insert(
+            bool_id,
+            TypeInfo {
+                size: 1,
+                align: 1,
+                is_sized: true,
+                is_zst: false,
+                is_indirect_js: false,
+                kind: TypeKind::Scalar(ScalarKind::Bool),
+            },
+        );
+        table.insert(
+            err_id,
+            TypeInfo {
+                size: 1,
+                align: 1,
+                is_sized: true,
+                is_zst: false,
+                is_indirect_js: false,
+                kind: TypeKind::Enum {
+                    js_repr: EnumJsRepr::Tag { fieldless: true },
+                    byte_layout: EnumByteLayout::Direct {
+                        tag_offset: 0,
+                        tag_size: 1,
+                        tag_signed: false,
+                        discriminants: vec![(0, 0), (1, 1)],
+                    },
+                    variants: vec![
+                        VariantLayout { name: "Disposed".to_owned(), fields: vec![] },
+                        VariantLayout { name: "WrongRuntime".to_owned(), fields: vec![] },
+                    ],
+                },
+            },
+        );
+        table.insert(
+            res_err_id,
+            TypeInfo {
+                size: 1,
+                align: 1,
+                is_sized: true,
+                is_zst: false,
+                is_indirect_js: true,
+                kind: TypeKind::Enum {
+                    js_repr: EnumJsRepr::Tag { fieldless: false },
+                    byte_layout: EnumByteLayout::Niche {
+                        tag_offset: 0,
+                        tag_size: 1,
+                        untagged_variant: 1,
+                        niche_start: 0,
+                        niche_end: 0,
+                        niche_value_start: 2,
+                    },
+                    variants: vec![
+                        VariantLayout {
+                            name: "Ok".to_owned(),
+                            fields: vec![FieldLayout { name: "_0".to_owned(), ty: zst_id, offset: 0 }],
+                        },
+                        VariantLayout {
+                            name: "Err".to_owned(),
+                            fields: vec![FieldLayout { name: "_0".to_owned(), ty: err_id, offset: 0 }],
+                        },
+                    ],
+                },
+            },
+        );
+        table.insert(
+            opt_bool_id,
+            TypeInfo {
+                size: 1,
+                align: 1,
+                is_sized: true,
+                is_zst: false,
+                is_indirect_js: true,
+                kind: TypeKind::Enum {
+                    js_repr: EnumJsRepr::Tag { fieldless: false },
+                    byte_layout: EnumByteLayout::Niche {
+                        tag_offset: 0,
+                        tag_size: 1,
+                        untagged_variant: 1,
+                        niche_start: 0,
+                        niche_end: 0,
+                        niche_value_start: 2,
+                    },
+                    variants: vec![
+                        VariantLayout { name: "None".to_owned(), fields: vec![] },
+                        VariantLayout {
+                            name: "Some".to_owned(),
+                            fields: vec![FieldLayout { name: "_0".to_owned(), ty: bool_id, offset: 0 }],
+                        },
+                    ],
+                },
+            },
+        );
+        table.insert(
+            seed_parent_id,
+            struct_of(vec![("r", res_err_id, 0), ("b", opt_bool_id, 1)], 2, None),
+        );
+        table.insert(
+            sibling_parent_id,
+            struct_of(vec![("r", res_err_id, 0), ("b", opt_bool_id, 1)], 2, None),
+        );
+
+        let set = classify_program(&table, &[ByteSeed::ByteIntrinsic { ty: seed_parent_id }]);
+        assert!(set.contains(seed_parent_id));
+        assert!(!set.contains(res_err_id));
+        assert!(!set.contains(opt_bool_id));
         assert!(!set.contains(sibling_parent_id));
     }
 }

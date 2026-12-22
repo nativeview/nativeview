@@ -9,9 +9,10 @@ use super::lin_static::LinStaticPool;
 
 mod enum_mem;
 
+pub(in crate::lower) use crate::classify::is_scalar_tag_enum as is_zst_only_tag_enum;
 pub(in crate::lower) use super::const_decode::decode_const_bytes;
 pub(in crate::lower) use enum_mem::{
-    is_zst_only_tag_enum, load_discriminant, store_discriminant, zst_tag_enum_view_call,
+    load_discriminant, store_discriminant, zst_tag_enum_view_call,
 };
 
 /// Whether a type's JS representation in linear memory is an in-memory byte address (composite)
@@ -186,10 +187,10 @@ pub(in crate::lower) fn load_linear_pooled(
                 .collect();
             jsast::call(jsast::arrow(vec!["$a".to_owned()], jsast::array(elems)), vec![addr])
         }
-        TypeKind::Enum { js_repr: crate::ir::types::EnumJsRepr::Tag { fieldless }, variants, .. }
+        TypeKind::Enum { js_repr: crate::ir::types::EnumJsRepr::Tag { .. }, .. }
             if !byte_set.contains(ty) =>
         {
-            enum_mem::load_object_enum(types, byte_set, info, *fieldless, variants, addr, pool)
+            enum_mem::load_object_enum(types, byte_set, ty, info, addr, pool)
         }
         _ => addr,
     }
@@ -363,9 +364,14 @@ fn store_linear_inner(
         TypeKind::Enum { js_repr: crate::ir::types::EnumJsRepr::Tag { fieldless }, variants, .. }
             if !byte_set.contains(ty) =>
         {
-            if let Some(fast) =
-                enum_mem::try_store_simple_fieldless_enum(info, &addr, &value, pool.as_deref_mut())
-            {
+            if let Some(fast) = enum_mem::try_store_simple_fieldless_enum(
+                types,
+                ty,
+                info,
+                &addr,
+                &value,
+                pool.as_deref_mut(),
+            ) {
                 return fast;
             }
             let a_name = format!("$a{depth}");

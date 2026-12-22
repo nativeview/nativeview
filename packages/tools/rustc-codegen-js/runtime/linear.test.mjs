@@ -568,6 +568,70 @@ test("lin_tag_slot, lin_zst_enum, box_new, and rc_from_raw preserve linear/Objec
   assert.deepEqual(Object.keys(copied), ["TAG"]);
   assert.equal(copied._enumLinAddr, undefined);
   assert.equal(rt.rc_from_raw(mem + 8, 8), mem);
+
+  // 1-byte Niche enum view (`Result<(), ReactiveError>`, `Option<bool>`, `Option<i8>`).
+  rt.U8[mem + 2] = 2; // Ok(())
+  const resView = rt.lin_niche_enum(
+    mem + 2,
+    ["Ok", "Err"],
+    1,
+    0,
+    0,
+    2,
+    "_0",
+    "tag",
+    ["Disposed", "WrongRuntime"],
+  );
+  assert.equal(resView.TAG, "Ok");
+  assert.equal(resView._0, undefined);
+  rt.overwrite(resView, { TAG: "Err", _0: "WrongRuntime" });
+  assert.equal(rt.U8[mem + 2], 1);
+  assert.equal(resView.TAG, "Err");
+  assert.equal(resView._0, "WrongRuntime");
+  resView._0 = "Disposed";
+  assert.equal(rt.U8[mem + 2], 0);
+  const resCopy = rt.shallow_copy(resView);
+  assert.equal(resCopy.TAG, "Err");
+  assert.equal(resCopy._0, "Disposed");
+  assert.deepEqual(Object.keys(resCopy), ["TAG", "_0"]);
+  assert.equal(resCopy._enumLinAddr, undefined);
+  assert.equal(resCopy._enumWrite, undefined);
+  rt.overwrite(resView, { TAG: "Ok", _0: undefined });
+  assert.equal(rt.U8[mem + 2], 2);
+  assert.equal(resView.TAG, "Ok");
+  assert.equal(rt.to_linear(rt.box(resView), 1), mem + 2);
+
+  rt.U8[mem + 3] = 2; // Option<bool>::None
+  const optBool = rt.lin_niche_enum(mem + 3, ["None", "Some"], 1, 0, 0, 2, "_0", "bool");
+  assert.equal(optBool.TAG, "None");
+  assert.equal(optBool._0, undefined);
+  rt.overwrite(optBool, { TAG: "Some", _0: true });
+  assert.equal(rt.U8[mem + 3], 1);
+  assert.equal(optBool.TAG, "Some");
+  assert.equal(optBool._0, true);
+  optBool._0 = false;
+  assert.equal(rt.U8[mem + 3], 0);
+  assert.equal(optBool._0, false);
+
+  // Direct load/store helpers for 1-byte Niche and Single scalar enums.
+  rt.lin_store_niche(mem + 4, { TAG: "Err", _0: "WrongRuntime" }, ["Ok", "Err"], 1, 0, 0, 2, "_0", "tag", ["Disposed", "WrongRuntime"]);
+  assert.equal(rt.U8[mem + 4], 1);
+  const loadedErr = rt.lin_load_niche(mem + 4, ["Ok", "Err"], 1, 0, 0, 2, "_0", "tag", ["Disposed", "WrongRuntime"]);
+  assert.equal(loadedErr.TAG, "Err");
+  assert.equal(loadedErr._0, "WrongRuntime");
+  rt.lin_store_niche(mem + 4, { TAG: "Ok" }, ["Ok", "Err"], 1, 0, 0, 2, "_0", "tag", ["Disposed", "WrongRuntime"]);
+  assert.equal(rt.U8[mem + 4], 2);
+  const loadedOk = rt.lin_load_niche(mem + 4, ["Ok", "Err"], 1, 0, 0, 2, "_0", "tag", ["Disposed", "WrongRuntime"]);
+  assert.equal(loadedOk.TAG, "Ok");
+  assert.equal(loadedOk._0, undefined);
+
+  // Single-variant (`Result<Infallible, ReactiveError>`, nStart = -1).
+  rt.lin_store_niche(mem + 5, { TAG: "Err", _0: "Disposed" }, ["Ok", "Err"], 1, -1, -1, 0, "_0", "tag", ["Disposed", "WrongRuntime"]);
+  assert.equal(rt.U8[mem + 5], 0);
+  const singleView = rt.lin_niche_enum(mem + 5, ["Ok", "Err"], 1, -1, -1, 0, "_0", "tag", ["Disposed", "WrongRuntime"]);
+  assert.equal(singleView.TAG, "Err");
+  assert.equal(singleView._0, "Disposed");
+
   rt.lin_dealloc(mem, 8, 4);
 });
 
