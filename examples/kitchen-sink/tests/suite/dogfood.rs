@@ -685,6 +685,15 @@ fn style_v2_showcase_skia_layout_subgrid_parity_and_interactive_states() {
     );
 
     // Toggle Editorial Dark + Cyan TenantBrand + peer/chk + data-[state=open] + ConstPacked + divide-y hide 1st + corner-scoop hover!
+    let sample_tid_px = |module: &KitchenSinkModule, skia: &SkiaBackend, buf: &PixelBuffer, tid: &str| {
+        let id = module.surface().store().get_by_test_id(tid).expect(tid);
+        let r = skia.layout_of(id).expect("node rect");
+        buf.get_rgb((r.x + 6.0) as u32, (r.y + 6.0) as u32).expect("node pixel")
+    };
+    let peer_chk_before = sample_tid_px(&module, &skia, &buf_light, "ks-style-v2-peer-chk");
+    let peer_tgt_before = sample_tid_px(&module, &skia, &buf_light, "ks-style-v2-peer-target");
+    let has_box_before = sample_tid_px(&module, &skia, &buf_light, "ks-style-v2-has-checked-box");
+    let data_node_before = sample_tid_px(&module, &skia, &buf_light, "ks-style-v2-data-attr-node");
     press_on_skia(&mut module, &mut skia, "ks-style-v2-peer-chk", 4);
     press_on_skia(&mut module, &mut skia, "ks-style-v2-data-attr-node", 5);
     press_on_skia(&mut module, &mut skia, "ks-style-v2-const-toggle", 6);
@@ -696,6 +705,26 @@ fn style_v2_showcase_skia_layout_subgrid_parity_and_interactive_states() {
 
     let buf_editorial = render_skia(&mut module, &mut skia, 12, 1280, 2440, ColorRgba::WHITE);
     assert_ne!(buf_light.pixels(), buf_editorial.pixels(), "Editorial Dark + toggles must visibly update Skia pixels");
+    assert_ne!(
+        peer_chk_before,
+        sample_tid_px(&module, &skia, &buf_editorial, "ks-style-v2-peer-chk"),
+        "checked:bg-primary must repaint ks-style-v2-peer-chk"
+    );
+    assert_ne!(
+        peer_tgt_before,
+        sample_tid_px(&module, &skia, &buf_editorial, "ks-style-v2-peer-target"),
+        "peer-checked/chk:bg-primary must repaint ks-style-v2-peer-target"
+    );
+    assert_ne!(
+        has_box_before,
+        sample_tid_px(&module, &skia, &buf_editorial, "ks-style-v2-has-checked-box"),
+        "has-[:checked]:bg-primary/10 must repaint ks-style-v2-has-checked-box"
+    );
+    assert_ne!(
+        data_node_before,
+        sample_tid_px(&module, &skia, &buf_editorial, "ks-style-v2-data-attr-node"),
+        "data-[state=open]:bg-accent must repaint ks-style-v2-data-attr-node"
+    );
 
     // Verify `ks-style-v2-theme-preview` actually flipped to Dark Editorial surface & Cyan primary button!
     let preview_dark_px = buf_editorial

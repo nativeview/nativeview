@@ -74,6 +74,9 @@ pub struct ChangeSet {
     pub resources_released: Vec<ResourceId>,
     /// `true` when any store-native semantic color palette (`TokenTable`) changed this frame.
     pub tokens_changed: bool,
+    /// Live nodes whose per-node [`crate::SemanticColorBindings`] were added, updated, or cleared
+    /// this frame (replicated over `NV02` `Op::SyncTokens`).
+    pub token_bindings_dirty: Vec<NodeId>,
     /// `true` when declarative CSS and native transitions should be suppressed for this single
     /// commit frame (e.g. during a theme skin or polarity switch). Cleared on every `commit_into`.
     pub suppress_transitions: bool,
@@ -116,6 +119,7 @@ impl ChangeSet {
             && self.resources_defined.is_empty()
             && self.resources_released.is_empty()
             && !self.tokens_changed
+            && self.token_bindings_dirty.is_empty()
     }
 
     /// Fallibly pre-sizes top-level vectors ahead of a bulk `NV02` keyframe commit (`Frame0File`
@@ -175,6 +179,8 @@ impl ChangeSet {
                 }
             }
             self.children.retain(|id| !other.removed.contains(id));
+            self.token_bindings_dirty
+                .retain(|id| !other.removed.contains(id));
             let mut write = 0usize;
             for read in 0..self.touched.len() {
                 if !other.removed.contains(&self.touched[read]) {
@@ -223,6 +229,8 @@ impl ChangeSet {
         self.resources_released
             .extend_from_slice(&other.resources_released);
         self.tokens_changed |= other.tokens_changed;
+        self.token_bindings_dirty
+            .extend_from_slice(&other.token_bindings_dirty);
         self.suppress_transitions |= other.suppress_transitions;
     }
 
@@ -236,6 +244,7 @@ impl ChangeSet {
         self.resources_defined.clear();
         self.resources_released.clear();
         self.tokens_changed = false;
+        self.token_bindings_dirty.clear();
         self.suppress_transitions = false;
     }
 

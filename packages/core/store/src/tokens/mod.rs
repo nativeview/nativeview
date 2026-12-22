@@ -54,6 +54,7 @@ pub struct TokenTable {
     node_scopes: NodeSlotTable<TokenPaletteId>,
     scoped_node_count: usize,
     bindings: NodeSlotTable<SemanticColorBindings>,
+    bindings_dirty: Vec<NodeId>,
     css_properties: Vec<CssPropertyRecord>,
     epoch: u64,
     scope_epoch: u64,
@@ -95,6 +96,19 @@ impl TokenTable {
     #[inline]
     pub fn scoped_palettes(&self) -> impl Iterator<Item = &TokenPalette> {
         self.scoped_palettes.iter().filter(|p| p.live)
+    }
+
+    /// Raw slice of all allocated scoped palette slots (including dead tombstones for wire delta
+    /// sync).
+    #[inline]
+    pub(crate) fn scoped_palettes_raw(&self) -> &[TokenPalette] {
+        &self.scoped_palettes
+    }
+
+    /// Iterates all `(NodeId, TokenPaletteId)` scoped anchor bindings in packed slab order.
+    #[inline]
+    pub fn iter_node_scopes(&self) -> impl Iterator<Item = (NodeId, TokenPaletteId)> + '_ {
+        self.node_scopes.iter().map(|(id, &pid)| (id, pid))
     }
 
     /// Looks up a palette by [`TokenPaletteId`].
@@ -239,6 +253,7 @@ impl TokenTable {
         {
             p.live = false;
             self.epoch = self.epoch.wrapping_add(1).max(1);
+            p.epoch = self.epoch;
             self.dirty = true;
         }
     }
@@ -270,11 +285,117 @@ impl TokenTable {
 
     /// Sets or clears `node`'s semantic color bindings.
     pub(crate) fn set_bindings(&mut self, node: NodeId, bindings: SemanticColorBindings) -> bool {
-        if bindings.is_empty() {
-            return self.bindings.remove(node).is_some();
+        let changed = if bindings.is_empty() {
+            self.bindings.remove(node).is_some()
+        } else {
+            let prev = self.bindings.insert(node, bindings);
+            prev != Some(bindings)
+        };
+        if changed {
+            self.bindings_dirty.push(node);
         }
-        let prev = self.bindings.insert(node, bindings);
-        prev != Some(bindings)
+        changed
+    }
+
+    /// Drains per-frame dirty semantic-binding node IDs into `out` (retaining only live nodes).
+    pub(crate) fn drain_dirty_bindings(
+        &mut self,
+        is_live: impl Fn(NodeId) -> bool,
+        out: &mut Vec<NodeId>,
+    ) {
+        for id in self.bindings_dirty.drain(..) {
+            if is_live(id) {
+                out.push(id);
+            }
+        }
+    }
+
+    /// Mirrors an exact sender-assigned palette slot onto a wire replica store.
+    pub(crate) fn sync_palette_replica(
+        &mut self,
+        id: TokenPaletteId,
+        parent: Option<TokenPaletteId>,
+        colors: Option<[ColorRgba; SEMANTIC_COLOR_COUNT]>,
+        attr_id: String,
+        live: bool,
+    ) {
+        self.epoch = self.epoch.wrapping_add(1).max(1);
+        self.dirty = true;
+        if id.is_root() {
+            if live {
+                if let Some(colors) = colors {
+                    self.root_palette = Some(TokenPalette {
+                        id: TokenPaletteId::ROOT,
+                        parent: None,
+                        epoch: self.epoch,
+                        colors,
+                        attr_id: String::new(),
+                        live: true,
+                    });
+                }
+            } else {
+                self.root_palette = None;
+            }
+            return;
+        }
+        let slot = (id.0 - 1) as usize;
+        while self.scoped_palettes.len() <= slot {
+            let gap_id = TokenPaletteId((self.scoped_palettes.len() as u32) + 1);
+            self.scoped_palettes.push(TokenPalette {
+                id: gap_id,
+                parent: None,
+                epoch: 0,
+                colors: [ColorRgba::TRANSPARENT; SEMANTIC_COLOR_COUNT],
+                attr_id: String::new(),
+                live: false,
+            });
+        }
+        let entry = &mut self.scoped_palettes[slot];
+        entry.id = id;
+        entry.parent = parent;
+        entry.epoch = self.epoch;
+        entry.live = live;
+        if live {
+            if let Some(colors) = colors {
+                entry.colors = colors;
+            }
+            entry.attr_id = attr_id;
+        } else {
+            entry.attr_id.clear();
+        }
+    }
+
+    /// Replaces all node -> scoped-palette bindings on a wire replica store, invoking `on_changed`
+    /// for every added, updated, or removed anchor node.
+    pub(crate) fn replace_node_scopes_replica(
+        &mut self,
+        next: &[(NodeId, TokenPaletteId)],
+        mut on_changed: impl FnMut(NodeId),
+    ) {
+        // Touch previously bound nodes that are removed or rebound.
+        for (old_id, &old_pid) in self.node_scopes.iter() {
+            let kept_same = next
+                .iter()
+                .any(|&(nid, pid)| nid == old_id && !pid.is_root() && pid == old_pid);
+            if !kept_same {
+                on_changed(old_id);
+            }
+        }
+        // Touch newly added nodes.
+        for &(nid, pid) in next {
+            if !pid.is_root() && self.node_scopes.get(nid).copied() != Some(pid) {
+                on_changed(nid);
+            }
+        }
+        self.node_scopes.clear();
+        self.scoped_node_count = 0;
+        for &(nid, pid) in next {
+            if !pid.is_root() && self.node_scopes.insert(nid, pid).is_none() {
+                self.scoped_node_count += 1;
+            }
+        }
+        self.scope_epoch = self.scope_epoch.wrapping_add(1).max(1);
+        self.dirty = true;
     }
 
     /// Removes all token metadata associated with a freed `node`.
@@ -428,5 +549,38 @@ impl TxCore<'_> {
     #[inline]
     pub fn clear_semantic_colors(&mut self, node: NodeId) {
         self.set_semantic_colors(node, SemanticColorBindings::EMPTY);
+    }
+
+    /// Mirrors an exact sender-assigned palette slot onto a wire replica store.
+    pub(crate) fn sync_token_palette_replica(
+        &mut self,
+        id: TokenPaletteId,
+        parent: Option<TokenPaletteId>,
+        colors: Option<[ColorRgba; SEMANTIC_COLOR_COUNT]>,
+        attr_id: String,
+        live: bool,
+    ) {
+        self.store
+            .tokens
+            .sync_palette_replica(id, parent, colors, attr_id, live);
+    }
+
+    /// Replaces all node -> scoped-palette anchor bindings on a wire replica store.
+    pub(crate) fn replace_node_token_scopes_replica(&mut self, next: &[(NodeId, TokenPaletteId)]) {
+        let NodeStore {
+            tokens,
+            nodes,
+            touched,
+            ..
+        } = &mut *self.store;
+        tokens.replace_node_scopes_replica(next, |id| {
+            let idx = id.node_index();
+            if let Some(row) = nodes.get_mut(idx)
+                && (row.flags & crate::store::LIVE) != 0
+                && row.generation == id.generation()
+            {
+                touch(row, touched, idx, effect::PAINT);
+            }
+        });
     }
 }

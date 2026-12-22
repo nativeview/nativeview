@@ -72,7 +72,7 @@ fn node_has_table_bit(view: &NvSceneView, id: NodeId, slot: TableSlot) -> bool {
     (row.table_set[s >> 5] & (1u32 << (s & 31))) != 0
 }
 
-fn read_table_words<T: NvTable>(view: &NvSceneView, id: NodeId) -> Option<&[u32]> {
+pub(super) fn read_table_words<T: NvTable>(view: &NvSceneView, id: NodeId) -> Option<&[u32]> {
     if !node_has_table_bit(view, id, T::slot()) {
         return None;
     }

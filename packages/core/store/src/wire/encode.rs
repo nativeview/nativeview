@@ -4,7 +4,7 @@ use nativeview_abi::table::{table_flags, MAX_TABLE_SLOTS};
 use rustc_hash::FxHashMap;
 
 use crate::changes::ChangeSet;
-use crate::id::ResourceId;
+use crate::id::{NodeId, ResourceId};
 use crate::resource::words_as_le_bytes;
 use crate::span_pool::StrSpan;
 use crate::store::NodeStore;
@@ -107,6 +107,9 @@ pub fn encode_declare_table_entry(
 #[derive(Debug, Default, Clone)]
 pub struct WireEncoder {
     declared: u128,
+    last_token_epoch: u64,
+    last_token_scope_epoch: u64,
+    bindings_scratch: Vec<NodeId>,
     topo_state: FxHashMap<ResourceId, u8>,
     topo_out: Vec<ResourceId>,
     topo_stack: Vec<(ResourceId, usize)>,
@@ -162,6 +165,8 @@ impl WireEncoder {
     /// Forgets declared tables (e.g. after the receiver restarted).
     pub fn reset(&mut self) {
         self.declared = 0;
+        self.last_token_epoch = 0;
+        self.last_token_scope_epoch = 0;
     }
 
     /// Appends a self-contained `NV02` keyframe (`frame = 1`, `DeclareTables` + all live nodes,
@@ -206,6 +211,9 @@ impl WireEncoder {
             changes.created.push(id);
             if !store.children(id).is_empty() {
                 changes.children.push(id);
+            }
+            if store.tokens().bindings(id).is_some() {
+                changes.token_bindings_dirty.push(id);
             }
         }
 
@@ -473,6 +481,16 @@ impl WireEncoder {
             }
             w.end();
         }
+
+        super::tokens::encode_tokens(
+            store,
+            changes,
+            &mut self.last_token_epoch,
+            &mut self.last_token_scope_epoch,
+            &mut self.bindings_scratch,
+            w.out,
+            &mut w.ops,
+        );
 
         w.list(Op::RemoveNodes, 0, changes.removed.iter().map(|n| n.raw()));
         w.list(
