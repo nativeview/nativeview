@@ -119,7 +119,7 @@ All examples in this file are verified mechanically by `packages/core/style-synt
 
 `starting:*` utilities are written as the node's `nv.motion` starting pose: a node created with that style shows the pose on its first frame and transitions to its authored values (CSS `@starting-style` on the Web), with no `trigger_enter` call. The starting channels also add their `opacity` / `transform` transitions automatically.
 
-Motion utilities (`transition-*`, `duration-*`, `delay-*`, `ease-*`, `animate-*`) apply unconditionally or under any supported variant — including state (`hover:transition-colors`, `hover:animate-pulse`, `data-[state=open]:duration-300`), viewport (`md:duration-300`), container (`@md/card:transition-transform`), compound (`md:hover:transition-colors`), media (`motion-reduce:animate-none`, `motion-safe:animate-bounce`), and theme/environment (`dark:`, `ios:`, `rtl:`) guards. Conditional motion utilities lower into table-generic `nv.motion` `RowPatch` operations inside `StyleRules` (emitting CSS `transition`/`animation` + `@keyframes` on Web and cascading zero-alloc via `StyleCascade::resolve_table::<Motion>` on native/Skia).
+Motion utilities (`transition-*`, `duration-*`, `delay-*`, `ease-*`, `animate-*`) work both unconditionally and under any variant — including state (`hover:transition-colors`, `hover:animate-pulse`, `data-[state=open]:duration-300`), viewport (`md:duration-300`), container (`@md/card:transition-transform`), compound (`md:hover:transition-colors`), media (`motion-reduce:animate-none`, `motion-safe:animate-bounce`), and theme/environment (`dark:`, `ios:`, `rtl:`) guards. When `nativeview-motion` is installed, conditional transitions and animations emit CSS `transition`/`animation` + `@keyframes` on Web and animate natively on Skia and desktop/mobile hosts.
 
 ---
 
@@ -157,7 +157,7 @@ Variants compose left-to-right before the final utility token.
 | :--- | :--- |
 | Live interactive states | `hover:bg-accent` `focus:outline-2` `focus-visible:ring-2` `focus-within:border-primary` `active:scale-95` `disabled:opacity-50` `drag-over:border-primary` |
 | Semantic UI / ARIA / `data-*` | `open:bg-accent` `data-[state=open]:border-primary` `data-[active]:bg-accent` `aria-expanded:rotate-180` `checked:bg-primary` `aria-checked:bg-primary` `data-[state=checked]:bg-primary` `indeterminate:bg-primary` `selected:bg-accent` `aria-selected:font-semibold` `invalid:border-destructive` `aria-invalid:ring-destructive` `read-only:opacity-70` `aria-readonly:opacity-70` `aria-pressed:bg-accent` `aria-busy:opacity-60` `aria-required:border-primary` `aria-current:font-semibold` `aria-haspopup:border-border` `aria-disabled:opacity-50` |
-| Ancestor group states | `group-hover:text-primary` `group-focus:underline` `group-focus-visible:ring-2` `group-focus-within:border-primary` `group-active:scale-95` `group-open:rotate-90` `group-checked:bg-primary` `group-selected:font-semibold` `group-data-[state=open]:rotate-90` `group-aria-expanded:rotate-90` `group-disabled:opacity-50` `group-hover/card:text-primary` `group-data-[state=open]/menu:opacity-100` |
+| Ancestor group states | `group-hover:text-primary` `group-focus:underline` `group-focus-visible:ring-2` `group-focus-within:border-primary` `group-active:scale-95` `group-open:rotate-90` `group-checked:bg-primary` `group-selected:font-semibold` `group-aria-expanded:rotate-90` `group-disabled:opacity-50` `group-hover/card:text-primary` `group-open/menu:opacity-100` |
 | Preceding-sibling peer states | `peer-hover:text-primary` `peer-focus:underline` `peer-focus-visible:ring-2` `peer-checked:bg-primary` `peer-invalid:border-destructive` `peer-disabled:opacity-50` `peer-open:rotate-90` `peer-checked/toggle:bg-primary` `peer-hover/row:bg-accent` |
 | Bounded child `:has(...)` | `has-[:checked]:border-primary` `has-[:focus]:ring-2` `has-[:hover]:bg-accent` `has-[:disabled]:opacity-50` `has-[aria-invalid]:border-destructive` `has-[data-state=open]:border-primary` `has-[>:checked]:bg-accent` |
 | Color scheme & contrast | `dark:bg-card` `light:bg-white` `hc:border-2` `high-contrast:border-border-strong` |
@@ -167,6 +167,8 @@ Variants compose left-to-right before the final utility token.
 | Platform selectors | `ios:pt-safe` `android:pb-safe` `macos:px-4` `windows:rounded-sm` `linux:px-4` `web:cursor-pointer` `desktop:text-sm` `mobile:text-base` `tv:p-8` |
 | Environment, print & accessibility | `rtl:text-right` `ltr:text-left` `print:hidden` `not-print:flex` `portrait:flex-col` `landscape:flex-row` `contrast-more:border-2` `contrast-less:opacity-80` `forced-colors:outline-2` `motion-reduce:transition-none` `motion-safe:transition-colors` `pointer-coarse:min-h-11` `pointer-fine:min-h-8` |
 | Entry transition (`@starting-style`) | `starting:opacity-0` `starting:scale-95` |
+
+Note: `data-[key=val]:` and `data-[key]:` match attributes attached via `.data_attr(key, val)` / `.data_flag(key)` (not ARIA disclosure state); use `open:`, `aria-expanded:`, `group-open:`, or `peer-open:` for semantic open/expanded state.
 
 ### Composed Utility Example
 

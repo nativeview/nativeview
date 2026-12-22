@@ -305,6 +305,32 @@ mod diagnostic_tests {
                 && conflicting_groups.contains("conflicting `group` scopes"),
             "got: {conflicting_groups}"
         );
+
+        // Important 6: stacked `has-[...]:has-[...]` is rejected instead of silently merging.
+        let stacked_has = tw::expand_tw(quote! { "has-[:checked]:has-[:focus]:bg-primary" }).to_string();
+        assert!(
+            stacked_has.contains("compile_error") && stacked_has.contains("at most one `has-[...]`"),
+            "got: {stacked_has}"
+        );
+
+        // Important 10a: `max-[0px]` and `@max-[0px]` are impossible (never emit a `[0, 1)` rule).
+        for zero_max in [quote! { "max-[0px]:hidden" }, quote! { "@max-[0px]:hidden" }] {
+            let out = tw::expand_tw(zero_max).to_string();
+            assert!(
+                !out.contains("compile_error") && !out.contains("when_with"),
+                "max-[0px] must be treated as impossible and emit no rule, got: {out}"
+            );
+        }
+
+        // Important 9: `css_theme!` validates `@custom-variant` conditions at compile time.
+        let bad_cv = css_theme::expand_css_theme(quote! {
+            "@custom-variant bogus (&:md); :root { --primary: #2563eb; }"
+        })
+        .to_string();
+        assert!(
+            bad_cv.contains("compile_error") && bad_cv.contains("unsupported `@custom-variant"),
+            "got: {bad_cv}"
+        );
     }
 
     #[test]

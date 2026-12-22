@@ -102,6 +102,35 @@ fn write_anchor_fields(
     }
 }
 
+/// Reads `node`'s existing [`nativeview_tables::rules::NodeSelectors`] into an owned builder for
+/// partial field merge/clear when granular `OVERRIDE_{DATA_ATTRS,GROUP_NAME,PEER_NAME}` bits are set.
+pub(crate) fn read_node_selectors(
+    tx: &Transaction<'_>,
+    node: NodeId,
+) -> nativeview_tables::rules::NodeSelectors {
+    let mut out = nativeview_tables::rules::NodeSelectors::new();
+    let Some(existing) = tx
+        .store()
+        .try_row::<Responsive>(node)
+        .and_then(|r| tx.store().resource::<nativeview_tables::rules::NodeSelectors>(r.selector_meta()))
+    else {
+        return out;
+    };
+    if let Some(g) = existing.group_name() {
+        out.group_name = Some(std::sync::Arc::from(g));
+    }
+    if let Some(p) = existing.peer_name() {
+        out.peer_name = Some(std::sync::Arc::from(p));
+    }
+    for a in existing.iter_attrs() {
+        out.data_attrs.push(match a.value {
+            Some((_, v)) => nativeview_tables::rules::AttrMatch::equals(a.key, v),
+            None => nativeview_tables::rules::AttrMatch::exists(a.key),
+        });
+    }
+    out
+}
+
 impl TypedStyle {
     #[inline(never)]
     pub(super) fn apply_visual_extras_initial(
@@ -266,40 +295,24 @@ impl TypedStyle {
                 .show_on_env(env);
         }
         if let Some(meta) = ex.and_then(|e| e.selector_meta.as_deref()) {
-            if overrides.is_none_or(|o| o.extra & crate::OVERRIDE_SELECTOR_META == 0) {
+            let ov_extra = overrides.map_or(0, |o| o.extra);
+            let sel_ov = ov_extra & crate::OVERRIDE_SELECTOR_META;
+            if sel_ov == 0 {
                 tx.edit::<Responsive>(node)
                     .selector_meta((!meta.is_empty()).then_some(meta));
-            } else if meta.group_name.is_some() || meta.peer_name.is_some() {
-                // Preserve standalone `NodeDataExt` `data-*` attributes while merging named
-                // `group/<name>` / `peer/<name>` authored via `.class(tw!("..."))` / `.style(...)`.
-                let mut merged = nativeview_tables::rules::NodeSelectors::new();
-                if let Some(existing) = tx
-                    .store()
-                    .try_row::<Responsive>(node)
-                    .and_then(|r| tx.store().resource::<nativeview_tables::rules::NodeSelectors>(r.selector_meta()))
-                {
-                    if let Some(g) = existing.group_name() {
-                        merged.group_name = Some(std::sync::Arc::from(g));
-                    }
-                    if let Some(p) = existing.peer_name() {
-                        merged.peer_name = Some(std::sync::Arc::from(p));
-                    }
-                    for a in existing.iter_attrs() {
-                        merged.data_attrs.push(match a.value {
-                            Some((_, v)) => nativeview_tables::rules::AttrMatch::equals(a.key, v),
-                            None => nativeview_tables::rules::AttrMatch::exists(a.key),
-                        });
-                    }
-                }
-                if merged.group_name.is_none() {
+            } else if sel_ov != crate::OVERRIDE_SELECTOR_META {
+                let mut merged = read_node_selectors(tx, node);
+                if (ov_extra & crate::OVERRIDE_GROUP_NAME) == 0 && meta.group_name.is_some() {
                     merged.group_name = meta.group_name.clone();
                 }
-                if merged.peer_name.is_none() {
+                if (ov_extra & crate::OVERRIDE_PEER_NAME) == 0 && meta.peer_name.is_some() {
                     merged.peer_name = meta.peer_name.clone();
                 }
-                if !merged.is_empty() {
-                    tx.edit::<Responsive>(node).selector_meta(Some(&merged));
+                if (ov_extra & crate::OVERRIDE_DATA_ATTRS) == 0 && !meta.data_attrs.is_empty() {
+                    merged.data_attrs.clone_from(&meta.data_attrs);
                 }
+                tx.edit::<Responsive>(node)
+                    .selector_meta((!merged.is_empty()).then_some(&merged));
             }
         }
     }

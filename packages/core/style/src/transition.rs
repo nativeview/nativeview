@@ -283,6 +283,17 @@ impl StyleExtension for MotionStyleSpec {
         if let Some(lower) = MOTION_PATCH_HOOK.get() {
             let base_spec = base.and_then(|b| b.as_any().downcast_ref::<Self>());
             lower(self, base_spec, patch, scope);
+        } else if !self.is_empty() {
+            #[cfg(debug_assertions)]
+            {
+                use std::sync::atomic::{AtomicBool, Ordering};
+                static WARNED: AtomicBool = AtomicBool::new(false);
+                if !WARNED.swap(true, Ordering::Relaxed) {
+                    eprintln!(
+                        "nativeview-style: conditional motion utility lowered without `nativeview-motion` hook registered; call `nativeview_motion::register_motion_style_hook()` or install `MotionDriver`/`MotionWebSystem`/`DeclarativeMotionTickHook`."
+                    );
+                }
+            }
         }
     }
 }

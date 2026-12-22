@@ -1,9 +1,12 @@
 //! Variant prefix parsers: static lookup, named `group`/`peer`, arbitrary `data-[*]`,
 //! bounded `has-[*]`, `@container`, breakpoints, and `@custom-variant` condition lowering.
 
-use crate::classes::parse_util::{
-    is_custom_var_ident, parse_strict_non_neg_f32, strip_bracket_prefix,
+use nativeview_tables::container::is_valid_container_name;
+use nativeview_tables::rules::{
+    is_valid_data_attr_key, is_valid_data_attr_val, is_valid_selector_ident,
 };
+
+use crate::classes::parse_util::{parse_strict_non_neg_f32, strip_bracket_prefix};
 use crate::classes::suggest::suggest_variant;
 use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
@@ -14,9 +17,6 @@ use super::{
     InteractiveVariant, ParsedVariant, PeerState, PeerVariant, PlatformVariant,
     SemanticStateVariant, Variant,
 };
-
-const MAX_DATA_KEY_LEN: usize = 64;
-const MAX_DATA_VAL_LEN: usize = 128;
 
 /// Classifies a non-parameterized, non-named variant prefix with zero heap allocations.
 pub fn classify_static_variant(raw: &str) -> Option<Variant> {
@@ -47,11 +47,7 @@ pub fn classify_static_variant(raw: &str) -> Option<Variant> {
         "group-focus-visible" => Variant::Group(GroupVariant::unnamed(GroupState::FocusVisible)),
         "group-focus-within" => Variant::Group(GroupVariant::unnamed(GroupState::FocusWithin)),
         "group-active" => Variant::Group(GroupVariant::unnamed(GroupState::Active)),
-        "group-open"
-        | "group-data-[state=open]"
-        | "group-data-[state=\"open\"]"
-        | "group-data-[state='open']"
-        | "group-aria-expanded" => Variant::Group(GroupVariant::unnamed(GroupState::Open)),
+        "group-open" | "group-aria-expanded" => Variant::Group(GroupVariant::unnamed(GroupState::Open)),
         "group-checked" | "group-aria-checked" => {
             Variant::Group(GroupVariant::unnamed(GroupState::Checked))
         }
@@ -83,11 +79,7 @@ pub fn classify_static_variant(raw: &str) -> Option<Variant> {
         "peer-disabled" | "peer-aria-disabled" => {
             Variant::Peer(PeerVariant::unnamed(PeerState::Disabled))
         }
-        "peer-open"
-        | "peer-aria-expanded"
-        | "peer-data-[state=open]"
-        | "peer-data-[state=\"open\"]"
-        | "peer-data-[state='open']" => Variant::Peer(PeerVariant::unnamed(PeerState::Open)),
+        "peer-open" | "peer-aria-expanded" => Variant::Peer(PeerVariant::unnamed(PeerState::Open)),
         // Color scheme & contrast
         "dark" => Variant::ColorScheme(ColorSchemeVariant::Dark),
         "light" => Variant::ColorScheme(ColorSchemeVariant::Light),
@@ -206,7 +198,26 @@ pub(crate) fn parse_variant_with_custom<S: AsRef<str>>(
         });
     }
 
-    // Named group variant: `group-hover/card`, `group-checked/row`, `group-data-[state=open]/menu`
+    // Explicitly reject `group-data-[...]` / `peer-data-[...]` so they never silently alias
+    // `InteractionState::OPEN` while `data-[state=open]:` matches `data_attr("state", "open")`.
+    if raw.starts_with("group-data-[") {
+        return Err(StyleSyntaxError::new(
+            span,
+            format!(
+                "`{raw}` is not supported; use `group-open:` / `group-aria-expanded:` for semantic open state or `data-[...]:` on the target node"
+            ),
+        ));
+    }
+    if raw.starts_with("peer-data-[") {
+        return Err(StyleSyntaxError::new(
+            span,
+            format!(
+                "`{raw}` is not supported; use `peer-open:` / `peer-aria-expanded:` for semantic open state or `data-[...]:` on the target node"
+            ),
+        ));
+    }
+
+    // Named group variant: `group-hover/card`, `group-checked/row`, `group-open/menu`
     if raw.starts_with("group-")
         && let Some((head, name)) = split_named_suffix(raw)
         && let Some(Variant::Group(mut g)) = classify_static_variant(head)
@@ -267,113 +278,7 @@ pub(crate) fn parse_variant_with_custom<S: AsRef<str>>(
     ))
 }
 
-/// Parses a Tailwind CSS v4 `@custom-variant <name> <condition>;` body into a typed [`Variant`].
-///
-/// Supports common selector and media conditions such as `(&:where([data-active]))`,
-/// `(&[data-state="open"])`, `(&:hover)`, `(&:focus-visible)`, `(&:is(.dark *))`,
-/// `(@media print)`, `(@media (prefers-contrast: more))`, and `(@media (orientation: landscape))`.
-pub fn parse_custom_variant_condition(condition: &str) -> Option<Variant> {
-    let mut s = condition.trim();
-    // Unwrap balanced outer `(...)`.
-    while let Some(inner) = s.strip_prefix('(').and_then(|x| x.strip_suffix(')')) {
-        s = inner.trim();
-    }
-    if let Some(media) = s.strip_prefix("@media").map(str::trim) {
-        return match media {
-            "print" => Some(Variant::Environment(EnvironmentVariant::Print)),
-            "not print" => Some(Variant::Environment(EnvironmentVariant::NotPrint)),
-            "(orientation: portrait)" | "(orientation:portrait)" => {
-                Some(Variant::Environment(EnvironmentVariant::Portrait))
-            }
-            "(orientation: landscape)" | "(orientation:landscape)" => {
-                Some(Variant::Environment(EnvironmentVariant::Landscape))
-            }
-            "(prefers-contrast: more)" | "(prefers-contrast:more)" => {
-                Some(Variant::Environment(EnvironmentVariant::ContrastMore))
-            }
-            "(prefers-contrast: less)" | "(prefers-contrast:less)" => {
-                Some(Variant::Environment(EnvironmentVariant::ContrastLess))
-            }
-            "(forced-colors: active)" | "(forced-colors:active)" => {
-                Some(Variant::Environment(EnvironmentVariant::ForcedColors))
-            }
-            "(prefers-reduced-motion: reduce)" | "(prefers-reduced-motion:reduce)" => {
-                Some(Variant::Environment(EnvironmentVariant::MotionReduce))
-            }
-            "(prefers-reduced-motion: no-preference)" | "(prefers-reduced-motion:no-preference)" => {
-                Some(Variant::Environment(EnvironmentVariant::MotionSafe))
-            }
-            "(pointer: coarse)" | "(pointer:coarse)" => {
-                Some(Variant::Environment(EnvironmentVariant::PointerCoarse))
-            }
-            "(pointer: fine)" | "(pointer:fine)" => {
-                Some(Variant::Environment(EnvironmentVariant::PointerFine))
-            }
-            _ => None,
-        };
-    }
-
-    let rest = s.strip_prefix('&').map(str::trim).unwrap_or(s);
-    // Unwrap `:where(...)` / `:is(...)` wrapper around the inner selector.
-    let inner = rest
-        .strip_prefix(":where(")
-        .or_else(|| rest.strip_prefix(":is("))
-        .and_then(|x| x.strip_suffix(')'))
-        .map(str::trim)
-        .unwrap_or(rest);
-
-    if inner == ".dark *" || inner == ".dark, .dark *" || inner == ".dark,.dark *" {
-        return Some(Variant::ColorScheme(ColorSchemeVariant::Dark));
-    }
-    if inner == ".light *" || inner == ".light, .light *" || inner == ".light,.light *" {
-        return Some(Variant::ColorScheme(ColorSchemeVariant::Light));
-    }
-    if let Some(bracketed) = inner.strip_prefix('[').and_then(|x| x.strip_suffix(']')) {
-        let trimmed = bracketed.trim();
-        if let Some(data_body) = trimmed.strip_prefix("data-") {
-            return parse_data_attr_inner(data_body, condition, ByteSpan::new(0, condition.len()))
-                .ok()
-                .map(Variant::DataAttr);
-        }
-        if let Some(st) = classify_aria_attr_as_variant(trimmed) {
-            return Some(st);
-        }
-    }
-    if let Some(pseudo) = inner.strip_prefix(':') {
-        return classify_static_variant(pseudo);
-    }
-    None
-}
-
-fn classify_aria_attr_as_variant(trimmed: &str) -> Option<Variant> {
-    let (key, val) = match trimmed.split_once('=') {
-        Some((k, v)) => (k.trim(), Some(strip_matching_quotes(v.trim()))),
-        None => (trimmed, None),
-    };
-    if let Some(v) = val
-        && v != "true"
-        && key != "aria-current"
-        && key != "aria-haspopup"
-    {
-        return None;
-    }
-    match key {
-        "aria-expanded" => Some(Variant::SemanticState(SemanticStateVariant::Open)),
-        "aria-checked" => Some(Variant::SemanticState(SemanticStateVariant::Checked)),
-        "aria-selected" => Some(Variant::SemanticState(SemanticStateVariant::Selected)),
-        "aria-invalid" => Some(Variant::SemanticState(SemanticStateVariant::Invalid)),
-        "aria-readonly" => Some(Variant::SemanticState(SemanticStateVariant::ReadOnly)),
-        "aria-pressed" => Some(Variant::SemanticState(SemanticStateVariant::Pressed)),
-        "aria-busy" => Some(Variant::SemanticState(SemanticStateVariant::Busy)),
-        "aria-required" => Some(Variant::SemanticState(SemanticStateVariant::Required)),
-        "aria-current" => Some(Variant::SemanticState(SemanticStateVariant::Current)),
-        "aria-haspopup" => Some(Variant::SemanticState(SemanticStateVariant::HasPopup)),
-        "aria-disabled" => Some(Variant::Interactive(InteractiveVariant::Disabled)),
-        _ => None,
-    }
-}
-
-fn parse_data_attr_inner(
+pub(super) fn parse_data_attr_inner(
     inner: &str,
     full: &str,
     span: ByteSpan,
@@ -389,16 +294,16 @@ fn parse_data_attr_inner(
         Some((k, v)) => (k.trim(), Some(strip_matching_quotes(v.trim()))),
         None => (trimmed, None),
     };
-    if !is_valid_data_key(raw_key) {
+    if !is_valid_data_attr_key(raw_key) {
         return Err(StyleSyntaxError::new(
             span,
             format!(
-                "invalid `data-*` attribute key `{raw_key}` in `{full}` (expected lowercase `[a-z0-9_-]`, 1..={MAX_DATA_KEY_LEN} chars)"
+                "invalid `data-*` attribute key `{raw_key}` in `{full}` (expected 1..=64 lowercase `[a-z0-9_-]` starting with `[a-z]`, excluding reserved `nv`/`nv-*`)"
             ),
         ));
     }
     if let Some(val) = raw_val
-        && !is_valid_data_val(val)
+        && !is_valid_data_attr_val(val)
     {
         return Err(StyleSyntaxError::new(
             span,
@@ -506,7 +411,7 @@ fn parse_container_variant(
         None => (rest, None),
     };
     if let Some(name) = name_opt
-        && !is_valid_scope_name(name)
+        && !is_valid_container_name(name)
     {
         return Err(StyleSyntaxError::new(
             span,
@@ -583,7 +488,7 @@ fn split_named_suffix(s: &str) -> Option<(&str, &str)> {
     None
 }
 
-fn strip_matching_quotes(s: &str) -> &str {
+pub(super) fn strip_matching_quotes(s: &str) -> &str {
     if s.len() >= 2
         && ((s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')))
     {
@@ -594,23 +499,8 @@ fn strip_matching_quotes(s: &str) -> &str {
 }
 
 #[inline]
-fn is_valid_data_key(key: &str) -> bool {
-    !key.is_empty()
-        && key.len() <= MAX_DATA_KEY_LEN
-        && key
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
-}
-
-#[inline]
-fn is_valid_data_val(val: &str) -> bool {
-    val.len() <= MAX_DATA_VAL_LEN
-        && !val.bytes().any(|b| b == 0 || b == b'\n' || b == b'\r')
-}
-
-#[inline]
 pub(crate) fn is_valid_scope_name(name: &str) -> bool {
-    is_custom_var_ident(name)
+    is_valid_selector_ident(name)
 }
 
 fn parse_px_or_rem(raw: &str) -> Option<f32> {

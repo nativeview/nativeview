@@ -151,6 +151,15 @@ fn compile_css_theme_str(
     }
 
     for cv in &sheet.custom_variants {
+        if nativeview_style_syntax::parse_custom_variant_condition(&cv.condition).is_none() {
+            return Err(syn::Error::new(
+                span,
+                format!(
+                    "unsupported `@custom-variant {} {}` condition (expected e.g. `(&:hover)`, `(&:where([data-active]))`, `(&:is(.dark *))`, or `(@media print)`)",
+                    cv.name, cv.condition
+                ),
+            ));
+        }
         let name = &cv.name;
         let cond = &cv.condition;
         extra_calls.push(quote! { .with_custom_variant(#name, #cond) });

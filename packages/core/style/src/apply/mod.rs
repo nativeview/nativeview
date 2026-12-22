@@ -3,6 +3,7 @@
 //! static-only bundles never link diff comparisons or unused rule/grid lowering.
 
 pub(crate) mod extras;
+pub(crate) use extras::read_node_selectors;
 mod hooks;
 
 use nativeview_store::{Length, NodeId, Rgba, Transaction};

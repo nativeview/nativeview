@@ -142,7 +142,7 @@ fn colons_inside_brackets_never_split_variants_and_checklist_stacks_parse() {
     let src = "dark:md:group-hover:bg-primary/80 @md/sidebar:grid-cols-3 @min-[420px]/sidebar:grid-cols-4 \
         max-md:hidden min-[500px]:flex-row ios:pt-safe android:pb-kb focus-visible:ring-2 \
         data-[state=open]:rotate-90 data-[state=\"open\"]:bg-primary data-[state='open']:bg-accent \
-        group-data-[state=open]:rotate-90 aria-expanded:rotate-180 \
+        group-open:rotate-90 aria-expanded:rotate-180 \
         starting:opacity-0 starting:scale-95 uppercase lowercase capitalize normal-case \
         bg-[color:oklch(0.65_0.22_260)] bg-[color-mix(in_oklch,_var(--my\\_color)_80%,_transparent)]";
     let parsed = parse_classes(src).expect("all checklist stacks must parse");

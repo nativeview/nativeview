@@ -107,7 +107,7 @@ fn group_color_scheme_platform_and_environment_variants() {
             Variant::Group(GroupVariant::unnamed(GroupState::Open)),
         ),
         (
-            "group-data-[state=open]:hidden",
+            "group-aria-expanded:hidden",
             Variant::Group(GroupVariant::unnamed(GroupState::Open)),
         ),
         (
@@ -424,5 +424,55 @@ fn s2_expanded_selectors_media_peer_data_has_container_and_custom_variants() {
     assert_eq!(
         resolved.classes[1].variants[0].kind,
         Variant::Environment(EnvironmentVariant::Print)
+    );
+}
+
+#[test]
+fn review_regressions_validators_group_data_and_custom_variant_parsing() {
+    use nativeview_style_syntax::parse_custom_variant_condition;
+    // Blocker 2: strict parity with `tables/rules/wire.rs` validators at parse time.
+    for bad in [
+        "data-[nv]:hidden",
+        "data-[nv-id=1]:hidden",
+        "data-[1bad]:hidden",
+        "data-[-bad]:hidden",
+        "data-[_bad]:hidden",
+        "data-[key=a\tb]:hidden",
+        "group/1bad:hidden",
+        "group/--bad:hidden",
+        "group/-1:hidden",
+        "group-hover/1bad:hidden",
+        "peer-checked/--bad:hidden",
+    ] {
+        assert!(parse_classes(bad).is_err(), "must reject invalid selector `{bad}`");
+    }
+    let long_ident = "a".repeat(65);
+    assert!(parse_classes(&format!("data-[{long_ident}]:hidden")).is_err());
+    assert!(parse_classes(&format!("group-hover/{long_ident}:hidden")).is_err());
+    let long_val = "x".repeat(129);
+    assert!(parse_classes(&format!("data-[state={long_val}]:hidden")).is_err());
+
+    // Important 7: `group-data-[*]` and `peer-data-[*]` are rejected cleanly (never silently alias OPEN).
+    let g_err = parse_classes("group-data-[state=open]:hidden").unwrap_err();
+    assert!(g_err.message.contains("group-open:"), "unexpected diagnostic: {g_err}");
+    let p_err = parse_classes("peer-data-[state=open]:hidden").unwrap_err();
+    assert!(p_err.message.contains("peer-open:"), "unexpected diagnostic: {p_err}");
+
+    // Important 9: balanced outer paren unwrapping + strict CSS pseudo-class lookup.
+    assert!(
+        parse_custom_variant_condition("((orientation: portrait) and (pointer: coarse))").is_none(),
+        "compound media inside outer parens must not be mangled into a bogus match"
+    );
+    assert!(parse_custom_variant_condition("(&:md)").is_none(), "must reject breakpoint &:md");
+    assert!(parse_custom_variant_condition("(&:ios)").is_none(), "must reject platform &:ios");
+    assert!(parse_custom_variant_condition("(&:print)").is_none(), "must reject media &:print");
+    assert!(parse_custom_variant_condition("(&:dark)").is_none(), "must reject &:dark");
+    assert_eq!(
+        parse_custom_variant_condition("(&:hover)"),
+        Some(Variant::Interactive(InteractiveVariant::Hover))
+    );
+    assert_eq!(
+        parse_custom_variant_condition("(&:where(:focus-visible))"),
+        Some(Variant::Interactive(InteractiveVariant::FocusVisible))
     );
 }

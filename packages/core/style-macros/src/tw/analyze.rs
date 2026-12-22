@@ -385,47 +385,31 @@ impl ClassifiedVariants {
             value: a.value.clone(),
         });
 
-        match &mut self.has_child {
-            None => {
-                self.has_child = Some(HasChildSpec {
-                    direct_only: hv.direct_only,
-                    states: state_flag.into_iter().collect(),
-                    attr,
-                });
-            }
-            Some(existing) => {
-                if existing.direct_only != hv.direct_only {
-                    return Err(syn::Error::new(
-                        span,
-                        "cannot combine direct (`has-[> ...]`) and descendant (`has-[...]`) predicates on a single utility class",
-                    ));
-                }
-                if let Some(f) = state_flag
-                    && !existing.states.contains(&f)
-                {
-                    existing.states.push(f);
-                }
-                if let Some(a) = attr {
-                    if existing.attr.as_ref().is_some_and(|prev| prev != &a) {
-                        return Err(syn::Error::new(
-                            span,
-                            "at most one `data-*` attribute matcher is supported inside `has-[...]` on a single utility class",
-                        ));
-                    }
-                    existing.attr = Some(a);
-                }
-            }
+        if self.has_child.is_some() {
+            return Err(syn::Error::new(
+                span,
+                "at most one `has-[...]` variant is supported per utility class; split into separate utilities",
+            ));
         }
+        self.has_child = Some(HasChildSpec {
+            direct_only: hv.direct_only,
+            states: state_flag.into_iter().collect(),
+            attr,
+        });
         Ok(())
     }
 
     fn push_container(&mut self, cv: &ContainerVariant, span: Span) -> syn::Result<()> {
         match cv {
             ContainerVariant::Size { query, name } => {
-                let atom = self.find_or_push_container(name.as_deref(), span)?;
                 let px = px_to_u16(query.width_px());
+                if query.is_max() && px == 0 {
+                    self.impossible = true;
+                    return Ok(());
+                }
+                let atom = self.find_or_push_container(name.as_deref(), span)?;
                 if query.is_max() {
-                    let bound = px.saturating_sub(1);
+                    let bound = px - 1;
                     atom.max_px = Some(atom.max_px.map_or(bound, |prev| prev.min(bound)));
                 } else {
                     atom.min_px = Some(atom.min_px.map_or(px, |prev| prev.max(px)));
@@ -514,7 +498,11 @@ fn px_to_u16(px: f32) -> u16 {
 fn apply_breakpoint(out: &mut ClassifiedVariants, bp: BreakpointVariant) {
     let px = px_to_u16(bp.width_px());
     if bp.is_max() {
-        let bound = px.saturating_sub(1);
+        if px == 0 {
+            out.impossible = true;
+            return;
+        }
+        let bound = px - 1;
         out.media_max_px = Some(out.media_max_px.map_or(bound, |prev| prev.min(bound)));
     } else {
         out.media_min_px = Some(out.media_min_px.map_or(px, |prev| prev.max(px)));

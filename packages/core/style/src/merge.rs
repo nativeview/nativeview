@@ -322,7 +322,13 @@ impl TypedStyle {
                     let dm = Arc::make_mut(dm);
                     if let Some(ref g) = om.group_name { dm.group_name = Some(Arc::clone(g)); }
                     if let Some(ref p) = om.peer_name { dm.peer_name = Some(Arc::clone(p)); }
-                    dm.data_attrs.extend(om.data_attrs.iter().cloned());
+                    for attr in &om.data_attrs {
+                        if let Some(slot) = dm.data_attrs.iter_mut().find(|a| a.key.as_ref() == attr.key.as_ref()) {
+                            *slot = attr.clone();
+                        } else {
+                            dm.data_attrs.push(attr.clone());
+                        }
+                    }
                 }
             }
         }

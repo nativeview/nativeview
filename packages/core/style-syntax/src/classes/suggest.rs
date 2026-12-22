@@ -44,7 +44,6 @@ pub const KNOWN_VARIANTS: &[&str] = &[
     "group-checked",
     "group-selected",
     "group-invalid",
-    "group-data-[state=open]",
     "group-disabled",
     // Preceding-sibling peer states
     "peer-hover",

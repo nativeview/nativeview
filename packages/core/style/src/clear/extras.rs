@@ -213,16 +213,39 @@ impl TypedStyle {
             && next.is_none_or(|n| n.style_rules().is_empty());
         let drop_cname = extra.container_name.is_some()
             && next_ex.is_none_or(|n| n.container_name.is_none());
-        let drop_meta = (ov_extra & OVERRIDE_SELECTOR_META == 0)
+        let drop_meta_full = (ov_extra & OVERRIDE_SELECTOR_META == 0)
             && extra.selector_meta.is_some()
             && next_ex.is_none_or(|n| n.selector_meta.is_none());
-        if drop_show || drop_rules || drop_cname || drop_meta {
+        if drop_show || drop_rules || drop_cname || drop_meta_full {
             let mut row = tx.edit::<Responsive>(node);
             if drop_show { row = row.show_on_widths(0).show_on_env(0); }
             if drop_rules { row = row.style_rules(None); }
             if drop_cname { row = row.container_name(""); }
-            if drop_meta { row = row.selector_meta(None); }
+            if drop_meta_full { row = row.selector_meta(None); }
             let _ = row;
+        }
+        if !drop_meta_full
+            && (ov_extra & OVERRIDE_SELECTOR_META) != OVERRIDE_SELECTOR_META
+            && let Some(prev_meta) = extra.selector_meta.as_deref()
+        {
+            let next_meta = next_ex.and_then(|n| n.selector_meta.as_deref());
+            let clear_group = (ov_extra & crate::OVERRIDE_GROUP_NAME == 0)
+                && prev_meta.group_name.is_some()
+                && next_meta.is_none_or(|n| n.group_name.is_none());
+            let clear_peer = (ov_extra & crate::OVERRIDE_PEER_NAME == 0)
+                && prev_meta.peer_name.is_some()
+                && next_meta.is_none_or(|n| n.peer_name.is_none());
+            let clear_attrs = (ov_extra & crate::OVERRIDE_DATA_ATTRS == 0)
+                && !prev_meta.data_attrs.is_empty()
+                && next_meta.is_none_or(|n| n.data_attrs.is_empty());
+            if clear_group || clear_peer || clear_attrs {
+                let mut cur = crate::apply::read_node_selectors(tx, node);
+                if clear_group { cur.group_name = None; }
+                if clear_peer { cur.peer_name = None; }
+                if clear_attrs { cur.data_attrs.clear(); }
+                tx.edit::<Responsive>(node)
+                    .selector_meta((!cur.is_empty()).then_some(&cur));
+            }
         }
         if let Some(ref a) = extra.anchor {
             let allow_decl = (ov_extra & crate::OVERRIDE_ANCHOR_DECL) == 0;

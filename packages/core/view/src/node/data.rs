@@ -4,8 +4,11 @@
 use std::sync::Arc;
 
 use nativeview_store::{NodeId, Transaction};
-use nativeview_style::OVERRIDE_SELECTOR_META;
-use nativeview_tables::rules::{AttrMatch, NodeSelectors};
+use nativeview_style::{OVERRIDE_DATA_ATTRS, OVERRIDE_GROUP_NAME, OVERRIDE_PEER_NAME};
+use nativeview_tables::rules::{
+    is_valid_data_attr_key, is_valid_data_attr_val, is_valid_selector_ident, AttrMatch,
+    NodeSelectors,
+};
 use nativeview_tables::tables::{Interaction, Responsive};
 
 use super::{ElementCore, LeafNode, Node, TextView};
@@ -35,6 +38,9 @@ fn read_existing_selectors(tx: &Transaction<'_>, node: NodeId) -> NodeSelectors 
 }
 
 fn upsert_data_attr(tx: &mut Transaction<'_>, node: NodeId, key: &str, value: Option<&str>) {
+    if !is_valid_data_attr_key(key) || value.is_some_and(|v| !is_valid_data_attr_val(v)) {
+        return;
+    }
     let mut sel = read_existing_selectors(tx, node);
     let next = match value {
         Some(v) => AttrMatch::equals(key, v),
@@ -50,6 +56,9 @@ fn upsert_data_attr(tx: &mut Transaction<'_>, node: NodeId, key: &str, value: Op
 
 fn set_group_name(tx: &mut Transaction<'_>, node: NodeId, name: &str) {
     tx.edit::<Interaction>(node).is_group(true);
+    if !is_valid_selector_ident(name) {
+        return;
+    }
     let mut sel = read_existing_selectors(tx, node);
     sel.group_name = Some(Arc::from(name));
     tx.edit::<Responsive>(node).selector_meta(Some(&sel));
@@ -57,6 +66,9 @@ fn set_group_name(tx: &mut Transaction<'_>, node: NodeId, name: &str) {
 
 fn set_peer_name(tx: &mut Transaction<'_>, node: NodeId, name: &str) {
     tx.edit::<Interaction>(node).is_peer(true);
+    if !is_valid_selector_ident(name) {
+        return;
+    }
     let mut sel = read_existing_selectors(tx, node);
     sel.peer_name = Some(Arc::from(name));
     tx.edit::<Responsive>(node).selector_meta(Some(&sel));
@@ -64,21 +76,21 @@ fn set_peer_name(tx: &mut Transaction<'_>, node: NodeId, name: &str) {
 
 impl ElementCore {
     pub(crate) fn push_data_attr(&mut self, key: Arc<str>, value: Option<Arc<str>>) {
-        self.override_mask.extra |= OVERRIDE_SELECTOR_META;
+        self.override_mask.extra |= OVERRIDE_DATA_ATTRS;
         self.push_static_mod(crate::modifier::table_fn(move |tx, node| {
             upsert_data_attr(tx, node, &key, value.as_deref());
         }));
     }
 
     pub(crate) fn push_group_named(&mut self, name: Arc<str>) {
-        self.override_mask.extra |= OVERRIDE_SELECTOR_META;
+        self.override_mask.extra |= OVERRIDE_GROUP_NAME;
         self.push_static_mod(crate::modifier::table_fn(move |tx, node| {
             set_group_name(tx, node, &name);
         }));
     }
 
     pub(crate) fn push_peer_named(&mut self, name: Arc<str>) {
-        self.override_mask.extra |= OVERRIDE_SELECTOR_META;
+        self.override_mask.extra |= OVERRIDE_PEER_NAME;
         self.push_static_mod(crate::modifier::table_fn(move |tx, node| {
             set_peer_name(tx, node, &name);
         }));
@@ -177,5 +189,60 @@ mod tests {
             attrs,
             vec![AttrMatch::equals("state", "open"), AttrMatch::exists("active")]
         );
+    }
+
+    #[test]
+    fn reactive_class_updates_and_clears_group_name_without_losing_data_attrs_and_ignores_invalid() {
+        use nativeview_reactive::LocalSignal;
+        use nativeview_style::{IntoStyleSpec, StyleSpec, TypedStyle};
+
+        let class_sig_h = std::rc::Rc::new(std::cell::RefCell::new(None::<LocalSignal<StyleSpec>>));
+        let h = std::rc::Rc::clone(&class_sig_h);
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let sig = LocalSignal::new(TypedStyle::new().group_named("card").into_style_spec());
+            *h.borrow_mut() = Some(sig);
+            Node::new()
+                .data_attr("state", "open")
+                .data_attr("nv-bad", "ignored")
+                .data_attr("bad\tval", "nope")
+                .class(sig)
+        });
+        surface.reconcile(FrameId(1));
+
+        let find_node = |store: &nativeview_store::NodeStore| {
+            store
+                .live_nodes()
+                .find(|&id| store.try_row::<Responsive>(id).is_some_and(|r| r.has_selector_meta()))
+                .expect("node with selector_meta")
+        };
+        let node = find_node(surface.store());
+        let sel1 = surface
+            .store()
+            .resource::<NodeSelectors>(surface.store().row::<Responsive>(node).selector_meta())
+            .expect("sel1");
+        assert_eq!(sel1.group_name(), Some("card"));
+        assert_eq!(sel1.iter_attrs().count(), 1, "invalid data attrs must not poison valid attrs");
+        assert_eq!(sel1.iter_attrs().next().unwrap().key, "state");
+
+        // Switch reactive class from `group/card` -> `group/row`: updates group_name while preserving data-state.
+        let sig = class_sig_h.borrow().unwrap();
+        surface.run_in_runtime(|| sig.set(TypedStyle::new().group_named("row").into_style_spec()));
+        surface.reconcile(FrameId(2));
+        let sel2 = surface
+            .store()
+            .resource::<NodeSelectors>(surface.store().row::<Responsive>(node).selector_meta())
+            .expect("sel2");
+        assert_eq!(sel2.group_name(), Some("row"));
+        assert_eq!(sel2.iter_attrs().next().unwrap().key, "state");
+
+        // Drop group_name from reactive class: clears group_name while keeping standalone data-state="open".
+        surface.run_in_runtime(|| sig.set(TypedStyle::new().into_style_spec()));
+        surface.reconcile(FrameId(3));
+        let sel3 = surface
+            .store()
+            .resource::<NodeSelectors>(surface.store().row::<Responsive>(node).selector_meta())
+            .expect("sel3");
+        assert_eq!(sel3.group_name(), None);
+        assert_eq!(sel3.iter_attrs().next().unwrap().key, "state");
     }
 }

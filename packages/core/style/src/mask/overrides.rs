@@ -54,8 +54,15 @@ pub const OVERRIDE_POINTER_EVENTS: u64 = 1 << 21;
 pub const OVERRIDE_STYLE_RULES: u64 = 1 << 22;
 /// Standalone modifier override bit for `Interaction::is_peer`.
 pub const OVERRIDE_IS_PEER: u64 = 1 << 23;
-/// Standalone modifier override bit for `Responsive::selector_meta`.
-pub const OVERRIDE_SELECTOR_META: u64 = 1 << 24;
+/// Standalone modifier override bit for `Responsive::selector_meta` `data-*` attributes.
+pub const OVERRIDE_DATA_ATTRS: u64 = 1 << 24;
+/// Standalone modifier override bit for `Responsive::selector_meta` named `group/<name>`.
+pub const OVERRIDE_GROUP_NAME: u64 = 1 << 42;
+/// Standalone modifier override bit for `Responsive::selector_meta` named `peer/<name>`.
+pub const OVERRIDE_PEER_NAME: u64 = 1 << 43;
+/// Combined override mask covering all `Responsive::selector_meta` sub-fields.
+pub const OVERRIDE_SELECTOR_META: u64 =
+    OVERRIDE_DATA_ATTRS | OVERRIDE_GROUP_NAME | OVERRIDE_PEER_NAME;
 /// Standalone modifier override bit for `Interaction::touch_action`.
 pub const OVERRIDE_TOUCH_ACTION: u64 = 1 << 25;
 /// Standalone modifier override bit for the four `Interaction::hit_outset_*` sides.

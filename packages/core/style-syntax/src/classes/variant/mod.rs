@@ -1,9 +1,11 @@
 //! Variant prefix AST and parser for Tailwind CSS v4 + Uniwind composable variant stacks.
 
+mod custom;
 mod parse;
 
+pub use custom::parse_custom_variant_condition;
 pub(crate) use parse::{is_valid_scope_name, parse_variant_with_custom};
-pub use parse::{classify_static_variant, parse_custom_variant_condition};
+pub use parse::classify_static_variant;
 
 use crate::span::ByteSpan;
 

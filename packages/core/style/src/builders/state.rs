@@ -37,6 +37,17 @@ macro_rules! state_rule_builders {
     };
 }
 
+fn upsert_style_data_attr(
+    attrs: &mut Vec<nativeview_tables::rules::AttrMatch>,
+    next: nativeview_tables::rules::AttrMatch,
+) {
+    if let Some(slot) = attrs.iter_mut().find(|a| a.key.as_ref() == next.key.as_ref()) {
+        *slot = next;
+    } else {
+        attrs.push(next);
+    }
+}
+
 impl TypedStyle {
     /// Marks this node as a `group` ancestor for descendant `group-*` state rules (`.group`).
     pub fn group(mut self) -> Self {
@@ -64,51 +75,71 @@ impl TypedStyle {
 
     /// Marks this node as a named group ancestor (`group/<name>`) alongside `.group`.
     pub fn group_named(mut self, name: impl Into<std::sync::Arc<str>>) -> Self {
+        let name: std::sync::Arc<str> = name.into();
         let extra = self.extra_mut();
         extra.is_group = Some(true);
-        let meta = extra
-            .selector_meta
-            .get_or_insert_with(|| std::sync::Arc::new(NodeSelectors::new()));
-        std::sync::Arc::make_mut(meta).group_name = Some(name.into());
+        if nativeview_tables::rules::is_valid_selector_ident(&name) {
+            let meta = extra
+                .selector_meta
+                .get_or_insert_with(|| std::sync::Arc::new(NodeSelectors::new()));
+            std::sync::Arc::make_mut(meta).group_name = Some(name);
+        }
         self
     }
 
     /// Marks this node as a named peer sibling (`peer/<name>`) alongside `.peer`.
     pub fn peer_named(mut self, name: impl Into<std::sync::Arc<str>>) -> Self {
+        let name: std::sync::Arc<str> = name.into();
         let extra = self.extra_mut();
         extra.is_peer = Some(true);
-        let meta = extra
-            .selector_meta
-            .get_or_insert_with(|| std::sync::Arc::new(NodeSelectors::new()));
-        std::sync::Arc::make_mut(meta).peer_name = Some(name.into());
+        if nativeview_tables::rules::is_valid_selector_ident(&name) {
+            let meta = extra
+                .selector_meta
+                .get_or_insert_with(|| std::sync::Arc::new(NodeSelectors::new()));
+            std::sync::Arc::make_mut(meta).peer_name = Some(name);
+        }
         self
     }
 
-    /// Attaches a custom boolean `data-<key>` attribute for `data-[<key>]:` rules.
+    /// Attaches a custom boolean `data-<key>` attribute for `data-[<key>]:` rules (upserting by key).
     pub fn data_flag(mut self, key: impl Into<std::sync::Arc<str>>) -> Self {
+        let key: std::sync::Arc<str> = key.into();
+        if !nativeview_tables::rules::is_valid_data_attr_key(&key) {
+            return self;
+        }
         let extra = self.extra_mut();
         let meta = extra
             .selector_meta
             .get_or_insert_with(|| std::sync::Arc::new(NodeSelectors::new()));
-        std::sync::Arc::make_mut(meta)
-            .data_attrs
-            .push(nativeview_tables::rules::AttrMatch::exists(key));
+        upsert_style_data_attr(
+            &mut std::sync::Arc::make_mut(meta).data_attrs,
+            nativeview_tables::rules::AttrMatch::exists(key),
+        );
         self
     }
 
-    /// Attaches a custom `data-<key>="<value>"` attribute for `data-[<key>=<value>]:` rules.
+    /// Attaches a custom `data-<key>="<value>"` attribute for `data-[<key>=<value>]:` rules
+    /// (upserting by key to match DOM `setAttribute` overwrite semantics).
     pub fn data_attr(
         mut self,
         key: impl Into<std::sync::Arc<str>>,
         value: impl Into<std::sync::Arc<str>>,
     ) -> Self {
+        let key: std::sync::Arc<str> = key.into();
+        let value: std::sync::Arc<str> = value.into();
+        if !nativeview_tables::rules::is_valid_data_attr_key(&key)
+            || !nativeview_tables::rules::is_valid_data_attr_val(&value)
+        {
+            return self;
+        }
         let extra = self.extra_mut();
         let meta = extra
             .selector_meta
             .get_or_insert_with(|| std::sync::Arc::new(NodeSelectors::new()));
-        std::sync::Arc::make_mut(meta)
-            .data_attrs
-            .push(nativeview_tables::rules::AttrMatch::equals(key, value));
+        upsert_style_data_attr(
+            &mut std::sync::Arc::make_mut(meta).data_attrs,
+            nativeview_tables::rules::AttrMatch::equals(key, value),
+        );
         self
     }
 
@@ -328,5 +359,31 @@ pub fn parse_flex_align(value: &str) -> nativeview_abi::FlexAlign {
         "flex-end" | "end" => FlexAlign::FlexEnd,
         "baseline" => FlexAlign::Baseline,
         _ => FlexAlign::Stretch,
+    }
+}
+
+#[cfg(test)]
+mod data_attr_tests {
+    use crate::TypedStyle;
+
+    #[test]
+    fn data_attr_builders_and_merge_deduplicate_by_key_and_ignore_invalid() {
+        let a = TypedStyle::new()
+            .data_attr("state", "closed")
+            .data_attr("state", "open")
+            .data_attr("nv-internal", "bad")
+            .data_flag("active");
+        let b = TypedStyle::new()
+            .data_attr("active", "yes")
+            .data_attr("role", "item");
+        let merged = a.merged(&b);
+        let meta = merged.selector_meta().expect("selector_meta");
+        assert_eq!(meta.data_attrs.len(), 3);
+        assert_eq!(meta.data_attrs[0].key.as_ref(), "state");
+        assert_eq!(meta.data_attrs[0].value.as_deref(), Some("open"));
+        assert_eq!(meta.data_attrs[1].key.as_ref(), "active");
+        assert_eq!(meta.data_attrs[1].value.as_deref(), Some("yes"));
+        assert_eq!(meta.data_attrs[2].key.as_ref(), "role");
+        assert_eq!(meta.data_attrs[2].value.as_deref(), Some("item"));
     }
 }
