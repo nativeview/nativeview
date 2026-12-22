@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Shared Skia-free `nativeview-text` engine, glyph outlines, and deterministic export fonts
+
+- **`nativeview-text` (`packages/core/text`, `bc2a35dbd5`)**: extracted `CosmicTextEngine`, `CosmicFontSource`, CoreText on-demand font loader, cross-OS script fallbacks, rich paragraph shaping/measurement, text caches, and the 5x7 bitmap fallback font out of `nativeview-backend-skia` into a standalone Skia-free core crate (`packages/backends/skia` production LOC ceiling lowered from `19,003` to `15,461`, stale `font.rs` `BACKEND_SUBMODULES` row removed).
+- **Backend-neutral shaping & cached glyph outlines**: renamed shaped outputs to `ShapedGlyph`/`ShapedRuns` (`shape_runs*`) and `ParagraphGlyph`/`ShapedParagraph` (`shape_paragraph`) so Skia and SVG backends share one HarfBuzz shaping pipeline. Added `CosmicTextEngine::{glyph_outline, glyph_outline_scaled}` (`OutlineCommand`, `GlyphOutline` in unscaled font units + `units_per_em`, `glyph_outline_key`) backed by `cosmic_text::skrifa` with a bounded LRU cache guarded at 0 heap allocations on cache hits via `CountingAlloc`, and replaced Skia-based variable-font advance delta computation with `skrifa`.
+- **CSS font-stack resolution, Linux generic defaults & synchronous full-DB API**:
+  - Updated `resolve_css_font_family` / `resolve_css_font_family_with_overrides` so unmapped CSS generic keywords (`system-ui`, `sans-serif`, `monospace`, `ui-monospace`, `serif`) never short-circuit later installed concrete families in a stack, while runtime overrides installed via `CosmicTextEngine::{set_generic_family, clear_generic_family, generic_family}` (`GenericFamily`) take precedence at their slot.
+  - Replaced hardcoded missing Linux generic families (`Open Sans`, `Noto Sans Mono`) with ordered installed-family selection (`apply_linux_generic_families` / `apply_installed_generic_families`), expanded non-macOS core font seeding to include all standard weights/styles, and added `CosmicTextEngine::{new_with_full_system_fonts, ensure_full_system_fonts_loaded}` to eliminate async font-scan races in one-shot headless exports.
+- **Bundled export fonts (`packages/tools/export-fonts`, `nativeview-export-fonts`)**: bundled Inter v4.1 Variable (`InterVariable.ttf`) and JetBrains Mono v2.304 Variable (`JetBrainsMono-Variable.ttf`) with SIL OFL 1.1 license texts, exposing `load_bundled_export_fonts(engine)` and `bundled_export_text_engine()`. Wired into `examples/nativeview-docs-site/src/bin/nativeview_docs_site/bento_export.rs` and verified live on `camera-{dark,light,og}.png` (Inter headings/weights + JetBrains Mono code labels, OS-independent glyph IDs and advances).
+
 ## `rustc_codegen_js` full `std` sysroot, `hashbrown`, and `{:?}` (`Debug`)
 
 - **Full `std` sysroot (`packages/tools/rustc-codegen-js/`)**: updated `scripts/build_sysroot.sh` to compile `library/std` for `wasm32-unknown-unknown` (installing `core`, `compiler_builtins`, `alloc`, `hashbrown`, `panic_abort`, `unwind`, `libc`, `cfg_if`, `rustc_demangle`, `std_detect`, `dlmalloc`, and `std` in ~13s).

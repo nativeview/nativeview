@@ -87,6 +87,7 @@ members = [
     "packages/tools/web-pack",
     "packages/tools/web-probes",
     "packages/tools/devtools",
+    "packages/tools/export-fonts",
     "packages/tools/golden",
     "packages/tools/import-rn-tests",
     "packages/tools/progress-schema",
@@ -322,6 +323,7 @@ nativeview-test-support = { path = "packages/tools/test-support" }
 nativeview-web-pack = { version = "=0.1.0", path = "packages/tools/web-pack", default-features = false }
 nativeview-web-probes = { path = "packages/tools/web-probes" }
 nativeview-devtools = { path = "packages/tools/devtools" }
+nativeview-export-fonts = { path = "packages/tools/export-fonts" }
 nativeview-scaffold = { path = "packages/tools/scaffold" }
 nativeview-structurizer = { path = "packages/tools/rustc-codegen-js/structurizer" }
 nativeview-workspace-hack = { path = "packages/tools/workspace-hack" }

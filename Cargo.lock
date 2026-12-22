@@ -5721,6 +5721,7 @@ dependencies = [
  "nativeview-docs",
  "nativeview-engine",
  "nativeview-example-kitchen-sink-app",
+ "nativeview-export-fonts",
  "nativeview-gauge-web",
  "nativeview-gestures-web",
  "nativeview-golden",
@@ -6060,6 +6061,14 @@ dependencies = [
  "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "nativeview-export-fonts"
+version = "0.1.0"
+dependencies = [
+ "cosmic-text",
+ "nativeview-text",
 ]
 
 [[package]]

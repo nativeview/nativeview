@@ -1,0 +1,16 @@
+[package]
+name = "nativeview-export-fonts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Bundled Inter and JetBrains Mono (SIL OFL 1.1) fonts for deterministic cross-OS marketing SVG and PNG exports."
+
+[dependencies]
+nativeview-text = { workspace = true }
+
+[dev-dependencies]
+cosmic-text = { workspace = true }
+
+[lints]
+workspace = true

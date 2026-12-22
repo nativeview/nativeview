@@ -9,14 +9,16 @@
 
 use std::fs;
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
 
 use nativeview_abi::{FrameId, NodeId, SurfaceId};
-use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
+use nativeview_backend_skia::{CosmicTextEngine, PixelBuffer, SkiaBackend};
 use nativeview_canvas_skia::CanvasSkiaSystem;
 use nativeview_docs_site::bento::{
     BentoMode, BentoPalette, MODULE_BENTOS, ModuleBentoSpec, render_module_bento,
 };
 use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_export_fonts::load_bundled_export_fonts;
 use nativeview_golden::{RgbaView, encode_png};
 use nativeview_svg_skia::SvgSkiaSystem;
 use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
@@ -108,6 +110,15 @@ fn emit_one_module(
     Ok(())
 }
 
+fn export_text_engine() -> Arc<CosmicTextEngine> {
+    static ENGINE: OnceLock<Arc<CosmicTextEngine>> = OnceLock::new();
+    Arc::clone(ENGINE.get_or_init(|| {
+        let engine = Arc::new(CosmicTextEngine::new_with_full_system_fonts());
+        let _ = load_bundled_export_fonts(&engine);
+        engine
+    }))
+}
+
 fn render_bento_png(
     spec: &ModuleBentoSpec,
     mode: BentoMode,
@@ -128,7 +139,7 @@ fn render_bento_png(
         ThemeProvider::new().theme(resolved_theme).children(content)
     });
 
-    let mut backend = SkiaBackend::new();
+    let mut backend = SkiaBackend::with_text_engine(export_text_engine());
     backend.register_table_system(CanvasSkiaSystem::new());
     backend.register_table_system(SvgSkiaSystem);
 
