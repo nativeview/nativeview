@@ -26,5 +26,6 @@ mod leaf_measure_hook;
 mod pointer_resolve;
 mod scroll;
 mod slot_registry_seams;
+mod subgrid;
 mod text;
 mod zero_alloc;
