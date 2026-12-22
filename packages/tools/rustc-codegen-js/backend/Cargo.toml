@@ -23,6 +23,8 @@ postcard = { version = "1.2.0", default-features = false, features = ["use-std"]
 serde = { workspace = true }
 # Reading the `ar` archives rustc packs rlibs into, at link time.
 object = { version = "0.40.0", default-features = false, features = ["read", "std", "archive"] }
+# Decoding `#[link_section = "__wasm_bindgen_unstable"]` descriptors at link time.
+wasm-bindgen-shared = "0.2.130"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nativeview-workspace-hack = { workspace = true }

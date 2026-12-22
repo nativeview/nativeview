@@ -88,25 +88,28 @@ impl<'tcx> FnCx<'_, 'tcx> {
             }
             ty::FnDef(def_id, generic_args) => {
                 if tcx.is_foreign_item(def_id) {
-                    let symbol = tcx.symbol_name(Instance::mono(tcx, def_id)).name;
-                    // A foreign declaration with the *Rust* ABI is not a foreign function at all:
-                    // it is a Rust symbol some other crate in this program defines, and the
-                    // declaration exists only because the definition cannot be named directly.
-                    // `core`'s `panic_impl` — the `#[panic_handler]` — is the one that matters
-                    // here; the allocator shims are the same shape. Those are ordinary calls to
-                    // an ordinary item, and routing them through the `__rt` shim object instead
-                    // would look for a print-shim member that nobody defines.
-                    //
-                    // Everything else — `extern "C"` and friends — is the print shim contract in
-                    // `CONTRACT.md`: a call to `__rt.<symbol>`.
-                    if fn_sig.abi() == ExternAbi::Rust && jsast::is_plain_ident(symbol) {
-                        Callee::Direct(symbol.to_owned())
-                    } else if jsast::is_plain_ident(symbol) {
-                        Callee::Runtime(symbol.to_owned())
+                    if fn_sig.abi() == ExternAbi::Rust {
+                        let symbol = tcx.symbol_name(Instance::mono(tcx, def_id)).name;
+                        if jsast::is_plain_ident(symbol) {
+                            Callee::Direct(symbol.to_owned())
+                        } else {
+                            return vec![jsast::expr_stmt(self.zombie(format!(
+                                "foreign symbol `{symbol}` is not supported by rustc_codegen_js"
+                            )))];
+                        }
                     } else {
-                        return vec![jsast::expr_stmt(self.zombie(format!(
-                            "foreign symbol `{symbol}` is not supported by rustc_codegen_js"
-                        )))];
+                        let symbol_sym = tcx
+                            .codegen_fn_attrs(def_id)
+                            .symbol_name
+                            .unwrap_or_else(|| tcx.item_name(def_id));
+                        let symbol = symbol_sym.as_str();
+                        if jsast::is_plain_ident(symbol) {
+                            Callee::Runtime(symbol.to_owned())
+                        } else {
+                            return vec![jsast::expr_stmt(self.zombie(format!(
+                                "foreign symbol `{symbol}` is not supported by rustc_codegen_js"
+                            )))];
+                        }
                     }
                 } else {
                     let Some(bound_free_args) = generic_args.no_bound_vars() else {

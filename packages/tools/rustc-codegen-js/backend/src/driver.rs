@@ -38,6 +38,7 @@ pub(crate) struct JsModule {
     pub(crate) cgu_name: String,
     pub(crate) items: Vec<JsItem>,
     pub(crate) types: crate::ir::TypeTable,
+    pub(crate) wbg_sections: Vec<Vec<u8>>,
 }
 
 impl JsModule {
@@ -46,6 +47,7 @@ impl JsModule {
             cgu_name: cgu_name.to_owned(),
             items: Vec::new(),
             types: crate::ir::TypeTable::default(),
+            wbg_sections: Vec::new(),
         }
     }
 
@@ -82,6 +84,18 @@ fn codegen_cgu_inner(tcx: TyCtxt<'_>, cgu_name: Symbol) -> JsModule {
                 }
             }
             MonoItem::Static(def_id) => {
+                if tcx
+                    .codegen_fn_attrs(def_id)
+                    .link_section
+                    .is_some_and(|s| s.as_str() == "__wasm_bindgen_unstable")
+                {
+                    if let Ok(alloc) = tcx.eval_static_initializer(def_id) {
+                        let raw = alloc.inner();
+                        let bytes = raw.inspect_with_uninit_and_ptr_outside_interpreter(0..raw.len());
+                        module.wbg_sections.push(bytes.to_vec());
+                    }
+                    continue;
+                }
                 let item = crate::base::codegen_static(&cx, def_id);
                 if cx.claim(&item.name) {
                     module.items.push(item);
@@ -144,6 +158,7 @@ fn emit_module(
         &JsModule::prologue(&format!("codegen unit `{}`", module.cgu_name)),
         &module.items,
         &module.types,
+        &module.wbg_sections,
         crate::opts::get().comments,
     );
 

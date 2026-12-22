@@ -13,6 +13,7 @@ pub(super) fn resolve(
     sess: &Session,
     types: &crate::ir::TypeTable,
     mut items: Vec<LinkItem>,
+    wbg_sections: &[Vec<u8>],
     label: &str,
     path: Option<&Path>,
 ) -> String {
@@ -24,7 +25,42 @@ pub(super) fn resolve(
     let mut table = dedup(sess, items);
     let split = !opts.chunks.is_empty();
 
-    let (reachable, parents) = reach(sess, &table);
+    let (mut reachable, mut parents) = reach(sess, &table);
+    let mut wbg_referenced_shims = std::collections::HashSet::new();
+    if !wbg_sections.is_empty() {
+        for name in &reachable {
+            if let Some(item) = table.get(name) {
+                collect_wbg_rt_calls(&item.js, &mut wbg_referenced_shims);
+            }
+        }
+        let mut extra_wbg_roots: Vec<JsName> = Vec::new();
+        for core_rt in [
+            "__wbindgen_malloc",
+            "__wbindgen_realloc",
+            "__wbindgen_free",
+            "__wbindgen_exn_store",
+            "__wbindgen_destroy_closure",
+            "__wbindgen_jspi_set_rejected",
+        ] {
+            let key = JsName::new(core_rt.to_owned());
+            if table.contains_key(&key) {
+                extra_wbg_roots.push(key);
+            }
+        }
+        for shim in &wbg_referenced_shims {
+            let desc = JsName::new(format!("__wbindgen_describe_{shim}"));
+            if table.contains_key(&desc) {
+                extra_wbg_roots.push(desc);
+            }
+        }
+        if !extra_wbg_roots.is_empty() {
+            let mut all_roots: Vec<JsName> = reachable.clone();
+            all_roots.extend(extra_wbg_roots);
+            let (r2, p2) = reach_from(&table, &all_roots);
+            reachable = r2;
+            parents = p2;
+        }
+    }
     let reachable_seeds: Vec<crate::ir::ByteSeed> = reachable
         .iter()
         .filter_map(|name| table.get(name))
@@ -73,7 +109,35 @@ pub(super) fn resolve(
         }
     }
 
-    printed.pop().unwrap_or_default()
+    let mut out = printed.pop().unwrap_or_default();
+    if !wbg_sections.is_empty() {
+        let reachable_names: std::collections::HashSet<String> =
+            reachable.iter().map(|n| n.as_str().to_owned()).collect();
+        out.push_str(&crate::wbg::emit_wbg_programs(
+            wbg_sections,
+            &reachable_names,
+            &wbg_referenced_shims,
+        ));
+    }
+    out
+}
+
+/// Scans lowered JS text for `__rt.__wbg_*` / `__rt.__wbindgen_*` foreign calls.
+fn collect_wbg_rt_calls(js: &str, out: &mut std::collections::HashSet<String>) {
+    let bytes = js.as_bytes();
+    let needle = b"__rt.__wb";
+    let mut i = 0;
+    while let Some(pos) = js[i..].find("__rt.__wb") {
+        let start = i + pos + 5; // skip "__rt."
+        let mut end = start;
+        while end < bytes.len()
+            && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'$')
+        {
+            end += 1;
+        }
+        out.insert(js[start..end].to_owned());
+        i = end.max(i + pos + needle.len());
+    }
 }
 
 // -------------------------------------------------------------------------------------------

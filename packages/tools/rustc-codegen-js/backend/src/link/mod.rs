@@ -86,14 +86,15 @@ pub(crate) fn link(
 
     let mut items = Vec::new();
     let mut types = crate::ir::TypeTable::default();
+    let mut wbg_programs = Vec::new();
     for module in &compiled_modules.modules {
         if let Some(path) = &module.object {
-            read_into(sess.dcx(), path, &mut types, &mut items);
+            read_into(sess.dcx(), path, &mut types, &mut items, &mut wbg_programs);
         }
     }
     if let Some(module) = &compiled_modules.allocator_module
         && let Some(path) = &module.object {
-            read_into(sess.dcx(), path, &mut types, &mut items);
+            read_into(sess.dcx(), path, &mut types, &mut items, &mut wbg_programs);
         }
 
     // Everything this crate depends on, in the archives rustc built for them.
@@ -106,7 +107,7 @@ pub(crate) fn link(
     let crate_type = crate_info.crate_types.iter().copied().find(is_program);
     if let Err(err) = each_linked_rlib(&crate_info, crate_type, &mut |_, path| {
         let first = items.len();
-        read_archive_into(sess.dcx(), path, &mut types, &mut items);
+        read_archive_into(sess.dcx(), path, &mut types, &mut items, &mut wbg_programs);
         for item in &mut items[first..] {
             item.linkage.demote();
         }
@@ -127,14 +128,14 @@ pub(crate) fn link(
     let path = outputs.path(OutputType::Exe);
     match &path {
         OutFileName::Real(path) => {
-            let program = resolve(sess, &types, items, "program", Some(path.as_path()));
+            let program = resolve(sess, &types, items, &wbg_programs, "program", Some(path.as_path()));
             if let Err(err) = fs::write(path, program.as_bytes()) {
                 sess.dcx().err(format!("error writing `{}`: {err}", path.display()));
             }
         }
         // Nothing to hang a `.map` off: a program on stdout has no path to name one after.
         OutFileName::Stdout => {
-            let program = resolve(sess, &types, items, "program", None);
+            let program = resolve(sess, &types, items, &wbg_programs, "program", None);
             print!("{program}");
         }
     }
@@ -173,11 +174,12 @@ pub(crate) fn prune_objects(sess: &Session, outputs: &OutputFilenames, modules: 
 
     let mut items = Vec::new();
     let mut types = crate::ir::TypeTable::default();
+    let mut wbg_programs = Vec::new();
     for path in &candidates {
-        read_into(sess.dcx(), path, &mut types, &mut items);
+        read_into(sess.dcx(), path, &mut types, &mut items, &mut wbg_programs);
     }
 
-    let program = resolve(sess, &types, items, "program", Some(first.as_path()));
+    let program = resolve(sess, &types, items, &wbg_programs, "program", Some(first.as_path()));
     if let Err(err) = fs::write(first, program.as_bytes()) {
         sess.dcx().err(format!("error writing `{}`: {err}", first.display()));
     }
@@ -205,6 +207,7 @@ fn read_into(
     path: &Path,
     types: &mut crate::ir::TypeTable,
     out: &mut Vec<LinkItem>,
+    wbg_out: &mut Vec<Vec<u8>>,
 ) {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
@@ -214,9 +217,10 @@ fn read_into(
         }
     };
     match read_object(&text) {
-        Ok(Some((obj_types, items))) => {
-            types.merge(obj_types);
-            out.extend(items);
+        Ok(Some(parsed)) => {
+            types.merge(parsed.types);
+            out.extend(parsed.items);
+            wbg_out.extend(parsed.wbg_sections);
         }
         // No footer: not one of ours, or already a finished program. Nothing to link.
         Ok(None) => {}
@@ -232,6 +236,7 @@ fn read_archive_into(
     path: &Path,
     types: &mut crate::ir::TypeTable,
     out: &mut Vec<LinkItem>,
+    wbg_out: &mut Vec<Vec<u8>>,
 ) {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
@@ -253,9 +258,10 @@ fn read_archive_into(
         // Metadata and anything else that is not UTF-8 is not one of our objects.
         let Ok(text) = std::str::from_utf8(data) else { continue };
         match read_object(text) {
-            Ok(Some((obj_types, items))) => {
-                types.merge(obj_types);
-                out.extend(items);
+            Ok(Some(parsed)) => {
+                types.merge(parsed.types);
+                out.extend(parsed.items);
+                wbg_out.extend(parsed.wbg_sections);
             }
             Ok(None) => {}
             Err(err) => {

@@ -70,6 +70,7 @@ mod sourcemap;
 mod unsize;
 mod value;
 mod vtable;
+mod wbg;
 
 pub struct JsCodegenBackend {
     /// Where this crate's outputs go. `join_codegen` and `perform_lto` no longer receive them, and

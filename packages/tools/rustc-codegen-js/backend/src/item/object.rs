@@ -58,6 +58,7 @@ pub(crate) struct FlatZombie {
 pub(super) struct SerObject {
     pub(super) types: crate::ir::TypeTable,
     pub(super) items: Vec<SerItem>,
+    pub(super) wbg_sections: Vec<Vec<u8>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -90,6 +91,7 @@ pub(crate) fn write_object(
     prologue: &str,
     items: &[JsItem],
     types: &crate::ir::TypeTable,
+    wbg_sections: &[Vec<u8>],
     comments: bool,
 ) -> String {
     let mut body = String::new();
@@ -125,7 +127,11 @@ pub(crate) fn write_object(
         });
     }
 
-    let obj = SerObject { types: types.clone(), items: table };
+    let obj = SerObject {
+        types: types.clone(),
+        items: table,
+        wbg_sections: wbg_sections.to_vec(),
+    };
     let mut encoded =
         postcard::to_allocvec(&FORMAT_VERSION).expect("a `u16` is always serializable");
     encoded.extend(postcard::to_allocvec(&obj).expect("the item table is always serializable"));
@@ -149,15 +155,19 @@ pub(crate) fn write_program(prologue: &str, items: &[&LinkItem]) -> (String, Vec
     (out, starts)
 }
 
+pub(crate) struct ParsedObject {
+    pub(crate) types: crate::ir::TypeTable,
+    pub(crate) items: Vec<LinkItem>,
+    pub(crate) wbg_sections: Vec<Vec<u8>>,
+}
+
 /// Reads an object file's item table back, slicing each declaration out of the body.
 ///
 /// Returns `Ok(None)` for text with no footer — an object some other backend wrote, or one of
 /// ours that was already pruned down to a finished program. A footer this backend cannot read is
 /// an error rather than a `None`: dropping every item of a stale rlib on the floor would report
 /// itself as a program missing half of `core`.
-pub(crate) fn read_object(
-    text: &str,
-) -> Result<Option<(crate::ir::TypeTable, Vec<LinkItem>)>, String> {
+pub(crate) fn read_object(text: &str) -> Result<Option<ParsedObject>, String> {
     let Some(marker) = text.rfind(FOOTER_PREFIX) else {
         return Ok(None);
     };
@@ -214,5 +224,5 @@ pub(crate) fn read_object(
             dts: entry.dts,
         });
     }
-    Ok(Some((obj.types, items)))
+    Ok(Some(ParsedObject { types: obj.types, items, wbg_sections: obj.wbg_sections }))
 }

@@ -417,19 +417,36 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
         match func_ty.kind() {
             ty::FnDef(def_id, generic_args) => {
                 if self.tcx.is_foreign_item(def_id) {
-                    let symbol = self.tcx.symbol_name(Instance::mono(self.tcx, def_id)).name;
                     let sig = func_ty.fn_sig(self.tcx);
-                    if sig.abi() == ExternAbi::Rust && crate::jsast::is_plain_ident(symbol) {
-                        (IrCallee::Direct(crate::item::JsName::new(symbol.to_owned())), false)
-                    } else if crate::jsast::is_plain_ident(symbol) {
-                        (IrCallee::Runtime(symbol.to_owned()), false)
+                    if sig.abi() == ExternAbi::Rust {
+                        let symbol = self.tcx.symbol_name(Instance::mono(self.tcx, def_id)).name;
+                        if crate::jsast::is_plain_ident(symbol) {
+                            (IrCallee::Direct(crate::item::JsName::new(symbol.to_owned())), false)
+                        } else {
+                            (
+                                IrCallee::Unsupported(format!(
+                                    "foreign symbol `{symbol}` is not supported by rustc_codegen_js"
+                                )),
+                                false,
+                            )
+                        }
                     } else {
-                        (
-                            IrCallee::Unsupported(format!(
-                                "foreign symbol `{symbol}` is not supported by rustc_codegen_js"
-                            )),
-                            false,
-                        )
+                        let symbol_sym = self
+                            .tcx
+                            .codegen_fn_attrs(def_id)
+                            .symbol_name
+                            .unwrap_or_else(|| self.tcx.item_name(def_id));
+                        let symbol = symbol_sym.as_str();
+                        if crate::jsast::is_plain_ident(symbol) {
+                            (IrCallee::Runtime(symbol.to_owned()), false)
+                        } else {
+                            (
+                                IrCallee::Unsupported(format!(
+                                    "foreign symbol `{symbol}` is not supported by rustc_codegen_js"
+                                )),
+                                false,
+                            )
+                        }
                     }
                 } else {
                     let Some(args) = generic_args.no_bound_vars() else {
