@@ -6,7 +6,7 @@ use nativeview_tables::paint::{BackgroundFill, GradientStop};
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::CornerCurve;
 
-use super::defs::{DefKind, DefRegistry};
+use super::defs::{DefId, DefKind, DefRegistry};
 use super::gradient::{resolve_background_fill, ResolvedFill};
 use super::writer::{
     safe_radius, write_box_shape_subpath, write_fill_attrs, write_num, write_rect_subpath,
@@ -85,6 +85,28 @@ pub(crate) fn paint_fill_shape(
     body.push_str("/>");
 }
 
+/// Interns an even-odd inverse `<clipPath>` covering `[cl, cr] × [ct, cb]` minus `hole_path_d`.
+pub(crate) fn intern_inverse_path_clip(
+    defs: &mut DefRegistry,
+    cl: f32,
+    ct: f32,
+    cr: f32,
+    cb: f32,
+    hole_path_d: &str,
+) -> Option<DefId> {
+    if !(cl.is_finite() && ct.is_finite() && cr.is_finite() && cb.is_finite()) || hole_path_d.is_empty() {
+        return None;
+    }
+    Some(defs.intern(DefKind::Clip, "<clipPath", |out| {
+        out.push_str("><path d=\"");
+        let mut first = true;
+        write_rect_subpath(out, cl, ct, cr, cb, &mut first);
+        out.push(' ');
+        out.push_str(hole_path_d);
+        out.push_str("\" clip-rule=\"evenodd\"/></clipPath>");
+    }))
+}
+
 pub(crate) fn paint_border_shape(
     defs: &mut DefRegistry,
     body: &mut String,
@@ -94,13 +116,7 @@ pub(crate) fn paint_border_shape(
     inset_px: f32,
     color: ColorRgba,
 ) {
-    if !rect.is_finite_non_empty()
-        || !width.is_finite()
-        || width <= 0.0
-        || !inset_px.is_finite()
-        || color.a == 0
-        || shape.is_none()
-    {
+    if !rect.is_finite_non_empty() || !width.is_finite() || width <= 0.0 || !inset_px.is_finite() || color.a == 0 || shape.is_none() {
         return;
     }
     if inset_px == 0.0 {
@@ -114,54 +130,26 @@ pub(crate) fn paint_border_shape(
         if !has_outer {
             return;
         }
-        body.push_str("<g clip-path=\"");
-        clip_id.write_url(defs.id_prefix(), body);
-        body.push_str("\"><path d=\"");
-        let mut first = true;
-        let _ = write_box_shape_subpath(body, rect, shape, 0.0, &mut first);
-        body.push_str("\" fill=\"none\"");
-        write_stroke_attrs(body, color);
-        body.push_str(" stroke-width=\"");
-        write_num(body, width * 2.0);
-        body.push_str("\" stroke-linejoin=\"round\"/></g>");
+        emit_clipped_shape_stroke(defs, body, clip_id, rect, shape, width * 2.0, color);
         return;
     }
     if matches!(shape, BoxShape::Path(_)) {
-        // `emit_box_shape` ignores `inset_px` for arbitrary `BoxShape::Path` curves, so an
-        // even-odd ring of `inset_px` and `inset_px + width` would emit the same contour twice and
-        // cancel to nothing. Stroke the contour instead, clipping outside for outset outlines.
+        // `emit_box_shape` ignores `inset_px` for `BoxShape::Path`; stroke instead of self-canceling evenodd.
         if inset_px < 0.0 {
             let pad = (-inset_px + width).max(width) + 4.0;
-            let cl = rect.x - pad;
-            let ct = rect.y - pad;
-            let cr = rect.x + rect.width + pad;
-            let cb = rect.y + rect.height + pad;
             let mut has_path = false;
             let clip_id = defs.intern(DefKind::Clip, "<clipPath", |out| {
                 out.push_str("><path d=\"");
                 let mut first = true;
-                write_rect_subpath(out, cl, ct, cr, cb, &mut first);
+                write_rect_subpath(out, rect.x - pad, rect.y - pad, rect.x + rect.width + pad, rect.y + rect.height + pad, &mut first);
                 has_path = write_box_shape_subpath(out, rect, shape, 0.0, &mut first);
                 out.push_str("\" clip-rule=\"evenodd\"/></clipPath>");
             });
             if !has_path {
                 return;
             }
-            let stroke_w = if (inset_px + width).abs() <= 1e-3 {
-                width * 2.0
-            } else {
-                width
-            };
-            body.push_str("<g clip-path=\"");
-            clip_id.write_url(defs.id_prefix(), body);
-            body.push_str("\"><path d=\"");
-            let mut first = true;
-            let _ = write_box_shape_subpath(body, rect, shape, 0.0, &mut first);
-            body.push_str("\" fill=\"none\"");
-            write_stroke_attrs(body, color);
-            body.push_str(" stroke-width=\"");
-            write_num(body, stroke_w);
-            body.push_str("\" stroke-linejoin=\"round\"/></g>");
+            let sw = if (inset_px + width).abs() <= 1e-3 { width * 2.0 } else { width };
+            emit_clipped_shape_stroke(defs, body, clip_id, rect, shape, sw, color);
             return;
         }
         let mark = body.len();
@@ -189,6 +177,27 @@ pub(crate) fn paint_border_shape(
     body.push_str("\" fill-rule=\"evenodd\"");
     write_fill_attrs(body, color);
     body.push_str("/>");
+}
+
+fn emit_clipped_shape_stroke(
+    defs: &DefRegistry,
+    body: &mut String,
+    clip_id: DefId,
+    rect: LayoutRect,
+    shape: &BoxShape,
+    stroke_w: f32,
+    color: ColorRgba,
+) {
+    body.push_str("<g clip-path=\"");
+    clip_id.write_url(defs.id_prefix(), body);
+    body.push_str("\"><path d=\"");
+    let mut first = true;
+    let _ = write_box_shape_subpath(body, rect, shape, 0.0, &mut first);
+    body.push_str("\" fill=\"none\"");
+    write_stroke_attrs(body, color);
+    body.push_str(" stroke-width=\"");
+    write_num(body, stroke_w);
+    body.push_str("\" stroke-linejoin=\"round\"/></g>");
 }
 
 pub(crate) fn paint_fill_rrect_gradient(

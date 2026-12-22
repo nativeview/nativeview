@@ -10,6 +10,11 @@ use nativeview_engine::LayoutRect;
 use crate::paint::defs::{DefKind, DefRegistry};
 use crate::paint::writer::{write_fill_attrs, write_num, write_stroke_attrs};
 
+#[inline]
+fn all_finite(vals: &[f32]) -> bool {
+    vals.iter().all(|v| v.is_finite())
+}
+
 /// Node-local vector drawing target for [`super::SvgTableSystem`] leaves.
 pub struct SvgPainter<'a> {
     defs: &'a mut DefRegistry,
@@ -124,8 +129,7 @@ impl<'a> SvgPainter<'a> {
     /// Pushes a node-local axis-aligned clip rectangle `(x, y, w, h)`.
     pub fn push_clip_rect(&mut self, x: f32, y: f32, w: f32, h: f32) {
         self.ensure_group();
-        let valid = x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite();
-        let (cx, cy, cw, ch) = if valid {
+        let (cx, cy, cw, ch) = if all_finite(&[x, y, w, h]) {
             (x, y, w.max(0.0), h.max(0.0))
         } else {
             (0.0, 0.0, 0.0, 0.0)
@@ -158,14 +162,7 @@ impl<'a> SvgPainter<'a> {
 
     /// Emits a filled axis-aligned rectangle `(x, y, w, h)` in node-local coordinates.
     pub fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: ColorRgba) {
-        if color.a == 0
-            || !x.is_finite()
-            || !y.is_finite()
-            || !w.is_finite()
-            || !h.is_finite()
-            || w <= 0.0
-            || h <= 0.0
-        {
+        if color.a == 0 || !all_finite(&[x, y, w, h]) || w <= 0.0 || h <= 0.0 {
             return;
         }
         self.ensure_group();
@@ -183,28 +180,11 @@ impl<'a> SvgPainter<'a> {
     }
 
     /// Emits a filled rounded rectangle `(x, y, w, h, radius)` in node-local coordinates.
-    pub fn fill_rounded_rect(
-        &mut self,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        radius: f32,
-        color: ColorRgba,
-    ) {
-        if color.a == 0
-            || !x.is_finite()
-            || !y.is_finite()
-            || !w.is_finite()
-            || !h.is_finite()
-            || w <= 0.0
-            || h <= 0.0
-        {
+    pub fn fill_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: ColorRgba) {
+        if color.a == 0 || !all_finite(&[x, y, w, h]) || w <= 0.0 || h <= 0.0 {
             return;
         }
-        let r = if radius.is_finite() { radius.max(0.0) } else { 0.0 }
-            .min(w * 0.5)
-            .min(h * 0.5);
+        let r = if radius.is_finite() { radius.max(0.0) } else { 0.0 }.min(w * 0.5).min(h * 0.5);
         self.ensure_group();
         self.body.push_str("<rect x=\"");
         write_num(self.body, x);
@@ -226,12 +206,7 @@ impl<'a> SvgPainter<'a> {
 
     /// Emits a filled circle `(cx, cy, radius)` in node-local coordinates.
     pub fn fill_circle(&mut self, cx: f32, cy: f32, radius: f32, color: ColorRgba) {
-        if color.a == 0
-            || !cx.is_finite()
-            || !cy.is_finite()
-            || !radius.is_finite()
-            || radius <= 0.0
-        {
+        if color.a == 0 || !all_finite(&[cx, cy, radius]) || radius <= 0.0 {
             return;
         }
         self.ensure_group();
@@ -247,23 +222,8 @@ impl<'a> SvgPainter<'a> {
     }
 
     /// Emits a round-capped line segment from `(x0, y0)` to `(x1, y1)`.
-    pub fn stroke_line(
-        &mut self,
-        x0: f32,
-        y0: f32,
-        x1: f32,
-        y1: f32,
-        width: f32,
-        color: ColorRgba,
-    ) {
-        if color.a == 0
-            || !x0.is_finite()
-            || !y0.is_finite()
-            || !x1.is_finite()
-            || !y1.is_finite()
-            || !width.is_finite()
-            || width <= 0.0
-        {
+    pub fn stroke_line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, color: ColorRgba) {
+        if color.a == 0 || !all_finite(&[x0, y0, x1, y1, width]) || width <= 0.0 {
             return;
         }
         self.ensure_group();

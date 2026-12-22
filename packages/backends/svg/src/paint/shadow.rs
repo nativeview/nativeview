@@ -11,6 +11,7 @@ use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::CornerCurve;
 
 use super::defs::{DefId, DefKind, DefRegistry};
+use super::primitives::intern_inverse_path_clip;
 use super::writer::{
     write_box_shape_subpath, write_fill_attrs, write_num, write_rect_subpath,
     write_rrect_element_open, write_rrect_subpath,
@@ -245,26 +246,16 @@ pub(crate) fn paint_shape_shadow(
         // shadows on transparent or translucent `BoxShape` elements never bleed inside the shape.
         scratch_b.clear();
         let mut first_outer = true;
-        let has_cutout = write_box_shape_subpath(scratch_b, rect, shape, 0.0, &mut first_outer);
-        let cutout_clip = if has_cutout {
-            let capped_sigma = sigma.unwrap_or(0.0).min(MAX_BLUR_SIGMA);
-            let pad = capped_sigma * 4.0 + 4.0 + spread_radius.abs();
-            let cl = rect.x.min(shifted.x) - pad;
-            let ct = rect.y.min(shifted.y) - pad;
-            let cr = (rect.x + rect.width).max(shifted.x + shifted.width) + pad;
-            let cb = (rect.y + rect.height).max(shifted.y + shifted.height) + pad;
-            if cl.is_finite() && ct.is_finite() && cr.is_finite() && cb.is_finite() {
-                Some(defs.intern(DefKind::Clip, "<clipPath", |out| {
-                    out.push_str("><path d=\"");
-                    let mut first_c = true;
-                    write_rect_subpath(out, cl, ct, cr, cb, &mut first_c);
-                    out.push(' ');
-                    out.push_str(scratch_b);
-                    out.push_str("\" clip-rule=\"evenodd\"/></clipPath>");
-                }))
-            } else {
-                None
-            }
+        let cutout_clip = if write_box_shape_subpath(scratch_b, rect, shape, 0.0, &mut first_outer) {
+            let pad = sigma.unwrap_or(0.0).min(MAX_BLUR_SIGMA) * 4.0 + 4.0 + spread_radius.abs();
+            intern_inverse_path_clip(
+                defs,
+                rect.x.min(shifted.x) - pad,
+                rect.y.min(shifted.y) - pad,
+                (rect.x + rect.width).max(shifted.x + shifted.width) + pad,
+                (rect.y + rect.height).max(shifted.y + shifted.height) + pad,
+                scratch_b,
+            )
         } else {
             None
         };

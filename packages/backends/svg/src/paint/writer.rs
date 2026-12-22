@@ -203,26 +203,14 @@ pub(crate) fn write_path_verb(out: &mut String, verb: PathVerb, first: &mut bool
             out.push(' ');
             write_num(out, y);
         }
-        PathVerb::CubicTo {
-            c1x,
-            c1y,
-            c2x,
-            c2y,
-            x,
-            y,
-        } => {
+        PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y } => {
             out.push('C');
-            write_num(out, c1x);
-            out.push(' ');
-            write_num(out, c1y);
-            out.push(' ');
-            write_num(out, c2x);
-            out.push(' ');
-            write_num(out, c2y);
-            out.push(' ');
-            write_num(out, x);
-            out.push(' ');
-            write_num(out, y);
+            for (i, v) in [c1x, c1y, c2x, c2y, x, y].into_iter().enumerate() {
+                if i > 0 {
+                    out.push(' ');
+                }
+                write_num(out, v);
+            }
         }
         PathVerb::Close => out.push('Z'),
     }
@@ -279,65 +267,22 @@ pub(crate) fn write_rrect_subpath(
         });
         return;
     }
-    let kr = r * CIRCLE_KAPPA;
-    let l = rect.x;
-    let t = rect.y;
-    let ri = rect.x + rect.width;
-    let b = rect.y + rect.height;
-    write_path_verb(out, PathVerb::MoveTo(l + r, t), first);
-    write_path_verb(out, PathVerb::LineTo(ri - r, t), first);
-    write_path_verb(
-        out,
-        PathVerb::CubicTo {
-            c1x: ri - r + kr,
-            c1y: t,
-            c2x: ri,
-            c2y: t + r - kr,
-            x: ri,
-            y: t + r,
-        },
-        first,
-    );
-    write_path_verb(out, PathVerb::LineTo(ri, b - r), first);
-    write_path_verb(
-        out,
-        PathVerb::CubicTo {
-            c1x: ri,
-            c1y: b - r + kr,
-            c2x: ri - r + kr,
-            c2y: b,
-            x: ri - r,
-            y: b,
-        },
-        first,
-    );
-    write_path_verb(out, PathVerb::LineTo(l + r, b), first);
-    write_path_verb(
-        out,
-        PathVerb::CubicTo {
-            c1x: l + r - kr,
-            c1y: b,
-            c2x: l,
-            c2y: b - r + kr,
-            x: l,
-            y: b - r,
-        },
-        first,
-    );
-    write_path_verb(out, PathVerb::LineTo(l, t + r), first);
-    write_path_verb(
-        out,
-        PathVerb::CubicTo {
-            c1x: l,
-            c1y: t + r - kr,
-            c2x: l + r - kr,
-            c2y: t,
-            x: l + r,
-            y: t,
-        },
-        first,
-    );
-    write_path_verb(out, PathVerb::Close, first);
+    let (kr, l, t, ri, b) = (r * CIRCLE_KAPPA, rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+    let verbs = [
+        PathVerb::MoveTo(l + r, t),
+        PathVerb::LineTo(ri - r, t),
+        PathVerb::CubicTo { c1x: ri - r + kr, c1y: t, c2x: ri, c2y: t + r - kr, x: ri, y: t + r },
+        PathVerb::LineTo(ri, b - r),
+        PathVerb::CubicTo { c1x: ri, c1y: b - r + kr, c2x: ri - r + kr, c2y: b, x: ri - r, y: b },
+        PathVerb::LineTo(l + r, b),
+        PathVerb::CubicTo { c1x: l + r - kr, c1y: b, c2x: l, c2y: b - r + kr, x: l, y: b - r },
+        PathVerb::LineTo(l, t + r),
+        PathVerb::CubicTo { c1x: l, c1y: t + r - kr, c2x: l + r - kr, c2y: t, x: l + r, y: t },
+        PathVerb::Close,
+    ];
+    for v in verbs {
+        write_path_verb(out, v, first);
+    }
 }
 
 /// Appends a [`BoxShape`] contour via the single-source `nativeview_engine::shape::emit_box_shape`
