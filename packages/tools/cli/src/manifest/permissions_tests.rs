@@ -4,7 +4,10 @@
 use std::collections::BTreeMap;
 
 use super::permissions::CAPABILITIES;
-use super::{ManifestAppInfo, ManifestError, NvManifest, WindowsArch, WindowsCapability};
+use super::{
+    ManifestAppInfo, ManifestError, ModulePermission, NvManifest, PermissionPlatforms as P,
+    WindowsArch, WindowsCapability,
+};
 
 const ANDROID_NS: &str = "http://schemas.android.com/apk/res/android";
 
@@ -311,12 +314,16 @@ fn empty_permissions_change_nothing() {
     assert_eq!(m, NvManifest::default());
 }
 
-fn with_modules(src: &str, keys: &[&str]) -> Result<NvManifest, ManifestError> {
-    let keys: Vec<String> = keys.iter().map(|k| (*k).to_owned()).collect();
-    NvManifest::parse_toml_with_module_permissions(src, &keys)
+fn modules(entries: &[(&str, P)]) -> Vec<ModulePermission> {
+    entries.iter().map(|(k, p)| ModulePermission { key: (*k).to_owned(), platforms: *p }).collect()
 }
 
-const CAMERA_MODULE: &[&str] = &["camera", "microphone"];
+fn with_modules(src: &str, entries: &[(&str, P)]) -> Result<NvManifest, ManifestError> {
+    NvManifest::parse_toml_with_module_permissions(src, &modules(entries))
+}
+
+const CAMERA_MODULE: &[(&str, P)] = &[("camera", P::ALL), ("microphone", P::ALL)];
+const MEDIA_PICKER_MODULE: &[(&str, P)] = &[("camera", P::APPLE), ("microphone", P::APPLE)];
 
 #[test]
 fn module_permissions_lower_like_true_on_every_platform() {
@@ -339,7 +346,51 @@ fn module_permissions_lower_like_true_on_every_platform() {
     assert!(caps.contains(&"DeviceCapability webcam".to_owned()), "{caps:?}");
     assert!(caps.contains(&"DeviceCapability microphone".to_owned()), "{caps:?}");
     // Two modules declaring one key lower once.
-    assert_eq!(with_modules("", &["camera", "camera", "microphone"]).unwrap(), m);
+    let twice = [CAMERA_MODULE, CAMERA_MODULE].concat();
+    assert_eq!(with_modules("", &twice).unwrap(), m);
+}
+
+#[test]
+fn platform_scoped_module_permissions_lower_only_on_those_platforms() {
+    let m = with_modules("", MEDIA_PICKER_MODULE).unwrap();
+    let keys = plist(&m.emit_ios_info_plist(&info()));
+    assert_eq!(keys["NSCameraUsageDescription"], "Used to take photos and record video.");
+    assert!(keys.contains_key("NSMicrophoneUsageDescription"));
+    assert!(plist(&m.emit_apple_entitlements_plist().unwrap()).contains_key("com.apple.security.device.camera"));
+    // Declaring CAMERA on Android would make `ACTION_IMAGE_CAPTURE` throw until granted.
+    let (perms, features) = android(&m);
+    assert_eq!(perms.keys().collect::<Vec<_>>(), ["android.permission.INTERNET"]);
+    assert!(features.is_empty());
+    assert_eq!(windows_capabilities(&appx(&m, "a.exe")), ["rescap:Capability runFullTrust"]);
+
+    let android_only = with_modules("", &[("camera", P::ANDROID)]).unwrap();
+    assert!(android_only.apple.usage_descriptions.is_empty());
+    assert!(android(&android_only).0.contains_key("android.permission.CAMERA"));
+    let windows_only = with_modules("", &[("camera", P::WINDOWS)]).unwrap();
+    assert_eq!(windows_capabilities(&appx(&windows_only, "a.exe")).len(), 2);
+    assert!(android(&windows_only).1.is_empty());
+
+    // Modules declaring one key on different platforms combine to the union.
+    let both = [MEDIA_PICKER_MODULE, CAMERA_MODULE].concat();
+    assert_eq!(with_modules("", &both).unwrap(), with_modules("", CAMERA_MODULE).unwrap());
+    let union = with_modules("", &[("camera", P::APPLE), ("camera", P::ANDROID)]).unwrap();
+    assert_eq!(union, with_modules("", &[("camera", P::APPLE.union(P::ANDROID))]).unwrap());
+    assert!(windows_capabilities(&appx(&union, "a.exe")).len() == 1);
+
+    // The app's own entry applies on every platform, whatever scope the module declared.
+    let app = with_modules("[permissions]\ncamera = \"Scan receipts\"\n", MEDIA_PICKER_MODULE).unwrap();
+    assert!(android(&app).0.contains_key("android.permission.CAMERA"));
+    assert_eq!(app.apple.usage_descriptions["NSCameraUsageDescription"], "Scan receipts");
+}
+
+#[test]
+fn permission_platform_names_parse_strictly() {
+    assert_eq!(P::parse(["apple", "android", "windows"]), Ok(P::ALL));
+    assert_eq!(P::parse(["apple", "apple"]), Ok(P::APPLE));
+    assert!(P::ALL.contains(P::WINDOWS) && !P::APPLE.contains(P::ANDROID));
+    let ios = P::parse(["ios"]).unwrap_err();
+    assert!(ios.contains("unknown platform 'ios'") && ios.contains("apple"), "{ios}");
+    assert!(P::parse([]).unwrap_err().contains("at least one platform"));
 }
 
 #[test]
@@ -366,7 +417,7 @@ fn app_permissions_override_and_opt_out_of_module_permissions() {
 
 #[test]
 fn unknown_module_permission_names_the_metadata_field() {
-    let err = match with_modules("", &["webcam"]) {
+    let err = match with_modules("", &[("webcam", P::ALL)]) {
         Err(ManifestError::InvalidField { field, reason }) => format!("{field}: {reason}"),
         other => panic!("expected InvalidField, got {other:?}"),
     };
@@ -379,7 +430,7 @@ fn load_for_app_applies_module_permissions_without_a_manifest_file() {
     let dir = std::env::temp_dir().join(format!("nv-module-perms-{}", std::process::id()));
     let cdylib = dir.join("cdylib");
     std::fs::create_dir_all(&cdylib).unwrap();
-    let keys = vec!["camera".to_owned()];
+    let keys = modules(&[("camera", P::ALL)]);
     let bare = NvManifest::load_for_app(&cdylib, &keys).unwrap();
     assert!(bare.apple.usage_descriptions.contains_key("NSCameraUsageDescription"));
     assert_eq!(NvManifest::load_for_dir(&cdylib).unwrap(), NvManifest::default());

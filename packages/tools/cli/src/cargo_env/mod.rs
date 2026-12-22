@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
 use std::sync::OnceLock;
 
+use crate::manifest::{ModulePermission, PermissionPlatforms};
+
 pub use app_context::{
     is_nv_sdk_root, resolve_app_and_optional_sdk, resolve_app_and_optional_sdk_with_features,
     resolve_app_and_sdk, resolve_sdk_root, AppContext, AppMetadataFeatures, AppSelector, NvSdkRoot,
@@ -72,9 +74,9 @@ pub struct CargoPackageInfo {
     pub host_module: Option<String>,
     /// Optional `[package.metadata.nativeview].spec` relative path (e.g. `"src/spec.rs"`).
     pub spec_rel: Option<String>,
-    /// `[package.metadata.nativeview].permissions`: `[permissions]` keys (e.g. `"camera"`) every
-    /// app linking this package needs, lowered with default reasons unless the app overrides them.
-    pub permissions: Vec<String>,
+    /// `[package.metadata.nativeview.permissions]`: `[permissions]` keys every app linking this
+    /// package needs, lowered with default reasons unless the app overrides them.
+    pub permissions: Vec<ModulePermission>,
 }
 
 impl CargoPackageInfo {
@@ -255,14 +257,8 @@ pub fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, String> {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned);
-            let permissions = pkg
-                .pointer("/metadata/nativeview/permissions")
-                .and_then(serde_json::Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(serde_json::Value::as_str)
-                .map(str::to_owned)
-                .collect();
+            let permissions = parse_module_permissions(pkg)
+                .map_err(|e| format!("{name}: [package.metadata.nativeview.permissions] {e}"))?;
 
             let mut cdylib_name = None;
             let mut has_rlib = false;
@@ -331,6 +327,32 @@ pub fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, String> {
     }
 
     Ok(CargoMetadata { target_directory, workspace_root, workspace_members, packages, resolve_deps })
+}
+
+/// Parses `[package.metadata.nativeview.permissions]`: `key = true` (every platform) or
+/// `key = ["apple", "android", "windows"]` (some).
+fn parse_module_permissions(pkg: &serde_json::Value) -> Result<Vec<ModulePermission>, String> {
+    let Some(table) = pkg.pointer("/metadata/nativeview/permissions") else {
+        return Ok(Vec::new());
+    };
+    let table = table.as_object().ok_or("must be a table of `key = true` or `key = [\"apple\", ...]`")?;
+    table
+        .iter()
+        .map(|(key, value)| {
+            let platforms = match value {
+                serde_json::Value::Bool(true) => PermissionPlatforms::ALL,
+                serde_json::Value::Array(items) => {
+                    let names = items
+                        .iter()
+                        .map(|v| v.as_str().ok_or_else(|| format!("'{key}': platforms must be strings")))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    PermissionPlatforms::parse(names).map_err(|e| format!("'{key}': {e}"))?
+                }
+                _ => return Err(format!("'{key}' must be `true` or a list of platforms")),
+            };
+            Ok(ModulePermission { key: key.clone(), platforms })
+        })
+        .collect()
 }
 
 /// Extracts a package's optional CMake/host module token from Cargo metadata:

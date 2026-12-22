@@ -155,12 +155,12 @@ impl NvManifest {
         Self::parse_toml_with_module_permissions(src, &[])
     }
 
-    /// [`Self::parse_toml`] plus `module_permissions` (keys from linked modules'
-    /// `[package.metadata.nativeview] permissions`), enabled with default reasons unless
-    /// `[permissions]` sets the key (a reason overrides, `false` opts out).
+    /// [`Self::parse_toml`] plus `module_permissions` (from linked modules'
+    /// `[package.metadata.nativeview.permissions]`), enabled with default reasons on their
+    /// platforms unless `[permissions]` sets the key (a reason overrides, `false` opts out).
     pub fn parse_toml_with_module_permissions(
         src: &str,
-        module_permissions: &[String],
+        module_permissions: &[ModulePermission],
     ) -> Result<Self, ManifestError> {
         let raw: RawNvManifest =
             toml::from_str(src).map_err(|e| ManifestError::TomlParse(e.to_string()))?;

@@ -11,7 +11,7 @@ order: 4
 <Tabs>
   <Tab label="iOS & macOS">
     - **iOS modal & embedded pickers**: `pick_media` and `open_embedded` use `PHPickerViewController` and do **not** require `NSPhotoLibraryUsageDescription`.
-    - **iOS system camera sheet**: `capture_media` uses `UIImagePickerController` and requires `NSCameraUsageDescription` in `Info.plist` (plus `NSMicrophoneUsageDescription` when capturing video).
+    - **iOS system camera sheet**: `capture_media` uses `UIImagePickerController`, which requires `NSCameraUsageDescription` in `Info.plist` (plus `NSMicrophoneUsageDescription` when capturing video). Linking `nativeview-media-picker` adds both on Apple platforms; set your own texts with `camera = "..."` and `microphone = "..."` under `[permissions]` in `nativeview.toml`.
     - **iOS 17+ inline grid**: `supports_embedded_picker` is `true` on iOS 17+ and `false` on iOS 16 and macOS.
     - **macOS**: `pick_media` presents a filtered `NSOpenPanel`. `supports_system_camera` and `supports_embedded_picker` are `false`.
   </Tab>

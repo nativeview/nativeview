@@ -15,6 +15,7 @@ mod export;
 mod linux;
 mod parse;
 mod permissions;
+pub use permissions::{ModulePermission, PermissionPlatforms};
 mod signing;
 mod splash;
 mod types;
@@ -122,9 +123,12 @@ impl NvManifest {
     }
 
     /// Loads the app's `nativeview.toml` (an absent file reads as empty) and lowers
-    /// `module_permissions` (the `[permissions]` keys its linked modules declare) with their
+    /// `module_permissions` (the `[permissions]` entries its linked modules declare) with their
     /// default reasons wherever `[permissions]` does not set the key itself.
-    pub fn load_for_app(manifest_dir: &Path, module_permissions: &[String]) -> Result<Self, ManifestError> {
+    pub fn load_for_app(
+        manifest_dir: &Path,
+        module_permissions: &[ModulePermission],
+    ) -> Result<Self, ManifestError> {
         let path = Self::app_dir_for(manifest_dir).join("nativeview.toml");
         let src = if path.is_file() {
             fs::read_to_string(&path).map_err(|e| ManifestError::Io(format!("{}: {e}", path.display())))?

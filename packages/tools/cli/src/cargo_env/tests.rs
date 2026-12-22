@@ -132,7 +132,7 @@ fn collects_transitive_host_modules_and_permissions_deduped_and_sorted() {
                 "name": "mid-kit",
                 "version": "0.1.0",
                 "manifest_path": "/opt/nv/mid/Cargo.toml",
-                "metadata": { "nativeview": { "permissions": ["notifications", "camera"] } },
+                "metadata": { "nativeview": { "permissions": { "notifications": true, "camera": ["apple"], "microphone": ["apple"] } } },
                 "features": {},
                 "targets": [{ "name": "mid_kit", "kind": ["rlib"] }]
             },
@@ -141,7 +141,7 @@ fn collects_transitive_host_modules_and_permissions_deduped_and_sorted() {
                 "name": "nativeview-camera",
                 "version": "0.1.0",
                 "manifest_path": "/opt/nv/packages/modules/camera/Cargo.toml",
-                "metadata": { "nativeview": { "host_module": "camera", "permissions": ["camera", "microphone"] } },
+                "metadata": { "nativeview": { "host_module": "camera", "permissions": { "camera": ["android"] } } },
                 "features": {},
                 "targets": [{ "name": "nativeview_camera", "kind": ["rlib"] }]
             },
@@ -159,7 +159,7 @@ fn collects_transitive_host_modules_and_permissions_deduped_and_sorted() {
                 "name": "nativeview-video",
                 "version": "0.1.0",
                 "manifest_path": "/opt/nv/packages/modules/video/Cargo.toml",
-                "metadata": { "nativeview": { "host_module": "video", "permissions": ["bluetooth"] } },
+                "metadata": { "nativeview": { "host_module": "video", "permissions": { "bluetooth": true } } },
                 "features": {},
                 "targets": [{ "name": "nativeview_video", "kind": ["rlib"] }]
             },
@@ -168,7 +168,7 @@ fn collects_transitive_host_modules_and_permissions_deduped_and_sorted() {
                 "name": "nativeview-webview",
                 "version": "0.1.0",
                 "manifest_path": "/opt/nv/packages/modules/webview/Cargo.toml",
-                "metadata": { "nativeview": { "host_module": "webview", "permissions": ["location"] } },
+                "metadata": { "nativeview": { "host_module": "webview", "permissions": { "location": true } } },
                 "features": {},
                 "targets": [{ "name": "nativeview_webview", "kind": ["rlib"] }]
             },
@@ -261,12 +261,49 @@ fn collects_transitive_host_modules_and_permissions_deduped_and_sorted() {
     // dev-dependencies (`webview`), build-dependencies (`video`), and non-optional components MUST be excluded.
     let mods = app_context::collect_host_modules(&meta, "app@0.1.0");
     assert_eq!(mods, vec!["blur", "camera", "stepper", "time-picker"]);
-    assert_eq!(meta.packages[2].permissions, ["camera", "microphone"]);
-    // Same graph walk: dev (`location`) and build (`bluetooth`) dependencies contribute nothing.
+    use crate::manifest::{ModulePermission, PermissionPlatforms as P};
+    let perm = |key: &str, platforms| ModulePermission { key: key.to_owned(), platforms };
+    assert_eq!(meta.packages[2].permissions, [perm("camera", P::ANDROID)]);
+    // Same graph walk: dev (`location`) and build (`bluetooth`) dependencies contribute nothing;
+    // `camera` from `mid` (apple) and `cam` (android) merges into one entry.
     let perms = app_context::collect_module_permissions(&meta, "app@0.1.0");
-    assert_eq!(perms, ["camera", "microphone", "notifications"]);
-    assert!(app_context::collect_module_permissions(&meta, "cam@0.1.0") == ["camera", "microphone"]);
+    assert_eq!(
+        perms,
+        [
+            perm("camera", P::APPLE.union(P::ANDROID)),
+            perm("microphone", P::APPLE),
+            perm("notifications", P::ALL),
+        ]
+    );
+    assert_eq!(app_context::collect_module_permissions(&meta, "cam@0.1.0"), [perm("camera", P::ANDROID)]);
     assert!(app_context::collect_module_permissions(&meta, "missing@0.1.0").is_empty());
+}
+
+#[test]
+fn malformed_module_permissions_fail_metadata_parsing_with_the_package_name() {
+    let meta_with = |perms: &str| {
+        format!(
+            r#"{{"target_directory": "/t", "workspace_root": "/w", "workspace_members": [],
+            "packages": [{{"id": "m@0.1.0", "name": "nativeview-mod", "version": "0.1.0",
+            "manifest_path": "/w/m/Cargo.toml", "features": {{}}, "targets": [],
+            "metadata": {{"nativeview": {{"permissions": {perms}}}}}}}]}}"#
+        )
+    };
+    for (perms, needle) in [
+        (r#"["camera"]"#, "must be a table"),
+        (r#"{"camera": false}"#, "'camera' must be `true` or a list of platforms"),
+        (r#"{"camera": "apple"}"#, "'camera' must be `true` or a list of platforms"),
+        (r#"{"camera": []}"#, "'camera': list at least one platform"),
+        (r#"{"camera": ["ios"]}"#, "'camera': unknown platform 'ios'"),
+        (r#"{"camera": [1]}"#, "'camera': platforms must be strings"),
+    ] {
+        let err = parse_cargo_metadata(meta_with(perms).as_bytes()).unwrap_err();
+        assert!(err.starts_with("nativeview-mod: [package.metadata.nativeview.permissions]"), "{err}");
+        assert!(err.contains(needle), "{perms}: {err}");
+    }
+    let ok = parse_cargo_metadata(meta_with(r#"{"camera": ["windows", "apple"]}"#).as_bytes()).unwrap();
+    use crate::manifest::PermissionPlatforms as P;
+    assert_eq!(ok.packages[0].permissions[0].platforms, P::APPLE.union(P::WINDOWS));
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! `AppContext` & `NvSdkRoot` resolution for `nv build` / `nv run` / `nv dev`.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::env;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -83,8 +83,9 @@ pub struct AppContext {
     pub has_lockfile: bool,
     /// Transitive `[package.metadata.nativeview].host_module` names required by this app.
     pub host_modules: Vec<String>,
-    /// Transitive `[package.metadata.nativeview].permissions` keys of the modules this app links.
-    pub module_permissions: Vec<String>,
+    /// Transitive `[package.metadata.nativeview.permissions]` of the modules this app links,
+    /// one entry per key with the union of the declared platforms.
+    pub module_permissions: Vec<crate::manifest::ModulePermission>,
     /// Transitive non-dev path-dependency crate directories watched during `nv dev`.
     pub path_deps: Vec<PathBuf>,
 }
@@ -216,14 +217,23 @@ pub fn collect_host_modules(meta: &CargoMetadata, root_pkg_id: &str) -> Vec<Stri
     modules.into_iter().collect()
 }
 
-/// Unique sorted `[package.metadata.nativeview] permissions` keys across packages reachable from
-/// `root_pkg_id`.
-pub fn collect_module_permissions(meta: &CargoMetadata, root_pkg_id: &str) -> Vec<String> {
-    let keys: BTreeSet<&str> = reachable_packages(meta, root_pkg_id)
+/// `[package.metadata.nativeview.permissions]` across packages reachable from `root_pkg_id`:
+/// one entry per key (sorted) with the union of the platforms every module declared for it.
+pub fn collect_module_permissions(
+    meta: &CargoMetadata,
+    root_pkg_id: &str,
+) -> Vec<crate::manifest::ModulePermission> {
+    let mut by_key: BTreeMap<&str, crate::manifest::PermissionPlatforms> = BTreeMap::new();
+    for perm in reachable_packages(meta, root_pkg_id).into_iter().flat_map(|pkg| &pkg.permissions) {
+        by_key
+            .entry(&perm.key)
+            .and_modify(|p| *p = p.union(perm.platforms))
+            .or_insert(perm.platforms);
+    }
+    by_key
         .into_iter()
-        .flat_map(|pkg| pkg.permissions.iter().map(String::as_str))
-        .collect();
-    keys.into_iter().map(str::to_owned).collect()
+        .map(|(key, platforms)| crate::manifest::ModulePermission { key: key.to_owned(), platforms })
+        .collect()
 }
 
 /// Resolves `NvSdkRoot` via precedence:
