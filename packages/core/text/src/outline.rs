@@ -176,6 +176,18 @@ impl OutlinePen for VecOutlinePen {
     }
 }
 
+/// Weight that actually shapes the outline: `0` when `variations` carries a finite `wght` axis
+/// (which overrides `font_weight` in [`build_skrifa_location`]), else the sanitized CSS weight.
+#[inline]
+fn effective_outline_weight(font_weight: u16, variations: &[NvFontSetting]) -> u16 {
+    let wght = FontTag::WGHT.to_be_u32();
+    if variations.iter().take(MAX_FONT_SETTINGS).any(|ax| ax.tag == wght && ax.value.is_finite()) {
+        0
+    } else {
+        sanitize_font_weight(font_weight)
+    }
+}
+
 /// Computes the stable 64-bit deduplication key for a glyph outline request
 /// `(font_id, glyph_id, font_weight, variations)` with zero heap allocations.
 #[inline]
@@ -199,7 +211,7 @@ pub fn glyph_outline_key(
         }
     }
 
-    let weight = sanitize_font_weight(font_weight);
+    let weight = effective_outline_weight(font_weight, variations);
     let mut h = Xxh64Hasher::new(0x474C_5950);
     font_id.hash(&mut XxhHasher(&mut h));
     h.update(&glyph_id.to_le_bytes());
@@ -281,8 +293,8 @@ impl CosmicTextEngine {
         font_weight: u16,
         variations: &[NvFontSetting],
     ) -> Option<Arc<GlyphOutline>> {
-        let weight = sanitize_font_weight(font_weight);
         let limited = &variations[..variations.len().min(MAX_FONT_SETTINGS)];
+        let weight = effective_outline_weight(font_weight, limited);
         let key = glyph_outline_key(font_id, glyph_id, weight, limited);
         if let Ok(mut cache) = self.outline_cache.lock()
             && let Some(entry) = cache.get_mut(&key)

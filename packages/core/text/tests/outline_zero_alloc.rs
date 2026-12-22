@@ -105,4 +105,27 @@ fn glyph_outline_cache_hit_allocates_zero_bytes() {
         var_allocs, 0,
         "canonicalized -0.0/NaN variation cache hit must allocate 0 bytes, got {var_allocs}"
     );
+
+    // An explicit finite `wght` axis overrides `font_weight`, so the weight must not split keys.
+    let wght_700 = [NvFontSetting { tag: u32::from_be_bytes(*b"wght"), value: 700.0 }];
+    let key_400 = glyph_outline_key(glyph.font_id, glyph.glyph_id, 400, &wght_700);
+    assert_eq!(key_400, glyph_outline_key(glyph.font_id, glyph.glyph_id, 700, &wght_700));
+    assert_ne!(key_400, glyph_outline_key(glyph.font_id, glyph.glyph_id, 400, &[]));
+    let wght_nan = [NvFontSetting { tag: u32::from_be_bytes(*b"wght"), value: f32::NAN }];
+    assert_ne!(
+        glyph_outline_key(glyph.font_id, glyph.glyph_id, 400, &wght_nan),
+        glyph_outline_key(glyph.font_id, glyph.glyph_id, 700, &wght_nan),
+        "a non-finite wght axis is ignored, so font_weight must still distinguish keys"
+    );
+    let warm_wght = engine
+        .glyph_outline(glyph.font_id, glyph.glyph_id, 400, &wght_700)
+        .expect("outline with explicit wght");
+    let ((), wght_allocs) = count_allocs(|| {
+        let hit = engine
+            .glyph_outline(glyph.font_id, glyph.glyph_id, 700, &wght_700)
+            .expect("explicit wght cache hit across font_weight");
+        assert_eq!(hit.key, warm_wght.key);
+        black_box(hit);
+    });
+    assert_eq!(wght_allocs, 0, "explicit wght must hit the cache regardless of font_weight");
 }

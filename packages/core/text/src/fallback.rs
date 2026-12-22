@@ -291,6 +291,29 @@ pub(crate) fn scan_system_locale_and_db() -> (String, fontdb::Database, bool) {
     (locale, db, needs_async_full_scan)
 }
 
+/// Appends every OS system face that `db` does not already hold (matched by file path and
+/// collection index), so upgrading a seeded database never registers a seeded face twice.
+pub(crate) fn merge_system_fonts(db: &mut fontdb::Database) {
+    fn file_key(face: &fontdb::FaceInfo) -> Option<(&std::path::Path, u32)> {
+        match &face.source {
+            fontdb::Source::File(p) | fontdb::Source::SharedFile(p, _) => Some((p.as_path(), face.index)),
+            fontdb::Source::Binary(_) => None,
+        }
+    }
+    let mut scan = fontdb::Database::new();
+    scan.load_system_fonts();
+    let existing: std::collections::HashSet<(std::path::PathBuf, u32)> = db
+        .faces()
+        .filter_map(file_key)
+        .map(|(p, i)| (p.to_path_buf(), i))
+        .collect();
+    for face in scan.faces() {
+        if file_key(face).is_none_or(|(p, i)| !existing.contains(&(p.to_path_buf(), i))) {
+            db.push_face_info(face.clone());
+        }
+    }
+}
+
 /// Synchronously loads the complete OS font database and applies installed generic family defaults.
 pub(crate) fn load_full_system_font_db() -> fontdb::Database {
     let mut db = fontdb::Database::new();
@@ -510,6 +533,30 @@ pub(crate) fn warm_font_system_fallbacks(fs: &mut FontSystem) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merge_system_fonts_never_duplicates_seeded_faces() {
+        let mut probe = fontdb::Database::new();
+        probe.load_system_fonts();
+        let Some(path) = probe.faces().find_map(|f| match &f.source {
+            fontdb::Source::File(p) | fontdb::Source::SharedFile(p, _) => Some(p.clone()),
+            fontdb::Source::Binary(_) => None,
+        }) else {
+            return; // Host without file-backed system fonts.
+        };
+        let mut db = fontdb::Database::new();
+        db.load_font_file(&path).expect("seed face");
+        let seeded = db.len();
+        assert!(seeded > 0);
+        merge_system_fonts(&mut db);
+        assert_eq!(db.len(), probe.len(), "merged DB must hold each system face exactly once");
+        let mut seen = std::collections::HashSet::new();
+        for face in db.faces() {
+            if let fontdb::Source::File(p) | fontdb::Source::SharedFile(p, _) = &face.source {
+                assert!(seen.insert((p.clone(), face.index)), "duplicate face {p:?}#{}", face.index);
+            }
+        }
+    }
 
     #[test]
     fn classify_cjk_locale_handles_bcp47_regions_scripts_and_separators() {

@@ -98,6 +98,7 @@ pub(crate) struct TextBlobKey {
     pub(crate) text_len: u32,
     pub(crate) font_size_bits: u32,
     pub(crate) font_weight: u16,
+    pub(crate) monospace: bool,
     pub(crate) text_align: TextAlign,
     pub(crate) wrap_width_bits: u32,
     pub(crate) align_width_bits: u32,
@@ -152,6 +153,7 @@ pub(crate) fn make_text_blob_key(text: &str, params: TextLayoutParams) -> TextBl
     h.update(text.as_bytes());
     h.update(&[0xFD, params.text_align as u8]);
     h.update(&params.font_weight.to_le_bytes());
+    h.update(&[u8::from(params.monospace)]);
     h.update_u32(fs_bits);
     h.update_u32(ww_bits);
     h.update_u32(aw_bits);
@@ -160,6 +162,7 @@ pub(crate) fn make_text_blob_key(text: &str, params: TextLayoutParams) -> TextBl
         text_len: text.len() as u32,
         font_size_bits: fs_bits,
         font_weight: params.font_weight,
+        monospace: params.monospace,
         text_align: params.text_align,
         wrap_width_bits: ww_bits,
         align_width_bits: aw_bits,

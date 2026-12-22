@@ -168,7 +168,7 @@ impl CosmicTextEngine {
                             let cur_locale = fs.locale().to_owned();
                             fs.fs = fallback::make_font_system(cur_locale, full_db);
                         } else {
-                            fs.fs.db_mut().load_system_fonts();
+                            fallback::merge_system_fonts(fs.fs.db_mut());
                             fallback::apply_default_generic_families(fs.fs.db_mut());
                         }
                         fs.reapply_generic_overrides();
@@ -212,7 +212,7 @@ impl CosmicTextEngine {
         if self.full_scan_complete.load(Ordering::Acquire) {
             return;
         }
-        fs.fs.db_mut().load_system_fonts();
+        fallback::merge_system_fonts(fs.fs.db_mut());
         fallback::apply_default_generic_families(fs.fs.db_mut());
         fs.reapply_generic_overrides();
         fallback::warm_font_system_fallbacks(&mut fs);
