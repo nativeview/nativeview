@@ -192,6 +192,11 @@ impl<'tcx> Emitter<'_, '_, 'tcx> {
                 jsast::case(vec![jsast::num(value)], body)
             })
             .collect();
+        // When `trailing_break` is set, the last case may fall through to exit the dispatch loop
+        // via the break after the `switch`; stop it from falling into the `default` guard below.
+        if trailing_break && let Some(last) = cases.last_mut() {
+            last.body.push(Stmt::Break(None));
+        }
         // Every jump the backend emits assigns a selector value that names a case, so reaching
         // this is a backend bug, and it says so rather than returning `undefined`.
         cases.push(jsast::default_case(vec![jsast::throw(jsast::new(

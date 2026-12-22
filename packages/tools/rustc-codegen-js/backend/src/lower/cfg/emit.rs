@@ -206,6 +206,9 @@ impl IrEmitter<'_, '_> {
             .into_iter()
             .map(|(value, body)| jsast::case(vec![jsast::num(value)], self.region(body)))
             .collect();
+        if trailing_break && let Some(last) = cases.last_mut() {
+            last.body.push(Stmt::Break(None));
+        }
         cases.push(jsast::default_case(vec![jsast::throw(jsast::new(
             jsast::id("Error"),
             vec![jsast::binary(
@@ -503,5 +506,36 @@ mod tests {
         assert!(!js_agg.contains("lin_copy"), "expected in-place init without lin_copy: {js_agg}");
         assert!(!js_agg.contains("sp_restore"), "expected no $sp frame for ret-only alloc: {js_agg}");
         assert_eq!(js_agg.matches("sp_alloc").count(), 1, "expected single _0 sp_alloc: {js_agg}");
+    }
+
+    #[test]
+    fn dispatch_with_trailing_break_does_not_fall_through_into_default_guard() {
+        use nativeview_structurizer::{Flow, TmpId};
+
+        let types = TypeTable::default();
+        let bs = crate::classify::ByteSet::default();
+        let mut pool = LinStaticPool::default();
+        let ir_fn = IrFn { arg_count: 0, tracks_caller: false, locals: vec![], blocks: vec![] };
+        let cx = crate::lower::LowerCx {
+            types: &types,
+            byte_set: &bs,
+            ir_fn: &ir_fn,
+            lin_statics: std::cell::RefCell::new(&mut pool),
+            zombies: std::cell::RefCell::new(Vec::new()),
+            temps: std::cell::RefCell::new(Vec::new()),
+            calls_lin_agg_ret: std::cell::Cell::new(false),
+        };
+        let region = Flow::Dispatch {
+            sel: TmpId(0),
+            label: None,
+            cases: vec![(0, Flow::Block(vec![jsast::expr_stmt(jsast::num(1))]))],
+            trailing_break: true,
+        };
+        let (stmts, _) = super::emit_flow(&cx, false, region);
+        let js = jsast::program_to_string_styled(&stmts, Style::Compact);
+        assert!(
+            js.contains("case 0:1;break;default:throw"),
+            "last dispatch case must break before default guard: {js}"
+        );
     }
 }
