@@ -433,10 +433,13 @@ fn responsive_calc_five_matching_rules_compose_without_truncation() {
                 let mut patch = RowPatch::new();
                 patch.set(prop, Length::calc(slot));
                 patch.set_res_id(Layout::CALC_EXPRS, cid);
-                rules.push(ResponsiveRule::new(MediaQuery::min_width(bp), patch));
+                rules.push(StyleRule::new(
+                    RulePredicate::media(MediaQuery::min_width(bp)),
+                    patch,
+                ));
             }
-            let res = ResponsiveRules::new(rules);
-            scope.tx().edit::<Responsive>(node).rules(Some(&res));
+            let res = StyleRules::new(rules);
+            scope.tx().edit::<Responsive>(node).style_rules(Some(&res));
         });
         tx.commit_into(&mut changes);
         (node, child)
