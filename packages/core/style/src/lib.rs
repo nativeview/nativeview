@@ -112,10 +112,10 @@ pub use spec::{
 };
 pub use tokens::{
     clear_runtime_platform_kind, radii_from_base, scoped_runtime_platform_kind,
-    set_runtime_platform_kind, ChannelOp, ColorExpr, ColorRef, CssThemePack, IntoColorExpr,
-    IntoTokenValue, LengthExpr, PlatformKind, RuntimePlatformKindGuard, SafeAreaEdge,
-    SemanticColor, SemanticRadius, SemanticShadow, SemanticTextSize, StyleEnv, ThemeOverride,
-    ThemeValues, TokenId, TokenValue, DEFAULT_TEXT_SIZES,
+    set_runtime_platform_kind, BorderStyle, ChannelOp, ColorExpr, ColorRef, CssThemePack,
+    IntoColorExpr, IntoTokenValue, LengthExpr, LineHeight, PlatformKind, RuntimePlatformKindGuard,
+    SafeAreaEdge, SemanticColor, SemanticRadius, SemanticShadow, SemanticTextSize, StyleEnv,
+    ThemeOverride, ThemeValues, TokenId, TokenValue, DEFAULT_TEXT_SIZES,
 };
 pub use pending_patch::{
     PendingContainerRule, PendingResponsiveRule, PendingStateRule, PendingStylePatch,

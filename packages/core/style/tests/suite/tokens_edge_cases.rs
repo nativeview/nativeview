@@ -8,8 +8,9 @@ use nativeview_abi::{ColorRgba, Dimension};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba, Transaction};
 use nativeview_style::color::{mix_oklab, mix_srgb, scale_alpha};
 use nativeview_style::tokens::{
-    radii_from_base, ChannelOp, ColorExpr, ColorRef, LengthExpr, SafeAreaEdge, SemanticColor,
-    SemanticTextSize, StyleEnv, ThemeOverride, ThemeValues, TokenId,
+    radii_from_base, BorderStyle, ChannelOp, ColorExpr, ColorRef, IntoTokenValue, LengthExpr,
+    LineHeight, SafeAreaEdge, SemanticColor, SemanticShadow, SemanticTextSize, StyleEnv,
+    ThemeOverride, ThemeValues, TokenId, TokenValue,
 };
 use nativeview_style::{
     PackedStyle, StyleExtension, StyleOverrideMask, ThemeStyleCache, TypedStyle, S_BG,
@@ -402,4 +403,97 @@ fn runtime_relative_oklch_color_expr_matches_compile_time_and_stays_copy_zero_al
         ChannelOp::set(f32::NEG_INFINITY),
     );
     assert_eq!(bad.resolve(&theme), ColorRgba::rgba(0, 0, 0, 0));
+}
+
+#[test]
+fn broadened_token_values_and_content_hash_detect_all_changes_zero_alloc() {
+    use nativeview_store::Length;
+    use nativeview_tables::tables::TextTransform;
+
+    const K_FILL: TokenId = TokenId::of("tok.fill");
+    const K_BSTYLE: TokenId = TokenId::of("tok.border_style");
+    const K_TFORM: TokenId = TokenId::of("tok.text_transform");
+    const K_WEIGHT: TokenId = TokenId::of("tok.font_weight");
+    const K_LH: TokenId = TokenId::of("tok.line_height");
+    const K_RADII: TokenId = TokenId::of("tok.radius_scale");
+
+    let grad = BackgroundFill::linear(
+        135.0,
+        vec![
+            GradientStop::new(0.0, ColorRgba::rgb(10, 20, 30)),
+            GradientStop::new(1.0, ColorRgba::rgb(40, 50, 60)),
+        ],
+    );
+    let radii_scale = radii_from_base(12.0);
+    let ov = ThemeOverride::new()
+        .custom(K_FILL, grad.clone().into_token_value())
+        .custom(K_BSTYLE, BorderStyle::Dashed.into_token_value())
+        .custom(K_TFORM, TextTransform::Uppercase.into_token_value())
+        .custom(K_WEIGHT, 700u16.into_token_value())
+        .custom(K_LH, LineHeight::Ratio(1.45).into_token_value())
+        .custom(K_RADII, radii_scale.into_token_value());
+
+    let t = ThemeValues::light().with_override(&ov);
+    assert_eq!(t.custom_background_fill(K_FILL).map(|a| a.as_ref()), Some(&grad));
+    assert_eq!(t.custom_border_style(K_BSTYLE), Some(BorderStyle::Dashed));
+    assert_eq!(t.custom_text_transform(K_TFORM), Some(TextTransform::Uppercase));
+    assert_eq!(t.custom_font_weight(K_WEIGHT), Some(700));
+    assert_eq!(t.custom_line_height(K_LH), Some(LineHeight::Ratio(1.45)));
+    assert_eq!(t.custom_radius_scale(K_RADII), Some(radii_scale));
+    // Type mismatch returns None.
+    assert_eq!(t.custom_color(K_WEIGHT), None);
+    assert_eq!(t.custom_font_weight(K_BSTYLE), None);
+    // FontWeight clamps via IntoTokenValue.
+    assert_eq!(0u16.into_token_value(), TokenValue::FontWeight(1));
+    assert_eq!(1500u16.into_token_value(), TokenValue::FontWeight(1000));
+    // LineHeight::to_length conversions.
+    assert_eq!(LineHeight::Auto.to_length(), Length::AUTO);
+    assert_eq!(LineHeight::Ratio(1.5).to_length(), Length::percent(150.0));
+    assert_eq!(LineHeight::Px(22.0).to_length(), Length::points(22.0));
+
+    // 1. Same-length different font stacks must produce distinct hashes & derived epochs!
+    let f1 = ThemeValues::light().with_override(&ThemeOverride::new().font_sans("Inter"));
+    let f2 = ThemeValues::light().with_override(&ThemeOverride::new().font_sans("Arial"));
+    assert_ne!(f1.content_hash(), f2.content_hash());
+    assert_ne!(f1.derived_epoch(), f2.derived_epoch());
+    assert_ne!(f1.derived_epoch() & (1u64 << 63), 0);
+
+    // 2. Shadow changes must change content_hash / derived_epoch.
+    let s1 = ThemeValues::light().with_override(&ThemeOverride::new().shadow(
+        SemanticShadow::Md,
+        [BoxShadow::new(0.0, 2.0, 6.0, Rgba::new(0, 0, 0, 32))],
+    ));
+    let s2 = ThemeValues::light().with_override(&ThemeOverride::new().shadow(
+        SemanticShadow::Md,
+        [BoxShadow::new(0.0, 4.0, 12.0, Rgba::new(0, 0, 0, 48))],
+    ));
+    assert_ne!(s1.content_hash(), s2.content_hash());
+
+    // 3. Every broadened custom TokenValue variant affects content_hash.
+    let t_border2 = t.with_override(&ThemeOverride::new().custom(K_BSTYLE, BorderStyle::Dotted.into_token_value()));
+    let t_weight2 = t.with_override(&ThemeOverride::new().custom(K_WEIGHT, 600u16.into_token_value()));
+    let t_lh2 = t.with_override(&ThemeOverride::new().custom(K_LH, LineHeight::Px(24.0).into_token_value()));
+    let t_radii2 = t.with_override(&ThemeOverride::new().custom(K_RADII, radii_from_base(4.0).into_token_value()));
+    assert_ne!(t.content_hash(), t_border2.content_hash());
+    assert_ne!(t.content_hash(), t_weight2.content_hash());
+    assert_ne!(t.content_hash(), t_lh2.content_hash());
+    assert_ne!(t.content_hash(), t_radii2.content_hash());
+
+    // 4. content_hash, derived_epoch, and custom_* lookups allocate 0 bytes.
+    let (h, stats) = measure_allocs(|| {
+        let mut acc = 0u64;
+        for _ in 0..32 {
+            acc = acc.wrapping_add(t.content_hash());
+            acc = acc.wrapping_add(t.derived_epoch());
+            acc = acc.wrapping_add(u64::from(t.custom_font_weight(K_WEIGHT).unwrap_or(0)));
+            acc = acc.wrapping_add(u64::from(t.custom_border_style(K_BSTYLE).unwrap() as u8));
+            acc = acc.wrapping_add(u64::from(t.custom_text_transform(K_TFORM).unwrap() as u8));
+            assert!(t.custom_background_fill(K_FILL).is_some());
+            assert!(t.custom_line_height(K_LH).is_some());
+            assert!(t.custom_radius_scale(K_RADII).is_some());
+        }
+        acc
+    });
+    assert_ne!(h, 0);
+    assert_eq!(stats.allocs, 0, "ThemeValues hashing and custom lookups must be 0-alloc, got {stats:?}");
 }

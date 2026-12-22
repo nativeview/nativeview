@@ -2,10 +2,13 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
+use nativeview_tables::paint::BackgroundFill;
+use nativeview_tables::tables::{BoxShadow, TextTransform};
 
-use super::{ThemeOverride, ThemeValues, TokenValue};
+use super::{BorderStyle, LineHeight, SemanticRadius, ThemeOverride, ThemeValues, TokenValue};
 
 /// Collection of light, dark, and named variant [`ThemeOverride`] layers produced at compile time
 /// by `include_css_theme!` or `css_theme!`.
@@ -151,5 +154,61 @@ impl IntoTokenValue for Cow<'static, str> {
     #[inline]
     fn into_token_value(self) -> TokenValue {
         TokenValue::FontFamily(self)
+    }
+}
+
+impl IntoTokenValue for Arc<[BoxShadow]> {
+    #[inline]
+    fn into_token_value(self) -> TokenValue {
+        TokenValue::Shadow(self)
+    }
+}
+
+impl IntoTokenValue for BackgroundFill {
+    #[inline]
+    fn into_token_value(self) -> TokenValue {
+        TokenValue::BackgroundFill(Arc::new(self))
+    }
+}
+
+impl IntoTokenValue for Arc<BackgroundFill> {
+    #[inline]
+    fn into_token_value(self) -> TokenValue {
+        TokenValue::BackgroundFill(self)
+    }
+}
+
+impl IntoTokenValue for BorderStyle {
+    #[inline]
+    fn into_token_value(self) -> TokenValue {
+        TokenValue::BorderStyle(self)
+    }
+}
+
+impl IntoTokenValue for TextTransform {
+    #[inline]
+    fn into_token_value(self) -> TokenValue {
+        TokenValue::TextTransform(self)
+    }
+}
+
+impl IntoTokenValue for u16 {
+    #[inline]
+    fn into_token_value(self) -> TokenValue {
+        TokenValue::FontWeight(self.clamp(1, 1000))
+    }
+}
+
+impl IntoTokenValue for LineHeight {
+    #[inline]
+    fn into_token_value(self) -> TokenValue {
+        TokenValue::LineHeight(self)
+    }
+}
+
+impl IntoTokenValue for [f32; SemanticRadius::COUNT] {
+    #[inline]
+    fn into_token_value(self) -> TokenValue {
+        TokenValue::RadiusScale(self)
     }
 }

@@ -7,7 +7,7 @@
 use std::borrow::Cow;
 use std::sync::{Arc, LazyLock};
 
-use nativeview_abi::{xxh64_words, ColorRgba};
+use nativeview_abi::ColorRgba;
 use nativeview_style::{
     SemanticColor, SemanticRadius, SemanticShadow, SemanticTextSize, ThemeValues,
 };
@@ -92,34 +92,11 @@ fn sanitize_divisor(scale: f32) -> f32 {
 
 /// Deterministic non-reserved XXH64 epoch for a resolved [`ThemeValues`] table.
 ///
-/// Sets bit 63 so derived epochs never collide with built-in preset epochs (`1..=4`) or
-/// monotonic override epochs (`16..`).
+/// Delegates to [`ThemeValues::derived_epoch`], hashing full font stack contents, all shadow
+/// layers, and all custom [`nativeview_style::TokenValue`] entries with bit 63 set.
+#[inline]
 pub(crate) fn compute_theme_epoch(tv: &ThemeValues) -> u64 {
-    let mut words = [0u32; 4 + SemanticColor::COUNT + SemanticRadius::COUNT + SemanticTextSize::COUNT * 2];
-    let mut idx = 0usize;
-    words[idx] = u32::from(tv.is_dark) | (u32::from(tv.high_contrast) << 1);
-    idx += 1;
-    words[idx] = tv.spacing_unit.to_bits();
-    idx += 1;
-    words[idx] = tv.base_radius.to_bits();
-    idx += 1;
-    words[idx] = tv.font_sans.len() as u32 ^ ((tv.font_serif.len() as u32) << 10) ^ ((tv.font_mono.len() as u32) << 20);
-    idx += 1;
-    for c in tv.colors {
-        words[idx] = c.to_u32();
-        idx += 1;
-    }
-    for r in tv.radii {
-        words[idx] = r.to_bits();
-        idx += 1;
-    }
-    for (sz, lh) in tv.text_sizes {
-        words[idx] = sz.to_bits();
-        idx += 1;
-        words[idx] = lh.to_bits();
-        idx += 1;
-    }
-    xxh64_words(&words, 0x4E56_5549_5448_0001) | (1u64 << 63)
+    tv.derived_epoch()
 }
 
 impl Theme {

@@ -1,8 +1,7 @@
 //! Zero-allocation XXH64 theme content fingerprinting, bit-exact equality helpers, and the inline
 //! [`ThemeEpochLedger`] preventing stale cache hits and nested toggle thrashing.
 
-use nativeview_hash::Xxh64Hasher;
-use nativeview_style::{StyleEnv, ThemeStyleCache, ThemeValues, TokenValue};
+use nativeview_style::{StyleEnv, ThemeStyleCache, ThemeValues};
 
 /// Fixed-capacity inline ledger mapping `(epoch, content_hash)` entries live in a `ScopedTheme`'s
 /// `ThemeStyleCache`: reuses stable epochs across repeated toggles (e.g. nested `ThemeOverride`
@@ -21,7 +20,7 @@ impl ThemeEpochLedger {
     }
 
     pub(super) fn reconcile(&mut self, next: &mut ThemeValues, cache: &ThemeStyleCache) {
-        let hash = theme_content_hash(next);
+        let hash = next.content_hash();
         for &(epoch, saved_hash) in &self.entries[..self.len] {
             if saved_hash == hash {
                 next.epoch = epoch;
@@ -88,67 +87,4 @@ pub(super) fn theme_values_content_eq(a: &ThemeValues, b: &ThemeValues) -> bool 
         && a.font_mono == b.font_mono
         && a.shadows == b.shadows
         && a.custom == b.custom
-}
-
-fn hash_str(h: &mut Xxh64Hasher, s: &str) {
-    h.update_u64(s.len() as u64);
-    h.update(s.as_bytes());
-}
-
-fn hash_shadows(h: &mut Xxh64Hasher, shadows: &[nativeview_tables::tables::BoxShadow]) {
-    h.update_u64(shadows.len() as u64);
-    for sh in shadows {
-        h.update_u32(sh.offset_x.to_bits());
-        h.update_u32(sh.offset_y.to_bits());
-        h.update_u32(sh.blur_radius.to_bits());
-        h.update_u32(sh.spread_radius.to_bits());
-        h.update(&[sh.color.r(), sh.color.g(), sh.color.b(), sh.color.a(), u8::from(sh.inset)]);
-    }
-}
-
-fn theme_content_hash(t: &ThemeValues) -> u64 {
-    let mut h = Xxh64Hasher::new(0x4E56_5448_454D_0001);
-    h.update(&[u8::from(t.is_dark), u8::from(t.high_contrast)]);
-    h.update_u32(t.spacing_unit.to_bits());
-    h.update_u32(t.base_radius.to_bits());
-    for c in &t.colors {
-        h.update(&[c.r, c.g, c.b, c.a]);
-    }
-    for r in &t.radii {
-        h.update_u32(r.to_bits());
-    }
-    for &(sz, lh) in &t.text_sizes {
-        h.update_u32(sz.to_bits());
-        h.update_u32(lh.to_bits());
-    }
-    hash_str(&mut h, &t.font_sans);
-    hash_str(&mut h, &t.font_serif);
-    hash_str(&mut h, &t.font_mono);
-    for sh in &t.shadows {
-        hash_shadows(&mut h, sh);
-    }
-    if let Some(ref map) = t.custom {
-        h.update_u64(map.len() as u64);
-        for (id, val) in map.iter() {
-            h.update_u64(id.raw());
-            match val {
-                TokenValue::Color(c) => h.update(&[1, c.r, c.g, c.b, c.a]),
-                TokenValue::Length(v) => {
-                    h.update(&[2]);
-                    h.update_u32(v.to_bits());
-                }
-                TokenValue::FontFamily(f) => {
-                    h.update(&[3]);
-                    hash_str(&mut h, f);
-                }
-                TokenValue::Shadow(sh) => {
-                    h.update(&[4]);
-                    hash_shadows(&mut h, sh);
-                }
-            }
-        }
-    } else {
-        h.update_u64(0);
-    }
-    h.digest()
 }
