@@ -108,6 +108,10 @@ pub(super) fn resolve(
         report_zombies(sess, &table, &reachable, &parents, None, &mut BTreeSet::new());
     }
 
+    if !opts.source_map {
+        icf::fold_identical_functions(&mut table, &mut reachable);
+    }
+
     let stubs = stub_missing(&table, &reachable);
     let mut ordered = order(&table, &reachable);
     ordered.extend(stubs.iter());
