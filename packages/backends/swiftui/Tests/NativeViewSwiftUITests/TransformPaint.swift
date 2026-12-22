@@ -246,4 +246,61 @@ final class NvTransformPaintTests: XCTestCase {
         XCTAssertNotEqual(wavy, dbl, "wavy underline must differ from double")
         XCTAssertNotEqual(solid, over, "wavy overline must differ from solid underline")
     }
+
+    @MainActor
+    func testBoxBordersPerSideRingAndOutlineCoexist() throws {
+        var s = SceneBuilder()
+        let root = s.node(rect: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let box = s.node(parent: root, rect: CGRect(x: 20, y: 20, width: 60, height: 60))
+        s.setChildren(root, [box])
+        s.visual(root) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(255, 255, 255)) }
+        let resId: UInt32 = 977
+        let flags: UInt32 =
+            (0x5 << nvBoxBordersSideWidthShift) |
+            (0x5 << nvBoxBordersSideColorShift) |
+            nvBoxBordersFlagRingWidth |
+            nvBoxBordersFlagRingColor |
+            nvBoxBordersFlagRingOffsetWidth |
+            nvBoxBordersFlagRingOffsetColor
+        let words: [UInt32] = [
+            flags,
+            Float(6).bitPattern, 0, Float(6).bitPattern, 0,
+            SceneBuilder.rgba(255, 0, 0), 0, SceneBuilder.rgba(0, 0, 255), 0,
+            Float(4).bitPattern, SceneBuilder.rgba(0, 255, 0),
+            Float(3).bitPattern, SceneBuilder.rgba(255, 255, 0),
+        ]
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(words.count * 4)
+        for w in words {
+            var le = w.littleEndian
+            withUnsafeBytes(of: &le) { bytes.append(contentsOf: $0) }
+        }
+        MockRuntime.shared.resources[resId] = bytes
+        MockRuntime.shared.resourceKinds[resId] = NvBoxBordersView.resourceKind.value
+        s.visual(box) {
+            SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(240, 240, 240))
+            SceneBuilder.put(&$0, NvTables.Visual.boxBorders, resId)
+            SceneBuilder.put(&$0, NvTables.Visual.outlineWidth, Float(3))
+            SceneBuilder.put(&$0, NvTables.Visual.outlineOffset, Float(10))
+            SceneBuilder.put(&$0, NvTables.Visual.outlineColor, SceneBuilder.rgba(255, 0, 255))
+        }
+        MockRuntime.shared.scenesBySurface[74] = s
+        let c = try NvSurfaceController(surfaceId: 74, getInterface: noApp, runtimeApi: MockRuntime.api)
+        c.store.sync()
+        let v = Canvas { ctx, _ in NvSceneRenderer.draw(store: c.store, into: &ctx) }.frame(width: 100, height: 100)
+        let r = ImageRenderer(content: v); r.scale = 1
+        let img = try XCTUnwrap(r.cgImage)
+        let top = pixel(img, 50, 22)
+        let bot = pixel(img, 50, 77)
+        let left = pixel(img, 22, 50)
+        let ringOff = pixel(img, 50, 18)
+        let ring = pixel(img, 50, 14)
+        let out = pixel(img, 50, 8)
+        XCTAssertTrue(top.r > 230 && top.g < 25 && top.b < 25, "top border red: \(top)")
+        XCTAssertTrue(bot.b > 230 && bot.r < 25 && bot.g < 25, "bottom border blue: \(bot)")
+        XCTAssertTrue(left.r > 225 && left.g > 225 && left.b > 225, "unset left stays fill: \(left)")
+        XCTAssertTrue(ringOff.r > 230 && ringOff.g > 230 && ringOff.b < 25, "ring offset yellow: \(ringOff)")
+        XCTAssertTrue(ring.g > 230 && ring.r < 25 && ring.b < 25, "focus ring green: \(ring)")
+        XCTAssertTrue(out.r > 230 && out.b > 230 && out.g < 25, "outline magenta coexists: \(out)")
+    }
 }

@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.nativeview.host.BackgroundFill
+import io.github.nativeview.host.BoxBorders
 import io.github.nativeview.host.BoxShadows
 import io.github.nativeview.host.FilterStages
 import io.github.nativeview.host.FontSettings
@@ -38,6 +39,10 @@ data class NvBox(
     val backgroundFillResId: Int = 0,
     val borderColor: Int = 0,
     val borderWidth: Float = 0f,
+    val borderStyle: Int = NvTables.Values.BorderStyle.SOLID,
+    val boxBorders: BoxBorders? = null,
+    val boxBordersResId: Int = 0,
+    val isRtl: Boolean = false,
     val radius: Float = 0f,
     val continuousCorners: Boolean = false,
     val clipsOverflow: Boolean = false,
@@ -52,6 +57,7 @@ data class NvBox(
     val outlineColor: Int = 0,
     val outlineWidth: Float = 0f,
     val outlineOffset: Float = 0f,
+    val outlineStyle: Int = NvTables.Values.BorderStyle.SOLID,
     val opacity: Float = 1f,
     val zIndex: Int = 0,
     val visible: Boolean = true,
@@ -366,6 +372,7 @@ class NvSceneState {
         if (n.box.backgroundFillResId != 0) set.add(n.box.backgroundFillResId)
         if (n.box.borderShapeResId != 0) set.add(n.box.borderShapeResId)
         if (n.box.boxShadowsResId != 0) set.add(n.box.boxShadowsResId)
+        if (n.box.boxBordersResId != 0) set.add(n.box.boxBordersResId)
         if (n.textStyle.fontFamilyResId != 0) set.add(n.textStyle.fontFamilyResId)
         if (n.textStyle.fontVariationsResId != 0) set.add(n.textStyle.fontVariationsResId)
         if (n.textStyle.fontFeaturesResId != 0) set.add(n.textStyle.fontFeaturesResId)

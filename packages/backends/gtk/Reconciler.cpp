@@ -198,7 +198,8 @@ void nv_gtk_fixed_measure(GtkWidget*, GtkOrientation, int, int* minimum, int* na
 void nv_gtk_fixed_allocate(GtkWidget* widget, int /*width*/, int /*height*/, int /*baseline*/) {
   const auto* self = reinterpret_cast<const NvGtkPaintFixed*>(widget);
   // GTK4's layout-manager coordinate origin is already inset by the widget's CSS border width.
-  const float border = self->view != nullptr ? self->view->css_border_width : 0.0f;
+  const float border_x = self->view != nullptr ? self->view->css_border_side(3u) : 0.0f;
+  const float border_y = self->view != nullptr ? self->view->css_border_side(0u) : 0.0f;
   for (GtkWidget* child = gtk_widget_get_first_child(widget); child != nullptr;
        child = gtk_widget_get_next_sibling(child)) {
     if (!gtk_widget_should_layout(child)) continue;
@@ -209,8 +210,8 @@ void nv_gtk_fixed_allocate(GtkWidget* widget, int /*width*/, int /*height*/, int
     int alloc_w = nat_w;
     int alloc_h = 0;
     if (const GtkNodeView* cv = gtk_internal::view_at_or_above(child); cv != nullptr && cv->widget == child) {
-      x = cv->local.x - border;
-      y = cv->local.y - border;
+      x = cv->local.x - border_x;
+      y = cv->local.y - border_y;
       alloc_w = px(cv->local.width);
       alloc_h = px(cv->local.height);
       gtk_widget_measure(child, GTK_ORIENTATION_VERTICAL, std::max(alloc_w, min_w), &min_h, &nat_h, nullptr, nullptr);
@@ -292,15 +293,8 @@ void NvGtkHost::apply_chrome(GtkNodeView& v, const host::NodeData& node) {
   if (prev_paint != v.active_paint && (prev_paint.any() || v.active_paint.any()) && w != nullptr) {
     gtk_widget_queue_draw(w);
   }
-  const float next_border =
-      (std::isfinite(node.visual.border_width) && node.visual.border_width > 0.0f && node.visual.border_color != 0u)
-          ? node.visual.border_width
-          : 0.0f;
-  if (v.css_border_width != next_border) {
-    v.css_border_width = next_border;
-    if (w != nullptr) gtk_widget_queue_allocate(w);
-  }
-  const uint32_t next_border_color = next_border > 0.0f ? node.visual.border_color : 0u;
+  const bool borders_changed = update_box_borders(v, node);
+  const uint32_t next_border_color = v.resolved_borders.sides[0].visible() ? v.resolved_borders.sides[0].color : 0u;
   apply_geometry(v, node);
   gtk_widget_set_opacity(w, static_cast<double>(std::clamp(node.visual.opacity, 0.0f, 1.0f)));
   gtk_widget_set_visible(w, !node.display_none && !node.visibility_hidden);
@@ -350,14 +344,16 @@ void NvGtkHost::apply_chrome(GtkNodeView& v, const host::NodeData& node) {
                             v.text_decoration_style != node.text_style.text_decoration_style ||
                             v.text_rgba != node.text_style.color;
   if (v.corner_curve != node.visual.corner_curve || v.border_radius != node.visual.border_radius ||
-      v.border_color != next_border_color || clip_changed || shape_changed ||
+      v.border_color != next_border_color || borders_changed || clip_changed || shape_changed ||
       v.background_rgba != node.visual.background || snapshot_bg_changed || deco_changed ||
       v.outline_color != node.visual.outline_color || v.outline_width != node.visual.outline_width ||
-      v.outline_offset != node.visual.outline_offset || v.clips_overflow != clips) {
+      v.outline_offset != node.visual.outline_offset || v.outline_style != node.visual.outline_style ||
+      v.clips_overflow != clips) {
     v.corner_curve = node.visual.corner_curve; v.border_radius = node.visual.border_radius;
     v.border_color = next_border_color; v.background_rgba = node.visual.background;
     v.outline_color = node.visual.outline_color; v.outline_width = node.visual.outline_width;
-    v.outline_offset = node.visual.outline_offset; v.clips_overflow = clips;
+    v.outline_offset = node.visual.outline_offset; v.outline_style = node.visual.outline_style;
+    v.clips_overflow = clips;
     v.text_decoration = node.text_style.text_decoration;
     v.text_decoration_style = node.text_style.text_decoration_style; v.text_rgba = node.text_style.color;
     if (w != nullptr) {

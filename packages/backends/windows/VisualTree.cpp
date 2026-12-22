@@ -479,11 +479,23 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
       }
     }
   }
+  if (tree->reread(v, v.box_borders_res, node.visual.box_borders)) {
+    v.box_borders_res = node.visual.box_borders;
+    v.box_borders = node.visual.box_borders != 0u
+                        ? host::decode_box_borders(tree->resource(node.visual.box_borders, host::kBoxBordersKind))
+                        : std::nullopt;
+  }
+  const bool is_rtl = tree->scene_ != nullptr && host::effective_is_rtl(tree->scene_->reader(), tree->tables_.layout, node.index);
+  v.resolved_borders = host::resolve_box_borders(
+      node.visual.border_width, node.visual.border_color, node.visual.border_style,
+      v.box_borders ? &*v.box_borders : nullptr, is_rtl);
   const float outline_reach =
-      (node.visual.outline_width > 0.0f && (node.visual.outline_color >> 24u) != 0u)
+      (node.visual.outline_style != NV_BORDER_STYLE_NONE && node.visual.outline_width > 0.0f &&
+       (node.visual.outline_color >> 24u) != 0u)
           ? std::max(0.0f, node.visual.outline_offset + node.visual.outline_width)
           : 0.0f;
-  v.shadow_reach = std::max(shadow_reach(v.shadows), outline_reach) + v.filter_outset;
+  const float ring_reach = v.resolved_borders.ring.outset_extent();
+  v.shadow_reach = std::max({shadow_reach(v.shadows), outline_reach, ring_reach}) + v.filter_outset;
   v.visual = node.visual;
   if (v.background_solid_override.has_value()) v.visual.background = *v.background_solid_override;
   std::vector<host::FontSetting> prev_fv = std::move(v.text_style.font_variations);

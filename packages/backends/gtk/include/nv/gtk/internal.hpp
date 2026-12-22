@@ -40,10 +40,15 @@ struct GtkNodeView {
   NvLayoutRect local{};
   host::Transform2D transform{};  // `nv.transform`, painted by `placement` about the local box
   NvLayoutRect content_box{};  // content rect relative to GTK inner-border box (snapshot origin)
-  float css_border_width = 0.0f;
+  host::ResolvedBoxBorders resolved_borders{};
+  std::optional<host::BoxBorders> box_borders;
   uint32_t border_color = 0u;
   float border_radius = 0.0f;
   uint8_t corner_curve = NV_CORNER_CURVE_CIRCULAR;
+  uint8_t outline_style = NV_BORDER_STYLE_SOLID;
+  [[nodiscard]] float css_border_side(size_t i) const noexcept {
+    return resolved_borders.sides[i].visible() ? resolved_borders.sides[i].width : 0.0f;
+  }
   std::vector<uint8_t> clip_path_bytes;  // `Visual::clip_path` (`nv.res.box_shape`)
   host::FilterStages filter;               // `Visual::filter` lowered stages
   std::vector<uint8_t> border_shape_bytes;
@@ -57,6 +62,7 @@ struct GtkNodeView {
   uint32_t applied_filter_res = 0u;
   uint32_t applied_background_fill_res = 0u;
   uint32_t applied_box_shadows_res = 0u;
+  uint32_t applied_box_borders_res = 0u;
   uint32_t applied_font_variations_res = 0u;
   uint32_t applied_font_features_res = 0u;
   uint32_t outline_color = 0u;
@@ -150,6 +156,7 @@ void set_accessible_relation(GtkAccessible* acc, GtkAccessibleRelation rel, cons
 /// node's content inset (border + layout padding), as a web `<input>` insets its text.
 void build_css_rule_into(std::string& out, std::string_view selector, const host::NodeData& node,
                          WidgetKind kind, std::span<const host::BoxShadow> shadows,
+                         const host::ResolvedBoxBorders& borders,
                          const std::optional<host::BackgroundFill>& bg_fill = std::nullopt,
                          std::span<const host::FontSetting> font_variations = {},
                          std::span<const host::FontSetting> font_features = {},

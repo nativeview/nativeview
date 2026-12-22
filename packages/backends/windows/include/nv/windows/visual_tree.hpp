@@ -131,6 +131,8 @@ struct WinNodeVisual {
   Rect content;  // content box (inside border and padding), relative to `local`'s origin: text
                  // and paint components draw here
   host::VisualStyle visual;
+  std::optional<host::BoxBorders> box_borders;
+  host::ResolvedBoxBorders resolved_borders{};
   std::optional<host::WideColor> background_wide_color;
   std::optional<uint32_t> background_solid_override;
   std::optional<host::BackgroundFill> background_gradient;  // Linear / Radial / Conic `background_fill`
@@ -145,6 +147,7 @@ struct WinNodeVisual {
   std::string text;
   std::vector<WinTextRun> text_runs;  // non-empty for multi-run / richly-styled paragraphs
   uint32_t shadows_res = 0u;  // resource ids last decoded (re-read only when changed or republished)
+  uint32_t box_borders_res = 0u;
   uint32_t clip_path_res = 0u;
   uint32_t border_shape_res = 0u;
   uint32_t filter_res = 0u;

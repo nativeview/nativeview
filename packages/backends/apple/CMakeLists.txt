@@ -17,6 +17,7 @@ if(NOT TARGET nv_backend_apple)
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/Animation.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/MaskSupport.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/ShapeSupport.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/BordersSupport.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/TextLayout.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/KeyboardObserver.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/PaintHostView.mm"

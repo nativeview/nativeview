@@ -61,8 +61,12 @@ NodeView node_view(const NodeData &n) {
   s.background_fill_res = n.visual.background_fill;
   s.border_rgba = n.visual.border_color;
   s.border_width = std::max(0.0f, n.visual.border_width);
+  s.border_style = n.visual.border_style;
   s.border_radius = std::max(0.0f, n.visual.border_radius);
   s.corner_curve = n.visual.corner_curve;
+  s.is_rtl = n.is_rtl;
+  s.box_borders_res = n.visual.box_borders;
+  s.resolved_borders = nv::host::resolve_box_borders(s.border_width, s.border_rgba, s.border_style, nullptr, s.is_rtl);
   s.clip_path_res = n.visual.clip_path;
   s.border_shape_res = n.visual.border_shape;
   s.box_shadows_res = n.visual.box_shadows;
@@ -71,6 +75,7 @@ NodeView node_view(const NodeData &n) {
   s.outline_rgba = n.visual.outline_color;
   s.outline_width = std::max(0.0f, n.visual.outline_width);
   s.outline_offset = std::isfinite(n.visual.outline_offset) ? n.visual.outline_offset : 0.0f;
+  s.outline_style = n.visual.outline_style;
   s.opacity = std::clamp(n.visual.opacity, 0.0f, 1.0f);
   s.z_index = n.visual.z_index;
   s.clips_children = n.has_scroll || n.kind == nv::host::NodeKind::Scroll ||
@@ -252,6 +257,13 @@ void resolve_node_style_resources_impl(NodeView &v,
   // `clip_path` and `border_shape` are both `nv.res.box_shape` resources.
   fetch_box_shape(v.style.clip_path_res, v.style.clip_path_bytes, v.style.clip_path_owner);
   fetch_box_shape(v.style.border_shape_res, v.style.border_shape_bytes, v.style.border_shape_owner);
+  if (v.style.box_borders_res != 0u) {
+    const auto bytes = fetch_span(v.style.box_borders_res, nv::host::kBoxBordersKind.value);
+    if (const auto decoded = nv::host::decode_box_borders(bytes)) {
+      v.style.resolved_borders = nv::host::resolve_box_borders(
+          v.style.border_width, v.style.border_rgba, v.style.border_style, &*decoded, v.style.is_rtl);
+    }
+  }
   if (v.style.box_shadows_res != 0u) {
     const auto bytes = fetch_span(v.style.box_shadows_res, nv::host::kBoxShadowsKind.value);
     if (!bytes.empty()) {

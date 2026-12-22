@@ -371,6 +371,46 @@ void main() {
           reason: 'sRGB (1.0, 0.25, 0.0) stays at g≈64 ($srgb)');
       expect(p3.$2 < srgb.$2 - 20, isTrue, reason: 'Display P3 must differ from sRGB ($p3 vs $srgb)');
     });
+
+    test('BoxBorders paints per-side borders, decoupled ring+offset, and outline without collision', () async {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final box = b.node(const Rect.fromLTWH(20, 20, 60, 60), parent: root);
+      _fill(b, root, packRgba(255, 255, 255));
+      _fill(b, box, packRgba(240, 240, 240));
+      b
+        ..bits(visualShape, box, VisualTable.boxBorders, 77)
+        ..f32(visualShape, box, VisualTable.outlineWidth, 3)
+        ..f32(visualShape, box, VisualTable.outlineOffset, 10)
+        ..bits(visualShape, box, VisualTable.outlineColor, packRgba(255, 0, 255));
+      // flags: top+bottom widths (0x5) & colors (0x5<<4), plus ring width/color/offset_width/offset_color.
+      final flags = (0x5 << nvBoxBordersSideWidthShift) |
+          (0x5 << nvBoxBordersSideColorShift) |
+          nvBoxBordersFlagRingWidth |
+          nvBoxBordersFlagRingColor |
+          nvBoxBordersFlagRingOffsetWidth |
+          nvBoxBordersFlagRingOffsetColor;
+      final buf = ByteData(13 * 4);
+      buf.setUint32(0, flags, Endian.little);
+      buf.setFloat32(4, 6.0, Endian.little); // top width
+      buf.setFloat32(12, 6.0, Endian.little); // bottom width
+      buf.setUint32(20, packRgba(255, 0, 0), Endian.little); // top color = red
+      buf.setUint32(28, packRgba(0, 0, 255), Endian.little); // bottom color = blue
+      buf.setFloat32(36, 4.0, Endian.little); // ring width
+      buf.setUint32(40, packRgba(0, 255, 0), Endian.little); // ring color = green
+      buf.setFloat32(44, 3.0, Endian.little); // ring offset width
+      buf.setUint32(48, packRgba(255, 255, 0), Endian.little); // ring offset color = yellow
+      final payloads = <int, (Key64, Uint8List)>{
+        77: (VisualTable.boxBordersResourceKind, buf.buffer.asUint8List()),
+      };
+      final px = await _paint(b, payloads: payloads, width: 100, height: 100);
+      expect(pixelAt(px, 100, 50, 22), _red, reason: 'top per-side border must be red');
+      expect(pixelAt(px, 100, 50, 77), _blue, reason: 'bottom per-side border must be blue');
+      expect(pixelAt(px, 100, 22, 50), (240, 240, 240, 255), reason: 'unset left border stays box fill');
+      expect(pixelAt(px, 100, 50, 18), (255, 255, 0, 255), reason: 'ring offset band must be yellow');
+      expect(pixelAt(px, 100, 50, 14), _green, reason: 'focus ring band must be green');
+      expect(pixelAt(px, 100, 50, 8), (255, 0, 255, 255), reason: 'outline must coexist with focus ring');
+    });
   });
 
   group('Transform-aware hit testing & S*R paint parity', () {

@@ -81,18 +81,9 @@ QtHost::QtHost(QObject* ui, QtHostConfig config) : ui_(ui), config_(config) {
 }
 
 void QtHost::clear_timers() noexcept {
-  delete motion_filter_;
-  motion_filter_ = nullptr;
-  if (tick_timer_ != nullptr) {
-    tick_timer_->stop();
-    delete tick_timer_;
-    tick_timer_ = nullptr;
-  }
-  if (live_paint_timer_ != nullptr) {
-    live_paint_timer_->stop();
-    delete live_paint_timer_;
-    live_paint_timer_ = nullptr;
-  }
+  delete motion_filter_; motion_filter_ = nullptr;
+  if (tick_timer_ != nullptr) { tick_timer_->stop(); delete tick_timer_; tick_timer_ = nullptr; }
+  if (live_paint_timer_ != nullptr) { live_paint_timer_->stop(); delete live_paint_timer_; live_paint_timer_ = nullptr; }
 }
 
 QtHost::~QtHost() {
@@ -574,7 +565,12 @@ bool QtHost::resolve_visual(BoxVisual& target, const host::NodeData& node, Appli
     if (target.background_fill != fill) { target.background_fill = std::move(fill); changed = true; }
     applied.background_fill = bf_id;
   }
-  return update_box_visual_scalars(target, node, applied.background_fill_override) || changed;
+  if (const uint32_t bb_id = node.visual.box_borders; !resource_unchanged(bb_id, applied.box_borders)) {
+    applied.box_borders = bb_id;
+    applied.box_borders_decoded = bb_id != 0u ? host::decode_box_borders(scene_resource(bb_id, host::kBoxBordersKind)) : std::nullopt;
+  }
+  const bool rtl = scene_ != nullptr && host::effective_is_rtl(scene_->reader(), tables_.layout, node.index);
+  return update_box_visual_scalars(target, node, applied.background_fill_override, applied.box_borders_decoded ? &*applied.box_borders_decoded : nullptr, rtl) || changed;
 }
 
 bool QtHost::resolve_content(NodePaint& paint, AppliedResources&, const host::NodeData& node) {

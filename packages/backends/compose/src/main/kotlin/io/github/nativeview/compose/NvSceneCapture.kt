@@ -2,6 +2,7 @@ package io.github.nativeview.compose
 
 import androidx.compose.runtime.snapshots.Snapshot
 import io.github.nativeview.host.BackgroundFill
+import io.github.nativeview.host.BoxBorders
 import io.github.nativeview.host.BoxShadows
 import io.github.nativeview.host.FilterStages
 import io.github.nativeview.host.BoxShapeNative
@@ -194,7 +195,8 @@ object NvSceneCapture {
                 if (resId != 0 && (resId == into.rootBox.clipPathResId
                         || resId == into.rootBox.backgroundFillResId
                         || resId == into.rootBox.borderShapeResId
-                        || resId == into.rootBox.boxShadowsResId)) {
+                        || resId == into.rootBox.boxShadowsResId
+                        || resId == into.rootBox.boxBordersResId)) {
                     rootDirty = true
                 }
                 for (id in into.usersOf(resId).toList()) {
@@ -516,28 +518,28 @@ object NvSceneCapture {
                 ?.takeIf { it.kind == FilterStages.KIND }
                 ?.let { FilterStages.decode(it.bytes) }
         }
+        val boxBordersResId = v.u32(r, NvTables.Visual.BOX_BORDERS)
+        val boxBorders = if (boxBordersResId == 0) null
+            else if (prevBox != null && prevBox.boxBordersResId == boxBordersResId && reusable(boxBordersResId)) prevBox.boxBorders
+            else resources.resource(boxBordersResId)?.takeIf { it.kind == BoxBorders.KIND }?.let { BoxBorders.decode(it.bytes) }
         val clipsOverflow = v.u32(r, NvTables.Visual.OVERFLOW_X) != NvTables.Values.Overflow.VISIBLE
             || v.u32(r, NvTables.Visual.OVERFLOW_Y) != NvTables.Values.Overflow.VISIBLE
         return NvBox(
-            background = v.color(r, NvTables.Visual.BACKGROUND),
-            backgroundFill = bgFill,
-            backgroundFillResId = bgFillResId,
+            background = v.color(r, NvTables.Visual.BACKGROUND), backgroundFill = bgFill, backgroundFillResId = bgFillResId,
             borderColor = v.color(r, NvTables.Visual.BORDER_COLOR),
             borderWidth = maxOf(0f, SceneSemantics.finite(v.f32(r, NvTables.Visual.BORDER_WIDTH), 0f)),
+            borderStyle = v.u32(r, NvTables.Visual.BORDER_STYLE),
+            boxBorders = boxBorders, boxBordersResId = boxBordersResId,
+            isRtl = s.facts().layoutDirectionAt(i) == NvRuntimeAbi.LAYOUT_DIR_RTL,
             radius = maxOf(0f, SceneSemantics.finite(v.f32(r, NvTables.Visual.BORDER_RADIUS), 0f)),
             continuousCorners = v.u32(r, NvTables.Visual.CORNER_CURVE) == NvTables.Values.CornerCurve.CONTINUOUS,
-            clipsOverflow = clipsOverflow,
-            clipPath = clipPath,
-            clipPathResId = clipResId,
-            borderShape = borderShape,
-            borderShapeResId = borderShapeResId,
-            boxShadows = boxShadows,
-            boxShadowsResId = boxShadowsResId,
-            filter = filter,
-            filterResId = filterResId,
+            clipsOverflow = clipsOverflow, clipPath = clipPath, clipPathResId = clipResId,
+            borderShape = borderShape, borderShapeResId = borderShapeResId,
+            boxShadows = boxShadows, boxShadowsResId = boxShadowsResId, filter = filter, filterResId = filterResId,
             outlineColor = v.color(r, NvTables.Visual.OUTLINE_COLOR),
             outlineWidth = maxOf(0f, SceneSemantics.finite(v.f32(r, NvTables.Visual.OUTLINE_WIDTH), 0f)),
             outlineOffset = SceneSemantics.finite(v.f32(r, NvTables.Visual.OUTLINE_OFFSET), 0f),
+            outlineStyle = v.u32(r, NvTables.Visual.OUTLINE_STYLE),
             opacity = SceneSemantics.finite(v.f32(r, NvTables.Visual.OPACITY), 1f).coerceIn(0f, 1f),
             zIndex = v.i32(r, NvTables.Visual.Z_INDEX), visible = !hidden,
         )

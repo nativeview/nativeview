@@ -21,7 +21,10 @@ import androidx.compose.ui.graphics.nativeCanvas
 import io.github.nativeview.android.internal.NvBoxShapeDrawable
 import io.github.nativeview.android.internal.NvShapeShadowPainter
 import io.github.nativeview.host.BackgroundFill
+import io.github.nativeview.host.BoxBorders
 import io.github.nativeview.host.Rgba
+import io.github.nativeview.host.SceneSemantics
+import io.github.nativeview.host.generated.NvTables
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -125,6 +128,8 @@ internal fun Modifier.nvBorderShapeBox(
     val outerPath = Path()
     val innerPath = Path()
     val outline = NvShapeOutlinePath()
+    val outlineShape = SceneSemantics.OutlineShape()
+    val resolvedBorders = BoxBorders.Resolved()
     val shadowPainter = NvShapeShadowPainter()
     val fillPaint = Paint().apply { isAntiAlias = true }
     val gradGeom = FloatArray(4)
@@ -148,10 +153,9 @@ internal fun Modifier.nvBorderShapeBox(
             drawContent()
             return@drawWithContent
         }
-        val borderPx = if (box.borderWidth > 0f) box.borderWidth * density else 0f
-        val hasStroke = borderPx > 0f && (box.borderColor ushr 24) != 0
-        val outlinePx = if (box.outlineWidth > 0f && (box.outlineColor ushr 24) != 0) box.outlineWidth * density else 0f
-        val outlineOffsetPx = box.outlineOffset * density
+        nvResolveBoxBorders(box, resolvedBorders)
+        val borderPx = if (resolvedBorders.widths[0] > 0f) resolvedBorders.widths[0] * density else 0f
+        val hasStroke = resolvedBorders.hasVisibleBorder() && borderPx > 0f && resolvedBorders.styles[0] != NvTables.Values.BorderStyle.NONE
         val needInner = box.clipsOverflow || (box.boxShadows?.hasInset == true)
 
         if (builtW != w || builtH != h) {
@@ -223,8 +227,8 @@ internal fun Modifier.nvBorderShapeBox(
             clipPath(outerPath) {
                 drawPath(
                     path = outerPath,
-                    color = argb(box.borderColor),
-                    style = Stroke(width = borderPx * 2f, join = StrokeJoin.Round, cap = StrokeCap.Round),
+                    color = argb(resolvedBorders.colors[0]),
+                    style = nvBorderStroke(resolvedBorders.styles[0], borderPx * 2f, StrokeJoin.Round),
                 )
             }
         }
@@ -242,13 +246,7 @@ internal fun Modifier.nvBorderShapeBox(
             paintDraw()
         }
 
-        // 8. Unclipped concentric focus outline above children.
-        if (outlinePx > 0f && outline.resolve(shapeBytes, w, h, outlineOffsetPx + 0.5f * outlinePx, density)) {
-            drawPath(
-                path = outline.path,
-                color = argb(box.outlineColor),
-                style = Stroke(width = outlinePx, join = StrokeJoin.Round),
-            )
-        }
+        // 8. Unclipped decoupled focus ring + styled concentric outline above children.
+        nvDrawRingAndStyledOutline(box, resolvedBorders, density, outlineShape, outline)
     }
 }

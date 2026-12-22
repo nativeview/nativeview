@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter/rendering.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
+import 'scene_borders.dart';
 import 'scene_effects.dart';
 import 'scene_style.dart';
 import 'scene_text_keys.dart';
@@ -289,7 +290,7 @@ final class NvScenePainter {
               shapeBytes: borderShapeBytes, boxShapes: _boxShapes);
         }
         _leaf(index, rect, rrect, radius, style);
-        if (vr >= 0 && !skipBoxChrome) _boxBorder(v!, vr, rect, radius, continuous, borderShapePath);
+        if (vr >= 0 && !skipBoxChrome) _boxBorder(v!, vr, index, rect, radius, continuous, borderShapePath);
       }
       final kids = t.paintOrder(index);
       if (kids.isNotEmpty) {
@@ -386,7 +387,7 @@ final class NvScenePainter {
       // Paint CSS outline after children (and outside child clip) so inset outlines remain
       // visible above opaque child cells and outward outlines are never clipped by `clipsChildren`.
       if (!ownHidden && vr >= 0 && rect.width > 0 && rect.height > 0) {
-        _boxOutline(v!, vr, rect, radius, continuous, borderShapeBytes);
+        _boxOutline(v!, vr, index, rect, radius, continuous, borderShapeBytes);
       }
     }
 
@@ -460,25 +461,20 @@ final class NvScenePainter {
     }
   }
 
-  void _boxBorder(TableReader v, int row, Rect rect, double radius, bool continuous, Path? borderShapePath) {
-    final bw = v.f32(row, VisualTable.borderWidth), bc = v.color(row, VisualTable.borderColor).packed;
-    if (bw > 0 && (bc >>> 24) != 0) {
-      if (borderShapePath != null) { _effects.paintBorderShapeInnerBorder(_canvas, borderShapePath, _border, bw, bc); return; }
-      final inset = rect.width > bw && rect.height > bw ? bw / 2 : 0.0;
-      final r = math.max(0.0, radius - inset);
-      final paint = _border..strokeWidth = bw..strokeJoin = StrokeJoin.miter..strokeCap = StrokeCap.butt..color = nvColor(bc);
-      if (continuous && r > 0.0) { _canvas.drawPath(nvBoxPath(rect.deflate(inset), r, true), paint); }
-      else { _canvas.drawRRect(RRect.fromRectAndRadius(rect.deflate(inset), Radius.circular(r)), paint); }
-    }
+  void _boxBorder(TableReader v, int row, int index, Rect rect, double radius, bool continuous, Path? borderShapePath) {
+    final rb = nvResolveBoxBorders(_tree.s, _tree.s.findTable(LayoutTable.key), _resources, v, row, index);
+    nvPaintResolvedBorders(_canvas, rect, radius, continuous, _border, rb, borderShapePath: borderShapePath);
   }
 
-  void _boxOutline(TableReader v, int row, Rect rect, double radius, bool continuous, Uint8List? borderShapeBytes) =>
-      _effects.paintBoxOutline(
-        _canvas, rect, radius, continuous, _outline,
-        v.f32(row, VisualTable.outlineWidth), v.f32(row, VisualTable.outlineOffset),
-        v.color(row, VisualTable.outlineColor).packed,
-        borderShapeBytes: borderShapeBytes, boxShapes: _boxShapes,
-      );
+  void _boxOutline(TableReader v, int row, int index, Rect rect, double radius, bool continuous, Uint8List? borderShapeBytes) {
+    final rb = nvResolveBoxBorders(_tree.s, _tree.s.findTable(LayoutTable.key), _resources, v, row, index);
+    nvPaintRingAndStyledOutline(
+      _canvas, _effects, rect, radius, continuous, _outline, rb.ring,
+      v.f32(row, VisualTable.outlineWidth), v.f32(row, VisualTable.outlineOffset),
+      v.color(row, VisualTable.outlineColor).packed, v.enumValue(row, VisualTable.outlineStyle),
+      borderShapeBytes: borderShapeBytes, boxShapes: _boxShapes,
+    );
+  }
 
   void _leaf(int index, Rect rect, RRect rrect, double radius, NvTextStyle style) {
     final s = _tree.s;

@@ -321,6 +321,7 @@ class NvGtkHost {
   static gboolean on_live_paint_tick(gpointer user_data) noexcept;
   static gboolean on_tick_timeout(gpointer user_data) noexcept;
   void apply_semantics(GtkNodeView& view, const host::NodeData& node);
+  bool update_box_borders(GtkNodeView& view, const host::NodeData& node);
   void apply_css(GtkNodeView& view, const host::NodeData& node);
   void invalidate_node_paint(uint32_t node_id) noexcept;
   void apply_chrome(GtkNodeView& view, const host::NodeData& node);

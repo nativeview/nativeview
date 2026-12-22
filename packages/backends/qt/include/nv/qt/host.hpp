@@ -54,11 +54,13 @@ struct MappedQtKey {
 /// Resource ids a view last decoded (kept per `QtHost::resource_unchanged`).
 struct AppliedResources {
   uint32_t box_shadows = 0u;
+  uint32_t box_borders = 0u;
   uint32_t clip_path = 0u;
   uint32_t border_shape = 0u;
   uint32_t background_fill = 0u;
   uint32_t filter = 0u;
   std::optional<QColor> background_fill_override;
+  std::optional<host::BoxBorders> box_borders_decoded;
 };
 
 struct QtHostConfig {

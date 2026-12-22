@@ -456,48 +456,15 @@ private fun Modifier.nvLayer(box: NvBox): Modifier {
     }
 }
 
-/** Layout-neutral CSS outline drawn above content and outside any corner clip. */
-private fun Modifier.nvOutline(box: NvBox, density: Float = 1f): Modifier {
-    if (box.outlineWidth <= 0f || (box.outlineColor ushr 24) == 0) return this
-    val shapeBytes = box.borderShape?.bytes
-    if (shapeBytes != null) {
-        val outline = NvShapeOutlinePath()
-        return drawWithContent {
-            drawContent()
-            val wPx = box.outlineWidth * density
-            val midPx = box.outlineOffset * density + 0.5f * wPx
-            if (outline.resolve(shapeBytes, size.width, size.height, midPx, density)) {
-                drawPath(
-                    path = outline.path,
-                    color = argb(box.outlineColor),
-                    style = Stroke(width = wPx, join = androidx.compose.ui.graphics.StrokeJoin.Round),
-                )
-            }
-        }
-    }
+/** Layout-neutral decoupled focus ring + styled CSS outline drawn above content and outside any corner clip. */
+private fun Modifier.nvOutline(box: NvBox, rb: io.github.nativeview.host.BoxBorders.Resolved, density: Float = 1f): Modifier {
+    val hasOutline = box.outlineWidth > 0f && box.outlineStyle != NvTables.Values.BorderStyle.NONE && (box.outlineColor ushr 24) != 0
+    if (!hasOutline && !rb.hasVisibleRing()) return this
     val shape = SceneSemantics.OutlineShape()
+    val shapeOutline = if (box.borderShape != null) NvShapeOutlinePath() else null
     return drawWithContent {
         drawContent()
-        if (SceneSemantics.computeOutline(
-                0f, 0f, size.width, size.height,
-                box.radius.dp.toPx(), box.outlineWidth.dp.toPx(), box.outlineOffset.dp.toPx(),
-                shape,
-            )
-        ) {
-            if (box.continuousCorners && shape.radius > 0f) {
-                val p = androidx.compose.ui.graphics.Path()
-                nvBuildContinuousPath(p, shape.x, shape.y, shape.width, shape.height, shape.radius)
-                drawPath(path = p, color = argb(box.outlineColor), style = Stroke(width = shape.strokeWidth))
-            } else {
-                drawRoundRect(
-                    color = argb(box.outlineColor),
-                    topLeft = Offset(shape.x, shape.y),
-                    size = Size(shape.width, shape.height),
-                    cornerRadius = CornerRadius(shape.radius, shape.radius),
-                    style = Stroke(width = shape.strokeWidth),
-                )
-            }
-        }
+        nvDrawRingAndStyledOutline(box, rb, density, shape, shapeOutline)
     }
 }
 
@@ -509,18 +476,23 @@ private fun Modifier.nvBox(box: NvBox, density: Float): Modifier {
         if (hasClip) m = m.clip(nvClipPathShape(box.clipPath!!, density))
         return m.nvBorderShapeBox(box, density)
     }
+    val rb = io.github.nativeview.host.BoxBorders.Resolved()
+    nvResolveBoxBorders(box, rb)
     val fillColor = nvResolveBoxFill(box)
     val fillBrush = if (fillColor == null) nvResolveBoxGradientBrush(box) else null
-    val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
-    val hasOutline = box.outlineWidth > 0f && (box.outlineColor ushr 24) != 0
-    if (fillColor == null && fillBrush == null && !stroke && !hasOutline && box.radius <= 0f && !box.clipsOverflow && !hasClip) return this
+    val hasBorder = rb.hasVisibleBorder()
+    val simpleUniformSolid = hasBorder && rb.isUniformBorder() && rb.styles[0] == NvTables.Values.BorderStyle.SOLID
+    val hasOutline = box.outlineWidth > 0f && box.outlineStyle != NvTables.Values.BorderStyle.NONE && (box.outlineColor ushr 24) != 0
+    val hasRing = rb.hasVisibleRing()
+    if (fillColor == null && fillBrush == null && !hasBorder && !hasOutline && !hasRing && box.radius <= 0f && !box.clipsOverflow && !hasClip) return this
     val shape: Shape = nvCornerShapePx(box.radius, box.continuousCorners, density)
     var m = this
     if (hasClip) m = m.clip(nvClipPathShape(box.clipPath!!, density))
-    if (hasOutline) m = m.nvOutline(box, density)
+    if (hasOutline || hasRing) m = m.nvOutline(box, rb, density)
     if (fillColor != null) m = m.background(fillColor, shape)
     else if (fillBrush != null) m = m.background(fillBrush, shape)
-    if (stroke) m = m.border(box.borderWidth.dp, argb(box.borderColor), shape)
+    if (simpleUniformSolid) m = m.border(rb.widths[0].dp, argb(rb.colors[0]), shape)
+    else if (hasBorder) m = m.nvCustomBorders(box, rb, density)
     if (box.radius > 0f) m = m.clip(shape) else if (box.clipsOverflow) m = m.clipToBounds()
     return m
 }
@@ -536,12 +508,15 @@ private fun Modifier.nvPaintBox(
         var m = if (box.clipPath != null) this.clip(nvClipPathShape(box.clipPath, density)) else this
         return m.nvBorderShapeBox(box, density, layer, draw)
     }
+    val rb = io.github.nativeview.host.BoxBorders.Resolved()
+    nvResolveBoxBorders(box, rb)
     val fillColor = nvResolveBoxFill(box)
     val fillBrush = if (fillColor == null) nvResolveBoxGradientBrush(box) else null
-    val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
+    val hasBorder = rb.hasVisibleBorder()
+    val simpleUniformSolid = hasBorder && rb.isUniformBorder() && rb.styles[0] == NvTables.Values.BorderStyle.SOLID
     val shape: Shape = nvCornerShapePx(box.radius, box.continuousCorners, density)
     var m = if (box.clipPath != null) this.clip(nvClipPathShape(box.clipPath, density)) else this
-    m = m.nvOutline(box, density)
+    m = m.nvOutline(box, rb, density)
     if (box.radius > 0f) m = m.clip(shape) else if (box.clipsOverflow) m = m.clipToBounds()
     if (fillColor != null) m = m.background(fillColor, shape)
     else if (fillBrush != null) m = m.background(fillBrush, shape)
@@ -550,7 +525,8 @@ private fun Modifier.nvPaintBox(
     } else {
         m.drawWithContent { drawContent(); draw() }
     }
-    return if (stroke) m.border(box.borderWidth.dp, argb(box.borderColor), shape) else m
+    return if (simpleUniformSolid) m.border(rb.widths[0].dp, argb(rb.colors[0]), shape)
+    else if (hasBorder) m.nvCustomBorders(box, rb, density) else m
 }
 
 /** Compose semantics key marking an `aria-required="true"` field. */

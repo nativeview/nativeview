@@ -333,6 +333,7 @@ CALayer *sibling_host(CALayer *layer) {
 void sync_outline_layer_host(CALayer *layer) {
   if (layer == nil) return;
   sync_box_paint_host(layer);
+  sync_focus_ring_layer_host(layer);
   CAShapeLayer *outline = static_cast<CAShapeLayer *>(objc_getAssociatedObject(layer, &kNvOutlineLayerKey));
   if (outline == nil) return;
   CALayer *host = sibling_host(layer);
@@ -369,6 +370,8 @@ void sync_outline_layer_host(CALayer *layer) {
 
 void remove_outline_layer(CALayer *layer) {
   if (layer == nil) return;
+  remove_focus_ring_layer(layer);
+  remove_custom_borders_layer(layer);
   CAShapeLayer *outline = static_cast<CAShapeLayer *>(objc_getAssociatedObject(layer, &kNvOutlineLayerKey));
   if (outline != nil) {
     [outline removeFromSuperlayer];
@@ -400,9 +403,12 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   const bool gradientChanged = !init || cached->backgroundGradient != style.background_gradient;
   const bool bgChanged = gradientChanged || cached->backgroundRgba != style.background_rgba ||
                          cached->backgroundWideColor != style.background_wide_color;
-  const bool borderVisible = (style.border_rgba >> 24u) != 0u;
-  const float borderWidth = borderVisible ? style.border_width : 0.0f;
-  const bool borderChanged = !init || cached->borderWidth != borderWidth || cached->borderRgba != style.border_rgba;
+  const auto &rb = style.resolved_borders;
+  const bool simpleUniformSolidBorder = !hasShape && rb.is_uniform_border() &&
+                                        rb.sides[0].style == NV_BORDER_STYLE_SOLID && rb.sides[0].visible();
+  const float borderWidth = simpleUniformSolidBorder ? rb.sides[0].width : 0.0f;
+  const bool bordersChanged = !init || cached->resolvedBorders != rb || cached->borderStyle != style.border_style;
+  const bool borderChanged = bordersChanged || cached->borderWidth != borderWidth || cached->borderRgba != style.border_rgba;
   const bool clipsChanged = !init || cached->clipsChildren != style.clips_children;
 
   const bool clipResUnchanged = init && style.scene_epoch != 0u && cached->sceneEpoch == style.scene_epoch &&
@@ -433,7 +439,7 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
     if (radiusChanged) apply_corner_radius(layer, style.border_radius, box);
     if (borderChanged || shapeChanged) {
       layer.borderWidth = static_cast<CGFloat>(borderWidth);
-      if (borderVisible) layer.borderColor = color_from_rgba(style.border_rgba).CGColor;
+      if (simpleUniformSolidBorder) layer.borderColor = color_from_rgba(rb.sides[0].color).CGColor;
     }
     if (clipsChanged || shapeChanged) layer.masksToBounds = style.clips_children;
   }
@@ -445,7 +451,9 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   cached->backgroundWideColor = style.background_wide_color;
   if (gradientChanged) cached->backgroundGradient = style.background_gradient;
   cached->borderWidth = borderWidth;
+  cached->borderStyle = style.border_style;
   cached->borderRgba = style.border_rgba;
+  cached->resolvedBorders = rb;
   cached->clipsChildren = style.clips_children;
   cached->paintAsSibling = paintAsSibling;
   if (shapeChanged) cached->borderShapeBytes.assign(style.border_shape_bytes.begin(), style.border_shape_bytes.end());
@@ -457,6 +465,9 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
       layer.cornerCurve = style.corner_curve == NV_CORNER_CURVE_CONTINUOUS ? kCACornerCurveContinuous : kCACornerCurveCircular;
     }
     cached->cornerCurve = style.corner_curve;
+  }
+  if (boxChanged || bordersChanged || shapeChanged || radiusChanged || curveChanged) {
+    apply_custom_borders_layer(layer, style, box);
   }
   const float nextOpacity = style.visible ? style.opacity : 0.0f;
   const bool opacityChanged = layer.opacity != nextOpacity;
@@ -473,11 +484,17 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
     apply_box_paint(layer, cached, gradientChanged || shapeChanged);
   }
 
+  const bool ringDirty = boxChanged || clipsChanged || curveChanged || shapeChanged || clipPathChanged || hostChanged
+      || cached->borderRadius != style.border_radius || bordersChanged;
+  if (ringDirty) {
+    apply_focus_ring_layer(layer, style, box);
+  }
   const bool outlineDirty = boxChanged || clipsChanged || curveChanged || shapeChanged || clipPathChanged || hostChanged
       || cached->borderRadius != style.border_radius
       || cached->outlineRgba != style.outline_rgba
       || cached->outlineWidth != style.outline_width
-      || cached->outlineOffset != style.outline_offset;
+      || cached->outlineOffset != style.outline_offset
+      || cached->outlineStyle != style.outline_style;
   cached->borderRadius = style.border_radius;
 
   if (!outlineDirty) {
@@ -488,6 +505,7 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   cached->outlineRgba = style.outline_rgba;
   cached->outlineWidth = style.outline_width;
   cached->outlineOffset = style.outline_offset;
+  cached->outlineStyle = style.outline_style;
 
   CAShapeLayer *outline = static_cast<CAShapeLayer *>(objc_getAssociatedObject(layer, &kNvOutlineLayerKey));
   if (outline == nil) {
@@ -510,26 +528,49 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
     const bool protrudes = (style.outline_offset + style.outline_width) > 0.0f;
     outline.name = ((style.clips_children || layer.mask != nil) && protrudes) ? kNvOutlineSiblingName : kNvOutlineSublayerName;
   };
-  if (hasShape && (style.outline_rgba >> 24u) != 0u && style.outline_width > 0.0f) {
+  const bool outlineEnabled = style.outline_style != NV_BORDER_STYLE_NONE && (style.outline_rgba >> 24u) != 0u && style.outline_width > 0.0f;
+  if (hasShape && outlineEnabled) {
     ensure_outline();
     if (configure_box_shape_outline_layer(outline, style, box)) sync_outline_layer_host(layer);
-    else remove_outline_layer(layer);
+    else {
+      [outline removeFromSuperlayer];
+      objc_setAssociatedObject(layer, &kNvOutlineLayerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     return;
   }
   const auto shape = nv::host::outline_stroke_shape(
       0.0f, 0.0f, static_cast<float>(box.width), static_cast<float>(box.height),
       style.border_radius, style.outline_width, style.outline_offset);
-  if ((style.outline_rgba >> 24u) != 0u && !shape.empty()) {
+  if (outlineEnabled && !shape.empty()) {
     ensure_outline();
     outline.fillColor = nil;
-    CGPathRef p = create_rrect_path(CGRectMake(shape.x, shape.y, shape.width, shape.height), shape.radius, style.corner_curve);
-    outline.path = p;
-    CGPathRelease(p);
+    if (style.outline_style == NV_BORDER_STYLE_DOUBLE && shape.stroke_width >= 3.0f) {
+      const float bw = std::max(1.0f, std::floor(shape.stroke_width / 3.0f));
+      CGMutablePathRef dp = CGPathCreateMutable();
+      for (float off : {style.outline_offset, style.outline_offset + style.outline_width - bw}) {
+        const auto s2 = nv::host::outline_stroke_shape(0.0f, 0.0f, static_cast<float>(box.width), static_cast<float>(box.height), style.border_radius, bw, off);
+        if (!s2.empty()) {
+          CGPathRef sub = create_rrect_path(CGRectMake(s2.x, s2.y, s2.width, s2.height), s2.radius, style.corner_curve);
+          CGPathAddPath(dp, nullptr, sub);
+          CGPathRelease(sub);
+        }
+      }
+      outline.path = dp;
+      CGPathRelease(dp);
+      outline.lineWidth = static_cast<CGFloat>(bw);
+      outline.lineDashPattern = nil;
+    } else {
+      CGPathRef p = create_rrect_path(CGRectMake(shape.x, shape.y, shape.width, shape.height), shape.radius, style.corner_curve);
+      outline.path = p;
+      CGPathRelease(p);
+      outline.lineWidth = static_cast<CGFloat>(shape.stroke_width);
+      apply_border_dash_pattern(outline, style.outline_style, shape.stroke_width);
+    }
     outline.strokeColor = color_from_rgba(style.outline_rgba).CGColor;
-    outline.lineWidth = static_cast<CGFloat>(shape.stroke_width);
     sync_outline_layer_host(layer);
   } else if (outline != nil) {
-    remove_outline_layer(layer);
+    [outline removeFromSuperlayer];
+    objc_setAssociatedObject(layer, &kNvOutlineLayerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
 }
 

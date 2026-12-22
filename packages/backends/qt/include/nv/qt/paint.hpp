@@ -45,6 +45,8 @@ struct BoxVisual {
   std::optional<host::BackgroundFill> background_fill;
   QColor border_color{Qt::transparent};
   qreal border_width = 0.0;
+  uint8_t border_style = NV_BORDER_STYLE_SOLID;
+  host::ResolvedBoxBorders resolved_borders{};
   qreal radius = 0.0;
   uint8_t corner_curve = NV_CORNER_CURVE_CIRCULAR;
   std::vector<uint8_t> clip_path_bytes;  // `Visual::clip_path` (`nv.res.box_shape`)
@@ -52,6 +54,7 @@ struct BoxVisual {
   QColor outline_color{Qt::transparent};
   qreal outline_width = 0.0;
   qreal outline_offset = 0.0;
+  uint8_t outline_style = NV_BORDER_STYLE_SOLID;
   std::vector<host::BoxShadow> shadows;
 
   [[nodiscard]] bool has_clip_path() const noexcept { return host::box_shape_active(clip_path_bytes); }
@@ -63,10 +66,18 @@ struct BoxVisual {
             background_fill->kind == host::BackgroundFill::Kind::Conic) &&
            background_fill->stops.size() >= 2u;
   }
-  [[nodiscard]] bool has_border() const noexcept { return border_width > 0.0 && border_color.alpha() > 0; }
-  [[nodiscard]] bool has_outline() const noexcept { return outline_width > 0.0 && outline_color.alpha() > 0; }
+  [[nodiscard]] bool has_border() const noexcept { return resolved_borders.has_visible_border(); }
+  [[nodiscard]] bool has_outline() const noexcept {
+    return outline_style != NV_BORDER_STYLE_NONE && outline_width > 0.0 && outline_color.alpha() > 0;
+  }
+  [[nodiscard]] bool has_ring() const noexcept { return resolved_borders.has_visible_ring(); }
+  [[nodiscard]] bool has_inset_ring() const noexcept { return has_ring() && resolved_borders.ring.inset; }
+  [[nodiscard]] qreal ring_outset() const noexcept {
+    return static_cast<qreal>(resolved_borders.ring.outset_extent());
+  }
   [[nodiscard]] qreal outline_outset() const noexcept {
-    return has_outline() ? std::max<qreal>(0.0, outline_offset + outline_width) : 0.0;
+    const qreal o = has_outline() ? std::max<qreal>(0.0, outline_offset + outline_width) : 0.0;
+    return std::max(o, ring_outset());
   }
   [[nodiscard]] bool has_outer_shadow() const noexcept;
   [[nodiscard]] bool has_outer_decoration() const noexcept { return has_outer_shadow() || outline_outset() > 0.0; }
@@ -93,7 +104,9 @@ struct BoxVisual {
 /// Updates `target`'s scalar visual properties from `node` and optional `background_override` in place;
 /// returns `true` iff any scalar field changed.
 inline bool update_box_visual_scalars(BoxVisual& target, const host::NodeData& node,
-                                      const std::optional<QColor>& background_override) noexcept {
+                                      const std::optional<QColor>& background_override,
+                                      const host::BoxBorders* box_borders = nullptr,
+                                      bool is_rtl = false) noexcept {
   const host::VisualStyle& vs = node.visual;
   bool changed = false;
   const auto set = [&changed](auto& field, const auto& value) noexcept {
@@ -105,11 +118,15 @@ inline bool update_box_visual_scalars(BoxVisual& target, const host::NodeData& n
   set(target.background, background_override.value_or(qcolor(vs.background)));
   set(target.border_color, qcolor(vs.border_color));
   set(target.border_width, static_cast<qreal>(vs.border_width));
+  set(target.border_style, vs.border_style);
+  set(target.resolved_borders,
+      host::resolve_box_borders(vs.border_width, vs.border_color, vs.border_style, box_borders, is_rtl));
   set(target.radius, static_cast<qreal>(vs.border_radius));
   set(target.corner_curve, vs.corner_curve);
   set(target.outline_color, qcolor(vs.outline_color));
   set(target.outline_width, static_cast<qreal>(vs.outline_width));
   set(target.outline_offset, static_cast<qreal>(vs.outline_offset));
+  set(target.outline_style, vs.outline_style);
   return changed;
 }
 
@@ -120,6 +137,8 @@ inline void assign_box_visual(BoxVisual& dst, const BoxVisual& src) {
   if (dst.background_fill != src.background_fill) dst.background_fill = src.background_fill;
   dst.border_color = src.border_color;
   dst.border_width = src.border_width;
+  dst.border_style = src.border_style;
+  dst.resolved_borders = src.resolved_borders;
   dst.radius = src.radius;
   dst.corner_curve = src.corner_curve;
   if (dst.clip_path_bytes != src.clip_path_bytes) {
@@ -131,6 +150,7 @@ inline void assign_box_visual(BoxVisual& dst, const BoxVisual& src) {
   dst.outline_color = src.outline_color;
   dst.outline_width = src.outline_width;
   dst.outline_offset = src.outline_offset;
+  dst.outline_style = src.outline_style;
   if (dst.shadows != src.shadows) {
     dst.shadows.assign(src.shadows.begin(), src.shadows.end());
   }
@@ -194,8 +214,8 @@ struct NodePaint {
 
   [[nodiscard]] bool paints_only_background() const noexcept {
     return content == NodeContent::None && active_paint.empty() && !visual.has_border() &&
-           !(visual.has_outline() && visual.outline_offset < 0.0) && !visual.has_inset_shadow() &&
-           visual.radius <= 0.0 && !visual.has_clip_path() &&
+           !(visual.has_outline() && visual.outline_offset < 0.0) && !visual.has_inset_ring() &&
+           !visual.has_inset_shadow() && visual.radius <= 0.0 && !visual.has_clip_path() &&
            !visual.has_border_shape() && !visual.has_gradient_background();
   }
 };

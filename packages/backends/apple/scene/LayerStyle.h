@@ -11,9 +11,12 @@
   uint32_t borderRgba;
   uint32_t outlineRgba;
   float borderWidth;
+  uint8_t borderStyle;
   float borderRadius;
   float outlineWidth;
   float outlineOffset;
+  uint8_t outlineStyle;
+  nv::host::ResolvedBoxBorders resolvedBorders;
   CGSize box;
   uint8_t cornerCurve;
   bool clipsChildren;
@@ -43,5 +46,11 @@ void apply_box_paint(CALayer *layer, NvAppliedLayerStyle *state, bool gradient_c
 void sync_box_paint_host(CALayer *layer);
 void clear_layer_masks(CALayer *layer);
 NSDictionary<NSString *, id<CAAction>> *paint_layer_actions();
+void apply_border_dash_pattern(CAShapeLayer *layer, uint8_t style, float width);
+void apply_custom_borders_layer(CALayer *layer, const NodeStyle &style, CGSize box);
+void remove_custom_borders_layer(CALayer *layer);
+void apply_focus_ring_layer(CALayer *layer, const NodeStyle &style, CGSize box);
+void sync_focus_ring_layer_host(CALayer *layer);
+void remove_focus_ring_layer(CALayer *layer);
 
 }  // namespace nv::apple

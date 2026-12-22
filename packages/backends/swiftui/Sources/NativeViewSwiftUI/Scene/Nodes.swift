@@ -219,8 +219,9 @@ public struct NvRuntimeTables {
 
     /// Border + layout padding content box inside border-box `rect` for node slot `index`.
     public func contentRect(_ index: Int, borderBox rect: CGRect) -> CGRect {
-        let bw = borderWidth(index)
-        var top = bw, right = bw, bottom = bw, left = bw
+        let rb = resolvedBoxBorders(index)
+        var top = CGFloat(rb.top.width), right = CGFloat(rb.right.width)
+        var bottom = CGFloat(rb.bottom.width), left = CGFloat(rb.left.width)
         if let layout, let r = row(layout, index) {
             func resolve(_ field: FieldSpec, basis: CGFloat) -> CGFloat {
                 guard let len = layout.length(r, field), len.value.isFinite, len.value > 0 else { return 0 }
@@ -245,6 +246,27 @@ public struct NvRuntimeTables {
     public func background(_ i: Int) -> NvColor? { NvColor(visualField(i) { $0.color($1, NvTables.Visual.background) }) }
     public func borderColor(_ i: Int) -> NvColor? { NvColor(visualField(i) { $0.color($1, NvTables.Visual.borderColor) }) }
     public func borderWidth(_ i: Int) -> CGFloat { CGFloat(max(0, visualField(i) { $0.f32($1, NvTables.Visual.borderWidth) } ?? 0)) }
+    public func borderStyle(_ i: Int) -> NvBorderStyle { NvBorderStyle(rawValue: visualField(i) { $0.enumValue($1, NvTables.Visual.borderStyle) } ?? 0) ?? .solid }
+    public func outlineStyle(_ i: Int) -> NvBorderStyle { NvBorderStyle(rawValue: visualField(i) { $0.enumValue($1, NvTables.Visual.outlineStyle) } ?? 0) ?? .solid }
+    public func boxBordersId(_ i: Int) -> UInt32 { visualField(i) { $0.u32($1, NvTables.Visual.boxBorders) } ?? 0 }
+    public func isRtl(_ i: Int) -> Bool {
+        var cur = i
+        for _ in 0..<scene.nodeCapacity {
+            if let layout, let lr = self.row(layout, cur), let d = layout.enumValue(lr, NvTables.Layout.direction) {
+                if d == NvDirection.rtl.rawValue { return true }; if d == NvDirection.ltr.rawValue { return false }
+            }
+            guard let p = scene.row(cur)?.parentId, let next = scene.index(of: p), next != cur else { break }; cur = next
+        }
+        return false
+    }
+    public func resolvedBoxBorders(_ i: Int) -> NvResolvedBoxBorders {
+        let bbId = boxBordersId(i)
+        let bb: NvBoxBorders? = bbId != 0 ? flatResource(bbId, kind: NvBoxBordersView.resourceKind).flatMap { NvBoxBordersView.decode($0) } : nil
+        return NvBoxBordersView.resolve(
+            baseWidth: Float(borderWidth(i)), baseColor: visualField(i) { $0.color($1, NvTables.Visual.borderColor) } ?? Rgba(packed: 0),
+            baseStyle: borderStyle(i), borders: bb, isRtl: isRtl(i)
+        )
+    }
     public func borderRadius(_ i: Int) -> CGFloat { CGFloat(max(0, visualField(i) { $0.f32($1, NvTables.Visual.borderRadius) } ?? 0)) }
     public func hasExplicitZeroBorderRadius(_ i: Int) -> Bool {
         guard let visual, let r = row(visual, i) else { return false }

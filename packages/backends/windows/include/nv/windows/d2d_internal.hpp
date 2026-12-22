@@ -3,6 +3,7 @@
 
 #include <nv/host/box_shape.hpp>
 #include <nv/host/utf16.hpp>
+#include <nv/windows/d2d_clip_guard.hpp>
 #include <nv/windows/host_window.hpp>
 
 #include <algorithm>
@@ -311,6 +312,221 @@ inline void draw_text_layout(ID2D1RenderTarget* rt, IDWriteTextLayout* layout, D
   sink->Release();
   if (!ok || verbs == 0u || FAILED(hr)) { pg->Release(); return nullptr; }
   return pg;
+}
+
+/// Builds a `ComPtr<ID2D1StrokeStyle>` matching `style` (`Dashed`, `Dotted`, or solid with `round_join`).
+[[nodiscard]] inline Microsoft::WRL::ComPtr<ID2D1StrokeStyle> make_border_stroke_style(
+    ID2D1Factory* factory, uint8_t style, float width, bool round_join = false) {
+  Microsoft::WRL::ComPtr<ID2D1StrokeStyle> out;
+  if (factory == nullptr) return out;
+  const D2D1_LINE_JOIN join = round_join ? D2D1_LINE_JOIN_ROUND : D2D1_LINE_JOIN_MITER;
+  if (style == NV_BORDER_STYLE_DASHED || style == NV_BORDER_STYLE_DOTTED) {
+    const auto pat = host::border_dash_pattern(style, width);
+    const float denom = std::max(width, 1e-3f);
+    const float dashes[2] = {pat[0] / denom, pat[1] / denom};
+    const D2D1_CAP_STYLE cap = style == NV_BORDER_STYLE_DOTTED ? D2D1_CAP_STYLE_ROUND : D2D1_CAP_STYLE_FLAT;
+    const D2D1_STROKE_STYLE_PROPERTIES props =
+        D2D1::StrokeStyleProperties(cap, cap, cap, join, 10.0f, D2D1_DASH_STYLE_CUSTOM, 0.0f);
+    (void)factory->CreateStrokeStyle(props, dashes, 2u, &out);
+    return out;
+  }
+  if (round_join) {
+    const D2D1_STROKE_STYLE_PROPERTIES props =
+        D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, join);
+    (void)factory->CreateStrokeStyle(props, nullptr, 0u, &out);
+  }
+  return out;
+}
+
+inline void stroke_rect_or_rrect(ID2D1RenderTarget* rt, ID2D1Factory* factory, ID2D1SolidColorBrush* brush,
+                                 const Rect& rect, float radius, bool continuous, float width,
+                                 ID2D1StrokeStyle* stroke_style = nullptr) {
+  if (rect.empty() || !(width > 0.0f)) return;
+  if (radius > 0.0f && continuous) {
+    if (ID2D1PathGeometry* g = build_continuous_rrect_geometry(factory, rect, radius)) {
+      rt->DrawGeometry(g, brush, width, stroke_style);
+      g->Release();
+    }
+  } else if (radius > 0.0f) {
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(to_d2d(rect), radius, radius), brush, width, stroke_style);
+  } else {
+    rt->DrawRectangle(to_d2d(rect), brush, width, stroke_style);
+  }
+}
+
+inline void stroke_box_shape_band_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, ID2D1SolidColorBrush* brush,
+                                      const Rect& box, const Rect& clip_bounds, std::span<const uint8_t> bytes,
+                                      float inset_px, float width, uint32_t rgba, uint8_t style) {
+  if (!(width > 0.0f) || (rgba >> 24u) == 0u || style == NV_BORDER_STYLE_NONE) return;
+  if (style == NV_BORDER_STYLE_DOUBLE && width >= 3.0f) {
+    const float band = width / 3.0f;
+    stroke_box_shape_band_d2d(rt, factory, brush, box, clip_bounds, bytes, inset_px, band, rgba, NV_BORDER_STYLE_SOLID);
+    stroke_box_shape_band_d2d(rt, factory, brush, box, clip_bounds, bytes, inset_px + 2.0f * band, band, rgba,
+                              NV_BORDER_STYLE_SOLID);
+    return;
+  }
+  ID2D1PathGeometry* g = build_box_shape_geometry(factory, box, bytes, inset_px);
+  if (g == nullptr) return;
+  {
+    D2DGeometryClipGuard guard(rt, g, to_d2d(clip_bounds));
+    if (guard.active()) {
+      brush->SetColor(to_d2d(rgba));
+      const auto ss = make_border_stroke_style(factory, style, 2.0f * width, /*round_join=*/true);
+      rt->DrawGeometry(g, brush, 2.0f * width, ss.Get());
+    }
+  }
+  g->Release();
+}
+
+inline void fill_quad_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, ID2D1SolidColorBrush* brush,
+                          D2D1_POINT_2F p0, D2D1_POINT_2F p1, D2D1_POINT_2F p2, D2D1_POINT_2F p3) {
+  Microsoft::WRL::ComPtr<ID2D1PathGeometry> pg;
+  Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+  if (factory == nullptr || FAILED(factory->CreatePathGeometry(&pg)) || FAILED(pg->Open(&sink))) return;
+  sink->BeginFigure(p0, D2D1_FIGURE_BEGIN_FILLED);
+  sink->AddLine(p1);
+  sink->AddLine(p2);
+  sink->AddLine(p3);
+  sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+  if (SUCCEEDED(sink->Close())) rt->FillGeometry(pg.Get(), brush);
+}
+
+inline void paint_box_borders_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, ID2D1SolidColorBrush* brush,
+                                  const WinNodeVisual& n, const Rect& r, float radius, bool continuous) {
+  if (!n.resolved_borders.has_visible_border() || r.empty()) return;
+  const float half_min = 0.5f * std::min(r.width, r.height);
+  if (n.has_border_shape()) {
+    const host::ResolvedSideBorder& s0 = n.resolved_borders.sides[0];
+    const float bw = s0.visible() ? std::min(s0.width, half_min) : 0.0f;
+    if (bw > 0.0f) {
+      stroke_box_shape_band_d2d(rt, factory, brush, r, r, n.border_shape_bytes, 0.0f, bw, s0.color, s0.style);
+    }
+    return;
+  }
+  if (n.resolved_borders.is_uniform_border()) {
+    const host::ResolvedSideBorder& s0 = n.resolved_borders.sides[0];
+    const float bw = std::min(s0.width, half_min);
+    if (!(bw > 0.0f)) return;
+    brush->SetColor(to_d2d(s0.color));
+    if (s0.style == NV_BORDER_STYLE_DOUBLE && bw >= 3.0f) {
+      const float band = bw / 3.0f;
+      for (const float inset : {band * 0.5f, bw - band * 0.5f}) {
+        const Rect ir{r.x + inset, r.y + inset, r.width - 2.0f * inset, r.height - 2.0f * inset};
+        stroke_rect_or_rrect(rt, factory, brush, ir, std::max(0.0f, radius - inset), continuous, band);
+      }
+      return;
+    }
+    const float half = 0.5f * bw;
+    const Rect ir{r.x + half, r.y + half, r.width - bw, r.height - bw};
+    const auto ss = make_border_stroke_style(factory, s0.style, bw);
+    stroke_rect_or_rrect(rt, factory, brush, ir, std::max(0.0f, radius - half), continuous, bw, ss.Get());
+    return;
+  }
+  const float tw = n.resolved_borders.sides[0].visible() ? std::min(n.resolved_borders.sides[0].width, half_min) : 0.0f;
+  const float rw = n.resolved_borders.sides[1].visible() ? std::min(n.resolved_borders.sides[1].width, half_min) : 0.0f;
+  const float bw = n.resolved_borders.sides[2].visible() ? std::min(n.resolved_borders.sides[2].width, half_min) : 0.0f;
+  const float lw = n.resolved_borders.sides[3].visible() ? std::min(n.resolved_borders.sides[3].width, half_min) : 0.0f;
+  D2DGeometryClipGuard rclip;
+  if (radius > 0.0f) {
+    ID2D1Geometry* mask = nullptr;
+    if (continuous) {
+      mask = build_continuous_rrect_geometry(factory, r, radius);
+    } else if (factory != nullptr) {
+      ID2D1RoundedRectangleGeometry* rg = nullptr;
+      if (SUCCEEDED(factory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(to_d2d(r), radius, radius), &rg))) {
+        mask = rg;
+      }
+    }
+    if (mask != nullptr) rclip = D2DGeometryClipGuard(rt, mask, to_d2d(r), /*take_mask=*/true);
+  }
+  const float x0 = r.x, y0 = r.y, x1 = r.right(), y1 = r.bottom();
+  const float ix0 = x0 + lw, iy0 = y0 + tw, ix1 = x1 - rw, iy1 = y1 - bw;
+  const D2D1_POINT_2F quads[4][4] = {
+      {{x0, y0}, {x1, y0}, {ix1, iy0}, {ix0, iy0}},
+      {{x1, y0}, {x1, y1}, {ix1, iy1}, {ix1, iy0}},
+      {{x0, y1}, {x1, y1}, {ix1, iy1}, {ix0, iy1}},
+      {{x0, y0}, {ix0, iy0}, {ix0, iy1}, {x0, y1}},
+  };
+  const float ws[4] = {tw, rw, bw, lw};
+  for (int i = 0; i < 4; ++i) {
+    const host::ResolvedSideBorder& s = n.resolved_borders.sides[static_cast<size_t>(i)];
+    const float w = ws[i];
+    if (!s.visible() || !(w > 0.0f)) continue;
+    brush->SetColor(to_d2d(s.color));
+    if (s.style == NV_BORDER_STYLE_SOLID || (s.style == NV_BORDER_STYLE_DOUBLE && w < 3.0f)) {
+      fill_quad_d2d(rt, factory, brush, quads[i][0], quads[i][1], quads[i][2], quads[i][3]);
+    } else if (s.style == NV_BORDER_STYLE_DOUBLE) {
+      const float band = w / 3.0f;
+      for (const float o : {band * 0.5f, w - band * 0.5f}) {
+        if (i == 0) rt->DrawLine({x0, y0 + o}, {x1, y0 + o}, brush, band);
+        else if (i == 1) rt->DrawLine({x1 - o, y0}, {x1 - o, y1}, brush, band);
+        else if (i == 2) rt->DrawLine({x0, y1 - o}, {x1, y1 - o}, brush, band);
+        else rt->DrawLine({x0 + o, y0}, {x0 + o, y1}, brush, band);
+      }
+    } else {
+      const float half = 0.5f * w;
+      const auto ss = make_border_stroke_style(factory, s.style, w);
+      if (i == 0) rt->DrawLine({x0, y0 + half}, {x1, y0 + half}, brush, w, ss.Get());
+      else if (i == 1) rt->DrawLine({x1 - half, y0}, {x1 - half, y1}, brush, w, ss.Get());
+      else if (i == 2) rt->DrawLine({x0, y1 - half}, {x1, y1 - half}, brush, w, ss.Get());
+      else rt->DrawLine({x0 + half, y0}, {x0 + half, y1}, brush, w, ss.Get());
+    }
+  }
+}
+
+inline void paint_focus_ring_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, ID2D1SolidColorBrush* brush,
+                                 const WinNodeVisual& n, const Rect& r, float radius, bool continuous) {
+  if (!n.resolved_borders.has_visible_ring() || r.empty()) return;
+  const host::ResolvedRing& rg = n.resolved_borders.ring;
+  const float rw = rg.width;
+  const float off = rg.offset_width > 0.0f ? rg.offset_width : 0.0f;
+  const float sign = rg.inset ? -1.0f : 1.0f;
+  const auto draw_band = [&](float expand, float width, uint32_t rgba) {
+    if (!(width > 0.0f) || (rgba >> 24u) == 0u) return;
+    if (n.has_border_shape()) {
+      const float outer_inset = -(expand + width * 0.5f);
+      const Rect clip_r = rg.inset ? r : r.inflate(std::max(0.0f, -outer_inset) + width + 1.0f);
+      stroke_box_shape_band_d2d(rt, factory, brush, r, clip_r, n.border_shape_bytes, outer_inset, width, rgba,
+                                NV_BORDER_STYLE_SOLID);
+      return;
+    }
+    const Rect br{r.x - expand, r.y - expand, r.width + 2.0f * expand, r.height + 2.0f * expand};
+    brush->SetColor(to_d2d(rgba));
+    stroke_rect_or_rrect(rt, factory, brush, br, std::max(0.0f, radius + expand), continuous, width);
+  };
+  if (off > 0.0f && (rg.offset_color >> 24u) != 0u) draw_band(sign * (off * 0.5f), off, rg.offset_color);
+  draw_band(sign * (off + rw * 0.5f), rw, rg.color);
+}
+
+inline void paint_box_outline_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, ID2D1SolidColorBrush* brush,
+                                  const WinNodeVisual& n, const Rect& r, bool continuous) {
+  if (n.visual.outline_style == NV_BORDER_STYLE_NONE || !(n.visual.outline_width > 0.0f) ||
+      (n.visual.outline_color >> 24u) == 0u || r.empty()) {
+    return;
+  }
+  const float ow = n.visual.outline_width;
+  const float off = std::isfinite(n.visual.outline_offset) ? n.visual.outline_offset : 0.0f;
+  if (n.has_border_shape()) {
+    const Rect obounds = r.inflate(std::max(0.0f, off + ow) + ow + 1.0f);
+    stroke_box_shape_band_d2d(rt, factory, brush, r, obounds, n.border_shape_bytes, -(off + ow), ow,
+                              n.visual.outline_color, n.visual.outline_style);
+    return;
+  }
+  const auto stroke_one = [&](float w, float o, uint8_t st) {
+    const auto os = host::outline_stroke_shape(r.x, r.y, r.width, r.height, n.visual.border_radius, w, o);
+    if (os.empty()) return;
+    brush->SetColor(to_d2d(n.visual.outline_color));
+    const auto ss = make_border_stroke_style(factory, st, os.stroke_width);
+    stroke_rect_or_rrect(rt, factory, brush, Rect{os.x, os.y, os.width, os.height}, os.radius, continuous,
+                         os.stroke_width, ss.Get());
+  };
+  if (n.visual.outline_style == NV_BORDER_STYLE_DOUBLE && ow >= 3.0f) {
+    const float band = ow / 3.0f;
+    stroke_one(band, off, NV_BORDER_STYLE_SOLID);
+    stroke_one(band, off + 2.0f * band, NV_BORDER_STYLE_SOLID);
+  } else {
+    stroke_one(ow, off, n.visual.outline_style);
+  }
 }
 
 }  // namespace nv::win::d2d_internal

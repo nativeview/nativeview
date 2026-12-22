@@ -105,8 +105,8 @@ void NvGtkHost::apply_geometry(GtkNodeView& v, const host::NodeGeometry& node) {
   v.local = node.local;
   v.transform = node.transform;
   const NvLayoutRect next_content{
-      std::max(0.0f, node.content.x - v.css_border_width),
-      std::max(0.0f, node.content.y - v.css_border_width),
+      std::max(0.0f, node.content.x - v.css_border_side(3u)),
+      std::max(0.0f, node.content.y - v.css_border_side(0u)),
       std::max(0.0f, node.content.width),
       std::max(0.0f, node.content.height),
   };

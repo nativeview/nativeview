@@ -168,8 +168,18 @@ static void append_css_gradient_stops(std::string& out, const host::BackgroundFi
   }
 }
 
+static const char* css_border_style_name(uint8_t s) noexcept {
+  switch (s) {
+    case NV_BORDER_STYLE_DASHED: return "dashed";
+    case NV_BORDER_STYLE_DOTTED: return "dotted";
+    case NV_BORDER_STYLE_DOUBLE: return "double";
+    case NV_BORDER_STYLE_NONE: return "none";
+    default: return "solid";
+  }
+}
+
 void build_css_rule_into(std::string& d, std::string_view selector, const host::NodeData& node, WidgetKind kind,
-                         std::span<const host::BoxShadow> shadows,
+                         std::span<const host::BoxShadow> shadows, const host::ResolvedBoxBorders& borders,
                          const std::optional<host::BackgroundFill>& bg_fill,
                          std::span<const host::FontSetting> font_variations,
                          std::span<const host::FontSetting> font_features, bool has_border_shape,
@@ -227,35 +237,62 @@ void build_css_rule_into(std::string& d, std::string_view selector, const host::
     append_css_float(d, v.border_radius);
     d += "px;\n";
   }
-  const bool css_border = std::isfinite(v.border_width) && v.border_width > 0.0f && v.border_color != 0u;
+  const auto side_bw = [&](size_t i) noexcept {
+    return borders.sides[i].visible() ? borders.sides[i].width : 0.0f;
+  };
   if (text_inset) {
-    const float bw = css_border ? v.border_width : 0.0f;
-    const auto append_inset = [&](float v_) {
+    const auto append_inset = [&](float v_, float bw) {
       append_css_float(d, std::max(0.0f, std::isfinite(v_) ? v_ - bw : 0.0f));
       d += "px";
     };
     const NvLayoutRect& c = node.content;
     d += "  padding: ";
-    append_inset(c.y); d.push_back(' ');
-    append_inset(node.rect.width - c.x - c.width); d.push_back(' ');
-    append_inset(node.rect.height - c.y - c.height); d.push_back(' ');
-    append_inset(c.x);
+    append_inset(c.y, side_bw(0u)); d.push_back(' ');
+    append_inset(node.rect.width - c.x - c.width, side_bw(1u)); d.push_back(' ');
+    append_inset(node.rect.height - c.y - c.height, side_bw(2u)); d.push_back(' ');
+    append_inset(c.x, side_bw(3u));
     d += ";\n";
   }
-  if (css_border) {
-    d += "  border: ";
-    append_css_float(d, v.border_width);
-    d += "px solid ";
-    if (has_border_shape || gsk_squircle) d += "transparent";
-    else append_css_rgba(d, v.border_color);
-    d += ";\n";
+  if (borders.has_visible_border()) {
+    if (borders.is_uniform_border() || has_border_shape || gsk_squircle) {
+      const host::ResolvedSideBorder& s0 = borders.sides[0];
+      d += "  border: ";
+      append_css_float(d, s0.visible() ? s0.width : 0.0f);
+      d += "px ";
+      d += (has_border_shape || gsk_squircle) ? "solid" : css_border_style_name(s0.style);
+      d.push_back(' ');
+      if (has_border_shape || gsk_squircle || !s0.visible()) d += "transparent";
+      else append_css_rgba(d, s0.color);
+      d += ";\n";
+    } else {
+      static constexpr const char* kSides[4] = {"border-top", "border-right", "border-bottom", "border-left"};
+      for (size_t i = 0u; i < 4u; ++i) {
+        const host::ResolvedSideBorder& s = borders.sides[i];
+        d += "  ";
+        d += kSides[i];
+        d += ": ";
+        if (s.visible()) {
+          append_css_float(d, s.width);
+          d += "px ";
+          d += css_border_style_name(s.style);
+          d.push_back(' ');
+          append_css_rgba(d, s.color);
+          d += ";\n";
+        } else {
+          d += "0px none transparent;\n";
+        }
+      }
+    }
   } else if (kind != WidgetKind::NativeComponent) {
     d += "  border: 0px none transparent;\n";
   }
-  if (!has_border_shape && std::isfinite(v.outline_width) && v.outline_width > 0.0f && (v.outline_color >> 24u) != 0u) {
+  if (!has_border_shape && v.outline_style != NV_BORDER_STYLE_NONE && std::isfinite(v.outline_width) &&
+      v.outline_width > 0.0f && (v.outline_color >> 24u) != 0u) {
     d += "  outline: ";
     append_css_float(d, v.outline_width);
-    d += "px solid ";
+    d += "px ";
+    d += css_border_style_name(v.outline_style);
+    d.push_back(' ');
     append_css_rgba(d, v.outline_color);
     d += ";\n  outline-offset: ";
     append_css_float(d, std::isfinite(v.outline_offset) ? v.outline_offset : 0.0f);
@@ -263,11 +300,33 @@ void build_css_rule_into(std::string& d, std::string_view selector, const host::
   } else if (kind != WidgetKind::NativeComponent) {
     d += "  outline: 0px none transparent;\n  outline-offset: 0px;\n";
   }
-  if (!shadows.empty()) {
+  const bool css_ring = !has_border_shape && borders.has_visible_ring();
+  if (css_ring || !shadows.empty()) {
     d += "  box-shadow: ";
+    bool first = true;
+    if (css_ring) {
+      const host::ResolvedRing& rg = borders.ring;
+      const float off = rg.offset_width > 0.0f ? rg.offset_width : 0.0f;
+      if (off > 0.0f && (rg.offset_color >> 24u) != 0u) {
+        if (rg.inset) d += "inset ";
+        d += "0px 0px 0px ";
+        append_css_float(d, off);
+        d += "px ";
+        append_css_rgba(d, rg.offset_color);
+        first = false;
+      }
+      if (!first) d += ", ";
+      if (rg.inset) d += "inset ";
+      d += "0px 0px 0px ";
+      append_css_float(d, off + rg.width);
+      d += "px ";
+      append_css_rgba(d, rg.color);
+      first = false;
+    }
     for (size_t i = 0; i < shadows.size(); ++i) {
       const host::BoxShadow& s = shadows[i];
-      if (i != 0u) d += ", ";
+      if (!first) d += ", ";
+      first = false;
       if (s.inset) d += "inset ";
       append_css_float(d, s.offset_x); d += "px ";
       append_css_float(d, s.offset_y); d += "px ";
@@ -382,6 +441,26 @@ int px(float v) noexcept {
 
 // --- NvGtkHost: CSS -----------------------------------------------------------------------
 
+bool NvGtkHost::update_box_borders(GtkNodeView& v, const host::NodeData& node) {
+  if (!resource_unchanged(v, node.visual.box_borders, v.applied_box_borders_res)) {
+    v.applied_box_borders_res = node.visual.box_borders;
+    v.box_borders = node.visual.box_borders != 0u
+                        ? host::decode_box_borders(scene_resource(node.visual.box_borders, host::kBoxBordersKind))
+                        : std::nullopt;
+  }
+  const bool is_rtl = scene_ != nullptr && host::effective_is_rtl(scene_->reader(), tables_.layout, node.index);
+  const host::ResolvedBoxBorders next = host::resolve_box_borders(
+      node.visual.border_width, node.visual.border_color, node.visual.border_style,
+      v.box_borders ? &*v.box_borders : nullptr, is_rtl);
+  const bool inset_changed =
+      v.css_border_side(0u) != (next.sides[0].visible() ? next.sides[0].width : 0.0f) ||
+      v.css_border_side(3u) != (next.sides[3].visible() ? next.sides[3].width : 0.0f);
+  const bool changed = v.resolved_borders != next;
+  v.resolved_borders = next;
+  if (inset_changed && v.widget != nullptr) gtk_widget_queue_allocate(v.widget);
+  return changed;
+}
+
 void NvGtkHost::apply_css(GtkNodeView& view, const host::NodeData& node) {
   bool shadows_changed = false;
   if (!resource_unchanged(view, node.visual.box_shadows, view.applied_box_shadows_res)) {
@@ -423,6 +502,7 @@ void NvGtkHost::apply_css(GtkNodeView& view, const host::NodeData& node) {
   gtk_internal::build_css_rule_into(css_scratch_, selector, node, view.kind,
                                     shaped ? std::span<const host::BoxShadow>{}
                                            : std::span<const host::BoxShadow>(view.box_shadows),
+                                    view.resolved_borders,
                                     view.background_fill,
                                     needs_font_settings ? std::span<const host::FontSetting>(view.font_variations)
                                                         : std::span<const host::FontSetting>{},

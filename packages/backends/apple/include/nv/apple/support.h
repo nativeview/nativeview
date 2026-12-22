@@ -118,8 +118,12 @@ struct NodeStyle {
   std::optional<nv::host::BackgroundFill> background_gradient;  // Linear / Radial fills
   uint32_t border_rgba{0u};
   float border_width{0.0f};
+  uint8_t border_style{NV_BORDER_STYLE_SOLID};
   float border_radius{0.0f};
   uint8_t corner_curve{NV_CORNER_CURVE_CIRCULAR};
+  bool is_rtl{false};
+  uint32_t box_borders_res{0u};
+  nv::host::ResolvedBoxBorders resolved_borders{};
   uint32_t clip_path_res{0u};
   std::span<const uint8_t> clip_path_bytes;  // `Visual::clip_path` (`nv.res.box_shape`), borrowed from active scene
   NSData *_Nullable clip_path_owner{nil};    // only set on legacy `NvAppleResourceProvider` fallback
@@ -138,6 +142,7 @@ struct NodeStyle {
   uint32_t outline_rgba{0u};
   float outline_width{0.0f};
   float outline_offset{0.0f};
+  uint8_t outline_style{NV_BORDER_STYLE_SOLID};
   float opacity{1.0f};
   int32_t z_index{0};
   bool clips_children{false};

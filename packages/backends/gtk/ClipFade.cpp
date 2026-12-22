@@ -320,8 +320,14 @@ void paint_box_shape_background(GtkSnapshot* snapshot, const GtkNodeView& v, con
 
 void paint_box_shape_inner_stroke(GtkSnapshot* snapshot, std::span<const uint8_t> bytes, const graphene_rect_t& box,
                                   const graphene_rect_t& clip_bounds, float inset_px, float stroke_width,
-                                  uint32_t rgba) {
-  if (!(stroke_width > 0.0f) || (rgba >> 24u) == 0u) return;
+                                  uint32_t rgba, uint8_t style = NV_BORDER_STYLE_SOLID) {
+  if (!(stroke_width > 0.0f) || (rgba >> 24u) == 0u || style == NV_BORDER_STYLE_NONE) return;
+  if (style == NV_BORDER_STYLE_DOUBLE && stroke_width >= 3.0f) {
+    const float band = stroke_width / 3.0f;
+    paint_box_shape_inner_stroke(snapshot, bytes, box, clip_bounds, inset_px, band, rgba, NV_BORDER_STYLE_SOLID);
+    paint_box_shape_inner_stroke(snapshot, bytes, box, clip_bounds, inset_px + 2.0f * band, band, rgba, NV_BORDER_STYLE_SOLID);
+    return;
+  }
   cairo_t* cr = gtk_snapshot_append_cairo(snapshot, &clip_bounds);
   cairo_save(cr);
   cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
@@ -330,6 +336,12 @@ void paint_box_shape_inner_stroke(GtkSnapshot* snapshot, std::span<const uint8_t
     set_cairo_rgba(cr, rgba);
     cairo_set_line_width(cr, 2.0 * static_cast<double>(stroke_width));
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    if (style == NV_BORDER_STYLE_DASHED || style == NV_BORDER_STYLE_DOTTED) {
+      const auto pat = host::border_dash_pattern(style, stroke_width);
+      const double d[2] = {pat[0], pat[1]};
+      cairo_set_dash(cr, d, 2, 0.0);
+      if (style == NV_BORDER_STYLE_DOTTED) cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    }
     cairo_stroke(cr);
   }
   cairo_restore(cr);
@@ -463,9 +475,8 @@ void snapshot_masked_child_unfiltered(GtkWidget* parent, GtkWidget* child, GtkSn
   }
 #endif
   if (has_box_shape) {
-    const float bw = (v->css_border_width > 0.0f && (v->border_color >> 24u) != 0u)
-                         ? std::min(v->css_border_width, std::min(fw, fh) * 0.5f)
-                         : 0.0f;
+    const host::ResolvedSideBorder& s0 = v->resolved_borders.sides[0];
+    const float bw = s0.visible() ? std::min(s0.width, std::min(fw, fh) * 0.5f) : 0.0f;
     paint_box_shape_shadows(snapshot, *v, bounds, bw, false);
     paint_box_shape_background(snapshot, *v, bounds);
     paint_box_shape_shadows(snapshot, *v, bounds, bw, true);
@@ -474,14 +485,32 @@ void snapshot_masked_child_unfiltered(GtkWidget* parent, GtkWidget* child, GtkSn
     gtk_widget_snapshot_child(parent, child, snapshot);
     while (child_clip-- > 0) gtk_snapshot_pop(snapshot);
     if (bw > 0.0f) {
-      paint_box_shape_inner_stroke(snapshot, v->border_shape_bytes, bounds, bounds, 0.0f, bw, v->border_color);
+      paint_box_shape_inner_stroke(snapshot, v->border_shape_bytes, bounds, bounds, 0.0f, bw, s0.color, s0.style);
     }
-    if (v->outline_width > 0.0f && (v->outline_color >> 24u) != 0u) {
+    if (v->resolved_borders.has_visible_ring()) {
+      const host::ResolvedRing& rg = v->resolved_borders.ring;
+      const float off = rg.offset_width > 0.0f ? rg.offset_width : 0.0f;
+      if (rg.inset) {
+        if (off > 0.0f && (rg.offset_color >> 24u) != 0u) {
+          paint_box_shape_inner_stroke(snapshot, v->border_shape_bytes, bounds, bounds, 0.0f, off, rg.offset_color);
+        }
+        paint_box_shape_inner_stroke(snapshot, v->border_shape_bytes, bounds, bounds, off, rg.width, rg.color);
+      } else {
+        const float pad = off + rg.width + 2.0f;
+        const graphene_rect_t rbounds = GRAPHENE_RECT_INIT(ox - pad, oy - pad, fw + 2.0f * pad, fh + 2.0f * pad);
+        if (off > 0.0f && (rg.offset_color >> 24u) != 0u) {
+          paint_box_shape_inner_stroke(snapshot, v->border_shape_bytes, bounds, rbounds, -off, off, rg.offset_color);
+        }
+        paint_box_shape_inner_stroke(snapshot, v->border_shape_bytes, bounds, rbounds, -(off + rg.width), rg.width, rg.color);
+      }
+    }
+    if (v->outline_style != NV_BORDER_STYLE_NONE && v->outline_width > 0.0f && (v->outline_color >> 24u) != 0u) {
       const float ow = v->outline_width;
       const float off = std::isfinite(v->outline_offset) ? v->outline_offset : 0.0f;
       const float pad = std::max(0.0f, off + ow) + ow + 2.0f;
       const graphene_rect_t obounds = GRAPHENE_RECT_INIT(ox - pad, oy - pad, fw + 2.0f * pad, fh + 2.0f * pad);
-      paint_box_shape_inner_stroke(snapshot, v->border_shape_bytes, bounds, obounds, -(off + ow), ow, v->outline_color);
+      paint_box_shape_inner_stroke(snapshot, v->border_shape_bytes, bounds, obounds, -(off + ow), ow,
+                                   v->outline_color, v->outline_style);
     }
     while (pushed-- > 0) gtk_snapshot_pop(snapshot);
     return;
@@ -508,22 +537,35 @@ void snapshot_masked_child_unfiltered(GtkWidget* parent, GtkWidget* child, GtkSn
   gtk_widget_snapshot_child(parent, child, snapshot);
   if (has_dashed_deco) paint_label_dashed_decorations(snapshot, child, *v, bounds);
 #if GTK_CHECK_VERSION(4, 14, 0)
-  if (has_squircle && v->css_border_width > 0.0f && (v->border_color >> 24u) != 0u) {
-    const float bw = std::min(v->css_border_width, std::min(fw, fh) * 0.5f);
-    const float half = bw * 0.5f;
-    const float iw = fw - bw, ih = fh - bw;
-    if (bw > 0.0f && iw > 0.0f && ih > 0.0f) {
-      GskPath* bp = build_squircle_gsk_path(ox + half, oy + half, iw, ih, std::max(0.0f, v->border_radius - half));
-      GskStroke* stroke = gsk_stroke_new(bw);
-      const GdkRGBA rgba{
-          static_cast<float>((v->border_color >> 0u) & 0xFFu) / 255.0f,
-          static_cast<float>((v->border_color >> 8u) & 0xFFu) / 255.0f,
-          static_cast<float>((v->border_color >> 16u) & 0xFFu) / 255.0f,
-          static_cast<float>((v->border_color >> 24u) & 0xFFu) / 255.0f,
-      };
+  if (has_squircle && v->resolved_borders.sides[0].visible()) {
+    const host::ResolvedSideBorder& s0 = v->resolved_borders.sides[0];
+    const float bw = std::min(s0.width, std::min(fw, fh) * 0.5f);
+    const GdkRGBA rgba{
+        static_cast<float>((s0.color >> 0u) & 0xFFu) / 255.0f,
+        static_cast<float>((s0.color >> 8u) & 0xFFu) / 255.0f,
+        static_cast<float>((s0.color >> 16u) & 0xFFu) / 255.0f,
+        static_cast<float>((s0.color >> 24u) & 0xFFu) / 255.0f,
+    };
+    const auto stroke_squircle = [&](float inset, float sw) {
+      const float iw = fw - 2.0f * inset, ih = fh - 2.0f * inset;
+      if (!(sw > 0.0f) || !(iw > 0.0f) || !(ih > 0.0f)) return;
+      GskPath* bp = build_squircle_gsk_path(ox + inset, oy + inset, iw, ih, std::max(0.0f, v->border_radius - inset));
+      GskStroke* stroke = gsk_stroke_new(sw);
+      if (s0.style == NV_BORDER_STYLE_DASHED || s0.style == NV_BORDER_STYLE_DOTTED) {
+        const auto pat = host::border_dash_pattern(s0.style, sw);
+        gsk_stroke_set_dash(stroke, pat.data(), 2u);
+        if (s0.style == NV_BORDER_STYLE_DOTTED) gsk_stroke_set_line_cap(stroke, GSK_LINE_CAP_ROUND);
+      }
       gtk_snapshot_append_stroke(snapshot, bp, stroke, &rgba);
       gsk_path_unref(bp);
       gsk_stroke_free(stroke);
+    };
+    if (s0.style == NV_BORDER_STYLE_DOUBLE && bw >= 3.0f) {
+      const float band = bw / 3.0f;
+      stroke_squircle(band * 0.5f, band);
+      stroke_squircle(bw - band * 0.5f, band);
+    } else if (bw > 0.0f) {
+      stroke_squircle(bw * 0.5f, bw);
     }
   }
 #endif

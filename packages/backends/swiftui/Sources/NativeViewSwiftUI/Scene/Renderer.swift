@@ -130,8 +130,9 @@ public enum NvSceneRenderer {
             }
             if hasArea {
                 if let outerPath = boxShapeOuter {
-                    if bw > 0, let border = color(t.borderColor(i)) {
-                        NvShapePaint.strokeConcaveSafeBorder(outerPath, color: border, width: bw, into: &ctx)
+                    let rb = t.resolvedBoxBorders(i)
+                    if rb.top.isVisible, let border = color(NvColor(rb.top.color)) {
+                        NvShapePaint.strokeConcaveSafeBorder(outerPath, color: border, width: CGFloat(rb.top.width), style: rb.top.style, into: &ctx)
                     }
                 } else {
                     strokeBorder(t, i, rect: rect, radius: radius, style: cornerStyle, into: &ctx)
@@ -143,10 +144,7 @@ public enum NvSceneRenderer {
     private static func strokeBorder(
         _ t: NvRuntimeTables, _ i: Int, rect: CGRect, radius: CGFloat, style: RoundedCornerStyle, into ctx: inout GraphicsContext
     ) {
-        let bw = t.borderWidth(i)
-        guard bw > 0, let border = color(t.borderColor(i)) else { return }
-        let inset = bw / 2, sr = rect.width > bw && rect.height > bw ? rect.insetBy(dx: inset, dy: inset) : rect
-        ctx.stroke(radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - inset), style: style) : Path(sr), with: .color(border), lineWidth: bw)
+        NvShapePaint.strokeResolvedBorders(t.resolvedBoxBorders(i), rect: rect, radius: radius, cornerStyle: style, into: &ctx)
     }
 
     private static func fillFadingGradient(_ s: NvFadingEdgeStops, horizontal: Bool, rect: CGRect, into ctx: inout GraphicsContext) {
@@ -295,8 +293,9 @@ public enum NvSceneRenderer {
             }
             if !overlayOwnsChildren && !overlayOwnsChrome {
                 if let outerPath = boxShapeOuter {
-                    if bw > 0, let border = color(t.borderColor(i)) {
-                        NvShapePaint.strokeConcaveSafeBorder(outerPath, color: border, width: bw, into: &ctx)
+                    let rb = t.resolvedBoxBorders(i)
+                    if rb.top.isVisible, let border = color(NvColor(rb.top.color)) {
+                        NvShapePaint.strokeConcaveSafeBorder(outerPath, color: border, width: CGFloat(rb.top.width), style: rb.top.style, into: &ctx)
                     }
                 } else {
                     strokeBorder(t, i, rect: rect, radius: radius, style: cornerStyle, into: &ctx)
@@ -358,17 +357,39 @@ public enum NvSceneRenderer {
             ), into: &ctx)
         }
 
-        // Paint CSS outline after children (and outside child clip) so inset outlines remain
-        // visible above opaque child cells and outward outlines are never clipped by `clipsChildren`.
+        // Paint decoupled focus ring then CSS outline after children (and outside child clip) so
+        // inset rings/outlines remain visible above opaque child cells and outward rings/outlines
+        // are never clipped by `clipsChildren` and never collide with each other.
         if ownVisible && hasArea {
+            let rb = t.resolvedBoxBorders(i)
+            if let ring = rb.ring, ring.isVisible {
+                if boxShapeOuter != nil {
+                    _ = NvShapePaint.withBoxShape(borderShapeRes, t, store: store) { raw in
+                        NvShapePaint.drawFocusRing(ring, in: rect, radius: radius, cornerStyle: cornerStyle, borderShapeBytes: raw, into: &ctx)
+                    }
+                } else {
+                    NvShapePaint.drawFocusRing(ring, in: rect, radius: radius, cornerStyle: cornerStyle, borderShapeBytes: nil, into: &ctx)
+                }
+            }
             let ow = t.outlineWidth(i)
-            if ow.isFinite && ow > 0, let oc = color(t.outlineColor(i)),
+            let os = t.outlineStyle(i)
+            if os != .none_, ow.isFinite && ow > 0, let oc = color(t.outlineColor(i)),
                rect.origin.x.isFinite && rect.origin.y.isFinite && rect.width.isFinite && rect.height.isFinite
             {
                 let rawOff = t.outlineOffset(i), off = rawOff.isFinite ? rawOff : 0
                 if boxShapeOuter != nil {
                     _ = NvShapePaint.withBoxShape(borderShapeRes, t, store: store) { raw in
-                        NvShapePaint.drawOutline(bytes: raw, in: rect, width: ow, offset: off, color: oc, into: &ctx)
+                        NvShapePaint.drawOutline(bytes: raw, in: rect, width: ow, offset: off, color: oc, style: os, into: &ctx)
+                    }
+                } else if os == .double && ow >= 3 {
+                    let band = max(1, floor(ow / 3))
+                    for subOff in [off, off + ow - band] {
+                        let mid = subOff + band * 0.5
+                        let sw = rect.width + 2 * mid, sh = rect.height + 2 * mid
+                        guard sw > 0, sh > 0 else { continue }
+                        let oRect = CGRect(x: rect.minX - mid, y: rect.minY - mid, width: sw, height: sh)
+                        let oRadius = radius > 0 ? min(max(0, radius + mid), min(sw, sh) * 0.5) : 0
+                        ctx.stroke(oRadius > 0 ? Path(roundedRect: oRect, cornerRadius: oRadius, style: cornerStyle) : Path(oRect), with: .color(oc), lineWidth: band)
                     }
                 } else {
                     let outset = off + ow, mid = off + ow / 2
@@ -379,7 +400,13 @@ public enum NvSceneRenderer {
                     {
                         let oRect = CGRect(x: ox, y: oy, width: sw, height: sh)
                         let oRadius = radius > 0 ? min(max(0, radius + mid), min(sw, sh) / 2) : 0
-                        if oRadius.isFinite { ctx.stroke(oRadius > 0 ? Path(roundedRect: oRect, cornerRadius: oRadius, style: cornerStyle) : Path(oRect), with: .color(oc), lineWidth: ow) }
+                        if oRadius.isFinite {
+                            ctx.stroke(
+                                oRadius > 0 ? Path(roundedRect: oRect, cornerRadius: oRadius, style: cornerStyle) : Path(oRect),
+                                with: .color(oc),
+                                style: NvShapePaint.strokeStyle(os, width: ow)
+                            )
+                        }
                     }
                 }
             }

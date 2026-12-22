@@ -231,17 +231,19 @@ void nv_rebuild_box_shape_layers(NvAppliedLayerStyle *state) {
     [subs addObject:fill];
   }
 
-  const bool borderVisible = (state->borderRgba >> 24u) != 0u && state->borderWidth > 0.0f;
-  nv_add_inset_shadows(subs, state, bounds, borderVisible ? state->borderWidth : 0.0f);
+  const bool borderVisible = state->resolvedBorders.has_visible_border() && state->borderStyle != NV_BORDER_STYLE_NONE;
+  const float shapeBw = state->resolvedBorders.sides[0].width;
+  nv_add_inset_shadows(subs, state, bounds, borderVisible ? shapeBw : 0.0f);
 
-  if (borderVisible) {
+  if (borderVisible && shapeBw > 0.0f) {
     CAShapeLayer *border = nv_shape_sublayer<CAShapeLayer>(bounds);
     border.fillColor = nil;
     border.lineJoin = kCALineJoinRound;
     border.lineCap = kCALineCapRound;
     border.path = outerPath;
-    border.strokeColor = color_from_rgba(state->borderRgba).CGColor;
-    border.lineWidth = static_cast<CGFloat>(state->borderWidth * 2.0f);
+    border.strokeColor = color_from_rgba(state->resolvedBorders.sides[0].color).CGColor;
+    border.lineWidth = static_cast<CGFloat>(shapeBw * 2.0f);
+    apply_border_dash_pattern(border, state->resolvedBorders.sides[0].style, shapeBw);
     border.mask = nv_path_mask(bounds, outerPath);
     [subs addObject:border];
   }
