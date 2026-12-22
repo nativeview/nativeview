@@ -102,7 +102,13 @@ namespace {
       return nullptr;
     }
   } else if (uri.size() > 7u && uri.substr(0u, 7u) == "file://") {
-    const std::wstring wpath = host::utf8_to_wstring_lossy(uri.substr(7u));
+    std::string_view path = uri.substr(7u);
+    // RFC 8089 Windows drive URI (`file:///C:/dir/mask.png`) carries a leading `/` before `<drive>:`.
+    if (path.size() >= 3u && path[0] == '/' &&
+        ((path[1] >= 'A' && path[1] <= 'Z') || (path[1] >= 'a' && path[1] <= 'z')) && path[2] == ':') {
+      path.remove_prefix(1u);
+    }
+    const std::wstring wpath = host::utf8_to_wstring_lossy(path);
     if (FAILED(wic->CreateDecoderFromFilename(wpath.c_str(), nullptr, GENERIC_READ,
                                               WICDecodeMetadataCacheOnLoad, &decoder))) {
       return nullptr;
@@ -199,7 +205,12 @@ ComPtr<ID2D1Image> apply_complex_mask_effect(ID2D1DeviceContext* dc, ID2D1Factor
   ID2D1DeviceContext* mask_rec = cache.begin_recording(dc, depth);
   if (mask_rec == nullptr) return nullptr;
   bool drew_mask = false;
-  if (m.tag == NV_MASK_IMAGE_TAG_CONIC && factory != nullptr && brush != nullptr && m.stop_count >= 2u) {
+  if (m.tag == NV_MASK_IMAGE_TAG_LINEAR || m.tag == NV_MASK_IMAGE_TAG_RADIAL) {
+    if (const ComPtr<ID2D1Brush> mb = build_mask_opacity_brush(mask_rec, m, r)) {
+      mask_rec->FillRectangle(to_d2d(r), mb.Get());
+      drew_mask = true;
+    }
+  } else if (m.tag == NV_MASK_IMAGE_TAG_CONIC && factory != nullptr && brush != nullptr && m.stop_count >= 2u) {
     ID2D1PathGeometry* opaque_wedge = cache.conic_wedge(factory, true);
     ID2D1PathGeometry* alpha_wedge = cache.conic_wedge(factory, false);
     if (opaque_wedge != nullptr && alpha_wedge != nullptr) {
@@ -227,8 +238,16 @@ ComPtr<ID2D1Image> apply_complex_mask_effect(ID2D1DeviceContext* dc, ID2D1Factor
       drew_mask = true;
     }
   } else if (m.tag == NV_MASK_IMAGE_TAG_IMAGE) {
-    if (const ComPtr<ID2D1Bitmap> bmp = decode_wic_mask_bitmap(mask_rec, m.uri)) {
-      mask_rec->DrawBitmap(bmp.Get(), to_d2d(r));
+    bool hit = false;
+    ID2D1Bitmap* cached = cache.cached_mask_bitmap(dc, m.uri, hit);
+    ComPtr<ID2D1Bitmap> decoded;
+    if (!hit) {
+      decoded = decode_wic_mask_bitmap(dc, m.uri);
+      cache.store_mask_bitmap(dc, m.uri, decoded.Get());
+      cached = decoded.Get();
+    }
+    if (cached != nullptr) {
+      mask_rec->DrawBitmap(cached, to_d2d(r));
       drew_mask = true;
     }
   }
@@ -259,7 +278,24 @@ void draw_blended_image(ID2D1DeviceContext* dc, ID2D1Image* backdrop_list, ID2D1
                         uint8_t blend_mode, const Rect& crop_rect) {
   if (dc == nullptr || foreground_image == nullptr) return;
   if (blend_mode == NV_BLEND_MODE_PLUS_LIGHTER) {
-    dc->DrawImage(foreground_image, nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_PLUS);
+    if (backdrop_list == nullptr) {
+      dc->DrawImage(foreground_image, nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_PLUS);
+      return;
+    }
+    ComPtr<ID2D1Effect> crop;
+    ComPtr<ID2D1Effect> comp;
+    if (FAILED(dc->CreateEffect(CLSID_D2D1Crop, &crop)) || FAILED(dc->CreateEffect(CLSID_D2D1Composite, &comp))) {
+      dc->DrawImage(foreground_image, nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_PLUS);
+      return;
+    }
+    const D2D1_VECTOR_4F crop_v{crop_rect.x, crop_rect.y, crop_rect.right(), crop_rect.bottom()};
+    (void)crop->SetValue(D2D1_CROP_PROP_RECT, crop_v);
+    (void)crop->SetValue(D2D1_CROP_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
+    crop->SetInput(0u, backdrop_list);
+    (void)comp->SetValue(D2D1_COMPOSITE_PROP_MODE, D2D1_COMPOSITE_MODE_PLUS);
+    comp->SetInputEffect(0u, crop.Get());
+    comp->SetInput(1u, foreground_image);
+    dc->DrawImage(comp.Get(), nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
     return;
   }
   const auto mode = to_d2d_blend_mode(blend_mode);

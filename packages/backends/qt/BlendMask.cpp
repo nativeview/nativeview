@@ -9,11 +9,16 @@
 #include <QConicalGradient>
 #include <QImage>
 #include <QLinearGradient>
+#include <QPainterPath>
 #include <QRadialGradient>
 #include <QTransform>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <mutex>
+#include <string>
+#include <vector>
 
 namespace nv::qt {
 
@@ -57,7 +62,15 @@ void apply_mask_stops(QGradient& grad, const host::MaskImageView& m, bool revers
   grad.setStops(stops);
 }
 
-QImage load_mask_qimage(std::string_view uri, bool luminance) {
+struct MaskQImageCacheEntry {
+  std::string uri;
+  bool luminance = false;
+  QImage image;
+};
+
+constexpr size_t kMaxMaskQImageCache = 32u;
+
+QImage decode_mask_qimage_uncached(std::string_view uri, bool luminance) {
   QImage img;
   if (uri.size() > 5u && uri.substr(0u, 5u) == "data:") {
     const size_t comma = uri.find(',');
@@ -69,8 +82,7 @@ QImage load_mask_qimage(std::string_view uri, bool luminance) {
   } else if (uri.size() > 7u && uri.substr(0u, 7u) == "file://") {
     img.load(QString::fromUtf8(uri.data() + 7u, static_cast<qsizetype>(uri.size() - 7u)));
   }
-  if (img.isNull()) return img;
-  if (!luminance) return img;
+  if (img.isNull() || !luminance) return img;
   QImage pm = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
   for (int y = 0; y < pm.height(); ++y) {
     auto* row = reinterpret_cast<QRgb*>(pm.scanLine(y));
@@ -83,6 +95,64 @@ QImage load_mask_qimage(std::string_view uri, bool luminance) {
     }
   }
   return pm;
+}
+
+/// Bounded 32-entry LRU cache of decoded `(uri, luminance) -> QImage` mask bitmaps.
+QImage load_mask_qimage(std::string_view uri, bool luminance) {
+  static std::mutex mu;
+  static std::vector<MaskQImageCacheEntry> lru;
+  {
+    std::lock_guard<std::mutex> lock(mu);
+    for (size_t i = 0u; i < lru.size(); ++i) {
+      if (lru[i].luminance == luminance && lru[i].uri == uri) {
+        if (i != 0u) std::rotate(lru.begin(), lru.begin() + static_cast<ptrdiff_t>(i), lru.begin() + static_cast<ptrdiff_t>(i + 1u));
+        return lru[0].image;
+      }
+    }
+  }
+  QImage decoded = decode_mask_qimage_uncached(uri, luminance);
+  std::lock_guard<std::mutex> lock(mu);
+  if (lru.size() >= kMaxMaskQImageCache) lru.pop_back();
+  lru.insert(lru.begin(), MaskQImageCacheEntry{std::string(uri), luminance, decoded});
+  return decoded;
+}
+
+// --- W3C Compositing & Blending Level 1 non-separable HSL helpers -------------------------
+using Rgb3 = std::array<float, 3>;
+
+inline float hsl_lum(const Rgb3& c) noexcept { return 0.3f * c[0] + 0.59f * c[1] + 0.11f * c[2]; }
+inline float hsl_sat(const Rgb3& c) noexcept { return std::max({c[0], c[1], c[2]}) - std::min({c[0], c[1], c[2]}); }
+
+inline Rgb3 hsl_clip(Rgb3 c) noexcept {
+  const float l = hsl_lum(c);
+  const float n = std::min({c[0], c[1], c[2]});
+  const float x = std::max({c[0], c[1], c[2]});
+  if (n < 0.0f && l > n) {
+    for (float& ch : c) ch = l + ((ch - l) * l) / (l - n);
+  }
+  if (x > 1.0f && x > l) {
+    for (float& ch : c) ch = l + ((ch - l) * (1.0f - l)) / (x - l);
+  }
+  return c;
+}
+
+inline Rgb3 hsl_set_lum(Rgb3 c, float l) noexcept {
+  const float d = l - hsl_lum(c);
+  return hsl_clip({c[0] + d, c[1] + d, c[2] + d});
+}
+
+inline Rgb3 hsl_set_sat(const Rgb3& c, float s) noexcept {
+  int idx[3] = {0, 1, 2};
+  if (c[idx[0]] > c[idx[1]]) std::swap(idx[0], idx[1]);
+  if (c[idx[1]] > c[idx[2]]) std::swap(idx[1], idx[2]);
+  if (c[idx[0]] > c[idx[1]]) std::swap(idx[0], idx[1]);
+  Rgb3 out{0.0f, 0.0f, 0.0f};
+  const float lo = c[idx[0]], hi = c[idx[2]];
+  if (hi > lo) {
+    out[idx[1]] = ((c[idx[1]] - lo) * s) / (hi - lo);
+    out[idx[2]] = s;
+  }
+  return out;
 }
 
 }  // namespace
@@ -166,10 +236,78 @@ void apply_qt_mask_image(QPainter& p, const QRectF& rect, std::span<const uint8_
   p.restore();
 }
 
+bool is_qt_hsl_blend_mode(uint8_t blend_mode) noexcept {
+  return blend_mode == NV_BLEND_MODE_HUE || blend_mode == NV_BLEND_MODE_SATURATION ||
+         blend_mode == NV_BLEND_MODE_COLOR || blend_mode == NV_BLEND_MODE_LUMINOSITY;
+}
+
+void blend_hsl_onto_qimage(QImage& dst, const QImage& src, QPoint dst_pos, uint8_t blend_mode, qreal opacity) {
+  if (dst.isNull() || src.isNull() || opacity <= 0.0 || !is_qt_hsl_blend_mode(blend_mode)) return;
+  if (dst.format() != QImage::Format_ARGB32_Premultiplied) {
+    dst = dst.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+  }
+  const QImage src_pm = src.format() == QImage::Format_ARGB32_Premultiplied
+                            ? src
+                            : src.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+  const float op = static_cast<float>(std::clamp(opacity, 0.0, 1.0));
+  const int x0 = std::max(0, dst_pos.x()), y0 = std::max(0, dst_pos.y());
+  const int x1 = std::min(dst.width(), dst_pos.x() + src_pm.width());
+  const int y1 = std::min(dst.height(), dst_pos.y() + src_pm.height());
+  for (int y = y0; y < y1; ++y) {
+    auto* drow = reinterpret_cast<QRgb*>(dst.scanLine(y));
+    const auto* srow = reinterpret_cast<const QRgb*>(src_pm.constScanLine(y - dst_pos.y()));
+    for (int x = x0; x < x1; ++x) {
+      const QRgb sp = srow[x - dst_pos.x()];
+      const float sa_raw = static_cast<float>(qAlpha(sp)) / 255.0f;
+      const float sa = sa_raw * op;
+      if (sa <= 1e-6f) continue;
+      const float inv_sa = sa_raw > 1e-6f ? (1.0f / (sa_raw * 255.0f)) : 0.0f;
+      const Rgb3 sc{std::clamp(static_cast<float>(qRed(sp)) * inv_sa, 0.0f, 1.0f),
+                    std::clamp(static_cast<float>(qGreen(sp)) * inv_sa, 0.0f, 1.0f),
+                    std::clamp(static_cast<float>(qBlue(sp)) * inv_sa, 0.0f, 1.0f)};
+      const QRgb dp = drow[x];
+      const float da = static_cast<float>(qAlpha(dp)) / 255.0f;
+      const float inv_da = da > 1e-6f ? (1.0f / (da * 255.0f)) : 0.0f;
+      const Rgb3 bc{std::clamp(static_cast<float>(qRed(dp)) * inv_da, 0.0f, 1.0f),
+                    std::clamp(static_cast<float>(qGreen(dp)) * inv_da, 0.0f, 1.0f),
+                    std::clamp(static_cast<float>(qBlue(dp)) * inv_da, 0.0f, 1.0f)};
+      Rgb3 b{};
+      switch (blend_mode) {
+        case NV_BLEND_MODE_HUE: b = hsl_set_lum(hsl_set_sat(sc, hsl_sat(bc)), hsl_lum(bc)); break;
+        case NV_BLEND_MODE_SATURATION: b = hsl_set_lum(hsl_set_sat(bc, hsl_sat(sc)), hsl_lum(bc)); break;
+        case NV_BLEND_MODE_COLOR: b = hsl_set_lum(sc, hsl_lum(bc)); break;
+        case NV_BLEND_MODE_LUMINOSITY: b = hsl_set_lum(bc, hsl_lum(sc)); break;
+        default: b = sc; break;
+      }
+      const float out_a = sa + da * (1.0f - sa);
+      auto pm_u8 = [&](int i) -> int {
+        const float cs = (1.0f - da) * sc[i] + da * b[i];
+        const float pm = sa * cs + da * (1.0f - sa) * bc[i];
+        return std::clamp<int>(static_cast<int>(std::lround(pm * 255.0f)), 0, 255);
+      };
+      const int oa = std::clamp<int>(static_cast<int>(std::lround(out_a * 255.0f)), 0, 255);
+      drow[x] = qRgba(pm_u8(0), pm_u8(1), pm_u8(2), oa);
+    }
+  }
+}
+
 void apply_qt_mask_image_to_image(QImage& img, const QRectF& logical_rect, std::span<const uint8_t> mask_bytes) {
   if (img.isNull() || mask_bytes.empty()) return;
+  const qreal dpr = img.devicePixelRatio() > 0.0 ? img.devicePixelRatio() : 1.0;
+  const QRectF full(0.0, 0.0, static_cast<qreal>(img.width()) / dpr, static_cast<qreal>(img.height()) / dpr);
   QPainter mp(&img);
   mp.setRenderHint(QPainter::Antialiasing, true);
+  // Enforce CSS `mask-clip: border-box`: clear any filter padding / overflow pixels outside `logical_rect`.
+  if (logical_rect.left() > 0.5 || logical_rect.top() > 0.5 ||
+      logical_rect.right() < full.right() - 0.5 || logical_rect.bottom() < full.bottom() - 0.5) {
+    QPainterPath outside;
+    outside.setFillRule(Qt::OddEvenFill);
+    outside.addRect(full);
+    outside.addRect(logical_rect);
+    mp.setCompositionMode(QPainter::CompositionMode_Clear);
+    mp.fillPath(outside, Qt::black);
+    mp.setCompositionMode(QPainter::CompositionMode_SourceOver);
+  }
   apply_qt_mask_image(mp, logical_rect, mask_bytes);
 }
 

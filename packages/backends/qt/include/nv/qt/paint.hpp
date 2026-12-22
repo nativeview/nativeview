@@ -203,9 +203,13 @@ void paint_outer_box_outline(QPainter& p, const QRectF& area, const QRectF& box,
 void paint_fading_edges(QPainter& p, const QRectF& viewport, uint8_t axes, float length, QPointF scroll, QSizeF content);
 /// Maps `NV_BLEND_MODE_*` onto `QPainter::CompositionMode` (`BlendMask.cpp`).
 [[nodiscard]] QPainter::CompositionMode qt_composition_mode(uint8_t blend_mode) noexcept;
+/// Returns `true` for the four non-separable W3C HSL blend modes (`Hue`/`Saturation`/`Color`/`Luminosity`).
+[[nodiscard]] bool is_qt_hsl_blend_mode(uint8_t blend_mode) noexcept;
+/// Composites premultiplied `src` onto premultiplied `dst` at device-pixel `dst_pos` using W3C HSL blending.
+void blend_hsl_onto_qimage(QImage& dst, const QImage& src, QPoint dst_pos, uint8_t blend_mode, qreal opacity = 1.0);
 /// Composites validated `nv.res.mask_image` onto `p` over `rect` via `CompositionMode_DestinationIn` (`BlendMask.cpp`).
 void apply_qt_mask_image(QPainter& p, const QRectF& rect, std::span<const uint8_t> mask_bytes);
-/// Applies validated `nv.res.mask_image` onto premultiplied `img` over `logical_rect` (`BlendMask.cpp`).
+/// Applies validated `nv.res.mask_image` onto premultiplied `img` over `logical_rect` (clearing pixels outside `logical_rect`).
 void apply_qt_mask_image_to_image(QImage& img, const QRectF& logical_rect, std::span<const uint8_t> mask_bytes);
 
 /// Core content a node paints between its background and its border (capability plugins paint via

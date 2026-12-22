@@ -130,6 +130,9 @@ class D2DPaintCache {
   ID2D1StrokeStyle* border_stroke(ID2D1Factory* factory, uint8_t style, bool round_join = false) noexcept;
   /// Cached unit-radius conic wedge path geometry (`opaque=true` adds +0.004 rad seam overlap).
   ID2D1PathGeometry* conic_wedge(ID2D1Factory* factory, bool opaque) noexcept;
+  /// Bounded 32-entry LRU lookup/insert for decoded `Visual::mask_image` `ID2D1Bitmap`s on `rt`.
+  ID2D1Bitmap* cached_mask_bitmap(ID2D1RenderTarget* rt, std::string_view uri, bool& hit) noexcept;
+  void store_mask_bitmap(ID2D1RenderTarget* rt, std::string_view uri, ID2D1Bitmap* bmp);
   /// After the frame's `EndDraw`: unhooks the recordings from the filter graphs (so the cache does
   /// not keep them alive) and starts the next frame's graph uses.
   void end_frame() noexcept;
@@ -197,6 +200,11 @@ class D2DPaintCache {
   Microsoft::WRL::ComPtr<ID2D1StrokeStyle> dot_stroke_;
   Microsoft::WRL::ComPtr<ID2D1StrokeStyle> dash_stroke_;
   Microsoft::WRL::ComPtr<ID2D1StrokeStyle> border_strokes_[6];  // [round_join ? 3 : 0] + {solid_round, dashed, dotted}
+  struct MaskBitmapEntry {
+    std::string uri;
+    Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
+  };
+  std::vector<MaskBitmapEntry> mask_bitmaps_;
   Microsoft::WRL::ComPtr<ID2D1PathGeometry> conic_wedge_opaque_;
   Microsoft::WRL::ComPtr<ID2D1PathGeometry> conic_wedge_alpha_;
 };

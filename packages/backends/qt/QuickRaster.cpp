@@ -8,9 +8,11 @@
 #include <QFontMetricsF>
 #include <QLinearGradient>
 #include <QPainter>
+#include <QPainterPath>
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace nv::qt {
 
@@ -31,11 +33,111 @@ QImage raster(QSizeF size, qreal dpr, Paint&& paint) {
   return image;
 }
 
+void paint_quick_subtree_into(QImage& canvas, QPainter& p, const QuickNodeView& v, qreal dpr,
+                              const QtPaintRegistry* components) {
+  const QSizeF size = v.local.size();
+  if (!(size.width() > 0.0) || !(size.height() > 0.0)) return;
+  const QRectF box(QPointF(), size);
+  if (v.parent == nullptr) {
+    if (v.paint.visual.background.alpha() > 0) p.fillRect(box, v.paint.visual.background);
+  } else {
+    paint_node(p, box, v.paint, components);
+  }
+  if (!v.children.empty()) {
+    std::vector<const QuickNodeView*> kids;
+    kids.reserve(v.children.size());
+    for (const QuickNodeView* c : v.children) {
+      if (c != nullptr && !c->top_layer && c->visible && c->opacity > 0.0) kids.push_back(c);
+    }
+    std::sort(kids.begin(), kids.end(), paints_before);
+    p.save();
+    if (v.clips) {
+      if (v.paint.visual.has_border_shape()) {
+        p.setClipPath(box_shape_path(box, v.paint.visual.border_shape_bytes, static_cast<float>(v.paint.visual.border_width)));
+      } else if (v.paint.visual.radius > 0.0) {
+        p.setClipPath(rounded_path(box, v.paint.visual.radius, v.paint.visual.corner_curve));
+      } else {
+        p.setClipRect(box);
+      }
+    }
+    p.translate(-v.scroll);
+    for (const QuickNodeView* c : kids) {
+      const QSizeF csz = c->local.size();
+      if (!(csz.width() > 0.0) || !(csz.height() > 0.0)) continue;
+      const uint8_t bm = c->paint.visual.mix_blend_mode;
+      const bool needs_iso = bm != NV_BLEND_MODE_NORMAL || c->paint.visual.has_mask_image() ||
+                             quick_has_blended_child(*c) || c->opacity < 0.999;
+      if (needs_iso) {
+        const QImage sub = rasterize_quick_subtree_image(*c, dpr, components);
+        if (sub.isNull()) continue;
+        const bool has_tf = c->transform.has_transform_ops();
+        if (is_qt_hsl_blend_mode(bm) && !has_tf && p.worldTransform().type() <= QTransform::TxTranslate) {
+          const QPointF dev = p.worldTransform().map(c->local.topLeft()) * dpr;
+          p.end();
+          blend_hsl_onto_qimage(canvas, sub, QPoint(static_cast<int>(std::lround(dev.x())),
+                                                    static_cast<int>(std::lround(dev.y()))),
+                                bm, c->opacity);
+          p.begin(&canvas);
+          p.setRenderHint(QPainter::Antialiasing, true);
+          if (v.clips) p.setClipRect(box);
+          p.translate(-v.scroll);
+        } else {
+          p.save();
+          p.translate(c->local.topLeft());
+          if (has_tf) {
+            const host::Affine2D a = c->transform.matrix(static_cast<float>(csz.width()), static_cast<float>(csz.height()));
+            p.setTransform(QTransform(a.a, a.b, a.c, a.d, a.tx, a.ty), true);
+          }
+          p.setOpacity(p.opacity() * c->opacity);
+          if (bm != NV_BLEND_MODE_NORMAL) p.setCompositionMode(qt_composition_mode(bm));
+          p.drawImage(QPointF(), sub);
+          p.restore();
+        }
+      } else {
+        p.save();
+        p.translate(c->local.topLeft());
+        if (c->transform.has_transform_ops()) {
+          const host::Affine2D a = c->transform.matrix(static_cast<float>(csz.width()), static_cast<float>(csz.height()));
+          p.setTransform(QTransform(a.a, a.b, a.c, a.d, a.tx, a.ty), true);
+        }
+        paint_quick_subtree_into(canvas, p, *c, dpr, components);
+        p.restore();
+      }
+    }
+    p.restore();
+  }
+  if (v.parent != nullptr && components != nullptr &&
+      (v.paint.active_paint & components->paint_foreground_mask()).any()) {
+    paint_node_foreground(p, box, v.paint, components);
+  }
+  if (v.paint.visual.has_mask_image()) {
+    apply_qt_mask_image(p, box, v.paint.visual.mask_image_bytes);
+  }
+}
+
 }  // namespace
+
+QImage rasterize_quick_subtree_image(const QuickNodeView& v, qreal dpr, const QtPaintRegistry* components) {
+  const QSizeF size = v.local.size();
+  if (!(size.width() > 0.0) || !(size.height() > 0.0)) return QImage();
+  const QSize px(std::max(1, static_cast<int>(std::ceil(size.width() * dpr))),
+                 std::max(1, static_cast<int>(std::ceil(size.height() * dpr))));
+  QImage image(px, QImage::Format_ARGB32_Premultiplied);
+  if (image.isNull()) return image;
+  image.setDevicePixelRatio(dpr);
+  image.fill(Qt::transparent);
+  QPainter p(&image);
+  p.setRenderHint(QPainter::Antialiasing, true);
+  paint_quick_subtree_into(image, p, v, dpr, components);
+  if (p.isActive()) p.end();
+  return image;
+}
 
 void NvQtQuickItem::Impl::rasterize_dirty(qreal dpr) {
   for (QuickNodeView* v : sg_dirty_) {
-    if (v != nullptr && v != &root_) rasterize(*v, dpr);
+    if (v != nullptr && (v != &root_ || quick_captures_subtree(root_) || root_.raster.captures_subtree)) {
+      rasterize(*v, dpr);
+    }
   }
 }
 
@@ -44,9 +146,15 @@ void NvQtQuickItem::Impl::rasterize(QuickNodeView& v, qreal dpr) {
   if (r.generation == v.paint_generation && r.dpr == dpr) return;
   r.generation = v.paint_generation;
   r.dpr = dpr;
+  if (&v == &root_) {
+    v.local = QRectF(0.0, 0.0, config().width, config().height);
+  }
   const QSizeF size = v.local.size();
   const bool empty = size.width() <= 0.0 || size.height() <= 0.0;
   const BoxVisual& visual = v.paint.visual;
+  const bool prev_capture = r.captures_subtree;
+  r.captures_subtree = !empty && quick_captures_subtree(v);
+  if (r.captures_subtree != prev_capture) v.children_dirty = true;
   r.shadow = QImage();
   r.shadow_rect = QRectF();
   if (!empty && visual.has_outer_decoration()) {
@@ -99,22 +207,26 @@ void NvQtQuickItem::Impl::rasterize(QuickNodeView& v, qreal dpr) {
       });
     }
   }
-  if (empty || v.paint.paints_only_background()) {
+  if (r.captures_subtree) {
+    r.solid = false;
+    r.foreground = QImage();
+    r.painted = rasterize_quick_subtree_image(v, dpr, &paint_components());
+    return;
+  }
+  if (empty || &v == &root_ || v.paint.paints_only_background()) {
     r.painted = QImage();
     r.foreground = QImage();
-    r.solid = !empty && visual.background.alpha() > 0;
+    r.solid = !empty && &v != &root_ && visual.background.alpha() > 0;
     return;
   }
   r.solid = false;
   r.painted = raster(size, dpr, [&](QPainter& p) {
     paint_node(p, QRectF(QPointF(), size), v.paint, &paint_components());  // the raster is the cache
-    if (visual.has_mask_image()) apply_qt_mask_image(p, QRectF(QPointF(), size), visual.mask_image_bytes);
   });
   const bool has_fg = (v.paint.active_paint & paint_components().paint_foreground_mask()).any();
   if (has_fg) {
     r.foreground = raster(size, dpr, [&](QPainter& p) {
       paint_node_foreground(p, QRectF(QPointF(), size), v.paint, &paint_components());
-      if (visual.has_mask_image()) apply_qt_mask_image(p, QRectF(QPointF(), size), visual.mask_image_bytes);
     });
   } else {
     r.foreground = QImage();

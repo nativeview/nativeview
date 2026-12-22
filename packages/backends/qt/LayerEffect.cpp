@@ -190,16 +190,31 @@ class NvQtLayerEffect final : public QGraphicsOpacityEffect {
       if (pm.isNull()) return;
       QImage img = pm.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
       const qreal dpr = pm.devicePixelRatio() > 0.0 ? pm.devicePixelRatio() : 1.0;
+      img.setDevicePixelRatio(dpr);
       if (!filter_.empty()) apply_stages(img, filter_, static_cast<float>(dpr));
       if (has_mask) {
-        const QRectF logical_box(0.0, 0.0, static_cast<qreal>(img.width()) / dpr, static_cast<qreal>(img.height()) / dpr);
-        apply_qt_mask_image_to_image(img, logical_box, mask_image_bytes_);
+        QRectF mask_box(0.0, 0.0, static_cast<qreal>(img.width()) / dpr, static_cast<qreal>(img.height()) / dpr);
+        if (!filter_.empty()) {
+          const QRectF src_dev = sourceBoundingRect(Qt::DeviceCoordinates);
+          if (src_dev.isValid() && src_dev.width() > 0.0 && src_dev.height() > 0.0) {
+            mask_box = QRectF((src_dev.x() - static_cast<qreal>(offset.x())) / dpr,
+                              (src_dev.y() - static_cast<qreal>(offset.y())) / dpr,
+                              src_dev.width() / dpr, src_dev.height() / dpr);
+          }
+        }
+        apply_qt_mask_image_to_image(img, mask_box, mask_image_bytes_);
       }
       // Device pixels back to logical coordinates, through the node's matrix, out to the device.
       const QTransform world = painter->worldTransform();
       bool invertible = false;
       const QTransform to_logical = world.inverted(&invertible);
       if (!invertible || !transform_.isInvertible()) return;
+      if (has_blend && is_qt_hsl_blend_mode(mix_blend_mode_) && transform_.isIdentity() &&
+          painter->device() != nullptr && painter->device()->devType() == QInternal::Image) {
+        blend_hsl_onto_qimage(*static_cast<QImage*>(painter->device()), img, offset, mix_blend_mode_,
+                              painter->opacity() * opacity());
+        return;
+      }
       painter->save();
       painter->setOpacity(painter->opacity() * opacity());
       if (has_blend) painter->setCompositionMode(qt_composition_mode(mix_blend_mode_));

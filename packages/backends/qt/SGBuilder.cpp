@@ -162,8 +162,11 @@ class RootSG final : public QSGNode {
     while (QSGNode* c = top_layer_container->firstChild()) top_layer_container->removeChildNode(c);
   }
   QSGSimpleRectNode* background = new QSGSimpleRectNode();
+  TextureQuad composite;  // populated only when `root_` captures a blended child subtree
   QSGTransformNode* container = new QSGTransformNode();            // records state (see the file comment)
   QSGTransformNode* top_layer_container = new QSGTransformNode();  // unclipped top-layer scrims & overlays
+  uint64_t root_painted_generation = 0u;
+  qreal root_painted_dpr = 0.0;
   std::vector<std::unique_ptr<QSGSimpleRectNode>> scrim_nodes;
   QSizeF last_item_size;
   /// Owns every wrapper, attached or not (a deleted wrapper detaches itself and its children).
@@ -391,10 +394,14 @@ bool update_node(RootSG& root, QuickNodeView& v, QQuickWindow& window, SceneGrap
 
 void relink(RootSG& root, QSGNode* container, QuickNodeView& parent, QQuickWindow& window, SceneGraphStats& stats,
             std::vector<QuickNodeView*>& stale) {
-  std::vector<QuickNodeView*> kids = parent.children;
-  std::sort(kids.begin(), kids.end(), paints_before);
   // Wrappers are not owned by their parent: removing them only detaches.
   while (QSGNode* c = container->firstChild()) container->removeChildNode(c);
+  if (parent.raster.captures_subtree) {
+    parent.children_dirty = false;
+    return;
+  }
+  std::vector<QuickNodeView*> kids = parent.children;
+  std::sort(kids.begin(), kids.end(), paints_before);
   for (QuickNodeView* k : kids) {
     if (k->sg == nullptr && !update_node(root, *k, window, stats)) stale.push_back(k);
     if (QSGNode* old = k->sg->parent(); old != nullptr) old->removeChildNode(k->sg);
@@ -442,6 +449,27 @@ QSGNode* sync_scene_graph(QSGNode* old_root, NvQtQuickItem::Impl& impl, QQuickWi
   const QSizeF item(impl.config().width, impl.config().height);
   root->background->setRect(QRectF(QPointF(), item));
   root->background->setColor(impl.root_.paint.visual.background);
+  if (impl.root_.raster.captures_subtree && !impl.root_.raster.painted.isNull()) {
+    if (root->root_painted_generation != impl.root_.raster.generation || root->root_painted_dpr != impl.root_.raster.dpr) {
+      root->root_painted_generation = impl.root_.raster.generation;
+      root->root_painted_dpr = impl.root_.raster.dpr;
+      std::unique_ptr<QSGTexture> tex(window.createTextureFromImage(impl.root_.raster.painted));
+      if (root->composite.node == nullptr) {
+        root->composite.node = new QSGSimpleTextureNode();
+        root->composite.node->setFiltering(QSGTexture::Linear);
+        root->insertChildNodeBefore(root->composite.node, root->container);
+      }
+      root->composite.node->setTexture(tex.get());
+      root->composite.node->setRect(QRectF(QPointF(), item));
+      root->composite.texture = std::move(tex);
+    }
+  } else if (root->composite.node != nullptr) {
+    root->removeChildNode(root->composite.node);
+    delete root->composite.node;
+    root->composite.node = nullptr;
+    root->composite.texture.reset();
+    root->root_painted_generation = 0u;
+  }
   for (QuickNodeView* v : dirty) {
     if (!v->children_dirty) continue;
     QSGNode* container = v == &impl.root_ ? root->container : v->sg->scroll;

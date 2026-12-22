@@ -548,12 +548,14 @@ static int push_filter_stages(GtkSnapshot* snapshot, const host::FilterStages& s
 
 void snapshot_masked_child(GtkWidget* parent, GtkWidget* child, GtkSnapshot* snapshot) {
   const auto* v = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(child), kViewKey));
-  int pushed = (v != nullptr && !v->filter.empty()) ? push_filter_stages(snapshot, v->filter) : 0;
+  int pushed = 0;
+  // CSS effect order: `mask-image` wraps outside `filter` so filter blurs/drop-shadows are masked.
   graphene_rect_t bounds{};
   if (v != nullptr && !v->mask_image_bytes.empty() && gtk_widget_compute_bounds(child, parent, &bounds) &&
       push_mask_image(snapshot, v->mask_image_bytes, bounds)) {
     ++pushed;
   }
+  if (v != nullptr && !v->filter.empty()) pushed += push_filter_stages(snapshot, v->filter);
   snapshot_masked_child_unfiltered(parent, child, snapshot);
   while (pushed-- > 0) gtk_snapshot_pop(snapshot);
 }

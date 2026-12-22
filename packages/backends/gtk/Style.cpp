@@ -535,6 +535,7 @@ void NvGtkHost::flush_css() {
   std::sort(ids.begin(), ids.end());
   active_css_.clear();
   for (const uint32_t id : ids) active_css_ += css_rules_[id];
+  active_css_ += ".nv-blend-host { background-color: transparent; background-image: none; }\n";
   gtk_internal::load_css(css_provider_, active_css_);
   css_dirty_ = false;
 }

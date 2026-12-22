@@ -239,6 +239,7 @@ void D2DPaintCache::release() noexcept {
   dot_stroke_.Reset();
   dash_stroke_.Reset();
   for (auto& s : border_strokes_) s.Reset();
+  mask_bitmaps_.clear();
   conic_wedge_opaque_.Reset();
   conic_wedge_alpha_.Reset();
   target_ = nullptr;
@@ -250,6 +251,7 @@ void D2DPaintCache::bind_target(ID2D1RenderTarget* rt) noexcept {
     if (br != nullptr) br->Release();
   }
   run_brushes_.clear();
+  mask_bitmaps_.clear();
   shadows_.clear();  // effects and command lists belong to the target's device
   filters_.clear();
   recording_.clear();
@@ -350,6 +352,29 @@ ID2D1StrokeStyle* D2DPaintCache::border_stroke(ID2D1Factory* factory, uint8_t st
     if (FAILED(factory->CreateStrokeStyle(props, nullptr, 0u, &slot))) slot.Reset();
   }
   return slot.Get();
+}
+
+ID2D1Bitmap* D2DPaintCache::cached_mask_bitmap(ID2D1RenderTarget* rt, std::string_view uri, bool& hit) noexcept {
+  bind_target(rt);
+  for (size_t i = 0u; i < mask_bitmaps_.size(); ++i) {
+    if (mask_bitmaps_[i].uri == uri) {
+      if (i != 0u) {
+        std::rotate(mask_bitmaps_.begin(), mask_bitmaps_.begin() + static_cast<ptrdiff_t>(i),
+                    mask_bitmaps_.begin() + static_cast<ptrdiff_t>(i + 1u));
+      }
+      hit = true;
+      return mask_bitmaps_[0].bitmap.Get();
+    }
+  }
+  hit = false;
+  return nullptr;
+}
+
+void D2DPaintCache::store_mask_bitmap(ID2D1RenderTarget* rt, std::string_view uri, ID2D1Bitmap* bmp) {
+  bind_target(rt);
+  constexpr size_t kMaxMaskBitmaps = 32u;
+  if (mask_bitmaps_.size() >= kMaxMaskBitmaps) mask_bitmaps_.pop_back();
+  mask_bitmaps_.insert(mask_bitmaps_.begin(), MaskBitmapEntry{std::string(uri), bmp});
 }
 
 ID2D1PathGeometry* D2DPaintCache::conic_wedge(ID2D1Factory* factory, bool opaque) noexcept {

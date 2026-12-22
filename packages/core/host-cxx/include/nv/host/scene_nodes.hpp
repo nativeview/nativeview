@@ -77,6 +77,7 @@ struct VisualStyle {
   uint8_t border_style = NV_BORDER_STYLE_SOLID;
   uint8_t outline_style = NV_BORDER_STYLE_SOLID;
   uint8_t mix_blend_mode = NV_BLEND_MODE_NORMAL;
+  uint8_t isolation = NV_ISOLATION_AUTO;
   bool corners_logical = false;
   uint32_t box_borders = 0u, box_shadows = 0u, background_fill = 0u, clip_path = 0u, border_shape = 0u;
   uint32_t outline_color = 0u;
@@ -524,6 +525,7 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                          static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_BORDER_STYLE)),
                          static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_OUTLINE_STYLE)),
                          static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_MIX_BLEND_MODE)),
+                         static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_ISOLATION)),
                          v.boolean(NV_TABLE_VISUAL_CORNERS_LOGICAL),
                          v.bits(NV_TABLE_VISUAL_BOX_BORDERS), v.bits(NV_TABLE_VISUAL_BOX_SHADOWS),
                          v.bits(NV_TABLE_VISUAL_BACKGROUND_FILL), v.bits(NV_TABLE_VISUAL_CLIP_PATH),

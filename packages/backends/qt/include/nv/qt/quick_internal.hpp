@@ -30,8 +30,9 @@ struct QuickRaster {
   QImage fade_overlay;  // optional scroll fading-edge overlay above clipped children
   QImage shadow;        // outer box shadows reaching past the box (null: none)
   QRectF shadow_rect;
-  bool solid = false;        // a plain `paint.visual.background` rect
-  uint64_t generation = 0u;  // the `paint_generation` rasterized (0: never)
+  bool solid = false;            // a plain `paint.visual.background` rect
+  bool captures_subtree = false; // `painted` already composites this node + its visible children
+  uint64_t generation = 0u;      // the `paint_generation` rasterized (0: never)
   qreal dpr = 0.0;
 };
 
@@ -117,6 +118,26 @@ inline void mark_children_dirty(QuickNodeView& v) noexcept {
 [[nodiscard]] inline bool paints_before(const QuickNodeView* a, const QuickNodeView* b) noexcept {
   return a->z != b->z ? a->z < b->z : a->order < b->order;
 }
+
+/// Returns `true` when any non-top-layer child of `v` uses a non-normal `mix-blend-mode`.
+[[nodiscard]] inline bool quick_has_blended_child(const QuickNodeView& v) noexcept {
+  for (const QuickNodeView* c : v.children) {
+    if (c != nullptr && !c->top_layer && c->paint.visual.mix_blend_mode != NV_BLEND_MODE_NORMAL) return true;
+  }
+  return false;
+}
+
+/// Returns `true` when `v` must composite itself + its subtree into one offscreen `QImage`
+/// (either `v` carries a `mask_image` or a direct child blends against `v`'s backdrop).
+[[nodiscard]] inline bool quick_captures_subtree(const QuickNodeView& v) noexcept {
+  return v.paint.visual.has_mask_image() || quick_has_blended_child(v);
+}
+
+/// Rasterizes `v` and its entire visible non-top-layer child subtree into one premultiplied HiDPI
+/// `QImage`, honoring child `mix-blend-mode` (including W3C HSL modes) and applying `v`'s own
+/// `mask_image` across the full subtree.
+[[nodiscard]] QImage rasterize_quick_subtree_image(const QuickNodeView& v, qreal dpr,
+                                                   const QtPaintRegistry* components = nullptr);
 
 /// Evaluates `v`'s 3D projective hit-test step under `parent_mat`. Returns `false` when the entire
 /// subtree is culled or uninvertible; sets `local`, `child_mat`, and `backface_culled` otherwise.

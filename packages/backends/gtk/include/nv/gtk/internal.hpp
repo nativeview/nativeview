@@ -193,8 +193,12 @@ void snapshot_masked_child(GtkWidget* parent, GtkWidget* child, GtkSnapshot* sna
 void paint_box_shape_borders_and_rings(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
 void paint_squircle_borders(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
 void paint_squircle_ring(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
-/// Snapshots every child of `parent`, pushing `gtk_snapshot_push_blend` for any blended child.
+/// Snapshots every child of `parent`, pushing `gtk_snapshot_push_blend` for any blended child
+/// with `parent`'s own background painted inside the bottom layer so the first blended child
+/// composites against its parent's background rather than an empty transparent surface.
 void snapshot_children_with_blend(GtkWidget* parent, GtkSnapshot* snapshot);
+/// Syncs the `.nv-blend-host` CSS class on `container` when any direct child uses `mix-blend-mode`.
+void sync_blend_host_class(GtkWidget* container);
 /// Pushes `gtk_snapshot_push_mask` (`ALPHA` or `LUMINANCE`) for `nv.res.mask_image` (`BlendMask.cpp`).
 bool push_mask_image(GtkSnapshot* snapshot, std::span<const uint8_t> bytes, const graphene_rect_t& bounds);
 /// Updates `v`'s `mix_blend_mode` and `mask_image_bytes`; returns `true` when snapshot redraw is needed.

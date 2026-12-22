@@ -323,7 +323,9 @@ void NvGtkHost::apply_chrome(GtkNodeView& v, const host::NodeData& node) {
   const bool blend_mask_changed = gtk_internal::update_blend_mask_state(
       v, node.visual.mix_blend_mode, node.visual.mask_image, mask_unchanged,
       (!mask_unchanged && node.visual.mask_image != 0u) ? scene_resource(node.visual.mask_image, host::kMaskImageKind) : std::span<const uint8_t>{});
-  if (blend_mask_changed && w != nullptr) { if (GtkWidget* p = gtk_widget_get_parent(w)) gtk_widget_queue_draw(p); }
+  if (blend_mask_changed && w != nullptr) {
+    if (GtkWidget* p = gtk_widget_get_parent(w)) { gtk_internal::sync_blend_host_class(p); gtk_widget_queue_draw(p); }
+  }
   // `background_fill` (`nv.res.background_fill`): decoded once here and reused by `apply_css` + `ClipFade.cpp`.
   const bool was_conic = v.background_fill.has_value() && v.background_fill->kind == host::BackgroundFill::Kind::Conic;
   bool bg_fill_changed = false;
@@ -558,6 +560,7 @@ void NvGtkHost::Adapter::update_root(const host::NodeData& node) {
     gtk_widget_add_css_class(host->viewport_widget_, host->scoped_class(node.id).c_str());
   }
   host->set_css_rule(node.id, rule);
+  g_object_set_data(G_OBJECT(host->root_widget_), "nv-gtk-root-bg", GUINT_TO_POINTER(node.visual.background));
   host->root_disabled_ = node.interaction.disabled;
   gtk_widget_set_sensitive(host->root_widget_, !host->root_disabled_ ? TRUE : FALSE);
   gtk_internal::apply_accessibility(host->root_widget_, gtk_internal::node_semantics(node));
@@ -639,6 +642,7 @@ void NvGtkHost::Adapter::set_children(const host::NodeGeometry&, GtkNodeView** p
     if (is_fixed) gtk_fixed_remove(GTK_FIXED(container), extra);
     else gtk_widget_unparent(extra);
   }
+  gtk_internal::sync_blend_host_class(container);
 }
 
 }  // namespace nv::gtk

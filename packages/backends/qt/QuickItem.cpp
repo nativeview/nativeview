@@ -128,6 +128,12 @@ void NvQtQuickItem::Impl::reset_scene_graph() {
 void NvQtQuickItem::Impl::bump_paint(QuickNodeView& v) {
   ++v.paint_generation;
   mark_dirty(v);
+  for (QuickNodeView* p = v.parent; p != nullptr; p = p->parent) {
+    if (p->raster.captures_subtree || quick_captures_subtree(*p)) {
+      ++p->paint_generation;
+      mark_dirty(*p);
+    }
+  }
 }
 
 QPointF NvQtQuickItem::Impl::origin_of(const QuickNodeView& v) const {
@@ -318,8 +324,11 @@ void NvQtQuickItem::Impl::Adapter::set_children(const host::NodeGeometry&, Quick
     parent.children.push_back(k);
   }
   mark_children_dirty(parent);
-  if (parent.fading_edge_length > 0.0f) host->bump_paint(parent);
-  else host->mark_dirty(parent);
+  if (parent.fading_edge_length > 0.0f || parent.raster.captures_subtree || quick_captures_subtree(parent)) {
+    host->bump_paint(parent);
+  } else {
+    host->mark_dirty(parent);
+  }
 }
 
 void NvQtQuickItem::Impl::move_record(QuickNodeView& v, const host::NodeGeometry& node) {
