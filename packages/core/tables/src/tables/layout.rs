@@ -5,7 +5,7 @@ use nativeview_store::{Length, NodeId, NodeStore, NvTable, Res, WordEnum};
 pub use nativeview_abi::{FlexAlign as AlignItems, FlexDirection, FlexJustify as JustifyContent};
 pub use nativeview_store::GridLine;
 
-use super::resources::GridTracks;
+use super::resources::{CalcTable, GridTracks};
 
 /// Per-item cross-axis alignment override (CSS `align-self`); `Auto` defers to the parent's `align-items`.
 #[repr(u8)]
@@ -325,6 +325,9 @@ pub struct Layout {
     /// `padding-inline-*` when `direction == Inherit`).
     #[effect(layout)]
     pub padding_phys_right: f32,
+    /// Keyed RPN `calc()` expression table (`nv.res.calc_table`), referenced by `Length::calc(slot)`.
+    #[effect(layout)]
+    pub calc_exprs: Res<CalcTable>,
 }
 
 /// CSS Grid container templates (gaps live in `Layout`).
@@ -399,6 +402,6 @@ pub fn is_node_rtl(store: &NodeStore, node: NodeId) -> bool {
 pub const LAYOUT_WORDS: usize = Layout::DESC.defaults.len();
 
 const _: () = {
-    assert!(LAYOUT_WORDS == 29);
+    assert!(LAYOUT_WORDS == 30);
     assert!(GridItem::DESC.defaults.len() == 2);
 };

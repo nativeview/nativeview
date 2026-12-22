@@ -28,6 +28,7 @@ use crate::{
 
 use super::UnroundedBox;
 use super::boundary::BoundaryRecord;
+use super::calc::CalcContext;
 use super::container::scope::{ActiveContainer, ContainerRecord, GenSlots};
 use super::contents::BoxChildren;
 use super::flex1d::FlexScratch;
@@ -85,6 +86,7 @@ pub(super) struct LayoutView<'s> {
     pub(super) measurer: &'s dyn TextMeasurer,
     pub(super) measure_hooks: &'s SlotRegistry<Arc<dyn LeafMeasureHook>>,
     pub(super) flex_scratch: &'s mut FlexScratch,
+    pub(super) calc_ctx: &'s CalcContext<'s>,
     #[cfg(test)]
     pub(super) force_taffy_flexbox: bool,
     #[cfg(test)]
@@ -172,6 +174,7 @@ impl<'s> LayoutView<'s> {
         StyleView {
             store: self.store,
             source,
+            calc_ctx: self.calc_ctx,
             cq_basis: self.cq_basis_of(id, is_root),
             id,
             effective,
@@ -541,10 +544,9 @@ impl LayoutPartialTree for LayoutView<'_> {
         self.style(n)
     }
 
-    /// Resolves a Taffy `calc()` handle against `basis` (S5 `CalcTable` hook; `0.0` until wired).
     #[inline(always)]
-    fn resolve_calc_value(&self, _val: CalcHandle, _basis: f32) -> f32 {
-        0.0
+    fn resolve_calc_value(&self, val: CalcHandle, basis: f32) -> f32 {
+        self.calc_ctx.resolve_handle(self.store, val, basis)
     }
 
     #[inline]

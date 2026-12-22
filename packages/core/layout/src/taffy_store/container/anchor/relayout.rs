@@ -370,6 +370,13 @@ impl TaffyStoreLayout {
         };
         self.caches[id.index()].clear();
         self.flex_scratch.clear();
+        let calc_scratch = self.calc_scratch.get_mut();
+        calc_scratch.get_mut().clear();
+        let calc_ctx = super::super::super::calc::CalcContext::new(
+            (viewport.width, viewport.height),
+            &self.media_env,
+            calc_scratch,
+        );
         let resp_memo = &self.resp_memo.get_mut()[..self.resp_memo_len.0];
         let mut view = LayoutView {
             store,
@@ -410,6 +417,7 @@ impl TaffyStoreLayout {
             measurer: &*self.measurer,
             measure_hooks: &self.measure_hooks,
             flex_scratch: &mut self.flex_scratch,
+            calc_ctx: &calc_ctx,
             #[cfg(test)]
             force_taffy_flexbox: self.force_taffy_flexbox,
             #[cfg(test)]

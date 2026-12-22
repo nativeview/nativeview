@@ -13,6 +13,7 @@ mod hoisted_tree;
 
 mod auto_boundary_parity;
 mod boundary_inherit_parity;
+mod calc_and_viewport;
 mod cascade_consumers;
 mod changed_rects_parity;
 mod container;

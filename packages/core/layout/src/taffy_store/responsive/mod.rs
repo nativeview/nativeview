@@ -12,8 +12,8 @@ use nativeview_store::{Length, NodeId, NodeStore, NvTable, ResourceId, RowPatchV
 use nativeview_tables::container::ContainerRules;
 use nativeview_tables::media::{MediaEnv, MediaQuery, cascade_display};
 use nativeview_tables::tables::{
-    ContainerType, GridItem, GridLayout, Layout as NvLayout, Position as NvPosition,
-    Overflow as NvOverflow, Responsive, ResponsiveRules, Scroll, ScrollAxes,
+    CalcTable, ContainerType, GridItem, GridLayout, Layout as NvLayout, Overflow as NvOverflow,
+    Position as NvPosition, Responsive, ResponsiveRules, Scroll, ScrollAxes,
     Transform as TransformTable, Visual,
 };
 use super::container::scope::{ContainerRecord, ContainerScope, GenSlots};
@@ -92,6 +92,10 @@ pub(crate) struct ResolvedResponsiveStyle {
     pub(crate) grid_item_words: [Word; 2],
     pub(crate) tf_words: [Word; nativeview_tables::tables::TRANSFORM_WORDS],
     pub(crate) has_transform: bool,
+    /// Stacked `CalcTable` resource layers (index 0 = base row, higher = matching rules) so
+    /// responsive rules patching different `calc()` fields compose cleanly with 0 heap allocs.
+    pub(crate) calc_layers: [ResourceId; 4],
+    pub(crate) calc_layer_count: u8,
 }
 
 impl ResolvedResponsiveStyle {
@@ -110,6 +114,12 @@ impl ResolvedResponsiveStyle {
         let mut tf_words = [0u32; nativeview_tables::tables::TRANSFORM_WORDS];
         store.copy_row_words::<TransformTable>(id, &mut tf_words);
         let has_transform = transform_words_non_identity(store, &tf_words);
+        let base_calc = NvLayout::CALC_EXPRS.get(&layout_words);
+        let (calc_layers, calc_layer_count) = if base_calc.is_none() {
+            ([ResourceId::NONE; 4], 0)
+        } else {
+            ([base_calc, ResourceId::NONE, ResourceId::NONE, ResourceId::NONE], 1)
+        };
         Self {
             show_on_hidden: false,
             layout_words,
@@ -122,6 +132,8 @@ impl ResolvedResponsiveStyle {
             grid_item_words,
             tf_words,
             has_transform,
+            calc_layers,
+            calc_layer_count,
         }
     }
 
@@ -145,11 +157,25 @@ impl ResolvedResponsiveStyle {
             grid_item_words,
             tf_words,
             has_transform: false,
+            calc_layers: [ResourceId::NONE; 4],
+            calc_layer_count: 0,
         }
     }
 
     #[inline]
     fn apply_patch(&mut self, store: &NodeStore, pv: RowPatchView<'_>) {
+        if pv.has_table::<NvLayout>()
+            && let Some(cid) = pv.get_res_id(NvLayout::CALC_EXPRS)
+            && !cid.is_none()
+        {
+            let count = usize::from(self.calc_layer_count);
+            if count < self.calc_layers.len() {
+                self.calc_layers[count] = cid;
+                self.calc_layer_count += 1;
+            } else {
+                self.calc_layers[self.calc_layers.len() - 1] = cid;
+            }
+        }
         pv.apply_table::<NvLayout>(&mut self.layout_words);
         if pv.has_table::<Visual>() {
             if let Some(bw) = pv.get_prop(Visual::BORDER_WIDTH) {
@@ -364,9 +390,10 @@ pub(crate) const VISUAL_OVERFLOW_WORD_MASK: u32 =
     (1 << Visual::OVERFLOW_X.word()) | (1 << Visual::OVERFLOW_Y.word());
 
 /// Bitmask of `Layout` words whose edits may flip [`sync::NodeStyleFlags`] (`container_type`,
-/// `position`, or any `Length` field that can hold `cqw`/`cqh`/`cqi`/`cqb`).
+/// `position`, `calc_exprs`, or any `Length` field that can hold `cqw`–`cqb` or `vw`–`vmax`).
 pub(crate) const LAYOUT_FLAG_WORD_MASK: u32 = (1 << NvLayout::CONTAINER_TYPE.word())
     | (1 << NvLayout::POSITION.word())
+    | (1 << NvLayout::CALC_EXPRS.word())
     | (1 << NvLayout::WIDTH.word())
     | (1 << NvLayout::HEIGHT.word())
     | (1 << NvLayout::MIN_WIDTH.word())
@@ -389,36 +416,91 @@ pub(crate) const LAYOUT_FLAG_WORD_MASK: u32 = (1 << NvLayout::CONTAINER_TYPE.wor
     | (1 << NvLayout::ROW_GAP.word())
     | (1 << NvLayout::COLUMN_GAP.word());
 
-/// Whether `id`'s base `Layout` row or any conditional/state rule uses a container-relative
-/// length unit (`cqw`/`cqh`/`cqi`/`cqb`).
-pub(crate) fn node_has_cq_unit(store: &NodeStore, id: NodeId) -> bool {
-    const LENGTH_PROPS: &[nativeview_store::Prop<NvLayout, Length>] = &[
-        NvLayout::WIDTH, NvLayout::HEIGHT, NvLayout::MIN_WIDTH, NvLayout::MIN_HEIGHT,
-        NvLayout::MAX_WIDTH, NvLayout::MAX_HEIGHT, NvLayout::FLEX_BASIS,
-        NvLayout::PADDING_TOP, NvLayout::PADDING_RIGHT, NvLayout::PADDING_BOTTOM, NvLayout::PADDING_LEFT,
-        NvLayout::MARGIN_TOP, NvLayout::MARGIN_RIGHT, NvLayout::MARGIN_BOTTOM, NvLayout::MARGIN_LEFT,
-        NvLayout::INSET_TOP, NvLayout::INSET_RIGHT, NvLayout::INSET_BOTTOM, NvLayout::INSET_LEFT,
-        NvLayout::ROW_GAP, NvLayout::COLUMN_GAP,
-    ];
+const LAYOUT_LENGTH_PROPS: &[nativeview_store::Prop<NvLayout, Length>] = &[
+    NvLayout::WIDTH, NvLayout::HEIGHT, NvLayout::MIN_WIDTH, NvLayout::MIN_HEIGHT,
+    NvLayout::MAX_WIDTH, NvLayout::MAX_HEIGHT, NvLayout::FLEX_BASIS,
+    NvLayout::PADDING_TOP, NvLayout::PADDING_RIGHT, NvLayout::PADDING_BOTTOM, NvLayout::PADDING_LEFT,
+    NvLayout::MARGIN_TOP, NvLayout::MARGIN_RIGHT, NvLayout::MARGIN_BOTTOM, NvLayout::MARGIN_LEFT,
+    NvLayout::INSET_TOP, NvLayout::INSET_RIGHT, NvLayout::INSET_BOTTOM, NvLayout::INSET_LEFT,
+    NvLayout::ROW_GAP, NvLayout::COLUMN_GAP,
+];
+
+/// Returns `(has_cq_unit, has_vp_unit)` for `id`, inspecting direct `Length` fields AND
+/// `Layout::calc_exprs` opcodes across the base row and all conditional/state rules.
+pub(crate) fn node_unit_flags(store: &NodeStore, id: NodeId) -> (bool, bool) {
     if !store.is_live(id) || store.is_inline(id) {
-        return false;
+        return (false, false);
     }
+    let mut has_cq = false;
+    let mut has_vp = false;
+    let inspect_calc = |rid: ResourceId, cq: &mut bool, vp: &mut bool| {
+        if !rid.is_none()
+            && let Some(tbl) = store.resource::<CalcTable>(rid)
+        {
+            if !*cq && tbl.has_container_unit() {
+                *cq = true;
+            }
+            if !*vp && tbl.has_viewport_or_env_unit() {
+                *vp = true;
+            }
+        }
+    };
     if let Some(words) = store.words(id, NvLayout::slot()) {
-        for &p in LENGTH_PROPS {
-            if p.get(words).is_container_relative() {
-                return true;
+        for &p in LAYOUT_LENGTH_PROPS {
+            let l = p.get(words);
+            has_cq |= l.is_container_relative();
+            has_vp |= l.is_viewport_relative();
+        }
+        inspect_calc(NvLayout::CALC_EXPRS.get(words), &mut has_cq, &mut has_vp);
+        if has_cq && has_vp {
+            return (true, true);
+        }
+    }
+    let inspect_patch = |pv: RowPatchView<'_>, cq: &mut bool, vp: &mut bool| {
+        if !pv.has_table::<NvLayout>() {
+            return;
+        }
+        for &p in LAYOUT_LENGTH_PROPS {
+            if let Some(l) = pv.get_prop(p) {
+                *cq |= l.is_container_relative();
+                *vp |= l.is_viewport_relative();
+            }
+        }
+        if let Some(rid) = pv.get_res_id(NvLayout::CALC_EXPRS) {
+            inspect_calc(rid, cq, vp);
+        }
+    };
+    if let Some(resp) = store.try_row::<Responsive>(id) {
+        if !resp.rules().is_none()
+            && let Some(r) = store.resource::<ResponsiveRules>(resp.rules())
+        {
+            for (_, pv) in r.iter() {
+                inspect_patch(pv, &mut has_cq, &mut has_vp);
+                if has_cq && has_vp {
+                    return (true, true);
+                }
+            }
+        }
+        if !resp.container_rules().is_none()
+            && let Some(r) = store.resource::<ContainerRules>(resp.container_rules())
+        {
+            for (_, pv) in r.iter() {
+                inspect_patch(pv, &mut has_cq, &mut has_vp);
+                if has_cq && has_vp {
+                    return (true, true);
+                }
             }
         }
     }
-    let patch_has = |pv: RowPatchView<'_>| {
-        pv.has_table::<NvLayout>()
-            && LENGTH_PROPS
-                .iter()
-                .any(|&p| pv.get_prop(p).is_some_and(Length::is_container_relative))
-    };
-    responsive_rules_any(store, id, RuleLists::MediaAndContainer, patch_has)
-        || crate::scene::state_rules_of(store, id)
-            .is_some_and(|r| r.iter().any(|(_, pv)| patch_has(pv)))
+    if let Some(sr) = crate::scene::state_rules_of(store, id) {
+        for (_, pv) in sr.iter() {
+            inspect_patch(pv, &mut has_cq, &mut has_vp);
+            if has_cq && has_vp {
+                return (true, true);
+            }
+        }
+    }
+    (has_cq, has_vp)
 }
 
 /// Whether Taffy may lay `id` out under a containing block instead of its flat-tree parent

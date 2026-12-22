@@ -4,10 +4,15 @@
 //! zero-copy `View<'a>` handles, zero `Arc<dyn Any>`, zero `downcast_ref`, and strict adversarial
 //! validation at wire ingress.
 
+mod calc_table;
 mod grid_tracks;
 mod paint_res;
 mod rules_res;
 
+pub use calc_table::{
+    calc_field, CalcEvalEnv, CalcExpr, CalcExprView, CalcOp, CalcOpsIter, CalcTable,
+    CalcTableIter, CalcTableView, MAX_CALC_ENTRIES, MAX_CALC_PROGRAM_WORDS, MAX_CALC_STACK,
+};
 pub use grid_tracks::{GridTracks, GridTracksIter, GridTracksView};
 pub use paint_res::{
     BackgroundFillRes, BackgroundFillView, BoxShadows, BoxShadowsIter, BoxShadowsView,

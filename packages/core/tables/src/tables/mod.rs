@@ -45,11 +45,12 @@ pub use overlay::{
     ResolvedAnchorFallback, Side, TopLayerState, DEFAULT_OVERLAY_BACKDROP,
 };
 pub use resources::{
-    AriaRelations, AriaRelationsView, BackgroundFillRes, BackgroundFillView, BoxShadows,
-    BoxShadowsIter, BoxShadowsView, ContainerRules, ContainerRulesIter, ContainerRulesView,
-    GradientStopsIter, GradientStopsView, GridTracks, GridTracksIter, GridTracksView,
-    ResponsiveRules, ResponsiveRulesIter, ResponsiveRulesView, StateRules, StateRulesIter,
-    StateRulesView,
+    calc_field, AriaRelations, AriaRelationsView, BackgroundFillRes, BackgroundFillView,
+    BoxShadows, BoxShadowsIter, BoxShadowsView, CalcEvalEnv, CalcExpr, CalcExprView, CalcOp,
+    CalcOpsIter, CalcTable, CalcTableIter, CalcTableView, ContainerRules, ContainerRulesIter,
+    ContainerRulesView, GradientStopsIter, GradientStopsView, GridTracks, GridTracksIter,
+    GridTracksView, ResponsiveRules, ResponsiveRulesIter, ResponsiveRulesView, StateRules,
+    StateRulesIter, StateRulesView,
 };
 pub use responsive::{Responsive, ResponsiveMut, ResponsiveRef};
 pub use scroll::{

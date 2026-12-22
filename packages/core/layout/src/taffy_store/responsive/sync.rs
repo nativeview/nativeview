@@ -16,8 +16,8 @@ use crate::scene::{state_rules_patch_box, state_rules_patch_transform};
 use super::super::TaffyStoreLayout;
 use super::super::container::scope::committed_container_scope;
 use super::{
-    RespMemoSlot, RuleLists, node_has_cq_unit, node_may_be_container, node_may_be_out_of_flow,
-    node_may_be_relayout_boundary, responsive_rules_any,
+    RespMemoSlot, RuleLists, node_may_be_container, node_may_be_out_of_flow,
+    node_may_be_relayout_boundary, node_unit_flags, responsive_rules_any,
 };
 use super::text::{
     ResponsiveTextEnv, node_has_own_responsive_typo, paragraph_env_hash,
@@ -27,6 +27,7 @@ use super::text::{
 /// Subtree flag bits packed into `subtree_has_responsive: Vec<u8>`.
 pub(crate) const SUBTREE_RESPONSIVE: u8 = 1 << 0;
 pub(crate) const SUBTREE_CQ_UNIT: u8 = 1 << 1;
+pub(crate) const SUBTREE_VP_UNIT: u8 = 1 << 2;
 
 define_bitflags! {
     /// What a node's rows and rules (in force or not) may make it, kept per slot in sync with the
@@ -55,6 +56,8 @@ define_bitflags! {
         const LIST_ITEM = 1 << 8;
         /// A list marker box (`GeneratedText::ListMarker`), absolutely positioned when outside.
         const LIST_MARKER = 1 << 9;
+        /// Uses a viewport-relative or safe-area/keyboard unit (`vw`–`vmax` or `CalcTable` op).
+        const HAS_VP_UNIT = 1 << 10;
     }
 }
 
@@ -81,7 +84,9 @@ impl NodeStyleFlags {
         flags.set(Self::OUT_OF_FLOW, marker || node_may_be_out_of_flow(store, id));
         flags.set(Self::HAS_STATE_BOX_PATCH, box_node && state_rules_patch_box(store, id));
         flags.set(Self::RELAYOUT_BOUNDARY, node_may_be_relayout_boundary(store, id));
-        flags.set(Self::HAS_CQ_UNIT, node_has_cq_unit(store, id));
+        let (has_cq, has_vp) = node_unit_flags(store, id);
+        flags.set(Self::HAS_CQ_UNIT, has_cq);
+        flags.set(Self::HAS_VP_UNIT, has_vp);
         flags.set(Self::HAS_STATE_TRANSFORM, box_node && state_rules_patch_transform(store, id));
         flags
     }
@@ -225,8 +230,13 @@ impl TaffyStoreLayout {
     pub(crate) fn set_style_flags(&mut self, idx: usize, now: NodeStyleFlags) {
         let was = std::mem::replace(&mut self.style_flags[idx], now);
         let flipped = |f| was.contains(f) != now.contains(f);
-        let was_resp = was.contains(NodeStyleFlags::RESPONSIVE) || was.contains(NodeStyleFlags::HAS_CQ_UNIT);
-        let now_resp = now.contains(NodeStyleFlags::RESPONSIVE) || now.contains(NodeStyleFlags::HAS_CQ_UNIT);
+        let env_dep = |f: NodeStyleFlags| {
+            f.contains(NodeStyleFlags::RESPONSIVE)
+                || f.contains(NodeStyleFlags::HAS_CQ_UNIT)
+                || f.contains(NodeStyleFlags::HAS_VP_UNIT)
+        };
+        let was_resp = env_dep(was);
+        let now_resp = env_dep(now);
         if was_resp != now_resp {
             if now_resp {
                 self.responsive_node_count += 1;
@@ -234,7 +244,7 @@ impl TaffyStoreLayout {
                 self.responsive_node_count = self.responsive_node_count.saturating_sub(1);
             }
             self.responsive_tree_dirty = true;
-        } else if flipped(NodeStyleFlags::HAS_CQ_UNIT) {
+        } else if flipped(NodeStyleFlags::HAS_CQ_UNIT) || flipped(NodeStyleFlags::HAS_VP_UNIT) {
             self.responsive_tree_dirty = true;
         }
         if flipped(NodeStyleFlags::CONTAINER) {
@@ -343,12 +353,13 @@ impl TaffyStoreLayout {
             } else {
                 0
             };
-            if self
-                .style_flags
-                .get(idx)
-                .is_some_and(|f| f.contains(NodeStyleFlags::HAS_CQ_UNIT))
-            {
-                bits |= SUBTREE_RESPONSIVE | SUBTREE_CQ_UNIT;
+            if let Some(f) = self.style_flags.get(idx).copied() {
+                if f.contains(NodeStyleFlags::HAS_CQ_UNIT) {
+                    bits |= SUBTREE_RESPONSIVE | SUBTREE_CQ_UNIT;
+                }
+                if f.contains(NodeStyleFlags::HAS_VP_UNIT) {
+                    bits |= SUBTREE_RESPONSIVE | SUBTREE_VP_UNIT;
+                }
             }
             let subtree = &self.subtree_has_responsive;
             store.for_each_box_child_rev(id, |c| {

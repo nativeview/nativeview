@@ -58,7 +58,7 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
     );
     // Scroll overscroll_behavior_{x,y} and overflow_anchor must pack into Word 2 (PAINT, 0 extra words).
     // Layout::container_type packs into the bitfield word alongside display/position/direction.
-    assert_eq!(Layout::DESC.defaults.len(), 29);
+    assert_eq!(Layout::DESC.defaults.len(), LAYOUT_WORDS);
     assert_eq!(Layout::CONTAINER_TYPE.word(), Layout::DIRECTION.word());
     assert_eq!(Layout::SCROLL_SNAP_ALIGN.word(), Layout::SCROLL_SNAP_STOP.word());
     assert_eq!(Responsive::DESC.defaults.len(), 12);

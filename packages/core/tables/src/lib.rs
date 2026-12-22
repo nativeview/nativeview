@@ -133,7 +133,8 @@ pub use paint::{
 pub use style_ext::StylePatchExt;
 pub use test_id::{TestIdError, TestIdExt};
 pub use tables::{
-    Alignment, ColorSchemeHint, ContainerType, CornerCurve, Display, FadingEdgeExtents, FlexWrap, Isolation,
+    calc_field, Alignment, CalcEvalEnv, CalcExpr, CalcExprView, CalcOp, CalcTable, CalcTableView,
+    ColorSchemeHint, ContainerType, CornerCurve, Display, FadingEdgeExtents, FlexWrap, Isolation,
     KeyboardDismissMode, MaintainVisibleContentPosition, OPACITY_OPAQUE_THRESHOLD, Overflow,
     OverflowAnchor, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, OverlayPresentation,
     HeroTransitionMode, OverscrollBehavior, SharedTransition, SharedTransitionRole,

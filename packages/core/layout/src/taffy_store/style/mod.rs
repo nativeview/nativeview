@@ -4,10 +4,10 @@
 use std::cell::Ref;
 
 use nativeview_abi::define_bitflags;
-use nativeview_store::{ContainerUnit, Length, NodeId, NodeStore, NvTable, Word};
+use nativeview_store::{Length, NodeId, NodeStore, NvTable, ResourceId, Word};
 use nativeview_tables::tables::{
     AlignContent as NvAlignContent, AlignItems as NvAlignItems, AlignSelf as NvAlignSelf,
-    BoxSizing as NvBoxSizing, ContainerType, Display as NvDisplay,
+    BoxSizing as NvBoxSizing, CalcExprView, CalcTable, ContainerType, Display as NvDisplay,
     FlexDirection as NvFlexDirection, FlexWrap as NvFlexWrap, GridLine as NvGridLine,
     JustifyContent as NvJustifyContent, Layout as NvLayout, Overflow as NvOverflow,
     Position as NvPosition, Scroll, Visual,
@@ -23,6 +23,7 @@ use taffy::style::{
 
 mod grid;
 
+use super::calc::CalcContext;
 use super::responsive::ResolvedResponsiveStyle;
 use crate::scene::EffectiveBox;
 
@@ -61,6 +62,8 @@ pub(crate) enum LayoutSource<'a> {
 pub(crate) struct StyleView<'a> {
     pub(crate) store: &'a NodeStore,
     pub(crate) source: LayoutSource<'a>,
+    /// Borrowed viewport/env + per-pass `CalcScratch` context (8 B; keeps `StyleView <= 64 B`).
+    pub(crate) calc_ctx: &'a CalcContext<'a>,
     /// Container-query length basis `(cq_w, cq_h)`: enclosing container's content-box axes,
     /// falling back to viewport `(vw, vh)` per CSS Containment 3 §6 (on root, equals viewport).
     pub(crate) cq_basis: (f32, f32),
@@ -147,53 +150,42 @@ impl<'a> StyleView<'a> {
         }
     }
 
-    #[inline(always)]
-    fn resolve_cq(&self, l: Length) -> Option<f32> {
-        let unit = l.container_unit()?;
-        let basis = match unit {
-            ContainerUnit::Cqw | ContainerUnit::Cqi => self.cq_basis.0,
-            ContainerUnit::Cqh | ContainerUnit::Cqb => self.cq_basis.1,
-        };
-        Some(l.value() * basis / 100.0)
+    #[inline]
+    fn lookup_calc(&self, slot: u16) -> Option<(ResourceId, CalcExprView<'a>)> {
+        if let Some(r) = self.responsive() {
+            for &rid in r.calc_layers[..usize::from(r.calc_layer_count)].iter().rev() {
+                if let Some(expr) = self.store.resource::<CalcTable>(rid).and_then(|t| t.get(slot)) {
+                    return Some((rid, expr));
+                }
+            }
+            return None;
+        }
+        let rid = self.layout().calc_exprs();
+        if rid.is_none() {
+            return None;
+        }
+        self.store
+            .resource::<CalcTable>(rid)
+            .and_then(|t| t.get(slot))
+            .map(|e| (rid, e))
     }
 
     #[inline(always)]
     pub(crate) fn dim(&self, l: Length) -> Dimension {
-        if l.is_points() {
-            Dimension::length(l.value())
-        } else if l.is_percent() {
-            Dimension::percent(l.value() / 100.0)
-        } else if let Some(px) = self.resolve_cq(l) {
-            Dimension::length(px)
-        } else {
-            Dimension::auto()
-        }
+        self.calc_ctx
+            .to_dimension(l, self.cq_basis, |slot| self.lookup_calc(slot))
     }
 
     #[inline(always)]
     pub(crate) fn lpa(&self, l: Length) -> LengthPercentageAuto {
-        if l.is_points() {
-            LengthPercentageAuto::length(l.value())
-        } else if l.is_percent() {
-            LengthPercentageAuto::percent(l.value() / 100.0)
-        } else if let Some(px) = self.resolve_cq(l) {
-            LengthPercentageAuto::length(px)
-        } else {
-            LengthPercentageAuto::auto()
-        }
+        self.calc_ctx
+            .to_lpa(l, self.cq_basis, |slot| self.lookup_calc(slot))
     }
 
     #[inline(always)]
     pub(crate) fn lp(&self, l: Length) -> LengthPercentage {
-        if l.is_percent() {
-            LengthPercentage::percent(l.value() / 100.0)
-        } else if l.is_points() {
-            LengthPercentage::length(l.value())
-        } else if let Some(px) = self.resolve_cq(l) {
-            LengthPercentage::length(px)
-        } else {
-            LengthPercentage::length(0.0)
-        }
+        self.calc_ctx
+            .to_lp(l, self.cq_basis, |slot| self.lookup_calc(slot))
     }
 
     #[inline(always)]

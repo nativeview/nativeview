@@ -26,7 +26,7 @@ use super::super::responsive::{
     ResolvedResponsiveStyle, env_hash, is_scroll_container_overflow, mix64,
     resolve_responsive_style,
 };
-use super::super::responsive::sync::{NodeStyleFlags, SUBTREE_CQ_UNIT};
+use super::super::responsive::sync::{NodeStyleFlags, SUBTREE_CQ_UNIT, SUBTREE_VP_UNIT};
 
 impl<'s> LayoutView<'s> {
     /// Container-query length basis `(cq_w, cq_h)` for `id`, falling back to viewport axes.
@@ -114,18 +114,34 @@ impl<'s> LayoutView<'s> {
     }
 
     /// O(1) cache key of a responsive subtree rooted at `id`: media signature + container chain
-    /// (plus viewport fallback bits when container-relative units sit outside a container).
+    /// (plus viewport/dvh/svh/lvh/env bits when viewport/calc units or uncontained CQ units are present).
     #[inline]
     pub(crate) fn responsive_cache_key(&self, id: NodeId) -> u64 {
         let scope = self.scope_for(id);
         let mut chain = scope.chain;
-        if (self.subtree_has_responsive.get(id.index()).copied().unwrap_or(0) & SUBTREE_CQ_UNIT)
-            != 0
-            && (scope.env.inline_pt.is_none() || scope.env.size_pt.is_none())
-        {
+        let subtree_bits = self.subtree_has_responsive.get(id.index()).copied().unwrap_or(0);
+        let has_vp = (subtree_bits & SUBTREE_VP_UNIT) != 0;
+        let need_vp = has_vp
+            || ((subtree_bits & SUBTREE_CQ_UNIT) != 0
+                && (scope.env.inline_pt.is_none() || scope.env.size_pt.is_none()));
+        if need_vp {
             let vw = u64::from(self.viewport.0.to_bits());
             let vh = u64::from(self.viewport.1.to_bits());
             chain = mix64(chain, vw | (vh << 32));
+            if has_vp {
+                let dvh = u64::from(self.calc_ctx.dvh.to_bits());
+                let svh = u64::from(self.calc_ctx.svh.to_bits());
+                let lvh = u64::from(self.calc_ctx.lvh.to_bits());
+                let st = u64::from(self.calc_ctx.safe_top.to_bits());
+                let sr = u64::from(self.calc_ctx.safe_right.to_bits());
+                let sb = u64::from(self.calc_ctx.safe_bottom.to_bits());
+                let sl = u64::from(self.calc_ctx.safe_left.to_bits());
+                let kb = u64::from(self.calc_ctx.kb_bottom.to_bits());
+                chain = mix64(chain, dvh | (svh << 32));
+                chain = mix64(chain, lvh | (kb << 32));
+                chain = mix64(chain, st | (sr << 32));
+                chain = mix64(chain, sb | (sl << 32));
+            }
         }
         env_hash(self.media_signature, chain)
     }

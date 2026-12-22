@@ -162,11 +162,14 @@ pub(in crate::taffy_store) fn prepare_simple_flex_1d(
     calc: impl Fn(CalcHandle, f32) -> f32 + Copy,
 ) -> Option<Flex1dEntry> {
     let dir = style.flex_direction();
+    let own_size = style.size();
     if !matches!(dir, FlexDirection::Row | FlexDirection::Column)
         || style.flex_wrap() != FlexWrap::NoWrap
         || style.align_items().keyword == AlignItemsKeyword::Baseline
         || style.aspect_ratio().is_some()
         || style.scrollbar_width() != 0.0
+        || own_size.width.is_sizing_keyword()
+        || own_size.height.is_sizing_keyword()
     {
         return None;
     }

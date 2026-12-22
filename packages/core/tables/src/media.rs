@@ -32,14 +32,31 @@ pub enum MediaPointer {
     Coarse = 2,
 }
 
-/// Live viewport & user-preference snapshot evaluated natively by [`MediaQuery::matches`].
+/// Live viewport & user-preference snapshot evaluated natively by [`MediaQuery::matches`] and
+/// viewport/calc length evaluation.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MediaEnv {
-    /// Active viewport width in logical CSS points.
+    /// Active viewport width in logical CSS points (`100vw`).
     pub width_pt: f32,
-    /// Active viewport height in logical CSS points.
+    /// Active viewport height in logical CSS points (`100vh`).
     pub height_pt: f32,
+    /// Dynamic viewport height in logical CSS pixels (`100dvh`; `0.0` falls back to `height_pt`).
+    pub dvh_px: f32,
+    /// Small viewport height in logical CSS pixels (`100svh`; `0.0` falls back to `height_pt`).
+    pub svh_px: f32,
+    /// Large viewport height in logical CSS pixels (`100lvh`; `0.0` falls back to `height_pt`).
+    pub lvh_px: f32,
+    /// Safe-area top inset in logical CSS pixels (`env(safe-area-inset-top)`).
+    pub safe_top_px: f32,
+    /// Safe-area right inset in logical CSS pixels (`env(safe-area-inset-right)`).
+    pub safe_right_px: f32,
+    /// Safe-area bottom inset in logical CSS pixels (`env(safe-area-inset-bottom)`).
+    pub safe_bottom_px: f32,
+    /// Safe-area left inset in logical CSS pixels (`env(safe-area-inset-left)`).
+    pub safe_left_px: f32,
+    /// Soft keyboard bottom inset in logical CSS pixels.
+    pub kb_bottom_px: f32,
     /// `true` when the user/OS prefers dark mode (`prefers-color-scheme: dark`).
     pub dark_mode: bool,
     /// `true` when the user/OS requests reduced motion (`prefers-reduced-motion: reduce`).
@@ -50,11 +67,61 @@ pub struct MediaEnv {
     pub device_tier: DeviceTier,
 }
 
+impl MediaEnv {
+    /// Active viewport height in logical pixels (non-finite / negative clamped to `0.0`).
+    #[inline]
+    pub const fn viewport_height_px(&self) -> f32 {
+        if self.height_pt.is_finite() && self.height_pt > 0.0 {
+            self.height_pt
+        } else {
+            0.0
+        }
+    }
+
+    /// Effective dynamic viewport height (`100dvh`), falling back to [`Self::viewport_height_px`].
+    #[inline]
+    pub const fn resolved_dvh_px(&self) -> f32 {
+        if self.dvh_px.is_finite() && self.dvh_px > 0.0 {
+            self.dvh_px
+        } else {
+            self.viewport_height_px()
+        }
+    }
+
+    /// Effective small viewport height (`100svh`), falling back to [`Self::viewport_height_px`].
+    #[inline]
+    pub const fn resolved_svh_px(&self) -> f32 {
+        if self.svh_px.is_finite() && self.svh_px > 0.0 {
+            self.svh_px
+        } else {
+            self.viewport_height_px()
+        }
+    }
+
+    /// Effective large viewport height (`100lvh`), falling back to [`Self::viewport_height_px`].
+    #[inline]
+    pub const fn resolved_lvh_px(&self) -> f32 {
+        if self.lvh_px.is_finite() && self.lvh_px > 0.0 {
+            self.lvh_px
+        } else {
+            self.viewport_height_px()
+        }
+    }
+}
+
 impl Default for MediaEnv {
     fn default() -> Self {
         Self {
             width_pt: 1280.0,
             height_pt: 800.0,
+            dvh_px: 0.0,
+            svh_px: 0.0,
+            lvh_px: 0.0,
+            safe_top_px: 0.0,
+            safe_right_px: 0.0,
+            safe_bottom_px: 0.0,
+            safe_left_px: 0.0,
+            kb_bottom_px: 0.0,
             dark_mode: false,
             reduced_motion: false,
             coarse_pointer: false,

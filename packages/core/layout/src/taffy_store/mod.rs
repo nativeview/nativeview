@@ -8,6 +8,7 @@
 mod display_env;
 mod boundary;
 mod box_edges;
+mod calc;
 pub(crate) mod container;
 mod contents;
 mod dry_run;
@@ -211,6 +212,8 @@ pub struct TaffyStoreLayout {
     dry: DryRunScratch,
     /// Reusable recursion-depth-sliced scratch arena for the zero-alloc `SIMPLE_FLEX_1D` kernel.
     flex_scratch: flex1d::FlexScratch,
+    /// Reusable per-pass `CalcHandle` lookup table for Taffy `0.17.0` `resolve_calc_value`.
+    calc_scratch: SyncOnlyMut<RefCell<calc::CalcScratch>>,
     /// Inside the one re-run a pass may take after `@container` flipped the hoisted set.
     top_layer_rerun: bool,
     /// Test-only switch to bypass `SIMPLE_FLEX_1D` and run pure Taffy 0.17.0 for differential parity.
@@ -315,6 +318,7 @@ impl TaffyStoreLayout {
             pass_root: None,
             dry: DryRunScratch::default(),
             flex_scratch: flex1d::FlexScratch::default(),
+            calc_scratch: SyncOnlyMut::new(RefCell::new(calc::CalcScratch::default())),
             top_layer_rerun: false,
             #[cfg(test)]
             force_taffy_flexbox: false,
@@ -522,6 +526,10 @@ impl TaffyStoreLayout {
         }
 
         self.flex_scratch.clear();
+        let calc_scratch = self.calc_scratch.get_mut();
+        calc_scratch.get_mut().clear();
+        let calc_ctx =
+            calc::CalcContext::new((viewport.width, viewport.height), &self.media_env, calc_scratch);
         let resp_memo = &self.resp_memo.get_mut()[..self.resp_memo_len.0];
         let mut view = LayoutView {
             store,
@@ -563,6 +571,7 @@ impl TaffyStoreLayout {
             measurer: &*self.measurer,
             measure_hooks: &self.measure_hooks,
             flex_scratch: &mut self.flex_scratch,
+            calc_ctx: &calc_ctx,
             #[cfg(test)]
             force_taffy_flexbox: self.force_taffy_flexbox,
             #[cfg(test)]

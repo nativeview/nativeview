@@ -317,6 +317,7 @@ impl TaffyStoreLayout {
         self.box_children.reset();
         self.dry.reset();
         self.flex_scratch.reset();
+        self.calc_scratch.get_mut().get_mut().reset();
         #[cfg(test)]
         {
             self.flex1d_hits = 0;

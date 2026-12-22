@@ -71,6 +71,7 @@ pub fn browser_media_env(window: &web_sys::Window) -> MediaEnv {
         reduced_motion: matches("(prefers-reduced-motion: reduce)"),
         coarse_pointer: matches("(pointer: coarse)"),
         device_tier,
+        ..MediaEnv::default()
     }
 }
 

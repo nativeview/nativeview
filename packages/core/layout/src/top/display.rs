@@ -77,6 +77,30 @@ impl<'a> DisplayEnv<'a> {
     pub fn own_direction(&self, store: &NodeStore, id: NodeId) -> Direction {
         self.cascade().own_direction(store, id)
     }
+
+    /// Active viewport height in logical pixels (`0.0` when no `MediaEnv` is bound).
+    #[inline]
+    pub fn viewport_height_px(&self) -> f32 {
+        self.media.map_or(0.0, MediaEnv::viewport_height_px)
+    }
+
+    /// Effective dynamic viewport height (`100dvh`), falling back to viewport height.
+    #[inline]
+    pub fn dvh_px(&self) -> f32 {
+        self.media.map_or(0.0, MediaEnv::resolved_dvh_px)
+    }
+
+    /// Effective small viewport height (`100svh`), falling back to viewport height.
+    #[inline]
+    pub fn svh_px(&self) -> f32 {
+        self.media.map_or(0.0, MediaEnv::resolved_svh_px)
+    }
+
+    /// Effective large viewport height (`100lvh`), falling back to viewport height.
+    #[inline]
+    pub fn lvh_px(&self) -> f32 {
+        self.media.map_or(0.0, MediaEnv::resolved_lvh_px)
+    }
 }
 
 impl ResponsivePatches for DisplayEnv<'_> {
