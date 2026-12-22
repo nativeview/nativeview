@@ -35,4 +35,6 @@ Keep this file lean. Detailed specs, ADRs, and `[INV:<id>]` definitions live in 
 
 `test_changed` runs what your change affects (`scripts/test-affected.sh --files …`: owners, dependents and readers through nextest; arch invariants, ast-grep, ABI parity, platform suites via `scripts/check-all.sh --only <id>`, script tests by path). `scripts/check-all.sh` (the full gate) belongs to the land verifier on `main`.
 
+**Docs-only edits (`docs/*.md`, `README.md`, `AGENTS.md`, `*.md`)**: never run or wait on `cargo`, `nextest`, or `test_changed` (which compiles heavy `arch-invariants` dev-dependencies like Skia/UI/xtask). Verify markdown hygiene with an instant text check if needed (`[x]` in `docs/BACKLOG.md`, personal paths, valid `[INV:*]` tags), commit only your doc paths, and land immediately—the land verifier checks `main` asynchronously.
+
 For fast UI hot-reload (`cargo nv dev` / `nv dev wait`), see [docs/iteration-speed.md](docs/iteration-speed.md).
