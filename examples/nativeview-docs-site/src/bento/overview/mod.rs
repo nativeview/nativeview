@@ -5,7 +5,7 @@
 //!   Charts & GPU Canvas) that open their module pages with shared-element projection.
 //! - `<ModuleBento id="modules-directory" />`: category tabs, search, and a compact 2-column
 //!   scannable directory table of every module.
-//! - `overview-{dark,light}.png` marketing exports and `overview-og.png`, the OpenGraph card of
+//! - `overview-{dark,light}.svg` marketing exports and `overview-og.png`, the OpenGraph card of
 //!   `/docs/modules` and of every module page without its own bento.
 
 mod art;

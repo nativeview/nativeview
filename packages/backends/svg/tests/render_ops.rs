@@ -445,3 +445,110 @@ fn golden_vector_text_and_rich_paragraph() {
         "repeated glyphs must share one <path id> in <defs> (defs={glyph_defs}, uses={glyph_uses})"
     );
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn id_prefix_scopes_all_defs_and_prevents_inline_collisions() {
+    use std::collections::HashSet;
+
+    let build_scene = |bg: Rgba, label: &str| {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT)
+                .width(Length::points(200.0))
+                .height(Length::points(80.0));
+            let grad = BackgroundFillRes(BackgroundFill::linear(
+                180.0,
+                vec![
+                    GradientStop::new(0.0, ColorRgba::from(bg)),
+                    GradientStop::new(1.0, ColorRgba::rgb(20, 24, 32)),
+                ],
+            ));
+            let shadows = BoxShadows(Arc::from([BoxShadow::new(
+                0.0,
+                4.0,
+                10.0,
+                Rgba::new(0, 0, 0, 90),
+            )]));
+            tx.edit::<Visual>(NodeId::ROOT)
+                .background_fill(Some(&grad))
+                .border_radius(12.0)
+                .overflow_x(Overflow::Clip)
+                .overflow_y(Overflow::Clip)
+                .box_shadows(Some(&shadows));
+            let mut child = tx.spawn();
+            child
+                .edit::<Layout>()
+                .width(Length::points(180.0))
+                .height(Length::points(30.0));
+            child.edit::<TextContent>().text(label);
+            child
+                .edit::<Typography>()
+                .font_size(16.0)
+                .color(Rgba::rgb(240, 244, 250));
+            let cid = child.id();
+            tx.set_children(NodeId::ROOT, &[cid]);
+            tx.commit_into(&mut changes);
+        }
+        (store, changes)
+    };
+
+    let extract_ids = |svg: &str| -> HashSet<String> {
+        let mut ids = HashSet::new();
+        let mut rest = svg;
+        while let Some(pos) = rest.find(" id=\"") {
+            let after = &rest[pos + 5..];
+            if let Some(end) = after.find('"') {
+                ids.insert(after[..end].to_owned());
+                rest = &after[end + 1..];
+            } else {
+                break;
+            }
+        }
+        ids
+    };
+
+    let engine = nativeview_export_fonts::bundled_export_text_engine();
+    let mut backend = SvgBackend::with_text_engine(engine);
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 200.0,
+            height: 80.0,
+            scale_factor: 1.0,
+        },
+    );
+
+    let (store_a, changes_a) = build_scene(Rgba::rgb(12, 16, 24), "Dark");
+    backend.commit(&store_a, &changes_a).expect("commit a");
+    let svg_a = backend.export_svg_with_options(
+        &store_a,
+        SvgExportOptions::default().with_id_prefix("card-dark-"),
+    );
+
+    backend.reset();
+    let (store_b, changes_b) = build_scene(Rgba::rgb(245, 246, 250), "Light");
+    backend.commit(&store_b, &changes_b).expect("commit b");
+    // Digit-leading + unsafe XML chars must sanitize into a valid XML Name prefix (`n4k-light-`).
+    let svg_b = backend.export_svg_with_options(
+        &store_b,
+        SvgExportOptions::default().with_id_prefix("4k\"<light>-"),
+    );
+
+    assert_svg_valid_and_github_safe(&svg_a);
+    assert_svg_valid_and_github_safe(&svg_b);
+    let ids_a = extract_ids(&svg_a);
+    let ids_b = extract_ids(&svg_b);
+    assert!(!ids_a.is_empty() && !ids_b.is_empty());
+    assert!(ids_a.iter().all(|id| id.starts_with("card-dark-")), "{ids_a:?}");
+    assert!(ids_b.iter().all(|id| id.starts_with("n4klight-")), "{ids_b:?}");
+    let overlap: Vec<_> = ids_a.intersection(&ids_b).collect();
+    assert!(
+        overlap.is_empty(),
+        "scoped SVGs must share zero <defs> IDs when inlined together: {overlap:?}"
+    );
+    assert!(svg_a.contains("<use href=\"#card-dark-p"), "{svg_a}");
+    assert!(svg_b.contains("<use href=\"#n4klight-p"), "{svg_b}");
+}

@@ -235,7 +235,13 @@ pub(crate) fn paint_plain_text(
         let def_id = defs.intern_glyph(outline.key, |out| {
             write_outline_commands(out, &outline.commands);
         });
-        emit_glyph_use(body, def_id.index, g.x / active_scale, -g.y / active_scale);
+        emit_glyph_use(
+            body,
+            defs.id_prefix(),
+            def_id.index,
+            g.x / active_scale,
+            -g.y / active_scale,
+        );
     }
     if group_open {
         body.push_str("</g>");
@@ -323,7 +329,13 @@ pub(crate) fn paint_paragraph(
         let def_id = defs.intern_glyph(outline.key, |out| {
             write_outline_commands(out, &outline.commands);
         });
-        emit_glyph_use(body, def_id.index, g.x / active_scale, -g.y / active_scale);
+        emit_glyph_use(
+            body,
+            defs.id_prefix(),
+            def_id.index,
+            g.x / active_scale,
+            -g.y / active_scale,
+        );
     }
     if group_open {
         body.push_str("</g>");
@@ -380,7 +392,7 @@ fn open_rect_clip(defs: &mut DefRegistry, body: &mut String, rect: LayoutRect) {
         out.push_str("/></clipPath>");
     });
     body.push_str("<g clip-path=\"");
-    clip_id.write_url(body);
+    clip_id.write_url(defs.id_prefix(), body);
     body.push_str("\">");
 }
 
@@ -400,9 +412,11 @@ fn open_glyph_group(body: &mut String, rx: f32, ry: f32, scale: f32, color: Colo
 }
 
 #[inline]
-fn emit_glyph_use(body: &mut String, id: u32, ux: f32, uy: f32) {
+fn emit_glyph_use(body: &mut String, id_prefix: &str, id: u32, ux: f32, uy: f32) {
     use core::fmt::Write as _;
-    let _ = write!(body, "<use href=\"#p{id}\" x=\"");
+    body.push_str("<use href=\"#");
+    body.push_str(id_prefix);
+    let _ = write!(body, "p{id}\" x=\"");
     write_font_coord(body, ux);
     body.push_str("\" y=\"");
     write_font_coord(body, uy);

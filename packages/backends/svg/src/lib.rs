@@ -100,14 +100,18 @@ pub use table_system::{
 
 /// Options controlling standalone document emission from [`SvgBackend`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct SvgExportOptions {
+pub struct SvgExportOptions<'a> {
     /// Optional full-viewport background fill emitted behind scene content.
     pub clear_color: Option<ColorRgba>,
     /// When `true`, prepends `<?xml version="1.0" encoding="UTF-8"?>` before `<svg>`.
     pub xml_declaration: bool,
+    /// Optional XML-safe identifier prefix prepended to every `<defs>` ID (`cN`, `gN`, `fN`,
+    /// `mN`, `pN`, and embedded plugin definitions) so multiple exported SVGs can be inlined into
+    /// one HTML document without ID collisions.
+    pub id_prefix: Option<&'a str>,
 }
 
-impl SvgExportOptions {
+impl<'a> SvgExportOptions<'a> {
     /// Default standalone export options with a solid viewport clear color.
     #[inline]
     #[must_use]
@@ -115,7 +119,16 @@ impl SvgExportOptions {
         Self {
             clear_color: Some(color),
             xml_declaration: false,
+            id_prefix: None,
         }
+    }
+
+    /// Attaches an XML-safe identifier prefix to every `<defs>` ID in the exported document.
+    #[inline]
+    #[must_use]
+    pub const fn with_id_prefix(mut self, prefix: &'a str) -> Self {
+        self.id_prefix = Some(prefix);
+        self
     }
 }
 
@@ -344,11 +357,13 @@ impl<L: StoreLayoutEngine> SvgBackend<L> {
     pub fn export_svg_into_with_options(
         &mut self,
         store: &NodeStore,
-        options: SvgExportOptions,
+        options: SvgExportOptions<'_>,
         out: &mut String,
     ) {
         out.clear();
         self.buffers.clear();
+        self.buffers
+            .set_id_prefix(options.id_prefix.unwrap_or(""));
         let mut sink = SvgReplaySink::with_plugins(
             &mut self.buffers,
             self.viewport.scale_factor,
@@ -377,7 +392,7 @@ impl<L: StoreLayoutEngine> SvgBackend<L> {
     pub fn export_svg_with_options(
         &mut self,
         store: &NodeStore,
-        options: SvgExportOptions,
+        options: SvgExportOptions<'_>,
     ) -> String {
         let mut out = String::with_capacity(self.buffers.body.len() + self.buffers.defs.as_str().len() + 256);
         self.export_svg_into_with_options(store, options, &mut out);

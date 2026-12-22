@@ -69,8 +69,10 @@ impl SvgTableSystem for SvgExportSystem {
                 .unwrap_or_else(|| painter.inherited_text_color()),
         );
         let hash = pic.content_hash();
-        let mut prefix_buf = [0u8; 18];
-        let prefix = format_pic_prefix(hash, &mut prefix_buf);
+        let doc_prefix = painter.id_prefix();
+        let mut stack_buf = [0u8; 64];
+        let mut heap_buf = String::new();
+        let prefix: &str = format_scoped_pic_prefix(doc_prefix, hash, &mut stack_buf, &mut heap_buf);
         if pic.has_defs() {
             painter.emit_raw_def_once(hash ^ 0x5356_4750_4943_4445, |defs_out| {
                 pic.write_svg_defs_with_prefix_into(prefix, defs_out);
@@ -83,14 +85,104 @@ impl SvgTableSystem for SvgExportSystem {
         painter.write_body(|body| {
             body.push_str("<g transform=\"");
             if mirror {
-                let _ = write!(body, "translate({w:.3} 0) scale(-1 1) ");
+                body.push_str("translate(");
+                write_compact_coord(body, w);
+                body.push_str(" 0) scale(-1 1) ");
             }
-            let _ = write!(body, "translate({ox:.3} {oy:.3}) scale({scale:.6})\">");
+            body.push_str("translate(");
+            write_compact_coord(body, ox);
+            body.push(' ');
+            write_compact_coord(body, oy);
+            body.push_str(") scale(");
+            write_compact_scale(body, scale);
+            body.push_str(")\">");
             pic.write_svg_body_with_prefix_into(tint, prefix, body);
             body.push_str("</g>");
         });
         painter.pop_clip();
         true
+    }
+}
+
+/// Formats `{doc_prefix}s-{hash:016x}` on the stack with zero heap allocations for prefixes up to
+/// 46 bytes, falling back to `heap_buf` for longer prefixes.
+fn format_scoped_pic_prefix<'a>(
+    doc_prefix: &str,
+    hash: u64,
+    stack_buf: &'a mut [u8; 64],
+    heap_buf: &'a mut String,
+) -> &'a str {
+    let mut suffix = [0u8; 18];
+    let suffix_str = format_pic_prefix(hash, &mut suffix);
+    let total = doc_prefix.len() + suffix_str.len();
+    if total <= stack_buf.len() {
+        stack_buf[..doc_prefix.len()].copy_from_slice(doc_prefix.as_bytes());
+        stack_buf[doc_prefix.len()..total].copy_from_slice(suffix_str.as_bytes());
+        // SAFETY: `doc_prefix` is valid UTF-8 and `suffix_str` is pure ASCII.
+        unsafe { core::str::from_utf8_unchecked(&stack_buf[..total]) }
+    } else {
+        heap_buf.clear();
+        heap_buf.reserve(total);
+        heap_buf.push_str(doc_prefix);
+        heap_buf.push_str(suffix_str);
+        heap_buf.as_str()
+    }
+}
+
+fn write_compact_coord(out: &mut String, v: f32) {
+    let clean = if v.is_finite() { v.clamp(-1e6, 1e6) } else { 0.0 };
+    let scaled = (f64::from(clean) * 1000.0).round() as i64;
+    if scaled == 0 {
+        out.push('0');
+        return;
+    }
+    if scaled < 0 {
+        out.push('-');
+    }
+    let abs = scaled.unsigned_abs();
+    let int_part = abs / 1000;
+    let frac = (abs % 1000) as u32;
+    let _ = write!(out, "{int_part}");
+    if frac != 0 {
+        out.push('.');
+        if frac % 100 == 0 {
+            let _ = write!(out, "{}", frac / 100);
+        } else if frac % 10 == 0 {
+            let _ = write!(out, "{:02}", frac / 10);
+        } else {
+            let _ = write!(out, "{frac:03}");
+        }
+    }
+}
+
+fn write_compact_scale(out: &mut String, v: f32) {
+    let clean = if v.is_finite() { v.clamp(-1e6, 1e6) } else { 1.0 };
+    let scaled = (f64::from(clean) * 1_000_000.0).round() as i64;
+    if scaled == 0 {
+        out.push('0');
+        return;
+    }
+    if scaled < 0 {
+        out.push('-');
+    }
+    let abs = scaled.unsigned_abs();
+    let int_part = abs / 1_000_000;
+    let mut frac = (abs % 1_000_000) as u32;
+    let _ = write!(out, "{int_part}");
+    if frac != 0 {
+        out.push('.');
+        let mut digits = [0u8; 6];
+        for d in digits.iter_mut().rev() {
+            *d = b'0' + (frac % 10) as u8;
+            frac /= 10;
+        }
+        let mut len = 6usize;
+        while len > 1 && digits[len - 1] == b'0' {
+            len -= 1;
+        }
+        for &b in &digits[..len] {
+            out.push(b as char);
+        }
     }
 }
 
@@ -163,9 +255,13 @@ mod tests {
             },
         );
         backend.commit(&store, &changes).expect("commit");
-        let svg = backend.export_svg(&store);
+        let svg = backend.export_svg_with_options(
+            &store,
+            nativeview_backend_svg::SvgExportOptions::default().with_id_prefix("doc1-"),
+        );
         assert!(svg.contains("<path d=\"M4 12 L10 18 L20 6\""), "{svg}");
         assert!(svg.contains("#ffa000"), "{svg}");
+        assert!(svg.contains("id=\"doc1-c0\""), "{svg}");
         assert!(!svg.contains("<image"), "must embed vector markup, not raster images");
     }
 }

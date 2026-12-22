@@ -115,7 +115,7 @@ pub(crate) fn paint_border_shape(
             return;
         }
         body.push_str("<g clip-path=\"");
-        clip_id.write_url(body);
+        clip_id.write_url(defs.id_prefix(), body);
         body.push_str("\"><path d=\"");
         let mut first = true;
         let _ = write_box_shape_subpath(body, rect, shape, 0.0, &mut first);
@@ -154,7 +154,7 @@ pub(crate) fn paint_fill_rrect_gradient(
         ResolvedFill::Gradient(gid) => {
             write_rrect_element_open(body, rect, radius, curve);
             body.push_str(" fill=\"");
-            gid.write_url(body);
+            gid.write_url(defs.id_prefix(), body);
             body.push_str("\"/>");
         }
     }
@@ -183,7 +183,7 @@ pub(crate) fn paint_fill_shape_gradient(
                 return;
             }
             body.push_str("\" fill-rule=\"evenodd\" fill=\"");
-            gid.write_url(body);
+            gid.write_url(defs.id_prefix(), body);
             body.push_str("\"/>");
         }
     }

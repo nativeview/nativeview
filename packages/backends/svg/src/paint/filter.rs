@@ -212,7 +212,7 @@ fn intern_axis_mask(
         }
         out.push_str("</linearGradient>");
     });
-    defs.intern(DefKind::Mask, "<mask", |out| {
+    defs.intern_with_prefix(DefKind::Mask, "<mask", |out, prefix| {
         out.push_str(" maskUnits=\"userSpaceOnUse\" x=\"");
         write_num(out, rect.x);
         out.push_str("\" y=\"");
@@ -230,7 +230,7 @@ fn intern_axis_mask(
         out.push_str("\" height=\"");
         write_num(out, rect.height);
         out.push_str("\" fill=\"");
-        grad.write_url(out);
+        grad.write_url(prefix, out);
         out.push_str("\"/></mask>");
     })
 }

@@ -95,7 +95,7 @@ pub(crate) fn paint_box_shadow(
         write_fill_attrs(body, color);
         if let Some(fid) = filter_id {
             body.push_str(" filter=\"");
-            fid.write_url(body);
+            fid.write_url(defs.id_prefix(), body);
             body.push('"');
         }
         body.push_str("/>");
@@ -171,7 +171,7 @@ pub(crate) fn paint_box_shadow(
     let filter_id = sigma.map(|s| intern_gaussian_filter(defs, s, frame_bounds));
 
     body.push_str("<g clip-path=\"");
-    clip_id.write_url(body);
+    clip_id.write_url(defs.id_prefix(), body);
     body.push_str("\"><path d=\"");
     let mut first = true;
     write_rect_subpath(body, outer_l, outer_t, outer_r, outer_b, &mut first);
@@ -180,7 +180,7 @@ pub(crate) fn paint_box_shadow(
     write_fill_attrs(body, color);
     if let Some(fid) = filter_id {
         body.push_str(" filter=\"");
-        fid.write_url(body);
+        fid.write_url(defs.id_prefix(), body);
         body.push('"');
     }
     body.push_str("/></g>");
@@ -241,7 +241,7 @@ pub(crate) fn paint_shape_shadow(
         write_fill_attrs(body, color);
         if let Some(fid) = filter_id {
             body.push_str(" filter=\"");
-            fid.write_url(body);
+            fid.write_url(defs.id_prefix(), body);
             body.push('"');
         }
         body.push_str("/>");
@@ -284,7 +284,7 @@ pub(crate) fn paint_shape_shadow(
     let filter_id = sigma.map(|s| intern_gaussian_filter(defs, s, frame_bounds));
 
     body.push_str("<g clip-path=\"");
-    clip_id.write_url(body);
+    clip_id.write_url(defs.id_prefix(), body);
     body.push_str("\"><path d=\"");
     let mut first = true;
     write_rect_subpath(body, outer_l, outer_t, outer_r, outer_b, &mut first);
@@ -294,7 +294,7 @@ pub(crate) fn paint_shape_shadow(
     write_fill_attrs(body, color);
     if let Some(fid) = filter_id {
         body.push_str(" filter=\"");
-        fid.write_url(body);
+        fid.write_url(defs.id_prefix(), body);
         body.push('"');
     }
     body.push_str("/></g>");

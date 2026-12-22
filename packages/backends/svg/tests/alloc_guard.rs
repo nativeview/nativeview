@@ -174,12 +174,12 @@ fn warm_reexport_with_text_allocates_zero_heap_bytes() {
     );
     backend.commit(&store, &changes).expect("commit");
 
-    let opts = SvgExportOptions::with_clear_color(ColorRgba::rgb(12, 14, 20));
+    let opts = SvgExportOptions::with_clear_color(ColorRgba::rgb(12, 14, 20)).with_id_prefix("warm-");
     let mut out = String::with_capacity(128 * 1024);
 
     // Warm-up shapes text, extracts outlines, and primes all internal hash tables and buffers.
     backend.export_svg_into_with_options(&store, opts, &mut out);
-    assert!(out.contains("<use href=\"#p") && !out.contains("<text"));
+    assert!(out.contains("<use href=\"#warm-p") && !out.contains("<text"));
     let first = out.clone();
 
     let (_, stats) = measure_allocs(|| {

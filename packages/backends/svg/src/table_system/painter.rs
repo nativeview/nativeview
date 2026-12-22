@@ -82,6 +82,15 @@ impl<'a> SvgPainter<'a> {
         self.is_dark_color_scheme
     }
 
+    /// Sanitized document-level `<defs>` ID prefix (empty when unscoped).
+    ///
+    /// Plugins emitting raw `<defs>` entries should prepend this prefix so multiple exported SVGs
+    /// can be inlined into one HTML document without ID collisions.
+    #[inline]
+    pub fn id_prefix(&self) -> &str {
+        self.defs.id_prefix()
+    }
+
     #[inline]
     fn ensure_group(&mut self) {
         if self.group_opened {
@@ -127,7 +136,7 @@ impl<'a> SvgPainter<'a> {
             out.push_str("\"/></clipPath>");
         });
         self.body.push_str("<g clip-path=\"");
-        clip_id.write_url(self.body);
+        clip_id.write_url(self.defs.id_prefix(), self.body);
         self.body.push_str("\">");
         self.open_clips += 1;
     }

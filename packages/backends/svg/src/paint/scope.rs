@@ -187,7 +187,7 @@ impl ScopeStack {
                         out.push_str("</clipPath>");
                     });
                     body.push_str("<g clip-path=\"");
-                    clip_id.write_url(body);
+                    clip_id.write_url(defs.id_prefix(), body);
                     body.push_str("\">");
                     1
                 }
@@ -214,7 +214,7 @@ impl ScopeStack {
                             out.push_str("</clipPath>");
                         });
                         body.push_str("<g clip-path=\"");
-                        clip_id.write_url(body);
+                        clip_id.write_url(defs.id_prefix(), body);
                         body.push_str("\">");
                         1
                     }
@@ -224,13 +224,13 @@ impl ScopeStack {
                     let mut n = 0u8;
                     if let Some(m) = v {
                         body.push_str("<g mask=\"");
-                        m.write_url(body);
+                        m.write_url(defs.id_prefix(), body);
                         body.push_str("\">");
                         n += 1;
                     }
                     if let Some(m) = h {
                         body.push_str("<g mask=\"");
-                        m.write_url(body);
+                        m.write_url(defs.id_prefix(), body);
                         body.push_str("\">");
                         n += 1;
                     }
@@ -239,7 +239,7 @@ impl ScopeStack {
                 DeferredScope::Filter(stages) => {
                     if let Some(fid) = intern_filter_stages(defs, &stages) {
                         body.push_str("<g filter=\"");
-                        fid.write_url(body);
+                        fid.write_url(defs.id_prefix(), body);
                         body.push_str("\">");
                         1
                     } else {

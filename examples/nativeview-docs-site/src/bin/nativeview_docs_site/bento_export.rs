@@ -189,9 +189,11 @@ fn render_bento_svg(
             .map_err(|e| format!("svg re-commit ({id}): {e}"))?;
     }
 
+    let theme_tag = if appearance == Appearance::DARK { "d" } else { "l" };
+    let id_prefix = format!("{id}-{theme_tag}-");
     Ok(backend.export_svg_with_options(
         surface.store(),
-        SvgExportOptions::with_clear_color(clear_color),
+        SvgExportOptions::with_clear_color(clear_color).with_id_prefix(&id_prefix),
     ))
 }
 
@@ -313,9 +315,14 @@ mod tests {
                     "bento '{}' SVG must be self-contained vector markup with zero <text>/<script>/external URLs",
                     spec.id
                 );
+                let expected_use_prefix = format!(
+                    "<use href=\"#{}-{}-p",
+                    spec.id,
+                    if appearance == Appearance::DARK { "d" } else { "l" }
+                );
                 assert!(
-                    svg.contains("<use href=\"#p"),
-                    "bento '{}' SVG must emit outlined glyph <use> elements",
+                    svg.contains(&expected_use_prefix),
+                    "bento '{}' SVG must emit scoped outlined glyph <use> elements ({expected_use_prefix})",
                     spec.id
                 );
             }

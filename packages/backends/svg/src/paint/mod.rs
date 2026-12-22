@@ -9,7 +9,7 @@ mod shadow;
 mod text;
 pub(crate) mod writer;
 
-use nativeview_abi::{ColorRgba, NodeId};
+use nativeview_abi::ColorRgba;
 use nativeview_compositor::{
     snap_world_rect, translate_rect, CompositorScene, LocalPaintOp, ReplaySink,
 };
@@ -62,6 +62,11 @@ impl SvgDocumentBuffers {
     /// Clears the cached shaped runs and paragraphs held across exports.
     pub fn clear_text_cache(&mut self) {
         self.text_cache.clear();
+    }
+
+    /// Sets an XML-safe identifier prefix prepended to every `<defs>` ID in subsequent exports.
+    pub fn set_id_prefix(&mut self, prefix: &str) {
+        self.defs.set_id_prefix(prefix);
     }
 
     /// Assembles the standalone `<svg ...>...</svg>` document into `out` (appending to `out`).
@@ -378,15 +383,11 @@ impl ReplaySink for SvgReplaySink<'_> {
                     return;
                 }
                 self.flush_scopes();
+                let rect = LayoutRect { x: wx, y: wy, width, height };
                 paint_box_shadow(
                     &mut self.bufs.defs,
                     &mut self.bufs.body,
-                    LayoutRect {
-                        x: wx,
-                        y: wy,
-                        width,
-                        height,
-                    },
+                    rect,
                     radius,
                     offset_x,
                     offset_y,
@@ -398,35 +399,14 @@ impl ReplaySink for SvgReplaySink<'_> {
                     corner_curve,
                 );
             }
-            LocalPaintOp::FillRoundedRect {
-                local_rect,
-                radius,
-                color,
-                corner_curve,
-            } => {
-                self.paint_fill_rrect(
-                    translate_rect(local_rect, wx, wy),
-                    radius,
-                    color,
-                    corner_curve,
-                );
+            LocalPaintOp::FillRoundedRect { local_rect, radius, color, corner_curve } => {
+                self.paint_fill_rrect(translate_rect(local_rect, wx, wy), radius, color, corner_curve);
             }
-            LocalPaintOp::FillSnappedRect {
-                local_rect,
-                min_local_x,
-                max_local_x,
-                color,
-            } => {
-                let snapped =
-                    snap_world_rect(local_rect, min_local_x, max_local_x, wx, wy, self.scale);
+            LocalPaintOp::FillSnappedRect { local_rect, min_local_x, max_local_x, color } => {
+                let snapped = snap_world_rect(local_rect, min_local_x, max_local_x, wx, wy, self.scale);
                 self.paint_fill_rrect(snapped, 0.0, color, CornerCurve::Circular);
             }
-            LocalPaintOp::FillRoundedRectGradient {
-                local_rect,
-                radius,
-                gradient_idx,
-                corner_curve,
-            } => {
+            LocalPaintOp::FillRoundedRectGradient { local_rect, radius, gradient_idx, corner_curve } => {
                 if let Some(fill) = scene.arenas().gradient(gradient_idx) {
                     let rect = translate_rect(local_rect, wx, wy);
                     if rect.is_finite_non_empty() {
@@ -443,35 +423,15 @@ impl ReplaySink for SvgReplaySink<'_> {
                     }
                 }
             }
-            LocalPaintOp::StrokeRoundedRect {
-                local_rect,
-                radius,
-                width: stroke_w,
-                color,
-                corner_curve,
-            } => {
-                self.paint_border_rrect(
-                    translate_rect(local_rect, wx, wy),
-                    radius,
-                    stroke_w,
-                    color,
-                    corner_curve,
-                );
+            LocalPaintOp::StrokeRoundedRect { local_rect, radius, width: stroke_w, color, corner_curve } => {
+                self.paint_border_rrect(translate_rect(local_rect, wx, wy), radius, stroke_w, color, corner_curve);
             }
-            LocalPaintOp::FillShape {
-                local_rect,
-                shape_idx,
-                color,
-            } => {
+            LocalPaintOp::FillShape { local_rect, shape_idx, color } => {
                 if let Some(shape) = scene.arenas().shape(shape_idx) {
                     self.paint_fill_shape(translate_rect(local_rect, wx, wy), shape, color);
                 }
             }
-            LocalPaintOp::FillShapeGradient {
-                local_rect,
-                shape_idx,
-                gradient_idx,
-            } => {
+            LocalPaintOp::FillShapeGradient { local_rect, shape_idx, gradient_idx } => {
                 if let (Some(shape), Some(fill)) = (
                     scene.arenas().shape(shape_idx),
                     scene.arenas().gradient(gradient_idx),
@@ -491,21 +451,9 @@ impl ReplaySink for SvgReplaySink<'_> {
                     }
                 }
             }
-            LocalPaintOp::StrokeShape {
-                local_rect,
-                shape_idx,
-                width: stroke_w,
-                inset_px,
-                color,
-            } => {
+            LocalPaintOp::StrokeShape { local_rect, shape_idx, width: stroke_w, inset_px, color } => {
                 if let Some(shape) = scene.arenas().shape(shape_idx) {
-                    self.paint_border_shape(
-                        translate_rect(local_rect, wx, wy),
-                        shape,
-                        stroke_w,
-                        inset_px,
-                        color,
-                    );
+                    self.paint_border_shape(translate_rect(local_rect, wx, wy), shape, stroke_w, inset_px, color);
                 }
             }
             LocalPaintOp::DrawShapeShadow {
@@ -523,17 +471,13 @@ impl ReplaySink for SvgReplaySink<'_> {
                         return;
                     }
                     self.flush_scopes();
+                    let rect = LayoutRect { x: wx, y: wy, width, height };
                     paint_shape_shadow(
                         &mut self.bufs.defs,
                         &mut self.bufs.body,
                         &mut self.bufs.path_scratch_a,
                         &mut self.bufs.path_scratch_b,
-                        LayoutRect {
-                            x: wx,
-                            y: wy,
-                            width,
-                            height,
-                        },
+                        rect,
                         shape,
                         offset_x,
                         offset_y,
@@ -643,6 +587,3 @@ impl ReplaySink for SvgReplaySink<'_> {
         self.paint_fill_rrect(rect, 0.0, color, CornerCurve::Circular);
     }
 }
-
-/// Ensures `NodeId` stays imported for plugin dispatch ergonomics.
-const _: Option<NodeId> = None;
