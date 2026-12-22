@@ -209,6 +209,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     /// Wraps `layout` and installs `text_measurer` into it.
     pub fn with_text_measurer(mut layout: L, text_measurer: Arc<dyn TextMeasurer>) -> Self {
+        nativeview_tables::tables::register_core_tables();
         layout.set_text_measurer(Arc::clone(&text_measurer));
         let mut layout_listeners = SurfaceEventTracker::new();
         layout_listeners.track::<NvLayout>();

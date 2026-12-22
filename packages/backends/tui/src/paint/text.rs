@@ -45,6 +45,23 @@ fn write_clipped_grapheme(
     }
 }
 
+/// Nudges a single-row text box down into `clip.y` when its logical bottom extends past the top
+/// of `clip` yet cell rounding placed it on the border row `clip.y - 1` (e.g. the first option in
+/// a bordered `overflow-y: auto` popover whose 1px border inflated to a full cell row).
+#[inline]
+fn snap_text_rows(world: LayoutRect, clip: CellRect, metrics: CellMetrics) -> (i32, i32, i32, i32) {
+    let (x0, mut y0, x1, mut y1) = metrics.snap_rect_signed(world);
+    if y1 == y0 + 1
+        && y0 + 1 == i32::from(clip.y)
+        && clip.height > 0
+        && world.y + world.height > f32::from(clip.y) * metrics.cell_height + 0.5
+    {
+        y0 = i32::from(clip.y);
+        y1 = y0 + 1;
+    }
+    (x0, y0, x1, y1)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_plain_text(
     grid: &mut CellGrid,
@@ -66,7 +83,7 @@ pub(super) fn paint_plain_text(
         return;
     }
 
-    let (x0, y0, _x1, y1) = metrics.snap_rect_signed(world);
+    let (x0, y0, _x1, y1) = snap_text_rows(world, clip, metrics);
     // Use `width_to_cols(world.width)` to match `CellTextMeasurer::max_cols_opt` exactly.
     let box_cols = if world.width.is_finite() && world.width > 0.0 {
         metrics.width_to_cols(world.width).max(1)
@@ -139,7 +156,7 @@ pub(super) fn paint_paragraph(
     if para.text.is_empty() || clip.is_empty() {
         return;
     }
-    let (x0, y0, _x1, y1) = metrics.snap_rect_signed(world);
+    let (x0, y0, _x1, y1) = snap_text_rows(world, clip, metrics);
     let box_cols = if world.width.is_finite() && world.width > 0.0 {
         metrics.width_to_cols(world.width).max(1)
     } else {

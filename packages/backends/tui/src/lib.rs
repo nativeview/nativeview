@@ -618,18 +618,29 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         self.layout_scene.hit_test(store, x, y)
     }
 
-    /// Scrolls `scroll_id` by `(dx, dy)` logical points, syncs the compositor scroll offset, and
-    /// repaints the cell grid when the offset moved.
+    /// Scrolls `scroll_id` by `(dx, dy)` logical points, reconciles open top-layer overlays,
+    /// syncs the compositor scroll offset, and repaints the cell grid when the offset moved.
     pub fn scroll_by(&mut self, store: &NodeStore, scroll_id: NodeId, dx: f32, dy: f32) -> bool {
         let (clamped_x, clamped_y, changed) =
             self.layout_scene.apply_scroll_delta(store, scroll_id, dx, dy);
         if !changed {
             return false;
         }
+        if !self.layout_scene.open_overlays().is_empty() {
+            let hooks = &self.frame_hooks;
+            self.layout_scene
+                .reconcile_overlays_with_transform(store, |id, base| {
+                    hooks.resolve_transform(id, base)
+                });
+        }
         self.with_compositor(store, |compositor, env| {
             let _ = compositor.update_scroll(env, scroll_id, clamped_x, clamped_y);
         });
-        self.paint_with_store(store);
+        if self.auto_paint {
+            self.paint_with_store(store);
+        } else {
+            self.curr_painted = false;
+        }
         true
     }
 }

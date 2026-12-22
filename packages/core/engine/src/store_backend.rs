@@ -66,6 +66,7 @@ pub struct StoreWireReplica<B: StoreBackend> {
 impl<B: StoreBackend> StoreWireReplica<B> {
     /// Creates a new replica wrapping `backend` with the given `realization_order`.
     pub fn new(backend: B, realization_order: RealizationOrder) -> Self {
+        nativeview_tables::tables::register_core_tables();
         let mut store = NodeStore::replica();
         store.set_realization_order(realization_order.clone());
         Self {

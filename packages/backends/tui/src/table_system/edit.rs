@@ -97,7 +97,11 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         });
         self.last_dirty_kind = dirty;
         self.plugin_dirty_scratch = dirty_nodes;
-        self.paint_with_store(store);
+        if self.auto_paint {
+            self.paint_with_store(store);
+        } else {
+            self.curr_painted = false;
+        }
     }
 
     /// Returns `true` when `node` is owned by a registered [`EditHandler`].
@@ -118,7 +122,11 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         self.with_compositor(store, |compositor, env| {
             compositor.update_dirty_paint_nodes(env, &[node], None);
         });
-        self.paint_with_store(store);
+        if self.auto_paint {
+            self.paint_with_store(store);
+        } else {
+            self.curr_painted = false;
+        }
     }
 
     /// Routes a keyboard press to the focused editable control's [`nativeview_layout::EditHandler`].
