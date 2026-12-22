@@ -104,12 +104,7 @@ impl FlatResource for ResponsiveRules {
             &self.0,
             MAX_ITEMS,
             |rule| {
-                let q = rule.query;
-                q._pad == 0
-                    && (q.flags & !VALID_MEDIA_FLAGS) == 0
-                    && q.color_scheme <= 2
-                    && q.pointer <= 2
-                    && rule.patch.can_write_words()
+                rule.query.is_valid() && rule.patch.can_write_words()
             },
             |rule, out| {
                 let (w0, w1) = crate::tables::Responsive::pack_media_query(rule.query);

@@ -308,6 +308,9 @@ pub(crate) fn prevalidate_rule(rule: &StyleRule) -> bool {
     if (pred.state.structural.bits() & !StructuralFlags::ALL.bits()) != 0 {
         return false;
     }
+    if !rule.patch.can_write_words() {
+        return false;
+    }
     if !pred.containers.is_empty() && rule.patch.get_prop(Layout::DISPLAY) == Some(Display::Contents)
     {
         return false;
