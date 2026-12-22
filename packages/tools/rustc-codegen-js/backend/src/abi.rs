@@ -70,6 +70,14 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 let marker = crate::interop::map::map_section(tcx, def_id).expect("just matched");
                 return self.codegen_map_marker(&marker, args, destination);
             }
+            // A JS-native `Vec`/`RawVec` marker in the patched `alloc` sysroot. See
+            // `crate::interop::vec`.
+            ty::FnDef(def_id, generic_args)
+                if crate::interop::vec::vec_section(tcx, def_id).is_some() =>
+            {
+                let marker = crate::interop::vec::vec_section(tcx, def_id).expect("just matched");
+                return self.codegen_vec_marker(&marker, generic_args, args, destination);
+            }
             // A `#[js_extern]` declaration is recognized here for the same reason, and it has to be
             // here rather than later: its marker is an ordinary Rust function, so without this it
             // would resolve and emit a call to a body whose only statement is `unreachable!`.

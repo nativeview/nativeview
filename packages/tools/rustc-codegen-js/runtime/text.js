@@ -69,6 +69,10 @@ globalThis.__rt.bytes_str = (buf, off, len) => {
   // all: `let none: [u8; 0] = []` is a zero sized place, whose JavaScript value
   // is `undefined`.
   if (len === 0) return "";
+  if (typeof buf === "number") {
+    off = (buf + (off | 0)) >>> 0;
+    buf = globalThis.__rt.U8;
+  }
   if (len <= globalThis.__rt._ASCII_CHUNK) {
     let ascii = true;
     for (let i = 0; i < len; i++) {

@@ -20,6 +20,9 @@
 //! without knowing which allocation the pointer belongs to.
 
 pub(crate) mod raw;
+mod slice;
+
+use slice::{slice_expr, static_slice_expr, str_expr};
 
 use rustc_abi::Size;
 use rustc_hir::def_id::DefId;
@@ -453,6 +456,24 @@ fn pointer_expr<'tcx>(
                 Ok(pointee) => pointee,
                 Err(poison) => return poison,
             };
+            let binding = jsast::id(cgu.namer.static_name(def_id).into_string());
+            if matches!(pointee.kind(), ty::Slice(_)) {
+                return static_slice_expr(cgu, log, binding, offset, pointee, meta, span);
+            }
+            if pointee.is_str() {
+                let Some(length) = meta else {
+                    return zombie(
+                        cgu,
+                        log,
+                        span,
+                        "a `&str` static reference with no length".to_string(),
+                    );
+                };
+                return jsast::rt_call(
+                    "bytes_str",
+                    vec![binding, jsast::num(offset.bytes() as f64), jsast::num(length as f64)],
+                );
+            }
             if offset != Size::ZERO {
                 return zombie(
                     cgu,
@@ -464,7 +485,6 @@ fn pointer_expr<'tcx>(
                     ),
                 );
             }
-            let binding = jsast::id(cgu.namer.static_name(def_id).into_string());
             if is_indirect(cgu.tcx, pointee) {
                 boxed_if_raw(cgu, ty, pointee, binding)
             } else {
@@ -541,108 +561,4 @@ fn boxed_if_raw<'tcx>(
         return jsast::rt_call("box", vec![value]);
     }
     value
-}
-
-/// The `&[T]` whose `meta` elements start at `offset` in `alloc`.
-///
-/// A slice constant is a fat pointer, and the JavaScript side has no memory for it to point into,
-/// so the elements are decoded one by one into a fresh array and the slice is
-/// `{ buf: [...], off: 0, len }` over it. `&[u8]` lookup tables — `core::fmt`'s hex digits, every
-/// `str` classification table — are what reach this, and `fmt::Arguments`'s `pieces: &[&str]` is
-/// the same shape one level up.
-///
-/// The array is per constant rather than per allocation: two constants naming one allocation get
-/// arrays that compare unequal by `ptr::eq`. That is the compromise every promoted value in this
-/// module already makes, and a constant is immutable, so no write can make the two disagree.
-fn slice_expr<'tcx>(
-    cgu: &CguCx<'tcx>,
-    log: &ZombieLog,
-    alloc: &Allocation,
-    offset: Size,
-    pointee: Ty<'tcx>,
-    meta: Option<u64>,
-    span: Span,
-) -> Expr {
-    let tcx = cgu.tcx;
-    let (Some(length), ty::Slice(element_ty)) = (meta, pointee.kind()) else {
-        return zombie(cgu, log, span, format!("a `&{pointee}` constant with no length"));
-    };
-    // The slice type reached codegen monomorphized, so its element type is normalized already.
-    let Ok(element) = tcx.layout_of(typing_env().as_query_input(element_ty)) else {
-        return zombie(cgu, log, span, format!("no layout for `{element_ty}` in a slice constant"));
-    };
-    let stride = element.size.bytes();
-    let length = usize::try_from(length).unwrap_or(usize::MAX);
-    if !raw::slice_fits(alloc, offset, stride, length) {
-        return zombie(
-            cgu,
-            log,
-            span,
-            format!("a `&{pointee}` constant runs past the end of its allocation"),
-        );
-    }
-    if let Some(encoded) = raw::encode_u8_slice_b64(tcx, alloc, offset, element_ty, length) {
-        let buf = jsast::rt_call("b64a", vec![jsast::string(encoded)]);
-        return crate::ptr::fat_slice(buf, jsast::num(0), jsast::num(length as f64));
-    }
-    let elements = (0..length)
-        .map(|index| {
-            let at = offset + Size::from_bytes(stride * index as u64);
-            read_alloc(cgu, log, alloc, at, element_ty, span)
-        })
-        .collect();
-    crate::ptr::fat_slice(jsast::array(elements), jsast::num(0), jsast::num(length as f64))
-}
-
-/// The `&str` whose bytes start at `offset` in `alloc` and run for `meta` bytes.
-fn str_expr<'tcx>(
-    cgu: &CguCx<'tcx>,
-    log: &ZombieLog,
-    alloc: &Allocation,
-    offset: Size,
-    meta: Option<u64>,
-    span: Span,
-) -> Expr {
-    let Some(length) = meta else {
-        return zombie(cgu, log, span, "a `&str` constant with no length".to_string());
-    };
-    match raw::read_str(alloc, offset, length) {
-        Ok(text) if text.len() >= HOIST_STRING_BYTES => {
-            // The text is its own interning key: two crates that lower the same literal name the
-            // same constant, and a JavaScript string is a value, so sharing one can never be
-            // observed. See `CguCx::hoist`.
-            cgu.hoist(
-                crate::naming::STRING_PREFIX,
-                text,
-                format!("string constant {}", abbreviated(text)),
-                || jsast::string(text),
-            )
-        }
-        Ok(text) => jsast::string(text),
-        Err(raw::StrError::PastEnd) => zombie(
-            cgu,
-            log,
-            span,
-            "a `&str` constant runs past the end of its allocation".to_string(),
-        ),
-        Err(raw::StrError::NotUtf8) => {
-            zombie(cgu, log, span, "string constant is not valid UTF-8".to_string())
-        }
-    }
-}
-
-/// A string as a one line header comment: escaped, and cut short if it is long.
-///
-/// The escaping is what keeps a literal containing a newline from ending the comment early and
-/// spilling the rest of the text into the program as JavaScript.
-pub(crate) fn abbreviated(text: &str) -> String {
-    const LIMIT: usize = 48;
-    let mut end = LIMIT.min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    match end == text.len() {
-        true => format!("{text:?}"),
-        false => format!("{:?}...", &text[..end]),
-    }
 }

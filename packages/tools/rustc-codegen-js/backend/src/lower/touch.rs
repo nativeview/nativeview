@@ -160,7 +160,9 @@ fn term_hits(term: &IrTerm, hit: &impl Fn(TypeId) -> bool) -> bool {
         IrTerm::Assert { cond, .. } => operand_hits(cond, hit),
         IrTerm::Call { callee, args, dest, .. } => {
             let callee_hit = match callee {
-                IrCallee::Intrinsic { type_args, .. } => type_args.iter().copied().any(hit),
+                IrCallee::Intrinsic { type_args, .. } | IrCallee::Marker { type_args, .. } => {
+                    type_args.iter().copied().any(hit)
+                }
                 IrCallee::Indirect(op) => operand_hits(op, hit),
                 _ => false,
             };

@@ -149,6 +149,11 @@ if [ -d "$root/patches/btree" ]; then
 	cp -R "$root/patches/btree/." "$stdlib/library/alloc/src/collections/btree/"
 fi
 
+if [ -f "$root/patches/raw_vec/mod.rs" ]; then
+	echo "==> installing per-type JS-native RawVec kernel"
+	cp "$root/patches/raw_vec/mod.rs" "$stdlib/library/alloc/src/raw_vec/mod.rs"
+fi
+
 # ---------------------------------------------------------------------------
 # 3. the build
 # ---------------------------------------------------------------------------

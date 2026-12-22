@@ -414,6 +414,23 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
     fn resolve_callee(&self, func: &Operand<'tcx>, func_ty: Ty<'tcx>) -> (IrCallee, bool) {
         match func_ty.kind() {
             ty::FnDef(def_id, generic_args) => {
+                if let Some(section) = self.tcx.codegen_fn_attrs(def_id).link_section {
+                    let section_str = section.as_str();
+                    if section_str.starts_with("rcgjs.vec.")
+                        || section_str.starts_with("rcgjs.str.")
+                        || section_str.starts_with("rcgjs.map.")
+                    {
+                        let type_args = generic_args
+                            .skip_binder()
+                            .types()
+                            .map(|t| self.cgu.intern_type(t))
+                            .collect();
+                        return (
+                            IrCallee::Marker { section: section_str.to_owned(), type_args },
+                            false,
+                        );
+                    }
+                }
                 if self.tcx.is_foreign_item(def_id) {
                     let sig = func_ty.fn_sig(self.tcx);
                     if sig.abi() == ExternAbi::Rust {

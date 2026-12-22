@@ -21,6 +21,7 @@ mod const_decode;
 mod expr;
 mod intrinsics;
 mod lin_static;
+mod marker;
 mod mem;
 mod operand;
 mod place;

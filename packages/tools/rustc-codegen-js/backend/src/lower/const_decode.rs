@@ -48,8 +48,47 @@ pub(super) fn decode_const_bytes(
             }
             if let Some(reloc) = relocs.iter().find(|r| r.offset as usize == offset) {
                 return match &reloc.target {
-                    crate::ir::body::IrRelocTarget::Fn(name)
-                    | crate::ir::body::IrRelocTarget::Static(name) => Some(jsast::id(name.as_str())),
+                    crate::ir::body::IrRelocTarget::Fn(name) => Some(jsast::id(name.as_str())),
+                    crate::ir::body::IrRelocTarget::Static(name) => {
+                        let addend = u32::from_le_bytes(bytes[offset..offset + 4].try_into().ok()?);
+                        let p_info = types.get(*pointee);
+                        match p_info.map(|i| &i.kind) {
+                            Some(TypeKind::Slice(elem)) if size >= 8 => {
+                                let len = u32::from_le_bytes(
+                                    bytes[offset + 4..offset + 8].try_into().ok()?,
+                                );
+                                let kind = super::operand::scalar_slot_kind(types, *elem);
+                                let mut args =
+                                    vec![jsast::id(name.as_str()), jsast::num(f64::from(len))];
+                                if addend != 0 || kind.is_some_and(|k| k != "u8") {
+                                    args.push(match kind {
+                                        Some(k) => jsast::string(k),
+                                        None => jsast::null(),
+                                    });
+                                }
+                                if addend != 0 {
+                                    let stride = types.get(*elem).map_or(1, |i| i.size.max(1));
+                                    args.push(jsast::num(f64::from(addend / stride)));
+                                    args.push(jsast::num(f64::from(addend)));
+                                }
+                                Some(jsast::rt_call("slice", args))
+                            }
+                            Some(TypeKind::Str) if size >= 8 => {
+                                let len = u32::from_le_bytes(
+                                    bytes[offset + 4..offset + 8].try_into().ok()?,
+                                );
+                                Some(jsast::rt_call(
+                                    "bytes_str",
+                                    vec![
+                                        jsast::id(name.as_str()),
+                                        jsast::num(f64::from(addend)),
+                                        jsast::num(f64::from(len)),
+                                    ],
+                                ))
+                            }
+                            _ => Some(jsast::id(name.as_str())),
+                        }
+                    }
                     crate::ir::body::IrRelocTarget::ClosureOnceFn(name) => {
                         Some(super::operand::closure_once_wrapper(name.as_str()))
                     }

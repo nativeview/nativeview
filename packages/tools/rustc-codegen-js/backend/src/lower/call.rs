@@ -94,6 +94,11 @@ pub(super) fn lower_call(
         ]));
     }
 
+    if let IrCallee::Marker { section, type_args } = callee {
+        out.extend(super::marker::lower_marker(cx, section, type_args, arg_exprs, dest));
+        return out;
+    }
+
     if let IrCallee::Intrinsic { name, type_args } = callee {
         if let Some(stmts) = lower_intrinsic(cx, name, type_args, arg_exprs, dest) {
             out.extend(stmts);
@@ -129,7 +134,7 @@ pub(super) fn lower_call(
             )
         }
         IrCallee::Unsupported(msg) => cx.zombie(msg.clone()),
-        IrCallee::Intrinsic { .. } => unreachable!(),
+        IrCallee::Intrinsic { .. } | IrCallee::Marker { .. } => unreachable!(),
     };
 
     if diverges {

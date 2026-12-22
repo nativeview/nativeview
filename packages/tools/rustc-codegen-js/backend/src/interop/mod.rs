@@ -10,6 +10,7 @@ pub(crate) mod descriptor;
 pub(crate) mod lower_block;
 pub(crate) mod lower_extern;
 pub(crate) mod map;
+pub(crate) mod vec;
 
 /// The payload after `prefix` in the `link_section` of `def_id`, or `None` when it has none or
 /// another prefix: how a marker function hands its format to the backend.

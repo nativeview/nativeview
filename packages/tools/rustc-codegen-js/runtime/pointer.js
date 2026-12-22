@@ -309,7 +309,7 @@ globalThis.__rt.slice_ptr = (p, kind) => {
   return p;
 };
 
-globalThis.__rt.slice = (data, meta) => {
+globalThis.__rt.slice = (data, meta, kind, elemOff, byteOff) => {
   if (typeof data === "number") {
     if ((data & 0x80000000) !== 0) {
       data = globalThis.__rt.from_handle(data);
@@ -317,8 +317,13 @@ globalThis.__rt.slice = (data, meta) => {
       const d = globalThis.__rt._dangling(data);
       return { buf: d.buf, off: d.off, len: 0 };
     } else {
-      return { buf: globalThis.__rt.U8, off: data >>> 0, len: meta };
+      const addr = (data + (byteOff | 0)) >>> 0;
+      if (kind && kind !== "u8") return globalThis.__rt.lin_slice(addr, meta, kind);
+      return { buf: globalThis.__rt.U8, off: addr, len: meta };
     }
+  }
+  if (Array.isArray(data) || ArrayBuffer.isView(data)) {
+    return { buf: data, off: elemOff | 0, len: meta };
   }
   if (data !== null && typeof data === "object" && data.sc > 1 && Array.isArray(data.buf)) {
     const sc = data.sc;
@@ -333,7 +338,7 @@ globalThis.__rt.slice = (data, meta) => {
     }
     return { buf: out, off: 0, len: meta };
   }
-  return { buf: data.buf, off: data.off, len: meta };
+  return { buf: data.buf, off: (data.off | 0) + (elemOff | 0), len: meta };
 };
 
 // align_offset(p, align, elemSize): Rust's `ptr::align_offset`.

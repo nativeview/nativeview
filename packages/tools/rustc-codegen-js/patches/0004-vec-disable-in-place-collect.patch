@@ -1,0 +1,68 @@
+rustc_codegen_js: disable `in_place_collect` buffer-punning specialization and clear popped `Vec` slots.
+
+1. `alloc::vec::in_place_collect::from_iter_in_place` casts a `Vec<A>` buffer
+   pointer directly to `*mut B`, emitting `ByteSeed::PtrCast` across unrelated
+   types on every `.into_iter().map(...).collect()`. Returning `false` from
+   `in_place_collectible` keeps collection on the normal `SpecFromIterNested`
+   path with zero buffer punning.
+2. `Vec::pop` calls `raw_vec::clear_slot` after reading the popped element so
+   the vacated JS Array slot becomes `undefined` and is immediately eligible
+   for GC.
+
+--- a/library/alloc/src/vec/in_place_collect.rs
++++ b/library/alloc/src/vec/in_place_collect.rs
+@@ -158,35 +158,19 @@
+ use core::alloc::{Allocator, Layout};
+ use core::iter::{InPlaceIterable, SourceIter, TrustedRandomAccessNoCoerce};
+ use core::marker::PhantomData;
+-use core::mem::{self, ManuallyDrop, SizedTypeProperties};
++use core::mem::{self, ManuallyDrop};
+ use core::num::NonZero;
+ use core::ptr;
+ 
+ use super::{InPlaceDrop, InPlaceDstDataSrcBufDrop, SpecFromIter, SpecFromIterNested, Vec};
+ use crate::alloc::{Global, handle_alloc_error};
+ 
+ const fn in_place_collectible<DEST, SRC>(
+-    step_merge: Option<NonZero<usize>>,
+-    step_expand: Option<NonZero<usize>>,
++    _step_merge: Option<NonZero<usize>>,
++    _step_expand: Option<NonZero<usize>>,
+ ) -> bool {
+-    // Require matching alignments because an alignment-changing realloc is inefficient on many
+-    // system allocators and better implementations would require the unstable Allocator trait.
+-    if const { SRC::IS_ZST || DEST::IS_ZST || align_of::<SRC>() != align_of::<DEST>() } {
+-        return false;
+-    }
+-
+-    match (step_merge, step_expand) {
+-        (Some(step_merge), Some(step_expand)) => {
+-            // At least N merged source items -> at most M expanded destination items
+-            // e.g.
+-            // - 1 x [u8; 4] -> 4x u8, via flatten
+-            // - 4 x u8 -> 1x [u8; 4], via array_chunks
+-            size_of::<SRC>() * step_merge.get() >= size_of::<DEST>() * step_expand.get()
+-        }
+-        // Fall back to other from_iter impls if an overflow occurred in the step merge/expansion
+-        // tracking.
+-        _ => false,
+-    }
++    // rustc_codegen_js: disable cross-type buffer reuse (`*mut A -> *mut B`).
++    false
+ }
+ 
+ const fn needs_realloc<SRC, DEST>(src_cap: usize, dst_cap: usize) -> bool {
+--- a/library/alloc/src/vec/mod.rs
++++ b/library/alloc/src/vec/mod.rs
+@@ -2852,7 +2852,10 @@ impl<T, A: Allocator> Vec<T, A> {
+             // ignore-tidy-undocumented-unsafe
+             unsafe {
+                 core::hint::assert_unchecked(self.len < self.capacity());
+-                Some(ptr::read(self.as_ptr().add(self.len())))
++                let slot = self.as_mut_ptr().add(self.len());
++                let val = ptr::read(slot);
++                crate::raw_vec::clear_slot(slot);
++                Some(val)
+             }
+         }
+     }

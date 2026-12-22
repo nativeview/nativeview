@@ -125,7 +125,7 @@ pub(super) fn transmute_scalar<'tcx>(
         // base per buffer (see `ptr::addr`'s guarantees), so `is_null()` is false for it and
         // alignment predicates answer correctly.
         (ReprClass::Pointer(true), ReprClass::Int(to)) if to.bits == pointer_bits(tcx) => {
-            let address = match inner_from.builtin_deref(true) {
+            let address = match value::peel_pattern(inner_from).builtin_deref(true) {
                 Some(pointee) => crate::ptr::addr(fx, pointee, value),
                 None => value,
             };

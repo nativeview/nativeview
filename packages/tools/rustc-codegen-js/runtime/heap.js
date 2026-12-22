@@ -234,26 +234,45 @@ globalThis.__rt.dealloc = (p, size, align) => {
     p = p.ptr;
   }
   if (typeof p === "number") {
-    if ((p & 0x80000000) !== 0) p = globalThis.__rt.from_handle(p);
-    else return globalThis.__rt.lin_dealloc(p, size, align);
+    if ((p & 0x80000000) !== 0) {
+      p = globalThis.__rt.from_handle(p);
+    } else if (p >= globalThis.__rt._ADDR_BASE) {
+      const base = (p & ~4095) >>> 0;
+      const resolved = globalThis.__rt._addrToBuf.get(base);
+      if (resolved !== undefined) {
+        globalThis.__rt._addrToBuf.delete(base);
+        p = { buf: resolved, off: p - base };
+      } else {
+        return;
+      }
+    } else {
+      return globalThis.__rt.lin_dealloc(p, size, align);
+    }
   }
   const buf = p === null || typeof p !== "object" ? null : p.buf;
-  if (buf instanceof Uint8Array) {
-    return globalThis.__rt.lin_dealloc(p.off, size, align);
+  if (buf !== null && ArrayBuffer.isView(buf) && globalThis.__rt.U8 && buf.buffer === globalThis.__rt.U8.buffer) {
+    return globalThis.__rt.lin_dealloc((p.off * buf.BYTES_PER_ELEMENT) >>> 0, size, align);
   }
   const block = buf === null ? undefined : globalThis.__rt._blocks.get(buf);
-  if (block === undefined) {
-    throw new Error(
-      "rustc_codegen_js: this pointer does not name a live heap block, so it " +
-        "cannot be deallocated",
-    );
+  if (block !== undefined) {
+    globalThis.__rt._blocks.delete(buf);
+    globalThis.__rt._freed.add(buf);
+    buf.length = 0;
+    if (block.linear !== undefined) {
+      globalThis.__rt.lin_dealloc(block.linear, size, align);
+    }
+    return;
   }
-  globalThis.__rt._blocks.delete(buf);
-  globalThis.__rt._freed.add(buf);
-  buf.length = 0;
-  if (block.linear !== undefined) {
-    globalThis.__rt.lin_dealloc(block.linear, size, align);
+  if (Array.isArray(buf) && !globalThis.__rt._freed.has(buf)) {
+    if (globalThis.__rt._dangling_of.has(buf)) return;
+    globalThis.__rt._freed.add(buf);
+    buf.length = 0;
+    return;
   }
+  throw new Error(
+    "rustc_codegen_js: this pointer does not name a live heap block, so it " +
+      "cannot be deallocated",
+  );
 };
 
 // realloc(ptr, size, align, new_size): `__rust_realloc`, in place.
@@ -268,15 +287,28 @@ globalThis.__rt.realloc = (p, size, align, new_size) => {
     p = p.ptr;
   }
   if (typeof p === "number") {
-    if ((p & 0x80000000) !== 0) p = globalThis.__rt.from_handle(p);
-    else return globalThis.__rt.lin_realloc(p, size, align, new_size);
+    if ((p & 0x80000000) !== 0) {
+      p = globalThis.__rt.from_handle(p);
+    } else if (p >= globalThis.__rt._ADDR_BASE) {
+      const base = (p & ~4095) >>> 0;
+      const resolved = globalThis.__rt._addrToBuf.get(base);
+      if (resolved !== undefined) p = { buf: resolved, off: p - base };
+      else return globalThis.__rt.lin_realloc(p, size, align, new_size);
+    } else {
+      return globalThis.__rt.lin_realloc(p, size, align, new_size);
+    }
   }
   const buf = p === null || typeof p !== "object" ? null : p.buf;
-  if (buf instanceof Uint8Array) {
-    return globalThis.__rt.lin_realloc(p.off, size, align, new_size);
+  if (buf !== null && ArrayBuffer.isView(buf) && globalThis.__rt.U8 && buf.buffer === globalThis.__rt.U8.buffer) {
+    return globalThis.__rt.lin_realloc((p.off * buf.BYTES_PER_ELEMENT) >>> 0, size, align, new_size);
   }
   const block = buf === null ? undefined : globalThis.__rt._heap_block(buf);
   if (block === undefined) {
+    if (Array.isArray(buf) && !globalThis.__rt._freed.has(buf)) {
+      const es = size > 0 && buf.length > 0 ? size / buf.length : 1;
+      buf.length = es > 0 ? new_size / es : new_size;
+      return { buf, off: p.off };
+    }
     throw new Error(
       "rustc_codegen_js: this pointer does not name a live heap block, so it " +
         "cannot be reallocated",
@@ -296,6 +328,157 @@ globalThis.__rt.realloc = (p, size, align, new_size) => {
   block.bytes = new_size;
   buf.length = new_size / block.es;
   return { buf, off: p.off };
+};
+
+// ---------------------------------------------------------------------------
+// JS-native Vec / RawVec storage (`rcgjs.vec.*` markers)
+// ---------------------------------------------------------------------------
+
+globalThis.__rt.vec_ptr = (p) =>
+  typeof p === "number" && p > 0 && p < 4096 ? globalThis.__rt._dangling(p) : p;
+
+globalThis.__rt.vec_alloc = (cap) => ({ buf: new Array(cap), off: 0 });
+
+globalThis.__rt.vec_alloc_zeroed = (cap, mk) => {
+  const a = new Array(cap);
+  if (typeof mk === "function") {
+    for (let i = 0; i < cap; i++) a[i] = mk();
+  } else if (mk === null || mk === undefined) {
+    throw new Error(
+      "rustc_codegen_js: a zeroed Vec cannot be allocated because this backend cannot spell a zero element",
+    );
+  } else {
+    a.fill(mk);
+  }
+  return { buf: a, off: 0 };
+};
+
+globalThis.__rt.vec_realloc = (p, old_cap, new_cap, elem_size, align) => {
+  if (old_cap === 0) return { buf: new Array(new_cap), off: 0 };
+  if (typeof p === "number") {
+    if ((p & 0x80000000) !== 0) {
+      p = globalThis.__rt.from_handle(p);
+    } else if (p >= globalThis.__rt._ADDR_BASE) {
+      const base = (p & ~4095) >>> 0;
+      const b = globalThis.__rt._addrToBuf.get(base);
+      if (b !== undefined) p = { buf: b, off: ((p - base) / (elem_size || 1)) | 0 };
+    } else if (p >= 4096) {
+      return globalThis.__rt.lin_realloc(p, old_cap * elem_size, align, new_cap * elem_size);
+    } else {
+      return { buf: new Array(new_cap), off: 0 };
+    }
+  }
+  if (p === null || typeof p !== "object" || p.buf === undefined) {
+    return { buf: new Array(new_cap), off: 0 };
+  }
+  if (globalThis.__rt._dangling_of.has(p.buf)) {
+    return { buf: new Array(new_cap), off: 0 };
+  }
+  if (ArrayBuffer.isView(p.buf) && globalThis.__rt.U8 && p.buf.buffer === globalThis.__rt.U8.buffer) {
+    const addr = (p.off * p.buf.BYTES_PER_ELEMENT) >>> 0;
+    const next = globalThis.__rt.lin_realloc(addr, old_cap * elem_size, align, new_cap * elem_size);
+    return { buf: globalThis.__rt.U8, off: next };
+  }
+  const blk = globalThis.__rt._blocks.get(p.buf);
+  if (blk !== undefined) {
+    if (blk.linear !== undefined) {
+      globalThis.__rt._blocks.delete(p.buf);
+      p.buf.length = 0;
+      return globalThis.__rt.lin_realloc(blk.linear, old_cap * elem_size, align, new_cap * elem_size);
+    }
+    blk.bytes = new_cap * elem_size;
+    blk.es = elem_size;
+    blk.fresh = false;
+  }
+  p.buf.length = new_cap;
+  return { buf: p.buf, off: p.off };
+};
+
+globalThis.__rt.vec_dealloc = (p, cap, elem_size, align) => {
+  if (cap === 0) return;
+  if (typeof p === "number") {
+    if ((p & 0x80000000) !== 0) {
+      p = globalThis.__rt.from_handle(p);
+    } else if (p >= globalThis.__rt._ADDR_BASE) {
+      const base = (p & ~4095) >>> 0;
+      const b = globalThis.__rt._addrToBuf.get(base);
+      if (b !== undefined) {
+        globalThis.__rt._addrToBuf.delete(base);
+        p = { buf: b, off: 0 };
+      } else {
+        return;
+      }
+    } else if (p >= 4096) {
+      return globalThis.__rt.lin_dealloc(p, cap * elem_size, align);
+    } else {
+      return;
+    }
+  }
+  if (p === null || typeof p !== "object" || p.buf === undefined) return;
+  if (ArrayBuffer.isView(p.buf) && globalThis.__rt.U8 && p.buf.buffer === globalThis.__rt.U8.buffer) {
+    return globalThis.__rt.lin_dealloc((p.off * p.buf.BYTES_PER_ELEMENT) >>> 0, cap * elem_size, align);
+  }
+  if (globalThis.__rt._dangling_of.has(p.buf)) return;
+  const blk = globalThis.__rt._blocks.get(p.buf);
+  if (blk !== undefined) {
+    globalThis.__rt._blocks.delete(p.buf);
+    globalThis.__rt._freed.add(p.buf);
+    if (blk.linear !== undefined) {
+      globalThis.__rt.lin_dealloc(blk.linear, cap * elem_size, align);
+    }
+  }
+  if (Array.isArray(p.buf)) p.buf.length = 0;
+};
+
+globalThis.__rt.vec_from_raw = (p, cap, elem_size, kind) => {
+  if (typeof p === "number") {
+    if ((p & 0x80000000) !== 0) return globalThis.__rt.from_handle(p);
+    if (p >= globalThis.__rt._ADDR_BASE) {
+      const base = (p & ~4095) >>> 0;
+      const b = globalThis.__rt._addrToBuf.get(base);
+      if (b !== undefined) {
+        return { buf: b, off: elem_size > 0 ? ((p - base) / elem_size) | 0 : 0 };
+      }
+    }
+    if (cap === 0 || p < 4096) {
+      return globalThis.__rt._dangling(p > 0 && p < 4096 ? p : 1);
+    }
+    const a = new Array(cap);
+    const rt = globalThis.__rt;
+    const dv = rt.DV;
+    const stride = elem_size || 1;
+    for (let i = 0; i < cap; i++) {
+      const o = (p + i * stride) >>> 0;
+      if (kind === "u8" || !kind) a[i] = rt.U8[o];
+      else if (kind === "i8") a[i] = dv.getInt8(o);
+      else if (kind === "bool") a[i] = rt.U8[o] !== 0;
+      else if (kind === "u16") a[i] = dv.getUint16(o, true);
+      else if (kind === "i16") a[i] = dv.getInt16(o, true);
+      else if (kind === "u32") a[i] = dv.getUint32(o, true);
+      else if (kind === "i32") a[i] = dv.getInt32(o, true);
+      else if (kind === "f32") a[i] = dv.getFloat32(o, true);
+      else if (kind === "f64") a[i] = dv.getFloat64(o, true);
+      else if (kind === "u64") a[i] = dv.getBigUint64(o, true);
+      else if (kind === "i64") a[i] = dv.getBigInt64(o, true);
+      else a[i] = rt.U8[o];
+    }
+    if (rt.lin_is_live(p)) rt.lin_dealloc(p, cap * stride, 1);
+    return { buf: a, off: 0 };
+  }
+  if (p !== null && typeof p === "object" && p.buf !== undefined) {
+    if (ArrayBuffer.isView(p.buf) && globalThis.__rt.U8 && p.buf.buffer === globalThis.__rt.U8.buffer) {
+      const addr = (p.off * p.buf.BYTES_PER_ELEMENT) >>> 0;
+      return globalThis.__rt.vec_from_raw(addr, cap, elem_size, kind);
+    }
+    return p;
+  }
+  return p;
+};
+
+globalThis.__rt.vec_clear_slot = (p) => {
+  if (p !== null && typeof p === "object" && Array.isArray(p.buf)) {
+    p.buf[p.off] = undefined;
+  }
 };
 
 // alloc_error(size, align): `__rust_alloc_error_handler`. Diverging, and there

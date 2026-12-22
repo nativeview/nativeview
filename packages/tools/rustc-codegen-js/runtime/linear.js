@@ -631,6 +631,21 @@
         block.fresh = false;
         return (addr + (p.off | 0)) >>> 0;
       }
+    } else if (Array.isArray(p.buf) && !globalThis.__rt._dangling_of.has(p.buf)) {
+      // JS-native `Vec<u8>` buffer promoted on demand when cast to a byte-backed pointer.
+      const len = p.buf.length;
+      const addr = linAlloc(len, align);
+      const bytes = globalThis.__rt.U8;
+      for (let i = 0; i < len; i++) {
+        const v = p.buf[i];
+        if (typeof v === "number") {
+          bytes[addr + i] = v & 0xff;
+        } else if (v !== undefined) {
+          linObjs.set((addr + i) >>> 0, v);
+        }
+      }
+      globalThis.__rt._blocks.set(p.buf, { bytes: len, es: 1, fresh: false, zeroed: false, linear: addr });
+      return (addr + (p.off | 0)) >>> 0;
     }
     return handleOf(p);
   };
@@ -696,7 +711,8 @@
     lin_obj_get: linObjGet, lin_obj_set: linObjSet, from_handle_slot: fromHandleSlot,
     lin_load_fat: linLoadFat, lin_store_fat: linStoreFat, try_linear: tryLinear,
     sp: HEAP_BASE, lin_init: init, lin_alloc: linAlloc, lin_alloc_zeroed: linAllocZeroed,
-    lin_realloc: linRealloc, lin_dealloc: linDealloc, lin_static: linStatic, _ls: [],
+    lin_realloc: linRealloc, lin_dealloc: linDealloc, lin_is_live: (addr) => live.has(addr >>> 0),
+    lin_static: linStatic, _ls: [],
     lin_copy: linCopy, lin_write_bytes: linWriteBytes, lin_compare_bytes: linCompareBytes,
     lin_eq: linEq, lin_slot: linSlot, lin_slice: linSlice,
     lin_store_slice: linStoreSlice, lin_load_slice: linLoadSlice, lin_load_str: linLoadStr,

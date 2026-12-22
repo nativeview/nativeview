@@ -342,4 +342,48 @@ function loadRuntime() {
   assert.equal(w.encodeToWasm(optDesc, undefined)[0], 4);
 }
 
+// 7. Slice 2C: vec_from_raw with wbg linear bytes + __rt.dealloc with synthetic _ADDR_BASE.
+{
+  const ctx = loadRuntime();
+  const rt = ctx.__rt;
+  const w = rt._wbg;
+
+  // wbg writeString / writeBytes -> linear address -> vec_from_raw -> Object-model JS Array.
+  const [linPtr, linLen] = w.writeString("hello-vec");
+  assert.ok(rt.lin_is_live(linPtr));
+  const vecSlot = rt.vec_from_raw(linPtr, linLen, 1, "u8");
+  assert.ok(!rt.lin_is_live(linPtr), "vec_from_raw must free consumed linear buffer");
+  assert.ok(Array.isArray(vecSlot.buf));
+  assert.equal(rt.bytes_str(vecSlot.buf, vecSlot.off, linLen), "hello-vec");
+
+  // Multi-byte scalar Vec<u32> from wbg linear memory.
+  const u32Ptr = rt.lin_alloc(12, 4);
+  rt.DV.setUint32(u32Ptr, 111, true);
+  rt.DV.setUint32(u32Ptr + 4, 222, true);
+  rt.DV.setUint32(u32Ptr + 8, 333, true);
+  const u32Slot = rt.vec_from_raw(u32Ptr, 3, 4, "u32");
+  assert.ok(!rt.lin_is_live(u32Ptr));
+  assert.deepEqual(u32Slot.buf, [111, 222, 333]);
+
+  // Synthetic _ADDR_BASE pointer returned to JS and freed via __rt.dealloc (__wbindgen_free).
+  const allocSlot = rt.vec_alloc(4);
+  allocSlot.buf[0] = 10;
+  allocSlot.buf[1] = 20;
+  allocSlot.buf[2] = 30;
+  allocSlot.buf[3] = 40;
+  const synthAddr = rt.addr(allocSlot, 1);
+  assert.ok(synthAddr >= rt._ADDR_BASE);
+  assert.deepEqual([...w.readBytes(synthAddr, 4)], [10, 20, 30, 40]);
+  rt.dealloc(synthAddr, 4, 1);
+  assert.equal(allocSlot.buf.length, 0);
+
+  // vec_clear_slot clears popped JS Array slots.
+  const popSlot = rt.vec_alloc(2);
+  popSlot.buf[0] = { k: 1 };
+  popSlot.buf[1] = { k: 2 };
+  rt.vec_clear_slot({ buf: popSlot.buf, off: 1 });
+  assert.deepEqual(popSlot.buf[0], { k: 1 });
+  assert.equal(popSlot.buf[1], undefined);
+}
+
 console.log("wbg.test.mjs: all assertions passed");

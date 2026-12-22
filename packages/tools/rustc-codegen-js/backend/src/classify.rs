@@ -208,6 +208,25 @@ pub(crate) fn format_byteset_report(
             let _ = writeln!(out, "        -> {}", sample_desc.join(", "));
         }
     }
+    // Print top-15 highest-degree non-boundary hub types inside `ByteSet` (by number of
+    // `inline_parents` also in `ByteSet`) to pinpoint contagion hubs.
+    let mut hubs: Vec<(usize, TypeId)> = byte_set
+        .types
+        .iter()
+        .filter_map(|&id| {
+            let deg = inline_parents
+                .get(&id)
+                .map_or(0, |ps| ps.iter().filter(|p| byte_set.contains(**p)).count());
+            (deg > 0).then_some((deg, id))
+        })
+        .collect();
+    hubs.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    if !hubs.is_empty() {
+        let _ = writeln!(out, "  Top ByteSet hubs (by ByteSet parent count):");
+        for (i, (deg, id)) in hubs.iter().take(15).enumerate() {
+            let _ = writeln!(out, "    {:2}. [parents {:4}] {}", i + 1, deg, describe_type(table, *id, 2));
+        }
+    }
     out
 }
 

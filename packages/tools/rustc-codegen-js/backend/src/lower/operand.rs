@@ -125,28 +125,46 @@ pub(super) fn lower_const_standalone(
                     && let Some(TypeKind::Slice(elem)) = types.get(*pointee).map(|i| &i.kind)
                     && (byte_set.contains(*elem) || byte_set.contains(*pointee))
                 {
-                    let base = match &reloc.target {
+                    match &reloc.target {
                         IrRelocTarget::Alloc { bytes: inner_bytes, relocs: inner_relocs } => {
                             let align = types.get(*elem).map_or(4, |i| i.align.max(1));
-                            Some(emit_lin_static(
+                            let base = emit_lin_static(
                                 inner_bytes,
                                 align,
                                 inner_relocs,
                                 lin_statics.as_deref_mut(),
-                            ))
+                            );
+                            let addend =
+                                u32::from_le_bytes(bytes[0..4].try_into().unwrap_or([0; 4]));
+                            let len = u32::from_le_bytes(bytes[4..8].try_into().unwrap_or([0; 4]));
+                            let off = super::mem::addr_offset(base, addend);
+                            return jsast::object_of(vec![
+                                ("buf", jsast::member(jsast::id("__rt"), "U8")),
+                                ("off", off),
+                                ("len", jsast::num(f64::from(len))),
+                            ]);
                         }
-                        IrRelocTarget::Static(name) => Some(jsast::id(name.as_str())),
-                        _ => None,
-                    };
-                    if let Some(base) = base {
-                        let addend = u32::from_le_bytes(bytes[0..4].try_into().unwrap_or([0; 4]));
-                        let len = u32::from_le_bytes(bytes[4..8].try_into().unwrap_or([0; 4]));
-                        let off = super::mem::addr_offset(base, addend);
-                        return jsast::object_of(vec![
-                            ("buf", jsast::member(jsast::id("__rt"), "U8")),
-                            ("off", off),
-                            ("len", jsast::num(f64::from(len))),
-                        ]);
+                        IrRelocTarget::Static(name) => {
+                            let addend =
+                                u32::from_le_bytes(bytes[0..4].try_into().unwrap_or([0; 4]));
+                            let len = u32::from_le_bytes(bytes[4..8].try_into().unwrap_or([0; 4]));
+                            let kind = scalar_slot_kind(types, *elem);
+                            let mut args =
+                                vec![jsast::id(name.as_str()), jsast::num(f64::from(len))];
+                            if addend != 0 || kind.is_some_and(|k| k != "u8") {
+                                args.push(match kind {
+                                    Some(k) => jsast::string(k),
+                                    None => jsast::null(),
+                                });
+                            }
+                            if addend != 0 {
+                                let stride = types.get(*elem).map_or(1, |i| i.size.max(1));
+                                args.push(jsast::num(f64::from(addend / stride)));
+                                args.push(jsast::num(f64::from(addend)));
+                            }
+                            return jsast::rt_call("slice", args);
+                        }
+                        _ => {}
                     }
                 }
                 if let Some(decoded) =
