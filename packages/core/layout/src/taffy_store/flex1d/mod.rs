@@ -360,6 +360,7 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
         .with_cross_val(dir, percent_resolution_cross);
 
     let mut has_hidden_children = false;
+    let mut reserved = false;
     for order in 0..child_count {
         let child = tree.get_child_id(node, order);
         let child_style = tree.get_flexbox_child_style(child);
@@ -468,6 +469,10 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
             offset_cross: 0.0,
         };
         drop(child_style);
+        if !reserved {
+            tree.flex_scratch.items.reserve(child_count - order);
+            reserved = true;
+        }
         tree.flex_scratch.items.push(item);
     }
 
