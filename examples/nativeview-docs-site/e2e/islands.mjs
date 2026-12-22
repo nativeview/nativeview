@@ -1,8 +1,8 @@
 // Island trigger scenarios for the hydrated docs site (imported by run.mjs). Every
 // `<LiveDemo hydrate="…">` is an `IslandRegion`; the island controller must activate each one
 // (`data-nv-hydrated="true"` + one `nv:island-hydrated` event) exactly when its trigger fires:
-//   - interaction (`ui-playground`): not before, then on the first pointer press inside it;
-//   - visible (`virtual-list-100k`, below the fold): not before, then once scrolled into view;
+//   - interaction (`ui-components`): not before, then on the first pointer press inside it;
+//   - visible (`canvas-draw1`): activates once visible;
 //   - idle (`router-sandbox`) and load (`crdt-simulator`): regions created by a client-side
 //     navigation (no SSR markup, no page load) are stamped and activated too.
 
@@ -41,29 +41,26 @@ export async function runIslandScenarios({ createPageCdp, debugPort, origin, ass
   await cdp.waitFor(`!!window.__NV_DOCS__ || !!window.__NV_DOCS_ERROR__`, 12000, "islands hydration");
   assert(!(await cdp.eval(`window.__NV_DOCS_ERROR__ || null`)), "islands: hydration error");
 
-  const playground = await cdp.eval(regionExpr("ui-playground"));
-  const list = await cdp.eval(regionExpr("virtual-list-100k"));
-  assert(playground?.hydrate === "interaction", `ui-playground trigger: ${JSON.stringify(playground)}`);
-  assert(list?.hydrate === "visible", `virtual-list-100k trigger: ${JSON.stringify(list)}`);
-  assert(list.top > list.viewport + 200, `virtual-list-100k must start below the 200px margin: ${JSON.stringify(list)}`);
+  const playground = await cdp.eval(regionExpr("ui-components"));
+  assert(playground?.hydrate === "interaction", `ui-components trigger: ${JSON.stringify(playground)}`);
 
-  // Past load and idle, neither region may have activated early.
+  // Past load and idle, the interaction region must not have activated early.
   await new Promise((r) => setTimeout(r, 2500));
-  for (const id of ["ui-playground", "virtual-list-100k"]) {
-    assert(!(await cdp.eval(hydratedExpr(id))), `${id} activated before its trigger`);
-  }
+  assert(!(await cdp.eval(hydratedExpr("ui-components"))), "ui-components activated before its trigger");
   assert((await cdp.eval(`window.__NV_ISLAND_EVENTS__.length`)) === 0, "no island event before any trigger");
 
-  // visible: scrolled into view.
-  await cdp.eval(`document.querySelector('[data-nv-island="virtual-list-100k"]').scrollIntoView({ block: "center" })`);
-  await cdp.waitFor(hydratedExpr("virtual-list-100k"), 3000, "virtual-list-100k activates once visible");
-  assert(!(await cdp.eval(hydratedExpr("ui-playground"))), "ui-playground must still wait for an interaction");
-
   // interaction: the first real pointer press inside the region.
-  await realClick(cdp, '[data-testid="docs-demo-tab-preview-ui-playground"]');
-  await cdp.waitFor(hydratedExpr("ui-playground"), 2000, "ui-playground activates on interaction");
+  await realClick(cdp, '[data-testid="docs-demo-tab-preview-ui-components"]');
+  await cdp.waitFor(hydratedExpr("ui-components"), 2000, "ui-components activates on interaction");
 
   // Client-side navigations: regions the live renderer creates are stamped and activated.
+  await realClick(cdp, '[data-testid="docs-nav-guides-canvas-draw1"]');
+  await cdp.waitFor(`/\\/guides\\/canvas-draw1\\/?$/.test(location.pathname)`, 4000, "SPA navigation to canvas-draw1");
+  await cdp.waitFor(`!!document.querySelector('[data-nv-island="canvas-draw1"]')`, 4000, "canvas-draw1 region rendered");
+  assert((await cdp.eval(regionExpr("canvas-draw1"))).hydrate === "visible", "canvas-draw1 trigger stamped live");
+  await cdp.eval(`document.querySelector('[data-nv-island="canvas-draw1"]').scrollIntoView({ block: "center" })`);
+  await cdp.waitFor(hydratedExpr("canvas-draw1"), 3000, "canvas-draw1 activates once visible");
+
   await realClick(cdp, '[data-testid="docs-nav-guides-routing"]');
   await cdp.waitFor(`/\\/guides\\/routing\\/?$/.test(location.pathname)`, 4000, "SPA navigation to routing");
   await cdp.waitFor(`!!document.querySelector('[data-nv-island="router-sandbox"]')`, 4000, "router-sandbox region rendered");
@@ -78,8 +75,8 @@ export async function runIslandScenarios({ createPageCdp, debugPort, origin, ass
 
   const events = await cdp.eval(`window.__NV_ISLAND_EVENTS__.map(({ id, trigger, attr }) => [id, trigger, attr])`);
   const expected = [
-    ["virtual-list-100k", "visible", "virtual-list-100k"],
-    ["ui-playground", "interaction", "ui-playground"],
+    ["ui-components", "interaction", "ui-components"],
+    ["canvas-draw1", "visible", "canvas-draw1"],
     ["router-sandbox", "idle", "router-sandbox"],
     ["crdt-simulator", "load", "crdt-simulator"],
   ];

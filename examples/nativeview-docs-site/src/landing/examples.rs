@@ -25,7 +25,7 @@ struct PlaygroundCardSpec {
 }
 
 const PLAYGROUND_SPECS: &[PlaygroundCardSpec] = &[
-    PlaygroundCardSpec { id: "ui-playground", tab_label: "UI Kitchen Sink", title: "nativeview-ui Component Kitchen Sink", guide_route: "/docs/guides/ui-components", summary: "Interactive Button variants, Switch, Checkbox, Input, Tabs, Badge, and Toast notifications driven by nativeview_ui::Theme tokens.", badges: &["nativeview-ui", "WAI-ARIA", "Zero CSS"] },
+    PlaygroundCardSpec { id: "ui-components", tab_label: "UI components", title: "Project settings", guide_route: "/docs/guides/ui-components", summary: "A settings card with an input, switch, save toast, and delete confirmation dialog.", badges: &["nativeview-ui"] },
     PlaygroundCardSpec { id: "theme-studio", tab_label: "ThemeStudio", title: "ThemeStudio & nv1:... Preset Codes", guide_route: "/docs/guides/styling", summary: "Live OKLCH preset, radius, accent, density, and PresentationPolicy editor with WCAG 2.1 / APCA contrast verification and Rust/TOML export.", badges: &["UiProvider", "OKLCH", "WCAG / APCA"] },
     PlaygroundCardSpec { id: "headless-forms", tab_label: "Headless Forms", title: "Headless Form Primitives (nativeview-primitives)", guide_route: "/docs/guides/primitives", summary: "Unstyled compound Field, NumberField, PinInput, TagInput, Combobox, Dropzone, and SelectionArea primitives.", badges: &["nativeview-primitives", "24 Primitives", "WAI-ARIA"] },
     PlaygroundCardSpec { id: "module-context-menu", tab_label: "Context Menu", title: "ContextMenu (nv.context_menu + PresentationPolicy)", guide_route: "/docs/modules/context-menu", summary: "Switch PresentationPolicy between Custom, Adaptive, NativePopup, and Native on a declarative context menu with tri-state checkmarks and destructive actions.", badges: &["nv.context_menu", "PresentationPolicy", "Tri-State"] },
@@ -251,7 +251,7 @@ fn standalone_app_card(state: DocsState, base_path: &str, spec: &'static Standal
 pub fn ExamplesGalleryPage() -> impl View {
     let state = use_docs_state();
     let config = state.config();
-    let active_pg_id = LocalSignal::new("ui-playground");
+    let active_pg_id = LocalSignal::new("ui-components");
 
     let outer_style = TypedStyle::new()
         .width_pct(100.0)

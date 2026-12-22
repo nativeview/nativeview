@@ -254,7 +254,7 @@ fn docs_build_skip_wasm_emits_one_page_per_sitemap_route_plus_search_index() {
     assert!(docs_root_html.contains("href=\"/nativeview/docs/getting-started/quickstart\""));
     let guide_html = fs::read_to_string(out_dir.join("docs/guides/ui-components/index.html"))
         .expect("read docs/guides/ui-components/index.html");
-    assert!(guide_html.contains("<h1") && guide_html.contains("data-nv-island=\"ui-playground\""));
+    assert!(guide_html.contains("<h1") && guide_html.contains("data-nv-island=\"ui-components\""));
 
     let _ = fs::remove_dir_all(&out_dir);
 }

@@ -29,7 +29,7 @@ use headless_forms::{HEADLESS_FORMS_SOURCE, HeadlessFormsDemo};
 use native_controls::{NATIVE_CONTROLS_SOURCE, NativeControlsDemo};
 use router_sandbox::{ROUTER_SANDBOX_SOURCE, RouterSandboxDemo};
 use theme_studio::{THEME_STUDIO_SOURCE, ThemeStudioDemo};
-use ui::{UI_PLAYGROUND_SOURCE, UiPlaygroundDemo};
+use ui::{UI_COMPONENTS_SOURCE, UiComponentsDemo};
 use virtual_list::{VIRTUAL_LIST_SOURCE, VirtualList100kDemo};
 
 /// Build a fresh [`PlaygroundRegistry`] containing all interactive docs demos.
@@ -37,16 +37,12 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
     let mut reg = PlaygroundRegistry::new();
 
     reg.register(
-        PlaygroundMeta::new(
-            "ui-playground",
-            "nativeview-ui Interactive Component Kitchen Sink",
-            UI_PLAYGROUND_SOURCE,
-        )
-        .with_description(
-            "Live Button variants, Switch, Checkbox, Input, Badge, Tabs, and Toast notifications.",
-        )
-        .with_default_height(280),
-        UiPlaygroundDemo::new,
+        PlaygroundMeta::new("ui-components", "Project settings", UI_COMPONENTS_SOURCE)
+            .with_description(
+                "A settings card with an input, switch, save toast, and delete confirmation dialog.",
+            )
+            .with_default_height(320),
+        UiComponentsDemo::new,
     );
 
     reg.register(

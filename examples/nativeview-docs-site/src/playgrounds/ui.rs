@@ -1,324 +1,203 @@
-//! Interactive `"ui-playground"` demo exercising `nativeview-ui` Button, Switch, Checkbox, Input,
-//! Badge, Tabs, and Toast notifications inside `nativeview-docs`.
+//! Interactive `"ui-components"` demo: a small realistic settings card built with
+//! `nativeview-ui` (`Card`, `Input`, `Switch`, `Button`, `Dialog`, and `ToastProvider`).
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_reactive::Signal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
-    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Checkbox, CheckboxState, Input, Switch,
-    TabList, TabPanel, TabTrigger, TabsRoot, ToastOptions, ToastProvider, ToastVariant, use_theme,
-    use_toast,
+    Button, ButtonVariant, Card, Col, Dialog, Input, Row, Separator, Switch, ToastProvider,
+    use_theme, use_toast,
 };
 use nativeview_view::{Node, Text, View, component};
 
-pub const UI_PLAYGROUND_SOURCE: &str = r#"use nativeview_reactive::Signal;
-use nativeview_ui::{
-    Button, ButtonVariant, Checkbox, CheckboxState, Input, Switch, ToastOptions, use_toast,
-};
-use nativeview_view::{component, Text, View};
+pub const UI_COMPONENTS_SOURCE: &str = r#"use nativeview_reactive::Signal;
+use nativeview_ui::prelude::*;
+use nativeview_view::{View, component, view};
 
 #[component]
-pub fn UiPlaygroundDemo() -> impl View {
-    let clicks = Signal::new(0u32);
-    let high_perf = Signal::new(true);
-    let direct_ffi = Signal::new(true);
-    let name = Signal::new("Studio Surface".to_string());
+pub fn ProjectSettings() -> impl View {
+    let name = Signal::new(String::from("Ada"));
+    let notifications = Signal::new(true);
+    let confirm_delete = Signal::new(false);
     let toast = use_toast();
 
-    (
-        Button::new()
-            .variant(ButtonVariant::Primary)
-            .on_press(move |_| {
-                let next = clicks.get() + 1;
-                clicks.set(next);
-                toast.push(ToastOptions::new(format!("Frame committed ({next})")));
-            })
-            .children(Text(move || format!("Primary ({})", clicks.get()))),
-        Switch::new()
-            .checked(move || high_perf.get())
-            .label("Zero-Copy Pipeline")
-            .on_change(move |v| high_perf.set(v)),
-        Checkbox::new()
-            .checked(move || if direct_ffi.get() { CheckboxState::Checked } else { CheckboxState::Unchecked })
-            .label("Direct FFI")
-            .on_change(move |v| direct_ffi.set(v)),
-        Input::new().value(move || name.get()).on_change(move |v| { let _ = name.set_str(&v); }),
-    )
+    view! {
+        Card {
+            Col(gap: 16.0) {
+                Input(
+                    label: "Display name",
+                    value: move || name.get(),
+                    on_change: move |text| name.set(text),
+                )
+                Switch(
+                    label: "Email notifications",
+                    checked: move || notifications.get(),
+                    on_change: move |on| notifications.set(on),
+                )
+                Row(gap: 8.0) {
+                    Button(
+                        label: "Save",
+                        variant: ButtonVariant::Primary,
+                        on_press: move |()| {
+                            toast.success("Changes saved");
+                        },
+                    )
+                    Button(
+                        label: "Delete project",
+                        variant: ButtonVariant::Destructive,
+                        on_press: move |()| confirm_delete.set(true),
+                    )
+                }
+            }
+        }
+        Dialog(
+            open: move || confirm_delete.get(),
+            title: "Delete this project?",
+            description: "This removes all files and cannot be undone.",
+            on_open_change: move |next| confirm_delete.set(next),
+        ) {
+            Row(gap: 8.0) {
+                Button(
+                    label: "Cancel",
+                    variant: ButtonVariant::Secondary,
+                    on_press: move |()| confirm_delete.set(false),
+                )
+                Button(
+                    label: "Delete",
+                    variant: ButtonVariant::Destructive,
+                    on_press: move |()| {
+                        confirm_delete.set(false);
+                        toast.warning("Project deleted");
+                    },
+                )
+            }
+        }
+    }
 }"#;
 
 #[component]
-pub fn UiPlaygroundDemo() -> impl View {
+pub fn UiComponentsDemo() -> impl View {
     ToastProvider::new()
         .max_visible(3)
         .test_id("pg-ui-toast-viewport")
-        .children(UiPlaygroundInner::new())
+        .children(UiComponentsCard::new())
 }
 
 #[component]
-fn UiPlaygroundInner() -> impl View {
-    let press_count = Signal::new(0u32);
-    let zero_copy = Signal::new(true);
-    let direct_ffi = Signal::new(true);
-    let surface_name = Signal::new("Aether Surface".to_string());
-    let active_tab = Signal::new("controls".to_string());
+fn UiComponentsCard() -> impl View {
+    let name = Signal::new(String::from("Ada"));
+    let notifications = Signal::new(true);
+    let confirm_delete = Signal::new(false);
     let toast = use_toast();
 
     Node::new()
         .test_id("pg-ui-root")
-        .style(TypedStyle::col().width_pct(100.0).gap(14.0))
-        .child(
-            Node::new()
-                .style(
-                    TypedStyle::row()
-                        .width_pct(100.0)
-                        .justify(FlexJustify::SpaceBetween)
-                        .align(FlexAlign::Center)
-                        .flex_wrap(FlexWrap::Wrap)
-                        .gap(8.0),
-                )
-                .child(
-                    Node::new()
-                        .style(
-                            TypedStyle::row()
-                                .align(FlexAlign::Center)
-                                .gap(8.0)
-                                .flex_wrap(FlexWrap::Wrap),
-                        )
-                        .child(
-                            Badge::new(move || {
-                                if zero_copy.get() && direct_ffi.get() {
-                                    "Zero-Copy Active"
-                                } else if zero_copy.get() || direct_ffi.get() {
-                                    "Hybrid Mode"
-                                } else {
-                                    "Buffered Fallback"
-                                }
-                            })
-                            .test_id("pg-ui-status-badge")
-                            .variant(move || {
-                                if zero_copy.get() && direct_ffi.get() {
-                                    BadgeVariant::Success
-                                } else if zero_copy.get() || direct_ffi.get() {
-                                    BadgeVariant::Accent
-                                } else {
-                                    BadgeVariant::Warning
-                                }
-                            }),
-                        )
-                        .child(
-                            Badge::new(move || format!("Actions: {}", press_count.get()))
-                                .test_id("pg-ui-count-badge")
-                                .variant(BadgeVariant::Neutral),
-                        ),
-                )
-                .child(
-                    Text(move || format!("Target: {}", surface_name.get()))
-                        .test_id("pg-ui-surface-echo")
-                        .style(move || {
-                            TypedStyle::new()
-                                .font_size(12.0)
-                                .color(use_theme().text.secondary)
-                        }),
-                ),
+        .style(
+            TypedStyle::col()
+                .width_pct(100.0)
+                .align_items(FlexAlign::Center)
+                .justify_content(FlexJustify::Center)
+                .padding_y(16.0),
         )
         .child(
-            Node::new()
-                .style(
-                    TypedStyle::row()
+            Card::new()
+                .nv_style(
+                    TypedStyle::col()
                         .width_pct(100.0)
-                        .flex_wrap(FlexWrap::Wrap)
-                        .gap(8.0)
-                        .align(FlexAlign::Center),
+                        .max_width_px(420.0)
+                        .padding(20.0)
+                        .gap(16.0),
                 )
-                .child(
-                    Button::new()
-                        .test_id("pg-ui-btn-primary")
-                        .variant(ButtonVariant::Primary)
-                        .size(ButtonSize::Sm)
-                        .on_press(move |_| {
-                            let next = press_count.get() + 1;
-                            press_count.set(next);
-                            toast.push(
-                                ToastOptions::new(format!("Primary action #{next}"))
-                                    .with_description(format!(
-                                        "Dispatched to {}",
-                                        surface_name.get()
-                                    ))
-                                    .with_variant(ToastVariant::Success),
-                            );
-                        })
-                        .children(Text("Primary")),
-                )
-                .child(
-                    Button::new()
-                        .test_id("pg-ui-btn-secondary")
-                        .variant(ButtonVariant::Secondary)
-                        .size(ButtonSize::Sm)
-                        .on_press(move |_| press_count.update(|c| *c += 1))
-                        .children(Text("Secondary")),
-                )
-                .child(
-                    Button::new()
-                        .test_id("pg-ui-btn-outline")
-                        .variant(ButtonVariant::Outline)
-                        .size(ButtonSize::Sm)
-                        .on_press(move |_| press_count.update(|c| *c += 1))
-                        .children(Text("Outline")),
-                )
-                .child(
-                    Button::new()
-                        .test_id("pg-ui-btn-ghost")
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Sm)
-                        .on_press(move |_| press_count.update(|c| *c += 1))
-                        .children(Text("Ghost")),
-                )
-                .child(
-                    Button::new()
-                        .test_id("pg-ui-btn-destructive")
-                        .variant(ButtonVariant::Destructive)
-                        .size(ButtonSize::Sm)
-                        .on_press(move |_| {
-                            press_count.set(0);
-                            toast.push(
-                                ToastOptions::new("Action counter reset")
-                                    .with_variant(ToastVariant::Warning),
-                            );
-                        })
-                        .children(Text("Reset")),
-                ),
-        )
-        .child(
-            TabsRoot::new()
-                .test_id("pg-ui-tabs")
-                .id_prefix("pg-ui")
-                .value(move || Some(active_tab.get()))
-                .default_value("controls")
-                .on_change(move |v: String| {
-                    let _ = active_tab.set_str(&v);
-                })
                 .children((
-                    TabList::new()
-                        .accessibility_label("UI Playground sections")
+                    Col::new().gap(4.0).children((
+                        Text("Project settings").style(move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .font_size(theme.typography.body.size)
+                                .font_weight(600)
+                                .color(theme.text.primary)
+                        }),
+                        Text("Update your profile details and notification preferences.").style(
+                            move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(theme.typography.ui.size)
+                                    .color(theme.text.secondary)
+                            },
+                        ),
+                    )),
+                    Input::new()
+                        .test_id("pg-ui-input")
+                        .label("Display name")
+                        .placeholder("Enter a display name")
+                        .value(move || name.get())
+                        .on_change(move |v: String| {
+                            let _ = name.set_str(&v);
+                        }),
+                    Switch::new()
+                        .test_id("pg-ui-switch")
+                        .label("Email notifications")
+                        .checked(move || notifications.get())
+                        .on_change(move |v: bool| notifications.set(v)),
+                    Separator::new(),
+                    Row::new()
+                        .gap(8.0)
+                        .nv_style(
+                            TypedStyle::row()
+                                .width_pct(100.0)
+                                .justify_content(FlexJustify::SpaceBetween)
+                                .align_items(FlexAlign::Center)
+                                .flex_wrap(FlexWrap::Wrap)
+                                .gap(8.0),
+                        )
                         .children((
-                            TabTrigger::new("controls")
-                                .test_id("pg-ui-tab-controls")
-                                .children(Text("Toggles & Input")),
-                            TabTrigger::new("badges")
-                                .test_id("pg-ui-tab-badges")
-                                .children(Text("Semantic Badges")),
-                            TabTrigger::new("toasts")
-                                .test_id("pg-ui-tab-toasts")
-                                .children(Text("Live Toasts")),
+                            Button::new()
+                                .test_id("pg-ui-save")
+                                .label("Save")
+                                .variant(ButtonVariant::Primary)
+                                .on_press(move |()| {
+                                    toast.success("Changes saved");
+                                }),
+                            Button::new()
+                                .test_id("pg-ui-delete")
+                                .label("Delete project")
+                                .variant(ButtonVariant::Destructive)
+                                .on_press(move |()| confirm_delete.set(true)),
                         )),
-                    TabPanel::new("controls")
-                        .test_id("pg-ui-panel-controls")
-                        .children(move || {
-                            Node::new()
-                                .style(TypedStyle::col().width_pct(100.0).gap(10.0))
-                                .child(
-                                    Node::new()
-                                        .style(
-                                            TypedStyle::row()
-                                                .flex_wrap(FlexWrap::Wrap)
-                                                .gap(16.0)
-                                                .align(FlexAlign::Center),
-                                        )
-                                        .child(
-                                            Switch::new()
-                                                .test_id("pg-ui-switch")
-                                                .checked(move || zero_copy.get())
-                                                .label("Zero-Copy SceneView")
-                                                .on_change(move |v: bool| zero_copy.set(v)),
-                                        )
-                                        .child(
-                                            Checkbox::new()
-                                                .test_id("pg-ui-checkbox")
-                                                .checked(move || {
-                                                    if direct_ffi.get() {
-                                                        CheckboxState::Checked
-                                                    } else {
-                                                        CheckboxState::Unchecked
-                                                    }
-                                                })
-                                                .label("Direct Event FFI")
-                                                .on_change(move |v: bool| direct_ffi.set(v)),
-                                        ),
-                                )
-                                .child(
-                                    Input::new()
-                                        .test_id("pg-ui-input")
-                                        .label("Surface Label")
-                                        .placeholder("Enter a surface name...")
-                                        .helper_text(
-                                            "Updates the live header telemetry across all backends.",
-                                        )
-                                        .value(move || surface_name.get())
-                                        .on_change(move |v: String| {
-                                            let _ = surface_name.set_str(&v);
-                                        }),
-                                )
-                        }),
-                    TabPanel::new("badges")
-                        .test_id("pg-ui-panel-badges")
-                        .children(move || {
-                            Node::new()
-                                .style(
-                                    TypedStyle::row()
-                                        .flex_wrap(FlexWrap::Wrap)
-                                        .gap(8.0)
-                                        .align(FlexAlign::Center),
-                                )
-                                .child(Badge::new("Neutral").variant(BadgeVariant::Neutral))
-                                .child(Badge::new("Accent").variant(BadgeVariant::Accent))
-                                .child(Badge::new("Success").variant(BadgeVariant::Success))
-                                .child(Badge::new("Warning").variant(BadgeVariant::Warning))
-                                .child(Badge::new("Danger").variant(BadgeVariant::Danger))
-                        }),
-                    TabPanel::new("toasts")
-                        .test_id("pg-ui-panel-toasts")
-                        .children(move || {
-                            Node::new()
-                                .style(
-                                    TypedStyle::row()
-                                        .flex_wrap(FlexWrap::Wrap)
-                                        .gap(8.0)
-                                        .align(FlexAlign::Center),
-                                )
-                                .child(
-                                    Button::new()
-                                        .test_id("pg-ui-toast-success")
-                                        .variant(ButtonVariant::Primary)
-                                        .size(ButtonSize::Sm)
-                                        .on_press(move |_| {
-                                            toast.push(
-                                                ToastOptions::new("Snapshot saved")
-                                                    .with_description(
-                                                        "Binary NV_SIG1 archive written in 0.12ms.",
-                                                    )
-                                                    .with_variant(ToastVariant::Success),
-                                            );
-                                        })
-                                        .children(Text("Success Toast")),
-                                )
-                                .child(
-                                    Button::new()
-                                        .test_id("pg-ui-toast-danger")
-                                        .variant(ButtonVariant::Destructive)
-                                        .size(ButtonSize::Sm)
-                                        .on_press(move |_| {
-                                            toast.push(
-                                                ToastOptions::new("Checksum mismatch rejected")
-                                                    .with_description(
-                                                        "Corrupt frame quarantined safely.",
-                                                    )
-                                                    .with_variant(ToastVariant::Danger),
-                                            );
-                                        })
-                                        .children(Text("Assertive Alert")),
-                                )
-                        }),
                 )),
+        )
+        .child(
+            Dialog::new(move || confirm_delete.get())
+                .test_id("pg-ui-confirm-dialog")
+                .title("Delete this project?")
+                .description("This removes all files and cannot be undone.")
+                .previous_focus("pg-ui-delete")
+                .on_open_change(move |next: bool| confirm_delete.set(next))
+                .children(move || {
+                    Row::new()
+                        .gap(8.0)
+                        .nv_style(
+                            TypedStyle::row()
+                                .width_pct(100.0)
+                                .justify_content(FlexJustify::FlexEnd)
+                                .gap(8.0),
+                        )
+                        .children((
+                            Button::new()
+                                .test_id("pg-ui-confirm-cancel")
+                                .label("Cancel")
+                                .variant(ButtonVariant::Secondary)
+                                .on_press(move |()| confirm_delete.set(false)),
+                            Button::new()
+                                .test_id("pg-ui-confirm-delete")
+                                .label("Delete")
+                                .variant(ButtonVariant::Destructive)
+                                .on_press(move |()| {
+                                    confirm_delete.set(false);
+                                    toast.warning("Project deleted");
+                                }),
+                        ))
+                }),
         )
 }

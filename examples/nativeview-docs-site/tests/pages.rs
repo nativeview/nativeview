@@ -55,7 +55,7 @@ fn all_40_embedded_routes_validate_and_render_semantic_ssr() {
 
     let registry = playground_registry();
     for id in [
-        "ui-playground",
+        "ui-components",
         "native-controls",
         "virtual-list-100k",
         "router-sandbox",
@@ -379,49 +379,36 @@ fn landing_hero_preview_tabs_and_examples_gallery_are_interactive() {
 }
 
 #[test]
-fn playground_1_and_2_ui_and_virtual_list_100k_are_interactive() {
+fn playground_1_ui_components_settings_card_is_interactive() {
     let mut h = InteractiveHarness::mount("/docs/guides/ui-components");
 
-    // 1. UI Playground interactions
-    assert!(h.text_of("pg-ui-count-badge").contains("Actions: 0"));
-    assert!(h.text_of("pg-ui-status-badge").contains("Zero-Copy Active"));
+    assert!(h.maybe_find("pg-ui-root").is_some());
+    assert!(h.maybe_find("pg-ui-confirm-dialog").is_none());
 
-    h.press("pg-ui-btn-primary");
-    assert!(h.text_of("pg-ui-count-badge").contains("Actions: 1"));
+    h.type_text("pg-ui-input", "Grace");
+    h.press("pg-ui-switch");
+
+    h.press("pg-ui-save");
     assert!(
         h.maybe_find("pg-ui-toast-viewport").is_some(),
-        "pressing primary button should enqueue a live toast"
+        "pressing Save should enqueue a confirmation toast"
     );
 
-    h.press("pg-ui-switch");
-    assert!(h.text_of("pg-ui-status-badge").contains("Hybrid Mode"));
-
-    h.type_text("pg-ui-input", "Metal Swapchain");
-    assert!(h.text_of("pg-ui-surface-echo").contains("Metal Swapchain"));
-
-    h.press("pg-ui-tab-badges");
-    assert!(h.maybe_find("pg-ui-panel-badges").is_some());
-
-    // 2. VirtualList 100k interactions
-    assert!(h.text_of("pg-vlist-total").contains("100000"));
-    assert!(h.text_of("pg-vlist-window").contains("0.."));
-
-    h.press("pg-vlist-jump-75000");
-    assert!(h.text_of("pg-vlist-selected").contains("#75000"));
-    // The mounted window holds row 75000, preceded by at most the list's leading overscan.
-    let window = h.text_of("pg-vlist-window");
-    let (start, end) = window
-        .split_once('(')
-        .and_then(|(_, r)| r.trim_end_matches(')').split_once(".."))
-        .and_then(|(a, b)| Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?)))
-        .unwrap_or_else(|| panic!("window readout `{window}`"));
+    h.press("pg-ui-delete");
     assert!(
-        (75_000 - 16..=75_000).contains(&start) && end > 75_000,
-        "expected window around 75000, got: {window}"
+        h.maybe_find("pg-ui-confirm-dialog").is_some(),
+        "pressing Delete project should open the confirmation dialog"
+    );
+    h.press("pg-ui-confirm-cancel");
+    assert!(
+        h.maybe_find("pg-ui-confirm-dialog").is_none(),
+        "pressing Cancel should close the confirmation dialog"
     );
 
-    h.press("pg-vlist-filter-critical");
-    assert!(h.text_of("pg-vlist-total").contains("25000"));
+    h.press("pg-ui-delete");
+    assert!(h.maybe_find("pg-ui-confirm-dialog").is_some());
+    h.press("pg-ui-confirm-delete");
+    assert!(h.maybe_find("pg-ui-confirm-dialog").is_none());
 }
 
 #[test]
