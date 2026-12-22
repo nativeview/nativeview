@@ -10,6 +10,8 @@ order: 2
 
 Format detection inspects **magic bytes first**, then the filename extension, and finally a plain-text heuristic (sampling up to the first 4,096 bytes for UTF-16 BOMs or text without NUL bytes and at most 5% control characters):
 
+<LangTabs>
+
 ```rust
 use nativeview_document_extract::{detect_kind, detect_mime, DocumentKind};
 
@@ -25,6 +27,92 @@ fn main() {
     assert_eq!(detect_mime(pdf_kind, "upload.bin", b"%PDF-1.7\n"), "application/pdf");
 }
 ```
+
+```swift
+let extractor = DocumentExtractClient()
+
+// Magic bytes win even if the filename extension is misleading.
+let png: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0]
+let kind = try extractor.detectKind(name: "misnamed.txt", bytes: png)
+precondition(kind == .image)
+let mime = try extractor.detectMime(kind: kind, name: "misnamed.txt", bytes: png)
+precondition(mime == "image/png")
+
+let pdf = Array("%PDF-1.7\n".utf8)
+let pdfKind = try extractor.detectKind(name: "upload.bin", bytes: pdf)
+precondition(pdfKind == .pdf)
+let pdfMime = try extractor.detectMime(kind: pdfKind, name: "upload.bin", bytes: pdf)
+precondition(pdfMime == "application/pdf")
+```
+
+```kotlin
+DocumentExtractClient().use { extractor ->
+    // Magic bytes win even if the filename extension is misleading.
+    val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0)
+    val kind = extractor.detectKind("misnamed.txt", png)
+    check(kind == DocumentKind.Image)
+    check(extractor.detectMime(kind, "misnamed.txt", png) == "image/png")
+
+    val pdf = "%PDF-1.7\n".toByteArray(Charsets.UTF_8)
+    val pdfKind = extractor.detectKind("upload.bin", pdf)
+    check(pdfKind == DocumentKind.Pdf)
+    check(extractor.detectMime(pdfKind, "upload.bin", pdf) == "application/pdf")
+}
+```
+
+```dart
+final extractor = DocumentExtractClient();
+
+// Magic bytes win even if the filename extension is misleading.
+final png = Uint8List.fromList(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0]);
+final kind = extractor.detectKind('misnamed.txt', png);
+assert(kind == DocumentKind.image);
+assert(extractor.detectMime(kind, 'misnamed.txt', png) == 'image/png');
+
+final pdf = Uint8List.fromList(utf8.encode('%PDF-1.7\n'));
+final pdfKind = extractor.detectKind('upload.bin', pdf);
+assert(pdfKind == DocumentKind.pdf);
+assert(extractor.detectMime(pdfKind, 'upload.bin', pdf) == 'application/pdf');
+```
+
+```cpp
+nv::hybrid::DocumentExtractClient extractor;
+
+// Magic bytes win even if the filename extension is misleading.
+const std::vector<uint8_t> png = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0};
+auto kind = extractor.detect_kind("misnamed.txt", png);
+assert(kind && *kind == nv::hybrid::DocumentKind::Image);
+auto mime = extractor.detect_mime(*kind, "misnamed.txt", png);
+assert(mime && *mime == "image/png");
+
+const std::string pdf_raw = "%PDF-1.7\n";
+const std::vector<uint8_t> pdf(pdf_raw.begin(), pdf_raw.end());
+auto pdf_kind = extractor.detect_kind("upload.bin", pdf);
+assert(pdf_kind && *pdf_kind == nv::hybrid::DocumentKind::Pdf);
+auto pdf_mime = extractor.detect_mime(*pdf_kind, "upload.bin", pdf);
+assert(pdf_mime && *pdf_mime == "application/pdf");
+```
+
+```typescript
+const extractor = new DocumentExtractClient();
+
+// Magic bytes win even if the filename extension is misleading.
+const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
+const kind = extractor.detectKind('misnamed.txt', png);
+if (kind !== DocumentKind.Image) throw new Error('expected Image');
+if (extractor.detectMime(kind, 'misnamed.txt', png) !== 'image/png') {
+  throw new Error('expected image/png');
+}
+
+const pdf = new TextEncoder().encode('%PDF-1.7\n');
+const pdfKind = extractor.detectKind('upload.bin', pdf);
+if (pdfKind !== DocumentKind.Pdf) throw new Error('expected Pdf');
+if (extractor.detectMime(pdfKind, 'upload.bin', pdf) !== 'application/pdf') {
+  throw new Error('expected application/pdf');
+}
+```
+
+</LangTabs>
 
 Generic `.zip` archives that do not contain `word/document.xml` (or `[Content_Types].xml` + `word/`) and do not carry a `.docx` extension are classified as `DocumentKind::Unknown`.
 
@@ -78,6 +166,8 @@ All decompression and rasterization paths enforce hard caps so untrusted user up
 
 ## Implementing a Custom `DocumentOcrBackend`
 
+<LangOnly lang="rust">
+
 To plug in an external OCR engine (for example on Windows, Linux, Android, or Web), implement `DocumentOcrBackend` (`Send + Sync`) and pass it to `extract_bytes_with_ocr`. Returning `Err(ExtractError::UnsupportedFormat(_))` from `extract_pdf` lets the pure-Rust embedded PDF extractor handle text-based PDFs automatically:
 
 ```rust
@@ -128,3 +218,11 @@ fn main() -> Result<(), ExtractError> {
     Ok(())
 }
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Custom `DocumentOcrBackend` implementations are registered on the Rust host side. From Swift, Kotlin, Dart, C++, and TypeScript, enable or disable OCR and supply prioritized BCP-47 tags through `ExtractOptions` (`enableOcr` and `ocrLanguages`) when calling `DocumentExtractClient.extractBytes`, `extractBytesAsync`, or `extractFileAsync`.
+
+</LangOnly>

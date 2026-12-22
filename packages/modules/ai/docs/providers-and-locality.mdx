@@ -8,16 +8,125 @@ order: 2
 
 ## `AiLocality` Policies
 
-Every `AiGenerationRequest` and `SmartReplyRequest` carries an optional `locality: Option<AiLocality>`, and `AiRouter` accepts a default policy via `.with_locality(...)` or `AiRouter::local_only()`.
+Every `AiGenerationRequest` and `SmartReplyRequest` carries an optional `locality` field (`AiLocality`) that controls whether inference must stay on-device or may route to Private Cloud Compute or a remote model:
 
-When a request is routed, `AiRouter` resolves the effective locality as `request.locality.or(router.default_locality()).unwrap_or(AiLocality::PreferLocal)` and forwards that resolved value inside the request to each attempted provider:
-
-| Variant | Router Filtering & Ordering | Typical Use Case |
+| Variant | Filtering & Ordering | Typical Use Case |
 | --- | --- | --- |
-| `AiLocality::LocalOnly` | Skips any provider with `on_device == false`. Prompts never leave the device. | Sensitive text, private notes, strict offline mode. |
-| `AiLocality::PreferLocal` | Tries `on_device == true` providers before remote providers, falling back to remote if local providers are unavailable. | Default balanced mode for chat and drafting. |
-| `AiLocality::AllowRemote` | Keeps provider registration order; allows both remote / Private Cloud Compute and on-device providers. | Tasks where a cloud or Private Cloud Compute model is acceptable or preferred. |
-| `AiLocality::RemoteOnly` | Skips any provider with `supports_remote == false`. | Tasks requiring a larger remote or Private Cloud Compute model. |
+| `LocalOnly` | Requires `on_device == true`. Prompts never leave the device. | Sensitive text, private notes, strict offline mode. |
+| `PreferLocal` | Tries `on_device == true` providers first, falling back to remote if unavailable. | Default balanced mode for chat and drafting. |
+| `AllowRemote` | Keeps provider order; allows both remote / Private Cloud Compute and on-device providers. | Tasks where a cloud or Private Cloud Compute model is acceptable or preferred. |
+| `RemoteOnly` | Requires `supports_remote == true`. | Tasks requiring a larger remote or Private Cloud Compute model. |
+
+Check `capabilities()` before sending a request with an explicit `locality` constraint:
+
+<LangTabs>
+
+```rust
+use nativeview_ai::{AiGenerationRequest, AiLocality};
+
+fn main() {
+    let req = AiGenerationRequest::prompt("Summarize my private journal entry.")
+        .with_system_prompt("Keep all details brief.")
+        .with_locality(AiLocality::LocalOnly);
+
+    assert_eq!(req.locality, Some(AiLocality::LocalOnly));
+}
+```
+
+```swift
+let ai = AiClient()
+let caps = try ai.capabilities()
+guard caps.onDevice else { return }
+
+let response = try await ai.generateText(
+    AiGenerationRequest(
+        systemPrompt: "Keep all details brief.",
+        messages: [AiMessage(role: .user, content: "Summarize my private journal entry.")],
+        locality: .localOnly
+    )
+)
+```
+
+```kotlin
+val ai = AiClient()
+val caps = ai.capabilities()
+if (!caps.onDevice) return
+
+val response = ai.generateText(
+    AiGenerationRequest(
+        systemPrompt = "Keep all details brief.",
+        messages = listOf(
+            AiMessage(role = AiMessageRole.User, content = "Summarize my private journal entry.")
+        ),
+        locality = AiLocality.LocalOnly,
+    )
+)
+```
+
+```dart
+final ai = AiClient();
+final caps = ai.capabilities();
+if (!caps.onDevice) return;
+
+final response = await ai.generateText(
+  const AiGenerationRequest(
+    systemPrompt: 'Keep all details brief.',
+    messages: [
+      AiMessage(role: AiMessageRole.user, content: 'Summarize my private journal entry.'),
+    ],
+    locality: AiLocality.localOnly,
+  ),
+);
+```
+
+```cpp
+nv::hybrid::AiClient ai;
+auto caps = ai.capabilities();
+if (!caps || !caps->onDevice) return;
+
+nv::hybrid::AiGenerationRequest req{};
+req.systemPrompt = "Keep all details brief.";
+req.messages.push_back(nv::hybrid::AiMessage{
+    nv::hybrid::AiMessageRole::User,
+    "Summarize my private journal entry.",
+    std::nullopt,
+    std::nullopt,
+});
+req.locality = nv::hybrid::AiLocality::LocalOnly;
+
+(void)ai.generate_text(req, [](auto res) {
+  if (res) {
+    // Handle res->text
+  }
+});
+```
+
+```typescript
+const ai = new AiClient();
+const caps = ai.capabilities();
+if (!caps.onDevice) return;
+
+const response = await ai.generateText({
+  systemPrompt: 'Keep all details brief.',
+  messages: [
+    {
+      role: AiMessageRole.User,
+      content: 'Summarize my private journal entry.',
+      sender: null,
+      timestampMs: null,
+    },
+  ],
+  maxTokens: null,
+  temperature: null,
+  locality: AiLocality.LocalOnly,
+});
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+In Rust, `AiRouter` also accepts a default policy via `.with_locality(...)` or `AiRouter::local_only()`. When routing, it resolves `request.locality.or(router.default_locality()).unwrap_or(AiLocality::PreferLocal)` and forwards that value to each attempted provider:
 
 ```rust
 use nativeview_ai::{AiCapabilities, AiLocality, AiProvider, AiRouter, FnAiProvider};
@@ -46,28 +155,32 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Apple `FoundationModels` & Private Cloud Compute
 
 On Apple platforms (`NativeViewAiApple`), `AppleAiHost` bridges `FoundationModels` and honors the forwarded `AiLocality`:
 
 - **`LocalOnly`**: uses `SystemLanguageModel.default` strictly on-device and never invokes Private Cloud Compute.
-- **`PreferLocal`** (or `None`): uses `SystemLanguageModel.default` when available; on macOS 27 / iOS 27 / visionOS 27+, falls back to `PrivateCloudComputeLanguageModel` when available.
+- **`PreferLocal`** (or omitted): uses `SystemLanguageModel.default` when available; on macOS 27 / iOS 27 / visionOS 27+, falls back to `PrivateCloudComputeLanguageModel` when available.
 - **`AllowRemote`**: uses `PrivateCloudComputeLanguageModel` on OS 27+ when available, falling back to `SystemLanguageModel.default`.
 - **`RemoteOnly`**: requires `PrivateCloudComputeLanguageModel` on OS 27+ and reports unavailable if it is not ready.
 
 `AppleAiHost.capabilities()` sets `supports_remote = true` dynamically when `PrivateCloudComputeLanguageModel().isAvailable` is true on OS 27+.
 
 <Callout kind="info" title="On-Device-Only Platform Hosts">
-`AndroidAiHost`, `WebAiHost`, `OfflineModelProvider`, and `HeuristicSmartReplyProvider` report `supports_remote = false`. When a request specifies `AiLocality::RemoteOnly`, `AiRouter` skips them automatically and the native hosts reject direct `RemoteOnly` calls with `Unsupported`.
+`AndroidAiHost`, `WebAiHost`, `OfflineModelProvider`, and `HeuristicSmartReplyProvider` report `supports_remote = false`. When a request specifies `RemoteOnly`, `AiRouter` skips them automatically and the native hosts reject direct `RemoteOnly` calls with `Unsupported`.
 </Callout>
 
 ## Cloud & Local HTTP LLMs (`GenAiProvider`)
 
-Cloud and local HTTP models come from the separate `nativeview-ai-genai` crate (non-`wasm32` targets), so apps that only use on-device engines never build an HTTP/JSON client. Its `GenAiProvider` implements `AiProvider` over `genai::Client`:
+Cloud and local HTTP models come from the separate `nativeview-ai-genai` Rust crate (non-`wasm32` targets), so apps that only use on-device engines never build an HTTP/JSON client. Its `GenAiProvider` implements `AiProvider` over `genai::Client`:
 
 - **Cloud models (`GenAiProvider::new`)**: resolves OpenAI, Anthropic, Gemini, DeepSeek, Groq, and xAI models via standard API key environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, etc.). Reports `on_device = false`, `supports_remote = true`.
 - **Local Ollama (`GenAiProvider::ollama`)**: targets `http://localhost:11434/v1/` and detects loopback URLs, reporting `on_device = true`, `supports_remote = false`.
 - **OpenAI-compatible servers (`GenAiProvider::openai_compatible`)**: works with local servers (LM Studio, local vLLM) as well as remote gateways (OpenRouter, Together). Loopback URLs report `on_device = true, supports_remote = false`; remote URLs report `on_device = false, supports_remote = true`.
+
+<LangOnly lang="rust">
 
 ```toml
 [dependencies]
@@ -77,9 +190,19 @@ nativeview-ai-genai = "0.1"
 
 Add a `GenAiProvider` to an `AiRouter` with `.with_provider(GenAiProvider::ollama("llama3.2"))`; `AiLocality` policies then skip or select it like any other provider.
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+When your host binary registers a Rust `GenAiProvider` (or when you register a custom `AiProvider` on `NvServiceRegistry`), `AiClient` routes `generateText` and `suggestReplies` requests to it automatically without changing client code.
+
+</LangOnly>
+
 ## Offline On-Device Models (`OfflineModelProvider`)
 
 `OfflineModelProvider` pairs a local `OfflineModelSpec` (model binary path, tokenizer path, context window) with any `OfflineModelRuntime` implementation (such as ExecuTorch, llama.cpp, or ONNX Runtime). It always reports `on_device = true` and `supports_remote = false`, and reports `AiAvailability::Downloadable` while model files are missing on disk.
+
+<LangOnly lang="rust">
 
 ```rust
 use std::path::PathBuf;
@@ -128,3 +251,11 @@ fn main() {
     assert!(!provider.capabilities().supports_remote);
 }
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+`OfflineModelRuntime` and `OfflineModelProvider` are Rust-side host traits. To expose a custom local runtime directly in Swift, Kotlin, Dart, C++, or TypeScript, implement the generated `AiProvider` interface and register it with `NvServiceRegistry` so `AiClient` calls resolve to your model.
+
+</LangOnly>

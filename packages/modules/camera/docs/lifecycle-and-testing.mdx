@@ -8,6 +8,10 @@ order: 7
 
 ## Subscribing to Camera Events
 
+The camera service emits eight typed events: `deviceListChanged`, `sessionStateChanged`, `interrupted`, `thermalStateChanged`, `recordingProgress`, `error`, `videoEffectsChanged`, and `barcodeDetected`.
+
+<LangOnly lang="rust">
+
 Use `use_direct_event` (for host-wide events) and `use_direct_session_event` (filtered to your active `session_id`) inside a `view!` component, and decode payloads with `CameraEvent::read_direct` or the per-event decoders:
 
 ```rust,ignore
@@ -55,6 +59,14 @@ pub fn subscribe_camera_events(session_id: LocalSignal<u32>) {
 }
 ```
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Subscribe to these events directly on `CameraClient` (via its generated event stream or listener APIs in Swift, Kotlin, Dart, C++, and TypeScript) and filter per-session events by the `sessionId` returned from `openSession`.
+
+</LangOnly>
+
 ## Error Codes (`CameraErrorCode`)
 
 | Code | Variant | Suggested Handling |
@@ -73,6 +85,8 @@ pub fn subscribe_camera_events(session_id: LocalSignal<u32>) {
 | :--- | :--- | :--- |
 | `InterruptionStateMachine` | `CameraInterruptionReason` (`Backgrounded`, `InUseByAnotherClient`, `AudioDeviceInUse`, `SystemPressure`, `DeviceDisconnected`) | Tracks active preview/recording state across OS interruptions and returns pause, resume, or release actions |
 | `ThermalDegradationPolicy` | `CameraThermalState` (`Nominal`, `Fair`, `Serious`, `Critical`) | Maps thermal pressure to a target FPS cap, HDR/multi-cam disable flags, and recording pause decisions |
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_camera::{
@@ -97,9 +111,13 @@ assert_eq!(action.max_fps, 30.0);
 assert!(action.disable_hdr && action.disable_multi_cam);
 ```
 
-## Testing Without Hardware (`MemoryCameraBackend`)
+</LangOnly>
 
-`MemoryCameraBackend` implements the camera backend in memory with virtual back and front devices, formats, photo/snapshot/video recording simulation, and video-effects state, so app logic and UI flows can be tested in CI without a physical camera:
+## Testing Without Hardware
+
+Exercise the complete session lifecycle (capabilities, device discovery, session open, snapshot, pausable video recording, close, and permission checks) without physical camera hardware:
+
+<LangTabs>
 
 ```rust
 use nativeview_camera::{
@@ -162,4 +180,241 @@ assert_eq!(
 );
 ```
 
+```swift
+let camera = CameraClient()
+let caps = try camera.capabilities()
+guard caps.hasCamera, let device = try camera.listDevices().first else { return }
+
+let sid = try await camera.openSession(
+    CameraSessionConfig(
+        deviceId: device.id,
+        position: .back,
+        lensKind: .wide,
+        formatId: nil,
+        constraints: [],
+        enablePhoto: false,
+        enableVideo: true,
+        enableAudio: false,
+        enableFrameProcessor: false,
+        targetFps: 30,
+        zoom: 1,
+        torch: .off,
+        stabilization: .off,
+        active: true,
+        enableHdr: false,
+        enableMultiCam: false,
+        photoQualityPrioritization: .balanced,
+        maxPhotoDimensions: nil,
+        barcodeScan: BarcodeScanConfig(enabled: false, formats: [], throttleMs: 0)
+    )
+)
+
+let snap = try await camera.takeSnapshot(
+    sessionId: sid,
+    opts: SnapshotOptions(quality: 85, outputPath: nil, format: .jpeg)
+)
+precondition(snap.width > 0)
+
+try await camera.startRecording(
+    sessionId: sid,
+    opts: RecordingOptions(
+        outputPath: "/tmp/test-clip.mp4",
+        enableAudio: false,
+        maxDurationMs: 10_000,
+        maxFileSizeBytes: 0,
+        videoBitrateBps: 4_000_000
+    )
+)
+try camera.pauseRecording(sid)
+try camera.resumeRecording(sid)
+let video = try await camera.stopRecording(sid)
+precondition(video.filePath == "/tmp/test-clip.mp4")
+try camera.closeSession(sid)
+
+let perm = try camera.checkPermission(false)
+```
+
+```kotlin
+CameraClient().use { camera ->
+    val caps = camera.capabilities()
+    val device = camera.listDevices().firstOrNull() ?: return
+    if (!caps.hasCamera) return
+
+    val sid = camera.openSession(
+        CameraSessionConfig(deviceId = device.id, enableVideo = true, active = true)
+    )
+    val snap = camera.takeSnapshot(
+        sid,
+        SnapshotOptions(quality = 85, outputPath = null, format = PhotoCaptureFormat.Jpeg),
+    )
+    check(snap.width > 0)
+
+    camera.startRecording(
+        sid,
+        RecordingOptions(
+            outputPath = "/tmp/test-clip.mp4",
+            enableAudio = false,
+            maxDurationMs = 10_000L,
+            maxFileSizeBytes = 0L,
+            videoBitrateBps = 4_000_000,
+        ),
+    )
+    camera.pauseRecording(sid)
+    camera.resumeRecording(sid)
+    val video = camera.stopRecording(sid)
+    check(video.filePath == "/tmp/test-clip.mp4")
+    camera.closeSession(sid)
+
+    val perm = camera.checkPermission(false)
+}
+```
+
+```dart
+final camera = CameraClient();
+final caps = camera.capabilities();
+final devices = camera.listDevices();
+if (!caps.hasCamera || devices.isEmpty) return;
+
+final sid = await camera.openSession(
+  CameraSessionConfig(
+    deviceId: devices.first.id,
+    position: CameraPosition.back,
+    lensKind: CameraLensKind.wide,
+    formatId: null,
+    constraints: const <CameraConstraint>[],
+    enablePhoto: false,
+    enableVideo: true,
+    enableAudio: false,
+    enableFrameProcessor: false,
+    targetFps: 30.0,
+    zoom: 1.0,
+    torch: CameraTorchMode.off,
+    stabilization: CameraStabilizationMode.off,
+    active: true,
+    enableHdr: false,
+    enableMultiCam: false,
+    photoQualityPrioritization: CameraPhotoQualityPrioritization.balanced,
+    maxPhotoDimensions: null,
+    barcodeScan: const BarcodeScanConfig(enabled: false, formats: <BarcodeFormat>[], throttleMs: 0),
+  ),
+);
+
+final snap = await camera.takeSnapshot(
+  sid,
+  const SnapshotOptions(quality: 85, outputPath: null, format: PhotoCaptureFormat.jpeg),
+);
+assert(snap.width > 0);
+
+await camera.startRecording(
+  sid,
+  const RecordingOptions(
+    outputPath: '/tmp/test-clip.mp4',
+    enableAudio: false,
+    maxDurationMs: 10000,
+    maxFileSizeBytes: 0,
+    videoBitrateBps: 4000000,
+  ),
+);
+camera.pauseRecording(sid);
+camera.resumeRecording(sid);
+final video = await camera.stopRecording(sid);
+assert(video.filePath == '/tmp/test-clip.mp4');
+camera.closeSession(sid);
+
+final perm = camera.checkPermission(false);
+```
+
+```cpp
+nv::hybrid::CameraClient camera;
+auto caps = camera.capabilities();
+auto devices = camera.list_devices();
+if (!caps || !caps->hasCamera || !devices || devices->empty()) return;
+
+nv::hybrid::CameraSessionConfig cfg{};
+cfg.deviceId = (*devices)[0].id;
+cfg.enableVideo = true;
+cfg.active = true;
+
+uint32_t sid = 0u;
+(void)camera.open_session(cfg, [&](auto res) {
+  if (res) sid = *res;
+});
+
+nv::hybrid::SnapshotOptions snap_opts{85u, std::nullopt, nv::hybrid::PhotoCaptureFormat::Jpeg};
+(void)camera.take_snapshot(sid, snap_opts, [](auto) {});
+
+nv::hybrid::RecordingOptions rec_opts{
+    "/tmp/test-clip.mp4", false, 10'000ULL, 0ULL, 4'000'000u};
+(void)camera.start_recording(sid, rec_opts, [](auto) {});
+(void)camera.pause_recording(sid);
+(void)camera.resume_recording(sid);
+(void)camera.stop_recording(sid, [](auto) {});
+(void)camera.close_session(sid);
+
+auto perm = camera.check_permission(false);
+```
+
+```typescript
+const camera = new CameraClient();
+const caps = camera.capabilities();
+const devices = camera.listDevices();
+if (!caps.hasCamera || devices.length === 0) return;
+
+const sid = await camera.openSession({
+  deviceId: devices[0].id,
+  position: CameraPosition.Back,
+  lensKind: CameraLensKind.Wide,
+  formatId: null,
+  constraints: [],
+  enablePhoto: false,
+  enableVideo: true,
+  enableAudio: false,
+  enableFrameProcessor: false,
+  targetFps: 30,
+  zoom: 1,
+  torch: CameraTorchMode.Off,
+  stabilization: CameraStabilizationMode.Off,
+  active: true,
+  enableHdr: false,
+  enableMultiCam: false,
+  photoQualityPrioritization: CameraPhotoQualityPrioritization.Balanced,
+  maxPhotoDimensions: null,
+  barcodeScan: { enabled: false, formats: [], throttleMs: 0 },
+});
+
+const snap = await camera.takeSnapshot(sid, {
+  quality: 85,
+  outputPath: null,
+  format: PhotoCaptureFormat.Jpeg,
+});
+if (snap.width <= 0) throw new Error('expected snapshot width');
+
+await camera.startRecording(sid, {
+  outputPath: '/tmp/test-clip.mp4',
+  enableAudio: false,
+  maxDurationMs: 10_000n,
+  maxFileSizeBytes: 0n,
+  videoBitrateBps: 4_000_000,
+});
+camera.pauseRecording(sid);
+camera.resumeRecording(sid);
+const video = await camera.stopRecording(sid);
+if (video.filePath !== '/tmp/test-clip.mp4') throw new Error('unexpected video path');
+camera.closeSession(sid);
+
+const perm = camera.checkPermission(false);
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
 Run the module's test suite with `cargo test -p nativeview-camera`, or inspect the full example app tests in `packages/modules/camera/example/tests/`.
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In CI without physical cameras, register a mock `NvServiceTransport` (or `CameraProvider`) on `NvServiceRegistry` so `CameraClient` calls return deterministic devices, formats, snapshots, and permission states.
+
+</LangOnly>

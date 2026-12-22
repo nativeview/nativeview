@@ -13,6 +13,8 @@ A live camera session supports three capture modes: full-pipeline still photos (
 
 Enable `enable_photo: true` in `CameraSessionConfig` when opening the session, then call `client.take_photo` with `PhotoCaptureOptions` and a completion callback:
 
+<LangTabs>
+
 ```rust,no_run
 use nativeview_camera::{
     CameraFlashMode, DirectCameraClient, PhotoCaptureFormat, PhotoCaptureOptions,
@@ -45,6 +47,92 @@ pub fn capture_photo(client: &DirectCameraClient, session_id: u32) -> Option<u64
 }
 ```
 
+```swift
+let camera = CameraClient()
+let photo = try await camera.takePhoto(
+    sessionId: sessionId,
+    opts: PhotoCaptureOptions(
+        flash: .auto,
+        quality: 92,
+        enableHdr: true,
+        enableShutterSound: true,
+        outputPath: nil,
+        format: .heif,
+        preserveExif: true
+    )
+)
+print("Saved \(photo.filePath) (\(photo.width)x\(photo.height), ISO \(photo.iso), f/\(photo.apertureFNumber))")
+```
+
+```kotlin
+val camera = CameraClient()
+val photo = camera.takePhoto(
+    sessionId,
+    PhotoCaptureOptions(
+        flash = CameraFlashMode.Auto,
+        quality = 92,
+        enableHdr = true,
+        enableShutterSound = true,
+        outputPath = null,
+        format = PhotoCaptureFormat.Heif,
+        preserveExif = true,
+    ),
+)
+println("Saved ${photo.filePath} (${photo.width}x${photo.height}, ISO ${photo.iso}, f/${photo.apertureFNumber})")
+```
+
+```dart
+final camera = CameraClient();
+final photo = await camera.takePhoto(
+  sessionId,
+  const PhotoCaptureOptions(
+    flash: CameraFlashMode.auto,
+    quality: 92,
+    enableHdr: true,
+    enableShutterSound: true,
+    outputPath: null,
+    format: PhotoCaptureFormat.heif,
+    preserveExif: true,
+  ),
+);
+print('Saved ${photo.filePath} (${photo.width}x${photo.height}, ISO ${photo.iso}, f/${photo.apertureFNumber})');
+```
+
+```cpp
+nv::hybrid::CameraClient camera;
+
+nv::hybrid::PhotoCaptureOptions opts{};
+opts.flash = nv::hybrid::CameraFlashMode::Auto;
+opts.quality = 92u;
+opts.enableHdr = true;
+opts.enableShutterSound = true;
+opts.outputPath = std::nullopt;
+opts.format = nv::hybrid::PhotoCaptureFormat::Heif;
+opts.preserveExif = true;
+
+(void)camera.take_photo(session_id, opts, [](auto res) {
+  if (res) {
+    // Saved at res->filePath (res->width x res->height)
+  }
+});
+```
+
+```typescript
+const camera = new CameraClient();
+const photo = await camera.takePhoto(sessionId, {
+  flash: CameraFlashMode.Auto,
+  quality: 92,
+  enableHdr: true,
+  enableShutterSound: true,
+  outputPath: null,
+  format: PhotoCaptureFormat.Heif,
+  preserveExif: true,
+});
+console.log(`Saved ${photo.filePath} (${photo.width}x${photo.height}, ISO ${photo.iso}, f/${photo.apertureFNumber})`);
+```
+
+</LangTabs>
+
 ### Supported Output Formats (`PhotoCaptureFormat`)
 
 | Format | Platform Support & Notes |
@@ -60,6 +148,8 @@ Set `CameraSessionConfig::photo_quality_prioritization` (`Speed`, `Balanced`, or
 ## Preview Snapshots (`take_snapshot`)
 
 `take_snapshot` encodes directly from the current preview frame without firing flash, playing a shutter sound, or running the full still-capture pipeline. It can be called while recording video.
+
+<LangTabs>
 
 ```rust,no_run
 use nativeview_camera::{DirectCameraClient, PhotoCaptureFormat, SnapshotOptions};
@@ -81,9 +171,69 @@ pub fn capture_snapshot(client: &DirectCameraClient, session_id: u32) -> Option<
 }
 ```
 
+```swift
+let camera = CameraClient()
+let snap = try await camera.takeSnapshot(
+    sessionId: sessionId,
+    opts: SnapshotOptions(quality: 85, outputPath: nil, format: .jpeg)
+)
+print("Snapshot saved to \(snap.filePath)")
+```
+
+```kotlin
+val camera = CameraClient()
+val snap = camera.takeSnapshot(
+    sessionId,
+    SnapshotOptions(quality = 85, outputPath = null, format = PhotoCaptureFormat.Jpeg),
+)
+println("Snapshot saved to ${snap.filePath}")
+```
+
+```dart
+final camera = CameraClient();
+final snap = await camera.takeSnapshot(
+  sessionId,
+  const SnapshotOptions(
+    quality: 85,
+    outputPath: null,
+    format: PhotoCaptureFormat.jpeg,
+  ),
+);
+print('Snapshot saved to ${snap.filePath}');
+```
+
+```cpp
+nv::hybrid::CameraClient camera;
+
+nv::hybrid::SnapshotOptions opts{};
+opts.quality = 85u;
+opts.outputPath = std::nullopt;
+opts.format = nv::hybrid::PhotoCaptureFormat::Jpeg;
+
+(void)camera.take_snapshot(session_id, opts, [](auto res) {
+  if (res) {
+    // Snapshot saved to res->filePath
+  }
+});
+```
+
+```typescript
+const camera = new CameraClient();
+const snap = await camera.takeSnapshot(sessionId, {
+  quality: 85,
+  outputPath: null,
+  format: PhotoCaptureFormat.Jpeg,
+});
+console.log(`Snapshot saved to ${snap.filePath}`);
+```
+
+</LangTabs>
+
 ## Video Recording
 
 Enable `enable_video: true` (and `enable_audio: true` if recording microphone audio) in `CameraSessionConfig`. Recordings support pause and resume into a single output file on Apple, Android, Windows, Linux, and Web, along with duration and file-size caps and live progress events (`EVENT_RECORDING_PROGRESS`).
+
+<LangTabs>
 
 ```rust,no_run
 use nativeview_camera::{DirectCameraClient, RecordingOptions};
@@ -133,6 +283,105 @@ pub fn finish_clip(client: &DirectCameraClient, session_id: u32) -> Option<u64> 
 }
 ```
 
+```swift
+let camera = CameraClient()
+try await camera.startRecording(
+    sessionId: sessionId,
+    opts: RecordingOptions(
+        outputPath: outputPath,
+        enableAudio: true,
+        maxDurationMs: 60_000,
+        maxFileSizeBytes: 250 * 1024 * 1024,
+        videoBitrateBps: 12_000_000
+    )
+)
+
+try camera.pauseRecording(sessionId)
+try camera.resumeRecording(sessionId)
+
+let video = try await camera.stopRecording(sessionId)
+print("Recorded \(video.filePath) (\(video.durationMs) ms, \(video.bytesWritten) bytes)")
+```
+
+```kotlin
+val camera = CameraClient()
+camera.startRecording(
+    sessionId,
+    RecordingOptions(
+        outputPath = outputPath,
+        enableAudio = true,
+        maxDurationMs = 60_000L,
+        maxFileSizeBytes = 250L * 1024L * 1024L,
+        videoBitrateBps = 12_000_000,
+    ),
+)
+
+camera.pauseRecording(sessionId)
+camera.resumeRecording(sessionId)
+
+val video = camera.stopRecording(sessionId)
+println("Recorded ${video.filePath} (${video.durationMs} ms, ${video.bytesWritten} bytes)")
+```
+
+```dart
+final camera = CameraClient();
+await camera.startRecording(
+  sessionId,
+  RecordingOptions(
+    outputPath: outputPath,
+    enableAudio: true,
+    maxDurationMs: 60000,
+    maxFileSizeBytes: 250 * 1024 * 1024,
+    videoBitrateBps: 12000000,
+  ),
+);
+
+camera.pauseRecording(sessionId);
+camera.resumeRecording(sessionId);
+
+final video = await camera.stopRecording(sessionId);
+print('Recorded ${video.filePath} (${video.durationMs} ms, ${video.bytesWritten} bytes)');
+```
+
+```cpp
+nv::hybrid::CameraClient camera;
+
+nv::hybrid::RecordingOptions opts{};
+opts.outputPath = output_path;
+opts.enableAudio = true;
+opts.maxDurationMs = 60'000ULL;
+opts.maxFileSizeBytes = 250ULL * 1024ULL * 1024ULL;
+opts.videoBitrateBps = 12'000'000u;
+
+(void)camera.start_recording(session_id, opts, [](auto) {});
+(void)camera.pause_recording(session_id);
+(void)camera.resume_recording(session_id);
+(void)camera.stop_recording(session_id, [](auto res) {
+  if (res) {
+    // Recorded res->filePath (res->durationMs ms, res->bytesWritten bytes)
+  }
+});
+```
+
+```typescript
+const camera = new CameraClient();
+await camera.startRecording(sessionId, {
+  outputPath,
+  enableAudio: true,
+  maxDurationMs: 60_000n,
+  maxFileSizeBytes: 250n * 1024n * 1024n,
+  videoBitrateBps: 12_000_000,
+});
+
+camera.pauseRecording(sessionId);
+camera.resumeRecording(sessionId);
+
+const video = await camera.stopRecording(sessionId);
+console.log(`Recorded ${video.filePath} (${video.durationMs} ms, ${video.bytesWritten} bytes)`);
+```
+
+</LangTabs>
+
 ### Disk-Space Limits
 
 `DiskSpacePolicy` provides the shared preflight and stop thresholds used by the recording backends:
@@ -142,6 +391,8 @@ pub fn finish_clip(client: &DirectCameraClient, session_id: u32) -> Option<u64> 
 | `can_start_recording(available_bytes)` | Rejects starting a recording with `CameraErrorCode::DiskFull` below `DEFAULT_MIN_START_DISK_BYTES` (100 MiB default) |
 | `should_stop_recording(available_bytes, bytes_written)` | Returns `DiskStopDecision::StopDiskFull` below `DEFAULT_MIN_STOP_DISK_BYTES` (50 MiB default) or `DiskStopDecision::StopMaxFileSize` at `max_file_size_bytes` so the container finalizes cleanly |
 | `estimated_remaining_ms(available_bytes, video_bitrate_bps, audio_bitrate_bps)` | Estimates remaining recording duration for progress UI |
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_camera::{
@@ -162,3 +413,11 @@ assert_eq!(
     DiskStopDecision::StopMaxFileSize
 );
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Native recording backends enforce these preflight and stop thresholds automatically and report storage exhaustion via the `error` event with `CameraErrorCode.DiskFull` (`1001`).
+
+</LangOnly>

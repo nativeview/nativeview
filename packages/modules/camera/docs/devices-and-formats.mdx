@@ -13,6 +13,8 @@ Call `client.list_devices()` to get the currently available cameras. Each `Camer
 
 `select_device` returns the index of the best matching device by explicit `device_id`, then `(position, lens_kind)`, then `position`, and finally falls back to the first available camera:
 
+<LangTabs>
+
 ```rust
 use nativeview_camera::{
     select_device, CameraLensKind, CameraPosition, MemoryCameraBackend,
@@ -27,6 +29,68 @@ let idx = select_device(&devices, "", CameraPosition::Back, CameraLensKind::Trip
 let chosen = &devices[idx];
 assert_eq!(chosen.position, CameraPosition::Back);
 ```
+
+```swift
+let camera = CameraClient()
+let devices = try camera.listDevices()
+
+// Prefer a virtual triple-camera on the back, falling back to any back camera.
+let chosen = devices.first(where: { $0.position == .back && $0.lensKind == .triple })
+    ?? devices.first(where: { $0.position == .back })
+    ?? devices.first
+```
+
+```kotlin
+val camera = CameraClient()
+val devices = camera.listDevices()
+
+// Prefer a virtual triple-camera on the back, falling back to any back camera.
+val chosen = devices.firstOrNull { it.position == CameraPosition.Back && it.lensKind == CameraLensKind.Triple }
+    ?: devices.firstOrNull { it.position == CameraPosition.Back }
+    ?: devices.firstOrNull()
+```
+
+```dart
+final camera = CameraClient();
+final devices = camera.listDevices();
+
+// Prefer a virtual triple-camera on the back, falling back to any back camera.
+final chosen = devices.where((d) => d.position == CameraPosition.back && d.lensKind == CameraLensKind.triple).firstOrNull
+    ?? devices.where((d) => d.position == CameraPosition.back).firstOrNull
+    ?? devices.firstOrNull;
+```
+
+```cpp
+nv::hybrid::CameraClient camera;
+auto devices = camera.list_devices();
+if (!devices || devices->empty()) return;
+
+const nv::hybrid::CameraDeviceInfo* chosen = &(*devices)[0];
+for (const auto& dev : *devices) {
+  if (dev.position == nv::hybrid::CameraPosition::Back &&
+      dev.lensKind == nv::hybrid::CameraLensKind::Triple) {
+    chosen = &dev;
+    break;
+  }
+  if (dev.position == nv::hybrid::CameraPosition::Back &&
+      chosen->position != nv::hybrid::CameraPosition::Back) {
+    chosen = &dev;
+  }
+}
+```
+
+```typescript
+const camera = new CameraClient();
+const devices = camera.listDevices();
+
+// Prefer a virtual triple-camera on the back, falling back to any back camera.
+const chosen =
+  devices.find((d) => d.position === CameraPosition.Back && d.lensKind === CameraLensKind.Triple) ??
+  devices.find((d) => d.position === CameraPosition.Back) ??
+  devices[0];
+```
+
+</LangTabs>
 
 ### Useful `CameraDeviceInfo` Fields
 
@@ -45,6 +109,8 @@ Subscribe to `EVENT_DEVICE_LIST_CHANGED` to refresh the device list when USB web
 ## Negotiating a Capture Format
 
 Query `client.list_formats(device.id.clone())`, then pick a format with `negotiate_format`. Constraints are evaluated in priority order: earlier entries take precedence when no single format satisfies everything, and unmet constraints are returned in `result.warnings` instead of failing. Call `clamp_controls_for_device` to clamp your requested zoom and exposure bias against the chosen device's limits.
+
+<LangTabs>
 
 ```rust
 use nativeview_camera::{
@@ -101,6 +167,174 @@ for warning in &negotiated.warnings {
 }
 assert!(negotiated.format_id.is_some());
 ```
+
+```swift
+let camera = CameraClient()
+let devices = try camera.listDevices()
+guard let device = devices.first else { return }
+let formats = try camera.listFormats(device.id)
+
+let constraints = [
+    CameraConstraint(
+        kind: .videoResolution,
+        targetWidth: 3840,
+        targetHeight: 2160,
+        targetFps: 0,
+        targetBool: false,
+        stabilization: .off
+    ),
+    CameraConstraint(
+        kind: .fps,
+        targetWidth: 0,
+        targetHeight: 0,
+        targetFps: 60,
+        targetBool: false,
+        stabilization: .off
+    ),
+    CameraConstraint(
+        kind: .videoHdr,
+        targetWidth: 0,
+        targetHeight: 0,
+        targetFps: 0,
+        targetBool: true,
+        stabilization: .off
+    ),
+    CameraConstraint(
+        kind: .stabilization,
+        targetWidth: 0,
+        targetHeight: 0,
+        targetFps: 0,
+        targetBool: false,
+        stabilization: .standard
+    ),
+]
+// Pass `constraints` with `formatId: nil` to `openSession`, or pick an explicit `format.formatId` from `formats`.
+```
+
+```kotlin
+val camera = CameraClient()
+val device = camera.listDevices().firstOrNull() ?: return
+val formats = camera.listFormats(device.id)
+
+val constraints = listOf(
+    CameraConstraint(kind = CameraConstraintKind.VideoResolution, targetWidth = 3840, targetHeight = 2160),
+    CameraConstraint(kind = CameraConstraintKind.Fps, targetFps = 60f),
+    CameraConstraint(kind = CameraConstraintKind.VideoHdr, targetBool = true),
+    CameraConstraint(kind = CameraConstraintKind.Stabilization, stabilization = CameraStabilizationMode.Standard),
+)
+// Pass `constraints` with `formatId = null` to `openSession`, or pick an explicit `format.formatId` from `formats`.
+```
+
+```dart
+final camera = CameraClient();
+final devices = camera.listDevices();
+if (devices.isEmpty) return;
+final formats = camera.listFormats(devices.first.id);
+
+const constraints = <CameraConstraint>[
+  CameraConstraint(
+    kind: CameraConstraintKind.videoResolution,
+    targetWidth: 3840,
+    targetHeight: 2160,
+    targetFps: 0.0,
+    targetBool: false,
+    stabilization: CameraStabilizationMode.off,
+  ),
+  CameraConstraint(
+    kind: CameraConstraintKind.fps,
+    targetWidth: 0,
+    targetHeight: 0,
+    targetFps: 60.0,
+    targetBool: false,
+    stabilization: CameraStabilizationMode.off,
+  ),
+  CameraConstraint(
+    kind: CameraConstraintKind.videoHdr,
+    targetWidth: 0,
+    targetHeight: 0,
+    targetFps: 0.0,
+    targetBool: true,
+    stabilization: CameraStabilizationMode.off,
+  ),
+  CameraConstraint(
+    kind: CameraConstraintKind.stabilization,
+    targetWidth: 0,
+    targetHeight: 0,
+    targetFps: 0.0,
+    targetBool: false,
+    stabilization: CameraStabilizationMode.standard,
+  ),
+];
+// Pass `constraints` with `formatId: null` to `openSession`, or pick an explicit `format.formatId` from `formats`.
+```
+
+```cpp
+nv::hybrid::CameraClient camera;
+auto devices = camera.list_devices();
+if (!devices || devices->empty()) return;
+auto formats = camera.list_formats((*devices)[0].id);
+
+std::vector<nv::hybrid::CameraConstraint> constraints{
+    nv::hybrid::CameraConstraint{
+        nv::hybrid::CameraConstraintKind::VideoResolution, 3840u, 2160u, 0.0f, false,
+        nv::hybrid::CameraStabilizationMode::Off},
+    nv::hybrid::CameraConstraint{
+        nv::hybrid::CameraConstraintKind::Fps, 0u, 0u, 60.0f, false,
+        nv::hybrid::CameraStabilizationMode::Off},
+    nv::hybrid::CameraConstraint{
+        nv::hybrid::CameraConstraintKind::VideoHdr, 0u, 0u, 0.0f, true,
+        nv::hybrid::CameraStabilizationMode::Off},
+    nv::hybrid::CameraConstraint{
+        nv::hybrid::CameraConstraintKind::Stabilization, 0u, 0u, 0.0f, false,
+        nv::hybrid::CameraStabilizationMode::Standard},
+};
+// Pass `constraints` with `formatId = std::nullopt` to `open_session`, or pick a `formatId` from `formats`.
+```
+
+```typescript
+const camera = new CameraClient();
+const device = camera.listDevices()[0];
+if (!device) return;
+const formats = camera.listFormats(device.id);
+
+const constraints: CameraConstraint[] = [
+  {
+    kind: CameraConstraintKind.VideoResolution,
+    targetWidth: 3840,
+    targetHeight: 2160,
+    targetFps: 0,
+    targetBool: false,
+    stabilization: CameraStabilizationMode.Off,
+  },
+  {
+    kind: CameraConstraintKind.Fps,
+    targetWidth: 0,
+    targetHeight: 0,
+    targetFps: 60,
+    targetBool: false,
+    stabilization: CameraStabilizationMode.Off,
+  },
+  {
+    kind: CameraConstraintKind.VideoHdr,
+    targetWidth: 0,
+    targetHeight: 0,
+    targetFps: 0,
+    targetBool: true,
+    stabilization: CameraStabilizationMode.Off,
+  },
+  {
+    kind: CameraConstraintKind.Stabilization,
+    targetWidth: 0,
+    targetHeight: 0,
+    targetFps: 0,
+    targetBool: false,
+    stabilization: CameraStabilizationMode.Standard,
+  },
+];
+// Pass `constraints` with `formatId: null` to `openSession`, or pick an explicit `format.formatId` from `formats`.
+```
+
+</LangTabs>
 
 ### Constraint Kinds
 

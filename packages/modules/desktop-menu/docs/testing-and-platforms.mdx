@@ -6,7 +6,9 @@ order: 3
 
 # Testing & Platform Behavior
 
-## Headless Testing with `MemoryDesktopMenu`
+## Headless Testing
+
+<LangOnly lang="rust">
 
 `MemoryDesktopMenu` implements the full `DesktopMenuBackend` contract in memory with the exact same ingress validation (`validate`) as the OS leaves. It lets you test menu construction, live patches, capability fallbacks, and event handling in `cargo test` without creating OS windows or status items.
 
@@ -149,6 +151,14 @@ let web_like = MemoryDesktopMenu::with_capabilities(DesktopMenuCapabilities {
 });
 assert_eq!(web_like.set_app_menu(Vec::new()), Err(NvModStatus::Unsupported));
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+To test menu bars, context menus, and tray flows headlessly without creating OS status items, register an in-memory `DesktopMenuProvider` (or `DesktopMenuLocalProvider` in Dart) on `NvServiceRegistry` and drive your code through `DesktopMenuClient`. Return custom `DesktopMenuCapabilities` from the test provider to verify fallback paths (for example, hosts where `hasAppMenuBar` or `hasTrayAnchorRect` is `false`), and clear the registry in teardown.
+
+</LangOnly>
 
 ## Platform Behavior & Caveats
 

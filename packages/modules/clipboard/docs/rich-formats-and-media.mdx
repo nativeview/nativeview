@@ -12,6 +12,8 @@ Beyond plain UTF-8 text, `nativeview-clipboard` supports multi-format rich text,
 
 Supply multiple representations in one `RichClipboardPayload` so rich editors (mail clients, word processors, web apps) paste styled HTML or RTF while plain-text fields paste `plain_text`:
 
+<LangTabs>
+
 ```rust
 use nativeview_clipboard::{
     ClipboardBackend, ClipboardFormat, MemoryClipboard, RichClipboardPayload,
@@ -35,6 +37,93 @@ assert_eq!(clipboard.read_rich().unwrap(), Some(payload));
 assert_eq!(clipboard.read_text().unwrap().as_deref(), Some("Native View Engine"));
 ```
 
+```swift
+let clipboard = ClipboardClient()
+
+let payload = RichClipboardPayload(
+    plainText: "Native View Engine",
+    html: "<strong>Native View Engine</strong>",
+    rtf: #"{\rtf1\ansi\b Native View Engine\b0}"#
+)
+try clipboard.writeRich(payload)
+
+precondition(try clipboard.hasFormat(.plainText))
+precondition(try clipboard.hasFormat(.html))
+precondition(try clipboard.hasFormat(.rtf))
+precondition(!(try clipboard.hasFormat(.imagePng)))
+
+let readBack = try clipboard.readRich()
+let plain = try clipboard.readText()
+```
+
+```kotlin
+val clipboard = ClipboardClient()
+
+val payload = RichClipboardPayload(
+    plainText = "Native View Engine",
+    html = "<strong>Native View Engine</strong>",
+    rtf = """{\rtf1\ansi\b Native View Engine\b0}""",
+)
+clipboard.writeRich(payload)
+
+check(clipboard.hasFormat(ClipboardFormat.PlainText))
+check(clipboard.hasFormat(ClipboardFormat.Html))
+check(clipboard.hasFormat(ClipboardFormat.Rtf))
+check(!clipboard.hasFormat(ClipboardFormat.ImagePng))
+
+val readBack = clipboard.readRich()
+val plain = clipboard.readText()
+```
+
+```dart
+final clipboard = ClipboardClient();
+
+const payload = RichClipboardPayload(
+  plainText: 'Native View Engine',
+  html: '<strong>Native View Engine</strong>',
+  rtf: r'{\rtf1\ansi\b Native View Engine\b0}',
+);
+clipboard.writeRich(payload);
+
+assert(clipboard.hasFormat(ClipboardFormat.plainText));
+assert(clipboard.hasFormat(ClipboardFormat.html));
+assert(clipboard.hasFormat(ClipboardFormat.rtf));
+assert(!clipboard.hasFormat(ClipboardFormat.imagePng));
+
+final readBack = clipboard.readRich();
+final plain = clipboard.readText();
+```
+
+```cpp
+nv::hybrid::ClipboardClient clipboard;
+
+nv::hybrid::RichClipboardPayload payload{};
+payload.plainText = "Native View Engine";
+payload.html = "<strong>Native View Engine</strong>";
+payload.rtf = R"({\rtf1\ansi\b Native View Engine\b0})";
+(void)clipboard.write_rich(payload);
+
+auto has_html = clipboard.has_format(nv::hybrid::ClipboardFormat::Html);
+auto read_back = clipboard.read_rich();
+auto plain = clipboard.read_text();
+```
+
+```typescript
+const clipboard = new ClipboardClient();
+
+clipboard.writeRich({
+  plainText: 'Native View Engine',
+  html: '<strong>Native View Engine</strong>',
+  rtf: '{\\rtf1\\ansi\\b Native View Engine\\b0}',
+});
+
+const hasHtml = clipboard.hasFormat(ClipboardFormat.Html);
+const readBack = clipboard.readRich();
+const plain = clipboard.readText();
+```
+
+</LangTabs>
+
 At least one of `plain_text`, `html`, or `rtf` must be `Some`, and none may contain embedded NUL (`\0`) bytes; otherwise `write_rich` returns `Err(NvModStatus::InvalidArg)`.
 
 <Callout kind="warning" title="Include a plain-text fallback">
@@ -47,6 +136,8 @@ Always provide `plain_text` alongside `html` or `rtf` when copying formatted tex
 
 - The buffer must begin with the 8-byte PNG signature (`PNG_SIGNATURE`: `\x89PNG\r\n\x1a\n`).
 - The buffer must not exceed `MAX_IMAGE_PNG_BYTES` (64 MiB).
+
+<LangTabs>
 
 ```rust
 use nativeview_abi::NvModStatus;
@@ -71,9 +162,83 @@ assert!(clipboard.has_format(ClipboardFormat::ImagePng).unwrap());
 assert_eq!(clipboard.read_image_png().unwrap().as_deref(), Some(png.as_slice()));
 ```
 
+```swift
+let clipboard = ClipboardClient()
+let png: [UInt8] = [
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+    0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+    0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE,
+]
+
+try clipboard.writeImagePng(png)
+precondition(try clipboard.hasFormat(.imagePng))
+let roundTripped = try clipboard.readImagePng()
+```
+
+```kotlin
+val clipboard = ClipboardClient()
+val png = byteArrayOf(
+    0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+    0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+    0x08, 0x02, 0x00, 0x00, 0x00, 0x90.toByte(), 0x77, 0x53, 0xDE.toByte(),
+)
+
+clipboard.writeImagePng(png)
+check(clipboard.hasFormat(ClipboardFormat.ImagePng))
+val roundTripped = clipboard.readImagePng()
+```
+
+```dart
+final clipboard = ClipboardClient();
+final png = Uint8List.fromList(const [
+  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+  0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE,
+]);
+
+clipboard.writeImagePng(png);
+assert(clipboard.hasFormat(ClipboardFormat.imagePng));
+final roundTripped = clipboard.readImagePng();
+```
+
+```cpp
+nv::hybrid::ClipboardClient clipboard;
+const std::vector<uint8_t> png = {
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+    0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+    0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE,
+};
+
+(void)clipboard.write_image_png(png);
+auto has_png = clipboard.has_format(nv::hybrid::ClipboardFormat::ImagePng);
+auto round_tripped = clipboard.read_image_png();
+```
+
+```typescript
+const clipboard = new ClipboardClient();
+const png = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde,
+]);
+
+clipboard.writeImagePng(png);
+const hasPng = clipboard.hasFormat(ClipboardFormat.ImagePng);
+const roundTripped = clipboard.readImagePng();
+```
+
+</LangTabs>
+
 ## File Lists
 
 `write_files` and `read_files` (plus their `*_async` counterparts) transfer local filesystem paths or `file://` URIs. Validation requires a non-empty list of at most `MAX_FILE_LIST_COUNT` (4,096) entries, each non-empty and free of embedded NUL bytes:
+
+<LangTabs>
 
 ```rust
 use nativeview_abi::NvModStatus;
@@ -92,6 +257,53 @@ clipboard.write_files(paths.clone()).unwrap();
 assert!(clipboard.has_format(ClipboardFormat::FileList).unwrap());
 assert_eq!(clipboard.read_files().unwrap(), Some(paths));
 ```
+
+```swift
+let clipboard = ClipboardClient()
+let paths = ["/tmp/report.pdf", "/tmp/screenshots/preview.png"]
+
+try clipboard.writeFiles(paths)
+precondition(try clipboard.hasFormat(.fileList))
+let readPaths = try clipboard.readFiles()
+```
+
+```kotlin
+val clipboard = ClipboardClient()
+val paths = listOf("/tmp/report.pdf", "/tmp/screenshots/preview.png")
+
+clipboard.writeFiles(paths)
+check(clipboard.hasFormat(ClipboardFormat.FileList))
+val readPaths = clipboard.readFiles()
+```
+
+```dart
+final clipboard = ClipboardClient();
+const paths = ['/tmp/report.pdf', '/tmp/screenshots/preview.png'];
+
+clipboard.writeFiles(paths);
+assert(clipboard.hasFormat(ClipboardFormat.fileList));
+final readPaths = clipboard.readFiles();
+```
+
+```cpp
+nv::hybrid::ClipboardClient clipboard;
+const std::vector<std::string> paths = {"/tmp/report.pdf", "/tmp/screenshots/preview.png"};
+
+(void)clipboard.write_files(paths);
+auto has_files = clipboard.has_format(nv::hybrid::ClipboardFormat::FileList);
+auto read_paths = clipboard.read_files();
+```
+
+```typescript
+const clipboard = new ClipboardClient();
+const paths = ['/tmp/report.pdf', '/tmp/screenshots/preview.png'];
+
+clipboard.writeFiles(paths);
+const hasFiles = clipboard.hasFormat(ClipboardFormat.FileList);
+const readPaths = clipboard.readFiles();
+```
+
+</LangTabs>
 
 Platform-specific file-list rules:
 
@@ -112,6 +324,8 @@ Use `has_format(ClipboardFormat)` to enable or disable paste menu items and avoi
 | `ClipboardFormat::Rtf` | RTF representation (`text/rtf`, `Rich Text Format`, or `public.rtf`). |
 | `ClipboardFormat::ImagePng` | PNG image data (`image/png`, `PNG`, or `public.png`). |
 | `ClipboardFormat::FileList` | File paths or `file://` URIs (`CF_HDROP`, `text/uri-list`, or `public.file-url`). |
+
+<LangOnly lang="rust">
 
 ## Portable Validation & Format Codecs
 
@@ -137,3 +351,11 @@ assert_eq!(decode_uri_list(&uri_list).unwrap(), paths);
 ```
 
 For Linux Wayland/X11 protocol details (MIME priority lists, `IncrAssembler`, `x11_incr_chunks`, `WaylandSerialTracker`), see the `linux_proto` module.
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+All platform leaves enforce the same NUL-byte, PNG-signature, and file-list validation rules automatically before writing to the OS clipboard and handle platform wire framing (`CF_HTML` on Windows, `text/uri-list` on Linux) transparently.
+
+</LangOnly>

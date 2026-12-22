@@ -13,10 +13,14 @@ order: 3
 
 Enable the `native` feature in your host crate to compile `apple/Sources/NativeViewDocumentExtractAppleCore/core.m` and link `Foundation`, `CoreGraphics`, `ImageIO`, `PDFKit`, and `Vision`:
 
+<LangOnly lang="rust">
+
 ```toml
 [dependencies]
 nativeview-document-extract = { workspace = true, features = ["native"] }
 ```
+
+</LangOnly>
 
 No `Info.plist` privacy keys are required for offline `PDFKit` or `Vision` text recognition on already-loaded bytes or picked files.
 
@@ -29,10 +33,14 @@ No `Info.plist` privacy keys are required for offline `PDFKit` or `Vision` text 
 
 Keep default features (do **not** enable `native`). Read uploaded files as `Vec<u8>` in your app or via `nativeview-filesystem`, then call `extract_bytes` or `extract_bytes_with_ocr`.
 
+<LangOnly lang="rust">
+
 ```toml
 [dependencies]
 nativeview-document-extract = { workspace = true }
 ```
+
+</LangOnly>
 
 Plain text, Markdown, HTML, RTF, DOCX, and embedded-text PDFs run fully in-browser. For image OCR on Web, supply a custom `DocumentOcrBackend`.
 
@@ -55,6 +63,8 @@ Enabling `native` on these targets compiles cleanly, but `NativeDocumentOcr::is_
 </Callout>
 
 ## Deterministic Headless Testing
+
+<LangOnly lang="rust">
 
 Use `MemoryOcrBackend` to test OCR flows, language-tag forwarding, and error handling without OS frameworks or real raster images. Use `NoopOcrBackend` to verify pure-Rust fallback behavior regardless of whether `feature = "native"` is enabled:
 
@@ -108,3 +118,11 @@ cargo test -p nativeview-document-extract --features native
 # Compile-check all crate and MDX documentation examples
 cargo test --doc -p nativeview-document-extract
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+`DocumentExtractClient` works entirely on in-memory byte buffers, so unit tests can pass fixture bytes directly to `detectKind`, `detectMime`, `extractBytes`, and `extractBytesAsync` without filesystem setup or OCR frameworks (or swap in a mock `NvServiceTransport` via `NvServiceRegistry` when testing error paths and truncation limits). For non-blocking UI behavior on large documents, prefer `extractBytesAsync` or `extractFileAsync`.
+
+</LangOnly>

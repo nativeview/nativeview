@@ -6,7 +6,9 @@ order: 3
 
 # Testing & Platform Behavior
 
-## Headless Testing with `MemoryClipboard`
+## Headless Testing
+
+<LangOnly lang="rust">
 
 `MemoryClipboard` implements both `ClipboardBackend` and `ClipboardAsyncBackend` in memory with a `Mutex`, so unit and UI tests never touch the developer's system clipboard and run reliably on headless CI runners.
 
@@ -76,6 +78,19 @@ assert_eq!(
 ```
 
 Whenever the inner backend succeeds on a write or `clear()`, `FallbackClipboard` clears its shadow `MemoryClipboard` so stale fallback data is never returned later.
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+To test `ClipboardClient` without mutating the user's system clipboard, register an isolated provider on `NvServiceRegistry`:
+
+- **Swift**: register `AppleClipboardHost(pasteboardName: "com.example.test.<pid>")` on macOS or an in-memory `ClipboardProvider`.
+- **Kotlin & C++**: register an in-memory `ClipboardProvider` via `NvServiceRegistry.registerProvider` / `ClipboardClient::register_provider`.
+- **Dart**: call `InMemoryClipboardAdapter().registerDefault()`.
+- **TypeScript**: call `registerBrowserClipboardProvider()` to exercise the in-page shadow buffer in Node or browser tests.
+
+</LangOnly>
 
 ### Isolated macOS Pasteboard Tests
 

@@ -9,7 +9,11 @@ stage: module-camera
 
 ## Opening a Session & Rendering the Preview
 
-Opening a session with `client.open_session` returns a numeric session ID. Bind that ID to `CameraPreviewTable` inside `view!` using `table_effect`:
+Opening a session with `openSession` returns a numeric session ID.
+
+<LangOnly lang="rust">
+
+Bind that ID to `CameraPreviewTable` inside `view!` using `table_effect`:
 
 ```rust,ignore
 use nativeview_camera::{
@@ -48,6 +52,14 @@ pub fn CameraViewport(
 }
 ```
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Pass the session ID returned by `CameraClient.openSession(...)` to your host's camera preview surface (for example `AVCaptureVideoPreviewLayer` on Apple, CameraX `PreviewView` on Android, or a `<video>` element bound via `CameraWebConfig` on Web). Set `sessionId` back to `0` after `closeSession` to detach the preview.
+
+</LangOnly>
+
 When `session_id` is `0`, the preview node renders empty until a session opens. Setting `session_id` back to `0` after `close_session` detaches the preview.
 
 ### Preview Display Options
@@ -71,6 +83,8 @@ Tap-to-focus needs normalized sensor coordinates `(0.0..=1.0, 0.0..=1.0)`, while
 | `map_view_point_to_sensor` | Maps a normalized view tap `(x, y)` into sensor coordinates for `focus_point` |
 | `map_sensor_point_to_view` | Maps a normalized sensor point back into preview view coordinates |
 | `map_sensor_rect_to_view` | Maps a sensor-space `NormalizedRect` (for example a face or barcode box) into view space |
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_camera::{
@@ -116,5 +130,13 @@ let view_box = map_sensor_rect_to_view(
 .expect("bounding box maps to view");
 assert!(view_box.width > 0.0 && view_box.height > 0.0);
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+`CameraClient.focusPoint(sessionId, x, y)` expects normalized sensor coordinates in `0.0..=1.0`, and `BarcodeDetected` reports normalized sensor bounds (`x`, `y`, `width`, `height`) in the same space. When mapping taps or overlays in your UI layer, account for `device.sensorOrientationDeg`, horizontal mirroring on front-facing cameras, and the active `Cover` or `Contain` aspect-fit crop.
+
+</LangOnly>
 
 Pass the raw unrotated sensor dimensions for `buffer_size` (for example 1920×1080). The transform helpers account for 90°/270° rotation, aspect-fit scaling (`CameraResizeMode`), and `xform.mirror_x`.
