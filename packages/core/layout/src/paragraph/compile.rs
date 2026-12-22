@@ -424,6 +424,7 @@ impl ParagraphStore {
                     dst.color = src.color;
                     dst.background = src.background;
                     dst.text_decoration = src.text_decoration;
+                    dst.text_decoration_style = src.text_decoration_style;
                     dst.run_flags = src.run_flags;
                     dst.font_family = src.font_family;
                     dst.font_family_off = src.font_family_off;

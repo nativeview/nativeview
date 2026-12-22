@@ -5,7 +5,7 @@ use nativeview_compositor::{PluginPaintPhase, SceneParagraph};
 use nativeview_engine::{InteractionTracker, LayoutRect};
 use nativeview_store::NodeStore;
 use nativeview_tables::paint::BackgroundFill;
-use nativeview_tables::tables::{FontStyle, TextDecoration};
+use nativeview_tables::tables::{FontStyle, TextDecoration, TextDecorationStyle};
 use nativeview_tables::InteractionState;
 
 use crate::cell::{CellAttrs, CellGrid};
@@ -113,6 +113,7 @@ pub(super) fn first_fill_color(fill: &BackgroundFill) -> Option<ColorRgba> {
         BackgroundFill::WideSolid(w) => Some(w.to_srgb_gamut_mapped()),
         BackgroundFill::Linear(g) => g.stops.first().map(|s| s.color),
         BackgroundFill::Radial(g) => g.stops.first().map(|s| s.color),
+        BackgroundFill::Conic(g) => g.stops.first().map(|s| s.color),
     }
 }
 
@@ -159,7 +160,14 @@ pub(super) fn attrs_from_run(run: &NvTextRun) -> CellAttrs {
     }
     let deco = TextDecoration::from_bits_truncate(run.text_decoration);
     if deco.contains(TextDecoration::UNDERLINE) {
-        attrs = attrs.union(CellAttrs::UNDERLINE);
+        let style_attr = match TextDecorationStyle::from_word(u32::from(run.text_decoration_style)) {
+            TextDecorationStyle::Solid => CellAttrs::UNDERLINE,
+            TextDecorationStyle::Double => CellAttrs::UNDERLINE_DOUBLE,
+            TextDecorationStyle::Dotted => CellAttrs::UNDERLINE_DOTTED,
+            TextDecorationStyle::Dashed => CellAttrs::UNDERLINE_DASHED,
+            TextDecorationStyle::Wavy => CellAttrs::UNDERLINE_WAVY,
+        };
+        attrs = attrs.union(style_attr);
     }
     if deco.contains(TextDecoration::LINE_THROUGH) {
         attrs = attrs.union(CellAttrs::STRIKE);

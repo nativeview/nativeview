@@ -4,7 +4,11 @@ use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, Xxh64Hasher};
 use nativeview_engine::LayoutRect;
-use skia_safe::{Canvas, ClipOp, FontMgr, Paint, Rect, TextBlob, TextBlobBuilder};
+use nativeview_tables::tables::TextDecorationStyle;
+use skia_safe::{
+    Canvas, ClipOp, FontMgr, Paint, PaintCap, PaintStyle, PathBuilder, PathEffect, Rect, TextBlob,
+    TextBlobBuilder,
+};
 
 use super::skia_primitives::{
     draw_bitmap_text_skia, draw_border_rrect, rect_is_valid, FramePaints, TextDrawParams,
@@ -14,7 +18,7 @@ use super::text_blob::{append_glyph_run, GlyphRunSpec, TypefaceResolveCtx};
 use crate::retained::paragraph_arena::SceneParagraph;
 use crate::text::CosmicTextEngine;
 use crate::text_cache::{canonical_f32, sanitize_font_size, sanitize_font_weight};
-use crate::text_paragraph::{effective_paragraph_align, ShapedParagraph};
+use crate::text_paragraph::{effective_paragraph_align, ShapedParagraph, TextDecorStroke};
 use crate::FOCUS_RING_COLOR;
 
 pub(crate) const MAX_PARAGRAPH_BLOBS: usize = 512;
@@ -26,7 +30,7 @@ pub(crate) struct CachedParagraphBlobs {
     pub(crate) width_bits: u32,
     pub(crate) bg_rects: Vec<(LayoutRect, ColorRgba)>,
     pub(crate) color_blobs: Vec<(ColorRgba, TextBlob)>,
-    pub(crate) decor_rects: Vec<(LayoutRect, ColorRgba)>,
+    pub(crate) decor_rects: Vec<TextDecorStroke>,
     pub(crate) focus_rects: Vec<LayoutRect>,
 }
 
@@ -129,7 +133,7 @@ impl super::renderer_cache::SkiaRendererCaches {
         )?);
         let est_bytes = 256
             + built.bg_rects.len() * 20
-            + built.decor_rects.len() * 20
+            + built.decor_rects.len() * 24
             + built.focus_rects.len() * 16
             + built.color_blobs.len() * 256;
         self.paragraph_blobs.insert(key, Arc::clone(&built), est_bytes);
@@ -179,10 +183,88 @@ pub(crate) fn paint_paragraph_cached(
         paints.text.set_color(to_skia_color(*color));
         canvas.draw_text_blob(blob, (rect.x, rect.y), &paints.text);
     }
-    draw_rects(&cached.decor_rects, &mut paints.fill);
+    draw_decor_strokes(canvas, rect, &cached.decor_rects, &mut paints.fill);
     for &r in &cached.focus_rects {
         let dst = LayoutRect { x: rect.x + r.x, y: rect.y + r.y, width: r.width, height: r.height };
         draw_border_rrect(canvas, &mut paints.fill, dst, 2.0, 1.5, FOCUS_RING_COLOR);
     }
     canvas.restore();
+}
+
+fn draw_decor_strokes(
+    canvas: &Canvas,
+    origin: LayoutRect,
+    strokes: &[TextDecorStroke],
+    paint: &mut Paint,
+) {
+    for &s in strokes {
+        let x = origin.x + s.rect.x;
+        let y = origin.y + s.rect.y;
+        let w = s.rect.width;
+        let h = s.rect.height.max(1.0);
+        if w <= 0.0 || !x.is_finite() || !y.is_finite() || !w.is_finite() {
+            continue;
+        }
+        paint.set_color(to_skia_color(s.color));
+        match s.style {
+            TextDecorationStyle::Solid => {
+                paint.set_style(PaintStyle::Fill);
+                paint.set_path_effect(None);
+                canvas.draw_rect(Rect::from_xywh(x, y, w, h), paint);
+            }
+            TextDecorationStyle::Double => {
+                paint.set_style(PaintStyle::Fill);
+                paint.set_path_effect(None);
+                let gap = (h * 1.4).max(1.5);
+                let bar = (h * 0.75).max(1.0);
+                canvas.draw_rect(Rect::from_xywh(x, y - gap * 0.5, w, bar), paint);
+                canvas.draw_rect(Rect::from_xywh(x, y + gap * 0.5, w, bar), paint);
+            }
+            TextDecorationStyle::Dotted => {
+                let cy = y + h * 0.5;
+                paint.set_style(PaintStyle::Stroke);
+                paint.set_stroke_width(h);
+                paint.set_stroke_cap(PaintCap::Round);
+                paint.set_path_effect(PathEffect::dash(&[0.01, (h * 2.4).max(2.5)], 0.0));
+                canvas.draw_line((x + h * 0.5, cy), (x + w, cy), paint);
+                paint.set_path_effect(None);
+                paint.set_stroke_cap(PaintCap::Butt);
+                paint.set_style(PaintStyle::Fill);
+            }
+            TextDecorationStyle::Dashed => {
+                let cy = y + h * 0.5;
+                paint.set_style(PaintStyle::Stroke);
+                paint.set_stroke_width(h);
+                paint.set_stroke_cap(PaintCap::Butt);
+                paint.set_path_effect(PathEffect::dash(&[(h * 3.5).max(3.5), (h * 2.2).max(2.2)], 0.0));
+                canvas.draw_line((x, cy), (x + w, cy), paint);
+                paint.set_path_effect(None);
+                paint.set_style(PaintStyle::Fill);
+            }
+            TextDecorationStyle::Wavy => {
+                let cy = y + h * 0.5;
+                let amp = (h * 1.1).max(1.3);
+                let step = (h * 2.6).max(3.2);
+                let mut pb = PathBuilder::new();
+                pb.move_to((x, cy));
+                let mut cx = x;
+                let mut dir = -1.0f32;
+                while cx < x + w {
+                    let nx = (cx + step).min(x + w);
+                    let frac = (nx - cx) / step;
+                    let mid = (cx + nx) * 0.5;
+                    pb.quad_to((mid, cy + dir * amp * frac), (nx, cy));
+                    cx = nx;
+                    dir = -dir;
+                }
+                paint.set_style(PaintStyle::Stroke);
+                paint.set_stroke_width(h);
+                paint.set_stroke_cap(PaintCap::Round);
+                paint.set_path_effect(None);
+                canvas.draw_path(&pb.detach(), paint);
+                paint.set_stroke_cap(PaintCap::Butt);
+                paint.set_style(PaintStyle::Fill);
+            }
+        }
+    }
 }

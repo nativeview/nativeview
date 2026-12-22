@@ -3,6 +3,7 @@
 mod analyze;
 mod color_lower;
 mod filter_lower;
+mod gradient_lower;
 mod grid_lower;
 mod lower;
 mod predicate_emit;
@@ -18,6 +19,7 @@ use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
 use analyze::ClassifiedVariants;
+use gradient_lower::lower_group_conic;
 use lower::{lower_class, LowerTarget};
 use static_check::{is_pure_semantic_classes, is_static_classes};
 use transition_lower::lower_starting_utility;
@@ -244,6 +246,7 @@ fn emit_group_stmt(
             patch_expr =
                 lower_class(patch_expr, &cls.utility, LowerTarget::Patch, themed, span, cv.is_marker)?;
         }
+        patch_expr = lower_group_conic(patch_expr, items, themed, span)?;
         return Ok(quote! {
             __nv_style = __nv_style.when_with(#pred, |__nv_patch| #patch_expr);
         });
@@ -254,6 +257,7 @@ fn emit_group_stmt(
     for cls in items {
         style_expr = lower_class(style_expr, &cls.utility, LowerTarget::Style, themed, span, cv.is_marker)?;
     }
+    style_expr = lower_group_conic(style_expr, items, themed, span)?;
     Ok(quote! {
         __nv_style = #style_expr;
     })

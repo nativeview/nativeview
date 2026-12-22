@@ -365,6 +365,12 @@ pub struct Transform {
     /// Whether the back face is visible or culled from paint and hit-testing (`Visible` vs `Hidden`).
     #[effect(composite)]
     pub backface_visibility: BackfaceVisibility,
+    /// Horizontal shear angle in degrees (`skewX`).
+    #[effect(composite)]
+    pub skew_x: f32,
+    /// Vertical shear angle in degrees (`skewY`).
+    #[effect(composite)]
+    pub skew_y: f32,
 }
 
 /// Number of `u32` words occupied by one [`Transform`] table row.

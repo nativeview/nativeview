@@ -4,10 +4,10 @@
 use std::sync::Arc;
 
 use nativeview_store::{FlatResource, Length, NodeId, Rgba, RowPatch, RowPatchView, Transaction};
-use nativeview_tables::dim_to_length;
+use nativeview_tables::{dim_to_length, StylePatchExt};
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{
-    Direction, GridItem, Interaction, Layout, Responsive, Transform, Typography, Visual,
+    Direction, GridItem, Interaction, Layout, Responsive, Typography, Visual,
 };
 
 use crate::mask::{
@@ -371,13 +371,7 @@ fn bake_row_patch(style: &TypedStyle) -> (RowPatch, bool) {
 
     if let Some(ref extra) = style.extra {
         if let Some(tf) = extra.transform {
-            patch.set(Transform::TRANSLATE_X, tf.translate_x);
-            patch.set(Transform::TRANSLATE_Y, tf.translate_y);
-            patch.set(Transform::SCALE_X, tf.scale_x);
-            patch.set(Transform::SCALE_Y, tf.scale_y);
-            patch.set(Transform::ROTATE_DEG, tf.rotate_deg);
-            patch.set(Transform::ORIGIN_X, tf.origin_x);
-            patch.set(Transform::ORIGIN_Y, tf.origin_y);
+            patch = patch.transform(tf);
         }
         if let Some(cm) = extra.capture_mode { patch.set(Interaction::CAPTURE_MODE, cm); }
         if let Some(ta) = extra.touch_action { patch.set(Interaction::TOUCH_ACTION, ta); }

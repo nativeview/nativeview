@@ -170,6 +170,25 @@ pub(crate) fn draw_background_fill_with(
                 paint.set_shader(None);
             }
         }
+        BackgroundFill::Conic(cg) => {
+            if cg.stops.is_empty() {
+                return;
+            }
+            if cg.stops.len() == 1 {
+                let c = cg.stops[0].color;
+                if c.a > 0 {
+                    paint.set_color(to_skia_color(c));
+                    draw_shape(canvas, paint);
+                }
+                return;
+            }
+            let (cx, cy, start_rad) = cg.geometry(rect.x, rect.y, rect.width, rect.height);
+            if let Some(shader) = build_conic_shader(cx, cy, start_rad, &cg.stops, scratch) {
+                paint.set_shader(shader);
+                draw_shape(canvas, paint);
+                paint.set_shader(None);
+            }
+        }
     }
 }
 
@@ -250,6 +269,41 @@ fn build_radial_shader(
         None
     };
     gradient::shaders::radial_gradient((Point::new(cx, cy), r), &grad, local_matrix.as_ref())
+}
+
+fn build_conic_shader(
+    cx: f32,
+    cy: f32,
+    start_angle_rad: f32,
+    stops: &[GradientStop],
+    scratch: &mut GradientScratch,
+) -> Option<Shader> {
+    prepare_skia_stops(stops, scratch);
+    let grad = Gradient::new(
+        GradientColors::new(
+            &scratch.colors,
+            Some(&scratch.positions),
+            TileMode::Clamp,
+            None,
+        ),
+        Interpolation {
+            in_premul: InPremul::Yes,
+            ..Default::default()
+        },
+    );
+    // Skia sweep 0° points right (3 o'clock), CSS conic 0° points up (12 o'clock), both clockwise.
+    let rot_deg = start_angle_rad.to_degrees() - 90.0;
+    let local_matrix = if rot_deg.abs() > 1e-4 {
+        Some(skia_safe::Matrix::rotate_deg_pivot(rot_deg, (cx, cy)))
+    } else {
+        None
+    };
+    gradient::shaders::sweep_gradient(
+        Point::new(cx, cy),
+        (0.0, 360.0),
+        &grad,
+        local_matrix.as_ref(),
+    )
 }
 
 #[cfg(test)]

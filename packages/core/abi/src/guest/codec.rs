@@ -13,8 +13,8 @@ use crate::runtime::{
     NV_OVERRIDE_BORDER_COLOR, NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_CLIP_RECT,
     NV_OVERRIDE_OPACITY, NV_OVERRIDE_PERSPECTIVE, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG,
     NV_OVERRIDE_ROTATE_X, NV_OVERRIDE_ROTATE_Y, NV_OVERRIDE_SCALE_X, NV_OVERRIDE_SCALE_Y,
-    NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TRANSFORM, NV_OVERRIDE_TRANSLATE_X,
-    NV_OVERRIDE_TRANSLATE_Y, NV_OVERRIDE_TRANSLATE_Z,
+    NV_OVERRIDE_SKEW_X, NV_OVERRIDE_SKEW_Y, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TRANSFORM,
+    NV_OVERRIDE_TRANSLATE_X, NV_OVERRIDE_TRANSLATE_Y, NV_OVERRIDE_TRANSLATE_Z,
 };
 
 use super::{MAX_HOST_RPC_PAYLOAD_BYTES, NV_SETTLED_ALL_MASK};
@@ -325,6 +325,8 @@ pub fn encode_publish_overrides(
                 w.write_f32(ov.perspective_origin_x);
                 w.write_f32(ov.perspective_origin_y);
                 w.write_u32(ov.transform_flags);
+                w.write_f32(ov.skew_x);
+                w.write_f32(ov.skew_y);
             } else {
                 if (m & NV_OVERRIDE_TRANSLATE_X) != 0 {
                     w.write_f32(ov.translate_x);
@@ -352,6 +354,12 @@ pub fn encode_publish_overrides(
                 }
                 if (m & NV_OVERRIDE_PERSPECTIVE) != 0 {
                     w.write_f32(ov.perspective);
+                }
+                if (m & NV_OVERRIDE_SKEW_X) != 0 {
+                    w.write_f32(ov.skew_x);
+                }
+                if (m & NV_OVERRIDE_SKEW_Y) != 0 {
+                    w.write_f32(ov.skew_y);
                 }
             }
             if (m & NV_OVERRIDE_RECT) != 0 {
@@ -464,6 +472,8 @@ fn decode_one_override(r: &mut ByteReader<'_>) -> Result<NvPublishOverride, Code
         ov.perspective_origin_x = read_finite_f32(r)?;
         ov.perspective_origin_y = read_finite_f32(r)?;
         ov.transform_flags = r.read_u32()?;
+        ov.skew_x = read_finite_f32(r)?;
+        ov.skew_y = read_finite_f32(r)?;
     } else {
         if (mask & NV_OVERRIDE_TRANSLATE_X) != 0 {
             ov.translate_x = read_finite_f32(r)?;
@@ -491,6 +501,12 @@ fn decode_one_override(r: &mut ByteReader<'_>) -> Result<NvPublishOverride, Code
         }
         if (mask & NV_OVERRIDE_PERSPECTIVE) != 0 {
             ov.perspective = read_finite_f32(r)?;
+        }
+        if (mask & NV_OVERRIDE_SKEW_X) != 0 {
+            ov.skew_x = read_finite_f32(r)?;
+        }
+        if (mask & NV_OVERRIDE_SKEW_Y) != 0 {
+            ov.skew_y = read_finite_f32(r)?;
         }
     }
     if (mask & NV_OVERRIDE_RECT) != 0 {

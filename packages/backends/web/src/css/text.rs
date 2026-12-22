@@ -10,7 +10,9 @@ use nativeview_store::{NodeStore, ResourceId};
 use nativeview_tables::font_settings::{
     Axes, Features, FontSetting, FontSettingKind, FontSettings, FontSettingsView,
 };
-use nativeview_tables::tables::{FontStyle, TextDecoration, TextOverflow, UserSelect, VerticalAlign};
+use nativeview_tables::tables::{
+    FontStyle, TextDecoration, TextDecorationStyle, TextOverflow, UserSelect, VerticalAlign,
+};
 
 use super::{Keyword, WriteCss};
 
@@ -59,6 +61,14 @@ pub fn write_text_decoration_css(deco: TextDecoration, out: &mut String) {
             first = false;
         }
     }
+    out.push(';');
+}
+
+/// Emits CSS `text-decoration-style` declaration (`solid|double|dotted|dashed|wavy`).
+#[inline]
+pub fn write_text_decoration_style_css(style: TextDecorationStyle, out: &mut String) {
+    out.push_str("text-decoration-style:");
+    out.push_str(style.keyword());
     out.push(';');
 }
 
@@ -376,6 +386,9 @@ pub(super) fn write_patch_typography_css(
     }
     if nativeview_store::prop_written(tm, Typography::TEXT_DECORATION) {
         write_text_decoration_css(Typography::TEXT_DECORATION.get(tw), out);
+    }
+    if nativeview_store::prop_written(tm, Typography::TEXT_DECORATION_STYLE) {
+        write_text_decoration_style_css(Typography::TEXT_DECORATION_STYLE.get(tw), out);
     }
     if nativeview_store::prop_written(tm, Typography::TEXT_TRANSFORM) {
         write_text_transform_css(Typography::TEXT_TRANSFORM.get(tw), out);

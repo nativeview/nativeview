@@ -15,11 +15,10 @@ use nativeview_tables::layout_ext::{LayoutDirection, PositionMode};
 use nativeview_tables::paint::{normalize_stops, BackgroundFill, GradientStop};
 use nativeview_tables::tables::{
     BackfaceVisibility, BackgroundFillView, BoxShadow, ContainerType, Display, GridAutoFlow,
-    Overflow, TextAlign, Transform, TransformStyle, UserSelect,
+    Overflow, TextAlign, TextDecorationStyle, Transform, TransformStyle, UserSelect,
 };
-use nativeview_tables::wide_color::ColorSpace;
-use nativeview_tables::transform::Transform2D;
-use nativeview_tables::wide_color::WideColor;
+use nativeview_tables::transform::{safe_skew_deg, Transform2D};
+use nativeview_tables::wide_color::{ColorSpace, WideColor};
 
 /// Canonical CSS / HTML keyword of a core enum (`cursor`, `display`, `overflow`, `position`,
 /// `dir`).
@@ -66,6 +65,9 @@ css_keywords! {
     TextAlign {
         Start => "start", End => "end", Left => "left", Right => "right", Center => "center",
         Justify => "justify",
+    }
+    TextDecorationStyle {
+        Solid => "solid", Double => "double", Dotted => "dotted", Dashed => "dashed", Wavy => "wavy",
     }
     ColorSpace {
         Srgb => "srgb", DisplayP3 => "display-p3", Rec2020 => "rec2020",
@@ -198,6 +200,27 @@ where
     out.push(')');
 }
 
+fn write_conic<I>(center: (f32, f32), start_angle_rad: f32, stops: I, out: &mut String)
+where
+    I: ExactSizeIterator<Item = GradientStop> + Clone,
+{
+    let unit_pct = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) * 100.0 } else { 50.0 };
+    let deg = if start_angle_rad.is_finite() {
+        start_angle_rad.to_degrees()
+    } else {
+        0.0
+    };
+    out.push_str("conic-gradient(from ");
+    write_f32(out, super::canonical_f32(deg));
+    out.push_str("deg at ");
+    write_f32(out, unit_pct(center.0));
+    out.push_str("% ");
+    write_f32(out, unit_pct(center.1));
+    out.push('%');
+    write_stops(stops, out);
+    out.push(')');
+}
+
 /// Sanitized CSS Color 4 `color(<space> r g b / a)` literal (alpha omitted when opaque).
 impl WriteCss for WideColor {
     fn write_css(&self, out: &mut String) {
@@ -230,6 +253,12 @@ impl WriteCss for BackgroundFill {
                 rg.stops.iter().copied(),
                 out,
             ),
+            Self::Conic(cg) => write_conic(
+                (cg.center_x, cg.center_y),
+                cg.start_angle_rad,
+                cg.stops.iter().copied(),
+                out,
+            ),
         }
     }
 }
@@ -242,6 +271,9 @@ impl WriteCss for BackgroundFillView<'_> {
             Self::Linear { angle_deg, stops } => write_linear(angle_deg, stops.iter(), out),
             Self::Radial { center_x, center_y, radius, stops } => {
                 write_radial((center_x, center_y), radius, stops.iter(), out);
+            }
+            Self::Conic { center_x, center_y, start_angle_rad, stops } => {
+                write_conic((center_x, center_y), start_angle_rad, stops.iter(), out);
             }
         }
     }
@@ -326,14 +358,17 @@ pub fn write_transform_value(tf: &Transform2D, out: &mut String) -> bool {
     let (tx, ty, tz) = (or(tf.translate_x, 0.0), or(tf.translate_y, 0.0), or(tf.translate_z, 0.0));
     let (sx, sy) = (or(tf.scale_x, 1.0), or(tf.scale_y, 1.0));
     let (rz, rx, ry) = (or(tf.rotate_deg, 0.0), or(tf.rotate_x, 0.0), or(tf.rotate_y, 0.0));
+    let (kx, ky) = (safe_skew_deg(tf.skew_x), safe_skew_deg(tf.skew_y));
     let has_t2 = tx.abs() > EPS || ty.abs() > EPS;
     let has_tz = tz.abs() > EPS;
     let has_s = (sx - 1.0).abs() > EPS || (sy - 1.0).abs() > EPS;
     let has_rz = rz.abs() > EPS;
     let has_rx = rx.abs() > EPS;
     let has_ry = ry.abs() > EPS;
+    let has_kx = kx.abs() > EPS;
+    let has_ky = ky.abs() > EPS;
 
-    if !(has_t2 || has_tz || has_s || has_rz || has_rx || has_ry) {
+    if !(has_t2 || has_tz || has_s || has_rz || has_rx || has_ry || has_kx || has_ky) {
         return false;
     }
 
@@ -374,25 +409,14 @@ pub fn write_transform_value(tf: &Transform2D, out: &mut String) -> bool {
         out.push(')');
         sep = " ";
     }
-    if has_rz {
-        out.push_str(sep);
-        out.push_str("rotate(");
-        write_f32(out, rz);
-        out.push_str("deg)");
-        sep = " ";
-    }
-    if has_rx {
-        out.push_str(sep);
-        out.push_str("rotateX(");
-        write_f32(out, rx);
-        out.push_str("deg)");
-        sep = " ";
-    }
-    if has_ry {
-        out.push_str(sep);
-        out.push_str("rotateY(");
-        write_f32(out, ry);
-        out.push_str("deg)");
+    for (name, deg) in [("rotate(", rz), ("rotateX(", rx), ("rotateY(", ry), ("skewX(", kx), ("skewY(", ky)] {
+        if deg.abs() > EPS {
+            out.push_str(sep);
+            out.push_str(name);
+            write_f32(out, deg);
+            out.push_str("deg)");
+            sep = " ";
+        }
     }
     true
 }
@@ -458,7 +482,9 @@ pub fn write_transform_patch_decls(tf: &Transform2D, written_mask: &[u32], out: 
         || prop_written(written_mask, Transform::SCALE_Y)
         || prop_written(written_mask, Transform::ROTATE_DEG)
         || prop_written(written_mask, Transform::ROTATE_X)
-        || prop_written(written_mask, Transform::ROTATE_Y);
+        || prop_written(written_mask, Transform::ROTATE_Y)
+        || prop_written(written_mask, Transform::SKEW_X)
+        || prop_written(written_mask, Transform::SKEW_Y);
     let persp_written = prop_written(written_mask, Transform::PERSPECTIVE);
 
     let mut wrote_ops = false;

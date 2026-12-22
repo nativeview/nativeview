@@ -9,9 +9,12 @@ use nativeview_layout::{
     paragraph_run_variations, paragraph_runs, paragraph_text_str, run_line_height_points,
 };
 use nativeview_tables::font_settings::FontTag;
-use nativeview_tables::tables::TextDecoration;
+use nativeview_tables::tables::{TextDecoration, TextDecorationStyle};
 
-use super::{build_paragraph_buffer, effective_paragraph_align, ParagraphGlyph, ShapedParagraph};
+use super::{
+    build_paragraph_buffer, effective_paragraph_align, ParagraphGlyph, ShapedParagraph,
+    TextDecorStroke,
+};
 use crate::cache::{
     line_align_offset_logical, line_height_for, sanitize_font_size, sanitize_font_weight,
     wrap_width_from_rect,
@@ -148,7 +151,7 @@ fn collect_line_span_rects(
     line_y: f32,
     line_height: f32,
     bg_rects: &mut Vec<(LayoutRect, ColorRgba)>,
-    decor_rects: &mut Vec<(LayoutRect, ColorRgba)>,
+    decor_rects: &mut Vec<TextDecorStroke>,
     focus_rects: &mut Vec<LayoutRect>,
 ) {
     let mut i = 0usize;
@@ -194,27 +197,42 @@ fn collect_line_span_rects(
             if !hidden && fg.a > 0 {
                 let thickness = (fs * 0.075).max(1.0);
                 let deco = TextDecoration::from_bits_truncate(run.text_decoration);
+                let style = TextDecorationStyle::from_word(u32::from(run.text_decoration_style));
                 if deco.contains(TextDecoration::UNDERLINE) {
-                    decor_rects.push((
-                        LayoutRect {
+                    decor_rects.push(TextDecorStroke {
+                        rect: LayoutRect {
                             x: x0,
                             y: line_y + vshift + (fs * 0.14).max(1.5),
                             width: seg_w,
                             height: thickness,
                         },
-                        fg,
-                    ));
+                        color: fg,
+                        style,
+                    });
+                }
+                if deco.contains(TextDecoration::OVERLINE) {
+                    decor_rects.push(TextDecorStroke {
+                        rect: LayoutRect {
+                            x: x0,
+                            y: line_y + vshift - fs * 0.85,
+                            width: seg_w,
+                            height: thickness,
+                        },
+                        color: fg,
+                        style,
+                    });
                 }
                 if deco.contains(TextDecoration::LINE_THROUGH) {
-                    decor_rects.push((
-                        LayoutRect {
+                    decor_rects.push(TextDecorStroke {
+                        rect: LayoutRect {
                             x: x0,
                             y: line_y + vshift - fs * 0.30,
                             width: seg_w,
                             height: thickness,
                         },
-                        fg,
-                    ));
+                        color: fg,
+                        style,
+                    });
                 }
             }
             if para.is_run_focused(run_idx) {

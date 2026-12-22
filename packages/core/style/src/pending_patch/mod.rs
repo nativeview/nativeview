@@ -15,7 +15,9 @@ use nativeview_store::RowPatch;
 use nativeview_tables::filter::FilterListRes;
 use nativeview_tables::font_settings::{FontFeatures, FontTag, FontVariations};
 use nativeview_tables::layout_ext::{GridSingleTrack, GridTrack};
-use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
+use nativeview_tables::paint::{
+    BackgroundFill, ConicGradient, GradientStop, LinearGradient, RadialGradient,
+};
 use nativeview_tables::rules::RulePredicate;
 use nativeview_engine::shape::{Callout, Cutout, EdgeNotch};
 use nativeview_tables::shape::{BoxShape, Corner, CornerKind, CornerSpec, DimCoord};
@@ -196,6 +198,37 @@ impl PendingStylePatch {
             center_x, center_y, radius, stops,
         )));
         self
+    }
+
+    /// Stages a conic (sweep) gradient [`BackgroundFill`] override (`start_angle_rad` clockwise
+    /// from 12 o'clock).
+    #[inline]
+    pub fn conic_gradient(
+        mut self,
+        center_x: f32,
+        center_y: f32,
+        start_angle_rad: f32,
+        stops: impl Into<Vec<GradientStop>>,
+    ) -> Self {
+        self.background_fill = Some(BackgroundFill::Conic(ConicGradient::new(
+            center_x,
+            center_y,
+            start_angle_rad,
+            stops,
+        )));
+        self
+    }
+
+    /// Alias for [`Self::conic_gradient`].
+    #[inline]
+    pub fn bg_conic(
+        self,
+        center_x: f32,
+        center_y: f32,
+        start_angle_rad: f32,
+        stops: impl Into<Vec<GradientStop>>,
+    ) -> Self {
+        self.conic_gradient(center_x, center_y, start_angle_rad, stops)
     }
 
     /// Stages a [`BoxShape`] `clip-path` override on this patch.

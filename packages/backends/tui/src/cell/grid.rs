@@ -31,6 +31,24 @@ impl CellAttrs {
     pub const HIDDEN: Self = Self(1 << 6);
     /// Crossed-out / strikethrough (`SGR 9`).
     pub const STRIKE: Self = Self(1 << 7);
+    /// Bitmask for 3-bit Kitty/VTE SGR `4:x` underline style stored in bits `8..=10`:
+    /// `0` = solid (`4`), `1` = double (`4:2`), `2` = dotted (`4:4`), `3` = dashed (`4:5`),
+    /// `4` = wavy/curly (`4:3`).
+    pub const UNDERLINE_STYLE_MASK: u16 = 0b111 << 8;
+    /// Double underline style (`SGR 4:2`).
+    pub const UNDERLINE_DOUBLE: Self = Self(Self::UNDERLINE.0 | (1 << 8));
+    /// Dotted underline style (`SGR 4:4`).
+    pub const UNDERLINE_DOTTED: Self = Self(Self::UNDERLINE.0 | (2 << 8));
+    /// Dashed underline style (`SGR 4:5`).
+    pub const UNDERLINE_DASHED: Self = Self(Self::UNDERLINE.0 | (3 << 8));
+    /// Curly/wavy underline style (`SGR 4:3`).
+    pub const UNDERLINE_WAVY: Self = Self(Self::UNDERLINE.0 | (4 << 8));
+
+    /// Returns the 3-bit underline style code (`0` solid, `1` double, `2` dotted, `3` dashed, `4` wavy).
+    #[inline]
+    pub const fn underline_style_raw(self) -> u8 {
+        ((self.0 & Self::UNDERLINE_STYLE_MASK) >> 8) as u8
+    }
 
     /// Returns `true` when every bit in `flag` is present.
     #[inline]

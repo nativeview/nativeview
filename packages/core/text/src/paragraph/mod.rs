@@ -19,7 +19,9 @@ use nativeview_layout::{
     run_font_family, run_line_height_points, run_text_slice,
 };
 use nativeview_store::NodeStore;
-use nativeview_tables::tables::{FontStyle, OverflowWrap, TextAlign, WordBreak};
+use nativeview_tables::tables::{
+    FontStyle, OverflowWrap, TextAlign, TextDecorationStyle, WordBreak,
+};
 
 use crate::cache::{
     canonical_f32, is_min_content_probe, line_align_offset_logical, line_height_for,
@@ -148,6 +150,17 @@ pub struct ParagraphGlyph {
     pub y: f32,
 }
 
+/// One shaped text decoration line (underline, overline, or line-through) with its style.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextDecorStroke {
+    /// Paragraph-local decoration strip (`height` = stroke thickness).
+    pub rect: LayoutRect,
+    /// Foreground RGBA stroke color.
+    pub color: ColorRgba,
+    /// Stroke pattern (`Solid`, `Double`, `Dotted`, `Dashed`, or `Wavy`).
+    pub style: TextDecorationStyle,
+}
+
 /// Backend-neutral shaped multi-run paragraph geometry ready for glyph rendering (Skia
 /// `TextBlob` batching, SVG outlined `<path>`/`<use>`, etc.) and decoration painting.
 #[derive(Debug, Default)]
@@ -156,8 +169,8 @@ pub struct ShapedParagraph {
     pub glyphs: Vec<ParagraphGlyph>,
     /// Inline background highlight rectangles and their fill colors.
     pub bg_rects: Vec<(LayoutRect, ColorRgba)>,
-    /// Text decoration rectangles (underlines / strikethroughs) and their fill colors.
-    pub decor_rects: Vec<(LayoutRect, ColorRgba)>,
+    /// Text decoration strokes (underlines / overlines / strikethroughs) and their style.
+    pub decor_rects: Vec<TextDecorStroke>,
     /// Focus ring rectangles around focused inline elements.
     pub focus_rects: Vec<LayoutRect>,
 }

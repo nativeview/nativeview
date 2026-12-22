@@ -184,9 +184,12 @@ pub struct NvTextRun {
     /// `NV_TEXT_RUN_FLAG_*` bitflags.
     #[nativeview_abi(offset = 45, c_type = "u8")]
     pub run_flags: TextRunFlags,
-    /// Must be `0`.
+    /// `NV_TEXT_DECORATION_STYLE_*` (`0` = Solid, `1` = Double, `2` = Dotted, `3` = Dashed, `4` = Wavy).
     #[nativeview_abi(offset = 46)]
-    pub _reserved: u16,
+    pub text_decoration_style: u8,
+    /// Must be `0`.
+    #[nativeview_abi(offset = 47)]
+    pub _reserved: u8,
     /// Resolved inherited `nv.res.font_variations` `ResourceId` (`0` = normal/none).
     #[nativeview_abi(offset = 48)]
     pub font_variations: u32,

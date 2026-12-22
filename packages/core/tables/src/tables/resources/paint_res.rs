@@ -6,7 +6,10 @@ use std::sync::Arc;
 use nativeview_abi::{ColorRgba, Key64};
 use nativeview_store::{FlatResource, FlatStrideList, Rgba, ValidatedWords};
 
-use crate::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
+use crate::paint::{
+    stops_are_normalized, BackgroundFill, ConicGradient, GradientStop, LinearGradient,
+    RadialGradient,
+};
 use crate::tables::box_shadow::BoxShadow;
 use crate::wide_color::{ColorSpace, WideColor};
 
@@ -203,6 +206,17 @@ pub enum BackgroundFillView<'a> {
         /// Zero-copy view of color stops from center outward.
         stops: GradientStopsView<'a>,
     },
+    /// Conic (sweep) gradient with normalized center, clockwise start angle in radians, and stops.
+    Conic {
+        /// Normalized horizontal center (`0.0..=1.0`).
+        center_x: f32,
+        /// Normalized vertical center (`0.0..=1.0`).
+        center_y: f32,
+        /// Starting angle in radians clockwise from 12 o'clock.
+        start_angle_rad: f32,
+        /// Zero-copy view of color stops around the full `360°` sweep.
+        stops: GradientStopsView<'a>,
+    },
 }
 
 impl BackgroundFillView<'_> {
@@ -223,6 +237,17 @@ impl BackgroundFillView<'_> {
                 center_x,
                 center_y,
                 radius,
+                stops.to_vec(),
+            )),
+            Self::Conic {
+                center_x,
+                center_y,
+                start_angle_rad,
+                stops,
+            } => BackgroundFill::Conic(ConicGradient::new(
+                center_x,
+                center_y,
+                start_angle_rad,
                 stops.to_vec(),
             )),
         }
@@ -295,6 +320,27 @@ impl FlatResource for BackgroundFillRes {
                     out.push(s.color.to_u32());
                 }
             }
+            BackgroundFill::Conic(cg) => {
+                if cg.stops.len() < 2
+                    || cg.stops.len() > MAX_ITEMS
+                    || !cg.center_x.is_finite()
+                    || !cg.center_y.is_finite()
+                    || !cg.start_angle_rad.is_finite()
+                    || !stops_are_normalized(&cg.stops)
+                {
+                    return false;
+                }
+                out.reserve(5 + cg.stops.len() * 2);
+                out.push(4);
+                out.push(cg.center_x.to_bits());
+                out.push(cg.center_y.to_bits());
+                out.push(cg.start_angle_rad.to_bits());
+                out.push(cg.stops.len() as u32);
+                for s in cg.stops.iter() {
+                    out.push(s.offset.to_bits());
+                    out.push(s.color.to_u32());
+                }
+            }
         }
         debug_assert!(Self::validate(&out[start..]));
         true
@@ -361,6 +407,37 @@ impl FlatResource for BackgroundFillRes {
                     && a.is_finite()
                     && (0.0..=1.0).contains(&a)
             }
+            4 => {
+                let Some(&count_u32) = words.get(4) else {
+                    return false;
+                };
+                let count = count_u32 as usize;
+                if !(2..=MAX_ITEMS).contains(&count) {
+                    return false;
+                }
+                if count
+                    .checked_mul(2)
+                    .and_then(|n| n.checked_add(5))
+                    .is_none_or(|exp| words.len() != exp)
+                {
+                    return false;
+                }
+                if !f32::from_bits(words[1]).is_finite()
+                    || !f32::from_bits(words[2]).is_finite()
+                    || !f32::from_bits(words[3]).is_finite()
+                {
+                    return false;
+                }
+                let mut prev = 0.0f32;
+                for stop in words[5..].as_chunks::<2>().0 {
+                    let off = f32::from_bits(stop[0]);
+                    if !off.is_finite() || !(prev..=1.0).contains(&off) {
+                        return false;
+                    }
+                    prev = off;
+                }
+                true
+            }
             _ => false,
         }
     }
@@ -393,6 +470,12 @@ impl FlatResource for BackgroundFillRes {
                     .and_then(ColorSpace::try_from_u8)
                     .unwrap_or(ColorSpace::Srgb),
             }),
+            Some(4) => BackgroundFillView::Conic {
+                center_x: f32::from_bits(slice.get(1).copied().unwrap_or(0.5f32.to_bits())),
+                center_y: f32::from_bits(slice.get(2).copied().unwrap_or(0.5f32.to_bits())),
+                start_angle_rad: f32::from_bits(slice.get(3).copied().unwrap_or(0.0f32.to_bits())),
+                stops: GradientStopsView(slice.get(5..).unwrap_or(&[])),
+            },
             _ => BackgroundFillView::Solid(ColorRgba::TRANSPARENT),
         }
     }

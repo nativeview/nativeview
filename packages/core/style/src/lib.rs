@@ -596,12 +596,13 @@ pub mod __macro_support {
     pub use nativeview_tables::shape::{
         BoxShape, Corner, CornerKind, CornerSpec, DimCoord, PolyVertex, ShapeCmd, pct, px,
     };
+    pub use nativeview_tables::paint::{BackgroundFill, ConicGradient, GradientStop};
     pub use nativeview_tables::tables::{
         calc_field, AlignSelf, BoxShadow, CalcExpr, CalcOp, CalcTable, ContainerType, CornerCurve,
         Display, FlexWrap, FontStyle, GridAutoFlow, Isolation, ListStylePosition, ListStyleType,
         Overflow, OverflowWrap, OverscrollBehavior, PointerEvents, ScrollSnapAlign, ScrollSnapAxis,
-        ScrollSnapStop, ScrollSnapStrictness, Side, TextAlign, TextDecoration, TextOverflow,
-        TextTransform, TouchAction, UserSelect, VerticalAlign, Visibility, WhiteSpace,
+        ScrollSnapStop, ScrollSnapStrictness, Side, TextAlign, TextDecoration, TextDecorationStyle,
+        TextOverflow, TextTransform, TouchAction, UserSelect, VerticalAlign, Visibility, WhiteSpace,
     };
     pub use nativeview_tables::tables::{
         BackfaceVisibility, TransformStyle,

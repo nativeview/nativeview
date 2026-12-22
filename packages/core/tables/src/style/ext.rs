@@ -18,8 +18,9 @@ use crate::tables::{
     Display, FlexWrap, FontStyle, GridItem, GridLayout, Interaction, Isolation,
     Layout, ListStylePosition, ListStyleType, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
     HitOutset, PointerCaptureMode, PointerEvents, Scroll, ScrollSnapAlign, ScrollSnapAxis,
-    ScrollSnapStop, ScrollSnapStrictness, TextAlign, TextDecoration, TextOverflow, TextTransform,
-    TouchAction, Transform, TransformStyle, Typography, UserSelect, VerticalAlign, Visibility, Visual, WhiteSpace,
+    ScrollSnapStop, ScrollSnapStrictness, TextAlign, TextDecoration, TextDecorationStyle,
+    TextOverflow, TextTransform, TouchAction, Transform, TransformStyle, Typography, UserSelect,
+    VerticalAlign, Visibility, Visual, WhiteSpace,
 };
 use crate::transform::Transform2D;
 
@@ -237,6 +238,8 @@ pub trait StylePatchExt: Sized {
         overflow_wrap(wrap: OverflowWrap) => Typography::OVERFLOW_WRAP, wrap;
         /// Sets `Typography::text_decoration`.
         text_decoration(decoration: TextDecoration) => Typography::TEXT_DECORATION, decoration;
+        /// Sets `Typography::text_decoration_style`.
+        text_decoration_style(style: TextDecorationStyle) => Typography::TEXT_DECORATION_STYLE, style;
         /// Sets `Typography::text_transform`.
         text_transform(transform: TextTransform) => Typography::TEXT_TRANSFORM, transform;
         /// Sets `Typography::list_style_type`.
@@ -283,6 +286,10 @@ pub trait StylePatchExt: Sized {
         transform_style(style: TransformStyle) => Transform::TRANSFORM_STYLE, style;
         /// Sets `Transform::backface_visibility` (`Visible` or `Hidden`).
         backface_visibility(vis: BackfaceVisibility) => Transform::BACKFACE_VISIBILITY, vis;
+        /// Sets `Transform::skew_x` in degrees.
+        skew_x(deg: f32) => Transform::SKEW_X, sanitize(deg);
+        /// Sets `Transform::skew_y` in degrees.
+        skew_y(deg: f32) => Transform::SKEW_Y, sanitize(deg);
     }
 
     patch_res! {
@@ -436,6 +443,16 @@ pub trait StylePatchExt: Sized {
         capture_on_primary_down() => capture_mode(PointerCaptureMode::OnPrimaryDown);
         /// Sets uniform `Transform::scale_x` and `Transform::scale_y`.
         scale(s: f32) => scale_xy(s, s);
+        /// Sets `Typography::text_decoration_style` to [`TextDecorationStyle::Solid`].
+        decoration_solid() => text_decoration_style(TextDecorationStyle::Solid);
+        /// Sets `Typography::text_decoration_style` to [`TextDecorationStyle::Double`].
+        decoration_double() => text_decoration_style(TextDecorationStyle::Double);
+        /// Sets `Typography::text_decoration_style` to [`TextDecorationStyle::Dotted`].
+        decoration_dotted() => text_decoration_style(TextDecorationStyle::Dotted);
+        /// Sets `Typography::text_decoration_style` to [`TextDecorationStyle::Dashed`].
+        decoration_dashed() => text_decoration_style(TextDecorationStyle::Dashed);
+        /// Sets `Typography::text_decoration_style` to [`TextDecorationStyle::Wavy`].
+        decoration_wavy() => text_decoration_style(TextDecorationStyle::Wavy);
     }
 
     // --- Multi-property & conditional builders ---
@@ -523,6 +540,8 @@ pub trait StylePatchExt: Sized {
         translate(x: f32, y: f32) => |p| { p.set(Transform::TRANSLATE_X, sanitize(x)).set(Transform::TRANSLATE_Y, sanitize(y)); };
         /// Sets `Transform::scale_x` and `Transform::scale_y`.
         scale_xy(sx: f32, sy: f32) => |p| { p.set(Transform::SCALE_X, if sx.is_finite() { sx } else { 1.0 }).set(Transform::SCALE_Y, if sy.is_finite() { sy } else { 1.0 }); };
+        /// Sets `Transform::skew_x` and `Transform::skew_y` in degrees.
+        skew(kx: f32, ky: f32) => |p| { p.set(Transform::SKEW_X, sanitize(kx)).set(Transform::SKEW_Y, sanitize(ky)); };
         /// Sets `Transform::origin_x` and `Transform::origin_y` (default `0.5`).
         transform_origin(ox: f32, oy: f32) => |p| { p.set(Transform::ORIGIN_X, if ox.is_finite() { ox.clamp(0.0, 1.0) } else { 0.5 }).set(Transform::ORIGIN_Y, if oy.is_finite() { oy.clamp(0.0, 1.0) } else { 0.5 }); };
     }

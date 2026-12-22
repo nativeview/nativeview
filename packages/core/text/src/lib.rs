@@ -52,7 +52,7 @@ pub use family::{
 };
 pub use font_source::CosmicFontSource;
 pub use outline::{glyph_outline_key, GlyphOutline, OutlineCommand};
-pub use paragraph::{effective_paragraph_align, ParagraphGlyph, ShapedParagraph};
+pub use paragraph::{effective_paragraph_align, ParagraphGlyph, ShapedParagraph, TextDecorStroke};
 
 use cache::MeasureCacheEntry;
 use fallback::FontSystemSlot;

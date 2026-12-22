@@ -337,6 +337,15 @@ fn try_parse_transform(
         return Ok(Some(UtilityDecl::Rotate(deg)));
     }
 
+    if let Some(rest) = unsigned.strip_prefix("skew-x-") {
+        let deg = parse_rotate_deg(rest, negative, raw, span)?;
+        return Ok(Some(UtilityDecl::SkewX(deg)));
+    }
+    if let Some(rest) = unsigned.strip_prefix("skew-y-") {
+        let deg = parse_rotate_deg(rest, negative, raw, span)?;
+        return Ok(Some(UtilityDecl::SkewY(deg)));
+    }
+
     if let Some(rest) = unsigned.strip_prefix("translate-x-") {
         let value = parse_translate_value(rest, raw, span)?;
         return Ok(Some(UtilityDecl::Translate {

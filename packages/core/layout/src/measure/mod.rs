@@ -7,8 +7,8 @@ use std::sync::Arc;
 use nativeview_abi::NvTextParagraphView;
 use nativeview_store::{Length, NodeId, NodeStore, ResourceId, Rgba};
 use nativeview_tables::tables::{
-    FontStyle, OverflowWrap, TextAlign, TextDecoration, TextOverflow, TextTransform,
-    WhiteSpace, WordBreak,
+    FontStyle, OverflowWrap, TextAlign, TextDecoration, TextDecorationStyle, TextOverflow,
+    TextTransform, WhiteSpace, WordBreak,
 };
 
 use crate::paragraph::marker::ResolvedListStyle;
@@ -50,6 +50,8 @@ pub struct TextStyle<F> {
     pub text_align: TextAlign,
     /// Text decoration flags (underline, line-through, etc.).
     pub text_decoration: TextDecoration,
+    /// Decoration line stroke pattern (`Solid`, `Double`, `Dotted`, `Dashed`, `Wavy`).
+    pub text_decoration_style: TextDecorationStyle,
     /// Text case transformation (`None`, `Uppercase`, `Lowercase`, `Capitalize`).
     pub text_transform: TextTransform,
     /// Maximum painted lines (`0` = unlimited); measured height never exceeds them.
@@ -94,6 +96,7 @@ impl<F: Default> Default for TextStyle<F> {
             overflow_wrap: OverflowWrap::Normal,
             text_align: TextAlign::Start,
             text_decoration: TextDecoration::EMPTY,
+            text_decoration_style: TextDecorationStyle::Solid,
             text_transform: TextTransform::None,
             max_lines: 0,
             font_variations: ResourceId::NONE,
@@ -122,6 +125,7 @@ impl<F> TextStyle<F> {
             overflow_wrap: self.overflow_wrap,
             text_align: self.text_align,
             text_decoration: self.text_decoration,
+            text_decoration_style: self.text_decoration_style,
             text_transform: self.text_transform,
             max_lines: self.max_lines,
             font_variations: self.font_variations,
@@ -179,6 +183,7 @@ impl<F: PartialEq> TextStyle<F> {
             && self.color == other.color
             && self.text_align == other.text_align
             && self.text_decoration == other.text_decoration
+            && self.text_decoration_style == other.text_decoration_style
             && self.baseline_shift.to_bits() == other.baseline_shift.to_bits()
             && self.list.color == other.list.color
             && self.text_overflow == other.text_overflow

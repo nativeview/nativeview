@@ -166,6 +166,7 @@ pub use table_system::{
 pub use text::{
     line_height_for, parse_font_weight, sanitize_font_weight, CosmicFontSource, CosmicTextEngine,
     GenericFamily, GlyphOutline, OutlineCommand, ParagraphGlyph, ShapedGlyph, ShapedParagraph,
+    TextDecorStroke,
     ShapedRuns, TextAlign, DEFAULT_FONT_WEIGHT,
 };
 pub use nativeview_engine::editing::{

@@ -445,12 +445,14 @@ pub(super) fn write_sgr_transition(
     };
 
     let added = attrs.0 & !eff_prev_attrs.0;
-    if added != 0 {
-        const ATTR_CODES: [(CellAttrs, u8); 8] = [
+    let underline_style_changed = attrs.contains(CellAttrs::UNDERLINE)
+        && (!eff_prev_attrs.contains(CellAttrs::UNDERLINE)
+            || attrs.underline_style_raw() != eff_prev_attrs.underline_style_raw());
+    if added != 0 || underline_style_changed {
+        const ATTR_CODES: [(CellAttrs, u8); 7] = [
             (CellAttrs::BOLD, 1),
             (CellAttrs::DIM, 2),
             (CellAttrs::ITALIC, 3),
-            (CellAttrs::UNDERLINE, 4),
             (CellAttrs::BLINK, 5),
             (CellAttrs::REVERSE, 7),
             (CellAttrs::HIDDEN, 8),
@@ -460,6 +462,17 @@ pub(super) fn write_sgr_transition(
             if (added & bit.0) != 0 {
                 sep(out);
                 push_u8_ascii(out, code);
+            }
+        }
+        if underline_style_changed {
+            sep(out);
+            match attrs.underline_style_raw() {
+                0 => out.push(b'4'),
+                1 => out.extend_from_slice(b"4:2"), // Double
+                2 => out.extend_from_slice(b"4:4"), // Dotted
+                3 => out.extend_from_slice(b"4:5"), // Dashed
+                4 => out.extend_from_slice(b"4:3"), // Curly / Wavy
+                _ => out.push(b'4'),
             }
         }
     }

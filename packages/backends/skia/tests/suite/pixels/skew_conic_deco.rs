@@ -1,0 +1,165 @@
+//! Skia pixel tests for Style IR v2 Slice S8:
+//! `BackgroundFill::Conic` (12 o'clock start, clockwise sweep), `Transform::{skew_x, skew_y}`,
+//! and `TextDecorationStyle` (Solid, Double, Dotted, Dashed, Wavy).
+
+use std::sync::Arc;
+
+use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_backend_skia::text::CosmicTextEngine;
+use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_tables::paint::{BackgroundFill, GradientStop};
+use nativeview_tables::tables::{
+    register_core_tables, BackgroundFillRes, Layout, Position, TextContent, TextDecoration,
+    TextDecorationStyle, Transform, Typography, Visual,
+};
+
+fn make_backend(vw: f32, vh: f32, with_fonts: bool) -> SkiaBackend<nativeview_layout::TaffyStoreLayout> {
+    let text = if with_fonts {
+        CosmicTextEngine::shared()
+    } else {
+        Arc::new(CosmicTextEngine::new_without_system_fonts())
+    };
+    let mut backend = SkiaBackend::with_layout_and_text_engine(
+        nativeview_layout::TaffyStoreLayout::new(),
+        text,
+    );
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport { width: vw, height: vh, scale_factor: 1.0 },
+    );
+    backend
+}
+
+#[test]
+fn conic_gradient_starts_at_12_oclock_and_sweeps_clockwise() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(120.0))
+            .height(Length::points(120.0));
+        // Sharp quadrant conic: [0..0.25) red (top-right), [0.25..0.5) green (bottom-right),
+        // [0.5..0.75) blue (bottom-left), [0.75..1.0] yellow (top-left).
+        let conic = BackgroundFillRes(BackgroundFill::conic_deg(
+            0.5,
+            0.5,
+            0.0,
+            vec![
+                GradientStop::new(0.0, ColorRgba::rgb(255, 0, 0)),
+                GradientStop::new(0.249, ColorRgba::rgb(255, 0, 0)),
+                GradientStop::new(0.251, ColorRgba::rgb(0, 255, 0)),
+                GradientStop::new(0.499, ColorRgba::rgb(0, 255, 0)),
+                GradientStop::new(0.501, ColorRgba::rgb(0, 0, 255)),
+                GradientStop::new(0.749, ColorRgba::rgb(0, 0, 255)),
+                GradientStop::new(0.751, ColorRgba::rgb(255, 255, 0)),
+                GradientStop::new(1.0, ColorRgba::rgb(255, 255, 0)),
+            ],
+        ));
+        tx.edit::<Visual>(NodeId::ROOT).background_fill(Some(&conic));
+        tx.commit_into(&mut changes);
+    }
+
+    let mut backend = make_backend(120.0, 120.0, false);
+    backend.commit(&store, &changes).expect("commit");
+    let mut buf = PixelBuffer::new(120, 120);
+    backend.rasterize(&mut buf, ColorRgba::BLACK);
+
+    let tr = buf.get_rgb(90, 30).unwrap();
+    let br = buf.get_rgb(90, 90).unwrap();
+    let bl = buf.get_rgb(30, 90).unwrap();
+    let tl = buf.get_rgb(30, 30).unwrap();
+    assert!(tr.0 > 240 && tr.1 < 15 && tr.2 < 15, "top-right must be red, got {tr:?}");
+    assert!(br.0 < 15 && br.1 > 240 && br.2 < 15, "bottom-right must be green, got {br:?}");
+    assert!(bl.0 < 15 && bl.1 < 15 && bl.2 > 240, "bottom-left must be blue, got {bl:?}");
+    assert!(tl.0 > 240 && tl.1 > 240 && tl.2 < 15, "top-left must be yellow, got {tl:?}");
+}
+
+#[test]
+fn skewed_box_paints_sheared_parallelogram() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(240.0))
+            .height(Length::points(120.0));
+        tx.edit::<Visual>(NodeId::ROOT).background(Rgba::BLACK);
+
+        let box_id = tx.create();
+        tx.edit::<Layout>(box_id)
+            .position(Position::Absolute)
+            .inset_left(Length::points(20.0))
+            .inset_top(Length::points(20.0))
+            .width(Length::points(80.0))
+            .height(Length::points(80.0));
+        tx.edit::<Visual>(box_id).background(Rgba::rgb(0, 200, 255));
+        tx.edit::<Transform>(box_id)
+            .origin_x(0.0)
+            .origin_y(0.0)
+            .skew_x(45.0);
+        tx.set_children(NodeId::ROOT, &[box_id]);
+        tx.commit_into(&mut changes);
+    }
+
+    let mut backend = make_backend(240.0, 120.0, false);
+    backend.commit(&store, &changes).expect("commit");
+    let mut buf = PixelBuffer::new(240, 120);
+    backend.rasterize(&mut buf, ColorRgba::BLACK);
+
+    // At y = 80 (ly = 60), skewX(45) shifts the box right by +60 -> spans x in [80..160].
+    assert_eq!(buf.get_rgb(140, 80), Some((0, 200, 255)), "sheared overhang must be painted");
+    assert_eq!(buf.get_rgb(30, 80), Some((0, 0, 0)), "empty shear wedge must stay black");
+}
+
+#[test]
+fn text_decoration_styles_paint_distinct_underlines() {
+    let engine = CosmicTextEngine::shared();
+    if !engine.has_system_fonts() {
+        return;
+    }
+    register_core_tables();
+    let render = |style: TextDecorationStyle| -> Vec<u32> {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT)
+                .width(Length::points(200.0))
+                .height(Length::points(60.0));
+            tx.edit::<Visual>(NodeId::ROOT).background(Rgba::BLACK);
+            let t = tx.create();
+            tx.edit::<Layout>(t)
+                .width(Length::points(180.0))
+                .height(Length::points(40.0));
+            tx.edit::<Typography>(t)
+                .color(Rgba::WHITE)
+                .font_size(24.0)
+                .text_decoration(TextDecoration::UNDERLINE)
+                .text_decoration_style(style);
+            tx.edit::<TextContent>(t).text("MMMMMM");
+            tx.set_children(NodeId::ROOT, &[t]);
+            tx.commit_into(&mut changes);
+        }
+        let mut backend = make_backend(200.0, 60.0, true);
+        backend.commit(&store, &changes).expect("commit");
+        let mut buf = PixelBuffer::new(200, 60);
+        backend.rasterize(&mut buf, ColorRgba::BLACK);
+        buf.pixels().to_vec()
+    };
+
+    let solid = render(TextDecorationStyle::Solid);
+    let double = render(TextDecorationStyle::Double);
+    let dotted = render(TextDecorationStyle::Dotted);
+    let dashed = render(TextDecorationStyle::Dashed);
+    let wavy = render(TextDecorationStyle::Wavy);
+    assert_ne!(solid, double, "Double must differ from Solid");
+    assert_ne!(solid, dotted, "Dotted must differ from Solid");
+    assert_ne!(solid, dashed, "Dashed must differ from Solid");
+    assert_ne!(solid, wavy, "Wavy must differ from Solid");
+    assert_ne!(dotted, dashed, "Dotted must differ from Dashed");
+}

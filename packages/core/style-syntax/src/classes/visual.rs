@@ -4,8 +4,8 @@ use crate::classes::color::{looks_like_arbitrary_color, split_color_alpha, try_p
 use crate::classes::parse_util::parse_strict_non_neg_f32;
 use crate::classes::utility::{
     Corner, CornerCurveKind, FontFamilyKind, FontSizeValue, LineHeightValue, RadiusValue,
-    StrokeWidth, TextAlignKind, TextDecorationKind, TextTransformKind, TrackingValue,
-    TextOverflowValue, UserSelectKind, UtilityDecl, WhiteSpaceKind, WordBreakKind,
+    StrokeWidth, TextAlignKind, TextDecorationKind, TextDecorationStyleKind, TextOverflowValue,
+    TextTransformKind, TrackingValue, UserSelectKind, UtilityDecl, WhiteSpaceKind, WordBreakKind,
 };
 use nativeview_tables::font_settings::{FontFeature, FontNumeric, FontTag};
 use nativeview_tables::tables::{ListStylePosition, ListStyleType, VerticalAlign};
@@ -185,6 +185,12 @@ fn match_static_visual_keyword(raw: &str) -> Option<UtilityDecl> {
         "line-through" => UtilityDecl::TextDecoration(TextDecorationKind::LineThrough),
         "no-underline" => UtilityDecl::TextDecoration(TextDecorationKind::None),
         "overline" => UtilityDecl::TextDecoration(TextDecorationKind::Overline),
+        // Text decoration style
+        "decoration-solid" => UtilityDecl::TextDecorationStyle(TextDecorationStyleKind::Solid),
+        "decoration-double" => UtilityDecl::TextDecorationStyle(TextDecorationStyleKind::Double),
+        "decoration-dotted" => UtilityDecl::TextDecorationStyle(TextDecorationStyleKind::Dotted),
+        "decoration-dashed" => UtilityDecl::TextDecorationStyle(TextDecorationStyleKind::Dashed),
+        "decoration-wavy" => UtilityDecl::TextDecorationStyle(TextDecorationStyleKind::Wavy),
         // Text transform
         "uppercase" => UtilityDecl::TextTransform(TextTransformKind::Uppercase),
         "lowercase" => UtilityDecl::TextTransform(TextTransformKind::Lowercase),

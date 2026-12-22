@@ -124,6 +124,7 @@ pub(crate) fn fold_typography(style: &mut ResolvedTextStyle, src: &impl Typograp
         overflow_wrap = OVERFLOW_WRAP,
         text_align = TEXT_ALIGN,
         text_decoration = TEXT_DECORATION,
+        text_decoration_style = TEXT_DECORATION_STYLE,
         text_transform = TEXT_TRANSFORM,
     );
     if let Some(mode) = src.prop(Typography::TEXT_OVERFLOW) {

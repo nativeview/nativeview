@@ -1,9 +1,9 @@
 //! Static-vs-themed/semantic analysis helpers for `tw!` and `recipe!` lowering.
 
 use nativeview_style_syntax::{
-    ColorSpec, ColorValue, CssLength, FontSizeValue, InsetEdge, LengthUnit, LineHeightValue,
-    ParsedClass, RadiusValue, ShadowKind, SizeValue, SpacingEdge, SpacingValue, StrokeWidth,
-    TrackingValue, UtilityDecl,
+    ColorSpec, ColorValue, CssLength, FontSizeValue, GradientStopDecl, InsetEdge,
+    LengthUnit, LineHeightValue, ParsedClass, RadiusValue, ShadowKind, SizeValue, SpacingEdge,
+    SpacingValue, StrokeWidth, TrackingValue, UtilityDecl,
 };
 
 use super::analyze::ClassifiedVariants;
@@ -60,6 +60,7 @@ pub(crate) fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::Italic(_)
         | UtilityDecl::TextAlign(_)
         | UtilityDecl::TextDecoration(_)
+        | UtilityDecl::TextDecorationStyle(_)
         | UtilityDecl::TextTransform(_)
         | UtilityDecl::ListStyleType(_)
         | UtilityDecl::ListStylePosition(_)
@@ -88,6 +89,8 @@ pub(crate) fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::Rotate(_)
         | UtilityDecl::RotateX(_)
         | UtilityDecl::RotateY(_)
+        | UtilityDecl::SkewX(_)
+        | UtilityDecl::SkewY(_)
         | UtilityDecl::Perspective(_)
         | UtilityDecl::PerspectiveOrigin(_)
         | UtilityDecl::TransformStyle3d(_)
@@ -116,6 +119,11 @@ pub(crate) fn utility_is_static(u: &UtilityDecl) -> bool {
         UtilityDecl::Size { value, .. }
         | UtilityDecl::Translate { value, .. }
         | UtilityDecl::TranslateZ { value, .. } => size_is_static(value),
+        UtilityDecl::BgConic(spec) => spec.stops.iter().all(|s| color_is_static(&s.color)),
+        UtilityDecl::GradientStop { value, .. } => match value {
+            GradientStopDecl::Color(c) => color_is_static(c),
+            GradientStopDecl::Position(_) => true,
+        },
         UtilityDecl::BgColor(c)
         | UtilityDecl::TextColor(c)
         | UtilityDecl::BorderColor(c)

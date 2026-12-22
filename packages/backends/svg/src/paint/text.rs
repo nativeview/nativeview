@@ -19,6 +19,7 @@ use rustc_hash::FxHashMap;
 
 use super::defs::{DefKind, DefRegistry};
 use super::primitives::paint_border_rrect;
+use super::text_decor::{emit_decor_stroke, emit_offset_rect};
 use super::writer::{
     write_fill_attrs, write_font_coord, write_num, write_rrect_element_open, write_scale,
 };
@@ -341,8 +342,8 @@ pub(crate) fn paint_paragraph(
         body.push_str("</g>");
     }
 
-    for &(r, c) in &shaped.decor_rects {
-        emit_offset_rect(body, rect, r, c);
+    for &s in &shaped.decor_rects {
+        emit_decor_stroke(body, rect, s);
     }
 
     for &r in &shaped.focus_rects {
@@ -382,7 +383,12 @@ fn paragraph_needs_clip(rect: LayoutRect, para: &SceneParagraph, shaped: &Shaped
     if para.span.max_lines > 0 {
         return true;
     }
-    for &(r, _) in shaped.bg_rects.iter().chain(shaped.decor_rects.iter()) {
+    for r in shaped
+        .bg_rects
+        .iter()
+        .map(|&(r, _)| r)
+        .chain(shaped.decor_rects.iter().map(|s| s.rect))
+    {
         if r.x < -0.5
             || r.y < -0.5
             || r.x + r.width > rect.width + 0.5
@@ -444,21 +450,6 @@ fn emit_glyph_use(body: &mut String, id_prefix: &str, id: u32, ux: f32, uy: f32)
     body.push_str("\" y=\"");
     write_font_coord(body, uy);
     body.push_str("\"/>");
-}
-
-fn emit_offset_rect(body: &mut String, origin: LayoutRect, local: LayoutRect, color: ColorRgba) {
-    if color.a == 0 || !local.is_finite_non_empty() {
-        return;
-    }
-    let dst = LayoutRect {
-        x: origin.x + local.x,
-        y: origin.y + local.y,
-        width: local.width,
-        height: local.height,
-    };
-    write_rrect_element_open(body, dst, 0.0, CornerCurve::Circular);
-    write_fill_attrs(body, color);
-    body.push_str("/>");
 }
 
 fn write_outline_commands(out: &mut String, commands: &[OutlineCommand]) {

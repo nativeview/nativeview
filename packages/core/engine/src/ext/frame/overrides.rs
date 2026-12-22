@@ -6,7 +6,8 @@ use nativeview_abi::{
     ColorRgba, NodeId, NvLayoutRect, NV_OVERRIDE_BACKGROUND, NV_OVERRIDE_BORDER_COLOR,
     NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_RESOURCES, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_RES_FIELDS, ResourceOverrideRecord, NV_OVERRIDE_OPACITY, NV_OVERRIDE_PERSPECTIVE, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG,
     NV_OVERRIDE_ROTATE_X, NV_OVERRIDE_ROTATE_Y, NV_OVERRIDE_TOP_LAYER_PROMOTE,
-    NV_OVERRIDE_SCALE_X, NV_OVERRIDE_SCALE_Y, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TRANSFORM,
+    NV_OVERRIDE_SCALE_X, NV_OVERRIDE_SCALE_Y, NV_OVERRIDE_SKEW_X, NV_OVERRIDE_SKEW_Y,
+    NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TRANSFORM,
     NV_OVERRIDE_TRANSFORM_ANY_MASK, NV_OVERRIDE_TRANSFORM_CHANNELS_MASK, NV_OVERRIDE_TRANSLATE_X,
     NV_OVERRIDE_TRANSLATE_Y, NV_OVERRIDE_TRANSLATE_Z, NV_OVERRIDE_VISUAL_MASK, NV_OVERRIDE_ALL_MASK,
     NV_TRANSFORM_FLAG_BACKFACE_HIDDEN, NV_TRANSFORM_FLAG_PRESERVE_3D,
@@ -47,6 +48,10 @@ pub const OVERRIDE_ROTATE_Y: u32 = NV_OVERRIDE_ROTATE_Y;
 pub const OVERRIDE_TRANSLATE_Z: u32 = NV_OVERRIDE_TRANSLATE_Z;
 /// Override only `Transform::perspective`.
 pub const OVERRIDE_PERSPECTIVE: u32 = NV_OVERRIDE_PERSPECTIVE;
+/// Override only `Transform::skew_x`.
+pub const OVERRIDE_SKEW_X: u32 = NV_OVERRIDE_SKEW_X;
+/// Override only `Transform::skew_y`.
+pub const OVERRIDE_SKEW_Y: u32 = NV_OVERRIDE_SKEW_Y;
 /// Paint the node as an extra top-layer root, escaping ancestor clips and stacking contexts without
 /// reparenting it or running layout (`NV_OVERRIDE_TOP_LAYER_PROMOTE`).
 pub const OVERRIDE_TOP_LAYER_PROMOTE: u32 = NV_OVERRIDE_TOP_LAYER_PROMOTE;
@@ -150,6 +155,8 @@ impl NodePublishOverride {
             } else {
                 0
             }),
+            skew_x: self.transform.skew_x,
+            skew_y: self.transform.skew_y,
         }
     }
 
@@ -210,6 +217,8 @@ impl NodePublishOverride {
                 } else {
                     BackfaceVisibility::Visible
                 },
+                skew_x: raw.skew_x,
+                skew_y: raw.skew_y,
             },
             rect: NvLayoutRect {
                 x: if rect_valid { raw.rect_x } else { 0.0 },
@@ -513,6 +522,12 @@ impl ScenePublishOverrides {
                     }
                     if (entry.mask & OVERRIDE_PERSPECTIVE) != 0 {
                         tf.perspective = entry.transform.perspective;
+                    }
+                    if (entry.mask & OVERRIDE_SKEW_X) != 0 {
+                        tf.skew_x = entry.transform.skew_x;
+                    }
+                    if (entry.mask & OVERRIDE_SKEW_Y) != 0 {
+                        tf.skew_y = entry.transform.skew_y;
                     }
                     out = Some(tf);
                 }

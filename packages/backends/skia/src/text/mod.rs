@@ -11,5 +11,6 @@ pub use nativeview_text::{
     resolve_css_font_family_with_overrides, sanitize_font_weight, CosmicFontSource,
     CosmicTextEngine, FontFaceSource, GenericFamily, GenericFamilyOverrides, GlyphOutline,
     OutlineCommand, ParagraphGlyph, ShapedGlyph, ShapedParagraph, ShapedRuns, TextAlign,
+    TextDecorStroke,
     TextLayoutParams, DEFAULT_FONT_SIZE, DEFAULT_FONT_WEIGHT, LINE_HEIGHT_MULTIPLIER,
 };

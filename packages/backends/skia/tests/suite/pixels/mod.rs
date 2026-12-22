@@ -9,5 +9,6 @@ mod golden_gpu_parity;
 mod outline;
 mod scrollbar_thumbs;
 mod semantic_tokens;
+mod skew_conic_deco;
 mod stacking_parity;
 mod top_layer_promote_clip;

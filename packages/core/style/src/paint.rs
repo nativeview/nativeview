@@ -4,7 +4,9 @@
 use nativeview_abi::ColorRgba;
 use nativeview_store::{NodeId, SemanticColorBindings, SemanticColorSlot, Transaction};
 use nativeview_tables::font_settings::{FontTag, FontVariationAxis, FontVariations};
-use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
+use nativeview_tables::paint::{
+    BackgroundFill, ConicGradient, GradientStop, LinearGradient, RadialGradient,
+};
 use nativeview_engine::shape::{BoxShapeExt, Callout, Cutout, EdgeNotch};
 use nativeview_tables::shape::{BoxShape, Corner, CornerKind, CornerSpec, DimCoord};
 use crate::tokens::SemanticColor;
@@ -78,6 +80,36 @@ impl TypedStyle {
             center_x, center_y, radius, stops,
         )));
         self
+    }
+
+    /// Sets a typed CSS-aligned [`ConicGradient`] with normalized center (`0.0..=1.0`) and
+    /// `start_angle_rad` in radians clockwise from 12 o'clock.
+    pub fn conic_gradient(
+        mut self,
+        center_x: f32,
+        center_y: f32,
+        start_angle_rad: f32,
+        stops: impl Into<Vec<GradientStop>>,
+    ) -> Self {
+        self.extra_mut().background_fill = Some(BackgroundFill::Conic(ConicGradient::new(
+            center_x,
+            center_y,
+            start_angle_rad,
+            stops,
+        )));
+        self
+    }
+
+    /// Alias for [`Self::conic_gradient`].
+    #[inline]
+    pub fn bg_conic(
+        self,
+        center_x: f32,
+        center_y: f32,
+        start_angle_rad: f32,
+        stops: impl Into<Vec<GradientStop>>,
+    ) -> Self {
+        self.conic_gradient(center_x, center_y, start_angle_rad, stops)
     }
 
     /// Sets both `overflow-x` and `overflow-y` to CSS Overflow 3 [`Overflow::Clip`]

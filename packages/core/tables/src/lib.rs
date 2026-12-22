@@ -137,7 +137,8 @@ pub use rules::{
 pub use nativeview_store::{RowPatch, RowPatchView};
 pub use paint::{
     lerp_color_premul, normalize_stops, sample_gradient_stops, sample_normalized_stops,
-    stops_are_normalized, BackgroundFill, GradientStop, LinearGradient, RadialGradient,
+    stops_are_normalized, BackgroundFill, ConicGradient, GradientStop, LinearGradient,
+    RadialGradient,
 };
 pub use style_ext::StylePatchExt;
 pub use test_id::{TestIdError, TestIdExt};
@@ -148,11 +149,13 @@ pub use tables::{
     KeyboardDismissMode, MaintainVisibleContentPosition, OPACITY_OPAQUE_THRESHOLD, Overflow,
     OverflowAnchor, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, OverlayPresentation,
     HeroTransitionMode, OverscrollBehavior, SharedTransition, SharedTransitionRole,
-    HitOutset, PointerCaptureMode, PointerEvents, Side, TextAlign, TouchAction, UserSelect,
+    HitOutset, PointerCaptureMode, PointerEvents, Side, TextAlign, TextDecorationStyle,
+    TouchAction, UserSelect,
     compute_fading_edge_extents, fading_edge_mask_stops, is_translucent_opacity,
 };
 pub use transform::{
-    affine_concat, affine_inverse_map_point, affine_map_point, Mat4, Transform2D, Transform3D,
+    affine_concat, affine_inverse_map_point, affine_map_point, safe_skew_deg, safe_skew_tan,
+    Mat4, MAX_SKEW_DEG, Transform2D, Transform3D,
 };
 
 #[cfg(test)]

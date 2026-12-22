@@ -284,7 +284,8 @@ const _: () = {
     assert!(offset_of!(NvTextRun, font_style) == 43);
     assert!(offset_of!(NvTextRun, text_decoration) == 44);
     assert!(offset_of!(NvTextRun, run_flags) == 45);
-    assert!(offset_of!(NvTextRun, _reserved) == 46);
+    assert!(offset_of!(NvTextRun, text_decoration_style) == 46);
+    assert!(offset_of!(NvTextRun, _reserved) == 47);
     assert!(offset_of!(NvTextRun, font_variations) == 48);
     assert!(offset_of!(NvTextRun, font_var_off) == 52);
     assert!(offset_of!(NvTextRun, font_var_len) == 54);

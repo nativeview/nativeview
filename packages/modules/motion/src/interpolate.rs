@@ -147,5 +147,7 @@ pub fn lerp_transform_2d(from: &Transform2D, to: &Transform2D, t: f32) -> Transf
             .clamp(0.0, 1.0),
         transform_style: to.transform_style,
         backface_visibility: to.backface_visibility,
+        skew_x: lerp_f32(from.skew_x, to.skew_x, t),
+        skew_y: lerp_f32(from.skew_y, to.skew_y, t),
     }
 }

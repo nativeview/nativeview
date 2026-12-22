@@ -323,6 +323,8 @@ fn publish_override_codec_compact_roundtrip_zero_alloc_and_hostile() {
         perspective_origin_x: 0.25,
         perspective_origin_y: 0.75,
         transform_flags: 3,
+        skew_x: 12.5,
+        skew_y: -6.0,
     };
     let settled = vec![
         (NodeId::new(20, 1), NV_SETTLED_VISUAL | NV_SETTLED_TRANSFORM),

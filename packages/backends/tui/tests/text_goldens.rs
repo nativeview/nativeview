@@ -266,3 +266,70 @@ fn golden_focus_traversal_and_scroll_clipping() {
     );
     assert_text_golden(&golden_path("focus_and_scroll.txt"), &snap);
 }
+
+#[test]
+fn tui_emits_sgr_4x_underline_styles_svg_decorations_and_conic_fallback() {
+    use nativeview_abi::ColorRgba;
+    use nativeview_tables::paint::{BackgroundFill, GradientStop};
+    use nativeview_tables::tables::{BackgroundFillRes, TextDecoration, TextDecorationStyle};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .flex_direction(FlexDirection::Column)
+            .width(Length::points(30.0 * 8.0))
+            .height(Length::points(6.0 * 16.0));
+        let conic = BackgroundFillRes(BackgroundFill::conic_deg(
+            0.5,
+            0.5,
+            0.0,
+            vec![
+                GradientStop::new(0.0, ColorRgba::rgb(20, 40, 80)),
+                GradientStop::new(1.0, ColorRgba::rgb(200, 100, 50)),
+            ],
+        ));
+        tx.edit::<Visual>(NodeId::ROOT).background_fill(Some(&conic));
+
+        let mut rows = Vec::new();
+        for (style, label) in [
+            (TextDecorationStyle::Solid, "solid"),
+            (TextDecorationStyle::Double, "double"),
+            (TextDecorationStyle::Wavy, "wavy"),
+            (TextDecorationStyle::Dotted, "dotted"),
+            (TextDecorationStyle::Dashed, "dashed"),
+        ] {
+            let mut n = tx.spawn();
+            n.edit::<Layout>()
+                .width(Length::points(20.0 * 8.0))
+                .height(Length::points(16.0));
+            n.edit::<Typography>()
+                .color(Rgba::WHITE)
+                .text_decoration(TextDecoration::UNDERLINE)
+                .text_decoration_style(style);
+            n.edit::<TextContent>().text(label);
+            rows.push(n.id());
+        }
+        tx.set_children(NodeId::ROOT, &rows);
+        tx.commit_into(&mut changes);
+    }
+
+    let mut backend = TuiBackend::new(30, 6);
+    backend.commit(&store, &changes).expect("commit");
+    assert_eq!(backend.grid().get(0, 0).unwrap().bg, TermColor::Rgb(20, 40, 80));
+
+    let svg = backend.grid().to_svg(true);
+    assert!(svg.contains("text-decoration-style=\"double\""));
+    assert!(svg.contains("text-decoration-style=\"wavy\""));
+    assert!(svg.contains("text-decoration-style=\"dotted\""));
+    assert!(svg.contains("text-decoration-style=\"dashed\""));
+
+    let mut ansi = Vec::new();
+    backend.flush(None, &mut ansi);
+    let ansi_str = String::from_utf8_lossy(&ansi);
+    assert!(ansi_str.contains("4:2"), "expected SGR 4:2 double underline: {ansi_str:?}");
+    assert!(ansi_str.contains("4:3"), "expected SGR 4:3 curly/wavy underline: {ansi_str:?}");
+    assert!(ansi_str.contains("4:4"), "expected SGR 4:4 dotted underline: {ansi_str:?}");
+    assert!(ansi_str.contains("4:5"), "expected SGR 4:5 dashed underline: {ansi_str:?}");
+}

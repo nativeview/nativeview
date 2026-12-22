@@ -12,10 +12,13 @@ use crate::span::ByteSpan;
 pub use crate::classes::effects::{
     AnimationPreset, Corner, CornerCurveKind, CursorValue, EasingKind, FontFamilyKind,
     FontSizeValue, LineHeightValue, OverflowKind, OverscrollKind, RadiusValue, ScrollSnapAlign,
-    ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, ShadowKind,
-    StrokeWidth, TextAlignKind, TextDecorationKind, TextTransformKind, TouchActionKind,
-    TrackingValue, TransformOrigin, TransitionPreset, UserSelectKind, VisibilityKind,
-    TextOverflowValue, WhiteSpaceKind, WordBreakKind,
+    ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, ShadowKind, StrokeWidth, TextAlignKind,
+    TextDecorationKind, TextDecorationStyleKind, TextOverflowValue, TextTransformKind,
+    TouchActionKind, TrackingValue, TransformOrigin, TransitionPreset, UserSelectKind,
+    VisibilityKind, WhiteSpaceKind, WordBreakKind,
+};
+pub use crate::classes::gradient::{
+    BgConicSpec, ConicGradientStopSpec, GradientStopDecl, GradientStopSlot,
 };
 pub use crate::classes::types::{
     AlignItemsKind, AlignSelfKind, AspectValue, Axis2D, ContainerKind, DisplayKind, FlexDir,
@@ -123,6 +126,15 @@ pub enum UtilityDecl {
     },
     /// Background color (`bg-*`).
     BgColor(ColorSpec),
+    /// Conic background gradient (`bg-conic`, `bg-conic-<deg>`, `bg-conic/increasing`, `bg-conic-[...]`).
+    BgConic(BgConicSpec),
+    /// Gradient color stop or position (`from-*`, `via-*`, `to-*`).
+    GradientStop {
+        /// Target gradient stop slot (`From`, `Via`, `To`).
+        slot: GradientStopSlot,
+        /// Stop color or normalized position.
+        value: GradientStopDecl,
+    },
     /// Text foreground color (`text-*`).
     TextColor(ColorSpec),
     /// Border color (`border-*`).
@@ -184,6 +196,9 @@ pub enum UtilityDecl {
     TextAlign(TextAlignKind),
     /// Text decoration (`underline`, `line-through`, `no-underline`).
     TextDecoration(TextDecorationKind),
+    /// Text decoration stroke style (`decoration-solid`, `decoration-double`, `decoration-dotted`,
+    /// `decoration-dashed`, `decoration-wavy`).
+    TextDecorationStyle(TextDecorationStyleKind),
     /// Text case transformation (`uppercase`, `lowercase`, `capitalize`, `normal-case`).
     TextTransform(TextTransformKind),
     /// List marker counter style (`list-none`, `list-disc`, `list-decimal`, `list-[upper-roman]`).
@@ -277,6 +292,10 @@ pub enum UtilityDecl {
     RotateX(f32),
     /// 3D Y-axis rotation in degrees (`rotate-y-*`, `-rotate-y-*`).
     RotateY(f32),
+    /// 2D horizontal shear in degrees (`skew-x-*`, `-skew-x-*`, `skew-x-[15deg]`).
+    SkewX(f32),
+    /// 2D vertical shear in degrees (`skew-y-*`, `-skew-y-*`, `skew-y-[15deg]`).
+    SkewY(f32),
     /// 2D translation (`translate-x-*`, `translate-y-*`, `-translate-x-*`, `-translate-y-*`).
     Translate {
         /// Axis (`Axis2D::X` or `Axis2D::Y`).
@@ -328,6 +347,9 @@ pub(crate) fn parse_utility(raw: &str, span: ByteSpan) -> Result<UtilityDecl, St
         return Err(StyleSyntaxError::new(span, "missing utility class name"));
     }
     if let Some(decl) = crate::classes::filter::try_parse_filter(raw, span)? {
+        return Ok(decl);
+    }
+    if let Some(decl) = crate::classes::gradient::try_parse_gradient(raw, span)? {
         return Ok(decl);
     }
     if let Some(decl) = try_parse_layout(raw, span)? {

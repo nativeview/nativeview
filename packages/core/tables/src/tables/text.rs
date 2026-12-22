@@ -196,6 +196,23 @@ word_flags! {
     }
 }
 
+/// Stroke style for text decoration lines (CSS `text-decoration-style`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum TextDecorationStyle {
+    /// Single continuous line (`solid`).
+    #[default]
+    Solid = 0,
+    /// Parallel double line (`double`).
+    Double = 1,
+    /// Dotted line pattern (`dotted`).
+    Dotted = 2,
+    /// Dashed line pattern (`dashed`).
+    Dashed = 3,
+    /// Sinusoidal wavy line (`wavy`).
+    Wavy = 4,
+}
+
 /// Inherited text styling. Hidden word 0 tracks per-field explicit overrides via
 /// `#[nv_table(inherited)]`; unset fields inherit branchlessly through `ResolvedRow<Typography>`.
 #[derive(NvTable)]
@@ -248,6 +265,10 @@ pub struct Typography {
     /// Active text decoration lines (`UNDERLINE`, `OVERLINE`, `LINE_THROUGH`).
     #[effect(paint)]
     pub text_decoration: TextDecoration,
+    /// Decoration line stroke pattern (`Solid`, `Double`, `Dotted`, `Dashed`, `Wavy`; packs into
+    /// W9 `paint` with 0 extra table words).
+    #[effect(paint)]
+    pub text_decoration_style: TextDecorationStyle,
     /// Inherited: an inline element's alignment must reach its separate text-run leaves.
     #[effect(paint)]
     pub vertical_align: VerticalAlign,

@@ -84,6 +84,16 @@ fn write_full_transform(tx: (f32, bool), ty: (f32, bool), tf: &Transform2D, has_
         write_f32(out, tf.rotate_y);
         out.push_str("deg)");
     }
+    if tf.skew_x.abs() > 1e-6 {
+        out.push_str(" skewX(");
+        write_f32(out, tf.skew_x);
+        out.push_str("deg)");
+    }
+    if tf.skew_y.abs() > 1e-6 {
+        out.push_str(" skewY(");
+        write_f32(out, tf.skew_y);
+        out.push_str("deg)");
+    }
     out.push(';');
 }
 

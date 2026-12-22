@@ -6,6 +6,7 @@ mod tokens_and_theme;
 mod tw_filters;
 mod tw_font_features;
 mod tw_lists;
+mod tw_skew_conic_deco;
 mod tw_static_and_themed;
 mod tw_text_overflow;
 mod tw_variants;

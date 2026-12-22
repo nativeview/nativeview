@@ -11,7 +11,7 @@ use nativeview_abi::ColorRgba;
 use nativeview_store::{NodeId, Rgba, RowPatch, TextRes, Transaction};
 use nativeview_tables::font_settings::FontFeatures;
 use nativeview_tables::tables::{
-    ListStylePosition, ListStyleType, TextOverflow, Typography, VerticalAlign,
+    ListStylePosition, ListStyleType, TextDecorationStyle, TextOverflow, Typography, VerticalAlign,
 };
 
 use crate::TypedStyle;
@@ -35,6 +35,8 @@ pub struct TextExt {
     pub text_overflow_token: Option<Cow<'static, str>>,
     /// Inline alignment; `Super` / `Sub` raise or lower the text and shrink an inherited size.
     pub vertical_align: Option<VerticalAlign>,
+    /// Decoration line stroke pattern (`text-decoration-style`).
+    pub text_decoration_style: Option<TextDecorationStyle>,
     /// OpenType feature list (`font-feature-settings`; an empty list resets to `normal`).
     pub font_features: Option<FontFeatures>,
 }
@@ -49,6 +51,7 @@ macro_rules! text_ext_fields {
         $m!(max_lines, max_lines, clear_max_lines, MAX_LINES, |v| v);
         $m!(text_overflow, text_overflow, clear_text_overflow, TEXT_OVERFLOW, |v| v);
         $m!(vertical_align, vertical_align, clear_vertical_align, VERTICAL_ALIGN, |v| v);
+        $m!(text_decoration_style, text_decoration_style, clear_text_decoration_style, TEXT_DECORATION_STYLE, |v| v);
     };
 }
 
@@ -152,6 +155,37 @@ impl TypedStyle {
     /// Subscript text (`vertical-align: sub`), e.g. the `2` in `H₂O`.
     pub fn subscript(self) -> Self {
         self.vertical_align(VerticalAlign::Sub)
+    }
+
+    /// Sets the stroke pattern for text decoration lines (`text-decoration-style`).
+    pub fn text_decoration_style(mut self, style: TextDecorationStyle) -> Self {
+        self.text_ext_mut().text_decoration_style = Some(style);
+        self
+    }
+
+    /// Sets `text-decoration-style: solid`.
+    pub fn decoration_solid(self) -> Self {
+        self.text_decoration_style(TextDecorationStyle::Solid)
+    }
+
+    /// Sets `text-decoration-style: double`.
+    pub fn decoration_double(self) -> Self {
+        self.text_decoration_style(TextDecorationStyle::Double)
+    }
+
+    /// Sets `text-decoration-style: dotted`.
+    pub fn decoration_dotted(self) -> Self {
+        self.text_decoration_style(TextDecorationStyle::Dotted)
+    }
+
+    /// Sets `text-decoration-style: dashed`.
+    pub fn decoration_dashed(self) -> Self {
+        self.text_decoration_style(TextDecorationStyle::Dashed)
+    }
+
+    /// Sets `text-decoration-style: wavy`.
+    pub fn decoration_wavy(self) -> Self {
+        self.text_decoration_style(TextDecorationStyle::Wavy)
     }
 
     pub(crate) fn font_features_mut(&mut self) -> &mut Option<FontFeatures> {

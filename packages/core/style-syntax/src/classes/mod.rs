@@ -5,6 +5,7 @@ pub mod calc_rpn;
 pub mod color;
 mod effects;
 mod filter;
+pub mod gradient;
 mod grid;
 mod layout;
 pub(crate) mod parse_util;

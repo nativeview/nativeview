@@ -152,6 +152,9 @@ pub fn single_run_text_style<'a>(
         overflow_wrap: OverflowWrap::from_word(u32::from(view.overflow_wrap)),
         text_align: TextAlign::from_word(u32::from(view.text_align)),
         text_decoration: TextDecoration::from_bits_truncate(run.text_decoration),
+        text_decoration_style: nativeview_tables::tables::TextDecorationStyle::from_word(u32::from(
+            run.text_decoration_style,
+        )),
         text_transform: nativeview_tables::tables::TextTransform::None,
         max_lines: view.max_lines,
         font_variations: nativeview_store::ResourceId(run.font_variations),

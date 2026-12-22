@@ -235,6 +235,9 @@ pub(crate) fn lower_utility(
         UtilityDecl::BgColor(c) => lower_semantic_color_setter(
             target, c, themed, span, is_patch, quote! { bg }, quote! { bind_bg_semantic },
         )?,
+        // Handled per variant group by `gradient_lower::lower_group_conic` so `bg-conic*` and
+        // companion `from-*` / `via-*` / `to-*` stops compose regardless of token order.
+        UtilityDecl::BgConic(_) | UtilityDecl::GradientStop { .. } => target,
         UtilityDecl::TextColor(c) => lower_semantic_color_setter(
             target, c, themed, span, is_patch, quote! { color }, quote! { bind_color_semantic },
         )?,
@@ -358,6 +361,10 @@ pub(crate) fn lower_utility(
         UtilityDecl::TextDecoration(td) => {
             let d = text_decoration_tokens(*td);
             quote! { #target.text_decoration(#d) }
+        }
+        UtilityDecl::TextDecorationStyle(style) => {
+            let ident = syn::Ident::new(&format!("{style:?}"), span);
+            quote! { #target.text_decoration_style(#ms::TextDecorationStyle::#ident) }
         }
         UtilityDecl::ListStyleType(kind) => {
             let ms = quote! { ::nativeview_style::__macro_support::ListStyleType };
@@ -506,6 +513,8 @@ pub(crate) fn lower_utility(
         UtilityDecl::Rotate(deg) => quote! { #target.rotate(#deg) },
         UtilityDecl::RotateX(deg) => quote! { #target.rotate_x(#deg) },
         UtilityDecl::RotateY(deg) => quote! { #target.rotate_y(#deg) },
+        UtilityDecl::SkewX(deg) => quote! { #target.skew_x(#deg) },
+        UtilityDecl::SkewY(deg) => quote! { #target.skew_y(#deg) },
         UtilityDecl::Translate { axis, value, negative } => {
             let px = lower_size_px(value, *negative, themed);
             match axis {

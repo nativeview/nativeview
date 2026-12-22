@@ -45,7 +45,7 @@ pub(super) fn compute_paragraph_hashes(
         ph.update(&r.node_id.raw().to_le_bytes());
         ph.update(&r.color.to_le_bytes());
         ph.update(&r.background.to_le_bytes());
-        ph.update(&[r.text_decoration, r.run_flags.raw()]);
+        ph.update(&[r.text_decoration, r.text_decoration_style, r.run_flags.raw()]);
         ph.update(&r.baseline_shift.to_bits().to_le_bytes());
     }
     (layout_hash, ph.digest())

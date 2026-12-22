@@ -161,6 +161,11 @@ pub enum TextDecorationKind {
     Overline,
 }
 
+/// Text decoration line stroke style (`decoration-solid`, `decoration-double`,
+/// `decoration-dotted`, `decoration-dashed`, `decoration-wavy`; alias of canonical
+/// [`nativeview_tables::tables::TextDecorationStyle`]).
+pub use nativeview_tables::tables::TextDecorationStyle as TextDecorationStyleKind;
+
 /// Text case transformation (`uppercase`, `lowercase`, `capitalize`, `normal-case`, alias of
 /// canonical [`nativeview_tables::tables::TextTransform`]).
 pub use nativeview_tables::tables::TextTransform as TextTransformKind;

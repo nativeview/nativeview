@@ -7,7 +7,7 @@ use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::CornerCurve;
 
 use super::defs::{DefId, DefKind, DefRegistry};
-use super::gradient::{resolve_background_fill, ResolvedFill};
+use super::gradient::{resolve_background_fill, write_conic_wedges, ResolvedFill};
 use super::writer::{
     safe_radius, write_box_shape_subpath, write_fill_attrs, write_num, write_rect_subpath,
     write_rrect_element_open, write_rrect_subpath, write_stroke_attrs,
@@ -218,6 +218,20 @@ pub(crate) fn paint_fill_rrect_gradient(
             gid.write_url(defs.id_prefix(), body);
             body.push_str("\"/>");
         }
+        ResolvedFill::Conic => {
+            if let BackgroundFill::Conic(cg) = fill {
+                let clip_id = defs.intern(DefKind::Clip, "<clipPath", |out| {
+                    out.push('>');
+                    write_rrect_element_open(out, rect, radius, curve);
+                    out.push_str("/></clipPath>");
+                });
+                body.push_str("<g clip-path=\"");
+                clip_id.write_url(defs.id_prefix(), body);
+                body.push_str("\">");
+                write_conic_wedges(body, stop_scratch, rect, cg);
+                body.push_str("</g>");
+            }
+        }
     }
 }
 
@@ -246,6 +260,25 @@ pub(crate) fn paint_fill_shape_gradient(
             body.push_str("\" fill-rule=\"evenodd\" fill=\"");
             gid.write_url(defs.id_prefix(), body);
             body.push_str("\"/>");
+        }
+        ResolvedFill::Conic => {
+            if let BackgroundFill::Conic(cg) = fill {
+                let mut has_path = false;
+                let clip_id = defs.intern(DefKind::Clip, "<clipPath", |out| {
+                    out.push_str("><path d=\"");
+                    let mut first = true;
+                    has_path = write_box_shape_subpath(out, rect, shape, 0.0, &mut first);
+                    out.push_str("\" clip-rule=\"evenodd\"/></clipPath>");
+                });
+                if !has_path {
+                    return;
+                }
+                body.push_str("<g clip-path=\"");
+                clip_id.write_url(defs.id_prefix(), body);
+                body.push_str("\">");
+                write_conic_wedges(body, stop_scratch, rect, cg);
+                body.push_str("</g>");
+            }
         }
     }
 }

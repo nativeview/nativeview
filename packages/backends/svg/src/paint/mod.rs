@@ -7,6 +7,7 @@ mod primitives;
 mod scope;
 mod shadow;
 mod text;
+mod text_decor;
 pub(crate) mod writer;
 
 use nativeview_abi::ColorRgba;

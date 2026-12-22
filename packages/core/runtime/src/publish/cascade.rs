@@ -8,7 +8,8 @@ use nativeview_abi::NodeId;
 use nativeview_engine::{
     NodePublishOverride, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS,
     OVERRIDE_OPACITY, OVERRIDE_PERSPECTIVE, OVERRIDE_RESOURCES, OVERRIDE_ROTATE_DEG,
-    OVERRIDE_ROTATE_X, OVERRIDE_ROTATE_Y, OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y, OVERRIDE_TRANSFORM,
+    OVERRIDE_ROTATE_X, OVERRIDE_ROTATE_Y, OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y, OVERRIDE_SKEW_X,
+    OVERRIDE_SKEW_Y, OVERRIDE_TRANSFORM,
     OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y, OVERRIDE_TRANSLATE_Z,
 };
 use nativeview_layout::{DynLayoutEngine, LaidOutScene, StyleCascade};
@@ -257,6 +258,8 @@ pub(super) fn patch_transform_motion(row: &mut [u32], entry: &NodePublishOverrid
         patch_row_prop(row, Transform::PERSPECTIVE_ORIGIN_Y, tf.perspective_origin_y);
         patch_row_prop(row, Transform::TRANSFORM_STYLE, tf.transform_style);
         patch_row_prop(row, Transform::BACKFACE_VISIBILITY, tf.backface_visibility);
+        patch_row_prop(row, Transform::SKEW_X, tf.skew_x);
+        patch_row_prop(row, Transform::SKEW_Y, tf.skew_y);
     } else {
         if (m & OVERRIDE_TRANSLATE_X) != 0 {
             patch_row_prop(row, Transform::TRANSLATE_X, tf.translate_x);
@@ -284,6 +287,12 @@ pub(super) fn patch_transform_motion(row: &mut [u32], entry: &NodePublishOverrid
         }
         if (m & OVERRIDE_PERSPECTIVE) != 0 {
             patch_row_prop(row, Transform::PERSPECTIVE, tf.perspective);
+        }
+        if (m & OVERRIDE_SKEW_X) != 0 {
+            patch_row_prop(row, Transform::SKEW_X, tf.skew_x);
+        }
+        if (m & OVERRIDE_SKEW_Y) != 0 {
+            patch_row_prop(row, Transform::SKEW_Y, tf.skew_y);
         }
     }
 }

@@ -7,9 +7,9 @@ use std::hash::Hasher;
 use nativeview_abi::Xxh64Hasher;
 use nativeview_engine::{
     LayoutRect, OVERRIDE_CLIP_RECT, OVERRIDE_PERSPECTIVE, OVERRIDE_ROTATE_DEG, OVERRIDE_ROTATE_X,
-    OVERRIDE_ROTATE_Y, OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y, OVERRIDE_TRANSFORM,
-    OVERRIDE_TRANSFORM_ANY_MASK, OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y, OVERRIDE_TRANSLATE_Z,
-    ScenePublishOverrides,
+    OVERRIDE_ROTATE_Y, OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y, OVERRIDE_SKEW_X, OVERRIDE_SKEW_Y,
+    OVERRIDE_TRANSFORM, OVERRIDE_TRANSFORM_ANY_MASK, OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y,
+    OVERRIDE_TRANSLATE_Z, ScenePublishOverrides,
 };
 use nativeview_layout::{HitOverrideSourceId, HitOverrides};
 use nativeview_store::NodeId;
@@ -50,6 +50,12 @@ const fn transform_channel_mask(override_mask: u32) -> u16 {
     if (override_mask & OVERRIDE_PERSPECTIVE) != 0 {
         m |= 1 << 8;
     }
+    if (override_mask & OVERRIDE_SKEW_X) != 0 {
+        m |= 1 << 11;
+    }
+    if (override_mask & OVERRIDE_SKEW_Y) != 0 {
+        m |= 1 << 12;
+    }
     m
 }
 
@@ -80,7 +86,7 @@ pub(crate) fn stacking_override_fingerprint(
         } else if (entry.mask & OVERRIDE_TRANSFORM_ANY_MASK) != 0 {
             let chan_mask = transform_channel_mask(entry.mask);
             let non_id = entry.transform.non_identity_channel_mask() & chan_mask;
-            2u32 | (u32::from(non_id) << 2) | (u32::from(chan_mask) << 14)
+            2u32 | (u32::from(non_id) << 2) | (u32::from(chan_mask) << 15)
         } else {
             0
         };

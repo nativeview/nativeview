@@ -161,6 +161,13 @@ fn transforms_gradients_patch_views_and_row_patches_allocate_zero_bytes() {
                             sum = sum.wrapping_add(u64::from(stop.color.to_u32()));
                         }
                     }
+                    BackgroundFillView::Conic { start_angle_rad, stops, .. } => {
+                        sum = sum.wrapping_add(u64::from(start_angle_rad.to_bits()));
+                        for stop in stops.iter() {
+                            bg_stops += 1;
+                            sum = sum.wrapping_add(u64::from(stop.color.to_u32()));
+                        }
+                    }
                 }
             }
             if let Some(gl) = store.try_row::<GridLayout>(node)

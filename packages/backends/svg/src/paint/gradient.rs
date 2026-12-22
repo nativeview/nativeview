@@ -4,7 +4,8 @@
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_tables::paint::{
-    normalize_stops_in_place, stops_are_normalized, BackgroundFill, GradientStop,
+    normalize_stops_in_place, sample_normalized_stops, stops_are_normalized, BackgroundFill,
+    ConicGradient, GradientStop,
 };
 
 use super::defs::{DefId, DefKind, DefRegistry};
@@ -16,6 +17,8 @@ pub(crate) enum ResolvedFill {
     None,
     Solid(ColorRgba),
     Gradient(DefId),
+    /// Multi-wedge clipped conic sweep rendered inline by the shape/rrect caller.
+    Conic,
 }
 
 /// Resolves `fill` over `rect` into a solid color or deduplicated gradient [`DefId`].
@@ -170,6 +173,71 @@ pub(crate) fn resolve_background_fill(
             });
             ResolvedFill::Gradient(id)
         }
+        BackgroundFill::Conic(cg) => {
+            if cg.stops.is_empty() {
+                return ResolvedFill::None;
+            }
+            if cg.stops.len() == 1 {
+                let c = cg.stops[0].color;
+                return if c.a == 0 {
+                    ResolvedFill::None
+                } else {
+                    ResolvedFill::Solid(c)
+                };
+            }
+            ResolvedFill::Conic
+        }
+    }
+}
+
+/// Emits a 72-wedge angular sweep fan matching CSS `conic-gradient` clockwise from 12 o'clock.
+/// Caller must wrap the emitted paths inside a `<g clip-path="...">` for the target box/shape.
+pub(crate) fn write_conic_wedges(
+    body: &mut String,
+    stop_scratch: &mut Vec<GradientStop>,
+    rect: LayoutRect,
+    cg: &ConicGradient,
+) {
+    const SEGMENTS: usize = 72;
+    let stops = prepare_stops(&cg.stops, stop_scratch);
+    let (cx, cy, start_rad) = cg.geometry(rect.x, rect.y, rect.width, rect.height);
+    let max_dx = (cx - rect.x).abs().max((rect.x + rect.width - cx).abs());
+    let max_dy = (cy - rect.y).abs().max((rect.y + rect.height - cy).abs());
+    let radius = max_dx.hypot(max_dy) + 2.0;
+    if !radius.is_finite() || radius <= 0.0 {
+        return;
+    }
+    let step = core::f32::consts::TAU / (SEGMENTS as f32);
+    // Slight angular overlap (0.004 rad) prevents hairline anti-aliasing seams between adjacent wedges.
+    let overlap = 0.004f32;
+    for i in 0..SEGMENTS {
+        let t = (i as f32 + 0.5) / (SEGMENTS as f32);
+        let color = sample_normalized_stops(stops, t);
+        if color.a == 0 {
+            continue;
+        }
+        // CSS 0 rad = 12 o'clock (0, -1), sweeping clockwise: x = cx + r*sin(a), y = cy - r*cos(a).
+        let a0 = start_rad + (i as f32) * step;
+        let a1 = start_rad + ((i + 1) as f32) * step + overlap;
+        let x0 = cx + radius * a0.sin();
+        let y0 = cy - radius * a0.cos();
+        let x1 = cx + radius * a1.sin();
+        let y1 = cy - radius * a1.cos();
+        body.push_str("<path d=\"M");
+        write_num(body, cx);
+        body.push(' ');
+        write_num(body, cy);
+        body.push('L');
+        write_num(body, x0);
+        body.push(' ');
+        write_num(body, y0);
+        body.push('L');
+        write_num(body, x1);
+        body.push(' ');
+        write_num(body, y1);
+        body.push_str("Z\"");
+        super::writer::write_fill_attrs(body, color);
+        body.push_str("/>");
     }
 }
 

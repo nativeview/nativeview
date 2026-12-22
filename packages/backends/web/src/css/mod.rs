@@ -37,7 +37,8 @@ pub use box_shape::{
 };
 pub use paint::{write_compositor_css, write_interaction_css, write_transform_css};
 pub use text::{
-    write_font_settings, write_font_style_css, write_text_decoration_css, write_user_select_css,
+    write_font_settings, write_font_style_css, write_text_decoration_css,
+    write_text_decoration_style_css, write_user_select_css,
     FontSettingCss,
 };
 

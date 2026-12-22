@@ -76,6 +76,10 @@ abi_consts! {
     pub const NV_OVERRIDE_TRANSLATE_Z: u32 = 1 << 17;
     /// `NvPublishOverride::mask`: override only `Transform::perspective` (preserving other channels).
     pub const NV_OVERRIDE_PERSPECTIVE: u32 = 1 << 18;
+    /// `NvPublishOverride::mask`: override only `Transform::skew_x` (preserving other channels).
+    pub const NV_OVERRIDE_SKEW_X: u32 = 1 << 19;
+    /// `NvPublishOverride::mask`: override only `Transform::skew_y` (preserving other channels).
+    pub const NV_OVERRIDE_SKEW_Y: u32 = 1 << 20;
 
     /// `NvPublishOverride::transform_flags`: bit 0 = `TransformStyle::Preserve3d`.
     pub const NV_TRANSFORM_FLAG_PRESERVE_3D: u32 = 1 << 0;
@@ -95,11 +99,11 @@ abi_consts! {
     /// `NvPublishOverride::mask`: bitmask of every `Visual` override channel.
     pub const NV_OVERRIDE_VISUAL_MASK: u32 = 0x400F;
     /// `NvPublishOverride::mask`: bitmask of fine-grained per-channel `Transform` overrides.
-    pub const NV_OVERRIDE_TRANSFORM_CHANNELS_MASK: u32 = 0x0007_8F80;
+    pub const NV_OVERRIDE_TRANSFORM_CHANNELS_MASK: u32 = 0x001F_8F80;
     /// `NvPublishOverride::mask`: bitmask matching either full `NV_OVERRIDE_TRANSFORM` or any per-channel transform bit.
-    pub const NV_OVERRIDE_TRANSFORM_ANY_MASK: u32 = 0x0007_8FA0;
+    pub const NV_OVERRIDE_TRANSFORM_ANY_MASK: u32 = 0x001F_8FA0;
     /// `NvPublishOverride::mask`: bitmask of every defined override channel.
-    pub const NV_OVERRIDE_ALL_MASK: u32 = 0x0007_FFFF;
+    pub const NV_OVERRIDE_ALL_MASK: u32 = 0x001F_FFFF;
 
     /// `NvScrollContainer::flags`: scroll container permits horizontal scrolling (post-cascade).
     pub const NV_SCROLL_CONTAINER_ALLOW_X: u32 = 1 << 0;
@@ -159,11 +163,11 @@ pub struct ResourceOverrideRecord {
     pub len: u32,
 }
 
-/// 120-byte per-node publish-time override patched into `NvSceneView` without mutating `NodeStore`.
+/// 128-byte per-node publish-time override patched into `NvSceneView` without mutating `NodeStore`.
 /// Resource-valued fields travel as resource overrides (`NvEmitResourceOverrideFn`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
-#[nativeview_abi(size = 120)]
+#[nativeview_abi(size = 128)]
 pub struct NvPublishOverride {
     /// Target node whose published visual/transform fields are overridden.
     #[nativeview_abi(offset = 0)]
@@ -255,6 +259,12 @@ pub struct NvPublishOverride {
     /// Packed `NV_TRANSFORM_FLAG_*` bits (`Preserve3d`, `BackfaceHidden`) when [`NV_OVERRIDE_TRANSFORM`] is set.
     #[nativeview_abi(offset = 116)]
     pub transform_flags: u32,
+    /// Horizontal shear angle in degrees (`skewX`) when [`NV_OVERRIDE_TRANSFORM`] or [`NV_OVERRIDE_SKEW_X`] is set.
+    #[nativeview_abi(offset = 120)]
+    pub skew_x: f32,
+    /// Vertical shear angle in degrees (`skewY`) when [`NV_OVERRIDE_TRANSFORM`] or [`NV_OVERRIDE_SKEW_Y`] is set.
+    #[nativeview_abi(offset = 124)]
+    pub skew_y: f32,
 }
 
 abi_callbacks! {
@@ -592,7 +602,7 @@ const _: () = {
     assert!(offset_of!(NvTickOutcome, next_tick_ms) == 8);
     assert!(offset_of!(NvTickOutcome, flags) == 12);
 
-    assert!(size_of::<NvPublishOverride>() == 120);
+    assert!(size_of::<NvPublishOverride>() == 128);
     assert!(align_of::<NvPublishOverride>() == 4);
     assert!(offset_of!(NvPublishOverride, node_id) == 0);
     assert!(offset_of!(NvPublishOverride, mask) == 4);
@@ -605,6 +615,8 @@ const _: () = {
     assert!(offset_of!(NvPublishOverride, clip_radius) == 88);
     assert!(offset_of!(NvPublishOverride, rotate_x) == 92);
     assert!(offset_of!(NvPublishOverride, transform_flags) == 116);
+    assert!(offset_of!(NvPublishOverride, skew_x) == 120);
+    assert!(offset_of!(NvPublishOverride, skew_y) == 124);
 
     assert!(size_of::<NvScrollContainer>() == 24);
     assert!(align_of::<NvScrollContainer>() == 4);
