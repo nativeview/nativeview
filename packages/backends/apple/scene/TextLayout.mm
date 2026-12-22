@@ -1,4 +1,5 @@
 #import <nv/apple/text_layout.h>
+#import <nv/apple/support.h>
 
 #import <CoreText/CoreText.h>
 
@@ -219,7 +220,8 @@ SharedLayoutCache &shared_cache() {
 bool run_has_decoration(CFDictionaryRef attrs) {
   return attrs != nullptr &&
          (CFDictionaryContainsKey(attrs, (__bridge const void *)NSBackgroundColorAttributeName) ||
-          CFDictionaryContainsKey(attrs, (__bridge const void *)NSStrikethroughStyleAttributeName));
+          CFDictionaryContainsKey(attrs, (__bridge const void *)NSStrikethroughStyleAttributeName) ||
+          CFDictionaryContainsKey(attrs, (__bridge const void *)@"nv.text.deco"));
 }
 
 }  // namespace
@@ -539,21 +541,32 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
     for (CFIndex ri = 0; ri < runCount; ++ri) {
       CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, ri);
       CFDictionaryRef attrs = CTRunGetAttributes(run);
-      NSNumber *strike = attrs != nullptr
-                             ? (__bridge NSNumber *)CFDictionaryGetValue(attrs, (__bridge const void *)NSStrikethroughStyleAttributeName)
-                             : nil;
-      if (strike == nil || strike.integerValue == 0) continue;
+      if (attrs == nullptr) continue;
+      NSNumber *packed = (__bridge NSNumber *)CFDictionaryGetValue(attrs, (__bridge const void *)@"nv.text.deco");
+      NSNumber *strike = (__bridge NSNumber *)CFDictionaryGetValue(attrs, (__bridge const void *)NSStrikethroughStyleAttributeName);
+      const uint32_t raw = packed != nil ? packed.unsignedIntValue : 0u;
+      const uint8_t deco = packed != nil ? static_cast<uint8_t>((raw >> 8u) & 0xFFu)
+                                         : (strike != nil && strike.integerValue != 0 ? NV_TEXT_DECORATION_LINE_THROUGH : 0u);
+      const uint8_t dstyle = packed != nil ? static_cast<uint8_t>(raw & 0xFFu) : NV_TEXT_DECORATION_STYLE_SOLID;
+      const bool drawWavyUnder = (deco & NV_TEXT_DECORATION_UNDERLINE) != 0u && dstyle == NV_TEXT_DECORATION_STYLE_WAVY;
+      const bool drawOver = (deco & NV_TEXT_DECORATION_OVERLINE) != 0u;
+      const bool drawStrike = (deco & NV_TEXT_DECORATION_LINE_THROUGH) != 0u;
+      if (!drawWavyUnder && !drawOver && !drawStrike) continue;
       const CFRange rRange = CTRunGetStringRange(run);
-      const CGFloat x0 = CTLineGetOffsetForStringIndex(entry.line, rRange.location, nullptr);
-      const CGFloat x1 = CTLineGetOffsetForStringIndex(entry.line, rRange.location + rRange.length, nullptr);
+      const CGFloat x0 = origin.x + entry.x + CTLineGetOffsetForStringIndex(entry.line, rRange.location, nullptr);
+      const CGFloat x1 = origin.x + entry.x + CTLineGetOffsetForStringIndex(entry.line, rRange.location + rRange.length, nullptr);
+      const CGFloat lo = std::min(x0, x1), hi = std::max(x0, x1);
       CTFontRef rf = (CTFontRef)CFDictionaryGetValue(attrs, kCTFontAttributeName);
       const CGFloat xHeight = rf != nullptr ? CTFontGetXHeight(rf) : 6.0;
-      const CGFloat thickness = rf != nullptr ? std::max<CGFloat>(1.0, CTFontGetSize(rf) / 16.0) : 1.0;
+      const CGFloat asc = rf != nullptr ? CTFontGetAscent(rf) : 12.0;
+      const CGFloat uPos = rf != nullptr ? CTFontGetUnderlinePosition(rf) : -2.0;
+      const CGFloat thickness = rf != nullptr ? std::max<CGFloat>(1.0, CTFontGetUnderlineThickness(rf)) : 1.0;
       if (CGColorRef fg = (CGColorRef)CFDictionaryGetValue(attrs, kCTForegroundColorAttributeName); fg != nullptr) {
-        CGContextSetFillColorWithColor(ctx, fg);
+        CGContextSetStrokeColorWithColor(ctx, fg);
       }
-      CGContextFillRect(ctx, CGRectMake(origin.x + entry.x + std::min(x0, x1),
-                                        origin.y + entry.baselineY - xHeight * 0.5, std::fabs(x1 - x0), thickness));
+      if (drawWavyUnder) nv::apple::draw_styled_text_rule(ctx, lo, hi, origin.y + entry.baselineY - uPos, dstyle, thickness);
+      if (drawOver) nv::apple::draw_styled_text_rule(ctx, lo, hi, origin.y + entry.baselineY - asc + thickness * 0.5, dstyle, thickness);
+      if (drawStrike) nv::apple::draw_styled_text_rule(ctx, lo, hi, origin.y + entry.baselineY - xHeight * 0.45, dstyle, thickness);
     }
   }
   CGContextRestoreGState(ctx);

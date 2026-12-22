@@ -71,7 +71,8 @@ internal fun Modifier.nvTransform(transform: NvTransform?, density: Float): Modi
     if (transform == null) return this
     val tf = transform.toTransform2D(Transform2D())
     if (!tf.hasTransformOps()) return this
-    val hasSkew = kotlin.math.abs(transform.skewX) > 1e-6f || kotlin.math.abs(transform.skewY) > 1e-6f
+    val hasSkew = kotlin.math.abs(Transform2D.safeSkewDeg(transform.skewX)) > 1e-6f ||
+        kotlin.math.abs(Transform2D.safeSkewDeg(transform.skewY)) > 1e-6f
     if ((tf.has3D() && !hasSkew) || tf.isRotateScaleSeparable) {
         return graphicsLayer {
             translationX = transform.translateX * density
@@ -99,10 +100,17 @@ internal fun Modifier.nvTransform(transform: NvTransform?, density: Float): Modi
             for (k in 0 until 16) matrix.values[k] = m16[k]
             matrix.values[Matrix.TranslateX] *= density
             matrix.values[Matrix.TranslateY] *= density
-            matrix.values[Matrix.TranslateZ] *= density
             matrix.values[Matrix.Perspective0] /= density
             matrix.values[Matrix.Perspective1] /= density
-            matrix.values[Matrix.Perspective2] /= density
+            // AndroidCanvas.concat(Matrix) asserts Z row & column are identity; flatten Z for the
+            // z = 0 plane while preserving the 2D projective homography entries.
+            matrix.values[2] = 0f
+            matrix.values[6] = 0f
+            matrix.values[8] = 0f
+            matrix.values[9] = 0f
+            matrix.values[10] = 1f
+            matrix.values[11] = 0f
+            matrix.values[14] = 0f
         } else {
             tf.matrix(0f, 0f, size.width / density, size.height / density, m)
             matrix.values[Matrix.ScaleX] = m[0]

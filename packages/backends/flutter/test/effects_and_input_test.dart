@@ -1,9 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_flutter/src/canvas_keys.dart';
+import 'package:nativeview_flutter/src/scene_transform_3d.dart';
 
 import 'src/support.dart';
 
@@ -292,6 +295,53 @@ void main() {
       expect(q2.$2 > 240 && q2.$1 < 15 && q2.$3 < 15, isTrue, reason: 'bottom-right is green ($q2)');
       expect(q3.$3 > 240 && q3.$1 < 15 && q3.$2 < 15, isTrue, reason: 'bottom-left is blue ($q3)');
       expect(q4.$1 > 240 && q4.$2 > 240 && q4.$3 < 15, isTrue, reason: 'top-left is yellow ($q4)');
+    });
+
+    test('conic gradient preserves true isotropic 45deg angle and hard stops on non-square 200x100 box', () async {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 200, 100));
+      _fill(b, root, packRgba(255, 255, 255));
+      b.bits(visualShape, root, VisualTable.backgroundFill, 26);
+
+      final payloads = <int, (Key64, Uint8List)>{
+        26: (
+          VisualTable.backgroundFillResourceKind,
+          encodeConicBackgroundFill(0.5, 0.5, math.pi / 4.0, <(double, int)>[
+            (0.0, packRgba(255, 0, 0)),
+            (0.5, packRgba(255, 0, 0)),
+            (0.5, packRgba(0, 0, 255)),
+            (1.0, packRgba(0, 0, 255)),
+          ]),
+        ),
+      };
+      final px = await _paint(b, payloads: payloads, width: 200, height: 100);
+      // Center (100, 50). True 45deg ray goes through (100 + d, 50 - d).
+      // (140, 20) is dx=40, dy=-30 (~53deg CW from 12 o'clock) -> red half;
+      // (120, 10) is dx=20, dy=-40 (~26.6deg CW from 12 o'clock) -> blue half.
+      final past45 = pixelAt(px, 200, 140, 20);
+      final before45 = pixelAt(px, 200, 120, 10);
+      expect(past45.$1 > 240 && past45.$3 < 15, isTrue, reason: 'dx=40,dy=-30 (53deg) must be red ($past45)');
+      expect(before45.$3 > 240 && before45.$1 < 15, isTrue, reason: 'dx=20,dy=-40 (26.6deg) must be blue ($before45)');
+    });
+
+    test('nvSafeSkewDeg uses truncated remainder (-90, -270, 180) and guards nvTransformHasOps', () {
+      expect(nvSafeSkewDeg(-90.0), closeTo(-89.9, 1e-6));
+      expect(nvSafeSkewDeg(-270.0), closeTo(-89.9, 1e-6));
+      expect(nvSafeSkewDeg(90.0), closeTo(89.9, 1e-6));
+      expect(nvSafeSkewDeg(270.0), closeTo(89.9, 1e-6));
+      expect(nvSafeSkewDeg(180.0), equals(0.0));
+      expect(nvSafeSkewDeg(-180.0), equals(0.0));
+      expect(nvSafeSkewDeg(135.0), closeTo(-45.0, 1e-6));
+      expect(nvSafeSkewDeg(-135.0), closeTo(45.0, 1e-6));
+      expect(nvSafeSkewDeg(double.nan), equals(0.0));
+
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      b.f32(transformShape, root, TransformTable.skewX, 180.0);
+      final tree = b.tree();
+      final tf = tree.transform!;
+      final row = tree.s.rowOf(tf, root);
+      expect(nvTransformHasOps(tf, row), isFalse, reason: 'skewX=180deg reduces to 0 and must be identity');
     });
 
     test('wide-gamut Display P3 solid background fill converts primaries vs sRGB', () async {

@@ -76,6 +76,8 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
     private int resolvedTextDecorationStyle = NvTables.Values.TextDecorationStyle.SOLID;
     private Paint decoPaint;
     private Path decoPath;
+    private DashPathEffect decoDotEffect, decoDashEffect;
+    private float decoEffectThick = -1f;
     private boolean plainTextMode = true;
 
     public NvTextView(Context context) {
@@ -424,11 +426,21 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
                 break;
             }
             case NvTables.Values.TextDecorationStyle.DOTTED:
-                decoPaint.setPathEffect(new DashPathEffect(new float[]{thick, thick * 1.6f}, 0f));
+                if (decoEffectThick != thick || decoDotEffect == null) {
+                    decoDotEffect = new DashPathEffect(new float[]{thick, thick * 1.6f}, 0f);
+                    decoDashEffect = new DashPathEffect(new float[]{thick * 4f, thick * 2f}, 0f);
+                    decoEffectThick = thick;
+                }
+                decoPaint.setPathEffect(decoDotEffect);
                 canvas.drawLine(x0, y, x1, y, decoPaint);
                 break;
             case NvTables.Values.TextDecorationStyle.DASHED:
-                decoPaint.setPathEffect(new DashPathEffect(new float[]{thick * 4f, thick * 2f}, 0f));
+                if (decoEffectThick != thick || decoDashEffect == null) {
+                    decoDotEffect = new DashPathEffect(new float[]{thick, thick * 1.6f}, 0f);
+                    decoDashEffect = new DashPathEffect(new float[]{thick * 4f, thick * 2f}, 0f);
+                    decoEffectThick = thick;
+                }
+                decoPaint.setPathEffect(decoDashEffect);
                 canvas.drawLine(x0, y, x1, y, decoPaint);
                 break;
             case NvTables.Values.TextDecorationStyle.WAVY: {

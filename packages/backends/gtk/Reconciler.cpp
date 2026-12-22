@@ -330,6 +330,7 @@ void NvGtkHost::apply_chrome(GtkNodeView& v, const host::NodeData& node) {
   const bool clip_changed = update_box_shape(node.visual.clip_path, v.applied_clip_path_res, v.clip_path_bytes);
   const bool shape_changed = update_box_shape(node.visual.border_shape, v.applied_border_shape_res, v.border_shape_bytes);
   // `background_fill` (`nv.res.background_fill`): decoded once here and reused by `apply_css` + `ClipFade.cpp`.
+  const bool was_conic = v.background_fill.has_value() && v.background_fill->kind == host::BackgroundFill::Kind::Conic;
   bool bg_fill_changed = false;
   if (!resource_unchanged(v, node.visual.background_fill, v.applied_background_fill_res)) {
     v.applied_background_fill_res = node.visual.background_fill;
@@ -342,20 +343,23 @@ void NvGtkHost::apply_chrome(GtkNodeView& v, const host::NodeData& node) {
       bg_fill_changed = true;
     }
   }
-  const bool shaped = host::box_shape_active(v.border_shape_bytes);
+  const bool snapshot_bg_changed = bg_fill_changed &&
+      (host::box_shape_active(v.border_shape_bytes) || was_conic ||
+       (v.background_fill.has_value() && v.background_fill->kind == host::BackgroundFill::Kind::Conic));
+  const bool deco_changed = v.text_decoration != node.text_style.text_decoration ||
+                            v.text_decoration_style != node.text_style.text_decoration_style ||
+                            v.text_rgba != node.text_style.color;
   if (v.corner_curve != node.visual.corner_curve || v.border_radius != node.visual.border_radius ||
       v.border_color != next_border_color || clip_changed || shape_changed ||
-      v.background_rgba != node.visual.background || (shaped && bg_fill_changed) ||
+      v.background_rgba != node.visual.background || snapshot_bg_changed || deco_changed ||
       v.outline_color != node.visual.outline_color || v.outline_width != node.visual.outline_width ||
       v.outline_offset != node.visual.outline_offset || v.clips_overflow != clips) {
-    v.corner_curve = node.visual.corner_curve;
-    v.border_radius = node.visual.border_radius;
-    v.border_color = next_border_color;
-    v.background_rgba = node.visual.background;
-    v.outline_color = node.visual.outline_color;
-    v.outline_width = node.visual.outline_width;
-    v.outline_offset = node.visual.outline_offset;
-    v.clips_overflow = clips;
+    v.corner_curve = node.visual.corner_curve; v.border_radius = node.visual.border_radius;
+    v.border_color = next_border_color; v.background_rgba = node.visual.background;
+    v.outline_color = node.visual.outline_color; v.outline_width = node.visual.outline_width;
+    v.outline_offset = node.visual.outline_offset; v.clips_overflow = clips;
+    v.text_decoration = node.text_style.text_decoration;
+    v.text_decoration_style = node.text_style.text_decoration_style; v.text_rgba = node.text_style.color;
     if (w != nullptr) {
       gtk_widget_queue_draw(w);
       if (GtkWidget* parent = gtk_widget_get_parent(w)) gtk_widget_queue_draw(parent);

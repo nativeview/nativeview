@@ -63,6 +63,9 @@ struct GtkNodeView {
   float outline_width = 0.0f;
   float outline_offset = 0.0f;
   bool clips_overflow = false;
+  uint8_t text_decoration = 0u;
+  uint8_t text_decoration_style = NV_TEXT_DECORATION_STYLE_SOLID;
+  uint32_t text_rgba = 0xFF000000u;
   GtkNodeSemantics sem;
 
   // Press / keyboard & focus / drag-and-drop.

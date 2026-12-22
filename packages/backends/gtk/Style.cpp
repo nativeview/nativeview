@@ -179,28 +179,25 @@ void build_css_rule_into(std::string& d, std::string_view selector, const host::
   if (d.capacity() < 320u) d.reserve(320u);
   d.push_back('.');
   d.append(selector);
+  // GTK4's CSS parser supports linear-gradient and radial-gradient, NOT conic-gradient; conic
+  // fills are painted natively in `ClipFade.cpp` via `gtk_snapshot_append_conic_gradient`.
+  const bool has_conic = bg_fill.has_value() && bg_fill->stops.size() >= 2u &&
+                         bg_fill->kind == host::BackgroundFill::Kind::Conic;
   const bool has_css_grad = !has_border_shape && bg_fill.has_value() && bg_fill->stops.size() >= 2u &&
                             (bg_fill->kind == host::BackgroundFill::Kind::Linear ||
-                             bg_fill->kind == host::BackgroundFill::Kind::Radial ||
-                             bg_fill->kind == host::BackgroundFill::Kind::Conic);
+                             bg_fill->kind == host::BackgroundFill::Kind::Radial);
   d += " {\n  background-color: ";
-  if (has_border_shape || has_css_grad) d += "transparent";
+  if (has_border_shape || has_css_grad || has_conic) d += "transparent";
   else append_css_background_fill(d, bg_fill, v.background);
   d += ";\n  background-image: ";
   if (has_css_grad) {
-    if (bg_fill->kind == host::BackgroundFill::Kind::Conic) {
-      constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
-      d += "conic-gradient(from ";
-      append_css_float(d, static_cast<double>(bg_fill->start_angle_rad) * kRadToDeg);
-      d += "deg at ";
-      append_css_float(d, static_cast<double>(bg_fill->center_x) * 100.0);
+    if (bg_fill->kind == host::BackgroundFill::Kind::Radial) {
+      const double r_pct = std::max(0.0, static_cast<double>(bg_fill->radius)) * 50.0;
+      d += "radial-gradient(";
+      append_css_float(d, r_pct);
       d += "% ";
-      append_css_float(d, static_cast<double>(bg_fill->center_y) * 100.0);
-      d += "%, ";
-      append_css_gradient_stops(d, *bg_fill);
-      d.push_back(')');
-    } else if (bg_fill->kind == host::BackgroundFill::Kind::Radial) {
-      d += "radial-gradient(at ";
+      append_css_float(d, r_pct);
+      d += "% at ";
       append_css_float(d, static_cast<double>(bg_fill->center_x) * 100.0);
       d += "% ";
       append_css_float(d, static_cast<double>(bg_fill->center_y) * 100.0);
@@ -316,19 +313,25 @@ void build_css_rule_into(std::string& d, std::string_view selector, const host::
       append_css_float(d, lh);
       d += "px;\n";
     }
+    // GTK4 CSS only accepts `solid`, `double`, and `wavy` for `text-decoration-style`;
+    // `dotted` and `dashed` are stroked in `ClipFade.cpp` snapshot over the label's Pango layout.
+    const bool snapshot_dashed_deco =
+        t.text_decoration != 0u &&
+        (t.text_decoration_style == NV_TEXT_DECORATION_STYLE_DOTTED ||
+         t.text_decoration_style == NV_TEXT_DECORATION_STYLE_DASHED);
     d += "  text-decoration-line:";
     const size_t before_deco = d.size();
-    if ((t.text_decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u) d += " underline";
-    if ((t.text_decoration & NV_TEXT_DECORATION_OVERLINE) != 0u) d += " overline";
-    if ((t.text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u) d += " line-through";
+    if (!snapshot_dashed_deco) {
+      if ((t.text_decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u) d += " underline";
+      if ((t.text_decoration & NV_TEXT_DECORATION_OVERLINE) != 0u) d += " overline";
+      if ((t.text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u) d += " line-through";
+    }
     if (d.size() == before_deco) d += " none";
     d += ";\n";
-    if (t.text_decoration != 0u) {
+    if (t.text_decoration != 0u && !snapshot_dashed_deco) {
       d += "  text-decoration-style: ";
       switch (t.text_decoration_style) {
         case NV_TEXT_DECORATION_STYLE_DOUBLE: d += "double"; break;
-        case NV_TEXT_DECORATION_STYLE_DOTTED: d += "dotted"; break;
-        case NV_TEXT_DECORATION_STYLE_DASHED: d += "dashed"; break;
         case NV_TEXT_DECORATION_STYLE_WAVY: d += "wavy"; break;
         default: d += "solid"; break;
       }

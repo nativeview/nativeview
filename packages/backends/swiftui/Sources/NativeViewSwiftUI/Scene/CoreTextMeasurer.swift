@@ -51,9 +51,11 @@ public extension NvTypographyEngine {
         cg.textMatrix = .identity
 
         let alignFrac = Self.alignFraction(spec.align, baseDirection: spec.baseDirection)
+        let strokeWavyUnderline = (spec.decoration & NvTextDecoration.underline) != 0 && spec.decorationStyle == .wavy
         let strokeLineThrough = (spec.decoration & NvTextDecoration.lineThrough) != 0
         let strokeOverline = (spec.decoration & NvTextDecoration.overline) != 0
         let xHeight = CTFontGetXHeight(built.font)
+        let underlinePos = CTFontGetUnderlinePosition(built.font)
         let thickness = max(1, CTFontGetUnderlineThickness(built.font))
 
         for idx in 0..<visibleCount {
@@ -67,51 +69,181 @@ public extension NvTypographyEngine {
             let originY = origins[idx].y + yShift
             cg.textPosition = CGPoint(x: originX, y: originY)
             CTLineDraw(line, cg)
-            if (strokeLineThrough || strokeOverline) && lineWidth > 0 {
-                cg.saveGState()
-                cg.setStrokeColor(cgCol)
-                cg.setLineWidth(thickness)
-                let strokeStyled: (CGFloat) -> Void = { y in
-                    switch spec.decorationStyle {
-                    case .double:
-                        let gap = max(1.5, thickness * 1.5)
-                        cg.move(to: CGPoint(x: originX, y: y - gap * 0.5))
-                        cg.addLine(to: CGPoint(x: originX + lineWidth, y: y - gap * 0.5))
-                        cg.move(to: CGPoint(x: originX, y: y + gap * 0.5))
-                        cg.addLine(to: CGPoint(x: originX + lineWidth, y: y + gap * 0.5))
-                        cg.strokePath()
-                    case .dotted:
-                        cg.setLineDash(phase: 0, lengths: [thickness, thickness * 1.5])
-                        cg.move(to: CGPoint(x: originX, y: y))
-                        cg.addLine(to: CGPoint(x: originX + lineWidth, y: y))
-                        cg.strokePath()
-                    case .dashed:
-                        cg.setLineDash(phase: 0, lengths: [thickness * 4, thickness * 2])
-                        cg.move(to: CGPoint(x: originX, y: y))
-                        cg.addLine(to: CGPoint(x: originX + lineWidth, y: y))
-                        cg.strokePath()
-                    case .wavy:
-                        let amp = max(1.5, thickness * 1.25), halfWave = max(3.0, thickness * 2.5)
-                        var x = originX
-                        var sign: CGFloat = 1
-                        cg.move(to: CGPoint(x: x, y: y))
-                        while x < originX + lineWidth {
-                            let next = min(x + halfWave, originX + lineWidth)
-                            let mid = (x + next) * 0.5
-                            cg.addQuadCurve(to: CGPoint(x: next, y: y), control: CGPoint(x: mid, y: y + sign * amp))
-                            x = next
-                            sign = -sign
-                        }
-                        cg.strokePath()
-                    case .solid:
-                        cg.move(to: CGPoint(x: originX, y: y))
-                        cg.addLine(to: CGPoint(x: originX + lineWidth, y: y))
-                        cg.strokePath()
+            if (strokeWavyUnderline || strokeLineThrough || strokeOverline) && lineWidth > 0 {
+                Self.strokeDecorations(
+                    into: cg, x0: originX, x1: originX + lineWidth, originY: originY,
+                    ascent: ascent, xHeight: xHeight, underlinePos: underlinePos,
+                    rectHeight: rect.height, thickness: thickness, color: cgCol,
+                    style: spec.decorationStyle,
+                    wavyUnderline: strokeWavyUnderline, overline: strokeOverline, lineThrough: strokeLineThrough
+                )
+            }
+        }
+    }
+
+    private static func strokeRule(
+        into cg: CGContext, x0: CGFloat, x1: CGFloat, y: CGFloat, thickness: CGFloat, style: NvTextDecorationStyle
+    ) {
+        guard x1 > x0 else { return }
+        switch style {
+        case .double:
+            let gap = max(1.5, thickness * 1.5)
+            cg.move(to: CGPoint(x: x0, y: y - gap * 0.5))
+            cg.addLine(to: CGPoint(x: x1, y: y - gap * 0.5))
+            cg.move(to: CGPoint(x: x0, y: y + gap * 0.5))
+            cg.addLine(to: CGPoint(x: x1, y: y + gap * 0.5))
+            cg.strokePath()
+        case .dotted:
+            cg.setLineDash(phase: 0, lengths: [thickness, thickness * 1.5])
+            cg.move(to: CGPoint(x: x0, y: y))
+            cg.addLine(to: CGPoint(x: x1, y: y))
+            cg.strokePath()
+        case .dashed:
+            cg.setLineDash(phase: 0, lengths: [thickness * 4, thickness * 2])
+            cg.move(to: CGPoint(x: x0, y: y))
+            cg.addLine(to: CGPoint(x: x1, y: y))
+            cg.strokePath()
+        case .wavy:
+            let amp = max(1.5, thickness * 1.25), halfWave = max(3.0, thickness * 2.5)
+            var x = x0, sign: CGFloat = 1
+            cg.move(to: CGPoint(x: x, y: y))
+            while x < x1 {
+                let next = min(x + halfWave, x1)
+                cg.addQuadCurve(to: CGPoint(x: next, y: y), control: CGPoint(x: (x + next) * 0.5, y: y + sign * amp))
+                x = next
+                sign = -sign
+            }
+            cg.strokePath()
+        case .solid:
+            cg.move(to: CGPoint(x: x0, y: y))
+            cg.addLine(to: CGPoint(x: x1, y: y))
+            cg.strokePath()
+        }
+    }
+
+    private static func strokeDecorations(
+        into cg: CGContext, x0: CGFloat, x1: CGFloat, originY: CGFloat,
+        ascent: CGFloat, xHeight: CGFloat, underlinePos: CGFloat,
+        rectHeight: CGFloat, thickness: CGFloat, color: CGColor,
+        style: NvTextDecorationStyle, wavyUnderline: Bool, overline: Bool, lineThrough: Bool
+    ) {
+        cg.saveGState()
+        cg.setStrokeColor(color)
+        cg.setLineWidth(thickness)
+        if wavyUnderline { strokeRule(into: cg, x0: x0, x1: x1, y: originY + underlinePos, thickness: thickness, style: style) }
+        if lineThrough { strokeRule(into: cg, x0: x0, x1: x1, y: originY + xHeight * 0.45, thickness: thickness, style: style) }
+        if overline { strokeRule(into: cg, x0: x0, x1: x1, y: min(rectHeight - thickness * 0.5, originY + ascent - thickness * 0.5), thickness: thickness, style: style) }
+        cg.restoreGState()
+    }
+
+    struct StyledParagraphRun {
+        let text: String
+        let font: CTFont
+        let color: CGColor
+        let background: CGColor?
+        let decoration: UInt32
+        let decorationStyle: NvTextDecorationStyle
+        let letterSpacing: CGFloat
+        let baselineShift: CGFloat
+    }
+
+    /// Draws a multi-run paragraph through CoreText with full per-run `TextDecorationStyle`
+    /// parity (`solid`, `double`, `dotted`, `dashed`, `wavy` across underline, overline, line-through).
+    func drawStyledParagraph(
+        runs: [StyledParagraphRun], align: NvTextAlign, baseDirection: UInt8, maxLines: Int,
+        in rect: CGRect, into cg: CGContext
+    ) {
+        guard !runs.isEmpty, rect.width > 0, rect.height > 0 else { return }
+        let decoKey = NSAttributedString.Key("nv.swiftui.deco")
+        let bgKey = NSAttributedString.Key("nv.swiftui.bg")
+        let full = NSMutableAttributedString()
+        let pStyle = NSMutableParagraphStyle()
+        pStyle.alignment = switch align {
+        case .center: .center
+        case .right: .right
+        case .left: .left
+        case .end: baseDirection == NV_BASE_DIR_RTL ? .left : .right
+        case .justify: .justified
+        default: .natural
+        }
+        for run in runs where !run.text.isEmpty {
+            var attrs: [NSAttributedString.Key: Any] = [
+                NSAttributedString.Key(kCTFontAttributeName as String): run.font,
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String): run.color,
+                .paragraphStyle: pStyle,
+            ]
+            if run.letterSpacing != 0 { attrs[NSAttributedString.Key(kCTKernAttributeName as String)] = run.letterSpacing }
+            if run.baselineShift != 0 { attrs[NSAttributedString.Key(kCTBaselineOffsetAttributeName as String)] = run.baselineShift }
+            if let bg = run.background { attrs[bgKey] = bg }
+            if run.decoration != 0 {
+                attrs[decoKey] = (run.decoration << 8) | run.decorationStyle.rawValue
+                if (run.decoration & NvTextDecoration.underline) != 0 && run.decorationStyle != .wavy {
+                    let uRaw: Int32 = switch run.decorationStyle {
+                    case .double: CTUnderlineStyle.double.rawValue
+                    case .dotted: CTUnderlineStyle.single.rawValue | CTUnderlineStyleModifiers.patternDot.rawValue
+                    case .dashed: CTUnderlineStyle.single.rawValue | CTUnderlineStyleModifiers.patternDash.rawValue
+                    default: CTUnderlineStyle.single.rawValue
                     }
+                    attrs[NSAttributedString.Key(kCTUnderlineStyleAttributeName as String)] = uRaw
                 }
-                if strokeLineThrough { strokeStyled(originY + xHeight * 0.45) }
-                if strokeOverline { strokeStyled(min(rect.height - thickness * 0.5, originY + ascent - thickness * 0.5)) }
-                cg.restoreGState()
+            }
+            full.append(NSAttributedString(string: run.text, attributes: attrs))
+        }
+        guard full.length > 0 else { return }
+        let framesetter = CTFramesetterCreateWithAttributedString(full as CFAttributedString)
+        let frameH = max(rect.height, 10000)
+        let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), CGPath(rect: CGRect(x: 0, y: 0, width: rect.width, height: frameH), transform: nil), nil)
+        let lines = (CTFrameGetLines(frame) as? [CTLine]) ?? []
+        guard !lines.isEmpty else { return }
+        let visibleCount = maxLines > 0 ? min(lines.count, maxLines) : lines.count
+        var origins = [CGPoint](repeating: .zero, count: visibleCount)
+        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: visibleCount), &origins)
+        let yShift = rect.height - frameH
+        cg.saveGState()
+        defer { cg.restoreGState() }
+        cg.clip(to: rect)
+        cg.translateBy(x: rect.minX, y: rect.maxY)
+        cg.scaleBy(x: 1, y: -1)
+        cg.textMatrix = .identity
+        for idx in 0..<visibleCount {
+            let line = lines[idx]
+            let ox = origins[idx].x, oy = origins[idx].y + yShift
+            let glyphRuns = (CTLineGetGlyphRuns(line) as? [CTRun]) ?? []
+            for gr in glyphRuns {
+                let attrs = CTRunGetAttributes(gr) as NSDictionary
+                if let bg = attrs[bgKey] {
+                    let r = CTRunGetStringRange(gr)
+                    let x0 = ox + CTLineGetOffsetForStringIndex(line, r.location, nil)
+                    let x1 = ox + CTLineGetOffsetForStringIndex(line, r.location + r.length, nil)
+                    var asc: CGFloat = 0, desc: CGFloat = 0
+                    CTRunGetTypographicBounds(gr, CFRange(location: 0, length: 0), &asc, &desc, nil)
+                    cg.setFillColor(bg as! CGColor)
+                    cg.fill(CGRect(x: min(x0, x1), y: oy - desc, width: abs(x1 - x0), height: asc + desc))
+                }
+            }
+            cg.textPosition = CGPoint(x: ox, y: oy)
+            CTLineDraw(line, cg)
+            for gr in glyphRuns {
+                let attrs = CTRunGetAttributes(gr) as NSDictionary
+                guard let packed = attrs[decoKey] as? UInt32 else { continue }
+                let deco = packed >> 8
+                let dstyle = NvTextDecorationStyle(rawValue: packed & 0xFF) ?? .solid
+                let wavyU = (deco & NvTextDecoration.underline) != 0 && dstyle == .wavy
+                let over = (deco & NvTextDecoration.overline) != 0
+                let strike = (deco & NvTextDecoration.lineThrough) != 0
+                guard wavyU || over || strike else { continue }
+                let r = CTRunGetStringRange(gr)
+                let x0 = ox + CTLineGetOffsetForStringIndex(line, r.location, nil)
+                let x1 = ox + CTLineGetOffsetForStringIndex(line, r.location + r.length, nil)
+                let rf = (attrs[kCTFontAttributeName as String] as! CTFont)
+                let fg = (attrs[kCTForegroundColorAttributeName as String] as! CGColor)
+                Self.strokeDecorations(
+                    into: cg, x0: min(x0, x1), x1: max(x0, x1), originY: oy,
+                    ascent: CTFontGetAscent(rf), xHeight: CTFontGetXHeight(rf),
+                    underlinePos: CTFontGetUnderlinePosition(rf), rectHeight: rect.height,
+                    thickness: max(1, CTFontGetUnderlineThickness(rf)), color: fg,
+                    style: dstyle, wavyUnderline: wavyU, overline: over, lineThrough: strike
+                )
             }
         }
     }

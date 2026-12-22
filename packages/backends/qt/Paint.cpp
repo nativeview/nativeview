@@ -79,6 +79,27 @@ QPainterPath box_shape_path(const QRectF& box, std::span<const uint8_t> bytes, f
 
 namespace {
 
+void apply_qt_stops(QGradient& grad, const host::BackgroundFill& f, bool reverse) {
+  QGradientStops stops;
+  stops.reserve(static_cast<qsizetype>(f.stops.size()));
+  qreal prev = -1.0;
+  const auto push = [&](qreal pos, uint32_t rgba) {
+    pos = std::clamp<qreal>(pos, 0.0, 1.0);
+    // `QGradient::setStops` deduplicates identical positions via `setColorAt`; separate hard stops
+    // by a tiny monotonic epsilon so razor-sharp color transitions are preserved.
+    if (prev >= 0.0 && pos <= prev) pos = std::min<qreal>(1.0, prev + 1e-5);
+    if (prev >= 1.0 - 1e-6 && !stops.isEmpty()) stops.back().first = std::max<qreal>(0.0, 1.0 - 1e-5);
+    stops.append(QGradientStop(pos, qcolor(rgba)));
+    prev = pos;
+  };
+  if (reverse) {
+    for (auto it = f.stops.rbegin(); it != f.stops.rend(); ++it) push(1.0 - static_cast<qreal>(it->offset), it->color);
+  } else {
+    for (const auto& s : f.stops) push(static_cast<qreal>(s.offset), s.color);
+  }
+  grad.setStops(stops);
+}
+
 std::optional<QBrush> background_brush(const QRectF& box, const BoxVisual& v) {
   if (v.has_gradient_background()) {
     const host::BackgroundFill& f = *v.background_fill;
@@ -90,7 +111,7 @@ std::optional<QBrush> background_brush(const QRectF& box, const BoxVisual& v) {
       const QPointF center = box.center();
       QLinearGradient grad(QPointF(center.x() - dx * half, center.y() - dy * half),
                            QPointF(center.x() + dx * half, center.y() + dy * half));
-      for (const auto& s : f.stops) grad.setColorAt(std::clamp<qreal>(s.offset, 0.0, 1.0), qcolor(s.color));
+      apply_qt_stops(grad, f, false);
       return QBrush(grad);
     }
     if (f.kind == host::BackgroundFill::Kind::Radial) {
@@ -98,7 +119,7 @@ std::optional<QBrush> background_brush(const QRectF& box, const BoxVisual& v) {
                            box.y() + static_cast<qreal>(f.center_y) * box.height());
       const qreal radius = std::max<qreal>(1e-3, static_cast<qreal>(f.radius) * std::max(box.width(), box.height()) * 0.5);
       QRadialGradient grad(center, radius);
-      for (const auto& s : f.stops) grad.setColorAt(std::clamp<qreal>(s.offset, 0.0, 1.0), qcolor(s.color));
+      apply_qt_stops(grad, f, false);
       return QBrush(grad);
     }
     if (f.kind == host::BackgroundFill::Kind::Conic) {
@@ -109,7 +130,7 @@ std::optional<QBrush> background_brush(const QRectF& box, const BoxVisual& v) {
       qreal qt_angle = std::fmod(90.0 - static_cast<double>(f.start_angle_rad) * kRadToDeg, 360.0);
       if (qt_angle < 0.0) qt_angle += 360.0;
       QConicalGradient grad(center, qt_angle);
-      for (const auto& s : f.stops) grad.setColorAt(1.0 - std::clamp<qreal>(s.offset, 0.0, 1.0), qcolor(s.color));
+      apply_qt_stops(grad, f, true);
       return QBrush(grad);
     }
   }

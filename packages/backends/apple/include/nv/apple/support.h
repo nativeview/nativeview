@@ -397,6 +397,9 @@ void reset_live_announcement_tracking(NvPlatformView *_Nullable view);
 /// Optional test observer invoked with `(message_utf8, assertive)` whenever a live announcement fires.
 void set_live_announcement_observer(void (*_Nullable observer)(const char *_Nonnull message, bool assertive));
 
+/// Strokes one styled CSS text decoration rule (`SOLID`/`DOUBLE`/`DOTTED`/`DASHED`/`WAVY`) at `y`.
+void draw_styled_text_rule(CGContextRef _Nonnull ctx, CGFloat x0, CGFloat x1, CGFloat y, uint8_t style, CGFloat thickness);
+
 #if TARGET_OS_OSX
 /// `NV_EVENT_FLAG_MOD_*` bits of AppKit modifier flags `m` (Command is `META`).
 [[nodiscard]] inline uint32_t modifier_flags(NSEventModifierFlags m) noexcept {

@@ -121,7 +121,7 @@ NodeView node_view(const NodeData &n) {
       v.text = n.text;
       if (n.paragraph.has_value() && n.paragraph->run_count > 0u) {
         if (n.paragraph->run_count == 1u && n.paragraph->runs != nullptr) {
-          s.text_decoration |= n.paragraph->runs[0].text_decoration;
+          s.text_decoration = n.paragraph->runs[0].text_decoration;
           s.text_decoration_style = n.paragraph->runs[0].text_decoration_style;
         }
         v.attributed_text = attributed_string_for_paragraph(*n.paragraph);

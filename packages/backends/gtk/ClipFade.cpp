@@ -171,31 +171,74 @@ void set_cairo_rgba(cairo_t* cr, uint32_t rgba) noexcept {
 void push_box_shape_clip_mask(GtkSnapshot* snapshot, std::span<const uint8_t> bytes, const graphene_rect_t& box,
                               float inset_px, int& pushed);
 
+#if GTK_CHECK_VERSION(4, 10, 0)
+void append_conic_gradient(GtkSnapshot* snapshot, const host::BackgroundFill& fill, const graphene_rect_t& bounds) {
+  std::vector<GskColorStop> stops;
+  stops.reserve(fill.stops.size());
+  for (const auto& s : fill.stops) {
+    stops.push_back(GskColorStop{
+        std::clamp(s.offset, 0.0f, 1.0f),
+        GdkRGBA{static_cast<float>((s.color >> 0u) & 0xFFu) / 255.0f,
+                static_cast<float>((s.color >> 8u) & 0xFFu) / 255.0f,
+                static_cast<float>((s.color >> 16u) & 0xFFu) / 255.0f,
+                static_cast<float>((s.color >> 24u) & 0xFFu) / 255.0f},
+    });
+  }
+  const graphene_point_t center = GRAPHENE_POINT_INIT(
+      bounds.origin.x + fill.center_x * bounds.size.width,
+      bounds.origin.y + fill.center_y * bounds.size.height);
+  constexpr float kRadToDeg = 180.0f / 3.14159265358979323846f;
+  gtk_snapshot_append_conic_gradient(snapshot, &bounds, &center, fill.start_angle_rad * kRadToDeg,
+                                     stops.data(), stops.size());
+}
+#endif
+
+void paint_label_dashed_decorations(GtkSnapshot* snapshot, GtkWidget* child, const GtkNodeView& v,
+                                    const graphene_rect_t& bounds) {
+  if (!GTK_IS_LABEL(child)) return;
+  PangoLayout* pl = gtk_label_get_layout(GTK_LABEL(child));
+  if (pl == nullptr) return;
+  int lo_x = 0, lo_y = 0;
+  gtk_label_get_layout_offsets(GTK_LABEL(child), &lo_x, &lo_y);
+  cairo_t* cr = gtk_snapshot_append_cairo(snapshot, &bounds);
+  set_cairo_rgba(cr, v.text_rgba);
+  const double thick = 1.25;
+  cairo_set_line_width(cr, thick);
+  const double dash[2] = {v.text_decoration_style == NV_TEXT_DECORATION_STYLE_DOTTED ? thick : thick * 4.0,
+                          v.text_decoration_style == NV_TEXT_DECORATION_STYLE_DOTTED ? thick * 1.6 : thick * 2.0};
+  cairo_set_dash(cr, dash, 2, 0.0);
+  PangoLayoutIter* iter = pango_layout_get_iter(pl);
+  do {
+    PangoRectangle lr{};
+    pango_layout_iter_get_line_extents(iter, nullptr, &lr);
+    const double x0 = bounds.origin.x + lo_x + static_cast<double>(lr.x) / PANGO_SCALE;
+    const double x1 = x0 + static_cast<double>(lr.width) / PANGO_SCALE;
+    if (x1 <= x0) continue;
+    const double top = bounds.origin.y + lo_y + static_cast<double>(lr.y) / PANGO_SCALE;
+    const double base = bounds.origin.y + lo_y + static_cast<double>(pango_layout_iter_get_baseline(iter)) / PANGO_SCALE;
+    if ((v.text_decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u) {
+      cairo_move_to(cr, x0, base + thick * 1.6); cairo_line_to(cr, x1, base + thick * 1.6); cairo_stroke(cr);
+    }
+    if ((v.text_decoration & NV_TEXT_DECORATION_OVERLINE) != 0u) {
+      cairo_move_to(cr, x0, top + thick * 0.8); cairo_line_to(cr, x1, top + thick * 0.8); cairo_stroke(cr);
+    }
+    if ((v.text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u) {
+      cairo_move_to(cr, x0, (top + base) * 0.55); cairo_line_to(cr, x1, (top + base) * 0.55); cairo_stroke(cr);
+    }
+  } while (pango_layout_iter_next_line(iter));
+  pango_layout_iter_free(iter);
+  cairo_destroy(cr);
+}
+
 void paint_box_shape_background(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds) {
   const auto& bg_fill = v.background_fill;
   const bool has_fill_res = bg_fill.has_value();
   if (!has_fill_res && (v.background_rgba >> 24u) == 0u) return;
 #if GTK_CHECK_VERSION(4, 10, 0)
   if (has_fill_res && bg_fill->kind == host::BackgroundFill::Kind::Conic && bg_fill->stops.size() >= 2u) {
-    std::vector<GskColorStop> stops;
-    stops.reserve(bg_fill->stops.size());
-    for (const auto& s : bg_fill->stops) {
-      stops.push_back(GskColorStop{
-          std::clamp(s.offset, 0.0f, 1.0f),
-          GdkRGBA{static_cast<float>((s.color >> 0u) & 0xFFu) / 255.0f,
-                  static_cast<float>((s.color >> 8u) & 0xFFu) / 255.0f,
-                  static_cast<float>((s.color >> 16u) & 0xFFu) / 255.0f,
-                  static_cast<float>((s.color >> 24u) & 0xFFu) / 255.0f},
-      });
-    }
-    const graphene_point_t center = GRAPHENE_POINT_INIT(
-        bounds.origin.x + bg_fill->center_x * bounds.size.width,
-        bounds.origin.y + bg_fill->center_y * bounds.size.height);
-    constexpr float kRadToDeg = 180.0f / 3.14159265358979323846f;
     int mask_pushed = 0;
     push_box_shape_clip_mask(snapshot, v.border_shape_bytes, bounds, 0.0f, mask_pushed);
-    gtk_snapshot_append_conic_gradient(snapshot, &bounds, &center, bg_fill->start_angle_rad * kRadToDeg,
-                                       stops.data(), stops.size());
+    append_conic_gradient(snapshot, *bg_fill, bounds);
     while (mask_pushed-- > 0) gtk_snapshot_pop(snapshot);
     return;
   }
@@ -395,7 +438,13 @@ void snapshot_masked_child_unfiltered(GtkWidget* parent, GtkWidget* child, GtkSn
   const bool has_box_shape = v != nullptr && host::box_shape_active(v->border_shape_bytes);
   const bool has_squircle =
       !has_box_shape && v != nullptr && v->corner_curve == NV_CORNER_CURVE_CONTINUOUS && v->border_radius > 0.0f;
-  if (!has_clip_path && !has_box_shape && !has_squircle) {
+  const bool has_conic = !has_box_shape && v != nullptr && v->background_fill.has_value() &&
+                         v->background_fill->kind == host::BackgroundFill::Kind::Conic &&
+                         v->background_fill->stops.size() >= 2u;
+  const bool has_dashed_deco = v != nullptr && v->kind == WidgetKind::Label && v->text_decoration != 0u &&
+                               (v->text_decoration_style == NV_TEXT_DECORATION_STYLE_DOTTED ||
+                                v->text_decoration_style == NV_TEXT_DECORATION_STYLE_DASHED);
+  if (!has_clip_path && !has_box_shape && !has_squircle && !has_conic && !has_dashed_deco) {
     gtk_widget_snapshot_child(parent, child, snapshot);
     return;
   }
@@ -442,7 +491,23 @@ void snapshot_masked_child_unfiltered(GtkWidget* parent, GtkWidget* child, GtkSn
     push_gsk_path_mask(snapshot, build_squircle_gsk_path(ox, oy, fw, fh, v->border_radius), GSK_FILL_RULE_WINDING,
                        pushed);
   }
+#endif
+#if GTK_CHECK_VERSION(4, 10, 0)
+  if (has_conic) {
+    if (!has_squircle && v->border_radius > 0.0f) {
+      GskRoundedRect rr{};
+      gsk_rounded_rect_init_from_rect(&rr, &bounds, std::min(v->border_radius, std::min(fw, fh) * 0.5f));
+      gtk_snapshot_push_rounded_clip(snapshot, &rr);
+      append_conic_gradient(snapshot, *v->background_fill, bounds);
+      gtk_snapshot_pop(snapshot);
+    } else {
+      append_conic_gradient(snapshot, *v->background_fill, bounds);
+    }
+  }
+#endif
   gtk_widget_snapshot_child(parent, child, snapshot);
+  if (has_dashed_deco) paint_label_dashed_decorations(snapshot, child, *v, bounds);
+#if GTK_CHECK_VERSION(4, 14, 0)
   if (has_squircle && v->css_border_width > 0.0f && (v->border_color >> 24u) != 0u) {
     const float bw = std::min(v->css_border_width, std::min(fw, fh) * 0.5f);
     const float half = bw * 0.5f;
@@ -461,10 +526,8 @@ void snapshot_masked_child_unfiltered(GtkWidget* parent, GtkWidget* child, GtkSn
       gsk_stroke_free(stroke);
     }
   }
-  while (pushed-- > 0) gtk_snapshot_pop(snapshot);
-#else
-  gtk_widget_snapshot_child(parent, child, snapshot);
 #endif
+  while (pushed-- > 0) gtk_snapshot_pop(snapshot);
 }
 
 bool view_contains_point(const GtkNodeView* v, GtkWidget* widget, double x, double y) noexcept {

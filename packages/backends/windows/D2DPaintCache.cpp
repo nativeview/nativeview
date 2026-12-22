@@ -236,6 +236,10 @@ void D2DPaintCache::release() noexcept {
   recorders_.clear();
   recorder_brush_.Reset();
   recorder_.Reset();
+  dot_stroke_.Reset();
+  dash_stroke_.Reset();
+  conic_wedge_opaque_.Reset();
+  conic_wedge_alpha_.Reset();
   target_ = nullptr;
 }
 
@@ -308,6 +312,36 @@ void D2DPaintCache::prune(const NvWinVisualTree& tree) {
   const auto gone = [&tree](const auto& entry) { return tree.find(entry.first) == nullptr; };
   std::erase_if(shadows_, gone);
   std::erase_if(filters_, gone);
+}
+
+ID2D1StrokeStyle* D2DPaintCache::decoration_stroke(ID2D1Factory* factory, bool dotted) noexcept {
+  auto& slot = dotted ? dot_stroke_ : dash_stroke_;
+  if (slot || factory == nullptr) return slot.Get();
+  const D2D1_DASH_STYLE ds = dotted ? D2D1_DASH_STYLE_DOT : D2D1_DASH_STYLE_DASH;
+  if (FAILED(factory->CreateStrokeStyle(
+          D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND,
+                                      D2D1_LINE_JOIN_MITER, 10.0f, ds, 0.0f),
+          nullptr, 0u, &slot))) {
+    slot.Reset();
+  }
+  return slot.Get();
+}
+
+ID2D1PathGeometry* D2DPaintCache::conic_wedge(ID2D1Factory* factory, bool opaque) noexcept {
+  auto& slot = opaque ? conic_wedge_opaque_ : conic_wedge_alpha_;
+  if (slot || factory == nullptr) return slot.Get();
+  constexpr float kStep = (2.0f * 3.14159265358979323846f) / 72.0f;
+  const float angle = opaque ? (kStep + 0.004f) : kStep;
+  Microsoft::WRL::ComPtr<ID2D1PathGeometry> g;
+  Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+  if (SUCCEEDED(factory->CreatePathGeometry(&g)) && SUCCEEDED(g->Open(&sink))) {
+    sink->BeginFigure(D2D1::Point2F(0.0f, 0.0f), D2D1_FIGURE_BEGIN_FILLED);
+    sink->AddLine(D2D1::Point2F(1.0f, 0.0f));
+    sink->AddLine(D2D1::Point2F(std::cos(angle), std::sin(angle)));
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    if (SUCCEEDED(sink->Close())) slot = std::move(g);
+  }
+  return slot.Get();
 }
 
 void D2DPaintCache::draw_3d_transform(ID2D1DeviceContext* dc, ID2D1CommandList* list, const host::Mat4& mat) {

@@ -404,7 +404,7 @@ CFAttributedStringRef nv_apple_text_create_attributed_string(
     CFRelease(ps);
     if (isfinite(s->letter_spacing) && s->letter_spacing != 0.0) a[(__bridge NSString *)kCTKernAttributeName] = @(s->letter_spacing);
     if (color) a[(__bridge NSString *)kCTForegroundColorAttributeName] = (__bridge id)color;
-    if (s->text_decoration & NV_TEXT_DECORATION_UNDERLINE) {
+    if ((s->text_decoration & NV_TEXT_DECORATION_UNDERLINE) && s->text_decoration_style != NV_TEXT_DECORATION_STYLE_WAVY) {
       a[(__bridge NSString *)kCTUnderlineStyleAttributeName] = @(nv_ct_underline_style(s->text_decoration_style));
     }
     if (isfinite(s->baseline_shift) && s->baseline_shift != 0.0) a[(__bridge NSString *)kCTBaselineOffsetAttributeName] = @(s->baseline_shift);
@@ -462,7 +462,8 @@ NSDictionary<NSAttributedStringKey, id> *nv_apple_text_ns_attributes(const NvApp
   a[NSParagraphStyleAttributeName] = nv_ns_pstyle(s->text_align, s->base_direction, s->white_space, s->word_break, s->overflow_wrap, forMin, lh);
   if (isfinite(s->letter_spacing) && s->letter_spacing != 0.0) a[NSKernAttributeName] = @(s->letter_spacing);
   const NSUnderlineStyle uStyle = nv_ns_underline_style(s->text_decoration_style);
-  if (s->text_decoration & NV_TEXT_DECORATION_UNDERLINE) a[NSUnderlineStyleAttributeName] = @(uStyle);
+  if (s->text_decoration != 0u) a[@"nv.text.deco"] = @(((uint32_t)s->text_decoration << 8u) | (uint32_t)s->text_decoration_style);
+  if ((s->text_decoration & NV_TEXT_DECORATION_UNDERLINE) && s->text_decoration_style != NV_TEXT_DECORATION_STYLE_WAVY) a[NSUnderlineStyleAttributeName] = @(uStyle);
   if (s->text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) a[NSStrikethroughStyleAttributeName] = @(uStyle);
   if (isfinite(s->baseline_shift) && s->baseline_shift != 0.0) a[NSBaselineOffsetAttributeName] = @(s->baseline_shift);
   if (includeColor) a[NSForegroundColorAttributeName] = nv_ui_color(rgba);
@@ -501,7 +502,8 @@ NSMutableAttributedString *nv_apple_text_ns_paragraph(
         a[NSForegroundColorAttributeName] = nv_ui_color(hidden ? 0u : r->color);
         if (!hidden && (r->background >> 24u) != 0u) a[NSBackgroundColorAttributeName] = nv_ui_color(r->background);
         const NSUnderlineStyle rStyle = nv_ns_underline_style(r->text_decoration_style);
-        if (r->text_decoration & NV_TEXT_DECORATION_UNDERLINE) a[NSUnderlineStyleAttributeName] = @(rStyle);
+        if (r->text_decoration != 0u) a[@"nv.text.deco"] = @(((uint32_t)r->text_decoration << 8u) | (uint32_t)r->text_decoration_style);
+        if ((r->text_decoration & NV_TEXT_DECORATION_UNDERLINE) && r->text_decoration_style != NV_TEXT_DECORATION_STYLE_WAVY) a[NSUnderlineStyleAttributeName] = @(rStyle);
         if (r->text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) a[NSStrikethroughStyleAttributeName] = @(rStyle);
       }
       const NSUInteger u0 = out.length;

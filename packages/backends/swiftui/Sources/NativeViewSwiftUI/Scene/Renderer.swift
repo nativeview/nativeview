@@ -447,6 +447,53 @@ public enum NvSceneRenderer {
             }
             return
         }
+        let needsCoreTextDeco = runs.contains { run in
+            let d = UInt32(run.text_decoration)
+            let st = NvTextDecorationStyle(rawValue: UInt32(run.text_decoration_style)) ?? .solid
+            return d != 0 && ((d & NvTextDecoration.overline) != 0 || st == .double || st == .wavy)
+        }
+        if needsCoreTextDeco {
+            var ctRuns: [NvTypographyEngine.StyledParagraphRun] = []
+            ctRuns.reserveCapacity(runs.count)
+            let cs = CGColorSpaceCreateDeviceRGB()
+            let cgCol: (NvColor?) -> CGColor = { c in
+                guard let c else { return CGColor(red: 0, green: 0, blue: 0, alpha: 0) }
+                return CGColor(colorSpace: cs, components: [CGFloat(c.red), CGFloat(c.green), CGFloat(c.blue), CGFloat(c.alpha)])
+                    ?? CGColor(red: 0, green: 0, blue: 0, alpha: 0)
+            }
+            for run in runs {
+                guard let piece = scene.runTextString(for: run, in: span), !piece.isEmpty else { continue }
+                let fs = CGFloat(run.font_size > 0 && run.font_size.isFinite ? run.font_size : Float(style.fontSize))
+                let italic = UInt32(run.font_style) != NV_FONT_STYLE_NORMAL
+                let runFamily = resolveTextRes(run.font_family, scene: scene, store: store)
+                let effectiveFamily = runFamily.isEmpty ? style.fontFamily : runFamily
+                let runVariations = resolveFontSettings(run.font_variations, features: false, scene: scene, store: store)
+                let runFeatures = resolveFontSettings(run.font_features, features: true, scene: scene, store: store)
+                let font = NvTypographyEngine.shared.font(
+                    size: fs, weight: run.font_weight, italic: italic, family: effectiveFamily,
+                    variations: runVariations, features: runFeatures
+                ) ?? CTFontCreateUIFontForLanguage(.system, fs, nil)!
+                let hidden = (UInt32(run.run_flags) & NV_TEXT_RUN_FLAG_HIDDEN) != 0
+                let fg = hidden ? CGColor(red: 0, green: 0, blue: 0, alpha: 0) : cgCol(NvColor(Rgba(packed: run.color)))
+                let bgNv = NvColor(Rgba(packed: run.background))
+                let bg: CGColor? = (!hidden && bgNv != nil) ? cgCol(bgNv) : nil
+                ctRuns.append(NvTypographyEngine.StyledParagraphRun(
+                    text: piece, font: font, color: fg, background: bg,
+                    decoration: UInt32(run.text_decoration),
+                    decorationStyle: NvTextDecorationStyle(rawValue: UInt32(run.text_decoration_style)) ?? .solid,
+                    letterSpacing: run.letter_spacing.isFinite ? CGFloat(run.letter_spacing) : 0,
+                    baselineShift: run.baseline_shift.isFinite ? CGFloat(run.baseline_shift) : 0
+                ))
+            }
+            let align = NvTextAlign(rawValue: UInt32(span.text_align)) ?? style.align
+            let maxLines = span.max_lines > 0 ? Int(span.max_lines) : style.maxLines
+            ctx.withCGContext { cg in
+                NvTypographyEngine.shared.drawStyledParagraph(
+                    runs: ctRuns, align: align, baseDirection: span.base_direction, maxLines: maxLines, in: rect, into: cg
+                )
+            }
+            return
+        }
         var attributed = AttributedString()
         for run in runs {
             guard let piece = scene.runTextString(for: run, in: span), !piece.isEmpty else { continue }

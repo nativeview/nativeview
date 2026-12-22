@@ -217,8 +217,9 @@ private fun isTextSelectable(userSelect: Int): Boolean =
 internal fun NvLeafText(node: NvNode, base: Modifier, visible: Boolean, density: Density, fontScale: Float = 1f) {
     val style = node.textStyle.toCompose(density, fontScale)
     var layoutResult by remember(node.id) { mutableStateOf<TextLayoutResult?>(null) }
-    val fontSizePx = with(density) { (node.textStyle.fontSize * sanitizeFontScale(fontScale)).dp.toPx() }
-    val decoMod = Modifier.nvStyledTextDecorations(node, layoutResult, fontSizePx)
+    val decoCache = remember(node.id) { NvDecoStrokeCache() }
+    val scalePx = with(density) { sanitizeFontScale(fontScale).dp.toPx() }
+    val decoMod = Modifier.nvStyledTextDecorations(node, layoutResult, scalePx, decoCache)
     // A `text-overflow` cut is painted; screen readers get the logical text. Applied outside the
     // text's own semantics, it replaces the painted string in the node's `text` property.
     val full = node.accessibilityText

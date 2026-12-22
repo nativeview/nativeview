@@ -24,11 +24,16 @@ bool nvTransformBackfaceHidden(TableReader tf, int row) =>
     tf.enumValue(row, TransformTable.backfaceVisibility) == NvBackfaceVisibility.hidden;
 
 double nvSafeSkewDeg(double deg) {
-  if (!deg.isFinite) return 0.0;
-  var r = deg % 180.0;
-  if (r > 90.0) r -= 180.0;
-  if (r <= -90.0) r += 180.0;
-  return r.clamp(-89.9, 89.9).toDouble();
+  if (!deg.isFinite || deg.abs() <= _eps) return 0.0;
+  // Truncated IEEE-754 remainder matching Rust/C++/Java/Swift/JS `%` (Dart `%` is Euclidean).
+  var r = deg - (deg / 180.0).truncateToDouble() * 180.0;
+  if (r > 90.0) {
+    r -= 180.0;
+  } else if (r < -90.0) {
+    r += 180.0;
+  }
+  final c = r.clamp(-89.9, 89.9).toDouble();
+  return c.abs() <= _eps ? 0.0 : c;
 }
 
 double nvSafeSkewTan(double deg) {
@@ -45,8 +50,8 @@ bool nvTransformHasOps(TableReader tf, int row) {
       _fin(tf.f32(row, TransformTable.rotateDeg), 0.0).abs() > _eps ||
       _fin(tf.f32(row, TransformTable.rotateX), 0.0).abs() > _eps ||
       _fin(tf.f32(row, TransformTable.rotateY), 0.0).abs() > _eps ||
-      _fin(tf.f32(row, TransformTable.skewX), 0.0).abs() > _eps ||
-      _fin(tf.f32(row, TransformTable.skewY), 0.0).abs() > _eps;
+      nvSafeSkewDeg(tf.f32(row, TransformTable.skewX)).abs() > _eps ||
+      nvSafeSkewDeg(tf.f32(row, TransformTable.skewY)).abs() > _eps;
 }
 
 bool nvTransformHas3D(TableReader tf, int row) {
@@ -134,8 +139,8 @@ Float64List nvSurfaceTransformMatrix3D(TableReader tf, int row, Rect rect) {
   final rz = _fin(tf.f32(row, TransformTable.rotateDeg), 0.0);
   final rxDeg = _fin(tf.f32(row, TransformTable.rotateX), 0.0);
   final ryDeg = _fin(tf.f32(row, TransformTable.rotateY), 0.0);
-  final kxDeg = _fin(tf.f32(row, TransformTable.skewX), 0.0);
-  final kyDeg = _fin(tf.f32(row, TransformTable.skewY), 0.0);
+  final kxDeg = nvSafeSkewDeg(tf.f32(row, TransformTable.skewX));
+  final kyDeg = nvSafeSkewDeg(tf.f32(row, TransformTable.skewY));
   final ox = _fin(tf.f32(row, TransformTable.originX), 0.5).clamp(0.0, 1.0).toDouble();
   final oy = _fin(tf.f32(row, TransformTable.originY), 0.5).clamp(0.0, 1.0).toDouble();
   final w = math.max(0.0, _fin(rect.width, 0.0)), h = math.max(0.0, _fin(rect.height, 0.0));

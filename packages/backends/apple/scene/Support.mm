@@ -48,6 +48,7 @@
 #endif
   [paintHostLayer removeFromSuperlayer];
   paintHostLayer = nil;
+  conicGradientLayer = nil;
 }
 - (BOOL)needsGradientLayer {
   return backgroundGradient && backgroundGradient->stops.size() > 1u &&
@@ -530,6 +531,34 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   } else if (outline != nil) {
     remove_outline_layer(layer);
   }
+}
+
+void draw_styled_text_rule(CGContextRef ctx, CGFloat x0, CGFloat x1, CGFloat y, uint8_t style, CGFloat thickness) {
+  if (x1 <= x0) return;
+  CGContextSaveGState(ctx);
+  CGContextSetLineWidth(ctx, thickness);
+  if (style == NV_TEXT_DECORATION_STYLE_DOUBLE) {
+    const CGFloat off = std::max<CGFloat>(1.5, thickness * 1.4) * 0.5;
+    CGContextMoveToPoint(ctx, x0, y - off); CGContextAddLineToPoint(ctx, x1, y - off);
+    CGContextMoveToPoint(ctx, x0, y + off); CGContextAddLineToPoint(ctx, x1, y + off);
+  } else if (style == NV_TEXT_DECORATION_STYLE_DOTTED || style == NV_TEXT_DECORATION_STYLE_DASHED) {
+    const CGFloat pat[2] = {style == NV_TEXT_DECORATION_STYLE_DOTTED ? thickness : thickness * 4.0,
+                            style == NV_TEXT_DECORATION_STYLE_DOTTED ? thickness * 1.6 : thickness * 2.0};
+    CGContextSetLineDash(ctx, 0.0, pat, 2);
+    CGContextMoveToPoint(ctx, x0, y); CGContextAddLineToPoint(ctx, x1, y);
+  } else if (style == NV_TEXT_DECORATION_STYLE_WAVY) {
+    const CGFloat amp = std::max<CGFloat>(1.5, thickness * 1.25), half = std::max<CGFloat>(3.0, thickness * 2.5);
+    CGContextMoveToPoint(ctx, x0, y);
+    for (CGFloat x = x0, sgn = 1.0; x < x1; sgn = -sgn) {
+      const CGFloat nx = std::min(x + half, x1);
+      CGContextAddQuadCurveToPoint(ctx, (x + nx) * 0.5, y + sgn * amp, nx, y);
+      x = nx;
+    }
+  } else {
+    CGContextMoveToPoint(ctx, x0, y); CGContextAddLineToPoint(ctx, x1, y);
+  }
+  CGContextStrokePath(ctx);
+  CGContextRestoreGState(ctx);
 }
 
 }  // namespace nv::apple

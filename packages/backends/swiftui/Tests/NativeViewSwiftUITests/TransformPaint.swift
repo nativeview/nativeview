@@ -191,4 +191,59 @@ final class NvTransformPaintTests: XCTestCase {
         let spec = NvTypographySpec(decoration: NvTextDecoration.underline, decorationStyle: .wavy)
         XCTAssertEqual(spec.decorationStyle, .wavy)
     }
+
+    @MainActor
+    func testNonSquareConic45DegHardStopsAndStyledTextDecorationsRenderDistinctly() throws {
+        // 1. SwiftUI non-square 200x100 conic gradient from 45deg with hard stops (duplicate offsets)
+        var s = SceneBuilder()
+        let root = s.node(rect: CGRect(x: 0, y: 0, width: 200, height: 100))
+        let resId: UInt32 = 901
+        let conicBytes = NvBackgroundFillView.encodeConic(centerX: 0.5, centerY: 0.5, startAngleRad: .pi / 4, stops: [
+            NvGradientStop(offset: 0.0, color: Rgba(r: 255, g: 0, b: 0, a: 255)),
+            NvGradientStop(offset: 0.5, color: Rgba(r: 255, g: 0, b: 0, a: 255)),
+            NvGradientStop(offset: 0.5, color: Rgba(r: 0, g: 0, b: 255, a: 255)),
+            NvGradientStop(offset: 1.0, color: Rgba(r: 0, g: 0, b: 255, a: 255)),
+        ])
+        MockRuntime.shared.resources[resId] = conicBytes
+        MockRuntime.shared.resourceKinds[resId] = NvBackgroundFillView.resourceKind.value
+        s.visual(root) { SceneBuilder.put(&$0, NvTables.Visual.backgroundFill, resId) }
+        MockRuntime.shared.scenesBySurface[73] = s
+        let c = try NvSurfaceController(surfaceId: 73, getInterface: noApp, runtimeApi: MockRuntime.api)
+        c.store.sync()
+        let v = Canvas { ctx, _ in NvSceneRenderer.draw(store: c.store, into: &ctx) }.frame(width: 200, height: 100)
+        let r = ImageRenderer(content: v); r.scale = 1
+        let img = try XCTUnwrap(r.cgImage)
+        // Center (100, 50). True 45deg ray passes through (100 + d, 50 - d).
+        // (140, 20) has dx=40, dy=-30 (~53deg > 45deg) -> red; (120, 10) has dx=20, dy=-40 (~26.6deg < 45deg) -> blue.
+        let past45 = pixel(img, 140, 20)
+        let before45 = pixel(img, 120, 10)
+        XCTAssertTrue(past45.r > 200 && past45.b < 60, "non-square 200x100 conic 53deg must be red: \(past45)")
+        XCTAssertTrue(before45.b > 200 && before45.r < 60, "non-square 200x100 conic 26.6deg must be blue: \(before45)")
+
+        // 2. Single-run CoreText wavy underline & double underline render distinct pixels from solid
+        func renderText(_ deco: UInt32, _ style: NvTextDecorationStyle) -> [UInt8] {
+            var buf = [UInt8](repeating: 0, count: 160 * 50 * 4)
+            let cg = CGContext(
+                data: &buf, width: 160, height: 50, bitsPerComponent: 8, bytesPerRow: 160 * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            )!
+            cg.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+            cg.fill(CGRect(x: 0, y: 0, width: 160, height: 50))
+            let spec = NvTypographySpec(fontSize: 22, decoration: deco, decorationStyle: style)
+            NvTypographyEngine.shared.draw(
+                text: "MMMMMM", spec: spec, color: NvColor(Rgba(r: 255, g: 255, b: 255, a: 255))!,
+                in: CGRect(x: 0, y: 0, width: 160, height: 50), into: cg
+            )
+            return buf
+        }
+        let solid = renderText(NvTextDecoration.underline, .solid)
+        let wavy = renderText(NvTextDecoration.underline, .wavy)
+        let dbl = renderText(NvTextDecoration.underline, .double)
+        let over = renderText(NvTextDecoration.overline, .wavy)
+        XCTAssertNotEqual(solid, wavy, "wavy underline must differ from solid")
+        XCTAssertNotEqual(solid, dbl, "double underline must differ from solid")
+        XCTAssertNotEqual(wavy, dbl, "wavy underline must differ from double")
+        XCTAssertNotEqual(solid, over, "wavy overline must differ from solid underline")
+    }
 }

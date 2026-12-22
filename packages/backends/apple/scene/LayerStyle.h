@@ -22,6 +22,7 @@
   __weak CALayer *paintOwner;
 #endif
   CALayer *paintHostLayer;  // gradient on a rectangle, paint group on a border shape
+  CAGradientLayer *conicGradientLayer;  // square conic sublayer oriented to container contentsAreFlipped
   uint32_t sceneEpoch;
   uint32_t clipPathRes;
   uint32_t borderShapeRes;
