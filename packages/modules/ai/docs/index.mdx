@@ -7,11 +7,13 @@ stage: module-ai
 
 # AI (`nativeview-ai`)
 
-`nativeview-ai` exposes a single object-safe `AiProvider` trait and an ordered `AiRouter` fallback chain for text generation and contextual smart replies. Applications can combine native OS AI backends, local or cloud HTTP LLM endpoints, offline model runtimes, and zero-dependency heuristic fallbacks while controlling whether prompts stay on-device via `AiLocality`.
+`nativeview-ai` provides text generation and contextual smart replies across Rust, Swift, Kotlin, Dart, C++, and TypeScript. Applications can combine native OS AI backends, local or cloud HTTP LLM endpoints, offline model runtimes, and deterministic heuristic fallbacks while controlling whether prompts stay on-device via `AiLocality`.
 
 ## Quickstart
 
-Build an `AiRouter` with `AiLocality::LocalOnly`, inspect its capabilities, and request contextual smart replies offline:
+Check host capabilities or build an on-device request for text generation and contextual smart replies:
+
+<LangTabs>
 
 ```rust
 use nativeview_ai::{
@@ -42,6 +44,23 @@ fn main() {
     assert_eq!(replies[1].text, "Tea");
 }
 ```
+
+```swift file=../examples/swift/Sources/AiSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
 
 ## Capabilities
 

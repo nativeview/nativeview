@@ -6,11 +6,13 @@ order: 0
 
 # HTTP Client (`nativeview-http`)
 
-`nativeview-http` is the standalone outbound HTTP capability module shared across native apps, `nativeview-image`, and `nativeview-rpc`. It provides a synchronous SSRF-hardened HTTP/1.1 + `rustls` client (`HttpClient`), an off-UI bounded worker-pool engine (`DirectHttpEngine`), a browser `fetch()` leaf (`nativeview-http-browser`), and an optional `nativeview-rpc` transport adapter (`HttpRpcTransport`).
+`nativeview-http` is the standalone outbound HTTP capability module across Rust, Swift, Kotlin, Dart, C++, and TypeScript, shared by native apps, `nativeview-image`, and `nativeview-rpc`. It provides an SSRF-hardened HTTP/1.1 + `rustls` client with an off-UI bounded worker pool on native platforms, a browser `fetch()` executor on Web, and shared redirect and streaming byte limits.
 
 ## Quickstart
 
-Construct an `HttpClient` with `SsrfPolicy::BlockNonGlobal` and send an `HttpRequest`:
+Construct an `HttpClient` and send an `HttpRequest` with SSRF, redirect, and response-size controls:
+
+<LangTabs>
 
 ```rust
 use nativeview_http::{HttpClient, HttpHeader, HttpMethod, HttpRequest, SsrfPolicy};
@@ -30,6 +32,23 @@ fn fetch_json() -> Result<(), nativeview_http::HttpError> {
 }
 ```
 
+```swift file=../examples/swift/Sources/HttpSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
 ## Request and Response Types
 
 `HttpSpec::send` exchanges typed structs generated from `packages/modules/http/src/spec.rs`:
@@ -48,6 +67,8 @@ fn fetch_json() -> Result<(), nativeview_http::HttpError> {
 - **Per-hop redirect validation**: Re-validates scheme, URL length, DNS, and `SsrfPolicy` on every 3xx hop (capped at `MAX_REDIRECTS`) and strips `Authorization`, `Proxy-Authorization`, and `Cookie` headers on cross-origin redirects.
 - **Streaming byte and decompression caps**: Enforces `max_response_bytes` (hard ceiling `MAX_RESPONSE_BYTES` = 16 MiB) on raw wire bytes and while streaming `br`, `gzip`, and `deflate` decompression.
 
+<LangOnly lang="rust">
+
 ## Feature Flags
 
 | Feature | Default | Description |
@@ -57,6 +78,8 @@ fn fetch_json() -> Result<(), nativeview_http::HttpError> {
 | `devtools` | No | Enables `HttpDevToolsRecorder`, `DevToolsHttpClient`, and `http_devtools_plugin` (`"nv.http"`). |
 
 With `https` enabled, Android uses the installed system CA files. On iOS, Security.framework evaluates server trust with network retrieval of missing certificates disabled.
+
+</LangOnly>
 
 ## Supported Platforms
 

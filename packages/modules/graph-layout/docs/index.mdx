@@ -6,16 +6,18 @@ order: 0
 
 # Graph Layout (`nativeview-graph-layout`)
 
-`nativeview-graph-layout` computes deterministic, byte-for-byte reproducible 2D layouts for hierarchical directed graphs in pure Rust. Use it when your app needs to lay out dependency graphs, service topologies, org charts, or call graphs without depending on a specific renderer or OS API.
+`nativeview-graph-layout` computes deterministic, byte-for-byte reproducible 2D layouts for hierarchical directed graphs across Rust, Swift, Kotlin, Dart, C++, and TypeScript. Use it when your app needs to lay out dependency graphs, service topologies, org charts, or call graphs without depending on a specific renderer or OS API.
 
-Because the crate outputs plain world-space positions, circle radii, polylines, and cluster edge bundles, it pairs directly with:
+Because the module outputs plain world-space positions, circle radii, polylines, and cluster edge bundles, it pairs directly with:
 
 - **`nativeview-gpu-canvas`** (feature `graph-layout`) when rendering thousands of instanced circles and edges on the GPU.
 - **`nativeview-svg`** when rendering interactive vector graphs inside `view!` components (see the runnable showcase in `packages/modules/graph-layout/example/`).
 
 ## Quickstart
 
-Add `nativeview-graph-layout` to your `Cargo.toml`, then build a hierarchical `Graph`, compute a nested `overview()` layout and a k-hop Sugiyama `focus()` view, and verify a binary cache round-trip:
+Build a hierarchical graph, compute a deterministic nested overview layout, and query shortest paths or k-hop focus views:
+
+<LangTabs>
 
 ```rust
 use nativeview_graph_layout::{
@@ -52,6 +54,23 @@ fn main() -> Result<(), CodecError> {
 }
 ```
 
+```swift file=../examples/swift/Sources/GraphLayoutSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
 ## Capabilities
 
 - **Flat SoA graph & cycle-safe hierarchy**: `Graph` stores nodes and directed edges in parallel arrays indexed by typed `NodeIndex` and `EdgeIndex` handles; `Forest` resolves parent-child trees while turning dangling parents and parent cycles into roots.
@@ -63,7 +82,7 @@ fn main() -> Result<(), CodecError> {
 
 ## Supported Platforms
 
-`nativeview-graph-layout` is 100% pure Rust with zero OS dependencies, zero FFI bindings, and no target-specific `#[cfg]` branches in its layout engine. Every target produces identical coordinates and binary cache bytes.
+The `nativeview-graph-layout` engine has zero OS dependencies and no target-specific `#[cfg]` branches, so every target and SDK language produces identical coordinates and binary cache bytes.
 
 | Platform | Execution Path | Host Binding / OS APIs |
 | :--- | :--- | :--- |

@@ -6,13 +6,15 @@ order: 0
 
 # Linking (`nativeview-linking`)
 
-`nativeview-linking` opens external URLs in the operating system's default handler, receives and queues incoming deep links (custom URL schemes, Universal Links, and Android App Links), validates URLs against a shared cross-language policy, and provides the declarative `Link` (`nv.link`) hyperlink table.
+`nativeview-linking` opens external URLs in the operating system's default handler, receives and queues incoming deep links (custom URL schemes, Universal Links, and Android App Links), validates URLs against a shared cross-language policy, and provides the declarative `Link` (`nv.link`) hyperlink table across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
 
 Use `nativeview-linking` when your app needs to open web pages, `mailto:` / `tel:` links, or third-party app schemes; handle cold-start and runtime deep links; or attach hyperlink semantics (`<a>` on Web, drag-and-drop `text/uri-list` everywhere) to UI nodes.
 
 ## Quickstart
 
-Paste this into `fn main()` to validate URLs, open an external link, and drain an incoming deep link using the in-memory `MemoryLinking` backend (swap in the host's `DirectLinkingClient` or `NativeLinking` in production):
+Validate URLs, probe and launch an external link, and drain queued incoming deep links:
+
+<LangTabs>
 
 ```rust
 use nativeview_linking::{
@@ -38,6 +40,29 @@ fn main() {
     );
 }
 ```
+
+```swift file=../examples/swift/Sources/LinkingSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+The Rust example above uses the in-memory `MemoryLinking` backend; swap in the host's `DirectLinkingClient` or `NativeLinking` in production.
+
+</LangOnly>
 
 ## Capabilities
 

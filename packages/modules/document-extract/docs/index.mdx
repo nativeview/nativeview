@@ -6,13 +6,15 @@ order: 0
 
 # Document Extract (`nativeview-document-extract`)
 
-`nativeview-document-extract` turns user-supplied documents (PDF, DOCX, HTML, RTF, Markdown, plain text, and raster images) into normalized UTF-8 text with metadata, warnings, and bounded memory limits.
+`nativeview-document-extract` turns user-supplied documents (PDF, DOCX, HTML, RTF, Markdown, plain text, and raster images) into normalized UTF-8 text with metadata, warnings, and bounded memory limits across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
 
 Use it whenever an app needs to index, preview, search, or send document text to a model or form. Pair it with `nativeview-filesystem` to pick files from disk, or with `nativeview-media-picker` and `nativeview-camera` to capture document photos for OCR.
 
 ## Quickstart
 
-Add `nativeview-document-extract` to `Cargo.toml` and pass bytes or a file path to `extract_bytes` or `extract_file`:
+Detect a document format from bytes and extract normalized UTF-8 text under bounded size limits:
+
+<LangTabs>
 
 ```rust
 use nativeview_document_extract::{
@@ -30,6 +32,23 @@ fn main() -> Result<(), ExtractError> {
     Ok(())
 }
 ```
+
+```swift file=../examples/swift/Sources/DocumentExtractSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
 
 ## Capabilities
 

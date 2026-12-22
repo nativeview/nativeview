@@ -7,13 +7,15 @@ stage: module-motion
 
 # Motion
 
-`nativeview-motion` is the animation module for Native View Engine. It provides closed-form spring physics, eased transitions, `@keyframes` animations, mount entry poses, scroll-driven animations, `Presence` enter/exit orchestration, FLIP layout and shared-element transitions, and zero-rerender `MotionValue` tracks with drag physics and timelines.
+`nativeview-motion` is the animation and physics module for Native View Engine across Rust, Swift, Kotlin, Dart, C++, and TypeScript. It provides deterministic closed-form springs, momentum decay, rubber-band overscroll resistance, easing curves, stagger delays, timelines, and drag physics across all six languages, plus declarative transitions, `@keyframes`, mount entry poses, scroll-driven animations, `Presence` enter/exit orchestration, FLIP layout and shared-element transitions, and `MotionValue` tracks in Rust.
 
 Use `nativeview-motion` when your UI needs interruptible springs, coordinated layout or route transitions, gesture-driven drag/scrub physics, or deterministic headless animation tests. Combine it with `nativeview-style` (`feature = "style"`) for Tailwind-style `transition-*` / `animate-*` / `starting:*` utilities, and with `nativeview-gestures` (`feature = "gestures"`) for `.drag(...)` and `.edge_swipe_scrub(...)`.
 
 ## Quickstart
 
-Drive an interruptible spring on `MotionClock` and attach a declarative transition to a `NodeStore` node:
+Drive a closed-form spring animation and evaluate motion physics primitives:
+
+<LangTabs>
 
 ```rust
 use nativeview_motion::{
@@ -48,6 +50,23 @@ fn main() {
     tx.commit_into(&mut ChangeSet::default());
 }
 ```
+
+```swift file=../examples/swift/Sources/MotionSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
 
 ## Capabilities
 

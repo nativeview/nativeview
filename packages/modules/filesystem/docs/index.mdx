@@ -6,18 +6,20 @@ order: 0
 
 # Filesystem (`nativeview-filesystem`)
 
-`nativeview-filesystem` gives your app three things across operating systems: well-known OS directory paths (`Data`, `Cache`, `Config`, `Temp`, `Documents`, `Downloads`), non-blocking native open/save/folder picker dialogs, and sandboxed `nv-path://` asset loading under your app's own standard directories.
+`nativeview-filesystem` gives your app three things across operating systems from Rust, Swift, Kotlin, Dart, C++, and TypeScript: well-known OS directory paths (`Data`, `Cache`, `Config`, `Temp`, `Documents`, `Downloads`), non-blocking native open/save/folder picker dialogs, and sandboxed `nv-path://` asset loading under your app's own standard directories.
 
 ## When to Use `nativeview-filesystem`
 
-- **Use `nativeview-filesystem`** when you need OS standard directory locations, native file or folder open/save dialogs, or `nv-path://` asset loading from app-owned directories. Once you have a path, read and write files with `std::fs` (or Android's `ContentResolver` for SAF `content://` URIs).
+- **Use `nativeview-filesystem`** when you need OS standard directory locations, native file or folder open/save dialogs, or `nv-path://` asset loading from app-owned directories. Once you have a path, read and write files with your language's standard file API (or Android's `ContentResolver` for SAF `content://` URIs).
 - **Use `nativeview-storage`** for key-value preferences, structured settings, or local persistent records instead of managing files by hand.
-- **Use `nativeview-resources`** (`AssetSourceChain`) for bundled static assets (`asset://`, `data://`). Combine it with `StandardPathAssetSource` from this crate when you also want `nv-path://` to read files stored in your app's data, cache, or temp folders.
+- **Use `nativeview-resources`** (`AssetSourceChain`) for bundled static assets (`asset://`, `data://`). Combine it with `StandardPathAssetSource` from this module when you also want `nv-path://` to read files stored in your app's data, cache, or temp folders.
 - **Use `nativeview-media-picker`** when selecting photos or videos from the OS photo library or capturing camera media without broad library permissions.
 
 ## Quickstart
 
-Resolve a standard directory and invoke a file picker using `MemoryFilesystem` (swap in `DirectFilesystemClient` or `NativeFilesystem` in a live app):
+Resolve a standard OS directory and open a non-blocking native file picker:
+
+<LangTabs>
 
 ```rust
 use std::sync::{Arc, Mutex};
@@ -54,6 +56,29 @@ fn main() {
     assert_eq!(*picked.lock().unwrap(), vec!["/mem/documents/sample.txt"]);
 }
 ```
+
+```swift file=../examples/swift/Sources/FilesystemSwiftExample/main.swift region=quickstart
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=quickstart
+```
+
+```dart file=../examples/dart/main.dart region=quickstart
+```
+
+```cpp file=../examples/cpp/main.cpp region=quickstart
+```
+
+```typescript file=../examples/typescript/main.ts region=quickstart
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+The Rust example above runs against `MemoryFilesystem`; swap in `DirectFilesystemClient` or `NativeFilesystem` in a live app.
+
+</LangOnly>
 
 ## Capabilities
 
