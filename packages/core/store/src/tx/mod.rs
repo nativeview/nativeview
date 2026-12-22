@@ -365,11 +365,18 @@ impl TxCore<'_> {
     /// Fluent typed writer for `T` on `id` (attaches `T` with defaults when absent).
     #[inline]
     pub fn edit<T: NvTable>(&mut self, id: NodeId) -> T::Mut<'_> {
+        T::from_row_writer(self.edit_row_writer::<T>(id))
+    }
+
+    /// Low-level [`RowWriter`] for table `T` on `id` (attaches `T` with defaults when absent).
+    /// Enables generic single-acquisition batch writes via [`Prop::write`] with zero allocations.
+    #[inline]
+    pub fn edit_row_writer<T: NvTable>(&mut self, id: NodeId) -> RowWriter<'_> {
         assert!(
             self.store.is_live(id),
             "NodeStore: write to dead node {id:?}"
         );
-        T::from_row_writer(writer_at_typed::<T>(self.store, id.node_index()))
+        writer_at_typed::<T>(self.store, id.node_index())
     }
 
     /// Attaches `T` with its defaults (no-op if attached).

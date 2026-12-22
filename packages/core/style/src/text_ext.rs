@@ -8,12 +8,13 @@ use std::borrow::Cow;
 use std::num::NonZeroU16;
 
 use nativeview_abi::ColorRgba;
-use nativeview_store::{NodeId, Rgba, RowPatch, TextRes, Transaction};
+use nativeview_store::{NodeId, TextRes, Transaction};
 use nativeview_tables::font_settings::FontFeatures;
 use nativeview_tables::tables::{
     ListStylePosition, ListStyleType, TextDecorationStyle, TextOverflow, Typography, VerticalAlign,
 };
 
+use crate::payload::{scalars, TxTableSink};
 use crate::TypedStyle;
 
 /// The out-of-line typography of a [`TypedStyle`]; `None` fields are left untouched.
@@ -202,14 +203,18 @@ impl TypedStyle {
     pub(crate) fn apply_text_ext(&self, prev: Option<&TypedStyle>, tx: &mut Transaction<'_>, node: NodeId) {
         let Some(e) = self.text_ext_value() else { return };
         let p = prev.and_then(TypedStyle::text_ext_value);
-        macro_rules! apply {
-            ($f:ident, $set:ident, $clear:ident, $prop:ident, |$v:ident| $conv:expr) => {
-                if let Some($v) = e.$f.clone().filter(|_| p.is_none_or(|p| p.$f != e.$f)) {
-                    let _ = tx.edit::<Typography>(node).$set($conv);
-                }
-            };
+        let has_scalar = e.list_kind.is_some_and(|_| p.is_none_or(|p| p.list_kind != e.list_kind))
+            || e.list_position.is_some_and(|_| p.is_none_or(|p| p.list_position != e.list_position))
+            || e.marker_color.is_some_and(|_| p.is_none_or(|p| p.marker_color != e.marker_color))
+            || e.max_lines.is_some_and(|_| p.is_none_or(|p| p.max_lines != e.max_lines))
+            || e.text_overflow.is_some_and(|_| p.is_none_or(|p| p.text_overflow != e.text_overflow))
+            || e.vertical_align.is_some_and(|_| p.is_none_or(|p| p.vertical_align != e.vertical_align))
+            || e.text_decoration_style
+                .is_some_and(|_| p.is_none_or(|p| p.text_decoration_style != e.text_decoration_style));
+        if has_scalar {
+            let mut sink = TxTableSink::<Typography>::new(tx.edit_row_writer::<Typography>(node));
+            scalars::lower_text_ext_scalars(e, p, &mut sink);
         }
-        text_ext_fields!(apply);
         macro_rules! apply_text_res {
             ($f:ident, $set:ident, $set_with:ident, $clear:ident) => {
                 if let Some(v) = e.$f.as_deref().filter(|_| p.is_none_or(|p| p.$f != e.$f)) {
@@ -256,19 +261,5 @@ impl TypedStyle {
         text_ext_fields!(clear);
         text_ext_text_resources!(clear_text_res);
         text_ext_resources!(clear);
-    }
-
-    /// Adds the scalar patchable fields to a packed `RowPatch`; returns `false` when any
-    /// resource-backed field (`list_marker`, `text_overflow_token`, `font_features`) is set,
-    /// since packed static styles do not intern resources into a `NodeStore`.
-    pub(crate) fn pack_text_ext(&self, patch: &mut RowPatch) -> bool {
-        let Some(e) = self.text_ext_value() else { return true };
-        macro_rules! pack {
-            ($f:ident, $set:ident, $clear:ident, $prop:ident, |$v:ident| $conv:expr) => {
-                if let Some($v) = e.$f.clone() { patch.set(Typography::$prop, $conv); }
-            };
-        }
-        text_ext_fields!(pack);
-        e.marker.is_none() && e.text_overflow_token.is_none() && e.font_features.is_none()
     }
 }

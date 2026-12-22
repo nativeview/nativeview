@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use nativeview_abi::hash::HashMap;
 
+use crate::payload::ConstPackedStyle;
 use crate::tokens::{StyleEnv, ThemeValues};
 use crate::TypedStyle;
 
@@ -29,6 +30,9 @@ pub enum StyleSpec {
     Owned(Box<TypedStyle>),
     /// Shared pre-baked [`PackedStyle`] (`Arc::ptr_eq` diff skip).
     Packed(Arc<PackedStyle>),
+    /// Compile-time pre-validated flat [`ConstPackedStyle`] (`&'static [u32]` in `.rodata`,
+    /// zero `OnceLock`, zero `Arc`, zero heap allocation on mount and switch, O(1) `ptr::eq` skip).
+    ConstPacked(&'static ConstPackedStyle),
     /// Theme- and environment-dependent function pointer with stable `id` for [`ThemeStyleCache`].
     Themed {
         /// Deterministic 64-bit style expression identifier (`xxh64`).
@@ -63,6 +67,7 @@ impl fmt::Debug for StyleSpec {
             Self::Static(s) => f.debug_tuple("StyleSpec::Static").field(s).finish(),
             Self::Owned(s) => f.debug_tuple("StyleSpec::Owned").field(s).finish(),
             Self::Packed(p) => f.debug_tuple("StyleSpec::Packed").field(p).finish(),
+            Self::ConstPacked(cp) => f.debug_tuple("StyleSpec::ConstPacked").field(cp).finish(),
             Self::Themed { id, .. } => f
                 .debug_struct("StyleSpec::Themed")
                 .field("id", id)
@@ -110,14 +115,22 @@ impl StyleSpec {
     /// Returns `true` when resolving this spec depends on [`ThemeValues`] or [`StyleEnv`].
     #[inline]
     pub const fn is_theme_dependent(&self) -> bool {
-        matches!(self, Self::Themed { .. } | Self::Semantic { .. } | Self::Dynamic(_))
+        match self {
+            Self::Themed { .. } | Self::Semantic { .. } | Self::Dynamic(_) => true,
+            Self::ConstPacked(cp) => cp.has_semantic_colors(),
+            Self::Empty | Self::Static(_) | Self::Owned(_) | Self::Packed(_) => false,
+        }
     }
 
     /// Returns `true` when this spec's only theme dependency is store-native `SemanticColor`
     /// bindings (allowing zero-effect O(1) palette updates inside any `ScopedTheme`).
     #[inline]
     pub const fn is_pure_semantic(&self) -> bool {
-        matches!(self, Self::Semantic { .. })
+        match self {
+            Self::Semantic { .. } => true,
+            Self::ConstPacked(cp) => cp.has_semantic_colors(),
+            _ => false,
+        }
     }
 
     /// Resolves this spec into a concrete [`TypedStyle`] for `(theme, env)`.
@@ -127,6 +140,7 @@ impl StyleSpec {
             Self::Static(s) => (*s).clone(),
             Self::Owned(s) => (**s).clone(),
             Self::Packed(p) => p.style().clone(),
+            Self::ConstPacked(cp) => cp.to_typed_style(Some(&theme.colors)),
             Self::Themed { resolve, .. } | Self::Semantic { resolve, .. } => resolve(theme, env),
             Self::Dynamic(f) => f(theme, env),
         }
@@ -143,6 +157,7 @@ impl StyleSpec {
     ) -> Arc<PackedStyle> {
         match self {
             Self::Packed(p) => Arc::clone(p),
+            Self::ConstPacked(cp) => PackedStyle::new_arc(cp.to_typed_style(Some(&theme.colors))),
             Self::Themed { id, resolve } | Self::Semantic { id, resolve } => {
                 cache.get_or_resolve(*id, theme, env, *resolve)
             }
@@ -173,6 +188,10 @@ impl StyleSpec {
                     Self::Packed(p) => {
                         base.merge(p.style());
                     }
+                    Self::ConstPacked(cp) => {
+                        let decoded = cp.to_typed_style(None);
+                        base.merge(&decoded);
+                    }
                     Self::Empty | Self::Themed { .. } | Self::Semantic { .. } | Self::Dynamic(_) => {}
                 }
                 Self::Owned(Box::new(base))
@@ -202,6 +221,7 @@ impl StyleSpec {
             Self::Static(s) => s.clone(),
             Self::Owned(s) => *s,
             Self::Packed(p) => p.style().clone(),
+            Self::ConstPacked(cp) => cp.to_typed_style(None),
             Self::Themed { .. } | Self::Semantic { .. } | Self::Dynamic(_) => TypedStyle::new(),
         }
     }
@@ -325,6 +345,13 @@ impl IntoStyleSpec for Arc<PackedStyle> {
     #[inline]
     fn into_style_spec(self) -> StyleSpec {
         StyleSpec::Packed(self)
+    }
+}
+
+impl IntoStyleSpec for &'static ConstPackedStyle {
+    #[inline]
+    fn into_style_spec(self) -> StyleSpec {
+        StyleSpec::ConstPacked(self)
     }
 }
 

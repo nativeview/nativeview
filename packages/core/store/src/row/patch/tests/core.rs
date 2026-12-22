@@ -464,3 +464,179 @@ fn row_patch_set_registers_unseen_table_before_apply() {
     assert_eq!(row.tint(), expected);
 }
 
+#[test]
+fn const_patch_buf_builds_validated_words_at_compile_time() {
+    use crate::{ConstPatchBuf, NvTable, SemanticColorSlot, WordOp, WORD_OP_SEMANTIC_COLOR};
+
+    const BUF: ConstPatchBuf = ConstPatchBuf::new()
+        .set_scalar_raw(
+            PatchBox::DESC.key,
+            PatchBox::WIDTH.word(),
+            PatchBox::WIDTH.shift(),
+            PatchBox::WIDTH.mask(),
+            Length::points(48.0).0,
+            PatchBox::WIDTH.explicit_bit(),
+        )
+        .set_scalar_raw(
+            PatchBox::DESC.key,
+            PatchBox::ALIGN.word(),
+            PatchBox::ALIGN.shift(),
+            PatchBox::ALIGN.mask(),
+            PatchAlign::Center as u32,
+            PatchBox::ALIGN.explicit_bit(),
+        )
+        .set_scalar_raw(
+            PatchBox::DESC.key,
+            PatchBox::WRAP.word(),
+            PatchBox::WRAP.shift(),
+            PatchBox::WRAP.mask(),
+            1,
+            PatchBox::WRAP.explicit_bit(),
+        )
+        .set_semantic_color_raw(
+            PatchBox::DESC.key,
+            PatchBox::BG.word(),
+            SemanticColorSlot::role_alpha_u8(2, 128),
+            PatchBox::BG.explicit_bit(),
+        );
+    const LEN: usize = BUF.word_len();
+    const WORDS: [u32; LEN] = BUF.write_into::<LEN>();
+    const VALID: bool = RowPatch::validate_words(&WORDS);
+    const HAS_SEM: bool = RowPatch::words_have_semantic_colors(&WORDS);
+    const VIEW: RowPatchView<'static> = RowPatchView::from_validated_words(&WORDS);
+
+    assert!(VALID);
+    assert!(HAS_SEM);
+    assert_eq!(VIEW.table_count(), 1);
+    assert_eq!(VIEW.get_prop(PatchBox::WIDTH), Some(Length::points(48.0)));
+    assert_eq!(VIEW.get_prop(PatchBox::ALIGN), Some(PatchAlign::Center));
+    assert_eq!(VIEW.get_prop(PatchBox::WRAP), Some(true));
+    assert_eq!(
+        VIEW.get_semantic_color(PatchBox::BG),
+        Some(SemanticColorSlot::role_alpha_u8(2, 128))
+    );
+
+    const SEM_OP: WordOp = WordOp::semantic_color(0, SemanticColorSlot::role(1)).unwrap();
+    const ENCODED: [u32; 3] = SEM_OP.encode_words();
+    assert_eq!((ENCODED[0] >> 16) as u16, WORD_OP_SEMANTIC_COLOR);
+    assert_eq!(ENCODED[1], u32::MAX);
+    assert_eq!(ENCODED[2], u32::from(SemanticColorSlot::role(1).raw()));
+}
+
+#[test]
+fn apply_row_patch_binds_unbinds_and_diff_clears_semantic_colors() {
+    use crate::{NvTable, SemanticColorSlot, SEMANTIC_COLOR_COUNT};
+    use nativeview_abi::ColorRgba;
+
+    #[allow(dead_code)]
+    #[derive(crate::NvTable)]
+    #[nv_table(name = "nv.visual", storage = "dense", flags = "publish")]
+    struct TestVisual {
+        #[effect(paint)]
+        background: Rgba,
+        #[effect(paint)]
+        border_color: Rgba,
+        #[effect(paint)]
+        outline_color: Rgba,
+        #[effect(paint)]
+        #[default(1.0)]
+        opacity: f32,
+    }
+
+    #[allow(dead_code)]
+    #[derive(crate::NvTable)]
+    #[nv_table(name = "nv.typography", storage = "sparse", flags = "publish", inherited)]
+    struct TestTypo {
+        #[effect(paint)]
+        #[default(Rgba::BLACK)]
+        color: Rgba,
+        #[effect(measure)]
+        #[default(16.0)]
+        font_size: f32,
+    }
+
+    let _ = TestVisual::slot();
+    let _ = TestTypo::slot();
+
+    let mut light = [ColorRgba::TRANSPARENT; SEMANTIC_COLOR_COUNT];
+    light[1] = ColorRgba::rgb(250, 250, 250);
+    light[2] = ColorRgba::rgb(20, 20, 20);
+    light[3] = ColorRgba::rgb(200, 200, 210);
+
+    let mut dark = [ColorRgba::TRANSPARENT; SEMANTIC_COLOR_COUNT];
+    dark[1] = ColorRgba::rgb(18, 18, 22);
+    dark[2] = ColorRgba::rgb(240, 240, 245);
+    dark[3] = ColorRgba::rgb(60, 60, 72);
+
+    let mut store = NodeStore::new();
+    let n = {
+        let mut tx = store.tx();
+        tx.set_root_token_palette(light);
+        let id = tx.spawn().id();
+        commit_tx(tx);
+        id
+    };
+
+    // Apply semantic patch for bg + border + text color.
+    let mut sem_patch = RowPatch::new();
+    sem_patch
+        .set_semantic_color(TestVisual::BACKGROUND, SemanticColorSlot::role(1))
+        .set_semantic_color(TestVisual::BORDER_COLOR, SemanticColorSlot::role(3))
+        .set_semantic_color(TestTypo::COLOR, SemanticColorSlot::role(2))
+        .set(TestTypo::FONT_SIZE, 14.0);
+    let mut sem_words = Vec::new();
+    assert!(sem_patch.write_words(&mut sem_words));
+    let sem_view = RowPatchView::from_validated_words(&sem_words);
+
+    {
+        let mut tx = store.tx();
+        tx.apply_row_patch(n, sem_view);
+        commit_tx(tx);
+    }
+
+    assert_eq!(store.row::<TestVisual>(n).background(), Rgba::from(light[1]));
+    assert_eq!(store.row::<TestVisual>(n).border_color(), Rgba::from(light[3]));
+    assert_eq!(store.row::<TestTypo>(n).color(), Rgba::from(light[2]));
+    assert!(store.row::<TestTypo>(n).is_color_explicit());
+    let bindings = store
+        .semantic_color_bindings(n)
+        .expect("apply_row_patch must register SemanticColorBindings");
+    assert_eq!(bindings.background, SemanticColorSlot::role(1));
+    assert_eq!(bindings.border_color, SemanticColorSlot::role(3));
+    assert_eq!(bindings.text_color, SemanticColorSlot::role(2));
+
+    // Flip palette Light -> Dark: store.resolve_semantic_color reflects dark immediately.
+    {
+        let mut tx = store.tx();
+        tx.set_root_token_palette(dark);
+        commit_tx(tx);
+    }
+    assert_eq!(
+        store.resolve_semantic_color(n, store.semantic_color_bindings(n).unwrap().background),
+        Some(dark[1])
+    );
+
+    // Switch background to concrete scalar color: must unbind background while preserving border/text.
+    let red = Rgba::rgb(239, 68, 68);
+    let mut red_patch = RowPatch::new();
+    red_patch.set(TestVisual::BACKGROUND, red);
+    let mut red_words = Vec::new();
+    assert!(red_patch.write_words(&mut red_words));
+    let red_view = RowPatchView::from_validated_words(&red_words);
+
+    {
+        let mut tx = store.tx();
+        tx.clear_row_patch_diff(n, sem_view, Some(red_view), None, None);
+        tx.apply_row_patch(n, red_view);
+        commit_tx(tx);
+    }
+    assert_eq!(store.row::<TestVisual>(n).background(), red);
+    assert_eq!(store.row::<TestVisual>(n).border_color(), Rgba::TRANSPARENT);
+    assert!(!store.row::<TestTypo>(n).is_color_explicit());
+    assert!(!store.row::<TestTypo>(n).is_font_size_explicit());
+    assert!(
+        store.semantic_color_bindings(n).is_none(),
+        "switching to concrete scalar + diff-clearing dropped channels must unbind all stale semantic colors"
+    );
+}
+

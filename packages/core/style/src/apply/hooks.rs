@@ -8,22 +8,17 @@
 
 use std::sync::Arc;
 
-use nativeview_store::{Length, NodeId, Transaction};
-use nativeview_tables::dim_to_length;
-use nativeview_tables::layout_ext::LayoutDirection;
+use nativeview_store::{NodeId, Transaction};
 use nativeview_tables::tables::{
-    Direction, GridItem, GridLayout, GridTracks, Layout, Responsive, StyleRule, StyleRules,
+    GridItem, GridLayout, GridTracks, Layout, Responsive, StyleRule, StyleRules,
 };
 
 use crate::mask::{
-    E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS,
-    E_GRID_AUTO_COLS, E_GRID_AUTO_FLOW, E_GRID_AUTO_ROWS, E_GRID_COLS, E_GRID_COL_ITEM,
-    E_GRID_ITEM_ANY, E_GRID_LAYOUT_ANY, E_GRID_ROWS, E_GRID_ROW_ITEM, E_INSET_BOTTOM, E_INSET_LEFT,
-    E_INSET_RIGHT, E_INSET_TOP, E_LAYOUT_TABLE_BITS, E_MAR_INLINE_END, E_MAR_INLINE_START,
-    E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_GAP, L_MAR_LEFT,
-    L_MAR_RIGHT, L_PAD_LEFT, L_PAD_RIGHT,
+    E_GRID_AUTO_COLS, E_GRID_AUTO_FLOW, E_GRID_AUTO_ROWS, E_GRID_COLS, E_GRID_ITEM_ANY,
+    E_GRID_LAYOUT_ANY, E_GRID_ROWS,
 };
 use crate::mask::overrides::{StyleOverrideMask, OVERRIDE_STYLE_RULES};
+use crate::payload::{scalars, TxTableSink};
 use crate::pending_patch::{commit_staged_rules, staged_rules_unchanged};
 use crate::TypedStyle;
 
@@ -64,80 +59,13 @@ pub(crate) fn apply_layout_ext_hook(
     let Some(ext) = style.extra.as_deref().and_then(|e| e.layout_ext.as_ref()) else {
         return;
     };
-    let ov_lm = overrides.map_or(0, |o| o.layout.bits());
     let ov_em = overrides.map_or(0, |o| o.layout_ext.bits());
 
     if phase == EXT_PHASE_LAYOUT {
-        let mut em = (style.layout_ext_mask.bits() & E_LAYOUT_TABLE_BITS) & !ov_em;
-        if ov_lm & L_PAD_LEFT != 0 { em &= !E_PAD_INLINE_START; }
-        if ov_lm & L_PAD_RIGHT != 0 { em &= !E_PAD_INLINE_END; }
-        if ov_lm & L_MAR_LEFT != 0 { em &= !E_MAR_INLINE_START; }
-        if ov_lm & L_MAR_RIGHT != 0 { em &= !E_MAR_INLINE_END; }
-        if ov_lm & L_GAP != 0 { em &= !(E_COL_GAP | E_ROW_GAP); }
-        if em == 0 {
-            return;
+        if scalars::effective_layout_ext_mask(style, overrides) != 0 {
+            let mut sink = TxTableSink::<Layout>::new(tx.edit_row_writer::<Layout>(node));
+            scalars::lower_layout_ext_scalars(style, overrides, &mut sink);
         }
-        let mut row = tx.edit::<Layout>(node);
-        if em & E_DISPLAY != 0 { row = row.display(ext.display); }
-        if em & E_POSITION != 0 { row = row.position(ext.position); }
-        if em & E_FLEX_BASIS != 0 { row = row.flex_basis(dim_to_length(ext.flex_basis)); }
-        if em & E_INSET_TOP != 0 { row = row.inset_top(dim_to_length(ext.insets.top)); }
-        if em & E_INSET_RIGHT != 0 { row = row.inset_right(dim_to_length(ext.insets.right)); }
-        if em & E_INSET_BOTTOM != 0 { row = row.inset_bottom(dim_to_length(ext.insets.bottom)); }
-        if em & E_INSET_LEFT != 0 { row = row.inset_left(dim_to_length(ext.insets.left)); }
-        if em & E_ASPECT_RATIO != 0
-            && let Some(ar) = ext.aspect_ratio
-        {
-            row = row.aspect_ratio(Some(ar));
-        }
-        if em & E_DIRECTION != 0
-            && let Some(dir) = ext.direction
-        {
-            row = row.direction(match dir {
-                LayoutDirection::Ltr => Direction::Ltr,
-                LayoutDirection::Rtl => Direction::Rtl,
-            });
-        }
-        let pad_start = (em & E_PAD_INLINE_START != 0)
-            .then_some(ext.padding_inline.start)
-            .flatten();
-        let pad_end = (em & E_PAD_INLINE_END != 0)
-            .then_some(ext.padding_inline.end)
-            .flatten();
-        if pad_start.is_some() || pad_end.is_some() {
-            row = row.padding_inline_logical(true);
-            if let Some(v) = pad_start { row = row.padding_left(Length::points(v)); }
-            if let Some(v) = pad_end { row = row.padding_right(Length::points(v)); }
-        }
-        let mar_start = (em & E_MAR_INLINE_START != 0)
-            .then_some(ext.margin_inline.start)
-            .flatten();
-        let mar_end = (em & E_MAR_INLINE_END != 0)
-            .then_some(ext.margin_inline.end)
-            .flatten();
-        if mar_start.is_some() || mar_end.is_some() {
-            row = row.margin_inline_logical(true);
-            if let Some(v) = mar_start { row = row.margin_left(Length::points(v)); }
-            if let Some(v) = mar_end { row = row.margin_right(Length::points(v)); }
-        }
-        if let Some(ref g) = ext.grid {
-            if em & E_COL_GAP != 0
-                && let Some(cg) = g.column_gap
-            {
-                row = row.column_gap(Length::points(cg));
-            }
-            if em & E_ROW_GAP != 0
-                && let Some(rg) = g.row_gap
-            {
-                row = row.row_gap(Length::points(rg));
-            }
-        }
-        if em & E_CONTAINER_TYPE != 0 { row = row.container_type(ext.container_type); }
-        if em & E_PAD_PHYS_X != 0 {
-            if ov_lm & L_PAD_LEFT == 0 { row = row.padding_phys_left(ext.padding_phys_x.0); }
-            if ov_lm & L_PAD_RIGHT == 0 { row = row.padding_phys_right(ext.padding_phys_x.1); }
-        }
-        let _ = row;
         return;
     }
 
@@ -216,18 +144,8 @@ pub(crate) fn apply_layout_ext_hook(
         }
     }
     if (em & E_GRID_ITEM_ANY) != 0 {
-        let mut gi = tx.edit::<GridItem>(node);
-        if em & E_GRID_COL_ITEM != 0 {
-            gi = gi
-                .column_start(ext.grid_item.column.start)
-                .column_end(ext.grid_item.column.end);
-        }
-        if em & E_GRID_ROW_ITEM != 0 {
-            gi = gi
-                .row_start(ext.grid_item.row.start)
-                .row_end(ext.grid_item.row.end);
-        }
-        let _ = gi;
+        let mut sink = TxTableSink::<GridItem>::new(tx.edit_row_writer::<GridItem>(node));
+        scalars::lower_grid_item_scalars(style, overrides, &mut sink);
     }
 }
 

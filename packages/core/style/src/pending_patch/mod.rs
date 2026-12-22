@@ -16,7 +16,6 @@ pub(crate) use shape::RuleBase;
 use shape::ShapeEdit;
 
 use nativeview_store::RowPatch;
-use nativeview_tables::filter::FilterListRes;
 use nativeview_tables::font_settings::{FontFeatures, FontTag, FontVariations};
 use nativeview_tables::layout_ext::{GridSingleTrack, GridTrack};
 use nativeview_tables::paint::{
@@ -25,7 +24,7 @@ use nativeview_tables::paint::{
 use nativeview_engine::shape::{Callout, Cutout, EdgeNotch};
 use nativeview_tables::shape::{BoxShape, Corner, CornerKind, CornerSpec, DimCoord};
 use nativeview_tables::tables::{
-    BoxBorders, BoxShadow, BoxShadows, CalcTable, CornerShapeKind, GridAutoFlow, Side,
+    BoxBorders, BoxShadow, CalcTable, CornerShapeKind, GridAutoFlow, Side,
 };
 use nativeview_tables::wide_color::WideColor;
 
@@ -467,125 +466,44 @@ impl PendingStylePatch {
         base: RuleBase<'_>,
         scope: &mut nativeview_store::TempResources<'_>,
     ) -> RowPatch {
-        use nativeview_tables::tables::{
-            BackgroundFillRes, GridLayout, GridTracks, Typography, Visual,
-        };
+        use crate::payload::resources::{GridTracksRef, StyleResourceRefs};
+
         let mut patch = self.patch.clone();
-        if let Some(ref fill) = self.background_fill {
-            patch.set_res_id(Visual::BACKGROUND_FILL, scope.intern(&BackgroundFillRes(fill.clone())));
-        }
-        if let Some(ref shape) = self.clip_path {
-            let id = if shape.is_none() {
-                nativeview_store::ResourceId::NONE
+        let resources = StyleResourceRefs {
+            background_fill: self.background_fill.as_ref(),
+            clip_path: self.clip_path.as_ref(),
+            border_shape: self.resolve_border_shape(base).map(Cow::Owned),
+            box_borders: self.box_borders.as_ref(),
+            font_variations: self.font_variations.as_ref(),
+            font_features: self.font_features.as_ref(),
+            grid_cols: if self.grid_cols_subgrid {
+                Some(GridTracksRef::Subgrid)
             } else {
-                scope.intern(&nativeview_tables::BoxShapeRes(shape.clone()))
-            };
-            patch.set_res_id(Visual::CLIP_PATH, id);
-        }
-        if let Some(shape) = self.resolve_border_shape(base) {
-            let id = if shape.is_none() {
-                nativeview_store::ResourceId::NONE
+                self.grid_template_columns
+                    .as_ref()
+                    .map(GridTracksRef::Tracks)
+            },
+            grid_rows: if self.grid_rows_subgrid {
+                Some(GridTracksRef::Subgrid)
             } else {
-                scope.intern(&nativeview_tables::shape::BoxShapeRes(shape))
-            };
-            patch.set_res_id(Visual::BORDER_SHAPE, id);
-        }
-        if let Some(ref borders) = self.box_borders {
-            let id = if borders.is_empty() {
-                nativeview_store::ResourceId::NONE
-            } else {
-                scope.intern(borders)
-            };
-            patch.set_res_id(Visual::BOX_BORDERS, id);
-        }
-        if let Some(ref vars) = self.font_variations {
-            let id = if vars.is_empty() {
-                nativeview_store::ResourceId::NONE
-            } else {
-                scope.intern(vars)
-            };
-            patch.set_res_id(Typography::FONT_VARIATIONS, id);
-        }
-        if let Some(ref feats) = self.font_features {
-            let id = if feats.is_empty() { nativeview_store::ResourceId::NONE } else { scope.intern(feats) };
-            patch.set_res_id(Typography::FONT_FEATURES, id);
-        }
-        if self.grid_cols_subgrid {
-            patch.set_res_id(GridLayout::TEMPLATE_COLUMNS, scope.intern(&GridTracks::subgrid()));
-        } else if let Some(ref cols) = self.grid_template_columns {
-            patch.set_res_id(GridLayout::TEMPLATE_COLUMNS, scope.intern(&GridTracks::new(Arc::clone(cols))));
-        }
-        if self.grid_rows_subgrid {
-            patch.set_res_id(GridLayout::TEMPLATE_ROWS, scope.intern(&GridTracks::subgrid()));
-        } else if let Some(ref rows) = self.grid_template_rows {
-            patch.set_res_id(GridLayout::TEMPLATE_ROWS, scope.intern(&GridTracks::new(Arc::clone(rows))));
-        }
-        if let Some(ref acols) = self.grid_auto_columns {
-            patch.set_res_id(GridLayout::AUTO_COLUMNS, scope.intern(&GridTracks::from_single(acols)));
-        }
-        if let Some(ref arows) = self.grid_auto_rows {
-            patch.set_res_id(GridLayout::AUTO_ROWS, scope.intern(&GridTracks::from_single(arows)));
-        }
-        if let Some(ref patch_ct) = self.calc_exprs {
-            let id = if patch_ct.is_empty() {
-                nativeview_store::ResourceId::NONE
-            } else {
-                scope.intern(patch_ct)
-            };
-            patch.set_res_id(nativeview_tables::tables::Layout::CALC_EXPRS, id);
-        }
-        if let Some(ref shadows) = self.box_shadows {
-            let id = if shadows.is_empty() {
-                nativeview_store::ResourceId::NONE
-            } else {
-                scope.intern(&BoxShadows(Arc::clone(shadows)))
-            };
-            patch.set_res_id(Visual::BOX_SHADOWS, id);
-        }
-        if let Some(ref family) = self.font_family {
-            let id = if family.is_empty() {
-                nativeview_store::ResourceId::NONE
-            } else {
-                scope.intern_with::<nativeview_store::TextRes>(|out| {
-                    nativeview_store::TextRes::write_str(out, family)
-                })
-            };
-            patch.set_res_id(Typography::FONT_FAMILY, id);
-        }
-        if let Some(ref marker) = self.list_marker {
-            let id = if marker.is_empty() {
-                nativeview_store::ResourceId::NONE
-            } else {
-                scope.intern_with::<nativeview_store::TextRes>(|out| {
-                    nativeview_store::TextRes::write_str(out, marker)
-                })
-            };
-            patch.set_res_id(Typography::LIST_MARKER, id);
-        }
-        if let Some(ref token) = self.text_overflow_token {
-            let id = if token.is_empty() {
-                nativeview_store::ResourceId::NONE
-            } else {
-                scope.intern_with::<nativeview_store::TextRes>(|out| {
-                    nativeview_store::TextRes::write_str(out, token)
-                })
-            };
-            patch.set_res_id(Typography::TEXT_OVERFLOW_TOKEN, id);
-        }
-        for (rule, base, field) in [
-            (&self.filter, base.filter, Visual::FILTER),
-            (&self.backdrop_filter, base.backdrop_filter, Visual::BACKDROP_FILTER),
-        ] {
-            if let Some(rule) = rule {
-                let list = rule.resolve(base);
-                let id = if list.is_empty() {
-                    nativeview_store::ResourceId::NONE
-                } else {
-                    scope.intern(&FilterListRes(list))
-                };
-                patch.set_res_id(field, id);
-            }
-        }
+                self.grid_template_rows
+                    .as_ref()
+                    .map(GridTracksRef::Tracks)
+            },
+            grid_auto_cols: self.grid_auto_columns.as_deref(),
+            grid_auto_rows: self.grid_auto_rows.as_deref(),
+            calc_exprs: self.calc_exprs.as_ref(),
+            box_shadows: self.box_shadows.as_ref(),
+            font_family: self.font_family.as_deref(),
+            list_marker: self.list_marker.as_deref(),
+            text_overflow_token: self.text_overflow_token.as_deref(),
+            filter: self.filter.as_ref().map(|r| Cow::Owned(r.resolve(base.filter))),
+            backdrop_filter: self
+                .backdrop_filter
+                .as_ref()
+                .map(|r| Cow::Owned(r.resolve(base.backdrop_filter))),
+        };
+        resources.intern_into_patch(&mut patch, scope);
         for ext_box in self.extensions.as_slice() {
             let base_ext = base
                 .extensions

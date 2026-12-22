@@ -91,6 +91,7 @@ mod merge;
 #[cfg(feature = "physics")]
 mod transition;
 mod paint;
+mod payload;
 mod pending_patch;
 mod spec;
 mod text_ext;
@@ -107,6 +108,7 @@ pub use color::{
     scale_alpha, wcag_contrast, with_alpha, Oklch, MAX_CHROMA,
 };
 pub use nativeview_store::{SemanticColorBindings, SemanticColorSlot, TokenPaletteId};
+pub use payload::{ConstPackedStyle, ConstStyleBuilder, StylePayload};
 pub use spec::{
     cn, with_thread_style_cache, DynamicStyleFn, IntoStyleSpec, PackedStyle, SlotRecipe,
     SlotRecipeResolved, StyleList, StyleSpec, ThemeStyleCache,
@@ -588,7 +590,9 @@ pub mod __macro_support {
     pub use nativeview_abi::{
         ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify,
     };
-    pub use nativeview_store::{GridLine, Length, Rgba};
+    pub use nativeview_store::{GridLine, Length, Rgba, SemanticColorSlot};
+    pub use nativeview_tables::tables::{AlignItems, Direction, JustifyContent, Position};
+    pub use crate::payload::{ConstPackedStyle, ConstStyleBuilder};
     pub use nativeview_tables::filter::FilterList;
     pub use nativeview_tables::font_settings::{FontNumeric, FontTag};
     pub use nativeview_tables::container::{AnchoredFallbackQuery, ContainerQuery};

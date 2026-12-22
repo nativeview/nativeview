@@ -131,8 +131,9 @@ pub use row::{DirtyList, RowRef, RowWriter};
 pub use shared_slot_table::SharedNodeSlotTable;
 pub use slot_table::NodeSlotTable;
 pub use row::patch::{
-    prop_written, RowPatch, RowPatchView, TableOpsIter, TableOpsView, WordMask, WordOp, WordOpKind,
-    WordOpsIter, MAX_PATCH_TABLES, WORD_OP_RESOURCE, WORD_OP_SCALAR, WORD_OP_SEMANTIC_COLOR,
+    encode_table_header, prop_written, ConstPatchBuf, RowPatch, RowPatchView, TableOpsIter,
+    TableOpsView, WordMask, WordOp, WordOpKind, WordOpsIter, MAX_CONST_PATCH_TABLES,
+    MAX_PATCH_TABLES, WORD_OP_RESOURCE, WORD_OP_SCALAR, WORD_OP_SEMANTIC_COLOR,
 };
 pub use span_pool::{class_cap, ChildSpan, Span, SpanPool, StrArena, StrSpan};
 pub use node::row::{NodeRow, CONNECTED, INLINE, LIVE};

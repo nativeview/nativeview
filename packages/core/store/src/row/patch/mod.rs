@@ -29,10 +29,12 @@ use crate::table::{NvTable, Prop, ResProp, ScalarField};
 use crate::tokens::{SemanticColorSlot, SEMANTIC_COLOR_COUNT};
 use crate::value::Rgba;
 
+mod const_buf;
 mod view;
 
 #[cfg(test)]
 mod tests;
+pub use const_buf::{encode_table_header, ConstPatchBuf, MAX_CONST_PATCH_TABLES};
 pub(crate) use view::effective_inherited_explicit_clear;
 pub use view::{prop_written, RowPatchView, TableOpsIter, TableOpsView, WordOpsIter};
 use view::apply_ops_checked;
@@ -199,6 +201,19 @@ impl WordOp {
             return None;
         }
         SemanticColorSlot::from_bound_raw(self.set_bits as u16)
+    }
+
+    /// Encodes `(word_idx, kind)` into the flat wire `word_and_flags` header word.
+    #[inline(always)]
+    pub const fn encode_header(self) -> u32 {
+        (self.word as u32) | ((self.kind as u16 as u32) << 16)
+    }
+
+    /// Encodes this operation into its canonical 3-word flat representation
+    /// `[word_and_flags, clear_mask, set_bits]`.
+    #[inline(always)]
+    pub const fn encode_words(self) -> [u32; 3] {
+        [self.encode_header(), self.clear_mask.0, self.set_bits]
     }
 }
 

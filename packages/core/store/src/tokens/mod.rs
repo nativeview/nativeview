@@ -89,6 +89,21 @@ impl SemanticColorSlot {
         }
     }
 
+    /// Binds this slot to a built-in semantic color role with an explicit 8-bit alpha multiplier
+    /// (`0..=255`; `255` encodes full alpha with `has_alpha == false`). `const`-evaluable for
+    /// compile-time [`crate::ConstPatchBuf`] construction.
+    #[inline]
+    pub const fn role_alpha_u8(role_index: u8, alpha_u8: u8) -> Self {
+        if (role_index as usize) >= SEMANTIC_COLOR_COUNT {
+            return Self::NONE;
+        }
+        if alpha_u8 == 255 {
+            Self(role_index as u16)
+        } else {
+            Self((role_index as u16) | SLOT_ALPHA_FLAG | ((alpha_u8 as u16) << 8))
+        }
+    }
+
     /// Binds this slot to a built-in semantic color role with a multiplicative alpha factor
     /// (`0.0..=1.0`). Factors `>= 1.0 - 1e-4` encode as full alpha (`has_alpha == false`).
     #[inline]
@@ -101,7 +116,7 @@ impl SemanticColorSlot {
             Self(role_index as u16)
         } else {
             let a_u8 = (a * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
-            Self((role_index as u16) | SLOT_ALPHA_FLAG | (u16::from(a_u8) << 8))
+            Self::role_alpha_u8(role_index, a_u8)
         }
     }
 

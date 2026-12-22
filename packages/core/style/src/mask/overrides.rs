@@ -102,7 +102,7 @@ pub const OVERRIDE_SCROLL_SNAP_STOP: u64 = 1 << 40;
 /// Standalone modifier override bit for `Scroll::axes` (set by `ScrollProps::axes`).
 pub const OVERRIDE_SCROLL_AXES: u64 = 1 << 41;
 /// Standalone modifier override bit for `Visual::box_borders`.
-pub const OVERRIDE_BOX_BORDERS: u64 = 1 << 42;
+pub const OVERRIDE_BOX_BORDERS: u64 = 1 << 44;
 
 /// Combined override bits for both overflow axes (`X | Y`).
 pub const OVERRIDE_OVERFLOW_BOTH: u64 = OVERRIDE_OVERFLOW_X | OVERRIDE_OVERFLOW_Y;

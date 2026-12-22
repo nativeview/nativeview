@@ -14,13 +14,12 @@ use nativeview_tables::tables::{
 use crate::mask::S_BG;
 use crate::mask::overrides::{
     StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_BORDERS,
-    OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_CLIP_PATH, OVERRIDE_CURSOR,
-    OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_HIT_OUTSET, OVERRIDE_IS_GROUP, OVERRIDE_OVERFLOW_ANCHOR,
-    OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS, OVERRIDE_SCROLL_AXES,
+    OVERRIDE_BOX_SHADOWS, OVERRIDE_CLIP_PATH, OVERRIDE_FADING_EDGE_LENGTH,
+    OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_SCROLL_AXES,
     OVERRIDE_SCROLL_PADDING, OVERRIDE_SCROLL_SNAP_AXIS, OVERRIDE_SCROLL_SNAP_STRICTNESS,
-    OVERRIDE_TOUCH_ACTION,
 };
-use crate::{pack_media_query, AnchorStyle, TypedStyle};
+use crate::payload::{scalars, TxTableSink};
+use crate::{AnchorStyle, TypedStyle};
 
 /// Writes the four `Interaction::hit_outset_*` sides of `o`.
 #[inline]
@@ -286,28 +285,20 @@ impl TypedStyle {
             if let Some(tf) = e.transform
                 && overrides.is_none_or(|o| !o.has_transform())
             {
-                tf.write(tx, node);
+                let mut sink = TxTableSink::<nativeview_tables::tables::Transform>::new(
+                    tx.edit_row_writer::<nativeview_tables::tables::Transform>(node),
+                );
+                scalars::lower_transform_scalars(tf, &mut sink);
             }
         }
-        if self.cursor.is_some()
-            || self.pointer_events.is_some()
-            || ex.is_some_and(|e| {
-                e.capture_mode.is_some()
-                    || e.touch_action.is_some()
-                    || e.hit_outset.is_some()
-                    || e.is_group.is_some()
-                    || e.is_peer.is_some()
-            })
-        {
+        if scalars::has_interaction_scalar_writes(self, overrides) {
             self.apply_interaction_scalars(tx, node, overrides);
         }
         if let Some(q) = ex.and_then(|e| e.show_on)
             && overrides.is_none_or(|o| !o.has_show_on())
         {
-            let (w, env) = pack_media_query(q);
-            tx.edit::<Responsive>(node)
-                .show_on_widths(w)
-                .show_on_env(env);
+            let mut sink = TxTableSink::<Responsive>::new(tx.edit_row_writer::<Responsive>(node));
+            scalars::lower_responsive_show_on(q, &mut sink);
         }
         if let Some(meta) = ex.and_then(|e| e.selector_meta.as_deref()) {
             let ov_extra = overrides.map_or(0, |o| o.extra);
@@ -405,46 +396,8 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
-        let ex = self.extra.as_deref();
-        let ov_extra = overrides.map_or(0, |o| o.extra);
-        let write_cursor = self.cursor.filter(|_| ov_extra & OVERRIDE_CURSOR == 0);
-        let write_cap = ex
-            .and_then(|e| e.capture_mode)
-            .filter(|_| ov_extra & OVERRIDE_CAPTURE_MODE == 0);
-        let write_ta = ex
-            .and_then(|e| e.touch_action)
-            .filter(|_| ov_extra & OVERRIDE_TOUCH_ACTION == 0);
-        let write_ho = ex
-            .and_then(|e| e.hit_outset)
-            .filter(|_| ov_extra & OVERRIDE_HIT_OUTSET == 0);
-        let write_pe = self
-            .pointer_events
-            .filter(|_| ov_extra & OVERRIDE_POINTER_EVENTS == 0);
-        let write_group = ex
-            .and_then(|e| e.is_group)
-            .filter(|_| ov_extra & OVERRIDE_IS_GROUP == 0);
-        let write_peer = ex
-            .and_then(|e| e.is_peer)
-            .filter(|_| ov_extra & crate::OVERRIDE_IS_PEER == 0);
-        if write_cursor.is_none()
-            && write_cap.is_none()
-            && write_ta.is_none()
-            && write_ho.is_none()
-            && write_pe.is_none()
-            && write_group.is_none()
-            && write_peer.is_none()
-        {
-            return;
-        }
-        let mut inter = tx.edit::<Interaction>(node);
-        if let Some(c) = write_cursor { inter = inter.cursor(c); }
-        if let Some(cm) = write_cap { inter = inter.capture_mode(cm); }
-        if let Some(ta) = write_ta { inter = inter.touch_action(ta); }
-        if let Some(o) = write_ho { inter = write_hit_outset(inter, o); }
-        if let Some(pe) = write_pe { inter = inter.pointer_events(Some(pe)); }
-        if let Some(g) = write_group { inter = inter.is_group(g); }
-        if let Some(p) = write_peer { inter = inter.is_peer(p); }
-        let _ = inter;
+        let mut sink = TxTableSink::<Interaction>::new(tx.edit_row_writer::<Interaction>(node));
+        scalars::lower_interaction_scalars(self, overrides, &mut sink);
     }
 
     #[inline(never)]
