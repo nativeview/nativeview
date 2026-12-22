@@ -13,7 +13,7 @@ All examples in this file are verified mechanically by `packages/core/style-synt
 | Feature | Examples |
 | :--- | :--- |
 | Display | `flex` `inline-flex` `grid` `block` `contents` `hidden` |
-| Group ancestor | `group` `group/card` |
+| Group & peer scopes | `group` `group/card` `peer` `peer/toggle` |
 | Container query host | `@container` `@container/sidebar` `@container-size` `@container-size/panel` |
 
 ### Positioning, Insets & Z-Index
@@ -156,14 +156,16 @@ Variants compose left-to-right before the final utility token.
 | Category | Examples |
 | :--- | :--- |
 | Live interactive states | `hover:bg-accent` `focus:outline-2` `focus-visible:ring-2` `focus-within:border-primary` `active:scale-95` `disabled:opacity-50` `drag-over:border-primary` |
-| Semantic UI / ARIA / `data-state` | `open:bg-accent` `data-[state=open]:border-primary` `aria-expanded:rotate-180` `checked:bg-primary` `aria-checked:bg-primary` `data-[state=checked]:bg-primary` `indeterminate:bg-primary` `data-[state=indeterminate]:bg-primary` `selected:bg-accent` `aria-selected:font-semibold` `data-[state=selected]:bg-accent` `invalid:border-destructive` `aria-invalid:ring-destructive` `read-only:opacity-70` `aria-readonly:opacity-70` |
-| Ancestor group states | `group-hover:text-primary` `group-focus:underline` `group-focus-visible:ring-2` `group-focus-within:border-primary` `group-active:scale-95` `group-open:rotate-90` `group-data-[state=open]:rotate-90` `group-aria-expanded:rotate-90` `group-disabled:opacity-50` `group-hover/card:text-primary` `group-data-[state=open]/menu:opacity-100` |
+| Semantic UI / ARIA / `data-*` | `open:bg-accent` `data-[state=open]:border-primary` `data-[active]:bg-accent` `aria-expanded:rotate-180` `checked:bg-primary` `aria-checked:bg-primary` `data-[state=checked]:bg-primary` `indeterminate:bg-primary` `selected:bg-accent` `aria-selected:font-semibold` `invalid:border-destructive` `aria-invalid:ring-destructive` `read-only:opacity-70` `aria-readonly:opacity-70` `aria-pressed:bg-accent` `aria-busy:opacity-60` `aria-required:border-primary` `aria-current:font-semibold` `aria-haspopup:border-border` `aria-disabled:opacity-50` |
+| Ancestor group states | `group-hover:text-primary` `group-focus:underline` `group-focus-visible:ring-2` `group-focus-within:border-primary` `group-active:scale-95` `group-open:rotate-90` `group-checked:bg-primary` `group-selected:font-semibold` `group-data-[state=open]:rotate-90` `group-aria-expanded:rotate-90` `group-disabled:opacity-50` `group-hover/card:text-primary` `group-data-[state=open]/menu:opacity-100` |
+| Preceding-sibling peer states | `peer-hover:text-primary` `peer-focus:underline` `peer-focus-visible:ring-2` `peer-checked:bg-primary` `peer-invalid:border-destructive` `peer-disabled:opacity-50` `peer-open:rotate-90` `peer-checked/toggle:bg-primary` `peer-hover/row:bg-accent` |
+| Bounded child `:has(...)` | `has-[:checked]:border-primary` `has-[:focus]:ring-2` `has-[:hover]:bg-accent` `has-[:disabled]:opacity-50` `has-[aria-invalid]:border-destructive` `has-[data-state=open]:border-primary` `has-[>:checked]:bg-accent` |
 | Color scheme & contrast | `dark:bg-card` `light:bg-white` `hc:border-2` `high-contrast:border-border-strong` |
 | Viewport breakpoints (`min` / `max`) | `sm:px-6` `md:flex-row` `lg:grid-cols-3` `xl:max-w-5xl` `2xl:px-12` `max-sm:flex-col` `max-md:hidden` `max-lg:p-4` `max-xl:gap-4` `max-2xl:gap-6` `min-[500px]:flex-row` `max-[900px]:hidden` |
-| Container queries (`@xs`–`@3xl`, named, arbitrary) | `@xs:p-3` `@sm:flex-row` `@md:grid-cols-2` `@lg:gap-6` `@xl:p-8` `@2xl:grid-cols-4` `@3xl:px-10` `@max-sm:flex-col` `@max-md:hidden` `@md/sidebar:gap-4` `@[420px]:flex-row` `@[420px]/card:p-6` `@max-[360px]/card:p-2` |
+| Container queries (`@xs`–`@7xl`, named, arbitrary) | `@xs:p-3` `@sm:flex-row` `@md:grid-cols-2` `@lg:gap-6` `@xl:p-8` `@2xl:grid-cols-4` `@3xl:px-10` `@4xl:grid-cols-4` `@5xl:gap-8` `@6xl:p-10` `@7xl:p-12` `@max-sm:flex-col` `@max-md:hidden` `@max-4xl:p-2` `@md/sidebar:gap-4` `@[420px]:flex-row` `@[420px]/card:p-6` `@max-[500px]/panel:hidden` |
 | Anchored positioning fallbacks | `@anchored-flip-block:mt-2` `@anchored-flip-inline:ml-2` `@anchored-flip-both:p-2` `@anchored-any:shadow-lg` `@anchored-none:shadow-sm` |
 | Platform selectors | `ios:pt-safe` `android:pb-safe` `macos:px-4` `windows:rounded-sm` `linux:px-4` `web:cursor-pointer` `desktop:text-sm` `mobile:text-base` `tv:p-8` |
-| Environment & accessibility | `rtl:text-right` `ltr:text-left` `motion-reduce:transition-none` `motion-safe:transition-colors` `pointer-coarse:min-h-11` `pointer-fine:min-h-8` |
+| Environment, print & accessibility | `rtl:text-right` `ltr:text-left` `print:hidden` `not-print:flex` `portrait:flex-col` `landscape:flex-row` `contrast-more:border-2` `contrast-less:opacity-80` `forced-colors:outline-2` `motion-reduce:transition-none` `motion-safe:transition-colors` `pointer-coarse:min-h-11` `pointer-fine:min-h-8` |
 | Entry transition (`@starting-style`) | `starting:opacity-0` `starting:scale-95` |
 
 ### Composed Utility Example
@@ -255,13 +257,12 @@ These CSS features are intentionally outside the compile-time styling subset:
 - **Runtime CSS selector matching and runtime `var()` re-parsing**: All utility parsing happens at compile time; runtime state cascades evaluate fixed bitmasks in `StyleCascade` and `InteractionTracker`.
 - **Runtime string class merging (`tailwind-merge`)**: Compose conditional styles using typed tuples or `TypedStyle::merge` bitmask last-writer-wins.
 - **Legacy document flow layouts**: CSS floats (`float-*`, `clear-*`), HTML table layout (`table-auto`, `table-fixed`), and multi-column flow (`columns-*`).
-- **Arbitrary DOM selector combinators**: `peer-*`, `has-[...]`, `not-[...]`, and child combinators (`*:...`) are not supported; use explicit `group-*` / `group-*/<name>` and semantic state flags.
+- **Unbounded arbitrary DOM selector combinators**: tag/class `has-[input]:...`, arbitrary `not-[...]`, and wildcard child combinators (`*:...`) are not supported; use bounded `has-[:checked]`/`has-[data-*]`, `peer-*`, `group-*`, and semantic state flags.
 
 ```unsupported
 float-left
 clear-both
 table-auto
 columns-2
-peer-checked:bg-primary
 has-[input]:border-primary
 ```

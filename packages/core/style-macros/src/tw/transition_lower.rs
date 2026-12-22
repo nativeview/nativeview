@@ -257,7 +257,7 @@ mod tests {
             .to_string();
         assert!(out.contains("if __nv_env . reduced_motion"), "{out}");
         assert!(out.contains(". animate_none ()"), "{out}");
-        assert!(out.contains("at_with") && out.contains("and_reduced_motion (true)"), "{out}");
+        assert!(out.contains("when_with") && out.contains("and_reduced_motion (true)"), "{out}");
     }
 
     #[test]

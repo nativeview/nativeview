@@ -13,8 +13,9 @@ pub const KNOWN_VARIANTS: &[&str] = &[
     "focus-within",
     "active",
     "disabled",
+    "aria-disabled",
     "drag-over",
-    // Semantic UI states
+    // Semantic UI & ARIA states
     "open",
     "data-[state=open]",
     "aria-expanded",
@@ -27,6 +28,12 @@ pub const KNOWN_VARIANTS: &[&str] = &[
     "aria-invalid",
     "read-only",
     "aria-readonly",
+    "aria-pressed",
+    "aria-busy",
+    "required",
+    "aria-required",
+    "aria-current",
+    "aria-haspopup",
     // Ancestor group states
     "group-hover",
     "group-focus",
@@ -34,8 +41,23 @@ pub const KNOWN_VARIANTS: &[&str] = &[
     "group-focus-within",
     "group-active",
     "group-open",
+    "group-checked",
+    "group-selected",
+    "group-invalid",
     "group-data-[state=open]",
     "group-disabled",
+    // Preceding-sibling peer states
+    "peer-hover",
+    "peer-focus",
+    "peer-focus-visible",
+    "peer-focus-within",
+    "peer-active",
+    "peer-checked",
+    "peer-indeterminate",
+    "peer-selected",
+    "peer-invalid",
+    "peer-disabled",
+    "peer-open",
     // Color scheme & contrast
     "dark",
     "light",
@@ -60,6 +82,10 @@ pub const KNOWN_VARIANTS: &[&str] = &[
     "@xl",
     "@2xl",
     "@3xl",
+    "@4xl",
+    "@5xl",
+    "@6xl",
+    "@7xl",
     "@max-xs",
     "@max-sm",
     "@max-md",
@@ -67,6 +93,10 @@ pub const KNOWN_VARIANTS: &[&str] = &[
     "@max-xl",
     "@max-2xl",
     "@max-3xl",
+    "@max-4xl",
+    "@max-5xl",
+    "@max-6xl",
+    "@max-7xl",
     "@anchored-flip-block",
     "@anchored-flip-inline",
     "@anchored-flip-both",
@@ -89,15 +119,24 @@ pub const KNOWN_VARIANTS: &[&str] = &[
     "motion-safe",
     "pointer-coarse",
     "pointer-fine",
-    // Entry transition
+    "print",
+    "not-print",
+    "portrait",
+    "landscape",
+    "contrast-more",
+    "contrast-less",
+    "forced-colors",
+    // Entry transition & marker
     "starting",
+    "marker",
 ];
 
 /// Canonical static utility keywords used for typo suggestions (for example `item-center` ->
 /// `items-center`).
 pub const KNOWN_UTILITIES: &[&str] = &[
-    // Group & Container
+    // Group, Peer & Container
     "group",
+    "peer",
     "@container",
     "@container-size",
     // Display & Position

@@ -114,10 +114,14 @@ pub use spec::{
 pub use tokens::{
     clear_runtime_platform_kind, radii_from_base, scoped_runtime_platform_kind,
     set_runtime_platform_kind, BorderStyle, ChannelOp, ColorExpr, ColorRef, CssPropertyDef,
-    CssPropertySyntax, CssThemePack, IntoColorExpr, IntoTokenValue, LengthExpr, LineHeight,
-    PlatformKind, Polarity, RuntimePlatformKindGuard, SafeAreaEdge, SemanticColor, SemanticRadius,
-    SemanticShadow, SemanticTextSize, StyleEnv, ThemeOverride, ThemeValues, TokenId, TokenValue,
-    DEFAULT_TEXT_SIZES,
+    CssPropertySyntax, CssThemePack, CustomVariantDef, IntoColorExpr, IntoTokenValue, LengthExpr,
+    LineHeight, PlatformKind, Polarity, RuntimePlatformKindGuard, SafeAreaEdge, SemanticColor,
+    SemanticRadius, SemanticShadow, SemanticTextSize, StyleEnv, ThemeOverride, ThemeValues,
+    TokenId, TokenValue, DEFAULT_TEXT_SIZES,
+};
+pub use nativeview_tables::rules::{
+    AttrMatch, ContainerAtom, HasChildPredicate, NodeSelectors, RulePredicate, StatePredicate,
+    StructuralFlags, TargetStateMatch,
 };
 pub use pending_patch::{PendingRule, PendingStylePatch};
 pub use extra::{AnchorStyle, TypedStyleExtra};
@@ -582,7 +586,11 @@ pub mod __macro_support {
         GridSingleTrack, GridTrack, GridTrackPlacement, GridTrackUnit, LayoutDirection,
         PositionMode, RepeatCount,
     };
-    pub use nativeview_tables::media::{MediaPointer, MediaQuery};
+    pub use nativeview_tables::media::{MediaContrast, MediaOrientation, MediaPointer, MediaQuery};
+    pub use nativeview_tables::rules::{
+        AttrMatch, ContainerAtom, HasChildPredicate, NodeSelectors, RulePredicate, StatePredicate,
+        StructuralFlags, TargetStateMatch,
+    };
     pub use nativeview_engine::shape::{BoxShapeExt, Callout, Cutout, EdgeNotch};
     pub use nativeview_tables::shape::{
         BoxShape, Corner, CornerKind, CornerSpec, DimCoord, PolyVertex, ShapeCmd, pct, px,

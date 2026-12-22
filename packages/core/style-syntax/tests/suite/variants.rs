@@ -1,8 +1,9 @@
 use nativeview_style_syntax::{
     parse_classes, AnchoredFallback, BreakpointVariant, ByteSpan, ColorAlpha, ColorSchemeVariant,
-    ColorValue, ContainerSizeQuery, ContainerVariant, DisplayKind, EnvironmentVariant,
-    GridTemplate, GroupState, GroupVariant, InteractiveVariant, PlatformVariant, SemanticColor,
-    SemanticStateVariant, SpacingEdge, SpacingValue, UtilityDecl, Variant,
+    ColorValue, ContainerSizeQuery, ContainerVariant, DataAttrVariant, DisplayKind,
+    EnvironmentVariant, GridTemplate, GroupState, GroupVariant, InteractiveVariant,
+    PlatformVariant, SemanticColor, SemanticStateVariant, SpacingEdge, SpacingValue, UtilityDecl,
+    Variant,
 };
 
 #[test]
@@ -30,7 +31,10 @@ fn interactive_and_semantic_state_variants() {
         ("open:flex", Variant::SemanticState(SemanticStateVariant::Open)),
         (
             "data-[state=open]:flex",
-            Variant::SemanticState(SemanticStateVariant::Open),
+            Variant::DataAttr(DataAttrVariant {
+                key: "state".into(),
+                value: Some("open".into()),
+            }),
         ),
         (
             "checked:flex",
@@ -263,5 +267,162 @@ fn composable_variant_stacks_preserve_exact_spans() {
             edge: SpacingEdge::Top,
             value: SpacingValue::SafeArea,
         }
+    );
+}
+
+#[test]
+fn s2_expanded_selectors_media_peer_data_has_container_and_custom_variants() {
+    use nativeview_style_syntax::{
+        parse_classes_with_custom_variants, parse_css_theme, parse_custom_variant_condition,
+        HasStateKind, HasVariant, PeerState, PeerVariant,
+    };
+
+    // Extended media & environment variants
+    for (input, expected) in [
+        ("print:hidden", Variant::Environment(EnvironmentVariant::Print)),
+        ("not-print:flex", Variant::Environment(EnvironmentVariant::NotPrint)),
+        ("portrait:flex", Variant::Environment(EnvironmentVariant::Portrait)),
+        ("landscape:flex", Variant::Environment(EnvironmentVariant::Landscape)),
+        ("contrast-more:flex", Variant::Environment(EnvironmentVariant::ContrastMore)),
+        ("contrast-less:flex", Variant::Environment(EnvironmentVariant::ContrastLess)),
+        ("forced-colors:flex", Variant::Environment(EnvironmentVariant::ForcedColors)),
+        ("aria-pressed:flex", Variant::SemanticState(SemanticStateVariant::Pressed)),
+        ("aria-busy:flex", Variant::SemanticState(SemanticStateVariant::Busy)),
+        ("aria-required:flex", Variant::SemanticState(SemanticStateVariant::Required)),
+        ("aria-current:flex", Variant::SemanticState(SemanticStateVariant::Current)),
+        ("aria-haspopup:flex", Variant::SemanticState(SemanticStateVariant::HasPopup)),
+        ("aria-disabled:flex", Variant::Interactive(InteractiveVariant::Disabled)),
+        ("group-checked:flex", Variant::Group(GroupVariant::unnamed(GroupState::Checked))),
+        ("group-selected:flex", Variant::Group(GroupVariant::unnamed(GroupState::Selected))),
+        ("peer-hover:flex", Variant::Peer(PeerVariant::unnamed(PeerState::Hover))),
+        ("peer-focus:flex", Variant::Peer(PeerVariant::unnamed(PeerState::Focus))),
+        ("peer-focus-visible:flex", Variant::Peer(PeerVariant::unnamed(PeerState::FocusVisible))),
+        ("peer-checked:flex", Variant::Peer(PeerVariant::unnamed(PeerState::Checked))),
+        ("peer-invalid:flex", Variant::Peer(PeerVariant::unnamed(PeerState::Invalid))),
+        ("peer-disabled:flex", Variant::Peer(PeerVariant::unnamed(PeerState::Disabled))),
+        ("peer-open:flex", Variant::Peer(PeerVariant::unnamed(PeerState::Open))),
+        (
+            "peer-hover/toggle:flex",
+            Variant::Peer(PeerVariant {
+                state: PeerState::Hover,
+                name: Some("toggle".into()),
+            }),
+        ),
+        (
+            "data-[active]:flex",
+            Variant::DataAttr(DataAttrVariant {
+                key: "active".into(),
+                value: None,
+            }),
+        ),
+        (
+            "data-[size=lg]:flex",
+            Variant::DataAttr(DataAttrVariant {
+                key: "size".into(),
+                value: Some("lg".into()),
+            }),
+        ),
+        (
+            "has-[:checked]:flex",
+            Variant::Has(HasVariant {
+                direct_only: false,
+                state: Some(HasStateKind::Checked),
+                attr: None,
+            }),
+        ),
+        (
+            "has-[>:focus]:flex",
+            Variant::Has(HasVariant {
+                direct_only: true,
+                state: Some(HasStateKind::Focus),
+                attr: None,
+            }),
+        ),
+        (
+            "has-[>_:focus]:flex",
+            Variant::Has(HasVariant {
+                direct_only: true,
+                state: Some(HasStateKind::Focus),
+                attr: None,
+            }),
+        ),
+        (
+            "has-[aria-invalid]:flex",
+            Variant::Has(HasVariant {
+                direct_only: false,
+                state: Some(HasStateKind::Invalid),
+                attr: None,
+            }),
+        ),
+        (
+            "has-[data-state=open]:flex",
+            Variant::Has(HasVariant {
+                direct_only: false,
+                state: None,
+                attr: Some(DataAttrVariant {
+                    key: "state".into(),
+                    value: Some("open".into()),
+                }),
+            }),
+        ),
+    ] {
+        let parsed = parse_classes(input).unwrap_or_else(|e| panic!("failed `{input}`: {e}"));
+        assert_eq!(parsed.classes[0].variants[0].kind, expected, "`{input}`");
+    }
+
+    // Peer & named group marker utilities
+    let markers = parse_classes("group group/card peer peer/toggle").unwrap();
+    assert_eq!(markers.classes[0].utility, UtilityDecl::Group(None));
+    assert_eq!(markers.classes[1].utility, UtilityDecl::Group(Some("card".into())));
+    assert_eq!(markers.classes[2].utility, UtilityDecl::Peer(None));
+    assert_eq!(markers.classes[3].utility, UtilityDecl::Peer(Some("toggle".into())));
+
+    // Container breakpoints beyond @3xl + @max-4xl..@max-7xl + @max-[500px]/panel
+    for (input, q, name, px, is_max) in [
+        ("@4xl:flex", ContainerSizeQuery::FourXl, None, 896.0, false),
+        ("@5xl:flex", ContainerSizeQuery::FiveXl, None, 1024.0, false),
+        ("@6xl:flex", ContainerSizeQuery::SixXl, None, 1152.0, false),
+        ("@7xl:flex", ContainerSizeQuery::SevenXl, None, 1280.0, false),
+        ("@max-4xl:flex", ContainerSizeQuery::MaxFourXl, None, 896.0, true),
+        ("@max-7xl/shell:flex", ContainerSizeQuery::MaxSevenXl, Some("shell"), 1280.0, true),
+        ("@max-[500px]/panel:hidden", ContainerSizeQuery::MaxPx(500.0), Some("panel"), 500.0, true),
+    ] {
+        let parsed = parse_classes(input).unwrap_or_else(|e| panic!("failed `{input}`: {e}"));
+        assert_eq!(
+            parsed.classes[0].variants[0].kind,
+            Variant::Container(ContainerVariant::Size {
+                query: q,
+                name: name.map(str::to_owned),
+            })
+        );
+        assert_eq!(q.width_px(), px);
+        assert_eq!(q.is_max(), is_max);
+    }
+
+    // `@custom-variant` condition parsing + resolution
+    let sheet = parse_css_theme(
+        "@custom-variant active-row (&:where([data-active=\"true\"]));\n@custom-variant paper (@media print);",
+    )
+    .unwrap();
+    assert_eq!(sheet.custom_variants.len(), 2);
+    let custom: Vec<(String, Variant)> = sheet
+        .custom_variants
+        .iter()
+        .filter_map(|cv| {
+            parse_custom_variant_condition(&cv.condition).map(|v| (cv.name.clone(), v))
+        })
+        .collect();
+    assert_eq!(custom.len(), 2);
+    let resolved = parse_classes_with_custom_variants("active-row:flex paper:hidden", &custom).unwrap();
+    assert_eq!(
+        resolved.classes[0].variants[0].kind,
+        Variant::DataAttr(DataAttrVariant {
+            key: "active".into(),
+            value: Some("true".into()),
+        })
+    );
+    assert_eq!(
+        resolved.classes[1].variants[0].kind,
+        Variant::Environment(EnvironmentVariant::Print)
     );
 }

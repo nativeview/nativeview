@@ -265,11 +265,42 @@ impl TypedStyle {
                 .show_on_widths(w)
                 .show_on_env(env);
         }
-        if let Some(meta) = ex.and_then(|e| e.selector_meta.as_deref())
-            && overrides.is_none_or(|o| o.extra & crate::OVERRIDE_SELECTOR_META == 0)
-        {
-            tx.edit::<Responsive>(node)
-                .selector_meta((!meta.is_empty()).then_some(meta));
+        if let Some(meta) = ex.and_then(|e| e.selector_meta.as_deref()) {
+            if overrides.is_none_or(|o| o.extra & crate::OVERRIDE_SELECTOR_META == 0) {
+                tx.edit::<Responsive>(node)
+                    .selector_meta((!meta.is_empty()).then_some(meta));
+            } else if meta.group_name.is_some() || meta.peer_name.is_some() {
+                // Preserve standalone `NodeDataExt` `data-*` attributes while merging named
+                // `group/<name>` / `peer/<name>` authored via `.class(tw!("..."))` / `.style(...)`.
+                let mut merged = nativeview_tables::rules::NodeSelectors::new();
+                if let Some(existing) = tx
+                    .store()
+                    .try_row::<Responsive>(node)
+                    .and_then(|r| tx.store().resource::<nativeview_tables::rules::NodeSelectors>(r.selector_meta()))
+                {
+                    if let Some(g) = existing.group_name() {
+                        merged.group_name = Some(std::sync::Arc::from(g));
+                    }
+                    if let Some(p) = existing.peer_name() {
+                        merged.peer_name = Some(std::sync::Arc::from(p));
+                    }
+                    for a in existing.iter_attrs() {
+                        merged.data_attrs.push(match a.value {
+                            Some((_, v)) => nativeview_tables::rules::AttrMatch::equals(a.key, v),
+                            None => nativeview_tables::rules::AttrMatch::exists(a.key),
+                        });
+                    }
+                }
+                if merged.group_name.is_none() {
+                    merged.group_name = meta.group_name.clone();
+                }
+                if merged.peer_name.is_none() {
+                    merged.peer_name = meta.peer_name.clone();
+                }
+                if !merged.is_empty() {
+                    tx.edit::<Responsive>(node).selector_meta(Some(&merged));
+                }
+            }
         }
     }
 

@@ -29,6 +29,8 @@ pub use crate::classes::types::{
 pub enum UtilityDecl {
     /// Group ancestor marker (`group` or `group/<name>`).
     Group(Option<String>),
+    /// Preceding-sibling peer marker (`peer` or `peer/<name>`).
+    Peer(Option<String>),
     /// Container query host (`@container`, `@container/<name>`, `@container-size`, `@container-size/<name>`).
     Container {
         /// Container query mode.

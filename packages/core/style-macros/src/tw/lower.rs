@@ -74,7 +74,30 @@ pub(crate) fn lower_utility(
     let is_patch = kind == LowerTarget::Patch;
     let ms = quote! { ::nativeview_style::__macro_support };
     let out = match decl {
-        UtilityDecl::Group(_) => quote! { #target.group() },
+        UtilityDecl::Group(name) => {
+            if is_patch {
+                return Err(syn::Error::new(
+                    span,
+                    "`group` / `group/<name>` marker classes cannot be placed inside conditional variant rules",
+                ));
+            }
+            match name {
+                Some(n) => quote! { #target.group_named(#n) },
+                None => quote! { #target.group() },
+            }
+        }
+        UtilityDecl::Peer(name) => {
+            if is_patch {
+                return Err(syn::Error::new(
+                    span,
+                    "`peer` / `peer/<name>` marker classes cannot be placed inside conditional variant rules",
+                ));
+            }
+            match name {
+                Some(n) => quote! { #target.peer_named(#n) },
+                None => quote! { #target.peer() },
+            }
+        }
         UtilityDecl::Container { kind, name } => {
             let t = match kind {
                 ContainerKind::InlineSize => quote! { #target.container_inline_size() },

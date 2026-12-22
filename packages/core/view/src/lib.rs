@@ -139,7 +139,9 @@ pub use modifier::{
     Modifier, ModifierFn, ModifierList, ScrollProps, TableCleanupModifier, TableEffectModifier,
     TableFnModifier, WhenModifier, WhenTableModifier,
 };
-pub use node::{LeafNode, ListItem, ListMarker, Node, OrderedList, Text, TextView, UnorderedList};
+pub use node::{
+    LeafNode, ListItem, ListMarker, Node, NodeDataExt, OrderedList, Text, TextView, UnorderedList,
+};
 pub use prop::{
     markers, style_markers, IntoOptProp, IntoOptTextProp, IntoProp, IntoStyleSpecProp,
     IntoTextProp, OptProp, OptTextProp, Prop, TextProp,
@@ -200,7 +202,8 @@ pub mod prelude {
         Modifier, ModifierFn, ModifierList, ScrollProps, WhenModifier, WhenTableModifier,
     };
     pub use crate::node::{
-        LeafNode, ListItem, ListMarker, Node, OrderedList, Text, TextView, UnorderedList,
+        LeafNode, ListItem, ListMarker, Node, NodeDataExt, OrderedList, Text, TextView,
+        UnorderedList,
     };
     pub use crate::prop::{
         IntoOptProp, IntoOptTextProp, IntoProp, IntoStyleSpecProp, IntoTextProp, OptProp,

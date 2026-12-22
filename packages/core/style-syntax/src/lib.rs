@@ -97,11 +97,15 @@ pub use classes::utility::{
     ZIndexValue,
 };
 pub use classes::variant::{
-    classify_static_variant, AnchoredFallback, BreakpointVariant, ColorSchemeVariant,
-    ContainerSizeQuery, ContainerVariant, EnvironmentVariant, GroupState, GroupVariant,
-    InteractiveVariant, ParsedVariant, PlatformVariant, SemanticStateVariant, Variant,
+    classify_static_variant, parse_custom_variant_condition, AnchoredFallback, BreakpointVariant,
+    ColorSchemeVariant, ContainerSizeQuery, ContainerVariant, DataAttrVariant, EnvironmentVariant,
+    GroupState, GroupVariant, HasStateKind, HasVariant, InteractiveVariant, ParsedVariant,
+    PeerState, PeerVariant, PlatformVariant, SemanticStateVariant, Variant,
 };
-pub use classes::{iter_whitespace_tokens, parse_class_token, parse_classes, ParsedClass, ParsedClassList};
+pub use classes::{
+    iter_whitespace_tokens, parse_class_token, parse_class_token_with_custom_variants,
+    parse_classes, parse_classes_with_custom_variants, ParsedClass, ParsedClassList,
+};
 pub use css::{
     parse_color_expr, parse_css_theme, parse_css_value, ColorMixStop, CssColorExpr,
     CssColorMixSpace, CssLength, CssPropertyRule, CssPropertySyntax, CssThemeSheet, CssValue,

@@ -150,6 +150,12 @@ fn compile_css_theme_str(
         extra_calls.push(quote! { .with_property(#prop_tok) });
     }
 
+    for cv in &sheet.custom_variants {
+        let name = &cv.name;
+        let cond = &cv.condition;
+        extra_calls.push(quote! { .with_custom_variant(#name, #cond) });
+    }
+
     let dep_guard =
         include_dep_path.map(|p| quote! { const _: &[u8] = ::core::include_bytes!(#p); });
     Ok(quote! {

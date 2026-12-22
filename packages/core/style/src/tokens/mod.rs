@@ -23,7 +23,7 @@ pub use env::{
 };
 pub use expr::{ChannelOp, ColorExpr, ColorRef, IntoColorExpr, LengthExpr};
 pub use nativeview_abi::{Polarity, SemanticColor, TokenId};
-pub use pack::{CssPropertyDef, CssPropertySyntax, CssThemePack, IntoTokenValue};
+pub use pack::{CssPropertyDef, CssPropertySyntax, CssThemePack, CustomVariantDef, IntoTokenValue};
 pub use semantic::{SafeAreaEdge, SemanticRadius, SemanticShadow, SemanticTextSize};
 pub use theme::{radii_from_base, ThemeOverride, ThemeValues, DEFAULT_TEXT_SIZES};
 

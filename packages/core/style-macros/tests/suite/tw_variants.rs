@@ -168,8 +168,10 @@ fn compound_variant_stacks_guard_outer_and_lower_inner() {
         .filter(|r| !r.predicate.containers.is_empty())
         .collect();
     assert_eq!(dark_state.len(), 2);
-    assert_eq!(dark_media.len(), 1);
+    assert_eq!(dark_media.len(), 2);
     assert_eq!(dark_media[0].predicate.media.unwrap().min_width_opt(), Some(768));
+    assert_eq!(dark_media[1].predicate.media.unwrap().reduced_motion_opt(), Some(true));
+    assert_eq!(dark_media[1].predicate.state.self_mask, InteractionState::HOVER);
     assert_eq!(
         dark_media[0]
             .patch
@@ -460,4 +462,125 @@ fn font_family_utilities_lower_into_state_media_and_container_patches() {
 
     let cp = rules.iter().find(|rv| rv.predicate.has_containers()).expect("@md patch").patch;
     assert_eq!(store.text_res(cp.get_res_id(Typography::FONT_FAMILY).expect("@md ff")), theme.font_mono.as_ref());
+}
+
+#[test]
+fn s2_compound_variants_media_group_peer_data_aria_has_and_containers() {
+    use nativeview_style::{css_theme, TypedStyle};
+    use nativeview_tables::media::{MediaContrast, MediaOrientation};
+    use nativeview_tables::rules::AttrMatch;
+    use nativeview_tables::tables::Display;
+    use nativeview_tables::StylePatchExt;
+
+    let theme = ThemeValues::light();
+    let env = StyleEnv::default();
+
+    // Compound variants + container >= @4xl + named @max-[500px]/panel
+    let compound = tw!(
+        "md:hover:bg-primary/80 @md/card:hover:p-[16px] md:@lg:text-muted \
+         @sm/a:@lg/b:opacity-50 @4xl:grid-cols-4 @max-[500px]/panel:hidden \
+         @md/card:group-hover/row:text-primary"
+    )
+    .resolve(&theme, &env);
+    let rules = compound.style_rules();
+    assert_eq!(rules.len(), 7);
+
+    // md:hover:bg-primary/80
+    assert_eq!(rules[0].predicate.media.unwrap().min_width_opt(), Some(768));
+    assert_eq!(rules[0].predicate.state.self_mask, InteractionState::HOVER);
+
+    // @md/card:hover:p-[16px]
+    assert_eq!(rules[1].predicate.containers.len(), 1);
+    assert_eq!(rules[1].predicate.containers[0].name.as_deref(), Some("card"));
+    assert_eq!(rules[1].predicate.containers[0].query.min_width_opt(), Some(448));
+    assert_eq!(rules[1].predicate.state.self_mask, InteractionState::HOVER);
+
+    // md:@lg:text-muted
+    assert_eq!(rules[2].predicate.media.unwrap().min_width_opt(), Some(768));
+    assert_eq!(rules[2].predicate.containers[0].query.min_width_opt(), Some(512));
+
+    // @sm/a:@lg/b:opacity-50
+    assert_eq!(rules[3].predicate.containers.len(), 2);
+    assert_eq!(rules[3].predicate.containers[0].name.as_deref(), Some("a"));
+    assert_eq!(rules[3].predicate.containers[0].query.min_width_opt(), Some(384));
+    assert_eq!(rules[3].predicate.containers[1].name.as_deref(), Some("b"));
+    assert_eq!(rules[3].predicate.containers[1].query.min_width_opt(), Some(512));
+
+    // @4xl:grid-cols-4
+    assert_eq!(rules[4].predicate.containers[0].query.min_width_opt(), Some(896));
+
+    // @max-[500px]/panel:hidden
+    assert_eq!(rules[5].predicate.containers[0].name.as_deref(), Some("panel"));
+    assert_eq!(rules[5].predicate.containers[0].query.max_width_opt(), Some(499));
+    assert_eq!(rules[5].patch.patch.get_prop(Layout::DISPLAY), Some(Display::None));
+
+    // @md/card:group-hover/row:text-primary
+    assert_eq!(rules[6].predicate.containers[0].name.as_deref(), Some("card"));
+    let g = rules[6].predicate.state.group.as_ref().expect("named group");
+    assert_eq!(g.name.as_deref(), Some("row"));
+    assert_eq!(g.state, InteractionState::HOVER);
+
+    // Extended media features: print, not-print, portrait, landscape, contrast-more/less, forced-colors
+    let media_ext = tw!(
+        "print:hidden not-print:flex portrait:opacity-80 landscape:opacity-90 \
+         contrast-more:border-2 contrast-less:opacity-50 forced-colors:outline-2"
+    )
+    .resolve(&theme, &env);
+    let mrules = media_ext.style_rules();
+    assert_eq!(mrules.len(), 7);
+    assert!(mrules[0].predicate.media.unwrap().is_print());
+    assert!(mrules[1].predicate.media.unwrap().is_not_print());
+    assert_eq!(mrules[2].predicate.media.unwrap().orientation_opt(), Some(MediaOrientation::Portrait));
+    assert_eq!(mrules[3].predicate.media.unwrap().orientation_opt(), Some(MediaOrientation::Landscape));
+    assert_eq!(mrules[4].predicate.media.unwrap().contrast_opt(), Some(MediaContrast::More));
+    assert_eq!(mrules[5].predicate.media.unwrap().contrast_opt(), Some(MediaContrast::Less));
+    assert_eq!(mrules[6].predicate.media.unwrap().forced_colors_opt(), Some(true));
+
+    // Named group/card + peer/toggle + data-* + aria-* + has-[*]
+    let sel = tw!(
+        "group/card peer/toggle group-hover/card:text-primary peer-checked/toggle:bg-primary \
+         data-[state=open]:border-primary data-[active]:opacity-100 \
+         aria-pressed:bg-accent aria-busy:opacity-50 aria-required:border-2 \
+         aria-current:opacity-90 aria-haspopup:opacity-80 \
+         has-[:checked]:border-primary has-[>_data-state=open]:opacity-100"
+    )
+    .resolve(&theme, &env);
+    let meta = sel.selector_meta().expect("named group & peer populate selector_meta");
+    assert_eq!(meta.group_name.as_deref(), Some("card"));
+    assert_eq!(meta.peer_name.as_deref(), Some("toggle"));
+    let srules = sel.style_rules();
+    assert_eq!(srules[0].predicate.state.group.as_ref().unwrap().name.as_deref(), Some("card"));
+    assert_eq!(srules[1].predicate.state.peer.as_ref().unwrap().name.as_deref(), Some("toggle"));
+    assert_eq!(srules[1].predicate.state.peer.as_ref().unwrap().state, InteractionState::CHECKED);
+    assert_eq!(srules[2].predicate.state.attrs, vec![AttrMatch::equals("state", "open")]);
+    assert_eq!(srules[3].predicate.state.attrs, vec![AttrMatch::exists("active")]);
+    assert_eq!(srules[4].predicate.state.self_mask, InteractionState::PRESSED);
+    assert_eq!(srules[5].predicate.state.self_mask, InteractionState::BUSY);
+    assert_eq!(srules[6].predicate.state.self_mask, InteractionState::REQUIRED);
+    assert_eq!(srules[7].predicate.state.self_mask, InteractionState::CURRENT);
+    assert_eq!(srules[8].predicate.state.self_mask, InteractionState::HAS_POPUP);
+    let hc0 = srules[9].predicate.state.has_child.as_ref().expect("has-[:checked]");
+    assert_eq!(hc0.state, InteractionState::CHECKED);
+    assert!(!hc0.direct_only);
+    let hc1 = srules[10].predicate.state.has_child.as_ref().expect("has-[> data-state=open]");
+    assert!(hc1.direct_only);
+    assert_eq!(hc1.attr, Some(AttrMatch::equals("state", "open")));
+
+    // Ergonomic TypedStyle::print_with / not_print_with builders
+    let ts = TypedStyle::new()
+        .print_with(|p| p.display(Display::None))
+        .not_print_with(|p| p.opacity(0.9));
+    assert_eq!(ts.style_rules().len(), 2);
+    assert!(ts.style_rules()[0].predicate.media.unwrap().is_print());
+    assert!(ts.style_rules()[1].predicate.media.unwrap().is_not_print());
+
+    // `@custom-variant` propagated onto `CssThemePack`
+    let pack = css_theme!(
+        r#"
+        @custom-variant active-row (&:where([data-active="true"]));
+        :root { --primary: #2563eb; }
+        "#
+    );
+    assert_eq!(pack.custom_variants().len(), 1);
+    assert_eq!(pack.custom_variant("active-row").unwrap().condition, "(&:where([data-active=\"true\"]))");
 }

@@ -2,6 +2,7 @@
 
 mod anchor;
 mod class;
+mod data;
 mod fast_lanes;
 mod fast_ops;
 mod list;
@@ -25,6 +26,7 @@ use crate::view::{AnyView, View};
 
 #[doc(hidden)]
 pub use self::fast_ops::FastOp;
+pub use self::data::NodeDataExt;
 pub use self::list::{ListItem, ListMarker, OrderedList, UnorderedList};
 use self::fast_ops::{flush_reactive_fast_batch, ElementOp, ReactiveFastBatch};
 

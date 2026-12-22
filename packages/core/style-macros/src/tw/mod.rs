@@ -5,9 +5,11 @@ mod color_lower;
 mod filter_lower;
 mod grid_lower;
 mod lower;
+mod predicate_emit;
 mod size_lower;
 mod spacing_lower;
 mod state_flag;
+mod static_check;
 mod transition_lower;
 mod values;
 
@@ -15,8 +17,9 @@ use nativeview_style_syntax::{hash_style_key, iter_whitespace_tokens, parse_clas
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
-use analyze::{is_pure_semantic_classes, is_static_classes, ClassifiedVariants};
+use analyze::ClassifiedVariants;
 use lower::{lower_class, LowerTarget};
+use static_check::{is_pure_semantic_classes, is_static_classes};
 use transition_lower::lower_starting_utility;
 
 /// Entrypoint for the `tw!("...")` proc-macro.
@@ -234,42 +237,15 @@ fn emit_group_stmt(
         });
     }
 
-    if cv.has_state() {
-        let mask = cv.state_mask_tokens();
+    if cv.has_rule_predicate() {
+        let pred = cv.rule_predicate_tokens();
         let mut patch_expr = quote! { __nv_patch };
         for cls in items {
-            patch_expr = lower_class(patch_expr, &cls.utility, LowerTarget::Patch, themed, span, cv.is_marker)?;
+            patch_expr =
+                lower_class(patch_expr, &cls.utility, LowerTarget::Patch, themed, span, cv.is_marker)?;
         }
         return Ok(quote! {
-            __nv_style = __nv_style.on_state_with(#mask, |__nv_patch| #patch_expr);
-        });
-    }
-
-    if cv.has_container() {
-        let cq = cv.container_query_tokens();
-        let mut patch_expr = quote! { __nv_patch };
-        for cls in items {
-            patch_expr = lower_class(patch_expr, &cls.utility, LowerTarget::Patch, themed, span, cv.is_marker)?;
-        }
-        return if let Some(ref name) = cv.container_name {
-            Ok(quote! {
-                __nv_style = __nv_style.at_named_container_with(#name, #cq, |__nv_patch| #patch_expr);
-            })
-        } else {
-            Ok(quote! {
-                __nv_style = __nv_style.at_container_with(#cq, |__nv_patch| #patch_expr);
-            })
-        };
-    }
-
-    if cv.has_media() {
-        let mq = cv.media_query_tokens();
-        let mut patch_expr = quote! { __nv_patch };
-        for cls in items {
-            patch_expr = lower_class(patch_expr, &cls.utility, LowerTarget::Patch, themed, span, cv.is_marker)?;
-        }
-        return Ok(quote! {
-            __nv_style = __nv_style.at_with(#mq, |__nv_patch| #patch_expr);
+            __nv_style = __nv_style.when_with(#pred, |__nv_patch| #patch_expr);
         });
     }
 

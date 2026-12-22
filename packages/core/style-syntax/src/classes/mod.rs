@@ -17,7 +17,7 @@ mod visual;
 
 use crate::classes::parse_util::MAX_DELIM_DEPTH;
 use crate::classes::utility::{UtilityDecl, parse_utility};
-use crate::classes::variant::{ParsedVariant, parse_variant};
+use crate::classes::variant::{ParsedVariant, Variant, parse_variant_with_custom};
 use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
 
@@ -59,15 +59,37 @@ pub struct ParsedClass {
 ///
 /// Every parsed variant and utility retains exact [`ByteSpan`] offsets into `input`.
 pub fn parse_classes(input: &str) -> Result<ParsedClassList, StyleSyntaxError> {
+    parse_classes_with_custom_variants(input, &[] as &[(&str, Variant)])
+}
+
+/// Parses a whitespace-separated class list, also resolving named custom variants registered via
+/// `@custom-variant`.
+pub fn parse_classes_with_custom_variants<S: AsRef<str>>(
+    input: &str,
+    custom_variants: &[(S, Variant)],
+) -> Result<ParsedClassList, StyleSyntaxError> {
     let mut classes = Vec::new();
     for (token, start) in iter_whitespace_tokens(input) {
-        classes.push(parse_class_token(token, start)?);
+        classes.push(parse_class_token_with_custom_variants(
+            token,
+            start,
+            custom_variants,
+        )?);
     }
     Ok(ParsedClassList { classes })
 }
 
 /// Parses a single non-whitespace class token located at byte offset `base_offset`.
 pub fn parse_class_token(token: &str, base_offset: usize) -> Result<ParsedClass, StyleSyntaxError> {
+    parse_class_token_with_custom_variants(token, base_offset, &[] as &[(&str, Variant)])
+}
+
+/// Parses a single non-whitespace class token with additional `@custom-variant` definitions.
+pub fn parse_class_token_with_custom_variants<S: AsRef<str>>(
+    token: &str,
+    base_offset: usize,
+    custom_variants: &[(S, Variant)],
+) -> Result<ParsedClass, StyleSyntaxError> {
     let token_span = ByteSpan::new(base_offset, base_offset.saturating_add(token.len()));
     if token.is_empty() {
         return Err(StyleSyntaxError::new(token_span, "empty utility class token"));
@@ -156,7 +178,11 @@ pub fn parse_class_token(token: &str, base_offset: usize) -> Result<ParsedClass,
                     base_offset.saturating_add(seg_start),
                     base_offset.saturating_add(i),
                 );
-                variants.push(parse_variant(raw_variant, var_span)?);
+                variants.push(parse_variant_with_custom(
+                    raw_variant,
+                    var_span,
+                    custom_variants,
+                )?);
                 seg_start = i + 1;
             }
             _ => {}

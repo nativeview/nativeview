@@ -5,6 +5,7 @@
 //! zero-alloc.
 
 use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::media::MediaQuery;
 use nativeview_tables::rules::{NodeSelectors, RulePredicate};
 
 use crate::pending_patch::{PendingRule, PendingStylePatch};
@@ -134,6 +135,36 @@ impl TypedStyle {
         build: impl FnOnce(PendingStylePatch) -> PendingStylePatch,
     ) -> Self {
         self.when(predicate, build(PendingStylePatch::new()))
+    }
+
+    /// Attaches a `@media print` style patch (`print:*`).
+    #[inline]
+    pub fn print(self, patch: impl Into<PendingStylePatch>) -> Self {
+        self.at(MediaQuery::print(), patch)
+    }
+
+    /// Fluent closure builder counterpart to [`Self::print`].
+    #[inline]
+    pub fn print_with(
+        self,
+        build: impl FnOnce(PendingStylePatch) -> PendingStylePatch,
+    ) -> Self {
+        self.at_with(MediaQuery::print(), build)
+    }
+
+    /// Attaches a `@media not print` style patch (`not-print:*`).
+    #[inline]
+    pub fn not_print(self, patch: impl Into<PendingStylePatch>) -> Self {
+        self.at(MediaQuery::not_print(), patch)
+    }
+
+    /// Fluent closure builder counterpart to [`Self::not_print`].
+    #[inline]
+    pub fn not_print_with(
+        self,
+        build: impl FnOnce(PendingStylePatch) -> PendingStylePatch,
+    ) -> Self {
+        self.at_with(MediaQuery::not_print(), build)
     }
 
     /// Attaches a style patch activated while interaction `state` holds.

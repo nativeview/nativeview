@@ -30,9 +30,18 @@ pub struct CssPropertyDef {
     pub initial_raw: Option<Cow<'static, str>>,
 }
 
+/// Named custom variant registered via `@custom-variant <name> <condition>;` in a CSS theme sheet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomVariantDef {
+    /// Variant prefix name without trailing `:` (e.g. `"dark"`, `"active-row"`).
+    pub name: Cow<'static, str>,
+    /// Raw CSS selector or media condition (e.g. `"(&:where([data-active]))"`).
+    pub condition: Cow<'static, str>,
+}
+
 /// Collection of light, dark, high-contrast, 1D named variant, 2D `Skin × Polarity` matrix
-/// [`ThemeOverride`] layers, and `@property` descriptors produced at compile time by
-/// `include_css_theme!` or `css_theme!`.
+/// [`ThemeOverride`] layers, `@property` descriptors, and `@custom-variant` rules produced at
+/// compile time by `include_css_theme!` or `css_theme!`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct CssThemePack {
     /// Default light-mode overrides (`@theme` + `:root` + `.light` / `@variant light`).
@@ -50,6 +59,8 @@ pub struct CssThemePack {
     pub skins: BTreeMap<(Cow<'static, str>, Polarity), ThemeOverride>,
     /// Typed `@property --name { ... }` descriptors declared in the stylesheet.
     pub properties: Vec<CssPropertyDef>,
+    /// Named `@custom-variant <name> <condition>;` declarations in the stylesheet.
+    pub custom_variants: Vec<CustomVariantDef>,
 }
 
 impl CssThemePack {
@@ -64,6 +75,7 @@ impl CssThemePack {
             variants: BTreeMap::new(),
             skins: BTreeMap::new(),
             properties: Vec::new(),
+            custom_variants: Vec::new(),
         }
     }
 
@@ -118,6 +130,39 @@ impl CssThemePack {
             self.properties.push(prop);
         }
         self
+    }
+
+    /// Registers a parsed `@custom-variant <name> <condition>;` definition (last-wins by name).
+    #[inline]
+    pub fn with_custom_variant(
+        mut self,
+        name: impl Into<Cow<'static, str>>,
+        condition: impl Into<Cow<'static, str>>,
+    ) -> Self {
+        let name = name.into();
+        let condition = condition.into();
+        if let Some(existing) = self
+            .custom_variants
+            .iter_mut()
+            .find(|v| v.name.as_ref() == name.as_ref())
+        {
+            existing.condition = condition;
+        } else {
+            self.custom_variants.push(CustomVariantDef { name, condition });
+        }
+        self
+    }
+
+    /// Returns all registered `@custom-variant` declarations on this pack.
+    #[inline]
+    pub fn custom_variants(&self) -> &[CustomVariantDef] {
+        &self.custom_variants
+    }
+
+    /// Looks up a registered `@custom-variant` definition by `name`.
+    #[inline]
+    pub fn custom_variant(&self, name: &str) -> Option<&CustomVariantDef> {
+        self.custom_variants.iter().find(|v| v.name.as_ref() == name)
     }
 
     /// Borrows the light-mode [`ThemeOverride`].

@@ -190,19 +190,14 @@ fn colons_inside_brackets_never_split_variants_and_checklist_stacks_parse() {
         Variant::Interactive(InteractiveVariant::FocusVisible)
     );
     assert_eq!(parsed.classes[7].utility, UtilityDecl::RingWidth(StrokeWidth::Px(2.0)));
-    assert_eq!(
-        parsed.classes[8].variants[0].kind,
-        Variant::SemanticState(SemanticStateVariant::Open)
-    );
+    let expected_data_open = Variant::DataAttr(nativeview_style_syntax::DataAttrVariant {
+        key: "state".into(),
+        value: Some("open".into()),
+    });
+    assert_eq!(parsed.classes[8].variants[0].kind, expected_data_open);
     assert_eq!(parsed.classes[8].utility, UtilityDecl::Rotate(90.0));
-    assert_eq!(
-        parsed.classes[9].variants[0].kind,
-        Variant::SemanticState(SemanticStateVariant::Open)
-    );
-    assert_eq!(
-        parsed.classes[10].variants[0].kind,
-        Variant::SemanticState(SemanticStateVariant::Open)
-    );
+    assert_eq!(parsed.classes[9].variants[0].kind, expected_data_open);
+    assert_eq!(parsed.classes[10].variants[0].kind, expected_data_open);
     assert_eq!(
         parsed.classes[11].variants[0].kind,
         Variant::Group(GroupVariant::unnamed(GroupState::Open))

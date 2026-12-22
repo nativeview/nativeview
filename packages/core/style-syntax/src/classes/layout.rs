@@ -22,7 +22,7 @@ pub(crate) fn try_parse_layout(
     raw: &str,
     span: ByteSpan,
 ) -> Result<Option<UtilityDecl>, StyleSyntaxError> {
-    // 1. Group & @container declarations
+    // 1. Group, Peer & @container declarations
     if raw == "group" {
         return Ok(Some(UtilityDecl::Group(None)));
     }
@@ -34,6 +34,18 @@ pub(crate) fn try_parse_layout(
             ));
         }
         return Ok(Some(UtilityDecl::Group(Some(name.to_owned()))));
+    }
+    if raw == "peer" {
+        return Ok(Some(UtilityDecl::Peer(None)));
+    }
+    if let Some(name) = raw.strip_prefix("peer/") {
+        if !is_valid_scope_name(name) {
+            return Err(StyleSyntaxError::new(
+                span,
+                format!("invalid peer name `{name}` in `{raw}`"),
+            ));
+        }
+        return Ok(Some(UtilityDecl::Peer(Some(name.to_owned()))));
     }
     if raw == "@container" {
         return Ok(Some(UtilityDecl::Container {
