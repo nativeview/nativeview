@@ -23,4 +23,6 @@ mod memo;
 mod outline;
 #[cfg(feature = "ssr")]
 mod semantic_tokens;
+#[cfg(feature = "ssr")]
+mod style_rules;
 mod stylesheet_alloc;

@@ -4,9 +4,10 @@
 use nativeview_store::{ChangeSet, Length, NodeStore};
 use nativeview_style::{tw, StyleEnv, ThemeValues, TypedStyle};
 use nativeview_tables::layout_ext::{GridSingleTrack, GridTrackUnit, RepeatCount};
+use nativeview_tables::rules::StyleRules;
 use nativeview_tables::tables::{
     calc_field, CalcEvalEnv, CalcTable, GridAutoFlow, GridLayout, GridTrackView, GridTracks,
-    Layout, Responsive, ResponsiveRules, register_core_tables,
+    Layout, Responsive, register_core_tables,
 };
 
 fn resolve_tw(spec: nativeview_style::StyleSpec) -> TypedStyle {
@@ -94,19 +95,19 @@ fn tw_responsive_calc_stores_only_patch_slots_for_multi_layer_cascade() {
 
     let resp = store.row::<Responsive>(node);
     let rules = store
-        .resource::<ResponsiveRules>(resp.rules())
+        .resource::<StyleRules>(resp.style_rules())
         .expect("sm: and md: rules interned");
     let patches: Vec<_> = rules.iter().collect();
     assert_eq!(patches.len(), 2);
 
     let sm_ct = store
-        .resource::<CalcTable>(patches[0].1.get_res_id(Layout::CALC_EXPRS).unwrap())
+        .resource::<CalcTable>(patches[0].patch.get_res_id(Layout::CALC_EXPRS).unwrap())
         .unwrap();
     assert_eq!(sm_ct.get(calc_field::WIDTH).unwrap().eval(500.0, &env), 480.0);
     assert!(sm_ct.get(calc_field::HEIGHT).is_none());
 
     let md_ct = store
-        .resource::<CalcTable>(patches[1].1.get_res_id(Layout::CALC_EXPRS).unwrap())
+        .resource::<CalcTable>(patches[1].patch.get_res_id(Layout::CALC_EXPRS).unwrap())
         .unwrap();
     assert!(
         md_ct.get(calc_field::WIDTH).is_none(),

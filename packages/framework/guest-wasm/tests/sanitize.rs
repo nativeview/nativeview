@@ -451,8 +451,9 @@ fn p0_7_rejects_svg_data_ssrf_comma_fonts_and_sanitizes_presentation_tables() {
 #[test]
 fn text_res_sanitization_scopes_font_family_away_from_list_marker_and_overflow_token_and_enforces_max_bytes() {
     use nativeview_store::{RowPatch, TextRes, MAX_TEXT_RES_BYTES};
-    use nativeview_tables::tables::{Interaction, StateRules};
-    use nativeview_tables::{InteractionState, StateStyleRule};
+    use nativeview_tables::rules::{StyleRule, StyleRules};
+    use nativeview_tables::tables::Responsive;
+    use nativeview_tables::InteractionState;
 
     let mut san = default_sanitizer();
 
@@ -490,8 +491,8 @@ fn text_res_sanitization_scopes_font_family_away_from_list_marker_and_overflow_t
             let id = scope.intern(&TextRes::from(font.to_string()));
             let mut p = RowPatch::new();
             p.set_res_id(Typography::FONT_FAMILY, id);
-            scope.tx().edit::<Interaction>(n).state_rules(Some(&StateRules::new(vec![
-                StateStyleRule::new(InteractionState::HOVER, p),
+            scope.tx().edit::<Responsive>(n).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::state(InteractionState::HOVER, p),
             ])));
         });
         tx.commit_into(&mut ch);
@@ -521,9 +522,9 @@ fn text_res_sanitization_scopes_font_family_away_from_list_marker_and_overflow_t
         tx.commit_into(&mut rch);
     }
     let n = rep.live_nodes().last().unwrap();
-    let sr = rep.try_row::<Interaction>(n).unwrap().state_rules();
-    let (_, rp) = rep.resources().get::<StateRules>(sr).unwrap().iter().next().unwrap();
-    let ff_id = rp.get_res_id(Typography::FONT_FAMILY).unwrap();
+    let sr = rep.try_row::<Responsive>(n).unwrap().style_rules();
+    let rv = rep.resources().get::<StyleRules>(sr).unwrap().iter().next().unwrap();
+    let ff_id = rv.patch.get_res_id(Typography::FONT_FAMILY).unwrap();
     assert_eq!(
         rep.text_res(ff_id),
         "https://nativeview.org/docs/fonts/mono.woff2, monospace"

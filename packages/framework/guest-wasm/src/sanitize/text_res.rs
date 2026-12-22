@@ -6,8 +6,8 @@ use std::borrow::Cow;
 use nativeview_abi::Key64;
 use nativeview_store::wire::{pad4_checked, Op, WireError, HEADER_WORDS};
 use nativeview_store::{FlatResource, NvTable, RowPatch, RowPatchView, TextRes, ValidatedWords, MAX_TEXT_RES_BYTES};
-use nativeview_tables::container::ContainerRules;
-use nativeview_tables::tables::{ResponsiveRules, StateRules, Typography};
+use nativeview_tables::rules::StyleRules;
+use nativeview_tables::tables::Typography;
 
 use crate::error::SanitizeError;
 
@@ -233,22 +233,10 @@ fn collect_patch_font_family_ids(kind: Key64, blob: &[u8], out: &mut Vec<u32>) {
         let _ = ValidatedWords::<RowPatch>::with_le_bytes(blob, MAX_RULE_WORDS, |w| {
             push_patch(RowPatch::view(w));
         });
-    } else if kind == StateRules::KIND {
-        let _ = ValidatedWords::<StateRules>::with_le_bytes(blob, MAX_RULE_WORDS, |w| {
-            for (_, p) in StateRules::view(w).iter() {
-                push_patch(p);
-            }
-        });
-    } else if kind == ResponsiveRules::KIND {
-        let _ = ValidatedWords::<ResponsiveRules>::with_le_bytes(blob, MAX_RULE_WORDS, |w| {
-            for (_, p) in ResponsiveRules::view(w).iter() {
-                push_patch(p);
-            }
-        });
-    } else if kind == ContainerRules::KIND {
-        let _ = ValidatedWords::<ContainerRules>::with_le_bytes(blob, MAX_RULE_WORDS, |w| {
-            for (_, p) in ContainerRules::view(w).iter() {
-                push_patch(p);
+    } else if kind == StyleRules::KIND {
+        let _ = ValidatedWords::<StyleRules>::with_le_bytes(blob, MAX_RULE_WORDS, |w| {
+            for rv in StyleRules::view(w).iter() {
+                push_patch(rv.patch);
             }
         });
     }

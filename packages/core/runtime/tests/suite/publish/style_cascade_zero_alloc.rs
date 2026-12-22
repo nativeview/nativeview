@@ -346,3 +346,101 @@ fn warm_font_family_text_res_patch_cascade_toggle_allocates_zero() {
         "warm font_family TextRes patch cascade toggle must perform 0 allocs"
     );
 }
+
+#[test]
+fn warm_compound_media_state_and_peer_publish_overrides_allocate_zero() {
+    use nativeview_abi::{EventFlags, InteractionEvent, RawPointerInput, NV_POINTER_TYPE_MOUSE};
+    use nativeview_tables::rules::{AttrMatch, NodeSelectors, TargetStateMatch};
+    use nativeview_tables::tables::{Accessibility, AriaTriState};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (peer, target) = {
+        let mut tx = store.tx();
+        let peer = tx.create();
+        tx.edit::<Layout>(peer).width(Length::points(20.0)).height(Length::points(20.0));
+        tx.edit::<Interaction>(peer).is_peer(true);
+        tx.edit::<Accessibility>(peer).checked(Some(AriaTriState::True));
+
+        let target = tx.create();
+        tx.edit::<Layout>(target).width(Length::points(120.0)).height(Length::points(40.0));
+        tx.edit::<Visual>(target).background(Rgba::rgb(15, 23, 42));
+        tx.edit::<Interaction>(target).listen(InteractionEvent::Press);
+        let mut p_hover = RowPatch::new();
+        p_hover.set(Visual::BACKGROUND, Rgba::rgb(59, 130, 246));
+        tx.edit::<Responsive>(target)
+            .selector_meta(Some(&NodeSelectors::new().with_data_attr("mode", "active")))
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::media(MediaQuery::min_width(300))
+                    .with_self_state(InteractionState::HOVER)
+                    .with_peer(TargetStateMatch::unnamed(InteractionState::CHECKED))
+                    .with_attr(AttrMatch::equals("mode", "active")),
+                p_hover,
+            )])));
+        tx.set_children(NodeId::ROOT, &[peer, target]);
+        tx.commit_into(&mut changes);
+        (peer, target)
+    };
+    let _ = peer;
+    let mut rt = RuntimeBuilder::new()
+        .viewport(vp(400.0))
+        .app(Box::new(DirectApp { store, changes, dirty: true }))
+        .build();
+    assert!(rt.tick(0.0).expect("init"));
+
+    let mut enter = EventBatchBuf::new();
+    enter.push_pointer_raw(RawPointerInput {
+        surface: SurfaceId::ROOT,
+        timestamp: TimestampUs(1),
+        event: InteractionEvent::PointerMove,
+        x: 40.0,
+        y: 30.0,
+        pointer_id: 1,
+        buttons: 0,
+        pointer_type: NV_POINTER_TYPE_MOUSE,
+        flags: EventFlags::EMPTY,
+    });
+    let mut leave = EventBatchBuf::new();
+    leave.push_pointer_raw(RawPointerInput {
+        surface: SurfaceId::ROOT,
+        timestamp: TimestampUs(2),
+        event: InteractionEvent::PointerLeave,
+        x: 0.0,
+        y: 0.0,
+        pointer_id: 1,
+        buttons: 0,
+        pointer_type: NV_POINTER_TYPE_MOUSE,
+        flags: EventFlags::EMPTY,
+    });
+
+    // Warm 2 hover enter/leave cycles and verify exact published background override!
+    for _ in 0..2 {
+        let _ = rt.dispatch_events_with_outcome(enter.as_validated()).expect("enter");
+        let _ = rt.tick(0.0).expect("enter tick");
+        {
+            let guard = rt.acquire_scene().expect("scene");
+            let words = super::style_cascade::read_table_words::<Visual>(guard.view(), target).unwrap();
+            assert_eq!(Visual::BACKGROUND.get(words), Rgba::rgb(59, 130, 246));
+        }
+        let _ = rt.dispatch_events_with_outcome(leave.as_validated()).expect("leave");
+        let _ = rt.tick(0.0).expect("leave tick");
+        {
+            let guard = rt.acquire_scene().expect("scene");
+            let words = super::style_cascade::read_table_words::<Visual>(guard.view(), target).unwrap();
+            assert_eq!(Visual::BACKGROUND.get(words), Rgba::rgb(15, 23, 42));
+        }
+    }
+
+    let ((), allocs) = count_allocs(|| {
+        for _ in 0..20 {
+            let _ = rt.dispatch_events_with_outcome(enter.as_validated()).expect("hot enter");
+            let _ = rt.tick(0.0).expect("hot enter tick");
+            let _ = rt.dispatch_events_with_outcome(leave.as_validated()).expect("hot leave");
+            let _ = rt.tick(0.0).expect("hot leave tick");
+        }
+    });
+    assert_eq!(
+        allocs, 0,
+        "warm compound Media∧Hover∧Peer∧DataAttr PublishOverrideBuffers toggle must perform 0 allocs"
+    );
+}

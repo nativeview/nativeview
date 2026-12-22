@@ -418,9 +418,10 @@ fn wide_colors_format_css_color_4_and_sanitize_non_finite_channels() {
 fn web_css_calc_cascade_composed_hpad_unitless_zero_and_subgrid_auto_guard() {
     use nativeview_engine::StoreBackend;
     use nativeview_store::{ChangeSet, NodeId, NodeStore, RowPatch};
-    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+    use nativeview_tables::media::MediaQuery;
+    use nativeview_tables::rules::{StyleRule, StyleRules};
     use nativeview_tables::tables::{
-        calc_field, CalcExpr, CalcOp, CalcTable, GridLayout, Layout, Responsive, ResponsiveRules,
+        calc_field, CalcExpr, CalcOp, CalcTable, GridLayout, Layout, Responsive,
         register_core_tables,
     };
 
@@ -479,11 +480,11 @@ fn web_css_calc_cascade_composed_hpad_unitless_zero_and_subgrid_auto_guard() {
         md_patch.set(Layout::HEIGHT, Length::calc(calc_field::HEIGHT));
         md_patch.set_res_id(Layout::CALC_EXPRS, md_id);
 
-        let rules = ResponsiveRules::new(vec![
-            ResponsiveRule::new(MediaQuery::min_width(640), sm_patch),
-            ResponsiveRule::new(MediaQuery::min_width(768), md_patch),
+        let rules = StyleRules::new(vec![
+            StyleRule::media(MediaQuery::min_width(640), sm_patch),
+            StyleRule::media(MediaQuery::min_width(768), md_patch),
         ]);
-        scope.tx().edit::<Responsive>(node).rules(Some(&rules));
+        scope.tx().edit::<Responsive>(node).style_rules(Some(&rules));
     });
     tx.commit_into(&mut changes);
 
