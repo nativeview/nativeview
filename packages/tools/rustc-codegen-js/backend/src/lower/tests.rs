@@ -423,9 +423,9 @@ fn linear_slice_to_ptr_ptr_and_dual_slot_str_ref_lower_without_handle_corruption
     let mut zombies = Vec::new();
     let stmt = super::lower_fn("test_ptr_and_str", &ir_fn, &types, &bs, &mut pool, &mut zombies);
     let js = render(&[stmt]);
-    assert!(js.contains("p=__rt.ptr_off(s)"), "got: {js}");
+    assert!(js.contains("__rt.ptr_off(s)"), "got: {js}");
     assert!(!js.contains("from_handle"), "got: {js}");
-    assert!(js.contains("__rt.lin_slot($t0,\"str\")"), "got: {js}");
+    assert!(js.contains("__rt.lin_slot(r,\"str\")"), "got: {js}");
 }
 
 #[test]

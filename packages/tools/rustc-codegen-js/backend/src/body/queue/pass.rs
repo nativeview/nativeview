@@ -2,9 +2,6 @@
 
 use super::*;
 
-/// A region tree with the queue's statement lists in it.
-type Tree<'tcx> = JsFlow<'tcx>;
-
 /// Empties the queue into the output, in order.
 fn flush_all(queue: &mut Vec<Entry>, out: &mut Vec<Stmt>) {
     for entry in queue.drain(..) {
@@ -13,7 +10,7 @@ fn flush_all(queue: &mut Vec<Entry>, out: &mut Vec<Stmt>) {
 }
 
 /// Unnests sequences, so that one walk sees every region that runs in textual order.
-fn flatten<'tcx>(region: Tree<'tcx>, out: &mut Vec<Tree<'tcx>>) {
+fn flatten<C>(region: Flow<Vec<Stmt>, C>, out: &mut Vec<Flow<Vec<Stmt>, C>>) {
     match region {
         Flow::Seq(children) => {
             for child in children {
@@ -25,7 +22,7 @@ fn flatten<'tcx>(region: Tree<'tcx>, out: &mut Vec<Tree<'tcx>>) {
 }
 
 /// Moves the statements collected so far into a block region.
-fn close<'tcx>(out: &mut Vec<Tree<'tcx>>, stmts: &mut Vec<Stmt>) {
+fn close<C>(out: &mut Vec<Flow<Vec<Stmt>, C>>, stmts: &mut Vec<Stmt>) {
     if !stmts.is_empty() {
         out.push(Flow::Block(std::mem::take(stmts)));
     }
@@ -53,20 +50,20 @@ fn take_assignment(stmts: &mut Vec<Stmt>, name: &str) -> Option<Expr> {
     }
 }
 
-impl Queuer<'_> {
+impl Queuer {
     /// Rewrites one region and everything under it.
     ///
     /// A `Seq` is the only place a queued entry can outlive the statement that produced it: its
     /// children run one after another with nothing between them, so the region tree's order *is*
     /// textual order and an assignment at the end of one block can reach a read in the next. Every
     /// other region is a boundary, and the queue is emptied at it.
-    pub(super) fn region<'tcx>(&self, region: Tree<'tcx>, top: bool) -> Tree<'tcx> {
+    pub(super) fn region<C: ScrutExpr>(&self, region: Flow<Vec<Stmt>, C>, top: bool) -> Flow<Vec<Stmt>, C> {
         let mut children = Vec::new();
         flatten(region, &mut children);
 
         let mut queue: Vec<Entry> = Vec::new();
         let mut stmts: Vec<Stmt> = Vec::new();
-        let mut out: Vec<Tree<'tcx>> = Vec::new();
+        let mut out: Vec<Flow<Vec<Stmt>, C>> = Vec::new();
 
         for child in children {
             match child {
@@ -78,7 +75,7 @@ impl Queuer<'_> {
                 }
                 Flow::LetTmp { tmp, mut value } => {
                     let name = crate::body::emit::tmp_name(tmp);
-                    self.assignment(&mut value.value, &name, &mut queue, &mut stmts);
+                    self.assignment(value.expr_mut(), &name, &mut queue, &mut stmts);
                     close(&mut out, &mut stmts);
                     out.push(Flow::LetTmp { tmp, value });
                 }
@@ -117,16 +114,21 @@ impl Queuer<'_> {
                 // thing emitted, becomes the value of the `return` instead.
                 Flow::Return => {
                     flush_all(&mut queue, &mut stmts);
-                    let value = if self.unit_return {
-                        None
-                    } else if self.ret_boxed {
-                        Some(self.ret_read.clone())
+                    if self.rewrite_return {
+                        let value = if self.unit_return {
+                            None
+                        } else if self.ret_boxed {
+                            Some(self.ret_read.clone())
+                        } else {
+                            Some(take_assignment(&mut stmts, &self.ret).unwrap_or_else(|| {
+                                jsast::id(self.ret.clone())
+                            }))
+                        };
+                        stmts.push(Stmt::Return(value));
                     } else {
-                        Some(take_assignment(&mut stmts, &self.ret).unwrap_or_else(|| {
-                            jsast::id(self.ret.clone())
-                        }))
-                    };
-                    stmts.push(Stmt::Return(value));
+                        close(&mut out, &mut stmts);
+                        out.push(Flow::Return);
+                    }
                 }
                 Flow::Labeled { label, body } => {
                     flush_all(&mut queue, &mut stmts);
@@ -241,28 +243,26 @@ impl Queuer<'_> {
         queue: &mut Vec<Entry>,
         out: &mut Vec<Stmt>,
     ) {
-        if let Some(local) = self.local(&name) {
-            if self.uses.inlinable(local) && self.reads(&name) == 1 {
-                queue.push(Entry { name, value, purity });
-                return;
+        if self.inlinable.contains(&name) && self.reads(&name) == 1 {
+            queue.push(Entry { name, value, purity });
+            return;
+        }
+        // Nothing reads the target, so only what the right hand side *does* is left.
+        if self.dead.contains(&name) && self.reads(&name) == 0 {
+            if purity == Purity::Effect {
+                out.push(jsast::expr_stmt(value));
             }
-            // Nothing reads the target, so only what the right hand side *does* is left.
-            if self.uses.dead(local, self.unit_return) && self.reads(&name) == 0 {
-                if purity == Purity::Effect {
-                    out.push(jsast::expr_stmt(value));
-                }
-                return;
-            }
-            // `js-scoped-lets`: a name assigned once, at the outermost level of the body, can be
-            // declared where it is assigned instead of in the prelude. Only the outermost level:
-            // everything below is a branch, a loop body or a `switch` case, and the cases of one
-            // `switch` share a block scope, so a declaration in one would collide with the same
-            // declaration in another. Reading it before the declaration would be reading it before
-            // its only assignment, which MIR does not produce.
-            if self.scoped && top && self.uses.constant(local) {
-                out.push(jsast::const_(name, value));
-                return;
-            }
+            return;
+        }
+        // `js-scoped-lets`: a name assigned once, at the outermost level of the body, can be
+        // declared where it is assigned instead of in the prelude. Only the outermost level:
+        // everything below is a branch, a loop body or a `switch` case, and the cases of one
+        // `switch` share a block scope, so a declaration in one would collide with the same
+        // declaration in another. Reading it before the declaration would be reading it before
+        // its only assignment, which MIR does not produce.
+        if self.scoped && top && self.constant.contains(&name) {
+            out.push(jsast::const_(name, value));
+            return;
         }
         out.push(jsast::assign_stmt(jsast::id(name), value));
     }
@@ -270,16 +270,16 @@ impl Queuer<'_> {
     /// The value an `If` or `Switch` branches on, with the queue folded into it.
     /// The caller flushes what is left immediately afterwards, so nothing has to be flushed here:
     /// every entry that stays behind is emitted before the branch either way.
-    pub(super) fn scrutinee<'tcx>(
+    pub(super) fn scrutinee<C: ScrutExpr>(
         &self,
-        scrut: Scrut<Scrutinee<'tcx>>,
+        scrut: Scrut<C>,
         queue: &mut Vec<Entry>,
-    ) -> Scrut<Scrutinee<'tcx>> {
+    ) -> Scrut<C> {
         match scrut {
             Scrut::Payload(mut scrutinee) => {
                 let once =
-                    self.substitutable(queue, |entry| count_in_expr(&scrutinee.value, entry));
-                self.substitute(&mut scrutinee.value, queue, &once);
+                    self.substitutable(queue, |entry| count_in_expr(scrutinee.expr(), entry));
+                self.substitute(scrutinee.expr_mut(), queue, &once);
                 Scrut::Payload(scrutinee)
             }
             Scrut::Tmp(tmp) => Scrut::Tmp(tmp),

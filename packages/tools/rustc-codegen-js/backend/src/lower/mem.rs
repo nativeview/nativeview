@@ -26,13 +26,22 @@ pub(super) fn is_linear_aggregate(types: &TypeTable, byte_set: &ByteSet, ty: Typ
     }
 }
 
-/// Adds a constant byte offset to a linear address expression.
+/// Adds a constant byte offset to a linear address expression, folding nested constant adds.
 pub(super) fn addr_offset(base: Expr, offset: u32) -> Expr {
     if offset == 0 {
-        base
-    } else {
-        jsast::binary(BinOp::Add, base, jsast::num(offset as f64))
+        return base;
     }
+    if let Expr::Binary(BinOp::Add, inner, rhs) = base {
+        if let Expr::Num(prev) = *rhs {
+            return jsast::binary(BinOp::Add, *inner, jsast::num(prev + f64::from(offset)));
+        }
+        return jsast::binary(
+            BinOp::Add,
+            jsast::binary(BinOp::Add, *inner, *rhs),
+            jsast::num(f64::from(offset)),
+        );
+    }
+    jsast::binary(BinOp::Add, base, jsast::num(f64::from(offset)))
 }
 
 /// Reads a value of `ty` from linear memory at `addr`.

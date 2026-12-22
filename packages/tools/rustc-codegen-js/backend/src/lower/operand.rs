@@ -444,12 +444,17 @@ pub(super) fn elem_type(types: &TypeTable, ty: TypeId) -> Option<TypeId> {
 }
 
 pub(super) fn mask_int(types: &TypeTable, ty: TypeId, expr: Expr) -> Expr {
-    let Some(TypeInfo { kind: TypeKind::Scalar(ScalarKind::Int { bits, signed }), .. }) =
-        types.get(ty)
-    else {
+    let Some(TypeInfo { kind: TypeKind::Scalar(scalar), .. }) = types.get(ty) else {
         return expr;
     };
-    match (*bits, *signed) {
+    mask_scalar(*scalar, expr)
+}
+
+pub(super) fn mask_scalar(scalar: ScalarKind, expr: Expr) -> Expr {
+    let ScalarKind::Int { bits, signed } = scalar else {
+        return expr;
+    };
+    match (bits, signed) {
         (8, false) => jsast::binary(BinOp::BitAnd, expr, jsast::num(0xff)),
         (16, false) => jsast::binary(BinOp::BitAnd, expr, jsast::num(0xffff)),
         (32, false) => jsast::binary(BinOp::UShr, expr, jsast::num(0)),
@@ -469,7 +474,7 @@ pub(super) fn mask_int(types: &TypeTable, ty: TypeId, expr: Expr) -> Expr {
             jsast::method_call(
                 jsast::id("BigInt"),
                 fn_name,
-                vec![jsast::num(f64::from(*bits)), expr],
+                vec![jsast::num(f64::from(bits)), expr],
             )
         }
         _ => expr,

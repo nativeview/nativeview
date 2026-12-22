@@ -12,8 +12,8 @@ use super::*;
 /// Positions that are evaluated conditionally — the arms of a `?:`, the right operand of `&&`,
 /// the body of an arrow — are walked for their purity but never substituted into: an expression
 /// moved there might not run at all, or might run more than once.
-pub(super) struct Subst<'a, 'b> {
-    pub(super) queuer: &'a Queuer<'b>,
+pub(super) struct Subst<'a> {
+    pub(super) queuer: &'a Queuer,
     pub(super) queue: &'a mut Vec<Entry>,
     /// The names that occur exactly once in the statement, and so may be substituted.
     pub(super) once: &'a HashSet<String>,
@@ -21,7 +21,7 @@ pub(super) struct Subst<'a, 'b> {
     pub(super) seen: Purity,
 }
 
-impl Subst<'_, '_> {
+impl Subst<'_> {
     pub(super) fn expr(&mut self, expr: &mut Expr) {
         match expr {
             Expr::Ident(name) => {
@@ -33,6 +33,9 @@ impl Subst<'_, '_> {
             }
             Expr::Member(object, name) => {
                 if pure_global(object) {
+                    if is_mutable_rt_member(object, name) {
+                        self.saw(Purity::Read);
+                    }
                     return;
                 }
                 self.expr(object);

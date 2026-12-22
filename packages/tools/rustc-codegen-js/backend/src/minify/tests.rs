@@ -319,3 +319,18 @@ fn item_renames_never_collide_with_existing_dollar_locals() {
         );
     }
 }
+
+#[test]
+fn shorten_locals_preserves_rest_spread_prefix() {
+    let mut decl = jsast::function(
+        "wrap$h0",
+        vec!["x".into()],
+        vec![jsast::ret(jsast::arrow(
+            vec!["...$a".into()],
+            jsast::call(jsast::id("target$h0"), vec![jsast::id("x"), jsast::id("...$a")]),
+        ))],
+    );
+    shorten_locals_in(&mut decl);
+    let compact = jsast::stmt_to_string_styled(&decl, jsast::Style::Compact);
+    assert_eq!(compact, "function wrap$h0(a){return(...b)=>target$h0(a,...b)}");
+}

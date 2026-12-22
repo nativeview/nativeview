@@ -4,7 +4,8 @@
 //! Only reachable items that touch at least one type in `ByteSet` are re-lowered here; pure
 //! Object-model items keep the JS emitted during `codegen_crate` unchanged.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 
 use crate::classify::ByteSet;
 use crate::ir::body::*;
@@ -12,8 +13,10 @@ use crate::ir::{TypeId, TypeKind, TypeTable};
 use crate::item::{FlatZombie, LinkItem};
 use crate::jsast::{self, BinOp, Expr, Stmt};
 
+mod aggregate;
 mod call;
 mod cast;
+mod cfg;
 mod const_decode;
 mod expr;
 mod intrinsics;
@@ -24,10 +27,11 @@ mod place;
 #[cfg(test)]
 mod tests;
 mod touch;
+mod transmute;
 
 pub(crate) use lin_static::LinStaticPool;
 pub(crate) use touch::{collect_chunk_cast_seeds, touches_byte_set};
-use mem::{is_linear_aggregate, load_linear, store_linear};
+use mem::{is_linear_aggregate, store_linear};
 
 /// Re-lowers `item` at link time with hybrid Object + Linear Memory codegen.
 pub(crate) fn lower_item(
@@ -38,7 +42,7 @@ pub(crate) fn lower_item(
 ) {
     let Some(ir) = item.ir.clone() else { return };
     let mut zombies = Vec::new();
-    let decl = match ir {
+    let mut decl = match ir {
         IrItem::Fn(ref ir_fn) => {
             lower_fn(item.name.as_str(), ir_fn, types, byte_set, lin_statics, &mut zombies)
         }
@@ -46,7 +50,18 @@ pub(crate) fn lower_item(
             lower_static(item.name.as_str(), ir_static, types, byte_set, &mut zombies)
         }
     };
+    // Collect item references BEFORE local renaming so a minified local name can never
+    // spuriously match a short `#[no_mangle]` item name in `table`.
+    item.refs.clear();
+    jsast::visit_idents(&decl, &mut |ident| {
+        if ident != item.name.as_str() {
+            item.refs.insert(crate::item::JsName::new(ident.to_owned()));
+        }
+    });
     let opts = crate::opts::get();
+    if opts.minify {
+        crate::minify::shorten_locals_in(&mut decl);
+    }
     let style = if opts.minify { jsast::Style::Compact } else { jsast::Style::Readable };
     let mut program = Vec::new();
     if opts.comments {
@@ -54,15 +69,6 @@ pub(crate) fn lower_item(
     }
     program.push(decl);
     item.js = jsast::program_to_string_styled(&program, style);
-    // Refresh refs from the newly lowered declaration.
-    item.refs.clear();
-    for stmt in &program {
-        jsast::visit_idents(stmt, &mut |ident| {
-            if ident != item.name.as_str() {
-                item.refs.insert(crate::item::JsName::new(ident.to_owned()));
-            }
-        });
-    }
     item.zombies = zombies;
 }
 
@@ -122,8 +128,9 @@ pub(super) struct LowerCx<'a> {
     pub(super) lin_statics: RefCell<&'a mut LinStaticPool>,
     pub(super) zombies: RefCell<Vec<FlatZombie>>,
     pub(super) temps: RefCell<Vec<String>>,
-    /// Whether this function saves and restores `__rt.sp` around its body.
-    pub(super) has_sp_frame: bool,
+    /// Set when any reachable call invokes a function returning a linear aggregate (which
+    /// allocates its return place on this caller's linear stack frame).
+    pub(super) calls_lin_agg_ret: Cell<bool>,
 }
 
 impl<'a> LowerCx<'a> {
@@ -135,10 +142,15 @@ impl<'a> LowerCx<'a> {
     }
 
     pub(super) fn temp(&self, value: Expr) -> (Stmt, Expr) {
+        let name = self.fresh_temp_name();
+        (jsast::assign_stmt(jsast::id(name.clone()), value), jsast::id(name))
+    }
+
+    pub(super) fn fresh_temp_name(&self) -> String {
         let mut temps = self.temps.borrow_mut();
         let name = format!("$t{}", temps.len());
         temps.push(name.clone());
-        (jsast::assign_stmt(jsast::id(name.clone()), value), jsast::id(name))
+        name
     }
 
     pub(super) fn local_info(&self, idx: u32) -> &IrLocal {
@@ -177,6 +189,16 @@ impl<'a> LowerCx<'a> {
     }
 }
 
+fn mentioned_names(body: &[Stmt]) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for stmt in body {
+        jsast::visit_idents(stmt, &mut |name| {
+            names.insert(name.to_owned());
+        });
+    }
+    names
+}
+
 fn lower_fn(
     name: &str,
     ir_fn: &IrFn,
@@ -190,14 +212,6 @@ fn lower_fn(
         .first()
         .is_some_and(|ret| is_linear_aggregate(types, byte_set, ret.ty));
 
-    let any_inner_linear = ir_fn.locals.iter().enumerate().skip(1).any(|(_, l)| {
-        is_linear_aggregate(types, byte_set, l.ty)
-            || (l.bare_borrowed && byte_set.contains(l.ty))
-    });
-    let has_sp_frame = any_inner_linear
-        || ret_is_lin_agg
-        || lin_static::has_const_lin_agg_call_arg(ir_fn, types, byte_set);
-
     let cx = LowerCx {
         types,
         byte_set,
@@ -205,7 +219,7 @@ fn lower_fn(
         lin_statics: RefCell::new(lin_statics),
         zombies: RefCell::new(Vec::new()),
         temps: RefCell::new(Vec::new()),
-        has_sp_frame,
+        calls_lin_agg_ret: Cell::new(false),
     };
 
     let mut params = Vec::new();
@@ -222,50 +236,83 @@ fn lower_fn(
         params.push("$caller".to_owned());
     }
 
-    let body_stmts = lower_blocks(&cx);
+    let (body_stmts, structure_temps, has_sp_frame) = cfg::lower_body(&cx);
+    let mentioned = mentioned_names(&body_stmts);
 
-    let mut prelude = Vec::new();
-    // Allocate return place `_0` BEFORE saving `$sp` so `_0` survives `sp_restore($sp)` into
-    // the caller's stack frame (zero-copy return of byte-backed aggregates).
-    if let Some(ret) = ir_fn.locals.first() {
+    // Build one collapsed `let ...;` declaration list preserving exact evaluation order:
+    //   1. return aggregate `_0` (allocated BEFORE `$sp` so it survives `sp_restore($sp)`)
+    //   2. `$sp = __rt.sp` (only when the frame moves `sp` after saving)
+    //   3. remaining live locals & temps
+    let mut decls: Vec<(String, Option<Expr>)> = Vec::new();
+    let mut declared_set: HashSet<String> = HashSet::new();
+    let mut prelude_stmts: Vec<Stmt> = Vec::new();
+
+    if let Some(ret) = ir_fn.locals.first()
+        && mentioned.contains(&ret.name)
+    {
         if ret_is_lin_agg {
             let size = cx.type_size(ret.ty).max(1);
             let align = cx.type_align(ret.ty);
-            prelude.push(jsast::let_(
+            declared_set.insert(ret.name.clone());
+            decls.push((
                 ret.name.clone(),
-                jsast::rt_call("sp_alloc", vec![jsast::num(size as f64), jsast::num(align as f64)]),
+                Some(jsast::rt_call(
+                    "sp_alloc",
+                    vec![jsast::num(size as f64), jsast::num(align as f64)],
+                )),
             ));
-        } else if cx.is_js_boxed(0) {
-            prelude.push(jsast::let_(ret.name.clone(), jsast::array(Vec::new())));
-        } else {
-            prelude.push(Stmt::Let(ret.name.clone(), None));
+        } else if !cx.is_linear_local(0) {
+            declared_set.insert(ret.name.clone());
+            let init = cx.is_js_boxed(0).then(|| jsast::array(Vec::new()));
+            decls.push((ret.name.clone(), init));
         }
     }
 
     if has_sp_frame {
-        prelude.push(jsast::let_("$sp", jsast::member(jsast::id("__rt"), "sp")));
+        declared_set.insert("$sp".to_owned());
+        decls.push(("$sp".to_owned(), Some(jsast::member(jsast::id("__rt"), "sp"))));
     }
 
-    // Declare remaining locals and initialize linear/boxed parameters.
+    if let Some(ret) = ir_fn.locals.first()
+        && !ret_is_lin_agg
+        && cx.is_linear_local(0)
+        && mentioned.contains(&ret.name)
+    {
+        let size = cx.type_size(ret.ty).max(1);
+        let align = cx.type_align(ret.ty);
+        declared_set.insert(ret.name.clone());
+        decls.push((
+            ret.name.clone(),
+            Some(jsast::rt_call(
+                "sp_alloc",
+                vec![jsast::num(size as f64), jsast::num(align as f64)],
+            )),
+        ));
+    }
+
     for (idx, local) in ir_fn.locals.iter().enumerate().skip(1) {
         let idx = idx as u32;
+        if !mentioned.contains(&local.name) {
+            continue;
+        }
         if local.is_param {
             if let Some(arity) = local.spread_arity {
                 if cx.is_linear_local(idx) {
                     let size = cx.type_size(local.ty).max(1);
                     let align = cx.type_align(local.ty);
-                    prelude.push(jsast::let_(
+                    declared_set.insert(local.name.clone());
+                    decls.push((
                         local.name.clone(),
-                        jsast::rt_call(
+                        Some(jsast::rt_call(
                             "sp_alloc",
                             vec![jsast::num(size as f64), jsast::num(align as f64)],
-                        ),
+                        )),
                     ));
                     if let Some(TypeKind::Tuple { fields }) =
                         types.get(local.ty).map(|i| &i.kind)
                     {
                         for (i, f) in fields.iter().enumerate() {
-                            prelude.extend(store_linear(
+                            prelude_stmts.extend(store_linear(
                                 types,
                                 byte_set,
                                 f.ty,
@@ -278,29 +325,31 @@ fn lower_fn(
                     let elems = (0..arity)
                         .map(|i| jsast::id(format!("{}${i}", local.name)))
                         .collect();
-                    prelude.push(jsast::let_(local.name.clone(), jsast::array(elems)));
+                    declared_set.insert(local.name.clone());
+                    decls.push((local.name.clone(), Some(jsast::array(elems))));
                 }
             } else if cx.is_linear_local(idx) {
-                // Spill by-value linear aggregate and bare-borrowed linear scalar parameters into
-                // the callee's own stack slot so mutations cannot alias the caller's local.
+                // Spill by-value linear aggregate / bare-borrowed scalar parameter into the
+                // callee's own stack slot so mutations cannot alias the caller's local.
                 let size = cx.type_size(local.ty).max(1);
                 let align = cx.type_align(local.ty);
                 let slot = jsast::rt_call(
                     "sp_alloc",
                     vec![jsast::num(size as f64), jsast::num(align as f64)],
                 );
-                let (bind_v, v_id) = cx.temp(jsast::id(local.name.clone()));
-                prelude.push(bind_v);
-                prelude.push(jsast::assign_stmt(jsast::id(local.name.clone()), slot));
-                prelude.extend(store_linear(
+                let saved = cx.fresh_temp_name();
+                declared_set.insert(saved.clone());
+                decls.push((saved.clone(), Some(jsast::id(local.name.clone()))));
+                prelude_stmts.push(jsast::assign_stmt(jsast::id(local.name.clone()), slot));
+                prelude_stmts.extend(store_linear(
                     types,
                     byte_set,
                     local.ty,
                     jsast::id(local.name.clone()),
-                    v_id,
+                    jsast::id(saved),
                 ));
             } else if cx.is_js_boxed(idx) {
-                prelude.push(jsast::assign_stmt(
+                prelude_stmts.push(jsast::assign_stmt(
                     jsast::id(local.name.clone()),
                     jsast::array(vec![jsast::id(local.name.clone())]),
                 ));
@@ -308,52 +357,43 @@ fn lower_fn(
         } else if cx.is_linear_local(idx) {
             let size = cx.type_size(local.ty).max(1);
             let align = cx.type_align(local.ty);
-            prelude.push(jsast::let_(
+            declared_set.insert(local.name.clone());
+            decls.push((
                 local.name.clone(),
-                jsast::rt_call("sp_alloc", vec![jsast::num(size as f64), jsast::num(align as f64)]),
+                Some(jsast::rt_call(
+                    "sp_alloc",
+                    vec![jsast::num(size as f64), jsast::num(align as f64)],
+                )),
             ));
-        } else if cx.is_js_boxed(idx) {
-            prelude.push(jsast::let_(local.name.clone(), jsast::array(Vec::new())));
         } else {
-            prelude.push(Stmt::Let(local.name.clone(), None));
+            declared_set.insert(local.name.clone());
+            let init = cx.is_js_boxed(idx).then(|| jsast::array(Vec::new()));
+            decls.push((local.name.clone(), init));
         }
     }
 
-    let mut stmts = Vec::with_capacity(cx.temps.borrow().len() + prelude.len() + body_stmts.len());
     for temp in cx.temps.borrow().iter() {
-        stmts.push(Stmt::Let(temp.clone(), None));
+        if mentioned.contains(temp) && declared_set.insert(temp.clone()) {
+            decls.push((temp.clone(), None));
+        }
     }
-    stmts.extend(prelude);
+    for temp in structure_temps {
+        if mentioned.contains(&temp) && declared_set.insert(temp.clone()) {
+            decls.push((temp, None));
+        }
+    }
+
+    let mut stmts = Vec::with_capacity(1 + prelude_stmts.len() + body_stmts.len());
+    if !decls.is_empty() {
+        stmts.push(jsast::lets(decls));
+    }
+    stmts.extend(prelude_stmts);
     stmts.extend(body_stmts);
     zombies_out.extend(cx.zombies.into_inner());
     jsast::function(name, params, stmts)
 }
 
-/// Lowers the function's basic blocks. Single-block bodies emit straight-line statements;
-/// multi-block bodies emit a clean `switch ($bb)` dispatch loop.
-fn lower_blocks(cx: &LowerCx<'_>) -> Vec<Stmt> {
-    if cx.ir_fn.blocks.is_empty() {
-        return Vec::new();
-    }
-    if cx.ir_fn.blocks.len() == 1 {
-        let mut out = lower_block_stmts(cx, &cx.ir_fn.blocks[0]);
-        out.extend(lower_term(cx, &cx.ir_fn.blocks[0].term, false));
-        return out;
-    }
-
-    let mut cases = Vec::with_capacity(cx.ir_fn.blocks.len());
-    for (idx, block) in cx.ir_fn.blocks.iter().enumerate() {
-        let mut stmts = lower_block_stmts(cx, block);
-        stmts.extend(lower_term(cx, &block.term, true));
-        cases.push(jsast::case(vec![jsast::num(idx as f64)], stmts));
-    }
-    vec![
-        jsast::let_("$bb", jsast::num(0)),
-        jsast::while_(jsast::boolean(true), vec![jsast::switch(jsast::id("$bb"), cases)]),
-    ]
-}
-
-fn lower_block_stmts(cx: &LowerCx<'_>, block: &IrBlock) -> Vec<Stmt> {
+pub(super) fn lower_block_stmts(cx: &LowerCx<'_>, block: &IrBlock) -> Vec<Stmt> {
     let mut out = Vec::new();
     for stmt in &block.stmts {
         match stmt {
@@ -363,7 +403,22 @@ fn lower_block_stmts(cx: &LowerCx<'_>, block: &IrBlock) -> Vec<Stmt> {
                     let (mut pre, resolved, _) = place::resolve_place(cx, place);
                     if let place::ResolvedPlace::Linear { addr, .. } = resolved {
                         out.append(&mut pre);
-                        out.extend(expr::fill_linear_repeat(cx, addr, operand, *elem_ty, *count));
+                        out.extend(aggregate::fill_linear_repeat(
+                            cx, addr, operand, *elem_ty, *count,
+                        ));
+                        continue;
+                    }
+                }
+                if let IrRvalue::Aggregate { kind, operands, ty } = rvalue
+                    && is_linear_aggregate(cx.types, cx.byte_set, *ty)
+                    && can_init_aggregate_in_place(cx, place, operands)
+                {
+                    let (mut pre, resolved, _) = place::resolve_place(cx, place);
+                    if let place::ResolvedPlace::Linear { addr, .. } = resolved {
+                        out.append(&mut pre);
+                        out.extend(aggregate::store_linear_aggregate(
+                            cx, addr, kind, operands, *ty,
+                        ));
                         continue;
                     }
                 }
@@ -415,157 +470,33 @@ fn lower_block_stmts(cx: &LowerCx<'_>, block: &IrBlock) -> Vec<Stmt> {
     out
 }
 
-fn lower_term(cx: &LowerCx<'_>, term: &IrTerm, in_switch: bool) -> Vec<Stmt> {
-    let jump = |target: u32| -> Vec<Stmt> {
-        if in_switch {
-            vec![
-                jsast::assign_stmt(jsast::id("$bb"), jsast::num(target as f64)),
-                Stmt::Continue(None),
-            ]
-        } else {
-            Vec::new()
+/// Whether `place = Aggregate(operands)` can initialize `place`'s linear slot directly without
+/// risking aliasing any operand or re-evaluating a dynamic address expression.
+fn can_init_aggregate_in_place(
+    cx: &LowerCx<'_>,
+    place: &IrPlace,
+    operands: &[IrOperand],
+) -> bool {
+    if place.projections.iter().any(|p| {
+        matches!(p, IrPlaceElem::Deref | IrPlaceElem::Index { .. } | IrPlaceElem::Subslice { .. })
+    }) {
+        return false;
+    }
+    let dst_local = place.local;
+    let dst_borrowed = cx.local_info(dst_local).bare_borrowed;
+    for op in operands {
+        let (IrOperand::Copy(p) | IrOperand::Move(p)) = op else { continue };
+        if p.local == dst_local {
+            return false;
         }
-    };
-    match term {
-        IrTerm::Goto(target) => jump(*target),
-        IrTerm::Return => {
-            let mut out = Vec::new();
-            let ret_val = if cx.ir_fn.locals.is_empty() || cx.is_zst(cx.ir_fn.locals[0].ty) {
-                None
-            } else if cx.is_linear_local(0) {
-                let ty = cx.ir_fn.locals[0].ty;
-                Some(load_linear(cx.types, cx.byte_set, ty, jsast::id(cx.local_name(0))))
-            } else if cx.is_js_boxed(0) {
-                Some(jsast::index(jsast::id(cx.local_name(0)), jsast::num(0)))
-            } else {
-                Some(jsast::id(cx.local_name(0)))
-            };
-            if cx.has_sp_frame {
-                if let Some(val) = ret_val {
-                    let (bind, tmp) = cx.temp(val);
-                    out.push(bind);
-                    out.push(jsast::expr_stmt(jsast::rt_call(
-                        "sp_restore",
-                        vec![jsast::id("$sp")],
-                    )));
-                    out.push(jsast::ret(tmp));
-                } else {
-                    out.push(jsast::expr_stmt(jsast::rt_call(
-                        "sp_restore",
-                        vec![jsast::id("$sp")],
-                    )));
-                    out.push(Stmt::Return(None));
-                }
-            } else if let Some(val) = ret_val {
-                out.push(jsast::ret(val));
-            } else {
-                out.push(Stmt::Return(None));
+        for elem in &p.projections {
+            if matches!(elem, IrPlaceElem::Index { local } if *local == dst_local) {
+                return false;
             }
-            out
-        }
-        IrTerm::Unreachable => {
-            vec![jsast::throw_error("rustc_codegen_js: entered unreachable code")]
-        }
-        IrTerm::SwitchInt { discr, discr_ty, targets, otherwise } => {
-            let (mut out, val) = operand::lower_operand(cx, discr);
-            let scalar = match cx.types.get(*discr_ty).map(|i| &i.kind) {
-                Some(TypeKind::Scalar(s)) => Some(*s),
-                _ => None,
-            };
-            let mut cases = Vec::with_capacity(targets.len() + 1);
-            for &(v, target) in targets {
-                let lit = match scalar {
-                    Some(crate::ir::types::ScalarKind::Bool) => jsast::boolean(v != 0),
-                    Some(crate::ir::types::ScalarKind::Int { bits, signed: true }) if bits <= 32 => {
-                        let shift = 32 - u32::from(bits);
-                        let sv = ((v as i32) << shift) >> shift;
-                        jsast::num(sv as f64)
-                    }
-                    Some(crate::ir::types::ScalarKind::Int { bits: 64, signed: true }) => {
-                        let sv = v as i64;
-                        if sv < 0 {
-                            jsast::unary(jsast::UnOp::Neg, jsast::bigint(sv.unsigned_abs()))
-                        } else {
-                            jsast::bigint(sv as u64)
-                        }
-                    }
-                    Some(crate::ir::types::ScalarKind::Int { bits: 128, signed: true }) => {
-                        let sv = v as i128;
-                        if sv < 0 {
-                            jsast::unary(jsast::UnOp::Neg, jsast::bigint(sv.unsigned_abs()))
-                        } else {
-                            jsast::bigint(sv as u128)
-                        }
-                    }
-                    Some(crate::ir::types::ScalarKind::Int { bits, signed: false }) if bits > 32 => {
-                        jsast::bigint(v)
-                    }
-                    _ => jsast::num((v as u32) as f64),
-                };
-                cases.push(jsast::case(vec![lit], jump(target)));
+            if dst_borrowed && matches!(elem, IrPlaceElem::Deref) {
+                return false;
             }
-            cases.push(jsast::default_case(jump(*otherwise)));
-            out.push(jsast::switch(val, cases));
-            out
-        }
-        IrTerm::Drop { place, ty, drop_fn, is_dyn, target } => {
-            let mut out = Vec::new();
-            if *is_dyn {
-                let (mut pre, val) = place::read_place(cx, place);
-                out.append(&mut pre);
-                let (bind, recv) = cx.temp(val);
-                out.push(bind);
-                let slot = jsast::index(jsast::member(recv.clone(), "meta"), jsast::num(0));
-                out.push(jsast::if_(
-                    jsast::binary(BinOp::StrictNe, slot.clone(), jsast::null()),
-                    vec![jsast::expr_stmt(jsast::call(
-                        slot,
-                        vec![jsast::member(recv, "ptr")],
-                    ))],
-                ));
-            } else if let Some(drop_name) = drop_fn {
-                let (mut pre, ptr) = place::addr_of_place(cx, place, false);
-                out.append(&mut pre);
-                let _ = ty;
-                out.push(jsast::expr_stmt(jsast::call(
-                    jsast::id(drop_name.as_str()),
-                    vec![ptr],
-                )));
-            }
-            out.extend(jump(*target));
-            out
-        }
-        IrTerm::Call { callee, is_rust_call, args, dest, target, caller_loc } => {
-            let mut out = call::lower_call(
-                cx,
-                callee,
-                *is_rust_call,
-                args,
-                dest,
-                target.is_none(),
-                caller_loc.as_ref(),
-            );
-            if let Some(next) = target {
-                out.extend(jump(*next));
-            }
-            out
-        }
-        IrTerm::Assert { cond, expected, msg, target } => {
-            let (mut out, cond_e) = operand::lower_operand(cx, cond);
-            let fail_cond = if *expected {
-                jsast::unary(jsast::UnOp::Not, cond_e)
-            } else {
-                cond_e
-            };
-            out.push(jsast::if_(
-                fail_cond,
-                vec![jsast::expr_stmt(jsast::rt_call(
-                    "js_abort",
-                    vec![jsast::string(msg.clone())],
-                ))],
-            ));
-            out.extend(jump(*target));
-            out
         }
     }
+    true
 }

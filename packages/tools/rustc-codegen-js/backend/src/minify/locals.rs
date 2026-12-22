@@ -19,7 +19,7 @@ pub(crate) fn shorten_locals(items: &mut [JsItem]) {
 /// `let`s, `const`s, the parameters of the arrows in it — is one flat pool, which is both simpler
 /// than js_of_ocaml's per-scope bitsets and correct: renaming by name is a bijection over the
 /// function's identifiers, so whatever shadowing the input had, the output has exactly the same.
-pub(super) fn shorten_locals_in(decl: &mut Stmt) {
+pub(crate) fn shorten_locals_in(decl: &mut Stmt) {
     let mut collect = Collect::default();
     let own: Option<String> = match decl {
         Stmt::FunctionDecl { name, params, body } => {
@@ -128,10 +128,11 @@ pub(super) struct Collect {
 
 impl Collect {
     pub(super) fn add_param(&mut self, name: &str) {
-        if self.declared.insert(name.to_owned()) {
-            self.params.push(name.to_owned());
+        let bare = name.strip_prefix("...").unwrap_or(name);
+        if self.declared.insert(bare.to_owned()) {
+            self.params.push(bare.to_owned());
         }
-        *self.tally.entry(name.to_owned()).or_default() += 1;
+        *self.tally.entry(bare.to_owned()).or_default() += 1;
     }
 }
 
@@ -146,7 +147,8 @@ impl Visit for Collect {
     }
 
     fn used(&mut self, name: &mut String) {
-        *self.tally.entry(name.clone()).or_default() += 1;
+        let bare = name.strip_prefix("...").unwrap_or(name);
+        *self.tally.entry(bare.to_owned()).or_default() += 1;
     }
 
     fn label_declared(&mut self, name: &mut String) {
@@ -170,7 +172,11 @@ pub(super) struct Apply<'a> {
 
 impl Apply<'_> {
     pub(super) fn rename(map: &BTreeMap<String, String>, name: &mut String) {
-        if let Some(short) = map.get(name.as_str()) {
+        if let Some(bare) = name.strip_prefix("...") {
+            if let Some(short) = map.get(bare) {
+                *name = format!("...{short}");
+            }
+        } else if let Some(short) = map.get(name.as_str()) {
             name.clone_from(short);
         }
     }

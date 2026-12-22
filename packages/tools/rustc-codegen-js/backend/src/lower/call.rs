@@ -5,10 +5,10 @@ use crate::ir::{TypeId, TypeKind};
 use crate::jsast::{self, BinOp, Expr, Stmt};
 
 use super::LowerCx;
-use super::cast::lower_transmute;
 use super::mem::{addr_offset, is_linear_aggregate, load_linear, store_linear};
 use super::operand::lower_operand;
 use super::place::write_place;
+use super::transmute::lower_transmute;
 
 pub(super) fn lower_call(
     cx: &LowerCx<'_>,
