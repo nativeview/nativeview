@@ -6,7 +6,10 @@
 //! type layouts (`TypeTable`) and byte-observation seeds (`ByteSeed`) during `codegen_crate`
 //! and serializes them into its object footer.
 
+pub(crate) mod body;
 pub(crate) mod extract;
+pub(crate) mod extract_body;
 pub(crate) mod types;
 
+pub(crate) use body::IrItem;
 pub(crate) use types::{ByteSeed, TypeId, TypeInfo, TypeKind, TypeTable};

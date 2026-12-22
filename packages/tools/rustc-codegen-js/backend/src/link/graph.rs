@@ -31,6 +31,10 @@ pub(super) fn resolve(
         .flat_map(|item| item.seeds.iter().copied())
         .collect();
     let byte_set = crate::classify::classify_program(types, &reachable_seeds);
+    let _has_ir = reachable
+        .iter()
+        .filter_map(|name| table.get(name))
+        .any(|item| item.ir.is_some());
     let _ = byte_set.is_empty();
     // With chunks the same zombie would otherwise be reported twice, once here and once for the
     // chunk that reaches it. The per-chunk report is the more useful of the two: its chain names
@@ -108,6 +112,7 @@ pub(super) fn stub_missing(table: &BTreeMap<JsName, LinkItem>, reachable: &[JsNa
                     refs: Default::default(),
                     zombies: Vec::new(),
                     seeds: Vec::new(),
+                    ir: None,
                     linkage: Linkage::internal(),
                     debug_path: format!("stub for `{}`", referenced.as_str()),
                     map: ItemMap::default(),

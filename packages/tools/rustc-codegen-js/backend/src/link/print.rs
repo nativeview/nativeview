@@ -96,6 +96,7 @@ pub(super) fn shim_import() -> LinkItem {
         refs: Default::default(),
         zombies: Vec::new(),
         seeds: Vec::new(),
+        ir: None,
         linkage: Linkage {
             fixed_name: Some(SHIM_NAMESPACE.to_owned()),
             root: false,

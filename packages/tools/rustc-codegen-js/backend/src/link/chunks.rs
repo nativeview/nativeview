@@ -192,6 +192,7 @@ pub(super) fn cross_chunk_import(chunk: &str, names: &BTreeSet<&str>) -> LinkIte
         refs: Default::default(),
         zombies: Vec::new(),
         seeds: Vec::new(),
+        ir: None,
         linkage: Linkage::internal(),
         debug_path: source,
         map: ItemMap::default(),

@@ -56,7 +56,7 @@ const FOOTER_PREFIX: &str = "//# rcgjs: ";
 /// Bump it whenever the shape of [`SerItem`] or of anything it holds changes. Every rlib in a
 /// program carries a table, so a bump makes every object built by an older backend unreadable —
 /// which is the point, and why the message says how to rebuild them.
-const FORMAT_VERSION: u16 = 8;
+const FORMAT_VERSION: u16 = 9;
 
 /// A JavaScript identifier the backend owns: the name of a top level item.
 ///
@@ -215,6 +215,7 @@ pub(crate) struct JsItem {
     pub(crate) refs: BTreeSet<JsName>,
     pub(crate) zombies: Vec<Zombie>,
     pub(crate) seeds: Vec<crate::ir::ByteSeed>,
+    pub(crate) ir: Option<crate::ir::IrItem>,
     pub(crate) linkage: Linkage,
     /// The Rust def path, for comments and for `required by` chains.
     pub(crate) debug_path: String,
@@ -251,6 +252,7 @@ impl JsItem {
             refs,
             zombies,
             seeds: Vec::new(),
+            ir: None,
             linkage,
             debug_path,
             loc: None,
@@ -262,6 +264,12 @@ impl JsItem {
     /// Attaches the byte-observation seeds collected while lowering this item.
     pub(crate) fn with_seeds(mut self, seeds: Vec<crate::ir::ByteSeed>) -> JsItem {
         self.seeds = seeds;
+        self
+    }
+
+    /// Attaches the serializable link-time IR for this item.
+    pub(crate) fn with_ir(mut self, ir: crate::ir::IrItem) -> JsItem {
+        self.ir = Some(ir);
         self
     }
 

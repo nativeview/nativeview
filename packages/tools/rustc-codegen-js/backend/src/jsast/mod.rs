@@ -285,7 +285,7 @@ pub struct SwitchCase {
 /// The file is spelled as rustc spells it in a diagnostic, so `--remap-path-prefix` applies and a
 /// map does not depend on where the checkout lives. `line` is 1 based and `col` is 0 based, which
 /// is how a source map's decoded form reads; the encoder makes the line 0 based.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Loc {
     pub file: String,
     pub line: u32,

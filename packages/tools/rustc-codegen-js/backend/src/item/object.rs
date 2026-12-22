@@ -14,6 +14,7 @@ pub(crate) struct LinkItem {
     pub(crate) refs: BTreeSet<JsName>,
     pub(crate) zombies: Vec<FlatZombie>,
     pub(crate) seeds: Vec<crate::ir::ByteSeed>,
+    pub(crate) ir: Option<crate::ir::IrItem>,
     pub(crate) linkage: Linkage,
     pub(crate) debug_path: String,
     /// The source map entries for `js`, relative to its first line. Empty unless source maps were
@@ -69,6 +70,7 @@ pub(super) struct SerItem {
     pub(super) refs: Vec<String>,
     pub(super) zombies: Vec<SerZombie>,
     pub(super) seeds: Vec<crate::ir::ByteSeed>,
+    pub(super) ir: Option<crate::ir::IrItem>,
     pub(super) fixed_name: Option<String>,
     pub(super) root: bool,
     pub(super) exported: bool,
@@ -113,6 +115,7 @@ pub(crate) fn write_object(
                 })
                 .collect(),
             seeds: item.seeds.clone(),
+            ir: item.ir.clone(),
             fixed_name: item.linkage.fixed_name.clone(),
             root: item.linkage.root,
             exported: item.linkage.exported,
@@ -200,6 +203,7 @@ pub(crate) fn read_object(
             refs: entry.refs.into_iter().map(JsName::new).collect(),
             zombies,
             seeds: entry.seeds,
+            ir: entry.ir,
             linkage: Linkage {
                 fixed_name: entry.fixed_name,
                 root: entry.root,
