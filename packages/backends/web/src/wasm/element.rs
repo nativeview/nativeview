@@ -247,6 +247,11 @@ impl WebBackend {
         let dir_attr = store
             .try_row::<Layout>(id)
             .and_then(|l| crate::table_system::direction_attr(l.direction()));
+        let static_hidden = store
+            .try_row::<Layout>(id)
+            .is_some_and(|l| l.display() == nativeview_tables::tables::Display::None)
+            && !nativeview_tables::interaction::style_rules_of(store, id)
+                .is_some_and(|r| r.has_any(nativeview_tables::rules::RuleSummaryMask::AFFECTS_BOX));
         let id_scope = self.id_scope.as_deref();
         let (shadow, plugin_attrs) = self.renderer.shadow_and_plugin_attrs(id);
         let mut reapply_fallback = false;
@@ -293,6 +298,7 @@ impl WebBackend {
         attrs.set(CoreAttr::Theme, store.tokens().node_theme_attr(id));
         attrs.set(CoreAttr::Draggable, draggable.then_some("true"));
         attrs.set(CoreAttr::Dir, dir_attr);
+        attrs.set(CoreAttr::Hidden, flag(static_hidden));
         attrs.set(
             CoreAttr::AnchorName,
             resp.as_ref().filter(|r| r.has_anchor_name()).map(|r| r.anchor_name()),

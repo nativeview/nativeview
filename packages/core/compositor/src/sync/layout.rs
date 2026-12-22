@@ -301,16 +301,30 @@ impl CompositorScene {
         target: NodeId,
     ) {
         self.enqueue_dirty(target);
-        if let Some(r) = store.try_row::<nativeview_tables::tables::Responsive>(target)
-            && let Some(sr) =
-                store.resource::<nativeview_tables::rules::StyleRules>(r.style_rules())
-            && sr
-                .summary_mask()
-                .contains(nativeview_tables::rules::RuleSummaryMask::HAS_CHILD_DIVIDE)
-        {
+        let has_divide = |nid: NodeId| {
+            store
+                .try_row::<nativeview_tables::tables::Responsive>(nid)
+                .and_then(|r| {
+                    store.resource::<nativeview_tables::rules::StyleRules>(r.style_rules())
+                })
+                .is_some_and(|sr| {
+                    sr.summary_mask()
+                        .contains(nativeview_tables::rules::RuleSummaryMask::HAS_CHILD_DIVIDE)
+                })
+        };
+        if has_divide(target) {
             for &child in store.children(target) {
                 if store.is_connected(child) {
                     self.enqueue_dirty(child);
+                }
+            }
+        }
+        if let Some(parent) = store.parent(target).filter(|&p| p != target)
+            && has_divide(parent)
+        {
+            for &sib in store.children(parent) {
+                if store.is_connected(sib) {
+                    self.enqueue_dirty(sib);
                 }
             }
         }

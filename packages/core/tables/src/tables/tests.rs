@@ -53,7 +53,22 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
     assert_eq!(cs_field.effects, nativeview_abi::table::effect::PAINT);
     assert_eq!(cc_field.word, vis_field.word, "corner_curve must share word with visibility");
     assert_eq!(cs_field.word, vis_field.word, "color_scheme must share word with visibility");
-    for name in ["corner_shape", "border_style", "outline_style", "corners_logical"] {
+    let ox_field = Visual::DESC
+        .fields
+        .iter()
+        .find(|f| f.name == "overflow_x")
+        .unwrap();
+    let bs_field = Visual::DESC
+        .fields
+        .iter()
+        .find(|f| f.name == "border_style")
+        .unwrap();
+    assert_eq!(bs_field.word, ox_field.word, "border_style must share W7 with overflow_x (0 extra words)");
+    assert_eq!(
+        bs_field.effects,
+        nativeview_abi::table::effect::LAYOUT | nativeview_abi::table::effect::PAINT
+    );
+    for name in ["corner_shape", "outline_style", "corners_logical"] {
         let f = Visual::DESC.fields.iter().find(|f| f.name == name).unwrap();
         assert_eq!(f.word, vis_field.word, "{name} must share W8 with visibility (0 extra words)");
         assert_eq!(f.effects, nativeview_abi::table::effect::PAINT);

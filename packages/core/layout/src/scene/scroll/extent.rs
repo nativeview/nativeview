@@ -78,7 +78,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let (content_width, content_height) = self.scroll_content_size(store, id)?;
         let is_rtl = cascade.is_rtl(store, id);
         let bw = cascade.scalar(store, id, Visual::BORDER_WIDTH);
-        let border_width = if bw.is_finite() && bw > 0.0 { bw } else { 0.0 };
+        let bs = cascade.scalar(store, id, Visual::BORDER_STYLE);
+        let bb = cascade.effective_box_borders(store, id);
+        let [bt, br, bb_w, bl] = nativeview_tables::tables::BoxBorders::resolve_layout_widths(
+            bw,
+            bs,
+            bb.as_ref(),
+            is_rtl,
+        );
+        let border_width = (bt + bb_w).max(bl + br) * 0.5;
         let virtual_top_spacer = store
             .try_row::<Scroll>(id)
             .and_then(|s| s.virtual_top_spacer())

@@ -14,7 +14,7 @@ use nativeview_tables::transform::Transform2D;
 
 use crate::StoreLayoutEngine;
 use crate::responsive::scope::ContainerScope;
-use crate::responsive::visit_node_style_rules;
+use crate::responsive::{RuleVisitScope, visit_node_style_rules_scoped};
 
 /// Unified conditional style rule visitor for one node under a layout engine's committed
 /// environment, in deterministic cascade order.
@@ -27,6 +27,20 @@ pub trait ResponsivePatches {
         interaction: Option<&InteractionTracker>,
         f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
     );
+
+    /// Invokes `f` with active `StyleRules` restricted to `scope` (parent `divide-*` vs own).
+    fn visit_style_rules_scoped<'a>(
+        &self,
+        store: &'a NodeStore,
+        id: NodeId,
+        interaction: Option<&InteractionTracker>,
+        scope: RuleVisitScope,
+        f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
+    ) {
+        if !matches!(scope, RuleVisitScope::ParentDivideOnly) {
+            self.visit_style_rules(store, id, interaction, f);
+        }
+    }
 
     /// `id`'s `show_on` gate fails (`display: none` beating every rule, like Web's `!important`).
     fn is_show_on_hidden(&self, store: &NodeStore, id: NodeId) -> bool;
@@ -58,6 +72,18 @@ impl<L: StoreLayoutEngine + ?Sized> ResponsivePatches for L {
     }
 
     #[inline]
+    fn visit_style_rules_scoped<'a>(
+        &self,
+        store: &'a NodeStore,
+        id: NodeId,
+        interaction: Option<&InteractionTracker>,
+        scope: RuleVisitScope,
+        f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
+    ) {
+        StoreLayoutEngine::visit_style_rules_scoped(self, store, id, interaction, scope, f);
+    }
+
+    #[inline]
     fn is_show_on_hidden(&self, store: &NodeStore, id: NodeId) -> bool {
         StoreLayoutEngine::is_show_on_hidden(self, store, id)
     }
@@ -85,7 +111,19 @@ impl ResponsivePatches for NoResponsivePatches {
         interaction: Option<&InteractionTracker>,
         f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
     ) {
-        visit_node_style_rules(
+        self.visit_style_rules_scoped(store, id, interaction, RuleVisitScope::All, f);
+    }
+
+    #[inline]
+    fn visit_style_rules_scoped<'a>(
+        &self,
+        store: &'a NodeStore,
+        id: NodeId,
+        interaction: Option<&InteractionTracker>,
+        scope: RuleVisitScope,
+        f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
+    ) {
+        visit_node_style_rules_scoped(
             store,
             id,
             None,
@@ -93,6 +131,7 @@ impl ResponsivePatches for NoResponsivePatches {
             None,
             interaction,
             RuleSummaryMask::NONE,
+            scope,
             f,
         );
     }

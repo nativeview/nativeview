@@ -565,20 +565,13 @@ fn hot_token_resolution_cache_hit_and_packed_apply_are_zero_alloc() {
     const CUSTOM_L: TokenId = TokenId::of("perf.custom_len");
 
     let theme = ThemeValues::light().with_override(
-        &ThemeOverride::new()
-            .custom_color(CUSTOM_C, ColorRgba::rgb(42, 84, 126))
-            .custom_length(CUSTOM_L, 200.0),
+        &ThemeOverride::new().custom_color(CUSTOM_C, ColorRgba::rgb(42, 84, 126)).custom_length(CUSTOM_L, 200.0),
     );
     let env = StyleEnv {
-        platform: PlatformKind::Ios,
-        safe_insets: [44.0, 0.0, 34.0, 0.0],
-        keyboard_bottom: 260.0,
-        dpr: 2.0,
-        text_scale: 1.1,
-        density_scale: 1.0,
+        platform: PlatformKind::Ios, safe_insets: [44.0, 0.0, 34.0, 0.0],
+        keyboard_bottom: 260.0, dpr: 2.0, text_scale: 1.1, density_scale: 1.0,
         ..StyleEnv::default()
     };
-
     let color_exprs = [
         ColorExpr::Base(ColorRef::Fixed(ColorRgba::WHITE)),
         ColorExpr::Base(ColorRef::Semantic(SemanticColor::Primary)),
@@ -590,15 +583,10 @@ fn hot_token_resolution_cache_hit_and_packed_apply_are_zero_alloc() {
         ColorRef::Semantic(SemanticColor::Primary).lighten(0.08),
     ];
     let length_exprs = [
-        LengthExpr::Px(12.0),
-        LengthExpr::Pct(50.0),
-        LengthExpr::Rem(1.25),
-        LengthExpr::SpaceStep(4.0),
-        LengthExpr::Radius(SemanticRadius::Lg),
-        LengthExpr::TextSize(SemanticTextSize::Base),
-        LengthExpr::SafeArea(SafeAreaEdge::Top),
-        LengthExpr::KeyboardBottom,
-        LengthExpr::Hairline,
+        LengthExpr::Px(12.0), LengthExpr::Pct(50.0), LengthExpr::Rem(1.25),
+        LengthExpr::SpaceStep(4.0), LengthExpr::Radius(SemanticRadius::Lg),
+        LengthExpr::TextSize(SemanticTextSize::Base), LengthExpr::SafeArea(SafeAreaEdge::Top),
+        LengthExpr::KeyboardBottom, LengthExpr::Hairline,
         LengthExpr::Custom { id: CUSTOM_L, fallback_px: 16.0 },
         LengthExpr::CalcAdd { base_safe: SafeAreaEdge::Bottom, offset_px: 8.0 },
     ];

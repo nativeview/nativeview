@@ -82,6 +82,61 @@ pub(crate) fn env_hash(media_signature: u64, container_chain: u64) -> u64 {
 /// `(layer_rank, cascade_sub_order, decl_order)` order with zero heap allocations for `<= 16`
 /// matching rules.
 ///
+/// Selects which rule origin(s) [`visit_node_style_rules_scoped`] emits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleVisitScope {
+    /// Parent `CHILDREN_NOT_FIRST` (`divide-*`) rules followed by the node's own rules.
+    All,
+    /// Only parent `CHILDREN_NOT_FIRST` (`divide-*`) rules targeting this node.
+    ParentDivideOnly,
+    /// Only the node's own `StyleRules` (excluding parent `divide-*`).
+    OwnOnly,
+}
+
+/// Resolves inherited `Direction::Rtl` accounting for `@media` / `@container` / state `StyleRules`
+/// patching `Layout::DIRECTION` on `id` or its ancestors. Zero allocations.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_responsive_is_rtl(
+    store: &NodeStore,
+    id: NodeId,
+    media_env: Option<&MediaEnv>,
+    container_scope: ContainerScope,
+    container_records: Option<&GenSlots<ContainerRecord>>,
+    interaction: Option<&InteractionTracker>,
+) -> bool {
+    let mut cur = Some(id);
+    for _ in 0..crate::MAX_TREE_DEPTH {
+        let Some(nid) = cur else { break };
+        let mut dir = store.try_row::<nativeview_tables::tables::Layout>(nid).map_or(
+            nativeview_tables::tables::Direction::Inherit,
+            |l| l.direction(),
+        );
+        visit_node_style_rules_scoped(
+            store,
+            nid,
+            media_env,
+            container_scope,
+            container_records,
+            interaction,
+            RuleSummaryMask::AFFECTS_LAYOUT,
+            RuleVisitScope::OwnOnly,
+            |_, pv| {
+                if let Some(d) = pv.get_prop(nativeview_tables::tables::Layout::DIRECTION) {
+                    dir = d;
+                }
+            },
+        );
+        match dir {
+            nativeview_tables::tables::Direction::Rtl => return true,
+            nativeview_tables::tables::Direction::Ltr => return false,
+            nativeview_tables::tables::Direction::Inherit => {
+                cur = store.parent(nid).filter(|&p| p != nid);
+            }
+        }
+    }
+    false
+}
+
 /// When `media_env` is `None`, rules carrying `@media` or `@container` predicates do not match
 /// while pure state/selector rules still evaluate. When `filter_mask` is non-empty, nodes whose
 /// `summary_mask` does not intersect `filter_mask` skip in O(1) without decoding any rule.
@@ -106,6 +161,35 @@ pub(crate) fn visit_node_style_rules<'a>(
         interaction,
         filter_mask,
         true,
+        RuleVisitScope::All,
+        f,
+    );
+}
+
+/// Visits matching `StyleRules` patches restricted to `scope` (parent `divide-*` vs own rules).
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub(crate) fn visit_node_style_rules_scoped<'a>(
+    store: &'a NodeStore,
+    id: NodeId,
+    media_env: Option<&MediaEnv>,
+    container_scope: ContainerScope,
+    container_records: Option<&GenSlots<ContainerRecord>>,
+    interaction: Option<&InteractionTracker>,
+    filter_mask: RuleSummaryMask,
+    scope: RuleVisitScope,
+    f: impl FnMut(Option<ConditionalTier>, RowPatchView<'a>),
+) {
+    visit_node_style_rules_inner(
+        store,
+        id,
+        media_env,
+        container_scope,
+        container_records,
+        interaction,
+        filter_mask,
+        true,
+        scope,
         f,
     );
 }
@@ -120,11 +204,13 @@ pub(crate) fn visit_node_style_rules_inner<'a>(
     interaction: Option<&InteractionTracker>,
     filter_mask: RuleSummaryMask,
     allow_not_first_child: bool,
+    scope: RuleVisitScope,
     mut f: impl FnMut(Option<ConditionalTier>, RowPatchView<'a>),
 ) {
     // 0. Parent-authored `CHILDREN_NOT_FIRST` (`divide-*`) rules targeting `id` as a non-first
     //    visible direct child of `parent` (emitted before `id`'s own rules so child overrides win).
     if allow_not_first_child
+        && !matches!(scope, RuleVisitScope::OwnOnly)
         && let Some(parent) = store.parent(id).filter(|&p| p != id)
         && let Some(parent_rules) = style_rules_of(store, parent)
         && parent_rules.has_any(RuleSummaryMask::HAS_CHILD_DIVIDE)
@@ -150,6 +236,9 @@ pub(crate) fn visit_node_style_rules_inner<'a>(
             true,
             &mut f,
         );
+    }
+    if matches!(scope, RuleVisitScope::ParentDivideOnly) {
+        return;
     }
 
     let Some(rules) = style_rules_of(store, id) else {

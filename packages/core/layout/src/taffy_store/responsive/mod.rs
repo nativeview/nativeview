@@ -151,30 +151,11 @@ impl ResolvedResponsiveStyle {
         let mut layout_words = [0u32; nativeview_tables::tables::LAYOUT_WORDS];
         store.copy_row_words::<NvLayout>(id, &mut layout_words);
         let vis = store.row::<Visual>(id);
-        let (
-            grid_template_columns,
-            grid_template_rows,
-            grid_auto_columns,
-            grid_auto_rows,
-            grid_auto_flow,
-        ) = store.try_row::<GridLayout>(id).map_or(
-            (
-                ResourceId::NONE,
-                ResourceId::NONE,
-                ResourceId::NONE,
-                ResourceId::NONE,
-                GridAutoFlow::Row,
-            ),
-            |g| {
-                (
-                    g.template_columns(),
-                    g.template_rows(),
-                    g.auto_columns(),
-                    g.auto_rows(),
-                    g.auto_flow(),
-                )
-            },
-        );
+        let (grid_template_columns, grid_template_rows, grid_auto_columns, grid_auto_rows, grid_auto_flow) =
+            store.try_row::<GridLayout>(id).map_or(
+                (ResourceId::NONE, ResourceId::NONE, ResourceId::NONE, ResourceId::NONE, GridAutoFlow::Row),
+                |g| (g.template_columns(), g.template_rows(), g.auto_columns(), g.auto_rows(), g.auto_flow()),
+            );
         let mut grid_item_words = [0u32; 2];
         store.copy_row_words::<GridItem>(id, &mut grid_item_words);
         let mut tf_words = [0u32; nativeview_tables::tables::TRANSFORM_WORDS];
@@ -336,18 +317,43 @@ pub(crate) fn resolve_responsive_style(
     if own_resp.is_none() && !parent_has_divide {
         return None;
     }
-    let is_rtl = nativeview_tables::tables::is_node_rtl(store, id);
+    let is_rtl = crate::responsive::resolve_responsive_is_rtl(
+        store, id, Some(media_env), container_scope, container_records, interaction,
+    );
     let mut state: Option<ResolvedResponsiveStyle> = None;
-    visit_node_style_rules(
-        store,
-        id,
-        Some(media_env),
-        container_scope,
-        container_records,
-        interaction,
-        RuleSummaryMask::AFFECTS_LAYOUT
-            | RuleSummaryMask::AFFECTS_BOX
-            | RuleSummaryMask::AFFECTS_TRANSFORM,
+    let mask = RuleSummaryMask::AFFECTS_LAYOUT
+        | RuleSummaryMask::AFFECTS_BOX
+        | RuleSummaryMask::AFFECTS_TRANSFORM;
+    if parent_has_divide {
+        let mut divide_bb: Option<BoxBorders> = None;
+        crate::responsive::visit_node_style_rules_scoped(
+            store, id, Some(media_env), container_scope, container_records, interaction,
+            mask, crate::responsive::RuleVisitScope::ParentDivideOnly,
+            |_, pv| {
+                if let Some(rid) = pv.get_res_id(Visual::BOX_BORDERS)
+                    && !rid.is_none()
+                    && let Some(view) = store.resource::<BoxBorders>(rid)
+                {
+                    let pb = view.to_owned();
+                    match divide_bb {
+                        Some(ref mut acc) => acc.merge_from(&pb, is_rtl),
+                        None => divide_bb = Some(pb),
+                    }
+                }
+            },
+        );
+        if let Some(mut dbb) = divide_bb {
+            let mut base = ResolvedResponsiveStyle::from_store_base(store, id);
+            if base.border_width > 0.0 { dbb.clear_side_widths(); }
+            if base.border_style != BorderStyle::Solid { dbb.clear_side_styles(); }
+            if let Some(ref own_bb) = base.box_borders { dbb.merge_from(own_bb, is_rtl); }
+            base.box_borders = (!dbb.is_empty()).then_some(dbb);
+            state = Some(base);
+        }
+    }
+    crate::responsive::visit_node_style_rules_scoped(
+        store, id, Some(media_env), container_scope, container_records, interaction,
+        mask, crate::responsive::RuleVisitScope::OwnOnly,
         |tier, pv| {
             let r = state.get_or_insert_with(|| ResolvedResponsiveStyle::from_store_base(store, id));
             let word = NvLayout::DISPLAY.word() as usize;

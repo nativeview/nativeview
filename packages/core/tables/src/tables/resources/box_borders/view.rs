@@ -87,8 +87,7 @@ impl BoxBorders {
                     .map_or(b.ring_color, Rgba::from)
             } else {
                 // Default focus ring color when `ring` / `ring-2` is specified without `ring-<color>`:
-                // Tailwind v4 default ring color (`rgba(59, 130, 246, 0.5)`).
-                Rgba::new(59, 130, 246, 128)
+                Self::DEFAULT_RING_COLOR
             };
             let offset_width = if (b.ring_flags & NV_BOX_BORDERS_FLAG_RING_OFFSET_WIDTH) != 0 {
                 sanitize_non_neg(b.ring_offset_width)

@@ -320,6 +320,9 @@ impl PublishOverrideBuffers {
         let resp_owners = store.row_owners::<Responsive>();
         let has_tokens = store.tokens().has_any_palette();
         let has_token_bindings = has_tokens && store.tokens().has_bindings();
+        let cur_epochs = CascadeGlobalEpochs::of(store, scene);
+        let tokens_changed = changes.tokens_changed
+            || (has_tokens && self.global_epochs.token_epoch != cur_epochs.token_epoch);
         let visual_may_synthesize = changes.table(Visual::slot()).is_some_and(|tc| {
             tc.nodes
                 .iter()
@@ -327,15 +330,16 @@ impl PublishOverrideBuffers {
         });
         if resp_owners.is_empty()
             && !has_token_bindings
+            && !tokens_changed
             && !visual_may_synthesize
             && overrides.is_empty()
             && !self.has_prev_overrides()
         {
+            self.global_epochs = cur_epochs;
             self.incremental_ready = false;
             return (raw_rows, raw_rects);
         }
 
-        let cur_epochs = CascadeGlobalEpochs::of(store, scene);
         let reparent_affects_cascade = !changes.children.is_empty()
             && (store.tokens().has_scoped_nodes() || !resp_owners.is_empty());
         let sparse_invalidated = (!self.transform_active.is_empty()

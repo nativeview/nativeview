@@ -286,6 +286,7 @@ pub(crate) fn matches_not_first_child(
                 interaction,
                 nativeview_tables::rules::RuleSummaryMask::AFFECTS_BOX,
                 false,
+                super::RuleVisitScope::OwnOnly,
                 |tier, pv| eff.apply(store, sib, tier, pv),
             );
         }

@@ -462,3 +462,180 @@ fn published_scene_resolves_semantic_color_patches_live_across_palette_flip_and_
         assert_eq!(Typography::COLOR.get(s_typo), Rgba::from(SCOPED_FG));
     }
 }
+
+#[test]
+fn s7_incremental_publish_updates_divide_siblings_late_palette_box_borders_and_rtl_corners() {
+    use nativeview_store::FlatResource;
+    use nativeview_tables::rules::{RulePredicate, StructuralFlags, StyleRule, StyleRules};
+    use nativeview_tables::shape::{BoxShape, BoxShapeRes, CornerKind, CornerSpec};
+    use nativeview_tables::tables::{BoxBorders, Direction, Display};
+
+    nativeview_tables::tables::register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let (parent, c0, c1, n_sem_bb, rtl_root, n_logical) = {
+        let mut tx = store.tx();
+        let parent = tx.create();
+        let c0 = tx.create();
+        let c1 = tx.create();
+        let n_sem_bb = tx.create();
+        let rtl_root = tx.create();
+        let n_logical = tx.create();
+        tx.set_children(NodeId::ROOT, &[parent, n_sem_bb, rtl_root]);
+        tx.set_children(parent, &[c0, c1]);
+        tx.set_children(rtl_root, &[n_logical]);
+
+        let mut div_bb = BoxBorders::EMPTY;
+        div_bb.set_side_width(0, 4.0);
+        tx.with_temp_resources(|scope| {
+            let rid = scope.intern(&div_bb);
+            let mut patch = RowPatch::new();
+            patch.set_res_id(Visual::BOX_BORDERS, rid);
+            let mut pred = RulePredicate::default();
+            pred.state.structural = StructuralFlags::CHILDREN_NOT_FIRST;
+            let rules = StyleRules::new(vec![StyleRule::new(pred, patch)]);
+            scope.tx().edit::<Responsive>(parent).style_rules(Some(&rules));
+        });
+
+        // Node whose ONLY semantic binding lives inside `Visual::box_borders` (no palette yet!).
+        let mut sem_bb = BoxBorders::EMPTY;
+        sem_bb.set_ring_width(2.0);
+        sem_bb.set_ring_color_semantic(Rgba::from(LIGHT_RING), SemanticColorSlot::role(3));
+        tx.edit::<Visual>(n_sem_bb).box_borders(Some(&sem_bb));
+
+        // Descendant with logical corners under `rtl_root` (starts LTR).
+        let shape = BoxShapeRes(BoxShape::Rect {
+            corners: [
+                CornerSpec::new(12.0, CornerKind::Round),
+                CornerSpec::new(0.0, CornerKind::Round),
+                CornerSpec::new(0.0, CornerKind::Round),
+                CornerSpec::new(0.0, CornerKind::Round),
+            ],
+        });
+        tx.edit::<Visual>(n_logical)
+            .border_shape(Some(&shape))
+            .corners_logical(true);
+
+        tx.commit_into(&mut changes);
+        (parent, c0, c1, n_sem_bb, rtl_root, n_logical)
+    };
+
+    let step = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    struct IncApp {
+        store: NodeStore,
+        changes: ChangeSet,
+        c0: NodeId,
+        rtl_root: NodeId,
+        step: Arc<std::sync::atomic::AtomicUsize>,
+        done: usize,
+        initial: bool,
+    }
+    impl RuntimeApp for IncApp {
+        fn direct_store(&self) -> Option<&NodeStore> { Some(&self.store) }
+        fn direct_store_mut(&mut self) -> Option<&mut NodeStore> { Some(&mut self.store) }
+        fn dispatch_events(&mut self, _events: ValidatedEvents<'_>) -> bool {
+            self.step.load(Ordering::Relaxed) != self.done
+        }
+        fn render_frame(&mut self, _frame: FrameId) -> AppFrame<'_> {
+            if !self.initial {
+                self.initial = true;
+                return AppFrame::Direct { changes: &self.changes };
+            }
+            let s = self.step.load(Ordering::Relaxed);
+            if s == self.done {
+                return AppFrame::Clean;
+            }
+            let mut tx = self.store.tx();
+            match s {
+                1 => {
+                    // Hide first sibling `c0` -> `c1` becomes first visible child and loses divide-y-4!
+                    tx.edit::<Layout>(self.c0).display(Display::None);
+                }
+                2 => {
+                    // Late-attach Dark token palette -> `n_sem_bb` ring color must resolve to DARK_RING!
+                    tx.set_root_token_palette(palette_with(DARK_BG, DARK_FG, DARK_BORDER, DARK_RING));
+                }
+                3 => {
+                    // Flip ancestor `rtl_root` to RTL -> `n_logical` top-left 12px mirrors to top-right 12px!
+                    tx.edit::<Layout>(self.rtl_root).direction(Direction::Rtl);
+                }
+                _ => {}
+            }
+            tx.commit_into(&mut self.changes);
+            self.done = s;
+            AppFrame::Direct { changes: &self.changes }
+        }
+    }
+
+    let mut rt = RuntimeBuilder::new()
+        .viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 })
+        .app(Box::new(IncApp { store, changes, c0, rtl_root, step: Arc::clone(&step), done: 0, initial: false }))
+        .build();
+    let _ = parent;
+
+    let read_res_words = |g: &nv_runtime::SceneReadGuard<'_>, rid: u32| -> Option<Vec<u32>> {
+        if rid == 0 { return None; }
+        let (_kind, bytes) = g.resource_payload(nativeview_store::ResourceId(rid))?;
+        Some(bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect())
+    };
+
+    // Step 0: `c1` gets parent `divide-y-4` (`box_borders != 0`).
+    assert!(rt.tick(0.0).expect("step 0"));
+    {
+        let g = rt.acquire_scene().expect("scene 0");
+        let vis = read_table_words::<Visual>(g.view(), c1).unwrap();
+        assert_ne!(Visual::BOX_BORDERS.get(vis).0, 0, "c1 must initially have divide-y-4");
+    }
+
+    // Step 1: hiding `c0` incrementally removes `divide-y-4` from `c1`!
+    step.store(1, Ordering::Relaxed);
+    let mut ev = EventBatchBuf::new();
+    ev.push_focus(SurfaceId::ROOT, c1, TimestampUs(10));
+    let _ = rt.dispatch_events_with_outcome(ev.as_validated());
+    assert!(rt.tick(0.016).expect("step 1"));
+    {
+        let g = rt.acquire_scene().expect("scene 1");
+        let bb_id = read_table_words::<Visual>(g.view(), c1).map_or(0, |vis| Visual::BOX_BORDERS.get(vis).0);
+        assert_eq!(bb_id, 0, "c1 must lose divide-y-4 when c0 becomes Display::None");
+    }
+
+    // Step 2: late-attaching token palette resolves `n_sem_bb` ring color to DARK_RING!
+    step.store(2, Ordering::Relaxed);
+    let mut ev2 = EventBatchBuf::new();
+    ev2.push_focus(SurfaceId::ROOT, n_sem_bb, TimestampUs(20));
+    let _ = rt.dispatch_events_with_outcome(ev2.as_validated());
+    assert!(rt.tick(0.032).expect("step 2"));
+    {
+        let g = rt.acquire_scene().expect("scene 2");
+        let vis = read_table_words::<Visual>(g.view(), n_sem_bb).unwrap();
+        let rid = Visual::BOX_BORDERS.get(vis).0;
+        let words = read_res_words(&g, rid).expect("synthesized box_borders");
+        let validated = nativeview_store::ValidatedWords::<BoxBorders>::try_new(&words).expect("valid box_borders");
+        let bb = BoxBorders::view(validated).to_owned();
+        assert_eq!(bb.ring_color, Rgba::from(DARK_RING), "late palette must resolve BoxBorders semantic ring color");
+    }
+
+    // Step 3: flipping ancestor `rtl_root` to RTL mirrors `n_logical` top-left radius to top-right!
+    step.store(3, Ordering::Relaxed);
+    let mut ev3 = EventBatchBuf::new();
+    ev3.push_focus(SurfaceId::ROOT, n_logical, TimestampUs(30));
+    let _ = rt.dispatch_events_with_outcome(ev3.as_validated());
+    assert!(rt.tick(0.048).expect("step 3"));
+    {
+        let g = rt.acquire_scene().expect("scene 3");
+        let vis = read_table_words::<Visual>(g.view(), n_logical).unwrap();
+        let rid = Visual::BORDER_SHAPE.get(vis).0;
+        let words = read_res_words(&g, rid).expect("mirrored border_shape");
+        let validated = nativeview_store::ValidatedWords::<BoxShapeRes>::try_new(&words).expect("valid border_shape");
+        let bs = BoxShapeRes::view(validated);
+        assert_eq!(bs.to_owned(), BoxShape::Rect {
+            corners: [
+                CornerSpec::new(0.0, CornerKind::Round),
+                CornerSpec::new(12.0, CornerKind::Round),
+                CornerSpec::new(0.0, CornerKind::Round),
+                CornerSpec::new(0.0, CornerKind::Round),
+            ],
+        }, "ancestor RTL flip must mirror logical start-start corner to physical top-right");
+    }
+}

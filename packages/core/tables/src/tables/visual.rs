@@ -319,6 +319,10 @@ pub struct Visual {
     /// Vertical overflow clipping/scrolling mode (`overflow-y`).
     #[effect(layout, paint)]
     pub overflow_y: Overflow,
+    /// Uniform border stroke style (`solid`, `dashed`, `dotted`, `double`, `none`; `None` collapses
+    /// layout border width to `0.0`, so it packs into W7 with `overflow_{x,y}` as `layout + paint`).
+    #[effect(layout, paint)]
+    pub border_style: BorderStyle,
     /// Inherited visibility (`visibility`).
     #[effect(paint)]
     pub visibility: Visibility,
@@ -331,9 +335,6 @@ pub struct Visual {
     /// Composable uniform corner shape (`round`, `squircle`, `bevel`, `scoop`, `notch`, `square`; packs into `visibility`'s paint word).
     #[effect(paint)]
     pub corner_shape: CornerShapeKind,
-    /// Uniform border stroke style (`solid`, `dashed`, `dotted`, `double`, `none`; packs into `visibility`'s paint word).
-    #[effect(paint)]
-    pub border_style: BorderStyle,
     /// Outline stroke style (`solid`, `dashed`, `dotted`, `double`, `none`; packs into `visibility`'s paint word).
     #[effect(paint)]
     pub outline_style: BorderStyle,

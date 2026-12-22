@@ -20,17 +20,13 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         if !store.is_live(id) {
             return None;
         }
-        let v = store.row::<Visual>(id);
-        let base_id = v.box_borders();
-        let mut acc = (!base_id.is_none())
-            .then(|| store.resource::<BoxBorders>(base_id).map(|b| b.to_owned()))
-            .flatten();
         let is_rtl = self.is_rtl(store, id);
-        self.visit(store, id, |_, pv| {
+        let mut acc: Option<BoxBorders> = None;
+        let apply_patch = |acc: &mut Option<BoxBorders>, pv: nativeview_store::RowPatchView<'_>| {
             if !pv.has_table::<Visual>() {
                 return;
             }
-            if let Some(ref mut bb) = acc {
+            if let Some(ref mut bb) = *acc {
                 if pv.get_prop(Visual::BORDER_WIDTH).is_some() {
                     bb.clear_side_widths();
                 }
@@ -43,16 +39,56 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
             }
             if let Some(rid) = pv.get_res_id(Visual::BOX_BORDERS) {
                 if rid.is_none() {
-                    acc = None;
+                    *acc = None;
                 } else if let Some(view) = store.resource::<BoxBorders>(rid) {
                     let patch_bb = view.to_owned();
                     match acc {
-                        Some(ref mut cur) => cur.merge_from(&patch_bb, is_rtl),
-                        None => acc = Some(patch_bb),
+                        Some(cur) => cur.merge_from(&patch_bb, is_rtl),
+                        None => *acc = Some(patch_bb),
                     }
                 }
             }
-        });
+        };
+        // 1. Parent-authored `CHILDREN_NOT_FIRST` (`divide-*`) rules apply BELOW the child's own
+        //    base row (matching Web CSS `:where(...)` specificity).
+        self.responsive.visit_style_rules_scoped(
+            store,
+            id,
+            self.interaction,
+            crate::responsive::RuleVisitScope::ParentDivideOnly,
+            &mut |_, pv| apply_patch(&mut acc, pv),
+        );
+        // 2. Child's own base `Visual` row overrides parent `divide-*`.
+        let v = store.row::<Visual>(id);
+        if let Some(ref mut bb) = acc {
+            if v.border_width() > 0.0 {
+                bb.clear_side_widths();
+            }
+            if v.border_color() != Rgba::TRANSPARENT {
+                bb.clear_side_colors();
+            }
+            if v.border_style() != nativeview_tables::tables::BorderStyle::Solid {
+                bb.clear_side_styles();
+            }
+        }
+        let base_id = v.box_borders();
+        if !base_id.is_none()
+            && let Some(view) = store.resource::<BoxBorders>(base_id)
+        {
+            let base_bb = view.to_owned();
+            match acc {
+                Some(ref mut cur) => cur.merge_from(&base_bb, is_rtl),
+                None => acc = Some(base_bb),
+            }
+        }
+        // 3. Child's own matching `StyleRules` patches apply on top.
+        self.responsive.visit_style_rules_scoped(
+            store,
+            id,
+            self.interaction,
+            crate::responsive::RuleVisitScope::OwnOnly,
+            &mut |_, pv| apply_patch(&mut acc, pv),
+        );
         if let Some(ref mut bb) = acc {
             if bb.is_empty() {
                 return None;

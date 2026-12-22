@@ -145,7 +145,15 @@ pub(crate) fn write_ring_box_shadow_layers(
     out.push_str("0 0 0 ");
     crate::css::write_px(offset + bb.ring_width, out);
     out.push(' ');
-    write_slot_or_rgba(bb.semantic_slots[SEM_SLOT_RING], bb.ring_color, has_palette, out);
+    let ring_slot = bb.semantic_slots[SEM_SLOT_RING];
+    let ring_color = if (bb.ring_flags & nativeview_abi::NV_BOX_BORDERS_FLAG_RING_COLOR) != 0
+        || ring_slot.is_some()
+    {
+        bb.ring_color
+    } else {
+        BoxBorders::DEFAULT_RING_COLOR
+    };
+    write_slot_or_rgba(ring_slot, ring_color, has_palette, out);
     true
 }
 

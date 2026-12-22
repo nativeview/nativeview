@@ -583,3 +583,62 @@ fn responsive_single_side_padding_overrides_taffy_layout_and_rtl_logical_padding
     assert_eq!(rc.x - rb.x, 12.0, "physical padding_left(12) clears logical RTL flip");
     assert_eq!(rc.width, 188.0, "200 - 12 physical left");
 }
+
+#[test]
+fn border_style_toggle_invalidates_layout_and_child_base_beats_parent_divide() {
+    use nativeview_tables::rules::{RulePredicate, StructuralFlags, StyleRule, StyleRules};
+    use nativeview_tables::tables::{BorderStyle, BoxBorders};
+
+    let mut store = NodeStore::new();
+    store.set_realization_order(core_realization_order());
+    let mut changes = ChangeSet::default();
+    let (host, inner, c1) = {
+        let mut tx = store.tx();
+        let host = tx.create();
+        tx.edit::<Layout>(host).width(Length::points(100.0)).height(Length::points(100.0));
+        tx.edit::<Visual>(host).border_width(8.0).border_style(BorderStyle::Solid);
+        let inner = tx.create();
+        tx.edit::<Layout>(inner).height(Length::points(20.0));
+        tx.set_children(host, &[inner]);
+
+        // Parent `divide-y-4` vs child base `border-t-2`: child base must win (2px, not 4px)!
+        let list = tx.create();
+        let c0 = sized(&mut tx, 80.0, 20.0);
+        let c1 = tx.create();
+        tx.edit::<Layout>(c1).width(Length::points(80.0)).height(Length::points(20.0));
+        let mut child_bb = BoxBorders::EMPTY;
+        child_bb.set_side_width(0, 2.0);
+        tx.edit::<Visual>(c1).box_borders(Some(&child_bb));
+        let mut div_bb = BoxBorders::EMPTY;
+        div_bb.set_side_width(0, 4.0);
+        tx.with_temp_resources(|scope| {
+            let rid = scope.intern(&div_bb);
+            let mut patch = RowPatch::new();
+            patch.set_res_id(Visual::BOX_BORDERS, rid);
+            let mut pred = RulePredicate::default();
+            pred.state.structural = StructuralFlags::CHILDREN_NOT_FIRST;
+            let rules = StyleRules::new(vec![StyleRule::new(pred, patch)]);
+            scope.tx().edit::<Responsive>(list).style_rules(Some(&rules));
+        });
+        tx.set_children(list, &[c0, c1]);
+        tx.set_children(NodeId::ROOT, &[host, list]);
+        tx.commit_into(&mut changes);
+        (host, inner, c1)
+    };
+
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport { width: 400.0, height: 400.0, scale_factor: 1.0 });
+    scene.commit_frame(&store, &changes);
+    let hr = scene.layout_of(host).unwrap();
+    let ir = scene.layout_of(inner).unwrap();
+    assert_eq!((ir.x - hr.x, ir.width), (8.0, 84.0), "Solid border_width=8 insets inner child by 8px");
+    let eff = scene.style_cascade().effective_box_borders(&store, c1).expect("box borders");
+    assert_eq!(eff.widths[0], 2.0, "child base border-t-2 must beat parent divide-y-4");
+    { let mut tx = store.tx(); tx.edit::<Visual>(host).border_style(BorderStyle::None); tx.commit_into(&mut changes); }
+    scene.commit_frame(&store, &changes);
+    let ir2 = scene.layout_of(inner).unwrap();
+    assert_eq!((ir2.x - hr.x, ir2.width), (0.0, 100.0), "BorderStyle::None collapses inset to 0");
+    { let mut tx = store.tx(); tx.edit::<Visual>(host).border_style(BorderStyle::Solid); tx.commit_into(&mut changes); }
+    scene.commit_frame(&store, &changes);
+    assert_eq!(scene.layout_of(inner).unwrap().x - hr.x, 8.0, "BorderStyle::Solid restores 8px inset");
+}

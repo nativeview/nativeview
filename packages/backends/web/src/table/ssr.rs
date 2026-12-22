@@ -219,6 +219,14 @@ pub(crate) fn write_core_ssr_attrs(
     {
         write_attr("dir", dir, out);
     }
+    if store
+        .try_row::<Layout>(id)
+        .is_some_and(|l| l.display() == nativeview_tables::tables::Display::None)
+        && !nativeview_tables::interaction::style_rules_of(store, id)
+            .is_some_and(|r| r.has_any(nativeview_tables::rules::RuleSummaryMask::AFFECTS_BOX))
+    {
+        out.push_str(" hidden");
+    }
     if let Some(state) =
         crate::overlay_anchor::overlay_state_attr(store.try_row::<Overlay>(id).as_ref())
     {

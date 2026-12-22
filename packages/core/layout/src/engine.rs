@@ -184,7 +184,25 @@ pub trait StoreLayoutEngine: Send {
         interaction: Option<&InteractionTracker>,
         f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
     ) {
-        crate::responsive::visit_node_style_rules(
+        self.visit_style_rules_scoped(
+            store,
+            id,
+            interaction,
+            crate::responsive::RuleVisitScope::All,
+            f,
+        );
+    }
+
+    /// Visits matching `StyleRules` restricted to `scope` (parent `divide-*` vs node's own rules).
+    fn visit_style_rules_scoped<'a>(
+        &self,
+        store: &'a NodeStore,
+        id: NodeId,
+        interaction: Option<&InteractionTracker>,
+        scope: crate::responsive::RuleVisitScope,
+        f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
+    ) {
+        crate::responsive::visit_node_style_rules_scoped(
             store,
             id,
             None,
@@ -192,6 +210,7 @@ pub trait StoreLayoutEngine: Send {
             None,
             interaction,
             nativeview_tables::rules::RuleSummaryMask::NONE,
+            scope,
             f,
         );
     }
@@ -383,6 +402,17 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
         f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
     ) {
         (**self).visit_style_rules(store, id, interaction, f);
+    }
+
+    fn visit_style_rules_scoped<'a>(
+        &self,
+        store: &'a NodeStore,
+        id: NodeId,
+        interaction: Option<&InteractionTracker>,
+        scope: crate::responsive::RuleVisitScope,
+        f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
+    ) {
+        (**self).visit_style_rules_scoped(store, id, interaction, scope, f);
     }
 
     fn is_show_on_hidden(&self, store: &NodeStore, id: NodeId) -> bool {

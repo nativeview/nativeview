@@ -117,6 +117,10 @@ impl Default for BoxBorders {
 }
 
 impl BoxBorders {
+    /// Default Tailwind v4 focus ring color (`rgba(59, 130, 246, 0.5)`) used when `ring` / `ring-2`
+    /// is specified without an explicit `ring-<color>`.
+    pub const DEFAULT_RING_COLOR: Rgba = Rgba::new(59, 130, 246, 128);
+
     /// Empty [`BoxBorders`] with no per-side overrides and no focus ring.
     pub const EMPTY: Self = Self {
         side_width_mask: 0,

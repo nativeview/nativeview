@@ -129,12 +129,16 @@ pub struct LeafInsets {
     pub padding_x: f32,
     /// Sum of explicit positive point `padding_top + padding_bottom`.
     pub padding_y: f32,
-    /// Explicit positive `Visual::border_width` (`0.0` when unset).
+    /// Explicit positive `Visual::border_width` (`0.0` when unset or `BorderStyle::None`).
     pub border_width: f32,
+    /// Horizontal border inset (`left + right`) resolved from `Visual::box_borders` / `border_width`.
+    pub border_x: f32,
+    /// Vertical border inset (`top + bottom`) resolved from `Visual::box_borders` / `border_width`.
+    pub border_y: f32,
 }
 
 impl LeafInsets {
-    /// Reads `node`'s explicit padding and border from `store` with zero allocations.
+    /// Reads `node`'s explicit padding and per-side border insets from `store` with zero allocations.
     #[must_use]
     pub fn of(store: &NodeStore, node: NodeId) -> Self {
         let pts = |len: Length| {
@@ -143,26 +147,37 @@ impl LeafInsets {
         let (padding_x, padding_y) = store.try_row::<Layout>(node).map_or((0.0, 0.0), |l| {
             (pts(l.padding_left()) + pts(l.padding_right()), pts(l.padding_top()) + pts(l.padding_bottom()))
         });
-        let border_width = store
-            .try_row::<Visual>(node)
-            .map(|v| v.border_width())
-            .filter(|bw| bw.is_finite() && *bw > 0.0)
-            .unwrap_or(0.0);
-        Self { padding_x, padding_y, border_width }
+        let (border_width, border_x, border_y) = store.try_row::<Visual>(node).map_or((0.0, 0.0, 0.0), |v| {
+            let is_rtl = nativeview_tables::tables::is_node_rtl(store, node);
+            let bb_id = v.box_borders();
+            let bb = (!bb_id.is_none())
+                .then(|| store.resource::<nativeview_tables::tables::BoxBorders>(bb_id).map(|b| b.to_owned()))
+                .flatten();
+            let [top, right, bottom, left] = nativeview_tables::tables::BoxBorders::resolve_layout_widths(
+                v.border_width(),
+                v.border_style(),
+                bb.as_ref(),
+                is_rtl,
+            );
+            let bx = left + right;
+            let by = top + bottom;
+            (bx.max(by) * 0.5, bx, by)
+        });
+        Self { padding_x, padding_y, border_width, border_x, border_y }
     }
 
-    /// Horizontal inset: `padding_x + 2 * border_width`.
+    /// Horizontal inset: `padding_x + border_left + border_right`.
     #[inline]
     #[must_use]
     pub fn x(self) -> f32 {
-        self.padding_x + self.border_width * 2.0
+        self.padding_x + self.border_x
     }
 
-    /// Vertical inset: `padding_y + 2 * border_width`.
+    /// Vertical inset: `padding_y + border_top + border_bottom`.
     #[inline]
     #[must_use]
     pub fn y(self) -> f32 {
-        self.padding_y + self.border_width * 2.0
+        self.padding_y + self.border_y
     }
 }
 

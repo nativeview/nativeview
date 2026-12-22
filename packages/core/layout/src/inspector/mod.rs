@@ -260,10 +260,18 @@ pub fn resolve_fallback_box_edges(
         ];
     }
     if let Some(v) = store.try_row::<Visual>(id) {
-        let bw = v.border_width();
-        if bw.is_finite() && bw > 0.0 {
-            edges.border = [bw, bw, bw, bw];
-        }
+        let bb_id = v.box_borders();
+        let bb = (!bb_id.is_none())
+            .then(|| store.resource::<nativeview_tables::tables::BoxBorders>(bb_id).map(|b| b.to_owned()))
+            .flatten();
+        let rtl = bb.as_ref().is_some_and(|b| b.logical_inline)
+            && nativeview_tables::tables::is_node_rtl(store, id);
+        edges.border = nativeview_tables::tables::BoxBorders::resolve_layout_widths(
+            v.border_width(),
+            v.border_style(),
+            bb.as_ref(),
+            rtl,
+        );
     }
     let cb = edges.content_box(border_box);
     edges.content_w = cb.width;

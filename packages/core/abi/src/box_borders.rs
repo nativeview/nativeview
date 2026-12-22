@@ -106,4 +106,18 @@ abi_consts! {
     pub const NV_BOX_BORDERS_SEMANTIC_WORDS: u32 = 3;
     /// Maximum word count of a valid `nv.res.box_borders` payload (`1 + 8 + 4 + 3 = 16`).
     pub const NV_BOX_BORDERS_MAX_WORDS: u32 = 16;
+    /// Number of semantic color palette slots (`SemanticColor::COUNT`, valid role indices are `0..COUNT`).
+    pub const NV_SEMANTIC_COLOR_COUNT: u32 = crate::SEMANTIC_COLOR_COUNT as u32;
+    /// Bit mask extracting the 7-bit role index from a packed 16-bit `SemanticColorSlot`.
+    #[nativeview_abi(hex)]
+    pub const NV_SEMANTIC_SLOT_ROLE_MASK: u32 = 0x007F;
+    /// Bit flag indicating a multiplicative alpha byte in bits `8..16` of a `SemanticColorSlot`.
+    #[nativeview_abi(hex)]
+    pub const NV_SEMANTIC_SLOT_ALPHA_FLAG: u32 = 0x0080;
+    /// Raw 16-bit sentinel for an unbound `SemanticColorSlot::NONE` (`0x007F`).
+    #[nativeview_abi(hex)]
+    pub const NV_SEMANTIC_SLOT_NONE_RAW: u32 = 0x007F;
+    /// Minimum border/outline width in tenths of a logical pixel (`15` = `1.5px`) required to render
+    /// twin lines for `BorderStyle::Double` (thinner widths fall back to a solid stroke).
+    pub const NV_BORDER_DOUBLE_MIN_WIDTH_TENTHS: u32 = 15;
 }

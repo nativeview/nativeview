@@ -170,3 +170,56 @@ fn s7_web_ssr_emits_per_side_borders_styles_logical_corners_rings_and_dividers()
         "missing divide-y child combinator CSS:\n{css}"
     );
 }
+
+#[test]
+fn s7_web_ssr_emits_uniform_border_color_for_side_only_widths_default_ring_color_and_hidden_attr() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let pal = test_palette();
+    {
+        let mut tx = store.tx();
+        tx.set_root_token_palette(pal);
+        let n_side_sem = tx.create();
+        let n_default_ring = tx.create();
+        let n_hidden = tx.create();
+        tx.set_children(NodeId::ROOT, &[n_side_sem, n_default_ring, n_hidden]);
+
+        // `border-b border-border` (per-side width only + semantic Visual::border_color)
+        let mut side_only = BoxBorders::EMPTY;
+        side_only.set_side_width(2, 1.0);
+        tx.edit::<Visual>(n_side_sem)
+            .border_color(Rgba::from(pal[SemanticColor::Border.index()]))
+            .box_borders(Some(&side_only));
+        tx.set_semantic_colors(
+            n_side_sem,
+            SemanticColorBindings {
+                border_color: SemanticColorSlot::role(SemanticColor::Border.index() as u8),
+                ..SemanticColorBindings::EMPTY
+            },
+        );
+
+        // `ring-2` with no explicit `ring-<color>` -> default Tailwind v4 ring color `rgba(59,130,246,0.5)`
+        let mut ring_only = BoxBorders::EMPTY;
+        ring_only.set_ring_width(2.0);
+        tx.edit::<Visual>(n_default_ring).box_borders(Some(&ring_only));
+
+        // Static `Display::None` -> emits HTML `hidden` attribute so `:not([hidden])` skips it
+        tx.edit::<nativeview_tables::tables::Layout>(n_hidden)
+            .display(nativeview_tables::tables::Display::None);
+        tx.commit_into(&mut changes);
+    }
+    let doc = WebBackend::new().render_ssr_document(&store, &Default::default());
+    assert!(
+        doc.contains("border-color:var(--nv-border);border-bottom-width:1px;border-bottom-style:solid;"),
+        "per-side width + semantic border-color must emit border-color:\n{doc}"
+    );
+    assert!(
+        doc.contains("box-shadow:0 0 0 2px rgba(59,130,246,"),
+        "default ring without explicit color must emit rgba(59,130,246,0.5), not transparent:\n{doc}"
+    );
+    assert!(
+        doc.contains(" hidden>"),
+        "static Display::None must emit HTML `hidden` attribute:\n{doc}"
+    );
+}

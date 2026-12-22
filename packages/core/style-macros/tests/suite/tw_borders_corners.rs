@@ -138,4 +138,14 @@ fn divide_utilities_lower_to_children_not_first_rules() {
         fwd_bb.semantic_slots[SEM_SLOT_LEFT],
         SemanticColorSlot::role(SemanticColor::Border.index() as u8)
     );
+
+    // Standalone conditional `md:divide-x-reverse` inherits base `divide-x-4` width and swaps
+    // inline-start (3 -> 0px) to inline-end (1 -> 4px).
+    let cond_rev = tw!("divide-x-4 md:divide-x-reverse")
+        .resolve(&ThemeValues::light(), &StyleEnv::default());
+    assert_eq!(cond_rev.style_rules().len(), 2);
+    let md_bb = cond_rev.style_rules()[1].patch.box_borders.expect("md:divide-x-reverse");
+    assert!(md_bb.logical_inline);
+    assert_eq!(md_bb.widths[3], 0.0, "md:divide-x-reverse clears inline-start width");
+    assert_eq!(md_bb.widths[1], 4.0, "md:divide-x-reverse moves base width 4 to inline-end");
 }

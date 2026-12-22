@@ -255,7 +255,18 @@ pub(super) fn write_visual_and_typography_css(
             out.push(';');
         }
         let bb = load_box_borders(store, v.box_borders());
+        let border_shorthand_emitted =
+            v.border_width() > 0.0 && b_style != BorderStyle::None && tier != BoxShapeWebTier::CustomHybrid;
         if let Some(ref borders) = bb {
+            if borders.has_sides()
+                && !border_shorthand_emitted
+                && (sem.is_some_and(|b| b.border_color.is_some())
+                    || v.border_color() != Rgba::TRANSPARENT)
+            {
+                out.push_str("border-color:");
+                write_border_color(store, id, v, out);
+                out.push(';');
+            }
             write_box_borders_sides_css(borders, b_style, store.tokens().has_any_palette(), out);
         }
         if tier == BoxShapeWebTier::CustomHybrid { write_custom_border_decls(store, id, v, out); }

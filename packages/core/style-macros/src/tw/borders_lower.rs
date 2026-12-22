@@ -167,6 +167,8 @@ pub(crate) fn is_divide_utility(u: &UtilityDecl) -> bool {
 /// Returns `Ok(Some(patch_expr))` when at least one `divide-*` utility is present.
 pub(crate) fn lower_group_divide(
     items: &[&ParsedClass],
+    base_x_width: Option<StrokeWidth>,
+    base_y_width: Option<StrokeWidth>,
     themed: bool,
     span: Span,
 ) -> syn::Result<Option<TokenStream>> {
@@ -218,22 +220,30 @@ pub(crate) fn lower_group_divide(
     if let Some(w) = y_width {
         let px = lower_stroke_px(w, themed);
         if y_reverse {
-            patch = quote! { #patch.border_side_width(2usize, #px, false) };
+            patch = quote! { #patch.border_side_width(0usize, 0.0f32, false).border_side_width(2usize, #px, false) };
             target_sides.push((2, false));
         } else {
             patch = quote! { #patch.border_side_width(0usize, #px, false) };
             target_sides.push((0, false));
         }
+    } else if y_reverse {
+        let px = lower_stroke_px(base_y_width.unwrap_or(StrokeWidth::Px(1.0)), themed);
+        patch = quote! { #patch.border_side_width(0usize, 0.0f32, false).border_side_width(2usize, #px, false) };
+        target_sides.push((2, false));
     }
     if let Some(w) = x_width {
         let px = lower_stroke_px(w, themed);
         if x_reverse {
-            patch = quote! { #patch.border_side_width(1usize, #px, true) };
+            patch = quote! { #patch.border_side_width(3usize, 0.0f32, true).border_side_width(1usize, #px, true) };
             target_sides.push((1, true));
         } else {
             patch = quote! { #patch.border_side_width(3usize, #px, true) };
             target_sides.push((3, true));
         }
+    } else if x_reverse {
+        let px = lower_stroke_px(base_x_width.unwrap_or(StrokeWidth::Px(1.0)), themed);
+        patch = quote! { #patch.border_side_width(3usize, 0.0f32, true).border_side_width(1usize, #px, true) };
+        target_sides.push((1, true));
     }
 
     // If only `divide-<color>` or `divide-<style>` appeared in a conditional group (e.g.

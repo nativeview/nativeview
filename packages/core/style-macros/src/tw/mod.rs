@@ -233,12 +233,30 @@ fn emit_class_statements(
         }
     }
 
+    let mut base_divide_x: Option<nativeview_style_syntax::StrokeWidth> = None;
+    let mut base_divide_y: Option<nativeview_style_syntax::StrokeWidth> = None;
+    for (cls, cv) in classes.iter().zip(classified.iter()) {
+        if !cv.has_rule_predicate() && !cv.is_starting && !cv.impossible {
+            match cls.utility {
+                nativeview_style_syntax::UtilityDecl::DivideWidth {
+                    axis: nativeview_style_syntax::Axis2D::X,
+                    width,
+                } => base_divide_x = Some(width),
+                nativeview_style_syntax::UtilityDecl::DivideWidth {
+                    axis: nativeview_style_syntax::Axis2D::Y,
+                    width,
+                } => base_divide_y = Some(width),
+                _ => {}
+            }
+        }
+    }
+
     let mut stmts = Vec::with_capacity(groups.len());
     for (cv, items) in groups {
         if cv.impossible {
             continue;
         }
-        let inner = emit_group_stmt(cv, &items, themed, span)?;
+        let inner = emit_group_stmt(cv, &items, base_divide_x, base_divide_y, themed, span)?;
         if let Some(guard) = cv.guard_expr() {
             stmts.push(quote! {
                 if #guard {
@@ -255,6 +273,8 @@ fn emit_class_statements(
 fn emit_group_stmt(
     cv: &ClassifiedVariants,
     items: &[&ParsedClass],
+    base_divide_x: Option<nativeview_style_syntax::StrokeWidth>,
+    base_divide_y: Option<nativeview_style_syntax::StrokeWidth>,
     themed: bool,
     span: Span,
 ) -> syn::Result<TokenStream> {
@@ -268,7 +288,7 @@ fn emit_group_stmt(
         });
     }
 
-    let divide_patch = lower_group_divide(items, themed, span)?;
+    let divide_patch = lower_group_divide(items, base_divide_x, base_divide_y, themed, span)?;
     let has_non_divide = items.iter().any(|cls| !is_divide_utility(&cls.utility));
 
     if cv.has_rule_predicate() {

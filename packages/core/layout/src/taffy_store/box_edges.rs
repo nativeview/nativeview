@@ -517,6 +517,29 @@ impl StoreLayoutEngine for TaffyStoreLayout {
         TaffyStoreLayout::visit_style_rules(self, store, id, interaction, f);
     }
 
+    fn visit_style_rules_scoped<'a>(
+        &self,
+        store: &'a NodeStore,
+        id: NodeId,
+        interaction: Option<&InteractionTracker>,
+        scope: crate::responsive::RuleVisitScope,
+        f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
+    ) {
+        let env = self.media_env();
+        let cscope = self.resolved_container_scope.get(id).unwrap_or_default();
+        crate::responsive::visit_node_style_rules_scoped(
+            store,
+            id,
+            Some(&env),
+            cscope,
+            Some(&self.container_records),
+            interaction,
+            nativeview_tables::rules::RuleSummaryMask::NONE,
+            scope,
+            f,
+        );
+    }
+
     fn responsive_epoch(&self) -> u64 {
         self.responsive_epoch
     }
