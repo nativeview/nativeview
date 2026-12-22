@@ -2,6 +2,7 @@
 //! lowered through the single shared [`StylePayload`] pipeline for O(1) static application and
 //! `Arc::ptr_eq` diff skipping.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use nativeview_store::{FlatResource, NodeId, RowPatch, RowPatchView, Transaction};
@@ -9,15 +10,34 @@ use nativeview_store::{FlatResource, NodeId, RowPatch, RowPatchView, Transaction
 use crate::payload::StylePayload;
 use crate::{StyleOverrideMask, TypedStyle};
 
+static NEXT_PACKED_STYLE_ID: AtomicU64 = AtomicU64::new(1);
+
+#[inline]
+fn next_packed_style_id() -> u64 {
+    NEXT_PACKED_STYLE_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Resolved [`TypedStyle`] paired with a pre-baked flat [`RowPatch`] for O(1) static application
 /// and `Arc::ptr_eq` diff skipping.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct PackedStyle {
+    id: u64,
     style: TypedStyle,
     patch: RowPatch,
     patch_words: Box<[u32]>,
     is_pure_patch: bool,
     has_semantic_colors: bool,
+}
+
+impl PartialEq for PackedStyle {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.style == other.style
+            && self.patch == other.patch
+            && self.patch_words == other.patch_words
+            && self.is_pure_patch == other.is_pure_patch
+            && self.has_semantic_colors == other.has_semantic_colors
+    }
 }
 
 impl PackedStyle {
@@ -33,12 +53,19 @@ impl PackedStyle {
             Box::new([0])
         };
         Self {
+            id: next_packed_style_id(),
             style,
             patch: payload.patch,
             patch_words,
             is_pure_patch: is_pure,
             has_semantic_colors: payload.has_semantic_colors,
         }
+    }
+
+    /// Process-unique monotonic identifier for ABA-safe [`crate::ThemeStyleCache`] keying.
+    #[inline(always)]
+    pub const fn cache_id(&self) -> u64 {
+        self.id
     }
 
     /// Convenience constructor wrapping [`Self::from_style`] in an [`Arc`].

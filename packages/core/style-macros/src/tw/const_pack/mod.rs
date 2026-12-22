@@ -165,7 +165,7 @@ fn utility_is_const_packable(u: &UtilityDecl) -> bool {
         | UtilityDecl::BorderColor(c)
         | UtilityDecl::OutlineColor(c) => color_is_const_or_semantic(c),
         UtilityDecl::BorderWidth(w) | UtilityDecl::OutlineWidth(w) => stroke_is_const(*w),
-        UtilityDecl::OutlineOffset(len) => css_length_is_const(*len),
+        UtilityDecl::OutlineOffset(len) => css_length_is_const_px(*len),
         UtilityDecl::BorderRadius(r) => radius_is_const(*r),
         UtilityDecl::FontSize { size, line_height } => {
             font_size_is_const(*size)
@@ -242,7 +242,7 @@ fn spacing_is_const(v: &SpacingValue) -> bool {
     match v {
         SpacingValue::Scale(step) => *step == 0.0,
         SpacingValue::OnePx { .. } | SpacingValue::Auto => true,
-        SpacingValue::Length(len) => css_length_is_const(*len),
+        SpacingValue::Length(len) => css_length_is_const_px(*len),
         SpacingValue::Calc(_)
         | SpacingValue::SafeArea
         | SpacingValue::Keyboard
@@ -269,7 +269,8 @@ fn size_is_const(v: &SizeValue) -> bool {
         | SizeValue::None
         | SizeValue::Named(_)
         | SizeValue::Fraction(_, _) => true,
-        SizeValue::FitContent(len) | SizeValue::Length(len) => css_length_is_const(*len),
+        SizeValue::FitContent(len) => css_length_is_const_px(*len),
+        SizeValue::Length(len) => css_length_is_const_dim(*len),
         SizeValue::Calc(_) | SizeValue::Safe | SizeValue::CustomVar(_) => false,
     }
 }
@@ -278,14 +279,14 @@ fn stroke_is_const(w: StrokeWidth) -> bool {
     match w {
         StrokeWidth::Px(_) | StrokeWidth::None => true,
         StrokeWidth::Hairline => false,
-        StrokeWidth::Length(len) => css_length_is_const(len),
+        StrokeWidth::Length(len) => css_length_is_const_px(len),
     }
 }
 
 fn radius_is_const(r: RadiusValue) -> bool {
     match r {
         RadiusValue::None | RadiusValue::Full => true,
-        RadiusValue::Length(len) => css_length_is_const(len),
+        RadiusValue::Length(len) => css_length_is_const_px(len),
         RadiusValue::Xs
         | RadiusValue::Sm
         | RadiusValue::Md
@@ -298,7 +299,7 @@ fn radius_is_const(r: RadiusValue) -> bool {
 
 fn font_size_is_const(fs: FontSizeValue) -> bool {
     match fs {
-        FontSizeValue::Length(len) => css_length_is_const(len),
+        FontSizeValue::Length(len) => css_length_is_const_px(len),
         _ => false,
     }
 }
@@ -313,18 +314,22 @@ fn line_height_is_const(lh: LineHeightValue) -> bool {
         | LineHeightValue::Loose
         | LineHeightValue::Ratio(_) => true,
         LineHeightValue::Scale(step) => step == 0.0,
-        LineHeightValue::Length(len) => css_length_is_const(len),
+        LineHeightValue::Length(len) => css_length_is_const_px(len),
     }
 }
 
 fn tracking_is_const(tr: TrackingValue) -> bool {
     match tr {
         TrackingValue::Normal => true,
-        TrackingValue::Length(len) => css_length_is_const(len),
+        TrackingValue::Length(len) => css_length_is_const_px(len),
         _ => false,
     }
 }
 
-fn css_length_is_const(len: CssLength) -> bool {
+fn css_length_is_const_px(len: CssLength) -> bool {
+    matches!(len.unit, LengthUnit::Px | LengthUnit::Unitless)
+}
+
+fn css_length_is_const_dim(len: CssLength) -> bool {
     !matches!(len.unit, LengthUnit::Rem | LengthUnit::Em | LengthUnit::Ch)
 }

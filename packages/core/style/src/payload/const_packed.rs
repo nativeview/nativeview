@@ -15,25 +15,28 @@ use nativeview_tables::tables::{
 };
 
 use crate::mask::overrides::{
-    StyleOverrideMask, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_CURSOR,
-    OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_STYLE, OVERRIDE_FONT_WEIGHT, OVERRIDE_HIT_OUTSET,
-    OVERRIDE_IS_GROUP, OVERRIDE_IS_PEER, OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT,
+    StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_BORDERS,
+    OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_CLIP_PATH, OVERRIDE_CURSOR,
+    OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE, OVERRIDE_FONT_VARIATIONS,
+    OVERRIDE_FONT_WEIGHT, OVERRIDE_HIT_OUTSET, OVERRIDE_IS_GROUP, OVERRIDE_IS_PEER,
+    OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT, OVERRIDE_MASK_IMAGE, OVERRIDE_MIX_BLEND_MODE,
     OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_POINTER_EVENTS,
     OVERRIDE_SCROLL_SNAP_ALIGN, OVERRIDE_SCROLL_SNAP_STOP, OVERRIDE_SHOW_ON, OVERRIDE_TEXT_ALIGN,
     OVERRIDE_TEXT_DECORATION, OVERRIDE_TEXT_TRANSFORM, OVERRIDE_TOUCH_ACTION, OVERRIDE_TRANSFORM,
     OVERRIDE_USER_SELECT, OVERRIDE_WHITE_SPACE,
 };
 use crate::mask::{
-    LayoutExtMask, LayoutMask, StyleMask, E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION,
-    E_DISPLAY, E_FLEX_BASIS, E_GRID_AUTO_FLOW, E_GRID_COL_ITEM, E_GRID_ROW_ITEM, E_INSET_BOTTOM,
-    E_INSET_LEFT, E_INSET_RIGHT, E_INSET_TOP, E_MAR_INLINE_END, E_MAR_INLINE_START,
-    E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS,
-    L_ALIGN_SELF, L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM,
-    L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH,
-    L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_WIDTH, S_BG, S_BORDER_COLOR,
-    S_BORDER_RADIUS, S_BORDER_STYLE, S_BORDER_WIDTH, S_COLOR_SCHEME, S_CORNERS_LOGICAL,
-    S_CORNER_CURVE, S_CORNER_SHAPE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET,
-    S_OUTLINE_STYLE, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_Z_INDEX,
+    LayoutExtMask, LayoutMask, StyleMask, E_ASPECT_RATIO, E_CALC_EXPRS, E_COL_GAP,
+    E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_AUTO_COLS, E_GRID_AUTO_FLOW,
+    E_GRID_AUTO_ROWS, E_GRID_COLS, E_GRID_COL_ITEM, E_GRID_ITEM_ANY, E_GRID_LAYOUT_ANY,
+    E_GRID_ROWS, E_GRID_ROW_ITEM, E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT, E_INSET_TOP,
+    E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X,
+    E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK,
+    L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAX_HEIGHT,
+    L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP,
+    L_WIDTH, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_STYLE, S_BORDER_WIDTH,
+    S_COLOR_SCHEME, S_CORNERS_LOGICAL, S_CORNER_CURVE, S_CORNER_SHAPE, S_FONT_SIZE, S_OPACITY,
+    S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_STYLE, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_Z_INDEX,
 };
 use crate::{StylePayload, TypedStyle};
 
@@ -41,9 +44,9 @@ static CORE_TABLES_REGISTERED: AtomicBool = AtomicBool::new(false);
 
 #[inline(always)]
 fn ensure_core_tables_registered() {
-    if !CORE_TABLES_REGISTERED.load(Ordering::Relaxed) {
+    if !CORE_TABLES_REGISTERED.load(Ordering::Acquire) {
         nativeview_tables::tables::register_core_tables();
-        CORE_TABLES_REGISTERED.store(true, Ordering::Relaxed);
+        CORE_TABLES_REGISTERED.store(true, Ordering::Release);
     }
 }
 
@@ -196,14 +199,20 @@ impl ConstPackedStyle {
                 );
             }
             _ => {
-                tx.apply_row_patch_with_palette(node, self.patch_view(), fallback_palette);
+                tx.apply_trusted_const_patch(
+                    node,
+                    self.patch_view(),
+                    self.has_semantic_colors,
+                    fallback_palette,
+                );
             }
         }
     }
 
     /// Applies `self` with O(1) pointer-identity skip when `prev` points to the same static word
-    /// slice and `prev_overrides == overrides`, or zero-alloc word-level diff-clear + apply
-    /// otherwise. Returns `true` when applied, `false` when skipped.
+    /// slice, `prev_overrides == overrides`, and no dynamic fallback palette needs re-resolution;
+    /// otherwise runs fused single-pass two-pointer merge-join switch (unmasked fast path) or
+    /// masked diff-clear + apply. Returns `true` when applied, `false` when skipped.
     #[inline]
     pub fn apply_with_prev(
         &self,
@@ -215,7 +224,9 @@ impl ConstPackedStyle {
         overrides: Option<&StyleOverrideMask>,
     ) -> bool {
         let same_overrides = prev_overrides == overrides;
+        let palette_may_have_changed = self.has_semantic_colors && fallback_palette.is_some();
         if same_overrides
+            && !palette_may_have_changed
             && let Some(p) = prev
             && core::ptr::eq(p.words.as_ptr(), self.words.as_ptr())
             && p.words.len() == self.words.len()
@@ -223,6 +234,23 @@ impl ConstPackedStyle {
             return false;
         }
         if let Some(p) = prev {
+            let unmasked = match overrides {
+                None => true,
+                Some(ov) => ov.is_empty(),
+            };
+            if unmasked {
+                ensure_core_tables_registered();
+                let mut detach_cb = |key: TableKey| can_detach_style_table(key, None);
+                tx.switch_trusted_const_patch(
+                    node,
+                    p.patch_view(),
+                    self.patch_view(),
+                    self.has_semantic_colors,
+                    fallback_palette,
+                    &mut detach_cb,
+                );
+                return true;
+            }
             p.clear_diff_from(Some(self), tx, node, overrides);
         }
         self.apply_to_tx_with_palette(tx, node, fallback_palette, overrides);
@@ -245,7 +273,7 @@ impl ConstPackedStyle {
         }
         ensure_core_tables_registered();
         let next_view = next.map(Self::patch_view);
-        let mut detach_cb = can_detach_style_table;
+        let mut detach_cb = |key: TableKey| can_detach_style_table(key, overrides);
         if let Some(ov) = overrides
             && (self.conflicts_with_overrides(ov) || !ov.is_empty())
         {
@@ -291,7 +319,7 @@ impl ConstPackedStyle {
             None
         };
         ensure_core_tables_registered();
-        let mut detach_cb = can_detach_style_table;
+        let mut detach_cb = |key: TableKey| can_detach_style_table(key, overrides);
         if let Some(ov) = overrides
             && !ov.is_empty()
         {
@@ -328,13 +356,30 @@ impl ConstPackedStyle {
 }
 
 #[inline]
-fn can_detach_style_table(key: TableKey) -> bool {
-    key == Layout::DESC.key
-        || key == Visual::DESC.key
-        || key == Typography::DESC.key
-        || key == Transform::DESC.key
-        || key == GridLayout::DESC.key
-        || key == GridItem::DESC.key
+fn can_detach_style_table(key: TableKey, overrides: Option<&StyleOverrideMask>) -> bool {
+    let Some(ov) = overrides else {
+        return key == Layout::DESC.key
+            || key == Visual::DESC.key
+            || key == Typography::DESC.key
+            || key == Transform::DESC.key
+            || key == GridLayout::DESC.key
+            || key == GridItem::DESC.key;
+    };
+    if key == Layout::DESC.key {
+        !ov.has_any_layout_table_override()
+    } else if key == Visual::DESC.key {
+        !ov.has_any_visual_table_override()
+    } else if key == Typography::DESC.key {
+        !ov.has_any_typography_table_override()
+    } else if key == Transform::DESC.key {
+        !ov.has_transform()
+    } else if key == GridLayout::DESC.key {
+        (ov.layout_ext.bits() & E_GRID_LAYOUT_ANY) == 0
+    } else if key == GridItem::DESC.key {
+        (ov.layout_ext.bits() & E_GRID_ITEM_ANY) == 0
+    } else {
+        false
+    }
 }
 
 #[inline]
@@ -397,13 +442,20 @@ pub(crate) fn override_word_masks(
         if em & E_INSET_LEFT != 0 { mark_prop_mask(out, Layout::INSET_LEFT); }
         if em & E_ASPECT_RATIO != 0 { mark_prop_mask(out, Layout::ASPECT_RATIO); }
         if em & E_DIRECTION != 0 { mark_prop_mask(out, Layout::DIRECTION); }
-        if em & (E_PAD_INLINE_START | E_PAD_INLINE_END) != 0 {
+        if em & (E_PAD_INLINE_START | E_PAD_INLINE_END) != 0
+            || lm & (L_PAD_LEFT | L_PAD_RIGHT) != 0
+        {
             mark_prop_mask(out, Layout::PADDING_INLINE_LOGICAL);
         }
-        if em & (E_MAR_INLINE_START | E_MAR_INLINE_END) != 0 {
+        if em & (E_MAR_INLINE_START | E_MAR_INLINE_END) != 0
+            || lm & (L_MAR_LEFT | L_MAR_RIGHT) != 0
+        {
             mark_prop_mask(out, Layout::MARGIN_INLINE_LOGICAL);
         }
         if em & E_CONTAINER_TYPE != 0 { mark_prop_mask(out, Layout::CONTAINER_TYPE); }
+        if em & E_CALC_EXPRS != 0 {
+            out[Layout::CALC_EXPRS.word() as usize] = u32::MAX;
+        }
         if em & E_PAD_PHYS_X != 0 || lm & L_PAD_LEFT != 0 {
             mark_prop_mask(out, Layout::PADDING_PHYS_LEFT);
         }
@@ -430,8 +482,24 @@ pub(crate) fn override_word_masks(
         if sm & S_Z_INDEX != 0 { mark_prop_mask(out, Visual::Z_INDEX); }
         if ex & OVERRIDE_OVERFLOW_X != 0 { mark_prop_mask(out, Visual::OVERFLOW_X); }
         if ex & OVERRIDE_OVERFLOW_Y != 0 { mark_prop_mask(out, Visual::OVERFLOW_Y); }
+        if ex & OVERRIDE_MIX_BLEND_MODE != 0 { mark_prop_mask(out, Visual::MIX_BLEND_MODE); }
         if ex & OVERRIDE_BOX_SHADOWS != 0 {
             out[Visual::BOX_SHADOWS.word() as usize] = u32::MAX;
+        }
+        if ex & OVERRIDE_BACKGROUND_FILL != 0 {
+            out[Visual::BACKGROUND_FILL.word() as usize] = u32::MAX;
+        }
+        if ex & OVERRIDE_CLIP_PATH != 0 {
+            out[Visual::CLIP_PATH.word() as usize] = u32::MAX;
+        }
+        if ex & OVERRIDE_BORDER_SHAPE != 0 {
+            out[Visual::BORDER_SHAPE.word() as usize] = u32::MAX;
+        }
+        if ex & OVERRIDE_BOX_BORDERS != 0 {
+            out[Visual::BOX_BORDERS.word() as usize] = u32::MAX;
+        }
+        if ex & OVERRIDE_MASK_IMAGE != 0 {
+            out[Visual::MASK_IMAGE.word() as usize] = u32::MAX;
         }
     } else if key == Typography::DESC.key {
         let sm = ov.effective_style_bits();
@@ -448,6 +516,14 @@ pub(crate) fn override_word_masks(
         if ex & OVERRIDE_TEXT_DECORATION != 0 { mark_prop_mask(out, Typography::TEXT_DECORATION); }
         if ex & OVERRIDE_TEXT_TRANSFORM != 0 { mark_prop_mask(out, Typography::TEXT_TRANSFORM); }
         if ex & OVERRIDE_USER_SELECT != 0 { mark_prop_mask(out, Typography::USER_SELECT); }
+        if ex & OVERRIDE_FONT_FAMILY != 0 {
+            out[Typography::FONT_FAMILY.word() as usize] = u32::MAX;
+            out[0] |= Typography::FONT_FAMILY.explicit_mask();
+        }
+        if ex & OVERRIDE_FONT_VARIATIONS != 0 {
+            out[Typography::FONT_VARIATIONS.word() as usize] = u32::MAX;
+            out[0] |= Typography::FONT_VARIATIONS.explicit_mask();
+        }
     } else if key == Interaction::DESC.key {
         let ex = ov.extra;
         if ex & OVERRIDE_CURSOR != 0 { mark_prop_mask(out, Interaction::CURSOR); }
@@ -479,8 +555,21 @@ pub(crate) fn override_word_masks(
             mark_prop_mask(out, GridItem::ROW_END);
         }
     } else if key == GridLayout::DESC.key {
-        if ov.layout_ext.bits() & E_GRID_AUTO_FLOW != 0 {
+        let em = ov.layout_ext.bits();
+        if em & E_GRID_AUTO_FLOW != 0 {
             mark_prop_mask(out, GridLayout::AUTO_FLOW);
+        }
+        if em & E_GRID_COLS != 0 {
+            out[GridLayout::TEMPLATE_COLUMNS.word() as usize] = u32::MAX;
+        }
+        if em & E_GRID_ROWS != 0 {
+            out[GridLayout::TEMPLATE_ROWS.word() as usize] = u32::MAX;
+        }
+        if em & E_GRID_AUTO_COLS != 0 {
+            out[GridLayout::AUTO_COLUMNS.word() as usize] = u32::MAX;
+        }
+        if em & E_GRID_AUTO_ROWS != 0 {
+            out[GridLayout::AUTO_ROWS.word() as usize] = u32::MAX;
         }
     } else if key == Responsive::DESC.key && ov.extra & OVERRIDE_SHOW_ON != 0 {
         mark_prop_mask(out, Responsive::SHOW_ON_WIDTHS);

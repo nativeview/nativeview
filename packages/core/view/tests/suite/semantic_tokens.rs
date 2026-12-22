@@ -273,3 +273,62 @@ fn const_packed_reactive_toggle_unbinds_semantic_colors_and_respects_overrides()
         ColorRgba::rgb(0xEF, 0x44, 0x44)
     );
 }
+
+#[test]
+fn nested_scoped_theme_mounts_const_packed_with_inner_palette_on_frame_one() {
+    use nativeview_store::Rgba;
+    use nativeview_tables::tables::{Typography, Visual};
+
+    let inner_bg = ColorRgba::rgb(0xE1, 0x1D, 0x48);
+    let inner_fg = ColorRgba::rgb(0xFE, 0xF0, 0x8A);
+    let spec = tw!("bg-primary text-primary-foreground");
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        ScopedTheme::new(ThemeValues::light()).child(
+            Node::new().test_id("outer").class(spec.clone()).child(
+                ScopedTheme::with_override(
+                    ThemeOverride::new()
+                        .color(SemanticColor::Primary, inner_bg)
+                        .color(SemanticColor::PrimaryForeground, inner_fg),
+                )
+                .child(
+                    Node::new()
+                        .test_id("inner-static")
+                        .class(spec.clone())
+                        .child(Node::new().test_id("inner-dyn").class(move || spec.clone())),
+                ),
+            ),
+        )
+    });
+
+    surface.reconcile(FrameId(1));
+    let outer = surface.store().find_by_test_id("outer").expect("outer");
+    let inner_static = surface.store().find_by_test_id("inner-static").expect("inner-static");
+    let inner_dyn = surface.store().find_by_test_id("inner-dyn").expect("inner-dyn");
+
+    // Frame-1 raw Visual::background & Typography::color words on both static and reactive
+    // ConstPacked children inside the nested ScopedTheme MUST match the inner override palette,
+    // NOT the outer parent's Light palette!
+    let outer_primary = Rgba::from(ThemeValues::light().color(SemanticColor::Primary));
+    assert_eq!(surface.store().row::<Visual>(outer).background(), outer_primary);
+    assert_eq!(
+        surface.store().row::<Visual>(inner_static).background(),
+        Rgba::from(inner_bg),
+        "static ConstPacked child inside nested ScopedTheme must write inner palette on frame 1"
+    );
+    assert_eq!(
+        surface.store().row::<Typography>(inner_static).color(),
+        Rgba::from(inner_fg),
+        "static ConstPacked text inside nested ScopedTheme must write inner palette on frame 1"
+    );
+    assert_eq!(
+        surface.store().row::<Visual>(inner_dyn).background(),
+        Rgba::from(inner_bg),
+        "reactive ConstPacked child inside nested ScopedTheme must write inner palette on frame 1"
+    );
+    assert_eq!(
+        surface.store().row::<Typography>(inner_dyn).color(),
+        Rgba::from(inner_fg),
+        "reactive ConstPacked text inside nested ScopedTheme must write inner palette on frame 1"
+    );
+}

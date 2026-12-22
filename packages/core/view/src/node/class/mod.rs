@@ -221,13 +221,24 @@ fn mount_const_packed_semantic(
 ) {
     let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
     let overrides = cx.style_overrides(node).copied();
-    if cx.tx.store().resolve_node_palette(node).is_some() {
-        cp.apply_to_tx_with_palette(&mut cx.tx, node, None, overrides.as_ref());
-        super::resync_scroll_if_attached(cx, node, had_scroll);
-        return;
-    }
     let theme_scope = try_use_context::<ThemeScope>();
     if let Some(ref ts) = theme_scope {
+        if let Some(pid) = ts.palette_id() {
+            // Check lexical ThemeScope first: on frame 1 of a nested `ScopedTheme`, the scope's
+            // anchor is bound to `pid` right after children mount, so passing the inner scope's
+            // palette directly ensures frame-1 concrete RGBA matches the nested scope while still
+            // registering TokenTable bindings with zero reactive effects.
+            let scoped_colors = cx
+                .tx
+                .store()
+                .tokens()
+                .palette(pid)
+                .map(|p| p.colors)
+                .unwrap_or_else(|| untrack(|| ts.with_theme(|t| t.colors)));
+            cp.apply_to_tx_with_palette(&mut cx.tx, node, Some(&scoped_colors), overrides.as_ref());
+            super::resync_scroll_if_attached(cx, node, had_scroll);
+            return;
+        }
         let ts = ts.clone();
         create_effect_with_payload_in_scope(scope, move |payload| {
             let palette = ts.with_theme(|t| t.colors);
@@ -241,6 +252,9 @@ fn mount_const_packed_semantic(
                 super::resync_scroll_if_attached(cx, node, had_scroll);
             });
         });
+    } else if cx.tx.store().resolve_node_palette(node).is_some() {
+        cp.apply_to_tx_with_palette(&mut cx.tx, node, None, overrides.as_ref());
+        super::resync_scroll_if_attached(cx, node, had_scroll);
     } else {
         let theme = ambient_theme_values();
         cp.apply_to_tx_with_palette(&mut cx.tx, node, Some(&theme.colors), overrides.as_ref());

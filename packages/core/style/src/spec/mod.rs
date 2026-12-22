@@ -213,9 +213,7 @@ impl StyleSpec {
             Self::Static(s) => {
                 Some(xxh64(&((*s as *const TypedStyle as usize as u64).to_le_bytes()), PTR_SEED ^ 1))
             }
-            Self::Packed(p) => {
-                Some(xxh64(&(Arc::as_ptr(p) as usize as u64).to_le_bytes(), PTR_SEED ^ 2))
-            }
+            Self::Packed(p) => Some(xxh64(&p.cache_id().to_le_bytes(), PTR_SEED ^ 2)),
             Self::Owned(_) | Self::Dynamic(_) => None,
         }
     }

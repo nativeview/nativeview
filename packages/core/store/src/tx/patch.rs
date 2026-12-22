@@ -251,10 +251,13 @@ impl TxCore<'_> {
                                 return true;
                             }
                             let ptr = *cached_pal_ptr.get_or_insert_with(|| {
-                                self.store
-                                    .resolve_node_palette(id)
-                                    .map(|p| &p.colors as *const _)
-                                    .or_else(|| fallback_palette.map(|p| p as *const _))
+                                fallback_palette
+                                    .map(|p| p as *const _)
+                                    .or_else(|| {
+                                        self.store
+                                            .resolve_node_palette(id)
+                                            .map(|p| &p.colors as *const _)
+                                    })
                                     .unwrap_or(core::ptr::null())
                             });
                             if ptr.is_null() {
@@ -279,10 +282,13 @@ impl TxCore<'_> {
             // Pre-resolve palette pointer once if this table has any 32-bit color word.
             let pal_ptr: *const [ColorRgba; SEMANTIC_COLOR_COUNT] = if color_mask != 0 {
                 *cached_pal_ptr.get_or_insert_with(|| {
-                    self.store
-                        .resolve_node_palette(id)
-                        .map(|p| &p.colors as *const _)
-                        .or_else(|| fallback_palette.map(|p| p as *const _))
+                    fallback_palette
+                        .map(|p| p as *const _)
+                        .or_else(|| {
+                            self.store
+                                .resolve_node_palette(id)
+                                .map(|p| &p.colors as *const _)
+                        })
                         .unwrap_or(core::ptr::null())
                 })
             } else {

@@ -294,8 +294,9 @@ impl ConstStyleBuilder {
         self
     }
 
-    /// Sets `Layout::PADDING_RIGHT`.
+    /// Sets `Layout::PADDING_RIGHT` (clearing logical inline padding mode to match `TypedStyle`).
     pub const fn padding_right(mut self, px: f32) -> Self {
+        self.buf = set_prop(self.buf, Layout::PADDING_INLINE_LOGICAL, 0);
         self.buf = set_prop(self.buf, Layout::PADDING_RIGHT, Length::points(sanitize_non_neg(px)).0);
         self.layout_mask |= L_PAD_RIGHT;
         self
@@ -308,8 +309,9 @@ impl ConstStyleBuilder {
         self
     }
 
-    /// Sets `Layout::PADDING_LEFT`.
+    /// Sets `Layout::PADDING_LEFT` (clearing logical inline padding mode to match `TypedStyle`).
     pub const fn padding_left(mut self, px: f32) -> Self {
+        self.buf = set_prop(self.buf, Layout::PADDING_INLINE_LOGICAL, 0);
         self.buf = set_prop(self.buf, Layout::PADDING_LEFT, Length::points(sanitize_non_neg(px)).0);
         self.layout_mask |= L_PAD_LEFT;
         self
@@ -343,8 +345,9 @@ impl ConstStyleBuilder {
         self
     }
 
-    /// Sets `Layout::MARGIN_RIGHT`.
+    /// Sets `Layout::MARGIN_RIGHT` (clearing logical inline margin mode to match `TypedStyle`).
     pub const fn margin_right(mut self, px: f32) -> Self {
+        self.buf = set_prop(self.buf, Layout::MARGIN_INLINE_LOGICAL, 0);
         self.buf = set_prop(self.buf, Layout::MARGIN_RIGHT, Length::points(sanitize_f32(px)).0);
         self.layout_mask |= L_MAR_RIGHT;
         self
@@ -357,8 +360,9 @@ impl ConstStyleBuilder {
         self
     }
 
-    /// Sets `Layout::MARGIN_LEFT`.
+    /// Sets `Layout::MARGIN_LEFT` (clearing logical inline margin mode to match `TypedStyle`).
     pub const fn margin_left(mut self, px: f32) -> Self {
+        self.buf = set_prop(self.buf, Layout::MARGIN_INLINE_LOGICAL, 0);
         self.buf = set_prop(self.buf, Layout::MARGIN_LEFT, Length::points(sanitize_f32(px)).0);
         self.layout_mask |= L_MAR_LEFT;
         self

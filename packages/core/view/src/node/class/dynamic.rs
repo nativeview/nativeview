@@ -166,15 +166,34 @@ fn apply_dynamic_const_packed(
             return;
         }
         let overrides = cx.style_overrides(node).copied();
-        let fallback_pal = (next.has_semantic_colors()
-            && cx.tx.store().resolve_node_palette(node).is_none())
-        .then(|| {
+        let fallback_pal = if next.has_semantic_colors() {
             if let Some(ts) = theme_scope {
-                ts.with_theme(|t| t.colors)
+                if let Some(pid) = ts.palette_id() {
+                    if cx.tx.store().resolve_node_palette(node).map(|p| p.id) == Some(pid) {
+                        None
+                    } else {
+                        Some(
+                            cx.tx
+                                .store()
+                                .tokens()
+                                .palette(pid)
+                                .map(|p| p.colors)
+                                .unwrap_or_else(|| {
+                                    nativeview_reactive::untrack(|| ts.with_theme(|t| t.colors))
+                                }),
+                        )
+                    }
+                } else {
+                    Some(ts.with_theme(|t| t.colors))
+                }
+            } else if cx.tx.store().resolve_node_palette(node).is_some() {
+                None
             } else {
-                ambient_theme_values().colors
+                Some(ambient_theme_values().colors)
             }
-        });
+        } else {
+            None
+        };
         let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
         match *prev {
             None => {

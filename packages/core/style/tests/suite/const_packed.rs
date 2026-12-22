@@ -277,3 +277,214 @@ fn style_payload_unifies_s7_s8_and_semantic_fields_in_packed_style() {
     let _ = ColorRgba::TRANSPARENT;
     let _ = SEMANTIC_COLOR_COUNT;
 }
+
+#[test]
+fn packed_style_cache_id_is_monotonic_and_immune_to_aba_address_reuse() {
+    use nativeview_style::{StyleEnv, ThemeStyleCache};
+
+    let cache = ThemeStyleCache::new();
+    let tv = ThemeValues::light();
+    let env = StyleEnv::default();
+    let mut ids = Vec::with_capacity(64);
+    for i in 0..64u8 {
+        let color = ColorRgba::rgb(i, i.wrapping_mul(3), i.wrapping_mul(7));
+        let p = PackedStyle::new_arc(TypedStyle::new().bg(color));
+        ids.push(p.cache_id());
+        let resolved = StyleSpec::Packed(p).resolve_cached(&cache, &tv, &env);
+        assert_eq!(
+            resolved.style().style().background,
+            color,
+            "ThemeStyleCache must not return stale ABA entry for freshly allocated PackedStyle"
+        );
+    }
+    for w in ids.windows(2) {
+        assert!(
+            w[1] > w[0],
+            "PackedStyle cache_id must be strictly monotonic even across drop/realloc ABA reuse: {} vs {}",
+            w[0],
+            w[1]
+        );
+    }
+}
+
+#[test]
+fn const_packed_fallback_palette_reapplies_even_when_same_const_packed_ptr() {
+    register_core_tables();
+    let light = ThemeValues::light();
+    let dark = ThemeValues::dark();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let n = {
+        let mut tx = store.tx();
+        let id = tx.create();
+        tx.set_children(NodeId::ROOT, &[id]);
+        CARD_STYLE.apply_to_tx_with_palette(&mut tx, id, Some(&light.colors), None);
+        tx.commit_into(&mut changes);
+        id
+    };
+    assert_eq!(
+        store.row::<Visual>(n).background(),
+        Rgba::from(light.color(SemanticColor::Card))
+    );
+
+    // Same ConstPackedStyle pointer with `fallback_palette == Some(&dark.colors)` MUST NOT
+    // early-return via `ptr::eq`; it must re-apply dark palette colors cleanly.
+    {
+        let mut tx = store.tx();
+        let applied = CARD_STYLE.apply_with_prev(
+            Some(&CARD_STYLE),
+            None,
+            &mut tx,
+            n,
+            Some(&dark.colors),
+            None,
+        );
+        assert!(applied, "same ConstPackedStyle with fallback_palette must re-apply");
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(
+        store.row::<Visual>(n).background(),
+        Rgba::from(dark.color(SemanticColor::Card))
+    );
+    assert_eq!(
+        store.row::<Typography>(n).color(),
+        Rgba::from(dark.color(SemanticColor::CardForeground))
+    );
+
+    // Without fallback_palette (store-native TokenTable path), same ptr still skips in O(1).
+    {
+        let mut tx = store.tx();
+        let applied = CARD_STYLE.apply_with_prev(Some(&CARD_STYLE), None, &mut tx, n, None, None);
+        assert!(!applied, "same ConstPackedStyle without fallback_palette must skip via ptr::eq");
+        tx.commit_into(&mut changes);
+    }
+}
+
+#[test]
+fn const_packed_clear_diff_preserves_standalone_font_family_and_background_fill_overrides() {
+    register_core_tables();
+    let light = ThemeValues::light();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let mut ov = StyleOverrideMask::new();
+    ov.mark_extra(nativeview_style::OVERRIDE_FONT_FAMILY);
+    ov.mark_extra(nativeview_style::OVERRIDE_BACKGROUND_FILL);
+
+    let (n, font_res, fill_res) = {
+        let mut tx = store.tx();
+        tx.set_root_token_palette(light.colors);
+        let id = tx.create();
+        tx.set_children(NodeId::ROOT, &[id]);
+        TypedStyle::new()
+            .font_family("JetBrains Mono")
+            .linear_gradient(
+                90.0,
+                vec![
+                    nativeview_tables::GradientStop::new(0.0, ColorRgba::rgb(255, 0, 0)),
+                    nativeview_tables::GradientStop::new(1.0, ColorRgba::rgb(0, 0, 255)),
+                ],
+            )
+            .apply_to_tx(&mut tx, id);
+        let font = tx.store().row::<Typography>(id).font_family();
+        let fill = tx.store().row::<Visual>(id).background_fill();
+        assert_ne!(font, nativeview_store::ResourceId::NONE);
+        assert_ne!(fill, nativeview_store::ResourceId::NONE);
+        CARD_STYLE.apply_to_tx_with_palette(&mut tx, id, None, Some(&ov));
+        tx.commit_into(&mut changes);
+        (id, font, fill)
+    };
+
+    // Clearing CARD_STYLE -> None must NOT detach Visual or Typography and MUST keep the
+    // standalone font_family and background_fill overrides intact!
+    {
+        let mut tx = store.tx();
+        CARD_STYLE.clear_diff_from(None, &mut tx, n, Some(&ov));
+        tx.commit_into(&mut changes);
+    }
+    assert!(
+        store.has::<Typography>(n),
+        "Typography must stay attached when OVERRIDE_FONT_FAMILY is active"
+    );
+    assert!(
+        store.has::<Visual>(n),
+        "Visual must stay attached when OVERRIDE_BACKGROUND_FILL is active"
+    );
+    assert_eq!(store.row::<Typography>(n).font_family(), font_res);
+    assert_eq!(store.row::<Visual>(n).background_fill(), fill_res);
+    // Non-overridden CARD_STYLE fields must still have cleared to defaults.
+    assert_eq!(store.row::<Visual>(n).border_width(), 0.0);
+    assert!(store.semantic_color_bindings(n).is_none());
+}
+
+#[test]
+fn const_packed_physical_padding_and_margin_clear_logical_flags_and_respect_overrides() {
+    register_core_tables();
+    // 1. `ConstStyleBuilder::padding_left` after `padding_inline_start` must clear
+    //    `PADDING_INLINE_LOGICAL` (and same for margin), matching `TypedStyle`.
+    const MIXED_BUF: ConstStyleBuilder = ConstStyleBuilder::new()
+        .padding_inline_start(8.0)
+        .padding_left(12.0)
+        .margin_inline_end(6.0)
+        .margin_right(14.0);
+    const MIXED_LEN: usize = MIXED_BUF.word_len();
+    const MIXED_WORDS: [u32; MIXED_LEN] = MIXED_BUF.write_into::<MIXED_LEN>();
+    const MIXED_STYLE: ConstPackedStyle = ConstPackedStyle::from_validated(
+        &MIXED_WORDS,
+        MIXED_BUF.layout_mask(),
+        MIXED_BUF.style_mask(),
+        MIXED_BUF.layout_ext_mask(),
+        MIXED_BUF.extra_mask(),
+    );
+
+    const LOGICAL_BUF: ConstStyleBuilder = ConstStyleBuilder::new()
+        .padding_inline_start(20.0)
+        .margin_inline_start(10.0);
+    const LOGICAL_LEN: usize = LOGICAL_BUF.word_len();
+    const LOGICAL_WORDS: [u32; LOGICAL_LEN] = LOGICAL_BUF.write_into::<LOGICAL_LEN>();
+    const LOGICAL_STYLE: ConstPackedStyle = ConstPackedStyle::from_validated(
+        &LOGICAL_WORDS,
+        LOGICAL_BUF.layout_mask(),
+        LOGICAL_BUF.style_mask(),
+        LOGICAL_BUF.layout_ext_mask(),
+        LOGICAL_BUF.extra_mask(),
+    );
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (n1, n2) = {
+        let mut tx = store.tx();
+        let a = tx.create();
+        let b = tx.create();
+        tx.set_children(NodeId::ROOT, &[a, b]);
+        MIXED_STYLE.apply_to_tx(&mut tx, a);
+
+        // Node b has physical padding_left and margin_left overridden; applying logical ps-/ms-
+        // must NOT clobber PADDING_INLINE_LOGICAL / MARGIN_INLINE_LOGICAL!
+        tx.edit::<Layout>(b)
+            .padding_left(Length::points(33.0))
+            .margin_left(Length::points(17.0));
+        let mut ov = StyleOverrideMask::new();
+        ov.mark_layout(nativeview_style::L_PAD_LEFT | nativeview_style::L_MAR_LEFT);
+        LOGICAL_STYLE.apply_to_tx_with_palette(&mut tx, b, None, Some(&ov));
+        tx.commit_into(&mut changes);
+        (a, b)
+    };
+
+    assert!(!store.row::<Layout>(n1).padding_inline_logical());
+    assert_eq!(store.row::<Layout>(n1).padding_left(), Length::points(12.0));
+    assert!(!store.row::<Layout>(n1).margin_inline_logical());
+    assert_eq!(store.row::<Layout>(n1).margin_right(), Length::points(14.0));
+
+    assert!(
+        !store.row::<Layout>(n2).padding_inline_logical(),
+        "L_PAD_LEFT override must block ps-* from flipping PADDING_INLINE_LOGICAL"
+    );
+    assert_eq!(store.row::<Layout>(n2).padding_left(), Length::points(33.0));
+    assert!(
+        !store.row::<Layout>(n2).margin_inline_logical(),
+        "L_MAR_LEFT override must block ms-* from flipping MARGIN_INLINE_LOGICAL"
+    );
+    assert_eq!(store.row::<Layout>(n2).margin_left(), Length::points(17.0));
+}

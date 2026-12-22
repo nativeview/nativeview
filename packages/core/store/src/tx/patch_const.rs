@@ -170,10 +170,13 @@ impl TxCore<'_> {
     ) {
         assert!(self.store.is_live(id), "NodeStore: write to dead node {id:?}");
         let pal_ptr: *const [ColorRgba; SEMANTIC_COLOR_COUNT] = if has_semantic_colors {
-            self.store
-                .resolve_node_palette(id)
-                .map(|p| &p.colors as *const _)
-                .or_else(|| fallback_palette.map(|p| p as *const _))
+            fallback_palette
+                .map(|p| p as *const _)
+                .or_else(|| {
+                    self.store
+                        .resolve_node_palette(id)
+                        .map(|p| &p.colors as *const _)
+                })
                 .unwrap_or(core::ptr::null())
         } else {
             core::ptr::null()
@@ -228,10 +231,13 @@ impl TxCore<'_> {
     ) {
         assert!(self.store.is_live(id), "NodeStore: write to dead node {id:?}");
         let pal_ptr: *const [ColorRgba; SEMANTIC_COLOR_COUNT] = if next_has_semantic {
-            self.store
-                .resolve_node_palette(id)
-                .map(|p| &p.colors as *const _)
-                .or_else(|| fallback_palette.map(|p| p as *const _))
+            fallback_palette
+                .map(|p| p as *const _)
+                .or_else(|| {
+                    self.store
+                        .resolve_node_palette(id)
+                        .map(|p| &p.colors as *const _)
+                })
                 .unwrap_or(core::ptr::null())
         } else {
             core::ptr::null()

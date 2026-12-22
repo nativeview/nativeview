@@ -230,7 +230,9 @@ fn bench_const_packed_vs_typed_style_apply(c: &mut Criterion) {
     c.bench_function("typed_style_switch_a_b_a", |b| {
         b.iter(|| {
             let mut tx = store.tx();
+            black_box(&typed_a).clear_diff_from(Some(black_box(&typed_b)), &mut tx, node, None);
             black_box(&typed_b).apply_to_tx_with_prev(Some(black_box(&typed_a)), &mut tx, node, None);
+            black_box(&typed_b).clear_diff_from(Some(black_box(&typed_a)), &mut tx, node, None);
             black_box(&typed_a).apply_to_tx_with_prev(Some(black_box(&typed_b)), &mut tx, node, None);
             tx.commit_into(&mut changes);
         });
