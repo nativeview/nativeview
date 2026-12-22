@@ -26,7 +26,6 @@ pub(crate) mod tokens;
 mod values;
 pub mod view_transition;
 #[cfg(test)] mod tokens_tests;
-#[cfg(test)] mod values_tests;
 
 pub use class_tokens::{
     format_content_class, format_content_class_with, format_plugin_class, CssClassNaming,

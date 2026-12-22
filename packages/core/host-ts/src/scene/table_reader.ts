@@ -184,24 +184,10 @@ export function extractSigned(f: FieldSpec, value: number): number {
 }
 
 export const LengthUnit = {
-  Points: 0,
-  Percent: 1,
-  Auto: 2,
-  Cqw: 3,
-  Cqh: 4,
-  Cqi: 5,
-  Cqb: 6,
-  Vw: 7,
-  Vh: 8,
-  Dvh: 9,
-  Svh: 10,
-  Lvh: 11,
-  Vmin: 12,
-  Vmax: 13,
-  MinContent: 14,
-  MaxContent: 15,
-  FitContent: 16,
-  Calc: 17,
+  Points: 0, Percent: 1, Auto: 2,
+  Cqw: 3, Cqh: 4, Cqi: 5, Cqb: 6,
+  Vw: 7, Vh: 8, Dvh: 9, Svh: 10, Lvh: 11, Vmin: 12, Vmax: 13,
+  MinContent: 14, MaxContent: 15, FitContent: 16, Calc: 17,
 } as const;
 export type LengthUnit = (typeof LengthUnit)[keyof typeof LengthUnit];
 

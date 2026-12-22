@@ -3,6 +3,7 @@
 
 mod calc;
 mod grid;
+#[cfg(test)] mod tests;
 
 pub use calc::write_calc_expr;
 pub use grid::write_grid_tracks;

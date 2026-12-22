@@ -643,9 +643,7 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
 }
 
 /// Zero-allocation lookup of the nearest inherited `nv.typography.color` along `idx`'s ancestors.
-[[nodiscard]] inline uint32_t resolve_inherited_text_color(const SceneReader& scene, const SceneTables& t,
-                                                           uint32_t idx) noexcept {
+[[nodiscard]] inline uint32_t resolve_inherited_text_color(const SceneReader& scene, const SceneTables& t, uint32_t idx) noexcept {
   return resolve_inherited_text_color(scene, t.typography, idx);
 }
-
 }  // namespace nv::host

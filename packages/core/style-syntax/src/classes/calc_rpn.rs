@@ -89,13 +89,8 @@ struct RpnParser<'a> {
 
 impl<'a> RpnParser<'a> {
     fn skip_ws(&mut self) {
-        while let Some(&b) = self.src.as_bytes().get(self.pos) {
-            if b.is_ascii_whitespace() {
-                self.pos += 1;
-            } else {
-                break;
-            }
-        }
+        let rest = &self.src[self.pos..];
+        self.pos += rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_whitespace()).len();
     }
 
     fn peek(&self) -> Option<u8> {

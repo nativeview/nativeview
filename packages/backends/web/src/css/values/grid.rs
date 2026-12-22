@@ -2,7 +2,7 @@
 //! `subgrid`, line endpoints, and track placements.
 
 use nativeview_abi::num::{finite_or_zero, write_f32, write_i64, write_u64};
-use nativeview_store::{ContainerUnit, Length, ViewportUnit};
+use nativeview_store::Length;
 use nativeview_tables::layout_ext::{
     GridLine, GridSingleTrack, GridTrack, GridTrackPlacement, GridTrackUnit, RepeatCount,
 };
@@ -22,23 +22,10 @@ fn write_track_length(l: Length, out: &mut String) {
         write_pct(l.value().max(0.0), out);
     } else if let Some(u) = l.viewport_unit() {
         write_f32(out, super::super::canonical_f32(l.value().max(0.0)));
-        out.push_str(match u {
-            ViewportUnit::Vw => "vw",
-            ViewportUnit::Vh => "vh",
-            ViewportUnit::Dvh => "dvh",
-            ViewportUnit::Svh => "svh",
-            ViewportUnit::Lvh => "lvh",
-            ViewportUnit::Vmin => "vmin",
-            ViewportUnit::Vmax => "vmax",
-        });
+        out.push_str(u.css_suffix());
     } else if let Some(u) = l.container_unit() {
         write_f32(out, super::super::canonical_f32(l.value().max(0.0)));
-        out.push_str(match u {
-            ContainerUnit::Cqw => "cqw",
-            ContainerUnit::Cqh => "cqh",
-            ContainerUnit::Cqi => "cqi",
-            ContainerUnit::Cqb => "cqb",
-        });
+        out.push_str(u.css_suffix());
     } else {
         out.push('0');
     }
