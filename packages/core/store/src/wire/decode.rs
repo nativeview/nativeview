@@ -162,6 +162,10 @@ impl WireDecoder {
     }
 
     /// Applies one `NV02` frame to the replica behind `tx`; returns the frame number.
+    ///
+    /// Callers decoding core `nativeview-tables` schemas should call
+    /// `nativeview_tables::tables::register_core_tables()` once up front so core tables bind to
+    /// their static slots.
     pub fn apply(&mut self, tx: &mut Transaction<'_>, bytes: &[u8]) -> Result<u64, WireError> {
         let (frame, ops) = Self::validate_header(bytes)?;
         let fresh_store = tx.store().frame() == 0

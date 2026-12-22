@@ -91,6 +91,7 @@ use nativeview_clipboard::{
     RichClipboardPayload,
 };
 
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
 let clipboard = MemoryClipboard::new();
 
 clipboard.write_text("Hello from Rust")?;
@@ -102,9 +103,12 @@ let rich = RichClipboardPayload {
     html: Some("<strong>Native View</strong>".to_owned()),
     rtf: None,
 };
-clipboard.write_rich(&rich)?;
+clipboard.write_rich(rich)?;
 let has_html = clipboard.has_format(ClipboardFormat::Html)?;
 let read_rich = clipboard.read_rich()?;
+# let _ = (has_text, text, has_html, read_rich);
+# Ok(())
+# }
 ```
 
 ```swift file=../examples/swift/Sources/ClipboardSwiftExample/main.swift region=quickstart

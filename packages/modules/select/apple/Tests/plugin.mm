@@ -178,6 +178,16 @@ void test_native_select_props_placeholder_disabled_opacity_focusable_and_a11y() 
   EXPECT(p2.enabled == YES);
   EXPECT([p2 conformsToProtocol:@protocol(NvNativePointerView)]);
   EXPECT([(id<NvNativePointerView>)p2 nvOwnsNativePointer] == YES);
+  p2.hidden = YES;
+  EXPECT([(id<NvNativePointerView>)p2 nvOwnsNativePointer] == NO);
+  p2.hidden = NO;
+  EXPECT([(id<NvNativePointerView>)p2 nvOwnsNativePointer] == YES);
+  NSView *p2Super = p2.superview;
+  EXPECT(p2Super != nil);
+  [p2 removeFromSuperview];
+  EXPECT([(id<NvNativePointerView>)p2 nvOwnsNativePointer] == NO);
+  [p2Super addSubview:p2];
+  EXPECT([(id<NvNativePointerView>)p2 nvOwnsNativePointer] == YES);
   EXPECT(p2.contentTintColor != nil);
   EXPECT(p2.refusesFirstResponder == YES);
   EXPECT(std::abs(p2.layer.opacity - 0.75f) < 0.02f);
@@ -492,6 +502,7 @@ void test_live_select_events_snapback_resource_update_and_child_swaps() {
   EXPECT([selfDestruct sendAction:selfDestruct.action to:selfDestruct.target]);
   EXPECT([v nativeViewForNodeId:LiveSelectApp::kSelfDestruct] == nil);
   EXPECT(selfDestruct.target == nil);
+  EXPECT([(id<NvNativePointerView>)selfDestruct nvOwnsNativePointer] == NO);
 
   // 7. Visual children guard + dynamic child removal and display:none swaps.
   NSView *composite = [v nativeViewForNodeId:LiveSelectApp::kComposite];

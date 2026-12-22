@@ -139,11 +139,12 @@ pub use search::{
 pub use stream::{StreamDelta, StreamOptions, StreamingMarkdownParser};
 pub use validate::{
     ChildPropRef, ComponentRegistry, ComponentSchema, Diagnostic, DiagnosticKind, DiagnosticSeverity,
-    DocsDiagnostic, LANG_ONLY_COMPONENT, LANG_TABS_COMPONENT, LANGTABS_ALLOWLIST_PATH,
-    LangTabsCompleteness, MdxPropType, PropSchema, UnwrappedRustCodeBlock, VALID_PAGE_TYPES,
-    check_blocks_langtabs_complete, code_block_sdk_language, find_unwrapped_rust_code_blocks,
-    frontmatter_is_rust_only, is_allowed_badge, parse_langtabs_allowlist, validate_meta_manifests,
-    validate_page_guidelines, validate_site, validate_site_guidelines,
+    DocsDiagnostic, IncompleteLangTabs, LANG_ONLY_COMPONENT, LANG_TABS_COMPONENT,
+    LANGTABS_ALLOWLIST_PATH, LangTabsCompleteness, MdxPropType, PropSchema, UnwrappedRustCodeBlock,
+    VALID_PAGE_TYPES, check_blocks_langtabs_complete, code_block_sdk_language,
+    find_incomplete_langtabs, find_unwrapped_rust_code_blocks, frontmatter_is_rust_only,
+    is_allowed_badge, parse_langtabs_allowlist, validate_langtabs_allowlist_format,
+    validate_meta_manifests, validate_page_guidelines, validate_site, validate_site_guidelines,
 };
 
 /// Compilation options for [`compile_document_with_options`] and [`compile_site`].

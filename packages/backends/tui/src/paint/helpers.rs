@@ -119,12 +119,16 @@ pub(super) fn first_fill_color(fill: &BackgroundFill) -> Option<ColorRgba> {
 
 /// Snaps a clip rect, insetting by 1 cell when it matches the owning 4-sided box border at
 /// the current clip depth so scrolled/clipped children never overwrite the border frame.
+/// Returns `(snapped_clip, border_inset_top_world)` where `border_inset_top_world` is
+/// `Some(world.y)` only when the top edge was inflated inward to protect the border row.
 pub(super) fn snap_clip_rect(
     metrics: CellMetrics,
     active_border: Option<(LayoutRect, (i32, i32, i32, i32))>,
     world: LayoutRect,
-) -> CellRect {
+) -> (CellRect, Option<f32>) {
     let mut snapped = metrics.snap_rect(world);
+    let orig_y = snapped.y;
+    let mut border_inset_top_world = None;
     if let Some((b_world, (bx0, by0, bx1, by1))) = active_border {
         let tol = 2.0;
         let owns_box = (world.x - b_world.x).abs() <= tol
@@ -138,9 +142,12 @@ pub(super) fn snap_clip_rect(
             let iy1 = (by1 - 1).max(0) as u16;
             let inner = CellRect::new(ix0, iy0, ix1.saturating_sub(ix0), iy1.saturating_sub(iy0));
             snapped = snapped.intersect(inner);
+            if snapped.y > orig_y {
+                border_inset_top_world = Some(world.y);
+            }
         }
     }
-    snapped
+    (snapped, border_inset_top_world)
 }
 
 #[allow(clippy::too_many_arguments)]

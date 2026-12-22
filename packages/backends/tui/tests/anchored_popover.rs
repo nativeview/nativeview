@@ -562,3 +562,70 @@ fn anchored_popover_tracks_scrolled_anchor_and_clears_old_border_cells() {
         rows_after.join("\n")
     );
 }
+
+#[test]
+fn sub_cell_scroll_does_not_pull_scrolled_off_row_onto_clip_top() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let scroller_id = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .flex_direction(FlexDirection::Column)
+            .width(Length::points(40.0 * 8.0))
+            .height(Length::points(12.0 * 16.0));
+        tx.edit::<Visual>(NodeId::ROOT).background(Rgba::rgb(15, 15, 18));
+        tx.edit::<Typography>(NodeId::ROOT).color(Rgba::rgb(241, 245, 249));
+
+        // Top spacer pushes scroll viewport to y = 64.0 (row 4 with cell_height = 16.0).
+        let mut top_spacer = tx.spawn();
+        top_spacer.edit::<Layout>().flex_shrink(0.0).width(Length::points(320.0)).height(Length::points(64.0));
+        let top_spacer_id = top_spacer.id();
+
+        let mut scroller = tx.spawn();
+        scroller.edit::<Layout>().flex_direction(FlexDirection::Column).flex_shrink(0.0)
+            .width(Length::points(320.0)).height(Length::points(64.0));
+        scroller.edit::<Visual>().overflow_y(Overflow::Scroll);
+        scroller.edit::<Scroll>();
+        let sid = scroller.id();
+
+        let mut item_a = tx.spawn();
+        item_a.edit::<Layout>().flex_shrink(0.0).width(Length::points(240.0)).height(Length::points(16.0));
+        item_a.edit::<TextContent>().text("SCROLL_OFF_WIDE_LABEL");
+        let item_a_id = item_a.id();
+
+        let mut item_b = tx.spawn();
+        item_b.edit::<Layout>().flex_shrink(0.0).width(Length::points(240.0)).height(Length::points(16.0));
+        item_b.edit::<TextContent>().text("NEXT");
+        let item_b_id = item_b.id();
+
+        let mut filler = tx.spawn();
+        filler.edit::<Layout>().flex_shrink(0.0).width(Length::points(240.0)).height(Length::points(160.0));
+        let filler_id = filler.id();
+
+        tx.set_children(sid, &[item_a_id, item_b_id, filler_id]);
+        tx.set_children(NodeId::ROOT, &[top_spacer_id, sid]);
+        tx.commit_into(&mut changes);
+        sid
+    };
+
+    let mut backend = TuiBackend::new(40, 12);
+    let mut vt = vt100::Parser::new(NonZeroU16::new(12).unwrap(), NonZeroU16::new(40).unwrap(), 0);
+    let mut ansi = Vec::new();
+    backend.commit(&store, &changes).expect("commit");
+    flush_into_vt(&mut backend, &mut vt, &mut ansi);
+    assert_eq!(find_substring_cell(&vt, 40, 12, "SCROLL_OFF_WIDE_LABEL"), Some((0, 4)));
+    assert_eq!(find_substring_cell(&vt, 40, 12, "NEXT"), Some((0, 5)));
+
+    // Sub-cell scroll dy = 10.0 puts Item A at y = 54..70 (snaps to row 3..4, bottom 70 > 64.5)
+    // and Item B at y = 70..86 (snaps to row 4..5). Item A must stay clipped out, never pulled
+    // onto row 4 over Item B.
+    assert!(backend.scroll_by(&store, scroller_id, 0.0, 10.0));
+    flush_into_vt(&mut backend, &mut vt, &mut ansi);
+    let rows = vt_rows(&vt, 40, 12);
+    assert_eq!(rows[4].trim_end_matches([' ', '┃']), "NEXT", "row 4 must show only NEXT:\n{}", rows.join("\n"));
+    assert!(
+        !rows.iter().any(|r| r.contains("SCROLL_OFF") || r.contains("WIDE_LABEL")),
+        "scrolled-off Item A glyphs must not bleed into viewport:\n{}",
+        rows.join("\n")
+    );
+}

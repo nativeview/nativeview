@@ -45,20 +45,25 @@ fn write_clipped_grapheme(
     }
 }
 
-/// Nudges a single-row text box down into `clip.y` when its logical bottom extends past the top
-/// of `clip` yet cell rounding placed it on the border row `clip.y - 1` (e.g. the first option in
+/// Nudges a single-row text box down into `clip.y` only when a 1-cell border-inset clip pushed
+/// the top edge inward (`border_inset_top_world = Some(top_world)`), the text box starts inside
+/// the uninflated container (`world.y >= top_world - 0.5`), and its logical bottom extends past
+/// `clip.y` yet cell rounding placed it on the border row `clip.y - 1` (e.g. the first option in
 /// a bordered `overflow-y: auto` popover whose 1px border inflated to a full cell row).
 #[inline]
 pub(super) fn nudge_clipped_text_rows(
     world: LayoutRect,
     snapped: (i32, i32, i32, i32),
     clip: CellRect,
+    border_inset_top_world: Option<f32>,
     metrics: CellMetrics,
 ) -> (i32, i32, i32, i32) {
     let (x0, mut y0, x1, mut y1) = snapped;
-    if y1 == y0 + 1
+    if let Some(top_world) = border_inset_top_world
+        && y1 == y0 + 1
         && y0 + 1 == i32::from(clip.y)
         && clip.height > 0
+        && world.y >= top_world - 0.5
         && world.y + world.height > f32::from(clip.y) * metrics.cell_height + 0.5
     {
         y0 = i32::from(clip.y);
@@ -75,13 +80,20 @@ pub(super) fn paint_plain_text(
     mode_2027: bool,
     effective_opacity: f32,
     clip: CellRect,
+    border_inset_top_world: Option<f32>,
     text: &str,
     world: LayoutRect,
     font_weight: u16,
     text_align: TextAlign,
     color: ColorRgba,
 ) {
-    let snapped = nudge_clipped_text_rows(world, metrics.snap_rect_signed(world), clip, metrics);
+    let snapped = nudge_clipped_text_rows(
+        world,
+        metrics.snap_rect_signed(world),
+        clip,
+        border_inset_top_world,
+        metrics,
+    );
     let _ = paint_plain_text_snapped(
         grid,
         metrics,

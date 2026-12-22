@@ -82,7 +82,7 @@ When a node's laid-out rectangle moves or resizes between commits, FLIP layout p
 
 ## Shared-Element Transitions
 
-Give two nodes in different views the same `layout_id` inside a `LayoutGroup` and the incoming node flies from the departing node's rectangle:
+Give two nodes in different views the same `layout_id` inside a `LayoutGroup` and the incoming node flies from the departing node's rectangle.
 
 <LangOnly lang="rust">
 
@@ -138,7 +138,7 @@ let _store = ReactiveSurface::render_to_store(|| {
 
 ## Interactive Edge-Swipe Scrubbing
 
-With `feature = "gestures"`, `EdgeSwipeScrubConfig` and `EdgeSwipeScrubController` translate a screen-edge swipe into `ProjectionCommand`s (`Scrub` / `ReleaseProgress`) delivered to a `ProjectionHandle` (or via `.edge_swipe_scrub(...)` on a node):
+With `feature = "gestures"`, `EdgeSwipeScrubConfig` and `EdgeSwipeScrubController` translate a screen-edge swipe into `ProjectionCommand`s (`Scrub` / `ReleaseProgress`) delivered to a `ProjectionHandle` (or via `.edge_swipe_scrub(...)` on a node).
 
 <LangOnly lang="rust">
 

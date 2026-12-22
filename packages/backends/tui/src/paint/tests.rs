@@ -44,6 +44,7 @@ fn wide_cjk_at_clip_right_minus_one_never_overwrites_outside_clip() {
         true,
         1.0,
         clip,
+        None,
         "abc界",
         LayoutRect {
             x: 0.0,

@@ -102,7 +102,7 @@ If `ready` is already `true` when `SplashHandoff::new` mounts, it skips `splash_
 - `icon_x`, `icon_y`, `icon_width`, `icon_height`: top-left position and size of the OS splash artwork in viewport coordinates.
 - `viewport_width`, `viewport_height`: logical viewport dimensions.
 
-Always guard on `metrics.has_icon_rect && metrics.icon_width > 0.0 && metrics.icon_height > 0.0` so platforms without an icon image (or headless runs with empty metrics) fall back to centered layout:
+Always guard on `metrics.has_icon_rect && metrics.icon_width > 0.0 && metrics.icon_height > 0.0` so platforms without an icon image (or headless runs with empty metrics) fall back to centered layout.
 
 <LangOnly lang="rust">
 

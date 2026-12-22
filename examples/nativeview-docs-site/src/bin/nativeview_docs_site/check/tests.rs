@@ -133,3 +133,76 @@ fn validate_content_dir_catches_incomplete_langtabs_and_unwrapped_rust_fences_in
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn validate_content_dir_catches_subpage_partial_non_rust_langonly_nested_and_empty_spec_docs() {
+    let tmp = std::env::temp_dir().join(format!("nv-docs-check-loopholes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let content = tmp.join("docs/content");
+    let sub_docs = tmp.join("packages/modules/sub-mod/docs");
+    let nested_docs = tmp.join("packages/modules/nested-mod/docs");
+    let nodocs_mod = tmp.join("packages/modules/nodocs-spec");
+    std::fs::create_dir_all(&content).unwrap();
+    std::fs::create_dir_all(&sub_docs).unwrap();
+    std::fs::create_dir_all(&nested_docs).unwrap();
+    std::fs::create_dir_all(&nodocs_mod).unwrap();
+    std::fs::write(content.join("index.mdx"), "---\ntitle: Home\n---\n\n# Home\n").unwrap();
+    std::fs::write(tmp.join(LANGTABS_ALLOWLIST_PATH), "# empty\n").unwrap();
+
+    // Spec crate detected via `[package.metadata.nativeview] spec` with NO `docs/` dir.
+    std::fs::write(
+        nodocs_mod.join("Cargo.toml"),
+        "[package]\nname = \"nodocs-spec\"\n[package.metadata.nativeview]\nspec = \"src/custom_spec.rs\"\n",
+    )
+    .unwrap();
+
+    std::fs::write(
+        sub_docs.join("index.mdx"),
+        format!("---\ntitle: Sub Mod\ndescription: Sub\n---\n\n{COMPLETE_LANG_TABS}"),
+    )
+    .unwrap();
+    std::fs::write(
+        sub_docs.join("partial.mdx"),
+        "---\ntitle: Partial\ndescription: Partial\n---\n\n<LangTabs>\n\n```rust\nlet _ = 1;\n```\n\n</LangTabs>\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sub_docs.join("wrong-langonly.mdx"),
+        "---\ntitle: Wrong\ndescription: Wrong\n---\n\n<LangOnly lang=\"swift\">\n\n```rust\nfn leak() {}\n```\n\n</LangOnly>\n",
+    )
+    .unwrap();
+    std::fs::write(
+        nested_docs.join("index.mdx"),
+        format!("---\ntitle: Nested\ndescription: Nested\n---\n\n<LangOnly lang=\"rust\">\n\n{COMPLETE_LANG_TABS}\n</LangOnly>\n"),
+    )
+    .unwrap();
+
+    let report = validate_content_dir(&content).expect("validate loopholes");
+    assert!(
+        report.diagnostics.iter().any(|d| d.file == "modules/sub-mod/partial.mdx" && d.message.contains("missing SDK language(s)")),
+        "sub-page partial <LangTabs> must fail: {:?}",
+        report.diagnostics
+    );
+    assert!(
+        report.diagnostics.iter().any(|d| d.file == "modules/sub-mod/wrong-langonly.mdx" && d.message.contains("Unwrapped `rust`")),
+        "rust fence inside <LangOnly lang=\"swift\"> must fail: {:?}",
+        report.diagnostics
+    );
+    assert!(
+        report.diagnostics.iter().any(|d| d.file == "modules/nested-mod/index.mdx" && d.message.contains("nests `<LangTabs>` inside `<LangOnly>`")),
+        "<LangTabs> inside <LangOnly lang=\"rust\"> must fail: {:?}",
+        report.diagnostics
+    );
+    assert!(
+        report.diagnostics.iter().any(|d| d.file == "packages/modules/nodocs-spec/docs/index.mdx"),
+        "spec crate without docs/ must fail on docs/index.mdx too: {:?}",
+        report.diagnostics
+    );
+    assert!(
+        report.diagnostics.iter().any(|d| d.file == "packages/modules/nodocs-spec/docs/getting-started.mdx"),
+        "spec crate without docs/ must fail on docs/getting-started.mdx: {:?}",
+        report.diagnostics
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

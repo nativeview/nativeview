@@ -68,22 +68,27 @@ Create a WebView session, navigate to a validated URL, read the current URL, and
 <LangTabs>
 
 ```rust
-use nativeview_webview::{MemoryWebViewBackend, WebViewBackend, WebViewConfig};
+use nativeview_abi::{SurfaceId, SurfaceToken};
+use nativeview_webview::{MemoryWebView, WebViewBackend, WebViewConfig};
 
-let webview = MemoryWebViewBackend::new();
+let webview = MemoryWebView::new();
+let surface = SurfaceToken::new(SurfaceId::new(1, 0), 1);
 let sid = webview
-    .create_session(WebViewConfig {
-        initial_url: "https://example.com/".into(),
-        allows_back_forward: true,
-        javascript_enabled: true,
-        user_agent: None,
-        data_partition: None,
-        ephemeral: false,
-    })
+    .create_session(
+        surface,
+        WebViewConfig {
+            initial_url: "https://example.com/".into(),
+            allows_back_forward: true,
+            javascript_enabled: true,
+            user_agent: None,
+            data_partition: None,
+            ephemeral: false,
+        },
+    )
     .unwrap();
-webview.navigate(sid, "https://example.com/docs").unwrap();
-assert_eq!(webview.current_url(sid).unwrap(), "https://example.com/docs");
-webview.close_session(sid).unwrap();
+webview.navigate(surface, sid, "https://example.com/docs").unwrap();
+assert_eq!(webview.current_url(surface, sid).unwrap(), "https://example.com/docs");
+webview.close_session(surface, sid).unwrap();
 ```
 
 ```swift file=../examples/swift/Sources/WebViewSwiftExample/main.swift region=quickstart

@@ -323,13 +323,32 @@ fn scaffolded_module_registers_sidebar_entry_in_modules_meta() {
     let cap = CapName::parse("probe-cap").expect("cap");
     let ui_req = ModuleRequest::new("probe-cap", "Probe UI", vec![Leaf::Web], false);
     let edited = edit_modules_docs_meta(&base, &cap, &ui_req).expect("edit ui meta");
-    assert!(edited.content.contains("probe-cap = { title = \"ProbeCap\" }"));
+    assert!(edited.content.contains("probe-cap = { title = \"Probe Cap\" }"));
     assert!(edited.content.find("probe-cap =").unwrap() < edited.content.find("sep_media =").unwrap());
 
     let os_req = ModuleRequest::new("probe-cap", "Probe OS", vec![Leaf::Web], true);
     let edited_os = edit_modules_docs_meta(&base, &cap, &os_req).expect("edit os meta");
+    assert!(edited_os.content.contains("probe-cap = { title = \"Probe Cap\" }"));
     assert!(edited_os.content.find("probe-cap =").unwrap() > edited_os.content.find("sep_device =").unwrap());
     assert!(edited_os.content.find("probe-cap =").unwrap() < edited_os.content.find("sep_data =").unwrap());
+
+    // Idempotent for both `probe-cap=...` (no spaces) and `"probe-cap" = ...` (quoted key).
+    let base_meta = fs::read_to_string(&meta_path).expect("read meta");
+    for existing in [
+        format!("probe-cap={{ title = \"Existing\" }}\n{base_meta}"),
+        format!("\"probe-cap\" = {{ title = \"Quoted\" }}\n{base_meta}"),
+    ] {
+        fs::write(&meta_path, &existing).expect("write existing");
+        let again = edit_modules_docs_meta(&base, &cap, &ui_req).expect("idempotent edit");
+        assert_eq!(again.content, existing, "must not insert duplicate entry:\n{}", again.content);
+    }
+
+    // Missing target separator anchor returns an error instead of appending at EOF.
+    fs::write(&meta_path, "sep_ui = { type = \"separator\", title = \"UI Controls\" }\n").expect("write no sep");
+    let ui_err = edit_modules_docs_meta(&base, &cap, &ui_req).expect_err("missing sep_media");
+    assert!(ui_err.0.contains("sep_media"), "got: {ui_err}");
+    let os_err = edit_modules_docs_meta(&base, &cap, &os_req).expect_err("missing sep_data");
+    assert!(os_err.0.contains("sep_data"), "got: {os_err}");
 
     let _ = fs::remove_dir_all(&base);
 }

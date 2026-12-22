@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use crate::api::ApiLanguage;
-use crate::ast::{Block, CodeBlock, DirectiveBlock, Frontmatter};
+use crate::ast::{Block, CodeBlock, ComponentNode, DirectiveBlock, Frontmatter, PropValue};
 
 /// MDX tag name of `<LangTabs>`.
 pub const LANG_TABS_COMPONENT: &str = "LangTabs";
@@ -33,13 +33,82 @@ pub fn frontmatter_is_rust_only(fm: &Frontmatter) -> bool {
         .is_some_and(|badge| badge.trim().eq_ignore_ascii_case("rust-only"))
 }
 
+/// A `<LangTabs>` block that omits one or more of the 6 SDK languages or is nested inside
+/// `<LangOnly>` (hiding it from other languages).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncompleteLangTabs {
+    /// 1-based starting line number of the `<LangTabs>` component in the source document.
+    pub line: usize,
+    /// Missing SDK languages in canonical [`ApiLanguage::ALL`] order (empty when all 6 languages
+    /// are present and the only defect is nesting inside `<LangOnly>`).
+    pub missing: Vec<ApiLanguage>,
+    /// `true` when this `<LangTabs>` is nested inside a `<LangOnly>` component.
+    pub inside_lang_only: bool,
+}
+
+/// Returns `true` when `comp` (`<LangOnly>`) restricts visibility strictly to Rust (`lang="rust"`,
+/// case-insensitive, with at least one token and every token parsing to [`ApiLanguage::Rust`]).
+fn lang_only_is_strictly_rust(comp: &ComponentNode) -> bool {
+    let Some(PropValue::String(raw)) = comp.prop("lang") else {
+        return false;
+    };
+    let mut found_any = false;
+    for part in raw.split(',') {
+        let token = part.trim();
+        if token.is_empty() {
+            continue;
+        }
+        found_any = true;
+        if ApiLanguage::parse(token) != Some(ApiLanguage::Rust) {
+            return false;
+        }
+    }
+    found_any
+}
+
 /// Recursively walks `blocks` and returns every Rust (`rust`, `rs`) or TOML (`toml`) fenced
-/// code block that is not enclosed by `<LangTabs>` or `<LangOnly>`.
+/// code block that is not enclosed by `<LangTabs>` or a strictly Rust `<LangOnly lang="rust">`.
 #[must_use]
 pub fn find_unwrapped_rust_code_blocks(blocks: &[Block]) -> Vec<UnwrappedRustCodeBlock> {
     let mut out = Vec::new();
     walk_blocks_for_unwrapped_rust(blocks, &mut out);
     out
+}
+
+fn visit_non_component_children(block: &Block, f: &mut impl FnMut(&[Block])) {
+    match block {
+        Block::Directive(DirectiveBlock::Callout { blocks, .. })
+        | Block::Directive(DirectiveBlock::Demo { blocks, .. })
+        | Block::Directive(DirectiveBlock::Custom { blocks, .. })
+        | Block::Blockquote { blocks, .. } => f(blocks),
+        Block::Directive(DirectiveBlock::Tabs { items, .. }) => {
+            for item in items {
+                f(&item.blocks);
+            }
+        }
+        Block::Directive(DirectiveBlock::Steps { items, .. }) => {
+            for item in items {
+                f(&item.blocks);
+            }
+        }
+        Block::Directive(DirectiveBlock::Cards { items, .. }) => {
+            for item in items {
+                f(&item.blocks);
+            }
+        }
+        Block::List { items, .. } => {
+            for item in items {
+                f(&item.blocks);
+            }
+        }
+        Block::Component(_)
+        | Block::Heading { .. }
+        | Block::Paragraph { .. }
+        | Block::Table { .. }
+        | Block::CodeBlock(_)
+        | Block::Math { .. }
+        | Block::ThematicBreak { .. } => {}
+    }
 }
 
 fn walk_blocks_for_unwrapped_rust(blocks: &[Block], out: &mut Vec<UnwrappedRustCodeBlock>) {
@@ -62,42 +131,16 @@ fn walk_blocks_for_unwrapped_rust(blocks: &[Block], out: &mut Vec<UnwrappedRustC
                 }
             }
             Block::Component(comp) => {
-                if comp.name == LANG_TABS_COMPONENT || comp.name == LANG_ONLY_COMPONENT {
+                if comp.name == LANG_TABS_COMPONENT
+                    || (comp.name == LANG_ONLY_COMPONENT && lang_only_is_strictly_rust(comp))
+                {
                     continue;
                 }
                 walk_blocks_for_unwrapped_rust(&comp.children, out);
             }
-            Block::Directive(DirectiveBlock::Callout { blocks, .. })
-            | Block::Directive(DirectiveBlock::Demo { blocks, .. })
-            | Block::Directive(DirectiveBlock::Custom { blocks, .. })
-            | Block::Blockquote { blocks, .. } => {
-                walk_blocks_for_unwrapped_rust(blocks, out);
-            }
-            Block::Directive(DirectiveBlock::Tabs { items, .. }) => {
-                for item in items {
-                    walk_blocks_for_unwrapped_rust(&item.blocks, out);
-                }
-            }
-            Block::Directive(DirectiveBlock::Steps { items, .. }) => {
-                for item in items {
-                    walk_blocks_for_unwrapped_rust(&item.blocks, out);
-                }
-            }
-            Block::Directive(DirectiveBlock::Cards { items, .. }) => {
-                for item in items {
-                    walk_blocks_for_unwrapped_rust(&item.blocks, out);
-                }
-            }
-            Block::List { items, .. } => {
-                for item in items {
-                    walk_blocks_for_unwrapped_rust(&item.blocks, out);
-                }
-            }
-            Block::Heading { .. }
-            | Block::Paragraph { .. }
-            | Block::Table { .. }
-            | Block::Math { .. }
-            | Block::ThematicBreak { .. } => {}
+            other => visit_non_component_children(other, &mut |children| {
+                walk_blocks_for_unwrapped_rust(children, out);
+            }),
         }
     }
 }
@@ -141,7 +184,95 @@ pub fn parse_langtabs_allowlist(content: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// Checks whether any `<LangTabs>` block in `blocks` covers all 6 [`ApiLanguage::ALL`] languages.
+/// Validates the formatting of `docs/langtabs-allowlist.txt` (sorted alphabetically with no
+/// duplicates), returning `(1-based line, message)` for each violation.
+#[must_use]
+pub fn validate_langtabs_allowlist_format(raw: &str) -> Vec<(usize, String)> {
+    let mut errors = Vec::new();
+    let mut prev: Option<&str> = None;
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for (idx, raw_line) in raw.lines().enumerate() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if !seen.insert(line) {
+            errors.push((
+                idx + 1,
+                format!(
+                    "Duplicate allowlist entry `{line}` in `{LANGTABS_ALLOWLIST_PATH}` ([INV:langtabs-complete])"
+                ),
+            ));
+        }
+        if let Some(p) = prev
+            && line < p
+        {
+            errors.push((
+                idx + 1,
+                format!(
+                    "Allowlist entry `{line}` is out of alphabetical order (after `{p}`) in `{LANGTABS_ALLOWLIST_PATH}` ([INV:langtabs-complete])"
+                ),
+            ));
+        }
+        prev = Some(line);
+    }
+    errors
+}
+
+fn langtabs_missing_languages(comp: &ComponentNode) -> Vec<ApiLanguage> {
+    let mut present = BTreeSet::new();
+    for child in &comp.children {
+        if let Block::CodeBlock(cb) = child
+            && let Some(lang) = code_block_sdk_language(cb)
+        {
+            present.insert(lang);
+        }
+    }
+    ApiLanguage::ALL
+        .into_iter()
+        .filter(|lang| !present.contains(lang))
+        .collect()
+}
+
+/// Walks `blocks` and returns every `<LangTabs>` block that omits one or more
+/// [`ApiLanguage::ALL`] languages or is nested inside `<LangOnly>`.
+#[must_use]
+pub fn find_incomplete_langtabs(blocks: &[Block]) -> Vec<IncompleteLangTabs> {
+    let mut out = Vec::new();
+    walk_blocks_for_incomplete_langtabs(blocks, false, &mut out);
+    out
+}
+
+fn walk_blocks_for_incomplete_langtabs(
+    blocks: &[Block],
+    in_lang_only: bool,
+    out: &mut Vec<IncompleteLangTabs>,
+) {
+    for block in blocks {
+        match block {
+            Block::Component(comp) => {
+                if comp.name == LANG_TABS_COMPONENT {
+                    let missing = langtabs_missing_languages(comp);
+                    if !missing.is_empty() || in_lang_only {
+                        out.push(IncompleteLangTabs {
+                            line: comp.pos.line,
+                            missing,
+                            inside_lang_only: in_lang_only,
+                        });
+                    }
+                }
+                let child_in_lang_only = in_lang_only || comp.name == LANG_ONLY_COMPONENT;
+                walk_blocks_for_incomplete_langtabs(&comp.children, child_in_lang_only, out);
+            }
+            other => visit_non_component_children(other, &mut |children| {
+                walk_blocks_for_incomplete_langtabs(children, in_lang_only, out);
+            }),
+        }
+    }
+}
+
+/// Checks whether any `<LangTabs>` block in `blocks` (outside `<LangOnly>`) covers all 6
+/// [`ApiLanguage::ALL`] languages.
 #[must_use]
 pub fn check_blocks_langtabs_complete(blocks: &[Block]) -> LangTabsCompleteness {
     let mut best_missing: Option<Vec<ApiLanguage>> = None;
@@ -160,19 +291,11 @@ fn walk_blocks_for_langtabs(blocks: &[Block], best_missing: &mut Option<Vec<ApiL
         }
         match block {
             Block::Component(comp) => {
+                if comp.name == LANG_ONLY_COMPONENT {
+                    continue;
+                }
                 if comp.name == LANG_TABS_COMPONENT {
-                    let mut present = BTreeSet::new();
-                    for child in &comp.children {
-                        if let Block::CodeBlock(cb) = child
-                            && let Some(lang) = code_block_sdk_language(cb)
-                        {
-                            present.insert(lang);
-                        }
-                    }
-                    let missing: Vec<ApiLanguage> = ApiLanguage::ALL
-                        .into_iter()
-                        .filter(|lang| !present.contains(lang))
-                        .collect();
+                    let missing = langtabs_missing_languages(comp);
                     let is_better = best_missing
                         .as_ref()
                         .is_none_or(|prev| missing.len() < prev.len());
@@ -182,38 +305,9 @@ fn walk_blocks_for_langtabs(blocks: &[Block], best_missing: &mut Option<Vec<ApiL
                 }
                 walk_blocks_for_langtabs(&comp.children, best_missing);
             }
-            Block::Directive(DirectiveBlock::Callout { blocks, .. })
-            | Block::Directive(DirectiveBlock::Demo { blocks, .. })
-            | Block::Directive(DirectiveBlock::Custom { blocks, .. })
-            | Block::Blockquote { blocks, .. } => {
-                walk_blocks_for_langtabs(blocks, best_missing);
-            }
-            Block::Directive(DirectiveBlock::Tabs { items, .. }) => {
-                for item in items {
-                    walk_blocks_for_langtabs(&item.blocks, best_missing);
-                }
-            }
-            Block::Directive(DirectiveBlock::Steps { items, .. }) => {
-                for item in items {
-                    walk_blocks_for_langtabs(&item.blocks, best_missing);
-                }
-            }
-            Block::Directive(DirectiveBlock::Cards { items, .. }) => {
-                for item in items {
-                    walk_blocks_for_langtabs(&item.blocks, best_missing);
-                }
-            }
-            Block::List { items, .. } => {
-                for item in items {
-                    walk_blocks_for_langtabs(&item.blocks, best_missing);
-                }
-            }
-            Block::Heading { .. }
-            | Block::Paragraph { .. }
-            | Block::Table { .. }
-            | Block::CodeBlock(_)
-            | Block::Math { .. }
-            | Block::ThematicBreak { .. } => {}
+            other => visit_non_component_children(other, &mut |children| {
+                walk_blocks_for_langtabs(children, best_missing);
+            }),
         }
     }
 }
@@ -489,5 +583,46 @@ fn leaked_in_callout() {}
             "---\ntitle: Normal\nbadge: \"New\"\n---\n",
         );
         assert!(!frontmatter_is_rust_only(&normal.frontmatter));
+    }
+
+    #[test]
+    fn closes_non_rust_langonly_nested_langtabs_and_incomplete_subpage_loopholes() {
+        // 1. Non-Rust and mixed <LangOnly> must NOT suppress unwrapped rust/rs/toml fences.
+        let non_rust_only = compile_document(
+            "/m",
+            "m.mdx",
+            "<LangOnly lang=\"swift\">\n\n```rust\nfn leak_swift() {}\n```\n\n</LangOnly>\n\n\
+             <LangOnly lang=\"rust,swift\">\n\n```toml\n[dependencies]\n```\n\n</LangOnly>\n\n\
+             <LangOnly lang=\"swift,kotlin\">\n\n```rs\nfn leak_sk() {}\n```\n\n</LangOnly>\n",
+        );
+        let leaks = find_unwrapped_rust_code_blocks(&non_rust_only.blocks);
+        assert_eq!(leaks.len(), 3, "expected all 3 non-strictly-Rust <LangOnly> fences flagged: {leaks:?}");
+
+        // 2. <LangTabs> hidden inside <LangOnly> must NOT satisfy completeness and MUST be flagged.
+        let hidden_tabs = compile_document(
+            "/m",
+            "m.mdx",
+            "<LangOnly lang=\"rust\">\n\n<LangTabs>\n\n```rust\nfn a() {}\n```\n\n```swift\nfunc a() {}\n```\n\n```kotlin\nfun a() {}\n```\n\n```dart\nvoid a() {}\n```\n\n```cpp\nvoid a() {}\n```\n\n```typescript\nfunction a() {}\n```\n\n</LangTabs>\n\n</LangOnly>\n",
+        );
+        assert_eq!(check_blocks_langtabs_complete(&hidden_tabs.blocks), LangTabsCompleteness::NoLangTabs);
+        let hidden_hits = find_incomplete_langtabs(&hidden_tabs.blocks);
+        assert_eq!(hidden_hits.len(), 1);
+        assert!(hidden_hits[0].inside_lang_only && hidden_hits[0].missing.is_empty());
+
+        // 3. Partial <LangTabs> on any page (even alongside a complete one) is flagged by find_incomplete_langtabs.
+        let subpage = compile_document(
+            "/m",
+            "m.mdx",
+            "<LangTabs>\n\n```rust\nfn a() {}\n```\n\n</LangTabs>\n",
+        );
+        let inc = find_incomplete_langtabs(&subpage.blocks);
+        assert_eq!(inc.len(), 1);
+        assert!(!inc[0].inside_lang_only);
+        assert_eq!(inc[0].missing.len(), 5);
+
+        // 4. Shared allowlist format validator catches duplicates and unsorted entries.
+        let errs = validate_langtabs_allowlist_format("# comment\nbeta\nalpha\nbeta\n");
+        assert_eq!(errs.len(), 2, "expected unsorted + duplicate errors: {errs:?}");
+        assert!(validate_langtabs_allowlist_format("# comment\nalpha\nbeta\n").is_empty());
     }
 }

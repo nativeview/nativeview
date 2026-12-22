@@ -249,9 +249,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Identifier Validation & Directional Heuristics
 
-Canonical identifiers follow `"<prefix>:<name>"` where each segment is 1–128 lowercase ASCII characters (`[a-z0-9_.-]`). Use `split_icon_id`, `is_valid_segment`, and `is_directional_icon_name` when validating user input or building custom icon pipelines:
+Canonical identifiers follow `"<prefix>:<name>"` where each segment is 1–128 lowercase ASCII characters (`[a-z0-9_.-]`).
 
 <LangOnly lang="rust">
+
+Use `split_icon_id`, `is_valid_segment`, and `is_directional_icon_name` when validating user input or building custom icon pipelines:
 
 ```rust
 use nativeview_icons::{

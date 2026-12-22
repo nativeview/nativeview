@@ -51,6 +51,8 @@ pub struct CellReplaySink<'a> {
     transform_overflow: usize,
     cur_transform: [f32; 6],
     clip_stack: [CellRect; STACK_CAP],
+    /// Uninflated top world Y for clips whose top edge was inset 1 cell to protect a border row.
+    border_inset_top_stack: [Option<f32>; STACK_CAP],
     /// Optional rounded-rect world clip `(world_rect, radius)` parallel to `clip_stack`.
     rounded_clip_stack: [Option<(LayoutRect, f32)>; STACK_CAP],
     rounded_clip_count: usize,
@@ -136,6 +138,7 @@ impl<'a> CellReplaySink<'a> {
             transform_overflow: 0,
             cur_transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
             clip_stack,
+            border_inset_top_stack: [None; STACK_CAP],
             rounded_clip_stack: [None; STACK_CAP],
             rounded_clip_count: 0,
             clip_len: 1,
@@ -168,6 +171,11 @@ impl<'a> CellReplaySink<'a> {
     }
 
     #[inline]
+    fn active_border_inset_top(&self) -> Option<f32> {
+        self.border_inset_top_stack[self.clip_len.saturating_sub(1)]
+    }
+
+    #[inline]
     fn active_border(&self) -> BorderEntry {
         (self.clip_overflow == 0)
             .then(|| self.enclosing_borders.active_at_clip(self.clip_len))
@@ -195,7 +203,9 @@ impl<'a> CellReplaySink<'a> {
             clip = clip.intersect(CellRect::new(left, clip.y, right.saturating_sub(left), clip.height));
             max_cols_cap = Some((ix1 - snapped.0) as usize);
         }
-        let snapped = nudge_clipped_text_rows(world, snapped, clip, self.metrics);
+        let snapped = nudge_clipped_text_rows(
+            world, snapped, clip, self.active_border_inset_top(), self.metrics,
+        );
         (snapped, max_cols_cap, clip)
     }
 
@@ -338,11 +348,20 @@ impl<'a> CellReplaySink<'a> {
     }
 
     fn push_clip_world(&mut self, world: LayoutRect, radius: f32) {
-        let snapped = snap_clip_rect(self.metrics, self.active_border(), world);
-        let next = self.active_clip().intersect(snapped);
+        let (snapped, own_inset_top) = snap_clip_rect(self.metrics, self.active_border(), world);
+        let parent_clip = self.active_clip();
+        let next = parent_clip.intersect(snapped);
+        let inset_top = if next.y == snapped.y && own_inset_top.is_some() {
+            own_inset_top
+        } else if next.y > snapped.y {
+            self.active_border_inset_top()
+        } else {
+            None
+        };
         let rounded = clamp_rounded_clip(world, radius, self.metrics);
         if self.clip_len < STACK_CAP {
             self.clip_stack[self.clip_len] = next;
+            self.border_inset_top_stack[self.clip_len] = inset_top;
             self.rounded_clip_stack[self.clip_len] = rounded;
             if rounded.is_some() {
                 self.rounded_clip_count += 1;
@@ -410,6 +429,7 @@ impl ReplaySink for CellReplaySink<'_> {
             self.clip_len -= 1;
             self.enclosing_borders.pop_to_clip(self.clip_len);
             self.compact_fills.pop_to_clip(self.clip_len);
+            self.border_inset_top_stack[self.clip_len] = None;
             if self.rounded_clip_stack[self.clip_len].take().is_some() {
                 self.rounded_clip_count = self.rounded_clip_count.saturating_sub(1);
             }
@@ -535,13 +555,7 @@ impl ReplaySink for CellReplaySink<'_> {
                 self.pop_clip();
             }
             LocalPaintOp::DrawText {
-                local_rect,
-                str_off,
-                str_len,
-                font_weight,
-                text_align,
-                color,
-                ..
+                local_rect, str_off, str_len, font_weight, text_align, color, ..
             } => {
                 let text = scene.arenas().str_slice(str_off, str_len);
                 let world = self.world_rect(local_rect, wx, wy);

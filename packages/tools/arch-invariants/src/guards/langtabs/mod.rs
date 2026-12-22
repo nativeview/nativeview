@@ -12,8 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use nativeview_mdx::{
     COLOCATED_DOCS_ROOTS, CompiledPage, LANGTABS_ALLOWLIST_PATH, LangTabsCompleteness,
-    check_blocks_langtabs_complete, compile_document, find_unwrapped_rust_code_blocks,
-    frontmatter_is_rust_only, parse_langtabs_allowlist,
+    check_blocks_langtabs_complete, compile_document, find_incomplete_langtabs,
+    find_unwrapped_rust_code_blocks, frontmatter_is_rust_only, parse_langtabs_allowlist,
+    validate_langtabs_allowlist_format,
 };
 
 use crate::{RepoIndex, Violation};
@@ -168,7 +169,10 @@ fn check_langtabs_complete_for(idx: &RepoIndex, spec_modules: &[SpecDocTarget]) 
 
     let allowlist = match idx.read_text(LANGTABS_ALLOWLIST_PATH) {
         Some(raw) => {
-            validate_allowlist_format(&raw, &mut violations);
+            for (line, msg) in validate_langtabs_allowlist_format(&raw) {
+                let snippet = raw.lines().nth(line.saturating_sub(1)).unwrap_or("").trim();
+                violations.push(Violation::new(LANGTABS_ALLOWLIST_PATH, line, snippet, msg));
+            }
             parse_langtabs_allowlist(&raw)
         }
         None => {
@@ -250,36 +254,29 @@ fn check_langtabs_complete_for(idx: &RepoIndex, spec_modules: &[SpecDocTarget]) 
                 .as_ref()
                 .is_some_and(|p| frontmatter_is_rust_only(&p.frontmatter));
 
-        // Rule A: Every non-Rust-only colocated crate with `docs/` must ship complete 6-language
-        // `<LangTabs>` on `docs/index.mdx` and on `docs/getting-started.mdx` (required for spec
-        // crates, and checked whenever present for non-spec crates).
+        // Rule A: Every non-Rust-only colocated crate with `docs/` (and every spec crate, even
+        // when `docs/` is missing or empty) must ship complete 6-language `<LangTabs>` on
+        // `docs/index.mdx` and on `docs/getting-started.mdx` (required for spec crates, and
+        // checked whenever present for non-spec crates).
         if !is_rust_only {
-            let mut index_complete = mdx_files.is_empty();
-            if !mdx_files.is_empty() {
-                match &index_page {
-                    Some(page) => {
-                        index_complete = check_page_langtabs(
-                            slug,
-                            &index_path,
-                            page,
-                            allowlisted,
-                            &mut violations,
-                        );
-                    }
-                    None => {
-                        if !allowlisted {
-                            violations.push(Violation::new(
-                                &index_path,
-                                1,
-                                "<LangTabs>",
-                                format!(
-                                    "Crate `{slug}` has `docs/` but is missing `{index_path}` with a 6-language `<LangTabs>` block ([INV:langtabs-complete])"
-                                ),
-                            ));
-                        }
-                    }
+            let index_complete = match &index_page {
+                Some(page) => {
+                    check_page_langtabs(slug, &index_path, page, allowlisted, &mut violations)
                 }
-            }
+                None => {
+                    if !allowlisted {
+                        violations.push(Violation::new(
+                            &index_path,
+                            1,
+                            "<LangTabs>",
+                            format!(
+                                "Crate `{slug}` is missing `{index_path}` with a 6-language `<LangTabs>` block ([INV:langtabs-complete])"
+                            ),
+                        ));
+                    }
+                    false
+                }
+            };
 
             let mut gs_complete = false;
             match &gs_page {
@@ -317,7 +314,8 @@ fn check_langtabs_complete_for(idx: &RepoIndex, spec_modules: &[SpecDocTarget]) 
 
         // Rule B: Every `.mdx` page under `<crate>/docs/` (both multi-language and Rust-only)
         // must have zero unwrapped `rust`, `rs`, or `toml` code blocks outside `<LangTabs>` /
-        // `<LangOnly>` (zero allowlist).
+        // `<LangOnly lang="rust">`, and every `<LangTabs>` on every page (including sub-pages)
+        // must cover all 6 SDK languages and never be nested inside `<LangOnly>`.
         for mdx_rel in &mdx_files {
             let owned_page;
             let page = if mdx_rel == &index_path {
@@ -350,6 +348,37 @@ fn check_langtabs_complete_for(idx: &RepoIndex, spec_modules: &[SpecDocTarget]) 
                     ),
                 ));
             }
+
+            let allowlist_exempt_tabs =
+                allowlisted && (mdx_rel == &index_path || mdx_rel == &gs_path);
+            if !allowlist_exempt_tabs {
+                for hit in find_incomplete_langtabs(&page.blocks) {
+                    if hit.inside_lang_only {
+                        violations.push(Violation::new(
+                            mdx_rel,
+                            hit.line,
+                            "<LangTabs>",
+                            format!(
+                                "Crate `{slug}` `{mdx_rel}` (line {}) nests `<LangTabs>` inside `<LangOnly>`, hiding it from non-matching languages ([INV:langtabs-complete])",
+                                hit.line
+                            ),
+                        ));
+                    }
+                    if !hit.missing.is_empty() {
+                        let names: Vec<&str> = hit.missing.iter().map(|l| l.as_str()).collect();
+                        violations.push(Violation::new(
+                            mdx_rel,
+                            hit.line,
+                            names.join(", "),
+                            format!(
+                                "Crate `{slug}` `{mdx_rel}` (line {}) `<LangTabs>` is missing SDK language(s): {} ([INV:langtabs-complete])",
+                                hit.line,
+                                names.join(", ")
+                            ),
+                        ));
+                    }
+                }
+            }
         }
     }
 
@@ -369,7 +398,7 @@ fn check_page_langtabs(
     violations: &mut Vec<Violation>,
 ) -> bool {
     match check_blocks_langtabs_complete(&page.blocks) {
-        LangTabsCompleteness::Complete => true,
+        LangTabsCompleteness::Complete => find_incomplete_langtabs(&page.blocks).is_empty(),
         LangTabsCompleteness::NoLangTabs => {
             if !allowlisted {
                 violations.push(Violation::new(
@@ -383,21 +412,8 @@ fn check_page_langtabs(
             }
             false
         }
-        LangTabsCompleteness::MissingLanguages(missing) => {
-            if !allowlisted {
-                let names: Vec<&str> = missing.iter().map(|l| l.as_str()).collect();
-                violations.push(Violation::new(
-                    doc_path,
-                    1,
-                    names.join(", "),
-                    format!(
-                        "Crate `{slug}` `{doc_path}` `<LangTabs>` is missing SDK language(s): {} ([INV:langtabs-complete])",
-                        names.join(", ")
-                    ),
-                ));
-            }
-            false
-        }
+        // Incomplete `<LangTabs>` blocks (with exact line numbers) are reported in Rule B.
+        LangTabsCompleteness::MissingLanguages(_) => false,
     }
 }
 
@@ -428,40 +444,6 @@ fn enumerate_spec_crates_from_graph(idx: &RepoIndex) -> Vec<SpecDocTarget> {
     }
     out.sort_by(|a, b| a.slug.cmp(&b.slug));
     out
-}
-
-fn validate_allowlist_format(raw: &str, violations: &mut Vec<Violation>) {
-    let mut prev: Option<&str> = None;
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
-    for (idx, raw_line) in raw.lines().enumerate() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if !seen.insert(line) {
-            violations.push(Violation::new(
-                LANGTABS_ALLOWLIST_PATH,
-                idx + 1,
-                line,
-                format!(
-                    "Duplicate allowlist entry `{line}` in `{LANGTABS_ALLOWLIST_PATH}` ([INV:langtabs-complete])"
-                ),
-            ));
-        }
-        if let Some(p) = prev
-            && line < p
-        {
-            violations.push(Violation::new(
-                LANGTABS_ALLOWLIST_PATH,
-                idx + 1,
-                line,
-                format!(
-                    "Allowlist entry `{line}` is out of alphabetical order (after `{p}`) in `{LANGTABS_ALLOWLIST_PATH}` ([INV:langtabs-complete])"
-                ),
-            ));
-        }
-        prev = Some(line);
-    }
 }
 
 #[cfg(test)]

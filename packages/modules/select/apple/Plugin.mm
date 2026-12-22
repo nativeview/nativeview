@@ -112,7 +112,7 @@ bool probe_native_trigger(const NvLeafMeasureInput &input, float &out_w, float &
 @implementation NvMacPopUpButton
 
 - (BOOL)nvOwnsNativePointer {
-  return self.enabled;
+  return self.enabled && self.superview != nil && !self.hidden;
 }
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
@@ -138,7 +138,7 @@ bool probe_native_trigger(const NvLeafMeasureInput &input, float &out_w, float &
 @implementation NvUiSelectButton
 
 - (BOOL)nvOwnsNativePointer {
-  return self.enabled;
+  return self.enabled && self.userInteractionEnabled && self.superview != nil && !self.hidden;
 }
 
 @end

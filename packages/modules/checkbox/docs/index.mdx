@@ -143,7 +143,7 @@ You can write fields individually with `tx.edit::<Checkbox>(node)` or all at onc
 
 ### Tri-State `CheckboxState`
 
-`CheckboxState` eliminates invalid `(checked: true, indeterminate: true)` combinations and standardizes toggle transitions across every platform:
+`CheckboxState` eliminates invalid `(checked: true, indeterminate: true)` combinations and standardizes toggle transitions across every platform (`Unchecked` and `Indeterminate` toggle to `Checked`; `Checked` toggles to `Unchecked`).
 
 <LangOnly lang="rust">
 

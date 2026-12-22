@@ -257,7 +257,7 @@ Non-finite or negative numeric parameters are sanitized to safe fallbacks rather
 
 ## Cluster-Level LOD Edge Bundling
 
-When zoomed out, drawing every leaf-to-leaf edge creates visual clutter. `bundles(&graph, &forest)` collapses all edges whose endpoints belong to different clusters (`forest.cluster(from) != forest.cluster(to)`) into sorted `Bundle` records keyed by `(from, to, kind)`:
+When zoomed out, drawing every leaf-to-leaf edge creates visual clutter. `bundles(&graph, &forest)` collapses all edges whose endpoints belong to different clusters (`forest.cluster(from) != forest.cluster(to)`) into sorted `Bundle` records keyed by `(from, to, kind)`.
 
 <LangOnly lang="rust">
 

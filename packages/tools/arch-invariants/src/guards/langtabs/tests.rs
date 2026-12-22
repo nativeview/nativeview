@@ -289,3 +289,57 @@ fn flags_rust_only_idioms_in_spec_docs_and_exempts_enum_variants() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn flags_subpage_partial_langtabs_non_rust_langonly_nested_langtabs_and_empty_spec_docs() {
+    let base = repo_index();
+    let dir = scratch_dir("loopholes");
+
+    let mut specs = enumerate_spec_crates_from_graph(base);
+    specs.push(SpecDocTarget {
+        slug: "probe-nodocs".into(),
+        crate_rel: "packages/modules/probe-nodocs".into(),
+        spec_rel: "packages/modules/probe-nodocs/src/spec.rs".into(),
+    });
+    let idx = base.overlaid(
+        [
+            ("packages/modules/probe-nodocs/src/spec.rs".into(), "// spec\n".into()),
+            ("packages/modules/probe-sub/docs/index.mdx".into(), COMPLETE_MDX.into()),
+            (
+                "packages/modules/probe-sub/docs/partial.mdx".into(),
+                "---\ntitle: Partial\n---\n\n<LangTabs>\n\n```rust\nlet _ = 1;\n```\n\n</LangTabs>\n".into(),
+            ),
+            (
+                "packages/modules/probe-sub/docs/wrong-langonly.mdx".into(),
+                "---\ntitle: Wrong\n---\n\n<LangOnly lang=\"swift\">\n\n```rust\nfn leak() {}\n```\n\n</LangOnly>\n".into(),
+            ),
+            (
+                "packages/modules/probe-nested/docs/index.mdx".into(),
+                format!("---\ntitle: Nested\n---\n\n<LangOnly lang=\"rust\">\n\n{COMPLETE_MDX}\n</LangOnly>\n"),
+            ),
+        ],
+        &dir,
+    );
+    let v = check_langtabs_complete_for(&idx, &specs);
+    assert!(
+        v.iter().any(|x| x.path == "packages/modules/probe-sub/docs/partial.mdx" && x.reason.contains("missing SDK language(s)")),
+        "sub-page partial <LangTabs> must fail: {v:?}"
+    );
+    assert!(
+        v.iter().any(|x| x.path == "packages/modules/probe-sub/docs/wrong-langonly.mdx" && x.reason.contains("Unwrapped")),
+        "rust fence inside <LangOnly lang=\"swift\"> must fail: {v:?}"
+    );
+    assert!(
+        v.iter().any(|x| x.path == "packages/modules/probe-nested/docs/index.mdx" && x.reason.contains("nests `<LangTabs>` inside `<LangOnly>`")),
+        "<LangTabs> inside <LangOnly lang=\"rust\"> must fail: {v:?}"
+    );
+    assert!(
+        v.iter().any(|x| x.path == "packages/modules/probe-nodocs/docs/index.mdx"),
+        "spec crate missing docs/ must fail on docs/index.mdx too: {v:?}"
+    );
+    assert!(
+        v.iter().any(|x| x.path == "packages/modules/probe-nodocs/docs/getting-started.mdx"),
+        "spec crate missing docs/ must fail on docs/getting-started.mdx: {v:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

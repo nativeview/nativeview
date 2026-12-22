@@ -35,6 +35,10 @@ impl Default for SubtreeMirror {
 
 impl SubtreeMirror {
     /// Creates an empty subtree mirror ready to receive an `NV02` stream starting at Frame 0.
+    ///
+    /// Callers decoding core `nativeview-tables` schemas should call
+    /// `nativeview_tables::tables::register_core_tables()` once up front so core tables bind to
+    /// their static slots.
     pub fn new() -> Self {
         Self {
             replica: NodeStore::replica(),

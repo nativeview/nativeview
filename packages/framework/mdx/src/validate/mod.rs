@@ -15,9 +15,10 @@ pub use self::guidelines::{
     VALID_PAGE_TYPES, is_allowed_badge, validate_page_guidelines, validate_site_guidelines,
 };
 pub use self::langtabs::{
-    LANG_ONLY_COMPONENT, LANG_TABS_COMPONENT, LANGTABS_ALLOWLIST_PATH, LangTabsCompleteness,
-    UnwrappedRustCodeBlock, check_blocks_langtabs_complete, code_block_sdk_language,
-    find_unwrapped_rust_code_blocks, frontmatter_is_rust_only, parse_langtabs_allowlist,
+    IncompleteLangTabs, LANG_ONLY_COMPONENT, LANG_TABS_COMPONENT, LANGTABS_ALLOWLIST_PATH,
+    LangTabsCompleteness, UnwrappedRustCodeBlock, check_blocks_langtabs_complete,
+    code_block_sdk_language, find_incomplete_langtabs, find_unwrapped_rust_code_blocks,
+    frontmatter_is_rust_only, parse_langtabs_allowlist, validate_langtabs_allowlist_format,
 };
 pub use self::meta::{DocsDiagnostic, validate_meta_manifests};
 pub use self::schema::{ChildPropRef, ComponentRegistry, ComponentSchema, MdxPropType, PropSchema};
