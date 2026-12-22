@@ -4,6 +4,20 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Full 6-language module/framework docs coverage, `[INV:langtabs-complete]`, and anchored popover / iOS Select fixes
+
+- **`lottie` & `particles` overview docs and strengthened package-docs parity (`3cd7e4f8ce`)**:
+  - Added `docs/index.mdx` overviews with 6-language `<LangTabs>` quickstarts, updated `docs/getting-started.mdx`, wired `mdx_doctests`, registered previously unlisted modules (`lottie`, `particles`, `glass`, `paint-effects`, `ai`) in `docs/content/modules/_meta.toml`, and updated `packages/tools/scaffold` to register new modules in the docs sidebar automatically.
+  - Strengthened `[INV:ui-showcase-and-docs-parity]` (`guards::showcase_docs::scan_module_docs_coverage`) and `examples/nativeview-docs-site/src/bento/overview/catalog.rs` so every `packages/modules/<cap>/` crate and every crate under `COLOCATED_DOCS_ROOTS` with `docs/` or `[package.metadata.nativeview] spec` ships a non-empty `docs/index.mdx` with frontmatter `title` and `description` plus a sidebar entry.
+  - Extracted `ParticleSpec` out of `packages/modules/particles/src/lib.rs` into `packages/modules/particles/src/builder.rs` (`[INV:max-650-lines]`).
+- **6-language switcher coverage across all 229 module/framework docs pages & mechanical `[INV:langtabs-complete]` enforcement (`efdf6ac771`, `e1715f24b0`, `423b859c27`, `7bf0e1f1f6`, `13f801b7c2`, `ea11790d0c`, `c98038e589`, `db7ccb5f3c`)**:
+  - Added 6-language `<LangTabs>` quickstarts across module/framework overview and getting-started pages and scoped Rust/TOML snippets with `<LangOnly lang="rust">` across all 229 colocated `.mdx` pages under `packages/modules/*` and `packages/framework/*`.
+  - Factored `LANG_ONLY_COMPONENT`, `UnwrappedRustCodeBlock`, `find_unwrapped_rust_code_blocks`, and `frontmatter_is_rust_only` in `packages/framework/mdx/src/validate/langtabs.rs` (reused by `nativeview-docs`, `guards::langtabs::check_langtabs_complete`, and `nativeview-docs-site check`) to enforce complete 6-language `<LangTabs>` on `docs/index.mdx` and `docs/getting-started.mdx` for all non-`Rust-only` colocated crates and zero unwrapped `rust`/`rs`/`toml` code blocks across every colocated `.mdx` page.
+- **Anchored popover over `NV02`, TUI border-clip, and iOS Select `NvNativePointerView` (`f339dcf6b1`, `1b39879ecc`)**:
+  - Registered core tables in `StoreWireReplica::new`, `LaidOutScene::with_text_measurer`, and `hosts/tui-shell` so `DebugId` and core tables resolve to canonical static slots over `NV02` wire frames, fixing unanchored popover placement.
+  - Updated `CompositorScene::sync_commit` to invalidate top-layer chunks on `top_layer().generation()` changes, reconciled open overlays in `TuiBackend::scroll_by`, skipped empty `NV02` `HotDylib` frames cleanly, and added `snap_text_rows` in `packages/backends/tui/src/paint/text.rs` so single-row text items are not clipped by 1-cell border inflation.
+  - Added `NvUiSelectButton : UIButton <NvNativePointerView>` in `packages/modules/select/apple/Plugin.mm` so `NvAppleTopLayerPressRecognizer` forwards UIKit menu touches on enabled iOS selects.
+
 ## `rustc_codegen_js` zero-WASM bringup for `nativeview-embed-card` and `nativeview-docs-site` (`7bf21460d0`)
 
 - **Zero-WASM `wasm-bindgen` runtime (`packages/tools/rustc-codegen-js/{backend/src/wbg.rs,runtime/{wbg,wbg_bind}.js}`)**:

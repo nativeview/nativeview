@@ -13,8 +13,8 @@ use nativeview_mdx::{
     Block, CompileOptions, CompiledPage, CompiledSite, ComponentNode, DiagnosticSeverity, DirectiveBlock,
     DocsDiagnostic, Inline, LANGTABS_ALLOWLIST_PATH, LangTabsCompleteness, PropValue, SiteSource,
     check_blocks_langtabs_complete, colocated_crates, compile_site_with_validation,
-    expand_code_includes, parse_langtabs_allowlist, validate_meta_manifests,
-    validate_site_guidelines,
+    expand_code_includes, find_unwrapped_rust_code_blocks, frontmatter_is_rust_only,
+    parse_langtabs_allowlist, validate_meta_manifests, validate_site_guidelines,
 };
 
 /// Complete validation summary returned by [`validate_content_dir`].
@@ -84,7 +84,7 @@ pub(crate) fn validate_content_dir(content_dir: &Path) -> Result<CheckResult, St
     diagnostics.extend(include_diagnostics);
 
     validate_meta_manifests(&source, &mut diagnostics);
-    validate_spec_modules_langtabs(content_dir, &site, &mut diagnostics);
+    validate_module_docs_lang_coverage(content_dir, &site, &mut diagnostics);
 
     let playgrounds = nativeview_docs_site::playground_registry();
     let mut demo_ids_seen = BTreeSet::new();
@@ -409,10 +409,15 @@ fn merge_colocated_module_docs(
     Ok(())
 }
 
-/// Enforces `[INV:langtabs-complete]` inside `nativeview-docs-site check`: every colocated crate
-/// with `src/spec.rs` must ship a `docs/getting-started.mdx` page containing a `<LangTabs>`
-/// covering all 6 SDK languages, ratcheted by `docs/langtabs-allowlist.txt`.
-fn validate_spec_modules_langtabs(
+/// Enforces `[INV:langtabs-complete]` inside `nativeview-docs-site check`:
+/// - Every non-`Rust-only` colocated crate with `docs/` must ship complete 6-language `<LangTabs>`
+///   on `modules/<slug>/index.mdx` and `modules/<slug>/getting-started.mdx` (required for spec
+///   crates, and checked whenever present for non-spec crates), ratcheted by
+///   `docs/langtabs-allowlist.txt`.
+/// - Every compiled `modules/<slug>/*.mdx` page across all colocated crates (including `Rust-only`
+///   crates) must have zero unwrapped `rust`, `rs`, or `toml` fenced code blocks outside
+///   `<LangTabs>` / `<LangOnly>`.
+fn validate_module_docs_lang_coverage(
     content_dir: &Path,
     site: &CompiledSite,
     out: &mut Vec<DocsDiagnostic>,
@@ -424,141 +429,174 @@ fn validate_spec_modules_langtabs(
         return;
     };
     let spec_modules: BTreeMap<String, String> = crates
-        .into_iter()
+        .iter()
         .filter(|c| repo_root.join(&c.rel_dir).join("src/spec.rs").is_file())
-        .map(|c| (c.slug, c.rel_dir))
+        .map(|c| (c.slug.clone(), c.rel_dir.clone()))
         .collect();
-    if spec_modules.is_empty() {
-        return;
-    }
 
-    let allowlist_path = repo_root.join(LANGTABS_ALLOWLIST_PATH);
-    let allowlist = match std::fs::read_to_string(&allowlist_path) {
-        Ok(raw) => parse_langtabs_allowlist(&raw),
-        Err(_) => {
-            out.push(DocsDiagnostic {
-                file: LANGTABS_ALLOWLIST_PATH.to_owned(),
-                line: 1,
-                column: 1,
-                message: format!(
-                    "Missing `{LANGTABS_ALLOWLIST_PATH}` allowlist ([INV:langtabs-complete])"
-                ),
-            });
-            BTreeSet::new()
+    let allowlist = if spec_modules.is_empty() {
+        BTreeSet::new()
+    } else {
+        let allowlist_path = repo_root.join(LANGTABS_ALLOWLIST_PATH);
+        let list = match std::fs::read_to_string(&allowlist_path) {
+            Ok(raw) => parse_langtabs_allowlist(&raw),
+            Err(_) => {
+                out.push(DocsDiagnostic {
+                    file: LANGTABS_ALLOWLIST_PATH.to_owned(),
+                    line: 1,
+                    column: 1,
+                    message: format!(
+                        "Missing `{LANGTABS_ALLOWLIST_PATH}` allowlist ([INV:langtabs-complete])"
+                    ),
+                });
+                BTreeSet::new()
+            }
+        };
+        for slug in &list {
+            if !spec_modules.contains_key(slug) {
+                out.push(DocsDiagnostic {
+                    file: LANGTABS_ALLOWLIST_PATH.to_owned(),
+                    line: 1,
+                    column: 1,
+                    message: format!(
+                        "Stale allowlist entry `{slug}`: no spec crate `{slug}` (`src/spec.rs`) exists ([INV:langtabs-complete])"
+                    ),
+                });
+            }
         }
+        list
     };
 
-    for slug in &allowlist {
-        if !spec_modules.contains_key(slug) {
-            out.push(DocsDiagnostic {
-                file: LANGTABS_ALLOWLIST_PATH.to_owned(),
-                line: 1,
-                column: 1,
-                message: format!(
-                    "Stale allowlist entry `{slug}`: no spec crate `{slug}` (`src/spec.rs`) exists ([INV:langtabs-complete])"
-                ),
-            });
-        }
-    }
+    for krate in crates
+        .into_iter()
+        .filter(|c| c.has_docs || spec_modules.contains_key(&c.slug))
+    {
+        let slug = &krate.slug;
+        let is_spec = spec_modules.contains_key(slug);
+        let allowlisted = is_spec && allowlist.contains(slug);
 
-    for (slug, rel_dir) in &spec_modules {
-        let vpath = format!("modules/{slug}/getting-started.mdx");
-        let repo_page = format!("{rel_dir}/docs/getting-started.mdx");
-        let allowlisted = allowlist.contains(slug);
-        match site.pages.iter().find(|p| p.source_path == vpath) {
-            None => {
-                if !allowlisted {
-                    out.push(DocsDiagnostic {
-                        file: repo_page,
+        let index_vpath = format!("modules/{slug}/index.mdx");
+        let gs_vpath = format!("modules/{slug}/getting-started.mdx");
+        let index_page = site.pages.iter().find(|p| p.source_path == index_vpath);
+        let gs_page = site.pages.iter().find(|p| p.source_path == gs_vpath);
+        let is_rust_only =
+            !is_spec && index_page.is_some_and(|p| frontmatter_is_rust_only(&p.frontmatter));
+
+        if !is_rust_only {
+            let mut index_complete = !krate.has_docs;
+            if krate.has_docs {
+                match index_page {
+                    Some(page) => {
+                        index_complete = check_module_page_langtabs(
+                            slug,
+                            &index_vpath,
+                            page,
+                            allowlisted,
+                            out,
+                        );
+                    }
+                    None if !allowlisted => out.push(DocsDiagnostic {
+                        file: format!("{}/docs/index.mdx", krate.rel_dir),
                         line: 1,
                         column: 1,
                         message: format!(
-                            "Spec module `{slug}` is missing `docs/getting-started.mdx` with a 6-language `<LangTabs>` ([INV:langtabs-complete])"
+                            "Module `{slug}` is missing `docs/index.mdx` with a 6-language `<LangTabs>` ([INV:langtabs-complete])"
                         ),
-                    });
+                    }),
+                    None => {}
                 }
             }
-            Some(page) => match check_blocks_langtabs_complete(&page.blocks) {
-                LangTabsCompleteness::Complete => {
-                    if allowlisted {
-                        out.push(DocsDiagnostic {
-                            file: LANGTABS_ALLOWLIST_PATH.to_owned(),
-                            line: 1,
-                            column: 1,
-                            message: format!(
-                                "Stale allowlist entry `{slug}`: `{repo_page}` now has complete 6-language `<LangTabs>`; remove `{slug}` from `{LANGTABS_ALLOWLIST_PATH}` ([INV:langtabs-complete])"
-                            ),
-                        });
-                    }
+
+            let mut gs_complete = false;
+            match gs_page {
+                Some(page) => {
+                    gs_complete =
+                        check_module_page_langtabs(slug, &gs_vpath, page, allowlisted, out);
                 }
-                LangTabsCompleteness::NoLangTabs => {
-                    if !allowlisted {
-                        out.push(DocsDiagnostic {
-                            file: vpath,
-                            line: 1,
-                            column: 1,
-                            message: format!(
-                                "Spec module `{slug}` getting-started page has no `<LangTabs>` covering all 6 SDK languages ([INV:langtabs-complete])"
-                            ),
-                        });
-                    }
-                }
-                LangTabsCompleteness::MissingLanguages(missing) => {
-                    if !allowlisted {
-                        let names: Vec<&str> = missing.iter().map(|l| l.as_str()).collect();
-                        out.push(DocsDiagnostic {
-                            file: vpath,
-                            line: 1,
-                            column: 1,
-                            message: format!(
-                                "Spec module `{slug}` getting-started `<LangTabs>` is missing SDK language(s): {} ([INV:langtabs-complete])",
-                                names.join(", ")
-                            ),
-                        });
-                    }
-                }
-            },
+                None if is_spec && !allowlisted => out.push(DocsDiagnostic {
+                    file: format!("{}/docs/getting-started.mdx", krate.rel_dir),
+                    line: 1,
+                    column: 1,
+                    message: format!(
+                        "Spec module `{slug}` is missing `docs/getting-started.mdx` with a 6-language `<LangTabs>` ([INV:langtabs-complete])"
+                    ),
+                }),
+                None => {}
+            }
+
+            if allowlisted && index_complete && gs_complete {
+                out.push(DocsDiagnostic {
+                    file: LANGTABS_ALLOWLIST_PATH.to_owned(),
+                    line: 1,
+                    column: 1,
+                    message: format!(
+                        "Stale allowlist entry `{slug}`: `{}/docs/` now has complete 6-language `<LangTabs>`; remove `{slug}` from `{LANGTABS_ALLOWLIST_PATH}` ([INV:langtabs-complete])",
+                        krate.rel_dir
+                    ),
+                });
+            }
+        }
+
+        let prefix = format!("modules/{slug}/");
+        for page in site
+            .pages
+            .iter()
+            .filter(|p| p.source_path.starts_with(&prefix) && p.source_path.ends_with(".mdx"))
+        {
+            for hit in find_unwrapped_rust_code_blocks(&page.blocks) {
+                out.push(DocsDiagnostic {
+                    file: page.source_path.clone(),
+                    line: hit.line,
+                    column: 1,
+                    message: format!(
+                        "Unwrapped `{}` code block in `{}` (line {}): upgrade to a 6-language `<LangTabs>` block or wrap Rust-only snippets in `<LangOnly lang=\"rust\">` ([INV:langtabs-complete])",
+                        hit.lang, page.source_path, hit.line
+                    ),
+                });
+            }
+        }
+    }
+}
+
+fn check_module_page_langtabs(
+    slug: &str,
+    vpath: &str,
+    page: &CompiledPage,
+    allowlisted: bool,
+    out: &mut Vec<DocsDiagnostic>,
+) -> bool {
+    match check_blocks_langtabs_complete(&page.blocks) {
+        LangTabsCompleteness::Complete => true,
+        LangTabsCompleteness::NoLangTabs => {
+            if !allowlisted {
+                out.push(DocsDiagnostic {
+                    file: vpath.to_owned(),
+                    line: 1,
+                    column: 1,
+                    message: format!(
+                        "Module `{slug}` `{vpath}` has no `<LangTabs>` covering all 6 SDK languages ([INV:langtabs-complete])"
+                    ),
+                });
+            }
+            false
+        }
+        LangTabsCompleteness::MissingLanguages(missing) => {
+            if !allowlisted {
+                let names: Vec<&str> = missing.iter().map(|l| l.as_str()).collect();
+                out.push(DocsDiagnostic {
+                    file: vpath.to_owned(),
+                    line: 1,
+                    column: 1,
+                    message: format!(
+                        "Module `{slug}` `{vpath}` `<LangTabs>` is missing SDK language(s): {} ([INV:langtabs-complete])",
+                        names.join(", ")
+                    ),
+                });
+            }
+            false
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn validate_content_dir_expands_lang_tabs_includes_and_fails_on_missing_file_or_region() {
-        let tmp = std::env::temp_dir().join(format!("nv-docs-check-inc-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        let content = tmp.join("docs/content");
-        let examples = tmp.join("docs/examples");
-        std::fs::create_dir_all(&content).unwrap();
-        std::fs::create_dir_all(&examples).unwrap();
-        std::fs::write(
-            examples.join("Main.swift"),
-            "// #region copy\nlet x = 42\n// #endregion\n",
-        )
-        .unwrap();
-        std::fs::write(
-            content.join("index.mdx"),
-            "---\ntitle: Home\n---\n\n<LangTabs>\n\n```swift file=../examples/Main.swift region=copy\n```\n\n</LangTabs>\n",
-        )
-        .unwrap();
-
-        let ok = validate_content_dir(&content).expect("validate valid include");
-        assert!(ok.diagnostics.is_empty(), "unexpected diagnostics: {:?}", ok.diagnostics);
-        assert!(ok.site.pages[0].plain_text.contains("let x = 42"));
-
-        std::fs::write(
-            content.join("broken.mdx"),
-            "---\ntitle: Broken\n---\n\n```swift file=../examples/Missing.swift\n```\n\n```swift file=../examples/Main.swift region=missing\n```\n",
-        )
-        .unwrap();
-        let err = validate_content_dir(&content).expect("validate broken include");
-        assert_eq!(err.diagnostics.len(), 2, "diagnostics: {:?}", err.diagnostics);
-        assert!(err.diagnostics[0].message.contains("does not exist"));
-        assert!(err.diagnostics[1].message.contains("region `missing` not found"));
-
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
-}
+mod tests;

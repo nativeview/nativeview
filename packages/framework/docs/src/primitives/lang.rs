@@ -18,11 +18,11 @@ use nativeview_view::{component, Show, View};
 use crate::state::{navigate_to, use_docs_state, DocsLanguage, DocsState};
 
 /// MDX tag of [`LangTabs`].
-pub const LANG_TABS_TAG: &str = "LangTabs";
+pub const LANG_TABS_TAG: &str = nativeview_mdx::LANG_TABS_COMPONENT;
 
 /// MDX tag of [`LangOnly`]: renders its markdown children only when the active [`DocsLanguage`]
 /// matches one of the comma-separated tokens in its `lang` prop (e.g. `lang="rust"`).
-pub const LANG_ONLY_TAG: &str = "LangOnly";
+pub const LANG_ONLY_TAG: &str = nativeview_mdx::LANG_ONLY_COMPONENT;
 
 /// Parses the comma-separated `lang` attribute of `<LangOnly lang="rust,cpp">`.
 pub fn parse_lang_only_list(raw: &str) -> Result<Vec<DocsLanguage>, String> {
