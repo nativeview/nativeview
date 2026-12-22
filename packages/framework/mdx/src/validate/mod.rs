@@ -7,9 +7,13 @@ use crate::ast::{
     normalize_route,
 };
 
+mod guidelines;
 mod langtabs;
 mod meta;
 mod schema;
+pub use self::guidelines::{
+    VALID_PAGE_TYPES, is_allowed_badge, validate_page_guidelines, validate_site_guidelines,
+};
 pub use self::langtabs::{
     LANG_TABS_COMPONENT, LANGTABS_ALLOWLIST_PATH, LangTabsCompleteness,
     check_blocks_langtabs_complete, code_block_sdk_language, parse_langtabs_allowlist,
@@ -51,6 +55,20 @@ pub enum DiagnosticKind {
     DuplicateRoute,
     /// Link, autolink, or image uses a dangerous URL scheme (`javascript:`, `vbscript:`, unsafe `data:`).
     UnsafeUrlScheme,
+    /// Frontmatter `type:` is missing or not one of the allowed page types.
+    GuidelinePageType,
+    /// Heading violates sentence case, word limit, code-span, parenthesis, or type-list rules.
+    GuidelineHeading,
+    /// Sentence exceeds the maximum of 2 inline code spans.
+    GuidelineInlineCodeDensity,
+    /// Public page contains a forbidden engine-internal term.
+    GuidelineInternalTerm,
+    /// Public page contains a forbidden promotional adjective.
+    GuidelinePromotionalWord,
+    /// Title, heading, or badge uses a count as a selling point.
+    GuidelineSellingPointCount,
+    /// Rust fenced code block is inline instead of included via `file=…`.
+    GuidelineInlineRustSnippet,
 }
 
 /// Actionable compile-time validation diagnostic with 1-based file location.
@@ -400,6 +418,11 @@ fn validate_link(
             None => (trimmed, None),
         };
         let target_route = normalize_route(path_part);
+        // Generated API reference pages (`/api`, `/api/<crate>`, `/api/<crate>/<kind>.<Item>`)
+        // are produced from rustdoc rather than `.mdx` source files.
+        if target_route == "/api" || is_valid_api_route(&target_route) {
+            return;
+        }
         let Some(target_anchors) = routes.get(&target_route) else {
             out.push(Diagnostic {
                 severity: DiagnosticSeverity::Error,
@@ -429,6 +452,19 @@ fn validate_link(
             });
         }
     }
+}
+
+fn is_valid_api_route(route: &str) -> bool {
+    let Some(rest) = route.strip_prefix("/api/") else {
+        return false;
+    };
+    !rest.is_empty()
+        && rest.split('/').all(|seg| {
+            !seg.is_empty()
+                && seg
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        })
 }
 
 fn unsafe_url_diag(url: &str, pos: SourcePos, page: &CompiledPage) -> Diagnostic {

@@ -62,6 +62,12 @@ impl Frontmatter {
     pub fn stage(&self) -> Option<&str> {
         self.meta.get("stage").map(|s| s.trim()).filter(|s| !s.is_empty())
     }
+
+    /// Documentation page type declared in frontmatter (`type: tutorial | how-to | reference | explanation`).
+    #[must_use]
+    pub fn page_type(&self) -> Option<&str> {
+        self.meta.get("type").map(|s| s.trim()).filter(|s| !s.is_empty())
+    }
 }
 
 impl Default for Frontmatter {

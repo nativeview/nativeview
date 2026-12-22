@@ -140,8 +140,9 @@ pub use stream::{StreamDelta, StreamOptions, StreamingMarkdownParser};
 pub use validate::{
     ChildPropRef, ComponentRegistry, ComponentSchema, Diagnostic, DiagnosticKind, DiagnosticSeverity,
     DocsDiagnostic, LANG_TABS_COMPONENT, LANGTABS_ALLOWLIST_PATH, LangTabsCompleteness,
-    MdxPropType, PropSchema, check_blocks_langtabs_complete, code_block_sdk_language,
-    parse_langtabs_allowlist, validate_meta_manifests, validate_site,
+    MdxPropType, PropSchema, VALID_PAGE_TYPES, check_blocks_langtabs_complete,
+    code_block_sdk_language, is_allowed_badge, parse_langtabs_allowlist, validate_meta_manifests,
+    validate_page_guidelines, validate_site, validate_site_guidelines,
 };
 
 /// Compilation options for [`compile_document_with_options`] and [`compile_site`].

@@ -14,12 +14,14 @@ use nativeview_mdx::{
     DocsDiagnostic, Inline, LANGTABS_ALLOWLIST_PATH, LangTabsCompleteness, PropValue, SiteSource,
     check_blocks_langtabs_complete, colocated_crates, compile_site_with_validation,
     expand_code_includes, parse_langtabs_allowlist, validate_meta_manifests,
+    validate_site_guidelines,
 };
 
 /// Complete validation summary returned by [`validate_content_dir`].
 pub(crate) struct CheckResult {
     pub site: CompiledSite,
     pub diagnostics: Vec<DocsDiagnostic>,
+    pub warnings: Vec<DocsDiagnostic>,
     pub page_count: usize,
     pub meta_count: usize,
     pub demo_count: usize,
@@ -49,11 +51,13 @@ pub(crate) fn validate_content_dir(content_dir: &Path) -> Result<CheckResult, St
         .and_then(Path::parent)
         .filter(|p| p.join("packages").is_dir() || p.join("docs").is_dir())
         .unwrap_or(content_dir);
+    let mut raw_sources: BTreeMap<String, String> = BTreeMap::new();
     let mut include_diagnostics = Vec::new();
     for (virtual_path, content) in &mut source.files {
         if !(virtual_path.ends_with(".mdx") || virtual_path.ends_with(".md")) {
             continue;
         }
+        raw_sources.insert(virtual_path.clone(), content.clone());
         let Some(disk_path) = disk_paths.get(virtual_path) else {
             continue;
         };
@@ -88,7 +92,21 @@ pub(crate) fn validate_content_dir(content_dir: &Path) -> Result<CheckResult, St
         validate_page_demos(page, &playgrounds, &mut demo_ids_seen, &mut diagnostics);
     }
 
+    let mut warnings: Vec<DocsDiagnostic> = Vec::new();
+    for diag in validate_site_guidelines(&site, &raw_sources) {
+        match diag.severity {
+            DiagnosticSeverity::Error => diagnostics.push(DocsDiagnostic::from(diag)),
+            DiagnosticSeverity::Warning => warnings.push(DocsDiagnostic::from(diag)),
+        }
+    }
+
     diagnostics.sort_by(|a, b| {
+        a.file
+            .cmp(&b.file)
+            .then_with(|| a.line.cmp(&b.line))
+            .then_with(|| a.column.cmp(&b.column))
+    });
+    warnings.sort_by(|a, b| {
         a.file
             .cmp(&b.file)
             .then_with(|| a.line.cmp(&b.line))
@@ -105,6 +123,7 @@ pub(crate) fn validate_content_dir(content_dir: &Path) -> Result<CheckResult, St
     Ok(CheckResult {
         site,
         diagnostics,
+        warnings,
         page_count,
         meta_count,
         demo_count: demo_ids_seen.len(),
@@ -115,6 +134,22 @@ pub(crate) fn validate_content_dir(content_dir: &Path) -> Result<CheckResult, St
 /// CLI entrypoint for `nativeview-docs-site check`.
 pub(crate) fn run_check(content_dir: &Path) -> Result<(), String> {
     let report = validate_content_dir(content_dir)?;
+    if !report.warnings.is_empty() {
+        let mut by_page: BTreeMap<&str, usize> = BTreeMap::new();
+        for w in &report.warnings {
+            *by_page.entry(w.file.as_str()).or_insert(0) += 1;
+        }
+        let mut ranked: Vec<(&str, usize)> = by_page.into_iter().collect();
+        ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        eprintln!(
+            "  [warn] {} guideline warning(s) across {} untyped page(s):",
+            report.warnings.len(),
+            ranked.len()
+        );
+        for (file, count) in &ranked {
+            eprintln!("    {count:>4}  {file}");
+        }
+    }
     if !report.diagnostics.is_empty() {
         for diag in &report.diagnostics {
             eprintln!("  [error] {diag}");
@@ -127,10 +162,11 @@ pub(crate) fn run_check(content_dir: &Path) -> Result<(), String> {
     }
 
     println!(
-        "✓ docs check passed: {} pages, {} _meta.toml manifests, {} live demos, {} ({:.1} KiB)",
+        "✓ docs check passed: {} pages, {} _meta.toml manifests, {} live demos, {} guideline warnings, {} ({:.1} KiB)",
         report.page_count,
         report.meta_count,
         report.demo_count,
+        report.warnings.len(),
         nativeview_mdx::SEARCH_INDEX_FILE_NAME,
         report.search_bytes as f64 / 1024.0
     );
