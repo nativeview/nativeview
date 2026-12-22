@@ -111,7 +111,7 @@ pub mod table;
 pub mod value;
 
 pub use a11y_action::{char_index_to_byte_offset, A11yAction, ResolvedA11yAction};
-pub use appearance::{ColorScheme, ContrastLevel, DeviceTier};
+pub use appearance::{ColorScheme, ContrastLevel, DeviceTier, Polarity};
 pub use display_cutout::{
     DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags, DisplayCutoutKind, NvDisplayCutoutRect,
 };

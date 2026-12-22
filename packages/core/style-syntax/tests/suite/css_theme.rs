@@ -436,3 +436,132 @@ fn css_relative_oklch_parse_eval_clamping_and_errors() {
         }
     );
 }
+
+#[test]
+fn css_2d_multi_axis_selectors_and_property_rules_parse_and_validate() {
+    use nativeview_style_syntax::eval::collect_scope_buckets;
+    use nativeview_style_syntax::{CssPropertySyntax, Polarity};
+
+    let css = r#"
+@property --brand-accent {
+    syntax: "<color>";
+    inherits: true;
+    initial-value: #2563eb;
+}
+@property --card-pad {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 1rem;
+}
+@property --spin-angle {
+    syntax: "<angle>";
+    inherits: false;
+    initial-value: 45deg;
+}
+@property --free-form {
+    syntax: "*";
+    inherits: true;
+}
+
+:root {
+    --radius: 8px;
+    --primary: var(--brand-accent);
+}
+[data-polarity="high-contrast-dark"] {
+    --background: #000000;
+}
+[data-skin="editorial"] {
+    --radius: 4px;
+    --primary: #171614;
+}
+[data-skin="editorial"].dark {
+    --primary: #e8e4dc;
+}
+[data-skin="editorial"][data-polarity="high-contrast-dark"] {
+    --primary: #f4f2ec;
+    --background: #000000;
+}
+"#;
+
+    let sheet = parse_css_theme(css).expect("2D CSS theme with @property must parse");
+    assert_eq!(sheet.properties.len(), 4);
+    assert_eq!(sheet.properties[0].name, "--brand-accent");
+    assert_eq!(sheet.properties[0].syntax, CssPropertySyntax::Color);
+    assert!(sheet.properties[0].inherits);
+    assert_eq!(sheet.properties[0].initial_raw.as_deref(), Some("#2563eb"));
+    assert_eq!(sheet.properties[1].syntax, CssPropertySyntax::Length);
+    assert!(!sheet.properties[1].inherits);
+    assert_eq!(sheet.properties[2].syntax, CssPropertySyntax::Angle);
+    assert_eq!(sheet.properties[3].syntax, CssPropertySyntax::Universal);
+    assert!(sheet.properties[3].initial_value.is_none());
+
+    assert_eq!(
+        sheet.rules[1].scope,
+        ThemeScope::Axis {
+            skin: None,
+            polarity: Some(Polarity::HighContrastDark),
+        }
+    );
+    assert_eq!(
+        sheet.rules[2].scope,
+        ThemeScope::Axis {
+            skin: Some("editorial".into()),
+            polarity: None,
+        }
+    );
+    assert_eq!(
+        sheet.rules[3].scope,
+        ThemeScope::Axis {
+            skin: Some("editorial".into()),
+            polarity: Some(Polarity::Dark),
+        }
+    );
+    assert_eq!(
+        sheet.rules[4].scope,
+        ThemeScope::Axis {
+            skin: Some("editorial".into()),
+            polarity: Some(Polarity::HighContrastDark),
+        }
+    );
+
+    let buckets = collect_scope_buckets(&sheet);
+    assert_eq!(
+        buckets.skin_names().into_iter().collect::<Vec<_>>(),
+        vec!["editorial"]
+    );
+    let ed_hc_dark = buckets.env_for(Some("editorial"), Polarity::HighContrastDark);
+    assert!(ed_hc_dark.contains_key("--brand-accent"));
+    assert!(ed_hc_dark.contains_key("--radius"));
+
+    // Span-accurate @property & selector validation errors.
+    let err_missing_init = parse_css_theme(
+        "@property --x {\n  syntax: \"<color>\";\n  inherits: true;\n}",
+    )
+    .unwrap_err();
+    assert!(err_missing_init.message.contains("initial-value"));
+
+    let err_bad_init = parse_css_theme(
+        "@property --x {\n  syntax: \"<color>\";\n  inherits: true;\n  initial-value: 12px;\n}",
+    )
+    .unwrap_err();
+    assert_eq!(err_bad_init.location.line, 4);
+    assert!(err_bad_init.message.contains("<color>"));
+
+    let err_var_init = parse_css_theme(
+        "@property --x {\n  syntax: \"<color>\";\n  inherits: true;\n  initial-value: var(--other);\n}",
+    )
+    .unwrap_err();
+    assert!(err_var_init.message.contains("var("));
+
+    let err_bad_syntax = parse_css_theme(
+        "@property --x {\n  syntax: \"<bogus>\";\n  inherits: false;\n  initial-value: 0;\n}",
+    )
+    .unwrap_err();
+    assert_eq!(err_bad_syntax.location.line, 2);
+
+    let err_bad_polarity = parse_css_theme("[data-polarity=\"neon\"] { --a: 1px; }").unwrap_err();
+    assert!(err_bad_polarity.message.contains("data-polarity"));
+
+    let err_dup_pol = parse_css_theme(".light.dark { --a: 1px; }").unwrap_err();
+    assert!(err_dup_pol.message.contains("duplicate polarity"));
+}

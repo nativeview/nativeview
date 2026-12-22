@@ -1,25 +1,98 @@
-//! Compile-time imported CSS theme packs ([`CssThemePack`]) and [`IntoTokenValue`] conversions.
+//! Compile-time imported CSS theme packs ([`CssThemePack`]), `@property` descriptors
+//! ([`CssPropertyDef`]), and [`IntoTokenValue`] conversions.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use nativeview_abi::ColorRgba;
+use nativeview_abi::{ColorRgba, Polarity};
 use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::tables::{BoxShadow, TextTransform};
 
-use super::{BorderStyle, LineHeight, SemanticRadius, ThemeOverride, ThemeValues, TokenValue};
+use super::{BorderStyle, LineHeight, SemanticRadius, ThemeOverride, ThemeValues, TokenId, TokenValue};
 
-/// Collection of light, dark, and named variant [`ThemeOverride`] layers produced at compile time
-/// by `include_css_theme!` or `css_theme!`.
+/// Validated CSS `@property` `syntax` descriptor stored on [`CssPropertyDef`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CssPropertySyntax {
+    /// `"*"` — universal syntax accepting any token stream.
+    Universal,
+    /// `"<color>"` — CSS color value.
+    Color,
+    /// `"<length>"` — CSS length value.
+    Length,
+    /// `"<number>"` — unitless real number.
+    Number,
+    /// `"<integer>"` — signed integer.
+    Integer,
+    /// `"<percentage>"` — percentage value.
+    Percentage,
+    /// `"<length-percentage>"` — length or percentage.
+    LengthPercentage,
+    /// `"<angle>"` — angle (`deg`, `rad`, `grad`, `turn`).
+    Angle,
+    /// `"<time>"` — duration (`s`, `ms`).
+    Time,
+    /// `"<custom-ident>"` — CSS identifier keyword.
+    CustomIdent,
+}
+
+impl CssPropertySyntax {
+    /// Canonical CSS syntax string (for example `"<color>"` or `"*"`).
+    #[inline]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Universal => "*",
+            Self::Color => "<color>",
+            Self::Length => "<length>",
+            Self::Number => "<number>",
+            Self::Integer => "<integer>",
+            Self::Percentage => "<percentage>",
+            Self::LengthPercentage => "<length-percentage>",
+            Self::Angle => "<angle>",
+            Self::Time => "<time>",
+            Self::CustomIdent => "<custom-ident>",
+        }
+    }
+}
+
+/// Typed CSS `@property --name { syntax; inherits; initial-value; }` metadata stored on
+/// [`CssThemePack`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct CssPropertyDef {
+    /// Custom property name including the leading `--`.
+    pub name: Cow<'static, str>,
+    /// Deterministic [`TokenId`] (`TokenId::of(name)`).
+    pub id: TokenId,
+    /// Validated CSS syntax descriptor (`"<color>"`, `"<length>"`, `"*"`, etc.).
+    pub syntax: CssPropertySyntax,
+    /// Whether the property inherits down the tree (`inherits: true|false`).
+    pub inherits: bool,
+    /// Optional resolved typed initial [`TokenValue`].
+    pub initial_value: Option<TokenValue>,
+    /// Optional raw CSS `initial-value` string (for Web `@property` emission).
+    pub initial_raw: Option<Cow<'static, str>>,
+}
+
+/// Collection of light, dark, high-contrast, 1D named variant, 2D `Skin × Polarity` matrix
+/// [`ThemeOverride`] layers, and `@property` descriptors produced at compile time by
+/// `include_css_theme!` or `css_theme!`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct CssThemePack {
-    /// Default light-mode overrides (`@theme` + `:root` + `@variant light`).
+    /// Default light-mode overrides (`@theme` + `:root` + `.light` / `@variant light`).
     pub light: ThemeOverride,
     /// Dark-mode overrides (`@theme` + `:root` + `.dark` / `@variant dark`).
     pub dark: ThemeOverride,
-    /// Named theme variants from `[data-theme="<name>"]` and `@variant <name>` blocks.
+    /// Optional high-contrast light overrides (`[data-polarity="high-contrast-light"]`).
+    pub high_contrast_light: Option<ThemeOverride>,
+    /// Optional high-contrast dark overrides (`[data-polarity="high-contrast-dark"]`).
+    pub high_contrast_dark: Option<ThemeOverride>,
+    /// 1D named theme variants from `[data-theme="<name>"]` and `@variant <name>` blocks.
     pub variants: BTreeMap<Cow<'static, str>, ThemeOverride>,
+    /// 2D multi-axis `Skin × Polarity` cells from `[data-skin="..."]` / `[data-skin="..."].dark` /
+    /// `[data-skin="..."][data-polarity="..."]` blocks.
+    pub skins: BTreeMap<(Cow<'static, str>, Polarity), ThemeOverride>,
+    /// Typed `@property --name { ... }` descriptors declared in the stylesheet.
+    pub properties: Vec<CssPropertyDef>,
 }
 
 impl CssThemePack {
@@ -29,11 +102,29 @@ impl CssThemePack {
         Self {
             light,
             dark,
+            high_contrast_light: None,
+            high_contrast_dark: None,
             variants: BTreeMap::new(),
+            skins: BTreeMap::new(),
+            properties: Vec::new(),
         }
     }
 
-    /// Registers a named variant override (e.g. `"ocean"`, `"midnight"`).
+    /// Sets explicit high-contrast light overrides.
+    #[inline]
+    pub fn with_high_contrast_light(mut self, override_values: ThemeOverride) -> Self {
+        self.high_contrast_light = Some(override_values);
+        self
+    }
+
+    /// Sets explicit high-contrast dark overrides.
+    #[inline]
+    pub fn with_high_contrast_dark(mut self, override_values: ThemeOverride) -> Self {
+        self.high_contrast_dark = Some(override_values);
+        self
+    }
+
+    /// Registers a 1D named variant override (e.g. `"ocean"`, `"midnight"`).
     #[inline]
     pub fn with_variant(
         mut self,
@@ -41,6 +132,25 @@ impl CssThemePack {
         override_values: ThemeOverride,
     ) -> Self {
         self.variants.insert(name.into(), override_values);
+        self
+    }
+
+    /// Registers one 2D `(skin, polarity)` cell override (e.g. `("editorial", Polarity::Dark)`).
+    #[inline]
+    pub fn with_skin(
+        mut self,
+        skin: impl Into<Cow<'static, str>>,
+        polarity: Polarity,
+        override_values: ThemeOverride,
+    ) -> Self {
+        self.skins.insert((skin.into(), polarity), override_values);
+        self
+    }
+
+    /// Registers a parsed `@property` custom-property descriptor on this pack.
+    #[inline]
+    pub fn with_property(mut self, prop: CssPropertyDef) -> Self {
+        self.properties.push(prop);
         self
     }
 
@@ -56,8 +166,79 @@ impl CssThemePack {
         &self.dark
     }
 
-    /// Looks up a named variant [`ThemeOverride`] (`"light"` and `"dark"` resolve to [`Self::light`]
-    /// and [`Self::dark`] if not explicitly shadowed in [`Self::variants`]).
+    /// Borrows the base [`ThemeOverride`] for `polarity` (falling back from high-contrast to
+    /// standard light/dark when no dedicated high-contrast block was defined).
+    #[inline]
+    pub fn override_for_polarity(&self, polarity: Polarity) -> &ThemeOverride {
+        match polarity {
+            Polarity::Light => &self.light,
+            Polarity::Dark => &self.dark,
+            Polarity::HighContrastLight => self.high_contrast_light.as_ref().unwrap_or(&self.light),
+            Polarity::HighContrastDark => self.high_contrast_dark.as_ref().unwrap_or(&self.dark),
+        }
+    }
+
+    /// Looks up a 2D `(skin, polarity)` [`ThemeOverride`].
+    ///
+    /// - When `skin` is `None`, returns [`Self::override_for_polarity`].
+    /// - When `skin` is `Some(name)`, returns the exact `(name, polarity)` cell, falling back for
+    ///   high-contrast polarities to `(name, Light)` / `(name, Dark)` if present.
+    pub fn override_for(&self, skin: Option<&str>, polarity: Polarity) -> Option<&ThemeOverride> {
+        let Some(skin_name) = skin else {
+            return Some(self.override_for_polarity(polarity));
+        };
+        if let Some(ov) = self.skin_cell(skin_name, polarity) {
+            return Some(ov);
+        }
+        if polarity.is_high_contrast() {
+            let fallback_pol = if polarity.is_dark() {
+                Polarity::Dark
+            } else {
+                Polarity::Light
+            };
+            if let Some(ov) = self.skin_cell(skin_name, fallback_pol) {
+                return Some(ov);
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn skin_cell(&self, skin_name: &str, polarity: Polarity) -> Option<&ThemeOverride> {
+        self.skins
+            .iter()
+            .find_map(|((s, p), ov)| (s.as_ref() == skin_name && *p == polarity).then_some(ov))
+    }
+
+    /// Resolves a 2D `(skin, polarity)` theme onto [`ThemeValues::for_polarity`].
+    pub fn theme_for(&self, skin: Option<&str>, polarity: Polarity) -> Option<ThemeValues> {
+        let ov = self.override_for(skin, polarity)?;
+        Some(ThemeValues::for_polarity(polarity).with_override(ov))
+    }
+
+    /// Returns all unique skin names declared in this pack in sorted order.
+    pub fn skin_names(&self) -> Vec<&str> {
+        let mut set = BTreeSet::new();
+        for (skin, _) in self.skins.keys() {
+            set.insert(skin.as_ref());
+        }
+        set.into_iter().collect()
+    }
+
+    /// Returns all registered `@property` descriptors declared in this pack.
+    #[inline]
+    pub fn properties(&self) -> &[CssPropertyDef] {
+        &self.properties
+    }
+
+    /// Looks up a registered `@property` descriptor by its `--name`.
+    #[inline]
+    pub fn property(&self, name: &str) -> Option<&CssPropertyDef> {
+        self.properties.iter().find(|p| p.name.as_ref() == name)
+    }
+
+    /// Looks up a 1D named variant [`ThemeOverride`] (`"light"` and `"dark"` resolve to
+    /// [`Self::light`] and [`Self::dark`] if not explicitly shadowed in [`Self::variants`]).
     #[inline]
     pub fn variant(&self, name: &str) -> Option<&ThemeOverride> {
         if let Some(ov) = self.variants.get(name) {
@@ -66,11 +247,17 @@ impl CssThemePack {
         match name {
             "light" => Some(&self.light),
             "dark" => Some(&self.dark),
+            "high-contrast-light" | "hc-light" => {
+                Some(self.override_for_polarity(Polarity::HighContrastLight))
+            }
+            "high-contrast-dark" | "hc-dark" => {
+                Some(self.override_for_polarity(Polarity::HighContrastDark))
+            }
             _ => None,
         }
     }
 
-    /// Iterates over all custom named variant keys (excluding built-in `"light"` / `"dark"`).
+    /// Iterates over all custom 1D named variant keys (excluding built-in polarity names).
     #[inline]
     pub fn variant_names(&self) -> impl Iterator<Item = &str> {
         self.variants.keys().map(Cow::as_ref)
@@ -88,17 +275,18 @@ impl CssThemePack {
         ThemeValues::dark().with_override(&self.dark)
     }
 
-    /// Resolves a named variant onto [`ThemeValues::dark()`] (when `is_dark == Some(true)`) or
+    /// Resolves a 1D named variant onto [`ThemeValues::dark()`] (when `is_dark == Some(true)`) or
     /// [`ThemeValues::light()`].
     #[inline]
     pub fn variant_theme(&self, name: &str) -> Option<ThemeValues> {
         let ov = self.variant(name)?;
-        let base = if ov.is_dark == Some(true) {
-            ThemeValues::dark()
-        } else {
-            ThemeValues::light()
+        let polarity = match (ov.is_dark == Some(true), ov.high_contrast == Some(true)) {
+            (false, false) => Polarity::Light,
+            (true, false) => Polarity::Dark,
+            (false, true) => Polarity::HighContrastLight,
+            (true, true) => Polarity::HighContrastDark,
         };
-        Some(base.with_override(ov))
+        Some(ThemeValues::for_polarity(polarity).with_override(ov))
     }
 }
 
