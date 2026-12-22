@@ -53,6 +53,10 @@ use crate::state::{provide_stage_context, use_docs_state, DocsState, StageContex
 
 /// The mounted page entry's live `(scroll y, viewport height)` signal, once it mounts.
 type ActiveScrollMetrics = Rc<Cell<Option<Signal<(f32, f32)>>>>;
+/// Non-reactive mirror of the active entry's `(scroll y, viewport height)` updated on every scroll
+/// event without dirtying the reactive runtime; flushed into `ActiveScrollMetrics` right before
+/// `dump_scope_subtree` dehydrates the entry.
+type LiveScrollMetrics = Rc<Cell<(f32, f32)>>;
 
 /// Modifier that maintains one child `ScopeId` per `history_entry_id` on a shared scroll
 /// container (`docs-main-scroll` / `docs-custom-scroll`), dehydrating its `StateSlab` scroll
@@ -61,6 +65,7 @@ type ActiveScrollMetrics = Rc<Cell<Option<Signal<(f32, f32)>>>>;
 struct EntryScopedScrollModifier {
     state: DocsState,
     active_metrics: ActiveScrollMetrics,
+    live_metrics: LiveScrollMetrics,
 }
 
 impl Modifier for EntryScopedScrollModifier {
@@ -68,6 +73,7 @@ impl Modifier for EntryScopedScrollModifier {
         let parent_scope = current_scope_id();
         let state = self.state;
         let active_metrics = self.active_metrics;
+        let live_metrics = self.live_metrics;
         let mut mounted: Option<(u64, ScopeId)> = None;
         let mut snapshots: VecDeque<(u64, Vec<u8>)> = VecDeque::new();
         let mut local_seq: u32 = 0;
@@ -96,8 +102,8 @@ impl Modifier for EntryScopedScrollModifier {
                     return;
                 }
                 last_reactivate_tick = tick;
-                if let Some(sig) = active_metrics.get() {
-                    let (ry, rh) = sig.peek();
+                if active_metrics.get().is_some() {
+                    let (ry, rh) = live_metrics.get();
                     untrack(|| {
                         let _ = with_mount_cx(payload, |cx| {
                             state.seed_restored_scroll_metrics(ry, rh);
@@ -116,6 +122,12 @@ impl Modifier for EntryScopedScrollModifier {
             untrack(|| {
                 let _ = with_mount_cx(payload, |cx| {
                     if let Some((old_id, old_scope)) = mounted.take() {
+                        if let Some(sig) = active_metrics.get() {
+                            let cur = live_metrics.get();
+                            if sig.peek() != cur {
+                                sig.set(cur);
+                            }
+                        }
                         let bytes = dump_scope_subtree(old_scope);
                         if let Some(pos) = snapshots.iter().position(|(id, _)| *id == old_id) {
                             snapshots.remove(pos);
@@ -142,6 +154,7 @@ impl Modifier for EntryScopedScrollModifier {
                         in_scope(child_scope, alloc_metrics)
                     };
                     active_metrics.set(Some(sig));
+                    live_metrics.set(sig.peek());
                     mounted = Some((entry_id, child_scope));
 
                     if is_initial {
@@ -173,14 +186,16 @@ impl Modifier for EntryScopedScrollModifier {
 /// / `#anchor` scroll jumps, and reports live scroll offsets to `DocsScrollSpyState`.
 fn page_scroll(node: Node, state: DocsState) -> Node {
     let active_metrics: ActiveScrollMetrics = Rc::new(Cell::new(None));
-    let metrics_for_req = Rc::clone(&active_metrics);
-    let metrics_for_scroll = Rc::clone(&active_metrics);
+    let live_metrics: LiveScrollMetrics = Rc::new(Cell::new((0.0f32, 0.0f32)));
+    let live_for_req = Rc::clone(&live_metrics);
+    let live_for_scroll = Rc::clone(&live_metrics);
     let mut last_req_seq: u32 = 0;
 
     node.with(scroll_y().restore_scroll(false))
         .with(EntryScopedScrollModifier {
             state,
             active_metrics,
+            live_metrics,
         })
         .with(table_effect(
             move || state.requested_scroll(),
@@ -189,10 +204,9 @@ fn page_scroll(node: Node, state: DocsState) -> Node {
                     last_req_seq = seq;
                     if let Some(y) = target_y
                         && y.is_finite()
-                        && let Some(sig) = metrics_for_req.get()
                     {
-                        let cur_h = sig.peek().1;
-                        sig.set((y.max(0.0), cur_h));
+                        let cur_h = live_for_req.get().1;
+                        live_for_req.set((y.max(0.0), cur_h));
                     }
                     let next_seq = tx
                         .store()
@@ -206,12 +220,7 @@ fn page_scroll(node: Node, state: DocsState) -> Node {
         ))
         .on_scroll(move |cx| {
             let ev = cx.event();
-            if let Some(sig) = metrics_for_scroll.get() {
-                let next = (ev.y().max(0.0), ev.height().max(0.0));
-                if sig.peek() != next {
-                    sig.set(next);
-                }
-            }
+            live_for_scroll.set((ev.y().max(0.0), ev.height().max(0.0)));
             state.on_main_scroll(ev.y(), ev.height());
         })
 }

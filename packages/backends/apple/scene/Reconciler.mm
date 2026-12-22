@@ -176,7 +176,7 @@ using host::SceneTables;
 - (void)updateScrollViewportForNodeId:(uint32_t)nodeId offset:(CGPoint)offset scene:(const SceneReader &)scene {
   if (_adapter.views == nil || nodeId == 0u) return;
   AppleView *h = _tree.find(nodeId);
-  if (h == nullptr || h->kind != NodeKind::Scroll) return;
+  if (h == nullptr || h->kind != NodeKind::Scroll || h->culled || h->view == nil) return;
   const ScopedDisableActions disableActions;
   _tables.bind(scene);
   std::vector<uint32_t> transitions;

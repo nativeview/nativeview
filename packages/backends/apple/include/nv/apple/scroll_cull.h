@@ -17,8 +17,9 @@ namespace nv::apple {
 
 /// Per-scroll-container culling band in the scroll container's content coordinate space.
 struct ScrollViewportBand {
-  static constexpr float kRealizeOverscan = 1.0f;
-  static constexpr float kKeepOverscan = 1.25f;
+  static constexpr float kRealizeOverscan = 0.5f;
+  static constexpr float kKeepOverscan = 0.85f;
+  static constexpr float kRewalkThreshold = 0.25f;
 
   uint32_t scroll_id = 0u;
   uint32_t scroll_index = 0u;
@@ -143,6 +144,18 @@ struct ScrollCullPlanner {
     if (cull_mask.size() < scene.node_capacity()) cull_mask.resize(scene.node_capacity(), 0u);
     if (!scene.is_live(scroll_idx)) return false;
     ScrollViewportBand band = make_band(scene, tables, scroll_id, scroll_idx, offset_x, offset_y);
+    if (const auto prev = bands.find(scroll_id); prev != bands.end() && prev->second.active && band.active &&
+        prev->second.scroll_index == band.scroll_index && prev->second.axes == band.axes &&
+        std::abs(prev->second.viewport_w - band.viewport_w) <= 0.5f &&
+        std::abs(prev->second.viewport_h - band.viewport_h) <= 0.5f) {
+      const bool allow_x = band.axes == NV_SCROLL_AXES_HORIZONTAL || band.axes == NV_SCROLL_AXES_BOTH;
+      const bool allow_y = band.axes == NV_SCROLL_AXES_VERTICAL || band.axes == NV_SCROLL_AXES_BOTH;
+      const bool moved_x = allow_x &&
+          std::abs(band.offset_x - prev->second.offset_x) >= ScrollViewportBand::kRewalkThreshold * band.viewport_w;
+      const bool moved_y = allow_y &&
+          std::abs(band.offset_y - prev->second.offset_y) >= ScrollViewportBand::kRewalkThreshold * band.viewport_h;
+      if (!moved_x && !moved_y) return false;
+    }
     bands[scroll_id] = band;
     if (const auto kids = scene.node_children(scroll_idx)) {
       for (const uint32_t child : *kids) {
@@ -165,6 +178,32 @@ struct ScrollCullPlanner {
     const uint32_t id = nv::host::make_node_id(idx, row->generation);
 
     if (idx != nv::host::kRootIndex && tables.kind_of(*row, idx) == nv::host::NodeKind::Scroll) {
+      bool keep_scroll = true;
+      if (active_band != nullptr && active_band->active &&
+          scene.top_layer_state(id) != NV_TOP_LAYER_STATE_HOISTED) {
+        const bool pinned = is_pinned_node(scene, tables, plugins, idx, id, *row, focused_node_id);
+        if (!pinned) {
+          if (const NvLayoutRect *raw = scene.rect(idx)) {
+            const NvLayoutRect r = nv::host::sealed_rect(*raw);
+            const float cx = r.x - active_band->origin_x;
+            const float cy = r.y - active_band->origin_y;
+            keep_scroll = is_currently_realized(id)
+                              ? active_band->intersects_keep(cx, cy, r.width, r.height)
+                              : active_band->intersects_realize(cx, cy, r.width, r.height);
+          }
+        }
+      }
+      if (!keep_scroll) {
+        cull_mask[idx] = 0u;
+        if (const auto kids = scene.node_children(idx)) {
+          for (const uint32_t child : *kids) {
+            (void)walk_prepare(scene, tables, plugins, nv::host::node_index(child), active_band,
+                               focused_node_id, get_scroll_offset, is_currently_realized);
+          }
+        }
+        return true;
+      }
+      cull_mask[idx] = 0u;
       const auto [ox, oy] = get_scroll_offset(id, idx);
       ScrollViewportBand band = make_band(scene, tables, id, idx, ox, oy);
       bands[id] = band;
@@ -228,10 +267,47 @@ struct ScrollCullPlanner {
     if (row == nullptr) return false;
     const uint32_t id = nv::host::make_node_id(idx, row->generation);
 
-    // Stop at nested scroll containers (they manage their own viewport band) and hoisted
-    // top-layer overlays (they render in the overlay container, never clipped by the scroll view).
-    if (tables.kind_of(*row, idx) == nv::host::NodeKind::Scroll ||
-        scene.top_layer_state(id) == NV_TOP_LAYER_STATE_HOISTED) {
+    // Stop at hoisted top-layer overlays (they render in the overlay container, never clipped by
+    // the scroll view). Nested scroll containers are culled together with their descendants when
+    // outside the outer viewport band, and evaluated against their own band once inside it.
+    if (scene.top_layer_state(id) == NV_TOP_LAYER_STATE_HOISTED) {
+      return true;
+    }
+    if (tables.kind_of(*row, idx) == nv::host::NodeKind::Scroll) {
+      const bool pinned = is_pinned_node(scene, tables, plugins, idx, id, *row, focused_node_id);
+      const bool was_realized = is_currently_realized(id);
+      bool in_band = true;
+      if (!pinned && active_band != nullptr && active_band->active) {
+        if (const NvLayoutRect *raw = scene.rect(idx)) {
+          const NvLayoutRect r = nv::host::sealed_rect(*raw);
+          const float cx = r.x - active_band->origin_x;
+          const float cy = r.y - active_band->origin_y;
+          in_band = was_realized ? active_band->intersects_keep(cx, cy, r.width, r.height)
+                                 : active_band->intersects_realize(cx, cy, r.width, r.height);
+        }
+      }
+      if (!in_band) {
+        bands.erase(id);
+        cull_mask[idx] = 0u;
+        if (const auto kids = scene.node_children(idx)) {
+          for (const uint32_t child : *kids) {
+            (void)walk_update_subtree(scene, tables, plugins, nv::host::node_index(child), active_band,
+                                      focused_node_id, is_currently_realized, out_transitions);
+          }
+        }
+        return true;
+      }
+      // Nested scroll container is in the outer band: evaluate its children against its own band.
+      cull_mask[idx] = 0u;
+      const NvScrollOffset off = scene.scroll_offset(id);
+      ScrollViewportBand inner_band = make_band(scene, tables, id, idx, off.x, off.y);
+      bands[id] = inner_band;
+      if (const auto kids = scene.node_children(idx)) {
+        for (const uint32_t child : *kids) {
+          (void)walk_update_subtree(scene, tables, plugins, nv::host::node_index(child), &inner_band,
+                                    focused_node_id, is_currently_realized, out_transitions);
+        }
+      }
       return true;
     }
 
@@ -339,10 +415,13 @@ inline void reconcile_all_scroll_bands(Adapter &adapter, const nv::host::SceneRe
       stack.pop_back();
       if (idx >= adapter.cull.cull_mask.size() || !scene.is_live(idx) || scene.is_inline(idx)) continue;
       const NvNodeRow *row = scene.row(idx);
-      if (row == nullptr || tables.kind_of(*row, idx) == nv::host::NodeKind::Scroll) continue;
+      if (row == nullptr) continue;
       const uint32_t nid = nv::host::make_node_id(idx, row->generation);
       if (auto *h = adapter.tree->find(nid)) {
         if (h->culled != adapter.cull.should_cull(idx)) transitions.push_back(idx);
+      }
+      if (tables.kind_of(*row, idx) == nv::host::NodeKind::Scroll && !adapter.cull.should_cull(idx)) {
+        continue;
       }
       if (const auto kids = scene.node_children(idx)) {
         for (const uint32_t child : *kids) stack.push_back(nv::host::node_index(child));
@@ -350,6 +429,34 @@ inline void reconcile_all_scroll_bands(Adapter &adapter, const nv::host::SceneRe
     }
   }
   reconcile_cull_transitions(adapter, scene, tables, transitions);
+}
+
+/// Returns true on an incremental frame when no scroll offset, topology, or scroll-node change
+/// could affect `cull_mask`, allowing the reconciler to skip the full `cull.prepare` and
+/// `reconcile_all_scroll_bands` walks.
+template <class Tree>
+inline bool can_skip_cull_sync(const ScrollCullPlanner &cull, const nv::host::SceneReader &s,
+                               const nv::host::SceneTables *tables, Tree *tree,
+                               bool incremental, bool has_pending_seeks) {
+  if (!incremental || cull.bands.empty() || cull.cull_mask.size() < s.node_capacity() ||
+      !s.removed_ids().empty() || !s.moved_indices().empty() || has_pending_seeks ||
+      tree == nullptr) {
+    return false;
+  }
+  for (const auto &[sid, band] : cull.bands) {
+    const auto [ox, oy] = resolved_scroll_target_offset(s, sid, tree->find(sid));
+    if (std::abs(ox - band.offset_x) > 0.5f || std::abs(oy - band.offset_y) > 0.5f) return false;
+  }
+  for (const uint32_t idx : s.dirty_indices()) {
+    if (idx >= cull.cull_mask.size() || !s.is_live(idx)) return false;
+    const uint32_t nid = s.node_id(idx);
+    if (tree->find(nid) == nullptr || cull.bands.count(nid) != 0u) return false;
+    if (const NvNodeRow *row = s.row(idx);
+        row != nullptr && tables != nullptr && tables->kind_of(*row, idx) == nv::host::NodeKind::Scroll) {
+      return false;
+    }
+  }
+  return true;
 }
 
 }  // namespace nv::apple

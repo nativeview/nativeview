@@ -602,6 +602,13 @@ impl TaffyStoreLayout {
             if (steps > 1 || allow_self_boundary) && self.try_record_dirty_boundary(id, root) {
                 break;
             }
+            // Stop upward invalidation at a strict `display: none` ancestor (not state-driven).
+            if steps > 1 && id != root && !is_hoisted
+                && !self.style_flags.get(idx).is_some_and(|f| f.contains(NodeStyleFlags::HAS_STATE_BOX))
+                && display_env!(self, None).is_display_none(store, id)
+            {
+                break;
+            }
             let is_subgrid = store.try_row::<GridLayout>(id).is_some_and(|g| {
                 store
                     .resource::<GridTracks>(g.template_columns())

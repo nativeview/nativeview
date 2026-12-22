@@ -112,6 +112,7 @@ struct NvAppleAdapter {
   host::ResourceUsers extra_paint_res_users;
   nv::apple::PreallocPoolHost prealloc;
   nv::apple::CompositorAnimApplier animations;
+  bool skip_cull_sync = false;
   nv::apple::ScrollCullPlanner cull;
   nv::apple::ZoomTransitionHost *zoom = nullptr;
   uint32_t focused_node_id = 0u;
@@ -168,7 +169,8 @@ struct NvAppleAdapter {
       plugins.clear_paint_state(); last_paint_epoch = s.scene_epoch(); has_paint_epoch = true;
     }
     plugins.bind(s);
-    if (tables != nullptr && tree != nullptr) {
+    skip_cull_sync = apple::can_skip_cull_sync(cull, s, tables, tree, incremental, !pending_scroll_seeks.empty());
+    if (!skip_cull_sync && tables != nullptr && tree != nullptr) {
       cull.prepare(
           s, *tables, plugins, focused_node_id,
           [this, &s](uint32_t sid, uint32_t) { return apple::resolved_scroll_target_offset(s, sid, tree->find(sid)); },
@@ -182,16 +184,13 @@ struct NvAppleAdapter {
       plugins.resync_paint_nodes(*scene, *tables, extra_paint_dirty, prepared_paint_nodes, extra_paint_res_users,
                                  resources, invalidate_node);
     }
-    extra_paint_dirty.clear();
-    prepared_paint_nodes.clear();
-    current_sync_full = false;
+    extra_paint_dirty.clear(); prepared_paint_nodes.clear(); current_sync_full = false;
     for (NvPlatformView *container in restack) restack_managed(container);
     [restack removeAllObjects];
     for (const uint32_t id : scroll_queue) {
       if (AppleView *h = tree->find(id)) {
         h->scroll_queued = false;
-        apple::update_scroll_content_size(views, *h, scene, ids,
-                                          [this](const AppleView &v) { return container_of(v); });
+        apple::update_scroll_content_size(views, *h, scene, ids, [this](const AppleView &v) { return container_of(v); });
       }
     }
     scroll_queue.clear();
@@ -199,16 +198,14 @@ struct NvAppleAdapter {
     if (scene != nullptr && tables != nullptr) {
       for (const uint32_t pid : cull_relink_parents) relink_box_parent(*scene, *tables, pid);
       cull_relink_parents.clear();
-      apple::reconcile_all_scroll_bands(*this, *scene, *tables);
+      if (!skip_cull_sync) apple::reconcile_all_scroll_bands(*this, *scene, *tables);
     }
     if (scene != nullptr && tree != nullptr) {
       animations.sync(*scene, [this](uint32_t nid) {
-        AppleView *h = tree->find(nid);
-        return apple::anim_layer_for_view(h ? h->view : nil);
+        AppleView *h = tree->find(nid); return apple::anim_layer_for_view(h ? h->view : nil);
       });
     }
-    scene = nullptr;
-    dirty_resources = {};
+    scene = nullptr; dirty_resources = {};
   }
 
   // MARK: M2 SlotTagAdapter / BatchMountAdapter / BatchChromeAdapter / TablePrepareAdapter / TableSyncAdapter
@@ -453,6 +450,9 @@ struct NvAppleAdapter {
     [views nvUpdateNativeView:h.view forNode:v];
     h.border_radius = v.style.border_shape_bytes.empty() ? v.style.border_radius : 0.0f;
     apply_z_and_place(h, v.style.z_index, n);
+    if (h.kind == NodeKind::Scroll) {
+      apple::sync_scroll_view_after_update(views, h, s, ids, [this](const AppleView &cv) { return container_of(cv); });
+    }
   }
 
   void relink_box_parent(const SceneReader &s, const SceneTables &t, uint32_t p_idx) {

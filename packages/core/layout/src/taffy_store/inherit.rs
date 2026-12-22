@@ -139,6 +139,27 @@ impl TaffyStoreLayout {
         {
             return false;
         }
+        let in_hidden_subtree = |mut cur: NodeId| -> bool {
+            for _ in 0..=crate::MAX_TREE_DEPTH {
+                if !store.is_live(cur) || cur == root || self.top_layer.is_hoisted(cur) {
+                    return false;
+                }
+                let cidx = cur.index();
+                if !self
+                    .style_flags
+                    .get(cidx)
+                    .is_some_and(|f| f.contains(super::responsive::sync::NodeStyleFlags::HAS_STATE_BOX))
+                    && display_env!(self, None).is_display_none(store, cur)
+                {
+                    return true;
+                }
+                let Some(p) = store.parent(cur).filter(|&p| p != cur) else {
+                    return false;
+                };
+                cur = p;
+            }
+            false
+        };
         for &r in &changes.removed {
             let ridx = r.index();
             if ridx >= self.rect_gen.len() || (self.rect_gen[ridx] == 0 && !self.was_contents[ridx])
@@ -148,7 +169,7 @@ impl TaffyStoreLayout {
             let Some(anc) = self.live_inherit_ancestor(store, r) else {
                 return false;
             };
-            if !self.has_valid_boundary_at_or_above(store, anc, root) {
+            if !self.has_valid_boundary_at_or_above(store, anc, root) && !in_hidden_subtree(anc) {
                 return false;
             }
         }
@@ -163,7 +184,7 @@ impl TaffyStoreLayout {
             if pidx >= self.node_gens.len() || self.node_gens[pidx] != gen_tag(p) {
                 return false;
             }
-            if !self.has_valid_boundary_at_or_above(store, p, root) {
+            if !self.has_valid_boundary_at_or_above(store, p, root) && !in_hidden_subtree(p) {
                 return false;
             }
             let prev = self.prev_child_count.get(pidx).copied().unwrap_or(0) as usize;
@@ -367,8 +388,12 @@ impl TaffyStoreLayout {
             self.inherit_dirty_roots.clear();
             self.inherit_walks = self.inherit_walks.wrapping_add(1);
             self.full_inherit_walks = self.full_inherit_walks.wrapping_add(1);
-            self.inherit_stack
-                .push((root, false, ResolvedTextStyle::default()));
+            self.inherit_stack.push((
+                root,
+                false,
+                ResolvedTextStyle::default(),
+                self.responsive_env_changed,
+            ));
         } else {
             if self.inherit_dirty_roots.is_empty() {
                 self.committed_store_rev = Some((store.instance_id(), store.frame()));
@@ -381,21 +406,29 @@ impl TaffyStoreLayout {
                     continue;
                 };
                 let pidx = p.index();
-                self.inherit_stack
-                    .push((r, self.resolved_rtl[pidx], self.resolved_text[pidx]));
+                self.inherit_stack.push((
+                    r,
+                    self.resolved_rtl[pidx],
+                    self.resolved_text[pidx],
+                    self.responsive_env_changed,
+                ));
             }
             self.inherit_dirty_roots.clear();
         }
 
         let mark_epoch = self.inherit_must_visit_epoch;
-        while let Some((id, parent_rtl, parent_text)) = self.inherit_stack.pop() {
+        let resp_mark_epoch = self.responsive_dirty_epoch;
+        while let Some((id, parent_rtl, parent_text, parent_force_resp)) = self.inherit_stack.pop() {
             if !store.is_live(id) {
                 continue;
             }
+            let idx = id.index();
+            let force_resp = parent_force_resp
+                || (self.responsive_changed_this_pass
+                    && self.responsive_dirty_marks.get(idx).copied() == Some(resp_mark_epoch));
             if store.is_inline(id) {
                 // An inline run has no box, but its out-of-flow descendants (open overlay cards)
                 // do and inherit through it: record its `(rtl, text)` and keep descending.
-                let idx = id.index();
                 let rtl = match display_env!(self, interaction).own_direction(store, id) {
                     NvDirection::Inherit => parent_rtl,
                     NvDirection::Ltr => false,
@@ -405,12 +438,11 @@ impl TaffyStoreLayout {
                 self.resolved_rtl[idx] = rtl;
                 self.resolved_text[idx] = text;
                 for &child in store.children(id).iter().rev() {
-                    self.inherit_stack.push((child, rtl, text));
+                    self.inherit_stack.push((child, rtl, text, force_resp));
                 }
                 continue;
             }
             self.inherit_nodes_visited = self.inherit_nodes_visited.wrapping_add(1);
-            let idx = id.index();
             let was_visited = self.node_gens[idx] == gen_tag(id);
             let rtl = match display_env!(self, interaction).own_direction(store, id) {
                 NvDirection::Inherit => parent_rtl,
@@ -483,7 +515,6 @@ impl TaffyStoreLayout {
                     container_scope_of: &lookup,
                     container_records: Some(&self.container_records),
                 });
-                let force_resp = self.responsive_changed_this_pass;
                 let (para_layout_changed, _) = if force_resp {
                     self.paragraphs.recompile_paragraph(
                         store,
@@ -522,7 +553,7 @@ impl TaffyStoreLayout {
                 // The paragraph's runs are compiled above; descend only to reach out-of-flow
                 // roots inside them, which lay out as boxes (hoisted into the top layer).
                 for &child in store.children(id).iter().rev() {
-                    self.inherit_stack.push((child, rtl, text));
+                    self.inherit_stack.push((child, rtl, text, force_resp));
                 }
                 continue;
             }
@@ -546,7 +577,7 @@ impl TaffyStoreLayout {
                 && !dir_changed
                 && !text_changed
                 && !contents_changed
-                && !self.responsive_changed_this_pass;
+                && !force_resp;
             let mut box_child_count = 0u32;
             for &child in children.iter().rev() {
                 if store.is_inline(child) {
@@ -565,7 +596,7 @@ impl TaffyStoreLayout {
                         continue;
                     }
                 }
-                self.inherit_stack.push((child, rtl, text));
+                self.inherit_stack.push((child, rtl, text, force_resp));
             }
             self.prev_child_count[idx] = box_child_count;
         }

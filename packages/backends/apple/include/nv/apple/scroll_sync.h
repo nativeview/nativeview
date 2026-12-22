@@ -73,7 +73,8 @@ inline void update_scroll_content_size(id<NvAppleComponentViewAdapter> adapter, 
                                        const nv::host::SceneReader *scene,
                                        const std::unordered_map<const void *, uint32_t> &ids,
                                        ContainerFn &&container_of) {
-  if (h.kind != NodeKind::Scroll || ![adapter respondsToSelector:@selector(nvUpdateScrollView:contentSize:)]) return;
+  if (h.kind != NodeKind::Scroll || h.culled || h.view == nil ||
+      ![adapter respondsToSelector:@selector(nvUpdateScrollView:contentSize:)]) return;
   // Layout boxes, not transformed bounding boxes: an animating child transform (`nv.transform`)
   // never resizes the scrollable content. Compute from the scene's layout rects so `contentSize`
   // stays exact even when offscreen scroll descendants are culled.
@@ -124,7 +125,7 @@ inline void flush_scroll_offsets(id<NvAppleComponentViewAdapter> views, const nv
   auto sync_one = [&](uint32_t nid) {
     if (!visited.insert(nid).second) return;
     auto *h = tree->find(nid);
-    if (h == nullptr || h->kind != NodeKind::Scroll) return;
+    if (h == nullptr || h->kind != NodeKind::Scroll || h->culled || h->view == nil) return;
     const NvScrollOffset off = active_scene->scroll_offset(nid);
     const bool seek = h->scroll_seek_pending;
     h->scroll_seek_pending = false;
@@ -144,6 +145,22 @@ inline void flush_scroll_offsets(id<NvAppleComponentViewAdapter> views, const nv
   for (const uint32_t prev : scrolled) sync_one(prev);
   for (const NvScrollOffset &off : active_scene->scroll_offsets()) sync_one(off.node_id);
   scrolled = std::move(next_scrolled);
+}
+
+template <class AppleView, class ContainerOf>
+inline void sync_scroll_view_after_update(id<NvAppleComponentViewAdapter> views, AppleView &h,
+                                          const nv::host::SceneReader &s,
+                                          const std::unordered_map<const void *, uint32_t> &ids,
+                                          ContainerOf container_of) {
+  update_scroll_content_size(views, h, &s, ids, container_of);
+  if ([views respondsToSelector:@selector(nvUpdateScrollView:contentOffset:explicitSeek:)]) {
+    const auto [ox, oy] = resolved_scroll_target_offset(s, h.node_id, &h);
+    if ([views nvUpdateScrollView:h.view contentOffset:CGPointMake(ox, oy) explicitSeek:YES]) {
+      h.has_applied_scroll = true;
+      h.last_applied_scroll_x = ox;
+      h.last_applied_scroll_y = oy;
+    }
+  }
 }
 
 }  // namespace nv::apple

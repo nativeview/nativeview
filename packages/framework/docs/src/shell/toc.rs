@@ -6,7 +6,7 @@ use std::num::NonZeroU16;
 
 use nativeview_mdx::{Block, DirectiveBlock, TocHeading};
 use nativeview_motion::projection::LayoutGroup;
-use nativeview_reactive::{untrack, Signal};
+use nativeview_reactive::{untrack, Memo, Signal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
@@ -103,7 +103,8 @@ fn collect_visible_toc_headings(
 fn toc_item(state: DocsState, heading: TocHeading, tid_prefix: &str, close: Option<Signal<bool>>) -> AnyView {
     let indent = 12.0;
     let id = heading.id.clone();
-    let is_active = move || state.active_anchor().as_deref() == Some(id.as_str());
+    let is_active_memo = Memo::new(move || state.active_anchor().as_deref() == Some(id.as_str()));
+    let is_active = move || is_active_memo.get();
     let (a_aria, a_data, a_style, a_text) = (is_active.clone(), is_active.clone(), is_active.clone(), is_active.clone());
     let a_rail = is_active;
     let anchor = heading.id.clone();
@@ -242,6 +243,7 @@ pub fn DocsToc() -> impl View {
                 .height_pct(100.0)
                 .flex_shrink(0.0)
                 .flex_row()
+                .overflow(Overflow::Hidden)
                 .bg(surface::sidebar(&theme))
         })
         .child(

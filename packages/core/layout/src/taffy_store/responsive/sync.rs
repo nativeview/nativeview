@@ -177,6 +177,7 @@ impl TaffyStoreLayout {
             self.layout_dirty = true;
             self.full_layout_needed = true;
             self.responsive_changed_this_pass = true;
+            self.responsive_env_changed = true;
             self.top_layer.invalidate();
             self.dry.invalidate();
         }
@@ -526,6 +527,7 @@ impl TaffyStoreLayout {
             let resp_changed = changes.table(Responsive::slot()).is_some();
             if resp_changed {
                 self.responsive_changed_this_pass = true;
+                self.responsive_env_changed = true;
                 self.top_layer.invalidate();
             }
             if (self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty())
@@ -548,7 +550,18 @@ impl TaffyStoreLayout {
             }
         }
         if let Some(resp_td) = changes.table(Responsive::slot()) {
+            self.responsive_dirty_epoch = self.responsive_dirty_epoch.wrapping_add(1).max(1);
+            if self.responsive_dirty_epoch == 1 {
+                self.responsive_dirty_marks.fill(0);
+            }
+            if self.responsive_dirty_marks.len() < store.capacity() {
+                self.responsive_dirty_marks.resize(store.capacity(), 0);
+            }
+            let r_epoch = self.responsive_dirty_epoch;
             for &id in resp_td.nodes.iter().chain(&resp_td.detached) {
+                if let Some(slot) = self.responsive_dirty_marks.get_mut(id.index()) {
+                    *slot = r_epoch;
+                }
                 if store.is_live(id) {
                     self.sync_node_responsive_counters(store, id);
                     for &child in store.children(id) {
@@ -584,16 +597,20 @@ impl TaffyStoreLayout {
             self.layout_dirty = true;
             self.full_layout_needed = true;
         }
-        let flag_words = super::LAYOUT_FLAG_WORD_MASK;
-        if let Some(layout_td) = changes.table(NvLayout::slot()) {
-            for (&id, &m) in layout_td.nodes.iter().zip(&layout_td.masks) {
-                if (m & flag_words) != 0 && store.is_live(id) {
-                    self.sync_node_responsive_counters(store, id);
+        for (slot, word_mask) in [
+            (NvLayout::slot(), super::LAYOUT_FLAG_WORD_MASK),
+            (Visual::slot(), super::VISUAL_OVERFLOW_WORD_MASK),
+        ] {
+            if let Some(td) = changes.table(slot) {
+                for (&id, &m) in td.nodes.iter().zip(&td.masks) {
+                    if (m & word_mask) != 0 && store.is_live(id) {
+                        self.sync_node_responsive_counters(store, id);
+                    }
                 }
-            }
-            for &id in &layout_td.detached {
-                if store.is_live(id) {
-                    self.sync_node_responsive_counters(store, id);
+                for &id in &td.detached {
+                    if store.is_live(id) {
+                        self.sync_node_responsive_counters(store, id);
+                    }
                 }
             }
         }
@@ -615,30 +632,12 @@ impl TaffyStoreLayout {
                 }
             }
         }
-        let vis_overflow_words = super::VISUAL_OVERFLOW_WORD_MASK;
-        if let Some(vis_td) = changes.table(Visual::slot()) {
-            for (&id, &m) in vis_td.nodes.iter().zip(&vis_td.masks) {
-                if (m & vis_overflow_words) != 0 && store.is_live(id) {
-                    self.sync_node_responsive_counters(store, id);
-                }
-            }
-            for &id in &vis_td.detached {
-                if store.is_live(id) {
-                    self.sync_node_responsive_counters(store, id);
-                }
-            }
-        }
-        if let Some(sc_td) = changes.table(Scroll::slot()) {
-            for &id in sc_td.nodes.iter().chain(&sc_td.detached) {
-                if store.is_live(id) {
-                    self.sync_node_responsive_counters(store, id);
-                }
-            }
-        }
-        if let Some(grid_td) = changes.table(GridLayout::slot()) {
-            for &id in grid_td.nodes.iter().chain(&grid_td.detached) {
-                if store.is_live(id) {
-                    self.sync_node_responsive_counters(store, id);
+        for slot in [Scroll::slot(), GridLayout::slot()] {
+            if let Some(td) = changes.table(slot) {
+                for &id in td.nodes.iter().chain(&td.detached) {
+                    if store.is_live(id) {
+                        self.sync_node_responsive_counters(store, id);
+                    }
                 }
             }
         }

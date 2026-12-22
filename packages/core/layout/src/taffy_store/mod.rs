@@ -23,26 +23,16 @@ mod subgrid;
 mod sync;
 mod transform_cb;
 
+use std::{cell::RefCell, sync::Arc};
+use nativeview_engine::{InteractionTracker, LayoutRect, Viewport, ext::slot_registry::SlotRegistry};
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::{media::MediaEnv, tables::ResolvedAnchorFallback};
+use taffy::{compute_root_layout, geometry::Size, style::AvailableSpace, tree::Cache};
 use crate::pixel_grid::sanitize_scale_factor;
-
-use std::cell::RefCell;
-use std::sync::Arc;
-
-use nativeview_engine::ext::slot_registry::SlotRegistry;
-use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
-use nativeview_tables::media::MediaEnv;
-use nativeview_tables::tables::ResolvedAnchorFallback;
-
 use crate::{
     HeuristicTextMeasurer, LeafMeasureHook, ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle,
     TextMeasurer, TopLayerIndex,
 };
-use nativeview_store::{NodeId, NodeStore};
-
-use taffy::compute_root_layout;
-use taffy::geometry::Size;
-use taffy::style::AvailableSpace;
-use taffy::tree::Cache;
 
 use boundary::BoundaryRecord;
 use container::anchor::AnchorIndex;
@@ -124,8 +114,8 @@ pub struct TaffyStoreLayout {
     measurer: Arc<dyn TextMeasurer>,
     /// Table-slot indexed intrinsic leaf measurement hooks (32 B inline when empty, 0 alloc).
     measure_hooks: SlotRegistry<Arc<dyn LeafMeasureHook>>,
-    /// Reusable stack for inheritance walk (`(node_id, parent_rtl, parent_text)`).
-    inherit_stack: Vec<(NodeId, bool, ResolvedTextStyle)>,
+    /// Reusable stack for inheritance walk (`(node_id, parent_rtl, parent_text, force_resp)`).
+    inherit_stack: Vec<(NodeId, bool, ResolvedTextStyle, bool)>,
     /// Reusable stack of the post-layout commit walk ([`round::RoundFrame`]).
     round_stack: Vec<round::RoundFrame>,
     /// Active viewport & user-preference media environment for native `@media` evaluation.
@@ -139,6 +129,10 @@ pub struct TaffyStoreLayout {
     anchored_node_count: u32,
     has_anchor_fallbacks: bool,
     responsive_changed_this_pass: bool,
+    /// Global responsive env change flag; localized edits use `responsive_dirty_marks`.
+    responsive_env_changed: bool,
+    responsive_dirty_marks: Vec<u32>,
+    responsive_dirty_epoch: u32,
     counts_dirty: bool,
     responsive_tree_dirty: bool,
     /// Some `@media` rule patches `Layout::display` (box children depend on the `MediaEnv`).
@@ -280,6 +274,9 @@ impl TaffyStoreLayout {
             anchored_node_count: 0,
             has_anchor_fallbacks: false,
             responsive_changed_this_pass: true,
+            responsive_env_changed: true,
+            responsive_dirty_marks: Vec::new(),
+            responsive_dirty_epoch: 1,
             counts_dirty: true,
             responsive_tree_dirty: true,
             media_reshapes_boxes: false,
@@ -483,12 +480,7 @@ impl TaffyStoreLayout {
                         self.layout_dirty = true;
                         self.pass_root = None;
                         self.top_layer_rerun = true;
-                        let _ = self.compute_layout_with_interaction(
-                            store,
-                            root,
-                            viewport,
-                            interaction,
-                        );
+                        let _ = self.compute_layout_with_interaction(store, root, viewport, interaction);
                         self.top_layer_rerun = false;
                         self.all_rects_changed = true;
                         self.changed_rects.clear();
@@ -513,10 +505,7 @@ impl TaffyStoreLayout {
                         }
                         self.boundary_passes = self.boundary_passes.wrapping_add(1);
                         self.dirty_boundaries.clear();
-                        self.layout_dirty = false;
-                        self.full_layout_needed = false;
-                        self.responsive_changed_this_pass = false;
-                        self.pass_root = None;
+                        self.finish_layout_pass();
                         return true;
                     }
                 }
@@ -633,11 +622,16 @@ impl TaffyStoreLayout {
         // leaves the engine dirty (and `pass_root` armed) so the next frame retries cleanly.
         self.full_layout_passes = self.full_layout_passes.wrapping_add(1);
         self.dirty_boundaries.clear();
+        self.finish_layout_pass();
+        true
+    }
+
+    fn finish_layout_pass(&mut self) {
         self.layout_dirty = false;
         self.full_layout_needed = false;
         self.responsive_changed_this_pass = false;
+        self.responsive_env_changed = false;
         self.pass_root = None;
-        true
     }
 
 }

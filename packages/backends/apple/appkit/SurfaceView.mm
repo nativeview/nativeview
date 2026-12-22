@@ -489,7 +489,9 @@ using nv::apple::NodeView;
       [(NvMacScrollDocumentView *)scroll.documentView nvResetLastPreparedRect];
     }
   }
-  if ([scroll isKindOfClass:[NvMacScrollView class]]) [(NvMacScrollView *)scroll nvSyncFadingEdgeMask];
+  if ([scroll isKindOfClass:[NvMacScrollView class]] && ((NvMacScrollView *)scroll).nvFadingEdgeLength > 0.0f) {
+    [(NvMacScrollView *)scroll nvSyncFadingEdgeMask];
+  }
 }
 
 - (BOOL)nvUpdateScrollView:(NSView *)scrollView
@@ -517,7 +519,9 @@ using nv::apple::NodeView;
   [scroll.contentView scrollToPoint:target];
   [scroll reflectScrolledClipView:scroll.contentView];
   _updatingScrollFrame = NO;
-  if ([scroll isKindOfClass:[NvMacScrollView class]]) [(NvMacScrollView *)scroll nvSyncFadingEdgeMask];
+  if ([scroll isKindOfClass:[NvMacScrollView class]] && ((NvMacScrollView *)scroll).nvFadingEdgeLength > 0.0f) {
+    [(NvMacScrollView *)scroll nvSyncFadingEdgeMask];
+  }
   return YES;
 }
 
@@ -528,7 +532,9 @@ using nv::apple::NodeView;
   NSClipView *clip = (NSClipView *)note.object;
   if (![clip.superview isKindOfClass:[NSScrollView class]]) return;
   NSScrollView *scroll = (NSScrollView *)clip.superview;
-  if ([scroll isKindOfClass:[NvMacScrollView class]]) [(NvMacScrollView *)scroll nvSyncFadingEdgeMask];
+  if ([scroll isKindOfClass:[NvMacScrollView class]] && ((NvMacScrollView *)scroll).nvFadingEdgeLength > 0.0f) {
+    [(NvMacScrollView *)scroll nvSyncFadingEdgeMask];
+  }
   const uint32_t nodeId = [self.nvHost nodeIdForNativeView:scroll];
   if (nodeId == 0u) return;
   const NSSize doc = scroll.documentView != nil ? scroll.documentView.frame.size : NSZeroSize;

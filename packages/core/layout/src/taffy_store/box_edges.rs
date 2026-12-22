@@ -63,6 +63,7 @@ impl TaffyStoreLayout {
         self.anchored_node_count = 0;
         self.has_anchor_fallbacks = false;
         self.responsive_changed_this_pass = true;
+        self.responsive_env_changed = true;
         self.counts_dirty = true;
         self.responsive_tree_dirty = true;
         self.cached_env_hash.fill(0);
@@ -293,6 +294,7 @@ impl TaffyStoreLayout {
         self.anchored_node_count = 0;
         self.has_anchor_fallbacks = false;
         self.responsive_changed_this_pass = true;
+        self.responsive_env_changed = true;
         self.counts_dirty = true;
         self.responsive_tree_dirty = true;
         self.subtree_has_responsive.clear();

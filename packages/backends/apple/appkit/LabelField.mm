@@ -113,6 +113,7 @@
     self.cell.scrollable = NO;
     self.allowsEditingTextAttributes = YES;  // the field editor shows the attributed runs, not `font`
     self.wantsLayer = YES;
+    self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
   }
   return self;
 }
@@ -137,7 +138,16 @@
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
-  [super drawRect:dirtyRect];
+  (void)dirtyRect;
+  if (self.currentEditor == nil && [self.cell isKindOfClass:[NvLabelCell class]]) {
+    NvLabelCell *cell = (NvLabelCell *)self.cell;
+    const NSRect box = [cell titleRectForBounds:self.bounds];
+    if (cell.attributedStringValue.length > 0u && box.size.width > 0.0) {
+      [[cell nvLayoutForWidth:box.size.width] drawAtPoint:box.origin];
+    }
+  } else {
+    [super drawRect:dirtyRect];
+  }
   if (self.nvOverline && self.stringValue.length > 0 && self.bounds.size.width > 0.0) {
     NSColor *col = self.nvOverlineColor ?: NSColor.labelColor;
     [col setFill];
@@ -190,6 +200,7 @@
 - (instancetype)initWithFrame:(NSRect)frameRect {
   if ((self = [super initWithFrame:frameRect])) {
     self.wantsLayer = YES;
+    self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
   }
   return self;
 }
