@@ -23,6 +23,7 @@
 #include "../generated/nv_abi.generated.h"
 #include "../generated/nv_tables.generated.h"
 #include "bound_table.hpp"
+#include "box_borders.hpp"
 #include "runtime_session.hpp"
 #include "text_style.hpp"
 #include "transform.hpp"
@@ -71,6 +72,11 @@ struct VisualStyle {
   uint8_t overflow_y = NV_OVERFLOW_VISIBLE;
   uint8_t visibility = NV_VISIBILITY_INHERIT;
   uint8_t corner_curve = NV_CORNER_CURVE_CIRCULAR;
+  uint8_t corner_shape = NV_CORNER_SHAPE_KIND_ROUND;
+  uint8_t border_style = NV_BORDER_STYLE_SOLID;
+  uint8_t outline_style = NV_BORDER_STYLE_SOLID;
+  bool corners_logical = false;
+  uint32_t box_borders = 0u;      // `ResourceId` (`nv.res.box_borders`), 0 = none
   uint32_t box_shadows = 0u;      // `ResourceId` (`nv.res.box_shadows`), 0 = none
   uint32_t background_fill = 0u;  // `ResourceId` (gradient fills), 0 = none
   uint32_t clip_path = 0u;        // `ResourceId` (`nv.res.box_shape`), 0 = none
@@ -87,42 +93,6 @@ struct VisualStyle {
 /// True when `ov` enables user/programmatic scrolling (`Scroll` or `Auto`; never `Clip`).
 [[nodiscard]] constexpr bool is_scrollable_overflow(uint8_t ov) noexcept {
   return ov == NV_OVERFLOW_SCROLL || ov == NV_OVERFLOW_AUTO;
-}
-
-/// Resolved centerline stroke geometry for a layout-neutral CSS `outline` around `(x, y, w, h)`.
-struct OutlineShape {
-  float x = 0.0f, y = 0.0f, width = 0.0f, height = 0.0f, radius = 0.0f, stroke_width = 0.0f;
-  [[nodiscard]] bool empty() const noexcept {
-    return !(width > 0.0f) || !(height > 0.0f) || !(stroke_width > 0.0f);
-  }
-};
-
-/// Computes the centerline stroke rect + corner radius for a CSS `outline` + `outline-offset`
-/// around border box `(x, y, w, h)` with `border_radius`. Matches Skia/Web for positive, zero,
-/// and negative offsets; returns an empty shape when invisible, non-finite, or collapsed.
-[[nodiscard]] inline OutlineShape outline_stroke_shape(float x, float y, float w, float h, float border_radius,
-                                                       float outline_width, float outline_offset) noexcept {
-  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h) || !(w > 0.0f) ||
-      !(h > 0.0f) || !std::isfinite(outline_width) || !(outline_width > 0.0f)) {
-    return {};
-  }
-  const float off = finite_or(outline_offset, 0.0f);
-  const float outset = off + outline_width;
-  const float mid = off + 0.5f * outline_width;
-  const float ox = x - mid;
-  const float oy = y - mid;
-  const float sw = w + 2.0f * mid;
-  const float sh = h + 2.0f * mid;
-  if (!std::isfinite(outset) || !std::isfinite(x - outset) || !std::isfinite(y - outset) ||
-      !std::isfinite(w + 2.0f * outset) || !std::isfinite(h + 2.0f * outset) || !std::isfinite(mid) ||
-      !std::isfinite(ox) || !std::isfinite(oy) || !std::isfinite(sw) || !std::isfinite(sh) || !(sw > 0.0f) ||
-      !(sh > 0.0f)) {
-    return {};
-  }
-  const float br = std::clamp(extent(border_radius), 0.0f, 0.5f * std::min(w, h));
-  const float sr = br > 0.0f ? std::clamp(br + mid, 0.0f, 0.5f * std::min(sw, sh)) : 0.0f;
-  if (!std::isfinite(sr)) return {};
-  return OutlineShape{ox, oy, sw, sh, sr, outline_width};
 }
 
 struct ScrollData {
@@ -255,6 +225,8 @@ struct NodeData : NodeGeometry {
   bool visibility_hidden = false;
   /// CSS-inherited `pointer-events: none` (honoring `pointer-events: auto` overrides).
   bool pointer_events_none = false;
+  /// CSS-inherited `direction: rtl` (`Layout::direction`).
+  bool is_rtl = false;
 
   [[nodiscard]] bool is_root() const noexcept { return index == kRootIndex; }
   [[nodiscard]] bool hidden() const noexcept {
@@ -359,6 +331,20 @@ struct SceneTables {
 [[nodiscard]] inline TextStyle resolve_inherited_text_style(const SceneReader& scene, const SceneTables& t,
                                                             uint32_t idx) noexcept {
   return resolve_inherited_text_style(scene, t.typography, idx);
+}
+
+/// CSS-inherited `direction: rtl` for `index`: walks ancestors while `NV_DIRECTION_INHERIT`.
+[[nodiscard]] inline bool effective_is_rtl(const SceneReader& scene, const BoundTable& layout, uint32_t index) noexcept {
+  for (uint32_t cur = index, steps = 0u, cap = scene.node_capacity(); steps < cap && scene.is_live(cur); ++steps) {
+    const NvNodeRow* row = scene.row(cur);
+    if (row == nullptr) return false;
+    const uint32_t dir = layout.at(cur, *row).bits(NV_TABLE_LAYOUT_DIRECTION);
+    if (dir == NV_DIRECTION_RTL) return true;
+    if (dir == NV_DIRECTION_LTR) return false;
+    if (row->parent == 0u || node_index(row->parent) == cur) return false;
+    cur = node_index(row->parent);
+  }
+  return false;
 }
 
 /// Node `index` is effectively `display: none` (`box_kinds` fact `NONE`) under the runtime's
@@ -478,11 +464,15 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
     const LengthValue len = l.length(f);
     return extent(len.unit == NV_LENGTH_POINTS ? len.value : len.unit == NV_LENGTH_PERCENT ? basis * len.value / 100.0f : 0.0f);
   };
-  const float border = extent(v.f32(NV_TABLE_VISUAL_BORDER_WIDTH));
-  const float left = border + pad(NV_TABLE_LAYOUT_PADDING_LEFT);
-  const float top = border + pad(NV_TABLE_LAYOUT_PADDING_TOP);
-  const float right = border + pad(NV_TABLE_LAYOUT_PADDING_RIGHT);
-  const float bottom = border + pad(NV_TABLE_LAYOUT_PADDING_BOTTOM);
+  const uint32_t bb_res = v.bits(NV_TABLE_VISUAL_BOX_BORDERS);
+  const auto bb_bytes = bb_res != 0u ? scene.resource_bytes(bb_res, kBoxBordersKind) : std::span<const uint8_t>{};
+  const auto bw = resolve_border_widths(v.f32(NV_TABLE_VISUAL_BORDER_WIDTH),
+                                        static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_BORDER_STYLE)),
+                                        bb_bytes, effective_is_rtl(scene, t.layout, index));
+  const float left = bw[3] + pad(NV_TABLE_LAYOUT_PADDING_LEFT);
+  const float top = bw[0] + pad(NV_TABLE_LAYOUT_PADDING_TOP);
+  const float right = bw[1] + pad(NV_TABLE_LAYOUT_PADDING_RIGHT);
+  const float bottom = bw[2] + pad(NV_TABLE_LAYOUT_PADDING_BOTTOM);
   g.content = NvLayoutRect{left, top, std::max(0.0f, g.rect.width - left - right),
                             std::max(0.0f, g.rect.height - top - bottom)};
 }
@@ -522,6 +512,7 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
   n.display_none = is_display_none(scene, index);
   n.visibility_hidden = effective_visibility_hidden(scene, t.visual, index);
   n.pointer_events_none = effective_pointer_events_none(scene, t.interaction, index);
+  n.is_rtl = effective_is_rtl(scene, t.layout, index);
   n.visual = VisualStyle{v.bits(NV_TABLE_VISUAL_BACKGROUND),
                          v.bits(NV_TABLE_VISUAL_BORDER_COLOR),
                          extent(v.f32(NV_TABLE_VISUAL_BORDER_WIDTH)),
@@ -533,6 +524,11 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                          n.display_none ? static_cast<uint8_t>(NV_VISIBILITY_HIDDEN)
                                         : static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_VISIBILITY)),
                          static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_CORNER_CURVE)),
+                         static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_CORNER_SHAPE)),
+                         static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_BORDER_STYLE)),
+                         static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_OUTLINE_STYLE)),
+                         v.boolean(NV_TABLE_VISUAL_CORNERS_LOGICAL),
+                         v.bits(NV_TABLE_VISUAL_BOX_BORDERS),
                          v.bits(NV_TABLE_VISUAL_BOX_SHADOWS),
                          v.bits(NV_TABLE_VISUAL_BACKGROUND_FILL),
                          v.bits(NV_TABLE_VISUAL_CLIP_PATH),

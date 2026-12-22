@@ -23,6 +23,7 @@ public final class HostTestMain {
         ClipGeometryTest.run(c);
         FontSettingsAndFillTest.run(c);
         BoxShapeAndEffectsTest.run(c);
+        BoxBordersTest.run(c);
         IdlePreallocPlannerTest.run(c);
         Transform2DTest.run(c);
         WindowEventsTest.run(c);

@@ -230,10 +230,10 @@ class TableSlotIds {
 };
 
 /// Binds the core extra resources (`font_family`, `font_variations`, `font_features`, `border_shape`,
-/// plus any non-zero paragraph run `font_family` / `font_variations` / `font_features`) sharing
-/// `kCoreSlot`; both per-node and batch paths go through here so neither clobbers the other's ids.
+/// `box_borders`, plus any non-zero paragraph run `font_family` / `font_variations` / `font_features`)
+/// sharing `kCoreSlot`; both per-node and batch paths go through here so neither clobbers the other's ids.
 inline void bind_core_extras(ResourceUsers& users, uint32_t index, uint32_t font_family, uint32_t font_variations,
-                             uint32_t font_features, uint32_t border_shape,
+                             uint32_t font_features, uint32_t border_shape, uint32_t box_borders = 0u,
                              const NvTextParagraphView* para = nullptr) {
   std::array<uint32_t, 16u> stack_ids{};
   size_t count = 0u;
@@ -253,6 +253,7 @@ inline void bind_core_extras(ResourceUsers& users, uint32_t index, uint32_t font
   push_unique(font_variations);
   push_unique(font_features);
   push_unique(border_shape);
+  push_unique(box_borders);
   if (para != nullptr && para->runs != nullptr) {
     for (uint32_t r = 0u; r < para->run_count; ++r) {
       push_unique(para->runs[r].font_family);
@@ -279,7 +280,7 @@ inline void bind_chrome_resources(const SceneReader& scene, const SceneTables& t
   const auto para = scene.paragraph_view(index);
   bind_core_extras(users, index, t.bits(NV_TABLE_TYPOGRAPHY_FONT_FAMILY), t.bits(NV_TABLE_TYPOGRAPHY_FONT_VARIATIONS),
                    t.bits(NV_TABLE_TYPOGRAPHY_FONT_FEATURES), v.bits(NV_TABLE_VISUAL_BORDER_SHAPE),
-                   para ? &*para : nullptr);
+                   v.bits(NV_TABLE_VISUAL_BOX_BORDERS), para ? &*para : nullptr);
 }
 
 template <class Adapter, class Entry>

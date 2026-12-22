@@ -16,6 +16,7 @@ export * from './runtime/event_batch.ts';
 export * from './generated/nv_abi.generated.ts';
 export * from './generated/nv_tables.generated.ts';
 export * from './generated/scene_facts.generated.ts';
+export * from './scene/box_borders.ts';
 export * from './scene/overlay_slab.ts';
 export * from './scene/layout.ts';
 export * from './scene/reader.ts';

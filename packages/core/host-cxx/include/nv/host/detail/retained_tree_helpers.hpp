@@ -145,7 +145,7 @@ template <class Adapter>
 inline void bind_node_resources(ResourceUsers& users, uint32_t i, Adapter& adapter, const NodeData& node) {
   users.set(i, core_node_resources(node));
   bind_core_extras(users, i, node.text_style.font_family_res, node.text_style.font_variations,
-                   node.text_style.font_features, node.visual.border_shape,
+                   node.text_style.font_features, node.visual.border_shape, node.visual.box_borders,
                    node.paragraph ? &*node.paragraph : nullptr);
   if constexpr (ModuleResourceAdapter<Adapter>) {
     const uint32_t mod = adapter.module_resource(node);

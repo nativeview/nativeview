@@ -14,27 +14,6 @@
 
 namespace nv::host {
 
-/// Effective RTL inline direction for `index`, walking ancestors until an explicit `LTR`/`RTL` row.
-[[nodiscard]] inline bool effective_is_rtl(const SceneReader& scene, const BoundTable& layout,
-                                           uint32_t index) noexcept {
-  const uint32_t cap = scene.node_capacity();
-  uint32_t cur = index;
-  for (uint32_t hops = 0u; hops < cap && scene.is_live(cur); ++hops) {
-    const NvNodeRow* row = scene.row(cur);
-    if (row == nullptr) break;
-    if (const RowRef l = layout.at(cur, *row); l.present()) {
-      const uint32_t dir = l.bits(NV_TABLE_LAYOUT_DIRECTION);
-      if (dir == NV_DIRECTION_RTL) return true;
-      if (dir == NV_DIRECTION_LTR) return false;
-    }
-    if (row->parent == 0u) break;
-    const uint32_t p = node_index(row->parent);
-    if (p == cur) break;
-    cur = p;
-  }
-  return false;
-}
-
 namespace detail {
 
 /// Stack-only traversal of snap-eligible children under `container_idx`, flattening
