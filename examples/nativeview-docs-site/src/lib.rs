@@ -17,7 +17,6 @@ pub mod progress;
 pub mod site;
 #[cfg(all(feature = "web", not(target_arch = "wasm32")))]
 pub mod ssr;
-pub mod stage_capture;
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 pub mod wasm;
 
@@ -83,7 +82,6 @@ pub use ssr::{
 };
 pub use native_app::DocsSiteModule;
 pub use playgrounds::{build_playground_registry, nv_docs_playground_registry};
-pub use stage_capture::{StageCaptureApp, StageDemoKind};
 pub use site::{
     CUSTOM_ROUTES, CustomRouteMeta, DOCS_ROUTE_PREFIX, EMBEDDED_DOCS_BLOB_DEFLATE,
     EMBEDDED_DOCS_INDEX, EMBEDDED_DOCS_RAW_LEN, GITHUB_EDIT_BASE_URL, GITHUB_REPO_URL,
