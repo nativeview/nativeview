@@ -28,6 +28,10 @@ gpu-canvas = { title = "GPU Canvas" }
 shader = { title = "Shader" }
 charts = { title = "Charts" }
 adaptive-paint = { title = "Adaptive Paint" }
+glass = { title = "Liquid Glass" }
+paint-effects = { title = "Paint Effects" }
+lottie = { title = "Lottie" }
+particles = { title = "Particles" }
 
 sep_device = { type = "separator", title = "Device & OS" }
 notifications = { title = "Notifications" }
@@ -53,6 +57,7 @@ sync = { title = "Sync (CRDT)" }
 vault = { title = "Vault" }
 
 sep_app = { type = "separator", title = "App Logic & Content" }
+ai = { title = "AI" }
 router = { title = "Router" }
 i18n = { title = "I18n" }
 mdx = { title = "MDX & Markdown" }

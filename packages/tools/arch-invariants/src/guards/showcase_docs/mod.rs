@@ -5,11 +5,12 @@
 use std::collections::BTreeSet;
 
 use crate::source::lexer::{strip, Lang, Strip};
-use crate::{RepoIndex, Violation};
+use crate::{RepoIndex, SourceTree, Violation};
 
 const WIDGETS_DIR: &str = "packages/framework/primitives/src/widgets";
 const KITCHEN_SINK_SRC: &str = "examples/kitchen-sink/src";
 const DOCS_CONTENT_DIR: &str = "docs/content";
+const MODULES_SIDEBAR_META: &str = "docs/content/modules/_meta.toml";
 const PLAYGROUNDS_DIR: &str = "examples/nativeview-docs-site/src/playgrounds";
 
 const KITCHEN_SINK_CORE_ENTRYPOINTS: &[&str] = &[
@@ -270,35 +271,126 @@ pub fn scan_kitchen_sink_coverage(
     }
 }
 
-/// Ensures every `packages/modules/<cap>/` directory with a `Cargo.toml` ships non-empty `docs/*.mdx`.
+fn manifest_declares_spec(raw: &str) -> bool {
+    let Ok(val) = toml::from_str::<toml::Value>(raw) else {
+        return false;
+    };
+    val.get("package")
+        .and_then(|p| p.get("metadata"))
+        .and_then(|m| m.get("nativeview"))
+        .and_then(|n| n.get("spec"))
+        .and_then(toml::Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty())
+}
+
+/// Ensures every `packages/modules/<cap>/` crate (with `Cargo.toml`) and every crate under
+/// [`nativeview_mdx::COLOCATED_DOCS_ROOTS`] that ships `docs/` or declares
+/// `[package.metadata.nativeview] spec` has a non-empty `docs/index.mdx` with frontmatter `title`
+/// and `description`, lists `index` in `docs/_meta.toml` when present, and appears in
+/// `docs/content/modules/_meta.toml`.
 pub fn scan_module_docs_coverage(idx: &RepoIndex, out: &mut Vec<Violation>) {
-    let mut module_count = 0usize;
-    for cap in idx.dirs_in("packages/modules") {
-        let manifest = format!("packages/modules/{cap}/Cargo.toml");
-        if !idx.is_file(&manifest) {
-            continue;
-        }
-        module_count += 1;
-        let docs_dir = format!("packages/modules/{cap}/docs");
-        let has_non_empty_mdx = idx
-            .files_under(&docs_dir)
+    scan_module_docs_coverage_in(idx, 20, out);
+}
+
+fn scan_module_docs_coverage_in(tree: &dyn SourceTree, min_modules: usize, out: &mut Vec<Violation>) {
+    let sidebar_slugs: BTreeSet<String> = match tree.read_text(MODULES_SIDEBAR_META) {
+        Some(src) => nativeview_mdx::parse_meta_toml(&src)
             .into_iter()
-            .filter(|rel| rel.ends_with(".mdx"))
-            .any(|rel| idx.read_text(&rel).is_some_and(|t| !t.trim().is_empty()));
-        if !has_non_empty_mdx {
+            .filter(|e| !e.separator && !e.hidden && e.href.is_none())
+            .map(|e| e.key)
+            .collect(),
+        None => {
             out.push(Violation::new(
-                format!("{docs_dir}/"),
+                MODULES_SIDEBAR_META,
                 0,
-                manifest,
-                format!(
-                    "capability module `{cap}` has no non-empty MDX documentation under `{docs_dir}/` (add `{docs_dir}/index.mdx`) ([INV:ui-showcase-and-docs-parity])"
-                ),
+                MODULES_SIDEBAR_META,
+                format!("missing `{MODULES_SIDEBAR_META}` sidebar manifest ([INV:ui-showcase-and-docs-parity])"),
             ));
+            BTreeSet::new()
+        }
+    };
+
+    let mut module_count = 0usize;
+    for &root in nativeview_mdx::COLOCATED_DOCS_ROOTS {
+        let is_modules_root = root == "packages/modules";
+        for slug in tree.dirs_in(root) {
+            if slug.starts_with('.') {
+                continue;
+            }
+            let crate_dir = format!("{root}/{slug}");
+            let manifest = format!("{crate_dir}/Cargo.toml");
+            let has_manifest = tree.is_file(&manifest);
+            let docs_dir = format!("{crate_dir}/docs");
+            let has_docs_dir = tree.dirs_in(&crate_dir).iter().any(|d| d == "docs")
+                || !tree.files_under(&docs_dir).is_empty();
+            let has_spec = has_manifest
+                && tree.read_text(&manifest).is_some_and(|raw| manifest_declares_spec(&raw));
+            if is_modules_root && has_manifest {
+                module_count += 1;
+            }
+            if !((is_modules_root && has_manifest) || has_docs_dir || has_spec) {
+                continue;
+            }
+
+            let index_rel = format!("{docs_dir}/index.mdx");
+            match tree.read_text(&index_rel) {
+                None => out.push(Violation::new(
+                    &index_rel,
+                    0,
+                    &crate_dir,
+                    format!("documented package `{slug}` is missing `{index_rel}` ([INV:ui-showcase-and-docs-parity])"),
+                )),
+                Some(raw) if raw.trim().is_empty() => out.push(Violation::new(
+                    &index_rel,
+                    0,
+                    &crate_dir,
+                    format!("documented package `{slug}` has an empty `{index_rel}` ([INV:ui-showcase-and-docs-parity])"),
+                )),
+                Some(raw) => {
+                    let (fm, body, _) = nativeview_mdx::parse_frontmatter(&raw);
+                    let missing_title = fm.title.as_deref().is_none_or(|t| t.trim().is_empty());
+                    let missing_desc = fm.description.as_deref().is_none_or(|d| d.trim().is_empty());
+                    if missing_title || missing_desc || body.trim().is_empty() {
+                        out.push(Violation::new(
+                            &index_rel,
+                            1,
+                            &crate_dir,
+                            format!(
+                                "`{index_rel}` for `{slug}` must have non-empty frontmatter `title` & `description` and body ([INV:ui-showcase-and-docs-parity])"
+                            ),
+                        ));
+                    }
+                }
+            }
+
+            let meta_rel = format!("{docs_dir}/_meta.toml");
+            if let Some(meta_src) = tree.read_text(&meta_rel) {
+                let lists_index = nativeview_mdx::parse_meta_toml(&meta_src)
+                    .iter()
+                    .any(|e| e.key == "index" && !e.separator && !e.hidden);
+                if !lists_index {
+                    out.push(Violation::new(
+                        &meta_rel,
+                        1,
+                        &crate_dir,
+                        format!("`{meta_rel}` must list `index = ...` for `{slug}` ([INV:ui-showcase-and-docs-parity])"),
+                    ));
+                }
+            }
+
+            if !sidebar_slugs.contains(&slug) {
+                out.push(Violation::new(
+                    MODULES_SIDEBAR_META,
+                    0,
+                    &crate_dir,
+                    format!("documented package `{slug}` is missing a top-level `{slug} = ...` sidebar entry in `{MODULES_SIDEBAR_META}` ([INV:ui-showcase-and-docs-parity])"),
+                ));
+            }
         }
     }
     assert!(
-        module_count >= 20,
-        "expected >= 20 capability modules under packages/modules/, found {module_count} ([INV:ui-showcase-and-docs-parity])"
+        module_count >= min_modules,
+        "expected >= {min_modules} capability modules under packages/modules/, found {module_count} ([INV:ui-showcase-and-docs-parity])"
     );
 }
 
@@ -430,109 +522,4 @@ pub fn scan_docs_playgrounds_coverage(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn snake_to_pascal_converts_multi_word_names() {
-        assert_eq!(snake_to_pascal("accordion"), "Accordion");
-        assert_eq!(snake_to_pascal("hover_card"), "HoverCard");
-        assert_eq!(snake_to_pascal("number_field"), "NumberField");
-        assert_eq!(snake_to_pascal("selection_area"), "SelectionArea");
-    }
-
-    #[test]
-    fn grouping_mod_detection_distinguishes_container_vs_leaf_modules() {
-        let grouping = syn::parse_file("pub mod combobox;\npub mod field;\n").expect("parse");
-        assert!(is_grouping_mod_file(&grouping));
-        assert_eq!(extract_pub_mod_names(&grouping), vec!["combobox", "field"]);
-
-        let leaf = syn::parse_file(
-            "pub mod state;\npub fn Root() {}\n#[cfg(test)]\npub mod tests;\n",
-        )
-        .expect("parse");
-        assert!(!is_grouping_mod_file(&leaf));
-        assert_eq!(extract_pub_mod_names(&leaf), vec!["state"]);
-    }
-
-    #[test]
-    fn kitchen_sink_scan_ignores_comments_and_strings_and_accepts_wrappers() {
-        let widgets = vec![
-            ("widgets/mod.rs".to_owned(), "accordion".to_owned()),
-            ("widgets/mod.rs".to_owned(), "collapsible".to_owned()),
-            ("widgets/mod.rs".to_owned(), "tabs".to_owned()),
-            ("widgets/mod.rs".to_owned(), "hover_card".to_owned()),
-        ];
-
-        // Comments and string literals must NOT satisfy kitchen-sink coverage.
-        let fake = vec![(
-            "examples/kitchen-sink/src/lib.rs".to_owned(),
-            r#"
-                // Accordion HoverCard TabsRoot UiProvider ThemeStudio ThemePresetCode SelectionArea
-                pub fn demo() {
-                    let _ = "Collapsible inspector pane";
-                    let _ = "HoverCard";
-                }
-            "#
-            .to_owned(),
-        )];
-        let mut out = Vec::new();
-        scan_kitchen_sink_coverage(&widgets, &fake, &mut out);
-        assert_eq!(out.len(), 8, "expected 4 widgets + 4 entrypoints missing: {out:?}");
-
-        // Real code usages (direct + CamelCase wrapper TabsRoot) must pass cleanly.
-        let real = vec![(
-            "examples/kitchen-sink/src/lib.rs".to_owned(),
-            r#"
-                use nativeview_ui::{
-                    Accordion, Collapsible, HoverCard, SelectionArea, TabsRoot,
-                    ThemePresetCode, ThemeStudio, UiProvider,
-                };
-            "#
-            .to_owned(),
-        )];
-        let mut out = Vec::new();
-        scan_kitchen_sink_coverage(&widgets, &real, &mut out);
-        assert!(out.is_empty(), "expected clean coverage: {out:?}");
-    }
-
-    #[test]
-    fn docs_and_playground_scans_flag_missing_entries() {
-        let widgets = vec![
-            ("widgets/mod.rs".to_owned(), "hover_card".to_owned()),
-            ("widgets/forms/mod.rs".to_owned(), "pin_input".to_owned()),
-        ];
-        let good_docs = vec![(
-            "docs/content/guides/primitives.mdx".to_owned(),
-            "Use `HoverCard`, `PinInput`, `UiProvider`, `ThemeStudio`, `ThemePresetCode`, and `nv add`.".to_owned(),
-        )];
-        let mut out = Vec::new();
-        scan_docs_content_coverage(&widgets, &good_docs, &mut out);
-        assert!(out.is_empty(), "{out:?}");
-
-        let bad_docs = vec![(
-            "docs/content/guides/primitives.mdx".to_owned(),
-            "Only `HoverCard` and `UiProvider` are mentioned.".to_owned(),
-        )];
-        let mut out = Vec::new();
-        scan_docs_content_coverage(&widgets, &bad_docs, &mut out);
-        assert_eq!(out.len(), 4, "pin_input + ThemeStudio + ThemePresetCode + nv add: {out:?}");
-
-        let good_pg = vec![(
-            "examples/nativeview-docs-site/src/playgrounds/mod.rs".to_owned(),
-            "use nativeview_ui::ThemeStudio;\nuse nativeview_ui::primitives::{context_menu, field, number_field, pin_input};\n"
-                .to_owned(),
-        )];
-        let mut out = Vec::new();
-        scan_docs_playgrounds_coverage(&good_pg, &mut out);
-        assert!(out.is_empty(), "{out:?}");
-
-        let bad_pg = vec![(
-            "examples/nativeview-docs-site/src/playgrounds/mod.rs".to_owned(),
-            "// ThemeStudio ContextMenu primitives\npub fn empty() {}\n".to_owned(),
-        )];
-        let mut out = Vec::new();
-        scan_docs_playgrounds_coverage(&bad_pg, &mut out);
-        assert_eq!(out.len(), 3, "ThemeStudio + ContextMenu + headless primitives: {out:?}");
-    }
-}
+mod tests;

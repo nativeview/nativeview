@@ -16,7 +16,7 @@ use std::path::Path;
 use std::str::FromStr;
 
 pub use names::CapName;
-pub use workspace::{edit_gradle_test_settings, workspace_version};
+pub use workspace::{edit_gradle_test_settings, edit_modules_docs_meta, workspace_version};
 pub use scene_fact::{plan_scene_fact, FactShape, SceneFactPlan, SceneFactRequest};
 
 /// One leaf of a capability module.
@@ -185,5 +185,6 @@ pub fn plan_module(repo_root: &Path, request: &ModuleRequest) -> Result<ModulePl
     if let Some(history_file) = workspace::edit_progress_history_jsonl(repo_root, &updated_doc)? {
         files.push(history_file);
     }
+    files.push(workspace::edit_modules_docs_meta(repo_root, &name, request)?);
     Ok(ModulePlan { name, request: request.clone(), files })
 }

@@ -162,18 +162,27 @@ mod tests {
     #[test]
     fn covers_every_documented_module_exactly_once() {
         let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let on_disk: BTreeSet<String> = nativeview_mdx::colocated_crates(&repo_root)
-            .expect("colocated docs crates")
-            .into_iter()
-            .filter(|c| repo_root.join(c.docs_rel()).join("index.mdx").is_file())
-            .map(|c| c.slug)
-            .collect();
+        let all_colocated = nativeview_mdx::colocated_crates(&repo_root).expect("colocated docs crates");
+        let mut on_disk: BTreeSet<String> = BTreeSet::new();
+        for krate in &all_colocated {
+            let is_module_crate = krate.rel_dir.starts_with("packages/modules/")
+                && repo_root.join(&krate.rel_dir).join("Cargo.toml").is_file();
+            if is_module_crate || krate.has_docs {
+                assert!(
+                    repo_root.join(krate.docs_rel()).join("index.mdx").is_file(),
+                    "colocated crate `{}` must ship `{}/index.mdx`",
+                    krate.rel_dir,
+                    krate.docs_rel()
+                );
+                on_disk.insert(krate.slug.clone());
+            }
+        }
         let c = catalog();
         let listed: BTreeSet<String> = c.modules.iter().map(|m| m.slug.clone()).collect();
         assert_eq!(listed.len(), c.modules.len(), "duplicate module in catalog");
         assert_eq!(
             listed, on_disk,
-            "every colocated `<root>/<slug>/docs/index.mdx` must sit under a separator in docs/content/modules/_meta.toml"
+            "every packages/modules/<cap> crate and colocated `<root>/<slug>/docs/` crate must ship docs/index.mdx and appear in docs/content/modules/_meta.toml"
         );
     }
 

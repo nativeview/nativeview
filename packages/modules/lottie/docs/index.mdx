@@ -1,0 +1,315 @@
+---
+title: "Lottie"
+description: "Declarative Lottie vector animation primitive (nv.lottie) with a zero-serde_json JSON compiler, procedural LottieBuilder, 0 Hz idle playback, and native rendering across all hosts."
+order: 0
+---
+
+# Lottie (`nativeview-lottie`)
+
+`nativeview-lottie` compiles standard Lottie JSON or procedural vector scenes into a flat, validated `LottieAsset` (`nv.res.lottie`) and attaches playback state to any node through the `Lottie` table (`nv.lottie`). Each host evaluates frames into reusable buffers, idles at 0 Hz when paused, scrubbed, finished, or under reduced motion, and renders natively across Skia, Web, Apple, Android, Flutter, Windows, Linux, and TUI.
+
+Use `nativeview-lottie` for animated illustrations, checkmarks, spinners, and interactive progress-scrubbed vector motion. For static vector graphics and icons, see [SVG](/modules/svg) and [Icons](/modules/icons); for celebratory confetti and sparkle overlays, see [Particles](/modules/particles); for layout and spring animations on UI nodes, see [Motion](/modules/motion).
+
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-lottie` is a UI component crate (`nv.lottie`), not a callable Direct-FFI service SDK (`<Name>Client`). Foreign-language apps render `nv.lottie` by embedding a Native View surface with the standard host pack (or the module's host leaf) or exporting a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export`.
+</Callout>
+
+## Quickstart
+
+Compile a Lottie animation and mount `nv.lottie` in your target language:
+
+<LangTabs>
+
+```rust
+use nativeview_lottie::{
+    read_lottie_node, LottieAsset, LottieFit, LottieLoopMode, LottieSpec,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+const BADGE_JSON: &str = r#"{
+  "v": "5.9.0", "fr": 60, "ip": 0, "op": 60, "w": 120, "h": 120,
+  "layers": [{
+    "ty": 4, "ind": 1, "ip": 0, "op": 60,
+    "ks": { "p": {"a":0,"k":[60,60]}, "a": {"a":0,"k":[0,0]}, "s": {"a":0,"k":[100,100]}, "r": {"a":0,"k":0}, "o": {"a":0,"k":100} },
+    "shapes": [{
+      "ty": "gr",
+      "it": [
+        { "ty": "el", "p": {"a":0,"k":[0,0]}, "s": {"a":0,"k":[80,80]} },
+        { "ty": "fl", "c": {"a":0,"k":[0.13,0.77,0.37]}, "o": {"a":0,"k":100} },
+        { "ty": "tr", "p": {"a":0,"k":[0,0]}, "a": {"a":0,"k":[0,0]}, "s": {"a":0,"k":[100,100]}, "r": {"a":0,"k":0}, "o": {"a":0,"k":100} }
+      ]
+    }]
+  }]
+}"#;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let asset = LottieAsset::from_json(BADGE_JSON)?;
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+
+    LottieSpec::new(asset)
+        .loop_mode(LottieLoopMode::Once)
+        .fit(LottieFit::Contain)
+        .reduced_motion_frame(60.0)
+        .apply_to(&mut tx, node);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let (cfg, view) = read_lottie_node(&store, node).expect("lottie row and asset");
+    assert_eq!(cfg.loop_mode, LottieLoopMode::Once);
+    assert_eq!(cfg.fit, LottieFit::Contain);
+    assert_eq!(view.header().width, 120.0);
+    Ok(())
+}
+```
+
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Standard pack already registers `NvLottieOverlayComponent()`.
+// For a standalone leaf, import `NativeViewLottieSwiftUI` and register:
+// registry.register(NvLottieOverlayComponent())
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Standard pack registers both Compose and Views leaves automatically.
+// Individual leaves:
+//   NvComposeComponentRegistry().register(
+//       io.github.nativeview.modules.lottie.compose.NvLottieComposeComponent()
+//   )
+//   NvAndroidComponentRegistry().register(
+//       io.github.nativeview.modules.lottie.NvLottieAndroidComponent()
+//   )
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (standard pack or individual leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Standard pack includes `NvLottieTablePainter()`.
+// Individual leaf: `package:nativeview_lottie_flutter/nativeview_lottie_flutter.dart`.
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  overlays: standardFlutterOverlays(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/lottie/gtk/paint_component.hpp>      // nv::lottie_gtk::make_lottie_paint_component()
+// #include <nv/lottie/qt/paint_component.hpp>    // nv::lottie_qt::make_lottie_paint_component()
+// #include <nv/lottie/windows/paint_component.hpp> // nv::lottie_windows::make_lottie_paint_component()
+
+void register_lottie(nv::gtk::NvGtkHost& host) {
+  host.register_paint_component(nv::lottie_gtk::make_lottie_paint_component());
+}
+```
+
+```typescript title="TypeScript (Web & React Native embedded surface)"
+// `nativeview-lottie` has no standalone TS wrapper package.
+// Mount the Rust surface packaged via `nv build --target web-pkg` (@nativeview/web)
+// or `--target rn-pkg` (@nativeview/rn), or exported via `cargo nv codegen export --target web,rn`.
+// Web renders a DPR-scaled `<canvas data-nv-decoration>` overlay when `LottieWebSystem` is registered.
+export {};
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+Add `nativeview-lottie` to `Cargo.toml` (enable `features = ["view"]` for `LottieView` and `NodeLottieExt`):
+
+```toml
+[dependencies]
+nativeview-lottie = { version = "0.1", features = ["view"] }
+nativeview-store = "0.1"
+```
+
+</LangOnly>
+
+## Capabilities
+
+- **Zero-`serde_json` Lottie JSON parser**: `LottieAsset::from_json` and `parse_lottie_json_bytes` parse standard Lottie JSON directly into a compact, content-hashed `LottieAsset` (`FlatResource`).
+- **Supported Lottie features**: composition metadata (`fr`, `ip`, `op`, `w`, `h`), precompositions (`assets` / `ty: 0`), solid layers (`ty: 1`), null transform parents (`ty: 3`), shape layers (`ty: 4`), parent-child transform chains (`ks` anchor, position, scale, rotation, opacity), cubic-bezier easing keyframes (`o` / `i`), bezier paths (`sh`) including animated morphing, rounded rectangles (`rc`), ellipses (`el`), polystars/polygons (`sr`), fills (`fl`), strokes (`st` with cap, join, miter limit), trim paths (`tm` in Simultaneous and Individual modes), and nested groups (`gr`).
+- **Playback controls**: `LottieLoopMode` (`Once`, `Loop`, `PingPong`), `LottieFit` (`Contain`, `Cover`, `Fill`), arbitrary finite `speed` (negative plays in reverse, `0.0` pauses), segment bounds (`start_frame`, `end_frame`), deterministic progress scrubbing (`0.0..=1.0`), `play_seq` restart counter, and `LottieEvent::Complete`.
+- **Reduced motion & 0 Hz idle power**: `LOTTIE_REDUCED_MOTION_BIT` (and OS/browser reduced-motion preferences) pin playback to `reduced_motion_frame`. Whenever paused, scrubbed, finished in `Once` mode, or in reduced-motion poster mode, `LottiePlaybackState::step` returns `TickDemand::Idle` and hosts stop scheduling animation ticks.
+
+<LangOnly lang="rust">
+
+## `Lottie` Table & `LottieSpec`
+
+Every animated node stores its asset handle and playback settings in the sparse `Lottie` table (`nv.lottie`):
+
+| Field | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `asset` | `Res<LottieAsset>` | empty | Interned compiled flat `LottieAsset` (`nv.res.lottie`). |
+| `playing` | `bool` | `true` | Enables free-running playback (`false` pauses at 0 Hz). |
+| `loop_mode` | `LottieLoopMode` | `Loop` | `Once`, `Loop`, or `PingPong`. |
+| `fit` | `LottieFit` | `Contain` | Aspect fit into node bounds (`Contain`, `Cover`, `Fill`). |
+| `lottie_flags` | `u8` | `0` | Bitflags (`LOTTIE_REDUCED_MOTION_BIT`). |
+| `speed` | `f32` | `1.0` | Speed multiplier (clamped to `-16.0..=16.0`; negative plays in reverse). |
+| `progress` | `f32` | `-1.0` | Explicit scrubbed progress in `0.0..=1.0`, or `< 0.0` for free-running clock. |
+| `start_frame` / `end_frame` | `f32` | `-1.0` | Optional segment bounds (`< 0.0` uses asset `in_frame` / `out_frame`). |
+| `reduced_motion_frame` | `f32` | `-1.0` | Static poster frame under reduced motion (`< 0.0` uses segment start). |
+| `play_seq` | `u32` | `0` | Incrementing this counter restarts a completed `Once` animation. |
+
+### Procedural Assets with `LottieBuilder`
+
+Build a `LottieAsset` directly in Rust without shipping JSON files:
+
+```rust
+use nativeview_lottie::{LottieBuilder, LottieEvalScratch, LottieFillRule, TransformTracks};
+use nativeview_store::Rgba;
+
+fn main() {
+    let mut builder = LottieBuilder::new(120.0, 120.0, 60.0, 0.0, 60.0);
+    let pos = builder.vec2(60.0, 60.0);
+    let size = builder.vec2(72.0, 72.0);
+    let radius = builder.scalar(16.0);
+    let color = builder.color(Rgba::rgb(59, 130, 246));
+    let opacity = builder.scalar(100.0);
+
+    builder.add_shape_layer(None, TransformTracks::default(), |shapes| {
+        shapes.group(TransformTracks::default(), |g| {
+            g.rect(pos, size, radius);
+            g.fill(color, opacity, LottieFillRule::NonZero);
+        });
+    });
+
+    let asset = builder.build();
+    let view = asset.view();
+    let mut scratch = LottieEvalScratch::default();
+    scratch.evaluate_frame(view, 30.0);
+    assert_eq!(scratch.commands().len(), 1);
+}
+```
+
+### `view!` Integration (`LottieView` & `NodeLottieExt`)
+
+With `features = ["view"]`, mount `LottieView` directly inside `view!` or attach `nv.lottie` to any `Node` with `NodeLottieExt::lottie` and `NodeLottieExt::on_lottie_complete`:
+
+```rust,ignore
+use nativeview_lottie::{LottieAsset, LottieFit, LottieLoopMode, LottieView};
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_view::{view, View};
+
+pub fn CheckmarkBadge(asset: LottieAsset) -> impl View {
+    let completed = LocalSignal::new(0u32);
+
+    view! {
+        LottieView(
+            asset: asset,
+            playing: true,
+            loop_mode: LottieLoopMode::Once,
+            fit: LottieFit::Contain,
+            reduced_motion_frame: 60.0,
+            on_complete: move |()| completed.set(completed.get() + 1),
+            style: Some(TypedStyle::new().width_px(120.0).height_px(120.0)),
+        )
+    }
+}
+```
+
+### Host Registration (Skia, Web, TUI)
+
+When wiring a custom Rust host registry directly, register the matching leaf system:
+
+```rust,ignore
+#[cfg(target_arch = "wasm32")]
+fn register_web(registry: &mut nativeview_backend_web::WebTableRegistry) {
+    registry.register(nativeview_lottie_web::LottieWebSystem::new());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn register_skia(registry: &mut nativeview_backend_skia::SkiaTableRegistry) {
+    registry.register(nativeview_lottie_skia::LottieSkiaSystem::new());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn register_tui(registry: &mut nativeview_backend_tui::TuiTableRegistry) {
+    nativeview_lottie_tui::register_on_registry(registry);
+}
+```
+
+</LangOnly>
+
+## Supported Platforms
+
+| Platform / Host | Leaf Package / Target | Rendering & Scheduling |
+| :--- | :--- | :--- |
+| **Skia Desktop** | `nativeview-lottie-skia` (`LottieSkiaSystem`) | `skia_safe::Canvas` with `CoalescedWake` on-demand redraws. |
+| **Web** | `nativeview-lottie-web` (`LottieWebSystem`) | DPR-scaled `<canvas data-nv-decoration>` overlay, on-demand `rAF`, `prefers-reduced-motion`. |
+| **macOS & iOS (AppKit / UIKit)** | `NativeViewLottieApple` (`nv::lottie::apple::make_lottie_table_plugin`, `NvAppleLottieView`) | CoreGraphics `CGContext` with `CADisplayLink` / `CVDisplayLink`. |
+| **Apple (SwiftUI)** | `NativeViewLottieSwiftUI` (`NvLottieOverlayComponent`) | Included in `NativeViewStandardSwift`; overlay view + `GraphicsContext` fallback. |
+| **Android (Views)** | `io.github.nativeview.modules.lottie` (`NvLottieAndroidComponent`, `NvLottieView`) | Shared JVM `LottieEvaluator` rendered to `Canvas` via `Choreographer`. |
+| **Android (Compose)** | `io.github.nativeview.modules.lottie.compose` (`NvLottieComposeComponent`) | Included in `NvStandardAndroidComponents`; `withFrameNanos` on-demand ticking. |
+| **Flutter / Dart** | `nativeview_lottie_dart` + `nativeview_lottie_flutter` (`NvLottieTablePainter`) | Included in `standardFlutterTablePainters()`; typed-data `LottieEvaluator` + `SchedulerBinding`. |
+| **Windows (Direct2D)** | `nv::lottie_windows` (`make_lottie_paint_component`) | Shared C++20 evaluator rendered via `ID2D1PathGeometry`. |
+| **Linux (GTK4)** | `nv::lottie_gtk` (`make_lottie_paint_component`) | Shared C++20 evaluator rendered via `GtkSnapshot` / Cairo. |
+| **Desktop (Qt 6)** | `nv::lottie_qt` (`make_lottie_paint_component`) | Shared C++20 evaluator rendered via `QPainterPath` (Qt Widgets & Qt Quick). |
+| **Terminal (TUI)** | `nativeview-lottie-tui` (`LottieTuiSystem`) | Frame progress indicator cell on `TuiBackend`. |
+| **Headless / Tests** | `nativeview-lottie` | `NodeStore`, `LottiePlaybackState`, and `LottieEvalScratch` in `cargo test`. |
+
+<LangOnly lang="rust">
+
+## Testing
+
+`LottiePlaybackState` and `LottieEvalScratch` run headlessly in `cargo test` with deterministic time steps:
+
+```rust
+use nativeview_lottie::{
+    LottieBuilder, LottieLoopMode, LottiePlaybackState, LottieSpec, TickDemand, TransformTracks,
+};
+
+fn main() {
+    let mut b = LottieBuilder::new(100.0, 100.0, 60.0, 0.0, 60.0);
+    b.add_shape_layer(None, TransformTracks::default(), |_| {});
+    let asset = b.build();
+    let view = asset.view();
+    let hdr = view.header();
+    let cfg = LottieSpec::new(asset.clone())
+        .loop_mode(LottieLoopMode::Once)
+        .speed(1.0);
+    let sanitized = nativeview_lottie::LottieConfig::sanitize(
+        cfg.playing, cfg.loop_mode, cfg.fit, cfg.flags, cfg.speed, cfg.progress,
+        cfg.start_frame, cfg.end_frame, cfg.reduced_motion_frame, cfg.play_seq,
+    );
+
+    let mut state = LottiePlaybackState::new();
+    let mid = state.step(&sanitized, hdr.fps, hdr.in_frame, hdr.out_frame, hdr.content_hash, 1.0 / 60.0);
+    assert_eq!(mid.demand, TickDemand::NextFrame);
+    assert!(!mid.completed);
+
+    let mut last = mid;
+    for _ in 0..70 {
+        last = state.step(&sanitized, hdr.fps, hdr.in_frame, hdr.out_frame, hdr.content_hash, 1.0 / 60.0);
+        if last.completed {
+            break;
+        }
+    }
+    assert!(last.completed);
+    assert_eq!(last.demand, TickDemand::Idle);
+}
+```
+
+</LangOnly>
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/lottie/getting-started"
+    description="Load Lottie JSON, scrub progress, configure segments and loop modes, build procedural assets, and wire every platform host."
+  />
+</Cards>

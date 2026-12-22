@@ -1,15 +1,81 @@
 ---
 title: "Lottie Vector Animations"
 description: "Play, loop, and scrub Lottie JSON vector animations via nv.lottie across all platforms."
+order: 1
 ---
 
 `nativeview-lottie` provides a declarative `nv.lottie` table, a `LottieAsset` compiler for standard Lottie JSON, a procedural `LottieBuilder` API, and the `LottieView` component.
 
+## Setup by Language
+
+Wire `nv.lottie` into your app or host shell:
+
+<LangTabs>
+
+```toml title="Cargo.toml" sdk=rust
+[dependencies]
+nativeview-lottie = { version = "0.1", features = ["view"] }
+nativeview-store = "0.1"
+```
+
+```swift title="Package.swift / SwiftUI"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Standard pack registers `NvLottieOverlayComponent()` automatically.
+// Standalone leaf: import `NativeViewLottieSwiftUI` and register `NvLottieOverlayComponent()`.
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose & Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Standard pack registers `NvLottieComposeComponent()` and `NvLottieAndroidComponent()`.
+
+val composeRegistry = NvStandardAndroidComponents.composeRegistry()
+val viewsRegistry = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Standard pack includes `NvLottieTablePainter()`.
+// Standalone leaf: `package:nativeview_lottie_flutter/nativeview_lottie_flutter.dart`.
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  overlays: standardFlutterOverlays(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/lottie/gtk/paint_component.hpp>
+// Qt 6:    #include <nv/lottie/qt/paint_component.hpp>
+// Windows: #include <nv/lottie/windows/paint_component.hpp>
+
+void install_lottie(nv::gtk::NvGtkHost& host) {
+  host.register_paint_component(nv::lottie_gtk::make_lottie_paint_component());
+}
+```
+
+```typescript title="TypeScript (Web & React Native surface)"
+// Mount the Rust surface packaged with `nv build --target web-pkg` (@nativeview/web)
+// or `--target rn-pkg` (@nativeview/rn), or exported via `cargo nv codegen export --target web,rn`.
+// Register `nativeview_lottie_web::LottieWebSystem::new()` in the Rust Web entry point.
+export {};
+```
+
+</LangTabs>
+
 ## Loading and playing Lottie JSON
+
+<LangOnly lang="rust">
 
 Compile Lottie JSON bytes once into a `LottieAsset` (for example in a `OnceLock` or app state) and pass it to `LottieView`. `LottieAsset::from_json` validates the asset into a compact flat resource without using `serde_json`.
 
-```rust
+```rust,ignore
 use std::sync::OnceLock;
 
 use nativeview_lottie::{LottieAsset, LottieFit, LottieLoopMode, LottieView};
@@ -55,6 +121,8 @@ pub fn badge_player() -> impl View {
 }
 ```
 
+</LangOnly>
+
 Supported Lottie JSON constructs:
 
 - Composition metadata (`fr`, `ip`, `op`, `w`, `h`) and precomposition assets (`assets` / `ty: 0`), solid layers (`ty: 1`), null transform parents (`ty: 3`), and shape layers (`ty: 4`).
@@ -68,6 +136,8 @@ Supported Lottie JSON constructs:
 - **Speed and segments**: set `speed` to any finite multiplier (negative values play in reverse, `0.0` holds position), and narrow playback to a sub-range with `start_frame` and `end_frame`.
 - **Node modifier API**: attach `nv.lottie` directly to any `Node` via `NodeLottieExt::lottie(Some(LottieSpec::new(asset)...))` and `NodeLottieExt::on_lottie_complete(...)`.
 
+<LangOnly lang="rust">
+
 ## Procedural assets with `LottieBuilder`
 
 When you want an embedded vector animation without bundling JSON, construct a `LottieAsset` directly in Rust:
@@ -77,11 +147,11 @@ use nativeview_lottie::{LottieBuilder, LottieFillRule, TransformTracks};
 use nativeview_store::Rgba;
 
 let mut builder = LottieBuilder::new(120.0, 120.0, 60.0, 0.0, 60.0);
-let pos = builder.static_vec2([60.0, 60.0]);
-let size = builder.static_vec2([72.0, 72.0]);
-let radius = builder.static_scalar(16.0);
-let color = builder.static_color(Rgba::rgb(59, 130, 246));
-let opacity = builder.static_scalar(100.0);
+let pos = builder.vec2(60.0, 60.0);
+let size = builder.vec2(72.0, 72.0);
+let radius = builder.scalar(16.0);
+let color = builder.color(Rgba::rgb(59, 130, 246));
+let opacity = builder.scalar(100.0);
 builder.add_shape_layer(None, TransformTracks::default(), |shapes| {
     shapes.group(TransformTracks::default(), |g| {
         g.rect(pos, size, radius);
@@ -89,7 +159,10 @@ builder.add_shape_layer(None, TransformTracks::default(), |shapes| {
     });
 });
 let asset = builder.build();
+assert_eq!(asset.view().header().width, 120.0);
 ```
+
+</LangOnly>
 
 ## Reduced motion and idle power
 

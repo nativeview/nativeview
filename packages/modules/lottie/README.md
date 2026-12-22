@@ -1,32 +1,23 @@
-# `nativeview-lottie` (`nv.lottie`)
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
 
-Declarative Lottie vector animation module for Native View Engine.
+# `nativeview-lottie`
 
-- Parses standard Lottie JSON into a validated flat `LottieAsset` (`FlatResource`) using the workspace JSON scanner (no `serde_json` dependency), or builds animations procedurally in Rust via `LottieBuilder`.
-- Evaluates vector layers, parent-child transforms, cubic-bezier keyframe tracks, path morphing, rounded rectangles, ellipses, polystars, fills, strokes, and trim paths with zero heap allocations per frame.
-- Renders across Skia, Web Canvas2D, Apple CoreGraphics (iOS UIKit, macOS AppKit, SwiftUI), Android Views, Jetpack Compose, Flutter, Windows Direct2D, GTK4, Qt 6, and TUI.
-- Stops scheduling animation frames (0 Hz) whenever playback is paused, scrubbed, finished in `Once` mode, or displaying a reduced-motion poster frame.
+[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Quick start
+Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
 
-```rust
-use nativeview_lottie::{LottieAsset, LottieFit, LottieLoopMode, LottieView};
-use nativeview_style::TypedStyle;
-use nativeview_view::{view, View};
+[Module Docs](https://nativeview.org/docs/modules/lottie) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/lottie)
 
-pub fn checkmark_badge(json: &str) -> Result<impl View, nativeview_lottie::LottieParseError> {
-    let asset = LottieAsset::from_json(json)?;
-    Ok(view! {
-        LottieView(
-            asset: asset,
-            playing: true,
-            loop_mode: LottieLoopMode::Once,
-            fit: LottieFit::Contain,
-            reduced_motion_frame: 58.0,
-            style: Some(TypedStyle::new().width_px(160.0).height_px(160.0)),
-        )
-    })
-}
-```
+Standalone Lottie-class vector animation player (`nv.lottie` / `nv.res.lottie`) for
+Native View Engine.
 
-See [docs/getting-started.mdx](docs/getting-started.mdx) for scrubbing, playback controls, procedural building, reduced motion, and platform details.
+Parses standard Lottie JSON with zero `serde_json` (`nativeview_codec::json::JsonScanner`) into
+a flat validated `LottieAsset` (`FlatResource`), evaluates frames into reusable scratch
+buffers with **0 heap allocations per frame**, idles at **0 Hz** when paused, scrubbed,
+finished, or under `prefers-reduced-motion`, and renders natively across Skia, Web Canvas2D,
+Apple CoreGraphics / SwiftUI, Android Views / Compose, Flutter, Direct2D, GTK4, Qt 6, and TUI.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

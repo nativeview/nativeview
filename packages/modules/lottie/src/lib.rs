@@ -184,3 +184,12 @@ impl LottieEventBufExt for EventBatchBuf {
 
 const _: () = assert!(Lottie::DESC.key.0 == Key64::of("nv.lottie").0);
 const _: () = assert!(core::mem::size_of::<LottieEvent>() == 1);
+
+#[cfg(doctest)]
+#[allow(rustdoc::invalid_codeblock_attributes)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+}

@@ -5,8 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use nativeview_scaffold::{
-    edit_gradle_test_settings, plan_module, workspace_version, CapName, Leaf, ModulePlan,
-    ModuleRequest,
+    edit_gradle_test_settings, edit_modules_docs_meta, plan_module, workspace_version, CapName,
+    Leaf, ModulePlan, ModuleRequest,
 };
 
 fn repo() -> PathBuf {
@@ -306,4 +306,30 @@ val testProjects = linkedMapOf(
     fs::write(&settings_path, "rootProject.name = \"empty\"\n").expect("write missing anchor");
     let missing_err = edit_gradle_test_settings(&base, &beta).expect_err("missing anchor must error");
     assert!(missing_err.0.contains("testProjects"), "got: {missing_err}");
+}
+
+#[test]
+fn scaffolded_module_registers_sidebar_entry_in_modules_meta() {
+    let base = std::env::temp_dir().join(format!("nv-scaffold-meta-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let meta_path = base.join("docs/content/modules/_meta.toml");
+    fs::create_dir_all(meta_path.parent().expect("parent")).expect("mkdir");
+    fs::write(
+        &meta_path,
+        "sep_ui = { type = \"separator\", title = \"UI Controls\" }\nbutton = { title = \"Button\" }\n\nsep_media = { type = \"separator\", title = \"Media\" }\n\nsep_device = { type = \"separator\", title = \"Device\" }\nhaptics = { title = \"Haptics\" }\n\nsep_data = { type = \"separator\", title = \"Data\" }\n",
+    )
+    .expect("write meta");
+
+    let cap = CapName::parse("probe-cap").expect("cap");
+    let ui_req = ModuleRequest::new("probe-cap", "Probe UI", vec![Leaf::Web], false);
+    let edited = edit_modules_docs_meta(&base, &cap, &ui_req).expect("edit ui meta");
+    assert!(edited.content.contains("probe-cap = { title = \"ProbeCap\" }"));
+    assert!(edited.content.find("probe-cap =").unwrap() < edited.content.find("sep_media =").unwrap());
+
+    let os_req = ModuleRequest::new("probe-cap", "Probe OS", vec![Leaf::Web], true);
+    let edited_os = edit_modules_docs_meta(&base, &cap, &os_req).expect("edit os meta");
+    assert!(edited_os.content.find("probe-cap =").unwrap() > edited_os.content.find("sep_device =").unwrap());
+    assert!(edited_os.content.find("probe-cap =").unwrap() < edited_os.content.find("sep_data =").unwrap());
+
+    let _ = fs::remove_dir_all(&base);
 }

@@ -1,37 +1,22 @@
-# `nativeview-particles` (`nv.particles`)
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
 
-Declarative particle emitter capability module for Native View Engine.
+# `nativeview-particles`
 
-- **Apple (iOS UIKit, macOS AppKit, SwiftUI)**: uses native `CAEmitterLayer` and `CAEmitterCell` with cached shape `CGImage` sprites and hit-test pass-through.
-- **Skia, Web Canvas2D, Android Views, Jetpack Compose, Flutter, Windows Direct2D, GTK4, Qt 6, and TUI**: runs a deterministic fixed-capacity (`512` particles) zero-allocation simulation pool (`ParticlePool`) that idles at 0 Hz once active particles expire and streaming is off.
+[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Quick start
+Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
 
-```rust
-use nativeview_abi::Dimension;
-use nativeview_particles::{ParticleEmitter, ParticleSpec};
-use nativeview_reactive::LocalSignal;
-use nativeview_style::TypedStyle;
-use nativeview_view::view;
+[Module Docs](https://nativeview.org/docs/modules/particles) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/particles)
 
-let burst_seq = LocalSignal::new(0u32);
+Declarative particle emitter table (`nv.particles`), zero-allocation deterministic simulation
+pool (`ParticlePool`), and ergonomic `view!` presets for Native View Engine.
 
-view! {
-    ParticleEmitter(
-        spec: ParticleSpec::confetti(),
-        burst_seq: move || burst_seq.get(),
-        style: Some(
-            TypedStyle::new()
-                .position_absolute()
-                .inset_top(Dimension::Points(0.0))
-                .inset_right(Dimension::Points(0.0))
-                .inset_bottom(Dimension::Points(0.0))
-                .inset_left(Dimension::Points(0.0)),
-        ),
-    )
-}
-```
+`nv.particles` maps to platform-native `CAEmitterLayer` + `CAEmitterCell` on Apple (iOS UIKit,
+macOS AppKit, SwiftUI) and a deterministic zero-alloc fixed-capacity particle engine across
+Skia, Web Canvas2D, Android Views & Jetpack Compose, Flutter, Windows Direct2D, GTK4, Qt 6,
+and TUI.
 
-Increment `burst_seq` to trigger a one-shot burst, or switch to continuous emission with `ParticleSpec::sparkles().stream(24.0)`. `ParticleEmitter` defaults to `PointerEvents::None` so interactive controls underneath stay clickable during active bursts.
+## License
 
-See [docs/getting-started.mdx](docs/getting-started.mdx) for presets, reduced-motion handling, and platform details.
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

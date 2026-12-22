@@ -557,3 +557,40 @@ pub fn edit_progress_history_jsonl(
         edits_existing: true,
     }))
 }
+
+const MODULES_DOCS_META_REL: &str = "docs/content/modules/_meta.toml";
+
+/// Registers a scaffolded module in `docs/content/modules/_meta.toml` so it appears in the
+/// sidebar and satisfies `[INV:ui-showcase-and-docs-parity]` out of the box.
+pub fn edit_modules_docs_meta(
+    repo_root: &Path,
+    name: &CapName,
+    req: &ModuleRequest,
+) -> Result<PlannedFile, ScaffoldError> {
+    let text = read(repo_root, MODULES_DOCS_META_REL)?;
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let key_prefix = format!("{} =", name.kebab);
+    if !lines.iter().any(|l| l.trim_start().starts_with(&key_prefix)) {
+        let entry = format!("{} = {{ title = \"{}\" }}", name.kebab, name.pascal);
+        let next_sep = if req.direct_spec { "sep_data =" } else { "sep_media =" };
+        if let Some(sep_idx) = lines.iter().position(|l| l.trim_start().starts_with(next_sep)) {
+            let insert_at = if sep_idx > 0 && lines[sep_idx - 1].trim().is_empty() {
+                sep_idx - 1
+            } else {
+                sep_idx
+            };
+            lines.insert(insert_at, entry);
+        } else {
+            lines.push(entry);
+        }
+    }
+    let mut content = lines.join("\n");
+    if text.ends_with('\n') {
+        content.push('\n');
+    }
+    Ok(PlannedFile {
+        rel: MODULES_DOCS_META_REL.into(),
+        content,
+        edits_existing: true,
+    })
+}

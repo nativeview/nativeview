@@ -1,0 +1,293 @@
+---
+title: "Particles"
+description: "Declarative particle emitter primitive (nv.particles) with presets, deterministic zero-allocation simulation, CAEmitterLayer on Apple, and 0 Hz idle across all hosts."
+order: 0
+---
+
+# Particles (`nativeview-particles`)
+
+`nativeview-particles` provides a declarative particle emitter table (`nv.particles`), fluent `ParticleSpec` presets (`confetti`, `sparkles`, `celebration_burst`, `coin_burst`), a deterministic fixed-capacity `ParticlePool`, and a pass-through `ParticleEmitter` overlay component (`PointerEvents::None` by default). Apple hosts render via native `CAEmitterLayer` + `CAEmitterCell`, while Skia, Web, Android, Compose, Flutter, Direct2D, GTK4, Qt 6, and TUI share the deterministic particle pool and return to 0 Hz when bursts finish.
+
+Use `nativeview-particles` for celebration confetti, coin fountains, reward sparkles, and subtle ambient streams. For authored vector keyframe animations, see [Lottie](/modules/lottie); for GPU fragment effects, see [Shader](/modules/shader); for spring and transition animations on layout nodes, see [Motion](/modules/motion).
+
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-particles` is a UI component crate (`nv.particles`), not a callable Direct-FFI service SDK (`<Name>Client`). Foreign-language apps render `nv.particles` by embedding a Native View surface with the standard host pack (or the module's host leaf) or exporting a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export`.
+</Callout>
+
+## Quickstart
+
+Configure a burst emitter and mount `nv.particles` in your target language:
+
+<LangTabs>
+
+```rust
+use nativeview_particles::{
+    read_particle_config, ParticlePool, ParticleShape, ParticleSpec, TickDemand,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+
+    ParticleSpec::confetti()
+        .count(64)
+        .burst_seq(1)
+        .apply_to(&mut tx, node);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let cfg = read_particle_config(&store, node).expect("particles row");
+    assert_eq!(cfg.shape, ParticleShape::Confetti);
+    assert_eq!(cfg.burst_seq, 1);
+
+    let mut pool = ParticlePool::with_salt(1);
+    assert!(pool.sync_config(&cfg, 320.0, 240.0));
+    assert_eq!(pool.active_count(), 64);
+    assert_eq!(pool.tick_demand(), TickDemand::NextFrame);
+}
+```
+
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Standard pack already registers `NvParticlesOverlayComponent()` (backed by `CAEmitterLayer`).
+// For a standalone leaf, import `NativeViewParticlesSwiftUI` and register:
+// registry.register(NvParticlesOverlayComponent())
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Standard pack registers both Compose and Views leaves automatically.
+// Individual leaves:
+//   NvComposeComponentRegistry().register(
+//       io.github.nativeview.modules.particles.compose.NvParticlesComposeComponent()
+//   )
+//   NvAndroidComponentRegistry().register(
+//       io.github.nativeview.modules.particles.NvParticlesAndroidComponent()
+//   )
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (standard pack or individual leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Standard pack includes `NvParticlesTablePainter()`.
+// Individual leaf: `package:nativeview_particles_flutter/nativeview_particles_flutter.dart`.
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  overlays: standardFlutterOverlays(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/particles/gtk/paint_component.hpp>      // nv::particles_gtk::make_particles_paint_component()
+// #include <nv/particles/qt/paint_component.hpp>    // nv::particles_qt::make_particles_paint_component()
+// #include <nv/particles/windows/paint_component.hpp> // nv::particles_windows::make_particles_paint_component()
+
+void register_particles(nv::gtk::NvGtkHost& host) {
+  host.register_paint_component(nv::particles_gtk::make_particles_paint_component());
+}
+```
+
+```typescript title="TypeScript (Web & React Native embedded surface)"
+// `nativeview-particles` has no standalone TS wrapper package.
+// Mount the Rust surface packaged via `nv build --target web-pkg` (@nativeview/web)
+// or `--target rn-pkg` (@nativeview/rn), or exported via `cargo nv codegen export --target web,rn`.
+// Web renders a `pointer-events: none` DPR-scaled `<canvas data-nv-decoration>` overlay when
+// `ParticlesWebSystem` is registered.
+export {};
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+Add `nativeview-particles` to `Cargo.toml` (enable `features = ["view"]` for `ParticleEmitter` and `NodeParticlesExt`):
+
+```toml
+[dependencies]
+nativeview-particles = { version = "0.1", features = ["view"] }
+nativeview-store = "0.1"
+```
+
+</LangOnly>
+
+## Presets & Capabilities
+
+- **Built-in presets**:
+  - `ParticleSpec::confetti()` — tumbling rectangular confetti ribbons launched upward from a horizontal line with gravity and air drag.
+  - `ParticleSpec::sparkles()` — four-point sparkles gently drifting across a circular region.
+  - `ParticleSpec::celebration_burst()` — 360-degree star burst from the center point.
+  - `ParticleSpec::coin_burst()` — gold discs arcing upward under heavier gravity.
+- **Shapes & spawn geometry**: `ParticleShape` (`Confetti`, `Circle`, `Star`, `Sparkle`, `Ring`), `EmitterShape` (`Point`, `Line`, `Rect`, `Circle`), normalized `(origin_x, origin_y)`, and up to 6 inline RGBA palette colors (`ParticlePalette`).
+- **One-shot bursts & continuous streams**: `EmissionMode::Burst` fires whenever `burst_seq` increments (`> 0`); `EmissionMode::Stream` emits continuously at `birth_rate` particles per second.
+- **Reduced motion & 0 Hz idle power**: `PARTICLE_FLAG_REDUCED_MOTION` (and OS/browser reduced-motion preferences) caps burst counts and substitutes gentle stationary sparkles. Once burst particles expire, `ParticlePool::tick_demand()` returns `TickDemand::Idle` and hosts stop scheduling frame ticks.
+
+<LangOnly lang="rust">
+
+## `Particles` Table & Custom Emitters
+
+Customize physics, spawn geometry, mode, and palette using fluent `ParticleSpec` builders:
+
+```rust
+use nativeview_abi::ColorRgba;
+use nativeview_particles::{EmissionMode, EmitterShape, ParticleShape, ParticleSpec};
+
+fn main() {
+    let custom = ParticleSpec::confetti()
+        .shape(ParticleShape::Star)
+        .emitter_shape(EmitterShape::Rect)
+        .mode(EmissionMode::Stream)
+        .birth_rate(20.0)
+        .lifetime_ms(1400)
+        .velocity(280.0)
+        .gravity(320.0)
+        .drag(1.1)
+        .spin_speed(200.0)
+        .scale(1.1)
+        .clip_to_bounds(true)
+        .colors(&[
+            ColorRgba::rgb(250, 204, 21),
+            ColorRgba::rgb(56, 189, 248),
+            ColorRgba::rgb(244, 63, 94),
+        ]);
+
+    let cfg = custom.to_config();
+    assert_eq!(cfg.shape, ParticleShape::Star);
+    assert_eq!(cfg.mode, EmissionMode::Stream);
+    assert_eq!(cfg.palette.len, 3);
+    assert!(cfg.clip_to_bounds());
+}
+```
+
+### `view!` Integration (`ParticleEmitter` & `NodeParticlesExt`)
+
+With `features = ["view"]`, mount `ParticleEmitter` over a container and increment a `burst_seq` signal on user interaction. `ParticleEmitter` defaults to `PointerEvents::None` so taps and clicks pass through to controls underneath:
+
+```rust,ignore
+use nativeview_abi::Dimension;
+use nativeview_particles::{ParticleEmitter, ParticleSpec};
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_ui::{Button, ButtonVariant};
+use nativeview_view::{view, View};
+
+pub fn CelebrationStage() -> impl View {
+    let burst_seq = LocalSignal::new(0u32);
+
+    view! {
+        Node(style: TypedStyle::new().position_relative().width_pct(100.0).height_px(220.0)) {
+            Button(
+                variant: ButtonVariant::Primary,
+                on_press: move |()| burst_seq.set(burst_seq.get().saturating_add(1)),
+            ) {
+                Text("Celebrate")
+            }
+            ParticleEmitter(
+                spec: ParticleSpec::confetti(),
+                burst_seq: move || burst_seq.get(),
+                style: Some(
+                    TypedStyle::new()
+                        .position_absolute()
+                        .inset_top(Dimension::Points(0.0))
+                        .inset_right(Dimension::Points(0.0))
+                        .inset_bottom(Dimension::Points(0.0))
+                        .inset_left(Dimension::Points(0.0)),
+                ),
+            )
+        }
+    }
+}
+```
+
+### Host Registration (Skia, Web, TUI)
+
+When wiring a custom Rust host registry directly, register the matching leaf system:
+
+```rust,ignore
+#[cfg(target_arch = "wasm32")]
+fn register_web(registry: &mut nativeview_backend_web::WebTableRegistry) {
+    registry.register(nativeview_particles_web::ParticlesWebSystem::new());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn register_skia(registry: &mut nativeview_backend_skia::SkiaTableRegistry) {
+    registry.register(nativeview_particles_skia::ParticlesSkiaSystem::new());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn register_tui(registry: &mut nativeview_backend_tui::TuiTableRegistry) {
+    nativeview_particles_tui::register_on_registry(registry);
+}
+```
+
+</LangOnly>
+
+## Supported Platforms
+
+| Platform / Host | Leaf Package / Target | Rendering & Scheduling |
+| :--- | :--- | :--- |
+| **macOS & iOS (AppKit / UIKit)** | `NativeViewParticlesApple` (`nv::particles::apple::make_particles_table_plugin`, `NvAppleParticlesView`) | Native `CAEmitterLayer` + `CAEmitterCell` (`birthRate = 0` at rest). |
+| **Apple (SwiftUI)** | `NativeViewParticlesSwiftUI` (`NvParticlesOverlayComponent`) | Included in `NativeViewStandardSwift`; overlay view backed by `CAEmitterLayer`. |
+| **Skia Desktop** | `nativeview-particles-skia` (`ParticlesSkiaSystem`) | `SkiaPaintPhase::Foreground` with `CoalescedWake` on-demand redraws. |
+| **Web** | `nativeview-particles-web` (`ParticlesWebSystem`) | `pointer-events: none` DPR-scaled `<canvas data-nv-decoration>` overlay, on-demand `rAF`, `prefers-reduced-motion`. |
+| **Android (Views)** | `io.github.nativeview.modules.particles` (`NvParticlesAndroidComponent`, `NvParticlesView`) | Shared JVM `ParticlePool` rendered to `Canvas`. |
+| **Android (Compose)** | `io.github.nativeview.modules.particles.compose` (`NvParticlesComposeComponent`) | Included in `NvStandardAndroidComponents`; `withFrameNanos` on-demand ticking. |
+| **Flutter / Dart** | `nativeview_particles_dart` + `nativeview_particles_flutter` (`NvParticlesTablePainter`) | Included in `standardFlutterTablePainters()`; typed-data `ParticlePool` + `SchedulerBinding`. |
+| **Windows (Direct2D)** | `nv::particles_windows` (`make_particles_paint_component`) | Shared C++20 `ParticlePool` rendered via Direct2D. |
+| **Linux (GTK4)** | `nv::particles_gtk` (`make_particles_paint_component`) | Shared C++20 `ParticlePool` rendered via `GtkSnapshot` / Cairo. |
+| **Desktop (Qt 6)** | `nv::particles_qt` (`make_particles_paint_component`) | Shared C++20 `ParticlePool` rendered via `QPainter` (Qt Widgets & Qt Quick). |
+| **Terminal (TUI)** | `nativeview-particles-tui` (`ParticlesTuiSystem`) | Unicode/Braille confetti and sparkle cells on `TuiBackend`. |
+| **Headless / Tests** | `nativeview-particles` | Deterministic `ParticlePool` and `NodeStore` roundtrips in `cargo test`. |
+
+<LangOnly lang="rust">
+
+## Testing
+
+`ParticlePool` is deterministic for a given salt and time step, so burst expiry, reduced motion, and 0 Hz idle transitions can be verified directly in `cargo test`:
+
+```rust
+use nativeview_particles::{ParticlePool, ParticleShape, ParticleSpec, TickDemand};
+
+fn main() {
+    let cfg = ParticleSpec::confetti()
+        .count(40)
+        .lifetime_ms(400)
+        .reduced_motion(true)
+        .burst_seq(1)
+        .to_config();
+
+    let mut pool = ParticlePool::with_salt(7);
+    pool.sync_config(&cfg, 300.0, 200.0);
+    assert!(pool.active_count() <= 24);
+    assert!(pool.particles().iter().all(|p| p.shape == ParticleShape::Sparkle));
+
+    for _ in 0..80 {
+        pool.step(&cfg, 1.0 / 60.0, 300.0, 200.0);
+    }
+    assert_eq!(pool.active_count(), 0);
+    assert_eq!(pool.tick_demand(), TickDemand::Idle);
+}
+```
+
+</LangOnly>
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/particles/getting-started"
+    description="Mount one-shot celebration overlays, customize presets and palettes, handle reduced motion, and wire every platform host."
+  />
+</Cards>
