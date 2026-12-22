@@ -332,3 +332,104 @@ fn nested_scoped_theme_mounts_const_packed_with_inner_palette_on_frame_one() {
         "reactive ConstPacked text inside nested ScopedTheme must write inner palette on frame 1"
     );
 }
+
+#[test]
+fn nested_scoped_theme_binds_palette_through_anchored_view_siblings_and_show() {
+    use nativeview_view::{view, AnchoredView};
+
+    let theme_h: Rc<RefCell<Option<LocalSignal<ThemeValues>>>> = Rc::new(RefCell::new(None));
+    let show_h: Rc<RefCell<Option<LocalSignal<bool>>>> = Rc::new(RefCell::new(None));
+    let th = Rc::clone(&theme_h);
+    let sh = Rc::clone(&show_h);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let inner_theme = LocalSignal::new(ThemeValues::light());
+        let show_extra = LocalSignal::new(false);
+        *th.borrow_mut() = Some(inner_theme);
+        *sh.borrow_mut() = Some(show_extra);
+
+        let explicit_anchored = ScopedTheme::new(inner_theme)
+            .theme_id("explicit-anchor")
+            .child(AnchoredView::new(
+                0xDEAD_BEEF,
+                Node::new()
+                    .test_id("explicit-anchored-child")
+                    .class(tw!("bg-background text-foreground")),
+            ));
+
+        let macro_tree = view! {
+            Node(test_id: "outer", class: "bg-background") {
+                ScopedTheme(theme: inner_theme, theme_id: "anchored-preview") {
+                    Node(test_id: "anchored-child", class: "bg-background text-foreground")
+                    Node(test_id: "sibling-child", class: "bg-card text-card-foreground")
+                    if show_extra.get() {
+                        Node(test_id: "show-child", class: "bg-primary text-primary-foreground")
+                    }
+                }
+            }
+        };
+
+        ScopedTheme::new(ThemeValues::light()).child((macro_tree, explicit_anchored))
+    });
+
+    surface.reconcile(FrameId(1));
+    let explicit = surface
+        .store()
+        .find_by_test_id("explicit-anchored-child")
+        .expect("explicit-anchored");
+    let anchored = surface.store().find_by_test_id("anchored-child").expect("anchored");
+    let sibling = surface.store().find_by_test_id("sibling-child").expect("sibling");
+    assert_eq!(
+        surface.store().tokens().node_theme_attr(explicit),
+        Some("explicit-anchor"),
+        "explicit AnchoredView inside nested ScopedTheme must not swallow token palette binding"
+    );
+    assert_eq!(
+        surface.store().tokens().node_theme_attr(anchored),
+        Some("anchored-preview"),
+        "view! macro AnchoredView inside nested ScopedTheme must not swallow token palette binding"
+    );
+    assert_eq!(
+        surface.store().tokens().node_theme_attr(sibling),
+        Some("anchored-preview"),
+        "every direct sibling root inside nested ScopedTheme must bind the scoped palette"
+    );
+
+    // Flip inner ScopedTheme to Dark AND toggle Show(true) dynamically.
+    let inner_sig = theme_h.borrow().expect("inner_theme");
+    let show_sig = show_h.borrow().expect("show_extra");
+    let dark = ThemeValues::dark();
+    surface.run_in_runtime(|| {
+        inner_sig.set(dark.clone());
+        show_sig.set(true);
+    });
+    let changes = surface.reconcile(FrameId(2));
+    assert!(changes.tokens_changed);
+
+    let show_child = surface.store().find_by_test_id("show-child").expect("show-child");
+    assert_eq!(
+        surface.store().tokens().node_theme_attr(show_child),
+        Some("anchored-preview"),
+        "dynamic Show branch directly inside ScopedTheme must bind the scoped palette"
+    );
+    for (name, id, slot) in [
+        ("explicit", explicit, SemanticColor::Background),
+        ("anchored", anchored, SemanticColor::Background),
+        ("sibling", sibling, SemanticColor::Card),
+        ("show", show_child, SemanticColor::Primary),
+    ] {
+        let b = surface.store().semantic_color_bindings(id).expect(name);
+        assert_eq!(
+            surface.store().resolve_semantic_color(id, b.background),
+            Some(dark.color(slot)),
+            "{name} must resolve updated Dark palette through nested ScopedTheme"
+        );
+    }
+    // Outer remains Light.
+    let outer = surface.store().find_by_test_id("outer").expect("outer");
+    let outer_b = surface.store().semantic_color_bindings(outer).expect("outer bindings");
+    assert_eq!(
+        surface.store().resolve_semantic_color(outer, outer_b.background),
+        Some(ThemeValues::light().color(SemanticColor::Background))
+    );
+}

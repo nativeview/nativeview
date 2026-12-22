@@ -102,6 +102,7 @@ where
             }
             reactive_when => {
                 let parent = target.parent();
+                let palette = target.token_palette();
                 let group = target.push_group(cx);
                 let parent_scope = current_scope_id();
                 let view_fn = self.view;
@@ -129,7 +130,7 @@ where
                             };
                             branch_scope = Some(child_scope);
                             in_scope(child_scope, || {
-                                let mut sub = ChildTarget::region(parent, group);
+                                let mut sub = ChildTarget::region_with_palette(parent, group, palette);
                                 if next {
                                     (view_fn)().mount(cx, &mut sub);
                                 } else if let Some(ref fb) = fb_fn {
@@ -175,6 +176,7 @@ impl<T: PartialEq + Clone + 'static, V: View + 'static, F: Fn(&T) -> V + 'static
             Prop::Static(val) => (self.render)(&val).mount(cx, target),
             reactive_val => {
                 let parent = target.parent();
+                let palette = target.token_palette();
                 let group = target.push_group(cx);
                 let parent_scope = current_scope_id();
                 let render = self.render;
@@ -203,7 +205,7 @@ impl<T: PartialEq + Clone + 'static, V: View + 'static, F: Fn(&T) -> V + 'static
                             };
                             branch_scope = Some(child_scope);
                             in_scope(child_scope, || {
-                                let mut sub = ChildTarget::region(parent, group);
+                                let mut sub = ChildTarget::region_with_palette(parent, group, palette);
                                 (render)(&next_val).mount(cx, &mut sub);
                             });
                         });
@@ -249,6 +251,7 @@ impl<V: View + 'static, F: FnMut() -> BranchUpdate<V> + 'static> MatchSwitch<F, 
 impl<V: View + 'static, F: FnMut() -> BranchUpdate<V> + 'static> View for MatchSwitch<F, V> {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         let parent = target.parent();
+        let palette = target.token_palette();
         let group = target.push_group(cx);
         let parent_scope = current_scope_id();
         let mut eval = self.eval;
@@ -270,7 +273,7 @@ impl<V: View + 'static, F: FnMut() -> BranchUpdate<V> + 'static> View for MatchS
                     };
                     branch_scope = Some(child_scope);
                     in_scope(child_scope, || {
-                        let mut sub = ChildTarget::region(parent, group);
+                        let mut sub = ChildTarget::region_with_palette(parent, group, palette);
                         next_view.mount(cx, &mut sub);
                     });
                 });
@@ -360,6 +363,7 @@ impl<V: View + 'static, FV: View + 'static, FB: Fn() -> FV + 'static> View
 {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         let parent = target.parent();
+        let palette = target.token_palette();
         let parent_scope = current_scope_id();
         let Some(boundary_scope) = create_child_scope(parent_scope) else {
             return;
@@ -400,7 +404,8 @@ impl<V: View + 'static, FV: View + 'static, FB: Fn() -> FV + 'static> View
                             if let Some(fb_scope) = create_child_scope(boundary_scope) {
                                 fallback_scope = Some(fb_scope);
                                 in_scope(fb_scope, || {
-                                    let mut sub = ChildTarget::region(parent, fallback_branch);
+                                    let mut sub =
+                                        ChildTarget::region_with_palette(parent, fallback_branch, palette);
                                     (fallback_fn)().mount(cx, &mut sub);
                                 });
                             }
@@ -474,6 +479,7 @@ impl ErrorBoundary {
 impl View for ErrorBoundary {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         let parent = target.parent();
+        let palette = target.token_palette();
         let group = target.push_group(cx);
         let parent_scope = current_scope_id();
         let Some(boundary_scope) = create_child_scope(parent_scope) else {
@@ -515,7 +521,7 @@ impl View for ErrorBoundary {
                     *child_scope = Some(fb_scope);
                     *showing_fallback = true;
                     in_scope(fb_scope, || {
-                        let mut sub = ChildTarget::region(parent, group);
+                        let mut sub = ChildTarget::region_with_palette(parent, group, palette);
                         (fallback_fn)(report, reset_handle.clone()).mount(cx, &mut sub);
                     });
                 }
@@ -552,7 +558,7 @@ impl View for ErrorBoundary {
                         child_scope = Some(cs);
                         let mount_outcome = catch_boundary_panic(|| {
                             in_scope(cs, || {
-                                let mut sub = ChildTarget::region(parent, group);
+                                let mut sub = ChildTarget::region_with_palette(parent, group, palette);
                                 (children_fn)().mount(cx, &mut sub);
                             });
                         });

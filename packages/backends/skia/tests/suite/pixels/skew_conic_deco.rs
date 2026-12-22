@@ -205,4 +205,35 @@ fn text_decoration_styles_paint_distinct_underlines() {
     assert_ne!(solid, dashed, "Dashed must differ from Solid");
     assert_ne!(solid, wavy, "Wavy must differ from Solid");
     assert_ne!(dotted, dashed, "Dotted must differ from Dashed");
+
+    // Verify `Wavy` actually oscillates vertically across x-columns in the underline band
+    // (not a flat straight bar): compute per-column vertical luminance centroid below baseline.
+    let underline_band = |px: &[u32]| -> (f32, f32) {
+        let mut min_y = f32::INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for x in 10..90usize {
+            let mut sum_w = 0.0f32;
+            let mut sum_wy = 0.0f32;
+            for y in 26..42usize {
+                let p = px[y * 200 + x];
+                let r = (p & 0xFF) as f32;
+                if r > 20.0 {
+                    sum_w += r;
+                    sum_wy += r * y as f32;
+                }
+            }
+            if sum_w > 0.0 {
+                let cy = sum_wy / sum_w;
+                min_y = min_y.min(cy);
+                max_y = max_y.max(cy);
+            }
+        }
+        (min_y, max_y)
+    };
+    let (s_min, s_max) = underline_band(&solid);
+    let (w_min, w_max) = underline_band(&wavy);
+    assert!(
+        (w_max - w_min) > (s_max - s_min) + 1.5,
+        "Wavy underline must oscillate vertically by >1.5px vs Solid: wavy=({w_min:.2}..{w_max:.2}), solid=({s_min:.2}..{s_max:.2})"
+    );
 }

@@ -483,15 +483,11 @@ impl View for ScopedTheme {
             && parent_scope.is_some()
             && let Some(pid) = palette_id
         {
-            let mut scope_anchor = None;
-            target.with_anchor_capture(&mut scope_anchor, |sub| {
+            target.with_token_palette(pid, |sub| {
                 in_scope(child_scope, || {
                     self.children.mount(cx, sub);
                 });
             });
-            if let Some(anchor) = scope_anchor {
-                cx.tx.bind_node_token_palette(anchor, pid);
-            }
         } else {
             in_scope(child_scope, || {
                 self.children.mount(cx, target);

@@ -183,12 +183,23 @@ pub(crate) fn paint_paragraph_cached(
         paints.text.set_color(to_skia_color(*color));
         canvas.draw_text_blob(blob, (rect.x, rect.y), &paints.text);
     }
-    draw_decor_strokes(canvas, rect, &cached.decor_rects, &mut paints.fill);
     for &r in &cached.focus_rects {
         let dst = LayoutRect { x: rect.x + r.x, y: rect.y + r.y, width: r.width, height: r.height };
         draw_border_rrect(canvas, &mut paints.fill, dst, 2.0, 1.5, FOCUS_RING_COLOR);
     }
     canvas.restore();
+    // Draw text decorations with horizontal box clipping and a small vertical ink-overflow margin
+    // so wavy/double underlines on the last line of tight single-line text boxes are not sliced.
+    if !cached.decor_rects.is_empty() {
+        canvas.save();
+        canvas.clip_rect(
+            Rect::from_xywh(rect.x, rect.y - 4.0, rect.width, rect.height + 8.0),
+            ClipOp::Intersect,
+            true,
+        );
+        draw_decor_strokes(canvas, rect, &cached.decor_rects, &mut paints.fill);
+        canvas.restore();
+    }
 }
 
 fn draw_decor_strokes(
@@ -242,9 +253,11 @@ fn draw_decor_strokes(
                 paint.set_style(PaintStyle::Fill);
             }
             TextDecorationStyle::Wavy => {
+                // Quadratic Bézier peaks at `0.5 * ctrl_amp`; use `ctrl_amp = 2.0 * peak` so even
+                // 1x-density 12px text renders a clear sinusoidal wave (~1.6px crest, ~7px period).
                 let cy = y + h * 0.5;
-                let amp = (h * 1.1).max(1.3);
-                let step = (h * 2.6).max(3.2);
+                let ctrl_amp = (h * 3.0).max(3.2);
+                let step = (h * 3.0).max(3.5);
                 let mut pb = PathBuilder::new();
                 pb.move_to((x, cy));
                 let mut cx = x;
@@ -253,12 +266,12 @@ fn draw_decor_strokes(
                     let nx = (cx + step).min(x + w);
                     let frac = (nx - cx) / step;
                     let mid = (cx + nx) * 0.5;
-                    pb.quad_to((mid, cy + dir * amp * frac), (nx, cy));
+                    pb.quad_to((mid, cy + dir * ctrl_amp * frac), (nx, cy));
                     cx = nx;
                     dir = -dir;
                 }
                 paint.set_style(PaintStyle::Stroke);
-                paint.set_stroke_width(h);
+                paint.set_stroke_width((h * 0.95).max(1.0));
                 paint.set_stroke_cap(PaintCap::Round);
                 paint.set_path_effect(None);
                 canvas.draw_path(&pb.detach(), paint);

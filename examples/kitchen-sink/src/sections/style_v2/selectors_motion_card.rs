@@ -45,7 +45,7 @@ pub fn SelectorsMotionCard(pseudo: Prop<bool>) -> impl View {
                 Node(
                     test_id: "ks-style-v2-group-row",
                     with: sections::focusable_mod(),
-                    class: "group/row w-full flex-row flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg bg-surface border border-border cursor-pointer md:hover:bg-subtle @md/card:hover:border-primary hover:px-6 hover:bg-primary/80 hover:transition-all duration-300 motion-reduce:transition-none",
+                    class: "group/row w-full flex-row flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg bg-surface border border-border cursor-pointer hover:bg-subtle md:hover:bg-primary/80 @md/card:hover:border-primary hover:px-6 hover:transition-all duration-300 motion-reduce:transition-none",
                 ) {
                     Node(class: "flex-col gap-0.5 min-w-0") {
                         Text(
@@ -86,21 +86,21 @@ pub fn SelectorsMotionCard(pseudo: Prop<bool>) -> impl View {
                                         AriaTriState::False
                                     })
                                 }),
-                            class: "peer/chk flex-row items-center gap-2 px-3 py-1.5 rounded-md bg-subtle border border-border cursor-pointer checked:bg-primary checked:border-primary transition-colors duration-150",
+                            class: "peer/chk flex-row items-center gap-2 px-3 py-1.5 rounded-md bg-subtle border border-border text-foreground cursor-pointer checked:bg-primary checked:border-primary checked:text-primary-foreground transition-colors duration-150",
                             on_press: move |_| peer_checked.set(!peer_checked.peek()),
                         ) {
                             Text(
                                 move || if peer_checked.get() { "[x] peer/chk Checked" } else { "[ ] Check peer/chk" },
-                                class: "text-xs font-semibold text-foreground",
+                                class: "text-xs font-semibold",
                             )
                         }
                         Node(
                             test_id: "ks-style-v2-peer-target",
-                            class: "px-2.5 py-1 rounded-md bg-subtle border border-border peer-checked/chk:bg-primary peer-checked/chk:border-primary transition-colors duration-150",
+                            class: "px-2.5 py-1 rounded-md bg-subtle border border-border text-muted-foreground peer-checked/chk:bg-primary peer-checked/chk:border-primary peer-checked/chk:text-primary-foreground transition-colors duration-150",
                         ) {
                             Text(
                                 "peer-checked/chk target",
-                                class: "text-xs font-medium text-muted-foreground peer-checked/chk:text-primary-foreground",
+                                class: "text-xs font-medium",
                             )
                         }
                     }

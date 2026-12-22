@@ -6,7 +6,7 @@ use nativeview_abi::{ColorRgba, Polarity};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::{ChannelOp, ColorRef, SemanticColor, TypedStyle};
 use nativeview_ui::{
-    Accent, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Skin, TenantBrand, ThemeConfig,
+    Accent, Button, ButtonSize, ButtonVariant, Skin, TenantBrand, ThemeConfig,
 };
 use nativeview_view::{component, view, Prop, ScopedTheme, View};
 
@@ -176,7 +176,9 @@ pub fn ThemingCard(pseudo: Prop<bool>) -> impl View {
                             test_id: "ks-style-v2-theme-summary",
                             class: "text-sm font-semibold text-foreground",
                         )
-                        Badge(label: "ScopedTheme", variant: BadgeVariant::Neutral)
+                        Node(class: "px-2 py-0.5 rounded-full bg-subtle border border-border") {
+                            Text("ScopedTheme", class: "text-xs font-medium text-foreground")
+                        }
                     }
 
                     // Animated cards proving switch-frame snap (duration-300 suppressed on theme flip, live on hover)
@@ -185,7 +187,10 @@ pub fn ThemingCard(pseudo: Prop<bool>) -> impl View {
                             class: "flex-col gap-1 p-3 rounded-lg bg-card border border-border hover:bg-primary/15 hover:border-primary transition-colors duration-300",
                         ) {
                             Text("Primary Action", class: "text-xs font-semibold text-card-foreground")
-                            Node(class: "mt-1 px-2.5 py-1 rounded-md bg-primary self-start") {
+                            Node(
+                                test_id: "ks-style-v2-theme-btn",
+                                class: "mt-1 px-2.5 py-1 rounded-md bg-primary self-start",
+                            ) {
                                 Text("Button", class: "text-xs font-semibold text-primary-foreground")
                             }
                         }

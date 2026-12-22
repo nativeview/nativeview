@@ -25,10 +25,10 @@ pub fn LayoutGridCard(pseudo: Prop<bool>) -> impl View {
             Node(class: "w-full flex-col gap-2") {
                 Node(
                     test_id: "ks-style-v2-calc-bar",
-                    class: "w-[calc(100%-24px)] h-[clamp(32px,4vh,44px)] flex-row items-center justify-between px-3 rounded-md bg-primary/15 border border-primary",
+                    class: "w-[calc(100%-24px)] min-h-[clamp(32px,4vh,44px)] flex-row flex-wrap items-center justify-between gap-x-2 gap-y-0.5 px-3 py-1.5 rounded-md bg-primary/15 border border-primary",
                 ) {
                     Text(
-                        "w-[calc(100%-24px)] · h-[clamp(32px,4vh,44px)]",
+                        "w-[calc(100%-24px)] · min-h-[clamp(32px,4vh,44px)]",
                         class: "text-xs font-mono font-semibold text-foreground",
                     )
                     Text("24px inset", class: "text-xs text-muted-foreground")
