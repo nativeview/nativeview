@@ -113,7 +113,7 @@ pub use inspector::{
     compute_stacking_reasons, margin_edge_bands, resolve_fallback_box_edges, ring_bands,
 };
 pub use measure::{
-    HeuristicTextMeasurer, ResolvedStr, ResolvedTextOverflow, ResolvedTextStyle, TextMeasurer,
+    HeuristicTextMeasurer, ResolvedTextOverflow, ResolvedTextStyle, TextMeasurer,
     TextStyle,
 };
 pub use text_inherit::resolve_inherited_text;

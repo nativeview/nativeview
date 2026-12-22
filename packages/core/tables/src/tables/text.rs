@@ -216,9 +216,9 @@ pub struct Typography {
     /// Additional horizontal tracking between glyphs in logical pixels.
     #[effect(measure)]
     pub letter_spacing: f32,
-    /// Comma-separated font family fallback list (`""` = platform UI font).
+    /// Comma-separated font family fallback list (`nv.res.text`; `NONE` / `""` = platform UI font).
     #[effect(measure)]
-    pub font_family: Str,
+    pub font_family: Res<TextRes>,
     /// Optional positive line clamp (`None` = unlimited; `0` is unrepresentable by type).
     /// Inherited: text runs are separate leaf nodes, so a container's clamp must reach them.
     #[effect(measure)]
@@ -284,7 +284,7 @@ pub struct Typography {
 }
 
 const _: () = {
-    assert!(<Typography as nativeview_store::NvTable>::DESC.words() == 15);
+    assert!(<Typography as nativeview_store::NvTable>::DESC.words() == 14);
 };
 
 /// Resolves explicitly set inherited `(font_size, font_weight)` for `id` by walking [`Typography`]

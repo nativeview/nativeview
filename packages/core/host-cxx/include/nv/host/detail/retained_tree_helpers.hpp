@@ -144,7 +144,8 @@ inline const TextStyle& resolve_inherited_style(const SceneReader& scene, const 
 template <class Adapter>
 inline void bind_node_resources(ResourceUsers& users, uint32_t i, Adapter& adapter, const NodeData& node) {
   users.set(i, core_node_resources(node));
-  bind_core_extras(users, i, node.text_style.font_variations, node.text_style.font_features, node.visual.border_shape);
+  bind_core_extras(users, i, node.text_style.font_family_res, node.text_style.font_variations,
+                   node.text_style.font_features, node.visual.border_shape);
   if constexpr (ModuleResourceAdapter<Adapter>) {
     const uint32_t mod = adapter.module_resource(node);
     if (mod != 0u) users.set_extra(i, std::span<const uint32_t>(&mod, 1u), ResourceUsers::kLegacyModuleSlot);

@@ -23,6 +23,7 @@
 #include "../generated/nv_runtime_abi.generated.h"
 #include "../generated/nv_tables.generated.h"
 #include "api.h"
+#include "text_res.hpp"
 #include "xxh64.hpp"
 
 namespace nv::host {
@@ -241,6 +242,7 @@ struct ResolvedParagraphFontSettings {
   NvTextParagraphView view{};
   std::vector<NvTextRun> runs;
   std::vector<NvFontSetting> settings;
+  std::string families;
 };
 
 template <class LookupFn>
@@ -260,13 +262,47 @@ template <class LookupFn>
     len = static_cast<uint16_t>(dec->size());
     for (const FontSetting& a : *dec) out.settings.push_back(NvFontSetting{a.tag_be_u32, a.value});
   };
+  bool any_res_family = false;
+  for (const NvTextRun& r : out.runs) {
+    if (r.font_family != 0u) {
+      any_res_family = true;
+      break;
+    }
+  }
+  const std::string_view orig_families =
+      (para.font_families_slab.ptr != nullptr && para.font_families_slab.len > 0u)
+          ? std::string_view(reinterpret_cast<const char*>(para.font_families_slab.ptr), para.font_families_slab.len)
+          : std::string_view{};
   for (NvTextRun& r : out.runs) {
     pool(r.font_variations, kFontVariationsKind, false, r.font_var_off, r.font_var_len);
     pool(r.font_features, kFontFeaturesKind, true, r.font_feat_off, r.font_feat_len);
+    if (any_res_family) {
+      std::string_view fam;
+      if (r.font_family != 0u) {
+        fam = decode_text_res(lookup_bytes(r.font_family, kTextResKind)).value_or(std::string_view{});
+      } else if (r.font_family_len > 0u && r.font_family_off <= orig_families.size() &&
+                 r.font_family_len <= orig_families.size() - r.font_family_off) {
+        fam = orig_families.substr(r.font_family_off, r.font_family_len);
+      }
+      if (fam.empty()) {
+        r.font_family_off = 0u;
+        r.font_family_len = 0u;
+      } else {
+        r.font_family_off = static_cast<uint32_t>(out.families.size());
+        r.font_family_len = static_cast<uint32_t>(fam.size());
+        out.families.append(fam);
+      }
+    }
   }
   out.view.runs = out.runs.data();
   out.view.font_settings = out.settings.empty() ? nullptr : out.settings.data();
   out.view.font_setting_count = static_cast<uint32_t>(out.settings.size());
+  if (any_res_family) {
+    out.view.font_families_slab = NvStrSlice{
+        out.families.empty() ? nullptr : reinterpret_cast<const uint8_t*>(out.families.data()),
+        out.families.size(),
+    };
+  }
   return out;
 }
 

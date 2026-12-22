@@ -341,7 +341,6 @@ pub(crate) fn lower_utility(
             }
         }
         UtilityDecl::FontWeight(w) => quote! { #target.font_weight(#w) },
-        UtilityDecl::FontFamily(_) if is_patch => target,
         UtilityDecl::FontFamily(f) => match f {
             FontFamilyKind::Sans => {
                 quote! { #target.font_family(::core::clone::Clone::clone(&__nv_theme.font_sans)) }

@@ -118,8 +118,8 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_NODE_ROW_SIZE: usize = 32;
     /// Exact byte size of one `NvFontSetting` record (8 bytes).
     pub const NV_FONT_SETTING_SIZE: usize = 8;
-    /// Exact byte size of one `NvTextRun` record (68 bytes).
-    pub const NV_TEXT_RUN_SIZE: usize = 68;
+    /// Exact byte size of one `NvTextRun` record (72 bytes).
+    pub const NV_TEXT_RUN_SIZE: usize = 72;
     /// Exact byte size of one `NvParagraphSpan` record (40 bytes).
     pub const NV_PARAGRAPH_SPAN_SIZE: usize = 40;
     /// Exact byte size of one `NvOverlayItem` record (32 bytes).

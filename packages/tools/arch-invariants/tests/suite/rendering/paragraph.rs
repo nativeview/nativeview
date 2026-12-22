@@ -78,7 +78,8 @@ fn inline_nodes_create_zero_layout_boxes_and_runs_partition_utf8_text() {
         tx.edit::<TextContent>(p).text("");
         tx.edit::<Accessibility>(a).role(Some(AriaRole::Link));
         tx.edit::<Interaction>(a).cursor(CursorKind::Pointer).focusable(true);
-        tx.edit::<Typography>(a).font_family("monospace");
+        tx.edit::<Typography>(a)
+            .font_family(Some(&nativeview_store::TextRes::from("monospace")));
         tx.edit::<TextContent>(b).text("Café 🚀 مرحبا ");
         tx.edit::<Visual>(hid).visibility(Visibility::Hidden);
         tx.edit::<TextContent>(hid).text("ghost");
@@ -137,7 +138,7 @@ fn assert_runs_partition_paragraph_text(store: &NodeStore, paras: &ParagraphStor
             .as_usize()
             .checked_add(run.font_family_len.as_usize())
             .expect("family range");
-        assert!(fam_end <= slab_len);
+        assert!(fam_end <= view.font_families_slab.len);
         cursor = end;
     }
     assert_eq!(cursor, span.text_len.raw());

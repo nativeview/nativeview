@@ -2,7 +2,7 @@
 /// `nativeview_store::TextRes`), word-identical to Rust:
 /// `[byte_len: u32, zero_padded_utf8_words...]`.
 public enum NvTextRes {
-    public static let kind: Key64 = NvTables.Typography.listMarkerResourceKind
+    public static let kind: Key64 = NvTables.Typography.fontFamilyResourceKind
     public static let maxBytes: Int = Int(nvResTextMaxBytes)
 
     @inline(__always)

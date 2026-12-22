@@ -129,7 +129,7 @@ pub fn resolved_font_family(store: &NodeStore, id: NodeId) -> &str {
         if let Some(typo) = store.try_row::<Typography>(nid)
             && typo.is_font_family_explicit()
         {
-            let fam = typo.font_family().trim();
+            let fam = store.text_res(typo.font_family()).trim();
             if !fam.is_empty() {
                 return fam;
             }

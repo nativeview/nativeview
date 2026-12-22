@@ -377,3 +377,52 @@ fn semantic_colors_shadows_and_text_res_lower_into_patches() {
         .expect("stored text_overflow_token");
     assert_eq!(store.text_res(tok_id), "… more");
 }
+
+#[test]
+fn font_family_utilities_lower_into_state_media_and_container_patches() {
+    use nativeview_store::{NodeId, NodeStore};
+    use nativeview_tables::container::ContainerRules;
+    use nativeview_tables::tables::{Interaction, Responsive, ResponsiveRules, StateRules, Typography};
+
+    let theme = ThemeValues::light();
+    let s = tw!("font-sans hover:font-mono md:font-serif @md:font-mono")
+        .resolve(&theme, &StyleEnv::default());
+    assert_eq!(s.font_family_value(), Some(theme.font_sans.as_ref()));
+
+    let hover = s
+        .state_rules()
+        .iter()
+        .find(|r| r.state == InteractionState::HOVER)
+        .expect("hover rule");
+    assert_eq!(hover.patch.font_family.as_deref(), Some(theme.font_mono.as_ref()));
+
+    let md = &s.responsive_rules()[0];
+    assert_eq!(md.patch.font_family.as_deref(), Some(theme.font_serif.as_ref()));
+
+    let cq = &s.container_rules()[0];
+    assert_eq!(cq.patch.font_family.as_deref(), Some(theme.font_mono.as_ref()));
+
+    let mut store = NodeStore::new();
+    let mut changes = nativeview_store::ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let id = tx.create();
+        tx.set_children(NodeId::ROOT, &[id]);
+        s.apply_to_tx(&mut tx, id);
+        tx.commit_into(&mut changes);
+        id
+    };
+    assert_eq!(store.text_res(store.row::<Typography>(node).font_family()), theme.font_sans.as_ref());
+
+    let sr = store.resource::<StateRules>(store.row::<Interaction>(node).state_rules()).expect("state rules");
+    let (_, hp) = sr.iter().next().expect("hover patch");
+    assert_eq!(store.text_res(hp.get_res_id(Typography::FONT_FAMILY).expect("hover ff")), theme.font_mono.as_ref());
+
+    let rr = store.resource::<ResponsiveRules>(store.row::<Responsive>(node).rules()).expect("media rules");
+    let (_, mp) = rr.iter().next().expect("md patch");
+    assert_eq!(store.text_res(mp.get_res_id(Typography::FONT_FAMILY).expect("md ff")), theme.font_serif.as_ref());
+
+    let cr = store.resource::<ContainerRules>(store.row::<Responsive>(node).container_rules()).expect("container rules");
+    let (_, cp) = cr.iter().next().expect("@md patch");
+    assert_eq!(store.text_res(cp.get_res_id(Typography::FONT_FAMILY).expect("@md ff")), theme.font_mono.as_ref());
+}

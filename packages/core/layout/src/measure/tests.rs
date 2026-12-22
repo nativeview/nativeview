@@ -82,12 +82,15 @@ fn resolution_sanitizes_line_height_and_hashes_the_family() {
     let mut store = NodeStore::new();
     let mut tx = store.tx();
     let [parent, nan, negative, family] = [(); 4].map(|_| tx.create());
-    tx.edit::<Typography>(parent).line_height(Length::points(18.0)).font_family("Inter");
+    tx.edit::<Typography>(parent)
+        .line_height(Length::points(18.0))
+        .font_family(Some(&nativeview_store::TextRes::from("Inter")));
     // Raw `NaN` points bits (tag `00`): no constructor produces them, a wire frame can.
     tx.edit::<Typography>(nan)
         .line_height(Length(f32::NAN.to_bits() & !0b11));
     tx.edit::<Typography>(negative).line_height(Length::points(-4.0));
-    tx.edit::<Typography>(family).font_family("Arial");
+    tx.edit::<Typography>(family)
+        .font_family(Some(&nativeview_store::TextRes::from("Arial")));
     tx.commit_into(&mut nativeview_store::ChangeSet::default());
     let p = resolve_inherited_text(&store, parent, ResolvedTextStyle::default());
     for child in [nan, negative] {
@@ -96,9 +99,9 @@ fn resolution_sanitizes_line_height_and_hashes_the_family() {
         assert!(r.measure_eq(&r), "bitwise float equality is reflexive");
     }
     let inter = p.font_family;
-    assert_eq!(inter.hash, xxh64(b"Inter", 0));
+    assert_eq!(store.text_res(inter), "Inter");
     let arial = resolve_inherited_text(&store, family, p);
     assert!(!arial.measure_eq(&p), "same-length families differ by content");
     assert!(arial.measure_eq(&TextStyle { color: Rgba::WHITE, ..arial }), "color is paint-only");
-    assert_eq!(ResolvedTextStyle::default().font_family.hash, 0);
+    assert_eq!(ResolvedTextStyle::default().font_family, nativeview_store::ResourceId::NONE);
 }

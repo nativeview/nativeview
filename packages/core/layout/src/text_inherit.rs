@@ -11,7 +11,7 @@ use nativeview_store::{
 };
 use nativeview_tables::tables::{Typography, VerticalAlign};
 
-use crate::measure::{ResolvedStr, ResolvedTextStyle};
+use crate::measure::ResolvedTextStyle;
 
 /// The explicit `Typography` fields of one cascade step.
 pub(crate) trait TypographyFields {
@@ -137,6 +137,9 @@ pub(crate) fn fold_typography(style: &mut ResolvedTextStyle, src: &impl Typograp
             style.font_size = parent_font_size * VerticalAlign::SCRIPT_FONT_SCALE;
         }
     }
+    if let Some(fam) = src.res(Typography::FONT_FAMILY) {
+        style.font_family = fam;
+    }
     if let Some(fv) = src.res(Typography::FONT_VARIATIONS) {
         style.font_variations = fv;
     }
@@ -164,9 +167,6 @@ pub fn resolve_inherited_text(
     let Some(t) = store.try_row::<Typography>(id) else {
         return parent;
     };
-    if t.is_font_family_explicit() {
-        parent.font_family = ResolvedStr::new(store, t.font_family_span());
-    }
     parent.list.inherit(store, &t);
     parent
 }

@@ -206,11 +206,6 @@ export class SceneReader {
             if (!isBoundaryIn(slab, tOff + cursor)) {
               throw new SceneError('invalidParagraph', `paragraph ${p} run ${k} splits UTF-8 code point`);
             }
-            const ffOff = this.paraRuns.getUint32(rat + RUN.fontFamilyOff, true);
-            const ffLen = this.paraRuns.getUint32(rat + RUN.fontFamilyLen, true);
-            if (ffOff > this.textSlab.length || ffLen > this.textSlab.length - ffOff || !isBoundaryIn(this.textSlab, ffOff) || !isBoundaryIn(this.textSlab, ffOff + ffLen)) {
-              throw new SceneError('invalidParagraph', `paragraph ${p} run ${k} fontFamily [${ffOff}, +${ffLen})`);
-            }
           }
           if (cursor !== tLen) {
             throw new SceneError('invalidParagraph', `paragraph ${p} runs cover ${cursor} of ${tLen} bytes`);
@@ -340,11 +335,6 @@ export class SceneReader {
   runText(slot: number, run: TextRun): string {
     const sp = this.paragraphSpan(slot);
     return this.paragraphSlice(sp, sp.textOff + run.textOff, run.textLen);
-  }
-
-  /** Font-family list of `run` from `textSlab` (empty for default UI font). */
-  runFontFamily(run: TextRun): string {
-    return run.fontFamilyLen === 0 ? '' : this.text(run.fontFamilyOff, run.fontFamilyLen);
   }
 
   generation(index: number): number {

@@ -24,7 +24,7 @@ use crate::css::box_shape::{
 use crate::css::tokens::write_semantic_color_var;
 use super::write_compact_num;
 use super::text::{
-    is_safe_font_family, write_font_style_css, write_line_clamp_css, write_text_decoration_css,
+    write_font_family_css, write_font_style_css, write_line_clamp_css, write_text_decoration_css,
     write_font_settings_css, write_text_overflow_css, write_text_transform_css, write_user_select_css,
     write_vertical_align_css,
 };
@@ -455,14 +455,7 @@ pub(super) fn write_visual_and_typography_css(
             }
         }
         if t.is_font_family_explicit() {
-            let family = t.font_family();
-            if family.trim().is_empty() {
-                out.push_str("font-family:initial;");
-            } else if is_safe_font_family(family) {
-                out.push_str("font-family:");
-                out.push_str(family.trim());
-                out.push(';');
-            }
+            write_font_family_css(store.text_res(t.font_family()), out);
         }
         if t.is_font_style_explicit() {
             write_font_style_css(t.font_style(), out);

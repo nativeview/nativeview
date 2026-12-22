@@ -336,8 +336,7 @@ void test_scene_reader_paragraphs() {
   const std::array<uint32_t, 3> n2p = {NV_PARAGRAPH_NONE, 0u, NV_PARAGRAPH_NONE};
   NvTextRun r0 = nv::host::make_text_run(0u, 3u, 16.0f, 400u);
   r0.node_id = (2u << 24u) | 1u;
-  r0.font_family_off = 0u;
-  r0.font_family_len = 5u;
+  r0.font_family = 77u;
   NvTextRun r1 = nv::host::make_text_run(3u, 6u, 20.0f, 700u);
   r1.node_id = (1u << 24u) | 2u;
   r1.color = 0xFF0000FFu;
@@ -371,7 +370,8 @@ void test_scene_reader_paragraphs() {
   CHECK(pv.has_value() && pv->run_count == 2u);
   CHECK(nv::host::run_text_view(*pv, pv->runs[0]) == "h\xC3\xA9");
   CHECK(nv::host::run_text_view(*pv, pv->runs[1]) == " world");
-  CHECK(nv::host::run_font_family_view(*pv, pv->runs[0]) == "Inter");
+  CHECK(pv->runs[0].font_family == 77u);
+  CHECK(pv->runs[1].font_family == 0u);
 
   // Dead or wrong-owner node slot returns nullptr from paragraph_of().
   {
@@ -423,14 +423,6 @@ void test_scene_reader_paragraphs() {
     split_run[1].text_len = 7u;
     NvSceneView bv = v;
     bv.paragraph_runs = split_run.data();
-    CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidParagraph);
-  }
-  {
-    std::array<NvTextRun, 2> bad_ff = runs;
-    bad_ff[0].font_family_off = 7u;  // splits "é" in font_slab
-    bad_ff[0].font_family_len = 1u;
-    NvSceneView bv = v;
-    bv.paragraph_runs = bad_ff.data();
     CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidParagraph);
   }
   {

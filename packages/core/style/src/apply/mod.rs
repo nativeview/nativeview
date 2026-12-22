@@ -287,7 +287,13 @@ impl TypedStyle {
         let mut typo = tx.edit::<Typography>(node);
         if tm & S_TEXT_COLOR != 0 { typo = typo.color(Rgba::from(self.style.text_color)); }
         if tm & S_FONT_SIZE != 0 { typo = typo.font_size(self.style.font_size); }
-        if let Some(ff) = write_ff { typo = typo.font_family(ff); }
+        if let Some(ff) = write_ff {
+            typo = if ff.is_empty() {
+                typo.font_family(None)
+            } else {
+                typo.font_family_with(|out| nativeview_store::TextRes::write_str(out, ff))
+            };
+        }
         if let Some(lh) = write_lh { typo = typo.line_height(lh); }
         if let Some(ls) = write_ls { typo = typo.letter_spacing(ls); }
         if let Some(w) = write_fw { typo = typo.font_weight(w); }

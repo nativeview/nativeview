@@ -506,9 +506,13 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
     v.text_runs.reserve(pv.run_count);
     for (uint32_t i = 0u; i < pv.run_count; ++i) {
       const NvTextRun& r = pv.runs[i];
+      const std::string_view run_fam =
+          r.font_family != 0u
+              ? host::decode_text_res(tree->resource(r.font_family, host::kTextResKind)).value_or(std::string_view{})
+              : host::run_font_family_view(pv, r);
       v.text_runs.push_back(WinTextRun{r.text_off, r.text_len, r.color, r.background, r.font_size, r.letter_spacing,
                                        r.font_weight, r.font_style, r.text_decoration, r.run_flags,
-                                       std::string(host::run_font_family_view(pv, r)),
+                                       std::string(run_fam),
                                        settings(r.font_variations, false), settings(r.font_features, true),
                                        r.baseline_shift});
     }

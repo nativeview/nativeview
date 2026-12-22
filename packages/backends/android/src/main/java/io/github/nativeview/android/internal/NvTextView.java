@@ -62,6 +62,7 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
     private final NvFontSettings.Applied features = new NvFontSettings.Applied();
     private int[] lastRunSettingsRes;
     private float resolvedFontSizeDp;
+    private int lastFontFamilyRes;
     private int resolvedFontWeight = 400;
     private boolean resolvedItalic;
     private String resolvedFontFamily = "";
@@ -87,9 +88,10 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
     }
     @Override public void draw(Canvas canvas) { clipHelper.draw(this, canvas, 0f, 0f, superDraw); }
 
-    /** {@code true} when a font settings resource of the plain text style republished. */
+    /** {@code true} when a font settings or font-family resource of the plain text style republished. */
     boolean hasDirtyStyleSettings(SceneReader s) {
-        return (variations.res != 0 && s.isResourceDirty(variations.res))
+        return (lastFontFamilyRes != 0 && s.isResourceDirty(lastFontFamilyRes))
+                || (variations.res != 0 && s.isResourceDirty(variations.res))
                 || (features.res != 0 && s.isResourceDirty(features.res));
     }
 
@@ -103,7 +105,8 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
         final float effScale = Float.isFinite(fontScale) && fontScale > 0f ? fontScale : 1f;
         final float scaledDip = st.fontSize * effScale;
         final int fsBits = Float.floatToRawIntBits(scaledDip);
-        final String family = "";
+        final String family = NvFontSettings.textRes(surface, st.fontFamily);
+        lastFontFamilyRes = st.fontFamily;
         final float ls = st.letterSpacing != 0f && st.fontSize > 0f ? st.letterSpacing / st.fontSize : 0f;
         final int lsBits = Float.floatToRawIntBits(ls);
         final int baseDir = layoutDir == NvRuntimeAbi.LAYOUT_DIR_RTL
@@ -330,7 +333,8 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
             sb.setSpan(
                     new RunMetricSpan(
                             ps.runFontSize(idx), ps.runFontWeight(idx),
-                            ps.runFontStyle(idx) != NvTables.Values.FontStyle.NORMAL, ps.runFontFamily(idx),
+                            ps.runFontStyle(idx) != NvTables.Values.FontStyle.NORMAL,
+                            NvFontSettings.textRes(surface, ps.runFontFamily(idx)),
                             NvFontSettings.settings(surface, ps.runFontVariations(idx), false),
                             NvFontSettings.settings(surface, ps.runFontFeatures(idx), true),
                             ps.runLetterSpacing(idx), ps.runBaselineShift(idx), density, fontScale),

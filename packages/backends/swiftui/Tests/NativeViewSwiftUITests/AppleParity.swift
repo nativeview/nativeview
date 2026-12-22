@@ -349,7 +349,9 @@ final class NvAppleParityTests: XCTestCase {
         let label = s.node(parent: root, rect: CGRect(x: 4, y: 4, width: 150, height: 50))
         s.setChildren(root, [label])
         s.visual(root) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(255, 255, 255)) }
-        let famSpan = s.str("Menlo, monospace")
+        let famResId: UInt32 = 88
+        m.resources[famResId] = try XCTUnwrap(NvTextRes.encode("Menlo, monospace"))
+        m.resourceKinds[famResId] = NvTextRes.kind.value
         s.typography(root) {
             SceneBuilder.setExplicit(
                 &$0,
@@ -361,7 +363,7 @@ final class NvAppleParityTests: XCTestCase {
                 NvTables.Typography.wordBreak,
                 NvTables.Typography.overflowWrap
             )
-            SceneBuilder.put(&$0, NvTables.Typography.fontFamily, famSpan)
+            SceneBuilder.put(&$0, NvTables.Typography.fontFamily, famResId)
             SceneBuilder.put(&$0, NvTables.Typography.letterSpacing, Float(2.0))
             SceneBuilder.put(&$0, NvTables.Typography.lineHeight, Float(28.0).bitPattern & ~3) // points
             SceneBuilder.put(&$0, NvTables.Typography.textDecoration, NvTextDecoration.underline | NvTextDecoration.lineThrough)

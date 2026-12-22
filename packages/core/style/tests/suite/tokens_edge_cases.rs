@@ -271,7 +271,7 @@ fn packed_style_diff_clears_all_non_scalar_fields_and_honors_override_mask() {
     assert!(!store.row::<Responsive>(node).container_rules().is_none());
     assert!(!store.row::<Visual>(node).box_shadows().is_none());
     assert!(!store.row::<Visual>(node).clip_path().is_none());
-    assert_eq!(store.row::<Typography>(node).font_family(), "Inter");
+    assert_eq!(store.text_res(store.row::<Typography>(node).font_family()), "Inter");
     assert!(!store.row::<Typography>(node).font_variations().is_none());
     assert_eq!(store.row::<Visual>(node).border_width(), 3.0);
 

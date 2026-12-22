@@ -101,6 +101,7 @@ final class NvDateTextTablePainter extends NvTablePainter {
     int index,
     double fallbackFontSize,
     String? defaultFontFamily,
+    NvSceneResources? resources,
   ) {
     final typo = _typographyTable(s);
     int? color;
@@ -148,8 +149,7 @@ final class NvDateTextTablePainter extends NvTablePainter {
               remaining &= ~(1 << 4);
             }
             if ((remaining & (1 << 5)) != 0 && TypographyTable.fontFamily.isExplicitIn(mask)) {
-              final fam = s.str(typo, r, TypographyTable.fontFamily);
-              fontFamily = fam.isEmpty ? null : fam;
+              fontFamily = nvResolveTextRes(typo.resource(r, TypographyTable.fontFamily), resources);
               fontFamilySet = true;
               remaining &= ~(1 << 5);
             }
@@ -313,6 +313,7 @@ final class NvDateTextTablePainter extends NvTablePainter {
       index,
       (rect.height * 0.65).clamp(10.0, 28.0),
       ctx.defaultFontFamily,
+      ctx.resources,
     );
     if (style.fontSize <= 0.0 || (style.color >>> 24) == 0) {
       return;

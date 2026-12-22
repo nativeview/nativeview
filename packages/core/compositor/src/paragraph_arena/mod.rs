@@ -134,6 +134,7 @@ pub(crate) fn is_plain_single_run_paragraph(
         && run.baseline_shift == 0.0
         && run.letter_spacing == 0.0
         && run.font_family_len.raw() == 0
+        && run.font_family == 0
         && run.line_height_unit == NV_LINE_HEIGHT_AUTO
         && !run.run_flags.contains(TextRunFlags::HIDDEN)
         && (text_color_hooked || ColorRgba::from_u32(run.color) == resolved_text.text_color)

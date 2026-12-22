@@ -86,9 +86,11 @@ void test_font_variations() {
   const std::vector<uint8_t> fv_a = encode_font_settings(std::array{FontSetting{*wght, 300.0f}});
   const std::vector<uint8_t> fv_b = encode_font_settings(std::array{FontSetting{*wght, 800.0f}, FontSetting{*opsz, 24.0f}});
   const std::vector<uint8_t> ff_a = encode_font_settings(std::array{FontSetting{*tnum, 1.0f}, FontSetting{*ss01, 1.0f}});
+  const std::vector<uint8_t> fam_a = *encode_text_res("JetBrains Mono, monospace");
   NvTextRun runs[3]{};
   runs[0].font_variations = 10u;
   runs[0].font_features = 30u;
+  runs[0].font_family = 40u;
   runs[1].font_variations = 20u;
   runs[2].font_variations = 0u;  // explicit reset
   runs[2].font_features = 30u;
@@ -99,9 +101,12 @@ void test_font_variations() {
     if (id == 10u && kind == kFontVariationsKind) return fv_a;
     if (id == 20u && kind == kFontVariationsKind) return fv_b;
     if (id == 30u && kind == kFontFeaturesKind) return ff_a;
+    if (id == 40u && kind == kTextResKind) return fam_a;
     return {};
   });
   CHECK(resolved.settings.size() == 7u);
+  CHECK(run_font_family_view(resolved.view, resolved.view.runs[0]) == "JetBrains Mono, monospace");
+  CHECK(run_font_family_view(resolved.view, resolved.view.runs[1]).empty());
   const auto r0 = run_variations(resolved.view, resolved.view.runs[0]);
   const auto r1 = run_variations(resolved.view, resolved.view.runs[1]);
   const auto r2 = run_variations(resolved.view, resolved.view.runs[2]);

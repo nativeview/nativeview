@@ -109,6 +109,7 @@ struct PatchedTables<'a> {
     backdrop_filter_id: Option<ResourceId>,
     clip_path_id: Option<ResourceId>,
     border_shape_id: Option<ResourceId>,
+    font_family_id: Option<ResourceId>,
     font_variations_id: Option<ResourceId>,
     font_features_id: Option<ResourceId>,
     list_marker_id: Option<ResourceId>,
@@ -338,6 +339,7 @@ fn emit_row_patch_decls(
 
     if t.has_t
         || t.text_sem.is_some()
+        || t.font_family_id.is_some()
         || t.font_variations_id.is_some()
         || t.font_features_id.is_some()
         || t.list_marker_id.is_some()
@@ -347,6 +349,7 @@ fn emit_row_patch_decls(
             t.tw,
             t.tm,
             t.text_sem,
+            t.font_family_id,
             t.font_variations_id,
             t.font_features_id,
             t.list_marker_id,
@@ -556,6 +559,7 @@ pub(crate) fn write_patch_decls_opts(
             backdrop_filter_id: patch.get_res_id(Visual::BACKDROP_FILTER),
             clip_path_id: patch.get_res_id(Visual::CLIP_PATH),
             border_shape_id: patch.get_res_id(Visual::BORDER_SHAPE),
+            font_family_id: patch.get_res_id(Typography::FONT_FAMILY),
             font_variations_id: patch.get_res_id(Typography::FONT_VARIATIONS),
             font_features_id: patch.get_res_id(Typography::FONT_FEATURES),
             list_marker_id: patch.get_res_id(Typography::LIST_MARKER),

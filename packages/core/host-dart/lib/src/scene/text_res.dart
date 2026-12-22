@@ -11,7 +11,7 @@ import '../generated/nv_abi_const.generated.dart';
 import '../generated/nv_tables.generated.dart';
 
 /// Resource kind key of `nv.res.text` (`TextRes::KIND`).
-const Key64 nvTextResKind = TypographyTable.listMarkerResourceKind;
+const Key64 nvTextResKind = TypographyTable.fontFamilyResourceKind;
 
 /// Validates an `nv.res.text` payload and returns a zero-copy borrowed [Uint8List] view of its
 /// UTF-8 bytes, or `null` on malformed alignment, lying length, non-zero pad bytes, oversized

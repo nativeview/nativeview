@@ -160,6 +160,7 @@ struct NodeStyle {
   uint8_t word_break{NV_WORD_BREAK_NORMAL};
   uint8_t overflow_wrap{NV_OVERFLOW_WRAP_NORMAL};
   uint8_t user_select{NV_USER_SELECT_AUTO};
+  uint32_t font_family_res{0u};
   uint32_t font_variations_res{0u};
   uint32_t font_features_res{0u};
   std::vector<nv::host::FontSetting> font_variations;

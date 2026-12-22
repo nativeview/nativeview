@@ -46,6 +46,7 @@ struct TextStyle {
   LengthValue line_height{NV_LENGTH_AUTO, 0.0f};
   float letter_spacing = 0.0f;
   std::string_view font_family;
+  uint32_t font_family_res = 0u;  // `ResourceId` (`nv.res.text`), 0 = host default
   uint32_t max_lines = 0u;
   uint16_t font_weight = 400u;
   uint8_t font_style = NV_FONT_STYLE_NORMAL;
@@ -95,7 +96,11 @@ inline void apply_typography_row(TextStyle& s, const RowRef& r, const SceneReade
     s.letter_spacing = ls;
     return true;
   });
-  take(NV_TABLE_TYPOGRAPHY_FONT_FAMILY, [&]() noexcept { s.font_family = r.str(NV_TABLE_TYPOGRAPHY_FONT_FAMILY, scene); return true; });
+  take(NV_TABLE_TYPOGRAPHY_FONT_FAMILY, [&]() noexcept {
+    s.font_family_res = r.bits(NV_TABLE_TYPOGRAPHY_FONT_FAMILY);
+    s.font_family = scene.text_res(s.font_family_res);
+    return true;
+  });
   take(NV_TABLE_TYPOGRAPHY_MAX_LINES, [&]() noexcept { s.max_lines = r.opt_u32(NV_TABLE_TYPOGRAPHY_MAX_LINES).value_or(0u); return true; });
   take(NV_TABLE_TYPOGRAPHY_FONT_WEIGHT, [&]() noexcept { s.font_weight = static_cast<uint16_t>(r.bits(NV_TABLE_TYPOGRAPHY_FONT_WEIGHT)); return true; });
   take(NV_TABLE_TYPOGRAPHY_FONT_STYLE, [&]() noexcept { s.font_style = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_FONT_STYLE)); return true; });
@@ -162,8 +167,8 @@ inline void apply_typography_row(TextStyle& s, const RowRef& r, const SceneReade
   if (para.run_count > 1u) return true;
   const NvTextRun& r = para.runs[0];
   return r.color != style.color || (r.run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u || (r.background >> 24u) != 0u ||
-         r.font_variations != style.font_variations || r.font_features != style.font_features ||
-         r.baseline_shift != 0.0f || r.font_size != style.font_size;
+         r.font_family != style.font_family_res || r.font_variations != style.font_variations ||
+         r.font_features != style.font_features || r.baseline_shift != 0.0f || r.font_size != style.font_size;
 }
 
 /// Zero-allocation lookup of the nearest inherited `nv.typography.color` along `idx`'s ancestors.

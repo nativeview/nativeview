@@ -47,6 +47,28 @@ impl TextRes {
     pub fn write_str(out: &mut Vec<u32>, text: &str) -> bool {
         write_str_words(out, text, MAX_TEXT_RES_BYTES)
     }
+
+    /// Zero-copy validates and decodes canonical LE wire bytes `[byte_len: u32, utf8_words...]`
+    /// (such as from `NvRuntimeApi::resource_payload` or `ResourceLookup::resource_payload`).
+    #[inline]
+    pub fn decode_bytes(bytes: &[u8]) -> Option<&str> {
+        if bytes.len() < 4 || (bytes.len() & 3) != 0 {
+            return None;
+        }
+        let byte_len = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+        let payload_len = bytes.len() - 4;
+        if byte_len > MAX_TEXT_RES_BYTES || byte_len > payload_len {
+            return None;
+        }
+        let expected_words = byte_len.div_ceil(4);
+        if expected_words * 4 != payload_len {
+            return None;
+        }
+        if bytes[4 + byte_len..].iter().any(|&b| b != 0) {
+            return None;
+        }
+        core::str::from_utf8(&bytes[4..4 + byte_len]).ok()
+    }
 }
 
 impl AsRef<str> for TextRes {

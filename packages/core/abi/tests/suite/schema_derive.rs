@@ -256,7 +256,15 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
 
     let rt = runtime_abi_descriptor();
     assert_eq!(rt.namespace, Some("NvRuntimeAbi"));
-    assert_eq!(rt.consts.len(), 195);
+    assert_eq!(rt.consts.len(), 196);
+    assert!(rt
+        .consts
+        .iter()
+        .any(|c| c.name == "NV_RES_TEXT_MAX_BYTES" && c.value == 256 * 1024));
+    assert!(rt
+        .consts
+        .iter()
+        .any(|c| c.name == "NV_TEXT_RUN_SIZE" && c.value == 72));
     assert!(rt
         .consts
         .iter()

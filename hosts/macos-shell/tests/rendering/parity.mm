@@ -327,7 +327,12 @@ void test_typography_parity() {
   std::memcpy(&sz_bits, &sz, sizeof sz_bits);
   std::memcpy(&ls_bits, &ls, sizeof ls_bits);
   std::memcpy(&lh_bits, &lh, sizeof lh_bits);
+  const auto fam_bytes = nv::host::encode_text_res("NonexistentNvFont, Menlo, monospace");
+  CHECK(fam_bytes.has_value());
+  constexpr uint32_t kFontFamilyRes = 9001u;
+  tb.define_resource(kFontFamilyRes, nv::host::kTextResKind, *fam_bytes);
   const uint32_t mask =
+      set_field(trow, NV_TABLE_TYPOGRAPHY_FONT_FAMILY, kFontFamilyRes) |
       set_field(trow, NV_TABLE_TYPOGRAPHY_FONT_SIZE, sz_bits) |
       set_field(trow, NV_TABLE_TYPOGRAPHY_FONT_WEIGHT, 700u) |
       set_field(trow, NV_TABLE_TYPOGRAPHY_LETTER_SPACING, ls_bits) |
@@ -337,7 +342,6 @@ void test_typography_parity() {
                 NV_TEXT_DECORATION_UNDERLINE | NV_TEXT_DECORATION_LINE_THROUGH | NV_TEXT_DECORATION_OVERLINE);
   trow[0] |= uint32_t{1} << NV_TABLE_TYPOGRAPHY_FONT_FAMILY.explicit_bit;
   tb.patch(slot(NV_TABLE_TYPOGRAPHY_KEY), 2u, mask | 1u, trow);
-  tb.set_string(slot(NV_TABLE_TYPOGRAPHY_KEY), 2u, NV_TABLE_TYPOGRAPHY_FONT_FAMILY.word, "NonexistentNvFont, Menlo, monospace");
 
   std::array<uint32_t, NV_TABLE_TYPOGRAPHY_WORDS> preRow{};
   std::copy(std::begin(NV_TABLE_TYPOGRAPHY_DEFAULTS), std::end(NV_TABLE_TYPOGRAPHY_DEFAULTS), preRow.begin());

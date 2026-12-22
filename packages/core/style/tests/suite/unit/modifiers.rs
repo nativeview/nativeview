@@ -19,7 +19,7 @@ fn non_bitmask_standalone_modifiers_are_protected_on_apply_and_clear_without_det
             .box_shadows(Some(&BoxShadows(Arc::from([standalone_shadow]))))
             .background_fill(Some(&BackgroundFillRes(standalone_fill.clone())));
         tx.edit::<Typography>(n)
-            .font_family("Mono")
+            .font_family(Some(&nativeview_store::TextRes::from("Mono")))
             .line_height(Length::points(22.0))
             .letter_spacing(1.5)
             .font_weight(700)
@@ -126,7 +126,7 @@ fn non_bitmask_standalone_modifiers_are_protected_on_apply_and_clear_without_det
         standalone_fill
     );
     let typo = store.try_row::<Typography>(node).expect("Typography must stay attached");
-    assert_eq!(typo.font_family(), "Mono");
+    assert_eq!(store.text_res(typo.font_family()), "Mono");
     assert_eq!(typo.line_height(), Length::points(22.0));
     assert_eq!(typo.letter_spacing(), 1.5);
     assert_eq!(typo.font_weight(), 700);

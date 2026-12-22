@@ -84,7 +84,8 @@ fn encode_frame_with_font_family(font: &str) -> Vec<u8> {
     let mut changes = ChangeSet::default();
     let mut tx = store.tx();
     let root = tx.create();
-    tx.edit::<Typography>(root).font_family(font);
+    tx.edit::<Typography>(root)
+        .font_family_with(|out| nativeview_store::TextRes::write_str(out, font));
     tx.commit_into(&mut changes);
 
     let mut enc = WireEncoder::default();
@@ -204,7 +205,7 @@ fn sanitizes_typography_font_family_uris_while_preserving_plain_names() {
     tx.commit_into(&mut changes);
     let root = replica.live_nodes().last().expect("root node");
     assert_eq!(
-        replica.try_row::<Typography>(root).expect("typo").font_family(),
+        replica.text_res(replica.try_row::<Typography>(root).expect("typo").font_family()),
         "https://nativeview.org/docs/fonts/inter.ttf"
     );
 

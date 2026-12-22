@@ -6,7 +6,7 @@ use nativeview_abi::{
     NV_NODE_ROW_FLAG_LIVE, NV_RUNTIME_SCHEMA_HASH,
 };
 use nativeview_adaptive_paint::{AdaptivePaint, SystemColor};
-use nativeview_store::{FlatResource, NvTable, ResProp, ResourceId, Rgba, StrProp};
+use nativeview_store::{FlatResource, NvTable, ResProp, ResourceId, Rgba, StrProp, TextRes};
 use nativeview_tables::tables::{FontStyle, TextAlign, Typography, Visual};
 
 use crate::display_list::{ColorHdr, DlTextAlign};
@@ -345,9 +345,12 @@ impl ResolvedTypography {
             if (mask & Typography::FONT_STYLE.explicit_mask()) != 0 {
                 next.italic = matches!(Typography::FONT_STYLE.get(row), FontStyle::Italic);
             }
-            let fam = scene.read_str(row, Typography::FONT_FAMILY);
-            if !fam.is_empty() {
-                next.monospace = fam.contains("mono") || fam.contains("Mono") || fam.contains("Code");
+            if let Some(fam_bytes) = scene.read_resource_bytes(row, Typography::FONT_FAMILY) {
+                if let Some(fam) = TextRes::decode_bytes(fam_bytes) {
+                    if !fam.is_empty() {
+                        next.monospace = fam.contains("mono") || fam.contains("Mono") || fam.contains("Code");
+                    }
+                }
             }
             if (mask & Typography::TEXT_ALIGN.explicit_mask()) != 0 {
                 next.align = match Typography::TEXT_ALIGN.get(row) {

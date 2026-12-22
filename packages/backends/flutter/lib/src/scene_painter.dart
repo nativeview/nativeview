@@ -256,7 +256,7 @@ final class NvScenePainter {
     final clipShapeBytes = vr >= 0 ? _boxShapeBytes(v!, vr, VisualTable.clipPath) : null;
     final clipShapePath = (clipShapeBytes != null && _boxShapes != null && rect.width > 0 && rect.height > 0)
         ? (_effects.shapes.resolve(_boxShapes, clipShapeBytes, rect) ?? Path()) : null;
-    final style = inherited.resolve(s, _typo, index);
+    final style = inherited.resolve(s, _typo, index, resources: _resources);
 
     // Padding-box path. With a border_shape, `null` means the border (>= min(w, h) / 2) collapsed
     // it: there is no padding box, so inset shadows and clipped children paint nothing.
@@ -576,7 +576,7 @@ final class NvScenePainter {
       if (runText.isEmpty) {
         continue;
       }
-      runKeys.add(nvRunKey(runText, r, s.runFontFamily(r),
+      runKeys.add(nvRunKey(runText, r, nvResolveTextRes(r.fontFamily, _resources) ?? '',
           fallbackSize: style.fontSize, fallbackFamily: style.fontFamily,
           variations: nvDecodeFontSettings(r.fontVariations, _resources),
           features: nvDecodeFontSettings(r.fontFeatures, _resources, features: true)));

@@ -137,6 +137,19 @@ pub(crate) fn write_text_overflow_css(overflow: TextOverflow, token: &str, out: 
     }
 }
 
+/// Emits `font-family:<list>;` (or `font-family:initial;` when empty), rejecting unsafe CSS.
+#[inline]
+pub(crate) fn write_font_family_css(raw: &str, out: &mut String) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        out.push_str("font-family:initial;");
+    } else if is_safe_font_family(trimmed) {
+        out.push_str("font-family:");
+        out.push_str(trimmed);
+        out.push(';');
+    }
+}
+
 /// Validates a CSS `font-family` list against CSS injection, comments, unbalanced quotes, and
 /// `<style>` breakout characters.
 #[inline]
@@ -309,6 +322,7 @@ pub(super) fn write_patch_typography_css(
     tw: &[nativeview_store::Word],
     tm: &[u32],
     text_sem: Option<nativeview_store::SemanticColorSlot>,
+    font_family_id: Option<nativeview_store::ResourceId>,
     fv_id: Option<nativeview_store::ResourceId>,
     ff_id: Option<nativeview_store::ResourceId>,
     list_marker_id: Option<nativeview_store::ResourceId>,
@@ -337,6 +351,10 @@ pub(super) fn write_patch_typography_css(
         out.push_str("font-size:");
         crate::css::write_px(super::canonical_f32(Typography::FONT_SIZE.get(tw)).max(1.0), out);
         out.push(';');
+    }
+    if let Some(id) = font_family_id {
+        let family = store.map_or("", |s| s.text_res(id));
+        write_font_family_css(family, out);
     }
     if nativeview_store::prop_written(tm, Typography::TEXT_ALIGN) {
         out.push_str("text-align:");

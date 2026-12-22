@@ -258,14 +258,6 @@ bool validateParagraphsWithCache({
       if (!_isUtf8Boundary(slab, tOff + cursor)) {
         throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p run $k splits UTF-8 code point');
       }
-      final ffOff = paragraphRuns[rb + 8];
-      final ffLen = paragraphRuns[rb + 9];
-      if (ffOff > textSlab.length ||
-          ffLen > textSlab.length - ffOff ||
-          !_isUtf8Boundary(textSlab, ffOff) ||
-          !_isUtf8Boundary(textSlab, ffOff + ffLen)) {
-        throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p run $k fontFamily [$ffOff, +$ffLen)');
-      }
     }
     if (cursor != tLen) {
       throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p runs cover $cursor of $tLen bytes');

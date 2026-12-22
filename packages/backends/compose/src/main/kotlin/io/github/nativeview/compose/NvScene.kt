@@ -66,6 +66,7 @@ data class NvTextStyle(
     val align: Int = NvTables.Values.TextAlign.START,
     val baseDirection: Int = NvRuntimeAbi.BASE_DIR_AUTO,
     val fontFamily: String = "",
+    val fontFamilyResId: Int = 0,
     val userSelect: Int = NvTables.Values.UserSelect.AUTO,
     val letterSpacing: Float = 0f,
     val fontVariations: FontSettings? = null,
@@ -86,6 +87,7 @@ data class NvTextRun(
     val decoration: Int,
     val hidden: Boolean,
     val fontFamily: String = "",
+    val fontFamilyResId: Int = 0,
     val fontVariations: FontSettings? = null,
     val fontVariationsResId: Int = 0,
     val fontFeatures: FontSettings? = null,
@@ -361,9 +363,11 @@ class NvSceneState {
         if (n.box.backgroundFillResId != 0) set.add(n.box.backgroundFillResId)
         if (n.box.borderShapeResId != 0) set.add(n.box.borderShapeResId)
         if (n.box.boxShadowsResId != 0) set.add(n.box.boxShadowsResId)
+        if (n.textStyle.fontFamilyResId != 0) set.add(n.textStyle.fontFamilyResId)
         if (n.textStyle.fontVariationsResId != 0) set.add(n.textStyle.fontVariationsResId)
         if (n.textStyle.fontFeaturesResId != 0) set.add(n.textStyle.fontFeaturesResId)
         for (r in n.runs) {
+            if (r.fontFamilyResId != 0) set.add(r.fontFamilyResId)
             if (r.fontVariationsResId != 0) set.add(r.fontVariationsResId)
             if (r.fontFeaturesResId != 0) set.add(r.fontFeaturesResId)
         }

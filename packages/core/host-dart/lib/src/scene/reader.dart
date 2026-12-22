@@ -439,9 +439,6 @@ final class SceneReader {
     return _paragraphSlice(pb, _paragraphs[pb + 1] + run.textOff, run.textLen);
   }
 
-  /// Font-family list of [run] from `textSlab` (empty for default UI font).
-  String runFontFamily(TextRun run) => run.fontFamilyLen == 0 ? '' : text(run.fontFamilyOff, run.fontFamilyLen);
-
   int generation(int index) => _packed(index) & 0xFF;
   int primarySlot(int index) => (_packed(index) >>> 8) & 0xFF;
   int effects(int index) => (_packed(index) >>> 16) & 0xFF;

@@ -9,6 +9,7 @@ import io.github.nativeview.host.FontSettings
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.SharedTransitions
+import io.github.nativeview.host.TextRes
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
@@ -355,16 +356,19 @@ object NvSceneCapture {
                     if (ps.isTruncated(pSlot)) accessibilityText = ps.fullText(pSlot)
                     val rOff = ps.runOffset(pSlot)
                     val rLen = ps.runCount(pSlot)
-                    val firstFamily = if (rLen > 0) ps.runFontFamily(rOff) else ""
+                    val firstFamilyResId = if (rLen > 0) ps.runFontFamily(rOff) else 0
+                    val firstFamily = decodeTextRes(firstFamilyResId, resources)
                     textStyle = textStyle.copy(
                         align = ps.textAlign(pSlot),
                         baseDirection = ps.baseDirection(pSlot),
                         fontFamily = firstFamily,
+                        fontFamilyResId = firstFamilyResId,
                     )
                     if (rLen > 0) {
                         runs = List(rLen) { k ->
                             val idx = rOff + k
                             val fs = ps.runFontSize(idx)
+                            val runFamilyResId = ps.runFontFamily(idx)
                             val runFvResId = ps.runFontVariations(idx)
                             val runFfResId = ps.runFontFeatures(idx)
                             NvTextRun(
@@ -377,7 +381,8 @@ object NvSceneCapture {
                                 letterSpacing = SceneSemantics.finite(ps.runLetterSpacing(idx), 0f),
                                 decoration = ps.runTextDecoration(idx),
                                 hidden = (ps.runFlags(idx) and NvRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0,
-                                fontFamily = ps.runFontFamily(idx),
+                                fontFamily = decodeTextRes(runFamilyResId, resources),
+                                fontFamilyResId = runFamilyResId,
                                 fontVariations = decodeFontSettings(runFvResId, false, resources),
                                 fontVariationsResId = runFvResId,
                                 fontFeatures = decodeFontSettings(runFfResId, true, resources),
@@ -557,15 +562,32 @@ object NvSceneCapture {
             prevId == resId && reusable(resId) -> prevValue
             else -> decodeFontSettings(resId, features, resources)
         }
+        val fontFamily = when {
+            st.fontFamily == 0 -> ""
+            prev?.fontFamilyResId == st.fontFamily && reusable(st.fontFamily) -> prev.fontFamily
+            else -> decodeTextRes(st.fontFamily, resources)
+        }
         return NvTextStyle(
             color = st.color, fontSize = st.fontSize, fontWeight = st.fontWeight, italic = st.italic,
-            align = st.align, baseDirection = baseDir, userSelect = st.userSelect, letterSpacing = st.letterSpacing,
+            align = st.align, baseDirection = baseDir, fontFamily = fontFamily, fontFamilyResId = st.fontFamily,
+            userSelect = st.userSelect, letterSpacing = st.letterSpacing,
             fontVariations = settings(st.fontVariations, false, prev?.fontVariationsResId, prev?.fontVariations),
             fontVariationsResId = st.fontVariations,
             fontFeatures = settings(st.fontFeatures, true, prev?.fontFeaturesResId, prev?.fontFeatures),
             fontFeaturesResId = st.fontFeatures,
         )
     }
+
+    /** Resource [resId] of `nv.res.text`, `""` when none or malformed. */
+    private fun decodeTextRes(resId: Int, resources: NvResourceLookup): String =
+        if (resId == 0) {
+            ""
+        } else {
+            resources.resource(resId)
+                ?.takeIf { it.kind == TextRes.KIND }
+                ?.let { TextRes.decode(it.bytes) }
+                ?: ""
+        }
 
     /** Resource [resId] of `nv.res.font_variations` / (`features`) `nv.res.font_features`, `null` when none. */
     private fun decodeFontSettings(resId: Int, features: Boolean, resources: NvResourceLookup): FontSettings? =

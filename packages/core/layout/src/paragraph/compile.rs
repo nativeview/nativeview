@@ -114,6 +114,7 @@ impl ParagraphStore {
                     &mut var_hasher,
                 );
                 let run = build_text_run(
+                    store,
                     0,
                     tc_span.len(),
                     pid,
@@ -154,6 +155,7 @@ impl ParagraphStore {
                             &mut var_hasher,
                         );
                         let run = build_text_run(
+                            store,
                             off,
                             len,
                             pid,
@@ -274,6 +276,7 @@ impl ParagraphStore {
                             &mut var_hasher,
                         );
                         let run = build_text_run(
+                            store,
                             off,
                             len,
                             nid,
@@ -348,7 +351,7 @@ impl ParagraphStore {
         let (new_layout_hash, new_paint_hash) = compute_paragraph_hashes(
             &new_span,
             text_bytes,
-            store.text_slab(),
+            nativeview_store::words_as_le_bytes(store.resources().word_slab()),
             &self.scratch_runs,
             var_hasher.digest(),
             overflow_tok_hash ^ overflow.mode as u64,
@@ -382,7 +385,8 @@ impl ParagraphStore {
                 let existing_runs = self.runs.get(old_meta.run_span);
                 let run_offsets_moved = existing_runs.len() != self.scratch_runs.len()
                     || existing_runs.iter().zip(&self.scratch_runs).any(|(old_r, new_r)| {
-                        old_r.font_family_off != new_r.font_family_off
+                        old_r.font_family != new_r.font_family
+                            || old_r.font_family_off != new_r.font_family_off
                             || old_r.font_family_len != new_r.font_family_len
                     });
                 if run_offsets_moved {
@@ -417,6 +421,7 @@ impl ParagraphStore {
                     dst.background = src.background;
                     dst.text_decoration = src.text_decoration;
                     dst.run_flags = src.run_flags;
+                    dst.font_family = src.font_family;
                     dst.font_family_off = src.font_family_off;
                     dst.font_family_len = src.font_family_len;
                     dst.baseline_shift = src.baseline_shift;
@@ -571,6 +576,7 @@ fn push_settings<K: FontSettingKind>(
 #[allow(clippy::too_many_arguments)]
 #[inline]
 fn build_text_run(
+    store: &NodeStore,
     text_off: u32,
     text_len: u32,
     node_id: NodeId,
@@ -580,7 +586,9 @@ fn build_text_run(
     hidden: bool,
     fonts: RunFontSettings,
 ) -> NvTextRun {
-    let mut run = style_text_run(style, style.font_family.span.off(), style.font_family.span.len(), fonts);
+    let (ff_off, ff_len) = store.resources().text_res_byte_range(style.font_family);
+    let mut run = style_text_run(style, ff_off, ff_len, fonts);
+    run.font_family = style.font_family.raw();
     run.text_off = ArenaOffset(text_off);
     run.text_len = ByteLen(text_len);
     run.node_id = node_id;

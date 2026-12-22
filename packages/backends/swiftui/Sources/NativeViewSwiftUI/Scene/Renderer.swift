@@ -47,6 +47,16 @@ public enum NvSceneRenderer {
         return color(t.background(i))
     }
 
+    /// Decodes an `nv.res.text` resource (`""` when unset, unavailable, or malformed).
+    private static func resolveTextRes(
+        _ resourceId: UInt32, scene: NvScene, store: NvSceneStore
+    ) -> String {
+        guard resourceId != 0 else { return "" }
+        return (store.withFlatResource(resourceId, kind: NvTextRes.kind, in: scene) {
+            NvTextRes.decode($0)
+        } ?? nil) ?? ""
+    }
+
     /// Decodes the `nv.res.font_variations` (`features == false`) or `nv.res.font_features`
     /// resource `resourceId` (`[]` when none or malformed).
     private static func resolveFontSettings(
@@ -404,7 +414,7 @@ public enum NvSceneRenderer {
             // CoreText measurement 1-to-1 instead of dropping back to the root `style`.
             let run = runs[0]
             guard let nvColor = NvColor(Rgba(packed: run.color)) else { return }
-            let runFamily = scene.runFontFamily(for: run) ?? ""
+            let runFamily = resolveTextRes(run.font_family, scene: scene, store: store)
             let runVariations = resolveFontSettings(run.font_variations, features: false, scene: scene, store: store)
             let runFeatures = resolveFontSettings(run.font_features, features: true, scene: scene, store: store)
             let lhUnit: LengthValue.Unit = switch UInt32(run.line_height_unit) {
@@ -442,7 +452,7 @@ public enum NvSceneRenderer {
             var seg = AttributedString(piece)
             let fs = CGFloat(run.font_size > 0 && run.font_size.isFinite ? run.font_size : Float(style.fontSize))
             let italic = UInt32(run.font_style) != NV_FONT_STYLE_NORMAL
-            let runFamily = scene.runFontFamily(for: run) ?? ""
+            let runFamily = resolveTextRes(run.font_family, scene: scene, store: store)
             let effectiveFamily = runFamily.isEmpty ? style.fontFamily : runFamily
             let runVariations = resolveFontSettings(run.font_variations, features: false, scene: scene, store: store)
             let runFeatures = resolveFontSettings(run.font_features, features: true, scene: scene, store: store)

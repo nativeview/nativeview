@@ -389,7 +389,7 @@ fn parity_text_and_rich_paragraph_matches_skia() {
         s2.edit::<Visual>()
             .background(Rgba::new(255, 255, 255, 28));
         s2.edit::<Typography>()
-            .font_family("ui-monospace, monospace")
+            .font_family(Some(&nativeview_store::TextRes::from("ui-monospace, monospace")))
             .font_weight(600)
             .color(Rgba::rgb(251, 191, 36));
         let s2_id = s2.id();

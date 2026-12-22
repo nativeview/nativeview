@@ -296,6 +296,8 @@ pub trait StylePatchExt: Sized {
         clip_path_id => Visual::CLIP_PATH;
         /// Sets `Visual::border_shape` to a pre-interned [`crate::BoxShapeRes`] [`ResourceId`].
         border_shape_id => Visual::BORDER_SHAPE;
+        /// Sets `Typography::font_family` to a pre-interned [`nativeview_store::TextRes`] [`ResourceId`].
+        font_family_id => Typography::FONT_FAMILY;
         /// Sets `Typography::font_variations` to a pre-interned [`crate::FontVariations`] [`ResourceId`].
         font_variations_id => Typography::FONT_VARIATIONS;
         /// Sets `Typography::list_marker` to a pre-interned [`nativeview_store::TextRes`] [`ResourceId`].

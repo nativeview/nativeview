@@ -94,6 +94,7 @@ NodeView node_view(const NodeData &n) {
   s.word_break = n.text_style.word_break;
   s.overflow_wrap = n.text_style.overflow_wrap;
   s.user_select = n.text_style.user_select;
+  s.font_family_res = n.text_style.font_family_res;
   s.font_variations_res = n.text_style.font_variations;
   s.font_features_res = n.text_style.font_features;
 
@@ -281,6 +282,12 @@ void resolve_node_style_resources_impl(NodeView &v,
       }
     }
   }
+  if (v.style.font_family_res != 0u && v.style.font_family.empty()) {
+    if (auto decoded = nv::host::decode_text_res(
+            fetch_span(v.style.font_family_res, nv::host::kTextResKind.value))) {
+      v.style.font_family.assign(*decoded);
+    }
+  }
   if (v.style.font_variations_res != 0u) {
     if (auto decoded = nv::host::decode_font_settings(
             fetch_span(v.style.font_variations_res, nv::host::kFontVariationsKind.value))) {
@@ -296,7 +303,9 @@ void resolve_node_style_resources_impl(NodeView &v,
   if (para != nullptr && para->runs != nullptr && para->run_count > 0u) {
     const auto resolved = nv::host::resolve_paragraph_font_settings(
         *para, [&](uint32_t res_id, nv::host::Key64 kind) { return fetch_span(res_id, kind.value); });
-    if (!resolved.settings.empty()) v.attributed_text = attributed_string_for_paragraph(resolved.view);
+    if (!resolved.settings.empty() || !resolved.families.empty()) {
+      v.attributed_text = attributed_string_for_paragraph(resolved.view);
+    }
   }
 }
 

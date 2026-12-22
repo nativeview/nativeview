@@ -97,9 +97,10 @@ final class TextRun {
     this.fontFeatOff = 0,
     this.fontFeatLen = 0,
     this.baselineShift = 0,
+    this.fontFamily = 0,
   });
 
-  /// Decodes the 17-word `NvTextRun` at word [b] of [w] ([f] aliases the same words as `f32`).
+  /// Decodes the 18-word `NvTextRun` at word [b] of [w] ([f] aliases the same words as `f32`).
   factory TextRun.decode(Uint32List w, Float32List f, int b) {
     final w10 = w[b + 10];
     final w11 = w[b + 11];
@@ -128,6 +129,7 @@ final class TextRun {
       fontFeatOff: w15 & 0xFFFF,
       fontFeatLen: w15 >>> 16,
       baselineShift: f[b + 16],
+      fontFamily: w[b + 17],
     );
   }
 
@@ -165,4 +167,7 @@ final class TextRun {
 
   /// Core-resolved superscript / subscript baseline shift in logical points (positive raises).
   final double baselineShift;
+
+  /// `nv.res.text` resource id for `Typography::font_family` (`0` = host default).
+  final int fontFamily;
 }

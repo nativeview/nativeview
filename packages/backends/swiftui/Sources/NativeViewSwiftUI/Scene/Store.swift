@@ -338,7 +338,7 @@ public final class NvSceneStore: ObservableObject {
                             mappedRuns.reserveCapacity(runs.count)
                             for run in runs {
                                 guard let piece = t.scene.runTextString(for: run, in: span), !piece.isEmpty else { continue }
-                                let runFamily = t.scene.runFontFamily(for: run) ?? ""
+                                let runFamily = t.textRes(run.font_family)
                                 let lhUnit: LengthValue.Unit = switch UInt32(run.line_height_unit) {
                                 case NV_LINE_HEIGHT_POINTS: .points; case NV_LINE_HEIGHT_PERCENT: .percent; default: .auto
                                 }

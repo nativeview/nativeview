@@ -133,11 +133,11 @@ pub struct NvFontSetting {
     pub value: f32,
 }
 
-/// One styled UTF-8 text run inside a compiled paragraph (68 bytes, `align = 4`, zero pointers,
+/// One styled UTF-8 text run inside a compiled paragraph (72 bytes, `align = 4`, zero pointers,
 /// zero padding).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
-#[nativeview_abi(size = 68)]
+#[nativeview_abi(size = 72)]
 pub struct NvTextRun {
     /// UTF-8 byte offset within paragraph text.
     #[nativeview_abi(offset = 0, c_type = "NvArenaOffset")]
@@ -210,6 +210,9 @@ pub struct NvTextRun {
     /// its unshifted metrics.
     #[nativeview_abi(offset = 64)]
     pub baseline_shift: f32,
+    /// Resolved inherited `nv.res.text` `ResourceId` for `Typography::font_family` (`0` = host default).
+    #[nativeview_abi(offset = 68)]
+    pub font_family: u32,
 }
 
 /// Compact published descriptor for one compiled paragraph root (40 bytes, `align = 4`, zero

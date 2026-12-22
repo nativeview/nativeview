@@ -154,7 +154,8 @@ final class RuntimeSceneTest {
                 .node(2, 1, 0, 0, 200, 40)
                 .node(3, 2, 0, 0, 0, 0).inline(3)
                 .paragraph(2,
-                        new PackedSceneBuilder.RunSpec("h\u00e9", 2, 0xFF112233, 0, 16f, 0.5f, 22f, "Inter", 400, 1, 0, 0, 0),
+                        new PackedSceneBuilder.RunSpec("h\u00e9", 2, 0xFF112233, 0, 16f, 0.5f, 22f, "Inter", 400, 1, 0, 0, 0)
+                                .withFontFamilyRes(77),
                         new PackedSceneBuilder.RunSpec(" bold", 3, 0xFF0000FF, 0xFFEEEEEE, 20f, 0f, 0f, "", 700, 0, 1, 1, 1));
         final SceneReader s = b.attach(new SceneReader());
         c.that(!s.isInline(2) && s.isInline(3), "inline flag");
@@ -166,7 +167,7 @@ final class RuntimeSceneTest {
         final ParagraphSlabs p = s.paragraphs();
         c.eq(p.runCount(slot), 2, "run count");
         final int r0 = p.runOffset(slot);
-        c.that("h\u00e9".equals(p.runText(slot, r0)) && "Inter".equals(p.runFontFamily(r0)), "run 0 text + font");
+        c.that("h\u00e9".equals(p.runText(slot, r0)) && p.runFontFamily(r0) == 77, "run 0 text + font res id");
         c.that(" bold".equals(p.runText(slot, r0 + 1)) && p.runFontWeight(r0 + 1) == 700 && p.runColor(r0 + 1) == 0xFF0000FF,
                 "run 1 text + style");
 

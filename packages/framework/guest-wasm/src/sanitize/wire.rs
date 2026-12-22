@@ -5,13 +5,14 @@ use std::borrow::Cow;
 
 use nativeview_abi::Key64;
 use nativeview_store::wire::{Op, WireDecoder, WireError, HEADER_WORDS};
+use nativeview_store::{FlatResource, TextRes};
 
 use crate::error::SanitizeError;
 
 use super::{
     DeclaredTableInfo, Nv02Sanitizer, CAMERA_PREVIEW_ALT_KEY, CAMERA_PREVIEW_TABLE_KEY, FONT_KIND,
     FONT_SRC_KIND, GPU_SURFACE_TABLE_KEY, IMAGE_SRC_KIND, LINK_TABLE_KEY, MEDIA_PICKER_TABLE_KEY,
-    TYPOGRAPHY_TABLE_KEY, VIDEO_PLAYER_TABLE_KEY, WEB_VIEW_TABLE_KEY,
+    VIDEO_PLAYER_TABLE_KEY, WEB_VIEW_TABLE_KEY,
 };
 
 const TABLE_FLAG_HAS_EVENTS: u16 = 1 << 4;
@@ -58,11 +59,6 @@ impl Nv02Sanitizer {
                 Op::SetStrings => {
                     let info = self.wire_tables.get(table_slot as usize).copied();
                     match info.map(|i| i.key) {
-                        Some(k) if k == TYPOGRAPHY_TABLE_KEY => {
-                            self.sanitize_table_strings(count, body, body_pos, |s| {
-                                self.sanitize_font_family(s)
-                            })?
-                        }
                         Some(k) if k == VIDEO_PLAYER_TABLE_KEY => {
                             self.sanitize_table_strings(count, body, body_pos, |s| {
                                 self.sanitize_uri("nv.video_player", s)
@@ -260,6 +256,8 @@ impl Nv02Sanitizer {
                     "nv.res.font"
                 };
                 self.sanitize_uri_resource_blob(kind, ctx, blob)?
+            } else if kind == TextRes::KIND {
+                self.sanitize_text_res_blob(kind, blob)?
             } else {
                 None
             };
@@ -287,6 +285,57 @@ impl Nv02Sanitizer {
             return Err(WireError::TrailingBytes.into());
         }
         Ok(rewritten)
+    }
+
+    fn sanitize_text_res_blob(
+        &self,
+        kind: Key64,
+        blob: &[u8],
+    ) -> Result<Option<Vec<u8>>, SanitizeError> {
+        if blob.len() < 4 {
+            return Err(SanitizeError::MalformedResource {
+                kind: kind.0,
+                reason: "TextRes blob shorter than 1 word",
+            });
+        }
+        let byte_len = u32::from_le_bytes([blob[0], blob[1], blob[2], blob[3]]) as usize;
+        let padded = pad4_checked(byte_len).ok_or(SanitizeError::MalformedResource {
+            kind: kind.0,
+            reason: "TextRes byte length overflow",
+        })?;
+        if 4usize.checked_add(padded) != Some(blob.len()) {
+            return Err(SanitizeError::MalformedResource {
+                kind: kind.0,
+                reason: "TextRes length mismatch",
+            });
+        }
+        if blob[4 + byte_len..].iter().any(|&b| b != 0) {
+            return Err(SanitizeError::MalformedResource {
+                kind: kind.0,
+                reason: "TextRes non-zero padding",
+            });
+        }
+        let text = core::str::from_utf8(&blob[4..4 + byte_len]).map_err(|_| {
+            SanitizeError::MalformedResource {
+                kind: kind.0,
+                reason: "non-UTF-8 TextRes",
+            }
+        })?;
+        match self.sanitize_font_family(text)? {
+            Cow::Borrowed(_) => Ok(None),
+            Cow::Owned(rewritten) => {
+                let bytes = rewritten.as_bytes();
+                let new_padded = pad4_checked(bytes.len()).ok_or(SanitizeError::MalformedResource {
+                    kind: kind.0,
+                    reason: "rewritten TextRes length overflow",
+                })?;
+                let mut out = Vec::with_capacity(4 + new_padded);
+                out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+                out.extend_from_slice(bytes);
+                out.resize(4 + new_padded, 0);
+                Ok(Some(out))
+            }
+        }
     }
 
     fn sanitize_uri_resource_blob(

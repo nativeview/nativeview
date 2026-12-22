@@ -55,6 +55,8 @@ pub struct PendingStylePatch {
     pub grid_template_rows: Option<Arc<[GridTrack]>>,
     /// Optional uninterned `box-shadow` list (`Some(empty)` clears shadows on hover/media).
     pub box_shadows: Option<Arc<[BoxShadow]>>,
+    /// Optional uninterned `Typography::font_family` stack (`Res<TextRes>`, `""` resets to default).
+    pub font_family: Option<Cow<'static, str>>,
     /// Optional uninterned `Typography::list_marker` template (`Res<TextRes>`, `""` clears).
     pub list_marker: Option<Cow<'static, str>>,
     /// Optional uninterned `Typography::text_overflow_token` string (`Res<TextRes>`, `""` clips).
@@ -80,6 +82,7 @@ impl PendingStylePatch {
             grid_template_columns: None,
             grid_template_rows: None,
             box_shadows: None,
+            font_family: None,
             list_marker: None,
             text_overflow_token: None,
             filter: None,
@@ -99,6 +102,7 @@ impl PendingStylePatch {
             || self.grid_template_columns.is_some()
             || self.grid_template_rows.is_some()
             || self.box_shadows.is_some()
+            || self.font_family.is_some()
             || self.list_marker.is_some()
             || self.text_overflow_token.is_some()
             || self.filter.is_some()
@@ -299,6 +303,14 @@ impl PendingStylePatch {
         self
     }
 
+    /// Stages a `Typography::font_family` stack (`Res<TextRes>`) on this patch (`""` resets to
+    /// the host default font).
+    #[inline]
+    pub fn font_family(mut self, family: impl Into<Cow<'static, str>>) -> Self {
+        self.font_family = Some(family.into());
+        self
+    }
+
     /// Stages a `Typography::list_marker` template (`Res<TextRes>`) on this patch (`""` restores
     /// the default marker).
     #[inline]
@@ -373,6 +385,16 @@ impl PendingStylePatch {
             };
             patch.set_res_id(Visual::BOX_SHADOWS, id);
         }
+        if let Some(ref family) = self.font_family {
+            let id = if family.is_empty() {
+                nativeview_store::ResourceId::NONE
+            } else {
+                scope.intern_with::<nativeview_store::TextRes>(|out| {
+                    nativeview_store::TextRes::write_str(out, family)
+                })
+            };
+            patch.set_res_id(Typography::FONT_FAMILY, id);
+        }
         if let Some(ref marker) = self.list_marker {
             let id = if marker.is_empty() {
                 nativeview_store::ResourceId::NONE
@@ -425,6 +447,7 @@ impl From<RowPatch> for PendingStylePatch {
             grid_template_columns: None,
             grid_template_rows: None,
             box_shadows: None,
+            font_family: None,
             list_marker: None,
             text_overflow_token: None,
             filter: None,

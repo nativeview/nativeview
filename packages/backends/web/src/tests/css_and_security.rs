@@ -374,7 +374,7 @@ fn ssr_sanitizes_font_family_and_clamps_lines() {
     tx.set_children(NodeId::ROOT, &[txt, txt_clamped, txt_ellipsis]);
     tx.edit::<TextContent>(txt).text("safe");
     tx.edit::<Typography>(txt)
-        .font_family("Inter;}</style><script>alert(1)</script>")
+        .font_family(Some(&nativeview_store::TextRes::from("Inter;}</style><script>alert(1)</script>")))
         .max_lines(core::num::NonZeroU16::new(0));
     tx.edit::<TextContent>(txt_clamped).text("clamped");
     tx.edit::<Typography>(txt_clamped).max_lines(core::num::NonZeroU16::new(3));
@@ -413,7 +413,8 @@ fn ssr_sanitizes_font_family_and_clamps_lines() {
         let n = tx.create();
         tx.set_children(NodeId::ROOT, &[n]);
         tx.edit::<Layout>(n).flex_grow(f32::NAN);
-        tx.edit::<Typography>(n).font_family("Inter /* comment */");
+        tx.edit::<Typography>(n)
+            .font_family(Some(&nativeview_store::TextRes::from("Inter /* comment */")));
         tx.commit_into(&mut changes2);
         n
     };
@@ -423,7 +424,8 @@ fn ssr_sanitizes_font_family_and_clamps_lines() {
     assert!(!css2.contains("/*"), "CSS comment in font_family leaked: {css2}");
     {
         let mut tx = store2.tx();
-        tx.edit::<Typography>(n2).font_family("'Unclosed");
+        tx.edit::<Typography>(n2)
+            .font_family(Some(&nativeview_store::TextRes::from("'Unclosed")));
         tx.commit_into(&mut changes2);
     }
     web2.commit(&store2, &changes2).unwrap();
@@ -446,12 +448,12 @@ fn web_typography_explicit_default_color_and_empty_font_family_reset_emit_css() 
 
     tx.edit::<Typography>(parent)
         .color(Rgba::WHITE)
-        .font_family("Inter");
+        .font_family(Some(&nativeview_store::TextRes::from("Inter")));
     tx.edit::<TextContent>(child).text("reset");
     // Explicitly write table-default BLACK color and empty font-family to override parent!
     tx.edit::<Typography>(child)
         .color(Rgba::BLACK)
-        .font_family("");
+        .font_family(None);
     tx.commit_into(&mut changes);
 
     web.commit(&store, &changes).unwrap();

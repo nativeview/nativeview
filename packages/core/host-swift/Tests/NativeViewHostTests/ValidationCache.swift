@@ -57,7 +57,8 @@ final class ValidationCacheTests: XCTestCase {
             font_features: 0,
             font_feat_off: 0,
             font_feat_len: 0,
-            baseline_shift: 0
+            baseline_shift: 0,
+            font_family: 0
         )
 
         try n2p.withUnsafeBufferPointer { n2pBuf in

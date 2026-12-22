@@ -30,7 +30,7 @@ public protocol ScrollOffsetABI {
     var y: Float { get }
 }
 
-/// Shape of the generated C `NvTextRun` (68 bytes): one styled UTF-8 run inside a compiled paragraph.
+/// Shape of the generated C `NvTextRun` (72 bytes): one styled UTF-8 run inside a compiled paragraph.
 public protocol TextRunABI {
     var text_off: UInt32 { get }
     var text_len: UInt32 { get }
@@ -55,6 +55,8 @@ public protocol TextRunABI {
     var font_feat_len: UInt16 { get }
     /// Core-resolved superscript / subscript baseline shift in points (positive raises).
     var baseline_shift: Float { get }
+    /// Resolved inherited `nv.res.text` `ResourceId` for `Typography::font_family` (`0` = host default).
+    var font_family: UInt32 { get }
 }
 
 /// Shape of the generated C `NvOverlayItem` (32 bytes): one open top-layer overlay in viewport coordinates.

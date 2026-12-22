@@ -14,6 +14,16 @@ import 'scene_tree.dart' show NvSceneResources;
 int nvResourceVersion(int resourceId, NvSceneResources? resources) =>
     resourceId != 0 && resources != null ? resources.versions.versionOf(resourceId) : 0;
 
+/// Decodes an `nv.res.text` resource [resourceId] via [tryDecodeTextRes], returning `null` when
+/// unset, unavailable, empty, or malformed.
+String? nvResolveTextRes(int resourceId, NvSceneResources? resources) {
+  if (resourceId == 0 || resources == null) return null;
+  final bytes = resources.payload(resourceId, expectedKind: nvTextResKind);
+  if (bytes == null) return null;
+  final decoded = tryDecodeTextRes(bytes);
+  return decoded == null || decoded.isEmpty ? null : decoded;
+}
+
 /// `(tag, value)` settings of the `nv.res.font_variations` (or, with [features],
 /// `nv.res.font_features`) resource [resourceId]; empty when unset, unavailable or malformed.
 List<(int, double)> nvDecodeFontSettings(int resourceId, NvSceneResources? resources, {bool features = false}) {
@@ -137,7 +147,7 @@ final class NvTextStyle {
   bool get isSelectable => userSelect == NvUserSelect.text || userSelect == NvUserSelect.all;
 
   /// This style overridden by node [index]'s `Typography` row in [table] (if any).
-  NvTextStyle resolve(SceneReader s, TableReader? table, int index) {
+  NvTextStyle resolve(SceneReader s, TableReader? table, int index, {NvSceneResources? resources}) {
     final row = s.rowOf(table, index);
     if (row < 0) {
       return this;
@@ -150,7 +160,9 @@ final class NvTextStyle {
     bool has(FieldSpec f) => f.isExplicitIn(mask);
     final rawSize = has(TypographyTable.fontSize) ? t.f32(row, TypographyTable.fontSize) : fontSize;
     final size = rawSize.isFinite && rawSize > 0 ? rawSize : fontSize;
-    final family = has(TypographyTable.fontFamily) ? s.str(t, row, TypographyTable.fontFamily) : fontFamily;
+    final family = has(TypographyTable.fontFamily)
+        ? nvResolveTextRes(t.resource(row, TypographyTable.fontFamily), resources)
+        : fontFamily;
     return NvTextStyle(
       color: has(TypographyTable.color) ? t.color(row, TypographyTable.color).packed : color,
       fontSize: size,

@@ -42,7 +42,6 @@ pub(crate) const IMAGE_SRC_KIND: Key64 = Key64::of("nv.res.image_src");
 pub(crate) const FONT_SRC_KIND: Key64 = Key64::of("nv.res.font_src");
 pub(crate) const FONT_KIND: Key64 = Key64::of("nv.res.font");
 
-pub(crate) const TYPOGRAPHY_TABLE_KEY: Key64 = Key64::of("nv.typography");
 pub(crate) const VIDEO_PLAYER_TABLE_KEY: Key64 = Key64::of("nv.video_player");
 pub(crate) const WEB_VIEW_TABLE_KEY: Key64 = Key64::of("nv.web_view");
 pub(crate) const LINK_TABLE_KEY: Key64 = Key64::of("nv.link");

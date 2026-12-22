@@ -68,10 +68,8 @@ public struct NvButtonStyleOverrides: Equatable, Sendable {
             if (mask & NvTables.Typography.fontStyle.explicitMask) != 0 {
                 italic = (typography.enumValue(r, NvTables.Typography.fontStyle) ?? 0) != NvFontStyle.normal.rawValue
             }
-            if (mask & NvTables.Typography.fontFamily.explicitMask) != 0,
-               let span = typography.str(r, NvTables.Typography.fontFamily)
-            {
-                fontFamily = tables.scene.text(span) ?? ""
+            if (mask & NvTables.Typography.fontFamily.explicitMask) != 0 {
+                fontFamily = tables.textRes(typography.u32(r, NvTables.Typography.fontFamily) ?? 0)
             }
         }
 

@@ -91,6 +91,7 @@ final class SceneBuilder {
     List<({int textOff, int textLen, int nodeId, int color, int background, double fontSize, int fontWeight, int runFlags})> runs, {
     List<int>? runFontVariations,
     List<int>? runFontFeatures,
+    List<int>? runFontFamilies,
     List<double>? runBaselineShifts,
     String? fullText,
   }) {
@@ -126,6 +127,9 @@ final class SceneBuilder {
       }
       if (runBaselineShifts != null && i < runBaselineShifts.length) {
         tmpF[16] = runBaselineShifts[i];
+      }
+      if (runFontFamilies != null && i < runFontFamilies.length) {
+        tmp[17] = runFontFamilies[i];
       }
       _paragraphRuns.addAll(tmp);
     }

@@ -466,11 +466,12 @@ public final class SceneSemantics {
     private static final int TEXT_ALIGN_BIT = NvTables.Typography.TEXT_ALIGN.explicitMask();
     private static final int TEXT_TRANSFORM_BIT = NvTables.Typography.TEXT_TRANSFORM.explicitMask();
     private static final int USER_SELECT_BIT = NvTables.Typography.USER_SELECT.explicitMask();
+    private static final int FONT_FAMILY_BIT = NvTables.Typography.FONT_FAMILY.explicitMask();
     private static final int FONT_VARIATIONS_BIT = NvTables.Typography.FONT_VARIATIONS.explicitMask();
     private static final int FONT_FEATURES_BIT = NvTables.Typography.FONT_FEATURES.explicitMask();
     private static final int STYLE_FIELDS = COLOR_BIT | FONT_SIZE_BIT | LETTER_SPACING_BIT
-            | FONT_WEIGHT_BIT | FONT_STYLE_BIT | TEXT_ALIGN_BIT | USER_SELECT_BIT | FONT_VARIATIONS_BIT
-            | FONT_FEATURES_BIT;
+            | FONT_FAMILY_BIT | FONT_WEIGHT_BIT | FONT_STYLE_BIT | TEXT_ALIGN_BIT | USER_SELECT_BIT
+            | FONT_VARIATIONS_BIT | FONT_FEATURES_BIT;
 
     /** True when node {@code index} listens for {@code scrollEvent} (`NvAbi.SCROLL_EVENT_*`) and is not disabled. */
     public static boolean wantsScrollEvent(SceneReader s, Tables t, int index, int scrollEvent) {
@@ -556,6 +557,7 @@ public final class SceneSemantics {
         public boolean italic;
         public int align;
         public int userSelect;
+        public int fontFamily;
         public int fontVariations;
         public int fontFeatures;
 
@@ -577,6 +579,7 @@ public final class SceneSemantics {
             italic = false;
             align = NvTables.Values.TextAlign.START;
             userSelect = NvTables.Values.UserSelect.AUTO;
+            fontFamily = 0;
             fontVariations = 0;
             fontFeatures = 0;
             if (s == null || index <= 0) return this;
@@ -605,6 +608,7 @@ public final class SceneSemantics {
                     }
                     if ((set & TEXT_ALIGN_BIT) != 0) align = ty.u32(r, NvTables.Typography.TEXT_ALIGN);
                     if ((set & USER_SELECT_BIT) != 0) userSelect = ty.u32(r, NvTables.Typography.USER_SELECT);
+                    if ((set & FONT_FAMILY_BIT) != 0) fontFamily = ty.u32(r, NvTables.Typography.FONT_FAMILY);
                     if ((set & FONT_VARIATIONS_BIT) != 0) fontVariations = ty.u32(r, NvTables.Typography.FONT_VARIATIONS);
                     if ((set & FONT_FEATURES_BIT) != 0) fontFeatures = ty.u32(r, NvTables.Typography.FONT_FEATURES);
                     pending &= ~set;

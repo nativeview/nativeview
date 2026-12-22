@@ -152,7 +152,7 @@ fn core_tables_roundtrip_through_nv02_wire() {
     tx.edit::<Typography>(n)
         .font_size(20.0)
         .font_weight(700)
-        .font_family("Inter");
+        .font_family(Some(&nativeview_store::TextRes::from("Inter")));
     tx.edit::<TextContent>(n).text("Hello NV02");
     tx.edit::<Transform>(n).translate_x(12.0).rotate_deg(15.0);
     tx.edit::<Responsive>(n)
@@ -285,7 +285,7 @@ fn core_tables_roundtrip_through_nv02_wire() {
     assert!(!typo.is_color_explicit());
     assert_eq!(typo.font_size(), 20.0);
     assert_eq!(typo.font_weight(), 700);
-    assert_eq!(typo.font_family(), "Inter");
+    assert_eq!(dst.text_res(typo.font_family()), "Inter");
 
     let tc = dst.try_row::<TextContent>(n).unwrap();
     assert_eq!(tc.text(), "Hello NV02");

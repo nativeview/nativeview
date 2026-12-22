@@ -79,7 +79,7 @@ void test_a11y_inputs_images_and_styles() {
   w.create(kColumn);
   // Inherited typography from the column.
   w.set(kColumn, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_STYLE, NV_FONT_STYLE_ITALIC);
-  (void)w.set_str(kColumn, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_FAMILY, "Inter\";}");
+  (void)w.set_text_res(kColumn, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_FAMILY, 901u, "Inter\";}");
   w.set(kColumn, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_TEXT_DECORATION, NV_TEXT_DECORATION_UNDERLINE);
 
   text_node(w, kHeading, "Settings");

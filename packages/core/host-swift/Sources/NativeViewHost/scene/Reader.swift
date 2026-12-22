@@ -286,10 +286,7 @@ public struct SceneReader<View: SceneViewABI> {
                     let run = paragraphRuns[idx]
                     guard run.text_off == cursor, run.text_len <= span.text_len - cursor else { throw .invalidParagraph }
                     cursor += run.text_len
-                    guard Self.isBoundary(tStart + Int(cursor), in: slab),
-                          let (ffStart, ffEnd) = Self.range(run.font_family_off, run.font_family_len, within: text.count),
-                          Self.isBoundary(ffStart, in: text), Self.isBoundary(ffEnd, in: text)
-                    else { throw .invalidParagraph }
+                    guard Self.isBoundary(tStart + Int(cursor), in: slab) else { throw .invalidParagraph }
                 }
                 guard cursor == span.text_len else { throw .invalidParagraph }
             }
@@ -432,10 +429,6 @@ public struct SceneReader<View: SceneViewABI> {
 
     public func runTextString(for run: View.TextRun, in span: View.ParagraphSpan) -> String? {
         runTextBytes(for: run, in: span).map { String(decoding: $0, as: UTF8.self) }
-    }
-
-    public func runFontFamily(for run: View.TextRun) -> String? {
-        run.font_family_len == 0 ? "" : text(offset: run.font_family_off, len: run.font_family_len)
     }
 
     /// Current `NodeId` of live slot `index`.

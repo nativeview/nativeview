@@ -4,8 +4,8 @@
 
 use std::sync::Arc;
 
-use nativeview_abi::{NvTextParagraphView, xxh64};
-use nativeview_store::{Length, NodeId, NodeStore, ResourceId, Rgba, StrSpan};
+use nativeview_abi::NvTextParagraphView;
+use nativeview_store::{Length, NodeId, NodeStore, ResourceId, Rgba};
 use nativeview_tables::tables::{
     FontStyle, OverflowWrap, TextAlign, TextDecoration, TextOverflow, TextTransform,
     WhiteSpace, WordBreak,
@@ -22,7 +22,7 @@ use crate::text_metrics::{
 };
 
 /// Fully resolved, inherited typography of one node: everything a host needs to measure text
-/// exactly as it paints it. `F` is the family: a [`ResolvedStr`] into the store while layout
+/// exactly as it paints it. `F` is the family: a [`ResourceId`] (`nv.res.text`) while layout
 /// keeps it per node ([`ResolvedTextStyle`]), a borrowed `&str` when handed to a [`TextMeasurer`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextStyle<F> {
@@ -75,36 +75,9 @@ pub struct ResolvedTextOverflow {
     pub token: ResourceId,
 }
 
-/// A resolved inherited string (font family, marker template, overflow token): where it lives in
-/// the store plus the `xxh64` of its text. Equality is by content hash alone, so an in-place
-/// `StrArena` replace that keeps the span (`"Arial"` → `"Inter"`) still compares unequal, while
-/// the same string at another span does not.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct ResolvedStr {
-    /// Span pointing to the string inside `NodeStore::text_slab()`.
-    pub span: StrSpan,
-    /// `xxh64` content hash of the string (`0` for the empty string).
-    pub hash: u64,
-}
-
-impl ResolvedStr {
-    /// The string at `span` of `store`, hashed now (`0` for the empty string).
-    #[inline]
-    pub fn new(store: &NodeStore, span: StrSpan) -> Self {
-        let text = store.text(span);
-        Self { span, hash: if text.is_empty() { 0 } else { xxh64(text.as_bytes(), 0) } }
-    }
-}
-
-impl PartialEq for ResolvedStr {
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        self.hash == other.hash
-    }
-}
-
-/// Inherited typography kept per node during a layout pass.
-pub type ResolvedTextStyle = TextStyle<ResolvedStr>;
+/// Inherited typography kept per node during a layout pass (`font_family` is a `nv.res.text`
+/// [`ResourceId`], `NONE` = host default).
+pub type ResolvedTextStyle = TextStyle<ResourceId>;
 
 impl<F: Default> Default for TextStyle<F> {
     fn default() -> Self {
@@ -231,10 +204,10 @@ impl TextStyle<&str> {
 }
 
 impl ResolvedTextStyle {
-    /// The measurer view of this style, its family read from `store`.
+    /// The measurer view of this style, its family read zero-copy from `store`.
     #[inline]
     pub fn in_store<'a>(&self, store: &'a NodeStore) -> TextStyle<&'a str> {
-        self.map_family(|family| store.text(family.span))
+        self.map_family(|&id| store.text_res(id))
     }
 }
 

@@ -64,7 +64,7 @@ fn theme_provider_config_follows_live_os_color_scheme_and_editorial_controls_wri
         // AttributedText wires font_family, line_height_ratio, and letter_spacing onto Typography.
         let prose = store.get_by_test_id("editorial-prose").expect("prose");
         let typo = store.try_row::<Typography>(prose).expect("prose Typography");
-        assert_eq!(typo.font_family(), FontStack::Serif.css());
+        assert_eq!(store.text_res(typo.font_family()), FontStack::Serif.css());
         assert_eq!(typo.font_size(), 16.0);
         assert_eq!(typo.line_height(), Length::percent(172.0));
         assert_eq!(typo.letter_spacing(), 0.25);

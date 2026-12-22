@@ -17,7 +17,7 @@ import java.nio.charset.StandardCharsets;
  * <p>Wire layout (little-endian {@code u32} words): {@code [byte_len: u32, zero_padded_utf8_words...]}.
  */
 public final class TextRes {
-    public static final Key64 KIND = NvTables.Typography.LIST_MARKER_RESOURCE_KIND;
+    public static final Key64 KIND = NvTables.Typography.FONT_FAMILY_RESOURCE_KIND;
     public static final int MAX_BYTES = NvRuntimeAbi.RES_TEXT_MAX_BYTES;
 
     private TextRes() {}

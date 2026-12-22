@@ -55,6 +55,8 @@ export interface TextRun {
   readonly fontFeatures: number;
   /** Core-resolved superscript / subscript baseline shift in logical points (positive raises). */
   readonly baselineShift: number;
+  /** `nv.res.text` resource id for `Typography::font_family` (`0` = host default). */
+  readonly fontFamily: number;
 }
 
 export function decodeParagraphSpan(paras: DataView, slot: number): ParagraphSpan {
@@ -100,6 +102,7 @@ export function decodeParagraphRuns(paraRuns: DataView, runOff: number, runLen: 
       fontVariations: paraRuns.getUint32(at + RUN.fontVariations, true),
       fontFeatures: paraRuns.getUint32(at + RUN.fontFeatures, true),
       baselineShift: paraRuns.getFloat32(at + RUN.baselineShift, true),
+      fontFamily: paraRuns.getUint32(at + RUN.fontFamily, true),
     });
   }
   return out;

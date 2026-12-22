@@ -176,7 +176,7 @@ void test_runtime_measures_labels_with_their_typography() {
   field(kNoWrap, NV_TABLE_TYPOGRAPHY_WHITE_SPACE, NV_WHITE_SPACE_NO_WRAP);
   field(kMono, NV_TABLE_TYPOGRAPHY_WHITE_SPACE, NV_WHITE_SPACE_PRE);
   field(kMono, NV_TABLE_TYPOGRAPHY_FONT_STYLE, NV_FONT_STYLE_ITALIC);
-  (void)w.set_str(kMono, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_FAMILY, "NoSuchFontNv, monospace");
+  (void)w.set_text_res(kMono, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_FAMILY, 901u, "NoSuchFontNv, monospace");
   field(kSpaced, NV_TABLE_TYPOGRAPHY_WHITE_SPACE, NV_WHITE_SPACE_NO_WRAP);
   (void)w.set_f32(kSpaced, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_LETTER_SPACING, 2.5f);
   field(kTall, NV_TABLE_TYPOGRAPHY_LINE_HEIGHT, h::length_percent(180.0f));

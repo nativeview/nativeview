@@ -128,7 +128,7 @@ public final class NvViewText {
         final float effScale = Float.isFinite(fontScale) && fontScale > 0f ? fontScale : 1f;
         tv.setTextColor(Rgba.toArgb(st.color));
         tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, st.fontSize * effScale);  // sanitized by SceneSemantics
-        tv.setTypeface(NvTextMeasurer.typeface(st.fontWeight, st.italic, ""));
+        tv.setTypeface(NvTextMeasurer.typeface(st.fontWeight, st.italic, NvFontSettings.textRes(surface, st.fontFamily)));
         tv.setLetterSpacing(st.letterSpacing != 0f && st.fontSize > 0f ? st.letterSpacing / st.fontSize : 0f);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             tv.setFontVariationSettings(NvFontSettings.settings(surface, st.fontVariations, false));

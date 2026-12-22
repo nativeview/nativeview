@@ -8,7 +8,7 @@ import { NV_RES_TEXT_MAX_BYTES } from '../generated/nv_abi.generated.ts';
 import { TypographyTable } from '../generated/nv_tables.generated.ts';
 
 /** Resource kind key of `nv.res.text` (`TextRes::KIND`). */
-export const NV_TEXT_RES_KIND = TypographyTable.resourceKinds.listMarker;
+export const NV_TEXT_RES_KIND = TypographyTable.resourceKinds.fontFamily;
 
 /**
  * Validates an `nv.res.text` payload and returns a zero-copy `Uint8Array` subarray view over its

@@ -21,6 +21,8 @@
 namespace nv::host {
 
 inline constexpr Key64 kTextResKind = Key64::of("nv.res.text");
+static_assert(kTextResKind.value == NV_TABLE_TYPOGRAPHY_FONT_FAMILY_RESOURCE_KIND,
+              "kTextResKind must match generated NV_TABLE_TYPOGRAPHY_FONT_FAMILY_RESOURCE_KIND");
 static_assert(kTextResKind.value == NV_TABLE_TYPOGRAPHY_LIST_MARKER_RESOURCE_KIND,
               "kTextResKind must match generated nv.res.text resource kind");
 

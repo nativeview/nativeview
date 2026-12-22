@@ -269,3 +269,73 @@ fn warm_semantic_color_patch_cascade_toggle_and_palette_flip_allocate_zero() {
         "warm root palette flip with active WordOpKind::SemanticColor patches must perform 0 allocs"
     );
 }
+
+#[test]
+fn warm_font_family_text_res_patch_cascade_toggle_allocates_zero() {
+    use nativeview_store::TextRes;
+    use nativeview_tables::tables::{TextContent, Typography};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (label, mono_id) = {
+        let mut tx = store.tx();
+        let label = tx.create();
+        tx.edit::<Layout>(label).width(Length::points(120.0)).height(Length::points(32.0));
+        tx.edit::<TextContent>(label).text("Hello");
+        tx.edit::<Typography>(label).font_family(Some(&TextRes::from("Inter, sans-serif")));
+        tx.edit::<Interaction>(label).focusable(true);
+        let mut mono_id = nativeview_store::ResourceId::NONE;
+        tx.with_temp_resources(|scope| {
+            let id = scope.intern(&TextRes::from("JetBrains Mono, monospace"));
+            mono_id = id;
+            let mut fp = RowPatch::new();
+            fp.set_res_id(Typography::FONT_FAMILY, id);
+            scope.tx().edit::<Interaction>(label).state_rules(Some(&StateRules::new(vec![
+                StateStyleRule::new(InteractionState::FOCUS, fp),
+            ])));
+        });
+        tx.set_children(NodeId::ROOT, &[label]);
+        tx.commit_into(&mut changes);
+        (label, mono_id)
+    };
+    let mut rt = RuntimeBuilder::new()
+        .viewport(vp(400.0))
+        .app(Box::new(DirectApp { store, changes, dirty: true }))
+        .build();
+    assert!(rt.tick(0.0).expect("init"));
+
+    let mut focus_ev = EventBatchBuf::new();
+    focus_ev.push_focus(SurfaceId::ROOT, label, TimestampUs(1));
+    let mut blur_ev = EventBatchBuf::new();
+    blur_ev.push_blur(SurfaceId::ROOT, label, TimestampUs(2));
+
+    // Verify paragraph run switches to `mono_id` on focus and back on blur.
+    assert!(rt.dispatch_events_with_outcome(focus_ev.as_validated()).expect("focus").scene_dirty);
+    assert!(rt.tick(0.0).expect("focus tick"));
+    {
+        let guard = rt.acquire_scene().expect("scene");
+        let view = guard.view();
+        let slot = unsafe { *view.node_to_paragraph.add(label.index()) };
+        let span = unsafe { *view.paragraphs.add(slot as usize) };
+        let run = unsafe { *view.paragraph_runs.add(span.run_off.0 as usize) };
+        assert_eq!(run.font_family, mono_id.raw(), "focused run must carry patched TextRes id");
+    }
+    assert!(rt.dispatch_events_with_outcome(blur_ev.as_validated()).expect("blur").scene_dirty);
+    assert!(rt.tick(0.0).expect("blur tick"));
+    // Warm one more cycle so scratch buffers reach steady capacity.
+    assert!(rt.dispatch_events_with_outcome(focus_ev.as_validated()).expect("warm focus").scene_dirty);
+    assert!(rt.tick(0.0).expect("warm focus tick"));
+    assert!(rt.dispatch_events_with_outcome(blur_ev.as_validated()).expect("warm blur").scene_dirty);
+    assert!(rt.tick(0.0).expect("warm blur tick"));
+
+    let ((), toggle_allocs) = count_allocs(|| {
+        assert!(rt.dispatch_events_with_outcome(focus_ev.as_validated()).expect("hot focus").scene_dirty);
+        assert!(rt.tick(0.0).expect("hot focus tick"));
+        assert!(rt.dispatch_events_with_outcome(blur_ev.as_validated()).expect("hot blur").scene_dirty);
+        assert!(rt.tick(0.0).expect("hot blur tick"));
+    });
+    assert_eq!(
+        toggle_allocs, 0,
+        "warm font_family TextRes patch cascade toggle must perform 0 allocs"
+    );
+}

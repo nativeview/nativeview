@@ -411,7 +411,7 @@ fn golden_vector_text_and_rich_paragraph() {
             .background(Rgba::new(255, 255, 255, 24));
         span_b
             .edit::<Typography>()
-            .font_family("ui-monospace, monospace")
+            .font_family(Some(&nativeview_store::TextRes::from("ui-monospace, monospace")))
             .font_weight(500)
             .color(Rgba::rgb(147, 197, 253));
         let span_b_id = span_b.id();

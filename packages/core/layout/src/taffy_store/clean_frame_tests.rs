@@ -229,7 +229,7 @@ fn every_inherited_measure_field_reopens_and_color_stays_skipped() {
                 .overflow_wrap(OverflowWrap::Anywhere);
         }),
         ("font_family", |tx, p| {
-            tx.edit::<Typography>(p).font_family("Arial");
+            tx.edit::<Typography>(p).font_family(Some(&nativeview_store::TextRes::from("Arial")));
         }),
     ];
     for (what, edit) in edits {
@@ -238,16 +238,16 @@ fn every_inherited_measure_field_reopens_and_color_stays_skipped() {
         f.assert_reopened(ran, label, before, what);
     }
 
-    // Same-length family replaced in place (the arena reuses the span): still re-measured.
-    let span = f.layout.resolved_text(label).font_family.span;
+    // Same-length family replaced (`"Arial"` -> `"Inter"`): different TextRes id, re-measured.
+    let prev_id = f.layout.resolved_text(label).font_family;
     let before = f.rect(label);
     let ran = f.commit(|tx| {
-        tx.edit::<Typography>(parent).font_family("Inter");
+        tx.edit::<Typography>(parent).font_family(Some(&nativeview_store::TextRes::from("Inter")));
     });
-    assert_eq!(
-        f.layout.resolved_text(label).font_family.span,
-        span,
-        "same-size family edits reuse the span"
+    assert_ne!(
+        f.layout.resolved_text(label).font_family,
+        prev_id,
+        "distinct TextRes family strings get distinct resource ids"
     );
     f.assert_reopened(ran, label, before, "same-length font_family");
 

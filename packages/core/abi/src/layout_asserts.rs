@@ -292,6 +292,7 @@ const _: () = {
     assert!(offset_of!(NvTextRun, font_feat_off) == 60);
     assert!(offset_of!(NvTextRun, font_feat_len) == 62);
     assert!(offset_of!(NvTextRun, baseline_shift) == 64);
+    assert!(offset_of!(NvTextRun, font_family) == 68);
 
     assert!(size_of::<NvParagraphSpan>() == NV_PARAGRAPH_SPAN_SIZE);
     assert!(align_of::<NvParagraphSpan>() == 4);

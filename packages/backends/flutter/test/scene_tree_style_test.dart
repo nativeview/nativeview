@@ -133,7 +133,7 @@ void main() {
         ..bits(typographyShape, parent, TypographyTable.color, packRgba(255, 0, 0))
         ..f32(typographyShape, parent, TypographyTable.fontSize, 20)
         ..bits(typographyShape, parent, TypographyTable.fontWeight, 700)
-        ..str(typographyShape, parent, TypographyTable.fontFamily, 'Inter')
+        ..bits(typographyShape, parent, TypographyTable.fontFamily, 42)
         ..length(typographyShape, parent, TypographyTable.lineHeight, 150, percent: true)
         ..bits(typographyShape, parent, TypographyTable.textDecoration,
             NvTextDecoration.underline | NvTextDecoration.lineThrough)
@@ -146,14 +146,15 @@ void main() {
         ..optBits(typographyShape, child, TypographyTable.maxLines, 2)
         ..bits(typographyShape, child, TypographyTable.textAlign, NvTextAlign.center);
       final s = b.build();
+      final res = InMemorySceneResources({42: (nvTextResKind, encodeTextRes('Inter'))});
       final typo = s.findTable(TypographyTable.key);
-      final p = const NvTextStyle().resolve(s, typo, parent);
+      final p = const NvTextStyle().resolve(s, typo, parent, resources: res);
       expect(p.color, packRgba(255, 0, 0));
       expect(p.fontSize, 20);
       expect(p.fontWeight, 700);
       expect(p.fontFamily, 'Inter');
       expect(p.lineHeight, 30, reason: '150% of 20pt');
-      final c = p.resolve(s, typo, child);
+      final c = p.resolve(s, typo, child, resources: res);
       expect(c.color, p.color);
       expect(c.fontSize, 20);
       expect(c.fontFamily, 'Inter');

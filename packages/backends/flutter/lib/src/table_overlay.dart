@@ -247,7 +247,7 @@ NvOverlayCapture captureTableOverlays(
     final rect = pureTranslate ? localRect.shift(Offset(effTf.tx, effTf.ty)) : localRect;
     final bounds = effTf == null ? rect : (pureTranslate ? rect : nvTransformRectBounds(effTf, localRect));
     final overlayTf = (effTf == null || pureTranslate) ? null : effTf;
-    final style = inherited.resolve(s, typo, index);
+    final style = inherited.resolve(s, typo, index, resources: resources);
     if (!hidden && bounds.width > 0 && bounds.height > 0 && (clip == null || !bounds.intersect(clip).isEmpty)) {
       for (final (overlay, table) in bound!) {
         final row = s.rowOf(table, index);

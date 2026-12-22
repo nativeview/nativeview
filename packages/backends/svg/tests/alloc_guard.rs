@@ -151,7 +151,7 @@ fn warm_reexport_with_text_allocates_zero_heap_bytes() {
         span.edit::<Layout>().display(Display::Inline);
         span.edit::<TextContent>().text("camera.capture()");
         span.edit::<Typography>()
-            .font_family("ui-monospace, monospace")
+            .font_family(Some(&nativeview_store::TextRes::from("ui-monospace, monospace")))
             .font_size(13.0)
             .font_weight(500)
             .color(Rgba::rgb(251, 191, 36));

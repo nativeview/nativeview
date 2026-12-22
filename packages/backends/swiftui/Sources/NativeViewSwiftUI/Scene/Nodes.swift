@@ -146,6 +146,12 @@ public struct NvRuntimeTables {
         id != 0 ? resourceLookup?(id, kind, scene) : nil
     }
 
+    /// Decodes an `nv.res.text` resource (`""` when unset, unavailable, or malformed).
+    public func textRes(_ id: UInt32) -> String {
+        guard id != 0, let bytes = flatResource(id, kind: NvTextRes.kind) else { return "" }
+        return NvTextRes.decode(bytes) ?? ""
+    }
+
     /// Single bitmask check whether node `index` is realized by a registered `PaintComponent`.
     @inline(__always)
     public func hasRegisteredPaintComponent(_ index: Int) -> Bool {
@@ -518,8 +524,8 @@ public struct NvRuntimeTables {
                         return true
                     }
                     take(NvTables.Typography.fontFamily) {
-                        guard let span = typography.str(r, NvTables.Typography.fontFamily) else { return false }
-                        style.fontFamily = scene.text(span) ?? ""
+                        let id = typography.u32(r, NvTables.Typography.fontFamily) ?? 0
+                        style.fontFamily = textRes(id)
                         return true
                     }
                     take(NvTables.Typography.fontWeight) {

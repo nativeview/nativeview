@@ -214,24 +214,22 @@ fn semantic_color_and_text_res_patches_emit_css_vars_and_survive_theme_flip() {
         let btn = tx.create();
         tx.set_children(NodeId::ROOT, &[btn]);
 
-        let hover_patch = RowPatch::new()
-            .bind_bg_semantic(SemanticColor::Primary, Some(0.8))
-            .bind_border_color_semantic(SemanticColor::Border, None)
-            .bind_outline_color_semantic(SemanticColor::Ring, None);
-        tx.set_resource(
-            btn,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::HOVER,
-                hover_patch,
-            )])),
-        );
-
         tx.with_temp_resources(|scope| {
+            let mono_id = scope.intern(&TextRes::from("ui-monospace, monospace"));
+            let serif_id = scope.intern(&TextRes::from("Georgia, serif"));
             let tok_id = scope.intern(&TextRes::from("…more"));
             let marker_id = scope.intern(&TextRes::from("» "));
+            let hover_patch = RowPatch::new()
+                .bind_bg_semantic(SemanticColor::Primary, Some(0.8))
+                .bind_border_color_semantic(SemanticColor::Border, None)
+                .bind_outline_color_semantic(SemanticColor::Ring, None)
+                .font_family_id(mono_id);
+            scope.tx().edit::<Interaction>(btn).state_rules(Some(&StateRules::new(vec![
+                StateStyleRule::new(InteractionState::HOVER, hover_patch),
+            ])));
             let md_patch = RowPatch::new()
                 .bind_color_semantic(SemanticColor::Muted, None)
+                .font_family_id(serif_id)
                 .text_overflow(TextOverflow::Token)
                 .text_overflow_token_id(tok_id)
                 .list_style_type(ListStyleType::Disc)
@@ -274,6 +272,16 @@ fn semantic_color_and_text_res_patches_emit_css_vars_and_survive_theme_flip() {
     assert!(
         ssr_light.style_css.contains("text-overflow:\"…more\";"),
         "md:text-overflow-[…more] must emit text-overflow token: {}",
+        ssr_light.style_css
+    );
+    assert!(
+        ssr_light.style_css.contains("font-family:ui-monospace, monospace;"),
+        "hover:font-mono must emit font-family declaration: {}",
+        ssr_light.style_css
+    );
+    assert!(
+        ssr_light.style_css.contains("font-family:Georgia, serif;"),
+        "md:font-serif must emit font-family declaration: {}",
         ssr_light.style_css
     );
 

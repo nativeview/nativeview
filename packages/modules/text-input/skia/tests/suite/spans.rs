@@ -54,7 +54,7 @@ fn render_family_pixels(
             .padding_top(Length::points(8.0));
         let typo = tx.edit::<Typography>(n).font_size(16.0).color(Rgba::WHITE);
         if let Some(family) = family {
-            typo.font_family(family);
+            typo.font_family_with(|out| nativeview_store::TextRes::write_str(out, family));
         }
         let edit = tx
             .edit::<TextInput>(n)
