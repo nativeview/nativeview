@@ -5,7 +5,8 @@ use nativeview_abi::table::effect;
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::{
-    Interaction, Layout as NvLayout, Overlay, Responsive, Transform as TransformTable, Typography,
+    GridLayout, GridTracks, Interaction, Layout as NvLayout, Overlay, Responsive,
+    Transform as TransformTable, Typography,
 };
 use taffy::tree::ClearState;
 
@@ -589,8 +590,17 @@ impl TaffyStoreLayout {
             if (steps > 1 || allow_self_boundary) && self.try_record_dirty_boundary(id, root) {
                 break;
             }
+            let is_subgrid = store.try_row::<GridLayout>(id).is_some_and(|g| {
+                store
+                    .resource::<GridTracks>(g.template_columns())
+                    .is_some_and(|r| r.is_subgrid())
+                    || store
+                        .resource::<GridTracks>(g.template_rows())
+                        .is_some_and(|r| r.is_subgrid())
+            }) || (self.responsive_node_count > 0 && store.has::<Responsive>(id));
             if matches!(cleared, ClearState::AlreadyEmpty)
                 && steps > 1
+                && !is_subgrid
                 && !self.was_contents[idx]
                 && !self
                     .style_flags

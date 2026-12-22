@@ -403,6 +403,7 @@ impl TaffyStoreLayout {
         };
         self.caches[id.index()].clear();
         self.flex_scratch.clear();
+        self.subgrid_scratch.clear();
         let calc_scratch = self.calc_scratch.get_mut();
         calc_scratch.get_mut().clear();
         let calc_ctx = super::super::super::calc::CalcContext::new(
@@ -450,6 +451,7 @@ impl TaffyStoreLayout {
             measurer: &*self.measurer,
             measure_hooks: &self.measure_hooks,
             flex_scratch: &mut self.flex_scratch,
+            subgrid_scratch: &mut self.subgrid_scratch,
             calc_ctx: &calc_ctx,
             #[cfg(test)]
             force_taffy_flexbox: self.force_taffy_flexbox,

@@ -25,6 +25,7 @@ use super::calc::{CalcContext, CalcScratch};
 use super::container::scope::{ActiveContainer, ContainerRecord, GenSlots};
 use super::contents::BoxChildren;
 use super::flex1d::FlexScratch;
+use super::subgrid::SubgridScratch;
 use super::view::{LayoutView, tid_from_nv};
 use super::responsive::{MediaBreakpoints, RespMemo, RespMemoSlot, SyncOnlyMut};
 use super::responsive::sync::{NodeStyleFlags, SUBTREE_CQ_UNIT, SUBTREE_RESPONSIVE, SUBTREE_VP_UNIT};
@@ -108,6 +109,7 @@ pub(super) struct DryRunScratch {
     resp_memo_len: usize,
     resp_pass_gen: u64,
     flex_scratch: FlexScratch,
+    subgrid_scratch: SubgridScratch,
     calc_scratch: SyncOnlyMut<RefCell<CalcScratch>>,
 }
 
@@ -143,6 +145,7 @@ impl DryRunScratch {
         self.resp_memo_len = 0;
         self.resp_pass_gen = 0;
         self.flex_scratch.reset();
+        self.subgrid_scratch.reset();
         self.calc_scratch.get_mut().get_mut().reset();
     }
 
@@ -410,6 +413,7 @@ impl DryRunScratch {
             self.resp_pass_gen = 1;
         }
         self.flex_scratch.clear();
+        self.subgrid_scratch.clear();
         let calc_scratch = self.calc_scratch.get_mut();
         calc_scratch.get_mut().clear();
         let calc_ctx = CalcContext::new(
@@ -454,6 +458,7 @@ impl DryRunScratch {
             measurer,
             measure_hooks,
             flex_scratch: &mut self.flex_scratch,
+            subgrid_scratch: &mut self.subgrid_scratch,
             calc_ctx: &calc_ctx,
             #[cfg(test)]
             force_taffy_flexbox,

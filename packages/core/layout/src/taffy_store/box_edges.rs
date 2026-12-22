@@ -319,6 +319,7 @@ impl TaffyStoreLayout {
         self.box_children.reset();
         self.dry.reset();
         self.flex_scratch.reset();
+        self.subgrid_scratch.reset();
         self.calc_scratch.get_mut().get_mut().reset();
         #[cfg(test)]
         {

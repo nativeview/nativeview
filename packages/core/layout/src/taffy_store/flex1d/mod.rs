@@ -9,7 +9,7 @@
 //! recursive measurement or mutation, falling back seamlessly to `taffy::compute_flexbox_layout`.
 
 mod cross_and_place;
-mod helpers;
+pub(in crate::taffy_store) mod helpers;
 mod main_axis;
 #[cfg(test)]
 mod tests;

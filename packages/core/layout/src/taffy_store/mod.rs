@@ -19,6 +19,7 @@ mod node;
 pub(crate) mod responsive;
 mod round;
 mod style;
+mod subgrid;
 mod sync;
 mod transform_cb;
 
@@ -211,9 +212,8 @@ pub struct TaffyStoreLayout {
     pass_root: Option<NodeId>,
     /// Isolated dry-run scratch so `measure_root` never mutates committed caches or state.
     dry: DryRunScratch,
-    /// Reusable recursion-depth-sliced scratch arena for the zero-alloc `SIMPLE_FLEX_1D` kernel.
     flex_scratch: flex1d::FlexScratch,
-    /// Reusable per-pass `CalcHandle` lookup table for Taffy `0.17.0` `resolve_calc_value`.
+    subgrid_scratch: subgrid::SubgridScratch,
     calc_scratch: SyncOnlyMut<RefCell<calc::CalcScratch>>,
     /// Inside the one re-run a pass may take after `@container` flipped the hoisted set.
     top_layer_rerun: bool,
@@ -320,6 +320,7 @@ impl TaffyStoreLayout {
             pass_root: None,
             dry: DryRunScratch::default(),
             flex_scratch: flex1d::FlexScratch::default(),
+            subgrid_scratch: subgrid::SubgridScratch::default(),
             calc_scratch: SyncOnlyMut::new(RefCell::new(calc::CalcScratch::default())),
             top_layer_rerun: false,
             #[cfg(test)]
@@ -528,6 +529,7 @@ impl TaffyStoreLayout {
         }
 
         self.flex_scratch.clear();
+        self.subgrid_scratch.clear();
         let calc_scratch = self.calc_scratch.get_mut();
         calc_scratch.get_mut().clear();
         let calc_ctx =
@@ -573,6 +575,7 @@ impl TaffyStoreLayout {
             measurer: &*self.measurer,
             measure_hooks: &self.measure_hooks,
             flex_scratch: &mut self.flex_scratch,
+            subgrid_scratch: &mut self.subgrid_scratch,
             calc_ctx: &calc_ctx,
             #[cfg(test)]
             force_taffy_flexbox: self.force_taffy_flexbox,
@@ -637,11 +640,6 @@ impl TaffyStoreLayout {
 
 }
 
-#[cfg(test)]
-mod tests;
-
-#[cfg(test)]
-mod hoisted_tests;
-
-#[cfg(test)]
-mod clean_frame_tests;
+#[cfg(test)] mod tests;
+#[cfg(test)] mod hoisted_tests;
+#[cfg(test)] mod clean_frame_tests;

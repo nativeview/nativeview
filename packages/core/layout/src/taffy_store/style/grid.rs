@@ -347,6 +347,46 @@ fn map_auto_flow(f: NvGridAutoFlow) -> GridAutoFlow {
     }
 }
 
+impl StyleView<'_> {
+    /// Returns `true` when `grid-template-columns` is set to `subgrid`.
+    #[inline]
+    pub(crate) fn is_subgrid_columns(&self) -> bool {
+        let rid = match self.responsive() {
+            Some(r) => r.grid_template_columns,
+            None => match self.store.try_row::<GridLayout>(self.id) {
+                Some(g) => g.template_columns(),
+                None => return false,
+            },
+        };
+        self.store
+            .resource::<GridTracks>(rid)
+            .is_some_and(GridTracksView::is_subgrid)
+    }
+
+    /// Returns `true` when `grid-template-rows` is set to `subgrid`.
+    #[inline]
+    pub(crate) fn is_subgrid_rows(&self) -> bool {
+        let rid = match self.responsive() {
+            Some(r) => r.grid_template_rows,
+            None => match self.store.try_row::<GridLayout>(self.id) {
+                Some(g) => g.template_rows(),
+                None => return false,
+            },
+        };
+        self.store
+            .resource::<GridTracks>(rid)
+            .is_some_and(GridTracksView::is_subgrid)
+    }
+
+    /// Raw `Layout` gap lengths `(column_gap, row_gap)` for distinguishing inherited vs explicit
+    /// subgrid gaps.
+    #[inline]
+    pub(crate) fn raw_gap_lengths(&self) -> (Length, Length) {
+        let l = self.layout();
+        (l.column_gap(), l.row_gap())
+    }
+}
+
 impl GridContainerStyle for StyleView<'_> {
     type Repetition<'a>
         = WordRepetition<'a>

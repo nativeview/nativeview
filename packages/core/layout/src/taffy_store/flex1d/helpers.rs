@@ -179,7 +179,7 @@ impl FlexRectSumExt for Rect<f32> {
 /// Single-axis `ComputeSize` probe helper (`taffy::tree::LayoutPartialTreeExt::measure_child_size`
 /// is `pub(crate)` in Taffy 0.17.0 and cannot be imported externally).
 #[inline]
-pub(super) fn measure_child_axis(
+pub(in crate::taffy_store) fn measure_child_axis(
     tree: &mut LayoutView<'_>,
     node_id: NodeId,
     known_dimensions: Size<Option<f32>>,
@@ -209,11 +209,11 @@ pub(super) fn measure_child_axis(
 }
 
 /// Container geometry shared by its children's scrollable overflow contributions.
-pub(super) struct OverflowContainer {
-    pub(super) parent_is_scroll_container: bool,
-    pub(super) parent_size: Size<f32>,
-    pub(super) reversed: Point<bool>,
-    pub(super) padding: Rect<f32>,
+pub(in crate::taffy_store) struct OverflowContainer {
+    pub(in crate::taffy_store) parent_is_scroll_container: bool,
+    pub(in crate::taffy_store) parent_size: Size<f32>,
+    pub(in crate::taffy_store) reversed: Point<bool>,
+    pub(in crate::taffy_store) padding: Rect<f32>,
 }
 
 /// Resolve `normal` alignment to `stretch` for flex items (CSS Align 3 §5).
@@ -272,7 +272,7 @@ pub(super) fn resolve_relative_inset(inset: Rect<Option<f32>>, c: &Algo1D) -> Si
 
 /// First baseline of a child box (mirroring `taffy::compute::common::alignment::child_first_baseline`).
 #[inline]
-pub(super) fn child_first_baseline(
+pub(in crate::taffy_store) fn child_first_baseline(
     first_baseline: Option<f32>,
     height: f32,
     overflow_y: Overflow,
@@ -286,7 +286,7 @@ pub(super) fn child_first_baseline(
 
 /// Resolve spec-defined fallbacks for [`AlignContent`] (mirroring Taffy 0.17.0).
 #[inline]
-pub(super) fn apply_alignment_fallback(
+pub(in crate::taffy_store) fn apply_alignment_fallback(
     free_space: f32,
     num_items: usize,
     alignment_mode: AlignContent,
@@ -317,7 +317,7 @@ pub(super) fn apply_alignment_fallback(
 
 /// Compute alignment offset for a non-reversed (`Row`/`Column`, `NoWrap`) flex line or item.
 #[inline]
-pub(super) fn compute_alignment_offset(
+pub(in crate::taffy_store) fn compute_alignment_offset(
     free_space: f32,
     num_items: usize,
     gap: f32,
@@ -413,7 +413,7 @@ pub(super) fn align_item_cross(
 /// (exact mirror of `taffy::compute::common::scrollable_overflow::compute_scrollable_overflow_contribution`).
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-pub(super) fn compute_scrollable_overflow_contribution(
+pub(in crate::taffy_store) fn compute_scrollable_overflow_contribution(
     location: Point<f32>,
     size: Size<f32>,
     scrollable_overflow_rect: Rect<f32>,
@@ -514,7 +514,7 @@ pub(super) fn compute_scrollable_overflow_contribution(
 
 /// Pack physical scrollable overflow accumulator (mirroring Taffy 0.17.0).
 #[inline]
-pub(super) fn finalize_scrollable_overflow(
+pub(in crate::taffy_store) fn finalize_scrollable_overflow(
     mut rect: Rect<f32>,
     size: Size<f32>,
     reversed: Point<bool>,

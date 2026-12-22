@@ -317,7 +317,11 @@ impl<'s> LayoutView<'s> {
                 }
                 (NvDisplay::Grid, true) => {
                     drop(p_style);
-                    compute_grid_layout(tree, n, inputs)
+                    if super::super::subgrid::has_subgrid_child(tree, n) {
+                        super::super::subgrid::compute_subgrid_grid_layout(tree, n, inputs)
+                    } else {
+                        compute_grid_layout(tree, n, inputs)
+                    }
                 }
                 (_, true) => {
                     let allow_fast = {
