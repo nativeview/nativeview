@@ -44,6 +44,7 @@ pub(crate) struct RuleBase<'a> {
     pub(crate) curve: CornerCurve,
     pub(crate) filter: Option<&'a FilterList>,
     pub(crate) backdrop_filter: Option<&'a FilterList>,
+    pub(crate) extensions: &'a crate::ext::StyleExtensions,
 }
 
 impl RuleBase<'_> {
@@ -70,9 +71,10 @@ impl PendingStylePatch {
         self
     }
 
-    /// `true` when the lowered `border_shape` or filter list depends on the base style.
+    /// `true` when the lowered `border_shape`, filter list, or patch extension depends on the base style.
     pub(crate) fn depends_on_base(&self) -> bool {
-        self.filter.as_ref().is_some_and(|r| r.relative)
+        !self.extensions.is_empty()
+            || self.filter.as_ref().is_some_and(|r| r.relative)
             || self.backdrop_filter.as_ref().is_some_and(|r| r.relative)
             || self.border_shape.is_none()
             && (!self.shape_edits.is_empty()

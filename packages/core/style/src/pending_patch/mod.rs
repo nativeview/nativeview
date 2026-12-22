@@ -73,6 +73,8 @@ pub struct PendingStylePatch {
     pub(crate) filter: Option<Box<FilterRule>>,
     /// Staged `backdrop-filter` list or function edits onto the base list.
     pub(crate) backdrop_filter: Option<Box<FilterRule>>,
+    /// Sparse table-agnostic module patch extensions (e.g. `MotionStyleSpec` lowering `nv.motion`).
+    pub(crate) extensions: crate::ext::StyleExtensions,
 }
 
 impl PendingStylePatch {
@@ -100,7 +102,21 @@ impl PendingStylePatch {
             text_overflow_token: None,
             filter: None,
             backdrop_filter: None,
+            extensions: crate::ext::StyleExtensions::Empty,
         }
+    }
+
+    /// Borrows the attached [`crate::StyleExtension`] of concrete type `T`, if present on this patch.
+    #[inline]
+    pub fn extension<T: crate::StyleExtension>(&self) -> Option<&T> {
+        self.extensions.get::<T>()
+    }
+
+    /// Mutably borrows (or default-inserts) the attached [`crate::StyleExtension`] of concrete
+    /// type `T` on this patch.
+    #[inline]
+    pub fn extension_mut<T: crate::StyleExtension + Default>(&mut self) -> &mut T {
+        self.extensions.get_or_default::<T>()
     }
 
     /// Returns `true` if any uninterned fill, clip-path, border-shape, text-res, or grid track resources are staged.
@@ -125,6 +141,7 @@ impl PendingStylePatch {
             || self.text_overflow_token.is_some()
             || self.filter.is_some()
             || self.backdrop_filter.is_some()
+            || !self.extensions.is_empty()
     }
 
     /// Returns `true` if neither the row patch nor staged resources have any changes.
@@ -504,6 +521,13 @@ impl PendingStylePatch {
                 patch.set_res_id(field, id);
             }
         }
+        for ext_box in self.extensions.as_slice() {
+            let base_ext = base
+                .extensions
+                .find_by_type_id(ext_box.ext_type_id())
+                .map(|b| b.0.as_ref());
+            ext_box.0.lower_into_patch(base_ext, &mut patch, scope);
+        }
         patch
     }
 }
@@ -532,6 +556,7 @@ impl From<RowPatch> for PendingStylePatch {
             text_overflow_token: None,
             filter: None,
             backdrop_filter: None,
+            extensions: crate::ext::StyleExtensions::Empty,
         }
     }
 }

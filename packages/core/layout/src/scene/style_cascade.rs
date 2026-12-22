@@ -5,12 +5,14 @@
 //! [`StyleCascade::effective_box`] with their in-pass envs (`ResponsivePatches` impls), and
 //! `TopLayerIndex` with the committed ones (`DisplayEnv`).
 
+use nativeview_abi::Key64;
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{
     FlatResource, Length, NodeId, NodeStore, NvTable, Prop, ResProp, ResourceId, RowPatchView,
-    ScalarField,
+    ScalarField, Word,
 };
-use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::interaction::{style_rules_of, InteractionState};
+use nativeview_tables::rules::RuleSummaryMask;
 use nativeview_tables::media::{ConditionalTier, cascade_display};
 use nativeview_engine::semantics::SemanticStyleOracle;
 use nativeview_tables::tables::list_marker::{is_list_marker, resolve_inherited_list_style};
@@ -33,7 +35,7 @@ pub(crate) use super::cascade_support::{
 
 /// `base -> @media -> @container -> state` for one scene. `Copy`, zero allocations; generic over
 /// the responsive source so scenes dispatch statically (`dyn` only where a source is erased).
-pub struct StyleCascade<'a, R: ResponsivePatches + ?Sized = dyn ResponsivePatches> {
+pub struct StyleCascade<'a, R: ResponsivePatches + ?Sized = dyn ResponsivePatches + 'a> {
     /// Active responsive (`@media` / `@container`) patch source.
     pub responsive: &'a R,
     /// Live pseudo-state; `None` resolves without state rules.
@@ -212,6 +214,64 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
     ) -> V {
         self.patched(store, id, prop)
             .unwrap_or_else(|| prop.get(store.words(id, T::slot()).unwrap_or(T::DESC.defaults)))
+    }
+
+    /// Resolves any table `T` (core or module table such as `nv.motion`) into `out` (base row or
+    /// table defaults overlaid with every matching `StyleRules` patch in cascade order), returning
+    /// `true` when at least one active rule patched `T`.
+    ///
+    /// Performs an O(1) `RuleSummaryMask::AFFECTS_MOTION` skip for `nv.motion` with zero heap
+    /// allocations when no motion rule is attached.
+    #[inline]
+    pub fn resolve_table<T: NvTable>(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+        out: &mut [Word],
+    ) -> bool {
+        store.copy_row_words::<T>(id, out);
+        const MOTION_KEY: Key64 = Key64::of("nv.motion");
+        if T::DESC.key == MOTION_KEY {
+            let Some(rules) = style_rules_of(store, id) else {
+                return false;
+            };
+            if !rules.summary_mask().contains(RuleSummaryMask::AFFECTS_MOTION) {
+                return false;
+            }
+        }
+        let mut patched = false;
+        self.visit(store, id, |_, pv| {
+            if pv.apply_table::<T>(out) {
+                patched = true;
+            }
+        });
+        patched
+    }
+
+    /// Resolves the cascaded [`ResourceId`] of resource column `prop` on any table `T` (returning
+    /// `None` when no active rule overrides `prop`). Performs an O(1) `AFFECTS_MOTION` fast-path
+    /// skip for `nv.motion`.
+    #[inline]
+    pub fn patched_res<T: NvTable, Res: FlatResource>(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+        prop: ResProp<T, Res>,
+    ) -> Option<ResourceId> {
+        const MOTION_KEY: Key64 = Key64::of("nv.motion");
+        if T::DESC.key == MOTION_KEY {
+            let rules = style_rules_of(store, id)?;
+            if !rules.summary_mask().contains(RuleSummaryMask::AFFECTS_MOTION) {
+                return None;
+            }
+        }
+        let mut out = None;
+        self.visit(store, id, |_, pv| {
+            if let Some(rid) = pv.get_res_id(prop) {
+                out = Some(rid);
+            }
+        });
+        out
     }
 
     /// `id`'s effective `display`, the one definition layout, top-layer hoisting, paint,

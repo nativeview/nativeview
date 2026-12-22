@@ -52,20 +52,6 @@ impl ClassifiedVariants {
                 quote! { !__nv_env.is_rtl }
             });
         }
-        if let Some(rm) = self.env_reduced_motion {
-            conds.push(if rm {
-                quote! { __nv_env.reduced_motion }
-            } else {
-                quote! { !__nv_env.reduced_motion }
-            });
-        }
-        if let Some(cp) = self.env_pointer_coarse {
-            conds.push(if cp {
-                quote! { __nv_env.coarse_pointer }
-            } else {
-                quote! { !__nv_env.coarse_pointer }
-            });
-        }
         if conds.is_empty() {
             None
         } else {

@@ -9,6 +9,7 @@ use nativeview_abi::{NvScrollContainer, Xxh64Hasher};
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{
     CommitHooks, HitOverrideSourceId, LaidOutScene, StackingOverrides, StoreLayoutEngine,
+    StyleCascade,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, ResourceId};
 use nativeview_tables::filter::FilterList;
@@ -51,8 +52,30 @@ pub trait CompositorFrameHook: Send + 'static {
     /// Reconciles after a committed frame (`changes`).
     fn after_commit(&mut self, store: &NodeStore, changes: &ChangeSet, targets: TargetsOf<'_>);
 
+    /// Reconciles after a committed frame with access to the current [`StyleCascade`].
+    fn after_commit_with_cascade(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        targets: TargetsOf<'_>,
+        _cascade: &StyleCascade<'_>,
+    ) {
+        self.after_commit(store, changes, targets);
+    }
+
     /// Reconciles nodes whose resolved targets changed without a commit (pointer/focus state).
     fn sync_nodes(&mut self, store: &NodeStore, dirty: &[NodeId], targets: TargetsOf<'_>);
+
+    /// Reconciles nodes whose resolved targets changed without a commit, with [`StyleCascade`].
+    fn sync_nodes_with_cascade(
+        &mut self,
+        store: &NodeStore,
+        dirty: &[NodeId],
+        targets: TargetsOf<'_>,
+        _cascade: &StyleCascade<'_>,
+    ) {
+        self.sync_nodes(store, dirty, targets);
+    }
 
     /// Advances by `dt_s` seconds; returns `true` when painted values changed.
     fn advance(&mut self, dt_s: f32) -> bool;
@@ -279,10 +302,36 @@ impl CompositorFrameHookList {
         }
     }
 
+    /// Reconciles every hook after a committed frame with a [`StyleCascade`].
+    pub fn after_commit_with_cascade(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        t: TargetsOf<'_>,
+        cascade: &StyleCascade<'_>,
+    ) {
+        for (_, h) in &mut self.hooks {
+            h.after_commit_with_cascade(store, changes, t, cascade);
+        }
+    }
+
     /// Reconciles nodes whose resolved targets changed without a commit.
     pub fn sync_nodes(&mut self, store: &NodeStore, dirty: &[NodeId], t: TargetsOf<'_>) {
         for (_, h) in &mut self.hooks {
             h.sync_nodes(store, dirty, t);
+        }
+    }
+
+    /// Reconciles nodes whose resolved targets changed without a commit, with a [`StyleCascade`].
+    pub fn sync_nodes_with_cascade(
+        &mut self,
+        store: &NodeStore,
+        dirty: &[NodeId],
+        t: TargetsOf<'_>,
+        cascade: &StyleCascade<'_>,
+    ) {
+        for (_, h) in &mut self.hooks {
+            h.sync_nodes_with_cascade(store, dirty, t, cascade);
         }
     }
 
@@ -535,58 +584,19 @@ impl StackingOverrides for &CompositorFrameHookList {
 }
 
 impl CompositorFrameHooks for CompositorFrameHookList {
-    #[inline]
-    fn is_empty(&self) -> bool {
-        CompositorFrameHookList::is_empty(self)
-    }
-    #[inline]
-    fn watches_changes(&self, changes: &ChangeSet) -> bool {
-        CompositorFrameHookList::watches_changes(self, changes)
-    }
-    #[inline]
-    fn apply_visual(&self, node: NodeId, style: &mut VisualSnapshot) {
-        CompositorFrameHookList::apply_visual(self, node, style);
-    }
-    #[inline]
-    fn overrides_text_color(&self, node: NodeId) -> bool {
-        CompositorFrameHookList::overrides_text_color(self, node)
-    }
-    #[inline]
-    fn has_rect_overrides(&self) -> bool {
-        CompositorFrameHookList::has_rect_overrides(self)
-    }
-    #[inline]
-    fn resolve_rect(&self, node: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> {
-        CompositorFrameHookList::resolve_rect(self, node, base)
-    }
-    #[inline]
-    fn has_top_layer_promotions(&self) -> bool {
-        CompositorFrameHookList::has_top_layer_promotions(self)
-    }
-    #[inline]
-    fn is_top_layer_promoted(&self, node: NodeId) -> bool {
-        CompositorFrameHookList::is_top_layer_promoted(self, node)
-    }
-    #[inline]
-    fn promoted_rect(&self, node: NodeId) -> Option<LayoutRect> {
-        CompositorFrameHookList::promoted_rect(self, node)
-    }
-    #[inline]
-    fn resolve_clip_rect(&self, node: NodeId) -> Option<(LayoutRect, f32)> {
-        CompositorFrameHookList::resolve_clip_rect(self, node)
-    }
-    #[inline]
-    fn resolve_border_shape(&self, node: NodeId) -> Option<RectShape> {
-        CompositorFrameHookList::resolve_border_shape(self, node)
-    }
-    #[inline]
-    fn resolve_filter(&self, node: NodeId, backdrop: bool) -> Option<FilterList> {
-        CompositorFrameHookList::resolve_filter(self, node, backdrop)
-    }
-    #[inline]
-    fn overrides_epoch(&self) -> Option<(HitOverrideSourceId, u64)> {
-        CompositorFrameHookList::overrides_epoch(self)
-    }
+    #[inline] fn is_empty(&self) -> bool { CompositorFrameHookList::is_empty(self) }
+    #[inline] fn watches_changes(&self, changes: &ChangeSet) -> bool { CompositorFrameHookList::watches_changes(self, changes) }
+    #[inline] fn apply_visual(&self, node: NodeId, style: &mut VisualSnapshot) { CompositorFrameHookList::apply_visual(self, node, style); }
+    #[inline] fn overrides_text_color(&self, node: NodeId) -> bool { CompositorFrameHookList::overrides_text_color(self, node) }
+    #[inline] fn has_rect_overrides(&self) -> bool { CompositorFrameHookList::has_rect_overrides(self) }
+    #[inline] fn resolve_rect(&self, node: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> { CompositorFrameHookList::resolve_rect(self, node, base) }
+    #[inline] fn has_top_layer_promotions(&self) -> bool { CompositorFrameHookList::has_top_layer_promotions(self) }
+    #[inline] fn is_top_layer_promoted(&self, node: NodeId) -> bool { CompositorFrameHookList::is_top_layer_promoted(self, node) }
+    #[inline] fn promoted_rect(&self, node: NodeId) -> Option<LayoutRect> { CompositorFrameHookList::promoted_rect(self, node) }
+    #[inline] fn resolve_clip_rect(&self, node: NodeId) -> Option<(LayoutRect, f32)> { CompositorFrameHookList::resolve_clip_rect(self, node) }
+    #[inline] fn resolve_border_shape(&self, node: NodeId) -> Option<RectShape> { CompositorFrameHookList::resolve_border_shape(self, node) }
+    #[inline] fn resolve_filter(&self, node: NodeId, backdrop: bool) -> Option<FilterList> { CompositorFrameHookList::resolve_filter(self, node, backdrop) }
+    #[inline] fn overrides_epoch(&self) -> Option<(HitOverrideSourceId, u64)> { CompositorFrameHookList::overrides_epoch(self) }
 }
 
 /// [`CommitHooks`] adapter forwarding a commit to a [`CompositorFrameHookList`] once layout is
@@ -604,7 +614,13 @@ impl<L: StoreLayoutEngine> CommitHooks<L> for FrameCommitHooks<'_> {
             return false;
         }
         let targets = |id| node_targets(scene, store, id);
-        self.0.after_commit(store, changes, &targets);
+        let cascade = scene.style_cascade();
+        let erased: StyleCascade<'_> = StyleCascade {
+            responsive: cascade.responsive,
+            interaction: cascade.interaction,
+            inert: cascade.inert,
+        };
+        self.0.after_commit_with_cascade(store, changes, &targets, &erased);
         self.0.watches_changes(changes)
     }
 

@@ -111,3 +111,73 @@ fn tw_transition_shape_morphs_corner_styles_in_skia_pixels() {
     assert_eq!(end.get_rgb(80, 80), Some(blue));
     assert!(!skia.needs_next_frame());
 }
+
+#[test]
+fn conditional_hover_transition_and_animate_pulse_cascade_without_base_motion_row() {
+    use nativeview_motion::Motion;
+    use nativeview_tables::interaction::style_rules_of;
+    use nativeview_tables::rules::RuleSummaryMask;
+
+    register_core_tables();
+    let mut skia = SkiaBackend::new();
+    skia.register_frame_hook(MotionDriver::new());
+    skia.set_viewport(SurfaceId::ROOT, Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 });
+
+    let theme = ThemeValues::light();
+    let env = StyleEnv::default();
+    let hover_tr = tw!(
+        "w-[120px] h-[44px] bg-[#0f172a] hover:bg-[#3b82f6] hover:transition-colors hover:duration-200 hover:ease-linear"
+    )
+    .resolve(&theme, &env);
+    let hover_anim = tw!("w-[120px] h-[44px] hover:animate-pulse").resolve(&theme, &env);
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (btn_tr, btn_anim) = {
+        let mut tx = store.tx();
+        let btn_tr = tx.create();
+        let btn_anim = tx.create();
+        tx.set_children(NodeId::ROOT, &[btn_tr, btn_anim]);
+        hover_tr.apply_to_tx(&mut tx, btn_tr);
+        tx.edit::<Interaction>(btn_tr).listen(InteractionEvent::Press);
+        hover_anim.apply_to_tx(&mut tx, btn_anim);
+        tx.edit::<Interaction>(btn_anim).listen(InteractionEvent::Press);
+        tx.commit_into(&mut changes);
+        (btn_tr, btn_anim)
+    };
+
+    assert!(!store.has::<Motion>(btn_tr), "hover-only motion needs no base Motion row");
+    assert!(!store.has::<Motion>(btn_anim), "hover:animate-pulse needs no base Motion row");
+    assert!(style_rules_of(&store, btn_tr).expect("rules").summary_mask().contains(RuleSummaryMask::AFFECTS_MOTION));
+    assert!(style_rules_of(&store, btn_anim).expect("rules").summary_mask().contains(RuleSummaryMask::AFFECTS_MOTION));
+
+    skia.commit(&store, &changes).expect("commit");
+    assert!(!skia.needs_next_frame(), "idle before hover");
+
+    // Hover btn_tr -> conditional transition-colors activates and interpolates background color.
+    assert!(
+        skia.resolve_mouse(&store, InteractionEvent::PointerMove, 40.0, 20.0, &mut EventBatchBuf::new())
+            .changed
+    );
+    assert!(skia.needs_next_frame(), "hover:transition-colors must start animation");
+    assert!(skia.advance_animations(&store, 0.1));
+    let mid = skia.animated_style(&store, btn_tr).expect("live");
+    assert!(mid.background.b > 42 && mid.background.b < 246, "mid-flight b={}", mid.background.b);
+    assert!(!skia.advance_animations(&store, 0.2));
+    assert!(!skia.needs_next_frame());
+
+    // Hover btn_anim (y = 60) -> conditional hover:animate-pulse starts keyframe animation.
+    assert!(
+        skia.resolve_mouse(&store, InteractionEvent::PointerMove, 40.0, 60.0, &mut EventBatchBuf::new())
+            .changed
+    );
+    assert!(skia.needs_next_frame(), "hover:animate-pulse must play keyframes while hovered");
+    assert!(skia.advance_animations(&store, 0.25));
+
+    // Leave -> hover:animate-pulse stops immediately.
+    assert!(
+        skia.resolve_mouse(&store, InteractionEvent::PointerLeave, 0.0, 0.0, &mut EventBatchBuf::new())
+            .changed
+    );
+    assert!(!skia.needs_next_frame(), "leaving hover:animate-pulse must stop keyframes");
+}

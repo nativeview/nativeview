@@ -105,6 +105,7 @@ pub use frame_hook::{
     node_targets, CompositorFrameHook, CompositorFrameHookList, FrameCommitHooks, NodeTargets,
     TargetsOf,
 };
+pub use nativeview_layout::StyleCascade;
 pub use hooks::{
     for_each_scrollbar_thumb, is_node_display_contents_effective,
     is_node_display_none_effective, is_subtree_display_none_effective, normalize_text_align,

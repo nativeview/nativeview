@@ -6,20 +6,21 @@
 
 use nativeview_abi::hash::{HashMap, HashSet};
 use nativeview_abi::NvScrollContainer;
-use nativeview_compositor::{CompositorFrameHook, NodeTargets, TargetsOf};
+use nativeview_compositor::{CompositorFrameHook, NodeTargets, StyleCascade, TargetsOf};
 use nativeview_engine::LayoutRect;
 use crate::engine::{filter_list_of, Channel, ChannelMask, ChannelValues, CornerValue, NodeChannels};
 use nativeview_tables::filter::FilterList;
 use nativeview_tables::shape::{BoxShapeRes, RectShape};
 use crate::{
     read_presence_motion, resolve_transition_for, Motion, MotionPose, MotionPreference,
-    StartingPose, Transitions,
+    Transitions,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, ResourceId};
 use nativeview_engine::snapshots::VisualSnapshot;
 use nativeview_tables::tables::Responsive;
 use nativeview_tables::transform::Transform2D;
 
+mod cascade;
 mod keyframes;
 mod layout_rect;
 mod presence;
@@ -194,7 +195,13 @@ impl MotionDriver {
 
     /// Retargets every channel whose resolved target changed, starting from the painted value.
     /// In-flight springs keep their velocity (shared `crate::engine` state machine).
-    fn sync(&mut self, store: &NodeStore, id: NodeId, targets: TargetsOf<'_>) {
+    fn sync(
+        &mut self,
+        store: &NodeStore,
+        id: NodeId,
+        targets: TargetsOf<'_>,
+        transitions_res: ResourceId,
+    ) {
         let next = self.exits.apply(id, targets_values(store, &targets(id)));
         let Some(prev) = self.last_target.insert(id, next) else {
             return;
@@ -205,9 +212,9 @@ impl MotionDriver {
         }
         let channels = self.active.entry(id).or_default();
         let current = channels.overlay(prev);
-        let specs = store
-            .try_row::<Motion>(id)
-            .and_then(|m| store.resource::<Transitions>(m.transitions()));
+        let specs = (!transitions_res.is_none())
+            .then(|| store.resource::<Transitions>(transitions_res))
+            .flatten();
         channels.retarget(
             mask,
             true,
@@ -216,8 +223,6 @@ impl MotionDriver {
             |p| specs.and_then(|s| resolve_transition_for(s.iter(), p)),
             self.preference,
         );
-        // Skia paints the starting value in the commit frame itself, so the next `advance`
-        // already steps (no one-frame publish deferral as on `SurfaceRuntime` hosts).
         channels.clear_just_started();
         if !channels.has_active() {
             self.active.remove(&id);
@@ -258,106 +263,31 @@ impl CompositorFrameHook for MotionDriver {
     }
 
     fn after_commit(&mut self, store: &NodeStore, changes: &ChangeSet, targets: TargetsOf<'_>) {
-        let had_overrides = self.has_any_overrides() || !self.tracked.is_empty();
-        if !changes.removed.is_empty() {
-            self.retain_live(store);
-        }
-        if let Some(tc) = changes.table(Motion::slot()) {
-            for &id in &tc.detached {
-                self.untrack(id);
-            }
-        }
-        self.projection.after_commit(store, changes);
-        for &id in &changes.created {
-            let pose = store
-                .try_row::<Motion>(id)
-                .and_then(|m| store.resource::<StartingPose>(m.starting_pose()));
-            if let Some(pose) = pose {
-                self.tracked.insert(id);
-                self.start_mount_entry(store, id, pose.pose(), targets);
-            }
-        }
-        for &id in changes.created.iter().chain(changes.touched.iter()) {
-            if store.has::<Motion>(id) {
-                if self.tracked.insert(id) {
-                    self.last_target.entry(id).or_insert_with(|| targets_values(store, &targets(id)));
-                }
-                self.scroll_anims.sync_commit(store, id, self.preference);
-                self.keyframes.sync(store, id, self.preference);
-                self.sync_presence(store, id, targets);
-            } else if self.tracked.contains(&id) {
-                self.untrack(id);
-            }
-        }
-        if !self.keyframes.is_empty()
-            && (!changes.resources_defined.is_empty() || !changes.resources_released.is_empty())
-        {
-            self.keyframes.sync_all(store, self.preference);
-        }
-        // A cleared, replaced, or in-place edited keyframe list may have ended a keyframe exit
-        // (no-op without exits).
-        self.report_settled_exits();
-        let total_res_changed =
-            changes.resources_defined.len() + changes.resources_released.len();
-        if self.tracked.is_empty()
-            || (changes.created.is_empty()
-                && changes.touched.is_empty()
-                && total_res_changed == 0)
-        {
-            if had_overrides || self.has_any_overrides() {
-                self.bump_override_epoch();
-            }
-            return;
-        }
-        self.bump_override_epoch();
-        self.changed.clear();
-        self.changed.extend(changes.created.iter().chain(changes.touched.iter()).copied());
-        let mut ids = std::mem::take(&mut self.scratch);
-        ids.clear();
-        if total_res_changed > 0 {
-            let res_set = (total_res_changed > 4).then(|| {
-                let mut set = HashSet::default();
-                set.reserve(total_res_changed);
-                set.extend(changes.resources_defined.iter().copied());
-                set.extend(changes.resources_released.iter().copied());
-                set
-            });
-            let res_changed = |rid: ResourceId| -> bool {
-                if rid.is_none() {
-                    return false;
-                }
-                if let Some(ref set) = res_set {
-                    set.contains(&rid)
-                } else {
-                    changes.resources_defined.contains(&rid)
-                        || changes.resources_released.contains(&rid)
-                }
-            };
-            ids.extend(self.tracked.iter().copied().filter(|&id| {
-                self.affected(store, id)
-                    || Self::affected_by_resource(store, id, &res_changed)
-            }));
-        } else {
-            ids.extend(self.tracked.iter().copied().filter(|&id| self.affected(store, id)));
-        }
-        for &id in &ids {
-            self.sync(store, id, targets);
-            self.scroll_anims.sync_commit(store, id, self.preference);
-        }
-        self.scratch = ids;
+        self.commit_impl(store, changes, targets, None);
+    }
+
+    fn after_commit_with_cascade(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        targets: TargetsOf<'_>,
+        cascade: &StyleCascade<'_>,
+    ) {
+        self.commit_impl(store, changes, targets, Some(cascade));
     }
 
     fn sync_nodes(&mut self, store: &NodeStore, dirty: &[NodeId], targets: TargetsOf<'_>) {
-        let mut synced = false;
-        for &id in dirty {
-            if self.tracked.contains(&id) && store.is_live(id) {
-                self.sync(store, id, targets);
-                synced = true;
-            }
-        }
-        if synced {
-            self.bump_override_epoch();
-        }
+        self.sync_nodes_impl(store, dirty, targets, None);
+    }
+
+    fn sync_nodes_with_cascade(
+        &mut self,
+        store: &NodeStore,
+        dirty: &[NodeId],
+        targets: TargetsOf<'_>,
+        cascade: &StyleCascade<'_>,
+    ) {
+        self.sync_nodes_impl(store, dirty, targets, Some(cascade));
     }
 
     fn advance(&mut self, dt_s: f32) -> bool {

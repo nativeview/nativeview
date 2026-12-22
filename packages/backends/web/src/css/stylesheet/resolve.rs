@@ -215,6 +215,9 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
             out.classes.push_str(&compiled.class_name);
         }
         if let Some(rules) = style_rules_of(store, id) {
+            for rv in rules.iter() {
+                systems.resolve_patch_resources(store, rv.patch, &mut out);
+            }
             let s_start = out.style_rules.len();
             compile_node_style_rules_view_opts(
                 rules,

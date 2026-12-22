@@ -43,6 +43,7 @@ pub(crate) trait WebTableEntry: Send + Sync + 'static {
     fn write_inline_css(&self, store: &NodeStore, node: NodeId, out: &mut String);
     fn write_structural_css(&self, store: &NodeStore, node: NodeId, id_scope: Option<&str>, out: &mut String);
     fn write_patch_css(&self, store: &NodeStore, patch: RowPatchView<'_>, out: &mut String);
+    fn resolve_patch_resources(&self, store: &NodeStore, patch: RowPatchView<'_>, out: &mut ResolvedNodeStyle);
     fn class_tokens<'a>(&self, store: &'a NodeStore, node: NodeId) -> &'a str;
     fn resolve_style(&self, store: &NodeStore, node: NodeId, id_scope: Option<&str>, out: &mut ResolvedNodeStyle);
     fn commit_node(&self, ctx: &mut WebSystemCommitCtx<'_>, store: &NodeStore, node: NodeId, dirty_words: u32);
@@ -95,6 +96,7 @@ impl<S: WebTableSystem> WebTableEntry for S {
     #[inline] fn write_inline_css(&self, store: &NodeStore, node: NodeId, out: &mut String) { <S as WebTableSystem>::write_inline_css(self, store, node, out) }
     #[inline] fn write_structural_css(&self, store: &NodeStore, node: NodeId, id_scope: Option<&str>, out: &mut String) { <S as WebTableSystem>::write_structural_css(self, store, node, id_scope, out) }
     #[inline] fn write_patch_css(&self, store: &NodeStore, patch: RowPatchView<'_>, out: &mut String) { <S as WebTableSystem>::write_patch_css(self, store, patch, out) }
+    #[inline] fn resolve_patch_resources(&self, store: &NodeStore, patch: RowPatchView<'_>, out: &mut ResolvedNodeStyle) { <S as WebTableSystem>::resolve_patch_resources(self, store, patch, out) }
     #[inline] fn class_tokens<'a>(&self, store: &'a NodeStore, node: NodeId) -> &'a str { <S as WebTableSystem>::class_tokens(self, store, node) }
     #[inline] fn resolve_style(&self, store: &NodeStore, node: NodeId, id_scope: Option<&str>, out: &mut ResolvedNodeStyle) { <S as WebTableSystem>::resolve_style(self, store, node, id_scope, out) }
     #[inline] fn commit_node(&self, ctx: &mut WebSystemCommitCtx<'_>, store: &NodeStore, node: NodeId, dirty_words: u32) { <S as WebTableSystem>::commit_node(self, ctx, store, node, dirty_words) }

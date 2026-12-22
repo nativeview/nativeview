@@ -96,7 +96,7 @@ use nativeview_motion::{
     read_presence_motion, resolve_transition_for, Animations, Motion, MotionChannel, ScrollAnimations,
     StartingPose, TransitionProperty, Transitions,
 };
-use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, RowPatchView, TableSlot};
 use nativeview_tables::tables::{Overlay, Responsive, Transform};
 use nativeview_tables::transform::Transform2D;
 
@@ -232,7 +232,68 @@ impl WebTableSystem for MotionWebSystem {
     }
 
     fn capabilities(&self) -> WebTableCaps {
-        WebTableCaps::STYLE.union(WebTableCaps::STYLE_BY_ROW).union(WebTableCaps::REMOVE_NODE).union(WebTableCaps::FRAME_HOOKS)
+        WebTableCaps::STYLE
+            .union(WebTableCaps::STYLE_BY_ROW)
+            .union(WebTableCaps::PATCH_CSS)
+            .union(WebTableCaps::REMOVE_NODE)
+            .union(WebTableCaps::FRAME_HOOKS)
+    }
+
+    fn write_patch_css(&self, store: &NodeStore, patch: RowPatchView<'_>, out: &mut String) {
+        if let Some(rid) = patch.get_res_id(Motion::TRANSITIONS) {
+            if rid.is_none() {
+                out.push_str("transition:none;");
+            } else if let Some(specs) = store.resource::<Transitions>(rid)
+                && let Some((decls, _)) = compile_transition_decls(specs.iter())
+            {
+                out.push_str(&decls);
+            }
+        }
+        if let Some(rid) = patch.get_res_id(Motion::ANIMATIONS) {
+            if rid.is_none() {
+                out.push_str("animation:none;");
+            } else if let Some(anims) = store.resource::<Animations>(rid) {
+                let key = AnimationCacheKey {
+                    naming: naming_tag(CssClassNaming::Readable),
+                    words: anims.words().into(),
+                    authored_tf: None,
+                };
+                let rule = memoized(&self.compiled_animations, key, || {
+                    compile_animations(anims, Transform2D::IDENTITY, CssClassNaming::Readable)
+                        .map(Arc::new)
+                });
+                if let Some(rule) = rule {
+                    out.push_str(&rule.decls);
+                }
+            }
+        }
+    }
+
+    fn resolve_patch_resources(
+        &self,
+        store: &NodeStore,
+        patch: RowPatchView<'_>,
+        out: &mut ResolvedNodeStyle,
+    ) {
+        if let Some(rid) = patch.get_res_id(Motion::ANIMATIONS)
+            && !rid.is_none()
+            && let Some(anims) = store.resource::<Animations>(rid)
+        {
+            let key = AnimationCacheKey {
+                naming: naming_tag(CssClassNaming::Readable),
+                words: anims.words().into(),
+                authored_tf: None,
+            };
+            let rule = memoized(&self.compiled_animations, key, || {
+                compile_animations(anims, Transform2D::IDENTITY, CssClassNaming::Readable)
+                    .map(Arc::new)
+            });
+            if let Some(rule) = rule {
+                for (name, body) in &rule.keyframes {
+                    out.push_keyframes(name.clone(), body.clone());
+                }
+            }
+        }
     }
 
     #[cfg(target_arch = "wasm32")]

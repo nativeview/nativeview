@@ -3,12 +3,11 @@
 use nativeview_style_syntax::{
     AnchoredFallback, BreakpointVariant, ColorSchemeVariant, ContainerVariant,
     EnvironmentVariant, GroupState, HasStateKind, InteractiveVariant, ParsedClass, PeerState,
-    PlatformVariant, SemanticStateVariant, UtilityDecl, Variant,
+    PlatformVariant, SemanticStateVariant, Variant,
 };
 use proc_macro2::Span;
 
 use super::state_flag::StateFlag;
-use super::transition_lower::is_motion_utility;
 
 const MAX_CONTAINER_ATOMS: usize = 4;
 const MAX_ATTR_ATOMS: usize = 4;
@@ -68,9 +67,6 @@ pub(crate) struct ClassifiedVariants {
     pub(crate) media_orientation: Option<OrientationKind>,
     pub(crate) media_contrast: Option<ContrastKind>,
     pub(crate) media_forced_colors: Option<bool>,
-    /// Temporary env promotion for motion utilities until Slice 2 moves them into `RowPatch`.
-    pub(crate) env_reduced_motion: Option<bool>,
-    pub(crate) env_pointer_coarse: Option<bool>,
     /// Up to 4 ancestor `@container` atoms (`@sm/a:@lg/b:*`).
     pub(crate) containers: Vec<ContainerAtomSpec>,
     /// Self interactive, semantic ARIA, and unnamed `GROUP_*` shorthand bits.
@@ -202,24 +198,7 @@ impl ClassifiedVariants {
             }
         }
 
-        out.promote_motion_env_preferences(&cls.utility);
         Ok(out)
-    }
-
-    fn promote_motion_env_preferences(&mut self, utility: &UtilityDecl) {
-        let motion_only_env = is_motion_utility(utility)
-            && !self.has_state()
-            && self.containers.is_empty()
-            && self.media_min_px.is_none()
-            && self.media_max_px.is_none()
-            && self.media_print.is_none()
-            && self.media_orientation.is_none()
-            && self.media_contrast.is_none()
-            && self.media_forced_colors.is_none();
-        if motion_only_env {
-            self.env_reduced_motion = self.media_reduced_motion.take();
-            self.env_pointer_coarse = self.media_pointer_coarse.take();
-        }
     }
 
     fn push_state(&mut self, flag: StateFlag) {
@@ -496,8 +475,6 @@ impl ClassifiedVariants {
         !self.platforms.is_empty()
             || !self.color_schemes.is_empty()
             || self.rtl.is_some()
-            || self.env_reduced_motion.is_some()
-            || self.env_pointer_coarse.is_some()
     }
 
     pub(crate) fn has_state(&self) -> bool {

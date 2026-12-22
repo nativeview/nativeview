@@ -192,6 +192,13 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         }
         let scene = self.layout_tree.scene();
         let targets = |id| node_targets(scene, store, id);
-        self.frame_hooks.sync_nodes(store, dirty, &targets);
+        let cascade = scene.style_cascade();
+        let erased: nativeview_compositor::StyleCascade<'_> = nativeview_compositor::StyleCascade {
+            responsive: cascade.responsive,
+            interaction: cascade.interaction,
+            inert: cascade.inert,
+        };
+        self.frame_hooks
+            .sync_nodes_with_cascade(store, dirty, &targets, &erased);
     }
 }

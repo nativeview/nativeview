@@ -17,7 +17,6 @@ use super::size_lower::{lower_inset, lower_size};
 use super::spacing_lower::{lower_margin, lower_padding};
 use super::transition_lower::{
     lower_animation_preset, lower_duration_or_delay_ms, lower_easing, lower_transition_preset,
-    motion_variant_error,
 };
 use super::values::{
     align_items_tokens, align_self_tokens, cursor_tokens, display_tokens, flex_wrap_tokens,
@@ -553,15 +552,6 @@ pub(crate) fn lower_utility(
         UtilityDecl::Visibility(v) => {
             let vis = visibility_tokens(*v);
             quote! { #target.visibility(#vis) }
-        }
-        UtilityDecl::Transition(_)
-        | UtilityDecl::DurationMs(_)
-        | UtilityDecl::DelayMs(_)
-        | UtilityDecl::Ease(_)
-        | UtilityDecl::Animate(_)
-            if is_patch =>
-        {
-            return Err(motion_variant_error(span));
         }
         UtilityDecl::Transition(preset) => lower_transition_preset(target, *preset),
         UtilityDecl::DurationMs(ms) => {

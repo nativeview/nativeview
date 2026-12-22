@@ -38,3 +38,63 @@ fn tw_transition_and_starting_emits_web_ssr_css() {
         ssr.style_css
     );
 }
+
+#[test]
+fn conditional_motion_style_rules_emit_web_patch_css_and_keyframes() {
+    let mut web = WebBackend::new();
+    web.register_table_system(MotionWebSystem::new());
+    let theme = ThemeValues::light();
+    let env = StyleEnv::default();
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        let hover_tr = tx.create();
+        let md_dur = tx.create();
+        let rm_anim = tx.create();
+        let hover_anim = tx.create();
+        tx.set_children(NodeId::ROOT, &[hover_tr, md_dur, rm_anim, hover_anim]);
+
+        // No base `Motion` row: conditional hover transition only.
+        tw!("bg-[#0f172a] hover:bg-[#3b82f6] hover:transition-colors hover:duration-200")
+            .resolve(&theme, &env)
+            .apply_to_tx(&mut tx, hover_tr);
+        // Base transition + responsive duration override.
+        tw!("transition-colors duration-150 md:duration-300")
+            .resolve(&theme, &env)
+            .apply_to_tx(&mut tx, md_dur);
+        // Base animation + reduced-motion cancel via `StyleRules`.
+        tw!("animate-pulse motion-reduce:animate-none")
+            .resolve(&theme, &env)
+            .apply_to_tx(&mut tx, rm_anim);
+        // No base `Motion` row: conditional `hover:animate-pulse` must emit `@keyframes` too.
+        tw!("hover:animate-pulse")
+            .resolve(&theme, &env)
+            .apply_to_tx(&mut tx, hover_anim);
+
+        tx.commit_into(&mut changes);
+    }
+
+    web.commit(&store, &changes).expect("commit");
+    let ssr = web.render_ssr(&store);
+    let css = &ssr.style_css;
+
+    assert!(
+        css.contains(":hover{") && css.contains("transition:background-color 200ms ease-out"),
+        "hover:transition-colors hover:duration-200 must emit transition decl in :hover rule: {css}"
+    );
+    assert!(
+        css.contains("@media (768px <= width)")
+            && css.contains("transition:background-color 300ms ease-out"),
+        "md:duration-300 must inherit base transition-colors and emit 300ms in @media: {css}"
+    );
+    assert!(
+        css.contains("@media (prefers-reduced-motion:reduce)") && css.contains("animation:none;"),
+        "motion-reduce:animate-none must emit animation:none; in reduced-motion media rule: {css}"
+    );
+    assert!(
+        css.contains("@keyframes nv-kf-") && css.contains(":hover{animation:nv-kf-"),
+        "hover:animate-pulse must emit both @keyframes and :hover animation decl: {css}"
+    );
+}

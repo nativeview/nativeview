@@ -226,6 +226,8 @@ pub trait WebTableSystem: Send + Sync + 'static {
     /// Emits stylesheet declarations for the system's table in a state, media, or container rule.
     /// This also runs for rules targeting a table the node does not carry in its base style.
     fn write_patch_css(&self, _store: &NodeStore, _patch: RowPatchView<'_>, _out: &mut String) {}
+    /// Contributes top-level `@keyframes`/`@property` rules required by a conditional `RowPatchView`.
+    fn resolve_patch_resources(&self, _store: &NodeStore, _patch: RowPatchView<'_>, _out: &mut ResolvedNodeStyle) {}
 
     /// Tokens for an existing stylesheet. Opt in with [`WebTableCaps::CLASS_TOKENS`].
     /// The renderer merges these with accepted rule classes and emits them even in
@@ -434,9 +436,10 @@ impl WebTableRegistry {
     /// Bitmask of registered plugins implementing [`WebTableCaps::CLASS_TOKENS`].
     #[inline] pub fn class_tokens_mask(&self) -> u128 { self.class_tokens }
     pub(crate) fn write_patch_css(&self, store: &NodeStore, patch: RowPatchView<'_>, out: &mut String) {
-        if self.patch_css != 0 {
-            self.for_each_in_mask(self.patch_css, |system| system.write_patch_css(store, patch, out));
-        }
+        if self.patch_css != 0 { self.for_each_in_mask(self.patch_css, |s| s.write_patch_css(store, patch, out)); }
+    }
+    pub(crate) fn resolve_patch_resources(&self, store: &NodeStore, patch: RowPatchView<'_>, out: &mut ResolvedNodeStyle) {
+        if self.patch_css != 0 { self.for_each_in_mask(self.patch_css, |s| s.resolve_patch_resources(store, patch, out)); }
     }
 
     /// Bitmask of registered plugins implementing [`WebTableCaps::STRUCTURAL_CSS`].

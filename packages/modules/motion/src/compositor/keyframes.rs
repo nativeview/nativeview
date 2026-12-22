@@ -2,10 +2,13 @@
 //! [`KeyframePlayer`] per animated node plus its laid-out box size (percent translations).
 
 use nativeview_abi::hash::HashMap;
+use nativeview_compositor::StyleCascade;
 use nativeview_engine::LayoutRect;
 use crate::engine::{ChannelMask, ChannelValues, KeyframePlayer};
-use crate::{Animations, Motion, MotionPreference};
-use nativeview_store::{NodeId, NodeStore};
+use crate::{Animations, MotionPreference};
+use nativeview_store::{NodeId, NodeStore, ResourceId};
+
+use super::cascade::resolve_motion_resources;
 
 #[derive(Debug, Clone, Default)]
 struct Entry {
@@ -71,12 +74,18 @@ impl KeyframeStore {
         self.nodes.retain(|&id, _| store.is_live(id));
     }
 
-    /// Re-reads `id`'s animations (no state change when the words are unchanged); returns the
-    /// channels to repaint.
-    pub(crate) fn sync(&mut self, store: &NodeStore, id: NodeId, pref: MotionPreference) -> ChannelMask {
-        let words = store
-            .try_row::<Motion>(id)
-            .and_then(|m| store.resource::<Animations>(m.animations()))
+    /// Re-reads `id`'s animations from `anim_res` (no state change when the words are unchanged);
+    /// returns the channels to repaint.
+    pub(crate) fn sync_res(
+        &mut self,
+        store: &NodeStore,
+        id: NodeId,
+        anim_res: ResourceId,
+        pref: MotionPreference,
+    ) -> ChannelMask {
+        let words = (!anim_res.is_none())
+            .then(|| store.resource::<Animations>(anim_res))
+            .flatten()
             .map_or(&[][..], |v| v.words());
         if words.is_empty() && !self.nodes.contains_key(&id) {
             return ChannelMask::NONE;
@@ -93,11 +102,17 @@ impl KeyframeStore {
 
     /// Re-syncs every animated node after resource redefinitions or releases (no state change
     /// for nodes whose words are unchanged), recording the channels to repaint.
-    pub(crate) fn sync_all(&mut self, store: &NodeStore, pref: MotionPreference) {
+    pub(crate) fn sync_all(
+        &mut self,
+        store: &NodeStore,
+        cascade: Option<&StyleCascade<'_>>,
+        pref: MotionPreference,
+    ) {
         for (&id, e) in &mut self.nodes {
-            let words = store
-                .try_row::<Motion>(id)
-                .and_then(|m| store.resource::<Animations>(m.animations()))
+            let (_, anim_res) = resolve_motion_resources(store, id, cascade);
+            let words = (!anim_res.is_none())
+                .then(|| store.resource::<Animations>(anim_res))
+                .flatten()
                 .map_or(&[][..], |v| v.words());
             let before = e.player.visible();
             if e.player.set_words(words, pref).moved {
