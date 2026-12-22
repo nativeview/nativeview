@@ -4,10 +4,11 @@
 
 use nativeview_engine::Viewport;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
-use nativeview_tables::media::{MediaEnv, MediaQuery, ResponsiveRule};
+use nativeview_tables::media::{MediaEnv, MediaQuery};
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
     calc_field, AlignItems, CalcExpr, CalcOp, CalcTable, ContainerType, Display, FlexDirection,
-    FlexWrap, Layout, Position, Responsive, ResponsiveRules, core_realization_order,
+    FlexWrap, Layout, Position, Responsive, core_realization_order,
 };
 use nativeview_test_support::count_allocs;
 
@@ -275,11 +276,11 @@ fn responsive_calc_layers_compose_by_slot() {
             let mut patch = RowPatch::new();
             patch.set(Layout::WIDTH, Length::calc(calc_field::WIDTH));
             patch.set_res_id(Layout::CALC_EXPRS, media_ct_id);
-            let rules = ResponsiveRules::new(vec![ResponsiveRule::new(
-                MediaQuery::min_width(600),
+            let rules = StyleRules::new(vec![StyleRule::new(
+                RulePredicate::media(MediaQuery::min_width(600)),
                 patch,
             )]);
-            scope.tx().edit::<Responsive>(node).rules(Some(&rules));
+            scope.tx().edit::<Responsive>(node).style_rules(Some(&rules));
         });
         tx.commit_into(&mut changes);
         node

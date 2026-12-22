@@ -208,9 +208,10 @@ mod native {
     /// (`InteractionChange::relayout` -> `sync_full_scene`). The gap is the cost a subtree-scoped
     /// resync would remove (docs/BACKLOG.md).
     fn bench_hover_state_patch_500_nodes(c: &mut Criterion) {
-        use nativeview_backend_skia::{InteractionState, StateStyleRule};
+        use nativeview_backend_skia::InteractionState;
         use nativeview_store::RowPatch;
-        use nativeview_tables::tables::{Interaction, Position, StateRules};
+        use nativeview_tables::rules::{StyleRule, StyleRules};
+        use nativeview_tables::tables::{Position, Responsive};
 
         let mut paint = RowPatch::new();
         paint.set(Visual::BACKGROUND, Rgba::rgb(220, 38, 38));
@@ -224,14 +225,14 @@ mod native {
             let mut changes = ChangeSet::default();
             {
                 let mut tx = store.tx();
-                let rules = StateRules::new(vec![StateStyleRule::new(InteractionState::HOVER, patch)]);
+                let rules = StyleRules::new(vec![StyleRule::state(InteractionState::HOVER, patch)]);
                 let nodes: Vec<NodeId> = (0..500)
                     .map(|i| {
                         let mut nm = tx.spawn();
                         nm.edit::<Layout>().width(Length::points(120.0)).height(Length::points(24.0));
                         nm.edit::<Visual>().background(Rgba::rgb(30, 41, 59));
                         if i == 0 {
-                            nm.edit::<Interaction>().state_rules(Some(&rules));
+                            nm.edit::<Responsive>().style_rules(Some(&rules));
                         }
                         nm.id()
                     })

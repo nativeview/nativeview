@@ -7,12 +7,12 @@ use nativeview_backend_headless::HeadlessBackend;
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-use nativeview_tables::media::{MediaEnv, MediaQuery, ResponsiveRule};
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::media::{MediaEnv, MediaQuery};
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    ContainerType, Interaction, Layout, Responsive, ResponsiveRules, StateRules,
-    core_realization_order,
+    ContainerType, Interaction, Layout, Responsive, core_realization_order,
 };
 
 const BASE: ColorRgba = ColorRgba::rgb(10, 10, 10);
@@ -39,18 +39,14 @@ fn container_and_media_overrides_cascade_into_effective_paint() {
         .width(Length::percent(50.0));
     tx.edit::<Layout>(tile).height(Length::points(20.0));
     tx.edit::<nativeview_tables::tables::Visual>(tile).background(nativeview_store::Rgba::rgb(10, 10, 10));
-    tx.edit::<Responsive>(tile)
-        .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule::new(
-            MediaQuery::dark(),
-            RowPatch::new().bg(DARK),
-        )])))
-        .container_rules(Some(&ContainerRules::new(vec![ContainerRule::new(
+    tx.edit::<Responsive>(tile).style_rules(Some(&StyleRules::new(vec![
+        StyleRule::media(MediaQuery::dark(), RowPatch::new().bg(DARK)),
+        StyleRule::container(
             ContainerQuery::min_width(480),
             RowPatch::new().bg(WIDE).translate(4.0, 0.0),
-        )])));
-    tx.edit::<Interaction>(tile).state_rules(Some(&StateRules(
-        vec![StateStyleRule::new(InteractionState::HOVER, RowPatch::new().bg(HOVER))].into(),
-    )));
+        ),
+        StyleRule::state(InteractionState::HOVER, RowPatch::new().bg(HOVER)),
+    ])));
     tx.commit_into(&mut changes);
 
     let mut backend = HeadlessBackend::new();
@@ -111,11 +107,11 @@ fn container_rules_drive_stacking_order_and_hit_visibility() {
         })
         .collect();
     let (under, over) = (boxes[0], boxes[1]);
-    tx.edit::<Responsive>(under).container_rules(Some(&ContainerRules::new(vec![
-        ContainerRule::new(ContainerQuery::min_width(480), RowPatch::new().z_index(5)),
+    tx.edit::<Responsive>(under).style_rules(Some(&StyleRules::new(vec![
+        StyleRule::container(ContainerQuery::min_width(480), RowPatch::new().z_index(5)),
     ])));
-    tx.edit::<Responsive>(over).container_rules(Some(&ContainerRules::new(vec![
-        ContainerRule::new(
+    tx.edit::<Responsive>(over).style_rules(Some(&StyleRules::new(vec![
+        StyleRule::container(
             ContainerQuery::max_width(399),
             {
                 let mut p = RowPatch::new();

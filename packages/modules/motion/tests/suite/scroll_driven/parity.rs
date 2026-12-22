@@ -19,11 +19,12 @@ use nativeview_motion::{
 };
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-use nativeview_tables::media::{MediaEnv, MediaQuery, ResponsiveRule};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::media::{MediaEnv, MediaQuery};
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    Direction, Display, FlexDirection, Interaction, Layout, Overflow, Responsive, ResponsiveRules,
-    Scroll, ScrollAxes, StateRules, Transform, Visual,
+    Direction, Display, FlexDirection, Layout, Overflow, Responsive, Scroll, ScrollAxes,
+    Transform, Visual,
 };
 use nativeview_test_support::count_allocs;
 use nv_runtime::RuntimeBuilder;
@@ -327,8 +328,8 @@ fn hover_scale_cascade_is_preserved_alongside_scroll_translate_y() {
         hover_patch
             .set(Transform::SCALE_X, 1.1)
             .set(Transform::SCALE_Y, 1.1);
-        tx.edit::<Interaction>(card)
-            .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
+        tx.edit::<Responsive>(card)
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::state(
                 InteractionState::HOVER,
                 hover_patch,
             )])));
@@ -489,7 +490,7 @@ fn rtl_horizontal_scroll_inverted_insets_padding_box_and_cascaded_scroller() {
         let mut sc_patch = RowPatch::new();
         sc_patch.set(Visual::OVERFLOW_Y, Overflow::Auto);
         tx.edit::<Responsive>(media_sc)
-            .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule::new(
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::media(
                 MediaQuery::min_width(300),
                 sc_patch,
             )])));

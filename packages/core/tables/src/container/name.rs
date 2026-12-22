@@ -1,5 +1,4 @@
-//! Validated CSS `<custom-ident>` container names, `Key64` hashing, and zero-alloc stack buffer
-//! unpacking for flat-word [`super::ContainerRules`] encoding.
+//! Validated CSS `<custom-ident>` container names and `Key64` hashing for [`crate::rules::StyleRules`].
 
 use nativeview_abi::Key64;
 
@@ -63,65 +62,4 @@ impl ContainerNameBuf {
         // Every constructed `ContainerNameBuf` has validated ASCII bytes (`is_valid_container_name`).
         core::str::from_utf8(&self.bytes[..self.len as usize]).unwrap_or("")
     }
-}
-
-/// Packs a validated container name into `out` as `[key_lo, key_hi, byte_len, packed_le_words...]`.
-pub(crate) fn write_name_words(name: &str, out: &mut Vec<u32>) -> bool {
-    if !is_valid_container_name(name) {
-        return false;
-    }
-    let key = Key64::of(name).0;
-    let bytes = name.as_bytes();
-    out.push(key as u32);
-    out.push((key >> 32) as u32);
-    out.push(bytes.len() as u32);
-    for chunk in bytes.chunks(4) {
-        let mut buf = [0u8; 4];
-        buf[..chunk.len()].copy_from_slice(chunk);
-        out.push(u32::from_le_bytes(buf));
-    }
-    true
-}
-
-/// Validates and decodes a packed container name starting at `words[pos]`, returning
-/// `(key, name_buf, words_consumed)` on success.
-pub(crate) fn decode_name_words(words: &[u32], pos: usize) -> Option<(Key64, ContainerNameBuf, usize)> {
-    let key_lo = *words.get(pos)?;
-    let key_hi = *words.get(pos + 1)?;
-    let byte_len = *words.get(pos + 2)? as usize;
-    if byte_len == 0 || byte_len > MAX_CONTAINER_NAME_BYTES {
-        return None;
-    }
-    let word_count = byte_len.div_ceil(4);
-    let data = words.get(pos + 3..pos + 3 + word_count)?;
-    let mut bytes = [0u8; MAX_CONTAINER_NAME_BYTES];
-    for (wi, &w) in data.iter().enumerate() {
-        let le = w.to_le_bytes();
-        let base = wi * 4;
-        for (bi, &b) in le.iter().enumerate() {
-            let idx = base + bi;
-            if idx < byte_len {
-                bytes[idx] = b;
-            } else if b != 0 {
-                // Non-zero trailing padding byte rejected for canonical encoding.
-                return None;
-            }
-        }
-    }
-    let s = core::str::from_utf8(&bytes[..byte_len]).ok()?;
-    if !is_valid_container_name(s) {
-        return None;
-    }
-    let key = Key64(u64::from(key_lo) | (u64::from(key_hi) << 32));
-    if key != Key64::of(s) {
-        return None;
-    }
-    Some((
-        key,
-        ContainerNameBuf {
-            bytes,
-            len: byte_len as u8,
-        },
-        3 + word_count,
-    ))
 }

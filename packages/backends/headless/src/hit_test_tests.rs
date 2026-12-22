@@ -3,10 +3,11 @@
 //! its descendants' boxes still bubble to it.
 
 use nativeview_abi::{ColorRgba, EventSet, InteractionEvent, SurfaceId};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_tables::tables::{
-    Display, FlexDirection, Interaction, Layout, Overflow, Position, StateRules, Transform,
+    Display, FlexDirection, Interaction, Layout, Overflow, Position, Responsive, Transform,
     Visibility, Visual, core_realization_order,
 };
 use nativeview_engine::{StoreBackend, Viewport};
@@ -170,9 +171,9 @@ fn hover_state_rules_and_transforms_never_give_a_contents_node_a_box() {
         .bg(ColorRgba::rgb(30, 64, 175))
         .opacity(0.0)
         .text_color(hover_text);
-    tx.edit::<Interaction>(wrapper).state_rules(Some(&StateRules(
-        vec![StateStyleRule::new(InteractionState::HOVER, hover)].into(),
-    )));
+    tx.edit::<Responsive>(wrapper).style_rules(Some(&StyleRules::new(vec![
+        StyleRule::state(InteractionState::HOVER, hover),
+    ])));
     tx.commit_into(&mut f.changes);
     assert!(f.backend.commit(&f.store, &f.changes).is_ok());
 

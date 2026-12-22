@@ -313,10 +313,20 @@ impl TypedStyle {
         if let Some(v) = other_ex.touch_action { dst.touch_action = Some(v); }
         if let Some(v) = other_ex.hit_outset { dst.hit_outset = Some(v); }
         if let Some(v) = other_ex.is_group { dst.is_group = Some(v); }
+        if let Some(v) = other_ex.is_peer { dst.is_peer = Some(v); }
         if let Some(v) = other_ex.isolation { dst.isolation = Some(v); }
-        merge_arc_rules(&mut dst.responsive, &other_ex.responsive);
-        merge_arc_rules(&mut dst.container_rules, &other_ex.container_rules);
-        merge_arc_rules(&mut dst.state_rules, &other_ex.state_rules);
+        if let Some(ref om) = other_ex.selector_meta {
+            match &mut dst.selector_meta {
+                None => dst.selector_meta = Some(Arc::clone(om)),
+                Some(dm) => {
+                    let dm = Arc::make_mut(dm);
+                    if let Some(ref g) = om.group_name { dm.group_name = Some(Arc::clone(g)); }
+                    if let Some(ref p) = om.peer_name { dm.peer_name = Some(Arc::clone(p)); }
+                    dm.data_attrs.extend(om.data_attrs.iter().cloned());
+                }
+            }
+        }
+        merge_arc_rules(&mut dst.style_rules, &other_ex.style_rules);
         if other_ex.rules_hook.0.is_some() {
             dst.rules_hook = other_ex.rules_hook;
         }

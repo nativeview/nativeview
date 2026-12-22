@@ -10,7 +10,8 @@ use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
 use nativeview_layout::{DynLayoutEngine, StoreLayoutEngine, TaffyStoreLayout};
 use nativeview_layout_yoga::YogaLayoutEngine;
 use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, RowPatch, RowPatchView};
-use nativeview_tables::tables::{Display, Layout, Responsive, ResponsiveRules, TextContent};
+use nativeview_tables::rules::StyleRules;
+use nativeview_tables::tables::{Display, Layout, Responsive, TextContent};
 use nativeview_tables::MediaEnv;
 use nativeview_test_support::text::{subtree_texts, TextScope};
 
@@ -79,11 +80,15 @@ fn bake_static_responsive_for_viewport(store: &mut NodeStore, viewport: Viewport
             if resp.show_on().is_some_and(|mq| !mq.matches(&env)) {
                 hidden.push(id);
             }
-            if let Some(rules_view) = store.resource::<ResponsiveRules>(resp.rules()) {
-                for (mq, pv) in rules_view.iter() {
-                    if mq.matches(&env) {
+            if let Some(rules_view) = store.resource::<StyleRules>(resp.style_rules()) {
+                for rv in rules_view.iter() {
+                    if let Some(mq) = rv.predicate.media
+                        && !rv.predicate.has_containers()
+                        && rv.predicate.state_tier().is_none()
+                        && mq.matches(&env)
+                    {
                         let mut words = Vec::new();
-                        if RowPatch::from_view(pv).write_words(&mut words) {
+                        if RowPatch::from_view(rv.patch).write_words(&mut words) {
                             patches.push((id, words));
                         }
                     }

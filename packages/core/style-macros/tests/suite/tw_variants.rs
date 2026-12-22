@@ -17,25 +17,25 @@ fn interactive_semantic_and_group_state_variants_combine_masks() {
     );
     let theme = ThemeValues::light();
     let s = spec.resolve(&theme, &StyleEnv::default());
-    let rules = s.state_rules();
+    let rules = s.style_rules();
 
-    assert!(rules.iter().any(|r| r.state == InteractionState::HOVER));
-    assert!(rules.iter().any(|r| r.state == InteractionState::FOCUS_VISIBLE));
-    assert!(rules.iter().any(|r| r.state == InteractionState::OPEN));
-    assert!(rules.iter().any(|r| r.state == InteractionState::CHECKED));
-    assert!(rules.iter().any(|r| r.state == InteractionState::INVALID));
-    assert!(rules.iter().any(|r| r.state == InteractionState::GROUP_HOVER));
+    assert!(rules.iter().any(|r| r.predicate.state.self_mask == InteractionState::HOVER));
+    assert!(rules.iter().any(|r| r.predicate.state.self_mask == InteractionState::FOCUS_VISIBLE));
+    assert!(rules.iter().any(|r| r.predicate.state.self_mask == InteractionState::OPEN));
+    assert!(rules.iter().any(|r| r.predicate.state.self_mask == InteractionState::CHECKED));
+    assert!(rules.iter().any(|r| r.predicate.state.self_mask == InteractionState::INVALID));
+    assert!(rules.iter().any(|r| r.predicate.state.self_mask == InteractionState::GROUP_HOVER));
     assert!(
         rules
             .iter()
-            .any(|r| r.state == (InteractionState::HOVER | InteractionState::ACTIVE)),
+            .any(|r| r.predicate.state.self_mask == (InteractionState::HOVER | InteractionState::ACTIVE)),
         "compound state stack `hover:active:` must combine InteractionState bits"
     );
 
     // Adjacent `focus-visible:ring-2 focus-visible:ring-ring` are grouped into one state rule.
     let fv_rules: Vec<_> = rules
         .iter()
-        .filter(|r| r.state == InteractionState::FOCUS_VISIBLE)
+        .filter(|r| r.predicate.state.self_mask == InteractionState::FOCUS_VISIBLE)
         .collect();
     assert_eq!(fv_rules.len(), 1);
     assert_eq!(fv_rules[0].patch.patch.get_prop(Visual::OUTLINE_WIDTH), Some(2.0));
@@ -95,22 +95,30 @@ fn viewport_media_and_container_queries_have_exact_non_overlapping_bounds() {
     assert!(!spec.is_theme_dependent());
     let s = spec.resolve(&ThemeValues::light(), &StyleEnv::default());
 
-    let r = s.responsive_rules();
+    let r: Vec<_> = s
+        .style_rules()
+        .iter()
+        .filter_map(|rule| rule.predicate.media)
+        .collect();
     assert_eq!(r.len(), 5);
-    assert_eq!(r[0].query.min_width_opt(), Some(768));
-    assert_eq!(r[1].query.max_width_opt(), Some(767));
+    assert_eq!(r[0].min_width_opt(), Some(768));
+    assert_eq!(r[1].max_width_opt(), Some(767));
     // Verify non-overlapping boundary at 767 vs 768
     let env_767 = MediaEnv { width_pt: 767.5, ..MediaEnv::default() };
     let env_768 = MediaEnv { width_pt: 768.0, ..MediaEnv::default() };
-    assert!(!r[0].query.matches(&env_767) && r[1].query.matches(&env_767));
-    assert!(r[0].query.matches(&env_768) && !r[1].query.matches(&env_768));
+    assert!(!r[0].matches(&env_767) && r[1].matches(&env_767));
+    assert!(r[0].matches(&env_768) && !r[1].matches(&env_768));
 
-    assert_eq!(r[2].query.min_width_opt(), Some(500));
-    assert_eq!(r[2].query.max_width_opt(), Some(899));
-    assert_eq!(r[3].query.reduced_motion_opt(), Some(true));
-    assert_eq!(r[4].query.pointer_opt(), Some(MediaPointer::Coarse));
+    assert_eq!(r[2].min_width_opt(), Some(500));
+    assert_eq!(r[2].max_width_opt(), Some(899));
+    assert_eq!(r[3].reduced_motion_opt(), Some(true));
+    assert_eq!(r[4].pointer_opt(), Some(MediaPointer::Coarse));
 
-    let cr = s.container_rules();
+    let cr: Vec<_> = s
+        .style_rules()
+        .iter()
+        .filter_map(|rule| rule.predicate.containers.first())
+        .collect();
     assert_eq!(cr.len(), 3);
     assert_eq!(cr[0].name.as_deref(), Some("sidebar"));
     assert_eq!(cr[0].query.min_width_opt(), Some(448));
@@ -138,34 +146,47 @@ fn compound_variant_stacks_guard_outer_and_lower_inner() {
     let s_light = spec.resolve(&light, &ios_env);
     assert_eq!(s_light.layout().padding.top, 0.0);
     assert_eq!(s_light.layout().padding.left, 0.0);
-    assert_eq!(s_light.state_rules().len(), 1); // only motion-reduce:hover
-    assert!(s_light.responsive_rules().is_empty());
-    assert!(s_light.container_rules().is_empty());
+    assert_eq!(s_light.style_rules().len(), 1); // only motion-reduce:hover
 
     // Dark mode: dark:hover + dark:md + dark:@md/sidebar + ios:dark:pt-safe + motion-reduce:hover all emit.
     let s_dark = spec.resolve(&dark, &ios_env);
     assert_eq!(s_dark.layout().padding.top, 50.0);
     assert_eq!(s_dark.layout().padding.left, 0.0);
-    assert_eq!(s_dark.state_rules().len(), 2);
-    assert_eq!(s_dark.responsive_rules().len(), 1);
-    assert_eq!(s_dark.responsive_rules()[0].query.min_width_opt(), Some(768));
+    let dark_state: Vec<_> = s_dark
+        .style_rules()
+        .iter()
+        .filter(|r| !r.predicate.state.self_mask.is_empty())
+        .collect();
+    let dark_media: Vec<_> = s_dark
+        .style_rules()
+        .iter()
+        .filter(|r| r.predicate.media.is_some())
+        .collect();
+    let dark_cont: Vec<_> = s_dark
+        .style_rules()
+        .iter()
+        .filter(|r| !r.predicate.containers.is_empty())
+        .collect();
+    assert_eq!(dark_state.len(), 2);
+    assert_eq!(dark_media.len(), 1);
+    assert_eq!(dark_media[0].predicate.media.unwrap().min_width_opt(), Some(768));
     assert_eq!(
-        s_dark.responsive_rules()[0]
+        dark_media[0]
             .patch
             .patch
             .get_prop(Layout::PADDING_LEFT),
         Some(nativeview_store::Length::points(24.0))
     );
-    assert_eq!(s_dark.container_rules().len(), 1);
-    assert_eq!(s_dark.container_rules()[0].name.as_deref(), Some("sidebar"));
-    assert_eq!(s_dark.container_rules()[0].query.min_width_opt(), Some(448));
+    assert_eq!(dark_cont.len(), 1);
+    assert_eq!(dark_cont[0].predicate.containers[0].name.as_deref(), Some("sidebar"));
+    assert_eq!(dark_cont[0].predicate.containers[0].query.min_width_opt(), Some(448));
 
     let expected_slot = nativeview_store::SemanticColorSlot::role_alpha(
         SemanticColor::Primary.index() as u8,
         0.8,
     );
     assert_eq!(
-        s_dark.state_rules()[0]
+        dark_state[0]
             .patch
             .patch
             .get_semantic_color(Visual::BACKGROUND),
@@ -173,7 +194,7 @@ fn compound_variant_stacks_guard_outer_and_lower_inner() {
     );
     let expected = expected_slot.resolve(&dark.colors).unwrap();
     assert_eq!(
-        s_dark.state_rules()[0]
+        dark_state[0]
             .patch
             .patch
             .get_prop_with_palette(Visual::BACKGROUND, Some(&dark.colors)),
@@ -211,9 +232,9 @@ fn state_variant_corner_shapes_inherit_base_radius_and_shape() {
     use nativeview_style::{BoxShape, CornerSpec};
 
     let resolve = |s: nativeview_style::TypedStyle| {
-        let rules = s.state_rules();
+        let rules = s.style_rules();
         assert_eq!(rules.len(), 1);
-        assert_eq!(rules[0].state, InteractionState::HOVER);
+        assert_eq!(rules[0].predicate.state.self_mask, InteractionState::HOVER);
         rules[0].patch.resolved_border_shape(&s)
     };
     let env = StyleEnv::default();
@@ -242,7 +263,8 @@ fn state_variant_corner_shapes_inherit_base_radius_and_shape() {
 fn semantic_colors_shadows_and_text_res_lower_into_patches() {
     use nativeview_store::{NodeId, NodeStore, Rgba, SemanticColorSlot};
     use nativeview_style::PendingStylePatch;
-    use nativeview_tables::tables::{BoxShadows, Interaction, Responsive, StateRules, Typography};
+    use nativeview_tables::rules::StyleRules;
+    use nativeview_tables::tables::{BoxShadows, Responsive, Typography};
 
     let pure_semantic_spec = tw!(
         "bg-surface hover:bg-primary/80 hover:border-border focus-visible:ring-2 \
@@ -264,9 +286,9 @@ fn semantic_colors_shadows_and_text_res_lower_into_patches() {
     let s = spec.resolve(&light, &StyleEnv::default());
 
     let hover = s
-        .state_rules()
+        .style_rules()
         .iter()
-        .find(|r| r.state == InteractionState::HOVER)
+        .find(|r| r.predicate.state.self_mask == InteractionState::HOVER)
         .expect("hover rule");
     let primary_80 = SemanticColorSlot::role_alpha(SemanticColor::Primary.index() as u8, 0.8);
     assert_eq!(hover.patch.patch.get_semantic_color(Visual::BACKGROUND), Some(primary_80));
@@ -294,9 +316,9 @@ fn semantic_colors_shadows_and_text_res_lower_into_patches() {
     );
 
     let active = s
-        .state_rules()
+        .style_rules()
         .iter()
-        .find(|r| r.state == InteractionState::ACTIVE)
+        .find(|r| r.predicate.state.self_mask == InteractionState::ACTIVE)
         .expect("active rule");
     assert_eq!(
         active.patch.box_shadows.as_deref(),
@@ -305,16 +327,20 @@ fn semantic_colors_shadows_and_text_res_lower_into_patches() {
     );
 
     let fv = s
-        .state_rules()
+        .style_rules()
         .iter()
-        .find(|r| r.state == InteractionState::FOCUS_VISIBLE)
+        .find(|r| r.predicate.state.self_mask == InteractionState::FOCUS_VISIBLE)
         .expect("focus-visible rule");
     assert_eq!(
         fv.patch.patch.get_semantic_color(Visual::OUTLINE_COLOR),
         Some(SemanticColorSlot::role(SemanticColor::Ring.index() as u8))
     );
 
-    let md = &s.responsive_rules()[0];
+    let md = s
+        .style_rules()
+        .iter()
+        .find(|r| r.predicate.media.is_some())
+        .expect("md rule");
     assert_eq!(
         md.patch.patch.get_semantic_color(Typography::COLOR),
         Some(SemanticColorSlot::role(SemanticColor::Muted.index() as u8))
@@ -338,40 +364,43 @@ fn semantic_colors_shadows_and_text_res_lower_into_patches() {
         id
     };
 
-    let sr_id = store.row::<Interaction>(node).state_rules();
-    let sr = store.resource::<StateRules>(sr_id).expect("state rules");
-    let (_, hover_stored) = sr
+    let sr_id = store.row::<Responsive>(node).style_rules();
+    let sr = store.resource::<StyleRules>(sr_id).expect("style rules");
+    let hover_stored = sr
         .iter()
-        .find(|(st, _)| *st == InteractionState::HOVER)
-        .expect("stored hover");
+        .find(|rv| rv.predicate.self_mask == InteractionState::HOVER)
+        .expect("stored hover")
+        .patch;
     let sh_id = hover_stored
         .get_res_id(Visual::BOX_SHADOWS)
         .expect("stored shadow res");
     assert!(!store.resource::<BoxShadows>(sh_id).expect("shadows").is_empty());
 
-    let (_, active_stored) = sr
+    let active_stored = sr
         .iter()
-        .find(|(st, _)| *st == InteractionState::ACTIVE)
-        .expect("stored active");
+        .find(|rv| rv.predicate.self_mask == InteractionState::ACTIVE)
+        .expect("stored active")
+        .patch;
     assert_eq!(
         active_stored.get_res_id(Visual::BOX_SHADOWS),
         Some(nativeview_store::ResourceId::NONE)
     );
 
-    let (_, open_stored) = sr
+    let open_stored = sr
         .iter()
-        .find(|(st, _)| *st == InteractionState::OPEN)
-        .expect("stored open");
+        .find(|rv| rv.predicate.self_mask == InteractionState::OPEN)
+        .expect("stored open")
+        .patch;
     let lm_id = open_stored
         .get_res_id(Typography::LIST_MARKER)
         .expect("stored list_marker");
     assert_eq!(store.text_res(lm_id), "({n}) ");
 
-    let rr_id = store.row::<Responsive>(node).rules();
-    let rr = store
-        .resource::<nativeview_tables::tables::ResponsiveRules>(rr_id)
-        .expect("responsive rules");
-    let (_, md_stored) = rr.iter().next().expect("stored md rule");
+    let md_stored = sr
+        .iter()
+        .find(|rv| rv.predicate.media.is_some())
+        .expect("stored md rule")
+        .patch;
     let tok_id = md_stored
         .get_res_id(Typography::TEXT_OVERFLOW_TOKEN)
         .expect("stored text_overflow_token");
@@ -381,8 +410,8 @@ fn semantic_colors_shadows_and_text_res_lower_into_patches() {
 #[test]
 fn font_family_utilities_lower_into_state_media_and_container_patches() {
     use nativeview_store::{NodeId, NodeStore};
-    use nativeview_tables::container::ContainerRules;
-    use nativeview_tables::tables::{Interaction, Responsive, ResponsiveRules, StateRules, Typography};
+    use nativeview_tables::rules::StyleRules;
+    use nativeview_tables::tables::{Responsive, Typography};
 
     let theme = ThemeValues::light();
     let s = tw!("font-sans hover:font-mono md:font-serif @md:font-mono")
@@ -390,16 +419,24 @@ fn font_family_utilities_lower_into_state_media_and_container_patches() {
     assert_eq!(s.font_family_value(), Some(theme.font_sans.as_ref()));
 
     let hover = s
-        .state_rules()
+        .style_rules()
         .iter()
-        .find(|r| r.state == InteractionState::HOVER)
+        .find(|r| r.predicate.state.self_mask == InteractionState::HOVER)
         .expect("hover rule");
     assert_eq!(hover.patch.font_family.as_deref(), Some(theme.font_mono.as_ref()));
 
-    let md = &s.responsive_rules()[0];
+    let md = s
+        .style_rules()
+        .iter()
+        .find(|r| r.predicate.media.is_some())
+        .expect("md rule");
     assert_eq!(md.patch.font_family.as_deref(), Some(theme.font_serif.as_ref()));
 
-    let cq = &s.container_rules()[0];
+    let cq = s
+        .style_rules()
+        .iter()
+        .find(|r| !r.predicate.containers.is_empty())
+        .expect("container rule");
     assert_eq!(cq.patch.font_family.as_deref(), Some(theme.font_mono.as_ref()));
 
     let mut store = NodeStore::new();
@@ -414,15 +451,13 @@ fn font_family_utilities_lower_into_state_media_and_container_patches() {
     };
     assert_eq!(store.text_res(store.row::<Typography>(node).font_family()), theme.font_sans.as_ref());
 
-    let sr = store.resource::<StateRules>(store.row::<Interaction>(node).state_rules()).expect("state rules");
-    let (_, hp) = sr.iter().next().expect("hover patch");
+    let rules = store.resource::<StyleRules>(store.row::<Responsive>(node).style_rules()).expect("style rules");
+    let hp = rules.iter().find(|rv| rv.predicate.self_mask == InteractionState::HOVER).expect("hover patch").patch;
     assert_eq!(store.text_res(hp.get_res_id(Typography::FONT_FAMILY).expect("hover ff")), theme.font_mono.as_ref());
 
-    let rr = store.resource::<ResponsiveRules>(store.row::<Responsive>(node).rules()).expect("media rules");
-    let (_, mp) = rr.iter().next().expect("md patch");
+    let mp = rules.iter().find(|rv| rv.predicate.media.is_some()).expect("md patch").patch;
     assert_eq!(store.text_res(mp.get_res_id(Typography::FONT_FAMILY).expect("md ff")), theme.font_serif.as_ref());
 
-    let cr = store.resource::<ContainerRules>(store.row::<Responsive>(node).container_rules()).expect("container rules");
-    let (_, cp) = cr.iter().next().expect("@md patch");
+    let cp = rules.iter().find(|rv| rv.predicate.has_containers()).expect("@md patch").patch;
     assert_eq!(store.text_res(cp.get_res_id(Typography::FONT_FAMILY).expect("@md ff")), theme.font_mono.as_ref());
 }

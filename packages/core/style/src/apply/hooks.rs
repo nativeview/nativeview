@@ -9,14 +9,10 @@
 use std::sync::Arc;
 
 use nativeview_store::{Length, NodeId, Transaction};
-use nativeview_tables::container::{ContainerRule, ContainerRules};
 use nativeview_tables::dim_to_length;
-use nativeview_tables::interaction::StateStyleRule;
 use nativeview_tables::layout_ext::LayoutDirection;
-use nativeview_tables::media::ResponsiveRule;
 use nativeview_tables::tables::{
-    Direction, GridItem, GridLayout, GridTracks, Interaction, Layout, Responsive, ResponsiveRules,
-    StateRules,
+    Direction, GridItem, GridLayout, GridTracks, Layout, Responsive, StyleRule, StyleRules,
 };
 
 use crate::mask::{
@@ -27,9 +23,7 @@ use crate::mask::{
     E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_GAP, L_MAR_LEFT,
     L_MAR_RIGHT, L_PAD_LEFT, L_PAD_RIGHT,
 };
-use crate::mask::overrides::{
-    StyleOverrideMask, OVERRIDE_CONTAINER_RULES, OVERRIDE_RESPONSIVE, OVERRIDE_STATE_RULES,
-};
+use crate::mask::overrides::{StyleOverrideMask, OVERRIDE_STYLE_RULES};
 use crate::pending_patch::{commit_staged_rules, staged_rules_unchanged};
 use crate::TypedStyle;
 
@@ -237,9 +231,8 @@ pub(crate) fn apply_layout_ext_hook(
     }
 }
 
-/// Hook registered lazily when `state_rules`, `@media` (`responsive`), or `@container` rules are
-/// added to a [`TypedStyle`] so apps without staged rules dead-strip `PendingStylePatch::lower_into`
-/// and rule resource interning.
+/// Hook registered lazily when conditional `style_rules` are added to a [`TypedStyle`] so apps
+/// without staged rules dead-strip `PendingStylePatch::lower_into` and rule resource interning.
 #[inline(never)]
 pub(crate) fn apply_staged_rules(
     style: &TypedStyle,
@@ -254,72 +247,25 @@ pub(crate) fn apply_staged_rules(
     };
     let ov_extra = overrides.map_or(0, |o| o.extra);
     let prev_ov_extra = prev_overrides.map_or(0, |o| o.extra);
-    let empty_state = None;
-    let empty_resp = None;
-    let empty_cont = None;
+    let empty_rules = None;
 
-    if (ov_extra & OVERRIDE_STATE_RULES == 0)
-        && let Some(ref rules) = extra.state_rules
+    if (ov_extra & OVERRIDE_STYLE_RULES == 0)
+        && let Some(ref rules) = extra.style_rules
         && !rules.is_empty()
-        && ((prev_ov_extra & OVERRIDE_STATE_RULES != 0)
+        && ((prev_ov_extra & OVERRIDE_STYLE_RULES != 0)
             || !prev.is_some_and(|p| {
-                let p_rules = p.extra.as_deref().map_or(&empty_state, |e| &e.state_rules);
-                staged_rules_unchanged(p, style, p_rules, &extra.state_rules, |r| &r.patch)
+                let p_rules = p.extra.as_deref().map_or(&empty_rules, |e| &e.style_rules);
+                staged_rules_unchanged(p, style, p_rules, &extra.style_rules, |r| &r.patch)
             }))
     {
         commit_staged_rules(
             tx,
             style.rule_base(),
-            rules.iter().map(|r| (r.state, &r.patch)),
-            StateStyleRule::new,
-            |tx, lowered| {
-                tx.edit::<Interaction>(node)
-                    .state_rules(Some(&StateRules(lowered)));
-            },
-        );
-    }
-
-    if (ov_extra & OVERRIDE_RESPONSIVE == 0)
-        && let Some(ref rules) = extra.responsive
-        && !rules.is_empty()
-        && ((prev_ov_extra & OVERRIDE_RESPONSIVE != 0)
-            || !prev.is_some_and(|p| {
-                let p_rules = p.extra.as_deref().map_or(&empty_resp, |e| &e.responsive);
-                staged_rules_unchanged(p, style, p_rules, &extra.responsive, |r| &r.patch)
-            }))
-    {
-        commit_staged_rules(
-            tx,
-            style.rule_base(),
-            rules.iter().map(|r| (r.query, &r.patch)),
-            ResponsiveRule::new,
+            rules.iter().map(|r| (&r.predicate, &r.patch)),
+            |pred, patch| StyleRule::new(pred.clone(), patch),
             |tx, lowered| {
                 tx.edit::<Responsive>(node)
-                    .rules(Some(&ResponsiveRules(lowered)));
-            },
-        );
-    }
-
-    if (ov_extra & OVERRIDE_CONTAINER_RULES == 0)
-        && let Some(ref rules) = extra.container_rules
-        && !rules.is_empty()
-        && ((prev_ov_extra & OVERRIDE_CONTAINER_RULES != 0)
-            || !prev.is_some_and(|p| {
-                let p_rules = p.extra.as_deref().map_or(&empty_cont, |e| &e.container_rules);
-                staged_rules_unchanged(p, style, p_rules, &extra.container_rules, |r| &r.patch)
-            }))
-    {
-        commit_staged_rules(
-            tx,
-            style.rule_base(),
-            rules.iter().map(|r| ((r.query, r.name.as_ref()), &r.patch)),
-            |(query, name), patch| match name {
-                Some(n) => ContainerRule::named(Arc::clone(n), query, patch),
-                None => ContainerRule::new(query, patch),
-            },
-            |tx, lowered| {
-                tx.edit::<Responsive>(node)
-                    .container_rules(Some(&ContainerRules(lowered)));
+                    .style_rules(Some(&StyleRules(lowered)));
             },
         );
     }

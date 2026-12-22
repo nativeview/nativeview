@@ -11,7 +11,8 @@ use nativeview_abi::{
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeStore, ResourceId, Rgba, Span};
 use nativeview_tables::font_settings::{Axes, Features, FontSettingKind, FontSettings};
-use nativeview_tables::interaction::{CursorKind, visit_state_rules_in_cascade};
+use nativeview_tables::interaction::{CursorKind, style_rules_of};
+use nativeview_tables::rules::RuleSummaryMask;
 use nativeview_engine::semantics::resolve_effective_visibility_hidden;
 use nativeview_tables::tables::{
     Accessibility, AriaRole, Direction, Interaction, PointerCaptureMode, TextContent,
@@ -47,12 +48,15 @@ impl ParagraphStore {
         responsive: Option<ResponsiveTextEnv<'_>>,
     ) -> (bool, bool) {
         let mut root_style = match responsive {
-            Some(env) => responsive_inherited_text(store, pid, parent_text, env),
-            None => resolve_inherited_text(store, pid, parent_text),
+            Some(env) => responsive_inherited_text(store, pid, parent_text, interaction, env),
+            None => {
+                let mut s = resolve_inherited_text(store, pid, parent_text);
+                apply_root_interaction_state_rules(store, pid, interaction, &mut s);
+                s
+            }
         };
         // Inline runs resolve `@container` against the paragraph root's nearest container.
         let run_scope = responsive.map(|env| (env.container_scope_of)(pid));
-        apply_root_interaction_state_rules(store, pid, interaction, &mut root_style);
 
         let root_cascade = StyleCascade {
             responsive: match &responsive {
@@ -504,11 +508,11 @@ fn is_inline_node_interactive(store: &NodeStore, id: NodeId) -> bool {
             || i.disabled()
             || i.focusable()
             || i.capture_mode() != PointerCaptureMode::None
-            || !i.state_rules().is_none()
             || i.tab_index().is_some()
-    }) || store
-        .try_row::<Accessibility>(id)
-        .is_some_and(|a| a.role() == Some(AriaRole::Link))
+    }) || style_rules_of(store, id).is_some_and(|r| r.summary_mask().has_any_state_dep())
+        || store
+            .try_row::<Accessibility>(id)
+            .is_some_and(|a| a.role() == Some(AriaRole::Link))
 }
 
 fn apply_root_interaction_state_rules(
@@ -517,19 +521,18 @@ fn apply_root_interaction_state_rules(
     interaction: Option<&InteractionTracker>,
     style: &mut ResolvedTextStyle,
 ) {
-    let Some(tracker) = interaction else {
-        return;
-    };
-    let state = tracker.state(id);
-    if state.is_empty() {
-        return;
-    }
-    let Some(rules) = crate::scene::state_rules_of(store, id) else {
-        return;
-    };
-    visit_state_rules_in_cascade(rules, state, |patch| {
-        apply_patch_to_resolved_text_style(store, id, patch, style);
-    });
+    crate::responsive::visit_node_style_rules(
+        store,
+        id,
+        None,
+        crate::responsive::scope::ContainerScope::default(),
+        None,
+        interaction,
+        RuleSummaryMask::AFFECTS_TYPOGRAPHY,
+        |_, patch| {
+            apply_patch_to_resolved_text_style(store, id, patch, style);
+        },
+    );
 }
 
 /// Appends the axes and features of `style` to the paragraph's flat settings slab (hashing their

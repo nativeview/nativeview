@@ -10,11 +10,12 @@ use nativeview_abi::FocusMove;
 use nativeview_backend_tui::{TermColor, TuiBackend};
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    FlexDirection, Interaction, Layout, Overflow, Scroll, StateRules, TextContent, Typography,
+    FlexDirection, Interaction, Layout, Overflow, Responsive, Scroll, TextContent, Typography,
     Visual,
 };
-use nativeview_tables::{InteractionState, StateStyleRule};
+use nativeview_tables::InteractionState;
 
 fn pad_all<'a>(
     l: nativeview_tables::tables::LayoutMut<'a>,
@@ -157,13 +158,10 @@ fn golden_focus_traversal_and_scroll_clipping() {
         fv_patch.set(Visual::OUTLINE_WIDTH, 2.0f32);
         fv_patch.set(Visual::OUTLINE_OFFSET, 2.0f32);
         fv_patch.set(Visual::OUTLINE_COLOR, Rgba::rgb(250, 204, 21));
-        let focus_rules = StateRules(
-            vec![StateStyleRule::new(
-                InteractionState::FOCUS_VISIBLE,
-                fv_patch,
-            )]
-            .into(),
-        );
+        let focus_rules = StyleRules::new(vec![StyleRule::state(
+            InteractionState::FOCUS_VISIBLE,
+            fv_patch,
+        )]);
 
         let mut b1 = tx.spawn();
         pad_all(
@@ -179,7 +177,7 @@ fn golden_focus_traversal_and_scroll_clipping() {
             .border_radius(6.0);
         b1.edit::<Interaction>().focusable(true).tab_index(Some(0));
         first_btn = b1.id();
-        tx.set_resource(first_btn, Interaction::STATE_RULES, Some(&focus_rules));
+        tx.set_resource(first_btn, Responsive::STYLE_RULES, Some(&focus_rules));
 
         let mut b1_lbl = tx.spawn();
         b1_lbl
@@ -204,7 +202,7 @@ fn golden_focus_traversal_and_scroll_clipping() {
             .border_radius(6.0);
         b2.edit::<Interaction>().focusable(true).tab_index(Some(0));
         second_btn = b2.id();
-        tx.set_resource(second_btn, Interaction::STATE_RULES, Some(&focus_rules));
+        tx.set_resource(second_btn, Responsive::STYLE_RULES, Some(&focus_rules));
 
         let mut b2_lbl = tx.spawn();
         b2_lbl

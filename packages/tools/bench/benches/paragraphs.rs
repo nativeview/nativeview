@@ -18,9 +18,10 @@ use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_layout::{ParagraphStore, TextMeasurer};
 use nv_runtime::{AppFrame, RuntimeApp, RuntimeBuilder};
 use nativeview_store::{ChangeSet, Length, NodeStore, Rgba, RowPatch};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    Accessibility, AriaRole, Interaction, Layout, StateRules, TextContent, TextDecoration,
+    Accessibility, AriaRole, Interaction, Layout, Responsive, TextContent, TextDecoration,
     Typography,
 };
 
@@ -131,7 +132,7 @@ fn bench_paragraph_inline_hover_latency(c: &mut Criterion) {
         hover_patch
             .set(Typography::COLOR, Rgba::rgb(220, 38, 38))
             .set(Typography::TEXT_DECORATION, TextDecoration::UNDERLINE);
-        let rules = StateRules::new(vec![StateStyleRule::new(
+        let rules = StyleRules::new(vec![StyleRule::state(
             InteractionState::HOVER,
             hover_patch,
         )]);
@@ -151,8 +152,8 @@ fn bench_paragraph_inline_hover_latency(c: &mut Criterion) {
                     tx.edit::<Accessibility>(child).role(Some(AriaRole::Link));
                     tx.edit::<Interaction>(child)
                         .cursor(CursorKind::Pointer)
-                        .focusable(true)
-                        .state_rules(Some(&rules));
+                        .focusable(true);
+                    tx.edit::<Responsive>(child).style_rules(Some(&rules));
                     tx.edit::<Typography>(child).color(Rgba::rgb(37, 99, 235));
                     tx.edit::<TextContent>(child).text("docs-link ");
                     if i == 10 {

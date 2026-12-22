@@ -192,7 +192,8 @@ fn toc_surface_sidebar_debug_id_toggle_hover_and_group_hover_actions() {
     use nativeview_abi::ColorRgba;
     use nativeview_docs::tokens::surface;
     use nativeview_tables::interaction::InteractionState;
-    use nativeview_tables::tables::{Accessibility, AriaRelations, DebugId, Interaction, StateRules, Typography, Visual};
+    use nativeview_tables::rules::StyleRules;
+    use nativeview_tables::tables::{Accessibility, AriaRelations, DebugId, Interaction, Responsive, Typography, Visual};
 
     let h = DocsHarness::mount("/guides/quickstart", DocsViewport::desktop_default());
     let store = h.surface.store();
@@ -223,14 +224,14 @@ fn toc_surface_sidebar_debug_id_toggle_hover_and_group_hover_actions() {
     // Expanded sidebar toggle rests at state.hover and shifts cleanly to state.active on hover.
     assert_eq!(h.bg(toggle), light.state.hover);
     let toggle_rules = store
-        .try_row::<Interaction>(toggle)
-        .and_then(|i| store.resource::<StateRules>(i.state_rules()))
-        .expect("sidebar toggle state rules");
-    let (_, hover_patch) = toggle_rules
+        .try_row::<Responsive>(toggle)
+        .and_then(|r| store.resource::<StyleRules>(r.style_rules()))
+        .expect("sidebar toggle style rules");
+    let hover_rv = toggle_rules
         .iter()
-        .find(|(s, _)| *s == InteractionState::HOVER)
+        .find(|rv| rv.predicate.self_mask == InteractionState::HOVER)
         .expect("expanded sidebar toggle hover rule");
-    let hover_bg = hover_patch.get_prop(Visual::BACKGROUND).expect("hover bg");
+    let hover_bg = hover_rv.patch.get_prop(Visual::BACKGROUND).expect("hover bg");
     assert_eq!(ColorRgba::from(hover_bg), light.state.active);
     assert_ne!(ColorRgba::from(hover_bg), h.bg(toggle));
 
@@ -245,12 +246,13 @@ fn toc_surface_sidebar_debug_id_toggle_hover_and_group_hover_actions() {
         .iter()
         .filter(|&&cid| {
             store
-                .try_row::<Interaction>(cid)
-                .and_then(|i| store.resource::<StateRules>(i.state_rules()))
+                .try_row::<Responsive>(cid)
+                .and_then(|r| store.resource::<StyleRules>(r.style_rules()))
                 .is_some_and(|rules| {
-                    rules.iter().any(|(s, p)| {
-                        s == InteractionState::GROUP_HOVER
-                            && p.get_prop(Typography::COLOR).is_some()
+                    rules.iter().any(|rv| {
+                        (rv.predicate.self_mask == InteractionState::GROUP_HOVER
+                            || rv.predicate.group.is_some_and(|g| g.name.is_none() && g.state == InteractionState::HOVER))
+                            && rv.patch.get_prop(Typography::COLOR).is_some()
                     })
                 })
         })

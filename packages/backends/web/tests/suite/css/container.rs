@@ -8,9 +8,10 @@ use nativeview_backend_web::patch_css::write_row_patch_view_decls;
 use nativeview_backend_web::{NV_BASE_RESET_CSS, WebBackend};
 use nativeview_store::{ChangeSet, FlatResource, Length, NodeId, NodeStore, RowPatch};
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::container::{ContainerEnv, ContainerQuery, ContainerRule, ContainerRules};
-use nativeview_tables::media::{MediaQuery, ResponsiveRule};
-use nativeview_tables::tables::{ContainerType, Display, Layout, Responsive, ResponsiveRules};
+use nativeview_tables::container::{ContainerEnv, ContainerQuery};
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::rules::{StyleRule, StyleRules};
+use nativeview_tables::tables::{ContainerType, Display, Layout, Responsive};
 
 /// Evaluates one emitted range clause (`(Apx <= f)`, `(f < Bpx)`, `(Apx <= f < Bpx)`) against
 /// `value` the way a browser does.
@@ -114,7 +115,7 @@ fn container_type_and_container_rules_emit_layered_css() {
     let decl_end = NV_BASE_RESET_CSS.find(';').expect("layer declaration");
     assert_eq!(
         &NV_BASE_RESET_CSS[..decl_end],
-        "@layer nv-base,nv-s,nv-m,nv-cq,nv-st0,nv-st1,nv-st2,nv-st3,nv-st4,nv-st5,nv-st6,nv-st7,nv-st8"
+        "@layer nv-base,nv-s,nv-m,nv-cq,nv-mcq,nv-st0,nv-st0-m,nv-st0-cq,nv-st0-mcq,nv-st1,nv-st1-m,nv-st1-cq,nv-st1-mcq,nv-st2,nv-st2-m,nv-st2-cq,nv-st2-mcq,nv-st3,nv-st3-m,nv-st3-cq,nv-st3-mcq,nv-st4,nv-st4-m,nv-st4-cq,nv-st4-mcq,nv-st5,nv-st5-m,nv-st5-cq,nv-st5-mcq,nv-st6,nv-st6-m,nv-st6-cq,nv-st6-mcq,nv-st7,nv-st7-m,nv-st7-cq,nv-st7-mcq,nv-st8,nv-st8-m,nv-st8-cq,nv-st8-mcq"
     );
 
     let mut store = NodeStore::new();
@@ -126,15 +127,10 @@ fn container_type_and_container_rules_emit_layered_css() {
     tx.edit::<Layout>(card)
         .container_type(ContainerType::InlineSize)
         .width(Length::percent(100.0));
-    tx.edit::<Responsive>(title)
-        .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule::new(
-            MediaQuery::min_width(900),
-            RowPatch::new().opacity(0.5),
-        )])))
-        .container_rules(Some(&ContainerRules::new(vec![ContainerRule::new(
-            ContainerQuery::min_width(480),
-            RowPatch::new().opacity(0.75),
-        )])));
+    tx.edit::<Responsive>(title).style_rules(Some(&StyleRules::new(vec![
+        StyleRule::media(MediaQuery::min_width(900), RowPatch::new().opacity(0.5)),
+        StyleRule::container(ContainerQuery::min_width(480), RowPatch::new().opacity(0.75)),
+    ])));
     tx.commit_into(&mut ChangeSet::default());
 
     let ssr = WebBackend::new().render_ssr(&store);
@@ -170,8 +166,8 @@ fn container_rules_never_set_display_on_contents_nodes() {
     tx.set_children(NodeId::ROOT, &[contents, boxed]);
     tx.edit::<Layout>(contents).display(Display::Contents);
     for id in [contents, boxed] {
-        tx.edit::<Responsive>(id).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(
+        tx.edit::<Responsive>(id).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::container(
                 ContainerQuery::min_width(10),
                 RowPatch::new().display(Display::Grid).opacity(0.5),
             ),
@@ -219,8 +215,8 @@ fn named_containers_and_container_units_emit_valid_injection_free_css() {
         .height(Length::cqh(25.0))
         .padding_left(Length::cqi(10.0))
         .padding_top(Length::cqb(5.0));
-    tx.edit::<Responsive>(card).container_rules(Some(&ContainerRules::new(vec![
-        ContainerRule::named(
+    tx.edit::<Responsive>(card).style_rules(Some(&StyleRules::new(vec![
+        StyleRule::named_container(
             "sidebar",
             ContainerQuery::min_width(480),
             RowPatch::new().width(nativeview_abi::Dimension::Cqw(75.0)).opacity(0.8),

@@ -7,7 +7,7 @@ use nativeview_store::{NodeId, NodeStore};
 
 use crate::css::{CssClassNaming, format_plugin_class};
 use crate::media_css::{CompiledConditionalRule, ConditionalTier};
-use crate::state_css::CompiledStateRule;
+use crate::state_css::CompiledStyleRule;
 use crate::table_system::WebTableRegistry;
 
 /// Resolved class list + newly generated rules for a single `NodeStore` node. Through
@@ -28,10 +28,10 @@ pub struct ResolvedNodeStyle {
     pub base_class_rules: Vec<(Cow<'static, str>, Cow<'static, str>)>,
     /// Plugin class rules (`class`, `decls`) contributed via `WebTableSystem::resolve_style`.
     pub class_rules: Vec<(String, String)>,
-    /// Compiled `@media` and `@container` conditional rules attached to this node.
+    /// Compiled `@media` and `@container` conditional rules (from `show_on` and plugins).
     pub media_rules: Vec<CompiledConditionalRule>,
-    /// Compiled interactive pseudo-state rules (`:hover`, `:focus`, etc.) attached to this node.
-    pub state_rules: Vec<CompiledStateRule>,
+    /// Compiled unified `StyleRules` targeting exact Option-5 `@layer` ranks (`0..40`).
+    pub style_rules: Vec<CompiledStyleRule>,
     /// Top-level CSS at-rules (`(dedup_key, full_rule_css)` such as `@keyframes` / `@property`).
     pub keyframes_rules: Vec<(Cow<'static, str>, Cow<'static, str>)>,
     /// `true` when base compositor properties (`opacity`, `z-index`, `isolation`, `transform`,

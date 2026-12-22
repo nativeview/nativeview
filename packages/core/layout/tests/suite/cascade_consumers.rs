@@ -13,12 +13,13 @@ use nativeview_layout::{
 };
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, RowPatchView, Transaction};
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nativeview_tables::interaction::{CursorKind, FocusModality, InteractionState, StateStyleRule};
-use nativeview_tables::media::{ConditionalTier, MediaEnv, MediaQuery, ResponsiveRule};
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::interaction::{CursorKind, FocusModality, InteractionState};
+use nativeview_tables::media::{ConditionalTier, MediaEnv, MediaQuery};
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
     ContainerType, Display, FlexDirection, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Position,
-    Responsive, ResponsiveRules, Scroll, StateRules, Visual, core_realization_order,
+    Responsive, Scroll, Visual, core_realization_order,
 };
 
 fn vp(width: f32) -> Viewport {
@@ -44,12 +45,18 @@ fn hide() -> RowPatch {
 
 fn media(tx: &mut Transaction<'_>, id: NodeId, query: MediaQuery, p: RowPatch) {
     tx.edit::<Responsive>(id)
-        .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule { query, patch: p }])));
+        .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(query),
+            p,
+        )])));
 }
 
 fn container_rule(tx: &mut Transaction<'_>, id: NodeId, query: ContainerQuery, p: RowPatch) {
     tx.edit::<Responsive>(id)
-        .container_rules(Some(&ContainerRules::new(vec![ContainerRule::new(query, p)])));
+        .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::container(query),
+            p,
+        )])));
 }
 
 /// A `w x h` box that never shrinks (scroll content keeps its size).
@@ -121,15 +128,16 @@ fn hovered_state_rule_out_of_flow_box_queries_its_flat_tree_container() {
         let wrapper = sized(tx, 280.0, 50.0);
         let leaf = sized(tx, 10.0, 10.0);
         tx.edit::<Interaction>(leaf).listen(InteractionEvent::Press);
-        container_rule(tx, leaf, ContainerQuery::max_width(479), RowPatch::new().width_px(77.0));
-        tx.set_resource(
-            leaf,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::HOVER,
+        tx.edit::<Responsive>(leaf).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::container(ContainerQuery::max_width(479)),
+                RowPatch::new().width_px(77.0),
+            ),
+            StyleRule::new(
+                RulePredicate::state(InteractionState::HOVER),
                 with(Layout::POSITION, Position::Absolute),
-            )])),
-        );
+            ),
+        ])));
         tx.set_children(wrapper, &[leaf]);
         tx.set_children(c, &[wrapper]);
         tx.set_children(NodeId::ROOT, &[c]);
@@ -305,14 +313,15 @@ struct Counting<'a> {
 }
 
 impl ResponsivePatches for Counting<'_> {
-    fn visit_responsive_patches<'a>(
+    fn visit_style_rules<'a>(
         &self,
         store: &'a NodeStore,
         id: NodeId,
-        f: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>),
+        interaction: Option<&nativeview_engine::InteractionTracker>,
+        f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
     ) {
         self.visits.set(self.visits.get() + 1);
-        ResponsivePatches::visit_responsive_patches(self.inner, store, id, f);
+        ResponsivePatches::visit_style_rules(self.inner, store, id, interaction, f);
     }
 
     fn is_show_on_hidden(&self, store: &NodeStore, id: NodeId) -> bool {
@@ -448,15 +457,15 @@ fn font_variations_inherit_reset_and_propagate_through_media_and_container_queri
             let bold_id = r.intern(&fv_bold);
             let wide_id = r.intern(&fv_wide);
             r.tx().edit::<Typography>(parent).font_variations_id(bold_id);
-            r.tx().edit::<Responsive>(media_text).rules(Some(&ResponsiveRules::new(vec![
-                ResponsiveRule {
-                    query: MediaQuery::min_width(600),
-                    patch: RowPatch::new().font_variations_id(wide_id),
-                },
+            r.tx().edit::<Responsive>(media_text).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::new(
+                    RulePredicate::media(MediaQuery::min_width(600)),
+                    RowPatch::new().font_variations_id(wide_id),
+                ),
             ])));
-            r.tx().edit::<Responsive>(cq_text).container_rules(Some(&ContainerRules::new(vec![
-                ContainerRule::new(
-                    ContainerQuery::min_width(500),
+            r.tx().edit::<Responsive>(cq_text).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::new(
+                    RulePredicate::container(ContainerQuery::min_width(500)),
                     RowPatch::new().font_variations_id(wide_id),
                 ),
             ])));

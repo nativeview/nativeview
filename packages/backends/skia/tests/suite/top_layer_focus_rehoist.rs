@@ -3,11 +3,12 @@
 //! the hidden modal stops painting immediately and paints again on blur (R3 review P1-B).
 
 use nativeview_abi::{ColorRgba, SurfaceId};
-use nativeview_backend_skia::{FocusModality, InteractionState, PixelBuffer, SkiaBackend, StateStyleRule};
+use nativeview_backend_skia::{FocusModality, InteractionState, PixelBuffer, SkiaBackend};
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, StateRules, Visual,
+    Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Responsive, Visual,
     register_core_tables,
 };
 
@@ -26,10 +27,8 @@ fn focus_state_rule_hiding_a_modal_ancestor_resyncs_the_retained_scene() {
         hide.set(Layout::DISPLAY, Display::None);
         tx.set_resource(
             wrap,
-            Interaction::STATE_RULES,
-            Some(&StateRules(
-                vec![StateStyleRule::new(InteractionState::FOCUS, hide)].into(),
-            )),
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::state(InteractionState::FOCUS, hide)])),
         );
         let modal = tx.create();
         tx.edit::<Layout>(modal)

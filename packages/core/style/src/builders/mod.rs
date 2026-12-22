@@ -10,14 +10,14 @@ mod state;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
+use nativeview_abi::ColorRgba;
 use nativeview_store::{Length, SemanticColorSlot};
 use nativeview_tables::container::ContainerQuery;
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
     BoxShadow, FontStyle, Isolation, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
-    HitOutset, PointerCaptureMode, PointerEvents, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop,
+    PointerCaptureMode, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop,
     ScrollSnapStrictness, TextAlign, TextDecoration, TextTransform, TouchAction,
     UserSelect, Visibility, WhiteSpace,
 };
@@ -27,7 +27,8 @@ use crate::mask::{
     OV_BOTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_WIDTH, S_FONT_SIZE,
     S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_Z_INDEX,
 };
-use crate::pending_patch::{PendingContainerRule, PendingResponsiveRule, PendingStylePatch};
+use crate::pending_patch::PendingStylePatch;
+use nativeview_tables::rules::RulePredicate;
 use crate::TypedStyle;
 
 impl TypedStyle {
@@ -530,17 +531,8 @@ impl TypedStyle {
     }
 
     /// Attaches a `@media` style rule applied while `query` matches.
-    pub fn at(mut self, query: MediaQuery, patch: impl Into<PendingStylePatch>) -> Self {
-        self.enable_rules_hook();
-        let rules = self
-            .extra_mut()
-            .responsive
-            .get_or_insert_with(|| Arc::new(Vec::new()));
-        Arc::make_mut(rules).push(PendingResponsiveRule {
-            query,
-            patch: patch.into(),
-        });
-        self
+    pub fn at(self, query: MediaQuery, patch: impl Into<PendingStylePatch>) -> Self {
+        self.when(RulePredicate::media(query), patch)
     }
 
     /// Fluent builder variant of [`Self::at`].
@@ -557,21 +549,11 @@ impl TypedStyle {
     /// Applies `patch` while the nearest ancestor query container (see
     /// [`TypedStyle::container_type`]) matches `query`. Never matches without one.
     pub fn at_container(
-        mut self,
+        self,
         query: ContainerQuery,
         patch: impl Into<PendingStylePatch>,
     ) -> Self {
-        self.enable_rules_hook();
-        let rules = self
-            .extra_mut()
-            .container_rules
-            .get_or_insert_with(|| Arc::new(Vec::new()));
-        Arc::make_mut(rules).push(PendingContainerRule {
-            name: None,
-            query,
-            patch: patch.into(),
-        });
-        self
+        self.when(RulePredicate::container(query), patch)
     }
 
     /// Fluent builder variant of [`Self::at_container`].
@@ -586,22 +568,12 @@ impl TypedStyle {
     /// Applies `patch` while the nearest ancestor query container whose `container-name` equals
     /// `name` matches `query` (`@container <name> (...)`).
     pub fn at_named_container(
-        mut self,
+        self,
         name: impl Into<Arc<str>>,
         query: ContainerQuery,
         patch: impl Into<PendingStylePatch>,
     ) -> Self {
-        self.enable_rules_hook();
-        let rules = self
-            .extra_mut()
-            .container_rules
-            .get_or_insert_with(|| Arc::new(Vec::new()));
-        Arc::make_mut(rules).push(PendingContainerRule {
-            name: Some(name.into()),
-            query,
-            patch: patch.into(),
-        });
-        self
+        self.when(RulePredicate::named_container(name, query), patch)
     }
 
     /// Fluent builder variant of [`Self::at_named_container`].
@@ -660,83 +632,6 @@ impl TypedStyle {
         self.extra_mut().touch_action = Some(action);
         self
     }
-
-    /// Grows the pointer hit area by `px` logical px on every side without changing layout or
-    /// paint (React Native `hitSlop`). Values clamp to `0..=255`; see [`HitOutset`] for how the
-    /// grown area resolves against neighbours.
-    #[inline]
-    pub fn hit_outset(self, px: f32) -> Self {
-        self.hit_outset_edges(HitOutset::all(px))
-    }
-
-    /// Grows the pointer hit area by `px` on the left and right, keeping top and bottom.
-    #[inline]
-    pub fn hit_outset_x(self, px: f32) -> Self {
-        let v = HitOutset::clamp_px(px);
-        let o = self.hit_outset_value().unwrap_or_default();
-        self.hit_outset_edges(HitOutset { left: v, right: v, ..o })
-    }
-
-    /// Grows the pointer hit area by `px` on the top and bottom, keeping left and right.
-    #[inline]
-    pub fn hit_outset_y(self, px: f32) -> Self {
-        let v = HitOutset::clamp_px(px);
-        let o = self.hit_outset_value().unwrap_or_default();
-        self.hit_outset_edges(HitOutset { top: v, bottom: v, ..o })
-    }
-
-    /// Grows the pointer hit area per physical side.
-    pub fn hit_outset_edges(mut self, outset: HitOutset) -> Self {
-        self.extra_mut().hit_outset = Some(outset);
-        self
-    }
-
-    /// Sets `pointer-events` hit-testing mode.
-    #[inline]
-    pub fn pointer_events(mut self, mode: PointerEvents) -> Self {
-        self.pointer_events = Some(mode);
-        self
-    }
-
-    /// Shorthand for `pointer_events(PointerEvents::None)`.
-    #[inline]
-    pub fn pointer_events_none(self) -> Self {
-        self.pointer_events(PointerEvents::None)
-    }
 }
 
-/// Parses a CSS `flex-direction` keyword into [`FlexDirection`] (defaults to `Column`).
-#[inline]
-pub fn parse_flex_direction(value: &str) -> FlexDirection {
-    match value.trim() {
-        "row" => FlexDirection::Row,
-        "column-reverse" | "columnReverse" => FlexDirection::ColumnReverse,
-        "row-reverse" | "rowReverse" => FlexDirection::RowReverse,
-        _ => FlexDirection::Column,
-    }
-}
-
-/// Parses a CSS `justify-content` keyword into [`FlexJustify`] (defaults to `FlexStart`).
-#[inline]
-pub fn parse_flex_justify(value: &str) -> FlexJustify {
-    match value.trim() {
-        "center" => FlexJustify::Center,
-        "flex-end" | "end" => FlexJustify::FlexEnd,
-        "space-between" | "spaceBetween" => FlexJustify::SpaceBetween,
-        "space-around" | "spaceAround" => FlexJustify::SpaceAround,
-        "space-evenly" | "spaceEvenly" => FlexJustify::SpaceEvenly,
-        _ => FlexJustify::FlexStart,
-    }
-}
-
-/// Parses a CSS `align-items` keyword into [`FlexAlign`] (defaults to `Stretch`).
-#[inline]
-pub fn parse_flex_align(value: &str) -> FlexAlign {
-    match value.trim() {
-        "flex-start" | "start" => FlexAlign::FlexStart,
-        "center" => FlexAlign::Center,
-        "flex-end" | "end" => FlexAlign::FlexEnd,
-        "baseline" => FlexAlign::Baseline,
-        _ => FlexAlign::Stretch,
-    }
-}
+pub use state::{parse_flex_align, parse_flex_direction, parse_flex_justify};

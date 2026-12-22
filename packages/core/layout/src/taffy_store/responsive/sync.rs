@@ -7,11 +7,11 @@ use std::cell::RefCell;
 use nativeview_abi::define_bitflags;
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::interaction::style_rules_of;
 use nativeview_tables::media::{ConditionalTier, MediaEnv};
+use nativeview_tables::rules::RuleSummaryMask;
 use nativeview_tables::tables::list_marker::is_list_marker;
 use nativeview_tables::tables::{Accessibility, AriaRole, Layout as NvLayout, Responsive};
-
-use crate::scene::{state_rules_patch_box, state_rules_patch_transform};
 
 use super::super::TaffyStoreLayout;
 use super::super::container::scope::committed_container_scope;
@@ -34,21 +34,21 @@ define_bitflags! {
     /// store so hot layout reads are O(1).
     #[derive(Default)]
     pub(crate) struct NodeStyleFlags(u16) {
-        /// Has a `Responsive` row.
+        /// Has `show_on` or `@media` / `@container` rules.
         const RESPONSIVE = 1 << 0;
         /// Is, or through a rule may become, a query container.
         const CONTAINER = 1 << 1;
-        /// Is, or through an `@media` / `@container` / state rule may become, `absolute | fixed`.
+        /// Is, or through a rule may become, `absolute | fixed`.
         const OUT_OF_FLOW = 1 << 2;
-        /// Has `StateRules` that patch box-generating properties (`display`, `position`,
-        /// `container_type`).
-        const HAS_STATE_BOX_PATCH = 1 << 3;
+        /// Has `show_on` or `StyleRules` that patch layout/box/transform properties (needs
+        /// `RespMemo` + `ResolvedResponsiveStyle` fold in `LayoutView::style()`).
+        const LAYOUT_RULES = 1 << 3;
         /// Is, or through a rule may become, a relayout containment boundary (`ContainerType::Size`
         /// or auto-contained clipping/scrolling box).
         const RELAYOUT_BOUNDARY = 1 << 4;
         /// Uses a container-relative length unit (`cqw`/`cqh`/`cqi`/`cqb`).
         const HAS_CQ_UNIT = 1 << 5;
-        /// Has `StateRules` that patch `Transform` (containing-block candidacy).
+        /// Has state-dependent `StyleRules` that patch `Transform` (containing-block candidacy).
         const HAS_STATE_TRANSFORM = 1 << 6;
         /// Has a non-empty `Responsive::anchor_target` (in-tree positioned element anchoring).
         const ANCHORED = 1 << 7;
@@ -58,6 +58,13 @@ define_bitflags! {
         const LIST_MARKER = 1 << 9;
         /// Uses a viewport-relative or safe-area/keyboard unit (`vw`–`vmax` or `CalcTable` op).
         const HAS_VP_UNIT = 1 << 10;
+        /// Has state-dependent `StyleRules` that patch any layout/box/direction property.
+        const HAS_STATE_LAYOUT = 1 << 11;
+        /// Has state-dependent `StyleRules` that patch box-generating properties (`display`,
+        /// `position`, `container_type`).
+        const HAS_STATE_BOX = 1 << 12;
+        /// Has `@container` rules (`RuleSummaryMask::HAS_CONTAINER`).
+        const HAS_CONTAINER_QUERY = 1 << 13;
     }
 }
 
@@ -66,12 +73,43 @@ impl NodeStyleFlags {
     #[inline]
     pub(crate) fn of(store: &NodeStore, id: NodeId) -> Self {
         let mut flags = Self::empty();
+        let box_node = store.is_live(id) && !store.is_inline(id);
         if let Some(resp) = store.try_row::<Responsive>(id) {
-            flags.set(Self::RESPONSIVE, resp.has_responsive_rules());
+            let show_on = resp.show_on().is_some();
+            let sm = style_rules_of(store, id).map_or(RuleSummaryMask::NONE, |r| r.summary_mask());
+            let has_env_rule = show_on
+                || sm.intersects(RuleSummaryMask::HAS_MEDIA | RuleSummaryMask::HAS_CONTAINER);
+            let has_layout_rule = show_on
+                || sm.intersects(
+                    RuleSummaryMask::AFFECTS_LAYOUT
+                        | RuleSummaryMask::AFFECTS_BOX
+                        | RuleSummaryMask::AFFECTS_TRANSFORM,
+                );
+            let has_state = sm.has_any_state_dep();
+            flags.set(Self::RESPONSIVE, has_env_rule);
+            flags.set(Self::HAS_CONTAINER_QUERY, sm.contains(RuleSummaryMask::HAS_CONTAINER));
+            flags.set(Self::LAYOUT_RULES, box_node && has_layout_rule);
+            flags.set(
+                Self::HAS_STATE_LAYOUT,
+                box_node
+                    && has_state
+                    && sm.intersects(
+                        RuleSummaryMask::AFFECTS_LAYOUT
+                            | RuleSummaryMask::AFFECTS_BOX
+                            | RuleSummaryMask::AFFECTS_DIRECTION,
+                    ),
+            );
+            flags.set(
+                Self::HAS_STATE_BOX,
+                box_node && has_state && sm.contains(RuleSummaryMask::AFFECTS_BOX),
+            );
+            flags.set(
+                Self::HAS_STATE_TRANSFORM,
+                box_node && has_state && sm.contains(RuleSummaryMask::AFFECTS_TRANSFORM),
+            );
             flags.set(Self::ANCHORED, resp.has_anchor_target());
         }
         flags.set(Self::CONTAINER, node_may_be_container(store, id));
-        let box_node = store.is_live(id) && !store.is_inline(id);
         let marker = box_node && is_list_marker(store, id);
         flags.set(Self::LIST_MARKER, marker);
         flags.set(
@@ -82,12 +120,10 @@ impl NodeStyleFlags {
                     .is_some_and(|a| a.role() == Some(AriaRole::ListItem)),
         );
         flags.set(Self::OUT_OF_FLOW, marker || node_may_be_out_of_flow(store, id));
-        flags.set(Self::HAS_STATE_BOX_PATCH, box_node && state_rules_patch_box(store, id));
         flags.set(Self::RELAYOUT_BOUNDARY, node_may_be_relayout_boundary(store, id));
         let (has_cq, has_vp) = node_unit_flags(store, id);
         flags.set(Self::HAS_CQ_UNIT, has_cq);
         flags.set(Self::HAS_VP_UNIT, has_vp);
-        flags.set(Self::HAS_STATE_TRANSFORM, box_node && state_rules_patch_transform(store, id));
         flags
     }
 }
@@ -127,23 +163,26 @@ impl TaffyStoreLayout {
         self.media_env
     }
 
-    /// Visits `id`'s matching `@media` then `@container` patches under the last committed pass.
-    pub fn visit_responsive_patches<'a>(
+    /// Visits `id`'s matching `StyleRules` patches under the last committed pass + `interaction`.
+    pub fn visit_style_rules<'a>(
         &self,
         store: &'a NodeStore,
         id: NodeId,
-        f: &mut dyn FnMut(ConditionalTier, nativeview_store::RowPatchView<'a>),
+        interaction: Option<&InteractionTracker>,
+        f: &mut dyn FnMut(Option<ConditionalTier>, nativeview_store::RowPatchView<'a>),
     ) {
-        if self.responsive_node_count == 0 || !store.has::<Responsive>(id) {
+        if !store.has::<Responsive>(id) {
             return;
         }
         let scope = committed_container_scope(&self.resolved_container_scope, id);
-        super::visit_node_responsive_patches(
+        super::visit_node_style_rules(
             store,
             id,
-            &self.media_env,
+            Some(&self.media_env),
             scope,
             Some(&self.container_records),
+            interaction,
+            RuleSummaryMask::NONE,
             f,
         );
     }
@@ -205,6 +244,7 @@ impl TaffyStoreLayout {
         self.counts_dirty = false;
         self.style_flags.fill(NodeStyleFlags::empty());
         self.responsive_node_count = 0;
+        self.container_env_consumer_count = 0;
         self.container_node_count = 0;
         self.boundary_candidate_count = 0;
         self.anchored_node_count = 0;
@@ -232,6 +272,7 @@ impl TaffyStoreLayout {
         let flipped = |f| was.contains(f) != now.contains(f);
         let env_dep = |f: NodeStyleFlags| {
             f.contains(NodeStyleFlags::RESPONSIVE)
+                || f.contains(NodeStyleFlags::LAYOUT_RULES)
                 || f.contains(NodeStyleFlags::HAS_CQ_UNIT)
                 || f.contains(NodeStyleFlags::HAS_VP_UNIT)
         };
@@ -244,8 +285,23 @@ impl TaffyStoreLayout {
                 self.responsive_node_count = self.responsive_node_count.saturating_sub(1);
             }
             self.responsive_tree_dirty = true;
-        } else if flipped(NodeStyleFlags::HAS_CQ_UNIT) || flipped(NodeStyleFlags::HAS_VP_UNIT) {
+        } else if flipped(NodeStyleFlags::LAYOUT_RULES)
+            || flipped(NodeStyleFlags::HAS_CQ_UNIT)
+            || flipped(NodeStyleFlags::HAS_VP_UNIT)
+        {
             self.responsive_tree_dirty = true;
+        }
+        let cq_dep = |f: NodeStyleFlags| {
+            f.contains(NodeStyleFlags::HAS_CONTAINER_QUERY)
+                || f.contains(NodeStyleFlags::HAS_CQ_UNIT)
+        };
+        if cq_dep(was) != cq_dep(now) {
+            if cq_dep(now) {
+                self.container_env_consumer_count += 1;
+            } else {
+                self.container_env_consumer_count =
+                    self.container_env_consumer_count.saturating_sub(1);
+            }
         }
         if flipped(NodeStyleFlags::CONTAINER) {
             if now.contains(NodeStyleFlags::CONTAINER) {
@@ -328,7 +384,7 @@ impl TaffyStoreLayout {
                 pv.get_prop(NvLayout::DISPLAY).is_some()
                     || pv.get_prop(NvLayout::DIRECTION).is_some()
             });
-            if store.has::<Responsive>(id) {
+            if self.style_flags.get(idx).is_some_and(|f| f.contains(NodeStyleFlags::LAYOUT_RULES)) {
                 if self.resp_memo_slot.len() < cap {
                     self.resp_memo_slot.resize(cap, RespMemoSlot::NONE);
                 }
@@ -348,18 +404,19 @@ impl TaffyStoreLayout {
         for i in (0..self.resp_order_scratch.len()).rev() {
             let id = self.resp_order_scratch[i];
             let idx = id.index();
-            let mut bits = if store.has::<Responsive>(id) || self.has_responsive_typo[idx] {
+            let flags = self.style_flags.get(idx).copied().unwrap_or(NodeStyleFlags::empty());
+            let mut bits = if flags.contains(NodeStyleFlags::RESPONSIVE)
+                || self.has_responsive_typo[idx]
+            {
                 SUBTREE_RESPONSIVE
             } else {
                 0
             };
-            if let Some(f) = self.style_flags.get(idx).copied() {
-                if f.contains(NodeStyleFlags::HAS_CQ_UNIT) {
-                    bits |= SUBTREE_RESPONSIVE | SUBTREE_CQ_UNIT;
-                }
-                if f.contains(NodeStyleFlags::HAS_VP_UNIT) {
-                    bits |= SUBTREE_RESPONSIVE | SUBTREE_VP_UNIT;
-                }
+            if flags.contains(NodeStyleFlags::HAS_CQ_UNIT) {
+                bits |= SUBTREE_RESPONSIVE | SUBTREE_CQ_UNIT;
+            }
+            if flags.contains(NodeStyleFlags::HAS_VP_UNIT) {
+                bits |= SUBTREE_RESPONSIVE | SUBTREE_VP_UNIT;
             }
             let subtree = &self.subtree_has_responsive;
             store.for_each_box_child_rev(id, |c| {
@@ -415,124 +472,6 @@ impl TaffyStoreLayout {
         }
     }
 
-    /// Invalidates box/direction layout for `id` when its `StateRules` patch box or direction.
-    fn invalidate_state_rule_layout(
-        &mut self,
-        store: &NodeStore,
-        id: NodeId,
-        interaction: Option<&InteractionTracker>,
-    ) {
-        if !store.is_live(id) || store.is_inline(id) {
-            return;
-        }
-        if crate::scene::state_rules_patch_box(store, id) {
-            self.enqueue_inherit_root(store, id, true, interaction);
-            self.mark_dirty(store, id);
-            if let Some(parent) = store.parent(id) {
-                self.mark_dirty(store, parent);
-            }
-        }
-        if crate::scene::state_rules_patch_direction(store, id) {
-            self.enqueue_inherit_root(store, id, false, interaction);
-            self.mark_dirty(store, id);
-        }
-    }
-
-    /// Walks `.group`-scoped descendants of `group_id` reusing `self.resp_order_scratch` (0-alloc
-    /// steady state) and invalidates any descendant whose `GROUP_*` state rules patch layout.
-    fn invalidate_group_descendants_layout(
-        &mut self,
-        store: &NodeStore,
-        group_id: NodeId,
-        interaction: Option<&InteractionTracker>,
-    ) {
-        use nativeview_tables::tables::Interaction;
-        let children = store.children(group_id);
-        if children.is_empty() {
-            return;
-        }
-        self.resp_order_scratch.clear();
-        self.resp_order_scratch.extend_from_slice(children);
-        while let Some(child) = self.resp_order_scratch.pop() {
-            if !store.is_live(child) {
-                continue;
-            }
-            if crate::scene::state_rules_of(store, child)
-                .is_some_and(|r| r.referenced_states().has_group())
-            {
-                self.invalidate_state_rule_layout(store, child, interaction);
-            }
-            if !store
-                .try_row::<Interaction>(child)
-                .is_some_and(|i| i.is_group())
-            {
-                self.resp_order_scratch
-                    .extend_from_slice(store.children(child));
-            }
-        }
-    }
-
-    /// Invalidates box/direction layout for nodes whose semantic or `group-*` `StateRules` depend
-    /// on changed `Accessibility` attributes (`expanded`, `checked`, `selected`, `invalid`,
-    /// `read_only`) or `Interaction` (`is_group`, `disabled`, `state_rules`) mutations (0-alloc
-    /// steady state).
-    pub(in crate::taffy_store) fn sync_accessibility_state_rules(
-        &mut self,
-        store: &NodeStore,
-        changes: &nativeview_store::ChangeSet,
-        interaction: Option<&InteractionTracker>,
-    ) {
-        use nativeview_store::NvTable as _;
-        use nativeview_tables::tables::{Accessibility, Interaction};
-        if self.layout_gen == 0 {
-            return;
-        }
-        if let Some(td) = changes.table(Accessibility::slot()) {
-            for &id in td.nodes.iter().chain(&td.detached) {
-                if !store.is_live(id)
-                    || self.node_gens.get(id.index()).copied().unwrap_or(0)
-                        != super::super::gen_tag(id)
-                {
-                    continue;
-                }
-                self.invalidate_state_rule_layout(store, id, interaction);
-                if store
-                    .try_row::<Interaction>(id)
-                    .is_some_and(|i| i.is_group())
-                {
-                    self.invalidate_group_descendants_layout(store, id, interaction);
-                }
-            }
-        }
-        if let Some(td) = changes.table(Interaction::slot()) {
-            let group_or_disabled =
-                (1u32 << Interaction::IS_GROUP.word()) | (1u32 << Interaction::DISABLED.word());
-            let rules_bit = 1u32 << Interaction::STATE_RULES.word();
-            for (&id, &m) in td.nodes.iter().zip(&td.masks) {
-                if !store.is_live(id)
-                    || self.node_gens.get(id.index()).copied().unwrap_or(0)
-                        != super::super::gen_tag(id)
-                {
-                    continue;
-                }
-                if (m & (group_or_disabled | rules_bit)) != 0 {
-                    self.invalidate_state_rule_layout(store, id, interaction);
-                }
-                if (m & group_or_disabled) != 0 {
-                    self.invalidate_group_descendants_layout(store, id, interaction);
-                }
-            }
-            for &id in &td.detached {
-                if store.is_live(id)
-                    && self.node_gens.get(id.index()).copied().unwrap_or(0)
-                        == super::super::gen_tag(id)
-                {
-                    self.invalidate_group_descendants_layout(store, id, interaction);
-                }
-            }
-        }
-    }
-
     /// Synchronizes per-node `NodeStyleFlags` and responsive/container/boundary counters for all
     /// relevant table mutations in `changes`.
     pub(in crate::taffy_store) fn sync_style_flag_tables(
@@ -541,7 +480,7 @@ impl TaffyStoreLayout {
         changes: &nativeview_store::ChangeSet,
     ) {
         use nativeview_store::NvTable as _;
-        use nativeview_tables::tables::{DebugId, GridLayout, Interaction, Scroll, TextContent, Visual};
+        use nativeview_tables::tables::{DebugId, GridLayout, Scroll, TextContent, Visual};
         for &id in &changes.removed {
             let idx = id.index();
             if idx < self.style_flags.len() {
@@ -626,14 +565,6 @@ impl TaffyStoreLayout {
         }
         if let Some(grid_td) = changes.table(GridLayout::slot()) {
             for &id in grid_td.nodes.iter().chain(&grid_td.detached) {
-                if store.is_live(id) {
-                    self.sync_node_responsive_counters(store, id);
-                }
-            }
-        }
-        // A state rule may patch `position` (OOF candidacy), `container_type`, or `display`.
-        if let Some(td) = changes.table(Interaction::slot()) {
-            for &id in td.nodes.iter().chain(&td.detached) {
                 if store.is_live(id) {
                     self.sync_node_responsive_counters(store, id);
                 }

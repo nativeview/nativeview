@@ -154,8 +154,8 @@ fn live_frame_hook_sc_flip_and_animated_anchor_overlay_p2_3_and_p1_2_p2_1() {
         tx.edit::<Interaction>(focus_btn).focusable(true);
         tx.set_resource(
             focus_btn,
-            Interaction::STATE_RULES,
-            Some(&StateRules(vec![StateStyleRule::new(InteractionState::FOCUS_VISIBLE, fv)].into())),
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::state(InteractionState::FOCUS_VISIBLE, fv)])),
         );
 
         tx.set_children(

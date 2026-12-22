@@ -125,8 +125,9 @@ fn scroll_axes_enforced_across_clamp_delta_and_reconcile() {
 
 #[test]
 fn is_scroll_container_recognizes_visual_overflow_responsive_media_and_scroll_axes() {
-    use nativeview_tables::tables::{Responsive, ResponsiveRules};
-    use nativeview_tables::{MediaQuery, ResponsiveRule, RowPatch, StylePatchExt};
+    use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+    use nativeview_tables::tables::Responsive;
+    use nativeview_tables::{MediaQuery, RowPatch, StylePatchExt};
 
     register_core_tables();
     let mut store = NodeStore::new();
@@ -161,11 +162,11 @@ fn is_scroll_container_recognizes_visual_overflow_responsive_media_and_scroll_ax
         tx.edit::<Visual>(media_auto)
             .overflow_x(Overflow::Hidden)
             .overflow_y(Overflow::Hidden);
-        let rules = ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::max_width(899),
-            patch: RowPatch::new().overflow_y(Overflow::Auto),
-        }]);
-        tx.edit::<Responsive>(media_auto).rules(Some(&rules));
+        let rules = StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(MediaQuery::max_width(899)),
+            RowPatch::new().overflow_y(Overflow::Auto),
+        )]);
+        tx.edit::<Responsive>(media_auto).style_rules(Some(&rules));
 
         let scroll_none = tx.create();
         tx.edit::<Layout>(scroll_none)

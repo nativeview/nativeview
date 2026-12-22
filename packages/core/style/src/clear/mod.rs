@@ -86,17 +86,17 @@ impl TypedStyle {
                     || e.touch_action.is_some()
                     || e.hit_outset.is_some()
                     || e.is_group.is_some()
-                    || e.state_rules.as_ref().is_some_and(|r| !r.is_empty())
+                    || e.is_peer.is_some()
             })
         {
             self.clear_interaction_diff(next, tx, node, ov_extra);
         }
         if ex.is_some_and(|e| {
             e.show_on.is_some()
-                || e.responsive.as_ref().is_some_and(|r| !r.is_empty())
+                || e.style_rules.as_ref().is_some_and(|r| !r.is_empty())
+                || e.selector_meta.is_some()
                 || e.container_name.is_some()
                 || e.anchor.is_some()
-                || e.container_rules.as_ref().is_some_and(|r| !r.is_empty())
         }) {
             self.clear_responsive_diff(next, tx, node, overrides, ov_extra);
         }

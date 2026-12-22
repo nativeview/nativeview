@@ -2,19 +2,22 @@
 //! [`super::TaffyStoreLayout`]: the tiered patch visitor, O(1) environment hashing, and the
 //! stack-resident 5-table responsive style overlay.
 
+pub(crate) mod state_sync;
 pub(crate) mod sync;
 pub(crate) use crate::responsive::text;
 pub(crate) use crate::responsive::{
-    PassPatches, env_hash, is_node_show_on_hidden, mix64, visit_node_responsive_patches,
+    PassPatches, env_hash, is_node_show_on_hidden, mix64, visit_node_style_rules,
 };
 
+use nativeview_engine::InteractionTracker;
 use nativeview_store::{Length, NodeId, NodeStore, NvTable, ResourceId, RowPatchView, Word};
-use nativeview_tables::container::ContainerRules;
+use nativeview_tables::interaction::style_rules_of;
 use nativeview_tables::media::{MediaEnv, MediaQuery, cascade_display};
+use nativeview_tables::rules::RuleSummaryMask;
 use nativeview_tables::tables::{
     CalcTable, ContainerType, GridAutoFlow, GridItem, GridLayout, GridTracks, Layout as NvLayout,
-    Overflow as NvOverflow, Position as NvPosition, Responsive, ResponsiveRules, Scroll,
-    ScrollAxes, Transform as TransformTable, Visual,
+    Overflow as NvOverflow, Position as NvPosition, Responsive, Scroll, ScrollAxes,
+    Transform as TransformTable, Visual,
 };
 use super::container::scope::{ContainerRecord, ContainerScope, GenSlots};
 use super::transform_cb::transform_words_non_identity;
@@ -48,9 +51,13 @@ impl MediaBreakpoints {
             if let Some(q) = resp.show_on() {
                 push(q);
             }
-            if let Some(rules) = store.resource::<ResponsiveRules>(resp.rules()) {
-                for (q, _) in rules.iter() {
-                    push(q);
+            if let Some(rules) = style_rules_of(store, id)
+                && rules.has_any(RuleSummaryMask::HAS_MEDIA)
+            {
+                for rv in rules.iter() {
+                    if let Some(q) = rv.predicate.media {
+                        push(q);
+                    }
                 }
             }
         }
@@ -59,14 +66,19 @@ impl MediaBreakpoints {
     }
 
     /// The media signature of `media`: width interval index + color scheme, reduced motion,
-    /// and pointer bits.
+    /// pointer, print, orientation, contrast, and forced-colors bits.
     #[inline]
     pub(crate) fn signature(&self, media: &MediaEnv) -> u64 {
         let interval = self.edges.partition_point(|&e| e <= media.width_pt) as u64;
+        let is_landscape = media.width_pt > media.height_pt;
         interval
             | (u64::from(media.dark_mode) << 32)
             | (u64::from(media.reduced_motion) << 33)
             | (u64::from(media.coarse_pointer) << 34)
+            | (u64::from(media.is_print) << 35)
+            | (u64::from(is_landscape) << 36)
+            | (u64::from(media.forced_colors) << 37)
+            | (u64::from(media.contrast as u8) << 38)
     }
 }
 
@@ -267,8 +279,10 @@ impl ResolvedResponsiveStyle {
     }
 }
 
-/// Resolves the 5-table responsive overlay for `id`, returning `None` (zero 104-byte copy) when
-/// `id` has no `Responsive` row or no rule matches and `show_on` passes.
+/// Resolves the 5-table style overlay for `id` across ALL matching `StyleRules` (media,
+/// container, state, compound, `data-*`, `:has()`, `NOT_FIRST_CHILD`), returning `None` (zero
+/// 104-byte copy) when `id` has no `Responsive` row or no layout/transform rule matches and
+/// `show_on` passes.
 #[inline]
 pub(crate) fn resolve_responsive_style(
     store: &NodeStore,
@@ -276,18 +290,23 @@ pub(crate) fn resolve_responsive_style(
     media_env: &MediaEnv,
     container_scope: ContainerScope,
     container_records: Option<&GenSlots<ContainerRecord>>,
+    interaction: Option<&InteractionTracker>,
 ) -> Option<ResolvedResponsiveStyle> {
     let resp = store.try_row::<Responsive>(id)?;
     if resp.show_on().is_some_and(|q| !q.matches(media_env)) {
         return Some(ResolvedResponsiveStyle::hidden_only());
     }
     let mut state: Option<ResolvedResponsiveStyle> = None;
-    visit_node_responsive_patches(
+    visit_node_style_rules(
         store,
         id,
-        media_env,
+        Some(media_env),
         container_scope,
         container_records,
+        interaction,
+        RuleSummaryMask::AFFECTS_LAYOUT
+            | RuleSummaryMask::AFFECTS_BOX
+            | RuleSummaryMask::AFFECTS_TRANSFORM,
         |tier, pv| {
             let r = state.get_or_insert_with(|| ResolvedResponsiveStyle::from_store_base(store, id));
             let word = NvLayout::DISPLAY.word() as usize;
@@ -295,7 +314,7 @@ pub(crate) fn resolve_responsive_style(
             let before = NvLayout::DISPLAY.get(&r.layout_words);
             r.apply_patch(store, pv);
             let after = NvLayout::DISPLAY.get(&r.layout_words);
-            if cascade_display(store, id, before, Some(tier), after) != after {
+            if cascade_display(store, id, before, tier, after) != after {
                 let bits = NvLayout::DISPLAY.mask();
                 r.layout_words[word] = (r.layout_words[word] & !bits) | (saved & bits);
             }
@@ -346,38 +365,33 @@ impl RespMemoSlot {
     }
 }
 
-/// Which conditional rule lists [`responsive_rules_any`] scans.
+/// Which conditional rule subsets [`responsive_rules_any`] scans.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RuleLists {
     Media,
-    MediaAndContainer,
+    All,
 }
 
-/// Whether any of `id`'s `@media` (and, with [`RuleLists::MediaAndContainer`], `@container`)
-/// rules matches `pred`, regardless of whether the rule currently applies: the one scan behind
-/// every "may a rule change this?" question (position, display, container type).
+/// Whether any of `id`'s `StyleRules` (filtered to `HAS_MEDIA` when [`RuleLists::Media`])
+/// matches `pred`, regardless of whether the rule currently applies.
 pub(crate) fn responsive_rules_any(
     store: &NodeStore,
     id: NodeId,
     lists: RuleLists,
     pred: impl Fn(RowPatchView<'_>) -> bool,
 ) -> bool {
-    let Some(resp) = store.try_row::<Responsive>(id) else {
+    let Some(rules) = style_rules_of(store, id) else {
         return false;
     };
-    let media = !resp.rules().is_none()
-        && store
-            .resource::<ResponsiveRules>(resp.rules())
-            .is_some_and(|r| r.iter().any(|(_, pv)| pred(pv)));
-    media
-        || (lists == RuleLists::MediaAndContainer
-            && !resp.container_rules().is_none()
-            && store
-                .resource::<ContainerRules>(resp.container_rules())
-                .is_some_and(|r| r.iter().any(|(_, pv)| pred(pv))))
+    if lists == RuleLists::Media && !rules.has_any(RuleSummaryMask::HAS_MEDIA) {
+        return false;
+    }
+    rules.iter().any(|rv| {
+        (lists == RuleLists::All || rv.predicate.media.is_some()) && pred(rv.patch)
+    })
 }
 
-/// Whether `id` is, or through a conditional/state rule may become, a query container.
+/// Whether `id` is, or through any `StyleRules` rule may become, a query container.
 pub(crate) fn node_may_be_container(store: &NodeStore, id: NodeId) -> bool {
     let is_container = |pv: RowPatchView<'_>| {
         pv.get_prop(NvLayout::CONTAINER_TYPE)
@@ -388,9 +402,7 @@ pub(crate) fn node_may_be_container(store: &NodeStore, id: NodeId) -> bool {
         && (store
             .try_row::<NvLayout>(id)
             .is_some_and(|l| l.container_type() != ContainerType::Normal)
-            || responsive_rules_any(store, id, RuleLists::MediaAndContainer, is_container)
-            || crate::scene::state_rules_of(store, id)
-                .is_some_and(|r| r.iter().any(|(_, pv)| is_container(pv))))
+            || responsive_rules_any(store, id, RuleLists::All, is_container))
 }
 
 /// Whether `o` establishes a CSS scroll container (`Hidden | Scroll | Auto`), so Taffy treats
@@ -439,9 +451,7 @@ pub(crate) fn node_may_be_relayout_boundary(store: &NodeStore, id: NodeId) -> bo
                 is_scroll_container_overflow(ox) && is_scroll_container_overflow(oy)
             })
     };
-    responsive_rules_any(store, id, RuleLists::MediaAndContainer, may_contain)
-        || crate::scene::state_rules_of(store, id)
-            .is_some_and(|r| r.iter().any(|(_, pv)| may_contain(pv)))
+    responsive_rules_any(store, id, RuleLists::All, may_contain)
 }
 
 /// Bitmask of `Visual` words whose edits may flip [`sync::NodeStyleFlags::RELAYOUT_BOUNDARY`].
@@ -562,31 +572,11 @@ pub(crate) fn node_unit_flags(store: &NodeStore, id: NodeId) -> (bool, bool) {
             }
         }
     };
-    if let Some(resp) = store.try_row::<Responsive>(id) {
-        if !resp.rules().is_none()
-            && let Some(r) = store.resource::<ResponsiveRules>(resp.rules())
-        {
-            for (_, pv) in r.iter() {
-                inspect_patch(pv, &mut has_cq, &mut has_vp);
-                if has_cq && has_vp {
-                    return (true, true);
-                }
-            }
-        }
-        if !resp.container_rules().is_none()
-            && let Some(r) = store.resource::<ContainerRules>(resp.container_rules())
-        {
-            for (_, pv) in r.iter() {
-                inspect_patch(pv, &mut has_cq, &mut has_vp);
-                if has_cq && has_vp {
-                    return (true, true);
-                }
-            }
-        }
-    }
-    if let Some(sr) = crate::scene::state_rules_of(store, id) {
-        for (_, pv) in sr.iter() {
-            inspect_patch(pv, &mut has_cq, &mut has_vp);
+    if let Some(rules) = style_rules_of(store, id)
+        && rules.has_any(RuleSummaryMask::AFFECTS_LAYOUT)
+    {
+        for rv in rules.iter() {
+            inspect_patch(rv.patch, &mut has_cq, &mut has_vp);
             if has_cq && has_vp {
                 return (true, true);
             }
@@ -596,16 +586,14 @@ pub(crate) fn node_unit_flags(store: &NodeStore, id: NodeId) -> (bool, bool) {
 }
 
 /// Whether Taffy may lay `id` out under a containing block instead of its flat-tree parent
-/// (`position: absolute | fixed` from its base row, an `@media` / `@container` rule, or a state
-/// rule), so its `@container` scope must be looked up from its flat-tree ancestors. Hoisting is
-/// checked live (`TopLayerIndex`); this static part is precomputed per node.
+/// (`position: absolute | fixed` from its base row or any `StyleRules` rule), so its
+/// `@container` scope must be looked up from its flat-tree ancestors. Hoisting is checked live
+/// (`TopLayerIndex`); this static part is precomputed per node.
 pub(crate) fn node_may_be_out_of_flow(store: &NodeStore, id: NodeId) -> bool {
     let out_of_flow = |p: NvPosition| matches!(p, NvPosition::Absolute | NvPosition::Fixed);
     let patches_position = |pv: RowPatchView<'_>| pv.get_prop(NvLayout::POSITION).is_some();
     store.is_live(id)
         && !store.is_inline(id)
         && (store.try_row::<NvLayout>(id).is_some_and(|l| out_of_flow(l.position()))
-            || responsive_rules_any(store, id, RuleLists::MediaAndContainer, patches_position)
-            || crate::scene::state_rules_of(store, id)
-                .is_some_and(|r| r.iter().any(|(_, pv)| patches_position(pv))))
+            || responsive_rules_any(store, id, RuleLists::All, patches_position))
 }

@@ -197,11 +197,10 @@ fn theme_attr_id_is_xss_safe_and_streaming_ssr_deduplicates_palettes() {
 #[test]
 fn semantic_color_and_text_res_patches_emit_css_vars_and_survive_theme_flip() {
     use nativeview_store::{RowPatch, TextRes};
-    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
-    use nativeview_tables::tables::{
-        Interaction, ListStyleType, Responsive, ResponsiveRules, StateRules, TextOverflow,
-    };
+    use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::media::MediaQuery;
+    use nativeview_tables::rules::{StyleRule, StyleRules};
+    use nativeview_tables::tables::{ListStyleType, Responsive, TextOverflow};
     use nativeview_tables::StylePatchExt;
 
     let mut store = NodeStore::new();
@@ -224,9 +223,6 @@ fn semantic_color_and_text_res_patches_emit_css_vars_and_survive_theme_flip() {
                 .bind_border_color_semantic(SemanticColor::Border, None)
                 .bind_outline_color_semantic(SemanticColor::Ring, None)
                 .font_family_id(mono_id);
-            scope.tx().edit::<Interaction>(btn).state_rules(Some(&StateRules::new(vec![
-                StateStyleRule::new(InteractionState::HOVER, hover_patch),
-            ])));
             let md_patch = RowPatch::new()
                 .bind_color_semantic(SemanticColor::Muted, None)
                 .font_family_id(serif_id)
@@ -234,11 +230,9 @@ fn semantic_color_and_text_res_patches_emit_css_vars_and_survive_theme_flip() {
                 .text_overflow_token_id(tok_id)
                 .list_style_type(ListStyleType::Disc)
                 .list_marker_id(marker_id);
-            scope.tx().edit::<Responsive>(btn).rules(Some(&ResponsiveRules::new(vec![
-                ResponsiveRule {
-                    query: MediaQuery::min_width(768),
-                    patch: md_patch,
-                },
+            scope.tx().edit::<Responsive>(btn).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::state(InteractionState::HOVER, hover_patch),
+                StyleRule::media(MediaQuery::min_width(768), md_patch),
             ])));
         });
         tx.commit_into(&mut changes);
@@ -303,8 +297,9 @@ fn semantic_color_and_text_res_patches_emit_css_vars_and_survive_theme_flip() {
 #[test]
 fn patch_css_gates_semantic_vars_on_palette_and_preserves_base_list_and_overflow_token() {
     use nativeview_store::{ResourceId, RowPatch, TextRes};
-    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-    use nativeview_tables::tables::{Interaction, ListStyleType, StateRules, TextOverflow};
+    use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::rules::{StyleRule, StyleRules};
+    use nativeview_tables::tables::{ListStyleType, Responsive, TextOverflow};
     use nativeview_tables::StylePatchExt;
 
     let mut store = NodeStore::new();
@@ -319,8 +314,8 @@ fn patch_css_gates_semantic_vars_on_palette_and_preserves_base_list_and_overflow
             .bind_color_semantic(SemanticColor::Muted, None);
         tx.set_resource(
             no_pal,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::state(
                 InteractionState::HOVER,
                 sem_hover,
             )])),
@@ -335,8 +330,8 @@ fn patch_css_gates_semantic_vars_on_palette_and_preserves_base_list_and_overflow
             let patch = RowPatch::new().list_marker_id(tmpl);
             scope.tx().set_resource(
                 roman_list,
-                Interaction::STATE_RULES,
-                Some(&StateRules::new(vec![StateStyleRule::new(
+                Responsive::STYLE_RULES,
+                Some(&StyleRules::new(vec![StyleRule::state(
                     InteractionState::HOVER,
                     patch,
                 )])),
@@ -352,8 +347,8 @@ fn patch_css_gates_semantic_vars_on_palette_and_preserves_base_list_and_overflow
         let clear_patch = RowPatch::new().list_marker_id(ResourceId::NONE);
         tx.set_resource(
             clear_list,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::state(
                 InteractionState::HOVER,
                 clear_patch,
             )])),
@@ -369,8 +364,8 @@ fn patch_css_gates_semantic_vars_on_palette_and_preserves_base_list_and_overflow
         let tok_patch = RowPatch::new().text_overflow(TextOverflow::Token);
         tx.set_resource(
             tok_child,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::state(
                 InteractionState::HOVER,
                 tok_patch,
             )])),

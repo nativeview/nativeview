@@ -1,14 +1,12 @@
 //! `Interaction` sparse table, pointer/touch policies, and re-exports of [`Accessibility`] and [`DebugId`].
 
-use nativeview_store::{word_flags, NvTable, Res, WordEnum};
+use nativeview_store::{word_flags, NvTable, WordEnum};
 
 pub use crate::interaction::CursorKind;
 pub use super::accessibility::{
     Accessibility, AccessibilityMut, AccessibilityRef, AriaAutoComplete, AriaCurrent, AriaHasPopup,
     AriaLive, AriaOrientation, AriaRole, AriaTriState, DebugId, DebugIdMut, DebugIdRef,
 };
-
-use super::resources::StateRules;
 
 /// Declarative synchronous pointer-capture policy honored on `pointerdown` without an async round-trip.
 #[repr(u8)]
@@ -95,6 +93,9 @@ pub struct Interaction {
     /// Marks this node as a `group` ancestor for descendant `group-*` state rules (`.group`).
     #[effect(paint)]
     pub is_group: bool,
+    /// Marks this node as a `peer` preceding sibling for sibling `peer-*` state rules (`.peer`).
+    #[effect(paint)]
+    pub is_peer: bool,
     /// Disables user interaction and marks the node disabled in semantics/state rules.
     #[effect(semantics, events, paint)]
     pub disabled: bool,
@@ -137,9 +138,6 @@ pub struct Interaction {
     /// global shortcut providers, command palettes, media key handlers) without a table-specific fallback.
     #[effect(semantics, events)]
     pub global_key_target: bool,
-    /// Pseudo-state style overrides (`:hover`, `:active`, `:focus-visible`, `:disabled`, etc.).
-    #[effect(paint)]
-    pub state_rules: Res<StateRules>,
     /// Pointer hit-area outset past the top border edge in logical px ([`HitOutset`]).
     #[effect(semantics, events)]
     pub hit_outset_top: u8,
@@ -231,12 +229,14 @@ impl HitOutset {
 }
 
 const _: () = {
+    // `is_peer` (1 bit) packs into W0 (`paint`) alongside `cursor` and `is_group`;
     // `capture_mode` (1 bit), `touch_action` (4 bits), `autofocus` (1 bit),
     // `keep_focus_on_press` (1 bit), `pointer_events` (2 bits), `captures_text_keys` (1 bit),
     // `roving_focus_group` (1 bit), and `global_key_target` (1 bit) pack into the existing
     // `semantics|events` word alongside `focusable` (1 bit) and `tab_index` (17 bits) — 30/32
-    // bits, 0 extra words; the four `hit_outset_*` sides fill one more word (6 words total).
-    assert!(Interaction::DESC.defaults.len() == 6);
+    // bits, 0 extra words; the four `hit_outset_*` sides fill W4 (5 words total,
+    // `[INV:interaction-zero-word-growth]`).
+    assert!(Interaction::DESC.defaults.len() == 5);
 };
 
 /// Which control semantics a node's core [`Accessibility`] / [`Interaction`] rows already own, so a
@@ -285,8 +285,8 @@ mod tests {
     fn interaction_zero_word_capability_flags_round_trip() {
         assert_eq!(
             Interaction::DESC.defaults.len(),
-            6,
-            "Interaction must stay 6 words (0 extra words for capability flags)"
+            5,
+            "Interaction must stay 5 words ([INV:interaction-zero-word-growth])"
         );
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();

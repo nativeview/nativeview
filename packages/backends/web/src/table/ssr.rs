@@ -231,6 +231,14 @@ pub(crate) fn write_core_ssr_attrs(
         if resp.is_anchor_scope_all() {
             write_attr("data-nv-anchor-scope", "all", out);
         }
+        if let Some(sel) = nativeview_tables::interaction::node_selectors_of(store, id) {
+            for attr in sel.iter_attrs() {
+                let mut name = String::with_capacity(5 + attr.key.len());
+                name.push_str("data-");
+                name.push_str(attr.key);
+                write_attr(&name, attr.value.map_or("", |(_, v)| v), out);
+            }
+        }
     }
     if id != NodeId::ROOT {
         crate::aria::visit_aria_attrs_scoped(store, id, id_scope, |name, val| {

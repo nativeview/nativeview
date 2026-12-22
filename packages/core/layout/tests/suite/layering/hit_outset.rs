@@ -362,19 +362,19 @@ fn warm_hit_path_with_rings_allocates_nothing() {
 
 #[test]
 fn state_rule_hit_outset_activates_on_focus_and_keeps_warm_hits_zero_alloc() {
-    use std::sync::Arc;
     use nativeview_store::RowPatch;
-    use nativeview_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
-    use nativeview_tables::tables::StateRules;
+    use nativeview_tables::interaction::{FocusModality, InteractionState};
+    use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+    use nativeview_tables::tables::Responsive;
     use nativeview_tables::StylePatchExt;
 
     let (store, mut scene, n) = scene(|tx| {
         let b = button(tx, 100.0, 100.0, 10.0, 10.0);
-        let rules = StateRules(Arc::from([StateStyleRule::new(
-            InteractionState::FOCUS,
+        let rules = StyleRules::new(vec![StyleRule::new(
+            RulePredicate::state(InteractionState::FOCUS),
             RowPatch::new().hit_outset(10.0),
-        )]));
-        tx.edit::<Interaction>(b).state_rules(Some(&rules));
+        )]);
+        tx.edit::<Responsive>(b).style_rules(Some(&rules));
         tx.set_children(NodeId::ROOT, &[b]);
         vec![b]
     });

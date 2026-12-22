@@ -49,8 +49,9 @@ impl TaffyStoreLayout {
         let needs_resp =
             self.responsive_node_count > 0 && flags.contains(NodeStyleFlags::RESPONSIVE);
         let needs_state =
-            interaction.is_some() && flags.contains(NodeStyleFlags::HAS_STATE_BOX_PATCH);
-        if !needs_resp && !needs_state {
+            interaction.is_some() && flags.contains(NodeStyleFlags::HAS_STATE_BOX);
+        let needs_layout_rules = flags.contains(NodeStyleFlags::LAYOUT_RULES);
+        if !needs_resp && !needs_state && !needs_layout_rules {
             return store
                 .try_row::<NvLayout>(id)
                 .map_or((NvPosition::Static, Display::Flex), |l| {

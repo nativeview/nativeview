@@ -8,10 +8,11 @@ use std::hint::black_box;
 use nativeview_abi::{NV_BOX_KIND_BOX, NV_BOX_KIND_NONE, NvLayoutRect};
 use nativeview_layout::{DynLayoutEngine, LaidOutScene, StoreLayoutEngine, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
-use nativeview_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
+use nativeview_tables::interaction::{FocusModality, InteractionState};
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
     ContainerType, Display, FlexDirection, Interaction, Layout, Overlay, OverlayFlags,
-    OverlayLayer, Position, StateRules, TextContent, Typography, register_core_tables,
+    OverlayLayer, Position, Responsive, TextContent, Typography, register_core_tables,
 };
 use nativeview_test_support::count_allocs;
 
@@ -446,7 +447,10 @@ fn focus_recovery_double_layout_and_reparent_under_detached_match_oracle() {
     let mut changes = ChangeSet::default();
     let mut focus_grow = RowPatch::new();
     focus_grow.set(Typography::FONT_SIZE, 28.0f32);
-    let focus_rules = StateRules::new(vec![StateStyleRule::new(InteractionState::FOCUS, focus_grow)]);
+    let focus_rules = StyleRules::new(vec![StyleRule::new(
+        RulePredicate::state(InteractionState::FOCUS),
+        focus_grow,
+    )]);
 
     let (spacer, btn_a, btn_b, detached_host, live_sub, live_grandchild) = {
         let mut tx = store.tx();
@@ -474,8 +478,8 @@ fn focus_recovery_double_layout_and_reparent_under_detached_match_oracle() {
         tx.edit::<Typography>(btn_b).font_size(14.0);
         tx.edit::<Interaction>(btn_b)
             .focusable(true)
-            .tab_index(Some(0))
-            .state_rules(Some(&focus_rules));
+            .tab_index(Some(0));
+        tx.edit::<Responsive>(btn_b).style_rules(Some(&focus_rules));
 
         let btn_c = tx.create();
         tx.edit::<Layout>(btn_c)

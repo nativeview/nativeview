@@ -132,6 +132,7 @@ pub struct TaffyStoreLayout {
     /// Exact per-slot tracking for live `Responsive` and query-container nodes (Patch #19).
     style_flags: Vec<NodeStyleFlags>,
     responsive_node_count: u32,
+    container_env_consumer_count: u32,
     container_node_count: u32,
     boundary_candidate_count: u32,
     anchored_node_count: u32,
@@ -273,6 +274,7 @@ impl TaffyStoreLayout {
             media_env: MediaEnv::default(),
             style_flags: Vec::new(),
             responsive_node_count: 0,
+            container_env_consumer_count: 0,
             container_node_count: 0,
             boundary_candidate_count: 0,
             anchored_node_count: 0,
@@ -465,7 +467,7 @@ impl TaffyStoreLayout {
         if can_use_boundaries {
             match self.try_run_boundary_pass(store, root, viewport, interaction) {
                 Ok(envs_changed) => {
-                    let resp_envs_changed = envs_changed && self.responsive_node_count > 0;
+                    let resp_envs_changed = envs_changed && self.container_env_consumer_count > 0;
                     self.responsive_epoch += u64::from(resp_envs_changed);
                     let top_layer_flipped = resp_envs_changed
                         && self.refresh_top_layer_after_pass(store, root, interaction);
@@ -592,7 +594,7 @@ impl TaffyStoreLayout {
         if self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty() {
             self.resolve_in_tree_anchors(store, root, viewport, interaction);
         }
-        let resp_envs_changed = envs_changed && self.responsive_node_count > 0;
+        let resp_envs_changed = envs_changed && self.container_env_consumer_count > 0;
         self.responsive_epoch += u64::from(resp_envs_changed);
         if resp_envs_changed && self.refresh_top_layer_after_pass(store, root, interaction) {
             // New `@container` envs flipped a top-layer root's chain. Containment keeps each

@@ -415,9 +415,9 @@ fn bake_row_patch(style: &TypedStyle) -> (RowPatch, bool) {
             || extra.scroll_padding_left.is_some()
             || extra.container_name.is_some()
             || extra.anchor.is_some()
-            || extra.state_rules.as_ref().is_some_and(|r| !r.is_empty())
-            || extra.responsive.as_ref().is_some_and(|r| !r.is_empty())
-            || extra.container_rules.as_ref().is_some_and(|r| !r.is_empty())
+            || extra.selector_meta.is_some()
+            || extra.is_peer.is_some()
+            || extra.style_rules.as_ref().is_some_and(|r| !r.is_empty())
         {
             pure = false;
         }

@@ -2,6 +2,7 @@
 
 use nativeview_abi::NodeId;
 use nativeview_store::NodeStore;
+use nativeview_tables::interaction::style_rules_of;
 use nativeview_tables::tables::Interaction;
 
 /// Returns `true` when an interaction state change (`:hover`/`:active`/`:focus`/`:disabled`) on
@@ -26,12 +27,10 @@ pub fn has_visual_interaction_effect(
     if store.is_inline(id) {
         return !dirty_paint_paras.is_empty();
     }
-    store.try_row::<Interaction>(id).is_some_and(|i| {
-        !i.state_rules().is_none()
-            || i.focusable()
-            || i.captures_text_keys()
-            || i.tab_index().is_some()
-    })
+    style_rules_of(store, id).is_some_and(|r| r.summary_mask().has_any_state_dep())
+        || store.try_row::<Interaction>(id).is_some_and(|i| {
+            i.focusable() || i.captures_text_keys() || i.tab_index().is_some()
+        })
 }
 
 /// Stack-first inline-32 buffer of nodes whose paint can change under interaction pseudo-state

@@ -10,8 +10,9 @@ use nativeview_layout::{
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, ResourceId, RowPatch, Transaction};
 use nativeview_tables::font_settings::{FontFeature, FontFeatures, FontTag};
-use nativeview_tables::media::{MediaQuery, ResponsiveRule};
-use nativeview_tables::tables::{Responsive, ResponsiveRules, TextContent, Typography, VerticalAlign};
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+use nativeview_tables::tables::{Responsive, TextContent, Typography, VerticalAlign};
 use nativeview_tables::StylePatchExt;
 use nativeview_test_support::count_allocs;
 
@@ -170,10 +171,10 @@ fn media_patches_resolve_superscript_like_rows() {
     let mut p = Para::new(300.0, |tx, root| {
         tx.edit::<TextContent>(root).text("£32");
         cents = child(tx, root, ".50");
-        tx.edit::<Responsive>(cents).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::min_width(600),
-            patch: RowPatch::new().vertical_align(VerticalAlign::Super),
-        }])));
+        tx.edit::<Responsive>(cents).style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(MediaQuery::min_width(600)),
+            RowPatch::new().vertical_align(VerticalAlign::Super),
+        )])));
     });
     assert_eq!(paragraph_runs(&p.view())[1].baseline_shift, 0.0);
     p.scene.set_viewport(Viewport { width: 800.0, height: 400.0, scale_factor: 1.0 });

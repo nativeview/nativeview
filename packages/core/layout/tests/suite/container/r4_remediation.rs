@@ -15,12 +15,13 @@ use nativeview_engine::{
 use nativeview_layout::{LaidOutScene, SizeConstraints, StoreLayoutEngine, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nativeview_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
-use nativeview_tables::media::{MediaEnv, MediaQuery, ResponsiveRule};
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::interaction::{FocusModality, InteractionState};
+use nativeview_tables::media::{MediaEnv, MediaQuery};
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
     ContainerType, Direction, Display, FlexDirection, Interaction, Layout, Overflow, Overlay,
-    OverlayFlags, OverlayLayer, Position, Responsive, ResponsiveRules, Scroll, StateRules,
+    OverlayFlags, OverlayLayer, Position, Responsive, Scroll,
     TextAlign, TextContent, Transform, Typography, Visibility, Visual, core_realization_order,
 };
 
@@ -76,10 +77,10 @@ fn scene_hit_cascaded_display_contents_absent_layout_sticky_and_cq_sticky_insets
             .flex_direction(FlexDirection::Column)
             .flex_shrink(0.0);
         tx.edit::<Transform>(wrapper).translate_x(25.0);
-        tx.edit::<Responsive>(wrapper).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::min_width(600),
-            patch: patch_prop(Layout::DISPLAY, Display::Contents),
-        }])));
+        tx.edit::<Responsive>(wrapper).style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(MediaQuery::min_width(600)),
+            patch_prop(Layout::DISPLAY, Display::Contents),
+        )])));
 
         let top_spacer = tx.create();
         tx.edit::<Layout>(top_spacer)
@@ -96,8 +97,8 @@ fn scene_hit_cascaded_display_contents_absent_layout_sticky_and_cq_sticky_insets
         sticky_patch.set(Layout::WIDTH, Length::points(100.0));
         sticky_patch.set(Layout::HEIGHT, Length::points(20.0));
         sticky_patch.set(Layout::FLEX_SHRINK, 0.0);
-        tx.edit::<Responsive>(sticky).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(ContainerQuery::min_width(250), sticky_patch),
+        tx.edit::<Responsive>(sticky).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(RulePredicate::container(ContainerQuery::min_width(250)), sticky_patch),
         ])));
 
         let tail = tx.create();
@@ -160,8 +161,8 @@ fn inline_size_compute_size_does_not_corrupt_container_records() {
         tx.edit::<Layout>(child)
             .width(Length::points(50.0))
             .height(Length::points(40.0));
-        tx.edit::<Responsive>(child).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(ContainerQuery::min_width(350), RowPatch::new().width_px(250.0)),
+        tx.edit::<Responsive>(child).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(RulePredicate::container(ContainerQuery::min_width(350)), RowPatch::new().width_px(250.0)),
         ])));
 
         tx.set_children(card, &[child]);
@@ -212,9 +213,9 @@ fn mutating_ancestor_responsive_typography_in_place_updates_descendant_paragraph
             .container_type(ContainerType::Size);
 
         let anc = tx.create();
-        tx.edit::<Responsive>(anc).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(
-                ContainerQuery::min_width(200),
+        tx.edit::<Responsive>(anc).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::container(ContainerQuery::min_width(200)),
                 patch_prop(Typography::FONT_SIZE, 16.0),
             ),
         ])));
@@ -236,9 +237,9 @@ fn mutating_ancestor_responsive_typography_in_place_updates_descendant_paragraph
     let mut changes = ChangeSet::default();
     {
         let mut tx = store.tx();
-        tx.edit::<Responsive>(anc).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(
-                ContainerQuery::min_width(200),
+        tx.edit::<Responsive>(anc).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::container(ContainerQuery::min_width(200)),
                 patch_prop(Typography::FONT_SIZE, 40.0),
             ),
         ])));
@@ -258,11 +259,10 @@ fn mutating_ancestor_responsive_typography_in_place_updates_descendant_paragraph
     let mut changes = ChangeSet::default();
     {
         let mut tx = store.tx();
-        tx.edit::<Responsive>(anc).container_rules(None);
-        tx.edit::<Responsive>(anc).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::min_width(400),
-            patch: patch_prop(Typography::FONT_SIZE, 20.0),
-        }])));
+        tx.edit::<Responsive>(anc).style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(MediaQuery::min_width(400)),
+            patch_prop(Typography::FONT_SIZE, 20.0),
+        )])));
         tx.commit_into(&mut changes);
     }
     scene.commit_frame(&store, &changes);
@@ -272,10 +272,10 @@ fn mutating_ancestor_responsive_typography_in_place_updates_descendant_paragraph
     let mut changes = ChangeSet::default();
     {
         let mut tx = store.tx();
-        tx.edit::<Responsive>(anc).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::min_width(400),
-            patch: patch_prop(Typography::FONT_SIZE, 60.0),
-        }])));
+        tx.edit::<Responsive>(anc).style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(MediaQuery::min_width(400)),
+            patch_prop(Typography::FONT_SIZE, 60.0),
+        )])));
         tx.commit_into(&mut changes);
     }
     scene.commit_frame(&store, &changes);
@@ -314,9 +314,9 @@ fn focus_queries_and_recovery_skip_visibility_hidden_and_inert_respecting_visibl
             let cq_hidden_btn = tx.create();
             tx.edit::<Layout>(cq_hidden_btn).width(Length::points(40.0)).height(Length::points(20.0));
             tx.edit::<Interaction>(cq_hidden_btn).focusable(true);
-            tx.edit::<Responsive>(cq_hidden_btn).container_rules(Some(&ContainerRules::new(vec![
-                ContainerRule::new(
-                    ContainerQuery::max_width(400),
+            tx.edit::<Responsive>(cq_hidden_btn).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::new(
+                    RulePredicate::container(ContainerQuery::max_width(400)),
                     patch_prop(Visual::VISIBILITY, Visibility::Hidden),
                 ),
             ])));
@@ -432,8 +432,8 @@ fn paragraph_root_respects_cascaded_visibility_and_direction() {
         let mut para_patch = RowPatch::new();
         para_patch.set(Visual::VISIBILITY, Visibility::Hidden);
         para_patch.set(Layout::DIRECTION, Direction::Rtl);
-        tx.edit::<Responsive>(para).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(ContainerQuery::max_width(400), para_patch),
+        tx.edit::<Responsive>(para).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(RulePredicate::container(ContainerQuery::max_width(400)), para_patch),
         ])));
 
         let hid_span = tx.create();
@@ -525,9 +525,9 @@ fn state_rules_hover_transform_unifies_layout_and_stacking_containing_block() {
         hover_tf.set(Transform::TRANSLATE_X, 10.0);
         tx.set_resource(
             parent,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::HOVER,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::HOVER),
                 hover_tf,
             )])),
         );
@@ -613,9 +613,9 @@ fn step7_foreground_text_hit_test_uses_cascaded_typography() {
         tx.edit::<TextContent>(sc).text("Hi");
         tx.edit::<Typography>(sc).text_align(TextAlign::Left).font_size(16.0);
         tx.edit::<Interaction>(sc).listen(InteractionEvent::Press);
-        tx.edit::<Responsive>(sc).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(
-                ContainerQuery::min_width(200),
+        tx.edit::<Responsive>(sc).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::container(ContainerQuery::min_width(200)),
                 patch_prop(Typography::TEXT_ALIGN, TextAlign::Right),
             ),
         ])));

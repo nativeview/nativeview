@@ -14,7 +14,8 @@ use nativeview_engine::Viewport;
 use nativeview_layout::TaffyStoreLayout;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
     AlignItems, ContainerType, FlexDirection, Layout, Responsive, core_realization_order,
 };
@@ -37,9 +38,9 @@ fn container_queries_resolve_in_one_cycle_free_pass() {
         // Narrow => 600px (would make an unconstrained container wide); wide => 40px.
         let leaf = tx.create();
         tx.edit::<Layout>(leaf).height(Length::points(10.0));
-        tx.edit::<Responsive>(leaf).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(ContainerQuery::max_width(479), RowPatch::new().width_px(600.0)),
-            ContainerRule::new(ContainerQuery::min_width(480), RowPatch::new().width_px(40.0)),
+        tx.edit::<Responsive>(leaf).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::container(ContainerQuery::max_width(479), RowPatch::new().width_px(600.0)),
+            StyleRule::container(ContainerQuery::min_width(480), RowPatch::new().width_px(40.0)),
         ])));
         tx.set_children(container, &[leaf]);
         tx.set_children(NodeId::ROOT, &[container]);
@@ -119,17 +120,12 @@ fn container_query_layout_adds_zero_allocations() {
 /// stacking, hit-testing, scrolling and focus.
 #[test]
 fn scene_consumers_read_style_only_through_the_cascade() {
-    /// Files that may read `StateRules` resources directly.
-    const STATE_RULES_READERS: &[&str] = &[
-        // Definition and its state-only resolvers.
+    /// Files that may read `StyleRules` resources directly.
+    const STYLE_RULES_READERS: &[&str] = &[
+        // Definition and its lookup helper.
         "packages/core/tables/src/interaction.rs",
+        "packages/core/tables/src/tables/resources/rules/codec.rs",
         "packages/core/tables/src/lib.rs",
-        // The one cascade.
-        "packages/core/layout/src/scene/style_cascade.rs",
-        // Inline paragraph runs compile responsive patches first, then state, per run.
-        "packages/core/layout/src/paragraph/compile.rs",
-        // Emits state rules as CSS; the browser runs the cascade.
-        "packages/backends/web/src/css/stylesheet.rs",
     ];
     /// Scene consumers: base-only `display` reads are forbidden here.
     const SCENE_CONSUMERS: &[&str] = &[
@@ -167,7 +163,7 @@ fn scene_consumers_read_style_only_through_the_cascade() {
     /// fold, or is a known bypass tracked in `docs/BACKLOG.md`.
     const BASE_STYLE_ROW_READS: &[(&str, usize)] = &[
         // Seeds every bypass-free fold inside `StyleCascade`.
-        ("packages/core/layout/src/scene/style_cascade.rs", 9),
+        ("packages/core/layout/src/scene/style_cascade.rs", 8),
         // Sticky position + insets: base row, then one cascade visit.
         ("packages/core/layout/src/scene/hit/mod.rs", 1),
         // `layout_snapshot_of` / `visual_snapshot_of`: base snapshots callers fold patches onto.
@@ -190,10 +186,10 @@ fn scene_consumers_read_style_only_through_the_cascade() {
                 continue;
             }
             let Some(src) = idx.read_text(&rel) else { continue };
-            if !STATE_RULES_READERS.contains(&rel.as_str())
-                && (src.contains("resource::<StateRules>") || src.contains("visit_state_rules_in_cascade("))
+            if !STYLE_RULES_READERS.contains(&rel.as_str())
+                && src.contains("resource::<StyleRules>")
             {
-                offenders.push(format!("{rel}: reads StateRules by hand"));
+                offenders.push(format!("{rel}: reads StyleRules by hand"));
             }
             if SCENE_CONSUMERS.iter().any(|dir| rel.starts_with(dir)) {
                 let reads: usize = BASE_ROW_READS.iter().map(|r| src.matches(r).count()).sum();

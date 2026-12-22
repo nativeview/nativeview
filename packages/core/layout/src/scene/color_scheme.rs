@@ -10,14 +10,13 @@
 
 use nativeview_abi::ColorScheme;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
-use nativeview_tables::tables::{ColorSchemeHint, Display, Interaction, Layout, Overlay, Responsive, Visual};
+use nativeview_tables::tables::{ColorSchemeHint, Display, Layout, Overlay, Responsive, Visual};
 
 use super::LaidOutScene;
 use crate::StoreLayoutEngine;
 
 const VISUAL_COLOR_SCHEME_MASK: u32 = 1u32 << Visual::COLOR_SCHEME.word();
 const LAYOUT_DISPLAY_MASK: u32 = 1u32 << Layout::DISPLAY.word();
-const INTERACTION_STATE_RULES_MASK: u32 = 1u32 << Interaction::STATE_RULES.word();
 
 /// The outermost declared colour scheme under [`NodeId::ROOT`], breadth first. `own(id)` is the
 /// node's own `color-scheme` (`None`: the node is not displayed, so its subtree is skipped).
@@ -58,7 +57,6 @@ pub fn color_scheme_inputs_touched(changes: &ChangeSet) -> bool {
         || !changes.children.is_empty()
         || masked(Visual::slot(), VISUAL_COLOR_SCHEME_MASK)
         || masked(Layout::slot(), LAYOUT_DISPLAY_MASK)
-        || masked(Interaction::slot(), INTERACTION_STATE_RULES_MASK)
         || changes.table(Overlay::slot()).is_some()
         || changes.table(Responsive::slot()).is_some()
 }

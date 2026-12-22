@@ -38,12 +38,7 @@ impl TypedStyle {
     fn debug_assert_lazy_hooks(&self) {
         if let Some(ref extra) = self.extra {
             debug_assert!(extra.layout_ext.is_none() || extra.layout_ext_hook.0.is_some());
-            debug_assert!(
-                (extra.state_rules.is_none()
-                    && extra.responsive.is_none()
-                    && extra.container_rules.is_none())
-                    || extra.rules_hook.0.is_some()
-            );
+            debug_assert!(extra.style_rules.is_none() || extra.rules_hook.0.is_some());
         }
     }
 

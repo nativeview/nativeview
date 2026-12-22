@@ -74,8 +74,8 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
     ] {
         let mut vis: VisualSnapshot = *input_field.style();
         let mut saw_state = false;
-        for rule in input_field.state_rules() {
-            if rule.state == state {
+        for rule in input_field.style_rules() {
+            if rule.predicate == nativeview_tables::rules::RulePredicate::state(state) {
                 saw_state = true;
                 nativeview_engine::apply_patch_to_visual(&rule.patch.patch, &mut vis);
             }
@@ -123,8 +123,8 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
         assert_eq!(trigger.style().border_radius, 0.0, "terminal select trigger rounded-none");
         let mut fv_vis: VisualSnapshot = *trigger.style();
         let mut saw_fv = false;
-        for rule in trigger.state_rules() {
-            if rule.state == InteractionState::FOCUS_VISIBLE {
+        for rule in trigger.style_rules() {
+            if rule.predicate == nativeview_tables::rules::RulePredicate::state(InteractionState::FOCUS_VISIBLE) {
                 saw_fv = true;
                 nativeview_engine::apply_patch_to_visual(&rule.patch.patch, &mut fv_vis);
             }

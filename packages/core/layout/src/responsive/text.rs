@@ -2,20 +2,22 @@
 //! patches, and the exact cascade-then-inherit fold that resolves a paragraph root's effective
 //! [`ResolvedTextStyle`] under a [`ResponsiveTextEnv`].
 
+use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeId, NodeStore, RowPatchView};
 #[cfg(any(feature = "taffy", test))]
-use nativeview_tables::container::ContainerRules;
+use nativeview_tables::interaction::style_rules_of;
 use nativeview_tables::media::{ConditionalTier, MediaEnv};
+use nativeview_tables::rules::RuleSummaryMask;
 use nativeview_tables::tables::{Responsive, Typography};
 #[cfg(any(feature = "taffy", test))]
-use nativeview_tables::tables::{Layout, ResponsiveRules, Visual};
+use nativeview_tables::tables::{Layout, Visual};
 
 use crate::measure::ResolvedTextStyle;
 use crate::text_inherit::resolve_inherited_text;
 use super::scope::{ContainerRecord, ContainerScope, GenSlots};
 #[cfg(feature = "taffy")]
 use super::mix64;
-use super::{is_node_show_on_hidden, visit_node_responsive_patches};
+use super::{is_node_show_on_hidden, visit_node_style_rules};
 
 /// Active responsive environment threaded into paragraph compilation: the `@media` environment
 /// plus the `@container` scope and container records each node resolves against.
@@ -28,18 +30,21 @@ pub struct ResponsiveTextEnv<'a> {
 
 impl crate::scene::ResponsivePatches for ResponsiveTextEnv<'_> {
     #[inline]
-    fn visit_responsive_patches<'a>(
+    fn visit_style_rules<'a>(
         &self,
         store: &'a NodeStore,
         id: NodeId,
-        f: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>),
+        interaction: Option<&InteractionTracker>,
+        f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
     ) {
-        visit_node_responsive_patches(
+        visit_node_style_rules(
             store,
             id,
-            self.media,
+            Some(self.media),
             (self.container_scope_of)(id),
             self.container_records,
+            interaction,
+            RuleSummaryMask::NONE,
             f,
         );
     }
@@ -54,29 +59,19 @@ impl crate::scene::ResponsivePatches for ResponsiveTextEnv<'_> {
 /// start the fold from the default style at the topmost recorded node.
 const MAX_STYLED_ANCESTORS: usize = 128;
 
-#[cfg(any(feature = "taffy", test))]
-#[inline]
-fn patch_touches_typography(pv: RowPatchView<'_>) -> bool {
-    pv.has_table::<Typography>()
-        || pv.get_prop(Visual::VISIBILITY).is_some()
-        || pv.get_prop(Layout::DIRECTION).is_some()
-}
-
-/// Returns `true` if `id` carries a `Responsive` rule patching any `Typography` property.
+/// Returns `true` if `id` carries a `StyleRules` patch affecting `Typography` / direction /
+/// visibility (O(1) via `RuleSummaryMask`).
 #[cfg(any(feature = "taffy", test))]
 pub(crate) fn node_has_own_responsive_typo(store: &NodeStore, id: NodeId) -> bool {
-    let Some(resp) = store.try_row::<Responsive>(id) else {
+    let Some(rules) = style_rules_of(store, id) else {
         return false;
     };
-    let media = !resp.rules().is_none()
-        && store
-            .resource::<ResponsiveRules>(resp.rules())
-            .is_some_and(|r| r.iter().any(|(_, pv)| patch_touches_typography(pv)));
-    media
-        || (!resp.container_rules().is_none()
-            && store
-                .resource::<ContainerRules>(resp.container_rules())
-                .is_some_and(|r| r.iter().any(|(_, pv)| patch_touches_typography(pv))))
+    let sm = rules.summary_mask();
+    if sm.intersects(RuleSummaryMask::AFFECTS_TYPOGRAPHY | RuleSummaryMask::AFFECTS_DIRECTION) {
+        return true;
+    }
+    sm.contains(RuleSummaryMask::AFFECTS_VISUAL)
+        && rules.iter().any(|rv| rv.patch.get_prop(Visual::VISIBILITY).is_some())
 }
 
 #[cfg(any(feature = "taffy", test))]
@@ -100,15 +95,12 @@ fn inline_node_has_responsive_content(store: &NodeStore, id: NodeId) -> bool {
     if resp.show_on().is_some() {
         return true;
     }
-    let media = !resp.rules().is_none()
-        && store
-            .resource::<ResponsiveRules>(resp.rules())
-            .is_some_and(|r| r.iter().any(|(_, pv)| patch_touches_inline_content(pv)));
-    media
-        || (!resp.container_rules().is_none()
-            && store
-                .resource::<ContainerRules>(resp.container_rules())
-                .is_some_and(|r| r.iter().any(|(_, pv)| patch_touches_inline_content(pv))))
+    style_rules_of(store, id).is_some_and(|r| {
+        let sm = r.summary_mask();
+        sm.intersects(RuleSummaryMask::AFFECTS_TYPOGRAPHY | RuleSummaryMask::AFFECTS_BOX)
+            || (sm.contains(RuleSummaryMask::AFFECTS_VISUAL)
+                && r.iter().any(|rv| patch_touches_inline_content(rv.patch)))
+    })
 }
 
 /// Returns `true` if paragraph root `pid` carries a responsive `Typography` patch or any inline
@@ -179,6 +171,7 @@ pub(crate) fn responsive_inherited_text(
     store: &NodeStore,
     id: NodeId,
     parent_text: ResolvedTextStyle,
+    interaction: Option<&InteractionTracker>,
     env: ResponsiveTextEnv<'_>,
 ) -> ResolvedTextStyle {
     // Record only nodes that can change the fold (a `Typography` or `Responsive` row); all other
@@ -204,12 +197,14 @@ pub(crate) fn responsive_inherited_text(
     for &n in chain[..len].iter().rev() {
         style = resolve_inherited_text(store, n, style);
         if store.has::<Responsive>(n) {
-            visit_node_responsive_patches(
+            visit_node_style_rules(
                 store,
                 n,
-                env.media,
+                Some(env.media),
                 (env.container_scope_of)(n),
                 env.container_records,
+                interaction,
+                RuleSummaryMask::AFFECTS_TYPOGRAPHY,
                 |_, pv| {
                     apply_patch_to_resolved_text_style(store, n, pv, &mut style);
                 },
@@ -288,7 +283,8 @@ mod tests {
     use nativeview_store::{ChangeSet, ResourceId, RowPatch};
     use nativeview_tables::StylePatchExt;
     use nativeview_tables::font_settings::{FontTag, FontVariationAxis, FontVariations};
-    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+    use nativeview_tables::media::MediaQuery;
+    use nativeview_tables::rules::{StyleRule, StyleRules};
     use nativeview_tables::tables::TextContent;
 
     #[test]
@@ -303,10 +299,9 @@ mod tests {
                     FontVariationAxis::new(FontTag::WGHT, 750.0).unwrap(),
                     FontVariationAxis::new(FontTag::OPSZ, 28.0).unwrap(),
                 ]));
-                r.tx().edit::<Responsive>(n).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-                    query: MediaQuery::min_width(600),
-                    patch: RowPatch::new().font_variations_id(id),
-                }])));
+                r.tx().edit::<Responsive>(n).style_rules(Some(&StyleRules::new(vec![
+                    StyleRule::media(MediaQuery::min_width(600), RowPatch::new().font_variations_id(id)),
+                ])));
                 id
             });
             tx.set_children(NodeId::ROOT, &[n]);
@@ -330,12 +325,12 @@ mod tests {
         };
 
         assert_eq!(
-            responsive_inherited_text(&store, root_text, ResolvedTextStyle::default(), narrow_env)
+            responsive_inherited_text(&store, root_text, ResolvedTextStyle::default(), None, narrow_env)
                 .font_variations,
             ResourceId::NONE
         );
         assert_eq!(
-            responsive_inherited_text(&store, root_text, ResolvedTextStyle::default(), wide_env)
+            responsive_inherited_text(&store, root_text, ResolvedTextStyle::default(), None, wide_env)
                 .font_variations,
             vars_id
         );
@@ -364,10 +359,9 @@ mod tests {
             let id = r.intern(&FontVariations::new([
                 FontVariationAxis::new(FontTag::WGHT, 750.0).unwrap(),
             ]));
-            r.tx().edit::<Responsive>(n).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-                query: MediaQuery::min_width(600),
-                patch: RowPatch::new().font_variations_id(id),
-            }])));
+            r.tx().edit::<Responsive>(n).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::media(MediaQuery::min_width(600), RowPatch::new().font_variations_id(id)),
+            ])));
         };
         let mut store = NodeStore::new();
         let (p, link, card, card_text) = {

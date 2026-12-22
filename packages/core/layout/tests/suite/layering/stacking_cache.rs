@@ -6,11 +6,12 @@ use nativeview_abi::{EventSet, InteractionEvent};
 use nativeview_engine::Viewport;
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Rgba, RowPatch};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::shape::{BoxShape, BoxShapeRes};
 use nativeview_tables::tables::{
     Accessibility, AriaRole, AriaTriState, CursorKind, Display, Interaction, Layout, Overflow,
-    Overlay, OverlayFlags, OverlayLayer, PointerEvents, Position, StateRules, TextContent,
+    Overlay, OverlayFlags, OverlayLayer, PointerEvents, Position, Responsive, TextContent,
     Transform as TransformTable, Typography, Visibility, Visual, core_realization_order,
 };
 
@@ -129,9 +130,10 @@ fn state_rules_semantic_aria_rebuilds_while_label_edit_does_not() {
         let mut checked_patch = RowPatch::new();
         checked_patch.set(Visual::Z_INDEX, Some(20));
         tx.edit::<Interaction>(back)
-            .listeners(EventSet::one(InteractionEvent::Press))
-            .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::CHECKED,
+            .listeners(EventSet::one(InteractionEvent::Press));
+        tx.edit::<Responsive>(back)
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::CHECKED),
                 checked_patch,
             )])));
         tx.edit::<Accessibility>(back)

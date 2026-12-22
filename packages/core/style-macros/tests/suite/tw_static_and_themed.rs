@@ -397,7 +397,7 @@ fn text_transform_lowers_base_state_cn_and_nodestore() {
 
     // State variant patch (`hover:uppercase`).
     let hover = tw!("hover:uppercase").resolve(&theme, &env);
-    let rules = hover.state_rules_arc().expect("hover rule");
+    let rules = hover.style_rules_arc().expect("hover rule");
     assert_eq!(rules.len(), 1);
     let mut words = Vec::new();
     assert!(rules[0].patch.patch.write_words(&mut words));
@@ -581,7 +581,7 @@ fn tw_3d_transform_utilities_lower_to_typed_style_and_state_rules() {
     assert_eq!(tf.translate_z, 16.0);
     assert_eq!(tf.backface_visibility, BackfaceVisibility::Hidden);
 
-    let rules = resolved.state_rules_arc().expect("hover state rule");
+    let rules = resolved.style_rules_arc().expect("hover state rule");
     assert_eq!(rules.len(), 1);
     let mut words = Vec::new();
     assert!(nativeview_store::FlatResource::write_words(&rules[0].patch.patch, &mut words));

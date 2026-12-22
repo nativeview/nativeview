@@ -8,10 +8,11 @@ use nativeview_arch_invariants::repo_index;
 use nativeview_engine::Viewport;
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_engine::semantics::topmost_open_modal;
 use nativeview_tables::tables::{
-    Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, StateRules,
+    Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Responsive,
 };
 
 /// [INV:top-layer-single-definition] structural guard.
@@ -94,9 +95,9 @@ fn predicate_scene_and_focus_agree_on_the_topmost_modal() {
         hide.set(Layout::DISPLAY, Display::None);
         tx.set_resource(
             wrap,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::HOVER,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::HOVER),
                 hide,
             )])),
         );

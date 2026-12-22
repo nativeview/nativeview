@@ -266,9 +266,7 @@ fn packed_style_diff_clears_all_non_scalar_fields_and_honors_override_mask() {
     // `S_BG` also masks `background_fill` until unmasked.
     assert!(store.row::<Visual>(node).background_fill().is_none());
     assert!(store.row::<Interaction>(node).is_group());
-    assert!(!store.row::<Interaction>(node).state_rules().is_none());
-    assert!(!store.row::<Responsive>(node).rules().is_none());
-    assert!(!store.row::<Responsive>(node).container_rules().is_none());
+    assert!(!store.row::<Responsive>(node).style_rules().is_none());
     assert!(!store.row::<Visual>(node).box_shadows().is_none());
     assert!(!store.row::<Visual>(node).clip_path().is_none());
     assert_eq!(store.text_res(store.row::<Typography>(node).font_family()), "Inter");
@@ -299,9 +297,7 @@ fn packed_style_diff_clears_all_non_scalar_fields_and_honors_override_mask() {
         tx.commit_into(&mut changes);
     }
     assert!(!store.row::<Interaction>(node).is_group());
-    assert!(store.row::<Interaction>(node).state_rules().is_none());
-    assert!(store.row::<Responsive>(node).rules().is_none());
-    assert!(store.row::<Responsive>(node).container_rules().is_none());
+    assert!(store.row::<Responsive>(node).style_rules().is_none());
     assert_eq!(store.row::<Visual>(node).background(), Rgba::TRANSPARENT);
     assert_eq!(store.row::<Visual>(node).border_width(), 0.0);
     assert!(store.row::<Visual>(node).box_shadows().is_none());

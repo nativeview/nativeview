@@ -11,11 +11,12 @@ use crate::SsrDocumentOptions;
 use nativeview_store::{Length, Rgba};
 #[cfg(feature = "ssr")]
 use nativeview_tables::{
-    interaction::{CursorKind, InteractionState, StateStyleRule},
-    media::{MediaQuery, ResponsiveRule},
+    interaction::{CursorKind, InteractionState},
+    media::MediaQuery,
+    rules::{RulePredicate, StyleRule, StyleRules},
     tables::{
         Accessibility, AriaRole, DebugId, FlexDirection, Interaction, Layout, Responsive,
-        ResponsiveRules, StateRules, TextContent, Transform, Typography,
+        TextContent, Transform, Typography,
     },
 };
 

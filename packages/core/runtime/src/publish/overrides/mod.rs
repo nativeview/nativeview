@@ -316,10 +316,8 @@ impl PublishOverrideBuffers {
         self.clear_published();
 
         let resp_owners = store.row_owners::<Responsive>();
-        let inter_owners = store.row_owners::<Interaction>();
         let has_tokens = store.tokens().has_any_palette() && store.tokens().has_bindings();
         if resp_owners.is_empty()
-            && inter_owners.is_empty()
             && !has_tokens
             && overrides.is_empty()
             && !self.has_prev_overrides()
@@ -330,7 +328,7 @@ impl PublishOverrideBuffers {
 
         let cur_epochs = CascadeGlobalEpochs::of(store, scene);
         let reparent_affects_cascade = !changes.children.is_empty()
-            && (store.tokens().has_scoped_nodes() || !inter_owners.is_empty());
+            && (store.tokens().has_scoped_nodes() || !resp_owners.is_empty());
         let sparse_invalidated = (!self.transform_active.is_empty()
             && (!changes.removed.is_empty() || !self.transform.is_cached_for::<Transform>(store)))
             || (!self.typography_active.is_empty()
@@ -366,7 +364,6 @@ impl PublishOverrideBuffers {
                 store,
                 scene,
                 resp_owners,
-                inter_owners,
                 overrides,
                 published_tables,
                 delta,

@@ -173,14 +173,27 @@ pub trait StoreLayoutEngine: Send {
         MediaEnv::default()
     }
 
-    /// Visits `id`'s matching `@media` then `@container` rule patches (cascade order) under the
-    /// environment of the last committed pass. Engines without responsive support visit nothing.
-    fn visit_responsive_patches<'a>(
+    /// Visits `id`'s matching unified `StyleRules` patches (across `@media`, `@container`,
+    /// self/group/peer/data/`:has()`/structural predicates) in deterministic cascade order under
+    /// the environment of the last committed pass. Engines without responsive support still
+    /// evaluate non-media/non-container state rules.
+    fn visit_style_rules<'a>(
         &self,
-        _store: &'a NodeStore,
-        _id: NodeId,
-        _f: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>),
+        store: &'a NodeStore,
+        id: NodeId,
+        interaction: Option<&InteractionTracker>,
+        f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
     ) {
+        crate::responsive::visit_node_style_rules(
+            store,
+            id,
+            None,
+            crate::responsive::scope::ContainerScope::default(),
+            None,
+            interaction,
+            nativeview_tables::rules::RuleSummaryMask::NONE,
+            f,
+        );
     }
 
     /// Whether `id`'s `Responsive::show_on` gate fails under the engine's `@media` environment
@@ -362,13 +375,14 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
         (**self).media_env()
     }
 
-    fn visit_responsive_patches<'a>(
+    fn visit_style_rules<'a>(
         &self,
         store: &'a NodeStore,
         id: NodeId,
-        f: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>),
+        interaction: Option<&InteractionTracker>,
+        f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
     ) {
-        (**self).visit_responsive_patches(store, id, f);
+        (**self).visit_style_rules(store, id, interaction, f);
     }
 
     fn is_show_on_hidden(&self, store: &NodeStore, id: NodeId) -> bool {

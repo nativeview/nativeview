@@ -17,7 +17,7 @@ use crate::{
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, ResourceId};
 use nativeview_engine::snapshots::VisualSnapshot;
-use nativeview_tables::tables::Interaction;
+use nativeview_tables::tables::Responsive;
 use nativeview_tables::transform::Transform2D;
 
 mod keyframes;
@@ -182,8 +182,8 @@ impl MotionDriver {
         let mut cur = Some(id);
         while let Some(n) = cur {
             if store
-                .try_row::<Interaction>(n)
-                .is_some_and(|i| res_changed(i.state_rules()))
+                .try_row::<Responsive>(n)
+                .is_some_and(|r| res_changed(r.style_rules()))
             {
                 return true;
             }

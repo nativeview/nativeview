@@ -13,13 +13,21 @@ use nativeview_engine::{
 };
 use nativeview_layout::{DynLayoutEngine, LaidOutScene, StyleCascade};
 use nativeview_store::{prop_written, NodeStore, NvTable, Rgba};
-use nativeview_tables::tables::{Interaction, Responsive, Transform, Typography, Visual};
+use nativeview_tables::interaction::style_rules_of;
+use nativeview_tables::rules::RuleSummaryMask;
+use nativeview_tables::tables::{Transform, Typography, Visual};
 
 use super::shadow::{patch_row_prop, EpochStamp};
 
 pub(super) const MASK_VISUAL: u8 = 1 << 0;
 pub(super) const MASK_TRANSFORM: u8 = 1 << 1;
 pub(super) const MASK_TYPOGRAPHY: u8 = 1 << 2;
+
+const PUBLISH_SUMMARY_MASK: RuleSummaryMask = RuleSummaryMask::from_bits_truncate(
+    RuleSummaryMask::AFFECTS_VISUAL.bits()
+        | RuleSummaryMask::AFFECTS_TRANSFORM.bits()
+        | RuleSummaryMask::AFFECTS_TYPOGRAPHY.bits(),
+);
 
 /// Computes the `{MASK_VISUAL, MASK_TRANSFORM, MASK_TYPOGRAPHY}` override bitmask for one live
 /// node across store-native semantic color bindings and `StyleCascade`. Zero allocations.
@@ -45,30 +53,31 @@ pub(super) fn node_cascade_mask(
             mask |= MASK_TYPOGRAPHY;
         }
     }
-    cascade.visit(store, id, |_, pv| {
-        if pv.has_table::<Visual>() {
-            mask |= MASK_VISUAL;
-        }
-        if pv.has_table::<Transform>() {
-            mask |= MASK_TRANSFORM;
-        }
-        if pv.has_table::<Typography>() {
-            mask |= MASK_TYPOGRAPHY;
-        }
-    });
+    if style_rules_of(store, id).is_some_and(|r| r.has_any(PUBLISH_SUMMARY_MASK)) {
+        cascade.visit(store, id, |_, pv| {
+            if pv.has_table::<Visual>() {
+                mask |= MASK_VISUAL;
+            }
+            if pv.has_table::<Transform>() {
+                mask |= MASK_TRANSFORM;
+            }
+            if pv.has_table::<Typography>() {
+                mask |= MASK_TYPOGRAPHY;
+            }
+        });
+    }
     mask
 }
 
-/// Collects deduplicated live candidate nodes from `Responsive`, `Interaction`, and store-native
-/// `TokenTable` semantic color bindings, probing each once through `TokenTable` + `cascade.visit`
-/// to record which of `{Visual, Transform, Typography}` are actively overridden. Zero allocations
-/// once `candidates` / `cascade_nodes` / `stamp` are warm.
+/// Collects deduplicated live candidate nodes from `Responsive::style_rules` (using `summary_mask`
+/// O(1) skip) and store-native `TokenTable` semantic color bindings, probing each once through
+/// `TokenTable` + `cascade.visit` to record which of `{Visual, Transform, Typography}` are actively
+/// overridden. Zero allocations once `candidates` / `cascade_nodes` / `stamp` are warm.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn collect_cascade_nodes(
     store: &NodeStore,
     scene: &LaidOutScene<DynLayoutEngine>,
     resp_owners: &[NodeId],
-    inter_owners: &[NodeId],
     stamp: &mut EpochStamp,
     candidates: &mut Vec<NodeId>,
     cascade_nodes: &mut Vec<(NodeId, u8)>,
@@ -76,7 +85,7 @@ pub(super) fn collect_cascade_nodes(
     candidates.clear();
     cascade_nodes.clear();
     let has_tokens = store.tokens().has_any_palette() && store.tokens().has_bindings();
-    if resp_owners.is_empty() && inter_owners.is_empty() && !has_tokens {
+    if resp_owners.is_empty() && !has_tokens {
         return 0;
     }
 
@@ -99,28 +108,10 @@ pub(super) fn collect_cascade_nodes(
         if idx >= cap || stamp[idx] == cur_epoch || !store.is_live(id) {
             continue;
         }
-        let has_rules = store
-            .try_row::<Responsive>(id)
-            .is_some_and(|r| !r.rules().is_none() || !r.container_rules().is_none());
-        if has_rules {
+        if style_rules_of(store, id).is_some_and(|r| r.has_any(PUBLISH_SUMMARY_MASK)) {
             stamp[idx] = cur_epoch;
             candidates.push(id);
         }
-    }
-
-    for &id in inter_owners {
-        let idx = id.index();
-        if idx >= cap || stamp[idx] == cur_epoch || !store.is_live(id) {
-            continue;
-        }
-        let has_state_rules = store
-            .try_row::<Interaction>(id)
-            .is_some_and(|r| !r.state_rules().is_none());
-        if !has_state_rules {
-            continue;
-        }
-        stamp[idx] = cur_epoch;
-        candidates.push(id);
     }
 
     if candidates.is_empty() {

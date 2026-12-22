@@ -5,7 +5,7 @@
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeId, NodeStore, ResolvedRow, ResourceId, Rgba, RowPatchView};
 use nativeview_tables::interaction::{
-    CursorKind, FocusModality, InteractionState,
+    CursorKind, FocusModality, InteractionState, node_selectors_of, style_rules_of,
 };
 use nativeview_engine::semantics::SemanticStyleOracle;
 use nativeview_engine::snapshots::{
@@ -18,7 +18,7 @@ use nativeview_tables::tables::{
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
-use super::style_cascade::{StyleCascade, state_rules_of};
+use super::style_cascade::StyleCascade;
 use super::{LaidOutScene, layout_snapshot_of, visual_snapshot_of};
 
 /// One pseudo-state change (`*_in_store`): the nodes whose pseudo-state changed, and whether it
@@ -73,76 +73,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             self.reconcile_overlays_with_transform(store, |_, base| base);
         }
         relayout
-    }
-
-    /// Appends descendants with `GROUP_*` state rules under any dirty `.group` node (stopping at
-    /// nested `.group` boundaries) into `self.interaction.last_dirty()`, reusing scratch buffers
-    /// for zero steady-state heap allocations.
-    fn expand_dirty_group_descendants(&mut self, store: &NodeStore) {
-        self.layout_dfs_scratch.clear();
-        for &id in self.interaction.last_dirty() {
-            if store.is_live(id)
-                && store
-                    .try_row::<Interaction>(id)
-                    .is_some_and(|i| i.is_group())
-            {
-                for &child in store.children(id) {
-                    self.layout_dfs_scratch.push(child);
-                }
-            }
-        }
-        if self.layout_dfs_scratch.is_empty() {
-            return;
-        }
-        self.focus_dfs_scratch.clear();
-        while let Some(nid) = self.layout_dfs_scratch.pop() {
-            if !store.is_live(nid) {
-                continue;
-            }
-            if state_rules_of(store, nid).is_some_and(|r| r.referenced_states().has_group()) {
-                self.focus_dfs_scratch.push(nid);
-            }
-            // Nested `.group` establishes a new nearest group scope for its own descendants.
-            if !store
-                .try_row::<Interaction>(nid)
-                .is_some_and(|i| i.is_group())
-            {
-                for &child in store.children(nid) {
-                    self.layout_dfs_scratch.push(child);
-                }
-            }
-        }
-        if !self.focus_dfs_scratch.is_empty() {
-            self.interaction.extend_dirty(&self.focus_dfs_scratch);
-        }
-    }
-
-    /// Bumps `interaction_epoch` when an `Accessibility` semantic-state or `Interaction::is_group`
-    /// mutation can affect `StateRules` so retained painters resync.
-    #[inline]
-    pub(super) fn sync_a11y_state_epoch(
-        &mut self,
-        store: &NodeStore,
-        changes: &nativeview_store::ChangeSet,
-    ) {
-        use nativeview_store::NvTable as _;
-        if !super::stacking::store_has_state_rules(store) {
-            return;
-        }
-        let a11y_mask = super::stacking::ACCESSIBILITY_STATE_RULE_WORDS;
-        let a11y_hit = changes.table(nativeview_tables::tables::Accessibility::slot()).is_some_and(|td| {
-            let dirty = td.nodes.iter().zip(&td.masks).filter(|(_, m)| (**m & a11y_mask) != 0).map(|(&id, _)| id);
-            dirty.chain(td.detached.iter().copied()).any(|id| {
-                store.try_row::<Interaction>(id).is_some_and(|i| i.is_group() || !i.state_rules().is_none())
-            })
-        });
-        let group_bit = Interaction::IS_GROUP.word_mask();
-        let group_hit = changes.table(Interaction::slot()).is_some_and(|td| {
-            !td.detached.is_empty() || td.masks.iter().any(|&m| (m & group_bit) != 0)
-        });
-        if a11y_hit || group_hit {
-            self.bump_interaction_epoch();
-        }
     }
 
     /// Wraps the tracker's last change with whether it re-ran layout.
@@ -235,17 +165,22 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             !i.listeners().is_empty()
                 || i.cursor() != CursorKind::Auto
                 || i.is_group()
+                || i.is_peer()
                 || i.disabled()
                 || i.focusable()
                 || i.capture_mode() != PointerCaptureMode::None
-                || !i.state_rules().is_none()
                 || i.captures_text_keys()
                 || i.tab_index().is_some()
         });
+        let has_rules_or_sel = style_rules_of(store, id)
+            .is_some_and(|r| r.summary_mask().has_any_state_dep())
+            || node_selectors_of(store, id)
+                .is_some_and(|s| s.group_name_key().is_some() || s.peer_name_key().is_some());
         let has_drag = store.try_row::<DragDrop>(id).is_some_and(|d| {
             d.draggable() || !d.accept().is_empty() || !d.listeners().is_empty()
         });
         has_inter
+            || has_rules_or_sel
             || has_drag
             || self.interaction.is_disabled(id)
     }

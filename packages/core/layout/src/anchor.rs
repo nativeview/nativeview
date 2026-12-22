@@ -6,7 +6,8 @@ use std::collections::hash_map::Entry;
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::xxh64;
 use nativeview_store::{NodeId, NodeStore, NvTable, RowPatchView, TableStorage};
-use nativeview_tables::container::ContainerRules;
+use nativeview_tables::interaction::style_rules_of;
+use nativeview_tables::rules::RuleSummaryMask;
 use nativeview_tables::tables::{
     DebugId, GridItem, GridLayout, Layout as NvLayout, Overflow, Overlay, Responsive, Scroll,
     Transform as TransformTable, Typography, Visual,
@@ -421,21 +422,23 @@ pub fn subtree_has_anchored_fallback_rules(
             continue;
         }
         if let Some(resp) = store.try_row::<Responsive>(nid) {
-            if !resp.container_rules().is_none()
-                && let Some(rules) = store.resource::<ContainerRules>(resp.container_rules())
+            if let Some(rules) = style_rules_of(store, nid)
+                && rules.has_any(RuleSummaryMask::HAS_CONTAINER)
             {
-                for (q, pv) in rules.iter() {
-                    if let Some(fbq) = q.anchored_fallback_opt() {
-                        if fbq.is_side_query() {
-                            out.has_side_rules = true;
-                        } else {
-                            out.has_tactic_rules = true;
-                        }
-                        if !out.has_layout_rules && patch_touches_layout(pv) {
-                            out.has_layout_rules = true;
-                        }
-                        if out.has_tactic_rules && out.has_side_rules && out.has_layout_rules {
-                            return out;
+                for rv in rules.iter() {
+                    for catom in rv.predicate.containers.iter().flatten() {
+                        if let Some(fbq) = catom.query.anchored_fallback_opt() {
+                            if fbq.is_side_query() {
+                                out.has_side_rules = true;
+                            } else {
+                                out.has_tactic_rules = true;
+                            }
+                            if !out.has_layout_rules && patch_touches_layout(rv.patch) {
+                                out.has_layout_rules = true;
+                            }
+                            if out.has_tactic_rules && out.has_side_rules && out.has_layout_rules {
+                                return out;
+                            }
                         }
                     }
                 }

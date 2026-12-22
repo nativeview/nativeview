@@ -10,9 +10,10 @@ use nativeview_abi::{
 use nativeview_engine::Viewport;
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeStore, Rgba, RowPatch, Transaction};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-use nativeview_tables::media::{MediaQuery, ResponsiveRule};
-use nativeview_tables::tables::{Interaction, Layout, Responsive, ResponsiveRules, StateRules, Transform, Visual};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+use nativeview_tables::tables::{Interaction, Layout, Responsive, Transform, Visual};
 use nativeview_tables::StylePatchExt;
 use nativeview_test_support::count_allocs;
 use nv_runtime::{AppFrame, RuntimeApp, RuntimeBuilder, SurfaceRuntime};
@@ -110,10 +111,10 @@ fn inactive_fast_path_and_warm_cascade_steady_and_toggle_allocate_zero() {
         tx.edit::<Visual>(styled).background(BLUE);
         let mut p = RowPatch::new().bg(ColorRgba::from(RED)).color(ColorRgba::from(YELLOW));
         p.set(Transform::SCALE_X, 1.2);
-        tx.edit::<Responsive>(styled).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::max_width(500),
-            patch: p,
-        }])));
+        tx.edit::<Responsive>(styled).style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(MediaQuery::max_width(500)),
+            p,
+        )])));
         tx.edit::<Layout>(other).width(Length::points(50.0)).height(Length::points(40.0));
         tx.edit::<Visual>(other).background(GREEN);
         tx.set_children(NodeId::ROOT, &[styled, other]);
@@ -140,8 +141,11 @@ fn inactive_fast_path_and_warm_cascade_steady_and_toggle_allocate_zero() {
         fp.set(Transform::SCALE_X, 1.1);
         tx.set_resource(
             btn,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(InteractionState::FOCUS, fp)])),
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::FOCUS),
+                fp,
+            )])),
         );
         tx.set_children(NodeId::ROOT, &[btn]);
         tx.commit_into(&mut changes);
@@ -204,8 +208,11 @@ fn warm_semantic_color_patch_cascade_toggle_and_palette_flip_allocate_zero() {
             .set_semantic_color(Typography::COLOR, SemanticColorSlot::role(2));
         tx.set_resource(
             btn,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(InteractionState::FOCUS, fp)])),
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::FOCUS),
+                fp,
+            )])),
         );
         tx.set_children(NodeId::ROOT, &[btn]);
         tx.commit_into(&mut changes);
@@ -250,10 +257,10 @@ fn warm_semantic_color_patch_cascade_toggle_and_palette_flip_allocate_zero() {
         let mut p = RowPatch::new();
         p.set_semantic_color(Visual::BACKGROUND, SemanticColorSlot::role_alpha(1, 0.8))
             .set_semantic_color(Typography::COLOR, SemanticColorSlot::role(2));
-        tx.edit::<Responsive>(id).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::min_width(300),
-            patch: p,
-        }])));
+        tx.edit::<Responsive>(id).style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(MediaQuery::min_width(300)),
+            p,
+        )])));
         tx.set_children(NodeId::ROOT, &[id]);
         id
     });
@@ -290,8 +297,8 @@ fn warm_font_family_text_res_patch_cascade_toggle_allocates_zero() {
             mono_id = id;
             let mut fp = RowPatch::new();
             fp.set_res_id(Typography::FONT_FAMILY, id);
-            scope.tx().edit::<Interaction>(label).state_rules(Some(&StateRules::new(vec![
-                StateStyleRule::new(InteractionState::FOCUS, fp),
+            scope.tx().edit::<Responsive>(label).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::new(RulePredicate::state(InteractionState::FOCUS), fp),
             ])));
         });
         tx.set_children(NodeId::ROOT, &[label]);

@@ -135,7 +135,8 @@ pub use gpu::{
 };
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 pub use gpu::{GaneshPresenter, NativeSwapchain};
-pub use nativeview_tables::interaction::{CursorKind, FocusModality, InteractionState, StateStyleRule};
+pub use nativeview_tables::interaction::{CursorKind, FocusModality, InteractionState};
+pub use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 pub use nativeview_tables::layout_ext::{
     compute_sticky_offset, GridItemPlacement, GridLayout, GridLine, GridSingleTrack, GridTrack,
     GridTrackPlacement, GridTrackUnit, LayoutDirection, LayoutExt, LogicalInlineEdges,

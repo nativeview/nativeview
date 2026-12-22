@@ -18,8 +18,9 @@ use nativeview_store::{
     ChangeSet, Length, NodeStore, NvTable, Rgba, RowPatch, SemanticColorBindings,
     SemanticColorSlot, TableSlot, TokenPaletteId, SEMANTIC_COLOR_COUNT,
 };
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-use nativeview_tables::tables::{Interaction, Layout, StateRules, Typography, Visual};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+use nativeview_tables::tables::{Interaction, Layout, Responsive, Typography, Visual};
 use nativeview_tables::StylePatchExt;
 use nv_runtime::{AppFrame, RuntimeApp, RuntimeBuilder};
 
@@ -227,9 +228,9 @@ fn published_scene_resolves_semantic_tokens_updates_on_o1_flip_and_respects_scop
         let hover_patch = RowPatch::new().bg(ColorRgba::from(HOVER_BG));
         tx.set_resource(
             hover_btn,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::HOVER,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::HOVER),
                 hover_patch,
             )])),
         );
@@ -342,8 +343,7 @@ fn published_scene_resolves_semantic_tokens_updates_on_o1_flip_and_respects_scop
 
 #[test]
 fn published_scene_resolves_semantic_color_patches_live_across_palette_flip_and_scoped_theme() {
-    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
-    use nativeview_tables::tables::{Responsive, ResponsiveRules};
+    use nativeview_tables::media::MediaQuery;
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -352,27 +352,19 @@ fn published_scene_resolves_semantic_color_patches_live_across_palette_flip_and_
         let mut tx = store.tx();
         tx.set_root_token_palette(palette_with(LIGHT_BG, LIGHT_FG, LIGHT_BORDER, LIGHT_RING));
 
-        // Node with NO base SemanticColorBindings — only StateRules + ResponsiveRules carrying
+        // Node with NO base SemanticColorBindings — only StyleRules carrying
         // `WordOpKind::SemanticColor` (`focus:bg-role3/50` + `min-w-300:text-role1`).
         let btn = tx.create();
         tx.edit::<Layout>(btn).width(Length::points(120.0)).height(Length::points(40.0));
         tx.edit::<Interaction>(btn).focusable(true);
         let mut focus_patch = RowPatch::new();
         focus_patch.set_semantic_color(Visual::BACKGROUND, SemanticColorSlot::role_alpha(3, 0.5));
-        tx.set_resource(
-            btn,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::FOCUS,
-                focus_patch,
-            )])),
-        );
         let mut media_patch = RowPatch::new();
         media_patch.set_semantic_color(Typography::COLOR, SemanticColorSlot::role(1));
-        tx.edit::<Responsive>(btn).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::min_width(300),
-            patch: media_patch,
-        }])));
+        tx.edit::<Responsive>(btn).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(RulePredicate::state(InteractionState::FOCUS), focus_patch),
+            StyleRule::new(RulePredicate::media(MediaQuery::min_width(300)), media_patch),
+        ])));
 
         // ScopedTheme subtree with a node carrying a semantic-color `@media` patch.
         let scoped_anchor = tx.create();
@@ -394,11 +386,8 @@ fn published_scene_resolves_semantic_color_patches_live_across_palette_flip_and_
         scoped_patch
             .set_semantic_color(Visual::BACKGROUND, SemanticColorSlot::role(0))
             .set_semantic_color(Typography::COLOR, SemanticColorSlot::role(1));
-        tx.edit::<Responsive>(scoped_btn).rules(Some(&ResponsiveRules::new(vec![
-            ResponsiveRule {
-                query: MediaQuery::min_width(300),
-                patch: scoped_patch,
-            },
+        tx.edit::<Responsive>(scoped_btn).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(RulePredicate::media(MediaQuery::min_width(300)), scoped_patch),
         ])));
         tx.set_children(scoped_anchor, &[scoped_btn]);
 

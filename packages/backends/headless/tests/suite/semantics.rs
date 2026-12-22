@@ -3,15 +3,15 @@
 
 use nativeview_abi::SurfaceId;
 use nativeview_backend_headless::{
-    AriaRole, HeadlessBackend, InteractionState, RoleQuery, RowPatch, StateStyleRule,
-    StylePatchExt, TextMatch,
+    AriaRole, HeadlessBackend, InteractionState, RoleQuery, RowPatch, StylePatchExt, TextMatch,
 };
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::TestIdExt;
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    Accessibility, AriaRelations, DebugId, Display, Interaction, Layout, Overlay, OverlayFlags,
-    OverlayLayer, StateRules, TextContent, Visibility, Visual, register_core_tables,
+    Accessibility, AriaRelations, DebugId, Display, Layout, Overlay, OverlayFlags,
+    OverlayLayer, Responsive, TextContent, Visibility, Visual, register_core_tables,
 };
 
 #[test]
@@ -35,8 +35,8 @@ fn headless_semantic_queries_honor_live_state_rules_display_visibility_and_disab
             .role(Some(AriaRole::Button))
             .label("Hover To Hide");
         tx.edit::<DebugId>(hover_hide_btn).test_id("hover-hide");
-        tx.edit::<Interaction>(hover_hide_btn)
-            .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
+        tx.edit::<Responsive>(hover_hide_btn)
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::state(
                 InteractionState::HOVER,
                 RowPatch::new().display(Display::None),
             )])));
@@ -49,8 +49,8 @@ fn headless_semantic_queries_honor_live_state_rules_display_visibility_and_disab
             .label("Parent Control");
         let mut hide_when_disabled = RowPatch::new();
         hide_when_disabled.set(Visual::VISIBILITY, Visibility::Hidden);
-        tx.edit::<Interaction>(disabled_vis_parent)
-            .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
+        tx.edit::<Responsive>(disabled_vis_parent)
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::state(
                 InteractionState::DISABLED,
                 hide_when_disabled,
             )])));

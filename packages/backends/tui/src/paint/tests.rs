@@ -195,8 +195,9 @@ fn set_color_scheme_updates_media_query_and_repaints_live() {
     use nativeview_abi::ColorScheme;
     use nativeview_engine::StoreBackend;
     use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
-    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
-    use nativeview_tables::tables::{Layout, Responsive, ResponsiveRules, Visual};
+    use nativeview_tables::media::MediaQuery;
+    use nativeview_tables::rules::{StyleRule, StyleRules};
+    use nativeview_tables::tables::{Layout, Responsive, Visual};
 
     let light_bg = Rgba::rgb(240, 240, 240);
     let dark_bg = Rgba::rgb(20, 30, 40);
@@ -207,15 +208,12 @@ fn set_color_scheme_updates_media_query_and_repaints_live() {
         let mut tx = store.tx();
         let mut dark_patch = RowPatch::new();
         dark_patch.set(Visual::BACKGROUND, dark_bg);
-        let rules = ResponsiveRules::new(vec![ResponsiveRule::new(
-            MediaQuery::dark(),
-            dark_patch,
-        )]);
+        let rules = StyleRules::new(vec![StyleRule::media(MediaQuery::dark(), dark_patch)]);
         tx.edit::<Layout>(NodeId::ROOT)
             .width(Length::points(10.0 * 8.0))
             .height(Length::points(2.0 * 16.0));
         tx.edit::<Visual>(NodeId::ROOT).background(light_bg);
-        tx.edit::<Responsive>(NodeId::ROOT).rules(Some(&rules));
+        tx.edit::<Responsive>(NodeId::ROOT).style_rules(Some(&rules));
         tx.commit_into(&mut changes);
     }
 

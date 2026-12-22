@@ -482,31 +482,39 @@ impl TaffyStoreLayout {
             }
             self.dry.invalidate();
         }
-        // Pseudo-state `StateRules` that patch `display`/`position`/`container_type` or `Transform`
-        // (containing block for OOF descendants) reflow their node (Web parity).
+        // Pseudo-state `StyleRules` that patch any layout, box, direction, or `Transform`
+        // (containing block for OOF descendants) property reflow their node (Web parity).
         for &id in dirty_nodes {
             if !store.is_live(id) || store.is_inline(id) {
                 continue;
             }
-            if state_rules_patch_box(store, id) {
-                if self.display_change_reshapes_boxes(store, id, Some(interaction)) {
-                    self.enqueue_inherit_root(store, id, true, Some(interaction));
-                }
-                self.mark_dirty(store, id);
-                if let Some(parent) = store.parent(id) {
-                    self.mark_dirty(store, parent);
-                }
-                self.dry.invalidate();
-            }
-            if state_rules_patch_direction(store, id)
-                && self.direction_changed(store, id, Some(interaction))
-            {
-                self.enqueue_inherit_root(store, id, false, Some(interaction));
-                self.mark_dirty(store, id);
-                self.dry.invalidate();
-            }
             let idx = id.index();
-            if self.style_flags.get(idx).is_some_and(|f| f.contains(NodeStyleFlags::HAS_STATE_TRANSFORM)) {
+            let flags = self
+                .style_flags
+                .get(idx)
+                .copied()
+                .unwrap_or(NodeStyleFlags::empty());
+            if flags.contains(NodeStyleFlags::HAS_STATE_LAYOUT) {
+                if state_rules_patch_box(store, id) {
+                    if self.display_change_reshapes_boxes(store, id, Some(interaction)) {
+                        self.enqueue_inherit_root(store, id, true, Some(interaction));
+                    }
+                    self.mark_dirty(store, id);
+                    if let Some(parent) = store.parent(id) {
+                        self.mark_dirty(store, parent);
+                    }
+                } else {
+                    self.mark_dirty(store, id);
+                }
+                if state_rules_patch_direction(store, id)
+                    && self.direction_changed(store, id, Some(interaction))
+                {
+                    self.enqueue_inherit_root(store, id, false, Some(interaction));
+                    self.mark_dirty(store, id);
+                }
+                self.dry.invalidate();
+            }
+            if flags.contains(NodeStyleFlags::HAS_STATE_TRANSFORM) {
                 let env = display_env!(self, Some(interaction));
                 let now_tf = has_effective_transform(store, id, &env, Some(interaction));
                 if self.was_transformed.get(idx).copied().unwrap_or(false) != now_tf {
@@ -587,7 +595,7 @@ impl TaffyStoreLayout {
                 && !self
                     .style_flags
                     .get(idx)
-                    .is_some_and(|f| f.contains(NodeStyleFlags::HAS_STATE_BOX_PATCH))
+                    .is_some_and(|f| f.contains(NodeStyleFlags::HAS_STATE_BOX))
                 && !display_env!(self, None).is_display_contents(store, id)
             {
                 break;

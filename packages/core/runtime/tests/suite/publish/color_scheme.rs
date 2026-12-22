@@ -7,8 +7,9 @@ use nativeview_abi::{SceneFact, NV_COLOR_SCHEME_DARK, NV_COLOR_SCHEME_LIGHT, NV_
 use nativeview_engine::Viewport;
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
-use nativeview_tables::media::{MediaQuery, ResponsiveRule};
-use nativeview_tables::tables::{ColorSchemeHint, Display, Layout, Responsive, ResponsiveRules, Visual};
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+use nativeview_tables::tables::{ColorSchemeHint, Display, Layout, Responsive, Visual};
 use nativeview_test_support::count_allocs;
 use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
 
@@ -139,7 +140,10 @@ fn color_scheme_fact_follows_responsive_rules_and_republishes_without_allocating
         let mut patch = RowPatch::new();
         patch.set(Visual::COLOR_SCHEME, ColorSchemeHint::Dark);
         tx.edit::<Responsive>(theme)
-            .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule::new(MediaQuery::max_width(800), patch)])));
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::media(MediaQuery::max_width(800)),
+                patch,
+            )])));
         tx.set_children(NodeId::ROOT, &[theme]);
     });
     assert_eq!(scheme(&s.rt), NV_COLOR_SCHEME_LIGHT, "wide viewport: the base row");

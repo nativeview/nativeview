@@ -550,12 +550,12 @@ fn unanchored_modal_emits_centered_inset_unless_explicit_insets_are_set() {
 
 #[test]
 fn auto_size_in_tree_anchor_fill_scope_and_anchored_fallback_css_lowering() {
-    use nativeview_backend_web::css::media::compile_node_container_rules_view;
+    use nativeview_backend_web::css::state::compile_node_style_rules_view;
     use nativeview_store::{RowPatch, Rgba};
-    use nativeview_tables::container::{AnchoredFallbackQuery, ContainerQuery, ContainerRule};
+    use nativeview_tables::container::{AnchoredFallbackQuery, ContainerQuery};
+    use nativeview_tables::rules::{StyleRule, StyleRules};
     use nativeview_tables::tables::{
-        AnchorFlags, AnchorPlacement, AnchorSizeMatch, ContainerRules, ContainerType, Responsive,
-        Side, Visual,
+        AnchorFlags, AnchorPlacement, AnchorSizeMatch, ContainerType, Responsive, Side, Visual,
     };
 
     register_core_tables();
@@ -606,18 +606,18 @@ fn auto_size_in_tree_anchor_fill_scope_and_anchored_fallback_css_lowering() {
         side_patch.set(Visual::OPACITY, 0.5);
         let mut combo_patch = RowPatch::new();
         combo_patch.set(Visual::BORDER_RADIUS, 8.0);
-        tx.edit::<Responsive>(caret).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(
+        tx.edit::<Responsive>(caret).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::container(
                 ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock),
                 flip_patch,
             ),
-            ContainerRule::new(ContainerQuery::anchored_side(Side::Top), side_patch),
-            ContainerRule::named(
+            StyleRule::container(ContainerQuery::anchored_side(Side::Top), side_patch),
+            StyleRule::named_container(
                 "card",
                 ContainerQuery::min_width(200).and_anchored_fallback(AnchoredFallbackQuery::SideTop),
                 combo_patch.clone(),
             ),
-            ContainerRule::new(
+            StyleRule::container(
                 ContainerQuery::min_width(200).and_anchored_fallback(AnchoredFallbackQuery::FlipBlock),
                 combo_patch,
             ),
@@ -681,10 +681,10 @@ fn auto_size_in_tree_anchor_fill_scope_and_anchored_fallback_css_lowering() {
     //    (preventing outer fallback leak into nested containers); `Side*` emits `@scope` WITHOUT
     //    `@supports not` (so it works on Chrome 143+); combined `size + Side*` & `size + FlipBlock`
     //    preserve `@container [name ](200px <= width)`.
-    let rules_id = store.row::<Responsive>(caret).container_rules();
-    let rules_view = store.resource::<ContainerRules>(rules_id).unwrap();
+    let rules_id = store.row::<Responsive>(caret).style_rules();
+    let rules_view = store.resource::<StyleRules>(rules_id).unwrap();
     let mut compiled = Vec::new();
-    compile_node_container_rules_view(rules_view, Some(&store), false, &mut compiled);
+    compile_node_style_rules_view(rules_view, Some(&store), false, true, &mut compiled);
     assert_eq!(compiled.len(), 4);
     let r0 = compiled[0].to_css_rule();
     assert!(r0.contains("@container anchored(fallback: flip-block)"), "{r0}");

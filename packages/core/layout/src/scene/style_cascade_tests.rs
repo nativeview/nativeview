@@ -4,12 +4,13 @@
 use nativeview_abi::InteractionEvent;
 use nativeview_engine::Viewport;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
-use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
     ContainerType, Direction, Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer,
-    Position, Responsive, ResponsiveRules, Scroll, StateRules, Visual, core_realization_order,
+    Position, Responsive, Scroll, Visual, core_realization_order,
 };
 
 use super::LaidOutScene;
@@ -34,7 +35,10 @@ fn set<T: nativeview_store::NvTable, V: nativeview_store::ScalarField>(
 
 fn media(tx: &mut Transaction<'_>, id: NodeId, query: MediaQuery, patch: RowPatch) {
     tx.edit::<Responsive>(id)
-        .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule { query, patch }])));
+        .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(query),
+            patch,
+        )])));
 }
 
 /// A `w x h` box that never shrinks (scroll content keeps its size).
@@ -89,18 +93,24 @@ fn stacking_style_box_equals_effective_box_for_every_cascade_input() {
         tx.edit::<Interaction>(hover).listen(InteractionEvent::Press);
         tx.set_resource(
             hover,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::HOVER,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::HOVER),
                 set(Layout::DISPLAY, Display::None),
             )])),
         );
         let c = sized(tx, 300.0, 100.0);
         tx.edit::<Layout>(c).container_type(ContainerType::InlineSize);
         let queried = sized(tx, 10.0, 10.0);
-        tx.edit::<Responsive>(queried).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(ContainerQuery::max_width(479), set(Layout::POSITION, Position::Relative)),
-            ContainerRule::new(ContainerQuery::max_width(479), set(Layout::DISPLAY, Display::Grid)),
+        tx.edit::<Responsive>(queried).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::container(ContainerQuery::max_width(479)),
+                set(Layout::POSITION, Position::Relative),
+            ),
+            StyleRule::new(
+                RulePredicate::container(ContainerQuery::max_width(479)),
+                set(Layout::DISPLAY, Display::Grid),
+            ),
         ])));
         tx.set_children(c, &[queried]);
         tx.set_children(NodeId::ROOT, &[show_on, closed, contents, media_abs, hover, c]);
@@ -147,8 +157,11 @@ fn hit_test_plan_key_changes_only_with_responsive_resolution() {
             .width(Length::percent(50.0))
             .container_type(ContainerType::InlineSize);
         let queried = sized(tx, 10.0, 10.0);
-        tx.edit::<Responsive>(queried).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(ContainerQuery::min_width(400), set(Layout::POSITION, Position::Relative)),
+        tx.edit::<Responsive>(queried).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::container(ContainerQuery::min_width(400)),
+                set(Layout::POSITION, Position::Relative),
+            ),
         ])));
         tx.set_children(c, &[queried]);
         tx.set_children(NodeId::ROOT, &[c]);
@@ -242,9 +255,9 @@ fn paragraph_content_insets_honors_rtl_logical_and_physical_extra_padding() {
                 .set(Layout::PADDING_PHYS_LEFT, 5.0);
             tx.set_resource(
                 hover_logical,
-                Interaction::STATE_RULES,
-                Some(&StateRules::new(vec![StateStyleRule::new(
-                    InteractionState::HOVER,
+                Responsive::STYLE_RULES,
+                Some(&StyleRules::new(vec![StyleRule::new(
+                    RulePredicate::state(InteractionState::HOVER),
                     patch,
                 )])),
             );
@@ -312,10 +325,10 @@ fn focus_within_semantic_states_and_nested_group_cascade() {
     let (mut store, mut scene, (outer_grp, inner_grp, child_a, child_b, toggle_btn)) =
         scene_with(400.0, |tx| {
             let outer_grp = sized(tx, 300.0, 200.0);
-            tx.edit::<Interaction>(outer_grp)
-                .is_group(true)
-                .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
-                    InteractionState::FOCUS_WITHIN,
+            tx.edit::<Interaction>(outer_grp).is_group(true);
+            tx.edit::<Responsive>(outer_grp)
+                .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+                    RulePredicate::state(InteractionState::FOCUS_WITHIN),
                     set(Visual::BACKGROUND, focus_within_bg),
                 )])));
             tx.edit::<Visual>(outer_grp).background(base_bg);
@@ -323,19 +336,19 @@ fn focus_within_semantic_states_and_nested_group_cascade() {
             // Direct descendant of outer_grp with `group-hover:` and `group-open:` and self `:hover`.
             let child_a = sized(tx, 100.0, 40.0);
             tx.edit::<Visual>(child_a).background(base_bg);
-            tx.edit::<Interaction>(child_a)
-                .focusable(true)
-                .state_rules(Some(&StateRules::new(vec![
-                    StateStyleRule::new(
-                        InteractionState::GROUP_OPEN,
+            tx.edit::<Interaction>(child_a).focusable(true);
+            tx.edit::<Responsive>(child_a)
+                .style_rules(Some(&StyleRules::new(vec![
+                    StyleRule::new(
+                        RulePredicate::state(InteractionState::GROUP_OPEN),
                         set(Visual::BACKGROUND, grp_open_bg),
                     ),
-                    StateStyleRule::new(
-                        InteractionState::GROUP_HOVER,
+                    StyleRule::new(
+                        RulePredicate::state(InteractionState::GROUP_HOVER),
                         set(Visual::BACKGROUND, grp_hover_bg),
                     ),
-                    StateStyleRule::new(
-                        InteractionState::HOVER,
+                    StyleRule::new(
+                        RulePredicate::state(InteractionState::HOVER),
                         set(Visual::BACKGROUND, self_hover_bg),
                     ),
                 ])));
@@ -345,9 +358,9 @@ fn focus_within_semantic_states_and_nested_group_cascade() {
             tx.edit::<Interaction>(inner_grp).is_group(true);
             let child_b = sized(tx, 80.0, 30.0);
             tx.edit::<Visual>(child_b).background(base_bg);
-            tx.edit::<Interaction>(child_b).state_rules(Some(&StateRules::new(vec![
-                StateStyleRule::new(
-                    InteractionState::GROUP_OPEN,
+            tx.edit::<Responsive>(child_b).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::new(
+                    RulePredicate::state(InteractionState::GROUP_OPEN),
                     set(Visual::BACKGROUND, grp_open_bg),
                 ),
             ])));
@@ -355,13 +368,13 @@ fn focus_within_semantic_states_and_nested_group_cascade() {
             // Semantic UI states (`OPEN`, `CHECKED`, `SELECTED`, `INVALID`, `READ_ONLY`).
             let toggle_btn = sized(tx, 100.0, 40.0);
             tx.edit::<Visual>(toggle_btn).background(base_bg);
-            tx.edit::<Interaction>(toggle_btn).state_rules(Some(&StateRules::new(vec![
-                StateStyleRule::new(
-                    InteractionState::CHECKED,
+            tx.edit::<Responsive>(toggle_btn).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::new(
+                    RulePredicate::state(InteractionState::CHECKED),
                     set(Visual::BACKGROUND, checked_bg),
                 ),
-                StateStyleRule::new(
-                    InteractionState::OPEN,
+                StyleRule::new(
+                    RulePredicate::state(InteractionState::OPEN),
                     set(Visual::BACKGROUND, open_bg),
                 ),
             ])));
@@ -465,17 +478,17 @@ fn nested_group_child_targeting_outer_group_and_is_group_toggle_invalidate_clean
             tx.edit::<Interaction>(outer_grp).is_group(true);
             let inner_grp = sized(tx, 160.0, 60.0);
             tx.edit::<Visual>(inner_grp).background(base_bg);
-            tx.edit::<Interaction>(inner_grp)
-                .is_group(true)
-                .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
-                    InteractionState::GROUP_HOVER,
+            tx.edit::<Interaction>(inner_grp).is_group(true);
+            tx.edit::<Responsive>(inner_grp)
+                .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+                    RulePredicate::state(InteractionState::GROUP_HOVER),
                     set(Visual::BACKGROUND, outer_hover_bg),
                 )])));
             let leaf = sized(tx, 80.0, 30.0);
             tx.edit::<Visual>(leaf).background(base_bg);
-            tx.edit::<Interaction>(leaf).state_rules(Some(&StateRules::new(vec![
-                StateStyleRule::new(
-                    InteractionState::GROUP_HOVER,
+            tx.edit::<Responsive>(leaf).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::new(
+                    RulePredicate::state(InteractionState::GROUP_HOVER),
                     set(Visual::BACKGROUND, inner_hover_bg),
                 ),
             ])));
@@ -487,9 +500,9 @@ fn nested_group_child_targeting_outer_group_and_is_group_toggle_invalidate_clean
             tx.edit::<Accessibility>(toggle_host)
                 .expanded(Some(AriaTriState::True));
             let toggle_child = sized(tx, 100.0, 40.0);
-            tx.edit::<Interaction>(toggle_child)
-                .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
-                    InteractionState::GROUP_OPEN,
+            tx.edit::<Responsive>(toggle_child)
+                .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+                    RulePredicate::state(InteractionState::GROUP_OPEN),
                     set(Layout::DISPLAY, Display::None),
                 )])));
             tx.set_children(toggle_host, &[toggle_child]);
@@ -497,9 +510,9 @@ fn nested_group_child_targeting_outer_group_and_is_group_toggle_invalidate_clean
             // Detaching a focused subtree must clear `:focus-within` and update ancestor layout.
             let focus_box = sized(tx, 200.0, 80.0);
             tx.edit::<Visual>(focus_box).background(base_bg);
-            tx.edit::<Interaction>(focus_box)
-                .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
-                    InteractionState::FOCUS_WITHIN,
+            tx.edit::<Responsive>(focus_box)
+                .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+                    RulePredicate::state(InteractionState::FOCUS_WITHIN),
                     set(Visual::BACKGROUND, outer_hover_bg),
                 )])));
             let branch = sized(tx, 100.0, 40.0);

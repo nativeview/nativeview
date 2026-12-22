@@ -285,9 +285,9 @@ fn overlay_and_in_tree_anchored_fallback_queries_drive_paint_and_layout_cascade(
         let mut flip_patch = RowPatch::new();
         flip_patch.set(Visual::BACKGROUND, Rgba::rgb(220, 38, 38)); // red on flip-block
         flip_patch.set(Layout::INSET_TOP, Length::points(26.0));
-        tx.edit::<Responsive>(caret).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(
-                ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock),
+        tx.edit::<Responsive>(caret).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::container(ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock)),
                 flip_patch,
             ),
         ])));
@@ -576,9 +576,9 @@ fn zero_alloc_guards_for_non_anchored_and_warm_anchored_relayout() {
                 .height(Length::points(8.0));
             let mut p = RowPatch::new();
             p.set(Visual::BACKGROUND, Rgba::rgb(220, 38, 38));
-            tx.edit::<Responsive>(in_caret).container_rules(Some(&ContainerRules::new(vec![
-                ContainerRule::new(
-                    ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock),
+            tx.edit::<Responsive>(in_caret).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::new(
+                    RulePredicate::container(ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock)),
                     p.clone(),
                 ),
             ])));
@@ -599,9 +599,9 @@ fn zero_alloc_guards_for_non_anchored_and_warm_anchored_relayout() {
             tx.edit::<Layout>(ov_caret)
                 .width(Length::points(8.0))
                 .height(Length::points(8.0));
-            tx.edit::<Responsive>(ov_caret).container_rules(Some(&ContainerRules::new(vec![
-                ContainerRule::new(
-                    ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock),
+            tx.edit::<Responsive>(ov_caret).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::new(
+                    RulePredicate::container(ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock)),
                     p,
                 ),
             ])));

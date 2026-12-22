@@ -20,7 +20,7 @@ use taffy::{
     LayoutPartialTree, TraversePartialTree, TraverseTree, compute_hidden_layout,
 };
 
-use crate::scene::{EffectiveBox, NoResponsivePatches, StyleCascade};
+use crate::scene::EffectiveBox;
 use crate::{
     LeafMeasureContext, LeafMeasureHook, ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle,
     TextMeasurer, TopLayerIndex,
@@ -124,14 +124,14 @@ impl<'s> LayoutView<'s> {
             .copied()
             .unwrap_or(NodeStyleFlags::empty());
         let responsive = if self.responsive_node_count > 0
-            && node_flags.contains(NodeStyleFlags::RESPONSIVE)
+            && node_flags.contains(NodeStyleFlags::LAYOUT_RULES)
         {
             self.resolved_responsive(id)
         } else {
             None
         };
         let is_root = i as u32 == self.root_index;
-        let (source, mut effective, mut has_tf) = match responsive {
+        let (source, mut effective, has_tf) = match responsive {
             Some(r) => {
                 let layout = Some(self.store.row_from_words::<NvLayout>(&r.layout_words));
                 let base = EffectiveBox::from_layout(self.store, id, layout, r.show_on_hidden);
@@ -146,22 +146,8 @@ impl<'s> LayoutView<'s> {
                 (LayoutSource::Direct(raw.unwrap_or(DEFAULT_LAYOUT_WORDS)), base, tf)
             }
         };
-        let state_cascade = StyleCascade {
-            responsive: &NoResponsivePatches,
-            interaction: self.interaction,
-            inert: None,
-        };
-        if self.interaction.is_some() && node_flags.contains(NodeStyleFlags::HAS_STATE_BOX_PATCH) {
-            effective = state_cascade.apply_state(self.store, id, effective);
-        } else if effective.display == NvDisplay::None {
+        if effective.display == NvDisplay::None {
             effective.container_type = ContainerType::Normal;
-        }
-        if self.interaction.is_some() && node_flags.contains(NodeStyleFlags::HAS_STATE_TRANSFORM) {
-            let base_tf = match &source {
-                LayoutSource::Responsive(r) => Some(&r.tf_words),
-                LayoutSource::Direct(_) => None,
-            };
-            has_tf = state_cascade.resolve_state_transform_words(self.store, id, base_tf, has_tf);
         }
         let mut flags = StyleViewFlags::empty();
         flags.set(StyleViewFlags::IS_ROOT, is_root);
@@ -209,7 +195,7 @@ impl<'s> LayoutView<'s> {
             && self
                 .style_flags
                 .get(i)
-                .is_some_and(|f| f.contains(NodeStyleFlags::RESPONSIVE));
+                .is_some_and(|f| f.contains(NodeStyleFlags::LAYOUT_RULES));
         if !is_responsive {
             return self
                 .store
@@ -398,7 +384,7 @@ impl<'s> LayoutView<'s> {
             && self
                 .style_flags
                 .get(i)
-                .is_some_and(|f| f.contains(NodeStyleFlags::RESPONSIVE));
+                .is_some_and(|f| f.contains(NodeStyleFlags::LAYOUT_RULES));
         if !is_responsive {
             let id = self.id_of(n);
             let has_ratio = self

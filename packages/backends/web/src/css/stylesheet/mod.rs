@@ -18,12 +18,15 @@ use std::rc::Rc;
 
 use nativeview_abi::hash::HashSet;
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{Interaction, Responsive};
+use nativeview_tables::rules::{LAYER_COUNT, LAYER_NAMES};
+use nativeview_tables::tables::Responsive;
 
 use crate::css::CssClassNaming;
 pub use super::resolved_style::ResolvedNodeStyle;
-use crate::media_css::{CompiledConditionalRule, ConditionalTier, ConditionalTierCss};
-use crate::state_css::CompiledStateRule;
+use crate::media_css::{CompiledConditionalRule, ConditionalTier};
+#[cfg(target_arch = "wasm32")]
+use crate::media_css::ConditionalTierCss;
+use crate::state_css::CompiledStyleRule;
 use crate::table_system::WebTableRegistry;
 
 /// Maximum number of deduplicated dynamic CSS rules emitted before falling back to inline styles.
@@ -34,7 +37,7 @@ pub const STATE_TIER_COUNT: usize = 9;
 pub const INCREMENTAL_RULE_BATCH_THRESHOLD: usize = 32;
 
 /// Registration position in a [`StyleSheetCache`] ([`StyleSheetCache::watermark`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CssWatermark {
     keyframes: usize,
     /// [`StyleSheetCache::token_gen`] at the mark.
@@ -42,7 +45,20 @@ pub struct CssWatermark {
     base: usize,
     structural: usize,
     media: usize,
-    state: [usize; STATE_TIER_COUNT],
+    layered: [usize; LAYER_COUNT],
+}
+
+impl Default for CssWatermark {
+    fn default() -> Self {
+        Self {
+            keyframes: 0,
+            tokens: 0,
+            base: 0,
+            structural: 0,
+            media: 0,
+            layered: [0; LAYER_COUNT],
+        }
+    }
 }
 
 /// Number of distinct structural style mutations on a single node without state/responsive rules
@@ -57,7 +73,6 @@ pub(crate) struct NodeStyleChurn {
 }
 
 /// Content-addressed CSS stylesheet cache shared between SSR and live `wasm32` DOM.
-#[derive(Default)]
 pub struct StyleSheetCache {
     memo: memo::Memo,
     /// Optional per-surface ID/anchor scope (`data-nv-scope` on non-root island mounts).
@@ -83,8 +98,9 @@ pub struct StyleSheetCache {
     pub(crate) structural_known: HashSet<Rc<str>>,
     pub(crate) media: Vec<CompiledConditionalRule>,
     pub(crate) media_seen: HashSet<String>,
-    pub(crate) state: [Vec<CompiledStateRule>; STATE_TIER_COUNT],
-    pub(crate) state_seen: HashSet<String>,
+    /// Unified Option-5 `@layer` buckets (`0..LAYER_COUNT` matching [`LAYER_NAMES`]).
+    pub(crate) layered: [Vec<CompiledStyleRule>; LAYER_COUNT],
+    pub(crate) layered_seen: HashSet<String>,
     /// Per-node structural style churn tracker indexed by `NodeId::index()` to route continuously
     /// mutating layout dimensions (virtual-list spacers/offsets, sliders, progress bars) to inline
     /// `style` instead of invalidating the document stylesheet via `insertRule`.
@@ -105,6 +121,41 @@ pub struct StyleSheetCache {
     pub(crate) pending_palette: Option<String>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) palette_sheet: Option<crate::document_host::PaletteSheet>,
+}
+
+impl Default for StyleSheetCache {
+    fn default() -> Self {
+        Self {
+            memo: memo::Memo::default(),
+            id_scope: None,
+            class_naming: CssClassNaming::default(),
+            naming_explicit: false,
+            keyframes: Vec::new(),
+            token_rules: Vec::new(),
+            token_gen: 0,
+            token_epoch: 0,
+            base: Vec::new(),
+            structural: Vec::new(),
+            structural_known: HashSet::default(),
+            media: Vec::new(),
+            media_seen: HashSet::default(),
+            layered: core::array::from_fn(|_| Vec::new()),
+            layered_seen: HashSet::default(),
+            node_style_churn: Vec::new(),
+            #[cfg(target_arch = "wasm32")]
+            pending_blocks: Vec::new(),
+            #[cfg(target_arch = "wasm32")]
+            pending_structural: Vec::new(),
+            #[cfg(target_arch = "wasm32")]
+            pending_media: Vec::new(),
+            #[cfg(target_arch = "wasm32")]
+            pending_state: Default::default(),
+            #[cfg(target_arch = "wasm32")]
+            pending_palette: None,
+            #[cfg(target_arch = "wasm32")]
+            palette_sheet: None,
+        }
+    }
 }
 
 impl StyleSheetCache {
@@ -151,8 +202,8 @@ impl StyleSheetCache {
         self.structural_known.clear();
         self.media.clear();
         self.media_seen.clear();
-        for tier in &mut self.state { tier.clear(); }
-        self.state_seen.clear();
+        for bucket in &mut self.layered { bucket.clear(); }
+        self.layered_seen.clear();
         self.memo.clear();
         self.node_style_churn.clear();
         #[cfg(target_arch = "wasm32")]
@@ -163,7 +214,7 @@ impl StyleSheetCache {
     pub fn rule_count(&self) -> usize {
         self.structural_known.len()
             + self.media.len()
-            + self.state.iter().map(Vec::len).sum::<usize>()
+            + self.layered.iter().map(Vec::len).sum::<usize>()
     }
 
     /// Pre-seeds known SSR class hashes so live hydration never re-inserts rules already in
@@ -176,7 +227,7 @@ impl StyleSheetCache {
             && self.base.is_empty()
             && self.structural.is_empty()
             && self.media.is_empty()
-            && self.state.iter().all(Vec::is_empty);
+            && self.layered.iter().all(Vec::is_empty);
         let (mut saw_compact, mut saw_readable) = (false, false);
         for h in hashes {
             let trimmed = h.trim();
@@ -192,7 +243,7 @@ impl StyleSheetCache {
                     self.structural_known.insert(Rc::from(trimmed));
                 }
                 self.media_seen.insert(trimmed.to_owned());
-                self.state_seen.insert(trimmed.to_owned());
+                self.layered_seen.insert(trimmed.to_owned());
             }
         }
         if can_infer {
@@ -231,10 +282,7 @@ impl StyleSheetCache {
         systems: &WebTableRegistry,
         active: u128,
     ) -> Rc<AppliedStyle> {
-        let has_layered_overrides = store.has::<Responsive>(id)
-            || store
-                .try_row::<Interaction>(id)
-                .is_some_and(|i| !i.state_rules().is_none());
+        let has_layered_overrides = store.has::<Responsive>(id);
         let idx = id.index();
         let raw_id = id.raw();
         let is_churning = !has_layered_overrides
@@ -276,17 +324,22 @@ impl StyleSheetCache {
                 self.media.push(mr);
             }
         }
-        for sr in std::mem::take(&mut resolved.state_rules) {
-            if self.state_seen.insert(sr.class_name.clone()) {
-                let tier = sr
-                    .state
-                    .cascade_tier()
-                    .unwrap_or(0)
-                    .min(STATE_TIER_COUNT - 1);
+        for rule in std::mem::take(&mut resolved.style_rules) {
+            if self.layered_seen.insert(rule.class_name.clone()) {
+                let rank = usize::from(rule.layer_rank).min(LAYER_COUNT - 1);
                 #[cfg(target_arch = "wasm32")]
-                self.pending_state[tier]
-                    .push(format!("@layer nv-st{tier}{{{}}}", sr.to_css_rule()));
-                self.state[tier].push(sr);
+                {
+                    let wrapped = format!("@layer {}{{{}}}", LAYER_NAMES[rank], rule.css_rule);
+                    if rank == 0 {
+                        self.pending_structural.push(wrapped);
+                    } else if rank < 4 {
+                        self.pending_media.push(wrapped);
+                    } else {
+                        let tier = ((rank - 4) / 4).min(STATE_TIER_COUNT - 1);
+                        self.pending_state[tier].push(wrapped);
+                    }
+                }
+                self.layered[rank].push(rule);
             }
         }
     }
@@ -325,13 +378,13 @@ impl StyleSheetCache {
             base: self.base.len(),
             structural: self.structural.len(),
             media: self.media.len(),
-            state: core::array::from_fn(|t| self.state[t].len()),
+            layered: core::array::from_fn(|r| self.layered[r].len()),
         }
     }
 
-    /// Serializes all accumulated rules (keyframes, structural, `@media`, ordered state tiers)
-    /// into CSS Cascade Layers so SSR `<style data-nv-ssr>` and live `adoptedStyleSheets`
-    /// maintain identical tier ordering (`nv-base < nv-s < nv-m < nv-cq < nv-st0..8`).
+    /// Serializes all accumulated rules (keyframes, structural, `@media`, `@container`, and
+    /// compound/state tiers) into the deterministic Option-5 CSS Cascade Layers ladder so SSR
+    /// `<style data-nv-ssr>` and live `adoptedStyleSheets` maintain identical total order.
     pub fn serialize_css(&self) -> (String, Vec<String>) { self.serialize_css_since(CssWatermark::default()) }
 
     /// [`Self::serialize_css`] restricted to rules registered after `mark`: O(new rules),
@@ -366,18 +419,29 @@ impl StyleSheetCache {
             css.push('}');
         }
         let conditional = self.media.get(mark.media..).unwrap_or_default();
-        for tier in [ConditionalTier::Media, ConditionalTier::Container] {
-            let mut rules = conditional.iter().filter(|r| r.tier == tier).peekable();
-            if rules.peek().is_none() { continue; }
-            let _ = write!(css, "@layer {}{{", tier.layer());
-            for mr in rules { mr.write_css_rule_into(&mut css); hashes.push(mr.class_name.clone()); }
-            css.push('}');
-        }
-        for (tier_idx, tier) in self.state.iter().enumerate() {
-            let tier = tier.get(mark.state[tier_idx]..).unwrap_or_default();
-            if tier.is_empty() { continue; }
-            let _ = write!(css, "@layer nv-st{tier_idx}{{");
-            for sr in tier { sr.write_css_rule_into(&mut css); hashes.push(sr.class_name.clone()); }
+        for rank in 0..LAYER_COUNT {
+            let cond_tier = match rank {
+                1 => Some(ConditionalTier::Media),
+                2 => Some(ConditionalTier::Container),
+                _ => None,
+            };
+            let has_cond = cond_tier
+                .is_some_and(|t| conditional.iter().any(|r| r.tier == t));
+            let rules = self.layered[rank].get(mark.layered[rank]..).unwrap_or_default();
+            if !has_cond && rules.is_empty() {
+                continue;
+            }
+            let _ = write!(css, "@layer {}{{", LAYER_NAMES[rank]);
+            if let Some(t) = cond_tier {
+                for mr in conditional.iter().filter(|r| r.tier == t) {
+                    mr.write_css_rule_into(&mut css);
+                    hashes.push(mr.class_name.clone());
+                }
+            }
+            for sr in rules {
+                sr.write_css_rule_into(&mut css);
+                hashes.push(sr.class_name.clone());
+            }
             css.push('}');
         }
         (css, hashes)

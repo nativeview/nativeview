@@ -12,13 +12,11 @@ pub(crate) use shape::RuleBase;
 use shape::ShapeEdit;
 
 use nativeview_store::RowPatch;
-use nativeview_tables::container::ContainerQuery;
 use nativeview_tables::filter::FilterListRes;
 use nativeview_tables::font_settings::{FontFeatures, FontTag, FontVariations};
-use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::layout_ext::{GridSingleTrack, GridTrack};
-use nativeview_tables::media::MediaQuery;
 use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
+use nativeview_tables::rules::RulePredicate;
 use nativeview_engine::shape::{Callout, Cutout, EdgeNotch};
 use nativeview_tables::shape::{BoxShape, Corner, CornerKind, CornerSpec, DimCoord};
 use nativeview_tables::tables::{BoxShadow, BoxShadows, CalcTable, GridAutoFlow, Side};
@@ -550,32 +548,20 @@ impl StylePatchExt for PendingStylePatch {
     }
 }
 
-/// Staged `(MediaQuery, PendingStylePatch)` rule attached to [`crate::TypedStyle`].
+/// Unified staged `(RulePredicate, PendingStylePatch)` rule attached to [`crate::TypedStyle`].
 #[derive(Debug, Clone, PartialEq)]
-pub struct PendingResponsiveRule {
-    /// Viewport/environment media query triggering this rule.
-    pub query: MediaQuery,
-    /// Style patch applied while `query` matches.
+pub struct PendingRule {
+    /// Composable predicate (`@media`, `0..=4 @container`, pseudo-state, group, peer, `data-*`,
+    /// `:has()`, structural).
+    pub predicate: RulePredicate,
+    /// Style patch applied while `predicate` matches.
     pub patch: PendingStylePatch,
 }
 
-/// Staged `(optional name, ContainerQuery, PendingStylePatch)` `@container` rule attached to
-/// [`crate::TypedStyle`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct PendingContainerRule {
-    /// Optional ancestor `container-name` filter (`None` matches the nearest container).
-    pub name: Option<std::sync::Arc<str>>,
-    /// Size query evaluated against the matching ancestor query container.
-    pub query: ContainerQuery,
-    /// Style patch applied while `query` matches.
-    pub patch: PendingStylePatch,
-}
-
-/// Staged `(InteractionState, PendingStylePatch)` rule attached to [`crate::TypedStyle`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct PendingStateRule {
-    /// Interaction pseudo-state bitmask (e.g. `HOVER`, `ACTIVE`, `FOCUS_VISIBLE`).
-    pub state: InteractionState,
-    /// Style patch applied while `state` is active.
-    pub patch: PendingStylePatch,
+impl PendingRule {
+    /// Creates a new staged rule pairing `predicate` with `patch`.
+    #[inline]
+    pub const fn new(predicate: RulePredicate, patch: PendingStylePatch) -> Self {
+        Self { predicate, patch }
+    }
 }

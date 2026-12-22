@@ -11,11 +11,11 @@ use nativeview_engine::Viewport;
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeStore, RowPatch};
 use nativeview_tables::font_settings::{FontTag, FontVariationAxis, FontVariations};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    register_core_tables, Interaction, Layout, Responsive, ResponsiveRules, StateRules, TextContent,
-    Typography,
+    register_core_tables, Layout, Responsive, TextContent, Typography,
 };
 use nativeview_tables::StylePatchExt;
 
@@ -84,8 +84,8 @@ fn hover_and_media_font_variations_update_single_run_and_multi_run_paragraphs() 
         tx.with_temp_resources(|r| {
             let fv_hover = r.intern(&make_fv(750.0));
             r.tx()
-                .edit::<Interaction>(p_hover)
-                .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
+                .edit::<Responsive>(p_hover)
+                .style_rules(Some(&StyleRules::new(vec![StyleRule::state(
                     InteractionState::DRAG_OVER,
                     RowPatch::new().font_variations_id(fv_hover),
                 )])));
@@ -100,10 +100,10 @@ fn hover_and_media_font_variations_update_single_run_and_multi_run_paragraphs() 
             let fv_media = r.intern(&make_fv(850.0));
             r.tx()
                 .edit::<Responsive>(span)
-                .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-                    query: MediaQuery::min_width(600),
-                    patch: RowPatch::new().font_variations_id(fv_media),
-                }])));
+                .style_rules(Some(&StyleRules::new(vec![StyleRule::media(
+                    MediaQuery::min_width(600),
+                    RowPatch::new().font_variations_id(fv_media),
+                )])));
         });
         tx.set_children(p_media, &[span]);
         tx.set_children(NodeId::ROOT, &[p_hover, p_media]);

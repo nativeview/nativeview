@@ -4,11 +4,10 @@
 //! `Arc::make_mut` so builder chains avoid extra `Arc` allocations and reactive clones stay
 //! zero-alloc.
 
-use std::sync::Arc;
-
 use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::rules::{NodeSelectors, RulePredicate};
 
-use crate::pending_patch::{PendingStateRule, PendingStylePatch};
+use crate::pending_patch::{PendingRule, PendingStylePatch};
 use crate::TypedStyle;
 
 macro_rules! state_rule_builders {
@@ -50,22 +49,100 @@ impl TypedStyle {
         self
     }
 
-    /// Attaches a style patch activated while interaction `state` holds.
-    pub fn on_state(
+    /// Marks this node as a `peer` preceding sibling for sibling `peer-*` state rules (`.peer`).
+    pub fn peer(mut self) -> Self {
+        self.extra_mut().is_peer = Some(true);
+        self
+    }
+
+    /// Explicitly sets whether this node acts as a `peer` sibling (`Interaction::is_peer`).
+    pub fn is_peer(mut self, peer: bool) -> Self {
+        self.extra_mut().is_peer = Some(peer);
+        self
+    }
+
+    /// Marks this node as a named group ancestor (`group/<name>`) alongside `.group`.
+    pub fn group_named(mut self, name: impl Into<std::sync::Arc<str>>) -> Self {
+        let extra = self.extra_mut();
+        extra.is_group = Some(true);
+        let meta = extra
+            .selector_meta
+            .get_or_insert_with(|| std::sync::Arc::new(NodeSelectors::new()));
+        std::sync::Arc::make_mut(meta).group_name = Some(name.into());
+        self
+    }
+
+    /// Marks this node as a named peer sibling (`peer/<name>`) alongside `.peer`.
+    pub fn peer_named(mut self, name: impl Into<std::sync::Arc<str>>) -> Self {
+        let extra = self.extra_mut();
+        extra.is_peer = Some(true);
+        let meta = extra
+            .selector_meta
+            .get_or_insert_with(|| std::sync::Arc::new(NodeSelectors::new()));
+        std::sync::Arc::make_mut(meta).peer_name = Some(name.into());
+        self
+    }
+
+    /// Attaches a custom boolean `data-<key>` attribute for `data-[<key>]:` rules.
+    pub fn data_flag(mut self, key: impl Into<std::sync::Arc<str>>) -> Self {
+        let extra = self.extra_mut();
+        let meta = extra
+            .selector_meta
+            .get_or_insert_with(|| std::sync::Arc::new(NodeSelectors::new()));
+        std::sync::Arc::make_mut(meta)
+            .data_attrs
+            .push(nativeview_tables::rules::AttrMatch::exists(key));
+        self
+    }
+
+    /// Attaches a custom `data-<key>="<value>"` attribute for `data-[<key>=<value>]:` rules.
+    pub fn data_attr(
         mut self,
-        state: InteractionState,
+        key: impl Into<std::sync::Arc<str>>,
+        value: impl Into<std::sync::Arc<str>>,
+    ) -> Self {
+        let extra = self.extra_mut();
+        let meta = extra
+            .selector_meta
+            .get_or_insert_with(|| std::sync::Arc::new(NodeSelectors::new()));
+        std::sync::Arc::make_mut(meta)
+            .data_attrs
+            .push(nativeview_tables::rules::AttrMatch::equals(key, value));
+        self
+    }
+
+    /// Attaches a unified conditional style rule guarded by `predicate`.
+    pub fn when(
+        mut self,
+        predicate: RulePredicate,
         patch: impl Into<PendingStylePatch>,
     ) -> Self {
         self.enable_rules_hook();
         let rules = self
             .extra_mut()
-            .state_rules
-            .get_or_insert_with(|| Arc::new(Vec::new()));
-        Arc::make_mut(rules).push(PendingStateRule {
-            state,
-            patch: patch.into(),
-        });
+            .style_rules
+            .get_or_insert_with(|| std::sync::Arc::new(Vec::new()));
+        std::sync::Arc::make_mut(rules).push(PendingRule::new(predicate, patch.into()));
         self
+    }
+
+    /// Fluent closure builder counterpart to [`Self::when`].
+    #[inline]
+    pub fn when_with(
+        self,
+        predicate: RulePredicate,
+        build: impl FnOnce(PendingStylePatch) -> PendingStylePatch,
+    ) -> Self {
+        self.when(predicate, build(PendingStylePatch::new()))
+    }
+
+    /// Attaches a style patch activated while interaction `state` holds.
+    pub fn on_state(
+        self,
+        state: InteractionState,
+        patch: impl Into<PendingStylePatch>,
+    ) -> Self {
+        self.when(RulePredicate::state(state), patch)
     }
 
     /// Fluent builder variant of [`Self::on_state`].
@@ -137,4 +214,88 @@ state_rule_builders! {
     on_group_open, on_group_open_with => InteractionState::GROUP_OPEN;
     /// Attaches a `group-disabled:` ancestor state patch.
     on_group_disabled, on_group_disabled_with => InteractionState::GROUP_DISABLED;
+}
+
+impl TypedStyle {
+    /// Grows the pointer hit area by `px` logical px on every side without changing layout or
+    /// paint (React Native `hitSlop`). Values clamp to `0..=255`; see [`HitOutset`] for how the
+    /// grown area resolves against neighbours.
+    #[inline]
+    pub fn hit_outset(self, px: f32) -> Self {
+        self.hit_outset_edges(nativeview_tables::HitOutset::all(px))
+    }
+
+    /// Grows the pointer hit area by `px` on the left and right, keeping top and bottom.
+    #[inline]
+    pub fn hit_outset_x(self, px: f32) -> Self {
+        let v = nativeview_tables::HitOutset::clamp_px(px);
+        let o = self.hit_outset_value().unwrap_or_default();
+        self.hit_outset_edges(nativeview_tables::HitOutset { left: v, right: v, ..o })
+    }
+
+    /// Grows the pointer hit area by `px` on the top and bottom, keeping left and right.
+    #[inline]
+    pub fn hit_outset_y(self, px: f32) -> Self {
+        let v = nativeview_tables::HitOutset::clamp_px(px);
+        let o = self.hit_outset_value().unwrap_or_default();
+        self.hit_outset_edges(nativeview_tables::HitOutset { top: v, bottom: v, ..o })
+    }
+
+    /// Grows the pointer hit area per physical side.
+    pub fn hit_outset_edges(mut self, outset: nativeview_tables::HitOutset) -> Self {
+        self.extra_mut().hit_outset = Some(outset);
+        self
+    }
+
+    /// Sets `pointer-events` hit-testing mode.
+    #[inline]
+    pub fn pointer_events(mut self, mode: nativeview_tables::tables::PointerEvents) -> Self {
+        self.pointer_events = Some(mode);
+        self
+    }
+
+    /// Shorthand for `pointer_events(PointerEvents::None)`.
+    #[inline]
+    pub fn pointer_events_none(self) -> Self {
+        self.pointer_events(nativeview_tables::tables::PointerEvents::None)
+    }
+}
+
+/// Parses a CSS `flex-direction` keyword into [`FlexDirection`] (defaults to `Column`).
+#[inline]
+pub fn parse_flex_direction(value: &str) -> nativeview_abi::FlexDirection {
+    use nativeview_abi::FlexDirection;
+    match value.trim() {
+        "row" => FlexDirection::Row,
+        "column-reverse" | "columnReverse" => FlexDirection::ColumnReverse,
+        "row-reverse" | "rowReverse" => FlexDirection::RowReverse,
+        _ => FlexDirection::Column,
+    }
+}
+
+/// Parses a CSS `justify-content` keyword into [`FlexJustify`] (defaults to `FlexStart`).
+#[inline]
+pub fn parse_flex_justify(value: &str) -> nativeview_abi::FlexJustify {
+    use nativeview_abi::FlexJustify;
+    match value.trim() {
+        "center" => FlexJustify::Center,
+        "flex-end" | "end" => FlexJustify::FlexEnd,
+        "space-between" | "spaceBetween" => FlexJustify::SpaceBetween,
+        "space-around" | "spaceAround" => FlexJustify::SpaceAround,
+        "space-evenly" | "spaceEvenly" => FlexJustify::SpaceEvenly,
+        _ => FlexJustify::FlexStart,
+    }
+}
+
+/// Parses a CSS `align-items` keyword into [`FlexAlign`] (defaults to `Stretch`).
+#[inline]
+pub fn parse_flex_align(value: &str) -> nativeview_abi::FlexAlign {
+    use nativeview_abi::FlexAlign;
+    match value.trim() {
+        "flex-start" | "start" => FlexAlign::FlexStart,
+        "center" => FlexAlign::Center,
+        "flex-end" | "end" => FlexAlign::FlexEnd,
+        "baseline" => FlexAlign::Baseline,
+        _ => FlexAlign::Stretch,
+    }
 }

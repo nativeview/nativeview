@@ -2,9 +2,10 @@
 
 use nativeview_abi::{ColorRgba, InteractionEvent, SurfaceId};
 use nativeview_backend_skia::{
-    CursorKind, InteractionState, RowPatch, SkiaBackend, StateStyleRule, StylePatchExt,
+    CursorKind, InteractionState, RowPatch, SkiaBackend, StylePatchExt,
 };
-use nativeview_tables::tables::{Interaction, Layout, StateRules, Transform, Visual};
+use nativeview_tables::rules::{StyleRule, StyleRules};
+use nativeview_tables::tables::{Interaction, Layout, Responsive, Transform, Visual};
 use nativeview_engine::{StoreBackend, Viewport};
 use crate::{EasingCurve, Motion, TransitionProperty, TransitionSpec, Transitions};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
@@ -12,7 +13,7 @@ use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use super::MotionDriver;
 
 fn hover_button(store: &mut NodeStore, with_motion: bool) -> (NodeId, ChangeSet) {
-    let rules = vec![StateStyleRule::new(
+    let rules = vec![StyleRule::state(
         InteractionState::HOVER,
         RowPatch::new().bg(ColorRgba::rgb(59, 130, 246)).cursor(CursorKind::Pointer),
     )];
@@ -22,9 +23,8 @@ fn hover_button(store: &mut NodeStore, with_motion: bool) -> (NodeId, ChangeSet)
     tx.set_children(NodeId::ROOT, &[btn]);
     tx.edit::<Layout>(btn).width(Length::points(120.0)).height(Length::points(44.0));
     tx.edit::<Visual>(btn).background(Rgba::rgb(15, 23, 42));
-    tx.edit::<Interaction>(btn)
-        .listen(InteractionEvent::Press)
-        .state_rules(Some(&StateRules(rules.into())));
+    tx.edit::<Interaction>(btn).listen(InteractionEvent::Press);
+    tx.edit::<Responsive>(btn).style_rules(Some(&StyleRules::new(rules)));
     tx.edit::<Transform>(btn).translate_x(10.0);
     if with_motion {
         tx.edit::<Motion>(btn).transitions(Some(&Transitions::new([
@@ -523,18 +523,17 @@ fn in_place_redefine_state_rules_and_transitions_triggers_live_transition() {
         tx.edit::<Visual>(b)
             .background(Rgba::rgb(15, 23, 42))
             .opacity(1.0);
-        tx.edit::<Interaction>(b)
-            .focusable(true)
-            .state_rules_ephemeral(&StateRules::new(vec![
-                StateStyleRule::new(
-                    InteractionState::HOVER,
-                    RowPatch::new().bg(ColorRgba::rgb(20, 120, 240)),
-                ),
-                StateStyleRule::new(
-                    InteractionState::FOCUS,
-                    RowPatch::new().bg(ColorRgba::rgb(40, 180, 100)),
-                ),
-            ]));
+        tx.edit::<Interaction>(b).focusable(true);
+        tx.edit::<Responsive>(b).style_rules_ephemeral(&StyleRules::new(vec![
+            StyleRule::state(
+                InteractionState::HOVER,
+                RowPatch::new().bg(ColorRgba::rgb(20, 120, 240)),
+            ),
+            StyleRule::state(
+                InteractionState::FOCUS,
+                RowPatch::new().bg(ColorRgba::rgb(40, 180, 100)),
+            ),
+        ]));
         // Start with 0ms instant transition so we also prove in-place `Transitions` redefinition
         // takes effect immediately alongside `StateRules`.
         tx.edit::<Motion>(b)
@@ -557,16 +556,16 @@ fn in_place_redefine_state_rules_and_transitions_triggers_live_transition() {
 
     // 1. Redefine BOTH `Transitions` (200ms linear bg+opacity) and `StateRules` (:hover bg +
     //    opacity) in-place via `Op::DefineResources` with ZERO created/touched nodes!
-    let rules_rid = store.row::<Interaction>(btn).state_rules();
+    let rules_rid = store.row::<Responsive>(btn).style_rules();
     let trans_rid = store.row::<Motion>(btn).transitions();
-    let new_rules = StateRules::new(vec![
-        StateStyleRule::new(
+    let new_rules = StyleRules::new(vec![
+        StyleRule::state(
             InteractionState::HOVER,
             RowPatch::new()
                 .bg(ColorRgba::rgb(240, 40, 40))
                 .opacity(0.4),
         ),
-        StateStyleRule::new(
+        StyleRule::state(
             InteractionState::FOCUS,
             RowPatch::new().bg(ColorRgba::rgb(40, 180, 100)),
         ),
@@ -617,7 +616,7 @@ fn in_place_redefine_state_rules_and_transitions_triggers_live_transition() {
         ColorRgba::rgb(40, 180, 100)
     );
 
-    let focus_rules_v2 = StateRules::new(vec![StateStyleRule::new(
+    let focus_rules_v2 = StyleRules::new(vec![StyleRule::state(
         InteractionState::FOCUS,
         RowPatch::new().bg(ColorRgba::rgb(200, 20, 220)),
     )]);

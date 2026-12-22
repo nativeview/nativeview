@@ -5,11 +5,12 @@ use nativeview_abi::{EventBatchBuf, InteractionEvent};
 use nativeview_engine::Viewport;
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
-use nativeview_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
+use nativeview_tables::interaction::{FocusModality, InteractionState};
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
     AnchorFlags, AnchorPlacement, Direction, Display, FlexDirection, Interaction, Isolation,
     Layout, Overflow, Overlay, OverlayFlags, OverlayLayer, Position, Responsive, Scroll,
-    ScrollAxes, StateRules, TextContent, Visual, core_realization_order,
+    ScrollAxes, TextContent, Visual, core_realization_order,
 };
 use nativeview_test_support::measure_allocs;
 
@@ -119,9 +120,9 @@ fn scroll_bounds_cache_invalidates_on_state_rules_display_direction_and_in_tree_
         hide_patch.set(Layout::DISPLAY, Display::None);
         tx.set_resource(
             wrap,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::HOVER,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::HOVER),
                 hide_patch,
             )])),
         );
@@ -189,9 +190,9 @@ fn scroll_bounds_cache_invalidates_on_state_rules_display_direction_and_in_tree_
         tx.edit::<Interaction>(sc).focusable(true);
         tx.set_resource(
             sc,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::FOCUS,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::FOCUS),
                 rtl_patch,
             )])),
         );

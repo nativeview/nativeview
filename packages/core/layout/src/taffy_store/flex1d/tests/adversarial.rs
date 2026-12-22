@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use nativeview_engine::Viewport;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
-use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
     AlignItems, BoxSizing, ContainerType, Direction, Display, FlexDirection, JustifyContent,
     Layout, Position, Responsive, TextContent, Visual, core_realization_order,
@@ -413,11 +414,11 @@ fn container_type_responsive_rules_and_boundary_relayout_parity() {
             .height(Length::points(20.0));
         let mut wide_patch = RowPatch::new();
         wide_patch.set(Layout::HEIGHT, Length::points(50.0));
-        let rules = ContainerRules::new(vec![ContainerRule::new(
-            ContainerQuery::min_width(250),
+        let rules = StyleRules::new(vec![StyleRule::new(
+            RulePredicate::container(ContainerQuery::min_width(250)),
             wide_patch,
         )]);
-        tx.set_resource(resp_child, Responsive::CONTAINER_RULES, Some(&rules));
+        tx.set_resource(resp_child, Responsive::STYLE_RULES, Some(&rules));
         tx.set_children(size_box, &[target_leaf, resp_child]);
 
         let inline_box = tx.create();

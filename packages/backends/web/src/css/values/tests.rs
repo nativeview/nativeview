@@ -259,8 +259,9 @@ fn ssr_and_state_rules_emit_font_variation_settings_and_inherit() {
     use nativeview_engine::StoreBackend;
     use nativeview_store::{ChangeSet, NodeId, NodeStore, ResolvedRow, RowPatch};
     use nativeview_tables::font_settings::{FontTag, FontVariationAxis, FontVariations};
-    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-    use nativeview_tables::tables::{Interaction, StateRules, Typography};
+    use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+    use nativeview_tables::tables::{Responsive, Typography};
     use nativeview_tables::StylePatchExt;
 
     let base_vars = FontVariations::new([
@@ -281,14 +282,14 @@ fn ssr_and_state_rules_emit_font_variation_settings_and_inherit() {
     tx.edit::<Typography>(n).font_variations(Some(&base_vars));
     tx.with_temp_resources(|scope| {
         let hover_id = scope.intern(&hover_vars);
-        let hover_rule = StateStyleRule::new(
-            InteractionState::HOVER,
+        let hover_rule = StyleRule::new(
+            RulePredicate::state(InteractionState::HOVER),
             RowPatch::new().font_variations_id(hover_id),
         );
         scope
             .tx()
-            .edit::<Interaction>(n)
-            .state_rules(Some(&StateRules::new(vec![hover_rule])));
+            .edit::<Responsive>(n)
+            .style_rules(Some(&StyleRules::new(vec![hover_rule])));
     });
     tx.commit_into(&mut changes);
 
@@ -323,8 +324,9 @@ fn ssr_emits_font_feature_settings_and_script_vertical_align_matching_core() {
     use nativeview_engine::StoreBackend;
     use nativeview_store::{ChangeSet, NodeId, NodeStore, RowPatch};
     use nativeview_tables::font_settings::{FontFeature, FontFeatures, FontTag};
-    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-    use nativeview_tables::tables::{Interaction, StateRules, TextContent, Typography, VerticalAlign};
+    use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+    use nativeview_tables::tables::{Responsive, TextContent, Typography, VerticalAlign};
     use nativeview_tables::StylePatchExt;
 
     let tabular = FontFeatures::new([FontFeature::on(FontTag::TNUM), FontFeature::on(FontTag::ZERO)]);
@@ -344,8 +346,8 @@ fn ssr_emits_font_feature_settings_and_script_vertical_align_matching_core() {
     tx.edit::<Typography>(sub).vertical_align(VerticalAlign::Sub);
     tx.edit::<TextContent>(reset).text("0");
     tx.edit::<Typography>(reset).font_features(None);
-    tx.edit::<Interaction>(reset).state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
-        InteractionState::HOVER,
+    tx.edit::<Responsive>(reset).style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+        RulePredicate::state(InteractionState::HOVER),
         RowPatch::new().vertical_align(VerticalAlign::Super),
     )])));
     tx.commit_into(&mut changes);

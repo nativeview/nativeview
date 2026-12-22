@@ -93,9 +93,7 @@ fn baseline_affects_ancestors(store: &NodeStore, b: NodeId, root: NodeId) -> boo
         let patch_self = |pv: RowPatchView<'_>| {
             pv.get_prop(NvLayout::ALIGN_SELF) == Some(NvAlignSelf::Baseline)
         };
-        responsive_rules_any(store, id, RuleLists::MediaAndContainer, patch_self)
-            || crate::scene::state_rules_of(store, id)
-                .is_some_and(|r| r.iter().any(|(_, pv)| patch_self(pv)))
+        responsive_rules_any(store, id, RuleLists::All, patch_self)
     };
     let checks_items = |id: NodeId| {
         let base = store
@@ -107,9 +105,7 @@ fn baseline_affects_ancestors(store: &NodeStore, b: NodeId, root: NodeId) -> boo
         let patch_items = |pv: RowPatchView<'_>| {
             pv.get_prop(NvLayout::ALIGN_ITEMS) == Some(NvAlignItems::Baseline)
         };
-        responsive_rules_any(store, id, RuleLists::MediaAndContainer, patch_items)
-            || crate::scene::state_rules_of(store, id)
-                .is_some_and(|r| r.iter().any(|(_, pv)| patch_items(pv)))
+        responsive_rules_any(store, id, RuleLists::All, patch_items)
     };
 
     if checks_self(b) {

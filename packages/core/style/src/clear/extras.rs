@@ -10,11 +10,11 @@ use nativeview_tables::tables::{
 
 use crate::mask::{S_BG, S_BORDER_COLOR, S_OUTLINE_COLOR, S_TEXT_COLOR};
 use crate::mask::overrides::{
-    StyleOverrideMask, OVERRIDE_CAPTURE_MODE, OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR,
-    OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_IS_GROUP, OVERRIDE_OVERFLOW_ANCHOR,
-    OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_HIT_OUTSET, OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE,
+    StyleOverrideMask, OVERRIDE_CAPTURE_MODE, OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH,
+    OVERRIDE_HIT_OUTSET, OVERRIDE_IS_GROUP, OVERRIDE_IS_PEER, OVERRIDE_OVERFLOW_ANCHOR,
+    OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS,
     OVERRIDE_SCROLL_PADDING, OVERRIDE_SCROLL_SNAP_AXIS, OVERRIDE_SCROLL_SNAP_STRICTNESS,
-    OVERRIDE_STATE_RULES, OVERRIDE_TOUCH_ACTION,
+    OVERRIDE_SELECTOR_META, OVERRIDE_STYLE_RULES, OVERRIDE_TOUCH_ACTION,
 };
 use crate::apply::extras::write_hit_outset;
 use crate::TypedStyle;
@@ -172,10 +172,10 @@ impl TypedStyle {
         let drop_group = (ov_extra & OVERRIDE_IS_GROUP == 0)
             && ex.is_some_and(|e| e.is_group.is_some())
             && next_ex.is_none_or(|n| n.is_group.is_none());
-        let drop_state = (ov_extra & OVERRIDE_STATE_RULES == 0)
-            && !self.state_rules().is_empty()
-            && next.is_none_or(|n| n.state_rules().is_empty());
-        if !(drop_cursor || drop_cap || drop_ta || drop_ho || drop_pe || drop_group || drop_state) {
+        let drop_peer = (ov_extra & OVERRIDE_IS_PEER == 0)
+            && ex.is_some_and(|e| e.is_peer.is_some())
+            && next_ex.is_none_or(|n| n.is_peer.is_none());
+        if !(drop_cursor || drop_cap || drop_ta || drop_ho || drop_pe || drop_group || drop_peer) {
             return;
         }
         let mut inter = tx.edit::<Interaction>(node);
@@ -185,7 +185,7 @@ impl TypedStyle {
         if drop_ho { inter = write_hit_outset(inter, HitOutset::ZERO); }
         if drop_pe { inter = inter.pointer_events(None); }
         if drop_group { inter = inter.is_group(false); }
-        if drop_state { inter = inter.state_rules(None); }
+        if drop_peer { inter = inter.is_peer(false); }
         let _ = inter;
     }
 
@@ -208,20 +208,20 @@ impl TypedStyle {
         let drop_show = extra.show_on.is_some()
             && next_ex.is_none_or(|n| n.show_on.is_none())
             && overrides.is_none_or(|o| !o.has_show_on());
-        let drop_rules = (ov_extra & OVERRIDE_RESPONSIVE == 0)
-            && !self.responsive_rules().is_empty()
-            && next.is_none_or(|n| n.responsive_rules().is_empty());
+        let drop_rules = (ov_extra & OVERRIDE_STYLE_RULES == 0)
+            && !self.style_rules().is_empty()
+            && next.is_none_or(|n| n.style_rules().is_empty());
         let drop_cname = extra.container_name.is_some()
             && next_ex.is_none_or(|n| n.container_name.is_none());
-        let drop_crules = (ov_extra & OVERRIDE_CONTAINER_RULES == 0)
-            && !self.container_rules().is_empty()
-            && next.is_none_or(|n| n.container_rules().is_empty());
-        if drop_show || drop_rules || drop_cname || drop_crules {
+        let drop_meta = (ov_extra & OVERRIDE_SELECTOR_META == 0)
+            && extra.selector_meta.is_some()
+            && next_ex.is_none_or(|n| n.selector_meta.is_none());
+        if drop_show || drop_rules || drop_cname || drop_meta {
             let mut row = tx.edit::<Responsive>(node);
             if drop_show { row = row.show_on_widths(0).show_on_env(0); }
-            if drop_rules { row = row.rules(None); }
+            if drop_rules { row = row.style_rules(None); }
             if drop_cname { row = row.container_name(""); }
-            if drop_crules { row = row.container_rules(None); }
+            if drop_meta { row = row.selector_meta(None); }
             let _ = row;
         }
         if let Some(ref a) = extra.anchor {

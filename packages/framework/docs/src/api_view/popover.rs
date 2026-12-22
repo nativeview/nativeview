@@ -431,9 +431,9 @@ mod tests {
 
             // Hover applies a gentle accent tint + link color without adding a border.
             let hover = chip
-                .state_rules()
+                .style_rules()
                 .iter()
-                .find(|r| r.state == InteractionState::HOVER)
+                .find(|r| r.predicate == nativeview_tables::rules::RulePredicate::state(InteractionState::HOVER))
                 .expect("chip hover rule");
             assert_eq!(
                 hover.patch.patch.get_prop(Visual::BACKGROUND).map(ColorRgba::from),
@@ -456,9 +456,9 @@ mod tests {
             assert_eq!(label.style().text_color, theme.text.primary);
             assert_eq!(label.text_decoration, Some(TextDecoration::UNDERLINE));
             let group_hover = label
-                .state_rules()
+                .style_rules()
                 .iter()
-                .find(|r| r.state == InteractionState::GROUP_HOVER)
+                .find(|r| r.predicate == nativeview_tables::rules::RulePredicate::state(InteractionState::GROUP_HOVER))
                 .expect("label group_hover rule");
             assert_eq!(
                 group_hover.patch.patch.get_prop(Typography::COLOR).map(ColorRgba::from),

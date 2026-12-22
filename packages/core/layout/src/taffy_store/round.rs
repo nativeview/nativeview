@@ -62,8 +62,9 @@ impl TaffyStoreLayout {
         let needs_resp =
             self.responsive_node_count > 0 && flags.contains(NodeStyleFlags::RESPONSIVE);
         let needs_state =
-            interaction.is_some() && flags.contains(NodeStyleFlags::HAS_STATE_BOX_PATCH);
-        if !needs_resp && !needs_state {
+            interaction.is_some() && flags.contains(NodeStyleFlags::HAS_STATE_BOX);
+        let needs_layout_rules = flags.contains(NodeStyleFlags::LAYOUT_RULES);
+        if !needs_resp && !needs_state && !needs_layout_rules {
             let mut effective =
                 EffectiveBox::from_layout(store, id, store.try_row::<NvLayout>(id), false);
             if effective.display == NvDisplay::None {
@@ -76,14 +77,14 @@ impl TaffyStoreLayout {
             container_scope: scope,
             container_records: Some(&self.container_records),
         };
-        let responsive: &dyn crate::scene::ResponsivePatches = if needs_resp {
+        let responsive: &dyn crate::scene::ResponsivePatches = if needs_resp || needs_layout_rules {
             &pass
         } else {
             &NoResponsivePatches
         };
         StyleCascade {
             responsive,
-            interaction: needs_state.then_some(interaction).flatten(),
+            interaction,
             inert: None,
         }
         .effective_box(store, id)

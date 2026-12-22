@@ -65,9 +65,7 @@ fn non_bitmask_standalone_modifiers_are_protected_on_apply_and_clear_without_det
             | OVERRIDE_CURSOR
             | OVERRIDE_CAPTURE_MODE
             | OVERRIDE_POINTER_EVENTS
-            | OVERRIDE_STATE_RULES
-            | OVERRIDE_RESPONSIVE
-            | OVERRIDE_CONTAINER_RULES,
+            | OVERRIDE_STYLE_RULES,
     );
 
     let s = TypedStyle::new()
@@ -144,7 +142,6 @@ fn non_bitmask_standalone_modifiers_are_protected_on_apply_and_clear_without_det
     assert_eq!(inter.cursor(), CursorKind::Pointer);
     assert_eq!(inter.capture_mode(), PointerCaptureMode::OnPrimaryDown);
     assert_eq!(inter.pointer_events(), Some(PointerEvents::None));
-    assert!(inter.state_rules().is_none());
     assert!(store.try_row::<Responsive>(node).is_none());
 }
 
@@ -223,7 +220,8 @@ fn apply_to_tx_with_prev_and_overrides_rewrites_newly_unmasked_fields_even_when_
 
 #[test]
 fn typed_style_named_container_apply_merge_and_clear() {
-    use nativeview_tables::container::{ContainerQuery, ContainerRules};
+    use nativeview_tables::container::ContainerQuery;
+    use nativeview_tables::rules::StyleRules;
 
     register_core_tables();
     let mut store = NodeStore::new();
@@ -251,12 +249,13 @@ fn typed_style_named_container_apply_merge_and_clear() {
     }
     let resp = store.try_row::<Responsive>(node).expect("Responsive attached");
     assert_eq!(resp.container_name(), "shell");
-    let rules = store.resource::<ContainerRules>(resp.container_rules()).expect("rules");
-    let item = rules.iter_named().next().expect("named rule");
-    assert_eq!(item.name.as_ref().map(|b| b.as_str()), Some("shell"));
+    let rules = store.resource::<StyleRules>(resp.style_rules()).expect("rules");
+    let item = rules.iter().next().expect("named rule");
+    let catom = item.predicate.containers[0].expect("container atom");
+    assert_eq!(catom.name, Some("shell"));
     assert_eq!(store.row::<Layout>(node).width(), Length::cqw(50.0));
 
-    // Clearing removes container_name and container_rules cleanly.
+    // Clearing removes container_name and style_rules cleanly.
     {
         let mut tx = store.tx();
         merged.clear_diff_from(None, &mut tx, node, None);
@@ -264,7 +263,7 @@ fn typed_style_named_container_apply_merge_and_clear() {
     }
     let resp = store.try_row::<Responsive>(node).expect("Responsive");
     assert_eq!(resp.container_name(), "");
-    assert!(resp.container_rules().is_none());
+    assert!(resp.style_rules().is_none());
 }
 
 #[test]
@@ -353,8 +352,9 @@ fn letter_spacing_and_italic_round_trip_merge_clear_and_override() {
 fn typed_style_element_anchoring_scope_fill_and_fallback_roundtrip() {
     use nativeview_style::OVERRIDE_ANCHOR;
     use nativeview_tables::container::AnchoredFallbackQuery;
+    use nativeview_tables::rules::StyleRules;
     use nativeview_tables::tables::{
-        AnchorFlags, AnchorPlacement, AnchorSizeMatch, ContainerRules, Responsive,
+        AnchorFlags, AnchorPlacement, AnchorSizeMatch, Responsive,
     };
 
     register_core_tables();
@@ -396,10 +396,10 @@ fn typed_style_element_anchoring_scope_fill_and_fallback_roundtrip() {
         resp.anchor_flags(),
         AnchorFlags::SCOPE_ALL | AnchorFlags::FLIP | AnchorFlags::SHIFT
     );
-    let crules = store.resource::<ContainerRules>(resp.container_rules()).unwrap();
+    let crules = store.resource::<StyleRules>(resp.style_rules()).unwrap();
     assert_eq!(crules.len(), 1);
     assert_eq!(
-        crules.iter().next().unwrap().0.anchored_fallback_opt(),
+        crules.iter().next().unwrap().predicate.containers[0].unwrap().query.anchored_fallback_opt(),
         Some(AnchoredFallbackQuery::FlipBlock)
     );
 

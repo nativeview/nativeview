@@ -7,14 +7,14 @@ use nativeview_backend_web::{WebBackend, write_css_border_shape, write_css_clip_
 use nativeview_engine::shape::{BoxShapeExt, Cutout};
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, ResourceId, Rgba, RowPatch, ValidatedWords};
-use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    Interaction, Layout, Position, Responsive, ResponsiveRules, StateRules, Visual,
-    register_core_tables,
+    Layout, Position, Responsive, Visual, register_core_tables,
 };
 use nativeview_tables::{
     BoxShape, BoxShapeRes, Corner, CornerSpec,
-    InteractionState, PolyVertex, ShapeCmd, StateStyleRule, pct, px,
+    InteractionState, PolyVertex, ShapeCmd, pct, px,
 };
 
 fn with_view<R>(shape: BoxShape, f: impl FnOnce(nativeview_tables::BoxShapeView<'_>) -> R) -> R {
@@ -56,9 +56,9 @@ fn hover(tx: &mut nativeview_store::Transaction<'_>, node: NodeId, build: impl F
     tx.with_temp_resources(|scope| {
         let mut patch = RowPatch::new();
         build(scope, &mut patch);
-        scope.tx().edit::<Interaction>(node).state_rules(Some(&StateRules(
-            vec![StateStyleRule { state: InteractionState::HOVER, patch }].into(),
-        )));
+        scope.tx().edit::<Responsive>(node).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::state(InteractionState::HOVER, patch),
+        ])));
     });
 }
 
@@ -202,15 +202,15 @@ fn state_and_responsive_patches_recolor_custom_borders_via_the_variable() {
     let blue = Rgba::rgb(59, 130, 246);
     let css = ssr_css(|tx| {
         let n = shaped(tx, BoxShape::scoop(12.0), Some(Rgba::rgb(220, 38, 38)));
-        hover(tx, n, |_, p| {
-            p.set(Visual::BORDER_COLOR, blue);
-            p.set(Visual::BORDER_WIDTH, 3.0);
-        });
+        let mut hover_patch = RowPatch::new();
+        hover_patch.set(Visual::BORDER_COLOR, blue);
+        hover_patch.set(Visual::BORDER_WIDTH, 3.0);
         let mut wide = RowPatch::new();
         wide.set(Visual::BORDER_COLOR, Rgba::rgb(16, 185, 129));
-        let _ = tx.edit::<Responsive>(n).rules(Some(&ResponsiveRules(
-            vec![ResponsiveRule::new(MediaQuery::min_width(960), wide)].into(),
-        )));
+        let _ = tx.edit::<Responsive>(n).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::state(InteractionState::HOVER, hover_patch),
+            StyleRule::media(MediaQuery::min_width(960), wide),
+        ])));
         vec![n]
     });
     let hover_decls = rule_after(&css, ":hover");

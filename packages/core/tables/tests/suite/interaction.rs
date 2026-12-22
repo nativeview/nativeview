@@ -4,29 +4,29 @@ use std::mem::{align_of, size_of};
 
 use nativeview_abi::ColorRgba;
 use nativeview_tables::interaction::{
-    visit_state_rules_in_cascade, CursorKind, InteractionState, StateStyleRule,
+    visit_state_style_rules_in_cascade, CursorKind, InteractionState,
 };
 use nativeview_tables::tables::Interaction;
-use nativeview_tables::tables::{Display, Layout, StateRules, StateRulesView, Visual};
+use nativeview_tables::tables::{Display, Layout, StyleRule, StyleRules, StyleRulesView, Visual};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_store::{FlatResource, Length, Rgba, ValidatedWords};
 
-/// Every patch `visit_state_rules_in_cascade` yields for `state`, merged in visit order (later
+/// Every patch `visit_state_style_rules_in_cascade` yields for `state`, merged in visit order (later
 /// patches win), so assertions read the cascade's own output.
-fn cascaded(rules: StateRulesView<'_>, state: InteractionState) -> RowPatch {
+fn cascaded(rules: StyleRulesView<'_>, state: InteractionState) -> RowPatch {
     let mut merged = RowPatch::new();
-    visit_state_rules_in_cascade(rules, state, |p| merged.merge_view(p));
+    visit_state_style_rules_in_cascade(rules, state, |p| merged.merge_view(p));
     merged
 }
 
-fn flat(rules: &[StateStyleRule]) -> Vec<u32> {
+fn flat(rules: &[StyleRule]) -> Vec<u32> {
     let mut words = Vec::new();
-    assert!(StateRules::new(rules.to_vec()).write_words(&mut words));
+    assert!(StyleRules::new(rules.to_vec()).write_words(&mut words));
     words
 }
 
-fn view(words: &[u32]) -> StateRulesView<'_> {
-    StateRules::view(ValidatedWords::try_new(words).expect("valid StateRules"))
+fn view(words: &[u32]) -> StyleRulesView<'_> {
+    StyleRules::view(ValidatedWords::try_new(words).expect("valid StyleRules"))
 }
 
 #[test]
@@ -158,36 +158,36 @@ fn unified_row_patch_resolves_cascade_priority_compounds_and_large_rule_lists() 
 
     // Deliberately registered in reverse priority order to prove cascade priority wins over order.
     let rules = [
-        StateStyleRule::new(
+        StyleRule::state(
             InteractionState::DISABLED,
             RowPatch::new()
                 .bg(ColorRgba::rgb(100, 100, 100))
                 .opacity(0.4)
                 .cursor(CursorKind::NotAllowed),
         ),
-        StateStyleRule::new(
+        StyleRule::state(
             InteractionState::ACTIVE,
             RowPatch::new()
                 .bg(ColorRgba::rgb(30, 64, 175))
                 .cursor(CursorKind::Grabbing),
         ),
-        StateStyleRule::new(
+        StyleRule::state(
             InteractionState::HOVER | InteractionState::FOCUS_VISIBLE,
             RowPatch::new()
                 .bg(ColorRgba::rgb(14, 165, 233))
                 .border(3.0, ColorRgba::rgb(250, 204, 21)),
         ),
-        StateStyleRule::new(
+        StyleRule::state(
             InteractionState::FOCUS_VISIBLE,
             RowPatch::new()
                 .bg(ColorRgba::rgb(56, 189, 248))
                 .border(2.0, ColorRgba::rgb(56, 189, 248)),
         ),
-        StateStyleRule::new(
+        StyleRule::state(
             InteractionState::FOCUS,
             RowPatch::new().border_color(ColorRgba::rgb(99, 102, 241)),
         ),
-        StateStyleRule::new(
+        StyleRule::state(
             InteractionState::HOVER,
             RowPatch::new()
                 .bg(ColorRgba::rgb(59, 130, 246))
@@ -241,7 +241,7 @@ fn unified_row_patch_resolves_cascade_priority_compounds_and_large_rule_lists() 
     assert_eq!(cursor(&dis), Some(CursorKind::NotAllowed));
 
     // Layout fields cascade through the same visit.
-    let layout_rules = [StateStyleRule::new(
+    let layout_rules = [StyleRule::state(
         InteractionState::HOVER,
         RowPatch::new().gap(12.0).padding(8.0).opacity(0.9),
     )];
@@ -253,7 +253,7 @@ fn unified_row_patch_resolves_cascade_priority_compounds_and_large_rule_lists() 
     // >16 rules exercises the Vec fallback path and preserves tie-break declaration order.
     let mut many = Vec::new();
     for i in 0..20u8 {
-        many.push(StateStyleRule::new(
+        many.push(StyleRule::state(
             InteractionState::HOVER,
             RowPatch::new().bg(ColorRgba::rgb(i, i, i)),
         ));
@@ -267,13 +267,13 @@ fn typography_text_decoration_and_font_style_cascade_in_state_rules() {
     use nativeview_tables::tables::{FontStyle, TextDecoration, Typography};
 
     let rules = [
-        StateStyleRule::new(
+        StyleRule::state(
             InteractionState::HOVER,
             RowPatch::new()
                 .text_decoration(TextDecoration::UNDERLINE)
                 .font_style(FontStyle::Italic),
         ),
-        StateStyleRule::new(
+        StyleRule::state(
             InteractionState::ACTIVE,
             RowPatch::new().text_decoration(TextDecoration::EMPTY),
         ),

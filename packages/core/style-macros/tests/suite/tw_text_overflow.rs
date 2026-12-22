@@ -58,10 +58,14 @@ fn truncate_is_a_one_line_ellipsis_clamp() {
 #[test]
 fn clamp_mode_and_tokens_travel_in_patches() {
     let s = resolve(tw!("line-clamp-2 md:line-clamp-4 hover:text-clip hover:text-overflow-[…_more]"));
-    assert_eq!(s.responsive_rules().len(), 1);
-    assert_eq!(s.state_rules().len(), 1);
+    let rules = s.style_rules();
+    assert_eq!(rules.len(), 2);
+    let hover = rules
+        .iter()
+        .find(|r| r.predicate.state.self_mask == nativeview_tables::interaction::InteractionState::HOVER)
+        .expect("hover rule");
     assert_eq!(
-        s.state_rules()[0].patch.text_overflow_token.as_deref(),
+        hover.patch.text_overflow_token.as_deref(),
         Some("… more")
     );
 }

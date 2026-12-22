@@ -195,6 +195,7 @@ impl DryRunScratch {
             self.style_flags[idx] = flags;
             self.responsive_node_count += u32::from(
                 flags.contains(NodeStyleFlags::RESPONSIVE)
+                    || flags.contains(NodeStyleFlags::LAYOUT_RULES)
                     || flags.contains(NodeStyleFlags::HAS_CQ_UNIT)
                     || flags.contains(NodeStyleFlags::HAS_VP_UNIT),
             );
@@ -249,7 +250,7 @@ impl DryRunScratch {
             self.has_responsive_typo[..cap].fill(false);
             for &id in &self.resp_order {
                 let idx = id.index();
-                if store.has::<Responsive>(id) {
+                if self.style_flags[idx].contains(NodeStyleFlags::LAYOUT_RULES) {
                     let slot = self.resp_memo_len;
                     self.resp_memo_len += 1;
                     self.resp_memo_slot[idx] = RespMemoSlot::new(slot);

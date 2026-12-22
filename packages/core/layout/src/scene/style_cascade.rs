@@ -10,21 +10,19 @@ use nativeview_store::{
     FlatResource, Length, NodeId, NodeStore, NvTable, Prop, ResProp, ResourceId, RowPatchView,
     ScalarField,
 };
-#[cfg(feature = "taffy")]
-use nativeview_store::Word;
-use nativeview_tables::interaction::{InteractionState, visit_state_rules_in_cascade};
-pub(crate) use nativeview_tables::interaction::state_rules_of;
+use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::media::{ConditionalTier, cascade_display};
 use nativeview_engine::semantics::SemanticStyleOracle;
 use nativeview_tables::tables::list_marker::{is_list_marker, resolve_inherited_list_style};
 use nativeview_tables::tables::ListStylePosition;
 use nativeview_tables::tables::{
-    Accessibility, AriaTriState, ContainerType, Direction, Display, Interaction, Isolation, Layout,
+    ContainerType, Direction, Display, Interaction, Isolation, Layout,
     LayoutRef, Overflow, Position, Scroll, Transform as TransformTable,
     Visibility, Visual, is_closed_overlay,
 };
 use nativeview_tables::transform::Transform2D;
 
+use crate::responsive::eval::resolve_effective_state;
 use crate::scene::OverlayState;
 
 pub use super::cascade_support::{NoResponsivePatches, ResponsivePatches, state_rules_patch_box};
@@ -32,8 +30,6 @@ pub(crate) use super::cascade_support::{
     OverlayBoxLayout, StackingStyle, state_rules_patch_direction,
     state_rules_touch_layout, transform_from_words, transform_of_row,
 };
-#[cfg(feature = "taffy")]
-pub(crate) use super::cascade_support::state_rules_patch_transform;
 
 /// `base -> @media -> @container -> state` for one scene. `Copy`, zero allocations; generic over
 /// the responsive source so scenes dispatch statically (`dyn` only where a source is erased).
@@ -107,8 +103,8 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         style
     }
 
-    /// Visits every patch overriding `id`'s base rows in cascade order; `tier` is `None` for
-    /// state rules.
+    /// Visits every active unified `StyleRules` patch overriding `id`'s base rows in deterministic
+    /// `(layer_rank, sub_order, decl_order)` cascade order.
     #[inline]
     pub fn visit<'s>(
         &self,
@@ -117,25 +113,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         mut f: impl FnMut(Option<ConditionalTier>, RowPatchView<'s>),
     ) {
         self.responsive
-            .visit_responsive_patches(store, id, &mut |tier, pv| f(Some(tier), pv));
-        self.visit_state(store, id, |pv| f(None, pv));
-    }
-
-    /// Visits `id`'s active state-rule patches (the cascade's last tier). The `StateRules` row is
-    /// checked before the O(chain) pseudo-state / semantic / group lookup.
-    #[inline]
-    fn visit_state<'s>(&self, store: &'s NodeStore, id: NodeId, f: impl FnMut(RowPatchView<'s>)) {
-        let Some(rules) = state_rules_of(store, id) else {
-            return;
-        };
-        let needed = rules.referenced_states();
-        if needed.is_empty() {
-            return;
-        }
-        let state = resolve_effective_state(store, id, self.interaction, needed);
-        if !state.is_empty() {
-            visit_state_rules_in_cascade(rules, state, f);
-        }
+            .visit_style_rules(store, id, self.interaction, &mut f);
     }
 
     /// Resolves the complete active [`InteractionState`] for `id` (live tracker states +
@@ -146,9 +124,9 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
     }
 
     /// `id`'s effective box: hidden input / closed overlay / failing `show_on` -> `none`; base
-    /// row; `@media` / `@container` patches (under the `contents` rule of [`cascade_display`]);
-    /// active state-rule patches. The one definition layout (Taffy, Yoga), top-layer hoisting,
-    /// paint, stacking, hit-testing, semantics, focus and accessibility share.
+    /// row; all matching `StyleRules` patches (under the `contents` rule of [`cascade_display`]).
+    /// The one definition layout (Taffy, Yoga), top-layer hoisting, paint, stacking, hit-testing,
+    /// semantics, focus and accessibility share.
     #[inline]
     pub fn effective_box(&self, store: &NodeStore, id: NodeId) -> EffectiveBox {
         self.fold_box(store, id, |_, _| {})
@@ -172,20 +150,17 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
             return effective;
         }
         self.responsive
-            .visit_responsive_patches(store, id, &mut |tier, pv| {
-                effective.apply(store, id, Some(tier), pv);
-                also(Some(tier), pv);
+            .visit_style_rules(store, id, self.interaction, &mut |tier, pv| {
+                effective.apply(store, id, tier, pv);
+                also(tier, pv);
             });
-        self.fold_state(store, id, effective, |pv| also(None, pv))
+        if effective.display == Display::None {
+            effective.container_type = ContainerType::Normal;
+        }
+        effective
     }
 
-    #[cfg(feature = "taffy")]
-    #[inline]
-    pub(crate) fn apply_state(&self, store: &NodeStore, id: NodeId, base: EffectiveBox) -> EffectiveBox {
-        self.fold_state(store, id, base, |_| {})
-    }
-
-    /// Effective `Transform2D` merged word-by-word across `base -> @media -> @container -> state`.
+    /// Effective `Transform2D` merged word-by-word across all matching `StyleRules`.
     pub(crate) fn effective_transform(&self, store: &NodeStore, id: NodeId) -> Option<Transform2D> {
         if self.is_display_contents(store, id) {
             return None;
@@ -206,58 +181,6 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         } else {
             transform_of_row(store, id)
         }
-    }
-
-    /// Merges active `StateRules` `Transform` words onto `base_words` (or the base store row when
-    /// `None`) and returns whether the resulting transform is non-identity.
-    #[cfg(feature = "taffy")]
-    #[inline]
-    pub(crate) fn resolve_state_transform_words(
-        &self,
-        store: &NodeStore,
-        id: NodeId,
-        base_words: Option<&[Word; nativeview_tables::tables::TRANSFORM_WORDS]>,
-        base_has_tf: bool,
-    ) -> bool {
-        let mut tf_words = [0u32; nativeview_tables::tables::TRANSFORM_WORDS];
-        let mut patched = false;
-        self.visit_state(store, id, |pv| {
-            if pv.has_table::<TransformTable>() {
-                if !patched {
-                    match base_words {
-                        Some(w) => tf_words = *w,
-                        None => store.copy_row_words::<TransformTable>(id, &mut tf_words),
-                    }
-                    patched = true;
-                }
-                pv.apply_table::<TransformTable>(&mut tf_words);
-            }
-        });
-        if patched {
-            transform_from_words(store, &tf_words).is_some()
-        } else {
-            base_has_tf
-        }
-    }
-
-    #[inline]
-    fn fold_state<'s>(
-        &self,
-        store: &'s NodeStore,
-        id: NodeId,
-        mut base: EffectiveBox,
-        mut also: impl FnMut(RowPatchView<'s>),
-    ) -> EffectiveBox {
-        if !base.forced_hidden {
-            self.visit_state(store, id, |pv| {
-                base.apply(store, id, None, pv);
-                also(pv);
-            });
-        }
-        if base.display == Display::None {
-            base.container_type = ContainerType::Normal;
-        }
-        base
     }
 
     /// The last cascaded override of `prop` on `id` (`None` = the base row value stands),
@@ -565,78 +488,4 @@ impl EffectiveBox {
         !matches!(self.display, Display::None | Display::Contents)
             && matches!(self.position, Position::Absolute | Position::Fixed)
     }
-}
-
-/// Reads semantic UI states from `Accessibility` (and `Interaction::disabled`) for `id`.
-#[inline]
-fn semantic_state_of(store: &NodeStore, id: NodeId) -> InteractionState {
-    let mut s = InteractionState::NONE;
-    if let Some(a11y) = store.try_row::<Accessibility>(id) {
-        match a11y.checked() {
-            Some(AriaTriState::True) => s |= InteractionState::CHECKED,
-            Some(AriaTriState::Mixed) => s |= InteractionState::INDETERMINATE,
-            _ => {}
-        }
-        if a11y.selected() == Some(AriaTriState::True) {
-            s |= InteractionState::SELECTED;
-        }
-        if a11y.expanded() == Some(AriaTriState::True) {
-            s |= InteractionState::OPEN;
-        }
-        if a11y.invalid() {
-            s |= InteractionState::INVALID;
-        }
-        if a11y.read_only() {
-            s |= InteractionState::READ_ONLY;
-        }
-    }
-    if store.try_row::<Interaction>(id).is_some_and(|i| i.disabled()) {
-        s |= InteractionState::DISABLED;
-    }
-    s
-}
-
-/// Resolves live + semantic + nearest-`.group` ancestor [`InteractionState`] for `id`, touching
-/// `Accessibility` and parent chains only when `needed` actually references those bits (0-alloc).
-#[inline]
-pub(crate) fn resolve_effective_state(
-    store: &NodeStore,
-    id: NodeId,
-    interaction: Option<&InteractionTracker>,
-    needed: InteractionState,
-) -> InteractionState {
-    let mut state = interaction.map_or(InteractionState::NONE, |t| t.state(id));
-    if needed.has_semantic() || needed.contains(InteractionState::DISABLED) {
-        state |= semantic_state_of(store, id);
-    }
-    if needed.has_group() {
-        let mut cur = store.parent(id).filter(|&p| p != id);
-        for _ in 0..crate::MAX_TREE_DEPTH {
-            let Some(anc) = cur else {
-                break;
-            };
-            if store
-                .try_row::<Interaction>(anc)
-                .is_some_and(|i| i.is_group())
-            {
-                let mut g_state = interaction.map_or(InteractionState::NONE, |t| t.state(anc));
-                if store
-                    .try_row::<Accessibility>(anc)
-                    .is_some_and(|a| a.expanded() == Some(AriaTriState::True))
-                {
-                    g_state |= InteractionState::OPEN;
-                }
-                if store
-                    .try_row::<Interaction>(anc)
-                    .is_some_and(|i| i.disabled())
-                {
-                    g_state |= InteractionState::DISABLED;
-                }
-                state |= InteractionState::from_group_ancestor(g_state);
-                break;
-            }
-            cur = store.parent(anc).filter(|&p| p != anc);
-        }
-    }
-    state
 }

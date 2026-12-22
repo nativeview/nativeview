@@ -233,8 +233,8 @@ impl StoreLayoutEngine for CountingLayoutEngine {
     fn reset(&mut self) { self.inner.reset(); }
     fn set_media_env(&mut self, env: MediaEnv) -> bool { self.inner.set_media_env(env) }
     fn media_env(&self) -> MediaEnv { self.inner.media_env() }
-    fn visit_responsive_patches<'a>(&self, store: &'a NodeStore, id: NodeId, f: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>)) {
-        self.inner.visit_responsive_patches(store, id, f);
+    fn visit_style_rules<'a>(&self, store: &'a NodeStore, id: NodeId, interaction: Option<&InteractionTracker>, f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>)) {
+        self.inner.visit_style_rules(store, id, interaction, f);
     }
     fn is_show_on_hidden(&self, store: &NodeStore, id: NodeId) -> bool { self.inner.is_show_on_hidden(store, id) }
     fn responsive_epoch(&self) -> u64 { self.inner.responsive_epoch() }

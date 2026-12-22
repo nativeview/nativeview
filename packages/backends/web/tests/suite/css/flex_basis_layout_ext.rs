@@ -367,9 +367,10 @@ fn directional_padding_sub_millipixel_and_negative_non_point_lengths_emit_valid_
 #[test]
 fn stylesheet_composed_hpad_preserves_base_and_patches_while_keeping_simple_nodes_lean() {
     use nativeview_store::RowPatch;
-    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
-    use nativeview_tables::tables::{Interaction, Responsive, ResponsiveRules, StateRules};
+    use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::media::MediaQuery;
+    use nativeview_tables::rules::{StyleRule, StyleRules};
+    use nativeview_tables::tables::Responsive;
 
     let mut web = web();
     let mut store = NodeStore::new();
@@ -379,8 +380,8 @@ fn stylesheet_composed_hpad_preserves_base_and_patches_while_keeping_simple_node
         tx.edit::<Layout>(simple).padding_left(Length::points(12.0));
         let mut hover_pad = RowPatch::new();
         hover_pad.set(Layout::PADDING_LEFT, Length::points(20.0));
-        tx.edit::<Interaction>(simple).state_rules(Some(&StateRules::new(vec![
-            StateStyleRule::new(InteractionState::HOVER, hover_pad),
+        tx.edit::<Responsive>(simple).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::state(InteractionState::HOVER, hover_pad),
         ])));
 
         // Case (a): base logical padding + @media patch setting PADDING_PHYS_LEFT only.
@@ -391,7 +392,7 @@ fn stylesheet_composed_hpad_preserves_base_and_patches_while_keeping_simple_node
             .padding_inline_logical(true);
         let mut patch_a = RowPatch::new();
         patch_a.set(Layout::PADDING_PHYS_LEFT, 59.0);
-        tx.edit::<Responsive>(case_a).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule::new(
+        tx.edit::<Responsive>(case_a).style_rules(Some(&StyleRules::new(vec![StyleRule::media(
             MediaQuery::min_width(600),
             patch_a,
         )])));
@@ -403,7 +404,7 @@ fn stylesheet_composed_hpad_preserves_base_and_patches_while_keeping_simple_node
             .padding_phys_left(59.0);
         let mut patch_b = RowPatch::new();
         patch_b.set(Layout::PADDING_PHYS_LEFT, 0.0);
-        tx.edit::<Responsive>(case_b).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule::new(
+        tx.edit::<Responsive>(case_b).style_rules(Some(&StyleRules::new(vec![StyleRule::media(
             MediaQuery::min_width(600),
             patch_b,
         )])));
@@ -415,7 +416,7 @@ fn stylesheet_composed_hpad_preserves_base_and_patches_while_keeping_simple_node
             .padding_phys_left(59.0);
         let mut patch_c = RowPatch::new();
         patch_c.set(Layout::PADDING_LEFT, Length::points(24.0));
-        tx.edit::<Responsive>(case_c).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule::new(
+        tx.edit::<Responsive>(case_c).style_rules(Some(&StyleRules::new(vec![StyleRule::media(
             MediaQuery::min_width(600),
             patch_c,
         )])));
@@ -429,7 +430,7 @@ fn stylesheet_composed_hpad_preserves_base_and_patches_while_keeping_simple_node
         patch_d
             .set(Layout::PADDING_INLINE_LOGICAL, true)
             .set(Layout::PADDING_LEFT, Length::points(20.0));
-        tx.edit::<Responsive>(case_d).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule::new(
+        tx.edit::<Responsive>(case_d).style_rules(Some(&StyleRules::new(vec![StyleRule::media(
             MediaQuery::min_width(600),
             patch_d,
         )])));
@@ -462,8 +463,9 @@ fn stylesheet_composed_hpad_preserves_base_and_patches_while_keeping_simple_node
 
 #[test]
 fn style_patch_ext_single_side_padding_stays_lean_for_physical_and_composes_for_logical() {
-    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
-    use nativeview_tables::tables::{AlignSelf, Responsive, ResponsiveRules};
+    use nativeview_tables::media::MediaQuery;
+    use nativeview_tables::rules::{StyleRule, StyleRules};
+    use nativeview_tables::tables::{AlignSelf, Responsive};
     use nativeview_tables::{RowPatch, StylePatchExt};
 
     let mut web = web();
@@ -475,12 +477,12 @@ fn style_patch_ext_single_side_padding_stays_lean_for_physical_and_composes_for_
             .padding_top(Length::points(32.0))
             .padding_left(Length::points(40.0))
             .padding_right(Length::points(40.0));
-        tx.edit::<Responsive>(phys).rules(Some(&ResponsiveRules::new(vec![
-            ResponsiveRule::new(
+        tx.edit::<Responsive>(phys).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::media(
                 MediaQuery::max_width(959),
                 RowPatch::new().padding_bottom(24.0).padding_x(20.0).align_self(AlignSelf::Center),
             ),
-            ResponsiveRule::new(
+            StyleRule::media(
                 MediaQuery::max_width(599),
                 RowPatch::new().padding_left(12.0),
             ),
@@ -491,8 +493,8 @@ fn style_patch_ext_single_side_padding_stays_lean_for_physical_and_composes_for_
         tx.edit::<Layout>(logical)
             .padding_left(Length::points(24.0))
             .padding_inline_logical(true);
-        tx.edit::<Responsive>(logical).rules(Some(&ResponsiveRules::new(vec![
-            ResponsiveRule::new(MediaQuery::max_width(959), RowPatch::new().padding_x(12.0)),
+        tx.edit::<Responsive>(logical).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::media(MediaQuery::max_width(959), RowPatch::new().padding_x(12.0)),
         ])));
 
         tx.set_children(NodeId::ROOT, &[phys, logical]);

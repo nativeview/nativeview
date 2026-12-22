@@ -38,8 +38,8 @@ fn p1_3_skia_retained_state_rules_visibility_overflow_position_and_display() {
         tx.edit::<Interaction>(vis_parent).listeners(EventSet::one(InteractionEvent::Press));
         tx.set_resource(
             vis_parent,
-            Interaction::STATE_RULES,
-            Some(&StateRules(vec![StateStyleRule::new(InteractionState::HOVER, hide_patch)].into())),
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::state(InteractionState::HOVER, hide_patch)])),
         );
         let vis_child = tx.create();
         tx.edit::<Layout>(vis_child)
@@ -65,8 +65,8 @@ fn p1_3_skia_retained_state_rules_visibility_overflow_position_and_display() {
         tx.edit::<Interaction>(ov_box).listeners(EventSet::one(InteractionEvent::Press));
         tx.set_resource(
             ov_box,
-            Interaction::STATE_RULES,
-            Some(&StateRules(vec![StateStyleRule::new(InteractionState::HOVER, clip_patch)].into())),
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::state(InteractionState::HOVER, clip_patch)])),
         );
         let ov_child = tx.create();
         tx.edit::<Layout>(ov_child)
@@ -96,8 +96,8 @@ fn p1_3_skia_retained_state_rules_visibility_overflow_position_and_display() {
         tx.edit::<Interaction>(pos_first).listeners(EventSet::one(InteractionEvent::Press));
         tx.set_resource(
             pos_first,
-            Interaction::STATE_RULES,
-            Some(&StateRules(vec![StateStyleRule::new(InteractionState::HOVER, rel_patch)].into())),
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::state(InteractionState::HOVER, rel_patch)])),
         );
         let pos_second = tx.create();
         tx.edit::<Layout>(pos_second)
@@ -123,8 +123,8 @@ fn p1_3_skia_retained_state_rules_visibility_overflow_position_and_display() {
         tx.edit::<Interaction>(disp_box).listeners(EventSet::one(InteractionEvent::Press));
         tx.set_resource(
             disp_box,
-            Interaction::STATE_RULES,
-            Some(&StateRules(vec![StateStyleRule::new(InteractionState::HOVER, flex_patch)].into())),
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::state(InteractionState::HOVER, flex_patch)])),
         );
         let disp_first = tx.create();
         tx.edit::<Layout>(disp_first)

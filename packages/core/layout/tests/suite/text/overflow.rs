@@ -316,8 +316,9 @@ fn resizing_between_widths_allocates_nothing_once_warm() {
 fn responsive_text_overflow_token_and_semantic_color_patch_update_live() {
     use nativeview_abi::{ColorRgba, SemanticColor};
     use nativeview_store::{Rgba, RowPatch, SEMANTIC_COLOR_COUNT, TextRes};
-    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
-    use nativeview_tables::tables::{Responsive, ResponsiveRules, Visual};
+    use nativeview_tables::media::MediaQuery;
+    use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+    use nativeview_tables::tables::{Responsive, Visual};
     use nativeview_tables::StylePatchExt;
 
     let mut light = [ColorRgba::TRANSPARENT; SEMANTIC_COLOR_COUNT];
@@ -338,11 +339,8 @@ fn responsive_text_overflow_token_and_semantic_color_patch_update_live() {
                 .text_overflow_token_id(tok_id)
                 .bind_bg_semantic(SemanticColor::Primary, Some(0.5))
                 .bind_color_semantic(SemanticColor::Muted, None);
-            scope.tx().edit::<Responsive>(n).rules(Some(&ResponsiveRules::new(vec![
-                ResponsiveRule {
-                    query: MediaQuery::min_width(500),
-                    patch: p,
-                },
+            scope.tx().edit::<Responsive>(n).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::new(RulePredicate::media(MediaQuery::min_width(500)), p),
             ])));
         });
     });
@@ -399,8 +397,9 @@ fn responsive_text_overflow_token_and_semantic_color_patch_update_live() {
 fn inline_span_responsive_semantic_bg_and_ancestor_responsive_semantic_text_update_on_palette_flip() {
     use nativeview_abi::{ColorRgba, SemanticColor};
     use nativeview_store::{Rgba, RowPatch, SEMANTIC_COLOR_COUNT};
-    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
-    use nativeview_tables::tables::{Responsive, ResponsiveRules};
+    use nativeview_tables::media::MediaQuery;
+    use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+    use nativeview_tables::tables::Responsive;
     use nativeview_tables::StylePatchExt;
 
     let mut light = [ColorRgba::TRANSPARENT; SEMANTIC_COLOR_COUNT];
@@ -424,10 +423,10 @@ fn inline_span_responsive_semantic_bg_and_ancestor_responsive_semantic_text_upda
         let span = tx.create();
         tx.edit::<TextContent>(span).text("Badge");
         let span_patch = RowPatch::new().bind_bg_semantic(SemanticColor::Primary, None);
-        tx.edit::<Responsive>(span).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::min_width(500),
-            patch: span_patch,
-        }])));
+        tx.edit::<Responsive>(span).style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(MediaQuery::min_width(500)),
+            span_patch,
+        )])));
         tx.set_children(para, &[span]);
 
         // Case 2 (Blocker 3): Box ancestor carrying `md:text-muted`, with a plain leaf Text child
@@ -435,10 +434,10 @@ fn inline_span_responsive_semantic_bg_and_ancestor_responsive_semantic_text_upda
         let resp_box = tx.create();
         tx.edit::<Layout>(resp_box).width(Length::points(200.0));
         let anc_patch = RowPatch::new().bind_color_semantic(SemanticColor::Muted, None);
-        tx.edit::<Responsive>(resp_box).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::min_width(500),
-            patch: anc_patch,
-        }])));
+        tx.edit::<Responsive>(resp_box).style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(MediaQuery::min_width(500)),
+            anc_patch,
+        )])));
         let leaf = tx.create();
         tx.edit::<TextContent>(leaf).text("Inherited leaf");
         tx.set_children(resp_box, &[leaf]);

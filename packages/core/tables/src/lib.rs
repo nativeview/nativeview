@@ -103,8 +103,7 @@ pub use style_layers::{
 };
 pub use container::{
     CONTAINER_FLAG_HAS_MAX_HEIGHT, CONTAINER_FLAG_HAS_MAX_WIDTH, CONTAINER_FLAG_HAS_MIN_HEIGHT,
-    CONTAINER_FLAG_HAS_MIN_WIDTH, ContainerEnv, ContainerQuery, ContainerRule, ContainerRules,
-    ContainerRulesIter, ContainerRulesView,
+    CONTAINER_FLAG_HAS_MIN_WIDTH, ContainerEnv, ContainerQuery,
 };
 pub use font_settings::{
     Axes, Features, FontFeature, FontFeatures, FontFeaturesView, FontNumeric,
@@ -114,8 +113,8 @@ pub use font_settings::{
 pub use tables::AnimationPreset;
 pub use wide_color::{f16_to_f32, f32_to_f16, ColorSpace, WideColor};
 pub use interaction::{
-    resolve_focus_visible, visit_state_rules_in_cascade, CursorKind, FocusModality,
-    InteractionState, StateStyleRule,
+    node_selectors_of, resolve_focus_visible, style_rules_of, visit_state_style_rules_in_cascade,
+    CursorKind, FocusModality, InteractionState,
 };
 pub use layout_ext::{
     compute_sticky_offset, GridItemPlacement, GridLayout, GridLine, GridSingleTrack, GridTrack,
@@ -124,7 +123,7 @@ pub use layout_ext::{
 };
 pub use media::{
     ColorScheme, MediaContrast, MediaContrastPref, MediaEnv, MediaOrientation, MediaPointer,
-    MediaQuery, ResponsiveRule, MEDIA_FLAG_FORCED_COLORS_VAL, MEDIA_FLAG_HAS_FORCED_COLORS,
+    MediaQuery, MEDIA_FLAG_FORCED_COLORS_VAL, MEDIA_FLAG_HAS_FORCED_COLORS,
     MEDIA_FLAG_HAS_MAX_WIDTH, MEDIA_FLAG_HAS_MIN_WIDTH, MEDIA_FLAG_HAS_REDUCED_MOTION,
     MEDIA_FLAG_NOT_PRINT, MEDIA_FLAG_PRINT, MEDIA_FLAG_REDUCED_MOTION_VAL,
 };

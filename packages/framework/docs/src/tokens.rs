@@ -307,9 +307,9 @@ mod tests {
 
             let style = control(&theme, ColorRgba::TRANSPARENT);
             let hover_rule = style
-                .state_rules()
+                .style_rules()
                 .iter()
-                .find(|r| r.state == InteractionState::HOVER)
+                .find(|r| r.predicate == nativeview_tables::rules::RulePredicate::state(InteractionState::HOVER))
                 .expect("control hover rule");
             let hover_bg = hover_rule.patch.patch.get_prop(Visual::BACKGROUND).expect("hover bg");
             assert_eq!(
@@ -357,9 +357,9 @@ mod tests {
             let style = control(&theme, theme.status.accent.solid);
             for state in [InteractionState::HOVER, InteractionState::ACTIVE] {
                 let rule = style
-                    .state_rules()
+                    .style_rules()
                     .iter()
-                    .find(|r| r.state == state)
+                    .find(|r| r.predicate == nativeview_tables::rules::RulePredicate::state(state))
                     .expect("control state rule");
                 assert!(
                     rule.patch.patch.get_prop(Typography::COLOR).is_none(),

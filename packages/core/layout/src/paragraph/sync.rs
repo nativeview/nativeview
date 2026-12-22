@@ -4,8 +4,9 @@
 use nativeview_abi::{NodeId, NV_PARAGRAPH_NONE};
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{ChangeSet, NodeStore, NvTable, ResourceId};
-use nativeview_tables::container::ContainerRules;
-use nativeview_tables::tables::{Interaction, Responsive, ResponsiveRules, StateRules, Typography};
+use nativeview_tables::interaction::style_rules_of;
+use nativeview_tables::rules::RuleSummaryMask;
+use nativeview_tables::tables::{Responsive, Typography};
 use nativeview_tables::tables::list_marker::is_counted_list_item;
 
 use crate::measure::ResolvedTextStyle;
@@ -319,11 +320,13 @@ impl ParagraphStore {
                     && (changes.resources_defined.contains(&rid)
                         || changes.resources_released.contains(&rid))
             };
-            store.for_each_owner_referencing_resources(Typography::slot(), res_changed, |id| {
-                if store.is_live(id) {
-                    self.subtree_stack.push(id);
-                }
-            });
+            for slot in [Typography::slot(), Responsive::slot()] {
+                store.for_each_owner_referencing_resources(slot, res_changed, |id| {
+                    if store.is_live(id) {
+                        self.subtree_stack.push(id);
+                    }
+                });
+            }
             self.invalidate_subtrees(store, base, push_list);
         }
 
@@ -340,31 +343,9 @@ impl ParagraphStore {
                 if !store.is_live(id) {
                     continue;
                 }
-                let Some(resp) = store.try_row::<Responsive>(id) else {
-                    continue;
-                };
-                let has_sem = (!resp.rules().is_none()
-                    && store
-                        .resource::<ResponsiveRules>(resp.rules())
-                        .is_some_and(|r| r.iter().any(|(_, pv)| pv.has_semantic_colors())))
-                    || (!resp.container_rules().is_none()
-                        && store
-                            .resource::<ContainerRules>(resp.container_rules())
-                            .is_some_and(|r| r.iter().any(|(_, pv)| pv.has_semantic_colors())));
-                if has_sem {
-                    self.subtree_stack.push(id);
-                }
-            }
-            for &id in store.row_owners::<Interaction>() {
-                if !store.is_live(id) {
-                    continue;
-                }
-                let has_sem = store
-                    .try_row::<Interaction>(id)
-                    .filter(|i| !i.state_rules().is_none())
-                    .and_then(|i| store.resource::<StateRules>(i.state_rules()))
-                    .is_some_and(|sr| sr.iter().any(|(_, pv)| pv.has_semantic_colors()));
-                if has_sem {
+                if style_rules_of(store, id)
+                    .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_SEMANTIC_COLORS))
+                {
                     self.subtree_stack.push(id);
                 }
             }

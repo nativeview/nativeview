@@ -9,7 +9,8 @@ use nativeview_backend_web::css::patch::write_row_patch_view_decls;
 use nativeview_backend_web::{write_store_node_css, WebBackend, NV_BASE_RESET_CSS};
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, FlatResource, Length, NodeId, NodeStore, RowPatch, RowPatchView};
-use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
     register_core_tables, ContainerType, DebugId, Direction, Layout, Responsive,
 };
@@ -189,8 +190,8 @@ fn composed_conditional_padding_matches_cascade_for_all_patch_combinations_in_li
             .padding_inline_logical(true);
         let mut patch_a = RowPatch::new();
         patch_a.set(Layout::PADDING_PHYS_LEFT, 59.0);
-        tx.edit::<Responsive>(case_a).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(ContainerQuery::min_width(600), patch_a),
+        tx.edit::<Responsive>(case_a).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::container(ContainerQuery::min_width(600), patch_a),
         ])));
 
         // (b) Base padding + base padding_phys_left + @container patch clearing PADDING_PHYS_LEFT = 0.
@@ -201,8 +202,8 @@ fn composed_conditional_padding_matches_cascade_for_all_patch_combinations_in_li
             .padding_phys_left(59.0);
         let mut patch_b = RowPatch::new();
         patch_b.set(Layout::PADDING_PHYS_LEFT, 0.0);
-        tx.edit::<Responsive>(case_b).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(ContainerQuery::min_width(600), patch_b),
+        tx.edit::<Responsive>(case_b).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::container(ContainerQuery::min_width(600), patch_b),
         ])));
 
         // (c) Base padding + base padding_phys_left + @container patch overriding PADDING_LEFT only.
@@ -213,8 +214,8 @@ fn composed_conditional_padding_matches_cascade_for_all_patch_combinations_in_li
             .padding_phys_left(59.0);
         let mut patch_c = RowPatch::new();
         patch_c.set(Layout::PADDING_LEFT, Length::points(24.0));
-        tx.edit::<Responsive>(case_c).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(ContainerQuery::min_width(600), patch_c),
+        tx.edit::<Responsive>(case_c).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::container(ContainerQuery::min_width(600), patch_c),
         ])));
 
         // (d) Base physical padding + @container patch toggling PADDING_INLINE_LOGICAL + PADDING_LEFT.
@@ -227,8 +228,8 @@ fn composed_conditional_padding_matches_cascade_for_all_patch_combinations_in_li
         patch_d
             .set(Layout::PADDING_INLINE_LOGICAL, true)
             .set(Layout::PADDING_LEFT, Length::points(20.0));
-        tx.edit::<Responsive>(case_d).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(ContainerQuery::min_width(600), patch_d),
+        tx.edit::<Responsive>(case_d).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::container(ContainerQuery::min_width(600), patch_d),
         ])));
 
         // (e) Stacked rules: >=500px sets PADDING_LEFT=10%, >=700px clears PADDING_PHYS_LEFT=0.
@@ -241,9 +242,9 @@ fn composed_conditional_padding_matches_cascade_for_all_patch_combinations_in_li
         patch_e1.set(Layout::PADDING_LEFT, Length::percent(10.0));
         let mut patch_e2 = RowPatch::new();
         patch_e2.set(Layout::PADDING_PHYS_LEFT, 0.0);
-        tx.edit::<Responsive>(case_e).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(ContainerQuery::min_width(500), patch_e1),
-            ContainerRule::new(ContainerQuery::min_width(700), patch_e2),
+        tx.edit::<Responsive>(case_e).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::container(ContainerQuery::min_width(500), patch_e1),
+            StyleRule::container(ContainerQuery::min_width(700), patch_e2),
         ])));
 
         tx.set_children(container, &[case_a, case_b, case_c, case_d, case_e]);

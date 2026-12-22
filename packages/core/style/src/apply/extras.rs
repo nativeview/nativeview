@@ -252,6 +252,7 @@ impl TypedStyle {
                     || e.touch_action.is_some()
                     || e.hit_outset.is_some()
                     || e.is_group.is_some()
+                    || e.is_peer.is_some()
             })
         {
             self.apply_interaction_scalars(tx, node, overrides);
@@ -263,6 +264,12 @@ impl TypedStyle {
             tx.edit::<Responsive>(node)
                 .show_on_widths(w)
                 .show_on_env(env);
+        }
+        if let Some(meta) = ex.and_then(|e| e.selector_meta.as_deref())
+            && overrides.is_none_or(|o| o.extra & crate::OVERRIDE_SELECTOR_META == 0)
+        {
+            tx.edit::<Responsive>(node)
+                .selector_meta((!meta.is_empty()).then_some(meta));
         }
     }
 
@@ -357,12 +364,16 @@ impl TypedStyle {
         let write_group = ex
             .and_then(|e| e.is_group)
             .filter(|_| ov_extra & OVERRIDE_IS_GROUP == 0);
+        let write_peer = ex
+            .and_then(|e| e.is_peer)
+            .filter(|_| ov_extra & crate::OVERRIDE_IS_PEER == 0);
         if write_cursor.is_none()
             && write_cap.is_none()
             && write_ta.is_none()
             && write_ho.is_none()
             && write_pe.is_none()
             && write_group.is_none()
+            && write_peer.is_none()
         {
             return;
         }
@@ -373,6 +384,7 @@ impl TypedStyle {
         if let Some(o) = write_ho { inter = write_hit_outset(inter, o); }
         if let Some(pe) = write_pe { inter = inter.pointer_events(Some(pe)); }
         if let Some(g) = write_group { inter = inter.is_group(g); }
+        if let Some(p) = write_peer { inter = inter.is_peer(p); }
         let _ = inter;
     }
 

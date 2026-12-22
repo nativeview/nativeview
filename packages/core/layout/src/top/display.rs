@@ -13,7 +13,8 @@ use crate::scene::{EffectiveBox, ResponsivePatches, StyleCascade};
 use crate::responsive::scope::{
     ContainerRecord, ContainerScope, GenSlots, committed_container_scope,
 };
-use crate::responsive::{is_node_show_on_hidden, visit_node_responsive_patches};
+use crate::responsive::{is_node_show_on_hidden, visit_node_style_rules};
+use nativeview_tables::rules::RuleSummaryMask;
 
 /// Committed cascade inputs. `Default` resolves the static rows only (engines without
 /// responsive support, store-only callers).
@@ -105,19 +106,28 @@ impl<'a> DisplayEnv<'a> {
 
 impl ResponsivePatches for DisplayEnv<'_> {
     #[inline]
-    fn visit_responsive_patches<'a>(
+    fn visit_style_rules<'a>(
         &self,
         store: &'a NodeStore,
         id: NodeId,
-        f: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>),
+        interaction: Option<&InteractionTracker>,
+        f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
     ) {
-        let Some(media) = self.media else { return };
         let scope = self
             .container_scopes
             .map_or(ContainerScope::default(), |scopes| {
                 committed_container_scope(scopes, id)
             });
-        visit_node_responsive_patches(store, id, media, scope, self.container_records, f);
+        visit_node_style_rules(
+            store,
+            id,
+            self.media,
+            scope,
+            self.container_records,
+            interaction,
+            RuleSummaryMask::NONE,
+            f,
+        );
     }
 
     #[inline]

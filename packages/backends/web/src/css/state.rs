@@ -1,18 +1,28 @@
-//! Zero-serialization, zero-JS native CSS pseudo-class compilation for interactive
-//! `StateStyleRule`s (`:hover`, `:focus`, `:focus-visible`, `:active`, `:disabled` /
-//! `[aria-disabled="true"]`, plus compound selectors) and base [`CursorKind`] synchronization.
+//! Unified zero-JS native CSS rule compilation for [`StyleRulesView`] into the deterministic
+//! Option-5 Hybrid `@layer` ladder (`nv-s`, `nv-m`, `nv-cq`, `nv-mcq`, `nv-st0..8 × {,-m,-cq,-mcq}`)
+//! plus base [`CursorKind`] synchronization.
 //!
-//! Hover rules are wrapped in `@media (hover:hover)` by default so touch taps on mobile/hybrid
-//! devices never suffer sticky `:hover` states.
+//! Hover rules (including compound `md:hover:*`, `group-hover:*`, `peer-hover:*`) conjoin
+//! `@media (hover:hover)` by default so touch taps never suffer sticky `:hover` states.
 
-use nativeview_tables::interaction::{CursorKind, InteractionState};
-use nativeview_tables::tables::StateRulesView;
+use core::fmt::Write as _;
+
 use nativeview_store::NodeStore;
+use nativeview_tables::container::AnchoredFallbackQuery;
+use nativeview_tables::interaction::{CursorKind, InteractionState};
+use nativeview_tables::rules::{
+    AttrMatchView, HasChildPredicateView, LAYER_NAMES, RulePredicateView, StructuralFlags,
+    StyleRulesView, TargetStateMatchView,
+};
 
-use crate::css::{format_content_class_with, CssClassNaming};
+use crate::css::media::{
+    anchored_fallback_attr_selector, write_media_feature_clauses,
+    write_named_container_css_condition, write_named_container_size_condition,
+};
+use crate::css::{CssClassNaming, format_content_class_with};
 use crate::patch_css::{PatchNodeCtx, write_patch_decls_opts};
 
-/// Returns the group-ancestor marker class token (`nv-grp` or `_g`) under `naming`.
+/// Returns the anonymous group-ancestor marker class token (`nv-grp` or `_g`) under `naming`.
 #[inline]
 pub const fn group_class_with(naming: CssClassNaming) -> &'static str {
     match naming {
@@ -21,165 +31,66 @@ pub const fn group_class_with(naming: CssClassNaming) -> &'static str {
     }
 }
 
-/// One compiled, content-addressed CSS interactive/semantic/group pseudo-state rule
-/// (`nv-s-<8hex>`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CompiledStateRule {
-    /// Content-addressed CSS class name.
-    pub class_name: String,
-    /// Group ancestor marker class (`nv-grp` or `_g`) used when `state.has_group()`.
-    pub group_class: &'static str,
-    /// Interactive/semantic/group state bitflags matched by this rule.
-    pub state: InteractionState,
-    /// CSS declarations applied while `state` is active.
-    pub decls: String,
-    /// When `true`, wraps hover selectors inside `@media (hover:hover)`.
-    pub guard_hover_media: bool,
+/// Returns the anonymous peer-sibling marker class token (`nv-peer` or `_e`) under `naming`.
+#[inline]
+pub const fn peer_class_with(naming: CssClassNaming) -> &'static str {
+    match naming {
+        CssClassNaming::Readable => "nv-peer",
+        CssClassNaming::Compact => "_e",
+    }
 }
 
-impl CompiledStateRule {
+/// Returns the deterministic named group marker class (`nv-grp-<8hex>` or `_g<6b62>`) for `name`.
+#[inline]
+pub fn named_group_class_with(naming: CssClassNaming, name: &str) -> String {
+    format_content_class_with(naming, "nv-grp-", "_g", &[name.as_bytes()])
+}
+
+/// Returns the deterministic named peer marker class (`nv-peer-<8hex>` or `_e<6b62>`) for `name`.
+#[inline]
+pub fn named_peer_class_with(naming: CssClassNaming, name: &str) -> String {
+    format_content_class_with(naming, "nv-peer-", "_e", &[name.as_bytes()])
+}
+
+/// One compiled, content-addressed CSS conditional/state/compound rule targeting an exact slot
+/// in [`LAYER_NAMES`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompiledStyleRule {
+    /// Deterministic Option-5 `@layer` rank (`0..LAYER_COUNT`), indexing [`LAYER_NAMES`].
+    pub layer_rank: u8,
+    /// Content-addressed CSS class name attached to the node.
+    pub class_name: String,
+    /// Complete inner CSS rule text emitted inside `@layer <LAYER_NAMES[layer_rank]>{...}`.
+    pub css_rule: String,
+    /// `true` when the declarations set any `--nv-ho*` hit-outset custom property.
+    pub has_hit_outset: bool,
+}
+
+impl CompiledStyleRule {
+    /// Returns the CSS `@layer` name for this rule (e.g. `"nv-m"`, `"nv-st3-m"`, `"nv-st8-mcq"`).
     #[inline]
-    fn write_group_prefix(&self, out: &mut String) {
-        if !self.state.has_group() {
-            return;
-        }
-        out.push('.');
-        out.push_str(if self.group_class.is_empty() {
-            "nv-grp"
-        } else {
-            self.group_class
-        });
-        if self.state.contains(InteractionState::GROUP_OPEN) {
-            out.push_str("[aria-expanded=\"true\"]");
-        }
-        if self.state.contains(InteractionState::GROUP_HOVER) {
-            out.push_str(":hover");
-        }
-        if self.state.contains(InteractionState::GROUP_FOCUS_WITHIN) {
-            out.push_str(":focus-within");
-        }
-        if self.state.contains(InteractionState::GROUP_FOCUS) {
-            out.push_str(":focus");
-        }
-        if self.state.contains(InteractionState::GROUP_FOCUS_VISIBLE) {
-            out.push_str(":focus-visible");
-        }
-        if self.state.contains(InteractionState::GROUP_ACTIVE) {
-            out.push_str(":active");
-        }
-        if self.state.contains(InteractionState::GROUP_DISABLED) {
-            out.push_str(":is(:disabled,[aria-disabled=\"true\"])");
-        }
-        out.push(' ');
+    pub fn layer_name(&self) -> &'static str {
+        LAYER_NAMES
+            .get(usize::from(self.layer_rank))
+            .copied()
+            .unwrap_or("nv-s")
     }
 
+    /// Appends the inner CSS rule text into `out`.
     #[inline]
-    fn write_non_disabled_pseudos(non_disabled: InteractionState, out: &mut String) {
-        if non_disabled.contains(InteractionState::READ_ONLY) {
-            out.push_str(":is(:read-only,[aria-readonly=\"true\"])");
-        }
-        if non_disabled.contains(InteractionState::CHECKED) {
-            out.push_str(":is(:checked,[aria-checked=\"true\"])");
-        }
-        if non_disabled.contains(InteractionState::INDETERMINATE) {
-            out.push_str(":is(:indeterminate,[aria-checked=\"mixed\"])");
-        }
-        if non_disabled.contains(InteractionState::SELECTED) {
-            out.push_str("[aria-selected=\"true\"]");
-        }
-        if non_disabled.contains(InteractionState::OPEN) {
-            out.push_str("[aria-expanded=\"true\"]");
-        }
-        if non_disabled.contains(InteractionState::INVALID) {
-            out.push_str(":is(:invalid,[aria-invalid=\"true\"])");
-        }
-        if non_disabled.contains(InteractionState::FOCUS_WITHIN) {
-            out.push_str(":focus-within");
-        }
-        if non_disabled.contains(InteractionState::HOVER) {
-            out.push_str(":hover");
-        }
-        if non_disabled.contains(InteractionState::FOCUS) {
-            out.push_str(":focus");
-        }
-        if non_disabled.contains(InteractionState::FOCUS_VISIBLE) {
-            out.push_str(":focus-visible");
-        }
-        if non_disabled.contains(InteractionState::ACTIVE) {
-            out.push_str(":active");
-        }
-        if non_disabled.contains(InteractionState::DRAG_OVER) {
-            out.push_str("[data-nv-drag-over]");
-        }
-    }
-
-    /// Writes the pseudo-class selector list (e.g. `.nv-s-01234567:hover:focus-visible`,
-    /// `.nv-grp:hover .nv-s-01234567`, or
-    /// `.nv-s-01234567:disabled,.nv-s-01234567[aria-disabled="true"]`) into `out`.
-    pub fn write_selector_into(&self, out: &mut String) {
-        let non_disabled = self.state.difference(InteractionState::DISABLED);
-        if self.state.contains(InteractionState::DISABLED) {
-            self.write_group_prefix(out);
-            out.push('.');
-            out.push_str(&self.class_name);
-            Self::write_non_disabled_pseudos(non_disabled, out);
-            out.push_str(":disabled,");
-            self.write_group_prefix(out);
-            out.push('.');
-            out.push_str(&self.class_name);
-            Self::write_non_disabled_pseudos(non_disabled, out);
-            out.push_str("[aria-disabled=\"true\"]");
-        } else {
-            self.write_group_prefix(out);
-            out.push('.');
-            out.push_str(&self.class_name);
-            Self::write_non_disabled_pseudos(non_disabled, out);
-        }
-    }
-
-    /// Writes the raw unwrapped CSS rule (`<selector>{<decls>}`) into `out`.
-    pub fn write_unwrapped_css_rule_into(&self, out: &mut String) {
-        self.write_selector_into(out);
-        out.push('{');
-        out.push_str(&self.decls);
-        out.push('}');
-    }
-
-    /// Appends the complete CSS rule into `out`, wrapping hover rules in
-    /// `@media (hover:hover){...}` when [`Self::guard_hover_media`] is set.
     pub fn write_css_rule_into(&self, out: &mut String) {
-        let wrap_hover = self.guard_hover_media
-            && self
-                .state
-                .intersects(InteractionState::HOVER | InteractionState::GROUP_HOVER);
-        if wrap_hover {
-            out.push_str("@media (hover:hover){");
-        }
-        self.write_unwrapped_css_rule_into(out);
-        if wrap_hover {
-            out.push('}');
-        }
+        out.push_str(&self.css_rule);
     }
 
-    /// Formats the complete CSS rule string.
+    /// Returns a cloned copy of the inner CSS rule text.
+    #[inline]
     pub fn to_css_rule(&self) -> String {
-        let mut out = String::with_capacity(self.class_name.len() * 2 + self.decls.len() + 48);
-        self.write_css_rule_into(&mut out);
-        out
-    }
-
-    /// Formats the unwrapped CSS rule string (without `@media (hover:hover)`).
-    pub fn to_unwrapped_css_rule(&self) -> String {
-        let mut out = String::with_capacity(self.class_name.len() * 2 + self.decls.len() + 32);
-        self.write_unwrapped_css_rule_into(&mut out);
-        out
+        self.css_rule.clone()
     }
 }
 
 /// Returns the static base-layer `(class_name, css_decl)` pair for a non-`Auto` [`CursorKind`],
-/// or `None` for [`CursorKind::Auto`]. Emitting cursors as dedicated zero-alloc base classes
-/// avoids multiplying structural `.s<hash>` rules and guarantees zero duplicate CSS rules during
-/// hydration.
+/// or `None` for [`CursorKind::Auto`].
 #[inline]
 pub const fn format_cursor_rule_with(
     cursor: CursorKind,
@@ -246,63 +157,487 @@ pub fn format_state_class(state: InteractionState, decls: &str) -> String {
     format_state_class_with(CssClassNaming::default(), state, decls)
 }
 
-/// Compiles a zero-copy [`StateRulesView`] into content-addressed [`CompiledStateRule`]s in
-/// deterministic cascade order under `naming`.
-pub fn compile_node_state_rules_view_with(
-    rules: StateRulesView<'_>,
-    store: Option<&NodeStore>,
-    guard_hover_media: bool,
-    naming: CssClassNaming,
-    out: &mut Vec<CompiledStateRule>,
-) {
-    compile_node_state_rules_view_opts(rules, store, guard_hover_media, naming, PatchNodeCtx::default(), out);
+fn write_escaped_css_str(val: &str, out: &mut String) {
+    out.push('"');
+    for ch in val.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' | '\r' | '\0' => {}
+            _ => out.push(ch),
+        }
+    }
+    out.push('"');
 }
 
-pub(crate) fn compile_node_state_rules_view_opts(
-    rules: StateRulesView<'_>,
+fn write_attr_match(attr: AttrMatchView<'_>, out: &mut String) {
+    out.push_str("[data-");
+    out.push_str(attr.key);
+    if let Some((_, val)) = attr.value {
+        out.push('=');
+        write_escaped_css_str(val, out);
+    }
+    out.push(']');
+}
+
+fn write_state_pseudos(state: InteractionState, include_disabled_is: bool, out: &mut String) {
+    if state.contains(InteractionState::READ_ONLY) {
+        out.push_str(":is(:read-only,[aria-readonly=\"true\"])");
+    }
+    if state.contains(InteractionState::CHECKED) {
+        out.push_str(":is(:checked,[aria-checked=\"true\"])");
+    }
+    if state.contains(InteractionState::INDETERMINATE) {
+        out.push_str(":is(:indeterminate,[aria-checked=\"mixed\"])");
+    }
+    if state.contains(InteractionState::SELECTED) {
+        out.push_str("[aria-selected=\"true\"]");
+    }
+    if state.contains(InteractionState::OPEN) {
+        out.push_str("[aria-expanded=\"true\"]");
+    }
+    if state.contains(InteractionState::INVALID) {
+        out.push_str(":is(:invalid,[aria-invalid=\"true\"])");
+    }
+    if state.contains(InteractionState::PRESSED) {
+        out.push_str("[aria-pressed=\"true\"]");
+    }
+    if state.contains(InteractionState::BUSY) {
+        out.push_str("[aria-busy=\"true\"]");
+    }
+    if state.contains(InteractionState::REQUIRED) {
+        out.push_str(":is(:required,[aria-required=\"true\"])");
+    }
+    if state.contains(InteractionState::CURRENT) {
+        out.push_str("[aria-current]");
+    }
+    if state.contains(InteractionState::HAS_POPUP) {
+        out.push_str("[aria-haspopup]");
+    }
+    if state.contains(InteractionState::FOCUS_WITHIN) {
+        out.push_str(":focus-within");
+    }
+    if state.contains(InteractionState::HOVER) {
+        out.push_str(":hover");
+    }
+    if state.contains(InteractionState::FOCUS) {
+        out.push_str(":focus");
+    }
+    if state.contains(InteractionState::FOCUS_VISIBLE) {
+        out.push_str(":focus-visible");
+    }
+    if state.contains(InteractionState::ACTIVE) {
+        out.push_str(":active");
+    }
+    if state.contains(InteractionState::DRAG_OVER) {
+        out.push_str("[data-nv-drag-over]");
+    }
+    if include_disabled_is && state.contains(InteractionState::DISABLED) {
+        out.push_str(":is(:disabled,[aria-disabled=\"true\"])");
+    }
+}
+
+fn write_target_state_pseudos(state: InteractionState, out: &mut String) {
+    // Normalize legacy `GROUP_*` bits onto their base target state bits so both forms emit identically.
+    let mut normalized = state.difference(InteractionState::GROUP_MASK);
+    if state.contains(InteractionState::GROUP_OPEN) {
+        normalized |= InteractionState::OPEN;
+    }
+    if state.contains(InteractionState::GROUP_HOVER) {
+        normalized |= InteractionState::HOVER;
+    }
+    if state.contains(InteractionState::GROUP_FOCUS_WITHIN) {
+        normalized |= InteractionState::FOCUS_WITHIN;
+    }
+    if state.contains(InteractionState::GROUP_FOCUS) {
+        normalized |= InteractionState::FOCUS;
+    }
+    if state.contains(InteractionState::GROUP_FOCUS_VISIBLE) {
+        normalized |= InteractionState::FOCUS_VISIBLE;
+    }
+    if state.contains(InteractionState::GROUP_ACTIVE) {
+        normalized |= InteractionState::ACTIVE;
+    }
+    if state.contains(InteractionState::GROUP_DISABLED) {
+        normalized |= InteractionState::DISABLED;
+    }
+    write_state_pseudos(normalized, true, out);
+}
+
+fn write_has_child_pseudo(hc: HasChildPredicateView<'_>, out: &mut String) {
+    out.push_str(":has(");
+    if hc.direct_only {
+        out.push_str("> ");
+    }
+    let start = out.len();
+    write_state_pseudos(hc.state, true, out);
+    if let Some(attr) = hc.attr {
+        write_attr_match(attr, out);
+    }
+    if out.len() == start {
+        out.push('*');
+    }
+    out.push(')');
+}
+
+fn write_relational_prefix(
+    pred: &RulePredicateView<'_>,
+    naming: CssClassNaming,
+    out: &mut String,
+) {
+    // 1. Explicit `group` atom or legacy `GROUP_*` bits on `self_mask`.
+    if let Some(TargetStateMatchView { name, state, .. }) = pred.group {
+        out.push('.');
+        if let Some(name_str) = name {
+            out.push_str(&named_group_class_with(naming, name_str));
+        } else {
+            out.push_str(group_class_with(naming));
+        }
+        write_target_state_pseudos(state, out);
+        out.push(' ');
+    } else if pred.self_mask.has_group() {
+        out.push('.');
+        out.push_str(group_class_with(naming));
+        write_target_state_pseudos(pred.self_mask.intersection(InteractionState::GROUP_MASK), out);
+        out.push(' ');
+    }
+
+    // 2. Optional `peer` sibling combinator.
+    if let Some(TargetStateMatchView { name, state, .. }) = pred.peer {
+        out.push('.');
+        if let Some(name_str) = name {
+            out.push_str(&named_peer_class_with(naming, name_str));
+        } else {
+            out.push_str(peer_class_with(naming));
+        }
+        write_target_state_pseudos(state, out);
+        out.push_str(" ~ ");
+    }
+}
+
+fn write_self_suffix(
+    pred: &RulePredicateView<'_>,
+    non_disabled: InteractionState,
+    out: &mut String,
+) {
+    write_state_pseudos(non_disabled, false, out);
+    for attr in pred.attrs.iter().flatten() {
+        write_attr_match(*attr, out);
+    }
+    if let Some(hc) = pred.has_child {
+        write_has_child_pseudo(hc, out);
+    }
+}
+
+fn write_selector(
+    pred: &RulePredicateView<'_>,
+    class_name: &str,
+    naming: CssClassNaming,
+    out: &mut String,
+) {
+    let self_only = pred.self_mask.difference(InteractionState::GROUP_MASK);
+    let has_disabled = self_only.contains(InteractionState::DISABLED);
+    let non_disabled = self_only.difference(InteractionState::DISABLED);
+    let not_first = pred.structural.contains(StructuralFlags::NOT_FIRST_CHILD);
+
+    let write_one = |disabled_suffix: &str, buf: &mut String| {
+        write_relational_prefix(pred, naming, buf);
+        if not_first {
+            buf.push_str(":where(.");
+            buf.push_str(class_name);
+            write_self_suffix(pred, non_disabled, buf);
+            buf.push_str(disabled_suffix);
+            buf.push_str(" > :not([hidden]) ~ :not([hidden]))");
+        } else {
+            buf.push('.');
+            buf.push_str(class_name);
+            write_self_suffix(pred, non_disabled, buf);
+            buf.push_str(disabled_suffix);
+        }
+    };
+
+    if has_disabled {
+        write_one(":disabled", out);
+        out.push(',');
+        write_one("[aria-disabled=\"true\"]", out);
+    } else {
+        write_one("", out);
+    }
+}
+
+/// Formats the outer `@media` wrapper(s) around `inner_fn`, conjoining `(hover:hover)` when
+/// `wrap_hover` is set and nesting `@media not print{...}` cleanly when `not_print` combines with
+/// other clauses.
+fn write_with_media_wrappers(
+    pred: &RulePredicateView<'_>,
+    wrap_hover: bool,
+    out: &mut String,
+    mut write_body: impl FnMut(&mut String),
+) {
+    let media = pred.media.filter(|q| q.is_valid() && !q.is_empty());
+    let mut not_print_outer = false;
+    let mut cond = String::new();
+    let mut first = true;
+
+    if let Some(q) = media {
+        if q.is_print() {
+            cond.push_str("print");
+            first = false;
+        } else if q.is_not_print() {
+            not_print_outer = true;
+        }
+        write_media_feature_clauses(&q, &mut first, &mut cond);
+    }
+    if wrap_hover {
+        if !first {
+            cond.push_str(" and ");
+        }
+        cond.push_str("(hover:hover)");
+        first = false;
+    }
+
+    if not_print_outer {
+        out.push_str("@media not print{");
+    }
+    if !first {
+        let _ = write!(out, "@media {cond}{{");
+    }
+    write_body(out);
+    if !first {
+        out.push('}');
+    }
+    if not_print_outer {
+        out.push('}');
+    }
+}
+
+/// Emits nested `@container` wrappers + selector/decls (and any `@supports not (container-type:
+/// anchored)` `@scope` fallback when an anchored-fallback container atom is present).
+fn write_container_and_selector_body(
+    pred: &RulePredicateView<'_>,
+    class_name: &str,
+    decls: &str,
+    naming: CssClassNaming,
+    out: &mut String,
+) -> bool {
+    let mut containers: [Option<(String, Option<AnchoredFallbackQuery>, String)>; 4] =
+        [None, None, None, None];
+    let mut c_count = 0usize;
+    let mut any_fallback = false;
+    let mut all_have_native = true;
+
+    for atom in pred.containers.iter().flatten() {
+        if !atom.query.is_valid() {
+            return false;
+        }
+        let name = atom.name;
+        let mut native_cond = String::new();
+        let has_native = write_named_container_css_condition(name, &atom.query, &mut native_cond);
+        let fbq = atom.query.anchored_fallback_opt();
+        if !has_native && fbq.is_none() {
+            return false;
+        }
+        if !has_native {
+            all_have_native = false;
+        }
+        let mut fb_size = String::new();
+        if fbq.is_some() {
+            any_fallback = true;
+            if atom.query.queries_size() {
+                let _ = write_named_container_size_condition(name, &atom.query, &mut fb_size);
+            }
+        }
+        containers[c_count] = Some((native_cond, fbq, fb_size));
+        c_count += 1;
+    }
+
+    // Native rule path (when there are no containers or every container atom has a native condition).
+    if c_count == 0 || all_have_native {
+        for slot in &containers[..c_count] {
+            if let Some((cond, _, _)) = slot {
+                let _ = write!(out, "@container {cond}{{");
+            }
+        }
+        write_selector(pred, class_name, naming, out);
+        out.push('{');
+        out.push_str(decls);
+        out.push('}');
+        for _ in 0..c_count {
+            out.push('}');
+        }
+    }
+
+    // Anchored-fallback `@scope` fallback path (handles `Side*` queries and browsers without
+    // `container-type: anchored`).
+    if any_fallback {
+        let mut closes = 0usize;
+        let mut needs_supports_not = false;
+        for slot in &containers[..c_count] {
+            if let Some((_, Some(fbq), _)) = slot
+                && !fbq.is_side_query()
+            {
+                needs_supports_not = true;
+                break;
+            }
+        }
+        if needs_supports_not {
+            out.push_str("@supports not (container-type: anchored){");
+            closes += 1;
+        }
+        let mut scoped_prefix = false;
+        for slot in &containers[..c_count] {
+            if let Some((native_cond, fbq, fb_size)) = slot {
+                if let Some(fbq) = *fbq {
+                    if !fb_size.is_empty() {
+                        let _ = write!(out, "@container {fb_size}{{");
+                        closes += 1;
+                    }
+                    let sel = anchored_fallback_attr_selector(fbq);
+                    let limit = if fbq.is_side_query() {
+                        "[data-nv-anchor-side],[data-nv-anchor-fallback]"
+                    } else {
+                        "[data-nv-anchor-fallback]"
+                    };
+                    let _ = write!(out, "@scope ({sel}) to ({limit}){{");
+                    closes += 1;
+                    scoped_prefix = true;
+                } else if !native_cond.is_empty() {
+                    let _ = write!(out, "@container {native_cond}{{");
+                    closes += 1;
+                }
+            }
+        }
+        if scoped_prefix {
+            out.push_str(":scope ");
+        }
+        write_selector(pred, class_name, naming, out);
+        out.push('{');
+        out.push_str(decls);
+        out.push('}');
+        for _ in 0..closes {
+            out.push('}');
+        }
+    }
+
+    true
+}
+
+fn class_prefixes_for(pred: &RulePredicateView<'_>) -> (&'static str, &'static str) {
+    let has_media = pred.media.is_some();
+    let has_cont = pred.has_containers();
+    let has_state = pred.state_tier().is_some();
+    match (has_media, has_cont, has_state) {
+        (true, false, false) => ("nv-m-", "_m"),
+        (false, true, false) => ("nv-cq-", "_q"),
+        (false, false, true) => ("nv-s-", "_s"),
+        _ => ("nv-r-", "_r"),
+    }
+}
+
+/// Compiles a zero-copy [`StyleRulesView`] into content-addressed [`CompiledStyleRule`]s in
+/// deterministic `(layer_rank, cascade_sub_order, decl_order)` order under `naming`.
+pub fn compile_node_style_rules_view_with(
+    rules: StyleRulesView<'_>,
     store: Option<&NodeStore>,
+    node_is_contents: bool,
+    guard_hover_media: bool,
+    naming: CssClassNaming,
+    out: &mut Vec<CompiledStyleRule>,
+) {
+    compile_node_style_rules_view_opts(
+        rules,
+        store,
+        node_is_contents,
+        guard_hover_media,
+        naming,
+        PatchNodeCtx::default(),
+        out,
+    );
+}
+
+/// Compiles a zero-copy [`StyleRulesView`] into content-addressed [`CompiledStyleRule`]s with
+/// full node context (`PatchNodeCtx`) for composed padding and plugin patch decls.
+pub(crate) fn compile_node_style_rules_view_opts(
+    rules: StyleRulesView<'_>,
+    store: Option<&NodeStore>,
+    node_is_contents: bool,
     guard_hover_media: bool,
     naming: CssClassNaming,
     node: PatchNodeCtx<'_>,
-    out: &mut Vec<CompiledStateRule>,
+    out: &mut Vec<CompiledStyleRule>,
 ) {
     if rules.is_empty() {
         return;
     }
-    let mut ordered: Vec<(InteractionState, nativeview_store::RowPatchView<'_>)> = rules
+    let mut ordered: Vec<_> = rules
         .iter()
-        .filter(|(s, p)| !s.is_empty() && !p.is_empty())
+        .filter(|rv| !rv.patch.is_empty())
         .collect();
-    ordered.sort_by_key(|(s, _)| s.cascade_order());
+    ordered.sort_by_key(|rv| (rv.predicate.layer_rank(), rv.predicate.cascade_sub_order()));
 
-    for (state, patch) in ordered {
+    for rv in ordered {
+        let pred = &rv.predicate;
+        let omit_display = node_is_contents && pred.has_containers();
         let mut decls = String::new();
-        write_patch_decls_opts(patch, store, false, node, &mut decls);
+        write_patch_decls_opts(rv.patch, store, omit_display, node, &mut decls);
         if decls.is_empty() {
             continue;
         }
-        let class_name = format_state_class_with(naming, state, &decls);
-        if !out.iter().any(|existing| existing.class_name == class_name) {
-            out.push(CompiledStateRule {
-                class_name,
-                group_class: group_class_with(naming),
-                state,
-                decls,
-                guard_hover_media,
-            });
+        let layer_rank = pred.layer_rank();
+        let wrap_hover = guard_hover_media && pred.has_hover();
+
+        // Build a placeholder-keyed canonical body first so the content-addressed class hash
+        // captures every predicate atom, hover guard, layer rank, and declaration canonically.
+        let mut key_body = String::new();
+        let mut ok = true;
+        write_with_media_wrappers(pred, wrap_hover, &mut key_body, |buf| {
+            ok = write_container_and_selector_body(pred, "_", &decls, naming, buf);
+        });
+        if !ok || key_body.is_empty() {
+            continue;
         }
+
+        let (r_pref, c_pref) = class_prefixes_for(pred);
+        let rank_byte = [layer_rank];
+        let class_name = format_content_class_with(
+            naming,
+            r_pref,
+            c_pref,
+            &[&rank_byte, &[0], key_body.as_bytes()],
+        );
+        if out.iter().any(|existing| existing.class_name == class_name) {
+            continue;
+        }
+
+        let mut css_rule = String::with_capacity(key_body.len() + class_name.len() * 2);
+        write_with_media_wrappers(pred, wrap_hover, &mut css_rule, |buf| {
+            let _ = write_container_and_selector_body(pred, &class_name, &decls, naming, buf);
+        });
+        let has_hit_outset = decls.contains("--nv-ho");
+        out.push(CompiledStyleRule {
+            layer_rank,
+            class_name,
+            css_rule,
+            has_hit_outset,
+        });
     }
 }
 
-/// Compiles a zero-copy [`StateRulesView`] into content-addressed [`CompiledStateRule`]s using
+/// Compiles a zero-copy [`StyleRulesView`] into content-addressed [`CompiledStyleRule`]s using
 /// [`CssClassNaming::default`].
-pub fn compile_node_state_rules_view(
-    rules: StateRulesView<'_>,
+pub fn compile_node_style_rules_view(
+    rules: StyleRulesView<'_>,
     store: Option<&NodeStore>,
+    node_is_contents: bool,
     guard_hover_media: bool,
-    out: &mut Vec<CompiledStateRule>,
+    out: &mut Vec<CompiledStyleRule>,
 ) {
-    compile_node_state_rules_view_with(rules, store, guard_hover_media, CssClassNaming::default(), out);
+    compile_node_style_rules_view_with(
+        rules,
+        store,
+        node_is_contents,
+        guard_hover_media,
+        CssClassNaming::default(),
+        out,
+    );
 }
-
-

@@ -3,10 +3,10 @@
 
 use nativeview_abi::{ColorRgba, InteractionEvent, SurfaceId};
 use nativeview_backend_headless::{
-    CursorKind, FocusModality, HeadlessBackend, InteractionState, RowPatch, StateStyleRule,
-    StylePatchExt,
+    CursorKind, FocusModality, HeadlessBackend, InteractionState, RowPatch, StylePatchExt,
 };
-use nativeview_tables::tables::{Interaction, Layout, StateRules, Visual};
+use nativeview_tables::rules::{StyleRule, StyleRules};
+use nativeview_tables::tables::{Interaction, Layout, Responsive, Visual};
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 
@@ -25,17 +25,17 @@ fn headless_interaction_hover_active_focus_disabled_and_cursor() {
     );
 
     let rules = vec![
-        StateStyleRule::new(
+        StyleRule::state(
             InteractionState::HOVER,
             RowPatch::new()
                 .bg(ColorRgba::rgb(30, 64, 175))
                 .cursor(CursorKind::Pointer),
         ),
-        StateStyleRule::new(
+        StyleRule::state(
             InteractionState::ACTIVE,
             RowPatch::new().bg(ColorRgba::rgb(29, 78, 216)),
         ),
-        StateStyleRule::new(
+        StyleRule::state(
             InteractionState::DISABLED,
             RowPatch::new()
                 .opacity(0.4)
@@ -54,8 +54,8 @@ fn headless_interaction_hover_active_focus_disabled_and_cursor() {
     tx.edit::<Visual>(btn).background(Rgba::rgb(15, 23, 42));
     tx.edit::<Interaction>(btn)
         .listen(InteractionEvent::Press)
-        .cursor(CursorKind::Pointer)
-        .state_rules(Some(&StateRules(rules.into())));
+        .cursor(CursorKind::Pointer);
+    tx.edit::<Responsive>(btn).style_rules(Some(&StyleRules::new(rules)));
 
     tx.edit::<Layout>(input)
         .width(Length::points(200.0))

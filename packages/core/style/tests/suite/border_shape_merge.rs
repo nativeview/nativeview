@@ -44,8 +44,9 @@ fn merge_propagates_overlay_radius_and_curve_into_rect_border_shape() {
 /// The `border_shape` a node's first state rule stages after `style` is applied to a live store.
 fn applied_state_shape(style: &TypedStyle) -> Option<BoxShape> {
     use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_tables::rules::StyleRules;
     use nativeview_tables::shape::BoxShapeRes;
-    use nativeview_tables::tables::{register_core_tables, Interaction, StateRules, Visual};
+    use nativeview_tables::tables::{register_core_tables, Responsive, Visual};
 
     register_core_tables();
     let mut store = NodeStore::new();
@@ -56,8 +57,8 @@ fn applied_state_shape(style: &TypedStyle) -> Option<BoxShape> {
     style.apply_to_tx(&mut tx, node);
     tx.commit_into(&mut changes);
 
-    let rules = store.resource::<StateRules>(store.try_row::<Interaction>(node)?.state_rules())?;
-    let (_, patch) = rules.iter().next()?;
+    let rules = store.resource::<StyleRules>(store.try_row::<Responsive>(node)?.style_rules())?;
+    let patch = rules.iter().next()?.patch;
     let rid = patch.get_res_id(Visual::BORDER_SHAPE)?;
     store.resource::<BoxShapeRes>(rid).map(|v| v.to_owned())
 }
@@ -67,7 +68,7 @@ fn state_rule_shape_edits_inherit_the_base_radius_and_corner_shape() {
     // `rounded-xl hover:corner-scoop`: the hover shape keeps the base 12px radius.
     let scoop_on_hover = TypedStyle::new().radius(12.0).on_hover_with(|p| p.corner_shape(CornerKind::Scoop));
     let expected = Some(BoxShape::Rect { corners: [CornerSpec::scoop(12.0); 4] });
-    assert_eq!(scoop_on_hover.state_rules()[0].patch.resolved_border_shape(&scoop_on_hover), expected);
+    assert_eq!(scoop_on_hover.style_rules()[0].patch.resolved_border_shape(&scoop_on_hover), expected);
     assert_eq!(applied_state_shape(&scoop_on_hover), expected);
 
     // Builder order is irrelevant: the base radius set after the rule still applies.

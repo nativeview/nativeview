@@ -15,27 +15,20 @@ pub use nativeview_store::RowPatch;
 
 pub use crate::tables::{Display, FlexWrap, Overflow, TextAlign};
 
-/// Bitflag in [`MediaQuery::flags`] indicating [`MediaQuery::min_width_px`] is active.
+/// Bitflags in [`MediaQuery::flags`].
 pub const MEDIA_FLAG_HAS_MIN_WIDTH: u8 = 1 << 0;
-
 /// Bitflag in [`MediaQuery::flags`] indicating [`MediaQuery::max_width_px`] is active.
 pub const MEDIA_FLAG_HAS_MAX_WIDTH: u8 = 1 << 1;
-
 /// Bitflag in [`MediaQuery::flags`] indicating `reduced_motion` constraint is active.
 pub const MEDIA_FLAG_HAS_REDUCED_MOTION: u8 = 1 << 2;
-
 /// Bitflag in [`MediaQuery::flags`] carrying the boolean `reduced_motion` predicate value.
 pub const MEDIA_FLAG_REDUCED_MOTION_VAL: u8 = 1 << 3;
-
 /// Bitflag in [`MediaQuery::flags`] matching print media (`@media print`).
 pub const MEDIA_FLAG_PRINT: u8 = 1 << 4;
-
 /// Bitflag in [`MediaQuery::flags`] excluding print media (`@media not print`).
 pub const MEDIA_FLAG_NOT_PRINT: u8 = 1 << 5;
-
 /// Bitflag in [`MediaQuery::flags`] indicating `forced-colors` constraint is active.
 pub const MEDIA_FLAG_HAS_FORCED_COLORS: u8 = 1 << 6;
-
 /// Bitflag in [`MediaQuery::flags`] carrying the boolean `forced-colors: active` value.
 pub const MEDIA_FLAG_FORCED_COLORS_VAL: u8 = 1 << 7;
 
@@ -399,54 +392,39 @@ impl MediaQuery {
     /// Evaluates this query natively against `env` using `< (max_width_px as f32 + 1.0)`
     /// half-open semantics matching CSS range syntax `(width < {max + 1}px)`.
     pub fn matches(&self, env: &MediaEnv) -> bool {
-        if !self.is_valid() {
-            return false;
-        }
-        if !px_range_matches(env.width_pt, self.min_width_opt(), self.max_width_opt()) {
-            return false;
-        }
-        if self.is_print() && !env.is_print {
-            return false;
-        }
-        if self.is_not_print() && env.is_print {
-            return false;
-        }
-        if let Some(scheme) = self.color_scheme_opt()
-            && env.dark_mode != scheme.is_dark()
+        if !self.is_valid()
+            || !px_range_matches(env.width_pt, self.min_width_opt(), self.max_width_opt())
+            || (self.is_print() && !env.is_print)
+            || (self.is_not_print() && env.is_print)
         {
             return false;
         }
-        if let Some(want_reduced) = self.reduced_motion_opt()
-            && env.reduced_motion != want_reduced
-        {
+        if let Some(scheme) = self.color_scheme_opt() && env.dark_mode != scheme.is_dark() {
             return false;
         }
-        if let Some(ptr) = self.pointer_opt()
-            && env.coarse_pointer != matches!(ptr, MediaPointer::Coarse)
-        {
+        if let Some(want_reduced) = self.reduced_motion_opt() && env.reduced_motion != want_reduced {
             return false;
         }
-        if let Some(orient) = self.orientation_opt() {
-            let is_landscape = env.width_pt > env.height_pt;
-            let want_landscape = matches!(orient, MediaOrientation::Landscape);
-            if is_landscape != want_landscape {
-                return false;
-            }
+        if let Some(ptr) = self.pointer_opt() && env.coarse_pointer != matches!(ptr, MediaPointer::Coarse) {
+            return false;
+        }
+        if let Some(orient) = self.orientation_opt()
+            && (env.width_pt > env.height_pt) != matches!(orient, MediaOrientation::Landscape)
+        {
+            return false;
         }
         if let Some(contrast) = self.contrast_opt() {
-            let matches_contrast = matches!(
+            let ok = matches!(
                 (contrast, env.contrast),
                 (MediaContrast::More, MediaContrastPref::More)
                     | (MediaContrast::Less, MediaContrastPref::Less)
                     | (MediaContrast::Custom, MediaContrastPref::Custom)
             );
-            if !matches_contrast {
+            if !ok {
                 return false;
             }
         }
-        if let Some(want_fc) = self.forced_colors_opt()
-            && env.forced_colors != want_fc
-        {
+        if let Some(want_fc) = self.forced_colors_opt() && env.forced_colors != want_fc {
             return false;
         }
         true
@@ -463,12 +441,12 @@ pub enum ConditionalTier {
     Container,
 }
 
-/// Whether an `@container` rule may set `display` on `id`: never on a node that is, or through an
-/// `@media` rule may become, `display: contents`. Box children are built before the container
+/// Whether an `@container` rule may set `display` on `id`: never on a node that is, or through a
+/// non-container rule may become, `display: contents`. Box children are built before the container
 /// sizes a query depends on exist, so such a switch could not be honored natively; Web drops the
 /// same declarations (one static rule, identical on every backend).
 pub fn container_display_allowed(store: &nativeview_store::NodeStore, id: nativeview_store::NodeId) -> bool {
-    use crate::tables::{Display, Layout, Responsive, ResponsiveRules};
+    use crate::tables::{Display, Layout, Responsive, StyleRules};
     if store
         .try_row::<Layout>(id)
         .is_some_and(|l| l.display() == Display::Contents)
@@ -477,11 +455,12 @@ pub fn container_display_allowed(store: &nativeview_store::NodeStore, id: native
     }
     !store
         .try_row::<Responsive>(id)
-        .and_then(|r| store.resource::<ResponsiveRules>(r.rules()))
+        .and_then(|r| store.resource::<StyleRules>(r.style_rules()))
         .is_some_and(|rules| {
-            rules
-                .iter()
-                .any(|(_, pv)| pv.get_prop(Layout::DISPLAY) == Some(Display::Contents))
+            rules.iter().any(|rv| {
+                !rv.predicate.has_containers()
+                    && rv.patch.get_prop(Layout::DISPLAY) == Some(Display::Contents)
+            })
         })
 }
 
@@ -513,21 +492,4 @@ pub fn px_range_matches(v: f32, min: Option<u16>, max: Option<u16>) -> bool {
     v.is_finite()
         && min.is_none_or(|m| v >= f32::from(m))
         && max.is_none_or(|m| v < f32::from(m) + 1.0)
-}
-
-/// One conditional responsive style rule pairing a [`MediaQuery`] with a table-generic [`RowPatch`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct ResponsiveRule {
-    /// Predicate evaluated against the active [`MediaEnv`].
-    pub query: MediaQuery,
-    /// Table-generic style patch applied when [`Self::query`] matches.
-    pub patch: RowPatch,
-}
-
-impl ResponsiveRule {
-    /// Creates a new `@media` rule pairing `query` and `patch`.
-    #[inline]
-    pub const fn new(query: MediaQuery, patch: RowPatch) -> Self {
-        Self { query, patch }
-    }
 }

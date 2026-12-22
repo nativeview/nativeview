@@ -7,11 +7,12 @@ use nativeview_abi::InteractionEvent;
 use nativeview_engine::Viewport;
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
-use nativeview_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
-use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+use nativeview_tables::interaction::{FocusModality, InteractionState};
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Responsive, ResponsiveRules,
-    StateRules, core_realization_order,
+    Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Responsive,
+    core_realization_order,
 };
 
 fn vp(width: f32) -> Viewport {
@@ -159,10 +160,10 @@ fn swapping_or_replacing_the_engine_drops_and_re_resolves_open_overlays() {
 fn media_display_rule_on_an_ancestor_follows_the_viewport() {
     let mut f = Fixture::new(1000.0, |tx, wrap| {
         tx.edit::<Responsive>(wrap)
-            .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-                query: MediaQuery::min_width(800),
-                patch: display_patch(Display::None),
-            }])));
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::media(MediaQuery::min_width(800)),
+                display_patch(Display::None),
+            )])));
     });
     f.assert_modal_active(false);
 
@@ -181,9 +182,9 @@ fn hide_wrap_on(state: InteractionState) -> impl FnOnce(&mut Transaction<'_>, No
     move |tx, wrap| {
         tx.set_resource(
             wrap,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                state,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(state),
                 display_patch(Display::None),
             )])),
         );

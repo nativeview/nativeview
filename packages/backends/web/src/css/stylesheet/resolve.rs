@@ -2,23 +2,20 @@
 //! container, state-tier and plugin classes for one node.
 
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{
-    Interaction, Responsive, ResponsiveRules, ResponsiveRulesView, Scroll, ScrollAxes, StateRules,
-};
-
+use nativeview_tables::interaction::{node_selectors_of, style_rules_of};
+use nativeview_tables::media::container_display_allowed;
+use nativeview_tables::tables::{HitOutset, Interaction, Responsive, Scroll, ScrollAxes};
 use nativeview_tables::tables::list_marker::is_list_marker;
-use nativeview_tables::tables::HitOutset;
 
 use crate::css::layout_ext::{node_needs_composed_hpad, node_uses_stylesheet_compositor};
 use crate::css::{CssClassNaming, format_content_class_with, write_store_node_css_scoped_opts};
 use super::ResolvedNodeStyle;
-use crate::media_css::{compile_node_container_rules_view_opts, compile_node_media_rules_view_opts};
+use crate::media_css::push_show_on_rules;
 use crate::state_css::{
-    compile_node_state_rules_view_opts, format_cursor_rule_with, group_class_with,
+    compile_node_style_rules_view_opts, format_cursor_rule_with, group_class_with,
+    named_group_class_with, named_peer_class_with, peer_class_with,
 };
 use crate::table_system::WebTableRegistry;
-use nativeview_tables::container::ContainerRules;
-use nativeview_tables::media::container_display_allowed;
 
 /// Computes content-addressed classes for `id` directly from `NodeStore` word tables.
 pub fn resolve_store_node_style(
@@ -124,10 +121,7 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
         }
         let may_fade = (scroll.fading_edge_length().is_finite()
             && scroll.fading_edge_length() > 0.0)
-            || store.has::<Responsive>(id)
-            || store
-                .try_row::<Interaction>(id)
-                .is_some_and(|i| !i.state_rules().is_none());
+            || store.has::<Responsive>(id);
         if may_fade {
             if has_sy {
                 out.classes.push_str(" nv-fey");
@@ -191,70 +185,54 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
             out.classes.push(' ');
             out.classes.push_str(group_class_with(naming));
         }
+        if inter.is_peer() {
+            out.classes.push(' ');
+            out.classes.push_str(peer_class_with(naming));
+        }
         if let Some((cls, decl)) = format_cursor_rule_with(inter.cursor(), naming) {
             out.classes.push(' ');
             out.classes.push_str(cls);
             out.cursor_rule = Some((cls, decl));
         }
-        let sr_res = inter.state_rules();
-        if !sr_res.is_none()
-            && let Some(rules) = store.resource::<StateRules>(sr_res)
-        {
-            let start = out.state_rules.len();
-            compile_node_state_rules_view_opts(
+    }
+
+    if let Some(sel) = node_selectors_of(store, id) {
+        if let Some(name) = sel.group_name() {
+            out.classes.push(' ');
+            out.classes.push_str(&named_group_class_with(naming, name));
+        }
+        if let Some(name) = sel.peer_name() {
+            out.classes.push(' ');
+            out.classes.push_str(&named_peer_class_with(naming, name));
+        }
+    }
+
+    if let Some(resp) = store.try_row::<Responsive>(id) {
+        let m_start = out.media_rules.len();
+        push_show_on_rules(resp.show_on(), naming, &mut out.media_rules);
+        for compiled in &out.media_rules[m_start..] {
+            out.classes.push(' ');
+            out.classes.push_str(&compiled.class_name);
+        }
+        if let Some(rules) = style_rules_of(store, id) {
+            let s_start = out.style_rules.len();
+            compile_node_style_rules_view_opts(
                 rules,
                 Some(store),
+                !container_display_allowed(store, id),
                 true,
                 naming,
                 patch_node,
-                &mut out.state_rules,
+                &mut out.style_rules,
             );
-            for compiled in &out.state_rules[start..] {
-                if !has_hit_outset && compiled.decls.contains("--nv-ho") {
+            for compiled in &out.style_rules[s_start..] {
+                if !has_hit_outset && compiled.has_hit_outset {
                     has_hit_outset = true;
                     out.classes.push_str(crate::css::paint::HIT_OUTSET_CLASS);
                 }
                 out.classes.push(' ');
                 out.classes.push_str(&compiled.class_name);
             }
-        }
-    }
-
-    if let Some(resp) = store.try_row::<Responsive>(id) {
-        let rr_res = resp.rules();
-        let rules_view = if !rr_res.is_none() {
-            store
-                .resource::<ResponsiveRules>(rr_res)
-                .unwrap_or(ResponsiveRulesView::EMPTY)
-        } else {
-            ResponsiveRulesView::EMPTY
-        };
-        let start = out.media_rules.len();
-        compile_node_media_rules_view_opts(
-            resp.show_on(),
-            rules_view,
-            Some(store),
-            naming,
-            patch_node,
-            &mut out.media_rules,
-        );
-        if let Some(container_rules) = store.resource::<ContainerRules>(resp.container_rules()) {
-            compile_node_container_rules_view_opts(
-                container_rules,
-                Some(store),
-                !container_display_allowed(store, id),
-                naming,
-                patch_node,
-                &mut out.media_rules,
-            );
-        }
-        for compiled in &out.media_rules[start..] {
-            if !has_hit_outset && compiled.decls.contains("--nv-ho") {
-                has_hit_outset = true;
-                out.classes.push_str(crate::css::paint::HIT_OUTSET_CLASS);
-            }
-            out.classes.push(' ');
-            out.classes.push_str(&compiled.class_name);
         }
     }
 

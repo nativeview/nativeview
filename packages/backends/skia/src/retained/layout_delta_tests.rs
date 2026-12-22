@@ -5,11 +5,11 @@
 use nativeview_abi::SurfaceId;
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
-use nativeview_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
+use nativeview_tables::interaction::{FocusModality, InteractionState};
+use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
     ContainerType, DebugId, Display, FlexDirection, Interaction, Layout, Overflow, Overlay,
-    OverlayFlags, OverlayLayer, Position, Scroll, StateRules, TextContent, Typography,
-    Visual,
+    OverlayFlags, OverlayLayer, Position, Responsive, Scroll, TextContent, Typography, Visual,
 };
 
 use crate::SkiaBackend;
@@ -39,9 +39,9 @@ fn hover_and_focus_box_patches_use_incremental_fast_path_on_500_cards() {
     focus_patch.set(Layout::CONTAINER_TYPE, ContainerType::InlineSize);
     focus_patch.set(Visual::BACKGROUND, Rgba::rgb(59, 130, 246));
 
-    let rules = StateRules::new(vec![
-        StateStyleRule::new(InteractionState::HOVER, hover_patch),
-        StateStyleRule::new(InteractionState::FOCUS, focus_patch),
+    let rules = StyleRules::new(vec![
+        StyleRule::state(InteractionState::HOVER, hover_patch),
+        StyleRule::state(InteractionState::FOCUS, focus_patch),
     ]);
 
     let card0 = {
@@ -57,9 +57,8 @@ fn hover_and_focus_box_patches_use_incremental_fast_path_on_500_cards() {
             if i == 0 {
                 tx.edit::<TextContent>(id).text("Card 0");
                 tx.edit::<Typography>(id).font_size(14.0).color(Rgba::WHITE);
-                tx.edit::<Interaction>(id)
-                    .focusable(true)
-                    .state_rules(Some(&rules));
+                tx.edit::<Interaction>(id).focusable(true);
+                tx.edit::<Responsive>(id).style_rules(Some(&rules));
             } else {
                 tx.edit::<Layout>(id).height(Length::points(24.0));
             }
@@ -143,7 +142,7 @@ fn hover_structural_transitions_fallback_without_arena_clear_and_match_oracle() 
     for (name, patch) in cases {
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
-        let rules = StateRules::new(vec![StateStyleRule::new(InteractionState::HOVER, patch)]);
+        let rules = StyleRules::new(vec![StyleRule::state(InteractionState::HOVER, patch)]);
         {
             let mut tx = store.tx();
             tx.edit::<Layout>(NodeId::ROOT)
@@ -159,7 +158,7 @@ fn hover_structural_transitions_fallback_without_arena_clear_and_match_oracle() 
                     .flex_shrink(0.0);
                 tx.edit::<Visual>(id).background(Rgba::rgb(30 + i as u8 * 8, 60, 120));
                 if i == 0 {
-                    tx.edit::<Interaction>(id).state_rules(Some(&rules));
+                    tx.edit::<Responsive>(id).style_rules(Some(&rules));
                     let child = tx.create();
                     tx.edit::<Layout>(child)
                         .width(Length::points(40.0))
@@ -296,7 +295,7 @@ fn inline_paragraph_hover_font_size_uses_incremental_fast_path_and_matches_oracl
     let mut changes = ChangeSet::default();
     let mut hover_font = RowPatch::new();
     hover_font.set(Typography::FONT_SIZE, 28.0f32);
-    let rules = StateRules::new(vec![StateStyleRule::new(InteractionState::HOVER, hover_font)]);
+    let rules = StyleRules::new(vec![StyleRule::state(InteractionState::HOVER, hover_font)]);
 
     let para = {
         let mut tx = store.tx();
@@ -312,7 +311,7 @@ fn inline_paragraph_hover_font_size_uses_incremental_fast_path_and_matches_oracl
         let span = tx.create();
         tx.edit::<Layout>(span).display(Display::Inline);
         tx.edit::<TextContent>(span).text("Hover me for bigger text");
-        tx.edit::<Interaction>(span).state_rules(Some(&rules));
+        tx.edit::<Responsive>(span).style_rules(Some(&rules));
         tx.set_children(para, &[span]);
 
         let below = tx.create();
@@ -410,7 +409,7 @@ fn focus_recovery_double_layout_and_noop_relayout_commits_match_oracle() {
     let mut changes = ChangeSet::default();
     let mut focus_grow = RowPatch::new();
     focus_grow.set(Typography::FONT_SIZE, 28.0f32);
-    let focus_rules = StateRules::new(vec![StateStyleRule::new(InteractionState::FOCUS, focus_grow)]);
+    let focus_rules = StyleRules::new(vec![StyleRule::state(InteractionState::FOCUS, focus_grow)]);
 
     let (spacer, btn_a, btn_b, btn_c) = {
         let mut tx = store.tx();
@@ -442,8 +441,8 @@ fn focus_recovery_double_layout_and_noop_relayout_commits_match_oracle() {
         tx.edit::<Visual>(btn_b).background(Rgba::rgb(16, 185, 129));
         tx.edit::<Interaction>(btn_b)
             .focusable(true)
-            .tab_index(Some(0))
-            .state_rules(Some(&focus_rules));
+            .tab_index(Some(0));
+        tx.edit::<Responsive>(btn_b).style_rules(Some(&focus_rules));
 
         let btn_c = tx.create();
         tx.edit::<Layout>(btn_c)

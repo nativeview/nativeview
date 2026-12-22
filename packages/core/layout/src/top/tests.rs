@@ -1,10 +1,10 @@
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, RowPatch, Transaction};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-use nativeview_tables::media::{MediaEnv, MediaQuery, ResponsiveRule};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::media::{MediaEnv, MediaQuery};
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Responsive,
-    ResponsiveRules, StateRules, TextContent, TopLayerState,
+    Display, Layout, Overlay, OverlayFlags, OverlayLayer, Responsive, TextContent, TopLayerState,
 };
 
 use super::TopLayerIndex;
@@ -266,10 +266,10 @@ fn media_display_rules_decide_hoisting() {
     let a = t.a;
     let changes = commit(&mut t.store, |tx| {
         tx.edit::<Responsive>(a)
-            .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-                query: MediaQuery::min_width(800),
-                patch: display_patch(Display::None),
-            }])));
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::media(MediaQuery::min_width(800)),
+                display_patch(Display::None),
+            )])));
     });
     let wide = MediaEnv {
         width_pt: 1000.0,
@@ -309,9 +309,9 @@ fn state_rules_display_decides_hoisting() {
     let changes = commit(&mut t.store, |tx| {
         tx.set_resource(
             a,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::HOVER,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::HOVER),
                 display_patch(Display::None),
             )])),
         );

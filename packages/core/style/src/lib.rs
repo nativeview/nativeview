@@ -57,8 +57,8 @@
 //!
 //! - [`TypedStyle`] (aliased [`Style`]) — fluent binary style builder with bitmask field tracking
 //!   and zero-alloc `Arc::clone` sharing for state, `@media`, and `@container` rule vectors.
-//! - [`PendingStylePatch`], [`PendingStateRule`], [`PendingResponsiveRule`], &
-//!   [`PendingContainerRule`] — staged table patches for `:hover`/`:focus`/`:active`, viewport
+//! - [`PendingStylePatch`] & [`PendingRule`] — staged table patches for `:hover`/`:focus`/`:active`,
+//!   viewport `@media`, `@container`, `group`, `peer`, `data-*`, `:has()`, and structural rules.
 //!   queries, and ancestor `@container` queries.
 //! - [`LayoutMask`], [`StyleMask`], [`LayoutExtMask`], & [`StyleOverrideMask`] — O(1) bitmasks
 //!   coordinating standalone fast-lane modifiers with `.style(...)` updates and clears.
@@ -119,9 +119,7 @@ pub use tokens::{
     SemanticShadow, SemanticTextSize, StyleEnv, ThemeOverride, ThemeValues, TokenId, TokenValue,
     DEFAULT_TEXT_SIZES,
 };
-pub use pending_patch::{
-    PendingContainerRule, PendingResponsiveRule, PendingStateRule, PendingStylePatch,
-};
+pub use pending_patch::{PendingRule, PendingStylePatch};
 pub use extra::{AnchorStyle, TypedStyleExtra};
 pub(crate) use extra::ApplyHook;
 pub use text_ext::TextExt;
@@ -149,19 +147,18 @@ pub use mask::overrides::{
     color_channels_from_style_mask, style_mask_from_color_channels, StyleOverrideMask,
     OVERRIDE_ANCHOR, OVERRIDE_ANCHOR_DECL, OVERRIDE_ANCHOR_POS, OVERRIDE_BACKGROUND_FILL,
     OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_CLIP_PATH,
-    OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_FLEX_WRAP,
+    OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_FLEX_WRAP,
     OVERRIDE_SCROLL_AXES, OVERRIDE_SCROLL_PADDING, OVERRIDE_SCROLL_SNAP_ALIGN,
     OVERRIDE_SCROLL_SNAP_AXIS, OVERRIDE_SCROLL_SNAP_STOP, OVERRIDE_SCROLL_SNAP_STRICTNESS,
     OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE, OVERRIDE_FONT_VARIATIONS, OVERRIDE_FONT_WEIGHT,
-    OVERRIDE_HIT_OUTSET,
-    OVERRIDE_INTERACTION_EXTRA_BITS, OVERRIDE_IS_GROUP, OVERRIDE_LAYOUT_EXTRA_BITS,
-    OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_BOTH,
-    OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X,
-    OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE,
-    OVERRIDE_RESPONSIVE_EXTRA_BITS, OVERRIDE_SCROLL_EXTRA_BITS, OVERRIDE_SHOW_ON,
-    OVERRIDE_STATE_RULES, OVERRIDE_TEXT_ALIGN, OVERRIDE_TEXT_DECORATION, OVERRIDE_TEXT_TRANSFORM,
-    OVERRIDE_TOUCH_ACTION, OVERRIDE_TRANSFORM, OVERRIDE_TYPO_EXTRA_BITS, OVERRIDE_USER_SELECT,
-    OVERRIDE_VISUAL_EXTRA_BITS, OVERRIDE_WHITE_SPACE,
+    OVERRIDE_HIT_OUTSET, OVERRIDE_INTERACTION_EXTRA_BITS, OVERRIDE_IS_GROUP, OVERRIDE_IS_PEER,
+    OVERRIDE_LAYOUT_EXTRA_BITS, OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT,
+    OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_BOTH, OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X,
+    OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS,
+    OVERRIDE_RESPONSIVE_EXTRA_BITS, OVERRIDE_SCROLL_EXTRA_BITS, OVERRIDE_SELECTOR_META,
+    OVERRIDE_SHOW_ON, OVERRIDE_STYLE_RULES, OVERRIDE_TEXT_ALIGN, OVERRIDE_TEXT_DECORATION,
+    OVERRIDE_TEXT_TRANSFORM, OVERRIDE_TOUCH_ACTION, OVERRIDE_TRANSFORM, OVERRIDE_TYPO_EXTRA_BITS,
+    OVERRIDE_USER_SELECT, OVERRIDE_VISUAL_EXTRA_BITS, OVERRIDE_WHITE_SPACE,
 };
 pub use nativeview_engine::shape::{BoxShapeExt, Callout, Cutout, EdgeNotch};
 pub use nativeview_tables::shape::{
@@ -401,51 +398,27 @@ impl TypedStyle {
         self.extra.as_deref().and_then(|e| e.layout_ext.as_deref())
     }
 
-    /// Read-only slice of attached interaction-state rules (empty when unset).
+    /// Read-only slice of attached unified conditional style rules (empty when unset).
     #[inline]
-    pub fn state_rules(&self) -> &[PendingStateRule] {
+    pub fn style_rules(&self) -> &[PendingRule] {
         self.extra
             .as_deref()
-            .and_then(|e| e.state_rules.as_deref())
+            .and_then(|e| e.style_rules.as_deref())
             .map_or(&[], Vec::as_slice)
     }
 
-    /// Read-only slice of attached `@media` responsive rules (empty when unset).
+    /// Borrows the underlying `Arc` holding unified conditional style rules when allocated.
     #[inline]
-    pub fn responsive_rules(&self) -> &[PendingResponsiveRule] {
+    pub fn style_rules_arc(&self) -> Option<&Arc<Vec<PendingRule>>> {
+        self.extra.as_deref().and_then(|e| e.style_rules.as_ref())
+    }
+
+    /// Read-only view of sparse [`nativeview_tables::rules::NodeSelectors`] metadata when set.
+    #[inline]
+    pub fn selector_meta(&self) -> Option<&nativeview_tables::rules::NodeSelectors> {
         self.extra
             .as_deref()
-            .and_then(|e| e.responsive.as_deref())
-            .map_or(&[], Vec::as_slice)
-    }
-
-    /// Read-only slice of attached `@container` rules (empty when unset).
-    #[inline]
-    pub fn container_rules(&self) -> &[PendingContainerRule] {
-        self.extra
-            .as_deref()
-            .and_then(|e| e.container_rules.as_deref())
-            .map_or(&[], Vec::as_slice)
-    }
-
-    /// Borrows the underlying `Arc` holding interaction-state rules when allocated.
-    #[inline]
-    pub fn state_rules_arc(&self) -> Option<&Arc<Vec<PendingStateRule>>> {
-        self.extra.as_deref().and_then(|e| e.state_rules.as_ref())
-    }
-
-    /// Borrows the underlying `Arc` holding `@media` responsive rules when allocated.
-    #[inline]
-    pub fn responsive_rules_arc(&self) -> Option<&Arc<Vec<PendingResponsiveRule>>> {
-        self.extra.as_deref().and_then(|e| e.responsive.as_ref())
-    }
-
-    /// Borrows the underlying `Arc` holding `@container` rules when allocated.
-    #[inline]
-    pub fn container_rules_arc(&self) -> Option<&Arc<Vec<PendingContainerRule>>> {
-        self.extra
-            .as_deref()
-            .and_then(|e| e.container_rules.as_ref())
+            .and_then(|e| e.selector_meta.as_deref())
     }
 
     /// Read-only view of `font_family` when set.

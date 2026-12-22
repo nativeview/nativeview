@@ -527,8 +527,9 @@ fn layout_resize_zero_listener_skip_translation_suppression_and_zero_alloc() {
 #[test]
 fn responsive_media_scroll_axes_updates_taffy_overflow() {
     use nativeview_store::RowPatch;
-    use nativeview_tables::media::{MediaEnv, MediaQuery, ResponsiveRule};
-    use nativeview_tables::tables::{Responsive, ResponsiveRules};
+    use nativeview_tables::media::{MediaEnv, MediaQuery};
+    use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
+    use nativeview_tables::tables::Responsive;
 
     register_core_tables();
     let mut store = NodeStore::new();
@@ -551,11 +552,11 @@ fn responsive_media_scroll_axes_updates_taffy_overflow() {
             .flex_direction(FlexDirection::Column);
         let mut patch = RowPatch::new();
         patch.set(Scroll::AXES, ScrollAxes::Vertical);
-        let rules = ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::min_width(600),
+        let rules = StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(MediaQuery::min_width(600)),
             patch,
-        }]);
-        tx.edit::<Responsive>(sc).rules(Some(&rules));
+        )]);
+        tx.edit::<Responsive>(sc).style_rules(Some(&rules));
 
         tx.edit::<Layout>(child)
             .width(Length::points(200.0))

@@ -9,9 +9,10 @@ use nativeview_abi::{
 use nativeview_engine::Viewport;
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
-use nativeview_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
+use nativeview_tables::interaction::{FocusModality, InteractionState};
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    register_core_tables, Accessibility, AriaTriState, Display, Interaction, Layout, StateRules,
+    register_core_tables, Accessibility, AriaTriState, Display, Interaction, Layout, Responsive,
     Visual,
 };
 use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
@@ -64,10 +65,10 @@ fn laid_out_scene_focus_within_group_hover_and_a11y_group_open_are_zero_alloc() 
             .width(Length::points(300.0))
             .height(Length::points(120.0));
         tx.edit::<Visual>(group).background(Rgba::rgb(20, 20, 20));
-        tx.edit::<Interaction>(group)
-            .is_group(true)
-            .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::FOCUS_WITHIN,
+        tx.edit::<Interaction>(group).is_group(true);
+        tx.edit::<Responsive>(group)
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::FOCUS_WITHIN),
                 set(Visual::BACKGROUND, Rgba::rgb(40, 60, 120)),
             )])));
 
@@ -78,9 +79,10 @@ fn laid_out_scene_focus_within_group_hover_and_a11y_group_open_are_zero_alloc() 
         tx.edit::<Visual>(child_a).background(Rgba::rgb(10, 10, 10));
         tx.edit::<Interaction>(child_a)
             .focusable(true)
-            .tab_index(Some(0))
-            .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::GROUP_HOVER,
+            .tab_index(Some(0));
+        tx.edit::<Responsive>(child_a)
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::GROUP_HOVER),
                 set(Visual::BACKGROUND, Rgba::rgb(220, 38, 38)),
             )])));
 
@@ -96,9 +98,9 @@ fn laid_out_scene_focus_within_group_hover_and_a11y_group_open_are_zero_alloc() 
         tx.edit::<Layout>(disclosure)
             .width(Length::points(100.0))
             .height(Length::points(30.0));
-        tx.edit::<Interaction>(disclosure)
-            .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::GROUP_OPEN,
+        tx.edit::<Responsive>(disclosure)
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::GROUP_OPEN),
                 set(Layout::DISPLAY, Display::None),
             )])));
 

@@ -19,10 +19,11 @@ use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
-use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    Display, Interaction, Layout, Overlay, OverlayFlags, Responsive, ResponsiveRules, StateRules,
+    Display, Interaction, Layout, Overlay, OverlayFlags, Responsive,
 };
 
 fn viewport(width: f32) -> Viewport {
@@ -179,10 +180,10 @@ fn a_kind_flip_without_a_rect_change_or_commit_is_dirty() {
     let (flip, plain) = s.commit(|tx| {
         let flip = tx.create();
         tx.edit::<Layout>(flip).display(Display::None);
-        tx.edit::<Responsive>(flip).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
-            query: MediaQuery::max_width(899),
-            patch: RowPatch::new().display(Display::Contents),
-        }])));
+        tx.edit::<Responsive>(flip).style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+            RulePredicate::media(MediaQuery::max_width(899)),
+            RowPatch::new().display(Display::Contents),
+        )])));
         let plain = tx.create();
         tx.edit::<Layout>(plain).height(Length::points(10.0));
         tx.set_children(NodeId::ROOT, &[flip, plain]);
@@ -222,9 +223,9 @@ fn a_state_rule_display_change_flips_the_kind() {
         tx.edit::<Interaction>(guarded).listen(InteractionEvent::Press);
         tx.set_resource(
             guarded,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::DISABLED,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::DISABLED),
                 RowPatch::new().display(Display::None),
             )])),
         );

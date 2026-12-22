@@ -6,11 +6,12 @@ use nativeview_engine::tracker::PointerKey;
 use nativeview_engine::{InteractionTracker, Viewport};
 use nativeview_store::{Length, NodeId, RowPatch};
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::container::{ContainerEnv, ContainerQuery, ContainerRule, ContainerRules};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::container::{ContainerEnv, ContainerQuery};
+use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::media::MediaQuery;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    ContainerType, Display, FlexDirection, Interaction, Layout, Position, Responsive, StateRules,
+    ContainerType, Display, FlexDirection, Layout, Position, Responsive,
     TextContent, Transform, Visibility, Visual,
 };
 
@@ -28,14 +29,14 @@ fn nested_inline_in_size(h: &mut Harness, leaf_position: Position) -> (NodeId, N
         let width_leaf = querying_leaf(tx, &[(ContainerQuery::max_width(299), 11.0)]);
         let height_leaf = querying_leaf(tx, &[(ContainerQuery::min_height(250), 22.0)]);
         // Width + height: both axes come from the nearest `size` container (900x300).
-        tx.edit::<Responsive>(height_leaf).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(ContainerQuery::min_height(250), RowPatch::new().width_px(22.0)),
-            ContainerRule::new(
-                ContainerQuery::min_width(800).and_min_height(250),
+        tx.edit::<Responsive>(height_leaf).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(RulePredicate::container(ContainerQuery::min_height(250)), RowPatch::new().width_px(22.0)),
+            StyleRule::new(
+                RulePredicate::container(ContainerQuery::min_width(800).and_min_height(250)),
                 RowPatch::new().height_px(33.0),
             ),
-            ContainerRule::new(
-                ContainerQuery::max_width(299).and_min_height(250),
+            StyleRule::new(
+                RulePredicate::container(ContainerQuery::max_width(299).and_min_height(250)),
                 RowPatch::new().height_px(99.0),
             ),
         ])));
@@ -71,9 +72,9 @@ fn container_rules_never_switch_a_node_out_of_display_contents() {
         tx.edit::<Layout>(c).flex_direction(FlexDirection::Row);
         let contents = tx.create();
         tx.edit::<Layout>(contents).display(Display::Contents);
-        tx.edit::<Responsive>(contents).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(
-                ContainerQuery::min_width(1),
+        tx.edit::<Responsive>(contents).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::container(ContainerQuery::min_width(1)),
                 RowPatch::new().display(Display::Flex).width_px(500.0),
             ),
         ])));
@@ -101,7 +102,7 @@ fn media_rules_switching_display_contents_rebuild_box_children() {
         tx.edit::<Layout>(wrapper)
             .width(Length::points(300.0))
             .padding_left(Length::points(50.0));
-        tx.edit::<Responsive>(wrapper).rules(media_rules(vec![(
+        tx.edit::<Responsive>(wrapper).style_rules(media_rules(vec![(
             MediaQuery::max_width(799),
             RowPatch::new().display(Display::Contents),
         )]).as_ref());
@@ -134,8 +135,8 @@ fn out_of_flow_typography_tracks_outer_container_through_fixed_inner_container()
             .width(Length::percent(100.0));
         let outer = container(tx, ContainerType::InlineSize, Length::percent(50.0));
         let section = tx.create();
-        tx.edit::<Responsive>(section).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(ContainerQuery::min_width(480), RowPatch::new().font_size(30.0)),
+        tx.edit::<Responsive>(section).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(RulePredicate::container(ContainerQuery::min_width(480)), RowPatch::new().font_size(30.0)),
         ])));
         let inner = container(tx, ContainerType::InlineSize, Length::points(300.0));
         let text = tx.create();
@@ -203,8 +204,8 @@ fn typography_ancestor_below_a_plain_wrapper_measures_and_paints_its_container_r
         let c = container(tx, ContainerType::InlineSize, Length::points(600.0));
         let wrapper = tx.create();
         let section = tx.create();
-        tx.edit::<Responsive>(section).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(ContainerQuery::min_width(480), RowPatch::new().font_size(30.0)),
+        tx.edit::<Responsive>(section).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(RulePredicate::container(ContainerQuery::min_width(480)), RowPatch::new().font_size(30.0)),
         ])));
         let text = tx.create();
         tx.edit::<TextContent>(text).text("through a wrapper");
@@ -231,13 +232,13 @@ fn inline_span_display_toggles_under_container_and_media_queries() {
         tx.edit::<TextContent>(para).text("Base");
         let outer_span = tx.create();
         tx.edit::<TextContent>(outer_span).text(" Extra");
-        tx.edit::<Responsive>(outer_span).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(ContainerQuery::max_width(300), RowPatch::new().display(Display::None)),
+        tx.edit::<Responsive>(outer_span).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(RulePredicate::container(ContainerQuery::max_width(300)), RowPatch::new().display(Display::None)),
         ])));
         let inner_span = tx.create();
         tx.edit::<TextContent>(inner_span).text(" Deep");
-        tx.edit::<Responsive>(inner_span).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(ContainerQuery::max_width(300), RowPatch::new().display(Display::Flex)),
+        tx.edit::<Responsive>(inner_span).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(RulePredicate::container(ContainerQuery::max_width(300)), RowPatch::new().display(Display::Flex)),
         ])));
         tx.set_children(outer_span, &[inner_span]);
         tx.set_children(para, &[outer_span]);
@@ -248,8 +249,8 @@ fn inline_span_display_toggles_under_container_and_media_queries() {
         let reveal_span = tx.create();
         tx.edit::<TextContent>(reveal_span).text("Revealed");
         tx.edit::<Layout>(reveal_span).display(Display::None);
-        tx.edit::<Responsive>(reveal_span).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(ContainerQuery::min_width(400), RowPatch::new().display(Display::Flex)),
+        tx.edit::<Responsive>(reveal_span).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(RulePredicate::container(ContainerQuery::min_width(400)), RowPatch::new().display(Display::Flex)),
         ])));
         tx.set_children(sole_para, &[reveal_span]);
 
@@ -298,12 +299,9 @@ fn inline_span_nested_media_container_show_on_and_state_cascade() {
         let cascade_span = tx.create();
         tx.edit::<TextContent>(cascade_span).text(" C");
         tx.edit::<Responsive>(cascade_span)
-            .rules(media_rules(vec![(
-                MediaQuery::max_width(799),
-                RowPatch::new().display(Display::None),
-            )]).as_ref())
-            .container_rules(Some(&ContainerRules::new(vec![
-                ContainerRule::new(ContainerQuery::min_width(400), RowPatch::new().display(Display::Flex)),
+            .style_rules(Some(&StyleRules::new(vec![
+                StyleRule::new(RulePredicate::media(MediaQuery::max_width(799)), RowPatch::new().display(Display::None)),
+                StyleRule::new(RulePredicate::container(ContainerQuery::min_width(400)), RowPatch::new().display(Display::Flex)),
             ])));
 
         // `show_on (min-width: 800)` beats both `@media` and `@container`.
@@ -313,18 +311,18 @@ fn inline_span_nested_media_container_show_on_and_state_cascade() {
         tx.edit::<Responsive>(gated_span)
             .show_on_widths(show_w)
             .show_on_env(show_e)
-            .container_rules(Some(&ContainerRules::new(vec![
-                ContainerRule::new(ContainerQuery::min_width(1), RowPatch::new().display(Display::Flex)),
+            .style_rules(Some(&StyleRules::new(vec![
+                StyleRule::new(RulePredicate::container(ContainerQuery::min_width(1)), RowPatch::new().display(Display::Flex)),
             ])));
 
         // `:hover` state rule toggles inline span to `display: none`.
         let hover_span = tx.create();
         tx.edit::<TextContent>(hover_span).text(" H");
-        let rules = StateRules::new(vec![StateStyleRule::new(
-            InteractionState::HOVER,
+        let rules = StyleRules::new(vec![StyleRule::new(
+            RulePredicate::state(InteractionState::HOVER),
             RowPatch::new().display(Display::None),
         )]);
-        tx.edit::<Interaction>(hover_span).state_rules(Some(&rules));
+        tx.edit::<Responsive>(hover_span).style_rules(Some(&rules));
 
         tx.set_children(para, &[cascade_span, gated_span, hover_span]);
         tx.set_children(cont, &[para]);
@@ -383,9 +381,9 @@ fn transform_cb_walk_honors_responsive_display_position_and_transform() {
             .height(Length::points(20.0))
             .inset_left(Length::points(0.0))
             .inset_top(Length::points(0.0));
-        tx.edit::<Responsive>(oof).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(
-                ContainerQuery::min_width(400),
+        tx.edit::<Responsive>(oof).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::container(ContainerQuery::min_width(400)),
                 RowPatch::new().display(Display::Flex).position(Position::Fixed),
             ),
         ])));
@@ -448,7 +446,7 @@ fn transformed_cb_flipping_contents_or_none_and_responsive_transform() {
             .width(Length::points(200.0))
             .height(Length::points(200.0));
         tx.edit::<Transform>(cb).translate_x(10.0);
-        tx.edit::<Responsive>(cb).rules(media_rules(vec![(
+        tx.edit::<Responsive>(cb).style_rules(media_rules(vec![(
             MediaQuery::max_width(799),
             RowPatch::new().display(Display::Contents),
         )]).as_ref());
@@ -488,10 +486,10 @@ fn transformed_cb_flipping_contents_or_none_and_responsive_transform() {
         tx.edit::<Transform>(cb2).translate_x(10.0);
         let mut zero_tx = RowPatch::new();
         zero_tx.set(Transform::TRANSLATE_X, 0.0);
-        tx.edit::<Responsive>(cb2).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(ContainerQuery::min_width(400), zero_tx),
-            ContainerRule::new(
-                ContainerQuery::max_width(250),
+        tx.edit::<Responsive>(cb2).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(RulePredicate::container(ContainerQuery::min_width(400)), zero_tx),
+            StyleRule::new(
+                RulePredicate::container(ContainerQuery::max_width(250)),
                 RowPatch::new().display(Display::None),
             ),
         ])));
@@ -548,8 +546,8 @@ fn inline_span_responsive_visibility_inherit_resolves_against_parent() {
         let mut inherit_patch = RowPatch::new();
         inherit_patch.set(Visual::VISIBILITY, Visibility::Inherit);
         tx.edit::<Responsive>(span_vis)
-            .container_rules(Some(&ContainerRules::new(vec![ContainerRule::new(
-                ContainerQuery::max_width(300),
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::container(ContainerQuery::max_width(300)),
                 inherit_patch.clone(),
             )])));
         tx.set_children(para_vis, &[span_vis]);
@@ -563,8 +561,8 @@ fn inline_span_responsive_visibility_inherit_resolves_against_parent() {
         tx.edit::<TextContent>(span_hid).text("S2");
         tx.edit::<Visual>(span_hid).visibility(Visibility::Visible);
         tx.edit::<Responsive>(span_hid)
-            .container_rules(Some(&ContainerRules::new(vec![ContainerRule::new(
-                ContainerQuery::max_width(300),
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::container(ContainerQuery::max_width(300)),
                 inherit_patch,
             )])));
         tx.set_children(para_hid, &[span_hid]);

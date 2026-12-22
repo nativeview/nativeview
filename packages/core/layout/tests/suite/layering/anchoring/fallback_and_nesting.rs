@@ -51,9 +51,9 @@ fn in_tree_anchored_fallback_queries_and_stale_clearing_on_hide_remove_and_overl
         let mut flip_patch = RowPatch::new();
         flip_patch.set(Visual::BACKGROUND, Rgba::rgb(220, 38, 38));
         flip_patch.set(Layout::INSET_TOP, Length::points(28.0));
-        tx.edit::<Responsive>(caret).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(
-                ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock),
+        tx.edit::<Responsive>(caret).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::container(ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock)),
                 flip_patch.clone(),
             ),
         ])));
@@ -73,9 +73,9 @@ fn in_tree_anchored_fallback_queries_and_stale_clearing_on_hide_remove_and_overl
         tx.edit::<Layout>(ov_caret)
             .width(Length::points(10.0))
             .height(Length::points(10.0));
-        tx.edit::<Responsive>(ov_caret).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(
-                ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock),
+        tx.edit::<Responsive>(ov_caret).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::container(ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock)),
                 flip_patch,
             ),
         ])));
@@ -176,8 +176,8 @@ fn nested_anchored_containers_isolate_outer_flip_and_preserve_inner_position() {
 
         let mut flip_patch = RowPatch::new();
         flip_patch.set(Visual::BACKGROUND, Rgba::rgb(220, 38, 38));
-        let rules = ContainerRules::new(vec![ContainerRule::new(
-            ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock),
+        let rules = StyleRules::new(vec![StyleRule::new(
+            RulePredicate::container(ContainerQuery::anchored_fallback(AnchoredFallbackQuery::FlipBlock)),
             flip_patch,
         )]);
 
@@ -185,7 +185,7 @@ fn nested_anchored_containers_isolate_outer_flip_and_preserve_inner_position() {
         tx.edit::<Layout>(outer_caret)
             .width(Length::points(8.0))
             .height(Length::points(8.0));
-        tx.edit::<Responsive>(outer_caret).container_rules(Some(&rules));
+        tx.edit::<Responsive>(outer_caret).style_rules(Some(&rules));
 
         // Inner anchored box sits INSIDE `outer_box`, anchored to `inner_anchor` near top (unflipped!).
         let inner_box = tx.create();
@@ -202,7 +202,7 @@ fn nested_anchored_containers_isolate_outer_flip_and_preserve_inner_position() {
         tx.edit::<Layout>(inner_caret)
             .width(Length::points(6.0))
             .height(Length::points(6.0));
-        tx.edit::<Responsive>(inner_caret).container_rules(Some(&rules));
+        tx.edit::<Responsive>(inner_caret).style_rules(Some(&rules));
         tx.set_children(inner_box, &[inner_caret]);
         tx.set_children(outer_box, &[outer_caret, inner_box]);
 

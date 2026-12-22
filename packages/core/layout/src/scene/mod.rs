@@ -27,11 +27,7 @@ mod style_cascade;
 #[cfg(all(test, feature = "taffy"))]
 mod style_cascade_tests;
 mod text_overflow;
-pub(crate) use style_cascade::{
-    state_rules_of, state_rules_patch_direction,
-};
-#[cfg(feature = "taffy")]
-pub(crate) use style_cascade::state_rules_patch_transform;
+pub(crate) use style_cascade::state_rules_patch_direction;
 pub use style_cascade::{
     EffectiveBox, NoResponsivePatches, ResponsivePatches, StyleCascade, state_rules_patch_box,
 };

@@ -250,15 +250,14 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
             .border_radius(4.0)
             .border_width(2.0)
             .border_color(Rgba::rgb(71, 85, 105));
-        let focus_rules = nativeview_tables::tables::StateRules::new(vec![
-            nativeview_tables::interaction::StateStyleRule::new(
+        let focus_rules = nativeview_tables::rules::StyleRules::new(vec![
+            nativeview_tables::rules::StyleRule::state(
                 nativeview_tables::interaction::InteractionState::FOCUS,
                 nativeview_tables::RowPatch::new().border_color(ColorRgba::rgb(56, 189, 248)),
             ),
         ]);
-        tx.edit::<Interaction>(input)
-            .focusable(true)
-            .state_rules(Some(&focus_rules));
+        tx.edit::<Interaction>(input).focusable(true);
+        tx.edit::<nativeview_tables::tables::Responsive>(input).style_rules(Some(&focus_rules));
         tx.edit::<TextContent>(input).text("Hello NV");
         tx.edit::<Typography>(input)
             .color(Rgba::WHITE)

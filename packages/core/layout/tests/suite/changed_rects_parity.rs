@@ -17,11 +17,12 @@ fn hover(t: &mut InteractionTracker, n: NodeId) -> Vec<NodeId> {
 use nativeview_layout::{DynLayoutEngine, StoreLayoutEngine, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::container::ContainerQuery;
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
     ContainerType, Display, FlexDirection, Interaction, Layout, Overlay, OverlayFlags,
-    OverlayLayer, Position, Responsive, StateRules, Visual, core_realization_order,
+    OverlayLayer, Position, Responsive, Visual, core_realization_order,
 };
 
 const VP: Viewport = Viewport {
@@ -162,8 +163,8 @@ fn changed_rects_exactness_across_all_transitions_and_dyn_engine() {
         tx.edit::<Layout>(cq_box).container_type(ContainerType::InlineSize);
         let cq_leaf = make_box(&mut tx, 40.0, 20.0);
         tx.edit::<Responsive>(cq_leaf)
-            .container_rules(Some(&ContainerRules::new(vec![ContainerRule::new(
-                ContainerQuery::min_width(400),
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::container(ContainerQuery::min_width(400)),
                 RowPatch::new().width_px(200.0),
             )])));
         tx.set_children(cq_box, &[cq_leaf]);
@@ -367,9 +368,9 @@ fn state_box_patch_hover_active_focus_vs_paint_only() {
         p.set(Visual::OPACITY, 0.5);
         tx.set_resource(
             paint_only,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::HOVER,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::HOVER),
                 p,
             )])),
         );
@@ -380,9 +381,9 @@ fn state_box_patch_hover_active_focus_vs_paint_only() {
         p.set(Layout::DISPLAY, Display::None);
         tx.set_resource(
             hover_hide,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::HOVER,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::HOVER),
                 p,
             )])),
         );
@@ -393,9 +394,9 @@ fn state_box_patch_hover_active_focus_vs_paint_only() {
         p.set(Layout::POSITION, Position::Absolute);
         tx.set_resource(
             active_abs,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::ACTIVE,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::ACTIVE),
                 p,
             )])),
         );
@@ -406,15 +407,18 @@ fn state_box_patch_hover_active_focus_vs_paint_only() {
         p.set(Layout::CONTAINER_TYPE, ContainerType::Size);
         tx.set_resource(
             focus_container,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::FOCUS,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::FOCUS),
                 p,
             )])),
         );
         let focus_child = make_box(&mut tx, 50.0, 20.0);
-        tx.edit::<Responsive>(focus_child).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(ContainerQuery::min_width(200), RowPatch::new().width_px(180.0)),
+        tx.edit::<Responsive>(focus_child).style_rules(Some(&StyleRules::new(vec![
+            StyleRule::new(
+                RulePredicate::container(ContainerQuery::min_width(200)),
+                RowPatch::new().width_px(180.0),
+            ),
         ])));
         tx.set_children(focus_container, &[focus_child]);
 
@@ -489,9 +493,9 @@ fn subtree_inherit_rebuilds_parent_box_children_on_non_promoted_was_contents_fli
         p.set(Layout::DISPLAY, Display::Contents);
         tx.set_resource(
             inner,
-            Interaction::STATE_RULES,
-            Some(&StateRules::new(vec![StateStyleRule::new(
-                InteractionState::HOVER,
+            Responsive::STYLE_RULES,
+            Some(&StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::HOVER),
                 p,
             )])),
         );

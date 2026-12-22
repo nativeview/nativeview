@@ -62,6 +62,7 @@ impl<'s> LayoutView<'s> {
             &self.media_env,
             scope,
             Some(self.container_records),
+            self.interaction,
         );
         *cell.borrow_mut() = (key, resolved);
         Ref::filter_map(cell.borrow(), |m| m.1.as_ref()).ok()

@@ -11,7 +11,7 @@ use nativeview_tables::tables::{
 use nativeview_tables::transform::Transform2D;
 
 use crate::DisplayEnv;
-use crate::scene::{NoResponsivePatches, ResponsivePatches, StyleCascade};
+use crate::scene::ResponsivePatches;
 
 #[inline]
 fn transform_ref_non_identity(t: TransformRef<'_>) -> bool {
@@ -39,8 +39,8 @@ pub(super) fn has_store_transform(store: &NodeStore, id: NodeId) -> bool {
         .is_some_and(transform_ref_non_identity)
 }
 
-/// Returns `true` when `id`'s resolved `Transform` (merged word-by-word across base -> `@media`
-/// -> `@container` -> active `StateRules`) is non-identity.
+/// Returns `true` when `id`'s resolved `Transform` (merged word-by-word across base + active
+/// `StyleRules`) is non-identity.
 #[inline]
 pub(super) fn has_effective_transform(
     store: &NodeStore,
@@ -51,7 +51,7 @@ pub(super) fn has_effective_transform(
     let mut words = [0u32; TRANSFORM_WORDS];
     let mut patched = false;
     if store.has::<Responsive>(id) {
-        responsive.visit_responsive_patches(store, id, &mut |_, pv| {
+        responsive.visit_style_rules(store, id, interaction, &mut |_, pv| {
             if pv.has_table::<TransformTable>() {
                 if !patched {
                     store.copy_row_words::<TransformTable>(id, &mut words);
@@ -61,20 +61,11 @@ pub(super) fn has_effective_transform(
             }
         });
     }
-    let resp_tf = if patched {
+    if patched {
         transform_words_non_identity(store, &words)
     } else {
         has_store_transform(store, id)
-    };
-    if interaction.is_none() {
-        return resp_tf;
     }
-    StyleCascade {
-        responsive: &NoResponsivePatches,
-        interaction,
-        inert: None,
-    }
-    .resolve_state_transform_words(store, id, patched.then_some(&words), resp_tf)
 }
 
 /// Returns `true` iff any live effectively visible descendant of `id` is out-of-flow

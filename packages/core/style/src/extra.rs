@@ -15,10 +15,11 @@ use nativeview_tables::tables::{
     OverscrollBehavior, PointerCaptureMode, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop,
     ScrollSnapStrictness, TouchAction,
 };
+use nativeview_tables::rules::NodeSelectors;
 use nativeview_tables::transform::Transform2D;
 
 use crate::apply::{ApplyLayoutExtFn, ApplyRulesFn};
-use crate::pending_patch::{PendingContainerRule, PendingResponsiveRule, PendingStateRule};
+use crate::pending_patch::PendingRule;
 use crate::TextExt;
 
 /// Boxed optional element-anchoring style properties (`anchor-name`, `anchor-scope`,
@@ -126,8 +127,10 @@ pub struct TypedStyleExtra {
     /// Out-of-line inherited typography: list markers (`list-style-*`, `::marker`), the line
     /// clamp (`line-clamp`) and its `text-overflow` mark.
     pub text_ext: Option<Box<TextExt>>,
-    pub(crate) responsive: Option<Arc<Vec<PendingResponsiveRule>>>,
-    pub(crate) container_rules: Option<Arc<Vec<PendingContainerRule>>>,
+    /// Unified staged conditional style rules committed into `Responsive::style_rules`.
+    pub(crate) style_rules: Option<Arc<Vec<PendingRule>>>,
+    /// Sparse per-node selector metadata (`group/<name>`, `peer/<name>`, custom `data-*`).
+    pub selector_meta: Option<Arc<NodeSelectors>>,
     /// Automatic pointer-capture policy on press.
     pub capture_mode: Option<PointerCaptureMode>,
     /// CSS `touch-action` gesture handoff mask.
@@ -136,9 +139,10 @@ pub struct TypedStyleExtra {
     pub hit_outset: Option<HitOutset>,
     /// Marks this node as a `group` ancestor for descendant `group-*` state rules.
     pub is_group: Option<bool>,
+    /// Marks this node as a `peer` preceding sibling for sibling `peer-*` state rules.
+    pub is_peer: Option<bool>,
     /// CSS `isolation` stacking context policy (`Auto`, `Isolate`).
     pub isolation: Option<Isolation>,
-    pub(crate) state_rules: Option<Arc<Vec<PendingStateRule>>>,
     pub(crate) layout_ext_hook: ApplyHook<ApplyLayoutExtFn>,
     pub(crate) rules_hook: ApplyHook<ApplyRulesFn>,
 }
@@ -173,14 +177,14 @@ impl TypedStyleExtra {
             && self.container_name.is_none()
             && self.anchor.is_none()
             && self.text_ext.is_none()
-            && self.responsive.is_none()
-            && self.container_rules.is_none()
+            && self.style_rules.is_none()
+            && self.selector_meta.is_none()
             && self.capture_mode.is_none()
             && self.touch_action.is_none()
             && self.hit_outset.is_none()
             && self.is_group.is_none()
+            && self.is_peer.is_none()
             && self.isolation.is_none()
-            && self.state_rules.is_none()
     }
 }
 

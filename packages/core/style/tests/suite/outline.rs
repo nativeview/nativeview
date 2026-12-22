@@ -173,5 +173,5 @@ fn outline_geometry_and_outset_extent_handle_positive_zero_and_negative_offsets(
         p.outline(2.0, ColorRgba::rgb(14, 165, 233))
             .outline_offset(2.0)
     });
-    assert_eq!(s.state_rules().len(), 1);
+    assert_eq!(s.style_rules().len(), 1);
 }

@@ -57,7 +57,16 @@ pub use view_transition::{
 /// `display:inline`, `color`, `padding`, and `background-color`, while keeping closed `<dialog>`
 /// and `[popover]` overlays hidden at higher specificity.
 pub const NV_BASE_RESET_CSS: &str = concat!(
-    "@layer nv-base,nv-s,nv-m,nv-cq,nv-st0,nv-st1,nv-st2,nv-st3,nv-st4,nv-st5,nv-st6,nv-st7,nv-st8;",
+    "@layer nv-base,nv-s,nv-m,nv-cq,nv-mcq,",
+    "nv-st0,nv-st0-m,nv-st0-cq,nv-st0-mcq,",
+    "nv-st1,nv-st1-m,nv-st1-cq,nv-st1-mcq,",
+    "nv-st2,nv-st2-m,nv-st2-cq,nv-st2-mcq,",
+    "nv-st3,nv-st3-m,nv-st3-cq,nv-st3-mcq,",
+    "nv-st4,nv-st4-m,nv-st4-cq,nv-st4-mcq,",
+    "nv-st5,nv-st5-m,nv-st5-cq,nv-st5-mcq,",
+    "nv-st6,nv-st6-m,nv-st6-cq,nv-st6-mcq,",
+    "nv-st7,nv-st7-m,nv-st7-cq,nv-st7-mcq,",
+    "nv-st8,nv-st8-m,nv-st8-cq,nv-st8-mcq;",
     "@property --nv-ft{syntax:\"<number>\";inherits:false;initial-value:1}",
     "@property --nv-fb{syntax:\"<number>\";inherits:false;initial-value:1}",
     "@property --nv-fl{syntax:\"<number>\";inherits:false;initial-value:1}",

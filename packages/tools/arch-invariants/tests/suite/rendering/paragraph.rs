@@ -20,10 +20,11 @@ use nativeview_layout::{
 use nativeview_layout_yoga::YogaLayoutEngine;
 use nativeview_store::wire::{WireDecoder, WireEncoder};
 use nativeview_store::{ChangeSet, Length, NodeStore, Rgba, RowPatch};
-use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
     Accessibility, AriaRole, DebugId, Direction, Display, Interaction, Layout, Overlay, OverlayFlags,
-    OverlayLayer, StateRules, TextContent,
+    OverlayLayer, Responsive, TextContent,
     TextDecoration, Typography, Visibility, Visual,
 };
 
@@ -239,12 +240,15 @@ fn inline_hover_toggle_causes_zero_relayout_and_single_chunk_repaint() {
         hover
             .set(Typography::COLOR, Rgba::rgb(220, 38, 38))
             .set(Typography::TEXT_DECORATION, TextDecoration::UNDERLINE);
-        let rules = StateRules::new(vec![StateStyleRule::new(InteractionState::HOVER, hover)]);
+        let rules = StyleRules::new(vec![StyleRule::new(
+            RulePredicate::state(InteractionState::HOVER),
+            hover,
+        )]);
         tx.edit::<Accessibility>(b).role(Some(AriaRole::Link));
         tx.edit::<Interaction>(b)
             .cursor(CursorKind::Pointer)
-            .focusable(true)
-            .state_rules(Some(&rules));
+            .focusable(true);
+        tx.edit::<Responsive>(b).style_rules(Some(&rules));
         tx.edit::<TextContent>(b).text("here");
         tx.commit_into(&mut changes);
         (p, b)

@@ -1,26 +1,31 @@
 //! Supporting traits, snapshot records, transform helpers, and `StateRules` predicates for
 //! [`super::style_cascade::StyleCascade`].
 
+use nativeview_engine::InteractionTracker;
 use nativeview_store::{Length, NodeId, NodeStore, RowPatchView, Word};
+use nativeview_tables::interaction::style_rules_of;
 use nativeview_tables::media::ConditionalTier;
+use nativeview_tables::rules::{RuleSummaryMask, StyleRulesView};
 use nativeview_tables::tables::{
-    Display, GridItem, GridLayout, Isolation, Layout, Overflow, Position,
-    Transform as TransformTable, Typography, Visibility,
+    Display, Isolation, Layout, Overflow, Position,
+    Transform as TransformTable, Visibility,
 };
 use nativeview_tables::transform::Transform2D;
 
 use crate::StoreLayoutEngine;
-use super::style_cascade::state_rules_of;
+use crate::responsive::scope::ContainerScope;
+use crate::responsive::visit_node_style_rules;
 
-/// Responsive (`@media` / `@container`) patches of one node under a layout engine's committed
-/// environment, in cascade order.
+/// Unified conditional style rule visitor for one node under a layout engine's committed
+/// environment, in deterministic cascade order.
 pub trait ResponsivePatches {
-    /// Invokes `f` with each active `@media` and `@container` patch for `id` in cascade order.
-    fn visit_responsive_patches<'a>(
+    /// Invokes `f` with each active `StyleRules` patch for `id` in cascade order.
+    fn visit_style_rules<'a>(
         &self,
         store: &'a NodeStore,
         id: NodeId,
-        f: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>),
+        interaction: Option<&InteractionTracker>,
+        f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
     );
 
     /// `id`'s `show_on` gate fails (`display: none` beating every rule, like Web's `!important`).
@@ -36,13 +41,14 @@ pub trait ResponsivePatches {
 
 impl<L: StoreLayoutEngine + ?Sized> ResponsivePatches for L {
     #[inline]
-    fn visit_responsive_patches<'a>(
+    fn visit_style_rules<'a>(
         &self,
         store: &'a NodeStore,
         id: NodeId,
-        f: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>),
+        interaction: Option<&InteractionTracker>,
+        f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
     ) {
-        StoreLayoutEngine::visit_responsive_patches(self, store, id, f);
+        StoreLayoutEngine::visit_style_rules(self, store, id, interaction, f);
     }
 
     #[inline]
@@ -56,17 +62,28 @@ impl<L: StoreLayoutEngine + ?Sized> ResponsivePatches for L {
     }
 }
 
-/// A style source without responsive rules (stacking plans built outside a laid-out scene).
+/// A style source without `@media`/`@container` responsive rules (still evaluates pure state rules).
 pub struct NoResponsivePatches;
 
 impl ResponsivePatches for NoResponsivePatches {
     #[inline]
-    fn visit_responsive_patches<'a>(
+    fn visit_style_rules<'a>(
         &self,
-        _: &'a NodeStore,
-        _: NodeId,
-        _: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>),
+        store: &'a NodeStore,
+        id: NodeId,
+        interaction: Option<&InteractionTracker>,
+        f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
     ) {
+        visit_node_style_rules(
+            store,
+            id,
+            None,
+            ContainerScope::default(),
+            None,
+            interaction,
+            RuleSummaryMask::NONE,
+            f,
+        );
     }
 
     #[inline]
@@ -124,43 +141,28 @@ pub(crate) fn transform_of_row(store: &NodeStore, id: NodeId) -> Option<Transfor
     (!tf.is_identity()).then_some(tf)
 }
 
-/// Returns `true` if any of `id`'s `StateRules` patches `display`, `position`, or `container_type`.
+/// Returns `true` if any of `id`'s `StyleRules` patches `display`, `position`, or `container_type`
+/// (O(1) via `RuleSummaryMask::AFFECTS_BOX`).
+#[inline]
 pub fn state_rules_patch_box(store: &NodeStore, id: NodeId) -> bool {
-    state_rules_of(store, id).is_some_and(|rules| {
-        rules.iter().any(|(_, pv)| {
-            pv.get_prop(Layout::DISPLAY).is_some()
-                || pv.get_prop(Layout::POSITION).is_some()
-                || pv.get_prop(Layout::CONTAINER_TYPE).is_some()
-        })
-    })
+    style_rules_of(store, id).is_some_and(|r| r.has_any(RuleSummaryMask::AFFECTS_BOX))
 }
 
-/// Returns `true` if any of `id`'s `StateRules` patches `Layout::direction`.
+/// Returns `true` if any of `id`'s `StyleRules` patches `Layout::direction` (O(1)).
+#[inline]
 pub(crate) fn state_rules_patch_direction(store: &NodeStore, id: NodeId) -> bool {
-    state_rules_of(store, id)
-        .is_some_and(|rules| rules.iter().any(|(_, pv)| pv.get_prop(Layout::DIRECTION).is_some()))
+    style_rules_of(store, id).is_some_and(|r| r.has_any(RuleSummaryMask::AFFECTS_DIRECTION))
 }
 
-/// Whether any of `id`'s `StateRules` patches `Transform` (containing-block candidacy).
-#[cfg(feature = "taffy")]
-pub(crate) fn state_rules_patch_transform(store: &NodeStore, id: NodeId) -> bool {
-    state_rules_of(store, id)
-        .is_some_and(|rules| rules.iter().any(|(_, pv)| pv.has_table::<TransformTable>()))
-}
-
+/// Whether any of `id`'s `StyleRules` touches layout or typography (O(1)).
+#[inline]
 pub(crate) fn state_rules_touch_layout(store: &NodeStore, id: NodeId) -> bool {
-    state_rules_of(store, id).is_some_and(|rules| {
-        rules.iter().any(|(_, pv)| {
-            pv.has_table::<Layout>()
-                || pv.has_table::<GridLayout>()
-                || pv.has_table::<GridItem>()
-                || pv.has_table::<Typography>()
-                || pv.has_table::<TransformTable>()
-        })
+    style_rules_of(store, id).is_some_and(|r| {
+        r.has_any(RuleSummaryMask::AFFECTS_LAYOUT | RuleSummaryMask::AFFECTS_TYPOGRAPHY)
     })
 }
 
-/// Subsystem impact flags for a node's `StateRules`.
+/// Subsystem impact flags for a node's `StyleRules`.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct StateRuleEffects {
     pub(crate) stacking: bool,
@@ -169,26 +171,27 @@ pub(crate) struct StateRuleEffects {
     pub(crate) box_kind: bool,
 }
 
-/// Classifies which subsystems a node's `StateRules` can affect in one pass.
-pub(crate) fn classify_state_rules(
-    rules: nativeview_tables::tables::StateRulesView<'_>,
-) -> StateRuleEffects {
+/// Classifies which subsystems a node's `StyleRules` can affect in one pass.
+pub(crate) fn classify_state_rules(rules: StyleRulesView<'_>) -> StateRuleEffects {
     use nativeview_tables::tables::{Interaction, Overlay, Scroll, Visual};
     let mut fx = StateRuleEffects::default();
-    for (_, pv) in rules.iter() {
+    let sm = rules.summary_mask();
+    if sm.contains(RuleSummaryMask::AFFECTS_BOX) {
+        fx.box_kind = true;
+        fx.stacking = true;
+    }
+    if sm.contains(RuleSummaryMask::AFFECTS_TRANSFORM) {
+        fx.stacking = true;
+    }
+    for rv in rules.iter() {
+        let pv = rv.patch;
         let patches_display = pv.get_prop(Layout::DISPLAY).is_some();
-        let patches_position = pv.get_prop(Layout::POSITION).is_some();
-        let patches_container = pv.get_prop(Layout::CONTAINER_TYPE).is_some();
         let patches_direction = pv.get_prop(Layout::DIRECTION).is_some();
         let patches_overflow =
             pv.get_prop(Visual::OVERFLOW_X).is_some() || pv.get_prop(Visual::OVERFLOW_Y).is_some();
         let patches_visibility = pv.get_prop(Visual::VISIBILITY).is_some();
         let patches_overlay = pv.has_table::<Overlay>();
 
-        if patches_display || patches_position || patches_container {
-            fx.box_kind = true;
-            fx.stacking = true;
-        }
         if patches_overflow
             || patches_visibility
             || patches_overlay
@@ -197,7 +200,6 @@ pub(crate) fn classify_state_rules(
             || pv.get_prop(Visual::ISOLATION).is_some()
             || pv.get_res_id(Visual::CLIP_PATH).is_some()
             || pv.get_res_id(Visual::BORDER_SHAPE).is_some()
-            || pv.has_table::<TransformTable>()
             || pv.has_table::<Scroll>()
             || pv.get_prop(Interaction::POINTER_EVENTS).is_some()
             || pv.get_prop(Interaction::CAPTURES_TEXT_KEYS).is_some()
@@ -274,9 +276,12 @@ impl InteractionEpochs {
         let mut fx = StateRuleEffects::default();
         let mut overflowed = false;
         for &id in dirty {
-            let Some(rules) = state_rules_of(store, id) else {
+            let Some(rules) = style_rules_of(store, id) else {
                 continue;
             };
+            if !rules.summary_mask().has_any_state_dep() {
+                continue;
+            }
             any_rules = true;
             let r = classify_state_rules(rules);
             fx.stacking |= r.stacking;
@@ -393,5 +398,129 @@ impl<L: crate::StoreLayoutEngine> super::LaidOutScene<L> {
     #[inline]
     pub fn reset_click_count(&mut self) {
         self.interaction.reset_click_count();
+    }
+
+    /// Appends relational dependents of dirty nodes into `self.interaction.last_dirty()`:
+    /// - descendants with `HAS_GROUP` under any dirty anonymous or named `.group` node,
+    /// - following siblings with `HAS_PEER` after any dirty anonymous or named `.peer` node,
+    /// - ancestors within `MAX_HAS_DEPTH` with `HAS_CHILD_HAS` above any dirty node.
+    /// Reuses scratch buffers for zero steady-state heap allocations.
+    pub(super) fn expand_dirty_group_descendants(&mut self, store: &NodeStore) {
+        use nativeview_tables::interaction::node_selectors_of;
+        use nativeview_tables::tables::Interaction;
+        use crate::responsive::eval::{MAX_HAS_DEPTH, is_node_group, is_node_peer};
+
+        self.focus_dfs_scratch.clear();
+        self.layout_dfs_scratch.clear();
+        for &id in self.interaction.last_dirty() {
+            if !store.is_live(id) {
+                continue;
+            }
+            let mut cur = store.parent(id).filter(|&p| p != id);
+            for _ in 0..MAX_HAS_DEPTH {
+                let Some(anc) = cur else { break };
+                if style_rules_of(store, anc)
+                    .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_CHILD_HAS))
+                {
+                    self.focus_dfs_scratch.push(anc);
+                }
+                cur = store.parent(anc).filter(|&p| p != anc);
+            }
+            if is_node_peer(store, id)
+                && let Some(parent) = store.parent(id)
+            {
+                let siblings = store.children(parent);
+                if let Some(pos) = siblings.iter().position(|&c| c == id) {
+                    for &sib in &siblings[pos + 1..] {
+                        if style_rules_of(store, sib)
+                            .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_PEER))
+                        {
+                            self.focus_dfs_scratch.push(sib);
+                        }
+                    }
+                }
+            }
+            if is_node_group(store, id) {
+                let own_name = node_selectors_of(store, id).and_then(|s| s.group_name_key());
+                self.layout_dfs_scratch.clear();
+                self.layout_dfs_scratch.extend_from_slice(store.children(id));
+                while let Some(nid) = self.layout_dfs_scratch.pop() {
+                    if !store.is_live(nid) {
+                        continue;
+                    }
+                    if style_rules_of(store, nid)
+                        .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_GROUP))
+                    {
+                        self.focus_dfs_scratch.push(nid);
+                    }
+                    let shadows = if let Some(key) = own_name {
+                        node_selectors_of(store, nid)
+                            .is_some_and(|s| s.group_name_key() == Some(key))
+                    } else {
+                        store.try_row::<Interaction>(nid).is_some_and(|i| i.is_group())
+                    };
+                    if !shadows {
+                        self.layout_dfs_scratch.extend_from_slice(store.children(nid));
+                    }
+                }
+            }
+        }
+        if !self.focus_dfs_scratch.is_empty() {
+            self.interaction.extend_dirty(&self.focus_dfs_scratch);
+        }
+    }
+
+    /// Bumps `interaction_epoch` when an `Accessibility` semantic-state or `Interaction`
+    /// (`is_group`/`is_peer`) mutation can affect `StyleRules` so retained painters resync.
+    #[inline]
+    pub(super) fn sync_a11y_state_epoch(
+        &mut self,
+        store: &NodeStore,
+        changes: &nativeview_store::ChangeSet,
+    ) {
+        use nativeview_store::NvTable as _;
+        use nativeview_tables::tables::{Accessibility, Interaction};
+        use crate::responsive::eval::{MAX_HAS_DEPTH, is_node_group, is_node_peer};
+
+        if !super::stacking::store_has_state_rules(store) {
+            return;
+        }
+        let a11y_mask = super::stacking::ACCESSIBILITY_STATE_RULE_WORDS;
+        let a11y_hit = changes.table(Accessibility::slot()).is_some_and(|td| {
+            let dirty = td
+                .nodes
+                .iter()
+                .zip(&td.masks)
+                .filter(|(_, m)| (**m & a11y_mask) != 0)
+                .map(|(&id, _)| id);
+            dirty.chain(td.detached.iter().copied()).any(|id| {
+                is_node_group(store, id)
+                    || is_node_peer(store, id)
+                    || style_rules_of(store, id)
+                        .is_some_and(|r| r.summary_mask().has_any_state_dep())
+                    || {
+                        let mut cur = store.parent(id).filter(|&p| p != id);
+                        let mut hit = false;
+                        for _ in 0..MAX_HAS_DEPTH {
+                            let Some(anc) = cur else { break };
+                            if style_rules_of(store, anc)
+                                .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_CHILD_HAS))
+                            {
+                                hit = true;
+                                break;
+                            }
+                            cur = store.parent(anc).filter(|&p| p != anc);
+                        }
+                        hit
+                    }
+            })
+        });
+        let rel_bits = Interaction::IS_GROUP.word_mask() | Interaction::IS_PEER.word_mask();
+        let group_hit = changes.table(Interaction::slot()).is_some_and(|td| {
+            !td.detached.is_empty() || td.masks.iter().any(|&m| (m & rel_bits) != 0)
+        });
+        if a11y_hit || group_hit {
+            self.bump_interaction_epoch();
+        }
     }
 }

@@ -4,8 +4,8 @@
 //! non-ancestor win. Overlapping rings resolve in paint order. Zero allocations.
 
 use nativeview_store::{NodeId, NodeStore, NvTable, RowPatchView};
-use nativeview_tables::container::ContainerRules;
-use nativeview_tables::tables::{HitOutset, Interaction, Responsive, ResponsiveRules, StateRules};
+use nativeview_tables::interaction::style_rules_of;
+use nativeview_tables::tables::{HitOutset, Interaction, Responsive};
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
@@ -47,9 +47,7 @@ pub(crate) fn scene_has_hit_outsets<L: StoreLayoutEngine>(
     if store_has_hit_outsets(store) {
         return true;
     }
-    let sr_ep = store.table_words_epoch(Interaction::slot(), Interaction::STATE_RULES.word_mask());
-    let resp_ep = store.table_epoch(Responsive::slot());
-    let rules_ep = sr_ep.max(resp_ep);
+    let rules_ep = store.table_words_epoch(Responsive::slot(), Responsive::STYLE_RULES.word_mask());
     if rules_ep == 0 {
         return false;
     }
@@ -60,38 +58,19 @@ pub(crate) fn scene_has_hit_outsets<L: StoreLayoutEngine>(
     }
     let mut found = false;
     for id in store.live_nodes() {
-        if sr_ep != 0
-            && let Some(inter) = store.try_row::<Interaction>(id)
-            && !inter.state_rules().is_none()
-            && let Some(rules) = store.resource::<StateRules>(inter.state_rules())
-            && rules.iter().any(|(_, pv)| patch_touches_hit_outset(pv))
+        if let Some(rules) = style_rules_of(store, id)
+            && rules.iter().any(|rv| patch_touches_hit_outset(rv.patch))
         {
             found = true;
             break;
-        }
-        if resp_ep != 0
-            && let Some(resp) = store.try_row::<Responsive>(id)
-        {
-            if let Some(rules) = store.resource::<ResponsiveRules>(resp.rules())
-                && rules.iter().any(|(_, pv)| patch_touches_hit_outset(pv))
-            {
-                found = true;
-                break;
-            }
-            if let Some(rules) = store.resource::<ContainerRules>(resp.container_rules())
-                && rules.iter().any(|(_, pv)| patch_touches_hit_outset(pv))
-            {
-                found = true;
-                break;
-            }
         }
     }
     scene.hit_outset_rules.set((sid, rules_ep, found));
     found
 }
 
-/// Effective [`HitOutset`] of `id`, merging base `Interaction` with active `@media`, `@container`,
-/// and pseudo-state patches (zero allocations).
+/// Effective [`HitOutset`] of `id`, merging base `Interaction` with active `StyleRules` patches
+/// (zero allocations).
 #[inline]
 pub(crate) fn effective_hit_outset<L: StoreLayoutEngine>(
     scene: &LaidOutScene<L>,
@@ -99,9 +78,7 @@ pub(crate) fn effective_hit_outset<L: StoreLayoutEngine>(
     id: NodeId,
 ) -> HitOutset {
     let mut o = HitOutset::read(store, id);
-    let has_rules = store.has::<Responsive>(id)
-        || store.try_row::<Interaction>(id).is_some_and(|i| !i.state_rules().is_none());
-    if has_rules {
+    if store.has::<Responsive>(id) {
         scene.style_cascade().visit(store, id, |_, pv| {
             if let Some(v) = pv.get_prop(Interaction::HIT_OUTSET_TOP) { o.top = v; }
             if let Some(v) = pv.get_prop(Interaction::HIT_OUTSET_RIGHT) { o.right = v; }

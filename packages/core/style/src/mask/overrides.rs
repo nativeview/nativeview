@@ -50,12 +50,12 @@ pub const OVERRIDE_CURSOR: u64 = 1 << 19;
 pub const OVERRIDE_CAPTURE_MODE: u64 = 1 << 20;
 /// Standalone modifier override bit for `Interaction::pointer_events`.
 pub const OVERRIDE_POINTER_EVENTS: u64 = 1 << 21;
-/// Standalone modifier override bit for `Interaction::state_rules`.
-pub const OVERRIDE_STATE_RULES: u64 = 1 << 22;
-/// Standalone modifier override bit for `Responsive::rules`.
-pub const OVERRIDE_RESPONSIVE: u64 = 1 << 23;
-/// Standalone modifier override bit for `Responsive::container_rules`.
-pub const OVERRIDE_CONTAINER_RULES: u64 = 1 << 24;
+/// Standalone modifier override bit for unified `Responsive::style_rules`.
+pub const OVERRIDE_STYLE_RULES: u64 = 1 << 22;
+/// Standalone modifier override bit for `Interaction::is_peer`.
+pub const OVERRIDE_IS_PEER: u64 = 1 << 23;
+/// Standalone modifier override bit for `Responsive::selector_meta`.
+pub const OVERRIDE_SELECTOR_META: u64 = 1 << 24;
 /// Standalone modifier override bit for `Interaction::touch_action`.
 pub const OVERRIDE_TOUCH_ACTION: u64 = 1 << 25;
 /// Standalone modifier override bit for the four `Interaction::hit_outset_*` sides.
@@ -135,11 +135,11 @@ pub const OVERRIDE_INTERACTION_EXTRA_BITS: u64 = OVERRIDE_CURSOR
     | OVERRIDE_TOUCH_ACTION
     | OVERRIDE_HIT_OUTSET
     | OVERRIDE_POINTER_EVENTS
-    | OVERRIDE_STATE_RULES
-    | OVERRIDE_IS_GROUP;
+    | OVERRIDE_IS_GROUP
+    | OVERRIDE_IS_PEER;
 /// Combined extra override bits affecting the `Responsive` table.
 pub const OVERRIDE_RESPONSIVE_EXTRA_BITS: u64 =
-    OVERRIDE_SHOW_ON | OVERRIDE_RESPONSIVE | OVERRIDE_CONTAINER_RULES | OVERRIDE_ANCHOR;
+    OVERRIDE_SHOW_ON | OVERRIDE_STYLE_RULES | OVERRIDE_SELECTOR_META | OVERRIDE_ANCHOR;
 
 /// Maps `StyleMask` color bits (`S_BG | S_TEXT_COLOR | S_BORDER_COLOR`) to `STYLE_COLOR_*`.
 #[inline]
@@ -392,10 +392,10 @@ impl StyleOverrideMask {
         self.mark_extra(OVERRIDE_POINTER_EVENTS)
     }
 
-    /// Marks `state_rules` as overridden.
+    /// Marks unified `Responsive::style_rules` as overridden.
     #[inline]
-    pub fn mark_state_rules(&mut self) -> &mut Self {
-        self.mark_extra(OVERRIDE_STATE_RULES)
+    pub fn mark_style_rules(&mut self) -> &mut Self {
+        self.mark_extra(OVERRIDE_STYLE_RULES)
     }
 
     /// Marks `Interaction::is_group` as overridden.
@@ -404,16 +404,16 @@ impl StyleOverrideMask {
         self.mark_extra(OVERRIDE_IS_GROUP)
     }
 
-    /// Marks `@media` responsive rules as overridden.
+    /// Marks `Interaction::is_peer` as overridden.
     #[inline]
-    pub fn mark_responsive(&mut self) -> &mut Self {
-        self.mark_extra(OVERRIDE_RESPONSIVE)
+    pub fn mark_is_peer(&mut self) -> &mut Self {
+        self.mark_extra(OVERRIDE_IS_PEER)
     }
 
-    /// Marks `@container` rules as overridden.
+    /// Marks `Responsive::selector_meta` as overridden.
     #[inline]
-    pub fn mark_container_rules(&mut self) -> &mut Self {
-        self.mark_extra(OVERRIDE_CONTAINER_RULES)
+    pub fn mark_selector_meta(&mut self) -> &mut Self {
+        self.mark_extra(OVERRIDE_SELECTOR_META)
     }
 
     /// Marks `width` as overridden.

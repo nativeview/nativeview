@@ -4,16 +4,13 @@
 use std::fmt::Write as _;
 
 use nativeview_abi::ColorScheme;
-use nativeview_tables::media::{MediaPointer, MediaQuery};
+use nativeview_tables::media::{MediaContrast, MediaOrientation, MediaPointer, MediaQuery};
 pub use nativeview_tables::media::ConditionalTier;
 use nativeview_tables::container::{
-    AnchoredFallbackQuery, ContainerQuery, ContainerRulesView, is_valid_container_name,
+    AnchoredFallbackQuery, ContainerQuery, is_valid_container_name,
 };
-use nativeview_tables::tables::ResponsiveRulesView;
-use nativeview_store::{NodeStore, RowPatchView};
 
 use crate::css::{format_content_class_with, CssClassNaming};
-use crate::patch_css::{PatchNodeCtx, write_patch_decls_opts};
 pub use crate::patch_css::{write_container_rule_decls, write_row_patch_view_decls};
 
 /// Formats [`ColorScheme`] as a CSS `prefers-color-scheme` keyword.
@@ -67,11 +64,13 @@ pub fn write_range_clause(out: &mut String, feature: &str, lower: Option<u32>, u
     out.push(')');
 }
 
-/// Writes a deterministic, injection-free CSS `@media` condition for `query` into `out`.
+/// Writes a deterministic, injection-free CSS `@media` condition for `query` into `out`
+/// (excluding `is_not_print()` when combined with other clauses — see `write_media_feature_clauses`).
 pub fn write_media_css_condition(query: &MediaQuery, out: &mut String) -> bool {
     if !query.is_valid() || query.is_empty() {
         return false;
     }
+    let start = out.len();
     let mut first = true;
     let mut push_sep = |buf: &mut String| {
         if !first {
@@ -80,6 +79,42 @@ pub fn write_media_css_condition(query: &MediaQuery, out: &mut String) -> bool {
         first = false;
     };
 
+    if query.is_print() {
+        push_sep(out);
+        out.push_str("print");
+    } else if query.is_not_print() {
+        let only_not_print = query.min_width_opt().is_none()
+            && query.max_width_opt().is_none()
+            && query.color_scheme_opt().is_none()
+            && query.reduced_motion_opt().is_none()
+            && query.pointer_opt().is_none()
+            && query.orientation_opt().is_none()
+            && query.contrast_opt().is_none()
+            && query.forced_colors_opt().is_none();
+        push_sep(out);
+        out.push_str(if only_not_print { "not print" } else { "screen" });
+    }
+    write_media_feature_clauses(query, &mut first, out);
+    if first {
+        out.truncate(start);
+        return false;
+    }
+    true
+}
+
+/// Appends the non-`not print` media feature clauses of `query` to `out`, joining with `" and "`
+/// according to `first`.
+pub(crate) fn write_media_feature_clauses(
+    query: &MediaQuery,
+    first: &mut bool,
+    out: &mut String,
+) {
+    let mut push_sep = |buf: &mut String| {
+        if !*first {
+            buf.push_str(" and ");
+        }
+        *first = false;
+    };
     let (min, max) = (query.min_width_opt(), query.max_width_opt());
     if min.is_some() || max.is_some() {
         push_sep(out);
@@ -98,7 +133,28 @@ pub fn write_media_css_condition(query: &MediaQuery, out: &mut String) -> bool {
         push_sep(out);
         let _ = write!(out, "(pointer:{})", media_pointer_as_css(ptr));
     }
-    !first
+    if let Some(ori) = query.orientation_opt() {
+        push_sep(out);
+        let kw = match ori {
+            MediaOrientation::Portrait => "portrait",
+            MediaOrientation::Landscape => "landscape",
+        };
+        let _ = write!(out, "(orientation:{kw})");
+    }
+    if let Some(c) = query.contrast_opt() {
+        push_sep(out);
+        let kw = match c {
+            MediaContrast::More => "more",
+            MediaContrast::Less => "less",
+            MediaContrast::Custom => "custom",
+        };
+        let _ = write!(out, "(prefers-contrast:{kw})");
+    }
+    if let Some(fc) = query.forced_colors_opt() {
+        push_sep(out);
+        let kw = if fc { "active" } else { "none" };
+        let _ = write!(out, "(forced-colors:{kw})");
+    }
 }
 
 /// Emits exact complementary CSS `@media` conditions that hide a node whenever `query` does
@@ -133,6 +189,30 @@ pub fn write_negated_media_css_conditions(query: &MediaQuery, out: &mut Vec<Stri
     }
     if let Some(ptr) = query.pointer_opt() {
         out.push(format!("(pointer:{})", media_pointer_negated_css(ptr)));
+    }
+    if query.is_print() {
+        out.push("not print".to_owned());
+    } else if query.is_not_print() {
+        out.push("print".to_owned());
+    }
+    if let Some(ori) = query.orientation_opt() {
+        let kw = match ori {
+            MediaOrientation::Portrait => "landscape",
+            MediaOrientation::Landscape => "portrait",
+        };
+        out.push(format!("(orientation:{kw})"));
+    }
+    if let Some(c) = query.contrast_opt() {
+        let kw = match c {
+            MediaContrast::More => "more",
+            MediaContrast::Less => "less",
+            MediaContrast::Custom => "custom",
+        };
+        out.push(format!("not (prefers-contrast:{kw})"));
+    }
+    if let Some(fc) = query.forced_colors_opt() {
+        let kw = if fc { "none" } else { "active" };
+        out.push(format!("(forced-colors:{kw})"));
     }
 }
 
@@ -379,7 +459,7 @@ fn push_unique_media(out: &mut Vec<CompiledConditionalRule>, rule: CompiledCondi
     }
 }
 
-fn push_show_on_rules(
+pub(crate) fn push_show_on_rules(
     show_on: Option<MediaQuery>,
     naming: CssClassNaming,
     out: &mut Vec<CompiledConditionalRule>,
@@ -403,7 +483,7 @@ fn push_show_on_rules(
 }
 
 /// Writes only the `{name} ({size})` portion of a [`ContainerQuery`] (ignoring `anchored_fallback`).
-fn write_named_container_size_condition(
+pub(crate) fn write_named_container_size_condition(
     name: Option<&str>,
     query: &ContainerQuery,
     out: &mut String,
@@ -478,141 +558,5 @@ pub fn write_named_container_css_condition(
 /// every real width (no `.98px` gap between `max` and `max + 1`).
 pub fn write_container_css_condition(query: &ContainerQuery, out: &mut String) -> bool {
     write_named_container_css_condition(None, query, out)
-}
-
-/// Compiles conditional `(query, patch)` rules into content-addressed rules of `Q`'s tier.
-/// `omit_display` drops `display` declarations (an `@container` rule on a `contents` node).
-fn compile_conditional_rules<'a, Q: CssConditionalQuery>(
-    rules: impl Iterator<Item = (Q, RowPatchView<'a>)>,
-    store: Option<&NodeStore>,
-    omit_display: bool,
-    node: PatchNodeCtx<'_>,
-    naming: CssClassNaming,
-    out: &mut Vec<CompiledConditionalRule>,
-) {
-    for (query, patch) in rules {
-        if patch.is_empty() {
-            continue;
-        }
-        let mut condition = String::new();
-        if !query.write_css_condition(&mut condition) {
-            continue;
-        }
-        let mut decls = String::new();
-        write_patch_decls_opts(patch, store, omit_display, node, &mut decls);
-        if decls.is_empty() {
-            continue;
-        }
-        push_unique_media(
-            out,
-            CompiledConditionalRule::new_with(naming, Q::TIER, condition, decls),
-        );
-    }
-}
-
-/// Compiles a zero-copy [`ContainerRulesView`] into content-addressed `@container` rules under
-/// `naming`. On a node whose own `display` is `contents`, `display` declarations are dropped.
-pub fn compile_node_container_rules_view_with(
-    rules: ContainerRulesView<'_>,
-    store: Option<&NodeStore>,
-    node_is_contents: bool,
-    naming: CssClassNaming,
-    out: &mut Vec<CompiledConditionalRule>,
-) {
-    compile_node_container_rules_view_opts(rules, store, node_is_contents, naming, PatchNodeCtx::default(), out);
-}
-
-pub(crate) fn compile_node_container_rules_view_opts(
-    rules: ContainerRulesView<'_>,
-    store: Option<&NodeStore>,
-    node_is_contents: bool,
-    naming: CssClassNaming,
-    node: PatchNodeCtx<'_>,
-    out: &mut Vec<CompiledConditionalRule>,
-) {
-    for rule in rules.iter_named() {
-        if rule.patch.is_empty() || !rule.query.is_valid() {
-            continue;
-        }
-        let mut condition = String::new();
-        let name = rule.name.as_ref().map(|b| b.as_str());
-        let has_native_cond = write_named_container_css_condition(name, &rule.query, &mut condition);
-        let fallback_query = rule.query.anchored_fallback_opt();
-        if !has_native_cond && fallback_query.is_none() {
-            continue;
-        }
-        let mut fallback_size_condition = String::new();
-        if fallback_query.is_some() && rule.query.queries_size() {
-            let _ = write_named_container_size_condition(name, &rule.query, &mut fallback_size_condition);
-        }
-        let mut decls = String::new();
-        write_patch_decls_opts(rule.patch, store, node_is_contents, node, &mut decls);
-        if decls.is_empty() {
-            continue;
-        }
-        push_unique_media(
-            out,
-            CompiledConditionalRule::new_with_fallback(
-                naming,
-                ConditionalTier::Container,
-                condition,
-                fallback_query,
-                fallback_size_condition,
-                decls,
-            ),
-        );
-    }
-}
-
-/// Compiles a zero-copy [`ContainerRulesView`] into content-addressed `@container` rules using
-/// [`CssClassNaming::default`].
-pub fn compile_node_container_rules_view(
-    rules: ContainerRulesView<'_>,
-    store: Option<&NodeStore>,
-    node_is_contents: bool,
-    out: &mut Vec<CompiledConditionalRule>,
-) {
-    compile_node_container_rules_view_with(
-        rules,
-        store,
-        node_is_contents,
-        CssClassNaming::default(),
-        out,
-    );
-}
-
-/// Compiles `show_on` + a zero-copy [`ResponsiveRulesView`] into content-addressed CSS rules
-/// under `naming`.
-pub fn compile_node_media_rules_view_with(
-    show_on: Option<MediaQuery>,
-    rules: ResponsiveRulesView<'_>,
-    store: Option<&NodeStore>,
-    naming: CssClassNaming,
-    out: &mut Vec<CompiledConditionalRule>,
-) {
-    compile_node_media_rules_view_opts(show_on, rules, store, naming, PatchNodeCtx::default(), out);
-}
-
-pub(crate) fn compile_node_media_rules_view_opts(
-    show_on: Option<MediaQuery>,
-    rules: ResponsiveRulesView<'_>,
-    store: Option<&NodeStore>,
-    naming: CssClassNaming,
-    node: PatchNodeCtx<'_>,
-    out: &mut Vec<CompiledConditionalRule>,
-) {
-    push_show_on_rules(show_on, naming, out);
-    compile_conditional_rules(rules.iter(), store, false, node, naming, out);
-}
-
-/// Compiles `show_on` + a zero-copy [`ResponsiveRulesView`] into content-addressed CSS rules
-/// using [`CssClassNaming::default`].
-pub fn compile_node_media_rules_view(
-    show_on: Option<MediaQuery>,
-    rules: ResponsiveRulesView<'_>,
-    store: Option<&NodeStore>,
-    out: &mut Vec<CompiledConditionalRule>,
-) {
-    compile_node_media_rules_view_with(show_on, rules, store, CssClassNaming::default(), out);
 }
 
