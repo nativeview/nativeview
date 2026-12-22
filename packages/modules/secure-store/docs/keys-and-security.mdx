@@ -13,6 +13,8 @@ Every secret is addressed by two strings: `service` and `account`.
 - **Recommended `service`**: Use a reverse-DNS application identifier such as `"com.example.myapp"` (or `"com.example.myapp.staging"` to isolate environments). On macOS, Windows, and Linux, the OS vault is shared across applications for the same OS user, so a generic service name like `"app"` risks colliding with other software.
 - **Recommended `account`**: Identify the specific credential or user, such as `"oauth.refresh_token"` or `"user:42:db_key"`.
 
+<LangOnly lang="rust">
+
 `validate_key(service, account)` rejects empty strings with `ServiceError::InvalidArg` (mapped to `NvModStatus::InvalidArg`). In addition, every OS backend (Apple, Android, Windows, Linux, and Dart) rejects embedded NUL bytes (`'\0'`) with `NvModStatus::InvalidArg`.
 
 ```rust
@@ -29,6 +31,14 @@ assert!(matches!(
     Err(ServiceError::InvalidArg(_))
 ));
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Every Direct-FFI host validates `service` and `account` on `get`, `set`, and `delete`: empty strings or embedded NUL bytes (`'\0'`) fail with `InvalidArg`.
+
+</LangOnly>
 
 ## Size & Key Limits
 

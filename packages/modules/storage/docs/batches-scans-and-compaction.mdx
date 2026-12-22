@@ -10,9 +10,21 @@ Beyond single-key reads and writes, `nativeview-storage` supports atomic multi-k
 
 ## Atomic Write Batches
 
+<LangOnly lang="rust">
+
 Use `commit_batch` with `StorageWriteOp::Put` and `StorageWriteOp::Delete` when multiple keys must update together. `commit_batch` validates every operation before writing; if any operation is invalid (for example, an empty key or a batch larger than `MAX_BATCH_OPS`), the call returns `StorageError::InvalidArg` and leaves the store unchanged.
 
-On disk, a non-empty batch is written as one checksummed WAL frame with a single `sync_data()` call. An empty slice (`&[]`) is a no-op and appends nothing to the log.
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Use `StorageBatch` with `submitBatch` (C++: `submit_batch`) when multiple operations must execute in a single FFI round-trip. Contiguous `put` and `delete` calls inside a `StorageBatch` coalesce into one atomic WAL commit frame (one `fsync`), while `get` operations stream replies back into a typed `BatchReplyTable`.
+
+</LangOnly>
+
+On disk, a non-empty batch is written as one checksummed WAL frame with a single `sync_data()` call. An empty slice (`&[]`) or empty batch is a no-op and appends nothing to the log.
+
+<LangTabs>
 
 ```rust
 use nativeview_storage::{KvStore, StorageError, StorageWriteOp};
@@ -52,6 +64,112 @@ assert_eq!(store.get_ref(b"account:alice")?, Some(b"75".as_slice()));
 # Ok::<(), StorageError>(())
 ```
 
+```swift
+let storage = StorageClient()
+let alice = Array("account:alice".utf8)
+let bob = Array("account:bob".utf8)
+let pending = Array("pending:tx-1".utf8)
+let bal75 = Array("75".utf8)
+
+// Contiguous puts and deletes coalesce into one atomic WAL frame.
+var batch = StorageBatch()
+batch.put(namespace: "ledger", key: alice, value: bal75)
+batch.put(namespace: "ledger", key: bob, value: bal75)
+_ = batch.delete(namespace: "ledger", key: pending)
+let tokAlice = batch.get(namespace: "ledger", key: alice)
+let tokBob = batch.get(namespace: "ledger", key: bob)
+
+let replies = try storage.submitBatch(batch)
+precondition(try replies.read(tokAlice) == bal75)
+precondition(try replies.read(tokBob) == bal75)
+```
+
+```kotlin
+StorageClient().use { storage ->
+    val alice = "account:alice".toByteArray(Charsets.UTF_8)
+    val bob = "account:bob".toByteArray(Charsets.UTF_8)
+    val pending = "pending:tx-1".toByteArray(Charsets.UTF_8)
+    val bal75 = "75".toByteArray(Charsets.UTF_8)
+
+    // Contiguous puts and deletes coalesce into one atomic WAL frame.
+    val batch = StorageBatch()
+    batch.put("ledger", alice, bal75)
+    batch.put("ledger", bob, bal75)
+    batch.delete("ledger", pending)
+    val tokAlice = batch.get("ledger", alice)
+    val tokBob = batch.get("ledger", bob)
+
+    val replies = storage.submitBatch(batch)
+    check(replies.read(tokAlice).contentEquals(bal75))
+    check(replies.read(tokBob).contentEquals(bal75))
+}
+```
+
+```dart
+final storage = StorageClient();
+final alice = Uint8List.fromList(utf8.encode('account:alice'));
+final bob = Uint8List.fromList(utf8.encode('account:bob'));
+final pending = Uint8List.fromList(utf8.encode('pending:tx-1'));
+final bal75 = Uint8List.fromList(utf8.encode('75'));
+
+// Contiguous puts and deletes coalesce into one atomic WAL frame.
+final batch = StorageBatch()
+  ..put('ledger', alice, bal75)
+  ..put('ledger', bob, bal75);
+batch.delete('ledger', pending);
+final tokAlice = batch.getValue('ledger', alice);
+final tokBob = batch.getValue('ledger', bob);
+
+final replies = storage.submitBatch(batch);
+assert(utf8.decode(replies.read(tokAlice)!) == '75');
+assert(utf8.decode(replies.read(tokBob)!) == '75');
+```
+
+```cpp
+auto storage = nv::hybrid::StorageClient::direct();
+auto to_bytes = [](std::string_view s) {
+  return std::vector<uint8_t>(s.begin(), s.end());
+};
+const auto alice = to_bytes("account:alice");
+const auto bob = to_bytes("account:bob");
+const auto pending = to_bytes("pending:tx-1");
+const auto bal75 = to_bytes("75");
+
+// Contiguous puts and deletes coalesce into one atomic WAL frame.
+nv::hybrid::StorageBatch batch;
+batch.put("ledger", alice, bal75).put("ledger", bob, bal75);
+(void)batch.delete_("ledger", pending);
+auto tok_alice = batch.get("ledger", alice);
+auto tok_bob = batch.get("ledger", bob);
+
+auto replies = storage.submit_batch(batch);
+assert(replies.read(tok_alice) == bal75);
+assert(replies.read(tok_bob) == bal75);
+```
+
+```typescript
+const storage = new StorageClient();
+const enc = new TextEncoder();
+const alice = enc.encode('account:alice');
+const bob = enc.encode('account:bob');
+const pending = enc.encode('pending:tx-1');
+const bal75 = enc.encode('75');
+
+// Contiguous puts and deletes coalesce into one atomic WAL frame.
+const batch = new StorageBatch();
+batch.put('ledger', alice, bal75);
+batch.put('ledger', bob, bal75);
+batch.delete('ledger', pending);
+const tokAlice = batch.get('ledger', alice);
+const tokBob = batch.get('ledger', bob);
+
+const replies = storage.submitBatch(batch);
+const aliceVal = replies.read(tokAlice);
+const bobVal = replies.read(tokBob);
+```
+
+</LangTabs>
+
 ## Prefix Scanning
 
 Both `KvStore` and `StorageBackend` support lexicographical prefix scans, with a small signature difference:
@@ -62,6 +180,16 @@ Both `KvStore` and `StorageBackend` support lexicographical prefix scans, with a
 Passing an empty prefix (`b""`) scans all keys in the namespace. Passing `limit == 0` returns an empty `Vec`, and limits larger than `MAX_BATCH_OPS` (`65_536`) are clamped to `MAX_BATCH_OPS`.
 
 Structure keys with a consistent delimiter (such as `entity:id` or `bucket:timestamp:id`) so related records can be queried without scanning unrelated data:
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Rust-only API">
+Prefix scanning (`scan_prefix`) is available on Rust's `KvStore` and `StorageBackend`. The Direct-FFI `StorageClient` / `StorageBatch` surface exposes `get`, `put`, and `delete` only.
+</Callout>
+
+</LangOnly>
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_storage::{KvStore, StorageEntry, StorageWriteOp};
@@ -89,6 +217,8 @@ assert!(store.scan_prefix(b"note:", 0).is_empty());
 # Ok::<(), nativeview_storage::StorageError>(())
 ```
 
+</LangOnly>
+
 <Callout kind="info" title="Lexicographical ordering for numbers">
 Because keys are ordered by raw bytes, zero-pad decimal numbers (`note:001`, `note:002`) or encode integers as big-endian bytes (`id.to_be_bytes()`) so numeric order matches byte order.
 </Callout>
@@ -100,6 +230,8 @@ Because keys are ordered by raw bytes, zero-pad decimal numbers (`note:001`, `no
 - **Torn tail at EOF:** If the process crashes mid-write, the incomplete trailing bytes at the end of the file are detected on the next `KvStore::open`, truncated cleanly back to the last committed frame, and reported via `StorageOpenInfo::recovered_torn_tail == true`. All previously committed records remain intact.
 - **Mid-log corruption:** If bytes in the middle of the file are corrupted while valid committed frames follow them, `KvStore::open` refuses to silently drop data and returns `StorageError::Corrupt`.
 - **Write-failure rollback:** If a disk write or `sync_data()` fails at runtime, the store attempts to truncate back to the last committed offset. If rollback itself fails, the file handle is closed so subsequent writes fail with `StorageError::Io` instead of appending past damaged bytes.
+
+<LangOnly lang="rust">
 
 You can observe torn-tail recovery directly in memory with `KvStore::open_from_memory_log`:
 
@@ -119,11 +251,23 @@ assert_eq!(recovered.get_ref(b"k1")?, Some(b"committed".as_slice()));
 # Ok::<(), nativeview_storage::StorageError>(())
 ```
 
+</LangOnly>
+
 ## Compaction
 
 Because the WAL is append-only, repeatedly overwriting or deleting keys grows the log file on disk. Call `compact()` periodically to rewrite only the current live keys into a fresh log and reclaim space.
 
 On disk, `compact()` streams live entries into a sibling `<file>.compact.tmp` file, flushes and syncs it, closes the active file handle (avoiding Windows rename sharing violations), atomically renames the temp file over the live log, syncs the parent directory on Unix, and reopens for subsequent appends.
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Rust-only API">
+Explicit compaction (`compact()`) and WAL size inspection (`log_bytes()`, `wal_frame_count()`) are exposed on Rust's `KvStore` / `StorageBackend`, not on Direct-FFI `StorageClient`.
+</Callout>
+
+</LangOnly>
+
+<LangOnly lang="rust">
 
 `compact()` returns `CompactStats` with `live_keys`, `bytes_before`, and `bytes_after`:
 
@@ -149,3 +293,5 @@ assert_eq!(
 ```
 
 To decide when to compact, inspect `KvStore::log_bytes()` (current WAL size in bytes) and `KvStore::wal_frame_count()` (committed frames appended since open or last compaction) alongside `open_info()` (live `key_count` and `log_bytes`). Trigger `compact()` when `wal_frame_count()` or `log_bytes()` grows well past your live key count or dataset size.
+
+</LangOnly>

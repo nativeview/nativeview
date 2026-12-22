@@ -8,6 +8,8 @@ order: 3
 
 This guide covers testing storage-backed code without touching disk, platform-specific persistence behavior across native and browser targets, and common troubleshooting scenarios.
 
+<LangOnly lang="rust">
+
 ## Headless Unit and Integration Testing
 
 Program your repositories and services against `StorageBackend` (via generics or `&dyn StorageBackend`). In production, pass `NativeStorage::with_root_dir(...)` on native targets or `BrowserStorage::new()` on Web; in tests, pass `MemoryStorage::new()` so tests run in parallel with zero filesystem cleanup:
@@ -52,6 +54,22 @@ assert_eq!(repo.list_draft_count()?, 2);
 ```
 
 For single-file WAL tests that need to inspect log growth or simulate torn tails without touching the filesystem, use `KvStore::in_memory()` together with `memory_log_bytes()` and `KvStore::open_from_memory_log`.
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+## Headless Unit and Integration Testing
+
+To test `StorageClient` and `StorageBatch` flows in isolation without touching persistent app directories:
+
+- **Swift**: pass a mock `NvServiceTransport` to `StorageClient(transport:)`, or run integration tests against `AppleFileStorageHost` backed by a fresh temporary directory.
+- **Kotlin / Android**: pass a mock `NvTransport` to `StorageClient(transport)`, or run Robolectric unit tests against `AndroidStorageHost`.
+- **Dart / Flutter**: use `InMemoryStorageStore` (`package:nativeview_storage_dart/web.dart`) or pass a mock `NvServiceTransport` to `StorageClient.transport(transport)`.
+- **C++20**: construct `nv::hybrid::StorageClient(transport)` with an in-memory `nv::host::ServiceTransport`, or run direct WAL tests via `nv::hybrid::StorageClient::direct()` in a temporary working directory.
+- **TypeScript**: register a mock `NvServiceTransport` with `NvServiceRegistry.setDefaultTransport(transport)` or instantiate `StorageClient.fromWasm(...)` against the in-memory WASM WAL build.
+
+</LangOnly>
 
 ## Platform Behavior and Caveats
 

@@ -38,6 +38,8 @@ Apple tvOS / SwiftUI, native Windows, native Linux, and Flutter do not have a se
 
 Because `SpatialFocusEngine`, `SpatialFocusPolicy`, `RepeatThrottle`, `map_web_tv_key`, and `GamepadRepeater` have no OS dependencies, you can verify navigation graphs, modal focus traps, and vendor remote key tables in fast `cargo test` runs.
 
+<LangTabs>
+
 ```rust
 use nativeview_store::NodeId;
 use nativeview_tv::{
@@ -79,6 +81,102 @@ fn main() {
     assert_eq!(engine.handle_input(left), FocusOutcome::Moved(nav_search));
 }
 ```
+
+```swift
+let tv = TvClient()
+let sidebar: UInt32 = 1
+let content: UInt32 = 2
+
+try tv.registerNodes([
+    SpatialFocusNode(id: 1, rect: SpatialRect(x: 0, y: 0, width: 160, height: 60), groupId: sidebar, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+    SpatialFocusNode(id: 2, rect: SpatialRect(x: 0, y: 80, width: 160, height: 60), groupId: sidebar, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+    SpatialFocusNode(id: 3, rect: SpatialRect(x: 200, y: 0, width: 220, height: 140), groupId: content, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+])
+
+precondition(try tv.setFocus(2))
+precondition(try tv.handleInput(RemoteInput(action: .moveRight, timestampUs: 10_000, repeat: false)) == .moved(3))
+
+// Moving back left restores node 2 (nav_search) rather than jumping to node 1 (nav_home).
+precondition(try tv.handleInput(RemoteInput(action: .moveLeft, timestampUs: 20_000, repeat: false)) == .moved(2))
+```
+
+```kotlin
+TvClient().use { tv ->
+    val sidebar = 1
+    val content = 2
+
+    tv.registerNodes(
+        listOf(
+            SpatialFocusNode(1, SpatialRect(0f, 0f, 160f, 60f), sidebar, false, false, 0, 0, 0, 0),
+            SpatialFocusNode(2, SpatialRect(0f, 80f, 160f, 60f), sidebar, false, false, 0, 0, 0, 0),
+            SpatialFocusNode(3, SpatialRect(200f, 0f, 220f, 140f), content, false, false, 0, 0, 0, 0),
+        ),
+    )
+
+    check(tv.setFocus(2))
+    check(tv.handleInput(RemoteInput(RemoteAction.MoveRight, 10_000L, false)) == FocusOutcome.Moved(3))
+
+    // Moving back left restores node 2 (nav_search) rather than jumping to node 1 (nav_home).
+    check(tv.handleInput(RemoteInput(RemoteAction.MoveLeft, 20_000L, false)) == FocusOutcome.Moved(2))
+}
+```
+
+```dart
+final tv = TvClient();
+const sidebar = 1;
+const content = 2;
+
+tv.registerNodes(const [
+  SpatialFocusNode(id: 1, rect: SpatialRect(x: 0, y: 0, width: 160, height: 60), groupId: sidebar, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+  SpatialFocusNode(id: 2, rect: SpatialRect(x: 0, y: 80, width: 160, height: 60), groupId: sidebar, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+  SpatialFocusNode(id: 3, rect: SpatialRect(x: 200, y: 0, width: 220, height: 140), groupId: content, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0),
+]);
+
+assert(tv.setFocus(2));
+assert(tv.handleInput(const RemoteInput(action: RemoteAction.moveRight, timestampUs: 10000, repeat: false)) == const FocusOutcomeMoved(3));
+
+// Moving back left restores node 2 (nav_search) rather than jumping to node 1 (nav_home).
+assert(tv.handleInput(const RemoteInput(action: RemoteAction.moveLeft, timestampUs: 20000, repeat: false)) == const FocusOutcomeMoved(2));
+```
+
+```cpp
+nv::hybrid::TvClient tv;
+constexpr uint32_t sidebar = 1u;
+constexpr uint32_t content = 2u;
+
+(void)tv.register_nodes({
+    {1u, {0.0f, 0.0f, 160.0f, 60.0f}, sidebar, false, false, 0u, 0u, 0u, 0u},
+    {2u, {0.0f, 80.0f, 160.0f, 60.0f}, sidebar, false, false, 0u, 0u, 0u, 0u},
+    {3u, {200.0f, 0.0f, 220.0f, 140.0f}, content, false, false, 0u, 0u, 0u, 0u},
+});
+
+assert(tv.set_focus(2u).value_or(false));
+auto right = tv.handle_input({nv::hybrid::RemoteAction::MoveRight, 10000u, false});
+assert(std::get<nv::hybrid::FocusOutcome::Moved>(right->value).value == 3u);
+
+// Moving back left restores node 2 (nav_search) rather than jumping to node 1 (nav_home).
+auto left = tv.handle_input({nv::hybrid::RemoteAction::MoveLeft, 20000u, false});
+assert(std::get<nv::hybrid::FocusOutcome::Moved>(left->value).value == 2u);
+```
+
+```typescript
+const tv = new TvClient();
+const sidebar = 1;
+const content = 2;
+
+tv.registerNodes([
+  { id: 1, rect: { x: 0, y: 0, width: 160, height: 60 }, groupId: sidebar, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0 },
+  { id: 2, rect: { x: 0, y: 80, width: 160, height: 60 }, groupId: sidebar, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0 },
+  { id: 3, rect: { x: 200, y: 0, width: 220, height: 140 }, groupId: content, disabled: false, trapsFocus: false, nextUp: 0, nextDown: 0, nextLeft: 0, nextRight: 0 },
+]);
+
+tv.setFocus(2);
+const right = tv.handleInput({ action: RemoteAction.MoveRight, timestampUs: 10_000n, repeat: false }); // { tag: 'Moved', value: 3 }
+// Moving back left restores node 2 (nav_search) rather than jumping to node 1 (nav_home).
+const left = tv.handleInput({ action: RemoteAction.MoveLeft, timestampUs: 20_000n, repeat: false });   // { tag: 'Moved', value: 2 }
+```
+
+</LangTabs>
 
 ### Running the Test Suites
 

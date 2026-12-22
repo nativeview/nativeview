@@ -8,6 +8,8 @@ order: 3
 
 This guide covers headless unit and lifecycle testing with `MemorySplash` and documents build-time and runtime splash behavior on each supported platform.
 
+<LangOnly lang="rust">
+
 ## Deterministic Headless Testing with `MemorySplash`
 
 `MemorySplash` is a thread-safe `SplashBackend` that starts in `SplashState::Visible` and runs with zero OS windows or timers. It enforces the exact same `SplashRules` validation as every native host and records:
@@ -115,6 +117,22 @@ assert_eq!(surface.tick_demand(16), TickDemand::Idle);
 surface.reconcile(FrameId(2));
 assert_eq!(mem.hide_calls(), 1);
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+## Headless SDK Testing
+
+To test `preventAutoHide()`, `metrics()`, `state()`, and `hide(...)` transitions without an OS launch screen or window:
+
+- **Swift**: conform a test double to `SplashProvider` and register it with `NvServiceRegistry.shared.registerProvider(provider, for: SplashDirectConstants.serviceId)`, or pass a mock `NvServiceTransport` to `SplashClient(transport:)`.
+- **Kotlin / Android**: pass a mock `NvTransport` to `SplashClient(transport)` or run Robolectric tests against `NativeSplashHost`.
+- **Dart / Flutter**: pass a mock `NvServiceTransport` to `SplashClient.transport(transport)`, or test `FlutterSplashAdapter` and `NvSplashOverlay` inside Flutter widget tests with `tester.pump(...)`.
+- **C++20**: register a `std::shared_ptr<SplashProvider>` with `SplashClient::register_provider(provider)` or construct `SplashClient(transport)` with a mock `nv::host::ServiceTransport`.
+- **TypeScript**: install a mock `NvServiceTransport` via `NvServiceRegistry.setDefaultTransport(transport)` before constructing `new SplashClient()`.
+
+</LangOnly>
 
 ## Platform Build & Runtime Notes
 

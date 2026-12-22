@@ -6,6 +6,8 @@ order: 2
 
 # Testing & Platforms
 
+<LangOnly lang="rust">
+
 ## Headless Testing with `MemoryShare`
 
 `MemoryShare` is compiled unconditionally (no feature flags required) and records every validated `SharePayload` in chronological order. Pair it with `box_share_host_ops` and `DirectShareClient::from_owned_ops` to test the full Direct-FFI path, including `ShareRules` validation, dismissal handling, error mapping, and cancellation:
@@ -91,6 +93,22 @@ assert!(mem.shared_payloads().is_empty());
 <Callout kind="info">
   If you register `ShareService` in `ServiceSlots`, construct it with `Arc::new(ShareService::new(Arc::clone(&mem)))` and look it up via `slots.get::<ShareService>()`.
 </Callout>
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+## Headless Testing Without a GUI Share Sheet
+
+Every language SDK lets you exercise `canShare()` and `share(...)` flows (including `Completed`, `Dismissed`, `InvalidArg`, and `Unsupported` outcomes) headlessly without presenting an OS share sheet:
+
+- **Swift**: register a `ShareProvider` double via `NvServiceRegistry.shared.registerProvider(provider, for: ShareDirectConstants.serviceId)` or pass a mock `NvServiceTransport` to `ShareClient(transport:)`.
+- **Kotlin / Android**: pass a mock `NvTransport` to `ShareClient(transport)` or run Robolectric tests against the Android share host.
+- **Dart / Flutter**: use `InMemoryShareAdapter` or `UnsupportedShareAdapter` from `package:nativeview_share_dart/web.dart` with `DartShareHost` (or a mock `NvServiceTransport` on `ShareClient.transport(...)`).
+- **C++20**: register a `std::shared_ptr<ShareProvider>` via `ShareClient::register_provider(provider)` or construct `ShareClient(transport)` with a mock `nv::host::ServiceTransport`.
+- **TypeScript**: install a mock `NvServiceTransport` via `NvServiceRegistry.setDefaultTransport(transport)` before constructing `new ShareClient()`.
+
+</LangOnly>
 
 ## Platform Caveats
 

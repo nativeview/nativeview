@@ -15,6 +15,8 @@ To animate multiple elements out of the OS launch screen (such as fanning cards,
 3. **Post-paint instant cut:** After frame 1 lays out and paints `splash_view`, `SplashHandoff` runs a `ViewFrameTick` that calls `hide(SplashExit::instant())` once. Because your in-app splash already occupies the exact same background and icon rect on screen, removing the OS layer produces no flash or blank frame.
 4. **Shared-element flight (`ready = true`):** Flipping `ready` swaps `splash_view` for `content_view`. Any nodes sharing a `layout_id` inside the same `LayoutGroup` fly smoothly from their splash geometry into their home-screen geometry.
 
+<LangOnly lang="rust">
+
 ## Step 1: Set `hold = "manual"` in `nativeview.toml`
 
 Set `hold = "manual"` so the host never auto-dismisses the native launch screen before your reactive view has mounted and aligned itself:
@@ -76,6 +78,21 @@ pub fn WalletApp() -> impl View {
 If `ready` is already `true` when `SplashHandoff::new` mounts, it skips `splash_view`, mounts `content_view()` directly, and still dismisses the OS splash once post-paint with `SplashExit::instant()`.
 </Callout>
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+## Performing a Manual Handoff from Your SDK
+
+`SplashHandoff`, `LayoutGroup`, and `nativeview-motion` are Rust `view!` UI helpers. In Swift, Kotlin, Dart, C++, and TypeScript apps, drive the same four-step handoff directly through `SplashClient`:
+
+1. Call `preventAutoHide()` (C++: `prevent_auto_hide()`) during startup so the native OS launch screen stays up while your first frame prepares.
+2. Call `metrics()` to read `hasIconRect`, `iconX`, `iconY`, `iconWidth`, `iconHeight`, `viewportWidth`, and `viewportHeight`, and position your in-app splash artwork at the exact same logical coordinates.
+3. After your first frame paints, call `hide(SplashExit(kind: Instant, durationMs: 0, scaleX1000: 1000))` (Dart: `hideValue(...)`) to remove the OS overlay with zero blank frame.
+4. Animate your in-app artwork into the home screen using your host toolkit's shared-element or spring animation APIs (such as SwiftUI `matchedGeometryEffect`, Compose `SharedTransitionLayout`, or Flutter `Hero` / `AnimationController`).
+
+</LangOnly>
+
 ## Step 3: Align Artwork to `SplashMetrics`
 
 `SplashMetrics` reports logical coordinates (`dp`/`pt`/`px`):
@@ -86,6 +103,8 @@ If `ready` is already `true` when `SplashHandoff::new` mounts, it skips `splash_
 - `viewport_width`, `viewport_height`: logical viewport dimensions.
 
 Always guard on `metrics.has_icon_rect && metrics.icon_width > 0.0 && metrics.icon_height > 0.0` so platforms without an icon image (or headless runs with empty metrics) fall back to centered layout:
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_splash::SplashMetrics;
@@ -178,6 +197,8 @@ fn home_travel_card() -> impl View {
 }
 # let _ = (splash_travel_card, home_travel_card);
 ```
+
+</LangOnly>
 
 ## Full Example
 

@@ -20,6 +20,8 @@ Attach a `NotificationTrigger` to a request with `.trigger(...)` and pass it to 
 
 Calendar triggers follow local time, so a daily 08:00 reminder still fires at 08:00 after a daylight saving change. `.with_exact(true)` asks for exact timing where the OS distinguishes exact and inexact alarms (Android); other platforms ignore it.
 
+<LangTabs>
+
 ```rust
 use nativeview_notifications::{
     DirectNotificationsClient, NotificationRequest, NotificationTrigger, NotificationsBackend as _,
@@ -44,6 +46,192 @@ pub fn schedule_reminders(client: &DirectNotificationsClient) -> Result<(), NvMo
 }
 ```
 
+```swift
+func scheduleReminders(client: NotificationsClient) throws {
+    // Once, in 15 minutes.
+    try client.scheduleOrShow(NotificationRequest(
+        id: "tea",
+        title: "Tea is ready",
+        trigger: NotificationTrigger(kind: .delaySeconds, valueI64: 15 * 60)
+    ))
+    // Every weekday morning at 08:30, as exact as the OS allows.
+    for weekday: UInt8 in 1...5 {
+        try client.scheduleOrShow(NotificationRequest(
+            id: "standup-\(weekday)",
+            title: "Stand-up in 30 minutes",
+            url: "myapp://calendar/today",
+            trigger: NotificationTrigger(
+                kind: .calendarWeekly,
+                valueI64: 0,
+                hour: 8,
+                minute: 30,
+                weekday: weekday,
+                repeats: true,
+                exact: true
+            )
+        ))
+    }
+}
+```
+
+```kotlin
+fun scheduleReminders(client: NotificationsClient) {
+    // Once, in 15 minutes.
+    client.scheduleOrShow(
+        NotificationRequest(
+            id = "tea",
+            title = "Tea is ready",
+            trigger = NotificationTrigger(
+                kind = NotificationTriggerKind.DelaySeconds,
+                valueI64 = 15L * 60L,
+            ),
+        ),
+    )
+    // Every weekday morning at 08:30, as exact as the OS allows.
+    for (weekday in 1..5) {
+        client.scheduleOrShow(
+            NotificationRequest(
+                id = "standup-$weekday",
+                title = "Stand-up in 30 minutes",
+                url = "myapp://calendar/today",
+                trigger = NotificationTrigger(
+                    kind = NotificationTriggerKind.CalendarWeekly,
+                    valueI64 = 0L,
+                    hour = 8,
+                    minute = 30,
+                    weekday = weekday,
+                    repeats = true,
+                    exact = true,
+                ),
+            ),
+        )
+    }
+}
+```
+
+```dart
+void scheduleReminders(NotificationsClient client) {
+  // Once, in 15 minutes.
+  client.scheduleOrShow(notificationRequest(
+    'tea',
+    'Tea is ready',
+    trigger: const NotificationTrigger(
+      kind: NotificationTriggerKind.delaySeconds,
+      valueI64: 15 * 60,
+      hour: 0,
+      minute: 0,
+      weekday: 0,
+      repeats: false,
+      exact: false,
+    ),
+  ));
+  // Every weekday morning at 08:30, as exact as the OS allows.
+  for (var weekday = 1; weekday <= 5; weekday++) {
+    client.scheduleOrShow(notificationRequest(
+      'standup-$weekday',
+      'Stand-up in 30 minutes',
+      url: 'myapp://calendar/today',
+      trigger: NotificationTrigger(
+        kind: NotificationTriggerKind.calendarWeekly,
+        valueI64: 0,
+        hour: 8,
+        minute: 30,
+        weekday: weekday,
+        repeats: true,
+        exact: true,
+      ),
+    ));
+  }
+}
+```
+
+```cpp
+void schedule_reminders(nv::hybrid::NotificationsClient& client) {
+  // Once, in 15 minutes.
+  nv::hybrid::NotificationRequest tea{};
+  tea.id = "tea";
+  tea.title = "Tea is ready";
+  nv::hybrid::NotificationTrigger delay{};
+  delay.kind = nv::hybrid::NotificationTriggerKind::DelaySeconds;
+  delay.valueI64 = 15LL * 60LL;
+  tea.trigger = delay;
+  (void)client.schedule_or_show(tea);
+
+  // Every weekday morning at 08:30, as exact as the OS allows.
+  for (uint8_t weekday = 1; weekday <= 5; ++weekday) {
+    nv::hybrid::NotificationRequest standup{};
+    standup.id = "standup-" + std::to_string(weekday);
+    standup.title = "Stand-up in 30 minutes";
+    standup.url = "myapp://calendar/today";
+    standup.trigger = nv::hybrid::NotificationTrigger{
+        nv::hybrid::NotificationTriggerKind::CalendarWeekly, 0LL, 8u, 30u, weekday, true, true};
+    (void)client.schedule_or_show(standup);
+  }
+}
+```
+
+```typescript
+function scheduleReminders(client: NotificationsClient): void {
+  // Once, in 15 minutes.
+  client.scheduleOrShow({
+    id: 'tea',
+    title: 'Tea is ready',
+    body: '',
+    subtitle: null,
+    tag: null,
+    channelId: null,
+    urgency: NotificationUrgency.Normal,
+    silent: false,
+    badge: null,
+    url: null,
+    trigger: {
+      kind: NotificationTriggerKind.DelaySeconds,
+      valueI64: 900n,
+      hour: 0,
+      minute: 0,
+      weekday: 0,
+      repeats: false,
+      exact: false,
+    },
+    actions: [],
+    attachments: [],
+    data: [],
+    live: null,
+  });
+
+  // Every weekday morning at 08:30, as exact as the OS allows.
+  for (let weekday = 1; weekday <= 5; weekday++) {
+    client.scheduleOrShow({
+      id: `standup-${weekday}`,
+      title: 'Stand-up in 30 minutes',
+      body: '',
+      subtitle: null,
+      tag: null,
+      channelId: null,
+      urgency: NotificationUrgency.Normal,
+      silent: false,
+      badge: null,
+      url: 'myapp://calendar/today',
+      trigger: {
+        kind: NotificationTriggerKind.CalendarWeekly,
+        valueI64: 0n,
+        hour: 8,
+        minute: 30,
+        weekday,
+        repeats: true,
+        exact: true,
+      },
+      actions: [],
+      attachments: [],
+      data: [],
+      live: null,
+    });
+  }
+}
+```
+
+</LangTabs>
+
 Invalid triggers fail with `InvalidArg`: a delay of 0 or less, a timestamp of 0 or less, a repeating delay under 60 seconds, a repeating timestamp, an hour above 23, a minute above 59, or a weekday outside `1..=7`.
 
 ## Listing and Cancelling
@@ -52,6 +240,8 @@ Invalid triggers fail with `InvalidArg`: a delay of 0 or less, a timestamp of 0 
 - `list_delivered()` returns the ids of notifications currently shown in the notification center or tray.
 - `cancel_notification(id)` removes a pending or delivered notification; `cancel_all()` removes all pending, delivered, and live notifications owned by `nativeview-notifications` (leaving sibling modules such as `nativeview-widgets` Live Activities / Android Live Updates intact); `cancel_all_package()` explicitly clears all notifications across the app package.
 - Scheduling again with the same `id` replaces the earlier schedule.
+
+<LangTabs>
 
 ```rust
 use nativeview_notifications::{DirectNotificationsClient, NotificationsBackend as _};
@@ -65,6 +255,50 @@ pub fn print_schedule(client: &DirectNotificationsClient) {
     }
 }
 ```
+
+```swift
+func printSchedule(client: NotificationsClient) throws {
+    for pending in try client.listPending() {
+        print("\(pending.id) — next at \(String(describing: pending.nextFireUnixMs)), repeats: \(pending.repeats)")
+    }
+}
+```
+
+```kotlin
+fun printSchedule(client: NotificationsClient) {
+    for (pending in client.listPending()) {
+        println("${pending.id} — next at ${pending.nextFireUnixMs}, repeats: ${pending.repeats}")
+    }
+}
+```
+
+```dart
+void printSchedule(NotificationsClient client) {
+  for (final pending in client.listPending()) {
+    print('${pending.id} — next at ${pending.nextFireUnixMs}, repeats: ${pending.repeats}');
+  }
+}
+```
+
+```cpp
+void print_schedule(nv::hybrid::NotificationsClient& client) {
+  if (auto pending_list = client.list_pending()) {
+    for (const auto& pending : *pending_list) {
+      // inspect pending.id, pending.nextFireUnixMs, pending.repeats
+    }
+  }
+}
+```
+
+```typescript
+function printSchedule(client: NotificationsClient): void {
+  for (const pending of client.listPending()) {
+    console.log(`${pending.id} — next at ${pending.nextFireUnixMs}, repeats: ${pending.repeats}`);
+  }
+}
+```
+
+</LangTabs>
 
 ## Platform Behavior
 
