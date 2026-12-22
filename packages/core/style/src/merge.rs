@@ -5,7 +5,8 @@ use std::sync::Arc;
 use nativeview_tables::layout_ext::LayoutExt;
 
 use crate::mask::{
-    E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS,
+    E_ASPECT_RATIO, E_CALC_EXPRS, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY,
+    E_FLEX_BASIS, E_GRID_AUTO_COLS, E_GRID_AUTO_FLOW, E_GRID_AUTO_ROWS, E_GRID_COLS,
     E_GRID_COL_ITEM, E_GRID_ROWS, E_GRID_ROW_ITEM, E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT,
     E_INSET_TOP, E_LAYOUT_TABLE_BITS, E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_ANY,
     E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS,
@@ -27,7 +28,9 @@ impl TypedStyle {
             || self.flex_wrap.is_some()
             || (self.layout_ext_mask.bits() & E_LAYOUT_TABLE_BITS) != 0
             || self.extra.as_deref().is_some_and(|e| {
-                e.scroll_snap_align.is_some() || e.scroll_snap_stop.is_some()
+                e.scroll_snap_align.is_some()
+                    || e.scroll_snap_stop.is_some()
+                    || e.calc_exprs.is_some()
             })
     }
 
@@ -212,7 +215,16 @@ impl TypedStyle {
                 self.layout_ext_mask |= em;
             }
         }
+        if other_ex.calc_exprs.is_some() {
+            self.layout_ext_mask |= E_CALC_EXPRS;
+        }
         let dst = self.extra_mut();
+        if let Some(ref v) = other_ex.calc_exprs {
+            dst.calc_exprs = Some(match dst.calc_exprs.as_ref() {
+                Some(existing) => existing.merged_with(v),
+                None => v.clone(),
+            });
+        }
         if let Some(ref v) = other_ex.font_family { dst.font_family = Some(v.clone()); }
         if let Some(ref v) = other_ex.font_variations { dst.font_variations = Some(v.clone()); }
         if let Some(ref v) = other_ex.box_shadows { dst.box_shadows = Some(Arc::clone(v)); }
@@ -324,8 +336,25 @@ fn apply_layout_ext_merge(dst: &mut LayoutExt, src: &LayoutExt, mask: u32) {
     if mask & E_MAR_INLINE_START != 0 { dst.margin_inline.start = src.margin_inline.start; }
     if mask & E_MAR_INLINE_END != 0 { dst.margin_inline.end = src.margin_inline.end; }
     if let Some(ref g) = src.grid {
-        if mask & E_GRID_COLS != 0 { dst.grid_mut().template_columns = g.template_columns.clone(); }
-        if mask & E_GRID_ROWS != 0 { dst.grid_mut().template_rows = g.template_rows.clone(); }
+        if mask & E_GRID_COLS != 0 {
+            let dg = dst.grid_mut();
+            dg.template_columns = g.template_columns.clone();
+            dg.template_columns_subgrid = g.template_columns_subgrid;
+        }
+        if mask & E_GRID_ROWS != 0 {
+            let dg = dst.grid_mut();
+            dg.template_rows = g.template_rows.clone();
+            dg.template_rows_subgrid = g.template_rows_subgrid;
+        }
+        if mask & E_GRID_AUTO_COLS != 0 {
+            dst.grid_mut().auto_columns = g.auto_columns.clone();
+        }
+        if mask & E_GRID_AUTO_ROWS != 0 {
+            dst.grid_mut().auto_rows = g.auto_rows.clone();
+        }
+        if mask & E_GRID_AUTO_FLOW != 0 {
+            dst.grid_mut().auto_flow = g.auto_flow;
+        }
         if mask & E_COL_GAP != 0 { dst.grid_mut().column_gap = g.column_gap; }
         if mask & E_ROW_GAP != 0 { dst.grid_mut().row_gap = g.row_gap; }
     }

@@ -4,9 +4,9 @@
 use nativeview_abi::num::{write_f32, write_i64, write_u64};
 use nativeview_abi::EdgeInsets;
 use nativeview_tables::tables::{
-    AlignContent, AlignItems, AlignSelf, BoxSizing, ContainerType, Direction, Display,
-    FlexDirection, FlexWrap, GridItem, GridLayout, GridLine, GridTracks, JustifyContent, Layout,
-    Position, ScrollSnapAlign, ScrollSnapStop,
+    AlignContent, AlignItems, AlignSelf, BoxSizing, CalcTable, CalcTableView, ContainerType,
+    Direction, Display, FlexDirection, FlexWrap, GridItem, GridLayout, GridLine, GridTracks,
+    JustifyContent, Layout, Position, ScrollSnapAlign, ScrollSnapStop,
 };
 use nativeview_store::{Length, NodeId, NodeStore};
 
@@ -43,8 +43,9 @@ pub use text::{
 };
 
 pub use values::{
-    write_background_decl, write_box_shadows, write_calc_px, write_grid_tracks, write_pct, write_px,
-    write_transform_decls, write_transform_patch_decls, write_transform_value, Keyword, WriteCss,
+    write_background_decl, write_box_shadows, write_calc_expr, write_calc_px, write_grid_tracks,
+    write_pct, write_px, write_transform_decls, write_transform_patch_decls, write_transform_value,
+    Keyword, WriteCss,
 };
 pub use view_transition::{
     derive_view_transition_name, ViewTransitionNameScope, VIEW_TRANSITION_NAME_PREFIX,
@@ -181,6 +182,15 @@ pub(crate) fn write_compact_num(v: f32, out: &mut String) {
 
 #[inline]
 pub(crate) fn write_compact_length(l: Length, out: &mut String) {
+    write_compact_length_with_calc(l, None, out);
+}
+
+#[inline]
+pub(crate) fn write_compact_length_with_calc(
+    l: Length,
+    calc_table: Option<CalcTableView<'_>>,
+    out: &mut String,
+) {
     if l.is_points() {
         write_px(l.value(), out);
     } else if l.is_percent() {
@@ -188,6 +198,28 @@ pub(crate) fn write_compact_length(l: Length, out: &mut String) {
     } else if let Some(unit) = l.container_unit() {
         write_f32(out, canonical_f32(l.value()));
         out.push_str(unit.css_suffix());
+    } else if let Some(unit) = l.viewport_unit() {
+        write_f32(out, canonical_f32(l.value()));
+        out.push_str(unit.css_suffix());
+    } else if l.is_min_content() {
+        out.push_str("min-content");
+    } else if l.is_max_content() {
+        out.push_str("max-content");
+    } else if l.is_fit_content() {
+        match l.fit_content_limit() {
+            Some(px) => {
+                out.push_str("fit-content(");
+                write_px(px, out);
+                out.push(')');
+            }
+            None => out.push_str("fit-content"),
+        }
+    } else if let Some(slot) = l.calc_slot() {
+        if let Some(expr) = calc_table.and_then(|t| t.get(slot)) {
+            write_calc_expr(expr, out);
+        } else {
+            out.push_str("auto");
+        }
     } else {
         out.push_str("auto");
     }
@@ -364,6 +396,11 @@ pub(crate) fn write_store_node_css_scoped_opts(
             write_compact_num(l.flex_shrink(), out);
             out.push(';');
         }
+        let calc_table = if l.calc_exprs().is_none() {
+            None
+        } else {
+            store.resource::<CalcTable>(l.calc_exprs())
+        };
         for (prop, len) in [
             ("flex-basis:", l.flex_basis()),
             ("width:", l.width()),
@@ -375,7 +412,7 @@ pub(crate) fn write_store_node_css_scoped_opts(
         ] {
             if !len.is_auto() {
                 out.push_str(prop);
-                write_compact_length(len, out);
+                write_compact_length_with_calc(len, calc_table, out);
                 out.push(';');
             }
         }
@@ -392,24 +429,27 @@ pub(crate) fn write_store_node_css_scoped_opts(
         ] {
             if !len.is_auto() {
                 out.push_str(prop);
-                write_compact_length(len, out);
+                write_compact_length_with_calc(len, calc_table, out);
                 out.push(';');
             }
         }
-        if !l.row_gap().is_auto() && l.row_gap().value() != 0.0 {
+        let non_zero_len = |len: Length| {
+            !len.is_auto() && (len.is_calc() || len.is_intrinsic_keyword() || len.value() != 0.0)
+        };
+        if non_zero_len(l.row_gap()) {
             out.push_str("row-gap:");
-            write_compact_length(l.row_gap(), out);
+            write_compact_length_with_calc(l.row_gap(), calc_table, out);
             out.push(';');
         }
-        if !l.column_gap().is_auto() && l.column_gap().value() != 0.0 {
+        if non_zero_len(l.column_gap()) {
             out.push_str("column-gap:");
-            write_compact_length(l.column_gap(), out);
+            write_compact_length_with_calc(l.column_gap(), calc_table, out);
             out.push(';');
         }
         let emit_edge = |prop: &str, len: Length, allow_auto: bool, out: &mut String| {
-            if (allow_auto && len.is_auto()) || (!len.is_auto() && len.value() != 0.0) {
+            if (allow_auto && len.is_auto()) || non_zero_len(len) {
                 out.push_str(prop);
-                write_compact_length(len, out);
+                write_compact_length_with_calc(len, calc_table, out);
                 out.push(';');
             }
         };

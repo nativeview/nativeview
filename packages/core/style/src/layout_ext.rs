@@ -3,16 +3,20 @@
 
 use nativeview_abi::Dimension;
 use nativeview_tables::layout_ext::{
-    GridLine, GridTrack, GridTrackPlacement, LayoutDirection, LogicalInlineEdges, PositionMode,
+    GridLine, GridSingleTrack, GridTrack, GridTrackPlacement, LayoutDirection, LogicalInlineEdges,
+    PositionMode,
 };
 use nativeview_tables::container::{AnchoredFallbackQuery, ContainerQuery};
-use nativeview_tables::tables::{AnchorPlacement, AnchorSizeMatch, ContainerType, Display};
+use nativeview_tables::tables::{
+    AnchorPlacement, AnchorSizeMatch, ContainerType, Display, GridAutoFlow,
+};
 
 use crate::mask::{
-    E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS,
-    E_GRID_COL_ITEM, E_GRID_ROWS, E_GRID_ROW_ITEM, E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT,
-    E_INSET_TOP, E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_ANY, E_PAD_INLINE_END,
-    E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_X,
+    E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS,
+    E_GRID_AUTO_COLS, E_GRID_AUTO_FLOW, E_GRID_AUTO_ROWS, E_GRID_COLS, E_GRID_COL_ITEM,
+    E_GRID_ROWS, E_GRID_ROW_ITEM, E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT, E_INSET_TOP,
+    E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_ANY, E_PAD_INLINE_END, E_PAD_INLINE_START,
+    E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_X,
 };
 use crate::TypedStyle;
 
@@ -304,7 +308,9 @@ impl TypedStyle {
     /// Sets `grid-template-columns` tracks.
     #[inline]
     pub fn grid_cols(mut self, tracks: impl Into<Vec<GridTrack>>) -> Self {
-        self.ext_mut().grid_mut().template_columns = tracks.into();
+        let g = self.ext_mut().grid_mut();
+        g.template_columns_subgrid = false;
+        g.template_columns = tracks.into();
         self.layout_ext_mask |= E_GRID_COLS;
         self
     }
@@ -312,8 +318,54 @@ impl TypedStyle {
     /// Sets `grid-template-rows` tracks.
     #[inline]
     pub fn grid_rows(mut self, tracks: impl Into<Vec<GridTrack>>) -> Self {
-        self.ext_mut().grid_mut().template_rows = tracks.into();
+        let g = self.ext_mut().grid_mut();
+        g.template_rows_subgrid = false;
+        g.template_rows = tracks.into();
         self.layout_ext_mask |= E_GRID_ROWS;
+        self
+    }
+
+    /// Sets `grid-template-columns: subgrid`.
+    #[inline]
+    pub fn grid_cols_subgrid(mut self) -> Self {
+        let g = self.ext_mut().grid_mut();
+        g.template_columns.clear();
+        g.template_columns_subgrid = true;
+        self.layout_ext_mask |= E_GRID_COLS;
+        self
+    }
+
+    /// Sets `grid-template-rows: subgrid`.
+    #[inline]
+    pub fn grid_rows_subgrid(mut self) -> Self {
+        let g = self.ext_mut().grid_mut();
+        g.template_rows.clear();
+        g.template_rows_subgrid = true;
+        self.layout_ext_mask |= E_GRID_ROWS;
+        self
+    }
+
+    /// Sets `grid-auto-columns` track sizing definitions.
+    #[inline]
+    pub fn grid_auto_cols(mut self, tracks: impl Into<Vec<GridSingleTrack>>) -> Self {
+        self.ext_mut().grid_mut().auto_columns = tracks.into();
+        self.layout_ext_mask |= E_GRID_AUTO_COLS;
+        self
+    }
+
+    /// Sets `grid-auto-rows` track sizing definitions.
+    #[inline]
+    pub fn grid_auto_rows(mut self, tracks: impl Into<Vec<GridSingleTrack>>) -> Self {
+        self.ext_mut().grid_mut().auto_rows = tracks.into();
+        self.layout_ext_mask |= E_GRID_AUTO_ROWS;
+        self
+    }
+
+    /// Sets `grid-auto-flow` placement mode.
+    #[inline]
+    pub fn grid_auto_flow(mut self, flow: GridAutoFlow) -> Self {
+        self.ext_mut().grid_mut().auto_flow = flow;
+        self.layout_ext_mask |= E_GRID_AUTO_FLOW;
         self
     }
 

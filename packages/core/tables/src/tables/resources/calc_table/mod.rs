@@ -299,6 +299,15 @@ impl CalcTable {
         Self { entries: Vec::new() }
     }
 
+    /// Returns the `calc()` expression for `slot`, if present.
+    #[inline]
+    pub fn get(&self, slot: u16) -> Option<&CalcExpr> {
+        self.entries
+            .binary_search_by_key(&slot, |&(k, _)| k)
+            .ok()
+            .map(|idx| &self.entries[idx].1)
+    }
+
     /// Inserts or replaces the `calc()` expression for `slot`, keeping entries sorted by `slot`.
     pub fn set(&mut self, slot: u16, expr: CalcExpr) {
         match self.entries.binary_search_by_key(&slot, |&(k, _)| k) {

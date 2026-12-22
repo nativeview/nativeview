@@ -1,8 +1,10 @@
 //! CSS/HTML serialization of core value types. Core crates stay format-free; every keyword,
 //! track list, color, gradient, shadow, and transform string is produced here.
 
+mod calc;
 mod grid;
 
+pub use calc::write_calc_expr;
 pub use grid::write_grid_tracks;
 
 use nativeview_abi::num::{format_f64_fixed, write_f32, write_u64};

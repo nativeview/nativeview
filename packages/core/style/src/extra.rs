@@ -11,8 +11,8 @@ use nativeview_tables::media::MediaQuery;
 use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{
-    AnchorPlacement, AnchorSizeMatch, BoxShadow, Isolation, OverflowAnchor, OverscrollBehavior,
-    HitOutset, PointerCaptureMode, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop,
+    AnchorPlacement, AnchorSizeMatch, BoxShadow, CalcTable, HitOutset, Isolation, OverflowAnchor,
+    OverscrollBehavior, PointerCaptureMode, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop,
     ScrollSnapStrictness, TouchAction,
 };
 use nativeview_tables::transform::Transform2D;
@@ -107,6 +107,8 @@ pub struct TypedStyleExtra {
     /// Child item scroll-snap stop behavior (`scroll-snap-stop`).
     pub scroll_snap_stop: Option<ScrollSnapStop>,
     pub(crate) layout_ext: Option<Arc<LayoutExt>>,
+    /// Keyed RPN `calc()` expressions (`nv.res.calc_table`) referenced by `Dimension::Calc(slot)`.
+    pub calc_exprs: Option<CalcTable>,
     /// Explicit 2D affine transform (translate, scale, rotate, origin).
     pub transform: Option<Transform2D>,
     /// Gradient or multi-layer background fill overriding flat color.
@@ -162,6 +164,7 @@ impl TypedStyleExtra {
             && self.scroll_snap_align.is_none()
             && self.scroll_snap_stop.is_none()
             && self.layout_ext.is_none()
+            && self.calc_exprs.is_none()
             && self.transform.is_none()
             && self.background_fill.is_none()
             && self.clip_path.is_none()

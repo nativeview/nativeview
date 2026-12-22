@@ -5,7 +5,7 @@
 use nativeview_engine::shape::{BoxShapeExt, Callout, Cutout, EdgeNotch};
 use nativeview_tables::shape::{BoxShape, Corner, CornerKind, CornerSpec, DimCoord};
 use nativeview_tables::filter::FilterList;
-use nativeview_tables::tables::{CornerCurve, Side, Visual};
+use nativeview_tables::tables::{CalcTable, CornerCurve, Side, Visual};
 
 use super::PendingStylePatch;
 use crate::paint::{corner_kind_for_curve, set_shape_corner_kind, set_shape_corner_radius};
@@ -44,6 +44,7 @@ pub(crate) struct RuleBase<'a> {
     pub(crate) curve: CornerCurve,
     pub(crate) filter: Option<&'a FilterList>,
     pub(crate) backdrop_filter: Option<&'a FilterList>,
+    pub(crate) calc_exprs: Option<&'a CalcTable>,
 }
 
 impl RuleBase<'_> {
@@ -70,9 +71,10 @@ impl PendingStylePatch {
         self
     }
 
-    /// `true` when the lowered `border_shape` or a filter list depends on the base style.
+    /// `true` when the lowered `border_shape`, filter list, or `calc_exprs` depends on the base style.
     pub(crate) fn depends_on_base(&self) -> bool {
-        self.filter.as_ref().is_some_and(|r| r.relative)
+        self.calc_exprs.is_some()
+            || self.filter.as_ref().is_some_and(|r| r.relative)
             || self.backdrop_filter.as_ref().is_some_and(|r| r.relative)
             || self.border_shape.is_none()
             && (!self.shape_edits.is_empty()

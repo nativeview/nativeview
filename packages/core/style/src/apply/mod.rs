@@ -137,7 +137,13 @@ impl TypedStyle {
             .as_deref()
             .and_then(|e| e.scroll_snap_stop)
             .filter(|_| ov_extra & OVERRIDE_SCROLL_SNAP_STOP == 0);
-        if lm != 0 || write_wrap.is_some() || write_snap_align.is_some() || write_snap_stop.is_some() {
+        let calc_exprs = self.extra.as_deref().and_then(|e| e.calc_exprs.as_ref());
+        if lm != 0
+            || write_wrap.is_some()
+            || write_snap_align.is_some()
+            || write_snap_stop.is_some()
+            || calc_exprs.is_some()
+        {
             let l = &self.layout;
             let mut row = tx.edit::<Layout>(node);
             if lm & L_WIDTH != 0 { row = row.width(dim_to_length(l.width)); }
@@ -168,6 +174,40 @@ impl TypedStyle {
             if let Some(fw) = write_wrap { row = row.flex_wrap(fw); }
             if let Some(sa) = write_snap_align { row = row.scroll_snap_align(sa); }
             if let Some(ss) = write_snap_stop { row = row.scroll_snap_stop(ss); }
+            if let Some(ct) = calc_exprs {
+                use nativeview_tables::tables::calc_field;
+                row = row.calc_exprs(Some(ct));
+                if ct.get(calc_field::ROW_GAP).is_some() && ov_em & E_ROW_GAP == 0 {
+                    row = row.row_gap(Length::calc(calc_field::ROW_GAP));
+                }
+                if ct.get(calc_field::COLUMN_GAP).is_some() && ov_em & E_COL_GAP == 0 {
+                    row = row.column_gap(Length::calc(calc_field::COLUMN_GAP));
+                }
+                if ct.get(calc_field::PADDING_TOP).is_some() && ov_lm & L_PAD_TOP == 0 {
+                    row = row.padding_top(Length::calc(calc_field::PADDING_TOP));
+                }
+                if ct.get(calc_field::PADDING_RIGHT).is_some() && ov_lm & L_PAD_RIGHT == 0 {
+                    row = row.padding_right(Length::calc(calc_field::PADDING_RIGHT));
+                }
+                if ct.get(calc_field::PADDING_BOTTOM).is_some() && ov_lm & L_PAD_BOTTOM == 0 {
+                    row = row.padding_bottom(Length::calc(calc_field::PADDING_BOTTOM));
+                }
+                if ct.get(calc_field::PADDING_LEFT).is_some() && ov_lm & L_PAD_LEFT == 0 {
+                    row = row.padding_left(Length::calc(calc_field::PADDING_LEFT));
+                }
+                if ct.get(calc_field::MARGIN_TOP).is_some() && ov_lm & L_MAR_TOP == 0 {
+                    row = row.margin_top(Length::calc(calc_field::MARGIN_TOP));
+                }
+                if ct.get(calc_field::MARGIN_RIGHT).is_some() && ov_lm & L_MAR_RIGHT == 0 {
+                    row = row.margin_right(Length::calc(calc_field::MARGIN_RIGHT));
+                }
+                if ct.get(calc_field::MARGIN_BOTTOM).is_some() && ov_lm & L_MAR_BOTTOM == 0 {
+                    row = row.margin_bottom(Length::calc(calc_field::MARGIN_BOTTOM));
+                }
+                if ct.get(calc_field::MARGIN_LEFT).is_some() && ov_lm & L_MAR_LEFT == 0 {
+                    row = row.margin_left(Length::calc(calc_field::MARGIN_LEFT));
+                }
+            }
             let _ = row;
         }
 

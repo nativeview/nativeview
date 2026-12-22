@@ -16,12 +16,12 @@ use nativeview_tables::container::ContainerQuery;
 use nativeview_tables::filter::FilterListRes;
 use nativeview_tables::font_settings::{FontFeatures, FontTag, FontVariations};
 use nativeview_tables::interaction::InteractionState;
-use nativeview_tables::layout_ext::GridTrack;
+use nativeview_tables::layout_ext::{GridSingleTrack, GridTrack};
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
 use nativeview_engine::shape::{Callout, Cutout, EdgeNotch};
 use nativeview_tables::shape::{BoxShape, Corner, CornerKind, CornerSpec, DimCoord};
-use nativeview_tables::tables::{BoxShadow, BoxShadows, Side};
+use nativeview_tables::tables::{BoxShadow, BoxShadows, CalcTable, GridAutoFlow, Side};
 use nativeview_tables::wide_color::WideColor;
 use nativeview_tables::StylePatchExt;
 
@@ -53,6 +53,16 @@ pub struct PendingStylePatch {
     pub grid_template_columns: Option<Arc<[GridTrack]>>,
     /// Optional uninterned CSS Grid row tracks interned on apply.
     pub grid_template_rows: Option<Arc<[GridTrack]>>,
+    /// Stages `grid-template-columns: subgrid` on this patch.
+    pub grid_cols_subgrid: bool,
+    /// Stages `grid-template-rows: subgrid` on this patch.
+    pub grid_rows_subgrid: bool,
+    /// Optional uninterned `grid-auto-columns` tracks interned on apply.
+    pub grid_auto_columns: Option<Arc<[GridSingleTrack]>>,
+    /// Optional uninterned `grid-auto-rows` tracks interned on apply.
+    pub grid_auto_rows: Option<Arc<[GridSingleTrack]>>,
+    /// Optional uninterned `Layout::calc_exprs` table merged by `field_id` on apply.
+    pub calc_exprs: Option<CalcTable>,
     /// Optional uninterned `box-shadow` list (`Some(empty)` clears shadows on hover/media).
     pub box_shadows: Option<Arc<[BoxShadow]>>,
     /// Optional uninterned `Typography::font_family` stack (`Res<TextRes>`, `""` resets to default).
@@ -81,6 +91,11 @@ impl PendingStylePatch {
             font_features: None,
             grid_template_columns: None,
             grid_template_rows: None,
+            grid_cols_subgrid: false,
+            grid_rows_subgrid: false,
+            grid_auto_columns: None,
+            grid_auto_rows: None,
+            calc_exprs: None,
             box_shadows: None,
             font_family: None,
             list_marker: None,
@@ -101,6 +116,11 @@ impl PendingStylePatch {
             || self.font_features.is_some()
             || self.grid_template_columns.is_some()
             || self.grid_template_rows.is_some()
+            || self.grid_cols_subgrid
+            || self.grid_rows_subgrid
+            || self.grid_auto_columns.is_some()
+            || self.grid_auto_rows.is_some()
+            || self.calc_exprs.is_some()
             || self.box_shadows.is_some()
             || self.font_family.is_some()
             || self.list_marker.is_some()
@@ -264,6 +284,7 @@ impl PendingStylePatch {
     /// Stages CSS Grid column track definitions.
     #[inline]
     pub fn grid_cols(mut self, tracks: impl Into<Vec<GridTrack>>) -> Self {
+        self.grid_cols_subgrid = false;
         self.grid_template_columns = Some(Arc::from(tracks.into()));
         self
     }
@@ -271,7 +292,45 @@ impl PendingStylePatch {
     /// Stages CSS Grid row track definitions.
     #[inline]
     pub fn grid_rows(mut self, tracks: impl Into<Vec<GridTrack>>) -> Self {
+        self.grid_rows_subgrid = false;
         self.grid_template_rows = Some(Arc::from(tracks.into()));
+        self
+    }
+
+    /// Stages `grid-template-columns: subgrid`.
+    #[inline]
+    pub fn grid_cols_subgrid(mut self) -> Self {
+        self.grid_template_columns = None;
+        self.grid_cols_subgrid = true;
+        self
+    }
+
+    /// Stages `grid-template-rows: subgrid`.
+    #[inline]
+    pub fn grid_rows_subgrid(mut self) -> Self {
+        self.grid_template_rows = None;
+        self.grid_rows_subgrid = true;
+        self
+    }
+
+    /// Stages `grid-auto-columns` track sizing definitions.
+    #[inline]
+    pub fn grid_auto_cols(mut self, tracks: impl Into<Vec<GridSingleTrack>>) -> Self {
+        self.grid_auto_columns = Some(Arc::from(tracks.into()));
+        self
+    }
+
+    /// Stages `grid-auto-rows` track sizing definitions.
+    #[inline]
+    pub fn grid_auto_rows(mut self, tracks: impl Into<Vec<GridSingleTrack>>) -> Self {
+        self.grid_auto_rows = Some(Arc::from(tracks.into()));
+        self
+    }
+
+    /// Stages `grid-auto-flow` placement mode.
+    #[inline]
+    pub fn grid_auto_flow(mut self, flow: GridAutoFlow) -> Self {
+        self.patch.set(nativeview_tables::tables::GridLayout::AUTO_FLOW, flow);
         self
     }
 
@@ -371,11 +430,33 @@ impl PendingStylePatch {
             let id = if feats.is_empty() { nativeview_store::ResourceId::NONE } else { scope.intern(feats) };
             patch.set_res_id(Typography::FONT_FEATURES, id);
         }
-        if let Some(ref cols) = self.grid_template_columns {
+        if self.grid_cols_subgrid {
+            patch.set_res_id(GridLayout::TEMPLATE_COLUMNS, scope.intern(&GridTracks::subgrid()));
+        } else if let Some(ref cols) = self.grid_template_columns {
             patch.set_res_id(GridLayout::TEMPLATE_COLUMNS, scope.intern(&GridTracks::new(Arc::clone(cols))));
         }
-        if let Some(ref rows) = self.grid_template_rows {
+        if self.grid_rows_subgrid {
+            patch.set_res_id(GridLayout::TEMPLATE_ROWS, scope.intern(&GridTracks::subgrid()));
+        } else if let Some(ref rows) = self.grid_template_rows {
             patch.set_res_id(GridLayout::TEMPLATE_ROWS, scope.intern(&GridTracks::new(Arc::clone(rows))));
+        }
+        if let Some(ref acols) = self.grid_auto_columns {
+            patch.set_res_id(GridLayout::AUTO_COLUMNS, scope.intern(&GridTracks::from_single(acols)));
+        }
+        if let Some(ref arows) = self.grid_auto_rows {
+            patch.set_res_id(GridLayout::AUTO_ROWS, scope.intern(&GridTracks::from_single(arows)));
+        }
+        if let Some(ref patch_ct) = self.calc_exprs {
+            let merged = match base.calc_exprs {
+                Some(base_ct) => base_ct.merged_with(patch_ct),
+                None => patch_ct.clone(),
+            };
+            let id = if merged.is_empty() {
+                nativeview_store::ResourceId::NONE
+            } else {
+                scope.intern(&merged)
+            };
+            patch.set_res_id(nativeview_tables::tables::Layout::CALC_EXPRS, id);
         }
         if let Some(ref shadows) = self.box_shadows {
             let id = if shadows.is_empty() {
@@ -446,6 +527,11 @@ impl From<RowPatch> for PendingStylePatch {
             font_features: None,
             grid_template_columns: None,
             grid_template_rows: None,
+            grid_cols_subgrid: false,
+            grid_rows_subgrid: false,
+            grid_auto_columns: None,
+            grid_auto_rows: None,
+            calc_exprs: None,
             box_shadows: None,
             font_family: None,
             list_marker: None,

@@ -3,16 +3,16 @@
 use nativeview_abi::EdgeInsets;
 use nativeview_store::{prop_written, Length, Word};
 use nativeview_tables::tables::{
-    AlignItems, AlignSelf, Direction, FlexDirection, FlexWrap, JustifyContent, Layout,
-    ScrollSnapAlign, ScrollSnapStop,
+    AlignItems, AlignSelf, CalcTableView, Direction, FlexDirection, FlexWrap, JustifyContent,
+    Layout, ScrollSnapAlign, ScrollSnapStop,
 };
 
 use crate::css::layout_ext::{
     snap_non_neg_px, write_composed_pad_len, COMPOSED_HPAD_LEFT_DECL, COMPOSED_HPAD_RIGHT_DECL,
 };
 use crate::css::{
-    canonical_f32, write_calc_px, write_compact_edges, write_compact_length, write_compact_num,
-    write_px, Keyword,
+    canonical_f32, write_calc_px, write_compact_edges, write_compact_length_with_calc,
+    write_compact_num, write_px, Keyword,
 };
 
 fn write_override_edges(prop: &str, e: EdgeInsets, out: &mut String) {
@@ -32,20 +32,37 @@ fn write_override_edges(prop: &str, e: EdgeInsets, out: &mut String) {
 }
 
 #[inline]
-fn emit_patch_edge(name: &str, len: Length, clamp_non_neg: bool, out: &mut String) {
+fn emit_patch_edge(
+    name: &str,
+    len: Length,
+    clamp_non_neg: bool,
+    calc_table: Option<CalcTableView<'_>>,
+    out: &mut String,
+) {
     out.push_str(name);
     if len.is_points() {
         let v = canonical_f32(len.value());
         write_px(if clamp_non_neg { v.max(0.0) } else { v }, out);
-    } else if clamp_non_neg && !len.is_auto() && canonical_f32(len.value()) <= 0.0 {
+    } else if clamp_non_neg
+        && !len.is_auto()
+        && !len.is_calc()
+        && !len.is_intrinsic_keyword()
+        && canonical_f32(len.value()) <= 0.0
+    {
         out.push('0');
     } else {
-        write_compact_length(len, out);
+        write_compact_length_with_calc(len, calc_table, out);
     }
     out.push(';');
 }
 
-fn emit_patch_padding(lw: &[Word], lm: &[u32], composed_hpad: bool, out: &mut String) {
+fn emit_patch_padding(
+    lw: &[Word],
+    lm: &[u32],
+    composed_hpad: bool,
+    calc_table: Option<CalcTableView<'_>>,
+    out: &mut String,
+) {
     let (has_pt, has_pr, has_pb, has_pl) = (
         prop_written(lm, Layout::PADDING_TOP),
         prop_written(lm, Layout::PADDING_RIGHT),
@@ -65,10 +82,10 @@ fn emit_patch_padding(lw: &[Word], lm: &[u32], composed_hpad: bool, out: &mut St
 
     if composed_hpad || has_ex_l || has_ex_r {
         if has_pt {
-            emit_patch_edge("padding-top:", pt, true, out);
+            emit_patch_edge("padding-top:", pt, true, calc_table, out);
         }
         if has_pb {
-            emit_patch_edge("padding-bottom:", pb, true, out);
+            emit_patch_edge("padding-bottom:", pb, true, calc_table, out);
         }
         if has_pl {
             out.push_str("--nv-pl:");
@@ -132,13 +149,18 @@ fn emit_patch_padding(lw: &[Word], lm: &[u32], composed_hpad: bool, out: &mut St
             (if pad_logical { "padding-inline-start:" } else { "padding-left:" }, has_pl, pl),
         ] {
             if written {
-                emit_patch_edge(name, len, true, out);
+                emit_patch_edge(name, len, true, calc_table, out);
             }
         }
     }
 }
 
-fn emit_patch_margin(lw: &[Word], lm: &[u32], out: &mut String) {
+fn emit_patch_margin(
+    lw: &[Word],
+    lm: &[u32],
+    calc_table: Option<CalcTableView<'_>>,
+    out: &mut String,
+) {
     let has_mt = prop_written(lm, Layout::MARGIN_TOP);
     let has_mr = prop_written(lm, Layout::MARGIN_RIGHT);
     let has_mb = prop_written(lm, Layout::MARGIN_BOTTOM);
@@ -179,13 +201,19 @@ fn emit_patch_margin(lw: &[Word], lm: &[u32], out: &mut String) {
             (if mar_logical { "margin-inline-start:" } else { "margin-left:" }, has_ml, ml),
         ] {
             if written {
-                emit_patch_edge(name, len, false, out);
+                emit_patch_edge(name, len, false, calc_table, out);
             }
         }
     }
 }
 
-pub(super) fn emit_layout_decls(lw: &[Word], lm: &[u32], composed_hpad: bool, out: &mut String) {
+pub(super) fn emit_layout_decls(
+    lw: &[Word],
+    lm: &[u32],
+    composed_hpad: bool,
+    calc_table: Option<CalcTableView<'_>>,
+    out: &mut String,
+) {
     if prop_written(lm, Layout::FLEX_DIRECTION) {
         out.push_str("flex-direction:");
         out.push_str(match Layout::FLEX_DIRECTION.get(lw) {
@@ -245,17 +273,17 @@ pub(super) fn emit_layout_decls(lw: &[Word], lm: &[u32], composed_hpad: bool, ou
     let has_cg = prop_written(lm, Layout::COLUMN_GAP);
     if has_rg && has_cg && Layout::ROW_GAP.get(lw) == Layout::COLUMN_GAP.get(lw) {
         out.push_str("gap:");
-        write_compact_length(Layout::ROW_GAP.get(lw), out);
+        write_compact_length_with_calc(Layout::ROW_GAP.get(lw), calc_table, out);
         out.push(';');
     } else {
         if has_cg {
             out.push_str("column-gap:");
-            write_compact_length(Layout::COLUMN_GAP.get(lw), out);
+            write_compact_length_with_calc(Layout::COLUMN_GAP.get(lw), calc_table, out);
             out.push(';');
         }
         if has_rg {
             out.push_str("row-gap:");
-            write_compact_length(Layout::ROW_GAP.get(lw), out);
+            write_compact_length_with_calc(Layout::ROW_GAP.get(lw), calc_table, out);
             out.push(';');
         }
     }
@@ -269,12 +297,12 @@ pub(super) fn emit_layout_decls(lw: &[Word], lm: &[u32], composed_hpad: bool, ou
     ] {
         if prop_written(lm, prop) {
             out.push_str(prop_name);
-            write_compact_length(prop.get(lw), out);
+            write_compact_length_with_calc(prop.get(lw), calc_table, out);
             out.push(';');
         }
     }
-    emit_patch_padding(lw, lm, composed_hpad, out);
-    emit_patch_margin(lw, lm, out);
+    emit_patch_padding(lw, lm, composed_hpad, calc_table, out);
+    emit_patch_margin(lw, lm, calc_table, out);
     if prop_written(lm, Layout::FLEX_WRAP) {
         out.push_str("flex-wrap:");
         out.push_str(match Layout::FLEX_WRAP.get(lw) {
@@ -296,7 +324,7 @@ pub(super) fn emit_layout_decls(lw: &[Word], lm: &[u32], composed_hpad: bool, ou
     }
     if prop_written(lm, Layout::FLEX_BASIS) {
         out.push_str("flex-basis:");
-        write_compact_length(Layout::FLEX_BASIS.get(lw), out);
+        write_compact_length_with_calc(Layout::FLEX_BASIS.get(lw), calc_table, out);
         out.push(';');
     }
     if prop_written(lm, Layout::ASPECT_RATIO)
@@ -321,7 +349,7 @@ pub(super) fn emit_layout_decls(lw: &[Word], lm: &[u32], composed_hpad: bool, ou
     ] {
         if prop_written(lm, prop) {
             out.push_str(prop_name);
-            write_compact_length(prop.get(lw), out);
+            write_compact_length_with_calc(prop.get(lw), calc_table, out);
             out.push(';');
         }
     }

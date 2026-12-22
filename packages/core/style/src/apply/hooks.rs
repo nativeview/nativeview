@@ -20,11 +20,12 @@ use nativeview_tables::tables::{
 };
 
 use crate::mask::{
-    E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS,
-    E_GRID_COL_ITEM, E_GRID_ITEM_ANY, E_GRID_LAYOUT_ANY, E_GRID_ROWS, E_GRID_ROW_ITEM,
-    E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT, E_INSET_TOP, E_LAYOUT_TABLE_BITS,
-    E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X,
-    E_POSITION, E_ROW_GAP, L_GAP, L_MAR_LEFT, L_MAR_RIGHT, L_PAD_LEFT, L_PAD_RIGHT,
+    E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS,
+    E_GRID_AUTO_COLS, E_GRID_AUTO_FLOW, E_GRID_AUTO_ROWS, E_GRID_COLS, E_GRID_COL_ITEM,
+    E_GRID_ITEM_ANY, E_GRID_LAYOUT_ANY, E_GRID_ROWS, E_GRID_ROW_ITEM, E_INSET_BOTTOM, E_INSET_LEFT,
+    E_INSET_RIGHT, E_INSET_TOP, E_LAYOUT_TABLE_BITS, E_MAR_INLINE_END, E_MAR_INLINE_START,
+    E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_GAP, L_MAR_LEFT,
+    L_MAR_RIGHT, L_PAD_LEFT, L_PAD_RIGHT,
 };
 use crate::mask::overrides::{
     StyleOverrideMask, OVERRIDE_CONTAINER_RULES, OVERRIDE_RESPONSIVE, OVERRIDE_STATE_RULES,
@@ -165,12 +166,27 @@ pub(crate) fn apply_layout_ext_hook(
         let write_cols = (em & E_GRID_COLS) != 0
             && !((prev_applied_em & E_GRID_COLS) != 0
                 && (same_ext_arc
-                    || prev_grid.is_some_and(|pg| pg.template_columns == g.template_columns)));
+                    || prev_grid.is_some_and(|pg| {
+                        pg.template_columns == g.template_columns
+                            && pg.template_columns_subgrid == g.template_columns_subgrid
+                    })));
         let write_rows = (em & E_GRID_ROWS) != 0
             && !((prev_applied_em & E_GRID_ROWS) != 0
                 && (same_ext_arc
-                    || prev_grid.is_some_and(|pg| pg.template_rows == g.template_rows)));
-        if write_cols || write_rows {
+                    || prev_grid.is_some_and(|pg| {
+                        pg.template_rows == g.template_rows
+                            && pg.template_rows_subgrid == g.template_rows_subgrid
+                    })));
+        let write_auto_cols = (em & E_GRID_AUTO_COLS) != 0
+            && !((prev_applied_em & E_GRID_AUTO_COLS) != 0
+                && (same_ext_arc || prev_grid.is_some_and(|pg| pg.auto_columns == g.auto_columns)));
+        let write_auto_rows = (em & E_GRID_AUTO_ROWS) != 0
+            && !((prev_applied_em & E_GRID_AUTO_ROWS) != 0
+                && (same_ext_arc || prev_grid.is_some_and(|pg| pg.auto_rows == g.auto_rows)));
+        let write_auto_flow = (em & E_GRID_AUTO_FLOW) != 0
+            && !((prev_applied_em & E_GRID_AUTO_FLOW) != 0
+                && (same_ext_arc || prev_grid.is_some_and(|pg| pg.auto_flow == g.auto_flow)));
+        if write_cols || write_rows || write_auto_cols || write_auto_rows || write_auto_flow {
             let mut gl = tx.edit::<GridLayout>(node);
             if write_cols {
                 let cols = if g.template_columns_subgrid {
@@ -188,6 +204,19 @@ pub(crate) fn apply_layout_ext_hook(
                     (!g.template_rows.is_empty()).then(|| GridTracks::new(g.template_rows.clone()))
                 };
                 gl = gl.template_rows(rows.as_ref());
+            }
+            if write_auto_cols {
+                let acols =
+                    (!g.auto_columns.is_empty()).then(|| GridTracks::from_single(&g.auto_columns));
+                gl = gl.auto_columns(acols.as_ref());
+            }
+            if write_auto_rows {
+                let arows =
+                    (!g.auto_rows.is_empty()).then(|| GridTracks::from_single(&g.auto_rows));
+                gl = gl.auto_rows(arows.as_ref());
+            }
+            if write_auto_flow {
+                gl = gl.auto_flow(g.auto_flow);
             }
             let _ = gl;
         }

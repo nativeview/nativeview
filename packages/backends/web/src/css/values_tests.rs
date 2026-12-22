@@ -119,6 +119,55 @@ fn grid_tracks_and_placements_format_canonical_css() {
 }
 
 #[test]
+fn compact_length_viewport_intrinsic_and_calc_table_emit_canonical_css() {
+    use nativeview_tables::tables::{calc_field, CalcExpr, CalcOp, CalcTable};
+    let mut ct = CalcTable::new();
+    ct.set(
+        calc_field::WIDTH,
+        CalcExpr::new([CalcOp::Pct(100.0), CalcOp::Px(24.0), CalcOp::Sub]),
+    );
+    ct.set(
+        calc_field::HEIGHT,
+        CalcExpr::new([
+            CalcOp::Px(12.0),
+            CalcOp::Vw(4.0),
+            CalcOp::Px(32.0),
+            CalcOp::Clamp,
+        ]),
+    );
+    ct.set(
+        calc_field::PADDING_TOP,
+        CalcExpr::new([CalcOp::SafeTop, CalcOp::Px(8.0), CalcOp::Add]),
+    );
+    let mut words = Vec::new();
+    assert!(ct.write_words(&mut words));
+    let view = CalcTable::view(ValidatedWords::try_new(&words).unwrap());
+
+    let fmt = |l: Length| {
+        let mut s = String::new();
+        crate::css::write_compact_length_with_calc(l, Some(view), &mut s);
+        s
+    };
+    assert_eq!(fmt(Length::vw(100.0)), "100vw");
+    assert_eq!(fmt(Length::vh(100.0)), "100vh");
+    assert_eq!(fmt(Length::dvh(50.0)), "50dvh");
+    assert_eq!(fmt(Length::svh(100.0)), "100svh");
+    assert_eq!(fmt(Length::lvh(100.0)), "100lvh");
+    assert_eq!(fmt(Length::vmin(25.0)), "25vmin");
+    assert_eq!(fmt(Length::vmax(75.0)), "75vmax");
+    assert_eq!(fmt(Length::MIN_CONTENT), "min-content");
+    assert_eq!(fmt(Length::MAX_CONTENT), "max-content");
+    assert_eq!(fmt(Length::FIT_CONTENT), "fit-content");
+    assert_eq!(fmt(Length::fit_content(240.0)), "fit-content(240px)");
+    assert_eq!(fmt(Length::calc(calc_field::WIDTH)), "calc(100% - 24px)");
+    assert_eq!(fmt(Length::calc(calc_field::HEIGHT)), "clamp(12px,4vw,32px)");
+    assert_eq!(
+        fmt(Length::calc(calc_field::PADDING_TOP)),
+        "calc(env(safe-area-inset-top,0px) + 8px)"
+    );
+}
+
+#[test]
 fn gradients_and_colors_are_canonical_and_injection_free() {
     let lin = BackgroundFill::linear(
         90.0,

@@ -458,13 +458,22 @@ pub const E_GRID_ROW_ITEM: u32 = 1 << 18;
 pub const E_CONTAINER_TYPE: u32 = 1 << 19;
 /// `LayoutExtMask` bit for additive physical horizontal padding (`Layout::padding_phys_{left,right}`).
 pub const E_PAD_PHYS_X: u32 = 1 << 20;
+/// `LayoutExtMask` bit for `grid-auto-columns`.
+pub const E_GRID_AUTO_COLS: u32 = 1 << 21;
+/// `LayoutExtMask` bit for `grid-auto-rows`.
+pub const E_GRID_AUTO_ROWS: u32 = 1 << 22;
+/// `LayoutExtMask` bit for `grid-auto-flow`.
+pub const E_GRID_AUTO_FLOW: u32 = 1 << 23;
+/// `LayoutExtMask` bit for `Layout::calc_exprs`.
+pub const E_CALC_EXPRS: u32 = 1 << 24;
 
 /// Combined `LayoutExtMask` bits for logical inline padding.
 pub const E_PAD_INLINE_ANY: u32 = E_PAD_INLINE_START | E_PAD_INLINE_END;
 /// Combined `LayoutExtMask` bits for logical inline margin.
 pub const E_MAR_INLINE_ANY: u32 = E_MAR_INLINE_START | E_MAR_INLINE_END;
 /// Combined `LayoutExtMask` bits targeting the `GridLayout` table.
-pub const E_GRID_LAYOUT_ANY: u32 = E_GRID_COLS | E_GRID_ROWS;
+pub const E_GRID_LAYOUT_ANY: u32 =
+    E_GRID_COLS | E_GRID_ROWS | E_GRID_AUTO_COLS | E_GRID_AUTO_ROWS | E_GRID_AUTO_FLOW;
 /// Combined `LayoutExtMask` bits targeting the `GridItem` table.
 pub const E_GRID_ITEM_ANY: u32 = E_GRID_COL_ITEM | E_GRID_ROW_ITEM;
 /// Combined `LayoutExtMask` bits written to the core `Layout` table.
@@ -482,7 +491,8 @@ pub const E_LAYOUT_TABLE_BITS: u32 = E_DISPLAY
     | E_MAR_INLINE_ANY
     | E_COL_GAP
     | E_ROW_GAP
-    | E_CONTAINER_TYPE;
+    | E_CONTAINER_TYPE
+    | E_CALC_EXPRS;
 
 // Overflow axis presence bits (`TypedStyle::overflow_axes`).
 pub(crate) const OV_X: u8 = 1 << 0;

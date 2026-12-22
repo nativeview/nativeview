@@ -215,6 +215,7 @@ impl TypedStyle {
             curve: if mask & S_CORNER_CURVE != 0 { self.style.corner_curve } else { CornerCurve::Circular },
             filter: ex.and_then(|e| e.filter.as_deref()),
             backdrop_filter: ex.and_then(|e| e.backdrop_filter.as_deref()),
+            calc_exprs: ex.and_then(|e| e.calc_exprs.as_ref()),
         }
     }
 

@@ -78,6 +78,7 @@ pub mod tokens;
 
 mod apply;
 mod builders;
+mod calc;
 mod clear;
 mod ext;
 mod extra;

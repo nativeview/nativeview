@@ -12,7 +12,8 @@ use nativeview_tables::tables::{
 };
 
 use crate::mask::{
-    E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS,
+    E_ASPECT_RATIO, E_CALC_EXPRS, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY,
+    E_FLEX_BASIS, E_GRID_AUTO_COLS, E_GRID_AUTO_FLOW, E_GRID_AUTO_ROWS, E_GRID_COLS,
     E_GRID_COL_ITEM, E_GRID_ITEM_ANY, E_GRID_LAYOUT_ANY, E_GRID_ROWS, E_GRID_ROW_ITEM,
     E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT, E_INSET_TOP, E_LAYOUT_TABLE_BITS,
     E_MAR_INLINE_ANY, E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_ANY, E_PAD_INLINE_END,
@@ -121,6 +122,11 @@ impl TypedStyle {
                 let mut gl = tx.edit::<GridLayout>(node);
                 if dropped_em & E_GRID_COLS != 0 { gl = gl.template_columns(None); }
                 if dropped_em & E_GRID_ROWS != 0 { gl = gl.template_rows(None); }
+                if dropped_em & E_GRID_AUTO_COLS != 0 { gl = gl.auto_columns(None); }
+                if dropped_em & E_GRID_AUTO_ROWS != 0 { gl = gl.auto_rows(None); }
+                if dropped_em & E_GRID_AUTO_FLOW != 0 {
+                    gl = gl.auto_flow(nativeview_tables::tables::GridAutoFlow::Row);
+                }
                 let _ = gl;
             }
         }
@@ -244,6 +250,9 @@ impl TypedStyle {
         }
         if dropped_ext & E_PAD_PHYS_X != 0 {
             row = row.padding_phys_left(0.0).padding_phys_right(0.0);
+        }
+        if dropped_ext & E_CALC_EXPRS != 0 {
+            row = row.calc_exprs(None);
         }
         let _ = row;
     }

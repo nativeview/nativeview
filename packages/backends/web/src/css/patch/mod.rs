@@ -119,6 +119,7 @@ struct PatchedTables<'a> {
     auto_cols_id: Option<ResourceId>,
     auto_rows_id: Option<ResourceId>,
     auto_flow: Option<nativeview_tables::tables::GridAutoFlow>,
+    calc_exprs_id: Option<ResourceId>,
     bg_sem: Option<SemanticColorSlot>,
     border_sem: Option<SemanticColorSlot>,
     outline_sem: Option<SemanticColorSlot>,
@@ -298,7 +299,20 @@ fn emit_row_patch_decls(
     out: &mut String,
 ) {
     if t.has_l {
-        layout::emit_layout_decls(t.lw, t.lm, node.composed_hpad, out);
+        let calc_table = store.and_then(|s| {
+            let patch_ct = t
+                .calc_exprs_id
+                .filter(|id| !id.is_none())
+                .and_then(|id| s.resource::<nativeview_tables::tables::CalcTable>(id));
+            patch_ct.or_else(|| {
+                let nid = node.node_id?;
+                let rid = s.try_row::<Layout>(nid)?.calc_exprs();
+                (!rid.is_none())
+                    .then(|| s.resource::<nativeview_tables::tables::CalcTable>(rid))
+                    .flatten()
+            })
+        });
+        layout::emit_layout_decls(t.lw, t.lm, node.composed_hpad, calc_table, out);
     }
     // The shape in effect while the patch applies: the patched one, else the base's.
     // The shape in effect while the patch applies: the patched one, else the base's. A scalar
@@ -595,6 +609,7 @@ pub(crate) fn write_patch_decls_opts(
             auto_cols_id: patch.get_res_id(GridLayout::AUTO_COLUMNS),
             auto_rows_id: patch.get_res_id(GridLayout::AUTO_ROWS),
             auto_flow: patch.get_prop(GridLayout::AUTO_FLOW),
+            calc_exprs_id: patch.get_res_id(Layout::CALC_EXPRS),
             bg_sem: has_palette.then(|| patch.get_semantic_color(Visual::BACKGROUND)).flatten(),
             border_sem: has_palette.then(|| patch.get_semantic_color(Visual::BORDER_COLOR)).flatten(),
             outline_sem: has_palette.then(|| patch.get_semantic_color(Visual::OUTLINE_COLOR)).flatten(),
