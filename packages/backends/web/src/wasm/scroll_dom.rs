@@ -422,6 +422,7 @@ pub(crate) fn apply_compositor_properties_live(store: &NodeStore, id: NodeId, el
         let _ = style.remove_property("opacity");
         let _ = style.remove_property("z-index");
         let _ = style.remove_property("isolation");
+        let _ = style.remove_property("mix-blend-mode");
         let _ = style.remove_property("transform");
         let _ = style.remove_property("transform-origin");
         let _ = style.remove_property("perspective");
@@ -440,10 +441,13 @@ pub(crate) fn apply_compositor_properties_live(store: &NodeStore, id: NodeId, el
         else { let _ = style.remove_property("z-index"); }
         if v.isolation() == Isolation::Isolate { let _ = style.set_property("isolation", "isolate"); }
         else { let _ = style.remove_property("isolation"); }
+        if !v.mix_blend_mode().is_normal() { let _ = style.set_property("mix-blend-mode", v.mix_blend_mode().as_css()); }
+        else { let _ = style.remove_property("mix-blend-mode"); }
     } else {
         let _ = style.remove_property("opacity");
         let _ = style.remove_property("z-index");
         let _ = style.remove_property("isolation");
+        let _ = style.remove_property("mix-blend-mode");
     }
     if let Some(tf_row) = store.try_row::<Transform>(id) {
         use nativeview_tables::tables::{BackfaceVisibility, TransformStyle};

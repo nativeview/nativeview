@@ -326,3 +326,13 @@ pub(super) fn self_filters_differ(
 ) -> bool {
     props.filters(eff).map_or(!next.is_empty(), |cur| cur != next)
 }
+
+/// Whether `next` differs from the `mask-image` `eff` currently holds.
+#[inline]
+pub(super) fn self_masks_differ(
+    props: &crate::property_tree::PropertyTrees,
+    eff: &crate::property_tree::EffectNode,
+    next: Option<&nativeview_tables::tables::MaskImage>,
+) -> bool {
+    props.mask_image(eff) != next
+}

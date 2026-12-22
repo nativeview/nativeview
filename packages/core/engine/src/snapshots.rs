@@ -8,8 +8,8 @@ use nativeview_store::{prop_written, NvTable, RowPatch, RowPatchView, Word};
 
 use nativeview_tables::layout_ext::{LayoutDirection, LayoutExt, LogicalInlineEdges};
 use nativeview_tables::tables::{
-    generates_box, AlignSelf, BorderStyle, ColorSchemeHint, CornerCurve, CornerShapeKind,
-    Direction, GridItem, Layout, Transform, Typography, Visual,
+    generates_box, AlignSelf, BlendMode, BorderStyle, ColorSchemeHint, CornerCurve,
+    CornerShapeKind, Direction, GridItem, Layout, Transform, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -47,6 +47,8 @@ pub struct VisualSnapshot {
     pub outline_offset: f32,
     /// Element opacity (`0.0..=1.0`).
     pub opacity: f32,
+    /// CSS `mix-blend-mode` compositing mode (`BlendMode::Normal` = default).
+    pub mix_blend_mode: BlendMode,
     /// Effective font size in logical points.
     pub font_size: f32,
     /// Optional explicit stacking context `z-index`.
@@ -83,6 +85,7 @@ impl Default for VisualSnapshot {
             outline_width: 0.0,
             outline_offset: 0.0,
             opacity: 1.0,
+            mix_blend_mode: BlendMode::Normal,
             font_size: 16.0,
             z_index: None,
         }
@@ -197,6 +200,9 @@ fn apply_visual_and_typo_words(
         }
         if prop_written(v_mask, Visual::OPACITY) {
             style.opacity = Visual::OPACITY.get(v_words);
+        }
+        if prop_written(v_mask, Visual::MIX_BLEND_MODE) {
+            style.mix_blend_mode = Visual::MIX_BLEND_MODE.get(v_words);
         }
         if prop_written(v_mask, Visual::Z_INDEX) {
             style.z_index = Visual::Z_INDEX.get(v_words).map(ZIndex);

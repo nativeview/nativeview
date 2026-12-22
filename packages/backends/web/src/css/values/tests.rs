@@ -506,3 +506,89 @@ fn web_css_calc_cascade_composed_hpad_unitless_zero_and_subgrid_auto_guard() {
     assert!(!css.contains("grid-auto-columns:subgrid"), "invalid grid-auto-columns:subgrid in {css}");
     assert!(!css.contains("grid-auto-rows:subgrid"), "invalid grid-auto-rows:subgrid in {css}");
 }
+
+#[test]
+fn mix_blend_mode_and_mask_image_emit_base_and_hover_css() {
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, ResourceId, RowPatch};
+    use nativeview_tables::tables::{
+        register_core_tables, BlendMode, MaskImage, MaskImageRes, MaskMode, Responsive, StyleRule,
+        StyleRules, Visual,
+    };
+    use nativeview_tables::InteractionState;
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+
+    let base_mask = MaskImageRes(
+        MaskImage::linear(
+            180.0,
+            vec![
+                GradientStop::new(0.5, ColorRgba::BLACK),
+                GradientStop::new(1.0, ColorRgba::TRANSPARENT),
+            ],
+        )
+        .with_mode(MaskMode::Luminance),
+    );
+    tx.edit::<Visual>(node)
+        .mix_blend_mode(BlendMode::Multiply)
+        .mask_image(Some(&base_mask));
+
+    let hover_mask = MaskImageRes(MaskImage::radial(
+        0.25,
+        0.75,
+        1.0,
+        0.5,
+        vec![
+            GradientStop::new(0.0, ColorRgba::BLACK),
+            GradientStop::new(1.0, ColorRgba::TRANSPARENT),
+        ],
+    ));
+    let active_mask = MaskImageRes(MaskImage::image("/img/mask.svg"));
+    tx.with_temp_resources(|scope| {
+        let hover_id = scope.intern(&hover_mask);
+        let active_id = scope.intern(&active_mask);
+        let mut hover_patch = RowPatch::new();
+        hover_patch.set(Visual::MIX_BLEND_MODE, BlendMode::Screen);
+        hover_patch.set_res_id(Visual::MASK_IMAGE, hover_id);
+
+        let mut active_patch = RowPatch::new();
+        active_patch.set_res_id(Visual::MASK_IMAGE, active_id);
+
+        let mut focus_patch = RowPatch::new();
+        focus_patch.set_res_id(Visual::MASK_IMAGE, ResourceId::NONE);
+
+        let rules = StyleRules::new(vec![
+            StyleRule::state(InteractionState::HOVER, hover_patch),
+            StyleRule::state(InteractionState::ACTIVE, active_patch),
+            StyleRule::state(InteractionState::FOCUS, focus_patch),
+        ]);
+        scope.tx().edit::<Responsive>(node).style_rules(Some(&rules));
+    });
+    tx.commit_into(&mut changes);
+
+    let mut web = crate::WebBackend::new();
+    web.commit(&store, &changes).expect("commit");
+    let css = web.render_ssr(&store).style_css;
+
+    assert!(css.contains("mix-blend-mode:multiply;"), "missing base mix-blend-mode in {css}");
+    assert!(css.contains("mix-blend-mode:screen;"), "missing hover mix-blend-mode in {css}");
+    assert!(
+        css.contains("mask-image:linear-gradient(180deg,#000000 50%,transparent 100%);-webkit-mask-image:linear-gradient(180deg,#000000 50%,transparent 100%);mask-mode:luminance;"),
+        "missing base linear luminance mask in {css}"
+    );
+    assert!(
+        css.contains("mask-image:radial-gradient(50% 25% at 25% 75%,#000000 0%,transparent 100%);"),
+        "missing hover radial mask in {css}"
+    );
+    assert!(css.contains("mask-mode:alpha;"), "hover alpha mask must override base luminance mode in {css}");
+    assert!(
+        css.contains("mask-image:url(\"/img/mask.svg\");-webkit-mask-image:url(\"/img/mask.svg\");mask-size:100% 100%;"),
+        "missing active image mask in {css}"
+    );
+    assert!(css.contains("mask-image:none;-webkit-mask-image:none;"), "missing focus mask-none in {css}");
+}

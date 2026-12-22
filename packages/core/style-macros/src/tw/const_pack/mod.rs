@@ -143,6 +143,7 @@ fn utility_is_const_packable(u: &UtilityDecl) -> bool {
         | UtilityDecl::BackfaceHidden(_)
         | UtilityDecl::TransformOrigin(_)
         | UtilityDecl::Isolate(_)
+        | UtilityDecl::MixBlendMode(_)
         | UtilityDecl::Visibility(_)
         | UtilityDecl::BorderStyle(_)
         | UtilityDecl::OutlineStyle(_)
@@ -213,7 +214,15 @@ fn utility_is_const_packable(u: &UtilityDecl) -> bool {
         | UtilityDecl::DurationMs(_)
         | UtilityDecl::DelayMs(_)
         | UtilityDecl::Ease(_)
-        | UtilityDecl::Animate(_) => false,
+        | UtilityDecl::Animate(_)
+        | UtilityDecl::MaskNone
+        | UtilityDecl::MaskMode(_)
+        | UtilityDecl::MaskLinearAngle(_)
+        | UtilityDecl::MaskRadial { .. }
+        | UtilityDecl::MaskRadialAt { .. }
+        | UtilityDecl::MaskConicAngle(_)
+        | UtilityDecl::MaskEdgeStop { .. }
+        | UtilityDecl::MaskUrl(_) => false,
     }
 }
 

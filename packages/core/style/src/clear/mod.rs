@@ -313,6 +313,12 @@ impl TypedStyle {
         let drop_vis = self.visibility.is_some() && next.is_none_or(|n| n.visibility.is_none());
         let drop_iso = ex.is_some_and(|e| e.isolation.is_some())
             && next_ex.is_none_or(|n| n.isolation.is_none());
+        let drop_blend = (ov_extra & crate::mask::OVERRIDE_MIX_BLEND_MODE == 0)
+            && ex.is_some_and(|e| e.mix_blend_mode.is_some())
+            && next_ex.is_none_or(|n| n.mix_blend_mode.is_none());
+        let drop_mask = (ov_extra & crate::mask::OVERRIDE_MASK_IMAGE == 0)
+            && ex.is_some_and(|e| e.mask_image.is_some())
+            && next_ex.is_none_or(|n| n.mask_image.is_none());
         if dropped == 0
             && dropped_ov == 0
             && !drop_shadows
@@ -324,6 +330,8 @@ impl TypedStyle {
             && !drop_backdrop
             && !drop_vis
             && !drop_iso
+            && !drop_blend
+            && !drop_mask
         {
             return;
         }
@@ -354,6 +362,8 @@ impl TypedStyle {
         if drop_backdrop { vis = vis.backdrop_filter(None); }
         if drop_vis { vis = vis.visibility(nativeview_tables::tables::Visibility::Inherit); }
         if drop_iso { vis = vis.isolation(nativeview_tables::tables::Isolation::Auto); }
+        if drop_blend { vis = vis.mix_blend_mode(nativeview_tables::tables::BlendMode::Normal); }
+        if drop_mask { vis = vis.mask_image(None); }
         let _ = vis;
     }
 

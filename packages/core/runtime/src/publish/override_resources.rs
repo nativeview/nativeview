@@ -21,7 +21,7 @@ use nativeview_engine::{
 use nativeview_store::{FlatResource, NodeId, ResourceId, words_as_le_bytes};
 use nativeview_tables::filter::FilterListRes;
 use nativeview_tables::shape::BoxShapeRes;
-use nativeview_tables::tables::BoxBorders;
+use nativeview_tables::tables::{BoxBorders, MaskImageRes};
 
 /// Resource kind of each `OVERRIDE_RES_*` field.
 const FIELD_KINDS: [Key64; OVERRIDE_RES_FIELDS] = [
@@ -29,6 +29,7 @@ const FIELD_KINDS: [Key64; OVERRIDE_RES_FIELDS] = [
     FilterListRes::KIND,
     FilterListRes::KIND,
     BoxBorders::KIND,
+    MaskImageRes::KIND,
 ];
 
 /// Whether `words` is a valid payload of `kind`.
@@ -37,8 +38,10 @@ fn valid(kind: Key64, words: &[u32]) -> bool {
         BoxShapeRes::validate(words)
     } else if kind == FilterListRes::KIND {
         FilterListRes::validate(words)
+    } else if kind == BoxBorders::KIND {
+        BoxBorders::validate(words)
     } else {
-        kind == BoxBorders::KIND && BoxBorders::validate(words)
+        kind == MaskImageRes::KIND && MaskImageRes::validate(words)
     }
 }
 

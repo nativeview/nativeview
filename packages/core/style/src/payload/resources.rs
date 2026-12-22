@@ -12,7 +12,7 @@ use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::shape::{BoxShape, BoxShapeRes};
 use nativeview_tables::tables::{
     BackgroundFillRes, BoxBorders, BoxShadow, BoxShadows, CalcTable, GridLayout, GridTracks,
-    Layout, Typography, Visual,
+    Layout, MaskImage, MaskImageRes, Typography, Visual,
 };
 
 use crate::mask::{E_GRID_AUTO_COLS, E_GRID_AUTO_ROWS, E_GRID_COLS, E_GRID_ROWS};
@@ -48,6 +48,7 @@ pub(crate) struct StyleResourceRefs<'a> {
     pub text_overflow_token: Option<&'a str>,
     pub filter: Option<Cow<'a, FilterList>>,
     pub backdrop_filter: Option<Cow<'a, FilterList>>,
+    pub mask_image: Option<Option<&'a MaskImage>>,
 }
 
 impl StyleResourceRefs<'_> {
@@ -185,6 +186,13 @@ impl StyleResourceRefs<'_> {
                 patch.set_res_id(prop, id);
             }
         }
+        if let Some(mask_opt) = self.mask_image {
+            let id = match mask_opt {
+                Some(mask) => scope.intern(&MaskImageRes(mask.clone())),
+                None => ResourceId::NONE,
+            };
+            patch.set_res_id(Visual::MASK_IMAGE, id);
+        }
     }
 }
 
@@ -214,6 +222,7 @@ pub(crate) fn typed_style_has_non_patch_fields(style: &TypedStyle) -> bool {
         || extra.box_shadows.is_some()
         || extra.filter.is_some()
         || extra.backdrop_filter.is_some()
+        || extra.mask_image.is_some()
         || extra.background_fill.is_some()
         || extra.clip_path.is_some()
         || extra.border_shape.is_some()

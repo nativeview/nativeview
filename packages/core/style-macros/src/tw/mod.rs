@@ -8,6 +8,7 @@ mod filter_lower;
 mod gradient_lower;
 mod grid_lower;
 mod lower;
+mod mask_lower;
 mod predicate_emit;
 mod size_lower;
 mod spacing_lower;
@@ -24,6 +25,7 @@ use analyze::ClassifiedVariants;
 use borders_lower::{is_divide_utility, lower_group_divide};
 use gradient_lower::lower_group_conic;
 use lower::{lower_class, LowerTarget};
+use mask_lower::lower_group_mask;
 use static_check::{is_pure_semantic_classes, is_static_classes};
 use transition_lower::lower_starting_utility;
 
@@ -285,6 +287,7 @@ fn emit_group_stmt(
                 )?;
             }
             patch_expr = lower_group_conic(patch_expr, items, themed, span)?;
+            patch_expr = lower_group_mask(patch_expr, items, themed, span)?;
             out.extend(quote! {
                 __nv_style = __nv_style.when_with(#pred, |__nv_patch| #patch_expr);
             });
@@ -316,6 +319,7 @@ fn emit_group_stmt(
             )?;
         }
         style_expr = lower_group_conic(style_expr, items, themed, span)?;
+        style_expr = lower_group_mask(style_expr, items, themed, span)?;
         out.extend(quote! {
             __nv_style = #style_expr;
         });

@@ -359,6 +359,8 @@ impl TypedStyle {
         if let Some(v) = other_ex.is_group { dst.is_group = Some(v); }
         if let Some(v) = other_ex.is_peer { dst.is_peer = Some(v); }
         if let Some(v) = other_ex.isolation { dst.isolation = Some(v); }
+        if let Some(v) = other_ex.mix_blend_mode { dst.mix_blend_mode = Some(v); }
+        if let Some(ref v) = other_ex.mask_image { dst.mask_image = Some(v.clone()); }
         if let Some(ref om) = other_ex.selector_meta {
             match &mut dst.selector_meta {
                 None => dst.selector_meta = Some(Arc::clone(om)),

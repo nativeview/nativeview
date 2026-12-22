@@ -62,11 +62,15 @@ const VISUAL_STACKING_WORDS: u32 =
     Visual::Z_INDEX.word_mask()
         | Visual::OPACITY.word_mask()
         | Visual::ISOLATION.word_mask()
+        | Visual::MIX_BLEND_MODE.word_mask()
         | Visual::VISIBILITY.word_mask()
         | Visual::OVERFLOW_X.word_mask()
         | Visual::OVERFLOW_Y.word_mask()
         | Visual::CLIP_PATH.word_mask()
-        | Visual::BORDER_SHAPE.word_mask();
+        | Visual::BORDER_SHAPE.word_mask()
+        | Visual::FILTER.word_mask()
+        | Visual::BACKDROP_FILTER.word_mask()
+        | Visual::MASK_IMAGE.word_mask();
 
 /// Word mask of `Interaction` fields that affect stacking / hit-testing even without `StyleRules`
 /// (hit outsets pad the hit plan's bands and spatial grids).

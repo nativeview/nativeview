@@ -1,8 +1,8 @@
 //! Static-vs-themed/semantic analysis helpers for `tw!` and `recipe!` lowering.
 
 use nativeview_style_syntax::{
-    ColorSpec, ColorValue, CssLength, FontSizeValue, GradientStopDecl, InsetEdge,
-    LengthUnit, LineHeightValue, ParsedClass, RadiusValue, ShadowKind, SizeValue, SpacingEdge,
+    ColorSpec, ColorValue, CssLength, FontSizeValue, GradientStopDecl, InsetEdge, LengthUnit,
+    LineHeightValue, MaskStopValue, ParsedClass, RadiusValue, ShadowKind, SizeValue, SpacingEdge,
     SpacingValue, StrokeWidth, TrackingValue, UtilityDecl,
 };
 
@@ -97,6 +97,14 @@ pub(crate) fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::BackfaceHidden(_)
         | UtilityDecl::TransformOrigin(_)
         | UtilityDecl::Isolate(_)
+        | UtilityDecl::MixBlendMode(_)
+        | UtilityDecl::MaskNone
+        | UtilityDecl::MaskMode(_)
+        | UtilityDecl::MaskLinearAngle(_)
+        | UtilityDecl::MaskRadial { .. }
+        | UtilityDecl::MaskRadialAt { .. }
+        | UtilityDecl::MaskConicAngle(_)
+        | UtilityDecl::MaskUrl(_)
         | UtilityDecl::Visibility(_)
         | UtilityDecl::Transition(_)
         | UtilityDecl::DurationMs(_)
@@ -128,6 +136,10 @@ pub(crate) fn utility_is_static(u: &UtilityDecl) -> bool {
         UtilityDecl::GradientStop { value, .. } => match value {
             GradientStopDecl::Color(c) => color_is_static(c),
             GradientStopDecl::Position(_) => true,
+        },
+        UtilityDecl::MaskEdgeStop { value, .. } => match value {
+            MaskStopValue::Color(c) => color_is_static(c),
+            MaskStopValue::Position(_) => true,
         },
         UtilityDecl::BgColor(c)
         | UtilityDecl::TextColor(c)

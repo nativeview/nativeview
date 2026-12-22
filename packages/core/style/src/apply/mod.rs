@@ -132,6 +132,7 @@ impl TypedStyle {
                 || e.box_borders.is_some()
                 || e.filter.is_some()
                 || e.backdrop_filter.is_some()
+                || e.mask_image.is_some()
         })
     }
 

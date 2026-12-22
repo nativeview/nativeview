@@ -141,6 +141,7 @@ fn patch_touches_compositor(pv: RowPatchView<'_>) -> bool {
     pv.get_prop(Visual::OPACITY).is_some()
         || pv.get_prop(Visual::Z_INDEX).is_some()
         || pv.get_prop(Visual::ISOLATION).is_some()
+        || pv.get_prop(Visual::MIX_BLEND_MODE).is_some()
         || pv.get_prop(Transform::TRANSLATE_X).is_some()
         || pv.get_prop(Transform::TRANSLATE_Y).is_some()
         || pv.get_prop(Transform::TRANSLATE_Z).is_some()

@@ -205,6 +205,11 @@ pub(super) fn emit_visual_decls(
             Isolation::Isolate => "isolation:isolate;",
         });
     }
+    if prop_written(vm, Visual::MIX_BLEND_MODE) {
+        out.push_str("mix-blend-mode:");
+        out.push_str(Visual::MIX_BLEND_MODE.get(vw).as_css());
+        out.push(';');
+    }
     let has_ox = prop_written(vm, Visual::OVERFLOW_X);
     let has_oy = prop_written(vm, Visual::OVERFLOW_Y);
     match (has_ox, has_oy) {

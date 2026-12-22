@@ -12,7 +12,7 @@ use nativeview_abi::ReprEnum;
 use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{
-    Direction, Display, Isolation, Layout as NvLayout, Position, TextContent, Visual,
+    BlendMode, Direction, Display, Isolation, Layout as NvLayout, Position, TextContent, Visual,
     is_translucent_opacity,
 };
 
@@ -329,7 +329,10 @@ pub fn compute_stacking_reasons<S: StackingStyleSource>(
     if style.has_transform(store, id) {
         reasons = reasons.with(StackingReasonFlags::TRANSFORM);
     }
-    if style.isolation_of(store, id) == Isolation::Isolate {
+    if style.isolation_of(store, id) == Isolation::Isolate
+        || style.mix_blend_mode_of(store, id) != BlendMode::Normal
+        || style.has_mask_image(store, id)
+    {
         reasons = reasons.with(StackingReasonFlags::ISOLATION);
     }
     let extra_table_sc = store

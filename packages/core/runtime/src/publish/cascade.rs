@@ -7,10 +7,10 @@
 use nativeview_abi::NodeId;
 use nativeview_engine::{
     NodePublishOverride, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS,
-    OVERRIDE_OPACITY, OVERRIDE_PERSPECTIVE, OVERRIDE_RESOURCES, OVERRIDE_RES_BORDER_SHAPE,
-    OVERRIDE_RES_BOX_BORDERS, OVERRIDE_ROTATE_DEG, OVERRIDE_ROTATE_X, OVERRIDE_ROTATE_Y,
-    OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y, OVERRIDE_SKEW_X, OVERRIDE_SKEW_Y, OVERRIDE_TRANSFORM,
-    OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y, OVERRIDE_TRANSLATE_Z,
+    OVERRIDE_MIX_BLEND_MODE, OVERRIDE_OPACITY, OVERRIDE_PERSPECTIVE, OVERRIDE_RESOURCES,
+    OVERRIDE_RES_BORDER_SHAPE, OVERRIDE_RES_BOX_BORDERS, OVERRIDE_ROTATE_DEG, OVERRIDE_ROTATE_X,
+    OVERRIDE_ROTATE_Y, OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y, OVERRIDE_SKEW_X, OVERRIDE_SKEW_Y,
+    OVERRIDE_TRANSFORM, OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y, OVERRIDE_TRANSLATE_Z,
 };
 use nativeview_layout::{DynLayoutEngine, LaidOutScene, StyleCascade};
 use nativeview_store::{prop_written, FlatResource, NodeStore, NvTable, Rgba};
@@ -351,12 +351,16 @@ pub(super) fn patch_visual_motion(row: &mut [u32], entry: &NodePublishOverride) 
     if (entry.mask & OVERRIDE_OPACITY) != 0 {
         patch_row_prop(row, Visual::OPACITY, entry.opacity.clamp(0.0, 1.0));
     }
+    if (entry.mask & OVERRIDE_MIX_BLEND_MODE) != 0 {
+        patch_row_prop(row, Visual::MIX_BLEND_MODE, entry.mix_blend_mode);
+    }
     if (entry.mask & OVERRIDE_RESOURCES) != 0 {
         for (field, id) in [
             Visual::BORDER_SHAPE.word(),
             Visual::FILTER.word(),
             Visual::BACKDROP_FILTER.word(),
             Visual::BOX_BORDERS.word(),
+            Visual::MASK_IMAGE.word(),
         ]
         .into_iter()
         .zip(entry.resources)

@@ -65,8 +65,21 @@ impl LinearGradient {
     /// both render bit-compatible angles.
     #[inline]
     pub fn endpoints(&self, x: f32, y: f32, width: f32, height: f32) -> ((f32, f32), (f32, f32)) {
-        let angle = if self.angle_deg.is_finite() {
-            self.angle_deg
+        Self::endpoints_for(self.angle_deg, x, y, width, height)
+    }
+
+    /// Computes CSS Images 3/4 gradient line endpoints `(p0, p1)` for an explicit `angle_deg`
+    /// without allocating a [`LinearGradient`].
+    #[inline]
+    pub fn endpoints_for(
+        angle_deg: f32,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    ) -> ((f32, f32), (f32, f32)) {
+        let angle = if angle_deg.is_finite() {
+            angle_deg
         } else {
             180.0
         };

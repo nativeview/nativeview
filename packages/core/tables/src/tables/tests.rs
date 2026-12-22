@@ -58,7 +58,23 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
         assert_eq!(f.word, vis_field.word, "{name} must share W8 with visibility (0 extra words)");
         assert_eq!(f.effects, nativeview_abi::table::effect::PAINT);
     }
-    assert_eq!(Visual::DESC.words(), 19, "Visual must be 19 words (+1 for box_borders only)");
+    let iso_field = Visual::DESC
+        .fields
+        .iter()
+        .find(|f| f.name == "isolation")
+        .unwrap();
+    let blend_field = Visual::DESC
+        .fields
+        .iter()
+        .find(|f| f.name == "mix_blend_mode")
+        .unwrap();
+    assert_eq!(blend_field.word, iso_field.word, "mix_blend_mode must share W5 with isolation (0 extra words)");
+    assert_eq!(blend_field.effects, nativeview_abi::table::effect::COMPOSITE);
+    assert_eq!(
+        Visual::DESC.word_effects[iso_field.word as usize],
+        nativeview_abi::table::effect::COMPOSITE
+    );
+    assert_eq!(Visual::DESC.words(), 20, "Visual must be exact 20 words (+1 for mask_image)");
     assert_eq!(
         Visual::DESC.word_effects[vis_field.word as usize],
         nativeview_abi::table::effect::PAINT

@@ -475,6 +475,10 @@ pub(super) fn lower_const_utility(
             };
             quote! { #target.isolation(#iso) }
         }
+        UtilityDecl::MixBlendMode(m) => {
+            let bm = super::super::mask_lower::blend_mode_tokens(*m);
+            quote! { #target.mix_blend_mode(#bm) }
+        }
         UtilityDecl::Visibility(v) => {
             let vis = visibility_tokens(*v);
             quote! { #target.visibility(#vis) }

@@ -297,6 +297,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.style_cascade().visual_res(store, id, Visual::BACKDROP_FILTER, |v| v.backdrop_filter())
     }
 
+    /// Resolves the effective `mask-image` resource id (`Visual::mask_image`) for `id`, respecting
+    /// responsive and state-rule patches.
+    #[inline]
+    pub fn effective_mask_image_res(&self, store: &NodeStore, id: NodeId) -> Option<ResourceId> {
+        self.style_cascade().visual_res(store, id, Visual::MASK_IMAGE, |v| v.mask_image())
+    }
+
     /// Resolves the effective `BoxShapeRes` resource id for `id` (`Visual::border_shape`),
     /// respecting responsive and state-rule patches.
     #[inline]

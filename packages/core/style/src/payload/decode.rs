@@ -345,6 +345,9 @@ fn decode_visual_table(
     if view.get_res_id(Visual::BOX_SHADOWS) == Some(nativeview_store::ResourceId::NONE) {
         *out = core::mem::take(out).box_shadows([]);
     }
+    if prop_written(m, Visual::MIX_BLEND_MODE) {
+        *out = core::mem::take(out).mix_blend_mode(Visual::MIX_BLEND_MODE.get(r));
+    }
 }
 
 fn decode_typography_table(

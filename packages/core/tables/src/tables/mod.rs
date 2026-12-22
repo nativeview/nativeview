@@ -51,7 +51,8 @@ pub use resources::{
     CalcEvalEnv, CalcExpr, CalcExprView, CalcOp, CalcOpsIter, CalcTable, CalcTableIter,
     CalcTableView, GradientStopsIter, GradientStopsView, GridRepeatView, GridSingleTracksIter,
     GridTrackView, GridTracks, GridTracksIter, GridTracksView, GRID_TRACKS_FLAG_SUBGRID,
-    MAX_CALC_ENTRIES, MAX_CALC_PROGRAM_WORDS, MAX_CALC_STACK, MAX_REPEAT_TRACKS, NodeSelectors,
+    MAX_CALC_ENTRIES, MAX_CALC_PROGRAM_WORDS, MAX_CALC_STACK, MAX_REPEAT_TRACKS, MaskImage,
+    MaskImageKind, MaskImageRes, MaskImageView, MaskMode, NodeSelectors,
     NodeSelectorsAttrIter, NodeSelectorsView, ResolvedBoxBorders, ResolvedRing,
     ResolvedSideBorder, RuleSummaryMask, SEM_SLOT_BOTTOM, SEM_SLOT_LEFT, SEM_SLOT_RIGHT,
     SEM_SLOT_RING, SEM_SLOT_RING_OFFSET, SEM_SLOT_TOP, StyleRule, StyleRuleView, StyleRules,
@@ -77,7 +78,7 @@ pub use text::{
     resolve_inherited_text_overflow, resolve_inherited_text_overflow_ids,
 };
 pub use visual::{
-    BackfaceVisibility, BorderStyle, CornerCurve, CornerShapeKind, Isolation,
+    BackfaceVisibility, BlendMode, BorderStyle, CornerCurve, CornerShapeKind, Isolation,
     OPACITY_OPAQUE_THRESHOLD, OutlineOuterBox, Overflow, TRANSFORM_WORDS, Transform, TransformMut,
     TransformRef, TransformStyle, TransformValue, Visibility, Visual, VisualMut, VisualRef,
     is_translucent_opacity, outline_outset_extent,

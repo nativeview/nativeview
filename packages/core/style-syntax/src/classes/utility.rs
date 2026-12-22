@@ -20,6 +20,8 @@ pub use crate::classes::effects::{
 pub use crate::classes::gradient::{
     BgConicSpec, ConicGradientStopSpec, GradientStopDecl, GradientStopSlot,
 };
+pub use crate::classes::mask::{MaskEdge, MaskStopBound, MaskStopValue};
+pub use nativeview_tables::tables::{BlendMode as BlendModeKind, MaskMode as MaskModeKind};
 pub use crate::classes::types::{
     AlignItemsKind, AlignSelfKind, AspectValue, Axis2D, ContainerKind, DisplayKind, FlexDir,
     FlexShorthand, FlexWrapKind, GridAutoFlowKind, GridAutoTrack, GridLineValue, GridSpan,
@@ -373,6 +375,41 @@ pub enum UtilityDecl {
     TransformOrigin(TransformOrigin),
     /// Stacking context isolation (`isolate` = `true`, `isolation-auto` = `false`).
     Isolate(bool),
+    /// CSS `mix-blend-mode` compositing mode (`mix-blend-*`).
+    MixBlendMode(BlendModeKind),
+    /// Clears `mask-image` (`mask-none`).
+    MaskNone,
+    /// Sets `mask-mode` (`mask-alpha`, `mask-luminance`).
+    MaskMode(MaskModeKind),
+    /// Linear mask gradient angle in degrees (`mask-linear-<deg>`, `-mask-linear-<deg>`).
+    MaskLinearAngle(f32),
+    /// Radial mask gradient (`mask-radial`, `mask-radial-[<rx>_<ry>]`).
+    MaskRadial {
+        /// Normalized horizontal radius relative to half-width.
+        rx: f32,
+        /// Normalized vertical radius relative to half-height.
+        ry: f32,
+    },
+    /// Radial mask center (`mask-radial-at-*`).
+    MaskRadialAt {
+        /// Normalized horizontal center (`0.5` = center).
+        cx: f32,
+        /// Normalized vertical center (`0.5` = center).
+        cy: f32,
+    },
+    /// Conic mask gradient start angle in degrees (`mask-conic`, `mask-conic-<deg>`).
+    MaskConicAngle(f32),
+    /// Directional or gradient mask stop (`mask-{t,b,l,r,x,y,linear,radial,conic}-{from,to}-*`).
+    MaskEdgeStop {
+        /// Target edge or gradient kind.
+        edge: MaskEdge,
+        /// `From` or `To` bound.
+        bound: MaskStopBound,
+        /// Stop position or color.
+        value: MaskStopValue,
+    },
+    /// Validated external/asset mask URI (`mask-[url(...)]`).
+    MaskUrl(String),
     /// Visibility (`visible`, `invisible`, `collapse`).
     Visibility(VisibilityKind),
     /// Transition property set (`transition`, `transition-colors`, `transition-none`, ...).
@@ -394,6 +431,9 @@ pub(crate) fn parse_utility(raw: &str, span: ByteSpan) -> Result<UtilityDecl, St
         return Err(StyleSyntaxError::new(span, "missing utility class name"));
     }
     if let Some(decl) = crate::classes::filter::try_parse_filter(raw, span)? {
+        return Ok(decl);
+    }
+    if let Some(decl) = crate::classes::mask::try_parse_blend_or_mask(raw, span)? {
         return Ok(decl);
     }
     if let Some(decl) = crate::classes::gradient::try_parse_gradient(raw, span)? {

@@ -19,6 +19,7 @@ use super::paragraph_blob::{CachedParagraphBlobs, MAX_PARAGRAPH_BLOBS, MAX_PARAG
 use super::plugin::direct::{CacheOp, DirectCacheEntry, DirectPluginCache};
 use super::plugin_pictures::PluginPictureCache;
 use super::shadow_geometry::{InsetShadowPathKey, ShadowNineSliceKey, ShadowNineSlicePlan};
+use super::skia::mask::MaskSlotPool;
 use super::skia_graphics::GradientScratch;
 use super::text_blob::{
     get_or_build_text_blob, BaseTypefaceEntry, CachedTextBlob, TextBlobCacheCtx, TextBlobKey,
@@ -123,6 +124,7 @@ pub(crate) struct SkiaRendererCaches {
     pub(crate) shaped_scratch: ShapedRuns,
     pub(crate) para_shaped_scratch: ShapedParagraph,
     pub(crate) grad_scratch: GradientScratch,
+    pub(crate) mask_scratch: MaskSlotPool,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     active_context_id: Option<DirectContextId>,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
@@ -148,6 +150,7 @@ impl SkiaRendererCaches {
             shaped_scratch: ShapedRuns::default(),
             para_shaped_scratch: ShapedParagraph::default(),
             grad_scratch: GradientScratch::default(),
+            mask_scratch: MaskSlotPool::default(),
             #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
             active_context_id: None,
             #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]

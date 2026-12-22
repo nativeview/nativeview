@@ -391,3 +391,105 @@ fn background_fill_and_grid_tracks_reject_non_finite_and_negative_domain_floats(
     assert!(valid_shadows.write_words(&mut valid_sh_buf));
     assert!(BoxShadows::validate(&valid_sh_buf));
 }
+
+#[test]
+fn mask_image_res_roundtrip_and_strict_adversarial_validation() {
+    use crate::paint::GradientStop;
+    use crate::tables::{MaskImage, MaskImageRes, MaskImageView, MaskMode};
+    use nativeview_abi::{
+        ColorRgba, NV_MASK_IMAGE_TAG_CONIC, NV_MASK_IMAGE_TAG_IMAGE, NV_MASK_IMAGE_TAG_LINEAR,
+        NV_MASK_IMAGE_TAG_RADIAL, NV_MASK_MODE_LUMINANCE,
+    };
+
+    let stops = [
+        GradientStop::new(0.0, ColorRgba::BLACK),
+        GradientStop::new(0.5, ColorRgba::rgba(255, 255, 255, 128)),
+        GradientStop::new(1.0, ColorRgba::TRANSPARENT),
+    ];
+
+    // 1. Valid Linear, Radial, Conic (including off-box center), and Image (Alpha + Luminance).
+    let cases = [
+        MaskImage::linear(180.0, stops),
+        MaskImage::linear(45.0, stops).with_mode(MaskMode::Luminance),
+        MaskImage::radial(0.5, 0.5, 1.0, 0.75, stops),
+        MaskImage::radial(-0.25, 1.25, 0.0, 0.0, stops).with_mode(MaskMode::Luminance),
+        MaskImage::conic_deg(-0.5, 1.5, 90.0, stops),
+        MaskImage::image("https://cdn.example.com/mask.png"),
+        MaskImage::image("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=").with_mode(MaskMode::Luminance),
+    ];
+    for mask in &cases {
+        let mut buf = Vec::new();
+        assert!(MaskImageRes(mask.clone()).write_words(&mut buf), "valid mask failed: {mask:?}");
+        assert!(MaskImageRes::validate(&buf), "written words failed validate: {mask:?}");
+        let vw = MaskImageRes::view(ValidatedWords::try_new(&buf).expect("valid"));
+        assert_eq!(vw.mode(), mask.mode);
+        assert_eq!(vw.to_owned(), *mask);
+    }
+
+    // Verify exact Image zero-copy view.
+    let mut img_buf = Vec::new();
+    assert!(MaskImageRes(MaskImage::image("assets/fade.svg")).write_words(&mut img_buf));
+    let vw = MaskImageRes::view(ValidatedWords::try_new(&img_buf).unwrap());
+    assert!(matches!(vw, MaskImageView::Image { mode: MaskMode::Alpha, uri: "assets/fade.svg" }));
+
+    // 2. Zero-reserve-on-invalid producer inputs.
+    let bad_masks = [
+        MaskImage::linear(f32::NAN, stops),
+        MaskImage::linear(f32::INFINITY, stops),
+        MaskImage::linear(180.0, [GradientStop::new(0.0, ColorRgba::BLACK)]),
+        MaskImage::linear(180.0, [
+            GradientStop::new(0.6, ColorRgba::BLACK),
+            GradientStop::new(0.4, ColorRgba::TRANSPARENT),
+        ]),
+        MaskImage::linear(180.0, [
+            GradientStop::new(-0.1, ColorRgba::BLACK),
+            GradientStop::new(1.0, ColorRgba::TRANSPARENT),
+        ]),
+        MaskImage::linear(180.0, [
+            GradientStop::new(0.0, ColorRgba::BLACK),
+            GradientStop::new(1.1, ColorRgba::TRANSPARENT),
+        ]),
+        MaskImage::radial(0.5, 0.5, -0.1, 1.0, stops),
+        MaskImage::radial(0.5, 0.5, 1.0, f32::NAN, stops),
+        MaskImage::conic(f32::INFINITY, 0.5, 0.0, stops),
+        MaskImage::conic(0.5, 0.5, f32::NAN, stops),
+        MaskImage::image(""),
+        MaskImage::image("a".repeat(4097)),
+        MaskImage::image("bad\0null.png"),
+        MaskImage::image("bad\nline.png"),
+        MaskImage::image("bad)close.png"),
+        MaskImage::image("bad\"quote.png"),
+        MaskImage::image("bad'sq.png"),
+        MaskImage::image("bad\\slash.png"),
+        MaskImage::image("bad</style>.png"),
+        MaskImage::image("javascript:alert(1)"),
+    ];
+    for bad in bad_masks {
+        let mut empty = Vec::new();
+        assert!(!MaskImageRes(bad.clone()).write_words(&mut empty), "must reject {bad:?}");
+        assert_eq!(empty.capacity(), 0, "must not reserve on invalid mask {bad:?}");
+        let mut sentinel = vec![0xDEAD_BEEFu32];
+        assert!(!MaskImageRes(bad).write_words(&mut sentinel));
+        assert_eq!(sentinel, vec![0xDEAD_BEEF]);
+    }
+
+    // 3. Adversarial wire payloads.
+    let s0 = 0.0f32.to_bits();
+    let s1 = 1.0f32.to_bits();
+    let blk = ColorRgba::BLACK.to_u32();
+    // Empty, unknown tag, unknown mode, non-zero reserved upper bits, trailing words.
+    assert!(!MaskImageRes::validate(&[]));
+    assert!(!MaskImageRes::validate(&[0, s0, 2, s0, blk, s1, blk]));
+    assert!(!MaskImageRes::validate(&[5, s0, 2, s0, blk, s1, blk]));
+    assert!(!MaskImageRes::validate(&[NV_MASK_IMAGE_TAG_LINEAR | (2 << 8), s0, 2, s0, blk, s1, blk]));
+    assert!(!MaskImageRes::validate(&[NV_MASK_IMAGE_TAG_LINEAR | (1 << 16), s0, 2, s0, blk, s1, blk]));
+    assert!(!MaskImageRes::validate(&[NV_MASK_IMAGE_TAG_LINEAR, s0, 2, s0, blk, s1, blk, 0])); // trailing
+    assert!(!MaskImageRes::validate(&[NV_MASK_IMAGE_TAG_RADIAL, s0, s0, (-1.0f32).to_bits(), s1, 2, s0, blk, s1, blk]));
+    assert!(!MaskImageRes::validate(&[NV_MASK_IMAGE_TAG_CONIC, s0, s0, f32::NAN.to_bits(), 2, s0, blk, s1, blk]));
+    // Image with non-zero trailing padding byte or invalid UTF-8.
+    let hdr_img = NV_MASK_IMAGE_TAG_IMAGE | (NV_MASK_MODE_LUMINANCE << 8);
+    assert!(!MaskImageRes::validate(&[hdr_img, 1, u32::from_le_bytes([b'a', 1, 0, 0])]));
+    assert!(!MaskImageRes::validate(&[hdr_img, 2, u32::from_le_bytes([0xFF, 0xFE, 0, 0])]));
+    assert!(!MaskImageRes::validate(&[hdr_img, 0]));
+    assert!(!MaskImageRes::validate(&[hdr_img, 4097]));
+}

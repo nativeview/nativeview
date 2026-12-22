@@ -62,6 +62,7 @@ pub fn visual_snapshot_of(store: &NodeStore, id: NodeId) -> VisualSnapshot {
         snap.outline_width = v.outline_width();
         snap.outline_offset = v.outline_offset();
         snap.opacity = v.opacity();
+        snap.mix_blend_mode = v.mix_blend_mode();
         snap.z_index = v.z_index().map(nativeview_abi::ZIndex);
     }
     if let Some(t) = store.try_row::<Typography>(id) {

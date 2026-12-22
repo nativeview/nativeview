@@ -9,7 +9,8 @@ use nativeview_store::Rgba;
 use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{
-    BorderStyle, CornerCurve, FadingEdgeExtents, ResolvedBoxBorders, ResolvedRing, TextAlign,
+    BlendMode, BorderStyle, CornerCurve, FadingEdgeExtents, MaskImage, ResolvedBoxBorders,
+    ResolvedRing, TextAlign,
 };
 
 use crate::paragraph_arena::SceneParagraph;
@@ -21,6 +22,19 @@ pub enum PaintOp {
     SaveOpacity(f32),
     /// Restores the most recently saved opacity layer.
     Restore,
+    /// Pushes a CSS `mix-blend-mode` compositing group layer.
+    PushBlendMode(BlendMode),
+    /// Pops the most recently pushed `mix-blend-mode` compositing layer.
+    PopBlendMode,
+    /// Begins a CSS `mask-image` / `mask-mode` layer anchored to `rect`.
+    PushMaskImage {
+        /// World-space reference border box.
+        rect: LayoutRect,
+        /// Resolved mask image and mask mode.
+        mask: MaskImage,
+    },
+    /// Completes and composites the most recently pushed `mask-image` layer.
+    PopMaskImage,
     /// Pushes a world-space rounded rectangle clip region.
     PushClip {
         /// World-space clip bounds.

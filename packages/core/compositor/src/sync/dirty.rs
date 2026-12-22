@@ -506,16 +506,14 @@ impl CompositorScene {
                         || prev_clip.radius.to_bits() != new_radius.to_bits()
                         || prev_clip.corner_curve != new_curve));
             let next_filters = env.resolve_filters(id, is_contents);
-            let filters_changed =
-                super::layout::self_filters_differ(&self.props, &prev_eff, &next_filters);
-            let subtree_affected = tf_changed
-                || clip_geom_changed
-                || filters_changed
+            let next_mask = env.resolve_mask_image(id, is_contents);
+            let filters_changed = super::layout::self_filters_differ(&self.props, &prev_eff, &next_filters);
+            let masks_changed = super::layout::self_masks_differ(&self.props, &prev_eff, next_mask.as_ref());
+            let subtree_affected = tf_changed || clip_geom_changed || filters_changed || masks_changed
                 || prev_eff.effective_hidden != effective_hidden
                 || prev_eff.opacity.to_bits() != style.opacity.to_bits()
-                || pos_disp_changed
-                || z_reordered
-                || sc_role_changed;
+                || prev_eff.mix_blend_mode != style.mix_blend_mode
+                || pos_disp_changed || z_reordered || sc_role_changed;
 
             // Record pre-mutation bounds BEFORE overwriting transforms/clips/effects.
             if subtree_affected {
@@ -552,12 +550,12 @@ impl CompositorScene {
             }
             let eff = &mut self.props.effects[ci];
             eff.opacity = style.opacity;
+            eff.mix_blend_mode = style.mix_blend_mode;
             let ring_outset = ring_outset_px_of(env.store, env.layout_scene, id);
-            eff.paint_outset_px = outline_outset_px_of(&style)
-                .max(ring_outset)
-                .saturating_add(next_filters.outset_px());
+            eff.paint_outset_px = outline_outset_px_of(&style).max(ring_outset).saturating_add(next_filters.outset_px());
             eff.effective_hidden = effective_hidden;
             PropertyTrees::set_filter_slot(&mut self.props.filter_slots, &mut self.props.free_filter_slots, eff, next_filters);
+            PropertyTrees::set_mask_slot(&mut self.props.mask_slots, &mut self.props.free_mask_slots, eff, next_mask);
             if filters_changed {
                 // The filter's spill may have grown: damage the new bounds too.
                 self.record_subtree_damage(env.store, id, damage);

@@ -99,6 +99,7 @@ pub use devtools::{
 };
 pub use emit::{
     compute_inherit_hash, resolve_border_shape, resolve_clip_shape, resolve_filters,
+    resolve_mask_image,
     resolve_effective_is_dark_color_scheme, resolve_plugin_epoch, SceneSyncEnv,
 };
 pub use frame_hook::{
@@ -118,7 +119,7 @@ pub use paragraph_arena::SceneParagraph;
 pub use property_tree::{
     outline_outset_px_of, ring_outset_px_of, ChunkIdx, ClipNode, ClipSlot, EffectNode, FilterSlot,
     PropertyTrees,
-    ScrollPropIdx, FILTER_SLOT_NONE,
+    ScrollPropIdx, FILTER_SLOT_NONE, MASK_SLOT_NONE,
     ScrollPropertyNode, TransformNode,
 };
 pub use replay::display_list::materialize_scene_display_list;

@@ -10,7 +10,7 @@ use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_tables::filter::FilterStages;
 use nativeview_tables::BoxShape;
-use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents};
+use nativeview_tables::tables::{BlendMode, CornerCurve, FadingEdgeExtents, MaskImage};
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::DirectContext;
 use skia_safe::{Canvas, FontMgr};
@@ -50,6 +50,18 @@ struct SkiaReplaySink<'a> {
     direct_context: Option<&'a mut DirectContext>,
 }
 
+impl SkiaReplaySink<'_> {
+    #[inline]
+    fn pop_scope(&mut self) {
+        self.scopes.pop(
+            self.canvas,
+            &mut self.paints.gradient,
+            &mut self.caches.grad_scratch,
+            &mut self.caches.mask_scratch,
+        );
+    }
+}
+
 impl ReplaySink for SkiaReplaySink<'_> {
     /// Defers `Canvas::save_layer_alpha_f` until the first actual draw op inside the scope so
     /// empty or culled translucent subtrees allocate zero offscreen Skia layers.
@@ -63,70 +75,23 @@ impl ReplaySink for SkiaReplaySink<'_> {
         self.scopes.push(DeferredScope::Opacity(safe));
     }
 
-    #[inline]
-    fn pop_opacity(&mut self) {
-        self.scopes.pop(self.canvas, &mut self.paints.gradient);
-    }
-
-    #[inline]
-    fn push_transform(&mut self, matrix: [f32; 6]) {
-        self.scopes.push(DeferredScope::Transform(matrix));
-    }
-
-    #[inline]
-    fn push_transform_3d(&mut self, matrix: [f32; 16]) {
-        self.scopes.push(DeferredScope::Transform3D(matrix));
-    }
-
-    #[inline]
-    fn pop_transform(&mut self) {
-        self.scopes.pop(self.canvas, &mut self.paints.gradient);
-    }
-
-    #[inline]
-    fn push_clip(&mut self, rect: LayoutRect, radius: f32) {
-        self.scopes.push(DeferredScope::Clip(rect, radius, CornerCurve::Circular));
-    }
-
-    #[inline]
-    fn push_clip_curved(&mut self, rect: LayoutRect, radius: f32, curve: CornerCurve) {
-        self.scopes.push(DeferredScope::Clip(rect, radius, curve));
-    }
-
-    #[inline]
-    fn pop_clip(&mut self) {
-        self.scopes.pop(self.canvas, &mut self.paints.gradient);
-    }
-
-    #[inline]
-    fn push_clip_path(&mut self, rect: LayoutRect, shape: &BoxShape) {
-        self.scopes.push_shape_clip(rect, shape, 0.0);
-    }
-
-    #[inline]
-    fn pop_clip_path(&mut self) {
-        self.scopes.pop(self.canvas, &mut self.paints.gradient);
-    }
-
-    #[inline]
-    fn push_border_shape_clip(&mut self, rect: LayoutRect, shape: &BoxShape, border_width: f32) {
-        self.scopes.push_shape_clip(rect, shape, border_width);
-    }
-
-    #[inline]
-    fn pop_border_shape_clip(&mut self) {
-        self.scopes.pop(self.canvas, &mut self.paints.gradient);
-    }
-
-    #[inline]
-    fn push_filter(&mut self, stages: &FilterStages) {
-        self.scopes.push_filter(crate::gpu::skia::filters::filter_layer_paint(stages));
-    }
-
-    #[inline]
-    fn pop_filter(&mut self) {
-        self.scopes.pop(self.canvas, &mut self.paints.gradient);
-    }
+    #[inline] fn pop_opacity(&mut self) { self.pop_scope(); }
+    #[inline] fn push_blend_mode(&mut self, mode: BlendMode) { self.scopes.push(DeferredScope::BlendMode(mode)); }
+    #[inline] fn pop_blend_mode(&mut self) { self.pop_scope(); }
+    #[inline] fn push_mask_image(&mut self, rect: LayoutRect, mask: &MaskImage) { self.scopes.push_mask_image(rect, mask, &mut self.caches.mask_scratch); }
+    #[inline] fn pop_mask_image(&mut self) { self.pop_scope(); }
+    #[inline] fn push_transform(&mut self, matrix: [f32; 6]) { self.scopes.push(DeferredScope::Transform(matrix)); }
+    #[inline] fn push_transform_3d(&mut self, matrix: [f32; 16]) { self.scopes.push(DeferredScope::Transform3D(matrix)); }
+    #[inline] fn pop_transform(&mut self) { self.pop_scope(); }
+    #[inline] fn push_clip(&mut self, rect: LayoutRect, radius: f32) { self.scopes.push(DeferredScope::Clip(rect, radius, CornerCurve::Circular)); }
+    #[inline] fn push_clip_curved(&mut self, rect: LayoutRect, radius: f32, curve: CornerCurve) { self.scopes.push(DeferredScope::Clip(rect, radius, curve)); }
+    #[inline] fn pop_clip(&mut self) { self.pop_scope(); }
+    #[inline] fn push_clip_path(&mut self, rect: LayoutRect, shape: &BoxShape) { self.scopes.push_shape_clip(rect, shape, 0.0); }
+    #[inline] fn pop_clip_path(&mut self) { self.pop_scope(); }
+    #[inline] fn push_border_shape_clip(&mut self, rect: LayoutRect, shape: &BoxShape, border_width: f32) { self.scopes.push_shape_clip(rect, shape, border_width); }
+    #[inline] fn pop_border_shape_clip(&mut self) { self.pop_scope(); }
+    #[inline] fn push_filter(&mut self, stages: &FilterStages) { self.scopes.push_filter(crate::gpu::skia::filters::filter_layer_paint(stages)); }
+    #[inline] fn pop_filter(&mut self) { self.pop_scope(); }
 
     fn paint_backdrop_filter(
         &mut self,
@@ -144,15 +109,8 @@ impl ReplaySink for SkiaReplaySink<'_> {
         }
     }
 
-    #[inline]
-    fn push_fading_edge(&mut self, rect: LayoutRect, edges: FadingEdgeExtents) {
-        self.scopes.push(DeferredScope::FadingEdge(rect, edges));
-    }
-
-    #[inline]
-    fn pop_fading_edge(&mut self) {
-        self.scopes.pop(self.canvas, &mut self.paints.gradient);
-    }
+    #[inline] fn push_fading_edge(&mut self, rect: LayoutRect, edges: FadingEdgeExtents) { self.scopes.push(DeferredScope::FadingEdge(rect, edges)); }
+    #[inline] fn pop_fading_edge(&mut self) { self.pop_scope(); }
 
     fn paint_local_op(
         &mut self,
@@ -577,6 +535,7 @@ pub(crate) fn paint_scene_onto_skia_canvas(
     if damage_bounds.is_none() {
         caches.external_textures.begin_frame();
     }
+    caches.mask_scratch.reset();
 
     let mut sink = SkiaReplaySink {
         canvas,

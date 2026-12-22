@@ -121,7 +121,7 @@ pub use tokens::{
     SafeAreaEdge, SemanticColor, SemanticRadius, SemanticShadow, SemanticTextSize, StyleEnv,
     ThemeOverride, ThemeValues, TokenId, TokenValue, DEFAULT_TEXT_SIZES,
 };
-pub use nativeview_tables::tables::BoxBorders;
+pub use nativeview_tables::tables::{BlendMode, BoxBorders, MaskImage, MaskImageKind, MaskMode};
 pub use nativeview_tables::rules::{
     AttrMatch, ContainerAtom, HasChildPredicate, NodeSelectors, RulePredicate, StatePredicate,
     StructuralFlags, TargetStateMatch,
@@ -526,6 +526,20 @@ impl TypedStyle {
         self.extra.as_deref().and_then(|e| e.isolation)
     }
 
+    /// Read-only view of `mix_blend_mode` when set.
+    #[inline]
+    pub fn mix_blend_mode_value(&self) -> Option<nativeview_tables::tables::BlendMode> {
+        self.extra.as_deref().and_then(|e| e.mix_blend_mode)
+    }
+
+    /// Read-only view of `mask_image` when set (`Some(None)` = explicit `mask-none`).
+    #[inline]
+    pub fn mask_image_value(&self) -> Option<Option<&nativeview_tables::tables::MaskImage>> {
+        self.extra
+            .as_deref()
+            .and_then(|e| e.mask_image.as_ref().map(|o| o.as_ref()))
+    }
+
     #[inline]
     pub(crate) fn sanitize(v: f32) -> f32 {
         let max = nativeview_abi::num::MAX_STYLE_SCALAR;
@@ -612,9 +626,10 @@ pub mod __macro_support {
     };
     pub use nativeview_tables::paint::{BackgroundFill, ConicGradient, GradientStop};
     pub use nativeview_tables::tables::{
-        calc_field, AlignSelf, BorderStyle, BoxBorders, BoxShadow, CalcExpr, CalcOp, CalcTable,
-        ContainerType, CornerCurve, CornerShapeKind, Display, FlexWrap, FontStyle, GridAutoFlow,
-        Isolation, ListStylePosition, ListStyleType, Overflow, OverflowWrap, OverscrollBehavior,
+        calc_field, AlignSelf, BlendMode, BorderStyle, BoxBorders, BoxShadow, CalcExpr, CalcOp,
+        CalcTable, ContainerType, CornerCurve, CornerShapeKind, Display, FlexWrap, FontStyle,
+        GridAutoFlow, Isolation, ListStylePosition, ListStyleType, MaskImage, MaskImageKind,
+        MaskMode, Overflow, OverflowWrap, OverscrollBehavior,
         PointerEvents, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, Side,
         TextAlign, TextDecoration, TextDecorationStyle, TextOverflow, TextTransform, TouchAction,
         UserSelect, VerticalAlign, Visibility, WhiteSpace,

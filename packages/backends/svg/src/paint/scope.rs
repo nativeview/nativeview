@@ -6,12 +6,14 @@
 
 use nativeview_engine::LayoutRect;
 use nativeview_tables::filter::FilterStages;
+use nativeview_tables::paint::GradientStop;
 use nativeview_tables::shape::BoxShape;
-use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents};
+use nativeview_tables::tables::{BlendMode, CornerCurve, FadingEdgeExtents, MaskImage};
 use nativeview_tables::transform::Mat4;
 
 use super::defs::{DefKind, DefRegistry};
 use super::filter::{intern_fading_edge_masks, intern_filter_stages};
+use super::mask::intern_mask_image;
 use super::writer::{
     write_alpha, write_box_shape_subpath, write_rrect_element_open, write_transform_attr,
 };
@@ -30,6 +32,8 @@ pub(crate) enum DeferredScope {
     ShapeClip(LayoutRect, u32, f32),
     FadingEdge(LayoutRect, FadingEdgeExtents),
     Filter(FilterStages),
+    BlendMode(BlendMode),
+    MaskImage(LayoutRect, u32),
 }
 
 pub(crate) struct ScopeStack {
@@ -44,6 +48,8 @@ pub(crate) struct ScopeStack {
     shapes_inline: [BoxShape; INLINE_SHAPE_DEPTH],
     shapes_len: usize,
     shapes_overflow: Vec<BoxShape>,
+    masks: Vec<MaskImage>,
+    masks_len: usize,
 }
 
 impl Default for ScopeStack {
@@ -64,6 +70,8 @@ impl ScopeStack {
             shapes_inline: [const { BoxShape::None }; INLINE_SHAPE_DEPTH],
             shapes_len: 0,
             shapes_overflow: Vec::new(),
+            masks: Vec::new(),
+            masks_len: 0,
         }
     }
 
@@ -78,6 +86,7 @@ impl ScopeStack {
         }
         self.shapes_len = 0;
         self.shapes_overflow.clear();
+        self.masks_len = 0;
     }
 
     #[inline]
@@ -90,6 +99,18 @@ impl ScopeStack {
             self.opened_overflow.push(0);
         }
         self.len += 1;
+    }
+
+    #[inline]
+    pub(crate) fn push_mask_image(&mut self, rect: LayoutRect, src: &MaskImage) {
+        let idx = self.masks_len;
+        if idx < self.masks.len() {
+            self.masks[idx] = src.clone();
+        } else {
+            self.masks.push(src.clone());
+        }
+        self.masks_len += 1;
+        self.push(DeferredScope::MaskImage(rect, idx as u32));
     }
 
     #[inline]
@@ -155,7 +176,12 @@ impl ScopeStack {
     }
 
     /// Opens `<g ...>` wrappers for all pending scopes before a paint operation executes.
-    pub(crate) fn flush(&mut self, defs: &mut DefRegistry, body: &mut String) {
+    pub(crate) fn flush(
+        &mut self,
+        defs: &mut DefRegistry,
+        stop_scratch: &mut Vec<GradientStop>,
+        body: &mut String,
+    ) {
         while self.flushed < self.len {
             let idx = self.flushed;
             let scope = self.get(idx);
@@ -246,6 +272,28 @@ impl ScopeStack {
                         0
                     }
                 }
+                DeferredScope::BlendMode(mode) => {
+                    if mode.is_normal() {
+                        0
+                    } else {
+                        body.push_str("<g style=\"mix-blend-mode:");
+                        body.push_str(mode.as_css());
+                        body.push_str("\">");
+                        1
+                    }
+                }
+                DeferredScope::MaskImage(rect, midx) => {
+                    if let Some(mask) = self.masks.get(midx as usize)
+                        && let Some(mid) = intern_mask_image(defs, stop_scratch, rect, mask)
+                    {
+                        body.push_str("<g mask=\"");
+                        mid.write_url(defs.id_prefix(), body);
+                        body.push_str("\">");
+                        1
+                    } else {
+                        0
+                    }
+                }
             };
             self.set_opened(idx, opened);
             self.flushed += 1;
@@ -272,6 +320,9 @@ impl ScopeStack {
         }
         if matches!(popped, DeferredScope::ShapeClip(..)) {
             self.pop_shape();
+        }
+        if matches!(popped, DeferredScope::MaskImage(..)) {
+            self.masks_len = self.masks_len.saturating_sub(1);
         }
         for _ in 0..opened {
             body.push_str("</g>");

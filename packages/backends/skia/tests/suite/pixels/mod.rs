@@ -1,3 +1,4 @@
+mod blend_mask;
 mod border;
 mod border_shape;
 mod border_shape_edges;

@@ -315,6 +315,8 @@ pub(crate) fn has_visual_scalar_writes(
         || ((style.overflow_axes & !ov_axes) != 0 && style.overflow.is_some())
         || style.visibility.is_some()
         || style.isolation_value().is_some()
+        || (ov_extra & crate::mask::OVERRIDE_MIX_BLEND_MODE == 0
+            && style.mix_blend_mode_value().is_some())
 }
 
 /// Lowers every `Visual` scalar and semantic-color field into `sink`.
@@ -381,6 +383,11 @@ pub(crate) fn lower_visual_scalars(
     }
     if let Some(iso) = style.isolation_value() {
         sink.set(Visual::ISOLATION, iso);
+    }
+    if (ov_extra & crate::mask::OVERRIDE_MIX_BLEND_MODE == 0)
+        && let Some(mode) = style.mix_blend_mode_value()
+    {
+        sink.set(Visual::MIX_BLEND_MODE, mode);
     }
 }
 

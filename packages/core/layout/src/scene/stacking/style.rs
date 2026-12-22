@@ -5,8 +5,8 @@ use std::cell::Cell;
 
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{
-    Display, Interaction, Isolation, Overflow, Position, Scroll, TextContent, is_closed_overlay,
-    is_translucent_opacity,
+    BlendMode, Display, Interaction, Isolation, Overflow, Position, Scroll, TextContent,
+    is_closed_overlay, is_translucent_opacity,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -56,6 +56,17 @@ pub trait StackingStyleSource {
     fn has_filter(&self, _store: &NodeStore, _id: NodeId) -> bool {
         false
     }
+    /// Returns the effective CSS `mix-blend-mode` of `id` (non-`Normal` creates a stacking context).
+    #[inline]
+    fn mix_blend_mode_of(&self, _store: &NodeStore, _id: NodeId) -> BlendMode {
+        BlendMode::Normal
+    }
+    /// Returns `true` if `id` carries a `mask-image` resource (`Visual::mask_image`), which creates
+    /// a stacking context.
+    #[inline]
+    fn has_mask_image(&self, _store: &NodeStore, _id: NodeId) -> bool {
+        false
+    }
 }
 
 /// Live animation overrides (transform & opacity) layered onto [`SceneStackingStyleSource`].
@@ -88,6 +99,18 @@ pub trait StackingOverrides {
     /// `backdrop-filter` list on `id` (a stacking context while it animates, like CSS).
     #[inline]
     fn has_filter_override(&self, _id: NodeId) -> bool {
+        false
+    }
+
+    /// Returns the effective `mix-blend-mode` for `id` given its committed `base` mode.
+    #[inline]
+    fn resolve_mix_blend_mode(&self, _id: NodeId, base: BlendMode) -> BlendMode {
+        base
+    }
+
+    /// Returns `true` when a live resource override supplies a `mask-image` on `id`.
+    #[inline]
+    fn has_mask_image_override(&self, _id: NodeId) -> bool {
         false
     }
 }
@@ -217,6 +240,17 @@ impl<F: StackingOverrides, R: ResponsivePatches + ?Sized> StackingStyleSource
     fn has_filter(&self, store: &NodeStore, id: NodeId) -> bool {
         self.style(store, id).has_filter || self.overrides.has_filter_override(id)
     }
+
+    #[inline]
+    fn mix_blend_mode_of(&self, store: &NodeStore, id: NodeId) -> BlendMode {
+        self.overrides
+            .resolve_mix_blend_mode(id, self.style(store, id).mix_blend_mode)
+    }
+
+    #[inline]
+    fn has_mask_image(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.style(store, id).has_mask_image || self.overrides.has_mask_image_override(id)
+    }
 }
 
 /// Maps a real stacking context's effective `z_index` to its CSS 2.1 Appendix E bucket.
@@ -263,8 +297,10 @@ pub fn classify_node_sc_with_parent_display<S: StackingStyleSource>(
         || is_translucent_opacity(style.opacity_of(store, id))
         || has_transform
         || style.isolation_of(store, id) == Isolation::Isolate
+        || style.mix_blend_mode_of(store, id) != BlendMode::Normal
         || style.has_clip_path(store, id)
         || style.has_filter(store, id)
+        || style.has_mask_image(store, id)
         || store
             .node_tables(id)
             .intersects(store.stacking_context_tables());

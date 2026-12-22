@@ -9,6 +9,7 @@ mod filter;
 pub mod gradient;
 mod grid;
 mod layout;
+pub mod mask;
 pub(crate) mod parse_util;
 pub mod suggest;
 mod transform;

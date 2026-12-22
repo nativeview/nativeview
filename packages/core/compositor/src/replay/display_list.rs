@@ -3,7 +3,7 @@
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_tables::shape::BoxShape;
-use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents};
+use nativeview_tables::tables::{BlendMode, CornerCurve, FadingEdgeExtents, MaskImage};
 
 use super::{replay_scene_into, snap_world_rect, translate_rect, ReplaySink};
 use crate::chunks::LocalPaintOp;
@@ -28,6 +28,36 @@ impl ReplaySink for DisplayListSink<'_> {
                 self.ops.pop();
             } else {
                 self.ops.push(PaintOp::Restore);
+            }
+        }
+    }
+
+    fn push_blend_mode(&mut self, mode: BlendMode) {
+        self.depth_markers.push(self.ops.len());
+        self.ops.push(PaintOp::PushBlendMode(mode));
+    }
+
+    fn pop_blend_mode(&mut self) {
+        if let Some(marker) = self.depth_markers.pop() {
+            if self.ops.len() == marker + 1 {
+                self.ops.pop();
+            } else {
+                self.ops.push(PaintOp::PopBlendMode);
+            }
+        }
+    }
+
+    fn push_mask_image(&mut self, rect: LayoutRect, mask: &MaskImage) {
+        self.depth_markers.push(self.ops.len());
+        self.ops.push(PaintOp::PushMaskImage { rect, mask: mask.clone() });
+    }
+
+    fn pop_mask_image(&mut self) {
+        if let Some(marker) = self.depth_markers.pop() {
+            if self.ops.len() == marker + 1 {
+                self.ops.pop();
+            } else {
+                self.ops.push(PaintOp::PopMaskImage);
             }
         }
     }

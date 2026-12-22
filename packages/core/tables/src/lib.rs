@@ -143,10 +143,11 @@ pub use paint::{
 pub use style_ext::StylePatchExt;
 pub use test_id::{TestIdError, TestIdExt};
 pub use tables::{
-    calc_field, Alignment, BorderStyle, BoxBorders, BoxBordersView, CalcEvalEnv, CalcExpr,
-    CalcExprView, CalcOp, CalcTable, CalcTableView, ColorSchemeHint, ContainerType, CornerCurve,
-    CornerShapeKind, Display, FadingEdgeExtents, FlexWrap, GridAutoFlow, Isolation,
-    KeyboardDismissMode, MaintainVisibleContentPosition, OPACITY_OPAQUE_THRESHOLD, Overflow,
+    calc_field, Alignment, BlendMode, BorderStyle, BoxBorders, BoxBordersView, CalcEvalEnv,
+    CalcExpr, CalcExprView, CalcOp, CalcTable, CalcTableView, ColorSchemeHint, ContainerType,
+    CornerCurve, CornerShapeKind, Display, FadingEdgeExtents, FlexWrap, GridAutoFlow, Isolation,
+    KeyboardDismissMode, MaintainVisibleContentPosition, MaskImage, MaskImageKind, MaskImageRes,
+    MaskImageView, MaskMode, OPACITY_OPAQUE_THRESHOLD, Overflow,
     OverflowAnchor, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, OverlayPresentation,
     HeroTransitionMode, OverscrollBehavior, ResolvedBoxBorders, ResolvedRing, ResolvedSideBorder,
     SharedTransition, SharedTransitionRole, HitOutset, PointerCaptureMode, PointerEvents, Side,

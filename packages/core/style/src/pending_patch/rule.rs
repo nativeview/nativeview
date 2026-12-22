@@ -31,6 +31,7 @@ impl From<RowPatch> for PendingStylePatch {
             text_overflow_token: None,
             filter: None,
             backdrop_filter: None,
+            mask_image: None,
             extensions: crate::ext::StyleExtensions::Empty,
         }
     }

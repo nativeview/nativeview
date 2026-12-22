@@ -5,7 +5,7 @@ use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::filter::FilterStages;
-use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents};
+use nativeview_tables::tables::{BlendMode, CornerCurve, FadingEdgeExtents, MaskImage};
 
 use crate::chunks::LocalPaintOp;
 use crate::hooks::sanitize_scale;
@@ -136,6 +136,18 @@ pub trait ReplaySink {
     fn push_opacity(&mut self, alpha: f32);
     /// Pops the most recently pushed opacity group layer.
     fn pop_opacity(&mut self);
+    /// Pushes a CSS `mix-blend-mode` compositing group layer (`mode != BlendMode::Normal`).
+    #[inline]
+    fn push_blend_mode(&mut self, _mode: BlendMode) {}
+    /// Pops the most recently pushed `mix-blend-mode` compositing layer.
+    #[inline]
+    fn pop_blend_mode(&mut self) {}
+    /// Begins a CSS `mask-image` / `mask-mode` layer anchored to `rect` in node-local space.
+    #[inline]
+    fn push_mask_image(&mut self, _rect: LayoutRect, _mask: &MaskImage) {}
+    /// Completes and composites the most recently pushed `mask-image` layer.
+    #[inline]
+    fn pop_mask_image(&mut self) {}
     /// Pushes a 2D affine transform matrix (`[a, b, c, d, tx, ty]`).
     fn push_transform(&mut self, matrix: [f32; 6]);
     /// Pushes a 4×4 column-major projective 3D transform matrix (`m[col * 4 + row]`).

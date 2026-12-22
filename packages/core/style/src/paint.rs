@@ -164,6 +164,56 @@ impl TypedStyle {
         self
     }
 
+    /// Sets CSS `mask-image` + `mask-mode` (`Visual::mask_image`).
+    pub fn mask_image(mut self, mask: nativeview_tables::tables::MaskImage) -> Self {
+        self.extra_mut().mask_image = Some(Some(mask));
+        self
+    }
+
+    /// Explicitly clears CSS `mask-image` to `none`.
+    pub fn mask_none(mut self) -> Self {
+        self.extra_mut().mask_image = Some(None);
+        self
+    }
+
+    /// Sets a linear gradient CSS `mask-image` (`angle_deg` clockwise from 12 o'clock).
+    pub fn mask_linear(
+        self,
+        angle_deg: f32,
+        stops: impl Into<std::sync::Arc<[GradientStop]>>,
+    ) -> Self {
+        self.mask_image(nativeview_tables::tables::MaskImage::linear(angle_deg, stops))
+    }
+
+    /// Sets a radial gradient CSS `mask-image` with normalized center `(cx, cy)` and half-extent
+    /// radii `(rx, ry)`.
+    pub fn mask_radial(
+        self,
+        cx: f32,
+        cy: f32,
+        rx: f32,
+        ry: f32,
+        stops: impl Into<std::sync::Arc<[GradientStop]>>,
+    ) -> Self {
+        self.mask_image(nativeview_tables::tables::MaskImage::radial(cx, cy, rx, ry, stops))
+    }
+
+    /// Sets a conic (sweep) gradient CSS `mask-image` (`start_angle_rad` clockwise from 12 o'clock).
+    pub fn mask_conic(
+        self,
+        cx: f32,
+        cy: f32,
+        start_angle_rad: f32,
+        stops: impl Into<std::sync::Arc<[GradientStop]>>,
+    ) -> Self {
+        self.mask_image(nativeview_tables::tables::MaskImage::conic(cx, cy, start_angle_rad, stops))
+    }
+
+    /// Sets a validated external/asset URI CSS `mask-image`.
+    pub fn mask_url(self, uri: impl Into<std::sync::Arc<str>>) -> Self {
+        self.mask_image(nativeview_tables::tables::MaskImage::image(uri))
+    }
+
     /// Sets a unified [`BoxShape`] redefining fill, inner border, shadow, outline, overflow clip,
     /// and hit-testing geometry.
     pub fn border_shape(mut self, shape: BoxShape) -> Self {

@@ -199,6 +199,13 @@ impl ConstStyleBuilder {
         self
     }
 
+    /// Sets `Visual::MIX_BLEND_MODE`.
+    pub const fn mix_blend_mode(mut self, v: nativeview_tables::tables::BlendMode) -> Self {
+        self.buf = set_prop(self.buf, Visual::MIX_BLEND_MODE, v as u32);
+        self.extra_mask |= crate::mask::OVERRIDE_MIX_BLEND_MODE;
+        self
+    }
+
     // ---- Typography ----
 
     /// Sets concrete `Typography::COLOR`.

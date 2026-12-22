@@ -7,6 +7,7 @@ pub use nativeview_abi::{
     wcag_contrast_ratio as contrast_ratio, wcag_relative_luminance as relative_luminance,
 };
 use nativeview_store::Rgba;
+use nativeview_tables::tables::BlendMode;
 
 /// Supported color depth of the target terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -171,6 +172,120 @@ pub const fn blend_over(src: ColorRgba, dst: ColorRgba) -> ColorRgba {
     let b = (src.b as u32 * sa + dst.b as u32 * inv + 127) / 255;
     let a = sa + ((dst.a as u32 * inv + 127) / 255);
     ColorRgba::rgba(r as u8, g as u8, b as u8, if a > 255 { 255 } else { a as u8 })
+}
+
+#[inline]
+fn blend_channel(cb: f32, cs: f32, mode: BlendMode) -> f32 {
+    match mode {
+        BlendMode::Normal => cs,
+        BlendMode::Multiply => cb * cs,
+        BlendMode::Screen => cb + cs - cb * cs,
+        BlendMode::Overlay => if cb <= 0.5 { 2.0 * cb * cs } else { 1.0 - 2.0 * (1.0 - cb) * (1.0 - cs) },
+        BlendMode::Darken => cb.min(cs),
+        BlendMode::Lighten => cb.max(cs),
+        BlendMode::ColorDodge => if cb <= 0.0 { 0.0 } else if cs >= 1.0 { 1.0 } else { (cb / (1.0 - cs)).min(1.0) },
+        BlendMode::ColorBurn => if cb >= 1.0 { 1.0 } else if cs <= 0.0 { 0.0 } else { 1.0 - ((1.0 - cb) / cs).min(1.0) },
+        BlendMode::HardLight => if cs <= 0.5 { 2.0 * cb * cs } else { 1.0 - 2.0 * (1.0 - cb) * (1.0 - cs) },
+        BlendMode::SoftLight => {
+            if cs <= 0.5 {
+                cb - (1.0 - 2.0 * cs) * cb * (1.0 - cb)
+            } else {
+                let d = if cb <= 0.25 { ((16.0 * cb - 12.0) * cb + 4.0) * cb } else { cb.sqrt() };
+                cb + (2.0 * cs - 1.0) * (d - cb)
+            }
+        }
+        BlendMode::Difference => (cb - cs).abs(),
+        BlendMode::Exclusion => cb + cs - 2.0 * cb * cs,
+        BlendMode::PlusLighter => (cb + cs).min(1.0),
+        _ => cs,
+    }
+}
+
+#[inline]
+fn rgb_lum(c: [f32; 3]) -> f32 {
+    0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]
+}
+
+#[inline]
+fn rgb_sat(c: [f32; 3]) -> f32 {
+    c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])
+}
+
+fn clip_color(mut c: [f32; 3]) -> [f32; 3] {
+    let l = rgb_lum(c);
+    let n = c[0].min(c[1]).min(c[2]);
+    let x = c[0].max(c[1]).max(c[2]);
+    if n < 0.0 && l > n {
+        for ch in &mut c { *ch = l + ((*ch - l) * l) / (l - n); }
+    }
+    if x > 1.0 && x > l {
+        for ch in &mut c { *ch = l + ((*ch - l) * (1.0 - l)) / (x - l); }
+    }
+    [c[0].clamp(0.0, 1.0), c[1].clamp(0.0, 1.0), c[2].clamp(0.0, 1.0)]
+}
+
+fn set_lum(c: [f32; 3], l: f32) -> [f32; 3] {
+    let d = l - rgb_lum(c);
+    clip_color([c[0] + d, c[1] + d, c[2] + d])
+}
+
+fn set_sat(c: [f32; 3], s: f32) -> [f32; 3] {
+    let mut idx = [0usize, 1, 2];
+    if c[idx[0]] > c[idx[1]] { idx.swap(0, 1); }
+    if c[idx[1]] > c[idx[2]] { idx.swap(1, 2); }
+    if c[idx[0]] > c[idx[1]] { idx.swap(0, 1); }
+    let mut out = [0.0f32; 3];
+    let min_v = c[idx[0]];
+    let mid_v = c[idx[1]];
+    let max_v = c[idx[2]];
+    if max_v > min_v {
+        out[idx[1]] = ((mid_v - min_v) * s) / (max_v - min_v);
+        out[idx[2]] = s;
+    }
+    out
+}
+
+/// Composites `src` over `dst` using W3C Compositing & Blending Level 1 `mode`.
+pub fn blend_mode_rgba(src: ColorRgba, dst: ColorRgba, mode: BlendMode) -> ColorRgba {
+    if mode.is_normal() {
+        return blend_over(src, dst);
+    }
+    if src.a == 0 {
+        return dst;
+    }
+    let sa = f32::from(src.a) / 255.0;
+    let da = f32::from(dst.a) / 255.0;
+    let s = [f32::from(src.r) / 255.0, f32::from(src.g) / 255.0, f32::from(src.b) / 255.0];
+    let b = [f32::from(dst.r) / 255.0, f32::from(dst.g) / 255.0, f32::from(dst.b) / 255.0];
+    if mode == BlendMode::PlusLighter {
+        let out_a = (sa + da).min(1.0);
+        let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        return ColorRgba::rgba(
+            to_u8(s[0] * sa + b[0] * da),
+            to_u8(s[1] * sa + b[1] * da),
+            to_u8(s[2] * sa + b[2] * da),
+            to_u8(out_a),
+        );
+    }
+    let blended = match mode {
+        BlendMode::Hue => set_lum(set_sat(s, rgb_sat(b)), rgb_lum(b)),
+        BlendMode::Saturation => set_lum(set_sat(b, rgb_sat(s)), rgb_lum(b)),
+        BlendMode::Color => set_lum(s, rgb_lum(b)),
+        BlendMode::Luminosity => set_lum(b, rgb_lum(s)),
+        _ => [
+            blend_channel(b[0], s[0], mode),
+            blend_channel(b[1], s[1], mode),
+            blend_channel(b[2], s[2], mode),
+        ],
+    };
+    let out_a = sa + da * (1.0 - sa);
+    let mix = |i: usize| {
+        let cs = (1.0 - da) * s[i] + da * blended[i];
+        let num = sa * cs + da * (1.0 - sa) * b[i];
+        if out_a > 1e-6 { num / out_a } else { 0.0 }
+    };
+    let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    ColorRgba::rgba(to_u8(mix(0)), to_u8(mix(1)), to_u8(mix(2)), to_u8(out_a))
 }
 
 /// Picks a high-contrast foreground ink (`#0F172A` or `#FFFFFF`) over `bg`.
@@ -443,5 +558,22 @@ mod tests {
         assert!(contrast_ratio(ensure_focus_contrast(dark_fg, dark_focus_bg), dark_focus_bg) >= 3.0);
         let light_fg = ColorRgba::rgb(241, 245, 249);
         assert!(contrast_ratio(ensure_focus_contrast(light_fg, light_bg), light_bg) >= 3.0);
+    }
+
+    #[test]
+    fn blend_mode_rgba_matches_w3c_formulas() {
+        let gray = ColorRgba::rgb(128, 128, 128);
+        let red = ColorRgba::rgb(255, 0, 0);
+        let mul = blend_mode_rgba(red, gray, BlendMode::Multiply);
+        assert!((mul.r as i16 - 128).abs() <= 1 && mul.g == 0 && mul.b == 0);
+
+        let diff = blend_mode_rgba(ColorRgba::WHITE, ColorRgba::rgb(0, 0, 255), BlendMode::Difference);
+        assert_eq!((diff.r, diff.g, diff.b), (255, 255, 0));
+
+        let scr = blend_mode_rgba(ColorRgba::rgb(128, 0, 0), gray, BlendMode::Screen);
+        assert!((scr.r as i16 - 192).abs() <= 2 && scr.g == 128 && scr.b == 128);
+
+        let plus = blend_mode_rgba(ColorRgba::rgb(200, 64, 0), gray, BlendMode::PlusLighter);
+        assert_eq!((plus.r, plus.g, plus.b), (255, 192, 128));
     }
 }

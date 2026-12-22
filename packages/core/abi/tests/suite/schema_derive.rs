@@ -256,7 +256,15 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
 
     let rt = runtime_abi_descriptor();
     assert_eq!(rt.namespace, Some("NvRuntimeAbi"));
-    assert_eq!(rt.consts.len(), 198);
+    assert_eq!(rt.consts.len(), 253);
+    assert!(rt
+        .consts
+        .iter()
+        .any(|c| c.name == "NV_MASK_IMAGE_TAG_LINEAR" && c.value == 1));
+    assert!(rt
+        .consts
+        .iter()
+        .any(|c| c.name == "NV_OVERRIDE_MIX_BLEND_MODE" && c.value == 1 << 21));
     assert!(rt
         .consts
         .iter()

@@ -211,7 +211,7 @@ fn prepare_skia_stops(stops: &[GradientStop], scratch: &mut GradientScratch) {
     }
 }
 
-fn build_linear_shader(
+pub(super) fn build_linear_shader(
     p0: (f32, f32),
     p1: (f32, f32),
     stops: &[GradientStop],
@@ -237,7 +237,7 @@ fn build_linear_shader(
     )
 }
 
-fn build_radial_shader(
+pub(super) fn build_radial_shader(
     cx: f32,
     cy: f32,
     rx: f32,
@@ -271,7 +271,7 @@ fn build_radial_shader(
     gradient::shaders::radial_gradient((Point::new(cx, cy), r), &grad, local_matrix.as_ref())
 }
 
-fn build_conic_shader(
+pub(super) fn build_conic_shader(
     cx: f32,
     cy: f32,
     start_angle_rad: f32,

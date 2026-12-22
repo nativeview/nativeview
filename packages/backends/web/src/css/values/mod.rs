@@ -3,10 +3,12 @@
 
 mod calc;
 mod grid;
+mod mask;
 #[cfg(test)] mod tests;
 
 pub use calc::write_calc_expr;
 pub use grid::write_grid_tracks;
+pub use mask::write_mask_image_res_decls;
 
 use nativeview_abi::num::{format_f64_fixed, write_f32, write_u64};
 use nativeview_abi::ColorRgba;
@@ -135,7 +137,7 @@ impl WriteCss for ColorRgba {
 }
 
 /// `<color> <offset>%` stop list (leading commas); sorts unnormalized lists, pads 0/1 stops.
-fn write_stops<I>(stops: I, out: &mut String)
+pub(super) fn write_stops<I>(stops: I, out: &mut String)
 where
     I: ExactSizeIterator<Item = GradientStop> + Clone,
 {
@@ -170,7 +172,7 @@ where
     }
 }
 
-fn write_linear<I>(angle_deg: f32, stops: I, out: &mut String)
+pub(super) fn write_linear<I>(angle_deg: f32, stops: I, out: &mut String)
 where
     I: ExactSizeIterator<Item = GradientStop> + Clone,
 {
@@ -200,7 +202,7 @@ where
     out.push(')');
 }
 
-fn write_conic<I>(center: (f32, f32), start_angle_rad: f32, stops: I, out: &mut String)
+pub(super) fn write_conic<I>(center: (f32, f32), start_angle_rad: f32, stops: I, out: &mut String)
 where
     I: ExactSizeIterator<Item = GradientStop> + Clone,
 {

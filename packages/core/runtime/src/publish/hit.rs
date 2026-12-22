@@ -6,13 +6,15 @@ use std::hash::Hasher;
 
 use nativeview_abi::Xxh64Hasher;
 use nativeview_engine::{
-    LayoutRect, OVERRIDE_CLIP_RECT, OVERRIDE_PERSPECTIVE, OVERRIDE_ROTATE_DEG, OVERRIDE_ROTATE_X,
+    LayoutRect, OVERRIDE_CLIP_RECT, OVERRIDE_MIX_BLEND_MODE, OVERRIDE_PERSPECTIVE,
+    OVERRIDE_RESOURCES, OVERRIDE_RES_MASK_IMAGE, OVERRIDE_ROTATE_DEG, OVERRIDE_ROTATE_X,
     OVERRIDE_ROTATE_Y, OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y, OVERRIDE_SKEW_X, OVERRIDE_SKEW_Y,
     OVERRIDE_TRANSFORM, OVERRIDE_TRANSFORM_ANY_MASK, OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y,
     OVERRIDE_TRANSLATE_Z, ScenePublishOverrides,
 };
 use nativeview_layout::{HitOverrideSourceId, HitOverrides};
 use nativeview_store::NodeId;
+use nativeview_tables::tables::BlendMode;
 use nativeview_tables::transform::Transform2D;
 
 use super::{PublishOverrideBuffers, TopLayerShadow};
@@ -74,7 +76,11 @@ pub(crate) fn stacking_override_fingerprint(
     let mut h = Xxh64Hasher::new(0x4849_544F_5645_5231);
     let mut any_relevant = false;
     for entry in &overrides.entries {
-        let relevant = entry.mask & (OVERRIDE_TRANSFORM_ANY_MASK | OVERRIDE_CLIP_RECT);
+        let relevant = entry.mask
+            & (OVERRIDE_TRANSFORM_ANY_MASK
+                | OVERRIDE_CLIP_RECT
+                | OVERRIDE_MIX_BLEND_MODE
+                | OVERRIDE_RESOURCES);
         if relevant == 0 {
             continue;
         }
@@ -101,10 +107,18 @@ pub(crate) fn stacking_override_fingerprint(
         } else {
             0
         };
-        if tf_tag != 0 || has_clip != 0 {
+        let has_blend_sc: u32 = u32::from(
+            (entry.mask & OVERRIDE_MIX_BLEND_MODE) != 0
+                && entry.mix_blend_mode != BlendMode::Normal,
+        );
+        let has_mask_sc: u32 = u32::from(
+            (entry.mask & OVERRIDE_RESOURCES) != 0
+                && !entry.resources[OVERRIDE_RES_MASK_IMAGE as usize].is_none(),
+        );
+        if tf_tag != 0 || has_clip != 0 || has_blend_sc != 0 || has_mask_sc != 0 {
             any_relevant = true;
             h.write_u32(entry.node.raw());
-            h.write_u32(tf_tag | (has_clip << 31));
+            h.write_u32(tf_tag | (has_clip << 31) | (has_blend_sc << 30) | (has_mask_sc << 29));
         }
     }
     if !any_relevant && promoted.is_empty() {

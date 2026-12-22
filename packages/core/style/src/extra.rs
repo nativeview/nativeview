@@ -11,9 +11,9 @@ use nativeview_tables::media::MediaQuery;
 use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{
-    AnchorPlacement, AnchorSizeMatch, BoxBorders, BoxShadow, CalcTable, HitOutset, Isolation,
-    OverflowAnchor, OverscrollBehavior, PointerCaptureMode, ScrollSnapAlign, ScrollSnapAxis,
-    ScrollSnapStop, ScrollSnapStrictness, TouchAction,
+    AnchorPlacement, AnchorSizeMatch, BlendMode, BoxBorders, BoxShadow, CalcTable, HitOutset,
+    Isolation, MaskImage, OverflowAnchor, OverscrollBehavior, PointerCaptureMode, ScrollSnapAlign,
+    ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, TouchAction,
 };
 use nativeview_tables::rules::NodeSelectors;
 use nativeview_tables::transform::Transform2D;
@@ -145,6 +145,10 @@ pub struct TypedStyleExtra {
     pub is_peer: Option<bool>,
     /// CSS `isolation` stacking context policy (`Auto`, `Isolate`).
     pub isolation: Option<Isolation>,
+    /// CSS `mix-blend-mode` compositing mode (`BlendMode`).
+    pub mix_blend_mode: Option<BlendMode>,
+    /// Optional CSS `mask-image` + `mask-mode` (`Some(None)` = explicit `mask-none`).
+    pub mask_image: Option<Option<MaskImage>>,
     pub(crate) layout_ext_hook: ApplyHook<ApplyLayoutExtFn>,
     pub(crate) rules_hook: ApplyHook<ApplyRulesFn>,
 }
@@ -188,6 +192,8 @@ impl TypedStyleExtra {
             && self.is_group.is_none()
             && self.is_peer.is_none()
             && self.isolation.is_none()
+            && self.mix_blend_mode.is_none()
+            && self.mask_image.is_none()
     }
 }
 

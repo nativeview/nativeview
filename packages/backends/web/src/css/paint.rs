@@ -365,6 +365,9 @@ pub(super) fn write_visual_and_typography_css(
                 write_filter_res_decl(store, FilterProperty::Backdrop, v.backdrop_filter(), false, out);
             }
         }
+        if !v.mask_image().is_none() {
+            crate::css::values::write_mask_image_res_decls(store, v.mask_image(), false, out);
+        }
         if include_compositor {
             write_visual_compositor_decls(v, out);
         }
@@ -551,6 +554,12 @@ fn write_visual_compositor_decls(v: nativeview_tables::tables::VisualRef<'_>, ou
     }
     if v.isolation() == Isolation::Isolate {
         out.push_str("isolation:isolate;");
+    }
+    let bm = v.mix_blend_mode();
+    if !bm.is_normal() {
+        out.push_str("mix-blend-mode:");
+        out.push_str(bm.as_css());
+        out.push(';');
     }
 }
 

@@ -181,6 +181,12 @@ impl TypedStyle {
         if let Some(ref list) = extra.backdrop_filter {
             tx.edit::<Visual>(node).backdrop_filter(filter_res(list).as_ref());
         }
+        if (ov_extra & crate::mask::OVERRIDE_MASK_IMAGE == 0)
+            && let Some(ref mask_opt) = extra.mask_image
+        {
+            let res = mask_opt.as_ref().map(|m| nativeview_tables::tables::MaskImageRes(m.clone()));
+            tx.edit::<Visual>(node).mask_image(res.as_ref());
+        }
     }
 
     #[inline(never)]
@@ -253,6 +259,14 @@ impl TypedStyle {
             && prev_ex.is_none_or(|p| p.backdrop_filter.as_deref() != Some(&**list))
         {
             tx.edit::<Visual>(node).backdrop_filter(filter_res(list).as_ref());
+        }
+        if (ov_extra & crate::mask::OVERRIDE_MASK_IMAGE == 0)
+            && let Some(ref mask_opt) = extra.mask_image
+            && ((prev_ov_extra & crate::mask::OVERRIDE_MASK_IMAGE != 0)
+                || prev_ex.is_none_or(|p| p.mask_image.as_ref() != Some(mask_opt)))
+        {
+            let res = mask_opt.as_ref().map(|m| nativeview_tables::tables::MaskImageRes(m.clone()));
+            tx.edit::<Visual>(node).mask_image(res.as_ref());
         }
     }
 

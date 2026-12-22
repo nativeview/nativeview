@@ -7,6 +7,7 @@
 mod box_borders;
 mod calc_table;
 mod grid_tracks;
+mod mask_image;
 mod paint_res;
 pub mod rules;
 
@@ -23,6 +24,7 @@ pub use grid_tracks::{
     GridRepeatView, GridSingleTracksIter, GridTrackView, GridTracks, GridTracksIter,
     GridTracksView, GRID_TRACKS_FLAG_SUBGRID, MAX_REPEAT_TRACKS,
 };
+pub use mask_image::{MaskImage, MaskImageKind, MaskImageRes, MaskImageView, MaskMode};
 pub use paint_res::{
     BackgroundFillRes, BackgroundFillView, BoxShadows, BoxShadowsIter, BoxShadowsView,
     GradientStopsIter, GradientStopsView,

@@ -338,6 +338,12 @@ impl TypedStyle {
         self
     }
 
+    /// Sets CSS `mix-blend-mode` compositing mode (`BlendMode`).
+    pub fn mix_blend_mode(mut self, mode: nativeview_tables::tables::BlendMode) -> Self {
+        self.extra_mut().mix_blend_mode = Some(mode);
+        self
+    }
+
     /// Sets both `overflow-x` and `overflow-y`.
     #[inline]
     pub fn overflow(mut self, mode: Overflow) -> Self {

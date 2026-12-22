@@ -3,6 +3,7 @@
 mod css_theme;
 mod recipe;
 mod tokens_and_theme;
+mod tw_blend_mask;
 mod tw_borders_corners;
 mod tw_filters;
 mod tw_font_features;

@@ -4,7 +4,10 @@
 use nativeview_abi::{
     NvAnimKeyframe, NvCompositorAnimation, NvPublishOverride,
     ColorRgba, NodeId, NvLayoutRect, NV_OVERRIDE_BACKGROUND, NV_OVERRIDE_BORDER_COLOR,
-    NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_RESOURCES, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_RES_FIELDS, ResourceOverrideRecord, NV_OVERRIDE_OPACITY, NV_OVERRIDE_PERSPECTIVE, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG,
+    NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_MIX_BLEND_MODE,
+    NV_OVERRIDE_MIX_BLEND_MODE_MASK, NV_OVERRIDE_MIX_BLEND_MODE_SHIFT, NV_OVERRIDE_OPACITY,
+    NV_OVERRIDE_PERSPECTIVE, NV_OVERRIDE_RECT, NV_OVERRIDE_RESOURCES, NV_OVERRIDE_RES_FIELDS,
+    NV_OVERRIDE_ROTATE_DEG, ResourceOverrideRecord,
     NV_OVERRIDE_ROTATE_X, NV_OVERRIDE_ROTATE_Y, NV_OVERRIDE_TOP_LAYER_PROMOTE,
     NV_OVERRIDE_SCALE_X, NV_OVERRIDE_SCALE_Y, NV_OVERRIDE_SKEW_X, NV_OVERRIDE_SKEW_Y,
     NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TRANSFORM,
@@ -13,7 +16,7 @@ use nativeview_abi::{
     NV_TRANSFORM_FLAG_BACKFACE_HIDDEN, NV_TRANSFORM_FLAG_PRESERVE_3D,
 };
 use nativeview_store::ResourceId;
-use nativeview_tables::tables::{BackfaceVisibility, TransformStyle};
+use nativeview_tables::tables::{BackfaceVisibility, BlendMode, TransformStyle};
 use nativeview_tables::transform::Transform2D;
 
 /// Override `Visual::background`.
@@ -52,6 +55,8 @@ pub const OVERRIDE_PERSPECTIVE: u32 = NV_OVERRIDE_PERSPECTIVE;
 pub const OVERRIDE_SKEW_X: u32 = NV_OVERRIDE_SKEW_X;
 /// Override only `Transform::skew_y`.
 pub const OVERRIDE_SKEW_Y: u32 = NV_OVERRIDE_SKEW_Y;
+/// Override `Visual::mix_blend_mode`.
+pub const OVERRIDE_MIX_BLEND_MODE: u32 = NV_OVERRIDE_MIX_BLEND_MODE;
 /// Paint the node as an extra top-layer root, escaping ancestor clips and stacking contexts without
 /// reparenting it or running layout (`NV_OVERRIDE_TOP_LAYER_PROMOTE`).
 pub const OVERRIDE_TOP_LAYER_PROMOTE: u32 = NV_OVERRIDE_TOP_LAYER_PROMOTE;
@@ -70,6 +75,8 @@ pub const OVERRIDE_RES_FILTER: u32 = nativeview_abi::NV_OVERRIDE_RES_FILTER;
 pub const OVERRIDE_RES_BACKDROP_FILTER: u32 = nativeview_abi::NV_OVERRIDE_RES_BACKDROP_FILTER;
 /// Resource override field: `Visual::box_borders`.
 pub const OVERRIDE_RES_BOX_BORDERS: u32 = nativeview_abi::NV_OVERRIDE_RES_BOX_BORDERS;
+/// Resource override field: `Visual::mask_image`.
+pub const OVERRIDE_RES_MASK_IMAGE: u32 = nativeview_abi::NV_OVERRIDE_RES_MASK_IMAGE;
 /// Number of resource override fields.
 pub const OVERRIDE_RES_FIELDS: usize = NV_OVERRIDE_RES_FIELDS as usize;
 /// Bitmask of every `Visual` table override channel.
@@ -97,6 +104,8 @@ pub struct NodePublishOverride {
     pub border_radius: f32,
     /// Override opacity (`0.0..=1.0`) when [`OVERRIDE_OPACITY`] is set.
     pub opacity: f32,
+    /// Override `Visual::mix_blend_mode` when [`OVERRIDE_MIX_BLEND_MODE`] is set.
+    pub mix_blend_mode: BlendMode,
     /// Override text color when [`OVERRIDE_TEXT_COLOR`] is set.
     pub text_color: ColorRgba,
     /// Override 2D transform when [`OVERRIDE_TRANSFORM`] is set.
@@ -156,7 +165,8 @@ impl NodePublishOverride {
                 NV_TRANSFORM_FLAG_BACKFACE_HIDDEN
             } else {
                 0
-            }),
+            }) | ((u32::from(self.mix_blend_mode as u8) << NV_OVERRIDE_MIX_BLEND_MODE_SHIFT)
+                & NV_OVERRIDE_MIX_BLEND_MODE_MASK),
             skew_x: self.transform.skew_x,
             skew_y: self.transform.skew_y,
         }
@@ -184,6 +194,15 @@ impl NodePublishOverride {
             mask &= !NV_OVERRIDE_CLIP_RECT;
         }
         let clip_on = (mask & NV_OVERRIDE_CLIP_RECT) != 0;
+        let raw_blend = (raw.transform_flags & NV_OVERRIDE_MIX_BLEND_MODE_MASK)
+            >> NV_OVERRIDE_MIX_BLEND_MODE_SHIFT;
+        let mix_blend_mode = match BlendMode::try_from_u8(raw_blend as u8) {
+            Some(m) => m,
+            None => {
+                mask &= !NV_OVERRIDE_MIX_BLEND_MODE;
+                BlendMode::Normal
+            }
+        };
         if raw.node_id.is_null() || mask == 0 {
             return None;
         }
@@ -194,6 +213,7 @@ impl NodePublishOverride {
             border_color: ColorRgba::from_u32(raw.border_color),
             border_radius: raw.border_radius,
             opacity: raw.opacity,
+            mix_blend_mode,
             text_color: ColorRgba::from_u32(raw.text_color),
             transform: Transform2D {
                 translate_x: raw.translate_x,
@@ -249,6 +269,7 @@ impl NodePublishOverride {
             border_color: ColorRgba::TRANSPARENT,
             border_radius: 0.0,
             opacity: 1.0,
+            mix_blend_mode: BlendMode::Normal,
             text_color: ColorRgba::BLACK,
             transform: Transform2D::IDENTITY,
             rect: NvLayoutRect {
@@ -266,6 +287,12 @@ impl NodePublishOverride {
             clip_radius: 0.0,
             resources: [ResourceId::NONE; OVERRIDE_RES_FIELDS],
         }
+    }
+
+    /// Returns `true` when `Visual::mix_blend_mode` is overridden.
+    #[inline]
+    pub const fn has_mix_blend_mode(&self) -> bool {
+        (self.mask & OVERRIDE_MIX_BLEND_MODE) != 0
     }
 
     /// Returns `true` when at least one `Visual` field is overridden.
@@ -611,12 +638,8 @@ impl super::FrameTickRegistry {
 
     /// Notifies every live hook that the hosting surface reset its scene epoch.
     pub fn on_scene_reset(&mut self) {
-        if self.order.is_empty() {
-            return;
-        }
         for i in 0..self.order.len() {
-            let slot = self.order[i];
-            if let Some(entry) = self.slots[slot].as_mut() {
+            if let Some(entry) = self.slots[self.order[i]].as_mut() {
                 entry.hook.on_scene_reset();
             }
         }

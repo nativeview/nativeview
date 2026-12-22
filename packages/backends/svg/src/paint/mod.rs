@@ -4,6 +4,7 @@ pub(crate) mod borders;
 pub(crate) mod defs;
 mod filter;
 mod gradient;
+mod mask;
 mod primitives;
 mod scope;
 mod shadow;
@@ -20,7 +21,7 @@ use nativeview_store::NodeStore;
 use nativeview_tables::filter::FilterStages;
 use nativeview_tables::paint::GradientStop;
 use nativeview_tables::shape::BoxShape;
-use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents};
+use nativeview_tables::tables::{BlendMode, CornerCurve, FadingEdgeExtents, MaskImage};
 use nativeview_text::CosmicTextEngine;
 
 use crate::table_system::{SvgPainter, SvgTableRegistry};
@@ -178,7 +179,7 @@ impl<'a> SvgReplaySink<'a> {
 
     #[inline]
     fn flush_scopes(&mut self) {
-        self.bufs.scopes.flush(&mut self.bufs.defs, &mut self.bufs.body);
+        self.bufs.scopes.flush(&mut self.bufs.defs, &mut self.bufs.stop_scratch, &mut self.bufs.body);
     }
 
     fn paint_fill_rrect(
@@ -295,6 +296,11 @@ impl ReplaySink for SvgReplaySink<'_> {
         // Standalone SVG 1.1/2 documents do not provide cross-layer backdrop sampling
         // (`BackgroundImage` was removed from browsers and `usvg`/`resvg`).
     }
+
+    #[inline] fn push_blend_mode(&mut self, mode: BlendMode) { self.bufs.scopes.push(DeferredScope::BlendMode(mode)); }
+    #[inline] fn pop_blend_mode(&mut self) { self.bufs.scopes.pop(&mut self.bufs.body); }
+    #[inline] fn push_mask_image(&mut self, rect: LayoutRect, mask: &MaskImage) { self.bufs.scopes.push_mask_image(rect, mask); }
+    #[inline] fn pop_mask_image(&mut self) { self.bufs.scopes.pop(&mut self.bufs.body); }
 
     #[inline]
     fn push_fading_edge(&mut self, rect: LayoutRect, edges: FadingEdgeExtents) {

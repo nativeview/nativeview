@@ -18,8 +18,8 @@ use nativeview_engine::semantics::SemanticStyleOracle;
 use nativeview_tables::tables::list_marker::{is_list_marker, resolve_inherited_list_style};
 use nativeview_tables::tables::ListStylePosition;
 use nativeview_tables::tables::{
-    BorderStyle, BoxBorders, ContainerType, Direction, Display, Interaction, Isolation, Layout,
-    LayoutRef, Overflow, Position, Scroll, Transform as TransformTable, Visibility, Visual,
+    BlendMode, BorderStyle, BoxBorders, ContainerType, Direction, Display, Interaction, Isolation,
+    Layout, LayoutRef, Overflow, Position, Scroll, Transform as TransformTable, Visibility, Visual,
     is_closed_overlay,
 };
 use nativeview_tables::transform::Transform2D;
@@ -65,6 +65,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
             z_index: visual.and_then(|v| v.z_index()),
             opacity: visual.map_or(1.0, |v| v.opacity()),
             isolation: visual.map_or(Isolation::Auto, |v| v.isolation()),
+            mix_blend_mode: visual.map_or(BlendMode::Normal, |v| v.mix_blend_mode()),
             transform: transform_of_row(store, id),
             visibility: visual.map(|v| v.visibility()),
             overflow_x: visual.map(|v| v.overflow_x()),
@@ -72,6 +73,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
             has_clip_path: visual.is_some_and(|v| !v.clip_path().is_none()),
             has_border_shape: visual.is_some_and(|v| !v.border_shape().is_none()),
             has_filter: false,
+            has_mask_image: visual.is_some_and(|v| !v.mask_image().is_none()),
         };
         let mut filter = visual.is_some_and(|v| !v.filter().is_none());
         let mut backdrop = visual.is_some_and(|v| !v.backdrop_filter().is_none());
@@ -81,6 +83,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
             if let Some(z) = pv.get_prop(Visual::Z_INDEX) { style.z_index = z; }
             if let Some(o) = pv.get_prop(Visual::OPACITY) { style.opacity = o; }
             if let Some(i) = pv.get_prop(Visual::ISOLATION) { style.isolation = i; }
+            if let Some(m) = pv.get_prop(Visual::MIX_BLEND_MODE) { style.mix_blend_mode = m; }
             if let Some(v) = pv.get_prop(Visual::VISIBILITY) { style.visibility = Some(v); }
             if let Some(x) = pv.get_prop(Visual::OVERFLOW_X) { style.overflow_x = Some(x); }
             if let Some(y) = pv.get_prop(Visual::OVERFLOW_Y) { style.overflow_y = Some(y); }
@@ -88,6 +91,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
             if let Some(rid) = pv.get_res_id(Visual::BORDER_SHAPE) { style.has_border_shape = !rid.is_none(); }
             if let Some(rid) = pv.get_res_id(Visual::FILTER) { filter = !rid.is_none(); }
             if let Some(rid) = pv.get_res_id(Visual::BACKDROP_FILTER) { backdrop = !rid.is_none(); }
+            if let Some(rid) = pv.get_res_id(Visual::MASK_IMAGE) { style.has_mask_image = !rid.is_none(); }
             if pv.has_table::<TransformTable>() {
                 if !tf_patched {
                     store.copy_row_words::<TransformTable>(id, &mut tf_words);

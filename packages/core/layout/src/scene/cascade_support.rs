@@ -7,7 +7,7 @@ use nativeview_tables::interaction::style_rules_of;
 use nativeview_tables::media::ConditionalTier;
 use nativeview_tables::rules::{RuleSummaryMask, StyleRulesView};
 use nativeview_tables::tables::{
-    Display, Isolation, Layout, Overflow, Position,
+    BlendMode, Display, Isolation, Layout, Overflow, Position,
     Transform as TransformTable, Visibility,
 };
 use nativeview_tables::transform::Transform2D;
@@ -111,6 +111,7 @@ pub(crate) struct StackingStyle {
     pub(crate) z_index: Option<i32>,
     pub(crate) opacity: f32,
     pub(crate) isolation: Isolation,
+    pub(crate) mix_blend_mode: BlendMode,
     /// Non-identity transform before backend animation overrides.
     pub(crate) transform: Option<Transform2D>,
     pub(crate) visibility: Option<Visibility>,
@@ -120,6 +121,8 @@ pub(crate) struct StackingStyle {
     pub(crate) has_border_shape: bool,
     /// A `filter` or `backdrop-filter` list is present.
     pub(crate) has_filter: bool,
+    /// A `mask-image` resource is present.
+    pub(crate) has_mask_image: bool,
 }
 
 /// Cascaded box-sizing and viewport-inset fields for unanchored top-layer overlays.

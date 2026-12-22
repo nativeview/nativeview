@@ -93,6 +93,7 @@ struct PatchedTables<'a> {
     box_shadows_id: Option<ResourceId>,
     filter_id: Option<ResourceId>,
     backdrop_filter_id: Option<ResourceId>,
+    mask_image_id: Option<ResourceId>,
     clip_path_id: Option<ResourceId>,
     border_shape_id: Option<ResourceId>,
     box_borders_id: Option<ResourceId>,
@@ -322,6 +323,9 @@ fn emit_row_patch_decls(
         if let Some(id) = t.backdrop_filter_id {
             write_filter_res_decl(store, FilterProperty::Backdrop, id, true, out);
         }
+        if let Some(id) = t.mask_image_id {
+            crate::css::values::write_mask_image_res_decls(store, id, true, out);
+        }
     }
 
     if t.has_i {
@@ -448,6 +452,7 @@ pub(crate) fn write_patch_decls_opts(
             box_shadows_id: patch.get_res_id(Visual::BOX_SHADOWS),
             filter_id: patch.get_res_id(Visual::FILTER),
             backdrop_filter_id: patch.get_res_id(Visual::BACKDROP_FILTER),
+            mask_image_id: patch.get_res_id(Visual::MASK_IMAGE),
             clip_path_id: patch.get_res_id(Visual::CLIP_PATH),
             border_shape_id: patch.get_res_id(Visual::BORDER_SHAPE),
             box_borders_id: patch.get_res_id(Visual::BOX_BORDERS),

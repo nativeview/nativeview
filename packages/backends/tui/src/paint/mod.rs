@@ -4,6 +4,7 @@ pub(crate) mod border;
 mod compact;
 mod enclosing;
 mod helpers;
+mod mask;
 mod sink;
 mod text;
 #[cfg(test)]

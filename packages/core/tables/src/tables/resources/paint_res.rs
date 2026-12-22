@@ -131,7 +131,7 @@ pub struct BackgroundFillRes(pub BackgroundFill);
 
 /// Zero-copy borrowed view over flat gradient stops (`[(offset_bits, color_u32)*]`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GradientStopsView<'a>(&'a [u32]);
+pub struct GradientStopsView<'a>(pub(super) &'a [u32]);
 
 impl<'a> GradientStopsView<'a> {
     /// Returns the number of gradient color stops in this view.

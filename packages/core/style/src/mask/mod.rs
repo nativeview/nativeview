@@ -1,6 +1,7 @@
 //! Typed field-presence bitmasks ([`LayoutMask`], [`StyleMask`], [`LayoutExtMask`]).
 
 pub(crate) mod overrides;
+pub(crate) use overrides::{OVERRIDE_MASK_IMAGE, OVERRIDE_MIX_BLEND_MODE};
 
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Not};
 

@@ -369,8 +369,10 @@ pub(crate) fn compute_rule_summary(
                 && (patch.get_prop(Visual::Z_INDEX).is_some()
                     || patch.get_prop(Visual::OPACITY).is_some()
                     || patch.get_prop(Visual::ISOLATION).is_some()
+                    || patch.get_prop(Visual::MIX_BLEND_MODE).is_some()
                     || patch.get_res_id(Visual::CLIP_PATH).is_some()
-                    || patch.get_res_id(Visual::BORDER_SHAPE).is_some()))
+                    || patch.get_res_id(Visual::BORDER_SHAPE).is_some()
+                    || patch.get_res_id(Visual::MASK_IMAGE).is_some()))
             || (patches_interaction
                 && (patch.get_prop(Interaction::POINTER_EVENTS).is_some()
                     || patch.get_prop(Interaction::CAPTURES_TEXT_KEYS).is_some()

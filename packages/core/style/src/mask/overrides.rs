@@ -103,6 +103,10 @@ pub const OVERRIDE_SCROLL_SNAP_STOP: u64 = 1 << 40;
 pub const OVERRIDE_SCROLL_AXES: u64 = 1 << 41;
 /// Standalone modifier override bit for `Visual::box_borders`.
 pub const OVERRIDE_BOX_BORDERS: u64 = 1 << 44;
+/// Standalone modifier override bit for `Visual::mix_blend_mode`.
+pub const OVERRIDE_MIX_BLEND_MODE: u64 = 1 << 45;
+/// Standalone modifier override bit for `Visual::mask_image`.
+pub const OVERRIDE_MASK_IMAGE: u64 = 1 << 46;
 
 /// Combined override bits for both overflow axes (`X | Y`).
 pub const OVERRIDE_OVERFLOW_BOTH: u64 = OVERRIDE_OVERFLOW_X | OVERRIDE_OVERFLOW_Y;
@@ -116,7 +120,9 @@ pub const OVERRIDE_VISUAL_EXTRA_BITS: u64 = OVERRIDE_OVERFLOW_X
     | OVERRIDE_BACKGROUND_FILL
     | OVERRIDE_CLIP_PATH
     | OVERRIDE_BORDER_SHAPE
-    | OVERRIDE_BOX_BORDERS;
+    | OVERRIDE_BOX_BORDERS
+    | OVERRIDE_MIX_BLEND_MODE
+    | OVERRIDE_MASK_IMAGE;
 /// Combined extra override bits affecting the `Typography` table.
 pub const OVERRIDE_TYPO_EXTRA_BITS: u64 = OVERRIDE_FONT_FAMILY
     | OVERRIDE_LINE_HEIGHT
@@ -370,6 +376,18 @@ impl StyleOverrideMask {
     #[inline]
     pub fn mark_box_borders(&mut self) -> &mut Self {
         self.mark_extra(OVERRIDE_BOX_BORDERS)
+    }
+
+    /// Marks `mix_blend_mode` as overridden.
+    #[inline]
+    pub fn mark_mix_blend_mode(&mut self) -> &mut Self {
+        self.mark_extra(OVERRIDE_MIX_BLEND_MODE)
+    }
+
+    /// Marks `mask_image` as overridden.
+    #[inline]
+    pub fn mark_mask_image(&mut self) -> &mut Self {
+        self.mark_extra(OVERRIDE_MASK_IMAGE)
     }
 
     /// Marks `font_variations` as overridden.

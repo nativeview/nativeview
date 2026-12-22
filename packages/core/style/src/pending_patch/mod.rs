@@ -24,7 +24,7 @@ use nativeview_tables::paint::{
 use nativeview_engine::shape::{Callout, Cutout, EdgeNotch};
 use nativeview_tables::shape::{BoxShape, Corner, CornerKind, CornerSpec, DimCoord};
 use nativeview_tables::tables::{
-    BoxBorders, BoxShadow, CalcTable, CornerShapeKind, GridAutoFlow, Side,
+    BoxBorders, BoxShadow, CalcTable, CornerShapeKind, GridAutoFlow, MaskImage, Side,
 };
 use nativeview_tables::wide_color::WideColor;
 
@@ -80,6 +80,8 @@ pub struct PendingStylePatch {
     pub(crate) filter: Option<Box<FilterRule>>,
     /// Staged `backdrop-filter` list or function edits onto the base list.
     pub(crate) backdrop_filter: Option<Box<FilterRule>>,
+    /// Optional uninterned `Visual::mask_image` (`Some(None)` = explicit `mask-none`).
+    pub mask_image: Option<Option<MaskImage>>,
     /// Sparse table-agnostic module patch extensions (e.g. `MotionStyleSpec` lowering `nv.motion`).
     pub(crate) extensions: crate::ext::StyleExtensions,
 }
@@ -110,6 +112,7 @@ impl PendingStylePatch {
             text_overflow_token: None,
             filter: None,
             backdrop_filter: None,
+            mask_image: None,
             extensions: crate::ext::StyleExtensions::Empty,
         }
     }
@@ -150,6 +153,7 @@ impl PendingStylePatch {
             || self.text_overflow_token.is_some()
             || self.filter.is_some()
             || self.backdrop_filter.is_some()
+            || self.mask_image.is_some()
             || !self.extensions.is_empty()
     }
 
@@ -461,6 +465,57 @@ impl PendingStylePatch {
         self
     }
 
+    /// Stages `Visual::mask_image` on this patch.
+    #[inline]
+    pub fn mask_image(mut self, mask: MaskImage) -> Self {
+        self.mask_image = Some(Some(mask));
+        self
+    }
+
+    /// Explicitly clears `Visual::mask_image` (`mask-none`) when this patch is active.
+    #[inline]
+    pub fn mask_none(mut self) -> Self {
+        self.mask_image = Some(None);
+        self
+    }
+
+    /// Stages a linear gradient `mask-image` on this patch.
+    #[inline]
+    pub fn mask_linear(self, angle_deg: f32, stops: impl Into<Arc<[GradientStop]>>) -> Self {
+        self.mask_image(MaskImage::linear(angle_deg, stops))
+    }
+
+    /// Stages a radial gradient `mask-image` on this patch.
+    #[inline]
+    pub fn mask_radial(
+        self,
+        cx: f32,
+        cy: f32,
+        rx: f32,
+        ry: f32,
+        stops: impl Into<Arc<[GradientStop]>>,
+    ) -> Self {
+        self.mask_image(MaskImage::radial(cx, cy, rx, ry, stops))
+    }
+
+    /// Stages a conic gradient `mask-image` on this patch.
+    #[inline]
+    pub fn mask_conic(
+        self,
+        cx: f32,
+        cy: f32,
+        start_angle_rad: f32,
+        stops: impl Into<Arc<[GradientStop]>>,
+    ) -> Self {
+        self.mask_image(MaskImage::conic(cx, cy, start_angle_rad, stops))
+    }
+
+    /// Stages a validated URI `mask-image` on this patch.
+    #[inline]
+    pub fn mask_url(self, uri: impl Into<Arc<str>>) -> Self {
+        self.mask_image(MaskImage::image(uri))
+    }
+
     pub(crate) fn lower_into(
         &self,
         base: RuleBase<'_>,
@@ -502,6 +557,7 @@ impl PendingStylePatch {
                 .backdrop_filter
                 .as_ref()
                 .map(|r| Cow::Owned(r.resolve(base.backdrop_filter))),
+            mask_image: self.mask_image.as_ref().map(|opt| opt.as_ref()),
         };
         resources.intern_into_patch(&mut patch, scope);
         for ext_box in self.extensions.as_slice() {

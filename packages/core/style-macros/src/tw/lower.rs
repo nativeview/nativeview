@@ -564,6 +564,18 @@ pub(crate) fn lower_utility(
             };
             quote! { #target.isolation(#iso) }
         }
+        UtilityDecl::MixBlendMode(mode) => {
+            let m = super::mask_lower::blend_mode_tokens(*mode);
+            quote! { #target.mix_blend_mode(#m) }
+        }
+        UtilityDecl::MaskNone
+        | UtilityDecl::MaskMode(_)
+        | UtilityDecl::MaskLinearAngle(_)
+        | UtilityDecl::MaskRadial { .. }
+        | UtilityDecl::MaskRadialAt { .. }
+        | UtilityDecl::MaskConicAngle(_)
+        | UtilityDecl::MaskEdgeStop { .. }
+        | UtilityDecl::MaskUrl(_) => target,
         UtilityDecl::Visibility(v) => {
             let vis = visibility_tokens(*v);
             quote! { #target.visibility(#vis) }

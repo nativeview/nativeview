@@ -255,62 +255,19 @@ impl SkiaCanvasRenderer {
             caches.forget_removed_nodes(registry.removed_nodes());
         }
         caches.external_textures.begin_frame();
+        caches.mask_scratch.reset();
 
         let mut paints = FramePaints::new();
         let mut scopes = ScopeStack::new();
 
         for op in &display_list.ops {
-            match op {
-                PaintOp::SaveOpacity(alpha) => {
-                    let safe_alpha = if alpha.is_finite() { alpha.clamp(0.0, 1.0) } else { 1.0 };
-                    scopes.push(DeferredScope::Opacity(safe_alpha));
-                    continue;
-                }
-                PaintOp::PushClip { rect, radius } => {
-                    scopes.push(DeferredScope::Clip(*rect, *radius, nativeview_tables::tables::CornerCurve::Circular));
-                    continue;
-                }
-                PaintOp::PushContinuousClip { rect, radius } => {
-                    scopes.push(DeferredScope::Clip(*rect, *radius, nativeview_tables::tables::CornerCurve::Continuous));
-                    continue;
-                }
-                PaintOp::PushClipPath { rect, shape } => {
-                    scopes.push_shape_clip(*rect, shape, 0.0);
-                    continue;
-                }
-                PaintOp::PushBorderShapeClip { rect, shape, border_width } => {
-                    scopes.push_shape_clip(*rect, shape, *border_width);
-                    continue;
-                }
-                PaintOp::PushFadingEdge { rect, edges } => {
-                    scopes.push(DeferredScope::FadingEdge(*rect, *edges));
-                    continue;
-                }
-                PaintOp::PushTransform { matrix } => {
-                    scopes.push(DeferredScope::Transform(*matrix));
-                    continue;
-                }
-                PaintOp::PushTransform3D { matrix } => {
-                    scopes.push(DeferredScope::Transform3D(*matrix));
-                    continue;
-                }
-                PaintOp::Restore
-                | PaintOp::PopClip
-                | PaintOp::PopClipPath
-                | PaintOp::PopBorderShapeClip
-                | PaintOp::PopFadingEdge
-                | PaintOp::PopTransform => {
-                    scopes.pop(canvas, &mut paints.gradient);
-                    continue;
-                }
-                PaintOp::PluginBeforeBackground { .. }
-                | PaintOp::PluginBeforeBorders { .. }
-                | PaintOp::Plugin { .. }
-                    if plugins.is_none() =>
-                {
-                    continue;
-                }
-                _ => {}
+            if let Some(handled) = try_handle_scope_op(op, canvas, &mut scopes, &mut paints.gradient, &mut caches) {
+                if handled { continue; }
+            }
+            if matches!(op, PaintOp::PluginBeforeBackground { .. } | PaintOp::PluginBeforeBorders { .. } | PaintOp::Plugin { .. })
+                && plugins.is_none()
+            {
+                continue;
             }
 
             let before_bg_state = if matches!(op, PaintOp::PluginBeforeBackground { .. }) {
@@ -326,6 +283,8 @@ impl SkiaCanvasRenderer {
                 | PaintOp::PushClipPath { .. } | PaintOp::PopClipPath
                 | PaintOp::PushBorderShapeClip { .. } | PaintOp::PopBorderShapeClip
                 | PaintOp::PushFadingEdge { .. } | PaintOp::PopFadingEdge
+                | PaintOp::PushBlendMode(_) | PaintOp::PopBlendMode
+                | PaintOp::PushMaskImage { .. } | PaintOp::PopMaskImage
                 | PaintOp::PushTransform { .. } | PaintOp::PushTransform3D { .. }
                 | PaintOp::PopTransform => {}
                 PaintOp::FillShape { rect, shape, color } => {
@@ -645,4 +604,34 @@ impl SkiaCanvasRenderer {
             .borrow_mut()
             .set_base_typefaces_byte_cap_for_test(max_bytes);
     }
+}
+
+fn try_handle_scope_op(
+    op: &PaintOp,
+    canvas: &Canvas,
+    scopes: &mut ScopeStack,
+    mask_paint: &mut Paint,
+    caches: &mut SkiaRendererCaches,
+) -> Option<bool> {
+    use nativeview_tables::tables::CornerCurve;
+    match op {
+        PaintOp::SaveOpacity(alpha) => {
+            scopes.push(DeferredScope::Opacity(if alpha.is_finite() { alpha.clamp(0.0, 1.0) } else { 1.0 }));
+        }
+        PaintOp::PushClip { rect, radius } => scopes.push(DeferredScope::Clip(*rect, *radius, CornerCurve::Circular)),
+        PaintOp::PushContinuousClip { rect, radius } => scopes.push(DeferredScope::Clip(*rect, *radius, CornerCurve::Continuous)),
+        PaintOp::PushClipPath { rect, shape } => scopes.push_shape_clip(*rect, shape, 0.0),
+        PaintOp::PushBorderShapeClip { rect, shape, border_width } => scopes.push_shape_clip(*rect, shape, *border_width),
+        PaintOp::PushFadingEdge { rect, edges } => scopes.push(DeferredScope::FadingEdge(*rect, *edges)),
+        PaintOp::PushBlendMode(mode) => scopes.push(DeferredScope::BlendMode(*mode)),
+        PaintOp::PushMaskImage { rect, mask } => scopes.push_mask_image(*rect, mask, &mut caches.mask_scratch),
+        PaintOp::PushTransform { matrix } => scopes.push(DeferredScope::Transform(*matrix)),
+        PaintOp::PushTransform3D { matrix } => scopes.push(DeferredScope::Transform3D(*matrix)),
+        PaintOp::Restore | PaintOp::PopClip | PaintOp::PopClipPath | PaintOp::PopBorderShapeClip
+        | PaintOp::PopFadingEdge | PaintOp::PopBlendMode | PaintOp::PopMaskImage | PaintOp::PopTransform => {
+            scopes.pop(canvas, mask_paint, &mut caches.grad_scratch, &mut caches.mask_scratch);
+        }
+        _ => return None,
+    }
+    Some(true)
 }

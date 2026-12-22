@@ -198,9 +198,21 @@ pub(crate) fn write_conic_wedges(
     rect: LayoutRect,
     cg: &ConicGradient,
 ) {
-    const SEGMENTS: usize = 72;
-    let stops = prepare_stops(&cg.stops, stop_scratch);
     let (cx, cy, start_rad) = cg.geometry(rect.x, rect.y, rect.width, rect.height);
+    write_conic_wedges_from(body, stop_scratch, rect, cx, cy, start_rad, &cg.stops);
+}
+
+pub(crate) fn write_conic_wedges_from(
+    body: &mut String,
+    stop_scratch: &mut Vec<GradientStop>,
+    rect: LayoutRect,
+    cx: f32,
+    cy: f32,
+    start_rad: f32,
+    raw_stops: &[GradientStop],
+) {
+    const SEGMENTS: usize = 72;
+    let stops = prepare_stops(raw_stops, stop_scratch);
     let max_dx = (cx - rect.x).abs().max((rect.x + rect.width - cx).abs());
     let max_dy = (cy - rect.y).abs().max((rect.y + rect.height - cy).abs());
     let radius = max_dx.hypot(max_dy) + 2.0;
@@ -242,7 +254,7 @@ pub(crate) fn write_conic_wedges(
     }
 }
 
-fn prepare_stops<'a>(
+pub(crate) fn prepare_stops<'a>(
     stops: &'a [GradientStop],
     scratch: &'a mut Vec<GradientStop>,
 ) -> &'a [GradientStop] {
@@ -277,7 +289,7 @@ fn axis_aligned_bbox_endpoints(angle_deg: f32) -> Option<(f32, f32, f32, f32)> {
 
 /// Emits `<stop>` elements with premultiplied-alpha-safe RGB inheritance on fully transparent
 /// stops (`a == 0`), avoiding dark fringes in non-premultiplied SVG gradient interpolation.
-fn write_gradient_stops(out: &mut String, stops: &[GradientStop]) {
+pub(crate) fn write_gradient_stops(out: &mut String, stops: &[GradientStop]) {
     for (i, stop) in stops.iter().enumerate() {
         if stop.color.a == 0 {
             let prev_rgb = (i > 0)

@@ -14,7 +14,8 @@ use crate::interaction::CursorKind;
 use crate::layout_ext::{sanitize, GridTrackPlacement, LayoutDirection, PositionMode};
 use crate::style_layers::dim_to_length;
 use crate::tables::{
-    AlignSelf, BackfaceVisibility, BorderStyle, ColorSchemeHint, ContainerType, CornerCurve,
+    AlignSelf, BackfaceVisibility, BlendMode, BorderStyle, ColorSchemeHint, ContainerType,
+    CornerCurve,
     CornerShapeKind, Direction, Display, FlexWrap, FontStyle, GridItem, GridLayout, Interaction,
     Isolation, Layout, ListStylePosition, ListStyleType, Overflow, OverflowAnchor, OverflowWrap,
     OverscrollBehavior, HitOutset, PointerCaptureMode, PointerEvents, Scroll, ScrollSnapAlign,
@@ -190,6 +191,8 @@ pub trait StylePatchExt: Sized {
         z_index(z: i32) => Visual::Z_INDEX, Some(z);
         /// Sets `Visual::isolation`.
         isolation(isolation: Isolation) => Visual::ISOLATION, isolation;
+        /// Sets `Visual::mix_blend_mode`.
+        mix_blend_mode(mode: BlendMode) => Visual::MIX_BLEND_MODE, mode;
         /// Sets `Visual::overflow_x`.
         overflow_x(ov: Overflow) => Visual::OVERFLOW_X, ov;
         /// Sets `Visual::overflow_y`.

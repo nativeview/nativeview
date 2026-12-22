@@ -17,7 +17,7 @@ use nativeview_tables::transform::Transform2D;
 pub(crate) mod helpers;
 mod promote;
 
-pub use promote::{resolve_border_shape, resolve_clip_shape, resolve_filters};
+pub use promote::{resolve_border_shape, resolve_clip_shape, resolve_filters, resolve_mask_image};
 
 use self::helpers::{push_border_op, push_outline_op, push_ring_op, push_shadow_op, NodeShape};
 use crate::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
@@ -27,9 +27,9 @@ use crate::hooks::{
 };
 use crate::paragraph_arena::{has_focused_inline_run, is_plain_single_run_paragraph};
 use crate::property_tree::{
-    outline_outset_px_of, ring_outset_px_of, ClipNode, ClipSlot, EffectNode, FilterSlot,
-    PropertyTrees, ScrollPropIdx, ScrollPropertyNode, TransformNode, TF_HAS_TRANSFORM,
-    TF_IS_STICKY, TF_IS_TOP_LAYER, TF_SHOW_SCROLLBARS,
+    outline_outset_px_of, ring_outset_px_of, ClipNode, EffectNode, PropertyTrees, ScrollPropIdx,
+    ScrollPropertyNode, TransformNode, TF_HAS_TRANSFORM, TF_IS_STICKY, TF_IS_TOP_LAYER,
+    TF_SHOW_SCROLLBARS,
 };
 use crate::sync::CompositorStackingStyleSource;
 
@@ -240,11 +240,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         tf_node: &mut TransformNode,
         clip_node: &mut ClipNode,
         effect_node: &mut EffectNode,
-        scrolls: &mut Vec<ScrollPropertyNode>,
-        clip_slots: &mut Vec<ClipSlot>,
-        free_clip_slots: &mut Vec<u16>,
-        filter_slots: &mut Vec<FilterSlot>,
-        free_filter_slots: &mut Vec<u16>,
+        props: &mut PropertyTrees,
     ) -> Option<Transform2D> {
         let style_src = CompositorStackingStyleSource::new(self.layout_scene, self.frame_hooks);
         let top_layer_box = self.top_layer_box(id);
@@ -261,9 +257,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
 
         let has_scroll_table = self.store.has::<Scroll>(id);
         let scroll_idx = if has_scroll_table || style_src.is_scrollable(self.store, id) {
-            let idx = ScrollPropIdx(scrolls.len() as u32);
-            scrolls.push(self.build_scroll_property_node(id, eff_w, eff_h));
-            idx
+            props.push_scroll(self.build_scroll_property_node(id, eff_w, eff_h))
         } else {
             ScrollPropIdx::NONE
         };
@@ -296,8 +290,8 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         let clip_shape = self.resolve_clip_shape(id, is_contents, eff_w, eff_h);
         let border_shape = self.resolve_border_shape(id, is_contents);
         PropertyTrees::set_clip_slot(
-            clip_slots,
-            free_clip_slots,
+            &mut props.clip_slots,
+            &mut props.free_clip_slots,
             clip_node,
             clip_shape,
             border_shape,
@@ -306,13 +300,16 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
 
         let effective_hidden = style_src.visibility_hidden(self.store, id, inherited_hidden);
         effect_node.opacity = style.opacity;
+        effect_node.mix_blend_mode = style.mix_blend_mode;
         let filters = self.resolve_filters(id, is_contents);
+        let mask_image = self.resolve_mask_image(id, is_contents);
         let ring_outset = ring_outset_px_of(self.store, self.layout_scene, id);
         effect_node.paint_outset_px = outline_outset_px_of(style)
             .max(ring_outset)
             .saturating_add(filters.outset_px());
         effect_node.effective_hidden = effective_hidden;
-        PropertyTrees::set_filter_slot(filter_slots, free_filter_slots, effect_node, filters);
+        PropertyTrees::set_filter_slot(&mut props.filter_slots, &mut props.free_filter_slots, effect_node, filters);
+        PropertyTrees::set_mask_slot(&mut props.mask_slots, &mut props.free_mask_slots, effect_node, mask_image);
         effective_tf
     }
 

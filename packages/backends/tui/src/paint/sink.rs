@@ -9,6 +9,7 @@ use nativeview_compositor::{CompositorScene, LocalPaintOp, ReplaySink};
 use nativeview_engine::{InteractionTracker, LayoutRect};
 use nativeview_store::NodeStore;
 use nativeview_tables::shape::BoxShape;
+use nativeview_tables::tables::{BlendMode, MaskImage};
 use nativeview_tables::transform::affine_concat;
 
 use crate::cell::{CellAttrs, CellGrid};
@@ -24,6 +25,7 @@ use super::helpers::{
     clamp_rounded_clip, fill_cell_rect, first_fill_color, paint_backdrop_cells, paint_plugin_op,
     paint_scrollbar_thumb_cells, paint_snapped_caret, snap_clip_rect, transform_world_rect,
 };
+use super::mask::TuiEffectStack;
 use super::text::{nudge_clipped_text_rows, paint_paragraph, paint_plain_text_snapped};
 
 const STACK_CAP: usize = 64;
@@ -46,6 +48,7 @@ pub struct CellReplaySink<'a> {
     opacity_len: usize,
     opacity_overflow: usize,
     effective_opacity: f32,
+    effects: TuiEffectStack,
     transform_stack: [[f32; 6]; STACK_CAP],
     transform_len: usize,
     transform_overflow: usize,
@@ -133,6 +136,7 @@ impl<'a> CellReplaySink<'a> {
             opacity_len: 0,
             opacity_overflow: 0,
             effective_opacity: 1.0,
+            effects: TuiEffectStack::new(),
             transform_stack: [[1.0, 0.0, 0.0, 1.0, 0.0, 0.0]; STACK_CAP],
             transform_len: 0,
             transform_overflow: 0,
@@ -245,10 +249,12 @@ impl<'a> CellReplaySink<'a> {
         }
         let rounded_slice: &[Option<(LayoutRect, f32)>] =
             if self.rounded_clip_count > 0 { &self.rounded_clip_stack[..self.clip_len] } else { &[] };
-        if let Some((tx0, ty0, tx1, ty1)) = paint_thin_bar_or_dot(
-            self.grid, self.metrics, clip, rounded_slice, &self.enclosing_borders,
-            rect, radius, effective, pill_row,
-        ) {
+        if !self.effects.is_active()
+            && let Some((tx0, ty0, tx1, ty1)) = paint_thin_bar_or_dot(
+                self.grid, self.metrics, clip, rounded_slice, &self.enclosing_borders,
+                rect, radius, effective, pill_row,
+            )
+        {
             if tx0 < tx1 && ty0 < ty1 {
                 self.compact_fills.taint_overlapping(rect, tx0, ty0, tx1, ty1);
             }
@@ -262,9 +268,11 @@ impl<'a> CellReplaySink<'a> {
             self.grid, self.clip_len, self.clip_overflow, rect, radius,
             self.metrics, y0, y1, sx, sy, ex, ey,
         );
-        let rounded: &[Option<(LayoutRect, f32)>] =
-            if self.rounded_clip_count > 0 { &self.rounded_clip_stack[..self.clip_len] } else { &[] };
-        fill_cell_rect(self.grid, self.metrics, rounded, rect, radius, effective, sx, sy, ex, ey);
+        if self.effects.is_active() {
+            self.effects.fill_cell_rect(self.grid, self.metrics, rounded_slice, rect, radius, effective, sx, sy, ex, ey);
+        } else {
+            fill_cell_rect(self.grid, self.metrics, rounded_slice, rect, radius, effective, sx, sy, ex, ey);
+        }
     }
 
     fn stroke_world_rect(
@@ -397,6 +405,14 @@ impl ReplaySink for CellReplaySink<'_> {
             self.effective_opacity = self.opacity_stack[self.opacity_len];
         }
     }
+
+    fn push_blend_mode(&mut self, mode: BlendMode) { self.effects.push_blend_mode(mode); }
+    fn pop_blend_mode(&mut self) { self.effects.pop_blend_mode(); }
+    fn push_mask_image(&mut self, rect: LayoutRect, mask: &MaskImage) {
+        let world = self.world_rect(rect, 0.0, 0.0);
+        self.effects.push_mask_image(world, mask);
+    }
+    fn pop_mask_image(&mut self) { self.effects.pop_mask_image(); }
 
     fn push_transform(&mut self, matrix: [f32; 6]) {
         if self.transform_len < STACK_CAP {
@@ -610,13 +626,7 @@ impl ReplaySink for CellReplaySink<'_> {
     fn paint_scrollbar_thumb(&mut self, rect: LayoutRect, _radius: f32, color: ColorRgba) {
         let world = self.world_rect(rect, 0.0, 0.0);
         if let Some((tx0, ty0, tx1, ty1)) = paint_scrollbar_thumb_cells(
-            self.grid,
-            self.metrics,
-            self.effective_opacity,
-            self.active_clip(),
-            self.active_border(),
-            world,
-            color,
+            self.grid, self.metrics, self.effective_opacity, self.active_clip(), self.active_border(), world, color,
         ) {
             self.compact_fills.taint_overlapping(world, tx0, ty0, tx1, ty1);
         }
@@ -626,14 +636,6 @@ impl ReplaySink for CellReplaySink<'_> {
         self.enclosing_borders.clear();
         self.compact_fills.clear();
         let world = self.world_rect(rect, 0.0, 0.0);
-        let clip = self.active_clip();
-        paint_backdrop_cells(
-            self.grid,
-            self.metrics,
-            self.effective_opacity,
-            clip,
-            world,
-            color,
-        );
+        paint_backdrop_cells(self.grid, self.metrics, self.effective_opacity, self.active_clip(), world, color);
     }
 }

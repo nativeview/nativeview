@@ -4,10 +4,12 @@
 
 use nativeview_engine::LayoutRect;
 use nativeview_tables::BoxShape;
-use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents};
+use nativeview_tables::tables::{BlendMode, CornerCurve, FadingEdgeExtents, MaskImage};
 use skia_safe::canvas::SaveLayerRec;
 use skia_safe::{Canvas, M44, Matrix, Paint, Rect};
 
+use crate::gpu::skia::graphics::GradientScratch;
+use crate::gpu::skia::mask::{blend_mode_layer_paint, draw_mask_image, MaskSlotPool};
 use crate::gpu::skia::shapes::{apply_box_shape_clip, apply_clip_curved, draw_fading_edge_mask};
 
 const INLINE_SCOPE_DEPTH: usize = 64;
@@ -24,6 +26,10 @@ pub(crate) enum DeferredScope {
     FadingEdge(LayoutRect, FadingEdgeExtents),
     /// `filter` group: index into the filter layer paints.
     Filter(u32),
+    /// `mix-blend-mode` group: composites the node subtree with the given CSS blend mode.
+    BlendMode(BlendMode),
+    /// `mask-image` group: `(world_rect, index into MaskSlotPool)`.
+    MaskImage(LayoutRect, u32),
 }
 
 pub(crate) struct ScopeStack {
@@ -51,6 +57,18 @@ impl ScopeStack {
             shapes_overflow: Vec::new(),
             filters: Vec::new(),
         }
+    }
+
+    /// Pushes a [`DeferredScope::MaskImage`] storing `mask` into `pool` with zero warm allocs.
+    #[inline]
+    pub(crate) fn push_mask_image(
+        &mut self,
+        rect: LayoutRect,
+        mask: &MaskImage,
+        pool: &mut MaskSlotPool,
+    ) {
+        let idx = pool.push(mask);
+        self.push(DeferredScope::MaskImage(rect, idx));
     }
 
     /// Pushes a [`DeferredScope::Filter`] grouping everything until its pop under `paint`'s
@@ -165,6 +183,23 @@ impl ScopeStack {
                 DeferredScope::Filter(idx) => {
                     canvas.save_layer(&SaveLayerRec::default().paint(&self.filters[idx as usize]));
                 }
+                DeferredScope::BlendMode(mode) => {
+                    if mode.is_normal() {
+                        canvas.save();
+                    } else {
+                        let paint = blend_mode_layer_paint(mode);
+                        canvas.save_layer(&SaveLayerRec::default().paint(&paint));
+                    }
+                }
+                DeferredScope::MaskImage(rect, _) => {
+                    let b = Rect::from_xywh(
+                        rect.x,
+                        rect.y,
+                        rect.width.max(0.0),
+                        rect.height.max(0.0),
+                    );
+                    canvas.save_layer(&SaveLayerRec::default().bounds(&b));
+                }
             }
             self.flushed += 1;
         }
@@ -196,7 +231,13 @@ impl ScopeStack {
             return None;
         };
         for i in first..self.len {
-            if matches!(self.get(i), DeferredScope::FadingEdge(_, _) | DeferredScope::Filter(_)) {
+            if matches!(
+                self.get(i),
+                DeferredScope::FadingEdge(_, _)
+                    | DeferredScope::Filter(_)
+                    | DeferredScope::BlendMode(_)
+                    | DeferredScope::MaskImage(_, _)
+            ) {
                 self.flush_to_canvas(canvas);
                 return None;
             }
@@ -227,14 +268,23 @@ impl ScopeStack {
                 DeferredScope::ShapeClip(rect, shape_idx, inset_px) => {
                     apply_box_shape_clip(canvas, rect, self.shape(shape_idx), inset_px);
                 }
-                DeferredScope::FadingEdge(_, _) | DeferredScope::Filter(_) => {}
+                DeferredScope::FadingEdge(_, _)
+                | DeferredScope::Filter(_)
+                | DeferredScope::BlendMode(_)
+                | DeferredScope::MaskImage(_, _) => {}
             }
         }
         Some((alpha.clamp(0.0, 1.0), saved))
     }
 
     #[inline]
-    pub(crate) fn pop(&mut self, canvas: &Canvas, mask_paint: &mut Paint) {
+    pub(crate) fn pop(
+        &mut self,
+        canvas: &Canvas,
+        mask_paint: &mut Paint,
+        grad_scratch: &mut GradientScratch,
+        masks: &mut MaskSlotPool,
+    ) {
         if self.len == 0 {
             return;
         }
@@ -249,12 +299,24 @@ impl ScopeStack {
         if matches!(popped, DeferredScope::Filter(_)) {
             self.filters.pop();
         }
-        if self.flushed > self.len {
-            if let DeferredScope::FadingEdge(rect, edges) = popped {
-                draw_fading_edge_mask(canvas, rect, edges, mask_paint);
+        let was_flushed = self.flushed > self.len;
+        if was_flushed {
+            match popped {
+                DeferredScope::FadingEdge(rect, edges) => {
+                    draw_fading_edge_mask(canvas, rect, edges, mask_paint);
+                }
+                DeferredScope::MaskImage(rect, idx) => {
+                    if let Some(mask) = masks.get(idx) {
+                        draw_mask_image(canvas, rect, mask, mask_paint, grad_scratch);
+                    }
+                }
+                _ => {}
             }
             canvas.restore();
             self.flushed = self.len;
+        }
+        if matches!(popped, DeferredScope::MaskImage(..)) {
+            masks.pop();
         }
     }
 }
