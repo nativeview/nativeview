@@ -1,16 +1,18 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-vault`
 
-Cross-platform authenticated encryption, OS keychain master-key storage (via `nativeview-secure-store`), passphrase-wrapped portable transfer bundles, and checksummed recovery keys for NativeView applications.
+[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Capabilities
+Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
 
-- **Keychain-backed master key (`KeychainVault<S>`)**: generates a 256-bit `MasterKey` via `getrandom` on first launch and persists it through any `SecureStoreBackend` (`NativeSecureStore` on macOS/iOS/Windows/Linux/Android, `MemorySecureStore` in tests).
-- **Domain-separated AEAD envelopes (`seal` / `open`)**: derives per-domain subkeys with HKDF-SHA256 and encrypts payloads with XChaCha20-Poly1305 (24-byte random nonce, authenticated versioned header + caller AAD).
-- **Portable device-to-device transfer (`seal_portable` / `open_portable`, `export_key_bundle` / `import_key_bundle`)**: derives an Argon2id wrapping key from a user passphrase with random 16-byte salt and bounds-checked header parameters so encrypted vault files can move safely across operating systems.
-- **Recovery key backup (`MasterKey::to_recovery_key` / `MasterKey::from_recovery_key`)**: Crockford Base32 encoding of the 256-bit master key with a 16-bit SHA-256 checksum for paper/password-manager backup and zero-knowledge file sync across devices.
+[Module Docs](https://nativeview.org/docs/modules/vault) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/vault)
 
-## Verification
+Cross-platform AEAD encrypted vault, OS keychain master-key storage (via
+`nativeview_secure_store::SecureStoreBackend`), Argon2id portable transfer bundles, and
+checksummed recovery keys.
 
-```sh
-cargo test -p nativeview-vault
-```
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

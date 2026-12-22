@@ -371,7 +371,8 @@ mod tests {
         assert!(repo_docs.len() >= 5, "docs/*.md not found under {}", root.display());
         let mut docs = repo_docs.clone();
         let mut dirs = vec![root.join("docs/content")];
-        dirs.extend(read_dir(&root.join("packages/modules")).map(|module| module.join("docs")));
+        let crates = nativeview_mdx::colocated_crates(&root).expect("colocated docs crates");
+        dirs.extend(crates.iter().filter(|c| c.has_docs).map(|c| root.join(c.docs_rel())));
         while let Some(dir) = dirs.pop() {
             for path in read_dir(&dir) {
                 if path.is_dir() {

@@ -10144,6 +10144,7 @@ dependencies = [
  "nativeview-host-conformance",
  "nativeview-image",
  "nativeview-layout",
+ "nativeview-mdx",
  "nativeview-progress-schema",
  "nativeview-reactive",
  "nativeview-runtime",

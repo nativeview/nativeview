@@ -8,7 +8,7 @@
 
 Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-router) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/router)
+[Docs](https://nativeview.org/docs/modules/router) · [API Reference](https://docs.rs/nativeview-router) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/router)
 
 Type-safe stack, tab, modal, and deep-link router for Native View Engine.
 

@@ -8,7 +8,7 @@
 
 Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-i18n) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/i18n)
+[Docs](https://nativeview.org/docs/modules/i18n) · [API Reference](https://docs.rs/nativeview-i18n) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/i18n)
 
 Platform-first, `wasm32`-ready CLDR internationalization and localization for Native View Engine.
 

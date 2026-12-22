@@ -1,5 +1,6 @@
-//! `[INV:langtabs-complete]`: every module with `packages/modules/<cap>/src/spec.rs` must ship a
-//! `packages/modules/<cap>/docs/getting-started.mdx` page containing a `<LangTabs>` block covering
+//! `[INV:langtabs-complete]`: every workspace spec crate (`[package.metadata.nativeview] spec`,
+//! under `packages/modules/` or `packages/framework/`) must ship a `<crate>/docs/getting-started.mdx`
+//! page containing a `<LangTabs>` block covering
 //! all 6 SDK languages (`rust`, `swift`, `kotlin`, `dart`, `cpp`, `typescript`), ratcheted via the
 //! shrinking allowlist in `docs/langtabs-allowlist.txt`.
 
@@ -12,8 +13,7 @@ use nativeview_mdx::{
 
 use crate::{RepoIndex, Violation};
 
-/// Minimum number of spec modules under `packages/modules/*/src/spec.rs` so this guard can never
-/// silently go vacuous.
+/// Minimum number of workspace spec crates so this guard can never silently go vacuous.
 const MIN_EXPECTED_SPEC_MODULES: usize = 15;
 
 /// Shrinking allowlist for `[INV:spec-docs-language-neutral]` listing pre-existing spec modules

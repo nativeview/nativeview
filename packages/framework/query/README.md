@@ -8,7 +8,7 @@
 
 Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-query) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/query)
+[Docs](https://nativeview.org/docs/modules/query) · [API Reference](https://docs.rs/nativeview-query) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/query)
 
 Runtime-agnostic, sans-I/O data-oriented query & mutation cache with `Tag64` invalidation,
 in-flight deduplication, rebaseable optimistic layers, and `NV0Q` v2 streaming SSR hydration.

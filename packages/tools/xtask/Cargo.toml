@@ -32,6 +32,7 @@ nativeview-reactive = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-view = { workspace = true }
 nativeview-codegen = { workspace = true }
+nativeview-mdx = { workspace = true }
 nativeview-abi-codegen = { path = "../abi-codegen" }
 nativeview-cli = { path = "../cli" }
 nativeview-backend-headless = { workspace = true }

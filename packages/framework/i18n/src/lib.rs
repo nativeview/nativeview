@@ -154,4 +154,6 @@ pub use pseudo::{
 mod mdx_doctests {
     #[doc = include_str!("../docs/getting-started.mdx")]
     pub struct GettingStartedMdx;
+    #[doc = include_str!("../docs/index.mdx")]
+    pub struct IndexMdx;
 }

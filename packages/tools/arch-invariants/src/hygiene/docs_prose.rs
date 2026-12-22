@@ -1,5 +1,6 @@
-//! [INV:honest-user-docs]: user-facing documentation (`README.md`, `docs/content/`,
-//! `packages/modules/*/docs/`, and `packages/modules/*/README.md`) describes real APIs,
+//! [INV:honest-user-docs]: user-facing documentation (`README.md`, `docs/content/`, and
+//! `<root>/*/docs/` plus `<root>/*/README.md` for every [`nativeview_mdx::COLOCATED_DOCS_ROOTS`]
+//! root) describes real APIs,
 //! behavior, and measured numbers rather than promotional adjectives, L0–L4 marketing badges,
 //! or internal FFI hex IDs.
 
@@ -41,25 +42,25 @@ fn is_user_facing_doc(rel: &str) -> bool {
 }
 
 fn is_module_doc_or_readme(rel: &str) -> bool {
-    let Some(rest) = rel.strip_prefix("packages/modules/") else {
+    let Some(tail) = colocated_crate_tail(rel) else {
         return false;
     };
-    if let Some((_, tail)) = rest.split_once('/') {
-        if tail == "README.md" {
-            return true;
-        }
-        if tail.starts_with("docs/")
-            && (tail.ends_with(".md") || tail.ends_with(".mdx") || tail.ends_with("_meta.toml"))
-        {
-            return true;
-        }
-    }
-    false
+    tail == "README.md"
+        || (tail.starts_with("docs/")
+            && (tail.ends_with(".md") || tail.ends_with(".mdx") || tail.ends_with("_meta.toml")))
+}
+
+/// Path below `<root>/<crate>/` when `rel` sits in a colocated docs crate.
+fn colocated_crate_tail(rel: &str) -> Option<&str> {
+    nativeview_mdx::COLOCATED_DOCS_ROOTS.iter().find_map(|root| {
+        let rest = rel.strip_prefix(root)?.strip_prefix('/')?;
+        rest.split_once('/').map(|(_, tail)| tail)
+    })
 }
 
 fn is_module_docs_tree(rel: &str) -> bool {
     rel.starts_with("docs/content/modules/")
-        || (rel.starts_with("packages/modules/") && rel.contains("/docs/"))
+        || colocated_crate_tail(rel).is_some_and(|tail| tail.starts_with("docs/"))
 }
 
 pub fn check_user_facing_docs_honesty(idx: &RepoIndex) -> Vec<Violation> {
@@ -128,5 +129,30 @@ mod tests {
         assert!(MODULE_L_GRADE_BADGE.is_match(r#"camera = { title = "Camera", badge = "L4" }"#));
         assert!(!MODULE_L_GRADE_BADGE.is_match(r#"badge: "v0.1""#));
         assert!(INTERNAL_HEX_SERVICE_ID.is_match("(`NV_MOD_CAMERA_SERVICE_ID = 0x0019`)"));
+    }
+
+    #[test]
+    fn classifies_colocated_crate_docs_across_every_root() {
+        for rel in [
+            "packages/modules/camera/README.md",
+            "packages/modules/camera/docs/index.mdx",
+            "packages/modules/camera/docs/_meta.toml",
+            "packages/framework/i18n/README.md",
+            "packages/framework/i18n/docs/getting-started.mdx",
+        ] {
+            assert!(is_user_facing_doc(rel), "{rel} must be user-facing");
+        }
+        assert!(is_module_docs_tree("packages/framework/vault/docs/index.mdx"));
+        assert!(is_module_docs_tree("docs/content/modules/_meta.toml"));
+        for rel in [
+            "packages/framework/i18n/src/lib.rs",
+            "packages/framework/README.md",
+            "packages/modules-extra/camera/README.md",
+            "packages/core/abi/README.md",
+            "packages/framework/i18n/docs/notes.txt",
+        ] {
+            assert!(!is_user_facing_doc(rel), "{rel} must not be user-facing");
+        }
+        assert!(!is_module_docs_tree("packages/framework/i18n/README.md"));
     }
 }

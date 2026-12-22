@@ -128,8 +128,8 @@ pub use highlight::{
 pub use include::{ExpandedIncludes, expand_code_includes};
 pub use inline::{inline_plain_text, is_safe_url, parse_inlines};
 pub use nav::{
-    MetaEntry, NavLink, NavNode, NavTree, PrevNext, SiteSource, build_navigation, parse_meta_toml,
-    route_from_source_path,
+    COLOCATED_DOCS_ROOTS, ColocatedCrate, MetaEntry, NavLink, NavNode, NavTree, PrevNext,
+    SiteSource, build_navigation, colocated_crates, parse_meta_toml, route_from_source_path,
 };
 pub use parser::{ParsedBody, parse_markdown_body, parse_markdown_body_with_highlighter};
 pub use search::{
@@ -495,4 +495,6 @@ pub fn compile_site_with_validation(
 mod mdx_doctests {
     #[doc = include_str!("../docs/getting-started.mdx")]
     pub struct GettingStartedMdx;
+    #[doc = include_str!("../docs/index.mdx")]
+    pub struct IndexMdx;
 }

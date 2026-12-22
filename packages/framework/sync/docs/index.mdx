@@ -1,0 +1,63 @@
+---
+title: "Sync"
+description: "Sans-I/O multiplayer room and CRDT state engine with LWW registers, ordered lists, counters, bounded ephemeral presence, binary wire codecs, and optimistic rollback."
+order: 0
+---
+
+# Sync (`nativeview-sync`)
+
+`nativeview-sync` is a transport-agnostic, offline-first CRDT state and multiplayer room engine combining convergent documents (`SyncDoc`) with bounded ephemeral presence (`PresenceTable`) over binary wire frames.
+
+Because the crate has no async runtime, browser, or UI dependencies, the same protocol and state machines run on desktop and mobile clients, WebAssembly browsers, edge hosts, and authoritative servers. Use it for collaborative documents, shared state rooms, live cursors and presence indicators, or server-driven UI synchronization.
+
+## Quickstart
+
+Add `nativeview-sync` to your `Cargo.toml`, create an in-memory `MemorySyncHub` with two `SyncClient` peers, write a Last-Write-Wins register, and pump frames until both peers converge:
+
+```rust
+use nativeview_sync::{
+    MemorySyncHub, PeerId, RoomConfig, RoomId, SyncClient, SyncKey,
+};
+
+fn main() {
+    const TITLE: SyncKey<String> = SyncKey::of("doc.title");
+
+    let room_id = RoomId::of("design-review");
+    let mut hub = MemorySyncHub::new(RoomConfig::new(room_id));
+
+    let alice = hub.add_client(SyncClient::new(room_id, PeerId::new(1)));
+    let bob = hub.add_client(SyncClient::new(room_id, PeerId::new(2)));
+    hub.pump_until_idle(1_000, 8).unwrap();
+
+    hub.client_mut(alice)
+        .unwrap()
+        .set_lww(TITLE.state_key(), &"Launch Plan".to_owned(), 1_010)
+        .unwrap();
+    hub.pump_until_idle(1_020, 8).unwrap();
+
+    let bob_title = hub.client(bob).unwrap().doc().read_lww_str(TITLE.state_key());
+    assert_eq!(bob_title, Some("Launch Plan"));
+}
+```
+
+## Capabilities
+
+- **Convergent CRDT documents (`SyncDoc`)**: stores Last-Write-Wins registers, RGA ordered lists, OR-Sets, and PN/G-Counters with dirty-slot draining and snapshot export.
+- **Typed keys & compact values (`RoomId`, `StateKey`, `SyncKey`, `SyncListKey`, `SyncCounterKey`, `SyncValue`, `CborSync`)**: binds application state keys to primitive or bounded-CBOR encodings.
+- **Bounded ephemeral presence (`PresenceTable`, `PresenceThrottler`, `PeerPresence`, `PeerCursor`, `PeerMeta`)**: packs live cursor coordinates and peer metadata into MTU-bounded frames with steady-state zero allocations.
+- **Room & client state machines (`Room`, `RoomConfig`, `SyncClient`, `RoomHandle`)**: enforces room policies, authority modes, HLC drift bounds, local-first optimistic mutations, and rollback on server rejection.
+- **Binary wire codecs & fault-injection testing (`SyncFrame`, `PresenceFrame`, `ManualSyncClock`, `MemorySyncHub`, `NetworkFaults`)**: frames state and presence traffic for reliable streams or QUIC datagrams and tests convergence under simulated packet drops and partitions.
+
+## Languages
+
+`nativeview-sync` is callable from Rust, Swift, Kotlin, Dart, C++, and TypeScript via the generated `SyncClient`. See [Getting Started](/modules/sync/getting-started) for installation instructions, push events (`docChanged`, `presenceChanged`, `outboundReady`), and per-language examples.
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/sync/getting-started"
+    description="Install NativeView Sync in Rust, Swift, Kotlin, Dart, C++, or TypeScript, mutate CRDT registers and counters, track presence, and wire push events."
+  />
+</Cards>

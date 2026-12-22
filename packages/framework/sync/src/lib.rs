@@ -159,3 +159,10 @@ pub use wire::{
     PRESENCE_SINGLE_UPDATE_BUF_LEN, SYNC_FLAGS_KNOWN_MASK, SYNC_FLAG_AUTHORITATIVE_OVERRIDE,
     SYNC_FLAG_FULL_SNAPSHOT, SYNC_FRAME_HEADER_LEN, SYNC_FRAME_VERSION,
 };
+
+#[cfg(doctest)]
+#[allow(rustdoc::invalid_codeblock_attributes)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    pub struct IndexMdx;
+}

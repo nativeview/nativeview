@@ -153,3 +153,10 @@ pub use types::{
     Clock, FetchTicket, ManualClock, MutationId, QueryClientConfig, QueryHandle, QueryMode,
     QueryOptions, QuerySnapshot, Shared,
 };
+
+#[cfg(doctest)]
+#[allow(rustdoc::invalid_codeblock_attributes)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    pub struct IndexMdx;
+}

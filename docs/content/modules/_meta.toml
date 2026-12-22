@@ -48,6 +48,15 @@ storage = { title = "Storage" }
 secure-store = { title = "Secure Store" }
 assets = { title = "Assets" }
 document-extract = { title = "Document Extract" }
+query = { title = "Query Cache" }
+sync = { title = "Sync (CRDT)" }
+vault = { title = "Vault" }
+
+sep_app = { type = "separator", title = "App Logic & Content" }
+router = { title = "Router" }
+i18n = { title = "I18n" }
+mdx = { title = "MDX & Markdown" }
+math = { title = "Math" }
 
 sep_layout = { type = "separator", title = "Layout & Motion" }
 layout-yoga = { title = "Yoga Layout Engine" }

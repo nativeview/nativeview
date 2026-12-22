@@ -19,7 +19,7 @@ const MODULES_ROUTE_PREFIX: &str = "/modules/";
 /// One module card in the directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModuleEntry {
-    /// Directory name under `packages/modules/` (e.g. `"media-picker"`).
+    /// Directory name under a colocated docs root (e.g. `"media-picker"`, `"i18n"`).
     pub slug: String,
     /// Sidebar title (e.g. `"Media Picker"`).
     pub title: String,
@@ -67,8 +67,8 @@ impl ModuleCatalog {
     }
 
     /// Walks the `modules` nav folder: each separator opens a category; each module folder
-    /// (`packages/modules/<slug>/docs/`) or single `/modules/<slug>` page becomes a module of the
-    /// latest category.
+    /// (`<root>/<slug>/docs/` of [`nativeview_mdx::COLOCATED_DOCS_ROOTS`]) or single
+    /// `/modules/<slug>` page becomes a module of the latest category.
     pub fn from_site(site: &CompiledSite) -> Self {
         let mut catalog = Self::default();
         let Some(children) = find_folder(&site.nav.items, MODULES_SLUG) else {
@@ -161,26 +161,26 @@ mod tests {
 
     #[test]
     fn covers_every_documented_module_exactly_once() {
-        let modules_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/modules");
-        let on_disk: BTreeSet<String> = std::fs::read_dir(&modules_root)
-            .expect("read packages/modules")
-            .filter_map(Result::ok)
-            .filter(|e| e.path().join("docs/index.mdx").is_file())
-            .filter_map(|e| e.file_name().to_str().map(str::to_owned))
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let on_disk: BTreeSet<String> = nativeview_mdx::colocated_crates(&repo_root)
+            .expect("colocated docs crates")
+            .into_iter()
+            .filter(|c| repo_root.join(c.docs_rel()).join("index.mdx").is_file())
+            .map(|c| c.slug)
             .collect();
         let c = catalog();
         let listed: BTreeSet<String> = c.modules.iter().map(|m| m.slug.clone()).collect();
         assert_eq!(listed.len(), c.modules.len(), "duplicate module in catalog");
         assert_eq!(
             listed, on_disk,
-            "every packages/modules/*/docs module must sit under a separator in docs/content/modules/_meta.toml"
+            "every colocated `<root>/<slug>/docs/index.mdx` must sit under a separator in docs/content/modules/_meta.toml"
         );
     }
 
     #[test]
     fn categories_follow_sidebar_separators_and_entries_carry_metadata() {
         let c = catalog();
-        assert_eq!(c.categories.len(), 6, "categories: {:?}", c.categories);
+        assert_eq!(c.categories.len(), 7, "categories: {:?}", c.categories);
         for m in &c.modules {
             assert!(!m.title.is_empty(), "{} has no title", m.slug);
             assert!(
@@ -197,6 +197,9 @@ mod tests {
         assert_eq!(camera.content_route(), "/modules/camera");
         let button = &c.modules[index_of(&c, "button")];
         assert_eq!(button.category, 0, "UI controls come first in the sidebar");
+        let i18n = &c.modules[index_of(&c, "i18n")];
+        assert_eq!(i18n.crate_name, "nativeview-i18n");
+        assert_eq!(c.categories[i18n.category], "App Logic & Content");
         for slug in [
             "accessibility",
             "inspector",

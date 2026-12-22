@@ -8,7 +8,7 @@
 
 Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-math) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/math)
+[Docs](https://nativeview.org/docs/modules/math) · [API Reference](https://docs.rs/nativeview-math) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/math)
 
 Standalone pure-Rust LaTeX math parser, spoken-text screen-reader generator, TeX box/SVG
 renderer, and declarative NativeView `MathView` component.

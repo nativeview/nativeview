@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Framework SDK crate docs on the docs site (`COLOCATED_DOCS_ROOTS`)
+
+- **One shared docs-root walker (`nativeview_mdx::{COLOCATED_DOCS_ROOTS, colocated_crates}`)**: `packages/modules` and `packages/framework` crate `docs/` folders both mount at `/modules/<slug>/`, and two crates mounting the same slug is an error. Seven hand-rolled `packages/modules` walkers now use it: the docs-site build script, `nativeview-docs-site check` (page loading and `[INV:langtabs-complete]`), the `nv docs dev` watcher, the repo-path link test, the module directory test, `cargo xtask docs sync` README doc links, and `[INV:honest-user-docs]`. The `i18n`, `math`, `mdx`, `query`, `router`, `sync`, and `vault` SDK pages (6-language `<LangTabs>`) are now published, searchable, and editable from the site.
+- **Navigation & directory**: new `App Logic & Content` sidebar category (`router`, `i18n`, `mdx`, `math`); `query`, `sync`, and `vault` join `Data & Storage`. Each crate gained an `index.mdx` overview page (Rust quickstart compiled as a doctest through `mdx_doctests`) so it appears in the module directory; the SDK category table links all seven.
+- **Docs accuracy**: the Language SDKs page now states the `0.1.0-rc.1` registry state instead of "not yet published"; `[INV:langtabs-complete]` docs describe its real scope (every spec crate from Cargo metadata, including framework crates).
+
 ## Live-only docs demos (removed demo screenshot capture & platform switcher)
 
 - **Capture pipeline & CI removal (`.github/workflows/docs.yml`, `scripts/`, `examples/nativeview-docs-site/`)**: removed the multi-OS `capture-demos` CI matrix, `demo_screenshot_run_id` dispatch input, `--demos-dir` flag, the demo screenshot capture harness scripts, `StageCaptureApp`, and the `nativeview-docs-site-stage-cdylib` workspace crate.

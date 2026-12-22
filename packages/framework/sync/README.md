@@ -8,7 +8,7 @@
 
 Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-sync) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/sync)
+[Docs](https://nativeview.org/docs/modules/sync) · [API Reference](https://docs.rs/nativeview-sync) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/sync)
 
 Sans-I/O unified Server-Driven UI (SDUI) and multiplayer room engine for
 Native View Engine.

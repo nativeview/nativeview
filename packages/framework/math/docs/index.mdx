@@ -1,0 +1,63 @@
+---
+title: "Math"
+description: "Pure-Rust LaTeX math parser, TeX box layout and vector SVG renderer, spoken screen-reader text generator, and declarative MathView component."
+order: 0
+---
+
+# Math (`nativeview-math`)
+
+`nativeview-math` parses LaTeX mathematical expressions into a typed AST with syntax diagnostics, lays out TeX boxes into self-contained XML-escaped vector SVGs with baseline metrics, generates natural spoken English for screen readers, and includes a declarative `MathView` component for NativeView surfaces.
+
+Use it when displaying equations in documentation, notebooks, scientific tools, educational apps, or chat interfaces without embedding a WebView or JavaScript runtime. Disabling the default `view` feature leaves a standalone pure-Rust parser, speech generator, layout engine, and SVG renderer that compiles cleanly to WebAssembly.
+
+## Quickstart
+
+Add `nativeview-math` to your `Cargo.toml`, parse a LaTeX expression, generate screen-reader speech, and render a vector SVG:
+
+```rust
+use nativeview_math::{
+    MathDisplayMode, MathSvgConfig, math_to_spoken_text, parse_math, render_math_svg,
+};
+
+fn main() {
+    let parsed = parse_math(r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}");
+    assert!(parsed.diagnostics.is_empty());
+
+    let spoken = math_to_spoken_text(&parsed.ast);
+    assert!(spoken.contains("square root of"));
+    assert!(spoken.contains("plus or minus"));
+
+    let rendered = render_math_svg(
+        &parsed.ast,
+        &MathSvgConfig {
+            display: MathDisplayMode::Display,
+            font_size: 20.0,
+            ..MathSvgConfig::default()
+        },
+    );
+    assert!(rendered.svg.starts_with("<svg "));
+    assert!(rendered.width > 0.0 && rendered.height > 0.0);
+}
+```
+
+## Capabilities
+
+- **Bounded LaTeX parser & diagnostics (`parse_math`, `MathNode`, `ParseResult`, `MathDiagnostic`)**: parses fractions, radicals, scripts, matrices, accents, limits, Greek/calculus/logic/set symbols, and safe color tokens with depth limits (`MAX_MATH_DEPTH`) and graceful error recovery.
+- **Screen-reader speech (`math_to_spoken_text`, `tex_to_spoken_text`, `math_to_spoken_text_into`)**: produces natural spoken English descriptions for VoiceOver, TalkBack, NVDA, Orca, and Web ARIA.
+- **TeX box layout & vector SVG (`layout_math`, `MathBox`, `render_math_svg`, `tex_to_svg`, `MathSvgConfig`)**: computes deterministic 2D box geometry with baseline metrics and emits XML-escaped inline or display SVGs.
+- **Declarative NativeView UI (`MathView`, `MathViewProps`, `math_view`)**: renders equations inside `view!` surfaces with accessible `AriaRole::Image` spoken labels when the default `view` feature is enabled.
+- **Pure-Rust & `wasm32` ready**: zero unsafe code in the math engine and optional `default-features = false` for headless or WebAssembly usage without UI dependencies.
+
+## Languages
+
+`nativeview-math` is callable from Rust, Swift, Kotlin, Dart, C++, and TypeScript via the generated `MathClient`. See [Getting Started](/modules/math/getting-started) for installation instructions, module loading, and per-language examples.
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/math/getting-started"
+    description="Install NativeView Math in Rust, Swift, Kotlin, Dart, C++, or TypeScript, render LaTeX to vector SVG, and generate spoken screen-reader text."
+  />
+</Cards>

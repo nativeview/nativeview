@@ -191,8 +191,9 @@ pub fn discover_publishable_crates(workspace_root: &Path) -> Result<Vec<CrateDoc
             continue;
         };
         let is_publishable = pkg.get("publish").and_then(toml::Value::as_bool) != Some(false);
-        let module_docs_slug = rel_dir
-            .strip_prefix("packages/modules/")
+        let module_docs_slug = nativeview_mdx::COLOCATED_DOCS_ROOTS
+            .iter()
+            .find_map(|root| rel_dir.strip_prefix(root)?.strip_prefix('/'))
             .filter(|rest| !rest.contains('/'))
             .filter(|_| workspace_root.join(rel_dir).join("docs/index.mdx").exists())
             .map(str::to_owned);

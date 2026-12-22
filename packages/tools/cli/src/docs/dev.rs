@@ -161,18 +161,17 @@ fn watch_and_rebuild(
         eprintln!("[docs dev] warning: watch failed: {err}");
         return;
     }
-    if let Some(modules_root) = content_dir
+    if let Some(repo_root) = content_dir
         .canonicalize()
         .ok()
-        .and_then(|p| p.parent().and_then(Path::parent).map(|r| r.join("packages/modules")))
-        .filter(|p| p.is_dir())
-        && let Ok(entries) = fs::read_dir(&modules_root)
+        .and_then(|p| p.parent().and_then(Path::parent).map(Path::to_path_buf))
     {
-        for entry in entries.flatten() {
-            let docs_dir = entry.path().join("docs");
-            if docs_dir.is_dir() {
-                let _ = watcher.watch(&docs_dir, RecursiveMode::Recursive);
-            }
+        let crates = nativeview_mdx::colocated_crates(&repo_root).unwrap_or_else(|err| {
+            eprintln!("[docs dev] warning: {err}");
+            Vec::new()
+        });
+        for krate in crates.iter().filter(|c| c.has_docs) {
+            let _ = watcher.watch(&repo_root.join(krate.docs_rel()), RecursiveMode::Recursive);
         }
     }
 

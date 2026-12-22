@@ -1,4 +1,5 @@
-//! Build script that embeds `docs/content/`, `docs/progress.json`, `docs/progress-history.jsonl`,
+//! Build script that embeds `docs/content/`, every colocated crate `docs/` folder under
+//! [`nativeview_mdx::COLOCATED_DOCS_ROOTS`], `docs/progress.json`, `docs/progress-history.jsonl`,
 //! `benchmarks/baseline.json`, and `benchmarks/history.jsonl` into `OUT_DIR` as static Rust
 //! tables (parsed at build time via `nativeview-progress-schema` and `nativeview-bench-schema` so `wasm32`
 //! stays completely free of `serde_json` and runtime filesystem I/O).
@@ -15,7 +16,6 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 const DOCS_CONTENT_DIR: &str = "../../docs/content";
-const MODULES_ROOT_DIR: &str = "../../packages/modules";
 const PROGRESS_JSON: &str = "../../docs/progress.json";
 const PROGRESS_HISTORY: &str = "../../docs/progress-history.jsonl";
 const BENCHMARK_BASELINE: &str = "../../benchmarks/baseline.json";
@@ -35,7 +35,6 @@ fn main() {
     let canonical_repo_root =
         fs::canonicalize(&repo_root).unwrap_or_else(|_| repo_root.clone());
     let content_root = manifest_dir.join(DOCS_CONTENT_DIR);
-    let modules_root = manifest_dir.join(MODULES_ROOT_DIR);
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
 
     println!("cargo:rerun-if-changed={DOCS_CONTENT_DIR}");
@@ -55,7 +54,7 @@ fn main() {
         });
     }
 
-    collect_colocated_module_docs(&modules_root, &mut entries);
+    collect_colocated_module_docs(&repo_root, &mut entries);
     entries.sort_by(|a, b| a.virtual_path.cmp(&b.virtual_path));
 
     let mut compressed_blob = Vec::with_capacity(768 * 1024);
@@ -178,37 +177,22 @@ fn main() {
     );
 }
 
-fn collect_colocated_module_docs(modules_root: &Path, out: &mut Vec<EmbeddedDocEntry>) {
-    let Ok(entries) = fs::read_dir(modules_root) else {
-        return;
-    };
-    let mut dirs: Vec<(String, PathBuf)> = entries
-        .filter_map(|e| e.ok())
-        .filter_map(|e| {
-            let path = e.path();
-            if !path.is_dir() {
-                return None;
-            }
-            let slug = e.file_name().to_str()?.to_owned();
-            if slug.starts_with('.') {
-                return None;
-            }
-            let docs_dir = path.join("docs");
-            docs_dir.is_dir().then_some((slug, docs_dir))
-        })
-        .collect();
-    dirs.sort_by(|a, b| a.0.cmp(&b.0));
-
-    for (slug, docs_dir) in dirs {
-        println!("cargo:rerun-if-changed={MODULES_ROOT_DIR}/{slug}/docs");
+/// Mounts every `<root>/<slug>/docs/` folder of [`nativeview_mdx::colocated_crates`] at
+/// `modules/<slug>/`.
+fn collect_colocated_module_docs(repo_root: &Path, out: &mut Vec<EmbeddedDocEntry>) {
+    let crates = nativeview_mdx::colocated_crates(repo_root).expect("colocated docs crates");
+    for krate in crates.into_iter().filter(|c| c.has_docs) {
+        let repo_docs = krate.docs_rel();
+        let docs_dir = repo_root.join(&repo_docs);
+        println!("cargo:rerun-if-changed=../../{repo_docs}");
         let mut mod_files = Vec::new();
         collect_docs_files(&docs_dir, &docs_dir, &mut mod_files);
         mod_files.sort();
         for rel in mod_files {
             out.push(EmbeddedDocEntry {
-                virtual_path: format!("modules/{slug}/{rel}"),
-                package_rel_path: format!("{MODULES_ROOT_DIR}/{slug}/docs/{rel}"),
-                repo_rel_path: Some(format!("packages/modules/{slug}/docs/{rel}")),
+                virtual_path: format!("modules/{}/{rel}", krate.slug),
+                package_rel_path: format!("../../{repo_docs}/{rel}"),
+                repo_rel_path: Some(format!("{repo_docs}/{rel}")),
                 disk_path: docs_dir.join(&rel),
             });
         }

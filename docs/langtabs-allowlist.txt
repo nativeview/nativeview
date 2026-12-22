@@ -1,7 +1,8 @@
 # Shrinking allowlist for [INV:langtabs-complete].
 #
-# Every module with `packages/modules/<cap>/src/spec.rs` must ship a
-# `packages/modules/<cap>/docs/getting-started.mdx` page containing a `<LangTabs>`
+# Every workspace spec crate (`[package.metadata.nativeview] spec`, under `packages/modules/`
+# or `packages/framework/`) must ship a `<crate>/docs/getting-started.mdx` page containing a
+# `<LangTabs>`
 # block covering all 6 SDK languages (rust, swift, kotlin, dart, cpp, typescript).
 #
 # Rules enforced mechanically by `packages/tools/arch-invariants` and

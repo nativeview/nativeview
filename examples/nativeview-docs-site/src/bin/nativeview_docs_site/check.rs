@@ -12,8 +12,8 @@ use nativeview_docs::{
 use nativeview_mdx::{
     Block, CompileOptions, CompiledPage, CompiledSite, ComponentNode, DiagnosticSeverity, DirectiveBlock,
     DocsDiagnostic, Inline, LANGTABS_ALLOWLIST_PATH, LangTabsCompleteness, PropValue, SiteSource,
-    check_blocks_langtabs_complete, compile_site_with_validation, expand_code_includes,
-    parse_langtabs_allowlist, validate_meta_manifests,
+    check_blocks_langtabs_complete, colocated_crates, compile_site_with_validation,
+    expand_code_includes, parse_langtabs_allowlist, validate_meta_manifests,
 };
 
 /// Complete validation summary returned by [`validate_content_dir`].
@@ -360,37 +360,12 @@ fn merge_colocated_module_docs(
     let Some(repo_root) = content_dir.parent().and_then(Path::parent) else {
         return Ok(());
     };
-    let modules_root = repo_root.join("packages").join("modules");
-    if !modules_root.is_dir() {
-        return Ok(());
-    }
-    let entries = std::fs::read_dir(&modules_root)
-        .map_err(|e| format!("failed to read {}: {e}", modules_root.display()))?;
-    let mut module_docs: Vec<(String, PathBuf)> = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("read_dir entry in {}: {e}", modules_root.display()))?;
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-        let Some(slug) = entry.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-        if slug.starts_with('.') {
-            continue;
-        }
-        let docs_dir = path.join("docs");
-        if docs_dir.is_dir() {
-            module_docs.push((slug, docs_dir));
-        }
-    }
-    module_docs.sort_by(|a, b| a.0.cmp(&b.0));
-
-    for (slug, docs_dir) in module_docs {
+    for krate in colocated_crates(repo_root)?.into_iter().filter(|c| c.has_docs) {
+        let docs_dir = repo_root.join(krate.docs_rel());
         let sub = SiteSource::from_dir(&docs_dir)
             .map_err(|e| format!("failed to read {}: {e}", docs_dir.display()))?;
         for (rel, content) in sub.files {
-            let vpath = format!("modules/{slug}/{rel}");
+            let vpath = format!("modules/{}/{rel}", krate.slug);
             disk_paths.insert(vpath.clone(), docs_dir.join(&rel));
             source.insert(vpath, content);
         }
@@ -398,9 +373,9 @@ fn merge_colocated_module_docs(
     Ok(())
 }
 
-/// Enforces `[INV:langtabs-complete]` inside `nativeview-docs-site check`: every module with
-/// `packages/modules/<cap>/src/spec.rs` must ship a `docs/getting-started.mdx` page containing a
-/// `<LangTabs>` covering all 6 SDK languages, ratcheted by `docs/langtabs-allowlist.txt`.
+/// Enforces `[INV:langtabs-complete]` inside `nativeview-docs-site check`: every colocated crate
+/// with `src/spec.rs` must ship a `docs/getting-started.mdx` page containing a `<LangTabs>`
+/// covering all 6 SDK languages, ratcheted by `docs/langtabs-allowlist.txt`.
 fn validate_spec_modules_langtabs(
     content_dir: &Path,
     site: &CompiledSite,
@@ -409,25 +384,14 @@ fn validate_spec_modules_langtabs(
     let Some(repo_root) = content_dir.parent().and_then(Path::parent) else {
         return;
     };
-    let modules_root = repo_root.join("packages").join("modules");
-    if !modules_root.is_dir() {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(&modules_root) else {
+    let Ok(crates) = colocated_crates(repo_root) else {
         return;
     };
-    let mut spec_modules: BTreeSet<String> = BTreeSet::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_dir() || !path.join("src").join("spec.rs").is_file() {
-            continue;
-        }
-        if let Some(slug) = entry.file_name().to_str()
-            && !slug.starts_with('.')
-        {
-            spec_modules.insert(slug.to_owned());
-        }
-    }
+    let spec_modules: BTreeMap<String, String> = crates
+        .into_iter()
+        .filter(|c| repo_root.join(&c.rel_dir).join("src/spec.rs").is_file())
+        .map(|c| (c.slug, c.rel_dir))
+        .collect();
     if spec_modules.is_empty() {
         return;
     }
@@ -449,26 +413,27 @@ fn validate_spec_modules_langtabs(
     };
 
     for slug in &allowlist {
-        if !spec_modules.contains(slug) {
+        if !spec_modules.contains_key(slug) {
             out.push(DocsDiagnostic {
                 file: LANGTABS_ALLOWLIST_PATH.to_owned(),
                 line: 1,
                 column: 1,
                 message: format!(
-                    "Stale allowlist entry `{slug}`: no `packages/modules/{slug}/src/spec.rs` exists ([INV:langtabs-complete])"
+                    "Stale allowlist entry `{slug}`: no spec crate `{slug}` (`src/spec.rs`) exists ([INV:langtabs-complete])"
                 ),
             });
         }
     }
 
-    for slug in &spec_modules {
+    for (slug, rel_dir) in &spec_modules {
         let vpath = format!("modules/{slug}/getting-started.mdx");
+        let repo_page = format!("{rel_dir}/docs/getting-started.mdx");
         let allowlisted = allowlist.contains(slug);
         match site.pages.iter().find(|p| p.source_path == vpath) {
             None => {
                 if !allowlisted {
                     out.push(DocsDiagnostic {
-                        file: format!("packages/modules/{slug}/docs/getting-started.mdx"),
+                        file: repo_page,
                         line: 1,
                         column: 1,
                         message: format!(
@@ -485,7 +450,7 @@ fn validate_spec_modules_langtabs(
                             line: 1,
                             column: 1,
                             message: format!(
-                                "Stale allowlist entry `{slug}`: `packages/modules/{slug}/docs/getting-started.mdx` now has complete 6-language `<LangTabs>`; remove `{slug}` from `{LANGTABS_ALLOWLIST_PATH}` ([INV:langtabs-complete])"
+                                "Stale allowlist entry `{slug}`: `{repo_page}` now has complete 6-language `<LangTabs>`; remove `{slug}` from `{LANGTABS_ALLOWLIST_PATH}` ([INV:langtabs-complete])"
                             ),
                         });
                     }

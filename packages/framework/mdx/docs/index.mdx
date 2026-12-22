@@ -1,0 +1,63 @@
+---
+title: "MDX"
+description: "Pure-Rust CommonMark, GFM, and declarative MDX compiler with incremental streaming, syntax highlighting, navigation trees, validation, and binary full-text search."
+order: 0
+---
+
+# MDX (`nativeview-mdx`)
+
+`nativeview-mdx` compiles CommonMark, GitHub Flavored Markdown, fenced `:::` directives, and declarative `<Component />` MDX tags into a typed Rust AST without a JavaScript runtime. It also includes frontmatter parsing, incremental streaming Markdown parsing, syntax highlighting, `_meta.toml` navigation builders, compile-time link and component validation, and a compact binary full-text search index.
+
+Use it to build documentation sites, in-app help centers, Markdown editors, knowledge bases, or streaming LLM response viewers across desktop, mobile, and WebAssembly targets.
+
+## Quickstart
+
+Add `nativeview-mdx` to your `Cargo.toml`, compile a single `.mdx` document into typed AST blocks, and compile a validated site with a full-text `SearchIndex`:
+
+```rust
+use nativeview_mdx::{
+    CompileOptions, ComponentRegistry, SiteSource, compile_document, compile_site_with_validation,
+};
+
+fn main() {
+    let page = compile_document(
+        "/intro",
+        "intro.mdx",
+        "---\ntitle: Introduction\n---\n\n# Welcome\n\nBuild **native** docs in Rust.",
+    );
+    assert_eq!(page.title, "Introduction");
+    assert!(!page.blocks.is_empty());
+
+    let mut source = SiteSource::new();
+    source.insert("index.mdx", "---\ntitle: Home\n---\n\n# Home\n\nSearchable content.");
+    let (site, diagnostics) = compile_site_with_validation(
+        &source,
+        &CompileOptions::default(),
+        &ComponentRegistry::with_default_docs_components(),
+    );
+    assert!(diagnostics.is_empty());
+    assert!(!site.search_index.query("searchable", 5).is_empty());
+}
+```
+
+## Capabilities
+
+- **CommonMark, GFM & declarative MDX (`compile_document`, `Block`, `Inline`, `DirectiveBlock`, `ComponentNode`)**: parses headings, nested lists, blockquotes, pipe tables, task lists, autolinks, fenced directives (`callout`, `tabs`, `steps`, `cards`, `demo`), typed `<Component prop=... />` tags, and YAML/TOML `Frontmatter`.
+- **Incremental streaming (`StreamingMarkdownParser`, `StreamOptions`, `StreamDelta`)**: parses appended text chunks with an immutable committed prefix, speculative inline closing, and exact `finish()` parity for streaming LLM output.
+- **Syntax highlighting (`highlight_code`, `each_highlight_token`)**: highlights fenced code blocks into owned lines or borrowed token streams using built-in grammars.
+- **Binary full-text search (`SearchIndex`)**: builds and queries a client-side prefix and trigram search index with compact binary encoding and decoding.
+- **Navigation, validation & codegen (`compile_site_with_validation`, `build_navigation`, `ComponentRegistry`, `generate_rust_module`)**: builds `_meta.toml` navigation trees, validates component prop schemas, internal links, and heading anchors, and emits static Rust site modules.
+
+## Languages
+
+`nativeview-mdx` is callable from Rust, Swift, Kotlin, Dart, C++, and TypeScript via the generated `MdxClient`. See [Getting Started](/modules/mdx/getting-started) for installation instructions, module loading, and per-language examples.
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/mdx/getting-started"
+    description="Install NativeView MDX in Rust, Swift, Kotlin, Dart, C++, or TypeScript, compile MDX documents, highlight code, stream output, and query search indexes."
+  />
+</Cards>
