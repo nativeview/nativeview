@@ -6,7 +6,17 @@ order: 2
 
 # Presence, Layout & Shared Elements
 
+<LangOnly lang="rust">
+
 All view-layer modifiers on this page require `feature = "view"` (and `feature = "gestures"` for `.edge_swipe_scrub(...)`).
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+`Presence`, FLIP layout projection, and `LayoutGroup` are Rust `view!` scene-graph layers. In Swift, Kotlin, Dart, C++, and TypeScript apps, drive enter/exit transitions, layout interpolations, and gesture scrubbing with `MotionClient` (`animateSpring`, `animateTimed`, `tick`, `computeStagger`, and `dragConfigure` / `dragUpdate` / `dragRelease`) while your host UI toolkit manages view mounting and geometry.
+
+</LangOnly>
 
 ## Enter & Exit Animations with `Presence`
 
@@ -23,6 +33,8 @@ When using `PresenceMode::PopLayout` on Web, ensure the `Presence` container's p
 </Callout>
 
 Built-in presets include `FadeIn` / `FadeOut`, `ZoomIn` / `ZoomOut`, `ScaleIn` / `ScaleOut` (`::new()` or `::at(scale)`), and directional `SlideIn*` / `SlideOut*` (`Up`, `Down`, `Left`, `Right` via `::new()` or `::by(offset_px)`). Every preset supports `.duration_ms(...)`, `.delay_ms(...)`, `.easing(...)`, `.spring(...)`, `.reduced_motion_instant(...)`, and `.opacity(...)`. For custom animations, pass `EnterExitPreset::pose(pose, duration_ms)` or `EnterExitPreset::keyframes(spec)`.
+
+<LangOnly lang="rust">
 
 ```rust
 # #[cfg(feature = "view")]
@@ -57,6 +69,8 @@ let _store = ReactiveSurface::render_to_store(|| {
 
 For keyed lists, use `Presence::for_keyed(mode, items, key_fn, render)`.
 
+</LangOnly>
+
 ## FLIP Layout Animations
 
 When a node's laid-out rectangle moves or resizes between commits, FLIP layout projection animates it from its previous box using compositor transforms without re-running layout per frame:
@@ -69,6 +83,8 @@ When a node's laid-out rectangle moves or resizes between commits, FLIP layout p
 ## Shared-Element Transitions
 
 Give two nodes in different views the same `layout_id` inside a `LayoutGroup` and the incoming node flies from the departing node's rectangle:
+
+<LangOnly lang="rust">
 
 ```rust
 # #[cfg(feature = "view")]
@@ -111,6 +127,8 @@ let _store = ReactiveSurface::render_to_store(|| {
 # fn main() {}
 ```
 
+</LangOnly>
+
 ### Choosing `SharedContentMode` and `SharedLayer`
 
 - `SharedContentMode::ScaleCorrect` (default): non-uniform translate + scale with corner-radius compensation and counter-scaled `PreserveAspect` descendants.
@@ -121,6 +139,8 @@ let _store = ReactiveSurface::render_to_store(|| {
 ## Interactive Edge-Swipe Scrubbing
 
 With `feature = "gestures"`, `EdgeSwipeScrubConfig` and `EdgeSwipeScrubController` translate a screen-edge swipe into `ProjectionCommand`s (`Scrub` / `ReleaseProgress`) delivered to a `ProjectionHandle` (or via `.edge_swipe_scrub(...)` on a node):
+
+<LangOnly lang="rust">
 
 ```rust
 # #[cfg(feature = "gestures")]
@@ -145,3 +165,5 @@ let _controller = EdgeSwipeScrubController::new(config)
 # #[cfg(not(feature = "gestures"))]
 # fn main() {}
 ```
+
+</LangOnly>

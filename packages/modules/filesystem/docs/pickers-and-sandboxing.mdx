@@ -6,17 +6,19 @@ order: 2
 
 # File Pickers & Sandboxed Assets
 
-This guide covers asynchronous file/folder pickers (`pick_files` and `save_file`) and sandboxed `nv-path://` asset loading (`StandardPathAssetSource`).
+This guide covers asynchronous file/folder pickers (`pick_files` / `pickFiles` and `save_file` / `saveFile`) and sandboxed `nv-path://` asset loading.
 
 ## Opening Files and Folders (`pick_files`)
 
-`FilesystemAsyncBackend::pick_files` takes `FilePickerOptions` and a completion callback so dialogs never block the UI thread:
+Opening files or folders runs asynchronously with `FilePickerOptions` so native dialogs never block the UI thread:
 
 - `title`: Optional dialog title (ignored on iOS `UIDocumentPickerViewController` and Android SAF).
-- `initial_dir`: Optional starting directory path.
-- `filters`: `Vec<FileFilter>` restricting selectable file types (ignored when `pick_directories` is `true`).
-- `allow_multiple`: Allow selecting more than one file (on iOS, multi-select is disabled when `pick_directories` is `true`).
-- `pick_directories`: Switch the dialog from file selection to folder selection.
+- `initial_dir` (`initialDir`): Optional starting directory path.
+- `filters`: List of `FileFilter` entries restricting selectable file types (ignored when `pick_directories` / `pickDirectories` is `true`).
+- `allow_multiple` (`allowMultiple`): Allow selecting more than one file (on iOS, multi-select is disabled when picking directories).
+- `pick_directories` (`pickDirectories`): Switch the dialog from file selection to folder selection.
+
+<LangTabs>
 
 ```rust
 use std::sync::{Arc, Mutex};
@@ -51,6 +53,76 @@ let files = selected.lock().unwrap().take().unwrap().unwrap();
 assert_eq!(files.len(), 2);
 ```
 
+```swift
+let fs = FilesystemClient()
+let opts = FilePickerOptions(
+    title: "Import Images",
+    initialDir: nil,
+    filters: [FileFilter(name: "Images", extensions: ["png", "jpg", "webp"])],
+    allowMultiple: true,
+    pickDirectories: false
+)
+
+let files = try await fs.pickFiles(opts)
+```
+
+```kotlin
+val fs = FilesystemClient()
+val opts = FilePickerOptions(
+    title = "Import Images",
+    initialDir = null,
+    filters = listOf(FileFilter(name = "Images", extensions = listOf("png", "jpg", "webp"))),
+    allowMultiple = true,
+    pickDirectories = false,
+)
+
+val files = fs.pickFiles(opts)
+```
+
+```dart
+final fs = FilesystemClient();
+const opts = FilePickerOptions(
+  title: 'Import Images',
+  initialDir: null,
+  filters: <FileFilter>[
+    FileFilter(name: 'Images', extensions: <String>['png', 'jpg', 'webp']),
+  ],
+  allowMultiple: true,
+  pickDirectories: false,
+);
+
+final files = await fs.pickFiles(opts);
+```
+
+```cpp
+nv::hybrid::FilesystemClient fs;
+nv::hybrid::FilePickerOptions opts{};
+opts.title = "Import Images";
+opts.filters = {nv::hybrid::FileFilter{"Images", {"png", "jpg", "webp"}}};
+opts.allowMultiple = true;
+opts.pickDirectories = false;
+
+auto call = fs.pick_files(opts, [](auto result) {
+  if (result.has_value()) {
+    const auto& files = *result;
+    (void)files;
+  }
+});
+```
+
+```typescript
+const fs = new FilesystemClient();
+const files = await fs.pickFiles({
+  title: 'Import Images',
+  initialDir: null,
+  filters: [{ name: 'Images', extensions: ['png', 'jpg', 'webp'] }],
+  allowMultiple: true,
+  pickDirectories: false,
+});
+```
+
+</LangTabs>
+
 ### Extension Filters (`FileFilter`)
 
 Create filters with `FileFilter::new(name, extensions)`. Extensions are sanitized across every platform host:
@@ -62,7 +134,9 @@ Create filters with `FileFilter::new(name, extensions)`. Extensions are sanitize
 
 ## Saving Files (`save_file`)
 
-`FilesystemAsyncBackend::save_file` opens a native save dialog with `SaveFileOptions` (`title`, `default_name`, `initial_dir`, `filters`) and delivers `Result<Option<String>, NvModStatus>`:
+Saving opens a native save dialog with `SaveFileOptions` (`title`, `default_name` / `defaultName`, `initial_dir` / `initialDir`, `filters`) and delivers the selected path or an empty/null result when dismissed:
+
+<LangTabs>
 
 ```rust
 use std::sync::{Arc, Mutex};
@@ -93,6 +167,71 @@ assert_eq!(
 );
 ```
 
+```swift
+let fs = FilesystemClient()
+let opts = SaveFileOptions(
+    title: "Export Report",
+    defaultName: "report.csv",
+    initialDir: nil,
+    filters: [FileFilter(name: "CSV", extensions: ["csv"])]
+)
+
+let savedPath = try await fs.saveFile(opts)
+```
+
+```kotlin
+val fs = FilesystemClient()
+val opts = SaveFileOptions(
+    title = "Export Report",
+    defaultName = "report.csv",
+    initialDir = null,
+    filters = listOf(FileFilter(name = "CSV", extensions = listOf("csv"))),
+)
+
+val savedPath = fs.saveFile(opts)
+```
+
+```dart
+final fs = FilesystemClient();
+const opts = SaveFileOptions(
+  title: 'Export Report',
+  defaultName: 'report.csv',
+  initialDir: null,
+  filters: <FileFilter>[
+    FileFilter(name: 'CSV', extensions: <String>['csv']),
+  ],
+);
+
+final savedPath = await fs.saveFile(opts);
+```
+
+```cpp
+nv::hybrid::FilesystemClient fs;
+nv::hybrid::SaveFileOptions opts{};
+opts.title = "Export Report";
+opts.defaultName = "report.csv";
+opts.filters = {nv::hybrid::FileFilter{"CSV", {"csv"}}};
+
+auto call = fs.save_file(opts, [](auto result) {
+  if (result.has_value() && result->has_value()) {
+    const std::string& saved_path = **result;
+    (void)saved_path;
+  }
+});
+```
+
+```typescript
+const fs = new FilesystemClient();
+const savedPath = await fs.saveFile({
+  title: 'Export Report',
+  defaultName: 'report.csv',
+  initialDir: null,
+  filters: [{ name: 'CSV', extensions: ['csv'] }],
+});
+```
+
+</LangTabs>
+
 ## User Dismissal vs. Programmatic Cancellation
 
 Every platform host follows the same contract so UI code does not confuse a normal "Cancel" click with an error:
@@ -118,6 +257,8 @@ Every platform host follows the same contract so UI code does not confuse a norm
 2. **Default allowed categories** (`DEFAULT_ASSET_PATH_KINDS`): Only `Data`, `Cache`, and `Temp` are enabled by default. `Config`, `Documents`, and `Downloads` return `AssetError::Unsupported` unless you explicitly opt in via `StandardPathAssetSource::with_kinds`.
 3. **Traversal and symlink containment**: Relative paths are strictly percent-decoded. Any `..`, `%2e%2e`, leading slash, backslash, NUL byte, Windows drive prefix, or symlink whose target escapes `<OS dir>/<app_dir>` is rejected with `AssetError::PathTraversal`.
 4. **Regular files and byte cap**: Directories, FIFOs, and device nodes return `AssetError::NotRegularFile`. Reads are capped at `DEFAULT_MAX_ASSET_BYTES` (or your custom `max_bytes`), returning `AssetError::TooLarge { size, limit }`.
+
+<LangOnly lang="rust">
 
 ### Registering `nv-path://` Globally or Customizing Categories
 
@@ -159,3 +300,13 @@ let _ = std::fs::remove_dir_all(&root);
 ```
 
 To expose `Documents` or `Config` with a custom size limit, call `StandardPathAssetSource::with_kinds(backend, "com.example.app", &[StandardPathKind::Data, StandardPathKind::Documents], 4 * 1024 * 1024)`.
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+### Using Standard Directories From Your SDK
+
+`StandardPathAssetSource` and `AssetSourceChain` are Rust-side resource loaders for `view!` apps. In Swift, Kotlin, Dart, C++, and TypeScript apps, resolve a base directory with `FilesystemClient` (`standardPath` / `standard_path`), append your own application subdirectory segment (for example `"com.example.app"`), and read or write files with your language's standard file APIs while validating any user-supplied relative paths against `..` traversal.
+
+</LangOnly>

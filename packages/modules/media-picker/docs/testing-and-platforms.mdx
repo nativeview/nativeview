@@ -31,7 +31,9 @@ order: 4
   </Tab>
 </Tabs>
 
-## Headless Testing with `MemoryMediaPicker`
+## Headless Testing
+
+<LangOnly lang="rust">
 
 Use `MemoryMediaPicker` in unit and integration tests to script deterministic modal pick results, camera captures, embedded selection updates, and capability profiles without OS UI:
 
@@ -133,3 +135,11 @@ assert_eq!(
 ```
 
 `MemoryMediaPicker` enforces per-surface session isolation, `max_selection` clamping, `update_embedded` selection truncation, and `deselect_items` updates identically to the native hosts.
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In Swift, Kotlin, Dart, C++, and TypeScript tests, register a stub `MediaPickerProvider` (or `DartMediaPickerHost` in Dart) with `NvServiceRegistry` (or pass it directly to `MediaPickerClient`). Configure `capabilities()` to test both mobile embedded-picker profiles and desktop fallback profiles, return deterministic `PickedMedia` items from `pickMedia` / `pick_media` and `captureMedia` / `capture_media`, and verify your UI calls `deselectItems`, `updateEmbedded`, and `closeEmbedded` cleanly.
+
+</LangOnly>

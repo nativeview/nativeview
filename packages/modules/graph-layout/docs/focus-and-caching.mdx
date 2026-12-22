@@ -6,7 +6,9 @@ order: 2
 
 # Focus Views, Paths & Caching
 
-## Bidirectional CSR `Adjacency`
+## Bidirectional CSR Adjacency
+
+<LangOnly lang="rust">
 
 `Adjacency::new(&graph)` builds a compressed sparse row (CSR) incidence table containing both outgoing (`arc.out == true`) and incoming (`arc.out == false`) arcs in edge index order. Edges with out-of-range endpoints are skipped.
 
@@ -28,12 +30,22 @@ assert!(!adj.of(b)[0].out);
 assert_eq!(adj.of(b)[0].other, a);
 ```
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Calling `GraphLayoutClient.createGraph` / `create_graph` builds the cycle-safe forest and bidirectional compressed sparse row (CSR) adjacency tables once and caches them behind the returned `GraphHandle`. Reuse that handle across repeated `neighbourhood`, `shortestPath` / `shortest_path`, `computeFocus` / `compute_focus`, and `computeBundles` / `compute_bundles` queries instead of recreating the graph on every interaction.
+
+</LangOnly>
+
 ## Bounded Neighbourhoods & Shortest Paths
 
-Both `neighbourhood` and `shortest_path` accept an edge filter closure `take(EdgeIndex, EdgeKind) -> bool` so you can restrict traversal to specific edge categories without cloning the graph:
+Both `neighbourhood` and `shortest_path` (`shortestPath`) let you restrict traversal to specific edge categories without cloning the graph (via an edge filter predicate in Rust, or an `allowed_edge_kinds` / `allowedEdgeKinds` list on `GraphLayoutClient` where an empty list allows all kinds):
 
-- `neighbourhood(&adj, start, hops, cap, take)` collects up to `cap` nodes within `hops` undirected edges of `start` in deterministic BFS order. `Neighbourhood::truncated` is `true` when `cap` stopped discovery early.
-- `shortest_path(&adj, from, to, directed, take)` returns `Option<Vec<Step>>` from `from` (where `edge` is `None`) to `to`. Set `directed: true` to follow edge direction or `false` to traverse edges in either direction.
+- `neighbourhood`: collects up to `cap` nodes within `hops` undirected edges of the starting node in deterministic BFS order. `truncated` is `true` when `cap` stopped discovery early.
+- `shortest_path` / `shortestPath`: returns the step sequence from `from` (where `edge` is empty/null) to `to`. Set `directed: true` to follow edge direction or `false` to traverse edges in either direction.
+
+<LangTabs>
 
 ```rust
 use nativeview_graph_layout::{Adjacency, EdgeKind, Graph, neighbourhood, shortest_path};
@@ -67,9 +79,163 @@ assert_eq!(nb.nodes, [a, b, c]);
 assert!(!nb.truncated);
 ```
 
+```swift
+let layouts = GraphLayoutClient()
+let noParent = UInt32.max
+let dataKind: UInt32 = 1
+let bridgeKind: UInt32 = 2
+
+let graph = try layouts.createGraph(GraphInput(
+    parents: [noParent, noParent, noParent, noParent],
+    orders: [0, 0, 0, 0],
+    edgeFrom: [0, 2, 2],
+    edgeTo: [1, 1, 3],
+    edgeKind: [dataKind, dataKind, bridgeKind]
+))
+
+// Directed path from 0 to 3 does not exist because 2 -> 1 opposes 0 -> 1:
+let directed = try layouts.shortestPath(
+    graph: graph, from: 0, to: 3, directed: true, allowedEdgeKinds: []
+)
+precondition(directed == nil)
+
+// Undirected path succeeds across all edge kinds:
+let path = try layouts.shortestPath(
+    graph: graph, from: 0, to: 3, directed: false, allowedEdgeKinds: []
+)
+precondition(path?.count == 4 && path?.first?.edge == nil && path?.last?.node == 3)
+
+// Filtering to `dataKind` edges excludes node 3:
+let nb = try layouts.neighbourhood(
+    graph: graph, center: 0, hops: 3, cap: 64, allowedEdgeKinds: [dataKind]
+)
+precondition(nb.nodes == [0, 1, 2] && !nb.truncated)
+```
+
+```kotlin
+GraphLayoutClient().use { layouts ->
+    val noParent = -1
+    val dataKind = 1
+    val bridgeKind = 2
+
+    layouts.createGraph(
+        GraphInput(
+            parents = listOf(noParent, noParent, noParent, noParent),
+            orders = listOf(0L, 0L, 0L, 0L),
+            edgeFrom = listOf(0, 2, 2),
+            edgeTo = listOf(1, 1, 3),
+            edgeKind = listOf(dataKind, dataKind, bridgeKind),
+        ),
+    ).use { graph ->
+        // Directed path from 0 to 3 does not exist because 2 -> 1 opposes 0 -> 1:
+        check(layouts.shortestPath(graph, from = 0, to = 3, directed = true, allowedEdgeKinds = emptyList()) == null)
+
+        // Undirected path succeeds across all edge kinds:
+        val path = layouts.shortestPath(graph, from = 0, to = 3, directed = false, allowedEdgeKinds = emptyList())
+        check(path != null && path.size == 4 && path[0].edge == null && path[3].node == 3)
+
+        // Filtering to `dataKind` edges excludes node 3:
+        val nb = layouts.neighbourhood(graph, center = 0, hops = 3, cap = 64, allowedEdgeKinds = listOf(dataKind))
+        check(nb.nodes == listOf(0, 1, 2) && !nb.truncated)
+    }
+}
+```
+
+```dart
+final layouts = GraphLayoutClient();
+const noParent = 0xFFFFFFFF;
+const dataKind = 1;
+const bridgeKind = 2;
+
+final graph = layouts.createGraph(
+  const GraphInput(
+    parents: <int>[noParent, noParent, noParent, noParent],
+    orders: <int>[0, 0, 0, 0],
+    edgeFrom: <int>[0, 2, 2],
+    edgeTo: <int>[1, 1, 3],
+    edgeKind: <int>[dataKind, dataKind, bridgeKind],
+  ),
+);
+try {
+  // Directed path from 0 to 3 does not exist because 2 -> 1 opposes 0 -> 1:
+  assert(layouts.shortestPath(graph, 0, 3, true, const <int>[]) == null);
+
+  // Undirected path succeeds across all edge kinds:
+  final path = layouts.shortestPath(graph, 0, 3, false, const <int>[]);
+  assert(path != null && path.length == 4 && path[0].edge == null && path[3].node == 3);
+
+  // Filtering to `dataKind` edges excludes node 3:
+  final nb = layouts.neighbourhood(graph, 0, 3, 64, const <int>[dataKind]);
+  assert(nb.nodes.length == 3 && !nb.truncated);
+} finally {
+  graph.close();
+}
+```
+
+```cpp
+nv::hybrid::GraphLayoutClient layouts;
+constexpr uint32_t no_parent = std::numeric_limits<uint32_t>::max();
+constexpr uint32_t kData = 1u;
+constexpr uint32_t kBridge = 2u;
+
+auto graph = layouts.create_graph(nv::hybrid::GraphInput{
+    {no_parent, no_parent, no_parent, no_parent},
+    {0u, 0u, 0u, 0u},
+    {0u, 2u, 2u},
+    {1u, 1u, 3u},
+    {kData, kData, kBridge},
+}).value();
+
+// Directed path from 0 to 3 does not exist because 2 -> 1 opposes 0 -> 1:
+auto directed = layouts.shortest_path(graph, 0u, 3u, true, {}).value();
+assert(!directed.has_value());
+
+// Undirected path succeeds across all edge kinds:
+auto path = layouts.shortest_path(graph, 0u, 3u, false, {}).value();
+assert(path.has_value() && path->size() == 4u && !(*path)[0].edge.has_value() && (*path)[3].node == 3u);
+
+// Filtering to kData edges excludes node 3:
+auto nb = layouts.neighbourhood(graph, 0u, 3u, 64u, {kData}).value();
+assert(nb.nodes == (std::vector<uint32_t>{0u, 1u, 2u}) && !nb.truncated);
+```
+
+```typescript
+const layouts = new GraphLayoutClient();
+const NO_PARENT = 0xffffffff;
+const DATA = 1;
+const BRIDGE = 2;
+
+const graph = layouts.createGraph({
+  parents: [NO_PARENT, NO_PARENT, NO_PARENT, NO_PARENT],
+  orders: [0n, 0n, 0n, 0n],
+  edgeFrom: [0, 2, 2],
+  edgeTo: [1, 1, 3],
+  edgeKind: [DATA, DATA, BRIDGE],
+});
+try {
+  // Directed path from 0 to 3 does not exist because 2 -> 1 opposes 0 -> 1:
+  const directed = layouts.shortestPath(graph, 0, 3, true, []);
+  if (directed !== null) throw new Error('expected no directed route');
+
+  // Undirected path succeeds across all edge kinds:
+  const path = layouts.shortestPath(graph, 0, 3, false, []);
+  if (!path || path.length !== 4 || path[0].edge !== null || path[3].node !== 3) {
+    throw new Error('expected 4-step undirected route');
+  }
+
+  // Filtering to DATA edges excludes node 3:
+  const nb = layouts.neighbourhood(graph, 0, 3, 64, [DATA]);
+  if (nb.nodes.length !== 3 || nb.truncated) throw new Error('expected [0, 1, 2]');
+} finally {
+  graph.close();
+}
+```
+
+</LangTabs>
+
 ## Layered Sugiyama k-Hop Focus Views
 
-`focus(&adj, start, &params, take)` extracts the k-hop neighbourhood around `start` and lays out its induced subgraph left-to-right (layer to `x`, rank to `y`):
+`focus` (`compute_focus` / `computeFocus`) extracts the k-hop neighbourhood around a focal node and lays out its induced subgraph left-to-right (layer to `x`, rank to `y`):
 
 1. **Cycle breaking**: Iterative DFS reverses back-edges deterministically and flags them with `FocusEdge::reversed = true`.
 2. **Layer assignment**: Longest-path layering followed by tightening source-only nodes toward their targets.
@@ -77,6 +243,8 @@ assert!(!nb.truncated);
 4. **Coordinate assignment**: Centres the layout around `x = 0` and wraps layers whose weighted vertex count exceeds `max_per_col` into sub-columns so high-degree hubs stay compact and overlap-free.
 
 The focal node is always at `FocusLayout::nodes[0]` with `radius[0] = node_radius * 1.25`. Multi-layer edges include their dummy waypoint coordinates in `FocusEdge::points` (from source to target, preserving original edge direction even when `reversed` is `true`). Self-loops receive a 5-point loop polyline anchored on the node.
+
+<LangTabs>
 
 ```rust
 use nativeview_graph_layout::{Adjacency, EdgeKind, FocusParams, Graph, focus};
@@ -109,13 +277,126 @@ assert!(view.edges.iter().any(|e| e.reversed));
 assert!(view.edges.iter().any(|e| e.points.len() > 2));
 ```
 
+```swift
+let layouts = GraphLayoutClient()
+let noParent = UInt32.max
+let graph = try layouts.createGraph(GraphInput(
+    parents: [noParent, noParent, noParent, noParent],
+    orders: [0, 0, 0, 0],
+    edgeFrom: [0, 1, 2, 0, 3],
+    edgeTo: [1, 2, 3, 3, 0],
+    edgeKind: [0, 0, 0, 0, 0]
+))
+
+let params = FocusParams(
+    hops: 3, cap: 100, nodeRadius: 1.0, layerGap: 24.0, nodeGap: 4.5, maxPerCol: 16
+)
+let view = try layouts.computeFocus(
+    graph: graph, center: 0, params: params, allowedEdgeKinds: []
+)
+precondition(view.nodes.first == 0 && !view.truncated)
+precondition(view.edges.contains { $0.reversed })
+precondition(view.edges.contains { $0.points.count > 2 })
+```
+
+```kotlin
+GraphLayoutClient().use { layouts ->
+    val noParent = -1
+    layouts.createGraph(
+        GraphInput(
+            parents = listOf(noParent, noParent, noParent, noParent),
+            orders = listOf(0L, 0L, 0L, 0L),
+            edgeFrom = listOf(0, 1, 2, 0, 3),
+            edgeTo = listOf(1, 2, 3, 3, 0),
+            edgeKind = listOf(0, 0, 0, 0, 0),
+        ),
+    ).use { graph ->
+        val params = FocusParams(
+            hops = 3, cap = 100, nodeRadius = 1.0f, layerGap = 24.0f, nodeGap = 4.5f, maxPerCol = 16,
+        )
+        val view = layouts.computeFocus(graph, center = 0, params = params, allowedEdgeKinds = emptyList())
+        check(view.nodes[0] == 0 && !view.truncated)
+        check(view.edges.any { it.reversed })
+        check(view.edges.any { it.points.size > 2 })
+    }
+}
+```
+
+```dart
+final layouts = GraphLayoutClient();
+const noParent = 0xFFFFFFFF;
+final graph = layouts.createGraph(
+  const GraphInput(
+    parents: <int>[noParent, noParent, noParent, noParent],
+    orders: <int>[0, 0, 0, 0],
+    edgeFrom: <int>[0, 1, 2, 0, 3],
+    edgeTo: <int>[1, 2, 3, 3, 0],
+    edgeKind: <int>[0, 0, 0, 0, 0],
+  ),
+);
+try {
+  const params = FocusParams(
+    hops: 3, cap: 100, nodeRadius: 1.0, layerGap: 24.0, nodeGap: 4.5, maxPerCol: 16,
+  );
+  final view = layouts.computeFocus(graph, 0, params, const <int>[]);
+  assert(view.nodes[0] == 0 && !view.truncated);
+  assert(view.edges.any((e) => e.reversed));
+  assert(view.edges.any((e) => e.points.length > 2));
+} finally {
+  graph.close();
+}
+```
+
+```cpp
+nv::hybrid::GraphLayoutClient layouts;
+constexpr uint32_t no_parent = std::numeric_limits<uint32_t>::max();
+auto graph = layouts.create_graph(nv::hybrid::GraphInput{
+    {no_parent, no_parent, no_parent, no_parent},
+    {0u, 0u, 0u, 0u},
+    {0u, 1u, 2u, 0u, 3u},
+    {1u, 2u, 3u, 3u, 0u},
+    {0u, 0u, 0u, 0u, 0u},
+}).value();
+
+const nv::hybrid::FocusParams params{3u, 100u, 1.0f, 24.0f, 4.5f, 16u};
+auto view = layouts.compute_focus(graph, 0u, params, {}).value();
+assert(!view.nodes.empty() && view.nodes[0] == 0u && !view.truncated);
+```
+
+```typescript
+const layouts = new GraphLayoutClient();
+const NO_PARENT = 0xffffffff;
+const graph = layouts.createGraph({
+  parents: [NO_PARENT, NO_PARENT, NO_PARENT, NO_PARENT],
+  orders: [0n, 0n, 0n, 0n],
+  edgeFrom: [0, 1, 2, 0, 3],
+  edgeTo: [1, 2, 3, 3, 0],
+  edgeKind: [0, 0, 0, 0, 0],
+});
+try {
+  const view = layouts.computeFocus(
+    graph,
+    0,
+    { hops: 3, cap: 100, nodeRadius: 1.0, layerGap: 24.0, nodeGap: 4.5, maxPerCol: 16 },
+    [],
+  );
+  if (view.nodes[0] !== 0 || view.truncated) throw new Error('unexpected focus view');
+  if (!view.edges.some((e) => e.reversed)) throw new Error('expected cycle back-edge');
+  if (!view.edges.some((e) => e.points.length > 2)) throw new Error('expected dummy waypoints');
+} finally {
+  graph.close();
+}
+```
+
+</LangTabs>
+
 <Callout kind="info" title="Indexing into FocusLayout">
 `FocusEdge::from` and `FocusEdge::to` are local indices into `FocusLayout::nodes`, `pos`, `radius`, and `layer` — not raw `Graph` `NodeIndex` values. Look up the original graph node with `view.nodes[edge.from]`.
 </Callout>
 
 ## Deterministic Binary Cache (`codec`)
 
-Large overview layouts can be precomputed once and cached on disk, in IndexedDB, or across build steps using `encode` and `decode`.
+Large overview layouts can be precomputed once and cached on disk, in IndexedDB, or across build steps using `encode` / `decode` (`encodeLayout` / `decodeLayout` on `GraphLayoutClient`).
 
 The wire format (`FORMAT = "nv-graph-layout/1"`) stores:
 
@@ -124,7 +405,9 @@ The wire format (`FORMAT = "nv-graph-layout/1"`) stores:
 3. Little-endian `(x, y, radius)` `f32` triples for each node (`count * 12` bytes).
 4. A trailing little-endian `u64` `XXH64` checksum over all preceding bytes.
 
-Use `layout_digest(&layout)` to compare layouts with a canonical 64-bit `XXH64` digest (which normalizes `-0.0` to `0.0`). Always handle `CodecError` explicitly when reading untrusted or stale cache entries:
+Use `layout_digest` (`layoutDigest`) to compare layouts with a canonical 64-bit `XXH64` digest (which normalizes `-0.0` to `0.0`). Always handle decode errors explicitly when reading untrusted or stale cache entries:
+
+<LangTabs>
 
 ```rust
 use nativeview_graph_layout::{
@@ -162,3 +445,145 @@ match decode(&bytes) {
     Ok(_) => panic!("corrupted buffer must not decode"),
 }
 ```
+
+```swift
+let layouts = GraphLayoutClient()
+let graph = try layouts.createGraph(GraphInput(
+    parents: [UInt32.max, 0],
+    orders: [0, 0],
+    edgeFrom: [0],
+    edgeTo: [1],
+    edgeKind: [0]
+))
+let params = try layouts.defaultOverviewParams()
+let layout = try layouts.computeOverview(graph: graph, params: params)
+let digest = try layouts.layoutDigest(layout)
+
+var bytes = try layouts.encodeLayout(key: "workspace-v1", layout: layout)
+let restored = try layouts.decodeLayout(bytes)
+precondition(restored.key == "workspace-v1")
+precondition(try layouts.layoutDigest(restored.layout) == digest)
+
+// Corrupted bytes fail checksum validation:
+bytes[bytes.count - 12] ^= 0x01
+do {
+    _ = try layouts.decodeLayout(bytes)
+} catch {
+    // Recompute layout and overwrite the corrupted cache entry.
+}
+```
+
+```kotlin
+GraphLayoutClient().use { layouts ->
+    layouts.createGraph(
+        GraphInput(
+            parents = listOf(-1, 0),
+            orders = listOf(0L, 0L),
+            edgeFrom = listOf(0),
+            edgeTo = listOf(1),
+            edgeKind = listOf(0),
+        ),
+    ).use { graph ->
+        val layout = layouts.computeOverview(graph, layouts.defaultOverviewParams())
+        val digest = layouts.layoutDigest(layout)
+
+        val bytes = layouts.encodeLayout("workspace-v1", layout)
+        val restored = layouts.decodeLayout(bytes)
+        check(restored.key == "workspace-v1")
+        check(layouts.layoutDigest(restored.layout) == digest)
+
+        // Corrupted bytes throw on checksum mismatch:
+        bytes[bytes.size - 12] = (bytes[bytes.size - 12].toInt() xor 0x01).toByte()
+        runCatching { layouts.decodeLayout(bytes) }.onFailure {
+            // Recompute layout and overwrite the corrupted cache entry.
+        }
+    }
+}
+```
+
+```dart
+final layouts = GraphLayoutClient();
+final graph = layouts.createGraph(
+  const GraphInput(
+    parents: <int>[0xFFFFFFFF, 0],
+    orders: <int>[0, 0],
+    edgeFrom: <int>[0],
+    edgeTo: <int>[1],
+    edgeKind: <int>[0],
+  ),
+);
+try {
+  final layout = layouts.computeOverview(graph, layouts.defaultOverviewParams());
+  final digest = layouts.layoutDigest(layout);
+
+  final bytes = layouts.encodeLayout('workspace-v1', layout);
+  final restored = layouts.decodeLayout(bytes);
+  assert(restored.key == 'workspace-v1');
+  assert(layouts.layoutDigest(restored.layout) == digest);
+
+  // Corrupted bytes throw on checksum mismatch:
+  bytes[bytes.length - 12] ^= 0x01;
+  try {
+    layouts.decodeLayout(bytes);
+  } on DirectException {
+    // Recompute layout and overwrite the corrupted cache entry.
+  }
+} finally {
+  graph.close();
+}
+```
+
+```cpp
+nv::hybrid::GraphLayoutClient layouts;
+constexpr uint32_t no_parent = std::numeric_limits<uint32_t>::max();
+auto graph = layouts.create_graph(nv::hybrid::GraphInput{
+    {no_parent, 0u}, {0u, 0u}, {0u}, {1u}, {0u},
+}).value();
+
+auto params = layouts.default_overview_params().value();
+auto layout = layouts.compute_overview(graph, params).value();
+auto digest = layouts.layout_digest(layout).value();
+
+auto bytes = layouts.encode_layout("workspace-v1", layout).value();
+auto restored = layouts.decode_layout(bytes).value();
+assert(restored.key == "workspace-v1");
+assert(layouts.layout_digest(restored.layout).value() == digest);
+
+// Corrupted bytes return an error status:
+bytes[bytes.size() - 12u] ^= 0x01u;
+auto corrupted = layouts.decode_layout(bytes);
+assert(!corrupted.has_value());
+```
+
+```typescript
+const layouts = new GraphLayoutClient();
+const graph = layouts.createGraph({
+  parents: [0xffffffff, 0],
+  orders: [0n, 0n],
+  edgeFrom: [0],
+  edgeTo: [1],
+  edgeKind: [0],
+});
+try {
+  const layout = layouts.computeOverview(graph, layouts.defaultOverviewParams());
+  const digest = layouts.layoutDigest(layout);
+
+  const bytes = layouts.encodeLayout('workspace-v1', layout);
+  const restored = layouts.decodeLayout(bytes);
+  if (restored.key !== 'workspace-v1' || layouts.layoutDigest(restored.layout) !== digest) {
+    throw new Error('cache round-trip mismatch');
+  }
+
+  // Corrupted bytes throw on checksum mismatch:
+  bytes[bytes.length - 12] ^= 0x01;
+  try {
+    layouts.decodeLayout(bytes);
+  } catch {
+    // Recompute layout and overwrite the corrupted cache entry.
+  }
+} finally {
+  graph.close();
+}
+```
+
+</LangTabs>

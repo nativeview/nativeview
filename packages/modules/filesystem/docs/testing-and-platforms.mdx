@@ -6,11 +6,13 @@ order: 3
 
 # Testing & Platform Behavior
 
-Use `MemoryFilesystem` to test directory lookups, file pickers, error paths, and `nv-path://` asset loading in CI without opening OS dialogs. Then account for each platform's real OS behavior when shipping.
+Use an in-memory provider or `MemoryFilesystem` to test directory lookups, file pickers, and error paths in CI without opening OS dialogs. Then account for each platform's real OS behavior when shipping.
 
 ## Headless Testing Recipe
 
-`MemoryFilesystem` implements both `FilesystemBackend` and `FilesystemAsyncBackend`. You can point its standard paths at a temporary directory for real file I/O tests, stub picker results (including user dismissal and cancellation), and test through `DirectFilesystemClient::from_owned_ops` to exercise the Direct C-ABI path end to end:
+<LangOnly lang="rust">
+
+`MemoryFilesystem` implements both `FilesystemBackend` and `FilesystemAsyncBackend`. You can point its standard paths at a temporary directory for real file I/O tests, stub picker results (including user dismissal and cancellation), and test through `DirectFilesystemClient::from_owned_ops` to exercise the host boundary end to end:
 
 ```rust
 use std::sync::{Arc, Mutex};
@@ -75,6 +77,14 @@ let _ = client.save_file(
 );
 assert_eq!(save_slot.lock().unwrap().take().unwrap(), Ok(None));
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In Swift, Kotlin, Dart, C++, and TypeScript tests, register an in-memory `FilesystemProvider` (or `InMemoryFilesystemLocalProvider` in Dart) with `NvServiceRegistry` (or pass it directly to `FilesystemClient`) so `standardPath` / `standard_path`, `pickFiles` / `pick_files`, and `saveFile` / `save_file` return deterministic paths, empty lists for user dismissal, or `Cancelled` / `Unsupported` statuses without launching native dialogs. Always clear or unregister your test provider in a teardown block so tests stay isolated.
+
+</LangOnly>
 
 ## Platform Behavior & Caveats
 

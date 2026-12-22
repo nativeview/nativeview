@@ -34,6 +34,8 @@ Always check `capabilities().supports_embedded_picker` before calling `open_embe
 
 ## Opening, Updating, and Closing a Session
 
+<LangTabs>
+
 ```rust
 use std::sync::Arc;
 use nativeview_abi::SurfaceToken;
@@ -106,7 +108,132 @@ client
 client.close_embedded(picker_id).expect("close_embedded");
 ```
 
+```swift
+let picker = MediaPickerClient()
+var opts = EmbeddedPickerOptions(
+    filter: .imagesAndVideos,
+    maxSelection: 10,
+    orderedSelection: true,
+    continuousSelection: true,
+    showSearchBar: false,
+    showAlbums: true,
+    accentColorRgba: 0,
+    preselectedAssetIds: []
+)
+
+let pickerId = try picker.openEmbedded(opts)
+// Remove "a1" when the user taps the close badge on a composer chip:
+try picker.deselectItems(pickerId: pickerId, assetIds: ["a1"])
+
+// Lower the selection cap dynamically:
+opts.maxSelection = 5
+try picker.updateEmbedded(pickerId: pickerId, opts: opts)
+
+try picker.closeEmbedded(pickerId)
+```
+
+```kotlin
+val picker = MediaPickerClient()
+val opts = EmbeddedPickerOptions(
+    filter = MediaFilter.ImagesAndVideos,
+    maxSelection = 10,
+    orderedSelection = true,
+    continuousSelection = true,
+    showSearchBar = false,
+    showAlbums = true,
+    accentColorRgba = 0,
+    preselectedAssetIds = emptyList(),
+)
+
+val pickerId = picker.openEmbedded(opts)
+// Remove "a1" when the user taps the close badge on a composer chip:
+picker.deselectItems(pickerId, listOf("a1"))
+
+// Lower the selection cap dynamically:
+picker.updateEmbedded(pickerId, opts.copy(maxSelection = 5))
+picker.closeEmbedded(pickerId)
+```
+
+```dart
+final picker = MediaPickerClient();
+const opts = EmbeddedPickerOptions(
+  filter: MediaFilter.imagesAndVideos,
+  maxSelection: 10,
+  orderedSelection: true,
+  continuousSelection: true,
+  showSearchBar: false,
+  showAlbums: true,
+  accentColorRgba: 0,
+  preselectedAssetIds: <String>[],
+);
+
+final pickerId = picker.openEmbedded(opts);
+// Remove "a1" when the user taps the close badge on a composer chip:
+picker.deselectItems(pickerId, const <String>['a1']);
+
+// Lower the selection cap dynamically:
+const narrower = EmbeddedPickerOptions(
+  filter: MediaFilter.imagesAndVideos,
+  maxSelection: 5,
+  orderedSelection: true,
+  continuousSelection: true,
+  showSearchBar: false,
+  showAlbums: true,
+  accentColorRgba: 0,
+  preselectedAssetIds: <String>[],
+);
+picker.updateEmbedded(pickerId, narrower);
+picker.closeEmbedded(pickerId);
+```
+
+```cpp
+nv::hybrid::MediaPickerClient picker;
+nv::hybrid::EmbeddedPickerOptions opts{};
+opts.filter = nv::hybrid::MediaFilter::ImagesAndVideos;
+opts.maxSelection = 10u;
+opts.orderedSelection = true;
+opts.continuousSelection = true;
+opts.showSearchBar = false;
+opts.showAlbums = true;
+opts.accentColorRgba = 0u;
+
+auto picker_id = picker.open_embedded(opts).value();
+// Remove "a1" when the user taps the close badge on a composer chip:
+(void)picker.deselect_items(picker_id, {"a1"});
+
+// Lower the selection cap dynamically:
+opts.maxSelection = 5u;
+(void)picker.update_embedded(picker_id, opts);
+(void)picker.close_embedded(picker_id);
+```
+
+```typescript
+const picker = new MediaPickerClient();
+const opts = {
+  filter: MediaFilter.ImagesAndVideos,
+  maxSelection: 10,
+  orderedSelection: true,
+  continuousSelection: true,
+  showSearchBar: false,
+  showAlbums: true,
+  accentColorRgba: 0,
+  preselectedAssetIds: [],
+};
+
+const pickerId = picker.openEmbedded(opts);
+// Remove "a1" when the user taps the close badge on a composer chip:
+picker.deselectItems(pickerId, ['a1']);
+
+// Lower the selection cap dynamically:
+picker.updateEmbedded(pickerId, { ...opts, maxSelection: 5 });
+picker.closeEmbedded(pickerId);
+```
+
+</LangTabs>
+
 ## Binding the `MediaPicker` Presentation Table
+
+<LangOnly lang="rust">
 
 `MediaPicker` (`nv.media_picker`) carries only presentation properties (`picker_id`, `border_radius_dp`, `interactive`). In a `view!` component, write it through `table_effect`:
 
@@ -153,6 +280,14 @@ assert_eq!(row.picker_id(), 42);
 assert_eq!(row.border_radius_dp(), 18.0);
 assert!(row.interactive());
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In Swift, Kotlin, Dart, C++, and TypeScript apps, pass the `pickerId` returned by `openEmbedded` / `open_embedded` to your platform host view (`NvAppleMediaPickerContainer` on iOS 17+, `EmbeddedPhotoPickerRegistry` on Android 14+/15+, or `NativeMediaPickerView` in Flutter) and subscribe to `selectionChanged`, `embeddedClosed`, and `error` events on `MediaPickerClient`.
+
+</LangOnly>
 
 ## Synchronizing Deselection & Close Reasons
 

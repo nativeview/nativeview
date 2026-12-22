@@ -10,7 +10,9 @@ order: 2
 
 ## Building Deterministic `NVIP` v1 Packs
 
-`IconPackBuilder` validates each icon's `SvgPicture`, sorts entries by `Key64("prefix:name")`, deduplicates identical vector blobs (so aliases share one slice), and seals the output with an XXH64 digest:
+Building an `NVIP` pack validates each icon's SVG geometry, sorts entries by `Key64("prefix:name")`, deduplicates identical vector blobs (so aliases share one slice), and seals the output with an XXH64 digest:
+
+<LangTabs>
 
 ```rust
 use nativeview_icons::{IconFlags, IconPack, IconPackBuildError, IconPackBuilder};
@@ -52,6 +54,127 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+```swift
+let icons = IconsClient()
+let searchSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/></svg>"#
+let brandSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="#38bdf8"/></svg>"#
+
+let bytes = try icons.buildPack(IconPackBuildInput(
+    prefix: "app",
+    licenseSpdx: "MIT",
+    author: "Example Team",
+    version: "1.0.0",
+    includeNames: true,
+    icons: [
+        IconSourceEntry(name: "search", svgMarkup: searchSvg, flags: 0),
+        IconSourceEntry(name: "find", svgMarkup: searchSvg, flags: 0),
+        IconSourceEntry(name: "logo", svgMarkup: brandSvg, flags: 0),
+    ]
+))
+
+let info = try icons.inspectPack(bytes)
+precondition(info.prefix == "app" && info.iconCount == 3 && info.hasNames)
+```
+
+```kotlin
+IconsClient().use { icons ->
+    val searchSvg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/></svg>"""
+    val brandSvg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="#38bdf8"/></svg>"""
+
+    val bytes = icons.buildPack(
+        IconPackBuildInput(
+            prefix = "app",
+            licenseSpdx = "MIT",
+            author = "Example Team",
+            version = "1.0.0",
+            includeNames = true,
+            icons = listOf(
+                IconSourceEntry("search", searchSvg, 0),
+                IconSourceEntry("find", searchSvg, 0),
+                IconSourceEntry("logo", brandSvg, 0),
+            ),
+        ),
+    )
+
+    val info = icons.inspectPack(bytes)
+    check(info.prefix == "app" && info.iconCount == 3 && info.hasNames)
+}
+```
+
+```dart
+final icons = IconsClient();
+const searchSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/></svg>';
+const brandSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="#38bdf8"/></svg>';
+
+final bytes = icons.buildPack(
+  const IconPackBuildInput(
+    prefix: 'app',
+    licenseSpdx: 'MIT',
+    author: 'Example Team',
+    version: '1.0.0',
+    includeNames: true,
+    icons: <IconSourceEntry>[
+      IconSourceEntry(name: 'search', svgMarkup: searchSvg, flags: 0),
+      IconSourceEntry(name: 'find', svgMarkup: searchSvg, flags: 0),
+      IconSourceEntry(name: 'logo', svgMarkup: brandSvg, flags: 0),
+    ],
+  ),
+);
+
+final info = icons.inspectPack(bytes);
+assert(info.prefix == 'app' && info.iconCount == 3 && info.hasNames);
+```
+
+```cpp
+nv::hybrid::IconsClient icons;
+const std::string search_svg =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><circle cx=\"11\" cy=\"11\" r=\"8\"/></svg>";
+const std::string brand_svg =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><rect width=\"24\" height=\"24\" fill=\"#38bdf8\"/></svg>";
+
+nv::hybrid::IconPackBuildInput input{};
+input.prefix = "app";
+input.licenseSpdx = "MIT";
+input.author = "Example Team";
+input.version = "1.0.0";
+input.includeNames = true;
+input.icons = {
+    nv::hybrid::IconSourceEntry{"search", search_svg, 0u},
+    nv::hybrid::IconSourceEntry{"find", search_svg, 0u},
+    nv::hybrid::IconSourceEntry{"logo", brand_svg, 0u},
+};
+
+auto bytes = icons.build_pack(input).value();
+auto info = icons.inspect_pack(bytes).value();
+assert(info.prefix == "app" && info.iconCount == 3u && info.hasNames);
+```
+
+```typescript
+const icons = new IconsClient();
+const searchSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/></svg>';
+const brandSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="#38bdf8"/></svg>';
+
+const bytes = icons.buildPack({
+  prefix: 'app',
+  licenseSpdx: 'MIT',
+  author: 'Example Team',
+  version: '1.0.0',
+  includeNames: true,
+  icons: [
+    { name: 'search', svgMarkup: searchSvg, flags: 0 },
+    { name: 'find', svgMarkup: searchSvg, flags: 0 },
+    { name: 'logo', svgMarkup: brandSvg, flags: 0 },
+  ],
+});
+
+const info = icons.inspectPack(bytes);
+if (info.prefix !== 'app' || info.iconCount !== 3 || !info.hasNames) {
+  throw new Error('unexpected pack metadata');
+}
+```
+
+</LangTabs>
+
 ### Handling `IconPackBuildError`
 
 | Variant | When It Occurs |
@@ -75,9 +198,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 Calling `.include_names(false)` on `IconPackBuilder` (or passing `--no-names` to `nv icons`) strips the UTF-8 short-name table. Lookups by `"prefix:name"` or `Key64` still work identically, while `iter_names()` is empty and `suggest()` returns an empty `Vec`.
 </Callout>
 
-### Scratch-Buffer Reads and Iteration on `IconPack`
+### Listing Names and Reading Pack Entries
 
-Use `lookup_id` + `read_words_into` when decoding multiple icons in a tight loop without allocating a fresh `Vec<u32>` per lookup, and `iter_names` / `suggest` when building an icon picker UI:
+Use `iter_names` / `read_words_into` in Rust (or `list_pack_names` / `listPackNames` and `resolve` on `IconsClient`) when building an icon picker UI or inspecting pack contents:
+
+<LangTabs>
 
 ```rust
 use nativeview_icons::{IconFlags, IconPack, IconPackBuilder};
@@ -104,9 +229,135 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+```swift
+let icons = IconsClient()
+let dotSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="currentColor"/></svg>"#
+let bytes = try icons.buildPack(IconPackBuildInput(
+    prefix: "ui", licenseSpdx: "", author: "", version: "", includeNames: true,
+    icons: [
+        IconSourceEntry(name: "bell", svgMarkup: dotSvg, flags: 0),
+        IconSourceEntry(name: "search", svgMarkup: dotSvg, flags: 0),
+    ]
+))
+
+let registry = try icons.createRegistry()
+defer { try? registry.close() }
+_ = try icons.mountPack(registry: registry, bytes: bytes)
+
+let names = try icons.listPackNames(registry: registry, prefix: "ui")
+precondition(names.count == 2)
+
+let bell = try icons.resolve(registry: registry, fullId: "ui:bell", width: 24, height: 24, tintRgba: nil)
+precondition(bell != nil && !(bell?.svgWords.isEmpty ?? true))
+```
+
+```kotlin
+IconsClient().use { icons ->
+    val dotSvg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="currentColor"/></svg>"""
+    val bytes = icons.buildPack(
+        IconPackBuildInput(
+            prefix = "ui", licenseSpdx = "", author = "", version = "", includeNames = true,
+            icons = listOf(
+                IconSourceEntry("bell", dotSvg, 0),
+                IconSourceEntry("search", dotSvg, 0),
+            ),
+        ),
+    )
+
+    icons.createRegistry().use { registry ->
+        icons.mountPack(registry, bytes)
+        val names = icons.listPackNames(registry, "ui")
+        check(names.size == 2)
+
+        val bell = icons.resolve(registry, "ui:bell", 24f, 24f, null)
+        check(bell != null && bell.svgWords.isNotEmpty())
+    }
+}
+```
+
+```dart
+final icons = IconsClient();
+const dotSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="currentColor"/></svg>';
+final bytes = icons.buildPack(
+  const IconPackBuildInput(
+    prefix: 'ui', licenseSpdx: '', author: '', version: '', includeNames: true,
+    icons: <IconSourceEntry>[
+      IconSourceEntry(name: 'bell', svgMarkup: dotSvg, flags: 0),
+      IconSourceEntry(name: 'search', svgMarkup: dotSvg, flags: 0),
+    ],
+  ),
+);
+
+final registry = icons.createRegistry();
+try {
+  icons.mountPack(registry, bytes);
+  final names = icons.listPackNames(registry, 'ui');
+  assert(names.length == 2);
+
+  final bell = icons.resolve(registry, 'ui:bell', 24, 24, null);
+  assert(bell != null && bell.svgWords.isNotEmpty);
+} finally {
+  registry.close();
+}
+```
+
+```cpp
+nv::hybrid::IconsClient icons;
+const std::string dot_svg =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"8\" fill=\"currentColor\"/></svg>";
+nv::hybrid::IconPackBuildInput input{};
+input.prefix = "ui";
+input.includeNames = true;
+input.icons = {
+    nv::hybrid::IconSourceEntry{"bell", dot_svg, 0u},
+    nv::hybrid::IconSourceEntry{"search", dot_svg, 0u},
+};
+auto bytes = icons.build_pack(input).value();
+
+auto registry = icons.create_registry().value();
+(void)icons.mount_pack(registry, bytes).value();
+auto names = icons.list_pack_names(registry, "ui").value();
+assert(names.size() == 2u);
+
+auto bell = icons.resolve(registry, "ui:bell", 24.0f, 24.0f, std::nullopt).value();
+assert(bell.has_value() && !bell->svgWords.empty());
+```
+
+```typescript
+const icons = new IconsClient();
+const dotSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="currentColor"/></svg>';
+const bytes = icons.buildPack({
+  prefix: 'ui',
+  licenseSpdx: '',
+  author: '',
+  version: '',
+  includeNames: true,
+  icons: [
+    { name: 'bell', svgMarkup: dotSvg, flags: 0 },
+    { name: 'search', svgMarkup: dotSvg, flags: 0 },
+  ],
+});
+
+const registry = icons.createRegistry();
+try {
+  icons.mountPack(registry, bytes);
+  const names = icons.listPackNames(registry, 'ui');
+  if (names.length !== 2) throw new Error('expected 2 names');
+
+  const bell = icons.resolve(registry, 'ui:bell', 24, 24, null);
+  if (!bell || bell.svgWords.length === 0) throw new Error('expected resolved icon');
+} finally {
+  registry.close();
+}
+```
+
+</LangTabs>
+
 ## Validating Untrusted Bytes (`IconPackError`)
 
-`IconPack::parse` and `OwnedIconPack::from_bytes` verify magic bytes, version, flags, 4-byte alignment, section bounds, strictly ascending `Key64` index order, and the XXH64 integrity digest before returning a reader:
+Pack validation (`IconPack::parse`, `OwnedIconPack::from_bytes`, and `IconsClient.inspectPack` / `inspect_pack`) verifies magic bytes, version, flags, 4-byte alignment, section bounds, strictly ascending `Key64` index order, and the XXH64 integrity digest before returning metadata or mounting:
+
+<LangTabs>
 
 ```rust
 use nativeview_icons::{IconFlags, IconPack, IconPackBuilder, IconPackError};
@@ -137,6 +388,83 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+```swift
+let icons = IconsClient()
+var tampered = bytes
+tampered[tampered.count - 1] ^= 0x01
+
+do {
+    _ = try icons.inspectPack(Array(bytes.prefix(16))) // truncated
+} catch {
+    // Reject truncated pack bytes
+}
+
+do {
+    _ = try icons.inspectPack(tampered) // XXH64 digest mismatch
+} catch {
+    // Reject tampered pack bytes
+}
+```
+
+```kotlin
+IconsClient().use { icons ->
+    val truncated = bytes.copyOfRange(0, 16)
+    check(runCatching { icons.inspectPack(truncated) }.isFailure)
+
+    val tampered = bytes.copyOf()
+    tampered[tampered.lastIndex] = (tampered[tampered.lastIndex].toInt() xor 0x01).toByte()
+    check(runCatching { icons.inspectPack(tampered) }.isFailure)
+}
+```
+
+```dart
+final icons = IconsClient();
+final truncated = bytes.sublist(0, 16);
+try {
+  icons.inspectPack(truncated);
+} on DirectException {
+  // Reject truncated pack bytes
+}
+
+final tampered = Uint8List.fromList(bytes);
+tampered[tampered.length - 1] ^= 0x01;
+try {
+  icons.inspectPack(tampered);
+} on DirectException {
+  // Reject tampered pack bytes
+}
+```
+
+```cpp
+nv::hybrid::IconsClient icons;
+std::vector<uint8_t> truncated(bytes.begin(), bytes.begin() + 16);
+assert(!icons.inspect_pack(truncated).has_value());
+
+auto tampered = bytes;
+tampered.back() ^= 0x01u;
+assert(!icons.inspect_pack(tampered).has_value());
+```
+
+```typescript
+const icons = new IconsClient();
+const truncated = bytes.slice(0, 16);
+try {
+  icons.inspectPack(truncated);
+} catch {
+  // Reject truncated pack bytes
+}
+
+const tampered = new Uint8Array(bytes);
+tampered[tampered.length - 1] ^= 0x01;
+try {
+  icons.inspectPack(tampered);
+} catch {
+  // Reject tampered pack bytes
+}
+```
+
+</LangTabs>
+
 ## Runtime Resolution with `IconRegistry`
 
 `IconRegistry` is thread-safe (`RwLock`) and resolves `"<prefix>:<name>"` in a strict four-tier order:
@@ -145,6 +473,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 2. **Static packs** mounted with `mount_static_pack(StaticIconPack)` (O(log N) binary search).
 3. **Owned packs** mounted with `mount_pack(OwnedIconPack)` (runtime packs).
 4. **Lazy asset loading** (when created with `IconRegistry::with_asset_dir` or `IconRegistry::global()`): loads `asset://<dir>/<prefix>.nvpack` via `AssetSourceChain::global()`, validates the pack, checks that its prefix matches, mounts it as an `OwnedIconPack`, and resolves the icon.
+
+<LangTabs>
 
 ```rust
 use nativeview_icons::{
@@ -179,3 +509,75 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+```swift
+let icons = IconsClient()
+let registry = try icons.createRegistry()
+defer { try? registry.close() }
+
+_ = try icons.mountPack(registry: registry, bytes: lucidePackBytes)
+let resolved = try icons.resolve(
+    registry: registry, fullId: "lucide:search", width: 24, height: 24, tintRgba: nil
+)
+precondition(resolved?.fullId == "lucide:search")
+
+let removed = try icons.unmountPack(registry: registry, prefix: "lucide")
+precondition(removed)
+```
+
+```kotlin
+IconsClient().use { icons ->
+    icons.createRegistry().use { registry ->
+        icons.mountPack(registry, lucidePackBytes)
+        val resolved = icons.resolve(registry, "lucide:search", 24f, 24f, null)
+        check(resolved?.fullId == "lucide:search")
+
+        val removed = icons.unmountPack(registry, "lucide")
+        check(removed)
+    }
+}
+```
+
+```dart
+final icons = IconsClient();
+final registry = icons.createRegistry();
+try {
+  icons.mountPack(registry, lucidePackBytes);
+  final resolved = icons.resolve(registry, 'lucide:search', 24, 24, null);
+  assert(resolved?.fullId == 'lucide:search');
+
+  final removed = icons.unmountPack(registry, 'lucide');
+  assert(removed);
+} finally {
+  registry.close();
+}
+```
+
+```cpp
+nv::hybrid::IconsClient icons;
+auto registry = icons.create_registry().value();
+
+(void)icons.mount_pack(registry, lucide_pack_bytes).value();
+auto resolved = icons.resolve(registry, "lucide:search", 24.0f, 24.0f, std::nullopt).value();
+assert(resolved.has_value() && resolved->fullId == "lucide:search");
+
+auto removed = icons.unmount_pack(registry, "lucide").value();
+assert(removed);
+```
+
+```typescript
+const icons = new IconsClient();
+const registry = icons.createRegistry();
+try {
+  icons.mountPack(registry, lucidePackBytes);
+  const resolved = icons.resolve(registry, 'lucide:search', 24, 24, null);
+  if (resolved?.fullId !== 'lucide:search') throw new Error('expected resolved icon');
+
+  const removed = icons.unmountPack(registry, 'lucide');
+  if (!removed) throw new Error('expected pack removal');
+} finally {
+  registry.close();
+}
+```
+
+</LangTabs>

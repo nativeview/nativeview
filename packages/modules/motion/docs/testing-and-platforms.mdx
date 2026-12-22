@@ -19,6 +19,8 @@ Each animation layer lets you choose what happens when reduced motion is active:
 
 ## Platform Host Wiring
 
+<LangOnly lang="rust">
+
 <Tabs>
   <Tab label="Native Hosts (NvApp)">
 Register both declarative and motion-value tick hooks inside `NvApp::install_tick_hooks` using `nativeview_motion::install_tick_hooks`. All native hosts (macOS, iOS, Android, Windows, Linux GTK/Qt, Flutter) then animate `nv.motion` tables and `MotionValue` bindings without per-host code:
@@ -78,11 +80,21 @@ fn mount_web(container_id: &str) -> Result<WebSurfaceController, JsValue> {
   </Tab>
 </Tabs>
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In Swift, Kotlin, Dart, C++, and TypeScript apps, `MotionClient` runs the physics solver directly in the linked module library without registering host tick hooks. Drive `tick(dt)` or `dragStep(dt)` from your platform frame callback (`CADisplayLink`, `Choreographer`, `Ticker`, `requestAnimationFrame`, or desktop frame loop) while `hasActive()` or `dragState.settling` is `true`, and forward your OS reduced-motion setting via `setPreference` / `set_preference`.
+
+</LangOnly>
+
 ## Deterministic Headless Stepping & Testing
 
-Every motion engine steps deterministically in plain `cargo test` with no display server, event loop, or GPU.
+Every motion engine steps deterministically without a display server, event loop, or GPU.
 
-### Stepping `MotionClock` & Retargeting Mid-Flight
+### Stepping Springs, Retargeting Mid-Flight & Reduced Motion
+
+<LangTabs>
 
 ```rust
 use nativeview_motion::{MotionClock, MotionKey, MotionPreference, SpringSpec};
@@ -113,9 +125,127 @@ fn main() {
 }
 ```
 
-### Stepping `MotionValues`, `Timeline` & `DragController`
+```swift
+let motion = MotionClient()
+let snappy = try motion.springFromDurationBounce(durationS: 0.3, bounce: 0.0)
 
-Create an isolated `MotionValues::new()` arena per test so parallel tests never share global state:
+try motion.animateSpring(key: "drawer_x", spec: snappy, from: 0, to: 240, initialVelocity: 0)
+for _ in 0..<5 {
+    _ = try motion.tick(1.0 / 60.0)
+}
+let midValue = try motion.value("drawer_x")!
+let midVelocity = try motion.velocity("drawer_x")!
+precondition(midValue > 0 && midValue < 240 && midVelocity > 0)
+
+// Retargeting mid-flight preserves current position and velocity:
+try motion.animateSpring(key: "drawer_x", spec: snappy, from: midValue, to: 0, initialVelocity: midVelocity)
+
+// Under reduced motion, new springs snap immediately on the next tick:
+try motion.clear()
+try motion.setPreference(.reduce)
+try motion.animateSpring(key: "drawer_x", spec: snappy, from: 0, to: 240, initialVelocity: 0)
+let settled = try motion.tick(1.0 / 60.0)
+precondition(!settled.active && (try motion.value("drawer_x")) == 240)
+```
+
+```kotlin
+MotionClient().use { motion ->
+    val snappy = motion.springFromDurationBounce(0.3f, 0.0f)
+
+    motion.animateSpring("drawer_x", snappy, 0f, 240f, 0f)
+    repeat(5) { motion.tick(1f / 60f) }
+    val midValue = motion.value("drawer_x")!!
+    val midVelocity = motion.velocity("drawer_x")!!
+    check(midValue in 0f..240f && midVelocity > 0f)
+
+    // Retargeting mid-flight preserves current position and velocity:
+    motion.animateSpring("drawer_x", snappy, midValue, 0f, midVelocity)
+
+    // Under reduced motion, new springs snap immediately on the next tick:
+    motion.clear()
+    motion.setPreference(MotionPreference.Reduce)
+    motion.animateSpring("drawer_x", snappy, 0f, 240f, 0f)
+    val settled = motion.tick(1f / 60f)
+    check(!settled.active && motion.value("drawer_x") == 240f)
+}
+```
+
+```dart
+final motion = MotionClient();
+final snappy = motion.springFromDurationBounce(0.3, 0.0);
+
+motion.animateSpring('drawer_x', snappy, 0, 240, 0);
+for (var i = 0; i < 5; i++) {
+  motion.tick(1 / 60);
+}
+final midValue = motion.value('drawer_x')!;
+final midVelocity = motion.velocity('drawer_x')!;
+assert(midValue > 0 && midValue < 240 && midVelocity > 0);
+
+// Retargeting mid-flight preserves current position and velocity:
+motion.animateSpring('drawer_x', snappy, midValue, 0, midVelocity);
+
+// Under reduced motion, new springs snap immediately on the next tick:
+motion.clear();
+motion.setPreference(MotionPreference.reduce);
+motion.animateSpring('drawer_x', snappy, 0, 240, 0);
+final settled = motion.tick(1 / 60);
+assert(!settled.active && motion.value('drawer_x') == 240);
+```
+
+```cpp
+nv::hybrid::MotionClient motion;
+auto snappy = motion.spring_from_duration_bounce(0.3f, 0.0f).value();
+
+(void)motion.animate_spring("drawer_x", snappy, 0.0f, 240.0f, 0.0f);
+for (int i = 0; i < 5; ++i) {
+  (void)motion.tick(1.0f / 60.0f);
+}
+auto mid_value = motion.value("drawer_x").value().value();
+auto mid_velocity = motion.velocity("drawer_x").value().value();
+assert(mid_value > 0.0f && mid_value < 240.0f && mid_velocity > 0.0f);
+
+// Retargeting mid-flight preserves current position and velocity:
+(void)motion.animate_spring("drawer_x", snappy, mid_value, 0.0f, mid_velocity);
+
+// Under reduced motion, new springs snap immediately on the next tick:
+(void)motion.clear();
+(void)motion.set_preference(nv::hybrid::MotionPreference::Reduce);
+(void)motion.animate_spring("drawer_x", snappy, 0.0f, 240.0f, 0.0f);
+auto settled = motion.tick(1.0f / 60.0f).value();
+assert(!settled.active && motion.value("drawer_x").value() == 240.0f);
+```
+
+```typescript
+const motion = new MotionClient();
+const snappy = motion.springFromDurationBounce(0.3, 0.0);
+
+motion.animateSpring('drawer_x', snappy, 0, 240, 0);
+for (let i = 0; i < 5; i++) {
+  motion.tick(1 / 60);
+}
+const midValue = motion.value('drawer_x')!;
+const midVelocity = motion.velocity('drawer_x')!;
+if (!(midValue > 0 && midValue < 240 && midVelocity > 0)) throw new Error('expected active spring');
+
+// Retargeting mid-flight preserves current position and velocity:
+motion.animateSpring('drawer_x', snappy, midValue, 0, midVelocity);
+
+// Under reduced motion, new springs snap immediately on the next tick:
+motion.clear();
+motion.setPreference(MotionPreference.Reduce);
+motion.animateSpring('drawer_x', snappy, 0, 240, 0);
+const settled = motion.tick(1 / 60);
+if (settled.active || motion.value('drawer_x') !== 240) throw new Error('expected instant snap');
+```
+
+</LangTabs>
+
+### Stepping Drag Physics & Timelines
+
+Create an isolated motion arena or reset state between tests so parallel tests stay deterministic:
+
+<LangTabs>
 
 ```rust
 use nativeview_motion::value::with_timing;
@@ -149,6 +279,165 @@ fn main() {
     assert!((x.get() - 200.0).abs() < 1e-3);
 }
 ```
+
+```swift
+let motion = MotionClient()
+let spring = try motion.springFromDurationBounce(durationS: 0.35, bounce: 0.0)
+let config = DragConfig(
+    axis: .x,
+    bounds: DragBounds(minX: 0, maxX: 200, minY: 0, maxY: 0),
+    elastic: nil,
+    elasticViewport: 400,
+    momentum: nil,
+    spring: spring,
+    snapPointsX: [0, 100, 200],
+    snapPointsY: []
+)
+
+try motion.dragConfigure(config: config, initialX: 0, initialY: 0)
+_ = try motion.dragBegin()
+_ = try motion.dragUpdate(translationX: 85, translationY: 0)
+var state = try motion.dragRelease(velocityX: 0, velocityY: 0)
+while state.settling {
+    state = try motion.dragStep(1.0 / 60.0)
+}
+precondition(abs(state.x - 100) < 0.5)
+
+let samples = try motion.evaluateTimeline(
+    steps: [TimelineStepInput(track: "x", startMs: 0, durationMs: 100, from: 100, to: 200, easing: .linear)],
+    timeMs: 100
+)
+precondition(abs((samples.first?.value ?? 0) - 200) < 1e-3)
+```
+
+```kotlin
+MotionClient().use { motion ->
+    val spring = motion.springFromDurationBounce(0.35f, 0.0f)
+    val config = DragConfig(
+        axis = DragAxis.X,
+        bounds = DragBounds(0f, 200f, 0f, 0f),
+        elastic = null,
+        elasticViewport = 400f,
+        momentum = null,
+        spring = spring,
+        snapPointsX = listOf(0f, 100f, 200f),
+        snapPointsY = emptyList(),
+    )
+
+    motion.dragConfigure(config, 0f, 0f)
+    motion.dragBegin()
+    motion.dragUpdate(85f, 0f)
+    var state = motion.dragRelease(0f, 0f)
+    while (state.settling) {
+        state = motion.dragStep(1f / 60f)
+    }
+    check(kotlin.math.abs(state.x - 100f) < 0.5f)
+
+    val samples = motion.evaluateTimeline(
+        listOf(TimelineStepInput("x", 0, 100, 100f, 200f, EasingCurve.Linear)),
+        100f,
+    )
+    check(kotlin.math.abs(samples.first().value - 200f) < 1e-3f)
+}
+```
+
+```dart
+final motion = MotionClient();
+final spring = motion.springFromDurationBounce(0.35, 0.0);
+final config = DragConfig(
+  axis: DragAxis.x,
+  bounds: const DragBounds(minX: 0, maxX: 200, minY: 0, maxY: 0),
+  elastic: null,
+  elasticViewport: 400,
+  momentum: null,
+  spring: spring,
+  snapPointsX: const <double>[0, 100, 200],
+  snapPointsY: const <double>[],
+);
+
+motion.dragConfigure(config, 0, 0);
+motion.dragBegin();
+motion.dragUpdate(85, 0);
+var state = motion.dragRelease(0, 0);
+while (state.settling) {
+  state = motion.dragStep(1 / 60);
+}
+assert((state.x - 100).abs() < 0.5);
+
+final samples = motion.evaluateTimeline(
+  const <TimelineStepInput>[
+    TimelineStepInput(track: 'x', startMs: 0, durationMs: 100, from: 100, to: 200, easing: EasingCurveLinear()),
+  ],
+  100,
+);
+assert((samples.first.value - 200).abs() < 1e-3);
+```
+
+```cpp
+nv::hybrid::MotionClient motion;
+auto spring = motion.spring_from_duration_bounce(0.35f, 0.0f).value();
+const nv::hybrid::DragConfig config{
+    nv::hybrid::DragAxis::X,
+    nv::hybrid::DragBounds{0.0f, 200.0f, 0.0f, 0.0f},
+    std::nullopt,
+    400.0f,
+    std::nullopt,
+    spring,
+    {0.0f, 100.0f, 200.0f},
+    {},
+};
+
+(void)motion.drag_configure(config, 0.0f, 0.0f);
+(void)motion.drag_begin();
+(void)motion.drag_update(85.0f, 0.0f);
+auto state = motion.drag_release(0.0f, 0.0f).value();
+while (state.settling) {
+  state = motion.drag_step(1.0f / 60.0f).value();
+}
+assert(std::fabs(state.x - 100.0f) < 0.5f);
+
+auto samples = motion.evaluate_timeline(
+    {nv::hybrid::TimelineStepInput{
+        "x", 0u, 100u, 100.0f, 200.0f,
+        nv::hybrid::EasingCurve{nv::hybrid::EasingCurve::Linear{}},
+    }},
+    100.0f).value();
+assert(!samples.empty() && std::fabs(samples[0].value - 200.0f) < 1e-3f);
+```
+
+```typescript
+const motion = new MotionClient();
+const spring = motion.springFromDurationBounce(0.35, 0.0);
+motion.dragConfigure(
+  {
+    axis: DragAxis.X,
+    bounds: { minX: 0, maxX: 200, minY: 0, maxY: 0 },
+    elastic: null,
+    elasticViewport: 400,
+    momentum: null,
+    spring,
+    snapPointsX: [0, 100, 200],
+    snapPointsY: [],
+  },
+  0,
+  0,
+);
+motion.dragBegin();
+motion.dragUpdate(85, 0);
+let state = motion.dragRelease(0, 0);
+while (state.settling) {
+  state = motion.dragStep(1 / 60);
+}
+if (Math.abs(state.x - 100) >= 0.5) throw new Error('expected snap to 100');
+
+const samples = motion.evaluateTimeline(
+  [{ track: 'x', startMs: 0, durationMs: 100, from: 100, to: 200, easing: { tag: 'Linear' } }],
+  100,
+);
+if (Math.abs(samples[0].value - 200) >= 1e-3) throw new Error('expected timeline end value 200');
+```
+
+</LangTabs>
 
 ### Testing `Presence` Exit Settlement
 

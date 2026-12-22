@@ -17,6 +17,8 @@ Every platform host feeds incoming deep links through the same delivery contract
 - **Idempotent launch replay**: `enqueue_launch` (and `deliver_launch_url`) is a no-op while an identical `(target, url)` entry is still pending. This prevents cold-start intents from duplicating when a host restarts its runtime.
 - **Surface cleanup and hot reload**: `discard_surface(surface_id)` drops targeted entries when a window or Activity closes while preserving broadcast entries. Linking ops are intentionally **not** surface-scoped, so hot reloads do not discard undrained deep links.
 
+<LangOnly lang="rust">
+
 ```rust
 use nativeview_linking::{PendingUrlQueue, BROADCAST_SURFACE};
 
@@ -36,6 +38,14 @@ assert_eq!(queue.take(1).as_deref(), Some("myapp://window-1"));
 assert_eq!(queue.take(1), None);
 assert_eq!(queue.take(2).as_deref(), Some("myapp://window-2"));
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Each platform host manages this bounded FIFO queue internally. Your app only needs to drain `LinkingClient.takePendingUrl()` / `take_pending_url()` at startup and whenever `urlReceived` / `on_url_received` fires.
+
+</LangOnly>
 
 ## Platform Configuration
 
@@ -153,6 +163,8 @@ Standalone Rust desktop hosts (enabled with `features = ["native"]`) use `Native
 - **Windows**: creates a message-only `HWND_MESSAGE` window listening for `WM_COPYDATA` on an app-scoped channel (or `NV_LINKING_WIN_CHANNEL`).
 - **Linux**: binds a same-UID `AF_UNIX` socket under `$XDG_RUNTIME_DIR/nv-linking/<channel>.sock` (or `NV_LINKING_SOCKET_PATH`).
 
+<LangOnly lang="rust">
+
 Parse CLI arguments with `NativeLinking::parse_deep_link_uri` (which excludes flags like `--verbose` and Windows drive paths like `C:\...`), try forwarding to an existing instance, and otherwise install the guard and enqueue the launch URIs:
 
 ```rust,no_run
@@ -180,7 +192,9 @@ linking.deliver_launch_urls(&launch_uris);
 // Keep `_guard` alive for the lifetime of the host event loop.
 ```
 
-To wake your event loop immediately when a background deep link arrives, register `linking.set_wake_callback(...)` and attach your Direct-FFI push sink via `linking.set_event_sink(...)`.
+To wake your event loop immediately when a background deep link arrives, register `linking.set_wake_callback(...)` and attach your push event sink via `linking.set_event_sink(...)`.
+
+</LangOnly>
 
 On **Windows** and **Linux**, register your custom URL scheme with the OS installer (Windows Registry `HKCU\Software\Classes\<scheme>\shell\open\command`, or a `.desktop` file with `MimeType=x-scheme-handler/<scheme>;` and `xdg-mime default`).
 
@@ -196,7 +210,9 @@ That initial URL is returned once by the first surface that calls `take_pending_
 
 ## Routing Incoming Deep Links
 
-`nativeview-linking` delivers validated URL strings without coupling to a specific router. Drain `take_pending_url()` into a small route parser function in your app state:
+`nativeview-linking` delivers validated URL strings without coupling to a specific router. Drain `take_pending_url()` (`takePendingUrl()`) into a small route parser function in your app state:
+
+<LangTabs>
 
 ```rust
 use nativeview_linking::{LinkingBackend, MemoryLinking, MAX_PENDING_URLS};
@@ -234,3 +250,113 @@ let routes: Vec<AppRoute> = std::iter::from_fn(|| linking.take_pending_url().unw
 
 assert_eq!(routes, vec![AppRoute::Item(99), AppRoute::Home]);
 ```
+
+```swift
+enum AppRoute: Equatable {
+    case home
+    case item(UInt64)
+    case unknown(String)
+}
+
+func parseRoute(_ url: String) -> AppRoute {
+    let prefixes = ["myapp://items/", "https://example.com/items/"]
+    for prefix in prefixes where url.hasPrefix(prefix) {
+        let rest = url.dropFirst(prefix.count)
+        let idStr = rest.split(whereSeparator: { $0 == "?" || $0 == "#" }).first ?? ""
+        if let id = UInt64(idStr) { return .item(id) }
+    }
+    return url == "myapp://home" ? .home : .unknown(url)
+}
+
+let linking = LinkingClient()
+var routes: [AppRoute] = []
+while routes.count < 16, let url = try linking.takePendingUrl() {
+    routes.append(parseRoute(url))
+}
+```
+
+```kotlin
+sealed interface AppRoute {
+    data object Home : AppRoute
+    data class Item(val id: Long) : AppRoute
+    data class Unknown(val url: String) : AppRoute
+}
+
+fun parseRoute(url: String): AppRoute {
+    val rest = when {
+        url.startsWith("myapp://items/") -> url.removePrefix("myapp://items/")
+        url.startsWith("https://example.com/items/") -> url.removePrefix("https://example.com/items/")
+        else -> null
+    }
+    val id = rest?.substringBefore('?')?.substringBefore('#')?.toLongOrNull()
+    return when {
+        id != null -> AppRoute.Item(id)
+        url == "myapp://home" -> AppRoute.Home
+        else -> AppRoute.Unknown(url)
+    }
+}
+
+val linking = LinkingClient()
+val routes = buildList {
+    while (size < 16) {
+        val url = linking.takePendingUrl() ?: break
+        add(parseRoute(url))
+    }
+}
+```
+
+```dart
+String parseRoute(String url) {
+  for (final prefix in const <String>['myapp://items/', 'https://example.com/items/']) {
+    if (url.startsWith(prefix)) {
+      final rest = url.substring(prefix.length).split(RegExp(r'[?#]')).first;
+      final id = int.tryParse(rest);
+      if (id != null) return 'item:$id';
+    }
+  }
+  return url == 'myapp://home' ? 'home' : 'unknown:$url';
+}
+
+final linking = LinkingClient();
+final routes = <String>[];
+while (routes.length < 16) {
+  final url = linking.takePendingUrl();
+  if (url == null) break;
+  routes.add(parseRoute(url));
+}
+```
+
+```cpp
+nv::hybrid::LinkingClient linking;
+std::vector<std::string> pending_urls;
+for (int i = 0; i < 16; ++i) {
+  auto next = linking.take_pending_url();
+  if (!next.has_value() || !next->has_value()) break;
+  pending_urls.push_back(std::move(**next));
+}
+```
+
+```typescript
+type AppRoute = { kind: 'home' } | { kind: 'item'; id: number } | { kind: 'unknown'; url: string };
+
+function parseRoute(url: string): AppRoute {
+  const prefixes = ['myapp://items/', 'https://example.com/items/'];
+  for (const prefix of prefixes) {
+    if (url.startsWith(prefix)) {
+      const id = Number(url.slice(prefix.length).split(/[?#]/)[0]);
+      if (Number.isInteger(id) && id >= 0) return { kind: 'item', id };
+    }
+  }
+  return url === 'myapp://home' ? { kind: 'home' } : { kind: 'unknown', url };
+}
+
+const linking = new LinkingClient();
+const routes: AppRoute[] = [];
+while (routes.length < 16) {
+  const url = linking.takePendingUrl();
+  if (url === null) break;
+  routes.push(parseRoute(url));
+}
+```
+
+</LangTabs>
