@@ -58,7 +58,8 @@ impl Responsive {
         let widths = (q.min_width_px as u32) | ((q.max_width_px as u32) << 16);
         let env = (q.flags as u32)
             | ((q.color_scheme as u32) << 8)
-            | ((q.pointer as u32) << 16);
+            | ((q.pointer as u32) << 16)
+            | ((q.extra_flags as u32) << 24);
         (widths, env)
     }
 
@@ -72,9 +73,9 @@ impl Responsive {
             flags: (env & 0xFF) as u8,
             color_scheme: ((env >> 8) & 0xFF) as u8,
             pointer: ((env >> 16) & 0xFF) as u8,
-            _pad: 0,
+            extra_flags: ((env >> 24) & 0xFF) as u8,
         };
-        if q.flags == 0 && q.color_scheme == 0 && q.pointer == 0 {
+        if q.flags == 0 && q.color_scheme == 0 && q.pointer == 0 && q.extra_flags == 0 {
             None
         } else {
             Some(q)

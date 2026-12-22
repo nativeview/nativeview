@@ -7,17 +7,9 @@ use nativeview_abi::Key64;
 use nativeview_store::{FlatResource, FlatRuleList, ResourceId, RowPatchView, ValidatedWords};
 
 use crate::interaction::{InteractionState, StateStyleRule};
-use crate::media::{
-    MediaQuery, ResponsiveRule, MEDIA_FLAG_HAS_MAX_WIDTH, MEDIA_FLAG_HAS_MIN_WIDTH,
-    MEDIA_FLAG_HAS_REDUCED_MOTION, MEDIA_FLAG_REDUCED_MOTION_VAL,
-};
+use crate::media::{MediaQuery, ResponsiveRule};
 
 use super::MAX_ITEMS;
-
-const VALID_MEDIA_FLAGS: u8 = MEDIA_FLAG_HAS_MIN_WIDTH
-    | MEDIA_FLAG_HAS_MAX_WIDTH
-    | MEDIA_FLAG_HAS_REDUCED_MOTION
-    | MEDIA_FLAG_REDUCED_MOTION_VAL;
 
 #[inline]
 const fn unpack_media_query(w0: u32, w1: u32) -> MediaQuery {
@@ -27,7 +19,7 @@ const fn unpack_media_query(w0: u32, w1: u32) -> MediaQuery {
         flags: (w1 & 0xFF) as u8,
         color_scheme: ((w1 >> 8) & 0xFF) as u8,
         pointer: ((w1 >> 16) & 0xFF) as u8,
-        _pad: ((w1 >> 24) & 0xFF) as u8,
+        extra_flags: ((w1 >> 24) & 0xFF) as u8,
     }
 }
 
@@ -137,11 +129,7 @@ impl FlatResource for ResponsiveRules {
                 return false;
             };
             let q = unpack_media_query(w0, w1);
-            if q._pad != 0
-                || (q.flags & !VALID_MEDIA_FLAGS) != 0
-                || q.color_scheme > 2
-                || q.pointer > 2
-            {
+            if !q.is_valid() {
                 return false;
             }
             *pos += 2;

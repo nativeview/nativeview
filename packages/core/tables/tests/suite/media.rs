@@ -20,7 +20,7 @@ fn media_query_repr_c_8_byte_abi_layout_and_raw_validation() {
     assert_eq!(offset_of!(MediaQuery, flags), 4);
     assert_eq!(offset_of!(MediaQuery, color_scheme), 5);
     assert_eq!(offset_of!(MediaQuery, pointer), 6);
-    assert_eq!(offset_of!(MediaQuery, _pad), 7);
+    assert_eq!(offset_of!(MediaQuery, extra_flags), 7);
 
     let q = MediaQuery::width_range(600, 1023)
         .and_color_scheme(ColorScheme::Dark)

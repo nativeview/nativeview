@@ -51,8 +51,10 @@ pub use resources::{
     CalcOpsIter, CalcTable, CalcTableIter, CalcTableView, ContainerRules, ContainerRulesIter,
     ContainerRulesView, GradientStopsIter, GradientStopsView, GridRepeatView,
     GridSingleTracksIter, GridTrackView, GridTracks, GridTracksIter, GridTracksView,
-    GRID_TRACKS_FLAG_SUBGRID, MAX_REPEAT_TRACKS, ResponsiveRules, ResponsiveRulesIter,
-    ResponsiveRulesView, StateRules, StateRulesIter, StateRulesView,
+    GRID_TRACKS_FLAG_SUBGRID, MAX_REPEAT_TRACKS, NodeSelectors, NodeSelectorsAttrIter,
+    NodeSelectorsView, ResponsiveRules, ResponsiveRulesIter, ResponsiveRulesView, RuleSummaryMask,
+    StateRules, StateRulesIter, StateRulesView, StyleRule, StyleRuleView, StyleRules,
+    StyleRulesIter, StyleRulesView,
 };
 pub use responsive::{Responsive, ResponsiveMut, ResponsiveRef};
 pub use scroll::{

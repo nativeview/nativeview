@@ -88,31 +88,41 @@ define_bitflags! {
 
         /// Node is marked read-only (`read-only:` / `aria-readonly="true"`).
         const READ_ONLY = 1 << 8;
+        /// Node requires user input (`required:` / `aria-required="true"`).
+        const REQUIRED = 1 << 9;
+        /// Node is busy (`aria-busy="true"`).
+        const BUSY = 1 << 10;
+        /// Node triggers a popup (`aria-haspopup` != `false`/unset).
+        const HAS_POPUP = 1 << 11;
+        /// Node marks the current item in a set (`aria-current`).
+        const CURRENT = 1 << 12;
+        /// Node is pressed (`aria-pressed="true"`).
+        const PRESSED = 1 << 13;
         /// Node is checked (`checked:` / `aria-checked="true"`).
-        const CHECKED = 1 << 9;
+        const CHECKED = 1 << 14;
         /// Node is in mixed/indeterminate state (`indeterminate:` / `aria-checked="mixed"`).
-        const INDETERMINATE = 1 << 10;
+        const INDETERMINATE = 1 << 15;
         /// Node is selected (`selected:` / `aria-selected="true"`).
-        const SELECTED = 1 << 11;
+        const SELECTED = 1 << 16;
         /// Node is expanded/open (`open:` / `aria-expanded="true"`).
-        const OPEN = 1 << 12;
+        const OPEN = 1 << 17;
         /// Node failed validation (`invalid:` / `aria-invalid="true"`).
-        const INVALID = 1 << 13;
+        const INVALID = 1 << 18;
 
         /// Node or any descendant holds focus (`:focus-within`).
-        const FOCUS_WITHIN = 1 << 16;
+        const FOCUS_WITHIN = 1 << 20;
         /// Pointer is hovering over the node (`:hover`).
-        const HOVER = 1 << 17;
+        const HOVER = 1 << 21;
         /// Node holds keyboard/accessibility focus (`:focus`).
-        const FOCUS = 1 << 18;
+        const FOCUS = 1 << 22;
         /// Node holds visible focus ring (`:focus-visible`).
-        const FOCUS_VISIBLE = 1 << 19;
+        const FOCUS_VISIBLE = 1 << 23;
         /// Primary pointer or activation key is pressed (`:active`).
-        const ACTIVE = 1 << 20;
+        const ACTIVE = 1 << 24;
         /// Active drag session is hovering over this drop target (`:drag-over`).
-        const DRAG_OVER = 1 << 21;
+        const DRAG_OVER = 1 << 25;
         /// Node or an ancestor is disabled (`:disabled`).
-        const DISABLED = 1 << 22;
+        const DISABLED = 1 << 26;
     }
 }
 
@@ -131,6 +141,11 @@ impl InteractionState {
     /// Bitmask covering all semantic UI states driven by `Accessibility` attributes.
     pub const SEMANTIC_MASK: Self = Self::from_bits_truncate(
         Self::READ_ONLY.bits()
+            | Self::REQUIRED.bits()
+            | Self::BUSY.bits()
+            | Self::HAS_POPUP.bits()
+            | Self::CURRENT.bits()
+            | Self::PRESSED.bits()
             | Self::CHECKED.bits()
             | Self::INDETERMINATE.bits()
             | Self::SELECTED.bits()

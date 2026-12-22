@@ -89,6 +89,7 @@ pub mod style;
 pub use style::ext as style_ext;
 pub use style::layers as style_layers;
 pub mod tables;
+pub use tables::resources::rules;
 pub mod transform;
 pub mod wide_color;
 
@@ -122,8 +123,17 @@ pub use layout_ext::{
     PositionInsets, PositionMode, RepeatCount,
 };
 pub use media::{
-    ColorScheme, MediaEnv, MediaPointer, MediaQuery, ResponsiveRule, MEDIA_FLAG_HAS_MAX_WIDTH,
-    MEDIA_FLAG_HAS_MIN_WIDTH, MEDIA_FLAG_HAS_REDUCED_MOTION, MEDIA_FLAG_REDUCED_MOTION_VAL,
+    ColorScheme, MediaContrast, MediaContrastPref, MediaEnv, MediaOrientation, MediaPointer,
+    MediaQuery, ResponsiveRule, MEDIA_FLAG_FORCED_COLORS_VAL, MEDIA_FLAG_HAS_FORCED_COLORS,
+    MEDIA_FLAG_HAS_MAX_WIDTH, MEDIA_FLAG_HAS_MIN_WIDTH, MEDIA_FLAG_HAS_REDUCED_MOTION,
+    MEDIA_FLAG_NOT_PRINT, MEDIA_FLAG_PRINT, MEDIA_FLAG_REDUCED_MOTION_VAL,
+};
+pub use rules::{
+    AttrMatch, AttrMatchView, ContainerAtom, ContainerAtomView, HasChildPredicate,
+    HasChildPredicateView, LAYER_COUNT, LAYER_NAMES, MAX_ATTR_ATOMS, MAX_CONTAINER_ATOMS,
+    NodeSelectors, NodeSelectorsAttrIter, NodeSelectorsView, RulePredicate, RulePredicateView,
+    RuleSummaryMask, StatePredicate, StructuralFlags, StyleRule, StyleRuleView, StyleRules,
+    StyleRulesIter, StyleRulesView, TargetStateMatch, TargetStateMatchView, layer_name,
 };
 pub use nativeview_store::{RowPatch, RowPatchView};
 pub use paint::{
