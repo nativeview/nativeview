@@ -14,7 +14,7 @@ use super::text_blob::{append_glyph_run, GlyphRunSpec, TypefaceResolveCtx};
 use crate::retained::paragraph_arena::SceneParagraph;
 use crate::text::CosmicTextEngine;
 use crate::text_cache::{canonical_f32, sanitize_font_size, sanitize_font_weight};
-use crate::text_paragraph::{effective_paragraph_align, SkiaShapedParagraph};
+use crate::text_paragraph::{effective_paragraph_align, ShapedParagraph};
 use crate::FOCUS_RING_COLOR;
 
 pub(crate) const MAX_PARAGRAPH_BLOBS: usize = 512;
@@ -40,12 +40,12 @@ fn paragraph_cache_key(paint_hash: u64, width_bits: u32) -> u64 {
 
 fn build_cached_paragraph_blobs(
     ctx: &mut TypefaceResolveCtx<'_>,
-    shaped: &mut SkiaShapedParagraph,
+    shaped: &mut ShapedParagraph,
     para: &SceneParagraph,
     box_width: f32,
     width_bits: u32,
 ) -> Option<CachedParagraphBlobs> {
-    if !ctx.text_engine.shape_paragraph_for_skia(para, box_width, shaped) { return None; }
+    if !ctx.text_engine.shape_paragraph(para, box_width, shaped) { return None; }
     // Group glyphs by distinct `ColorRgba` so each color draws in one `draw_text_blob` call.
     let mut colors: Vec<ColorRgba> = Vec::new();
     for g in &shaped.glyphs {

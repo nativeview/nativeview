@@ -1,0 +1,38 @@
+[package]
+name = "nativeview-text"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Skia-free HarfBuzz/Unicode text shaping, measurement, glyph outlines, and system font discovery powered by cosmic-text and skrifa."
+keywords = ["nativeview", "text", "shaping", "fonts", "gui"]
+categories = ["text-processing", "rendering", "gui"]
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = []
+# Exposes fault-injection and inspection hooks on `CosmicTextEngine` for downstream backend cache tests.
+test-hooks = []
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-engine = { workspace = true, features = ["editing"] }
+nativeview-layout = { workspace = true }
+nativeview-compositor = { workspace = true }
+nativeview-resources = { workspace = true }
+cosmic-text = { workspace = true }
+sys-locale = "0.3"
+unicode-script = "0.5"
+unicode-segmentation = { workspace = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[lints]
+workspace = true

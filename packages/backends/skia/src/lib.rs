@@ -76,7 +76,7 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
-pub mod font;
+pub use nativeview_text::bitmap_font as font;
 pub mod frame_hook;
 pub mod gpu;
 mod hit_test;
@@ -86,12 +86,12 @@ mod scroll;
 mod scroll_physics;
 pub mod table_system;
 pub mod text;
-pub(crate) use text::cache as text_cache;
+pub(crate) use nativeview_text::cache as text_cache;
 pub use nativeview_engine::TextExchange;
 pub use nativeview_layout::{
     A11yEditOp, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
 };
-pub use text::paragraph as text_paragraph;
+pub use nativeview_text::paragraph as text_paragraph;
 
 #[cfg(test)] mod tests;
 
@@ -164,7 +164,8 @@ pub use table_system::{
 };
 pub use text::{
     line_height_for, parse_font_weight, sanitize_font_weight, CosmicFontSource, CosmicTextEngine,
-    TextAlign, DEFAULT_FONT_WEIGHT,
+    GenericFamily, GlyphOutline, OutlineCommand, ParagraphGlyph, ShapedGlyph, ShapedParagraph,
+    ShapedRuns, TextAlign, DEFAULT_FONT_WEIGHT,
 };
 pub use nativeview_engine::editing::{
     clamp_grapheme_boundary, grapheme_boundaries, grapheme_count, is_grapheme_boundary,

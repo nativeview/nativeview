@@ -19,7 +19,7 @@ use skia_safe::{
 };
 
 use nativeview_store::lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
-use crate::text::{CosmicTextEngine, SkiaShapedRuns, TextAlign};
+use crate::text::{CosmicTextEngine, ShapedRuns, TextAlign};
 use crate::text_cache::{FontFaceSource, TextLayoutParams};
 
 /// Maximum number of variable-weight `wght` variants retained inline per base [`Typeface`].
@@ -138,7 +138,7 @@ pub(crate) struct GlyphRunSpec<'a> {
 pub(crate) struct TextBlobCacheCtx<'a> {
     pub(crate) typefaces: TypefaceResolveCtx<'a>,
     pub(crate) text_blobs: &'a mut SlabLru<TextBlobKey, CachedTextBlob, IdentityU64BuildHasher>,
-    pub(crate) shaped_scratch: &'a mut SkiaShapedRuns,
+    pub(crate) shaped_scratch: &'a mut ShapedRuns,
     pub(crate) blob_hits: &'a mut u64,
     pub(crate) blob_misses: &'a mut u64,
 }
@@ -236,53 +236,6 @@ fn derive_variation_variant(
     base_tf
         .clone_with_arguments(&args)
         .unwrap_or_else(|| base_tf.clone())
-}
-
-/// Computes per-glyph horizontal advance deltas (`varied_adv - base_adv`) on `face_id` when
-/// `axes` varies a font beyond what `cosmic-text` 0.19 shapes natively (`wdth`, `opsz`,
-/// fractional/non-CSS `wght`, or custom axes).
-pub(crate) fn compute_varied_advance_deltas(
-    text_engine: &CosmicTextEngine,
-    face_id: cosmic_text::fontdb::ID,
-    font_size: f32,
-    base_weight: u16,
-    axes: &[NvFontSetting],
-    glyph_ids: &[u16],
-    deltas_out: &mut Vec<f32>,
-) -> bool {
-    deltas_out.clear();
-    if axes.is_empty() || glyph_ids.is_empty() {
-        return false;
-    }
-    let Some(src) = text_engine.resolve_face_source(face_id) else {
-        return false;
-    };
-    let fm = FontMgr::new();
-    let Some((base_tf, _, _)) = decode_typeface_source(&fm, text_engine, face_id, src) else {
-        return false;
-    };
-    let wght_range = base_tf.variation_design_parameters().and_then(|ps| {
-        ps.iter()
-            .find(|p| p.tag == Coordinate::wght && p.min.is_finite() && p.max.is_finite() && p.min <= p.max)
-            .map(|p| (p.min, p.max))
-    });
-    let base_shaped_tf = match wght_range {
-        Some((min_w, max_w)) => derive_wght_variant(&base_tf, (base_weight as f32).clamp(min_w, max_w)),
-        None => base_tf.clone(),
-    };
-    let varied_tf = derive_variation_variant(&base_tf, base_weight, wght_range, axes);
-    let base_font = configure_skia_font(base_shaped_tf, font_size, false);
-    let varied_font = configure_skia_font(varied_tf, font_size, false);
-    let mut base_w = vec![0.0f32; glyph_ids.len()];
-    let mut varied_w = vec![0.0f32; glyph_ids.len()];
-    base_font.get_widths(glyph_ids, &mut base_w);
-    varied_font.get_widths(glyph_ids, &mut varied_w);
-    deltas_out.reserve(glyph_ids.len());
-    for (v, b) in varied_w.iter().zip(&base_w) {
-        let d = v - b;
-        deltas_out.push(if d.is_finite() { d } else { 0.0 });
-    }
-    true
 }
 
 fn decode_typeface_source(
@@ -447,14 +400,14 @@ pub(crate) fn append_glyph_run<T>(
 
 fn assemble_text_blob_with_family(
     ctx: &mut TypefaceResolveCtx<'_>,
-    shaped_scratch: &mut SkiaShapedRuns,
+    shaped_scratch: &mut ShapedRuns,
     text: &str,
     params: TextLayoutParams,
     font_family: &str,
 ) -> Option<TextBlob> {
     if !ctx
         .text_engine
-        .shape_for_skia_runs_with_family(text, params, font_family, shaped_scratch)
+        .shape_runs_with_family(text, params, font_family, shaped_scratch)
         || shaped_scratch.glyphs.is_empty()
     {
         return None;
@@ -489,7 +442,7 @@ fn assemble_text_blob_with_family(
 /// `text_blobs` or altering text-blob cache telemetry (used for HUD banners and plugin text drawing).
 pub(crate) fn build_transient_text_blob_with_family(
     ctx: &mut TypefaceResolveCtx<'_>,
-    shaped_scratch: &mut SkiaShapedRuns,
+    shaped_scratch: &mut ShapedRuns,
     text: &str,
     params: TextLayoutParams,
     font_family: &str,

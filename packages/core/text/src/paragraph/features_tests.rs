@@ -6,11 +6,11 @@ use nativeview_abi::{
     ArenaOffset, ByteLen, NodeId, NvFontSetting, NvParagraphSpan, NvStrSlice, NvTextParagraphView,
     NvTextRun, ParagraphRunCount, ParagraphRunIndex, NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
 };
+use nativeview_compositor::SceneParagraph;
 use nativeview_tables::font_settings::FontTag;
 
-use super::SkiaShapedParagraph;
-use crate::retained::paragraph_arena::SceneParagraph;
-use crate::text::CosmicTextEngine;
+use super::ShapedParagraph;
+use crate::CosmicTextEngine;
 
 const TNUM: NvFontSetting = NvFontSetting { tag: u32::from_be_bytes(*b"tnum"), value: 1.0 };
 
@@ -57,14 +57,19 @@ fn para(text: &str, family: &str, runs: Vec<NvTextRun>, settings: &[NvFontSettin
     }
 }
 
-/// Pen advance from the first to the last glyph of a single-line paragraph.
 fn span(engine: &CosmicTextEngine, p: &SceneParagraph) -> f32 {
-    let mut out = SkiaShapedParagraph::default();
-    assert!(engine.shape_paragraph_for_skia(p, 1000.0, &mut out));
+    let mut out = ShapedParagraph::default();
+    assert!(engine.shape_paragraph(p, 1000.0, &mut out));
     out.glyphs.last().unwrap().x - out.glyphs.first().unwrap().x
 }
 
-fn measure(engine: &CosmicTextEngine, text: &str, r: &NvTextRun, family: &str, settings: &[NvFontSetting]) -> f32 {
+fn measure(
+    engine: &CosmicTextEngine,
+    text: &str,
+    r: &NvTextRun,
+    family: &str,
+    settings: &[NvFontSetting],
+) -> f32 {
     let view = NvTextParagraphView {
         max_lines: 0,
         run_count: 1,
@@ -91,7 +96,10 @@ fn tabular_figures_equalize_digit_advances_in_measure_and_paint() {
     let digits = ["1111111111", "0000000000", "8181818181"];
     let width = |settings: &[NvFontSetting], text: &str| {
         let r = run(text, &family, 40.0, settings);
-        (measure(&engine, text, &r, &family, settings), span(&engine, &para(text, &family, vec![r], settings)))
+        (
+            measure(&engine, text, &r, &family, settings),
+            span(&engine, &para(text, &family, vec![r], settings)),
+        )
     };
     let proportional: Vec<_> = digits.iter().map(|t| width(&[], t)).collect();
     let tabular: Vec<_> = digits.iter().map(|t| width(&[TNUM], t)).collect();
@@ -111,14 +119,18 @@ fn baseline_shift_raises_and_lowers_glyphs_without_moving_the_line() {
     let Some((engine, family)) = sf_engine() else { return };
     let text = "2x2";
     let glyph_ys = |shift: f32| {
-        let mut runs = vec![run("2", &family, 20.0, &[]), run("x", &family, 20.0, &[]), run("2", &family, 12.0, &[])];
+        let mut runs = vec![
+            run("2", &family, 20.0, &[]),
+            run("x", &family, 20.0, &[]),
+            run("2", &family, 12.0, &[]),
+        ];
         runs[1].text_off = ArenaOffset(1);
         runs[1].text_len = ByteLen(1);
         runs[2].text_off = ArenaOffset(2);
         runs[2].text_len = ByteLen(1);
         runs[2].baseline_shift = shift;
-        let mut out = SkiaShapedParagraph::default();
-        assert!(engine.shape_paragraph_for_skia(&para(text, &family, runs, &[]), 1000.0, &mut out));
+        let mut out = ShapedParagraph::default();
+        assert!(engine.shape_paragraph(&para(text, &family, runs, &[]), 1000.0, &mut out));
         out.glyphs.iter().map(|g| g.y).collect::<Vec<_>>()
     };
     let flat = glyph_ys(0.0);

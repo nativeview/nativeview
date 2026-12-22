@@ -16,8 +16,8 @@ use std::sync::{Mutex, OnceLock};
 use cosmic_text::{fontdb, Fallback, FontSystem};
 use unicode_script::{Script, UnicodeScript};
 
-use super::fallback::{classify_cjk_locale, han_fallback_for, CjkLocale, NvPlatformFallback};
-use super::paragraph::{generic_css_family, unquote_family_token};
+use crate::fallback::{classify_cjk_locale, han_fallback_for, CjkLocale, NvPlatformFallback};
+use crate::family::{db_has_family, generic_css_family, unquote_family_token};
 
 type CFTypeRef = *const c_void;
 type CFStringRef = *const c_void;
@@ -143,7 +143,7 @@ fn ct_descriptor_path(desc: CfBorrowed<'_>) -> Option<PathBuf> {
 }
 
 /// Well-known SIP-protected macOS system font paths checked before touching `fontd` XPC.
-/// If a file is absent on a future macOS release, resolution falls back seamlessly to CoreText.
+/// If a file is absent on a future macOS release, resolution falls back to CoreText.
 fn known_system_family_path(family: &str) -> Option<&'static Path> {
     const KNOWN: &[(&str, &str)] = &[
         ("Apple Color Emoji", "/System/Library/Fonts/Apple Color Emoji.ttc"),
@@ -420,11 +420,6 @@ fn is_emoji_candidate(ch: char) -> bool {
             | 0x2600..=0x27BF | 0x2B00..=0x2BFF | 0x3030 | 0x303D | 0x3297 | 0x3299
             | 0xFE0E..=0xFE0F | 0x1F000..=0x1FAFF | 0xE0020..=0xE007F
     )
-}
-
-#[inline]
-fn db_has_family(db: &fontdb::Database, family: &str) -> bool {
-    db.faces().any(|f| f.families.iter().any(|(n, _)| n.eq_ignore_ascii_case(family)))
 }
 
 /// Per-`CosmicTextEngine` on-demand CoreText font loader state (zero allocations on steady-state

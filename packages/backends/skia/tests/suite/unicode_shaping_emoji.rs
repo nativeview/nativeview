@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{ColorRgba, SurfaceId};
 use nativeview_backend_skia::gpu::{CpuSkiaSurface, GpuSurfaceBackend};
-use nativeview_backend_skia::text::SkiaShapedRuns;
+use nativeview_backend_skia::text::ShapedRuns;
 use nativeview_backend_skia::{
     is_grapheme_boundary, CosmicTextEngine, DisplayList, PaintOp, PixelBuffer, SkiaBackend,
     SkiaCanvasRenderer, TextAlign,
@@ -122,12 +122,12 @@ fn cjk_han_unification_resolves_locale_specific_fonts_and_metrics() {
     let han_sample = "直骨海門語";
     let locales = ["zh-CN", "zh-TW", "ja-JP", "ko-KR"];
     let mut resolved_families: Vec<(&str, String)> = Vec::new();
-    let mut runs = SkiaShapedRuns::default();
+    let mut runs = ShapedRuns::default();
 
     for locale in locales {
         let eng = CosmicTextEngine::new_with_locale(locale);
         assert_eq!(eng.locale(), locale);
-        assert!(eng.shape_for_skia_runs(han_sample, 24.0, 400, TextAlign::Left, None, 0.0, &mut runs));
+        assert!(eng.shape_runs(han_sample, 24.0, 400, TextAlign::Left, None, 0.0, &mut runs));
         assert_eq!(
             runs.glyphs.len(),
             han_sample.chars().count(),
@@ -173,9 +173,9 @@ fn cjk_han_unification_resolves_locale_specific_fonts_and_metrics() {
     ] {
         let eng_a = CosmicTextEngine::new_with_locale(canonical);
         let eng_b = CosmicTextEngine::new_with_locale(variant);
-        let (mut r_a, mut r_b) = (SkiaShapedRuns::default(), SkiaShapedRuns::default());
-        eng_a.shape_for_skia_runs(han_sample, 24.0, 400, TextAlign::Left, None, 0.0, &mut r_a);
-        eng_b.shape_for_skia_runs(han_sample, 24.0, 400, TextAlign::Left, None, 0.0, &mut r_b);
+        let (mut r_a, mut r_b) = (ShapedRuns::default(), ShapedRuns::default());
+        eng_a.shape_runs(han_sample, 24.0, 400, TextAlign::Left, None, 0.0, &mut r_a);
+        eng_b.shape_runs(han_sample, 24.0, 400, TextAlign::Left, None, 0.0, &mut r_b);
         assert_eq!(
             eng_a.face_family_name(r_a.glyphs[0].font_id),
             eng_b.face_family_name(r_b.glyphs[0].font_id),
@@ -185,9 +185,9 @@ fn cjk_han_unification_resolves_locale_specific_fonts_and_metrics() {
 
     // Dynamic `set_locale` switches Han fallback without rescanning fontdb and bumps font_epoch.
     let ja_region = CosmicTextEngine::new_with_locale("ja-JP");
-    let mut r_a = SkiaShapedRuns::default();
-    let mut r_b = SkiaShapedRuns::default();
-    ja_region.shape_for_skia_runs(han_sample, 24.0, 400, TextAlign::Left, None, 0.0, &mut r_b);
+    let mut r_a = ShapedRuns::default();
+    let mut r_b = ShapedRuns::default();
+    ja_region.shape_runs(han_sample, 24.0, 400, TextAlign::Left, None, 0.0, &mut r_b);
     let dynamic = CosmicTextEngine::new_with_locale("zh-CN");
     let scans_before = CosmicTextEngine::system_font_scan_count();
     let epoch0 = dynamic.font_epoch();
@@ -197,7 +197,7 @@ fn cjk_han_unification_resolves_locale_specific_fonts_and_metrics() {
     assert_eq!(dynamic.font_epoch(), epoch0 + 1);
     assert_eq!(dynamic.locale(), "ja-JP");
     assert_eq!(CosmicTextEngine::system_font_scan_count(), scans_before);
-    dynamic.shape_for_skia_runs(han_sample, 24.0, 400, TextAlign::Left, None, 0.0, &mut r_a);
+    dynamic.shape_runs(han_sample, 24.0, 400, TextAlign::Left, None, 0.0, &mut r_a);
     assert_eq!(
         dynamic.face_family_name(r_a.glyphs[0].font_id),
         ja_region.face_family_name(r_b.glyphs[0].font_id)
@@ -224,10 +224,10 @@ fn multi_script_fallback_produces_zero_tofu_for_latin_cjk_arabic_hebrew_indic_th
         ("mixed", "Hi 中文 日本語 한국어 مرحبا שלום 😀"),
     ];
 
-    let mut runs = SkiaShapedRuns::default();
+    let mut runs = ShapedRuns::default();
     let renderer = SkiaCanvasRenderer::new();
     for (label, text) in samples {
-        assert!(engine.shape_for_skia_runs(text, 20.0, 400, TextAlign::Left, None, 0.0, &mut runs));
+        assert!(engine.shape_runs(text, 20.0, 400, TextAlign::Left, None, 0.0, &mut runs));
         assert!(!runs.glyphs.is_empty(), "empty glyph run for {label}: {text:?}");
         for (idx, g) in runs.glyphs.iter().enumerate() {
             assert_ne!(
@@ -255,10 +255,10 @@ fn arabic_rtl_contextual_shaping_ligatures_and_mixed_bidi_caret_hit_test() {
 
     // 1. Arabic contextual joining: isolated vs connected forms of `ب` (`U+0628`) produce
     //    distinct shaped glyph IDs when joined inside `"ببب"` (initial, medial, final).
-    let mut iso_runs = SkiaShapedRuns::default();
-    let mut join_runs = SkiaShapedRuns::default();
-    engine.shape_for_skia_runs("ب", 22.0, 400, TextAlign::Left, None, 0.0, &mut iso_runs);
-    engine.shape_for_skia_runs("ببب", 22.0, 400, TextAlign::Left, None, 0.0, &mut join_runs);
+    let mut iso_runs = ShapedRuns::default();
+    let mut join_runs = ShapedRuns::default();
+    engine.shape_runs("ب", 22.0, 400, TextAlign::Left, None, 0.0, &mut iso_runs);
+    engine.shape_runs("ببب", 22.0, 400, TextAlign::Left, None, 0.0, &mut join_runs);
     assert_eq!(iso_runs.glyphs.len(), 1);
     assert_eq!(join_runs.glyphs.len(), 3);
     let unique_joined: BTreeSet<u16> = join_runs.glyphs.iter().map(|g| g.glyph_id).collect();
@@ -274,8 +274,8 @@ fn arabic_rtl_contextual_shaping_ligatures_and_mixed_bidi_caret_hit_test() {
     );
 
     // 2. Mandatory lam-alef ligature (`لا`, 2 chars -> 1 ligated glyph) and harakat (`مَرْحَبًا`).
-    let mut la_runs = SkiaShapedRuns::default();
-    engine.shape_for_skia_runs("لا", 22.0, 400, TextAlign::Left, None, 0.0, &mut la_runs);
+    let mut la_runs = ShapedRuns::default();
+    engine.shape_runs("لا", 22.0, 400, TextAlign::Left, None, 0.0, &mut la_runs);
     assert_eq!(
         la_runs.glyphs.len(),
         1,
@@ -310,8 +310,8 @@ fn arabic_rtl_contextual_shaping_ligatures_and_mixed_bidi_caret_hit_test() {
     // Pure RTL with harakat combining marks (`"مَرْحَبًا"`): carets move strictly RTL and
     // mid-grapheme byte offsets clamp cleanly to their owning grapheme cluster.
     let harakat = "مَرْحَبًا";
-    let mut h_runs = SkiaShapedRuns::default();
-    engine.shape_for_skia_runs(harakat, 22.0, 400, TextAlign::Left, None, 0.0, &mut h_runs);
+    let mut h_runs = ShapedRuns::default();
+    engine.shape_runs(harakat, 22.0, 400, TextAlign::Left, None, 0.0, &mut h_runs);
     assert!(!h_runs.glyphs.is_empty());
     assert!(h_runs.glyphs.iter().all(|g| g.glyph_id != 0));
     let mut h_bounds: Vec<usize> = harakat.grapheme_indices(true).map(|(i, _)| i).collect();
@@ -426,14 +426,14 @@ fn color_emoji_preserves_rgba_color_adjacent_text_tinting_and_inline_baseline_st
     }
 
     // 1. Complex emoji sequences shape cleanly into 1 cluster glyph each (no tofu, no splitting).
-    let mut runs = SkiaShapedRuns::default();
+    let mut runs = ShapedRuns::default();
     for (name, emoji) in [
         ("grinning", "😀"),
         ("skin-tone", "👍🏽"),
         ("zwj-family", "👨‍👩‍👧‍👦"),
         ("flag-de", "🇩🇪"),
     ] {
-        engine.shape_for_skia_runs(emoji, 24.0, 400, TextAlign::Left, None, 0.0, &mut runs);
+        engine.shape_runs(emoji, 24.0, 400, TextAlign::Left, None, 0.0, &mut runs);
         assert_eq!(
             runs.glyphs.len(),
             1,
@@ -448,11 +448,11 @@ fn color_emoji_preserves_rgba_color_adjacent_text_tinting_and_inline_baseline_st
     //    Derive all ink x-bands dynamically from `runs.glyphs` positions (portable across OS fonts)
     //    and verify warm RGBA color pixels inside EVERY individual emoji slot.
     let sample = "Hello 😀 👍🏽 👨‍👩‍👧‍👦 🇩🇪 World";
-    let mut sample_runs = SkiaShapedRuns::default();
-    engine.shape_for_skia_runs(sample, 24.0, 400, TextAlign::Left, None, 0.0, &mut sample_runs);
+    let mut sample_runs = ShapedRuns::default();
+    engine.shape_runs(sample, 24.0, 400, TextAlign::Left, None, 0.0, &mut sample_runs);
     let emoji_font_id = {
-        let mut er = SkiaShapedRuns::default();
-        engine.shape_for_skia_runs("😀", 24.0, 400, TextAlign::Left, None, 0.0, &mut er);
+        let mut er = ShapedRuns::default();
+        engine.shape_runs("😀", 24.0, 400, TextAlign::Left, None, 0.0, &mut er);
         er.glyphs[0].font_id
     };
     let emoji_xs: Vec<f32> = sample_runs.glyphs.iter().filter(|g| g.font_id == emoji_font_id).map(|g| g.x).collect();
@@ -588,7 +588,7 @@ fn color_emoji_preserves_rgba_color_adjacent_text_tinting_and_inline_baseline_st
 
     // Also verify all glyphs on a mixed line share one consistent baseline AND rendered ink stays
     // cleanly inside the clip rect with aligned vertical bands between Latin and Emoji.
-    engine.shape_for_skia_runs("Hello 😀 日本語", 24.0, 400, TextAlign::Left, None, 0.0, &mut runs);
+    engine.shape_runs("Hello 😀 日本語", 24.0, 400, TextAlign::Left, None, 0.0, &mut runs);
     let y0 = runs.glyphs[0].y;
     for g in &runs.glyphs {
         assert!(
@@ -665,8 +665,8 @@ fn custom_binary_ttc_face_index_nonzero_renders_without_os_fallback() {
     let custom = Arc::new(CosmicTextEngine::new_without_system_fonts());
     assert_eq!(custom.load_font_bytes(ttc), 2, "2-face binary TTC must register both sub-faces");
 
-    let mut face1_runs = SkiaShapedRuns::default();
-    custom.shape_for_skia_runs("Hello", 20.0, 700, TextAlign::Left, None, 0.0, &mut face1_runs);
+    let mut face1_runs = ShapedRuns::default();
+    custom.shape_runs("Hello", 20.0, 700, TextAlign::Left, None, 0.0, &mut face1_runs);
     assert!(!face1_runs.glyphs.is_empty());
     let chosen_index = custom.with_font_system(|fs| fs.db().face(face1_runs.glyphs[0].font_id).map(|f| f.index));
     assert_eq!(chosen_index, Some(1), "weight 700 must select TTC face_index == 1");

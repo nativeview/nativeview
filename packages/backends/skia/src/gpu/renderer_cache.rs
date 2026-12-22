@@ -26,9 +26,9 @@ use super::text_blob::{
 };
 use nativeview_store::lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
 use nativeview_store::TableSlot;
-use crate::text::{CosmicTextEngine, SkiaShapedRuns};
+use crate::text::{CosmicTextEngine, ShapedRuns};
 use crate::text_cache::TextLayoutParams;
-use crate::text_paragraph::SkiaShapedParagraph;
+use crate::text_paragraph::ShapedParagraph;
 
 pub(crate) const MAX_BASE_TYPEFACES: usize = 128;
 /// Heap byte budget for in-memory (`Binary`) typefaces in `base_typefaces`; OS-mmap faces charge
@@ -120,8 +120,8 @@ pub(crate) struct SkiaRendererCaches {
     pub(super) mask_filters: SlabLru<u32, MaskFilter, FastBuildHasher>,
     pub(super) shadow_tiles: SlabLru<ShadowNineSliceKey, Image, FastBuildHasher>,
     pub(super) inset_shadow_paths: SlabLru<InsetShadowPathKey, Path, FastBuildHasher>,
-    pub(crate) shaped_scratch: SkiaShapedRuns,
-    pub(crate) para_shaped_scratch: SkiaShapedParagraph,
+    pub(crate) shaped_scratch: ShapedRuns,
+    pub(crate) para_shaped_scratch: ShapedParagraph,
     pub(crate) grad_scratch: GradientScratch,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     active_context_id: Option<DirectContextId>,
@@ -145,8 +145,8 @@ impl SkiaRendererCaches {
             mask_filters: SlabLru::with_initial_capacity_and_hasher(MAX_MASK_FILTERS, MAX_MASK_FILTER_BYTES, 16, FastBuildHasher),
             shadow_tiles: SlabLru::with_initial_capacity_and_hasher(MAX_SHADOW_TILES, MAX_SHADOW_TILE_BYTES, 16, FastBuildHasher),
             inset_shadow_paths: SlabLru::with_initial_capacity_and_hasher(MAX_INSET_SHADOW_PATHS, MAX_INSET_SHADOW_PATH_BYTES, 16, FastBuildHasher),
-            shaped_scratch: SkiaShapedRuns::default(),
-            para_shaped_scratch: SkiaShapedParagraph::default(),
+            shaped_scratch: ShapedRuns::default(),
+            para_shaped_scratch: ShapedParagraph::default(),
             grad_scratch: GradientScratch::default(),
             #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
             active_context_id: None,

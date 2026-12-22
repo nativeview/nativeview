@@ -4599,6 +4599,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-text",
  "nativeview-workspace-hack",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -4609,8 +4610,6 @@ dependencies = [
  "raw-window-handle",
  "skia-bindings",
  "skia-safe",
- "sys-locale",
- "unicode-script",
  "unicode-segmentation",
  "windows",
 ]
@@ -8850,6 +8849,24 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-text"
+version = "0.1.0"
+dependencies = [
+ "cosmic-text",
+ "nativeview-abi",
+ "nativeview-compositor",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-resources",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "sys-locale",
+ "unicode-script",
+ "unicode-segmentation",
 ]
 
 [[package]]

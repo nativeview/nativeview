@@ -1,10 +1,60 @@
-//! Locale-aware CJK Han unification, cross-OS script fallback chains, and single-scan
-//! process-wide system `fontdb` initialization for [`crate::text::CosmicTextEngine`].
+//! Locale-aware CJK Han unification, cross-OS script fallback chains, installed-family generic
+//! defaults, and single-scan process-wide system `fontdb` initialization for
+//! [`crate::CosmicTextEngine`].
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use cosmic_text::{Attrs, Buffer, Fallback, FontSystem, Metrics, PlatformFallback, Shaping, Wrap};
+use cosmic_text::{fontdb, Attrs, Buffer, Fallback, Family, FontSystem, Metrics, PlatformFallback, Shaping, Wrap};
 use unicode_script::Script;
+
+use crate::family::{resolve_css_font_family_with_overrides, GenericFamily, GenericFamilyOverrides};
+
+/// Ordered Linux/Unix candidate families for `sans-serif` (fontconfig-typical preference order).
+pub const LINUX_SANS_CANDIDATES: &[&str] = &[
+    "Noto Sans",
+    "DejaVu Sans",
+    "Liberation Sans",
+    "Ubuntu",
+    "Cantarell",
+    "FreeSans",
+    "Nimbus Sans",
+    "Droid Sans",
+];
+
+/// Ordered Linux/Unix candidate families for `monospace`.
+pub const LINUX_MONO_CANDIDATES: &[&str] = &[
+    "JetBrains Mono",
+    "Noto Sans Mono",
+    "DejaVu Sans Mono",
+    "Liberation Mono",
+    "Ubuntu Mono",
+    "Hack",
+    "Droid Sans Mono",
+    "FreeMono",
+];
+
+/// Ordered Linux/Unix candidate families for `serif`.
+pub const LINUX_SERIF_CANDIDATES: &[&str] = &[
+    "Noto Serif",
+    "DejaVu Serif",
+    "Liberation Serif",
+    "FreeSerif",
+    "Nimbus Roman",
+];
+
+/// Ordered Windows candidate families for `sans-serif`.
+pub const WINDOWS_SANS_CANDIDATES: &[&str] = &["Segoe UI", "Arial", "Tahoma"];
+/// Ordered Windows candidate families for `monospace`.
+pub const WINDOWS_MONO_CANDIDATES: &[&str] = &["Cascadia Mono", "Consolas", "Courier New"];
+/// Ordered Windows candidate families for `serif`.
+pub const WINDOWS_SERIF_CANDIDATES: &[&str] = &["Georgia", "Times New Roman", "Cambria"];
+
+/// Ordered Android candidate families for `sans-serif`.
+pub const ANDROID_SANS_CANDIDATES: &[&str] = &["Roboto", "Noto Sans", "Droid Sans"];
+/// Ordered Android candidate families for `monospace`.
+pub const ANDROID_MONO_CANDIDATES: &[&str] = &["Droid Sans Mono", "Roboto Mono", "Cutive Mono"];
+/// Ordered Android candidate families for `serif`.
+pub const ANDROID_SERIF_CANDIDATES: &[&str] = &["Noto Serif", "Droid Serif"];
 
 /// Normalized CJK Han unification region derived from a BCP-47 locale tag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +159,94 @@ impl Fallback for NvPlatformFallback {
     }
 }
 
+/// Picks the first family from `candidates` actually present in `db` (ASCII case-insensitive),
+/// returning its canonical stored family name. When none of `candidates` are installed, falls
+/// back to the first matching face (`prefer_monospaced`), or the first face in `db`.
+pub fn select_installed_family(
+    db: &fontdb::Database,
+    candidates: &[&str],
+    prefer_monospaced: bool,
+) -> Option<String> {
+    for &cand in candidates {
+        if let Some(exact) = db.faces().find_map(|f| {
+            f.families
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(cand))
+                .map(|(n, _)| n.clone())
+        }) {
+            return Some(exact);
+        }
+    }
+    if prefer_monospaced
+        && let Some(mono) = db
+            .faces()
+            .filter(|f| f.monospaced)
+            .find_map(|f| f.families.first().map(|(n, _)| n.clone()))
+    {
+        return Some(mono);
+    }
+    if !prefer_monospaced
+        && let Some(prop) = db
+            .faces()
+            .filter(|f| !f.monospaced)
+            .find_map(|f| f.families.first().map(|(n, _)| n.clone()))
+    {
+        return Some(prop);
+    }
+    db.faces()
+        .find_map(|f| f.families.first().map(|(n, _)| n.clone()))
+}
+
+/// Binds `db`'s generic `sans-serif`, `monospace`, and `serif` families strictly from families
+/// installed in `db` according to ordered candidate preference lists. Never installs a missing
+/// family name.
+pub fn apply_installed_generic_families(
+    db: &mut fontdb::Database,
+    sans_candidates: &[&str],
+    mono_candidates: &[&str],
+    serif_candidates: &[&str],
+) {
+    if let Some(sans) = select_installed_family(db, sans_candidates, false) {
+        db.set_sans_serif_family(sans);
+    }
+    if let Some(mono) = select_installed_family(db, mono_candidates, true) {
+        db.set_monospace_family(mono);
+    }
+    if let Some(serif) = select_installed_family(db, serif_candidates, false) {
+        db.set_serif_family(serif);
+    }
+}
+
+/// Applies Linux/Unix ordered generic family defaults from the faces installed in `db`.
+pub fn apply_linux_generic_families(db: &mut fontdb::Database) {
+    apply_installed_generic_families(
+        db,
+        LINUX_SANS_CANDIDATES,
+        LINUX_MONO_CANDIDATES,
+        LINUX_SERIF_CANDIDATES,
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn apply_default_generic_families(db: &mut fontdb::Database) {
+    #[cfg(target_os = "windows")]
+    apply_installed_generic_families(
+        db,
+        WINDOWS_SANS_CANDIDATES,
+        WINDOWS_MONO_CANDIDATES,
+        WINDOWS_SERIF_CANDIDATES,
+    );
+    #[cfg(target_os = "android")]
+    apply_installed_generic_families(
+        db,
+        ANDROID_SANS_CANDIDATES,
+        ANDROID_MONO_CANDIDATES,
+        ANDROID_SERIF_CANDIDATES,
+    );
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
+    apply_linux_generic_families(db);
+}
+
 static SYSTEM_FONT_SCAN_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 /// Scans OS system fonts directly into a `fontdb::Database` without constructing a throwaway
@@ -116,18 +254,18 @@ static SYSTEM_FONT_SCAN_COUNT: AtomicUsize = AtomicUsize::new(0);
 ///
 /// On macOS, seeds only the CoreText default UI sans-serif, monospace, and serif font files (~4
 /// files) instead of crawling ~800+ system faces on disk; missing scripts, emoji, and CSS families
-/// resolve on demand via CoreText (`text/apple.rs`).
+/// resolve on demand via CoreText (`apple/mod.rs`).
 ///
-/// On non-macOS platforms, attempts to seed a minimal core UI font set immediately so cold startup
-/// never blocks the main thread on a full `load_system_fonts()` crawl, returning `true` for
-/// `needs_async_full_scan` so the caller can complete the full scan on a background thread.
-pub(crate) fn scan_system_locale_and_db() -> (String, cosmic_text::fontdb::Database, bool) {
+/// On non-macOS platforms, seeds all weights/styles of the core UI font families immediately so
+/// cold startup never blocks the main thread on a full `load_system_fonts()` crawl, returning
+/// `true` for `needs_async_full_scan` so the caller can complete the full scan in the background.
+pub(crate) fn scan_system_locale_and_db() -> (String, fontdb::Database, bool) {
     let locale = sys_locale::get_locale().unwrap_or_else(|| String::from("en-US"));
     #[cfg(target_os = "macos")]
-    let (db, needs_async_full_scan) = (super::apple::seed_macos_core_fonts(), false);
+    let (db, needs_async_full_scan) = (crate::apple::seed_macos_core_fonts(), false);
     #[cfg(not(target_os = "macos"))]
     let (db, needs_async_full_scan) = {
-        let mut db = cosmic_text::fontdb::Database::new();
+        let mut db = fontdb::Database::new();
         let seeded = seed_non_macos_core_fonts(&mut db);
         if !seeded {
             db.load_system_fonts();
@@ -139,41 +277,102 @@ pub(crate) fn scan_system_locale_and_db() -> (String, cosmic_text::fontdb::Datab
     (locale, db, needs_async_full_scan)
 }
 
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn load_full_system_font_db() -> cosmic_text::fontdb::Database {
-    let mut db = cosmic_text::fontdb::Database::new();
+/// Synchronously loads the complete OS font database and applies installed generic family defaults.
+pub(crate) fn load_full_system_font_db() -> fontdb::Database {
+    let mut db = fontdb::Database::new();
     db.load_system_fonts();
+    #[cfg(target_os = "macos")]
+    {
+        // Keep macOS UI generic families aligned with `seed_macos_core_fonts` when full DB loads.
+        apply_installed_generic_families(
+            &mut db,
+            &["System Font", ".SF NS", "Helvetica Neue", "Helvetica", "Arial"],
+            &["Menlo", "SF Mono", "Monaco", "Courier New"],
+            &["Times", "Times New Roman", "Georgia"],
+        );
+    }
+    #[cfg(not(target_os = "macos"))]
     apply_default_generic_families(&mut db);
     db
 }
 
 #[cfg(not(target_os = "macos"))]
-fn apply_default_generic_families(db: &mut cosmic_text::fontdb::Database) {
-    db.set_monospace_family("Noto Sans Mono");
-    db.set_sans_serif_family("Open Sans");
-    db.set_serif_family("DejaVu Serif");
-}
-
-#[cfg(not(target_os = "macos"))]
-fn seed_non_macos_core_fonts(db: &mut cosmic_text::fontdb::Database) -> bool {
+fn seed_non_macos_core_fonts(db: &mut fontdb::Database) -> bool {
     #[cfg(target_os = "windows")]
     const CANDIDATES: &[&str] = &[
         "C:\\Windows\\Fonts\\segoeui.ttf",
+        "C:\\Windows\\Fonts\\segoeuib.ttf",
+        "C:\\Windows\\Fonts\\segoeuii.ttf",
+        "C:\\Windows\\Fonts\\segoeuiz.ttf",
+        "C:\\Windows\\Fonts\\seguisb.ttf",
+        "C:\\Windows\\Fonts\\seguisbi.ttf",
         "C:\\Windows\\Fonts\\arial.ttf",
+        "C:\\Windows\\Fonts\\arialbd.ttf",
+        "C:\\Windows\\Fonts\\ariali.ttf",
+        "C:\\Windows\\Fonts\\arialbi.ttf",
         "C:\\Windows\\Fonts\\consola.ttf",
+        "C:\\Windows\\Fonts\\consolab.ttf",
+        "C:\\Windows\\Fonts\\consolai.ttf",
+        "C:\\Windows\\Fonts\\consolaz.ttf",
     ];
     #[cfg(target_os = "android")]
     const CANDIDATES: &[&str] = &[
         "/system/fonts/Roboto-Regular.ttf",
+        "/system/fonts/Roboto-Medium.ttf",
+        "/system/fonts/Roboto-Bold.ttf",
+        "/system/fonts/Roboto-Italic.ttf",
+        "/system/fonts/Roboto-BoldItalic.ttf",
         "/system/fonts/DroidSansMono.ttf",
     ];
     #[cfg(not(any(target_os = "windows", target_os = "android")))]
     const CANDIDATES: &[&str] = &[
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        // Noto Sans (all standard weights & italics)
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Medium.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-SemiBold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Italic.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-BoldItalic.ttf",
+        "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/noto/NotoSans-Medium.ttf",
+        "/usr/share/fonts/noto/NotoSans-SemiBold.ttf",
+        "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+        // DejaVu Sans (all weights & obliques)
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Oblique.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-BoldOblique.ttf",
+        // Liberation Sans
         "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-BoldItalic.ttf",
+        "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+        // Ubuntu
+        "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
+        "/usr/share/fonts/truetype/ubuntu/Ubuntu-M.ttf",
+        "/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf",
+        "/usr/share/fonts/truetype/ubuntu/Ubuntu-RI.ttf",
+        "/usr/share/fonts/truetype/ubuntu/Ubuntu-BI.ttf",
+        // DejaVu Sans Mono & Liberation Mono
         "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Oblique.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-BoldOblique.ttf",
+        "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+        "/usr/share/fonts/TTF/DejaVuSansMono-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf",
+        // DejaVu Serif
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Italic.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif-BoldItalic.ttf",
     ];
     for path in CANDIDATES {
         let p = std::path::Path::new(path);
@@ -185,31 +384,63 @@ fn seed_non_macos_core_fonts(db: &mut cosmic_text::fontdb::Database) -> bool {
 }
 
 #[inline]
-pub(crate) fn system_font_scan_count() -> usize { SYSTEM_FONT_SCAN_COUNT.load(Ordering::Acquire) }
+pub(crate) fn system_font_scan_count() -> usize {
+    SYSTEM_FONT_SCAN_COUNT.load(Ordering::Acquire)
+}
 
 #[inline]
-pub(crate) fn make_font_system(locale: String, db: cosmic_text::fontdb::Database) -> FontSystem {
+pub(crate) fn make_font_system(locale: String, db: fontdb::Database) -> FontSystem {
     FontSystem::new_with_locale_and_db_and_fallback(locale, db, NvPlatformFallback)
 }
 
-/// Wraps `FontSystem` with optional macOS CoreText on-demand font resolution state under the
-/// same mutex (zero extra lock acquisitions; derefs transparently to `FontSystem`).
+/// Wraps `FontSystem` with runtime generic-family overrides and optional macOS CoreText
+/// on-demand font resolution state under the same mutex (zero extra lock acquisitions).
 pub(crate) struct FontSystemSlot {
     pub(crate) fs: FontSystem,
+    pub(crate) generic_overrides: GenericFamilyOverrides,
     #[cfg(target_os = "macos")]
-    demand: super::apple::DemandFontState,
+    demand: crate::apple::DemandFontState,
 }
 
 impl FontSystemSlot {
     pub(crate) fn new(fs: FontSystem, allow_system_demand: bool) -> Self {
         #[cfg(target_os = "macos")]
-        let demand = super::apple::DemandFontState::new(fs.db(), allow_system_demand);
+        let demand = crate::apple::DemandFontState::new(fs.db(), allow_system_demand);
         #[cfg(not(target_os = "macos"))]
         let _ = allow_system_demand;
         Self {
             fs,
+            generic_overrides: GenericFamilyOverrides::EMPTY,
             #[cfg(target_os = "macos")]
             demand,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn resolve_css_family<'a>(&'a self, raw: &'a str) -> Family<'a> {
+        resolve_css_font_family_with_overrides(self.fs.db(), &self.generic_overrides, raw)
+    }
+
+    pub(crate) fn apply_generic_override_to_db(&mut self, generic: GenericFamily, name: &str) {
+        if name.is_empty() {
+            return;
+        }
+        match generic {
+            GenericFamily::SansSerif => self.fs.db_mut().set_sans_serif_family(name),
+            GenericFamily::SystemUi => {
+                if self.generic_overrides.get(GenericFamily::SansSerif).is_none() {
+                    self.fs.db_mut().set_sans_serif_family(name);
+                }
+            }
+            GenericFamily::Serif => self.fs.db_mut().set_serif_family(name),
+            GenericFamily::Monospace => self.fs.db_mut().set_monospace_family(name),
+            GenericFamily::UiMonospace => {
+                if self.generic_overrides.get(GenericFamily::Monospace).is_none() {
+                    self.fs.db_mut().set_monospace_family(name);
+                }
+            }
+            GenericFamily::Cursive => self.fs.db_mut().set_cursive_family(name),
+            GenericFamily::Fantasy => self.fs.db_mut().set_fantasy_family(name),
         }
     }
 
@@ -217,7 +448,8 @@ impl FontSystemSlot {
     pub(crate) fn ensure_fonts_for_text(&mut self, text: &str, font_family: &str) -> bool {
         #[cfg(target_os = "macos")]
         {
-            self.demand.ensure_for_text_and_family(&mut self.fs, text, font_family)
+            self.demand
+                .ensure_for_text_and_family(&mut self.fs, text, font_family)
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -247,7 +479,7 @@ pub(crate) fn warm_font_system_fallbacks(fs: &mut FontSystem) {
     if fs.db().is_empty() { return; }
     let mut buf = Buffer::new_empty(Metrics::new(16.0, 21.6));
     buf.set_wrap(Wrap::None);
-    buf.set_text("Aa", &Attrs::new().family(cosmic_text::Family::SansSerif), Shaping::Advanced, None);
+    buf.set_text("Aa", &Attrs::new().family(Family::SansSerif), Shaping::Advanced, None);
     buf.shape_until_scroll(fs, false);
 }
 

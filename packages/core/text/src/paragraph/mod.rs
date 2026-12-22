@@ -1,34 +1,37 @@
 //! Multi-run rich paragraph measurement, strict visual-bounds BiDi hit-testing (zero trailing
-//! whitespace clamping), and inline bounding-box queries backed by `cosmic-text`
-//! (`Buffer::set_rich_text`). Skia shaping lives in the internal `paint` submodule.
+//! whitespace clamping), inline bounding-box queries, and backend-neutral shaped paragraph
+//! geometry powered by `cosmic-text` (`Buffer::set_rich_text`).
 
-mod focus;
-mod paint;
+mod shape;
 #[cfg(test)]
 mod features_tests;
 
-use cosmic_text::{Align, Attrs, Buffer, Family, Metrics, Shaping, Style, Weight, Wrap};
+use cosmic_text::{Align, Attrs, Buffer, Metrics, Shaping, Style, Weight, Wrap};
 use nativeview_abi::{
-    ColorRgba, NodeId, NvTextParagraphView, NvTextRun, TextRunFlags,
-    Xxh64Hasher, NV_BASE_DIR_LTR, NV_BASE_DIR_RTL, NV_LINE_HEIGHT_AUTO,
+    ColorRgba, NodeId, NvTextParagraphView, NvTextRun, TextRunFlags, Xxh64Hasher, NV_BASE_DIR_LTR,
+    NV_BASE_DIR_RTL, NV_LINE_HEIGHT_AUTO,
 };
+use nativeview_compositor::paragraph_arena::is_same_or_inline_descendant;
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{
     heuristic_hit_test_paragraph, heuristic_measure_paragraph, paragraph_run_features,
-    paragraph_run_variations,
-    paragraph_runs, paragraph_text_str, paragraph_wraps, run_font_family, run_line_height_points,
-    run_text_slice,
+    paragraph_run_variations, paragraph_runs, paragraph_text_str, paragraph_wraps,
+    run_font_family, run_line_height_points, run_text_slice,
 };
 use nativeview_store::NodeStore;
 use nativeview_tables::tables::{FontStyle, OverflowWrap, TextAlign, WordBreak};
 
-use crate::retained::paragraph_arena::is_same_or_inline_descendant;
-use crate::text::{CosmicTextEngine, FontSystemSlot};
-use crate::text_cache::{
+use crate::cache::{
     canonical_f32, is_min_content_probe, line_align_offset_logical, line_height_for,
     min_content_wrap, normalize_text_align, sanitize_font_size, sanitize_font_weight,
     sanitize_wrap_width, wrap_width_from_rect, MIN_CONTENT_PROBE_WIDTH,
 };
+use crate::fallback::FontSystemSlot;
+pub use crate::family::{
+    resolve_css_font_family, resolve_css_font_family_with_overrides, GenericFamily,
+    GenericFamilyOverrides,
+};
+use crate::CosmicTextEngine;
 
 /// Compact cached visual hitboxes for one laid-out paragraph (keyed by geometry-only layout hash
 /// so 120 Hz `:hover` color/decoration toggles perform zero HarfBuzz reshapes and zero allocations).
@@ -108,7 +111,10 @@ fn hash_paragraph_hit_layout(view: &NvTextParagraphView, width_bits: u32) -> (u6
             h.update(run_font_family(view, r).as_bytes());
             h.update(&[0xFE]);
         }
-        for ax in paragraph_run_variations(view, r).iter().chain(paragraph_run_features(view, r)) {
+        for ax in paragraph_run_variations(view, r)
+            .iter()
+            .chain(paragraph_run_features(view, r))
+        {
             h.update_u32(ax.tag);
             h.update_u32(ax.value.to_bits());
         }
@@ -120,9 +126,10 @@ fn hash_paragraph_hit_layout(view: &NvTextParagraphView, width_bits: u32) -> (u6
     (layout_hash, kh.digest())
 }
 
-/// Shaped glyph belonging to one colored/styled run inside a multi-run paragraph (used by Skia).
+/// Shaped glyph belonging to one colored/styled run inside a multi-run paragraph, shared across
+/// raster (Skia) and vector (SVG) backends.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SkiaParagraphGlyph {
+pub struct ParagraphGlyph {
     /// `fontdb` face identifier for this glyph.
     pub font_id: cosmic_text::fontdb::ID,
     /// Font-specific glyph index.
@@ -141,11 +148,12 @@ pub struct SkiaParagraphGlyph {
     pub y: f32,
 }
 
-/// Shaped multi-run paragraph geometry ready for Skia `TextBlob` batching and decoration painting.
+/// Backend-neutral shaped multi-run paragraph geometry ready for glyph rendering (Skia
+/// `TextBlob` batching, SVG outlined `<path>`/`<use>`, etc.) and decoration painting.
 #[derive(Debug, Default)]
-pub struct SkiaShapedParagraph {
+pub struct ShapedParagraph {
     /// Shaped glyphs across all visible runs in the paragraph.
-    pub glyphs: Vec<SkiaParagraphGlyph>,
+    pub glyphs: Vec<ParagraphGlyph>,
     /// Inline background highlight rectangles and their fill colors.
     pub bg_rects: Vec<(LayoutRect, ColorRgba)>,
     /// Text decoration rectangles (underlines / strikethroughs) and their fill colors.
@@ -154,7 +162,7 @@ pub struct SkiaShapedParagraph {
     pub focus_rects: Vec<LayoutRect>,
 }
 
-impl SkiaShapedParagraph {
+impl ShapedParagraph {
     /// Clears all shaped vectors while retaining allocated capacity for reuse.
     pub fn clear(&mut self) {
         self.glyphs.clear();
@@ -162,59 +170,6 @@ impl SkiaShapedParagraph {
         self.decor_rects.clear();
         self.focus_rects.clear();
     }
-}
-
-/// Strips one matching pair of outer single or double quotes from a trimmed CSS font-family token.
-#[inline]
-pub(crate) fn unquote_family_token(raw: &str) -> &str {
-    let t = raw.trim();
-    if t.len() >= 2
-        && ((t.starts_with('"') && t.ends_with('"'))
-            || (t.starts_with('\'') && t.ends_with('\'')))
-    {
-        t[1..t.len() - 1].trim()
-    } else {
-        t
-    }
-}
-
-#[inline]
-pub(crate) fn generic_css_family(t: &str) -> Option<Family<'static>> {
-    const MAP: &[(&str, Family<'static>)] = &[
-        ("sans-serif", Family::SansSerif), ("system-ui", Family::SansSerif),
-        ("-apple-system", Family::SansSerif), ("blinkmacsystemfont", Family::SansSerif),
-        ("ui-sans-serif", Family::SansSerif), ("serif", Family::Serif),
-        ("ui-serif", Family::Serif), ("monospace", Family::Monospace),
-        ("ui-monospace", Family::Monospace), ("cursive", Family::Cursive),
-        ("fantasy", Family::Fantasy),
-    ];
-    MAP.iter().find_map(|&(k, f)| t.eq_ignore_ascii_case(k).then_some(f))
-}
-
-/// Resolves a comma-separated CSS `font-family` fallback list against `db`, returning the first
-/// generic CSS family keyword or installed `fontdb` family (case-insensitive match).
-pub fn resolve_css_font_family<'a>(
-    db: &cosmic_text::fontdb::Database,
-    raw: &'a str,
-) -> Family<'a> {
-    for token in raw
-        .split(',')
-        .map(unquote_family_token)
-        .filter(|s| !s.is_empty())
-    {
-        if let Some(generic) = generic_css_family(token) {
-            return generic;
-        }
-        let installed = db.faces().any(|face| {
-            face.families
-                .iter()
-                .any(|(name, _)| name.eq_ignore_ascii_case(token))
-        });
-        if installed {
-            return Family::Name(token);
-        }
-    }
-    Family::SansSerif
 }
 
 #[inline]
@@ -226,19 +181,33 @@ fn map_font_style(raw: u8) -> Style {
     }
 }
 
+/// Resolves logical `TextAlign` for a paragraph given its raw alignment and `base_direction`
+/// (`Start` / `End` flip under RTL).
 #[inline]
-pub(crate) fn effective_paragraph_align(text_align: u8, base_direction: u8) -> TextAlign {
+pub fn effective_paragraph_align(text_align: u8, base_direction: u8) -> TextAlign {
     let rtl = base_direction == NV_BASE_DIR_RTL;
     match TextAlign::from_word(u32::from(text_align)) {
-        TextAlign::Start => if rtl { TextAlign::Right } else { TextAlign::Left },
-        TextAlign::End => if rtl { TextAlign::Left } else { TextAlign::Right },
+        TextAlign::Start => {
+            if rtl {
+                TextAlign::Right
+            } else {
+                TextAlign::Left
+            }
+        }
+        TextAlign::End => {
+            if rtl {
+                TextAlign::Left
+            } else {
+                TextAlign::Right
+            }
+        }
         other => normalize_text_align(other),
     }
 }
 
 #[inline]
 fn run_attrs<'a>(
-    db: &cosmic_text::fontdb::Database,
+    slot: &'a FontSystemSlot,
     view: &'a NvTextParagraphView,
     run: &NvTextRun,
     run_idx: usize,
@@ -246,7 +215,7 @@ fn run_attrs<'a>(
     let fs = sanitize_font_size(run.font_size);
     let lh = run_line_height_points(run).unwrap_or_else(|| line_height_for(fs));
     let mut attrs = Attrs::new()
-        .family(resolve_css_font_family(db, run_font_family(view, run)))
+        .family(slot.resolve_css_family(run_font_family(view, run)))
         .weight(Weight(sanitize_font_weight(run.font_weight)))
         .style(map_font_style(run.font_style))
         .metrics(Metrics::new(fs, lh))
@@ -256,7 +225,7 @@ fn run_attrs<'a>(
     }
     let axes = paragraph_run_variations(view, run);
     if !axes.is_empty() {
-        attrs = paint::apply_variation_attrs(attrs, axes);
+        attrs = shape::apply_variation_attrs(attrs, axes);
     }
     let features = paragraph_run_features(view, run);
     if !features.is_empty() {
@@ -278,8 +247,7 @@ pub(super) fn build_paragraph_buffer(
     font_system: &mut FontSystemSlot,
     view: &NvTextParagraphView,
     wrap_width: Option<f32>,
-) -> Option<Buffer>
-{
+) -> Option<Buffer> {
     let full_text = paragraph_text_str(view);
     let runs = paragraph_runs(view);
     if full_text.is_empty() || runs.is_empty() {
@@ -331,12 +299,12 @@ pub(super) fn build_paragraph_buffer(
     };
     buffer.set_size(
         effective_w,
-        crate::text::font_source::max_lines_shape_height(view.max_lines, max_run_lh),
+        crate::font_source::max_lines_shape_height(view.max_lines, max_run_lh),
     );
 
     {
-        let db = font_system.db();
-        let default_attrs = run_attrs(db, view, &runs[0], 0);
+        let slot: &FontSystemSlot = font_system;
+        let default_attrs = run_attrs(slot, view, &runs[0], 0);
         // `cosmic-text` 0.19 calls `unicode_bidi::BidiInfo::new(line, None)` (first-strong P2/P3
         // auto-detection), so inject a zero-width strong directional mark (`RLM`/`LRM`, tagged with
         // sentinel `metadata = usize::MAX`) at the start of every line whenever `base_direction` is
@@ -353,7 +321,7 @@ pub(super) fn build_paragraph_buffer(
             spans.push((mark, mark_attrs.clone()));
             for (idx, r) in runs.iter().enumerate() {
                 let slice = run_text_slice(full_text, r);
-                let attrs = run_attrs(db, view, r, idx);
+                let attrs = run_attrs(slot, view, r, idx);
                 if slice.contains('\n') {
                     let mut rest = slice;
                     while let Some(pos) = rest.find('\n') {
@@ -370,13 +338,14 @@ pub(super) fn build_paragraph_buffer(
             }
             buffer.set_rich_text(spans, &default_attrs, Shaping::Advanced, Some(Align::Left));
         } else {
-            let spans = runs.iter().enumerate().map(|(idx, r)| {
-                (run_text_slice(full_text, r), run_attrs(db, view, r, idx))
-            });
+            let spans = runs
+                .iter()
+                .enumerate()
+                .map(|(idx, r)| (run_text_slice(full_text, r), run_attrs(slot, view, r, idx)));
             buffer.set_rich_text(spans, &default_attrs, Shaping::Advanced, Some(Align::Left));
         }
     }
-    buffer.shape_until_scroll(font_system, false);
+    buffer.shape_until_scroll(&mut font_system.fs, false);
     Some(buffer)
 }
 
@@ -537,7 +506,15 @@ impl CosmicTextEngine {
                     glyph_len: g_len,
                 });
             }
-            (CachedParagraphHitLayout { layout_hash, width_bits, lines, glyphs }, epoch)
+            (
+                CachedParagraphHitLayout {
+                    layout_hash,
+                    width_bits,
+                    lines,
+                    glyphs,
+                },
+                epoch,
+            )
         };
         let hit = entry.hit_test(runs, local_x, local_y);
         if let Ok(mut cache) = self.para_hit_cache.lock()

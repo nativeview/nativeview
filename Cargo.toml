@@ -14,6 +14,7 @@ members = [
     "packages/core/engine",
     "packages/core/layout",
     "packages/core/compositor",
+    "packages/core/text",
     "packages/core/physics",
     "packages/core/resources",
     "packages/core/runtime",
@@ -335,6 +336,7 @@ nativeview-tables = { version = "=0.1.0", path = "packages/core/tables" }
 nativeview-engine = { version = "=0.1.0", path = "packages/core/engine" }
 nativeview-layout = { version = "=0.1.0", path = "packages/core/layout" }
 nativeview-compositor = { version = "=0.1.0", path = "packages/core/compositor" }
+nativeview-text = { version = "=0.1.0", path = "packages/core/text" }
 nativeview-physics = { version = "=0.1.0", path = "packages/core/physics" }
 nativeview-resources = { version = "=0.1.0", path = "packages/core/resources" }
 nativeview-runtime = { version = "=0.1.0", path = "packages/core/runtime" }
@@ -719,6 +721,9 @@ opt-level = 2
 
 # Optimize scene replay, hit-testing, and Skia CPU/GPU rasterization in dev builds so interactive
 # desktop shells stay responsive without requiring `--release`.
+[profile.dev.package.nativeview-text]
+opt-level = 2
+
 [profile.dev.package.nativeview-backend-skia]
 opt-level = 2
 

@@ -8,8 +8,7 @@ use nativeview_abi::{
 use nativeview_layout::{TextMeasurer, TextStyle};
 use nativeview_tables::tables::{OverflowWrap, WordBreak};
 
-use crate::font::BitmapFontTextMeasurer;
-use crate::text::CosmicTextEngine;
+use crate::{BitmapFontTextMeasurer, CosmicTextEngine};
 
 fn styled(word_break: WordBreak, overflow_wrap: OverflowWrap) -> TextStyle<&'static str> {
     TextStyle { font_size: 13.0, word_break, overflow_wrap, ..TextStyle::default() }
@@ -19,7 +18,12 @@ fn width(engine: &CosmicTextEngine, text: &str) -> f32 {
     engine.measure(text, &styled(WordBreak::Normal, OverflowWrap::Normal), None).0
 }
 
-fn paragraph(text: &str, runs: &[NvTextRun], word_break: WordBreak, overflow_wrap: OverflowWrap) -> NvTextParagraphView {
+fn paragraph(
+    text: &str,
+    runs: &[NvTextRun],
+    word_break: WordBreak,
+    overflow_wrap: OverflowWrap,
+) -> NvTextParagraphView {
     NvTextParagraphView {
         max_lines: 0,
         run_count: runs.len() as u32,
@@ -60,7 +64,6 @@ fn a_single_word_min_content_is_its_full_width() {
     let full = engine.measure("Search", &style, None);
     assert!(full.0 > 20.0, "{full:?}");
     assert_eq!(engine.measure("Search", &style, Some(0.0)), full, "one word: min-content == max-content");
-    // NaN and negative widths are min-content probes too; +inf is unconstrained.
     for probe in [f32::NAN, -4.0, -0.0] {
         assert_eq!(engine.measure("Search", &style, Some(probe)), full, "probe {probe}");
     }
@@ -80,15 +83,15 @@ fn min_content_is_the_longest_word_with_one_line_per_word() {
     let (w, h) = engine.measure(text, &style, Some(0.0));
     assert_eq!(w, width(&engine, "Documentation"), "widest word");
     assert!(h > 3.0 * line_h && h <= 4.0 * line_h, "each word on its own line: {h} vs line {line_h}");
-    // `overflow-wrap: break-word` does not shrink min-content (CSS Text 3 §5.5).
     let break_word = styled(WordBreak::Normal, OverflowWrap::BreakWord);
     assert_eq!(engine.measure(text, &break_word, Some(0.0)), (w, h));
-    // `break-all` / `anywhere` may break inside words: the widest glyph is far narrower.
-    for style in [styled(WordBreak::BreakAll, OverflowWrap::Normal), styled(WordBreak::Normal, OverflowWrap::Anywhere)] {
+    for style in [
+        styled(WordBreak::BreakAll, OverflowWrap::Normal),
+        styled(WordBreak::Normal, OverflowWrap::Anywhere),
+    ] {
         let (gw, gh) = engine.measure(text, &style, Some(0.0));
         assert!(gw < w / 3.0 && gh > h, "glyph min-content {gw}x{gh} vs word {w}x{h}");
     }
-    // `nowrap` ignores the probe: its min-content is the whole line.
     let nowrap = TextStyle { white_space: nativeview_tables::tables::WhiteSpace::NoWrap, ..style };
     assert_eq!(engine.measure(text, &nowrap, Some(0.0)), engine.measure(text, &nowrap, None));
 }
@@ -105,14 +108,12 @@ fn paragraph_min_content_matches_the_single_run_measure_on_both_paths() {
     let expected = engine.measure(text, &styled(WordBreak::Normal, OverflowWrap::Normal), Some(0.0));
     assert_eq!(engine.measure_paragraph_view(&fast, Some(0.0)), expected, "fast single-run path");
 
-    // Two runs take the attributed-paragraph path; same font size, so the same widest word.
     let split = [run(7, 13.0), run(text.len() - 7, 13.0)];
     let multi = paragraph(text, &split, WordBreak::Normal, OverflowWrap::Normal);
     let (mw, mh) = engine.measure_paragraph_view(&multi, Some(0.0));
     assert_eq!(mw, width(&engine, "Search"), "widest word of the multi-run paragraph");
     assert!(mh >= expected.1 - 1.0, "one line per word: {mh} vs {}", expected.1);
 
-    // `anywhere` leaves the single-run fast path and breaks inside words.
     let anywhere = paragraph(text, &single, WordBreak::Normal, OverflowWrap::Anywhere);
     assert!(engine.measure_paragraph_view(&anywhere, Some(0.0)).0 < mw / 2.0);
 }

@@ -303,6 +303,14 @@ pub fn check_no_memmap2_dep(graph: &PackageGraph) -> Vec<Violation> {
                 if let Ok(dep) = graph.metadata(dep_id)
                     && dep.name() == "memmap2"
                 {
+                    // `nativeview-text` (`packages/core/text`) uses `cosmic-text` -> `fontdb`'s
+                    // read-only OS font file mmap (`Source::SharedFile`) for zero-copy font loading;
+                    // no other `packages/core/*` crate may pull `memmap2` transitively.
+                    if dir == "packages/core/text"
+                        && chain.windows(2).any(|w| w == ["fontdb", "memmap2"])
+                    {
+                        continue;
+                    }
                     violations.push(Violation::new(
                         rel_manifest(&pkg),
                         1,
