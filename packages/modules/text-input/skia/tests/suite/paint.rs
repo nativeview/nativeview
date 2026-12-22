@@ -440,7 +440,9 @@ fn frame1_unfocused_text_input_value_placeholder_and_multiline_paint_interior_in
             tx.edit::<Typography>(n)
                 .font_size(15.0)
                 .color(ink)
-                .font_family("\"Iowan Old Style\", \"Georgia\", serif");
+                .font_family(Some(&nativeview_store::TextRes::from(
+                    "\"Iowan Old Style\", \"Georgia\", serif",
+                )));
         }
         tx.edit::<TextInput>(a).value("Test input");
         tx.edit::<TextInput>(b).placeholder("Enter note...");

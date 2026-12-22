@@ -31,16 +31,15 @@ public final class TextRes {
         if (raw == null) return null;
         final int rem = raw.remaining();
         if (rem < 4 || (rem & 3) != 0) return null;
-        final ByteBuffer le = raw.duplicate().order(ByteOrder.LITTLE_ENDIAN);
-        final int base = le.position();
-        final int byteLen = le.getInt(base);
+        final ByteBuffer slice = raw.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+        final int base = slice.position();
+        final int byteLen = slice.getInt(base);
         if (byteLen < 0 || byteLen > MAX_BYTES) return null;
         final int padded = (byteLen + 3) & ~3;
         if (rem != 4 + padded) return null;
         for (int i = 4 + byteLen; i < rem; i++) {
-            if (le.get(base + i) != 0) return null;
+            if (slice.get(base + i) != 0) return null;
         }
-        final ByteBuffer slice = le.duplicate();
         slice.position(base + 4);
         slice.limit(base + 4 + byteLen);
         if (byteLen > 0 && !isValidUtf8(slice, base + 4, base + 4 + byteLen)) {
@@ -72,9 +71,19 @@ public final class TextRes {
         }
     }
 
-    /** Encodes {@code text} into canonical {@code nv.res.text} bytes, or {@code null} if over limit. */
+    /** Encodes {@code text} into canonical {@code nv.res.text} bytes, or {@code null} if invalid/over limit. */
     public static byte[] encode(String text) {
         if (text == null) return null;
+        final int len = text.length();
+        for (int i = 0; i < len; i++) {
+            final char ch = text.charAt(i);
+            if (Character.isHighSurrogate(ch)) {
+                if (i + 1 >= len || !Character.isLowSurrogate(text.charAt(i + 1))) return null;
+                i++;
+            } else if (Character.isLowSurrogate(ch)) {
+                return null;
+            }
+        }
         final byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
         if (utf8.length > MAX_BYTES) return null;
         final int padded = (utf8.length + 3) & ~3;

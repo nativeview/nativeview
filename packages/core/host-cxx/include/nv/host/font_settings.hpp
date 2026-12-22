@@ -235,14 +235,16 @@ namespace detail {
   return detail::slab_settings(p, r.font_feat_off, r.font_feat_len);
 }
 
-/// Owned paragraph view whose runs' `font_variations` / `font_features` resource IDs are resolved
-/// into one flat `NvFontSetting` pool (`view.font_settings`, `run.font_{var,feat}_{off,len}`), for
-/// scene paragraphs that carry resource IDs but no settings slab.
+/// Owned paragraph view whose runs' `font_variations`, `font_features`, and `font_family`
+/// resource IDs are resolved into flat owned pools (`view.font_settings`, `view.font_families_slab`),
+/// for scene paragraphs that carry resource IDs without pre-resolved slabs.
+/// Uses `std::vector<uint8_t>` (never SSO `std::string`) so moving never invalidates
+/// `view.font_families_slab.ptr`.
 struct ResolvedParagraphFontSettings {
   NvTextParagraphView view{};
   std::vector<NvTextRun> runs;
   std::vector<NvFontSetting> settings;
-  std::string families;
+  std::vector<uint8_t> families;
 };
 
 template <class LookupFn>
@@ -290,7 +292,8 @@ template <class LookupFn>
       } else {
         r.font_family_off = static_cast<uint32_t>(out.families.size());
         r.font_family_len = static_cast<uint32_t>(fam.size());
-        out.families.append(fam);
+        const auto* ptr = reinterpret_cast<const uint8_t*>(fam.data());
+        out.families.insert(out.families.end(), ptr, ptr + fam.size());
       }
     }
   }
@@ -299,7 +302,7 @@ template <class LookupFn>
   out.view.font_setting_count = static_cast<uint32_t>(out.settings.size());
   if (any_res_family) {
     out.view.font_families_slab = NvStrSlice{
-        out.families.empty() ? nullptr : reinterpret_cast<const uint8_t*>(out.families.data()),
+        out.families.empty() ? nullptr : out.families.data(),
         out.families.size(),
     };
   }

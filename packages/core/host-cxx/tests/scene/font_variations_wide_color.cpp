@@ -107,6 +107,29 @@ void test_font_variations() {
   CHECK(resolved.settings.size() == 7u);
   CHECK(run_font_family_view(resolved.view, resolved.view.runs[0]) == "JetBrains Mono, monospace");
   CHECK(run_font_family_view(resolved.view, resolved.view.runs[1]).empty());
+  {
+    // Regression: short SSO-sized family names ("Menlo") must survive move-construction and
+    // move-assignment with `view.font_families_slab.ptr == families.data()` (no SSO dangling ptr).
+    const std::vector<uint8_t> short_fam = *encode_text_res("Menlo");
+    NvTextRun short_run{};
+    short_run.font_family = 41u;
+    NvTextParagraphView short_para{};
+    short_para.runs = &short_run;
+    short_para.run_count = 1u;
+    auto make_short = [&] {
+      return resolve_paragraph_font_settings(short_para, [&](uint32_t id, Key64 kind) -> std::span<const uint8_t> {
+        return (id == 41u && kind == kTextResKind) ? std::span<const uint8_t>(short_fam) : std::span<const uint8_t>{};
+      });
+    };
+    auto src = make_short();
+    auto moved_ctor = std::move(src);
+    CHECK(moved_ctor.view.font_families_slab.ptr == moved_ctor.families.data());
+    CHECK(run_font_family_view(moved_ctor.view, moved_ctor.view.runs[0]) == "Menlo");
+    ResolvedParagraphFontSettings moved_assign;
+    moved_assign = std::move(moved_ctor);
+    CHECK(moved_assign.view.font_families_slab.ptr == moved_assign.families.data());
+    CHECK(run_font_family_view(moved_assign.view, moved_assign.view.runs[0]) == "Menlo");
+  }
   const auto r0 = run_variations(resolved.view, resolved.view.runs[0]);
   const auto r1 = run_variations(resolved.view, resolved.view.runs[1]);
   const auto r2 = run_variations(resolved.view, resolved.view.runs[2]);

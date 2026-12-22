@@ -5,7 +5,8 @@ use std::borrow::Cow;
 
 use nativeview_abi::Key64;
 use nativeview_store::wire::{Op, WireDecoder, WireError, HEADER_WORDS};
-use nativeview_store::{FlatResource, TextRes};
+use nativeview_store::{FlatResource, NvTable, TextRes};
+use nativeview_tables::tables::Typography;
 
 use crate::error::SanitizeError;
 
@@ -27,6 +28,7 @@ impl Nv02Sanitizer {
             return Ok(Cow::Borrowed(frame));
         }
         let (_frame_id, op_count) = WireDecoder::validate_header(frame)?;
+        self.prescan_font_family_refs(frame, op_count)?;
         let mut cursor = HEADER_WORDS * 4;
         let mut rewritten: Option<Vec<u8>> = None;
 
@@ -86,6 +88,10 @@ impl Nv02Sanitizer {
                         None
                     }
                 }
+                Op::ReleaseResources => {
+                    self.scan_release_resources(count, body, body_pos)?;
+                    None
+                }
                 _ => None,
             };
 
@@ -106,6 +112,9 @@ impl Nv02Sanitizer {
 
         if cursor != frame.len() {
             return Err(WireError::TrailingBytes.into());
+        }
+        for &id in &self.frame_font_family_ids {
+            self.font_family_text_res_ids.insert(id);
         }
 
         match rewritten {
@@ -158,6 +167,23 @@ impl Nv02Sanitizer {
                         return Err(SanitizeError::ForbiddenUri {
                             context: "nv.presentation.defaults",
                             reason: "non-zero default session/picker/surface ID is forbidden".into(),
+                        });
+                    }
+                }
+            } else if key == Typography::DESC.key {
+                let ff_word = usize::from(Typography::FONT_FAMILY.word());
+                if ff_word < words {
+                    let off = defaults_start + ff_word * 4;
+                    let def_id = u32::from_le_bytes([
+                        body[off],
+                        body[off + 1],
+                        body[off + 2],
+                        body[off + 3],
+                    ]);
+                    if def_id != 0 {
+                        return Err(SanitizeError::ForbiddenUri {
+                            context: "nv.typography.font_family",
+                            reason: "non-zero default font_family resource ID is forbidden".into(),
                         });
                     }
                 }
@@ -221,7 +247,7 @@ impl Nv02Sanitizer {
     }
 
     fn sanitize_define_resources(
-        &self,
+        &mut self,
         count: u32,
         body: &[u8],
         mut pos: usize,
@@ -257,7 +283,7 @@ impl Nv02Sanitizer {
                 };
                 self.sanitize_uri_resource_blob(kind, ctx, blob)?
             } else if kind == TextRes::KIND {
-                self.sanitize_text_res_blob(kind, blob)?
+                self.sanitize_text_res_blob(id, kind, blob)?
             } else {
                 None
             };
@@ -285,57 +311,6 @@ impl Nv02Sanitizer {
             return Err(WireError::TrailingBytes.into());
         }
         Ok(rewritten)
-    }
-
-    fn sanitize_text_res_blob(
-        &self,
-        kind: Key64,
-        blob: &[u8],
-    ) -> Result<Option<Vec<u8>>, SanitizeError> {
-        if blob.len() < 4 {
-            return Err(SanitizeError::MalformedResource {
-                kind: kind.0,
-                reason: "TextRes blob shorter than 1 word",
-            });
-        }
-        let byte_len = u32::from_le_bytes([blob[0], blob[1], blob[2], blob[3]]) as usize;
-        let padded = pad4_checked(byte_len).ok_or(SanitizeError::MalformedResource {
-            kind: kind.0,
-            reason: "TextRes byte length overflow",
-        })?;
-        if 4usize.checked_add(padded) != Some(blob.len()) {
-            return Err(SanitizeError::MalformedResource {
-                kind: kind.0,
-                reason: "TextRes length mismatch",
-            });
-        }
-        if blob[4 + byte_len..].iter().any(|&b| b != 0) {
-            return Err(SanitizeError::MalformedResource {
-                kind: kind.0,
-                reason: "TextRes non-zero padding",
-            });
-        }
-        let text = core::str::from_utf8(&blob[4..4 + byte_len]).map_err(|_| {
-            SanitizeError::MalformedResource {
-                kind: kind.0,
-                reason: "non-UTF-8 TextRes",
-            }
-        })?;
-        match self.sanitize_font_family(text)? {
-            Cow::Borrowed(_) => Ok(None),
-            Cow::Owned(rewritten) => {
-                let bytes = rewritten.as_bytes();
-                let new_padded = pad4_checked(bytes.len()).ok_or(SanitizeError::MalformedResource {
-                    kind: kind.0,
-                    reason: "rewritten TextRes length overflow",
-                })?;
-                let mut out = Vec::with_capacity(4 + new_padded);
-                out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-                out.extend_from_slice(bytes);
-                out.resize(4 + new_padded, 0);
-                Ok(Some(out))
-            }
-        }
     }
 
     fn sanitize_uri_resource_blob(
@@ -468,7 +443,7 @@ fn encode_url_resource_blob(url: &str) -> Vec<u8> {
 use nativeview_store::wire::{pad4, pad4_checked};
 
 #[inline]
-fn read_u32(bytes: &[u8], pos: &mut usize) -> Result<u32, WireError> {
+pub(super) fn read_u32(bytes: &[u8], pos: &mut usize) -> Result<u32, WireError> {
     let end = pos.checked_add(4).ok_or(WireError::Truncated)?;
     let s = bytes.get(*pos..end).ok_or(WireError::Truncated)?;
     *pos = end;
@@ -476,7 +451,7 @@ fn read_u32(bytes: &[u8], pos: &mut usize) -> Result<u32, WireError> {
 }
 
 #[inline]
-fn skip_bytes(bytes: &[u8], pos: &mut usize, len: usize) -> Result<(), WireError> {
+pub(super) fn skip_bytes(bytes: &[u8], pos: &mut usize, len: usize) -> Result<(), WireError> {
     let end = pos.checked_add(len).ok_or(WireError::Truncated)?;
     if end > bytes.len() {
         return Err(WireError::Truncated);
@@ -486,7 +461,7 @@ fn skip_bytes(bytes: &[u8], pos: &mut usize, len: usize) -> Result<(), WireError
 }
 
 #[inline]
-fn skip_padded(bytes: &[u8], pos: &mut usize, len: usize) -> Result<(), WireError> {
+pub(super) fn skip_padded(bytes: &[u8], pos: &mut usize, len: usize) -> Result<(), WireError> {
     let end = pos.checked_add(len).ok_or(WireError::Truncated)?;
     let next = pad4_checked(end).ok_or(WireError::Truncated)?;
     if next > bytes.len() {

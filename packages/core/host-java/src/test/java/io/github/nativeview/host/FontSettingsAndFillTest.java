@@ -314,6 +314,9 @@ final class FontSettingsAndFillTest {
         c.that(TextRes.decode(ByteBuffer.wrap(new byte[] {0, 0, 0, 0, 0, 0, 0, 0})) == null, "TextRes rejects trailing word");
         c.that(TextRes.decode(ByteBuffer.wrap(new byte[] {1, 0, 0, 0, 'a', (byte) 0xFF, 0, 0})) == null, "TextRes rejects non-zero pad");
         c.that(TextRes.decode(ByteBuffer.wrap(new byte[] {1, 0, 0, 0, (byte) 0x80, 0, 0, 0})) == null, "TextRes rejects bad utf8");
+        c.that(TextRes.encode("\uD800") == null, "TextRes rejects lone high surrogate");
+        c.that(TextRes.encode("\uDC00") == null, "TextRes rejects lone low surrogate");
+        c.that(TextRes.encode("a\uD800b") == null, "TextRes rejects unpaired surrogate mid-string");
         c.that(TextRes.decode(ByteBuffer.wrap(new byte[] {2, 0, 0, 0, (byte) 0xC0, (byte) 0xAF, 0, 0})) == null, "TextRes rejects overlong utf8");
         final byte[] huge = new byte[4 + TextRes.MAX_BYTES + 4];
         final int over = TextRes.MAX_BYTES + 1;

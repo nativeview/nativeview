@@ -7,15 +7,18 @@
 //!   `allow_local_dev` is explicitly enabled).
 //! - Rewrites `asset://<rel>` against `manifest.asset_base` without ever touching process-wide
 //!   `AssetSourceChain::global()` or `FontSourceChain::global()`.
-//! - Sanitizes `SetStrings` on `nv.typography`, `nv.video_player`, `nv.web_view`, and `nv.link`.
+//! - Sanitizes `TextRes` blobs referenced by `nv.typography.font_family` (base rows and patches)
+//!   and `SetStrings` on `nv.video_player`, `nv.web_view`, and `nv.link`.
 //! - Validates `session_id` / `picker_id` / `surface_id` in `Op::Patch` for presentation tables
 //!   (`nv.video_player`, `nv.web_view`, `nv.camera.preview`, `nv.media_picker`, `nv.gpu_surface`)
 //!   against the guest's owned IDs, zeroing foreign IDs.
 //! - Fast path: frames needing no rewrites return `Cow::Borrowed(frame)` with zero allocations.
 
+mod text_res;
 pub(crate) mod uri;
 mod wire;
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use nativeview_abi::table::MAX_TABLE_SLOTS;
@@ -89,6 +92,16 @@ pub struct Nv02Sanitizer {
     pub(crate) normalized_asset_base: Option<String>,
     /// Wire slot -> declared table metadata (`Key64(0)` = undeclared).
     pub(crate) wire_tables: [DeclaredTableInfo; MAX_TABLE_SLOTS],
+    /// `TextRes` resource IDs known to be referenced by `nv.typography.font_family` (base rows or
+    /// `RowPatch`es) in this session.
+    pub(crate) font_family_text_res_ids: HashSet<u32>,
+    /// `TextRes` resource IDs defined without a `font_family` reference that would fail or require
+    /// rewrite under `sanitize_font_family` (blocked if later aliased into `font_family`).
+    pub(crate) unsafe_font_family_text_res_ids: HashSet<u32>,
+    /// Reusable per-frame scratch holding `font_family` `TextRes` IDs referenced in the current frame.
+    pub(crate) frame_font_family_ids: Vec<u32>,
+    /// Reusable per-frame scratch holding `TextRes` IDs redefined in the current frame.
+    pub(crate) frame_redefined_text_res_ids: Vec<u32>,
     /// Optional per-origin policy proxy consulted to validate owned session/picker/surface IDs.
     pub(crate) policy_proxy: Option<Arc<OriginPolicyProxy>>,
 }
@@ -114,6 +127,10 @@ impl Nv02Sanitizer {
             config,
             normalized_asset_base,
             wire_tables: [DeclaredTableInfo::default(); MAX_TABLE_SLOTS],
+            font_family_text_res_ids: HashSet::new(),
+            unsafe_font_family_text_res_ids: HashSet::new(),
+            frame_font_family_ids: Vec::new(),
+            frame_redefined_text_res_ids: Vec::new(),
             policy_proxy: None,
         })
     }
@@ -134,6 +151,10 @@ impl Nv02Sanitizer {
     /// Resets per-session declared table mappings (e.g. after a keyframe reset).
     pub fn reset(&mut self) {
         self.wire_tables = [DeclaredTableInfo::default(); MAX_TABLE_SLOTS];
+        self.font_family_text_res_ids.clear();
+        self.unsafe_font_family_text_res_ids.clear();
+        self.frame_font_family_ids.clear();
+        self.frame_redefined_text_res_ids.clear();
     }
 
     pub(crate) fn owns_presentation_id(&self, table_key: Key64, id: u32) -> bool {

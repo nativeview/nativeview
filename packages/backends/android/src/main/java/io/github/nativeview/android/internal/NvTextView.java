@@ -105,8 +105,14 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
         final float effScale = Float.isFinite(fontScale) && fontScale > 0f ? fontScale : 1f;
         final float scaledDip = st.fontSize * effScale;
         final int fsBits = Float.floatToRawIntBits(scaledDip);
-        final String family = NvFontSettings.textRes(surface, st.fontFamily);
-        lastFontFamilyRes = st.fontFamily;
+        final String family;
+        if (!styleInitialized || st.fontFamily != lastFontFamilyRes
+                || (st.fontFamily != 0 && s != null && s.isResourceDirty(st.fontFamily))) {
+            family = NvFontSettings.textRes(surface, st.fontFamily);
+            lastFontFamilyRes = st.fontFamily;
+        } else {
+            family = lastFontFamily;
+        }
         final float ls = st.letterSpacing != 0f && st.fontSize > 0f ? st.letterSpacing / st.fontSize : 0f;
         final int lsBits = Float.floatToRawIntBits(ls);
         final int baseDir = layoutDir == NvRuntimeAbi.LAYOUT_DIR_RTL
@@ -216,6 +222,8 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
         styleInitialized = false;
         lastAlign = Integer.MIN_VALUE;
         lastBaseDir = Integer.MIN_VALUE;
+        lastFontFamilyRes = 0;
+        lastFontFamily = "";
         variations.reset();
         features.reset();
         lastRunSettingsRes = null;
@@ -224,17 +232,22 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
         clearHandedOffLayout();
     }
 
-    /** Records the font settings resources the painted runs use (to repaint when one republishes). */
+    /** Records the font resources (family, variations, features) painted runs use (to repaint when republished). */
     void recordRunSettingsRes(ParagraphSlabs ps, int rOff, int rLen) {
         boolean any = false;
         for (int k = 0; k < rLen && !any; k++) {
-            any = ps.runFontVariations(rOff + k) != 0 || ps.runFontFeatures(rOff + k) != 0;
+            final int idx = rOff + k;
+            any = ps.runFontFamily(idx) != 0
+                    || ps.runFontVariations(idx) != 0
+                    || ps.runFontFeatures(idx) != 0;
         }
         if (!any) { lastRunSettingsRes = null; return; }
-        final int[] ids = new int[rLen * 2];
+        final int[] ids = new int[rLen * 3];
         for (int k = 0; k < rLen; k++) {
-            ids[2 * k] = ps.runFontVariations(rOff + k);
-            ids[2 * k + 1] = ps.runFontFeatures(rOff + k);
+            final int idx = rOff + k;
+            ids[3 * k] = ps.runFontFamily(idx);
+            ids[3 * k + 1] = ps.runFontVariations(idx);
+            ids[3 * k + 2] = ps.runFontFeatures(idx);
         }
         lastRunSettingsRes = ids;
     }

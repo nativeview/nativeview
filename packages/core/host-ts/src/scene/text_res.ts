@@ -17,8 +17,7 @@ export const NV_TEXT_RES_KIND = TypographyTable.resourceKinds.fontFamily;
  */
 export function decodeTextResBytes(bytes: Uint8Array): Uint8Array | null {
   if ((bytes.byteLength & 3) !== 0 || bytes.byteLength < 4) return null;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const byteLen = view.getUint32(0, true);
+  const byteLen = (bytes[0]! | (bytes[1]! << 8) | (bytes[2]! << 16) | (bytes[3]! << 24)) >>> 0;
   if (byteLen > NV_RES_TEXT_MAX_BYTES) return null;
   const padded = (byteLen + 3) & ~3;
   if (bytes.byteLength !== 4 + padded) return null;
@@ -44,7 +43,11 @@ export function encodeTextRes(text: string): Uint8Array | null {
   if (utf8.byteLength > NV_RES_TEXT_MAX_BYTES) return null;
   const padded = (utf8.byteLength + 3) & ~3;
   const out = new Uint8Array(4 + padded);
-  new DataView(out.buffer, out.byteOffset, 4).setUint32(0, utf8.byteLength, true);
+  const n = utf8.byteLength;
+  out[0] = n & 0xff;
+  out[1] = (n >>> 8) & 0xff;
+  out[2] = (n >>> 16) & 0xff;
+  out[3] = (n >>> 24) & 0xff;
   out.set(utf8, 4);
   return out;
 }

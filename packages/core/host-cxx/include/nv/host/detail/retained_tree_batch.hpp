@@ -229,27 +229,57 @@ class TableSlotIds {
   bool dirty_ = false, finalized_ = false;
 };
 
-/// Binds the core extra resources (`font_family`, `font_variations`, `font_features`, `border_shape`)
-/// sharing `kCoreSlot`; both the per-node and batch paths go through here so neither clobbers the other's id.
+/// Binds the core extra resources (`font_family`, `font_variations`, `font_features`, `border_shape`,
+/// plus any non-zero paragraph run `font_family` / `font_variations` / `font_features`) sharing
+/// `kCoreSlot`; both per-node and batch paths go through here so neither clobbers the other's ids.
 inline void bind_core_extras(ResourceUsers& users, uint32_t index, uint32_t font_family, uint32_t font_variations,
-                             uint32_t font_features, uint32_t border_shape) {
-  const uint32_t extras[4] = {font_family, font_variations, font_features, border_shape};
-  if (extras[0] != 0u || extras[1] != 0u || extras[2] != 0u || extras[3] != 0u) {
-    users.set_extra(index, extras, ResourceUsers::kCoreSlot);
+                             uint32_t font_features, uint32_t border_shape,
+                             const NvTextParagraphView* para = nullptr) {
+  std::array<uint32_t, 16u> stack_ids{};
+  size_t count = 0u;
+  std::vector<uint32_t> heap_ids;
+  const auto push_unique = [&](uint32_t id) {
+    if (id == 0u) return;
+    if (heap_ids.empty()) {
+      for (size_t k = 0u; k < count; ++k) if (stack_ids[k] == id) return;
+      if (count < stack_ids.size()) { stack_ids[count++] = id; return; }
+      heap_ids.assign(stack_ids.begin(), stack_ids.end());
+    } else if (std::find(heap_ids.begin(), heap_ids.end(), id) != heap_ids.end()) {
+      return;
+    }
+    heap_ids.push_back(id);
+  };
+  push_unique(font_family);
+  push_unique(font_variations);
+  push_unique(font_features);
+  push_unique(border_shape);
+  if (para != nullptr && para->runs != nullptr) {
+    for (uint32_t r = 0u; r < para->run_count; ++r) {
+      push_unique(para->runs[r].font_family);
+      push_unique(para->runs[r].font_variations);
+      push_unique(para->runs[r].font_features);
+    }
+  }
+  if (!heap_ids.empty()) {
+    users.set_extra(index, heap_ids, ResourceUsers::kCoreSlot);
+  } else if (count > 0u) {
+    users.set_extra(index, std::span<const uint32_t>(stack_ids.data(), count), ResourceUsers::kCoreSlot);
   } else {
     users.clear_slot(index, ResourceUsers::kCoreSlot);
   }
 }
 
-inline void bind_chrome_resources(const SceneTables& tables, uint32_t index, const NvNodeRow& row,
-                                  ResourceUsers& users) {
+inline void bind_chrome_resources(const SceneReader& scene, const SceneTables& tables, uint32_t index,
+                                  const NvNodeRow& row, ResourceUsers& users) {
   const RowRef v = tables.visual.at(index, row);
   const RowRef a = tables.accessibility.at(index, row);
   users.set(index, ResourceUsers::Ids{v.bits(NV_TABLE_VISUAL_BOX_SHADOWS), v.bits(NV_TABLE_VISUAL_BACKGROUND_FILL),
                                       a.bits(NV_TABLE_ACCESSIBILITY_RELATIONS), v.bits(NV_TABLE_VISUAL_CLIP_PATH)});
   const RowRef t = tables.typography.at(index, row);
+  const auto para = scene.paragraph_view(index);
   bind_core_extras(users, index, t.bits(NV_TABLE_TYPOGRAPHY_FONT_FAMILY), t.bits(NV_TABLE_TYPOGRAPHY_FONT_VARIATIONS),
-                   t.bits(NV_TABLE_TYPOGRAPHY_FONT_FEATURES), v.bits(NV_TABLE_VISUAL_BORDER_SHAPE));
+                   t.bits(NV_TABLE_TYPOGRAPHY_FONT_FEATURES), v.bits(NV_TABLE_VISUAL_BORDER_SHAPE),
+                   para ? &*para : nullptr);
 }
 
 template <class Adapter, class Entry>
@@ -366,7 +396,7 @@ struct BatchSyncState {
         }
         if (from_move) moved_nodes.push_back(id);
       }
-      if constexpr (BatchChromeAdapter<Adapter>) bind_chrome_resources(tables, i, row, users);
+      if constexpr (BatchChromeAdapter<Adapter>) bind_chrome_resources(scene, tables, i, row, users);
       copy_entry_table_set<Adapter>(e, &row);
       bool watch_typo = false;
       if constexpr (TableWatchAdapter<Adapter>) watch_typo = adapter.has_typography_watchers();

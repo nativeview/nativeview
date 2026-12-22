@@ -18,7 +18,7 @@ const Key64 nvTextResKind = TypographyTable.fontFamilyResourceKind;
 /// length, or invalid UTF-8.
 Uint8List? tryDecodeTextResBytes(Uint8List bytes) {
   if ((bytes.length & 3) != 0 || bytes.length < 4) return null;
-  final byteLen = ByteData.sublistView(bytes, 0, 4).getUint32(0, Endian.little);
+  final byteLen = bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | (bytes[3] << 24);
   if (byteLen > nvResTextMaxBytes) return null;
   final padded = (byteLen + 3) & ~3;
   if (bytes.length != 4 + padded) return null;
@@ -47,7 +47,11 @@ Uint8List encodeTextRes(String text) {
   }
   final padded = (utf8.length + 3) & ~3;
   final out = Uint8List(4 + padded);
-  ByteData.sublistView(out, 0, 4).setUint32(0, utf8.length, Endian.little);
-  out.setRange(4, 4 + utf8.length, utf8);
+  final n = utf8.length;
+  out[0] = n & 0xFF;
+  out[1] = (n >>> 8) & 0xFF;
+  out[2] = (n >>> 16) & 0xFF;
+  out[3] = (n >>> 24) & 0xFF;
+  out.setRange(4, 4 + n, utf8);
   return out;
 }
