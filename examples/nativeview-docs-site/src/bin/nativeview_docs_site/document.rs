@@ -17,16 +17,24 @@ use nativeview_web_delivery::manifest::{AssetManifest, resolve_asset_url};
 /// Document layout chrome derived strictly from `nativeview_ui::Theme` docs tokens.
 /// Appearance-varying colors (canvas, ink, focus ring, landing hero glow) live in
 /// `nativeview_docs_site::ssr` keyed on `html[data-nv-appearance]` and OS media queries.
-pub(crate) fn docs_head_chrome() -> String {
+pub(crate) const INTER_WOFF2_ASSET: &str = "assets/fonts/inter-latin.woff2";
+pub(crate) const JETBRAINS_MONO_WOFF2_ASSET: &str = "assets/fonts/jetbrains-mono-latin.woff2";
+
+pub(crate) fn docs_head_chrome(base_path: &str) -> String {
     let code_font = Theme::preset(Polarity::Dark, Skin::Precision)
         .with_tenant(TenantBrand::DOCS)
         .typography
         .code
         .family
         .css();
+    let inter_url = escape_xml(&resolve_asset_url(base_path, INTER_WOFF2_ASSET));
+    let mono_url = escape_xml(&resolve_asset_url(base_path, JETBRAINS_MONO_WOFF2_ASSET));
     format!(
         concat!(
+            "<link rel=\"preload\" href=\"{inter_url}\" as=\"font\" type=\"font/woff2\" crossorigin>",
             "<style data-nv-docs-chrome>",
+            "@font-face{{font-family:\"Inter\";src:url(\"{inter_url}\") format(\"woff2\");font-weight:400 700;font-style:normal;font-display:swap;}}",
+            "@font-face{{font-family:\"JetBrains Mono\";src:url(\"{mono_url}\") format(\"woff2\");font-weight:400 600;font-style:normal;font-display:swap;}}",
             "*,*::before,*::after{{box-sizing:border-box;}}",
             "h1,h2,h3,h4,h5,h6{{margin:0;font-size:inherit;font-weight:inherit;}}",
             "html,body{{margin:0;padding:0;width:100%;height:100%;",
@@ -52,6 +60,8 @@ pub(crate) fn docs_head_chrome() -> String {
             "code,pre{{font-family:{code_font};}}",
             "</style>"
         ),
+        inter_url = inter_url,
+        mono_url = mono_url,
         code_font = code_font,
     )
 }
@@ -566,6 +576,15 @@ mod tests {
         assert!(!body.contains("hydrate_docs_app"), "{body}");
         assert!(!body.contains("nativeview_docs_site"), "{body}");
         assert_eq!(body.matches("</script>").count(), 2, "script breakout: {body}");
+    }
+
+    #[test]
+    fn docs_head_chrome_emits_self_hosted_fonts_and_preload() {
+        let chrome = docs_head_chrome("/nv");
+        assert!(chrome.contains("<link rel=\"preload\" href=\"/nv/assets/fonts/inter-latin.woff2\" as=\"font\" type=\"font/woff2\" crossorigin>"));
+        assert!(chrome.contains("font-family:\"Inter\""));
+        assert!(chrome.contains("font-family:\"JetBrains Mono\""));
+        assert!(chrome.contains("font-display:swap"));
     }
 
     #[test]

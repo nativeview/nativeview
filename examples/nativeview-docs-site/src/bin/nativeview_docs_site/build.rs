@@ -183,7 +183,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let mut total_html_bytes = 0usize;
     let mut total_css_bytes = 0usize;
     let mut pages_emitted = 0usize;
-    let base_head = docs_head_chrome();
+    let base_head = docs_head_chrome(&base_path);
     let build_head = |with_api: bool, shard: Option<&str>| match &wasm_manifest {
         Some(m) => format!(
             "{base_head}\n{}",
@@ -367,6 +367,9 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     fs::write(opts.out.join("favicon.ico"), build_minimal_favicon_ico())
         .map_err(|e| format!("failed to write favicon.ico: {e}"))?;
 
+    // 6c. Stage self-hosted Inter & JetBrains Mono woff2 subsets and OFL licenses.
+    stage_web_fonts(&repo_root, &opts.out)?;
+
     // 7. Stage full history JSONL files into `<out>/data/` for lazy full-history access.
     stage_history_data(&repo_root, &opts.out)?;
 
@@ -515,6 +518,37 @@ fn route_output_path(out_dir: &Path, route: &str) -> PathBuf {
     } else {
         out_dir.join(trimmed).join("index.html")
     }
+}
+
+fn stage_web_fonts(repo_root: &Path, out_dir: &Path) -> Result<(), String> {
+    let fonts_out = out_dir.join("assets/fonts");
+    fs::create_dir_all(&fonts_out)
+        .map_err(|e| format!("failed to create {}: {e}", fonts_out.display()))?;
+    let sources = [
+        (
+            repo_root.join("examples/nativeview-docs-site/assets/fonts/inter-latin.woff2"),
+            "inter-latin.woff2",
+        ),
+        (
+            repo_root.join("examples/nativeview-docs-site/assets/fonts/jetbrains-mono-latin.woff2"),
+            "jetbrains-mono-latin.woff2",
+        ),
+        (
+            repo_root.join("packages/tools/export-fonts/assets/Inter-OFL.txt"),
+            "Inter-OFL.txt",
+        ),
+        (
+            repo_root.join("packages/tools/export-fonts/assets/JetBrainsMono-OFL.txt"),
+            "JetBrainsMono-OFL.txt",
+        ),
+    ];
+    for (src, name) in sources {
+        let dst = fonts_out.join(name);
+        fs::copy(&src, &dst).map_err(|e| {
+            format!("failed to copy font asset {} -> {}: {e}", src.display(), dst.display())
+        })?;
+    }
+    Ok(())
 }
 
 fn stage_history_data(repo_root: &Path, out_dir: &Path) -> Result<(), String> {
