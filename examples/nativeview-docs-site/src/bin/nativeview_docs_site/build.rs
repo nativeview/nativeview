@@ -409,13 +409,14 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         t_svgs.elapsed().as_secs_f64()
     );
     let t_bento = Instant::now();
-    let bento_pngs = crate::bento_export::emit_bento_pngs(&opts.out, None)?;
-    for (name, bytes) in &bento_pngs {
-        println!("  PNG: assets/{name} ({:.1} KiB)", *bytes as f64 / 1024.0);
+    let bento_assets = crate::bento_export::emit_bento_assets(&opts.out, None)?;
+    for (name, bytes) in &bento_assets {
+        let kind = if name.ends_with(".svg") { "SVG" } else { "PNG" };
+        println!("  {kind}: assets/{name} ({:.1} KiB)", *bytes as f64 / 1024.0);
     }
     println!(
-        "  Phase [bento PNGs]: {} files ({:.1}s)",
-        bento_pngs.len(),
+        "  Phase [bento assets]: {} files ({:.1}s)",
+        bento_assets.len(),
         t_bento.elapsed().as_secs_f64()
     );
 

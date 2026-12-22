@@ -207,9 +207,10 @@ fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
         ParsedCommand::Check { content } => check::run_check(&content),
         ParsedCommand::Build(opts) => build::run_build(&opts).map(|_| ()),
         ParsedCommand::Bento { out, module } => {
-            let pngs = bento_export::emit_bento_pngs(&out, module.as_deref())?;
-            for (name, bytes) in &pngs {
-                println!("  PNG: assets/{name} ({:.1} KiB)", *bytes as f64 / 1024.0);
+            let assets = bento_export::emit_bento_assets(&out, module.as_deref())?;
+            for (name, bytes) in &assets {
+                let kind = if name.ends_with(".svg") { "SVG" } else { "PNG" };
+                println!("  {kind}: assets/{name} ({:.1} KiB)", *bytes as f64 / 1024.0);
             }
             Ok(())
         }

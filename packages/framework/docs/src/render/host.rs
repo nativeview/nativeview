@@ -279,7 +279,7 @@ fn themed_docs_image_variants(url: &str) -> Option<(String, String)> {
             &url[..idx + "/assets/docs/bento/".len()],
             &url[idx + "/assets/docs/bento/".len()..],
         );
-        let stem = rest.strip_suffix(".png")?;
+        let stem = rest.strip_suffix(".svg")?;
         if stem.is_empty()
             || stem.contains('/')
             || stem.ends_with("-dark")
@@ -289,8 +289,8 @@ fn themed_docs_image_variants(url: &str) -> Option<(String, String)> {
             return None;
         }
         return Some((
-            format!("{prefix}{stem}-dark.png"),
-            format!("{prefix}{stem}-light.png"),
+            format!("{prefix}{stem}-dark.svg"),
+            format!("{prefix}{stem}-light.svg"),
         ));
     }
 
@@ -336,20 +336,20 @@ mod tests {
             ))
         );
         assert_eq!(
-            themed_docs_image_variants("/assets/docs/bento/camera.png"),
+            themed_docs_image_variants("/assets/docs/bento/camera.svg"),
             Some((
-                "/assets/docs/bento/camera-dark.png".into(),
-                "/assets/docs/bento/camera-light.png".into(),
+                "/assets/docs/bento/camera-dark.svg".into(),
+                "/assets/docs/bento/camera-light.svg".into(),
             ))
         );
         assert_eq!(
-            themed_docs_image_variants("/nv/assets/docs/bento/camera.png"),
+            themed_docs_image_variants("/nv/assets/docs/bento/camera.svg"),
             Some((
-                "/nv/assets/docs/bento/camera-dark.png".into(),
-                "/nv/assets/docs/bento/camera-light.png".into(),
+                "/nv/assets/docs/bento/camera-dark.svg".into(),
+                "/nv/assets/docs/bento/camera-light.svg".into(),
             ))
         );
-        assert_eq!(themed_docs_image_variants("/assets/docs/bento/camera-dark.png"), None);
+        assert_eq!(themed_docs_image_variants("/assets/docs/bento/camera-dark.svg"), None);
         assert_eq!(themed_docs_image_variants("/assets/docs/bento/camera-og.png"), None);
         assert_eq!(themed_docs_image_variants("/assets/docs/logo.svg"), None);
         assert_eq!(themed_docs_image_variants("/assets/docs/hero-dark.svg"), None);
@@ -368,24 +368,24 @@ mod tests {
             "/assets/docs/module-camera.svg"
         );
         assert_eq!(
-            resolve_docs_image_url(&root, "https://nativeview.org/assets/docs/bento/camera.png"),
-            "/assets/docs/bento/camera.png"
+            resolve_docs_image_url(&root, "https://nativeview.org/assets/docs/bento/camera.svg"),
+            "/assets/docs/bento/camera.svg"
         );
         assert_eq!(
-            resolve_docs_image_url(&prefixed, "https://nativeview.org/assets/docs/bento/camera.png"),
-            "/nv/assets/docs/bento/camera.png"
+            resolve_docs_image_url(&prefixed, "https://nativeview.org/assets/docs/bento/camera.svg"),
+            "/nv/assets/docs/bento/camera.svg"
         );
         assert_eq!(
-            resolve_docs_image_url(&prefixed, "https://nativeview.org/nv/assets/docs/bento/camera.png"),
-            "/nv/assets/docs/bento/camera.png"
+            resolve_docs_image_url(&prefixed, "https://nativeview.org/nv/assets/docs/bento/camera.svg"),
+            "/nv/assets/docs/bento/camera.svg"
         );
         assert_eq!(
-            resolve_docs_image_url(&root, "https://nativeview.org/preview/assets/docs/bento/camera.png"),
-            "/assets/docs/bento/camera.png"
+            resolve_docs_image_url(&root, "https://nativeview.org/preview/assets/docs/bento/camera.svg"),
+            "/assets/docs/bento/camera.svg"
         );
         assert_eq!(
-            resolve_docs_image_url(&prefixed, "https://example.com/assets/docs/bento/camera.png"),
-            "https://example.com/assets/docs/bento/camera.png"
+            resolve_docs_image_url(&prefixed, "https://example.com/assets/docs/bento/camera.svg"),
+            "https://example.com/assets/docs/bento/camera.svg"
         );
         // Path-segment boundary: `/nv` must not match `/nv-assets/a.png`.
         assert_eq!(

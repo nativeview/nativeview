@@ -2,7 +2,7 @@
 //! preview snapshots, pausable video recording, optical and manual 3A controls, OS video
 //! effects, frame processing, and hardware-free testing.
 //!
-//! ![nativeview-camera feature bento](https://nativeview.org/assets/docs/bento/camera.png)
+//! ![nativeview-camera feature bento](https://nativeview.org/assets/docs/bento/camera.svg)
 //!
 //! ## Quick Start
 //!

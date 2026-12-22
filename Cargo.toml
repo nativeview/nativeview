@@ -411,6 +411,7 @@ nativeview-camera-tui = { path = "packages/modules/camera/tui" }
 nativeview-camera-web = { path = "packages/modules/camera/web" }
 nativeview-canvas = { version = "=0.1.0", path = "packages/modules/canvas" }
 nativeview-canvas-skia = { version = "=0.1.0", path = "packages/modules/canvas/skia" }
+nativeview-canvas-svg = { version = "=0.1.0", path = "packages/modules/canvas/svg" }
 nativeview-canvas-tui = { version = "=0.1.0", path = "packages/modules/canvas/tui" }
 nativeview-canvas-web = { path = "packages/modules/canvas/web" }
 nativeview-charts = { version = "=0.1.0", path = "packages/modules/charts" }
@@ -525,6 +526,7 @@ nativeview-stepper-web = { version = "=0.1.0", path = "packages/modules/stepper/
 nativeview-storage = { path = "packages/modules/storage" }
 nativeview-storage-web = { path = "packages/modules/storage/web" }
 nativeview-svg = { version = "=0.1.0", path = "packages/modules/svg" }
+nativeview-svg-export = { version = "=0.1.0", path = "packages/modules/svg/svg" }
 nativeview-svg-macros = { version = "=0.1.0", path = "packages/modules/svg/macros" }
 nativeview-svg-skia = { path = "packages/modules/svg/skia" }
 nativeview-svg-tui = { version = "=0.1.0", path = "packages/modules/svg/tui" }
