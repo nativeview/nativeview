@@ -140,8 +140,22 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 )
             }
             Rvalue::WrapUnsafeBinder(operand, _) => self.codegen_operand(operand),
-            Rvalue::ThreadLocalRef(_) => {
-                self.zombie("thread locals are not supported by rustc_codegen_js".to_string())
+            Rvalue::ThreadLocalRef(def_id) => {
+                // JS is single-threaded, so a `#[thread_local]` static is an ordinary static.
+                let pointee = self.tcx.normalize_erasing_regions(
+                    typing_env(),
+                    self.tcx.type_of(*def_id).instantiate_identity(),
+                );
+                let binding = jsast::id(self.cgu.namer.static_name(*def_id).into_string());
+                if value::is_indirect(self.tcx, pointee) {
+                    if crate::ptr::is_slot_pointee(self.tcx, pointee) {
+                        jsast::rt_call("box", vec![binding])
+                    } else {
+                        binding
+                    }
+                } else {
+                    crate::ptr::slot(binding, jsast::num(0))
+                }
             }
         }
     }

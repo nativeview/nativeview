@@ -369,6 +369,16 @@ fn lower_intrinsic(
             );
             Some(write_place(cx, dest, expr))
         }
+        "type_id_eq" => {
+            let a = args.first().cloned().unwrap_or_else(jsast::undefined);
+            let b = args.get(1).cloned().unwrap_or_else(jsast::undefined);
+            let expr = jsast::cond(
+                jsast::method_call(jsast::id("Number"), "isInteger", vec![a.clone()]),
+                jsast::rt_call("lin_eq", vec![a.clone(), b.clone(), jsast::num(16)]),
+                jsast::binary(BinOp::StrictEq, a, b),
+            );
+            Some(write_place(cx, dest, expr))
+        }
         "abort" | "abort_immediate" => Some(vec![jsast::expr_stmt(jsast::rt_call(
             "js_abort",
             vec![jsast::string("abort")],

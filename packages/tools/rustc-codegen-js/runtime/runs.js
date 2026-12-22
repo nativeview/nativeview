@@ -137,6 +137,71 @@ globalThis.__rt._put = (buf, off, value) => {
 // copy_nonoverlapping(dst, src, count): the same move, without the overlap, so
 // the direction never matters.
 globalThis.__rt.copy_nonoverlapping = (dst, src, count, clone) => {
+  if (count === 0) return;
+  if (typeof dst === "number" && typeof src === "number") {
+    return globalThis.__rt.lin_copy(dst, src, count);
+  }
+  // Packing bytes from a `[u8]` / linear buffer into a scaled scalar (`&mut u16`/`u32`/`u64`
+  // cast to `*mut u8`, e.g. `core::hash::sip::u8to64_le`).
+  if (
+    dst !== null && typeof dst === "object" && (dst.sc === 2 || dst.sc === 4 || dst.sc === 8) &&
+    (typeof src === "number" || (src !== null && typeof src === "object" && src.sc === undefined))
+  ) {
+    const sc = dst.sc;
+    const sBuf = typeof src === "number" ? globalThis.__rt.U8 : src.buf;
+    const sOff = typeof src === "number" ? src >>> 0 : src.off;
+    const n = count / sc;
+    const base = dst.off / sc;
+    for (let k = 0; k < n; k++) {
+      const o = sOff + k * sc;
+      if (sc === 2) {
+        dst.buf[base + k] = (sBuf[o] & 0xff) | ((sBuf[o + 1] & 0xff) << 8);
+      } else if (sc === 4) {
+        dst.buf[base + k] = (
+          (sBuf[o] & 0xff) | ((sBuf[o + 1] & 0xff) << 8) |
+          ((sBuf[o + 2] & 0xff) << 16) | ((sBuf[o + 3] & 0xff) << 24)
+        ) >>> 0;
+      } else {
+        let lo = (
+          (sBuf[o] & 0xff) | ((sBuf[o + 1] & 0xff) << 8) |
+          ((sBuf[o + 2] & 0xff) << 16) | ((sBuf[o + 3] & 0xff) << 24)
+        ) >>> 0;
+        let hi = (
+          (sBuf[o + 4] & 0xff) | ((sBuf[o + 5] & 0xff) << 8) |
+          ((sBuf[o + 6] & 0xff) << 16) | ((sBuf[o + 7] & 0xff) << 24)
+        ) >>> 0;
+        dst.buf[base + k] = (BigInt(hi) << 32n) | BigInt(lo);
+      }
+    }
+    return;
+  }
+  // Unpacking a scaled scalar (`&u16`/`u32`/`u64` cast to `*const u8`) into a `[u8]` / linear buffer.
+  if (
+    src !== null && typeof src === "object" && (src.sc === 2 || src.sc === 4 || src.sc === 8) &&
+    (typeof dst === "number" || (dst !== null && typeof dst === "object" && dst.sc === undefined))
+  ) {
+    const sc = src.sc;
+    const dBuf = typeof dst === "number" ? globalThis.__rt.U8 : dst.buf;
+    const dOff = typeof dst === "number" ? dst >>> 0 : dst.off;
+    const n = count / sc;
+    const base = src.off / sc;
+    for (let k = 0; k < n; k++) {
+      const o = dOff + k * sc;
+      const v = src.buf[base + k];
+      if (sc === 8) {
+        let b = typeof v === "bigint" ? v : BigInt(v);
+        for (let j = 0; j < 8; j++) {
+          dBuf[o + j] = Number((b >> BigInt(j * 8)) & 0xffn);
+        }
+      } else {
+        const u = v >>> 0;
+        for (let j = 0; j < sc; j++) {
+          dBuf[o + j] = (u >>> (j * 8)) & 0xff;
+        }
+      }
+    }
+    return;
+  }
   globalThis.__rt._scales(dst, src, "copy_nonoverlapping");
   const d = globalThis.__rt._run(dst, count, "copy_nonoverlapping");
   const s = globalThis.__rt._run(src, count, "copy_nonoverlapping");
@@ -154,6 +219,9 @@ globalThis.__rt.copy_nonoverlapping = (dst, src, count, clone) => {
 // four byte integer is `16843009`, which is arithmetic on a representation this
 // model does not have.
 globalThis.__rt.write_bytes = (dst, byte, count, zero) => {
+  if (typeof dst === "number") {
+    return globalThis.__rt.lin_write_bytes(dst, byte, count);
+  }
   let value = byte;
   if (zero !== undefined) {
     if (byte !== 0) {

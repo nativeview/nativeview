@@ -243,25 +243,6 @@ impl<'tcx> Namer<'tcx> {
         JsName::new(readable(prefix, key))
     }
 
-    /// The `__rt` member a foreign item is called through.
-    ///
-    /// The shim is hand written JavaScript, so the symbol has to be spelled exactly and has to be
-    /// a plain identifier; anything else is a hard error rather than a `__rt["weird name"]` call
-    /// nobody wrote a shim for.
-    pub(crate) fn rt_member(&self, def_id: DefId, name: &str) -> String {
-        if !jsast::is_plain_ident(name) {
-            self.tcx.dcx().span_err(
-                self.tcx.def_span(def_id),
-                format!(
-                    "`{name}` is not a valid JavaScript identifier, so it cannot name a \
-                     `__rt` member of the runtime shim"
-                ),
-            );
-            return jsast::sanitize_ident(name);
-        }
-        name.to_owned()
-    }
-
     /// The property name of one field of a struct or enum variant.
     ///
     /// Numeric field names (tuple structs, tuple variants) become `_0`, `_1`, ... so that they

@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `rustc_codegen_js` full `std` sysroot, `hashbrown`, and `{:?}` (`Debug`)
+
+- **Full `std` sysroot (`packages/tools/rustc-codegen-js/`)**: updated `scripts/build_sysroot.sh` to compile `library/std` for `wasm32-unknown-unknown` (installing `core`, `compiler_builtins`, `alloc`, `hashbrown`, `panic_abort`, `unwind`, `libc`, `cfg_if`, `rustc_demangle`, `std_detect`, `dlmalloc`, and `std` in ~13s).
+- **Backend & runtime support**:
+  - Intercepted `core::ptr::*::align_offset` via `__rt.align_offset` (real byte offsets on linear pointers, `usize::MAX` fallback on Object-model slots) and fixed ZST `"rust-call"` tuple splatting in `abi.rs`, enabling `{:?}` / `#[derive(Debug)]` (`examples/core-tests/34_debug.rs`).
+  - Lowered `Rvalue::ThreadLocalRef` as plain statics on single-threaded JS, wrapped const-evaluated `ShimKind::ClosureOnce` function pointers in `constant/mod.rs`, decoded full multi-byte promoted `u8` allocations (`hashbrown`'s `EMPTY_GROUP`), supported `GlobalAlloc::TypeId` and `type_id_eq`, turned non-identifier foreign `link_name`s (e.g. `llvm.*`) into zombies, peeled transparent wrappers in `ptr::runs::write_bytes`, short-circuited ZST field projections in `place.rs`, and used `crate_info.crate_types` in `link/mod.rs`.
+  - Added little-endian integer packing/unpacking in `runtime/runs.js::copy_nonoverlapping` (`SipHasher`) and cached strided/byte-packed views in `runtime/casts.js` + `runtime/heap.js` for heterogeneous byte blocks (`hashbrown::RawTableInner`), keeping `String`/`Vec` in the Object model.
+  - Added `examples/core-tests/35_std_hashmap.rs` covering `std::collections::{HashMap, HashSet}`, `std::sync::{Mutex, OnceLock}`, and `thread_local!` (59/59 tests passing).
+
 ## `rustc_codegen_js` hybrid memory model & `Vec<String>` sort fixes
 
 - **Hybrid memory model (`packages/tools/rustc-codegen-js/`)**: added a whole-program, link-time hybrid memory model alongside the default Object model:

@@ -71,7 +71,7 @@ pub(crate) fn link(
     // An rlib is not a program: it is a bag of objects for a later link to pick from, and rustc
     // already knows how to build one. Deleting unreachable items here would delete exactly the
     // items the downstream crate is about to ask for.
-    if !sess.opts.crate_types.iter().any(is_program) {
+    if !crate_info.crate_types.iter().any(is_program) {
         link_binary(
             sess,
             &ArArchiveBuilderBuilder,
@@ -103,7 +103,7 @@ pub(crate) fn link(
     // public symbol — and here it is the difference between a hello-world and all of `core`:
     // `compiler_builtins` marks a few hundred items `#[no_mangle]`, and rooting them would drag in
     // `libm`, `fmt` and the whole panic machinery for a program that never calls any of it.
-    let crate_type = sess.opts.crate_types.iter().copied().find(is_program);
+    let crate_type = crate_info.crate_types.iter().copied().find(is_program);
     if let Err(err) = each_linked_rlib(&crate_info, crate_type, &mut |_, path| {
         let first = items.len();
         read_archive_into(sess.dcx(), path, &mut types, &mut items);

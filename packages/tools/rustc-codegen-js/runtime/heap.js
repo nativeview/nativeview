@@ -43,12 +43,24 @@ globalThis.__rt._heap_block = (buf) => {
 // when the byte capacity is a whole number of elements, and only from an offset
 // that lands on one.
 globalThis.__rt._retype = (p, block, size, mk) => {
+  if (block.hetero) {
+    const isU64 = size === 8 && typeof mk === "function" && typeof mk() === "bigint";
+    return globalThis.__rt._strided(p.buf, p.off, size, isU64);
+  }
   const same = block.es === size;
   // A block already read at this element size, with nothing left to do to it.
   // The common case by far: `RawVecInner` stores its buffer as a `*mut u8` and
   // casts it back on every single access.
   if (same && !(block.fresh && block.zeroed)) return p;
   if (!same) {
+    if (block.es === 1 && (block.bytes % size !== 0 || p.off !== 0)) {
+      // Heterogeneous byte block (e.g. `hashbrown`'s buckets + control bytes in one
+      // allocation): keep byte granularity and hand out a strided view.
+      block.hetero = true;
+      block.fresh = false;
+      const isU64 = size === 8 && typeof mk === "function" && typeof mk() === "bigint";
+      return globalThis.__rt._strided(p.buf, p.off, size, isU64);
+    }
     if (!block.fresh) {
       throw new Error(
         "rustc_codegen_js: this heap block already holds " + block.es +

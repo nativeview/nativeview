@@ -1,4 +1,2 @@
-examples/no-core/zombie_reachable.rs:
-thread locals are not supported by rustc_codegen_js
-in `read_tls`
-required by `rust_entry`
+foreign symbol `bad.symbol.name` is not supported
+poison

@@ -71,7 +71,7 @@ pub(crate) fn write_bytes<'tcx>(
     if is_zst(tcx, pointee) {
         return Vec::new();
     }
-    let pointee = peel_pattern(pointee);
+    let pointee = peel_pattern(peel_transparent(tcx, pointee));
     let one_byte = size_of(tcx, pointee) == Some(1)
         && matches!(pointee.kind(), ty::Int(_) | ty::Uint(_) | ty::Bool);
     let args = if one_byte {

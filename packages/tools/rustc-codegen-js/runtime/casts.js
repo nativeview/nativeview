@@ -151,10 +151,79 @@ globalThis.__rt.unscale = (p, size, mk) => {
       return { buf: p.buf, off: 0 };
     }
   }
+  // Reading 8 bytes of a static/stack byte array as a `u64` (e.g. `hashbrown`'s `EMPTY_GROUP`).
+  if (
+    Array.isArray(p.buf) && size === 8 &&
+    typeof mk === "function" && typeof mk() === "bigint" &&
+    p.off >= 0 && p.off + 8 <= p.buf.length && typeof p.buf[p.off] === "number"
+  ) {
+    return globalThis.__rt._strided(p.buf, p.off, 8, true);
+  }
   throw new Error(
     "rustc_codegen_js: this pointer is not a byte view of " + size +
       "-byte elements, so it cannot be cast back to one",
   );
+};
+
+// _strided(buf, byteOff, size, isU64): a strided element view over a byte-indexed
+// buffer, used by heterogeneous allocations (`hashbrown::RawTableInner`) that mix
+// 1-byte control tags (read 8 bytes at a time as `u64`) and `size`-byte buckets in
+// one allocation.
+globalThis.__rt._stridedCache = new WeakMap();
+globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
+  const base = ((byteOff % size) + size) % size;
+  const off = (byteOff - base) / size;
+  let byKey = globalThis.__rt._stridedCache.get(buf);
+  if (byKey === undefined) {
+    byKey = new Map();
+    globalThis.__rt._stridedCache.set(buf, byKey);
+  }
+  const key = base + ":" + size + ":" + (isU64 ? 1 : 0);
+  let view = byKey.get(key);
+  if (view === undefined) {
+    view = new Proxy(buf, {
+      get(target, prop) {
+        if (typeof prop === "string") {
+          const idx = Number(prop);
+          if (Number.isInteger(idx)) {
+            const o = base + idx * size;
+            if (isU64 && typeof target[o] === "number") {
+              const lo = (
+                (target[o] & 0xff) | ((target[o + 1] & 0xff) << 8) |
+                ((target[o + 2] & 0xff) << 16) | ((target[o + 3] & 0xff) << 24)
+              ) >>> 0;
+              const hi = (
+                (target[o + 4] & 0xff) | ((target[o + 5] & 0xff) << 8) |
+                ((target[o + 6] & 0xff) << 16) | ((target[o + 7] & 0xff) << 24)
+              ) >>> 0;
+              return (BigInt(hi) << 32n) | BigInt(lo);
+            }
+            return target[o];
+          }
+        }
+        return Reflect.get(target, prop);
+      },
+      set(target, prop, value) {
+        if (typeof prop === "string") {
+          const idx = Number(prop);
+          if (Number.isInteger(idx)) {
+            const o = base + idx * size;
+            if (isU64 && typeof value === "bigint") {
+              for (let j = 0; j < 8; j++) {
+                target[o + j] = Number((value >> BigInt(j * 8)) & 0xffn);
+              }
+              return true;
+            }
+            target[o] = value;
+            return true;
+          }
+        }
+        return Reflect.set(target, prop, value);
+      },
+    });
+    byKey.set(key, view);
+  }
+  return { buf: view, off };
 };
 
 // thin(p, size): the pointer `from_raw_parts` answers with when the metadata is

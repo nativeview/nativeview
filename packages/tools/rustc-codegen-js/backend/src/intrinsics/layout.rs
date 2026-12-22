@@ -44,6 +44,11 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
                 let hash = tcx.type_id_hash(self.type_at(0)).as_u128();
                 Outcome::Value(jsast::string(format!("{hash:032x}")))
             }
+            "type_id_eq" => Outcome::Value(jsast::binary(
+                crate::jsast::BinOp::StrictEq,
+                self.arg(0),
+                self.arg(1),
+            )),
             // Byte offsets do not exist in a model where a struct is a JavaScript object.
             "offset_of" | "field_offset" => self.unsupported(format!(
                 "`{name}` is not supported by rustc_codegen_js: a struct is a JavaScript object, \

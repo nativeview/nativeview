@@ -101,8 +101,12 @@ impl<'tcx> FnCx<'_, 'tcx> {
                     // `CONTRACT.md`: a call to `__rt.<symbol>`.
                     if fn_sig.abi() == ExternAbi::Rust && jsast::is_plain_ident(symbol) {
                         Callee::Direct(symbol.to_owned())
+                    } else if jsast::is_plain_ident(symbol) {
+                        Callee::Runtime(symbol.to_owned())
                     } else {
-                        Callee::Runtime(self.cgu.namer.rt_member(def_id, symbol))
+                        return vec![jsast::expr_stmt(self.zombie(format!(
+                            "foreign symbol `{symbol}` is not supported by rustc_codegen_js"
+                        )))];
                     }
                 } else {
                     let Some(bound_free_args) = generic_args.no_bound_vars() else {

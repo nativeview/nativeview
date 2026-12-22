@@ -235,6 +235,8 @@ impl<'tcx> FnCx<'_, 'tcx> {
                         // where the elements live, which is what the walk carried here.
                         let base = self.read(&current);
                         current = self.tail_place(base, key, field_ty, carried_tail);
+                    } else if crate::value::is_zst(self.tcx, field_ty) {
+                        current = JsPlace::Var(jsast::undefined());
                     } else {
                         let base = self.read(&current);
                         current = JsPlace::Var(field_expr(base, key));

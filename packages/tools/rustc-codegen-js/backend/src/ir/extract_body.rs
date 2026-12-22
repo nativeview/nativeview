@@ -295,8 +295,16 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
                 IrRvalue::Repeat { operand: self.extract_operand(operand), elem_ty, count }
             }
             Rvalue::WrapUnsafeBinder(operand, _) => IrRvalue::Use(self.extract_operand(operand)),
-            Rvalue::ThreadLocalRef(_) => {
-                IrRvalue::Unsupported("thread locals are not supported".to_owned())
+            Rvalue::ThreadLocalRef(def_id) => {
+                let pointee = self.tcx.normalize_erasing_regions(
+                    typing_env(),
+                    self.tcx.type_of(*def_id).instantiate_identity(),
+                );
+                let ty = self.cgu.intern_type(rustc_middle::ty::Ty::new_imm_ptr(self.tcx, pointee));
+                IrRvalue::Use(IrOperand::Const(IrConst::StaticRef {
+                    name: self.cgu.namer.static_name(*def_id),
+                    ty,
+                }))
             }
         }
     }
@@ -413,8 +421,15 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
                     let sig = func_ty.fn_sig(self.tcx);
                     if sig.abi() == ExternAbi::Rust && crate::jsast::is_plain_ident(symbol) {
                         (IrCallee::Direct(crate::item::JsName::new(symbol.to_owned())), false)
+                    } else if crate::jsast::is_plain_ident(symbol) {
+                        (IrCallee::Runtime(symbol.to_owned()), false)
                     } else {
-                        (IrCallee::Runtime(self.cgu.namer.rt_member(def_id, symbol)), false)
+                        (
+                            IrCallee::Unsupported(format!(
+                                "foreign symbol `{symbol}` is not supported by rustc_codegen_js"
+                            )),
+                            false,
+                        )
                     }
                 } else {
                     let Some(args) = generic_args.no_bound_vars() else {
@@ -536,6 +551,10 @@ fn extract_const_value<'tcx>(
                     IrConst::StaticRef { name: cgu.namer.static_name(def_id), ty: ty_id }
                 }
                 GlobalAlloc::Memory(alloc) => extract_alloc_bytes(cgu, alloc.inner(), ty, ty_id, 0),
+                GlobalAlloc::TypeId { ty: tid_ty } => {
+                    let hash = tcx.type_id_hash(tid_ty).as_u128();
+                    IrConst::Str(format!("{hash:032x}"))
+                }
                 _ => IrConst::Unsupported(format!("unsupported scalar pointer `{ty}`")),
             }
         }

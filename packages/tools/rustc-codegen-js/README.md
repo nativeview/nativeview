@@ -10,8 +10,10 @@ Mode enabled. It is not wired into NativeView's web build yet; see Status below.
 
 ## Status
 
-The backend compiles `#![no_core]` crates and `#![no_std]` crates against the real `core` and
-`alloc`, which it compiles itself into a test sysroot. `std` is not supported yet.
+The backend compiles `#![no_core]`, `#![no_std]`, and full `std` crates against the real `core`,
+`alloc`, `hashbrown`, and `std`, which `scripts/build_sysroot.sh` compiles itself into a
+`wasm32-unknown-unknown` sysroot. `{:?}` (`Debug`), `std::collections::{HashMap, HashSet}`,
+`Mutex`, `OnceLock`, and `thread_local!` are supported.
 
 Values use a **hybrid memory model**: by default, an integer up to 32 bits is a number, a 64 or
 128 bit integer is a `BigInt`, a struct is an object, and a pointer is a `{ buf, off }` slot into

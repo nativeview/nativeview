@@ -171,10 +171,7 @@ export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="\
 # never built a stdlib has an empty registry cache, so those few are fetched
 # while the network is still allowed. With a warm cache this is a no-op.
 echo "==> fetching stdlib dependencies"
-cargo "+$channel" fetch --manifest-path "$stdlib/library/core/Cargo.toml"
-cargo "+$channel" fetch \
-	--manifest-path "$stdlib/library/compiler-builtins/compiler-builtins/Cargo.toml"
-cargo "+$channel" fetch --manifest-path "$stdlib/library/alloc/Cargo.toml"
+cargo "+$channel" fetch --manifest-path "$stdlib/library/std/Cargo.toml"
 
 # Offline from here on, so the builds below cannot drift from what was just
 # fetched by reaching crates.io to refresh the index mid-build.
@@ -208,15 +205,8 @@ cargo_build() {
 		node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{for(const l of d.split("\n")){if(!l.startsWith("{"))continue;const m=JSON.parse(l);if(m.reason==="compiler-artifact")for(const f of m.filenames)if(f.endsWith(".rlib")||f.endsWith(".rmeta"))console.log(f)}})' >>"$artifacts"
 }
 
-echo "==> building core"
-cargo_build --manifest-path "$stdlib/library/core/Cargo.toml"
-
-echo "==> building compiler_builtins"
-cargo_build --manifest-path "$stdlib/library/compiler-builtins/compiler-builtins/Cargo.toml" \
-	--features compiler-builtins,mem
-
-echo "==> building alloc"
-cargo_build --manifest-path "$stdlib/library/alloc/Cargo.toml"
+echo "==> building std (core, compiler_builtins, alloc, hashbrown, panic_abort, std)"
+cargo_build --manifest-path "$stdlib/library/std/Cargo.toml" --features compiler-builtins-mem
 
 elapsed=$(($(date +%s) - start))
 printf '%s' "$digest" >"$stamp"
@@ -229,18 +219,19 @@ rm -rf "$libdir"
 mkdir -p "$libdir"
 
 found=0
-for crate in core compiler_builtins alloc; do
-	rlib=$(grep -E "/lib${crate}-[0-9a-f]+\.rlib$" "$artifacts" | tail -n 1)
-	[ -n "$rlib" ] || continue
-	cp "$rlib" "$libdir/"
-	# Cargo keeps the full metadata in a separate `.rmeta` and leaves only a stub in the rlib.
-	rmeta="${rlib%.rlib}.rmeta"
-	[ -f "$rmeta" ] && cp "$rmeta" "$libdir/"
-	found=$((found + 1))
-done
+while IFS= read -r artifact; do
+	case "$artifact" in
+	*.rlib)
+		cp "$artifact" "$libdir/"
+		rmeta="${artifact%.rlib}.rmeta"
+		[ -f "$rmeta" ] && cp "$rmeta" "$libdir/"
+		found=$((found + 1))
+		;;
+	esac
+done <"$artifacts"
 
-if [ "$found" -lt 3 ]; then
-	echo "build_sysroot.sh: expected a core, a compiler_builtins and an alloc rlib; cargo reported:" >&2
+if [ "$found" -lt 4 ]; then
+	echo "build_sysroot.sh: expected core, compiler_builtins, alloc and std rlibs; cargo reported:" >&2
 	cat "$artifacts" >&2
 	exit 1
 fi

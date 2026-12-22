@@ -411,9 +411,23 @@ fn pointer_expr<'tcx>(
     };
 
     match tcx.global_alloc(alloc_id) {
-        // A function pointer is the emitted function itself.
+        // A function pointer is the emitted function itself. A const-evaluated closure-to-fn-ptr
+        // coercion names a `ClosureOnceShim`, which expects the zero-sized closure environment as
+        // its first parameter (`rvalue/cast.rs`), so wrap it to pass `undefined` for that slot.
         GlobalAlloc::Function { instance, .. } => {
-            jsast::id(cgu.namer.fn_name(instance).into_string())
+            let target = jsast::id(cgu.namer.fn_name(instance).into_string());
+            if matches!(instance.def, ty::InstanceKind::Shim(ty::ShimKind::ClosureOnce { .. }))
+                && matches!(ty.kind(), ty::FnPtr(..))
+            {
+                let arity =
+                    tcx.instantiate_bound_regions_with_erased(ty.fn_sig(tcx)).inputs().len();
+                let params: Vec<String> = (0..arity).map(|i| format!("$a{i}")).collect();
+                let mut arguments = vec![jsast::undefined()];
+                arguments.extend(params.iter().map(|name| jsast::id(name.clone())));
+                jsast::arrow(params, jsast::call(target, arguments))
+            } else {
+                target
+            }
         }
         // A reference to a `static`: the module level binding it was emitted as. For an indirect
         // type the binding's own JS value *is* the reference, and mutation through it is mutation
@@ -456,6 +470,17 @@ fn pointer_expr<'tcx>(
             if matches!(pointee.kind(), ty::Slice(_)) {
                 return slice_expr(cgu, log, alloc.inner(), offset, pointee, meta, span);
             }
+            // A pointer to a 1-byte scalar (`*const u8`) into a multi-byte promoted allocation
+            // (e.g. `hashbrown`'s `EMPTY_GROUP: [Tag; 8]`): decode all bytes of the allocation
+            // so pointer arithmetic and 8-byte group loads stay in bounds.
+            if matches!(value::peel_pattern(value::peel_transparent(tcx, pointee)).kind(), ty::Uint(ty::UintTy::U8))
+                && alloc.inner().len() > 1
+            {
+                let raw = alloc.inner();
+                let bytes = raw.inspect_with_uninit_and_ptr_outside_interpreter(0..raw.len());
+                let elems = bytes.iter().map(|&b| jsast::num(f64::from(b))).collect();
+                return crate::ptr::slot(jsast::array(elems), jsast::num(offset.bytes() as f64));
+            }
             let value = read_alloc(cgu, log, alloc.inner(), offset, pointee, span);
             if is_indirect(cgu.tcx, pointee) {
                 boxed_if_raw(cgu, ty, pointee, value)
@@ -466,6 +491,10 @@ fn pointer_expr<'tcx>(
                 // allows: nothing else can observe the array.
                 crate::ptr::slot(jsast::array(vec![value]), jsast::num(0))
             }
+        }
+        GlobalAlloc::TypeId { ty: tid_ty } => {
+            let hash = tcx.type_id_hash(tid_ty).as_u128();
+            jsast::string(format!("{hash:032x}"))
         }
         // Vtables are the trait object milestone's; everything else has no JS meaning at all.
         _ => zombie(
