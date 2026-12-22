@@ -238,6 +238,13 @@ fn read_alloc<'tcx>(
             read_enum(cgu, log, alloc, offset, ty, layout, span)
         }
         ty::Adt(def, args) if def.is_struct() => {
+            if tcx.lang_items().type_id() == Some(def.did()) {
+                let words = raw::read_type_id_words(tcx, alloc, offset)
+                    .into_iter()
+                    .map(|w| jsast::num(f64::from(w)))
+                    .collect();
+                return jsast::object_of(vec![("data", jsast::array(words))]);
+            }
             let variant = def.non_enum_variant();
             let entries = variant
                 .fields
@@ -256,6 +263,10 @@ fn read_alloc<'tcx>(
             } else {
                 jsast::array(element_tys.iter().enumerate().map(|(i, el)| field(i, el)).collect())
             }
+        }
+        ty::Closure(_, args) => {
+            let upvars = args.as_closure().upvar_tys();
+            if upvars.is_empty() { jsast::undefined() } else { jsast::array(upvars.iter().enumerate().map(|(i, el)| field(i, el)).collect()) }
         }
         ty::Array(element_ty, count) => {
             let count = count.try_to_target_usize(tcx).unwrap_or_default() as usize;
@@ -502,7 +513,7 @@ fn pointer_expr<'tcx>(
         }
         GlobalAlloc::TypeId { ty: tid_ty } => {
             let hash = tcx.type_id_hash(tid_ty).as_u128();
-            jsast::string(format!("{hash:032x}"))
+            jsast::num((hash & 0xffff_ffff) as f64)
         }
         // Vtables are the trait object milestone's; everything else has no JS meaning at all.
         _ => zombie(

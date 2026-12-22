@@ -67,7 +67,13 @@ pub(super) fn resolve_place(
                     pre.push(bind);
                     current =
                         ResolvedPlace::DualScalarPtr { ptr: tmp, scalar: *scalar, ty: pointee };
-                } else if cx.byte_set.contains(pointee) {
+                } else if cx.byte_set.contains(pointee)
+                    || (cx.types.get(pointee).is_some_and(|i| !i.is_sized)
+                        && !matches!(
+                            cx.types.get(pointee).map(|i| &i.kind),
+                            Some(TypeKind::Str | TypeKind::Slice(_) | TypeKind::DynTrait)
+                        ))
+                {
                     current = ResolvedPlace::Linear { addr: ptr_expr, ty: pointee };
                 } else if matches!(
                     cx.types.get(pointee).map(|i| &i.kind),
@@ -82,10 +88,7 @@ pub(super) fn resolve_place(
                 } else if let Some(inner_p) = ptr_pointee(cx.types, pointee)
                     && (cx.type_size(pointee) == 4
                         || (cx.type_size(pointee) == 8
-                            && matches!(
-                                cx.types.get(inner_p).map(|i| &i.kind),
-                                Some(TypeKind::Slice(_) | TypeKind::Str)
-                            )))
+                            && cx.types.get(inner_p).is_some_and(|i| !i.is_sized)))
                 {
                     let (bind, tmp) = cx.temp(ptr_expr);
                     pre.push(bind);
@@ -384,6 +387,21 @@ fn index_js_seq(
     from_end: bool,
 ) -> Expr {
     if matches!(cx.types.get(ty).map(|i| &i.kind), Some(TypeKind::Slice(_))) {
+        let elem_ty = elem_type(cx.types, ty).unwrap_or(ty);
+        if let Some(kind) = lin_slot_kind(cx, elem_ty) {
+            let stride = jsast::num(cx.type_size(elem_ty).max(1) as f64);
+            let slot_expr = if from_end {
+                let (bind, tmp) = cx.temp(expr);
+                pre.push(bind);
+                let idx = jsast::binary(BinOp::Sub, jsast::member(tmp.clone(), "len"), offset);
+                jsast::rt_call("slice_slot", vec![tmp, idx, stride, jsast::string(kind)])
+            } else {
+                jsast::rt_call("slice_slot", vec![expr, offset, stride, jsast::string(kind)])
+            };
+            let (bind_slot, slot) = cx.temp(slot_expr);
+            pre.push(bind_slot);
+            return jsast::index(jsast::member(slot.clone(), "buf"), jsast::member(slot, "off"));
+        }
         let (bind, tmp) = cx.temp(expr);
         pre.push(bind);
         let idx = if from_end {
@@ -482,28 +500,34 @@ pub(super) fn write_place(cx: &LowerCx<'_>, place: &IrPlace, value: Expr) -> Vec
     out
 }
 
-fn lin_ref_slot(cx: &LowerCx<'_>, addr: Expr, ty: TypeId) -> Expr {
+pub(super) fn lin_slot_kind(cx: &LowerCx<'_>, ty: TypeId) -> Option<&'static str> {
+    let ty = super::cast::peel_transparent(cx.types, ty);
     if let Some(kind) = scalar_slot_kind(cx.types, ty) {
-        return jsast::rt_call("lin_slot", vec![addr, jsast::string(kind)]);
+        return Some(kind);
     }
-    if let Some(info) = cx.types.get(ty) {
-        if matches!(info.kind, TypeKind::Scalar(ScalarKind::FnPtr)) {
-            return jsast::rt_call("lin_slot", vec![addr, jsast::string("handle")]);
+    let info = cx.types.get(ty)?;
+    if matches!(info.kind, TypeKind::Scalar(ScalarKind::FnPtr)) {
+        return Some("handle");
+    }
+    if let TypeKind::Ptr { pointee, is_raw, .. } = info.kind {
+        if info.size == 8
+            && !is_raw
+            && matches!(cx.types.get(pointee).map(|p| &p.kind), Some(TypeKind::Str))
+        {
+            return Some("str");
         }
-        if let TypeKind::Ptr { pointee, is_raw, .. } = info.kind {
-            if info.size == 8
-                && !is_raw
-                && matches!(cx.types.get(pointee).map(|p| &p.kind), Some(TypeKind::Str))
-            {
-                return jsast::rt_call("lin_slot", vec![addr, jsast::string("str")]);
-            }
-            if info.size == 4 {
-                let kind = if cx.byte_set.contains(pointee) { "u32" } else { "handle" };
-                return jsast::rt_call("lin_slot", vec![addr, jsast::string(kind)]);
-            }
+        if info.size == 4 {
+            return Some(if cx.byte_set.contains(pointee) { "u32" } else { "handle" });
         }
     }
-    addr
+    None
+}
+
+fn lin_ref_slot(cx: &LowerCx<'_>, addr: Expr, ty: TypeId) -> Expr {
+    match lin_slot_kind(cx, ty) {
+        Some(kind) => jsast::rt_call("lin_slot", vec![addr, jsast::string(kind)]),
+        None => addr,
+    }
 }
 
 pub(super) fn addr_of_place(cx: &LowerCx<'_>, place: &IrPlace, is_raw: bool) -> (Vec<Stmt>, Expr) {
@@ -533,10 +557,7 @@ pub(super) fn addr_of_place(cx: &LowerCx<'_>, place: &IrPlace, is_raw: bool) -> 
             if !is_raw && matches!(cx.types.get(ty).map(|i| &i.kind), Some(TypeKind::Str)) {
                 jsast::rt_call("as_str", vec![expr])
             } else if (!is_raw && cx.types.get(ty).is_some_and(|i| i.is_indirect_js))
-                || matches!(
-                    cx.types.get(ty).map(|i| &i.kind),
-                    Some(TypeKind::Str | TypeKind::Slice(_) | TypeKind::DynTrait)
-                )
+                || cx.types.get(ty).is_some_and(|i| !i.is_sized)
             {
                 expr
             } else {

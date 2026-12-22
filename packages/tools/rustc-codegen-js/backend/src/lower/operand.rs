@@ -13,6 +13,7 @@ use super::mem::{is_linear_aggregate, load_linear};
 use super::place::read_place;
 
 pub(super) fn scalar_slot_kind(types: &TypeTable, ty: TypeId) -> Option<&'static str> {
+    let ty = super::cast::peel_transparent(types, ty);
     let info = types.get(ty)?;
     match &info.kind {
         TypeKind::Scalar(s) => match s {

@@ -79,6 +79,13 @@ pub(super) fn lower_transmute(
     if !from_agg
         && !to_agg
         && let Some(elided) =
+            elide_niche_enum_transmute(cx, from_inner, to_inner, &val)
+    {
+        return (Vec::new(), elided);
+    }
+    if !from_agg
+        && !to_agg
+        && let Some(elided) =
             elide_scalar_or_ptr_int_transmute(cx, from_inner, to_inner, to_is_raw, &val)
     {
         return (Vec::new(), elided);
@@ -151,6 +158,29 @@ fn lower_thin_ptr_transmute(
         {
             return wrap_array_to_slot(cx, val);
         }
+        let from_sz = cx.type_size(fp);
+        let to_sz = cx.type_size(tp);
+        if from_sz == 1 && to_sz > 1 {
+            let tp_inner = peel_transparent(cx.types, tp);
+            let mk = if is_big_int(cx.types, tp_inner) {
+                jsast::arrow(Vec::new(), jsast::bigint(0u32))
+            } else {
+                jsast::null()
+            };
+            let unscaled = jsast::rt_call("unscale", vec![val, jsast::num(to_sz as f64), mk]);
+            if !to_is_raw
+                && let Some(kind) = scalar_slot_kind(cx.types, tp)
+            {
+                return (Vec::new(), jsast::rt_call("lin_slot", vec![unscaled, jsast::string(kind)]));
+            }
+            return (Vec::new(), unscaled);
+        }
+        if from_sz > 1
+            && to_sz == 1
+            && cx.types.get(fp).is_some_and(|i| !i.is_indirect_js)
+        {
+            return (Vec::new(), jsast::rt_call("scale", vec![val, jsast::num(from_sz as f64)]));
+        }
         if !to_is_raw
             && let Some(kind) = scalar_slot_kind(cx.types, tp)
         {
@@ -193,6 +223,69 @@ fn lower_thin_ptr_transmute(
         return (Vec::new(), jsast::rt_call("unscale", vec![base, jsast::num(to_sz as f64), mk]));
     }
     (Vec::new(), base)
+}
+
+/// Elides `transmute::<uN, Option<NonZero<uN>>>(v)` (and similar single-niche scalar-to-enum
+/// transmutes when the enum is in the Object model) into a direct JS ternary with zero `sp_alloc`.
+fn elide_niche_enum_transmute(
+    cx: &LowerCx<'_>,
+    from_inner: TypeId,
+    to_inner: TypeId,
+    val: &Expr,
+) -> Option<Expr> {
+    use crate::ir::types::EnumByteLayout;
+
+    if cx.byte_set.contains(to_inner) {
+        return None;
+    }
+    let Some(ScalarKind::Int { bits, .. }) = peel_scalar_kind(cx.types, from_inner) else {
+        return None;
+    };
+    let Some(TypeKind::Enum {
+        js_repr: EnumJsRepr::Tag { fieldless },
+        byte_layout:
+            EnumByteLayout::Niche {
+                tag_size,
+                untagged_variant,
+                niche_start,
+                niche_end,
+                niche_value_start,
+                ..
+            },
+        variants,
+    }) = cx.types.get(to_inner).map(|i| &i.kind)
+    else {
+        return None;
+    };
+    if u16::from(*tag_size) * 8 != bits || niche_start != niche_end {
+        return None;
+    }
+    let empty_v = variants.get(*niche_start as usize)?;
+    if empty_v.fields.iter().any(|f| !cx.is_zst(f.ty)) {
+        return None;
+    }
+    let payload_v = variants.get(*untagged_variant as usize)?;
+    let mut live = payload_v.fields.iter().filter(|f| !cx.is_zst(f.ty));
+    let sole_field = live.next()?;
+    if live.next().is_some() {
+        return None;
+    }
+    if peel_scalar_kind(cx.types, sole_field.ty)? != peel_scalar_kind(cx.types, from_inner)? {
+        return None;
+    }
+    let bound = jsast::id("$n");
+    let niche_lit = super::mem::int_lit(bits, *niche_value_start);
+    let empty_expr = if *fieldless {
+        jsast::string(empty_v.name.clone())
+    } else {
+        jsast::object_of(vec![("TAG", jsast::string(empty_v.name.clone()))])
+    };
+    let filled_expr = jsast::object(vec![
+        ("TAG".to_owned(), jsast::string(payload_v.name.clone())),
+        (sole_field.name.clone(), bound.clone()),
+    ]);
+    let decoded = jsast::cond(jsast::binary(BinOp::StrictEq, bound, niche_lit), empty_expr, filled_expr);
+    Some(jsast::call(jsast::arrow(vec!["$n".to_owned()], decoded), vec![val.clone()]))
 }
 
 fn elide_scalar_or_ptr_int_transmute(
@@ -354,5 +447,63 @@ mod tests {
             js2.contains("__rt.lin_array_view(s,7,\"u32\",4)") && js2.contains("__rt.sp_restore($sp)"),
             "expected lin_array_view with sp frame, got: {js2}"
         );
+    }
+
+    #[test]
+    fn niche_scalar_to_object_enum_transmute_decodes_tag_without_sp_alloc() {
+        use crate::ir::types::{EnumByteLayout, EnumJsRepr, FieldLayout, VariantLayout};
+
+        let mut types = TypeTable::default();
+        let u64_ty = TypeId(1);
+        let nz_u64 = TypeId(2);
+        let opt_nz_u64 = TypeId(3);
+        types.insert(u64_ty, TypeInfo { size: 8, align: 8, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int { bits: 64, signed: false }) });
+        types.insert(nz_u64, TypeInfo { size: 8, align: 8, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Struct { fields: vec![FieldLayout { name: "_0".into(), ty: u64_ty, offset: 0 }], transparent_field: Some(0), unsized_tail: None } });
+        types.insert(opt_nz_u64, TypeInfo {
+            size: 8,
+            align: 8,
+            is_sized: true,
+            is_zst: false,
+            is_indirect_js: true,
+            kind: TypeKind::Enum {
+                js_repr: EnumJsRepr::Tag { fieldless: false },
+                byte_layout: EnumByteLayout::Niche {
+                    tag_offset: 0,
+                    tag_size: 8,
+                    untagged_variant: 1,
+                    niche_start: 0,
+                    niche_end: 0,
+                    niche_value_start: 0,
+                },
+                variants: vec![
+                    VariantLayout { name: "None".into(), fields: vec![] },
+                    VariantLayout { name: "Some".into(), fields: vec![FieldLayout { name: "_0".into(), ty: nz_u64, offset: 0 }] },
+                ],
+            },
+        });
+        let bs = crate::classify::ByteSet::default();
+        let ir_fn = IrFn {
+            arg_count: 1,
+            tracks_caller: false,
+            locals: vec![
+                IrLocal { name: "_0".into(), ty: opt_nz_u64, is_param: false, bare_borrowed: false, spread_arity: None },
+                IrLocal { name: "x".into(), ty: u64_ty, is_param: true, bare_borrowed: false, spread_arity: None },
+            ],
+            blocks: vec![IrBlock {
+                stmts: vec![IrStmt::Assign {
+                    place: IrPlace { local: 0, projections: vec![] },
+                    rvalue: IrRvalue::Cast {
+                        kind: IrCastKind::Transmute,
+                        operand: IrOperand::Copy(IrPlace { local: 1, projections: vec![] }),
+                        from_ty: u64_ty,
+                        to_ty: opt_nz_u64,
+                    },
+                }],
+                term: IrTerm::Return,
+            }],
+        };
+        let js = render(&ir_fn, &types, &bs);
+        assert!(js.contains("TAG:\"None\"") && js.contains("TAG:\"Some\""), "got: {js}");
+        assert!(!js.contains("sp_alloc"), "expected zero sp_alloc, got: {js}");
     }
 }

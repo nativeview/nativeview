@@ -21,6 +21,7 @@
 //! -Cllvm-args=js-shim-module=...  a module specifier where `__rt` is imported from
 //! -Cllvm-args=js-chunk=NAME:ENTRY repeatable         split the program per entry point (link/)
 //! -Cllvm-args=js-chunk-shared=... a chunk name       where two chunks' common items go
+//! -Cllvm-args=js-byteset-report=off on|off           print ByteSet and ByteSeed stats to stderr
 //! ```
 //!
 //! The value shown above is the default. `js-switch` and `js-dom-module` are parsed, validated and
@@ -133,6 +134,10 @@ pub(crate) struct Opts {
     /// carry, and nothing about the JavaScript changes, so it does not have to agree with the
     /// flags the sysroot was built with.
     pub(crate) dts: bool,
+    /// Whether the link step prints a `ByteSet` / `ByteSeed` diagnostic report to stderr.
+    ///
+    /// NOT emit affecting.
+    pub(crate) byteset_report: bool,
 }
 
 impl Default for Opts {
@@ -159,6 +164,7 @@ impl Default for Opts {
             shim_module: "./shim.js".to_owned(),
             chunks: Vec::new(),
             dts: false,
+            byteset_report: false,
             shared_chunk: "shared".to_owned(),
         }
     }
@@ -246,6 +252,10 @@ fn parse(sess: &EarlySession) -> Opts {
             },
             "js-dts" => match on_off(value) {
                 Some(on) => opts.dts = on,
+                None => bad_value(sess, key, value, "on`, `off"),
+            },
+            "js-byteset-report" => match on_off_flag(value) {
+                Some(on) => opts.byteset_report = on,
                 None => bad_value(sess, key, value, "on`, `off"),
             },
             "js-hoist-consts" => match on_off(value) {

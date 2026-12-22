@@ -42,44 +42,98 @@ pub(super) fn resolve(
             &mut wbg_referenced_shims,
         );
     }
-    let mut reachable_seeds: Vec<crate::ir::ByteSeed> = reachable
-        .iter()
-        .filter_map(|name| table.get(name))
-        .flat_map(|item| item.seeds.iter().copied())
-        .collect();
-    if !reachable_seeds.is_empty() {
-        for name in &reachable {
-            if let Some(ir) = table.get(name).and_then(|item| item.ir.as_ref()) {
-                crate::lower::collect_chunk_cast_seeds(ir, types, &mut reachable_seeds);
+    let mut reachable_seeds: Vec<crate::ir::ByteSeed> = Vec::new();
+    let mut seed_sources: Vec<(crate::ir::ByteSeed, String)> = Vec::new();
+    for name in &reachable {
+        if let Some(item) = table.get(name) {
+            for &seed in &item.seeds {
+                reachable_seeds.push(seed);
+                if opts.byteset_report {
+                    seed_sources.push((seed, item.debug_path.clone()));
+                }
             }
         }
     }
-    let byte_set = crate::classify::classify_program(types, &reachable_seeds);
+    let mut byte_set = crate::classify::classify_program(types, &reachable_seeds);
     if !byte_set.is_empty() {
-        let mut lowered: BTreeSet<JsName> = BTreeSet::new();
+        loop {
+            let before = reachable_seeds.len();
+            for name in &reachable {
+                if let Some(item) = table.get(name)
+                    && let Some(ir) = item.ir.as_ref()
+                {
+                    let item_before = reachable_seeds.len();
+                    crate::lower::collect_chunk_cast_seeds(
+                        ir,
+                        types,
+                        &byte_set,
+                        &mut reachable_seeds,
+                    );
+                    if opts.byteset_report {
+                        for &seed in &reachable_seeds[item_before..] {
+                            seed_sources.push((seed, format!("chunk-cast: {}", item.debug_path)));
+                        }
+                    }
+                }
+            }
+            if reachable_seeds.len() == before {
+                break;
+            }
+            let next_set = crate::classify::classify_program(types, &reachable_seeds);
+            if next_set.len() == byte_set.len() {
+                byte_set = next_set;
+                break;
+            }
+            byte_set = next_set;
+        }
+    }
+    let mut hybrid_lowered: BTreeSet<JsName> = BTreeSet::new();
+    if !byte_set.is_empty() || !reachable_seeds.is_empty() {
+        let mut forced_hybrid: BTreeSet<JsName> = BTreeSet::new();
+        let mut visited_vtables: BTreeSet<JsName> = BTreeSet::new();
         let mut lin_statics = crate::lower::LinStaticPool::default();
         loop {
             let mut any_lowered = false;
+            let mut new_vtables: Vec<JsName> = Vec::new();
             for name in &reachable {
-                if !lowered.insert(name.clone()) {
+                if hybrid_lowered.contains(name) {
                     continue;
                 }
                 if let Some(item) = table.get_mut(name)
-                    && (!item.seeds.is_empty()
+                    && (forced_hybrid.contains(name)
+                        || !item.seeds.is_empty()
                         || item
                             .ir
                             .as_ref()
                             .is_some_and(|ir| crate::lower::touches_byte_set(ir, types, &byte_set)))
                 {
+                    if let Some(ir) = item.ir.as_ref() {
+                        crate::lower::collect_unsize_vtables(ir, &mut new_vtables);
+                    }
                     crate::lower::lower_item(item, types, &byte_set, &mut lin_statics);
+                    hybrid_lowered.insert(name.clone());
                     any_lowered = true;
                 }
             }
             for ls_item in lin_statics.drain_new() {
-                lowered.insert(ls_item.name.clone());
                 table.insert(ls_item.name.clone(), ls_item);
             }
-            if !any_lowered {
+            let mut added_forced = false;
+            while let Some(vt) = new_vtables.pop() {
+                if !visited_vtables.insert(vt.clone()) {
+                    continue;
+                }
+                if let Some(vt_item) = table.get(&vt) {
+                    for r in &vt_item.refs {
+                        if table.get(r).is_some_and(|it| it.kind == ItemKind::Vtable) {
+                            new_vtables.push(r.clone());
+                        } else if forced_hybrid.insert(r.clone()) && !hybrid_lowered.contains(r) {
+                            added_forced = true;
+                        }
+                    }
+                }
+            }
+            if !any_lowered && !added_forced {
                 break;
             }
             let prev_len = reachable.len();
@@ -96,10 +150,42 @@ pub(super) fn resolve(
                     &mut wbg_referenced_shims,
                 );
             }
-            if reachable.len() == prev_len {
+            if !added_forced && reachable.len() == prev_len {
                 break;
             }
         }
+    }
+    if opts.byteset_report {
+        let mut total_fns = 0usize;
+        let mut hybrid_fns = 0usize;
+        let mut hybrid_items = 0usize;
+        for name in &reachable {
+            let is_hybrid = hybrid_lowered.contains(name);
+            if is_hybrid {
+                hybrid_items += 1;
+            }
+            if table.get(name).is_some_and(|item| item.kind == ItemKind::Fn) {
+                total_fns += 1;
+                if is_hybrid {
+                    hybrid_fns += 1;
+                }
+            }
+        }
+        eprint!(
+            "{}",
+            crate::classify::format_byteset_report(
+                label,
+                types,
+                &byte_set,
+                &seed_sources,
+                crate::classify::ByteSetReportCounts {
+                    total_fns,
+                    hybrid_fns,
+                    total_items: reachable.len(),
+                    hybrid_items,
+                },
+            )
+        );
     }
     // With chunks the same zombie would otherwise be reported twice, once here and once for the
     // chunk that reaches it. The per-chunk report is the more useful of the two: its chain names

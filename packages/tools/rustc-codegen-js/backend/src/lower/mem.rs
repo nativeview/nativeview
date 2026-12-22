@@ -84,7 +84,7 @@ pub(super) fn load_linear(
                             slice_load_args(types, byte_set, *elem, addr),
                         );
                     }
-                    _ => {}
+                    _ => return jsast::rt_call("lin_load_fat", vec![addr]),
                 }
             }
             let raw = dv_get("getUint32", addr);
@@ -109,8 +109,90 @@ pub(super) fn load_linear(
                 jsast::undefined()
             }
         }
+        // Object-model composites read back out of a linear scratch slot (e.g. `transmute` into
+        // a non-`ByteSet` `[u8; N]`, struct, tuple, or enum) must reconstruct their JS shape
+        // rather than returning a raw linear byte address.
+        TypeKind::Array { elem, len } if !byte_set.contains(ty) => {
+            let stride = types.get(*elem).map_or(0, |i| i.size);
+            let a = jsast::id("$a");
+            let elems = (0..*len)
+                .map(|i| load_linear(types, byte_set, *elem, addr_offset(a.clone(), (i as u32) * stride)))
+                .collect();
+            jsast::call(jsast::arrow(vec!["$a".to_owned()], jsast::array(elems)), vec![addr])
+        }
+        TypeKind::Struct { fields, transparent_field: None, .. } if !byte_set.contains(ty) => {
+            let a = jsast::id("$a");
+            let entries = fields
+                .iter()
+                .map(|f| (f.name.clone(), load_linear(types, byte_set, f.ty, addr_offset(a.clone(), f.offset))))
+                .collect();
+            jsast::call(jsast::arrow(vec!["$a".to_owned()], jsast::object(entries)), vec![addr])
+        }
+        TypeKind::Tuple { fields } | TypeKind::Closure { upvars: fields }
+            if !byte_set.contains(ty) =>
+        {
+            let a = jsast::id("$a");
+            let elems = fields
+                .iter()
+                .map(|f| load_linear(types, byte_set, f.ty, addr_offset(a.clone(), f.offset)))
+                .collect();
+            jsast::call(jsast::arrow(vec!["$a".to_owned()], jsast::array(elems)), vec![addr])
+        }
+        TypeKind::Enum { js_repr: crate::ir::types::EnumJsRepr::Tag { fieldless }, variants, .. }
+            if !byte_set.contains(ty) =>
+        {
+            load_object_enum(types, byte_set, info, *fieldless, variants, addr)
+        }
         _ => addr,
     }
+}
+
+fn load_object_enum(
+    types: &TypeTable,
+    byte_set: &ByteSet,
+    info: &TypeInfo,
+    fieldless: bool,
+    variants: &[crate::ir::types::VariantLayout],
+    addr: Expr,
+) -> Expr {
+    let a = jsast::id("$a");
+    let build_variant = |v: &crate::ir::types::VariantLayout| -> Expr {
+        if fieldless {
+            return jsast::string(v.name.clone());
+        }
+        let mut entries = Vec::with_capacity(1 + v.fields.len());
+        entries.push(("TAG".to_owned(), jsast::string(v.name.clone())));
+        for f in &v.fields {
+            entries.push((f.name.clone(), load_linear(types, byte_set, f.ty, addr_offset(a.clone(), f.offset))));
+        }
+        jsast::object(entries)
+    };
+    let discr = load_discriminant(info, a.clone());
+    let discr_for = |idx: usize| -> Expr {
+        if let TypeKind::Enum {
+            byte_layout: EnumByteLayout::Direct { tag_size, discriminants, .. },
+            ..
+        } = &info.kind
+        {
+            let val = discriminants
+                .iter()
+                .find(|(v, _)| *v == idx as u32)
+                .map(|(_, d)| *d)
+                .unwrap_or(idx as u128);
+            let fits_u32 = discriminants.iter().all(|(_, d)| *d <= u128::from(u32::MAX));
+            if *tag_size > 4 && !fits_u32 {
+                return jsast::bigint(val);
+            }
+            return jsast::num((val as u32) as f64);
+        }
+        jsast::num(idx as f64)
+    };
+    let mut expr = variants.first().map(build_variant).unwrap_or_else(jsast::undefined);
+    for (idx, v) in variants.iter().enumerate().skip(1) {
+        let cond = jsast::binary(BinOp::StrictEq, discr.clone(), discr_for(idx));
+        expr = jsast::cond(cond, build_variant(v), expr);
+    }
+    jsast::call(jsast::arrow(vec!["$a".to_owned()], expr), vec![addr])
 }
 
 /// Stores `value` of type `ty` into linear memory at `addr`.
@@ -143,12 +225,18 @@ fn store_linear_inner(
             vec![store_scalar(super::operand::enum_number_scalar(info), addr, value)]
         }
         TypeKind::Ptr { pointee, .. } => {
-            if info.size == 8
-                && let Some(TypeKind::Str | TypeKind::Slice(_)) =
-                    types.get(*pointee).map(|i| &i.kind)
-            {
+            if info.size == 8 {
+                if matches!(
+                    types.get(*pointee).map(|i| &i.kind),
+                    Some(TypeKind::Str | TypeKind::Slice(_))
+                ) {
+                    return vec![jsast::expr_stmt(jsast::rt_call(
+                        "lin_store_slice",
+                        vec![addr, value],
+                    ))];
+                }
                 return vec![jsast::expr_stmt(jsast::rt_call(
-                    "lin_store_slice",
+                    "lin_store_fat",
                     vec![addr, value],
                 ))];
             }
@@ -235,6 +323,42 @@ fn store_linear_inner(
                     addr_offset(jsast::id(&a_name), f.offset),
                     jsast::index(jsast::id(&v_name), jsast::num(i as f64)),
                     depth + 1,
+                ));
+            }
+            vec![Stmt::Block(stmts)]
+        }
+        TypeKind::Enum { js_repr: crate::ir::types::EnumJsRepr::Tag { fieldless }, variants, .. }
+            if !byte_set.contains(ty) =>
+        {
+            let a_name = format!("$a{depth}");
+            let v_name = format!("$v{depth}");
+            let tag_expr = if *fieldless {
+                jsast::id(&v_name)
+            } else {
+                jsast::member(jsast::id(&v_name), "TAG")
+            };
+            let mut stmts = vec![
+                Stmt::Const(a_name.clone(), addr),
+                Stmt::Const(v_name.clone(), value),
+            ];
+            for (idx, v) in variants.iter().enumerate() {
+                let mut branch = Vec::new();
+                for f in &v.fields {
+                    branch.extend(store_linear_inner(
+                        types,
+                        byte_set,
+                        f.ty,
+                        addr_offset(jsast::id(&a_name), f.offset),
+                        jsast::member(jsast::id(&v_name), f.name.clone()),
+                        depth + 1,
+                    ));
+                }
+                if let Some(tag_stmt) = store_discriminant(info, jsast::id(&a_name), idx as u32) {
+                    branch.push(tag_stmt);
+                }
+                stmts.push(jsast::if_(
+                    jsast::binary(BinOp::StrictEq, tag_expr.clone(), jsast::string(v.name.clone())),
+                    branch,
                 ));
             }
             vec![Stmt::Block(stmts)]

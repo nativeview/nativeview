@@ -120,8 +120,19 @@ pub(crate) fn transparent_field_indexed<'tcx>(
     let qualifies = def.is_union()
         || def.repr().transparent()
         || def.is_box()
+        || is_atomic_adt(tcx, def)
         || layout_identical_newtype(tcx, peeled, def, field.0, field.1);
     qualifies.then_some(field)
+}
+
+/// Whether `def` is `core::sync::atomic::Atomic<T>` (`#[rustc_diagnostic_item = "Atomic"]`).
+///
+/// JavaScript is single-threaded per realm, so `Atomic<T>` carries no extra state beyond its
+/// single `UnsafeCell<T::Storage>` field. Treating it as transparent lets `Atomic<usize>` stay a
+/// plain JS number (just like `Cell<usize>` and `UnsafeCell<usize>`) and prevents `Atomic<usize>`
+/// from acting as a cross-`Arc` hub in `ByteSet` classification.
+fn is_atomic_adt<'tcx>(tcx: TyCtxt<'tcx>, def: AdtDef<'tcx>) -> bool {
+    tcx.get_diagnostic_name(def.did()).is_some_and(|sym| sym.as_str() == "Atomic")
 }
 
 /// Whether a **packed newtype** holds exactly its field's bytes, and so is that field here.
@@ -204,6 +215,19 @@ pub(crate) fn unsized_tail_indexed<'tcx>(
 /// The [unsized tail](unsized_tail_indexed) of a struct that has one.
 pub(crate) fn unsized_tail<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<Ty<'tcx>> {
     unsized_tail_indexed(tcx, ty).map(|(_, tail)| tail)
+}
+
+/// Peels transparent wrappers and nested unsized-tail structs down to the leaf unsized tail
+/// (e.g. `RefCell<dyn FnMut()>` -> `UnsafeCell<dyn FnMut()>` -> `dyn FnMut()`).
+pub(crate) fn leaf_unsized_tail<'tcx>(tcx: TyCtxt<'tcx>, mut ty: Ty<'tcx>) -> Ty<'tcx> {
+    for _ in 0..16 {
+        ty = peel_pattern(peel_transparent(tcx, ty));
+        match unsized_tail(tcx, ty) {
+            Some(tail) => ty = tail,
+            None => break,
+        }
+    }
+    ty
 }
 
 /// Whether a **union** is among the transparent wrappers `ty` peels down through.

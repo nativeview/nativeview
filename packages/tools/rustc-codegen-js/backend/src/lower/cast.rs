@@ -90,6 +90,10 @@ pub(super) fn lower_cast(
                                 && to_p.is_some_and(|tp| cx.byte_set.contains(tp)))
                         {
                             jsast::rt_call("ptr_off", vec![val])
+                        } else if let Some(kind) = super::place::lin_slot_kind(cx, elem)
+                            && kind != "u8"
+                        {
+                            jsast::rt_call("slice_ptr", vec![val, jsast::string(kind)])
                         } else {
                             jsast::rt_call("slice_ptr", vec![val])
                         };
@@ -105,87 +109,20 @@ pub(super) fn lower_cast(
                         };
                         (thin, from_p)
                     }
-                    // `DynTrait` and unsized-tail structs (`RcInner<dyn Any>`, `ArcInner<[T]>`)
-                    // both use `{ ptr, meta }`.
+                    // `DynTrait` data half is the concrete reference form (bare JS object for
+                    // Object-model aggregates, linear address for `ByteSet` types): `__rt.unref`
+                    // boxes bare JS objects into `{ buf, off }` while passing linear addresses
+                    // and existing slots through unchanged.
+                    Some(TypeKind::DynTrait) if to_p.is_none_or(|tp| !cx.byte_set.contains(tp)) => {
+                        (jsast::rt_call("unref", vec![jsast::member(val, "ptr")]), from_p)
+                    }
+                    // Unsized-tail structs (`RcInner<dyn Any>`, `ArcInner<[T]>`) and linear `DynTrait`.
                     _ => (jsast::member(val, "ptr"), from_p),
                 }
             } else {
                 (val, from_p)
             };
-            match (from_p, to_p) {
-                (Some(fp), Some(tp)) if cx.byte_set.contains(fp) && cx.byte_set.contains(tp) => {
-                    (Vec::new(), val)
-                }
-                (Some(fp), Some(tp)) if !cx.byte_set.contains(fp) && cx.byte_set.contains(tp) => {
-                    let align = cx.type_align(tp);
-                    (Vec::new(), jsast::rt_call("to_linear", vec![val, jsast::num(align as f64)]))
-                }
-                (Some(fp), Some(tp)) if cx.byte_set.contains(fp) && !cx.byte_set.contains(tp) => {
-                    let base = if cx.type_size(to_ty) == 8
-                        || matches!(
-                            cx.types.get(tp).map(|i| &i.kind),
-                            Some(
-                                TypeKind::Scalar(_)
-                                    | TypeKind::Enum { js_repr: EnumJsRepr::Number, .. }
-                                    | TypeKind::Str
-                                    | TypeKind::Slice(_)
-                                    | TypeKind::Ptr { .. }
-                            )
-                        )
-                    {
-                        val
-                    } else {
-                        jsast::rt_call("from_handle", vec![val])
-                    };
-                    let from_sz = cx.type_size(fp);
-                    let to_sz = cx.type_size(tp);
-                    if cx.type_size(to_ty) == 4 && from_sz == 1 && to_sz > 1 {
-                        let tp_inner = peel_transparent(cx.types, tp);
-                        let mk = if is_big_int(cx.types, tp_inner) {
-                            jsast::arrow(Vec::new(), jsast::bigint(0u32))
-                        } else {
-                            jsast::null()
-                        };
-                        (
-                            Vec::new(),
-                            jsast::rt_call("unscale", vec![base, jsast::num(to_sz as f64), mk]),
-                        )
-                    } else {
-                        (Vec::new(), base)
-                    }
-                }
-                (Some(fp), Some(tp)) if !cx.byte_set.contains(fp) && !cx.byte_set.contains(tp) => {
-                    let from_sz = cx.type_size(fp);
-                    let to_sz = cx.type_size(tp);
-                    if matches!(cx.types.get(fp).map(|i| &i.kind), Some(TypeKind::Array { .. }))
-                        && !matches!(cx.types.get(tp).map(|i| &i.kind), Some(TypeKind::Array { .. }))
-                    {
-                        wrap_array_to_slot(cx, val)
-                    } else if from_sz == 1 && to_sz > 1 {
-                        let tp_inner = peel_transparent(cx.types, tp);
-                        let mk = if is_big_int(cx.types, tp_inner) {
-                            jsast::arrow(Vec::new(), jsast::bigint(0u32))
-                        } else {
-                            jsast::null()
-                        };
-                        (
-                            Vec::new(),
-                            jsast::rt_call("unscale", vec![val, jsast::num(to_sz as f64), mk]),
-                        )
-                    } else if from_sz > 1
-                        && to_sz == 1
-                        && cx.types.get(fp).is_some_and(|i| !i.is_indirect_js)
-                    {
-                        (
-                            Vec::new(),
-                            jsast::rt_call("scale", vec![val, jsast::num(from_sz as f64)]),
-                        )
-                    } else {
-                        (Vec::new(), val)
-                    }
-                }
-                _ => (Vec::new(), val),
-            }
+            convert_ptr_rep(cx, from_p, to_p, to_ty, val)
         }
         IrCastKind::PointerExposeProvenance => {
             let from_p = ptr_pointee(cx.types, from_ty);
@@ -525,6 +462,110 @@ fn unsized_struct_array_tail_len(
         }
     }
     None
+}
+
+pub(super) fn convert_ptr_rep(
+    cx: &LowerCx<'_>,
+    from_p: Option<TypeId>,
+    to_p: Option<TypeId>,
+    to_ty: TypeId,
+    val: Expr,
+) -> (Vec<Stmt>, Expr) {
+    match (from_p, to_p) {
+        (Some(fp), Some(tp)) if cx.byte_set.contains(fp) && cx.byte_set.contains(tp) => {
+            (Vec::new(), val)
+        }
+        (Some(fp), Some(tp)) if !cx.byte_set.contains(fp) && cx.byte_set.contains(tp) => {
+            let align = cx.type_align(tp).max(1);
+            let from_sz = cx.type_size(fp);
+            if from_sz > 1 {
+                let (bind_src, src_id) = cx.temp(val);
+                let (bind_addr, addr_id) = cx.temp(jsast::rt_call(
+                    "try_linear",
+                    vec![src_id.clone(), jsast::num(align as f64)],
+                ));
+                let cell_val = jsast::rt_call("tail_rec", vec![src_id]);
+                let size = from_sz.max(cx.type_size(tp)).max(1);
+                let mut pack = vec![jsast::assign_stmt(
+                    addr_id.clone(),
+                    jsast::rt_call(
+                        "sp_alloc",
+                        vec![jsast::num(size as f64), jsast::num(align as f64)],
+                    ),
+                )];
+                pack.extend(store_linear(cx.types, cx.byte_set, fp, addr_id.clone(), cell_val));
+                let cond = jsast::binary(BinOp::Lt, addr_id.clone(), jsast::num(0));
+                (vec![bind_src, bind_addr, Stmt::If(cond, pack, None)], addr_id)
+            } else {
+                (Vec::new(), jsast::rt_call("to_linear", vec![val, jsast::num(align as f64)]))
+            }
+        }
+        (Some(fp), Some(tp)) if cx.byte_set.contains(fp) && !cx.byte_set.contains(tp) => {
+            let base = if cx.type_size(to_ty) == 8
+                || matches!(
+                    cx.types.get(tp).map(|i| &i.kind),
+                    Some(
+                        TypeKind::Scalar(_)
+                            | TypeKind::Enum { js_repr: EnumJsRepr::Number, .. }
+                            | TypeKind::Str
+                            | TypeKind::Slice(_)
+                            | TypeKind::Ptr { .. }
+                    )
+                )
+            {
+                val
+            } else {
+                jsast::rt_call("from_handle", vec![val])
+            };
+            let from_sz = cx.type_size(fp);
+            let to_sz = cx.type_size(tp);
+            if cx.type_size(to_ty) == 4 && from_sz == 1 && to_sz > 1 {
+                let tp_inner = peel_transparent(cx.types, tp);
+                let mk = if is_big_int(cx.types, tp_inner) {
+                    jsast::arrow(Vec::new(), jsast::bigint(0u32))
+                } else {
+                    jsast::null()
+                };
+                (Vec::new(), jsast::rt_call("unscale", vec![base, jsast::num(to_sz as f64), mk]))
+            } else if cx.type_size(to_ty) == 4
+                && let Some(kind) = super::place::lin_slot_kind(cx, tp)
+            {
+                (Vec::new(), jsast::rt_call("lin_slot", vec![base, jsast::string(kind)]))
+            } else {
+                (Vec::new(), base)
+            }
+        }
+        (Some(fp), Some(tp)) if !cx.byte_set.contains(fp) && !cx.byte_set.contains(tp) => {
+            let from_sz = cx.type_size(fp);
+            let to_sz = cx.type_size(tp);
+            if matches!(cx.types.get(fp).map(|i| &i.kind), Some(TypeKind::Array { .. }))
+                && !matches!(cx.types.get(tp).map(|i| &i.kind), Some(TypeKind::Array { .. }))
+            {
+                wrap_array_to_slot(cx, val)
+            } else if from_sz == 1 && to_sz > 1 {
+                let tp_inner = peel_transparent(cx.types, tp);
+                let mk = if is_big_int(cx.types, tp_inner) {
+                    jsast::arrow(Vec::new(), jsast::bigint(0u32))
+                } else {
+                    jsast::null()
+                };
+                (Vec::new(), jsast::rt_call("unscale", vec![val, jsast::num(to_sz as f64), mk]))
+            } else if from_sz > 1
+                && to_sz == 1
+                && cx.types.get(fp).is_some_and(|i| !i.is_indirect_js)
+            {
+                (Vec::new(), jsast::rt_call("scale", vec![val, jsast::num(from_sz as f64)]))
+            } else if cx.type_size(to_ty) == 4
+                && let Some(to_kind) = super::place::lin_slot_kind(cx, tp)
+                && super::place::lin_slot_kind(cx, fp) != Some(to_kind)
+            {
+                (Vec::new(), jsast::rt_call("lin_slot", vec![val, jsast::string(to_kind)]))
+            } else {
+                (Vec::new(), val)
+            }
+        }
+        _ => (Vec::new(), val),
+    }
 }
 
 pub(super) fn peel_transparent(types: &crate::ir::TypeTable, mut ty: TypeId) -> TypeId {

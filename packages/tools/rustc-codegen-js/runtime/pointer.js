@@ -248,8 +248,15 @@ globalThis.__rt.fat_field_ptr = (p, off, name, meta) => {
   if (typeof p === "number") return (p + alignedOff) >>> 0;
   if (p !== null && typeof p === "object") {
     if (p.buf === globalThis.__rt.U8) return (p.off + alignedOff) >>> 0;
-    if (p.buf !== undefined && name !== undefined) {
-      return { buf: p.buf[p.off], off: name };
+    const rec = p.buf !== undefined && p.off !== undefined ? p.buf[p.off] : p;
+    if (name !== undefined) {
+      if (Array.isArray(meta)) {
+        const v = rec[name];
+        const isPtrVal = v !== null && typeof v === "object"
+          && (("buf" in v && "off" in v) || ("ptr" in v && Array.isArray(v.meta)));
+        return v !== null && typeof v === "object" && !isPtrVal ? v : { buf: rec, off: name };
+      }
+      return { buf: rec, off: name };
     }
   }
   return p;
@@ -287,13 +294,16 @@ globalThis.__rt.read_u64 = (p) => {
 
 globalThis.__rt.read_i64 = (p) => BigInt.asIntN(64, globalThis.__rt.read_u64(p));
 
-globalThis.__rt.slice_ptr = (p) => {
+globalThis.__rt.slice_ptr = (p, kind) => {
   if (typeof p === "number") return p >>> 0;
   if (typeof p === "string") {
     const b = globalThis.__rt.str_bytes(p);
     return { buf: b.buf, off: b.off };
   }
   if (p !== null && typeof p === "object" && p.buf !== undefined) {
+    if (p.buf === globalThis.__rt.U8 && kind && kind !== "u8") {
+      return globalThis.__rt.lin_slot(p.off >>> 0, kind);
+    }
     return p.sc !== undefined ? { buf: p.buf, off: p.off, sc: p.sc } : { buf: p.buf, off: p.off };
   }
   return p;
@@ -399,3 +409,11 @@ globalThis.__rt.lin_array_view = (p, count, kind, align) => {
   }
   return rt.to_linear(p, align);
 };
+
+// tail_rec(p): unwraps a `{ buf, off }` heap slot when a reference `&RcInner<dyn T>`
+// arrives from `NonNull::as_ref` on a raw fat pointer, while passing plain struct
+// objects through unchanged.
+globalThis.__rt.tail_rec = (p) =>
+  p !== null && typeof p === "object" && p.buf !== undefined && p.off !== undefined
+    ? p.buf[p.off]
+    : p;

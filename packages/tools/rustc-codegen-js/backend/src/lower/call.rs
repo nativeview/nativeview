@@ -457,12 +457,37 @@ fn lower_intrinsic(
             Some(write_place(cx, dest, expr))
         }
         "type_id_eq" => {
-            let a = args.first().cloned().unwrap_or_else(jsast::undefined);
-            let b = args.get(1).cloned().unwrap_or_else(jsast::undefined);
-            let expr = jsast::cond(
+            let a_in = args.first().cloned().unwrap_or_else(jsast::undefined);
+            let b_in = args.get(1).cloned().unwrap_or_else(jsast::undefined);
+            let a = jsast::id("$a");
+            let b = jsast::id("$b");
+            let ad = jsast::member(a.clone(), "data");
+            let bd = jsast::member(b.clone(), "data");
+            let word_eq = |i: u32| {
+                jsast::binary(
+                    BinOp::StrictEq,
+                    jsast::index(ad.clone(), jsast::num(i)),
+                    jsast::index(bd.clone(), jsast::num(i)),
+                )
+            };
+            let words_eq = jsast::binary(
+                BinOp::And,
+                jsast::binary(BinOp::And, word_eq(0), word_eq(1)),
+                jsast::binary(BinOp::And, word_eq(2), word_eq(3)),
+            );
+            let obj_eq = jsast::binary(
+                BinOp::Or,
+                jsast::binary(BinOp::StrictEq, a.clone(), b.clone()),
+                jsast::binary(BinOp::And, jsast::binary(BinOp::And, ad, bd), words_eq),
+            );
+            let body = jsast::cond(
                 jsast::method_call(jsast::id("Number"), "isInteger", vec![a.clone()]),
-                jsast::rt_call("lin_eq", vec![a.clone(), b.clone(), jsast::num(16)]),
-                jsast::binary(BinOp::StrictEq, a, b),
+                jsast::rt_call("lin_eq", vec![a, b, jsast::num(16)]),
+                obj_eq,
+            );
+            let expr = jsast::call(
+                jsast::arrow(vec!["$a".to_owned(), "$b".to_owned()], body),
+                vec![a_in, b_in],
             );
             Some(write_place(cx, dest, expr))
         }

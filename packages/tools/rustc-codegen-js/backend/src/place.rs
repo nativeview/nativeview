@@ -178,7 +178,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
                                 }
                                 false => {
                                     tail = Some(Tail::Field { meta });
-                                    JsPlace::Deref(record)
+                                    JsPlace::Deref(jsast::rt_call("tail_rec", vec![record]))
                                 }
                             }
                         }
@@ -311,12 +311,21 @@ impl<'tcx> FnCx<'_, 'tcx> {
                  a `{{ ptr, meta }}` pointer, so its length is not known here"
             )));
         };
-        if !matches!(tail_ty.kind(), ty::Slice(_)) {
+        let is_slice = matches!(tail_ty.kind(), ty::Slice(_));
+        let is_dyn_tail =
+            matches!(crate::value::leaf_unsized_tail(self.tcx, tail_ty).kind(), ty::Dynamic(..));
+        if !is_slice && !is_dyn_tail {
             return JsPlace::Var(self.zombie(format!(
                 "a struct with a `{tail_ty}` tail is not supported by rustc_codegen_js; only a \
                  slice tail is, because only a run of elements can be laid out after the header \
                  (`examples/core-tests/guard_rc_str.rs`)"
             )));
+        }
+        if is_dyn_tail {
+            let meta = match tail {
+                Tail::Field { meta } | Tail::Block { meta, .. } => meta,
+            };
+            return JsPlace::Deref(ptr::fat_dyn(field_expr(record, key), meta));
         }
         match tail {
             // The field holds the elements, so the slice over them starts at zero.

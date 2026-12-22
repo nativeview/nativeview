@@ -376,7 +376,7 @@ fn linear_slice_to_ptr_ptr_and_dual_slot_str_ref_lower_without_handle_corruption
     let ref_ref_str = TypeId(10);
     types.insert(unit, TypeInfo { size: 0, align: 1, is_sized: true, is_zst: true, is_indirect_js: false, kind: TypeKind::Tuple { fields: vec![] } });
     types.insert(u64_ty, TypeInfo { size: 8, align: 8, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int { bits: 64, signed: false }) });
-    types.insert(mu_u64, TypeInfo { size: 8, align: 8, is_sized: true, is_zst: false, is_indirect_js: true, kind: TypeKind::Union { fields: vec![FieldLayout { name: "v".into(), ty: u64_ty, offset: 0 }], transparent_field: Some(0) } });
+    types.insert(mu_u64, TypeInfo { size: 16, align: 8, is_sized: true, is_zst: false, is_indirect_js: true, kind: TypeKind::Struct { fields: vec![FieldLayout { name: "a".into(), ty: u64_ty, offset: 0 }, FieldLayout { name: "b".into(), ty: u64_ty, offset: 8 }], transparent_field: None, unsized_tail: None } });
     types.insert(slice_mu, TypeInfo { size: 0, align: 8, is_sized: false, is_zst: false, is_indirect_js: true, kind: TypeKind::Slice(mu_u64) });
     types.insert(ptr_slice, TypeInfo { size: 8, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: slice_mu, is_mut: true, is_raw: true } });
     types.insert(ptr_u64, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: u64_ty, is_mut: true, is_raw: true } });
@@ -537,7 +537,7 @@ fn ptr_to_byte_set_scalar_uses_handles_and_dual_deref() {
         },
     );
     let bs = classify_program(&types, &[ByteSeed::ByteIntrinsic { ty: f32_ty }]);
-    assert!(bs.contains(f32_ty));
+    assert!(!bs.contains(f32_ty));
 
     let stmts = store_linear(&types, &bs, ref_f32, jsast::id("p"), jsast::id("v"));
     assert_eq!(render(&stmts), "__rt.DV.setUint32(p,__rt.handle_of(v),!0);");
@@ -625,6 +625,6 @@ fn constant_index_on_object_slice_indexes_buf_off_and_unsize_uses_unwindow_slice
     let mut zombies = Vec::new();
     let stmt = super::lower_fn("test_slice_idx", &ir_fn, &types, &bs, &mut pool, &mut zombies);
     let js = render(&[stmt]);
-    assert!(js.contains("__rt.unwindow_slice(a,1)"), "got: {js}");
-    assert!(js.contains("$t0.buf[$t0.off+0]=99"), "got: {js}");
+    assert!(js.contains("__rt.slice_slot(__rt.unwindow_slice(a,1),0,4,\"u32\")"), "got: {js}");
+    assert!(js.contains("$t0.buf[$t0.off]=99"), "got: {js}");
 }

@@ -94,7 +94,7 @@ globalThis.__rt.copy = (dst, src, count, clone, stride) => {
   globalThis.__rt._scales(dst, src, "copy");
   const d = globalThis.__rt._run(dst, count, "copy");
   const s = globalThis.__rt._run(src, count, "copy");
-  if (clone === undefined && d.buf === s.buf && Array.isArray(d.buf)) {
+  if (clone === undefined && d.buf === s.buf && (Array.isArray(d.buf) || ArrayBuffer.isView(d.buf))) {
     d.buf.copyWithin(d.off, s.off, s.off + s.n);
     return;
   }
@@ -160,11 +160,11 @@ globalThis.__rt.copy_nonoverlapping = (dst, src, count, clone, kind) => {
   }
   if (typeof dst === "number") dst = { buf: globalThis.__rt.U8, off: dst >>> 0 };
   if (typeof src === "number") src = { buf: globalThis.__rt.U8, off: src >>> 0 };
+  if (dst.buf === globalThis.__rt.U8 && src.buf === globalThis.__rt.U8) {
+    return globalThis.__rt.lin_copy(dst.off, src.off, count * (kind ? strideOf(kind) : 1));
+  }
   if (kind && (dst.buf === globalThis.__rt.U8 || src.buf === globalThis.__rt.U8)) {
     const stride = strideOf(kind);
-    if (dst.buf === globalThis.__rt.U8 && src.buf === globalThis.__rt.U8) {
-      return globalThis.__rt.lin_copy(dst.off, src.off, count * stride);
-    }
     const dv = globalThis.__rt.DV;
     if (src.buf === globalThis.__rt.U8) {
       const base = src.off >>> 0;

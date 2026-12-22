@@ -239,7 +239,7 @@ fn lower_term_into(
     }
 }
 
-fn place_ty(cx: &LowerCx<'_>, place: &IrPlace) -> TypeId {
+pub(in crate::lower) fn place_ty(cx: &LowerCx<'_>, place: &IrPlace) -> TypeId {
     let mut cur = cx.local_info(place.local).ty;
     for elem in &place.projections {
         match elem {

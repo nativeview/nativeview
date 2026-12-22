@@ -224,3 +224,29 @@ pub(crate) fn encode_u8_slice_b64<'tcx>(
     let bytes = alloc.inspect_with_uninit_and_ptr_outside_interpreter(start..start + count);
     Some(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
+
+/// Extracts the four little-endian `u32` words of a `core::any::TypeId` constant allocation.
+pub(crate) fn read_type_id_words<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    alloc: &Allocation,
+    offset: Size,
+) -> [u32; 4] {
+    let hash = if let Some(prov) = alloc.provenance().get_ptr(offset)
+        && let rustc_middle::mir::interpret::GlobalAlloc::TypeId { ty: tid_ty } = tcx.global_alloc(prov.alloc_id())
+    {
+        tcx.type_id_hash(tid_ty).as_u128()
+    } else {
+        let start = offset.bytes_usize();
+        let end = (start + 16).min(alloc.len());
+        let mut buf = [0u8; 16];
+        let raw = alloc.inspect_with_uninit_and_ptr_outside_interpreter(start..end);
+        buf[..raw.len()].copy_from_slice(raw);
+        u128::from_le_bytes(buf)
+    };
+    [
+        (hash & 0xffff_ffff) as u32,
+        ((hash >> 32) & 0xffff_ffff) as u32,
+        ((hash >> 64) & 0xffff_ffff) as u32,
+        ((hash >> 96) & 0xffff_ffff) as u32,
+    ]
+}

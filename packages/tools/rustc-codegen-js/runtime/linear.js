@@ -149,7 +149,21 @@
   };
 
   const linSlot = (addr, kind) => {
-    if (typeof addr !== "number") return addr;
+    if (typeof addr !== "number") {
+      if (addr !== null && typeof addr === "object") {
+        if (addr._linAddr !== undefined) {
+          addr = addr._linAddr >>> 0;
+        } else if (addr.buf === boolView) {
+          addr = addr.off >>> 0;
+        } else if (buf !== null && addr.buf && addr.buf.buffer === buf && addr.buf.BYTES_PER_ELEMENT) {
+          addr = ((addr.off | 0) * addr.buf.BYTES_PER_ELEMENT) >>> 0;
+        } else {
+          return addr;
+        }
+      } else {
+        return addr;
+      }
+    }
     init();
     const p = addr >>> 0;
     const rt = globalThis.__rt;
@@ -490,11 +504,14 @@
 
   const allocHandle = (value) => {
     const idx = handles.length;
-    if (idx >= HANDLE_TAG) {
+    if (idx >= (HANDLE_TAG >>> 3)) {
       throw new Error("rustc_codegen_js: object handle table exhausted");
     }
     handles.push(value);
-    return (HANDLE_TAG | idx) >>> 0;
+    // Keep handles 8-byte aligned so pointer-alignment & tagged-pointer checks
+    // (such as `core::fmt::Arguments` testing `args.addr() & 1`) never see a
+    // spurious low bit on a real handle.
+    return (HANDLE_TAG | (idx << 3)) >>> 0;
   };
 
   const slotKey = (p) => {
@@ -560,8 +577,8 @@
   const fromHandle = (h) => {
     if (typeof h !== "number") return h;
     const u = h >>> 0;
-    if (u === 0 || (u & HANDLE_TAG) === 0) return u;
-    const idx = u & 0x7fffffff;
+    if (u === 0 || (u & HANDLE_TAG) === 0 || (u & 7) !== 0) return u;
+    const idx = (u & 0x7fffffff) >>> 3;
     if (idx === 0 || idx >= handles.length) {
       // High-bit raw sentinel addresses (e.g. `usize::MAX` / `0xffffffff` used by `rc::Weak::new`).
       return u;
@@ -583,8 +600,14 @@
     if (p === null || typeof p !== "object" || p.buf === undefined) {
       return handleOf(p);
     }
-    if (p.buf === globalThis.__rt.U8) {
+    if (p._linAddr !== undefined) {
+      return p._linAddr >>> 0;
+    }
+    if (p.buf === globalThis.__rt.U8 || p.buf === boolView) {
       return (p.off | 0) >>> 0;
+    }
+    if (buf !== null && p.buf.buffer === buf && p.buf.BYTES_PER_ELEMENT) {
+      return ((p.off | 0) * p.buf.BYTES_PER_ELEMENT) >>> 0;
     }
     const block = globalThis.__rt._heap_block(p.buf);
     if (block !== undefined) {
@@ -630,9 +653,48 @@
     return linSlot(h, kind);
   };
 
+  const linStoreFat = (addr, value) => {
+    init();
+    const a = addr >>> 0;
+    const dv = globalThis.__rt.DV;
+    if (value !== null && typeof value === "object") {
+      dv.setUint32(a, handleOf(value.ptr), true);
+      dv.setUint32(a + 4, handleOf(value.meta), true);
+      return;
+    }
+    dv.setUint32(a, 0, true);
+    dv.setUint32(a + 4, 0, true);
+  };
+
+  const linLoadFat = (addr) => {
+    init();
+    const a = addr >>> 0;
+    const dv = globalThis.__rt.DV;
+    return {
+      ptr: fromHandle(dv.getUint32(a, true)),
+      meta: fromHandle(dv.getUint32(a + 4, true)),
+    };
+  };
+
+  const tryLinear = (p, align) => {
+    if (typeof p === "number") return p >>> 0;
+    if (p !== null && typeof p === "object" && p.buf !== undefined) {
+      if (p.buf === globalThis.__rt.U8) return (p.off | 0) >>> 0;
+      if (buf !== null && p.buf.buffer === buf && p.buf.BYTES_PER_ELEMENT) {
+        return ((p.off | 0) * p.buf.BYTES_PER_ELEMENT) >>> 0;
+      }
+      const blk = globalThis.__rt._heap_block(p.buf);
+      if (blk !== undefined && (blk.linear !== undefined || blk.fresh || blk.es === 1)) {
+        return toLinear(p, align);
+      }
+    }
+    return -1;
+  };
+
   const rt = globalThis.__rt;
   Object.assign(rt, {
     lin_obj_get: linObjGet, lin_obj_set: linObjSet, from_handle_slot: fromHandleSlot,
+    lin_load_fat: linLoadFat, lin_store_fat: linStoreFat, try_linear: tryLinear,
     sp: HEAP_BASE, lin_init: init, lin_alloc: linAlloc, lin_alloc_zeroed: linAllocZeroed,
     lin_realloc: linRealloc, lin_dealloc: linDealloc, lin_static: linStatic, _ls: [],
     lin_copy: linCopy, lin_write_bytes: linWriteBytes, lin_compare_bytes: linCompareBytes,

@@ -168,10 +168,17 @@ pub(super) fn lower_aggregate(
             let mut it = vals.into_iter();
             let ptr = it.next().unwrap_or_else(jsast::undefined);
             let meta = it.next().unwrap_or_else(jsast::undefined);
+            let from_p = operands
+                .first()
+                .and_then(|op| operand_ty(cx, op))
+                .and_then(|t| ptr_pointee(cx.types, t));
+            let to_p = ptr_pointee(cx.types, ty);
             if cx.type_size(ty) == 4 {
+                let (mut p2, ptr) = super::cast::convert_ptr_rep(cx, from_p, to_p, ty, ptr);
+                pre.append(&mut p2);
                 return (pre, ptr);
             }
-            if let Some(pointee) = ptr_pointee(cx.types, ty)
+            if let Some(pointee) = to_p
                 && matches!(
                     cx.types.get(pointee).map(|i| &i.kind),
                     Some(TypeKind::Slice(_) | TypeKind::Str)
@@ -182,6 +189,14 @@ pub(super) fn lower_aggregate(
                     jsast::call(jsast::member(jsast::id("__rt"), "slice"), vec![ptr, meta]),
                 );
             }
+            let (mut p2, ptr) = if from_p.is_some_and(|fp| !cx.byte_set.contains(fp))
+                && to_p.is_some_and(|tp| cx.byte_set.contains(tp))
+            {
+                super::cast::convert_ptr_rep(cx, from_p, to_p, ty, ptr)
+            } else {
+                (Vec::new(), ptr)
+            };
+            pre.append(&mut p2);
             jsast::object_of(vec![("ptr", ptr), ("meta", meta)])
         }
         IrAggregateKind::Struct => {
@@ -304,4 +319,12 @@ pub(super) fn fill_linear_repeat(
         out.push(jsast::while_(jsast::binary(BinOp::Lt, idx, jsast::num(count as f64)), body));
     }
     out
+}
+
+fn operand_ty(cx: &LowerCx<'_>, op: &IrOperand) -> Option<TypeId> {
+    match op {
+        IrOperand::Copy(p) | IrOperand::Move(p) => Some(super::cfg::place_ty(cx, p)),
+        IrOperand::Const(IrConst::StaticRef { ty, .. } | IrConst::RawAlloc { ty, .. }) => Some(*ty),
+        _ => None,
+    }
 }

@@ -498,3 +498,30 @@ test("lin_array_view packs JS scalar slices without corrupting Vec<u32> heap blo
   assert.equal(rt.sp, spBefore);
   rt.lin_dealloc(lin, 16, 4);
 });
+
+test("handles stay 8-byte aligned, lin_load_fat/lin_store_fat round-trip fat ptrs, and try_linear detects non-linear cells", () => {
+  const rt = loadRuntime();
+  for (let i = 0; i < 8; i++) {
+    const o = { i };
+    const h = rt.handle_of(o);
+    assert.equal(h & 7, 0, "handle must stay 8-byte aligned for tagged pointers");
+    assert.equal(rt.from_handle(h), o);
+  }
+  const slot = rt.sp_alloc(8, 4);
+  const vtable = [() => 1, () => 2];
+  const linObj = rt.lin_alloc(16, 4);
+  rt.lin_store_fat(slot, { ptr: linObj, meta: vtable });
+  const loaded = rt.lin_load_fat(slot);
+  assert.equal(loaded.ptr, linObj);
+  assert.equal(loaded.meta, vtable);
+  assert.equal(rt.try_linear(linObj, 4), linObj);
+  assert.equal(rt.try_linear({ buf: [loaded], off: 0 }, 4), -1);
+  const u64Slot = rt.lin_slot(linObj, "u64");
+  const u32Slot = rt.lin_slot(u64Slot, "u32");
+  u32Slot.buf[u32Slot.off] = 0x12345678;
+  assert.equal(rt.DV.getUint32(linObj, true), 0x12345678);
+  assert.equal(rt.to_linear(u64Slot, 8), linObj);
+  const objSlot = { buf: [42n], off: 0 };
+  assert.equal(rt.lin_slot(objSlot, "u32"), objSlot);
+  rt.lin_dealloc(linObj, 16, 4);
+});
