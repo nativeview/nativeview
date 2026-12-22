@@ -42,17 +42,11 @@ impl<'a> ChildTarget<'a> {
         }
     }
 
-    /// Creates a target emitting directly into an existing [`RegionId`] owned by `parent`.
-    #[inline]
-    pub fn region(parent: NodeId, region_id: RegionId) -> Self {
-        Self::region_with_palette(parent, region_id, None)
-    }
-
     /// Creates a target emitting into `region_id` while attaching `token_palette` (when `Some`)
     /// to each emitted root node (propagating an enclosing [`crate::ScopedTheme`] through dynamic
-    /// control-flow boundaries such as `Show`, `Match`, and `ErrorBoundary`).
+    /// control-flow boundaries such as `Show`, `For`, `Match`, `LazyView`, and `ErrorBoundary`).
     #[inline]
-    pub(crate) fn region_with_palette(
+    pub fn region(
         parent: NodeId,
         region_id: RegionId,
         token_palette: Option<TokenPaletteId>,

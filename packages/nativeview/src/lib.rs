@@ -339,10 +339,10 @@ pub mod prelude {
     pub use nativeview_app::prelude::*;
     #[cfg(feature = "core")]
     pub use nativeview_style::{
-        cn, create_theme, css_theme, define_tokens, include_css_theme, recipe, tw, ColorExpr,
-        ColorRef, IntoStyleSpec, LengthExpr, PlatformKind, SemanticColor, SemanticRadius,
-        SemanticShadow, SemanticTextSize, SlotRecipe, SlotRecipeResolved, StyleEnv, StyleList,
-        StyleSpec, ThemeOverride, ThemeValues, TokenId, TypedStyle,
+        cn, create_theme, css_theme, define_tokens, include_css_theme, recipe, tw, ChannelOp,
+        ColorExpr, ColorRef, IntoStyleSpec, LengthExpr, PlatformKind, SemanticColor,
+        SemanticRadius, SemanticShadow, SemanticTextSize, SlotRecipe, SlotRecipeResolved, StyleEnv,
+        StyleList, StyleSpec, ThemeOverride, ThemeValues, TokenId, TypedStyle,
     };
     #[cfg(feature = "core")]
     pub use nativeview_style::{

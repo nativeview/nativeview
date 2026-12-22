@@ -132,6 +132,7 @@ fn mount_route<R: Routable>(
 impl<R: Routable> RetainedOutlet<R> {
     fn mount_unmount_only(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         let parent = target.parent();
+        let palette = target.token_palette();
         let group = target.push_group(cx);
         let parent_scope = current_scope_id();
         let nav = self.nav;
@@ -161,7 +162,7 @@ impl<R: Routable> RetainedOutlet<R> {
                     };
                     let region = cx.regions_mut().create_detached_group(parent, group);
                     let snapshot = past.take_snapshot(&next.entry_id);
-                    let mut sub = ChildTarget::region(parent, region);
+                    let mut sub = ChildTarget::region(parent, region, palette);
                     mount_route(cx, &mut sub, scope, &next.route, snapshot.as_deref(), &renderer, wrap_devtools);
                     cx.regions_mut()
                         .replace_group_children(group, &[RegionChild::Group(region)]);
@@ -215,6 +216,7 @@ impl<R: Routable> View for RetainedStackSlots<R> {
         let gesture = self.gesture;
         let mut st = StackSlots {
             parent: target.parent(),
+            token_palette: target.token_palette(),
             container: target.push_group(cx),
             outlet_scope,
             renderer: self.renderer,
@@ -282,6 +284,7 @@ impl<R: Routable> View for RetainedStackSlots<R> {
 
 struct StackSlots<R: Routable> {
     parent: NodeId,
+    token_palette: Option<nativeview_store::TokenPaletteId>,
     container: RegionId,
     outlet_scope: ScopeId,
     renderer: RouteRenderer<R>,
@@ -443,7 +446,7 @@ impl<R: Routable> StackSlots<R> {
             if edge_swipe_enabled {
                 wrapper = wrapper.child(Node::new().style(move || underlay_scrim(mode.get(), gesture)));
             }
-            wrapper.mount(cx, &mut ChildTarget::region(parent, region));
+            wrapper.mount(cx, &mut ChildTarget::region(parent, region, self.token_palette));
         });
 
         Some(MountedSlot {

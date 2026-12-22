@@ -259,19 +259,67 @@ fn draw_mask_layer_cached(
     paint.set_blend_mode(skia_safe::BlendMode::SrcOver);
 }
 
+fn strip_prefix_ignore_ascii_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = s.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix).then(|| &s[prefix.len()..])
+}
+
+/// Normalizes a local `file://` URI (case-insensitive scheme) to a filesystem path, stripping a
+/// leading `/` before Windows drive letters (`/[A-Za-z]:/`) to match `D2DBlendMask.cpp`.
+fn normalize_local_file_path(uri: &str) -> Option<&str> {
+    let path = strip_prefix_ignore_ascii_case(uri, "file://")?;
+    let bytes = path.as_bytes();
+    if bytes.len() >= 3
+        && bytes[0] == b'/'
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2] == b':'
+    {
+        return Some(&path[1..]);
+    }
+    Some(path)
+}
+
+/// Extracts the base64 payload from a case-insensitive `data:...;base64,<payload>` URI.
+fn extract_base64_data_uri(uri: &str) -> Option<&str> {
+    let rest = strip_prefix_ignore_ascii_case(uri, "data:")?;
+    let (meta, payload) = rest.split_once(',')?;
+    let suffix_start = meta.len().checked_sub(";base64".len())?;
+    meta.get(suffix_start..)?
+        .eq_ignore_ascii_case(";base64")
+        .then_some(payload)
+}
+
 fn decode_local_mask_bitmap(uri: &str) -> Option<Image> {
-    if let Some(path) = uri.strip_prefix("file://") {
+    if let Some(path) = normalize_local_file_path(uri) {
         let bytes = std::fs::read(path).ok()?;
         return Image::from_encoded(Data::new_copy(&bytes));
     }
-    if let Some(rest) = uri.strip_prefix("data:") {
-        let (meta, payload) = rest.split_once(',')?;
-        if meta.ends_with(";base64") {
-            let bytes = decode_base64(payload)?;
-            return Image::from_encoded(Data::new_copy(&bytes));
-        }
+    if let Some(payload) = extract_base64_data_uri(uri) {
+        let bytes = decode_base64(payload)?;
+        return Image::from_encoded(Data::new_copy(&bytes));
     }
     None
+}
+
+#[cfg(test)]
+mod uri_tests {
+    use super::{extract_base64_data_uri, normalize_local_file_path};
+
+    #[test]
+    fn normalizes_case_insensitive_file_and_windows_drive_uris() {
+        assert_eq!(normalize_local_file_path("file:///tmp/mask.png"), Some("/tmp/mask.png"));
+        assert_eq!(normalize_local_file_path("FILE:///tmp/mask.png"), Some("/tmp/mask.png"));
+        assert_eq!(normalize_local_file_path("file:///C:/dir/mask.png"), Some("C:/dir/mask.png"));
+        assert_eq!(normalize_local_file_path("FiLe:///d:/mask.png"), Some("d:/mask.png"));
+        assert_eq!(normalize_local_file_path("https://example.com/mask.png"), None);
+    }
+
+    #[test]
+    fn extracts_case_insensitive_data_base64_uris() {
+        assert_eq!(extract_base64_data_uri("data:image/png;base64,AAAA"), Some("AAAA"));
+        assert_eq!(extract_base64_data_uri("DATA:image/png;BASE64,BBBB"), Some("BBBB"));
+        assert_eq!(extract_base64_data_uri("data:image/svg+xml,<svg/>"), None);
+    }
 }
 
 fn decode_base64(input: &str) -> Option<Vec<u8>> {

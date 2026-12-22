@@ -79,10 +79,37 @@ impl BrandChoice {
     }
 }
 
-fn contrasting_ink(bg: ColorRgba) -> ColorRgba {
-    let luma = 0.2126 * f32::from(bg.r) + 0.7152 * f32::from(bg.g) + 0.0722 * f32::from(bg.b);
-    if luma > 140.0 {
-        ColorRgba::rgb(17, 24, 39)
+fn srgb_to_linear(channel: u8) -> f32 {
+    let c = f32::from(channel) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn relative_luminance(c: ColorRgba) -> f32 {
+    0.2126 * srgb_to_linear(c.r) + 0.7152 * srgb_to_linear(c.g) + 0.0722 * srgb_to_linear(c.b)
+}
+
+fn wcag_contrast(l1: f32, l2: f32) -> f32 {
+    let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Alpha-composites `bg` over `surface` and picks dark or white ink by WCAG 2.1 contrast ratio.
+fn contrasting_ink(bg: ColorRgba, surface: ColorRgba) -> ColorRgba {
+    let a = f32::from(bg.a) / 255.0;
+    let inv = 1.0 - a;
+    let composite = ColorRgba::rgb(
+        (f32::from(bg.r) * a + f32::from(surface.r) * inv).round().clamp(0.0, 255.0) as u8,
+        (f32::from(bg.g) * a + f32::from(surface.g) * inv).round().clamp(0.0, 255.0) as u8,
+        (f32::from(bg.b) * a + f32::from(surface.b) * inv).round().clamp(0.0, 255.0) as u8,
+    );
+    let dark = ColorRgba::rgb(17, 24, 39);
+    let bg_l = relative_luminance(composite);
+    if wcag_contrast(bg_l, relative_luminance(dark)) >= wcag_contrast(bg_l, 1.0) {
+        dark
     } else {
         ColorRgba::WHITE
     }
@@ -271,10 +298,11 @@ fn OklchDerivedPill(
                 style: move || {
                     let tv = theme_values.get();
                     let bg = expr.resolve(&tv);
+                    let surface = tv.color(SemanticColor::Background);
                     TypedStyle::new()
                         .font_size(11.0)
                         .font_weight(600)
-                        .color(contrasting_ink(bg))
+                        .color(contrasting_ink(bg, surface))
                 },
             )
         }

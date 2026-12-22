@@ -126,6 +126,7 @@ where
 {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         let parent = target.parent();
+        let palette = target.token_palette();
         let container = target.push_group(cx);
         let owner = current_scope_id();
         let active_key = self.active_key;
@@ -151,7 +152,7 @@ where
                             Some(slot) => Some(slot),
                             None => {
                                 let snapshot = hidden.take_snapshot(&next);
-                                mount_slot(cx, parent, container, owner, &next, hide_mode, snapshot, &render)
+                                mount_slot(cx, parent, palette, container, owner, &next, hide_mode, snapshot, &render)
                             }
                         };
                         shown = slot.map(|slot| (next, slot));
@@ -172,6 +173,7 @@ where
 fn mount_slot<K, V, F>(
     cx: &mut MountCx<'_>,
     parent: NodeId,
+    palette: Option<nativeview_store::TokenPaletteId>,
     container: RegionId,
     owner: ScopeId,
     key: &K,
@@ -208,7 +210,7 @@ where
             .with(SwitchVisibilityModifier { active, hide_mode })
             .aria(AriaProps::new().hidden(move || !active.get()))
             .child(content);
-        wrapper.mount(cx, &mut ChildTarget::region(parent, region));
+        wrapper.mount(cx, &mut ChildTarget::region(parent, region, palette));
     });
     Some(SwitchSlot {
         wrapper_scope,

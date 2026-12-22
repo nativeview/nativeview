@@ -237,3 +237,104 @@ fn text_decoration_styles_paint_distinct_underlines() {
         "Wavy underline must oscillate vertically by >1.5px vs Solid: wavy=({w_min:.2}..{w_max:.2}), solid=({s_min:.2}..{s_max:.2})"
     );
 }
+
+#[test]
+fn text_decoration_warm_paint_is_zero_alloc_and_clips_overflowing_lines() {
+    use nativeview_backend_skia::CpuSkiaSurface;
+    use nativeview_test_support::count_allocs;
+
+    let engine = CosmicTextEngine::shared();
+    if !engine.has_system_fonts() {
+        return;
+    }
+    register_core_tables();
+
+    let (_, probe_allocs) = count_allocs(|| std::hint::black_box(vec![1u8; 32]).len());
+    assert!(probe_allocs >= 1, "CountingAlloc positive probe must detect allocations");
+
+    // 1. Warm repaint of Wavy / Dotted / Dashed / Double decorations allocates 0 bytes on Rust heap.
+    for style in [
+        TextDecorationStyle::Wavy,
+        TextDecorationStyle::Dotted,
+        TextDecorationStyle::Dashed,
+        TextDecorationStyle::Double,
+    ] {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT)
+                .width(Length::points(200.0))
+                .height(Length::points(60.0));
+            tx.edit::<Visual>(NodeId::ROOT).background(Rgba::BLACK);
+            let t = tx.create();
+            tx.edit::<Layout>(t)
+                .width(Length::points(180.0))
+                .height(Length::points(40.0));
+            tx.edit::<Typography>(t)
+                .color(Rgba::rgb(255, 64, 64))
+                .font_size(20.0)
+                .text_decoration(TextDecoration::UNDERLINE)
+                .text_decoration_style(style);
+            tx.edit::<TextContent>(t).text("Decorated");
+            tx.set_children(NodeId::ROOT, &[t]);
+            tx.commit_into(&mut changes);
+        }
+        let mut backend = make_backend(200.0, 60.0, true);
+        backend.commit(&store, &changes).expect("commit");
+        let mut surface = CpuSkiaSurface::new(200, 60).expect("cpu skia surface");
+        let (scene, registry) = backend.scene_paint_parts();
+        // Warm paragraph blob + cached decoration Path / PathEffect on frame 1.
+        surface
+            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, registry)))
+            .expect("warm render");
+        // Frame 2 must reuse cached wavy Path / PathEffect with 0 Rust heap allocations.
+        let ((), allocs) = count_allocs(|| {
+            surface
+                .render_scene_cached_with_plugins(
+                    scene,
+                    1.0,
+                    ColorRgba::BLACK,
+                    Some((&store, registry)),
+                )
+                .expect("cached render");
+        });
+        assert_eq!(allocs, 0, "warm repaint for {style:?} decoration must allocate 0 bytes");
+    }
+
+    // 2. Height-clamped multiline paragraph must NOT bleed clipped line decorations below its box.
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(120.0))
+            .height(Length::points(80.0));
+        tx.edit::<Visual>(NodeId::ROOT).background(Rgba::BLACK);
+        let t = tx.create();
+        tx.edit::<Layout>(t)
+            .width(Length::points(80.0))
+            .height(Length::points(18.0));
+        tx.edit::<Typography>(t)
+            .color(Rgba::rgb(255, 0, 0))
+            .font_size(14.0)
+            .text_decoration(TextDecoration::UNDERLINE)
+            .text_decoration_style(TextDecorationStyle::Wavy);
+        tx.edit::<TextContent>(t).text("Line one wraps to line two and line three");
+        tx.set_children(NodeId::ROOT, &[t]);
+        tx.commit_into(&mut changes);
+    }
+    let mut backend = make_backend(120.0, 80.0, true);
+    backend.commit(&store, &changes).expect("commit");
+    let mut buf = PixelBuffer::new(120, 80);
+    backend.rasterize(&mut buf, ColorRgba::BLACK);
+    for y in 26..75u32 {
+        for x in 0..100u32 {
+            assert_eq!(
+                buf.get_rgb(x, y),
+                Some((0, 0, 0)),
+                "clipped multiline decoration leaked at ({x}, {y})"
+            );
+        }
+    }
+}

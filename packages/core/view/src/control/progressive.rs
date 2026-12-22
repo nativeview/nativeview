@@ -386,6 +386,7 @@ impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> View
         };
 
         let parent = target.parent();
+        let palette = target.token_palette();
         let items_group = target.push_group(cx);
         let owner_scope = current_scope_id();
         let render = self.render;
@@ -393,7 +394,7 @@ impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> View
         let mut iter = self.items.into_iter().enumerate();
         let mut mounted_now = 0usize;
         {
-            let mut sub = ChildTarget::region(parent, items_group);
+            let mut sub = ChildTarget::region(parent, items_group, palette);
             for (idx, item) in iter.by_ref().take(initial) {
                 (render)(item, idx).mount(cx, &mut sub);
                 mounted_now = idx + 1;
@@ -420,7 +421,7 @@ impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> View
                     (total - mounted_now) as f32 * item_h,
                 );
                 in_scope(spacer_scope, || {
-                    let mut sub = ChildTarget::region(parent, spacer_group);
+                    let mut sub = ChildTarget::region(parent, spacer_group, palette);
                     Node::new()
                         .style(move || {
                             TypedStyle::new()
@@ -469,7 +470,7 @@ impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> View
                 let _ = with_mount_cx(payload, |cx| {
                     let clock = FrameClock::start();
                     let mut mounted_this_pass = 0usize;
-                    let mut sub = ChildTarget::region(parent, items_group);
+                    let mut sub = ChildTarget::region(parent, items_group, palette);
                     while cur < goal && cur < total {
                         if mounted_this_pass > 0 && cur >= floor && clock.elapsed_us() >= budget_us {
                             break;
@@ -560,6 +561,7 @@ where
         }
 
         let parent = target.parent();
+        let palette = target.token_palette();
         let group = target.push_group(cx);
         let owner_scope = current_scope_id();
 
@@ -569,7 +571,7 @@ where
         {
             fallback_scope = Some(fb_scope);
             in_scope(fb_scope, || {
-                let mut sub = ChildTarget::region(parent, group);
+                let mut sub = ChildTarget::region(parent, group, palette);
                 fb().mount(cx, &mut sub);
             });
         }
@@ -607,7 +609,7 @@ where
                         cx.dispose_scope(old_fb);
                         cx.regions.clear_region(group);
                     }
-                    let mut sub = ChildTarget::region(parent, group);
+                    let mut sub = ChildTarget::region(parent, group, palette);
                     render_fn().mount(cx, &mut sub);
                     mounted.set(1);
                 });

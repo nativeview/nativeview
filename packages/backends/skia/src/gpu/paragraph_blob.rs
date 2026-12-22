@@ -6,8 +6,8 @@ use nativeview_abi::{ColorRgba, Xxh64Hasher};
 use nativeview_engine::LayoutRect;
 use nativeview_tables::tables::TextDecorationStyle;
 use skia_safe::{
-    Canvas, ClipOp, FontMgr, Paint, PaintCap, PaintStyle, PathBuilder, PathEffect, Rect, TextBlob,
-    TextBlobBuilder,
+    Canvas, ClipOp, FontMgr, Paint, PaintCap, PaintStyle, Path, PathBuilder, PathEffect, Rect,
+    TextBlob, TextBlobBuilder,
 };
 
 use super::skia_primitives::{
@@ -25,13 +25,68 @@ pub(crate) const MAX_PARAGRAPH_BLOBS: usize = 512;
 pub(crate) const MAX_PARAGRAPH_BLOB_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
+pub(crate) enum CachedDecorGeom {
+    Solid,
+    Double,
+    Dotted(Option<PathEffect>),
+    Dashed(Option<PathEffect>),
+    Wavy(Path),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CachedDecorStroke {
+    pub(crate) stroke: TextDecorStroke,
+    pub(crate) geom: CachedDecorGeom,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct CachedParagraphBlobs {
     pub(crate) paint_hash: u64,
     pub(crate) width_bits: u32,
     pub(crate) bg_rects: Vec<(LayoutRect, ColorRgba)>,
     pub(crate) color_blobs: Vec<(ColorRgba, TextBlob)>,
-    pub(crate) decor_rects: Vec<TextDecorStroke>,
+    pub(crate) decor_strokes: Vec<CachedDecorStroke>,
     pub(crate) focus_rects: Vec<LayoutRect>,
+}
+
+fn build_cached_decor_stroke(stroke: TextDecorStroke) -> CachedDecorStroke {
+    let h = stroke.rect.height.max(1.0);
+    let geom = match stroke.style {
+        TextDecorationStyle::Solid => CachedDecorGeom::Solid,
+        TextDecorationStyle::Double => CachedDecorGeom::Double,
+        TextDecorationStyle::Dotted => {
+            CachedDecorGeom::Dotted(PathEffect::dash(&[0.01, (h * 2.4).max(2.5)], 0.0))
+        }
+        TextDecorationStyle::Dashed => {
+            CachedDecorGeom::Dashed(PathEffect::dash(&[(h * 3.5).max(3.5), (h * 2.2).max(2.2)], 0.0))
+        }
+        TextDecorationStyle::Wavy => {
+            // Pre-build in paragraph-local coordinates so warm paint frames allocate 0 bytes.
+            // Quadratic Bézier peaks at `0.5 * ctrl_amp`; `ctrl_amp = 2.0 * peak` yields a crisp
+            // sinusoidal wave (~1.6px crest, ~7px period on 12px text).
+            let x = stroke.rect.x;
+            let cy = stroke.rect.y + h * 0.5;
+            let w = stroke.rect.width;
+            let ctrl_amp = (h * 3.0).max(3.2);
+            let step = (h * 3.0).max(3.5);
+            let mut pb = PathBuilder::new();
+            if w > 0.0 && x.is_finite() && cy.is_finite() && w.is_finite() {
+                pb.move_to((x, cy));
+                let mut cx = x;
+                let mut dir = -1.0f32;
+                while cx < x + w {
+                    let nx = (cx + step).min(x + w);
+                    let frac = (nx - cx) / step;
+                    let mid = (cx + nx) * 0.5;
+                    pb.quad_to((mid, cy + dir * ctrl_amp * frac), (nx, cy));
+                    cx = nx;
+                    dir = -dir;
+                }
+            }
+            CachedDecorGeom::Wavy(pb.detach())
+        }
+    };
+    CachedDecorStroke { stroke, geom }
 }
 
 #[inline]
@@ -90,10 +145,15 @@ fn build_cached_paragraph_blobs(
         }
         if let Some(blob) = builder.make() { color_blobs.push((color, blob)); }
     }
+    let decor_strokes = shaped
+        .decor_rects
+        .drain(..)
+        .map(build_cached_decor_stroke)
+        .collect();
     Some(CachedParagraphBlobs {
         paint_hash: para.paint_hash, width_bits,
         bg_rects: std::mem::take(&mut shaped.bg_rects), color_blobs,
-        decor_rects: std::mem::take(&mut shaped.decor_rects),
+        decor_strokes,
         focus_rects: std::mem::take(&mut shaped.focus_rects),
     })
 }
@@ -133,7 +193,7 @@ impl super::renderer_cache::SkiaRendererCaches {
         )?);
         let est_bytes = 256
             + built.bg_rects.len() * 20
-            + built.decor_rects.len() * 24
+            + built.decor_strokes.len() * 96
             + built.focus_rects.len() * 16
             + built.color_blobs.len() * 256;
         self.paragraph_blobs.insert(key, Arc::clone(&built), est_bytes);
@@ -188,16 +248,24 @@ pub(crate) fn paint_paragraph_cached(
         draw_border_rrect(canvas, &mut paints.fill, dst, 2.0, 1.5, FOCUS_RING_COLOR);
     }
     canvas.restore();
-    // Draw text decorations with horizontal box clipping and a small vertical ink-overflow margin
-    // so wavy/double underlines on the last line of tight single-line text boxes are not sliced.
-    if !cached.decor_rects.is_empty() {
+    // Draw visible text decorations with horizontal box clipping and a thickness-scaled vertical
+    // ink-overflow margin so wavy/double underlines on tight single-line text boxes are not sliced
+    // while height-clamped multiline paragraphs never bleed clipped lines below `rect.height`.
+    let max_visible_h = cached
+        .decor_strokes
+        .iter()
+        .filter(|d| d.stroke.rect.y <= rect.height)
+        .map(|d| d.stroke.rect.height.max(1.0))
+        .fold(0.0f32, f32::max);
+    if max_visible_h > 0.0 {
+        let margin = (2.0 * max_visible_h).max(4.0);
         canvas.save();
         canvas.clip_rect(
-            Rect::from_xywh(rect.x, rect.y - 4.0, rect.width, rect.height + 8.0),
+            Rect::from_xywh(rect.x, rect.y - margin, rect.width, rect.height + 2.0 * margin),
             ClipOp::Intersect,
             true,
         );
-        draw_decor_strokes(canvas, rect, &cached.decor_rects, &mut paints.fill);
+        draw_decor_strokes(canvas, rect, &cached.decor_strokes, &mut paints.fill);
         canvas.restore();
     }
 }
@@ -205,10 +273,14 @@ pub(crate) fn paint_paragraph_cached(
 fn draw_decor_strokes(
     canvas: &Canvas,
     origin: LayoutRect,
-    strokes: &[TextDecorStroke],
+    strokes: &[CachedDecorStroke],
     paint: &mut Paint,
 ) {
-    for &s in strokes {
+    for entry in strokes {
+        let s = entry.stroke;
+        if s.rect.y > origin.height {
+            continue;
+        }
         let x = origin.x + s.rect.x;
         let y = origin.y + s.rect.y;
         let w = s.rect.width;
@@ -217,64 +289,50 @@ fn draw_decor_strokes(
             continue;
         }
         paint.set_color(to_skia_color(s.color));
-        match s.style {
-            TextDecorationStyle::Solid => {
+        match &entry.geom {
+            CachedDecorGeom::Solid => {
                 paint.set_style(PaintStyle::Fill);
                 paint.set_path_effect(None);
                 canvas.draw_rect(Rect::from_xywh(x, y, w, h), paint);
             }
-            TextDecorationStyle::Double => {
+            CachedDecorGeom::Double => {
                 paint.set_style(PaintStyle::Fill);
                 paint.set_path_effect(None);
-                let gap = (h * 1.4).max(1.5);
+                let gap = (h * 2.2).max(2.2);
                 let bar = (h * 0.75).max(1.0);
                 canvas.draw_rect(Rect::from_xywh(x, y - gap * 0.5, w, bar), paint);
                 canvas.draw_rect(Rect::from_xywh(x, y + gap * 0.5, w, bar), paint);
             }
-            TextDecorationStyle::Dotted => {
+            CachedDecorGeom::Dotted(effect) => {
                 let cy = y + h * 0.5;
                 paint.set_style(PaintStyle::Stroke);
                 paint.set_stroke_width(h);
                 paint.set_stroke_cap(PaintCap::Round);
-                paint.set_path_effect(PathEffect::dash(&[0.01, (h * 2.4).max(2.5)], 0.0));
+                paint.set_path_effect(effect.clone());
                 canvas.draw_line((x + h * 0.5, cy), (x + w, cy), paint);
                 paint.set_path_effect(None);
                 paint.set_stroke_cap(PaintCap::Butt);
                 paint.set_style(PaintStyle::Fill);
             }
-            TextDecorationStyle::Dashed => {
+            CachedDecorGeom::Dashed(effect) => {
                 let cy = y + h * 0.5;
                 paint.set_style(PaintStyle::Stroke);
                 paint.set_stroke_width(h);
                 paint.set_stroke_cap(PaintCap::Butt);
-                paint.set_path_effect(PathEffect::dash(&[(h * 3.5).max(3.5), (h * 2.2).max(2.2)], 0.0));
+                paint.set_path_effect(effect.clone());
                 canvas.draw_line((x, cy), (x + w, cy), paint);
                 paint.set_path_effect(None);
                 paint.set_style(PaintStyle::Fill);
             }
-            TextDecorationStyle::Wavy => {
-                // Quadratic Bézier peaks at `0.5 * ctrl_amp`; use `ctrl_amp = 2.0 * peak` so even
-                // 1x-density 12px text renders a clear sinusoidal wave (~1.6px crest, ~7px period).
-                let cy = y + h * 0.5;
-                let ctrl_amp = (h * 3.0).max(3.2);
-                let step = (h * 3.0).max(3.5);
-                let mut pb = PathBuilder::new();
-                pb.move_to((x, cy));
-                let mut cx = x;
-                let mut dir = -1.0f32;
-                while cx < x + w {
-                    let nx = (cx + step).min(x + w);
-                    let frac = (nx - cx) / step;
-                    let mid = (cx + nx) * 0.5;
-                    pb.quad_to((mid, cy + dir * ctrl_amp * frac), (nx, cy));
-                    cx = nx;
-                    dir = -dir;
-                }
+            CachedDecorGeom::Wavy(path) => {
                 paint.set_style(PaintStyle::Stroke);
                 paint.set_stroke_width((h * 0.95).max(1.0));
                 paint.set_stroke_cap(PaintCap::Round);
                 paint.set_path_effect(None);
-                canvas.draw_path(&pb.detach(), paint);
+                canvas.save();
+                canvas.translate((origin.x, origin.y));
+                canvas.draw_path(path, paint);
+                canvas.restore();
                 paint.set_stroke_cap(PaintCap::Butt);
                 paint.set_style(PaintStyle::Fill);
             }

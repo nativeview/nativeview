@@ -10,7 +10,7 @@ use nativeview_reactive::{
     create_child_scope, create_effect_with_payload_in_scope, current_scope_id, in_scope,
     is_scope_faulted, try_use_context, untrack, with_scope_snapshot, ErrorContext, ScopeId,
 };
-use nativeview_store::NodeId;
+use nativeview_store::{NodeId, TokenPaletteId};
 use rustc_hash::FxHashMap;
 
 use super::retain::{KeepAlive, RetainPolicy, RetainSet, RetainSlot};
@@ -92,6 +92,7 @@ pub(super) struct KeyedRows<K, Item, X> {
     retain: Option<RetainSet<K, Row<K, X>>>,
     pressure: Option<MemoryPressureLevel>,
     parent: NodeId,
+    token_palette: Option<TokenPaletteId>,
     list_region: RegionId,
     parent_scope: ScopeId,
     enclosing_error: Option<ErrorContext>,
@@ -127,6 +128,7 @@ impl<K: Eq + Hash + Clone + 'static, Item, X> KeyedRows<K, Item, X> {
             retain,
             pressure: None,
             parent: target.parent(),
+            token_palette: target.token_palette(),
             list_region,
             parent_scope,
             enclosing_error: try_use_context::<ErrorContext>(),
@@ -278,9 +280,10 @@ impl<K: Eq + Hash + Clone + 'static, Item, X> KeyedRows<K, Item, X> {
         let extra = hooks.prepare(scope, item);
         let region = cx.regions.create_detached_group(self.parent, self.list_region);
         let parent = self.parent;
+        let palette = self.token_palette;
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             let mount = || {
-                let mut sub = ChildTarget::region(parent, region);
+                let mut sub = ChildTarget::region(parent, region, palette);
                 hooks.render(&key, &extra).mount(cx, &mut sub);
             };
             match snapshot {

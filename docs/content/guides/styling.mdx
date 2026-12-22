@@ -441,13 +441,13 @@ nv add @acme/billing-card --diff
 
 ## How Theme Updates Work
 
-Static scalar and semantic-color `tw!` / `class:` expressions compile into read-only binary style descriptors in `.rodata` (`StyleSpec::ConstPacked`) with zero runtime heap allocation on mount and live semantic-color bindings:
+Static `tw!` and `class:` styles using semantic tokens compile into pre-resolved style definitions at build time:
 
-1. **Mount once**: each node writes its semantic color bindings into the store's `TokenTable` once at mount (including live semantic colors inside state and responsive patches such as `hover:bg-primary/80`).
-2. **Store-native resolution & switch-frame snap**: when `ScopedTheme` switches skin, polarity, or tenant brand, only the active `TokenTable` palette updates and transitions are suppressed for that single switch frame. Skia, Headless, and native OS hosts resolve semantic colors directly from `TokenTable` without rerendering views.
-3. **Web CSS custom properties**: `WebBackend` emits `:root` and `[data-nv-theme="..."]` CSS variable rules (plus `@property` descriptors when imported from CSS) and lowers semantic color properties to `var(--nv-*)`. Flipping a theme updates the stylesheet palette rather than mutating every DOM element.
+1. **Bind once at mount**: each node records its semantic color bindings once when mounted, including semantic colors inside interaction and responsive rules such as `hover:bg-primary/80`.
+2. **Instant theme flips without view rerenders**: switching skin, polarity, or tenant brand on a `ScopedTheme` updates only the active theme palette and suppresses CSS/motion transitions for that single switch frame so surfaces snap cleanly without color smear. Skia, Headless, and native hosts repaint directly from the updated palette without rebuilding views.
+3. **Web CSS custom properties**: on Web, semantic colors map to CSS custom properties (`var(--nv-*)`) scoped to `:root` and `[data-nv-theme="..."]` (plus `@property` rules when defined in CSS), so changing a theme updates the stylesheet palette instead of mutating every element.
 
-Styles that depend on layout lengths or custom Rust closures share cached packed styles per `(Skin, Polarity, Accent)` theme key through `ThemeStyleCache`.
+Dynamic styles that depend on theme lengths or custom Rust closures automatically reuse cached resolved styles per `(Skin, Polarity, Accent)` combination.
 
 ## Lists & Markers
 

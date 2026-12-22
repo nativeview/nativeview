@@ -719,6 +719,21 @@ fn style_v2_showcase_skia_layout_subgrid_parity_and_interactive_states() {
         "expected Cyan TenantBrand primary button inside ScopedTheme, got {btn_px:?}"
     );
 
+    // Move pointer off `ks-style-v2-corner-scoop` so the narrow capture starts cleanly unhovered.
+    {
+        let mut out = EventBatchBuf::new();
+        let _ = skia.resolve_mouse(
+            module.surface().store(),
+            InteractionEvent::PointerMove,
+            2.0,
+            2.0,
+            &mut out,
+        );
+        if !out.is_empty() {
+            let _ = module.runtime_app_mut().dispatch_events(out.as_validated());
+        }
+    }
+
     // Narrow 460x2960 viewport check (responsive + container rules + auto-fit + subgrid).
     let narrow_vp = Viewport { width: 460.0, height: 2960.0, scale_factor: 1.0 };
     skia.set_viewport(SurfaceId::ROOT, narrow_vp);

@@ -433,3 +433,122 @@ fn nested_scoped_theme_binds_palette_through_anchored_view_siblings_and_show() {
         Some(ThemeValues::light().color(SemanticColor::Background))
     );
 }
+
+#[test]
+fn nested_scoped_theme_propagates_palette_through_for_range_switch_lazy_and_progressive() {
+    use nativeview_view::{For, ForKeyed, KeepAliveSwitch, LazyView, MountBudget, ProgressiveMount};
+
+    let items_h: Rc<RefCell<Option<LocalSignal<Vec<u32>>>>> = Rc::new(RefCell::new(None));
+    let range_h: Rc<RefCell<Option<LocalSignal<std::ops::Range<usize>>>>> =
+        Rc::new(RefCell::new(None));
+    let tab_h: Rc<RefCell<Option<LocalSignal<u8>>>> = Rc::new(RefCell::new(None));
+    let theme_h: Rc<RefCell<Option<LocalSignal<ThemeValues>>>> = Rc::new(RefCell::new(None));
+
+    let ih = Rc::clone(&items_h);
+    let rh = Rc::clone(&range_h);
+    let tbh = Rc::clone(&tab_h);
+    let th = Rc::clone(&theme_h);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let items = LocalSignal::new(vec![1u32]);
+        let range = LocalSignal::new(0..1usize);
+        let tab = LocalSignal::new(0u8);
+        let inner_theme = LocalSignal::new(ThemeValues::light());
+        *ih.borrow_mut() = Some(items);
+        *rh.borrow_mut() = Some(range);
+        *tbh.borrow_mut() = Some(tab);
+        *th.borrow_mut() = Some(inner_theme);
+
+        ScopedTheme::new(ThemeValues::light()).child(
+            Node::new().test_id("outer-cf").class(tw!("bg-background")).child(
+                ScopedTheme::new(inner_theme)
+                    .theme_id("cf-preview")
+                    .child((
+                        For::new(items, |k| *k, |item| {
+                            Node::new()
+                                .test_id(format!("for-item-{item}"))
+                                .class(tw!("bg-card"))
+                        }),
+                        ForKeyed::range(range, |idx| {
+                            Node::new()
+                                .test_id(format!("range-item-{idx}"))
+                                .class(tw!("bg-primary"))
+                        }),
+                        KeepAliveSwitch::new(tab, |&k: &u8| {
+                            Node::new()
+                                .test_id(format!("switch-tab-{k}"))
+                                .class(tw!("bg-background"))
+                        }),
+                        LazyView::new(|| async {
+                            Node::new()
+                                .test_id("lazy-resolved")
+                                .class(tw!("bg-primary"))
+                        }),
+                        ProgressiveMount::new(vec![0u8, 1], |v, _| {
+                            Node::new()
+                                .test_id(format!("prog-item-{v}"))
+                                .class(tw!("bg-card"))
+                        })
+                        .budget(MountBudget::EAGER),
+                    )),
+            ),
+        )
+    });
+
+    surface.reconcile(FrameId(1));
+    // Drive the spawned LazyView async task so its resolved view mounts cleanly.
+    let _ = surface.poll_work(std::task::Waker::noop());
+    surface.reconcile(FrameId(2));
+
+    let dark = ThemeValues::dark();
+    let inner_sig = theme_h.borrow().expect("inner_theme");
+    let items_sig = items_h.borrow().expect("items");
+    let range_sig = range_h.borrow().expect("range");
+    let tab_sig = tab_h.borrow().expect("tab");
+    surface.run_in_runtime(|| {
+        inner_sig.set(dark.clone());
+        items_sig.set(vec![1, 2]);
+        range_sig.set(0..2);
+        tab_sig.set(1);
+    });
+    surface.reconcile(FrameId(3));
+
+    for (tid, slot) in [
+        ("for-item-1", SemanticColor::Card),
+        ("for-item-2", SemanticColor::Card),
+        ("range-item-0", SemanticColor::Primary),
+        ("range-item-1", SemanticColor::Primary),
+        ("switch-tab-1", SemanticColor::Background),
+        ("lazy-resolved", SemanticColor::Primary),
+        ("prog-item-0", SemanticColor::Card),
+        ("prog-item-1", SemanticColor::Card),
+    ] {
+        let id = surface
+            .store()
+            .find_by_test_id(tid)
+            .unwrap_or_else(|| panic!("missing `{tid}`"));
+        let b = surface.store().semantic_color_bindings(id).expect(tid);
+        assert_eq!(
+            surface.store().resolve_semantic_color(id, b.background),
+            Some(dark.color(slot)),
+            "`{tid}` must resolve nested ScopedTheme Dark palette (not outer Light)"
+        );
+    }
+    // Check explicit `data-nv-theme` binding on direct roots of each control-flow primitive.
+    for tid in ["for-item-2", "range-item-1", "lazy-resolved", "prog-item-1"] {
+        let id = surface.store().find_by_test_id(tid).expect(tid);
+        assert_eq!(
+            surface.store().tokens().node_theme_attr(id),
+            Some("cf-preview"),
+            "`{tid}` must carry scoped data-nv-theme attribute"
+        );
+    }
+    // KeepAliveSwitch wraps its slot in a visibility Node which carries the scoped palette.
+    let switch_child = surface.store().find_by_test_id("switch-tab-1").expect("switch-tab-1");
+    let switch_wrapper = surface.store().parent(switch_child).expect("switch wrapper");
+    assert_eq!(
+        surface.store().tokens().node_theme_attr(switch_wrapper),
+        Some("cf-preview"),
+        "KeepAliveSwitch wrapper must carry scoped data-nv-theme attribute"
+    );
+}
