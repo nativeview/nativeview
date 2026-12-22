@@ -24,6 +24,7 @@ public final class HostTestMain {
         FontSettingsAndFillTest.run(c);
         BoxShapeAndEffectsTest.run(c);
         BoxBordersTest.run(c);
+        MaskImageTest.run(c);
         IdlePreallocPlannerTest.run(c);
         Transform2DTest.run(c);
         WindowEventsTest.run(c);

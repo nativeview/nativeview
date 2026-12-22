@@ -146,7 +146,7 @@ inline void bind_node_resources(ResourceUsers& users, uint32_t i, Adapter& adapt
   users.set(i, core_node_resources(node));
   bind_core_extras(users, i, node.text_style.font_family_res, node.text_style.font_variations,
                    node.text_style.font_features, node.visual.border_shape, node.visual.box_borders,
-                   node.paragraph ? &*node.paragraph : nullptr);
+                   node.visual.mask_image, node.paragraph ? &*node.paragraph : nullptr);
   if constexpr (ModuleResourceAdapter<Adapter>) {
     const uint32_t mod = adapter.module_resource(node);
     if (mod != 0u) users.set_extra(i, std::span<const uint32_t>(&mod, 1u), ResourceUsers::kLegacyModuleSlot);

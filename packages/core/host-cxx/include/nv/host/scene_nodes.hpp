@@ -24,6 +24,7 @@
 #include "../generated/nv_tables.generated.h"
 #include "bound_table.hpp"
 #include "box_borders.hpp"
+#include "mask_image.hpp"
 #include "runtime_session.hpp"
 #include "text_style.hpp"
 #include "transform.hpp"
@@ -75,17 +76,12 @@ struct VisualStyle {
   uint8_t corner_shape = NV_CORNER_SHAPE_KIND_ROUND;
   uint8_t border_style = NV_BORDER_STYLE_SOLID;
   uint8_t outline_style = NV_BORDER_STYLE_SOLID;
+  uint8_t mix_blend_mode = NV_BLEND_MODE_NORMAL;
   bool corners_logical = false;
-  uint32_t box_borders = 0u;      // `ResourceId` (`nv.res.box_borders`), 0 = none
-  uint32_t box_shadows = 0u;      // `ResourceId` (`nv.res.box_shadows`), 0 = none
-  uint32_t background_fill = 0u;  // `ResourceId` (gradient fills), 0 = none
-  uint32_t clip_path = 0u;        // `ResourceId` (`nv.res.box_shape`), 0 = none
-  uint32_t border_shape = 0u;     // `ResourceId` (`nv.res.box_shape`), 0 = none
+  uint32_t box_borders = 0u, box_shadows = 0u, background_fill = 0u, clip_path = 0u, border_shape = 0u;
   uint32_t outline_color = 0u;
-  float outline_width = 0.0f;
-  float outline_offset = 0.0f;
-  uint32_t filter = 0u;           // `ResourceId` (`nv.res.filter_list`), 0 = none
-  uint32_t backdrop_filter = 0u;  // `ResourceId` (`nv.res.filter_list`), 0 = none
+  float outline_width = 0.0f, outline_offset = 0.0f;
+  uint32_t filter = 0u, backdrop_filter = 0u, mask_image = 0u;
 };
 
 /// True when `ov` clips overflowing children (`Hidden`, `Scroll`, `Auto`, or `Clip`).
@@ -527,17 +523,15 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                          static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_CORNER_SHAPE)),
                          static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_BORDER_STYLE)),
                          static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_OUTLINE_STYLE)),
+                         static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_MIX_BLEND_MODE)),
                          v.boolean(NV_TABLE_VISUAL_CORNERS_LOGICAL),
-                         v.bits(NV_TABLE_VISUAL_BOX_BORDERS),
-                         v.bits(NV_TABLE_VISUAL_BOX_SHADOWS),
-                         v.bits(NV_TABLE_VISUAL_BACKGROUND_FILL),
-                         v.bits(NV_TABLE_VISUAL_CLIP_PATH),
-                         v.bits(NV_TABLE_VISUAL_BORDER_SHAPE),
-                         v.bits(NV_TABLE_VISUAL_OUTLINE_COLOR),
+                         v.bits(NV_TABLE_VISUAL_BOX_BORDERS), v.bits(NV_TABLE_VISUAL_BOX_SHADOWS),
+                         v.bits(NV_TABLE_VISUAL_BACKGROUND_FILL), v.bits(NV_TABLE_VISUAL_CLIP_PATH),
+                         v.bits(NV_TABLE_VISUAL_BORDER_SHAPE), v.bits(NV_TABLE_VISUAL_OUTLINE_COLOR),
                          extent(v.f32(NV_TABLE_VISUAL_OUTLINE_WIDTH)),
                          finite_or(v.f32(NV_TABLE_VISUAL_OUTLINE_OFFSET), 0.0f),
-                         v.bits(NV_TABLE_VISUAL_FILTER),
-                         v.bits(NV_TABLE_VISUAL_BACKDROP_FILTER)};
+                         v.bits(NV_TABLE_VISUAL_FILTER), v.bits(NV_TABLE_VISUAL_BACKDROP_FILTER),
+                         v.bits(NV_TABLE_VISUAL_MASK_IMAGE)};
   if (const RowRef r = t.interaction.at(index, *row); r.present()) {
     const std::optional<int32_t> tab = r.opt_i32(NV_TABLE_INTERACTION_TAB_INDEX);
     n.interaction = InteractionData{r.events(NV_TABLE_INTERACTION_EVENTS_WORD),
