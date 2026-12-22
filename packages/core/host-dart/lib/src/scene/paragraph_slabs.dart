@@ -90,6 +90,7 @@ final class TextRun {
     required this.fontStyle,
     required this.textDecoration,
     required this.runFlags,
+    this.textDecorationStyle = 0,
     this.fontVariations = 0,
     this.fontVarOff = 0,
     this.fontVarLen = 0,
@@ -122,6 +123,7 @@ final class TextRun {
       fontStyle: (w10 >>> 24) & 0xFF,
       textDecoration: w11 & 0xFF,
       runFlags: (w11 >>> 8) & 0xFF,
+      textDecorationStyle: (w11 >>> 16) & 0xFF,
       fontVariations: w[b + 12],
       fontVarOff: w13 & 0xFFFF,
       fontVarLen: w13 >>> 16,
@@ -148,6 +150,7 @@ final class TextRun {
   final int fontStyle;
   final int textDecoration;
   final int runFlags;
+  final int textDecorationStyle;
   final int fontVariations;
 
   /// Start index of this run's axes in a measured paragraph's `fontSettings`.

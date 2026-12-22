@@ -47,6 +47,7 @@ public protocol TextRunABI {
     var font_style: UInt8 { get }
     var text_decoration: UInt8 { get }
     var run_flags: UInt8 { get }
+    var text_decoration_style: UInt8 { get }
     var font_variations: UInt32 { get }
     var font_var_off: UInt16 { get }
     var font_var_len: UInt16 { get }

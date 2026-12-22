@@ -40,13 +40,14 @@ public struct NvGradientStop: Equatable, Hashable, Sendable {
     }
 }
 
-/// Zero-copy validated view over an `nv.res.background_fill` payload (tags `0..=3`),
+/// Zero-copy validated view over an `nv.res.background_fill` payload (tags `0..=4`),
 /// bit-identical to `nativeview_tables::tables::resources::paint_res::BackgroundFillRes`.
 public enum NvBackgroundFillView: Equatable, Hashable, Sendable {
     case solid(Rgba)
     case wideSolid(NvWideColor)
     case linear(angleDeg: Float, stops: [NvGradientStop])
     case radial(centerX: Float, centerY: Float, radius: Float, stops: [NvGradientStop])
+    case conic(centerX: Float, centerY: Float, startAngleRad: Float, stops: [NvGradientStop])
 
     public static let resourceKind: Key64 = NvTables.Visual.backgroundFillResourceKind
     private static let negZeroBits: UInt32 = 0x8000_0000
@@ -110,6 +111,28 @@ public enum NvBackgroundFillView: Equatable, Hashable, Sendable {
             let b = Float(bitPattern: bw), a = Float(bitPattern: aw)
             guard r.isFinite, g.isFinite, b.isFinite, a.isFinite, a >= 0, a <= 1 else { return nil }
             return .wideSolid(NvWideColor(r: r, g: g, b: b, a: a, space: space))
+        case 4:
+            guard words >= 5 else { return nil }
+            let cx = Float(bitPattern: loadU32(bytes, at: 4))
+            let cy = Float(bitPattern: loadU32(bytes, at: 8))
+            let startRad = Float(bitPattern: loadU32(bytes, at: 12))
+            let count = loadU32(bytes, at: 16)
+            guard cx.isFinite, cy.isFinite, startRad.isFinite,
+                  count >= 2, count <= maxStops, words == 5 + Int(count) * 2
+            else { return nil }
+            var prev: Float = 0
+            for i in 0..<Int(count) {
+                let off = Float(bitPattern: loadU32(bytes, at: (5 + i * 2) * 4))
+                guard off.isFinite, off >= 0, off <= 1, off >= prev else { return nil }
+                prev = off
+            }
+            var stops: [NvGradientStop] = []
+            stops.reserveCapacity(Int(count))
+            for i in 0..<Int(count) {
+                let off = Float(bitPattern: loadU32(bytes, at: (5 + i * 2) * 4))
+                stops.append(NvGradientStop(offset: off, color: Rgba(packed: loadU32(bytes, at: (6 + i * 2) * 4))))
+            }
+            return .conic(centerX: cx, centerY: cy, startAngleRad: startRad, stops: stops)
         default:
             return nil
         }
@@ -145,6 +168,27 @@ public enum NvBackgroundFillView: Equatable, Hashable, Sendable {
         putU32((color.g == 0 ? Float(0) : color.g).bitPattern)
         putU32((color.b == 0 ? Float(0) : color.b).bitPattern)
         putU32((color.a == 0 ? Float(0) : color.a).bitPattern)
+        return out
+    }
+
+    public static func encodeConic(
+        centerX: Float, centerY: Float, startAngleRad: Float, stops: [NvGradientStop]
+    ) -> [UInt8] {
+        var out: [UInt8] = []
+        out.reserveCapacity((5 + stops.count * 2) * 4)
+        func putU32(_ v: UInt32) {
+            out.append(UInt8(v & 0xFF)); out.append(UInt8((v >> 8) & 0xFF))
+            out.append(UInt8((v >> 16) & 0xFF)); out.append(UInt8((v >> 24) & 0xFF))
+        }
+        putU32(4)
+        putU32(centerX.bitPattern)
+        putU32(centerY.bitPattern)
+        putU32(startAngleRad.bitPattern)
+        putU32(UInt32(stops.count))
+        for s in stops {
+            putU32(s.offset.bitPattern)
+            putU32(s.color.packed)
+        }
         return out
     }
 }

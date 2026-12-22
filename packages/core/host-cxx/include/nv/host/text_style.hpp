@@ -56,6 +56,7 @@ struct TextStyle {
   uint8_t text_transform = NV_TEXT_TRANSFORM_NONE;
   uint8_t text_align = NV_TEXT_ALIGN_START;
   uint8_t text_decoration = 0u;
+  uint8_t text_decoration_style = NV_TEXT_DECORATION_STYLE_SOLID;
   uint8_t vertical_align = NV_VERTICAL_ALIGN_BASELINE;
   uint8_t user_select = NV_USER_SELECT_AUTO;
   uint32_t font_variations = 0u;  // `ResourceId` (`nv.res.font_variations`), 0 = none
@@ -110,6 +111,7 @@ inline void apply_typography_row(TextStyle& s, const RowRef& r, const SceneReade
   take(NV_TABLE_TYPOGRAPHY_TEXT_TRANSFORM, [&]() noexcept { s.text_transform = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_TEXT_TRANSFORM)); return true; });
   take(NV_TABLE_TYPOGRAPHY_TEXT_ALIGN, [&]() noexcept { s.text_align = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_TEXT_ALIGN)); return true; });
   take(NV_TABLE_TYPOGRAPHY_TEXT_DECORATION, [&]() noexcept { s.text_decoration = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_TEXT_DECORATION)); return true; });
+  take(NV_TABLE_TYPOGRAPHY_TEXT_DECORATION_STYLE, [&]() noexcept { s.text_decoration_style = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_TEXT_DECORATION_STYLE)); return true; });
   take(NV_TABLE_TYPOGRAPHY_VERTICAL_ALIGN, [&]() noexcept { s.vertical_align = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_VERTICAL_ALIGN)); return true; });
   take(NV_TABLE_TYPOGRAPHY_USER_SELECT, [&]() noexcept { s.user_select = static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_USER_SELECT)); return true; });
   take(NV_TABLE_TYPOGRAPHY_FONT_VARIATIONS, [&]() noexcept { s.font_variations = r.bits(NV_TABLE_TYPOGRAPHY_FONT_VARIATIONS); return true; });
@@ -143,6 +145,7 @@ inline void apply_typography_row(TextStyle& s, const RowRef& r, const SceneReade
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_TEXT_TRANSFORM.explicit_bit) |
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_TEXT_ALIGN.explicit_bit) |
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_TEXT_DECORATION.explicit_bit) |
+      (uint32_t{1} << NV_TABLE_TYPOGRAPHY_TEXT_DECORATION_STYLE.explicit_bit) |
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_VERTICAL_ALIGN.explicit_bit) |
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_USER_SELECT.explicit_bit) |
       (uint32_t{1} << NV_TABLE_TYPOGRAPHY_FONT_VARIATIONS.explicit_bit) |
@@ -168,7 +171,8 @@ inline void apply_typography_row(TextStyle& s, const RowRef& r, const SceneReade
   const NvTextRun& r = para.runs[0];
   return r.color != style.color || (r.run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u || (r.background >> 24u) != 0u ||
          r.font_family != style.font_family_res || r.font_variations != style.font_variations ||
-         r.font_features != style.font_features || r.baseline_shift != 0.0f || r.font_size != style.font_size;
+         r.font_features != style.font_features || r.baseline_shift != 0.0f || r.font_size != style.font_size ||
+         r.text_decoration != style.text_decoration || r.text_decoration_style != style.text_decoration_style;
 }
 
 /// Zero-allocation lookup of the nearest inherited `nv.typography.color` along `idx`'s ancestors.

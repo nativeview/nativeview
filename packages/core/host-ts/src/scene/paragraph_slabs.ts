@@ -50,6 +50,7 @@ export interface TextRun {
   readonly fontStyle: number;
   readonly textDecoration: number;
   readonly runFlags: number;
+  readonly textDecorationStyle: number;
   readonly fontVariations: number;
   /** `nv.res.font_features` resource id (`0` = normal). */
   readonly fontFeatures: number;
@@ -99,6 +100,7 @@ export function decodeParagraphRuns(paraRuns: DataView, runOff: number, runLen: 
       fontStyle: paraRuns.getUint8(at + RUN.fontStyle),
       textDecoration: paraRuns.getUint8(at + RUN.textDecoration),
       runFlags: paraRuns.getUint8(at + RUN.runFlags),
+      textDecorationStyle: paraRuns.getUint8(at + RUN.textDecorationStyle),
       fontVariations: paraRuns.getUint32(at + RUN.fontVariations, true),
       fontFeatures: paraRuns.getUint32(at + RUN.fontFeatures, true),
       baselineShift: paraRuns.getFloat32(at + RUN.baselineShift, true),

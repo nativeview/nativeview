@@ -66,7 +66,8 @@ typedef struct NvTestTextRun {
   uint8_t font_style;
   uint8_t text_decoration;
   uint8_t run_flags;
-  uint16_t _reserved;
+  uint8_t text_decoration_style;
+  uint8_t _reserved;
   uint32_t font_variations;
   uint16_t font_var_off;
   uint16_t font_var_len;

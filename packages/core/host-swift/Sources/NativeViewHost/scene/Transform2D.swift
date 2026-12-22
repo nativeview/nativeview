@@ -152,6 +152,31 @@ public struct NvMat4: Equatable, Sendable {
     }
 }
 
+/// Reduces `deg` modulo `180°` into `(-90°, 90°]` and clamps to `[-89.9, 89.9]`.
+public func nvSafeSkewDeg(_ deg: Float) -> Float {
+    guard deg.isFinite, abs(deg) > 1e-6 else { return 0 }
+    var r = deg.truncatingRemainder(dividingBy: 180)
+    if r > 90 { r -= 180 } else if r < -90 { r += 180 }
+    let c = min(max(r, -89.9), 89.9)
+    return abs(c) <= 1e-6 ? 0 : c
+}
+
+/// Evaluates `tan(nvSafeSkewDeg(deg))` in radians, guaranteed strictly finite.
+public func nvSafeSkewTan(_ deg: Float) -> Float {
+    let d = nvSafeSkewDeg(deg)
+    return d == 0 ? 0 : tan(d * (Float.pi / 180))
+}
+
+public extension NvMat4 {
+    static func skewX(_ deg: Float) -> NvMat4 {
+        NvMat4(1, 0, 0, 0, nvSafeSkewTan(deg), 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
+    }
+
+    static func skewY(_ deg: Float) -> NvMat4 {
+        NvMat4(1, nvSafeSkewTan(deg), 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
+    }
+}
+
 /// One node's sealed `nv.transform` row (identity when the node has none).
 public struct NvTransform2D: Equatable, Hashable, Sendable {
     public var translateX: Float = 0, translateY: Float = 0
@@ -164,6 +189,7 @@ public struct NvTransform2D: Equatable, Hashable, Sendable {
     public var perspectiveOriginX: Float = 0.5, perspectiveOriginY: Float = 0.5
     public var transformStyle: NvTransformStyle = .flat
     public var backfaceVisibility: NvBackfaceVisibility = .visible
+    public var skewX: Float = 0, skewY: Float = 0
 
     public static let identity = NvTransform2D()
 
@@ -172,7 +198,8 @@ public struct NvTransform2D: Equatable, Hashable, Sendable {
         rotateDeg: Float = 0, originX: Float = 0.5, originY: Float = 0.5,
         rotateX: Float = 0, rotateY: Float = 0, translateZ: Float = 0,
         perspective: Float = 0, perspectiveOriginX: Float = 0.5, perspectiveOriginY: Float = 0.5,
-        transformStyle: NvTransformStyle = .flat, backfaceVisibility: NvBackfaceVisibility = .visible
+        transformStyle: NvTransformStyle = .flat, backfaceVisibility: NvBackfaceVisibility = .visible,
+        skewX: Float = 0, skewY: Float = 0
     ) {
         func fin(_ v: Float, _ fallback: Float) -> Float { v.isFinite ? v : fallback }
         self.translateX = fin(translateX, 0)
@@ -191,6 +218,8 @@ public struct NvTransform2D: Equatable, Hashable, Sendable {
         self.perspectiveOriginY = min(max(fin(perspectiveOriginY, 0.5), 0), 1)
         self.transformStyle = transformStyle
         self.backfaceVisibility = backfaceVisibility
+        self.skewX = fin(skewX, 0)
+        self.skewY = fin(skewY, 0)
     }
 
     /// Reads row `r` of the published `nv.transform` table, sealing non-finite values and
@@ -209,7 +238,8 @@ public struct NvTransform2D: Equatable, Hashable, Sendable {
             perspective: table.f32(r, T.perspective) ?? 0,
             perspectiveOriginX: table.f32(r, T.perspectiveOriginX) ?? 0.5,
             perspectiveOriginY: table.f32(r, T.perspectiveOriginY) ?? 0.5,
-            transformStyle: style, backfaceVisibility: backface
+            transformStyle: style, backfaceVisibility: backface,
+            skewX: table.f32(r, T.skewX) ?? 0, skewY: table.f32(r, T.skewY) ?? 0
         )
     }
 
@@ -218,6 +248,7 @@ public struct NvTransform2D: Equatable, Hashable, Sendable {
         abs(translateX) > 1e-6 || abs(translateY) > 1e-6 || abs(translateZ) > 1e-6
             || abs(scaleX - 1) > 1e-6 || abs(scaleY - 1) > 1e-6
             || abs(rotateDeg) > 1e-6 || abs(rotateX) > 1e-6 || abs(rotateY) > 1e-6
+            || abs(nvSafeSkewDeg(skewX)) > 1e-6 || abs(nvSafeSkewDeg(skewY)) > 1e-6
     }
     public var has3D: Bool {
         abs(rotateX) > 1e-6 || abs(rotateY) > 1e-6 || abs(translateZ) > 1e-6
@@ -229,8 +260,9 @@ public struct NvTransform2D: Equatable, Hashable, Sendable {
 
     /// The 2D affine paint matrix for a `width` x `height` box whose top-left corner is `(x, y)`.
     public func matrix(x: Float = 0, y: Float = 0, width: Float, height: Float) -> NvAffine2D {
+        let kx = nvSafeSkewTan(skewX), ky = nvSafeSkewTan(skewY)
         if abs(translateX) <= 1e-6 && abs(translateY) <= 1e-6 && abs(scaleX - 1) <= 1e-6
-            && abs(scaleY - 1) <= 1e-6 && abs(rotateDeg) <= 1e-6 { return .identity }
+            && abs(scaleY - 1) <= 1e-6 && abs(rotateDeg) <= 1e-6 && kx == 0 && ky == 0 { return .identity }
         var sinR: Float = 0, cosR: Float = 1
         if abs(rotateDeg) > 1e-6 {
             let rad = rotateDeg * (Float.pi / 180)
@@ -238,7 +270,9 @@ public struct NvTransform2D: Equatable, Hashable, Sendable {
         }
         let w = width.isFinite ? max(width, 0) : 0, h = height.isFinite ? max(height, 0) : 0
         let rx = x.isFinite ? x : 0, ry = y.isFinite ? y : 0
-        let a = scaleX * cosR, b = scaleY * sinR, c = -scaleX * sinR, d = scaleY * cosR
+        let a0 = scaleX * cosR, b0 = scaleY * sinR, c0 = -scaleX * sinR, d0 = scaleY * cosR
+        let s00 = 1 + kx * ky
+        let a = a0 * s00 + c0 * ky, b = b0 * s00 + d0 * ky, c = a0 * kx + c0, d = b0 * kx + d0
         let ox = rx + originX * w, oy = ry + originY * h
         return NvAffine2D(a: a, b: b, c: c, d: d, tx: ox + translateX - (a * ox + c * oy), ty: oy + translateY - (b * ox + d * oy))
     }
@@ -259,6 +293,8 @@ public struct NvTransform2D: Equatable, Hashable, Sendable {
         if abs(rotateDeg) > 1e-6 { m = m * .rotateZ(rotateDeg) }
         if abs(rotateX) > 1e-6 { m = m * .rotateX(rotateX) }
         if abs(rotateY) > 1e-6 { m = m * .rotateY(rotateY) }
+        if abs(nvSafeSkewDeg(skewX)) > 1e-6 { m = m * .skewX(skewX) }
+        if abs(nvSafeSkewDeg(skewY)) > 1e-6 { m = m * .skewY(skewY) }
         return m * .translation(-ox, -oy)
     }
 

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:nativeview_host/nativeview_host.dart';
@@ -122,6 +123,26 @@ void runCoreResources(Check c) {
     c.eq(g.rx, 100.0, 'radial rx');
     c.eq(g.ry, 50.0, 'radial ry');
   }
+
+  final conic = NvBackgroundFillView.tryDecode(encodeConicBackgroundFill(0.25, 0.75, math.pi / 2, const [
+    (0.0, 0xFF0000FF),
+    (1.0, 0xFFFF0000),
+  ]));
+  c.that(conic != null && conic.kind == NvBackgroundFillKind.conic, 'background_fill conic decodes');
+  if (conic != null) {
+    final g = conic.conicGeometry(10, 20, 200, 100);
+    c.eq(g.cx, 60.0, 'conic cx');
+    c.eq(g.cy, 95.0, 'conic cy');
+    c.that((g.startAngleRad - math.pi / 2).abs() < 1e-5, 'conic startAngleRad');
+  }
+  c.that(
+    NvBackgroundFillView.tryDecode(encodeConicBackgroundFill(0.5, 0.5, 0.0, const [(0.0, 0xFFFFFFFF)])) == null,
+    'conic rejects < 2 stops',
+  );
+  c.that(
+    NvBackgroundFillView.tryDecode(encodeConicBackgroundFill(0.5, 0.5, 0.0, const [(0.8, 0xFF0000FF), (0.2, 0xFFFF0000)])) == null,
+    'conic rejects unsorted stops',
+  );
 
   // Malformed background_fill payloads rejected.
   final badTag = Uint8List(8);

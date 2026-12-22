@@ -148,7 +148,7 @@ final class NvGradientStopsView {
 
 enum NvColorSpace { srgb, displayP3, rec2020, linearSrgb, linearDisplayP3 }
 
-enum NvBackgroundFillKind { solid, linear, radial, wideSolid }
+enum NvBackgroundFillKind { solid, linear, radial, wideSolid, conic }
 
 /// Zero-copy view over a validated `nv.res.background_fill` payload.
 final class NvBackgroundFillView {
@@ -164,6 +164,7 @@ final class NvBackgroundFillView {
     this.centerX = 0.5,
     this.centerY = 0.5,
     this.radius = 1.0,
+    this.startAngleRad = 0.0,
     this.stops = const NvGradientStopsView._(null, 0, 0),
   });
 
@@ -171,7 +172,7 @@ final class NvBackgroundFillView {
   final int solidColor;
   final NvColorSpace wideSpace;
   final double wideR, wideG, wideB, wideA;
-  final double angleDeg, centerX, centerY, radius;
+  final double angleDeg, centerX, centerY, radius, startAngleRad;
   final NvGradientStopsView stops;
 
   static NvBackgroundFillView? tryDecode(Uint8List bytes) {
@@ -214,6 +215,28 @@ final class NvBackgroundFillView {
           wideB: b,
           wideA: a,
         );
+      case 4:
+        if (bytes.length < 20) return null;
+        final cx = d.getFloat32(4, Endian.little), cy = d.getFloat32(8, Endian.little);
+        final startRad = d.getFloat32(12, Endian.little);
+        final count = d.getUint32(16, Endian.little);
+        if (!cx.isFinite || !cy.isFinite || !startRad.isFinite ||
+            count < 2 || count > _maxItems || bytes.length != (5 + count * 2) * 4) {
+          return null;
+        }
+        var prev = 0.0;
+        for (var i = 0; i < count; i++) {
+          final o = d.getFloat32(20 + i * 8, Endian.little);
+          if (!o.isFinite || o < 0.0 || o > 1.0 || o < prev) return null;
+          prev = o;
+        }
+        return NvBackgroundFillView._(
+          kind: NvBackgroundFillKind.conic,
+          centerX: cx,
+          centerY: cy,
+          startAngleRad: startRad,
+          stops: NvGradientStopsView._(d, 20, count),
+        );
       default:
         return null;
     }
@@ -248,6 +271,33 @@ final class NvBackgroundFillView {
       ry: r * h * 0.5,
     );
   }
+
+  /// Pixel-space `(cx, cy, startAngleRad)` conic gradient geometry for box `(x, y, width, height)`.
+  ({double cx, double cy, double startAngleRad}) conicGeometry(double x, double y, double width, double height) {
+    final w = math.max(0.0, width), h = math.max(0.0, height);
+    return (
+      cx: x + (centerX.isFinite ? centerX : 0.5) * w,
+      cy: y + (centerY.isFinite ? centerY : 0.5) * h,
+      startAngleRad: startAngleRad.isFinite ? startAngleRad : 0.0,
+    );
+  }
+}
+
+Uint8List encodeConicBackgroundFill(
+    double centerX, double centerY, double startAngleRad, List<(double, int)> stops) {
+  final out = Uint8List((5 + stops.length * 2) * 4);
+  final d = ByteData.sublistView(out)
+    ..setUint32(0, 4, Endian.little)
+    ..setFloat32(4, centerX, Endian.little)
+    ..setFloat32(8, centerY, Endian.little)
+    ..setFloat32(12, startAngleRad, Endian.little)
+    ..setUint32(16, stops.length, Endian.little);
+  for (var i = 0; i < stops.length; i++) {
+    d
+      ..setFloat32(20 + i * 8, stops[i].$1, Endian.little)
+      ..setUint32(24 + i * 8, stops[i].$2 & 0xFFFFFFFF, Endian.little);
+  }
+  return out;
 }
 
 Uint8List encodeSolidBackgroundFill(int rgba) {

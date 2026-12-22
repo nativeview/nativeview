@@ -252,6 +252,20 @@ void test_wide_solid_background_fill() {
   const auto dec_hdr = decode_background_fill(encode_wide_solid_fill(hdr));
   CHECK(dec_hdr.has_value() && dec_hdr->wide_solid == hdr);
 
+  // Tag 4 Conic round-trip and strict ingress validation.
+  const BackgroundFill::GradientStop cstops[2] = {{0.0f, 0xFF0000FFu}, {1.0f, 0xFFFF0000u}};
+  const std::vector<uint8_t> conic_enc = encode_conic_fill(0.25f, 0.75f, 1.5707963f, cstops);
+  const auto conic_dec = decode_background_fill(conic_enc);
+  CHECK(conic_dec.has_value() && conic_dec->kind == BackgroundFill::Kind::Conic &&
+        std::fabs(conic_dec->center_x - 0.25f) < 1e-5f && std::fabs(conic_dec->center_y - 0.75f) < 1e-5f &&
+        conic_dec->stops.size() == 2u);
+  const BackgroundFill::GradientStop one_stop[1] = {{0.0f, 0xFFFFFFFFu}};
+  CHECK(!decode_background_fill(encode_conic_fill(0.5f, 0.5f, 0.0f, one_stop)).has_value());
+  const BackgroundFill::GradientStop unsorted[2] = {{0.8f, 0xFF0000FFu}, {0.2f, 0xFFFF0000u}};
+  CHECK(!decode_background_fill(encode_conic_fill(0.5f, 0.5f, 0.0f, unsorted)).has_value());
+  const BackgroundFill::GradientStop oor[2] = {{0.0f, 0xFF0000FFu}, {1.2f, 0xFFFF0000u}};
+  CHECK(!decode_background_fill(encode_conic_fill(0.5f, 0.5f, 0.0f, oor)).has_value());
+
   // Canonicalization of -0.0 on encode; strict rejection on raw wire decode.
   const auto canon_dec = decode_background_fill(encode_wide_solid_fill(WideColor{-0.0f, 0.0f, 0.0f, 1.0f, ColorSpace::Srgb}));
   CHECK(canon_dec.has_value() && std::bit_cast<uint32_t>(canon_dec->wide_solid.r) == 0u);

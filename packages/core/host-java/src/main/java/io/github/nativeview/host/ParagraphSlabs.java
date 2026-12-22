@@ -308,6 +308,10 @@ public final class ParagraphSlabs {
         return runs.get(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_DECORATION)) & 0xFF;
     }
 
+    public int runTextDecorationStyle(int runIndex) {
+        return runs.get(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_DECORATION_STYLE)) & 0xFF;
+    }
+
     public int runFlags(int runIndex) {
         return runs.get(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_RUN_FLAGS)) & 0xFF;
     }
