@@ -48,11 +48,10 @@ impl AppBrand {
         }
     }
 
-    /// Brand corner-radius scale before Dynamic Type (Docs: 6 / 8 / 12 / 16 for rows, controls,
-    /// cards, and sheets).
+    /// Brand corner-radius scale before Dynamic Type (Docs: 6px controls / 8px frames).
     pub const fn base_radius(self) -> Radius {
         match self {
-            Self::Docs => Radius { sm: 6.0, md: 8.0, lg: 12.0, xl: 16.0, full: 999.0 },
+            Self::Docs => Radius { sm: 6.0, md: 6.0, lg: 8.0, xl: 8.0, full: 999.0 },
             Self::Default | Self::Studio | Self::Editorial => Radius::DEFAULT,
         }
     }
@@ -396,7 +395,7 @@ impl Theme {
             } else {
                 with_alpha(n.step::<12>(), 0x73)
             },
-            elevation: if hc {
+            elevation: if hc || matches!(brand, AppBrand::Docs) {
                 Elevation::FLAT
             } else if dark {
                 Elevation::DARK

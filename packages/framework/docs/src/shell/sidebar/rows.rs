@@ -15,8 +15,8 @@ use crate::render::focusable_mod;
 use crate::shell::icons;
 use crate::state::{navigate_to, use_docs_state, DocsState};
 use crate::tokens::{
-    above_indicator, active_fill, count_badge, eyebrow, icon, quiet_row, sliding_fill, text,
-    row_radius, SIDEBAR_ACTIVE_LAYOUT_ID,
+    above_indicator, count_badge, eyebrow, icon, quiet_row, row_radius, sliding_fill, text,
+    SIDEBAR_ACTIVE_LAYOUT_ID,
 };
 
 /// Convert a normalized route into a deterministic `test_id` slug (e.g. `"/guides/intro"` ->
@@ -69,9 +69,15 @@ fn chevron(collapsed: impl Fn() -> bool + 'static) -> impl View {
 fn row_label(title: String, active: impl Fn() -> bool + 'static, heading: bool) -> impl View {
     Text(title).style(move || {
         let theme = use_theme();
-        let on = active() || heading;
-        let color = if on { theme.text.primary } else { theme.text.secondary };
-        let weight = if on { 500 } else { 400 };
+        let is_active = active();
+        let color = if is_active {
+            theme.text.link
+        } else if heading {
+            theme.text.primary
+        } else {
+            theme.text.secondary
+        };
+        let weight = if is_active || heading { 500 } else { 400 };
         above_indicator(text(theme.typography.ui.size, weight, color))
             .flex_grow(1.0)
             .min_width_px(0.0)
@@ -79,11 +85,13 @@ fn row_label(title: String, active: impl Fn() -> bool + 'static, heading: bool) 
 }
 
 fn row_badge(badge: Option<String>) -> Option<impl View> {
-    badge.map(|b| {
-        Node::new()
-            .style(above_indicator(TypedStyle::new()).flex_shrink(0.0))
-            .child(count_badge(b))
-    })
+    badge
+        .filter(|b| nativeview_mdx::is_allowed_badge(b))
+        .map(|b| {
+            Node::new()
+                .style(above_indicator(TypedStyle::new()).flex_shrink(0.0))
+                .child(count_badge(b))
+        })
 }
 
 fn active_highlight(is_active: LocalSignal<bool>) -> impl View {
@@ -91,7 +99,9 @@ fn active_highlight(is_active: LocalSignal<bool>) -> impl View {
         move || is_active.get(),
         || {
             sliding_fill(SIDEBAR_ACTIVE_LAYOUT_ID, |theme| {
-                TypedStyle::new().bg(active_fill(theme)).radius(row_radius(theme))
+                TypedStyle::new()
+                    .bg(theme.status.accent.subtle)
+                    .radius(row_radius(theme))
             })
         },
     )
@@ -309,7 +319,6 @@ pub(crate) fn SidebarGroupView(group: SidebarGroup, first: bool) -> impl View {
 
     let key = group.key;
     let items = group.items;
-    let count = items.len();
     let (k_exp, k_chev, k_press, k_vis) = (key.clone(), key.clone(), key.clone(), key.clone());
     AnyView::new(
         Node::new()
@@ -321,7 +330,7 @@ pub(crate) fn SidebarGroupView(group: SidebarGroup, first: bool) -> impl View {
                     .aria(
                         AriaProps::new()
                             .role(AriaRole::Button)
-                            .label(format!("{title} ({count})"))
+                            .label(title.clone())
                             .expanded(move || expanded(state.is_category_collapsed(&k_exp))),
                     )
                     .with(focusable_mod())

@@ -64,29 +64,10 @@ pub fn LiveDemoView(
                 .width_pct(100.0)
                 .flex_row()
                 .flex_wrap(FlexWrap::Wrap)
-                .justify_content(FlexJustify::SpaceBetween)
+                .justify_content(FlexJustify::FlexStart)
                 .align_items(FlexAlign::Center)
                 .gap(8.0)
-                .padding_xy(12.0, 8.0),
-        )
-        .child(
-            Node::new()
-                .style(
-                    TypedStyle::new()
-                        .flex_row()
-                        .flex_wrap(FlexWrap::Wrap)
-                        .flex_shrink(1.0)
-                        .min_width_px(0.0)
-                        .align_items(FlexAlign::Center)
-                        .gap(8.0),
-                )
-                .child(Text(display_title).style(move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .font_size(theme.typography.ui.size)
-                        .font_weight(700)
-                        .color(theme.text.primary)
-                })),
+                .padding_xy(12.0, 6.0),
         )
         .child(
             TabList::new()
@@ -95,11 +76,11 @@ pub fn LiveDemoView(
                 .children((
                     TabTrigger::new("preview")
                         .test_id(format!("docs-demo-tab-preview-{id}"))
-                        .nv_style(TypedStyle::new().padding_xy(9.0, 4.0))
+                        .nv_style(TypedStyle::new().padding_xy(10.0, 4.0))
                         .children(Text("Preview")),
                     TabTrigger::new("code")
                         .test_id(format!("docs-demo-tab-code-{id}"))
-                        .nv_style(TypedStyle::new().padding_xy(9.0, 4.0))
+                        .nv_style(TypedStyle::new().padding_xy(10.0, 4.0))
                         .children(Text("Code")),
                 )),
         );
@@ -108,14 +89,19 @@ pub fn LiveDemoView(
         .test_id(format!("docs-demo-preview-{id}"))
         .nv_style(move || {
             let theme = use_theme();
+            let canvas = if theme.is_dark() {
+                theme.surface.canvas
+            } else {
+                theme.surface.subtle
+            };
             Some(
                 TypedStyle::new()
                     .width_pct(100.0)
                     .min_width_px(0.0)
                     .min_height_px(min_height as f32)
                     .flex_col()
-                    .padding(16.0)
-                    .bg(theme.surface.canvas)
+                    .padding(20.0)
+                    .bg(canvas)
                     .border(0.0, ColorRgba::TRANSPARENT)
                     .radius(0.0),
             )
@@ -160,7 +146,6 @@ pub fn LiveDemoView(
                 format!("demo-code-{id_for_code}"),
             )
             .lang(Some(source_lang.clone()))
-            .title(Some(format!("{id_for_code}.rs")))
             .show_line_numbers(true)
         });
 

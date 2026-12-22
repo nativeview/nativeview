@@ -18,8 +18,10 @@ pub const SIDEBAR_WIDTH: f32 = 272.0;
 pub const DRAWER_WIDTH: f32 = 300.0;
 /// Right "On this page" rail width.
 pub const TOC_WIDTH: f32 = 232.0;
-/// Reading column maximum width.
-pub const ARTICLE_MAX_WIDTH: f32 = 780.0;
+/// Reading column maximum width (prose, headings, lists, code blocks).
+pub const ARTICLE_MAX_WIDTH: f32 = 720.0;
+/// Maximum width for wide blocks (interactive demos and tables).
+pub const WIDE_BLOCK_MAX_WIDTH: f32 = 840.0;
 /// Viewport width from which the sidebar and section tabs render inline.
 pub const DESKTOP_MIN_PX: u16 = 960;
 /// Viewport width from which the right table of contents renders.
@@ -166,18 +168,14 @@ pub fn control(theme: &Theme, bg: ColorRgba) -> TypedStyle {
         .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(2.0))
 }
 
-/// A layered card: elevated surface, hairline border, [`card_radius`], and the look's raised
-/// shadow. Static content; see [`card_link`] for the interactive form.
+/// A flat card: elevated surface, 1px hairline border, [`card_radius`], and no drop shadow.
+/// Static content; see [`card_link`] for the interactive form.
 pub fn card(theme: &Theme) -> TypedStyle {
-    let st = TypedStyle::new()
+    TypedStyle::new()
         .flex_col()
         .radius(card_radius(theme))
         .bg(surface::elevated(theme))
-        .border(1.0, theme.border.default);
-    match theme.elevation.raised {
-        Some(shadow) => st.box_shadows([shadow]),
-        None => st,
-    }
+        .border(1.0, theme.border.default)
 }
 
 /// An interactive [`card`] (prev/next, zoom tiles) with hover tint + border lift,

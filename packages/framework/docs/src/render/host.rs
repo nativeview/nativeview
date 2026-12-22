@@ -98,6 +98,10 @@ impl MarkdownHost for DocsMarkdownHost {
         "docs"
     }
 
+    fn bold_weight(&self) -> u16 {
+        600
+    }
+
     fn inline_code_revision(&self) -> u64 {
         self.state.signals.api_index_rev().get()
     }

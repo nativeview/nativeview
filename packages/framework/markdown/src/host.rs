@@ -99,6 +99,11 @@ pub trait MarkdownHost: 'static {
         DEFAULT_TEST_ID_PREFIX
     }
 
+    /// Font weight used for bold runs and headings (`700` by default; docs hosts use `600`).
+    fn bold_weight(&self) -> u16 {
+        700
+    }
+
     /// Resolves a raw Markdown link URL into an emitted href, hard-nav flag, and optional test id.
     fn resolve_link(&self, raw_href: &str) -> ResolvedMarkdownLink {
         ResolvedMarkdownLink::external(raw_href.to_owned())
@@ -224,6 +229,12 @@ impl MarkdownHostContext {
     #[inline]
     pub fn inline_code_revision(&self) -> u64 {
         self.inner.inline_code_revision()
+    }
+
+    /// Font weight used for bold runs and headings (`700` by default).
+    #[inline]
+    pub fn bold_weight(&self) -> u16 {
+        self.inner.bold_weight()
     }
 
     /// Resolves a raw Markdown link URL.

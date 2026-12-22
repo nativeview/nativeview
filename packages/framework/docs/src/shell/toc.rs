@@ -50,13 +50,13 @@ fn collect_visible_toc_headings(
     for block in blocks {
         match block {
             Block::Heading {
-                level: level @ (2 | 3),
+                level: 2,
                 id,
                 text,
                 line,
                 ..
             } => out.push(TocHeading {
-                level: *level,
+                level: 2,
                 id: id.clone(),
                 text: text.clone(),
                 line: *line,
@@ -101,7 +101,7 @@ fn collect_visible_toc_headings(
 
 /// One heading link sitting on the track; `close` collapses the mobile disclosure on press.
 fn toc_item(state: DocsState, heading: TocHeading, tid_prefix: &str, close: Option<Signal<bool>>) -> AnyView {
-    let indent = if heading.level == 3 { 24.0 } else { 12.0 };
+    let indent = 12.0;
     let id = heading.id.clone();
     let is_active = move || state.active_anchor().as_deref() == Some(id.as_str());
     let (a_aria, a_data, a_style, a_text) = (is_active.clone(), is_active.clone(), is_active.clone(), is_active.clone());
@@ -156,7 +156,7 @@ fn toc_item(state: DocsState, heading: TocHeading, tid_prefix: &str, close: Opti
                     .padding_right(4.0)
                     .padding_y(5.0)
                     .cursor(CursorKind::Pointer)
-                    .color(if on { theme.text.primary } else { rest })
+                    .color(if on { theme.text.link } else { rest })
                     .transition_colors()
                     .duration_ms(crate::tokens::press_ms(&theme))
                     .on_hover_with(|p| p.color(hover))

@@ -130,7 +130,7 @@ pub fn BlocksView(
             TypedStyle::new()
                 .width_pct(100.0)
                 .flex_col()
-                .gap(use_theme().scaled_control_px(14.0))
+                .gap(use_theme().scaled_control_px(16.0))
         })
         .child(progressive)
 }
@@ -273,7 +273,6 @@ fn heading_view(
     let is_toc_heading = clamped == 2 || clamped == 3;
     let anchor_view =
         is_toc_heading.then(|| heading_anchor(&id, &heading_text, prefix, host.clone()));
-    let sep_view = (clamped == 2).then(Separator::new);
     let class = if clamped <= 2 {
         prose.class(|s| &s.major_heading)
     } else {
@@ -324,10 +323,7 @@ fn heading_view(
                                         let sz = match clamped {
                                             1 => theme.typography.display_sm.size,
                                             2 => theme.typography.heading.size,
-                                            3 => theme.typography.title.size,
-                                            4 => theme.typography.docs_body.size,
-                                            5 => theme.typography.body.size,
-                                            _ => theme.typography.ui.size,
+                                            _ => theme.typography.docs_body.size,
                                         };
                                         sz.round() as u32
                                     })
@@ -335,7 +331,6 @@ fn heading_view(
                             ),
                     )
                     .child(anchor_view),
-            )
-            .child(sep_view),
+            ),
     )
 }

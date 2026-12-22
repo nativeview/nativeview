@@ -169,8 +169,8 @@ pub fn HighlightedCodeView(
                 let theme = use_theme();
                 TypedStyle::new()
                     .font_size(theme.typography.caption.size)
-                    .font_weight(600)
-                    .color(theme.status.info.text)
+                    .font_weight(500)
+                    .color(theme.text.secondary)
             }))
     });
 

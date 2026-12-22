@@ -709,13 +709,17 @@ fn sidebar_folder_chevron_toggles_and_theme_and_tabs_support_arrow_keys() {
     let panel_after = h.find_prefix("docs-tab-panel-");
     assert!(h.collect_text(panel_after).contains("ctest --test-dir cxx/build"));
 
-    // Mobile ToC disclosure renders with headings and jumps + collapses on press.
+    // Mobile ToC disclosure renders H2 headings only and jumps + collapses on press.
     h.press("docs-toc-mobile-summary");
-    let mob_link = h.find("docs-toc-mobile-binary-pipeline");
+    assert!(
+        h.maybe_find("docs-toc-mobile-binary-pipeline").is_none(),
+        "On this page ToC must show H2 headings only (omitting H3)"
+    );
+    let mob_link = h.find("docs-toc-mobile-architecture-overview");
     h.press_id(mob_link);
     assert_eq!(
         h.raw_str(h.find("docs-root"), "data-anchor").as_deref(),
-        Some("binary-pipeline")
+        Some("architecture-overview")
     );
 }
 

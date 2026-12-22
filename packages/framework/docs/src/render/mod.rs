@@ -49,7 +49,9 @@ use crate::primitives::{
 };
 use crate::shell::{icons, Breadcrumbs};
 use crate::state::{use_docs_state, DocsState};
-use crate::tokens::{icon, icon_group_hover, quiet_row, text, COMPACT_MAX_PX};
+use crate::tokens::{
+    icon, icon_group_hover, quiet_row, text, ARTICLE_MAX_WIDTH, COMPACT_MAX_PX,
+};
 
 /// `copied_code_key` of the article's Copy .md action.
 const COPY_MARKDOWN_KEY: &str = "docs-copy-markdown";
@@ -193,7 +195,11 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
         _ => page.blocks.clone(),
     };
 
-    let page_badge = page.frontmatter.badge.clone();
+    let page_badge = page
+        .frontmatter
+        .badge
+        .clone()
+        .filter(|b| nativeview_mdx::is_allowed_badge(b));
     let page_tags = page.frontmatter.tags.clone();
     let page_title = page.title.clone();
     let page_description = page.description.clone();
@@ -246,12 +252,12 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
         .style(TypedStyle::new().min_width_px(0.0).flex_shrink(1.0))
         .child(Text(page_title.clone()).style(move || {
             let theme = use_theme();
-            text(theme.typography.display_sm.size + 4.0, 700, theme.text.primary)
-                .line_height_ratio(1.15)
-                .letter_spacing(-0.6)
+            text(theme.typography.display_sm.size, 600, theme.text.primary)
+                .line_height_ratio(1.2)
+                .letter_spacing(-0.4)
                 .at(
                     MediaQuery::max_width(COMPACT_MAX_PX),
-                    RowPatch::new().font_size(theme.typography.display_sm.size),
+                    RowPatch::new().font_size(theme.typography.heading.size),
                 )
         }));
     let title = match &module {
@@ -288,11 +294,18 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
         .with(html_data_attrs_with(move || {
             vec![("route".to_owned(), public_route.to_string())]
         }))
-        .style(TypedStyle::new().width_pct(100.0).flex_col().gap(18.0))
+        .style(TypedStyle::new().width_pct(100.0).flex_col().gap(24.0))
         .child(
             Node::new()
                 .test_id("docs-article-header")
-                .style(TypedStyle::new().width_pct(100.0).flex_col().gap(12.0).padding_bottom(8.0))
+                .style(
+                    TypedStyle::new()
+                        .width_pct(100.0)
+                        .max_width_px(ARTICLE_MAX_WIDTH)
+                        .flex_col()
+                        .gap(12.0)
+                        .padding_bottom(8.0),
+                )
                 .child(Breadcrumbs::new())
                 .child(
                     Node::new()

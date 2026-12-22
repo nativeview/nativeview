@@ -10,7 +10,7 @@ mod stage_host;
 pub mod toc;
 pub mod workbench;
 
-use crate::tokens::{surface, ARTICLE_MAX_WIDTH, DESKTOP_MIN_PX};
+use crate::tokens::{surface, ARTICLE_MAX_WIDTH, DESKTOP_MIN_PX, WIDE_BLOCK_MAX_WIDTH};
 
 pub use footer::{Breadcrumbs, PageFooter};
 pub use navbar::DocsNavbar;
@@ -28,7 +28,8 @@ use nativeview_reactive::{
     create_child_scope, create_effect_with_payload_in_scope, current_scope_id, dump_scope_subtree,
     in_scope, on_activate_in_scope, untrack, with_scope_snapshot, ScopeId, Signal,
 };
-use nativeview_style::TypedStyle;
+use nativeview_markdown::recipes::{MarkdownRecipeTheme, MarkdownThemeProvider};
+use nativeview_style::{TypedStyle, tw};
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, Scroll};
 use nativeview_tables::{RowPatch, StylePatchExt};
@@ -270,7 +271,7 @@ fn DocsShellRoot() -> impl View {
         let max_w = if is_wide_hub_page() {
             1180.0
         } else {
-            ARTICLE_MAX_WIDTH + 96.0
+            WIDE_BLOCK_MAX_WIDTH + 80.0
         };
         let style = TypedStyle::new()
             .width_pct(100.0)
@@ -440,7 +441,7 @@ fn DocsShellRoot() -> impl View {
                                                     RowPatch::new()
                                                         .bg(surface::elevated(&theme))
                                                         .border(1.0, inset_border)
-                                                        .radius(12.0),
+                                                        .radius(8.0),
                                                 )
                                         })
                                         .child(
@@ -508,6 +509,35 @@ fn DocsShellRoot() -> impl View {
         .child(SearchModal::new())
 }
 
+/// Docs-specific Markdown slot recipe overrides: keeps prose at the 720px reading column while
+/// letting tables and live demos extend to 840px, with borderless inline code and 48px section gap.
+fn docs_markdown_recipe_theme() -> MarkdownRecipeTheme {
+    MarkdownRecipeTheme::default()
+        .extend_prose(|props, slots| {
+            let measure = tw!("max-w-[720px]");
+            slots.paragraph = core::mem::take(&mut slots.paragraph).merge(measure.clone());
+            let heading_pad = if props.major_heading {
+                tw!("pt-8 pb-0")
+            } else {
+                tw!("pt-4 pb-0")
+            };
+            slots.heading = core::mem::take(&mut slots.heading)
+                .merge(measure.clone())
+                .merge(heading_pad);
+            slots.list = core::mem::take(&mut slots.list).merge(measure.clone());
+            slots.blockquote = core::mem::take(&mut slots.blockquote).merge(measure.clone());
+            slots.thematic_break = core::mem::take(&mut slots.thematic_break).merge(measure);
+            slots.inline_code =
+                core::mem::take(&mut slots.inline_code).merge(tw!("border-0 rounded-[4px]"));
+        })
+        .extend_code_block(|_, slots| {
+            slots.root = core::mem::take(&mut slots.root).merge(tw!("max-w-[720px] rounded-lg"));
+        })
+        .extend_callout(|_, slots| {
+            slots.root = core::mem::take(&mut slots.root).merge(tw!("max-w-[720px] rounded-lg"));
+        })
+}
+
 /// Full 3-column responsive Fumadocs × Linear shell wrapping the active compiled page.
 #[component]
 pub fn DocsShell() -> impl View {
@@ -543,12 +573,16 @@ pub fn DocsShell() -> impl View {
                 ThemeProvider::new()
                     .theme(move || state.theme())
                     .children(
-                        DocsMarkdownHostProvider::new(state).children(
-                            ShortcutProvider::new().children((
-                                DocsGlobalShortcuts::new(),
-                                DocsShellRoot::new(),
-                            )),
-                        ),
+                        MarkdownThemeProvider::new()
+                            .theme(docs_markdown_recipe_theme())
+                            .children(
+                                DocsMarkdownHostProvider::new(state).children(
+                                    ShortcutProvider::new().children((
+                                        DocsGlobalShortcuts::new(),
+                                        DocsShellRoot::new(),
+                                    )),
+                                ),
+                            ),
                     ),
             ))
             .build(),

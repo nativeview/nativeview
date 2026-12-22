@@ -240,7 +240,7 @@ impl Typography {
         label: TypeStyle::sans(12.0, 1.35, 500, 0.0),
         ui: TypeStyle::sans(13.0, 1.45, 400, 0.0),
         body: TypeStyle::sans(15.0, 1.55, 400, 0.0),
-        docs_body: TypeStyle::sans(16.0, 1.65, 400, 0.0),
+        docs_body: TypeStyle::sans(16.0, 1.6, 400, 0.0),
         serif_body: TypeStyle::serif(16.0, 1.72, 400, 0.0),
         title: TypeStyle::sans(18.0, 1.35, 600, -0.01),
         heading: TypeStyle::sans(24.0, 1.25, 600, -0.015),

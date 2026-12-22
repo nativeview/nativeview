@@ -45,7 +45,7 @@ recipe! {
             list: "flex flex-col w-full gap-2 pl-6 pr-1",
             list_item: "flex flex-row w-full items-start gap-2.5",
             list_marker: "font-semibold",
-            inline_code: "px-1 py-[1px] rounded-sm bg-subtle border border-border",
+            inline_code: "px-1.5 py-[1px] rounded-[4px] bg-subtle border-0",
             link: "rounded-[3px] underline",
             thematic_break: "w-full my-1.5",
             image: "max-w-full rounded-lg border border-border",
@@ -86,7 +86,7 @@ recipe! {
             line_number,
         },
         base: {
-            root: "relative flex flex-col w-full min-w-0 overflow-hidden rounded-[10px] border border-border bg-sunken",
+            root: "relative flex flex-col w-full min-w-0 overflow-hidden rounded-lg border border-border bg-sunken",
             header: "flex flex-row w-full items-center justify-between px-3 py-2 bg-surface",
             title: "font-semibold text-foreground",
             lang_badge: "px-1.5 py-[2px] rounded-sm bg-subtle border border-border",
@@ -130,11 +130,11 @@ recipe! {
             body,
         },
         base: {
-            root: "flex flex-row w-full gap-3 p-3.5 rounded-[10px] border",
+            root: "flex flex-row w-full gap-3 p-3.5 rounded-lg border",
             accent: "w-[3px] shrink-0 rounded-[2px]",
             header: "flex flex-row items-center gap-2",
             icon_badge: "px-1.5 py-[1px] rounded-sm border",
-            title: "font-bold",
+            title: "font-semibold",
             body: "flex flex-col flex-1 min-w-0 gap-2",
         },
         variants: {

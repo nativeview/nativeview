@@ -59,7 +59,11 @@ fn section_tab(state: DocsState, sec: DocsNavSection) -> AnyView {
                 };
                 above_indicator(text(theme.typography.ui.size, 500, color))
             }))
-            .child(sec.badge.map(|b| Node::new().style(above_indicator(TypedStyle::new())).child(count_badge(b)))),
+            .child(
+                sec.badge
+                    .filter(|b| nativeview_mdx::is_allowed_badge(b))
+                    .map(|b| Node::new().style(above_indicator(TypedStyle::new())).child(count_badge(b))),
+            ),
     )
 }
 
@@ -285,7 +289,7 @@ pub fn DocsNavbar() -> impl View {
                 })
                 .child(Text(brand_mark).style(move || {
                     let theme = use_theme();
-                    text(theme.typography.caption.size, 700, surface::reading(&theme))
+                    text(theme.typography.caption.size, 600, surface::reading(&theme))
                 })),
         )
         .child(Text(site_title.clone()).test_id("docs-brand-title").show_on(MediaQuery::min_width(DESKTOP_MIN_PX)).style(move || {

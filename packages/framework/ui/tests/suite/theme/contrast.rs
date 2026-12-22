@@ -462,7 +462,7 @@ fn layout_tokens_are_consistent() {
     assert_eq!(Breakpoint::from_width(1024.0), Breakpoint::Expanded);
     assert_eq!(Breakpoint::Expanded.min_width(), 1024.0);
     let ty = Theme::LIGHT.typography;
-    assert_eq!((ty.docs_body.size, ty.docs_body.line_height), (16.0, 1.65));
+    assert_eq!((ty.docs_body.size, ty.docs_body.line_height), (16.0, 1.6));
     assert_eq!((ty.ui.size, ty.label.size), (13.0, 12.0));
     assert_eq!([ty.display_lg.size, ty.display_md.size, ty.display_sm.size], [48.0, 36.0, 28.0]);
     assert!(ty.display_lg.tracking < 0.0);

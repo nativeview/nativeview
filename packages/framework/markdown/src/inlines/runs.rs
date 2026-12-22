@@ -50,6 +50,7 @@ pub(super) struct ResolvedRunTheme {
     pub(super) theme: Theme,
     pub(super) font_size: u32,
     pub(super) base_weight: u16,
+    pub(super) strong_weight: u16,
     pub(super) color_override: Option<ColorRgba>,
     pub(super) inline_code_slot: Option<TypedStyle>,
     pub(super) link_slot: Option<TypedStyle>,
@@ -65,7 +66,7 @@ impl ResolvedRunTheme {
             fs
         };
         let weight = if st.strong {
-            700
+            self.strong_weight
         } else if st.link {
             self.base_weight.max(500)
         } else {
