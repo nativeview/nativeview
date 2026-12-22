@@ -85,27 +85,25 @@ impl NodeStyleFlags {
                         | RuleSummaryMask::AFFECTS_BOX
                         | RuleSummaryMask::AFFECTS_TRANSFORM,
                 );
-            let has_state = sm.has_any_state_dep();
             flags.set(Self::RESPONSIVE, has_env_rule);
             flags.set(Self::HAS_CONTAINER_QUERY, sm.contains(RuleSummaryMask::HAS_CONTAINER));
             flags.set(Self::LAYOUT_RULES, box_node && has_layout_rule);
             flags.set(
                 Self::HAS_STATE_LAYOUT,
                 box_node
-                    && has_state
                     && sm.intersects(
-                        RuleSummaryMask::AFFECTS_LAYOUT
-                            | RuleSummaryMask::AFFECTS_BOX
-                            | RuleSummaryMask::AFFECTS_DIRECTION,
+                        RuleSummaryMask::HAS_STATE_LAYOUT
+                            | RuleSummaryMask::HAS_STATE_BOX
+                            | RuleSummaryMask::HAS_STATE_DIRECTION,
                     ),
             );
             flags.set(
                 Self::HAS_STATE_BOX,
-                box_node && has_state && sm.contains(RuleSummaryMask::AFFECTS_BOX),
+                box_node && sm.contains(RuleSummaryMask::HAS_STATE_BOX),
             );
             flags.set(
                 Self::HAS_STATE_TRANSFORM,
-                box_node && has_state && sm.contains(RuleSummaryMask::AFFECTS_TRANSFORM),
+                box_node && sm.contains(RuleSummaryMask::HAS_STATE_TRANSFORM),
             );
             flags.set(Self::ANCHORED, resp.has_anchor_target());
         }

@@ -17,7 +17,9 @@ use nativeview_store::{RowPatch, RowPatchView};
 use crate::container::ContainerQuery;
 use crate::interaction::InteractionState;
 use crate::media::MediaQuery;
-use crate::tables::{GridItem, GridLayout, Layout, Scroll, Transform, Typography, Visual};
+use crate::tables::{
+    GridItem, GridLayout, Interaction, Layout, Overlay, Scroll, Transform, Typography, Visual,
+};
 
 pub use codec::{StyleRules, StyleRulesIter, StyleRulesView};
 pub use predicate::{
@@ -125,9 +127,25 @@ define_bitflags! {
         /// At least one rule patch writes `Transform`.
         const AFFECTS_TRANSFORM   = 1 << 14;
         /// At least one rule patch writes `Layout::direction`.
-        const AFFECTS_DIRECTION   = 1 << 15;
+        const AFFECTS_DIRECTION    = 1 << 15;
         /// At least one rule patch writes `Visual`.
-        const AFFECTS_VISUAL      = 1 << 16;
+        const AFFECTS_VISUAL       = 1 << 16;
+        /// At least one **state-predicated** rule patch affects box layout.
+        const HAS_STATE_LAYOUT     = 1 << 17;
+        /// At least one **state-predicated** rule patch writes `Layout::{display, position, container_type}`.
+        const HAS_STATE_BOX        = 1 << 18;
+        /// At least one **state-predicated** rule patch writes `Transform`.
+        const HAS_STATE_TRANSFORM  = 1 << 19;
+        /// At least one **state-predicated** rule patch affects scroll bounds/clipping.
+        const HAS_STATE_SCROLL     = 1 << 20;
+        /// At least one **state-predicated** rule patch affects stacking/compositor layers.
+        const HAS_STATE_STACKING   = 1 << 21;
+        /// At least one **state-predicated** rule patch writes `Layout::direction`.
+        const HAS_STATE_DIRECTION  = 1 << 22;
+        /// At least one **state-predicated** rule patch affects typography/inherited text styling.
+        const HAS_STATE_TYPOGRAPHY = 1 << 23;
+        /// At least one **state-predicated** rule patch affects scene facts (`display`, `direction`, `visibility`, `Overlay`, `Interaction`).
+        const HAS_STATE_FACTS      = 1 << 24;
     }
 }
 
@@ -257,41 +275,106 @@ pub(crate) fn compute_rule_summary(
     if patch.has_semantic_colors() {
         mask |= RuleSummaryMask::HAS_SEMANTIC_COLORS;
     }
-    if patch.has_table::<Visual>() {
-        mask |= RuleSummaryMask::AFFECTS_VISUAL;
-        if patch.get_prop(Visual::BORDER_WIDTH).is_some()
-            || patch.get_prop(Visual::OVERFLOW_X).is_some()
-            || patch.get_prop(Visual::OVERFLOW_Y).is_some()
-        {
-            mask |= RuleSummaryMask::AFFECTS_LAYOUT;
-        }
-    }
-    if patch.has_table::<Layout>() {
-        mask |= RuleSummaryMask::AFFECTS_LAYOUT;
-        if patch.get_prop(Layout::DISPLAY).is_some()
-            || patch.get_prop(Layout::POSITION).is_some()
-            || patch.get_prop(Layout::CONTAINER_TYPE).is_some()
-        {
-            mask |= RuleSummaryMask::AFFECTS_BOX;
-        }
-        if patch.get_prop(Layout::DIRECTION).is_some() {
-            mask |= RuleSummaryMask::AFFECTS_DIRECTION;
-        }
-    }
-    if patch.has_table::<GridLayout>()
+    let has_state = pred.has_state();
+    let patches_visual = patch.has_table::<Visual>();
+    let patches_overflow = patches_visual
+        && (patch.get_prop(Visual::OVERFLOW_X).is_some()
+            || patch.get_prop(Visual::OVERFLOW_Y).is_some());
+    let patches_border_width = patches_visual && patch.get_prop(Visual::BORDER_WIDTH).is_some();
+    let patches_visibility = patches_visual && patch.get_prop(Visual::VISIBILITY).is_some();
+    let patches_layout_table = patch.has_table::<Layout>();
+    let patches_display = patches_layout_table && patch.get_prop(Layout::DISPLAY).is_some();
+    let patches_direction = patches_layout_table && patch.get_prop(Layout::DIRECTION).is_some();
+    let patches_box = patches_display
+        || (patches_layout_table
+            && (patch.get_prop(Layout::POSITION).is_some()
+                || patch.get_prop(Layout::CONTAINER_TYPE).is_some()));
+    let patches_transform = patch.has_table::<Transform>();
+    let patches_overlay = patch.has_table::<Overlay>();
+    let patches_scroll_table = patch.has_table::<Scroll>();
+    let patches_interaction = patch.has_table::<Interaction>();
+    let patches_layout = patches_layout_table
+        || patch.has_table::<GridLayout>()
         || patch.has_table::<GridItem>()
-        || patch.has_table::<Scroll>()
-    {
+        || patches_scroll_table
+        || patches_transform
+        || patches_overflow
+        || patches_border_width;
+    let patches_typography = patch.has_table::<Typography>() || patches_visibility || patches_direction;
+
+    if patches_visual {
+        mask |= RuleSummaryMask::AFFECTS_VISUAL;
+    }
+    if patches_layout {
         mask |= RuleSummaryMask::AFFECTS_LAYOUT;
     }
-    if patch.has_table::<Transform>() {
-        mask |= RuleSummaryMask::AFFECTS_LAYOUT | RuleSummaryMask::AFFECTS_TRANSFORM;
+    if patches_box {
+        mask |= RuleSummaryMask::AFFECTS_BOX;
     }
-    if patch.has_table::<Typography>()
-        || patch.get_prop(Visual::VISIBILITY).is_some()
-        || patch.get_prop(Layout::DIRECTION).is_some()
-    {
+    if patches_direction {
+        mask |= RuleSummaryMask::AFFECTS_DIRECTION;
+    }
+    if patches_transform {
+        mask |= RuleSummaryMask::AFFECTS_TRANSFORM;
+    }
+    if patches_typography {
         mask |= RuleSummaryMask::AFFECTS_TYPOGRAPHY;
+    }
+    if has_state {
+        if patches_layout {
+            mask |= RuleSummaryMask::HAS_STATE_LAYOUT;
+        }
+        if patches_box {
+            mask |= RuleSummaryMask::HAS_STATE_BOX;
+        }
+        if patches_transform {
+            mask |= RuleSummaryMask::HAS_STATE_TRANSFORM;
+        }
+        if patches_direction {
+            mask |= RuleSummaryMask::HAS_STATE_DIRECTION;
+        }
+        if patches_typography {
+            mask |= RuleSummaryMask::HAS_STATE_TYPOGRAPHY;
+        }
+        if patches_overflow
+            || patches_display
+            || patches_direction
+            || patches_overlay
+            || (patches_scroll_table && patch.get_prop(Scroll::AXES).is_some())
+            || patches_border_width
+        {
+            mask |= RuleSummaryMask::HAS_STATE_SCROLL;
+        }
+        if patches_box
+            || patches_transform
+            || patches_overflow
+            || patches_visibility
+            || patches_overlay
+            || patches_scroll_table
+            || (patches_visual
+                && (patch.get_prop(Visual::Z_INDEX).is_some()
+                    || patch.get_prop(Visual::OPACITY).is_some()
+                    || patch.get_prop(Visual::ISOLATION).is_some()
+                    || patch.get_res_id(Visual::CLIP_PATH).is_some()
+                    || patch.get_res_id(Visual::BORDER_SHAPE).is_some()))
+            || (patches_interaction
+                && (patch.get_prop(Interaction::POINTER_EVENTS).is_some()
+                    || patch.get_prop(Interaction::CAPTURES_TEXT_KEYS).is_some()
+                    || patch.get_prop(Interaction::HIT_OUTSET_TOP).is_some()
+                    || patch.get_prop(Interaction::HIT_OUTSET_RIGHT).is_some()
+                    || patch.get_prop(Interaction::HIT_OUTSET_BOTTOM).is_some()
+                    || patch.get_prop(Interaction::HIT_OUTSET_LEFT).is_some()))
+        {
+            mask |= RuleSummaryMask::HAS_STATE_STACKING;
+        }
+        if patches_display
+            || patches_direction
+            || patches_visibility
+            || patches_overlay
+            || patches_interaction
+        {
+            mask |= RuleSummaryMask::HAS_STATE_FACTS;
+        }
     }
     const MOTION_KEY: Key64 = Key64::of("nv.motion");
     if patch.tables().any(|t| t.key() == MOTION_KEY) {

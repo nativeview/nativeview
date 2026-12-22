@@ -221,3 +221,133 @@ fn layer_rank_ordering_covers_all_axes_and_state_tiers() {
     let _ = ColorRgba::WHITE;
     let _ = Layout::DISPLAY;
 }
+
+#[test]
+fn wire_rejects_reserved_data_nv_keys_group_bits_in_targets_and_empty_media() {
+    crate::tables::register_core_tables();
+    // 1. Reserved `data-nv` / `data-nv-*` namespace rejected at ingress for both NodeSelectors and StyleRules.
+    for bad_key in ["nv", "nv-id", "nv-theme", "nv-overlay", "nv-anchor-name"] {
+        assert!(!is_valid_data_attr_key(bad_key), "must reject reserved key {bad_key}");
+        let mut out = Vec::new();
+        let bad_sel = NodeSelectors::new().with_data_attr(bad_key, "x");
+        assert!(!bad_sel.write_words(&mut out));
+        assert!(out.is_empty());
+
+        let mut p = RowPatch::new();
+        p.set(Visual::OPACITY, 0.5_f32);
+        let bad_rule = StyleRules::new(vec![StyleRule::new(
+            RulePredicate::default().with_attr(AttrMatch::equals(bad_key, "x")),
+            p,
+        )]);
+        assert!(!bad_rule.write_words(&mut out));
+        assert!(out.is_empty());
+    }
+    assert!(is_valid_data_attr_key("nvme"));
+    assert!(is_valid_data_attr_key("state"));
+
+    // 2. GROUP_MASK bits rejected inside `group.state`, `peer.state`, and `has_child.state`.
+    let mut patch = RowPatch::new();
+    patch.set(Visual::OPACITY, 0.5_f32);
+    let mut out = Vec::new();
+    for bad_pred in [
+        RulePredicate::default().with_group(TargetStateMatch::unnamed(InteractionState::GROUP_HOVER)),
+        RulePredicate::default().with_peer(TargetStateMatch::unnamed(InteractionState::GROUP_ACTIVE)),
+        RulePredicate::default().with_has_child(HasChildPredicate::state(InteractionState::GROUP_OPEN, true)),
+        // 3. Empty MediaQuery rejected under HDR_HAS_MEDIA.
+        RulePredicate::media(MediaQuery::EMPTY),
+    ] {
+        let rules = StyleRules::new(vec![StyleRule::new(bad_pred, patch.clone())]);
+        assert!(!rules.write_words(&mut out), "must reject invalid predicate {rules:?}");
+        assert!(out.is_empty(), "zero-reserve-on-invalid violated");
+    }
+
+    // Also verify forged wire words with HDR_HAS_MEDIA + MediaQuery::EMPTY fail `StyleRules::validate`.
+    let valid_rules = StyleRules::new(vec![StyleRule::media(MediaQuery::min_width(640), patch)]);
+    let mut words = Vec::new();
+    assert!(valid_rules.write_words(&mut words));
+    assert!(StyleRules::validate(&words));
+    // Word layout: [0]=count, [1]=summary_mask, [2]=hdr, [3]=mq.w0, [4]=mq.w1
+    words[3] = 0;
+    words[4] = 0;
+    assert!(!StyleRules::validate(&words), "forged empty MediaQuery must fail validation");
+}
+
+#[test]
+fn per_rule_state_summary_bits_isolate_media_layout_from_paint_only_hover() {
+    crate::tables::register_core_tables();
+    let mut p_w = RowPatch::new();
+    p_w.set(Layout::WIDTH, nativeview_store::Length::points(256.0));
+    let mut p_bg = RowPatch::new();
+    p_bg.set(Visual::BACKGROUND, nativeview_store::Rgba::rgb(37, 99, 235));
+    let rules = StyleRules::new(vec![
+        StyleRule::media(MediaQuery::min_width(768), p_w),
+        StyleRule::state(InteractionState::HOVER, p_bg),
+    ]);
+    let mut words = Vec::new();
+    assert!(rules.write_words(&mut words));
+    let view = StyleRulesView::from_slice(&words);
+    let sm = view.summary_mask();
+    assert!(sm.contains(RuleSummaryMask::HAS_MEDIA));
+    assert!(sm.contains(RuleSummaryMask::HAS_SELF_STATE));
+    assert!(sm.contains(RuleSummaryMask::AFFECTS_LAYOUT));
+    assert!(sm.contains(RuleSummaryMask::AFFECTS_VISUAL));
+    // Crucial: neither rule is BOTH state-predicated AND layout/box/transform/stacking/scroll!
+    assert!(!sm.contains(RuleSummaryMask::HAS_STATE_LAYOUT));
+    assert!(!sm.contains(RuleSummaryMask::HAS_STATE_BOX));
+    assert!(!sm.contains(RuleSummaryMask::HAS_STATE_TRANSFORM));
+    assert!(!sm.contains(RuleSummaryMask::HAS_STATE_STACKING));
+    assert!(!sm.contains(RuleSummaryMask::HAS_STATE_SCROLL));
+    assert!(!sm.contains(RuleSummaryMask::HAS_STATE_FACTS));
+}
+
+#[test]
+fn cascade_sub_order_normalizes_group_and_orders_compounds_above_subsets() {
+    let p_self_grp = RulePredicateView {
+        self_mask: InteractionState::GROUP_HOVER,
+        ..RulePredicateView::EMPTY
+    };
+    let p_rel_grp = RulePredicateView {
+        group: Some(TargetStateMatchView {
+            name_key: Key64(0),
+            name: None,
+            state: InteractionState::HOVER,
+        }),
+        ..RulePredicateView::EMPTY
+    };
+    assert_eq!(p_self_grp.layer_rank(), p_rel_grp.layer_rank());
+    assert_eq!(p_self_grp.cascade_sub_order(), p_rel_grp.cascade_sub_order());
+
+    let p_hover = RulePredicateView {
+        self_mask: InteractionState::HOVER,
+        ..RulePredicateView::EMPTY
+    };
+    let p_peer_hover = RulePredicateView {
+        self_mask: InteractionState::HOVER,
+        peer: Some(TargetStateMatchView {
+            name_key: Key64(0),
+            name: None,
+            state: InteractionState::CHECKED,
+        }),
+        ..RulePredicateView::EMPTY
+    };
+    let p_attr_hover = RulePredicateView {
+        self_mask: InteractionState::HOVER,
+        attr_count: 1,
+        ..RulePredicateView::EMPTY
+    };
+    let p_has_hover = RulePredicateView {
+        self_mask: InteractionState::HOVER,
+        has_child: Some(HasChildPredicateView {
+            state: InteractionState::DISABLED,
+            attr: None,
+            direct_only: true,
+        }),
+        ..RulePredicateView::EMPTY
+    };
+    assert_eq!(p_hover.layer_rank(), p_peer_hover.layer_rank());
+    assert_eq!(p_hover.layer_rank(), p_attr_hover.layer_rank());
+    assert_eq!(p_hover.layer_rank(), p_has_hover.layer_rank());
+    assert!(p_hover.cascade_sub_order() < p_peer_hover.cascade_sub_order());
+    assert!(p_peer_hover.cascade_sub_order() < p_attr_hover.cascade_sub_order());
+    assert!(p_attr_hover.cascade_sub_order() < p_has_hover.cascade_sub_order());
+}

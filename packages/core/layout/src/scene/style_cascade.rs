@@ -506,13 +506,13 @@ impl EffectiveBox {
     }
 
     #[inline]
-    fn base(store: &NodeStore, id: NodeId) -> Self {
+    pub(crate) fn base(store: &NodeStore, id: NodeId) -> Self {
         Self::from_layout(store, id, store.try_row::<Layout>(id), false)
     }
 
     /// Folds one cascaded patch (`tier == None` for state rules).
     #[inline]
-    fn apply(
+    pub(crate) fn apply(
         &mut self,
         store: &NodeStore,
         id: NodeId,

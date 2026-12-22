@@ -6,7 +6,7 @@ use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::interaction::{InteractionState, node_selectors_of};
 use nativeview_tables::rules::{AttrMatchView, HasChildPredicateView, TargetStateMatchView};
 use nativeview_tables::tables::{
-    Accessibility, AriaHasPopup, AriaTriState, Display, Interaction, Layout,
+    Accessibility, AriaHasPopup, AriaTriState, Display, Interaction,
 };
 
 /// Maximum descendant depth inspected by bounded `:has()` predicates (matches CSS shallow
@@ -196,7 +196,8 @@ fn node_matches_attr(store: &NodeStore, id: NodeId, attr: AttrMatchView<'_>) -> 
         .is_some_and(|sel| sel.matches_attr(attr.key_hash, attr.value.map(|(vh, _)| vh)))
 }
 
-/// Matches bounded `:has(...)` over direct children or descendants (0 heap allocations, stack cap 64).
+/// Matches bounded `:has(...)` over direct children (`depth = 1`) or descendants up to
+/// [`MAX_HAS_DEPTH`] (`depth <= 2`) with zero heap allocations and no silent node cap.
 #[inline]
 pub(crate) fn matches_has_child(
     store: &NodeStore,
@@ -227,38 +228,35 @@ pub(crate) fn matches_has_child(
             .any(|c| store.is_live(c) && matches_one(c));
     }
 
-    const CAP: usize = 64;
-    let mut stack = [NodeId::NULL; CAP];
-    let mut len = 0usize;
+    // Bounded to `MAX_HAS_DEPTH == 2` (direct children + grandchildren), matching invalidation.
+    const _: () = assert!(MAX_HAS_DEPTH == 2);
     for &c in store.children(id) {
-        if len < CAP {
-            stack[len] = c;
-            len += 1;
-        }
-    }
-    while len > 0 {
-        len -= 1;
-        let cur = stack[len];
-        if !store.is_live(cur) {
+        if !store.is_live(c) {
             continue;
         }
-        if matches_one(cur) {
+        if matches_one(c) {
             return true;
         }
-        for &c in store.children(cur) {
-            if len < CAP {
-                stack[len] = c;
-                len += 1;
+        for &gc in store.children(c) {
+            if store.is_live(gc) && matches_one(gc) {
+                return true;
             }
         }
     }
     false
 }
 
-/// Matches `NOT_FIRST_CHILD` (`divide-x` / `divide-y`): `true` when at least one earlier live
-/// non-`Display::None` sibling precedes `id` under its parent.
-#[inline]
-pub(crate) fn matches_not_first_child(store: &NodeStore, id: NodeId) -> bool {
+/// Matches `NOT_FIRST_CHILD` (`divide-x` / `divide-y`): `true` when at least one earlier live,
+/// effectively visible (not `Display::None`, not `show_on`-hidden, not closed `Overlay`, not
+/// hidden input) sibling precedes `id` under its parent.
+pub(crate) fn matches_not_first_child(
+    store: &NodeStore,
+    id: NodeId,
+    media: Option<&nativeview_tables::media::MediaEnv>,
+    container_scope: super::scope::ContainerScope,
+    container_records: Option<&super::scope::GenSlots<super::scope::ContainerRecord>>,
+    interaction: Option<&InteractionTracker>,
+) -> bool {
     let Some(parent) = store.parent(id).filter(|&p| p != id) else {
         return false;
     };
@@ -266,11 +264,32 @@ pub(crate) fn matches_not_first_child(store: &NodeStore, id: NodeId) -> bool {
         if sib == id {
             return false;
         }
-        if store.is_live(sib)
-            && store
-                .try_row::<Layout>(sib)
-                .is_none_or(|l| l.display() != Display::None)
+        if !store.is_live(sib) {
+            continue;
+        }
+        if media.is_some_and(|env| super::is_node_show_on_hidden(store, sib, env)) {
+            continue;
+        }
+        let mut eff = crate::scene::EffectiveBox::base(store, sib);
+        if eff.forced_hidden {
+            continue;
+        }
+        if nativeview_tables::interaction::style_rules_of(store, sib)
+            .is_some_and(|r| r.has_any(nativeview_tables::rules::RuleSummaryMask::AFFECTS_BOX))
         {
+            super::visit_node_style_rules_inner(
+                store,
+                sib,
+                media,
+                container_scope,
+                container_records,
+                interaction,
+                nativeview_tables::rules::RuleSummaryMask::AFFECTS_BOX,
+                false,
+                |tier, pv| eff.apply(store, sib, tier, pv),
+            );
+        }
+        if eff.display != Display::None {
             return true;
         }
     }

@@ -391,7 +391,7 @@ pub fn visit_state_style_rules_in_cascade<'a>(
         {
             continue;
         }
-        let key = (u64::from(p.layer_rank()) << 32) | u64::from(p.cascade_sub_order());
+        let key = p.cascade_sort_key();
         let item = (key, rv.patch);
         if let Some(ref mut vec) = overflow {
             vec.push(item);

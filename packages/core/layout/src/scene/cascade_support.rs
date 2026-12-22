@@ -1,5 +1,5 @@
-//! Supporting traits, snapshot records, transform helpers, and `StateRules` predicates for
-//! [`super::style_cascade::StyleCascade`].
+//! Supporting traits, snapshot records, transform helpers, and unified `StyleRules` predicates
+//! for [`super::style_cascade::StyleCascade`].
 
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{Length, NodeId, NodeStore, RowPatchView, Word};
@@ -141,28 +141,33 @@ pub(crate) fn transform_of_row(store: &NodeStore, id: NodeId) -> Option<Transfor
     (!tf.is_identity()).then_some(tf)
 }
 
-/// Returns `true` if any of `id`'s `StyleRules` patches `display`, `position`, or `container_type`
-/// (O(1) via `RuleSummaryMask::AFFECTS_BOX`).
+/// Returns `true` if any state-predicated rule in `id`'s `StyleRules` patches `display`,
+/// `position`, or `container_type` (O(1) via `RuleSummaryMask::HAS_STATE_BOX`).
 #[inline]
 pub fn state_rules_patch_box(store: &NodeStore, id: NodeId) -> bool {
-    style_rules_of(store, id).is_some_and(|r| r.has_any(RuleSummaryMask::AFFECTS_BOX))
+    style_rules_of(store, id).is_some_and(|r| r.has_any(RuleSummaryMask::HAS_STATE_BOX))
 }
 
-/// Returns `true` if any of `id`'s `StyleRules` patches `Layout::direction` (O(1)).
+/// Returns `true` if any state-predicated rule in `id`'s `StyleRules` patches `Layout::direction` (O(1)).
 #[inline]
 pub(crate) fn state_rules_patch_direction(store: &NodeStore, id: NodeId) -> bool {
-    style_rules_of(store, id).is_some_and(|r| r.has_any(RuleSummaryMask::AFFECTS_DIRECTION))
+    style_rules_of(store, id).is_some_and(|r| r.has_any(RuleSummaryMask::HAS_STATE_DIRECTION))
 }
 
-/// Whether any of `id`'s `StyleRules` touches layout or typography (O(1)).
+/// Whether any state-predicated rule in `id`'s `StyleRules` touches layout or typography (O(1)).
 #[inline]
 pub(crate) fn state_rules_touch_layout(store: &NodeStore, id: NodeId) -> bool {
     style_rules_of(store, id).is_some_and(|r| {
-        r.has_any(RuleSummaryMask::AFFECTS_LAYOUT | RuleSummaryMask::AFFECTS_TYPOGRAPHY)
+        r.has_any(
+            RuleSummaryMask::HAS_STATE_LAYOUT
+                | RuleSummaryMask::HAS_STATE_BOX
+                | RuleSummaryMask::HAS_STATE_DIRECTION
+                | RuleSummaryMask::HAS_STATE_TYPOGRAPHY,
+        )
     })
 }
 
-/// Subsystem impact flags for a node's `StyleRules`.
+/// Subsystem impact flags for a node's state-predicated `StyleRules`.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct StateRuleEffects {
     pub(crate) stacking: bool,
@@ -171,64 +176,17 @@ pub(crate) struct StateRuleEffects {
     pub(crate) box_kind: bool,
 }
 
-/// Classifies which subsystems a node's `StyleRules` can affect in one pass.
+/// Classifies which subsystems a node's state-predicated `StyleRules` can affect in O(1) via
+/// per-rule-conjunction `RuleSummaryMask::HAS_STATE_*` bits.
+#[inline]
 pub(crate) fn classify_state_rules(rules: StyleRulesView<'_>) -> StateRuleEffects {
-    use nativeview_tables::tables::{Interaction, Overlay, Scroll, Visual};
-    let mut fx = StateRuleEffects::default();
     let sm = rules.summary_mask();
-    if sm.contains(RuleSummaryMask::AFFECTS_BOX) {
-        fx.box_kind = true;
-        fx.stacking = true;
+    StateRuleEffects {
+        stacking: sm.contains(RuleSummaryMask::HAS_STATE_STACKING),
+        scroll: sm.contains(RuleSummaryMask::HAS_STATE_SCROLL),
+        facts: sm.contains(RuleSummaryMask::HAS_STATE_FACTS),
+        box_kind: sm.contains(RuleSummaryMask::HAS_STATE_BOX),
     }
-    if sm.contains(RuleSummaryMask::AFFECTS_TRANSFORM) {
-        fx.stacking = true;
-    }
-    for rv in rules.iter() {
-        let pv = rv.patch;
-        let patches_display = pv.get_prop(Layout::DISPLAY).is_some();
-        let patches_direction = pv.get_prop(Layout::DIRECTION).is_some();
-        let patches_overflow =
-            pv.get_prop(Visual::OVERFLOW_X).is_some() || pv.get_prop(Visual::OVERFLOW_Y).is_some();
-        let patches_visibility = pv.get_prop(Visual::VISIBILITY).is_some();
-        let patches_overlay = pv.has_table::<Overlay>();
-
-        if patches_overflow
-            || patches_visibility
-            || patches_overlay
-            || pv.get_prop(Visual::Z_INDEX).is_some()
-            || pv.get_prop(Visual::OPACITY).is_some()
-            || pv.get_prop(Visual::ISOLATION).is_some()
-            || pv.get_res_id(Visual::CLIP_PATH).is_some()
-            || pv.get_res_id(Visual::BORDER_SHAPE).is_some()
-            || pv.has_table::<Scroll>()
-            || pv.get_prop(Interaction::POINTER_EVENTS).is_some()
-            || pv.get_prop(Interaction::CAPTURES_TEXT_KEYS).is_some()
-            || pv.get_prop(Interaction::HIT_OUTSET_TOP).is_some()
-            || pv.get_prop(Interaction::HIT_OUTSET_RIGHT).is_some()
-            || pv.get_prop(Interaction::HIT_OUTSET_BOTTOM).is_some()
-            || pv.get_prop(Interaction::HIT_OUTSET_LEFT).is_some()
-        {
-            fx.stacking = true;
-        }
-        if patches_overflow
-            || patches_display
-            || patches_direction
-            || patches_overlay
-            || pv.get_prop(Scroll::AXES).is_some()
-            || pv.get_prop(Visual::BORDER_WIDTH).is_some()
-        {
-            fx.scroll = true;
-        }
-        if patches_display
-            || patches_direction
-            || patches_visibility
-            || patches_overlay
-            || pv.has_table::<Interaction>()
-        {
-            fx.facts = true;
-        }
-    }
-    fx
 }
 
 const INTERACTION_DIRTY_CAP: usize = 256;
@@ -441,26 +399,43 @@ impl<L: crate::StoreLayoutEngine> super::LaidOutScene<L> {
                 }
             }
             if is_node_group(store, id) {
+                let unnamed_live =
+                    store.try_row::<Interaction>(id).is_some_and(|i| i.is_group());
                 let own_name = node_selectors_of(store, id).and_then(|s| s.group_name_key());
-                self.layout_dfs_scratch.clear();
-                self.layout_dfs_scratch.extend_from_slice(store.children(id));
-                while let Some(nid) = self.layout_dfs_scratch.pop() {
-                    if !store.is_live(nid) {
-                        continue;
+                if unnamed_live {
+                    self.layout_dfs_scratch.clear();
+                    self.layout_dfs_scratch.extend_from_slice(store.children(id));
+                    while let Some(nid) = self.layout_dfs_scratch.pop() {
+                        if !store.is_live(nid) {
+                            continue;
+                        }
+                        if style_rules_of(store, nid)
+                            .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_GROUP))
+                        {
+                            self.focus_dfs_scratch.push(nid);
+                        }
+                        if !store.try_row::<Interaction>(nid).is_some_and(|i| i.is_group()) {
+                            self.layout_dfs_scratch.extend_from_slice(store.children(nid));
+                        }
                     }
-                    if style_rules_of(store, nid)
-                        .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_GROUP))
-                    {
-                        self.focus_dfs_scratch.push(nid);
-                    }
-                    let shadows = if let Some(key) = own_name {
-                        node_selectors_of(store, nid)
-                            .is_some_and(|s| s.group_name_key() == Some(key))
-                    } else {
-                        store.try_row::<Interaction>(nid).is_some_and(|i| i.is_group())
-                    };
-                    if !shadows {
-                        self.layout_dfs_scratch.extend_from_slice(store.children(nid));
+                }
+                if let Some(key) = own_name {
+                    self.layout_dfs_scratch.clear();
+                    self.layout_dfs_scratch.extend_from_slice(store.children(id));
+                    while let Some(nid) = self.layout_dfs_scratch.pop() {
+                        if !store.is_live(nid) {
+                            continue;
+                        }
+                        if style_rules_of(store, nid)
+                            .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_GROUP))
+                        {
+                            self.focus_dfs_scratch.push(nid);
+                        }
+                        let shadows = node_selectors_of(store, nid)
+                            .is_some_and(|s| s.group_name_key() == Some(key));
+                        if !shadows {
+                            self.layout_dfs_scratch.extend_from_slice(store.children(nid));
+                        }
                     }
                 }
             }
@@ -470,8 +445,9 @@ impl<L: crate::StoreLayoutEngine> super::LaidOutScene<L> {
         }
     }
 
-    /// Bumps `interaction_epoch` when an `Accessibility` semantic-state or `Interaction`
-    /// (`is_group`/`is_peer`) mutation can affect `StyleRules` so retained painters resync.
+    /// Bumps `interaction_epoch` when an `Accessibility` semantic-state, `Interaction`
+    /// (`is_group`/`is_peer`), `Responsive::selector_meta` (`data-*`/`group/<name>`/`peer/<name>`),
+    /// or sibling-visibility mutation can affect `StyleRules` so retained painters resync.
     #[inline]
     pub(super) fn sync_a11y_state_epoch(
         &mut self,
@@ -479,12 +455,25 @@ impl<L: crate::StoreLayoutEngine> super::LaidOutScene<L> {
         changes: &nativeview_store::ChangeSet,
     ) {
         use nativeview_store::NvTable as _;
-        use nativeview_tables::tables::{Accessibility, Interaction};
+        use nativeview_tables::tables::{Accessibility, Interaction, Overlay, Responsive};
         use crate::responsive::eval::{MAX_HAS_DEPTH, is_node_group, is_node_peer};
 
         if !super::stacking::store_has_state_rules(store) {
             return;
         }
+        let has_following_not_first_child = |id: NodeId| -> bool {
+            let Some(parent) = store.parent(id).filter(|&p| p != id) else {
+                return false;
+            };
+            let siblings = store.children(parent);
+            let Some(pos) = siblings.iter().position(|&c| c == id) else {
+                return false;
+            };
+            siblings[pos + 1..].iter().any(|&sib| {
+                style_rules_of(store, sib)
+                    .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_NOT_FIRST_CHILD))
+            })
+        };
         let a11y_mask = super::stacking::ACCESSIBILITY_STATE_RULE_WORDS;
         let a11y_hit = changes.table(Accessibility::slot()).is_some_and(|td| {
             let dirty = td
@@ -519,7 +508,35 @@ impl<L: crate::StoreLayoutEngine> super::LaidOutScene<L> {
         let group_hit = changes.table(Interaction::slot()).is_some_and(|td| {
             !td.detached.is_empty() || td.masks.iter().any(|&m| (m & rel_bits) != 0)
         });
-        if a11y_hit || group_hit {
+        let selector_meta_bit = Responsive::SELECTOR_META.word_mask();
+        let show_on_bits =
+            Responsive::SHOW_ON_WIDTHS.word_mask() | Responsive::SHOW_ON_ENV.word_mask();
+        let resp_hit = changes.table(Responsive::slot()).is_some_and(|td| {
+            !td.detached.is_empty()
+                || td.masks.iter().any(|&m| (m & selector_meta_bit) != 0)
+                || td
+                    .nodes
+                    .iter()
+                    .zip(&td.masks)
+                    .any(|(&id, &m)| (m & show_on_bits) != 0 && has_following_not_first_child(id))
+        });
+        let disp_bit = Layout::DISPLAY.word_mask();
+        let disp_hit = changes.table(Layout::slot()).is_some_and(|td| {
+            td.nodes
+                .iter()
+                .zip(&td.masks)
+                .any(|(&id, &m)| (m & disp_bit) != 0 && has_following_not_first_child(id))
+                || td.detached.iter().any(|&id| has_following_not_first_child(id))
+        });
+        let overlay_bit = Overlay::OPTIONS.word_mask();
+        let overlay_hit = changes.table(Overlay::slot()).is_some_and(|td| {
+            td.nodes
+                .iter()
+                .zip(&td.masks)
+                .any(|(&id, &m)| (m & overlay_bit) != 0 && has_following_not_first_child(id))
+                || td.detached.iter().any(|&id| has_following_not_first_child(id))
+        });
+        if a11y_hit || group_hit || resp_hit || disp_hit || overlay_hit {
             self.bump_interaction_epoch();
         }
     }

@@ -26,7 +26,7 @@ pub struct DisplayEnv<'a> {
     pub(crate) container_scopes: Option<&'a GenSlots<ContainerScope>>,
     /// Committed per-container records of the last pass (for named `@container <name>` queries).
     pub(crate) container_records: Option<&'a GenSlots<ContainerRecord>>,
-    /// Live pseudo-state for `StateRules` patches.
+    /// Live pseudo-state for `StyleRules` patches.
     pub interaction: Option<&'a InteractionTracker>,
 }
 

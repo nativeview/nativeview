@@ -499,10 +499,80 @@ impl<'a> RulePredicateView<'a> {
         }
     }
 
-    /// Within-layer tie-break sort key placing compound states strictly above subsets while
-    /// preserving declaration order for equal predicates.
+    /// Within-layer tie-break sort key (55 bits, strictly monotone in ascending tier priority)
+    /// placing compound selectors strictly above subsets while preserving declaration order for
+    /// equal predicates. Normalizes unnamed `pred.group` states into the same `GROUP_*` bit
+    /// positions as `self_mask`, so `InteractionState::GROUP_HOVER` and
+    /// `TargetStateMatch::unnamed(InteractionState::HOVER)` sort identically.
     #[inline]
-    pub const fn cascade_sub_order(&self) -> u32 {
-        self.self_mask.cascade_order()
+    pub const fn cascade_sub_order(&self) -> u64 {
+        const MAPPED_GROUP_SOURCES: u32 = InteractionState::OPEN.bits()
+            | InteractionState::HOVER.bits()
+            | InteractionState::FOCUS_WITHIN.bits()
+            | InteractionState::FOCUS.bits()
+            | InteractionState::FOCUS_VISIBLE.bits()
+            | InteractionState::ACTIVE.bits()
+            | InteractionState::DISABLED.bits();
+
+        // Bits 39..=45: self LIVE_MASK (FOCUS_WITHIN..=DISABLED)
+        let live = ((self.self_mask.bits() & InteractionState::LIVE_MASK.bits()) >> 20) as u64;
+        // Bits 28..=38: self SEMANTIC_MASK (READ_ONLY..=INVALID)
+        let semantic = ((self.self_mask.bits() & InteractionState::SEMANTIC_MASK.bits()) >> 8) as u64;
+        // Bits 23..=27: bounded `:has(...)` child predicate (presence + 4-bit tier 0..=8)
+        let has_child = match self.has_child {
+            None => 0u64,
+            Some(h) => {
+                let tier = match h.state.cascade_tier() {
+                    Some(t) => (t as u64) & 0xF,
+                    None => 0,
+                };
+                0x10 | tier
+            }
+        };
+        // Bits 20..=22: custom `data-*` attribute match count (0..=4)
+        let attrs = (self.attr_count as u64) & 0x7;
+        // Bits 10..=19: `peer` preceding-sibling predicate
+        let peer = match self.peer {
+            None => 0u64,
+            Some(p) => {
+                let tier = match p.state.cascade_tier() {
+                    Some(t) => (t as u64) & 0xF,
+                    None => 0,
+                };
+                let ones = p.state.bits().count_ones() as u64;
+                let ones_clamped = if ones > 0x7 { 0x7 } else { ones };
+                let named = p.name.is_some() as u64;
+                (1u64 << 9) | (tier << 5) | (ones_clamped << 2) | (named << 1) | 1
+            }
+        };
+        // Bits 1..=9: normalized ancestor `group` predicate (`GROUP_HOVER` == `group(unnamed, HOVER)`)
+        let mut group_bits = (self.self_mask.bits() & InteractionState::GROUP_MASK.bits()) as u64;
+        let mut group_extra = 0u64;
+        if let Some(g) = self.group {
+            group_bits |= InteractionState::from_group_ancestor(g.state).bits() as u64;
+            if (g.state.bits() & !MAPPED_GROUP_SOURCES) != 0 {
+                group_extra |= 1 << 1;
+            }
+            if g.name.is_some() {
+                group_extra |= 1;
+            }
+        }
+        // Bit 0: structural (`NOT_FIRST_CHILD`)
+        let structural = (self.structural.bits() as u64) & 0x1;
+
+        (live << 39)
+            | (semantic << 28)
+            | (has_child << 23)
+            | (attrs << 20)
+            | (peer << 10)
+            | (group_bits << 3)
+            | (group_extra << 1)
+            | structural
+    }
+
+    /// Packed 64-bit `(layer_rank, cascade_sub_order)` sort key for zero-allocation sorting.
+    #[inline]
+    pub const fn cascade_sort_key(&self) -> u64 {
+        (self.layer_rank() as u64) << 56 | self.cascade_sub_order()
     }
 }

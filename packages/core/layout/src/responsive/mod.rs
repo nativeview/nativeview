@@ -95,6 +95,31 @@ pub(crate) fn visit_node_style_rules<'a>(
     container_records: Option<&GenSlots<ContainerRecord>>,
     interaction: Option<&InteractionTracker>,
     filter_mask: RuleSummaryMask,
+    f: impl FnMut(Option<ConditionalTier>, RowPatchView<'a>),
+) {
+    visit_node_style_rules_inner(
+        store,
+        id,
+        media_env,
+        container_scope,
+        container_records,
+        interaction,
+        filter_mask,
+        true,
+        f,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn visit_node_style_rules_inner<'a>(
+    store: &'a NodeStore,
+    id: NodeId,
+    media_env: Option<&MediaEnv>,
+    container_scope: ContainerScope,
+    container_records: Option<&GenSlots<ContainerRecord>>,
+    interaction: Option<&InteractionTracker>,
+    filter_mask: RuleSummaryMask,
+    allow_not_first_child: bool,
     mut f: impl FnMut(Option<ConditionalTier>, RowPatchView<'a>),
 ) {
     let Some(rules) = style_rules_of(store, id) else {
@@ -219,12 +244,20 @@ pub(crate) fn visit_node_style_rules<'a>(
 
         // 8. Structural pseudo-classes (`NOT_FIRST_CHILD`).
         if pred.structural.contains(StructuralFlags::NOT_FIRST_CHILD)
-            && !matches_not_first_child(store, id)
+            && (!allow_not_first_child
+                || !matches_not_first_child(
+                    store,
+                    id,
+                    media_env,
+                    container_scope,
+                    container_records,
+                    interaction,
+                ))
         {
             continue;
         }
 
-        let sort_key = (u64::from(pred.layer_rank()) << 32) | u64::from(pred.cascade_sub_order());
+        let sort_key = pred.cascade_sort_key();
         let tier = if pred.container_count > 0 {
             Some(ConditionalTier::Container)
         } else if pred.media.is_some() && !pred.has_state() {

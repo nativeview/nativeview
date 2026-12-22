@@ -55,6 +55,7 @@ impl TaffyStoreLayout {
                 if store.inherits_into_boxes(id) {
                     self.enqueue_inherit_root(store, id, true, interaction);
                 }
+                self.invalidate_following_not_first_child_siblings(store, id, interaction);
             }
             for (&id, &m) in td.nodes.iter().zip(&td.masks) {
                 if store.is_inline(id) && m & dir_bit != 0 && store.inherits_into_boxes(id) {
@@ -66,6 +67,9 @@ impl TaffyStoreLayout {
                         && (self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty())
                     {
                         self.full_layout_needed = true;
+                    }
+                    if m & disp_bit != 0 {
+                        self.invalidate_following_not_first_child_siblings(store, id, interaction);
                     }
                     if m & disp_bit != 0
                         && self.display_change_reshapes_boxes(store, id, interaction)
@@ -80,17 +84,24 @@ impl TaffyStoreLayout {
         for (slot, bit) in [(Overlay::slot(), 1u32 << Overlay::OPTIONS.word())] {
             if let Some(td) = changes.table(slot) {
                 for (&id, &m) in td.nodes.iter().zip(&td.masks) {
-                    if m & bit != 0 && !store.is_inline(id) && self.display_change_reshapes_boxes(store, id, interaction) {
-                        self.enqueue_inherit_root(store, id, true, interaction);
+                    if m & bit != 0 && !store.is_inline(id) {
+                        self.invalidate_following_not_first_child_siblings(store, id, interaction);
+                        if self.display_change_reshapes_boxes(store, id, interaction) {
+                            self.enqueue_inherit_root(store, id, true, interaction);
+                        }
                     }
                 }
                 for &id in &td.detached {
-                    if !store.is_inline(id) && self.display_change_reshapes_boxes(store, id, interaction) {
-                        self.enqueue_inherit_root(store, id, true, interaction);
+                    if !store.is_inline(id) {
+                        self.invalidate_following_not_first_child_siblings(store, id, interaction);
+                        if self.display_change_reshapes_boxes(store, id, interaction) {
+                            self.enqueue_inherit_root(store, id, true, interaction);
+                        }
                     }
                 }
             }
         }
+        self.sync_not_first_child_visibility_changes(store, changes, interaction);
         if changes.tokens_changed && store.tokens().has_bindings() {
             for (id, b) in store.tokens().iter_bindings() {
                 if !b.text_color.is_none() && store.is_live(id) && store.inherits_into_boxes(id) {
@@ -312,7 +323,7 @@ impl TaffyStoreLayout {
                 self.mark_dirty_ex(store, id, allow_self);
             }
         }
-        for slot in [TransformTable::slot(), Interaction::slot()] {
+        for slot in [TransformTable::slot(), Interaction::slot(), Responsive::slot()] {
             if let Some(td) = changes.table(slot) {
                 for &id in td.nodes.iter().chain(&td.detached) {
                     if store.is_live(id) && !store.is_inline(id) {
@@ -504,6 +515,7 @@ impl TaffyStoreLayout {
                     if let Some(parent) = store.parent(id) {
                         self.mark_dirty(store, parent);
                     }
+                    self.invalidate_following_not_first_child_siblings(store, id, Some(interaction));
                 } else {
                     self.mark_dirty(store, id);
                 }

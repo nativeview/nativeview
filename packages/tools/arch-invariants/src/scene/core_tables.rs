@@ -346,7 +346,7 @@ pub fn validate_interaction_layout(
             0,
             format!("size_of::<InteractionState>() == {state_size_bytes}"),
             format!(
-                "`InteractionState` must remain {INTERACTION_STATE_LOCKED_BYTES} bytes (`u32`) to preserve StateRules wire compatibility (got {state_size_bytes}) ([INV:interaction-zero-word-growth])"
+                "`InteractionState` must remain {INTERACTION_STATE_LOCKED_BYTES} bytes (`u32`) to preserve StyleRules wire compatibility (got {state_size_bytes}) ([INV:interaction-zero-word-growth])"
             ),
         ));
     }

@@ -60,7 +60,8 @@ pub fn is_valid_selector_ident(name: &str) -> bool {
 }
 
 /// Returns `true` iff `key` is a valid `data-*` attribute key without the `data-` prefix
-/// (`1..=64` lowercase ASCII `[a-z0-9_-]`, starting with `[a-z]`).
+/// (`1..=64` lowercase ASCII `[a-z0-9_-]`, starting with `[a-z]`, excluding the reserved
+/// engine-internal `nv` / `nv-*` namespace).
 #[inline]
 pub fn is_valid_data_attr_key(key: &str) -> bool {
     let bytes = key.as_bytes();
@@ -68,6 +69,9 @@ pub fn is_valid_data_attr_key(key: &str) -> bool {
         return false;
     }
     if !bytes[0].is_ascii_lowercase() {
+        return false;
+    }
+    if key == "nv" || key.starts_with("nv-") {
         return false;
     }
     bytes
@@ -246,7 +250,7 @@ pub(crate) fn prevalidate_rule(rule: &StyleRule) -> bool {
         return false;
     }
     if let Some(mq) = pred.media
-        && !mq.is_valid()
+        && (!mq.is_valid() || mq.is_empty())
     {
         return false;
     }
@@ -267,11 +271,12 @@ pub(crate) fn prevalidate_rule(rule: &StyleRule) -> bool {
         }
     }
     let max_state = InteractionState::ALL.bits();
+    let target_state_mask = max_state & !InteractionState::GROUP_MASK.bits();
     if (pred.state.self_mask.bits() & !max_state) != 0 {
         return false;
     }
     if let Some(ref g) = pred.state.group {
-        if g.state.is_empty() || (g.state.bits() & !max_state) != 0 {
+        if g.state.is_empty() || (g.state.bits() & !target_state_mask) != 0 {
             return false;
         }
         if let Some(ref n) = g.name
@@ -281,7 +286,7 @@ pub(crate) fn prevalidate_rule(rule: &StyleRule) -> bool {
         }
     }
     if let Some(ref p) = pred.state.peer {
-        if p.state.is_empty() || (p.state.bits() & !max_state) != 0 {
+        if p.state.is_empty() || (p.state.bits() & !target_state_mask) != 0 {
             return false;
         }
         if let Some(ref n) = p.name
@@ -296,7 +301,7 @@ pub(crate) fn prevalidate_rule(rule: &StyleRule) -> bool {
         }
     }
     if let Some(ref h) = pred.state.has_child {
-        if h.is_empty() || (h.state.bits() & !max_state) != 0 {
+        if h.is_empty() || (h.state.bits() & !target_state_mask) != 0 {
             return false;
         }
         if let Some(ref a) = h.attr
@@ -362,10 +367,11 @@ pub(crate) fn decode_rule_validated<'a>(words: &'a [u32], pos: &mut usize) -> Op
 
     let mut pred = RulePredicateView::EMPTY;
     let max_state = InteractionState::ALL.bits();
+    let target_state_mask = max_state & !InteractionState::GROUP_MASK.bits();
 
     if (hdr & HDR_HAS_MEDIA) != 0 {
         let mq = unpack_mq(*words.get(*pos)?, *words.get(*pos + 1)?);
-        if !mq.is_valid() {
+        if !mq.is_valid() || mq.is_empty() {
             return None;
         }
         *pos += 2;
@@ -414,7 +420,7 @@ pub(crate) fn decode_rule_validated<'a>(words: &'a [u32], pos: &mut usize) -> Op
     }
     if has_group {
         let bits = *words.get(*pos)?;
-        if bits == 0 || (bits & !max_state) != 0 {
+        if bits == 0 || (bits & !target_state_mask) != 0 {
             return None;
         }
         *pos += 1;
@@ -438,7 +444,7 @@ pub(crate) fn decode_rule_validated<'a>(words: &'a [u32], pos: &mut usize) -> Op
     }
     if has_peer {
         let bits = *words.get(*pos)?;
-        if bits == 0 || (bits & !max_state) != 0 {
+        if bits == 0 || (bits & !target_state_mask) != 0 {
             return None;
         }
         *pos += 1;
@@ -472,7 +478,7 @@ pub(crate) fn decode_rule_validated<'a>(words: &'a [u32], pos: &mut usize) -> Op
     }
     if has_child {
         let bits = *words.get(*pos)?;
-        if (bits & !max_state) != 0 {
+        if (bits & !target_state_mask) != 0 {
             return None;
         }
         *pos += 1;

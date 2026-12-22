@@ -1,21 +1,154 @@
-//! Breakpoint-general, strictly typed responsive `@media` queries, sparse style patches,
-//! and native viewport evaluation.
+//! Breakpoint-general, strictly typed responsive `@media` queries, live [`MediaEnv`], and
+//! native viewport evaluation.
 //!
 //! Zero serialization and zero arbitrary strings: [`MediaQuery`] is a compact 8-byte `#[repr(C)]`
-//! `Copy` struct directly shareable in memory across Rust, FFI, WASM, and native backends with
-//! 0% CSS injection surface.
+//! `Copy` struct directly shareable across Rust, FFI, WASM, and native backends with 0% CSS
+//! injection surface.
 
-mod env;
-
-pub use env::{
-    ColorScheme, DeviceTier, MediaContrast, MediaContrastPref, MediaEnv, MediaOrientation,
-    MediaPointer,
-};
+pub use nativeview_abi::{ColorScheme, DeviceTier};
 pub use nativeview_store::RowPatch;
 
 pub use crate::tables::{Display, FlexWrap, Overflow, TextAlign};
 
-/// Bitflags in [`MediaQuery::flags`].
+/// Viewport orientation predicate (`@media (orientation: portrait | landscape)`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
+pub enum MediaOrientation {
+    /// Viewport height >= width (`orientation: portrait`).
+    Portrait = 1,
+    /// Viewport width > height (`orientation: landscape`).
+    Landscape = 2,
+}
+
+/// Contrast preference predicate (`@media (prefers-contrast: more | less | custom)`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
+pub enum MediaContrast {
+    /// Higher contrast requested (`prefers-contrast: more`).
+    More = 1,
+    /// Lower contrast requested (`prefers-contrast: less`).
+    Less = 2,
+    /// Custom contrast palette (`prefers-contrast: custom`).
+    Custom = 3,
+}
+
+/// Live OS/user contrast preference stored in [`MediaEnv`].
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
+pub enum MediaContrastPref {
+    /// Default contrast (`prefers-contrast: no-preference`).
+    #[default]
+    NoPreference = 0,
+    /// Higher contrast (`prefers-contrast: more`).
+    More = 1,
+    /// Lower contrast (`prefers-contrast: less`).
+    Less = 2,
+    /// Custom contrast (`prefers-contrast: custom`).
+    Custom = 3,
+}
+
+/// Primary pointer precision predicate.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
+pub enum MediaPointer {
+    /// Accurate primary pointer such as a mouse or trackpad (`pointer: fine`).
+    Fine = 1,
+    /// Limited-accuracy primary pointer such as touch (`pointer: coarse`).
+    Coarse = 2,
+}
+
+/// Live viewport & user-preference snapshot evaluated natively by [`MediaQuery::matches`]
+/// and viewport/calc length evaluation.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MediaEnv {
+    /// Active viewport width in logical CSS points (`100vw`).
+    pub width_pt: f32,
+    /// Active viewport height in logical CSS points (`100vh`).
+    pub height_pt: f32,
+    /// Dynamic viewport height in logical CSS pixels (`100dvh`; `0.0` falls back to `height_pt`).
+    pub dvh_px: f32,
+    /// Small viewport height in logical CSS pixels (`100svh`; `0.0` falls back to `height_pt`).
+    pub svh_px: f32,
+    /// Large viewport height in logical CSS pixels (`100lvh`; `0.0` falls back to `height_pt`).
+    pub lvh_px: f32,
+    /// Safe-area top inset in logical CSS pixels (`env(safe-area-inset-top)`).
+    pub safe_top_px: f32,
+    /// Safe-area right inset in logical CSS pixels (`env(safe-area-inset-right)`).
+    pub safe_right_px: f32,
+    /// Safe-area bottom inset in logical CSS pixels (`env(safe-area-inset-bottom)`).
+    pub safe_bottom_px: f32,
+    /// Safe-area left inset in logical CSS pixels (`env(safe-area-inset-left)`).
+    pub safe_left_px: f32,
+    /// Soft keyboard bottom inset in logical CSS pixels.
+    pub kb_bottom_px: f32,
+    /// `true` when the user/OS prefers dark mode (`prefers-color-scheme: dark`).
+    pub dark_mode: bool,
+    /// `true` when the user/OS requests reduced motion (`prefers-reduced-motion: reduce`).
+    pub reduced_motion: bool,
+    /// `true` when the primary pointer is coarse/touch (`pointer: coarse`).
+    pub coarse_pointer: bool,
+    /// Coarse client device/network capability tier (`Constrained`, `Standard`, or `High`).
+    pub device_tier: DeviceTier,
+    /// `true` when rendering for print/PDF output (`@media print`).
+    pub is_print: bool,
+    /// User/OS contrast preference (`prefers-contrast`).
+    pub contrast: MediaContrastPref,
+    /// `true` when OS forced-colors / Windows High Contrast mode is active (`forced-colors: active`).
+    pub forced_colors: bool,
+}
+
+impl MediaEnv {
+    /// Active viewport height in logical pixels (non-finite / negative clamped to `0.0`).
+    #[inline]
+    pub const fn viewport_height_px(&self) -> f32 {
+        if self.height_pt.is_finite() && self.height_pt > 0.0 { self.height_pt } else { 0.0 }
+    }
+
+    /// Effective dynamic viewport height (`100dvh`), falling back to [`Self::viewport_height_px`].
+    #[inline]
+    pub const fn resolved_dvh_px(&self) -> f32 {
+        if self.dvh_px.is_finite() && self.dvh_px > 0.0 { self.dvh_px } else { self.viewport_height_px() }
+    }
+
+    /// Effective small viewport height (`100svh`), falling back to [`Self::viewport_height_px`].
+    #[inline]
+    pub const fn resolved_svh_px(&self) -> f32 {
+        if self.svh_px.is_finite() && self.svh_px > 0.0 { self.svh_px } else { self.viewport_height_px() }
+    }
+
+    /// Effective large viewport height (`100lvh`), falling back to [`Self::viewport_height_px`].
+    #[inline]
+    pub const fn resolved_lvh_px(&self) -> f32 {
+        if self.lvh_px.is_finite() && self.lvh_px > 0.0 { self.lvh_px } else { self.viewport_height_px() }
+    }
+}
+
+impl Default for MediaEnv {
+    fn default() -> Self {
+        Self {
+            width_pt: 1280.0,
+            height_pt: 800.0,
+            dvh_px: 0.0,
+            svh_px: 0.0,
+            lvh_px: 0.0,
+            safe_top_px: 0.0,
+            safe_right_px: 0.0,
+            safe_bottom_px: 0.0,
+            safe_left_px: 0.0,
+            kb_bottom_px: 0.0,
+            dark_mode: false,
+            reduced_motion: false,
+            coarse_pointer: false,
+            device_tier: DeviceTier::Standard,
+            is_print: false,
+            contrast: MediaContrastPref::NoPreference,
+            forced_colors: false,
+        }
+    }
+}
+
+/// Bitflag in [`MediaQuery::flags`] indicating [`MediaQuery::min_width_px`] is active.
 pub const MEDIA_FLAG_HAS_MIN_WIDTH: u8 = 1 << 0;
 /// Bitflag in [`MediaQuery::flags`] indicating [`MediaQuery::max_width_px`] is active.
 pub const MEDIA_FLAG_HAS_MAX_WIDTH: u8 = 1 << 1;
@@ -79,21 +212,13 @@ impl MediaQuery {
     /// Creates a `(min-width: px)` media query.
     #[inline]
     pub const fn min_width(px: u16) -> Self {
-        Self {
-            min_width_px: px,
-            flags: MEDIA_FLAG_HAS_MIN_WIDTH,
-            ..Self::EMPTY
-        }
+        Self { min_width_px: px, flags: MEDIA_FLAG_HAS_MIN_WIDTH, ..Self::EMPTY }
     }
 
     /// Creates a `(max-width: px)` media query.
     #[inline]
     pub const fn max_width(px: u16) -> Self {
-        Self {
-            max_width_px: px,
-            flags: MEDIA_FLAG_HAS_MAX_WIDTH,
-            ..Self::EMPTY
-        }
+        Self { max_width_px: px, flags: MEDIA_FLAG_HAS_MAX_WIDTH, ..Self::EMPTY }
     }
 
     /// Creates a `(min_px <= width <= max_px)` media query.
@@ -118,81 +243,47 @@ impl MediaQuery {
 
     /// Creates a `(prefers-color-scheme: dark)` media query.
     #[inline]
-    pub const fn dark() -> Self {
-        Self {
-            color_scheme: ColorScheme::Dark as u8,
-            ..Self::EMPTY
-        }
-    }
+    pub const fn dark() -> Self { Self { color_scheme: ColorScheme::Dark as u8, ..Self::EMPTY } }
 
     /// Creates a `(prefers-color-scheme: light)` media query.
     #[inline]
-    pub const fn light() -> Self {
-        Self {
-            color_scheme: ColorScheme::Light as u8,
-            ..Self::EMPTY
-        }
-    }
+    pub const fn light() -> Self { Self { color_scheme: ColorScheme::Light as u8, ..Self::EMPTY } }
 
     /// Creates a `(prefers-reduced-motion: reduce)` media query.
     #[inline]
     pub const fn reduced_motion() -> Self {
-        Self {
-            flags: MEDIA_FLAG_HAS_REDUCED_MOTION | MEDIA_FLAG_REDUCED_MOTION_VAL,
-            ..Self::EMPTY
-        }
+        Self { flags: MEDIA_FLAG_HAS_REDUCED_MOTION | MEDIA_FLAG_REDUCED_MOTION_VAL, ..Self::EMPTY }
     }
 
     /// Creates a `(pointer: coarse)` media query.
     #[inline]
     pub const fn coarse_pointer() -> Self {
-        Self {
-            pointer: MediaPointer::Coarse as u8,
-            ..Self::EMPTY
-        }
+        Self { pointer: MediaPointer::Coarse as u8, ..Self::EMPTY }
     }
 
     /// Creates a `@media print` query.
     #[inline]
-    pub const fn print() -> Self {
-        Self {
-            flags: MEDIA_FLAG_PRINT,
-            ..Self::EMPTY
-        }
-    }
+    pub const fn print() -> Self { Self { flags: MEDIA_FLAG_PRINT, ..Self::EMPTY } }
 
     /// Creates a `@media not print` query.
     #[inline]
-    pub const fn not_print() -> Self {
-        Self {
-            flags: MEDIA_FLAG_NOT_PRINT,
-            ..Self::EMPTY
-        }
-    }
+    pub const fn not_print() -> Self { Self { flags: MEDIA_FLAG_NOT_PRINT, ..Self::EMPTY } }
 
     /// Creates an `(orientation: portrait)` media query.
     #[inline]
-    pub const fn portrait() -> Self {
-        Self::EMPTY.and_orientation(MediaOrientation::Portrait)
-    }
+    pub const fn portrait() -> Self { Self::EMPTY.and_orientation(MediaOrientation::Portrait) }
 
     /// Creates an `(orientation: landscape)` media query.
     #[inline]
-    pub const fn landscape() -> Self {
-        Self::EMPTY.and_orientation(MediaOrientation::Landscape)
-    }
+    pub const fn landscape() -> Self { Self::EMPTY.and_orientation(MediaOrientation::Landscape) }
 
     /// Creates a `(prefers-contrast: ...)` media query.
     #[inline]
-    pub const fn contrast(contrast: MediaContrast) -> Self {
-        Self::EMPTY.and_contrast(contrast)
-    }
+    pub const fn contrast(contrast: MediaContrast) -> Self { Self::EMPTY.and_contrast(contrast) }
 
     /// Creates a `(forced-colors: active | none)` media query.
     #[inline]
-    pub const fn forced_colors(active: bool) -> Self {
-        Self::EMPTY.and_forced_colors(active)
-    }
+    pub const fn forced_colors(active: bool) -> Self { Self::EMPTY.and_forced_colors(active) }
 
     /// Adds or replaces the `min-width` bound on `self`.
     #[inline]
@@ -221,11 +312,7 @@ impl MediaQuery {
     #[inline]
     pub const fn and_reduced_motion(mut self, reduced: bool) -> Self {
         self.flags |= MEDIA_FLAG_HAS_REDUCED_MOTION;
-        if reduced {
-            self.flags |= MEDIA_FLAG_REDUCED_MOTION_VAL;
-        } else {
-            self.flags &= !MEDIA_FLAG_REDUCED_MOTION_VAL;
-        }
+        if reduced { self.flags |= MEDIA_FLAG_REDUCED_MOTION_VAL; } else { self.flags &= !MEDIA_FLAG_REDUCED_MOTION_VAL; }
         self
     }
 
@@ -238,17 +325,11 @@ impl MediaQuery {
 
     /// Adds `@media print` to `self`.
     #[inline]
-    pub const fn and_print(mut self) -> Self {
-        self.flags |= MEDIA_FLAG_PRINT;
-        self
-    }
+    pub const fn and_print(mut self) -> Self { self.flags |= MEDIA_FLAG_PRINT; self }
 
     /// Adds `@media not print` to `self`.
     #[inline]
-    pub const fn and_not_print(mut self) -> Self {
-        self.flags |= MEDIA_FLAG_NOT_PRINT;
-        self
-    }
+    pub const fn and_not_print(mut self) -> Self { self.flags |= MEDIA_FLAG_NOT_PRINT; self }
 
     /// Adds or replaces the `orientation` predicate on `self`.
     #[inline]
@@ -269,39 +350,25 @@ impl MediaQuery {
     #[inline]
     pub const fn and_forced_colors(mut self, active: bool) -> Self {
         self.flags |= MEDIA_FLAG_HAS_FORCED_COLORS;
-        if active {
-            self.flags |= MEDIA_FLAG_FORCED_COLORS_VAL;
-        } else {
-            self.flags &= !MEDIA_FLAG_FORCED_COLORS_VAL;
-        }
+        if active { self.flags |= MEDIA_FLAG_FORCED_COLORS_VAL; } else { self.flags &= !MEDIA_FLAG_FORCED_COLORS_VAL; }
         self
     }
 
     /// Returns the active `min-width` bound in CSS pixels, if set.
     #[inline]
     pub const fn min_width_opt(&self) -> Option<u16> {
-        if (self.flags & MEDIA_FLAG_HAS_MIN_WIDTH) != 0 {
-            Some(self.min_width_px)
-        } else {
-            None
-        }
+        if (self.flags & MEDIA_FLAG_HAS_MIN_WIDTH) != 0 { Some(self.min_width_px) } else { None }
     }
 
     /// Returns the active `max-width` bound in CSS pixels, if set.
     #[inline]
     pub const fn max_width_opt(&self) -> Option<u16> {
-        if (self.flags & MEDIA_FLAG_HAS_MAX_WIDTH) != 0 {
-            Some(self.max_width_px)
-        } else {
-            None
-        }
+        if (self.flags & MEDIA_FLAG_HAS_MAX_WIDTH) != 0 { Some(self.max_width_px) } else { None }
     }
 
     /// Returns the active `prefers-color-scheme` constraint, if set.
     #[inline]
-    pub const fn color_scheme_opt(&self) -> Option<ColorScheme> {
-        ColorScheme::try_from_u8(self.color_scheme)
-    }
+    pub const fn color_scheme_opt(&self) -> Option<ColorScheme> { ColorScheme::try_from_u8(self.color_scheme) }
 
     /// Returns the active `prefers-reduced-motion` constraint, if set.
     #[inline]
@@ -315,21 +382,15 @@ impl MediaQuery {
 
     /// Returns the active `pointer` precision constraint, if set.
     #[inline]
-    pub const fn pointer_opt(&self) -> Option<MediaPointer> {
-        MediaPointer::try_from_u8(self.pointer)
-    }
+    pub const fn pointer_opt(&self) -> Option<MediaPointer> { MediaPointer::try_from_u8(self.pointer) }
 
     /// Returns `true` when `@media print` is active.
     #[inline]
-    pub const fn is_print(&self) -> bool {
-        (self.flags & MEDIA_FLAG_PRINT) != 0
-    }
+    pub const fn is_print(&self) -> bool { (self.flags & MEDIA_FLAG_PRINT) != 0 }
 
     /// Returns `true` when `@media not print` is active.
     #[inline]
-    pub const fn is_not_print(&self) -> bool {
-        (self.flags & MEDIA_FLAG_NOT_PRINT) != 0
-    }
+    pub const fn is_not_print(&self) -> bool { (self.flags & MEDIA_FLAG_NOT_PRINT) != 0 }
 
     /// Returns the active `orientation` constraint, if set.
     #[inline]
@@ -377,8 +438,7 @@ impl MediaQuery {
     pub const fn is_valid(&self) -> bool {
         let valid_scheme = self.color_scheme <= 2;
         let valid_ptr = self.pointer <= 2;
-        let orient_bits = self.extra_flags & MEDIA_EXTRA_ORIENTATION_MASK;
-        let valid_orient = orient_bits <= 2;
+        let valid_orient = (self.extra_flags & MEDIA_EXTRA_ORIENTATION_MASK) <= 2;
         let valid_reserved = (self.extra_flags & MEDIA_EXTRA_RESERVED_MASK) == 0;
         let valid_print = (self.flags & (MEDIA_FLAG_PRINT | MEDIA_FLAG_NOT_PRINT))
             != (MEDIA_FLAG_PRINT | MEDIA_FLAG_NOT_PRINT);
