@@ -1,5 +1,5 @@
-//! Full `std` crate (no `#![no_std]`): `std::collections::{HashMap, HashSet}` (real `hashbrown`
-//! over the hybrid linear heap), `std::sync::{Mutex, OnceLock}`, `thread_local!`, and `Debug`.
+//! Full `std` crate (no `#![no_std]`): `std::collections::{HashMap, HashSet}` (JS-native
+//! two-tier `Map` kernel), `std::sync::{Mutex, OnceLock}`, `thread_local!`, and `Debug`.
 
 #![no_main]
 

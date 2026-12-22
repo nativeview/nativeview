@@ -420,6 +420,7 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
                         || section_str.starts_with("rcgjs.str.")
                         || section_str.starts_with("rcgjs.box.")
                         || section_str.starts_with("rcgjs.rc.")
+                        || section_str.starts_with("rcgjs.hmap.")
                         || section_str.starts_with("rcgjs.map.")
                     {
                         let type_args = generic_args

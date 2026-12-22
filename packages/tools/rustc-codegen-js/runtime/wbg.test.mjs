@@ -16,7 +16,7 @@ function loadRuntime() {
     Math, Date, JSON, Promise, RegExp, Function, FinalizationRegistry,
   });
   ctx.globalThis = ctx;
-  for (const part of ["core", "pointer", "runs", "casts", "text", "heap", "host", "linear", "wbg", "wbg_bind"]) {
+  for (const part of ["core", "pointer", "runs", "casts", "text", "heap", "host", "hmap", "linear", "wbg", "wbg_bind"]) {
     const src = fs.readFileSync(path.join(here, `${part}.js`), "utf8");
     vm.runInContext(src, ctx, { filename: `${part}.js` });
   }

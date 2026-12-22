@@ -154,6 +154,13 @@ if [ -f "$root/patches/raw_vec/mod.rs" ]; then
 	cp "$root/patches/raw_vec/mod.rs" "$stdlib/library/alloc/src/raw_vec/mod.rs"
 fi
 
+if [ -d "$root/patches/hash" ]; then
+	echo "==> installing JS-native HashMap/HashSet kernel"
+	rm -rf "$stdlib/library/std/src/collections/hash"
+	mkdir -p "$stdlib/library/std/src/collections/hash"
+	cp -R "$root/patches/hash/." "$stdlib/library/std/src/collections/hash/"
+fi
+
 # ---------------------------------------------------------------------------
 # 3. the build
 # ---------------------------------------------------------------------------

@@ -8,6 +8,7 @@
 pub(crate) mod alloc_markers;
 pub(crate) mod block;
 pub(crate) mod descriptor;
+pub(crate) mod hmap;
 pub(crate) mod lower_block;
 pub(crate) mod lower_extern;
 pub(crate) mod map;

@@ -33,7 +33,7 @@ function loadRuntime() {
   };
   ctx.globalThis = ctx;
   vm.createContext(ctx);
-  for (const part of ["core", "pointer", "runs", "casts", "text", "heap", "host", "linear"]) {
+  for (const part of ["core", "pointer", "runs", "casts", "text", "heap", "host", "hmap", "linear"]) {
     const src = fs.readFileSync(path.join(dir, `${part}.js`), "utf8");
     vm.runInContext(src, ctx, { filename: `${part}.js` });
   }
@@ -569,4 +569,60 @@ test("lin_tag_slot, lin_zst_enum, box_new, and rc_from_raw preserve linear/Objec
   assert.equal(copied._enumLinAddr, undefined);
   assert.equal(rt.rc_from_raw(mem + 8, 8), mem);
   rt.lin_dealloc(mem, 8, 4);
+});
+
+test("hmap runtime helpers handle Tier 1 direct ops, Tier 2 collisions, tokens, and TypeId", () => {
+  const rt = loadRuntime();
+  const m = rt.hmap_new();
+  assert.equal(rt.hmap_len(m), 0);
+  const p1 = rt.box_new(["a", 1]);
+  const p2 = rt.box_new(["b", 2]);
+  const p3 = rt.box_new(["a", 3]);
+  assert.equal(rt.hmap_dset(m, "a", p1), 0);
+  assert.equal(rt.hmap_dset(m, "b", p2), 0);
+  assert.equal(rt.hmap_len(m), 2);
+  assert.equal(rt.hmap_dget(m, "a"), p1);
+  assert.equal(rt.hmap_dget(m, "missing"), 0);
+  assert.equal(rt.hmap_dset(m, "a", p3), p1);
+  assert.equal(rt.hmap_len(m), 2);
+  assert.equal(rt.hmap_ddel(m, "a"), p3);
+  assert.equal(rt.hmap_len(m), 1);
+
+  // Token-wrapped negative and high-bit numeric keys survive linear handleOf round-trip.
+  const negTok = rt.hmap_wrap_key(-1);
+  const hiTok = rt.hmap_wrap_key(0x80000001);
+  const negH = rt.handle_of(negTok);
+  const hiH = rt.handle_of(hiTok);
+  assert.equal(rt.from_handle(negH).k, -1);
+  assert.equal(rt.from_handle(hiH).k, 0x80000001);
+  rt.hmap_dset_tok(m, rt.from_handle(negH), p1);
+  assert.equal(rt.hmap_dget(m, -1), p1);
+  assert.equal(rt.hmap_ddel_tok(m, rt.from_handle(negH)), p1);
+
+  // Tier 2 hash collisions (single -> array -> splice -> collapse to single -> delete).
+  const t2 = rt.hmap_new();
+  assert.equal(rt.hmap_bpush(t2, 99n, p1), 0);
+  assert.equal(rt.hmap_blen(t2, 99n), 1);
+  assert.equal(rt.hmap_bget(t2, 99n, 0), p1);
+  assert.equal(rt.hmap_bpush(t2, 99n, p2), 1);
+  assert.equal(rt.hmap_bpush(t2, 99n, p3), 2);
+  assert.equal(rt.hmap_blen(t2, 99n), 3);
+  assert.equal(rt.hmap_len(t2), 3);
+  assert.equal(rt.hmap_bdel(t2, 99n, 1), p2);
+  assert.equal(rt.hmap_blen(t2, 99n), 2);
+  rt.hmap_del_kp(t2, 99n, p1);
+  assert.equal(rt.hmap_blen(t2, 99n), 1);
+  assert.equal(rt.hmap_bget(t2, 99n, 0), p3);
+  assert.equal(rt.hmap_bdel(t2, 99n, 0), p3);
+  assert.equal(rt.hmap_len(t2), 0);
+
+  // TypeId key extraction matches across Object model and linear memory.
+  const linTid = rt.lin_alloc(16, 4);
+  rt.DV.setUint32(linTid, 0x11223344, true);
+  rt.DV.setUint32(linTid + 4, 0x55667788, true);
+  rt.DV.setUint32(linTid + 8, 0x99aabbcc, true);
+  rt.DV.setUint32(linTid + 12, 0xddeeff01, true);
+  const objTid = { data: [0x11223344, 0x55667788, 0x99aabbcc, 0xddeeff01] };
+  assert.equal(rt.hmap_typeid(linTid), rt.hmap_typeid(objTid));
+  rt.lin_dealloc(linTid, 16, 4);
 });

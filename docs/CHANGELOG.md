@@ -20,6 +20,21 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Kitchen Sink Showcase, Docs & Hygiene (`S10a`, `9eda21b80b`)**:
   - Added the 5-card interactive **Style IR v2** section (`examples/kitchen-sink/src/sections/style_v2/`), updated `docs/STYLE-SUPPORT.md`, `docs/content/guides/styling.mdx`, `docs/design/style-ir-v2.md`, `docs/BACKLOG.md`, and reconciled `arch-invariants` directory clutter, capability-name checks, and backend/host LOC ceilings.
 
+## `rustc_codegen_js` Phase 2E + 2F: Fieldless-Enum `ByteSet` Boundaries, JS-Native `Box`/`Rc` Markers & Two-Tier JS `HashMap`/`HashSet` Kernel (`996a2aafa3` + Slice 2F)
+
+- **Fieldless & all-ZST-field enum `ByteSet` boundaries + `Box`/`Rc` markers (Slice 2E, `996a2aafa3`)**:
+  - Treated `EnumJsRepr::Tag { fieldless: true }` and all-ZST-field `Direct`/`Single` tagged enums as scalar-like `ByteSet` boundaries in `backend/src/classify/{mod,report}.rs`, breaking upward `ByteSet` propagation through bare fieldless enums (`ReactiveError`: 874 parents in `embed-card`, 6,513 in `docs-site`).
+  - Lowered linear loads, stores, and borrows of non-`ByteSet` fieldless and all-ZST-field enums via `load_object_enum`, `try_store_simple_fieldless_enum`, `lin_tag_slot`, `lin_zst_enum`, and `ResolvedPlace::DualEnumPtr`, hoisting variant-name arrays into `LinStaticPool::intern_strings` (`ItemKind::Const`).
+  - Added `rcgjs.box.new`, `rcgjs.rc.from_raw`, and `rcgjs.rc.from_raw_dangling` markers (`backend/src/interop/alloc_markers.rs`, `runtime/heap.js`, `patches/0006-box-rc-arc-js-native.patch`) to bypass `box_new_uninit` + `unscale` + `zero_factory` boilerplate and eliminate `Rc::from_raw_in` / `Arc::from_raw_in` `PtrCast` `ByteSeed`s, and fixed Pass 2 `Box<dyn Trait>` / `DualSlotPtr` unwrapping via `__rt.tail_rec`.
+- **Two-tier JS-native `HashMap` / `HashSet` sysroot kernel replacing `hashbrown` (Slice 2F)**:
+  - Replaced `library/std/src/collections/hash/{map,set}.rs` in `scripts/build_sysroot.sh` with `patches/hash/` (`mod.rs`, `raw.rs`, `map.rs`, `map/{drain,entry,iter,traits}.rs`, `set.rs`, `set/{entry,iter,traits}.rs`) backed by `rcgjs.hmap.*` markers (`backend/src/interop/hmap.rs`, `backend/src/lower/marker.rs`, `runtime/hmap.js`).
+  - **Tier 1 (direct JS `Map`)**: selected via `min_specialization` (`IsStdHasher` + `DirectKey`) only when `S` is `RandomState` or `BuildHasherDefault<DefaultHasher>` and `K` is a coherence-guaranteed stdlib key (`bool`, `char`, `i8..=i128`, `u8..=u128`, `isize`, `usize`, `NonZero<*>`, `str`, `&str`, `String`, `Box<str>`, `Rc<str>`, `Arc<str>`, `TypeId`), mapping directly to JS primitives/strings/BigInts with O(1) `Borrow<str>` lookups.
+  - **Tier 2 (universal fallback)**: hashes with exact Rust `BuildHasher::hash_one` into `Map<BigInt, EntryPtr | EntryPtr[]>` and resolves collisions with exact Rust `Eq`/`Borrow` (also preserving custom `BuildHasher` invocation on primitive/string keys and exotic `Borrow<Local>` lookups). Zero `RawTableInner`, zero SIMD control bytes, and `0` `ByteSeed`s in `35_std_hashmap` (316 KiB, down from 380 KiB; `0/425` hybrid) and new `39_hashmap_native` (`0/794` hybrid).
+- **Verified live in headless Chrome `--js-flags=--jitless` (`WebAssembly` undefined, `js-minify=on`, `shim.js` `160.6 KiB` raw / `41.2 KiB` gzip)**:
+  - `nativeview-embed-card` (`--features web`): `5.66 MiB` raw / `1.02 MiB` gzip (`11,797 / 14,939` hybrid = `79.0%`, `10,619` `ByteSet` types — down from `5.80 MiB` raw, `15,755` functions, `11,438` `ByteSet` types), `4.1 ms` init / `218.0 ms` mount, 0 errors, SVG + button click verified.
+  - `nativeview-docs-site` (default features): `46.48 MiB` raw / `6.75 MiB` gzip (`113,345 / 127,026` hybrid = `89.2%`, `62,385` `ByteSet` types — down from `47.39 MiB` raw / `6.79 MiB` gzip, `130,282` functions), `11.1 ms` init / `8.50 s` mount, 0 errors, 603 DOM nodes / 327 scene nodes verified.
+  - All suites pass: `cargo clippy -D warnings`, 130/130 Rust unit tests, 16/16 Node runtime tests (`linear.test.mjs`, `wbg.test.mjs`), and 64/64 `scripts/test.sh` tests.
+
 ## `rustc_codegen_js` Phase 2: JS-native `Vec<T>` and dual-state `String` (`e96c67435e` + Slice 2D)
 
 - **Per-type JS-native `RawVec<T, Global>` / `Vec<T>` (Slice 2C, `e96c67435e`)**:

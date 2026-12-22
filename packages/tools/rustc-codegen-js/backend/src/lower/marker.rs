@@ -33,6 +33,9 @@ pub(super) fn lower_marker(
     if let Some(op) = section.strip_prefix("rcgjs.rc.") {
         return lower_rc_marker(cx, op, args, dest);
     }
+    if let Some(op) = section.strip_prefix("rcgjs.hmap.") {
+        return lower_hmap_marker(cx, op, args, dest);
+    }
     if let Some(op) = section.strip_prefix("rcgjs.map.") {
         return lower_map_marker(cx, op, type_args, args, dest);
     }
@@ -118,6 +121,24 @@ fn lower_rc_marker(
         }
     };
     write_place(cx, dest, expr)
+}
+
+fn lower_hmap_marker(
+    cx: &LowerCx<'_>,
+    op: &str,
+    args: Vec<Expr>,
+    dest: &IrPlace,
+) -> Vec<Stmt> {
+    let Some(expr) = crate::interop::hmap::lower_hmap_expr(op, args) else {
+        return vec![jsast::expr_stmt(cx.zombie(format!(
+            "unknown `rcgjs.hmap.{op}` marker in hybrid lowerer"
+        )))];
+    };
+    if cx.is_zst(cx.local_info(dest.local).ty) && dest.projections.is_empty() {
+        vec![jsast::expr_stmt(expr)]
+    } else {
+        write_place(cx, dest, expr)
+    }
 }
 
 fn lower_map_marker(
