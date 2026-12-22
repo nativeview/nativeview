@@ -222,16 +222,12 @@ pub(crate) fn SiteFooter() -> impl View {
             ],
         ),
         (
-            "Architecture",
+            "Guides",
             &[
-                ("Modular C ABI", "/docs/architecture/modular-c-abi", false),
-                (
-                    "CommandBuffer & Events",
-                    "/docs/architecture/command-buffer-and-events",
-                    false,
-                ),
-                ("Scene ABI", "/docs/architecture/scene-abi", false),
-                ("Hot Reload & Pairing", "/docs/architecture/hot-reload", false),
+                ("UI components", "/docs/guides/ui-components", false),
+                ("Styling and theming", "/docs/guides/styling", false),
+                ("Native OS controls", "/docs/guides/native-controls", false),
+                ("Routing", "/docs/guides/routing", false),
             ],
         ),
         (

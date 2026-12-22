@@ -25,8 +25,8 @@ const PILLARS: [Pillar; 3] = [
         eyebrow: "01 · UI & Layout",
         title: "Platform-native views",
         body: "Renders AppKit, UIKit, Compose, WinUI, GTK, Qt, Skia, and HTML from one declarative Rust component tree.",
-        cta: "Read architecture →",
-        route: "/docs/architecture/scene-abi",
+        cta: "Explore platforms →",
+        route: "/docs/hosts/overview",
     },
     Pillar {
         id: "pillar-modules",

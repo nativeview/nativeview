@@ -34,8 +34,8 @@ fn all_40_embedded_routes_validate_and_render_semantic_ssr() {
     let module_pages = site.pages.len() - core_pages;
     assert_eq!(
         core_pages,
-        43,
-        "expected 43 core docs/content pages, got {core_pages}"
+        37,
+        "expected 37 core docs/content pages, got {core_pages}"
     );
     assert!(
         module_pages >= 9,

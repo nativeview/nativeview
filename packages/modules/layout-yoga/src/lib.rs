@@ -10,8 +10,7 @@
 //! **Rust-only crate:** `nativeview-layout-yoga` is an internal `StoreLayoutEngine` adapter that
 //! runs inside the Rust runtime before scene publication and does not ship Swift, Kotlin, Dart,
 //! C++, or TypeScript client bindings. Native host shells read the published `LayoutRect` values
-//! directly; see [Layout Engines](https://nativeview.org/docs/architecture/layout-engines) and
-//! [Language SDKs](https://nativeview.org/docs/sdks).
+//! directly; see [Language SDKs](https://nativeview.org/docs/sdks).
 //!
 //! # Quickstart
 //!

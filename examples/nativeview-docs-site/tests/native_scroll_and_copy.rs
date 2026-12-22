@@ -284,7 +284,7 @@ fn ios_dynamic_island_safe_area_survives_mobile_measure_rebuild_and_clears_navba
 
     let mut module = DocsSiteModule::with_host(SurfaceId::ROOT, DocsHost::headless(true));
     let mut state_bytes = b"NVDS".to_vec();
-    state_bytes.extend_from_slice(b"/docs/architecture");
+    state_bytes.extend_from_slice(b"/docs/guides/ui-components");
     module.restore_state(&state_bytes);
 
     // 1. iOS host pushes Dynamic Island portrait safe-area insets (top=59, bottom=34) BEFORE
