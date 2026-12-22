@@ -167,14 +167,28 @@ mod tests {
 
     #[test]
     fn bundled_export_fonts_are_deterministic_regardless_of_host_os_fonts() {
-        // Two independent engines — one isolated, one with full host system fonts + bundled fonts —
-        // must produce identical glyph IDs and advances for the same strings.
+        // An isolated export engine loads strictly the 2 bundled variable faces (zero host OS
+        // leakage) and produces identical glyph IDs/positions to an engine with extra OS fonts.
         let isolated = bundled_export_text_engine();
+        assert_eq!(isolated.loaded_font_count(), 2, "isolated export engine must load only bundled fonts");
         let with_os = CosmicTextEngine::new_with_full_system_fonts();
         load_bundled_export_fonts(&with_os);
 
         let ui_sans = "system-ui, -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Segoe UI\", Roboto, \"Helvetica Neue\", sans-serif";
         let mono_stack = "ui-monospace, Menlo, Consolas, monospace";
+
+        // Every non-ASCII symbol used across docs bento cards must shape with zero `.notdef`
+        // purely from the bundled fonts (no silent OS symbol fallback).
+        let bento_symbols = "· × é ζ σ – — “ ” … → ↔";
+        for stack in [ui_sans, mono_stack] {
+            let mut runs = ShapedRuns::default();
+            let params = TextLayoutParams::new(16.0, 400, TextAlign::Left, None, 0.0);
+            assert!(isolated.shape_runs_with_family(bento_symbols, params, stack, &mut runs));
+            assert!(
+                !runs.glyphs.is_empty() && runs.glyphs.iter().all(|g| g.glyph_id != 0),
+                "isolated bundled fonts had .notdef for bento symbols under stack={stack:?}"
+            );
+        }
 
         for (stack, text, weight) in [
             (ui_sans, "NativeView Camera Module · 4K 60fps × 2", 400u16),

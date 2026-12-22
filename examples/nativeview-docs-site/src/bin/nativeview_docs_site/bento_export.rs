@@ -18,7 +18,7 @@ use nativeview_docs_site::bento::{
     BentoMode, BentoPalette, MODULE_BENTOS, ModuleBentoSpec, render_module_bento,
 };
 use nativeview_engine::{StoreBackend, Viewport};
-use nativeview_export_fonts::load_bundled_export_fonts;
+use nativeview_export_fonts::bundled_export_text_engine;
 use nativeview_golden::{RgbaView, encode_png};
 use nativeview_svg_skia::SvgSkiaSystem;
 use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
@@ -112,11 +112,7 @@ fn emit_one_module(
 
 fn export_text_engine() -> Arc<CosmicTextEngine> {
     static ENGINE: OnceLock<Arc<CosmicTextEngine>> = OnceLock::new();
-    Arc::clone(ENGINE.get_or_init(|| {
-        let engine = Arc::new(CosmicTextEngine::new_with_full_system_fonts());
-        let _ = load_bundled_export_fonts(&engine);
-        engine
-    }))
+    Arc::clone(ENGINE.get_or_init(bundled_export_text_engine))
 }
 
 fn render_bento_png(
