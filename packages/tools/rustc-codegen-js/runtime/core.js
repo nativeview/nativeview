@@ -88,3 +88,36 @@ globalThis.__rt.overwrite = (target, value) => {
   }
   return Object.assign(target, value);
 };
+
+// Shallow-copies a JS aggregate read by value through a reference so a
+// subsequent `__rt.overwrite` on the referent does not clobber the read value.
+globalThis.__rt.shallow_copy = (v) => {
+  if (Array.isArray(v)) return v.slice();
+  if (v !== null && typeof v === "object") return Object.assign({}, v);
+  return v;
+};
+
+// carrying_mul_add(lhs, rhs, carry, add, bits, signed):
+// Returns [low, high] where `low` is unsigned `bits`-bit and `high` is
+// signed/unsigned `bits`-bit, computing `lhs * rhs + carry + add`.
+globalThis.__rt.carrying_mul_add = (lhs, rhs, carry, add, bits, signed) => {
+  const b = BigInt(bits);
+  const full = BigInt(lhs) * BigInt(rhs) + BigInt(carry) + BigInt(add);
+  const low = BigInt.asUintN(bits, full);
+  const shifted = full >> b;
+  const high = signed ? BigInt.asIntN(bits, shifted) : BigInt.asUintN(bits, shifted);
+  return bits <= 32 ? [Number(low), Number(high)] : [low, high];
+};
+
+globalThis.__rt.ctpop = (v, bits) => {
+  if (typeof v === "bigint") {
+    let x = BigInt.asUintN(bits, v);
+    let n = 0;
+    while (x !== 0n) { x &= x - 1n; n++; }
+    return n;
+  }
+  let x = (v >>> 0) & (bits >= 32 ? 0xffffffff : ((1 << bits) - 1));
+  x = x - ((x >>> 1) & 0x55555555);
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  return Math.imul((x + (x >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
+};

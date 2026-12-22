@@ -110,6 +110,7 @@ pub(crate) enum IrConst {
     Float { bits: u16, raw_bits: u64 },
     Str(String),
     FnPtr(JsName),
+    ClosureOnceFnPtr(JsName),
     StaticRef { name: JsName, ty: TypeId },
     /// Raw little-endian bytes + pointer relocations for promoted/aggregate constants.
     RawAlloc { bytes: Vec<u8>, relocs: Vec<IrReloc>, ty: TypeId },
@@ -129,6 +130,7 @@ pub(crate) struct IrReloc {
 pub(crate) enum IrRelocTarget {
     Static(JsName),
     Fn(JsName),
+    ClosureOnceFn(JsName),
     Alloc { bytes: Vec<u8>, relocs: Vec<IrReloc> },
 }
 

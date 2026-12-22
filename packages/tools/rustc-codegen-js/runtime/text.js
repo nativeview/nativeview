@@ -23,6 +23,7 @@ globalThis.__rt._decoder = new TextDecoder();
 globalThis.__rt._strBytes = [];
 globalThis.__rt._strBytesNext = 0;
 globalThis.__rt.str_bytes = (s) => {
+  if (s !== null && typeof s === "object" && s.buf !== undefined) return s;
   const memo = globalThis.__rt._strBytes;
   for (let i = 0; i < memo.length; i++) {
     if (memo[i].s === s) return memo[i].r;
@@ -42,6 +43,7 @@ globalThis.__rt.str_bytes = (s) => {
 // scan is still O(n), but it allocates nothing, and it is exact for the
 // surrogate pairs an astral character arrives as.
 globalThis.__rt.str_len = (s) => {
+  if (s !== null && typeof s === "object" && typeof s.len === "number") return s.len;
   for (let i = 0; i < s.length; i++) {
     if (s.charCodeAt(i) > 0x7f) return globalThis.__rt._encoder.encode(s).length;
   }
@@ -86,4 +88,12 @@ globalThis.__rt.bytes_str = (buf, off, len) => {
     ? buf.subarray(off, off + len)
     : Uint8Array.from(Array.prototype.slice.call(buf, off, off + len));
   return globalThis.__rt._decoder.decode(bytes);
+};
+
+globalThis.__rt.as_str = (v) => {
+  if (typeof v === "string") return v;
+  if (v !== null && typeof v === "object" && v.buf !== undefined) {
+    return globalThis.__rt.bytes_str(v.buf, v.off, v.len);
+  }
+  return "";
 };

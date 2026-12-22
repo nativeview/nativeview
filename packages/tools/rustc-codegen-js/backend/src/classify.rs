@@ -65,7 +65,15 @@ pub(crate) fn classify_program(table: &TypeTable, seeds: &[ByteSeed]) -> ByteSet
 
     for &seed in seeds {
         match seed {
-            ByteSeed::Transmute { from, to } | ByteSeed::PtrCast { from, to } => {
+            ByteSeed::Transmute { from, to } => {
+                // Scalar-to-scalar transmutes (e.g. `f32::to_bits`, `u32::from_bits`)
+                // are lowered by-value through a scratch slot without taking addresses.
+                if !is_scalar(table, from) || !is_scalar(table, to) {
+                    enqueue(from, &mut set, &mut queue);
+                    enqueue(to, &mut set, &mut queue);
+                }
+            }
+            ByteSeed::PtrCast { from, to } => {
                 enqueue(from, &mut set, &mut queue);
                 enqueue(to, &mut set, &mut queue);
             }
@@ -80,12 +88,20 @@ pub(crate) fn classify_program(table: &TypeTable, seeds: &[ByteSeed]) -> ByteSet
     // field `child ∈ B` must also enter `B` so returning the composite by value never leaves
     // a dangling linear stack pointer inside an Object-model shell. Pointer boundaries still
     // stop propagation via the 32-bit handle table.
+    // Rule 4 (Array & Slice consistency): if a scalar `T ∈ B`, `[T; N]` and `[T]` also enter `B`
+    // so unsizing `&[T; N]` -> `&[T]` -> `*const T` stays in linear memory.
     let mut inline_parents: std::collections::HashMap<TypeId, Vec<TypeId>> =
         std::collections::HashMap::new();
 
     for (&id, info) in &table.types {
+        let is_array_or_slice = matches!(info.kind, TypeKind::Array { .. } | TypeKind::Slice(_));
         for child in inline_children(info) {
-            if !is_pointer_or_scalar_boundary(table, child) {
+            let stop = if is_array_or_slice {
+                is_pointer_boundary(table, child)
+            } else {
+                is_pointer_or_scalar_boundary(table, child)
+            };
+            if !stop {
                 inline_parents.entry(child).or_default().push(id);
             }
         }
@@ -134,6 +150,17 @@ fn transparent_inner(info: &TypeInfo) -> Option<TypeId> {
         }
         _ => None,
     }
+}
+
+fn is_scalar(table: &TypeTable, id: TypeId) -> bool {
+    matches!(table.get(id).map(|info| &info.kind), Some(TypeKind::Scalar(_)))
+}
+
+fn is_pointer_boundary(table: &TypeTable, id: TypeId) -> bool {
+    matches!(
+        table.get(id).map(|info| &info.kind),
+        Some(TypeKind::Ptr { .. } | TypeKind::Str | TypeKind::DynTrait)
+    )
 }
 
 fn is_pointer_or_scalar_boundary(table: &TypeTable, id: TypeId) -> bool {

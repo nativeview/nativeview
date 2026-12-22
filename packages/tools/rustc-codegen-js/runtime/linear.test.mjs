@@ -157,3 +157,93 @@ test("handle table preserves identity for objects, slots, null, dangling, and li
   assert.notEqual(rt.handle_of(s1), rt.handle_of(s3));
   assert.deepEqual(rt.from_handle(rt.handle_of(s1)), s1);
 });
+
+test("lin_static patches numeric and handle relocations and lin_slot views linear scalars", () => {
+  const rt = loadRuntime();
+  const fn = () => 123;
+  const sub = rt.lin_static(new Uint8Array([9, 8, 7, 6]), 4);
+  const st = rt.lin_static(new Uint8Array([0, 0, 0, 0, 2, 0, 0, 0]), 4, [0, fn, 4, sub]);
+  assert.equal(rt.from_handle(rt.DV.getUint32(st, true)), fn);
+  assert.equal(rt.DV.getUint32(st + 4, true), sub + 2);
+
+  // Aligned u32 slot reads/writes linear memory directly and round-trips through handle_of.
+  const p = rt.lin_alloc(16, 8);
+  rt.DV.setUint32(p, 0x12345678, true);
+  const slot = rt.lin_slot(p, "u32");
+  assert.equal(slot.buf[slot.off], 0x12345678);
+  slot.buf[slot.off] = 0xdeadbeef;
+  assert.equal(rt.DV.getUint32(p, true), 0xdeadbeef);
+  assert.equal(rt.handle_of(slot), p);
+
+  // Bool slot reads/writes booleans over U8.
+  rt.U8[p + 4] = 1;
+  const bSlot = rt.lin_slot(p + 4, "bool");
+  assert.equal(bSlot.buf[bSlot.off], true);
+  bSlot.buf[bSlot.off] = false;
+  assert.equal(rt.U8[p + 4], 0);
+  assert.equal(rt.handle_of(bSlot), p + 4);
+
+  // Unaligned u32 slot falls back to DataView proxy.
+  rt.DV.setUint32(p + 1, 0xabcdef01, true);
+  const uSlot = rt.lin_slot(p + 1, "u32");
+  assert.equal(uSlot.buf[uSlot.off], 0xabcdef01);
+  assert.equal(rt.handle_of(uSlot), p + 1);
+  rt.lin_dealloc(p, 16, 8);
+});
+
+test("subslice, lin_obj_get/set across lin_copy, lin_compare_bytes on slots, from_handle_slot, typed copy_nonoverlapping", () => {
+  const rt = loadRuntime();
+
+  // subslice on linear slice and JS array slice.
+  const p = rt.lin_alloc(16, 4);
+  const linSlice = { buf: rt.U8, off: p, len: 4 };
+  const sub1 = rt.subslice(linSlice, 1, 1, true, 4);
+  assert.equal(sub1.buf, rt.U8);
+  assert.equal(sub1.off, p + 4);
+  assert.equal(sub1.len, 2);
+  const sub2 = rt.subslice(linSlice, 1, 3, false, 4);
+  assert.equal(sub2.buf, rt.U8);
+  assert.equal(sub2.off, p + 4);
+  assert.equal(sub2.len, 2);
+  const arr = [10, 20, 30, 40];
+  const jsSlice = { buf: arr, off: 0, len: 4 };
+  const sub3 = rt.subslice(jsSlice, 1, 1, true, 4);
+  assert.equal(sub3.buf, arr);
+  assert.equal(sub3.off, 1);
+  assert.equal(sub3.len, 2);
+
+  // lin_obj_get/set preserved across lin_copy.
+  const q = rt.lin_alloc(16, 4);
+  const tagObj = { tag: "hello" };
+  rt.lin_obj_set(p + 4, tagObj);
+  rt.lin_copy(q, p, 16);
+  assert.equal(rt.lin_obj_get(q + 4), tagObj);
+
+  // lin_compare_bytes accepts both linear addresses and JS byte slots.
+  const sA = rt.str_bytes("span");
+  const sB = rt.str_bytes("span");
+  const sC = rt.str_bytes("area");
+  assert.equal(rt.lin_compare_bytes(sA, sB, 4), 0);
+  assert.ok(rt.lin_compare_bytes(sA, sC, 4) > 0);
+
+  // from_handle_slot wraps linear addresses as typed slots and passes through object handles.
+  rt.U8[p] = 1;
+  const bSlot = rt.from_handle_slot(p, "bool");
+  assert.equal(bSlot.buf[bSlot.off], true);
+  const h = rt.handle_of(tagObj);
+  assert.equal(rt.from_handle_slot(h, "bool"), tagObj);
+
+  // copy_nonoverlapping with scalar kind converts between linear U8 and JS Array.
+  rt.DV.setUint32(p, 10, true);
+  rt.DV.setUint32(p + 4, 0x2bd7ea9e, true);
+  rt.DV.setUint32(p + 8, 0xf26fa67f, true);
+  const dstArr = [0, 0, 0];
+  rt.copy_nonoverlapping({ buf: dstArr, off: 0 }, { buf: rt.U8, off: p }, 3, undefined, "u32");
+  assert.deepEqual(dstArr, [10, 0x2bd7ea9e, 0xf26fa67f]);
+  rt.copy_nonoverlapping({ buf: rt.U8, off: q }, { buf: dstArr, off: 0 }, 3, undefined, "u32");
+  assert.equal(rt.DV.getUint32(q + 4, true), 0x2bd7ea9e);
+  assert.equal(rt.DV.getUint32(q + 8, true), 0xf26fa67f);
+
+  rt.lin_dealloc(p, 16, 4);
+  rt.lin_dealloc(q, 16, 4);
+});

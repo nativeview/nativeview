@@ -110,6 +110,9 @@ globalThis.__rt.unscale = (p, size, mk) => {
   if (typeof p === "number") {
     return p > 0 && p < 4096 ? globalThis.__rt._dangling(p) : p;
   }
+  if (p !== null && typeof p === "object" && p.buf === globalThis.__rt.U8) {
+    return p.off >>> 0;
+  }
   if (p === null || typeof p !== "object") {
     throw new Error(
       "rustc_codegen_js: this pointer is not a byte view of " + size +

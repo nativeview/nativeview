@@ -68,16 +68,33 @@ pub(super) fn resolve(
         .collect();
     let byte_set = crate::classify::classify_program(types, &reachable_seeds);
     if !byte_set.is_empty() {
-        for name in &reachable {
-            if let Some(item) = table.get_mut(name)
-                && (!item.seeds.is_empty()
-                    || item
-                        .ir
-                        .as_ref()
-                        .is_some_and(|ir| crate::lower::touches_byte_set(ir, types, &byte_set)))
-            {
-                crate::lower::lower_item(item, types, &byte_set);
+        let mut lowered: BTreeSet<JsName> = BTreeSet::new();
+        loop {
+            let mut any_lowered = false;
+            for name in &reachable {
+                if !lowered.insert(name.clone()) {
+                    continue;
+                }
+                if let Some(item) = table.get_mut(name)
+                    && (!item.seeds.is_empty()
+                        || item
+                            .ir
+                            .as_ref()
+                            .is_some_and(|ir| crate::lower::touches_byte_set(ir, types, &byte_set)))
+                {
+                    crate::lower::lower_item(item, types, &byte_set);
+                    any_lowered = true;
+                }
             }
+            if !any_lowered {
+                break;
+            }
+            let (r2, p2) = reach_from(&table, &reachable);
+            if r2.len() == reachable.len() {
+                break;
+            }
+            reachable = r2;
+            parents = p2;
         }
     }
     // With chunks the same zombie would otherwise be reported twice, once here and once for the

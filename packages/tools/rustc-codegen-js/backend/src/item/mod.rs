@@ -56,7 +56,7 @@ const FOOTER_PREFIX: &str = "//# rcgjs: ";
 /// Bump it whenever the shape of [`SerItem`] or of anything it holds changes. Every rlib in a
 /// program carries a table, so a bump makes every object built by an older backend unreadable —
 /// which is the point, and why the message says how to rebuild them.
-const FORMAT_VERSION: u16 = 10;
+const FORMAT_VERSION: u16 = 12;
 
 /// A JavaScript identifier the backend owns: the name of a top level item.
 ///

@@ -43,6 +43,9 @@ globalThis.__rt._heap_block = (buf) => {
 // when the byte capacity is a whole number of elements, and only from an offset
 // that lands on one.
 globalThis.__rt._retype = (p, block, size, mk) => {
+  if (block.linear !== undefined) {
+    return (block.linear + (p.off | 0)) >>> 0;
+  }
   if (block.hetero) {
     const isU64 = size === 8 && typeof mk === "function" && typeof mk() === "bigint";
     return globalThis.__rt._strided(p.buf, p.off, size, isU64);
@@ -53,12 +56,12 @@ globalThis.__rt._retype = (p, block, size, mk) => {
   // casts it back on every single access.
   if (same && !(block.fresh && block.zeroed)) return p;
   if (!same) {
-    if (block.es === 1 && (block.bytes % size !== 0 || p.off !== 0)) {
+    const isU64 = size === 8 && typeof mk === "function" && typeof mk() === "bigint";
+    if (block.es === 1 && (block.bytes % size !== 0 || p.off !== 0 || (!block.fresh && isU64))) {
       // Heterogeneous byte block (e.g. `hashbrown`'s buckets + control bytes in one
       // allocation): keep byte granularity and hand out a strided view.
       block.hetero = true;
       block.fresh = false;
-      const isU64 = size === 8 && typeof mk === "function" && typeof mk() === "bigint";
       return globalThis.__rt._strided(p.buf, p.off, size, isU64);
     }
     if (!block.fresh) {
@@ -227,9 +230,15 @@ globalThis.__rt.alloc_zeroed = (size, align) =>
 // `undefined` rather than the value it used to hold, and the `_freed` set turns
 // a later cast through that pointer into a refusal that says so.
 globalThis.__rt.dealloc = (p, size, align) => {
-  if (typeof p === "number") return globalThis.__rt.lin_dealloc(p, size, align);
+  if (p !== null && typeof p === "object" && p.ptr !== undefined && p.buf === undefined) {
+    p = p.ptr;
+  }
+  if (typeof p === "number") {
+    if ((p & 0x80000000) !== 0) p = globalThis.__rt.from_handle(p);
+    else return globalThis.__rt.lin_dealloc(p, size, align);
+  }
   const buf = p === null || typeof p !== "object" ? null : p.buf;
-  if (buf !== null && buf === globalThis.__rt.U8) {
+  if (buf instanceof Uint8Array) {
     return globalThis.__rt.lin_dealloc(p.off, size, align);
   }
   const block = buf === null ? undefined : globalThis.__rt._blocks.get(buf);
@@ -255,9 +264,15 @@ globalThis.__rt.dealloc = (p, size, align) => {
 // whatever size the block currently holds, so a `Vec<i32>` that has already
 // been retyped grows by whole `i32`s.
 globalThis.__rt.realloc = (p, size, align, new_size) => {
-  if (typeof p === "number") return globalThis.__rt.lin_realloc(p, size, align, new_size);
+  if (p !== null && typeof p === "object" && p.ptr !== undefined && p.buf === undefined) {
+    p = p.ptr;
+  }
+  if (typeof p === "number") {
+    if ((p & 0x80000000) !== 0) p = globalThis.__rt.from_handle(p);
+    else return globalThis.__rt.lin_realloc(p, size, align, new_size);
+  }
   const buf = p === null || typeof p !== "object" ? null : p.buf;
-  if (buf !== null && buf === globalThis.__rt.U8) {
+  if (buf instanceof Uint8Array) {
     return globalThis.__rt.lin_realloc(p.off, size, align, new_size);
   }
   const block = buf === null ? undefined : globalThis.__rt._heap_block(buf);

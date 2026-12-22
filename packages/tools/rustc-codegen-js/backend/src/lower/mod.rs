@@ -13,9 +13,11 @@ use crate::item::{FlatZombie, LinkItem};
 use crate::jsast::{self, BinOp, Expr, Stmt};
 
 mod call;
+mod cast;
 mod expr;
 mod intrinsics;
 mod mem;
+mod operand;
 mod place;
 
 use mem::{is_linear_aggregate, load_linear, store_linear};
@@ -171,7 +173,7 @@ fn lower_static(
     byte_set: &ByteSet,
     zombies: &mut Vec<FlatZombie>,
 ) -> Stmt {
-    let init = place::lower_const_standalone(&ir_static.init, types, byte_set, zombies);
+    let init = operand::lower_const_standalone(&ir_static.init, types, byte_set, zombies);
     let init = if byte_set.contains(ir_static.ty) {
         if is_linear_aggregate(types, byte_set, ir_static.ty) {
             init
@@ -332,10 +334,35 @@ fn lower_fn(
         let idx = idx as u32;
         if local.is_param {
             if let Some(arity) = local.spread_arity {
-                let elems = (0..arity)
-                    .map(|i| jsast::id(format!("{}${i}", local.name)))
-                    .collect();
-                prelude.push(jsast::let_(local.name.clone(), jsast::array(elems)));
+                if cx.is_linear_local(idx) {
+                    let size = cx.type_size(local.ty).max(1);
+                    let align = cx.type_align(local.ty);
+                    prelude.push(jsast::let_(
+                        local.name.clone(),
+                        jsast::rt_call(
+                            "sp_alloc",
+                            vec![jsast::num(size as f64), jsast::num(align as f64)],
+                        ),
+                    ));
+                    if let Some(TypeKind::Tuple { fields }) =
+                        types.get(local.ty).map(|i| &i.kind)
+                    {
+                        for (i, f) in fields.iter().enumerate() {
+                            prelude.extend(store_linear(
+                                types,
+                                byte_set,
+                                f.ty,
+                                mem::addr_offset(jsast::id(local.name.clone()), f.offset),
+                                jsast::id(format!("{}${i}", local.name)),
+                            ));
+                        }
+                    }
+                } else {
+                    let elems = (0..arity)
+                        .map(|i| jsast::id(format!("{}${i}", local.name)))
+                        .collect();
+                    prelude.push(jsast::let_(local.name.clone(), jsast::array(elems)));
+                }
             } else if cx.is_linear_local(idx) {
                 if !is_linear_aggregate(types, byte_set, local.ty) {
                     // Bare-borrowed byte-backed scalar parameter: spill to linear stack slot.
@@ -376,13 +403,14 @@ fn lower_fn(
         }
     }
 
+    let mut stmts = Vec::with_capacity(cx.temps.borrow().len() + prelude.len() + body_stmts.len());
     for temp in cx.temps.borrow().iter() {
-        prelude.push(Stmt::Let(temp.clone(), None));
+        stmts.push(Stmt::Let(temp.clone(), None));
     }
-
-    prelude.extend(body_stmts);
+    stmts.extend(prelude);
+    stmts.extend(body_stmts);
     zombies_out.extend(cx.zombies.into_inner());
-    jsast::function(name, params, prelude)
+    jsast::function(name, params, stmts)
 }
 
 /// Lowers the function's basic blocks. Single-block bodies emit straight-line statements;
@@ -423,9 +451,9 @@ fn lower_block_stmts(cx: &LowerCx<'_>, block: &IrBlock) -> Vec<Stmt> {
                 out.extend(place::lower_set_discriminant(cx, place, *ty, *variant));
             }
             IrStmt::CopyNonOverlapping { src, dst, count, pointee } => {
-                let (mut p1, src_e) = place::lower_operand(cx, src);
-                let (mut p2, dst_e) = place::lower_operand(cx, dst);
-                let (mut p3, cnt_e) = place::lower_operand(cx, count);
+                let (mut p1, src_e) = operand::lower_operand(cx, src);
+                let (mut p2, dst_e) = operand::lower_operand(cx, dst);
+                let (mut p3, cnt_e) = operand::lower_operand(cx, count);
                 out.append(&mut p1);
                 out.append(&mut p2);
                 out.append(&mut p3);
@@ -441,10 +469,14 @@ fn lower_block_stmts(cx: &LowerCx<'_>, block: &IrBlock) -> Vec<Stmt> {
                         vec![dst_e, src_e, bytes],
                     )));
                 } else {
-                    out.push(jsast::expr_stmt(jsast::rt_call(
-                        "copy_nonoverlapping",
-                        vec![dst_e, src_e, cnt_e],
-                    )));
+                    let mut args = vec![dst_e, src_e, cnt_e];
+                    if cx.type_size(*pointee) > 1
+                        && let Some(kind) = operand::scalar_slot_kind(cx.types, *pointee)
+                    {
+                        args.push(jsast::undefined());
+                        args.push(jsast::string(kind));
+                    }
+                    out.push(jsast::expr_stmt(jsast::rt_call("copy_nonoverlapping", args)));
                 }
             }
         }
@@ -504,23 +536,40 @@ fn lower_term(cx: &LowerCx<'_>, term: &IrTerm, in_switch: bool) -> Vec<Stmt> {
             vec![jsast::throw_error("rustc_codegen_js: entered unreachable code")]
         }
         IrTerm::SwitchInt { discr, discr_ty, targets, otherwise } => {
-            let (mut out, val) = place::lower_operand(cx, discr);
-            let is_bool = matches!(
-                cx.types.get(*discr_ty).map(|i| &i.kind),
-                Some(TypeKind::Scalar(crate::ir::types::ScalarKind::Bool))
-            );
-            let is_big = matches!(
-                cx.types.get(*discr_ty).map(|i| &i.kind),
-                Some(TypeKind::Scalar(crate::ir::types::ScalarKind::Int { bits, .. })) if *bits > 32
-            );
+            let (mut out, val) = operand::lower_operand(cx, discr);
+            let scalar = match cx.types.get(*discr_ty).map(|i| &i.kind) {
+                Some(TypeKind::Scalar(s)) => Some(*s),
+                _ => None,
+            };
             let mut cases = Vec::with_capacity(targets.len() + 1);
             for &(v, target) in targets {
-                let lit = if is_bool {
-                    jsast::boolean(v != 0)
-                } else if is_big {
-                    jsast::bigint(v)
-                } else {
-                    jsast::num((v as u32) as f64)
+                let lit = match scalar {
+                    Some(crate::ir::types::ScalarKind::Bool) => jsast::boolean(v != 0),
+                    Some(crate::ir::types::ScalarKind::Int { bits, signed: true }) if bits <= 32 => {
+                        let shift = 32 - u32::from(bits);
+                        let sv = ((v as i32) << shift) >> shift;
+                        jsast::num(sv as f64)
+                    }
+                    Some(crate::ir::types::ScalarKind::Int { bits: 64, signed: true }) => {
+                        let sv = v as i64;
+                        if sv < 0 {
+                            jsast::unary(jsast::UnOp::Neg, jsast::bigint(sv.unsigned_abs()))
+                        } else {
+                            jsast::bigint(sv as u64)
+                        }
+                    }
+                    Some(crate::ir::types::ScalarKind::Int { bits: 128, signed: true }) => {
+                        let sv = v as i128;
+                        if sv < 0 {
+                            jsast::unary(jsast::UnOp::Neg, jsast::bigint(sv.unsigned_abs()))
+                        } else {
+                            jsast::bigint(sv as u128)
+                        }
+                    }
+                    Some(crate::ir::types::ScalarKind::Int { bits, signed: false }) if bits > 32 => {
+                        jsast::bigint(v)
+                    }
+                    _ => jsast::num((v as u32) as f64),
                 };
                 cases.push(jsast::case(vec![lit], jump(target)));
             }
@@ -571,7 +620,7 @@ fn lower_term(cx: &LowerCx<'_>, term: &IrTerm, in_switch: bool) -> Vec<Stmt> {
             out
         }
         IrTerm::Assert { cond, expected, msg, target } => {
-            let (mut out, cond_e) = place::lower_operand(cx, cond);
+            let (mut out, cond_e) = operand::lower_operand(cx, cond);
             let fail_cond = if *expected {
                 jsast::unary(jsast::UnOp::Not, cond_e)
             } else {

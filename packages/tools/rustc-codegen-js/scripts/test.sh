@@ -203,6 +203,16 @@ if [ -z "$selected" ]; then
 		sed 's/^/    /' "$log_dir/linear.test.log"
 		record "runtime/linear" FAIL runtime-error
 	fi
+	echo "==> runtime/wbg.test.mjs"
+	total=$((total + 1))
+	if node "$root/runtime/wbg.test.mjs" >"$log_dir/wbg.test.log" 2>&1; then
+		echo "    ok"
+		record "runtime/wbg" PASS "unit tests"
+	else
+		echo "    failed:"
+		sed 's/^/    /' "$log_dir/wbg.test.log"
+		record "runtime/wbg" FAIL runtime-error
+	fi
 fi
 
 for src in $sources; do

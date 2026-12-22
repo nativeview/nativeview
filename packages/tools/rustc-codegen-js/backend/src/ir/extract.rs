@@ -1,7 +1,6 @@
 //! Extracting canonical [`TypeInfo`] entries from `rustc_middle::ty::Ty<'tcx>`.
 
 use rustc_abi::{TagEncoding, Variants};
-use rustc_middle::ty::print::with_no_trimmed_paths;
 use rustc_middle::ty::{self, Ty, TyCtxt};
 
 use crate::ir::types::*;
@@ -32,10 +31,14 @@ pub(crate) fn intern_type<'tcx>(tcx: TyCtxt<'tcx>, table: &mut TypeTable, ty: Ty
 }
 
 /// Deterministic cross-crate `TypeId` for a normalized, monomorphic `Ty`.
+///
+/// Uses rustc's own `type_id_hash` (backed by `DefPathHash`), which is identical in the defining
+/// crate and every downstream crate — unlike `format!("{ty:?}")`, which omits the crate name for
+/// local items.
 pub(crate) fn type_id_of<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> TypeId {
-    let _ = tcx;
-    let key = with_no_trimmed_paths!(format!("{ty:?}"));
-    TypeId(nativeview_hash::xxh64(key.as_bytes(), 0))
+    let ty = tcx.erase_and_anonymize_regions(ty);
+    let hash = tcx.type_id_hash(ty).as_u128();
+    TypeId(nativeview_hash::xxh64(&hash.to_le_bytes(), 0))
 }
 
 fn build_type_info<'tcx>(tcx: TyCtxt<'tcx>, table: &mut TypeTable, ty: Ty<'tcx>) -> TypeInfo {

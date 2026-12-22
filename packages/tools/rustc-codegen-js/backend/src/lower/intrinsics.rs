@@ -8,7 +8,8 @@ use crate::jsast::{self, BinOp, Expr, Stmt};
 
 use super::LowerCx;
 use super::mem::{load_linear, store_linear};
-use super::place::{mask_int, write_place};
+use super::operand::mask_int;
+use super::place::write_place;
 
 pub(super) fn lower_ext_intrinsic(
     cx: &LowerCx<'_>,
@@ -118,6 +119,49 @@ pub(super) fn lower_ext_intrinsic(
             Some(write_place(cx, dest, expr))
         }
 
+        "carrying_mul_add" => {
+            let ty = t0?;
+            let (bits, signed) = match cx.types.get(ty).map(|i| &i.kind) {
+                Some(TypeKind::Scalar(ScalarKind::Int { bits, signed })) => (*bits, *signed),
+                _ => (32, false),
+            };
+            let call = jsast::rt_call(
+                "carrying_mul_add",
+                vec![
+                    arg(0),
+                    arg(1),
+                    arg(2),
+                    arg(3),
+                    jsast::num(f64::from(bits)),
+                    jsast::boolean(signed),
+                ],
+            );
+            let (mut out, resolved, _) = super::place::resolve_place(cx, dest);
+            match resolved {
+                super::place::ResolvedPlace::Linear { addr, ty: dest_ty } => {
+                    let (bind_r, res_id) = cx.temp(call);
+                    let (bind_a, addr_id) = cx.temp(addr);
+                    out.push(bind_r);
+                    out.push(bind_a);
+                    if let Some(TypeKind::Tuple { fields }) =
+                        cx.types.get(dest_ty).map(|i| &i.kind)
+                    {
+                        for (i, f) in fields.iter().enumerate() {
+                            out.extend(store_linear(
+                                cx.types,
+                                cx.byte_set,
+                                f.ty,
+                                super::mem::addr_offset(addr_id.clone(), f.offset),
+                                jsast::index(res_id.clone(), jsast::num(i as f64)),
+                            ));
+                        }
+                    }
+                    Some(out)
+                }
+                _ => Some(write_place(cx, dest, call)),
+            }
+        }
+
         "rotate_left" | "rotate_right" => {
             let ty = t0?;
             let expr = rotate_int(cx, ty, name == "rotate_left", arg(0), arg(1));
@@ -208,7 +252,16 @@ pub(super) fn lower_ext_intrinsic(
             let try_fn = arg(0);
             let data = arg(1);
             let mut stmts = vec![jsast::expr_stmt(jsast::call(try_fn, vec![data]))];
-            stmts.extend(write_place(cx, dest, jsast::num(0)));
+            let dest_ty = cx.local_info(dest.local).ty;
+            let ok_val = if matches!(
+                cx.types.get(dest_ty).map(|i| &i.kind),
+                Some(TypeKind::Scalar(ScalarKind::Bool))
+            ) {
+                jsast::boolean(false)
+            } else {
+                jsast::num(0)
+            };
+            stmts.extend(write_place(cx, dest, ok_val));
             Some(stmts)
         }
 

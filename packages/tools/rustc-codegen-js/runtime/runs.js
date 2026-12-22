@@ -10,7 +10,8 @@
 // it in a program that is not already undefined behaviour, and keeping it a
 // record literal is what lets `p.buf[p.off + 1]` fold out of it.
 globalThis.__rt.offset = (p, count, size) => {
-  if (typeof p === "number") return p + count * size;
+  if (typeof p === "number") return (p + count * size) >>> 0;
+  if (p.buf === globalThis.__rt.U8) return { buf: p.buf, off: (p.off + count * size) >>> 0 };
   if (p.sc === undefined) return { buf: p.buf, off: p.off + count };
   return { buf: p.buf, off: p.off + count, sc: p.sc };
 };
@@ -134,12 +135,60 @@ globalThis.__rt._put = (buf, off, value) => {
   }
 };
 
-// copy_nonoverlapping(dst, src, count): the same move, without the overlap, so
-// the direction never matters.
-globalThis.__rt.copy_nonoverlapping = (dst, src, count, clone) => {
+// copy_nonoverlapping(dst, src, count, clone, kind): the same move, without the
+// overlap, so the direction never matters. When `kind` names a multi-byte scalar
+// (`u16`, `i16`, `u32`, `i32`, `f32`, `u64`, `i64`, `f64`) and one side is in
+// linear memory (`__rt.U8`) while the other is a JS array, convert through `DV`.
+globalThis.__rt.copy_nonoverlapping = (dst, src, count, clone, kind) => {
   if (count === 0) return;
+  const strideOf = (k) =>
+    k === "u16" || k === "i16" ? 2 :
+    k === "u32" || k === "i32" || k === "f32" ? 4 :
+    k === "u64" || k === "i64" || k === "f64" ? 8 : 1;
   if (typeof dst === "number" && typeof src === "number") {
-    return globalThis.__rt.lin_copy(dst, src, count);
+    return globalThis.__rt.lin_copy(dst, src, count * (kind ? strideOf(kind) : 1));
+  }
+  if (typeof dst === "number") dst = { buf: globalThis.__rt.U8, off: dst >>> 0 };
+  if (typeof src === "number") src = { buf: globalThis.__rt.U8, off: src >>> 0 };
+  if (kind && (dst.buf === globalThis.__rt.U8 || src.buf === globalThis.__rt.U8)) {
+    const stride = strideOf(kind);
+    if (dst.buf === globalThis.__rt.U8 && src.buf === globalThis.__rt.U8) {
+      return globalThis.__rt.lin_copy(dst.off, src.off, count * stride);
+    }
+    const dv = globalThis.__rt.DV;
+    if (src.buf === globalThis.__rt.U8) {
+      const base = src.off >>> 0;
+      const dBuf = dst.buf, dOff = dst.off | 0;
+      for (let i = 0; i < count; i++) {
+        const o = (base + i * stride) >>> 0;
+        let v;
+        if (kind === "u32") v = dv.getUint32(o, true);
+        else if (kind === "i32") v = dv.getInt32(o, true);
+        else if (kind === "f32") v = dv.getFloat32(o, true);
+        else if (kind === "u16") v = dv.getUint16(o, true);
+        else if (kind === "i16") v = dv.getInt16(o, true);
+        else if (kind === "u64") v = dv.getBigUint64(o, true);
+        else if (kind === "i64") v = dv.getBigInt64(o, true);
+        else v = dv.getFloat64(o, true);
+        dBuf[dOff + i] = v;
+      }
+      return;
+    }
+    const base = dst.off >>> 0;
+    const sBuf = src.buf, sOff = src.off | 0;
+    for (let i = 0; i < count; i++) {
+      const o = (base + i * stride) >>> 0;
+      const v = sBuf[sOff + i];
+      if (kind === "u32") dv.setUint32(o, v, true);
+      else if (kind === "i32") dv.setInt32(o, v, true);
+      else if (kind === "f32") dv.setFloat32(o, v, true);
+      else if (kind === "u16") dv.setUint16(o, v, true);
+      else if (kind === "i16") dv.setInt16(o, v, true);
+      else if (kind === "u64") dv.setBigUint64(o, v, true);
+      else if (kind === "i64") dv.setBigInt64(o, v, true);
+      else dv.setFloat64(o, v, true);
+    }
+    return;
   }
   // Packing bytes from a `[u8]` / linear buffer into a scaled scalar (`&mut u16`/`u32`/`u64`
   // cast to `*mut u8`, e.g. `core::hash::sip::u8to64_le`).
@@ -238,6 +287,8 @@ globalThis.__rt.write_bytes = (dst, byte, count, zero) => {
     );
   }
   const d = globalThis.__rt._run(dst, count, "write_bytes");
+  const blk = globalThis.__rt._heap_block(d.buf);
+  if (blk !== undefined) blk.fresh = false;
   if (Array.isArray(d.buf)) {
     d.buf.fill(value, d.off, d.off + d.n);
     return;

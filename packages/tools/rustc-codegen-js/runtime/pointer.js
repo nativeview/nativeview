@@ -23,6 +23,11 @@ globalThis.__rt._boxes = new WeakMap();
 // local from an element of a real buffer. See `_put`.
 globalThis.__rt._boxed = new WeakSet();
 globalThis.__rt.box = (value) => {
+  if (value === null || (typeof value !== "object" && typeof value !== "function")) {
+    const slot = { buf: [value], off: 0 };
+    globalThis.__rt._boxed.add(slot.buf);
+    return slot;
+  }
   let slot = globalThis.__rt._boxes.get(value);
   if (slot === undefined) {
     slot = { buf: [value], off: 0 };
@@ -117,10 +122,16 @@ globalThis.__rt._dangling = (align) => {
 // therefore determined by the element size, which is what `fmt::Arguments`
 // tests when it looks at `bits & 1`.
 globalThis.__rt._addrs = new WeakMap();
+globalThis.__rt._addrToBuf = new Map();
 globalThis.__rt._addrNext = 0;
+globalThis.__rt._ADDR_BASE = 0x40000000;
 globalThis.__rt.addr = (p, size) => {
   if (typeof p === "number") return p;
   if (p === null || p === undefined) return 0;
+  if (typeof p === "function") return globalThis.__rt.handle_of(p);
+  if (typeof p === "string") p = globalThis.__rt.str_bytes(p);
+  if (typeof p !== "object") return 0;
+  if (p.buf === globalThis.__rt.U8 && typeof p.off === "number") return p.off >>> 0;
   globalThis.__rt._named(p, "addr");
   const key = typeof p.buf === "object" && p.buf !== null ? p.buf : p;
   // A dangling pointer keeps the alignment it was born as, which is the
@@ -135,8 +146,9 @@ globalThis.__rt.addr = (p, size) => {
   }
   let base = globalThis.__rt._addrs.get(key);
   if (base === undefined) {
-    base = 4096 * ++globalThis.__rt._addrNext;
+    base = (globalThis.__rt._ADDR_BASE + 4096 * ++globalThis.__rt._addrNext) >>> 0;
     globalThis.__rt._addrs.set(key, base);
+    globalThis.__rt._addrToBuf.set(base, key);
   }
   // A slot keyed by a property name (a field of an aggregate) has no address of
   // its own, and reports the address of the object it is a field of.
@@ -159,9 +171,16 @@ globalThis.__rt.addr = (p, size) => {
 // of them can be that box, and the place it is asking about is where its object
 // sits in the *other* buffer. Identity finds it: an aggregate is one JavaScript
 // object, and it is in a buffer at most once.
-globalThis.__rt.offset_from = (a, b) => {
-  if (typeof a === "number" || typeof b === "number") return a - b;
+globalThis.__rt.offset_from = (a, b, size = 1) => {
+  if (typeof a === "number" || typeof b === "number") {
+    const pa = typeof a === "number" ? a : (a && a.buf === globalThis.__rt.U8 ? a.off : 0);
+    const pb = typeof b === "number" ? b : (b && b.buf === globalThis.__rt.U8 ? b.off : 0);
+    return ((pa - pb) / size) | 0;
+  }
   if (a === null || b === null) return 0;
+  if (a.buf === globalThis.__rt.U8 && b.buf === globalThis.__rt.U8) {
+    return ((a.off - b.off) / size) | 0;
+  }
   if (a.buf === b.buf) return a.off - b.off;
   const home = (p, other) => {
     if (!globalThis.__rt._boxed.has(p.buf) || !Array.isArray(other.buf)) return -1;
@@ -211,4 +230,108 @@ globalThis.__rt.ptr_cmp = (a, b, size) => {
   const x = globalThis.__rt.addr(a, size);
   const y = globalThis.__rt.addr(b, size);
   return x < y ? -1 : x > y ? 1 : 0;
+};
+
+// ---------------------------------------------------------------------------
+// Hybrid pointer/slice helpers (shared across Object-model and linear memory)
+// ---------------------------------------------------------------------------
+
+globalThis.__rt.fat_field_ptr = (p, off, name, meta) => {
+  const a = Array.isArray(meta) && typeof meta[2] === "number" && meta[2] > 1 ? meta[2] : 1;
+  const alignedOff = (off + a - 1) & ~(a - 1);
+  if (typeof p === "number") return (p + alignedOff) >>> 0;
+  if (p !== null && typeof p === "object") {
+    if (p.buf === globalThis.__rt.U8) return (p.off + alignedOff) >>> 0;
+    if (p.buf !== undefined && name !== undefined) {
+      return { buf: p.buf[p.off], off: name };
+    }
+  }
+  return p;
+};
+
+globalThis.__rt.slice_slot = (s, idx, stride, kind) => {
+  if (typeof s === "number") return globalThis.__rt.lin_slot((s + idx * stride) >>> 0, kind);
+  if (s !== null && typeof s === "object") {
+    if (s.buf === globalThis.__rt.U8) {
+      return globalThis.__rt.lin_slot((s.off + idx * stride) >>> 0, kind);
+    }
+    if (s.buf !== undefined) {
+      return { buf: s.buf, off: (s.off | 0) + idx };
+    }
+  }
+  return globalThis.__rt.lin_slot((idx * stride) >>> 0, kind);
+};
+
+globalThis.__rt.read_u64 = (p) => {
+  if (typeof p === "number") return globalThis.__rt.DV.getBigUint64(p >>> 0, true);
+  if (p.buf === globalThis.__rt.U8) return globalThis.__rt.DV.getBigUint64(p.off >>> 0, true);
+  if (Array.isArray(p.buf)) {
+    const blk = globalThis.__rt._heap_block(p.buf);
+    if (blk !== undefined && blk.linear !== undefined) {
+      return globalThis.__rt.DV.getBigUint64((blk.linear + p.off) >>> 0, true);
+    }
+  }
+  const v = p.buf[p.off];
+  if (typeof v === "bigint") return v;
+  const b = p.buf, o = p.off;
+  const lo = ((b[o] & 0xff) | ((b[o + 1] & 0xff) << 8) | ((b[o + 2] & 0xff) << 16) | ((b[o + 3] & 0xff) << 24)) >>> 0;
+  const hi = ((b[o + 4] & 0xff) | ((b[o + 5] & 0xff) << 8) | ((b[o + 6] & 0xff) << 16) | ((b[o + 7] & 0xff) << 24)) >>> 0;
+  return (BigInt(hi) << 32n) | BigInt(lo);
+};
+
+globalThis.__rt.read_i64 = (p) => BigInt.asIntN(64, globalThis.__rt.read_u64(p));
+
+globalThis.__rt.slice_ptr = (p) => {
+  if (typeof p === "number") return p >>> 0;
+  if (p !== null && typeof p === "object" && p.buf !== undefined) {
+    return { buf: p.buf, off: p.off };
+  }
+  return p;
+};
+
+globalThis.__rt.slice = (data, meta) => {
+  if (typeof data === "number") {
+    if ((data & 0x80000000) !== 0) {
+      data = globalThis.__rt.from_handle(data);
+    } else {
+      return { buf: globalThis.__rt.U8, off: data >>> 0, len: meta };
+    }
+  }
+  return { buf: data.buf, off: data.off, len: meta };
+};
+
+// align_offset(p, align, elemSize): Rust's `ptr::align_offset`.
+// Linear pointers compute the real element offset; Object-model slots return
+// `0` when already aligned (`align <= elemSize`) and `usize::MAX` otherwise so
+// SWAR/SIMD paths (`memchr`, `from_utf8`, `align_to`) take their scalar fallback.
+globalThis.__rt.align_offset = (p, align, elemSize) => {
+  const a = align >>> 0;
+  if (a === 0 || (a & (a - 1)) !== 0) {
+    throw new Error("align_offset: align is not a power-of-two");
+  }
+  let addr = -1;
+  if (typeof p === "number") {
+    addr = p >>> 0;
+  } else if (p !== null && typeof p === "object" && p.buf === globalThis.__rt.U8) {
+    addr = p.off >>> 0;
+  }
+  if (addr < 0) {
+    return a <= elemSize ? 0 : 0xffffffff;
+  }
+  if (elemSize === 0) {
+    return (addr & (a - 1)) === 0 ? 0 : 0xffffffff;
+  }
+  const rem = addr & (a - 1);
+  if (rem === 0) return 0;
+  const byteOff = a - rem;
+  if (byteOff % elemSize !== 0) return 0xffffffff;
+  return (byteOff / elemSize) >>> 0;
+};
+
+globalThis.__rt.subslice = (s, from, to, fromEnd, stride) => {
+  const newLen = fromEnd ? Math.max(0, s.len - from - to) : Math.max(0, to - from);
+  if (s.buf === globalThis.__rt.U8) {
+    return { buf: s.buf, off: (s.off + from * stride) >>> 0, len: newLen };
+  }
+  return { buf: s.buf, off: (s.off | 0) + from, len: newLen };
 };
