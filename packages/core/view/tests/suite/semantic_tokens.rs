@@ -9,7 +9,7 @@ use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_reactive::LocalSignal;
-use nativeview_style::{tw, SemanticColor, ThemeOverride, ThemeValues};
+use nativeview_style::{tw, SemanticColor, StyleSpec, ThemeOverride, ThemeValues};
 use nativeview_tables::TestIdExt;
 use nativeview_test_support::count_allocs;
 use nativeview_view::prelude::*;
@@ -18,8 +18,12 @@ use nativeview_view::prelude::*;
 fn thousand_pure_semantic_nodes_flip_in_o1_with_zero_per_node_effects_and_zero_allocs() {
     let spec = tw!("bg-card text-card-foreground border border-border");
     assert!(
+        matches!(spec, StyleSpec::ConstPacked(cp) if cp.has_semantic_colors()),
+        "pure semantic-color tw! must lower to AOT StyleSpec::ConstPacked, got {spec:?}"
+    );
+    assert!(
         spec.is_pure_semantic(),
-        "pure semantic-color tw! must lower to StyleSpec::Semantic"
+        "pure semantic-color ConstPacked tw! must report is_pure_semantic()"
     );
 
     let theme_sig_h: Rc<RefCell<Option<LocalSignal<ThemeValues>>>> = Rc::new(RefCell::new(None));
@@ -173,4 +177,99 @@ fn nested_scoped_theme_registers_and_cleans_up_store_palette_on_unmount() {
     assert!(changes.tokens_changed);
     assert_eq!(surface.store().tokens().scoped_palettes().count(), 0);
     assert!(!surface.store().tokens().has_scoped_nodes());
+}
+
+#[test]
+fn const_packed_reactive_toggle_unbinds_semantic_colors_and_respects_overrides() {
+    let active_h: Rc<RefCell<Option<LocalSignal<bool>>>> = Rc::new(RefCell::new(None));
+    let theme_h: Rc<RefCell<Option<LocalSignal<ThemeValues>>>> = Rc::new(RefCell::new(None));
+    let ah = Rc::clone(&active_h);
+    let th = Rc::clone(&theme_h);
+    let explicit_bg = ColorRgba::rgb(0x10, 0xB9, 0x81);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let active = LocalSignal::new(true);
+        let theme_sig = LocalSignal::new(ThemeValues::light());
+        *ah.borrow_mut() = Some(active);
+        *th.borrow_mut() = Some(theme_sig);
+        ScopedTheme::new(theme_sig).child(
+            Node::new()
+                .child(Node::new().test_id("toggle").class(move || {
+                    if active.get() {
+                        tw!("bg-card text-card-foreground border border-border")
+                    } else {
+                        tw!("bg-red-500 text-white")
+                    }
+                }))
+                .child(
+                    Node::new()
+                        .test_id("overridden")
+                        .class(tw!("bg-card text-card-foreground border border-border"))
+                        .bg(explicit_bg),
+                ),
+        )
+    });
+
+    let changes = surface.reconcile(FrameId(1)).clone();
+    let mut headless = HeadlessBackend::new();
+    headless.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 800.0,
+            height: 600.0,
+            scale_factor: 1.0,
+        },
+    );
+    headless.commit(surface.store(), &changes).expect("frame 1");
+
+    let toggle = surface.store().find_by_test_id("toggle").expect("toggle");
+    let overridden = surface.store().find_by_test_id("overridden").expect("overridden");
+    let (light, dark) = (ThemeValues::light(), ThemeValues::dark());
+
+    // Initial state: semantic bindings attached; explicit .bg() override wins on `overridden`.
+    let eff = headless.effective_visual(surface.store(), toggle);
+    assert_eq!(eff.background, light.color(SemanticColor::Card));
+    assert_eq!(eff.text_color, light.color(SemanticColor::CardForeground));
+    assert_eq!(eff.border_color, light.color(SemanticColor::Border));
+    assert_eq!(eff.border_width, 1.0);
+
+    let eff_ov = headless.effective_visual(surface.store(), overridden);
+    assert_eq!(eff_ov.background, explicit_bg);
+    assert_eq!(eff_ov.border_color, light.color(SemanticColor::Border));
+
+    // Flip Light -> Dark while active: `toggle` updates natively, `overridden` keeps explicit bg.
+    let theme_sig = theme_h.borrow().expect("theme");
+    surface.run_in_runtime(|| theme_sig.set(dark.clone()));
+    surface.reconcile(FrameId(2));
+    assert_eq!(
+        headless.effective_visual(surface.store(), toggle).background,
+        dark.color(SemanticColor::Card)
+    );
+    assert_eq!(
+        headless.effective_visual(surface.store(), overridden).background,
+        explicit_bg
+    );
+
+    // Switch reactive class to concrete `bg-red-500 text-white`: semantic bindings MUST unbind
+    // and dropped `border` width must clear to 0.0!
+    let active_sig = active_h.borrow().expect("active");
+    surface.run_in_runtime(|| active_sig.set(false));
+    surface.reconcile(FrameId(3));
+
+    assert!(
+        surface.store().semantic_color_bindings(toggle).is_none(),
+        "switching from semantic ConstPacked to concrete bg-red-500 must unbind all semantic slots"
+    );
+    let eff_red = headless.effective_visual(surface.store(), toggle);
+    assert_eq!(eff_red.background, ColorRgba::rgb(0xEF, 0x44, 0x44));
+    assert_eq!(eff_red.text_color, ColorRgba::WHITE);
+    assert_eq!(eff_red.border_width, 0.0);
+
+    // Flipping Dark -> Light now must NOT touch `toggle` (remains bg-red-500).
+    surface.run_in_runtime(|| theme_sig.set(light.clone()));
+    surface.reconcile(FrameId(4));
+    assert_eq!(
+        headless.effective_visual(surface.store(), toggle).background,
+        ColorRgba::rgb(0xEF, 0x44, 0x44)
+    );
 }

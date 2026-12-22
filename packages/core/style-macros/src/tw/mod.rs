@@ -3,6 +3,7 @@
 mod analyze;
 mod borders_lower;
 mod color_lower;
+mod const_pack;
 mod filter_lower;
 mod gradient_lower;
 mod grid_lower;
@@ -45,7 +46,8 @@ pub(crate) fn compile_tw_lit(lit: &syn::LitStr) -> syn::Result<TokenStream> {
 }
 
 /// Compiles a utility class string `raw` at `span` into a `::nativeview_style::StyleSpec`
-/// expression (either a `OnceLock`-backed `StyleSpec::Static` fast path or an `xxh64`-keyed
+/// expression (AOT `.rodata` `StyleSpec::ConstPacked` for pure scalar/semantic classes,
+/// `OnceLock<Arc<PackedStyle>>` for static styles with rules/heap resources, or an `xxh64`-keyed
 /// `themed`/`semantic` resolver).
 pub(crate) fn compile_tw_str(raw: &str, span: Span) -> syn::Result<TokenStream> {
     let parsed = parse_classes(raw).map_err(|err| syn::Error::new(span, err.to_string()))?;
@@ -54,6 +56,10 @@ pub(crate) fn compile_tw_str(raw: &str, span: Span) -> syn::Result<TokenStream> 
     }
 
     let classified = classify_all(&parsed.classes, span)?;
+    if const_pack::can_const_pack_classes(&parsed.classes, &classified) {
+        return const_pack::emit_const_packed_spec(&[(&parsed.classes, &classified)], span);
+    }
+
     let is_static = is_static_classes(&parsed.classes, &classified);
     let is_pure_semantic = !is_static && is_pure_semantic_classes(&parsed.classes, &classified);
     let body = emit_class_statements(&parsed.classes, &classified, !is_static, span)?;
@@ -61,15 +67,18 @@ pub(crate) fn compile_tw_str(raw: &str, span: Span) -> syn::Result<TokenStream> 
     if is_static {
         Ok(quote! {
             {
-                static __NV_STATIC_STYLE: ::std::sync::OnceLock<::nativeview_style::TypedStyle> =
-                    ::std::sync::OnceLock::new();
-                ::nativeview_style::StyleSpec::Static(__NV_STATIC_STYLE.get_or_init(|| {
-                    #[allow(unused_imports, unused_mut, unused_variables)]
-                    use ::nativeview_style::__macro_support::StylePatchExt as _;
-                    let mut __nv_style = ::nativeview_style::TypedStyle::new();
-                    #body
-                    __nv_style
-                }))
+                static __NV_STATIC_STYLE: ::std::sync::OnceLock<
+                    ::std::sync::Arc<::nativeview_style::PackedStyle>,
+                > = ::std::sync::OnceLock::new();
+                ::nativeview_style::StyleSpec::Packed(::core::clone::Clone::clone(
+                    __NV_STATIC_STYLE.get_or_init(|| {
+                        #[allow(unused_imports, unused_mut, unused_variables)]
+                        use ::nativeview_style::__macro_support::StylePatchExt as _;
+                        let mut __nv_style = ::nativeview_style::TypedStyle::new();
+                        #body
+                        ::nativeview_style::PackedStyle::new_arc(__nv_style)
+                    }),
+                ))
             }
         })
     } else {
@@ -93,12 +102,13 @@ pub(crate) fn compile_tw_str(raw: &str, span: Span) -> syn::Result<TokenStream> 
 }
 
 /// Compiles an ordered slice of utility class string literals (for example a `recipe!` slot's
-/// active base + variant + compound layers) into a single `OnceLock`-backed `StyleSpec::Static`
-/// or `xxh64`-keyed `StyleSpec::themed`/`StyleSpec::semantic` with zero intermediate
-/// `StyleSpec::Dynamic` closures.
+/// active base + variant + compound layers) into a single `.rodata` `StyleSpec::ConstPacked`,
+/// `OnceLock<Arc<PackedStyle>>`, or `xxh64`-keyed `StyleSpec::themed`/`StyleSpec::semantic` with
+/// zero intermediate `StyleSpec::Dynamic` closures.
 pub(crate) fn compile_tw_layers(layers: &[&syn::LitStr]) -> syn::Result<TokenStream> {
     let mut parsed_layers: Vec<(Span, Vec<ParsedClass>, Vec<ClassifiedVariants>, String)> =
         Vec::with_capacity(layers.len());
+    let mut all_const_packable = true;
     let mut all_static = true;
     let mut all_static_or_semantic = true;
     let mut any_class = false;
@@ -112,6 +122,9 @@ pub(crate) fn compile_tw_layers(layers: &[&syn::LitStr]) -> syn::Result<TokenStr
         }
         any_class = true;
         let classified = classify_all(&parsed.classes, span)?;
+        if !const_pack::can_const_pack_classes(&parsed.classes, &classified) {
+            all_const_packable = false;
+        }
         let layer_static = is_static_classes(&parsed.classes, &classified);
         if !layer_static {
             all_static = false;
@@ -127,6 +140,15 @@ pub(crate) fn compile_tw_layers(layers: &[&syn::LitStr]) -> syn::Result<TokenStr
         return Ok(quote! { ::nativeview_style::StyleSpec::Empty });
     }
 
+    if all_const_packable {
+        let first_span = parsed_layers[0].0;
+        let layer_refs: Vec<(&[ParsedClass], &[ClassifiedVariants])> = parsed_layers
+            .iter()
+            .map(|(_, classes, classified, _)| (classes.as_slice(), classified.as_slice()))
+            .collect();
+        return const_pack::emit_const_packed_spec(&layer_refs, first_span);
+    }
+
     let mut bodies = Vec::with_capacity(parsed_layers.len());
     let mut key_buf = String::from("recipe");
     for (span, classes, classified, norm) in &parsed_layers {
@@ -138,15 +160,18 @@ pub(crate) fn compile_tw_layers(layers: &[&syn::LitStr]) -> syn::Result<TokenStr
     if all_static {
         Ok(quote! {
             {
-                static __NV_STATIC_STYLE: ::std::sync::OnceLock<::nativeview_style::TypedStyle> =
-                    ::std::sync::OnceLock::new();
-                ::nativeview_style::StyleSpec::Static(__NV_STATIC_STYLE.get_or_init(|| {
-                    #[allow(unused_imports, unused_mut, unused_variables)]
-                    use ::nativeview_style::__macro_support::StylePatchExt as _;
-                    let mut __nv_style = ::nativeview_style::TypedStyle::new();
-                    #(#bodies)*
-                    __nv_style
-                }))
+                static __NV_STATIC_STYLE: ::std::sync::OnceLock<
+                    ::std::sync::Arc<::nativeview_style::PackedStyle>,
+                > = ::std::sync::OnceLock::new();
+                ::nativeview_style::StyleSpec::Packed(::core::clone::Clone::clone(
+                    __NV_STATIC_STYLE.get_or_init(|| {
+                        #[allow(unused_imports, unused_mut, unused_variables)]
+                        use ::nativeview_style::__macro_support::StylePatchExt as _;
+                        let mut __nv_style = ::nativeview_style::TypedStyle::new();
+                        #(#bodies)*
+                        ::nativeview_style::PackedStyle::new_arc(__nv_style)
+                    }),
+                ))
             }
         })
     } else {

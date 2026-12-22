@@ -11,10 +11,10 @@ use nativeview_tables::tables::{
 };
 
 use crate::mask::overrides::{
-    OVERRIDE_CAPTURE_MODE, OVERRIDE_CURSOR, OVERRIDE_FONT_STYLE, OVERRIDE_FONT_WEIGHT,
-    OVERRIDE_HIT_OUTSET, OVERRIDE_IS_GROUP, OVERRIDE_IS_PEER, OVERRIDE_LETTER_SPACING,
-    OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y,
-    OVERRIDE_POINTER_EVENTS, OVERRIDE_TEXT_ALIGN, OVERRIDE_TEXT_DECORATION,
+    OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_CURSOR, OVERRIDE_FONT_STYLE,
+    OVERRIDE_FONT_WEIGHT, OVERRIDE_HIT_OUTSET, OVERRIDE_IS_GROUP, OVERRIDE_IS_PEER,
+    OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X,
+    OVERRIDE_OVERFLOW_Y, OVERRIDE_POINTER_EVENTS, OVERRIDE_TEXT_ALIGN, OVERRIDE_TEXT_DECORATION,
     OVERRIDE_TEXT_TRANSFORM, OVERRIDE_TOUCH_ACTION, OVERRIDE_TRANSFORM, OVERRIDE_USER_SELECT,
     OVERRIDE_WHITE_SPACE,
 };
@@ -188,6 +188,17 @@ impl ConstStyleBuilder {
         self
     }
 
+    /// Explicitly clears `Visual::BOX_SHADOWS` to `ResourceId::NONE` (`shadow-none`).
+    pub const fn clear_box_shadows(mut self) -> Self {
+        self.buf = self.buf.set_resource_none_raw(
+            <Visual as nativeview_store::NvTable>::DESC.key,
+            Visual::BOX_SHADOWS.word(),
+            u8::MAX,
+        );
+        self.extra_mask |= OVERRIDE_BOX_SHADOWS;
+        self
+    }
+
     // ---- Typography ----
 
     /// Sets concrete `Typography::COLOR`.
@@ -354,6 +365,24 @@ impl ConstStyleBuilder {
         self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_RIGHT, sanitize_non_neg(right).to_bits());
         self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_BOTTOM, sanitize_non_neg(bottom).to_bits());
         self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_LEFT, sanitize_non_neg(left).to_bits());
+        self.extra_mask |= OVERRIDE_HIT_OUTSET;
+        self
+    }
+
+    /// Sets horizontal `Interaction::HIT_OUTSET_{LEFT,RIGHT}` sides (`hit-outset-x-*`).
+    pub const fn hit_outset_x(mut self, px: f32) -> Self {
+        let bits = sanitize_non_neg(px).to_bits();
+        self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_LEFT, bits);
+        self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_RIGHT, bits);
+        self.extra_mask |= OVERRIDE_HIT_OUTSET;
+        self
+    }
+
+    /// Sets vertical `Interaction::HIT_OUTSET_{TOP,BOTTOM}` sides (`hit-outset-y-*`).
+    pub const fn hit_outset_y(mut self, px: f32) -> Self {
+        let bits = sanitize_non_neg(px).to_bits();
+        self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_TOP, bits);
+        self.buf = set_prop(self.buf, Interaction::HIT_OUTSET_BOTTOM, bits);
         self.extra_mask |= OVERRIDE_HIT_OUTSET;
         self
     }

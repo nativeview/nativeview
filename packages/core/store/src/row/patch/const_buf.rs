@@ -220,6 +220,23 @@ impl ConstPatchBuf {
         self
     }
 
+    /// Stages a `ResourceId::NONE` (`0`) clear op (`WordOpKind::Resource`) for a `Res<R>` field
+    /// (e.g. `shadow-none` clearing `Visual::BOX_SHADOWS` with zero heap interning).
+    #[inline]
+    pub const fn set_resource_none_raw(
+        mut self,
+        key: TableKey,
+        word: u8,
+        explicit_bit: u8,
+    ) -> Self {
+        self.push_raw(key, word, OP_RESOURCE, u32::MAX, 0);
+        if explicit_bit < 32 {
+            let bit = 1u32 << (explicit_bit as u32);
+            self.push_raw(key, 0, OP_SCALAR, bit, bit);
+        }
+        self
+    }
+
     /// Computes the exact flat `u32` word count required to encode this patch via [`Self::write_into`].
     #[inline]
     pub const fn word_len(&self) -> usize {

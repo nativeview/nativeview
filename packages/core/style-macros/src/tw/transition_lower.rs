@@ -203,7 +203,7 @@ mod tests {
         let out = compile_tw_str("motion-reduce:animate-none motion-reduce:opacity-50", Span::call_site())
             .expect("mixed motion-reduce stack must lower")
             .to_string();
-        assert!(out.contains("StyleSpec :: Static"), "{out}");
+        assert!(out.contains("StyleSpec :: Packed"), "{out}");
         assert!(out.contains("when_with"), "{out}");
         assert!(out.contains("and_reduced_motion (true)"), "{out}");
         assert!(out.contains(". animate_none ()"), "{out}");
@@ -216,8 +216,8 @@ mod tests {
             .expect("impossible stack must compile")
             .to_string();
         assert!(!out.contains("animate_spin"), "{out}");
-        assert!(out.contains("StyleSpec :: Static"), "{out}");
-        assert!(out.contains("OnceLock"), "{out}");
+        assert!(out.contains("StyleSpec :: Empty"), "{out}");
+        assert!(!out.contains("OnceLock"), "{out}");
     }
 
     #[test]

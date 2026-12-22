@@ -399,3 +399,110 @@ fn patch_css_gates_semantic_vars_on_palette_and_preserves_base_list_and_overflow
         ssr.style_css
     );
 }
+
+#[test]
+fn const_patch_buf_apply_row_patch_emits_web_css_vars_and_unbinds_on_switch() {
+    use nativeview_store::{ConstPatchBuf, NvTable, RowPatchView};
+    nativeview_tables::tables::register_core_tables();
+
+    const CARD_BUILDER: ConstPatchBuf = ConstPatchBuf::new()
+        .set_semantic_color_raw(
+            Visual::DESC.key,
+            Visual::BACKGROUND.word(),
+            SemanticColorSlot::role(SemanticColor::Card.index() as u8),
+            Visual::BACKGROUND.explicit_bit(),
+        )
+        .set_scalar_raw(
+            Visual::DESC.key,
+            Visual::BORDER_WIDTH.word(),
+            Visual::BORDER_WIDTH.shift(),
+            Visual::BORDER_WIDTH.mask(),
+            1.0f32.to_bits(),
+            Visual::BORDER_WIDTH.explicit_bit(),
+        )
+        .set_semantic_color_raw(
+            Visual::DESC.key,
+            Visual::BORDER_COLOR.word(),
+            SemanticColorSlot::role(SemanticColor::Border.index() as u8),
+            Visual::BORDER_COLOR.explicit_bit(),
+        )
+        .set_semantic_color_raw(
+            Typography::DESC.key,
+            Typography::COLOR.word(),
+            SemanticColorSlot::role(SemanticColor::CardForeground.index() as u8),
+            Typography::COLOR.explicit_bit(),
+        );
+    const CARD_LEN: usize = CARD_BUILDER.word_len();
+    static CARD_WORDS: [u32; CARD_LEN] = CARD_BUILDER.write_into::<CARD_LEN>();
+
+    const RED_BUILDER: ConstPatchBuf = ConstPatchBuf::new().set_scalar_raw(
+        Visual::DESC.key,
+        Visual::BACKGROUND.word(),
+        Visual::BACKGROUND.shift(),
+        Visual::BACKGROUND.mask(),
+        Rgba::new(0xEF, 0x44, 0x44, 0xFF).0,
+        Visual::BACKGROUND.explicit_bit(),
+    );
+    const RED_LEN: usize = RED_BUILDER.word_len();
+    static RED_WORDS: [u32; RED_LEN] = RED_BUILDER.write_into::<RED_LEN>();
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let light = test_palette(0xF8, ColorRgba::rgb(0x25, 0x63, 0xEB));
+
+    let card_node = {
+        let mut tx = store.tx();
+        tx.set_root_token_palette(light);
+        let node = tx.create();
+        tx.set_children(NodeId::ROOT, &[node]);
+        tx.apply_row_patch(node, RowPatchView::from_validated_words(&CARD_WORDS));
+        tx.commit_into(&mut changes);
+        node
+    };
+
+    let backend = WebBackend::new();
+    let ssr_card = backend.render_ssr(&store);
+    assert!(
+        ssr_card.style_css.contains("background:var(--nv-card);"),
+        "ConstPatchBuf bg-card must emit var(--nv-card): {}",
+        ssr_card.style_css
+    );
+    assert!(
+        ssr_card.style_css.contains("color:var(--nv-card-foreground);"),
+        "ConstPatchBuf text-card-foreground must emit var(--nv-card-foreground): {}",
+        ssr_card.style_css
+    );
+    assert!(
+        ssr_card.style_css.contains("border:1px solid var(--nv-border);"),
+        "ConstPatchBuf border-border must emit var(--nv-border): {}",
+        ssr_card.style_css
+    );
+
+    // Switch node from semantic CARD_WORDS to concrete RED_WORDS: semantic bindings must unbind
+    // and Web CSS must stop emitting `var(--nv-card)` and emit `#ef4444`.
+    {
+        let mut tx = store.tx();
+        let prev = RowPatchView::from_validated_words(&CARD_WORDS);
+        let next = RowPatchView::from_validated_words(&RED_WORDS);
+        tx.clear_row_patch_diff(card_node, prev, Some(next), None, None);
+        tx.apply_row_patch(card_node, next);
+        tx.commit_into(&mut changes);
+    }
+
+    let ssr_red = backend.render_ssr(&store);
+    assert!(
+        !ssr_red.style_css.contains("var(--nv-card)"),
+        "switched concrete node must not retain stale var(--nv-card): {}",
+        ssr_red.style_css
+    );
+    assert!(
+        !ssr_red.style_css.contains("var(--nv-border)"),
+        "dropped border-border must not retain stale var(--nv-border): {}",
+        ssr_red.style_css
+    );
+    assert!(
+        ssr_red.style_css.contains("background:#ef4444;"),
+        "switched concrete node must emit background:#ef4444: {}",
+        ssr_red.style_css
+    );
+}

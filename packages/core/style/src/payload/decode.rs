@@ -342,6 +342,9 @@ fn decode_visual_table(
     if prop_written(m, Visual::ISOLATION) {
         *out = core::mem::take(out).isolation(Visual::ISOLATION.get(r));
     }
+    if view.get_res_id(Visual::BOX_SHADOWS) == Some(nativeview_store::ResourceId::NONE) {
+        *out = core::mem::take(out).box_shadows([]);
+    }
 }
 
 fn decode_typography_table(
