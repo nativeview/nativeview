@@ -345,6 +345,8 @@ pub(super) struct SubgridNode {
     pub(super) node: NodeId,
     pub(super) subgrid_cols: bool,
     pub(super) subgrid_rows: bool,
+    /// Inline direction of the grid owning this subgrid's adopted column tracks (`true` = RTL).
+    pub(super) col_owner_rtl: bool,
     pub(super) root_col_oz: Line<i16>,
     pub(super) root_row_oz: Line<i16>,
     pub(super) adopted_col_count: u16,
@@ -359,6 +361,12 @@ pub(super) struct SubgridNode {
     pub(super) children_len: u32,
     pub(super) indep_col_start: u32,
     pub(super) indep_col_len: u32,
+    pub(super) indep_col_inner_w: f32,
+    pub(super) indep_col_auto_rep: u16,
+    /// Optional explicit track slice of the column owner (non-empty for orthogonal nested
+    /// column-subgrids adopting an ancestor row-subgrid's independent columns).
+    pub(super) col_owner_tracks_start: u32,
+    pub(super) col_owner_tracks_len: u32,
     pub(super) indep_col_counts: TrackCounts,
     pub(super) indep_row_counts: TrackCounts,
     pub(super) children_placed: bool,
@@ -375,6 +383,56 @@ impl SubgridNode {
     pub(super) fn indep_col_range(&self) -> Range<usize> {
         let s = self.indep_col_start as usize;
         s..(s + self.indep_col_len as usize)
+    }
+
+    #[inline]
+    pub(super) fn col_owner_tracks_range(&self) -> Option<Range<usize>> {
+        (self.col_owner_tracks_len > 0).then(|| {
+            let s = self.col_owner_tracks_start as usize;
+            s..(s + self.col_owner_tracks_len as usize)
+        })
+    }
+}
+
+/// Resolved single-axis track frame (index-based, `Copy`, zero borrows) used for positioning
+/// in-flow items and resolving out-of-flow (`position: absolute | fixed`) static-position areas.
+#[derive(Copy, Clone)]
+pub(super) struct AxisTrackFrame {
+    pub(super) tracks_start: u32,
+    pub(super) tracks_len: u32,
+    pub(super) counts: TrackCounts,
+    pub(super) is_subgridded: bool,
+    pub(super) root_oz_start: i16,
+    pub(super) adopted_count: u16,
+    pub(super) owner_origin: f32,
+    pub(super) outer_start_inset: f32,
+    pub(super) outer_end_inset: f32,
+    pub(super) half_gap_diff: f32,
+    pub(super) reversed: bool,
+}
+
+impl AxisTrackFrame {
+    #[inline]
+    pub(super) fn tracks_range(&self) -> Range<usize> {
+        let s = self.tracks_start as usize;
+        s..(s + self.tracks_len as usize)
+    }
+
+    #[inline]
+    pub(super) fn root_grid(tracks: Range<usize>, counts: TrackCounts, reversed: bool) -> Self {
+        Self {
+            tracks_start: tracks.start as u32,
+            tracks_len: tracks.len() as u32,
+            counts,
+            is_subgridded: false,
+            root_oz_start: 0,
+            adopted_count: 0,
+            owner_origin: 0.0,
+            outer_start_inset: 0.0,
+            outer_end_inset: 0.0,
+            half_gap_diff: 0.0,
+            reversed,
+        }
     }
 }
 
@@ -432,6 +490,28 @@ impl SubgridScratch {
         self.subgrids.truncate(mark.subgrids);
         self.sub_children.truncate(mark.sub_children);
         self.sort_indices.truncate(mark.sort_indices);
+        for sg in &mut self.subgrids {
+            if sg.children_placed && (sg.children_start as usize) >= mark.sub_children {
+                sg.children_placed = false;
+                sg.children_start = 0;
+                sg.children_len = 0;
+            }
+            if sg.indep_col_len > 0 && (sg.indep_col_start as usize) >= mark.tracks {
+                sg.indep_col_start = 0;
+                sg.indep_col_len = 0;
+            }
+            if sg.col_owner_tracks_len > 0 && (sg.col_owner_tracks_start as usize) >= mark.tracks {
+                sg.col_owner_tracks_start = 0;
+                sg.col_owner_tracks_len = 0;
+            }
+        }
+        for ch in &mut self.sub_children {
+            if let Some(idx) = ch.subgrid_idx
+                && (idx as usize) >= mark.subgrids
+            {
+                ch.subgrid_idx = None;
+            }
+        }
     }
 
     #[inline]

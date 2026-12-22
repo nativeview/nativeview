@@ -204,7 +204,8 @@ fn typed_style_calc_scalar_override_and_diff_clear_roundtrip() {
         assert!(!l.calc_exprs().is_none());
     }
 
-    // 2. Diff-clearing calc gap to empty TypedStyle must reset row_gap & column_gap to ZERO!
+    // 2. Diff-clearing calc gap to empty TypedStyle must reset row_gap & column_gap to AUTO
+    //    (Layout default, so subgrids resume inheriting parent gaps while explicit 0px overrides).
     {
         let mut tx = store.tx();
         s_calc.clear_diff_from(Some(&TypedStyle::new()), &mut tx, node, None);
@@ -213,8 +214,8 @@ fn typed_style_calc_scalar_override_and_diff_clear_roundtrip() {
     }
     {
         let l = store.row::<Layout>(node);
-        assert_eq!(l.row_gap(), Length::ZERO, "dropped row_gap_calc must reset to ZERO");
-        assert_eq!(l.column_gap(), Length::ZERO, "dropped column_gap_calc must reset to ZERO");
+        assert_eq!(l.row_gap(), Length::AUTO, "dropped row_gap_calc must reset to AUTO");
+        assert_eq!(l.column_gap(), Length::AUTO, "dropped column_gap_calc must reset to AUTO");
         assert!(l.calc_exprs().is_none(), "dropped calc_exprs must clear resource");
     }
 

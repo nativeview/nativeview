@@ -11,8 +11,10 @@ mod expand;
 mod explicit;
 mod item_pos;
 mod measure;
+mod node_build;
 mod placement;
 mod position;
+mod scope;
 mod sizing;
 mod spanning;
 mod types;
@@ -44,7 +46,7 @@ use position::{
 };
 use distribute::align_tracks;
 use sizing::{resolve_item_track_indexes_and_flags, track_sizing_algorithm};
-use types::{BothAxes, OzPlacement, SubPlacement, SubTrack};
+use types::{AxisTrackFrame, BothAxes, OzPlacement, SubPlacement, SubTrack, TrackCounts};
 
 pub(in crate::taffy_store) use types::SubgridScratch;
 
@@ -265,6 +267,7 @@ pub(in crate::taffy_store) fn compute_subgrid_grid_layout(
         rows_range.clone(),
         inline_base..inline_end,
         TrackEstimateMode::MaxDefinite,
+        true,
     );
     let initial_col_sum: f32 = tree.subgrid_scratch.tracks[cols_range.clone()].iter().map(|t| t.base_size).sum();
     c.inner_node_size.width = c.inner_node_size.width.or(Some(initial_col_sum));
@@ -279,36 +282,17 @@ pub(in crate::taffy_store) fn compute_subgrid_grid_layout(
 
     // Build block sizing item list (sizing row-only subgrid independent columns + hoisting row items).
     let block_base = tree.subgrid_scratch.items.len();
-    for di in direct_base..direct_end {
-        let item = tree.subgrid_scratch.items[di];
-        if let Some(sg_idx) = item.subgrid_idx
-            && tree.subgrid_scratch.subgrids[sg_idx as usize].subgrid_rows
-        {
-            expand_row_subgrid_for_block(
-                tree,
-                sg_idx as usize,
-                cols_range.clone(),
-                final_col_counts,
-                final_row_counts,
-                root_gap,
-                c.inner_node_size,
-                c.direction,
-                cols_range.clone(),
-                final_col_counts,
-            );
-            continue;
-        }
-        let mut copy = item;
-        copy.grid_area_size_cache = None;
-        tree.subgrid_scratch.items.push(copy);
-    }
-    let block_end = tree.subgrid_scratch.items.len();
-    {
-        let scratch = &mut *tree.subgrid_scratch;
-        let cols_slice = &scratch.tracks[cols_range.clone()];
-        let rows_slice = &scratch.tracks[rows_range.clone()];
-        resolve_item_track_indexes_and_flags(&mut scratch.items[block_base..block_end], final_col_counts, final_row_counts, cols_slice, rows_slice);
-    }
+    let mut block_end = build_block_items(
+        tree,
+        direct_base..direct_end,
+        cols_range.clone(),
+        rows_range.clone(),
+        final_col_counts,
+        final_row_counts,
+        root_gap,
+        c.inner_node_size,
+        c.direction,
+    );
 
     // Block (Row) track sizing pass.
     track_sizing_algorithm(
@@ -324,6 +308,7 @@ pub(in crate::taffy_store) fn compute_subgrid_grid_layout(
         cols_range.clone(),
         block_base..block_end,
         TrackEstimateMode::BaseSize,
+        true,
     );
     let initial_row_sum: f32 = tree.subgrid_scratch.tracks[rows_range.clone()].iter().map(|t| t.base_size).sum();
 
@@ -358,13 +343,21 @@ pub(in crate::taffy_store) fn compute_subgrid_grid_layout(
     let mut intr_col_changed = false;
     if !rerun_cols {
         for idx in inline_base..inline_end {
-            if !tree.subgrid_scratch.items[idx].crosses_intrinsic_col {
+            let it = tree.subgrid_scratch.items[idx];
+            if !it.crosses_intrinsic_col {
                 continue;
             }
-            let prev = tree.subgrid_scratch.items[idx].min_content_cache.width;
+            let prev = it.min_content_cache.width;
+            // Skip items whose min-content was never queried in pass 1 (unless aspect-ratio may
+            // transfer the newly resolved row height into inline size).
+            if prev.is_none() && it.aspect_ratio.is_none() {
+                continue;
+            }
             tree.subgrid_scratch.items[idx].clear_intrinsic_caches(AbstractAxis::Inline);
             let _ = min_content_contribution(tree, idx, AbstractAxis::Inline, cols_range.clone(), rows_range.clone(), c.inner_node_size, TrackEstimateMode::BaseSize);
-            if tree.subgrid_scratch.items[idx].min_content_cache.width != prev {
+            if prev.is_some_and(|p| tree.subgrid_scratch.items[idx].min_content_cache.width != Some(p))
+                || (prev.is_none() && it.aspect_ratio.is_some())
+            {
                 intr_col_changed = true;
             }
         }
@@ -383,24 +376,28 @@ pub(in crate::taffy_store) fn compute_subgrid_grid_layout(
         }
     }
     if rerun_cols {
-        track_sizing_algorithm(tree, AbstractAxis::Inline, c.inner_min_size.width, c.inner_max_size.width, c.justify_content, c.align_content, c.available_grid_space, c.inner_node_size, cols_range.clone(), rows_range.clone(), inline_base..inline_end, TrackEstimateMode::BaseSize);
+        track_sizing_algorithm(tree, AbstractAxis::Inline, c.inner_min_size.width, c.inner_max_size.width, c.justify_content, c.align_content, c.available_grid_space, c.inner_node_size, cols_range.clone(), rows_range.clone(), inline_base..inline_end, TrackEstimateMode::BaseSize, true);
+        // Rebuild block items with post-rerun column widths (refreshing `known_other_axis_size`
+        // and row-only subgrid independent columns before checking/running block rerun).
+        tree.subgrid_scratch.items.truncate(block_base);
+        block_end = build_block_items(
+            tree,
+            direct_base..direct_end,
+            cols_range.clone(),
+            rows_range.clone(),
+            final_col_counts,
+            final_row_counts,
+            root_gap,
+            c.inner_node_size,
+            c.direction,
+        );
         if !rerun_rows {
-            for idx in block_base..block_end {
-                if !tree.subgrid_scratch.items[idx].crosses_intrinsic_row {
-                    continue;
-                }
-                let prev = tree.subgrid_scratch.items[idx].min_content_cache.height;
-                tree.subgrid_scratch.items[idx].clear_intrinsic_caches(AbstractAxis::Block);
-                let _ = min_content_contribution(tree, idx, AbstractAxis::Block, rows_range.clone(), cols_range.clone(), c.inner_node_size, TrackEstimateMode::BaseSize);
-                if tree.subgrid_scratch.items[idx].min_content_cache.height != prev {
-                    intr_row_changed = true;
-                }
-            }
-            rerun_rows = intr_row_changed;
+            intr_row_changed = true;
+            rerun_rows = true;
         }
     }
     if rerun_rows {
-        track_sizing_algorithm(tree, AbstractAxis::Block, c.inner_min_size.height, c.inner_max_size.height, c.align_content, c.justify_content, c.available_grid_space, c.inner_node_size, rows_range.clone(), cols_range.clone(), block_base..block_end, TrackEstimateMode::BaseSize);
+        track_sizing_algorithm(tree, AbstractAxis::Block, c.inner_min_size.height, c.inner_max_size.height, c.align_content, c.justify_content, c.available_grid_space, c.inner_node_size, rows_range.clone(), cols_range.clone(), block_base..block_end, TrackEstimateMode::BaseSize, true);
     }
     if intr_col_changed && !has_pct_col {
         let sum: f32 = tree.subgrid_scratch.tracks[cols_range.clone()].iter().map(|t| t.base_size).sum();
@@ -476,12 +473,15 @@ pub(in crate::taffy_store) fn compute_subgrid_grid_layout(
                 cb,
                 container_align,
                 c.direction,
+                c.direction,
                 cols_range.clone(),
                 final_col_counts,
                 0.0,
                 rows_range.clone(),
                 final_row_counts,
                 0.0,
+                Size::ZERO,
+                Size::ZERO,
                 padding_box_inset,
                 &overflow_container,
                 &mut oof_candidates,
@@ -508,6 +508,8 @@ pub(in crate::taffy_store) fn compute_subgrid_grid_layout(
         }
     }
 
+    let root_col_frame = AxisTrackFrame::root_grid(cols_range, final_col_counts, c.direction.is_rtl());
+    let root_row_frame = AxisTrackFrame::root_grid(rows_range, final_row_counts, false);
     collect_hidden_and_oof_children(
         tree,
         node,
@@ -520,6 +522,8 @@ pub(in crate::taffy_store) fn compute_subgrid_grid_layout(
         c.justify_items,
         c.align_items,
         c.containing_block_claims,
+        root_col_frame,
+        root_row_frame,
         &mut oof_candidates,
     );
     tree.subgrid_scratch.restore(mark);
@@ -545,4 +549,54 @@ pub(in crate::taffy_store) fn compute_subgrid_grid_layout(
         offset: Point { x: padding_box_inset.left, y: padding_box_inset.top },
     });
     output
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_block_items(
+    tree: &mut LayoutView<'_>,
+    direct_range: core::ops::Range<usize>,
+    cols_range: core::ops::Range<usize>,
+    rows_range: core::ops::Range<usize>,
+    final_col_counts: TrackCounts,
+    final_row_counts: TrackCounts,
+    root_gap: Size<f32>,
+    inner_node_size: Size<Option<f32>>,
+    direction: taffy::style::Direction,
+) -> usize {
+    let block_base = tree.subgrid_scratch.items.len();
+    for di in direct_range {
+        let item = tree.subgrid_scratch.items[di];
+        if let Some(sg_idx) = item.subgrid_idx
+            && tree.subgrid_scratch.subgrids[sg_idx as usize].subgrid_rows
+        {
+            expand_row_subgrid_for_block(
+                tree,
+                sg_idx as usize,
+                cols_range.clone(),
+                final_col_counts,
+                final_row_counts,
+                root_gap,
+                inner_node_size,
+                direction,
+                cols_range.clone(),
+                final_col_counts,
+            );
+            continue;
+        }
+        let mut copy = item;
+        copy.grid_area_size_cache = None;
+        tree.subgrid_scratch.items.push(copy);
+    }
+    let block_end = tree.subgrid_scratch.items.len();
+    let scratch = &mut *tree.subgrid_scratch;
+    let cols_slice = &scratch.tracks[cols_range];
+    let rows_slice = &scratch.tracks[rows_range];
+    resolve_item_track_indexes_and_flags(
+        &mut scratch.items[block_base..block_end],
+        final_col_counts,
+        final_row_counts,
+        cols_slice,
+        rows_slice,
+    );
+    block_end
 }

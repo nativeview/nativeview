@@ -467,12 +467,12 @@ pub(crate) fn write_store_node_css_scoped_opts(
         let non_zero_len = |len: Length| {
             !len.is_auto() && (len.is_calc() || len.is_intrinsic_keyword() || len.value() != 0.0)
         };
-        if non_zero_len(l.row_gap()) {
+        if !l.row_gap().is_auto() {
             out.push_str("row-gap:");
             write_compact_length_with_calc(l.row_gap(), calc_table, out);
             out.push(';');
         }
-        if non_zero_len(l.column_gap()) {
+        if !l.column_gap().is_auto() {
             out.push_str("column-gap:");
             write_compact_length_with_calc(l.column_gap(), calc_table, out);
             out.push(';');

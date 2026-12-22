@@ -289,7 +289,7 @@ pub(super) fn compute_explicit_grid_size_in_axis(
             if first_rep_used > inner_size {
                 1
             } else {
-                let per_rep_used = per_rep_tracks + (rep_track_count as f32) * gap_size;
+                let per_rep_used = (per_rep_tracks + (rep_track_count as f32) * gap_size).max(1.0);
                 let fit = (inner_size - first_rep_used) / per_rep_used;
                 match auto_fit_strategy {
                     AutoRepeatStrategy::MaxRepetitionsThatDoNotOverflow => {

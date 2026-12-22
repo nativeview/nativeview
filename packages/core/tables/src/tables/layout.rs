@@ -239,11 +239,13 @@ pub struct Layout {
     #[effect(layout)]
     #[default(1.0)]
     pub flex_shrink: f32,
-    /// Vertical gap between flex lines or grid rows (`row-gap`).
+    /// Vertical gap between flex lines or grid rows (`row-gap`, `Length::AUTO` = CSS `normal`).
     #[effect(layout)]
+    #[default(Length::AUTO)]
     pub row_gap: Length,
-    /// Horizontal gap between flex items or grid columns (`column-gap`).
+    /// Horizontal gap between flex items or grid columns (`column-gap`, `Length::AUTO` = CSS `normal`).
     #[effect(layout)]
+    #[default(Length::AUTO)]
     pub column_gap: Length,
     /// Top inner padding (`padding-top`).
     #[effect(layout)]

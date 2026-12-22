@@ -53,7 +53,10 @@ pub(super) fn compute_adopted_axis_size(
         .oz_to_track_vec_index(oz_end)
         .max(s + 1)
         .min(owner_tracks.len().saturating_sub(1));
-    let sum: f32 = owner_tracks[(s + 1)..e].iter().map(|t| t.base_size).sum();
+    let sum: f32 = owner_tracks[(s + 1)..e]
+        .iter()
+        .map(|t| t.base_size + t.content_alignment_adjustment)
+        .sum();
     (sum - extra_start - extra_end).max(0.0)
 }
 
@@ -242,10 +245,11 @@ fn measure_item_raw(
     {
         let sg = tree.subgrid_scratch.subgrids[sg_idx as usize];
         if sg.subgrid_cols && !sg.subgrid_rows {
+            let adopted_cols = sg.col_owner_tracks_range().unwrap_or(other_tracks_range);
             return measure_col_subgrid_block_size(
                 tree,
                 sg_idx as usize,
-                other_tracks_range,
+                adopted_cols,
                 known,
                 grid_area_size,
                 fallback_avail,
@@ -512,7 +516,7 @@ pub(super) fn minimum_contribution(
                                     axis,
                                     other_tracks_range,
                                     grid_area,
-                                    grid_area,
+                                    avail,
                                     AvailableSpace::MinContent,
                                 );
                                 tree.subgrid_scratch.items[item_idx]
@@ -540,7 +544,9 @@ pub(super) fn minimum_contribution(
                             }
                             ok.then_some(sum)
                         };
-                        mc.maybe_min(fixed_limit).max(pb.axis_get(axis))
+                        let margin_sum = m.axis_get(axis) + item.extra_margin_sum(axis);
+                        let clamped_limit = fixed_limit.map(|lim| (lim - margin_sum).max(0.0));
+                        mc.maybe_min(clamped_limit).max(pb.axis_get(axis))
                     } else {
                         0.0
                     }

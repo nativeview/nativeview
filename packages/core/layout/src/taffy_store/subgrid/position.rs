@@ -1,8 +1,9 @@
-//! Final item & recursive subgrid positioning, independent-axis alignment, and shared hidden/OOF
-//! child collection.
+//! Final item & recursive subgrid positioning, independent-axis alignment, `@container`
+//! registration, and clamped subgrid child placement.
 
 use core::ops::Range;
 
+use taffy::compute_oof_layout;
 use taffy::geometry::{AbstractAxis, Line, Point, Rect, Size};
 use taffy::style::{
     AlignItems, AlignItemsKeyword, AlignSelf, BoxGenerationMode, BoxSizing, CoreStyle, Direction,
@@ -13,21 +14,23 @@ use taffy::tree::{
     TraversePartialTree,
 };
 use taffy::util::{MaybeMath, MaybeResolve, ResolveOrZero};
-use taffy::compute_oof_layout;
 
 use super::super::flex1d::helpers::{
     OverflowContainer, child_first_baseline, compute_scrollable_overflow_contribution,
 };
 use super::super::view::LayoutView;
-use super::col_subgrid::size_and_align_col_subgrid_rows;
+use super::col_subgrid::{resize_row_subgrid_indep_cols, size_and_align_col_subgrid_rows};
 use super::distribute::align_tracks;
 pub(super) use super::item_pos::{
     align_and_position_item, collect_hidden_and_oof_children, finalize_grid_overflow,
 };
 use super::item_pos::{align_item_within_area, relative_offset};
 use super::placement::{OccupancyGrid, estimate_track_counts, place_grid_items};
+use super::scope::{
+    enter_subgrid_container_scope, leave_subgrid_container_scope, resolve_frame_interval,
+};
 use super::types::{
-    BothAxes, OzPlacement, SubChildPlacement, SubPlacement, SubTrack, TrackCounts,
+    AxisTrackFrame, BothAxes, OzPlacement, SubChildPlacement, SubPlacement, SubTrack, TrackCounts,
 };
 
 #[inline]
@@ -57,21 +60,6 @@ pub(super) fn grid_area_from_tracks(
     }
 }
 
-#[inline]
-fn apply_axis_insets(line: Line<f32>, extra_start: f32, extra_end: f32, reversed: bool) -> Line<f32> {
-    if reversed {
-        let end = line.end - extra_start;
-        let start = (line.start + extra_end).min(end);
-        Line { start, end }
-    } else {
-        let start = line.start + extra_start;
-        let end = (line.end - extra_end).max(start);
-        Line { start, end }
-    }
-}
-
-
-
 /// Positions a subgrid container and recursively lays out all its in-flow, nested-subgrid,
 /// hidden, and out-of-flow children.
 #[allow(clippy::too_many_arguments)]
@@ -83,12 +71,15 @@ pub(super) fn position_subgrid(
     containing_block_size: Size<Option<f32>>,
     container_align: BothAxes<AlignItems>,
     parent_direction: Direction,
+    col_owner_direction: Direction,
     col_owner_tracks: Range<usize>,
     col_owner_counts: TrackCounts,
     col_owner_origin_x: f32,
     row_owner_tracks: Range<usize>,
     row_owner_counts: TrackCounts,
     row_owner_origin_y: f32,
+    parent_inset_delta_start: Size<f32>,
+    parent_inset_delta_end: Size<f32>,
     parent_padding_box_inset: Rect<f32>,
     parent_overflow_container: &OverflowContainer,
     bubbled_candidates: &mut OofCandidates,
@@ -107,6 +98,7 @@ pub(super) fn position_subgrid(
     let calc = |v, b| tree.resolve_calc_value(v, b);
     let style = tree.style(node);
     let direction = style.direction();
+    let container_type = style.effective_container_type();
     let contain = style.contain();
     let containing_block_claims = style.is_containing_block();
     let overflow = style.overflow();
@@ -164,11 +156,80 @@ pub(super) fn position_subgrid(
     let content_w = (width - content_box_inset.horizontal_axis_sum()).max(0.0);
     let content_h = (height - content_box_inset.vertical_axis_sum()).max(0.0);
 
-    let mark = tree.subgrid_scratch.mark();
-    let (child_col_tracks, child_col_counts, child_col_origin_x) = if sg.subgrid_cols {
-        (col_owner_tracks.clone(), col_owner_counts, col_owner_origin_x + sx)
+    // Keep actual outer edge insets synchronized with the subgrid's resolved padding/border/margin
+    // box (fixing percentage MBP resolved against `containing_block_size` vs `parent_inner_size`).
+    let child_col_owner_dir = if sg.subgrid_cols { col_owner_direction } else { direction };
+    let (actual_own_x_start, actual_own_x_end) = if child_col_owner_dir.is_rtl() {
+        (x_margin.end + border.right + padding.right, x_margin.start + border.left + padding.left)
     } else {
-        let cr = sg.indep_col_range();
+        (x_margin.start + border.left + padding.left, x_margin.end + border.right + padding.right)
+    };
+    let actual_own_y_start = y_margin.start + border.top + padding.top;
+    let actual_own_y_end = y_margin.end + border.bottom + padding.bottom;
+    let actual_outer_start = Size {
+        width: if sg.subgrid_cols {
+            sg.outer_start_inset.width + parent_inset_delta_start.width + (actual_own_x_start - sg.own_mbp_start.width)
+        } else {
+            0.0
+        },
+        height: if sg.subgrid_rows {
+            sg.outer_start_inset.height + parent_inset_delta_start.height + (actual_own_y_start - sg.own_mbp_start.height)
+        } else {
+            0.0
+        },
+    };
+    let actual_outer_end = Size {
+        width: if sg.subgrid_cols {
+            sg.outer_end_inset.width + parent_inset_delta_end.width + (actual_own_x_end - sg.own_mbp_end.width)
+        } else {
+            0.0
+        },
+        height: if sg.subgrid_rows {
+            sg.outer_end_inset.height + parent_inset_delta_end.height + (actual_own_y_end - sg.own_mbp_end.height)
+        } else {
+            0.0
+        },
+    };
+    let my_delta_start = Size {
+        width: actual_outer_start.width - sg.outer_start_inset.width,
+        height: actual_outer_start.height - sg.outer_start_inset.height,
+    };
+    let my_delta_end = Size {
+        width: actual_outer_end.width - sg.outer_end_inset.width,
+        height: actual_outer_end.height - sg.outer_end_inset.height,
+    };
+
+    let has_any_children = tree.child_count(node) > 0;
+    let cq_guard = enter_subgrid_container_scope(
+        tree,
+        node,
+        container_type,
+        Size { width, height },
+        pb,
+        has_any_children,
+        tree.dry_run,
+    );
+
+    let mark = tree.subgrid_scratch.mark();
+    // Use pre-relative-offset `x_raw` / `y_raw` for owner origin so `position: relative` offsets
+    // move the subgrid AND all of its children together!
+    let (child_col_tracks, child_col_counts, child_col_origin_x) = if sg.subgrid_cols {
+        (col_owner_tracks.clone(), col_owner_counts, col_owner_origin_x + x_raw)
+    } else {
+        let (cr, cc) = if sg.indep_col_len == 0 || (content_w - sg.indep_col_inner_w).abs() > 0.01 {
+            resize_row_subgrid_indep_cols(
+                tree,
+                sg_idx,
+                content_w,
+                justify_content,
+                align_content,
+                align_items,
+                justify_items,
+                direction,
+            )
+        } else {
+            (sg.indep_col_range(), sg.indep_col_counts)
+        };
         let sb_align = scrollbar_gutter.x.min((width - pb.width).max(0.0));
         align_tracks(
             content_w,
@@ -181,10 +242,10 @@ pub(super) fn position_subgrid(
             justify_content,
             direction.is_rtl(),
         );
-        (cr, sg.indep_col_counts, 0.0)
+        (cr, cc, 0.0)
     };
     let (child_row_tracks, child_row_counts, child_row_origin_y) = if sg.subgrid_rows {
-        (row_owner_tracks.clone(), row_owner_counts, row_owner_origin_y + sy)
+        (row_owner_tracks.clone(), row_owner_counts, row_owner_origin_y + y_raw)
     } else {
         let (rr, r_counts) = size_and_align_col_subgrid_rows(
             tree,
@@ -201,6 +262,33 @@ pub(super) fn position_subgrid(
             justify_items,
         );
         (rr, r_counts, 0.0)
+    };
+
+    let col_frame = AxisTrackFrame {
+        tracks_start: child_col_tracks.start as u32,
+        tracks_len: child_col_tracks.len() as u32,
+        counts: child_col_counts,
+        is_subgridded: sg.subgrid_cols,
+        root_oz_start: sg.root_col_oz.start,
+        adopted_count: sg.adopted_col_count,
+        owner_origin: child_col_origin_x,
+        outer_start_inset: actual_outer_start.width,
+        outer_end_inset: actual_outer_end.width,
+        half_gap_diff: sg.half_gap_diff.width,
+        reversed: child_col_owner_dir.is_rtl(),
+    };
+    let row_frame = AxisTrackFrame {
+        tracks_start: child_row_tracks.start as u32,
+        tracks_len: child_row_tracks.len() as u32,
+        counts: child_row_counts,
+        is_subgridded: sg.subgrid_rows,
+        root_oz_start: sg.root_row_oz.start,
+        adopted_count: sg.adopted_row_count,
+        owner_origin: child_row_origin_y,
+        outer_start_inset: actual_outer_start.height,
+        outer_end_inset: actual_outer_end.height,
+        half_gap_diff: sg.half_gap_diff.height,
+        reversed: false,
     };
 
     let padding_box_inset = border
@@ -223,38 +311,14 @@ pub(super) fn position_subgrid(
     let mut item_overflow_rect = Rect::ZERO;
     let mut oof_candidates = OofCandidates::new();
     let child_align = BothAxes { horizontal: justify_items, vertical: align_items };
-    let children_range = sg.children_range();
+    let children_range = tree.subgrid_scratch.subgrids[sg_idx].children_range();
     let mut first_baseline: Option<f32> = None;
     let mut first_row_start = i16::MAX;
 
     for (idx_in_sg, ci) in children_range.clone().enumerate() {
         let ch = tree.subgrid_scratch.sub_children[ci];
-        let h_line = resolve_child_axis_interval(
-            &tree.subgrid_scratch.tracks[child_col_tracks.clone()],
-            child_col_counts,
-            sg.subgrid_cols,
-            sg.root_col_oz.start,
-            sg.adopted_col_count,
-            ch.local_col,
-            child_col_origin_x,
-            sg.outer_start_inset.width,
-            sg.outer_end_inset.width,
-            sg.half_gap_diff.width,
-            direction.is_rtl(),
-        );
-        let v_line = resolve_child_axis_interval(
-            &tree.subgrid_scratch.tracks[child_row_tracks.clone()],
-            child_row_counts,
-            sg.subgrid_rows,
-            sg.root_row_oz.start,
-            sg.adopted_row_count,
-            ch.local_row,
-            child_row_origin_y,
-            sg.outer_start_inset.height,
-            sg.outer_end_inset.height,
-            sg.half_gap_diff.height,
-            false,
-        );
+        let h_line = resolve_frame_interval(&tree.subgrid_scratch.tracks, &col_frame, ch.local_col);
+        let v_line = resolve_frame_interval(&tree.subgrid_scratch.tracks, &row_frame, ch.local_row);
         let child_area = Rect {
             left: h_line.start,
             right: h_line.end.max(h_line.start),
@@ -266,6 +330,14 @@ pub(super) fn position_subgrid(
             height: Some(child_area.bottom - child_area.top),
         };
         let (contrib, cy, ch_h, cbase) = if let Some(nested_sg) = ch.subgrid_idx {
+            let next_delta_start = Size {
+                width: if sg.subgrid_cols && ch.local_col.start == 0 { my_delta_start.width } else { 0.0 },
+                height: if sg.subgrid_rows && ch.local_row.start == 0 { my_delta_start.height } else { 0.0 },
+            };
+            let next_delta_end = Size {
+                width: if sg.subgrid_cols && ch.local_col.end == sg.adopted_col_count as i16 { my_delta_end.width } else { 0.0 },
+                height: if sg.subgrid_rows && ch.local_row.end == sg.adopted_row_count as i16 { my_delta_end.height } else { 0.0 },
+            };
             position_subgrid(
                 tree,
                 nested_sg as usize,
@@ -274,12 +346,15 @@ pub(super) fn position_subgrid(
                 child_cb,
                 child_align,
                 direction,
+                child_col_owner_dir,
                 child_col_tracks.clone(),
                 child_col_counts,
                 child_col_origin_x,
                 child_row_tracks.clone(),
                 child_row_counts,
                 child_row_origin_y,
+                next_delta_start,
+                next_delta_end,
                 padding_box_inset,
                 &overflow_container,
                 &mut oof_candidates,
@@ -318,6 +393,8 @@ pub(super) fn position_subgrid(
         justify_items,
         align_items,
         containing_block_claims,
+        col_frame,
+        row_frame,
         &mut oof_candidates,
     );
     tree.subgrid_scratch.restore(mark);
@@ -340,6 +417,8 @@ pub(super) fn position_subgrid(
     if !tree.dry_run {
         compute_oof_layout(tree, node, &mut sub_out);
     }
+    leave_subgrid_container_scope(tree, cq_guard);
+
     let mut remaining = sub_out.oof_candidates.take();
     if !remaining.is_empty() {
         remaining.translate(Point { x: sx, y: sy });
@@ -377,54 +456,6 @@ pub(super) fn position_subgrid(
     (contrib, y_raw, height, baseline)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn resolve_child_axis_interval(
-    tracks: &[SubTrack],
-    counts: TrackCounts,
-    is_subgridded: bool,
-    root_oz_start: i16,
-    adopted_count: u16,
-    local_span: Line<i16>,
-    owner_origin: f32,
-    outer_start_inset: f32,
-    outer_end_inset: f32,
-    half_gap_diff: f32,
-    reversed: bool,
-) -> Line<f32> {
-    let last = tracks.len().saturating_sub(1);
-    let (s, e) = if is_subgridded {
-        (
-            counts.oz_to_track_vec_index(root_oz_start + local_span.start),
-            counts.oz_to_track_vec_index(root_oz_start + local_span.end),
-        )
-    } else {
-        (
-            counts.oz_to_track_vec_index(local_span.start),
-            counts.oz_to_track_vec_index(local_span.end),
-        )
-    };
-    let origin = if is_subgridded { owner_origin } else { 0.0 };
-    let (raw_start, raw_end) = if reversed {
-        (
-            tracks[e.saturating_sub(1).min(last)].offset - origin,
-            tracks[s.min(last)].offset - origin,
-        )
-    } else {
-        (
-            tracks.get(s + 1).unwrap_or(&tracks[s.min(last)]).offset - origin,
-            tracks[e.min(last)].offset - origin,
-        )
-    };
-    if !is_subgridded {
-        return Line { start: raw_start, end: raw_end };
-    }
-    let ex_s = if local_span.start == 0 { outer_start_inset } else { half_gap_diff };
-    let ex_e = if local_span.end == adopted_count as i16 { outer_end_inset } else { half_gap_diff };
-    apply_axis_insets(Line { start: raw_start, end: raw_end }, ex_s, ex_e, reversed)
-}
-
-
-
 /// Places a subgrid's direct in-flow children with clamping on any subgridded axis.
 pub(super) fn place_subgrid_children(
     tree: &mut LayoutView<'_>,
@@ -434,12 +465,8 @@ pub(super) fn place_subgrid_children(
     clamp_cols: Option<u16>,
     clamp_rows: Option<u16>,
 ) -> (Range<usize>, TrackCounts, TrackCounts) {
-    let style = tree.style(sg_node);
-    let flow = style.grid_auto_flow();
-    drop(style);
-
+    let flow = tree.style(sg_node).grid_auto_flow();
     let child_count = tree.child_count(sg_node);
-    let p_base = tree.subgrid_scratch.placements.len();
     let c_base = tree.subgrid_scratch.sub_children.len();
     for order in 0..child_count {
         let child = tree.get_child_id(sg_node, order);
@@ -447,10 +474,7 @@ pub(super) fn place_subgrid_children(
         if cs.box_generation_mode() == BoxGenerationMode::None || cs.position().is_out_of_flow() {
             continue;
         }
-        let col = OzPlacement::from_line(&cs.grid_column(), clamp_cols.unwrap_or(explicit_cols));
-        let row = OzPlacement::from_line(&cs.grid_row(), clamp_rows.unwrap_or(explicit_rows));
         drop(cs);
-        tree.subgrid_scratch.placements.push(SubPlacement { col, row });
         tree.subgrid_scratch.sub_children.push(SubChildPlacement {
             node: child,
             local_col: Line { start: 0, end: 1 },
@@ -458,8 +482,45 @@ pub(super) fn place_subgrid_children(
             subgrid_idx: None,
         });
     }
-    let p_end = tree.subgrid_scratch.placements.len();
     let c_end = tree.subgrid_scratch.sub_children.len();
+    let (fc, fr) = run_subgrid_placement(tree, c_base..c_end, flow, explicit_cols, explicit_rows, clamp_cols, clamp_rows);
+    (c_base..c_end, fc, fr)
+}
+
+/// Re-runs placement in-place over an existing `children_range` (preserving `subgrid_idx` links)
+/// when definite `content_w`/`content_h` changes `repeat(auto-fill | auto-fit)` explicit count.
+pub(super) fn re_place_subgrid_children_in_place(
+    tree: &mut LayoutView<'_>,
+    sg_node: NodeId,
+    children_range: Range<usize>,
+    explicit_cols: u16,
+    explicit_rows: u16,
+    clamp_cols: Option<u16>,
+    clamp_rows: Option<u16>,
+) -> (TrackCounts, TrackCounts) {
+    let flow = tree.style(sg_node).grid_auto_flow();
+    run_subgrid_placement(tree, children_range, flow, explicit_cols, explicit_rows, clamp_cols, clamp_rows)
+}
+
+fn run_subgrid_placement(
+    tree: &mut LayoutView<'_>,
+    children_range: Range<usize>,
+    flow: taffy::style::GridAutoFlow,
+    explicit_cols: u16,
+    explicit_rows: u16,
+    clamp_cols: Option<u16>,
+    clamp_rows: Option<u16>,
+) -> (TrackCounts, TrackCounts) {
+    let p_base = tree.subgrid_scratch.placements.len();
+    for ci in children_range.clone() {
+        let child = tree.subgrid_scratch.sub_children[ci].node;
+        let cs = tree.style(child);
+        let col = OzPlacement::from_line(&cs.grid_column(), clamp_cols.unwrap_or(explicit_cols));
+        let row = OzPlacement::from_line(&cs.grid_row(), clamp_rows.unwrap_or(explicit_rows));
+        drop(cs);
+        tree.subgrid_scratch.placements.push(SubPlacement { col, row });
+    }
+    let p_end = tree.subgrid_scratch.placements.len();
     let (est_cols, est_rows) = estimate_track_counts(
         explicit_cols,
         explicit_rows,
@@ -470,7 +531,7 @@ pub(super) fn place_subgrid_children(
     let scratch = &mut *tree.subgrid_scratch;
     let mut occ = OccupancyGrid::new(&mut scratch.occupancy, &mut scratch.occupancy_scratch, est_cols, est_rows);
     let placements = &scratch.placements[p_base..p_end];
-    let sub_children = &mut scratch.sub_children[c_base..c_end];
+    let sub_children = &mut scratch.sub_children[children_range];
     place_grid_items(&mut occ, placements, flow, clamp_cols, clamp_rows, |idx, col, row| {
         sub_children[idx].local_col = col;
         sub_children[idx].local_row = row;
@@ -478,5 +539,5 @@ pub(super) fn place_subgrid_children(
     let final_cols = occ.col_counts;
     let final_rows = occ.row_counts;
     scratch.placements.truncate(p_base);
-    (c_base..c_end, final_cols, final_rows)
+    (final_cols, final_rows)
 }

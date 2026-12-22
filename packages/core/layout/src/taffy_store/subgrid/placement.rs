@@ -366,13 +366,9 @@ pub(super) fn place_grid_items(
                 .unwrap_or(pri_start)
         };
         let pri_len = placement_indefinite_span(pri_p);
+        let eff_pri_len = clamp_pri.map_or(pri_len, |m| pri_len.min(m.max(1)));
         let pri_span = loop {
-            if let Some(max_pri) = clamp_pri
-                && pos >= max_pri as i16
-            {
-                break clamp_subgrid_span(resolve_indefinite_span(pos, pri_len), max_pri);
-            }
-            let cand = resolve_indefinite_span(pos, pri_len);
+            let cand = resolve_indefinite_span(pos, eff_pri_len);
             if let Some(max_pri) = clamp_pri
                 && cand.end > max_pri as i16
             {
@@ -400,6 +396,7 @@ pub(super) fn place_grid_items(
             continue;
         }
         let sec_len = placement_indefinite_span(sec_p);
+        let eff_sec_len = clamp_sec.map_or(sec_len, |m| sec_len.min(m.max(1)));
         let pri_start_line = grid.track_counts(primary_axis).implicit_start_line();
         let pri_end_line = grid.track_counts(primary_axis).implicit_end_line();
         let sec_start_line = grid.track_counts(secondary_axis).implicit_start_line();
@@ -415,16 +412,11 @@ pub(super) fn place_grid_items(
                 sec_idx
             };
             let sec_span = loop {
-                if let Some(max_sec) = clamp_sec
-                    && sec_idx >= max_sec as i16
-                {
-                    break clamp_subgrid_span(resolve_indefinite_span(sec_idx, sec_len), max_sec);
-                }
-                let cand = resolve_indefinite_span(sec_idx, sec_len);
+                let cand = resolve_indefinite_span(sec_idx, eff_sec_len);
                 if let Some(max_sec) = clamp_sec
                     && cand.end > max_sec as i16
                 {
-                    break clamp_subgrid_span(cand, max_sec);
+                    break cand;
                 }
                 match grid.line_area_collision_jump(secondary_axis, cand, pri_span) {
                     None => break cand,
@@ -434,34 +426,26 @@ pub(super) fn place_grid_items(
             (pri_span, sec_span)
         } else {
             let pri_len = placement_indefinite_span(pri_p);
-            let spans_all_pri = (pri_len as usize) >= grid.track_counts(primary_axis).len().max(1);
+            let eff_pri_len = clamp_pri.map_or(pri_len, |m| pri_len.min(m.max(1)));
+            let spans_all_pri =
+                (eff_pri_len as usize) >= grid.track_counts(primary_axis).len().max(1);
             loop {
-                if let Some(max_sec) = clamp_sec
-                    && sec_idx >= max_sec as i16
-                {
-                    let ps = clamp_axis_span(
-                        resolve_indefinite_span(pri_start_line, pri_len),
-                        clamp_pri,
-                    );
-                    let ss = clamp_subgrid_span(resolve_indefinite_span(sec_idx, sec_len), max_sec);
-                    break (ps, ss);
-                }
-                let ps = resolve_indefinite_span(pri_idx, pri_len);
-                let ss = resolve_indefinite_span(sec_idx, sec_len);
-                if ps.end > pri_end_line {
-                    if pri_idx == pri_start_line {
-                        break (ps, ss);
-                    }
+                let ps = resolve_indefinite_span(pri_idx, eff_pri_len);
+                if ps.end > pri_end_line && pri_idx != pri_start_line {
                     sec_idx = sec_idx.saturating_add(1);
                     pri_idx = pri_start_line;
                     continue;
                 }
+                let ps_clamped = clamp_axis_span(ps, clamp_pri);
+                let ss = resolve_indefinite_span(sec_idx, eff_sec_len);
+                // Hypothetical overflow past `max_sec`: preserve unclamped `(ps, ss)` so
+                // successive overflow items advance across primary tracks before clamping on commit.
                 if let Some(max_sec) = clamp_sec
                     && ss.end > max_sec as i16
                 {
-                    break (ps, clamp_subgrid_span(ss, max_sec));
+                    break (ps, ss);
                 }
-                if spans_all_pri {
+                if spans_all_pri || ps.end > pri_end_line {
                     match grid.occupied_track_jump(secondary_axis, ss) {
                         Some(next) => {
                             sec_idx = next;
@@ -471,7 +455,7 @@ pub(super) fn place_grid_items(
                         None => break (ps, ss),
                     }
                 }
-                match grid.line_area_collision_jump(primary_axis, ps, ss) {
+                match grid.line_area_collision_jump(primary_axis, ps_clamped, ss) {
                     Some(next) => {
                         pri_idx = next;
                         continue;
@@ -481,11 +465,11 @@ pub(super) fn place_grid_items(
             }
         };
 
-        let (committed_pri, committed_sec) = commit(grid, i, pri_span, sec_span, CELL_AUTO);
+        let _ = commit(grid, i, pri_span, sec_span, CELL_AUTO);
         cursor = if flow.is_dense() {
             start_cursor
         } else {
-            (committed_pri.end, committed_sec.start)
+            (pri_span.end, sec_span.start)
         };
     }
 }

@@ -194,8 +194,8 @@ impl TypedStyle {
         if dropped & L_FLEX_GROW != 0 { row = row.flex_grow(0.0); }
         if dropped & L_FLEX_SHRINK != 0 { row = row.flex_shrink(1.0); }
         if dropped & L_GAP != 0 {
-            if keep_em & (E_ROW_GAP | E_ROW_GAP_CALC) == 0 { row = row.row_gap(Length::ZERO); }
-            if keep_em & (E_COL_GAP | E_COL_GAP_CALC) == 0 { row = row.column_gap(Length::ZERO); }
+            if keep_em & (E_ROW_GAP | E_ROW_GAP_CALC) == 0 { row = row.row_gap(Length::AUTO); }
+            if keep_em & (E_COL_GAP | E_COL_GAP_CALC) == 0 { row = row.column_gap(Length::AUTO); }
         }
         if dropped & L_PAD_TOP != 0 { row = row.padding_top(Length::ZERO); }
         if dropped & L_PAD_RIGHT != 0 && keep_em & E_PAD_INLINE_END == 0 {
@@ -243,13 +243,13 @@ impl TypedStyle {
             && keep_lm & L_GAP == 0
             && keep_em & (E_COL_GAP | E_COL_GAP_CALC) == 0
         {
-            row = row.column_gap(Length::ZERO);
+            row = row.column_gap(Length::AUTO);
         }
         if dropped_ext & (E_ROW_GAP | E_ROW_GAP_CALC) != 0
             && keep_lm & L_GAP == 0
             && keep_em & (E_ROW_GAP | E_ROW_GAP_CALC) == 0
         {
-            row = row.row_gap(Length::ZERO);
+            row = row.row_gap(Length::AUTO);
         }
         if dropped_ext & E_CONTAINER_TYPE != 0 {
             row = row.container_type(ContainerType::Normal);

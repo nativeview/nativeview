@@ -17,7 +17,8 @@ use super::super::flex1d::helpers::{
     finalize_scrollable_overflow,
 };
 use super::super::view::LayoutView;
-use super::types::BothAxes;
+use super::scope::resolve_oof_grid_area;
+use super::types::{AxisTrackFrame, BothAxes, OzPlacement};
 
 pub(super) fn align_item_within_area(
     grid_area: Line<f32>,
@@ -105,8 +106,20 @@ pub(super) fn collect_hidden_and_oof_children(
     justify_items: AlignItems,
     align_items: AlignItems,
     containing_block_claims: ContainingBlockClaims,
+    col_frame: AxisTrackFrame,
+    row_frame: AxisTrackFrame,
     oof_candidates: &mut OofCandidates,
 ) {
+    let col_explicit = if col_frame.is_subgridded {
+        col_frame.adopted_count
+    } else {
+        col_frame.counts.explicit
+    };
+    let row_explicit = if row_frame.is_subgridded {
+        row_frame.adopted_count
+    } else {
+        row_frame.counts.explicit
+    };
     let mut order = start_order;
     let count = tree.child_count(node);
     for idx in 0..count {
@@ -130,16 +143,26 @@ pub(super) fn collect_hidden_and_oof_children(
                 .align_self()
                 .unwrap_or(align_items)
                 .resolve_self_relative(cdir, direction, false);
+            let col_pl = OzPlacement::from_line(&cs.grid_column(), col_explicit);
+            let row_pl = OzPlacement::from_line(&cs.grid_row(), row_explicit);
             drop(cs);
             let area = if containing_block_claims.for_position(pos) {
-                Rect {
+                let padding_box = Rect {
                     left: border.left + if direction.is_rtl() { scrollbar_gutter.x } else { 0.0 },
                     right: border_box.width
                         - border.right
                         - if direction.is_rtl() { 0.0 } else { scrollbar_gutter.x },
                     top: border.top,
                     bottom: border_box.height - border.bottom - scrollbar_gutter.y,
-                }
+                };
+                resolve_oof_grid_area(
+                    &tree.subgrid_scratch.tracks,
+                    &col_frame,
+                    &row_frame,
+                    col_pl,
+                    row_pl,
+                    padding_box,
+                )
             } else {
                 Rect {
                     left: border.left

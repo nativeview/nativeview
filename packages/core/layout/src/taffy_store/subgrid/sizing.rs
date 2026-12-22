@@ -16,6 +16,56 @@ use super::measure::{
 use super::spanning::resolve_spanning_batch;
 use super::types::{AxisExt, SubGridItem, SubTrack, TrackCounts};
 
+#[inline]
+pub(super) fn resolve_axis_track_line(
+    counts: TrackCounts,
+    oz: Line<i16>,
+    tracks_len: usize,
+) -> Line<u16> {
+    let max_start = tracks_len.saturating_sub(2) as u16;
+    let max_end = tracks_len.saturating_sub(1) as u16;
+    let s = (counts.oz_to_track_vec_index(oz.start) as u16).min(max_start);
+    let e = (counts.oz_to_track_vec_index(oz.end) as u16)
+        .max(s.saturating_add(1))
+        .min(max_end);
+    Line { start: s, end: e }
+}
+
+/// Maps each item's OriginZero lines to `SubTrack` slice indices and computes flexible/intrinsic
+/// flags along a single axis (shared by independent-axis subgrid sizing passes).
+pub(super) fn resolve_single_axis_item_indexes_and_flags(
+    items: &mut [SubGridItem],
+    axis: AbstractAxis,
+    counts: TrackCounts,
+    tracks: &[SubTrack],
+) {
+    let len = tracks.len();
+    for item in items {
+        let oz = match axis {
+            AbstractAxis::Inline => item.col_oz,
+            AbstractAxis::Block => item.row_oz,
+        };
+        let line = resolve_axis_track_line(counts, oz, len);
+        match axis {
+            AbstractAxis::Inline => item.col_idx = line,
+            AbstractAxis::Block => item.row_idx = line,
+        }
+        let r = item.track_range_excluding_lines(axis);
+        let flex = tracks[r.clone()].iter().any(SubTrack::is_flexible);
+        let intr = tracks[r].iter().any(SubTrack::has_intrinsic_sizing_function);
+        match axis {
+            AbstractAxis::Inline => {
+                item.crosses_flexible_col = flex;
+                item.crosses_intrinsic_col = intr;
+            }
+            AbstractAxis::Block => {
+                item.crosses_flexible_row = flex;
+                item.crosses_intrinsic_row = intr;
+            }
+        }
+    }
+}
+
 /// Maps each item's OriginZero lines to `SubTrack` slice indices and computes flexible/intrinsic flags.
 pub(super) fn resolve_item_track_indexes_and_flags(
     items: &mut [SubGridItem],
@@ -24,26 +74,8 @@ pub(super) fn resolve_item_track_indexes_and_flags(
     cols: &[SubTrack],
     rows: &[SubTrack],
 ) {
-    for item in items {
-        let cs = col_counts.oz_to_track_vec_index(item.col_oz.start) as u16;
-        let ce = col_counts.oz_to_track_vec_index(item.col_oz.end) as u16;
-        let rs = row_counts.oz_to_track_vec_index(item.row_oz.start) as u16;
-        let re = row_counts.oz_to_track_vec_index(item.row_oz.end) as u16;
-        item.col_idx = Line {
-            start: cs,
-            end: ce.max(cs + 1).min(cols.len().saturating_sub(1) as u16),
-        };
-        item.row_idx = Line {
-            start: rs,
-            end: re.max(rs + 1).min(rows.len().saturating_sub(1) as u16),
-        };
-        let cr = item.track_range_excluding_lines(AbstractAxis::Inline);
-        let rr = item.track_range_excluding_lines(AbstractAxis::Block);
-        item.crosses_flexible_col = cols[cr.clone()].iter().any(SubTrack::is_flexible);
-        item.crosses_intrinsic_col = cols[cr].iter().any(SubTrack::has_intrinsic_sizing_function);
-        item.crosses_flexible_row = rows[rr.clone()].iter().any(SubTrack::is_flexible);
-        item.crosses_intrinsic_row = rows[rr].iter().any(SubTrack::has_intrinsic_sizing_function);
-    }
+    resolve_single_axis_item_indexes_and_flags(items, AbstractAxis::Inline, col_counts, cols);
+    resolve_single_axis_item_indexes_and_flags(items, AbstractAxis::Block, row_counts, rows);
 }
 
 /// Runs the CSS Grid track sizing algorithm along `axis` over `axis_tracks_range`.
@@ -61,6 +93,7 @@ pub(super) fn track_sizing_algorithm(
     other_tracks_range: Range<usize>,
     items_range: Range<usize>,
     est_mode: TrackEstimateMode,
+    mutate_other_gutters: bool,
 ) {
     let pct_basis = inner_node_size.axis_get(axis).or(axis_min_size);
     let axis_inner = inner_node_size.axis_get(axis);
@@ -91,8 +124,8 @@ pub(super) fn track_sizing_algorithm(
         return;
     }
 
-    // Gutter alignment adjustment on opposite axis.
-    if other_tracks_range.len() > 3 {
+    // Gutter alignment adjustment on opposite axis (skipped when borrowing parent tracks).
+    if mutate_other_gutters && other_tracks_range.len() > 3 {
         let adj = compute_alignment_gutter_adjustment(
             tree,
             other_axis_alignment,
