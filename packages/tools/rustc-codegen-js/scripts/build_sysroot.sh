@@ -130,6 +130,25 @@ else
 	done
 fi
 
+if [ -d "$root/patches/btree" ]; then
+	echo "==> installing JS-native BTreeMap kernel"
+	rm -rf \
+		"$stdlib/library/alloc/src/collections/btree/map" \
+		"$stdlib/library/alloc/src/collections/btree/map.rs" \
+		"$stdlib/library/alloc/src/collections/btree/mod.rs" \
+		"$stdlib/library/alloc/src/collections/btree/append.rs" \
+		"$stdlib/library/alloc/src/collections/btree/borrow.rs" \
+		"$stdlib/library/alloc/src/collections/btree/fix.rs" \
+		"$stdlib/library/alloc/src/collections/btree/mem.rs" \
+		"$stdlib/library/alloc/src/collections/btree/navigate.rs" \
+		"$stdlib/library/alloc/src/collections/btree/node" \
+		"$stdlib/library/alloc/src/collections/btree/node.rs" \
+		"$stdlib/library/alloc/src/collections/btree/remove.rs" \
+		"$stdlib/library/alloc/src/collections/btree/search.rs" \
+		"$stdlib/library/alloc/src/collections/btree/split.rs"
+	cp -R "$root/patches/btree/." "$stdlib/library/alloc/src/collections/btree/"
+fi
+
 # ---------------------------------------------------------------------------
 # 3. the build
 # ---------------------------------------------------------------------------

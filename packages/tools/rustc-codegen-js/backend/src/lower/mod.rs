@@ -239,6 +239,8 @@ fn lower_fn(
     let (body_stmts, structure_temps, has_sp_frame) = cfg::lower_body(&cx);
     let mentioned = mentioned_names(&body_stmts);
 
+    let proj_written = collect_proj_written_locals(ir_fn);
+
     // Build one collapsed `let ...;` declaration list preserving exact evaluation order:
     //   1. return aggregate `_0` (allocated BEFORE `$sp` so it survives `sp_restore($sp)`)
     //   2. `$sp = __rt.sp` (only when the frame moves `sp` after saving)
@@ -263,7 +265,7 @@ fn lower_fn(
             ));
         } else if !cx.is_linear_local(0) {
             declared_set.insert(ret.name.clone());
-            let init = cx.is_js_boxed(0).then(|| jsast::array(Vec::new()));
+            let init = js_local_init(&cx, 0, proj_written.first().copied().unwrap_or(false));
             decls.push((ret.name.clone(), init));
         }
     }
@@ -367,7 +369,8 @@ fn lower_fn(
             ));
         } else {
             declared_set.insert(local.name.clone());
-            let init = cx.is_js_boxed(idx).then(|| jsast::array(Vec::new()));
+            let init =
+                js_local_init(&cx, idx, proj_written.get(idx as usize).copied().unwrap_or(false));
             decls.push((local.name.clone(), init));
         }
     }
@@ -499,4 +502,50 @@ fn can_init_aggregate_in_place(
         }
     }
     true
+}
+
+fn collect_proj_written_locals(ir_fn: &IrFn) -> Vec<bool> {
+    let mut flags = vec![false; ir_fn.locals.len()];
+    let mut mark = |place: &IrPlace| {
+        if !place.projections.is_empty()
+            && !matches!(place.projections.first(), Some(IrPlaceElem::Deref))
+            && let Some(slot) = flags.get_mut(place.local as usize)
+        {
+            *slot = true;
+        }
+    };
+    for blk in &ir_fn.blocks {
+        for stmt in &blk.stmts {
+            if let IrStmt::Assign { place, .. } | IrStmt::SetDiscriminant { place, .. } = stmt {
+                mark(place);
+            }
+        }
+        if let IrTerm::Call { dest, .. } = &blk.term {
+            mark(dest);
+        }
+    }
+    flags
+}
+
+fn js_local_init(cx: &LowerCx<'_>, idx: u32, proj_written: bool) -> Option<Expr> {
+    if cx.is_js_boxed(idx) {
+        return Some(jsast::array(Vec::new()));
+    }
+    if !proj_written {
+        return None;
+    }
+    let ty = cast::peel_transparent(cx.types, cx.local_info(idx).ty);
+    let info = cx.types.get(ty)?;
+    if !info.is_indirect_js {
+        return None;
+    }
+    match info.kind {
+        TypeKind::Tuple { .. } | TypeKind::Array { .. } | TypeKind::Closure { .. } => {
+            Some(jsast::array(Vec::new()))
+        }
+        TypeKind::Struct { .. } | TypeKind::Enum { .. } | TypeKind::Union { .. } => {
+            Some(jsast::object(Vec::new()))
+        }
+        _ => None,
+    }
 }

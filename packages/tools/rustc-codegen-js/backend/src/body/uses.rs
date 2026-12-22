@@ -131,6 +131,11 @@ impl Uses {
             && (local != RETURN_PLACE || unit_return)
     }
 
+    /// Whether any statement writes through a projection of this local (e.g. `_0.0 = ...`).
+    pub(crate) fn has_proj_defs(&self, local: Local) -> bool {
+        self.get(local).proj_defs > 0
+    }
+
     /// Whether the local can be a `const` declared where it is assigned.
     ///
     /// One assignment and no borrow: nothing rebinds the name later, and no accessor's setter can

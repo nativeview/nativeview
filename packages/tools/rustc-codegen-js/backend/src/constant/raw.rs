@@ -106,6 +106,9 @@ pub(crate) fn variant_index<'tcx>(
                 // outside `niche_variants` was the untagged variant. The arithmetic is done at the
                 // tag's width, which is what `wrapping` means here.
                 TagEncoding::Niche { untagged_variant, niche_variants, niche_start } => {
+                    if alloc.provenance().ptrs().get(&tag_offset).is_some() {
+                        return Ok(*untagged_variant);
+                    }
                     let relative = tag_size.truncate(bits.wrapping_sub(*niche_start));
                     let count =
                         niche_variants.last.index() as u128 - niche_variants.start.index() as u128;

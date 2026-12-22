@@ -452,6 +452,13 @@ impl<'tcx> FnCx<'_, 'tcx> {
     /// [`crate::ptr::write_indirect`].
     pub(crate) fn write_place(&self, place: Place<'tcx>, value: Expr) -> Vec<Stmt> {
         let (target, ty) = self.codegen_place(place);
+        if crate::value::is_zst(self.tcx, ty) || matches!(target, JsPlace::Var(Expr::Undefined)) {
+            return if matches!(value, Expr::Undefined) {
+                Vec::new()
+            } else {
+                vec![jsast::expr_stmt(value)]
+            };
+        }
         match target {
             JsPlace::Var(target) => vec![jsast::assign_stmt(target, value)],
             JsPlace::Deref(target) => ptr::write_indirect(self, ty, target, value),
