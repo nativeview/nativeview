@@ -23,7 +23,7 @@ static VISUAL_OUTLINE_WORD: AtomicU8 = AtomicU8::new(UNINIT_WORD);
 static TYPO_COLOR_WORD: AtomicU8 = AtomicU8::new(UNINIT_WORD);
 
 #[derive(Clone, Copy)]
-enum SemanticChannel {
+pub(super) enum SemanticChannel {
     Background,
     BorderColor,
     OutlineColor,
@@ -31,7 +31,7 @@ enum SemanticChannel {
 }
 
 #[inline]
-fn is_semantic_binding_table(key: TableKey) -> bool {
+pub(super) fn is_semantic_binding_table(key: TableKey) -> bool {
     key == VISUAL_TABLE_KEY || key == TYPOGRAPHY_TABLE_KEY
 }
 
@@ -71,7 +71,7 @@ fn init_typo_semantic_word(desc: &TableDesc) -> u8 {
 /// O(1) via cached `TableDesc`-derived word indices (zero hardcoded offsets, zero string scans on
 /// hot paths).
 #[inline]
-fn semantic_channel_for(desc: &TableDesc, wi: usize) -> Option<SemanticChannel> {
+pub(super) fn semantic_channel_for(desc: &TableDesc, wi: usize) -> Option<SemanticChannel> {
     let w = wi as u8;
     if desc.key == VISUAL_TABLE_KEY {
         let bg = VISUAL_BG_WORD.load(Ordering::Acquire);
@@ -109,7 +109,7 @@ fn semantic_channel_for(desc: &TableDesc, wi: usize) -> Option<SemanticChannel> 
 }
 
 #[inline]
-fn set_binding_channel(
+pub(super) fn set_binding_channel(
     bindings: &mut SemanticColorBindings,
     channel: SemanticChannel,
     slot: SemanticColorSlot,
@@ -197,7 +197,9 @@ impl TxCore<'_> {
             let words_len = desc.words().min(MAX_TABLE_WORDS);
             let str_mask = desc.str_words | (desc.str_words << 1);
             let res_mask = desc.resource_words;
+            let color_mask = crate::table::color_words_mask(slot);
             let inherited = desc.inherited;
+            let track_sem = is_semantic_binding_table(table.key());
 
             let has_blocked = if let Some(ref mut cb) = blocked_masks {
                 blocked[..words_len].fill(0);
@@ -237,8 +239,16 @@ impl TxCore<'_> {
                                     .is_some_and(|k| self.store.resources.is_live_with_kind(rid, k))
                         }
                         WordOpKind::SemanticColor => {
-                            if has_blocked && blocked[wi] != 0 {
+                            if (color_mask & bit) == 0 || (has_blocked && blocked[wi] != 0) {
                                 return false;
+                            }
+                            let Some(sem_slot) = op.semantic_color_slot() else {
+                                return false;
+                            };
+                            if track_sem && semantic_channel_for(desc, wi).is_some() {
+                                // TokenTable-bound semantic channels register even before any
+                                // palette is attached so later palette attachment resolves cleanly.
+                                return true;
                             }
                             let ptr = *cached_pal_ptr.get_or_insert_with(|| {
                                 self.store
@@ -253,7 +263,7 @@ impl TxCore<'_> {
                             // SAFETY: `ptr` points into `self.store.tokens` or `fallback_palette`
                             // and is read-only here.
                             let pal = unsafe { &*ptr };
-                            op.semantic_color_slot().and_then(|s| s.resolve(pal)).is_some()
+                            sem_slot.resolve(pal).is_some()
                         }
                     }
                 });
@@ -262,13 +272,12 @@ impl TxCore<'_> {
                 }
             }
 
-            let track_sem = is_semantic_binding_table(table.key());
             let mut explicit_op: Option<WordOp> = None;
             let mut skipped_words_mask = 0u32;
             let mut applied_masks = [0u32; MAX_TABLE_WORDS];
 
-            // Pre-resolve palette pointer once if this table might contain semantic colors.
-            let pal_ptr: *const [ColorRgba; SEMANTIC_COLOR_COUNT] = if track_sem {
+            // Pre-resolve palette pointer once if this table has any 32-bit color word.
+            let pal_ptr: *const [ColorRgba; SEMANTIC_COLOR_COUNT] = if color_mask != 0 {
                 *cached_pal_ptr.get_or_insert_with(|| {
                     self.store
                         .resolve_node_palette(id)
@@ -319,10 +328,14 @@ impl TxCore<'_> {
                             skipped_words_mask |= bit;
                         }
                     } else if op.is_semantic_color() {
-                        if has_blocked && blocked[wi] != 0 {
+                        if (color_mask & bit) == 0 || (has_blocked && blocked[wi] != 0) {
                             skipped_words_mask |= bit;
                             continue;
                         }
+                        let Some(sem_slot) = op.semantic_color_slot() else {
+                            skipped_words_mask |= bit;
+                            continue;
+                        };
                         let pal = if !pal_ptr.is_null() {
                             // SAFETY: `pal_ptr` points either to `fallback_palette` or into
                             // `self.store.tokens`, which `writer_at` never mutates.
@@ -330,9 +343,12 @@ impl TxCore<'_> {
                         } else {
                             None
                         };
-                        if let Some(sem_slot) = op.semantic_color_slot()
-                            && let Some(resolved) = pal.and_then(|c| sem_slot.resolve(c))
-                        {
+                        let sem_channel = if track_sem {
+                            semantic_channel_for(desc, wi)
+                        } else {
+                            None
+                        };
+                        if let Some(resolved) = pal.and_then(|c| sem_slot.resolve(c)) {
                             let bits = u32::from_le_bytes([
                                 resolved.r, resolved.g, resolved.b, resolved.a,
                             ]);
@@ -340,10 +356,20 @@ impl TxCore<'_> {
                             if inherited {
                                 applied_masks[wi] = u32::MAX;
                             }
-                            if track_sem
-                                && let Some(ch) = semantic_channel_for(desc, wi)
+                            if let Some(ch) = sem_channel
                                 && set_binding_channel(&mut sem_bindings, ch, sem_slot)
                             {
+                                sem_changed = true;
+                            }
+                        } else if let Some(ch) = sem_channel {
+                            // Pre-palette semantic channel: bind in TokenTable and write default
+                            // word (setting inherited word-0 explicit bit) so attaching a palette
+                            // later resolves the bound color natively.
+                            w.put(wi, 0, WordMask::ALL.raw(), desc.defaults[wi]);
+                            if inherited {
+                                applied_masks[wi] = u32::MAX;
+                            }
+                            if set_binding_channel(&mut sem_bindings, ch, sem_slot) {
                                 sem_changed = true;
                             }
                         } else {

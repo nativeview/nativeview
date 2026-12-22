@@ -94,6 +94,7 @@ struct PatchTypo {
 }
 
 
+mod const_patch;
 mod core;
 mod inherited;
 mod security;

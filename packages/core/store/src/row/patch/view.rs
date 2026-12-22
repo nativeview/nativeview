@@ -6,13 +6,13 @@ use nativeview_abi::{ColorRgba, Key64};
 
 use crate::id::ResourceId;
 use crate::resource::FlatResource;
-use crate::resource::ingress::ValidatedWords;
 use crate::table::{NvTable, Prop, ResProp, ScalarField};
 use crate::tokens::{SemanticColorSlot, SEMANTIC_COLOR_COUNT};
 use crate::value::Rgba;
 
+use super::validate::table_color_words_mask;
 use super::{
-    RowPatch, WordMask, WordOp, WordOpKind, MAX_PATCH_TABLES, WORD_OP_RESOURCE, WORD_OP_SCALAR,
+    RowPatch, WordMask, WordOp, WordOpKind, WORD_OP_RESOURCE, WORD_OP_SCALAR,
     WORD_OP_SEMANTIC_COLOR,
 };
 
@@ -316,6 +316,7 @@ fn apply_ops_iter_with_palette<T: NvTable>(
 ) {
     let str_mask = T::DESC.str_words | (T::DESC.str_words << 1);
     let res_mask = T::DESC.resource_words;
+    let color_mask = const { table_color_words_mask(&T::DESC) };
     let inherited = T::DESC.inherited;
     let mut explicit_op: Option<WordOp> = None;
     let mut skipped_words_mask = 0u32;
@@ -354,7 +355,7 @@ fn apply_ops_iter_with_palette<T: NvTable>(
                 out[w] = op.clear_mask().apply(out[w], op.set_bits());
             }
             WordOpKind::SemanticColor => {
-                if (res_mask & bit) != 0 {
+                if (color_mask & bit) == 0 || (res_mask & bit) != 0 {
                     skipped_words_mask |= bit;
                     continue;
                 }
@@ -478,174 +479,4 @@ pub(crate) fn effective_inherited_explicit_clear(
         }
     }
     op.clear_mask().raw() & valid_field_bits & !masked_explicit_bits
-}
-
-impl RowPatch {
-    /// Returns `true` iff [`FlatResource::write_words`] will succeed without exceeding table/op
-    /// limits (used by [`crate::FlatRuleList::write`] pre-validation to avoid reserving on error).
-    #[inline]
-    pub fn can_write_words(&self) -> bool {
-        self.tables.len() <= MAX_PATCH_TABLES
-            && self
-                .tables
-                .iter()
-                .all(|tp| !tp.ops.is_empty() && tp.ops.len() <= MAX_TABLE_WORDS)
-    }
-
-    /// Compile-time (`const fn`) validator for canonical flat `[u32]` [`RowPatch`] words.
-    pub const fn validate_words(words: &[u32]) -> bool {
-        if words.is_empty() {
-            return false;
-        }
-        let table_count = words[0] as usize;
-        if table_count > MAX_PATCH_TABLES {
-            return false;
-        }
-        let mut pos = 1usize;
-        let mut has_prev_key = false;
-        let mut prev_key = 0u64;
-        let mut t = 0usize;
-        while t < table_count {
-            if pos + 3 > words.len() {
-                return false;
-            }
-            let key_lo = words[pos];
-            let key_hi = words[pos + 1];
-            let op_count = words[pos + 2] as usize;
-            let key = Key64::from_halves(key_lo, key_hi).0;
-            if has_prev_key && key <= prev_key {
-                return false;
-            }
-            has_prev_key = true;
-            prev_key = key;
-            if op_count == 0 || op_count > MAX_TABLE_WORDS {
-                return false;
-            }
-            pos += 3;
-            let ops_words = match op_count.checked_mul(3) {
-                Some(n) => n,
-                None => return false,
-            };
-            let ops_end = match pos.checked_add(ops_words) {
-                Some(e) => e,
-                None => return false,
-            };
-            if ops_end > words.len() {
-                return false;
-            }
-            let mut has_prev_word = false;
-            let mut prev_word = 0u32;
-            let mut oi = 0usize;
-            while oi < op_count {
-                let wf = words[pos];
-                let clear_mask = words[pos + 1];
-                let set_bits = words[pos + 2];
-                pos += 3;
-                let word_idx = wf & 0xFFFF;
-                let flags = (wf >> 16) as u16;
-                if word_idx as usize >= MAX_TABLE_WORDS || (has_prev_word && word_idx <= prev_word)
-                {
-                    return false;
-                }
-                has_prev_word = true;
-                prev_word = word_idx;
-                if flags > WORD_OP_SEMANTIC_COLOR
-                    || clear_mask == 0
-                    || (set_bits & !clear_mask) != 0
-                {
-                    return false;
-                }
-                if flags == WORD_OP_RESOURCE && clear_mask != u32::MAX {
-                    return false;
-                }
-                if flags == WORD_OP_SEMANTIC_COLOR
-                    && (clear_mask != u32::MAX
-                        || (set_bits >> 16) != 0
-                        || SemanticColorSlot::from_bound_raw(set_bits as u16).is_none())
-                {
-                    return false;
-                }
-                oi += 1;
-            }
-            t += 1;
-        }
-        pos == words.len()
-    }
-
-    /// Compile-time (`const fn`) scan returning `true` when validated flat `words` contain at
-    /// least one [`WordOpKind::SemanticColor`] operation.
-    pub const fn words_have_semantic_colors(words: &[u32]) -> bool {
-        if words.is_empty() {
-            return false;
-        }
-        let table_count = words[0] as usize;
-        let mut pos = 1usize;
-        let mut t = 0usize;
-        while t < table_count {
-            if pos + 3 > words.len() {
-                return false;
-            }
-            let op_count = words[pos + 2] as usize;
-            pos += 3;
-            let mut oi = 0usize;
-            while oi < op_count {
-                if pos + 3 > words.len() {
-                    return false;
-                }
-                let flags = (words[pos] >> 16) as u16;
-                if flags == WORD_OP_SEMANTIC_COLOR {
-                    return true;
-                }
-                pos += 3;
-                oi += 1;
-            }
-            t += 1;
-        }
-        false
-    }
-}
-
-impl FlatResource for RowPatch {
-    const KIND: Key64 = Key64::of("nv.res.row_patch");
-    type View<'a> = RowPatchView<'a>;
-
-    fn write_words(&self, out: &mut Vec<u32>) -> bool {
-        if self.tables.len() > MAX_PATCH_TABLES {
-            return false;
-        }
-        let mut needed = 1usize;
-        for tp in &self.tables {
-            if tp.ops.is_empty() || tp.ops.len() > MAX_TABLE_WORDS {
-                return false;
-            }
-            needed += 3 + tp.ops.len() * 3;
-        }
-        out.reserve(needed);
-        out.push(self.tables.len() as u32);
-        for tp in &self.tables {
-            out.push(tp.key.lo());
-            out.push(tp.key.hi());
-            out.push(tp.ops.len() as u32);
-            for op in &tp.ops {
-                out.push(u32::from(op.word()) | (u32::from(op.kind() as u16) << 16));
-                out.push(op.clear_mask().raw());
-                out.push(op.set_bits());
-            }
-        }
-        true
-    }
-
-    #[inline]
-    fn validate(words: &[u32]) -> bool {
-        Self::validate_words(words)
-    }
-
-    #[inline(always)]
-    fn view<'a>(words: ValidatedWords<'a, Self>) -> Self::View<'a> {
-        RowPatchView(words.as_slice())
-    }
-
-    fn child_resources(words: &[u32], visit: &mut dyn FnMut(ResourceId)) {
-        RowPatchView(words).visit_resources(visit);
-    }
 }

@@ -136,9 +136,10 @@ impl ConstPatchBuf {
             self.tables[ti].clear_masks[wi] = clear_mask;
             self.tables[ti].set_bits[wi] = set_bits;
         } else {
-            if existing_kind != kind && clear_mask != u32::MAX {
-                return;
-            }
+            assert!(
+                existing_kind == kind || clear_mask == u32::MAX,
+                "ConstPatchBuf: conflicting op kinds on partial word update"
+            );
             self.tables[ti].kinds[wi] = kind;
             self.tables[ti].clear_masks[wi] |= clear_mask;
             self.tables[ti].set_bits[wi] =

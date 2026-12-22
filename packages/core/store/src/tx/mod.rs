@@ -5,6 +5,7 @@ use std::ops::{Deref, DerefMut};
 
 mod children;
 mod patch;
+mod patch_const;
 
 use nativeview_abi::table::effect;
 

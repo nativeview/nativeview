@@ -9,7 +9,7 @@ mod value_tests;
 #[cfg(test)]
 mod wire_tests;
 
-use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
 use nativeview_abi::table::{table_flags, Storage, TableDesc, TableKey, Word, MAX_TABLE_SLOTS};
@@ -406,6 +406,8 @@ static FAST_KEYS: [AtomicU64; MAX_STATIC_TABLE_SLOTS] =
     [const { AtomicU64::new(0) }; MAX_STATIC_TABLE_SLOTS];
 static FAST_DESCS: [AtomicPtr<TableDesc>; MAX_STATIC_TABLE_SLOTS] =
     [const { AtomicPtr::new(core::ptr::null_mut()) }; MAX_STATIC_TABLE_SLOTS];
+static FAST_COLOR_MASKS: [AtomicU32; MAX_STATIC_TABLE_SLOTS] =
+    [const { AtomicU32::new(0) }; MAX_STATIC_TABLE_SLOTS];
 static FAST_COUNT: AtomicUsize = AtomicUsize::new(0);
 static FAST_KEY_INDEX: [AtomicU8; FAST_HASH_LEN] =
     [const { AtomicU8::new(EMPTY_SLOT) }; FAST_HASH_LEN];
@@ -418,6 +420,10 @@ const fn fast_key_bucket(key: TableKey) -> usize {
 
 fn publish_fast_slot(idx: usize, desc: &'static TableDesc) {
     FAST_DESCS[idx].store(desc as *const TableDesc as *mut TableDesc, Ordering::Relaxed);
+    FAST_COLOR_MASKS[idx].store(
+        crate::row::patch::table_color_words_mask(desc),
+        Ordering::Relaxed,
+    );
     FAST_KEYS[idx].store(desc.key.0, Ordering::Relaxed);
     FAST_COUNT.store(idx + 1, Ordering::Release);
     let bucket = fast_key_bucket(desc.key);
@@ -555,6 +561,17 @@ pub fn try_desc(slot: TableSlot) -> Option<&'static TableDesc> {
 #[inline]
 pub fn slot_of(key: TableKey) -> Option<TableSlot> {
     lookup_static(key).map(|(slot, _)| slot)
+}
+
+/// 32-bit bitmask of full 32-bit `FieldKind::Color` word indices for a static slot (lock-free O(1)).
+#[inline]
+pub(crate) fn color_words_mask(slot: TableSlot) -> u32 {
+    let idx = slot.0 as usize;
+    if idx < MAX_STATIC_TABLE_SLOTS {
+        FAST_COLOR_MASKS[idx].load(Ordering::Relaxed)
+    } else {
+        0
+    }
 }
 
 /// Descriptor of a registered slot (lock-free O(1)).

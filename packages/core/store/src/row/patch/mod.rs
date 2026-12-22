@@ -30,11 +30,13 @@ use crate::tokens::{SemanticColorSlot, SEMANTIC_COLOR_COUNT};
 use crate::value::Rgba;
 
 mod const_buf;
+mod validate;
 mod view;
 
 #[cfg(test)]
 mod tests;
 pub use const_buf::{encode_table_header, ConstPatchBuf, MAX_CONST_PATCH_TABLES};
+pub(crate) use validate::table_color_words_mask;
 pub(crate) use view::effective_inherited_explicit_clear;
 pub use view::{prop_written, RowPatchView, TableOpsIter, TableOpsView, WordOpsIter};
 use view::apply_ops_checked;
