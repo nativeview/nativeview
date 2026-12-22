@@ -383,6 +383,6 @@ fn lower_intrinsic(
             "js_abort",
             vec![jsast::string("abort")],
         ))]),
-        _ => None,
+        _ => super::intrinsics::lower_ext_intrinsic(cx, name, type_args, args, dest),
     }
 }

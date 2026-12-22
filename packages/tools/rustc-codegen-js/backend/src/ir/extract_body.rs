@@ -319,7 +319,7 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
             CastKind::PtrToPtr => IrCastKind::PtrToPtr,
             CastKind::PointerExposeProvenance => IrCastKind::PointerExposeProvenance,
             CastKind::PointerWithExposedProvenance => IrCastKind::PointerWithExposedProvenance,
-            CastKind::Transmute => IrCastKind::Transmute,
+            CastKind::Transmute | CastKind::BoxDerefTransmute => IrCastKind::Transmute,
             CastKind::PointerCoercion(coercion, _) => match coercion {
                 PointerCoercion::ReifyFnPointer(_) => match from_ty.kind() {
                     ty::FnDef(def_id, args) => match args.no_bound_vars().and_then(|a| {

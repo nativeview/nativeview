@@ -14,6 +14,7 @@ use crate::jsast::{self, BinOp, Expr, Stmt};
 
 mod call;
 mod expr;
+mod intrinsics;
 mod mem;
 mod place;
 

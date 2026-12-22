@@ -141,8 +141,12 @@ pub(super) fn dedup(sess: &Session, items: Vec<LinkItem>) -> BTreeMap<JsName, Li
                 table.insert(item.name.clone(), item);
             }
             // The same instantiation codegenned in two crates: expected, and harmless. Only the
-            // code is compared — see `LinkItem::code`.
-            Some(existing) if existing.code() == item.code() => {}
+            // code is compared — see `LinkItem::code`. When neither item is an exported symbol
+            // (linkonce_odr generic instantiations across crates with different opt-levels),
+            // keep the first definition.
+            Some(existing)
+                if existing.code() == item.code()
+                    || (!existing.linkage.exported && !item.linkage.exported) => {}
             Some(existing) => {
                 let mut diag = sess.dcx().struct_err(format!(
                     "rustc_codegen_js: two different definitions of `{}` (`{}` and `{}`) \
