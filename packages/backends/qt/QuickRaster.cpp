@@ -71,16 +71,37 @@ void paint_quick_subtree_into(QImage& canvas, QPainter& p, const QuickNodeView& 
         const QImage sub = rasterize_quick_subtree_image(*c, dpr, components);
         if (sub.isNull()) continue;
         const bool has_tf = c->transform.has_transform_ops();
-        if (is_qt_hsl_blend_mode(bm) && !has_tf && p.worldTransform().type() <= QTransform::TxTranslate) {
-          const QPointF dev = p.worldTransform().map(c->local.topLeft()) * dpr;
-          p.end();
-          blend_hsl_onto_qimage(canvas, sub, QPoint(static_cast<int>(std::lround(dev.x())),
-                                                    static_cast<int>(std::lround(dev.y()))),
-                                bm, c->opacity);
-          p.begin(&canvas);
-          p.setRenderHint(QPainter::Antialiasing, true);
-          if (v.clips) p.setClipRect(box);
-          p.translate(-v.scroll);
+        if (is_qt_hsl_blend_mode(bm)) {
+          QTransform child_tf = p.worldTransform();
+          child_tf.translate(c->local.x(), c->local.y());
+          if (has_tf) {
+            const host::Affine2D a = c->transform.matrix(static_cast<float>(csz.width()), static_cast<float>(csz.height()));
+            child_tf = QTransform(a.a, a.b, a.c, a.d, a.tx, a.ty) * child_tf;
+          }
+          const QRect dev_rect =
+              QTransform::fromScale(dpr, dpr).mapRect(child_tf.mapRect(QRectF(QPointF(), csz))).toAlignedRect().intersected(canvas.rect());
+          if (!dev_rect.isEmpty()) {
+            QImage src_patch(dev_rect.size(), QImage::Format_ARGB32_Premultiplied);
+            src_patch.setDevicePixelRatio(dpr);
+            src_patch.fill(Qt::transparent);
+            {
+              QPainter sp(&src_patch);
+              sp.setRenderHint(QPainter::Antialiasing, true);
+              sp.translate(-static_cast<qreal>(dev_rect.x()) / dpr, -static_cast<qreal>(dev_rect.y()) / dpr);
+              sp.setTransform(child_tf, true);
+              sp.drawImage(QPointF(), sub);
+            }
+            QImage backdrop_patch = canvas.copy(dev_rect);
+            blend_hsl_onto_qimage(backdrop_patch, src_patch, QPoint(0, 0), bm, p.opacity() * c->opacity);
+            backdrop_patch.setDevicePixelRatio(dpr);
+            p.save();
+            p.resetTransform();
+            p.setOpacity(1.0);
+            p.setCompositionMode(QPainter::CompositionMode_Source);
+            p.drawImage(QPointF(static_cast<qreal>(dev_rect.x()) / dpr, static_cast<qreal>(dev_rect.y()) / dpr),
+                        backdrop_patch);
+            p.restore();
+          }
         } else {
           p.save();
           p.translate(c->local.topLeft());

@@ -193,6 +193,13 @@ void snapshot_masked_child(GtkWidget* parent, GtkWidget* child, GtkSnapshot* sna
 void paint_box_shape_borders_and_rings(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
 void paint_squircle_borders(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
 void paint_squircle_ring(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
+/// Pushes an alpha mask for `nv.res.box_shape` (per-corner radii, squircle/scoop/notch/bevel) onto `snapshot`.
+void push_box_shape_clip_mask(GtkSnapshot* snapshot, std::span<const uint8_t> bytes, const graphene_rect_t& box,
+                              float inset_px, int& pushed);
+/// Pushes a continuous-squircle alpha mask for uniform `radius` onto `snapshot` (GTK 4.14+; rounded clip fallback).
+void push_squircle_clip_mask(GtkSnapshot* snapshot, const graphene_rect_t& box, float radius, int& pushed);
+/// Stores the root widget's `BackgroundFill` + fallback RGBA for `paint_parent_blend_backdrop`.
+void set_root_blend_backdrop(GtkWidget* root, uint32_t bg_rgba, const std::optional<host::BackgroundFill>& bg_fill);
 /// Snapshots every child of `parent`, pushing `gtk_snapshot_push_blend` for any blended child
 /// with `parent`'s own background painted inside the bottom layer so the first blended child
 /// composites against its parent's background rather than an empty transparent surface.

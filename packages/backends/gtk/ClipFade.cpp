@@ -165,9 +165,6 @@ void set_cairo_rgba(cairo_t* cr, uint32_t rgba) noexcept {
                         static_cast<double>((rgba >> 24u) & 0xFFu) / 255.0);
 }
 
-void push_box_shape_clip_mask(GtkSnapshot* snapshot, std::span<const uint8_t> bytes, const graphene_rect_t& box,
-                              float inset_px, int& pushed);
-
 #if GTK_CHECK_VERSION(4, 10, 0)
 void append_conic_gradient(GtkSnapshot* snapshot, const host::BackgroundFill& fill, const graphene_rect_t& bounds) {
   std::vector<GskColorStop> stops;
@@ -234,7 +231,7 @@ void paint_box_shape_background(GtkSnapshot* snapshot, const GtkNodeView& v, con
 #if GTK_CHECK_VERSION(4, 10, 0)
   if (has_fill_res && bg_fill->kind == host::BackgroundFill::Kind::Conic && bg_fill->stops.size() >= 2u) {
     int mask_pushed = 0;
-    push_box_shape_clip_mask(snapshot, v.border_shape_bytes, bounds, 0.0f, mask_pushed);
+    gtk_internal::push_box_shape_clip_mask(snapshot, v.border_shape_bytes, bounds, 0.0f, mask_pushed);
     append_conic_gradient(snapshot, *bg_fill, bounds);
     while (mask_pushed-- > 0) gtk_snapshot_pop(snapshot);
     return;
@@ -367,6 +364,10 @@ void paint_box_shape_shadows(GtkSnapshot* snapshot, const GtkNodeView& v, const 
 #endif
 }
 
+}  // namespace
+
+namespace gtk_internal {
+
 void push_box_shape_clip_mask(GtkSnapshot* snapshot, std::span<const uint8_t> bytes, const graphene_rect_t& box,
                               float inset_px, int& pushed) {
 #if GTK_CHECK_VERSION(4, 14, 0)
@@ -393,9 +394,18 @@ void push_box_shape_clip_mask(GtkSnapshot* snapshot, std::span<const uint8_t> by
 #endif
 }
 
-}  // namespace
-
-namespace gtk_internal {
+void push_squircle_clip_mask(GtkSnapshot* snapshot, const graphene_rect_t& box, float radius, int& pushed) {
+#if GTK_CHECK_VERSION(4, 14, 0)
+  push_gsk_path_mask(snapshot, build_squircle_gsk_path(box.origin.x, box.origin.y, box.size.width, box.size.height, radius),
+                     GSK_FILL_RULE_WINDING, pushed);
+#else
+  const float r = std::min(radius, 0.5f * std::min(box.size.width, box.size.height));
+  GskRoundedRect rr{};
+  gsk_rounded_rect_init_from_rect(&rr, &box, r);
+  gtk_snapshot_push_rounded_clip(snapshot, &rr);
+  ++pushed;
+#endif
+}
 
 GtkWidget* new_fade_bin(GtkNodeView* view) {
   GtkWidget* bin = GTK_WIDGET(g_object_new(nv_gtk_fade_bin_get_type(), nullptr));
@@ -441,13 +451,14 @@ void snapshot_masked_child_unfiltered(GtkWidget* parent, GtkWidget* child, GtkSn
                        GSK_FILL_RULE_EVEN_ODD, pushed);
   }
 #endif
+  const bool blend_host = v->content != nullptr && gtk_widget_has_css_class(v->content, "nv-blend-host") != FALSE;
   if (has_box_shape) {
     const host::ResolvedSideBorder& s0 = v->resolved_borders.sides[0];
     const float bw = (v->resolved_borders.is_uniform_border() && s0.visible())
                          ? std::min(s0.width, std::min(fw, fh) * 0.5f)
                          : 0.0f;
     paint_box_shape_shadows(snapshot, *v, bounds, bw, false);
-    paint_box_shape_background(snapshot, *v, bounds);
+    if (!blend_host) paint_box_shape_background(snapshot, *v, bounds);
     paint_box_shape_shadows(snapshot, *v, bounds, bw, true);
     int child_clip = 0;
     if (v->clips_overflow) push_box_shape_clip_mask(snapshot, v->border_shape_bytes, bounds, bw, child_clip);
@@ -465,7 +476,7 @@ void snapshot_masked_child_unfiltered(GtkWidget* parent, GtkWidget* child, GtkSn
   }
 #endif
 #if GTK_CHECK_VERSION(4, 10, 0)
-  if (has_conic) {
+  if (has_conic && !blend_host) {
     if (!has_squircle && v->border_radius > 0.0f) {
       GskRoundedRect rr{};
       gsk_rounded_rect_init_from_rect(&rr, &bounds, std::min(v->border_radius, std::min(fw, fh) * 0.5f));

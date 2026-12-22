@@ -560,7 +560,7 @@ void NvGtkHost::Adapter::update_root(const host::NodeData& node) {
     gtk_widget_add_css_class(host->viewport_widget_, host->scoped_class(node.id).c_str());
   }
   host->set_css_rule(node.id, rule);
-  g_object_set_data(G_OBJECT(host->root_widget_), "nv-gtk-root-bg", GUINT_TO_POINTER(node.visual.background));
+  gtk_internal::set_root_blend_backdrop(host->root_widget_, node.visual.background, bg_fill);
   host->root_disabled_ = node.interaction.disabled;
   gtk_widget_set_sensitive(host->root_widget_, !host->root_disabled_ ? TRUE : FALSE);
   gtk_internal::apply_accessibility(host->root_widget_, gtk_internal::node_semantics(node));

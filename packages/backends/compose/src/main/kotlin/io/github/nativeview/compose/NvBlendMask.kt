@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.InspectorInfo
 import io.github.nativeview.host.MaskImage
 import io.github.nativeview.host.generated.NvRuntimeAbi
@@ -78,7 +79,7 @@ private fun nvDecodeMaskBitmap(uri: String?, luminance: Boolean): Bitmap? {
         if (nvMaskBitmapCache.containsKey(key)) return nvMaskBitmapCache[key]
     }
     val raw: Bitmap? = when {
-        uri.startsWith("data:") -> {
+        uri.regionMatches(0, "data:", 0, 5, ignoreCase = true) -> {
             val comma = uri.indexOf(',')
             if (comma > 0 && uri.substring(0, comma).lowercase(Locale.ROOT).contains(";base64")) {
                 try {
@@ -89,7 +90,7 @@ private fun nvDecodeMaskBitmap(uri: String?, luminance: Boolean): Bitmap? {
                 }
             } else null
         }
-        uri.startsWith("file://") -> BitmapFactory.decodeFile(uri.substring(7))
+        uri.regionMatches(0, "file://", 0, 7, ignoreCase = true) -> BitmapFactory.decodeFile(uri.substring(7))
         else -> null
     }
     val result: Bitmap? = if (raw == null || !luminance) {
@@ -181,6 +182,7 @@ private class NvMixBlendModeNode(var mode: Int) : Modifier.Node(), DrawModifierN
         if (mode != next) {
             mode = next
             paint.blendMode = nvComposeBlendMode(next)
+            invalidateDraw()
         }
     }
 
@@ -212,6 +214,7 @@ private class NvMaskImageNode(var mask: MaskImage) : Modifier.Node(), DrawModifi
         if (mask != next) {
             mask = next
             cachedMask = null
+            invalidateDraw()
         }
     }
 
@@ -248,8 +251,11 @@ internal fun Modifier.nvMixBlendMode(mode: Int): Modifier {
     return this.then(NvMixBlendModeElement(mode))
 }
 
-/** Applies `Visual::mask_image` (`Linear | Radial | Conic | Image`, `Alpha | Luminance`) via `BlendMode.DstIn`. */
+/** Applies `Visual::mask_image` (`Linear | Radial | Conic | Image`, `Alpha | Luminance`) via `BlendMode.DstIn` with `mask-clip: border-box`. */
 internal fun Modifier.nvMaskImage(mask: MaskImage?): Modifier {
     if (mask == null) return this
-    return this.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.then(NvMaskImageElement(mask))
+    return this.graphicsLayer {
+        compositingStrategy = CompositingStrategy.Offscreen
+        clip = true
+    }.then(NvMaskImageElement(mask))
 }

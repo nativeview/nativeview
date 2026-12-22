@@ -12,6 +12,7 @@
 #include <QPainterPath>
 #include <QRadialGradient>
 #include <QTransform>
+#include <QUrl>
 
 #include <algorithm>
 #include <array>
@@ -70,17 +71,36 @@ struct MaskQImageCacheEntry {
 
 constexpr size_t kMaxMaskQImageCache = 32u;
 
+bool starts_with_ascii_ci(std::string_view s, std::string_view prefix) noexcept {
+  if (s.size() < prefix.size()) return false;
+  for (size_t i = 0u; i < prefix.size(); ++i) {
+    const unsigned char a = static_cast<unsigned char>(s[i]);
+    const unsigned char b = static_cast<unsigned char>(prefix[i]);
+    if (((a >= 'A' && a <= 'Z') ? (a + 32u) : a) != ((b >= 'A' && b <= 'Z') ? (b + 32u) : b)) return false;
+  }
+  return true;
+}
+
+bool contains_ascii_ci(std::string_view s, std::string_view needle) noexcept {
+  if (needle.empty() || s.size() < needle.size()) return false;
+  for (size_t i = 0u; i + needle.size() <= s.size(); ++i) {
+    if (starts_with_ascii_ci(s.substr(i), needle)) return true;
+  }
+  return false;
+}
+
 QImage decode_mask_qimage_uncached(std::string_view uri, bool luminance) {
   QImage img;
-  if (uri.size() > 5u && uri.substr(0u, 5u) == "data:") {
+  if (starts_with_ascii_ci(uri, "data:")) {
     const size_t comma = uri.find(',');
-    if (comma != std::string_view::npos && uri.substr(0u, comma).find(";base64") != std::string_view::npos) {
+    if (comma != std::string_view::npos && contains_ascii_ci(uri.substr(0u, comma), ";base64")) {
       const QByteArray raw = QByteArray::fromBase64(
           QByteArray(uri.data() + comma + 1u, static_cast<qsizetype>(uri.size() - comma - 1u)));
       img.loadFromData(raw);
     }
-  } else if (uri.size() > 7u && uri.substr(0u, 7u) == "file://") {
-    img.load(QString::fromUtf8(uri.data() + 7u, static_cast<qsizetype>(uri.size() - 7u)));
+  } else if (starts_with_ascii_ci(uri, "file://")) {
+    const QString local = QUrl(QString::fromUtf8(uri.data(), static_cast<qsizetype>(uri.size()))).toLocalFile();
+    if (!local.isEmpty()) img.load(local);
   }
   if (img.isNull() || !luminance) return img;
   QImage pm = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
@@ -112,6 +132,12 @@ QImage load_mask_qimage(std::string_view uri, bool luminance) {
   }
   QImage decoded = decode_mask_qimage_uncached(uri, luminance);
   std::lock_guard<std::mutex> lock(mu);
+  for (size_t i = 0u; i < lru.size(); ++i) {
+    if (lru[i].luminance == luminance && lru[i].uri == uri) {
+      if (i != 0u) std::rotate(lru.begin(), lru.begin() + static_cast<ptrdiff_t>(i), lru.begin() + static_cast<ptrdiff_t>(i + 1u));
+      return lru[0].image;
+    }
+  }
   if (lru.size() >= kMaxMaskQImageCache) lru.pop_back();
   lru.insert(lru.begin(), MaskQImageCacheEntry{std::string(uri), luminance, decoded});
   return decoded;

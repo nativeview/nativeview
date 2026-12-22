@@ -2,6 +2,7 @@
 // (`gtk_snapshot_push_mask` with native `GSK_MASK_MODE_ALPHA` / `GSK_MASK_MODE_LUMINANCE`).
 #include <nv/gtk/internal.hpp>
 
+#include <nv/host/box_shape.hpp>
 #include <nv/host/mask_image.hpp>
 
 #include <algorithm>
@@ -48,10 +49,35 @@ GdkRGBA gdk_rgba(uint32_t rgba) noexcept {
 
 constexpr size_t kMaxMaskTextureCache = 32u;
 
+struct RootBlendBackdrop {
+  uint32_t rgba = 0u;
+  std::optional<host::BackgroundFill> fill;
+};
+
+constexpr const char* kRootBlendBgKey = "nv-gtk-root-bg";
+
+bool starts_with_ascii_ci(std::string_view s, std::string_view prefix) noexcept {
+  if (s.size() < prefix.size()) return false;
+  for (size_t i = 0u; i < prefix.size(); ++i) {
+    const unsigned char a = static_cast<unsigned char>(s[i]);
+    const unsigned char b = static_cast<unsigned char>(prefix[i]);
+    if (((a >= 'A' && a <= 'Z') ? (a + 32u) : a) != ((b >= 'A' && b <= 'Z') ? (b + 32u) : b)) return false;
+  }
+  return true;
+}
+
+bool contains_ascii_ci(std::string_view s, std::string_view needle) noexcept {
+  if (needle.empty() || s.size() < needle.size()) return false;
+  for (size_t i = 0u; i + needle.size() <= s.size(); ++i) {
+    if (starts_with_ascii_ci(s.substr(i), needle)) return true;
+  }
+  return false;
+}
+
 GdkTexture* decode_mask_texture_uncached(std::string_view uri) {
-  if (uri.size() > 5u && uri.substr(0u, 5u) == "data:") {
+  if (starts_with_ascii_ci(uri, "data:")) {
     const size_t comma = uri.find(',');
-    if (comma != std::string_view::npos && uri.substr(0u, comma).find(";base64") != std::string_view::npos) {
+    if (comma != std::string_view::npos && contains_ascii_ci(uri.substr(0u, comma), ";base64")) {
       std::string b64(uri.substr(comma + 1u));
       gsize out_len = 0;
       guchar* raw = g_base64_decode(b64.c_str(), &out_len);
@@ -63,7 +89,7 @@ GdkTexture* decode_mask_texture_uncached(std::string_view uri) {
       }
       g_free(raw);
     }
-  } else if (uri.size() > 7u && uri.substr(0u, 7u) == "file://") {
+  } else if (starts_with_ascii_ci(uri, "file://")) {
     std::string path(uri.substr(7u));
     return gdk_texture_new_from_filename(path.c_str(), nullptr);
   }
@@ -88,32 +114,10 @@ GdkTexture* load_mask_texture(std::string_view uri) {
   return tex;
 }
 
-/// Paints `parent`'s own background directly into the bottom layer of `gtk_snapshot_push_blend`
-/// so the first blended child composites against its parent's background (and never double-paints
-/// because `.nv-blend-host` suppresses the widget's CSS background while blended children exist).
-void paint_parent_blend_backdrop(GtkWidget* parent, GtkSnapshot* snapshot) {
-  const int w = gtk_widget_get_width(parent);
-  const int h = gtk_widget_get_height(parent);
-  if (w <= 0 || h <= 0) return;
-  const graphene_rect_t bounds = GRAPHENE_RECT_INIT(0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h));
-  const auto* pv = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(parent), kViewKey));
-  if (pv == nullptr) {
-    const uint32_t root_bg = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(parent), "nv-gtk-root-bg"));
-    if ((root_bg >> 24u) != 0u) {
-      const GdkRGBA c = gdk_rgba(root_bg);
-      gtk_snapshot_append_color(snapshot, &c, &bounds);
-    }
-    return;
-  }
-  const bool rounded = std::isfinite(pv->border_radius) && pv->border_radius > 0.0f;
-  if (rounded) {
-    const float r = std::min(pv->border_radius, 0.5f * std::min(bounds.size.width, bounds.size.height));
-    GskRoundedRect rr;
-    gsk_rounded_rect_init_from_rect(&rr, &bounds, r);
-    gtk_snapshot_push_rounded_clip(snapshot, &rr);
-  }
-  if (pv->background_fill.has_value()) {
-    const auto& bf = *pv->background_fill;
+void append_background_fill(GtkSnapshot* snapshot, const graphene_rect_t& bounds,
+                            const std::optional<host::BackgroundFill>& bg_fill, uint32_t fallback_rgba) {
+  if (bg_fill.has_value()) {
+    const auto& bf = *bg_fill;
     if (bf.kind == host::BackgroundFill::Kind::Solid && (bf.solid_rgba >> 24u) != 0u) {
       const GdkRGBA c = gdk_rgba(bf.solid_rgba);
       gtk_snapshot_append_color(snapshot, &c, &bounds);
@@ -124,35 +128,76 @@ void paint_parent_blend_backdrop(GtkWidget* parent, GtkSnapshot* snapshot) {
       std::vector<GskColorStop> stops;
       stops.reserve(bf.stops.size());
       for (const auto& s : bf.stops) stops.push_back(GskColorStop{std::clamp(s.offset, 0.0f, 1.0f), gdk_rgba(s.color)});
+      const float w = bounds.size.width, h = bounds.size.height;
       if (bf.kind == host::BackgroundFill::Kind::Linear) {
         constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
         const double rad = static_cast<double>(bf.angle_deg) * kDegToRad;
         const double dx = std::sin(rad), dy = -std::cos(rad);
         const double half = 0.5 * (std::fabs(dx) * w + std::fabs(dy) * h);
-        const float cx = bounds.size.width * 0.5f, cy = bounds.size.height * 0.5f;
+        const float cx = w * 0.5f, cy = h * 0.5f;
         const graphene_point_t p0 = GRAPHENE_POINT_INIT(static_cast<float>(cx - dx * half), static_cast<float>(cy - dy * half));
         const graphene_point_t p1 = GRAPHENE_POINT_INIT(static_cast<float>(cx + dx * half), static_cast<float>(cy + dy * half));
         gtk_snapshot_append_linear_gradient(snapshot, &bounds, &p0, &p1, stops.data(), stops.size());
       } else if (bf.kind == host::BackgroundFill::Kind::Radial) {
-        const graphene_point_t center = GRAPHENE_POINT_INIT(bf.center_x * bounds.size.width, bf.center_y * bounds.size.height);
-        const float hr = std::max(1e-4f, bf.radius * bounds.size.width * 0.5f);
-        const float vr = std::max(1e-4f, bf.radius * bounds.size.height * 0.5f);
+        const graphene_point_t center = GRAPHENE_POINT_INIT(bf.center_x * w, bf.center_y * h);
+        const float hr = std::max(1e-4f, bf.radius * w * 0.5f);
+        const float vr = std::max(1e-4f, bf.radius * h * 0.5f);
         gtk_snapshot_append_radial_gradient(snapshot, &bounds, &center, hr, vr, 0.0f, 1.0f, stops.data(), stops.size());
       } else if (bf.kind == host::BackgroundFill::Kind::Conic) {
         constexpr float kRadToDeg = 180.0f / 3.14159265358979323846f;
-        const graphene_point_t center = GRAPHENE_POINT_INIT(bf.center_x * bounds.size.width, bf.center_y * bounds.size.height);
+        const graphene_point_t center = GRAPHENE_POINT_INIT(bf.center_x * w, bf.center_y * h);
         gtk_snapshot_append_conic_gradient(snapshot, &bounds, &center, bf.start_angle_rad * kRadToDeg, stops.data(), stops.size());
       }
     }
-  } else if ((pv->background_rgba >> 24u) != 0u) {
-    const GdkRGBA c = gdk_rgba(pv->background_rgba);
+  } else if ((fallback_rgba >> 24u) != 0u) {
+    const GdkRGBA c = gdk_rgba(fallback_rgba);
     gtk_snapshot_append_color(snapshot, &c, &bounds);
   }
-  if (rounded) gtk_snapshot_pop(snapshot);
+}
+
+/// Paints `parent`'s own background directly into the bottom layer of `gtk_snapshot_push_blend`
+/// so the first blended child composites against its parent's background (and never double-paints
+/// because `.nv-blend-host` suppresses the widget's CSS/shape background while blended children exist).
+void paint_parent_blend_backdrop(GtkWidget* parent, GtkSnapshot* snapshot) {
+  const int w = gtk_widget_get_width(parent);
+  const int h = gtk_widget_get_height(parent);
+  if (w <= 0 || h <= 0) return;
+  const graphene_rect_t bounds = GRAPHENE_RECT_INIT(0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h));
+  const auto* pv = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(parent), kViewKey));
+  if (pv == nullptr) {
+    const auto* root_bg = static_cast<const RootBlendBackdrop*>(g_object_get_data(G_OBJECT(parent), kRootBlendBgKey));
+    if (root_bg != nullptr) append_background_fill(snapshot, bounds, root_bg->fill, root_bg->rgba);
+    return;
+  }
+  int clip_pushed = 0;
+  if (host::box_shape_active(pv->border_shape_bytes)) {
+    push_box_shape_clip_mask(snapshot, pv->border_shape_bytes, bounds, 0.0f, clip_pushed);
+  } else if (pv->corner_curve == NV_CORNER_CURVE_CONTINUOUS && std::isfinite(pv->border_radius) && pv->border_radius > 0.0f) {
+    push_squircle_clip_mask(snapshot, bounds, pv->border_radius, clip_pushed);
+  } else if (std::isfinite(pv->border_radius) && pv->border_radius > 0.0f) {
+    const float r = std::min(pv->border_radius, 0.5f * std::min(bounds.size.width, bounds.size.height));
+    GskRoundedRect rr;
+    gsk_rounded_rect_init_from_rect(&rr, &bounds, r);
+    gtk_snapshot_push_rounded_clip(snapshot, &rr);
+    ++clip_pushed;
+  }
+  append_background_fill(snapshot, bounds, pv->background_fill, pv->background_rgba);
+  while (clip_pushed-- > 0) gtk_snapshot_pop(snapshot);
 }
 #endif
 
 }  // namespace
+
+void set_root_blend_backdrop(GtkWidget* root, uint32_t bg_rgba, const std::optional<host::BackgroundFill>& bg_fill) {
+#if GTK_CHECK_VERSION(4, 10, 0)
+  if (root == nullptr) return;
+  auto* slot = new RootBlendBackdrop{bg_rgba, bg_fill};
+  g_object_set_data_full(G_OBJECT(root), kRootBlendBgKey, slot,
+                         [](gpointer p) { delete static_cast<RootBlendBackdrop*>(p); });
+#else
+  (void)root; (void)bg_rgba; (void)bg_fill;
+#endif
+}
 
 bool push_mask_image(GtkSnapshot* snapshot, std::span<const uint8_t> bytes, const graphene_rect_t& bounds) {
 #if GTK_CHECK_VERSION(4, 10, 0)
