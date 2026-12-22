@@ -1,16 +1,17 @@
 //! CSS/HTML serialization of core value types. Core crates stay format-free; every keyword,
 //! track list, color, gradient, shadow, and transform string is produced here.
 
-use nativeview_abi::num::{finite_or_zero, format_f64_fixed, write_f32, write_i64, write_u64};
+mod grid;
+
+pub use grid::write_grid_tracks;
+
+use nativeview_abi::num::{format_f64_fixed, write_f32, write_u64};
 use nativeview_abi::ColorRgba;
 use nativeview_tables::interaction::CursorKind;
-use nativeview_tables::layout_ext::{
-    GridLine, GridSingleTrack, GridTrack, GridTrackPlacement, GridTrackUnit, LayoutDirection,
-    PositionMode,
-};
+use nativeview_tables::layout_ext::{LayoutDirection, PositionMode};
 use nativeview_tables::paint::{normalize_stops, BackgroundFill, GradientStop};
 use nativeview_tables::tables::{
-    BackfaceVisibility, BackgroundFillView, BoxShadow, ContainerType, Display, GridTracksView,
+    BackfaceVisibility, BackgroundFillView, BoxShadow, ContainerType, Display, GridAutoFlow,
     Overflow, TextAlign, Transform, TransformStyle, UserSelect,
 };
 use nativeview_tables::wide_color::ColorSpace;
@@ -67,6 +68,9 @@ css_keywords! {
         Srgb => "srgb", DisplayP3 => "display-p3", Rec2020 => "rec2020",
         LinearSrgb => "srgb-linear", LinearDisplayP3 => "display-p3-linear",
     }
+    GridAutoFlow {
+        Row => "row", Column => "column", RowDense => "row dense", ColumnDense => "column dense",
+    }
 }
 
 /// Appends the canonical CSS value of `self`.
@@ -98,106 +102,6 @@ pub fn write_calc_px(v: f32, out: &mut String) {
 pub fn write_pct(v: f32, out: &mut String) {
     write_f32(out, super::canonical_f32(v));
     out.push('%');
-}
-
-fn write_fr(v: f32, out: &mut String) {
-    write_f32(out, finite_or_zero(v).max(0.0));
-    out.push_str("fr");
-}
-
-fn write_minmax(min: GridTrackUnit, max: GridTrackUnit, out: &mut String) {
-    out.push_str("minmax(");
-    min.write_css(out);
-    out.push(',');
-    max.write_css(out);
-    out.push(')');
-}
-
-impl WriteCss for GridTrackUnit {
-    fn write_css(&self, out: &mut String) {
-        match *self {
-            Self::Auto => out.push_str("auto"),
-            Self::Px(v) => write_px(v.max(0.0), out),
-            Self::Percent(v) => write_pct(v.max(0.0), out),
-            Self::Fr(v) => write_fr(v, out),
-            Self::MinContent => out.push_str("min-content"),
-            Self::MaxContent => out.push_str("max-content"),
-        }
-    }
-}
-
-impl WriteCss for GridSingleTrack {
-    fn write_css(&self, out: &mut String) {
-        match *self {
-            Self::Auto => out.push_str("auto"),
-            Self::Px(v) => write_px(v.max(0.0), out),
-            Self::Percent(v) => write_pct(v.max(0.0), out),
-            Self::Fr(v) => write_fr(v, out),
-            Self::MinMax(min, max) => write_minmax(min, max, out),
-        }
-    }
-}
-
-impl WriteCss for GridTrack {
-    fn write_css(&self, out: &mut String) {
-        match *self {
-            Self::Auto => out.push_str("auto"),
-            Self::Px(v) => write_px(v.max(0.0), out),
-            Self::Percent(v) => write_pct(v.max(0.0), out),
-            Self::Fr(v) => write_fr(v, out),
-            Self::MinMax(min, max) => write_minmax(min, max, out),
-            Self::Repeat(count, track) => {
-                out.push_str("repeat(");
-                write_u64(out, u64::from(count.max(1)));
-                out.push(',');
-                track.write_css(out);
-                out.push(')');
-            }
-        }
-    }
-}
-
-/// Space-separated `grid-template-*` track list.
-pub fn write_grid_tracks(tracks: impl IntoIterator<Item = GridTrack>, out: &mut String) {
-    for (i, track) in tracks.into_iter().enumerate() {
-        if i > 0 {
-            out.push(' ');
-        }
-        track.write_css(out);
-    }
-}
-
-impl WriteCss for GridTracksView<'_> {
-    fn write_css(&self, out: &mut String) {
-        write_grid_tracks(self.iter(), out);
-    }
-}
-
-impl WriteCss for GridLine {
-    fn write_css(&self, out: &mut String) {
-        match *self {
-            Self::Auto => out.push_str("auto"),
-            Self::Line(n) => write_i64(out, i64::from(n)),
-            Self::Span(n) => {
-                out.push_str("span ");
-                write_u64(out, u64::from(n.max(1)));
-            }
-        }
-    }
-}
-
-impl WriteCss for GridTrackPlacement {
-    fn write_css(&self, out: &mut String) {
-        match (self.start, self.end) {
-            (GridLine::Auto, GridLine::Auto) => out.push_str("auto"),
-            (start, GridLine::Auto) => start.write_css(out),
-            (start, end) => {
-                start.write_css(out);
-                out.push('/');
-                end.write_css(out);
-            }
-        }
-    }
 }
 
 /// Compact, injection-free CSS color: `#rrggbb`, `transparent`, or `rgba(r,g,b,a)`.

@@ -1,18 +1,25 @@
-//! Taffy CSS Grid style traits of [`StyleView`]: word-encoded track lists, placements, and the
-//! `@container`-aware template resolution.
+//! Taffy CSS Grid style traits of [`StyleView`]: zero-alloc word-encoded track lists, dynamic
+//! `repeat(auto-fill | auto-fit | N, tracks...)`, nested `min()`/`max()` via `CalcHandle`,
+//! `fit-content()`, `grid-auto-*`, placements, and `@container`-aware template resolution.
 
-use nativeview_tables::layout_ext::{GridSingleTrack, GridTrack, GridTrackUnit};
-use nativeview_tables::tables::{GridItem, GridLayout, GridTracks, GridTracksIter};
+use nativeview_store::Length;
+use nativeview_tables::layout_ext::{GridSingleTrack, GridTrackUnit, RepeatCount};
+use nativeview_tables::tables::{
+    GridAutoFlow as NvGridAutoFlow, GridItem, GridLayout, GridRepeatView, GridSingleTracksIter,
+    GridTrackView, GridTracks, GridTracksIter, GridTracksView,
+};
 
 use taffy::geometry::{Line, MinMax, Size};
 use taffy::style::{
     AlignContent, AlignItems, AlignSelf, FlexboxContainerStyle, FlexboxItemStyle,
-    GenericGridTemplateComponent, GenericRepetition, GridContainerStyle, GridItemStyle,
-    GridPlacement, GridTemplateArea, LengthPercentage, MaxTrackSizingFunction,
+    GenericGridTemplateComponent, GenericRepetition, GridAutoFlow, GridContainerStyle,
+    GridItemStyle, GridPlacement, GridTemplateArea, LengthPercentage, MaxTrackSizingFunction,
     MinTrackSizingFunction, OofItemStyle, RepetitionCount, TrackSizingFunction,
 };
 
+use super::super::calc::{CalcContext, ResolvedCalc};
 use super::StyleView;
+
 #[allow(clippy::ptr_arg)]
 fn line_names(v: &Vec<String>) -> core::slice::Iter<'_, String> {
     v.iter()
@@ -24,18 +31,56 @@ type NoNames<'a> = core::iter::Map<
 const NO_NAMES: &[Vec<String>] = &[];
 
 #[inline]
-fn map_min_unit(u: GridTrackUnit) -> MinTrackSizingFunction {
+fn map_min_pair(
+    is_max: bool,
+    a: Length,
+    b: Length,
+    calc_ctx: &CalcContext<'_>,
+    cq_basis: (f32, f32),
+) -> MinTrackSizingFunction {
+    match calc_ctx.resolve_track_pair(is_max, a, b, cq_basis) {
+        ResolvedCalc::FoldedPx(px) => MinTrackSizingFunction::length(px),
+        ResolvedCalc::Handle(h) => MinTrackSizingFunction::calc(h),
+    }
+}
+
+#[inline]
+fn map_max_pair(
+    is_max: bool,
+    a: Length,
+    b: Length,
+    calc_ctx: &CalcContext<'_>,
+    cq_basis: (f32, f32),
+) -> MaxTrackSizingFunction {
+    match calc_ctx.resolve_track_pair(is_max, a, b, cq_basis) {
+        ResolvedCalc::FoldedPx(px) => MaxTrackSizingFunction::length(px),
+        ResolvedCalc::Handle(h) => MaxTrackSizingFunction::calc(h),
+    }
+}
+
+#[inline]
+fn map_min_unit(
+    u: GridTrackUnit,
+    calc_ctx: &CalcContext<'_>,
+    cq_basis: (f32, f32),
+) -> MinTrackSizingFunction {
     match u {
         GridTrackUnit::Auto | GridTrackUnit::Fr(_) => MinTrackSizingFunction::auto(),
         GridTrackUnit::Px(v) => MinTrackSizingFunction::length(v),
         GridTrackUnit::Percent(v) => MinTrackSizingFunction::percent(v / 100.0),
         GridTrackUnit::MinContent => MinTrackSizingFunction::min_content(),
         GridTrackUnit::MaxContent => MinTrackSizingFunction::max_content(),
+        GridTrackUnit::Min(a, b) => map_min_pair(false, a, b, calc_ctx, cq_basis),
+        GridTrackUnit::Max(a, b) => map_min_pair(true, a, b, calc_ctx, cq_basis),
     }
 }
 
 #[inline]
-fn map_max_unit(u: GridTrackUnit) -> MaxTrackSizingFunction {
+fn map_max_unit(
+    u: GridTrackUnit,
+    calc_ctx: &CalcContext<'_>,
+    cq_basis: (f32, f32),
+) -> MaxTrackSizingFunction {
     match u {
         GridTrackUnit::Auto => MaxTrackSizingFunction::auto(),
         GridTrackUnit::Px(v) => MaxTrackSizingFunction::length(v),
@@ -43,11 +88,17 @@ fn map_max_unit(u: GridTrackUnit) -> MaxTrackSizingFunction {
         GridTrackUnit::Fr(v) => MaxTrackSizingFunction::fr(v),
         GridTrackUnit::MinContent => MaxTrackSizingFunction::min_content(),
         GridTrackUnit::MaxContent => MaxTrackSizingFunction::max_content(),
+        GridTrackUnit::Min(a, b) => map_max_pair(false, a, b, calc_ctx, cq_basis),
+        GridTrackUnit::Max(a, b) => map_max_pair(true, a, b, calc_ctx, cq_basis),
     }
 }
 
 #[inline]
-fn map_single_track(t: GridSingleTrack) -> TrackSizingFunction {
+fn map_single_track(
+    t: GridSingleTrack,
+    calc_ctx: &CalcContext<'_>,
+    cq_basis: (f32, f32),
+) -> TrackSizingFunction {
     match t {
         GridSingleTrack::Auto => MinMax {
             min: MinTrackSizingFunction::auto(),
@@ -65,30 +116,105 @@ fn map_single_track(t: GridSingleTrack) -> TrackSizingFunction {
             min: MinTrackSizingFunction::auto(),
             max: MaxTrackSizingFunction::fr(v),
         },
+        GridSingleTrack::MinContent => MinMax {
+            min: MinTrackSizingFunction::min_content(),
+            max: MaxTrackSizingFunction::min_content(),
+        },
+        GridSingleTrack::MaxContent => MinMax {
+            min: MinTrackSizingFunction::max_content(),
+            max: MaxTrackSizingFunction::max_content(),
+        },
+        GridSingleTrack::FitContentPx(v) => MinMax {
+            min: MinTrackSizingFunction::auto(),
+            max: MaxTrackSizingFunction::fit_content_px(v),
+        },
+        GridSingleTrack::FitContentPercent(v) => MinMax {
+            min: MinTrackSizingFunction::auto(),
+            max: MaxTrackSizingFunction::fit_content_percent(v / 100.0),
+        },
+        GridSingleTrack::Min(a, b) => match calc_ctx.resolve_track_pair(false, a, b, cq_basis) {
+            ResolvedCalc::FoldedPx(px) => MinMax {
+                min: MinTrackSizingFunction::length(px),
+                max: MaxTrackSizingFunction::length(px),
+            },
+            ResolvedCalc::Handle(h) => MinMax {
+                min: MinTrackSizingFunction::calc(h),
+                max: MaxTrackSizingFunction::calc(h),
+            },
+        },
+        GridSingleTrack::Max(a, b) => match calc_ctx.resolve_track_pair(true, a, b, cq_basis) {
+            ResolvedCalc::FoldedPx(px) => MinMax {
+                min: MinTrackSizingFunction::length(px),
+                max: MaxTrackSizingFunction::length(px),
+            },
+            ResolvedCalc::Handle(h) => MinMax {
+                min: MinTrackSizingFunction::calc(h),
+                max: MaxTrackSizingFunction::calc(h),
+            },
+        },
         GridSingleTrack::MinMax(min, max) => MinMax {
-            min: map_min_unit(min),
-            max: map_max_unit(max),
+            min: map_min_unit(min, calc_ctx, cq_basis),
+            max: map_max_unit(max, calc_ctx, cq_basis),
         },
     }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct WordRepetition {
-    count: u16,
-    track: TrackSizingFunction,
+#[derive(Clone)]
+pub(crate) struct WordRepeatTrackIter<'a> {
+    inner: GridSingleTracksIter<'a>,
+    calc_ctx: &'a CalcContext<'a>,
+    cq_basis: (f32, f32),
 }
 
-impl GenericRepetition for WordRepetition {
+impl Iterator for WordRepeatTrackIter<'_> {
+    type Item = TrackSizingFunction;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let s = self.inner.next()?;
+        Some(map_single_track(s, self.calc_ctx, self.cq_basis))
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.inner.size_hint()
+    }
+}
+
+impl ExactSizeIterator for WordRepeatTrackIter<'_> {}
+
+#[derive(Clone, Copy)]
+pub(crate) struct WordRepetition<'a> {
+    view: GridRepeatView<'a>,
+    calc_ctx: &'a CalcContext<'a>,
+    cq_basis: (f32, f32),
+}
+
+impl<'r> GenericRepetition for WordRepetition<'r> {
     type CustomIdent = String;
-    type RepetitionTrackList<'a> = core::iter::Once<TrackSizingFunction>;
-    type TemplateLineNames<'a> = NoNames<'a>;
+    type RepetitionTrackList<'a>
+        = WordRepeatTrackIter<'r>
+    where
+        Self: 'a;
+    type TemplateLineNames<'a>
+        = NoNames<'a>
+    where
+        Self: 'a;
 
     fn count(&self) -> RepetitionCount {
-        RepetitionCount::Count(self.count)
+        match self.view.count() {
+            RepeatCount::Fixed(n) => RepetitionCount::Count(n.max(1)),
+            RepeatCount::AutoFill => RepetitionCount::AutoFill,
+            RepeatCount::AutoFit => RepetitionCount::AutoFit,
+        }
     }
 
     fn tracks(&self) -> Self::RepetitionTrackList<'_> {
-        core::iter::once(self.track)
+        WordRepeatTrackIter {
+            inner: self.view.iter(),
+            calc_ctx: self.calc_ctx,
+            cq_basis: self.cq_basis,
+        }
     }
 
     fn lines_names(&self) -> Self::TemplateLineNames<'_> {
@@ -99,53 +225,79 @@ impl GenericRepetition for WordRepetition {
 }
 
 #[derive(Clone)]
-pub(crate) struct GridTrackIter<'a>(GridTracksIter<'a>);
+pub(crate) struct GridTrackIter<'a> {
+    inner: GridTracksIter<'a>,
+    calc_ctx: &'a CalcContext<'a>,
+    cq_basis: (f32, f32),
+}
 
-impl Iterator for GridTrackIter<'_> {
-    type Item = GenericGridTemplateComponent<String, WordRepetition>;
+impl<'a> Iterator for GridTrackIter<'a> {
+    type Item = GenericGridTemplateComponent<String, WordRepetition<'a>>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        let t = self.0.next()?;
-        Some(match t {
-            GridTrack::Auto => GenericGridTemplateComponent::Single(MinMax {
-                min: MinTrackSizingFunction::auto(),
-                max: MaxTrackSizingFunction::auto(),
-            }),
-            GridTrack::Px(v) => GenericGridTemplateComponent::Single(MinMax {
-                min: MinTrackSizingFunction::length(v),
-                max: MaxTrackSizingFunction::length(v),
-            }),
-            GridTrack::Percent(v) => GenericGridTemplateComponent::Single(MinMax {
-                min: MinTrackSizingFunction::percent(v / 100.0),
-                max: MaxTrackSizingFunction::percent(v / 100.0),
-            }),
-            GridTrack::Fr(v) => GenericGridTemplateComponent::Single(MinMax {
-                min: MinTrackSizingFunction::auto(),
-                max: MaxTrackSizingFunction::fr(v),
-            }),
-            GridTrack::MinMax(min, max) => GenericGridTemplateComponent::Single(MinMax {
-                min: map_min_unit(min),
-                max: map_max_unit(max),
-            }),
-            GridTrack::Repeat(count, single) => {
-                GenericGridTemplateComponent::Repeat(WordRepetition {
-                    count: count.max(1),
-                    track: map_single_track(single),
-                })
+        let comp = self.inner.next()?;
+        Some(match comp {
+            GridTrackView::Single(s) => {
+                GenericGridTemplateComponent::Single(map_single_track(s, self.calc_ctx, self.cq_basis))
             }
+            GridTrackView::Repeat(view) => GenericGridTemplateComponent::Repeat(WordRepetition {
+                view,
+                calc_ctx: self.calc_ctx,
+                cq_basis: self.cq_basis,
+            }),
         })
     }
 
+    #[inline]
     fn size_hint(&self) -> (usize, Option<usize>) {
-        self.0.size_hint()
+        self.inner.size_hint()
     }
 }
 
 impl ExactSizeIterator for GridTrackIter<'_> {}
 
+#[derive(Clone)]
+pub(crate) struct GridAutoTrackIter<'a> {
+    inner: GridTracksIter<'a>,
+    calc_ctx: &'a CalcContext<'a>,
+    cq_basis: (f32, f32),
+}
+
+impl Iterator for GridAutoTrackIter<'_> {
+    type Item = TrackSizingFunction;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let comp = self.inner.next()?;
+        let single = match comp {
+            GridTrackView::Single(s) => s,
+            GridTrackView::Repeat(r) => r.iter().next().unwrap_or(GridSingleTrack::Auto),
+        };
+        Some(map_single_track(single, self.calc_ctx, self.cq_basis))
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.inner.size_hint()
+    }
+}
+
+impl ExactSizeIterator for GridAutoTrackIter<'_> {}
+
+#[inline]
+fn map_auto_flow(f: NvGridAutoFlow) -> GridAutoFlow {
+    match f {
+        NvGridAutoFlow::Row => GridAutoFlow::Row,
+        NvGridAutoFlow::Column => GridAutoFlow::Column,
+        NvGridAutoFlow::RowDense => GridAutoFlow::RowDense,
+        NvGridAutoFlow::ColumnDense => GridAutoFlow::ColumnDense,
+    }
+}
+
 impl GridContainerStyle for StyleView<'_> {
     type Repetition<'a>
-        = WordRepetition
+        = WordRepetition<'a>
     where
         Self: 'a;
     type TemplateTrackList<'a>
@@ -153,7 +305,7 @@ impl GridContainerStyle for StyleView<'_> {
     where
         Self: 'a;
     type AutoTrackList<'a>
-        = core::iter::Empty<TrackSizingFunction>
+        = GridAutoTrackIter<'a>
     where
         Self: 'a;
     type TemplateLineNames<'a>
@@ -171,7 +323,12 @@ impl GridContainerStyle for StyleView<'_> {
             None => self.store.try_row::<GridLayout>(self.id)?.template_rows(),
         };
         let res = self.store.resource::<GridTracks>(rid)?;
-        (!res.is_empty()).then(|| GridTrackIter(res.iter()))
+        // `subgrid` sentinel reserved for Slice S6; omit explicit template tracks here.
+        (!res.is_subgrid() && !res.is_empty()).then(|| GridTrackIter {
+            inner: res.iter(),
+            calc_ctx: self.calc_ctx,
+            cq_basis: self.cq_basis,
+        })
     }
 
     fn grid_template_columns(&self) -> Option<Self::TemplateTrackList<'_>> {
@@ -183,15 +340,62 @@ impl GridContainerStyle for StyleView<'_> {
                 .template_columns(),
         };
         let res = self.store.resource::<GridTracks>(rid)?;
-        (!res.is_empty()).then(|| GridTrackIter(res.iter()))
+        (!res.is_subgrid() && !res.is_empty()).then(|| GridTrackIter {
+            inner: res.iter(),
+            calc_ctx: self.calc_ctx,
+            cq_basis: self.cq_basis,
+        })
     }
 
     fn grid_auto_rows(&self) -> Self::AutoTrackList<'_> {
-        core::iter::empty()
+        let rid = match self.responsive() {
+            Some(r) => r.grid_auto_rows,
+            None => self
+                .store
+                .try_row::<GridLayout>(self.id)
+                .map_or(nativeview_store::ResourceId::NONE, |g| g.auto_rows()),
+        };
+        let view = self
+            .store
+            .resource::<GridTracks>(rid)
+            .filter(|v| !v.is_subgrid())
+            .unwrap_or(GridTracksView::EMPTY);
+        GridAutoTrackIter {
+            inner: view.iter(),
+            calc_ctx: self.calc_ctx,
+            cq_basis: self.cq_basis,
+        }
     }
 
     fn grid_auto_columns(&self) -> Self::AutoTrackList<'_> {
-        core::iter::empty()
+        let rid = match self.responsive() {
+            Some(r) => r.grid_auto_columns,
+            None => self
+                .store
+                .try_row::<GridLayout>(self.id)
+                .map_or(nativeview_store::ResourceId::NONE, |g| g.auto_columns()),
+        };
+        let view = self
+            .store
+            .resource::<GridTracks>(rid)
+            .filter(|v| !v.is_subgrid())
+            .unwrap_or(GridTracksView::EMPTY);
+        GridAutoTrackIter {
+            inner: view.iter(),
+            calc_ctx: self.calc_ctx,
+            cq_basis: self.cq_basis,
+        }
+    }
+
+    fn grid_auto_flow(&self) -> GridAutoFlow {
+        let flow = match self.responsive() {
+            Some(r) => r.grid_auto_flow,
+            None => self
+                .store
+                .try_row::<GridLayout>(self.id)
+                .map_or(NvGridAutoFlow::Row, |g| g.auto_flow()),
+        };
+        map_auto_flow(flow)
     }
 
     fn grid_template_areas(&self) -> Option<Self::GridTemplateAreas<'_>> {

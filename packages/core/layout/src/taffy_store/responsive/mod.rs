@@ -12,9 +12,9 @@ use nativeview_store::{Length, NodeId, NodeStore, NvTable, ResourceId, RowPatchV
 use nativeview_tables::container::ContainerRules;
 use nativeview_tables::media::{MediaEnv, MediaQuery, cascade_display};
 use nativeview_tables::tables::{
-    CalcTable, ContainerType, GridItem, GridLayout, Layout as NvLayout, Overflow as NvOverflow,
-    Position as NvPosition, Responsive, ResponsiveRules, Scroll, ScrollAxes,
-    Transform as TransformTable, Visual,
+    CalcTable, ContainerType, GridAutoFlow, GridItem, GridLayout, GridTracks, Layout as NvLayout,
+    Overflow as NvOverflow, Position as NvPosition, Responsive, ResponsiveRules, Scroll,
+    ScrollAxes, Transform as TransformTable, Visual,
 };
 use super::container::scope::{ContainerRecord, ContainerScope, GenSlots};
 use super::transform_cb::transform_words_non_identity;
@@ -89,6 +89,9 @@ pub(crate) struct ResolvedResponsiveStyle {
     pub(crate) scroll_axes: Option<ScrollAxes>,
     pub(crate) grid_template_columns: ResourceId,
     pub(crate) grid_template_rows: ResourceId,
+    pub(crate) grid_auto_columns: ResourceId,
+    pub(crate) grid_auto_rows: ResourceId,
+    pub(crate) grid_auto_flow: GridAutoFlow,
     pub(crate) grid_item_words: [Word; 2],
     pub(crate) tf_words: [Word; nativeview_tables::tables::TRANSFORM_WORDS],
     pub(crate) has_transform: bool,
@@ -104,11 +107,30 @@ impl ResolvedResponsiveStyle {
         let mut layout_words = [0u32; nativeview_tables::tables::LAYOUT_WORDS];
         store.copy_row_words::<NvLayout>(id, &mut layout_words);
         let vis = store.row::<Visual>(id);
-        let (grid_template_columns, grid_template_rows) = store
-            .try_row::<GridLayout>(id)
-            .map_or((ResourceId::NONE, ResourceId::NONE), |g| {
-                (g.template_columns(), g.template_rows())
-            });
+        let (
+            grid_template_columns,
+            grid_template_rows,
+            grid_auto_columns,
+            grid_auto_rows,
+            grid_auto_flow,
+        ) = store.try_row::<GridLayout>(id).map_or(
+            (
+                ResourceId::NONE,
+                ResourceId::NONE,
+                ResourceId::NONE,
+                ResourceId::NONE,
+                GridAutoFlow::Row,
+            ),
+            |g| {
+                (
+                    g.template_columns(),
+                    g.template_rows(),
+                    g.auto_columns(),
+                    g.auto_rows(),
+                    g.auto_flow(),
+                )
+            },
+        );
         let mut grid_item_words = [0u32; 2];
         store.copy_row_words::<GridItem>(id, &mut grid_item_words);
         let mut tf_words = [0u32; nativeview_tables::tables::TRANSFORM_WORDS];
@@ -129,6 +151,9 @@ impl ResolvedResponsiveStyle {
             scroll_axes: store.try_row::<Scroll>(id).map(|s| s.axes()),
             grid_template_columns,
             grid_template_rows,
+            grid_auto_columns,
+            grid_auto_rows,
+            grid_auto_flow,
             grid_item_words,
             tf_words,
             has_transform,
@@ -154,6 +179,9 @@ impl ResolvedResponsiveStyle {
             scroll_axes: None,
             grid_template_columns: ResourceId::NONE,
             grid_template_rows: ResourceId::NONE,
+            grid_auto_columns: ResourceId::NONE,
+            grid_auto_rows: ResourceId::NONE,
+            grid_auto_flow: GridAutoFlow::Row,
             grid_item_words,
             tf_words,
             has_transform: false,
@@ -199,6 +227,15 @@ impl ResolvedResponsiveStyle {
             }
             if let Some(rows) = pv.get_res_id(GridLayout::TEMPLATE_ROWS) {
                 self.grid_template_rows = rows;
+            }
+            if let Some(acols) = pv.get_res_id(GridLayout::AUTO_COLUMNS) {
+                self.grid_auto_columns = acols;
+            }
+            if let Some(arows) = pv.get_res_id(GridLayout::AUTO_ROWS) {
+                self.grid_auto_rows = arows;
+            }
+            if let Some(flow) = pv.get_prop(GridLayout::AUTO_FLOW) {
+                self.grid_auto_flow = flow;
             }
         }
         pv.apply_table::<GridItem>(&mut self.grid_item_words);
@@ -445,6 +482,18 @@ pub(crate) fn node_unit_flags(store: &NodeStore, id: NodeId) -> (bool, bool) {
             }
         }
     };
+    let inspect_tracks = |rid: ResourceId, cq: &mut bool, vp: &mut bool| {
+        if !rid.is_none()
+            && let Some(tracks) = store.resource::<GridTracks>(rid)
+        {
+            if !*cq && tracks.uses_container_unit() {
+                *cq = true;
+            }
+            if !*vp && tracks.uses_viewport_unit() {
+                *vp = true;
+            }
+        }
+    };
     if let Some(words) = store.words(id, NvLayout::slot()) {
         for &p in LAYOUT_LENGTH_PROPS {
             let l = p.get(words);
@@ -456,18 +505,39 @@ pub(crate) fn node_unit_flags(store: &NodeStore, id: NodeId) -> (bool, bool) {
             return (true, true);
         }
     }
-    let inspect_patch = |pv: RowPatchView<'_>, cq: &mut bool, vp: &mut bool| {
-        if !pv.has_table::<NvLayout>() {
-            return;
+    if let Some(gl) = store.try_row::<GridLayout>(id) {
+        inspect_tracks(gl.template_columns(), &mut has_cq, &mut has_vp);
+        inspect_tracks(gl.template_rows(), &mut has_cq, &mut has_vp);
+        inspect_tracks(gl.auto_columns(), &mut has_cq, &mut has_vp);
+        inspect_tracks(gl.auto_rows(), &mut has_cq, &mut has_vp);
+        if has_cq && has_vp {
+            return (true, true);
         }
-        for &p in LAYOUT_LENGTH_PROPS {
-            if let Some(l) = pv.get_prop(p) {
-                *cq |= l.is_container_relative();
-                *vp |= l.is_viewport_relative();
+    }
+    let inspect_patch = |pv: RowPatchView<'_>, cq: &mut bool, vp: &mut bool| {
+        if pv.has_table::<NvLayout>() {
+            for &p in LAYOUT_LENGTH_PROPS {
+                if let Some(l) = pv.get_prop(p) {
+                    *cq |= l.is_container_relative();
+                    *vp |= l.is_viewport_relative();
+                }
+            }
+            if let Some(rid) = pv.get_res_id(NvLayout::CALC_EXPRS) {
+                inspect_calc(rid, cq, vp);
             }
         }
-        if let Some(rid) = pv.get_res_id(NvLayout::CALC_EXPRS) {
-            inspect_calc(rid, cq, vp);
+        if pv.has_table::<GridLayout>() {
+            for rid in [
+                pv.get_res_id(GridLayout::TEMPLATE_COLUMNS),
+                pv.get_res_id(GridLayout::TEMPLATE_ROWS),
+                pv.get_res_id(GridLayout::AUTO_COLUMNS),
+                pv.get_res_id(GridLayout::AUTO_ROWS),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                inspect_tracks(rid, cq, vp);
+            }
         }
     };
     if let Some(resp) = store.try_row::<Responsive>(id) {

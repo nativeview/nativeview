@@ -173,13 +173,20 @@ pub(crate) fn apply_layout_ext_hook(
         if write_cols || write_rows {
             let mut gl = tx.edit::<GridLayout>(node);
             if write_cols {
-                let cols = (!g.template_columns.is_empty())
-                    .then(|| GridTracks(g.template_columns.clone().into()));
+                let cols = if g.template_columns_subgrid {
+                    Some(GridTracks::subgrid())
+                } else {
+                    (!g.template_columns.is_empty())
+                        .then(|| GridTracks::new(g.template_columns.clone()))
+                };
                 gl = gl.template_columns(cols.as_ref());
             }
             if write_rows {
-                let rows = (!g.template_rows.is_empty())
-                    .then(|| GridTracks(g.template_rows.clone().into()));
+                let rows = if g.template_rows_subgrid {
+                    Some(GridTracks::subgrid())
+                } else {
+                    (!g.template_rows.is_empty()).then(|| GridTracks::new(g.template_rows.clone()))
+                };
                 gl = gl.template_rows(rows.as_ref());
             }
             let _ = gl;

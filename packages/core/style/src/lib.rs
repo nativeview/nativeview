@@ -606,7 +606,7 @@ pub mod __macro_support {
     pub use nativeview_tables::interaction::{CursorKind, InteractionState};
     pub use nativeview_tables::layout_ext::{
         GridSingleTrack, GridTrack, GridTrackPlacement, GridTrackUnit, LayoutDirection,
-        PositionMode,
+        PositionMode, RepeatCount,
     };
     pub use nativeview_tables::media::{MediaPointer, MediaQuery};
     pub use nativeview_engine::shape::{BoxShapeExt, Callout, Cutout, EdgeNotch};
@@ -614,10 +614,11 @@ pub mod __macro_support {
         BoxShape, Corner, CornerKind, CornerSpec, DimCoord, PolyVertex, ShapeCmd, pct, px,
     };
     pub use nativeview_tables::tables::{
-        AlignSelf, BoxShadow, ContainerType, CornerCurve, Display, FlexWrap, FontStyle, Isolation,
-        ListStylePosition, ListStyleType, Overflow, OverflowWrap, OverscrollBehavior, PointerEvents,
-        ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, Side, TextAlign, TextDecoration,
-        TextOverflow, TextTransform, TouchAction, UserSelect, VerticalAlign, Visibility, WhiteSpace,
+        calc_field, AlignSelf, BoxShadow, CalcExpr, CalcOp, CalcTable, ContainerType, CornerCurve,
+        Display, FlexWrap, FontStyle, GridAutoFlow, Isolation, ListStylePosition, ListStyleType,
+        Overflow, OverflowWrap, OverscrollBehavior, PointerEvents, ScrollSnapAlign, ScrollSnapAxis,
+        ScrollSnapStop, ScrollSnapStrictness, Side, TextAlign, TextDecoration, TextOverflow,
+        TextTransform, TouchAction, UserSelect, VerticalAlign, Visibility, WhiteSpace,
     };
     pub use nativeview_tables::tables::{
         BackfaceVisibility, TransformStyle,

@@ -19,6 +19,7 @@ mod changed_rects_parity;
 mod container;
 mod focus_traversal;
 mod gesture;
+mod grid_dynamic;
 mod inline_overlay_mount;
 mod layering;
 mod leaf_measure_hook;

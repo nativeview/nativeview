@@ -102,7 +102,9 @@ pub use nativeview_tables::tables::{AriaRole, AriaTriState};
 pub use nativeview_tables::layout_ext::{
     GridItemPlacement, GridLayout, GridLine, GridSingleTrack, GridTrack, GridTrackPlacement,
     GridTrackUnit, LayoutDirection, LayoutExt, LogicalInlineEdges, PositionInsets, PositionMode,
+    RepeatCount,
 };
+pub use nativeview_tables::tables::GridAutoFlow;
 pub use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
 pub use nativeview_engine::snapshots::{LayoutSnapshot, VisualSnapshot};
 pub use nativeview_tables::tables::Display;

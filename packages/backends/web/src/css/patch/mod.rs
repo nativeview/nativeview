@@ -116,6 +116,9 @@ struct PatchedTables<'a> {
     text_overflow_token_id: Option<ResourceId>,
     cols_id: Option<ResourceId>,
     rows_id: Option<ResourceId>,
+    auto_cols_id: Option<ResourceId>,
+    auto_rows_id: Option<ResourceId>,
+    auto_flow: Option<nativeview_tables::tables::GridAutoFlow>,
     bg_sem: Option<SemanticColorSlot>,
     border_sem: Option<SemanticColorSlot>,
     outline_sem: Option<SemanticColorSlot>,
@@ -378,6 +381,29 @@ fn emit_row_patch_decls(
         tracks.write_css(out);
         out.push(';');
     }
+    if let (Some(store), Some(acid)) = (store, t.auto_cols_id)
+        && !acid.is_none()
+        && let Some(tracks) = store.resource::<GridTracks>(acid)
+        && !tracks.is_empty()
+    {
+        out.push_str("grid-auto-columns:");
+        tracks.write_css(out);
+        out.push(';');
+    }
+    if let (Some(store), Some(arid)) = (store, t.auto_rows_id)
+        && !arid.is_none()
+        && let Some(tracks) = store.resource::<GridTracks>(arid)
+        && !tracks.is_empty()
+    {
+        out.push_str("grid-auto-rows:");
+        tracks.write_css(out);
+        out.push(';');
+    }
+    if let Some(flow) = t.auto_flow {
+        out.push_str("grid-auto-flow:");
+        out.push_str(flow.keyword());
+        out.push(';');
+    }
 
     if t.has_gi {
         if prop_written(t.gim, GridItem::COLUMN_START) || prop_written(t.gim, GridItem::COLUMN_END) {
@@ -566,6 +592,9 @@ pub(crate) fn write_patch_decls_opts(
             text_overflow_token_id: patch.get_res_id(Typography::TEXT_OVERFLOW_TOKEN),
             cols_id: patch.get_res_id(GridLayout::TEMPLATE_COLUMNS),
             rows_id: patch.get_res_id(GridLayout::TEMPLATE_ROWS),
+            auto_cols_id: patch.get_res_id(GridLayout::AUTO_COLUMNS),
+            auto_rows_id: patch.get_res_id(GridLayout::AUTO_ROWS),
+            auto_flow: patch.get_prop(GridLayout::AUTO_FLOW),
             bg_sem: has_palette.then(|| patch.get_semantic_color(Visual::BACKGROUND)).flatten(),
             border_sem: has_palette.then(|| patch.get_semantic_color(Visual::BORDER_COLOR)).flatten(),
             outline_sem: has_palette.then(|| patch.get_semantic_color(Visual::OUTLINE_COLOR)).flatten(),

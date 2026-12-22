@@ -484,6 +484,28 @@ pub(crate) fn write_store_node_css_scoped_opts(
             tracks.write_css(out);
             out.push(';');
         }
+        if !gl.auto_columns().is_none()
+            && let Some(tracks) = store.resource::<GridTracks>(gl.auto_columns())
+            && !tracks.is_empty()
+        {
+            out.push_str("grid-auto-columns:");
+            tracks.write_css(out);
+            out.push(';');
+        }
+        if !gl.auto_rows().is_none()
+            && let Some(tracks) = store.resource::<GridTracks>(gl.auto_rows())
+            && !tracks.is_empty()
+        {
+            out.push_str("grid-auto-rows:");
+            tracks.write_css(out);
+            out.push(';');
+        }
+        let flow = gl.auto_flow();
+        if flow != nativeview_tables::tables::GridAutoFlow::Row {
+            out.push_str("grid-auto-flow:");
+            out.push_str(flow.keyword());
+            out.push(';');
+        }
     }
 
     if let Some(gi) = store.try_row::<GridItem>(id) {

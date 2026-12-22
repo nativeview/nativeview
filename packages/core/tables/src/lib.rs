@@ -119,7 +119,7 @@ pub use interaction::{
 pub use layout_ext::{
     compute_sticky_offset, GridItemPlacement, GridLayout, GridLine, GridSingleTrack, GridTrack,
     GridTrackPlacement, GridTrackUnit, LayoutDirection, LayoutExt, LogicalInlineEdges,
-    PositionInsets, PositionMode,
+    PositionInsets, PositionMode, RepeatCount,
 };
 pub use media::{
     ColorScheme, MediaEnv, MediaPointer, MediaQuery, ResponsiveRule, MEDIA_FLAG_HAS_MAX_WIDTH,
@@ -134,7 +134,8 @@ pub use style_ext::StylePatchExt;
 pub use test_id::{TestIdError, TestIdExt};
 pub use tables::{
     calc_field, Alignment, CalcEvalEnv, CalcExpr, CalcExprView, CalcOp, CalcTable, CalcTableView,
-    ColorSchemeHint, ContainerType, CornerCurve, Display, FadingEdgeExtents, FlexWrap, Isolation,
+    ColorSchemeHint, ContainerType, CornerCurve, Display, FadingEdgeExtents, FlexWrap,
+    GridAutoFlow, Isolation,
     KeyboardDismissMode, MaintainVisibleContentPosition, OPACITY_OPAQUE_THRESHOLD, Overflow,
     OverflowAnchor, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, OverlayPresentation,
     HeroTransitionMode, OverscrollBehavior, SharedTransition, SharedTransitionRole,

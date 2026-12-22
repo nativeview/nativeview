@@ -2,7 +2,11 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_tables::interaction::CursorKind;
-use nativeview_tables::layout_ext::{GridLine, GridSingleTrack, GridTrack, GridTrackPlacement, GridTrackUnit};
+use nativeview_store::{FlatResource, Length, ValidatedWords};
+use nativeview_tables::layout_ext::{
+    GridLine, GridSingleTrack, GridTrack, GridTrackPlacement, GridTrackUnit,
+};
+use nativeview_tables::tables::{GridAutoFlow, GridTracks};
 use nativeview_tables::paint::{BackgroundFill, GradientStop};
 use nativeview_tables::tables::{BackgroundFillView, BoxShadow};
 use nativeview_tables::transform::Transform2D;
@@ -84,6 +88,30 @@ fn grid_tracks_and_placements_format_canonical_css() {
     let mut list = String::new();
     write_grid_tracks(tracks, &mut list);
     assert_eq!(list, "240px 25% minmax(0,1fr) repeat(3,minmax(0,1fr)) auto");
+    let dynamic = [
+        GridTrack::repeat_auto_fill([GridSingleTrack::MinMax(
+            GridTrackUnit::Min(Length::points(240.0), Length::percent(100.0)),
+            GridTrackUnit::Fr(1.0),
+        )]),
+        GridTrack::repeat_auto_fit([
+            GridSingleTrack::px(100.0),
+            GridSingleTrack::fit_content_px(200.0),
+        ]),
+        GridTrack::min_content(),
+        GridTrack::max_content(),
+    ];
+    let mut dyn_css = String::new();
+    write_grid_tracks(dynamic, &mut dyn_css);
+    assert_eq!(
+        dyn_css,
+        "repeat(auto-fill,minmax(min(240px,100%),1fr)) repeat(auto-fit,100px fit-content(200px)) min-content max-content"
+    );
+    let mut subgrid_words = Vec::new();
+    assert!(GridTracks::subgrid().write_words(&mut subgrid_words));
+    let subgrid_view = GridTracks::view(ValidatedWords::try_new(&subgrid_words).unwrap());
+    assert_eq!(css(&subgrid_view), "subgrid");
+    assert_eq!(GridAutoFlow::RowDense.keyword(), "row dense");
+    assert_eq!(GridAutoFlow::ColumnDense.keyword(), "column dense");
     assert_eq!(css(&GridTrackPlacement::span(2)), "span 2");
     assert_eq!(css(&GridTrackPlacement::range(1, 3)), "1/3");
     assert_eq!(css(&GridTrackPlacement { start: GridLine::Line(2), end: GridLine::Span(3) }), "2/span 3");

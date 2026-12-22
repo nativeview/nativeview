@@ -5,7 +5,7 @@ use nativeview_store::{
 };
 
 use crate::interaction::{CursorKind, InteractionState, StateStyleRule};
-use crate::layout_ext::GridTrack;
+use crate::layout_ext::{GridSingleTrack, GridTrack};
 use crate::media::{MediaQuery, ResponsiveRule};
 use crate::paint::{BackgroundFill, GradientStop};
 use crate::style_ext::StylePatchExt;
@@ -59,6 +59,7 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
     // Scroll overscroll_behavior_{x,y} and overflow_anchor must pack into Word 2 (PAINT, 0 extra words).
     // Layout::container_type packs into the bitfield word alongside display/position/direction.
     assert_eq!(Layout::DESC.defaults.len(), LAYOUT_WORDS);
+    assert_eq!(GridLayout::DESC.defaults.len(), 5);
     assert_eq!(Layout::CONTAINER_TYPE.word(), Layout::DIRECTION.word());
     assert_eq!(Layout::SCROLL_SNAP_ALIGN.word(), Layout::SCROLL_SNAP_STOP.word());
     assert_eq!(Responsive::DESC.defaults.len(), 12);
@@ -240,7 +241,10 @@ fn core_tables_roundtrip_through_nv02_wire() {
     let cols = dst.resource::<GridTracks>(gl.template_columns()).unwrap();
     assert_eq!(
         cols.iter().collect::<Vec<_>>(),
-        vec![GridTrack::Px(100.0), GridTrack::Fr(1.0)]
+        vec![
+            GridTrackView::Single(GridSingleTrack::Px(100.0)),
+            GridTrackView::Single(GridSingleTrack::Fr(1.0)),
+        ]
     );
 
     // 3. BackgroundFillRes exact field equality

@@ -146,7 +146,7 @@ pub fn PageFooter() -> impl View {
             });
 
             let pager = (prev_next.prev.is_some() || prev_next.next.is_some()).then(|| {
-                let half = GridTrack::Repeat(2, GridSingleTrack::MinMax(GridTrackUnit::Px(0.0), GridTrackUnit::Fr(1.0)));
+                let half = GridTrack::repeat(2, GridSingleTrack::MinMax(GridTrackUnit::Px(0.0), GridTrackUnit::Fr(1.0)));
                 Node::new()
                     .test_id("docs-prev-next")
                     .style(

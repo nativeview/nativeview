@@ -19,13 +19,24 @@ use nativeview_tables::media::MediaEnv;
 use nativeview_tables::tables::{CalcEvalEnv, CalcExprView, CalcTable};
 use taffy::style::{CalcHandle, Dimension, LengthPercentage, LengthPercentageAuto};
 
-/// Compact `Copy` record resolved by [`resolve_calc_handle`].
+/// Compact `Copy` record resolved by [`CalcContext::resolve_handle`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct CalcEntry {
-    table_res: ResourceId,
-    slot: u16,
-    cq_w_bits: u32,
-    cq_h_bits: u32,
+enum CalcEntry {
+    /// Keyed `CalcTable` RPN program.
+    Table {
+        table_res: ResourceId,
+        slot: u16,
+        cq_w_bits: u32,
+        cq_h_bits: u32,
+    },
+    /// Two-operand `min(a, b)` or `max(a, b)` grid track function combining `%` with lengths.
+    TrackPair {
+        is_max: bool,
+        a_raw: u32,
+        b_raw: u32,
+        cq_w_bits: u32,
+        cq_h_bits: u32,
+    },
 }
 
 /// Reusable per-pass scratch table mapping Taffy [`CalcHandle`]s back to `(CalcTable, slot, cq_basis)`.
@@ -48,15 +59,10 @@ impl CalcScratch {
         self.entries.shrink_to_fit();
     }
 
-    /// Registers `(table_res, slot, cq_basis)` and returns a non-zero, 8-byte-aligned [`CalcHandle`].
+    /// Registers an entry with recent-window deduplication and returns a non-zero, 8-byte-aligned
+    /// [`CalcHandle`].
     #[inline]
-    fn register(&mut self, table_res: ResourceId, slot: u16, cq_basis: (f32, f32)) -> CalcHandle {
-        let entry = CalcEntry {
-            table_res,
-            slot,
-            cq_w_bits: cq_basis.0.to_bits(),
-            cq_h_bits: cq_basis.1.to_bits(),
-        };
+    fn register_entry(&mut self, entry: CalcEntry) -> CalcHandle {
         // Fast dedup across recent entries prevents repeated style reads in one pass from growing
         // the scratch buffer unnecessarily.
         let scan_start = self.entries.len().saturating_sub(16);
@@ -68,6 +74,35 @@ impl CalcScratch {
         let idx = self.entries.len();
         self.entries.push(entry);
         handle_from_index(idx)
+    }
+
+    /// Registers `(table_res, slot, cq_basis)` and returns a non-zero, 8-byte-aligned [`CalcHandle`].
+    #[inline]
+    fn register(&mut self, table_res: ResourceId, slot: u16, cq_basis: (f32, f32)) -> CalcHandle {
+        self.register_entry(CalcEntry::Table {
+            table_res,
+            slot,
+            cq_w_bits: cq_basis.0.to_bits(),
+            cq_h_bits: cq_basis.1.to_bits(),
+        })
+    }
+
+    /// Registers a percentage-dependent `min(a, b)` / `max(a, b)` grid track function.
+    #[inline]
+    fn register_track_pair(
+        &mut self,
+        is_max: bool,
+        a: Length,
+        b: Length,
+        cq_basis: (f32, f32),
+    ) -> CalcHandle {
+        self.register_entry(CalcEntry::TrackPair {
+            is_max,
+            a_raw: a.0,
+            b_raw: b.0,
+            cq_w_bits: cq_basis.0.to_bits(),
+            cq_h_bits: cq_basis.1.to_bits(),
+        })
     }
 }
 
@@ -167,15 +202,72 @@ impl<'a> CalcContext<'a> {
             };
             e
         };
-        let Some(table) = store.resource::<CalcTable>(entry.table_res) else {
-            return 0.0;
-        };
-        let Some(expr) = table.get(entry.slot) else {
-            return 0.0;
-        };
-        let cq = (f32::from_bits(entry.cq_w_bits), f32::from_bits(entry.cq_h_bits));
-        let env = self.eval_env(cq);
-        expr.eval(basis, &env)
+        match entry {
+            CalcEntry::Table {
+                table_res,
+                slot,
+                cq_w_bits,
+                cq_h_bits,
+            } => {
+                let Some(table) = store.resource::<CalcTable>(table_res) else {
+                    return 0.0;
+                };
+                let Some(expr) = table.get(slot) else {
+                    return 0.0;
+                };
+                let cq = (f32::from_bits(cq_w_bits), f32::from_bits(cq_h_bits));
+                let env = self.eval_env(cq);
+                expr.eval(basis, &env)
+            }
+            CalcEntry::TrackPair {
+                is_max,
+                a_raw,
+                b_raw,
+                cq_w_bits,
+                cq_h_bits,
+            } => {
+                let cq = (f32::from_bits(cq_w_bits), f32::from_bits(cq_h_bits));
+                let va = self.eval_track_length(Length(a_raw), basis, cq);
+                let vb = self.eval_track_length(Length(b_raw), basis, cq);
+                let out = if is_max { va.max(vb) } else { va.min(vb) };
+                if out.is_finite() { out.max(0.0) } else { 0.0 }
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn eval_track_length(&self, l: Length, basis: f32, cq_basis: (f32, f32)) -> f32 {
+        if l.is_points() {
+            l.value()
+        } else if l.is_percent() {
+            l.value() * basis / 100.0
+        } else {
+            self.resolve_unit_px(l, cq_basis).unwrap_or(0.0)
+        }
+    }
+
+    /// Resolves a `min(a, b)` or `max(a, b)` grid track function: `%`-free pairs fold eagerly to
+    /// pixels; `%`-containing pairs register a [`CalcHandle`] in [`CalcScratch`].
+    #[inline]
+    pub(crate) fn resolve_track_pair(
+        &self,
+        is_max: bool,
+        a: Length,
+        b: Length,
+        cq_basis: (f32, f32),
+    ) -> ResolvedCalc {
+        if !a.is_percent() && !b.is_percent() {
+            let va = self.eval_track_length(a, 0.0, cq_basis);
+            let vb = self.eval_track_length(b, 0.0, cq_basis);
+            let out = if is_max { va.max(vb) } else { va.min(vb) };
+            ResolvedCalc::FoldedPx(if out.is_finite() { out.max(0.0) } else { 0.0 })
+        } else {
+            let h = self
+                .scratch
+                .borrow_mut()
+                .register_track_pair(is_max, a, b, cq_basis);
+            ResolvedCalc::Handle(h)
+        }
     }
 
     /// Resolves a container-relative or viewport-relative [`Length`] to logical pixels.

@@ -372,10 +372,10 @@ impl PendingStylePatch {
             patch.set_res_id(Typography::FONT_FEATURES, id);
         }
         if let Some(ref cols) = self.grid_template_columns {
-            patch.set_res_id(GridLayout::TEMPLATE_COLUMNS, scope.intern(&GridTracks(Arc::clone(cols))));
+            patch.set_res_id(GridLayout::TEMPLATE_COLUMNS, scope.intern(&GridTracks::new(Arc::clone(cols))));
         }
         if let Some(ref rows) = self.grid_template_rows {
-            patch.set_res_id(GridLayout::TEMPLATE_ROWS, scope.intern(&GridTracks(Arc::clone(rows))));
+            patch.set_res_id(GridLayout::TEMPLATE_ROWS, scope.intern(&GridTracks::new(Arc::clone(rows))));
         }
         if let Some(ref shadows) = self.box_shadows {
             let id = if shadows.is_empty() {

@@ -13,7 +13,10 @@ pub use calc_table::{
     calc_field, CalcEvalEnv, CalcExpr, CalcExprView, CalcOp, CalcOpsIter, CalcTable,
     CalcTableIter, CalcTableView, MAX_CALC_ENTRIES, MAX_CALC_PROGRAM_WORDS, MAX_CALC_STACK,
 };
-pub use grid_tracks::{GridTracks, GridTracksIter, GridTracksView};
+pub use grid_tracks::{
+    GridRepeatView, GridSingleTracksIter, GridTrackView, GridTracks, GridTracksIter,
+    GridTracksView, GRID_TRACKS_FLAG_SUBGRID, MAX_REPEAT_TRACKS,
+};
 pub use paint_res::{
     BackgroundFillRes, BackgroundFillView, BoxShadows, BoxShadowsIter, BoxShadowsView,
     GradientStopsIter, GradientStopsView,

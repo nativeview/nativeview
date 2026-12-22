@@ -330,7 +330,22 @@ pub struct Layout {
     pub calc_exprs: Res<CalcTable>,
 }
 
-/// CSS Grid container templates (gaps live in `Layout`).
+/// CSS `grid-auto-flow` placement algorithm for auto-placed grid items.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, WordEnum)]
+pub enum GridAutoFlow {
+    /// Place items by filling each row in turn (`row`).
+    #[default]
+    Row = 0,
+    /// Place items by filling each column in turn (`column`).
+    Column = 1,
+    /// Row placement with dense hole-filling (`row dense`).
+    RowDense = 2,
+    /// Column placement with dense hole-filling (`column dense`).
+    ColumnDense = 3,
+}
+
+/// CSS Grid container templates and auto-placement settings (gaps live in `Layout`).
 #[derive(NvTable)]
 #[nv_table(name = "nv.grid", storage = "sparse", flags = "publish")]
 pub struct GridLayout {
@@ -340,6 +355,15 @@ pub struct GridLayout {
     /// Row track definitions (`grid-template-rows`).
     #[effect(layout)]
     pub template_rows: Res<GridTracks>,
+    /// Implicit column track sizing (`grid-auto-columns`).
+    #[effect(layout)]
+    pub auto_columns: Res<GridTracks>,
+    /// Implicit row track sizing (`grid-auto-rows`).
+    #[effect(layout)]
+    pub auto_rows: Res<GridTracks>,
+    /// Auto-placement flow direction and density (`grid-auto-flow`).
+    #[effect(layout)]
+    pub auto_flow: GridAutoFlow,
 }
 
 /// CSS Grid item placement.
