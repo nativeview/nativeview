@@ -9,7 +9,7 @@ use skia_safe::canvas::SaveLayerRec;
 use skia_safe::{Canvas, M44, Matrix, Paint, Rect};
 
 use crate::gpu::skia::graphics::GradientScratch;
-use crate::gpu::skia::mask::{blend_mode_layer_paint, draw_mask_image, MaskSlotPool};
+use crate::gpu::skia::mask::{blend_mode_layer_paint, draw_mask_layer, MaskSlotPool};
 use crate::gpu::skia::shapes::{apply_box_shape_clip, apply_clip_curved, draw_fading_edge_mask};
 
 const INLINE_SCOPE_DEPTH: usize = 64;
@@ -61,7 +61,7 @@ impl ScopeStack {
 
     /// Pushes a [`DeferredScope::MaskImage`] storing `mask` into `pool` with zero warm allocs.
     #[inline]
-    pub(crate) fn push_mask_image(
+    pub(crate) fn push_mask_layer(
         &mut self,
         rect: LayoutRect,
         mask: &MaskImage,
@@ -307,7 +307,7 @@ impl ScopeStack {
                 }
                 DeferredScope::MaskImage(rect, idx) => {
                     if let Some(mask) = masks.get(idx) {
-                        draw_mask_image(canvas, rect, mask, mask_paint, grad_scratch);
+                        draw_mask_layer(canvas, rect, mask, mask_paint, grad_scratch);
                     }
                 }
                 _ => {}

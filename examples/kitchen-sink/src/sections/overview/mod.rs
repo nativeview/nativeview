@@ -13,17 +13,21 @@ use nativeview_ui::{
 };
 use nativeview_view::{component, table_fn, view, View};
 
+pub mod styling_card;
+pub mod theme_studio_card;
+
 use crate::i18n_copy::copy;
 use crate::sections::focus_shortcuts_card::FocusAndShortcutsCard;
 use crate::sections::lists_card::ListsCard;
-use crate::sections::styling_card::StylingShowcaseCard;
-use crate::sections::theme_studio_card::ThemeStudioCard;
 use crate::sections::truncation_card::TruncationCard;
 use crate::sections::typography_card::TypographyCard;
 use crate::sections::{
     responsive_two_col, responsive_two_col_cell, tv_focus_group, DemoStage, SectionHeader,
 };
 use crate::shell::AppHandle;
+
+use styling_card::StylingShowcaseCard;
+use theme_studio_card::ThemeStudioCard;
 
 const CURSOR_DEMOS: [(&str, CursorKind); 6] = [
     ("Pointer", CursorKind::Pointer),

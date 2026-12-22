@@ -183,7 +183,7 @@ pub(crate) fn draw_background_fill_with(
                 return;
             }
             let (cx, cy, start_rad) = cg.geometry(rect.x, rect.y, rect.width, rect.height);
-            if let Some(shader) = build_conic_shader(cx, cy, start_rad, &cg.stops, scratch) {
+            if let Some(shader) = build_conic_fill(cx, cy, start_rad, &cg.stops, scratch) {
                 paint.set_shader(shader);
                 draw_shape(canvas, paint);
                 paint.set_shader(None);
@@ -271,7 +271,7 @@ pub(super) fn build_radial_shader(
     gradient::shaders::radial_gradient((Point::new(cx, cy), r), &grad, local_matrix.as_ref())
 }
 
-pub(super) fn build_conic_shader(
+pub(super) fn build_conic_fill(
     cx: f32,
     cy: f32,
     start_angle_rad: f32,

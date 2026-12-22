@@ -90,7 +90,7 @@ fn pop_scope_layers<S: ReplaySink>(
     if pushed_tf {
         if pushed_mask_image {
             active_clips.transition_to(scene, scope_clip, any_tf, sink);
-            sink.pop_mask_image();
+            sink.pop_mask_layer();
         }
         if pushed_clip_path {
             active_clips.transition_to(scene, scope_clip, any_tf, sink);
@@ -107,7 +107,7 @@ fn pop_scope_layers<S: ReplaySink>(
         if pushed_mask_image || pushed_clip_path || pushed_opacity || pushed_blend_mode {
             active_clips.transition_to(scene, clip_before_scope, parent_any_tf, sink);
         }
-        if pushed_mask_image { sink.pop_mask_image(); }
+        if pushed_mask_image { sink.pop_mask_layer(); }
         if pushed_clip_path { sink.pop_clip_path(); }
         if pushed_opacity { sink.pop_opacity(); }
         if pushed_blend_mode { sink.pop_blend_mode(); }
@@ -464,7 +464,7 @@ fn enter_scope<S: ReplaySink>(
     if pushed_opacity { sink.push_opacity(eff.opacity); }
     if !pushed_tf {
         if let Some(shape) = clip_path_shape { sink.push_clip_path(world_rect, shape); }
-        if let Some(mask) = mask_image { sink.push_mask_image(world_rect, mask); }
+        if let Some(mask) = mask_image { sink.push_mask_layer(world_rect, mask); }
     }
     if clip_before_scope != scope.clip_scroll {
         active_clips.transition_to(scene, scope.clip_scroll, parent_any_tf, sink);
@@ -480,7 +480,7 @@ fn enter_scope<S: ReplaySink>(
             sink.push_transform(local_tf.to_surface_matrix_2d(wx, wy, tf.width, tf.height));
         }
         if let Some(shape) = clip_path_shape { sink.push_clip_path(world_rect, shape); }
-        if let Some(mask) = mask_image { sink.push_mask_image(world_rect, mask); }
+        if let Some(mask) = mask_image { sink.push_mask_layer(world_rect, mask); }
     } else if let Some(p) = child_persp {
         let p_push = if parent_has_3d && !scope_preserve_3d {
             Mat4::IDENTITY.flatten_z().mul(&p)
@@ -489,7 +489,7 @@ fn enter_scope<S: ReplaySink>(
         };
         sink.push_transform_3d(p_push.0);
         if let Some(shape) = clip_path_shape { sink.push_clip_path(world_rect, shape); }
-        if let Some(mask) = mask_image { sink.push_mask_image(world_rect, mask); }
+        if let Some(mask) = mask_image { sink.push_mask_layer(world_rect, mask); }
     }
 
     let mut child_mat = if scope_has_3d && !scope_preserve_3d { own_mat.flatten_z() } else { own_mat };

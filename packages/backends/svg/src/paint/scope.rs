@@ -13,7 +13,7 @@ use nativeview_tables::transform::Mat4;
 
 use super::defs::{DefKind, DefRegistry};
 use super::filter::{intern_fading_edge_masks, intern_filter_stages};
-use super::mask::intern_mask_image;
+use super::mask::intern_mask_def;
 use super::writer::{
     write_alpha, write_box_shape_subpath, write_rrect_element_open, write_transform_attr,
 };
@@ -102,7 +102,7 @@ impl ScopeStack {
     }
 
     #[inline]
-    pub(crate) fn push_mask_image(&mut self, rect: LayoutRect, src: &MaskImage) {
+    pub(crate) fn push_mask_layer(&mut self, rect: LayoutRect, src: &MaskImage) {
         let idx = self.masks_len;
         if idx < self.masks.len() {
             self.masks[idx] = src.clone();
@@ -284,7 +284,7 @@ impl ScopeStack {
                 }
                 DeferredScope::MaskImage(rect, midx) => {
                     if let Some(mask) = self.masks.get(midx as usize)
-                        && let Some(mid) = intern_mask_image(defs, stop_scratch, rect, mask)
+                        && let Some(mid) = intern_mask_def(defs, stop_scratch, rect, mask)
                     {
                         body.push_str("<g mask=\"");
                         mid.write_url(defs.id_prefix(), body);

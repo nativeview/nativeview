@@ -299,8 +299,8 @@ impl ReplaySink for SvgReplaySink<'_> {
 
     #[inline] fn push_blend_mode(&mut self, mode: BlendMode) { self.bufs.scopes.push(DeferredScope::BlendMode(mode)); }
     #[inline] fn pop_blend_mode(&mut self) { self.bufs.scopes.pop(&mut self.bufs.body); }
-    #[inline] fn push_mask_image(&mut self, rect: LayoutRect, mask: &MaskImage) { self.bufs.scopes.push_mask_image(rect, mask); }
-    #[inline] fn pop_mask_image(&mut self) { self.bufs.scopes.pop(&mut self.bufs.body); }
+    #[inline] fn push_mask_layer(&mut self, rect: LayoutRect, mask: &MaskImage) { self.bufs.scopes.push_mask_layer(rect, mask); }
+    #[inline] fn pop_mask_layer(&mut self) { self.bufs.scopes.pop(&mut self.bufs.body); }
 
     #[inline]
     fn push_fading_edge(&mut self, rect: LayoutRect, edges: FadingEdgeExtents) {

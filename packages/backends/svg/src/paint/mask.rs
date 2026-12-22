@@ -10,7 +10,7 @@ use super::gradient::{prepare_stops, write_conic_wedges_from, write_gradient_sto
 use super::writer::{write_num, write_scale};
 
 /// Interns a deduplicated `<mask>` element in `defs` for `mask` anchored to `rect`.
-pub(crate) fn intern_mask_image(
+pub(crate) fn intern_mask_def(
     defs: &mut DefRegistry,
     stop_scratch: &mut Vec<GradientStop>,
     rect: LayoutRect,

@@ -55,6 +55,8 @@ fn env_bootstrap_parses_demo_aliases_theme_and_chrome() {
         ("camera", GallerySection::Motion),
         ("vector", GallerySection::Vector),
         ("markdown", GallerySection::Markdown),
+        ("style-v2", GallerySection::StyleV2),
+        ("styling", GallerySection::StyleV2),
     ] {
         assert_eq!(
             GallerySection::from_id(slug),
@@ -217,4 +219,56 @@ fn demo_stage_and_section_header_render_cleanly() {
     assert!(tree.contains("Buttons"));
     assert!(tree.contains("Interactive Variants"));
     assert!(tree.contains("Stage Content"));
+}
+
+#[test]
+fn style_v2_showcase_renders_all_five_pillars_and_handles_interactions() {
+    let mut app = create_surface(SurfaceId::ROOT);
+    let mut headless = HeadlessBackend::new();
+    headless.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 1280.0,
+            height: 900.0,
+            scale_factor: 1.0,
+        },
+    );
+    app.commit_to(FrameId(1), &mut headless).unwrap();
+
+    // Navigate to Style IR v2 section via sidebar nav item.
+    press_test_id(&mut app, &mut headless, "ks-nav-style-v2", 2);
+    let store = app.surface().store();
+    for tid in [
+        "section-style-v2",
+        "ks-style-v2-selectors",
+        "ks-style-v2-theming",
+        "ks-style-v2-layout-grid",
+        "ks-style-v2-borders-rings",
+        "ks-style-v2-paint-effects",
+        "ks-style-v2-subgrid-row",
+        "ks-style-v2-conic-wheel",
+        "ks-style-v2-blend-multiply",
+        "ks-style-v2-mask-luminance",
+    ] {
+        assert!(store.get_by_test_id(tid).is_ok(), "missing showcase node `{tid}`");
+    }
+
+    // Exercise interactive controls across Pillars 1, 3, and 5a.
+    press_test_id(&mut app, &mut headless, "ks-style-v2-peer-chk", 3);
+    assert!(headless.render_ascii_tree(app.surface().store()).contains("has-[:checked] active"));
+
+    press_test_id(&mut app, &mut headless, "ks-style-v2-data-attr-node", 4);
+    assert!(headless.render_ascii_tree(app.surface().store()).contains("data-[state=open]"));
+
+    press_test_id(&mut app, &mut headless, "ks-style-v2-const-toggle", 5);
+    assert!(headless.render_ascii_tree(app.surface().store()).contains("ConstPacked: Prominent"));
+
+    press_test_id(&mut app, &mut headless, "ks-style-v2-skin-editorial", 6);
+    press_test_id(&mut app, &mut headless, "ks-style-v2-pol-hc-dark", 7);
+    press_test_id(&mut app, &mut headless, "ks-style-v2-brand-cyan", 8);
+    let theme_tree = headless.render_ascii_tree(app.surface().store());
+    assert!(theme_tree.contains("Editorial · HighContrastDark · Cyan"));
+
+    press_test_id(&mut app, &mut headless, "ks-style-v2-divide-toggle", 9);
+    assert!(headless.render_ascii_tree(app.surface().store()).contains("Show 1st Item"));
 }

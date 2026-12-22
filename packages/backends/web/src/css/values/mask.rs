@@ -9,7 +9,7 @@ use crate::css::canonical_f32;
 
 /// Serializes the CSS `<mask-image>` value (`linear-gradient(...)`, `radial-gradient(...)`,
 /// `conic-gradient(...)`, or `url("...")`) of `mask` into `out`.
-pub fn write_mask_image_value(mask: &MaskImageView<'_>, out: &mut String) {
+pub fn write_mask_value(mask: &MaskImageView<'_>, out: &mut String) {
     match *mask {
         MaskImageView::Linear { angle_deg, stops, .. } => {
             write_linear(angle_deg, stops.iter(), out);
@@ -59,11 +59,11 @@ pub fn write_mask_image_value(mask: &MaskImageView<'_>, out: &mut String) {
 
 /// Emits `mask-image`, `-webkit-mask-image`, optional image sizing/repeat, and `mask-mode`
 /// declarations for `mask`.
-pub fn write_mask_image_decls(mask: &MaskImageView<'_>, is_patch: bool, out: &mut String) {
+pub fn write_mask_decls(mask: &MaskImageView<'_>, is_patch: bool, out: &mut String) {
     out.push_str("mask-image:");
-    write_mask_image_value(mask, out);
+    write_mask_value(mask, out);
     out.push_str(";-webkit-mask-image:");
-    write_mask_image_value(mask, out);
+    write_mask_value(mask, out);
     out.push(';');
     if matches!(mask, MaskImageView::Image { .. }) {
         out.push_str(
@@ -78,7 +78,7 @@ pub fn write_mask_image_decls(mask: &MaskImageView<'_>, is_patch: bool, out: &mu
 }
 
 /// Emits CSS mask declarations for a `Visual::MASK_IMAGE` resource id.
-pub fn write_mask_image_res_decls(
+pub fn write_mask_res_decls(
     store: &NodeStore,
     rid: ResourceId,
     is_patch: bool,
@@ -91,6 +91,6 @@ pub fn write_mask_image_res_decls(
         return;
     }
     if let Some(mask) = store.resource::<MaskImageRes>(rid) {
-        write_mask_image_decls(&mask, is_patch, out);
+        write_mask_decls(&mask, is_patch, out);
     }
 }

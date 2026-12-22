@@ -297,7 +297,7 @@ impl WebTableSystem for MotionWebSystem {
         }
     }
 
-    fn write_patch_reduced_motion_css(
+    fn write_patch_reduced_anim_css(
         &self,
         store: &NodeStore,
         node: Option<NodeId>,

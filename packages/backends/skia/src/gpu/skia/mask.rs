@@ -10,7 +10,7 @@ use skia_safe::{
 };
 
 use super::graphics::{
-    build_conic_shader, build_linear_shader, build_radial_shader, GradientScratch,
+    build_conic_fill, build_linear_shader, build_radial_shader, GradientScratch,
 };
 use super::primitives::rect_is_valid;
 use super::renderer::to_skia_color;
@@ -86,7 +86,7 @@ impl MaskSlotPool {
 
 /// Applies `mask` onto the currently active `save_layer` via `BlendMode::DstIn` (using
 /// `luma_color_filter::new()` when `mask.mode == MaskMode::Luminance`).
-pub(crate) fn draw_mask_image(
+pub(crate) fn draw_mask_layer(
     canvas: &Canvas,
     rect: LayoutRect,
     mask: &MaskImage,
@@ -167,7 +167,7 @@ pub(crate) fn draw_mask_image(
                 let cx = rect.x + rect.width * if center_x.is_finite() { *center_x } else { 0.5 };
                 let cy = rect.y + rect.height * if center_y.is_finite() { *center_y } else { 0.5 };
                 let start = if start_angle_rad.is_finite() { *start_angle_rad } else { 0.0 };
-                if let Some(shader) = build_conic_shader(cx, cy, start, stops, scratch) {
+                if let Some(shader) = build_conic_fill(cx, cy, start, stops, scratch) {
                     paint.set_shader(shader);
                     canvas.draw_rect(sk_rect, paint);
                     drew = true;
@@ -175,7 +175,7 @@ pub(crate) fn draw_mask_image(
             }
         }
         MaskImageKind::Image { uri } => {
-            if let Some(img) = decode_local_mask_image(uri)
+            if let Some(img) = decode_local_mask_bitmap(uri)
                 && img.width() > 0
                 && img.height() > 0
             {
@@ -204,7 +204,7 @@ pub(crate) fn draw_mask_image(
     paint.set_blend_mode(skia_safe::BlendMode::SrcOver);
 }
 
-fn decode_local_mask_image(uri: &str) -> Option<Image> {
+fn decode_local_mask_bitmap(uri: &str) -> Option<Image> {
     if let Some(path) = uri.strip_prefix("file://") {
         let bytes = std::fs::read(path).ok()?;
         return Image::from_encoded(Data::new_copy(&bytes));

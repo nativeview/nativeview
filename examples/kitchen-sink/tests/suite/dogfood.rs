@@ -487,8 +487,8 @@ fn styling_showcase_switches_scoped_presets_and_rasterizes_skia() {
     let buf_precision = render_both(&mut module, &mut headless, &mut skia, 1);
     let tree_precision = headless.render_ascii_tree(module.surface().store());
     assert!(
-        tree_precision.contains("Preset: Precision"),
-        "expected initial Precision preset badge:\n{tree_precision}"
+        tree_precision.contains("Skin: Precision"),
+        "expected initial Precision skin badge:\n{tree_precision}"
     );
     let tok_id = module
         .surface()
@@ -507,7 +507,7 @@ fn styling_showcase_switches_scoped_presets_and_rasterizes_skia() {
     dispatch_press(module.runtime_app_mut(), &headless, "ks-style-preset-soft", 2);
     let buf_soft = render_both(&mut module, &mut headless, &mut skia, 2);
     let tree_soft = headless.render_ascii_tree(module.surface().store());
-    assert!(tree_soft.contains("Preset: Soft"));
+    assert!(tree_soft.contains("Skin: Soft"));
     let tok_soft = module
         .surface()
         .store()
@@ -515,20 +515,20 @@ fn styling_showcase_switches_scoped_presets_and_rasterizes_skia() {
         .expect("token readout text")
         .text()
         .to_owned();
-    assert_ne!(tok_precision, tok_soft, "Soft preset must update scoped primary token");
+    assert_ne!(tok_precision, tok_soft, "Soft skin must update scoped primary token");
     assert_ne!(buf_precision.pixels(), buf_soft.pixels());
 
     dispatch_press(
         module.runtime_app_mut(),
         &headless,
-        "ks-style-preset-high-contrast",
+        "ks-style-preset-editorial",
         3,
     );
-    let buf_hc = render_both(&mut module, &mut headless, &mut skia, 3);
+    let buf_editorial = render_both(&mut module, &mut headless, &mut skia, 3);
     assert!(headless
         .render_ascii_tree(module.surface().store())
-        .contains("Preset: High Contrast"));
-    assert_ne!(buf_soft.pixels(), buf_hc.pixels());
+        .contains("Skin: Editorial"));
+    assert_ne!(buf_soft.pixels(), buf_editorial.pixels());
 
     if let Ok(dir) = std::env::var("NV_KS_DUMP_DIR") {
         let dir = std::path::PathBuf::from(dir);

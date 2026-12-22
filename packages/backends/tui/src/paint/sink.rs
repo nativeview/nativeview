@@ -408,11 +408,11 @@ impl ReplaySink for CellReplaySink<'_> {
 
     fn push_blend_mode(&mut self, mode: BlendMode) { self.effects.push_blend_mode(mode); }
     fn pop_blend_mode(&mut self) { self.effects.pop_blend_mode(); }
-    fn push_mask_image(&mut self, rect: LayoutRect, mask: &MaskImage) {
+    fn push_mask_layer(&mut self, rect: LayoutRect, mask: &MaskImage) {
         let world = self.world_rect(rect, 0.0, 0.0);
-        self.effects.push_mask_image(world, mask);
+        self.effects.push_mask_layer(world, mask);
     }
-    fn pop_mask_image(&mut self) { self.effects.pop_mask_image(); }
+    fn pop_mask_layer(&mut self) { self.effects.pop_mask_layer(); }
 
     fn push_transform(&mut self, matrix: [f32; 6]) {
         if self.transform_len < STACK_CAP {

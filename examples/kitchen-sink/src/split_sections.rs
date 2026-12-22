@@ -45,6 +45,10 @@ define_split_view!(pub(crate) markdown_section, "markdown", |handle: AppHandle| 
     view! { sections::markdown::MarkdownSection(handle: handle) }
 });
 
+define_split_view!(pub(crate) style_v2_section, "style_v2", |handle: AppHandle| {
+    view! { sections::style_v2::StyleV2Section(handle: handle) }
+});
+
 fn section_loading_placeholder(label: &'static str) -> impl View {
     view! {
         Node(
@@ -91,6 +95,7 @@ pub(crate) fn lazy_section(section: GallerySection, handle: AppHandle) -> AnyVie
         GallerySection::Motion => motion_section(handle),
         GallerySection::Vector => vector_section(handle),
         GallerySection::Markdown => markdown_section(handle),
+        GallerySection::StyleV2 => style_v2_section(handle),
     };
     LazyView::from_split(chunk)
         .fallback(move || section_loading_placeholder(label))

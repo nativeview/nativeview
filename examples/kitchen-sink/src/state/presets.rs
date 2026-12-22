@@ -160,6 +160,7 @@ impl GalleryGroup {
         match self {
             Self::Foundations => &[
                 GallerySection::Overview,
+                GallerySection::StyleV2,
                 GallerySection::Forms,
                 GallerySection::Selection,
             ],
@@ -186,6 +187,7 @@ pub enum GallerySection {
     Motion = 5,
     Vector = 6,
     Markdown = 7,
+    StyleV2 = 8,
 }
 
 impl GallerySection {
@@ -200,6 +202,7 @@ impl GallerySection {
             Self::Motion => "motion",
             Self::Vector => "vector",
             Self::Markdown => "markdown",
+            Self::StyleV2 => "style-v2",
         }
     }
 
@@ -207,9 +210,14 @@ impl GallerySection {
     /// `virtualization`) used by `NV_DEMO` and `set_props("demo" | "section")`.
     #[inline]
     pub fn from_id(id: &str) -> Option<Self> {
-        const ALIASES: [(&str, GallerySection); 24] = [
+        const ALIASES: [(&str, GallerySection); 29] = [
             ("overview", GallerySection::Overview),
             ("primitives", GallerySection::Overview),
+            ("style-v2", GallerySection::StyleV2),
+            ("style_v2", GallerySection::StyleV2),
+            ("style", GallerySection::StyleV2),
+            ("styling", GallerySection::StyleV2),
+            ("style-ir-v2", GallerySection::StyleV2),
             ("forms", GallerySection::Forms),
             ("inputs", GallerySection::Forms),
             ("selection", GallerySection::Selection),
@@ -245,7 +253,7 @@ impl GallerySection {
     #[inline]
     pub const fn group(self) -> GalleryGroup {
         match self {
-            Self::Overview | Self::Forms | Self::Selection => GalleryGroup::Foundations,
+            Self::Overview | Self::StyleV2 | Self::Forms | Self::Selection => GalleryGroup::Foundations,
             Self::Overlays | Self::Layout => GalleryGroup::Structure,
             Self::Motion | Self::Vector | Self::Markdown => GalleryGroup::MediaProse,
         }
@@ -262,6 +270,7 @@ impl GallerySection {
             Self::Motion => "Motion, Graphics & Resilience",
             Self::Vector => "Vector Graphics (SVG)",
             Self::Markdown => "Markdown & Rich Text",
+            Self::StyleV2 => "Style IR v2",
         }
     }
 
@@ -276,6 +285,7 @@ impl GallerySection {
             Self::Motion => "Motion",
             Self::Vector => "SVG",
             Self::Markdown => "Markdown",
+            Self::StyleV2 => "Style v2",
         }
     }
 
@@ -290,6 +300,7 @@ impl GallerySection {
             Self::Motion => "motion graphics resilience camera preview photo video recording spring snappy gentle bouncy stiff transition reduced canvas draw1 sparkline bar chart errorboundary fallback retry",
             Self::Vector => "vector svg icons markup lucide path fill rule nonzero evenodd stroke round caps curves quadratic cubic bezier arc tint currentcolor theme viewbox meet aspect",
             Self::Markdown => "markdown rich text commonmark gfm mdx prose table code fence syntax highlight task list checklist blockquote editor markdowninput toolbar mention split preview stats words recipe theme",
+            Self::StyleV2 => "style ir v2 compound selector group peer data has motion transition constpacked tw theme skin polarity tenant brand oklch calc viewport intrinsic subgrid auto-fit corners squircle scoop borders ring outline divide skew conic gradient decoration wavy blend mask",
         }
     }
 
@@ -304,6 +315,7 @@ impl GallerySection {
             Self::Motion => "4",
             Self::Vector => "5",
             Self::Markdown => "2",
+            Self::StyleV2 => "5",
         }
     }
 

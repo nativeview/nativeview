@@ -377,7 +377,7 @@ pub(super) fn write_visual_and_typography_css(
             }
         }
         if !v.mask_image().is_none() {
-            crate::css::values::write_mask_image_res_decls(store, v.mask_image(), false, out);
+            crate::css::values::write_mask_res_decls(store, v.mask_image(), false, out);
         }
         if include_compositor {
             write_visual_compositor_decls(v, out);

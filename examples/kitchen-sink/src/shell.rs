@@ -92,6 +92,7 @@ impl AppHandle {
 /// Root interactive Kitchen Sink gallery component.
 #[component]
 pub fn KitchenSinkApp() -> impl View {
+    nativeview_motion::register_motion_style_hook();
     let shared_store = take_or_default_store();
     let shared_host = take_or_default_host_services();
     let initial_state = shared_store

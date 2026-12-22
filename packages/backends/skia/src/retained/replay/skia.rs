@@ -78,8 +78,8 @@ impl ReplaySink for SkiaReplaySink<'_> {
     #[inline] fn pop_opacity(&mut self) { self.pop_scope(); }
     #[inline] fn push_blend_mode(&mut self, mode: BlendMode) { self.scopes.push(DeferredScope::BlendMode(mode)); }
     #[inline] fn pop_blend_mode(&mut self) { self.pop_scope(); }
-    #[inline] fn push_mask_image(&mut self, rect: LayoutRect, mask: &MaskImage) { self.scopes.push_mask_image(rect, mask, &mut self.caches.mask_scratch); }
-    #[inline] fn pop_mask_image(&mut self) { self.pop_scope(); }
+    #[inline] fn push_mask_layer(&mut self, rect: LayoutRect, mask: &MaskImage) { self.scopes.push_mask_layer(rect, mask, &mut self.caches.mask_scratch); }
+    #[inline] fn pop_mask_layer(&mut self) { self.pop_scope(); }
     #[inline] fn push_transform(&mut self, matrix: [f32; 6]) { self.scopes.push(DeferredScope::Transform(matrix)); }
     #[inline] fn push_transform_3d(&mut self, matrix: [f32; 16]) { self.scopes.push(DeferredScope::Transform3D(matrix)); }
     #[inline] fn pop_transform(&mut self) { self.pop_scope(); }

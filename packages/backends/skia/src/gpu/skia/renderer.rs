@@ -624,7 +624,7 @@ fn try_handle_scope_op(
         PaintOp::PushBorderShapeClip { rect, shape, border_width } => scopes.push_shape_clip(*rect, shape, *border_width),
         PaintOp::PushFadingEdge { rect, edges } => scopes.push(DeferredScope::FadingEdge(*rect, *edges)),
         PaintOp::PushBlendMode(mode) => scopes.push(DeferredScope::BlendMode(*mode)),
-        PaintOp::PushMaskImage { rect, mask } => scopes.push_mask_image(*rect, mask, &mut caches.mask_scratch),
+        PaintOp::PushMaskImage { rect, mask } => scopes.push_mask_layer(*rect, mask, &mut caches.mask_scratch),
         PaintOp::PushTransform { matrix } => scopes.push(DeferredScope::Transform(*matrix)),
         PaintOp::PushTransform3D { matrix } => scopes.push(DeferredScope::Transform3D(*matrix)),
         PaintOp::Restore | PaintOp::PopClip | PaintOp::PopClipPath | PaintOp::PopBorderShapeClip

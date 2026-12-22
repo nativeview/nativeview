@@ -13,7 +13,7 @@ use nativeview_tables::tables::{
     Position, Responsive, Scroll, Visual, core_realization_order,
 };
 
-use super::LaidOutScene;
+use super::super::LaidOutScene;
 use crate::TaffyStoreLayout;
 
 fn vp(width: f32) -> Viewport {

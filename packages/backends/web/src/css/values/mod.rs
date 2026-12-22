@@ -8,7 +8,7 @@ mod mask;
 
 pub use calc::write_calc_expr;
 pub use grid::write_grid_tracks;
-pub use mask::write_mask_image_res_decls;
+pub use mask::write_mask_res_decls;
 
 use nativeview_abi::num::{format_f64_fixed, write_f32, write_u64};
 use nativeview_abi::ColorRgba;

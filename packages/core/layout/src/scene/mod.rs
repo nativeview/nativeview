@@ -24,9 +24,6 @@ mod scroll;
 mod snapshot;
 pub mod stacking;
 mod style_cascade;
-mod style_cascade_borders;
-#[cfg(all(test, feature = "taffy"))]
-mod style_cascade_tests;
 mod text_overflow;
 pub(crate) use style_cascade::state_rules_patch_direction;
 pub use style_cascade::{

@@ -9,8 +9,8 @@ use nativeview_tables::tables::{
     BoxBorders, CornerCurve, CornerShapeKind, ResolvedBoxBorders, Visual,
 };
 
-use super::cascade_support::ResponsivePatches;
-use super::style_cascade::StyleCascade;
+use super::super::cascade_support::ResponsivePatches;
+use super::StyleCascade;
 
 impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
     /// Resolves the cascaded [`BoxBorders`] of `id` (merging base `Visual::box_borders` and every

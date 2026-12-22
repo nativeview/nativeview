@@ -609,7 +609,7 @@ pub(crate) fn compile_node_style_rules_view_opts(
             && let (Some(store), Some(systems)) = (store, node.systems)
         {
             let mut rm_decls = String::new();
-            systems.write_patch_reduced_motion_css(store, node.node_id, naming, rv.patch, &mut rm_decls);
+            systems.write_patch_reduced_anim_css(store, node.node_id, naming, rv.patch, &mut rm_decls);
             if !rm_decls.is_empty() {
                 let mut rm_pred = *pred;
                 rm_pred.media = Some(pred.media.unwrap_or(nativeview_tables::MediaQuery::EMPTY).and_reduced_motion(true));

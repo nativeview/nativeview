@@ -324,7 +324,7 @@ fn emit_row_patch_decls(
             write_filter_res_decl(store, FilterProperty::Backdrop, id, true, out);
         }
         if let Some(id) = t.mask_image_id {
-            crate::css::values::write_mask_image_res_decls(store, id, true, out);
+            crate::css::values::write_mask_res_decls(store, id, true, out);
         }
     }
 

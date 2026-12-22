@@ -5,6 +5,10 @@
 //! [`StyleCascade::effective_box`] with their in-pass envs (`ResponsivePatches` impls), and
 //! `TopLayerIndex` with the committed ones (`DisplayEnv`).
 
+mod borders;
+#[cfg(all(test, feature = "taffy"))]
+mod tests;
+
 use nativeview_abi::Key64;
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{

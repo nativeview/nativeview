@@ -144,10 +144,10 @@ pub trait ReplaySink {
     fn pop_blend_mode(&mut self) {}
     /// Begins a CSS `mask-image` / `mask-mode` layer anchored to `rect` in node-local space.
     #[inline]
-    fn push_mask_image(&mut self, _rect: LayoutRect, _mask: &MaskImage) {}
+    fn push_mask_layer(&mut self, _rect: LayoutRect, _mask: &MaskImage) {}
     /// Completes and composites the most recently pushed `mask-image` layer.
     #[inline]
-    fn pop_mask_image(&mut self) {}
+    fn pop_mask_layer(&mut self) {}
     /// Pushes a 2D affine transform matrix (`[a, b, c, d, tx, ty]`).
     fn push_transform(&mut self, matrix: [f32; 6]);
     /// Pushes a 4×4 column-major projective 3D transform matrix (`m[col * 4 + row]`).

@@ -227,7 +227,7 @@ pub trait WebTableSystem: Send + Sync + 'static {
     /// This also runs for rules targeting a table the node does not carry in its base style.
     fn write_patch_css(&self, _store: &NodeStore, _node: Option<NodeId>, _naming: crate::css::CssClassNaming, _patch: RowPatchView<'_>, _out: &mut String) {}
     /// Emits `prefers-reduced-motion:reduce` override declarations for conditional motion rules.
-    fn write_patch_reduced_motion_css(&self, _store: &NodeStore, _node: Option<NodeId>, _naming: crate::css::CssClassNaming, _patch: RowPatchView<'_>, _out: &mut String) {}
+    fn write_patch_reduced_anim_css(&self, _store: &NodeStore, _node: Option<NodeId>, _naming: crate::css::CssClassNaming, _patch: RowPatchView<'_>, _out: &mut String) {}
     /// Contributes top-level `@keyframes`/`@property` rules required by a conditional `RowPatchView`.
     fn resolve_patch_resources(&self, _store: &NodeStore, _node: NodeId, _patch: RowPatchView<'_>, _out: &mut ResolvedNodeStyle) {}
 
@@ -438,7 +438,7 @@ impl WebTableRegistry {
     /// Bitmask of registered plugins implementing [`WebTableCaps::CLASS_TOKENS`].
     #[inline] pub fn class_tokens_mask(&self) -> u128 { self.class_tokens }
     pub(crate) fn write_patch_css(&self, store: &NodeStore, node: Option<NodeId>, naming: crate::css::CssClassNaming, patch: RowPatchView<'_>, out: &mut String) { if self.patch_css != 0 { self.for_each_in_mask(self.patch_css, |s| s.write_patch_css(store, node, naming, patch, out)); } }
-    pub(crate) fn write_patch_reduced_motion_css(&self, store: &NodeStore, node: Option<NodeId>, naming: crate::css::CssClassNaming, patch: RowPatchView<'_>, out: &mut String) { if self.patch_css != 0 { self.for_each_in_mask(self.patch_css, |s| s.write_patch_reduced_motion_css(store, node, naming, patch, out)); } }
+    pub(crate) fn write_patch_reduced_anim_css(&self, store: &NodeStore, node: Option<NodeId>, naming: crate::css::CssClassNaming, patch: RowPatchView<'_>, out: &mut String) { if self.patch_css != 0 { self.for_each_in_mask(self.patch_css, |s| s.write_patch_reduced_anim_css(store, node, naming, patch, out)); } }
     pub(crate) fn resolve_patch_resources(&self, store: &NodeStore, node: NodeId, patch: RowPatchView<'_>, out: &mut ResolvedNodeStyle) { if self.patch_css != 0 { self.for_each_in_mask(self.patch_css, |s| s.resolve_patch_resources(store, node, patch, out)); } }
 
     /// Bitmask of registered plugins implementing [`WebTableCaps::STRUCTURAL_CSS`].

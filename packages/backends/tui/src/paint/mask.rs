@@ -115,7 +115,7 @@ impl TuiEffectStack {
     }
 
     #[inline]
-    pub(super) fn push_mask_image(&mut self, world_rect: LayoutRect, mask: &MaskImage) {
+    pub(super) fn push_mask_layer(&mut self, world_rect: LayoutRect, mask: &MaskImage) {
         if self.mask_len < STACK_CAP {
             self.mask_stack[self.mask_len] = TuiMaskEntry::from_mask(world_rect, mask);
             self.mask_len += 1;
@@ -125,7 +125,7 @@ impl TuiEffectStack {
     }
 
     #[inline]
-    pub(super) fn pop_mask_image(&mut self) {
+    pub(super) fn pop_mask_layer(&mut self) {
         if self.mask_overflow > 0 {
             self.mask_overflow -= 1;
         } else if self.mask_len > 0 {

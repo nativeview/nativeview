@@ -23,7 +23,7 @@ use crate::text_cache::{sanitize_font_size, sanitize_font_weight, wrap_width_fro
 /// Returns `(geom_scale, min_axis_scale)` of `canvas`'s current local-to-device 2D affine CTM.
 /// Delegates to [`linear_ctm_scales`] (`sx.sqrt() * sy.sqrt()`) to avoid `sx * sy` overflow.
 #[inline]
-fn canvas_ctm_blur_scales(canvas: &Canvas) -> (f32, f32) {
+fn ctm_blur_scales(canvas: &Canvas) -> (f32, f32) {
     let m = canvas.local_to_device_as_3x3();
     linear_ctm_scales(&[m.scale_x(), m.skew_y(), m.skew_x(), m.scale_y(), 0.0, 0.0])
 }
@@ -314,7 +314,7 @@ pub(crate) fn draw_inset_shadow_cached(
     if color.a == 0 {
         return;
     }
-    let (ctm_scale, min_axis_scale) = canvas_ctm_blur_scales(canvas);
+    let (ctm_scale, min_axis_scale) = ctm_blur_scales(canvas);
     if ctm_scale <= 0.0 {
         return;
     }
