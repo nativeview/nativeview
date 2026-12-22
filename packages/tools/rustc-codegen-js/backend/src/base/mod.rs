@@ -177,16 +177,12 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             boxed: Vec::new(),
             seeds: RefCell::new(Vec::new()),
         };
-        // Record multi-field unions as byte-backed seeds for hybrid memory classification.
-        for local in mir.local_decls.indices() {
-            let ty = fx.monomorphize(mir.local_decls[local].ty);
-            if let ty::Adt(def, _) = crate::value::peel_pattern(ty).kind()
-                && def.is_union()
-                && crate::value::transparent_field(fx.tcx, ty).is_none()
-            {
-                let id = fx.cgu.intern_type(ty);
-                fx.record_seed(crate::ir::ByteSeed::MultiFieldUnion { ty: id });
-            }
+        // Seed multi-field unions that are type-punned in this body (both written and read
+        // across distinct fields). Externally tagged unions that never reinterpret fields stay
+        // in the Object model unless seeded elsewhere.
+        for ty in punned_unions(fx.tcx, instance, mir) {
+            let id = fx.cgu.intern_type(ty);
+            fx.record_seed(crate::ir::ByteSeed::MultiFieldUnion { ty: id });
         }
         // A local whose address is taken and whose value is a JS primitive has no place a
         // `{ buf, off }` slot could name, so it is declared as a one element array instead. An
@@ -322,4 +318,85 @@ where
     T: TypeFoldable<TyCtxt<'tcx>> + Copy,
 {
     instance.instantiate_mir_and_normalize_erasing_regions(tcx, typing_env(), ty::EarlyBinder::bind(tcx, value))
+}
+
+/// Multi-field unions that are type-punned in `mir`: at least one field is written and a
+/// distinct field is read in the same body.
+fn punned_unions<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    instance: Instance<'tcx>,
+    mir: &Body<'tcx>,
+) -> Vec<ty::Ty<'tcx>> {
+    use std::collections::{BTreeSet, HashMap};
+    let mut written: HashMap<ty::Ty<'tcx>, BTreeSet<u32>> = HashMap::new();
+    let mut read: HashMap<ty::Ty<'tcx>, BTreeSet<u32>> = HashMap::new();
+    let is_multi_union = |ty: ty::Ty<'tcx>| {
+        matches!(crate::value::peel_pattern(ty).kind(), ty::Adt(def, _) if def.is_union())
+            && crate::value::transparent_field(tcx, ty).is_none()
+    };
+    let record_place = |place: mir::Place<'tcx>,
+                        is_write: bool,
+                        written: &mut HashMap<ty::Ty<'tcx>, BTreeSet<u32>>,
+                        read: &mut HashMap<ty::Ty<'tcx>, BTreeSet<u32>>| {
+        let mut cur = monomorphize(tcx, instance, mir.local_decls[place.local].ty);
+        for elem in place.projection {
+            if let mir::PlaceElem::Field(idx, field_ty) = elem {
+                if is_multi_union(cur) {
+                    let map = if is_write { &mut *written } else { &mut *read };
+                    map.entry(cur).or_default().insert(idx.as_u32());
+                }
+                cur = monomorphize(tcx, instance, field_ty);
+            } else {
+                cur = monomorphize(
+                    tcx,
+                    instance,
+                    mir::PlaceTy::from_ty(cur).projection_ty(tcx, elem).ty,
+                );
+            }
+        }
+    };
+    for data in mir.basic_blocks.iter() {
+        for stmt in &data.statements {
+            if let StatementKind::Assign(assign) = &stmt.kind {
+                record_place(assign.0, true, &mut written, &mut read);
+                match &assign.1 {
+                    mir::Rvalue::Aggregate(kind, ops) => {
+                        if let mir::AggregateKind::Adt(_, _, _, _, Some(active)) = **kind {
+                            let ty = monomorphize(tcx, instance, assign.1.ty(&mir.local_decls, tcx));
+                            if is_multi_union(ty) {
+                                written.entry(ty).or_default().insert(active.as_u32());
+                            }
+                        }
+                        for op in ops {
+                            if let Some(p) = op.place() {
+                                record_place(p, false, &mut written, &mut read);
+                            }
+                        }
+                    }
+                    mir::Rvalue::Use(op, _) | mir::Rvalue::UnaryOp(_, op) | mir::Rvalue::Cast(_, op, _) | mir::Rvalue::Repeat(op, _) => {
+                        if let Some(p) = op.place() {
+                            record_place(p, false, &mut written, &mut read);
+                        }
+                    }
+                    mir::Rvalue::BinaryOp(_, ops) => {
+                        if let Some(p) = ops.0.place() { record_place(p, false, &mut written, &mut read); }
+                        if let Some(p) = ops.1.place() { record_place(p, false, &mut written, &mut read); }
+                    }
+                    mir::Rvalue::Ref(_, _, p) | mir::Rvalue::RawPtr(_, p) | mir::Rvalue::CopyForDeref(p) | mir::Rvalue::Reborrow(_, _, p) | mir::Rvalue::Discriminant(p) => {
+                        record_place(*p, false, &mut written, &mut read);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    written
+        .into_iter()
+        .filter(|(ty, w_fields)| {
+            read.get(ty).is_some_and(|r_fields| {
+                r_fields.iter().any(|r| w_fields.iter().any(|w| w != r))
+            })
+        })
+        .map(|(ty, _)| ty)
+        .collect()
 }

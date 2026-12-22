@@ -215,6 +215,164 @@ fn lower_intrinsic(
             let al = t0.map_or(1, |t| cx.type_align(t));
             Some(write_place(cx, dest, jsast::num(al as f64)))
         }
+        "ctlz" | "ctlz_nonzero" => {
+            let v = args.into_iter().next()?;
+            let bits = t0.map_or(32, |t| cx.type_size(t) * 8);
+            let expr = if bits <= 32 {
+                let clz = jsast::method_call(jsast::id("Math"), "clz32", vec![v]);
+                if bits == 32 {
+                    clz
+                } else {
+                    jsast::binary(BinOp::Sub, clz, jsast::num((32 - bits) as f64))
+                }
+            } else {
+                // BigInt ctlz: count leading zeros in JS arrow.
+                let x = jsast::id("$x");
+                jsast::call(
+                    jsast::arrow(
+                        vec!["$x".to_owned()],
+                        jsast::cond(
+                            jsast::binary(BinOp::StrictEq, x.clone(), jsast::bigint(0u32)),
+                            jsast::num(bits as f64),
+                            jsast::binary(
+                                BinOp::Sub,
+                                jsast::num(bits as f64),
+                                jsast::member(
+                                    jsast::method_call(
+                                        jsast::method_call(
+                                            jsast::id("BigInt"),
+                                            "asUintN",
+                                            vec![jsast::num(bits as f64), x],
+                                        ),
+                                        "toString",
+                                        vec![jsast::num(2)],
+                                    ),
+                                    "length",
+                                ),
+                            ),
+                        ),
+                    ),
+                    vec![v],
+                )
+            };
+            Some(write_place(cx, dest, expr))
+        }
+        "cttz" | "cttz_nonzero" => {
+            let v = args.into_iter().next()?;
+            let bits = t0.map_or(32, |t| cx.type_size(t) * 8);
+            let x = jsast::id("$x");
+            let lowbit = jsast::binary(
+                BinOp::BitAnd,
+                x.clone(),
+                jsast::unary(jsast::UnOp::Neg, x.clone()),
+            );
+            let expr = jsast::call(
+                jsast::arrow(
+                    vec!["$x".to_owned()],
+                    jsast::cond(
+                        jsast::binary(BinOp::StrictEq, x, jsast::num(0)),
+                        jsast::num(bits as f64),
+                        jsast::binary(
+                            BinOp::Sub,
+                            jsast::num(31),
+                            jsast::method_call(jsast::id("Math"), "clz32", vec![lowbit]),
+                        ),
+                    ),
+                ),
+                vec![v],
+            );
+            Some(write_place(cx, dest, expr))
+        }
+        "wrapping_add" | "unchecked_add" => {
+            let mut it = args.into_iter();
+            let a = it.next()?;
+            let b = it.next()?;
+            let expr = super::place::mask_int(cx.types, t0?, jsast::binary(BinOp::Add, a, b));
+            Some(write_place(cx, dest, expr))
+        }
+        "wrapping_sub" | "unchecked_sub" => {
+            let mut it = args.into_iter();
+            let a = it.next()?;
+            let b = it.next()?;
+            let expr = super::place::mask_int(cx.types, t0?, jsast::binary(BinOp::Sub, a, b));
+            Some(write_place(cx, dest, expr))
+        }
+        "disjoint_bitor" => {
+            let mut it = args.into_iter();
+            let a = it.next()?;
+            let b = it.next()?;
+            let expr = super::place::mask_int(cx.types, t0?, jsast::binary(BinOp::BitOr, a, b));
+            Some(write_place(cx, dest, expr))
+        }
+        "exact_div" | "unchecked_div" => {
+            let mut it = args.into_iter();
+            let a = it.next()?;
+            let b = it.next()?;
+            let expr = super::place::mask_int(cx.types, t0?, jsast::binary(BinOp::Div, a, b));
+            Some(write_place(cx, dest, expr))
+        }
+        "is_val_statically_known" => Some(write_place(cx, dest, jsast::boolean(false))),
+        "caller_location" => Some(write_place(cx, dest, jsast::id("$caller"))),
+        "ctpop" => {
+            let v = args.into_iter().next()?;
+            let x = jsast::id("$x");
+            // 32-bit SWAR popcount: x -= (x >>> 1) & 0x55555555; x = (x & 0x33333333) + ((x >>> 2) & 0x33333333); (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24
+            let a = jsast::binary(
+                BinOp::Sub,
+                x.clone(),
+                jsast::binary(
+                    BinOp::BitAnd,
+                    jsast::binary(BinOp::UShr, x, jsast::num(1)),
+                    jsast::num(0x5555_5555u32 as f64),
+                ),
+            );
+            let y = jsast::id("$y");
+            let b = jsast::binary(
+                BinOp::Add,
+                jsast::binary(BinOp::BitAnd, y.clone(), jsast::num(0x3333_3333u32 as f64)),
+                jsast::binary(
+                    BinOp::BitAnd,
+                    jsast::binary(BinOp::UShr, y, jsast::num(2)),
+                    jsast::num(0x3333_3333u32 as f64),
+                ),
+            );
+            let z = jsast::id("$z");
+            let c = jsast::binary(
+                BinOp::UShr,
+                jsast::method_call(
+                    jsast::id("Math"),
+                    "imul",
+                    vec![
+                        jsast::binary(
+                            BinOp::BitAnd,
+                            jsast::binary(
+                                BinOp::Add,
+                                z.clone(),
+                                jsast::binary(BinOp::UShr, z, jsast::num(4)),
+                            ),
+                            jsast::num(0x0f0f_0f0fu32 as f64),
+                        ),
+                        jsast::num(0x0101_0101u32 as f64),
+                    ],
+                ),
+                jsast::num(24),
+            );
+            let expr = jsast::call(
+                jsast::arrow(
+                    vec!["$z".to_owned()],
+                    c,
+                ),
+                vec![jsast::call(
+                    jsast::arrow(vec!["$y".to_owned()], b),
+                    vec![jsast::call(jsast::arrow(vec!["$x".to_owned()], a), vec![v])],
+                )],
+            );
+            Some(write_place(cx, dest, expr))
+        }
+        "abort" | "abort_immediate" => Some(vec![jsast::expr_stmt(jsast::rt_call(
+            "js_abort",
+            vec![jsast::string("abort")],
+        ))]),
         _ => None,
     }
 }

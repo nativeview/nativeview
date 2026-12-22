@@ -474,6 +474,9 @@ pub(crate) fn build_fat<'tcx>(
             };
             jsast::rt_call("chunk_slice", vec![data, meta, jsast::num(width as f64)])
         }
+        ty::Slice(element) if size_of(fx.tcx, element) == Some(1) => {
+            jsast::rt_call("slice", vec![data, meta])
+        }
         ty::Slice(_) => fat_slice(slot_buf(data.clone()), slot_off(data), meta),
         // `str::from_raw_parts(p, n)`: the `n` bytes at `p`, decoded back into the JavaScript
         // string a `&str` is.

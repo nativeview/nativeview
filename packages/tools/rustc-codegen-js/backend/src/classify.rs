@@ -76,48 +76,49 @@ pub(crate) fn classify_program(table: &TypeTable, seeds: &[ByteSeed]) -> ByteSet
     }
 
     // Reverse index for upward propagation:
-    // - `transparent_parents[inner]` = transparent wrappers whose sole live field is `inner`
-    // - `array_parents[elem]` = `[elem; N]` arrays
-    let mut transparent_parents: std::collections::HashMap<TypeId, Vec<TypeId>> =
-        std::collections::HashMap::new();
-    let mut array_parents: std::collections::HashMap<TypeId, Vec<TypeId>> =
+    // Any composite (struct, union, enum, tuple, closure, array) that contains an inline
+    // field `child ∈ B` must also enter `B` so returning the composite by value never leaves
+    // a dangling linear stack pointer inside an Object-model shell. Pointer boundaries still
+    // stop propagation via the 32-bit handle table.
+    let mut inline_parents: std::collections::HashMap<TypeId, Vec<TypeId>> =
         std::collections::HashMap::new();
 
     for (&id, info) in &table.types {
-        if let Some(inner) = transparent_inner(info) {
-            transparent_parents.entry(inner).or_default().push(id);
+        for child in inline_children(info) {
+            if !is_pointer_or_scalar_boundary(table, child) {
+                inline_parents.entry(child).or_default().push(id);
+            }
         }
-        if let TypeKind::Array { elem, .. } = info.kind {
-            array_parents.entry(elem).or_default().push(id);
+        if let Some(inner) = transparent_inner(info)
+            && !is_pointer_or_scalar_boundary(table, inner)
+        {
+            inline_parents.entry(inner).or_default().push(id);
         }
     }
 
     while let Some(id) = queue.pop_front() {
         let Some(info) = table.get(id) else { continue };
 
-        // 1. Downward containment: inline fields only (stop at `Ptr`).
+        // 1. Downward containment: inline composite fields only (stop at `Ptr` and `Scalar`).
+        // Scalars have the same JS value representation in both models and are loaded/stored
+        // directly by `lower/mem.rs` without needing to enter `ByteSet`.
         for child in inline_children(info) {
-            if !is_pointer_or_handle_boundary(table, child) {
+            if !is_pointer_or_scalar_boundary(table, child) {
                 enqueue(child, &mut set, &mut queue);
             }
         }
 
-        // 2. Transparent wrapper downward (`W ∈ B => F ∈ B`) & upward (`F ∈ B => W ∈ B`).
+        // 2. Transparent wrapper downward (`W ∈ B => F ∈ B`).
         if let Some(inner) = transparent_inner(info)
-            && !is_pointer_or_handle_boundary(table, inner)
+            && !is_pointer_or_scalar_boundary(table, inner)
         {
             enqueue(inner, &mut set, &mut queue);
         }
-        if let Some(wrappers) = transparent_parents.get(&id) {
-            for &wrapper in wrappers {
-                enqueue(wrapper, &mut set, &mut queue);
-            }
-        }
 
-        // 3. Array consistency (`T ∈ B => [T; N] ∈ B`).
-        if let Some(arrays) = array_parents.get(&id) {
-            for &arr in arrays {
-                enqueue(arr, &mut set, &mut queue);
+        // 3. Upward inline-field containment (`F ∈ B => enclosing S ∈ B`).
+        if let Some(parents) = inline_parents.get(&id) {
+            for &parent in parents {
+                enqueue(parent, &mut set, &mut queue);
             }
         }
     }
@@ -135,10 +136,16 @@ fn transparent_inner(info: &TypeInfo) -> Option<TypeId> {
     }
 }
 
-fn is_pointer_or_handle_boundary(table: &TypeTable, id: TypeId) -> bool {
+fn is_pointer_or_scalar_boundary(table: &TypeTable, id: TypeId) -> bool {
     matches!(
         table.get(id).map(|info| &info.kind),
-        Some(TypeKind::Ptr { .. } | TypeKind::Str | TypeKind::DynTrait)
+        Some(
+            TypeKind::Ptr { .. }
+                | TypeKind::Scalar(_)
+                | TypeKind::Enum { js_repr: crate::ir::types::EnumJsRepr::Number, .. }
+                | TypeKind::Str
+                | TypeKind::DynTrait
+        )
     )
 }
 
@@ -225,7 +232,8 @@ mod tests {
 
         let set = classify_program(&table, &[ByteSeed::ByteIntrinsic { ty: bucket_id }]);
         assert!(set.contains(bucket_id));
-        assert!(set.contains(u32_id));
+        // Scalars are not propagated into `ByteSet` via downward containment.
+        assert!(!set.contains(u32_id));
         // `Widget` stays in the Object model; `bucket.val` is stored as a 32-bit handle.
         assert!(!set.contains(widget_id));
         assert!(!set.contains(ptr_widget_id));

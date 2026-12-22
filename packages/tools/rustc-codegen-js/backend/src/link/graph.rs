@@ -34,10 +34,11 @@ pub(super) fn resolve(
     if !byte_set.is_empty() {
         for name in &reachable {
             if let Some(item) = table.get_mut(name)
-                && item
-                    .ir
-                    .as_ref()
-                    .is_some_and(|ir| crate::lower::touches_byte_set(ir, types, &byte_set))
+                && (!item.seeds.is_empty()
+                    || item
+                        .ir
+                        .as_ref()
+                        .is_some_and(|ir| crate::lower::touches_byte_set(ir, types, &byte_set)))
             {
                 crate::lower::lower_item(item, types, &byte_set);
             }

@@ -69,8 +69,7 @@ build_dir="$root/build"
 log_dir="$build_dir/logs"
 entry="$script_dir/entry.js"
 
-# Known defects (docs/BACKLOG.md): sorting a `Vec<String>` aborts at run time.
-PENDING="core/31_vec_string_sort core/32_vec_string_sort_unstable"
+PENDING=""
 
 # How a compiled program is run, which is the one thing `js-modules` decides here.
 case " ${JS_EXTRA_ARGS:-} " in
@@ -192,6 +191,19 @@ record() {
 	fi
 	results="$results$1 $result $3"$'\n'
 }
+
+if [ -z "$selected" ]; then
+	echo "==> runtime/linear.test.mjs"
+	total=$((total + 1))
+	if node --test "$root/runtime/linear.test.mjs" >"$log_dir/linear.test.log" 2>&1; then
+		echo "    ok"
+		record "runtime/linear" PASS "unit tests"
+	else
+		echo "    failed:"
+		sed 's/^/    /' "$log_dir/linear.test.log"
+		record "runtime/linear" FAIL runtime-error
+	fi
+fi
 
 for src in $sources; do
 	name=$(basename -- "${src%.rs}")

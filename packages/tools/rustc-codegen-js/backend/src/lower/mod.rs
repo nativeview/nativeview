@@ -19,19 +19,18 @@ mod place;
 
 use mem::{is_linear_aggregate, load_linear, store_linear};
 
-/// Whether `ir` mentions any type (or pointer to a type) in `byte_set`.
+/// Whether `ir` mentions any non-scalar type in `byte_set` or any pointer to a type in `byte_set`.
 pub(crate) fn touches_byte_set(ir: &IrItem, types: &TypeTable, byte_set: &ByteSet) -> bool {
     if byte_set.is_empty() {
         return false;
     }
     let hit = |ty: TypeId| {
-        if byte_set.contains(ty) {
-            return true;
-        }
-        if let Some(info) = types.get(ty)
-            && let TypeKind::Ptr { pointee, .. } = info.kind
-        {
-            return byte_set.contains(pointee);
+        if let Some(info) = types.get(ty) {
+            match info.kind {
+                TypeKind::Ptr { pointee, .. } => return byte_set.contains(pointee),
+                TypeKind::Scalar(_) => return false,
+                _ => return byte_set.contains(ty),
+            }
         }
         false
     };
@@ -44,18 +43,22 @@ pub(crate) fn touches_byte_set(ir: &IrItem, types: &TypeTable, byte_set: &ByteSe
             for block in &f.blocks {
                 for stmt in &block.stmts {
                     match stmt {
-                        IrStmt::Assign { rvalue, .. } => {
-                            if rvalue_hits(rvalue, &hit) {
+                        IrStmt::Assign { place, rvalue } => {
+                            if place_hits(place, &hit) || rvalue_hits(rvalue, &hit) {
                                 return true;
                             }
                         }
-                        IrStmt::SetDiscriminant { ty, .. } => {
-                            if hit(*ty) {
+                        IrStmt::SetDiscriminant { place, ty, .. } => {
+                            if place_hits(place, &hit) || hit(*ty) {
                                 return true;
                             }
                         }
-                        IrStmt::CopyNonOverlapping { pointee, .. } => {
-                            if hit(*pointee) {
+                        IrStmt::CopyNonOverlapping { src, dst, count, pointee } => {
+                            if operand_hits(src, &hit)
+                                || operand_hits(dst, &hit)
+                                || operand_hits(count, &hit)
+                                || hit(*pointee)
+                            {
                                 return true;
                             }
                         }
@@ -71,25 +74,60 @@ pub(crate) fn touches_byte_set(ir: &IrItem, types: &TypeTable, byte_set: &ByteSe
     }
 }
 
+fn place_hits(place: &IrPlace, hit: &impl Fn(TypeId) -> bool) -> bool {
+    place.projections.iter().any(|elem| match elem {
+        IrPlaceElem::Field { ty, .. } | IrPlaceElem::OpaqueCast { ty } => hit(*ty),
+        _ => false,
+    })
+}
+
+fn operand_hits(op: &IrOperand, hit: &impl Fn(TypeId) -> bool) -> bool {
+    match op {
+        IrOperand::Copy(p) | IrOperand::Move(p) => place_hits(p, hit),
+        IrOperand::Const(IrConst::RawAlloc { ty, .. } | IrConst::StaticRef { ty, .. }) => hit(*ty),
+        IrOperand::Const(_) => false,
+    }
+}
+
 fn rvalue_hits(rv: &IrRvalue, hit: &impl Fn(TypeId) -> bool) -> bool {
     match rv {
-        IrRvalue::Cast { from_ty, to_ty, .. } => hit(*from_ty) || hit(*to_ty),
-        IrRvalue::BinaryOp { lhs_ty, rhs_ty, res_ty, .. } => {
-            hit(*lhs_ty) || hit(*rhs_ty) || hit(*res_ty)
+        IrRvalue::Use(op) => operand_hits(op, hit),
+        IrRvalue::CopyForDeref(p)
+        | IrRvalue::Ref { place: p, .. }
+        | IrRvalue::RawPtr { place: p, .. }
+        | IrRvalue::Reborrow { place: p } => place_hits(p, hit),
+        IrRvalue::Cast { operand, from_ty, to_ty, .. } => {
+            operand_hits(operand, hit) || hit(*from_ty) || hit(*to_ty)
         }
-        IrRvalue::UnaryOp { ty, .. }
-        | IrRvalue::Discriminant { ty, .. }
-        | IrRvalue::Aggregate { ty, .. } => hit(*ty),
-        IrRvalue::Repeat { elem_ty, .. } => hit(*elem_ty),
-        _ => false,
+        IrRvalue::BinaryOp { lhs, rhs, lhs_ty, rhs_ty, res_ty, .. } => {
+            operand_hits(lhs, hit)
+                || operand_hits(rhs, hit)
+                || hit(*lhs_ty)
+                || hit(*rhs_ty)
+                || hit(*res_ty)
+        }
+        IrRvalue::UnaryOp { operand, ty, .. } => operand_hits(operand, hit) || hit(*ty),
+        IrRvalue::Discriminant { place, ty } => place_hits(place, hit) || hit(*ty),
+        IrRvalue::Aggregate { operands, ty, .. } => {
+            operands.iter().any(|o| operand_hits(o, hit)) || hit(*ty)
+        }
+        IrRvalue::Repeat { operand, elem_ty, .. } => operand_hits(operand, hit) || hit(*elem_ty),
+        IrRvalue::Unsupported(_) => false,
     }
 }
 
 fn term_hits(term: &IrTerm, hit: &impl Fn(TypeId) -> bool) -> bool {
     match term {
-        IrTerm::Drop { ty, .. } => hit(*ty),
-        IrTerm::Call { callee: IrCallee::Intrinsic { type_args, .. }, .. } => {
-            type_args.iter().copied().any(hit)
+        IrTerm::Drop { place, ty, .. } => place_hits(place, hit) || hit(*ty),
+        IrTerm::SwitchInt { discr, discr_ty, .. } => operand_hits(discr, hit) || hit(*discr_ty),
+        IrTerm::Assert { cond, .. } => operand_hits(cond, hit),
+        IrTerm::Call { callee, args, dest, .. } => {
+            let callee_hit = match callee {
+                IrCallee::Intrinsic { type_args, .. } => type_args.iter().copied().any(hit),
+                IrCallee::Indirect(op) => operand_hits(op, hit),
+                _ => false,
+            };
+            callee_hit || args.iter().any(|a| operand_hits(a, hit)) || place_hits(dest, hit)
         }
         _ => false,
     }
@@ -505,7 +543,7 @@ fn lower_term(cx: &LowerCx<'_>, term: &IrTerm, in_switch: bool) -> Vec<Stmt> {
                     ))],
                 ));
             } else if let Some(drop_name) = drop_fn {
-                let (mut pre, ptr) = place::addr_of_place(cx, place, true);
+                let (mut pre, ptr) = place::addr_of_place(cx, place, false);
                 out.append(&mut pre);
                 let _ = ty;
                 out.push(jsast::expr_stmt(jsast::call(

@@ -1,9 +1,7 @@
 //! `Vec<String>::sort()`: sorting elements that are themselves heap owning values.
 //!
-//! Known defect, listed in `PENDING` in `scripts/test.sh`. Slices of integers and structs sort
-//! (`13_sort`), but a `Vec<String>` aborts at run time: the stable sort (driftsort) takes a scratch
-//! buffer of `MaybeUninit<String>`, and the runtime refuses it with "pointer is not a byte view of
-//! 12-byte elements". Remove the name from `PENDING` in the change that fixes it.
+//! Exercises driftsort's scratch buffer (`AlignedStorage` `[const { MaybeUninit::uninit() }; 4096]`
+//! reinterpreted via `__rt.unscale`) with heap-owning `String` elements.
 
 #![no_std]
 #![no_main]

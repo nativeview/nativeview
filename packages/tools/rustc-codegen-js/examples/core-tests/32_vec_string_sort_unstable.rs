@@ -1,9 +1,7 @@
 //! `Vec<String>::sort_unstable()`: sorting elements that are themselves heap owning values.
 //!
-//! Known defect, listed in `PENDING` in `scripts/test.sh`. Slices of integers and structs sort
-//! (`13_sort`), but a `Vec<String>` aborts at run time: the unstable sort (ipnsort) moves elements
-//! with `copy_nonoverlapping`, and the runtime refuses that with "copy_nonoverlapping ... reaches
-//! past the end of a buffer". Remove the name from `PENDING` in the change that fixes it.
+//! Exercises ipnsort's stack scratch array (`MaybeUninit<[String; 48]>` passed through
+//! `slice::from_raw_parts_mut` and `copy_nonoverlapping`).
 
 #![no_std]
 #![no_main]

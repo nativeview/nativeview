@@ -98,8 +98,9 @@ impl<'tcx> FnCx<'_, 'tcx> {
             }
             Rvalue::Aggregate(kind, operands) => {
                 let ty = self.monomorphize(rvalue.ty(&self.mir.local_decls, self.tcx));
+                let first_op_ty = operands.iter().next().map(|op| self.operand_ty(op));
                 let values = operands.iter().map(|op| self.codegen_operand(op)).collect::<Vec<_>>();
-                self.codegen_aggregate(kind, ty, values)
+                self.codegen_aggregate(kind, ty, values, first_op_ty)
             }
             Rvalue::Repeat(operand, count) => {
                 let element_ty = self.operand_ty(operand);
@@ -193,6 +194,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
         kind: &AggregateKind<'tcx>,
         ty: Ty<'tcx>,
         values: Vec<Expr>,
+        first_op_ty: Option<Ty<'tcx>>,
     ) -> Expr {
         match kind {
             AggregateKind::Array(_) | AggregateKind::Closure(..) => jsast::array(values),
@@ -274,6 +276,21 @@ impl<'tcx> FnCx<'_, 'tcx> {
                         "`*const {pointee}` needs both a data pointer and its metadata"
                     ));
                 };
+                // When the data pointer names an array (e.g. `MaybeUninit<[T; 48]>::as_mut_ptr()`
+                // passed straight into `slice::from_raw_parts_mut`), step into the array buffer.
+                let data_is_array = first_op_ty
+                    .and_then(|t| value::peel_pattern(value::peel_transparent(self.tcx, t)).builtin_deref(true))
+                    .is_some_and(|p| {
+                        matches!(
+                            value::peel_pattern(value::peel_transparent(self.tcx, p)).kind(),
+                            ty::Array(..)
+                        )
+                    });
+                if data_is_array
+                    && matches!(pointee.kind(), ty::Slice(elem) if !matches!(elem.kind(), ty::Array(..)))
+                {
+                    return jsast::rt_call("unwindow_slice", vec![data, meta]);
+                }
                 crate::ptr::build_fat(self, pointee, data, meta)
             }
             _ => self.zombie(format!("`{kind:?}` aggregates are not supported by rustc_codegen_js")),
@@ -300,7 +317,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
 /// `{ buf, off }` over the array itself, so the buffer has to exist before the first write:
 /// `new Array(N)` is N holes, a real JavaScript buffer of the right length whose elements read
 /// `undefined` until they are written.
-fn uninit<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Expr {
+pub(crate) fn uninit<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Expr {
     let peeled = value::peel_pattern(value::peel_transparent(tcx, ty));
     match peeled.kind() {
         ty::Array(_, count) => match count.try_to_target_usize(tcx) {

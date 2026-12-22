@@ -13,17 +13,18 @@ Mode enabled. It is not wired into NativeView's web build yet; see Status below.
 The backend compiles `#![no_core]` crates and `#![no_std]` crates against the real `core` and
 `alloc`, which it compiles itself into a test sysroot. `std` is not supported yet.
 
-Values are JavaScript values: an integer up to 32 bits is a number, a 64 or 128 bit integer is a
-`BigInt`, a struct is an object, and a pointer is a `{ buf, off }` slot into the object or array it
-points into. Code that reinterprets memory as bytes (for example `hashbrown`'s group scan) is
+Values use a **hybrid memory model**: by default, an integer up to 32 bits is a number, a 64 or
+128 bit integer is a `BigInt`, a struct is an object, and a pointer is a `{ buf, off }` slot into
+the object or array it points into. At link time, whole-program classification (`backend/src/classify.rs`)
+identifies types observed as raw bytes (`transmute`, incompatible pointer casts, byte-observing
+intrinsics, punned multi-field unions) and lowers items touching them against a byte-addressed
+`ArrayBuffer` heap (`runtime/linear.js`), using a 32-bit handle table for Object-model references
+stored inside byte-backed structs. Unhandled byte-reinterpretation patterns in Object-model paths are
 refused at run time with a message naming the operation, never miscompiled. `docs/CONTRACT.md`
 describes the value model, the pointer model, the backend options and each design decision.
 
-Known defects, kept as failing tests:
+Known defects:
 
-- `Vec<String>::sort()` and `Vec<String>::sort_unstable()` abort at run time
-  (`examples/core-tests/31_vec_string_sort.rs`, `32_vec_string_sort_unstable.rs`, listed as
-  `PENDING` in `scripts/test.sh`).
 - The emitted-JavaScript goldens in `examples/emit/` predate the move to the
   `nightly-2026-12-17` toolchain and do not match: item hash suffixes changed, and functions
   returning `()` now print a `let _0; … _0 = undefined;` they did not before.

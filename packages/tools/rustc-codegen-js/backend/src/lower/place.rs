@@ -15,6 +15,8 @@ use super::mem::{addr_offset, is_linear_aggregate, load_linear, store_discrimina
 pub(super) enum ResolvedPlace {
     /// Byte address in linear `ArrayBuffer` memory.
     Linear { addr: Expr, ty: TypeId },
+    /// Scalar pointer that may hold either a linear address (`number`) or a JS `{ buf, off }` slot.
+    DualScalarPtr { ptr: Expr, scalar: ScalarKind, ty: TypeId },
     /// Assignable JS expression (`x`, `x[0]`, `obj.field`, `p.buf[p.off]`).
     JsVar { expr: Expr, ty: TypeId },
 }
@@ -42,11 +44,26 @@ pub(super) fn resolve_place(cx: &LowerCx<'_>, place: &IrPlace) -> (Vec<Stmt>, Re
                     ResolvedPlace::Linear { addr, ty } => {
                         (load_linear(cx.types, cx.byte_set, ty, addr), ty)
                     }
+                    ResolvedPlace::DualScalarPtr { ptr, scalar, ty } => {
+                        (dual_scalar_read(ptr, scalar), ty)
+                    }
                     ResolvedPlace::JsVar { expr, ty } => (expr, ty),
                 };
                 let pointee = ptr_pointee(cx.types, ptr_ty).unwrap_or(ptr_ty);
                 if cx.byte_set.contains(pointee) {
                     current = ResolvedPlace::Linear { addr: ptr_expr, ty: pointee };
+                } else if matches!(
+                    cx.types.get(pointee).map(|i| &i.kind),
+                    Some(TypeKind::Str | TypeKind::Slice(_) | TypeKind::DynTrait)
+                ) {
+                    current = ResolvedPlace::JsVar { expr: ptr_expr, ty: pointee };
+                } else if let Some(TypeKind::Scalar(scalar)) =
+                    cx.types.get(pointee).map(|i| &i.kind)
+                {
+                    let (bind, tmp) = cx.temp(ptr_expr);
+                    pre.push(bind);
+                    current =
+                        ResolvedPlace::DualScalarPtr { ptr: tmp, scalar: *scalar, ty: pointee };
                 } else if cx.types.get(pointee).is_some_and(|i| i.is_indirect_js)
                     && !is_raw_ptr(cx.types, ptr_ty)
                 {
@@ -68,7 +85,9 @@ pub(super) fn resolve_place(cx: &LowerCx<'_>, place: &IrPlace) -> (Vec<Stmt>, Re
                 variant = Some(*v);
             }
             IrPlaceElem::OpaqueCast { ty } => match &mut current {
-                ResolvedPlace::Linear { ty: t, .. } | ResolvedPlace::JsVar { ty: t, .. } => {
+                ResolvedPlace::Linear { ty: t, .. }
+                | ResolvedPlace::DualScalarPtr { ty: t, .. }
+                | ResolvedPlace::JsVar { ty: t, .. } => {
                     *t = *ty;
                 }
             },
@@ -79,11 +98,18 @@ pub(super) fn resolve_place(cx: &LowerCx<'_>, place: &IrPlace) -> (Vec<Stmt>, Re
                         let off = field_offset(cx.types, ty, variant, idx);
                         ResolvedPlace::Linear { addr: addr_offset(addr, off), ty: *field_ty }
                     }
+                    ResolvedPlace::DualScalarPtr { ptr, scalar, .. } => {
+                        ResolvedPlace::DualScalarPtr { ptr, scalar, ty: *field_ty }
+                    }
                     ResolvedPlace::JsVar { expr, ty } => {
-                        if is_transparent(cx.types, ty) {
-                            ResolvedPlace::JsVar { expr, ty: *field_ty }
+                        let next = if is_transparent(cx.types, ty) {
+                            expr
                         } else {
-                            let next = field_js_access(cx.types, ty, variant, idx, expr);
+                            field_js_access(cx.types, ty, variant, idx, expr)
+                        };
+                        if is_linear_aggregate(cx.types, cx.byte_set, *field_ty) {
+                            ResolvedPlace::Linear { addr: next, ty: *field_ty }
+                        } else {
                             ResolvedPlace::JsVar { expr: next, ty: *field_ty }
                         }
                     }
@@ -106,6 +132,9 @@ pub(super) fn resolve_place(cx: &LowerCx<'_>, place: &IrPlace) -> (Vec<Stmt>, Re
                             ty: elem_ty,
                         }
                     }
+                    ResolvedPlace::DualScalarPtr { ptr, scalar, ty } => {
+                        ResolvedPlace::DualScalarPtr { ptr, scalar, ty }
+                    }
                     ResolvedPlace::JsVar { expr, ty } => {
                         let elem_ty = elem_type(cx.types, ty).unwrap_or(ty);
                         ResolvedPlace::JsVar {
@@ -127,6 +156,9 @@ pub(super) fn resolve_place(cx: &LowerCx<'_>, place: &IrPlace) -> (Vec<Stmt>, Re
                             addr: addr_offset(addr, (idx as u32) * stride),
                             ty: elem_ty,
                         }
+                    }
+                    ResolvedPlace::DualScalarPtr { ptr, scalar, ty } => {
+                        ResolvedPlace::DualScalarPtr { ptr, scalar, ty }
                     }
                     ResolvedPlace::JsVar { expr, ty } => {
                         let elem_ty = elem_type(cx.types, ty).unwrap_or(ty);
@@ -154,6 +186,9 @@ pub(super) fn resolve_place(cx: &LowerCx<'_>, place: &IrPlace) -> (Vec<Stmt>, Re
                             ty,
                         }
                     }
+                    ResolvedPlace::DualScalarPtr { ptr, scalar, ty } => {
+                        ResolvedPlace::DualScalarPtr { ptr, scalar, ty }
+                    }
                     ResolvedPlace::JsVar { expr, ty } => ResolvedPlace::JsVar { expr, ty },
                 };
                 variant = None;
@@ -167,6 +202,7 @@ pub(super) fn read_place(cx: &LowerCx<'_>, place: &IrPlace) -> (Vec<Stmt>, Expr)
     let (pre, resolved) = resolve_place(cx, place);
     let val = match resolved {
         ResolvedPlace::Linear { addr, ty } => load_linear(cx.types, cx.byte_set, ty, addr),
+        ResolvedPlace::DualScalarPtr { ptr, scalar, .. } => dual_scalar_read(ptr, scalar),
         ResolvedPlace::JsVar { expr, ty } => {
             if cx.is_zst(ty) {
                 jsast::undefined()
@@ -184,6 +220,15 @@ pub(super) fn write_place(cx: &LowerCx<'_>, place: &IrPlace, value: Expr) -> Vec
         ResolvedPlace::Linear { addr, ty } => {
             out.extend(store_linear(cx.types, cx.byte_set, ty, addr, value));
         }
+        ResolvedPlace::DualScalarPtr { ptr, scalar, .. } => {
+            let is_num = jsast::method_call(jsast::id("Number"), "isInteger", vec![ptr.clone()]);
+            let slot_write = jsast::assign_stmt(
+                jsast::index(jsast::member(ptr.clone(), "buf"), jsast::member(ptr.clone(), "off")),
+                value.clone(),
+            );
+            let lin_write = super::mem::store_scalar(scalar, ptr, value);
+            out.push(jsast::if_else(is_num, vec![lin_write], vec![slot_write]));
+        }
         ResolvedPlace::JsVar { expr, ty } => {
             if !cx.is_zst(ty) {
                 out.push(jsast::assign_stmt(expr, value));
@@ -197,6 +242,7 @@ pub(super) fn addr_of_place(cx: &LowerCx<'_>, place: &IrPlace, is_raw: bool) -> 
     let (pre, resolved) = resolve_place(cx, place);
     let ptr = match resolved {
         ResolvedPlace::Linear { addr, .. } => addr,
+        ResolvedPlace::DualScalarPtr { ptr, .. } => ptr,
         ResolvedPlace::JsVar { expr, ty } => {
             if !is_raw && cx.types.get(ty).is_some_and(|i| i.is_indirect_js) {
                 expr
@@ -216,6 +262,15 @@ pub(super) fn addr_of_place(cx: &LowerCx<'_>, place: &IrPlace, is_raw: bool) -> 
     (pre, ptr)
 }
 
+fn dual_scalar_read(ptr: Expr, scalar: ScalarKind) -> Expr {
+    let is_num = jsast::method_call(jsast::id("Number"), "isInteger", vec![ptr.clone()]);
+    jsast::cond(
+        is_num,
+        super::mem::load_scalar(scalar, ptr.clone()),
+        jsast::index(jsast::member(ptr.clone(), "buf"), jsast::member(ptr, "off")),
+    )
+}
+
 pub(super) fn lower_set_discriminant(
     cx: &LowerCx<'_>,
     place: &IrPlace,
@@ -230,6 +285,7 @@ pub(super) fn lower_set_discriminant(
                 out.push(stmt);
             }
         }
+        ResolvedPlace::DualScalarPtr { .. } => {}
         ResolvedPlace::JsVar { expr, .. } => {
             if let TypeKind::Enum { js_repr, variants, .. } = &info.kind {
                 let tag = match js_repr {
@@ -299,6 +355,12 @@ pub(super) fn lower_const_standalone(
         IrConst::Str(s) => jsast::string(s.clone()),
         IrConst::FnPtr(name) | IrConst::StaticRef { name, .. } => jsast::id(name.as_str()),
         IrConst::RawAlloc { bytes, ty, .. } => {
+            if !is_linear_aggregate(types, byte_set, *ty)
+                && !byte_set.contains(*ty)
+                && let Some(expr) = super::mem::decode_const_bytes(types, *ty, bytes, 0)
+            {
+                return expr;
+            }
             let align = types.get(*ty).map_or(4, |i| i.align.max(1));
             let byte_arr = jsast::new(
                 jsast::id("Uint8Array"),

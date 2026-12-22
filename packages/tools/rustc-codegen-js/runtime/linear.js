@@ -28,7 +28,15 @@
   const freeList = [];
 
   const syncViews = () => {
-    const rt = globalThis.__rt;
+    const slice = (data, meta) => {
+    if (typeof data === "number") {
+      return { buf: globalThis.__rt.U8, off: data >>> 0, len: meta };
+    }
+    return { buf: data.buf, off: data.off, len: meta };
+  };
+
+  const rt = globalThis.__rt;
+  rt.slice = slice;
     rt.U8 = new Uint8Array(buf);
     rt.I32 = new Int32Array(buf);
     rt.U32 = new Uint32Array(buf);
@@ -281,6 +289,13 @@
     if (typeof value === "number") return value >>> 0;
     if (typeof value === "object") {
       if ("buf" in value && value.buf !== null && typeof value.buf === "object") {
+        if (value.buf === globalThis.__rt.U8) {
+          return (value.off | 0) >>> 0;
+        }
+        const block = globalThis.__rt._blocks.get(value.buf);
+        if (block !== undefined && block.linear !== undefined) {
+          return (block.linear + (value.off | 0)) >>> 0;
+        }
         let byKey = slotHandles.get(value.buf);
         if (byKey === undefined) {
           byKey = new Map();
@@ -320,24 +335,47 @@
     return handles[idx];
   };
 
-  // Converts a fresh JS heap block (or byte array block) into a linear memory
-  // allocation when cast to a byte-backed pointee type.
+  // Converts a fresh JS heap block (or already-promoted block) into a linear
+  // memory address when cast to a byte-backed pointee type.
   const toLinear = (p, align) => {
     if (typeof p === "number") return p >>> 0;
     if (p === null || typeof p !== "object" || p.buf === undefined) {
       return handleOf(p);
     }
+    if (p.buf === globalThis.__rt.U8) {
+      return (p.off | 0) >>> 0;
+    }
     const block = globalThis.__rt._heap_block(p.buf);
-    if (block !== undefined && block.fresh) {
-      const addr = block.zeroed ? linAllocZeroed(block.bytes, align) : linAlloc(block.bytes, align);
-      globalThis.__rt._blocks.delete(p.buf);
-      p.buf.length = 0;
-      return (addr + (p.off | 0)) >>> 0;
+    if (block !== undefined) {
+      if (block.linear !== undefined) {
+        return (block.linear + (p.off | 0)) >>> 0;
+      }
+      if (block.fresh) {
+        const addr = block.zeroed
+          ? linAllocZeroed(block.bytes, align)
+          : linAlloc(block.bytes, align);
+        const bytes = globalThis.__rt.U8;
+        for (let i = 0; i < block.bytes; i++) {
+          const v = p.buf[i];
+          if (typeof v === "number") bytes[addr + i] = v & 0xff;
+        }
+        block.linear = addr;
+        block.fresh = false;
+        return (addr + (p.off | 0)) >>> 0;
+      }
     }
     return handleOf(p);
   };
 
+  const slice = (data, meta) => {
+    if (typeof data === "number") {
+      return { buf: globalThis.__rt.U8, off: data >>> 0, len: meta };
+    }
+    return { buf: data.buf, off: data.off, len: meta };
+  };
+
   const rt = globalThis.__rt;
+  rt.slice = slice;
   rt.sp = HEAP_BASE;
   rt.lin_init = init;
   rt.lin_alloc = linAlloc;

@@ -26,10 +26,38 @@ pub(super) fn lower_rvalue(cx: &LowerCx<'_>, rv: &IrRvalue) -> (Vec<Stmt>, Expr)
             let Some(info) = cx.types.get(*ty) else { return (pre, jsast::num(0)) };
             let expr = match resolved {
                 ResolvedPlace::Linear { addr, .. } => load_discriminant(info, addr),
+                ResolvedPlace::DualScalarPtr { .. } => jsast::num(0),
                 ResolvedPlace::JsVar { expr, .. } => match &info.kind {
-                    TypeKind::Enum { js_repr: EnumJsRepr::Number, .. }
-                    | TypeKind::Enum { js_repr: EnumJsRepr::Tag { fieldless: true }, .. } => expr,
-                    TypeKind::Enum { .. } => jsast::member(expr, "TAG"),
+                    TypeKind::Enum { js_repr: EnumJsRepr::Number, .. } => expr,
+                    TypeKind::Enum { js_repr: EnumJsRepr::Tag { fieldless }, byte_layout, variants } => {
+                        let tag_expr = if *fieldless { expr } else { jsast::member(expr, "TAG") };
+                        let entries: Vec<(String, Expr)> = variants
+                            .iter()
+                            .enumerate()
+                            .map(|(v_idx, v)| {
+                                let discr = match byte_layout {
+                                    crate::ir::types::EnumByteLayout::Direct {
+                                        discriminants,
+                                        ..
+                                    } => {
+                                        discriminants
+                                            .iter()
+                                            .find(|(i, _)| *i == v_idx as u32)
+                                            .map(|(_, d)| *d)
+                                            .unwrap_or(v_idx as u128)
+                                    }
+                                    _ => v_idx as u128,
+                                };
+                                let lit = if discr > u32::MAX as u128 {
+                                    jsast::bigint(discr)
+                                } else {
+                                    jsast::num(discr as f64)
+                                };
+                                (v.name.clone(), lit)
+                            })
+                            .collect();
+                        jsast::index(jsast::object(entries), tag_expr)
+                    }
                     _ => jsast::num(0),
                 },
             };
@@ -196,6 +224,30 @@ fn lower_aggregate(
             let mut it = vals.into_iter();
             let ptr = it.next().unwrap_or_else(jsast::undefined);
             let meta = it.next().unwrap_or_else(jsast::undefined);
+            if let Some(pointee) = ptr_pointee(cx.types, ty)
+                && let Some(TypeKind::Slice(elem)) = cx.types.get(pointee).map(|i| &i.kind)
+            {
+                if cx.byte_set.contains(*elem) {
+                    return (
+                        pre,
+                        jsast::object_of(vec![
+                            ("buf", jsast::member(jsast::id("__rt"), "U8")),
+                            ("off", ptr),
+                            ("len", meta),
+                        ]),
+                    );
+                }
+                let (bind, p_id) = cx.temp(ptr);
+                pre.push(bind);
+                return (
+                    pre,
+                    jsast::object_of(vec![
+                        ("buf", jsast::member(p_id.clone(), "buf")),
+                        ("off", jsast::member(p_id, "off")),
+                        ("len", meta),
+                    ]),
+                );
+            }
             jsast::object_of(vec![("ptr", ptr), ("meta", meta)])
         }
         IrAggregateKind::Struct => {
@@ -252,6 +304,31 @@ fn lower_cast(
         IrCastKind::PtrToPtr | IrCastKind::MutToConstPointer | IrCastKind::FnPtrToPtr => {
             let from_p = ptr_pointee(cx.types, from_ty);
             let to_p = ptr_pointee(cx.types, to_ty);
+            if to_p.is_some_and(|p| matches!(cx.types.get(p).map(|i| &i.kind), Some(TypeKind::Str))) {
+                let (bind, s) = cx.temp(val);
+                return (
+                    vec![bind],
+                    jsast::rt_call(
+                        "bytes_str",
+                        vec![
+                            jsast::member(s.clone(), "buf"),
+                            jsast::member(s.clone(), "off"),
+                            jsast::member(s, "len"),
+                        ],
+                    ),
+                );
+            }
+            // Wide-to-thin pointer cast (`*const [T] as *const T`, `*const dyn Tr as *const ()`):
+            // extract the thin data pointer before any representation conversion.
+            let val = if cx.type_size(from_ty) == 8 && cx.type_size(to_ty) == 4 {
+                match from_p.and_then(|p| cx.types.get(p)).map(|i| &i.kind) {
+                    Some(TypeKind::Slice(_)) => jsast::member(val, "off"),
+                    Some(TypeKind::DynTrait) => jsast::member(val, "ptr"),
+                    _ => val,
+                }
+            } else {
+                val
+            };
             match (from_p, to_p) {
                 (Some(fp), Some(tp)) if cx.byte_set.contains(fp) && cx.byte_set.contains(tp) => {
                     (Vec::new(), val)
@@ -261,7 +338,11 @@ fn lower_cast(
                     (Vec::new(), jsast::rt_call("to_linear", vec![val, jsast::num(align as f64)]))
                 }
                 (Some(fp), Some(tp)) if cx.byte_set.contains(fp) && !cx.byte_set.contains(tp) => {
-                    (Vec::new(), jsast::rt_call("from_handle", vec![val]))
+                    if matches!(cx.types.get(tp).map(|i| &i.kind), Some(TypeKind::Scalar(_))) {
+                        (Vec::new(), val)
+                    } else {
+                        (Vec::new(), jsast::rt_call("from_handle", vec![val]))
+                    }
                 }
                 _ => (Vec::new(), val),
             }
@@ -288,6 +369,28 @@ fn lower_cast(
         IrCastKind::Unsize { vtable } => {
             if let Some(vt) = vtable {
                 (Vec::new(), jsast::object_of(vec![("ptr", val), ("meta", jsast::id(vt.as_str()))]))
+            } else if let Some(from_p) = ptr_pointee(cx.types, from_ty)
+                && let Some(TypeKind::Array { elem, len }) = cx.types.get(from_p).map(|i| &i.kind)
+            {
+                if cx.byte_set.contains(from_p) && cx.type_size(*elem) == 1 {
+                    (
+                        Vec::new(),
+                        jsast::object_of(vec![
+                            ("buf", jsast::member(jsast::id("__rt"), "U8")),
+                            ("off", val),
+                            ("len", jsast::num(*len as f64)),
+                        ]),
+                    )
+                } else {
+                    (
+                        Vec::new(),
+                        jsast::object_of(vec![
+                            ("buf", val),
+                            ("off", jsast::num(0)),
+                            ("len", jsast::num(*len as f64)),
+                        ]),
+                    )
+                }
             } else {
                 (Vec::new(), val)
             }
@@ -305,6 +408,38 @@ pub(super) fn lower_transmute(
 ) -> (Vec<Stmt>, Expr) {
     if from_ty == to_ty {
         return (Vec::new(), val);
+    }
+    if ptr_pointee(cx.types, to_ty)
+        .is_some_and(|p| matches!(cx.types.get(p).map(|i| &i.kind), Some(TypeKind::Str)))
+    {
+        let (bind, s) = cx.temp(val);
+        return (
+            vec![bind],
+            jsast::rt_call(
+                "bytes_str",
+                vec![
+                    jsast::member(s.clone(), "buf"),
+                    jsast::member(s.clone(), "off"),
+                    jsast::member(s, "len"),
+                ],
+            ),
+        );
+    }
+    if cx.type_size(from_ty) == 4
+        && cx.type_size(to_ty) == 4
+        && let (Some(fp), Some(tp)) =
+            (ptr_pointee(cx.types, from_ty), ptr_pointee(cx.types, to_ty))
+    {
+        if !cx.byte_set.contains(fp) && cx.byte_set.contains(tp) {
+            let align = cx.type_align(tp);
+            return (
+                Vec::new(),
+                jsast::rt_call("to_linear", vec![val, jsast::num(align as f64)]),
+            );
+        }
+        if cx.byte_set.contains(fp) && cx.byte_set.contains(tp) {
+            return (Vec::new(), jsast::binary(BinOp::UShr, val, jsast::num(0)));
+        }
     }
     let from_agg = is_linear_aggregate(cx.types, cx.byte_set, from_ty);
     let to_agg = is_linear_aggregate(cx.types, cx.byte_set, to_ty);
@@ -396,6 +531,25 @@ fn lower_binop(
         IrBinOp::Le => jsast::binary(BinOp::Le, l, r),
         IrBinOp::Gt => jsast::binary(BinOp::Gt, l, r),
         IrBinOp::Ge => jsast::binary(BinOp::Ge, l, r),
-        _ => cx.zombie(format!("unsupported binop `{op:?}` in hybrid lowerer")),
+        IrBinOp::Cmp => jsast::cond(
+            jsast::binary(BinOp::Lt, l.clone(), r.clone()),
+            jsast::num(-1),
+            jsast::cond(jsast::binary(BinOp::Gt, l, r), jsast::num(1), jsast::num(0)),
+        ),
+        IrBinOp::AddWithOverflow | IrBinOp::SubWithOverflow | IrBinOp::MulWithOverflow => {
+            let raw_op = match op {
+                IrBinOp::AddWithOverflow => BinOp::Add,
+                IrBinOp::SubWithOverflow => BinOp::Sub,
+                _ => BinOp::Mul,
+            };
+            let exact = jsast::binary(raw_op, l, r);
+            let w = jsast::id("$w");
+            let wrapped = mask_int(cx.types, lhs_ty, w.clone());
+            let overflow = jsast::binary(BinOp::StrictNe, wrapped.clone(), w);
+            jsast::call(
+                jsast::arrow(vec!["$w".to_owned()], jsast::array(vec![wrapped, overflow])),
+                vec![exact],
+            )
+        }
     }
 }

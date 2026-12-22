@@ -133,6 +133,24 @@ globalThis.__rt.unscale = (p, size, mk) => {
   }
   const block = globalThis.__rt._heap_block(p.buf);
   if (block !== undefined) return globalThis.__rt._retype(p, block, size, mk);
+  // An uninitialized stack byte array (e.g. `AlignedStorage`'s `[MaybeUninit<u8>; N]` in
+  // `core::slice::sort::stable`) has never been registered in `_blocks` and holds only
+  // `undefined` holes. Retype it once in place just like a fresh heap block.
+  if (Array.isArray(p.buf) && p.off === 0 && p.buf.length >= size) {
+    let unwritten = true;
+    for (let i = 0; i < p.buf.length; i++) {
+      if (p.buf[i] !== undefined) {
+        unwritten = false;
+        break;
+      }
+    }
+    if (unwritten) {
+      const bytes = p.buf.length;
+      p.buf.length = Math.floor(bytes / size);
+      globalThis.__rt._blocks.set(p.buf, { bytes, es: size, fresh: false, zeroed: false });
+      return { buf: p.buf, off: 0 };
+    }
+  }
   throw new Error(
     "rustc_codegen_js: this pointer is not a byte view of " + size +
       "-byte elements, so it cannot be cast back to one",

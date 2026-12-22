@@ -17,6 +17,17 @@ use rustc_middle::ty::{self, ScalarInt, Ty, TyCtxt};
 
 use crate::value::typing_env;
 
+/// Whether every byte in `offset..offset + size` is uninitialized in `alloc`.
+pub(crate) fn is_uninit(alloc: &Allocation, offset: Size, size: Size) -> bool {
+    let start = offset.bytes();
+    let end = start.saturating_add(size.bytes());
+    if size == Size::ZERO || end > alloc.len() as u64 {
+        return false;
+    }
+    let mask = alloc.init_mask();
+    (start..end).all(|byte| !mask.get(Size::from_bytes(byte)))
+}
+
 /// Reads `size` bytes at `offset` as an integer of that width.
 pub(crate) fn read_scalar(
     tcx: TyCtxt<'_>,

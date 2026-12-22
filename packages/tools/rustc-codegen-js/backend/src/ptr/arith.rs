@@ -45,14 +45,15 @@ pub(crate) fn add<'tcx>(
     if size == Some(0) {
         return pointer;
     }
-    let off = jsast::binary(JsBinOp::Add, slot_off(pointer.clone()), count);
     match size {
-        Some(1) => jsast::object_of(vec![
-            (BUF, slot_buf(pointer.clone())),
-            (OFF, off),
-            (SCALE, slot_scale(pointer)),
-        ]),
-        _ => slot(slot_buf(pointer), off),
+        // Under the hybrid memory model, `*mut u8` / `*const u8` (1-byte pointees) cross
+        // between Object-model `core`/`alloc` helpers and linear memory addresses (numbers).
+        // `__rt.offset` handles both numbers and `{ buf, off, sc }` slots.
+        Some(1) => jsast::rt_call("offset", vec![pointer, count, jsast::num(1)]),
+        _ => {
+            let off = jsast::binary(JsBinOp::Add, slot_off(pointer.clone()), count);
+            slot(slot_buf(pointer), off)
+        }
     }
 }
 
@@ -102,17 +103,11 @@ pub(crate) fn offset_from<'tcx>(
     lhs: Expr,
     rhs: Expr,
 ) -> Expr {
-    if size_of(fx.tcx, pointee) == Some(0) {
+    let size = size_of(fx.tcx, pointee);
+    if size == Some(0) {
         return jsast::binary(JsBinOp::Sub, lhs, rhs);
     }
-    // An **aggregate** pointee goes through the helper, because one of the two records may not
-    // know where it is. A reference to an aggregate is the object itself, so a raw pointer taken
-    // from one that arrived as a value — a function parameter, the result of a call — is
-    // `__rt.box`, a buffer of one, and subtracting its offset from a buffer offset answers
-    // nonsense. `core`'s `choose_pivot` is written exactly that way: `median3` *returns* one of
-    // three `&T`s and the caller asks which index it was, so every sort of a struct depends on it.
-    // The helper finds the object in the buffer the other pointer names.
-    if is_indirect(fx.tcx, pointee) {
+    if size == Some(1) || is_indirect(fx.tcx, pointee) {
         return jsast::rt_call("offset_from", vec![lhs, rhs]);
     }
     jsast::binary(JsBinOp::Sub, slot_off(lhs), slot_off(rhs))

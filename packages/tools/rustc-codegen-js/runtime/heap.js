@@ -217,7 +217,11 @@ globalThis.__rt.alloc_zeroed = (size, align) =>
 globalThis.__rt.dealloc = (p, size, align) => {
   if (typeof p === "number") return globalThis.__rt.lin_dealloc(p, size, align);
   const buf = p === null || typeof p !== "object" ? null : p.buf;
-  if (buf === null || !globalThis.__rt._blocks.has(buf)) {
+  if (buf !== null && buf === globalThis.__rt.U8) {
+    return globalThis.__rt.lin_dealloc(p.off, size, align);
+  }
+  const block = buf === null ? undefined : globalThis.__rt._blocks.get(buf);
+  if (block === undefined) {
     throw new Error(
       "rustc_codegen_js: this pointer does not name a live heap block, so it " +
         "cannot be deallocated",
@@ -226,6 +230,9 @@ globalThis.__rt.dealloc = (p, size, align) => {
   globalThis.__rt._blocks.delete(buf);
   globalThis.__rt._freed.add(buf);
   buf.length = 0;
+  if (block.linear !== undefined) {
+    globalThis.__rt.lin_dealloc(block.linear, size, align);
+  }
 };
 
 // realloc(ptr, size, align, new_size): `__rust_realloc`, in place.
@@ -238,12 +245,20 @@ globalThis.__rt.dealloc = (p, size, align) => {
 globalThis.__rt.realloc = (p, size, align, new_size) => {
   if (typeof p === "number") return globalThis.__rt.lin_realloc(p, size, align, new_size);
   const buf = p === null || typeof p !== "object" ? null : p.buf;
+  if (buf !== null && buf === globalThis.__rt.U8) {
+    return globalThis.__rt.lin_realloc(p.off, size, align, new_size);
+  }
   const block = buf === null ? undefined : globalThis.__rt._heap_block(buf);
   if (block === undefined) {
     throw new Error(
       "rustc_codegen_js: this pointer does not name a live heap block, so it " +
         "cannot be reallocated",
     );
+  }
+  if (block.linear !== undefined) {
+    globalThis.__rt._blocks.delete(buf);
+    buf.length = 0;
+    return globalThis.__rt.lin_realloc(block.linear, size, align, new_size);
   }
   if (new_size % block.es !== 0) {
     throw new Error(

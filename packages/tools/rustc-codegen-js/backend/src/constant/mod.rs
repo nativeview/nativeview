@@ -206,6 +206,15 @@ fn read_alloc<'tcx>(
         read_alloc(cgu, log, alloc, offset + layout.fields.offset(index), field_ty, span)
     };
 
+    // An uninitialized union constant (`const { MaybeUninit::uninit() }`) has all bytes marked
+    // uninit in the allocation's init mask. Emit the same uninitialized JS value that
+    // `Rvalue::Aggregate(Adt)` produces at runtime instead of reading backing zero bytes as `0`.
+    if matches!(ty.kind(), ty::Adt(def, _) if def.is_union())
+        && raw::is_uninit(alloc, offset, layout.size)
+    {
+        return crate::rvalue::uninit(tcx, ty);
+    }
+
     // A transparent wrapper *is* its one non-1-ZST field (`value/`), so its bytes are that
     // field's bytes and its value is that field's value: a `NonNull<u8>` in a constant reads as
     // the pointer inside it, and a `MaybeUninit<u8>` as the byte. This arm comes first because it

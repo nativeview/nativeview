@@ -74,8 +74,6 @@ pub(crate) use text::*;
 pub(crate) const BUF: &str = "buf";
 /// The offset half of a slot, counted in units of the pointee type.
 pub(crate) const OFF: &str = "off";
-/// The element size a scaled slot's byte offset is measured against.
-pub(crate) const SCALE: &str = "sc";
 /// The element count a window slot spans.
 pub(crate) const WINDOW: &str = "w";
 /// The length of a fat slice pointer.
@@ -120,11 +118,6 @@ pub(crate) fn slot_buf(pointer: Expr) -> Expr {
 /// `p.off`.
 pub(crate) fn slot_off(pointer: Expr) -> Expr {
     jsast::member(pointer, OFF)
-}
-
-/// `p.sc`, the element size a scaled slot's offset is measured against.
-pub(crate) fn slot_scale(pointer: Expr) -> Expr {
-    jsast::member(pointer, SCALE)
 }
 
 /// `p.len`, the length of a fat slice pointer.

@@ -4,6 +4,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `rustc_codegen_js` hybrid memory model & `Vec<String>` sort fixes
+
+- **Hybrid memory model (`packages/tools/rustc-codegen-js/`)**: added a whole-program, link-time hybrid memory model alongside the default Object model:
+  - Removed the unused Topcoat `view-abi` DOM-template lowering (`-3,126` lines).
+  - Added `runtime/linear.js` (lazy-init growable `ArrayBuffer`, `[0..4096)` guard page, 1 MiB linear stack `sp_alloc`/`sp_restore`, address-sorted coalescing free-list heap `lin_alloc`/`lin_alloc_zeroed`/`lin_realloc`/`lin_dealloc`/`lin_static`, bulk byte operations, 32-bit handle table `handle_of`/`from_handle` for Object-model references stored in linear memory, and `to_linear` / `slice` promotion across the JS/linear heap boundary) with Node unit tests (`runtime/linear.test.mjs`).
+  - Added canonical cross-crate `TypeTable` / `ByteSeed` extraction (`backend/src/ir/`), `TyCtxt`-free serializable function IR in `.rlib` footers (`FORMAT_VERSION = 9`), whole-program fixed-point type classification (`backend/src/classify.rs`), and the link-time hybrid lowerer (`backend/src/lower/{mod,mem,place,expr,call}.rs`). Types that are never observed as bytes stay JS objects; types touched by `transmute`, pointer reinterpretation, or punned multi-field unions lower to linear memory at link time.
+- **Resolved `Vec<String>::sort()` and `Vec<String>::sort_unstable()` defects**:
+  - Decoded uninitialized union constants (`const { MaybeUninit::uninit() }`) via `alloc.init_mask()` in `constant/mod.rs` + `constant/raw.rs` instead of reading backing zero bytes as `0`, and allowed `__rt.unscale` to re-key unwritten stack scratch arrays for driftsort (`31_vec_string_sort.rs`).
+  - Unwrapped array-backed `MaybeUninit<[T; N]>` pointers in `rvalue/mod.rs` (`AggregateKind::RawPtr` -> `__rt.unwindow_slice`) for ipnsort (`32_vec_string_sort_unstable.rs`).
+  - Un-pended both tests in `scripts/test.sh` (`PENDING=""`) and added `examples/no-core/18_hybrid_memory.rs` and `examples/core-tests/33_hybrid_alloc.rs`.
+
 ## Legacy `binding = "vtable"` & `<Pascal>HybridClient` removal (Phase 7)
 
 - **`nativeview-hybrid-spec` & `nativeview-codegen` (`031dc0de3f`, `67ca870976`)**: deleted `HybridBinding::Vtable`, `HybridModuleSpec::c_name`, `HybridViewSpec::binding`, `packages/core/hybrid-spec/src/rust_emit/vtable_emitter.rs`, and all legacy vtable / `<Pascal>HybridClient` emitters across all 5 foreign targets (C/C++, Swift, Kotlin/JNI, Dart, and TypeScript). Every `#[nv_hybrid_module]` now uses `binding = "direct"` and emits the unified `<Pascal>Client` (rejecting `binding = "vtable"` at parse time), while `#[nv_hybrid_view]` emits pure `<View>Props` and `<View><Event>Event` data types paired with `nv codegen export` `NvSurfaceApi` wrappers. Migrated remaining hybrid codegen fixtures (`realistic_hybrid`, `fixed_array`, `hybrid_rust`, `option2_schema`, and foreign wire suites) onto `binding = "direct"`, fixed `HybridType::Value` / Swift `Swift.min` / TS `Result<Scalar, String>` direct-emitter edge cases uncovered by migration, and deleted 13 redundant vtable-only fixture files.
