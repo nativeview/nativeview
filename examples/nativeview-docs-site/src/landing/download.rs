@@ -314,11 +314,11 @@ pub fn DownloadPage() -> impl View {
         .map(|&(key, caption, cmd)| cli_command_row(state, key, caption, cmd))
         .collect();
 
-    let grid_tracks = vec![GridTrack::Repeat(
+    let grid_tracks = vec![GridTrack::repeat(
         3,
         GridSingleTrack::MinMax(GridTrackUnit::Px(0.0), GridTrackUnit::Fr(1.0)),
     )];
-    let grid_tracks_md = vec![GridTrack::Repeat(
+    let grid_tracks_md = vec![GridTrack::repeat(
         2,
         GridSingleTrack::MinMax(GridTrackUnit::Px(0.0), GridTrackUnit::Fr(1.0)),
     )];
