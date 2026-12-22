@@ -59,6 +59,7 @@ public struct NvTypographySpec: Equatable, Sendable {
     public var align: NvTextAlign
     public var baseDirection: UInt8
     public var decoration: UInt32
+    public var decorationStyle: NvTextDecorationStyle
     public var whiteSpace: NvWhiteSpace
     public var wordBreak: NvWordBreak
     public var overflowWrap: NvOverflowWrap
@@ -79,6 +80,7 @@ public struct NvTypographySpec: Equatable, Sendable {
         align: NvTextAlign = .start,
         baseDirection: UInt8 = UInt8(NV_BASE_DIR_AUTO),
         decoration: UInt32 = 0,
+        decorationStyle: NvTextDecorationStyle = .solid,
         whiteSpace: NvWhiteSpace = .normal,
         wordBreak: NvWordBreak = .normal,
         overflowWrap: NvOverflowWrap = .normal,
@@ -97,6 +99,7 @@ public struct NvTypographySpec: Equatable, Sendable {
         self.align = align
         self.baseDirection = baseDirection
         self.decoration = decoration
+        self.decorationStyle = decorationStyle
         self.whiteSpace = whiteSpace
         self.wordBreak = wordBreak
         self.overflowWrap = overflowWrap
@@ -136,6 +139,7 @@ public struct NvTypographySpec: Equatable, Sendable {
             align: NvTextAlign(rawValue: UInt32(p.text_align)) ?? .start,
             baseDirection: p.base_direction,
             decoration: UInt32(run.text_decoration),
+            decorationStyle: NvTextDecorationStyle(rawValue: UInt32(run.text_decoration_style)) ?? .solid,
             whiteSpace: NvWhiteSpace(rawValue: UInt32(p.white_space)) ?? .normal,
             wordBreak: NvWordBreak(rawValue: UInt32(p.word_break)) ?? .normal,
             overflowWrap: NvOverflowWrap(rawValue: UInt32(p.overflow_wrap)) ?? .normal,
@@ -149,7 +153,7 @@ public struct NvTypographySpec: Equatable, Sendable {
         self.init(
             fontFamily: s.fontFamily, fontSize: s.fontSize, fontWeight: s.fontWeight, italic: s.italic,
             letterSpacing: s.letterSpacing, lineHeightUnit: s.lineHeight.unit, lineHeight: s.lineHeight.value,
-            maxLines: s.maxLines, align: s.align, decoration: s.decoration,
+            maxLines: s.maxLines, align: s.align, decoration: s.decoration, decorationStyle: s.decorationStyle,
             whiteSpace: s.whiteSpace, wordBreak: s.wordBreak, overflowWrap: s.overflowWrap,
             fontVariations: fontVariations, fontFeatures: fontFeatures
         )
@@ -186,6 +190,7 @@ public struct NvTypographySpec: Equatable, Sendable {
                     white_space: UInt8(clamping: whiteSpace.rawValue),
                     word_break: UInt8(clamping: wordBreak.rawValue),
                     overflow_wrap: UInt8(clamping: overflowWrap.rawValue),
+                    text_decoration_style: UInt8(clamping: decorationStyle.rawValue),
                     line_height: lineHeight,
                     max_lines: UInt32(clamping: max(0, maxLines)),
                     text_align: align.rawValue,

@@ -59,7 +59,8 @@ struct BoxVisual {
   [[nodiscard]] bool has_gradient_background() const noexcept {
     return background_fill.has_value() &&
            (background_fill->kind == host::BackgroundFill::Kind::Linear ||
-            background_fill->kind == host::BackgroundFill::Kind::Radial) &&
+            background_fill->kind == host::BackgroundFill::Kind::Radial ||
+            background_fill->kind == host::BackgroundFill::Kind::Conic) &&
            background_fill->stops.size() >= 2u;
   }
   [[nodiscard]] bool has_border() const noexcept { return border_width > 0.0 && border_color.alpha() > 0; }

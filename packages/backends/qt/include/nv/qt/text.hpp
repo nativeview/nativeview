@@ -31,6 +31,8 @@ struct QtTextStyle {
   host::TextWrap wrap = host::TextWrap::Word;
   int max_lines = 0;         // 0 = unlimited; overflow is elided with "…"
   qreal line_height = 0.0;   // line box height in px, 0 = the font's natural line height
+  uint8_t text_decoration = 0u;
+  uint8_t text_decoration_style = NV_TEXT_DECORATION_STYLE_SOLID;
 
   friend bool operator==(const QtTextStyle&, const QtTextStyle&) = default;
 };

@@ -456,9 +456,13 @@ class Painter {
     const std::span<const uint8_t> shape =
         n.has_border_shape() ? std::span<const uint8_t>(n.border_shape_bytes) : std::span<const uint8_t>{};
     if (n.background_gradient.has_value()) {
-      if (const auto brush = d2d_internal::gradient_brush(rt_, *n.background_gradient, r)) {
-        fill_brush(r, radius, continuous, shape, brush.Get());
-        return;
+      if (n.background_gradient->kind == host::BackgroundFill::Kind::Conic) {
+        if (ID2D1Geometry* g = !shape.empty() ? static_cast<ID2D1Geometry*>(build_box_shape_geometry(factory_, r, shape, 0.0f)) : box_geometry(r, radius, continuous)) {
+          { D2DGeometryClipGuard guard(rt_, g, to_d2d(r)); if (guard.active()) d2d_internal::fill_conic_wedges(rt_, factory_, brush_, *n.background_gradient, r); }
+          g->Release(); return;
+        }
+      } else if (const auto brush = d2d_internal::gradient_brush(rt_, *n.background_gradient, r)) {
+        fill_brush(r, radius, continuous, shape, brush.Get()); return;
       }
     }
     if (n.background_wide_color.has_value()) {
@@ -590,6 +594,7 @@ class Painter {
     if (!masked && shifted_.empty()) options = options | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
     draw_text_layout(rt_, layout, D2D1::Point2F(r.x, r.y), brush_, options, shifted_,
                      shifted_.empty() ? nullptr : cache_.solid_brush(root_rt_, 0u, 1.0f));
+    d2d_internal::draw_styled_text_decorations(rt_, factory_, brush_, layout, r, shown, style, runs);
   }
 
   /// A backdrop replay inside a backdrop replay is painted; one level deeper is not.

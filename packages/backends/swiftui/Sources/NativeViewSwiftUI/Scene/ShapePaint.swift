@@ -138,6 +138,24 @@ internal enum NvShapePaint {
                 )
                 let endRadius = max(0, CGFloat(radius) * max(rect.width, rect.height) * 0.5)
                 return .radialGradient(Gradient(stops: gradStops), center: center, startRadius: 0, endRadius: endRadius)
+            case let .conic(centerX, centerY, startAngleRad, stops):
+                guard !stops.isEmpty else { break }
+                let gradStops = stops.map { stop in
+                    Gradient.Stop(
+                        color: NvSceneRenderer.color(NvColor(stop.color)) ?? .clear,
+                        location: CGFloat(min(max(stop.offset, 0), 1))
+                    )
+                }
+                let center = CGPoint(
+                    x: rect.minX + CGFloat(centerX) * rect.width,
+                    y: rect.minY + CGFloat(centerY) * rect.height
+                )
+                // SwiftUI conicGradient angle 0° is 3 o'clock clockwise; CSS 0° is 12 o'clock clockwise.
+                return .conicGradient(
+                    Gradient(stops: gradStops),
+                    center: center,
+                    angle: Angle(radians: Double(startAngleRad)) - .degrees(90)
+                )
             }
         }
         return NvSceneRenderer.color(t.background(i)).map { .color($0) }

@@ -71,18 +71,46 @@ public extension NvTypographyEngine {
                 cg.saveGState()
                 cg.setStrokeColor(cgCol)
                 cg.setLineWidth(thickness)
-                if strokeLineThrough {
-                    let y = originY + xHeight * 0.45
-                    cg.move(to: CGPoint(x: originX, y: y))
-                    cg.addLine(to: CGPoint(x: originX + lineWidth, y: y))
-                    cg.strokePath()
+                let strokeStyled: (CGFloat) -> Void = { y in
+                    switch spec.decorationStyle {
+                    case .double:
+                        let gap = max(1.5, thickness * 1.5)
+                        cg.move(to: CGPoint(x: originX, y: y - gap * 0.5))
+                        cg.addLine(to: CGPoint(x: originX + lineWidth, y: y - gap * 0.5))
+                        cg.move(to: CGPoint(x: originX, y: y + gap * 0.5))
+                        cg.addLine(to: CGPoint(x: originX + lineWidth, y: y + gap * 0.5))
+                        cg.strokePath()
+                    case .dotted:
+                        cg.setLineDash(phase: 0, lengths: [thickness, thickness * 1.5])
+                        cg.move(to: CGPoint(x: originX, y: y))
+                        cg.addLine(to: CGPoint(x: originX + lineWidth, y: y))
+                        cg.strokePath()
+                    case .dashed:
+                        cg.setLineDash(phase: 0, lengths: [thickness * 4, thickness * 2])
+                        cg.move(to: CGPoint(x: originX, y: y))
+                        cg.addLine(to: CGPoint(x: originX + lineWidth, y: y))
+                        cg.strokePath()
+                    case .wavy:
+                        let amp = max(1.5, thickness * 1.25), halfWave = max(3.0, thickness * 2.5)
+                        var x = originX
+                        var sign: CGFloat = 1
+                        cg.move(to: CGPoint(x: x, y: y))
+                        while x < originX + lineWidth {
+                            let next = min(x + halfWave, originX + lineWidth)
+                            let mid = (x + next) * 0.5
+                            cg.addQuadCurve(to: CGPoint(x: next, y: y), control: CGPoint(x: mid, y: y + sign * amp))
+                            x = next
+                            sign = -sign
+                        }
+                        cg.strokePath()
+                    case .solid:
+                        cg.move(to: CGPoint(x: originX, y: y))
+                        cg.addLine(to: CGPoint(x: originX + lineWidth, y: y))
+                        cg.strokePath()
+                    }
                 }
-                if strokeOverline {
-                    let y = min(rect.height - thickness * 0.5, originY + ascent - thickness * 0.5)
-                    cg.move(to: CGPoint(x: originX, y: y))
-                    cg.addLine(to: CGPoint(x: originX + lineWidth, y: y))
-                    cg.strokePath()
-                }
+                if strokeLineThrough { strokeStyled(originY + xHeight * 0.45) }
+                if strokeOverline { strokeStyled(min(rect.height - thickness * 0.5, originY + ascent - thickness * 0.5)) }
                 cg.restoreGState()
             }
         }

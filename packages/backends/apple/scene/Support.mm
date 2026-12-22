@@ -71,8 +71,8 @@ NvAppleTextSpec to_core_spec(const TextSpec &s, NvAppleFontSettings settings) no
   return NvAppleTextSpec{
       s.font_family.data(), s.font_family.size(), s.font_size, s.letter_spacing,
       s.font_weight, s.italic, s.line_height_unit, NV_BASE_DIR_AUTO, s.white_space,
-      s.word_break, s.overflow_wrap, s.line_height, s.max_lines, s.text_align, s.text_decoration,
-      settings, 0.0,
+      s.word_break, s.overflow_wrap, s.text_decoration_style, s.line_height, s.max_lines,
+      s.text_align, s.text_decoration, settings, 0.0,
   };
 }
 
@@ -128,8 +128,8 @@ NvPlatformFont *platform_font(float size, uint16_t weight, bool italic, std::str
 
 TextSpec text_spec_from_style(const NodeStyle &s) noexcept {
   return TextSpec{s.font_family, s.font_size, s.font_weight, s.italic, s.letter_spacing, s.line_height_unit,
-                  s.line_height, s.max_lines, s.text_align, s.text_decoration, s.white_space, s.word_break,
-                  s.overflow_wrap, s.text_rgba, s.font_variations, s.font_features};
+                  s.line_height, s.max_lines, s.text_align, s.text_decoration, s.text_decoration_style,
+                  s.white_space, s.word_break, s.overflow_wrap, s.text_rgba, s.font_variations, s.font_features};
 }
 
 NSLineBreakMode line_break_mode_for(const TextSpec &spec, bool for_min_content) noexcept {

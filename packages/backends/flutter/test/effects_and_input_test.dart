@@ -262,6 +262,38 @@ void main() {
       expect(pixelAt(px, 100, 20, 80), _green, reason: 'corrupt fill payload falls back to Visual.background');
     });
 
+    test('conic gradient starts at 12 o clock and sweeps clockwise', () async {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      _fill(b, root, packRgba(255, 255, 255));
+      b.bits(visualShape, root, VisualTable.backgroundFill, 23);
+
+      final payloads = <int, (Key64, Uint8List)>{
+        23: (
+          VisualTable.backgroundFillResourceKind,
+          encodeConicBackgroundFill(0.5, 0.5, 0.0, <(double, int)>[
+            (0.0, packRgba(255, 0, 0)),
+            (0.25, packRgba(255, 0, 0)),
+            (0.25, packRgba(0, 255, 0)),
+            (0.50, packRgba(0, 255, 0)),
+            (0.50, packRgba(0, 0, 255)),
+            (0.75, packRgba(0, 0, 255)),
+            (0.75, packRgba(255, 255, 0)),
+            (1.0, packRgba(255, 255, 0)),
+          ]),
+        ),
+      };
+      final px = await _paint(b, payloads: payloads);
+      final q1 = pixelAt(px, 100, 75, 25); // top-right (0..90 deg) -> red
+      final q2 = pixelAt(px, 100, 75, 75); // bottom-right (90..180 deg) -> green
+      final q3 = pixelAt(px, 100, 25, 75); // bottom-left (180..270 deg) -> blue
+      final q4 = pixelAt(px, 100, 25, 25); // top-left (270..360 deg) -> yellow
+      expect(q1.$1 > 240 && q1.$2 < 15 && q1.$3 < 15, isTrue, reason: 'top-right is red ($q1)');
+      expect(q2.$2 > 240 && q2.$1 < 15 && q2.$3 < 15, isTrue, reason: 'bottom-right is green ($q2)');
+      expect(q3.$3 > 240 && q3.$1 < 15 && q3.$2 < 15, isTrue, reason: 'bottom-left is blue ($q3)');
+      expect(q4.$1 > 240 && q4.$2 > 240 && q4.$3 < 15, isTrue, reason: 'top-left is yellow ($q4)');
+    });
+
     test('wide-gamut Display P3 solid background fill converts primaries vs sRGB', () async {
       final b = SceneBuilder();
       final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
@@ -339,6 +371,32 @@ void main() {
 
       // Singular transform never hits.
       expect(tree.deepestAt(const Offset(80, 80), (i) => i == singular), isNull);
+    });
+
+    test('skewX paints sheared pixels and deepestAt hit-tests match', () async {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final skewed = b.node(const Rect.fromLTWH(30, 30, 40, 40), parent: root);
+      _fill(b, root, packRgba(255, 255, 255));
+      _fill(b, skewed, packRgba(255, 0, 0));
+      b
+        ..f32(transformShape, skewed, TransformTable.skewX, 45)
+        ..f32(transformShape, skewed, TransformTable.originX, 0.5)
+        ..f32(transformShape, skewed, TransformTable.originY, 0.5);
+
+      final tree = b.tree();
+      final px = await _paint(b);
+      // At y=68 (dy=+18 from center 50), skewX(45°) shifts x by +18 -> [48..88], so (78, 68) is red and (34, 68) is white.
+      expect(pixelAt(px, 100, 78, 68), _red, reason: 'skewX(45°) shifts bottom edge right to x=78');
+      expect(pixelAt(px, 100, 34, 68), _white, reason: 'skewX(45°) vacates bottom-left (34, 68)');
+      expect(tree.deepestAt(const Offset(78, 68), (i) => i == skewed), skewed,
+          reason: 'hit test matches skewed bottom-right');
+      expect(tree.deepestAt(const Offset(34, 68), (i) => i == skewed), isNull,
+          reason: 'hit test misses vacated bottom-left');
+      expect(nvTextDecorationStyle(NvTextDecorationStyle.double), TextDecorationStyle.double);
+      expect(nvTextDecorationStyle(NvTextDecorationStyle.dotted), TextDecorationStyle.dotted);
+      expect(nvTextDecorationStyle(NvTextDecorationStyle.dashed), TextDecorationStyle.dashed);
+      expect(nvTextDecorationStyle(NvTextDecorationStyle.wavy), TextDecorationStyle.wavy);
     });
   });
 

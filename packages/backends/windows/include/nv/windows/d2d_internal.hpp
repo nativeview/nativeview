@@ -2,11 +2,13 @@
 #pragma once
 
 #include <nv/host/box_shape.hpp>
+#include <nv/host/utf16.hpp>
 #include <nv/windows/host_window.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace nv::win::d2d_internal {
@@ -30,6 +32,140 @@ namespace nv::win::d2d_internal {
   }
   const auto srgb = host::wide_color_to_srgb_gamut_mapped(c);
   return D2D1::ColorF(srgb[0], srgb[1], srgb[2], srgb[3] * alpha);
+}
+
+/// Evaluates CSS conic stops at normalized angle fraction `t` in `[0, 1]`.
+[[nodiscard]] inline D2D1_COLOR_F sample_conic_stop(const host::BackgroundFill& f, float t) noexcept {
+  if (f.stops.empty()) return D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
+  if (t <= f.stops.front().offset) return to_d2d(f.stops.front().color);
+  if (t >= f.stops.back().offset) return to_d2d(f.stops.back().color);
+  for (size_t i = 1u; i < f.stops.size(); ++i) {
+    const auto& a = f.stops[i - 1u];
+    const auto& b = f.stops[i];
+    if (t <= b.offset) {
+      const float span = b.offset - a.offset;
+      const float u = span > 1e-6f ? std::clamp((t - a.offset) / span, 0.0f, 1.0f) : 1.0f;
+      const D2D1_COLOR_F ca = to_d2d(a.color), cb = to_d2d(b.color);
+      return D2D1::ColorF(ca.r + (cb.r - ca.r) * u, ca.g + (cb.g - ca.g) * u,
+                          ca.b + (cb.b - ca.b) * u, ca.a + (cb.a - ca.a) * u);
+    }
+  }
+  return to_d2d(f.stops.back().color);
+}
+
+/// Paints a CSS `conic-gradient` as a 72-wedge fan clipped to the active target clip / geometry.
+inline void fill_conic_wedges(ID2D1RenderTarget* rt, ID2D1Factory* factory, ID2D1SolidColorBrush* brush,
+                              const host::BackgroundFill& f, const Rect& r) {
+  if (rt == nullptr || factory == nullptr || brush == nullptr || f.stops.size() < 2u) return;
+  constexpr int kWedges = 72;
+  constexpr float kPi = 3.14159265358979323846f;
+  const float cx = r.x + f.center_x * r.width, cy = r.y + f.center_y * r.height;
+  const float rx = std::max(cx - r.x, r.right() - cx), ry = std::max(cy - r.y, r.bottom() - cy);
+  const float rad = std::hypot(rx, ry) + 2.0f;
+  const float base = f.start_angle_rad - 0.5f * kPi;
+  const float step = (2.0f * kPi) / static_cast<float>(kWedges);
+  for (int i = 0; i < kWedges; ++i) {
+    const float a0 = base + static_cast<float>(i) * step;
+    const float a1 = base + static_cast<float>(i + 1) * step + 0.004f;
+    Microsoft::WRL::ComPtr<ID2D1PathGeometry> wedge;
+    if (FAILED(factory->CreatePathGeometry(&wedge))) continue;
+    Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+    if (FAILED(wedge->Open(&sink))) continue;
+    sink->BeginFigure(D2D1::Point2F(cx, cy), D2D1_FIGURE_BEGIN_FILLED);
+    sink->AddLine(D2D1::Point2F(cx + rad * std::cos(a0), cy + rad * std::sin(a0)));
+    sink->AddLine(D2D1::Point2F(cx + rad * std::cos(a1), cy + rad * std::sin(a1)));
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    if (SUCCEEDED(sink->Close())) {
+      brush->SetColor(sample_conic_stop(f, (static_cast<float>(i) + 0.5f) / static_cast<float>(kWedges)));
+      rt->FillGeometry(wedge.Get(), brush);
+    }
+  }
+}
+
+/// Strokes one decorated text rule (`DOUBLE`/`DOTTED`/`DASHED`/`WAVY`/`SOLID`) between `x0..x1` at `y`.
+inline void stroke_text_decoration_rule(ID2D1RenderTarget* rt, ID2D1Factory* factory, ID2D1SolidColorBrush* brush,
+                                        float x0, float x1, float y, uint8_t style, float thick) {
+  if (x1 <= x0) return;
+  if (style == NV_TEXT_DECORATION_STYLE_DOUBLE) {
+    const float off = std::max(1.5f, thick * 1.4f) * 0.5f;
+    rt->DrawLine(D2D1::Point2F(x0, y - off), D2D1::Point2F(x1, y - off), brush, thick);
+    rt->DrawLine(D2D1::Point2F(x0, y + off), D2D1::Point2F(x1, y + off), brush, thick);
+    return;
+  }
+  if (style == NV_TEXT_DECORATION_STYLE_DOTTED || style == NV_TEXT_DECORATION_STYLE_DASHED) {
+    Microsoft::WRL::ComPtr<ID2D1StrokeStyle> ss;
+    const D2D1_DASH_STYLE ds = style == NV_TEXT_DECORATION_STYLE_DOTTED ? D2D1_DASH_STYLE_DOT : D2D1_DASH_STYLE_DASH;
+    if (SUCCEEDED(factory->CreateStrokeStyle(
+            D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND,
+                                        D2D1_LINE_JOIN_MITER, 10.0f, ds, 0.0f),
+            nullptr, 0u, &ss))) {
+      rt->DrawLine(D2D1::Point2F(x0, y), D2D1::Point2F(x1, y), brush, thick, ss.Get());
+      return;
+    }
+  }
+  if (style == NV_TEXT_DECORATION_STYLE_WAVY) {
+    Microsoft::WRL::ComPtr<ID2D1PathGeometry> wave;
+    Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+    if (SUCCEEDED(factory->CreatePathGeometry(&wave)) && SUCCEEDED(wave->Open(&sink))) {
+      const float amp = std::max(1.5f, thick * 1.25f), half = std::max(3.0f, thick * 2.5f);
+      sink->BeginFigure(D2D1::Point2F(x0, y), D2D1_FIGURE_BEGIN_HOLLOW);
+      float x = x0, sign = 1.0f;
+      while (x < x1) {
+        const float next = std::min(x + half, x1);
+        sink->AddQuadraticBezier(D2D1::QuadraticBezierSegment(D2D1::Point2F((x + next) * 0.5f, y + sign * amp),
+                                                              D2D1::Point2F(next, y)));
+        x = next;
+        sign = -sign;
+      }
+      sink->EndFigure(D2D1_FIGURE_END_OPEN);
+      if (SUCCEEDED(sink->Close())) { rt->DrawGeometry(wave.Get(), brush, thick); return; }
+    }
+  }
+  rt->DrawLine(D2D1::Point2F(x0, y), D2D1::Point2F(x1, y), brush, thick);
+}
+
+/// Paints non-solid (`DOUBLE`/`DOTTED`/`DASHED`/`WAVY`) and `OVERLINE` decorations for `layout`.
+inline void draw_styled_text_decorations(ID2D1RenderTarget* rt, ID2D1Factory* factory, ID2D1SolidColorBrush* brush,
+                                         IDWriteTextLayout* layout, const Rect& r, std::string_view shown,
+                                         const TextPaint& style, std::span<const WinTextRun> runs) {
+  auto paint_range = [&](UINT32 pos, UINT32 len, uint8_t deco, uint8_t dstyle, uint32_t rgba, float fs) {
+    const bool solid = dstyle == NV_TEXT_DECORATION_STYLE_SOLID;
+    if (deco == 0u || (solid && (deco & NV_TEXT_DECORATION_OVERLINE) == 0u) || (rgba >> 24u) == 0u || len == 0u) return;
+    UINT32 count = 0u;
+    const HRESULT probe = layout->HitTestTextRange(pos, len, r.x, r.y, nullptr, 0u, &count);
+    if (!(probe == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) || SUCCEEDED(probe)) || count == 0u) return;
+    std::vector<DWRITE_HIT_TEST_METRICS> hm(count);
+    if (FAILED(layout->HitTestTextRange(pos, len, r.x, r.y, hm.data(), count, &count))) return;
+    brush->SetColor(to_d2d(rgba));
+    const float thick = std::max(1.0f, fs / 14.0f);
+    for (UINT32 i = 0u; i < count; ++i) {
+      const auto& m = hm[i];
+      if (!(m.width > 0.0f && m.height > 0.0f)) continue;
+      if (!solid && (deco & NV_TEXT_DECORATION_UNDERLINE) != 0u) {
+        stroke_text_decoration_rule(rt, factory, brush, m.left, m.left + m.width, m.top + m.height - thick, dstyle, thick);
+      }
+      if ((deco & NV_TEXT_DECORATION_OVERLINE) != 0u) {
+        stroke_text_decoration_rule(rt, factory, brush, m.left, m.left + m.width, m.top + thick * 0.8f, dstyle, thick);
+      }
+      if (!solid && (deco & NV_TEXT_DECORATION_LINE_THROUGH) != 0u) {
+        stroke_text_decoration_rule(rt, factory, brush, m.left, m.left + m.width, m.top + m.height * 0.52f, dstyle, thick);
+      }
+    }
+  };
+  if (runs.empty()) {
+    const UINT32 total = static_cast<UINT32>(host::utf8_to_wstring_lossy(shown).size());
+    paint_range(0u, total, style.text_decoration, style.text_decoration_style, style.color, style.font_size);
+    return;
+  }
+  UINT32 u16_pos = 0u;
+  for (const WinTextRun& run : runs) {
+    if (static_cast<size_t>(run.text_off) + static_cast<size_t>(run.text_len) > shown.size()) continue;
+    const UINT32 len = static_cast<UINT32>(host::utf8_to_wstring_lossy(shown.substr(run.text_off, run.text_len)).size());
+    if ((run.flags & NV_TEXT_RUN_FLAG_HIDDEN) == 0u) {
+      paint_range(u16_pos, len, run.text_decoration, run.text_decoration_style, run.color, run.font_size);
+    }
+    u16_pos += len;
+  }
 }
 
 /// CSS `linear-gradient` / `radial-gradient` brush on `rt` over the border box `r` (null when it

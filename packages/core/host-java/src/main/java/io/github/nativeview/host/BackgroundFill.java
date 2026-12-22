@@ -217,6 +217,15 @@ public final class BackgroundFill {
         out4[3] = r * h * 0.5f;
     }
 
+    /** Conic gradient geometry {@code [cx, cy, startAngleRad]} for {@code (x, y, w, h)}. */
+    public void conicGeometry(float x, float y, float width, float height, float[] out3) {
+        final float w = Math.max(0f, width);
+        final float h = Math.max(0f, height);
+        out3[0] = x + (Float.isFinite(centerX) ? centerX : 0.5f) * w;
+        out3[1] = y + (Float.isFinite(centerY) ? centerY : 0.5f) * h;
+        out3[2] = Float.isFinite(startAngleRad) ? startAngleRad : 0f;
+    }
+
     private static void normalizeStops(float[] off, int[] col) {
         final int n = off.length;
         boolean sorted = true;

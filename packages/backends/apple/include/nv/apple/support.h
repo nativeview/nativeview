@@ -156,6 +156,7 @@ struct NodeStyle {
   uint32_t text_align{0u};
   uint32_t max_lines{0u};
   uint8_t text_decoration{0u};
+  uint8_t text_decoration_style{NV_TEXT_DECORATION_STYLE_SOLID};
   uint8_t white_space{NV_WHITE_SPACE_NORMAL};
   uint8_t word_break{NV_WORD_BREAK_NORMAL};
   uint8_t overflow_wrap{NV_OVERFLOW_WRAP_NORMAL};
@@ -179,6 +180,7 @@ struct TextSpec {
   uint32_t max_lines{0u};
   uint32_t text_align{NV_TEXT_ALIGN_START};
   uint8_t text_decoration{0u};
+  uint8_t text_decoration_style{NV_TEXT_DECORATION_STYLE_SOLID};
   uint8_t white_space{NV_WHITE_SPACE_NORMAL};
   uint8_t word_break{NV_WORD_BREAK_NORMAL};
   uint8_t overflow_wrap{NV_OVERFLOW_WRAP_NORMAL};

@@ -100,7 +100,13 @@ void nv_set_gradient_stops(CAGradientLayer *g, const nv::host::BackgroundFill &f
 
 void nv_set_gradient_geometry(CAGradientLayer *g, const nv::host::BackgroundFill &f, CGSize box) {
   const CGFloat w = std::max<CGFloat>(box.width, 1e-3), h = std::max<CGFloat>(box.height, 1e-3);
-  if (f.kind == nv::host::BackgroundFill::Kind::Radial) {
+  if (f.kind == nv::host::BackgroundFill::Kind::Conic) {
+    g.type = kCAGradientLayerConic;
+    g.startPoint = CGPointMake(f.center_x, f.center_y);
+    // CSS conic-gradient 0° is 12 o'clock sweeping clockwise; CA conic sweeps clockwise from startPoint->endPoint.
+    const double rad = static_cast<double>(f.start_angle_rad);
+    g.endPoint = CGPointMake(f.center_x + 0.5 * std::sin(rad), f.center_y - 0.5 * std::cos(rad));
+  } else if (f.kind == nv::host::BackgroundFill::Kind::Radial) {
     g.type = kCAGradientLayerRadial;
     g.startPoint = CGPointMake(f.center_x, f.center_y);
     // `radius` is relative to the half-extent; CA reads the end offset as the ellipse radii.

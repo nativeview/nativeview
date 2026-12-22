@@ -206,6 +206,10 @@ inline GskTransform* placement(const GtkNodeView& v, float x, float y) {
     GskTransform* t = gsk_transform_translate(nullptr, &pt);
     t = gsk_transform_scale(t, tf.scale_x, tf.scale_y);
     if (std::fabs(tf.rotate_deg) > 1e-6f) t = gsk_transform_rotate(t, tf.rotate_deg);
+#if GTK_CHECK_VERSION(4, 6, 0)
+    if (std::fabs(tf.skew_x) > 1e-6f) t = gsk_transform_skew(t, host::safe_skew_deg(tf.skew_x), 0.0f);
+    if (std::fabs(tf.skew_y) > 1e-6f) t = gsk_transform_skew(t, 0.0f, host::safe_skew_deg(tf.skew_y));
+#endif
     pt = GRAPHENE_POINT_INIT(-ox, -oy);
     return gsk_transform_translate(t, &pt);
   }
@@ -223,6 +227,10 @@ inline GskTransform* placement(const GtkNodeView& v, float x, float y) {
   if (std::fabs(tf.rotate_deg) > 1e-6f) t = gsk_transform_rotate(t, tf.rotate_deg);
   if (std::fabs(tf.rotate_x) > 1e-6f) t = gsk_transform_rotate_3d(t, tf.rotate_x, graphene_vec3_x_axis());
   if (std::fabs(tf.rotate_y) > 1e-6f) t = gsk_transform_rotate_3d(t, tf.rotate_y, graphene_vec3_y_axis());
+#if GTK_CHECK_VERSION(4, 6, 0)
+  if (std::fabs(tf.skew_x) > 1e-6f) t = gsk_transform_skew(t, host::safe_skew_deg(tf.skew_x), 0.0f);
+  if (std::fabs(tf.skew_y) > 1e-6f) t = gsk_transform_skew(t, 0.0f, host::safe_skew_deg(tf.skew_y));
+#endif
   pt = GRAPHENE_POINT_INIT(-ox, -oy);
   return gsk_transform_translate(t, &pt);
 }

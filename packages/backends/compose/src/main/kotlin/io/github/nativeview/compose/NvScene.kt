@@ -73,6 +73,8 @@ data class NvTextStyle(
     val fontVariationsResId: Int = 0,
     val fontFeatures: FontSettings? = null,
     val fontFeaturesResId: Int = 0,
+    val decoration: Int = 0,
+    val decorationStyle: Int = NvTables.Values.TextDecorationStyle.SOLID,
 )
 
 /** One styled run of a compiled multi-run paragraph. */
@@ -94,6 +96,7 @@ data class NvTextRun(
     val fontFeaturesResId: Int = 0,
     /** Core-resolved superscript / subscript baseline shift in dp (positive raises). */
     val baselineShift: Float = 0f,
+    val decorationStyle: Int = NvTables.Values.TextDecorationStyle.SOLID,
 )
 
 /** Published ABI v9 top-layer overlay descriptor in viewport dp coordinates. */

@@ -388,6 +388,7 @@ object NvSceneCapture {
                                 fontFeatures = decodeFontSettings(runFfResId, true, resources),
                                 fontFeaturesResId = runFfResId,
                                 baselineShift = SceneSemantics.finite(ps.runBaselineShift(idx), 0f),
+                                decorationStyle = ps.runTextDecorationStyle(idx),
                             )
                         }
                     }
@@ -575,6 +576,8 @@ object NvSceneCapture {
             fontVariationsResId = st.fontVariations,
             fontFeatures = settings(st.fontFeatures, true, prev?.fontFeaturesResId, prev?.fontFeatures),
             fontFeaturesResId = st.fontFeatures,
+            decoration = st.textDecoration,
+            decorationStyle = st.textDecorationStyle,
         )
     }
 

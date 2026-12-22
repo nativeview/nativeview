@@ -1,6 +1,7 @@
 #include <nv/qt/paint.hpp>
 
 #include <QBrush>
+#include <QConicalGradient>
 #include <QLinearGradient>
 #include <QPaintDevice>
 #include <QPen>
@@ -98,6 +99,17 @@ std::optional<QBrush> background_brush(const QRectF& box, const BoxVisual& v) {
       const qreal radius = std::max<qreal>(1e-3, static_cast<qreal>(f.radius) * std::max(box.width(), box.height()) * 0.5);
       QRadialGradient grad(center, radius);
       for (const auto& s : f.stops) grad.setColorAt(std::clamp<qreal>(s.offset, 0.0, 1.0), qcolor(s.color));
+      return QBrush(grad);
+    }
+    if (f.kind == host::BackgroundFill::Kind::Conic) {
+      const QPointF center(box.x() + static_cast<qreal>(f.center_x) * box.width(),
+                           box.y() + static_cast<qreal>(f.center_y) * box.height());
+      constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
+      // Qt QConicalGradient starts at 3 o'clock sweeping CCW; CSS conic starts at 12 o'clock CW.
+      qreal qt_angle = std::fmod(90.0 - static_cast<double>(f.start_angle_rad) * kRadToDeg, 360.0);
+      if (qt_angle < 0.0) qt_angle += 360.0;
+      QConicalGradient grad(center, qt_angle);
+      for (const auto& s : f.stops) grad.setColorAt(1.0 - std::clamp<qreal>(s.offset, 0.0, 1.0), qcolor(s.color));
       return QBrush(grad);
     }
   }

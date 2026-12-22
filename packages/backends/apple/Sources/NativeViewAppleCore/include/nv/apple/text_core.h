@@ -60,7 +60,7 @@ typedef struct NvAppleTextSpec {
   CGFloat font_size, letter_spacing;
   uint16_t font_weight;
   bool italic;
-  uint8_t line_height_unit, base_direction, white_space, word_break, overflow_wrap;
+  uint8_t line_height_unit, base_direction, white_space, word_break, overflow_wrap, text_decoration_style;
   float line_height;
   uint32_t max_lines, text_align, text_decoration;
   NvAppleFontSettings font_settings;

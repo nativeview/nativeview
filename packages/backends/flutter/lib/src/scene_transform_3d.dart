@@ -23,6 +23,19 @@ bool nvTransformPreserve3D(TableReader tf, int row) =>
 bool nvTransformBackfaceHidden(TableReader tf, int row) =>
     tf.enumValue(row, TransformTable.backfaceVisibility) == NvBackfaceVisibility.hidden;
 
+double nvSafeSkewDeg(double deg) {
+  if (!deg.isFinite) return 0.0;
+  var r = deg % 180.0;
+  if (r > 90.0) r -= 180.0;
+  if (r <= -90.0) r += 180.0;
+  return r.clamp(-89.9, 89.9).toDouble();
+}
+
+double nvSafeSkewTan(double deg) {
+  final c = nvSafeSkewDeg(deg);
+  return c.abs() <= _eps ? 0.0 : math.tan(c * math.pi / 180.0);
+}
+
 bool nvTransformHasOps(TableReader tf, int row) {
   return _fin(tf.f32(row, TransformTable.translateX), 0.0).abs() > _eps ||
       _fin(tf.f32(row, TransformTable.translateY), 0.0).abs() > _eps ||
@@ -31,7 +44,9 @@ bool nvTransformHasOps(TableReader tf, int row) {
       (_fin(tf.f32(row, TransformTable.scaleY), 1.0) - 1.0).abs() > _eps ||
       _fin(tf.f32(row, TransformTable.rotateDeg), 0.0).abs() > _eps ||
       _fin(tf.f32(row, TransformTable.rotateX), 0.0).abs() > _eps ||
-      _fin(tf.f32(row, TransformTable.rotateY), 0.0).abs() > _eps;
+      _fin(tf.f32(row, TransformTable.rotateY), 0.0).abs() > _eps ||
+      _fin(tf.f32(row, TransformTable.skewX), 0.0).abs() > _eps ||
+      _fin(tf.f32(row, TransformTable.skewY), 0.0).abs() > _eps;
 }
 
 bool nvTransformHas3D(TableReader tf, int row) {
@@ -68,6 +83,16 @@ Float64List nvMat4RotateY(double deg) {
 Float64List nvMat4RotateZ(double deg) {
   final r = deg * math.pi / 180.0, s = math.sin(r), c = math.cos(r);
   return Float64List.fromList(<double>[c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+}
+
+Float64List nvMat4SkewX(double deg) {
+  final t = nvSafeSkewTan(deg);
+  return Float64List.fromList(<double>[1, 0, 0, 0, t, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+}
+
+Float64List nvMat4SkewY(double deg) {
+  final t = nvSafeSkewTan(deg);
+  return Float64List.fromList(<double>[1, t, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 }
 
 Float64List nvMat4Perspective(double d) {
@@ -109,6 +134,8 @@ Float64List nvSurfaceTransformMatrix3D(TableReader tf, int row, Rect rect) {
   final rz = _fin(tf.f32(row, TransformTable.rotateDeg), 0.0);
   final rxDeg = _fin(tf.f32(row, TransformTable.rotateX), 0.0);
   final ryDeg = _fin(tf.f32(row, TransformTable.rotateY), 0.0);
+  final kxDeg = _fin(tf.f32(row, TransformTable.skewX), 0.0);
+  final kyDeg = _fin(tf.f32(row, TransformTable.skewY), 0.0);
   final ox = _fin(tf.f32(row, TransformTable.originX), 0.5).clamp(0.0, 1.0).toDouble();
   final oy = _fin(tf.f32(row, TransformTable.originY), 0.5).clamp(0.0, 1.0).toDouble();
   final w = math.max(0.0, _fin(rect.width, 0.0)), h = math.max(0.0, _fin(rect.height, 0.0));
@@ -123,6 +150,8 @@ Float64List nvSurfaceTransformMatrix3D(TableReader tf, int row, Rect rect) {
   if (rz.abs() > _eps) m = nvMat4Mul(m, nvMat4RotateZ(rz));
   if (rxDeg.abs() > _eps) m = nvMat4Mul(m, nvMat4RotateX(rxDeg));
   if (ryDeg.abs() > _eps) m = nvMat4Mul(m, nvMat4RotateY(ryDeg));
+  if (kxDeg.abs() > _eps) m = nvMat4Mul(m, nvMat4SkewX(kxDeg));
+  if (kyDeg.abs() > _eps) m = nvMat4Mul(m, nvMat4SkewY(kyDeg));
   return nvMat4Mul(m, nvMat4Translation(-oxPx, -oyPx));
 }
 

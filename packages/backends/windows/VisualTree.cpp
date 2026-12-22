@@ -43,6 +43,7 @@ TextPaint TextPaint::from(const host::TextStyle& s) {
   p.overflow_wrap = s.overflow_wrap;
   p.text_align = s.text_align;
   p.text_decoration = s.text_decoration;
+  p.text_decoration_style = s.text_decoration_style;
   return p;
 }
 
@@ -63,6 +64,7 @@ TextPaint TextPaint::from(const NvTextParagraphView& para, const NvTextRun& run)
   t.overflow_wrap = para.overflow_wrap;
   t.text_align = para.text_align;
   t.text_decoration = run.text_decoration;
+  t.text_decoration_style = run.text_decoration_style;
   TextPaint out = from(t);
   out.font_variations = host::run_variations(para, run);
   out.font_features = host::run_features(para, run);
@@ -511,7 +513,7 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
               ? host::decode_text_res(tree->resource(r.font_family, host::kTextResKind)).value_or(std::string_view{})
               : host::run_font_family_view(pv, r);
       v.text_runs.push_back(WinTextRun{r.text_off, r.text_len, r.color, r.background, r.font_size, r.letter_spacing,
-                                       r.font_weight, r.font_style, r.text_decoration, r.run_flags,
+                                       r.font_weight, r.font_style, r.text_decoration, r.text_decoration_style, r.run_flags,
                                        std::string(run_fam),
                                        settings(r.font_variations, false), settings(r.font_features, true),
                                        r.baseline_shift});

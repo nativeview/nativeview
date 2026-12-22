@@ -28,7 +28,8 @@ final class NvTransformPaintTests: XCTestCase {
     private func transform(
         _ s: inout SceneBuilder, _ id: NodeId, tx: Float = 0, ty: Float = 0, sx: Float = 1, sy: Float = 1,
         deg: Float = 0, ox: Float = 0.5, oy: Float = 0.5, rx: Float = 0, ry: Float = 0, tz: Float = 0,
-        perspective: Float = 0, preserve3D: Bool = false, backfaceHidden: Bool = false
+        perspective: Float = 0, preserve3D: Bool = false, backfaceHidden: Bool = false,
+        skewX: Float = 0, skewY: Float = 0
     ) {
         typealias T = NvTables.Transform
         s.sparse(T.key, words: T.words, defaults: T.defaults, id) {
@@ -40,6 +41,7 @@ final class NvTransformPaintTests: XCTestCase {
             SceneBuilder.put(&$0, T.translateZ, tz); SceneBuilder.put(&$0, T.perspective, perspective)
             SceneBuilder.put(&$0, T.transformStyle, preserve3D ? NvTransformStyle.preserve3d.rawValue : NvTransformStyle.flat.rawValue)
             SceneBuilder.put(&$0, T.backfaceVisibility, backfaceHidden ? NvBackfaceVisibility.hidden.rawValue : NvBackfaceVisibility.visible.rawValue)
+            SceneBuilder.put(&$0, T.skewX, skewX); SceneBuilder.put(&$0, T.skewY, skewY)
         }
     }
 
@@ -151,5 +153,42 @@ final class NvTransformPaintTests: XCTestCase {
         XCTAssertTrue(at45.leftH > at45.rightH + 10, "45deg perspective foreshortens left > right: \(at45)")
         let at180 = try render(angle: 180)
         XCTAssertTrue(at180.blue > 2000 && at180.red == 0, "180deg shows back only: \(at180)")
+    }
+
+    @MainActor
+    func testSkewXAndConicGradientPaintAndTextDecorationStyle() throws {
+        var s = SceneBuilder()
+        let root = s.node(rect: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let skewed = s.node(parent: root, rect: CGRect(x: 30, y: 30, width: 40, height: 40))
+        s.setChildren(root, [skewed])
+        s.visual(root) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(255, 255, 255)) }
+        s.visual(skewed) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(220, 38, 38)) }
+        transform(&s, skewed, skewX: 45)
+        MockRuntime.shared.scenesBySurface[72] = s
+        let c = try NvSurfaceController(surfaceId: 72, getInterface: noApp, runtimeApi: MockRuntime.api)
+        c.store.sync()
+        let v = Canvas { ctx, _ in NvSceneRenderer.draw(store: c.store, into: &ctx) }.frame(width: 100, height: 100)
+        let r = ImageRenderer(content: v); r.scale = 1
+        let img = try XCTUnwrap(r.cgImage)
+        let shifted = pixel(img, 78, 68)
+        let vacated = pixel(img, 34, 68)
+        XCTAssertTrue(shifted.r > 200 && shifted.g < 60 && shifted.b < 60, "skewX(45°) shifts bottom edge right: \(shifted)")
+        XCTAssertTrue(vacated.r > 240 && vacated.g > 240 && vacated.b > 240, "skewX(45°) vacates bottom-left: \(vacated)")
+
+        let conicBytes = NvBackgroundFillView.encodeConic(centerX: 0.5, centerY: 0.5, startAngleRad: 0, stops: [
+            NvGradientStop(offset: 0, color: Rgba(r: 255, g: 0, b: 0, a: 255)),
+            NvGradientStop(offset: 1, color: Rgba(r: 0, g: 0, b: 255, a: 255)),
+        ])
+        let decoded = conicBytes.withUnsafeBytes { NvBackgroundFillView.decode($0) }
+        if case let .conic(cx, cy, angle, stops)? = decoded {
+            XCTAssertEqual(cx, 0.5, accuracy: 1e-5)
+            XCTAssertEqual(cy, 0.5, accuracy: 1e-5)
+            XCTAssertEqual(angle, 0.0, accuracy: 1e-5)
+            XCTAssertEqual(stops.count, 2)
+        } else {
+            XCTFail("Expected decoded .conic fill")
+        }
+        let spec = NvTypographySpec(decoration: NvTextDecoration.underline, decorationStyle: .wavy)
+        XCTAssertEqual(spec.decorationStyle, .wavy)
     }
 }

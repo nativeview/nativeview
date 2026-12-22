@@ -349,7 +349,9 @@ public final class NvSceneStore: ObservableObject {
                                     fontWeight: run.font_weight, italic: UInt32(run.font_style) != NV_FONT_STYLE_NORMAL,
                                     letterSpacing: run.letter_spacing.isFinite ? CGFloat(run.letter_spacing) : 0,
                                     lineHeight: LengthValue(unit: lhUnit, value: run.line_height.isFinite ? run.line_height : 0),
-                                    decoration: UInt32(run.text_decoration), hidden: (UInt32(run.run_flags) & NV_TEXT_RUN_FLAG_HIDDEN) != 0))
+                                    decoration: UInt32(run.text_decoration),
+                                    decorationStyle: NvTextDecorationStyle(rawValue: UInt32(run.text_decoration_style)) ?? resolved.decorationStyle,
+                                    hidden: (UInt32(run.run_flags) & NV_TEXT_RUN_FLAG_HIDDEN) != 0))
                             }
                         }
                         outSelectable.append(NvSelectableTextDescriptor(

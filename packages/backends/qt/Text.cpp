@@ -116,6 +116,15 @@ QFont make_font(float size, uint16_t weight, uint8_t font_style, std::string_vie
   return font;
 }
 
+static QTextCharFormat::UnderlineStyle qt_underline_style(uint8_t style) noexcept {
+  switch (style) {
+    case NV_TEXT_DECORATION_STYLE_DOTTED: return QTextCharFormat::DotLine;
+    case NV_TEXT_DECORATION_STYLE_DASHED: return QTextCharFormat::DashUnderline;
+    case NV_TEXT_DECORATION_STYLE_WAVY: return QTextCharFormat::WaveUnderline;
+    default: return QTextCharFormat::SingleUnderline;
+  }
+}
+
 /// The character format of one compiled run: its font (family, size, weight, style, spacing,
 /// decoration, axes, features) and core's superscript / subscript baseline shift.
 static QTextCharFormat run_char_format(const NvTextParagraphView& para, const NvTextRun& run) {
@@ -123,6 +132,9 @@ static QTextCharFormat run_char_format(const NvTextParagraphView& para, const Nv
   f.setFont(make_font(run.font_size, run.font_weight, run.font_style, host::run_font_family_view(para, run),
                       run.letter_spacing, run.text_decoration, host::run_variations(para, run),
                       host::run_features(para, run)));
+  if ((run.text_decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u) {
+    f.setUnderlineStyle(qt_underline_style(run.text_decoration_style));
+  }
   if (run.baseline_shift != 0.0f && std::isfinite(run.baseline_shift) && run.font_size > 0.0f) {
     // Percent of the run's font size, positive up (`QTextCharFormat::setBaselineOffset`).
     f.setBaselineOffset(static_cast<qreal>(run.baseline_shift) / static_cast<qreal>(run.font_size) * 100.0);
@@ -139,6 +151,8 @@ QtTextStyle text_style(const host::TextStyle& s, std::span<const host::FontSetti
   out.color = qcolor(s.color);
   out.align = alignment(s.text_align);
   out.justify = s.text_align == NV_TEXT_ALIGN_JUSTIFY;
+  out.text_decoration = s.text_decoration;
+  out.text_decoration_style = s.text_decoration_style;
   return out;
 }
 
@@ -148,6 +162,8 @@ QtTextStyle text_style(const NvTextParagraphView& para, const NvTextRun& run) {
   out.font = run_char_format(para, run).font();
   out.align = alignment(para.text_align);
   out.justify = para.text_align == NV_TEXT_ALIGN_JUSTIFY;
+  out.text_decoration = run.text_decoration;
+  out.text_decoration_style = run.text_decoration_style;
   return out;
 }
 
@@ -237,7 +253,17 @@ void draw_laid_out(const QTextLayout& layout, const LaidOut& laid, const QString
   p.setFont(style.font);
   p.setPen(style.color);
   const int plain = laid.truncated ? laid.visible - 1 : laid.visible;
-  for (int i = 0; i < plain; ++i) layout.lineAt(i).draw(&p, origin);
+  for (int i = 0; i < plain; ++i) {
+    const QTextLine line = layout.lineAt(i);
+    line.draw(&p, origin);
+    if (style.text_decoration_style == NV_TEXT_DECORATION_STYLE_DOUBLE &&
+        (style.text_decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u) {
+      const QFontMetricsF fm(style.font);
+      const qreal y2 = origin.y() + line.y() + line.ascent() + fm.underlinePos() + std::max<qreal>(2.0, fm.lineWidth() * 2.0);
+      const QRectF nr = line.naturalTextRect();
+      p.drawLine(QPointF(origin.x() + nr.left(), y2), QPointF(origin.x() + nr.right(), y2));
+    }
+  }
   if (laid.truncated && laid.visible > 0) {
     // The last visible line carries the ellipsis for everything after it.
     const QTextLine last = layout.lineAt(laid.visible - 1);
@@ -311,7 +337,18 @@ QSizeF TextLayoutCache::paint(const QString& text, const QtTextStyle& style, qre
     formats_ = formats;
     width_ = width;
     layout_.emplace(text);
-    if (!formats_.isEmpty()) layout_->setFormats(formats_);
+    if (!formats_.isEmpty()) {
+      layout_->setFormats(formats_);
+    } else if ((style.text_decoration & NV_TEXT_DECORATION_UNDERLINE) != 0u &&
+               style.text_decoration_style != NV_TEXT_DECORATION_STYLE_SOLID &&
+               style.text_decoration_style != NV_TEXT_DECORATION_STYLE_DOUBLE) {
+      QTextLayout::FormatRange fr;
+      fr.start = 0;
+      fr.length = static_cast<int>(text.size());
+      fr.format.setFont(style.font);
+      fr.format.setUnderlineStyle(qt_underline_style(style.text_decoration_style));
+      layout_->setFormats({fr});
+    }
     const LaidOut laid = lay_out(*layout_, style, width);
     size_ = laid.size;
     visible_ = laid.visible;

@@ -14,18 +14,23 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.LinearGradientShader
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shader
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.host.BackgroundFill
 import io.github.nativeview.host.BoxShapeNative
 import io.github.nativeview.host.ClipGeometry
 import io.github.nativeview.host.Rgba
+import io.github.nativeview.host.generated.NvTables
 
 internal fun nvBuildContinuousPath(out: Path, x: Float, y: Float, w: Float, h: Float, r: Float) {
     ClipGeometry.emitContinuousRRect(x, y, w, h, r, object : ClipGeometry.PathSink {
@@ -172,4 +177,104 @@ internal fun nvResolveBoxFill(box: NvBox): Color? {
         return if (bf.hasVisibleAlpha()) nvBackgroundColor(bf) else null
     }
     return if ((box.background ushr 24) != 0) argb(box.background) else null
+}
+
+private fun DrawScope.strokeStyledRule(x0: Float, x1: Float, y: Float, style: Int, color: Color, thick: Float) {
+    if (x1 <= x0) return
+    when (style) {
+        NvTables.Values.TextDecorationStyle.DOUBLE -> {
+            val off = maxOf(1.5f, thick * 1.4f) * 0.5f
+            drawLine(color, Offset(x0, y - off), Offset(x1, y - off), strokeWidth = thick)
+            drawLine(color, Offset(x0, y + off), Offset(x1, y + off), strokeWidth = thick)
+        }
+        NvTables.Values.TextDecorationStyle.DOTTED -> drawLine(
+            color, Offset(x0, y), Offset(x1, y), strokeWidth = thick,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(thick, thick * 1.6f), 0f),
+        )
+        NvTables.Values.TextDecorationStyle.DASHED -> drawLine(
+            color, Offset(x0, y), Offset(x1, y), strokeWidth = thick,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(thick * 4f, thick * 2f), 0f),
+        )
+        NvTables.Values.TextDecorationStyle.WAVY -> {
+            val path = Path()
+            val amp = maxOf(1.5f, thick * 1.25f)
+            val half = maxOf(3f, thick * 2.5f)
+            path.moveTo(x0, y)
+            var x = x0
+            var sign = 1f
+            while (x < x1) {
+                val next = minOf(x + half, x1)
+                path.quadraticTo((x + next) * 0.5f, y + sign * amp, next, y)
+                x = next
+                sign = -sign
+            }
+            drawPath(path, color = color, style = Stroke(width = thick))
+        }
+        else -> drawLine(color, Offset(x0, y), Offset(x1, y), strokeWidth = thick)
+    }
+}
+
+private fun DrawScope.drawLineDeco(
+    layout: TextLayoutResult, line: Int, x0: Float, x1: Float, deco: Int, style: Int, color: Color, thick: Float,
+) {
+    val top = layout.getLineTop(line)
+    val bot = layout.getLineBottom(line)
+    val base = layout.getLineBaseline(line)
+    val solid = style == NvTables.Values.TextDecorationStyle.SOLID
+    if (!solid && (deco and NvTables.Values.TextDecoration.UNDERLINE) != 0) {
+        strokeStyledRule(x0, x1, minOf(bot - thick, base + thick * 1.6f), style, color, thick)
+    }
+    if ((deco and NvTables.Values.TextDecoration.OVERLINE) != 0) {
+        strokeStyledRule(x0, x1, top + thick * 0.8f, style, color, thick)
+    }
+    if (!solid && (deco and NvTables.Values.TextDecoration.LINE_THROUGH) != 0) {
+        strokeStyledRule(x0, x1, (top + base) * 0.55f, style, color, thick)
+    }
+}
+
+private fun needsStyledDeco(deco: Int, style: Int): Boolean =
+    deco != 0 && (style != NvTables.Values.TextDecorationStyle.SOLID || (deco and NvTables.Values.TextDecoration.OVERLINE) != 0)
+
+internal fun Modifier.nvStyledTextDecorations(
+    node: NvNode,
+    layoutState: TextLayoutResult?,
+    fontSizePx: Float,
+): Modifier {
+    val hasCustom = if (node.runs.isNotEmpty()) {
+        node.runs.any { needsStyledDeco(it.decoration, it.decorationStyle) }
+    } else {
+        needsStyledDeco(node.textStyle.decoration, node.textStyle.decorationStyle)
+    }
+    if (!hasCustom) return this
+    return drawWithContent {
+        drawContent()
+        val layout = layoutState ?: return@drawWithContent
+        val thick = maxOf(1f, fontSizePx / 14f)
+        if (node.runs.isEmpty()) {
+            val col = argb(node.textStyle.color)
+            for (line in 0 until layout.lineCount) {
+                drawLineDeco(
+                    layout, line, layout.getLineLeft(line), layout.getLineRight(line),
+                    node.textStyle.decoration, node.textStyle.decorationStyle, col, thick,
+                )
+            }
+            return@drawWithContent
+        }
+        var off = 0
+        for (run in node.runs) {
+            val len = run.text.length
+            val end = off + len
+            if (len > 0 && !run.hidden && needsStyledDeco(run.decoration, run.decorationStyle)) {
+                val firstLine = layout.getLineForOffset(off.coerceAtMost(layout.layoutInput.text.length))
+                val lastLine = layout.getLineForOffset((end - 1).coerceIn(0, layout.layoutInput.text.length))
+                val col = argb(run.color)
+                for (line in firstLine..lastLine) {
+                    val x0 = if (line == firstLine) layout.getHorizontalPosition(off, true) else layout.getLineLeft(line)
+                    val x1 = if (line == lastLine) layout.getHorizontalPosition(end, false) else layout.getLineRight(line)
+                    drawLineDeco(layout, line, minOf(x0, x1), maxOf(x0, x1), run.decoration, run.decorationStyle, col, thick)
+                }
+            }
+            off = end
+        }
+    }
 }

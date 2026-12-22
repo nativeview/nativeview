@@ -90,6 +90,7 @@ NodeView node_view(const NodeData &n) {
   s.text_align = n.text_style.text_align;
   s.max_lines = n.text_style.max_lines;
   s.text_decoration = n.text_style.text_decoration;
+  s.text_decoration_style = n.text_style.text_decoration_style;
   s.white_space = n.text_style.white_space;
   s.word_break = n.text_style.word_break;
   s.overflow_wrap = n.text_style.overflow_wrap;
@@ -121,6 +122,7 @@ NodeView node_view(const NodeData &n) {
       if (n.paragraph.has_value() && n.paragraph->run_count > 0u) {
         if (n.paragraph->run_count == 1u && n.paragraph->runs != nullptr) {
           s.text_decoration |= n.paragraph->runs[0].text_decoration;
+          s.text_decoration_style = n.paragraph->runs[0].text_decoration_style;
         }
         v.attributed_text = attributed_string_for_paragraph(*n.paragraph);
       }

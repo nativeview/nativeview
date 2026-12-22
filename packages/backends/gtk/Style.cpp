@@ -158,6 +158,16 @@ const char* cursor_name(uint8_t cursor) noexcept {
   }
 }
 
+static void append_css_gradient_stops(std::string& out, const host::BackgroundFill& fill) {
+  for (size_t i = 0u; i < fill.stops.size(); ++i) {
+    if (i != 0u) out += ", ";
+    append_css_rgba(out, fill.stops[i].color);
+    out.push_back(' ');
+    append_css_float(out, static_cast<double>(std::clamp(fill.stops[i].offset, 0.0f, 1.0f)) * 100.0);
+    out.push_back('%');
+  }
+}
+
 void build_css_rule_into(std::string& d, std::string_view selector, const host::NodeData& node, WidgetKind kind,
                          std::span<const host::BoxShadow> shadows,
                          const std::optional<host::BackgroundFill>& bg_fill,
@@ -169,10 +179,45 @@ void build_css_rule_into(std::string& d, std::string_view selector, const host::
   if (d.capacity() < 320u) d.reserve(320u);
   d.push_back('.');
   d.append(selector);
+  const bool has_css_grad = !has_border_shape && bg_fill.has_value() && bg_fill->stops.size() >= 2u &&
+                            (bg_fill->kind == host::BackgroundFill::Kind::Linear ||
+                             bg_fill->kind == host::BackgroundFill::Kind::Radial ||
+                             bg_fill->kind == host::BackgroundFill::Kind::Conic);
   d += " {\n  background-color: ";
-  if (has_border_shape) d += "transparent";
+  if (has_border_shape || has_css_grad) d += "transparent";
   else append_css_background_fill(d, bg_fill, v.background);
-  d += ";\n  background-image: none;\n";
+  d += ";\n  background-image: ";
+  if (has_css_grad) {
+    if (bg_fill->kind == host::BackgroundFill::Kind::Conic) {
+      constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
+      d += "conic-gradient(from ";
+      append_css_float(d, static_cast<double>(bg_fill->start_angle_rad) * kRadToDeg);
+      d += "deg at ";
+      append_css_float(d, static_cast<double>(bg_fill->center_x) * 100.0);
+      d += "% ";
+      append_css_float(d, static_cast<double>(bg_fill->center_y) * 100.0);
+      d += "%, ";
+      append_css_gradient_stops(d, *bg_fill);
+      d.push_back(')');
+    } else if (bg_fill->kind == host::BackgroundFill::Kind::Radial) {
+      d += "radial-gradient(at ";
+      append_css_float(d, static_cast<double>(bg_fill->center_x) * 100.0);
+      d += "% ";
+      append_css_float(d, static_cast<double>(bg_fill->center_y) * 100.0);
+      d += "%, ";
+      append_css_gradient_stops(d, *bg_fill);
+      d.push_back(')');
+    } else {
+      d += "linear-gradient(";
+      append_css_float(d, static_cast<double>(bg_fill->angle_deg));
+      d += "deg, ";
+      append_css_gradient_stops(d, *bg_fill);
+      d.push_back(')');
+    }
+  } else {
+    d += "none";
+  }
+  d += ";\n";
 #if GTK_CHECK_VERSION(4, 14, 0)
   const bool gsk_squircle =
       !has_border_shape && v.corner_curve == NV_CORNER_CURVE_CONTINUOUS && std::isfinite(v.border_radius) &&
@@ -278,6 +323,17 @@ void build_css_rule_into(std::string& d, std::string_view selector, const host::
     if ((t.text_decoration & NV_TEXT_DECORATION_LINE_THROUGH) != 0u) d += " line-through";
     if (d.size() == before_deco) d += " none";
     d += ";\n";
+    if (t.text_decoration != 0u) {
+      d += "  text-decoration-style: ";
+      switch (t.text_decoration_style) {
+        case NV_TEXT_DECORATION_STYLE_DOUBLE: d += "double"; break;
+        case NV_TEXT_DECORATION_STYLE_DOTTED: d += "dotted"; break;
+        case NV_TEXT_DECORATION_STYLE_DASHED: d += "dashed"; break;
+        case NV_TEXT_DECORATION_STYLE_WAVY: d += "wavy"; break;
+        default: d += "solid"; break;
+      }
+      d += ";\n";
+    }
   }
   d += "  min-width: 0px;\n  min-height: 0px;\n}\n";
 }

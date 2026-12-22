@@ -168,10 +168,38 @@ void set_cairo_rgba(cairo_t* cr, uint32_t rgba) noexcept {
                         static_cast<double>((rgba >> 24u) & 0xFFu) / 255.0);
 }
 
+void push_box_shape_clip_mask(GtkSnapshot* snapshot, std::span<const uint8_t> bytes, const graphene_rect_t& box,
+                              float inset_px, int& pushed);
+
 void paint_box_shape_background(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds) {
   const auto& bg_fill = v.background_fill;
   const bool has_fill_res = bg_fill.has_value();
   if (!has_fill_res && (v.background_rgba >> 24u) == 0u) return;
+#if GTK_CHECK_VERSION(4, 10, 0)
+  if (has_fill_res && bg_fill->kind == host::BackgroundFill::Kind::Conic && bg_fill->stops.size() >= 2u) {
+    std::vector<GskColorStop> stops;
+    stops.reserve(bg_fill->stops.size());
+    for (const auto& s : bg_fill->stops) {
+      stops.push_back(GskColorStop{
+          std::clamp(s.offset, 0.0f, 1.0f),
+          GdkRGBA{static_cast<float>((s.color >> 0u) & 0xFFu) / 255.0f,
+                  static_cast<float>((s.color >> 8u) & 0xFFu) / 255.0f,
+                  static_cast<float>((s.color >> 16u) & 0xFFu) / 255.0f,
+                  static_cast<float>((s.color >> 24u) & 0xFFu) / 255.0f},
+      });
+    }
+    const graphene_point_t center = GRAPHENE_POINT_INIT(
+        bounds.origin.x + bg_fill->center_x * bounds.size.width,
+        bounds.origin.y + bg_fill->center_y * bounds.size.height);
+    constexpr float kRadToDeg = 180.0f / 3.14159265358979323846f;
+    int mask_pushed = 0;
+    push_box_shape_clip_mask(snapshot, v.border_shape_bytes, bounds, 0.0f, mask_pushed);
+    gtk_snapshot_append_conic_gradient(snapshot, &bounds, &center, bg_fill->start_angle_rad * kRadToDeg,
+                                       stops.data(), stops.size());
+    while (mask_pushed-- > 0) gtk_snapshot_pop(snapshot);
+    return;
+  }
+#endif
   cairo_t* cr = gtk_snapshot_append_cairo(snapshot, &bounds);
   cairo_save(cr);
   cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
@@ -232,6 +260,9 @@ void paint_box_shape_background(GtkSnapshot* snapshot, const GtkNodeView& v, con
             cairo_pattern_destroy(pat);
             painted = false;
           }
+          break;
+        case host::BackgroundFill::Kind::Conic:
+          if (!bg_fill->stops.empty()) { set_cairo_rgba(cr, bg_fill->stops.front().color); painted = true; }
           break;
       }
     } else if ((v.background_rgba >> 24u) != 0u) {

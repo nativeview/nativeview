@@ -41,7 +41,7 @@ public enum NvSceneRenderer {
             switch fill {
             case let .wideSolid(wc): return wideColor(wc)
             case let .solid(rgba): return color(NvColor(rgba))
-            case .linear, .radial: break
+            case .linear, .radial, .conic: break
             }
         }
         return color(t.background(i))
@@ -434,6 +434,7 @@ public enum NvSceneRenderer {
                 align: NvTextAlign(rawValue: UInt32(span.text_align)) ?? style.align,
                 baseDirection: span.base_direction,
                 decoration: UInt32(run.text_decoration),
+                decorationStyle: NvTextDecorationStyle(rawValue: UInt32(run.text_decoration_style)) ?? style.decorationStyle,
                 whiteSpace: NvWhiteSpace(rawValue: UInt32(span.white_space)) ?? style.whiteSpace,
                 wordBreak: NvWordBreak(rawValue: UInt32(span.word_break)) ?? style.wordBreak,
                 overflowWrap: NvOverflowWrap(rawValue: UInt32(span.overflow_wrap)) ?? style.overflowWrap,
@@ -473,8 +474,14 @@ public enum NvSceneRenderer {
             if !hidden, let bg = color(NvColor(Rgba(packed: run.background))) {
                 seg.backgroundColor = bg
             }
-            if UInt32(run.text_decoration) & NvTextDecoration.underline != 0 { seg.underlineStyle = .single }
-            if UInt32(run.text_decoration) & NvTextDecoration.lineThrough != 0 { seg.strikethroughStyle = .single }
+            let lineStyle: Text.LineStyle = switch NvTextDecorationStyle(rawValue: UInt32(run.text_decoration_style)) ?? .solid {
+            case .dotted: Text.LineStyle(pattern: .dot)
+            case .dashed: Text.LineStyle(pattern: .dash)
+            case .wavy: Text.LineStyle(pattern: .dashDot)
+            case .solid, .double: .single
+            }
+            if UInt32(run.text_decoration) & NvTextDecoration.underline != 0 { seg.underlineStyle = lineStyle }
+            if UInt32(run.text_decoration) & NvTextDecoration.lineThrough != 0 { seg.strikethroughStyle = lineStyle }
             if run.letter_spacing != 0 && run.letter_spacing.isFinite { seg.kern = CGFloat(run.letter_spacing) }
             if run.baseline_shift != 0 && run.baseline_shift.isFinite { seg.baselineOffset = CGFloat(run.baseline_shift) }
             attributed.append(seg)

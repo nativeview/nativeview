@@ -107,6 +107,7 @@ final class NvTextStyle {
     this.lineHeight,
     this.maxLines,
     this.decoration = 0,
+    this.decorationStyle = NvTextDecorationStyle.solid,
     this.textTransform = NvTextTransform.none,
     this.fontVariations = 0,
     this.fontFeatures = 0,
@@ -130,6 +131,9 @@ final class NvTextStyle {
 
   /// `NvTextDecoration` bits.
   final int decoration;
+
+  /// `NvTextDecorationStyle` word value (`solid`, `double`, `dotted`, `dashed`, `wavy`).
+  final int decorationStyle;
 
   /// `NvTextTransform` word value.
   final int textTransform;
@@ -181,6 +185,9 @@ final class NvTextStyle {
           : lineHeight,
       maxLines: has(TypographyTable.maxLines) ? t.optU32(row, TypographyTable.maxLines) : maxLines,
       decoration: has(TypographyTable.textDecoration) ? t.u32(row, TypographyTable.textDecoration) : decoration,
+      decorationStyle: has(TypographyTable.textDecorationStyle)
+          ? t.enumValue(row, TypographyTable.textDecorationStyle)
+          : decorationStyle,
       textTransform: has(TypographyTable.textTransform) ? t.enumValue(row, TypographyTable.textTransform) : textTransform,
       fontVariations: has(TypographyTable.fontVariations) ? t.resource(row, TypographyTable.fontVariations) : fontVariations,
       fontFeatures: has(TypographyTable.fontFeatures) ? t.resource(row, TypographyTable.fontFeatures) : fontFeatures,
@@ -261,6 +268,7 @@ final class NvTextStyle {
         if (decoration & NvTextDecoration.overline != 0) TextDecoration.overline,
         if (decoration & NvTextDecoration.lineThrough != 0) TextDecoration.lineThrough,
       ]),
+      decorationStyle: decoration != 0 ? nvTextDecorationStyle(decorationStyle) : null,
     );
   }
 
@@ -277,18 +285,28 @@ final class NvTextStyle {
       other.lineHeight == lineHeight &&
       other.maxLines == maxLines &&
       other.decoration == decoration &&
+      other.decorationStyle == decorationStyle &&
       other.fontVariations == fontVariations &&
       other.fontFeatures == fontFeatures;
 
   @override
   int get hashCode => Object.hash(color, fontSize, fontWeight, italic, textAlign, fontFamily, letterSpacing,
-      lineHeight, maxLines, decoration, fontVariations, fontFeatures);
+      lineHeight, maxLines, decoration, decorationStyle, fontVariations, fontFeatures);
 
   static String _tag(int w) =>
       String.fromCharCodes(<int>[(w >>> 24) & 0xFF, (w >>> 16) & 0xFF, (w >>> 8) & 0xFF, w & 0xFF]);
 
   TextAlign get flutterAlign => nvTextAlign(textAlign);
 }
+
+/// Maps `NvTextDecorationStyle` wire values to Flutter's native [TextDecorationStyle].
+TextDecorationStyle nvTextDecorationStyle(int v) => switch (v) {
+      NvTextDecorationStyle.double => TextDecorationStyle.double,
+      NvTextDecorationStyle.dotted => TextDecorationStyle.dotted,
+      NvTextDecorationStyle.dashed => TextDecorationStyle.dashed,
+      NvTextDecorationStyle.wavy => TextDecorationStyle.wavy,
+      _ => TextDecorationStyle.solid,
+    };
 
 /// Maps an `NvTextAlign` wire word to Flutter [TextAlign].
 TextAlign nvTextAlign(int textAlign) => switch (textAlign) {

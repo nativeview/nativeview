@@ -510,14 +510,16 @@ private fun Modifier.nvBox(box: NvBox, density: Float): Modifier {
         return m.nvBorderShapeBox(box, density)
     }
     val fillColor = nvResolveBoxFill(box)
+    val fillBrush = if (fillColor == null) nvResolveBoxGradientBrush(box) else null
     val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
     val hasOutline = box.outlineWidth > 0f && (box.outlineColor ushr 24) != 0
-    if (fillColor == null && !stroke && !hasOutline && box.radius <= 0f && !box.clipsOverflow && !hasClip) return this
+    if (fillColor == null && fillBrush == null && !stroke && !hasOutline && box.radius <= 0f && !box.clipsOverflow && !hasClip) return this
     val shape: Shape = nvCornerShapePx(box.radius, box.continuousCorners, density)
     var m = this
     if (hasClip) m = m.clip(nvClipPathShape(box.clipPath!!, density))
     if (hasOutline) m = m.nvOutline(box, density)
     if (fillColor != null) m = m.background(fillColor, shape)
+    else if (fillBrush != null) m = m.background(fillBrush, shape)
     if (stroke) m = m.border(box.borderWidth.dp, argb(box.borderColor), shape)
     if (box.radius > 0f) m = m.clip(shape) else if (box.clipsOverflow) m = m.clipToBounds()
     return m
@@ -535,12 +537,14 @@ private fun Modifier.nvPaintBox(
         return m.nvBorderShapeBox(box, density, layer, draw)
     }
     val fillColor = nvResolveBoxFill(box)
+    val fillBrush = if (fillColor == null) nvResolveBoxGradientBrush(box) else null
     val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
     val shape: Shape = nvCornerShapePx(box.radius, box.continuousCorners, density)
     var m = if (box.clipPath != null) this.clip(nvClipPathShape(box.clipPath, density)) else this
     m = m.nvOutline(box, density)
     if (box.radius > 0f) m = m.clip(shape) else if (box.clipsOverflow) m = m.clipToBounds()
     if (fillColor != null) m = m.background(fillColor, shape)
+    else if (fillBrush != null) m = m.background(fillBrush, shape)
     m = if (layer == NvComposePaintLayer.BEFORE_BORDERS) {
         m.drawBehind { draw() }
     } else {

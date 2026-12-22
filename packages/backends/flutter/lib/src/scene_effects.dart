@@ -20,13 +20,15 @@ typedef NvAffine2D = ({double a, double b, double c, double d, double tx, double
 
 double _finVal(double v, double fallback) => v.isFinite ? v : fallback;
 
-/// Computes `M = T(origin) * T(tx, ty) * S(sx, sy) * R(deg) * T(-origin)` for [rect].
+/// Computes `M = T(origin) * T(tx, ty) * S(sx, sy) * R(deg) * SkewX * SkewY * T(-origin)` for [rect].
 NvAffine2D nvSurfaceTransformMatrix(TableReader tf, int row, Rect rect) {
   final tx = _finVal(tf.f32(row, TransformTable.translateX), 0.0);
   final ty = _finVal(tf.f32(row, TransformTable.translateY), 0.0);
   final sx = _finVal(tf.f32(row, TransformTable.scaleX), 1.0);
   final sy = _finVal(tf.f32(row, TransformTable.scaleY), 1.0);
   final deg = _finVal(tf.f32(row, TransformTable.rotateDeg), 0.0);
+  final kx = nvSafeSkewTan(_finVal(tf.f32(row, TransformTable.skewX), 0.0));
+  final ky = nvSafeSkewTan(_finVal(tf.f32(row, TransformTable.skewY), 0.0));
   final ox = _finVal(tf.f32(row, TransformTable.originX), 0.5).clamp(0.0, 1.0).toDouble();
   final oy = _finVal(tf.f32(row, TransformTable.originY), 0.5).clamp(0.0, 1.0).toDouble();
   final w = math.max(0.0, _finVal(rect.width, 0.0)), h = math.max(0.0, _finVal(rect.height, 0.0));
@@ -40,7 +42,11 @@ NvAffine2D nvSurfaceTransformMatrix(TableReader tf, int row, Rect rect) {
     sinR = math.sin(rad);
     cosR = math.cos(rad);
   }
-  final a = sx * cosR, b = sy * sinR, c = -sx * sinR, d = sy * cosR;
+  final a0 = sx * cosR, b0 = sy * sinR, c0 = -sx * sinR, d0 = sy * cosR;
+  final a = a0 * (1.0 + kx * ky) + c0 * ky;
+  final b = b0 * (1.0 + kx * ky) + d0 * ky;
+  final c = a0 * kx + c0;
+  final d = b0 * kx + d0;
   final oxPx = rx + ox * w, oyPx = ry + oy * h;
   return (a: a, b: b, c: c, d: d, tx: oxPx + tx - (a * oxPx + c * oyPx), ty: oyPx + ty - (b * oxPx + d * oyPx));
 }
@@ -372,6 +378,36 @@ final class NvSceneEffectsPainter {
           [for (final s in norm) nvColor(s.$2)],
           [for (final s in norm) s.$1],
           TileMode.clamp,
+          m4,
+        );
+        drawShape(_grad);
+        _grad.shader = null;
+      case NvBackgroundFillKind.conic:
+        final stops = fill.stops;
+        if (stops.isEmpty) return;
+        if (stops.length == 1) {
+          final c = stops.color(0);
+          if ((c >>> 24) != 0) drawShape(solid..color = nvColor(c));
+          return;
+        }
+        final norm = stops.normalized();
+        final g = fill.conicGeometry(rect.left, rect.top, rect.width, rect.height);
+        // Flutter sweep gradient starts at 3 o'clock clockwise; CSS conic 0° is 12 o'clock clockwise.
+        final rot = g.startAngleRad - math.pi * 0.5;
+        final cosR = math.cos(rot), sinR = math.sin(rot);
+        final m4 = Float64List.fromList(<double>[
+          cosR, sinR, 0, 0, //
+          -sinR, cosR, 0, 0, //
+          0, 0, 1, 0, //
+          g.cx - (cosR * g.cx - sinR * g.cy), g.cy - (sinR * g.cx + cosR * g.cy), 0, 1,
+        ]);
+        _grad.shader = ui.Gradient.sweep(
+          Offset(g.cx, g.cy),
+          [for (final s in norm) nvColor(s.$2)],
+          [for (final s in norm) s.$1],
+          TileMode.clamp,
+          0.0,
+          2.0 * math.pi,
           m4,
         );
         drawShape(_grad);

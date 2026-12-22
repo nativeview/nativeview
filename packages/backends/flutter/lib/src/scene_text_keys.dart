@@ -45,6 +45,7 @@ final class NvRunKey {
     this.lineHeight = 0,
     this.lineHeightUnit = 0,
     this.decoration = 0,
+    this.decorationStyle = NvTextDecorationStyle.solid,
     this.hidden = false,
     this.variations = const [],
     this.features = const [],
@@ -62,6 +63,7 @@ final class NvRunKey {
   final double lineHeight;
   final int lineHeightUnit;
   final int decoration;
+  final int decorationStyle;
   final bool hidden;
   final NvFontSettingList variations;
   final NvFontSettingList features;
@@ -98,6 +100,7 @@ final class NvRunKey {
           if (decoration & NvTextDecoration.overline != 0) TextDecoration.overline,
           if (decoration & NvTextDecoration.lineThrough != 0) TextDecoration.lineThrough,
         ]),
+        decorationStyle: decoration != 0 ? nvTextDecorationStyle(decorationStyle) : null,
       ),
     );
   }
@@ -116,6 +119,7 @@ final class NvRunKey {
       other.lineHeight == lineHeight &&
       other.lineHeightUnit == lineHeightUnit &&
       other.decoration == decoration &&
+      other.decorationStyle == decorationStyle &&
       other.hidden == hidden &&
       other.baselineShift == baselineShift &&
       _sameSettings(other.variations, variations) &&
@@ -123,7 +127,7 @@ final class NvRunKey {
 
   @override
   int get hashCode => Object.hash(text, color, background, size, weight, italic, family, letterSpacing, lineHeight,
-      lineHeightUnit, decoration, hidden, baselineShift, Object.hashAll(variations), Object.hashAll(features));
+      lineHeightUnit, decoration, decorationStyle, hidden, baselineShift, Object.hashAll(variations), Object.hashAll(features));
 }
 
 bool _sameSettings(NvFontSettingList a, NvFontSettingList b) {
@@ -157,6 +161,7 @@ NvRunKey nvRunKey(String text, TextRun run, String family,
       lineHeight: run.lineHeight.isFinite ? run.lineHeight : 0.0,
       lineHeightUnit: run.lineHeightUnit,
       decoration: run.textDecoration,
+      decorationStyle: run.textDecorationStyle,
       hidden: (run.runFlags & textRunFlagHidden) != 0,
       variations: variations,
       features: features,

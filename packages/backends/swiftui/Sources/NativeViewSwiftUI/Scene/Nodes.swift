@@ -33,6 +33,7 @@ public struct NvTextStyle: Equatable, Sendable {
     public var align: NvTextAlign
     public var maxLines: Int
     public var decoration: UInt32
+    public var decorationStyle: NvTextDecorationStyle
     public var fontFamily: String
     public var letterSpacing: CGFloat
     public var lineHeight: LengthValue
@@ -52,6 +53,7 @@ public struct NvTextStyle: Equatable, Sendable {
         align: NvTextAlign,
         maxLines: Int,
         decoration: UInt32,
+        decorationStyle: NvTextDecorationStyle = .solid,
         fontFamily: String = "",
         letterSpacing: CGFloat = 0,
         lineHeight: LengthValue = LengthValue(unit: .auto, value: 0),
@@ -70,6 +72,7 @@ public struct NvTextStyle: Equatable, Sendable {
         self.align = align
         self.maxLines = maxLines
         self.decoration = decoration
+        self.decorationStyle = decorationStyle
         self.fontFamily = fontFamily
         self.letterSpacing = letterSpacing
         self.lineHeight = lineHeight
@@ -562,6 +565,10 @@ public struct NvRuntimeTables {
                     }
                     take(NvTables.Typography.textDecoration) {
                         style.decoration = typography.u32(r, NvTables.Typography.textDecoration) ?? 0
+                        return true
+                    }
+                    take(NvTables.Typography.textDecorationStyle) {
+                        style.decorationStyle = NvTextDecorationStyle(rawValue: typography.enumValue(r, NvTables.Typography.textDecorationStyle) ?? 0) ?? .solid
                         return true
                     }
                     take(NvTables.Typography.userSelect) {

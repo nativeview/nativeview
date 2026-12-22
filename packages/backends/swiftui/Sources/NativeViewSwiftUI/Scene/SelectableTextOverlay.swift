@@ -26,6 +26,7 @@ public struct NvSelectableTextRun: Equatable, Sendable {
     public let letterSpacing: CGFloat
     public let lineHeight: LengthValue
     public let decoration: UInt32
+    public let decorationStyle: NvTextDecorationStyle
     public let hidden: Bool
 
     public init(
@@ -39,6 +40,7 @@ public struct NvSelectableTextRun: Equatable, Sendable {
         letterSpacing: CGFloat,
         lineHeight: LengthValue,
         decoration: UInt32,
+        decorationStyle: NvTextDecorationStyle = .solid,
         hidden: Bool
     ) {
         self.text = text
@@ -51,6 +53,7 @@ public struct NvSelectableTextRun: Equatable, Sendable {
         self.letterSpacing = letterSpacing
         self.lineHeight = lineHeight
         self.decoration = decoration
+        self.decorationStyle = decorationStyle
         self.hidden = hidden
     }
 }
@@ -228,6 +231,7 @@ public enum NvSelectableTextBuilder {
         background: NvColor?,
         letterSpacing: CGFloat,
         decoration: UInt32,
+        decorationStyle: NvTextDecorationStyle,
         hidden: Bool,
         paragraphStyle: NSParagraphStyle
     ) -> [NSAttributedString.Key: Any] {
@@ -246,11 +250,18 @@ public enum NvSelectableTextBuilder {
         if letterSpacing.isFinite, letterSpacing != 0 {
             attrs[.kern] = NSNumber(value: Double(letterSpacing))
         }
+        let uStyle: NSUnderlineStyle = switch decorationStyle {
+        case .double: .double
+        case .dotted: [.single, .patternDot]
+        case .dashed: [.single, .patternDash]
+        case .wavy: [.single, .patternDashDot]
+        case .solid: .single
+        }
         if (decoration & NvTextDecoration.underline) != 0 {
-            attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+            attrs[.underlineStyle] = uStyle.rawValue
         }
         if (decoration & NvTextDecoration.lineThrough) != 0 {
-            attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+            attrs[.strikethroughStyle] = uStyle.rawValue
         }
         return attrs
     }
@@ -269,6 +280,7 @@ public enum NvSelectableTextBuilder {
                 background: nil,
                 letterSpacing: style.letterSpacing,
                 decoration: style.decoration,
+                decorationStyle: style.decorationStyle,
                 hidden: false,
                 paragraphStyle: para
             )
@@ -290,6 +302,7 @@ public enum NvSelectableTextBuilder {
                 background: run.background,
                 letterSpacing: run.letterSpacing,
                 decoration: run.decoration,
+                decorationStyle: run.decorationStyle,
                 hidden: run.hidden,
                 paragraphStyle: para
             )

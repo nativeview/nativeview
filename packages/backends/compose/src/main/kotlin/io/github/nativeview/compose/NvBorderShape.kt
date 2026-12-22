@@ -4,10 +4,13 @@ import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.RadialGradient
 import android.graphics.Shader
+import android.graphics.SweepGradient
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -21,6 +24,55 @@ import io.github.nativeview.host.BackgroundFill
 import io.github.nativeview.host.Rgba
 import kotlin.math.abs
 import kotlin.math.max
+
+internal fun nvBuildGradientShader(
+    fill: BackgroundFill,
+    w: Float,
+    h: Float,
+    gradGeom: FloatArray,
+    gradMatrix: Matrix,
+): Shader? {
+    val colors = fill.stopArgbsCopy()
+    val positions = fill.stopOffsetsCopy()
+    if (fill.isLinear) {
+        fill.linearEndpoints(0f, 0f, w, h, gradGeom)
+        return LinearGradient(
+            gradGeom[0], gradGeom[1], gradGeom[2], gradGeom[3], colors, positions, Shader.TileMode.CLAMP,
+        )
+    }
+    if (fill.isConic) {
+        fill.conicGeometry(0f, 0f, w, h, gradGeom)
+        val cx = gradGeom[0]; val cy = gradGeom[1]; val startRad = gradGeom[2]
+        val grad = SweepGradient(cx, cy, colors, positions)
+        gradMatrix.reset()
+        gradMatrix.setRotate(Math.toDegrees(startRad.toDouble()).toFloat() - 90f, cx, cy)
+        grad.setLocalMatrix(gradMatrix)
+        return grad
+    }
+    fill.radialGeometry(0f, 0f, w, h, gradGeom)
+    val cx = gradGeom[0]; val cy = gradGeom[1]; val rx = gradGeom[2]; val ry = gradGeom[3]
+    if (rx <= 1e-6f || ry <= 1e-6f) return null
+    val r = max(rx, ry)
+    val grad = RadialGradient(cx, cy, r, colors, positions, Shader.TileMode.CLAMP)
+    if (abs(rx - ry) > 1e-4f) {
+        gradMatrix.reset()
+        gradMatrix.setScale(rx / r, ry / r, cx, cy)
+        grad.setLocalMatrix(gradMatrix)
+    }
+    return grad
+}
+
+internal fun nvResolveBoxGradientBrush(box: NvBox): ShaderBrush? {
+    val bf = box.backgroundFill ?: return null
+    if (!bf.isGradient || bf.stopCount() < 2) return null
+    return object : ShaderBrush() {
+        private val geom = FloatArray(4)
+        private val mat = Matrix()
+        override fun createShader(size: Size): Shader =
+            nvBuildGradientShader(bf, size.width, size.height, geom, mat)
+                ?: LinearGradient(0f, 0f, 1f, 0f, 0, 0, Shader.TileMode.CLAMP)
+    }
+}
 
 /**
  * Resolves flat `nv.res.box_shape` bytes into Compose [out] at physical pixels `(xPx, yPx, wPx, hPx)`
@@ -86,27 +138,8 @@ internal fun Modifier.nvBorderShapeBox(
     var cachedShaderW = -1f
     var cachedShaderH = -1f
 
-    fun buildGradientShader(fill: BackgroundFill, w: Float, h: Float): Shader? {
-        val colors = fill.stopArgbsCopy()
-        val positions = fill.stopOffsetsCopy()
-        if (fill.isLinear) {
-            fill.linearEndpoints(0f, 0f, w, h, gradGeom)
-            return LinearGradient(
-                gradGeom[0], gradGeom[1], gradGeom[2], gradGeom[3], colors, positions, Shader.TileMode.CLAMP,
-            )
-        }
-        fill.radialGeometry(0f, 0f, w, h, gradGeom)
-        val cx = gradGeom[0]; val cy = gradGeom[1]; val rx = gradGeom[2]; val ry = gradGeom[3]
-        if (rx <= 1e-6f || ry <= 1e-6f) return null
-        val r = max(rx, ry)
-        val grad = RadialGradient(cx, cy, r, colors, positions, Shader.TileMode.CLAMP)
-        if (abs(rx - ry) > 1e-4f) {
-            gradMatrix.reset()
-            gradMatrix.setScale(rx / r, ry / r, cx, cy)
-            grad.setLocalMatrix(gradMatrix)
-        }
-        return grad
-    }
+    fun buildGradientShader(fill: BackgroundFill, w: Float, h: Float): Shader? =
+        nvBuildGradientShader(fill, w, h, gradGeom, gradMatrix)
 
     return drawWithContent {
         val w = size.width

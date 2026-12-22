@@ -76,6 +76,7 @@ struct TextPaint {
   uint8_t overflow_wrap = NV_OVERFLOW_WRAP_NORMAL;
   uint8_t text_align = NV_TEXT_ALIGN_START;
   uint8_t text_decoration = 0u;
+  uint8_t text_decoration_style = NV_TEXT_DECORATION_STYLE_SOLID;
   std::vector<host::FontSetting> font_variations;
   std::vector<host::FontSetting> font_features;  // OpenType features (`value` = feature value)
 
@@ -97,6 +98,7 @@ struct WinTextRun {
   uint16_t font_weight = 400u;
   uint8_t font_style = NV_FONT_STYLE_NORMAL;
   uint8_t text_decoration = 0u;
+  uint8_t text_decoration_style = NV_TEXT_DECORATION_STYLE_SOLID;
   uint8_t flags = 0u;
   std::string font_family;
   std::vector<host::FontSetting> font_variations;
@@ -131,7 +133,7 @@ struct WinNodeVisual {
   host::VisualStyle visual;
   std::optional<host::WideColor> background_wide_color;
   std::optional<uint32_t> background_solid_override;
-  std::optional<host::BackgroundFill> background_gradient;  // Linear / Radial `background_fill`
+  std::optional<host::BackgroundFill> background_gradient;  // Linear / Radial / Conic `background_fill`
   std::vector<host::BoxShadow> shadows;
   std::vector<uint8_t> clip_path_bytes;  // `Visual::clip_path` (`nv.res.box_shape`)
   std::vector<uint8_t> border_shape_bytes;
