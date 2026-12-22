@@ -12,6 +12,10 @@
 //! The platform sections (`[apple.usage_descriptions]`, `[apple.entitlements]`,
 //! `[android].permissions`, `[windows.capabilities]`) stay as escape hatches: they are applied
 //! after this lowering and win on conflicts.
+//!
+//! Modules declare the keys every app linking them needs in
+//! `[package.metadata.nativeview] permissions = ["camera"]`; those lower like `key = true` unless
+//! the app's `[permissions]` sets the key itself.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -236,9 +240,20 @@ fn known_keys() -> String {
 }
 
 /// Validates `[permissions]` and lowers every enabled capability into platform entries.
+/// `module_permissions` (from linked modules' Cargo metadata) count as `key = true` unless
+/// `raw` sets the key.
 pub(crate) fn lower_permissions(
     mut raw: BTreeMap<String, RawPermission>,
+    module_permissions: &[String],
 ) -> Result<LoweredPermissions, ManifestError> {
+    if let Some(unknown) =
+        module_permissions.iter().find(|k| !CAPABILITIES.iter().any(|c| c.key == k.as_str()))
+    {
+        return Err(ManifestError::InvalidField {
+            field: "package.metadata.nativeview.permissions",
+            reason: format!("a linked module declares unknown permission '{unknown}' (known: {})", known_keys()),
+        });
+    }
     if let Some(unknown) = raw.keys().find(|k| !CAPABILITIES.iter().any(|c| c.key == k.as_str())) {
         return Err(ManifestError::InvalidField {
             field: "permissions",
@@ -249,6 +264,9 @@ pub(crate) fn lower_permissions(
         });
     }
     let mut out = LoweredPermissions::default();
+    for key in module_permissions {
+        raw.entry(key.clone()).or_insert(RawPermission::Enabled(true));
+    }
     for capability in CAPABILITIES {
         let Some(value) = raw.remove(capability.key) else { continue };
         let (reason, required) = match value {

@@ -208,6 +208,7 @@ mod tests {
             path_deps: Vec::new(),
             host_module: None,
             spec_rel: None,
+            permissions: Vec::new(),
         }
     }
 

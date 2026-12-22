@@ -65,6 +65,7 @@ workspace = true
 spec = "src/spec.rs"
 swift_target = "NativeViewNotificationsApple"
 host_module = "notifications"
+permissions = ["notifications"]
 java_package = "io.github.nativeview.notifications"
 
 [package.metadata.nativeview.c_abi_headers]

@@ -118,8 +118,20 @@ impl NvManifest {
 
     /// Loads the app's `nativeview.toml` if present, otherwise returns [`Self::default`].
     pub fn load_for_dir(manifest_dir: &Path) -> Result<Self, ManifestError> {
+        Self::load_for_app(manifest_dir, &[])
+    }
+
+    /// Loads the app's `nativeview.toml` (an absent file reads as empty) and lowers
+    /// `module_permissions` (the `[permissions]` keys its linked modules declare) with their
+    /// default reasons wherever `[permissions]` does not set the key itself.
+    pub fn load_for_app(manifest_dir: &Path, module_permissions: &[String]) -> Result<Self, ManifestError> {
         let path = Self::app_dir_for(manifest_dir).join("nativeview.toml");
-        if path.is_file() { Self::load_file(&path) } else { Ok(Self::default()) }
+        let src = if path.is_file() {
+            fs::read_to_string(&path).map_err(|e| ManifestError::Io(format!("{}: {e}", path.display())))?
+        } else {
+            String::new()
+        };
+        Self::parse_toml_with_module_permissions(&src, module_permissions)
     }
 
     /// Resolved human-readable app display name (defaults to `info.package_name`).

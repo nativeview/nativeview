@@ -113,7 +113,7 @@ fn dylib_and_exe_paths_cover_profiles_and_hyphens() {
 }
 
 #[test]
-fn collects_transitive_host_modules_deduped_and_sorted() {
+fn collects_transitive_host_modules_and_permissions_deduped_and_sorted() {
     let raw = br#"{
         "target_directory": "/opt/nv/target",
         "workspace_root": "/opt/nv",
@@ -132,6 +132,7 @@ fn collects_transitive_host_modules_deduped_and_sorted() {
                 "name": "mid-kit",
                 "version": "0.1.0",
                 "manifest_path": "/opt/nv/mid/Cargo.toml",
+                "metadata": { "nativeview": { "permissions": ["notifications", "camera"] } },
                 "features": {},
                 "targets": [{ "name": "mid_kit", "kind": ["rlib"] }]
             },
@@ -140,7 +141,7 @@ fn collects_transitive_host_modules_deduped_and_sorted() {
                 "name": "nativeview-camera",
                 "version": "0.1.0",
                 "manifest_path": "/opt/nv/packages/modules/camera/Cargo.toml",
-                "metadata": { "nativeview": { "host_module": "camera" } },
+                "metadata": { "nativeview": { "host_module": "camera", "permissions": ["camera", "microphone"] } },
                 "features": {},
                 "targets": [{ "name": "nativeview_camera", "kind": ["rlib"] }]
             },
@@ -158,7 +159,7 @@ fn collects_transitive_host_modules_deduped_and_sorted() {
                 "name": "nativeview-video",
                 "version": "0.1.0",
                 "manifest_path": "/opt/nv/packages/modules/video/Cargo.toml",
-                "metadata": { "nativeview": { "host_module": "video" } },
+                "metadata": { "nativeview": { "host_module": "video", "permissions": ["bluetooth"] } },
                 "features": {},
                 "targets": [{ "name": "nativeview_video", "kind": ["rlib"] }]
             },
@@ -167,7 +168,7 @@ fn collects_transitive_host_modules_deduped_and_sorted() {
                 "name": "nativeview-webview",
                 "version": "0.1.0",
                 "manifest_path": "/opt/nv/packages/modules/webview/Cargo.toml",
-                "metadata": { "nativeview": { "host_module": "webview" } },
+                "metadata": { "nativeview": { "host_module": "webview", "permissions": ["location"] } },
                 "features": {},
                 "targets": [{ "name": "nativeview_webview", "kind": ["rlib"] }]
             },
@@ -260,6 +261,12 @@ fn collects_transitive_host_modules_deduped_and_sorted() {
     // dev-dependencies (`webview`), build-dependencies (`video`), and non-optional components MUST be excluded.
     let mods = app_context::collect_host_modules(&meta, "app@0.1.0");
     assert_eq!(mods, vec!["blur", "camera", "stepper", "time-picker"]);
+    assert_eq!(meta.packages[2].permissions, ["camera", "microphone"]);
+    // Same graph walk: dev (`location`) and build (`bluetooth`) dependencies contribute nothing.
+    let perms = app_context::collect_module_permissions(&meta, "app@0.1.0");
+    assert_eq!(perms, ["camera", "microphone", "notifications"]);
+    assert!(app_context::collect_module_permissions(&meta, "cam@0.1.0") == ["camera", "microphone"]);
+    assert!(app_context::collect_module_permissions(&meta, "missing@0.1.0").is_empty());
 }
 
 #[test]
@@ -291,6 +298,7 @@ fn sdk_root_precedence_and_external_app_target_directory_preservation() {
             path_deps: Vec::new(),
             host_module: None,
             spec_rel: None,
+            permissions: Vec::new(),
         }],
         resolve_deps: std::collections::HashMap::new(),
     };

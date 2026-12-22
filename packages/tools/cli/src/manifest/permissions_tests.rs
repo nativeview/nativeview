@@ -307,6 +307,87 @@ fn empty_permissions_change_nothing() {
         ["rescap:Capability runFullTrust"]
     );
     assert_eq!(parse("[permissions]\ncamera = false\n"), m);
+    // An absent `nativeview.toml` reads as empty source, which must equal the defaults.
+    assert_eq!(m, NvManifest::default());
+}
+
+fn with_modules(src: &str, keys: &[&str]) -> Result<NvManifest, ManifestError> {
+    let keys: Vec<String> = keys.iter().map(|k| (*k).to_owned()).collect();
+    NvManifest::parse_toml_with_module_permissions(src, &keys)
+}
+
+const CAMERA_MODULE: &[&str] = &["camera", "microphone"];
+
+#[test]
+fn module_permissions_lower_like_true_on_every_platform() {
+    let m = with_modules("", CAMERA_MODULE).expect("module permissions");
+    assert_eq!(m, parse("[permissions]\ncamera = true\nmicrophone = true\n"));
+    for xml in [m.emit_macos_info_plist(&info(), None), m.emit_ios_info_plist(&info())] {
+        let keys = plist(&xml);
+        assert_eq!(keys["NSCameraUsageDescription"], "Used to take photos and record video.");
+        assert_eq!(keys["NSMicrophoneUsageDescription"], "Used to record audio.");
+    }
+    assert!(m.requires_macos_app_bundle(), "TCC keys only take effect inside a bundle");
+    let ent = plist(&m.emit_apple_entitlements_plist().expect("entitlements"));
+    assert!(ent.contains_key("com.apple.security.device.camera"));
+    assert!(ent.contains_key("com.apple.security.device.audio-input"));
+    let (perms, features) = android(&m);
+    assert!(perms.contains_key("android.permission.CAMERA"));
+    assert!(perms.contains_key("android.permission.RECORD_AUDIO"));
+    assert_eq!(features["android.hardware.camera"], "false");
+    let caps = windows_capabilities(&appx(&m, "a.exe"));
+    assert!(caps.contains(&"DeviceCapability webcam".to_owned()), "{caps:?}");
+    assert!(caps.contains(&"DeviceCapability microphone".to_owned()), "{caps:?}");
+    // Two modules declaring one key lower once.
+    assert_eq!(with_modules("", &["camera", "camera", "microphone"]).unwrap(), m);
+}
+
+#[test]
+fn app_permissions_override_and_opt_out_of_module_permissions() {
+    let src = "[permissions]\ncamera = \"Scan receipts\"\nmicrophone = false\n";
+    let m = with_modules(src, CAMERA_MODULE).unwrap();
+    assert_eq!(m, parse(src), "the app's own entries win over module defaults");
+    let keys = plist(&m.emit_macos_info_plist(&info(), None));
+    assert_eq!(keys["NSCameraUsageDescription"], "Scan receipts");
+    assert!(!keys.contains_key("NSMicrophoneUsageDescription"));
+    assert!(!android(&m).0.contains_key("android.permission.RECORD_AUDIO"));
+
+    let detailed = with_modules("[permissions]\ncamera = { required = true }\n", CAMERA_MODULE).unwrap();
+    assert_eq!(android(&detailed).1["android.hardware.camera"], "true");
+
+    // Platform escape hatches still apply after module lowering.
+    let hatch = "[apple.usage_descriptions]\nNSCameraUsageDescription = \"Custom\"\n\n[apple.entitlements]\n\"com.apple.security.device.camera\" = false\n";
+    let m = with_modules(hatch, CAMERA_MODULE).unwrap();
+    assert_eq!(plist(&m.emit_macos_info_plist(&info(), None))["NSCameraUsageDescription"], "Custom");
+    let ent = plist(&m.emit_apple_entitlements_plist().expect("entitlements"));
+    assert!(!ent.contains_key("com.apple.security.device.camera"));
+    assert!(ent.contains_key("com.apple.security.device.audio-input"));
+}
+
+#[test]
+fn unknown_module_permission_names_the_metadata_field() {
+    let err = match with_modules("", &["webcam"]) {
+        Err(ManifestError::InvalidField { field, reason }) => format!("{field}: {reason}"),
+        other => panic!("expected InvalidField, got {other:?}"),
+    };
+    assert!(err.starts_with("package.metadata.nativeview.permissions:"), "{err}");
+    assert!(err.contains("'webcam'") && err.contains("camera"), "{err}");
+}
+
+#[test]
+fn load_for_app_applies_module_permissions_without_a_manifest_file() {
+    let dir = std::env::temp_dir().join(format!("nv-module-perms-{}", std::process::id()));
+    let cdylib = dir.join("cdylib");
+    std::fs::create_dir_all(&cdylib).unwrap();
+    let keys = vec!["camera".to_owned()];
+    let bare = NvManifest::load_for_app(&cdylib, &keys).unwrap();
+    assert!(bare.apple.usage_descriptions.contains_key("NSCameraUsageDescription"));
+    assert_eq!(NvManifest::load_for_dir(&cdylib).unwrap(), NvManifest::default());
+    // A leaf `cdylib/` inherits the parent app manifest, whose entries still win.
+    std::fs::write(dir.join("nativeview.toml"), "[permissions]\ncamera = false\n").unwrap();
+    let opted_out = NvManifest::load_for_app(&cdylib, &keys).unwrap();
+    assert!(opted_out.apple.usage_descriptions.is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

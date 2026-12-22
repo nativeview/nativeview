@@ -72,6 +72,9 @@ pub struct CargoPackageInfo {
     pub host_module: Option<String>,
     /// Optional `[package.metadata.nativeview].spec` relative path (e.g. `"src/spec.rs"`).
     pub spec_rel: Option<String>,
+    /// `[package.metadata.nativeview].permissions`: `[permissions]` keys (e.g. `"camera"`) every
+    /// app linking this package needs, lowered with default reasons unless the app overrides them.
+    pub permissions: Vec<String>,
 }
 
 impl CargoPackageInfo {
@@ -252,6 +255,14 @@ pub fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, String> {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned);
+            let permissions = pkg
+                .pointer("/metadata/nativeview/permissions")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .collect();
 
             let mut cdylib_name = None;
             let mut has_rlib = false;
@@ -283,6 +294,7 @@ pub fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, String> {
                 path_deps,
                 host_module,
                 spec_rel,
+                permissions,
             });
         }
     }

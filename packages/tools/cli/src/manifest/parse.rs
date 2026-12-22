@@ -152,6 +152,16 @@ struct RawAndroidSection {
 impl NvManifest {
     /// Parses and validates an `nativeview.toml` document string.
     pub fn parse_toml(src: &str) -> Result<Self, ManifestError> {
+        Self::parse_toml_with_module_permissions(src, &[])
+    }
+
+    /// [`Self::parse_toml`] plus `module_permissions` (keys from linked modules'
+    /// `[package.metadata.nativeview] permissions`), enabled with default reasons unless
+    /// `[permissions]` sets the key (a reason overrides, `false` opts out).
+    pub fn parse_toml_with_module_permissions(
+        src: &str,
+        module_permissions: &[String],
+    ) -> Result<Self, ManifestError> {
         let raw: RawNvManifest =
             toml::from_str(src).map_err(|e| ManifestError::TomlParse(e.to_string()))?;
 
@@ -197,7 +207,7 @@ impl NvManifest {
         }
         let url_schemes = merge_url_schemes(&app_url_schemes, &explicit_apple_schemes);
         // `[permissions]` lowers first; the platform sections below override it.
-        let lowered = permissions::lower_permissions(raw.permissions)?;
+        let lowered = permissions::lower_permissions(raw.permissions, module_permissions)?;
         let mut usage_descriptions = lowered.usage_descriptions.clone();
         for (k, v) in raw.apple.usage_descriptions {
             usage_descriptions.insert(

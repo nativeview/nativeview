@@ -319,6 +319,7 @@ mod tests {
             has_web_feature: true,
             has_wasm_guest_feature: false,
             host_modules: Vec::new(),
+            module_permissions: Vec::new(),
             path_deps: Vec::new(),
         };
         let dylib = root.join("target/debug/libdemo.dylib");

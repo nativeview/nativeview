@@ -419,7 +419,7 @@ pub(crate) fn prepare_build_plan(
     }
 
     // Load `nativeview.toml` before resolving `[build]` wire/profile/link policy and target shell.
-    let manifest = NvManifest::load_for_dir(&app.manifest_dir).map_err(|e| e.to_string())?;
+    let manifest = app.load_manifest()?;
     let (target, shell) = resolve_target_and_shell(target_opt, shell_opt, &manifest)?;
     let wire_enabled =
         resolve_wire_enabled(profile_cli.wire.as_deref(), manifest.build.wire, release, is_pair)?;
@@ -585,6 +585,7 @@ mod tests {
             has_wasm_guest_feature: false,
             has_lockfile: true,
             host_modules: Vec::new(),
+            module_permissions: Vec::new(),
             path_deps: Vec::new(),
         }
     }

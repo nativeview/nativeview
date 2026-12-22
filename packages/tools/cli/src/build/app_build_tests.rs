@@ -701,6 +701,7 @@ fn web_bundle_errors_without_web_feature_or_missing_assets() {
         has_wasm_guest_feature: false,
         has_lockfile: false,
         host_modules: Vec::new(),
+        module_permissions: Vec::new(),
         path_deps: Vec::new(),
     };
     let err = build_web_app(

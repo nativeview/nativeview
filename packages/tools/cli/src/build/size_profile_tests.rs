@@ -54,6 +54,7 @@ fn sample_app() -> AppContext {
         has_wasm_guest_feature: false,
         has_lockfile: true,
         host_modules: vec!["camera".into()],
+        module_permissions: Vec::new(),
         path_deps: Vec::new(),
     }
 }

@@ -4,6 +4,10 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Module-declared permissions (`[package.metadata.nativeview] permissions`)
+
+- **Apps inherit their modules' OS permissions**: modules list the `[permissions]` keys they cannot work without (`nativeview-camera`: `camera`, `microphone`; `nativeview-notifications`: `notifications`). `nv build` / `nv run` / `nv dev` collect them over the same normal-dependency walk as `host_module` (`AppContext::module_permissions`, `AppContext::load_manifest`) and lower them like `key = true` into Info.plist, macOS entitlements, AndroidManifest and AppxManifest; the app's own `[permissions]` entry wins (custom reason, or `false` to opt out). Fixes the macOS TCC abort (`NSCameraUsageDescription` missing) when enabling the camera in `cargo nv run -p nativeview-docs-site`, which has no `nativeview.toml`.
+
 ## Standalone SVG export backend (`nativeview-backend-svg`) & vector module bentos
 
 - **Shared shadow geometry & split `SvgPicture` emitters (`2df3a2227a`)**: factored `resolve_outer_shadow_geometry`, `resolve_inset_geometry`, `physical_blur_sigma`, `linear_ctm_scales`, and `MAX_BLUR_SIGMA` out of `nativeview-backend-skia` into `nativeview_engine::shape::shadow` (removing the retired `CAPABILITY_NAME_EXCEPTIONS` row for `skia/src/gpu/shadow_geometry.rs`), and added `SvgPictureView::{write_svg_defs_with_prefix_into, write_svg_body_with_prefix_into}` so vector backends hoist picture `<defs>` without rasterization.
