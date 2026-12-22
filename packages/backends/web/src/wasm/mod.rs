@@ -12,6 +12,7 @@ pub(crate) mod layout_observer;
 pub mod microtask;
 pub(crate) mod scroll_dom;
 pub(crate) mod theme_color;
+pub(crate) mod transition_suppress;
 
 /// Returns the active browser `Document`, if running in a window context.
 pub fn document() -> Option<web_sys::Document> {

@@ -55,6 +55,7 @@ pub struct NodeStore {
     pub(crate) structure_epoch: u64,
     pub(crate) stacking_context_tables_epoch: u64,
     pub(crate) ephemeral_resource_epoch: u64,
+    pub(crate) suppress_transitions: bool,
     /// Process-unique identity of this store (and its [`ResourceStore`], which never leaves it).
     instance: u64,
 }
@@ -105,6 +106,7 @@ impl NodeStore {
             structure_epoch: 0,
             stacking_context_tables_epoch: 0,
             ephemeral_resource_epoch: 0,
+            suppress_transitions: false,
             instance: NEXT_STORE_INSTANCE.fetch_add(1, Ordering::Relaxed),
         }
     }

@@ -181,3 +181,65 @@ fn conditional_hover_transition_and_animate_pulse_cascade_without_base_motion_ro
     );
     assert!(!skia.needs_next_frame(), "leaving hover:animate-pulse must stop keyframes");
 }
+
+#[test]
+fn suppress_transitions_snaps_theme_palette_flip_on_skia_motion_driver() {
+    use nativeview_style::SemanticColor;
+
+    register_core_tables();
+    let mut skia = SkiaBackend::new();
+    skia.register_frame_hook(MotionDriver::new());
+    skia.set_viewport(SurfaceId::ROOT, Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 });
+
+    let light = ThemeValues::light();
+    let dark = ThemeValues::dark();
+    let env = StyleEnv::default();
+    let style = tw!("w-[120px] h-[44px] bg-primary transition-colors duration-200 ease-linear")
+        .resolve(&light, &env);
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let card = {
+        let mut tx = store.tx();
+        let pid = tx.set_root_token_palette(light.colors);
+        let card = tx.create();
+        tx.set_children(NodeId::ROOT, &[card]);
+        style.apply_to_tx(&mut tx, card);
+        tx.commit_into(&mut changes);
+        (card, pid)
+    };
+    let (card, pid) = card;
+    skia.commit(&store, &changes).expect("commit light");
+    assert_eq!(
+        skia.animated_style(&store, card).expect("live").background,
+        light.color(SemanticColor::Primary)
+    );
+
+    // Flip palette WITH `suppress_transitions()`: must snap directly to dark with 0 active frames.
+    {
+        let mut tx = store.tx();
+        assert!(tx.update_token_palette(pid, dark.colors));
+        tx.suppress_transitions();
+        tx.commit_into(&mut changes);
+    }
+    assert!(changes.tokens_changed && changes.suppress_transitions);
+    skia.commit(&store, &changes).expect("commit dark suppressed");
+    assert!(
+        !skia.needs_next_frame(),
+        "suppress_transitions must prevent color interpolation across theme switch"
+    );
+    assert_eq!(
+        skia.animated_style(&store, card).expect("live").background,
+        dark.color(SemanticColor::Primary)
+    );
+
+    // Subsequent normal palette flip WITHOUT `suppress_transitions()` still animates smoothly.
+    {
+        let mut tx = store.tx();
+        assert!(tx.update_token_palette(pid, light.colors));
+        tx.commit_into(&mut changes);
+    }
+    assert!(changes.tokens_changed && !changes.suppress_transitions);
+    skia.commit(&store, &changes).expect("commit light animated");
+    assert!(skia.needs_next_frame(), "unsuppressed palette change must still transition");
+}

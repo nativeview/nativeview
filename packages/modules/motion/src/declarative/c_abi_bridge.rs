@@ -33,6 +33,8 @@ impl AppTickHook for DeclarativeMotionTickHook {
             transform_detached: src.transform_detached(),
             typography_detached: src.typography_detached(),
             responsive_detached: src.responsive_detached(),
+            tokens_changed: false,
+            suppress_transitions: false,
         };
         self.sync_commit_changes(&src, delta);
         self.projection_commit_cached(&src, src.created(), src.touched(), src.transform_detached(), src.removed());

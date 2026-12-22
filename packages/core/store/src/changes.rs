@@ -74,6 +74,9 @@ pub struct ChangeSet {
     pub resources_released: Vec<ResourceId>,
     /// `true` when any store-native semantic color palette (`TokenTable`) changed this frame.
     pub tokens_changed: bool,
+    /// `true` when declarative CSS and native transitions should be suppressed for this single
+    /// commit frame (e.g. during a theme skin or polarity switch). Cleared on every `commit_into`.
+    pub suppress_transitions: bool,
 }
 
 impl ChangeSet {
@@ -220,6 +223,7 @@ impl ChangeSet {
         self.resources_released
             .extend_from_slice(&other.resources_released);
         self.tokens_changed |= other.tokens_changed;
+        self.suppress_transitions |= other.suppress_transitions;
     }
 
     pub(crate) fn clear(&mut self) {
@@ -232,6 +236,7 @@ impl ChangeSet {
         self.resources_defined.clear();
         self.resources_released.clear();
         self.tokens_changed = false;
+        self.suppress_transitions = false;
     }
 
     pub(crate) fn next_table(&mut self, slot: TableSlot) -> &mut TableChanges {

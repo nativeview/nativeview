@@ -53,6 +53,10 @@ fn thousand_pure_semantic_nodes_flip_in_o1_with_zero_per_node_effects_and_zero_a
     });
 
     let changes = surface.reconcile(FrameId(1)).clone();
+    assert!(
+        !changes.suppress_transitions,
+        "initial mount must not suppress frame-0 @starting-style transitions"
+    );
     let mut headless = HeadlessBackend::new();
     headless.set_viewport(
         SurfaceId::ROOT,
@@ -83,9 +87,17 @@ fn thousand_pure_semantic_nodes_flip_in_o1_with_zero_per_node_effects_and_zero_a
     surface.run_in_runtime(|| sig.set(dark.clone()));
     let changes = surface.reconcile(FrameId(2));
     assert!(changes.tokens_changed);
+    assert!(
+        changes.suppress_transitions,
+        "theme polarity/skin switch must suppress transitions for the switch frame"
+    );
     assert!(changes.touched.is_empty());
     assert!(changes.tables().is_empty());
     assert!(!changes.needs_layout());
+
+    // Subsequent clean frame has `suppress_transitions == false`.
+    let clean = surface.reconcile(FrameId(20));
+    assert!(!clean.suppress_transitions);
 
     let eff_first_dark = headless.effective_visual(surface.store(), first);
     let eff_last_dark = headless.effective_visual(surface.store(), last);

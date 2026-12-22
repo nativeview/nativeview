@@ -142,9 +142,12 @@ pub use table::{
     desc, slot_of, tables_schema_hash, try_desc, HasEvents, NvTable, Prop, RegistryError, Res, ResProp,
     ScalarField, Str, StrProp, TableField, TableSlot, TableValue, MAX_STATIC_TABLE_SLOTS,
 };
+pub use nativeview_abi::CssPropertySyntax;
 pub use tokens::{
-    sanitize_theme_attr_id, SemanticColorBindings, SemanticColorSlot, TokenPalette,
-    TokenPaletteId, TokenTable, MAX_THEME_ATTR_ID_LEN, SEMANTIC_COLOR_COUNT,
+    sanitize_css_property_initial, sanitize_css_property_name, sanitize_theme_attr_id,
+    CssPropertyRecord, SemanticColorBindings, SemanticColorSlot, TokenPalette, TokenPaletteId,
+    TokenTable, MAX_CSS_PROPERTY_INITIAL_LEN, MAX_CSS_PROPERTY_NAME_LEN, MAX_THEME_ATTR_ID_LEN,
+    SEMANTIC_COLOR_COUNT,
 };
 pub use tx::{Transaction, TxCore};
 pub use value::{ContainerUnit, GridLine, Length, OptWord, Rgba, ViewportUnit, WordValue};

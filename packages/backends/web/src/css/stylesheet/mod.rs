@@ -81,6 +81,9 @@ pub struct StyleSheetCache {
     pub(crate) naming_explicit: bool,
     /// Named `@keyframes` rules emitted at top level (`(name, body)`).
     pub(crate) keyframes: Vec<(Rc<str>, String)>,
+    /// Registered CSS `@property` rules from `NodeStore::tokens()`, emitted at top level before
+    /// `@layer nv-base` in both `PaletteSheet` and SSR stylesheets.
+    pub(crate) property_rules: Vec<crate::css::tokens::TokenRule>,
     /// Live store-native semantic token palette rules (`:root` / `[data-nv-scope]` /
     /// `[data-nv-theme]`), one per selector, emitted into `@layer nv-base` before structural rules.
     pub(crate) token_rules: Vec<crate::css::tokens::TokenRule>,
@@ -131,6 +134,7 @@ impl Default for StyleSheetCache {
             class_naming: CssClassNaming::default(),
             naming_explicit: false,
             keyframes: Vec::new(),
+            property_rules: Vec::new(),
             token_rules: Vec::new(),
             token_gen: 0,
             token_epoch: 0,
@@ -195,6 +199,7 @@ impl StyleSheetCache {
     /// live palette sheet).
     pub fn clear(&mut self) {
         self.keyframes.clear();
+        self.property_rules.clear();
         self.token_rules.clear();
         self.token_epoch = 0;
         self.base.clear();
@@ -396,6 +401,10 @@ impl StyleSheetCache {
         for (key, rule_css) in self.keyframes.get(mark.keyframes..).unwrap_or_default() {
             css.push_str(rule_css);
             hashes.push(String::from(&**key));
+        }
+        for rule in self.property_rules_since(mark.tokens) {
+            css.push_str(&rule.rule);
+            hashes.push(String::from(&*rule.key));
         }
         let tok_rules = self.token_rules_since(mark.tokens);
         if !tok_rules.is_empty() {

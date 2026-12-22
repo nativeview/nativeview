@@ -81,6 +81,9 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     "@keyframes nv-fy{0%{--nv-ft:1;--nv-fb:0}2%,98%{--nv-ft:0;--nv-fb:0}100%{--nv-ft:0;--nv-fb:1}}",
     "@keyframes nv-fx{0%{--nv-fl:1;--nv-fr:0}2%,98%{--nv-fl:0;--nv-fr:0}100%{--nv-fl:0;--nv-fr:1}}",
     "@layer nv-base{",
+    // Switch-frame transition suppression (e.g. theme skin/polarity flip): `!important` in the
+    // lowest cascade layer wins over every transition/animation across all 40 layers.
+    ".nv-no-transition,.nv-no-transition *{transition:none!important;animation-duration:0s!important}",
     // `ColorSchemeHint::Auto` follows the OS like Skia does: `light-dark()` resolves to the dark
     // value under a dark OS. Zero specificity in the base layer, so an explicit `Light` / `Dark`
     // hint on any node still wins.

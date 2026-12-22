@@ -100,8 +100,10 @@ impl MotionDriver {
         self.report_settled_exits();
         let total_res_changed =
             changes.resources_defined.len() + changes.resources_released.len();
+        let global_refresh = changes.tokens_changed || changes.suppress_transitions;
         if self.tracked.is_empty()
-            || (changes.created.is_empty()
+            || (!global_refresh
+                && changes.created.is_empty()
                 && changes.touched.is_empty()
                 && total_res_changed == 0)
         {
@@ -115,7 +117,9 @@ impl MotionDriver {
         self.changed.extend(changes.created.iter().chain(changes.touched.iter()).copied());
         let mut ids = std::mem::take(&mut self.scratch);
         ids.clear();
-        if total_res_changed > 0 {
+        if global_refresh {
+            ids.extend(self.tracked.iter().copied());
+        } else if total_res_changed > 0 {
             let res_set = (total_res_changed > 4).then(|| {
                 let mut set = HashSet::default();
                 set.reserve(total_res_changed);
@@ -143,7 +147,13 @@ impl MotionDriver {
         }
         for &id in &ids {
             let (trans_res, anim_res) = resolve_motion_resources(store, id, cascade);
-            self.sync(store, id, targets, trans_res);
+            if changes.suppress_transitions {
+                let next = self.exits.apply(id, targets_values(store, &targets(id)));
+                self.last_target.insert(id, next);
+                self.active.remove(&id);
+            } else {
+                self.sync(store, id, targets, trans_res);
+            }
             self.keyframes.sync_res(store, id, anim_res, self.preference);
             self.scroll_anims.sync_commit(store, id, self.preference);
         }

@@ -487,6 +487,9 @@ impl WebBackend {
         // 6. Flush compiled CSS rules BEFORE Step-6 measurements (`getBoundingClientRect`),
         //    `showModal()`/`showPopover()`, and `scrollLeft`/`scrollTop` writes so newly mounted
         //    classes (dimensions, overflow, anchor-name) are active before any layout read.
+        let suppress_gen = changes
+            .suppress_transitions
+            .then(|| crate::wasm::transition_suppress::begin(&mount_root));
         if changes.tokens_changed || !changes.created.is_empty() {
             self.stylesheet.sync_token_palettes(store);
         }
@@ -600,6 +603,9 @@ impl WebBackend {
         // 10. The page surface's colour scheme styles the browser's own chrome.
         if self.id_scope.is_none() {
             self.document_color_scheme.sync(&doc, store, changes);
+        }
+        if let Some(epoch) = suppress_gen {
+            crate::wasm::transition_suppress::schedule_clear(&mount_root, epoch);
         }
         core_muts + plugin_muts
     }

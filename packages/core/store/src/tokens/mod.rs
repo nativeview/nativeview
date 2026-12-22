@@ -7,6 +7,13 @@
 //! allocations and marks [`crate::ChangeSet::tokens_changed`] so Skia, Headless, native hosts, and
 //! Web CSS (`:root` / `[data-nv-theme]`) repaint immediately without per-node reconciliation.
 
+mod properties;
+
+pub use properties::{
+    sanitize_css_property_initial, sanitize_css_property_name, CssPropertyRecord,
+    MAX_CSS_PROPERTY_INITIAL_LEN, MAX_CSS_PROPERTY_NAME_LEN,
+};
+
 use nativeview_abi::ColorRgba;
 
 use crate::id::NodeId;
@@ -254,6 +261,7 @@ pub struct TokenTable {
     node_scopes: NodeSlotTable<TokenPaletteId>,
     scoped_node_count: usize,
     bindings: NodeSlotTable<SemanticColorBindings>,
+    css_properties: Vec<CssPropertyRecord>,
     epoch: u64,
     scope_epoch: u64,
     dirty: bool,

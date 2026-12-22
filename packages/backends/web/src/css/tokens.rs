@@ -5,11 +5,10 @@
 use core::fmt::Write as _;
 use std::rc::Rc;
 
-use nativeview_abi::ColorRgba;
+use nativeview_abi::{ColorRgba, CssPropertySyntax, SemanticColor};
 use nativeview_store::{
-    sanitize_theme_attr_id, NodeStore, SemanticColorSlot, SEMANTIC_COLOR_COUNT,
+    sanitize_theme_attr_id, CssPropertyRecord, NodeStore, SemanticColorSlot, SEMANTIC_COLOR_COUNT,
 };
-use nativeview_abi::SemanticColor;
 
 use super::{format_content_class_with, CssClassNaming, WriteCss};
 use crate::stylesheet::StyleSheetCache;
@@ -27,41 +26,37 @@ pub(crate) struct TokenRule {
 }
 
 impl StyleSheetCache {
-    /// Syncs store-native semantic color palettes into this cache when `store.tokens().epoch()`
-    /// advances. Rules stay one per selector (bounded by the live palette count): a changed
-    /// palette replaces its rule, a removed one is pruned, and no palette at all empties the set.
+    /// Syncs store-native semantic color palettes and `@property` descriptors into this cache when
+    /// `store.tokens().epoch()` advances. Rules stay one per selector/property (bounded by the live
+    /// palette + property count): a changed rule replaces its entry, a removed palette is pruned,
+    /// and empty state clears the set.
     pub fn sync_token_palettes(&mut self, store: &NodeStore) {
         let tokens = store.tokens();
         if self.token_epoch == tokens.epoch() {
             return;
         }
         self.token_epoch = tokens.epoch();
+        let fresh_props = if tokens.has_css_properties() {
+            format_css_property_rules(tokens.css_properties())
+        } else {
+            Vec::new()
+        };
         let fresh = if tokens.has_any_palette() {
             format_token_palette_rules(store, self.id_scope.as_deref())
         } else {
             Vec::new()
         };
         let generation = self.token_gen + 1;
-        let mut old = std::mem::take(&mut self.token_rules);
-        let mut changed = fresh.len() != old.len();
-        let mut next = Vec::with_capacity(fresh.len());
-        for (selector, decls) in fresh {
-            let mut rule = String::with_capacity(selector.len() + decls.len() + 2);
-            let _ = write!(rule, "{selector}{{{decls}}}");
-            if let Some(i) = old.iter().position(|r| r.selector == selector && r.rule == rule) {
-                next.push(old.swap_remove(i));
-                continue;
-            }
-            changed = true;
-            let key = format_content_class_with(
-                CssClassNaming::Readable,
-                "nv-tok-",
-                "_t",
-                &[rule.as_bytes()],
-            );
-            next.push(TokenRule { selector, key: Rc::from(key), rule, generation });
-        }
-        self.token_rules = next;
+        let mut changed = sync_rule_list(&mut self.property_rules, fresh_props, "nv-prop-", generation);
+        let fresh_tok: Vec<(String, String)> = fresh
+            .into_iter()
+            .map(|(selector, decls)| {
+                let mut rule = String::with_capacity(selector.len() + decls.len() + 2);
+                let _ = write!(rule, "{selector}{{{decls}}}");
+                (selector, rule)
+            })
+            .collect();
+        changed |= sync_rule_list(&mut self.token_rules, fresh_tok, "nv-tok-", generation);
         if !changed {
             return;
         }
@@ -69,6 +64,9 @@ impl StyleSheetCache {
         #[cfg(target_arch = "wasm32")]
         {
             let mut css = String::new();
+            for r in &self.property_rules {
+                css.push_str(&r.rule);
+            }
             if !self.token_rules.is_empty() {
                 css.push_str("@layer nv-base{");
                 self.token_rules.iter().for_each(|r| css.push_str(&r.rule));
@@ -78,6 +76,11 @@ impl StyleSheetCache {
         }
     }
 
+    /// Registered `@property` rules added or updated strictly after watermark `since`.
+    pub(crate) fn property_rules_since(&self, since: u64) -> impl Iterator<Item = &TokenRule> {
+        self.property_rules.iter().filter(move |r| r.generation > since)
+    }
+
     /// Palette rules to serialize after a watermark taken at generation `since`: every rule from
     /// the first one (re)registered later on, so the re-emitted suffix keeps the rules' relative
     /// cascade order while unchanged earlier rules (`:root`) are not repeated.
@@ -85,6 +88,64 @@ impl StyleSheetCache {
         let start = self.token_rules.iter().position(|r| r.generation > since);
         start.map_or(&[], |i| &self.token_rules[i..])
     }
+}
+
+/// Replaces `slot` with `fresh` `(selector, complete_rule)` pairs, reusing unchanged entries
+/// and assigning `generation` + a content-addressed key to new or updated entries.
+fn sync_rule_list(
+    slot: &mut Vec<TokenRule>,
+    fresh: Vec<(String, String)>,
+    prefix: &str,
+    generation: u64,
+) -> bool {
+    let mut old = std::mem::take(slot);
+    let mut changed = fresh.len() != old.len();
+    let mut next = Vec::with_capacity(fresh.len());
+    for (selector, rule) in fresh {
+        if let Some(i) = old.iter().position(|r| r.selector == selector && r.rule == rule) {
+            next.push(old.swap_remove(i));
+            continue;
+        }
+        changed = true;
+        let key = format_content_class_with(
+            CssClassNaming::Readable,
+            prefix,
+            "_t",
+            &[rule.as_bytes()],
+        );
+        next.push(TokenRule { selector, key: Rc::from(key), rule, generation });
+    }
+    *slot = next;
+    changed
+}
+
+/// Formats one `@property --name{syntax:"...";inherits:...;initial-value:...}` CSS at-rule.
+pub(crate) fn write_css_property_rule(prop: &CssPropertyRecord, out: &mut String) {
+    out.push_str("@property ");
+    out.push_str(&prop.name);
+    out.push_str("{syntax:\"");
+    out.push_str(prop.syntax.as_str());
+    out.push_str("\";inherits:");
+    out.push_str(if prop.inherits { "true" } else { "false" });
+    if let Some(ref initial) = prop.initial_raw {
+        out.push_str(";initial-value:");
+        out.push_str(initial);
+    } else if prop.syntax != CssPropertySyntax::Universal {
+        // Non-universal syntax requires an initial-value per CSS Properties & Values Level 1.
+        out.push_str(";initial-value:initial");
+    }
+    out.push('}');
+}
+
+/// Formats `(name, complete @property rule)` pairs for every registered [`CssPropertyRecord`].
+pub(crate) fn format_css_property_rules(props: &[CssPropertyRecord]) -> Vec<(String, String)> {
+    let mut out = Vec::with_capacity(props.len());
+    for prop in props {
+        let mut rule = String::with_capacity(prop.name.len() + 64);
+        write_css_property_rule(prop, &mut rule);
+        out.push((prop.name.clone(), rule));
+    }
+    out
 }
 
 /// Appends `raw` as the body of a double-quoted CSS string (`"`, `\`, `<` and control characters

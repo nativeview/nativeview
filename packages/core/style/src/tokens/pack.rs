@@ -248,6 +248,22 @@ impl CssThemePack {
         self.properties.iter().find(|p| p.name.as_ref() == name)
     }
 
+    /// Registers all typed `@property` descriptors declared in this pack into `NodeStore`'s
+    /// `TokenTable` so Web backends emit them into `PaletteSheet` and SSR stylesheets.
+    /// Returns `true` when at least one descriptor was newly added or updated.
+    pub fn register_properties(&self, tx: &mut nativeview_store::TxCore<'_>) -> bool {
+        let mut changed = false;
+        for prop in &self.properties {
+            changed |= tx.register_css_property(
+                prop.name.as_ref(),
+                prop.syntax,
+                prop.inherits,
+                prop.initial_raw.as_deref(),
+            );
+        }
+        changed
+    }
+
     /// Looks up a 1D named variant [`ThemeOverride`] (`"light"` and `"dark"` resolve to
     /// [`Self::light`] and [`Self::dark`] if not explicitly shadowed in [`Self::variants`]).
     #[inline]

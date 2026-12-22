@@ -57,6 +57,7 @@ impl Transaction<'_> {
         changes.frame = s.frame;
         let tokens_changed = s.tokens.take_dirty();
         changes.tokens_changed = tokens_changed;
+        changes.suppress_transitions = std::mem::take(&mut s.suppress_transitions);
         let next_epoch = s.commit_epoch.wrapping_add(1).max(1);
         let has_structural = !s.created.is_empty()
             || !s.removed.is_empty()

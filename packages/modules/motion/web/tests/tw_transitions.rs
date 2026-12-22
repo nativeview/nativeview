@@ -98,3 +98,39 @@ fn conditional_motion_style_rules_emit_web_patch_css_and_keyframes() {
         "hover:animate-pulse must emit both @keyframes and :hover animation decl: {css}"
     );
 }
+
+#[test]
+fn css_theme_pack_at_property_registers_into_store_and_emits_in_web_ssr() {
+    use nativeview_style::css_theme;
+
+    let pack = css_theme! {
+        r#"
+        @property --brand-glow {
+            syntax: "<color>";
+            inherits: true;
+            initial-value: #3b82f6;
+        }
+        :root { --primary: #2563eb; }
+        "#
+    };
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.set_root_token_palette(pack.light_theme().colors);
+        assert!(pack.register_properties(&mut tx));
+        tx.commit_into(&mut changes);
+    }
+    assert!(changes.tokens_changed);
+
+    let mut web = WebBackend::new();
+    web.commit(&store, &changes).expect("commit");
+    let ssr = web.render_ssr(&store);
+    assert!(
+        ssr.style_css
+            .contains("@property --brand-glow{syntax:\"<color>\";inherits:true;initial-value:#3b82f6}"),
+        "CssThemePack @property must emit into SSR stylesheet: {}",
+        ssr.style_css
+    );
+}

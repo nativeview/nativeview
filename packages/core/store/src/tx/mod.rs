@@ -56,6 +56,16 @@ impl NodeStore {
     }
 }
 
+impl TxCore<'_> {
+    /// Suppresses CSS and native declarative transitions for this single commit frame (e.g. when
+    /// flipping a theme skin or polarity). Cleared automatically at the start of every
+    /// [`Transaction::commit_into`].
+    #[inline]
+    pub fn suppress_transitions(&mut self) {
+        self.store.suppress_transitions = true;
+    }
+}
+
 #[inline(always)]
 pub(crate) fn touch(node: &mut NodeRow, touched: &mut DirtyList, index: NodeIndex, fx: u8) {
     let had = node.effects;

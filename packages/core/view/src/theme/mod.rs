@@ -445,10 +445,17 @@ impl View for ScopedTheme {
                 cx.tx.set_root_token_palette(initial_colors)
             };
             if !is_static_palette {
+                let mut initialized = false;
+                let mut prev_epoch = 0u64;
                 create_effect_with_payload_in_scope(effect_scope, move |payload| {
-                    let colors = theme_sig.with(|t| t.colors);
+                    let (colors, epoch) = theme_sig.with(|t| (t.colors, t.epoch));
                     let _ = with_mount_cx(payload, |cx| {
-                        cx.tx.update_token_palette(pid, colors);
+                        let changed = cx.tx.update_token_palette(pid, colors);
+                        if initialized && (changed || epoch != prev_epoch) {
+                            cx.tx.suppress_transitions();
+                        }
+                        prev_epoch = epoch;
+                        initialized = true;
                     });
                 });
             }

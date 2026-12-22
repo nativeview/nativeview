@@ -116,3 +116,44 @@ fn watermarked_delta_reemits_only_the_changed_suffix() {
     sheet.sync_token_palettes(&store);
     assert_eq!(sheet.serialize_css_since(mark).0, "");
 }
+
+#[test]
+fn base_reset_suppresses_transitions_and_sheet_emits_at_property_rules() {
+    use nativeview_store::CssPropertySyntax;
+
+    assert!(
+        crate::css::NV_BASE_RESET_CSS.contains(
+            ".nv-no-transition,.nv-no-transition *{transition:none!important;animation-duration:0s!important}"
+        ),
+        "NV_BASE_RESET_CSS must define switch-frame .nv-no-transition rule"
+    );
+
+    let (mut store, _, _) = themed_store();
+    edit(&mut store, |tx| {
+        assert!(tx.register_css_property("--accent", CssPropertySyntax::Color, true, Some("#2563eb")));
+        assert!(tx.register_css_property("--gap-unit", CssPropertySyntax::Length, false, Some("4px")));
+    });
+
+    let mut sheet = StyleSheetCache::new();
+    sheet.sync_token_palettes(&store);
+    let (css, hashes) = sheet.serialize_css();
+    let prop_a = "@property --accent{syntax:\"<color>\";inherits:true;initial-value:#2563eb}";
+    let prop_g = "@property --gap-unit{syntax:\"<length>\";inherits:false;initial-value:4px}";
+    assert!(css.contains(prop_a), "missing @property --accent: {css}");
+    assert!(css.contains(prop_g), "missing @property --gap-unit: {css}");
+    assert!(
+        css.find(prop_a).unwrap() < css.find("@layer nv-base{").unwrap(),
+        "@property must precede @layer nv-base: {css}"
+    );
+    assert_eq!(hashes.iter().filter(|h| h.starts_with("nv-prop-")).count(), 2);
+
+    // Watermarked delta emits only newly registered @property rules.
+    let mark = sheet.watermark();
+    edit(&mut store, |tx| {
+        assert!(tx.register_css_property("--spin", CssPropertySyntax::Angle, false, Some("0deg")));
+    });
+    sheet.sync_token_palettes(&store);
+    let delta = sheet.serialize_css_since(mark).0;
+    assert!(delta.contains("@property --spin{syntax:\"<angle>\";inherits:false;initial-value:0deg}"), "{delta}");
+    assert!(!delta.contains("@property --accent"), "unchanged @property must not re-emit: {delta}");
+}

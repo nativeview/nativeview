@@ -351,6 +351,26 @@ impl DeclarativeMotionTickHook {
         }
     }
 
+    fn snap_node<S: MotionSource>(&mut self, src: &S, idx: usize) {
+        let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) else {
+            return;
+        };
+        let id = state.id;
+        state.target = src.read_targets(id);
+        let settled = state.channels.active_mask().groups();
+        state.channels = crate::engine::NodeChannels::default();
+        if !state.has_active() {
+            self.clear_active_slot(idx);
+        }
+        if settled.visual || settled.text || settled.transform {
+            self.emit_settled(id, settled, false);
+        }
+    }
+
+    fn sync_or_snap_node<S: MotionSource>(&mut self, src: &S, idx: usize, suppress: bool) {
+        if suppress { self.snap_node(src, idx); } else { self.sync_node(src, idx); }
+    }
+
     fn sync_commit_changes<S: MotionSource>(
         &mut self,
         src: &S,
@@ -371,13 +391,14 @@ impl DeclarativeMotionTickHook {
                 self.start_mount_entry(src, idx);
             }
         }
+        let suppress = delta.suppress_transitions;
         for &id in delta.touched {
             if src.has_motion(id) {
                 let idx = id.index();
                 let tracked =
                     self.slots.get(idx).and_then(Option::as_ref).is_some_and(|s| s.id == id);
                 if tracked {
-                    self.sync_node(src, idx);
+                    self.sync_or_snap_node(src, idx, suppress);
                     self.sync_anchor_metadata(src, idx);
                     self.sync_scroll_metadata(src, idx);
                     self.sync_keyframes(src, idx);
@@ -396,8 +417,14 @@ impl DeclarativeMotionTickHook {
             for &id in detached {
                 let idx = id.index();
                 if self.slots.get(idx).and_then(Option::as_ref).is_some_and(|s| s.id == id) {
-                    self.sync_node(src, idx);
+                    self.sync_or_snap_node(src, idx, suppress);
                 }
+            }
+        }
+        if delta.tokens_changed || suppress {
+            for i in 0..self.tracked_slots.len() {
+                let idx = self.tracked_slots[i];
+                self.sync_or_snap_node(src, idx, suppress);
             }
         }
         for &id in delta.responsive_detached {
@@ -420,6 +447,8 @@ struct CommitChangeSlices<'a> {
     transform_detached: &'a [NodeId],
     typography_detached: &'a [NodeId],
     responsive_detached: &'a [NodeId],
+    tokens_changed: bool,
+    suppress_transitions: bool,
 }
 
 impl Drop for DeclarativeMotionTickHook {
@@ -495,6 +524,8 @@ impl FrameTickHook for DeclarativeMotionTickHook {
                 transform_detached: tf_det,
                 typography_detached: typo_det,
                 responsive_detached: resp_det,
+                tokens_changed: changes.tokens_changed,
+                suppress_transitions: changes.suppress_transitions,
             },
         );
         self.projection_commit(store, &changes.created, &changes.touched, &changes.removed, motion_det);
