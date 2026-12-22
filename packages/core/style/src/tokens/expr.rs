@@ -132,6 +132,7 @@ impl ColorRef {
             c,
             h,
             alpha,
+            post_alpha: 1.0,
         }
     }
 
@@ -309,8 +310,10 @@ pub enum ColorExpr {
         c: ChannelOp,
         /// Hue angle channel transform (degrees).
         h: ChannelOp,
-        /// Alpha channel transform (`0.0..=1.0`).
+        /// Alpha channel transform (`0.0..=1.0`, clamped before `post_alpha`).
         alpha: ChannelOp,
+        /// Multiplicative post-clamp alpha factor applied by [`ColorExpr::alpha`] (`0.0..=1.0`).
+        post_alpha: f32,
     },
 }
 
@@ -356,6 +359,7 @@ impl ColorExpr {
                 c,
                 h,
                 alpha,
+                post_alpha,
             } => {
                 let base = origin.resolve(theme);
                 let base_lch = Oklch::from_srgb(base);
@@ -363,7 +367,8 @@ impl ColorExpr {
                 let out_l = l.apply(base_lch.l).clamp(0.0, 1.0);
                 let out_c = c.apply(base_lch.c).max(0.0);
                 let out_h = h.apply(base_lch.h);
-                let out_a = alpha.apply(base_a).clamp(0.0, 1.0);
+                let clamped_a = alpha.apply(base_a).clamp(0.0, 1.0);
+                let out_a = (clamped_a * sanitize_alpha(post_alpha)).clamp(0.0, 1.0);
                 let rgb = Oklch::new(out_l, out_c, out_h).to_srgb();
                 ColorRgba::rgba(rgb.r, rgb.g, rgb.b, quantize_u8(f64::from(out_a)))
             }
@@ -413,23 +418,14 @@ impl ColorExpr {
                 c,
                 h,
                 alpha,
+                post_alpha,
             } => Self::RelativeOklch {
                 origin,
                 l,
                 c,
                 h,
-                alpha: ChannelOp {
-                    scale: if alpha.scale.is_finite() {
-                        alpha.scale * factor
-                    } else {
-                        0.0
-                    },
-                    offset: if alpha.offset.is_finite() {
-                        alpha.offset * factor
-                    } else {
-                        0.0
-                    },
-                },
+                alpha,
+                post_alpha: sanitize_alpha(post_alpha) * factor,
             },
         }
     }

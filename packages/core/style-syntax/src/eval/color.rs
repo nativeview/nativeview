@@ -310,6 +310,124 @@ fn eval_relative_channel(
     }
 }
 
+/// Evaluates `expr` directly to floating-point OKLCH + alpha `[l, c, h, a]` when the origin is
+/// already in OKLCH/OKLab space (avoiding 8-bit sRGB quantization loss and preserving explicit hue
+/// when `c == 0`), falling back to [`eval_color_expr`] + `srgb_to_oklch` for sRGB/HSL origins.
+fn eval_color_to_oklch<F>(
+    expr: &CssColorExpr,
+    is_dark: bool,
+    resolve_var: &F,
+    depth: usize,
+) -> Result<[f64; 4], String>
+where
+    F: Fn(&str, usize) -> Option<Result<CssValue, String>>,
+{
+    if depth > 16 {
+        return Err("cyclic `var()` reference while resolving color expression".to_owned());
+    }
+    match expr {
+        CssColorExpr::Oklch { l, c, h, alpha } => Ok([
+            f64::from(*l).clamp(0.0, 1.0),
+            f64::from(*c).max(0.0),
+            f64::from(*h),
+            f64::from(alpha.unwrap_or(1.0)).clamp(0.0, 1.0),
+        ]),
+        CssColorExpr::Oklab { l, a, b, alpha } => {
+            let oa = f64::from(*a);
+            let ob = f64::from(*b);
+            let c = oa.hypot(ob);
+            let h = if c < 1e-6 {
+                0.0
+            } else {
+                ob.atan2(oa).to_degrees().rem_euclid(360.0)
+            };
+            Ok([
+                f64::from(*l).clamp(0.0, 1.0),
+                c,
+                h,
+                f64::from(alpha.unwrap_or(1.0)).clamp(0.0, 1.0),
+            ])
+        }
+        CssColorExpr::RelativeOklch {
+            origin,
+            l,
+            c,
+            h,
+            alpha,
+        } => {
+            let channels = eval_color_to_oklch(origin, is_dark, resolve_var, depth + 1)?;
+            let out_l = eval_relative_channel(l, OklchChannel::L, channels)?.clamp(0.0, 1.0);
+            let out_c = eval_relative_channel(c, OklchChannel::C, channels)?.max(0.0);
+            let out_h = eval_relative_channel(h, OklchChannel::H, channels)?;
+            let out_a = match alpha {
+                Some(a_expr) => {
+                    eval_relative_channel(a_expr, OklchChannel::Alpha, channels)?.clamp(0.0, 1.0)
+                }
+                None => channels[3],
+            };
+            Ok([out_l, out_c, out_h, out_a])
+        }
+        CssColorExpr::LightDark { light, dark } => {
+            if is_dark {
+                eval_color_to_oklch(dark, is_dark, resolve_var, depth + 1)
+            } else {
+                eval_color_to_oklch(light, is_dark, resolve_var, depth + 1)
+            }
+        }
+        CssColorExpr::Var { name, fallback } => {
+            if let Some(res) = resolve_var(name, depth + 1) {
+                match res? {
+                    CssValue::Color(c) => {
+                        return eval_color_to_oklch(&c, is_dark, resolve_var, depth + 1);
+                    }
+                    CssValue::Var {
+                        name: next_name,
+                        fallback: next_fb,
+                    } => {
+                        let chained = CssColorExpr::Var {
+                            name: next_name,
+                            fallback: next_fb,
+                        };
+                        return eval_color_to_oklch(&chained, is_dark, resolve_var, depth + 1);
+                    }
+                    other => {
+                        return Err(format!(
+                            "CSS variable `{name}` resolved to non-color value `{other:?}`"
+                        ));
+                    }
+                }
+            }
+            if let Some(fb) = fallback {
+                if let CssValue::Color(c) = fb.as_ref() {
+                    return eval_color_to_oklch(c, is_dark, resolve_var, depth + 1);
+                }
+                if let CssValue::Var {
+                    name: fnm,
+                    fallback: ffb,
+                } = fb.as_ref()
+                {
+                    let wrapped = CssColorExpr::Var {
+                        name: fnm.clone(),
+                        fallback: ffb.clone(),
+                    };
+                    return eval_color_to_oklch(&wrapped, is_dark, resolve_var, depth + 1);
+                }
+            }
+            Err(format!("unresolved CSS color variable `{name}`"))
+        }
+        _ => {
+            let base = eval_color_expr(expr, is_dark, resolve_var, depth + 1)?;
+            let [ol, oc, oh] = srgb_to_oklch(base.r, base.g, base.b);
+            Ok([
+                f64::from(ol),
+                f64::from(oc),
+                f64::from(oh),
+                f64::from(base.a) / 255.0,
+            ])
+        }
+    }
+}
+
 /// Evaluates a parsed [`CssColorExpr`] to an 8-bit sRGBA value, optionally resolving `var(--name)`
 /// through `resolve_var`.
 pub fn eval_color_expr<F>(
@@ -329,26 +447,9 @@ where
         CssColorExpr::Rgb { r, g, b, alpha } => Ok(rgb_to_srgb(*r, *g, *b, *alpha)),
         CssColorExpr::Hsl { h, s, l, alpha } => Ok(hsl_to_srgb(*h, *s, *l, *alpha)),
         CssColorExpr::Oklch { l, c, h, alpha } => Ok(oklch_to_srgb(*l, *c, *h, *alpha)),
-        CssColorExpr::RelativeOklch {
-            origin,
-            l,
-            c,
-            h,
-            alpha,
-        } => {
-            let base = eval_color_expr(origin, is_dark, resolve_var, depth + 1)?;
-            let [ol, oc, oh] = srgb_to_oklch(base.r, base.g, base.b);
-            let oa = f64::from(base.a) / 255.0;
-            let channels = [f64::from(ol), f64::from(oc), f64::from(oh), oa];
-            let out_l = eval_relative_channel(l, OklchChannel::L, channels)?.clamp(0.0, 1.0);
-            let out_c = eval_relative_channel(c, OklchChannel::C, channels)?.max(0.0);
-            let out_h = eval_relative_channel(h, OklchChannel::H, channels)?;
-            let out_a = match alpha {
-                Some(a_expr) => {
-                    eval_relative_channel(a_expr, OklchChannel::Alpha, channels)?.clamp(0.0, 1.0)
-                }
-                None => oa,
-            };
+        CssColorExpr::RelativeOklch { .. } => {
+            let [out_l, out_c, out_h, out_a] =
+                eval_color_to_oklch(expr, is_dark, resolve_var, depth)?;
             Ok(oklch_to_srgb(
                 out_l as f32,
                 out_c as f32,

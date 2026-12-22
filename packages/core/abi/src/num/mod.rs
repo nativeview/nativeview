@@ -39,6 +39,9 @@
 //! `str::parse::<f32>` and covers every style literal up to 7 significant digits; otherwise it
 //! rounds the `f64` result. Outside the fast paths the result is within a few ULP of std.
 
+/// Single-source `const fn` OKLCH/OKLab conversion, gamut mapping, and mixing math.
+pub mod oklch;
+
 /// Fractional digits kept by [`write_f64`] (1/1000 px is below any device pixel).
 pub const FRACTION_DIGITS: u32 = 3;
 /// Maximum finite scalar magnitude accepted across CSS parsers, typed style builders, and
@@ -500,5 +503,4 @@ pub fn parse_f32(s: &str) -> Option<f32> {
 }
 
 #[cfg(test)]
-#[path = "num_tests.rs"]
 mod tests;

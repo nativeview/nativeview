@@ -250,6 +250,71 @@ impl DeviceTier {
     }
 }
 
+/// Validated CSS `@property` `syntax` descriptor (CSS Properties and Values API Level 1).
+///
+/// Single-sourced across `nativeview-style-syntax`, `nativeview-style-macros`, and `nativeview-style`.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ReprEnum)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum CssPropertySyntax {
+    /// `"*"` — universal syntax accepting any safe token stream.
+    Universal = 0,
+    /// `"<color>"` — CSS color value.
+    Color = 1,
+    /// `"<length>"` — CSS absolute length value.
+    Length = 2,
+    /// `"<number>"` — unitless real number.
+    Number = 3,
+    /// `"<integer>"` — signed integer.
+    Integer = 4,
+    /// `"<percentage>"` — percentage value.
+    Percentage = 5,
+    /// `"<length-percentage>"` — absolute length or percentage.
+    LengthPercentage = 6,
+    /// `"<angle>"` — angle (`deg`, `rad`, `grad`, `turn`).
+    Angle = 7,
+    /// `"<time>"` — duration (`s`, `ms`).
+    Time = 8,
+    /// `"<custom-ident>"` — CSS identifier keyword.
+    CustomIdent = 9,
+}
+
+impl CssPropertySyntax {
+    /// Parses a CSS `@property` `syntax` string literal content (without surrounding quotes).
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "*" => Some(Self::Universal),
+            "<color>" => Some(Self::Color),
+            "<length>" => Some(Self::Length),
+            "<number>" => Some(Self::Number),
+            "<integer>" => Some(Self::Integer),
+            "<percentage>" => Some(Self::Percentage),
+            "<length-percentage>" => Some(Self::LengthPercentage),
+            "<angle>" => Some(Self::Angle),
+            "<time>" => Some(Self::Time),
+            "<custom-ident>" => Some(Self::CustomIdent),
+            _ => None,
+        }
+    }
+
+    /// Canonical CSS syntax string (for example `"<color>"` or `"*"`).
+    #[inline]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Universal => "*",
+            Self::Color => "<color>",
+            Self::Length => "<length>",
+            Self::Number => "<number>",
+            Self::Integer => "<integer>",
+            Self::Percentage => "<percentage>",
+            Self::LengthPercentage => "<length-percentage>",
+            Self::Angle => "<angle>",
+            Self::Time => "<time>",
+            Self::CustomIdent => "<custom-ident>",
+        }
+    }
+}
+
 const _: () = {
     assert!(size_of::<ColorScheme>() == 1);
     assert!(align_of::<ColorScheme>() == 1);
@@ -261,4 +326,6 @@ const _: () = {
     assert!(align_of::<Polarity>() == 1);
     assert!(size_of::<DeviceTier>() == 1);
     assert!(align_of::<DeviceTier>() == 1);
+    assert!(size_of::<CssPropertySyntax>() == 1);
+    assert!(align_of::<CssPropertySyntax>() == 1);
 };

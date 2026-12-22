@@ -90,9 +90,10 @@ impl ScopeBuckets {
     ///
     /// 1. `@property` `initial-value` defaults
     /// 2. `@theme` / `:root`
-    /// 3. Base polarity (`.light`/`.dark`), then high-contrast polarity if active
-    /// 4. Skin base (`[data-skin="<skin>"]`), then skin's base polarity (for HC inheritance),
-    ///    then exact 2D cell (`[data-skin="<skin>"][data-polarity="<polarity>"]`)
+    /// 3. Skin base (`[data-skin="<skin>"]`)
+    /// 4. Base polarity (`.light`/`.dark`), then skin + base polarity (`[data-skin].light`/`.dark`)
+    /// 5. If high-contrast: global HC polarity (`[data-polarity="high-contrast-*"]`),
+    ///    then exact 2D HC cell (`[data-skin][data-polarity="high-contrast-*"]`)
     pub fn env_for(&self, skin: Option<&str>, polarity: Polarity) -> DeclMap {
         let prop_initials = self.property_initial_decls();
         let mut layers: Vec<&DeclMap> = Vec::with_capacity(9);
@@ -101,33 +102,35 @@ impl ScopeBuckets {
         }
         layers.push(&self.theme);
         layers.push(&self.root);
-        match polarity {
+        if let Some(skin_name) = skin
+            && let Some(base_skin) = self.skins.get(skin_name)
+        {
+            layers.push(base_skin);
+        }
+        let base_pol = if polarity.is_dark() {
+            Polarity::Dark
+        } else {
+            Polarity::Light
+        };
+        match base_pol {
             Polarity::Light => layers.push(&self.light_variant),
             Polarity::Dark => layers.push(&self.dark),
-            Polarity::HighContrastLight => {
-                layers.push(&self.light_variant);
-                layers.push(&self.hc_light);
-            }
-            Polarity::HighContrastDark => {
-                layers.push(&self.dark);
-                layers.push(&self.hc_dark);
-            }
+            _ => {}
         }
-        if let Some(skin_name) = skin {
-            if let Some(base_skin) = self.skins.get(skin_name) {
-                layers.push(base_skin);
+        if let Some(skin_name) = skin
+            && let Some(cell) = self.skin_polarities.get(&(skin_name.to_owned(), base_pol))
+        {
+            layers.push(cell);
+        }
+        if polarity.is_high_contrast() {
+            match polarity {
+                Polarity::HighContrastLight => layers.push(&self.hc_light),
+                Polarity::HighContrastDark => layers.push(&self.hc_dark),
+                _ => {}
             }
-            if polarity.is_high_contrast() {
-                let base_pol = if polarity.is_dark() {
-                    Polarity::Dark
-                } else {
-                    Polarity::Light
-                };
-                if let Some(cell) = self.skin_polarities.get(&(skin_name.to_owned(), base_pol)) {
-                    layers.push(cell);
-                }
-            }
-            if let Some(cell) = self.skin_polarities.get(&(skin_name.to_owned(), polarity)) {
+            if let Some(skin_name) = skin
+                && let Some(cell) = self.skin_polarities.get(&(skin_name.to_owned(), polarity))
+            {
                 layers.push(cell);
             }
         }
@@ -159,10 +162,19 @@ enum ScopeTarget {
     SkinPolarity(String, Polarity),
 }
 
-/// Collects declarations and `@property` descriptors from `sheet` into partitioned [`ScopeBuckets`].
+/// Collects declarations and deduplicated `@property` descriptors (last-wins per `--name`) from
+/// `sheet` into partitioned [`ScopeBuckets`].
 pub fn collect_scope_buckets(sheet: &CssThemeSheet) -> ScopeBuckets {
+    let mut properties: Vec<CssPropertyRule> = Vec::with_capacity(sheet.properties.len());
+    for prop in &sheet.properties {
+        if let Some(existing) = properties.iter_mut().find(|p| p.name == prop.name) {
+            *existing = prop.clone();
+        } else {
+            properties.push(prop.clone());
+        }
+    }
     let mut b = ScopeBuckets {
-        properties: sheet.properties.clone(),
+        properties,
         ..ScopeBuckets::default()
     };
     for rule in &sheet.rules {
@@ -173,16 +185,17 @@ pub fn collect_scope_buckets(sheet: &CssThemeSheet) -> ScopeBuckets {
 
 fn collect_rule(rule: &ThemeRule, inherited: Option<&ScopeTarget>, out: &mut ScopeBuckets) {
     let targets = resolve_scope_targets(&rule.scope, inherited);
+    if targets.is_empty() {
+        for child in &rule.nested {
+            collect_rule(child, inherited, out);
+        }
+        return;
+    }
     for target in &targets {
         insert_decls(target, &rule.declarations, out);
-    }
-    let next_inherited = if targets.len() == 1 {
-        targets.first()
-    } else {
-        inherited
-    };
-    for child in &rule.nested {
-        collect_rule(child, next_inherited, out);
+        for child in &rule.nested {
+            collect_rule(child, Some(target), out);
+        }
     }
 }
 

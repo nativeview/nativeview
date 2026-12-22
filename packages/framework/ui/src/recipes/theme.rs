@@ -236,6 +236,17 @@ impl RecipeTheme {
         }
     }
 
+    /// Returns a [`RecipeTheme`] combining `skin` with `look` (enabling cell-aligned terminal
+    /// recipes when `look` is [`PlatformLook::Terminal`]). Zero heap allocations and O(1) clone.
+    #[inline]
+    pub const fn for_skin_and_look(skin: Skin, look: PlatformLook) -> Self {
+        Self {
+            skin,
+            terminal: matches!(look, PlatformLook::Terminal),
+            overrides: None,
+        }
+    }
+
     fn overrides_mut(&mut self) -> &mut RecipeOverrides {
         let arc = self
             .overrides

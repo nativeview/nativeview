@@ -15,15 +15,11 @@ pub const MAX_CHROMA: f32 = 0.4;
 const PI: f64 = core::f64::consts::PI;
 const LN_2: f64 = core::f64::consts::LN_2;
 
-/// Reduces `x` into `[-π, π]` (non-finite inputs map to `0.0`).
+/// Reduces finite `x` into `[-π, π]` using `% TAU` so arbitrarily large `|x|` never overflows `i64`.
 #[inline]
 const fn wrap_pi(x: f64) -> f64 {
-    if !x.is_finite() {
-        return 0.0;
-    }
     let tau = 2.0 * PI;
-    let k = ((x + PI) / tau) as i64;
-    let mut r = x - k as f64 * tau;
+    let mut r = x % tau;
     if r > PI {
         r -= tau;
     }
@@ -33,8 +29,11 @@ const fn wrap_pi(x: f64) -> f64 {
     r
 }
 
-/// `const fn` Taylor-series sine on `[-π, π]`.
+/// `const fn` Taylor-series sine on `[-π, π]` (returns `NaN` on non-finite inputs).
 pub const fn sin(x: f64) -> f64 {
+    if !x.is_finite() {
+        return f64::NAN;
+    }
     let x = wrap_pi(x);
     let x2 = x * x;
     let mut term = x;
@@ -82,7 +81,8 @@ pub const fn exp(x: f64) -> f64 {
     sum * f64::from_bits(bits)
 }
 
-/// `const fn` natural logarithm for `x > 0` via mantissa/exponent split and the `atanh` series.
+/// `const fn` natural logarithm for `x > 0` (including IEEE-754 subnormals) via mantissa/exponent
+/// split and the `atanh` series.
 pub const fn ln(x: f64) -> f64 {
     if x.is_nan() {
         return f64::NAN;
@@ -93,8 +93,14 @@ pub const fn ln(x: f64) -> f64 {
     if x.is_infinite() {
         return f64::INFINITY;
     }
-    let bits = x.to_bits();
-    let exponent = ((bits >> 52) & 0x7ff) as i64 - 1023;
+    // Scale subnormal inputs (biased exponent == 0) up by 2^54 so mantissa bits normalize cleanly.
+    let (norm_x, exp_adj) = if ((x.to_bits() >> 52) & 0x7ff) == 0 {
+        (x * f64::from_bits((1023u64 + 54) << 52), -54i64)
+    } else {
+        (x, 0i64)
+    };
+    let bits = norm_x.to_bits();
+    let exponent = ((bits >> 52) & 0x7ff) as i64 - 1023 + exp_adj;
     let mantissa = f64::from_bits((bits & 0x000f_ffff_ffff_ffff) | 0x3ff0_0000_0000_0000);
     let z = (mantissa - 1.0) / (mantissa + 1.0);
     let z2 = z * z;
@@ -196,11 +202,8 @@ pub const fn decode_srgb_channel(c: u8) -> f64 {
     }
 }
 
-/// Converts 8-bit sRGB `(r, g, b)` to OKLab `[l, a, b]`.
-pub const fn srgb_to_oklab(r: u8, g: u8, b: u8) -> [f64; 3] {
-    let lr = decode_srgb_channel(r);
-    let lg = decode_srgb_channel(g);
-    let lb = decode_srgb_channel(b);
+/// Converts linear-light sRGB `[r, g, b]` to OKLab `[l, a, b]`.
+pub const fn linear_srgb_to_oklab([lr, lg, lb]: [f64; 3]) -> [f64; 3] {
     let l_ = cbrt(0.412_221_470_8 * lr + 0.536_332_536_3 * lg + 0.051_445_992_9 * lb);
     let m_ = cbrt(0.211_903_498_2 * lr + 0.680_699_545_1 * lg + 0.107_396_956_6 * lb);
     let s_ = cbrt(0.088_302_461_9 * lr + 0.281_718_837_6 * lg + 0.629_978_700_5 * lb);
@@ -209,6 +212,15 @@ pub const fn srgb_to_oklab(r: u8, g: u8, b: u8) -> [f64; 3] {
         1.977_998_495_1 * l_ - 2.428_592_205_0 * m_ + 0.450_593_709_9 * s_,
         0.025_904_037_1 * l_ + 0.782_771_766_2 * m_ - 0.808_675_766_0 * s_,
     ]
+}
+
+/// Converts 8-bit sRGB `(r, g, b)` to OKLab `[l, a, b]`.
+pub const fn srgb_to_oklab(r: u8, g: u8, b: u8) -> [f64; 3] {
+    linear_srgb_to_oklab([
+        decode_srgb_channel(r),
+        decode_srgb_channel(g),
+        decode_srgb_channel(b),
+    ])
 }
 
 /// Converts 8-bit sRGB `(r, g, b)` to OKLCH `[l, c, h]` (`l ∈ [0, 1]`, `c ≥ 0`, `h ∈ [0, 360)`).
@@ -242,20 +254,35 @@ pub const fn oklab_to_srgb_rgba(l: f32, a: f32, b: f32, alpha: u8) -> ColorRgba 
     if l <= 0.0 || l >= 1.0 {
         oa = 0.0;
         ob = 0.0;
-    } else if !srgb_in_gamut(oklab_to_linear(l, oa, ob)) {
-        let (mut lo, mut hi) = (0.0, 1.0);
-        let mut i = 0;
-        while i < 18 {
-            let mid = (lo + hi) * 0.5;
-            if srgb_in_gamut(oklab_to_linear(l, oa * mid, ob * mid)) {
-                lo = mid;
-            } else {
-                hi = mid;
+    } else {
+        // Bound huge (oa, ob) chroma onto the MAX_CHROMA circle along the exact hue ray
+        // (overflow-safe even near f64::MAX) so 18-step gamut bisection converges accurately.
+        let max_ab = if oa.abs() > ob.abs() { oa.abs() } else { ob.abs() };
+        if max_ab > 0.0 {
+            let na = oa / max_ab;
+            let nb = ob / max_ab;
+            let norm = sqrt(na * na + nb * nb);
+            if max_ab > (MAX_CHROMA as f64) / norm {
+                let scale = (MAX_CHROMA as f64) / norm;
+                oa = na * scale;
+                ob = nb * scale;
             }
-            i += 1;
         }
-        oa *= lo;
-        ob *= lo;
+        if !srgb_in_gamut(oklab_to_linear(l, oa, ob)) {
+            let (mut lo, mut hi) = (0.0, 1.0);
+            let mut i = 0;
+            while i < 18 {
+                let mid = (lo + hi) * 0.5;
+                if srgb_in_gamut(oklab_to_linear(l, oa * mid, ob * mid)) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+                i += 1;
+            }
+            oa *= lo;
+            ob *= lo;
+        }
     }
     let [r, g, bl] = oklab_to_linear(l, oa, ob);
     ColorRgba::rgba(
@@ -358,20 +385,35 @@ pub const fn mix_oklab_rgba(a: ColorRgba, b: ColorRgba, ratio_a: f32) -> ColorRg
     if l <= 0.0 || l >= 1.0 {
         oa = 0.0;
         ob = 0.0;
-    } else if !srgb_in_gamut(oklab_to_linear(l, oa, ob)) {
-        let (mut lo, mut hi) = (0.0, 1.0);
-        let mut i = 0;
-        while i < 18 {
-            let mid = (lo + hi) * 0.5;
-            if srgb_in_gamut(oklab_to_linear(l, oa * mid, ob * mid)) {
-                lo = mid;
-            } else {
-                hi = mid;
+    } else {
+        // Bound huge (oa, ob) chroma onto the MAX_CHROMA circle along the exact hue ray
+        // (overflow-safe even near f64::MAX) so 18-step gamut bisection converges accurately.
+        let max_ab = if oa.abs() > ob.abs() { oa.abs() } else { ob.abs() };
+        if max_ab > 0.0 {
+            let na = oa / max_ab;
+            let nb = ob / max_ab;
+            let norm = sqrt(na * na + nb * nb);
+            if max_ab > (MAX_CHROMA as f64) / norm {
+                let scale = (MAX_CHROMA as f64) / norm;
+                oa = na * scale;
+                ob = nb * scale;
             }
-            i += 1;
         }
-        oa *= lo;
-        ob *= lo;
+        if !srgb_in_gamut(oklab_to_linear(l, oa, ob)) {
+            let (mut lo, mut hi) = (0.0, 1.0);
+            let mut i = 0;
+            while i < 18 {
+                let mid = (lo + hi) * 0.5;
+                if srgb_in_gamut(oklab_to_linear(l, oa * mid, ob * mid)) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+                i += 1;
+            }
+            oa *= lo;
+            ob *= lo;
+        }
     }
 
     let [r, g, bl] = oklab_to_linear(l, oa, ob);
@@ -452,5 +494,31 @@ mod tests {
             let [l, ch, h] = srgb_to_oklch(c.r, c.g, c.b);
             assert_eq!(oklch_to_srgb_rgba(l, ch, h, 255), c);
         }
+    }
+
+    #[test]
+    fn edge_cases_subnormal_ln_huge_sin_and_huge_oklab_chroma() {
+        // Subnormal f64 inputs to const fn ln(x).
+        for sub in [1e-315_f64, 1e-320_f64, f64::from_bits(1)] {
+            let got = ln(sub);
+            let want = sub.ln();
+            assert!((got - want).abs() < 1e-9, "subnormal ln({sub:e}): got {got}, want {want}");
+        }
+        // Huge |x| in sin(x) must not overflow i64 and must match bounded [-1, 1]; non-finite -> NaN.
+        for huge in [1e15_f64, -1e15_f64, 1e25_f64, -1e25_f64] {
+            let s = sin(huge);
+            assert!(s.is_finite() && (-1.0..=1.0).contains(&s), "sin({huge:e}) = {s}");
+        }
+        assert!(sin(f64::NAN).is_nan());
+        assert!(sin(f64::INFINITY).is_nan());
+        assert!(sin(f64::NEG_INFINITY).is_nan());
+
+        // Huge OKLab chroma must converge to the gamut boundary along the same hue ray, not gray.
+        let boundary = oklch_to_srgb_rgba(0.6, MAX_CHROMA, 0.0, 255);
+        let huge_a = oklab_to_srgb_rgba(0.6, 1e6, 0.0, 255);
+        let max_a = oklab_to_srgb_rgba(0.6, 1e30, 0.0, 255);
+        assert_eq!(huge_a, boundary, "oklab(0.6 1e6 0) must match gamut boundary, not gray");
+        assert_eq!(max_a, boundary, "oklab(0.6 1e30 0) must match gamut boundary, not gray");
+        assert!(huge_a.r > huge_a.g + 80, "must stay strongly red-shifted, got {huge_a:?}");
     }
 }

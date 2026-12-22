@@ -89,6 +89,40 @@ pub fn use_system_appearance() -> Appearance {
     Appearance { scheme, contrast }
 }
 
+/// Wraps `children` in a layout-transparent (`display: contents`) node carrying `ctx`'s resolved
+/// light/dark `color-scheme` so host controls (OS-native leaves, browser form controls, scrollbars)
+/// follow the app's appearance rather than the OS's.
+pub(crate) fn wrap_color_scheme_node(ctx: LocalSignal<Theme>, children: AnyView) -> AnyView {
+    AnyView::new(
+        Node::new()
+            .style(move || {
+                TypedStyle::new()
+                    .display(Display::Contents)
+                    .color_scheme(ctx.get().scheme())
+            })
+            .child(children),
+    )
+}
+
+/// Projects `base` into [`nativeview_style::ThemeValues`] normalized against ambient
+/// `TraitScope<TextScale>` / `TraitScope<UiDensity>` without double-scaling.
+pub(crate) fn normalized_theme_values(base: Theme) -> nativeview_style::ThemeValues {
+    let (effective, env_text_scale, env_density_scale) =
+        if try_use_context::<TraitScopeContext>().is_some() {
+            let (scale, is_scoped) = use_trait_with_source::<TextScale>();
+            let eff = if is_scoped {
+                base.apply_scoped_text_scale(scale)
+            } else {
+                base.apply_trait_text_scale(scale)
+            };
+            let density_scale = [0.8f32, 1.0, 1.15][use_trait::<UiDensity>() as usize];
+            (eff, TextScale::sanitize(scale), density_scale)
+        } else {
+            (base, 1.0, 1.0)
+        };
+    effective.build_theme_values_normalized(env_text_scale, env_density_scale)
+}
+
 /// Provides a reactive [`Theme`] to all descendants; updates propagate without remounting subtrees.
 ///
 /// Pass `config: ThemeConfig` (e.g. `ThemeConfig::new(Skin::Editorial)`) to automatically
@@ -124,63 +158,43 @@ pub fn ThemeProvider(
     let has_explicit_recipe = crate::recipes::has_explicit_recipe_theme();
     let needs_recipe_ctx = !has_explicit_recipe
         && (initial.look == PlatformLook::Terminal
+            || initial.skin != Skin::Precision
             || needs_effect
             || crate::recipes::try_use_recipe_theme().is_some());
     let recipe_ctx = needs_recipe_ctx.then(|| {
-        let sig = LocalSignal::new(crate::recipes::RecipeTheme::for_platform_look(initial.look));
+        let sig = LocalSignal::new(crate::recipes::RecipeTheme::for_skin_and_look(
+            initial.skin,
+            initial.look,
+        ));
         provide_context(sig);
         sig
     });
     if needs_effect {
-        let prev_look = core::cell::Cell::new(initial.look);
+        let prev_key = core::cell::Cell::new((initial.skin, initial.look));
         create_effect(move || {
             let next = match config.get() {
                 Some(cfg) => cfg.resolve(use_system_appearance()),
                 None => theme.get(),
             };
             ctx.set_if_changed(next);
+            let next_key = (next.skin, next.look);
             if let Some(rc) = recipe_ctx
-                && next.look != prev_look.get()
+                && next_key != prev_key.get()
             {
-                prev_look.set(next.look);
-                rc.set(crate::recipes::RecipeTheme::for_platform_look(next.look));
+                prev_key.set(next_key);
+                rc.set(crate::recipes::RecipeTheme::for_skin_and_look(
+                    next.skin,
+                    next.look,
+                ));
             }
         });
     }
-    // The theme's light or dark scheme, declared on a layout-transparent node so every host
-    // control below (OS-native leaves, browser form controls, scrollbars) follows the app's
-    // appearance rather than the OS's.
-    let children = AnyView::new(
-        Node::new()
-            .style(move || TypedStyle::new().display(Display::Contents).color_scheme(ctx.get().scheme()))
-            .child(children),
-    );
+    let children = wrap_color_scheme_node(ctx, children);
     let has_trait_scope = try_use_context::<TraitScopeContext>().is_some();
     if !needs_effect && !has_trait_scope {
         return ScopedTheme::new(initial.to_theme_values()).children(children);
     }
-    ScopedTheme::new(move || {
-        let base = ctx.get();
-        let (effective, env_text_scale, env_density_scale) =
-            if try_use_context::<TraitScopeContext>().is_some() {
-                let (scale, is_scoped) = use_trait_with_source::<TextScale>();
-                let eff = if is_scoped {
-                    base.apply_scoped_text_scale(scale)
-                } else {
-                    base.apply_trait_text_scale(scale)
-                };
-                let density_scale = match use_trait::<UiDensity>() {
-                    UiDensity::Compact => 0.8,
-                    UiDensity::Comfortable => 1.0,
-                    UiDensity::Spacious => 1.15,
-                };
-                (eff, TextScale::sanitize(scale), density_scale)
-            } else {
-                (base, 1.0, 1.0)
-            };
-        effective.build_theme_values_normalized(env_text_scale, env_density_scale)
-    })
-    .children(children)
+    ScopedTheme::new(move || normalized_theme_values(ctx.get())).children(children)
 }
 
 /// Reads the nearest [`Theme`] (subscribing to theme switches and live

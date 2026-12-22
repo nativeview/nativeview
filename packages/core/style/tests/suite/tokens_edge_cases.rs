@@ -8,9 +8,10 @@ use nativeview_abi::{ColorRgba, Dimension};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba, Transaction};
 use nativeview_style::color::{mix_oklab, mix_srgb, scale_alpha};
 use nativeview_style::tokens::{
-    radii_from_base, BorderStyle, ChannelOp, ColorExpr, ColorRef, IntoTokenValue, LengthExpr,
-    LineHeight, SafeAreaEdge, SemanticColor, SemanticShadow, SemanticTextSize, StyleEnv,
-    ThemeOverride, ThemeValues, TokenId, TokenValue,
+    radii_from_base, BorderStyle, ChannelOp, ColorExpr, ColorRef, CssPropertyDef,
+    CssPropertySyntax, CssThemePack, IntoTokenValue, LengthExpr, LineHeight, SafeAreaEdge,
+    SemanticColor, SemanticShadow, SemanticTextSize, StyleEnv, ThemeOverride, ThemeValues, TokenId,
+    TokenValue,
 };
 use nativeview_style::{
     PackedStyle, StyleExtension, StyleOverrideMask, ThemeStyleCache, TypedStyle, S_BG,
@@ -391,11 +392,49 @@ fn runtime_relative_oklch_color_expr_matches_compile_time_and_stays_copy_zero_al
     let resolved = hover.resolve(&theme);
     assert_eq!(resolved, ColorRgba::rgba(expected_rgb.r, expected_rgb.g, expected_rgb.b, 204));
 
-    // 3. Chained `.alpha()` composes multiplicatively on top of RelativeOklch.
+    // 3. Chained `.alpha()` composes multiplicatively AFTER clamping the relative alpha channel.
     let half_hover = hover.alpha(0.5);
     assert_eq!(half_hover.resolve(&theme).a, 102);
 
-    // 4. Non-finite channel ops sanitize cleanly without panic or NaN poison.
+    let clamped_set = ColorRef::Fixed(ColorRgba::rgb(0x3b, 0x82, 0xf6))
+        .relative_oklch(
+            ChannelOp::KEEP,
+            ChannelOp::KEEP,
+            ChannelOp::KEEP,
+            ChannelOp::set(2.0),
+        )
+        .alpha(0.5);
+    assert_eq!(clamped_set.resolve(&theme).a, 128);
+
+    let clamped_add = ColorRef::Fixed(ColorRgba::rgb(0x3b, 0x82, 0xf6))
+        .relative_oklch(
+            ChannelOp::KEEP,
+            ChannelOp::KEEP,
+            ChannelOp::KEEP,
+            ChannelOp::add(0.5),
+        )
+        .alpha(0.5);
+    assert_eq!(clamped_add.resolve(&theme).a, 128);
+
+    // 4. Strictly 0 heap allocations on ColorExpr::RelativeOklch::resolve (with positive control).
+    assert!(measure_allocs(|| std::hint::black_box(Box::new(1u64))).1.allocs >= 1);
+    let (acc, stats) = measure_allocs(|| {
+        let mut sum = 0u64;
+        for _ in 0..64 {
+            let a = hover.resolve(&theme);
+            let b = half_hover.resolve(&theme);
+            let c = clamped_set.resolve(&theme);
+            sum = sum.wrapping_add(u64::from(a.to_u32()) + u64::from(b.to_u32()) + u64::from(c.to_u32()));
+        }
+        sum
+    });
+    assert_ne!(acc, 0);
+    assert_eq!(
+        stats.allocs, 0,
+        "ColorExpr::RelativeOklch::resolve must perform 0 heap allocations, got {stats:?}"
+    );
+
+    // 5. Non-finite channel ops sanitize cleanly without panic or NaN poison.
     let bad = ColorRef::Fixed(origin_rgba).relative_oklch(
         ChannelOp::affine(f32::NAN, f32::INFINITY),
         ChannelOp::scale(-5.0),
@@ -403,6 +442,29 @@ fn runtime_relative_oklch_color_expr_matches_compile_time_and_stays_copy_zero_al
         ChannelOp::set(f32::NEG_INFINITY),
     );
     assert_eq!(bad.resolve(&theme), ColorRgba::rgba(0, 0, 0, 0));
+
+    // 6. CssThemePack::with_property deduplicates with last-wins semantics.
+    let p1 = CssPropertyDef {
+        name: std::borrow::Cow::Borrowed("--glow"),
+        id: TokenId::of("--glow"),
+        syntax: CssPropertySyntax::Color,
+        inherits: true,
+        initial_value: Some(TokenValue::Color(ColorRgba::BLACK)),
+        initial_raw: Some(std::borrow::Cow::Borrowed("#000000")),
+    };
+    let p2 = CssPropertyDef {
+        name: std::borrow::Cow::Borrowed("--glow"),
+        id: TokenId::of("--glow"),
+        syntax: CssPropertySyntax::Color,
+        inherits: false,
+        initial_value: Some(TokenValue::Color(ColorRgba::WHITE)),
+        initial_raw: Some(std::borrow::Cow::Borrowed("#ffffff")),
+    };
+    let pack = CssThemePack::default().with_property(p1).with_property(p2);
+    assert_eq!(pack.properties().len(), 1);
+    let stored = pack.property("--glow").expect("--glow stored");
+    assert!(!stored.inherits);
+    assert_eq!(stored.initial_value, Some(TokenValue::Color(ColorRgba::WHITE)));
 }
 
 #[test]

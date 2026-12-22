@@ -5,55 +5,12 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+pub use nativeview_abi::CssPropertySyntax;
 use nativeview_abi::{ColorRgba, Polarity};
 use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::tables::{BoxShadow, TextTransform};
 
 use super::{BorderStyle, LineHeight, SemanticRadius, ThemeOverride, ThemeValues, TokenId, TokenValue};
-
-/// Validated CSS `@property` `syntax` descriptor stored on [`CssPropertyDef`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CssPropertySyntax {
-    /// `"*"` — universal syntax accepting any token stream.
-    Universal,
-    /// `"<color>"` — CSS color value.
-    Color,
-    /// `"<length>"` — CSS length value.
-    Length,
-    /// `"<number>"` — unitless real number.
-    Number,
-    /// `"<integer>"` — signed integer.
-    Integer,
-    /// `"<percentage>"` — percentage value.
-    Percentage,
-    /// `"<length-percentage>"` — length or percentage.
-    LengthPercentage,
-    /// `"<angle>"` — angle (`deg`, `rad`, `grad`, `turn`).
-    Angle,
-    /// `"<time>"` — duration (`s`, `ms`).
-    Time,
-    /// `"<custom-ident>"` — CSS identifier keyword.
-    CustomIdent,
-}
-
-impl CssPropertySyntax {
-    /// Canonical CSS syntax string (for example `"<color>"` or `"*"`).
-    #[inline]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Universal => "*",
-            Self::Color => "<color>",
-            Self::Length => "<length>",
-            Self::Number => "<number>",
-            Self::Integer => "<integer>",
-            Self::Percentage => "<percentage>",
-            Self::LengthPercentage => "<length-percentage>",
-            Self::Angle => "<angle>",
-            Self::Time => "<time>",
-            Self::CustomIdent => "<custom-ident>",
-        }
-    }
-}
 
 /// Typed CSS `@property --name { syntax; inherits; initial-value; }` metadata stored on
 /// [`CssThemePack`].
@@ -147,10 +104,19 @@ impl CssThemePack {
         self
     }
 
-    /// Registers a parsed `@property` custom-property descriptor on this pack.
+    /// Registers a parsed `@property` custom-property descriptor on this pack (last-wins when a
+    /// descriptor with the same `--name` already exists).
     #[inline]
     pub fn with_property(mut self, prop: CssPropertyDef) -> Self {
-        self.properties.push(prop);
+        if let Some(existing) = self
+            .properties
+            .iter_mut()
+            .find(|p| p.name.as_ref() == prop.name.as_ref())
+        {
+            *existing = prop;
+        } else {
+            self.properties.push(prop);
+        }
         self
     }
 

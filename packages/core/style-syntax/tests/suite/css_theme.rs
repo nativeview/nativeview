@@ -451,7 +451,7 @@ fn css_2d_multi_axis_selectors_and_property_rules_parse_and_validate() {
 @property --card-pad {
     syntax: "<length>";
     inherits: false;
-    initial-value: 1rem;
+    initial-value: 16px;
 }
 @property --spin-angle {
     syntax: "<angle>";

@@ -6,16 +6,17 @@
 //! exact 1:1 lockstep across every skin, polarity, tenant brand, density, and Dynamic Type update.
 
 use nativeview_abi::{ContrastLevel, Polarity};
-use nativeview_interop::traits::{
-    use_trait, use_trait_with_source, TextScale, TraitScopeContext, UiDensity,
-};
-use nativeview_reactive::{create_effect, provide_context, try_use_context, untrack, LocalSignal};
+use nativeview_interop::traits::UiDensity;
+use nativeview_reactive::{create_effect, provide_context, untrack, LocalSignal};
 use nativeview_style::ThemeOverride;
 use nativeview_view::{component, AnyView, OptProp, Prop, ScopedTheme, View};
 
 use crate::presentation::{PresentationPolicy, PresentationPolicyProvider};
 use crate::recipes::{RecipeTheme, RecipeThemeProvider};
-use crate::theme::{use_system_appearance, Accent, Skin, TenantBrand, Theme, ThemeMode};
+use crate::theme::{
+    normalized_theme_values, use_system_appearance, wrap_color_scheme_node, Accent, Skin,
+    TenantBrand, Theme, ThemeMode,
+};
 
 /// Resolves ONE canonical [`Theme`] from orthogonal `Skin × Polarity × TenantBrand` axes against
 /// the live ambient OS appearance.
@@ -120,21 +121,7 @@ pub fn UiProvider(
     });
 
     let scoped_values = Prop::Derived(Box::new(move || {
-        let base = theme_sig.get();
-        let (effective, env_text_scale, env_density_scale) =
-            if try_use_context::<TraitScopeContext>().is_some() {
-                let (scale, is_scoped) = use_trait_with_source::<TextScale>();
-                let eff = if is_scoped {
-                    base.apply_scoped_text_scale(scale)
-                } else {
-                    base.apply_trait_text_scale(scale)
-                };
-                let env_density_scale = [0.8f32, 1.0, 1.15][use_trait::<UiDensity>() as usize];
-                (eff, TextScale::sanitize(scale), env_density_scale)
-            } else {
-                (base, 1.0, 1.0)
-            };
-        let mut tv = effective.build_theme_values_normalized(env_text_scale, env_density_scale);
+        let mut tv = normalized_theme_values(theme_sig.get());
         if let Some(ov) = theme_override.get() {
             tv = tv.with_override(&ov);
         }
@@ -155,11 +142,14 @@ pub fn UiProvider(
             .children(children)
             .build(),
     );
-    let wrapped = RecipeThemeProvider::builder()
-        .theme(recipe_prop)
-        .children(inner)
-        .build();
-    ScopedTheme::new(scoped_values).children(wrapped)
+    let wrapped = AnyView::new(
+        RecipeThemeProvider::builder()
+            .theme(recipe_prop)
+            .children(inner)
+            .build(),
+    );
+    let themed = wrap_color_scheme_node(theme_sig, wrapped);
+    ScopedTheme::new(scoped_values).children(themed)
 }
 
 #[cfg(test)]
@@ -427,6 +417,67 @@ mod tests {
         assert!(
             (spacing_unit - 2.5).abs() < 1e-5,
             "expected normalized spacing_unit 2.5, got {spacing_unit}"
+        );
+    }
+
+    #[test]
+    fn ui_provider_propagates_color_scheme_and_theme_provider_binds_skin_recipes() {
+        use nativeview_tables::tables::{ColorSchemeHint, Visual as VisualTable};
+
+        // 1. UiProvider emits a Display::Contents wrapper node carrying the resolved ColorScheme.
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            UiProvider::builder()
+                .skin(Skin::Shadcn)
+                .mode(ThemeMode::Dark)
+                .children(AnyView::new(Text("dark-child")))
+                .build()
+        });
+        let mut headless = HeadlessBackend::new();
+        surface.commit_to(FrameId(1), &mut headless).unwrap();
+        let has_dark_scheme = surface.store().live_nodes().any(|id| {
+            surface
+                .store()
+                .try_row::<VisualTable>(id)
+                .is_some_and(|row| row.color_scheme() == ColorSchemeHint::Dark)
+        });
+        assert!(
+            has_dark_scheme,
+            "UiProvider must propagate ColorSchemeHint::Dark onto its layout-transparent wrapper node"
+        );
+
+        // 2. ThemeProvider binds RecipeTheme to initial.skin (and updates reactively on skin change).
+        let saw_recipe = Rc::new(core::cell::RefCell::new(RecipeTheme::new()));
+        let saw_c = Rc::clone(&saw_recipe);
+        let theme_sig = Rc::new(core::cell::Cell::new(None::<LocalSignal<Theme>>));
+        let theme_sig_c = Rc::clone(&theme_sig);
+        let mut tp_surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let sig = LocalSignal::new(Theme::preset(Polarity::Light, Skin::Shadcn));
+            theme_sig_c.set(Some(sig));
+            crate::ThemeProvider::builder()
+                .theme(sig)
+                .children(AnyView::new(Text(move || {
+                    *saw_c.borrow_mut() = use_recipe_theme();
+                    "tp"
+                })))
+                .build()
+        });
+        tp_surface.commit_to(FrameId(1), &mut headless).unwrap();
+        assert_eq!(
+            *saw_recipe.borrow(),
+            RecipeTheme::for_skin(Skin::Shadcn),
+            "ThemeProvider must bind RecipeTheme to theme.skin"
+        );
+        tp_surface.run_in_runtime(|| {
+            theme_sig
+                .get()
+                .unwrap()
+                .set(Theme::preset(Polarity::Dark, Skin::Editorial));
+        });
+        tp_surface.commit_to(FrameId(2), &mut headless).unwrap();
+        assert_eq!(
+            *saw_recipe.borrow(),
+            RecipeTheme::for_skin(Skin::Editorial),
+            "ThemeProvider must update RecipeTheme when theme.skin changes"
         );
     }
 }

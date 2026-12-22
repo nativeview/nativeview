@@ -516,28 +516,42 @@ fn parse_oklab_axis(tok: &str) -> Option<f32> {
     v.is_finite().then_some(v)
 }
 
+pub(crate) fn strip_suffix_ci<'a>(s: &'a str, suffix: &str) -> Option<&'a str> {
+    if s.len() < suffix.len() {
+        return None;
+    }
+    let split = s.len() - suffix.len();
+    if !s.is_char_boundary(split) {
+        return None;
+    }
+    s[split..].eq_ignore_ascii_case(suffix).then_some(&s[..split])
+}
+
 pub(crate) fn parse_angle_deg(tok: &str) -> Option<f32> {
+    let tok = tok.trim();
     if tok.eq_ignore_ascii_case("none") {
         return Some(0.0);
     }
-    if let Some(raw) = tok.strip_suffix("deg") {
+    if let Some(raw) = strip_suffix_ci(tok, "deg") {
         let v: f32 = raw.parse().ok()?;
-        return v.is_finite().then_some(v);
+        return v.is_finite().then_some(if v == 0.0 { 0.0 } else { v });
     }
-    if let Some(raw) = tok.strip_suffix("turn") {
+    if let Some(raw) = strip_suffix_ci(tok, "turn") {
         let v: f32 = raw.parse().ok()?;
-        return v.is_finite().then_some(v * 360.0);
+        return v.is_finite().then_some(if v == 0.0 { 0.0 } else { v * 360.0 });
     }
-    if let Some(raw) = tok.strip_suffix("grad") {
+    if let Some(raw) = strip_suffix_ci(tok, "grad") {
         let v: f32 = raw.parse().ok()?;
-        return v.is_finite().then_some(v * 0.9);
+        return v.is_finite().then_some(if v == 0.0 { 0.0 } else { v * 0.9 });
     }
-    if let Some(raw) = tok.strip_suffix("rad") {
+    if let Some(raw) = strip_suffix_ci(tok, "rad") {
         let v: f32 = raw.parse().ok()?;
-        return v.is_finite().then_some(v.to_degrees());
+        return v
+            .is_finite()
+            .then_some(if v == 0.0 { 0.0 } else { v.to_degrees() });
     }
     let v: f32 = tok.parse().ok()?;
-    v.is_finite().then_some(v)
+    v.is_finite().then_some(if v == 0.0 { 0.0 } else { v })
 }
 
 pub(crate) fn parse_alpha(tok: &str) -> Option<f32> {

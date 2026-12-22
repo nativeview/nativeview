@@ -344,17 +344,55 @@ fn surface_elevation_and_state_layers_are_ordered() {
     }
 }
 
-/// Checks an accent's every accent-bound role in all four polarities.
+/// Checks an accent's every accent-bound role across every `Skin × Polarity` cell.
 fn check_accent(rep: &mut Report, name: &str, accent: Accent) {
-    for p in Polarity::ALL {
-        let t = Theme::preset(p, Skin::Precision).with_accent(accent);
-        let bar = if t.is_high_contrast() { &HIGH } else { &STANDARD };
-        let tone = t.status.accent;
-        rep.text(&format!("{name} {p:?} on_solid/solid"), tone.on_solid, tone.solid, bar.readable);
-        rep.text(&format!("{name} {p:?} text/subtle"), tone.text, tone.subtle, bar.readable);
-        for (sn, bg) in [("canvas", t.surface.canvas), ("base", t.surface.base), ("overlay", t.surface.overlay)] {
-            rep.text(&format!("{name} {p:?} link/{sn}"), t.text.link, bg, bar.readable);
-            rep.non_text(&format!("{name} {p:?} focus/{sn}"), t.border.focus, bg, bar.non_text);
+    for skin in Skin::ALL {
+        for p in Polarity::ALL {
+            let t = Theme::preset(p, skin).with_accent(accent);
+            let bar = if t.is_high_contrast() { &HIGH } else { &STANDARD };
+            let tone = t.status.accent;
+            rep.text(
+                &format!("{name} {p:?}/{skin:?} on_solid/solid"),
+                tone.on_solid,
+                tone.solid,
+                bar.readable,
+            );
+            rep.text(
+                &format!("{name} {p:?}/{skin:?} text/subtle"),
+                tone.text,
+                tone.subtle,
+                bar.readable,
+            );
+            rep.non_text(
+                &format!("{name} {p:?}/{skin:?} border/base"),
+                tone.border,
+                t.surface.base,
+                bar.non_text,
+            );
+            rep.non_text(
+                &format!("{name} {p:?}/{skin:?} border/subtle"),
+                tone.border,
+                tone.subtle,
+                bar.non_text,
+            );
+            for (sn, bg) in [
+                ("canvas", t.surface.canvas),
+                ("base", t.surface.base),
+                ("overlay", t.surface.overlay),
+            ] {
+                rep.text(
+                    &format!("{name} {p:?}/{skin:?} link/{sn}"),
+                    t.text.link,
+                    bg,
+                    bar.readable,
+                );
+                rep.non_text(
+                    &format!("{name} {p:?}/{skin:?} focus/{sn}"),
+                    t.border.focus,
+                    bg,
+                    bar.non_text,
+                );
+            }
         }
     }
 }

@@ -125,7 +125,7 @@ fn css_theme_2d_multi_axis_relative_oklch_and_at_property() {
         @property --surface-pad {
             syntax: "<length>";
             inherits: false;
-            initial-value: 0.75rem;
+            initial-value: 12px;
         }
 
         :root {

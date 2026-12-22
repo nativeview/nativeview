@@ -99,7 +99,6 @@ pub mod keyboard;
 mod layout_asserts;
 pub mod memory_pressure;
 pub mod num;
-pub mod oklch;
 pub mod policy;
 pub mod reveal;
 pub mod runtime;
@@ -111,7 +110,7 @@ pub mod table;
 pub mod value;
 
 pub use a11y_action::{char_index_to_byte_offset, A11yAction, ResolvedA11yAction};
-pub use appearance::{ColorScheme, ContrastLevel, DeviceTier, Polarity};
+pub use appearance::{ColorScheme, ContrastLevel, CssPropertySyntax, DeviceTier, Polarity};
 pub use display_cutout::{
     DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags, DisplayCutoutKind, NvDisplayCutoutRect,
 };
@@ -147,6 +146,7 @@ pub use event::{
 };
 pub use memory_pressure::{MemoryPressureLevel, NvMemoryTrimReport, PendingMemoryPressure};
 pub use nativeview_abi_macros::{abi_aliases, abi_callbacks, abi_consts, EventEnum, NvAbi, NvCodec, ReprEnum};
+pub use num::oklch;
 pub use num::{
     alloc_nonzero_u32, contains_ignore_ascii_case, finite_non_neg_f32, format_u32_ascii,
     lookup_ignore_ascii_case, starts_with_ignore_ascii_case, strip_prefix_ignore_ascii_case,

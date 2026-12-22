@@ -3,6 +3,7 @@
 pub(crate) mod color_expr;
 mod parser;
 mod property;
+mod property_value;
 mod relative_color;
 mod scanner;
 pub(crate) mod value;
@@ -11,7 +12,7 @@ use crate::error::CssParseError;
 use crate::span::ByteSpan;
 
 pub use color_expr::parse_color_expr;
-pub use nativeview_abi::Polarity;
+pub use nativeview_abi::{CssPropertySyntax, Polarity};
 pub use parser::parse_css_theme;
 
 /// Maximum nesting depth for CSS rule blocks, `var()`, `light-dark()`, and `color-mix()`.
@@ -29,67 +30,6 @@ pub struct CssThemeSheet {
     /// Top-level theme rules (`@theme`, `:root`, `.dark`, `[data-theme="..."]`,
     /// `[data-skin="..."]`, `[data-polarity="..."]`, `@layer theme`, `@variant ...`).
     pub rules: Vec<ThemeRule>,
-}
-
-/// Validated CSS `@property` `syntax` descriptor (CSS Properties and Values API Level 1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CssPropertySyntax {
-    /// `"*"` — universal syntax accepting any token stream.
-    Universal,
-    /// `"<color>"` — CSS color value.
-    Color,
-    /// `"<length>"` — CSS length value.
-    Length,
-    /// `"<number>"` — unitless real number.
-    Number,
-    /// `"<integer>"` — signed integer.
-    Integer,
-    /// `"<percentage>"` — percentage value.
-    Percentage,
-    /// `"<length-percentage>"` — length or percentage.
-    LengthPercentage,
-    /// `"<angle>"` — angle (`deg`, `rad`, `grad`, `turn`).
-    Angle,
-    /// `"<time>"` — duration (`s`, `ms`).
-    Time,
-    /// `"<custom-ident>"` — CSS identifier keyword.
-    CustomIdent,
-}
-
-impl CssPropertySyntax {
-    /// Parses a CSS `@property` `syntax` string literal content (without surrounding quotes).
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw.trim() {
-            "*" => Some(Self::Universal),
-            "<color>" => Some(Self::Color),
-            "<length>" => Some(Self::Length),
-            "<number>" => Some(Self::Number),
-            "<integer>" => Some(Self::Integer),
-            "<percentage>" => Some(Self::Percentage),
-            "<length-percentage>" => Some(Self::LengthPercentage),
-            "<angle>" => Some(Self::Angle),
-            "<time>" => Some(Self::Time),
-            "<custom-ident>" => Some(Self::CustomIdent),
-            _ => None,
-        }
-    }
-
-    /// Canonical CSS syntax string (for example `"<color>"` or `"*"`).
-    #[inline]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Universal => "*",
-            Self::Color => "<color>",
-            Self::Length => "<length>",
-            Self::Number => "<number>",
-            Self::Integer => "<integer>",
-            Self::Percentage => "<percentage>",
-            Self::LengthPercentage => "<length-percentage>",
-            Self::Angle => "<angle>",
-            Self::Time => "<time>",
-            Self::CustomIdent => "<custom-ident>",
-        }
-    }
 }
 
 /// Parsed CSS `@property --name { syntax: "..."; inherits: true|false; initial-value: ...; }` rule.

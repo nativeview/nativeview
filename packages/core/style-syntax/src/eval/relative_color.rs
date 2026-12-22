@@ -245,7 +245,10 @@ impl<'a> ChannelCalcParser<'a> {
                 return Ok(vals[3]);
             }
             if ident.eq_ignore_ascii_case("none") {
-                return Ok(0.0);
+                return Err(
+                    "CSS keyword `none` is not valid inside `calc()` in relative `oklch()`"
+                        .to_owned(),
+                );
             }
             if ident.eq_ignore_ascii_case("pi") {
                 return Ok(core::f64::consts::PI);
@@ -291,14 +294,30 @@ impl<'a> ChannelCalcParser<'a> {
     fn parse_number_unit(&mut self, rest: &str) -> Result<f64, String> {
         let start = self.pos;
         let mut saw_dot = false;
+        let mut saw_digit = false;
         while let Some(b) = self.peek() {
             if b.is_ascii_digit() {
+                saw_digit = true;
                 self.pos += 1;
             } else if b == b'.' && !saw_dot {
                 saw_dot = true;
                 self.pos += 1;
             } else {
                 break;
+            }
+        }
+        // Scientific notation: `[eE][+-]?[0-9]+` (peek ahead so units like `em` stay untouched).
+        if saw_digit && matches!(self.peek(), Some(b'e' | b'E')) {
+            let bytes = self.src.as_bytes();
+            let mut exp_pos = self.pos + 1;
+            if matches!(bytes.get(exp_pos), Some(b'+' | b'-')) {
+                exp_pos += 1;
+            }
+            if bytes.get(exp_pos).is_some_and(u8::is_ascii_digit) {
+                while bytes.get(exp_pos).is_some_and(u8::is_ascii_digit) {
+                    exp_pos += 1;
+                }
+                self.pos = exp_pos;
             }
         }
         let num_str = &self.src[start..self.pos];
@@ -317,17 +336,36 @@ impl<'a> ChannelCalcParser<'a> {
         if unit.is_empty() {
             Ok(num)
         } else if unit == "%" {
+            if self.target == OklchChannel::H {
+                return Err(
+                    "percentage `%` is not valid for relative `oklch()` hue channel `h`".to_owned(),
+                );
+            }
             Ok((num / 100.0) * self.percent_scale())
-        } else if unit.eq_ignore_ascii_case("deg") {
-            Ok(num)
-        } else if unit.eq_ignore_ascii_case("turn") {
-            Ok(num * 360.0)
-        } else if unit.eq_ignore_ascii_case("grad") {
-            Ok(num * 0.9)
-        } else if unit.eq_ignore_ascii_case("rad") {
-            Ok(num.to_degrees())
+        } else if unit.eq_ignore_ascii_case("deg")
+            || unit.eq_ignore_ascii_case("turn")
+            || unit.eq_ignore_ascii_case("grad")
+            || unit.eq_ignore_ascii_case("rad")
+        {
+            if self.target != OklchChannel::H {
+                return Err(format!(
+                    "angle unit `{unit}` is only valid for relative `oklch()` hue channel `h`, not `{:?}`",
+                    self.target
+                ));
+            }
+            if unit.eq_ignore_ascii_case("deg") {
+                Ok(num)
+            } else if unit.eq_ignore_ascii_case("turn") {
+                Ok(num * 360.0)
+            } else if unit.eq_ignore_ascii_case("grad") {
+                Ok(num * 0.9)
+            } else {
+                Ok(num.to_degrees())
+            }
         } else {
-            Err(format!("unsupported unit `{unit}` in relative `oklch()` expression"))
+            Err(format!(
+                "unsupported unit `{unit}` in relative `oklch()` expression"
+            ))
         }
     }
 }
