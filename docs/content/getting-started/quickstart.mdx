@@ -85,7 +85,7 @@ Run `cargo nv dev` to watch your crate's `src/` directory, apply `< 50 ms` Tier-
 cargo nv dev --package nativeview-studio-workspace --skia --pair
 ```
 
-When `--pair` is enabled, `nv dev` simultaneously streams binary `NvWireFrame` frame deltas on QUIC/UDP port `8091` and WebSocket/TCP port `8092`. Any thin client (Skia, macOS, Windows, Qt 6, GTK4, iOS, Android, or Web `?pair=ws://...`) can connect without compiling or loading a local `.dylib`. See [Live Device Pairing](/interop/live-pairing) for full flags.
+When `--pair` is enabled, `nv dev` simultaneously streams binary `NvWireFrame` frame deltas on QUIC/UDP port `8091` and WebSocket/TCP port `8092`. Any thin client (Skia, macOS, Windows, Qt 6, GTK4, iOS, Android, or Web `?pair=ws://...`) can connect without compiling or loading a local `.dylib`. See [Live Device Pairing](/guides/live-pairing) for full flags.
 
 ## Build Your First App
 

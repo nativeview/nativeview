@@ -7,7 +7,7 @@
 //! standalone Swift, Kotlin, Dart, C++, or TypeScript app SDKs. For embedding Native View
 //! surfaces or calling multi-language modules, see
 //! [Language SDKs](https://nativeview.org/docs/sdks) and
-//! [Live Pairing](https://nativeview.org/docs/interop/live-pairing).
+//! [Live Pairing](https://nativeview.org/docs/guides/live-pairing).
 
 #![warn(missing_docs)]
 

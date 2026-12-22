@@ -16,7 +16,7 @@ The TypeScript SDK comprises three npm packages in this repository (targeting No
 
 `@nativeview/host` uses only erasable TypeScript syntax (`erasableSyntaxOnly`), so Node 22+ runs it directly and bundlers such as Vite, esbuild, Rollup, and webpack consume it without custom transforms. All 64-bit values stay exact via `Key64(lo, hi)` halves or `bigint` rather than rounding through `Number`.
 
-For full-app Web WASM/SSR deployment (`hosts/web-shell`), see [Web WASM, CSS & SSR](/hosts/web-wasm-ssr). For `#[nv_hybrid_view]` export generation, see [Bi-Directional Codegen](/interop/codegen).
+For full-app Web WASM/SSR deployment (`hosts/web-shell`), see [Web WASM, CSS & SSR](/hosts/web-wasm-ssr). For `#[nv_hybrid_view]` export generation, see [Bi-Directional Codegen](/reference/codegen).
 
 ## Web Integration (`@nativeview/web`)
 

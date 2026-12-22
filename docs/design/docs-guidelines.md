@@ -55,10 +55,10 @@ Stripe/Linear-style restraint.
 | Surfaces | 1 px borders, no drop shadows, radius 8 px (frames) / 6 px (controls). |
 | Inline code | Plain monospace with a faint background; no border. |
 | Badges | Only `beta` and the version number. No item counts in the sidebar. |
-| Width | Reading column 680–720 px; demos and tables may extend to 840 px. |
+| Width | Single content width of 740 px for prose, code blocks, tables and demos. |
 
 ## Navigation
 
-- At most 7 top-level groups: Get started, Guides, Components, Modules, Platforms, SDKs, Reference.
+- At most 7 top-level groups: Get started, Guides, Platforms, SDKs, Reference, Modules.
 - Sidebar labels are plain words, sentence case, no code formatting, no counts.
 - "On this page" shows h2 only.

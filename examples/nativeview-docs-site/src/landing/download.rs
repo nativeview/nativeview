@@ -287,7 +287,7 @@ fn cli_command_row(
 pub fn DownloadPage() -> impl View {
     let state = use_docs_state();
     let config = state.config();
-    let pairing_href = config.resolve_href("/docs/interop/live-pairing");
+    let pairing_href = config.resolve_href("/docs/guides/live-pairing");
 
     let releases_url = github_releases_url();
     let latest_release_url = github_latest_release_url();
@@ -430,7 +430,7 @@ pub fn DownloadPage() -> impl View {
                                         .with(focusable_mod())
                                         .with(link_href_modifier(pairing_href))
                                         .on_press(move |_| {
-                                            navigate_to(state, DocsRoute::new("/docs/interop/live-pairing"));
+                                            navigate_to(state, DocsRoute::new("/docs/guides/live-pairing"));
                                         })
                                         .style(move || {
                                             let theme = state.theme();

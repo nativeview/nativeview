@@ -19,7 +19,7 @@ externs.
 macro expansions and does not expose a standalone app SDK in Swift, Kotlin, Dart, C++, or
 TypeScript. App developers use the generated per-module clients documented in
 [Language SDKs](https://nativeview.org/docs/sdks) and
-[Bi-Directional Codegen](https://nativeview.org/docs/interop/codegen).
+[Bi-Directional Codegen](https://nativeview.org/docs/reference/codegen).
 
 - **Errors**: a JS host signals failure by throwing an object whose numeric `code` is a
   negative `NvModStatus` ([`status_of`](https://docs.rs/nativeview-hybrid-web/latest/nativeview_hybrid_web/?search=status_of)); anything else maps to `InternalError`.

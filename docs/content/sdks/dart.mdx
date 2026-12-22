@@ -184,7 +184,7 @@ class _FullHostScreenState extends State<FullHostScreen> {
 `RuntimeSession` and `NvDirectOsModules` Dart callbacks use `NativeCallable.isolateLocal`, so Rust apps must invoke Direct-FFI ops on the owning Flutter UI isolate driving `libnv_runtime`. On teardown, always call `controller.dispose()` before `osModules.dispose()`.
 </Callout>
 
-To generate typed Flutter widgets or Dart hybrid clients from a Rust `#[nativeview_hybrid_spec]` file, run `cargo nv codegen export <spec.rs> --target flutter` or `cargo nv codegen hybrid <spec.rs> --target dart` (see [Bi-Directional Codegen](/interop/codegen)).
+To generate typed Flutter widgets or Dart hybrid clients from a Rust `#[nativeview_hybrid_spec]` file, run `cargo nv codegen export <spec.rs> --target flutter` or `cargo nv codegen hybrid <spec.rs> --target dart` (see [Bi-Directional Codegen](/reference/codegen)).
 
 ## Module Clients (Zero-Config Registration)
 

@@ -23,7 +23,7 @@ apps access it through the [`nativeview`](https://crates.io/crates/nativeview) u
 realized only by `nativeview-island-web`; native hosts ignore island tables and ship no foreign
 client bindings. To embed Native View surfaces in Swift, Kotlin, Dart, C++, or TypeScript apps,
 see [Language SDKs](https://nativeview.org/docs/sdks) and
-[Islands & Web Embedding](https://nativeview.org/docs/interop/islands).
+[Islands & Web Embedding](https://nativeview.org/docs/guides/islands).
 
 ## Quick Start
 

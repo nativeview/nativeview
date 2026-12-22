@@ -2,7 +2,7 @@
 
 Companion Shell framework crate for Native View Engine:
 
-> **Rust-only crate:** `nativeview-companion` is the Rust application state machine, `view!` / `nativeview-ui` launcher and Dev Sheet UI, and shell-specific C ABI for Native View Companion host shells. It does not ship standalone Swift, Kotlin, Dart, C++, or TypeScript client SDKs. To embed Native View surfaces or call capability modules from foreign languages, see [Language SDKs](https://nativeview.org/docs/sdks) and [Live Pairing](https://nativeview.org/docs/interop/live-pairing).
+> **Rust-only crate:** `nativeview-companion` is the Rust application state machine, `view!` / `nativeview-ui` launcher and Dev Sheet UI, and shell-specific C ABI for Native View Companion host shells. It does not ship standalone Swift, Kotlin, Dart, C++, or TypeScript client SDKs. To embed Native View surfaces or call capability modules from foreign languages, see [Language SDKs](https://nativeview.org/docs/sdks) and [Live Pairing](https://nativeview.org/docs/guides/live-pairing).
 
 - **Canonical URI Router (`uri`)**: Parses `nv://open?url=...`, `nv://pair?...`, `nv://home`, and `https://...` Universal/App Links with strict percent-decoding, `userinfo@` rejection, and local-dev loopback gating.
 - **Controller (`controller`)**: Manages active Companion mode (`Launcher`, `WasmGuest`, `PairSession`, `ErrorRecovery`), atomic `SurfaceRuntime` switching, binary `nativeview-storage` persistence (`nativeview-codec`, zero `serde_json`), per-origin permissions & storage inspection, and lock-free `DevSheetSnapshot` telemetry.
