@@ -8,7 +8,7 @@ use nativeview_tables::paint::{
 };
 
 use super::defs::{DefId, DefKind, DefRegistry};
-use super::writer::{write_alpha, write_hex_rgb, write_num};
+use super::writer::{write_alpha, write_hex_rgb, write_num, write_scale};
 
 /// Resolved fill style ready to be written onto an element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,9 +155,9 @@ pub(crate) fn resolve_background_fill(
                     out.push(' ');
                     write_num(out, cy);
                     out.push_str(") scale(");
-                    write_num(out, rx / r);
+                    write_scale(out, rx / r);
                     out.push(' ');
-                    write_num(out, ry / r);
+                    write_scale(out, ry / r);
                     out.push_str(") translate(");
                     write_num(out, -cx);
                     out.push(' ');

@@ -26,10 +26,12 @@ pub(crate) fn intern_filter_stages(
     // Generous objectBoundingBox filter region so wide blurs and drop shadows on small elements
     // (e.g. glowing dots/halos) are not clipped.
     let outset = stages.paint_outset();
-    let (fx, fy, fw, fh) = if outset > 12.0 {
+    let (fx, fy, fw, fh) = if outset > 24.0 {
+        ("-500%", "-500%", "1100%", "1100%")
+    } else if outset > 12.0 {
         ("-200%", "-200%", "500%", "500%")
     } else if outset > 0.0 {
-        ("-75%", "-75%", "250%", "250%")
+        ("-100%", "-100%", "300%", "300%")
     } else {
         ("-10%", "-10%", "120%", "120%")
     };

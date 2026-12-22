@@ -124,15 +124,21 @@ impl<'a> SvgPainter<'a> {
     /// Pushes a node-local axis-aligned clip rectangle `(x, y, w, h)`.
     pub fn push_clip_rect(&mut self, x: f32, y: f32, w: f32, h: f32) {
         self.ensure_group();
+        let valid = x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite();
+        let (cx, cy, cw, ch) = if valid {
+            (x, y, w.max(0.0), h.max(0.0))
+        } else {
+            (0.0, 0.0, 0.0, 0.0)
+        };
         let clip_id = self.defs.intern(DefKind::Clip, "<clipPath", |out| {
             out.push_str("><rect x=\"");
-            write_num(out, x);
+            write_num(out, cx);
             out.push_str("\" y=\"");
-            write_num(out, y);
+            write_num(out, cy);
             out.push_str("\" width=\"");
-            write_num(out, w.max(0.0));
+            write_num(out, cw);
             out.push_str("\" height=\"");
-            write_num(out, h.max(0.0));
+            write_num(out, ch);
             out.push_str("\"/></clipPath>");
         });
         self.body.push_str("<g clip-path=\"");
@@ -152,7 +158,14 @@ impl<'a> SvgPainter<'a> {
 
     /// Emits a filled axis-aligned rectangle `(x, y, w, h)` in node-local coordinates.
     pub fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: ColorRgba) {
-        if color.a == 0 || w <= 0.0 || h <= 0.0 {
+        if color.a == 0
+            || !x.is_finite()
+            || !y.is_finite()
+            || !w.is_finite()
+            || !h.is_finite()
+            || w <= 0.0
+            || h <= 0.0
+        {
             return;
         }
         self.ensure_group();
@@ -179,10 +192,19 @@ impl<'a> SvgPainter<'a> {
         radius: f32,
         color: ColorRgba,
     ) {
-        if color.a == 0 || w <= 0.0 || h <= 0.0 {
+        if color.a == 0
+            || !x.is_finite()
+            || !y.is_finite()
+            || !w.is_finite()
+            || !h.is_finite()
+            || w <= 0.0
+            || h <= 0.0
+        {
             return;
         }
-        let r = radius.max(0.0).min(w * 0.5).min(h * 0.5);
+        let r = if radius.is_finite() { radius.max(0.0) } else { 0.0 }
+            .min(w * 0.5)
+            .min(h * 0.5);
         self.ensure_group();
         self.body.push_str("<rect x=\"");
         write_num(self.body, x);
@@ -204,7 +226,12 @@ impl<'a> SvgPainter<'a> {
 
     /// Emits a filled circle `(cx, cy, radius)` in node-local coordinates.
     pub fn fill_circle(&mut self, cx: f32, cy: f32, radius: f32, color: ColorRgba) {
-        if color.a == 0 || radius <= 0.0 {
+        if color.a == 0
+            || !cx.is_finite()
+            || !cy.is_finite()
+            || !radius.is_finite()
+            || radius <= 0.0
+        {
             return;
         }
         self.ensure_group();
@@ -229,7 +256,14 @@ impl<'a> SvgPainter<'a> {
         width: f32,
         color: ColorRgba,
     ) {
-        if color.a == 0 || width <= 0.0 {
+        if color.a == 0
+            || !x0.is_finite()
+            || !y0.is_finite()
+            || !x1.is_finite()
+            || !y1.is_finite()
+            || !width.is_finite()
+            || width <= 0.0
+        {
             return;
         }
         self.ensure_group();
@@ -255,10 +289,12 @@ impl<'a> SvgPainter<'a> {
         width: f32,
         color: ColorRgba,
     ) {
-        if color.a == 0 || width <= 0.0 {
+        if color.a == 0 || !width.is_finite() || width <= 0.0 {
             return;
         }
-        let mut iter = points.into_iter();
+        let mut iter = points
+            .into_iter()
+            .filter(|&(x, y)| x.is_finite() && y.is_finite());
         let Some((x0, y0)) = iter.next() else {
             return;
         };

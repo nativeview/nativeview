@@ -203,12 +203,8 @@ pub(crate) fn paint_plain_text(
     if runs.glyphs.is_empty() {
         return;
     }
-    let needs_clip =
-        runs.max_line_width > rect.width + 0.5 || runs.total_height > rect.height + 0.5;
-    if needs_clip {
-        open_rect_clip(defs, body, rect);
-    }
-
+    let needs_clip = plain_text_needs_clip(rect, runs);
+    let mut clip_open = false;
     let mut group_open = false;
     let mut active_scale_bits = 0u32;
     let mut active_scale = 0.0f32;
@@ -221,6 +217,10 @@ pub(crate) fn paint_plain_text(
         };
         if outline.is_empty() || !scale.is_finite() || scale <= 0.0 {
             continue;
+        }
+        if needs_clip && !clip_open {
+            open_rect_clip(defs, body, rect);
+            clip_open = true;
         }
         let scale_bits = scale.to_bits();
         if !group_open || scale_bits != active_scale_bits {
@@ -246,7 +246,7 @@ pub(crate) fn paint_plain_text(
     if group_open {
         body.push_str("</g>");
     }
-    if needs_clip {
+    if clip_open {
         body.push_str("</g>");
     }
 }
@@ -360,6 +360,24 @@ pub(crate) fn paint_paragraph(
     }
 }
 
+#[inline]
+fn glyph_may_overflow_rect(rect: LayoutRect, gx: f32, gy: f32, font_size: f32) -> bool {
+    let fs = font_size.max(0.0);
+    gx < -0.5
+        || gx + fs * 1.05 > rect.width + 0.5
+        || gy - fs * 0.95 < -0.5
+        || gy + fs * 0.30 > rect.height + 0.5
+}
+
+fn plain_text_needs_clip(rect: LayoutRect, runs: &ShapedRuns) -> bool {
+    if runs.max_line_width > rect.width + 0.5 || runs.total_height > rect.height + 0.5 {
+        return true;
+    }
+    runs.glyphs
+        .iter()
+        .any(|g| glyph_may_overflow_rect(rect, g.x, g.y, g.font_size))
+}
+
 fn paragraph_needs_clip(rect: LayoutRect, para: &SceneParagraph, shaped: &ShapedParagraph) -> bool {
     if para.span.max_lines > 0 {
         return true;
@@ -373,12 +391,17 @@ fn paragraph_needs_clip(rect: LayoutRect, para: &SceneParagraph, shaped: &Shaped
             return true;
         }
     }
-    for g in &shaped.glyphs {
-        if g.x < -0.5
-            || g.x + g.font_size * 0.75 > rect.width + 0.5
-            || g.y > rect.height + 0.5
-            || g.y - g.font_size < -0.5
+    for &r in &shaped.focus_rects {
+        if r.x - 1.5 < -0.5
+            || r.y - 1.5 < -0.5
+            || r.x + r.width + 1.5 > rect.width + 0.5
+            || r.y + r.height + 1.5 > rect.height + 0.5
         {
+            return true;
+        }
+    }
+    for g in &shaped.glyphs {
+        if glyph_may_overflow_rect(rect, g.x, g.y, g.font_size) {
             return true;
         }
     }

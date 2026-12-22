@@ -420,13 +420,13 @@ pub(crate) fn write_transform_attr(out: &mut String, m: [f32; 6]) {
         out.push_str(")\"");
     } else {
         out.push_str(" transform=\"matrix(");
-        write_num(out, a);
+        write_scale(out, a);
         out.push(' ');
-        write_num(out, b);
+        write_scale(out, b);
         out.push(' ');
-        write_num(out, c);
+        write_scale(out, c);
         out.push(' ');
-        write_num(out, d);
+        write_scale(out, d);
         out.push(' ');
         write_num(out, tx);
         out.push(' ');

@@ -13,7 +13,7 @@ use nativeview_golden::{diff_rgba, GoldenDiffConfig, RgbaView};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nativeview_tables::filter::{Filter, FilterList, FilterListRes};
 use nativeview_tables::paint::{BackgroundFill, GradientStop};
-use nativeview_tables::shape::{BoxShape, BoxShapeRes};
+use nativeview_tables::shape::{BoxShape, BoxShapeRes, DimCoord, ShapeCmd};
 use nativeview_tables::tables::{
     BackgroundFillRes, BoxShadow, BoxShadows, CornerCurve, Display, FlexDirection, Layout,
     Overflow, TextAlign, TextContent, TextDecoration, Transform, Typography, Visual,
@@ -459,6 +459,232 @@ fn parity_text_and_rich_paragraph_matches_skia() {
     assert!(
         report.passed,
         "SVG vs Skia text parity failed: mismatched={} ({:.3}%), max_delta={}, max_yiq={:.3}",
+        report.mismatched_pixels,
+        report.mismatch_ratio * 100.0,
+        report.max_channel_delta_seen,
+        report.max_yiq_delta_seen
+    );
+}
+
+#[test]
+fn parity_translucent_box_shape_outer_shadow_and_path_outline() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(300.0))
+            .height(Length::points(140.0))
+            .flex_direction(FlexDirection::Row)
+            .column_gap(Length::points(28.0))
+            .padding_left(Length::points(24.0))
+            .padding_top(Length::points(24.0));
+        tx.edit::<Visual>(NodeId::ROOT)
+            .background(Rgba::rgb(240, 242, 248));
+
+        // 1. Translucent circle `BoxShape` with dark outer shadow — interior must be cut out
+        //    matching Skia's `ClipOp::Difference` (no shadow bleeding inside the circle).
+        let circle = BoxShapeRes(BoxShape::circle(44.0, 44.0, 38.0));
+        let outer_shadow = BoxShadows(Arc::from([BoxShadow::new(
+            4.0,
+            6.0,
+            10.0,
+            Rgba::new(0, 0, 0, 180),
+        )]));
+        let mut c1 = tx.spawn();
+        c1.edit::<Layout>()
+            .width(Length::points(88.0))
+            .height(Length::points(88.0));
+        c1.edit::<Visual>()
+            .background(Rgba::new(59, 130, 246, 80))
+            .border_shape(Some(&circle))
+            .box_shadows(Some(&outer_shadow));
+        let id1 = c1.id();
+
+        // 2. `BoxShape::Path` diamond with an outset CSS `outline` (`inset_px = -width`) — must
+        //    render visibly instead of self-canceling via identical even-odd contours.
+        let diamond = BoxShapeRes(BoxShape::Path(Arc::from([
+            ShapeCmd::MoveTo(DimCoord::pct(0.5), DimCoord::px(8.0)),
+            ShapeCmd::LineTo(DimCoord::new(1.0, -8.0), DimCoord::pct(0.5)),
+            ShapeCmd::LineTo(DimCoord::pct(0.5), DimCoord::new(1.0, -8.0)),
+            ShapeCmd::LineTo(DimCoord::px(8.0), DimCoord::pct(0.5)),
+            ShapeCmd::Close,
+        ])));
+        let mut c2 = tx.spawn();
+        c2.edit::<Layout>()
+            .width(Length::points(88.0))
+            .height(Length::points(88.0));
+        c2.edit::<Visual>()
+            .background(Rgba::rgb(16, 185, 129))
+            .border_shape(Some(&diamond))
+            .outline_width(3.0)
+            .outline_color(Rgba::rgb(17, 24, 39));
+        let id2 = c2.id();
+
+        tx.set_children(NodeId::ROOT, &[id1, id2]);
+        tx.commit_into(&mut changes);
+    }
+    assert_svg_matches_skia(
+        "translucent_box_shape_outer_shadow_and_path_outline",
+        &store,
+        &changes,
+        300,
+        140,
+        ColorRgba::rgb(240, 242, 248),
+        0.025,
+    );
+}
+
+#[test]
+fn parity_small_glow_shadow_and_rotated_scaled_transform() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(260.0))
+            .height(Length::points(140.0))
+            .flex_direction(FlexDirection::Row)
+            .column_gap(Length::points(60.0))
+            .padding_left(Length::points(56.0))
+            .padding_top(Length::points(56.0));
+        tx.edit::<Visual>(NodeId::ROOT)
+            .background(Rgba::rgb(12, 14, 20));
+
+        // Small 8x8 glowing dot with large 24px blur radius (sigma = 12, pad = 46 > 4 * 8):
+        // filter region must switch to exact `userSpaceOnUse` instead of clipping at 4x bbox.
+        let glow = BoxShadows(Arc::from([BoxShadow::new(
+            0.0,
+            0.0,
+            24.0,
+            Rgba::new(255, 165, 32, 230),
+        )]));
+        let mut dot = tx.spawn();
+        dot.edit::<Layout>()
+            .width(Length::points(8.0))
+            .height(Length::points(8.0));
+        dot.edit::<Visual>()
+            .background(Rgba::rgb(255, 200, 80))
+            .border_radius(4.0)
+            .box_shadows(Some(&glow));
+        let dot_id = dot.id();
+
+        // Rotated + non-uniformly scaled card verifying high-precision `matrix(a b c d tx ty)`.
+        let mut card = tx.spawn();
+        card.edit::<Layout>()
+            .width(Length::points(64.0))
+            .height(Length::points(36.0));
+        card.edit::<Visual>()
+            .background(Rgba::rgb(99, 102, 241))
+            .border_radius(8.0);
+        card.edit::<Transform>()
+            .rotate_deg(15.0)
+            .scale_x(1.15)
+            .scale_y(0.9);
+        let card_id = card.id();
+
+        tx.set_children(NodeId::ROOT, &[dot_id, card_id]);
+        tx.commit_into(&mut changes);
+    }
+    assert_svg_matches_skia(
+        "small_glow_shadow_and_rotated_scaled_transform",
+        &store,
+        &changes,
+        260,
+        140,
+        ColorRgba::rgb(12, 14, 20),
+        0.02,
+    );
+}
+
+#[test]
+fn parity_tight_box_text_descender_clipping() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(220.0))
+            .height(Length::points(90.0))
+            .flex_direction(FlexDirection::Column)
+            .row_gap(Length::points(12.0))
+            .padding_left(Length::points(16.0))
+            .padding_top(Length::points(16.0));
+        tx.edit::<Visual>(NodeId::ROOT)
+            .background(Rgba::rgb(14, 16, 22));
+
+        // Tight height where baseline fits inside rect.height but descenders (`gjpqy`) extend past.
+        let mut tight = tx.spawn();
+        tight
+            .edit::<Layout>()
+            .width(Length::points(140.0))
+            .height(Length::points(19.0));
+        tight.edit::<TextContent>().text("gjpqy WWWWW");
+        tight
+            .edit::<Typography>()
+            .font_size(20.0)
+            .font_weight(600)
+            .color(Rgba::rgb(245, 247, 252));
+        let tight_id = tight.id();
+
+        tx.set_children(NodeId::ROOT, &[tight_id]);
+        tx.commit_into(&mut changes);
+    }
+    let w = 220u32;
+    let h = 90u32;
+    let clear = ColorRgba::rgb(14, 16, 22);
+    let engine = nativeview_export_fonts::bundled_export_text_engine();
+
+    let mut svg_backend = SvgBackend::with_text_engine(Arc::clone(&engine));
+    svg_backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: w as f32,
+            height: h as f32,
+            scale_factor: 1.0,
+        },
+    );
+    svg_backend.commit(&store, &changes).expect("svg commit");
+    let svg = svg_backend.export_svg_with_options(&store, SvgExportOptions::with_clear_color(clear));
+    assert!(
+        svg.contains("<clipPath"),
+        "tight text box with overflowing descenders must emit a clipPath: {svg}"
+    );
+
+    let mut skia = SkiaBackend::with_text_engine(engine);
+    skia.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: w as f32,
+            height: h as f32,
+            scale_factor: 1.0,
+        },
+    );
+    skia.commit(&store, &changes).expect("skia commit");
+    let mut buf = PixelBuffer::new(w, h);
+    skia.rasterize_with_store(&store, &mut buf, clear);
+    let mut skia_rgba = Vec::with_capacity((w * h * 4) as usize);
+    for &px in buf.pixels() {
+        skia_rgba.push(((px >> 16) & 0xff) as u8);
+        skia_rgba.push(((px >> 8) & 0xff) as u8);
+        skia_rgba.push((px & 0xff) as u8);
+        skia_rgba.push(255);
+    }
+
+    let svg_rgba = rasterize_svg_rgba(&svg, w, h);
+    let cfg = GoldenDiffConfig::cross_os_perceptual()
+        .with_max_channel_delta(10)
+        .with_max_mismatch_ratio(0.02);
+    let report = diff_rgba(
+        RgbaView::tight(w, h, &skia_rgba).expect("skia view"),
+        RgbaView::tight(w, h, &svg_rgba).expect("svg view"),
+        &cfg,
+        None,
+    )
+    .expect("diff_rgba");
+    assert!(
+        report.passed,
+        "SVG vs Skia tight-box text clipping failed: mismatched={} ({:.3}%), max_delta={}, max_yiq={:.3}",
         report.mismatched_pixels,
         report.mismatch_ratio * 100.0,
         report.max_channel_delta_seen,

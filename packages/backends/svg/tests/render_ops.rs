@@ -10,6 +10,7 @@ use nativeview_compositor::ReplaySink;
 use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nativeview_tables::filter::{Filter, FilterList, FilterListRes};
+use nativeview_tables::font_settings::{FontTag, FontVariationAxis, FontVariations};
 use nativeview_tables::paint::{BackgroundFill, GradientStop};
 use nativeview_tables::shape::{BoxShape, BoxShapeRes};
 use nativeview_tables::tables::{
@@ -551,4 +552,113 @@ fn id_prefix_scopes_all_defs_and_prevents_inline_collisions() {
     );
     assert!(svg_a.contains("<use href=\"#card-dark-p"), "{svg_a}");
     assert!(svg_b.contains("<use href=\"#n4klight-p"), "{svg_b}");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn explicit_wght_variation_deduplicates_glyph_outlines_across_font_weights() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let fv = FontVariations::new([FontVariationAxis::new(FontTag::WGHT, 700.0).expect("wght")]);
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(240.0))
+            .height(Length::points(60.0));
+        let mut para = tx.spawn();
+        para.edit::<Layout>()
+            .width(Length::points(220.0))
+            .height(Length::points(40.0));
+        let para_id = para.id();
+
+        let mut s1 = tx.spawn();
+        s1.edit::<Layout>().display(Display::Inline);
+        s1.edit::<TextContent>().text("AA");
+        s1.edit::<Typography>()
+            .font_size(18.0)
+            .font_weight(300)
+            .font_variations(Some(&fv))
+            .color(Rgba::rgb(255, 255, 255));
+        let s1_id = s1.id();
+
+        let mut s2 = tx.spawn();
+        s2.edit::<Layout>().display(Display::Inline);
+        s2.edit::<TextContent>().text("AA");
+        s2.edit::<Typography>()
+            .font_size(18.0)
+            .font_weight(900)
+            .font_variations(Some(&fv))
+            .color(Rgba::rgb(200, 220, 255));
+        let s2_id = s2.id();
+
+        tx.set_children(para_id, &[s1_id, s2_id]);
+        tx.set_children(NodeId::ROOT, &[para_id]);
+        tx.commit_into(&mut changes);
+    }
+
+    let engine = nativeview_export_fonts::bundled_export_text_engine();
+    let mut backend = SvgBackend::with_text_engine(engine);
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 240.0,
+            height: 60.0,
+            scale_factor: 1.0,
+        },
+    );
+    backend.commit(&store, &changes).expect("commit");
+    let svg = backend.export_svg(&store);
+    assert_svg_valid_and_github_safe(&svg);
+    assert_eq!(
+        svg.matches("<path id=\"p").count(),
+        1,
+        "explicit wght=700 variation must dedupe 'A' across font_weight=300 and 900: {svg}"
+    );
+    assert_eq!(svg.matches("<use href=\"#p0\"").count(), 4, "{svg}");
+}
+
+#[test]
+fn small_glow_shadow_switches_to_user_space_on_use_filter_region() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(120.0))
+            .height(Length::points(120.0));
+        let glow = BoxShadows(Arc::from([BoxShadow::new(
+            0.0,
+            0.0,
+            24.0,
+            Rgba::new(255, 165, 32, 220),
+        )]));
+        let mut dot = tx.spawn();
+        dot.edit::<Layout>()
+            .width(Length::points(8.0))
+            .height(Length::points(8.0));
+        dot.edit::<Visual>()
+            .background(Rgba::rgb(255, 200, 80))
+            .border_radius(4.0)
+            .box_shadows(Some(&glow));
+        let dot_id = dot.id();
+        tx.set_children(NodeId::ROOT, &[dot_id]);
+        tx.commit_into(&mut changes);
+    }
+
+    let mut backend = SvgBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 120.0,
+            height: 120.0,
+            scale_factor: 1.0,
+        },
+    );
+    backend.commit(&store, &changes).expect("commit");
+    let svg = backend.export_svg(&store);
+    assert_svg_valid_and_github_safe(&svg);
+    assert!(
+        svg.contains("filterUnits=\"userSpaceOnUse\""),
+        "small dot with large blur must use exact userSpaceOnUse filter region: {svg}"
+    );
 }

@@ -176,6 +176,13 @@ impl SvgTableSystem for CanvasSvgSystem {
         if size.width <= 0.0 || size.height <= 0.0 {
             return false;
         }
+        let has_direct = self.direct.as_ref().is_some_and(|reg| reg.contains(node));
+        let draw_list = (!has_direct)
+            .then(|| store.resource::<DrawList>(row.draw_list()))
+            .flatten();
+        if !has_direct && draw_list.is_none() {
+            return false;
+        }
         painter.push_clip_rect(0.0, 0.0, size.width, size.height);
         let painted = {
             let sink = SvgCanvasSink::new(painter);
@@ -184,7 +191,7 @@ impl SvgTableSystem for CanvasSvgSystem {
                 && reg.paint(node, &mut guarded, size)
             {
                 true
-            } else if let Some(dl) = store.resource::<DrawList>(row.draw_list()) {
+            } else if let Some(dl) = draw_list {
                 dl.replay(&mut guarded);
                 true
             } else {
@@ -260,5 +267,33 @@ mod tests {
         assert!(svg.contains("#0a141e"), "{svg}");
         assert!(svg.contains("<circle cx=\"30\" cy=\"30\" r=\"8\""), "{svg}");
         assert!(svg.contains("M2 2 L16 10 L32 6"), "{svg}");
+    }
+
+    #[test]
+    fn empty_canvas_emits_no_clip_or_group() {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT)
+                .width(Length::points(64.0))
+                .height(Length::points(48.0));
+            tx.edit::<Canvas>(NodeId::ROOT).draw_list(None);
+            tx.commit_into(&mut changes);
+        }
+        let mut backend = SvgBackend::new();
+        register_on(&mut backend);
+        backend.set_viewport(
+            SurfaceId::ROOT,
+            Viewport {
+                width: 64.0,
+                height: 48.0,
+                scale_factor: 1.0,
+            },
+        );
+        backend.commit(&store, &changes).expect("commit");
+        let svg = backend.export_svg(&store);
+        assert!(!svg.contains("<clipPath"), "empty canvas must not intern clipPath: {svg}");
+        assert!(!svg.contains("<g"), "empty canvas must not emit empty group: {svg}");
     }
 }
