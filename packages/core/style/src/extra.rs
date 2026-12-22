@@ -11,9 +11,9 @@ use nativeview_tables::media::MediaQuery;
 use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{
-    AnchorPlacement, AnchorSizeMatch, BoxShadow, CalcTable, HitOutset, Isolation, OverflowAnchor,
-    OverscrollBehavior, PointerCaptureMode, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop,
-    ScrollSnapStrictness, TouchAction,
+    AnchorPlacement, AnchorSizeMatch, BoxBorders, BoxShadow, CalcTable, HitOutset, Isolation,
+    OverflowAnchor, OverscrollBehavior, PointerCaptureMode, ScrollSnapAlign, ScrollSnapAxis,
+    ScrollSnapStop, ScrollSnapStrictness, TouchAction,
 };
 use nativeview_tables::rules::NodeSelectors;
 use nativeview_tables::transform::Transform2D;
@@ -118,6 +118,8 @@ pub struct TypedStyleExtra {
     pub clip_path: Option<BoxShape>,
     /// Typed unified box shape (`border-shape` / per-corner `corner-shape` / cutouts).
     pub border_shape: Option<BoxShape>,
+    /// Per-side border overrides and decoupled layout-neutral focus ring (`Visual::box_borders`).
+    pub box_borders: Option<BoxBorders>,
     /// Responsive visibility media query (`show_on`).
     pub show_on: Option<MediaQuery>,
     /// CSS `container-name` for named `@container` queries.
@@ -173,6 +175,7 @@ impl TypedStyleExtra {
             && self.background_fill.is_none()
             && self.clip_path.is_none()
             && self.border_shape.is_none()
+            && self.box_borders.is_none()
             && self.show_on.is_none()
             && self.container_name.is_none()
             && self.anchor.is_none()

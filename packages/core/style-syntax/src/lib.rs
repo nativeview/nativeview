@@ -85,16 +85,17 @@ pub use classes::color::{
 pub use classes::suggest::{KNOWN_UTILITIES, KNOWN_VARIANTS};
 pub use classes::calc_rpn::{is_css_math_call, parse_css_math_rpn};
 pub use classes::utility::{
-    AlignItemsKind, AlignSelfKind, AnimationPreset, AspectValue, Axis2D, BgConicSpec,
-    ConicGradientStopSpec, ContainerKind, Corner, CornerCurveKind, CursorValue, DisplayKind,
-    EasingKind, FlexDir, FlexShorthand, FlexWrapKind, FontFamilyKind, FontSizeValue,
+    AlignItemsKind, AlignSelfKind, AnimationPreset, AspectValue, Axis2D, BgConicSpec, BorderSide,
+    BorderStyleKind, ConicGradientStopSpec, ContainerKind, Corner, CornerCurveKind, CursorValue,
+    DisplayKind, EasingKind, FlexDir, FlexShorthand, FlexWrapKind, FontFamilyKind, FontSizeValue,
     GradientStopDecl, GradientStopSlot, GridAutoFlowKind, GridAutoTrack, GridLineValue, GridSpan,
     GridTemplate, InsetEdge, JustifyContentKind, LineHeightValue, NamedSizeToken, OverflowKind,
-    OverscrollKind, PositionKind, RadiusValue, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop,
-    ScrollSnapStrictness, ShadowKind, SizeProperty, SizeValue, SpacingEdge, SpacingValue,
-    StrokeWidth, TextAlignKind, TextDecorationKind, TextDecorationStyleKind, TextOverflowValue,
-    TextTransformKind, TouchActionKind, TrackingValue, TransformOrigin, TransitionPreset,
-    UserSelectKind, UtilityDecl, VisibilityKind, WhiteSpaceKind, WordBreakKind, ZIndexValue,
+    OverscrollKind, PositionKind, RadiusValue, RoundedSideTarget, ScrollSnapAlign, ScrollSnapAxis,
+    ScrollSnapStop, ScrollSnapStrictness, ShadowKind, SizeProperty, SizeValue, SpacingEdge,
+    SpacingValue, StrokeWidth, TextAlignKind, TextDecorationKind, TextDecorationStyleKind,
+    TextOverflowValue, TextTransformKind, TouchActionKind, TrackingValue, TransformOrigin,
+    TransitionPreset, UserSelectKind, UtilityDecl, VisibilityKind, WhiteSpaceKind, WordBreakKind,
+    ZIndexValue,
 };
 pub use classes::variant::{
     classify_static_variant, parse_custom_variant_condition, AnchoredFallback, BreakpointVariant,

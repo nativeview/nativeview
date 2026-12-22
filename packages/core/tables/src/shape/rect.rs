@@ -60,6 +60,91 @@ impl RectShape {
             Some([top, right, bottom, left]) => BoxShape::Inset { top, right, bottom, left, corners: self.corners },
         }
     }
+
+    /// Mirrors logical `[SS, SE, EE, ES]` corners horizontally into physical `[TL, TR, BR, BL]`
+    /// under RTL (`TL <-> TR`, `BL <-> BR`).
+    #[inline]
+    pub fn mirror_rtl(&mut self) {
+        self.corners.swap(0, 1);
+        self.corners.swap(2, 3);
+    }
+
+    /// Dynamically resolves a composable [`RectShape`] from scalar `Visual` corner properties
+    /// (`border_radius`, `corner_shape`, `corner_curve`, `corners_logical`) and an optional
+    /// authored `BoxShapeView`, honoring `is_rtl`.
+    ///
+    /// Returns `Some(rect)` when a synthesized or modified `Rect`/`Inset` shape is required;
+    /// returns `None` when the authored `base_shape` (if any) or plain scalar `border_radius` +
+    /// `corner_curve` stands unmodified. Zero heap allocations.
+    #[inline]
+    pub fn resolve_composed(
+        border_radius: f32,
+        corner_shape: crate::tables::CornerShapeKind,
+        corner_curve: crate::tables::CornerCurve,
+        corners_logical: bool,
+        is_rtl: bool,
+        base_shape: Option<BoxShapeView<'_>>,
+    ) -> Option<Self> {
+        use crate::tables::CornerShapeKind;
+
+        match base_shape {
+            Some(view @ (BoxShapeView::Rect { .. } | BoxShapeView::Inset { .. })) => {
+                let mut rect = Self::of_view(view)?;
+                let mut modified = false;
+                if corner_shape == CornerShapeKind::Square {
+                    for c in &mut rect.corners {
+                        c.radius = DimCoord::ZERO;
+                        c.kind = CornerKind::Round;
+                    }
+                    modified = true;
+                } else if corner_shape != CornerShapeKind::Round {
+                    let kind = corner_shape.to_corner_kind();
+                    for c in &mut rect.corners {
+                        c.kind = kind;
+                    }
+                    modified = true;
+                } else if corner_curve == crate::tables::CornerCurve::Continuous {
+                    for c in &mut rect.corners {
+                        if c.kind == CornerKind::Round {
+                            c.kind = CornerKind::Squircle;
+                            modified = true;
+                        }
+                    }
+                }
+                if corners_logical && is_rtl {
+                    rect.mirror_rtl();
+                    modified = true;
+                }
+                modified.then_some(rect)
+            }
+            Some(BoxShapeView::None) | None => {
+                let r = if border_radius.is_finite() && border_radius > 0.0 {
+                    border_radius
+                } else {
+                    0.0
+                };
+                match corner_shape {
+                    CornerShapeKind::Round => {
+                        let _ = corner_curve;
+                        None
+                    }
+                    CornerShapeKind::Square => {
+                        // Zeroes out any radius into a sharp rect.
+                        (r > 0.0).then(|| Self::uniform(0.0, CornerKind::Round))
+                    }
+                    CornerShapeKind::Squircle
+                    | CornerShapeKind::Bevel
+                    | CornerShapeKind::Scoop
+                    | CornerShapeKind::Notch => {
+                        (r > 0.0).then(|| Self::uniform(r, corner_shape.to_corner_kind()))
+                    }
+                }
+            }
+            // Non-rect shapes (`Capsule`, `Circle`, `Ellipse`, `RoundedPolygon`, `Path`) are
+            // unaffected by uniform `corner_shape` or logical corner mirroring.
+            Some(_) => None,
+        }
+    }
 }
 
 /// Maximum `nv.res.box_shape` words of a rect-like shape (an `Inset`: tag, 4 insets, 4 corners).

@@ -336,7 +336,12 @@ impl ReplaySink for SdfBatchSink {
                 corner_curve,
                 width: stroke_w,
                 color,
+                border_style,
             } => {
+                if border_style != nativeview_tables::tables::BorderStyle::Solid {
+                    self.unsupported_ops = self.unsupported_ops.saturating_add(1);
+                    return;
+                }
                 if corner_curve == nativeview_tables::tables::CornerCurve::Continuous && radius > 0.0 {
                     self.unsupported_ops = self.unsupported_ops.saturating_add(1);
                 }
@@ -405,6 +410,8 @@ impl ReplaySink for SdfBatchSink {
             | LocalPaintOp::FillShape { .. }
             | LocalPaintOp::FillShapeGradient { .. }
             | LocalPaintOp::StrokeShape { .. }
+            | LocalPaintOp::StrokeBoxBorders { .. }
+            | LocalPaintOp::DrawFocusRing { .. }
             | LocalPaintOp::DrawShapeShadow { .. }
             | LocalPaintOp::DrawText { .. }
             | LocalPaintOp::DrawParagraph { .. }

@@ -24,6 +24,7 @@ mod scroll;
 mod snapshot;
 pub mod stacking;
 mod style_cascade;
+mod style_cascade_borders;
 #[cfg(all(test, feature = "taffy"))]
 mod style_cascade_tests;
 mod text_overflow;

@@ -64,8 +64,11 @@ fn static_fast_path_emits_non_themed_style_spec() {
     assert_eq!(s.style().border_radius, 9999.0);
     assert_eq!(s.style().corner_curve, CornerCurve::Continuous);
     assert_eq!(s.style().outline_width, 2.0);
-    assert_eq!(s.style().outline_color, ColorRgba::rgb(0xef, 0x44, 0x44));
     assert_eq!(s.style().outline_offset, 2.0);
+    let bb = s.box_borders_value().expect("ring populates BoxBorders");
+    assert_eq!(bb.ring_width, 2.0);
+    assert_eq!(bb.ring_color, nativeview_store::Rgba::from(ColorRgba::rgb(0xef, 0x44, 0x44)));
+    assert_eq!(bb.ring_offset_width, 2.0);
     assert_eq!(s.style().font_size, 15.0);
     assert_eq!(s.font_weight, Some(700));
     assert_eq!(s.font_style, Some(FontStyle::Italic));
@@ -97,21 +100,22 @@ fn static_fast_path_emits_non_themed_style_spec() {
 
 #[test]
 fn corner_shapes_and_per_corner_radii_compose_order_independently() {
-    use nativeview_style::{BoxShape, CornerKind, CornerSpec, DimCoord};
+    use nativeview_style::{BoxShape, CornerKind, CornerShapeKind, CornerSpec, DimCoord};
 
     let a = tw!("rounded-xl corner-scoop").resolve(&ThemeValues::light(), &StyleEnv::default());
     let b = tw!("corner-scoop rounded-xl").resolve(&ThemeValues::light(), &StyleEnv::default());
-    assert_eq!(a.border_shape_value(), b.border_shape_value());
-    assert_eq!(
-        a.border_shape_value(),
-        Some(&BoxShape::Rect { corners: [CornerSpec::scoop(12.0); 4] })
-    );
+    assert_eq!(a, b);
+    assert_eq!(a.style().corner_shape, CornerShapeKind::Scoop);
+    assert_eq!(a.style().border_radius, 12.0);
+    assert!(a.border_shape_value().is_none(), "uniform keyword corner-shape stays scalar");
 
     let c = tw!("rounded-[20px] corner-bevel").resolve(&ThemeValues::light(), &StyleEnv::default());
-    assert_eq!(c.border_shape_value(), Some(&BoxShape::bevel(20.0)));
+    assert_eq!(c.style().corner_shape, CornerShapeKind::Bevel);
+    assert_eq!(c.style().border_radius, 20.0);
 
     let d = tw!("corner-notch rounded-[16px]").resolve(&ThemeValues::light(), &StyleEnv::default());
-    assert_eq!(d.border_shape_value(), Some(&BoxShape::notch(16.0)));
+    assert_eq!(d.style().corner_shape, CornerShapeKind::Notch);
+    assert_eq!(d.style().border_radius, 16.0);
 
     let per = tw!(
         "rounded-tl-[18px] rounded-tr-[8px] rounded-br-none rounded-bl-[24px] \
@@ -302,12 +306,15 @@ fn static_vs_themed_classification_and_edge_utilities_are_sound() {
     // -rotate-45, bg-primary/0, bg-primary/100, truncate, size-8, inset-0, inset-x-4.
     let s_ring = tw!("border-hairline ring-2 ring-offset-2 ring-ring").resolve(&theme, &env);
     assert!((s_ring.style().border_width - (1.0 / 3.0)).abs() < 1e-4);
-    assert_eq!(s_ring.style().outline_width, 2.0);
-    assert_eq!(s_ring.style().outline_offset, 2.0);
-    assert_eq!(s_ring.style().outline_color, theme.color(SemanticColor::Ring));
+    let bb = s_ring.box_borders_value().expect("ring populates BoxBorders");
+    assert_eq!(bb.ring_width, 2.0);
+    assert_eq!(bb.ring_offset_width, 2.0);
+    assert_eq!(bb.ring_color, nativeview_store::Rgba::from(theme.color(SemanticColor::Ring)));
 
     let s_no_outline = tw!("ring-2 outline-none").resolve(&theme, &env);
     assert_eq!(s_no_outline.style().outline_width, 0.0);
+    assert_eq!(s_no_outline.style().outline_style, nativeview_style::BorderStyle::None);
+    assert_eq!(s_no_outline.box_borders_value().expect("ring survives outline-none").ring_width, 2.0);
 
     let s_neg = tw!("-mt-2 -z-10 -rotate-45 truncate size-8 inset-0 inset-x-4").resolve(&theme, &env);
     // -mt-2 with spacing_unit=4 * density_scale=1.5 => -12.0

@@ -8,6 +8,10 @@ use nativeview_style_syntax::{
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
+use super::borders_lower::{
+    border_style_tokens, lower_ring_color, lower_ring_offset_color, lower_side_border_color,
+    lower_side_border_radius, lower_side_border_style, lower_side_border_width,
+};
 use super::color_lower::{lower_color, semantic_color_tokens};
 use super::filter_lower::lower_filter;
 use super::grid_lower::{
@@ -247,36 +251,41 @@ pub(crate) fn lower_utility(
         UtilityDecl::OutlineColor(c) => lower_semantic_color_setter(
             target, c, themed, span, is_patch, quote! { outline_color }, quote! { bind_outline_color_semantic },
         )?,
-        UtilityDecl::RingColor(c) => {
-            if let nativeview_style_syntax::ColorValue::Semantic(sem) = c.color {
-                let role = semantic_color_tokens(sem);
-                let alpha = match c.alpha.map(|a| a.as_fraction()) {
-                    Some(f) => quote! { ::core::option::Option::Some(#f) },
-                    None => quote! { ::core::option::Option::None },
-                };
-                if is_patch {
-                    quote! { #target.bind_outline_color_semantic(#role, #alpha) }
-                } else {
-                    let col = lower_color(c, themed, span)?;
-                    quote! { #target.ring_color(#col).bind_outline_color_semantic(#role, #alpha) }
-                }
-            } else {
-                let col = lower_color(c, themed, span)?;
-                if is_patch {
-                    quote! { #target.outline_color(#col) }
-                } else {
-                    quote! { #target.ring_color(#col) }
-                }
-            }
-        }
-        UtilityDecl::RingOffsetColor(_) => target,
+        UtilityDecl::RingColor(c) => lower_ring_color(target, c, themed, span)?,
+        UtilityDecl::RingOffsetColor(c) => lower_ring_offset_color(target, c, themed, span)?,
+        UtilityDecl::RingInset => quote! { #target.ring_inset(true) },
         UtilityDecl::BorderWidth(w) => {
             let px = lower_stroke_px(*w, themed);
             quote! { #target.border_width(#px) }
         }
+        UtilityDecl::BorderStyle(st) => {
+            let s = border_style_tokens(*st);
+            quote! { #target.border_style(#s) }
+        }
+        UtilityDecl::SideBorderWidth { side, width } => {
+            lower_side_border_width(target, *side, *width, themed)
+        }
+        UtilityDecl::SideBorderColor { side, color } => {
+            lower_side_border_color(target, *side, color, themed, span)?
+        }
+        UtilityDecl::SideBorderStyle { side, style } => {
+            lower_side_border_style(target, *side, *style)
+        }
+        UtilityDecl::OutlineStyle(st) => {
+            let s = border_style_tokens(*st);
+            quote! { #target.outline_style(#s) }
+        }
+        // Handled per variant group by `borders_lower::lower_group_divide`.
+        UtilityDecl::DivideWidth { .. }
+        | UtilityDecl::DivideReverse(_)
+        | UtilityDecl::DivideColor(_)
+        | UtilityDecl::DivideStyle(_) => target,
         UtilityDecl::BorderRadius(r) => {
             let px = lower_radius_px(*r, themed);
             quote! { #target.radius(#px) }
+        }
+        UtilityDecl::SideBorderRadius { target: side, value } => {
+            lower_side_border_radius(target, *side, *value, themed)
         }
         UtilityDecl::CornerBorderRadius { corner, value } => {
             let c = corner_tokens(*corner);
@@ -291,6 +300,7 @@ pub(crate) fn lower_utility(
             CornerCurveKind::Bevel => quote! { #target.corner_shape(#ms::CornerKind::Bevel) },
             CornerCurveKind::Scoop => quote! { #target.corner_shape(#ms::CornerKind::Scoop) },
             CornerCurveKind::Notch => quote! { #target.corner_shape(#ms::CornerKind::Notch) },
+            CornerCurveKind::Square => quote! { #target.corner_square() },
         },
         UtilityDecl::CornerShape { corner, kind } => {
             let c = corner_tokens(*corner);
@@ -298,8 +308,12 @@ pub(crate) fn lower_utility(
             quote! { #target.corner_kind(#c, #k) }
         }
         UtilityDecl::OutlineWidth(w) => {
-            let px = lower_stroke_px(*w, themed);
-            quote! { #target.outline_width(#px) }
+            if matches!(w, nativeview_style_syntax::StrokeWidth::None) {
+                quote! { #target.outline_width(0.0f32).outline_style(#ms::BorderStyle::None) }
+            } else {
+                let px = lower_stroke_px(*w, themed);
+                quote! { #target.outline_width(#px) }
+            }
         }
         UtilityDecl::OutlineOffset(len) => {
             let px = lower_css_length_px(*len, themed);
@@ -307,19 +321,11 @@ pub(crate) fn lower_utility(
         }
         UtilityDecl::RingWidth(w) => {
             let px = lower_stroke_px(*w, themed);
-            if is_patch {
-                quote! { #target.outline_width(#px) }
-            } else {
-                quote! { #target.ring_width(#px) }
-            }
+            quote! { #target.ring_width(#px) }
         }
         UtilityDecl::RingOffsetWidth(len) => {
             let px = lower_css_length_px(*len, themed);
-            if is_patch {
-                quote! { #target.outline_offset(#px) }
-            } else {
-                quote! { #target.ring_offset(#px) }
-            }
+            quote! { #target.ring_offset(#px) }
         }
         UtilityDecl::FontSize { size, line_height } => {
             let next = lower_font_size(target, *size, themed);
@@ -620,5 +626,6 @@ fn corner_kind_tokens(kind: CornerCurveKind) -> TokenStream {
         CornerCurveKind::Bevel => quote! { #ms::Bevel },
         CornerCurveKind::Scoop => quote! { #ms::Scoop },
         CornerCurveKind::Notch => quote! { #ms::Notch },
+        CornerCurveKind::Square => quote! { #ms::Round },
     }
 }

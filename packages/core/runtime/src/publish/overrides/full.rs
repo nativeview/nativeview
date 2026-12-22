@@ -15,6 +15,7 @@ use crate::publish::cascade::{
     collect_cascade_nodes, patch_transform_motion, patch_typography_motion, patch_visual_motion,
     MASK_TRANSFORM, MASK_TYPOGRAPHY, MASK_VISUAL,
 };
+use crate::publish::override_resources::OverrideResources;
 use crate::publish::shadow::{
     empty_table_view, find_table_idx, DenseShadowMode,
 };
@@ -27,6 +28,7 @@ impl PublishOverrideBuffers {
         scene: &LaidOutScene<DynLayoutEngine>,
         resp_owners: &[NodeId],
         overrides: &ScenePublishOverrides,
+        override_resources: &mut OverrideResources,
         published_tables: &mut Vec<NvTableView>,
         delta: &mut SceneDelta,
         patches: &mut [DirtyPatch; 3],
@@ -36,6 +38,7 @@ impl PublishOverrideBuffers {
         self.visual_active.cur_motion.clear();
         self.transform_active.cur_motion.clear();
         self.typography_active.cur_motion.clear();
+        override_resources.clear_all_cascade();
 
         let cascade_mask = collect_cascade_nodes(
             store,
@@ -87,8 +90,15 @@ impl PublishOverrideBuffers {
 
         let any_visual = (active_mask & MASK_VISUAL) != 0;
         if (any_visual || !self.visual_active.is_empty() || !overrides.settled_visual.is_empty())
-            && let Some(p) =
-                self.apply_visual_full(store, scene, overrides, published_tables, delta, any_visual)
+            && let Some(p) = self.apply_visual_full(
+                store,
+                scene,
+                overrides,
+                override_resources,
+                published_tables,
+                delta,
+                any_visual,
+            )
         {
             patches[*patch_count] = p;
             *patch_count += 1;
@@ -150,11 +160,13 @@ impl PublishOverrideBuffers {
         any_rect
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_visual_full(
         &mut self,
         store: &NodeStore,
         scene: &LaidOutScene<DynLayoutEngine>,
         overrides: &ScenePublishOverrides,
+        override_resources: &mut OverrideResources,
         published_tables: &mut Vec<NvTableView>,
         delta: &mut SceneDelta,
         any_active: bool,
@@ -186,7 +198,7 @@ impl PublishOverrideBuffers {
                 if need_init {
                     row.copy_from_slice(Visual::DESC.defaults);
                 }
-                apply_cascade_visual_row(cascade, store, id, row);
+                apply_cascade_visual_row(cascade, store, id, row, override_resources);
             }
 
             for entry in &overrides.entries {

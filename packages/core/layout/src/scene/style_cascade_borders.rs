@@ -1,0 +1,196 @@
+//! Zero-allocation [`StyleCascade`] resolution for [`BoxBorders`] (per-side borders & decoupled
+//! focus rings) and dynamically composed [`RectShape`]s (`corner_shape` + `border_radius` +
+//! `corners_logical` + `border_shape`).
+
+use nativeview_engine::snapshots::VisualSnapshot;
+use nativeview_store::{NodeId, NodeStore, Rgba};
+use nativeview_tables::shape::{BoxShapeRes, CornerKind, DimCoord, RectShape};
+use nativeview_tables::tables::{
+    BoxBorders, CornerCurve, CornerShapeKind, ResolvedBoxBorders, Visual,
+};
+
+use super::cascade_support::ResponsivePatches;
+use super::style_cascade::StyleCascade;
+
+impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
+    /// Resolves the cascaded [`BoxBorders`] of `id` (merging base `Visual::box_borders` and every
+    /// matching rule patch in cascade order, applying shorthand clears on `BORDER_WIDTH` /
+    /// `BORDER_COLOR` / `BORDER_STYLE`, and resolving active semantic color palettes). Zero allocs.
+    pub fn effective_box_borders(&self, store: &NodeStore, id: NodeId) -> Option<BoxBorders> {
+        if !store.is_live(id) {
+            return None;
+        }
+        let v = store.row::<Visual>(id);
+        let base_id = v.box_borders();
+        let mut acc = (!base_id.is_none())
+            .then(|| store.resource::<BoxBorders>(base_id).map(|b| b.to_owned()))
+            .flatten();
+        let is_rtl = self.is_rtl(store, id);
+        self.visit(store, id, |_, pv| {
+            if !pv.has_table::<Visual>() {
+                return;
+            }
+            if let Some(ref mut bb) = acc {
+                if pv.get_prop(Visual::BORDER_WIDTH).is_some() {
+                    bb.clear_side_widths();
+                }
+                if pv.get_prop(Visual::BORDER_COLOR).is_some() {
+                    bb.clear_side_colors();
+                }
+                if pv.get_prop(Visual::BORDER_STYLE).is_some() {
+                    bb.clear_side_styles();
+                }
+            }
+            if let Some(rid) = pv.get_res_id(Visual::BOX_BORDERS) {
+                if rid.is_none() {
+                    acc = None;
+                } else if let Some(view) = store.resource::<BoxBorders>(rid) {
+                    let patch_bb = view.to_owned();
+                    match acc {
+                        Some(ref mut cur) => cur.merge_from(&patch_bb, is_rtl),
+                        None => acc = Some(patch_bb),
+                    }
+                }
+            }
+        });
+        if let Some(ref mut bb) = acc {
+            if bb.is_empty() {
+                return None;
+            }
+            if let Some(palette) = store.resolve_node_palette(id) {
+                bb.resolve_palette(&palette.colors, false);
+            }
+        }
+        acc
+    }
+
+    /// Resolves complete physical per-side borders and optional focus ring for `id` against
+    /// `visual` (scalar defaults), `is_rtl`, and `id`'s active semantic palette. Zero allocs.
+    #[inline]
+    pub fn effective_resolved_box_borders(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+        visual: &VisualSnapshot,
+    ) -> ResolvedBoxBorders {
+        let bb = self.effective_box_borders(store, id);
+        let is_rtl = self.is_rtl(store, id);
+        let palette = store.resolve_node_palette(id).map(|p| &p.colors);
+        BoxBorders::resolve(
+            visual.border_width,
+            Rgba::from(visual.border_color),
+            visual.border_style,
+            bb.as_ref(),
+            is_rtl,
+            palette,
+        )
+    }
+
+    /// Dynamically composes a [`RectShape`] from `(border_radius, corner_shape, corner_curve,
+    /// corners_logical, border_shape)` in exact cascade order so independent rules like
+    /// `@md:rounded-t-xl` + `hover:corner-scoop` compose cleanly without clobbering each other.
+    ///
+    /// Returns `Some(rect)` when a dynamically composed/synthesized `Rect` or `Inset` shape
+    /// replaces the raw `Visual::border_shape` resource (or synthesizes one from scalar
+    /// `corner_shape` + `border_radius`); returns `None` when the raw `Visual::border_shape`
+    /// resource or scalar `border_radius`/`corner_curve` stands unmodified. Zero allocs.
+    pub fn effective_composed_rect_shape(&self, store: &NodeStore, id: NodeId) -> Option<RectShape> {
+        if !store.is_live(id) {
+            return None;
+        }
+        let v = store.row::<Visual>(id);
+        let mut radius = v.border_radius();
+        let mut corner_shape = v.corner_shape();
+        let mut corner_curve = v.corner_curve();
+        let mut corners_logical = v.corners_logical();
+        let mut shape_id = v.border_shape();
+        let mut rect_override: Option<RectShape> = None;
+        let mut rect_dirty = false;
+
+        self.visit(store, id, |_, pv| {
+            if !pv.has_table::<Visual>() {
+                return;
+            }
+            if let Some(rid) = pv.get_res_id(Visual::BORDER_SHAPE) {
+                shape_id = rid;
+                rect_override = (!rid.is_none())
+                    .then(|| store.resource::<BoxShapeRes>(rid).and_then(RectShape::of_view))
+                    .flatten();
+                rect_dirty = false;
+            }
+            if let Some(r) = pv.get_prop(Visual::BORDER_RADIUS) {
+                radius = r;
+                if let Some(ref mut rect) = rect_override
+                    && pv.get_res_id(Visual::BORDER_SHAPE).is_none()
+                {
+                    let clean = if r.is_finite() && r > 0.0 { r } else { 0.0 };
+                    for c in &mut rect.corners {
+                        c.radius = DimCoord::px(clean);
+                    }
+                    rect_dirty = true;
+                }
+            }
+            if let Some(cc) = pv.get_prop(Visual::CORNER_CURVE) {
+                corner_curve = cc;
+                if pv.get_prop(Visual::CORNER_SHAPE).is_none() {
+                    corner_shape = match cc {
+                        CornerCurve::Circular => CornerShapeKind::Round,
+                        CornerCurve::Continuous => CornerShapeKind::Squircle,
+                    };
+                }
+                if let Some(ref mut rect) = rect_override
+                    && pv.get_res_id(Visual::BORDER_SHAPE).is_none()
+                {
+                    let kind = corner_shape.resolve_with_curve(cc);
+                    for c in &mut rect.corners {
+                        c.kind = kind;
+                    }
+                    rect_dirty = true;
+                }
+            }
+            if let Some(cs) = pv.get_prop(Visual::CORNER_SHAPE) {
+                corner_shape = cs;
+                if let Some(ref mut rect) = rect_override
+                    && pv.get_res_id(Visual::BORDER_SHAPE).is_none()
+                {
+                    if cs == CornerShapeKind::Square {
+                        for c in &mut rect.corners {
+                            c.radius = DimCoord::ZERO;
+                            c.kind = CornerKind::Round;
+                        }
+                    } else {
+                        let kind = cs.resolve_with_curve(corner_curve);
+                        for c in &mut rect.corners {
+                            c.kind = kind;
+                        }
+                    }
+                    rect_dirty = true;
+                }
+            }
+            if let Some(cl) = pv.get_prop(Visual::CORNERS_LOGICAL) {
+                corners_logical = cl;
+            }
+        });
+
+        let is_rtl = corners_logical && self.is_rtl(store, id);
+        if let Some(mut rect) = rect_override {
+            if is_rtl {
+                rect.mirror_rtl();
+                rect_dirty = true;
+            }
+            return rect_dirty.then_some(rect);
+        }
+
+        let base_view = (!shape_id.is_none())
+            .then(|| store.resource::<BoxShapeRes>(shape_id))
+            .flatten();
+        RectShape::resolve_composed(
+            radius,
+            corner_shape,
+            corner_curve,
+            corners_logical,
+            is_rtl,
+            base_view,
+        )
+    }
+}

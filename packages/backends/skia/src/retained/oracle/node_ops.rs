@@ -141,6 +141,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                 width: style.outline_width,
                 inset_px,
                 color: style.outline_color,
+                border_style: style.outline_style,
             });
             return;
         }
@@ -152,6 +153,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                 radius: ob.outer_radius,
                 width: ob.stroke_width,
                 color: style.outline_color,
+                border_style: style.outline_style,
             });
         }
     }
@@ -307,7 +309,10 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                         }
                     }
                 }
-                if style.border_width > 0.0 && style.border_color.a > 0 {
+                if style.border_width > 0.0
+                    && style.border_color.a > 0
+                    && style.border_style != nativeview_tables::tables::BorderStyle::None
+                {
                     if let Some(ref shape) = border_shape {
                         self.ops.push(PaintOp::StrokeShape {
                             rect,
@@ -315,6 +320,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                             width: style.border_width,
                             inset_px: 0.0,
                             color: style.border_color,
+                            border_style: style.border_style,
                         });
                     } else {
                         self.ops.push(PaintOp::StrokeRoundedRect {
@@ -322,6 +328,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                             radius,
                             width: style.border_width,
                             color: style.border_color,
+                            border_style: style.border_style,
                         });
                     }
                 }

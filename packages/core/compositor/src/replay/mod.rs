@@ -270,24 +270,28 @@ fn replay_scope_tree<S: ReplaySink>(
             let tf = &scene.props.transforms[cidx];
             let eff = &scene.props.effects[cidx];
             let meta = &scene.chunks[cidx];
-            let draw_outline =
-                !eff.effective_hidden && !done.own_hidden_backface && done.in_clip && meta.has_outline();
+            let draw_trailing = !eff.effective_hidden
+                && !done.own_hidden_backface
+                && done.in_clip
+                && meta.trailing_op_count() > 0;
             let draw_scrollbars = !eff.effective_hidden
                 && !done.own_hidden_backface
                 && done.in_clip
                 && (tf.flags & TF_SHOW_SCROLLBARS) != 0
                 && tf.scroll_idx.is_some();
-            if draw_outline || draw_scrollbars {
+            if draw_trailing || draw_scrollbars {
                 active_clips.transition_to(scene, done.scope_clip, done.any_tf, sink);
-                if draw_outline && let Some(op) = scene.arenas.op_outline(meta) {
-                    sink.paint_local_op(
-                        scene,
-                        op,
-                        done.world_rect.x,
-                        done.world_rect.y,
-                        done.world_rect.width,
-                        done.world_rect.height,
-                    );
+                if draw_trailing {
+                    for &op in scene.arenas.op_trailing(meta) {
+                        sink.paint_local_op(
+                            scene,
+                            op,
+                            done.world_rect.x,
+                            done.world_rect.y,
+                            done.world_rect.width,
+                            done.world_rect.height,
+                        );
+                    }
                 }
                 if draw_scrollbars && let Some(sc) = scene.props.scrolls.get(tf.scroll_idx.index()) {
                     for_each_scrollbar_thumb(

@@ -37,6 +37,23 @@ impl TaffyStoreLayout {
             self.invalidate_following_not_first_child_siblings(store, id, interaction);
         } else if sm.contains(RuleSummaryMask::HAS_STATE_LAYOUT) {
             self.mark_dirty(store, id);
+        } else if sm.contains(RuleSummaryMask::HAS_STATE_BOX_BORDERS) {
+            let mut has_side_override = false;
+            for rv in rules.iter() {
+                if rv.predicate.has_state()
+                    && let Some(rid) = rv.patch.get_res_id(nativeview_tables::tables::Visual::BOX_BORDERS)
+                    && !rid.is_none()
+                    && store
+                        .resource::<nativeview_tables::tables::BoxBorders>(rid)
+                        .is_some_and(|b| b.has_sides())
+                {
+                    has_side_override = true;
+                    break;
+                }
+            }
+            if has_side_override {
+                self.mark_dirty(store, id);
+            }
         }
         if sm.contains(RuleSummaryMask::HAS_STATE_DIRECTION) {
             self.enqueue_inherit_root(store, id, false, interaction);
@@ -59,15 +76,21 @@ impl TaffyStoreLayout {
         let Some(pos) = siblings.iter().position(|&c| c == id) else {
             return;
         };
+        let parent_has_divide = style_rules_of(store, parent)
+            .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_CHILD_DIVIDE));
         for &sib in &siblings[pos + 1..] {
             if !store.is_live(sib) || store.is_inline(sib) {
                 continue;
             }
-            if style_rules_of(store, sib)
-                .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_NOT_FIRST_CHILD))
+            if parent_has_divide
+                || style_rules_of(store, sib)
+                    .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_NOT_FIRST_CHILD))
             {
                 if sib.index() < self.caches.len() {
                     self.caches[sib.index()].clear();
+                }
+                if parent_has_divide {
+                    self.mark_dirty(store, sib);
                 }
                 self.invalidate_state_rule_layout(store, sib, interaction);
             }
@@ -90,10 +113,34 @@ impl TaffyStoreLayout {
                 if (m & vis_bits) != 0 && !store.is_inline(id) {
                     self.invalidate_following_not_first_child_siblings(store, id, interaction);
                 }
+                if (m & Responsive::STYLE_RULES.word_mask()) != 0
+                    && store.is_live(id)
+                    && style_rules_of(store, id)
+                        .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_CHILD_DIVIDE))
+                {
+                    for &child in store.children(id) {
+                        if store.is_live(child) && !store.is_inline(child) {
+                            if child.index() < self.caches.len() {
+                                self.caches[child.index()].clear();
+                            }
+                            self.mark_dirty(store, child);
+                        }
+                    }
+                }
             }
             for &id in &td.detached {
                 if !store.is_inline(id) {
                     self.invalidate_following_not_first_child_siblings(store, id, interaction);
+                }
+                if store.is_live(id) {
+                    for &child in store.children(id) {
+                        if store.is_live(child) && !store.is_inline(child) {
+                            if child.index() < self.caches.len() {
+                                self.caches[child.index()].clear();
+                            }
+                            self.mark_dirty(store, child);
+                        }
+                    }
                 }
             }
         }
@@ -101,14 +148,20 @@ impl TaffyStoreLayout {
             if !store.is_live(parent) {
                 continue;
             }
+            let parent_has_divide = style_rules_of(store, parent)
+                .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_CHILD_DIVIDE));
             for &child in store.children(parent) {
                 if store.is_live(child)
                     && !store.is_inline(child)
-                    && style_rules_of(store, child)
-                        .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_NOT_FIRST_CHILD))
+                    && (parent_has_divide
+                        || style_rules_of(store, child)
+                            .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_NOT_FIRST_CHILD)))
                 {
                     if child.index() < self.caches.len() {
                         self.caches[child.index()].clear();
+                    }
+                    if parent_has_divide {
+                        self.mark_dirty(store, child);
                     }
                     self.invalidate_state_rule_layout(store, child, interaction);
                 }

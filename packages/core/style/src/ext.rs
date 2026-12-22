@@ -393,7 +393,7 @@ impl TypedStyle {
         }
     }
 
-    pub(crate) fn merge_extension(&mut self, other: &TypedStyle, other_sm: u16) {
+    pub(crate) fn merge_extension(&mut self, other: &TypedStyle, other_sm: u32) {
         let self_empty = self.extension.is_empty();
         let other_empty = other.extension.is_empty();
         if self_empty && other_empty {

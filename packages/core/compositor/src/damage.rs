@@ -470,6 +470,8 @@ impl CompositorScene {
                 | LocalPaintOp::FillShape { local_rect, .. }
                 | LocalPaintOp::FillShapeGradient { local_rect, .. }
                 | LocalPaintOp::StrokeShape { local_rect, .. }
+                | LocalPaintOp::StrokeBoxBorders { local_rect, .. }
+                | LocalPaintOp::DrawFocusRing { local_rect, .. }
                 | LocalPaintOp::DrawText { local_rect, .. }
                 | LocalPaintOp::DrawParagraph { local_rect, .. }
                 | LocalPaintOp::Plugin { local_rect, .. } => Some(local_rect),

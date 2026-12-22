@@ -18,9 +18,9 @@ use nativeview_engine::semantics::SemanticStyleOracle;
 use nativeview_tables::tables::list_marker::{is_list_marker, resolve_inherited_list_style};
 use nativeview_tables::tables::ListStylePosition;
 use nativeview_tables::tables::{
-    ContainerType, Direction, Display, Interaction, Isolation, Layout,
-    LayoutRef, Overflow, Position, Scroll, Transform as TransformTable,
-    Visibility, Visual, is_closed_overlay,
+    BorderStyle, BoxBorders, ContainerType, Direction, Display, Interaction, Isolation, Layout,
+    LayoutRef, Overflow, Position, Scroll, Transform as TransformTable, Visibility, Visual,
+    is_closed_overlay,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -320,17 +320,18 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
     /// Returns resolved `(left, top, right, bottom)` padding + border insets for paragraph box `id`.
     #[inline]
     pub fn paragraph_content_insets(&self, store: &NodeStore, id: NodeId, box_w: f32) -> (f32, f32, f32, f32) {
-        let (mut bw, mut pl, mut pt, mut pr, mut pb, mut logical, mut ex_l, mut ex_r) = if store.is_live(id) {
+        let (mut bw, mut bs, mut pl, mut pt, mut pr, mut pb, mut logical, mut ex_l, mut ex_r) = if store.is_live(id) {
             let (v, l) = (store.row::<Visual>(id), store.row::<Layout>(id));
             (
-                v.border_width(), l.padding_left(), l.padding_top(), l.padding_right(), l.padding_bottom(),
+                v.border_width(), v.border_style(), l.padding_left(), l.padding_top(), l.padding_right(), l.padding_bottom(),
                 l.padding_inline_logical(), l.padding_phys_left(), l.padding_phys_right(),
             )
         } else {
-            (0.0, Length::ZERO, Length::ZERO, Length::ZERO, Length::ZERO, false, 0.0, 0.0)
+            (0.0, BorderStyle::Solid, Length::ZERO, Length::ZERO, Length::ZERO, Length::ZERO, false, 0.0, 0.0)
         };
         self.visit(store, id, |_, pv| {
             if let Some(v) = pv.get_prop(Visual::BORDER_WIDTH) { bw = v; }
+            if let Some(v) = pv.get_prop(Visual::BORDER_STYLE) { bs = v; }
             if let Some(v) = pv.get_prop(Layout::PADDING_LEFT) { pl = v; }
             if let Some(v) = pv.get_prop(Layout::PADDING_TOP) { pt = v; }
             if let Some(v) = pv.get_prop(Layout::PADDING_RIGHT) { pr = v; }
@@ -339,8 +340,10 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
             if let Some(v) = pv.get_prop(Layout::PADDING_PHYS_LEFT) { ex_l = v; }
             if let Some(v) = pv.get_prop(Layout::PADDING_PHYS_RIGHT) { ex_r = v; }
         });
-        if logical && self.is_rtl(store, id) { core::mem::swap(&mut pl, &mut pr); }
-        let bw = if bw.is_finite() && bw > 0.0 { bw } else { 0.0 };
+        let is_rtl = self.is_rtl(store, id);
+        if logical && is_rtl { core::mem::swap(&mut pl, &mut pr); }
+        let bb = self.effective_box_borders(store, id);
+        let [bt, br, bbot, bl] = BoxBorders::resolve_layout_widths(bw, bs, bb.as_ref(), is_rtl);
         let (cq_w, cq_h) = self.responsive.committed_cq_basis(id);
         let res = |len: Length| len.resolve_with_container(box_w, cq_w, cq_h).unwrap_or(0.0).max(0.0);
         let add_phys = |len: Length, ex: f32| match (ex.is_finite() && ex > 0.0, len.is_points(), len.is_auto()) {
@@ -348,7 +351,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
             (true, false, true) => Length::points(ex),
             _ => len,
         };
-        (res(add_phys(pl, ex_l)) + bw, res(pt) + bw, res(add_phys(pr, ex_r)) + bw, res(pb) + bw)
+        (res(add_phys(pl, ex_l)) + bl, res(pt) + bt, res(add_phys(pr, ex_r)) + br, res(pb) + bbot)
     }
 
     /// Returns `(allow_x, allow_y)` permitted scroll axes for `id` after applying cascaded patches.

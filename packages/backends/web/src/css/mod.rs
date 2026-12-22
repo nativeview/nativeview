@@ -10,6 +10,7 @@ use nativeview_tables::tables::{
 };
 use nativeview_store::{Length, NodeId, NodeStore};
 
+pub(crate) mod borders;
 pub mod box_shape;
 pub mod filter;
 pub(crate) mod class_tokens;

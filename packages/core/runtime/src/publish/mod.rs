@@ -81,6 +81,7 @@ impl SurfaceState {
         self.committed_store = 0;
         self.invalidate_published_view();
         self.override_buffers.reset_cache();
+        self.override_resources.clear_all_cascade();
         self.top_layer_shadow.reset();
         self.hit_overrides_fingerprint = 0;
         self.hit_overrides_epoch = self.hit_overrides_epoch.wrapping_add(1).max(1);
@@ -410,6 +411,7 @@ impl SurfaceState {
             scene,
             changes,
             &self.publish_overrides,
+            &mut self.override_resources,
             &mut self.published_tables,
             &mut self.delta,
         );

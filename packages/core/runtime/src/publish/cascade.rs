@@ -7,17 +7,19 @@
 use nativeview_abi::NodeId;
 use nativeview_engine::{
     NodePublishOverride, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS,
-    OVERRIDE_OPACITY, OVERRIDE_PERSPECTIVE, OVERRIDE_RESOURCES, OVERRIDE_ROTATE_DEG,
-    OVERRIDE_ROTATE_X, OVERRIDE_ROTATE_Y, OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y, OVERRIDE_SKEW_X,
-    OVERRIDE_SKEW_Y, OVERRIDE_TRANSFORM,
+    OVERRIDE_OPACITY, OVERRIDE_PERSPECTIVE, OVERRIDE_RESOURCES, OVERRIDE_RES_BORDER_SHAPE,
+    OVERRIDE_RES_BOX_BORDERS, OVERRIDE_ROTATE_DEG, OVERRIDE_ROTATE_X, OVERRIDE_ROTATE_Y,
+    OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y, OVERRIDE_SKEW_X, OVERRIDE_SKEW_Y, OVERRIDE_TRANSFORM,
     OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y, OVERRIDE_TRANSLATE_Z,
 };
 use nativeview_layout::{DynLayoutEngine, LaidOutScene, StyleCascade};
-use nativeview_store::{prop_written, NodeStore, NvTable, Rgba};
+use nativeview_store::{prop_written, FlatResource, NodeStore, NvTable, Rgba};
 use nativeview_tables::interaction::style_rules_of;
 use nativeview_tables::rules::RuleSummaryMask;
-use nativeview_tables::tables::{Transform, Typography, Visual};
+use nativeview_tables::shape::BoxShapeRes;
+use nativeview_tables::tables::{BoxBorders, CornerShapeKind, Transform, Typography, Visual};
 
+use super::override_resources::OverrideResources;
 use super::shadow::{patch_row_prop, EpochStamp};
 
 pub(super) const MASK_VISUAL: u8 = 1 << 0;
@@ -30,8 +32,34 @@ const PUBLISH_SUMMARY_MASK: RuleSummaryMask = RuleSummaryMask::from_bits_truncat
         | RuleSummaryMask::AFFECTS_TYPOGRAPHY.bits(),
 );
 
+/// Returns `true` when `id`'s base `Visual` row requires publish-time resource synthesis
+/// (non-default `corner_shape`, RTL logical corners, or semantic-slot `BoxBorders`).
+#[inline]
+pub(super) fn visual_needs_base_synthesis(
+    store: &NodeStore,
+    has_tokens: bool,
+    id: NodeId,
+) -> bool {
+    let Some(v) = store.try_row::<Visual>(id) else {
+        return false;
+    };
+    if v.corner_shape() != CornerShapeKind::Round || v.corners_logical() {
+        return true;
+    }
+    if has_tokens
+        && !v.box_borders().is_none()
+        && store
+            .resource::<BoxBorders>(v.box_borders())
+            .is_some_and(|b| b.has_semantic_slots())
+    {
+        return true;
+    }
+    false
+}
+
 /// Computes the `{MASK_VISUAL, MASK_TRANSFORM, MASK_TYPOGRAPHY}` override bitmask for one live
-/// node across store-native semantic color bindings and `StyleCascade`. Zero allocations.
+/// node across store-native semantic color bindings, base `Visual` synthesis, parent `divide-*`,
+/// and `StyleCascade`. Zero allocations.
 #[inline]
 pub(super) fn node_cascade_mask(
     store: &NodeStore,
@@ -40,6 +68,9 @@ pub(super) fn node_cascade_mask(
     id: NodeId,
 ) -> u8 {
     let mut mask = 0u8;
+    if visual_needs_base_synthesis(store, has_tokens, id) {
+        mask |= MASK_VISUAL;
+    }
     if has_tokens
         && let Some(bindings) = store.semantic_color_bindings(id)
         && let Some(palette) = store.resolve_node_palette(id)
@@ -54,7 +85,13 @@ pub(super) fn node_cascade_mask(
             mask |= MASK_TYPOGRAPHY;
         }
     }
-    if style_rules_of(store, id).is_some_and(|r| r.has_any(PUBLISH_SUMMARY_MASK)) {
+    let has_own = style_rules_of(store, id).is_some_and(|r| r.has_any(PUBLISH_SUMMARY_MASK));
+    let has_parent_divide = store
+        .parent(id)
+        .filter(|&p| p != id)
+        .and_then(|p| style_rules_of(store, p))
+        .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_CHILD_DIVIDE));
+    if has_own || has_parent_divide {
         cascade.visit(store, id, |_, pv| {
             if pv.has_table::<Visual>() {
                 mask |= MASK_VISUAL;
@@ -85,15 +122,13 @@ pub(super) fn collect_cascade_nodes(
 ) -> u8 {
     candidates.clear();
     cascade_nodes.clear();
-    let has_tokens = store.tokens().has_any_palette() && store.tokens().has_bindings();
-    if resp_owners.is_empty() && !has_tokens {
-        return 0;
-    }
+    let has_tokens = store.tokens().has_any_palette();
+    let has_token_bindings = has_tokens && store.tokens().has_bindings();
 
     let cap = store.capacity();
     let cur_epoch = stamp.advance(cap);
 
-    if has_tokens {
+    if has_token_bindings {
         for (id, bindings) in store.tokens().iter_bindings() {
             let idx = id.index();
             if idx >= cap || stamp[idx] == cur_epoch || bindings.is_empty() || !store.is_live(id) {
@@ -106,11 +141,35 @@ pub(super) fn collect_cascade_nodes(
 
     for &id in resp_owners {
         let idx = id.index();
-        if idx >= cap || stamp[idx] == cur_epoch || !store.is_live(id) {
+        if idx >= cap || !store.is_live(id) {
             continue;
         }
-        if style_rules_of(store, id).is_some_and(|r| r.has_any(PUBLISH_SUMMARY_MASK)) {
-            stamp[idx] = cur_epoch;
+        if let Some(rules) = style_rules_of(store, id) {
+            if stamp[idx] != cur_epoch && rules.has_any(PUBLISH_SUMMARY_MASK) {
+                stamp[idx] = cur_epoch;
+                candidates.push(id);
+            }
+            if rules.has_any(RuleSummaryMask::HAS_CHILD_DIVIDE) {
+                for &child in store.children(id) {
+                    let cidx = child.index();
+                    if cidx < cap && stamp[cidx] != cur_epoch && store.is_live(child) {
+                        stamp[cidx] = cur_epoch;
+                        candidates.push(child);
+                    }
+                }
+            }
+        }
+    }
+
+    // Collect any live Visual rows requiring base resource synthesis (`corner_shape != Round`,
+    // `corners_logical`, or `BoxBorders` with semantic slots when a palette is active).
+    for i in 0..cap {
+        if stamp[i] == cur_epoch {
+            continue;
+        }
+        let Some(id) = store.id_at(i) else { continue };
+        if visual_needs_base_synthesis(store, has_tokens, id) {
+            stamp[i] = cur_epoch;
             candidates.push(id);
         }
     }
@@ -132,15 +191,16 @@ pub(super) fn collect_cascade_nodes(
 }
 
 /// Applies all matching `StyleCascade` `Visual` patches in exact `base -> @media -> @container ->
-/// StateRules` order onto `row`. Mirrors `LaidOutScene::effective_background_fill_res`: a solid
-/// `Visual::BACKGROUND` override without an accompanying `Visual::BACKGROUND_FILL` clears any base
-/// gradient resource id.
+/// StateRules` order onto `row`, and synthesizes any dynamically composed `RectShape`
+/// (`Visual::border_shape`) or merged/palette-resolved `BoxBorders` (`Visual::box_borders`) into
+/// `override_resources` with zero warm heap allocations.
 #[inline]
 pub(super) fn apply_cascade_visual_row(
     cascade: StyleCascade<'_, DynLayoutEngine>,
     store: &NodeStore,
     id: NodeId,
     row: &mut [u32],
+    override_resources: &mut OverrideResources,
 ) {
     const VIS_WORDS: usize = Visual::DESC.words();
     let bg_fill_word = Visual::BACKGROUND_FILL.word() as usize;
@@ -159,15 +219,86 @@ pub(super) fn apply_cascade_visual_row(
             patch_row_prop(row, Visual::OUTLINE_COLOR, Rgba::from(oc));
         }
     }
+    let mut saw_box_borders_patch = false;
+    let mut saw_border_shorthand_patch = false;
     cascade.visit(store, id, |_, pv| {
         let mut written = [0u32; VIS_WORDS];
-        if pv.apply_table_with_mask_and_palette::<Visual>(palette, row, &mut written)
-            && pv.get_res_id(Visual::BACKGROUND_FILL).is_none()
-            && prop_written(&written, Visual::BACKGROUND)
-        {
-            row[bg_fill_word] = 0;
+        if pv.apply_table_with_mask_and_palette::<Visual>(palette, row, &mut written) {
+            if pv.get_res_id(Visual::BACKGROUND_FILL).is_none()
+                && prop_written(&written, Visual::BACKGROUND)
+            {
+                row[bg_fill_word] = 0;
+            }
+            if pv.get_res_id(Visual::BOX_BORDERS).is_some() {
+                saw_box_borders_patch = true;
+            }
+            if prop_written(&written, Visual::BORDER_WIDTH)
+                || prop_written(&written, Visual::BORDER_COLOR)
+                || prop_written(&written, Visual::BORDER_STYLE)
+            {
+                saw_border_shorthand_patch = true;
+            }
         }
     });
+
+    // Dynamic `RectShape` composition (`corner_shape` + `border_radius` + `corners_logical` + `border_shape`):
+    // publish synthesized `nv.res.box_shape` into `Visual::border_shape` so all 9 native hosts get
+    // composable corner shapes and RTL logical corners with zero extra host code.
+    if let Some(rect) = cascade.effective_composed_rect_shape(store, id) {
+        let words = rect.to_words();
+        if words.len > 0 {
+            let rid = override_resources.publish_cascade(
+                id,
+                OVERRIDE_RES_BORDER_SHAPE,
+                BoxShapeRes::KIND,
+                words.as_slice(),
+            );
+            if !rid.is_none() {
+                row[Visual::BORDER_SHAPE.word() as usize] = rid.0;
+            }
+        } else {
+            override_resources.remove_cascade(id, OVERRIDE_RES_BORDER_SHAPE);
+        }
+    } else {
+        override_resources.remove_cascade(id, OVERRIDE_RES_BORDER_SHAPE);
+    }
+
+    // Dynamic `BoxBorders` merge + palette resolution: publish concrete RGBA `nv.res.box_borders`
+    // whenever `BoxBorders` was merged across rules/parent-divide or resolved against a palette.
+    let base_bb_id = store.try_row::<Visual>(id).map_or(nativeview_store::ResourceId::NONE, |v| v.box_borders());
+    let base_has_sem = palette.is_some()
+        && !base_bb_id.is_none()
+        && store
+            .resource::<BoxBorders>(base_bb_id)
+            .is_some_and(|b| b.has_semantic_slots());
+    let needs_bb_synth = saw_box_borders_patch || (saw_border_shorthand_patch && !base_bb_id.is_none()) || base_has_sem;
+    if needs_bb_synth {
+        if let Some(mut bb) = cascade.effective_box_borders(store, id) {
+            if let Some(colors) = palette {
+                bb.resolve_palette(colors, true);
+            }
+            let (buf, len) = bb.to_words_buf();
+            if len > 0 {
+                let rid = override_resources.publish_cascade(
+                    id,
+                    OVERRIDE_RES_BOX_BORDERS,
+                    BoxBorders::KIND,
+                    &buf[..len],
+                );
+                if !rid.is_none() {
+                    row[Visual::BOX_BORDERS.word() as usize] = rid.0;
+                }
+            } else {
+                row[Visual::BOX_BORDERS.word() as usize] = 0;
+                override_resources.remove_cascade(id, OVERRIDE_RES_BOX_BORDERS);
+            }
+        } else {
+            row[Visual::BOX_BORDERS.word() as usize] = 0;
+            override_resources.remove_cascade(id, OVERRIDE_RES_BOX_BORDERS);
+        }
+    } else {
+        override_resources.remove_cascade(id, OVERRIDE_RES_BOX_BORDERS);
+    }
 }
 
 /// Applies all matching `StyleCascade` `Transform` patches in exact cascade order onto `row`.
@@ -221,9 +352,14 @@ pub(super) fn patch_visual_motion(row: &mut [u32], entry: &NodePublishOverride) 
         patch_row_prop(row, Visual::OPACITY, entry.opacity.clamp(0.0, 1.0));
     }
     if (entry.mask & OVERRIDE_RESOURCES) != 0 {
-        for (field, id) in [Visual::BORDER_SHAPE.word(), Visual::FILTER.word(), Visual::BACKDROP_FILTER.word()]
-            .into_iter()
-            .zip(entry.resources)
+        for (field, id) in [
+            Visual::BORDER_SHAPE.word(),
+            Visual::FILTER.word(),
+            Visual::BACKDROP_FILTER.word(),
+            Visual::BOX_BORDERS.word(),
+        ]
+        .into_iter()
+        .zip(entry.resources)
         {
             if !id.is_none() {
                 row[field as usize] = id.0;

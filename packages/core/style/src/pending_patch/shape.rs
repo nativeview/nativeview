@@ -3,9 +3,9 @@
 //! `hover:rounded-2xl` updates a base `corner-scoop` shape instead of being shadowed by it.
 
 use nativeview_engine::shape::{BoxShapeExt, Callout, Cutout, EdgeNotch};
-use nativeview_tables::shape::{BoxShape, Corner, CornerKind, CornerSpec, DimCoord};
+use nativeview_tables::shape::{BoxShape, Corner, CornerKind, CornerSpec, DimCoord, RectShape};
 use nativeview_tables::filter::FilterList;
-use nativeview_tables::tables::{CornerCurve, Side, Visual};
+use nativeview_tables::tables::{CornerCurve, CornerShapeKind, Side, Visual};
 
 use super::PendingStylePatch;
 use crate::paint::{corner_kind_for_curve, set_shape_corner_kind, set_shape_corner_radius};
@@ -15,6 +15,7 @@ use crate::paint::{corner_kind_for_curve, set_shape_corner_kind, set_shape_corne
 pub(crate) enum ShapeEdit {
     CornerShape(CornerKind),
     CornerRadius(Corner, f32),
+    SideRadius(u8, f32),
     CornerKind(Corner, CornerKind),
     Cutout(Corner, Cutout),
     EdgeNotch(Side, EdgeNotch),
@@ -22,10 +23,22 @@ pub(crate) enum ShapeEdit {
 }
 
 impl ShapeEdit {
-    fn apply(self, shape: BoxShape) -> BoxShape {
+    fn apply(self, mut shape: BoxShape) -> BoxShape {
         match self {
             Self::CornerShape(kind) => shape.corner_shape(kind),
             Self::CornerRadius(corner, r) => set_shape_corner_radius(shape, corner, r),
+            Self::SideRadius(mask, r) => {
+                if let BoxShape::Rect { ref mut corners } | BoxShape::Inset { ref mut corners, .. } =
+                    shape
+                {
+                    for i in 0..4 {
+                        if (mask & (1u8 << i)) != 0 {
+                            corners[i].radius = DimCoord::px(r.max(0.0));
+                        }
+                    }
+                }
+                shape
+            }
             Self::CornerKind(corner, kind) => set_shape_corner_kind(shape, corner, kind),
             Self::Cutout(corner, cutout) => shape.cutout(corner, cutout),
             Self::EdgeNotch(side, notch) => shape.edge_notch(side, notch),
@@ -42,17 +55,25 @@ pub(crate) struct RuleBase<'a> {
     pub(crate) shape: Option<&'a BoxShape>,
     pub(crate) radius: f32,
     pub(crate) curve: CornerCurve,
+    pub(crate) corner_shape: CornerShapeKind,
     pub(crate) filter: Option<&'a FilterList>,
     pub(crate) backdrop_filter: Option<&'a FilterList>,
     pub(crate) extensions: &'a crate::ext::StyleExtensions,
 }
 
 impl RuleBase<'_> {
-    /// Owned base shape: the explicit shape, else a uniform rect of `radius` / `curve`.
+    /// Owned base shape: the explicit shape, else a uniform rect of `radius` / `corner_shape` / `curve`.
     pub(crate) fn to_shape(self) -> BoxShape {
         match self.shape {
             Some(s) if !s.is_none() => s.clone(),
-            _ => BoxShape::Rect { corners: [CornerSpec::new(self.radius, corner_kind_for_curve(self.curve)); 4] },
+            _ => {
+                let kind = if self.corner_shape != CornerShapeKind::Round {
+                    self.corner_shape.to_corner_kind()
+                } else {
+                    corner_kind_for_curve(self.curve)
+                };
+                BoxShape::Rect { corners: [CornerSpec::new(self.radius, kind); 4] }
+            }
         }
     }
 
@@ -82,11 +103,36 @@ impl PendingStylePatch {
                 || self.patch.get_prop(Visual::CORNER_CURVE).is_some())
     }
 
-    /// The `border_shape` this rule stages on a node styled by `base`: the explicit staged shape,
-    /// else the base shape with this patch's radius, curve and corner edits applied. `None` when
-    /// the rule leaves the base shape untouched.
+    /// The effective `border_shape` produced when this rule is active on top of `base`, composing
+    /// scalar `Visual::corner_shape`, `border_radius`, `corner_curve`, and any explicit or
+    /// per-corner `BoxShape`. Returns `None` when plain scalar `border_radius` + `Round` suffices.
     pub fn resolved_border_shape(&self, base: &crate::TypedStyle) -> Option<BoxShape> {
-        self.resolve_border_shape(base.rule_base())
+        let rb = base.rule_base();
+        let explicit = self.resolve_border_shape(rb);
+        let radius = self.patch.get_prop(Visual::BORDER_RADIUS).unwrap_or(rb.radius);
+        let curve = self.patch.get_prop(Visual::CORNER_CURVE).unwrap_or(rb.curve);
+        let corner_shape = self.patch.get_prop(Visual::CORNER_SHAPE).unwrap_or(rb.corner_shape);
+        let shape_ref = explicit.as_ref().or(rb.shape);
+        if let Some(shape) = shape_ref {
+            if let Some(mut rect) = RectShape::of(shape) {
+                if corner_shape == CornerShapeKind::Square {
+                    for c in &mut rect.corners {
+                        c.radius = DimCoord::ZERO;
+                        c.kind = CornerKind::Round;
+                    }
+                    return Some(rect.to_box_shape());
+                } else if corner_shape != CornerShapeKind::Round {
+                    let k = corner_shape.to_corner_kind();
+                    for c in &mut rect.corners {
+                        c.kind = k;
+                    }
+                    return Some(rect.to_box_shape());
+                }
+            }
+            return explicit;
+        }
+        RectShape::resolve_composed(radius, corner_shape, curve, false, false, None)
+            .map(RectShape::to_box_shape)
     }
 
     pub(crate) fn resolve_border_shape(&self, base: RuleBase<'_>) -> Option<BoxShape> {
@@ -99,7 +145,15 @@ impl PendingStylePatch {
         if self.shape_edits.is_empty() && !rect_override {
             return None;
         }
-        let mut shape = base.to_shape();
+        let has_radius_only_edits = self
+            .shape_edits
+            .iter()
+            .all(|e| matches!(e, ShapeEdit::CornerRadius(..) | ShapeEdit::SideRadius(..)));
+        let mut shape = if has_radius_only_edits && base.shape.is_none() {
+            BoxShape::Rect { corners: [CornerSpec::new(base.radius, CornerKind::Round); 4] }
+        } else {
+            base.to_shape()
+        };
         if let BoxShape::Rect { ref mut corners } = shape {
             for c in corners.iter_mut() {
                 if let Some(r) = radius { c.radius = DimCoord::px(r.max(0.0)); }

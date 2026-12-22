@@ -113,6 +113,9 @@ pub fn resolve_border_shape<L: StoreLayoutEngine, H: CompositorFrameHooks>(
     if let Some(shape) = frame_hooks.resolve_border_shape(id) {
         return Some(shape.to_box_shape());
     }
+    if let Some(rect) = layout_scene.style_cascade().effective_composed_rect_shape(store, id) {
+        return Some(rect.to_box_shape());
+    }
     layout_scene
         .effective_border_shape_res(store, id)
         .and_then(|rid| store.resource::<BoxShapeRes>(rid))

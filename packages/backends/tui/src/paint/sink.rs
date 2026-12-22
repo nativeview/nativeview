@@ -245,7 +245,11 @@ impl<'a> CellReplaySink<'a> {
         stroke_width: f32,
         color: ColorRgba,
         is_outline: bool,
+        border_style: nativeview_tables::tables::BorderStyle,
     ) {
+        if border_style == nativeview_tables::tables::BorderStyle::None {
+            return;
+        }
         let effective = apply_opacity(color, self.effective_opacity);
         if effective.a == 0 {
             return;
@@ -280,7 +284,7 @@ impl<'a> CellReplaySink<'a> {
         } else {
             self.metrics.snap_rect_signed(rect)
         };
-        let glyphs = BorderGlyphs::for_style(radius, stroke_width, is_outline);
+        let glyphs = BorderGlyphs::for_border_style(radius, stroke_width, is_outline, border_style);
         let attrs = if is_outline {
             CellAttrs::BOLD
         } else {
@@ -461,51 +465,38 @@ impl ReplaySink for CellReplaySink<'_> {
                 }
             }
             LocalPaintOp::StrokeRoundedRect {
-                local_rect,
-                radius,
-                width: stroke_w,
-                color,
-                ..
+                local_rect, radius, width: stroke_w, color, border_style, ..
             } => {
-                // Borders always match the node's `(0, 0, width, height)` box; outlines (both
-                // outset `outline_offset >= 0` and inset `outline_offset < 0`) differ from it.
                 let is_outline = local_rect.x.abs() > 0.05
                     || local_rect.y.abs() > 0.05
                     || (local_rect.width - width).abs() > 0.05
                     || (local_rect.height - height).abs() > 0.05;
                 let world = self.world_rect(local_rect, wx, wy);
-                let node_world = self.world_rect(
-                    LayoutRect {
-                        x: 0.0,
-                        y: 0.0,
-                        width,
-                        height,
-                    },
-                    wx,
-                    wy,
-                );
-                self.stroke_world_rect(world, node_world, radius, stroke_w, color, is_outline);
+                let node_world = self.world_rect(LayoutRect { x: 0.0, y: 0.0, width, height }, wx, wy);
+                self.stroke_world_rect(world, node_world, radius, stroke_w, color, is_outline, border_style);
             }
-            LocalPaintOp::StrokeShape {
-                local_rect,
-                width: stroke_w,
-                inset_px,
-                color,
-                ..
-            } => {
-                let is_outline = inset_px.abs() > 0.05;
+            LocalPaintOp::StrokeShape { local_rect, width: stroke_w, inset_px, color, border_style, .. } => {
                 let world = self.world_rect(local_rect, wx, wy);
-                let node_world = self.world_rect(
-                    LayoutRect {
-                        x: 0.0,
-                        y: 0.0,
-                        width,
-                        height,
-                    },
-                    wx,
-                    wy,
-                );
-                self.stroke_world_rect(world, node_world, 0.0, stroke_w, color, is_outline);
+                let node_world = self.world_rect(LayoutRect { x: 0.0, y: 0.0, width, height }, wx, wy);
+                self.stroke_world_rect(world, node_world, 0.0, stroke_w, color, inset_px.abs() > 0.05, border_style);
+            }
+            LocalPaintOp::StrokeBoxBorders { local_rect, radius, borders_idx, .. } => {
+                if let Some(b) = scene.arenas().box_borders(borders_idx) {
+                    let (x0, y0, x1, y1) = self.metrics.snap_rect_signed(self.world_rect(local_rect, wx, wy));
+                    super::border::stroke_per_side_box_border(
+                        self.grid, x0, y0, x1, y1, self.active_clip(), radius, b, self.effective_opacity,
+                    );
+                }
+            }
+            LocalPaintOp::DrawFocusRing { local_rect, radius, borders_idx, .. } => {
+                if let Some(b) = scene.arenas().box_borders(borders_idx)
+                    && let Some(ring) = b.ring
+                {
+                    let nw = self.world_rect(local_rect, wx, wy);
+                    let ext = if ring.inset { 0.0 } else { ring.offset_width.max(0.0) + ring.width };
+                    let rw = LayoutRect { x: nw.x - ext, y: nw.y - ext, width: nw.width + 2.0 * ext, height: nw.height + 2.0 * ext };
+                    self.stroke_world_rect(rw, nw, radius, ring.width, ColorRgba::from(ring.color), !ring.inset, nativeview_tables::tables::BorderStyle::Solid);
+                }
             }
             LocalPaintOp::FillSnappedRect {
                 local_rect, color, ..

@@ -14,13 +14,13 @@ use crate::interaction::CursorKind;
 use crate::layout_ext::{sanitize, GridTrackPlacement, LayoutDirection, PositionMode};
 use crate::style_layers::dim_to_length;
 use crate::tables::{
-    AlignSelf, BackfaceVisibility, ColorSchemeHint, ContainerType, CornerCurve, Direction,
-    Display, FlexWrap, FontStyle, GridItem, GridLayout, Interaction, Isolation,
-    Layout, ListStylePosition, ListStyleType, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
-    HitOutset, PointerCaptureMode, PointerEvents, Scroll, ScrollSnapAlign, ScrollSnapAxis,
-    ScrollSnapStop, ScrollSnapStrictness, TextAlign, TextDecoration, TextDecorationStyle,
-    TextOverflow, TextTransform, TouchAction, Transform, TransformStyle, Typography, UserSelect,
-    VerticalAlign, Visibility, Visual, WhiteSpace,
+    AlignSelf, BackfaceVisibility, BorderStyle, ColorSchemeHint, ContainerType, CornerCurve,
+    CornerShapeKind, Direction, Display, FlexWrap, FontStyle, GridItem, GridLayout, Interaction,
+    Isolation, Layout, ListStylePosition, ListStyleType, Overflow, OverflowAnchor, OverflowWrap,
+    OverscrollBehavior, HitOutset, PointerCaptureMode, PointerEvents, Scroll, ScrollSnapAlign,
+    ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, TextAlign, TextDecoration,
+    TextDecorationStyle, TextOverflow, TextTransform, TouchAction, Transform, TransformStyle,
+    Typography, UserSelect, VerticalAlign, Visibility, Visual, WhiteSpace,
 };
 use crate::transform::Transform2D;
 
@@ -254,6 +254,14 @@ pub trait StylePatchExt: Sized {
         text_overflow(mode: TextOverflow) => Typography::TEXT_OVERFLOW, mode;
         /// Sets `Typography::user_select`.
         user_select(mode: UserSelect) => Typography::USER_SELECT, mode;
+        /// Sets `Visual::border_style` (`Solid`, `Dashed`, `Dotted`, `Double`, `None`).
+        border_style(style: BorderStyle) => Visual::BORDER_STYLE, style;
+        /// Sets `Visual::outline_style` (`Solid`, `Dashed`, `Dotted`, `Double`, `None`).
+        outline_style(style: BorderStyle) => Visual::OUTLINE_STYLE, style;
+        /// Sets `Visual::corner_shape` (`Round`, `Squircle`, `Bevel`, `Scoop`, `Notch`, `Square`).
+        corner_shape_kind(kind: CornerShapeKind) => Visual::CORNER_SHAPE, kind;
+        /// Sets `Visual::corners_logical` (`true` => `[SS, SE, EE, ES]` mirror in RTL).
+        corners_logical(logical: bool) => Visual::CORNERS_LOGICAL, logical;
         /// Sets `Typography::vertical_align`.
         vertical_align(align: VerticalAlign) => Typography::VERTICAL_ALIGN, align;
         /// Sets `Interaction::cursor`.
@@ -303,6 +311,8 @@ pub trait StylePatchExt: Sized {
         clip_path_id => Visual::CLIP_PATH;
         /// Sets `Visual::border_shape` to a pre-interned [`crate::BoxShapeRes`] [`ResourceId`].
         border_shape_id => Visual::BORDER_SHAPE;
+        /// Sets `Visual::box_borders` to a pre-interned [`crate::BoxBorders`] [`ResourceId`].
+        box_borders_id => Visual::BOX_BORDERS;
         /// Sets `Typography::font_family` to a pre-interned [`nativeview_store::TextRes`] [`ResourceId`].
         font_family_id => Typography::FONT_FAMILY;
         /// Sets `Typography::font_variations` to a pre-interned [`crate::FontVariations`] [`ResourceId`].
@@ -415,14 +425,6 @@ pub trait StylePatchExt: Sized {
         background(c: ColorRgba) => bg(c);
         /// Alias for [`Self::color`].
         text_color(c: ColorRgba) => color(c);
-        /// Sets a layout-neutral focus ring (`outline-width` + `outline-color`).
-        ring(width: f32, color: ColorRgba) => outline(width, color);
-        /// Sets focus-ring width (`outline-width`) in logical points.
-        ring_width(width: f32) => outline_width(width);
-        /// Sets focus-ring color (`outline-color`).
-        ring_color(color: ColorRgba) => outline_color(color);
-        /// Sets focus-ring offset (`outline-offset`) in logical points.
-        ring_offset(px: f32) => outline_offset(px);
         /// Alias for [`Self::radius`].
         border_radius(r: f32) => radius(r);
         /// Alias for [`Self::corner_curve`] (`border-curve: continuous`).
@@ -463,9 +465,6 @@ pub trait StylePatchExt: Sized {
     /// Grows the pointer hit area by `px` logical px on every side ([`HitOutset::all`]).
     #[inline]
     fn hit_outset(self, px: f32) -> Self { self.hit_outset_edges(HitOutset::all(px)) }
-    /// Explicitly removes any focus ring (`outline: 0 transparent; outline-offset: 0`).
-    #[inline]
-    fn ring_none(self) -> Self { self.outline(0.0, ColorRgba::TRANSPARENT).outline_offset(0.0) }
     /// Sets `Visual::color_scheme` (`Auto`, `Light`, or `Dark`) for native controls & scrollbars.
     #[inline]
     fn color_scheme(mut self, scheme: impl Into<ColorSchemeHint>) -> Self {

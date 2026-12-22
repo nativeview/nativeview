@@ -53,6 +53,10 @@ pub fn visual_snapshot_of(store: &NodeStore, id: NodeId) -> VisualSnapshot {
         snap.border_width = v.border_width();
         snap.border_radius = v.border_radius();
         snap.corner_curve = v.corner_curve();
+        snap.corner_shape = v.corner_shape();
+        snap.border_style = v.border_style();
+        snap.outline_style = v.outline_style();
+        snap.corners_logical = v.corners_logical();
         snap.color_scheme = v.color_scheme();
         snap.outline_color = ColorRgba::from(v.outline_color());
         snap.outline_width = v.outline_width();

@@ -22,6 +22,8 @@ mod inline_paragraph;
 mod interaction_aria_overlay;
 mod keys;
 #[cfg(feature = "ssr")]
+mod s7_borders_corners;
+#[cfg(feature = "ssr")]
 mod s8_visual_text;
 #[cfg(feature = "ssr")]
 mod slot_dispatch_zero_alloc;

@@ -7,10 +7,10 @@ use nativeview_abi::define_bitflags;
 use nativeview_store::{Length, NodeId, NodeStore, NvTable, ResourceId, Word};
 use nativeview_tables::tables::{
     AlignContent as NvAlignContent, AlignItems as NvAlignItems, AlignSelf as NvAlignSelf,
-    BoxSizing as NvBoxSizing, CalcExprView, CalcTable, ContainerType, Display as NvDisplay,
-    FlexDirection as NvFlexDirection, FlexWrap as NvFlexWrap, GridLine as NvGridLine,
-    JustifyContent as NvJustifyContent, Layout as NvLayout, Overflow as NvOverflow,
-    Position as NvPosition, Scroll, Visual,
+    BoxBorders, BoxSizing as NvBoxSizing, CalcExprView, CalcTable, ContainerType,
+    Display as NvDisplay, FlexDirection as NvFlexDirection, FlexWrap as NvFlexWrap,
+    GridLine as NvGridLine, JustifyContent as NvJustifyContent, Layout as NvLayout,
+    Overflow as NvOverflow, Position as NvPosition, Scroll, Visual,
 };
 
 use taffy::geometry::{Line, Point, Rect, Size};
@@ -126,10 +126,29 @@ impl<'a> StyleView<'a> {
     }
 
     #[inline(always)]
-    fn effective_border_width(&self) -> f32 {
+    fn effective_border_widths(&self) -> [f32; 4] {
         match self.responsive() {
-            Some(r) => r.border_width,
-            None => self.store.row::<Visual>(self.id).border_width(),
+            Some(r) => BoxBorders::resolve_layout_widths(
+                r.border_width,
+                r.border_style,
+                r.box_borders.as_ref(),
+                self.rtl(),
+            ),
+            None => {
+                let v = self.store.row::<Visual>(self.id);
+                let bb_id = v.box_borders();
+                if bb_id.is_none() {
+                    BoxBorders::resolve_layout_widths(v.border_width(), v.border_style(), None, self.rtl())
+                } else {
+                    let bb = self.store.resource::<BoxBorders>(bb_id).map(|b| b.to_owned());
+                    BoxBorders::resolve_layout_widths(
+                        v.border_width(),
+                        v.border_style(),
+                        bb.as_ref(),
+                        self.rtl(),
+                    )
+                }
+            }
         }
     }
 
@@ -429,11 +448,16 @@ impl CoreStyle for StyleView<'_> {
 
     #[inline]
     fn border(&self) -> Rect<LengthPercentage> {
-        let bw = self.effective_border_width();
-        if bw > 0.0 && bw.is_finite() {
-            Rect::length(bw)
-        } else {
+        let [top, right, bottom, left] = self.effective_border_widths();
+        if top == 0.0 && right == 0.0 && bottom == 0.0 && left == 0.0 {
             Rect::zero()
+        } else {
+            Rect {
+                top: LengthPercentage::length(top),
+                right: LengthPercentage::length(right),
+                bottom: LengthPercentage::length(bottom),
+                left: LengthPercentage::length(left),
+            }
         }
     }
 }

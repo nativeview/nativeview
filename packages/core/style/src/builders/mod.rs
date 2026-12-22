@@ -5,6 +5,7 @@
 //! during builder chaining (`.on_hover_with(...).on_active_with(...)`), and zero-alloc `Arc::clone`
 //! on reactive toggles.
 
+pub(crate) mod borders;
 mod state;
 
 use std::borrow::Cow;
@@ -13,12 +14,11 @@ use std::sync::Arc;
 use nativeview_abi::ColorRgba;
 use nativeview_store::{Length, SemanticColorSlot};
 use nativeview_tables::container::ContainerQuery;
-use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
     BoxShadow, FontStyle, Isolation, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
-    PointerCaptureMode, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop,
-    ScrollSnapStrictness, TextAlign, TextDecoration, TextTransform, TouchAction,
+    ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop,
+    ScrollSnapStrictness, TextAlign, TextDecoration, TextTransform,
     UserSelect, Visibility, WhiteSpace,
 };
 
@@ -74,6 +74,12 @@ impl TypedStyle {
         self.style_mask |= S_BORDER_WIDTH | S_BORDER_COLOR;
         self.semantic_colors.border_color = SemanticColorSlot::NONE;
         self.clear_extension_color_channels(STYLE_COLOR_BORDER);
+        if self.extra.as_deref().is_some_and(|e| e.box_borders.is_some())
+            && let Some(ref mut bb) = self.extra_mut().box_borders
+        {
+            bb.clear_side_widths();
+            bb.clear_side_colors();
+        }
         self
     }
 
@@ -82,6 +88,11 @@ impl TypedStyle {
     pub fn border_width(mut self, width: f32) -> Self {
         self.style.border_width = Self::sanitize(width).max(0.0);
         self.style_mask |= S_BORDER_WIDTH;
+        if self.extra.as_deref().is_some_and(|e| e.box_borders.is_some())
+            && let Some(ref mut bb) = self.extra_mut().box_borders
+        {
+            bb.clear_side_widths();
+        }
         self
     }
 
@@ -92,6 +103,11 @@ impl TypedStyle {
         self.style_mask |= S_BORDER_COLOR;
         self.semantic_colors.border_color = SemanticColorSlot::NONE;
         self.clear_extension_color_channels(STYLE_COLOR_BORDER);
+        if self.extra.as_deref().is_some_and(|e| e.box_borders.is_some())
+            && let Some(ref mut bb) = self.extra_mut().box_borders
+        {
+            bb.clear_side_colors();
+        }
         self
     }
 
@@ -603,34 +619,6 @@ impl TypedStyle {
     #[inline]
     pub fn on_expanded(self, patch: impl Into<PendingStylePatch>) -> Self {
         self.at(MediaQuery::expanded(), patch)
-    }
-
-    // --- Interactive pseudo-state rules & typed pointer cursor ---
-
-    /// Sets the pointer `cursor` shape.
-    #[inline]
-    pub fn cursor(mut self, cursor: CursorKind) -> Self {
-        self.cursor = Some(cursor);
-        self
-    }
-
-    /// Sets the automatic pointer-capture mode.
-    pub fn capture_mode(mut self, mode: PointerCaptureMode) -> Self {
-        self.extra_mut().capture_mode = Some(mode);
-        self
-    }
-
-    /// Shorthand for `capture_mode(PointerCaptureMode::OnPrimaryDown)`.
-    #[inline]
-    pub fn capture_on_primary_down(self) -> Self {
-        self.capture_mode(PointerCaptureMode::OnPrimaryDown)
-    }
-
-    /// CSS `touch-action`: the touch / pen gestures the core may take over from a contact that
-    /// starts here (`TouchAction::NONE`: the app handles them all).
-    pub fn touch_action(mut self, action: TouchAction) -> Self {
-        self.extra_mut().touch_action = Some(action);
-        self
     }
 }
 

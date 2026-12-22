@@ -101,6 +101,8 @@ pub const OVERRIDE_SCROLL_SNAP_ALIGN: u64 = 1 << 39;
 pub const OVERRIDE_SCROLL_SNAP_STOP: u64 = 1 << 40;
 /// Standalone modifier override bit for `Scroll::axes` (set by `ScrollProps::axes`).
 pub const OVERRIDE_SCROLL_AXES: u64 = 1 << 41;
+/// Standalone modifier override bit for `Visual::box_borders`.
+pub const OVERRIDE_BOX_BORDERS: u64 = 1 << 42;
 
 /// Combined override bits for both overflow axes (`X | Y`).
 pub const OVERRIDE_OVERFLOW_BOTH: u64 = OVERRIDE_OVERFLOW_X | OVERRIDE_OVERFLOW_Y;
@@ -113,7 +115,8 @@ pub const OVERRIDE_VISUAL_EXTRA_BITS: u64 = OVERRIDE_OVERFLOW_X
     | OVERRIDE_BOX_SHADOWS
     | OVERRIDE_BACKGROUND_FILL
     | OVERRIDE_CLIP_PATH
-    | OVERRIDE_BORDER_SHAPE;
+    | OVERRIDE_BORDER_SHAPE
+    | OVERRIDE_BOX_BORDERS;
 /// Combined extra override bits affecting the `Typography` table.
 pub const OVERRIDE_TYPO_EXTRA_BITS: u64 = OVERRIDE_FONT_FAMILY
     | OVERRIDE_LINE_HEIGHT
@@ -150,7 +153,7 @@ pub const OVERRIDE_RESPONSIVE_EXTRA_BITS: u64 =
 
 /// Maps `StyleMask` color bits (`S_BG | S_TEXT_COLOR | S_BORDER_COLOR`) to `STYLE_COLOR_*`.
 #[inline]
-pub const fn color_channels_from_style_mask(sm: u16) -> u8 {
+pub const fn color_channels_from_style_mask(sm: u32) -> u8 {
     let mut ch = 0u8;
     if sm & S_BG != 0 {
         ch |= STYLE_COLOR_BG;
@@ -166,8 +169,8 @@ pub const fn color_channels_from_style_mask(sm: u16) -> u8 {
 
 /// Maps `STYLE_COLOR_*` channel bits to `StyleMask` color bits (`S_BG | S_TEXT_COLOR | S_BORDER_COLOR`).
 #[inline]
-pub const fn style_mask_from_color_channels(channels: u8) -> u16 {
-    let mut sm = 0u16;
+pub const fn style_mask_from_color_channels(channels: u8) -> u32 {
+    let mut sm = 0u32;
     if channels & STYLE_COLOR_BG != 0 {
         sm |= S_BG;
     }
@@ -228,7 +231,7 @@ impl StyleOverrideMask {
 
     /// Effective `StyleMask` override bits, including any color channel marked via `color_channels`.
     #[inline]
-    pub const fn effective_style_bits(&self) -> u16 {
+    pub const fn effective_style_bits(&self) -> u32 {
         self.style.bits() | style_mask_from_color_channels(self.color_channels)
     }
 
@@ -294,7 +297,7 @@ impl StyleOverrideMask {
 
     /// Marks core `S_*` style bits (and matching color channels) as overridden.
     #[inline]
-    pub fn mark_style(&mut self, bits: u16) -> &mut Self {
+    pub fn mark_style(&mut self, bits: u32) -> &mut Self {
         self.style |= bits;
         self.color_channels |= color_channels_from_style_mask(bits);
         self
@@ -361,6 +364,12 @@ impl StyleOverrideMask {
     #[inline]
     pub fn mark_border_shape(&mut self) -> &mut Self {
         self.mark_extra(OVERRIDE_BORDER_SHAPE)
+    }
+
+    /// Marks `box_borders` as overridden.
+    #[inline]
+    pub fn mark_box_borders(&mut self) -> &mut Self {
+        self.mark_extra(OVERRIDE_BOX_BORDERS)
     }
 
     /// Marks `font_variations` as overridden.

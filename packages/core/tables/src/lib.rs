@@ -143,15 +143,15 @@ pub use paint::{
 pub use style_ext::StylePatchExt;
 pub use test_id::{TestIdError, TestIdExt};
 pub use tables::{
-    calc_field, Alignment, CalcEvalEnv, CalcExpr, CalcExprView, CalcOp, CalcTable, CalcTableView,
-    ColorSchemeHint, ContainerType, CornerCurve, Display, FadingEdgeExtents, FlexWrap,
-    GridAutoFlow, Isolation,
+    calc_field, Alignment, BorderStyle, BoxBorders, BoxBordersView, CalcEvalEnv, CalcExpr,
+    CalcExprView, CalcOp, CalcTable, CalcTableView, ColorSchemeHint, ContainerType, CornerCurve,
+    CornerShapeKind, Display, FadingEdgeExtents, FlexWrap, GridAutoFlow, Isolation,
     KeyboardDismissMode, MaintainVisibleContentPosition, OPACITY_OPAQUE_THRESHOLD, Overflow,
     OverflowAnchor, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, OverlayPresentation,
-    HeroTransitionMode, OverscrollBehavior, SharedTransition, SharedTransitionRole,
-    HitOutset, PointerCaptureMode, PointerEvents, Side, TextAlign, TextDecorationStyle,
-    TouchAction, UserSelect,
-    compute_fading_edge_extents, fading_edge_mask_stops, is_translucent_opacity,
+    HeroTransitionMode, OverscrollBehavior, ResolvedBoxBorders, ResolvedRing, ResolvedSideBorder,
+    SharedTransition, SharedTransitionRole, HitOutset, PointerCaptureMode, PointerEvents, Side,
+    TextAlign, TextDecorationStyle, TouchAction, UserSelect, compute_fading_edge_extents,
+    fading_edge_mask_stops, is_translucent_opacity, ring_outset_extent,
 };
 pub use transform::{
     affine_concat, affine_inverse_map_point, affine_map_point, safe_skew_deg, safe_skew_tan,

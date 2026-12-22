@@ -1,41 +1,25 @@
 //! CSS declaration emission for zero-copy table-generic [`RowPatchView`]s.
 
 mod layout;
+mod visual;
 
 use crate::css::{Keyword, WriteCss};
 use nativeview_abi::num::{write_i64, write_u64};
-use nativeview_abi::ColorRgba;
 use nativeview_store::{
     prop_written, GridLine, NodeStore, NvTable, ResourceId, RowPatchView, SemanticColorSlot, Word,
 };
 use nativeview_tables::tables::{
-    BackgroundFillRes, BoxShadows, GridItem, GridLayout, GridTracks,
-    Interaction, Isolation, Layout, Scroll, Transform, Typography, Visual,
+    BackgroundFillRes, BorderStyle, GridItem, GridLayout, GridTracks, Interaction, Layout, Scroll,
+    Transform, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
 
-use crate::css::box_shape::{BORDER_COLOR_VAR, BoxShapeWebTier, classify_box_shape_web, node_border_shape, scalar_squircle};
-use crate::css::tokens::write_semantic_color_var;
-use crate::css::{canonical_f32, write_compact_num};
+use crate::css::borders::{
+    load_box_borders, write_box_borders_sides_css, write_combined_box_shadow_css,
+};
+use crate::css::box_shape::{BoxShapeWebTier, classify_box_shape_web, node_border_shape, scalar_squircle};
 use nativeview_tables::BoxShapeRes;
-
-#[derive(Clone, Copy)]
-enum PatchColor {
-    Concrete(ColorRgba),
-    Semantic(SemanticColorSlot),
-}
-
-impl PatchColor {
-    #[inline]
-    fn write_css(self, out: &mut String) {
-        match self {
-            Self::Concrete(c) => c.write_css(out),
-            Self::Semantic(slot) => {
-                let _ = write_semantic_color_var(slot, out);
-            }
-        }
-    }
-}
+use visual::{emit_border_decls, emit_visual_decls};
 
 fn write_grid_line_css(g: GridLine, out: &mut String) {
     match g {
@@ -111,6 +95,7 @@ struct PatchedTables<'a> {
     backdrop_filter_id: Option<ResourceId>,
     clip_path_id: Option<ResourceId>,
     border_shape_id: Option<ResourceId>,
+    box_borders_id: Option<ResourceId>,
     font_family_id: Option<ResourceId>,
     font_variations_id: Option<ResourceId>,
     font_features_id: Option<ResourceId>,
@@ -126,172 +111,6 @@ struct PatchedTables<'a> {
     border_sem: Option<SemanticColorSlot>,
     outline_sem: Option<SemanticColorSlot>,
     text_sem: Option<SemanticColorSlot>,
-}
-
-/// Emits patched border width/color. While the base's [`BoxShapeWebTier::CustomHybrid`] shape
-/// stays in effect (`var_color`), the rectangular border stays transparent and the color goes to
-/// [`BORDER_COLOR_VAR`], which the native `border-shape` upgrade and the vector overlay read. A
-/// custom shape only the patch stages has neither, so its border is a plain CSS border (painted
-/// along the shape by native `border-shape`, clipped by the fallback `clip-path`).
-fn emit_border_decls(
-    vw: &[Word],
-    vm: &[u32],
-    border_sem: Option<SemanticColorSlot>,
-    var_color: bool,
-    out: &mut String,
-) {
-    let width = prop_written(vm, Visual::BORDER_WIDTH).then(|| canonical_f32(Visual::BORDER_WIDTH.get(vw)).max(0.0));
-    let color = border_sem.map(PatchColor::Semantic).or_else(|| {
-        prop_written(vm, Visual::BORDER_COLOR)
-            .then(|| PatchColor::Concrete(ColorRgba::from(Visual::BORDER_COLOR.get(vw))))
-    });
-    if var_color {
-        if let Some(w) = width {
-            out.push_str("border-style:solid;border-width:");
-            crate::css::write_px(w, out);
-            out.push(';');
-        }
-        if let Some(c) = color {
-            out.push_str(BORDER_COLOR_VAR);
-            out.push(':');
-            c.write_css(out);
-            out.push(';');
-        }
-        return;
-    }
-    match (width, color) {
-        (Some(w), Some(c)) => {
-            out.push_str("border:");
-            crate::css::write_px(w, out);
-            out.push_str(" solid ");
-            c.write_css(out);
-            out.push(';');
-        }
-        (Some(w), None) => {
-            out.push_str("border-width:");
-            crate::css::write_px(w, out);
-            out.push(';');
-        }
-        (None, Some(c)) => {
-            out.push_str("border-color:");
-            c.write_css(out);
-            out.push(';');
-        }
-        (None, None) => {}
-    }
-}
-
-fn emit_visual_decls(
-    vw: &[Word],
-    vm: &[u32],
-    bg_sem: Option<SemanticColorSlot>,
-    outline_sem: Option<SemanticColorSlot>,
-    custom_border_shape: bool,
-    out: &mut String,
-) {
-    if let Some(slot) = bg_sem {
-        out.push_str("background-color:");
-        let _ = write_semantic_color_var(slot, out);
-        out.push(';');
-    } else if prop_written(vm, Visual::BACKGROUND) {
-        out.push_str("background-color:");
-        ColorRgba::from(Visual::BACKGROUND.get(vw)).write_css(out);
-        out.push(';');
-    }
-    if !custom_border_shape && prop_written(vm, Visual::BORDER_RADIUS) {
-        out.push_str("border-radius:");
-        crate::css::write_px(canonical_f32(Visual::BORDER_RADIUS.get(vw)).max(0.0), out);
-        out.push(';');
-    }
-    let has_ow = prop_written(vm, Visual::OUTLINE_WIDTH);
-    let outline_color = outline_sem.map(PatchColor::Semantic).or_else(|| {
-        prop_written(vm, Visual::OUTLINE_COLOR)
-            .then(|| PatchColor::Concrete(ColorRgba::from(Visual::OUTLINE_COLOR.get(vw))))
-    });
-    match (has_ow, outline_color) {
-        (true, Some(oc)) => {
-            let w = canonical_f32(Visual::OUTLINE_WIDTH.get(vw)).max(0.0);
-            if w == 0.0 {
-                out.push_str("outline:0;");
-            } else {
-                out.push_str("outline:");
-                crate::css::write_px(w, out);
-                out.push_str(" solid ");
-                oc.write_css(out);
-                out.push(';');
-            }
-        }
-        (true, None) => {
-            let w = canonical_f32(Visual::OUTLINE_WIDTH.get(vw)).max(0.0);
-            if w == 0.0 {
-                out.push_str("outline:0;");
-            } else {
-                out.push_str("outline-style:solid;outline-width:");
-                crate::css::write_px(w, out);
-                out.push(';');
-            }
-        }
-        (false, Some(oc)) => {
-            out.push_str("outline-color:");
-            oc.write_css(out);
-            out.push(';');
-        }
-        (false, None) => {}
-    }
-    if prop_written(vm, Visual::OUTLINE_OFFSET) {
-        out.push_str("outline-offset:");
-        crate::css::write_px(canonical_f32(Visual::OUTLINE_OFFSET.get(vw)), out);
-        out.push(';');
-    }
-    if prop_written(vm, Visual::OPACITY) {
-        out.push_str("opacity:");
-        write_compact_num(canonical_f32(Visual::OPACITY.get(vw)).clamp(0.0, 1.0), out);
-        out.push(';');
-    }
-    if prop_written(vm, Visual::Z_INDEX) {
-        out.push_str("z-index:");
-        match Visual::Z_INDEX.get(vw) {
-            Some(z) => write_i64(out, i64::from(z)),
-            None => out.push_str("auto"),
-        }
-        out.push(';');
-    }
-    if prop_written(vm, Visual::ISOLATION) {
-        out.push_str(match Visual::ISOLATION.get(vw) {
-            Isolation::Auto => "isolation:auto;",
-            Isolation::Isolate => "isolation:isolate;",
-        });
-    }
-    let has_ox = prop_written(vm, Visual::OVERFLOW_X);
-    let has_oy = prop_written(vm, Visual::OVERFLOW_Y);
-    match (has_ox, has_oy) {
-        (true, true) => {
-            let ox = Visual::OVERFLOW_X.get(vw);
-            let oy = Visual::OVERFLOW_Y.get(vw);
-            if ox == oy {
-                out.push_str("overflow:");
-                out.push_str(ox.keyword());
-                out.push(';');
-            } else {
-                out.push_str("overflow-x:");
-                out.push_str(ox.keyword());
-                out.push_str(";overflow-y:");
-                out.push_str(oy.keyword());
-                out.push(';');
-            }
-        }
-        (true, false) => {
-            out.push_str("overflow-x:");
-            out.push_str(Visual::OVERFLOW_X.get(vw).keyword());
-            out.push(';');
-        }
-        (false, true) => {
-            out.push_str("overflow-y:");
-            out.push_str(Visual::OVERFLOW_Y.get(vw).keyword());
-            out.push(';');
-        }
-        (false, false) => {}
-    }
 }
 
 fn emit_row_patch_decls(
@@ -453,18 +272,46 @@ fn emit_row_patch_decls(
         crate::css::write_transform_patch_decls(&tf, t.tfm, out);
     }
 
-    if let (Some(store), Some(rid)) = (store, t.box_shadows_id) {
-        if rid.is_none() {
-            out.push_str("box-shadow:none;");
-        } else if let Some(shadows) = store.resource::<BoxShadows>(rid) {
-            if shadows.is_empty() {
-                out.push_str("box-shadow:none;");
-            } else {
-                out.push_str("box-shadow:");
-                crate::css::write_box_shadows(shadows.iter(), out);
-                out.push(';');
+    let patch_bb = store
+        .zip(t.box_borders_id)
+        .and_then(|(s, rid)| load_box_borders(s, rid));
+    if let Some(ref bb) = patch_bb {
+        let base_style = if prop_written(t.vm, Visual::BORDER_STYLE) {
+            Visual::BORDER_STYLE.get(t.vw)
+        } else {
+            store
+                .zip(node.node_id)
+                .and_then(|(s, nid)| s.try_row::<Visual>(nid))
+                .map_or(BorderStyle::Solid, |v| v.border_style())
+        };
+        write_box_borders_sides_css(
+            bb,
+            base_style,
+            store.is_some_and(|s| s.tokens().has_any_palette()),
+            out,
+        );
+    }
+    let patch_has_ring = patch_bb.as_ref().is_some_and(|b| b.has_ring());
+    if t.box_shadows_id.is_some() || patch_has_ring {
+        let base_vis = store.zip(node.node_id).and_then(|(s, nid)| s.try_row::<Visual>(nid));
+        let eff_bb = if patch_has_ring {
+            let mut merged = store
+                .zip(base_vis)
+                .and_then(|(s, v)| load_box_borders(s, v.box_borders()))
+                .unwrap_or_default();
+            if let Some(pb) = patch_bb {
+                merged.merge_from(&pb, false);
             }
-        }
+            Some(merged)
+        } else {
+            store
+                .zip(base_vis)
+                .and_then(|(s, v)| load_box_borders(s, v.box_borders()))
+        };
+        let eff_shadows = t
+            .box_shadows_id
+            .or_else(|| base_vis.map(|v| v.box_shadows()).filter(|r| !r.is_none()));
+        write_combined_box_shadow_css(eff_bb.as_ref(), eff_shadows, store, true, out);
     }
 
     if let Some(store) = store {
@@ -603,6 +450,7 @@ pub(crate) fn write_patch_decls_opts(
             backdrop_filter_id: patch.get_res_id(Visual::BACKDROP_FILTER),
             clip_path_id: patch.get_res_id(Visual::CLIP_PATH),
             border_shape_id: patch.get_res_id(Visual::BORDER_SHAPE),
+            box_borders_id: patch.get_res_id(Visual::BOX_BORDERS),
             font_family_id: patch.get_res_id(Typography::FONT_FAMILY),
             font_variations_id: patch.get_res_id(Typography::FONT_VARIATIONS),
             font_features_id: patch.get_res_id(Typography::FONT_FEATURES),

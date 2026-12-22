@@ -10,12 +10,12 @@ use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
 
 pub use crate::classes::effects::{
-    AnimationPreset, Corner, CornerCurveKind, CursorValue, EasingKind, FontFamilyKind,
-    FontSizeValue, LineHeightValue, OverflowKind, OverscrollKind, RadiusValue, ScrollSnapAlign,
-    ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, ShadowKind, StrokeWidth, TextAlignKind,
-    TextDecorationKind, TextDecorationStyleKind, TextOverflowValue, TextTransformKind,
-    TouchActionKind, TrackingValue, TransformOrigin, TransitionPreset, UserSelectKind,
-    VisibilityKind, WhiteSpaceKind, WordBreakKind,
+    AnimationPreset, BorderSide, BorderStyleKind, Corner, CornerCurveKind, CursorValue, EasingKind,
+    FontFamilyKind, FontSizeValue, LineHeightValue, OverflowKind, OverscrollKind, RadiusValue,
+    RoundedSideTarget, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness,
+    ShadowKind, StrokeWidth, TextAlignKind, TextDecorationKind, TextDecorationStyleKind,
+    TextOverflowValue, TextTransformKind, TouchActionKind, TrackingValue, TransformOrigin,
+    TransitionPreset, UserSelectKind, VisibilityKind, WhiteSpaceKind, WordBreakKind,
 };
 pub use crate::classes::gradient::{
     BgConicSpec, ConicGradientStopSpec, GradientStopDecl, GradientStopSlot,
@@ -139,20 +139,67 @@ pub enum UtilityDecl {
     TextColor(ColorSpec),
     /// Border color (`border-*`).
     BorderColor(ColorSpec),
+    /// Border stroke style (`border-solid`, `border-dashed`, `border-dotted`, `border-double`, `border-none`).
+    BorderStyle(BorderStyleKind),
+    /// Per-side or axis border width (`border-{t,r,b,l,x,y,s,e}`, `border-{t,r,b,l,x,y,s,e}-2`, ...).
+    SideBorderWidth {
+        /// Target side or axis.
+        side: BorderSide,
+        /// Border stroke width.
+        width: StrokeWidth,
+    },
+    /// Per-side or axis border color (`border-{t,r,b,l,x,y,s,e}-<color>`).
+    SideBorderColor {
+        /// Target side or axis.
+        side: BorderSide,
+        /// Border color specification.
+        color: ColorSpec,
+    },
+    /// Per-side or axis border style (`border-{t,r,b,l,x,y,s,e}-{solid,dashed,dotted,double,none}`).
+    SideBorderStyle {
+        /// Target side or axis.
+        side: BorderSide,
+        /// Border stroke style.
+        style: BorderStyleKind,
+    },
     /// Outline color (`outline-*`).
     OutlineColor(ColorSpec),
+    /// Outline stroke style (`outline-solid`, `outline-dashed`, `outline-dotted`, `outline-double`).
+    OutlineStyle(BorderStyleKind),
     /// Ring color (`ring-*`).
     RingColor(ColorSpec),
     /// Ring offset color (`ring-offset-<color>`).
     RingOffsetColor(ColorSpec),
+    /// Ring inset polarity (`ring-inset`).
+    RingInset,
     /// Border width (`border`, `border-0`, `border-2`, `border-4`, `border-hairline`, `border-[Npx]`).
     BorderWidth(StrokeWidth),
+    /// Child divider width (`divide-x`, `divide-y`, `divide-x-2`, `divide-y-[3px]`).
+    DivideWidth {
+        /// Axis (`Axis2D::X` or `Axis2D::Y`).
+        axis: Axis2D,
+        /// Divider stroke width.
+        width: StrokeWidth,
+    },
+    /// Reverses which edge receives the child divider (`divide-x-reverse`, `divide-y-reverse`).
+    DivideReverse(Axis2D),
+    /// Child divider color (`divide-<color>`).
+    DivideColor(ColorSpec),
+    /// Child divider stroke style (`divide-solid`, `divide-dashed`, `divide-dotted`, `divide-double`, `divide-none`).
+    DivideStyle(BorderStyleKind),
     /// Corner radius (`rounded`, `rounded-none`, `rounded-xs`..`rounded-full`, `rounded-[Npx]`).
     BorderRadius(RadiusValue),
     /// Per-corner border radius (`rounded-tl-*`, `rounded-tr-*`, `rounded-br-*`, `rounded-bl-*`).
     CornerBorderRadius {
         /// Target corner (`TopLeft`, `TopRight`, `BottomRight`, `BottomLeft`).
         corner: Corner,
+        /// Corner radius value.
+        value: RadiusValue,
+    },
+    /// Per-edge or logical corner border radius (`rounded-{t,r,b,l,s,e,ss,se,ee,es}-*`).
+    SideBorderRadius {
+        /// Target side or logical corner.
+        target: RoundedSideTarget,
         /// Corner radius value.
         value: RadiusValue,
     },

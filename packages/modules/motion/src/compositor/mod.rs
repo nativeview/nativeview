@@ -65,7 +65,12 @@ fn channel_values(visual: &VisualSnapshot, transform: Transform2D, corners: Corn
 #[inline]
 fn targets_values(store: &NodeStore, t: &NodeTargets) -> ChannelValues {
     let shape = (!t.border_shape.is_none()).then(|| store.resource::<BoxShapeRes>(t.border_shape)).flatten();
-    let corners = CornerValue::of(shape, t.visual.border_radius, t.visual.corner_curve);
+    let corners = CornerValue::of_shaped(
+        shape,
+        t.visual.border_radius,
+        t.visual.corner_shape,
+        t.visual.corner_curve,
+    );
     ChannelValues {
         filter: filter_list_of(store, t.filter),
         backdrop_filter: filter_list_of(store, t.backdrop_filter),

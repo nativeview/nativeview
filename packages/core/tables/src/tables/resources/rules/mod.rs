@@ -146,6 +146,10 @@ define_bitflags! {
         const HAS_STATE_TYPOGRAPHY = 1 << 23;
         /// At least one **state-predicated** rule patch affects scene facts (`display`, `direction`, `visibility`, `Overlay`, `Interaction`).
         const HAS_STATE_FACTS      = 1 << 24;
+        /// At least one rule carries a parent-authored `CHILDREN_NOT_FIRST` predicate (`divide-*`).
+        const HAS_CHILD_DIVIDE     = 1 << 25;
+        /// At least one **state-predicated** rule patch writes `Visual::box_borders` (layout invalidation checks `has_sides()` so ring-only focus rules skip relayout).
+        const HAS_STATE_BOX_BORDERS = 1 << 26;
     }
 }
 
@@ -272,6 +276,9 @@ pub(crate) fn compute_rule_summary(
     if pred.structural.contains(StructuralFlags::NOT_FIRST_CHILD) {
         mask |= RuleSummaryMask::HAS_NOT_FIRST_CHILD;
     }
+    if pred.structural.contains(StructuralFlags::CHILDREN_NOT_FIRST) {
+        mask |= RuleSummaryMask::HAS_CHILD_DIVIDE;
+    }
     if patch.has_semantic_colors() {
         mask |= RuleSummaryMask::HAS_SEMANTIC_COLORS;
     }
@@ -280,7 +287,10 @@ pub(crate) fn compute_rule_summary(
     let patches_overflow = patches_visual
         && (patch.get_prop(Visual::OVERFLOW_X).is_some()
             || patch.get_prop(Visual::OVERFLOW_Y).is_some());
-    let patches_border_width = patches_visual && patch.get_prop(Visual::BORDER_WIDTH).is_some();
+    let patches_border_width = patches_visual
+        && (patch.get_prop(Visual::BORDER_WIDTH).is_some()
+            || patch.get_prop(Visual::BORDER_STYLE).is_some());
+    let patches_box_borders = patches_visual && patch.get_res_id(Visual::BOX_BORDERS).is_some();
     let patches_visibility = patches_visual && patch.get_prop(Visual::VISIBILITY).is_some();
     let patches_layout_table = patch.has_table::<Layout>();
     let patches_display = patches_layout_table && patch.get_prop(Layout::DISPLAY).is_some();
@@ -293,13 +303,14 @@ pub(crate) fn compute_rule_summary(
     let patches_overlay = patch.has_table::<Overlay>();
     let patches_scroll_table = patch.has_table::<Scroll>();
     let patches_interaction = patch.has_table::<Interaction>();
-    let patches_layout = patches_layout_table
+    let patches_layout_strict = patches_layout_table
         || patch.has_table::<GridLayout>()
         || patch.has_table::<GridItem>()
         || patches_scroll_table
         || patches_transform
         || patches_overflow
         || patches_border_width;
+    let patches_layout = patches_layout_strict || patches_box_borders;
     let patches_typography = patch.has_table::<Typography>() || patches_visibility || patches_direction;
 
     if patches_visual {
@@ -321,8 +332,11 @@ pub(crate) fn compute_rule_summary(
         mask |= RuleSummaryMask::AFFECTS_TYPOGRAPHY;
     }
     if has_state {
-        if patches_layout {
+        if patches_layout_strict {
             mask |= RuleSummaryMask::HAS_STATE_LAYOUT;
+        }
+        if patches_box_borders {
+            mask |= RuleSummaryMask::HAS_STATE_BOX_BORDERS;
         }
         if patches_box {
             mask |= RuleSummaryMask::HAS_STATE_BOX;

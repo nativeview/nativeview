@@ -5,7 +5,9 @@ use nativeview_engine::LayoutRect;
 use nativeview_store::NodeId;
 use nativeview_tables::shape::BoxShape;
 use nativeview_engine::snapshots::VisualSnapshot;
-use nativeview_tables::tables::{BoxShadow, CornerCurve, OutlineOuterBox};
+use nativeview_tables::tables::{
+    BorderStyle, BoxShadow, CornerCurve, OutlineOuterBox, ResolvedBoxBorders,
+};
 
 use crate::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta};
 use crate::property_tree::{ChunkIdx, ClipNode, EffectNode, PropertyTrees, TransformNode};
@@ -131,6 +133,119 @@ pub(crate) fn push_shadow_op(
     }
 }
 
+/// Emits uniform or per-side border paint op (`StrokeBoxBorders`, `StrokeShape`, or
+/// `StrokeRoundedRect`). Returns the shared `borders_idx` arena slot if `resolved` was pushed.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn push_border_op(
+    arenas: &mut ChunkArenas,
+    border_shape: Option<&mut NodeShape>,
+    local_rect: LayoutRect,
+    radius: f32,
+    corner_curve: CornerCurve,
+    style: &VisualSnapshot,
+    resolved: Option<&ResolvedBoxBorders>,
+    shared_borders_idx: &mut Option<u32>,
+) {
+    if let Some(rb) = resolved {
+        if !rb.has_visible_border() {
+            return;
+        }
+        let s0 = rb.sides[0];
+        let uniform = rb.sides[1] == s0 && rb.sides[2] == s0 && rb.sides[3] == s0;
+        if uniform {
+            if s0.width > 0.0 && s0.color.a() > 0 && s0.style != BorderStyle::None {
+                let col = ColorRgba::from(s0.color);
+                if let Some(shape) = border_shape {
+                    let shape_idx = shape.idx(arenas);
+                    arenas.ops.push(LocalPaintOp::StrokeShape {
+                        local_rect,
+                        shape_idx,
+                        width: s0.width,
+                        inset_px: 0.0,
+                        color: col,
+                        border_style: s0.style,
+                    });
+                } else {
+                    arenas.ops.push(LocalPaintOp::StrokeRoundedRect {
+                        local_rect,
+                        radius,
+                        width: s0.width,
+                        color: col,
+                        corner_curve,
+                        border_style: s0.style,
+                    });
+                }
+            }
+            return;
+        }
+        let borders_idx = *shared_borders_idx.get_or_insert_with(|| arenas.push_box_borders(*rb));
+        let shape_idx = border_shape.map_or(u32::MAX, |s| s.idx(arenas));
+        arenas.ops.push(LocalPaintOp::StrokeBoxBorders {
+            local_rect,
+            radius,
+            borders_idx,
+            shape_idx,
+            corner_curve,
+        });
+        return;
+    }
+    if style.border_width > 0.0
+        && style.border_color.a > 0
+        && style.border_style != BorderStyle::None
+    {
+        if let Some(shape) = border_shape {
+            let shape_idx = shape.idx(arenas);
+            arenas.ops.push(LocalPaintOp::StrokeShape {
+                local_rect,
+                shape_idx,
+                width: style.border_width,
+                inset_px: 0.0,
+                color: style.border_color,
+                border_style: style.border_style,
+            });
+        } else {
+            arenas.ops.push(LocalPaintOp::StrokeRoundedRect {
+                local_rect,
+                radius,
+                width: style.border_width,
+                color: style.border_color,
+                corner_curve,
+                border_style: style.border_style,
+            });
+        }
+    }
+}
+
+/// Emits the trailing post-children decoupled focus ring op, returning `true` if emitted.
+#[inline]
+pub(crate) fn push_ring_op(
+    arenas: &mut ChunkArenas,
+    border_shape: Option<&mut NodeShape>,
+    local_rect: LayoutRect,
+    radius: f32,
+    corner_curve: CornerCurve,
+    resolved: Option<&ResolvedBoxBorders>,
+    shared_borders_idx: &mut Option<u32>,
+) -> bool {
+    let Some(rb) = resolved else {
+        return false;
+    };
+    if !rb.ring.is_some_and(|r| r.width > 0.0 && r.color.a() > 0) {
+        return false;
+    }
+    let borders_idx = *shared_borders_idx.get_or_insert_with(|| arenas.push_box_borders(*rb));
+    let shape_idx = border_shape.map_or(u32::MAX, |s| s.idx(arenas));
+    arenas.ops.push(LocalPaintOp::DrawFocusRing {
+        local_rect,
+        radius,
+        borders_idx,
+        shape_idx,
+        corner_curve,
+    });
+    true
+}
+
 /// Emits the trailing post-children CSS outline op (`StrokeShape` when `border_shape` is active,
 /// else `StrokeRoundedRect`), returning `true` when an outline op was emitted.
 #[inline]
@@ -142,7 +257,7 @@ pub(crate) fn push_outline_op(
     corner_curve: CornerCurve,
     style: &VisualSnapshot,
 ) -> bool {
-    if style.outline_color.a == 0 {
+    if style.outline_color.a == 0 || style.outline_style == BorderStyle::None {
         return false;
     }
     if let Some(shape) = border_shape {
@@ -170,6 +285,7 @@ pub(crate) fn push_outline_op(
             width: style.outline_width,
             inset_px,
             color: style.outline_color,
+            border_style: style.outline_style,
         });
         return true;
     }
@@ -197,6 +313,7 @@ pub(crate) fn push_outline_op(
             } else {
                 CornerCurve::Circular
             },
+            border_style: style.outline_style,
         });
         return true;
     }

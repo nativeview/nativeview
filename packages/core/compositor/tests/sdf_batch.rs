@@ -215,6 +215,7 @@ fn sdf_batch_clips_opacity_transforms_borders_shadows_and_unsupported() {
             width: 2.0,
             color: ColorRgba::rgba(0, 255, 0, 255),
             corner_curve: nativeview_tables::tables::CornerCurve::Circular,
+            border_style: nativeview_tables::tables::BorderStyle::Solid,
         },
         20.0,
         30.0,

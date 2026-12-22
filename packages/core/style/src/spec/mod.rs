@@ -9,46 +9,11 @@ use std::fmt;
 use std::sync::Arc;
 
 use nativeview_abi::hash::HashMap;
-use nativeview_abi::ColorRgba;
 
 use crate::tokens::{StyleEnv, ThemeValues};
 use crate::TypedStyle;
 
 pub use packed::PackedStyle;
-
-/// Focus-ring ergonomic helpers mapped directly onto layout-neutral `outline`
-/// (`[INV:ui-focus-ring-outline]`).
-impl TypedStyle {
-    /// Sets a layout-neutral focus ring (`outline-width` + `outline-color`).
-    #[inline]
-    pub fn ring(self, width: f32, color: ColorRgba) -> Self {
-        self.outline(width, color)
-    }
-
-    /// Sets the focus ring width in logical points (`outline-width`).
-    #[inline]
-    pub fn ring_width(self, width: f32) -> Self {
-        self.outline_width(width)
-    }
-
-    /// Sets the focus ring color (`outline-color`).
-    #[inline]
-    pub fn ring_color(self, color: ColorRgba) -> Self {
-        self.outline_color(color)
-    }
-
-    /// Sets the gap between the node's border edge and its focus ring (`outline-offset`).
-    #[inline]
-    pub fn ring_offset(self, px: f32) -> Self {
-        self.outline_offset(px)
-    }
-
-    /// Explicitly removes any focus ring (`outline: 0 transparent; outline-offset: 0`).
-    #[inline]
-    pub fn ring_none(self) -> Self {
-        self.outline(0.0, ColorRgba::TRANSPARENT).outline_offset(0.0)
-    }
-}
 
 /// Shared thread-safe dynamic style resolver closure used by [`StyleSpec::Dynamic`].
 pub type DynamicStyleFn = Arc<dyn Fn(&ThemeValues, &StyleEnv) -> TypedStyle + Send + Sync>;

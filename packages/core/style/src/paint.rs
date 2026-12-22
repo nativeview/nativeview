@@ -10,13 +10,13 @@ use nativeview_tables::paint::{
 use nativeview_engine::shape::{BoxShapeExt, Callout, Cutout, EdgeNotch};
 use nativeview_tables::shape::{BoxShape, Corner, CornerKind, CornerSpec, DimCoord};
 use crate::tokens::SemanticColor;
-use nativeview_tables::tables::{ColorSchemeHint, CornerCurve, Overflow, Side};
+use nativeview_tables::tables::{ColorSchemeHint, CornerCurve, CornerShapeKind, Overflow, Side};
 use nativeview_tables::wide_color::WideColor;
 
 use crate::ext::{STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT};
 use crate::mask::{
-    S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_COLOR_SCHEME, S_CORNER_CURVE, S_OUTLINE_COLOR,
-    S_TEXT_COLOR,
+    S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_COLOR_SCHEME, S_CORNERS_LOGICAL, S_CORNER_CURVE,
+    S_CORNER_SHAPE, S_OUTLINE_COLOR, S_TEXT_COLOR,
 };
 use crate::mask::overrides::StyleOverrideMask;
 use crate::pending_patch::RuleBase;
@@ -122,7 +122,8 @@ impl TypedStyle {
     /// Sets corner rounding curve (`CornerCurve::Circular` vs `CornerCurve::Continuous` squircle).
     pub fn corner_curve(mut self, curve: CornerCurve) -> Self {
         self.style.corner_curve = curve;
-        self.style_mask |= S_CORNER_CURVE;
+        self.style.corner_shape = CornerShapeKind::Round;
+        self.style_mask |= S_CORNER_CURVE | S_CORNER_SHAPE;
         if self
             .extra
             .as_deref()
@@ -170,10 +171,19 @@ impl TypedStyle {
         self
     }
 
-    /// Sets the [`CornerKind`] for all four corners, promoting `border_shape` to a
-    /// [`BoxShape::Rect`] while preserving any previously configured `border_radius`.
+    /// Sets the uniform [`CornerKind`] for all four corners.
+    ///
+    /// Named keyword kinds (`Round`, `Squircle`, `Bevel`, `Scoop`, `Notch`) write directly to
+    /// `Visual::corner_shape` (0 heap allocations) and compose dynamically with per-corner
+    /// `rounded-*` and independent conditional rules. Parameterized kinds (`Superellipse`,
+    /// `Smooth`) promote `border_shape` to [`BoxShape::Rect`].
     pub fn corner_shape(mut self, kind: CornerKind) -> Self {
+        if let Some(csk) = CornerShapeKind::from_corner_kind(kind) {
+            return self.corner_shape_kind(csk);
+        }
         let base = self.take_or_promote_border_shape();
+        self.style.corner_shape = CornerShapeKind::Round;
+        self.style_mask |= S_CORNER_SHAPE;
         self.extra_mut().border_shape = Some(base.corner_shape(kind));
         self
     }
@@ -186,15 +196,28 @@ impl TypedStyle {
         br: CornerSpec,
         bl: CornerSpec,
     ) -> Self {
+        self.style.corner_shape = CornerShapeKind::Round;
+        self.style.corners_logical = false;
+        self.style_mask |= S_CORNER_SHAPE | S_CORNERS_LOGICAL;
         self.extra_mut().border_shape = Some(BoxShape::corners(tl, tr, br, bl));
         self
     }
 
     /// Overrides the corner radius (logical px) of a single [`Corner`], promoting `border_shape`
-    /// to a [`BoxShape::Rect`] while preserving existing radii and corner kinds.
+    /// to a [`BoxShape::Rect`] while preserving existing radii and composable `corner_shape`.
     pub fn corner_radius(mut self, corner: Corner, radius: f32) -> Self {
-        let shape = self.take_or_promote_border_shape();
+        let base_r = if self.style_mask.bits() & S_BORDER_RADIUS != 0 {
+            self.style.border_radius.max(0.0)
+        } else {
+            0.0
+        };
+        let shape = match self.extra.as_deref().and_then(|e| e.border_shape.as_ref()) {
+            Some(s) if !s.is_none() => s.clone(),
+            _ => BoxShape::Rect { corners: [CornerSpec::new(base_r, CornerKind::Round); 4] },
+        };
         self.extra_mut().border_shape = Some(set_shape_corner_radius(shape, corner, radius));
+        self.style.corners_logical = false;
+        self.style_mask |= S_CORNERS_LOGICAL;
         self
     }
 
@@ -202,6 +225,8 @@ impl TypedStyle {
     /// [`BoxShape::Rect`] while preserving existing radii and other corners' kinds.
     pub fn corner_kind(mut self, corner: Corner, kind: CornerKind) -> Self {
         let shape = self.take_or_promote_border_shape();
+        self.style.corner_shape = CornerShapeKind::Round;
+        self.style_mask |= S_CORNER_SHAPE;
         self.extra_mut().border_shape = Some(set_shape_corner_kind(shape, corner, kind));
         self
     }
@@ -245,6 +270,11 @@ impl TypedStyle {
             shape: ex.and_then(|e| e.border_shape.as_ref()),
             radius: if mask & S_BORDER_RADIUS != 0 { self.style.border_radius.max(0.0) } else { 0.0 },
             curve: if mask & S_CORNER_CURVE != 0 { self.style.corner_curve } else { CornerCurve::Circular },
+            corner_shape: if mask & S_CORNER_SHAPE != 0 {
+                self.style.corner_shape
+            } else {
+                CornerShapeKind::Round
+            },
             filter: ex.and_then(|e| e.filter.as_deref()),
             backdrop_filter: ex.and_then(|e| e.backdrop_filter.as_deref()),
             extensions: &self.extension,

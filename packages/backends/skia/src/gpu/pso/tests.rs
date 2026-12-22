@@ -95,6 +95,7 @@ mod metal_bench {
                 radius: 14.0,
                 width: 1.5,
                 color: ColorRgba::rgba(148, 163, 184, 96),
+                border_style: nativeview_tables::tables::BorderStyle::Solid,
             });
             ops.push(PaintOp::PushClip { rect: card, radius: 14.0 });
             ops.push(PaintOp::SaveOpacity(0.85));

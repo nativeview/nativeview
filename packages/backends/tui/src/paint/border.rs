@@ -54,6 +54,56 @@ impl BorderGlyphs {
         v: '┃',
     };
 
+    /// Double-line box drawing (`╔╗╚╝═║`) for `BorderStyle::Double`.
+    pub const DOUBLE: Self = Self {
+        tl: '╔',
+        tr: '╗',
+        bl: '╚',
+        br: '╝',
+        h: '═',
+        v: '║',
+    };
+
+    /// Dashed box drawing (`┌┐└┘┄┆`) for `BorderStyle::Dashed`.
+    pub const DASHED: Self = Self {
+        tl: '┌',
+        tr: '┐',
+        bl: '└',
+        br: '┘',
+        h: '┄',
+        v: '┆',
+    };
+
+    /// Dotted box drawing (`┌┐└┘┈┊`) for `BorderStyle::Dotted`.
+    pub const DOTTED: Self = Self {
+        tl: '┌',
+        tr: '┐',
+        bl: '└',
+        br: '┘',
+        h: '┈',
+        v: '┊',
+    };
+
+    /// Picks the box-drawing glyph set for a border or outline with `radius`, `stroke_width`,
+    /// and [`nativeview_tables::tables::BorderStyle`].
+    #[inline]
+    pub fn for_border_style(
+        radius: f32,
+        stroke_width: f32,
+        is_outline: bool,
+        style: nativeview_tables::tables::BorderStyle,
+    ) -> Self {
+        match style {
+            nativeview_tables::tables::BorderStyle::Double => Self::DOUBLE,
+            nativeview_tables::tables::BorderStyle::Dashed => Self::DASHED,
+            nativeview_tables::tables::BorderStyle::Dotted => Self::DOTTED,
+            nativeview_tables::tables::BorderStyle::Solid
+            | nativeview_tables::tables::BorderStyle::None => {
+                Self::for_style(radius, stroke_width, is_outline)
+            }
+        }
+    }
+
     /// Picks the box-drawing glyph set for a border or outline with `radius` and `stroke_width`.
     #[inline]
     pub fn for_style(radius: f32, stroke_width: f32, is_outline: bool) -> Self {
@@ -67,6 +117,74 @@ impl BorderGlyphs {
             Self::ROUNDED
         } else {
             Self::SHARP
+        }
+    }
+}
+
+/// Draws per-side box borders (`Top`/`Right`/`Bottom`/`Left`) onto `grid`.
+#[allow(clippy::too_many_arguments)]
+pub fn stroke_per_side_box_border(
+    grid: &mut CellGrid,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    clip: CellRect,
+    radius: f32,
+    borders: &nativeview_tables::tables::ResolvedBoxBorders,
+    opacity: f32,
+) {
+    use nativeview_tables::tables::BorderStyle;
+    if x1 <= x0 || y1 <= y0 || clip.width == 0 || clip.height == 0 {
+        return;
+    }
+    let eff = |c: nativeview_store::Rgba| -> ColorRgba {
+        let mut rgba = ColorRgba::from(c);
+        rgba.a = ((f32::from(rgba.a) * opacity).round()).clamp(0.0, 255.0) as u8;
+        rgba
+    };
+    let draw_cell = |grid: &mut CellGrid, x: i32, y: i32, ch: char, col: ColorRgba| {
+        if col.a == 0 || x < 0 || y < 0 {
+            return;
+        }
+        let ux = x as u16;
+        let uy = y as u16;
+        if !clip.contains(ux, uy) {
+            return;
+        }
+        let existing_bg = grid.get(ux, uy).map_or(TermColor::Reset, |c| c.bg);
+        let bg = grid.cell_bg_rgba(ux, uy);
+        let fg = TermColor::from_rgba(blend_over(col, bg));
+        grid.set_char(ux, uy, ch, fg, existing_bg, CellAttrs::NONE);
+    };
+
+    let [top, right, bottom, left] = borders.sides;
+    if top.width > 0.0 && top.style != BorderStyle::None {
+        let g = BorderGlyphs::for_border_style(radius, top.width, false, top.style);
+        let c = eff(top.color);
+        for x in x0..x1 {
+            draw_cell(grid, x, y0, g.h, c);
+        }
+    }
+    if bottom.width > 0.0 && bottom.style != BorderStyle::None {
+        let g = BorderGlyphs::for_border_style(radius, bottom.width, false, bottom.style);
+        let c = eff(bottom.color);
+        for x in x0..x1 {
+            draw_cell(grid, x, y1 - 1, g.h, c);
+        }
+    }
+    if left.width > 0.0 && left.style != BorderStyle::None {
+        let g = BorderGlyphs::for_border_style(radius, left.width, false, left.style);
+        let c = eff(left.color);
+        for y in y0..y1 {
+            draw_cell(grid, x0, y, g.v, c);
+        }
+    }
+    if right.width > 0.0 && right.style != BorderStyle::None {
+        let g = BorderGlyphs::for_border_style(radius, right.width, false, right.style);
+        let c = eff(right.color);
+        for y in y0..y1 {
+            draw_cell(grid, x1 - 1, y, g.v, c);
         }
     }
 }

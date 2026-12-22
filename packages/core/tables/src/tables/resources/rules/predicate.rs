@@ -19,8 +19,11 @@ define_bitflags! {
     /// Structural pseudo-class flags on a [`StatePredicate`].
     #[derive(Default)]
     pub struct StructuralFlags(u8) {
-        /// Matches every element except the first non-hidden child (`divide-x` / `divide-y`).
+        /// Matches every element except the first non-hidden child (`~ .cls`).
         const NOT_FIRST_CHILD = 1 << 0;
+        /// Parent-authored child divider (`divide-x` / `divide-y`): applies the patch to every
+        /// direct child of this node except its first non-hidden child.
+        const CHILDREN_NOT_FIRST = 1 << 1;
     }
 }
 
@@ -557,8 +560,8 @@ impl<'a> RulePredicateView<'a> {
                 group_extra |= 1;
             }
         }
-        // Bit 0: structural (`NOT_FIRST_CHILD`)
-        let structural = (self.structural.bits() as u64) & 0x1;
+        // Bit 0: structural (`NOT_FIRST_CHILD` / `CHILDREN_NOT_FIRST`)
+        let structural = if !self.structural.is_empty() { 1u64 } else { 0u64 };
 
         (live << 39)
             | (semantic << 28)

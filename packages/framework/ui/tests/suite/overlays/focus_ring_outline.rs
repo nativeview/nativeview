@@ -90,14 +90,26 @@ fn nativeview_ui_controls_use_layout_neutral_outline_on_focus_with_skia_web_pari
             eff.border_width, idle_border_widths[ctrl_idx],
             "focusing control #{idx} must never change border_width ([INV:ui-focus-ring-outline])"
         );
+        let resolved_bb = skia
+            .layout_tree()
+            .scene()
+            .style_cascade()
+            .effective_resolved_box_borders(store, target, &eff);
+        let ring = resolved_bb
+            .ring
+            .unwrap_or_else(|| panic!("focused control #{idx} must resolve a decoupled focus ring"));
         assert_eq!(
-            eff.outline_width, 2.0,
-            "focused control #{idx} must render a 2px layout-neutral outline"
+            ring.width, 2.0,
+            "focused control #{idx} must render a 2px layout-neutral focus ring"
         );
         assert_eq!(
-            eff.outline_color,
+            ring.offset_width, 2.0,
+            "focused control #{idx} must render a 2px ring offset"
+        );
+        assert_eq!(
+            ColorRgba::from(ring.color),
             Theme::LIGHT.border.focus,
-            "focused control #{idx} outline color must match theme focus color"
+            "focused control #{idx} ring color must match theme focus color"
         );
     }
 
@@ -133,18 +145,19 @@ fn nativeview_ui_controls_use_layout_neutral_outline_on_focus_with_skia_web_pari
         "blurring button must clear focus ring pixels cleanly with zero trails"
     );
 
-    // 3. Web Option-5 SSR parity check: emitted stylesheet uses `:focus-visible{outline:2px solid ...;outline-offset:2px;}`
-    //    and NEVER emits a border-width change inside `:focus` / `:focus-visible`.
+    // 3. Web Option-5 SSR parity check: emitted stylesheet uses decoupled multi-layer `box-shadow`
+    //    for `:focus-visible` rings (never colliding with `outline` and NEVER emitting border-width hacks).
     let web = WebBackend::new();
     let ssr = web.render_ssr(store);
     assert!(
-        ssr.style_css.contains(":focus-visible{outline:2px solid "),
-        "Web SSR must emit CSS outline for :focus-visible, got:\n{}",
+        ssr.style_css.contains(":focus-visible){box-shadow:0 0 0 2px ")
+            || ssr.style_css.contains(":focus-visible{box-shadow:0 0 0 2px "),
+        "Web SSR must emit decoupled multi-layer box-shadow for :focus-visible rings, got:\n{}",
         ssr.style_css
     );
     assert!(
-        ssr.style_css.contains("outline-offset:2px;"),
-        "Web SSR must emit outline-offset:2px for focus rings, got:\n{}",
+        ssr.style_css.contains(",0 0 0 4px "),
+        "Web SSR must emit outer offset+width (4px) ring shadow layer, got:\n{}",
         ssr.style_css
     );
     assert!(

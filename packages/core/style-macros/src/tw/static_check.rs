@@ -103,7 +103,12 @@ pub(crate) fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::DelayMs(_)
         | UtilityDecl::Ease(_)
         | UtilityDecl::Animate(_)
-        | UtilityDecl::RingOffsetColor(_) => true,
+        | UtilityDecl::BorderStyle(_)
+        | UtilityDecl::SideBorderStyle { .. }
+        | UtilityDecl::OutlineStyle(_)
+        | UtilityDecl::RingInset
+        | UtilityDecl::DivideReverse(_)
+        | UtilityDecl::DivideStyle(_) => true,
 
         UtilityDecl::Inset { edge, value, .. } => {
             !matches!(edge, InsetEdge::Start | InsetEdge::End) && size_is_static(value)
@@ -127,14 +132,19 @@ pub(crate) fn utility_is_static(u: &UtilityDecl) -> bool {
         UtilityDecl::BgColor(c)
         | UtilityDecl::TextColor(c)
         | UtilityDecl::BorderColor(c)
+        | UtilityDecl::SideBorderColor { color: c, .. }
         | UtilityDecl::OutlineColor(c)
-        | UtilityDecl::RingColor(c) => color_is_static(c),
+        | UtilityDecl::RingColor(c)
+        | UtilityDecl::RingOffsetColor(c)
+        | UtilityDecl::DivideColor(c) => color_is_static(c),
         UtilityDecl::BorderWidth(w)
+        | UtilityDecl::SideBorderWidth { width: w, .. }
         | UtilityDecl::OutlineWidth(w)
-        | UtilityDecl::RingWidth(w) => stroke_is_static(w),
-        UtilityDecl::BorderRadius(r) | UtilityDecl::CornerBorderRadius { value: r, .. } => {
-            radius_is_static(r)
-        }
+        | UtilityDecl::RingWidth(w)
+        | UtilityDecl::DivideWidth { width: w, .. } => stroke_is_static(w),
+        UtilityDecl::BorderRadius(r)
+        | UtilityDecl::SideBorderRadius { value: r, .. }
+        | UtilityDecl::CornerBorderRadius { value: r, .. } => radius_is_static(r),
         UtilityDecl::OutlineOffset(len) | UtilityDecl::RingOffsetWidth(len) => {
             css_length_is_static(len)
         }
@@ -280,8 +290,11 @@ pub(crate) fn is_pure_semantic_classes(
             UtilityDecl::BgColor(c)
             | UtilityDecl::TextColor(c)
             | UtilityDecl::BorderColor(c)
+            | UtilityDecl::SideBorderColor { color: c, .. }
             | UtilityDecl::OutlineColor(c)
-            | UtilityDecl::RingColor(c) => matches!(c.color, ColorValue::Semantic(_)),
+            | UtilityDecl::RingColor(c)
+            | UtilityDecl::RingOffsetColor(c)
+            | UtilityDecl::DivideColor(c) => matches!(c.color, ColorValue::Semantic(_)),
             _ => false,
         };
         if !is_sem_color {

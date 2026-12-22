@@ -16,14 +16,16 @@ pub use crate::gpu::renderer_cache::RendererCacheStats;
 use crate::gpu::paragraph_blob::paint_paragraph_cached;
 use crate::gpu::renderer_cache::SkiaRendererCaches;
 use crate::gpu::sanitize_scale_factor;
+use super::borders::{
+    draw_border_rrect_styled, draw_border_shape_styled, draw_box_borders, draw_focus_ring,
+};
 use super::graphics::draw_rounded_rect_gradient_curved;
 use super::primitives::{
-    draw_border_rrect, draw_fill_rrect, draw_inset_shadow_cached, draw_shadow_cached,
-    draw_text_cached, FramePaints, ShadowDrawParams, TextDrawParams,
+    draw_fill_rrect, draw_inset_shadow_cached, draw_shadow_cached, draw_text_cached, FramePaints,
+    ShadowDrawParams, TextDrawParams,
 };
 use super::shapes::{
-    draw_border_rrect_curved, draw_border_shape, draw_fill_rrect_curved, draw_fill_shape,
-    draw_fill_shape_gradient, draw_shadow_shape,
+    draw_fill_rrect_curved, draw_fill_shape, draw_fill_shape_gradient, draw_shadow_shape,
 };
 use crate::retained::replay::scope_stack::{DeferredScope, ScopeStack};
 use crate::text::{CosmicTextEngine, TextAlign};
@@ -334,8 +336,14 @@ impl SkiaCanvasRenderer {
                         canvas, &mut paints.gradient, &mut caches.grad_scratch, *rect, shape, gradient,
                     );
                 }
-                PaintOp::StrokeShape { rect, shape, width, inset_px, color } => {
-                    draw_border_shape(canvas, &mut paints.fill, *rect, shape, *width, *inset_px, *color);
+                PaintOp::StrokeShape { rect, shape, width, inset_px, color, border_style } => {
+                    draw_border_shape_styled(canvas, &mut paints.fill, *rect, shape, *width, *inset_px, *color, *border_style);
+                }
+                PaintOp::StrokeBoxBorders { rect, radius, borders, shape, corner_curve } => {
+                    draw_box_borders(canvas, &mut paints.fill, *rect, *radius, borders, shape.as_ref(), *corner_curve);
+                }
+                PaintOp::DrawFocusRing { rect, radius, ring, shape, corner_curve } => {
+                    draw_focus_ring(canvas, &mut paints.fill, *rect, *radius, *ring, shape.as_ref(), *corner_curve);
                 }
                 PaintOp::DrawShapeShadow {
                     rect, shape, offset_x, offset_y, blur_radius, spread_radius, color, border_width, inset,
@@ -411,19 +419,11 @@ impl SkiaCanvasRenderer {
                         *corner_curve,
                     );
                 }
-                PaintOp::StrokeRoundedRect {
-                    rect,
-                    radius,
-                    width,
-                    color,
-                } => {
-                    draw_border_rrect(canvas, &mut paints.fill, *rect, *radius, *width, *color);
+                PaintOp::StrokeRoundedRect { rect, radius, width, color, border_style } => {
+                    draw_border_rrect_styled(canvas, &mut paints.fill, *rect, *radius, *width, *color, nativeview_tables::tables::CornerCurve::Circular, *border_style);
                 }
-                PaintOp::StrokeContinuousRoundedRect { rect, radius, width, color } => {
-                    draw_border_rrect_curved(
-                        canvas, &mut paints.fill, *rect, *radius, *width, *color,
-                        nativeview_tables::tables::CornerCurve::Continuous,
-                    );
+                PaintOp::StrokeContinuousRoundedRect { rect, radius, width, color, border_style } => {
+                    draw_border_rrect_styled(canvas, &mut paints.fill, *rect, *radius, *width, *color, nativeview_tables::tables::CornerCurve::Continuous, *border_style);
                 }
                 PaintOp::DrawText {
                     rect,

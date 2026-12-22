@@ -14,6 +14,7 @@ use crate::publish::cascade::{
     node_cascade_mask, patch_transform_motion, patch_typography_motion, patch_visual_motion,
     MASK_TRANSFORM, MASK_TYPOGRAPHY, MASK_VISUAL,
 };
+use crate::publish::override_resources::OverrideResources;
 use crate::publish::shadow::{
     empty_table_view, find_table_idx, sort_and_dedup_tail, DenseShadowMode,
 };
@@ -32,6 +33,7 @@ impl PublishOverrideBuffers {
         scene: &LaidOutScene<DynLayoutEngine>,
         changes: &ChangeSet,
         overrides: &ScenePublishOverrides,
+        override_resources: &mut OverrideResources,
         has_tokens: bool,
         published_tables: &mut Vec<NvTableView>,
         delta: &mut SceneDelta,
@@ -50,6 +52,7 @@ impl PublishOverrideBuffers {
                 }
                 self.visual_active.hashes.remove(rid);
                 self.synthetic_bits.remove(rid);
+                override_resources.remove_cascade_node(rid);
                 if visual_cached {
                     self.visual.reset_slot_defaults(rid.index());
                 }
@@ -138,9 +141,14 @@ impl PublishOverrideBuffers {
             || ((dirty_cascade_mask | motion_mask) & MASK_VISUAL) != 0
             || !overrides.settled_visual.is_empty();
         if need_visual {
-            if let Some(p) =
-                self.apply_visual_incremental(store, cascade, overrides, published_tables, delta)
-            {
+            if let Some(p) = self.apply_visual_incremental(
+                store,
+                cascade,
+                overrides,
+                override_resources,
+                published_tables,
+                delta,
+            ) {
                 patches[*patch_count] = p;
                 *patch_count += 1;
             }
@@ -198,11 +206,13 @@ impl PublishOverrideBuffers {
         any_rect
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_visual_incremental(
         &mut self,
         store: &NodeStore,
         cascade: StyleCascade<'_, DynLayoutEngine>,
         overrides: &ScenePublishOverrides,
+        override_resources: &mut OverrideResources,
         published_tables: &mut Vec<NvTableView>,
         delta: &mut SceneDelta,
     ) -> Option<DirtyPatch> {
@@ -230,7 +240,9 @@ impl PublishOverrideBuffers {
                 self.visual.restore_slot_from_store(store, id);
                 if (self.dirty_flags[i] & MASK_VISUAL) != 0 {
                     let row = &mut self.visual.rows[idx * w..(idx + 1) * w];
-                    apply_cascade_visual_row(cascade, store, id, row);
+                    apply_cascade_visual_row(cascade, store, id, row, override_resources);
+                } else {
+                    override_resources.remove_cascade_node(id);
                 }
             }
             let motion_epoch =

@@ -372,15 +372,25 @@ fn write_selector(
     scoped_prefix: bool,
     out: &mut String,
 ) {
+    const VIS_SIB: &str = ":not([hidden]):not([style*=\"display:none\"])";
+    let child_divide_suffix = pred
+        .structural
+        .contains(StructuralFlags::CHILDREN_NOT_FIRST);
     if !scoped_prefix {
         write_relational_prefix(pred, naming, out);
         write_self_selector(pred, class_name, out);
+        if child_divide_suffix {
+            let _ = write!(out, " > :where({VIS_SIB} ~ {VIS_SIB})");
+        }
         return;
     }
     let mut rel = String::new();
     write_relational_prefix(pred, naming, &mut rel);
     let mut self_sel = String::new();
     write_self_selector(pred, class_name, &mut self_sel);
+    if child_divide_suffix {
+        let _ = write!(self_sel, " > :where({VIS_SIB} ~ {VIS_SIB})");
+    }
     if rel.is_empty() {
         out.push_str(":scope ");
         out.push_str(&self_sel);

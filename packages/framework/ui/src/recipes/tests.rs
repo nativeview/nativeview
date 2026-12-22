@@ -10,7 +10,6 @@ use nativeview_reactive::LocalSignal;
 use nativeview_style::{tw, SemanticColor, StyleEnv, StyleSpec};
 use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::tables::{Layout, Visual};
-use nativeview_engine::VisualSnapshot;
 use nativeview_tables::TestIdExt;
 use nativeview_view::{view, ReactiveSurface};
 
@@ -72,17 +71,20 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
         (InteractionState::FOCUS, "focus"),
         (InteractionState::FOCUS_VISIBLE, "focus-visible"),
     ] {
-        let mut vis: VisualSnapshot = *input_field.style();
+        let mut merged_bb = input_field.box_borders_value().unwrap_or_default();
         let mut saw_state = false;
         for rule in input_field.style_rules() {
             if rule.predicate == nativeview_tables::rules::RulePredicate::state(state) {
                 saw_state = true;
-                nativeview_engine::apply_patch_to_visual(&rule.patch.patch, &mut vis);
+                if let Some(pb) = rule.patch.box_borders {
+                    merged_bb.merge_from(&pb, false);
+                }
             }
         }
         assert!(saw_state, "terminal input must retain {label} rules");
-        assert_eq!(vis.outline_width, 1.0, "terminal input {label} inset 1px outline");
-        assert_eq!(vis.outline_offset, -1.0, "terminal input {label} inset -1px offset");
+        assert_eq!(merged_bb.ring_width, 1.0, "terminal input {label} inset 1px ring");
+        assert_eq!(merged_bb.ring_offset_width, 0.0, "terminal input {label} 0px ring offset");
+        assert!(merged_bb.ring_inset, "terminal input {label} ring-inset");
     }
 
     let input_invalid = rt.resolve_input(&InputRecipeProps {
@@ -121,17 +123,20 @@ fn terminal_recipe_theme_tunes_badge_and_overlay_controls_for_cell_grid() {
         assert_eq!(trigger.layout().padding.bottom, 0.0, "terminal select trigger py-0");
         assert_eq!(trigger.style().border_width, 0.0, "terminal select trigger border-0");
         assert_eq!(trigger.style().border_radius, 0.0, "terminal select trigger rounded-none");
-        let mut fv_vis: VisualSnapshot = *trigger.style();
+        let mut merged_bb = trigger.box_borders_value().unwrap_or_default();
         let mut saw_fv = false;
         for rule in trigger.style_rules() {
             if rule.predicate == nativeview_tables::rules::RulePredicate::state(InteractionState::FOCUS_VISIBLE) {
                 saw_fv = true;
-                nativeview_engine::apply_patch_to_visual(&rule.patch.patch, &mut fv_vis);
+                if let Some(pb) = rule.patch.box_borders {
+                    merged_bb.merge_from(&pb, false);
+                }
             }
         }
         assert!(saw_fv, "terminal select trigger must retain focus-visible rules");
-        assert_eq!(fv_vis.outline_width, 1.0, "inset 1px focus outline");
-        assert_eq!(fv_vis.outline_offset, -1.0, "inset -1px focus offset");
+        assert_eq!(merged_bb.ring_width, 1.0, "inset 1px focus ring");
+        assert_eq!(merged_bb.ring_offset_width, 0.0, "inset 0px ring offset");
+        assert!(merged_bb.ring_inset, "inset focus ring");
 
         // 3. Select popover: 1-cell aligned border + zero gap + sharp corners.
         let popover = resolve(&sel_idle.popover, &tv);

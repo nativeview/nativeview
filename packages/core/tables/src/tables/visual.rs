@@ -2,10 +2,10 @@
 
 use nativeview_store::{NvTable, Res, Rgba, WordEnum};
 
-use super::resources::{BackgroundFillRes, BoxShadows};
+use super::resources::{BackgroundFillRes, BoxBorders, BoxShadows};
 use super::ColorSchemeHint;
 use crate::filter::FilterListRes;
-use crate::shape::BoxShapeRes;
+use crate::shape::{BoxShapeRes, CornerKind};
 
 /// Content clipping and scrolling behavior along a single axis (CSS `overflow-x` / `overflow-y`).
 #[repr(u8)]
@@ -55,6 +55,87 @@ pub enum CornerCurve {
     Circular = 0,
     /// Continuous G2 curvature squircle (`kCACornerCurveContinuous` / CSS `corner-shape: squircle`).
     Continuous = 1,
+}
+
+/// Composable uniform corner shape keyword packed into `Visual` W8 (CSS `corner-shape`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum CornerShapeKind {
+    /// Standard circular quarter-arc (`corner-shape: round`, default).
+    #[default]
+    Round = 0,
+    /// Apple-style G2 curvature-continuous squircle (`corner-shape: squircle`).
+    Squircle = 1,
+    /// Straight diagonal chamfer (`corner-shape: bevel`).
+    Bevel = 2,
+    /// Concave circular quarter-arc (`corner-shape: scoop`).
+    Scoop = 3,
+    /// Concave 90° rectangular step (`corner-shape: notch`).
+    Notch = 4,
+    /// Sharp 90° square corner (`corner-shape: square`).
+    Square = 5,
+}
+
+impl CornerShapeKind {
+    /// Maps this packed enum to the corresponding [`CornerKind`] (for `Square`, returns
+    /// `CornerKind::Round` because square corners zero out the radius).
+    #[inline(always)]
+    pub const fn to_corner_kind(self) -> CornerKind {
+        match self {
+            Self::Round | Self::Square => CornerKind::Round,
+            Self::Squircle => CornerKind::Squircle,
+            Self::Bevel => CornerKind::Bevel,
+            Self::Scoop => CornerKind::Scoop,
+            Self::Notch => CornerKind::Notch,
+        }
+    }
+
+    /// Converts a keyword [`CornerKind`] into a packed [`CornerShapeKind`], returning `None`
+    /// for parameterized `Superellipse(k)` / `Smooth(s)` values.
+    #[inline(always)]
+    pub const fn from_corner_kind(kind: CornerKind) -> Option<Self> {
+        match kind {
+            CornerKind::Round => Some(Self::Round),
+            CornerKind::Squircle => Some(Self::Squircle),
+            CornerKind::Bevel => Some(Self::Bevel),
+            CornerKind::Scoop => Some(Self::Scoop),
+            CornerKind::Notch => Some(Self::Notch),
+            CornerKind::Superellipse(_) | CornerKind::Smooth(_) => None,
+        }
+    }
+
+    /// Resolves the effective uniform [`CornerKind`] combining `self` with legacy
+    /// [`CornerCurve::Continuous`] when `self == Self::Round`.
+    #[inline(always)]
+    pub const fn resolve_with_curve(self, curve: CornerCurve) -> CornerKind {
+        match self {
+            Self::Round => match curve {
+                CornerCurve::Circular => CornerKind::Round,
+                CornerCurve::Continuous => CornerKind::Squircle,
+            },
+            other => other.to_corner_kind(),
+        }
+    }
+}
+
+/// Border and outline stroke style (`solid`, `dashed`, `dotted`, `double`, `none`).
+///
+/// `Solid = 0` (`#[default]`) so unattached zero dense `Visual` rows default naturally to `Solid`
+/// on every host.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum BorderStyle {
+    /// Continuous solid stroke (`solid`, default).
+    #[default]
+    Solid = 0,
+    /// Dashed stroke (`dashed`).
+    Dashed = 1,
+    /// Dotted stroke (`dotted`).
+    Dotted = 2,
+    /// Double-line stroke (`double`).
+    Double = 3,
+    /// No stroke (`none`).
+    None = 4,
 }
 
 /// CSS-accurate inherited visibility (`Inherit` follows parent; explicit `Visible` overrides a
@@ -145,6 +226,21 @@ pub struct Visual {
     /// Per-subtree color-scheme hint for native controls & scrollbars (packs into `visibility`'s paint word).
     #[effect(paint)]
     pub color_scheme: ColorSchemeHint,
+    /// Composable uniform corner shape (`round`, `squircle`, `bevel`, `scoop`, `notch`, `square`; packs into `visibility`'s paint word).
+    #[effect(paint)]
+    pub corner_shape: CornerShapeKind,
+    /// Uniform border stroke style (`solid`, `dashed`, `dotted`, `double`, `none`; packs into `visibility`'s paint word).
+    #[effect(paint)]
+    pub border_style: BorderStyle,
+    /// Outline stroke style (`solid`, `dashed`, `dotted`, `double`, `none`; packs into `visibility`'s paint word).
+    #[effect(paint)]
+    pub outline_style: BorderStyle,
+    /// When `true`, `border_shape` `BoxShape::Rect` corners encode logical `[SS, SE, EE, ES]` and mirror horizontally in RTL (packs into `visibility`'s paint word).
+    #[effect(paint)]
+    pub corners_logical: bool,
+    /// Optional per-side borders and decoupled layout-neutral focus ring (`nv.res.box_borders`).
+    #[effect(layout, paint)]
+    pub box_borders: Res<BoxBorders>,
     /// Optional drop/inset shadow stack (`box-shadow`).
     #[effect(paint)]
     pub box_shadows: Res<BoxShadows>,

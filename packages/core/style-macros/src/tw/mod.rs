@@ -1,6 +1,7 @@
 //! `tw!("...")` proc-macro lowering and shared utility-string compiler used by `recipe!`.
 
 mod analyze;
+mod borders_lower;
 mod color_lower;
 mod filter_lower;
 mod gradient_lower;
@@ -19,6 +20,7 @@ use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
 use analyze::ClassifiedVariants;
+use borders_lower::{is_divide_utility, lower_group_divide};
 use gradient_lower::lower_group_conic;
 use lower::{lower_class, LowerTarget};
 use static_check::{is_pure_semantic_classes, is_static_classes};
@@ -239,26 +241,69 @@ fn emit_group_stmt(
         });
     }
 
+    let divide_patch = lower_group_divide(items, themed, span)?;
+    let has_non_divide = items.iter().any(|cls| !is_divide_utility(&cls.utility));
+
     if cv.has_rule_predicate() {
         let pred = cv.rule_predicate_tokens();
-        let mut patch_expr = quote! { __nv_patch };
-        for cls in items {
-            patch_expr =
-                lower_class(patch_expr, &cls.utility, LowerTarget::Patch, themed, span, cv.is_marker)?;
+        let mut out = TokenStream::new();
+        if has_non_divide {
+            let mut patch_expr = quote! { __nv_patch };
+            for cls in items {
+                patch_expr = lower_class(
+                    patch_expr,
+                    &cls.utility,
+                    LowerTarget::Patch,
+                    themed,
+                    span,
+                    cv.is_marker,
+                )?;
+            }
+            patch_expr = lower_group_conic(patch_expr, items, themed, span)?;
+            out.extend(quote! {
+                __nv_style = __nv_style.when_with(#pred, |__nv_patch| #patch_expr);
+            });
         }
-        patch_expr = lower_group_conic(patch_expr, items, themed, span)?;
-        return Ok(quote! {
-            __nv_style = __nv_style.when_with(#pred, |__nv_patch| #patch_expr);
-        });
+        if let Some(div_expr) = divide_patch {
+            let ms = quote! { ::nativeview_style::__macro_support };
+            out.extend(quote! {
+                __nv_style = __nv_style.when_with(
+                    (#pred).with_structural(#ms::StructuralFlags::CHILDREN_NOT_FIRST),
+                    |__nv_divide_patch| #div_expr,
+                );
+            });
+        }
+        return Ok(out);
     }
 
     // Unconditional base declarations.
-    let mut style_expr = quote! { __nv_style };
-    for cls in items {
-        style_expr = lower_class(style_expr, &cls.utility, LowerTarget::Style, themed, span, cv.is_marker)?;
+    let mut out = TokenStream::new();
+    if has_non_divide {
+        let mut style_expr = quote! { __nv_style };
+        for cls in items {
+            style_expr = lower_class(
+                style_expr,
+                &cls.utility,
+                LowerTarget::Style,
+                themed,
+                span,
+                cv.is_marker,
+            )?;
+        }
+        style_expr = lower_group_conic(style_expr, items, themed, span)?;
+        out.extend(quote! {
+            __nv_style = #style_expr;
+        });
     }
-    style_expr = lower_group_conic(style_expr, items, themed, span)?;
-    Ok(quote! {
-        __nv_style = #style_expr;
-    })
+    if let Some(div_expr) = divide_patch {
+        let ms = quote! { ::nativeview_style::__macro_support };
+        out.extend(quote! {
+            __nv_style = __nv_style.when_with(
+                #ms::RulePredicate::default()
+                    .with_structural(#ms::StructuralFlags::CHILDREN_NOT_FIRST),
+                |__nv_divide_patch| #div_expr,
+            );
+        });
+    }
+    Ok(out)
 }

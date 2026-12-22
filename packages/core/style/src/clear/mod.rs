@@ -6,9 +6,9 @@ mod extras;
 use nativeview_abi::FlexDirection;
 use nativeview_store::{GridLine, Length, NodeId, Rgba, Transaction};
 use nativeview_tables::tables::{
-    AlignItems, AlignSelf, ColorSchemeHint, ContainerType, CornerCurve, Direction, Display,
-    FlexWrap, GridItem, GridLayout, JustifyContent, Layout, Overflow, Position, Transform,
-    Typography, Visual,
+    AlignItems, AlignSelf, BorderStyle, ColorSchemeHint, ContainerType, CornerCurve,
+    CornerShapeKind, Direction, Display, FlexWrap, GridItem, GridLayout, JustifyContent, Layout,
+    Overflow, Position, Transform, Typography, Visual,
 };
 
 use crate::mask::{
@@ -21,15 +21,16 @@ use crate::mask::{
     L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT,
     L_MAR_RIGHT, L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM,
     L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS,
-    S_BORDER_WIDTH, S_COLOR_SCHEME, S_CORNER_CURVE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR,
-    S_OUTLINE_OFFSET, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_VISUAL_BITS, S_Z_INDEX,
+    S_BORDER_STYLE, S_BORDER_WIDTH, S_COLOR_SCHEME, S_CORNERS_LOGICAL, S_CORNER_CURVE,
+    S_CORNER_SHAPE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_STYLE,
+    S_OUTLINE_WIDTH, S_TEXT_COLOR, S_VISUAL_BITS, S_Z_INDEX,
 };
 use crate::mask::overrides::{
-    StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_SHADOWS,
-    OVERRIDE_CLIP_PATH, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE,
-    OVERRIDE_FONT_VARIATIONS, OVERRIDE_FONT_WEIGHT, OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT,
-    OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_SCROLL_SNAP_ALIGN,
-    OVERRIDE_SCROLL_SNAP_STOP, OVERRIDE_TEXT_ALIGN,
+    StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_BORDERS,
+    OVERRIDE_BOX_SHADOWS, OVERRIDE_CLIP_PATH, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY,
+    OVERRIDE_FONT_STYLE, OVERRIDE_FONT_VARIATIONS, OVERRIDE_FONT_WEIGHT, OVERRIDE_LETTER_SPACING,
+    OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y,
+    OVERRIDE_SCROLL_SNAP_ALIGN, OVERRIDE_SCROLL_SNAP_STOP, OVERRIDE_TEXT_ALIGN,
     OVERRIDE_TEXT_DECORATION, OVERRIDE_TEXT_TRANSFORM, OVERRIDE_USER_SELECT, OVERRIDE_WHITE_SPACE,
 };
 use crate::TypedStyle;
@@ -302,6 +303,9 @@ impl TypedStyle {
         let drop_border_shape = (ov_extra & OVERRIDE_BORDER_SHAPE == 0)
             && ex.is_some_and(|e| e.border_shape.is_some())
             && next_ex.is_none_or(|n| n.border_shape.is_none());
+        let drop_box_borders = (ov_extra & OVERRIDE_BOX_BORDERS == 0)
+            && ex.is_some_and(|e| e.box_borders.is_some())
+            && next_ex.is_none_or(|n| n.box_borders.is_none());
         let drop_filter = ex.is_some_and(|e| e.filter.is_some())
             && next_ex.is_none_or(|n| n.filter.is_none());
         let drop_backdrop = ex.is_some_and(|e| e.backdrop_filter.is_some())
@@ -315,6 +319,7 @@ impl TypedStyle {
             && !drop_fill
             && !drop_clip
             && !drop_border_shape
+            && !drop_box_borders
             && !drop_filter
             && !drop_backdrop
             && !drop_vis
@@ -328,6 +333,10 @@ impl TypedStyle {
         if dropped & S_BORDER_WIDTH != 0 { vis = vis.border_width(0.0); }
         if dropped & S_BORDER_RADIUS != 0 { vis = vis.border_radius(0.0); }
         if dropped & S_CORNER_CURVE != 0 { vis = vis.corner_curve(CornerCurve::Circular); }
+        if dropped & S_CORNER_SHAPE != 0 { vis = vis.corner_shape(CornerShapeKind::Round); }
+        if dropped & S_BORDER_STYLE != 0 { vis = vis.border_style(BorderStyle::Solid); }
+        if dropped & S_OUTLINE_STYLE != 0 { vis = vis.outline_style(BorderStyle::Solid); }
+        if dropped & S_CORNERS_LOGICAL != 0 { vis = vis.corners_logical(false); }
         if dropped & S_COLOR_SCHEME != 0 { vis = vis.color_scheme(ColorSchemeHint::Auto); }
         if dropped & S_OUTLINE_COLOR != 0 { vis = vis.outline_color(Rgba::TRANSPARENT); }
         if dropped & S_OUTLINE_WIDTH != 0 { vis = vis.outline_width(0.0); }
@@ -340,6 +349,7 @@ impl TypedStyle {
         if drop_fill { vis = vis.background_fill(None); }
         if drop_clip { vis = vis.clip_path(None); }
         if drop_border_shape { vis = vis.border_shape(None); }
+        if drop_box_borders { vis = vis.box_borders(None); }
         if drop_filter { vis = vis.filter(None); }
         if drop_backdrop { vis = vis.backdrop_filter(None); }
         if drop_vis { vis = vis.visibility(nativeview_tables::tables::Visibility::Inherit); }

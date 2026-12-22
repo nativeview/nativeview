@@ -22,9 +22,11 @@ use nativeview_compositor::{
 use crate::gpu::paragraph_blob::paint_paragraph_cached;
 use crate::gpu::renderer_cache::SkiaRendererCaches;
 use crate::gpu::skia_graphics::draw_rounded_rect_gradient_curved;
+use crate::gpu::skia::borders::{
+    draw_border_rrect_styled, draw_border_shape_styled, draw_box_borders, draw_focus_ring,
+};
 use crate::gpu::skia::shapes::{
-    draw_border_rrect_curved, draw_border_shape, draw_fill_rrect_curved, draw_fill_shape,
-    draw_fill_shape_gradient, draw_shadow_shape,
+    draw_fill_rrect_curved, draw_fill_shape, draw_fill_shape_gradient, draw_shadow_shape,
 };
 use crate::gpu::skia_primitives::{
     draw_fill_rrect, draw_inset_shadow_cached, draw_shadow_cached, draw_text_cached, FramePaints,
@@ -303,8 +305,9 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 width: stroke_w,
                 color,
                 corner_curve,
+                border_style,
             } => {
-                draw_border_rrect_curved(
+                draw_border_rrect_styled(
                     self.canvas,
                     &mut self.paints.fill,
                     translate_rect(local_rect, wx, wy),
@@ -312,6 +315,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                     stroke_w,
                     color,
                     corner_curve,
+                    border_style,
                 );
             }
             LocalPaintOp::PushLocalClip { .. } | LocalPaintOp::PopLocalClip => {}
@@ -341,9 +345,16 @@ impl ReplaySink for SkiaReplaySink<'_> {
                     );
                 }
             }
-            LocalPaintOp::StrokeShape { local_rect, shape_idx, width: stroke_w, inset_px, color } => {
+            LocalPaintOp::StrokeShape {
+                local_rect,
+                shape_idx,
+                width: stroke_w,
+                inset_px,
+                color,
+                border_style,
+            } => {
                 if let Some(shape) = scene.arenas().shape(shape_idx) {
-                    draw_border_shape(
+                    draw_border_shape_styled(
                         self.canvas,
                         &mut self.paints.fill,
                         translate_rect(local_rect, wx, wy),
@@ -351,6 +362,53 @@ impl ReplaySink for SkiaReplaySink<'_> {
                         stroke_w,
                         inset_px,
                         color,
+                        border_style,
+                    );
+                }
+            }
+            LocalPaintOp::StrokeBoxBorders {
+                local_rect,
+                radius,
+                borders_idx,
+                shape_idx,
+                corner_curve,
+            } => {
+                if let Some(borders) = scene.arenas().box_borders(borders_idx) {
+                    let shape = (shape_idx != u32::MAX)
+                        .then(|| scene.arenas().shape(shape_idx))
+                        .flatten();
+                    draw_box_borders(
+                        self.canvas,
+                        &mut self.paints.fill,
+                        translate_rect(local_rect, wx, wy),
+                        radius,
+                        borders,
+                        shape,
+                        corner_curve,
+                    );
+                }
+            }
+            LocalPaintOp::DrawFocusRing {
+                local_rect,
+                radius,
+                borders_idx,
+                shape_idx,
+                corner_curve,
+            } => {
+                if let Some(borders) = scene.arenas().box_borders(borders_idx)
+                    && let Some(ring) = borders.ring
+                {
+                    let shape = (shape_idx != u32::MAX)
+                        .then(|| scene.arenas().shape(shape_idx))
+                        .flatten();
+                    draw_focus_ring(
+                        self.canvas,
+                        &mut self.paints.fill,
+                        translate_rect(local_rect, wx, wy),
+                        radius,
+                        ring,
+                        shape,
+                        corner_curve,
                     );
                 }
             }

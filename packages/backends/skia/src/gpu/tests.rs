@@ -32,6 +32,7 @@ fn sample_parity_display_list() -> DisplayList {
                 radius: 8.0,
                 width: 4.0,
                 color: ColorRgba::WHITE,
+                border_style: nativeview_tables::tables::BorderStyle::Solid,
             },
             // 50% opacity red square over black background -> ~(128, 0, 0).
             PaintOp::SaveOpacity(0.5),

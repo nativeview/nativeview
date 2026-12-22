@@ -293,10 +293,37 @@ impl Default for EffectNode {
 /// Computes the outline part of `EffectNode::paint_outset_px` from a resolved [`nativeview_engine::snapshots::VisualSnapshot`].
 #[inline]
 pub fn outline_outset_px_of(style: &nativeview_engine::snapshots::VisualSnapshot) -> u16 {
-    if style.outline_color.a == 0 {
+    if style.outline_color.a == 0
+        || style.outline_style == nativeview_tables::tables::BorderStyle::None
+    {
         return 0;
     }
     let ext = nativeview_tables::tables::outline_outset_extent(style.outline_width, style.outline_offset);
+    if ext > 0.0 {
+        ext.ceil().min(f32::from(u16::MAX)) as u16
+    } else {
+        0
+    }
+}
+
+/// Computes the outward paint-outset contribution of a decoupled focus ring on `id`.
+#[inline]
+pub fn ring_outset_px_of<L: nativeview_layout::StoreLayoutEngine>(
+    store: &nativeview_store::NodeStore,
+    layout_scene: &nativeview_layout::LaidOutScene<L>,
+    id: NodeId,
+) -> u16 {
+    let Some(bb) = layout_scene.style_cascade().effective_box_borders(store, id) else {
+        return 0;
+    };
+    if !bb.has_ring() || bb.ring_inset || bb.ring_width <= 0.0 {
+        return 0;
+    }
+    let ext = nativeview_tables::tables::ring_outset_extent(
+        bb.ring_width,
+        bb.ring_offset_width,
+        bb.ring_inset,
+    );
     if ext > 0.0 {
         ext.ceil().min(f32::from(u16::MAX)) as u16
     } else {

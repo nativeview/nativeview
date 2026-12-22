@@ -38,7 +38,7 @@ fn interactive_semantic_and_group_state_variants_combine_masks() {
         .filter(|r| r.predicate.state.self_mask == InteractionState::FOCUS_VISIBLE)
         .collect();
     assert_eq!(fv_rules.len(), 1);
-    assert_eq!(fv_rules[0].patch.patch.get_prop(Visual::OUTLINE_WIDTH), Some(2.0));
+    assert_eq!(fv_rules[0].patch.box_borders.expect("ring box_borders").ring_width, 2.0);
 }
 
 #[test]
@@ -334,8 +334,8 @@ fn semantic_colors_shadows_and_text_res_lower_into_patches() {
         .find(|r| r.predicate.state.self_mask == InteractionState::FOCUS_VISIBLE)
         .expect("focus-visible rule");
     assert_eq!(
-        fv.patch.patch.get_semantic_color(Visual::OUTLINE_COLOR),
-        Some(SemanticColorSlot::role(SemanticColor::Ring.index() as u8))
+        fv.patch.box_borders.expect("ring box_borders").semantic_slots[nativeview_tables::tables::SEM_SLOT_RING],
+        SemanticColorSlot::role(SemanticColor::Ring.index() as u8)
     );
 
     let md = s

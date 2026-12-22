@@ -13,11 +13,12 @@ use nativeview_tables::tables::{
 
 use crate::mask::S_BG;
 use crate::mask::overrides::{
-    StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_SHADOWS,
-    OVERRIDE_CAPTURE_MODE, OVERRIDE_CLIP_PATH, OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH,
-    OVERRIDE_IS_GROUP, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y,
-    OVERRIDE_HIT_OUTSET, OVERRIDE_POINTER_EVENTS, OVERRIDE_SCROLL_AXES, OVERRIDE_SCROLL_PADDING,
-    OVERRIDE_SCROLL_SNAP_AXIS, OVERRIDE_SCROLL_SNAP_STRICTNESS, OVERRIDE_TOUCH_ACTION,
+    StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_BORDERS,
+    OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_CLIP_PATH, OVERRIDE_CURSOR,
+    OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_HIT_OUTSET, OVERRIDE_IS_GROUP, OVERRIDE_OVERFLOW_ANCHOR,
+    OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS, OVERRIDE_SCROLL_AXES,
+    OVERRIDE_SCROLL_PADDING, OVERRIDE_SCROLL_SNAP_AXIS, OVERRIDE_SCROLL_SNAP_STRICTNESS,
+    OVERRIDE_TOUCH_ACTION,
 };
 use crate::{pack_media_query, AnchorStyle, TypedStyle};
 
@@ -169,6 +170,12 @@ impl TypedStyle {
             let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
             tx.edit::<Visual>(node).border_shape(res.as_ref());
         }
+        if (ov_extra & OVERRIDE_BOX_BORDERS == 0)
+            && let Some(ref borders) = extra.box_borders
+        {
+            let res = (!borders.is_empty()).then_some(borders);
+            tx.edit::<Visual>(node).box_borders(res);
+        }
         if let Some(ref list) = extra.filter {
             tx.edit::<Visual>(node).filter(filter_res(list).as_ref());
         }
@@ -229,6 +236,14 @@ impl TypedStyle {
         {
             let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
             tx.edit::<Visual>(node).border_shape(res.as_ref());
+        }
+        if (ov_extra & OVERRIDE_BOX_BORDERS == 0)
+            && let Some(ref borders) = extra.box_borders
+            && ((prev_ov_extra & OVERRIDE_BOX_BORDERS != 0)
+                || !prev_ex.is_some_and(|p| p.box_borders.as_ref() == Some(borders)))
+        {
+            let res = (!borders.is_empty()).then_some(borders);
+            tx.edit::<Visual>(node).box_borders(res);
         }
         if let Some(ref list) = extra.filter
             && prev_ex.is_none_or(|p| p.filter.as_deref() != Some(&**list))

@@ -113,12 +113,13 @@ pub use spec::{
 };
 pub use tokens::{
     clear_runtime_platform_kind, radii_from_base, scoped_runtime_platform_kind,
-    set_runtime_platform_kind, BorderStyle, ChannelOp, ColorExpr, ColorRef, CssPropertyDef,
-    CssPropertySyntax, CssThemePack, CustomVariantDef, IntoColorExpr, IntoTokenValue, LengthExpr,
-    LineHeight, PlatformKind, Polarity, RuntimePlatformKindGuard, SafeAreaEdge, SemanticColor,
-    SemanticRadius, SemanticShadow, SemanticTextSize, StyleEnv, ThemeOverride, ThemeValues,
-    TokenId, TokenValue, DEFAULT_TEXT_SIZES,
+    set_runtime_platform_kind, BorderStyle, ChannelOp, ColorExpr, ColorRef, CornerShapeKind,
+    CssPropertyDef, CssPropertySyntax, CssThemePack, CustomVariantDef, IntoColorExpr,
+    IntoTokenValue, LengthExpr, LineHeight, PlatformKind, Polarity, RuntimePlatformKindGuard,
+    SafeAreaEdge, SemanticColor, SemanticRadius, SemanticShadow, SemanticTextSize, StyleEnv,
+    ThemeOverride, ThemeValues, TokenId, TokenValue, DEFAULT_TEXT_SIZES,
 };
+pub use nativeview_tables::tables::BoxBorders;
 pub use nativeview_tables::rules::{
     AttrMatch, ContainerAtom, HasChildPredicate, NodeSelectors, RulePredicate, StatePredicate,
     StructuralFlags, TargetStateMatch,
@@ -144,14 +145,16 @@ pub use mask::{
     L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_ALL, L_MAR_BOTTOM,
     L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAR_X, L_MAR_Y, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT,
     L_MIN_WIDTH, L_PAD_ALL, L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_PAD_X, L_PAD_Y,
-    L_WIDTH, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_WIDTH, S_COLOR_SCHEME, S_CORNER_CURVE, S_FONT_SIZE,
-    S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_TYPO_BITS,
-    S_VISUAL_BITS, S_Z_INDEX,
+    L_WIDTH, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_STYLE, S_BORDER_WIDTH, S_COLOR_SCHEME,
+    S_CORNERS_LOGICAL, S_CORNER_CURVE, S_CORNER_SHAPE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR,
+    S_OUTLINE_OFFSET, S_OUTLINE_STYLE, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_TYPO_BITS, S_VISUAL_BITS,
+    S_Z_INDEX,
 };
 pub use mask::overrides::{
     color_channels_from_style_mask, style_mask_from_color_channels, StyleOverrideMask,
     OVERRIDE_ANCHOR, OVERRIDE_ANCHOR_DECL, OVERRIDE_ANCHOR_POS, OVERRIDE_BACKGROUND_FILL,
-    OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_CLIP_PATH,
+    OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_BORDERS, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE,
+    OVERRIDE_CLIP_PATH,
     OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_FLEX_WRAP,
     OVERRIDE_SCROLL_AXES, OVERRIDE_SCROLL_PADDING, OVERRIDE_SCROLL_SNAP_ALIGN,
     OVERRIDE_SCROLL_SNAP_AXIS, OVERRIDE_SCROLL_SNAP_STOP, OVERRIDE_SCROLL_SNAP_STRICTNESS,
@@ -465,6 +468,12 @@ impl TypedStyle {
         self.extra.as_deref().and_then(|e| e.border_shape.as_ref())
     }
 
+    /// Read-only view of `box_borders` when set.
+    #[inline]
+    pub fn box_borders_value(&self) -> Option<BoxBorders> {
+        self.extra.as_deref().and_then(|e| e.box_borders)
+    }
+
     /// Read-only view of `clip_path` when set.
     #[inline]
     pub fn clip_path_value(&self) -> Option<&BoxShape> {
@@ -599,11 +608,12 @@ pub mod __macro_support {
     };
     pub use nativeview_tables::paint::{BackgroundFill, ConicGradient, GradientStop};
     pub use nativeview_tables::tables::{
-        calc_field, AlignSelf, BoxShadow, CalcExpr, CalcOp, CalcTable, ContainerType, CornerCurve,
-        Display, FlexWrap, FontStyle, GridAutoFlow, Isolation, ListStylePosition, ListStyleType,
-        Overflow, OverflowWrap, OverscrollBehavior, PointerEvents, ScrollSnapAlign, ScrollSnapAxis,
-        ScrollSnapStop, ScrollSnapStrictness, Side, TextAlign, TextDecoration, TextDecorationStyle,
-        TextOverflow, TextTransform, TouchAction, UserSelect, VerticalAlign, Visibility, WhiteSpace,
+        calc_field, AlignSelf, BorderStyle, BoxBorders, BoxShadow, CalcExpr, CalcOp, CalcTable,
+        ContainerType, CornerCurve, CornerShapeKind, Display, FlexWrap, FontStyle, GridAutoFlow,
+        Isolation, ListStylePosition, ListStyleType, Overflow, OverflowWrap, OverscrollBehavior,
+        PointerEvents, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, Side,
+        TextAlign, TextDecoration, TextDecorationStyle, TextOverflow, TextTransform, TouchAction,
+        UserSelect, VerticalAlign, Visibility, WhiteSpace,
     };
     pub use nativeview_tables::tables::{
         BackfaceVisibility, TransformStyle,

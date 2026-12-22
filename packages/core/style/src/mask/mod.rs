@@ -115,7 +115,7 @@ impl Not for LayoutMask {
 /// or overridden by a standalone visual/typography modifier.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub struct StyleMask(u16);
+pub struct StyleMask(u32);
 
 impl StyleMask {
     /// Empty mask with no visual or typography scalar fields set.
@@ -123,13 +123,13 @@ impl StyleMask {
 
     /// Wraps raw `S_*` bit flags into a [`StyleMask`].
     #[inline]
-    pub const fn from_bits(bits: u16) -> Self {
+    pub const fn from_bits(bits: u32) -> Self {
         Self(bits)
     }
 
-    /// Returns the raw `u16` bit flags.
+    /// Returns the raw `u32` bit flags.
     #[inline]
-    pub const fn bits(self) -> u16 {
+    pub const fn bits(self) -> u32 {
         self.0
     }
 
@@ -141,13 +141,13 @@ impl StyleMask {
 
     /// Returns `true` if every bit in `bits` is set in `self`.
     #[inline]
-    pub const fn contains(self, bits: u16) -> bool {
+    pub const fn contains(self, bits: u32) -> bool {
         (self.0 & bits) == bits
     }
 
     /// Returns `true` if any bit in `bits` is set in `self`.
     #[inline]
-    pub const fn intersects(self, bits: u16) -> bool {
+    pub const fn intersects(self, bits: u32) -> bool {
         (self.0 & bits) != 0
     }
 
@@ -166,10 +166,10 @@ impl BitOr for StyleMask {
     }
 }
 
-impl BitOr<u16> for StyleMask {
+impl BitOr<u32> for StyleMask {
     type Output = Self;
     #[inline]
-    fn bitor(self, rhs: u16) -> Self {
+    fn bitor(self, rhs: u32) -> Self {
         Self(self.0 | rhs)
     }
 }
@@ -181,9 +181,9 @@ impl BitOrAssign for StyleMask {
     }
 }
 
-impl BitOrAssign<u16> for StyleMask {
+impl BitOrAssign<u32> for StyleMask {
     #[inline]
-    fn bitor_assign(&mut self, rhs: u16) {
+    fn bitor_assign(&mut self, rhs: u32) {
         self.0 |= rhs;
     }
 }
@@ -375,38 +375,50 @@ pub const L_MAR_X: u32 = L_MAR_LEFT | L_MAR_RIGHT;
 pub const L_MAR_Y: u32 = L_MAR_TOP | L_MAR_BOTTOM;
 
 /// `StyleMask` bit for `Visual::background`.
-pub const S_BG: u16 = 1 << 0;
+pub const S_BG: u32 = 1 << 0;
 /// `StyleMask` bit for `Visual::border_color`.
-pub const S_BORDER_COLOR: u16 = 1 << 1;
+pub const S_BORDER_COLOR: u32 = 1 << 1;
 /// `StyleMask` bit for `Visual::border_width`.
-pub const S_BORDER_WIDTH: u16 = 1 << 2;
+pub const S_BORDER_WIDTH: u32 = 1 << 2;
 /// `StyleMask` bit for `Visual::border_radius`.
-pub const S_BORDER_RADIUS: u16 = 1 << 3;
+pub const S_BORDER_RADIUS: u32 = 1 << 3;
 /// `StyleMask` bit for `Visual::opacity`.
-pub const S_OPACITY: u16 = 1 << 4;
+pub const S_OPACITY: u32 = 1 << 4;
 /// `StyleMask` bit for `Visual::z_index`.
-pub const S_Z_INDEX: u16 = 1 << 5;
+pub const S_Z_INDEX: u32 = 1 << 5;
 /// `StyleMask` bit for `Typography::color`.
-pub const S_TEXT_COLOR: u16 = 1 << 6;
+pub const S_TEXT_COLOR: u32 = 1 << 6;
 /// `StyleMask` bit for `Typography::font_size`.
-pub const S_FONT_SIZE: u16 = 1 << 7;
+pub const S_FONT_SIZE: u32 = 1 << 7;
 /// `StyleMask` bit for `Visual::outline_color`.
-pub const S_OUTLINE_COLOR: u16 = 1 << 8;
+pub const S_OUTLINE_COLOR: u32 = 1 << 8;
 /// `StyleMask` bit for `Visual::outline_width`.
-pub const S_OUTLINE_WIDTH: u16 = 1 << 9;
+pub const S_OUTLINE_WIDTH: u32 = 1 << 9;
 /// `StyleMask` bit for `Visual::outline_offset`.
-pub const S_OUTLINE_OFFSET: u16 = 1 << 10;
+pub const S_OUTLINE_OFFSET: u32 = 1 << 10;
 /// `StyleMask` bit for `Visual::corner_curve`.
-pub const S_CORNER_CURVE: u16 = 1 << 11;
+pub const S_CORNER_CURVE: u32 = 1 << 11;
 /// `StyleMask` bit for `Visual::color_scheme`.
-pub const S_COLOR_SCHEME: u16 = 1 << 12;
+pub const S_COLOR_SCHEME: u32 = 1 << 12;
+/// `StyleMask` bit for `Visual::corner_shape`.
+pub const S_CORNER_SHAPE: u32 = 1 << 13;
+/// `StyleMask` bit for `Visual::border_style`.
+pub const S_BORDER_STYLE: u32 = 1 << 14;
+/// `StyleMask` bit for `Visual::outline_style`.
+pub const S_OUTLINE_STYLE: u32 = 1 << 15;
+/// `StyleMask` bit for `Visual::corners_logical`.
+pub const S_CORNERS_LOGICAL: u32 = 1 << 16;
 
 /// Combined `StyleMask` bits targeting the `Visual` table.
-pub const S_VISUAL_BITS: u16 = S_BG
+pub const S_VISUAL_BITS: u32 = S_BG
     | S_BORDER_COLOR
     | S_BORDER_WIDTH
     | S_BORDER_RADIUS
     | S_CORNER_CURVE
+    | S_CORNER_SHAPE
+    | S_BORDER_STYLE
+    | S_OUTLINE_STYLE
+    | S_CORNERS_LOGICAL
     | S_COLOR_SCHEME
     | S_OUTLINE_COLOR
     | S_OUTLINE_WIDTH
@@ -414,7 +426,7 @@ pub const S_VISUAL_BITS: u16 = S_BG
     | S_OPACITY
     | S_Z_INDEX;
 /// Combined `StyleMask` bits targeting the `Typography` table.
-pub const S_TYPO_BITS: u16 = S_TEXT_COLOR | S_FONT_SIZE;
+pub const S_TYPO_BITS: u32 = S_TEXT_COLOR | S_FONT_SIZE;
 
 /// `LayoutExtMask` bit for `display`.
 pub const E_DISPLAY: u32 = 1 << 0;

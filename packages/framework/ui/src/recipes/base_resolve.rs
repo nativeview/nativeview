@@ -88,7 +88,7 @@ pub(crate) fn input(skin: Skin, terminal: bool, props: &InputRecipeProps) -> Inp
         slots.root = core::mem::take(&mut slots.root).merge(tw!("gap-0"));
         slots.field = core::mem::take(&mut slots.field).merge(tw!(
             "min-h-0 py-0 px-2 border hc:border rounded-none leading-none \
-             focus:ring-1 focus:-outline-offset-1 focus-visible:ring-1 focus-visible:-outline-offset-1"
+             focus:ring-1 focus:ring-inset focus:ring-offset-0 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-offset-0"
         ));
         if props.multiline {
             slots.field = core::mem::take(&mut slots.field).merge(tw!("min-h-12"));
@@ -108,7 +108,7 @@ pub(crate) fn select(skin: Skin, terminal: bool, props: &SelectRecipeProps) -> S
         slots.root = core::mem::take(&mut slots.root).merge(tw!("gap-0"));
         slots.trigger = core::mem::take(&mut slots.trigger).merge(tw!(
             "min-h-0 py-0 px-2 border-0 hc:border-0 rounded-none bg-subtle leading-none \
-             focus-visible:ring-1 focus-visible:-outline-offset-1 focus-visible:bg-accent"
+             focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-offset-0 focus-visible:bg-accent"
         ));
         slots.value = core::mem::take(&mut slots.value).merge(tw!("leading-none"));
         slots.option_label = core::mem::take(&mut slots.option_label).merge(tw!("leading-none"));
@@ -161,7 +161,7 @@ pub(crate) fn combobox(
         slots.root = core::mem::take(&mut slots.root).merge(tw!("gap-0"));
         slots.input = core::mem::take(&mut slots.input).merge(tw!(
             "min-h-0 py-0 px-2 border-0 hc:border-0 rounded-none bg-subtle leading-none \
-             focus:ring-1 focus:-outline-offset-1 focus-visible:ring-1 focus-visible:-outline-offset-1"
+             focus:ring-1 focus:ring-inset focus:ring-offset-0 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-offset-0"
         ));
         slots.popover = core::mem::take(&mut slots.popover).merge(tw!(
             "px-[7px] py-[15px] gap-0 border hc:border border-border bg-popover rounded-none shadow-none"
@@ -190,7 +190,7 @@ pub(crate) fn dropdown_menu(
         slots.root = core::mem::take(&mut slots.root).merge(tw!("gap-0"));
         slots.trigger = core::mem::take(&mut slots.trigger).merge(tw!(
             "min-h-0 py-0 px-2 border-0 hc:border-0 rounded-none bg-subtle leading-none \
-             focus-visible:ring-1 focus-visible:-outline-offset-1 focus-visible:bg-accent"
+             focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-offset-0 focus-visible:bg-accent"
         ));
         if props.open {
             slots.trigger = core::mem::take(&mut slots.trigger).merge(tw!("bg-accent"));
@@ -200,7 +200,7 @@ pub(crate) fn dropdown_menu(
         ));
         slots.item = core::mem::take(&mut slots.item).merge(tw!(
             "min-h-0 py-0 px-2 border-0 rounded-none leading-none \
-             focus-visible:ring-1 focus-visible:-outline-offset-1 focus-visible:bg-accent"
+             focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-offset-0 focus-visible:bg-accent"
         ));
         if props.active {
             slots.item = core::mem::take(&mut slots.item).merge(tw!("bg-accent border-0"));
@@ -226,7 +226,7 @@ pub(crate) fn context_menu(
         ));
         slots.item = core::mem::take(&mut slots.item).merge(tw!(
             "min-h-0 py-0 px-2 border-0 rounded-none leading-none \
-             focus-visible:ring-1 focus-visible:-outline-offset-1 focus-visible:bg-accent"
+             focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-offset-0 focus-visible:bg-accent"
         ));
         if props.active {
             slots.item = core::mem::take(&mut slots.item).merge(tw!("bg-accent border-0"));

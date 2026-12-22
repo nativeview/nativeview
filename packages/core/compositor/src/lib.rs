@@ -116,7 +116,8 @@ pub use nativeview_layout::SceneDirtyKind;
 pub use paint_op::{DisplayList, PaintOp};
 pub use paragraph_arena::SceneParagraph;
 pub use property_tree::{
-    outline_outset_px_of, ChunkIdx, ClipNode, ClipSlot, EffectNode, FilterSlot, PropertyTrees,
+    outline_outset_px_of, ring_outset_px_of, ChunkIdx, ClipNode, ClipSlot, EffectNode, FilterSlot,
+    PropertyTrees,
     ScrollPropIdx, FILTER_SLOT_NONE,
     ScrollPropertyNode, TransformNode,
 };

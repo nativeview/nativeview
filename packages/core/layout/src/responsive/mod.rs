@@ -122,6 +122,36 @@ pub(crate) fn visit_node_style_rules_inner<'a>(
     allow_not_first_child: bool,
     mut f: impl FnMut(Option<ConditionalTier>, RowPatchView<'a>),
 ) {
+    // 0. Parent-authored `CHILDREN_NOT_FIRST` (`divide-*`) rules targeting `id` as a non-first
+    //    visible direct child of `parent` (emitted before `id`'s own rules so child overrides win).
+    if allow_not_first_child
+        && let Some(parent) = store.parent(id).filter(|&p| p != id)
+        && let Some(parent_rules) = style_rules_of(store, parent)
+        && parent_rules.has_any(RuleSummaryMask::HAS_CHILD_DIVIDE)
+        && (filter_mask.is_empty() || parent_rules.has_any(filter_mask))
+        && matches_not_first_child(
+            store,
+            id,
+            media_env,
+            container_scope,
+            container_records,
+            interaction,
+        )
+    {
+        visit_rules_for_owner(
+            store,
+            parent,
+            parent_rules,
+            media_env,
+            container_scope,
+            container_records,
+            interaction,
+            false,
+            true,
+            &mut f,
+        );
+    }
+
     let Some(rules) = style_rules_of(store, id) else {
         return;
     };
@@ -129,6 +159,33 @@ pub(crate) fn visit_node_style_rules_inner<'a>(
         return;
     }
 
+    visit_rules_for_owner(
+        store,
+        id,
+        rules,
+        media_env,
+        container_scope,
+        container_records,
+        interaction,
+        allow_not_first_child,
+        false,
+        &mut f,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn visit_rules_for_owner<'a>(
+    store: &'a NodeStore,
+    id: NodeId,
+    rules: nativeview_tables::rules::StyleRulesView<'a>,
+    media_env: Option<&MediaEnv>,
+    container_scope: ContainerScope,
+    container_records: Option<&GenSlots<ContainerRecord>>,
+    interaction: Option<&InteractionTracker>,
+    allow_not_first_child: bool,
+    children_divide_only: bool,
+    f: &mut impl FnMut(Option<ConditionalTier>, RowPatchView<'a>),
+) {
     let summary = rules.summary_mask();
     // Lazily compute self + unnamed-group state at most once per visit.
     let mut self_state_cache: Option<InteractionState> = None;
@@ -143,6 +200,10 @@ pub(crate) fn visit_node_style_rules_inner<'a>(
             continue;
         }
         let pred = rv.predicate;
+        let is_child_divide = pred.structural.contains(StructuralFlags::CHILDREN_NOT_FIRST);
+        if children_divide_only != is_child_divide {
+            continue;
+        }
 
         // 1. `@media` atom.
         if let Some(mq) = pred.media {

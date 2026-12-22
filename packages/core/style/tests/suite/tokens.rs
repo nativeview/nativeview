@@ -22,7 +22,6 @@ use nativeview_tables::tables::{
     PointerEvents, Responsive, Transform, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
-use nativeview_tables::StylePatchExt;
 use nativeview_test_support::measure_allocs;
 
 #[test]
@@ -350,8 +349,8 @@ fn packed_style_matches_typed_style_rows_and_ring_maps_to_outline() {
         .bg(ColorRgba::rgb(24, 24, 27))
         .border(1.0, ColorRgba::rgb(63, 63, 70))
         .radius(8.0)
-        .ring(2.0, ColorRgba::rgb(59, 130, 246))
-        .ring_offset(2.0)
+        .outline(2.0, ColorRgba::rgb(59, 130, 246))
+        .outline_offset(2.0)
         .opacity(0.95)
         .overflow(Overflow::Hidden)
         .color(ColorRgba::WHITE)
@@ -393,11 +392,25 @@ fn packed_style_matches_typed_style_rows_and_ring_maps_to_outline() {
         store.row::<Responsive>(n_packed).show_on_widths()
     );
 
-    // ring_none clears outline cleanly; PendingStylePatch::ring sets outline in state rules.
-    let cleared = rich_scalar.clone().ring_none();
-    assert_eq!(cleared.style().outline_width, 0.0);
-    assert_eq!(cleared.style().outline_color, ColorRgba::TRANSPARENT);
-    assert_eq!(cleared.style().outline_offset, 0.0);
+    // Decoupled ring lives on BoxBorders without colliding with outline; ring_none zeroes ring only.
+    let with_ring = rich_scalar
+        .clone()
+        .ring(3.0, ColorRgba::rgb(14, 165, 233))
+        .ring_offset(2.0)
+        .ring_offset_color(ColorRgba::WHITE)
+        .ring_inset(true);
+    let bb = with_ring.box_borders_value().expect("ring populates BoxBorders");
+    assert_eq!(bb.ring_width, 3.0);
+    assert_eq!(bb.ring_offset_width, 2.0);
+    assert!(bb.ring_inset);
+    assert_eq!(with_ring.style().outline_width, 2.0, "ring must not clobber outline");
+
+    let cleared = with_ring.ring_none();
+    assert_eq!(cleared.style().outline_width, 2.0, "ring_none must not clobber outline");
+    let cleared_bb = cleared.box_borders_value().expect("ring_none stages cleared BoxBorders");
+    assert_eq!(cleared_bb.ring_width, 0.0);
+    assert_eq!(cleared_bb.ring_offset_width, 0.0);
+    assert!(!cleared_bb.ring_inset);
 
     let with_rules = TypedStyle::new()
         .box_shadows([BoxShadow::new(0.0, 2.0, 4.0, Rgba::BLACK)])

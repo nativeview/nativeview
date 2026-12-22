@@ -16,6 +16,7 @@ mod gpu_context_loss;
 mod interaction_overlay_scroll;
 mod multi_run_paragraph;
 mod pixels;
+mod s7_borders_corners;
 mod top_layer_focus_rehoist;
 mod unicode_shaping_emoji;
 mod zero_alloc;

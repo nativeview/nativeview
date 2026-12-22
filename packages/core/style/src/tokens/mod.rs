@@ -23,26 +23,10 @@ pub use env::{
 };
 pub use expr::{ChannelOp, ColorExpr, ColorRef, IntoColorExpr, LengthExpr};
 pub use nativeview_abi::{Polarity, SemanticColor, TokenId};
+pub use nativeview_tables::tables::{BorderStyle, CornerShapeKind};
 pub use pack::{CssPropertyDef, CssPropertySyntax, CssThemePack, CustomVariantDef, IntoTokenValue};
 pub use semantic::{SafeAreaEdge, SemanticRadius, SemanticShadow, SemanticTextSize};
 pub use theme::{radii_from_base, ThemeOverride, ThemeValues, DEFAULT_TEXT_SIZES};
-
-/// Border stroke style token value (`none`, `solid`, `dashed`, `dotted`, `double`).
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum BorderStyle {
-    /// No border stroke (`none`).
-    None = 0,
-    /// Continuous solid stroke (`solid`, default).
-    #[default]
-    Solid = 1,
-    /// Dashed stroke (`dashed`).
-    Dashed = 2,
-    /// Dotted stroke (`dotted`).
-    Dotted = 3,
-    /// Double-line stroke (`double`).
-    Double = 4,
-}
 
 /// Line-height design token value (`auto`, unitless ratio multiplier, or fixed logical pixels).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

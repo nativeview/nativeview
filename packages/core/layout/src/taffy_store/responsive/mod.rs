@@ -15,9 +15,9 @@ use nativeview_tables::interaction::style_rules_of;
 use nativeview_tables::media::{MediaEnv, MediaQuery, cascade_display};
 use nativeview_tables::rules::RuleSummaryMask;
 use nativeview_tables::tables::{
-    CalcTable, ContainerType, GridAutoFlow, GridItem, GridLayout, GridTracks, Layout as NvLayout,
-    Overflow as NvOverflow, Position as NvPosition, Responsive, Scroll, ScrollAxes,
-    Transform as TransformTable, Visual,
+    BorderStyle, BoxBorders, CalcTable, ContainerType, GridAutoFlow, GridItem, GridLayout,
+    GridTracks, Layout as NvLayout, Overflow as NvOverflow, Position as NvPosition, Responsive,
+    Scroll, ScrollAxes, Transform as TransformTable, Visual,
 };
 use super::container::scope::{ContainerRecord, ContainerScope, GenSlots};
 use super::transform_cb::transform_words_non_identity;
@@ -96,6 +96,8 @@ pub(crate) struct ResolvedResponsiveStyle {
     pub(crate) show_on_hidden: bool,
     pub(crate) layout_words: [Word; nativeview_tables::tables::LAYOUT_WORDS],
     pub(crate) border_width: f32,
+    pub(crate) border_style: BorderStyle,
+    pub(crate) box_borders: Option<BoxBorders>,
     pub(crate) overflow_x: NvOverflow,
     pub(crate) overflow_y: NvOverflow,
     pub(crate) scroll_axes: Option<ScrollAxes>,
@@ -179,10 +181,16 @@ impl ResolvedResponsiveStyle {
         store.copy_row_words::<TransformTable>(id, &mut tf_words);
         let has_transform = transform_words_non_identity(store, &tf_words);
         let base_calc = NvLayout::CALC_EXPRS.get(&layout_words);
+        let bb_id = vis.box_borders();
+        let box_borders = (!bb_id.is_none())
+            .then(|| store.resource::<BoxBorders>(bb_id).map(|v| v.to_owned()))
+            .flatten();
         let mut out = Self {
             show_on_hidden: false,
             layout_words,
             border_width: vis.border_width(),
+            border_style: vis.border_style(),
+            box_borders,
             overflow_x: vis.overflow_x(),
             overflow_y: vis.overflow_y(),
             scroll_axes: store.try_row::<Scroll>(id).map(|s| s.axes()),
@@ -214,6 +222,8 @@ impl ResolvedResponsiveStyle {
             show_on_hidden: true,
             layout_words,
             border_width: 0.0,
+            border_style: BorderStyle::Solid,
+            box_borders: None,
             overflow_x: NvOverflow::Visible,
             overflow_y: NvOverflow::Visible,
             scroll_axes: None,
@@ -232,7 +242,7 @@ impl ResolvedResponsiveStyle {
     }
 
     #[inline]
-    fn apply_patch(&mut self, store: &NodeStore, pv: RowPatchView<'_>) {
+    fn apply_patch(&mut self, store: &NodeStore, pv: RowPatchView<'_>, is_rtl: bool) {
         if pv.has_table::<NvLayout>()
             && let Some(cid) = pv.get_res_id(NvLayout::CALC_EXPRS)
         {
@@ -242,6 +252,26 @@ impl ResolvedResponsiveStyle {
         if pv.has_table::<Visual>() {
             if let Some(bw) = pv.get_prop(Visual::BORDER_WIDTH) {
                 self.border_width = bw;
+                if let Some(ref mut bb) = self.box_borders {
+                    bb.clear_side_widths();
+                }
+            }
+            if let Some(bs) = pv.get_prop(Visual::BORDER_STYLE) {
+                self.border_style = bs;
+                if let Some(ref mut bb) = self.box_borders {
+                    bb.clear_side_styles();
+                }
+            }
+            if let Some(rid) = pv.get_res_id(Visual::BOX_BORDERS) {
+                if rid.is_none() {
+                    self.box_borders = None;
+                } else if let Some(view) = store.resource::<BoxBorders>(rid) {
+                    let patch_bb = view.to_owned();
+                    match self.box_borders {
+                        Some(ref mut acc) => acc.merge_from(&patch_bb, is_rtl),
+                        None => self.box_borders = Some(patch_bb),
+                    }
+                }
             }
             if let Some(ox) = pv.get_prop(Visual::OVERFLOW_X) {
                 self.overflow_x = ox;
@@ -292,10 +322,21 @@ pub(crate) fn resolve_responsive_style(
     container_records: Option<&GenSlots<ContainerRecord>>,
     interaction: Option<&InteractionTracker>,
 ) -> Option<ResolvedResponsiveStyle> {
-    let resp = store.try_row::<Responsive>(id)?;
-    if resp.show_on().is_some_and(|q| !q.matches(media_env)) {
+    let own_resp = store.try_row::<Responsive>(id);
+    if let Some(resp) = own_resp
+        && resp.show_on().is_some_and(|q| !q.matches(media_env))
+    {
         return Some(ResolvedResponsiveStyle::hidden_only());
     }
+    let parent_has_divide = store
+        .parent(id)
+        .filter(|&p| p != id)
+        .and_then(|p| style_rules_of(store, p))
+        .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_CHILD_DIVIDE));
+    if own_resp.is_none() && !parent_has_divide {
+        return None;
+    }
+    let is_rtl = nativeview_tables::tables::is_node_rtl(store, id);
     let mut state: Option<ResolvedResponsiveStyle> = None;
     visit_node_style_rules(
         store,
@@ -312,7 +353,7 @@ pub(crate) fn resolve_responsive_style(
             let word = NvLayout::DISPLAY.word() as usize;
             let saved = r.layout_words[word];
             let before = NvLayout::DISPLAY.get(&r.layout_words);
-            r.apply_patch(store, pv);
+            r.apply_patch(store, pv, is_rtl);
             let after = NvLayout::DISPLAY.get(&r.layout_words);
             if cascade_display(store, id, before, tier, after) != after {
                 let bits = NvLayout::DISPLAY.mask();

@@ -92,8 +92,10 @@ abi_consts! {
     pub const NV_OVERRIDE_RES_FILTER: u32 = 1;
     /// `NvEmitResourceOverrideFn::field`: `Visual::backdrop_filter` (`nv.res.filter_list`).
     pub const NV_OVERRIDE_RES_BACKDROP_FILTER: u32 = 2;
+    /// `NvEmitResourceOverrideFn::field`: `Visual::box_borders` (`nv.res.box_borders`).
+    pub const NV_OVERRIDE_RES_BOX_BORDERS: u32 = 3;
     /// Number of `NV_OVERRIDE_RES_*` fields.
-    pub const NV_OVERRIDE_RES_FIELDS: u32 = 3;
+    pub const NV_OVERRIDE_RES_FIELDS: u32 = 4;
     /// Maximum payload words of one resource override (an 8-matrix filter list with 8 stages).
     pub const NV_OVERRIDE_RES_MAX_WORDS: u32 = 348;
     /// `NvPublishOverride::mask`: bitmask of every `Visual` override channel.

@@ -304,6 +304,39 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.style_cascade().visual_res(store, id, Visual::BORDER_SHAPE, |v| v.border_shape())
     }
 
+    /// Dynamically composes a [`nativeview_tables::shape::RectShape`] from `(border_radius,
+    /// corner_shape, corner_curve, corners_logical, border_shape)` in exact cascade order.
+    #[inline]
+    pub fn effective_composed_rect_shape(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+    ) -> Option<nativeview_tables::shape::RectShape> {
+        self.style_cascade().effective_composed_rect_shape(store, id)
+    }
+
+    /// Resolves the cascaded [`nativeview_tables::tables::BoxBorders`] for `id` (0 allocs).
+    #[inline]
+    pub fn effective_box_borders(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+    ) -> Option<nativeview_tables::tables::BoxBorders> {
+        self.style_cascade().effective_box_borders(store, id)
+    }
+
+    /// Resolves complete physical per-side borders and optional focus ring for `id` (0 allocs).
+    #[inline]
+    pub fn effective_resolved_box_borders(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+        visual: &VisualSnapshot,
+    ) -> nativeview_tables::tables::ResolvedBoxBorders {
+        self.style_cascade()
+            .effective_resolved_box_borders(store, id, visual)
+    }
+
     /// Resolves the effective `Scroll::fading_edge_length` in logical pixels (`>= 0.0`).
     #[inline]
     pub fn effective_fading_edge_length(&self, store: &NodeStore, id: NodeId) -> f32 {

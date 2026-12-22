@@ -16,9 +16,10 @@ use crate::mask::{
     E_ROW_GAP, L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP,
     L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAX_HEIGHT,
     L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP,
-    L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_WIDTH, S_COLOR_SCHEME,
-    S_CORNER_CURVE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_WIDTH,
-    S_TEXT_COLOR, S_TYPO_BITS, S_VISUAL_BITS, S_Z_INDEX,
+    L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_STYLE, S_BORDER_WIDTH,
+    S_COLOR_SCHEME, S_CORNERS_LOGICAL, S_CORNER_CURVE, S_CORNER_SHAPE, S_FONT_SIZE, S_OPACITY,
+    S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_STYLE, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_TYPO_BITS,
+    S_VISUAL_BITS, S_Z_INDEX,
 };
 use crate::mask::overrides::{
     StyleOverrideMask, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE,
@@ -229,6 +230,10 @@ impl TypedStyle {
             if vm & S_BORDER_WIDTH != 0 { vis = vis.border_width(s.border_width); }
             if vm & S_BORDER_RADIUS != 0 { vis = vis.border_radius(s.border_radius); }
             if vm & S_CORNER_CURVE != 0 { vis = vis.corner_curve(s.corner_curve); }
+            if vm & S_CORNER_SHAPE != 0 { vis = vis.corner_shape(s.corner_shape); }
+            if vm & S_BORDER_STYLE != 0 { vis = vis.border_style(s.border_style); }
+            if vm & S_OUTLINE_STYLE != 0 { vis = vis.outline_style(s.outline_style); }
+            if vm & S_CORNERS_LOGICAL != 0 { vis = vis.corners_logical(s.corners_logical); }
             if vm & S_COLOR_SCHEME != 0 { vis = vis.color_scheme(s.color_scheme); }
             if vm & S_OUTLINE_COLOR != 0 { vis = vis.outline_color(Rgba::from(s.outline_color)); }
             if vm & S_OUTLINE_WIDTH != 0 { vis = vis.outline_width(s.outline_width); }
@@ -261,6 +266,7 @@ impl TypedStyle {
                 || e.background_fill.is_some()
                 || e.clip_path.is_some()
                 || e.border_shape.is_some()
+                || e.box_borders.is_some()
                 || e.filter.is_some()
                 || e.backdrop_filter.is_some()
         })

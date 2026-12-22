@@ -19,7 +19,7 @@ mod promote;
 
 pub use promote::{resolve_border_shape, resolve_clip_shape, resolve_filters};
 
-use self::helpers::{push_outline_op, push_shadow_op, NodeShape};
+use self::helpers::{push_border_op, push_outline_op, push_ring_op, push_shadow_op, NodeShape};
 use crate::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 use crate::hooks::{
     normalize_text_align, CompositorFrameHooks, CompositorPlugins, NoFrameHooks,
@@ -27,9 +27,9 @@ use crate::hooks::{
 };
 use crate::paragraph_arena::{has_focused_inline_run, is_plain_single_run_paragraph};
 use crate::property_tree::{
-    outline_outset_px_of, ClipNode, ClipSlot, EffectNode, FilterSlot, PropertyTrees, ScrollPropIdx,
-    ScrollPropertyNode, TransformNode, TF_HAS_TRANSFORM, TF_IS_STICKY, TF_IS_TOP_LAYER,
-    TF_SHOW_SCROLLBARS,
+    outline_outset_px_of, ring_outset_px_of, ClipNode, ClipSlot, EffectNode, FilterSlot,
+    PropertyTrees, ScrollPropIdx, ScrollPropertyNode, TransformNode, TF_HAS_TRANSFORM,
+    TF_IS_STICKY, TF_IS_TOP_LAYER, TF_SHOW_SCROLLBARS,
 };
 use crate::sync::CompositorStackingStyleSource;
 
@@ -307,7 +307,10 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         let effective_hidden = style_src.visibility_hidden(self.store, id, inherited_hidden);
         effect_node.opacity = style.opacity;
         let filters = self.resolve_filters(id, is_contents);
-        effect_node.paint_outset_px = outline_outset_px_of(style).saturating_add(filters.outset_px());
+        let ring_outset = ring_outset_px_of(self.store, self.layout_scene, id);
+        effect_node.paint_outset_px = outline_outset_px_of(style)
+            .max(ring_outset)
+            .saturating_add(filters.outset_px());
         effect_node.effective_hidden = effective_hidden;
         PropertyTrees::set_filter_slot(filter_slots, free_filter_slots, effect_node, filters);
         effective_tf
@@ -357,6 +360,16 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
             .effective_box_shadows_res(self.store, id)
             .and_then(|rid| self.store.resource::<BoxShadows>(rid));
         let mut border_shape = self.resolve_border_shape(id, false).map(NodeShape::Pending);
+        let resolved_box_borders = self
+            .layout_scene
+            .style_cascade()
+            .effective_box_borders(self.store, id)
+            .map(|_| {
+                self.layout_scene
+                    .style_cascade()
+                    .effective_resolved_box_borders(self.store, id, style)
+            });
+        let mut shared_borders_idx: Option<u32> = None;
 
         // Emit into `ops_scratch` by swapping with `ops`, then overwrite the chunk's prior slot
         // in-place when `new_total <= prev_total` so `:hover`/`:active`/`:focus`/`:drag-over`
@@ -460,26 +473,16 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
             }
         }
 
-        if style.border_width > 0.0 && style.border_color.a > 0 {
-            if let Some(ref mut shape) = border_shape {
-                let shape_idx = shape.idx(arenas);
-                arenas.ops.push(LocalPaintOp::StrokeShape {
-                    local_rect,
-                    shape_idx,
-                    width: style.border_width,
-                    inset_px: 0.0,
-                    color: style.border_color,
-                });
-            } else {
-                arenas.ops.push(LocalPaintOp::StrokeRoundedRect {
-                    local_rect,
-                    radius,
-                    width: style.border_width,
-                    color: style.border_color,
-                    corner_curve,
-                });
-            }
-        }
+        push_border_op(
+            arenas,
+            border_shape.as_mut(),
+            local_rect,
+            radius,
+            corner_curve,
+            style,
+            resolved_box_borders.as_ref(),
+            &mut shared_borders_idx,
+        );
 
         let fg_op_offset = ((arenas.ops.len() as u32) - op_start).min(u16::MAX as u32) as u16;
 
@@ -576,6 +579,15 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
             });
         }
 
+        let has_ring = push_ring_op(
+            arenas,
+            border_shape.as_mut(),
+            local_rect,
+            radius,
+            corner_curve,
+            resolved_box_borders.as_ref(),
+            &mut shared_borders_idx,
+        );
         let has_outline = push_outline_op(
             arenas,
             border_shape.as_mut(),
@@ -584,6 +596,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
             corner_curve,
             style,
         );
+        meta.set_has_ring(has_ring);
         meta.set_has_outline(has_outline);
 
         let op_len = (arenas.ops.len() as u32) - op_start;

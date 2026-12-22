@@ -75,6 +75,7 @@ pub use input::{
     NV_POINTER_OUTCOME_CONSUMED, NV_POINTER_OUTCOME_MODAL_BARRIER, NV_POINTER_OUTCOME_PRESSED,
     NV_POINTER_OUTCOME_REFUSED, NV_POINTER_OUTCOME_TARGETED,
 };
+pub use crate::box_borders::*;
 pub use filter::*;
 pub use leaf_measure::{
     NvLeafMeasureInput, NvRuntimeMeasureLeafFn, NvRuntimeMeasureLeafTextFn,
@@ -554,6 +555,7 @@ const _: () = {
 
 concat_abi_slices!(RUNTIME_CONSTS: [crate::schema::AbiConstDescriptor] = [
     RUNTIME_BASE_CONSTS,
+    crate::box_borders::BOX_BORDERS_CONSTS,
     compositor_anim::COMPOSITOR_ANIM_CONSTS,
     filter::FILTER_CONSTS,
     focus::FOCUS_CONSTS,

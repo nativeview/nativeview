@@ -1,5 +1,6 @@
 //! Vector document [`ReplaySink`] implementation over [`CompositorScene`].
 
+pub(crate) mod borders;
 pub(crate) mod defs;
 mod filter;
 mod gradient;
@@ -194,56 +195,12 @@ impl<'a> SvgReplaySink<'a> {
         primitives::paint_fill_rrect(&mut self.bufs.body, rect, radius, color, curve);
     }
 
-    fn paint_border_rrect(
-        &mut self,
-        rect: LayoutRect,
-        radius: f32,
-        width: f32,
-        color: ColorRgba,
-        curve: CornerCurve,
-    ) {
-        if !rect.is_finite_non_empty() || !width.is_finite() || width <= 0.0 || color.a == 0 {
-            return;
-        }
-        self.flush_scopes();
-        primitives::paint_border_rrect(&mut self.bufs.body, rect, radius, width, color, curve);
-    }
-
     fn paint_fill_shape(&mut self, rect: LayoutRect, shape: &BoxShape, color: ColorRgba) {
         if !rect.is_finite_non_empty() || color.a == 0 || shape.is_none() {
             return;
         }
         self.flush_scopes();
         primitives::paint_fill_shape(&mut self.bufs.body, rect, shape, color);
-    }
-
-    fn paint_border_shape(
-        &mut self,
-        rect: LayoutRect,
-        shape: &BoxShape,
-        width: f32,
-        inset_px: f32,
-        color: ColorRgba,
-    ) {
-        if !rect.is_finite_non_empty()
-            || !width.is_finite()
-            || width <= 0.0
-            || !inset_px.is_finite()
-            || color.a == 0
-            || shape.is_none()
-        {
-            return;
-        }
-        self.flush_scopes();
-        primitives::paint_border_shape(
-            &mut self.bufs.defs,
-            &mut self.bufs.body,
-            rect,
-            shape,
-            width,
-            inset_px,
-            color,
-        );
     }
 }
 
@@ -424,8 +381,27 @@ impl ReplaySink for SvgReplaySink<'_> {
                     }
                 }
             }
-            LocalPaintOp::StrokeRoundedRect { local_rect, radius, width: stroke_w, color, corner_curve } => {
-                self.paint_border_rrect(translate_rect(local_rect, wx, wy), radius, stroke_w, color, corner_curve);
+            LocalPaintOp::StrokeRoundedRect {
+                local_rect,
+                radius,
+                width: stroke_w,
+                color,
+                corner_curve,
+                border_style,
+            } => {
+                let rect = translate_rect(local_rect, wx, wy);
+                if rect.is_finite_non_empty() && stroke_w.is_finite() && stroke_w > 0.0 && color.a > 0 {
+                    self.flush_scopes();
+                    borders::paint_border_rrect_styled(
+                        &mut self.bufs.body,
+                        rect,
+                        radius,
+                        stroke_w,
+                        color,
+                        corner_curve,
+                        border_style,
+                    );
+                }
             }
             LocalPaintOp::FillShape { local_rect, shape_idx, color } => {
                 if let Some(shape) = scene.arenas().shape(shape_idx) {
@@ -452,9 +428,77 @@ impl ReplaySink for SvgReplaySink<'_> {
                     }
                 }
             }
-            LocalPaintOp::StrokeShape { local_rect, shape_idx, width: stroke_w, inset_px, color } => {
+            LocalPaintOp::StrokeShape {
+                local_rect,
+                shape_idx,
+                width: stroke_w,
+                inset_px,
+                color,
+                border_style,
+            } => {
                 if let Some(shape) = scene.arenas().shape(shape_idx) {
-                    self.paint_border_shape(translate_rect(local_rect, wx, wy), shape, stroke_w, inset_px, color);
+                    let rect = translate_rect(local_rect, wx, wy);
+                    if rect.is_finite_non_empty() && stroke_w.is_finite() && stroke_w > 0.0 && color.a > 0 {
+                        self.flush_scopes();
+                        borders::paint_border_shape_styled(
+                            &mut self.bufs.defs,
+                            &mut self.bufs.body,
+                            rect,
+                            shape,
+                            stroke_w,
+                            inset_px,
+                            color,
+                            border_style,
+                        );
+                    }
+                }
+            }
+            LocalPaintOp::StrokeBoxBorders {
+                local_rect,
+                radius,
+                borders_idx,
+                shape_idx,
+                corner_curve,
+            } => {
+                if let Some(b) = scene.arenas().box_borders(borders_idx) {
+                    let shape = (shape_idx != u32::MAX)
+                        .then(|| scene.arenas().shape(shape_idx))
+                        .flatten();
+                    self.flush_scopes();
+                    borders::paint_box_borders(
+                        &mut self.bufs.defs,
+                        &mut self.bufs.body,
+                        translate_rect(local_rect, wx, wy),
+                        radius,
+                        b,
+                        shape,
+                        corner_curve,
+                    );
+                }
+            }
+            LocalPaintOp::DrawFocusRing {
+                local_rect,
+                radius,
+                borders_idx,
+                shape_idx,
+                corner_curve,
+            } => {
+                if let Some(b) = scene.arenas().box_borders(borders_idx)
+                    && let Some(ring) = b.ring
+                {
+                    let shape = (shape_idx != u32::MAX)
+                        .then(|| scene.arenas().shape(shape_idx))
+                        .flatten();
+                    self.flush_scopes();
+                    borders::paint_focus_ring(
+                        &mut self.bufs.defs,
+                        &mut self.bufs.body,
+                        translate_rect(local_rect, wx, wy),
+                        radius,
+                        ring,
+                        shape,
+                        corner_curve,
+                    );
                 }
             }
             LocalPaintOp::DrawShapeShadow {

@@ -68,6 +68,8 @@ pub const OVERRIDE_RES_BORDER_SHAPE: u32 = nativeview_abi::NV_OVERRIDE_RES_BORDE
 pub const OVERRIDE_RES_FILTER: u32 = nativeview_abi::NV_OVERRIDE_RES_FILTER;
 /// Resource override field: `Visual::backdrop_filter`.
 pub const OVERRIDE_RES_BACKDROP_FILTER: u32 = nativeview_abi::NV_OVERRIDE_RES_BACKDROP_FILTER;
+/// Resource override field: `Visual::box_borders`.
+pub const OVERRIDE_RES_BOX_BORDERS: u32 = nativeview_abi::NV_OVERRIDE_RES_BOX_BORDERS;
 /// Number of resource override fields.
 pub const OVERRIDE_RES_FIELDS: usize = NV_OVERRIDE_RES_FIELDS as usize;
 /// Bitmask of every `Visual` table override channel.

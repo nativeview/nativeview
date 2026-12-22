@@ -1,0 +1,109 @@
+//! Single-sourced wire layout constants for `nv.res.box_borders` (`Visual::box_borders`),
+//! shared across Rust and every generated host ABI binding (C/C++, Swift, Java, Kotlin, Dart, TS).
+//!
+//! ## Wire Layout (`[u32]`)
+//!
+//! - Word `0`: `flags: u32`:
+//!   - bits `0..4`: `SIDE_WIDTH_MASK` (bit 0 = Top, 1 = Right, 2 = Bottom, 3 = Left)
+//!   - bits `4..8`: `SIDE_COLOR_MASK` (bit 4 = Top, 5 = Right, 6 = Bottom, 7 = Left)
+//!   - bits `8..12`: `SIDE_STYLE_MASK` (bit 8 = Top, 9 = Right, 10 = Bottom, 11 = Left)
+//!   - bit `12`: `FLAG_RING_WIDTH`
+//!   - bit `13`: `FLAG_RING_COLOR`
+//!   - bit `14`: `FLAG_RING_OFFSET_WIDTH`
+//!   - bit `15`: `FLAG_RING_OFFSET_COLOR`
+//!   - bit `16`: `FLAG_RING_INSET_SET`
+//!   - bit `17`: `FLAG_RING_INSET` (only valid when bit 16 is set)
+//!   - bit `18`: `FLAG_LOGICAL_INLINE` (Left slot = inline-start, Right slot = inline-end; swapped in RTL)
+//!   - bit `19`: `FLAG_HAS_SEMANTIC_SLOTS` (trailing 3 words with 6 packed `u16` `SemanticColorSlot`s)
+//!   - bits `20..32`: per-side `BorderStyle` discriminants (`0..=4`, 3 bits per side: Top `20..23`,
+//!     Right `23..26`, Bottom `26..29`, Left `29..32`)
+//! - Optional Sides section (`8` words when `(flags & ANY_SIDE_MASK) != 0`):
+//!   - words `+0..+4`: `widths[0..4]` (`f32` bits, finite `>= 0.0`; `0` when side width bit unset)
+//!   - words `+4..+8`: `colors[0..4]` (packed RGBA8888 `u32`; `0` when side color bit unset)
+//! - Optional Ring section (`4` words when `(flags & RING_ANY_MASK) != 0`):
+//!   - word `+0`: `ring_width` (`f32` bits, finite `>= 0.0`; `0` when `FLAG_RING_WIDTH` unset)
+//!   - word `+1`: `ring_color` (packed RGBA8888 `u32`; `0` when `FLAG_RING_COLOR` unset)
+//!   - word `+2`: `ring_offset_width` (`f32` bits, finite `>= 0.0`; `0` when `FLAG_RING_OFFSET_WIDTH` unset)
+//!   - word `+3`: `ring_offset_color` (packed RGBA8888 `u32`; `0` when `FLAG_RING_OFFSET_COLOR` unset)
+//! - Optional Semantic Slots section (`3` words when `(flags & FLAG_HAS_SEMANTIC_SLOTS) != 0`):
+//!   - word `+0`: `top_slot | (right_slot << 16)`
+//!   - word `+1`: `bottom_slot | (left_slot << 16)`
+//!   - word `+2`: `ring_slot | (ring_offset_slot << 16)`
+
+use nativeview_abi_macros::abi_consts;
+
+abi_consts! {
+    pub(crate) const BOX_BORDERS_CONSTS;
+
+    /// Side index for the top border edge.
+    pub const NV_BOX_BORDERS_SIDE_TOP: u32 = 0;
+    /// Side index for the right (or inline-end when `LOGICAL_INLINE`) border edge.
+    pub const NV_BOX_BORDERS_SIDE_RIGHT: u32 = 1;
+    /// Side index for the bottom border edge.
+    pub const NV_BOX_BORDERS_SIDE_BOTTOM: u32 = 2;
+    /// Side index for the left (or inline-start when `LOGICAL_INLINE`) border edge.
+    pub const NV_BOX_BORDERS_SIDE_LEFT: u32 = 3;
+    /// Bit shift of the 4-bit per-side explicit width mask in header word 0 (`bits 0..4`).
+    pub const NV_BOX_BORDERS_SIDE_WIDTH_SHIFT: u32 = 0;
+    /// Bit shift of the 4-bit per-side explicit color mask in header word 0 (`bits 4..8`).
+    pub const NV_BOX_BORDERS_SIDE_COLOR_SHIFT: u32 = 4;
+    /// Bit shift of the 4-bit per-side explicit style mask in header word 0 (`bits 8..12`).
+    pub const NV_BOX_BORDERS_SIDE_STYLE_SHIFT: u32 = 8;
+    /// Mask of the 4 per-side explicit width presence bits (`bits 0..4`).
+    #[nativeview_abi(hex)]
+    pub const NV_BOX_BORDERS_SIDE_WIDTH_MASK: u32 = 0x0000_000F;
+    /// Mask of the 4 per-side explicit color presence bits (`bits 4..8`).
+    #[nativeview_abi(hex)]
+    pub const NV_BOX_BORDERS_SIDE_COLOR_MASK: u32 = 0x0000_00F0;
+    /// Mask of the 4 per-side explicit style presence bits (`bits 8..12`).
+    #[nativeview_abi(hex)]
+    pub const NV_BOX_BORDERS_SIDE_STYLE_MASK: u32 = 0x0000_0F00;
+    /// Combined mask of all 12 per-side presence bits (`bits 0..12`); non-zero gates the 8-word sides section.
+    #[nativeview_abi(hex)]
+    pub const NV_BOX_BORDERS_ANY_SIDE_MASK: u32 = 0x0000_0FFF;
+    /// Header flag: ring stroke width is explicitly specified.
+    #[nativeview_abi(hex)]
+    pub const NV_BOX_BORDERS_FLAG_RING_WIDTH: u32 = 1 << 12;
+    /// Header flag: ring stroke color is explicitly specified.
+    #[nativeview_abi(hex)]
+    pub const NV_BOX_BORDERS_FLAG_RING_COLOR: u32 = 1 << 13;
+    /// Header flag: ring offset width is explicitly specified.
+    #[nativeview_abi(hex)]
+    pub const NV_BOX_BORDERS_FLAG_RING_OFFSET_WIDTH: u32 = 1 << 14;
+    /// Header flag: ring offset color is explicitly specified.
+    #[nativeview_abi(hex)]
+    pub const NV_BOX_BORDERS_FLAG_RING_OFFSET_COLOR: u32 = 1 << 15;
+    /// Header flag: ring inset polarity (`NV_BOX_BORDERS_FLAG_RING_INSET`) is explicitly specified.
+    #[nativeview_abi(hex)]
+    pub const NV_BOX_BORDERS_FLAG_RING_INSET_SET: u32 = 1 << 16;
+    /// Header flag: ring paints inset inside the border box (`ring-inset`; requires `FLAG_RING_INSET_SET`).
+    #[nativeview_abi(hex)]
+    pub const NV_BOX_BORDERS_FLAG_RING_INSET: u32 = 1 << 17;
+    /// Header flag: Left/Right side slots encode logical inline-start/inline-end (swap under RTL).
+    #[nativeview_abi(hex)]
+    pub const NV_BOX_BORDERS_FLAG_LOGICAL_INLINE: u32 = 1 << 18;
+    /// Header flag: trailing 3-word semantic color slot section is present.
+    #[nativeview_abi(hex)]
+    pub const NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS: u32 = 1 << 19;
+    /// Combined mask of all 5 ring-section presence flags (`bits 12..17`); non-zero gates the 4-word ring section.
+    #[nativeview_abi(hex)]
+    pub const NV_BOX_BORDERS_RING_ANY_MASK: u32 = 0x0001_F000;
+    /// Base bit shift of the 4 × 3-bit per-side `BorderStyle` discriminants (`bits 20..32`).
+    pub const NV_BOX_BORDERS_STYLE_BITS_SHIFT: u32 = 20;
+    /// Bit width of each side's packed `BorderStyle` discriminant.
+    pub const NV_BOX_BORDERS_STYLE_BITS_PER_SIDE: u32 = 3;
+    /// 3-bit mask for extracting one side's packed `BorderStyle` discriminant.
+    pub const NV_BOX_BORDERS_STYLE_MASK: u32 = 0x7;
+    /// Largest valid `BorderStyle` discriminant (`0=Solid, 1=Dashed, 2=Dotted, 3=Double, 4=None`).
+    pub const NV_BOX_BORDERS_BORDER_STYLE_MAX: u32 = 4;
+    /// Number of header words at the start of an `nv.res.box_borders` payload.
+    pub const NV_BOX_BORDERS_HEADER_WORDS: u32 = 1;
+    /// Number of words in the optional per-side borders section (`4 widths + 4 colors`).
+    pub const NV_BOX_BORDERS_SIDES_WORDS: u32 = 8;
+    /// Number of words in the optional focus/accent ring section (`width, color, offset_width, offset_color`).
+    pub const NV_BOX_BORDERS_RING_WORDS: u32 = 4;
+    /// Number of words in the optional trailing semantic color slot section (`6 × u16`).
+    pub const NV_BOX_BORDERS_SEMANTIC_WORDS: u32 = 3;
+    /// Maximum word count of a valid `nv.res.box_borders` payload (`1 + 8 + 4 + 3 = 16`).
+    pub const NV_BOX_BORDERS_MAX_WORDS: u32 = 16;
+}

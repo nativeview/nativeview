@@ -8,8 +8,8 @@ use nativeview_store::{prop_written, NvTable, RowPatch, RowPatchView, Word};
 
 use nativeview_tables::layout_ext::{LayoutDirection, LayoutExt, LogicalInlineEdges};
 use nativeview_tables::tables::{
-    generates_box, AlignSelf, ColorSchemeHint, CornerCurve, Direction, GridItem, Layout,
-    Transform, Typography, Visual,
+    generates_box, AlignSelf, BorderStyle, ColorSchemeHint, CornerCurve, CornerShapeKind,
+    Direction, GridItem, Layout, Transform, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -29,6 +29,14 @@ pub struct VisualSnapshot {
     pub border_radius: f32,
     /// Corner curve geometry (`Circular` arc vs `Continuous` G2 squircle).
     pub corner_curve: CornerCurve,
+    /// Composable uniform corner shape (`Round`, `Squircle`, `Bevel`, `Scoop`, `Notch`, `Square`).
+    pub corner_shape: CornerShapeKind,
+    /// Uniform border stroke style (`Solid`, `Dashed`, `Dotted`, `Double`, `None`).
+    pub border_style: BorderStyle,
+    /// Outline stroke style (`Solid`, `Dashed`, `Dotted`, `Double`, `None`).
+    pub outline_style: BorderStyle,
+    /// When `true`, `border_shape` `BoxShape::Rect` corners encode logical `[SS, SE, EE, ES]`.
+    pub corners_logical: bool,
     /// Per-subtree color-scheme hint for native OS controls and scrollbars.
     pub color_scheme: ColorSchemeHint,
     /// Layout-neutral outline color.
@@ -66,6 +74,10 @@ impl Default for VisualSnapshot {
             border_width: 0.0,
             border_radius: 0.0,
             corner_curve: CornerCurve::Circular,
+            corner_shape: CornerShapeKind::Round,
+            border_style: BorderStyle::Solid,
+            outline_style: BorderStyle::Solid,
+            corners_logical: false,
             color_scheme: ColorSchemeHint::Auto,
             outline_color: ColorRgba::TRANSPARENT,
             outline_width: 0.0,
@@ -158,6 +170,18 @@ fn apply_visual_and_typo_words(
         }
         if prop_written(v_mask, Visual::CORNER_CURVE) {
             style.corner_curve = Visual::CORNER_CURVE.get(v_words);
+        }
+        if prop_written(v_mask, Visual::CORNER_SHAPE) {
+            style.corner_shape = Visual::CORNER_SHAPE.get(v_words);
+        }
+        if prop_written(v_mask, Visual::BORDER_STYLE) {
+            style.border_style = Visual::BORDER_STYLE.get(v_words);
+        }
+        if prop_written(v_mask, Visual::OUTLINE_STYLE) {
+            style.outline_style = Visual::OUTLINE_STYLE.get(v_words);
+        }
+        if prop_written(v_mask, Visual::CORNERS_LOGICAL) {
+            style.corners_logical = Visual::CORNERS_LOGICAL.get(v_words);
         }
         if prop_written(v_mask, Visual::COLOR_SCHEME) {
             style.color_scheme = Visual::COLOR_SCHEME.get(v_words);

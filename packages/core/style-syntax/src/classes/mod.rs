@@ -1,6 +1,7 @@
 //! Tailwind CSS v4 + Uniwind utility class-list parser with composable variant stacks and exact
 //! byte spans.
 
+mod borders;
 pub mod calc_rpn;
 pub mod color;
 mod effects;

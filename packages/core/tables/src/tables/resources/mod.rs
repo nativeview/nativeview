@@ -4,11 +4,17 @@
 //! zero-copy `View<'a>` handles, zero `Arc<dyn Any>`, zero `downcast_ref`, and strict adversarial
 //! validation at wire ingress.
 
+mod box_borders;
 mod calc_table;
 mod grid_tracks;
 mod paint_res;
 pub mod rules;
 
+pub use box_borders::{
+    BOX_BORDERS_MAX_WORDS, BoxBorders, BoxBordersView, ResolvedBoxBorders, ResolvedRing,
+    ResolvedSideBorder, SEM_SLOT_BOTTOM, SEM_SLOT_LEFT, SEM_SLOT_RIGHT, SEM_SLOT_RING,
+    SEM_SLOT_RING_OFFSET, SEM_SLOT_TOP, ring_outset_extent,
+};
 pub use calc_table::{
     calc_field, CalcEvalEnv, CalcExpr, CalcExprView, CalcOp, CalcOpsIter, CalcTable,
     CalcTableIter, CalcTableView, MAX_CALC_ENTRIES, MAX_CALC_PROGRAM_WORDS, MAX_CALC_STACK,

@@ -349,7 +349,7 @@ pub fn parse_flex_justify(value: &str) -> nativeview_abi::FlexJustify {
     }
 }
 
-/// Parses a CSS `align-items` keyword into [`FlexAlign`] (defaults to `Stretch`).
+    /// Parses a CSS `align-items` keyword into [`FlexAlign`] (defaults to `Stretch`).
 #[inline]
 pub fn parse_flex_align(value: &str) -> nativeview_abi::FlexAlign {
     use nativeview_abi::FlexAlign;
@@ -359,6 +359,34 @@ pub fn parse_flex_align(value: &str) -> nativeview_abi::FlexAlign {
         "flex-end" | "end" => FlexAlign::FlexEnd,
         "baseline" => FlexAlign::Baseline,
         _ => FlexAlign::Stretch,
+    }
+}
+
+impl TypedStyle {
+    /// Sets the pointer `cursor` shape.
+    #[inline]
+    pub fn cursor(mut self, cursor: nativeview_tables::interaction::CursorKind) -> Self {
+        self.cursor = Some(cursor);
+        self
+    }
+
+    /// Sets the automatic pointer-capture mode.
+    pub fn capture_mode(mut self, mode: nativeview_tables::PointerCaptureMode) -> Self {
+        self.extra_mut().capture_mode = Some(mode);
+        self
+    }
+
+    /// Shorthand for `capture_mode(PointerCaptureMode::OnPrimaryDown)`.
+    #[inline]
+    pub fn capture_on_primary_down(self) -> Self {
+        self.capture_mode(nativeview_tables::PointerCaptureMode::OnPrimaryDown)
+    }
+
+    /// CSS `touch-action`: the touch / pen gestures the core may take over from a contact that
+    /// starts here (`TouchAction::NONE`: the app handles them all).
+    pub fn touch_action(mut self, action: nativeview_tables::TouchAction) -> Self {
+        self.extra_mut().touch_action = Some(action);
+        self
     }
 }
 

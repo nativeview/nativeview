@@ -6,20 +6,21 @@ use nativeview_abi::ColorRgba;
 use nativeview_tables::BoxShapeRes;
 use nativeview_tables::font_settings::{Axes, Features};
 use nativeview_tables::tables::{
-    is_translucent_opacity, BackgroundFillRes,
-    BoxShadows, ColorSchemeHint, CornerCurve,
-    HitOutset, Interaction, InteractionRef, Isolation, Overflow, OverflowAnchor, OverflowWrap,
-    OverscrollBehavior, PointerEvents, Scroll, ScrollAxes, ScrollSnapAxis, ScrollSnapStrictness,
-    Scrollbars,
-    TextContent, Transform, Typography, Visibility, Visual, WhiteSpace,
-    WordBreak, resolve_inherited_text_overflow,
+    is_translucent_opacity, BackgroundFillRes, BorderStyle, ColorSchemeHint, CornerCurve,
+    CornerShapeKind, HitOutset, Interaction, InteractionRef, Isolation, Overflow, OverflowAnchor,
+    OverflowWrap, OverscrollBehavior, PointerEvents, Scroll, ScrollAxes, ScrollSnapAxis,
+    ScrollSnapStrictness, Scrollbars, TextContent, Transform, Typography, Visibility, Visual,
+    WhiteSpace, WordBreak, resolve_inherited_text_overflow,
 };
 use nativeview_store::{NodeId, NodeStore, Rgba};
 
+use crate::css::borders::{
+    border_style_keyword, corner_shape_keyword, load_box_borders, write_border_shape_patch_decls,
+    write_box_borders_sides_css, write_combined_box_shadow_css, ShapePatchCtx,
+};
 use crate::css::box_shape::{
-    BoxShapeWebTier, ShapePatchCtx, active_box_shape, classify_box_shape_web, node_border_shape, write_border_color,
-    write_border_shape_node_decls, write_border_shape_patch_decls, write_clip_path_decl,
-    write_custom_border_decls,
+    BoxShapeWebTier, active_box_shape, classify_box_shape_web, node_border_shape, write_border_color,
+    write_border_shape_node_decls, write_clip_path_decl, write_custom_border_decls,
 };
 use crate::css::tokens::write_semantic_color_var;
 use super::write_compact_num;
@@ -169,7 +170,16 @@ pub(super) fn write_patch_corner_and_clip_css(
 ) {
     let has_border_shape_patch = border_shape_id.is_some();
     let (vw, vm) = visual.unwrap_or_default();
-    if !has_border_shape_patch && nativeview_store::prop_written(vm, Visual::CORNER_CURVE) {
+    if nativeview_store::prop_written(vm, Visual::CORNER_SHAPE) {
+        let cs = Visual::CORNER_SHAPE.get(vw);
+        if cs == CornerShapeKind::Square {
+            out.push_str("border-radius:0px;corner-shape:square;");
+        } else {
+            out.push_str("corner-shape:");
+            out.push_str(corner_shape_keyword(cs));
+            out.push(';');
+        }
+    } else if !has_border_shape_patch && nativeview_store::prop_written(vm, Visual::CORNER_CURVE) {
         out.push_str(match Visual::CORNER_CURVE.get(vw) {
             CornerCurve::Continuous => "corner-shape:squircle;",
             CornerCurve::Circular => "corner-shape:round;",
@@ -184,7 +194,7 @@ pub(super) fn write_patch_corner_and_clip_css(
     }
     if let (Some(store), Some(rid)) = (store, border_shape_id) {
         let shape = (!rid.is_none()).then(|| store.resource::<BoxShapeRes>(rid)).flatten();
-        write_border_shape_patch_decls(shape, ShapePatchCtx::new(visual.map(|(_, m)| m), clip_id.is_some(), node), out);
+        write_border_shape_patch_decls(shape, ShapePatchCtx::new(visual, clip_id.is_some(), node), out);
     }
     if let (Some(store), Some(rid)) = (store, clip_id) {
         if rid.is_none() {
@@ -226,30 +236,47 @@ pub(super) fn write_visual_and_typography_css(
         let bs = node_border_shape(store, v);
         let tier = bs.map_or(BoxShapeWebTier::None, classify_box_shape_web);
         let has_clip = active_box_shape(store, v.clip_path()).is_some();
-        if v.border_width() > 0.0 {
+        let b_style = v.border_style();
+        if v.border_width() > 0.0 && b_style != BorderStyle::None {
             out.push_str("border:");
             crate::css::write_px(v.border_width(), out);
+            out.push(' ');
+            out.push_str(border_style_keyword(b_style));
             if tier == BoxShapeWebTier::CustomHybrid {
-                out.push_str(" solid transparent;");
+                out.push_str(" transparent;");
             } else {
-                out.push_str(" solid ");
+                out.push(' ');
                 write_border_color(store, id, v, out);
                 out.push(';');
             }
+        } else if b_style != BorderStyle::Solid {
+            out.push_str("border-style:");
+            out.push_str(border_style_keyword(b_style));
+            out.push(';');
+        }
+        let bb = load_box_borders(store, v.box_borders());
+        if let Some(ref borders) = bb {
+            write_box_borders_sides_css(borders, b_style, store.tokens().has_any_palette(), out);
         }
         if tier == BoxShapeWebTier::CustomHybrid { write_custom_border_decls(store, id, v, out); }
         if let Some(shape) = bs && tier != BoxShapeWebTier::None {
-            write_border_shape_node_decls(shape, !has_clip, out);
+            write_border_shape_node_decls(shape, !has_clip, v.corners_logical(), out);
         } else {
-            if v.border_radius() > 0.0 {
-                out.push_str("border-radius:");
-                crate::css::write_px(v.border_radius(), out);
-                out.push(';');
-            }
-            // A zero-radius continuous corner keeps `corner-shape` so state and conditional
-            // rules adding a radius get squircle corners.
-            if v.corner_curve() == CornerCurve::Continuous {
-                out.push_str("corner-shape:squircle;");
+            if v.corner_shape() == CornerShapeKind::Square {
+                out.push_str("border-radius:0px;corner-shape:square;");
+            } else {
+                if v.border_radius() > 0.0 {
+                    out.push_str("border-radius:");
+                    crate::css::write_px(v.border_radius(), out);
+                    out.push(';');
+                }
+                if v.corner_shape() != CornerShapeKind::Round {
+                    out.push_str("corner-shape:");
+                    out.push_str(corner_shape_keyword(v.corner_shape()));
+                    out.push(';');
+                } else if v.corner_curve() == CornerCurve::Continuous {
+                    out.push_str("corner-shape:squircle;");
+                }
             }
         }
         match v.color_scheme() {
@@ -257,14 +284,18 @@ pub(super) fn write_visual_and_typography_css(
             ColorSchemeHint::Light => out.push_str("color-scheme:light;"),
             ColorSchemeHint::Dark => out.push_str("color-scheme:dark;"),
         }
-        let has_ow = v.outline_width().is_finite() && v.outline_width() > 0.0;
+        let o_style = v.outline_style();
+        let has_ow = v.outline_width().is_finite() && v.outline_width() > 0.0 && o_style != BorderStyle::None;
         let oc_slot = sem.map(|b| b.outline_color).filter(|s| s.is_some());
         let has_oc = oc_slot.is_some() || v.outline_color().a() > 0;
+        let o_kw = border_style_keyword(o_style);
         match (has_ow, has_oc) {
             (true, true) => {
                 out.push_str("outline:");
                 crate::css::write_px(v.outline_width(), out);
-                out.push_str(" solid ");
+                out.push(' ');
+                out.push_str(o_kw);
+                out.push(' ');
                 if let Some(slot) = oc_slot {
                     write_semantic_color_var(slot, out);
                 } else {
@@ -273,15 +304,13 @@ pub(super) fn write_visual_and_typography_css(
                 out.push(';');
             }
             (true, false) => {
-                // Invisible in base state while establishing width/style so a state rule
-                // patching only `outline-color` becomes visible.
                 out.push_str("outline:");
                 crate::css::write_px(v.outline_width(), out);
-                out.push_str(" solid transparent;");
+                out.push(' ');
+                out.push_str(o_kw);
+                out.push_str(" transparent;");
             }
             (false, true) => {
-                // Invisible while `outline-style` is `none`, establishing `outline-color` so a
-                // state rule patching only `outline-width` never falls back to `currentColor`.
                 out.push_str("outline-color:");
                 if let Some(slot) = oc_slot {
                     write_semantic_color_var(slot, out);
@@ -320,14 +349,13 @@ pub(super) fn write_visual_and_typography_css(
         if let Some(shape) = active_box_shape(store, v.clip_path()) {
             write_clip_path_decl(shape, out);
         }
-        if !v.box_shadows().is_none()
-            && let Some(shadows) = store.resource::<BoxShadows>(v.box_shadows())
-            && !shadows.is_empty()
-        {
-            out.push_str("box-shadow:");
-            crate::css::write_box_shadows(shadows.iter(), out);
-            out.push(';');
-        }
+        write_combined_box_shadow_css(
+            bb.as_ref(),
+            (!v.box_shadows().is_none()).then_some(v.box_shadows()),
+            Some(store),
+            false,
+            out,
+        );
         {
             use crate::css::filter::{write_filter_res_decl, FilterProperty};
             if !v.filter().is_none() {

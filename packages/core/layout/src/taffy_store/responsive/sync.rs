@@ -74,6 +74,16 @@ impl NodeStyleFlags {
     pub(crate) fn of(store: &NodeStore, id: NodeId) -> Self {
         let mut flags = Self::empty();
         let box_node = store.is_live(id) && !store.is_inline(id);
+        let parent_divide_sm = if box_node {
+            store
+                .parent(id)
+                .filter(|&p| p != id)
+                .and_then(|p| style_rules_of(store, p))
+                .map(|r| r.summary_mask())
+                .filter(|sm| sm.contains(RuleSummaryMask::HAS_CHILD_DIVIDE))
+        } else {
+            None
+        };
         if let Some(resp) = store.try_row::<Responsive>(id) {
             let show_on = resp.show_on().is_some();
             let sm = style_rules_of(store, id).map_or(RuleSummaryMask::NONE, |r| r.summary_mask());
@@ -85,17 +95,33 @@ impl NodeStyleFlags {
                         | RuleSummaryMask::AFFECTS_BOX
                         | RuleSummaryMask::AFFECTS_TRANSFORM,
                 );
+            let has_state_side_borders = sm.contains(RuleSummaryMask::HAS_STATE_BOX_BORDERS)
+                && style_rules_of(store, id).is_some_and(|rules| {
+                    rules.iter().any(|rv| {
+                        rv.predicate.has_state()
+                            && rv
+                                .patch
+                                .get_res_id(nativeview_tables::tables::Visual::BOX_BORDERS)
+                                .is_some_and(|rid| {
+                                    !rid.is_none()
+                                        && store
+                                            .resource::<nativeview_tables::tables::BoxBorders>(rid)
+                                            .is_some_and(|b| b.has_sides())
+                                })
+                    })
+                });
             flags.set(Self::RESPONSIVE, has_env_rule);
             flags.set(Self::HAS_CONTAINER_QUERY, sm.contains(RuleSummaryMask::HAS_CONTAINER));
             flags.set(Self::LAYOUT_RULES, box_node && has_layout_rule);
             flags.set(
                 Self::HAS_STATE_LAYOUT,
                 box_node
-                    && sm.intersects(
-                        RuleSummaryMask::HAS_STATE_LAYOUT
-                            | RuleSummaryMask::HAS_STATE_BOX
-                            | RuleSummaryMask::HAS_STATE_DIRECTION,
-                    ),
+                    && (has_state_side_borders
+                        || sm.intersects(
+                            RuleSummaryMask::HAS_STATE_LAYOUT
+                                | RuleSummaryMask::HAS_STATE_BOX
+                                | RuleSummaryMask::HAS_STATE_DIRECTION,
+                        )),
             );
             flags.set(
                 Self::HAS_STATE_BOX,
@@ -106,6 +132,15 @@ impl NodeStyleFlags {
                 box_node && sm.contains(RuleSummaryMask::HAS_STATE_TRANSFORM),
             );
             flags.set(Self::ANCHORED, resp.has_anchor_target());
+        }
+        if let Some(psm) = parent_divide_sm {
+            flags.set(Self::LAYOUT_RULES, true);
+            if psm.intersects(RuleSummaryMask::HAS_MEDIA | RuleSummaryMask::HAS_CONTAINER) {
+                flags.set(Self::RESPONSIVE, true);
+            }
+            if psm.contains(RuleSummaryMask::HAS_CONTAINER) {
+                flags.set(Self::HAS_CONTAINER_QUERY, true);
+            }
         }
         flags.set(Self::CONTAINER, node_may_be_container(store, id));
         let marker = box_node && is_list_marker(store, id);
@@ -170,7 +205,13 @@ impl TaffyStoreLayout {
         interaction: Option<&InteractionTracker>,
         f: &mut dyn FnMut(Option<ConditionalTier>, nativeview_store::RowPatchView<'a>),
     ) {
-        if !store.has::<Responsive>(id) {
+        if !store.has::<Responsive>(id)
+            && !store
+                .parent(id)
+                .filter(|&p| p != id)
+                .and_then(|p| nativeview_tables::interaction::style_rules_of(store, p))
+                .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_CHILD_DIVIDE))
+        {
             return;
         }
         let scope = committed_container_scope(&self.resolved_container_scope, id);
@@ -510,6 +551,11 @@ impl TaffyStoreLayout {
             for &id in resp_td.nodes.iter().chain(&resp_td.detached) {
                 if store.is_live(id) {
                     self.sync_node_responsive_counters(store, id);
+                    for &child in store.children(id) {
+                        if store.is_live(child) {
+                            self.sync_node_responsive_counters(store, child);
+                        }
+                    }
                 }
             }
             self.responsive_changed_this_pass = true;
@@ -518,6 +564,18 @@ impl TaffyStoreLayout {
             if self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty() {
                 self.layout_dirty = true;
                 self.full_layout_needed = true;
+            }
+        }
+        for &parent in &changes.children {
+            if store.is_live(parent)
+                && style_rules_of(store, parent)
+                    .is_some_and(|r| r.has_any(RuleSummaryMask::HAS_CHILD_DIVIDE))
+            {
+                for &child in store.children(parent) {
+                    if store.is_live(child) {
+                        self.sync_node_responsive_counters(store, child);
+                    }
+                }
             }
         }
         if (self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty())

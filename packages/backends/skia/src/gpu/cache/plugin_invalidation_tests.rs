@@ -376,6 +376,7 @@ fn non_finite_display_list_ops_and_negative_zero_text_keys_render_safely() {
                 radius: f32::NAN,
                 width: 2.0,
                 color: ColorRgba::WHITE,
+                border_style: nativeview_tables::tables::BorderStyle::Solid,
             },
             PaintOp::DrawText {
                 rect: all_nan_rect,
@@ -419,6 +420,7 @@ fn non_finite_display_list_ops_and_negative_zero_text_keys_render_safely() {
                 radius: f32::NAN,
                 width: f32::INFINITY,
                 color: ColorRgba::WHITE,
+                border_style: nativeview_tables::tables::BorderStyle::Solid,
             },
             PaintOp::FillRoundedRectGradient {
                 rect: nan_rect,

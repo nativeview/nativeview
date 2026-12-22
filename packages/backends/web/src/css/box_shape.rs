@@ -7,7 +7,7 @@ use nativeview_engine::shape::{
     CornerKindExt, PathVerb, emit_box_shape, emit_box_shape_view, superellipse_corner_cubics,
 };
 use nativeview_store::{NodeId, NodeStore, ResourceId};
-use nativeview_tables::tables::{CornerCurve, Visual, VisualRef};
+use nativeview_tables::tables::{CornerCurve, CornerShapeKind, Visual, VisualRef};
 use nativeview_tables::{
     BoxShape, BoxShapeRes, BoxShapeView, CornerKind, CornerSpec, DimCoord, PolyVertex,
     PolyVerticesView, ShapeCmd, ShapeCmdsView,
@@ -78,11 +78,31 @@ pub fn native_border_supports_condition(shape: BoxShapeView<'_>) -> Option<WebCa
     }
 }
 
-/// The border shape node `v` paints with on the web: its `Visual::border_shape`, else the uniform
-/// squircle rect of a [`CornerCurve::Continuous`] `border_radius`, so browsers without
-/// `corner-shape: squircle` clip and stroke it through the same fallback as authored shapes.
+/// The border shape node `v` paints with on the web: its `Visual::border_shape` (composed with
+/// `Visual::corner_shape`), else the uniform rect of a non-round `Visual::corner_shape` or
+/// [`CornerCurve::Continuous`] `border_radius`, so browsers without `corner-shape` clip and stroke
+/// it through the same fallback as authored shapes.
 pub fn node_border_shape<'s>(store: &'s NodeStore, v: VisualRef<'_>) -> Option<BoxShapeView<'s>> {
-    active_box_shape(store, v.border_shape()).or_else(|| scalar_squircle(v))
+    let cs = v.corner_shape();
+    if let Some(shape) = active_box_shape(store, v.border_shape()) {
+        if let BoxShapeView::Rect { mut corners } = shape {
+            if cs == CornerShapeKind::Square {
+                for c in &mut corners {
+                    c.radius = DimCoord::ZERO;
+                    c.kind = CornerKind::Round;
+                }
+                return Some(BoxShapeView::Rect { corners });
+            } else if cs != CornerShapeKind::Round {
+                let kind = cs.to_corner_kind();
+                for c in &mut corners {
+                    c.kind = kind;
+                }
+                return Some(BoxShapeView::Rect { corners });
+            }
+        }
+        return Some(shape);
+    }
+    scalar_squircle(v)
 }
 
 /// `shape` with the corner curves CSS `corner-shape` paints: the G2 [`CornerKind::Squircle`]
@@ -106,12 +126,22 @@ pub fn web_corner_curves(shape: BoxShape) -> BoxShape {
     }
 }
 
-/// The squircle rect standing in for a scalar [`CornerCurve::Continuous`] corner (no
-/// `border_shape`), `None` for circular or zero radii.
+/// The shaped rect standing in for a scalar non-round `Visual::corner_shape` or
+/// [`CornerCurve::Continuous`] corner (no `border_shape`), `None` for circular, square, or zero
+/// radii.
 pub(crate) fn scalar_squircle<'s>(v: VisualRef<'_>) -> Option<BoxShapeView<'s>> {
     let r = v.border_radius();
-    (v.border_shape().is_none() && v.corner_curve() == CornerCurve::Continuous && r.is_finite() && r > 0.0)
-        .then(|| BoxShapeView::Rect { corners: [CornerSpec::squircle(r); 4] })
+    if !v.border_shape().is_none() || !r.is_finite() || r <= 0.0 {
+        return None;
+    }
+    match v.corner_shape() {
+        CornerShapeKind::Round => (v.corner_curve() == CornerCurve::Continuous)
+            .then(|| BoxShapeView::Rect { corners: [CornerSpec::squircle(r); 4] }),
+        CornerShapeKind::Square => None,
+        other => Some(BoxShapeView::Rect {
+            corners: [CornerSpec::new(r, other.to_corner_kind()); 4],
+        }),
+    }
 }
 
 /// The shared vertex radius of a polygon CSS `border-shape: polygon(round r, ...)` paints exactly:
@@ -402,13 +432,35 @@ pub fn write_css_clip_shape(shape: BoxShapeView<'_>, out: &mut String) -> bool {
 /// Emits progressive CSS `border-shape` / `corner-shape` / `border-radius` declarations into `out`
 /// for browsers supporting CSS Borders & Box Decorations Level 4.
 pub fn write_css_border_shape(shape: BoxShapeView<'_>, out: &mut String) {
+    write_css_border_shape_opts(shape, false, out);
+}
+
+pub(crate) fn write_css_border_shape_opts(
+    shape: BoxShapeView<'_>,
+    corners_logical: bool,
+    out: &mut String,
+) {
     match shape {
         BoxShapeView::None => {}
         BoxShapeView::Capsule => out.push_str("border-radius:9999px;"),
         BoxShapeView::Rect { corners } => {
-            out.push_str("border-radius:");
-            write_css_corners_radii(corners, out);
-            out.push(';');
+            if corners_logical {
+                let props = [
+                    "border-start-start-radius:",
+                    "border-start-end-radius:",
+                    "border-end-end-radius:",
+                    "border-end-start-radius:",
+                ];
+                for (prop, c) in props.iter().zip(corners.iter()) {
+                    out.push_str(prop);
+                    write_css_coord(c.radius, out);
+                    out.push(';');
+                }
+            } else {
+                out.push_str("border-radius:");
+                write_css_corners_radii(corners, out);
+                out.push(';');
+            }
             if corners.iter().any(|c| !matches!(c.kind, CornerKind::Round)) {
                 out.push_str("corner-shape:");
                 if corners.iter().all(|c| c.kind == corners[0].kind) {
@@ -449,64 +501,24 @@ pub fn write_css_border_shape(shape: BoxShapeView<'_>, out: &mut String) {
     }
 }
 
-pub(crate) fn write_border_shape_node_decls(shape: BoxShapeView<'_>, emit_clip_path: bool, out: &mut String) {
+pub(crate) fn write_border_shape_node_decls(
+    shape: BoxShapeView<'_>,
+    emit_clip_path: bool,
+    corners_logical: bool,
+    out: &mut String,
+) {
     match classify_box_shape_web(shape) {
         BoxShapeWebTier::None => {}
-        BoxShapeWebTier::NativeCssOnly => write_css_border_shape(shape, out),
+        BoxShapeWebTier::NativeCssOnly => write_css_border_shape_opts(shape, corners_logical, out),
         BoxShapeWebTier::CustomHybrid => {
             if emit_clip_path {
                 let mark = out.len();
                 out.push_str("clip-path:");
                 if write_css_clip_shape(shape, out) { out.push(';'); } else { out.truncate(mark); }
             }
-            write_css_border_shape(shape, out);
+            write_css_border_shape_opts(shape, corners_logical, out);
         }
     }
-}
-
-/// What a state/conditional patch staging `Visual::border_shape` must leave to other decls.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ShapePatchCtx {
-    /// No `clip-path` is patched or set on the base: the shape owns `clip-path`.
-    pub(crate) owns_clip_path: bool,
-    /// The patch writes `Visual::border_radius` itself.
-    pub(crate) radius_patched: bool,
-    /// The base shape is [`BoxShapeWebTier::CustomHybrid`] and the patch leaves the border color:
-    /// a patched non-custom shape shows the base color from [`BORDER_COLOR_VAR`] again.
-    pub(crate) restore_border_color: bool,
-}
-
-impl ShapePatchCtx {
-    /// Context for a patch with Visual write mask `vm` on a node with base facts `node`.
-    pub(crate) fn new(vm: Option<&[u32]>, clip_patched: bool, node: crate::patch_css::PatchNodeCtx<'_>) -> Self {
-        let written = |f: fn(&[u32]) -> bool| vm.is_some_and(f);
-        Self {
-            owns_clip_path: !clip_patched && !node.clip_path,
-            radius_patched: written(|m| nativeview_store::prop_written(m, Visual::BORDER_RADIUS)),
-            restore_border_color: node.custom_border_shape
-                && !written(|m| nativeview_store::prop_written(m, Visual::BORDER_COLOR)),
-        }
-    }
-}
-
-pub(crate) fn write_border_shape_patch_decls(shape: Option<BoxShapeView<'_>>, ctx: ShapePatchCtx, out: &mut String) {
-    let tier = shape.map_or(BoxShapeWebTier::None, classify_box_shape_web);
-    match (shape, tier) {
-        (Some(s), BoxShapeWebTier::CustomHybrid) => {
-            write_border_shape_node_decls(s, ctx.owns_clip_path, out);
-            return;
-        }
-        (Some(s), BoxShapeWebTier::NativeCssOnly) => {
-            write_css_border_shape(s, out);
-            out.push_str("border-shape:none;corner-shape:round;");
-        }
-        _ => {
-            out.push_str("border-shape:none;corner-shape:round;");
-            if !ctx.radius_patched { out.push_str("border-radius:0px;"); }
-        }
-    }
-    if ctx.owns_clip_path { out.push_str("clip-path:none;"); }
-    if ctx.restore_border_color { out.push_str("border-color:var(--nv-bs-bc);"); }
 }
 
 fn write_css_corners_radii(corners: [CornerSpec; 4], out: &mut String) {
