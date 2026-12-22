@@ -1,0 +1,6 @@
+Point { x: 3, y: -4 }
+[Empty, Circle(5), Rect { w: 2, h: 8 }]
+Ok(42) Err("boom")
+Some("hi\n\"there\"") None
+['a', '\n', '\t', 'λ']
+[1, 2, 3]

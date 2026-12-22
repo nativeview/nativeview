@@ -64,6 +64,37 @@ pub(crate) fn codegen_fn<'tcx>(cgu: &CguCx<'tcx>, instance: Instance<'tcx>) -> J
     let mir = tcx.instance_mir(instance.def);
     let fx = FnCx::new(cgu, instance, mir);
     let name = cgu.namer.fn_name(instance);
+    let debug_path = with_no_trimmed_paths!(tcx.def_path_str(instance.def_id()));
+
+    // `core::ptr::*::align_offset`: Object-model slots have no byte alignment, so returning
+    // `usize::MAX` for `align > elem_size` tells SWAR/SIMD paths (`memchr`, `from_utf8`,
+    // `align_to`) to take their element-wise fallback while linear pointers compute real offsets.
+    if tcx.crate_name(instance.def_id().krate) == rustc_span::sym::core
+        && debug_path.ends_with("::align_offset")
+        && let Some(elem_ty) = instance.args.types().next()
+        && let Ok(layout) = tcx.layout_of(typing_env().as_query_input(elem_ty))
+    {
+        let params = fx.params();
+        if params.len() == 2 {
+            let body = vec![jsast::ret(jsast::rt_call(
+                "align_offset",
+                vec![
+                    jsast::id(&params[0]),
+                    jsast::id(&params[1]),
+                    jsast::num(layout.size.bytes() as f64),
+                ],
+            ))];
+            let decl = jsast::function(name.as_str(), params, body);
+            return JsItem::new(
+                name,
+                ItemKind::Fn,
+                decl,
+                Vec::new(),
+                cgu.namer.linkage_of(instance),
+                debug_path,
+            );
+        }
+    }
 
     let body = fx.codegen_body();
     let params = fx.params();
@@ -74,7 +105,6 @@ pub(crate) fn codegen_fn<'tcx>(cgu: &CguCx<'tcx>, instance: Instance<'tcx>) -> J
         false => None,
     };
     let decl = jsast::function(name.as_str(), params, body);
-    let debug_path = with_no_trimmed_paths!(tcx.def_path_str(instance.def_id()));
 
     // What the source map is told this item's names stand for: the function itself, and every
     // local whose JavaScript spelling is not the Rust one (`names.rs`).

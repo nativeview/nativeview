@@ -28,15 +28,7 @@
   const freeList = [];
 
   const syncViews = () => {
-    const slice = (data, meta) => {
-    if (typeof data === "number") {
-      return { buf: globalThis.__rt.U8, off: data >>> 0, len: meta };
-    }
-    return { buf: data.buf, off: data.off, len: meta };
-  };
-
-  const rt = globalThis.__rt;
-  rt.slice = slice;
+    const rt = globalThis.__rt;
     rt.U8 = new Uint8Array(buf);
     rt.I32 = new Int32Array(buf);
     rt.U32 = new Uint32Array(buf);
@@ -374,8 +366,37 @@
     return { buf: data.buf, off: data.off, len: meta };
   };
 
+  // align_offset(p, align, elemSize): Rust's `ptr::align_offset`.
+  // Linear pointers compute the real element offset; Object-model slots return
+  // `0` when already aligned (`align <= elemSize`) and `usize::MAX` otherwise so
+  // SWAR/SIMD paths (`memchr`, `from_utf8`, `align_to`) take their scalar fallback.
+  const alignOffset = (p, align, elemSize) => {
+    const a = align >>> 0;
+    if (a === 0 || (a & (a - 1)) !== 0) {
+      throw new Error("align_offset: align is not a power-of-two");
+    }
+    let addr = -1;
+    if (typeof p === "number") {
+      addr = p >>> 0;
+    } else if (p !== null && typeof p === "object" && p.buf === globalThis.__rt.U8) {
+      addr = p.off >>> 0;
+    }
+    if (addr < 0) {
+      return a <= elemSize ? 0 : 0xffffffff;
+    }
+    if (elemSize === 0) {
+      return (addr & (a - 1)) === 0 ? 0 : 0xffffffff;
+    }
+    const rem = addr & (a - 1);
+    if (rem === 0) return 0;
+    const byteOff = a - rem;
+    if (byteOff % elemSize !== 0) return 0xffffffff;
+    return (byteOff / elemSize) >>> 0;
+  };
+
   const rt = globalThis.__rt;
   rt.slice = slice;
+  rt.align_offset = alignOffset;
   rt.sp = HEAP_BASE;
   rt.lin_init = init;
   rt.lin_alloc = linAlloc;

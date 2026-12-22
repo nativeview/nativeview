@@ -273,6 +273,10 @@ impl<'tcx> FnCx<'_, 'tcx> {
             // element is copied exactly as `Operand::Copy` of that field would be.
             let pack_value = self.codegen_operand_aliased(pack);
             for (i, element_ty) in element_tys.iter().enumerate() {
+                if crate::value::is_zst(self.tcx, element_ty) {
+                    out.push(jsast::undefined());
+                    continue;
+                }
                 let element = jsast::index(pack_value.clone(), jsast::num(i as f64));
                 out.push(if crate::value::needs_clone(self.tcx, element_ty) {
                     crate::value::clone_expr(self.tcx, element_ty, element)
