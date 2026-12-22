@@ -104,12 +104,12 @@ fn ssr_emits_focus_visible_media_and_container_outline_rules() {
     web.commit(&store, &changes).expect("commit");
     let ssr = web.render_ssr(&store);
     assert!(
-        ssr.style_css.contains(":focus-visible{outline:2px solid #3b82f6;outline-offset:2px;}"),
+        ssr.style_css.contains(":where(:focus-visible){outline:2px solid #3b82f6;outline-offset:2px;}"),
         "expected :focus-visible outline rule in SSR CSS, got:\n{}",
         ssr.style_css
     );
     assert!(
-        ssr.style_css.contains(":focus{outline-color:#10b981;}"),
+        ssr.style_css.contains(":where(:focus){outline-color:#10b981;}"),
         "expected :focus outline-color rule in SSR CSS, got:\n{}",
         ssr.style_css
     );
@@ -187,12 +187,12 @@ fn split_property_base_and_focus_visible_outline_and_zero_alpha_rgb_emit_valid_c
     web.commit(&store, &changes).expect("commit");
     let ssr = web.render_ssr(&store);
     assert!(
-        ssr.style_css.contains(":focus-visible{outline-style:solid;outline-width:2px;}"),
+        ssr.style_css.contains(":where(:focus-visible){outline-style:solid;outline-width:2px;}"),
         "focus-visible width-only patch must emit outline-style:solid + outline-width:\n{}",
         ssr.style_css
     );
     assert!(
-        ssr.style_css.contains(":focus-visible{outline-color:#10b981;}"),
+        ssr.style_css.contains(":where(:focus-visible){outline-color:#10b981;}"),
         "focus-visible color-only patch must emit outline-color:\n{}",
         ssr.style_css
     );
@@ -245,7 +245,7 @@ fn hit_outset_emits_before_ring_vars_across_base_state_and_media_rules() {
     let ssr = web.render_ssr(&store);
     assert!(ssr.base_css.contains(":where(.nv-ho:not(.nv-mk))::before{"), "base reset rule missing:\n{}", ssr.base_css);
     assert!(
-        ssr.style_css.contains(":hover{--nv-hot:6px;--nv-hor:6px;--nv-hob:6px;--nv-hol:6px;}"),
+        ssr.style_css.contains(":where(:hover){--nv-hot:6px;--nv-hor:6px;--nv-hob:6px;--nv-hol:6px;}"),
         "hover hit_outset rule missing:\n{}",
         ssr.style_css
     );

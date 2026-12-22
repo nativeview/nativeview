@@ -64,8 +64,11 @@ pub fn write_range_clause(out: &mut String, feature: &str, lower: Option<u32>, u
     out.push(')');
 }
 
-/// Writes a deterministic, injection-free CSS `@media` condition for `query` into `out`
-/// (excluding `is_not_print()` when combined with other clauses — see `write_media_feature_clauses`).
+/// Writes a deterministic, injection-free single CSS `@media` condition for `query` into `out`.
+///
+/// Returns `false` for invalid/empty queries, or when `is_not_print()` is combined with other
+/// feature clauses (CSS Media Queries Level 4 requires nested `@media not print{@media ...}`
+/// — use [`write_with_media_wrappers`] for full conjunction emission).
 pub fn write_media_css_condition(query: &MediaQuery, out: &mut String) -> bool {
     if !query.is_valid() || query.is_empty() {
         return false;
@@ -83,16 +86,17 @@ pub fn write_media_css_condition(query: &MediaQuery, out: &mut String) -> bool {
         push_sep(out);
         out.push_str("print");
     } else if query.is_not_print() {
-        let only_not_print = query.min_width_opt().is_none()
-            && query.max_width_opt().is_none()
-            && query.color_scheme_opt().is_none()
-            && query.reduced_motion_opt().is_none()
-            && query.pointer_opt().is_none()
-            && query.orientation_opt().is_none()
-            && query.contrast_opt().is_none()
-            && query.forced_colors_opt().is_none();
-        push_sep(out);
-        out.push_str(if only_not_print { "not print" } else { "screen" });
+        let feat_start = out.len();
+        let mut feat_first = true;
+        write_media_feature_clauses(query, &mut feat_first, out);
+        out.truncate(feat_start);
+        if !feat_first {
+            // `not print` combined with feature clauses cannot be flattened into one `@media`
+            // prelude without changing semantics; callers must nest via `write_with_media_wrappers`.
+            return false;
+        }
+        out.push_str("not print");
+        return true;
     }
     write_media_feature_clauses(query, &mut first, out);
     if first {
@@ -100,6 +104,52 @@ pub fn write_media_css_condition(query: &MediaQuery, out: &mut String) -> bool {
         return false;
     }
     true
+}
+
+/// Emits the outer `@media` wrapper(s) around `write_body`, conjoining `(hover:hover)` when
+/// `wrap_hover` is set and nesting `@media not print{...}` cleanly whenever `is_not_print()` is
+/// present (single source of truth for `not print` conjunction formatting).
+pub(crate) fn write_with_media_wrappers(
+    media: Option<MediaQuery>,
+    wrap_hover: bool,
+    out: &mut String,
+    mut write_body: impl FnMut(&mut String),
+) {
+    let media = media.filter(|q| q.is_valid() && !q.is_empty());
+    let mut not_print_outer = false;
+    let mut cond = String::new();
+    let mut first = true;
+
+    if let Some(q) = media {
+        if q.is_print() {
+            cond.push_str("print");
+            first = false;
+        } else if q.is_not_print() {
+            not_print_outer = true;
+        }
+        write_media_feature_clauses(&q, &mut first, &mut cond);
+    }
+    if wrap_hover {
+        if !first {
+            cond.push_str(" and ");
+        }
+        cond.push_str("(hover:hover)");
+        first = false;
+    }
+
+    if not_print_outer {
+        out.push_str("@media not print{");
+    }
+    if !first {
+        let _ = write!(out, "@media {cond}{{");
+    }
+    write_body(out);
+    if !first {
+        out.push('}');
+    }
+    if not_print_outer {
+        out.push('}');
+    }
 }
 
 /// Appends the non-`not print` media feature clauses of `query` to `out`, joining with `" and "`

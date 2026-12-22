@@ -593,4 +593,44 @@ fn text_res_sanitization_scopes_font_family_away_from_list_marker_and_overflow_t
         ),
         "oversized TextRes blob must be rejected"
     );
+
+    // 5. Malformed or oversized StyleRules / RowPatch resource blobs must return MalformedResource
+    //    instead of silently bypassing font_family sanitization.
+    for (label, kind, bad_blob) in [
+        ("malformed StyleRules", nativeview_tables::rules::StyleRules::KIND, vec![0xFFu8; 12]),
+        ("malformed RowPatch", nativeview_store::RowPatch::KIND, vec![0xFFu8; 12]),
+        (
+            "oversized StyleRules",
+            nativeview_tables::rules::StyleRules::KIND,
+            vec![0u8; (64 * 1024 + 4) * 4],
+        ),
+    ] {
+        let mut frame = Vec::new();
+        let blob_len = bad_blob.len() as u32;
+        let payload_words = (24 + blob_len) / 4;
+        let total_words = 6 + 2 + payload_words;
+        frame.extend_from_slice(&nativeview_store::wire::MAGIC.to_le_bytes());
+        frame.extend_from_slice(&(nativeview_store::wire::VERSION as u32).to_le_bytes());
+        frame.extend_from_slice(&1u64.to_le_bytes());
+        frame.extend_from_slice(&1u32.to_le_bytes());
+        frame.extend_from_slice(&total_words.to_le_bytes());
+        let head = (nativeview_store::wire::Op::DefineResources as u32) | (1u32 << 16);
+        frame.extend_from_slice(&head.to_le_bytes());
+        frame.extend_from_slice(&payload_words.to_le_bytes());
+        frame.extend_from_slice(&1u32.to_le_bytes());
+        frame.extend_from_slice(&(kind.0 as u32).to_le_bytes());
+        frame.extend_from_slice(&((kind.0 >> 32) as u32).to_le_bytes());
+        frame.extend_from_slice(&0u32.to_le_bytes());
+        frame.extend_from_slice(&0u32.to_le_bytes());
+        frame.extend_from_slice(&blob_len.to_le_bytes());
+        frame.extend_from_slice(&bad_blob);
+        let mut san = default_sanitizer();
+        assert!(
+            matches!(
+                san.sanitize_frame(&frame),
+                Err(SanitizeError::MalformedResource { .. })
+            ),
+            "{label} must fail with SanitizeError::MalformedResource"
+        );
+    }
 }

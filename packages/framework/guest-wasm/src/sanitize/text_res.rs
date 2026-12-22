@@ -175,7 +175,11 @@ impl Nv02Sanitizer {
                         if kind == TextRes::KIND {
                             self.frame_redefined_text_res_ids.push(id);
                         } else {
-                            collect_patch_font_family_ids(kind, blob, &mut self.frame_font_family_ids);
+                            collect_patch_font_family_ids(
+                                kind,
+                                blob,
+                                &mut self.frame_font_family_ids,
+                            )?;
                         }
                     }
                 }
@@ -220,7 +224,11 @@ impl Nv02Sanitizer {
     }
 }
 
-fn collect_patch_font_family_ids(kind: Key64, blob: &[u8], out: &mut Vec<u32>) {
+fn collect_patch_font_family_ids(
+    kind: Key64,
+    blob: &[u8],
+    out: &mut Vec<u32>,
+) -> Result<(), SanitizeError> {
     const MAX_RULE_WORDS: usize = 64 * 1024;
     let mut push_patch = |patch: RowPatchView<'_>| {
         if let Some(id) = patch.get_res_id(Typography::FONT_FAMILY)
@@ -230,14 +238,29 @@ fn collect_patch_font_family_ids(kind: Key64, blob: &[u8], out: &mut Vec<u32>) {
         }
     };
     if kind == RowPatch::KIND {
-        let _ = ValidatedWords::<RowPatch>::with_le_bytes(blob, MAX_RULE_WORDS, |w| {
+        let ok = ValidatedWords::<RowPatch>::with_le_bytes(blob, MAX_RULE_WORDS, |w| {
             push_patch(RowPatch::view(w));
-        });
+        })
+        .is_some();
+        if !ok {
+            return Err(SanitizeError::MalformedResource {
+                kind: kind.0,
+                reason: "malformed or oversized RowPatch resource",
+            });
+        }
     } else if kind == StyleRules::KIND {
-        let _ = ValidatedWords::<StyleRules>::with_le_bytes(blob, MAX_RULE_WORDS, |w| {
+        let ok = ValidatedWords::<StyleRules>::with_le_bytes(blob, MAX_RULE_WORDS, |w| {
             for rv in StyleRules::view(w).iter() {
                 push_patch(rv.patch);
             }
-        });
+        })
+        .is_some();
+        if !ok {
+            return Err(SanitizeError::MalformedResource {
+                kind: kind.0,
+                reason: "malformed or oversized StyleRules resource",
+            });
+        }
     }
+    Ok(())
 }

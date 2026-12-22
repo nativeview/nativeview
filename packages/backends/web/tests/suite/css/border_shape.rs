@@ -296,7 +296,7 @@ fn state_and_responsive_patches_emit_and_reset_border_shape() {
     web.commit(&store, &changes).unwrap();
     let ssr = web.render_ssr(&store);
     assert!(
-        ssr.style_css.contains(":hover{")
+        ssr.style_css.contains(":where(:hover){")
             && ssr.style_css.contains("border:2px solid #3b82f6;")
             && ssr.style_css.contains("clip-path:shape(from 16px 0px")
             && ssr.style_css.contains("corner-shape:scoop;"),

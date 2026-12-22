@@ -256,3 +256,72 @@ fn adopted_seeded_skips_matching_and_absent_attrs_while_removing_stale_ones() {
     s.clear_ssr_attrs();
     assert!(!s.take_matching_ssr_attr(A, "alt", "Hero"));
 }
+
+#[test]
+fn sync_data_attrs_sets_updates_and_removes_stale_custom_data_attributes() {
+    let mut s = shadow();
+    s.created(A, s.tag_key(None, "div"));
+
+    // Initial write sets both keys.
+    let mut sets = Vec::new();
+    let mut removes = Vec::new();
+    s.sync_data_attrs(
+        A,
+        [("state", "open"), ("tone", "brand")].into_iter(),
+        |k, v| sets.push((k.to_owned(), v.to_owned())),
+        |k| removes.push(k.to_owned()),
+    );
+    assert_eq!(
+        sets,
+        vec![
+            ("data-state".to_owned(), "open".to_owned()),
+            ("data-tone".to_owned(), "brand".to_owned()),
+        ]
+    );
+    assert!(removes.is_empty());
+
+    // Unchanged commit performs zero DOM writes and zero removals.
+    sets.clear();
+    s.sync_data_attrs(
+        A,
+        [("state", "open"), ("tone", "brand")].into_iter(),
+        |k, v| sets.push((k.to_owned(), v.to_owned())),
+        |k| removes.push(k.to_owned()),
+    );
+    assert!(sets.is_empty());
+    assert!(removes.is_empty());
+
+    // Updating `state` and dropping `tone` writes only `data-state` and removes `data-tone`.
+    s.sync_data_attrs(
+        A,
+        [("state", "closed")].into_iter(),
+        |k, v| sets.push((k.to_owned(), v.to_owned())),
+        |k| removes.push(k.to_owned()),
+    );
+    assert_eq!(sets, vec![("data-state".to_owned(), "closed".to_owned())]);
+    assert_eq!(removes, vec!["data-tone".to_owned()]);
+
+    // Clearing `Responsive::selector_meta` (empty iterator) removes all remaining keys.
+    sets.clear();
+    removes.clear();
+    s.sync_data_attrs(
+        A,
+        std::iter::empty(),
+        |k, v| sets.push((k.to_owned(), v.to_owned())),
+        |k| removes.push(k.to_owned()),
+    );
+    assert!(sets.is_empty());
+    assert_eq!(removes, vec!["data-state".to_owned()]);
+
+    // Adopted SSR custom data-* attributes are also cleaned up when detached.
+    s.adopted_seeded(A, s.tag_key(None, "div"), None);
+    s.seed_adopted_attr(A, "data-state", "open", false);
+    removes.clear();
+    s.sync_data_attrs(
+        A,
+        std::iter::empty(),
+        |_, _| {},
+        |k| removes.push(k.to_owned()),
+    );
+    assert_eq!(removes, vec!["data-state".to_owned()]);
+}

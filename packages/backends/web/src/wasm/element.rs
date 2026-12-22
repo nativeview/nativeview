@@ -301,14 +301,25 @@ impl WebBackend {
             CoreAttr::AnchorScope,
             resp.as_ref().is_some_and(|r| r.is_anchor_scope_all()).then_some("all"),
         );
-        if let Some(sel) = nativeview_tables::interaction::node_selectors_of(store, id) {
-            for attr in sel.iter_attrs() {
-                let mut name = String::with_capacity(5 + attr.key.len());
-                name.push_str("data-");
-                name.push_str(attr.key);
-                let _ = el.set_attribute(&name, attr.value.map_or("", |(_, v)| v));
-            }
-        }
+        let sel_view = nativeview_tables::interaction::node_selectors_of(store, id);
+        let desired_attrs = sel_view
+            .iter()
+            .flat_map(|s| s.iter_attrs())
+            .map(|a| (a.key, a.value.map_or("", |(_, v)| v)));
+        attrs.shadow.sync_data_attrs(
+            id,
+            desired_attrs,
+            |name, val| {
+                if !plugin_owns(attrs.plugin_attrs, name) {
+                    let _ = attrs.el.set_attribute(name, val);
+                }
+            },
+            |name| {
+                if !plugin_owns(attrs.plugin_attrs, name) {
+                    let _ = attrs.el.remove_attribute(name);
+                }
+            },
+        );
         let mut autofocus_added = false;
         if let Some(inter) = &inter {
             attrs.set(CoreAttr::Disabled, flag(disabled));

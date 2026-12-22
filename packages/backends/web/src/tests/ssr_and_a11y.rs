@@ -554,18 +554,18 @@ fn state_rules_emit_focus_within_semantic_and_group_css() {
     let ssr = web.render_ssr(&store);
     assert!(ssr.html.contains("nv-grp"), "group node must emit .nv-grp class: {}", ssr.html);
     assert!(
-        ssr.style_css.contains(":focus-within{"),
-        "must emit :focus-within rule: {}",
+        ssr.style_css.contains(":where(:focus-within){"),
+        "must emit :where(:focus-within) rule: {}",
         ssr.style_css
     );
     assert!(
-        ssr.style_css.contains("@media (hover:hover){.nv-grp:hover .nv-s-"),
-        "group-hover must wrap in @media (hover:hover) with .nv-grp:hover prefix: {}",
+        ssr.style_css.contains("@media (hover:hover){:where(.nv-grp:hover) .nv-s-"),
+        "group-hover must wrap in @media (hover:hover) with :where(.nv-grp:hover) prefix: {}",
         ssr.style_css
     );
     assert!(
-        ssr.style_css.contains(".nv-grp[aria-expanded=\"true\"] .nv-s-"),
-        "group-open must emit .nv-grp[aria-expanded=\"true\"] prefix: {}",
+        ssr.style_css.contains(":where(.nv-grp[aria-expanded=\"true\"]) .nv-s-"),
+        "group-open must emit :where(.nv-grp[aria-expanded=\"true\"]) prefix: {}",
         ssr.style_css
     );
     assert!(
@@ -608,19 +608,18 @@ fn compact_group_compound_disabled_open_and_nine_state_tiers() {
     let ssr = web.render_ssr(&store);
     assert!(ssr.html.contains(" _g\""), "compact group emits ._g: {}", ssr.html);
     assert!(
-        ssr.style_css.contains("@media (hover:hover){._g:hover ._s")
-            && ssr.style_css.contains(":disabled,._g:hover ._s")
-            && ssr.style_css.contains("[aria-disabled=\"true\"]{opacity:0.4;}}"),
+        ssr.style_css.contains("@media (hover:hover){:where(._g:hover) ._s")
+            && ssr.style_css.contains(":where(:disabled,[aria-disabled=\"true\"]){opacity:0.4;}}"),
         "DISABLED|GROUP_HOVER: {}", ssr.style_css
     );
     assert!(
-        ssr.style_css.contains("._g:is(:disabled,[aria-disabled=\"true\"]) ._s")
-            && ssr.style_css.contains("[aria-disabled=\"true\"]{opacity:0.3;}"),
+        ssr.style_css.contains(":where(._g:is(:disabled,[aria-disabled=\"true\"])) ._s")
+            && ssr.style_css.contains(":where(:disabled,[aria-disabled=\"true\"]){opacity:0.3;}"),
         "GROUP_DISABLED|DISABLED: {}", ssr.style_css
     );
     assert!(
-        ssr.style_css.contains("._g[aria-expanded=\"true\"] ._s")
-            && ssr.style_css.contains("[aria-expanded=\"true\"]{opacity:0.9;}"),
+        ssr.style_css.contains(":where(._g[aria-expanded=\"true\"]) ._s")
+            && ssr.style_css.contains(":where([aria-expanded=\"true\"]){opacity:0.9;}"),
         "GROUP_OPEN|OPEN: {}", ssr.style_css
     );
     let mut sheet = StyleSheetCache::new().with_class_naming(CssClassNaming::Compact);

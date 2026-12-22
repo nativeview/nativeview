@@ -16,8 +16,8 @@ use nativeview_tables::rules::{
 };
 
 use crate::css::media::{
-    anchored_fallback_attr_selector, write_media_feature_clauses,
-    write_named_container_css_condition, write_named_container_size_condition,
+    anchored_fallback_attr_selector, write_named_container_css_condition,
+    write_named_container_size_condition, write_with_media_wrappers,
 };
 use crate::css::{CssClassNaming, format_content_class_with};
 use crate::patch_css::{PatchNodeCtx, write_patch_decls_opts};
@@ -163,6 +163,7 @@ fn write_escaped_css_str(val: &str, out: &mut String) {
         match ch {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
+            '<' => out.push_str("\\3c "),
             '\n' | '\r' | '\0' => {}
             _ => out.push(ch),
         }
@@ -237,8 +238,7 @@ fn write_state_pseudos(state: InteractionState, include_disabled_is: bool, out: 
     }
 }
 
-fn write_target_state_pseudos(state: InteractionState, out: &mut String) {
-    // Normalize legacy `GROUP_*` bits onto their base target state bits so both forms emit identically.
+fn normalize_group_bits(state: InteractionState) -> InteractionState {
     let mut normalized = state.difference(InteractionState::GROUP_MASK);
     if state.contains(InteractionState::GROUP_OPEN) {
         normalized |= InteractionState::OPEN;
@@ -261,7 +261,11 @@ fn write_target_state_pseudos(state: InteractionState, out: &mut String) {
     if state.contains(InteractionState::GROUP_DISABLED) {
         normalized |= InteractionState::DISABLED;
     }
-    write_state_pseudos(normalized, true, out);
+    normalized
+}
+
+fn write_target_state_pseudos(state: InteractionState, out: &mut String) {
+    write_state_pseudos(normalize_group_bits(state), true, out);
 }
 
 fn write_has_child_pseudo(hc: HasChildPredicateView<'_>, out: &mut String) {
@@ -280,134 +284,109 @@ fn write_has_child_pseudo(hc: HasChildPredicateView<'_>, out: &mut String) {
     out.push(')');
 }
 
+/// Emits zero-specificity (`:where(...)`) relational prefixes (`group`, `peer`, and/or
+/// `NOT_FIRST_CHILD` preceding-visible-sibling combinator) targeting `id` itself.
 fn write_relational_prefix(
     pred: &RulePredicateView<'_>,
     naming: CssClassNaming,
     out: &mut String,
 ) {
-    // 1. Explicit `group` atom or legacy `GROUP_*` bits on `self_mask`.
+    // 1a. Explicit `group` atom (anonymous or named).
+    let mut emitted_unnamed_group = InteractionState::NONE;
     if let Some(TargetStateMatchView { name, state, .. }) = pred.group {
-        out.push('.');
+        out.push_str(":where(.");
         if let Some(name_str) = name {
             out.push_str(&named_group_class_with(naming, name_str));
         } else {
             out.push_str(group_class_with(naming));
+            emitted_unnamed_group = state;
         }
         write_target_state_pseudos(state, out);
-        out.push(' ');
-    } else if pred.self_mask.has_group() {
-        out.push('.');
-        out.push_str(group_class_with(naming));
-        write_target_state_pseudos(pred.self_mask.intersection(InteractionState::GROUP_MASK), out);
-        out.push(' ');
+        out.push_str(") ");
+    }
+    // 1b. Legacy `GROUP_*` bits on `self_mask` (independent `if`, never clobbered by `pred.group`).
+    if pred.self_mask.has_group() {
+        let self_grp =
+            normalize_group_bits(pred.self_mask.intersection(InteractionState::GROUP_MASK));
+        if self_grp != emitted_unnamed_group {
+            out.push_str(":where(.");
+            out.push_str(group_class_with(naming));
+            write_state_pseudos(self_grp, true, out);
+            out.push_str(") ");
+        }
     }
 
-    // 2. Optional `peer` sibling combinator.
+    // 2. Optional `peer` sibling combinator and/or `NOT_FIRST_CHILD` preceding-visible-sibling.
+    let not_first = pred.structural.contains(StructuralFlags::NOT_FIRST_CHILD);
+    const VIS_SIB: &str = ":not([hidden]):not([style*=\"display:none\"])";
     if let Some(TargetStateMatchView { name, state, .. }) = pred.peer {
-        out.push('.');
+        let mut peer_sel = String::new();
+        peer_sel.push('.');
         if let Some(name_str) = name {
-            out.push_str(&named_peer_class_with(naming, name_str));
+            peer_sel.push_str(&named_peer_class_with(naming, name_str));
         } else {
-            out.push_str(peer_class_with(naming));
+            peer_sel.push_str(peer_class_with(naming));
         }
-        write_target_state_pseudos(state, out);
-        out.push_str(" ~ ");
+        write_target_state_pseudos(state, &mut peer_sel);
+        if not_first {
+            let _ = write!(
+                out,
+                ":where({peer_sel}{VIS_SIB},{peer_sel} ~ {VIS_SIB},{VIS_SIB} ~ {peer_sel}) ~ "
+            );
+        } else {
+            let _ = write!(out, ":where({peer_sel}) ~ ");
+        }
+    } else if not_first {
+        let _ = write!(out, ":where({VIS_SIB}) ~ ");
     }
 }
 
-fn write_self_suffix(
-    pred: &RulePredicateView<'_>,
-    non_disabled: InteractionState,
-    out: &mut String,
-) {
-    write_state_pseudos(non_disabled, false, out);
+/// Emits `.class_name` plus any self state/attr/`:has(...)` modifiers wrapped inside `:where(...)`
+/// so every rule has uniform `(0,1,0)` specificity matching Rust `StyleCascade` intra-layer order.
+fn write_self_selector(pred: &RulePredicateView<'_>, class_name: &str, out: &mut String) {
+    out.push('.');
+    out.push_str(class_name);
+    let self_only = pred.self_mask.difference(InteractionState::GROUP_MASK);
+    if self_only.is_empty() && pred.attr_count == 0 && pred.has_child.is_none() {
+        return;
+    }
+    if self_only == InteractionState::DISABLED && pred.attr_count == 0 && pred.has_child.is_none() {
+        out.push_str(":where(:disabled,[aria-disabled=\"true\"])");
+        return;
+    }
+    out.push_str(":where(");
+    write_state_pseudos(self_only, true, out);
     for attr in pred.attrs.iter().flatten() {
         write_attr_match(*attr, out);
     }
     if let Some(hc) = pred.has_child {
         write_has_child_pseudo(hc, out);
     }
+    out.push(')');
 }
 
 fn write_selector(
     pred: &RulePredicateView<'_>,
     class_name: &str,
     naming: CssClassNaming,
+    scoped_prefix: bool,
     out: &mut String,
 ) {
-    let self_only = pred.self_mask.difference(InteractionState::GROUP_MASK);
-    let has_disabled = self_only.contains(InteractionState::DISABLED);
-    let non_disabled = self_only.difference(InteractionState::DISABLED);
-    let not_first = pred.structural.contains(StructuralFlags::NOT_FIRST_CHILD);
-
-    let write_one = |disabled_suffix: &str, buf: &mut String| {
-        write_relational_prefix(pred, naming, buf);
-        if not_first {
-            buf.push_str(":where(.");
-            buf.push_str(class_name);
-            write_self_suffix(pred, non_disabled, buf);
-            buf.push_str(disabled_suffix);
-            buf.push_str(" > :not([hidden]) ~ :not([hidden]))");
-        } else {
-            buf.push('.');
-            buf.push_str(class_name);
-            write_self_suffix(pred, non_disabled, buf);
-            buf.push_str(disabled_suffix);
-        }
-    };
-
-    if has_disabled {
-        write_one(":disabled", out);
-        out.push(',');
-        write_one("[aria-disabled=\"true\"]", out);
+    if !scoped_prefix {
+        write_relational_prefix(pred, naming, out);
+        write_self_selector(pred, class_name, out);
+        return;
+    }
+    let mut rel = String::new();
+    write_relational_prefix(pred, naming, &mut rel);
+    let mut self_sel = String::new();
+    write_self_selector(pred, class_name, &mut self_sel);
+    if rel.is_empty() {
+        out.push_str(":scope ");
+        out.push_str(&self_sel);
     } else {
-        write_one("", out);
-    }
-}
-
-/// Formats the outer `@media` wrapper(s) around `inner_fn`, conjoining `(hover:hover)` when
-/// `wrap_hover` is set and nesting `@media not print{...}` cleanly when `not_print` combines with
-/// other clauses.
-fn write_with_media_wrappers(
-    pred: &RulePredicateView<'_>,
-    wrap_hover: bool,
-    out: &mut String,
-    mut write_body: impl FnMut(&mut String),
-) {
-    let media = pred.media.filter(|q| q.is_valid() && !q.is_empty());
-    let mut not_print_outer = false;
-    let mut cond = String::new();
-    let mut first = true;
-
-    if let Some(q) = media {
-        if q.is_print() {
-            cond.push_str("print");
-            first = false;
-        } else if q.is_not_print() {
-            not_print_outer = true;
-        }
-        write_media_feature_clauses(&q, &mut first, &mut cond);
-    }
-    if wrap_hover {
-        if !first {
-            cond.push_str(" and ");
-        }
-        cond.push_str("(hover:hover)");
-        first = false;
-    }
-
-    if not_print_outer {
-        out.push_str("@media not print{");
-    }
-    if !first {
-        let _ = write!(out, "@media {cond}{{");
-    }
-    write_body(out);
-    if !first {
-        out.push('}');
-    }
-    if not_print_outer {
-        out.push('}');
+        // Match both ancestors/peers outside the `@scope` root and ones inside it.
+        let _ = write!(out, ":is({rel}:scope {self_sel},:scope {rel}{self_sel})");
     }
 }
 
@@ -458,7 +437,7 @@ fn write_container_and_selector_body(
                 let _ = write!(out, "@container {cond}{{");
             }
         }
-        write_selector(pred, class_name, naming, out);
+        write_selector(pred, class_name, naming, false, out);
         out.push('{');
         out.push_str(decls);
         out.push('}');
@@ -507,10 +486,7 @@ fn write_container_and_selector_body(
                 }
             }
         }
-        if scoped_prefix {
-            out.push_str(":scope ");
-        }
-        write_selector(pred, class_name, naming, out);
+        write_selector(pred, class_name, naming, scoped_prefix, out);
         out.push('{');
         out.push_str(decls);
         out.push('}');
@@ -590,7 +566,7 @@ pub(crate) fn compile_node_style_rules_view_opts(
         // captures every predicate atom, hover guard, layer rank, and declaration canonically.
         let mut key_body = String::new();
         let mut ok = true;
-        write_with_media_wrappers(pred, wrap_hover, &mut key_body, |buf| {
+        write_with_media_wrappers(pred.media, wrap_hover, &mut key_body, |buf| {
             ok = write_container_and_selector_body(pred, "_", &decls, naming, buf);
         });
         if !ok || key_body.is_empty() {
@@ -610,7 +586,7 @@ pub(crate) fn compile_node_style_rules_view_opts(
         }
 
         let mut css_rule = String::with_capacity(key_body.len() + class_name.len() * 2);
-        write_with_media_wrappers(pred, wrap_hover, &mut css_rule, |buf| {
+        write_with_media_wrappers(pred.media, wrap_hover, &mut css_rule, |buf| {
             let _ = write_container_and_selector_body(pred, &class_name, &decls, naming, buf);
         });
         let has_hit_outset = decls.contains("--nv-ho");
