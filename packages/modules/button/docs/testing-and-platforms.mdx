@@ -6,11 +6,21 @@ order: 3
 
 # Testing & Platform Behavior
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Consuming buttons from non-Rust hosts">
+Swift, Kotlin, Dart/Flutter, C++, and TypeScript apps host `nv.button` and `nv.pressable` through embedded Rust surfaces or `#[nv_hybrid_view]` exports and register the standard host packs or button module leaves—see [Using from Other Languages](/modules/button/getting-started#using-from-other-languages). Switch the language selector to **Rust** to inspect the Rust headless tests and Web/Skia registration snippets below.
+</Callout>
+
+</LangOnly>
+
 `nativeview-button` is designed to be tested headlessly in CI without a windowing server, and to wire into each platform host through explicit plugin registration.
 
 ## Headless & Zero-Allocation Testing
 
 Steady-state row reads, policy lookups, and `ButtonMeasureHook::measure` do not allocate on the heap. You can verify both layout behavior and allocation budgets in unit tests using `NodeStore`, `LaidOutScene`, and `nativeview_test_support::count_allocs`.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_button::policy::{button_height, button_variant_fill};
@@ -62,6 +72,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 <Callout kind="tip" title="Guarding zero-allocation hot paths">
   To assert zero heap allocations in an integration test binary, install `nativeview_test_support::install_counting_allocator!()` and wrap your read or `ButtonMeasureHook::measure` loop in `nativeview_test_support::count_allocs(|| ...)`.
 </Callout>
@@ -75,6 +87,8 @@ Register the leaf adapter matching each host your application targets:
 
 Call `nativeview_button_web::register` on your `WebTableRegistry` (both on `wasm32` and during server-side rendering). It registers `ButtonWebSystem` and `PressableWebSystem`.
 
+<LangOnly lang="rust">
+
 ```rust,ignore
 use nativeview_backend_web::WebTableRegistry;
 
@@ -82,6 +96,8 @@ pub fn register_web_plugins(registry: &mut WebTableRegistry) {
     nativeview_button_web::register(registry);
 }
 ```
+
+</LangOnly>
 
 - `ButtonWebSystem` renders `<button type="..." data-nv-button-variant="..." data-nv-button-size="...">`, sets `--nv-button-tint` inline when `tint` is set, and escapes `label` into inner text when no visual children exist.
 - `PressableWebSystem` renders `<button type="..." data-nv-pressable="">` (when the node's `AriaRole` is button-compatible) and emits the `PRESSABLE_RESET_CLASS` (`nv-pressable`) rule in `@layer nv-base`.
@@ -91,6 +107,8 @@ pub fn register_web_plugins(registry: &mut WebTableRegistry) {
 
 Call `nativeview_button_skia::register` on your `SkiaTableRegistry`.
 
+<LangOnly lang="rust">
+
 ```rust,ignore
 use nativeview_backend_skia::SkiaTableRegistry;
 
@@ -98,6 +116,8 @@ pub fn register_skia_plugins(registry: &mut SkiaTableRegistry) {
     nativeview_button_skia::register(registry);
 }
 ```
+
+</LangOnly>
 
 - `ButtonSkiaSystem` paints the rounded rectangle, border (`Secondary`/`Outline`), centered clipped `label`, or three loading dots when `loading` is `true`, adapting default `Secondary`/`Outline`/`Ghost` colors for dark mode.
 - `Pressable` requires no custom Skia painter; the core compositor paints its children directly.

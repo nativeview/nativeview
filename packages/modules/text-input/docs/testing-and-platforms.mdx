@@ -6,9 +6,19 @@ order: 3
 
 # Testing & Platforms
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Consuming text inputs from non-Rust hosts">
+Swift, Kotlin, Dart/Flutter, C++, and TypeScript apps host `nv.text_input` fields from embedded Rust surfaces or `#[nv_hybrid_view]` exports using the standard host packs or text-input module leaves—see [Using from Other Languages](/modules/text-input/getting-started#using-from-other-languages). Switch the language selector to **Rust** to inspect the headless Rust test and Web/Skia leaf registration snippets below.
+</Callout>
+
+</LangOnly>
+
 ## Headless Testing in `cargo test`
 
 Because `TextInput` is a standard `NodeStore` table and `TextInputEvent` travels through `EventBatchBuf`, you can test field configuration, password/multiline invariants, selection clamping, span encoding, and event decoding in plain `cargo test` without launching a browser or window server.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs, ValidatedEvents};
@@ -54,7 +64,11 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 For pixel-level verification of password masking, multiline sizing, and styled spans without a live OS window, register `TextInputSkiaSystem` on a headless `SkiaBackend` (see `packages/modules/text-input/example/src/desktop.rs`).
+
+<LangOnly lang="rust">
 
 ## Registering Host Leaves (Web & Skia)
 
@@ -62,22 +76,28 @@ When embedding a custom Web or Skia host shell instead of using the default app 
 
 <Tabs default="Web">
   <Tab label="Web">
+
 ```rust,ignore
 #[cfg(target_arch = "wasm32")]
 fn register_web_systems(registry: &mut nativeview_web::WebTableRegistry) {
     registry.register(nativeview_text_input_web::TextInputWebSystem::new());
 }
 ```
+
   </Tab>
   <Tab label="Desktop (Skia)">
+
 ```rust,ignore
 #[cfg(not(target_arch = "wasm32"))]
 fn register_skia_systems(backend: &mut nativeview_skia::SkiaBackend) {
     backend.register_table_system(nativeview_text_input_skia::TextInputSkiaSystem::new());
 }
 ```
+
   </Tab>
 </Tabs>
+
+</LangOnly>
 
 ## Platform Behavior & Boundaries
 

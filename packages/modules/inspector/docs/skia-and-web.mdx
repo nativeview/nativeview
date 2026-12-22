@@ -10,7 +10,7 @@ order: 1
 <LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
 <Callout kind="info" title="Rust-only guide">
-This guide covers Rust backend integration for `nativeview-inspector-skia` and `nativeview-inspector-web`. For cross-language runtime inspection and host embedding, see the [Inspector overview](/modules/inspector), [DevTools & Runtime Plugins](/guides/devtools), and [Language SDKs](/sdks).
+This guide covers Rust-only backend integration for `nativeview-inspector-skia` and `nativeview-inspector-web`. For cross-language runtime inspection and host embedding, see the [Inspector overview](/modules/inspector), [DevTools & Runtime Plugins](/guides/devtools), and [Language SDKs](/sdks). Switch the language selector to **Rust** to view the Rust code examples.
 </Callout>
 
 </LangOnly>
@@ -24,7 +24,9 @@ This guide covers Rust backend integration for `nativeview-inspector-skia` and `
 
 ### Attaching `SkiaInspector` to `SkiaBackend`
 
-`SkiaInspector` tracks commit heat, resolves `InspectorNodeSnapshot`s, and populates a reusable `InspectorOverlayList` that paints on top of the scene in a post-scene pass:
+`SkiaInspector` tracks commit heat, resolves `InspectorNodeSnapshot`s, and populates a reusable `InspectorOverlayList` that paints on top of the scene in a post-scene pass.
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 use nativeview_backend_skia::{FramePaintLayers, GpuSurface, GpuSurfaceBackend, PaintLayer, SkiaBackend};
@@ -67,9 +69,13 @@ fn render_with_inspector(
 }
 ```
 
+</LangOnly>
+
 ### Interactive Picking & Snapshots
 
-Use `hover_at`, `pin_at`, `clear_pin`, and `node_snapshot` to drive interactive hover highlights and custom telemetry panels:
+Use `hover_at`, `pin_at`, `clear_pin`, and `node_snapshot` to drive interactive hover highlights and custom telemetry panels.
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 use nativeview_backend_skia::SkiaBackend;
@@ -100,6 +106,8 @@ fn inspect_pointer(
 }
 ```
 
+</LangOnly>
+
 In a desktop window app using `nativeview-backend-skia-desktop`, wrap `SkiaInspector` in a `DebugOverlayHost` adapter (see `packages/modules/inspector/example/src/desktop.rs` for a complete implementation that also binds `InspectorFlags::is_toggle_shortcut`).
 
 ### Skia Color & Geometry Constants
@@ -117,7 +125,9 @@ In a desktop window app using `nativeview-backend-skia-desktop`, wrap `SkiaInspe
 
 ### Attaching to `WebBackend`
 
-Import `WebBackendInspectorExt` to enable, toggle, and observe the inspector on any `WebBackend`. On `wasm32`, enabling attaches an isolated `ShadowRoot` HUD directly to `document.body` outside `mount_root`, so `NodeStore`, hydration, and DOM queries inside your app never see inspector elements:
+Import `WebBackendInspectorExt` to enable, toggle, and observe the inspector on any `WebBackend`. On `wasm32`, enabling attaches an isolated `ShadowRoot` HUD directly to `document.body` outside `mount_root`, so `NodeStore`, hydration, and DOM queries inside your app never see inspector elements.
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 use std::rc::Rc;
@@ -142,9 +152,13 @@ fn configure_web_inspector(backend: &mut WebBackend, store: &NodeStore) {
 }
 ```
 
+</LangOnly>
+
 ### Binding the `F12` / `Cmd+Shift+I` Shortcut on `wasm32`
 
-`install_inspector_shortcut` is gated to `#[cfg(target_arch = "wasm32")]` and returns an RAII `InspectorShortcutGuard` that removes the `keydown` listener on drop. It scopes events to `mount_root` so multiple Native View Engine surfaces on the same page do not conflict:
+`install_inspector_shortcut` is gated to `#[cfg(target_arch = "wasm32")]` and returns an RAII `InspectorShortcutGuard` that removes the `keydown` listener on drop. It scopes events to `mount_root` so multiple Native View Engine surfaces on the same page do not conflict.
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 #[cfg(target_arch = "wasm32")]
@@ -160,6 +174,8 @@ fn bind_shortcut(
     nativeview_inspector_web::install_inspector_shortcut(window, mount_root, suspended, on_toggle)
 }
 ```
+
+</LangOnly>
 
 <Callout kind="info" title="Persisting across viewport swaps">
 When using `ReactiveWebApp`, install `backend.set_inspector_flags(...)` inside `ReactiveWebApp::with_backend_setup` so the `DomOverlayLayer` is reattached automatically after `replace_backend_with_viewport`. See `packages/modules/inspector/example/src/web.rs` for the full setup.

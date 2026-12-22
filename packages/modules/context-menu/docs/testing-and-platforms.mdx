@@ -6,11 +6,21 @@ order: 3
 
 # Testing & Platform Parity
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Consuming context menus from non-Rust hosts">
+Swift, Kotlin, Dart/Flutter, C++, and TypeScript apps present `nv.context_menu` menus from embedded Rust surfaces or `#[nv_hybrid_view]` exports using the standard host packs or context-menu module leaves—see [Using from Other Languages](/modules/context-menu/getting-started#using-from-other-languages). Switch the language selector to **Rust** to inspect the headless Rust test snippet below.
+</Callout>
+
+</LangOnly>
+
 `nativeview-context-menu` runs completely headlessly in `cargo test` with no browser, simulator, or OS window required.
 
 ## 1. Testing Events & Deferred Resolution Headlessly
 
-Use `NodeStore`, `EventBatchBuf` (`ContextMenuEventBufExt`), and `decode_context_menu_event` to verify action handling, lifecycle events, preview commits, and deferred resolution round-trips:
+Use `NodeStore`, `EventBatchBuf` (`ContextMenuEventBufExt`), and `decode_context_menu_event` to verify action handling, lifecycle events, preview commits, and deferred resolution round-trips.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
@@ -77,6 +87,8 @@ fn main() {
     assert_eq!(def.find(9).unwrap().len(), 1);
 }
 ```
+
+</LangOnly>
 
 ## 2. Steady-State Zero-Allocation Reads
 

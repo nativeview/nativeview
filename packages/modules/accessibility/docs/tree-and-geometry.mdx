@@ -10,7 +10,7 @@ order: 1
 <LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
 <Callout kind="info" title="Rust-only guide">
-This guide covers Rust APIs in `nativeview-accessibility`. Native host shells map `NodeStore` accessibility tables directly to OS accessibility APIs; see the [Accessibility overview](/modules/accessibility) and [Language SDKs](/sdks).
+This guide covers Rust-only APIs in `nativeview-accessibility`. Native host shells map `NodeStore` accessibility tables directly to OS accessibility APIs; see the [Accessibility overview](/modules/accessibility) and [Language SDKs](/sdks). Switch the language selector to **Rust** to view the Rust code examples.
 </Callout>
 
 </LangOnly>
@@ -79,6 +79,8 @@ Popovers, tooltips, menus, and modal dialogs are rendered in the top layer, outs
 - Every open overlay (unless beneath an `aria-hidden` ancestor) is hoisted as a direct child of `NodeId::ROOT` with its viewport-relative `origin_x`, `origin_y`, `width`, and `height`.
 - When any open overlay has `is_modal: true`, `topmost_modal()` marks that overlay modal (`node.set_modal()`) and inerts the background document and any lower overlays so screen-reader navigation stays trapped inside the active modal.
 
+<LangOnly lang="rust">
+
 ```rust
 use accesskit::Role;
 use nativeview_accessibility::{
@@ -144,3 +146,5 @@ fn main() {
     assert!(dialog_node.is_modal());
 }
 ```
+
+</LangOnly>

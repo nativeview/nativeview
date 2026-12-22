@@ -10,7 +10,7 @@ order: 4
 <LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
 <Callout kind="info" title="Rust-only guide">
-This guide covers Rust APIs in `nativeview-accessibility`. Native host shells map `NodeStore` accessibility tables directly to OS accessibility APIs; see the [Accessibility overview](/modules/accessibility) and [Language SDKs](/sdks).
+This guide covers Rust-only APIs in `nativeview-accessibility`. Native host shells map `NodeStore` accessibility tables directly to OS accessibility APIs; see the [Accessibility overview](/modules/accessibility) and [Language SDKs](/sdks). Switch the language selector to **Rust** to view the Rust code examples.
 </Callout>
 
 </LangOnly>
@@ -46,6 +46,8 @@ For large scrolled lists, you do not need to re-emit every child's bounding box 
 
 - `AccessKitTreeBridge` applies `-visual_scroll_shift` as an `Affine::translate` on the `Scroll` container itself, so scrolling updates only the `Scroll` node (plus any tracked `position: sticky` nodes).
 - If your list uses a virtualized top spacer (`Scroll::virtual_top_spacer`), the default `visual_scroll_shift` automatically subtracts the spacer from `scroll_y` so child coordinates stay aligned with the viewport.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_accessibility::{A11yGeometryProvider, AccessKitTreeBridge};
@@ -105,3 +107,5 @@ fn main() {
     assert_eq!(delta.nodes.len(), 1);
 }
 ```
+
+</LangOnly>

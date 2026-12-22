@@ -6,6 +6,14 @@ order: 2
 
 # Selection, IME & Spans
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Consuming text inputs from non-Rust hosts">
+Swift, Kotlin, Dart/Flutter, C++, and TypeScript apps render `nv.text_input` fields, selection sync, IME composition, and inline spans from embedded Rust surfaces or `#[nv_hybrid_view]` exports using the standard host packs or text-input module leaves—see [Using from Other Languages](/modules/text-input/getting-started#using-from-other-languages). Switch the language selector to **Rust** to inspect the `TextSelection`, UTF-16 offset, IME event, and `TextInputSpans` Rust snippets below.
+</Callout>
+
+</LangOnly>
+
 ## Directional Selection & Programmatic Caret Control
 
 `TextSelection` represents a directional range in **UTF-8 byte offsets**:
@@ -14,6 +22,8 @@ order: 2
 - `focus`: active caret end (can be before `anchor` for right-to-left drag selections).
 
 To command a native host to move the caret or highlight a range, write `selection_start`, `selection_end`, and increment `selection_gen` to a new non-zero value. Hosts apply the selection after any `value`/`value_gen` sync.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
@@ -44,9 +54,13 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ### UTF-8 ↔ UTF-16 Offset Conversion
 
 DOM, Apple (`NSString`/`NSRange`), Android (`CharSequence`), Windows (`wchar_t`), Qt (`QString`), and Dart (`String`) index text in UTF-16 code units. Use `utf8_byte_to_utf16_offset` and `utf16_offset_to_utf8_byte` to translate offsets; both clamp out-of-range and mid-surrogate-pair offsets down to valid UTF-8 scalar boundaries.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_text_input::{utf16_offset_to_utf8_byte, utf8_byte_to_utf16_offset};
@@ -64,6 +78,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Events & IME Composition Lifecycle
 
 `TextInputEvent` covers editing, submission, selection, and CJK/dead-key IME sessions:
@@ -78,6 +94,8 @@ fn main() {
 | `SelectionChange` | Inline `TextSelection` | Caret or highlighted range changes |
 
 Use `TextInputEventBufExt` to encode events and `text_input_event` / `text_input_selection` to decode them from a `ValidatedEvents` batch. `push_text_change_with_selection` attaches the post-edit caret atomically to a `Change` event using `TEXT_INPUT_EVENT_SELECTION_PRESENT`.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs, ValidatedEvents};
@@ -129,6 +147,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 <Callout kind="info" title="Do Not Rewrite Value Mid-Composition">
 While a field is between `CompositionStart` and `CompositionEnd`, avoid mutating `value` or bumping `value_gen` in response to `CompositionUpdate`. Rewriting the buffer mid-composition cancels the OS candidate window on Web, Apple, Android, Windows, and GTK.
 </Callout>
@@ -145,6 +165,8 @@ Each `TextInputSpan` covers a UTF-8 byte range `[start_byte, end_byte)` and can 
 - Style flags (`TextInputSpanFlags`: `ITALIC`, `UNDERLINE`, `STRIKETHROUGH`, `MONOSPACE`).
 
 `TextInputSpans` canonicalizes spans into strictly sorted, non-overlapping order (capped at `MAX_TEXT_INPUT_SPANS = 2_048`) and validates integrity with `xxh64`. Use `clamp_span_to_text` when projecting spans against a string whose length may have changed.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_abi::ColorRgba;
@@ -179,5 +201,7 @@ fn main() {
     assert_eq!(clamp_span_to_text(first, text), Some((5, 10)));
 }
 ```
+
+</LangOnly>
 
 Spans are automatically ignored on password inputs (`is_password_input`), so sensitive fields never reveal character groupings or highlight boundaries.

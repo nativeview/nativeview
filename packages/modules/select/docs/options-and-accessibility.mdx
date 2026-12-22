@@ -6,6 +6,14 @@ order: 2
 
 # Options, State & Accessibility
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Consuming selects from non-Rust hosts">
+Swift, Kotlin, Dart/Flutter, C++, and TypeScript apps render `nv.select` pickers from embedded Rust surfaces or `#[nv_hybrid_view]` exports using the standard host packs or select module leaves—see [Using from Other Languages](/modules/select/getting-started#using-from-other-languages). Switch the language selector to **Rust** to inspect the `SelectOptions`, index-encoding, and `SELECT_POLICY` Rust snippets below.
+</Callout>
+
+</LangOnly>
+
 ## Building and Reading `SelectOptions`
 
 Each option in `SelectOptions` carries a machine-readable `value`, a display `label`, and a `disabled` flag. `SelectOptions` implements `From<Vec<SelectOptionItem>>` and `FromIterator<SelectOptionItem>`, and is stored as a validated flat `u32` word resource (`nv.res.select_options`).
@@ -16,7 +24,9 @@ Limits enforced by `FlatResource::write_words` and `FlatResource::validate`:
 - At most `MAX_SELECT_STR_BYTES` (`1024`) UTF-8 bytes per `value` or `label`.
 - Upper option flag bits beyond `SELECT_OPTION_FLAG_DISABLED` (`1 << 0`) and invalid UTF-8 or non-zero padding bytes are rejected by `SelectOptions::validate`.
 
-Reading committed options with `read_select_options` returns a `SelectOptionsView<'_>` that borrows from the store:
+Reading committed options with `read_select_options` returns a `SelectOptionsView<'_>` that borrows from the store.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_select::{
@@ -78,6 +88,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Selection, Placeholder & Index Encoding
 
 `Select::selected_index` defaults to `-1` (unselected). Whenever `selected_index < 0` or `selected_index as usize >= options.len()`, every host displays `placeholder` instead of an option label:
@@ -86,7 +98,9 @@ fn main() {
 - **macOS (`NSPopUpButton`) / GTK4 (`GtkDropDown`) / Android (`Spinner`)**: inserts a non-selectable placeholder slot while unselected.
 - **iOS (`UIButton` + `UIMenu`) / SwiftUI (`Menu`) / Flutter (`DropdownButton`) / Compose**: shows `placeholder` as muted trigger text or `hint`.
 
-`SelectEvent::Change` encodes the optional zero-based index in `payload[0]` using `encode_select_index` and `decode_select_index`, with `SELECT_NONE` (`u32::MAX`) representing `None` (cleared selection):
+`SelectEvent::Change` encodes the optional zero-based index in `payload[0]` using `encode_select_index` and `decode_select_index`, with `SELECT_NONE` (`u32::MAX`) representing `None` (cleared selection).
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_select::{SELECT_NONE, decode_select_index, encode_select_index};
@@ -101,13 +115,17 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Disabled State, Tint & `SELECT_POLICY`
 
 - **Whole control**: set `disabled: true` on `Select` to block interaction and render at `select_disabled_alpha()` (`0.5`).
 - **Single option**: call `SelectOptionItem::new(value, label).disabled(true)`. Interactive hosts mark the item non-selectable and reject any change event targeting a disabled index by snapping back to the last valid selection.
 - **Accent tint**: set `tint: Some(Rgba::rgb(r, g, b))` to override the default accent color (`select_tint_color()`, `#2563EB`) used for focus/chevron/control accents across Web (`accent-color` / `--nv-select-tint`), Apple (`contentTintColor` / `tintColor` / `.tint`), Android, Compose, GTK, Flutter, and Skia.
 
-Default geometry and light/dark palette tokens are single-sourced in `nativeview_select::policy` (`SELECT_POLICY`) and code-generated into the C++, Swift, Java, and Dart leaves:
+Default geometry and light/dark palette tokens are single-sourced in `nativeview_select::policy` (`SELECT_POLICY`) and code-generated into the C++, Swift, Java, and Dart leaves.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_select::policy::{
@@ -133,6 +151,8 @@ fn main() {
     assert_eq!(select_tint_color(), Rgba::rgb(0x25, 0x63, 0xEB));
 }
 ```
+
+</LangOnly>
 
 ## Keyboard Navigation & Accessibility
 

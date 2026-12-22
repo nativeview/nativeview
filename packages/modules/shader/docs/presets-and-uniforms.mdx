@@ -6,6 +6,14 @@ order: 1
 
 # Built-in Presets & Uniforms
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Consuming shaders from non-Rust hosts">
+Swift, Kotlin, Dart/Flutter, C++, and TypeScript apps render `nv.shader` presets and uniforms from embedded Rust surfaces or `#[nv_hybrid_view]` exports using the standard host packs or shader module leaves—see [Using from Other Languages](/modules/shader#using-from-other-languages). Switch the language selector to **Rust** to inspect the `ShaderPreset` and `ShaderUniforms` Rust snippets below.
+</Callout>
+
+</LangOnly>
+
 `nativeview-shader` ships 5 built-in fragment presets (`ShaderPreset::BUILTINS`). Every preset is compiled from a single WESL source in `packages/modules/shader/shaders/` to all 6 GPU targets and mirrored in the CPU reference evaluator so optional uniforms resolve to identical defaults everywhere.
 
 ## Built-in Presets Reference
@@ -19,7 +27,9 @@ order: 1
 | `ShaderPreset::ChromaticGlass` | `"chromatic-glass"` | `uTint` (`rgb(30, 41, 59)`), `uDispersion` (`0.25`), `uIntensity` (`0.75`), `uSpeed` (`1.0`) |
 | `ShaderPreset::Custom` | `"custom"` | No built-in defaults; attach a `ShaderSource` via `ShaderView::custom(...)`. |
 
-You can inspect any preset's default declarations at runtime via `ShaderPreset::default_uniforms()`:
+You can inspect any preset's default declarations at runtime via `ShaderPreset::default_uniforms()`.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_shader::ShaderPreset;
@@ -36,6 +46,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Building `ShaderUniforms`
 
 `ShaderUniforms` stores up to `MAX_SHADER_UNIFORMS` (`32`) typed entries sorted canonically by `(UniformNameHash, name)`. Supported variants in `ShaderUniformValue` are:
@@ -47,7 +59,9 @@ fn main() {
 
 All float lanes are sanitized on insert via `sanitize_f32`: `NaN`, `±Inf`, and `-0.0` become `+0.0` so content hashing and deduplication stay deterministic across hosts.
 
-Use fluent `with_*` builders for static uniform names, or `try_with_*` / `set` when names come from user data or configuration:
+Use fluent `with_*` builders for static uniform names, or `try_with_*` / `set` when names come from user data or configuration.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_abi::ColorRgba;
@@ -77,6 +91,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 <Callout kind="warning" title="Debug assertion on invalid uniform names">
   The infallible builders (`with_float`, `with_color`, `ShaderView::uniform_float`, etc.) trigger a `debug_assert!` when a name fails `is_valid_uniform_name` or exceeds `MAX_SHADER_UNIFORMS` (`32`). Use `try_with_*`, `ShaderView::try_uniform`, or `ShaderUniforms::set` whenever uniform names are dynamic.
 </Callout>
@@ -85,7 +101,9 @@ fn main() {
 
 When `ShaderUniforms` is interned into a `NodeStore`, `store.resource::<ShaderUniforms>(row.uniforms())` returns a `ShaderUniformsView<'_>` that borrows the stored uniforms.
 
-For frequent lookups, precompute `UniformNameHash::of("uSpeed")` at compile time (or reuse the exported preset constants `U_COLOR_A`, `U_SPEED`, `U_CENTER`, `U_INTENSITY`, etc.) and use `get_by_hash_and_name` or the `*_by_hash_or` helpers:
+For frequent lookups, precompute `UniformNameHash::of("uSpeed")` at compile time (or reuse the exported preset constants `U_COLOR_A`, `U_SPEED`, `U_CENTER`, `U_INTENSITY`, etc.) and use `get_by_hash_and_name` or the `*_by_hash_or` helpers.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_shader::{
@@ -121,3 +139,5 @@ fn main() {
     assert_eq!(names.len(), 2);
 }
 ```
+
+</LangOnly>

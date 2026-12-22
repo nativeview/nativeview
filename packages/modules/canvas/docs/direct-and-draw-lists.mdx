@@ -6,6 +6,14 @@ order: 2
 
 # Direct Painting & Draw Lists
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Consuming canvas draw lists from non-Rust hosts">
+Swift, Kotlin, Dart/Flutter, C++, and TypeScript apps render recorded `nv.res.draw_list` canvases from embedded Rust surfaces or `#[nv_hybrid_view]` exports via the standard host packs or canvas module leaves—see [Using from Other Languages](/modules/canvas/getting-started#using-from-other-languages). Switch the language selector to **Rust** to inspect the `CanvasPainter`, `DirectCanvasRegistry`, and `DrawList` authoring snippets below.
+</Callout>
+
+</LangOnly>
+
 `nativeview-canvas` supports two execution paths behind the same `CanvasPainter` trait:
 
 | Mode | How It Works | Supported Hosts | Best For |
@@ -15,7 +23,9 @@ order: 2
 
 ## Writing One Portable Painter with `write_canvas`
 
-Use `write_canvas` to share one draw function across both modes. When `direct` is `Some(&registry)`, it binds the closure directly; when `direct` is `None` (native hosts, SSR, wire transport), it records a `DrawList` at `fallback_size` into the store:
+Use `write_canvas` to share one draw function across both modes. When `direct` is `Some(&registry)`, it binds the closure directly; when `direct` is `None` (native hosts, SSR, wire transport), it records a `DrawList` at `fallback_size` into the store.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_abi::ColorRgba;
@@ -76,11 +86,15 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Animation Patterns
 
 ### Direct Mode: `bind` Once, `invalidate` Every Frame
 
-For animated canvases in direct mode, bind one closure that reads shared state (such as an `Arc<AtomicU32>` or lock-free ring buffer), then call `DirectCanvasRegistry::invalidate` each frame. `invalidate` bumps `Canvas::generation` and keeps the bound closure in place. Call `unbind` when detaching a canvas so captured `Arc` state drops immediately:
+For animated canvases in direct mode, bind one closure that reads shared state (such as an `Arc<AtomicU32>` or lock-free ring buffer), then call `DirectCanvasRegistry::invalidate` each frame. `invalidate` bumps `Canvas::generation` and keeps the bound closure in place. Call `unbind` when detaching a canvas so captured `Arc` state drops immediately.
+
+<LangOnly lang="rust">
 
 ```rust
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -134,13 +148,17 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 <Callout kind="info" title="Generational NodeId safety and lock discipline">
 `DirectCanvasRegistry` verifies full generational `NodeId` equality on lookup, paint, invalidate, and remove — a recycled `NodeId` slot can never invoke an old node's closure. Locks are released before invoking or dropping user closures, so re-entrant `remove` or `invalidate` calls inside a paint callback will not deadlock.
 </Callout>
 
 ### Recorded Mode: `DrawList::record_into_words`
 
-When updating a recorded `DrawList` every frame, use `draw_list_ephemeral_with` + `DrawList::record_into_words` to write flat `u32` words straight into `ResourceStore`'s scratch buffer instead of building an intermediate `Arc<[u32]>`:
+When updating a recorded `DrawList` every frame, use `draw_list_ephemeral_with` + `DrawList::record_into_words` to write flat `u32` words straight into `ResourceStore`'s scratch buffer instead of building an intermediate `Arc<[u32]>`.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_abi::ColorRgba;
@@ -174,6 +192,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Geometry Sanitization, Clip Balancing, and Limits
 
 `DrawListRecorder`, `SkiaCanvasPainter`, and `WebCanvas2dPainter` all run through `GuardedPainter<S>`, enforcing one canonical contract before any backend sees an operation:
@@ -182,6 +202,8 @@ fn main() {
 - **Degenerate & non-finite geometry**: `fill_rect`, `fill_rounded_rect`, `fill_circle`, `stroke_line`, and `stroke_polyline` silently drop ops with non-finite coordinates or non-positive width/height/radius. `fill_rounded_rect` clamps `radius` to `[0.0, min(w, h) * 0.5]`.
 - **NaN/Inf polyline splitting**: non-finite vertices inside `stroke_polyline` split the polyline into finite sub-segments instead of dropping the whole series or corrupting the stream.
 - **Overflow-balanced clipping & RAII unwind**: clips deeper than `MAX_CLIP_DEPTH` are tracked by `ClipDepthTracker` so matching `restore_clip` calls cancel overflow first, and any unclosed live clips unwind automatically when `GuardedPainter` drops (even on panic) or `DrawListRecorder::finish` completes.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_abi::ColorRgba;
@@ -211,5 +233,7 @@ fn main() {
     assert_eq!(dl.len(), 3 + MAX_CLIP_DEPTH * 2);
 }
 ```
+
+</LangOnly>
 
 If you construct a `DrawList` from raw `Vec<CanvasOp>` via `DrawList::from_ops` or decode untrusted words with `DrawList::try_from_words`, invalid payloads (unknown opcodes, trailing/truncated words, non-finite floats, or negative radius/width) are rejected cleanly without panicking.

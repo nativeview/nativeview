@@ -14,6 +14,8 @@ Every NativeView host keeps a name-to-factory registry keyed by the exact compon
 2. **Events**: Every host passes an `emit(name, payload)` callback to your factory (or bridges `WEB_EVENT` on the browser). Calling `emit` dispatches a non-bubbling custom event targeting that node, which `NativeComponentView::on_payload` or `on_unit` delivers to Rust.
 3. **Unregistered or oversized names**: If no factory is registered for `name` (or `name.len() > NATIVE_COMPONENT_MAX_NAME_BYTES`), every host renders a translucent magenta placeholder box (`NATIVE_COMPONENT_PLACEHOLDER_FILL_RGBA` fill, `NATIVE_COMPONENT_PLACEHOLDER_STROKE_RGBA` border and text) displaying `placeholder_label(name)` and logs one warning per distinct name.
 
+<LangOnly lang="rust">
+
 ```rust
 use nativeview_native_component::{placeholder_label, WEB_EVENT};
 
@@ -23,54 +25,26 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Registering Factories by Platform
 
-<Tabs default="Web">
-  <Tab label="Web">
+Select your host language to view how factories register against the host's native-component registry:
 
-Install `NativeComponentWebSystem` from `nativeview-native-component-web` onto `WebBackend` and map each component name to a Custom Element tag defined with `customElements.define`:
+<LangTabs>
 
-```rust,ignore
+```rust,ignore title="Rust (Web & Skia hosts)"
+use nativeview_abi::BinValueView;
+use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableRegistry};
 use nativeview_backend_web::WebBackend;
-use nativeview_native_component_web::{register, NativeComponentWebSystem};
+use nativeview_native_component_skia::{register as register_skia, NativeComponentSkiaSystem};
+use nativeview_native_component_web::{register as register_web, NativeComponentWebSystem};
 
 pub fn register_web_components(backend: &mut WebBackend) {
     let system = NativeComponentWebSystem::new()
         .with_element("RatingCard", "nv-rating-card");
-    register(backend.table_registry_mut(), system);
+    register_web(backend.table_registry_mut(), system);
 }
-```
-
-On `wasm32`, the leaf assigns a fresh `Uint8Array` to `el.nvProps` on every commit (so your Custom Element's `set nvProps(bytes)` setter runs) and listens for bubbling `CustomEvent`s named `nv-native-component` (`WEB_EVENT`):
-
-```js
-class NvRatingCardElement extends HTMLElement {
-  set nvProps(bytes) {
-    // Decode the NvBinValue map bytes and update your DOM / Shadow DOM.
-  }
-
-  _emitRate(encodedPayloadBytes) {
-    this.dispatchEvent(new CustomEvent("nv-native-component", {
-      bubbles: true,
-      composed: true,
-      detail: { name: "onRate", data: encodedPayloadBytes },
-    }));
-  }
-}
-customElements.define("nv-rating-card", NvRatingCardElement);
-```
-
-Keep browser-only `wasm_bindgen` Custom Element registration behind `#[cfg(target_arch = "wasm32")]` so native and SSR builds compile cleanly without `web-sys`.
-
-  </Tab>
-  <Tab label="Skia">
-
-Install `NativeComponentSkiaSystem` from `nativeview-native-component-skia` onto `SkiaTableRegistry`. Each painter receives the raw `NvBinValue` props slice and a `PluginCanvas<'_>`, and returns `true` when it drew:
-
-```rust,ignore
-use nativeview_abi::BinValueView;
-use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableRegistry};
-use nativeview_native_component_skia::{register, NativeComponentSkiaSystem};
 
 fn paint_rating_card(props: &[u8], target: &PluginCanvas<'_>) -> bool {
     let title = BinValueView::parse(props)
@@ -85,16 +59,11 @@ fn paint_rating_card(props: &[u8], target: &PluginCanvas<'_>) -> bool {
 pub fn register_skia_components(registry: &mut SkiaTableRegistry) {
     let system = NativeComponentSkiaSystem::new()
         .with_painter("RatingCard", paint_rating_card);
-    register(registry, system);
+    register_skia(registry, system);
 }
 ```
 
-  </Tab>
-  <Tab label="Apple (SwiftUI & AppKit/UIKit)">
-
-**SwiftUI overlay host** (`NativeViewNativeComponentSwiftUI` + `NativeViewNativeComponentApple`): conform to `@MainActor protocol NvNativeComponentFactory` and register on `NvNativeComponentRegistry.shared`:
-
-```swift
+```swift title="Swift (SwiftUI overlay host)"
 import Foundation
 import NativeViewNativeComponentApple
 
@@ -120,16 +89,7 @@ final class RatingCardFactory: NvNativeComponentFactory {
 NvNativeComponentRegistry.shared.register(RatingCardFactory(), forName: "RatingCard")
 ```
 
-Attach `NvNativeComponentOverlayComponent()` to your SwiftUI host overlay list (defaulting to `NvNativeComponentRegistry.shared`).
-
-**AppKit / UIKit ObjC++ host** (`<nv/native_component/apple/plugin.h>`): implement `@protocol NvNativeComponentFactory` (`createViewWithProps:emit:`, `updateView:props:`, optional `releaseView:` and `childContainerForView:`) and register with `[NvNativeComponentRegistry registerFactory:factory forName:@"RatingCard"]`.
-
-  </Tab>
-  <Tab label="Android (Views & Compose)">
-
-Both the Android Views host (`NvNativeComponentAndroidComponent`) and the Jetpack Compose host (`NvNativeComponentComposeComponent`) read from the same `NvNativeComponentRegistry.shared()` registry:
-
-```kotlin
+```kotlin title="Kotlin (Android Views & Jetpack Compose)"
 import android.content.Context
 import android.view.View
 import io.github.nativeview.modules.nativecomponent.NvNativeComponentFactory
@@ -154,36 +114,7 @@ class RatingCardFactory : NvNativeComponentFactory {
 NvNativeComponentRegistry.shared().register("RatingCard", RatingCardFactory())
 ```
 
-All `NvNativeComponentFactory` methods run on the Android UI thread. Override `childContainer(view)` if your view is a `ViewGroup` whose NativeView children should mount inside a specific inner container.
-
-  </Tab>
-  <Tab label="GTK4 / Qt 6 / Windows">
-
-All C++ hosts share `nv::native_component::Factory<Handle, Parent>` (`<nv/native_component/core.hpp>`) with `create(parent, props, emit)`, `update(view, props)`, optional `release(view)`, and optional `child_container(view)`:
-
-```cpp
-// GTK4 (<nv/native_component/gtk/core.hpp>)
-nv::native_component_gtk::registry().add("RatingCard", std::make_shared<MyGtkFactory>());
-host.register_component(nv::native_component_gtk::make_native_component());
-
-// Qt 6 (<nv/native_component/qt/core.hpp>)
-nv::native_component_qt::widget_registry().add("RatingCard", std::make_shared<MyQWidgetFactory>());
-nv::native_component_qt::quick_registry().add("RatingCard", std::make_shared<MyQQuickFactory>());
-host.register_component(nv::native_component_qt::make_native_component());
-
-// Windows Win32 (<nv/native_component/windows/core.hpp>)
-nv::native_component_windows::registry().add("RatingCard", std::make_shared<MyHwndFactory>());
-host.register_component(nv::native_component_windows::make_native_component());
-```
-
-On GTK4 and Qt 6 the host parents, places, detaches, and frees the returned views; on Windows the adapter parents, places, and destroys the `WS_CHILD` `HWND`. Factories only clean up their own per-view state in `release`.
-
-  </Tab>
-  <Tab label="Flutter">
-
-Register a `NvNativeComponentBuilder` on `nvNativeComponents` (`nativeview_native_component_flutter`) and include `const NvNativeComponentFlutterOverlay()` in `NvCanvasView.overlays`:
-
-```dart
+```dart title="Dart / Flutter (NvNativeComponentFlutterOverlay)"
 import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 import 'package:nativeview_native_component_flutter/nativeview_native_component_flutter.dart';
@@ -202,8 +133,48 @@ void registerFlutterComponents() {
 }
 ```
 
-  </Tab>
-</Tabs>
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+// GTK4 (<nv/native_component/gtk/core.hpp>)
+nv::native_component_gtk::registry().add("RatingCard", std::make_shared<MyGtkFactory>());
+host.register_component(nv::native_component_gtk::make_native_component());
+
+// Qt 6 (<nv/native_component/qt/core.hpp>)
+nv::native_component_qt::widget_registry().add("RatingCard", std::make_shared<MyQWidgetFactory>());
+nv::native_component_qt::quick_registry().add("RatingCard", std::make_shared<MyQQuickFactory>());
+host.register_component(nv::native_component_qt::make_native_component());
+
+// Windows Win32 (<nv/native_component/windows/core.hpp>)
+nv::native_component_windows::registry().add("RatingCard", std::make_shared<MyHwndFactory>());
+host.register_component(nv::native_component_windows::make_native_component());
+```
+
+```typescript title="TypeScript / Web (Custom Element)"
+class NvRatingCardElement extends HTMLElement {
+  set nvProps(_bytes: Uint8Array) {
+    // Decode the NvBinValue map bytes and update your DOM / Shadow DOM.
+  }
+
+  _emitRate(encodedPayloadBytes: Uint8Array) {
+    this.dispatchEvent(new CustomEvent("nv-native-component", {
+      bubbles: true,
+      composed: true,
+      detail: { name: "onRate", data: encodedPayloadBytes },
+    }));
+  }
+}
+customElements.define("nv-rating-card", NvRatingCardElement);
+```
+
+</LangTabs>
+
+### Per-Host Integration Notes
+
+- **Web (`nativeview-native-component-web`)**: Map each component name to a Custom Element tag via `NativeComponentWebSystem::with_element`. On `wasm32`, the leaf assigns a fresh `Uint8Array` to `el.nvProps` on every commit and listens for bubbling `CustomEvent`s named `nv-native-component` (`WEB_EVENT`). Keep browser-only `wasm_bindgen` registration behind `#[cfg(target_arch = "wasm32")]` so native and SSR builds compile without `web-sys`.
+- **Skia (`nativeview-native-component-skia`)**: Install `NativeComponentSkiaSystem` onto `SkiaTableRegistry`. Each painter receives the raw `NvBinValue` props slice and a `PluginCanvas<'_>`, returning `true` when it drew.
+- **Apple (SwiftUI & AppKit/UIKit)**: Attach `NvNativeComponentOverlayComponent()` to your SwiftUI host overlay list (defaulting to `NvNativeComponentRegistry.shared`, included in `NvStandardComponents.makeRegistry()`). For the AppKit / UIKit ObjC++ host (`<nv/native_component/apple/plugin.h>`), implement `@protocol NvNativeComponentFactory` (`createViewWithProps:emit:`, `updateView:props:`, optional `releaseView:` and `childContainerForView:`) and register with `[NvNativeComponentRegistry registerFactory:factory forName:@"RatingCard"]`.
+- **Android (Views & Jetpack Compose)**: Both `NvNativeComponentAndroidComponent` and `NvNativeComponentComposeComponent` read from `NvNativeComponentRegistry.shared()`. All factory methods run on the Android UI thread; override `childContainer(view)` if your `ViewGroup` mounts NativeView children inside a specific inner container.
+- **GTK4 / Qt 6 / Windows (`<nv/native_component/core.hpp>`)**: All C++ hosts share `nv::native_component::Factory<Handle, Parent>` (`create(parent, props, emit)`, `update(view, props)`, optional `release(view)`, and optional `child_container(view)`). The host parents, places, detaches, and destroys returned views (including `WS_CHILD` `HWND`s on Windows); factories only clean up their own per-view state in `release`.
+- **Flutter (`nativeview_native_component_flutter`)**: Register a `NvNativeComponentBuilder` on `nvNativeComponents` and include `const NvNativeComponentFlutterOverlay()` (or `standardFlutterOverlays()`) in `NvCanvasView.overlays`.
 
 ## Component Lifecycle & Slotted Children
 

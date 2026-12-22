@@ -6,9 +6,19 @@ order: 3
 
 # Testing & Platform Parity
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Consuming canvas draw lists from non-Rust hosts">
+Swift, Kotlin, Dart/Flutter, C++, and TypeScript apps render recorded `nv.res.draw_list` canvases from embedded Rust surfaces or `#[nv_hybrid_view]` exports via the standard host packs or canvas module leaves—see [Using from Other Languages](/modules/canvas/getting-started#using-from-other-languages). Switch the language selector to **Rust** to inspect the `CanvasSink`, `DrawList`, and parity probe tests below.
+</Callout>
+
+</LangOnly>
+
 ## Headless Unit Testing with `CanvasSink`
 
-Because `DrawListRecorder` and every backend share `CanvasPainter` and `GuardedPainter<S>`, you can test custom scene painters headlessly with a lightweight `CanvasSink` implementation — no GPU, window, or browser required:
+Because `DrawListRecorder` and every backend share `CanvasPainter` and `GuardedPainter<S>`, you can test custom scene painters headlessly with a lightweight `CanvasSink` implementation — no GPU, window, or browser required.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_abi::ColorRgba;
@@ -59,9 +69,13 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Wire Validation and Replay
 
-Validate raw `u32` word streams with `DrawList::validate`, `DrawList::try_from_words`, or `ValidatedWords<DrawList>`, then iterate borrowed `CanvasOpRef` values or replay directly into any `CanvasPainter`:
+Validate raw `u32` word streams with `DrawList::validate`, `DrawList::try_from_words`, or `ValidatedWords<DrawList>`, then iterate borrowed `CanvasOpRef` values or replay directly into any `CanvasPainter`.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_abi::ColorRgba;
@@ -93,9 +107,13 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Cross-Host 96×96 Visual Parity Fixture
 
-`nativeview_canvas::parity` provides a deterministic 96×96 scene covering every opcode, translucent alpha blending, 1-point round polyline dots, and clip restore. Use `verify_canonical_parity_96x96` when testing custom renderers or host integrations:
+`nativeview_canvas::parity` provides a deterministic 96×96 scene covering every opcode, translucent alpha blending, 1-point round polyline dots, and clip restore. Use `verify_canonical_parity_96x96` when testing custom renderers or host integrations.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_canvas::parity::{
@@ -111,6 +129,8 @@ fn main() {
     assert_eq!(dl.byte_len(), PARITY_96X96_WORD_LEN * 4);
 }
 ```
+
+</LangOnly>
 
 When you have a rasterized 96×96 straight RGBA8 buffer (for example from CPU Skia or a headless browser `getImageData` readback), pass a pixel sampler to `verify_canonical_parity_96x96(|x, y| rgba_at(x, y), opaque_tol)` with `opaque_tol = 0` for bit-exact Skia or `opaque_tol = 2` for cross-rasterizer sRGB rounding.
 

@@ -10,7 +10,7 @@ order: 2
 <LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
 <Callout kind="info" title="Rust-only guide">
-This guide covers Rust APIs in `nativeview-accessibility`. Native host shells map `NodeStore` accessibility tables directly to OS accessibility APIs; see the [Accessibility overview](/modules/accessibility) and [Language SDKs](/sdks).
+This guide covers Rust-only APIs in `nativeview-accessibility`. Native host shells map `NodeStore` accessibility tables directly to OS accessibility APIs; see the [Accessibility overview](/modules/accessibility) and [Language SDKs](/sdks). Switch the language selector to **Rust** to view the Rust code examples.
 </Callout>
 
 </LangOnly>
@@ -53,6 +53,8 @@ Following WAI-ARIA AccName 1.2, if a target referenced by `labelled_by` or `desc
 <Callout kind="note" title="Relation Coverage">
 `controls`, `labelled_by`, `described_by`, and `active_descendant` are projected to AccessKit. WAI-ARIA `aria-flowto`, `aria-errormessage`, `aria-details`, and `aria-owns` are not currently projected.
 </Callout>
+
+<LangOnly lang="rust">
 
 ```rust
 use accesskit::Live;
@@ -117,6 +119,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Tables and Collection Sets
 
 `TableSemantics` (`nv.table_semantics`) and `SetSemantics` (`nv.set_semantics`) are sparse tables so non-table, non-collection nodes pay zero storage cost.
@@ -124,6 +128,8 @@ fn main() {
 - **1-based ARIA → 0-based AccessKit**: `row_index`, `col_index`, and `pos_in_set` use 1-based WAI-ARIA numbering (`0` = unset). `AccessKitTreeBridge` subtracts `1` when emitting AccessKit's 0-based `row_index`, `column_index`, and `position_in_set`.
 - **Spans**: `row_span` and `col_span` treat `0` and `1` as unset; values `> 1` emit `aria-rowspan` / `aria-colspan` and AccessKit `row_span` / `column_span`.
 - **Sorting**: `AriaSortDirection` (`None`, `Ascending`, `Descending`, `Other`; also aliased as `TableSortDirection`) provides `as_aria_str()` and maps to AccessKit `SortDirection`.
+
+<LangOnly lang="rust">
 
 ```rust
 use accesskit::SortDirection;
@@ -180,6 +186,10 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
+<LangOnly lang="rust">
+
 ## Wiring in `view!` Components
 
 In an application component, attach `AriaProps` directly and use `table_fn` / `table_effect` from `nativeview-view` to populate `TableSemantics` and `SetSemantics` rows:
@@ -224,3 +234,5 @@ fn live_status(message: &'static str) -> impl View {
     }
 }
 ```
+
+</LangOnly>

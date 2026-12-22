@@ -10,14 +10,16 @@ order: 2
 <LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
 <Callout kind="info" title="Rust-only guide">
-This guide covers Rust Web/SSR APIs in `nativeview-island`. Native hosts ignore island tables; see the [Island overview](/modules/island) and [Language SDKs](/sdks).
+This guide covers Rust-only Web/SSR APIs in `nativeview-island`. Native hosts ignore island tables; see the [Island overview](/modules/island) and [Language SDKs](/sdks). Switch the language selector to **Rust** to view the Rust code examples.
 </Callout>
 
 </LangOnly>
 
 ## Parsing `IslandConfig` Safely
 
-External islands receive their configuration as a single query-encoded string via `mount_island(app, mountId, config)` rather than reading `window.location`. `IslandConfig::parse` decodes `%XX` escapes for `sync` (or `ws`), `room`, `token`, and `reset` (`1`, `true`, or bare `reset`), and `effective_ws_url()` re-encodes `room` and `token` with `percent_encode` so values containing `&`, `=`, or `#` cannot inject extra query parameters or URL fragments:
+External islands receive their configuration as a single query-encoded string via `mount_island(app, mountId, config)` rather than reading `window.location`. `IslandConfig::parse` decodes `%XX` escapes for `sync` (or `ws`), `room`, `token`, and `reset` (`1`, `true`, or bare `reset`), and `effective_ws_url()` re-encodes `room` and `token` with `percent_encode` so values containing `&`, `=`, or `#` cannot inject extra query parameters or URL fragments.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_island::{percent_decode, percent_encode, IslandConfig};
@@ -45,9 +47,13 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Collision-Free Persistence Keys
 
-When the same island app mounts multiple times on one page, scope local storage or snapshot keys with `island_storage_key(slug, instance)`. Standalone apps (`None`) use `slug` directly; island instances percent-encode both `slug` and `instance` around `:` so colons in either segment can never collide:
+When the same island app mounts multiple times on one page, scope local storage or snapshot keys with `island_storage_key(slug, instance)`. Standalone apps (`None`) use `slug` directly; island instances percent-encode both `slug` and `instance` around `:` so colons in either segment can never collide.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_island::island_storage_key;
@@ -64,6 +70,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Controller Lifecycle State Machine (`IslandState`)
 
 `IslandState` models the exact lifecycle of a mounted island controller. Calling `transition(IslandCommand)` mutates the state and returns the `IslandAction` side effect the host should execute:
@@ -73,6 +81,8 @@ fn main() {
 - **`Suspended { pending_reset: true }` → `Resume`** returns `IslandAction::RemountFresh` and returns to `Active`.
 - **`Active` or `Suspended` → `Unmount`** returns `IslandAction::Unmount` and enters `Destroyed`.
 - **`Destroyed` → any command** returns `IslandAction::Noop`; an unmounted island is never resurrected.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_island::{IslandAction, IslandCommand, IslandState};
@@ -98,6 +108,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Authoring an External Island Bundle (`wasm32`)
 
 When an `Island`'s trigger fires, `nativeview-island-web` imports `src`, awaits `module.default()` once per URL (memoized in `document.__nvHost.modules[src]`), and calls:
@@ -106,7 +118,9 @@ When an `Island`'s trigger fires, `nativeview-island-web` imports `src`, awaits 
 mount_island(app: string, mountId: string, config: string) -> IslandController
 ```
 
-For Rust/WASM island bundles, implement `IslandMountHandle` and return `nativeview_island_web::IslandController` from your `#[wasm_bindgen]` `mount_island` export. `IslandController` wraps `IslandState` and exposes `suspend()`, `resume()`, `reset()`, `unmount()`, `mount_id`, `is_hydrated()`, and `hydration_mismatch_count()` to the host loader:
+For Rust/WASM island bundles, implement `IslandMountHandle` and return `nativeview_island_web::IslandController` from your `#[wasm_bindgen]` `mount_island` export. `IslandController` wraps `IslandState` and exposes `suspend()`, `resume()`, `reset()`, `unmount()`, `mount_id`, `is_hydrated()`, and `hydration_mismatch_count()` to the host loader.
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 #[cfg(target_arch = "wasm32")]
@@ -133,6 +147,8 @@ pub fn mount_island(app: &str, mount_id: &str, config: &str) -> Result<IslandCon
     )
 }
 ```
+
+</LangOnly>
 
 ### In-Place Updates vs Full Remounts
 

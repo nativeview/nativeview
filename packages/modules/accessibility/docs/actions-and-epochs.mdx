@@ -10,7 +10,7 @@ order: 3
 <LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
 <Callout kind="info" title="Rust-only guide">
-This guide covers Rust APIs in `nativeview-accessibility`. Native host shells map `NodeStore` accessibility tables directly to OS accessibility APIs; see the [Accessibility overview](/modules/accessibility) and [Language SDKs](/sdks).
+This guide covers Rust-only APIs in `nativeview-accessibility`. Native host shells map `NodeStore` accessibility tables directly to OS accessibility APIs; see the [Accessibility overview](/modules/accessibility) and [Language SDKs](/sdks). Switch the language selector to **Rust** to view the Rust code examples.
 </Callout>
 
 </LangOnly>
@@ -46,6 +46,8 @@ Call `bridge.translate_action(&req)` (which uses `DEFAULT_SCROLL_STEP_ITEM = 40.
 </ApiTable>
 
 Requests targeting a non-root `TreeId`, a stale `StoreEpoch`, or unsupported actions (`CustomAction`, `HideTooltip`, `ShowTooltip`, `ScrollToPoint`, `SetSequentialFocusNavigationStartingPoint`) return `None`.
+
+<LangOnly lang="rust">
 
 ```rust
 use accesskit::{Action, ActionData, ActionRequest, ScrollUnit, TreeId};
@@ -92,6 +94,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## `TextInput` Projection, Masking, and Selection Math
 
 When a node carries a `nativeview_text_input::TextInput` row, `AccessKitTreeBridge`:
@@ -100,6 +104,8 @@ When a node carries a `nativeview_text_input::TextInput` row, `AccessKitTreeBrid
 - Masks password fields (`secure() == true` or `InputKind::Password`) with `'•'` per character so plaintext secrets are never exposed in the accessibility tree.
 - Projects `A11yGeometryProvider::text_selection_bytes(id)` (UTF-8 byte offsets) into AccessKit's Unicode scalar (`char`) indices using `byte_offset_to_char_index`.
 - Translates incoming `Action::SetTextSelection` requests back to `A11yAction::SetTextSelection { anchor_char, focus_char }`, which your host converts to UTF-8 byte offsets with `char_index_to_byte_offset`.
+
+<LangOnly lang="rust">
 
 ```rust
 use std::borrow::Cow;
@@ -178,3 +184,5 @@ fn main() {
     assert_eq!(resolved.action, A11yAction::SetTextSelection { anchor_char: 0, focus_char: 4 });
 }
 ```
+
+</LangOnly>

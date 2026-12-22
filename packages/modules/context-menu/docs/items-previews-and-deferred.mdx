@@ -6,6 +6,14 @@ order: 2
 
 # Items, Previews & Deferred Loading
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Consuming context menus from non-Rust hosts">
+Swift, Kotlin, Dart/Flutter, C++, and TypeScript apps present `nv.context_menu` menus from embedded Rust surfaces or `#[nv_hybrid_view]` exports using the standard host packs or context-menu module leaves—see [Using from Other Languages](/modules/context-menu/getting-started#using-from-other-languages). Switch the language selector to **Rust** to inspect the `ContextMenuSpec` and `ContextMenuDeferred` authoring snippet below.
+</Callout>
+
+</LangOnly>
+
 ## 1. Actions, Attributes & Tri-State Checkmarks
 
 Each leaf entry is a `MenuAction` carrying an application-chosen `id: u32`, primary `title`, optional `subtitle` and `icon` (SF Symbol or platform icon name), `MenuActionAttributes` bitflags, and a tri-state `MenuItemState`:
@@ -41,6 +49,8 @@ On iOS, iPadOS, visionOS (`UIContextMenuInteraction`), and SwiftUI on iOS / visi
 Insert `ContextMenuItem::Deferred { deferred_id }` where dynamic items should be fetched on demand when the menu opens. Hosts display a native loading placeholder (`UIDeferredMenuElement` on UIKit, disabled loading row on Web/Skia/TUI/SwiftUI/Android) and emit `ContextMenuEvent::DeferredRequest { deferred_id }`.
 
 When your application resolves the items, commit a `ContextMenuDeferred` resource with a bumped `revision` to `ContextMenu::deferred_resolution`. Hosts splice the resolved items into the live menu without closing it. Nested `Deferred` placeholders inside `ContextMenuDeferred` are rejected by validation to prevent cycles.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_context_menu::{
@@ -119,6 +129,8 @@ fn main() {
     assert_eq!(def_view.find(42).unwrap().len(), 2);
 }
 ```
+
+</LangOnly>
 
 ## 5. Shared Visual Policy (`CONTEXT_MENU_POLICY`)
 
