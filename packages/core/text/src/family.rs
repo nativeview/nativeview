@@ -1,9 +1,11 @@
 //! CSS `font-family` stack resolution and runtime generic-family overrides.
 //!
-//! Generic CSS keywords (`system-ui`, `sans-serif`, `serif`, `monospace`, `ui-monospace`, …)
-//! never short-circuit the stack unless an explicit runtime mapping exists via
-//! [`GenericFamilyOverrides`]. When no explicit mapping is configured, concrete installed
-//! families later in the stack are preferred over falling back to an unmapped generic slot.
+//! Stacks resolve strictly left-to-right per CSS Fonts Level 4: concrete families installed in
+//! `fontdb` win in stack order, and generic keywords (`system-ui`, `sans-serif`, `serif`,
+//! `monospace`, `ui-monospace`, …) win at their stack position whenever either an explicit
+//! runtime [`GenericFamilyOverrides`] target or `fontdb`'s configured default for that generic
+//! slot is installed. Generic keywords whose target is missing/uninstalled never short-circuit
+//! later installed families in the stack.
 
 use cosmic_text::{fontdb, Family};
 
@@ -136,12 +138,6 @@ pub(crate) fn unquote_family_token(raw: &str) -> &str {
     }
 }
 
-/// Maps a CSS generic font-family keyword to its `cosmic_text::Family` enum variant.
-#[inline]
-pub(crate) fn generic_css_family(t: &str) -> Option<Family<'static>> {
-    GenericFamily::parse(t).map(GenericFamily::to_cosmic_family)
-}
-
 /// Returns `true` when `db` contains at least one face matching `family` (ASCII case-insensitive).
 #[inline]
 pub(crate) fn db_has_family(db: &fontdb::Database, family: &str) -> bool {
@@ -149,17 +145,36 @@ pub(crate) fn db_has_family(db: &fontdb::Database, family: &str) -> bool {
         .any(|face| face.families.iter().any(|(name, _)| name.eq_ignore_ascii_case(family)))
 }
 
-/// Resolves a comma-separated CSS `font-family` stack against `db` and optional runtime
-/// [`GenericFamilyOverrides`]:
+/// Returns `true` when `db`'s configured default family for `generic` is non-empty and installed
+/// in `db`.
+#[inline]
+pub(crate) fn db_has_generic_default(db: &fontdb::Database, generic: GenericFamily) -> bool {
+    let db_fam = match generic.to_cosmic_family() {
+        Family::Serif => fontdb::Family::Serif,
+        Family::SansSerif => fontdb::Family::SansSerif,
+        Family::Cursive => fontdb::Family::Cursive,
+        Family::Fantasy => fontdb::Family::Fantasy,
+        Family::Monospace => fontdb::Family::Monospace,
+        Family::Name(n) => fontdb::Family::Name(n),
+    };
+    let default_name = db.family_name(&db_fam);
+    !default_name.is_empty() && db_has_family(db, default_name)
+}
+
+/// Resolves a comma-separated CSS `font-family` stack left-to-right against `db` and optional
+/// runtime [`GenericFamilyOverrides`]:
 ///
 /// 1. Concrete family tokens installed in `db` (case-insensitive) win in stack order.
 /// 2. Generic keywords (`system-ui`, `sans-serif`, `serif`, `monospace`, `ui-monospace`, …)
-///    with an explicit runtime override that is installed in `db` win immediately at their
-///    position in the stack.
-/// 3. Unmapped generic keywords are recorded as fallback without short-circuiting later
-///    installed concrete families in the stack.
-/// 4. If no concrete family or mapped generic matched, returns the first encountered generic
-///    family (or [`Family::SansSerif`] if none was present).
+///    with an explicit runtime override installed in `db` win immediately at their stack position.
+/// 3. Generic keywords without an explicit override win at their stack position when `db`'s
+///    configured default family for that generic slot is installed (preserving OS `system-ui`
+///    such as macOS `"System Font"`, Windows `"Segoe UI"`, and Linux `"Noto Sans"`/`"DejaVu Sans"`
+///    ahead of later fallbacks like `"Helvetica Neue"` or `"Arial"`).
+/// 4. Generic keywords whose target family is missing/uninstalled are recorded as fallback
+///    without short-circuiting later installed concrete families in the stack.
+/// 5. If no token matched an installed family, returns the first encountered generic family
+///    (or [`Family::SansSerif`] if none was present).
 pub fn resolve_css_font_family_with_overrides<'a>(
     db: &fontdb::Database,
     overrides: &'a GenericFamilyOverrides,
@@ -172,10 +187,12 @@ pub fn resolve_css_font_family_with_overrides<'a>(
         .filter(|s| !s.is_empty())
     {
         if let Some(generic) = GenericFamily::parse(token) {
-            if let Some(mapped) = overrides.get(generic)
-                && db_has_family(db, mapped)
-            {
-                return Family::Name(mapped);
+            if let Some(mapped) = overrides.get(generic) {
+                if db_has_family(db, mapped) {
+                    return Family::Name(mapped);
+                }
+            } else if db_has_generic_default(db, generic) {
+                return generic.to_cosmic_family();
             }
             if first_generic.is_none() {
                 first_generic = Some(generic.to_cosmic_family());
@@ -189,12 +206,12 @@ pub fn resolve_css_font_family_with_overrides<'a>(
     first_generic.unwrap_or(Family::SansSerif)
 }
 
-/// Resolves a comma-separated CSS `font-family` stack against `db` with no runtime generic
-/// overrides.
+/// Resolves a comma-separated CSS `font-family` stack left-to-right against `db` with no runtime
+/// generic overrides.
 ///
-/// Concrete installed families are preferred over unmapped generic keywords regardless of order;
-/// when no concrete family is installed, returns the first generic keyword in the stack (or
-/// [`Family::SansSerif`]).
+/// The first concrete or generic token whose target family is installed in `db` wins; uninstalled
+/// generic defaults never short-circuit later installed families. When no token matches, returns
+/// the first generic keyword in the stack (or [`Family::SansSerif`]).
 #[inline]
 pub fn resolve_css_font_family<'a>(db: &fontdb::Database, raw: &'a str) -> Family<'a> {
     resolve_css_font_family_with_overrides(db, &GenericFamilyOverrides::EMPTY, raw)

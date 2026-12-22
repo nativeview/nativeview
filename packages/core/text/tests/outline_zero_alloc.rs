@@ -3,8 +3,9 @@
 
 use std::hint::black_box;
 
+use nativeview_abi::NvFontSetting;
 use nativeview_test_support::{count_allocs, CountingAlloc};
-use nativeview_text::{CosmicTextEngine, OutlineCommand, ShapedRuns, TextAlign};
+use nativeview_text::{glyph_outline_key, CosmicTextEngine, OutlineCommand, ShapedRuns, TextAlign};
 
 #[global_allocator]
 static ALLOC: CountingAlloc = CountingAlloc;
@@ -41,6 +42,23 @@ fn glyph_outline_cache_hit_allocates_zero_bytes() {
         cold.commands.iter().any(|c| matches!(c, OutlineCommand::MoveTo { .. })),
         "expected non-empty vector contour commands"
     );
+    // Verify Y-up OpenType font-unit coordinates for capital 'N' (top above baseline > 0).
+    let max_y = cold
+        .commands
+        .iter()
+        .filter_map(|c| match *c {
+            OutlineCommand::MoveTo { y, .. }
+            | OutlineCommand::LineTo { y, .. }
+            | OutlineCommand::QuadTo { y, .. }
+            | OutlineCommand::CurveTo { y, .. } => Some(y),
+            OutlineCommand::Close => None,
+        })
+        .fold(f32::NEG_INFINITY, f32::max);
+    assert!(
+        max_y > f32::from(cold.units_per_em) * 0.4,
+        "expected Y-up outline coordinates for capital glyph: max_y={max_y}, upm={}",
+        cold.units_per_em
+    );
     assert!(engine.outline_cache_len() >= 1);
 
     // Warm cache hit must perform zero heap allocations across repeated lookups and font sizes.
@@ -58,5 +76,33 @@ fn glyph_outline_cache_hit_allocates_zero_bytes() {
     assert_eq!(
         allocs, 0,
         "glyph_outline_scaled cache hit must allocate 0 times, got {allocs}"
+    );
+
+    // `-0.0` / `+0.0` and `NaN` variation entries canonicalize to identical keys and hit with 0 allocs.
+    let pos_zero = [NvFontSetting { tag: u32::from_be_bytes(*b"slnt"), value: 0.0 }];
+    let neg_zero_with_nan = [
+        NvFontSetting { tag: u32::from_be_bytes(*b"slnt"), value: -0.0 },
+        NvFontSetting { tag: u32::from_be_bytes(*b"wdth"), value: f32::NAN },
+    ];
+    assert_eq!(
+        glyph_outline_key(glyph.font_id, glyph.glyph_id, 600, &pos_zero),
+        glyph_outline_key(glyph.font_id, glyph.glyph_id, 600, &neg_zero_with_nan),
+        "-0.0 and NaN variations must canonicalize to the same outline key"
+    );
+    let warm_var = engine
+        .glyph_outline(glyph.font_id, glyph.glyph_id, 600, &pos_zero)
+        .expect("outline with variation");
+    let ((), var_allocs) = count_allocs(|| {
+        for _ in 0..8 {
+            let hit = engine
+                .glyph_outline(glyph.font_id, glyph.glyph_id, 600, &neg_zero_with_nan)
+                .expect("canonical variation cache hit");
+            assert_eq!(hit.key, warm_var.key);
+            black_box(hit);
+        }
+    });
+    assert_eq!(
+        var_allocs, 0,
+        "canonicalized -0.0/NaN variation cache hit must allocate 0 bytes, got {var_allocs}"
     );
 }

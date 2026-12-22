@@ -49,6 +49,14 @@ pub const WINDOWS_MONO_CANDIDATES: &[&str] = &["Cascadia Mono", "Consolas", "Cou
 /// Ordered Windows candidate families for `serif`.
 pub const WINDOWS_SERIF_CANDIDATES: &[&str] = &["Georgia", "Times New Roman", "Cambria"];
 
+/// Ordered macOS candidate families for `sans-serif` / `system-ui`.
+pub const MACOS_SANS_CANDIDATES: &[&str] =
+    &["System Font", ".SF NS", "Helvetica Neue", "Helvetica", "Arial"];
+/// Ordered macOS candidate families for `monospace`.
+pub const MACOS_MONO_CANDIDATES: &[&str] = &["Menlo", "SF Mono", "Monaco", "Courier New"];
+/// Ordered macOS candidate families for `serif`.
+pub const MACOS_SERIF_CANDIDATES: &[&str] = &["Times", "Times New Roman", "Georgia"];
+
 /// Ordered Android candidate families for `sans-serif`.
 pub const ANDROID_SANS_CANDIDATES: &[&str] = &["Roboto", "Noto Sans", "Droid Sans"];
 /// Ordered Android candidate families for `monospace`.
@@ -227,8 +235,14 @@ pub fn apply_linux_generic_families(db: &mut fontdb::Database) {
     );
 }
 
-#[cfg(not(target_os = "macos"))]
 pub(crate) fn apply_default_generic_families(db: &mut fontdb::Database) {
+    #[cfg(target_os = "macos")]
+    apply_installed_generic_families(
+        db,
+        MACOS_SANS_CANDIDATES,
+        MACOS_MONO_CANDIDATES,
+        MACOS_SERIF_CANDIDATES,
+    );
     #[cfg(target_os = "windows")]
     apply_installed_generic_families(
         db,
@@ -243,7 +257,7 @@ pub(crate) fn apply_default_generic_families(db: &mut fontdb::Database) {
         ANDROID_MONO_CANDIDATES,
         ANDROID_SERIF_CANDIDATES,
     );
-    #[cfg(not(any(target_os = "windows", target_os = "android")))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "android")))]
     apply_linux_generic_families(db);
 }
 
@@ -281,17 +295,6 @@ pub(crate) fn scan_system_locale_and_db() -> (String, fontdb::Database, bool) {
 pub(crate) fn load_full_system_font_db() -> fontdb::Database {
     let mut db = fontdb::Database::new();
     db.load_system_fonts();
-    #[cfg(target_os = "macos")]
-    {
-        // Keep macOS UI generic families aligned with `seed_macos_core_fonts` when full DB loads.
-        apply_installed_generic_families(
-            &mut db,
-            &["System Font", ".SF NS", "Helvetica Neue", "Helvetica", "Arial"],
-            &["Menlo", "SF Mono", "Monaco", "Courier New"],
-            &["Times", "Times New Roman", "Georgia"],
-        );
-    }
-    #[cfg(not(target_os = "macos"))]
     apply_default_generic_families(&mut db);
     db
 }
@@ -444,12 +447,33 @@ impl FontSystemSlot {
         }
     }
 
+    pub(crate) fn reapply_generic_overrides(&mut self) {
+        let overrides = self.generic_overrides.clone();
+        for g in [
+            GenericFamily::SansSerif,
+            GenericFamily::SystemUi,
+            GenericFamily::Serif,
+            GenericFamily::Monospace,
+            GenericFamily::UiMonospace,
+            GenericFamily::Cursive,
+            GenericFamily::Fantasy,
+        ] {
+            if let Some(name) = overrides.get(g) {
+                self.apply_generic_override_to_db(g, name);
+            }
+        }
+    }
+
     #[inline]
     pub(crate) fn ensure_fonts_for_text(&mut self, text: &str, font_family: &str) -> bool {
         #[cfg(target_os = "macos")]
         {
-            self.demand
-                .ensure_for_text_and_family(&mut self.fs, text, font_family)
+            self.demand.ensure_for_text_and_family(
+                &mut self.fs,
+                &self.generic_overrides,
+                text,
+                font_family,
+            )
         }
         #[cfg(not(target_os = "macos"))]
         {

@@ -17,7 +17,10 @@ use cosmic_text::{fontdb, Fallback, FontSystem};
 use unicode_script::{Script, UnicodeScript};
 
 use crate::fallback::{classify_cjk_locale, han_fallback_for, CjkLocale, NvPlatformFallback};
-use crate::family::{db_has_family, generic_css_family, unquote_family_token};
+use crate::family::{
+    db_has_family, db_has_generic_default, unquote_family_token, GenericFamily,
+    GenericFamilyOverrides,
+};
 
 type CFTypeRef = *const c_void;
 type CFStringRef = *const c_void;
@@ -483,11 +486,36 @@ impl DemandFontState {
         added
     }
 
-    pub(crate) fn ensure_css_family(&mut self, fs: &mut FontSystem, font_family: &str) -> bool {
+    pub(crate) fn ensure_css_family(
+        &mut self,
+        fs: &mut FontSystem,
+        overrides: &GenericFamilyOverrides,
+        font_family: &str,
+    ) -> bool {
         if !self.enabled || font_family.is_empty() { return false; }
         let mut added = false;
         for token in font_family.split(',').map(unquote_family_token).filter(|s| !s.is_empty()) {
-            if generic_css_family(token).is_some() || db_has_family(fs.db(), token) {
+            if let Some(generic) = GenericFamily::parse(token) {
+                if let Some(mapped) = overrides.get(generic) {
+                    if db_has_family(fs.db(), mapped) {
+                        break;
+                    }
+                    if !self.checked_families.iter().any(|s| s.eq_ignore_ascii_case(mapped)) {
+                        let loaded_any = self.load_family_into_db(fs, mapped);
+                        added |= loaded_any;
+                        self.checked_families.push(mapped.to_owned());
+                    }
+                    if db_has_family(fs.db(), mapped) {
+                        break;
+                    }
+                    continue;
+                }
+                if db_has_generic_default(fs.db(), generic) {
+                    break;
+                }
+                continue;
+            }
+            if db_has_family(fs.db(), token) {
                 break;
             }
             if self.checked_families.iter().any(|s| s.eq_ignore_ascii_case(token)) {
@@ -576,10 +604,11 @@ impl DemandFontState {
     pub(crate) fn ensure_for_text_and_family(
         &mut self,
         fs: &mut FontSystem,
+        overrides: &GenericFamilyOverrides,
         text: &str,
         font_family: &str,
     ) -> bool {
-        self.ensure_css_family(fs, font_family) | self.ensure_text_scripts(fs, text)
+        self.ensure_css_family(fs, overrides, font_family) | self.ensure_text_scripts(fs, text)
     }
 }
 

@@ -549,5 +549,17 @@ mod variation_shaping_tests {
                 "glyphs must not overlap backwards: {pair:?}"
             );
         }
+        // Regression guard: when `axes` sets an integer `wght` in Skia.ttf's non-CSS range
+        // (`0.48..=3.2`), `compute_varied_advance_deltas` must match cosmic-text's `Weight(1)`
+        // base location (near-zero delta) rather than clamping `base_weight` to `100..=900`.
+        let face_id = shaped_n.glyphs[0].font_id;
+        let gids: Vec<u16> = shaped_n.glyphs.iter().map(|g| g.glyph_id).collect();
+        let mut deltas = Vec::new();
+        let wght_one = [NvFontSetting { tag: FontTag::WGHT.to_be_u32(), value: 1.0 }];
+        assert!(engine.compute_varied_advance_deltas(face_id, 32.0, 1, &wght_one, &gids, &mut deltas));
+        assert!(
+            deltas.iter().all(|d| d.abs() < 1e-3),
+            "integer wght=1.0 delta must be ~0 (base_loc matches cosmic-text Weight(1)), got {deltas:?}"
+        );
     }
 }

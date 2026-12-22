@@ -31,8 +31,8 @@ fn on_demand_coretext_resolves_css_families_and_rare_scripts() {
     let engine = CosmicTextEngine::new();
     let initial_faces = engine.loaded_font_count();
     assert!(
-        initial_faces < 30,
-        "fresh engine should start with minimal core seed, got {initial_faces}"
+        initial_faces < 150,
+        "fresh engine should avoid full ~800-face macOS scan, got {initial_faces}"
     );
 
     // Explicit CSS font-family not in the core seed loads via CoreText on demand.

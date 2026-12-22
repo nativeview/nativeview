@@ -10,7 +10,7 @@ use cosmic_text::skrifa::{FontRef, GlyphId, MetadataProvider, Tag};
 use nativeview_abi::{NvFontSetting, Xxh64Hasher};
 use nativeview_tables::font_settings::{FontTag, MAX_FONT_SETTINGS};
 
-use crate::cache::sanitize_font_weight;
+use crate::cache::{canonical_f32, sanitize_font_weight, DEFAULT_FONT_WEIGHT};
 use crate::CosmicTextEngine;
 
 pub(crate) const MAX_OUTLINE_CACHE_ENTRIES: usize = 4096;
@@ -108,6 +108,14 @@ pub(crate) struct CachedOutlineEntry {
     outline: Option<Arc<GlyphOutline>>,
 }
 
+#[inline]
+fn canonical_variation(ax: NvFontSetting) -> Option<NvFontSetting> {
+    ax.value.is_finite().then(|| NvFontSetting {
+        tag: ax.tag,
+        value: canonical_f32(ax.value),
+    })
+}
+
 impl CachedOutlineEntry {
     #[inline]
     fn matches(
@@ -117,10 +125,23 @@ impl CachedOutlineEntry {
         font_weight: u16,
         variations: &[NvFontSetting],
     ) -> bool {
-        self.font_id == font_id
-            && self.glyph_id == glyph_id
-            && self.font_weight == font_weight
-            && self.variations.as_ref() == variations
+        if self.font_id != font_id || self.glyph_id != glyph_id || self.font_weight != font_weight {
+            return false;
+        }
+        let mut canonical_iter = variations
+            .iter()
+            .take(MAX_FONT_SETTINGS)
+            .copied()
+            .filter_map(canonical_variation);
+        for &stored in &self.variations {
+            let Some(cand) = canonical_iter.next() else {
+                return false;
+            };
+            if stored.tag != cand.tag || stored.value.to_bits() != cand.value.to_bits() {
+                return false;
+            }
+        }
+        canonical_iter.next().is_none()
     }
 }
 
@@ -183,9 +204,10 @@ pub fn glyph_outline_key(
     font_id.hash(&mut XxhHasher(&mut h));
     h.update(&glyph_id.to_le_bytes());
     h.update(&weight.to_le_bytes());
-    let limit = variations.len().min(MAX_FONT_SETTINGS);
-    h.update_u32(limit as u32);
-    for ax in &variations[..limit] {
+    let limited = &variations[..variations.len().min(MAX_FONT_SETTINGS)];
+    let finite_count = limited.iter().filter(|ax| ax.value.is_finite()).count();
+    h.update_u32(finite_count as u32);
+    for ax in limited.iter().copied().filter_map(canonical_variation) {
         h.update_u32(ax.tag);
         h.update_u32(ax.value.to_bits());
     }
@@ -285,11 +307,17 @@ impl CosmicTextEngine {
         if let Ok(mut cache) = self.outline_cache.lock()
             && self.font_epoch() == epoch
         {
+            let stored_vars: Box<[NvFontSetting]> = limited
+                .iter()
+                .copied()
+                .filter_map(canonical_variation)
+                .collect::<Vec<_>>()
+                .into_boxed_slice();
             let cmd_bytes = extracted
                 .as_ref()
                 .map_or(0, |o| o.commands.len() * std::mem::size_of::<OutlineCommand>());
             let est_bytes = 96
-                + limited.len() * std::mem::size_of::<NvFontSetting>()
+                + stored_vars.len() * std::mem::size_of::<NvFontSetting>()
                 + cmd_bytes;
             cache.insert(
                 key,
@@ -297,7 +325,7 @@ impl CosmicTextEngine {
                     font_id,
                     glyph_id,
                     font_weight: weight,
-                    variations: limited.to_vec().into_boxed_slice(),
+                    variations: stored_vars,
                     outline: extracted.as_ref().map(Arc::clone),
                 },
                 est_bytes,
@@ -354,9 +382,18 @@ impl CosmicTextEngine {
                     return false;
                 }
                 let size = Size::new(font_size);
+                // Match `cosmic-text` 0.19's exact `Font::new` `wght` coordinate (`Weight(w)` in
+                // `1..=1000` without clamping to CSS `100..=900`, which would corrupt fonts whose
+                // `wght` axis uses a non-CSS range such as macOS `Skia.ttf`'s `0.48..=3.2` or
+                // variable weights above `900`).
+                let base_w = if base_weight == 0 {
+                    DEFAULT_FONT_WEIGHT
+                } else {
+                    base_weight.clamp(1, 1000)
+                };
                 let base_loc = font_ref
                     .axes()
-                    .location([(Tag::new(b"wght"), f32::from(sanitize_font_weight(base_weight)))]);
+                    .location([(Tag::new(b"wght"), f32::from(base_w))]);
                 let varied_loc = build_skrifa_location(&font_ref, base_weight, axes);
                 let base_metrics = font_ref.glyph_metrics(size, &base_loc);
                 let varied_metrics = font_ref.glyph_metrics(size, &varied_loc);

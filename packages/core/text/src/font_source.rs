@@ -121,6 +121,7 @@ impl CosmicTextEngine {
             self.loaded_font_count.store(after, Ordering::Release);
             self.has_system_fonts.store(true, Ordering::Release);
             self.font_epoch.fetch_add(1, Ordering::AcqRel);
+            drop(fs);
             self.clear_caches();
         }
         delta

@@ -138,10 +138,11 @@ impl CosmicTextEngine {
         Arc::clone(SHARED_ENGINE.get_or_init(|| {
             let (locale, db, needs_async_full_scan) = fallback::scan_system_locale_and_db();
             let _ = SYSTEM_LOCALE.set(locale.clone());
+            let full_db_loaded = !cfg!(target_os = "macos") && !needs_async_full_scan;
             let engine = Arc::new(Self::from_font_system_inner(
                 fallback::make_font_system(locale, db),
                 true,
-                !needs_async_full_scan,
+                full_db_loaded,
             ));
             fallback::warm_font_system_fallbacks(&mut engine.lock_font_system());
             engine.hub_registered.store(true, Ordering::Release);
@@ -170,20 +171,7 @@ impl CosmicTextEngine {
                             fs.fs.db_mut().load_system_fonts();
                             fallback::apply_default_generic_families(fs.fs.db_mut());
                         }
-                        let overrides = fs.generic_overrides.clone();
-                        for g in [
-                            GenericFamily::SansSerif,
-                            GenericFamily::SystemUi,
-                            GenericFamily::Serif,
-                            GenericFamily::Monospace,
-                            GenericFamily::UiMonospace,
-                            GenericFamily::Cursive,
-                            GenericFamily::Fantasy,
-                        ] {
-                            if let Some(name) = overrides.get(g) {
-                                fs.apply_generic_override_to_db(g, name);
-                            }
-                        }
+                        fs.reapply_generic_overrides();
                         fallback::warm_font_system_fallbacks(&mut fs);
                         let count = fs.fs.db().len();
                         bg.loaded_font_count.store(count, Ordering::Release);
@@ -225,22 +213,8 @@ impl CosmicTextEngine {
             return;
         }
         fs.fs.db_mut().load_system_fonts();
-        #[cfg(not(target_os = "macos"))]
         fallback::apply_default_generic_families(fs.fs.db_mut());
-        let overrides = fs.generic_overrides.clone();
-        for g in [
-            GenericFamily::SansSerif,
-            GenericFamily::SystemUi,
-            GenericFamily::Serif,
-            GenericFamily::Monospace,
-            GenericFamily::UiMonospace,
-            GenericFamily::Cursive,
-            GenericFamily::Fantasy,
-        ] {
-            if let Some(name) = overrides.get(g) {
-                fs.apply_generic_override_to_db(g, name);
-            }
-        }
+        fs.reapply_generic_overrides();
         fallback::warm_font_system_fallbacks(&mut fs);
         let count = fs.fs.db().len();
         self.loaded_font_count.store(count, Ordering::Release);
@@ -265,8 +239,13 @@ impl CosmicTextEngine {
             .get()
             .cloned()
             .unwrap_or_else(|| String::from("en-US"));
-        let db = shared.lock_font_system().db().clone();
-        let full = shared.full_scan_complete.load(Ordering::Acquire);
+        let (db, full) = {
+            let guard = shared.lock_font_system();
+            (
+                guard.db().clone(),
+                shared.full_scan_complete.load(Ordering::Acquire),
+            )
+        };
         Self::from_font_system_inner(fallback::make_font_system(locale, db), true, full)
     }
 
@@ -274,8 +253,13 @@ impl CosmicTextEngine {
     /// `"zh-TW"`, `"ja-JP"`, `"ko-KR"`) sharing the single process-wide system `fontdb` scan.
     pub fn new_with_locale(locale: impl Into<String>) -> Self {
         let shared = Self::shared();
-        let db = shared.lock_font_system().db().clone();
-        let full = shared.full_scan_complete.load(Ordering::Acquire);
+        let (db, full) = {
+            let guard = shared.lock_font_system();
+            (
+                guard.db().clone(),
+                shared.full_scan_complete.load(Ordering::Acquire),
+            )
+        };
         Self::from_font_system_inner(fallback::make_font_system(locale.into(), db), true, full)
     }
 
@@ -324,20 +308,31 @@ impl CosmicTextEngine {
         fs.fs = fallback::make_font_system(new_locale, db);
         guard.armed = false;
         self.font_epoch.fetch_add(1, Ordering::AcqRel);
+        drop(guard);
+        drop(fs);
         self.clear_caches();
     }
 
     /// Binds a CSS [`GenericFamily`] slot (e.g. `system-ui`, `sans-serif`, `monospace`,
     /// `ui-monospace`, `serif`) to a concrete family name at runtime and invalidates cached
-    /// measurements, hit layouts, and outlines.
+    /// measurements, hit layouts, and outlines. Passing an empty/whitespace name clears the
+    /// override and restores OS defaults (equivalent to [`Self::clear_generic_family`]).
     pub fn set_generic_family(&self, generic: GenericFamily, family_name: impl Into<String>) {
         let name = family_name.into();
-        let trimmed = name.trim().to_owned();
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            self.clear_generic_family(generic);
+            return;
+        }
+        let trimmed = trimmed.to_owned();
         let mut fs = self.lock_font_system();
+        if fs.ensure_fonts_for_text("", &trimmed) {
+            self.sync_loaded_font_count(&fs);
+        }
         fs.generic_overrides.set(generic, trimmed.clone());
         fs.apply_generic_override_to_db(generic, &trimmed);
-        drop(fs);
         self.font_epoch.fetch_add(1, Ordering::AcqRel);
+        drop(fs);
         self.clear_caches();
     }
 
@@ -349,31 +344,10 @@ impl CosmicTextEngine {
             return;
         }
         fs.generic_overrides.clear(generic);
-        #[cfg(not(target_os = "macos"))]
         fallback::apply_default_generic_families(fs.fs.db_mut());
-        #[cfg(target_os = "macos")]
-        fallback::apply_installed_generic_families(
-            fs.fs.db_mut(),
-            &["System Font", ".SF NS", "Helvetica Neue", "Helvetica", "Arial"],
-            &["Menlo", "SF Mono", "Monaco", "Courier New"],
-            &["Times", "Times New Roman", "Georgia"],
-        );
-        let remaining = fs.generic_overrides.clone();
-        for g in [
-            GenericFamily::SansSerif,
-            GenericFamily::SystemUi,
-            GenericFamily::Serif,
-            GenericFamily::Monospace,
-            GenericFamily::UiMonospace,
-            GenericFamily::Cursive,
-            GenericFamily::Fantasy,
-        ] {
-            if let Some(name) = remaining.get(g) {
-                fs.apply_generic_override_to_db(g, name);
-            }
-        }
-        drop(fs);
+        fs.reapply_generic_overrides();
         self.font_epoch.fetch_add(1, Ordering::AcqRel);
+        drop(fs);
         self.clear_caches();
     }
 

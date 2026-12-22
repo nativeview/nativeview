@@ -177,18 +177,37 @@ fn generic_keywords_do_not_short_circuit_later_installed_concrete_families() {
     db.load_font_data(build_synthetic_ttf("Roboto", 400, false));
     db.load_font_data(build_synthetic_ttf("DejaVu Sans", 400, false));
 
-    // UiSans starts with `system-ui, -apple-system, BlinkMacSystemFont, ... Roboto, ... sans-serif`.
-    // Without an explicit generic override, `system-ui` must NOT short-circuit `Roboto`.
+    // 1. When `db`'s generic default ("Arial") is NOT installed, `system-ui` must NOT short-circuit `Roboto`.
     let ui_sans = "system-ui, -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Segoe UI\", Roboto, \"Helvetica Neue\", sans-serif";
     assert_eq!(resolve_css_font_family(&db, ui_sans), Family::Name("Roboto"));
 
-    // When an explicit runtime override for `system-ui` exists and is installed, it wins at `system-ui`.
+    // 2. When `db`'s generic default IS installed (e.g. macOS "System Font" or Linux "Noto Sans"),
+    //    `system-ui` wins at its CSS position ahead of later fallbacks like "Helvetica Neue".
+    db.load_font_data(build_synthetic_ttf("System Font", 400, false));
+    db.load_font_data(build_synthetic_ttf("Helvetica Neue", 400, false));
+    db.set_sans_serif_family("System Font");
+    assert_eq!(resolve_css_font_family(&db, ui_sans), Family::SansSerif);
+
+    // Concrete families listed BEFORE `system-ui` still win left-to-right.
+    assert_eq!(
+        resolve_css_font_family(&db, "\"Roboto\", system-ui, sans-serif"),
+        Family::Name("Roboto")
+    );
+
+    // 3. When an explicit runtime override for `system-ui` exists and is installed, it wins at `system-ui`.
     db.load_font_data(build_synthetic_ttf("Inter", 400, false));
     let mut overrides = GenericFamilyOverrides::EMPTY;
     overrides.set(GenericFamily::SystemUi, "Inter");
     assert_eq!(
         resolve_css_font_family_with_overrides(&db, &overrides, ui_sans),
         Family::Name("Inter")
+    );
+
+    // An override targeting an uninstalled family does not short-circuit later installed families.
+    overrides.set(GenericFamily::SystemUi, "NotInstalledAnywhere");
+    assert_eq!(
+        resolve_css_font_family_with_overrides(&db, &overrides, ui_sans),
+        Family::Name("Roboto")
     );
 
     // When no concrete family is installed and no override matches, fall back to the first generic keyword.
@@ -316,9 +335,11 @@ fn engine_generic_override_selects_mapped_family_and_distinguishes_bold_weight()
         reg_runs.max_line_width
     );
 
-    // Clearing the SystemUi override lets the later installed concrete family `FallbackSans` win.
+    // Clearing both SystemUi and SansSerif overrides (including via empty string) restores `FallbackSans`.
     engine.clear_generic_family(GenericFamily::SystemUi);
+    engine.set_generic_family(GenericFamily::SansSerif, "   ");
     assert!(engine.generic_family(GenericFamily::SystemUi).is_none());
+    assert!(engine.generic_family(GenericFamily::SansSerif).is_none());
     assert!(engine.shape_runs_with_family(
         "Hello",
         TextLayoutParams::new(20.0, 400, TextAlign::Left, None, 0.0),
@@ -349,5 +370,43 @@ fn synchronous_full_system_fonts_loads_complete_db_without_async_race() {
         .glyph_outline(g.font_id, g.glyph_id, 700, &[])
         .expect("outline");
     assert!(outline.units_per_em > 0 && !outline.commands.is_empty());
+
+    // On macOS, UiSans must stay on San Francisco ("System Font") in BOTH full-DB and seeded engines
+    // (never hijacked by later fallback "Helvetica Neue"), `ensure_full_system_fonts_loaded` must
+    // load the full OS DB on a seeded engine, and `set_generic_family` must load CoreText families on demand.
+    #[cfg(target_os = "macos")]
+    {
+        let ui_sans = "system-ui, -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Segoe UI\", Roboto, \"Helvetica Neue\", sans-serif";
+        let params = TextLayoutParams::new(16.0, 400, TextAlign::Left, None, 0.0);
+        let mut full_runs = ShapedRuns::default();
+        assert!(engine.shape_runs_with_family("NativeView", params, ui_sans, &mut full_runs));
+        let full_fam = engine.face_family_name(full_runs.glyphs[0].font_id);
+        assert_eq!(
+            full_fam.as_deref(),
+            Some("System Font"),
+            "macOS full DB must resolve UiSans system-ui to System Font, not Helvetica Neue"
+        );
+
+        let seeded = CosmicTextEngine::new();
+        let before = seeded.loaded_font_count();
+        assert!(before < 30, "expected minimal macOS seed, got {before}");
+        // Runtime generic override to a non-seeded macOS family loads via CoreText on demand.
+        seeded.set_generic_family(GenericFamily::SystemUi, "Georgia");
+        let mut override_runs = ShapedRuns::default();
+        assert!(seeded.shape_runs_with_family("Editorial", params, ui_sans, &mut override_runs));
+        assert_eq!(
+            seeded.face_family_name(override_runs.glyphs[0].font_id).as_deref(),
+            Some("Georgia")
+        );
+        // `ensure_full_system_fonts_loaded` expands a seeded macOS engine and preserves overrides.
+        seeded.ensure_full_system_fonts_loaded();
+        assert!(
+            seeded.loaded_font_count() > before + 20,
+            "ensure_full_system_fonts_loaded must load full macOS font DB: before={before} after={}",
+            seeded.loaded_font_count()
+        );
+        assert_eq!(seeded.generic_family(GenericFamily::SystemUi).as_deref(), Some("Georgia"));
+    }
+
     let _ = fontdb::ID::dummy();
 }
