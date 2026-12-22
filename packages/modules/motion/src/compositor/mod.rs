@@ -93,6 +93,7 @@ pub struct MotionDriver {
     changed: HashSet<NodeId>,
     scratch: Vec<NodeId>,
     override_epoch: u64,
+    last_responsive_epoch: u64,
 }
 
 impl MotionDriver {
@@ -375,6 +376,9 @@ impl CompositorFrameHook for MotionDriver {
 
     fn watches_changes(&self, changes: &ChangeSet) -> bool {
         changes.table(Motion::slot()).is_some()
+            || changes.table(nativeview_tables::tables::Responsive::slot()).is_some()
+            || changes.tokens_changed
+            || changes.suppress_transitions
             || self.keyframes.has_pending()
             || ((!self.scroll_anims.is_empty() || !self.keyframes.is_empty())
                 && (!changes.resources_defined.is_empty()

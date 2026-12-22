@@ -600,6 +600,23 @@ impl ProjectionEngine {
         true
     }
 
+    /// Immediately snaps all active projection flights and cross-fades to their laid-out boxes,
+    /// recording settled notifications (used during single-frame `suppress_transitions` switches).
+    pub fn snap_all(&mut self) -> bool {
+        let mut any = false;
+        for i in 0..self.tracked.len() {
+            let slot = self.tracked[i];
+            if self.nodes[slot as usize].as_ref().is_some_and(|n| n.flight.is_some()) {
+                self.end_flight(slot);
+                any = true;
+            }
+        }
+        if any {
+            self.resolve();
+        }
+        any
+    }
+
     /// Drops all state (scene reset).
     pub fn reset(&mut self) {
         for &slot in &self.tracked {

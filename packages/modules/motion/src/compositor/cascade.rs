@@ -18,6 +18,17 @@ pub(crate) fn has_motion_style_rules(store: &NodeStore, id: NodeId) -> bool {
         .is_some_and(|rules| rules.summary_mask().contains(RuleSummaryMask::AFFECTS_MOTION))
 }
 
+/// Returns `true` when `id` carries `StyleRules` containing at least one `nv.motion` patch
+/// gated on `@media` or `@container` queries.
+#[inline]
+pub(crate) fn has_responsive_motion_style_rules(store: &NodeStore, id: NodeId) -> bool {
+    style_rules_of(store, id).is_some_and(|rules| {
+        let m = rules.summary_mask();
+        m.contains(RuleSummaryMask::AFFECTS_MOTION)
+            && m.intersects(RuleSummaryMask::HAS_MEDIA | RuleSummaryMask::HAS_CONTAINER)
+    })
+}
+
 /// Returns `true` when `MotionDriver` should track `id` (either a base `Motion` row or a
 /// `StyleRules` table patching `nv.motion`).
 #[inline]
@@ -98,11 +109,21 @@ impl MotionDriver {
             self.keyframes.sync_all(store, cascade, self.preference);
         }
         self.report_settled_exits();
+        let resp_epoch = cascade.map_or(0, |c| c.responsive.responsive_epoch());
+        let responsive_changed = cascade.is_some() && resp_epoch != self.last_responsive_epoch;
+        if responsive_changed {
+            self.last_responsive_epoch = resp_epoch;
+        }
+        if changes.suppress_transitions {
+            self.rect_glides.snap_all();
+            self.projection.snap_all();
+        }
         let total_res_changed =
             changes.resources_defined.len() + changes.resources_released.len();
         let global_refresh = changes.tokens_changed || changes.suppress_transitions;
         if self.tracked.is_empty()
             || (!global_refresh
+                && !responsive_changed
                 && changes.created.is_empty()
                 && changes.touched.is_empty()
                 && total_res_changed == 0)
@@ -141,9 +162,13 @@ impl MotionDriver {
             ids.extend(self.tracked.iter().copied().filter(|&id| {
                 self.affected(store, id)
                     || Self::affected_by_resource(store, id, &res_changed)
+                    || (responsive_changed && has_responsive_motion_style_rules(store, id))
             }));
         } else {
-            ids.extend(self.tracked.iter().copied().filter(|&id| self.affected(store, id)));
+            ids.extend(self.tracked.iter().copied().filter(|&id| {
+                self.affected(store, id)
+                    || (responsive_changed && has_responsive_motion_style_rules(store, id))
+            }));
         }
         for &id in &ids {
             let (trans_res, anim_res) = resolve_motion_resources(store, id, cascade);

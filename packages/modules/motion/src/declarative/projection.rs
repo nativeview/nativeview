@@ -211,7 +211,7 @@ impl DeclarativeMotionTickHook {
     }
 
     /// Marks a republish when any pose changed or ended.
-    fn projection_dirty(&mut self) {
+    pub(super) fn projection_dirty(&mut self) {
         let mut any = false;
         let promoted = self.projection.drain_changed(|_| any = true);
         self.publish_dirty |= any || promoted || self.projection.has_settled();

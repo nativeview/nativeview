@@ -243,3 +243,79 @@ fn suppress_transitions_snaps_theme_palette_flip_on_skia_motion_driver() {
     skia.commit(&store, &changes).expect("commit light animated");
     assert!(skia.needs_next_frame(), "unsuppressed palette change must still transition");
 }
+
+#[test]
+fn viewport_resize_and_set_reduce_animations_reevaluate_conditional_motion_rules() {
+    use nativeview_compositor::CompositorFrameHook;
+
+    register_core_tables();
+    let mut skia = SkiaBackend::new();
+    skia.register_frame_hook(MotionDriver::new());
+    skia.set_viewport(SurfaceId::ROOT, Viewport { width: 500.0, height: 400.0, scale_factor: 1.0 });
+
+    let theme = ThemeValues::light();
+    let env = StyleEnv::default();
+    let md_pulse = tw!("w-[100px] h-[40px] md:animate-pulse").resolve(&theme, &env);
+    let rm_cancel = tw!("w-[100px] h-[40px] animate-pulse motion-reduce:animate-none").resolve(&theme, &env);
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (resp_node, rm_node) = {
+        let mut tx = store.tx();
+        let resp_node = tx.create();
+        let rm_node = tx.create();
+        tx.set_children(NodeId::ROOT, &[resp_node, rm_node]);
+        md_pulse.apply_to_tx(&mut tx, resp_node);
+        rm_cancel.apply_to_tx(&mut tx, rm_node);
+        tx.commit_into(&mut changes);
+        (resp_node, rm_node)
+    };
+
+    // MotionDriver::watches_changes must watch Responsive, tokens_changed, and suppress_transitions.
+    let probe = MotionDriver::new();
+    assert!(probe.watches_changes(&changes), "watches_changes must include Responsive");
+    let mut tok_ch = ChangeSet::default();
+    tok_ch.tokens_changed = true;
+    assert!(probe.watches_changes(&tok_ch));
+    let mut sup_ch = ChangeSet::default();
+    sup_ch.suppress_transitions = true;
+    assert!(probe.watches_changes(&sup_ch));
+
+    // Commit at width=500 (<768): rm_node plays animate-pulse, resp_node is idle.
+    skia.commit(&store, &changes).expect("commit 500px");
+    assert!(skia.needs_next_frame(), "rm_node plays animate-pulse at full motion");
+
+    // Enabling reduced motion must update MediaEnv::reduced_motion and cancel rm_node immediately.
+    skia.set_reduce_animations(&store, true);
+    assert!(skia.layout_tree().scene().media_env().reduced_motion);
+    assert!(!skia.needs_next_frame(), "motion-reduce:animate-none must stop keyframes immediately");
+
+    // Disable reduced motion again, remove rm_node so we isolate md:animate-pulse on resp_node.
+    skia.set_reduce_animations(&store, false);
+    assert!(!skia.layout_tree().scene().media_env().reduced_motion);
+    assert!(skia.needs_next_frame(), "disabling reduced motion must restart animate-pulse");
+    {
+        let mut tx = store.tx();
+        tx.set_children(NodeId::ROOT, &[resp_node]);
+        tx.remove(rm_node);
+        tx.commit_into(&mut changes);
+    }
+    skia.commit(&store, &changes).expect("remove rm_node");
+    assert!(!skia.needs_next_frame(), "md:animate-pulse must be idle below 768px");
+
+    // Resize viewport across 768px with an EMPTY ChangeSet -> md:animate-pulse must activate!
+    skia.set_viewport(SurfaceId::ROOT, Viewport { width: 900.0, height: 400.0, scale_factor: 1.0 });
+    skia.commit(&store, &ChangeSet::default()).expect("commit 900px empty changes");
+    assert!(
+        skia.needs_next_frame(),
+        "viewport resize crossing md: with empty ChangeSet must activate md:animate-pulse"
+    );
+
+    // Resize back below 768px with an EMPTY ChangeSet -> md:animate-pulse must stop!
+    skia.set_viewport(SurfaceId::ROOT, Viewport { width: 500.0, height: 400.0, scale_factor: 1.0 });
+    skia.commit(&store, &ChangeSet::default()).expect("commit 500px empty changes");
+    assert!(
+        !skia.needs_next_frame(),
+        "viewport resize back below md: with empty ChangeSet must stop md:animate-pulse"
+    );
+}

@@ -117,6 +117,14 @@ abi_consts! {
     /// transitions.
     pub const NV_LAYOUT_FLAG_SCROLL_ONLY: u32 = 1 << 0;
 
+    /// `NvCommitView::flags`: `TokenTable` palettes or registered `@property` definitions changed
+    /// on this commit (hooks tracking semantic colors must re-evaluate targets).
+    pub const NV_COMMIT_FLAG_TOKENS_CHANGED: u32 = 1 << 0;
+    /// `NvCommitView::flags`: single-frame transition suppression (e.g. theme skin/polarity flip);
+    /// hooks must snap active transitions, rect glides, and layout projections instead of launching
+    /// new animations on this commit.
+    pub const NV_COMMIT_FLAG_SUPPRESS_TRANSITIONS: u32 = 1 << 1;
+
     /// `NvEmitSettledOverrideFn` settled-channel bit: `Visual` override settled/cancelled.
     pub const NV_SETTLED_VISUAL: u32 = 1 << 0;
     /// `NvEmitSettledOverrideFn` settled-channel bit: `Transform` override settled/cancelled.
@@ -483,9 +491,9 @@ pub struct NvCommitView {
     /// Number of removed node IDs in `removed`.
     #[nativeview_abi(offset64 = 16)]
     pub removed_count: u32,
-    /// Reserved alignment padding (`0`).
+    /// Commit-wide bitflags (`NV_COMMIT_FLAG_*`).
     #[nativeview_abi(offset64 = 20)]
-    pub _reserved: u32,
+    pub flags: u32,
     /// Borrowed node header array of length `node_capacity`.
     #[nativeview_abi(offset64 = 24)]
     pub rows: *const NvNodeRow,

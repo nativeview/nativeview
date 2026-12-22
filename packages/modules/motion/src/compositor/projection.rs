@@ -74,6 +74,14 @@ impl Projection {
         self.engine.drain_settled(|_| {});
     }
 
+    pub(crate) fn snap_all(&mut self) {
+        if self.engine.snap_all() {
+            let mut any = false;
+            self.full_sync |= self.engine.drain_changed(|_| any = true) | any;
+            self.engine.drain_settled(|_| {});
+        }
+    }
+
     pub(crate) fn after_layout(
         &mut self,
         store: &NodeStore,

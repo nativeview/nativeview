@@ -7,6 +7,7 @@ use core::ffi::c_void;
 use nativeview_abi::table::NvTableView;
 use nativeview_abi::{
     slab_ptr, NodeId, NvAnimKeyframe, NvBufferSlice, NvCommitView,
+    NV_COMMIT_FLAG_SUPPRESS_TRANSITIONS, NV_COMMIT_FLAG_TOKENS_CHANGED,
     NvCompositorAnimation, NvLayoutRect, NvNodeRow, NvPublishOverride, NvRuntimeHandle,
     NvRuntimeStatus, NvScrollContainer, NvScrollOffset, NvTickHookRegistrar, NvTickHookVtable,
     NvTickOutcome,
@@ -196,13 +197,20 @@ impl FrameTickHook for CAbiTickHook {
         };
         store.publish_table_views(changes, &mut self.tables, &mut self.dirty_buf);
         let rows = store.node_rows();
+        let mut flags = 0u32;
+        if changes.tokens_changed {
+            flags |= NV_COMMIT_FLAG_TOKENS_CHANGED;
+        }
+        if changes.suppress_transitions {
+            flags |= NV_COMMIT_FLAG_SUPPRESS_TRANSITIONS;
+        }
         let commit = NvCommitView {
             node_capacity: rows.len() as u32,
             table_count: self.tables.len() as u32,
             created_count: changes.created.len() as u32,
             touched_count: changes.touched.len() as u32,
             removed_count: changes.removed.len() as u32,
-            _reserved: 0,
+            flags,
             rows: slab_ptr(rows).cast::<NvNodeRow>(),
             tables: slab_ptr(&self.tables),
             created: slab_ptr(&changes.created),

@@ -428,3 +428,107 @@ fn detaching_the_app_removes_both_hooks_and_unbinds_the_values_waker() {
     assert_eq!(wakes.load(Ordering::SeqCst), before, "a destroyed hook's waker is never called");
     assert_eq!(f.frame(), TickDemand::Idle, "no hook left to drive");
 }
+
+#[test]
+fn semantic_colors_rect_glide_and_c_abi_commit_flags_snap_on_suppress() {
+    use nativeview_abi::{
+        ColorRgba, NvCommitView, NvLayoutRect, NV_BOX_KIND_BOX, NV_COMMIT_FLAG_SUPPRESS_TRANSITIONS,
+    };
+    use nativeview_engine::{AppTickHook, FrameTickHook, ScenePublishOverrides};
+    use nativeview_motion::{DeclarativeMotionTickHook, TransitionProperty, TransitionSpec, Transitions};
+    use nativeview_store::{
+        ChangeSet, NodeId, NodeStore, SemanticColorBindings, SemanticColorSlot, SEMANTIC_COLOR_COUNT,
+    };
+    use nativeview_tables::tables::Responsive;
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut pal_a = [ColorRgba::BLACK; SEMANTIC_COLOR_COUNT];
+    pal_a[0] = ColorRgba::rgb(20, 40, 200);
+    let mut pal_b = [ColorRgba::BLACK; SEMANTIC_COLOR_COUNT];
+    pal_b[0] = ColorRgba::rgb(220, 60, 30);
+
+    let (node, pid) = {
+        let mut tx = store.tx();
+        let pid = tx.set_root_token_palette(pal_a);
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.set_semantic_colors(
+            n,
+            SemanticColorBindings { background: SemanticColorSlot::role(0), ..Default::default() },
+        );
+        tx.edit::<Responsive>(n).anchor_target("t0");
+        tx.edit::<Motion>(n).transitions(Some(&Transitions::new([
+            TransitionSpec::new(TransitionProperty::BackgroundColor, 200).easing(EasingCurve::Linear),
+            TransitionSpec::new(TransitionProperty::Inset, 200).easing(EasingCurve::Linear),
+        ])));
+        tx.commit_into(&mut changes);
+        (n, pid)
+    };
+
+    let mut hook = DeclarativeMotionTickHook::new();
+    assert_eq!(FrameTickHook::on_commit(&mut hook, &store, &changes), TickDemand::Idle);
+    // Start a rect glide via layout change (indexed by `node.index()`).
+    let cap = node.index() + 1;
+    let mut r0 = vec![NvLayoutRect::default(); cap];
+    let mut r1 = vec![NvLayoutRect::default(); cap];
+    let kinds = vec![NV_BOX_KIND_BOX; cap];
+    r0[node.index()] = NvLayoutRect { x: 0.0, y: 0.0, width: 40.0, height: 20.0 };
+    r1[node.index()] = NvLayoutRect { x: 80.0, y: 0.0, width: 40.0, height: 20.0 };
+    let _ = FrameTickHook::on_layout(&mut hook, &store, &r0, &kinds, 0);
+    assert_eq!(FrameTickHook::on_layout(&mut hook, &store, &r1, &kinds, 0), TickDemand::NextFrame);
+
+    // Unsuppressed semantic palette flip must detect resolved TokenTable color change and animate!
+    {
+        let mut tx = store.tx();
+        assert!(tx.update_token_palette(pid, pal_b));
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(FrameTickHook::on_commit(&mut hook, &store, &changes), TickDemand::NextFrame);
+    assert_eq!(hook.active_node_count(), 1);
+
+    // Suppressed palette flip must snap BOTH semantic color transition AND active rect glide!
+    {
+        let mut tx = store.tx();
+        assert!(tx.update_token_palette(pid, pal_a));
+        tx.suppress_transitions();
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(FrameTickHook::on_commit(&mut hook, &store, &changes), TickDemand::Idle);
+    assert_eq!(hook.active_node_count(), 0);
+    let mut ov = ScenePublishOverrides::default();
+    FrameTickHook::collect_publish_overrides(&mut hook, &mut ov);
+    assert!(ov.settled_visual.contains(&node), "visual transition must settle on suppress");
+    assert!(ov.settled_rect.contains(&node), "active rect glide must settle on suppress");
+
+    // Verify C-ABI `AppTickHook::on_commit` forwards `NV_COMMIT_FLAG_SUPPRESS_TRANSITIONS`.
+    {
+        let mut tx = store.tx();
+        assert!(tx.update_token_palette(pid, pal_b));
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(FrameTickHook::on_commit(&mut hook, &store, &changes), TickDemand::NextFrame);
+    let mut tables = Vec::new();
+    let mut dirty_buf = Vec::new();
+    let empty_ch = ChangeSet::default();
+    store.publish_table_views(&empty_ch, &mut tables, &mut dirty_buf);
+    let rows = store.node_rows();
+    let commit_view = NvCommitView {
+        node_capacity: rows.len() as u32,
+        table_count: tables.len() as u32,
+        created_count: 0,
+        touched_count: 0,
+        removed_count: 0,
+        flags: NV_COMMIT_FLAG_SUPPRESS_TRANSITIONS,
+        rows: rows.as_ptr().cast(),
+        tables: tables.as_ptr(),
+        created: core::ptr::null(),
+        touched: core::ptr::null(),
+        removed: core::ptr::null(),
+        resource_ctx: core::ptr::null_mut(),
+        resource_payload: None,
+    };
+    // SAFETY: `commit_view` pointers reference live slices for this synchronous call.
+    assert_eq!(unsafe { AppTickHook::on_commit(&mut hook, &commit_view) }, TickDemand::Idle);
+    assert_eq!(hook.active_node_count(), 0, "C-ABI suppress flag must snap active transitions");
+}

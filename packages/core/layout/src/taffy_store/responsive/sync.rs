@@ -138,6 +138,7 @@ impl TaffyStoreLayout {
             if self.media_change_reshapes_boxes() {
                 self.mark_inherit_full();
             }
+            self.responsive_epoch = self.responsive_epoch.wrapping_add(1).max(1);
             self.layout_dirty = true;
             self.full_layout_needed = true;
             self.responsive_changed_this_pass = true;

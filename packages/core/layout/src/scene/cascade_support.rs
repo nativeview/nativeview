@@ -37,6 +37,12 @@ pub trait ResponsivePatches {
     fn committed_cq_basis(&self, _id: NodeId) -> (f32, f32) {
         (0.0, 0.0)
     }
+
+    /// Monotonic epoch bumped whenever `@media` or `@container` query evaluations change.
+    #[inline]
+    fn responsive_epoch(&self) -> u64 {
+        0
+    }
 }
 
 impl<L: StoreLayoutEngine + ?Sized> ResponsivePatches for L {
@@ -59,6 +65,11 @@ impl<L: StoreLayoutEngine + ?Sized> ResponsivePatches for L {
     #[inline]
     fn committed_cq_basis(&self, id: NodeId) -> (f32, f32) {
         StoreLayoutEngine::committed_cq_basis(self, id)
+    }
+
+    #[inline]
+    fn responsive_epoch(&self) -> u64 {
+        StoreLayoutEngine::responsive_epoch(self)
     }
 }
 

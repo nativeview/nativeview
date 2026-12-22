@@ -3,8 +3,9 @@
 //! through borrowed `NvCommitView`, layout, and scroll slices (0 allocations once warm).
 
 use nativeview_abi::{
-    NvCommitView, NvLayoutRect, NvScrollContainer, NvScrollOffset, NV_SETTLED_RECT, NV_SETTLED_TRANSFORM,
-    NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
+    NvCommitView, NvLayoutRect, NvScrollContainer, NvScrollOffset,
+    NV_COMMIT_FLAG_SUPPRESS_TRANSITIONS, NV_COMMIT_FLAG_TOKENS_CHANGED, NV_SETTLED_RECT,
+    NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
 };
 use nativeview_engine::{
     AppTickHook, CompositorAnimSink, FrameTickHook, PublishOverrideSink, TickDemand, TickHookWaker,
@@ -33,8 +34,8 @@ impl AppTickHook for DeclarativeMotionTickHook {
             transform_detached: src.transform_detached(),
             typography_detached: src.typography_detached(),
             responsive_detached: src.responsive_detached(),
-            tokens_changed: false,
-            suppress_transitions: false,
+            tokens_changed: (view.flags & NV_COMMIT_FLAG_TOKENS_CHANGED) != 0,
+            suppress_transitions: (view.flags & NV_COMMIT_FLAG_SUPPRESS_TRANSITIONS) != 0,
         };
         self.sync_commit_changes(&src, delta);
         self.projection_commit_cached(&src, src.created(), src.touched(), src.transform_detached(), src.removed());

@@ -102,6 +102,23 @@ impl RectGlideStore {
         }
     }
 
+    /// Snaps all active layout-rect glides immediately (single-frame `suppress_transitions`).
+    pub(crate) fn snap_all(&mut self) {
+        for (&id, st) in &mut self.states {
+            if st.rect.is_active() {
+                st.rect = RectChannels::default();
+                if self.overrides.remove(&id).is_some() {
+                    self.pending_dirty.push(id);
+                }
+                for &(desc, _) in &st.descendants {
+                    if self.overrides.remove(&desc).is_some() {
+                        self.pending_dirty.push(desc);
+                    }
+                }
+            }
+        }
+    }
+
     pub(crate) fn retain_live(&mut self, store: &NodeStore) {
         let mut removed = Vec::new();
         for &id in self.states.keys() {

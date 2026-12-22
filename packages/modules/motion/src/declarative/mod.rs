@@ -352,18 +352,20 @@ impl DeclarativeMotionTickHook {
     }
 
     fn snap_node<S: MotionSource>(&mut self, src: &S, idx: usize) {
-        let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) else {
-            return;
-        };
+        let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) else { return };
         let id = state.id;
         state.target = src.read_targets(id);
         let settled = state.channels.active_mask().groups();
         state.channels = crate::engine::NodeChannels::default();
+        let rect_settled = state.rect.is_active();
+        if rect_settled {
+            state.rect = crate::engine::RectChannels::default();
+        }
         if !state.has_active() {
             self.clear_active_slot(idx);
         }
-        if settled.visual || settled.text || settled.transform {
-            self.emit_settled(id, settled, false);
+        if settled.visual || settled.text || settled.transform || rect_settled {
+            self.emit_settled(id, settled, rect_settled);
         }
     }
 
@@ -425,6 +427,9 @@ impl DeclarativeMotionTickHook {
             for i in 0..self.tracked_slots.len() {
                 let idx = self.tracked_slots[i];
                 self.sync_or_snap_node(src, idx, suppress);
+            }
+            if suppress && self.projection.snap_all() {
+                self.projection_dirty();
             }
         }
         for &id in delta.responsive_detached {
