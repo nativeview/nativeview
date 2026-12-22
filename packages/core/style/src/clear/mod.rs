@@ -12,12 +12,12 @@ use nativeview_tables::tables::{
 };
 
 use crate::mask::{
-    E_ASPECT_RATIO, E_CALC_EXPRS, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY,
-    E_FLEX_BASIS, E_GRID_AUTO_COLS, E_GRID_AUTO_FLOW, E_GRID_AUTO_ROWS, E_GRID_COLS,
+    E_ASPECT_RATIO, E_CALC_EXPRS, E_COL_GAP, E_COL_GAP_CALC, E_CONTAINER_TYPE, E_DIRECTION,
+    E_DISPLAY, E_FLEX_BASIS, E_GRID_AUTO_COLS, E_GRID_AUTO_FLOW, E_GRID_AUTO_ROWS, E_GRID_COLS,
     E_GRID_COL_ITEM, E_GRID_ITEM_ANY, E_GRID_LAYOUT_ANY, E_GRID_ROWS, E_GRID_ROW_ITEM,
     E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT, E_INSET_TOP, E_LAYOUT_TABLE_BITS,
     E_MAR_INLINE_ANY, E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_ANY, E_PAD_INLINE_END,
-    E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS, L_ALIGN_SELF,
+    E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, E_ROW_GAP_CALC, L_ALIGN_ITEMS, L_ALIGN_SELF,
     L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT,
     L_MAR_RIGHT, L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM,
     L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS,
@@ -194,8 +194,8 @@ impl TypedStyle {
         if dropped & L_FLEX_GROW != 0 { row = row.flex_grow(0.0); }
         if dropped & L_FLEX_SHRINK != 0 { row = row.flex_shrink(1.0); }
         if dropped & L_GAP != 0 {
-            if keep_em & E_ROW_GAP == 0 { row = row.row_gap(Length::ZERO); }
-            if keep_em & E_COL_GAP == 0 { row = row.column_gap(Length::ZERO); }
+            if keep_em & (E_ROW_GAP | E_ROW_GAP_CALC) == 0 { row = row.row_gap(Length::ZERO); }
+            if keep_em & (E_COL_GAP | E_COL_GAP_CALC) == 0 { row = row.column_gap(Length::ZERO); }
         }
         if dropped & L_PAD_TOP != 0 { row = row.padding_top(Length::ZERO); }
         if dropped & L_PAD_RIGHT != 0 && keep_em & E_PAD_INLINE_END == 0 {
@@ -239,10 +239,16 @@ impl TypedStyle {
             row = row.margin_right(Length::ZERO);
         }
         if drop_mar_logical { row = row.margin_inline_logical(false); }
-        if dropped_ext & E_COL_GAP != 0 && keep_lm & L_GAP == 0 {
+        if dropped_ext & (E_COL_GAP | E_COL_GAP_CALC) != 0
+            && keep_lm & L_GAP == 0
+            && keep_em & (E_COL_GAP | E_COL_GAP_CALC) == 0
+        {
             row = row.column_gap(Length::ZERO);
         }
-        if dropped_ext & E_ROW_GAP != 0 && keep_lm & L_GAP == 0 {
+        if dropped_ext & (E_ROW_GAP | E_ROW_GAP_CALC) != 0
+            && keep_lm & L_GAP == 0
+            && keep_em & (E_ROW_GAP | E_ROW_GAP_CALC) == 0
+        {
             row = row.row_gap(Length::ZERO);
         }
         if dropped_ext & E_CONTAINER_TYPE != 0 {

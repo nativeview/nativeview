@@ -117,6 +117,7 @@ pub(crate) fn try_parse_layout(
                 val,
                 SizeValue::Auto
                     | SizeValue::Fit
+                    | SizeValue::FitContent(_)
                     | SizeValue::Min
                     | SizeValue::Max
                     | SizeValue::Safe

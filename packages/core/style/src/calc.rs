@@ -5,10 +5,66 @@ use nativeview_abi::Dimension;
 use nativeview_store::Length;
 use nativeview_tables::tables::{calc_field, CalcExpr, CalcTable, Layout};
 
-use crate::mask::{E_CALC_EXPRS, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP};
+use crate::mask::{
+    E_CALC_EXPRS, E_COL_GAP, E_COL_GAP_CALC, E_ROW_GAP, E_ROW_GAP_CALC, L_MAR_BOTTOM, L_MAR_LEFT,
+    L_MAR_RIGHT, L_MAR_TOP, L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP,
+};
 use crate::{PendingStylePatch, TypedStyle};
 
+pub(crate) const PAD_ALL_CALC: &[u16] = &[
+    calc_field::PADDING_TOP,
+    calc_field::PADDING_RIGHT,
+    calc_field::PADDING_BOTTOM,
+    calc_field::PADDING_LEFT,
+];
+pub(crate) const MAR_ALL_CALC: &[u16] = &[
+    calc_field::MARGIN_TOP,
+    calc_field::MARGIN_RIGHT,
+    calc_field::MARGIN_BOTTOM,
+    calc_field::MARGIN_LEFT,
+];
+
 impl TypedStyle {
+    /// Removes a superseded `calc()` slot when a scalar setter overwrites the same property.
+    #[inline]
+    pub(crate) fn clear_calc_slot(&mut self, slot: u16) {
+        if slot == calc_field::ROW_GAP {
+            self.layout_ext_mask &= !E_ROW_GAP_CALC;
+        } else if slot == calc_field::COLUMN_GAP {
+            self.layout_ext_mask &= !E_COL_GAP_CALC;
+        }
+        if (self.layout_ext_mask.bits() & E_CALC_EXPRS) == 0 {
+            return;
+        }
+        let has_slot = self
+            .extra
+            .as_deref()
+            .and_then(|e| e.calc_exprs.as_ref())
+            .is_some_and(|ct| ct.get(slot).is_some());
+        if !has_slot {
+            return;
+        }
+        let ex = self.extra_mut();
+        if let Some(ct) = ex.calc_exprs.as_mut() {
+            ct.remove(slot);
+            if ct.is_empty() {
+                ex.calc_exprs = None;
+                self.layout_ext_mask &= !E_CALC_EXPRS;
+            }
+        }
+    }
+
+    /// Removes multiple superseded `calc()` slots when a shorthand scalar setter overwrites them.
+    #[inline]
+    pub(crate) fn clear_calc_slots(&mut self, slots: &[u16]) {
+        if (self.layout_ext_mask.bits() & (E_CALC_EXPRS | E_ROW_GAP_CALC | E_COL_GAP_CALC)) == 0 {
+            return;
+        }
+        for &slot in slots {
+            self.clear_calc_slot(slot);
+        }
+    }
+
     /// Registers a `CalcExpr` in `Layout::calc_exprs` at `slot`.
     #[inline]
     pub fn calc_expr(mut self, slot: u16, expr: CalcExpr) -> Self {
@@ -99,21 +155,24 @@ impl TypedStyle {
 
     /// Sets `row-gap` to a `calc()` expression.
     #[inline]
-    pub fn row_gap_calc(self, expr: CalcExpr) -> Self {
+    pub fn row_gap_calc(mut self, expr: CalcExpr) -> Self {
+        self.layout_ext_mask &= !E_ROW_GAP;
+        self.layout_ext_mask |= E_ROW_GAP_CALC;
         self.calc_expr(calc_field::ROW_GAP, expr)
     }
 
     /// Sets `column-gap` to a `calc()` expression.
     #[inline]
-    pub fn column_gap_calc(self, expr: CalcExpr) -> Self {
+    pub fn column_gap_calc(mut self, expr: CalcExpr) -> Self {
+        self.layout_ext_mask &= !E_COL_GAP;
+        self.layout_ext_mask |= E_COL_GAP_CALC;
         self.calc_expr(calc_field::COLUMN_GAP, expr)
     }
 
     /// Sets both `row-gap` and `column-gap` to a `calc()` expression.
     #[inline]
     pub fn gap_calc(self, expr: CalcExpr) -> Self {
-        self.calc_expr(calc_field::ROW_GAP, expr.clone())
-            .calc_expr(calc_field::COLUMN_GAP, expr)
+        self.row_gap_calc(expr.clone()).column_gap_calc(expr)
     }
 
     /// Sets `padding-top` to a `calc()` expression.

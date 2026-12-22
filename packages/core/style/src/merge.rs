@@ -5,17 +5,17 @@ use std::sync::Arc;
 use nativeview_tables::layout_ext::LayoutExt;
 
 use crate::mask::{
-    E_ASPECT_RATIO, E_CALC_EXPRS, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY,
-    E_FLEX_BASIS, E_GRID_AUTO_COLS, E_GRID_AUTO_FLOW, E_GRID_AUTO_ROWS, E_GRID_COLS,
+    E_ASPECT_RATIO, E_CALC_EXPRS, E_COL_GAP, E_COL_GAP_CALC, E_CONTAINER_TYPE, E_DIRECTION,
+    E_DISPLAY, E_FLEX_BASIS, E_GRID_AUTO_COLS, E_GRID_AUTO_FLOW, E_GRID_AUTO_ROWS, E_GRID_COLS,
     E_GRID_COL_ITEM, E_GRID_ROWS, E_GRID_ROW_ITEM, E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT,
     E_INSET_TOP, E_LAYOUT_TABLE_BITS, E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_ANY,
-    E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS,
-    L_ALIGN_SELF, L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM,
-    L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH,
-    L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_PAD_X, L_WIDTH, OV_X, OV_Y, S_BG,
-    S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_WIDTH, S_COLOR_SCHEME, S_CORNER_CURVE, S_FONT_SIZE,
-    S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_TYPO_BITS,
-    S_VISUAL_BITS, S_Z_INDEX,
+    E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, E_ROW_GAP_CALC,
+    L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT,
+    L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH,
+    L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_PAD_X, L_WIDTH,
+    OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_WIDTH, S_COLOR_SCHEME,
+    S_CORNER_CURVE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_WIDTH,
+    S_TEXT_COLOR, S_TYPO_BITS, S_VISUAL_BITS, S_Z_INDEX,
 };
 use crate::paint::corner_kind_for_curve;
 use crate::TypedStyle;
@@ -108,6 +108,28 @@ impl TypedStyle {
             if lm & L_MAR_BOTTOM != 0 { self.layout.margin.bottom = l.margin.bottom; }
             if lm & L_MAR_LEFT != 0 { self.layout.margin.left = l.margin.left; }
             self.layout_mask |= lm;
+            if (self.layout_ext_mask.bits() & (E_CALC_EXPRS | E_ROW_GAP_CALC | E_COL_GAP_CALC)) != 0
+            {
+                use nativeview_tables::tables::calc_field;
+                let other_ct = other.extra.as_deref().and_then(|e| e.calc_exprs.as_ref());
+                let clear_if_scalar = |s: &mut Self, bit: u32, slot: u16| {
+                    if (lm & bit) != 0 && other_ct.is_none_or(|ct| ct.get(slot).is_none()) {
+                        s.clear_calc_slot(slot);
+                    }
+                };
+                if (lm & L_GAP) != 0 {
+                    clear_if_scalar(self, L_GAP, calc_field::ROW_GAP);
+                    clear_if_scalar(self, L_GAP, calc_field::COLUMN_GAP);
+                }
+                clear_if_scalar(self, L_PAD_TOP, calc_field::PADDING_TOP);
+                clear_if_scalar(self, L_PAD_RIGHT, calc_field::PADDING_RIGHT);
+                clear_if_scalar(self, L_PAD_BOTTOM, calc_field::PADDING_BOTTOM);
+                clear_if_scalar(self, L_PAD_LEFT, calc_field::PADDING_LEFT);
+                clear_if_scalar(self, L_MAR_TOP, calc_field::MARGIN_TOP);
+                clear_if_scalar(self, L_MAR_RIGHT, calc_field::MARGIN_RIGHT);
+                clear_if_scalar(self, L_MAR_BOTTOM, calc_field::MARGIN_BOTTOM);
+                clear_if_scalar(self, L_MAR_LEFT, calc_field::MARGIN_LEFT);
+            }
         }
 
         let sm = other.style_mask.bits();
@@ -200,8 +222,9 @@ impl TypedStyle {
         other_ex: &crate::TypedStyleExtra,
         eff_dir: Option<nativeview_tables::layout_ext::LayoutDirection>,
     ) {
+        let other_em = other.layout_ext_mask.bits();
         if let Some(ref other_ext) = other_ex.layout_ext {
-            let em = other.layout_ext_mask.bits();
+            let em = other_em & !(E_CALC_EXPRS | E_ROW_GAP_CALC | E_COL_GAP_CALC);
             if em != 0 {
                 if em & E_PAD_INLINE_ANY != 0 {
                     self.prepare_inline_padding(
@@ -213,7 +236,22 @@ impl TypedStyle {
                 }
                 apply_layout_ext_merge(self.ext_mut(), other_ext, em);
                 self.layout_ext_mask |= em;
+                use nativeview_tables::tables::calc_field;
+                if em & E_ROW_GAP != 0 { self.clear_calc_slot(calc_field::ROW_GAP); }
+                if em & E_COL_GAP != 0 { self.clear_calc_slot(calc_field::COLUMN_GAP); }
+                if em & E_PAD_INLINE_START != 0 { self.clear_calc_slot(calc_field::PADDING_LEFT); }
+                if em & E_PAD_INLINE_END != 0 { self.clear_calc_slot(calc_field::PADDING_RIGHT); }
+                if em & E_MAR_INLINE_START != 0 { self.clear_calc_slot(calc_field::MARGIN_LEFT); }
+                if em & E_MAR_INLINE_END != 0 { self.clear_calc_slot(calc_field::MARGIN_RIGHT); }
             }
+        }
+        if other_em & E_ROW_GAP_CALC != 0 {
+            self.layout_ext_mask &= !E_ROW_GAP;
+            self.layout_ext_mask |= E_ROW_GAP_CALC;
+        }
+        if other_em & E_COL_GAP_CALC != 0 {
+            self.layout_ext_mask &= !E_COL_GAP;
+            self.layout_ext_mask |= E_COL_GAP_CALC;
         }
         if other_ex.calc_exprs.is_some() {
             self.layout_ext_mask |= E_CALC_EXPRS;

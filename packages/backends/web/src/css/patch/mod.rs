@@ -299,20 +299,20 @@ fn emit_row_patch_decls(
     out: &mut String,
 ) {
     if t.has_l {
-        let calc_table = store.and_then(|s| {
-            let patch_ct = t
+        let calc_tables = store.map_or(crate::css::CalcTables::EMPTY, |s| {
+            let primary = t
                 .calc_exprs_id
                 .filter(|id| !id.is_none())
                 .and_then(|id| s.resource::<nativeview_tables::tables::CalcTable>(id));
-            patch_ct.or_else(|| {
-                let nid = node.node_id?;
-                let rid = s.try_row::<Layout>(nid)?.calc_exprs();
-                (!rid.is_none())
-                    .then(|| s.resource::<nativeview_tables::tables::CalcTable>(rid))
-                    .flatten()
-            })
+            let fallback = node
+                .node_id
+                .and_then(|nid| s.try_row::<Layout>(nid))
+                .map(|l| l.calc_exprs())
+                .filter(|rid| !rid.is_none())
+                .and_then(|rid| s.resource::<nativeview_tables::tables::CalcTable>(rid));
+            crate::css::CalcTables { primary, fallback }
         });
-        layout::emit_layout_decls(t.lw, t.lm, node.composed_hpad, calc_table, out);
+        layout::emit_layout_decls(t.lw, t.lm, node.composed_hpad, calc_tables, out);
     }
     // The shape in effect while the patch applies: the patched one, else the base's.
     // The shape in effect while the patch applies: the patched one, else the base's. A scalar
@@ -398,6 +398,7 @@ fn emit_row_patch_decls(
     if let (Some(store), Some(acid)) = (store, t.auto_cols_id)
         && !acid.is_none()
         && let Some(tracks) = store.resource::<GridTracks>(acid)
+        && !tracks.is_subgrid()
         && !tracks.is_empty()
     {
         out.push_str("grid-auto-columns:");
@@ -407,6 +408,7 @@ fn emit_row_patch_decls(
     if let (Some(store), Some(arid)) = (store, t.auto_rows_id)
         && !arid.is_none()
         && let Some(tracks) = store.resource::<GridTracks>(arid)
+        && !tracks.is_subgrid()
         && !tracks.is_empty()
     {
         out.push_str("grid-auto-rows:");

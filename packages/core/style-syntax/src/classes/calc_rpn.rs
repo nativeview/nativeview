@@ -180,8 +180,8 @@ impl<'a> RpnParser<'a> {
                         return Ok(());
                     }
                 }
-                self.ops.insert(before, CalcOp::Px(0.0));
-                self.ops.push(CalcOp::Sub);
+                self.ops.push(CalcOp::Number(-1.0));
+                self.ops.push(CalcOp::Mul);
                 Ok(())
             }
             _ => self.parse_primary(),
@@ -362,13 +362,7 @@ impl<'a> RpnParser<'a> {
         }
         let unit = &self.src[unit_start..self.pos];
         let op = match unit {
-            "" => {
-                if val == 0.0 {
-                    CalcOp::Px(0.0)
-                } else {
-                    CalcOp::Number(val)
-                }
-            }
+            "" => CalcOp::Number(val),
             "px" => CalcOp::Px(val),
             "rem" | "em" => CalcOp::Px(val * 16.0),
             "ch" => CalcOp::Px(val * 8.0),

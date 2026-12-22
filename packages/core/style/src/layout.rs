@@ -301,8 +301,10 @@ impl TypedStyle {
     /// Sets uniform flex/grid `gap` in logical points.
     #[inline]
     pub fn gap(mut self, v: f32) -> Self {
+        use nativeview_tables::tables::calc_field as cf;
         self.layout.gap = Self::sanitize(v).max(0.0);
         self.layout_mask |= L_GAP;
+        self.clear_calc_slots(&[cf::ROW_GAP, cf::COLUMN_GAP]);
         self
     }
 
@@ -314,6 +316,7 @@ impl TypedStyle {
         self.layout.padding = EdgeInsets::all(Self::sanitize(v).max(0.0));
         self.layout_mask |= L_PAD_ALL;
         self.clear_horizontal_padding_ext(true, true, self.direction_value());
+        self.clear_calc_slots(crate::calc::PAD_ALL_CALC);
         self
     }
 
@@ -326,27 +329,32 @@ impl TypedStyle {
         );
         self.layout_mask |= L_PAD_ALL;
         self.clear_horizontal_padding_ext(true, true, self.direction_value());
+        self.clear_calc_slots(crate::calc::PAD_ALL_CALC);
         self
     }
 
     /// Sets left and right padding in logical points.
     #[inline]
     pub fn padding_x(mut self, v: f32) -> Self {
+        use nativeview_tables::tables::calc_field as cf;
         let p = Self::sanitize(v).max(0.0);
         self.layout.padding.left = p;
         self.layout.padding.right = p;
         self.layout_mask |= L_PAD_X;
         self.clear_horizontal_padding_ext(true, true, self.direction_value());
+        self.clear_calc_slots(&[cf::PADDING_LEFT, cf::PADDING_RIGHT]);
         self
     }
 
     /// Sets top and bottom padding in logical points.
     #[inline]
     pub fn padding_y(mut self, v: f32) -> Self {
+        use nativeview_tables::tables::calc_field as cf;
         let p = Self::sanitize(v).max(0.0);
         self.layout.padding.top = p;
         self.layout.padding.bottom = p;
         self.layout_mask |= L_PAD_Y;
+        self.clear_calc_slots(&[cf::PADDING_TOP, cf::PADDING_BOTTOM]);
         self
     }
 
@@ -355,6 +363,7 @@ impl TypedStyle {
     pub fn padding_top(mut self, v: f32) -> Self {
         self.layout.padding.top = Self::sanitize(v).max(0.0);
         self.layout_mask |= L_PAD_TOP;
+        self.clear_calc_slot(nativeview_tables::tables::calc_field::PADDING_TOP);
         self
     }
 
@@ -364,6 +373,7 @@ impl TypedStyle {
         self.clear_horizontal_padding_ext(false, true, self.direction_value());
         self.layout.padding.right = Self::sanitize(v).max(0.0);
         self.layout_mask |= L_PAD_RIGHT;
+        self.clear_calc_slot(nativeview_tables::tables::calc_field::PADDING_RIGHT);
         self
     }
 
@@ -372,6 +382,7 @@ impl TypedStyle {
     pub fn padding_bottom(mut self, v: f32) -> Self {
         self.layout.padding.bottom = Self::sanitize(v).max(0.0);
         self.layout_mask |= L_PAD_BOTTOM;
+        self.clear_calc_slot(nativeview_tables::tables::calc_field::PADDING_BOTTOM);
         self
     }
 
@@ -381,6 +392,7 @@ impl TypedStyle {
         self.clear_horizontal_padding_ext(true, false, self.direction_value());
         self.layout.padding.left = Self::sanitize(v).max(0.0);
         self.layout_mask |= L_PAD_LEFT;
+        self.clear_calc_slot(nativeview_tables::tables::calc_field::PADDING_LEFT);
         self
     }
 
@@ -395,6 +407,7 @@ impl TypedStyle {
         };
         self.layout_mask |= L_PAD_ALL;
         self.clear_horizontal_padding_ext(true, true, self.direction_value());
+        self.clear_calc_slots(crate::calc::PAD_ALL_CALC);
         self
     }
 
@@ -533,6 +546,7 @@ impl TypedStyle {
     pub fn margin(mut self, v: f32) -> Self {
         self.layout.margin = EdgeInsets::all(Self::sanitize(v));
         self.layout_mask |= L_MAR_ALL;
+        self.clear_calc_slots(crate::calc::MAR_ALL_CALC);
         self
     }
 
@@ -542,26 +556,31 @@ impl TypedStyle {
         self.layout.margin =
             EdgeInsets::symmetric(Self::sanitize(vertical), Self::sanitize(horizontal));
         self.layout_mask |= L_MAR_ALL;
+        self.clear_calc_slots(crate::calc::MAR_ALL_CALC);
         self
     }
 
     /// Sets left and right margin in logical points.
     #[inline]
     pub fn margin_x(mut self, v: f32) -> Self {
+        use nativeview_tables::tables::calc_field as cf;
         let m = Self::sanitize(v);
         self.layout.margin.left = m;
         self.layout.margin.right = m;
         self.layout_mask |= L_MAR_X;
+        self.clear_calc_slots(&[cf::MARGIN_LEFT, cf::MARGIN_RIGHT]);
         self
     }
 
     /// Sets top and bottom margin in logical points.
     #[inline]
     pub fn margin_y(mut self, v: f32) -> Self {
+        use nativeview_tables::tables::calc_field as cf;
         let m = Self::sanitize(v);
         self.layout.margin.top = m;
         self.layout.margin.bottom = m;
         self.layout_mask |= L_MAR_Y;
+        self.clear_calc_slots(&[cf::MARGIN_TOP, cf::MARGIN_BOTTOM]);
         self
     }
 
@@ -570,6 +589,7 @@ impl TypedStyle {
     pub fn margin_top(mut self, v: f32) -> Self {
         self.layout.margin.top = Self::sanitize(v);
         self.layout_mask |= L_MAR_TOP;
+        self.clear_calc_slot(nativeview_tables::tables::calc_field::MARGIN_TOP);
         self
     }
 
@@ -578,6 +598,7 @@ impl TypedStyle {
     pub fn margin_right(mut self, v: f32) -> Self {
         self.layout.margin.right = Self::sanitize(v);
         self.layout_mask |= L_MAR_RIGHT;
+        self.clear_calc_slot(nativeview_tables::tables::calc_field::MARGIN_RIGHT);
         self
     }
 
@@ -586,6 +607,7 @@ impl TypedStyle {
     pub fn margin_bottom(mut self, v: f32) -> Self {
         self.layout.margin.bottom = Self::sanitize(v);
         self.layout_mask |= L_MAR_BOTTOM;
+        self.clear_calc_slot(nativeview_tables::tables::calc_field::MARGIN_BOTTOM);
         self
     }
 
@@ -594,6 +616,7 @@ impl TypedStyle {
     pub fn margin_left(mut self, v: f32) -> Self {
         self.layout.margin.left = Self::sanitize(v);
         self.layout_mask |= L_MAR_LEFT;
+        self.clear_calc_slot(nativeview_tables::tables::calc_field::MARGIN_LEFT);
         self
     }
 
@@ -607,6 +630,7 @@ impl TypedStyle {
             left: Self::sanitize(insets.left),
         };
         self.layout_mask |= L_MAR_ALL;
+        self.clear_calc_slots(crate::calc::MAR_ALL_CALC);
         self
     }
 }

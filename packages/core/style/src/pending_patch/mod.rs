@@ -447,14 +447,10 @@ impl PendingStylePatch {
             patch.set_res_id(GridLayout::AUTO_ROWS, scope.intern(&GridTracks::from_single(arows)));
         }
         if let Some(ref patch_ct) = self.calc_exprs {
-            let merged = match base.calc_exprs {
-                Some(base_ct) => base_ct.merged_with(patch_ct),
-                None => patch_ct.clone(),
-            };
-            let id = if merged.is_empty() {
+            let id = if patch_ct.is_empty() {
                 nativeview_store::ResourceId::NONE
             } else {
-                scope.intern(&merged)
+                scope.intern(patch_ct)
             };
             patch.set_res_id(nativeview_tables::tables::Layout::CALC_EXPRS, id);
         }

@@ -384,8 +384,37 @@ fn parses_s5_viewport_intrinsic_calc_and_dynamic_grid_utilities() {
     assert_eq!(u[26], &UtilityDecl::GridAutoFlow(GridAutoFlowKind::RowDense));
     assert_eq!(u[28], &UtilityDecl::GridAutoFlow(GridAutoFlowKind::ColumnDense));
 
-    // Invalid math expressions rejected at compile/parse time.
+    // Unitless `0` becomes `CalcOp::Number(0.0)` and unary minus uses `* -1` (no `0px` injection!).
+    let math = parse_classes("w-[calc(100px*0)] h-[calc(100px*-(1+2))]").expect("valid math");
+    assert_eq!(
+        math.classes[0].utility,
+        UtilityDecl::Size {
+            property: SizeProperty::Width,
+            value: SizeValue::Calc(vec![CalcOp::Px(100.0), CalcOp::Number(0.0), CalcOp::Mul]),
+        }
+    );
+    assert_eq!(
+        math.classes[1].utility,
+        UtilityDecl::Size {
+            property: SizeProperty::Height,
+            value: SizeValue::Calc(vec![
+                CalcOp::Px(100.0),
+                CalcOp::Number(1.0),
+                CalcOp::Number(2.0),
+                CalcOp::Add,
+                CalcOp::Number(-1.0),
+                CalcOp::Mul,
+                CalcOp::Mul,
+            ]),
+        }
+    );
+
+    // Invalid math expressions and negative intrinsic sizing keywords rejected at parse time.
     assert!(parse_classes("w-[calc(100%/0)]").is_err());
     assert!(parse_classes("w-[clamp(10px,20px)]").is_err());
     assert!(parse_classes("grid-flow-invalid").is_err());
+    assert!(parse_classes("-top-[fit-content(200px)]").is_err());
+    assert!(parse_classes("-top-fit").is_err());
+    assert!(parse_classes("-top-min").is_err());
+    assert!(parse_classes("-top-max").is_err());
 }

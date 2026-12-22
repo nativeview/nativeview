@@ -466,6 +466,10 @@ pub const E_GRID_AUTO_ROWS: u32 = 1 << 22;
 pub const E_GRID_AUTO_FLOW: u32 = 1 << 23;
 /// `LayoutExtMask` bit for `Layout::calc_exprs`.
 pub const E_CALC_EXPRS: u32 = 1 << 24;
+/// `LayoutExtMask` bit for `Layout::row_gap` driven by a `calc()` expression.
+pub const E_ROW_GAP_CALC: u32 = 1 << 25;
+/// `LayoutExtMask` bit for `Layout::column_gap` driven by a `calc()` expression.
+pub const E_COL_GAP_CALC: u32 = 1 << 26;
 
 /// Combined `LayoutExtMask` bits for logical inline padding.
 pub const E_PAD_INLINE_ANY: u32 = E_PAD_INLINE_START | E_PAD_INLINE_END;
@@ -492,7 +496,9 @@ pub const E_LAYOUT_TABLE_BITS: u32 = E_DISPLAY
     | E_COL_GAP
     | E_ROW_GAP
     | E_CONTAINER_TYPE
-    | E_CALC_EXPRS;
+    | E_CALC_EXPRS
+    | E_ROW_GAP_CALC
+    | E_COL_GAP_CALC;
 
 // Overflow axis presence bits (`TypedStyle::overflow_axes`).
 pub(crate) const OV_X: u8 = 1 << 0;

@@ -5,7 +5,7 @@ use nativeview_style_syntax::{InsetEdge, SizeProperty, SizeValue};
 use proc_macro2::TokenStream;
 use quote::quote;
 
-use super::grid_lower::lower_calc_expr;
+use super::grid_lower::{lower_calc_expr, lower_calc_expr_signed};
 use super::values::lower_size_dim;
 
 pub(super) fn lower_inset(
@@ -16,7 +16,7 @@ pub(super) fn lower_inset(
     themed: bool,
 ) -> TokenStream {
     if let SizeValue::Calc(ops) = value {
-        let expr = lower_calc_expr(ops);
+        let expr = lower_calc_expr_signed(ops, negative);
         return match edge {
             InsetEdge::All => quote! {
                 {

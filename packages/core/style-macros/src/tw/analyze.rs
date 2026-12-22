@@ -4,8 +4,8 @@ use nativeview_style_syntax::{
     AnchoredFallback, BreakpointVariant, ColorSchemeVariant, ColorSpec, ColorValue,
     ContainerSizeQuery, ContainerVariant, CssLength, EnvironmentVariant, FontSizeValue, GroupState,
     InsetEdge, InteractiveVariant, LengthUnit, LineHeightValue, ParsedClass, PlatformVariant,
-    RadiusValue, SemanticStateVariant, ShadowKind, SizeValue, SpacingValue, StrokeWidth,
-    TrackingValue, UtilityDecl, Variant,
+    RadiusValue, SemanticStateVariant, ShadowKind, SizeValue, SpacingEdge, SpacingValue,
+    StrokeWidth, TrackingValue, UtilityDecl, Variant,
 };
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
@@ -463,10 +463,14 @@ fn utility_is_static(u: &UtilityDecl) -> bool {
         UtilityDecl::Inset { edge, value, .. } => {
             !matches!(edge, InsetEdge::Start | InsetEdge::End) && size_is_static(value)
         }
-        UtilityDecl::Gap { value, .. }
-        | UtilityDecl::Padding { value, .. }
-        | UtilityDecl::ScrollPadding { value, .. }
-        | UtilityDecl::Margin { value, .. } => spacing_is_static(value),
+        UtilityDecl::Padding { edge, value } | UtilityDecl::Margin { edge, value } => {
+            !(matches!(edge, SpacingEdge::Start | SpacingEdge::End)
+                && matches!(value, SpacingValue::Calc(_)))
+                && spacing_is_static(value)
+        }
+        UtilityDecl::Gap { value, .. } | UtilityDecl::ScrollPadding { value, .. } => {
+            spacing_is_static(value)
+        }
         UtilityDecl::Size { value, .. }
         | UtilityDecl::Translate { value, .. }
         | UtilityDecl::TranslateZ { value, .. } => {

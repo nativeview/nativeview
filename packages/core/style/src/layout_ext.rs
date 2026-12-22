@@ -374,6 +374,7 @@ impl TypedStyle {
     pub fn column_gap(mut self, v: f32) -> Self {
         self.ext_mut().grid_mut().column_gap = Some(Self::sanitize(v).max(0.0));
         self.layout_ext_mask |= E_COL_GAP;
+        self.clear_calc_slot(nativeview_tables::tables::calc_field::COLUMN_GAP);
         self
     }
 
@@ -382,6 +383,7 @@ impl TypedStyle {
     pub fn row_gap(mut self, v: f32) -> Self {
         self.ext_mut().grid_mut().row_gap = Some(Self::sanitize(v).max(0.0));
         self.layout_ext_mask |= E_ROW_GAP;
+        self.clear_calc_slot(nativeview_tables::tables::calc_field::ROW_GAP);
         self
     }
 
@@ -596,6 +598,7 @@ impl TypedStyle {
         self.prepare_inline_padding(true, false, dir, true);
         self.ext_mut().padding_inline.start = Some(Self::sanitize(v).max(0.0));
         self.layout_ext_mask |= E_PAD_INLINE_START;
+        self.clear_calc_slot(nativeview_tables::tables::calc_field::PADDING_LEFT);
         self
     }
 
@@ -606,6 +609,7 @@ impl TypedStyle {
         self.prepare_inline_padding(false, true, dir, true);
         self.ext_mut().padding_inline.end = Some(Self::sanitize(v).max(0.0));
         self.layout_ext_mask |= E_PAD_INLINE_END;
+        self.clear_calc_slot(nativeview_tables::tables::calc_field::PADDING_RIGHT);
         self
     }
 
@@ -614,6 +618,7 @@ impl TypedStyle {
     pub fn margin_inline_start(mut self, v: f32) -> Self {
         self.ext_mut().margin_inline.start = Some(Self::sanitize(v));
         self.layout_ext_mask |= E_MAR_INLINE_START;
+        self.clear_calc_slot(nativeview_tables::tables::calc_field::MARGIN_LEFT);
         self
     }
 
@@ -622,6 +627,7 @@ impl TypedStyle {
     pub fn margin_inline_end(mut self, v: f32) -> Self {
         self.ext_mut().margin_inline.end = Some(Self::sanitize(v));
         self.layout_ext_mask |= E_MAR_INLINE_END;
+        self.clear_calc_slot(nativeview_tables::tables::calc_field::MARGIN_RIGHT);
         self
     }
 }

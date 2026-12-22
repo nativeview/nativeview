@@ -166,14 +166,14 @@ pub(crate) fn lower_utility(
                 }
             }
         }
-        UtilityDecl::GridCols(t) => lower_grid_template_call(target, t, true),
-        UtilityDecl::GridRows(t) => lower_grid_template_call(target, t, false),
+        UtilityDecl::GridCols(t) => lower_grid_template_call(target, t, true, span)?,
+        UtilityDecl::GridRows(t) => lower_grid_template_call(target, t, false, span)?,
         UtilityDecl::GridAutoCols(t) => {
-            let tracks = lower_grid_auto_track(t);
+            let tracks = lower_grid_auto_track(t, span)?;
             quote! { #target.grid_auto_cols(#tracks) }
         }
         UtilityDecl::GridAutoRows(t) => {
-            let tracks = lower_grid_auto_track(t);
+            let tracks = lower_grid_auto_track(t, span)?;
             quote! { #target.grid_auto_rows(#tracks) }
         }
         UtilityDecl::GridAutoFlow(f) => {

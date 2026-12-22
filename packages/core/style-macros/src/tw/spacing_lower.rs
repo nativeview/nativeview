@@ -86,8 +86,19 @@ pub(super) fn lower_padding(
             SpacingEdge::Top => quote! { #target.padding_top_calc(#expr) },
             SpacingEdge::Right => quote! { #target.padding_right_calc(#expr) },
             SpacingEdge::Bottom => quote! { #target.padding_bottom_calc(#expr) },
-            SpacingEdge::Left | SpacingEdge::Start => quote! { #target.padding_left_calc(#expr) },
-            SpacingEdge::End => quote! { #target.padding_right_calc(#expr) },
+            SpacingEdge::Left => quote! { #target.padding_left_calc(#expr) },
+            SpacingEdge::Start => quote! {
+                {
+                    let __s = #target;
+                    if __nv_env.is_rtl { __s.padding_right_calc(#expr) } else { __s.padding_left_calc(#expr) }
+                }
+            },
+            SpacingEdge::End => quote! {
+                {
+                    let __s = #target;
+                    if __nv_env.is_rtl { __s.padding_left_calc(#expr) } else { __s.padding_right_calc(#expr) }
+                }
+            },
         };
     }
 
@@ -184,8 +195,19 @@ pub(super) fn lower_margin(
             SpacingEdge::Top => quote! { #target.margin_top_calc(#expr) },
             SpacingEdge::Right => quote! { #target.margin_right_calc(#expr) },
             SpacingEdge::Bottom => quote! { #target.margin_bottom_calc(#expr) },
-            SpacingEdge::Left | SpacingEdge::Start => quote! { #target.margin_left_calc(#expr) },
-            SpacingEdge::End => quote! { #target.margin_right_calc(#expr) },
+            SpacingEdge::Left => quote! { #target.margin_left_calc(#expr) },
+            SpacingEdge::Start => quote! {
+                {
+                    let __s = #target;
+                    if __nv_env.is_rtl { __s.margin_right_calc(#expr) } else { __s.margin_left_calc(#expr) }
+                }
+            },
+            SpacingEdge::End => quote! {
+                {
+                    let __s = #target;
+                    if __nv_env.is_rtl { __s.margin_left_calc(#expr) } else { __s.margin_right_calc(#expr) }
+                }
+            },
         };
     }
 

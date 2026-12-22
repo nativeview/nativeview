@@ -1,44 +1,78 @@
 //! Grid template / auto-track / auto-flow and `CalcExpr` token lowering helpers for `tw!`.
 
 use nativeview_style_syntax::{CalcOp, GridAutoFlowKind, GridAutoTrack, GridTemplate};
-use proc_macro2::TokenStream;
+use proc_macro2::{Span, TokenStream};
 use quote::quote;
+
+fn lower_calc_op(op: CalcOp, ms: &TokenStream) -> TokenStream {
+    match op {
+        CalcOp::Px(v) => quote! { #ms::CalcOp::Px(#v) },
+        CalcOp::Pct(v) => quote! { #ms::CalcOp::Pct(#v) },
+        CalcOp::Vw(v) => quote! { #ms::CalcOp::Vw(#v) },
+        CalcOp::Vh(v) => quote! { #ms::CalcOp::Vh(#v) },
+        CalcOp::Dvh(v) => quote! { #ms::CalcOp::Dvh(#v) },
+        CalcOp::Svh(v) => quote! { #ms::CalcOp::Svh(#v) },
+        CalcOp::Lvh(v) => quote! { #ms::CalcOp::Lvh(#v) },
+        CalcOp::Vmin(v) => quote! { #ms::CalcOp::Vmin(#v) },
+        CalcOp::Vmax(v) => quote! { #ms::CalcOp::Vmax(#v) },
+        CalcOp::Cqw(v) => quote! { #ms::CalcOp::Cqw(#v) },
+        CalcOp::Cqh(v) => quote! { #ms::CalcOp::Cqh(#v) },
+        CalcOp::Cqi(v) => quote! { #ms::CalcOp::Cqi(#v) },
+        CalcOp::Cqb(v) => quote! { #ms::CalcOp::Cqb(#v) },
+        CalcOp::SafeTop => quote! { #ms::CalcOp::SafeTop },
+        CalcOp::SafeRight => quote! { #ms::CalcOp::SafeRight },
+        CalcOp::SafeBottom => quote! { #ms::CalcOp::SafeBottom },
+        CalcOp::SafeLeft => quote! { #ms::CalcOp::SafeLeft },
+        CalcOp::KbBottom => quote! { #ms::CalcOp::KbBottom },
+        CalcOp::Number(v) => quote! { #ms::CalcOp::Number(#v) },
+        CalcOp::Add => quote! { #ms::CalcOp::Add },
+        CalcOp::Sub => quote! { #ms::CalcOp::Sub },
+        CalcOp::Mul => quote! { #ms::CalcOp::Mul },
+        CalcOp::Div => quote! { #ms::CalcOp::Div },
+        CalcOp::Min => quote! { #ms::CalcOp::Min },
+        CalcOp::Max => quote! { #ms::CalcOp::Max },
+        CalcOp::Clamp => quote! { #ms::CalcOp::Clamp },
+    }
+}
 
 /// Emits a `::nativeview_style::__macro_support::CalcExpr::new([...])` expression from validated
 /// compile-time RPN ops.
 pub(crate) fn lower_calc_expr(ops: &[CalcOp]) -> TokenStream {
+    lower_calc_expr_signed(ops, false)
+}
+
+/// Like [`lower_calc_expr`], multiplying the expression by `-1` when `negative` is `true`
+/// (e.g. `-top-[calc(100%-16px)]`).
+pub(crate) fn lower_calc_expr_signed(ops: &[CalcOp], negative: bool) -> TokenStream {
     let ms = quote! { ::nativeview_style::__macro_support };
-    let toks: Vec<TokenStream> = ops
-        .iter()
-        .map(|&op| match op {
-            CalcOp::Px(v) => quote! { #ms::CalcOp::Px(#v) },
-            CalcOp::Pct(v) => quote! { #ms::CalcOp::Pct(#v) },
-            CalcOp::Vw(v) => quote! { #ms::CalcOp::Vw(#v) },
-            CalcOp::Vh(v) => quote! { #ms::CalcOp::Vh(#v) },
-            CalcOp::Dvh(v) => quote! { #ms::CalcOp::Dvh(#v) },
-            CalcOp::Svh(v) => quote! { #ms::CalcOp::Svh(#v) },
-            CalcOp::Lvh(v) => quote! { #ms::CalcOp::Lvh(#v) },
-            CalcOp::Vmin(v) => quote! { #ms::CalcOp::Vmin(#v) },
-            CalcOp::Vmax(v) => quote! { #ms::CalcOp::Vmax(#v) },
-            CalcOp::Cqw(v) => quote! { #ms::CalcOp::Cqw(#v) },
-            CalcOp::Cqh(v) => quote! { #ms::CalcOp::Cqh(#v) },
-            CalcOp::Cqi(v) => quote! { #ms::CalcOp::Cqi(#v) },
-            CalcOp::Cqb(v) => quote! { #ms::CalcOp::Cqb(#v) },
-            CalcOp::SafeTop => quote! { #ms::CalcOp::SafeTop },
-            CalcOp::SafeRight => quote! { #ms::CalcOp::SafeRight },
-            CalcOp::SafeBottom => quote! { #ms::CalcOp::SafeBottom },
-            CalcOp::SafeLeft => quote! { #ms::CalcOp::SafeLeft },
-            CalcOp::KbBottom => quote! { #ms::CalcOp::KbBottom },
-            CalcOp::Number(v) => quote! { #ms::CalcOp::Number(#v) },
-            CalcOp::Add => quote! { #ms::CalcOp::Add },
-            CalcOp::Sub => quote! { #ms::CalcOp::Sub },
-            CalcOp::Mul => quote! { #ms::CalcOp::Mul },
-            CalcOp::Div => quote! { #ms::CalcOp::Div },
-            CalcOp::Min => quote! { #ms::CalcOp::Min },
-            CalcOp::Max => quote! { #ms::CalcOp::Max },
-            CalcOp::Clamp => quote! { #ms::CalcOp::Clamp },
-        })
-        .collect();
+    if negative && ops.len() == 1 {
+        let folded = match ops[0] {
+            CalcOp::Px(v) => Some(CalcOp::Px(-v)),
+            CalcOp::Pct(v) => Some(CalcOp::Pct(-v)),
+            CalcOp::Vw(v) => Some(CalcOp::Vw(-v)),
+            CalcOp::Vh(v) => Some(CalcOp::Vh(-v)),
+            CalcOp::Dvh(v) => Some(CalcOp::Dvh(-v)),
+            CalcOp::Svh(v) => Some(CalcOp::Svh(-v)),
+            CalcOp::Lvh(v) => Some(CalcOp::Lvh(-v)),
+            CalcOp::Vmin(v) => Some(CalcOp::Vmin(-v)),
+            CalcOp::Vmax(v) => Some(CalcOp::Vmax(-v)),
+            CalcOp::Cqw(v) => Some(CalcOp::Cqw(-v)),
+            CalcOp::Cqh(v) => Some(CalcOp::Cqh(-v)),
+            CalcOp::Cqi(v) => Some(CalcOp::Cqi(-v)),
+            CalcOp::Cqb(v) => Some(CalcOp::Cqb(-v)),
+            CalcOp::Number(v) => Some(CalcOp::Number(-v)),
+            _ => None,
+        };
+        if let Some(op) = folded {
+            let tok = lower_calc_op(op, &ms);
+            return quote! { #ms::CalcExpr::new([#tok]) };
+        }
+    }
+    let mut toks: Vec<TokenStream> = ops.iter().map(|&op| lower_calc_op(op, &ms)).collect();
+    if negative {
+        toks.push(quote! { #ms::CalcOp::Number(-1.0_f32) });
+        toks.push(quote! { #ms::CalcOp::Mul });
+    }
     quote! { #ms::CalcExpr::new([#(#toks),*]) }
 }
 
@@ -46,9 +80,10 @@ pub(crate) fn lower_grid_template_call(
     target: TokenStream,
     t: &GridTemplate,
     is_cols: bool,
-) -> TokenStream {
+    span: Span,
+) -> syn::Result<TokenStream> {
     let gt = quote! { ::nativeview_style::__macro_support::GridTrack };
-    match t {
+    Ok(match t {
         GridTemplate::Subgrid => {
             if is_cols {
                 quote! { #target.grid_cols_subgrid() }
@@ -73,29 +108,38 @@ pub(crate) fn lower_grid_template_call(
             }
         }
         GridTemplate::Arbitrary(raw) => {
-            let tracks = parse_arbitrary_grid_tracks(raw);
+            let tracks = parse_arbitrary_grid_tracks(raw, span)?;
             if is_cols {
                 quote! { #target.grid_cols([#(#tracks),*]) }
             } else {
                 quote! { #target.grid_rows([#(#tracks),*]) }
             }
         }
-    }
+    })
 }
 
-pub(crate) fn lower_grid_auto_track(t: &GridAutoTrack) -> TokenStream {
+pub(crate) fn lower_grid_auto_track(t: &GridAutoTrack, span: Span) -> syn::Result<TokenStream> {
     let gs = quote! { ::nativeview_style::__macro_support::GridSingleTrack };
-    match t {
+    Ok(match t {
         GridAutoTrack::Auto => quote! { [#gs::auto()] },
         GridAutoTrack::Min => quote! { [#gs::min_content()] },
         GridAutoTrack::Max => quote! { [#gs::max_content()] },
         GridAutoTrack::Fr => quote! { [#gs::minmax_zero_fr(1.0)] },
         GridAutoTrack::Arbitrary(raw) => {
             let parts = split_top_level_tracks(raw);
-            let tracks: Vec<TokenStream> = parts.into_iter().map(parse_single_track_tokens).collect();
+            if parts.is_empty() {
+                return Err(syn::Error::new(
+                    span,
+                    "empty arbitrary grid auto-track list (expected e.g. `auto-rows-[minmax(100px,auto)]`)",
+                ));
+            }
+            let tracks: Vec<TokenStream> = parts
+                .into_iter()
+                .map(|p| parse_single_track_tokens(p, span))
+                .collect::<syn::Result<_>>()?;
             quote! { [#(#tracks),*] }
         }
-    }
+    })
 }
 
 pub(crate) fn lower_grid_auto_flow(f: GridAutoFlowKind) -> TokenStream {
@@ -108,114 +152,165 @@ pub(crate) fn lower_grid_auto_flow(f: GridAutoFlowKind) -> TokenStream {
     }
 }
 
-fn parse_arbitrary_grid_tracks(raw: &str) -> Vec<TokenStream> {
+fn parse_arbitrary_grid_tracks(raw: &str, span: Span) -> syn::Result<Vec<TokenStream>> {
     let gt = quote! { ::nativeview_style::__macro_support::GridTrack };
     let rc = quote! { ::nativeview_style::__macro_support::RepeatCount };
-    split_top_level_tracks(raw)
+    let parts = split_top_level_tracks(raw);
+    if parts.is_empty() {
+        return Err(syn::Error::new(
+            span,
+            "empty arbitrary grid track list (expected e.g. `grid-cols-[200px_1fr]`)",
+        ));
+    }
+    parts
         .into_iter()
         .map(|part| {
-            if let Some(inner) = strip_fn_ci(part, "repeat")
-                && let Some((cnt_s, body_s)) = split_top_level_comma(inner)
-            {
+            if let Some(inner) = strip_fn_ci(part, "repeat") {
+                let (cnt_s, body_s) = split_top_level_comma(inner).ok_or_else(|| {
+                    syn::Error::new(
+                        span,
+                        format!("invalid `repeat(...)` syntax in `{part}` (expected `repeat(<count>, <tracks>)`)"),
+                    )
+                })?;
                 let cnt = cnt_s.trim();
                 let count_tok = if cnt.eq_ignore_ascii_case("auto-fill") {
                     quote! { #rc::AutoFill }
                 } else if cnt.eq_ignore_ascii_case("auto-fit") {
                     quote! { #rc::AutoFit }
-                } else if let Ok(n) = cnt.parse::<u16>() {
-                    let n = n.max(1);
+                } else if let Ok(n) = cnt.parse::<u16>()
+                    && n >= 1
+                {
                     quote! { #rc::Fixed(#n) }
                 } else {
-                    quote! { #rc::Fixed(1) }
+                    return Err(syn::Error::new(
+                        span,
+                        format!("invalid `repeat()` count `{cnt}` in `{part}` (expected positive integer, `auto-fill`, or `auto-fit`)"),
+                    ));
                 };
                 let singles: Vec<TokenStream> = split_top_level_tracks(body_s)
                     .into_iter()
-                    .map(parse_single_track_tokens)
-                    .collect();
+                    .map(|p| parse_single_track_tokens(p, span))
+                    .collect::<syn::Result<_>>()?;
                 if singles.is_empty() {
-                    quote! { #gt::auto() }
-                } else {
-                    quote! { #gt::repeat_many(#count_tok, [#(#singles),*]) }
+                    return Err(syn::Error::new(
+                        span,
+                        format!("empty track pattern inside `{part}`"),
+                    ));
                 }
+                Ok(quote! { #gt::repeat_many(#count_tok, [#(#singles),*]) })
             } else {
-                let single = parse_single_track_tokens(part);
-                quote! { #gt::from(#single) }
+                let single = parse_single_track_tokens(part, span)?;
+                Ok(quote! { #gt::from(#single) })
             }
         })
         .collect()
 }
 
-fn parse_single_track_tokens(raw: &str) -> TokenStream {
+fn parse_single_track_tokens(raw: &str, span: Span) -> syn::Result<TokenStream> {
     let gs = quote! { ::nativeview_style::__macro_support::GridSingleTrack };
     let gu = quote! { ::nativeview_style::__macro_support::GridTrackUnit };
     let p = raw.trim();
     if p.eq_ignore_ascii_case("auto") {
-        quote! { #gs::auto() }
+        Ok(quote! { #gs::auto() })
     } else if p.eq_ignore_ascii_case("min-content") {
-        quote! { #gs::min_content() }
+        Ok(quote! { #gs::min_content() })
     } else if p.eq_ignore_ascii_case("max-content") {
-        quote! { #gs::max_content() }
+        Ok(quote! { #gs::max_content() })
     } else if let Some(inner) = strip_fn_ci(p, "fit-content") {
         let arg = inner.trim();
         if let Some(n) = parse_non_neg_suffix(arg, "%") {
-            quote! { #gs::fit_content_percent(#n) }
+            Ok(quote! { #gs::fit_content_percent(#n) })
         } else if let Some(px) = parse_px_like(arg) {
-            quote! { #gs::fit_content_px(#px) }
+            Ok(quote! { #gs::fit_content_px(#px) })
         } else {
-            quote! { #gs::auto() }
+            Err(syn::Error::new(
+                span,
+                format!("invalid `fit-content(...)` argument `{arg}` in `{p}` (expected non-negative px/rem/% length)"),
+            ))
         }
-    } else if let Some(inner) = strip_fn_ci(p, "minmax")
-        && let Some((a, b)) = split_top_level_comma(inner)
-    {
-        let ua = parse_grid_unit(a.trim(), &gu);
-        let ub = parse_grid_unit(b.trim(), &gu);
-        quote! { #gs::minmax(#ua, #ub) }
-    } else if let Some(inner) = strip_fn_ci(p, "min")
-        && let Some((a, b)) = split_top_level_comma(inner)
-        && let (Some(la), Some(lb)) = (parse_track_length(a.trim()), parse_track_length(b.trim()))
-    {
-        quote! { #gs::min(#la, #lb) }
-    } else if let Some(inner) = strip_fn_ci(p, "max")
-        && let Some((a, b)) = split_top_level_comma(inner)
-        && let (Some(la), Some(lb)) = (parse_track_length(a.trim()), parse_track_length(b.trim()))
-    {
-        quote! { #gs::max(#la, #lb) }
+    } else if let Some(inner) = strip_fn_ci(p, "minmax") {
+        let (a, b) = split_top_level_comma(inner).ok_or_else(|| {
+            syn::Error::new(span, format!("invalid `minmax(...)` track `{p}` (expected two arguments)"))
+        })?;
+        let ua = parse_grid_unit(a.trim(), &gu, span)?;
+        let ub = parse_grid_unit(b.trim(), &gu, span)?;
+        Ok(quote! { #gs::minmax(#ua, #ub) })
+    } else if let Some(inner) = strip_fn_ci(p, "min") {
+        let (a, b) = split_top_level_comma(inner).ok_or_else(|| {
+            syn::Error::new(span, format!("invalid `min(...)` track `{p}` (expected two arguments)"))
+        })?;
+        let la = parse_track_length(a.trim()).ok_or_else(|| {
+            syn::Error::new(span, format!("invalid `min(...)` operand `{}` in `{p}`", a.trim()))
+        })?;
+        let lb = parse_track_length(b.trim()).ok_or_else(|| {
+            syn::Error::new(span, format!("invalid `min(...)` operand `{}` in `{p}`", b.trim()))
+        })?;
+        Ok(quote! { #gs::min(#la, #lb) })
+    } else if let Some(inner) = strip_fn_ci(p, "max") {
+        let (a, b) = split_top_level_comma(inner).ok_or_else(|| {
+            syn::Error::new(span, format!("invalid `max(...)` track `{p}` (expected two arguments)"))
+        })?;
+        let la = parse_track_length(a.trim()).ok_or_else(|| {
+            syn::Error::new(span, format!("invalid `max(...)` operand `{}` in `{p}`", a.trim()))
+        })?;
+        let lb = parse_track_length(b.trim()).ok_or_else(|| {
+            syn::Error::new(span, format!("invalid `max(...)` operand `{}` in `{p}`", b.trim()))
+        })?;
+        Ok(quote! { #gs::max(#la, #lb) })
     } else if let Some(n) = parse_non_neg_suffix(p, "fr") {
-        quote! { #gs::fr(#n) }
+        Ok(quote! { #gs::fr(#n) })
     } else if let Some(n) = parse_non_neg_suffix(p, "%") {
-        quote! { #gs::percent(#n) }
+        Ok(quote! { #gs::percent(#n) })
     } else if let Some(px) = parse_px_like(p) {
-        quote! { #gs::px(#px) }
+        Ok(quote! { #gs::px(#px) })
     } else {
-        quote! { #gs::auto() }
+        Err(syn::Error::new(
+            span,
+            format!("invalid grid track size `{p}` (expected px/rem/%/fr, `auto`, `min-content`, `max-content`, `fit-content(...)`, `minmax(...)`, `min(...)`, or `max(...)`)"),
+        ))
     }
 }
 
-fn parse_grid_unit(raw: &str, gu: &TokenStream) -> TokenStream {
+fn parse_grid_unit(raw: &str, gu: &TokenStream, span: Span) -> syn::Result<TokenStream> {
     if raw.eq_ignore_ascii_case("auto") {
-        quote! { #gu::Auto }
+        Ok(quote! { #gu::Auto })
     } else if raw.eq_ignore_ascii_case("min-content") {
-        quote! { #gu::MinContent }
+        Ok(quote! { #gu::MinContent })
     } else if raw.eq_ignore_ascii_case("max-content") {
-        quote! { #gu::MaxContent }
-    } else if let Some(inner) = strip_fn_ci(raw, "min")
-        && let Some((a, b)) = split_top_level_comma(inner)
-        && let (Some(la), Some(lb)) = (parse_track_length(a.trim()), parse_track_length(b.trim()))
-    {
-        quote! { #gu::Min(#la, #lb) }
-    } else if let Some(inner) = strip_fn_ci(raw, "max")
-        && let Some((a, b)) = split_top_level_comma(inner)
-        && let (Some(la), Some(lb)) = (parse_track_length(a.trim()), parse_track_length(b.trim()))
-    {
-        quote! { #gu::Max(#la, #lb) }
+        Ok(quote! { #gu::MaxContent })
+    } else if let Some(inner) = strip_fn_ci(raw, "min") {
+        let (a, b) = split_top_level_comma(inner).ok_or_else(|| {
+            syn::Error::new(span, format!("invalid `min(...)` track bound `{raw}`"))
+        })?;
+        let la = parse_track_length(a.trim()).ok_or_else(|| {
+            syn::Error::new(span, format!("invalid `min(...)` operand `{}` in `{raw}`", a.trim()))
+        })?;
+        let lb = parse_track_length(b.trim()).ok_or_else(|| {
+            syn::Error::new(span, format!("invalid `min(...)` operand `{}` in `{raw}`", b.trim()))
+        })?;
+        Ok(quote! { #gu::Min(#la, #lb) })
+    } else if let Some(inner) = strip_fn_ci(raw, "max") {
+        let (a, b) = split_top_level_comma(inner).ok_or_else(|| {
+            syn::Error::new(span, format!("invalid `max(...)` track bound `{raw}`"))
+        })?;
+        let la = parse_track_length(a.trim()).ok_or_else(|| {
+            syn::Error::new(span, format!("invalid `max(...)` operand `{}` in `{raw}`", a.trim()))
+        })?;
+        let lb = parse_track_length(b.trim()).ok_or_else(|| {
+            syn::Error::new(span, format!("invalid `max(...)` operand `{}` in `{raw}`", b.trim()))
+        })?;
+        Ok(quote! { #gu::Max(#la, #lb) })
     } else if let Some(n) = parse_non_neg_suffix(raw, "fr") {
-        quote! { #gu::Fr(#n) }
+        Ok(quote! { #gu::Fr(#n) })
     } else if let Some(n) = parse_non_neg_suffix(raw, "%") {
-        quote! { #gu::Percent(#n) }
+        Ok(quote! { #gu::Percent(#n) })
     } else if let Some(px) = parse_px_like(raw) {
-        quote! { #gu::Px(#px) }
+        Ok(quote! { #gu::Px(#px) })
     } else {
-        quote! { #gu::Auto }
+        Err(syn::Error::new(
+            span,
+            format!("invalid `minmax()` track bound `{raw}`"),
+        ))
     }
 }
 
@@ -326,4 +421,38 @@ fn split_top_level_tracks(s: &str) -> Vec<&str> {
         out.push(tail);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proc_macro2::Span;
+
+    #[test]
+    fn malformed_arbitrary_grid_tracks_emit_compile_errors() {
+        let span = Span::call_site();
+        for bad in [
+            "",
+            "   ",
+            "repeat(0,1fr)",
+            "repeat(bogus,1fr)",
+            "repeat(2)",
+            "repeat(2,)",
+            "minmax(100px)",
+            "minmax(bad,1fr)",
+            "fit-content(bogus)",
+            "min(100px)",
+            "max(bad,100%)",
+            "not_a_track",
+        ] {
+            let err = parse_arbitrary_grid_tracks(bad, span);
+            assert!(err.is_err(), "expected compile error for grid-cols-[{bad}]");
+        }
+        assert!(
+            lower_grid_auto_track(&GridAutoTrack::Arbitrary("bogus".to_owned()), span).is_err()
+        );
+        assert!(
+            lower_grid_auto_track(&GridAutoTrack::Arbitrary("".to_owned()), span).is_err()
+        );
+    }
 }

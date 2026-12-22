@@ -145,7 +145,7 @@ fn compact_length_viewport_intrinsic_and_calc_table_emit_canonical_css() {
 
     let fmt = |l: Length| {
         let mut s = String::new();
-        crate::css::write_compact_length_with_calc(l, Some(view), &mut s);
+        crate::css::write_compact_length_with_calc(l, crate::css::CalcTables::single(Some(view)), &mut s);
         s
     };
     assert_eq!(fmt(Length::vw(100.0)), "100vw");
@@ -410,4 +410,96 @@ fn wide_colors_format_css_color_4_and_sanitize_non_finite_channels() {
     dirty.a = f32::INFINITY;
     let out = css(&dirty);
     assert!(!out.contains("NaN") && !out.contains("inf"), "{out}");
+}
+
+#[test]
+fn web_css_calc_cascade_composed_hpad_unitless_zero_and_subgrid_auto_guard() {
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore, RowPatch};
+    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+    use nativeview_tables::tables::{
+        calc_field, CalcExpr, CalcOp, CalcTable, GridLayout, Layout, Responsive, ResponsiveRules,
+        register_core_tables,
+    };
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+
+    // Base sets width=calc(100% * 0) + padding_left=calc(100% - 16px) + subgrid on auto_columns (must be omitted!).
+    let mut base_ct = CalcTable::new();
+    base_ct.set(
+        calc_field::WIDTH,
+        CalcExpr::new([CalcOp::Px(100.0), CalcOp::Number(0.0), CalcOp::Mul]),
+    );
+    base_ct.set(
+        calc_field::PADDING_LEFT,
+        CalcExpr::new([CalcOp::Pct(100.0), CalcOp::Px(16.0), CalcOp::Sub]),
+    );
+    tx.edit::<Layout>(node)
+        .width(Length::calc(calc_field::WIDTH))
+        .padding_left(Length::calc(calc_field::PADDING_LEFT))
+        .padding_phys_left(8.0)
+        .calc_exprs(Some(&base_ct));
+    tx.edit::<GridLayout>(node)
+        .template_columns(Some(&GridTracks::subgrid()))
+        .auto_columns(Some(&GridTracks::subgrid()))
+        .auto_rows(Some(&GridTracks::subgrid()));
+
+    // sm: overrides width=calc(50% - 20px) and patches padding_right=calc(10% + 4px) (triggers composed_hpad!).
+    // md: sets ONLY height=calc(100vh - 64px) — must NOT emit base width again!
+    let mut sm_ct = CalcTable::new();
+    sm_ct.set(
+        calc_field::WIDTH,
+        CalcExpr::new([CalcOp::Pct(50.0), CalcOp::Px(20.0), CalcOp::Sub]),
+    );
+    sm_ct.set(
+        calc_field::PADDING_RIGHT,
+        CalcExpr::new([CalcOp::Pct(10.0), CalcOp::Px(4.0), CalcOp::Add]),
+    );
+    let mut md_ct = CalcTable::new();
+    md_ct.set(
+        calc_field::HEIGHT,
+        CalcExpr::new([CalcOp::Vh(100.0), CalcOp::Px(64.0), CalcOp::Sub]),
+    );
+    tx.with_temp_resources(|scope| {
+        let sm_id = scope.intern(&sm_ct);
+        let md_id = scope.intern(&md_ct);
+        let mut sm_patch = RowPatch::new();
+        sm_patch.set(Layout::WIDTH, Length::calc(calc_field::WIDTH));
+        sm_patch.set(Layout::PADDING_RIGHT, Length::calc(calc_field::PADDING_RIGHT));
+        sm_patch.set_res_id(Layout::CALC_EXPRS, sm_id);
+
+        let mut md_patch = RowPatch::new();
+        md_patch.set(Layout::HEIGHT, Length::calc(calc_field::HEIGHT));
+        md_patch.set_res_id(Layout::CALC_EXPRS, md_id);
+
+        let rules = ResponsiveRules::new(vec![
+            ResponsiveRule::new(MediaQuery::min_width(640), sm_patch),
+            ResponsiveRule::new(MediaQuery::min_width(768), md_patch),
+        ]);
+        scope.tx().edit::<Responsive>(node).rules(Some(&rules));
+    });
+    tx.commit_into(&mut changes);
+
+    let mut web = crate::WebBackend::new();
+    web.commit(&store, &changes).expect("commit");
+    let css = web.render_ssr(&store).style_css;
+
+    // #9: Unitless 0 emits `calc(100px * 0)`, NOT invalid `calc(100px * 0px)`.
+    assert!(css.contains("width:calc(100px * 0);"), "missing unitless 0 calc in {css}");
+    assert!(!css.contains("* 0px") && !css.contains("(0px *"), "unexpected 0px factor in {css}");
+    // #8: Composed hpad emits real calc() for `--nv-pl` and `--nv-pr`, NOT `0px`!
+    assert!(css.contains("--nv-pl:calc(100% - 16px);"), "missing composed --nv-pl calc in {css}");
+    assert!(css.contains("--nv-pr:calc(10% + 4px);"), "missing composed --nv-pr calc in {css}");
+    // #1: 3-layer cascade keeps sm: width and md: height cleanly separate.
+    assert!(css.contains("width:calc(50% - 20px);"), "missing sm: width calc in {css}");
+    assert!(css.contains("height:calc(100vh - 64px);"), "missing md: height calc in {css}");
+    // #13: subgrid is emitted on template-columns, NEVER on auto-columns / auto-rows.
+    assert!(css.contains("grid-template-columns:subgrid;"), "missing template subgrid in {css}");
+    assert!(!css.contains("grid-auto-columns:subgrid"), "invalid grid-auto-columns:subgrid in {css}");
+    assert!(!css.contains("grid-auto-rows:subgrid"), "invalid grid-auto-rows:subgrid in {css}");
 }

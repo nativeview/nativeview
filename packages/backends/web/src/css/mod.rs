@@ -179,15 +179,38 @@ pub(crate) fn write_compact_num(v: f32, out: &mut String) {
     write_f32(out, canonical_f32(v));
 }
 
+/// Two-layer `CalcTableView` lookup (patch table with per-slot fallback to the node's base table).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct CalcTables<'a> {
+    pub(crate) primary: Option<CalcTableView<'a>>,
+    pub(crate) fallback: Option<CalcTableView<'a>>,
+}
+
+impl<'a> CalcTables<'a> {
+    pub(crate) const EMPTY: Self = Self { primary: None, fallback: None };
+
+    #[inline(always)]
+    pub(crate) const fn single(table: Option<CalcTableView<'a>>) -> Self {
+        Self { primary: table, fallback: None }
+    }
+
+    #[inline(always)]
+    pub(crate) fn get(self, slot: u16) -> Option<nativeview_tables::tables::CalcExprView<'a>> {
+        self.primary
+            .and_then(|t| t.get(slot))
+            .or_else(|| self.fallback.and_then(|t| t.get(slot)))
+    }
+}
+
 #[inline]
 pub(crate) fn write_compact_length(l: Length, out: &mut String) {
-    write_compact_length_with_calc(l, None, out);
+    write_compact_length_with_calc(l, CalcTables::EMPTY, out);
 }
 
 #[inline]
 pub(crate) fn write_compact_length_with_calc(
     l: Length,
-    calc_table: Option<CalcTableView<'_>>,
+    calc_table: CalcTables<'_>,
     out: &mut String,
 ) {
     if l.is_points() {
@@ -214,7 +237,7 @@ pub(crate) fn write_compact_length_with_calc(
             None => out.push_str("fit-content"),
         }
     } else if let Some(slot) = l.calc_slot() {
-        if let Some(expr) = calc_table.and_then(|t| t.get(slot)) {
+        if let Some(expr) = calc_table.get(slot) {
             write_calc_expr(expr, out);
         } else {
             out.push_str("auto");
@@ -395,11 +418,11 @@ pub(crate) fn write_store_node_css_scoped_opts(
             write_compact_num(l.flex_shrink(), out);
             out.push(';');
         }
-        let calc_table = if l.calc_exprs().is_none() {
+        let calc_table = CalcTables::single(if l.calc_exprs().is_none() {
             None
         } else {
             store.resource::<CalcTable>(l.calc_exprs())
-        };
+        });
         for (prop, len) in [
             ("flex-basis:", l.flex_basis()),
             ("width:", l.width()),
@@ -459,12 +482,19 @@ pub(crate) fn write_store_node_css_scoped_opts(
         if composed_hpad {
             emit_edge("padding-top:", pad_lens[0], false, out);
             emit_edge("padding-bottom:", pad_lens[2], false, out);
-            layout_ext::write_composed_base_hpad(Some(l), out);
+            layout_ext::write_composed_base_hpad(Some(l), calc_table, out);
         } else if ex_l > 0.0 || ex_r > 0.0 {
             emit_edge("padding-top:", pad_lens[0], false, out);
             emit_edge("padding-bottom:", pad_lens[2], false, out);
-            layout_ext::write_directional_padding_css(
-                l.direction(), l.padding_inline_logical(), pad_lens[3], pad_lens[1], ex_l, ex_r, out,
+            layout_ext::write_directional_padding_css_with_calc(
+                l.direction(),
+                l.padding_inline_logical(),
+                pad_lens[3],
+                pad_lens[1],
+                ex_l,
+                ex_r,
+                calc_table,
+                out,
             );
         } else if l.padding_inline_logical() || pad_lens.iter().any(|x| !x.is_points()) {
             emit_edge("padding-top:", pad_lens[0], false, out);
@@ -503,7 +533,7 @@ pub(crate) fn write_store_node_css_scoped_opts(
             out.push_str("scroll-snap-stop:always;");
         }
     } else if composed_hpad {
-        layout_ext::write_composed_base_hpad(None, out);
+        layout_ext::write_composed_base_hpad(None, CalcTables::EMPTY, out);
     }
 
     if let Some(gl) = store.try_row::<GridLayout>(id) {
@@ -525,6 +555,7 @@ pub(crate) fn write_store_node_css_scoped_opts(
         }
         if !gl.auto_columns().is_none()
             && let Some(tracks) = store.resource::<GridTracks>(gl.auto_columns())
+            && !tracks.is_subgrid()
             && !tracks.is_empty()
         {
             out.push_str("grid-auto-columns:");
@@ -533,6 +564,7 @@ pub(crate) fn write_store_node_css_scoped_opts(
         }
         if !gl.auto_rows().is_none()
             && let Some(tracks) = store.resource::<GridTracks>(gl.auto_rows())
+            && !tracks.is_subgrid()
             && !tracks.is_empty()
         {
             out.push_str("grid-auto-rows:");

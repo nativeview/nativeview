@@ -3,8 +3,8 @@
 use nativeview_abi::EdgeInsets;
 use nativeview_store::{prop_written, Length, Word};
 use nativeview_tables::tables::{
-    AlignItems, AlignSelf, CalcTableView, Direction, FlexDirection, FlexWrap, JustifyContent,
-    Layout, ScrollSnapAlign, ScrollSnapStop,
+    AlignItems, AlignSelf, Direction, FlexDirection, FlexWrap, JustifyContent, Layout,
+    ScrollSnapAlign, ScrollSnapStop,
 };
 
 use crate::css::layout_ext::{
@@ -12,7 +12,7 @@ use crate::css::layout_ext::{
 };
 use crate::css::{
     canonical_f32, write_calc_px, write_compact_edges, write_compact_length_with_calc,
-    write_compact_num, write_px, Keyword,
+    write_compact_num, write_px, CalcTables, Keyword,
 };
 
 fn write_override_edges(prop: &str, e: EdgeInsets, out: &mut String) {
@@ -36,7 +36,7 @@ fn emit_patch_edge(
     name: &str,
     len: Length,
     clamp_non_neg: bool,
-    calc_table: Option<CalcTableView<'_>>,
+    calc_table: CalcTables<'_>,
     out: &mut String,
 ) {
     out.push_str(name);
@@ -60,7 +60,7 @@ fn emit_patch_padding(
     lw: &[Word],
     lm: &[u32],
     composed_hpad: bool,
-    calc_table: Option<CalcTableView<'_>>,
+    calc_table: CalcTables<'_>,
     out: &mut String,
 ) {
     let (has_pt, has_pr, has_pb, has_pl) = (
@@ -89,12 +89,12 @@ fn emit_patch_padding(
         }
         if has_pl {
             out.push_str("--nv-pl:");
-            write_composed_pad_len(pl, out);
+            write_composed_pad_len(pl, calc_table, out);
             out.push(';');
         }
         if has_pr {
             out.push_str("--nv-pr:");
-            write_composed_pad_len(pr, out);
+            write_composed_pad_len(pr, calc_table, out);
             out.push(';');
         }
         if has_logical {
@@ -158,7 +158,7 @@ fn emit_patch_padding(
 fn emit_patch_margin(
     lw: &[Word],
     lm: &[u32],
-    calc_table: Option<CalcTableView<'_>>,
+    calc_table: CalcTables<'_>,
     out: &mut String,
 ) {
     let has_mt = prop_written(lm, Layout::MARGIN_TOP);
@@ -211,7 +211,7 @@ pub(super) fn emit_layout_decls(
     lw: &[Word],
     lm: &[u32],
     composed_hpad: bool,
-    calc_table: Option<CalcTableView<'_>>,
+    calc_table: CalcTables<'_>,
     out: &mut String,
 ) {
     if prop_written(lm, Layout::FLEX_DIRECTION) {
