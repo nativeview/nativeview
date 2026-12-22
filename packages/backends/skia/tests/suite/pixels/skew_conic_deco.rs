@@ -79,6 +79,49 @@ fn conic_gradient_starts_at_12_oclock_and_sweeps_clockwise() {
 }
 
 #[test]
+fn conic_gradient_hard_stops_and_non_square_45deg_angle() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(200.0))
+            .height(Length::points(100.0));
+        // Hard stops (duplicate offsets) starting at 45° CW from 12 o'clock on a 200x100 box:
+        // [0..0.5) red (45°..225° -> bottom-right half across the 45° diagonal)
+        // [0.5..1.0] blue (225°..45° -> top-left half across the 45° diagonal)
+        let conic = BackgroundFillRes(BackgroundFill::conic_deg(
+            0.5,
+            0.5,
+            45.0,
+            vec![
+                GradientStop::new(0.0, ColorRgba::rgb(255, 0, 0)),
+                GradientStop::new(0.5, ColorRgba::rgb(255, 0, 0)),
+                GradientStop::new(0.5, ColorRgba::rgb(0, 0, 255)),
+                GradientStop::new(1.0, ColorRgba::rgb(0, 0, 255)),
+            ],
+        ));
+        tx.edit::<Visual>(NodeId::ROOT).background_fill(Some(&conic));
+        tx.commit_into(&mut changes);
+    }
+
+    let mut backend = make_backend(200.0, 100.0, false);
+    backend.commit(&store, &changes).expect("commit");
+    let mut buf = PixelBuffer::new(200, 100);
+    backend.rasterize(&mut buf, ColorRgba::BLACK);
+
+    // Center is (100, 50). True 45° ray passes through (100 + d, 50 - d).
+    // If elliptically distorted by 2:1 box aspect, (140, 20) (dx=40, dy=-30, true angle ~53°)
+    // would appear at ~37° (wrong half!). With true isotropic angles, (140, 20) is >45° -> red,
+    // while (120, 10) (dx=20, dy=-40, true angle ~26.6°) is <45° -> blue.
+    let past_45 = buf.get_rgb(140, 20).unwrap();
+    let before_45 = buf.get_rgb(120, 10).unwrap();
+    assert!(past_45.0 > 240 && past_45.2 < 15, "dx=40,dy=-30 (53°) must be red, got {past_45:?}");
+    assert!(before_45.2 > 240 && before_45.0 < 15, "dx=20,dy=-40 (26.6°) must be blue, got {before_45:?}");
+}
+
+#[test]
 fn skewed_box_paints_sheared_parallelogram() {
     register_core_tables();
     let mut store = NodeStore::new();

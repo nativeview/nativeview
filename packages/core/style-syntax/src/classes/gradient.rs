@@ -92,31 +92,28 @@ fn try_parse_bg_conic(
         })));
     }
     if let Some(mod_tail) = after.strip_prefix('/') {
-        if !is_valid_conic_modifier(mod_tail) {
-            return Err(StyleSyntaxError::new(
-                span,
-                format!("invalid conic gradient interpolation modifier `/{mod_tail}` in `{raw}`"),
-            ));
-        }
-        return Ok(Some(UtilityDecl::BgConic(BgConicSpec {
-            center_x: 0.5,
-            center_y: 0.5,
-            start_angle_deg: 0.0,
-            stops: Vec::new(),
-        })));
+        let msg = if is_valid_conic_modifier(mod_tail) {
+            format!(
+                "conic gradient interpolation modifier `/{mod_tail}` in `{raw}` is not supported yet (BackgroundFill::Conic uses sRGB stop interpolation)"
+            )
+        } else {
+            format!("invalid conic gradient interpolation modifier `/{mod_tail}` in `{raw}`")
+        };
+        return Err(StyleSyntaxError::new(span, msg));
     }
     let Some(rest) = after.strip_prefix('-') else {
         return Ok(None);
     };
-    // Optional Tailwind v4 interpolation modifier after top-level `/` outside `[...]`.
     let (base, modifier) = split_top_level_slash(rest);
-    if let Some(m) = modifier
-        && !is_valid_conic_modifier(m)
-    {
-        return Err(StyleSyntaxError::new(
-            span,
-            format!("invalid conic gradient interpolation modifier `/{m}` in `{raw}`"),
-        ));
+    if let Some(m) = modifier {
+        let msg = if is_valid_conic_modifier(m) {
+            format!(
+                "conic gradient interpolation modifier `/{m}` in `{raw}` is not supported yet (BackgroundFill::Conic uses sRGB stop interpolation)"
+            )
+        } else {
+            format!("invalid conic gradient interpolation modifier `/{m}` in `{raw}`")
+        };
+        return Err(StyleSyntaxError::new(span, msg));
     }
     if let Some(inner) = base.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         if negative {
@@ -137,7 +134,7 @@ fn try_parse_bg_conic(
     }
     Err(StyleSyntaxError::new(
         span,
-        format!("invalid conic gradient `{raw}` (expected `bg-conic`, `bg-conic-<deg>`, `bg-conic/increasing`, or `bg-conic-[...]`)"),
+        format!("invalid conic gradient `{raw}` (expected `bg-conic`, `bg-conic-<deg>`, or `bg-conic-[...]`)"),
     ))
 }
 
@@ -250,30 +247,25 @@ fn parse_conic_prelude(
             }
             "at" => {
                 idx += 1;
-                let Some(x_tok) = tokens.get(idx) else {
+                let Some(tok1) = tokens.get(idx).copied() else {
                     return Err(StyleSyntaxError::new(
                         span,
                         format!("missing center position after `at` in `{full}`"),
                     ));
                 };
-                *center_x = parse_center_coord(x_tok, true).ok_or_else(|| {
-                    StyleSyntaxError::new(
-                        span,
-                        format!("invalid conic center X `{x_tok}` in `{full}`"),
-                    )
-                })?;
                 idx += 1;
-                if let Some(y_tok) = tokens.get(idx)
-                    && *y_tok != "from"
-                {
-                    *center_y = parse_center_coord(y_tok, false).ok_or_else(|| {
-                        StyleSyntaxError::new(
-                            span,
-                            format!("invalid conic center Y `{y_tok}` in `{full}`"),
-                        )
-                    })?;
+                let tok2 = tokens.get(idx).copied().filter(|t| *t != "from");
+                if tok2.is_some() {
                     idx += 1;
                 }
+                let (cx, cy) = parse_conic_position(tok1, tok2).ok_or_else(|| {
+                    StyleSyntaxError::new(
+                        span,
+                        format!("invalid conic center position in `{full}`"),
+                    )
+                })?;
+                *center_x = cx;
+                *center_y = cy;
             }
             other => {
                 return Err(StyleSyntaxError::new(
@@ -286,17 +278,48 @@ fn parse_conic_prelude(
     Ok(())
 }
 
-fn parse_center_coord(tok: &str, is_x: bool) -> Option<f32> {
+#[derive(Copy, Clone)]
+enum PosToken {
+    X(f32),
+    Y(f32),
+    Center,
+    Pct(f32),
+}
+
+fn parse_pos_token(tok: &str) -> Option<PosToken> {
     match tok {
-        "center" => Some(0.5),
-        "left" if is_x => Some(0.0),
-        "right" if is_x => Some(1.0),
-        "top" if !is_x => Some(0.0),
-        "bottom" if !is_x => Some(1.0),
+        "left" => Some(PosToken::X(0.0)),
+        "right" => Some(PosToken::X(1.0)),
+        "top" => Some(PosToken::Y(0.0)),
+        "bottom" => Some(PosToken::Y(1.0)),
+        "center" => Some(PosToken::Center),
         _ => {
             let pct = tok.strip_suffix('%')?.parse::<f32>().ok()?;
-            pct.is_finite().then_some((pct / 100.0).clamp(0.0, 1.0))
+            pct.is_finite().then_some(PosToken::Pct(pct / 100.0))
         }
+    }
+}
+
+/// CSS Values 4 `<position>` 1- or 2-value syntax (`at top`, `at top left`, `at 25% 75%`, `at -25% 125%`).
+fn parse_conic_position(t1: &str, t2: Option<&str>) -> Option<(f32, f32)> {
+    let p1 = parse_pos_token(t1)?;
+    let Some(t2) = t2 else {
+        return Some(match p1 {
+            PosToken::X(x) | PosToken::Pct(x) => (x, 0.5),
+            PosToken::Y(y) => (0.5, y),
+            PosToken::Center => (0.5, 0.5),
+        });
+    };
+    let p2 = parse_pos_token(t2)?;
+    match (p1, p2) {
+        (PosToken::X(x) | PosToken::Pct(x), PosToken::Y(y) | PosToken::Pct(y)) => Some((x, y)),
+        (PosToken::X(x) | PosToken::Pct(x), PosToken::Center) => Some((x, 0.5)),
+        (PosToken::Y(y), PosToken::X(x)) => Some((x, y)),
+        (PosToken::Y(y), PosToken::Center) => Some((0.5, y)),
+        (PosToken::Center, PosToken::X(x)) => Some((x, 0.5)),
+        (PosToken::Center, PosToken::Y(y) | PosToken::Pct(y)) => Some((0.5, y)),
+        (PosToken::Center, PosToken::Center) => Some((0.5, 0.5)),
+        _ => None,
     }
 }
 

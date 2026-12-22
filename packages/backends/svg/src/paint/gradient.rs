@@ -208,14 +208,15 @@ pub(crate) fn write_conic_wedges(
         return;
     }
     let step = core::f32::consts::TAU / (SEGMENTS as f32);
-    // Slight angular overlap (0.004 rad) prevents hairline anti-aliasing seams between adjacent wedges.
-    let overlap = 0.004f32;
     for i in 0..SEGMENTS {
         let t = (i as f32 + 0.5) / (SEGMENTS as f32);
         let color = sample_normalized_stops(stops, t);
         if color.a == 0 {
             continue;
         }
+        // Slight angular overlap (0.004 rad) prevents hairline anti-aliasing seams on opaque wedges,
+        // while translucent wedges use exact non-overlapping boundaries to avoid 72 dark radial seams.
+        let overlap = if color.a == 255 { 0.004f32 } else { 0.0f32 };
         // CSS 0 rad = 12 o'clock (0, -1), sweeping clockwise: x = cx + r*sin(a), y = cy - r*cos(a).
         let a0 = start_rad + (i as f32) * step;
         let a1 = start_rad + ((i + 1) as f32) * step + overlap;

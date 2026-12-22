@@ -103,6 +103,19 @@ fn authored_transform_fills_unset_axes_and_implicit_endpoints() {
 }
 
 #[test]
+fn authored_skew_is_sanitized_in_keyframes() {
+    let singular = Transform2D::IDENTITY.with_skew(90.0, -90.0);
+    let rule = compile_tf(&[AnimationSpec::spin()], singular);
+    let (body, _) = single(&rule);
+    assert!(body.contains("skewX(89.9deg) skewY(-89.9deg)"), "body: {body}");
+
+    let half_turn = Transform2D::IDENTITY.with_skew(180.0, f32::NAN);
+    let rule2 = compile_tf(&[AnimationSpec::spin()], half_turn);
+    let (body2, _) = single(&rule2);
+    assert!(!body2.contains("skewX") && !body2.contains("skewY"), "body2: {body2}");
+}
+
+#[test]
 fn custom_steps_emit_colors_radius_per_step_easing_and_timing() {
     let spec = AnimationSpec::new(
         "glow",

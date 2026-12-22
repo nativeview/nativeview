@@ -135,14 +135,14 @@ const MAX_CACHED_RULES: usize = 512;
 struct ScrollAnimCacheKey {
     naming: u8,
     words: Box<[u32]>,
-    authored_tf: Option<[u32; 5]>,
+    authored_tf: Option<[u32; 7]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct AnimationCacheKey {
     naming: u8,
     words: Box<[u32]>,
-    authored_tf: Option<[u32; 5]>,
+    authored_tf: Option<[u32; 7]>,
 }
 
 #[inline]
@@ -159,13 +159,15 @@ fn authored_transform(store: &NodeStore, node: NodeId) -> Option<Transform2D> {
 }
 
 #[inline]
-fn transform_key(tf: &Transform2D) -> [u32; 5] {
+fn transform_key(tf: &Transform2D) -> [u32; 7] {
     [
         canonical_f32_bits(tf.translate_x),
         canonical_f32_bits(tf.translate_y),
         canonical_f32_bits(tf.scale_x),
         canonical_f32_bits(tf.scale_y),
         canonical_f32_bits(tf.rotate_deg),
+        canonical_f32_bits(tf.skew_x),
+        canonical_f32_bits(tf.skew_y),
     ]
 }
 

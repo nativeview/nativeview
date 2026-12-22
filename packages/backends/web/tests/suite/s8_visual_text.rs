@@ -83,3 +83,33 @@ fn base_and_hover_emit_skew_conic_gradient_and_text_decoration_style() {
     assert!(ssr.style_css.contains("text-decoration-style:dotted;"), "SSR hover: {}", ssr.style_css);
     assert!(ssr.style_css.contains("skewX(20deg)"), "SSR hover: {}", ssr.style_css);
 }
+
+#[test]
+fn conic_gradient_preserves_off_box_centers() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let card = {
+        let mut tx = store.tx();
+        let card = tx.create();
+        tx.set_children(NodeId::ROOT, &[card]);
+        let conic = BackgroundFillRes(BackgroundFill::conic_deg(
+            -0.25,
+            1.25,
+            30.0,
+            vec![
+                GradientStop::new(0.0, ColorRgba::rgb(255, 0, 0)),
+                GradientStop::new(1.0, ColorRgba::rgb(0, 0, 255)),
+            ],
+        ));
+        tx.edit::<Visual>(card).background_fill(Some(&conic));
+        tx.commit_into(&mut changes);
+        card
+    };
+    let mut css = String::new();
+    write_store_node_css(&store, card, true, &mut css);
+    assert!(
+        css.contains("background:conic-gradient(from 30deg at -25% 125%,#ff0000 0%,#0000ff 100%);"),
+        "expected unclamped off-box conic center, got: {css}"
+    );
+}

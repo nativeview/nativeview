@@ -91,7 +91,7 @@ fn tw_conic_gradient_utilities_compose_stops_and_arbitrary_syntax() {
         other => panic!("expected Conic, got {other:?}"),
     }
 
-    let (store2, n2) = apply(tw!("bg-conic-90/increasing from-[#ff0000] to-[#0000ff]"));
+    let (store2, n2) = apply(tw!("bg-conic-90 from-[#ff0000] to-[#0000ff]"));
     match store2.resource::<BackgroundFillRes>(store2.row::<Visual>(n2).background_fill()).unwrap() {
         BackgroundFillView::Conic { start_angle_rad, stops, .. } => {
             assert!((start_angle_rad.to_degrees() - 90.0).abs() < 1e-3);
@@ -117,6 +117,24 @@ fn tw_conic_gradient_utilities_compose_stops_and_arbitrary_syntax() {
             assert_eq!(stops.len(), 2);
             assert_eq!(stops.get(0).unwrap().color, ColorRgba::rgb(255, 0, 0));
             assert_eq!(stops.get(1).unwrap().color, ColorRgba::rgb(0, 0, 255));
+        }
+        other => panic!("expected Conic, got {other:?}"),
+    }
+
+    let (store5, n5) = apply(tw!("bg-conic-[at_top_left,#ff0000_0%,#0000ff_100%]"));
+    match store5.resource::<BackgroundFillRes>(store5.row::<Visual>(n5).background_fill()).unwrap() {
+        BackgroundFillView::Conic { center_x, center_y, .. } => {
+            assert!((center_x - 0.0).abs() < 1e-5);
+            assert!((center_y - 0.0).abs() < 1e-5);
+        }
+        other => panic!("expected Conic, got {other:?}"),
+    }
+
+    let (store6, n6) = apply(tw!("bg-conic-[at_-25%_125%,#ff0000_0%,#0000ff_100%]"));
+    match store6.resource::<BackgroundFillRes>(store6.row::<Visual>(n6).background_fill()).unwrap() {
+        BackgroundFillView::Conic { center_x, center_y, .. } => {
+            assert!((center_x - (-0.25)).abs() < 1e-5);
+            assert!((center_y - 1.25).abs() < 1e-5);
         }
         other => panic!("expected Conic, got {other:?}"),
     }

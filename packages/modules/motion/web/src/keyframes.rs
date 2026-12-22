@@ -16,7 +16,7 @@ use nativeview_motion::{
     EasingCurve, IterationCount, MotionChannel, MotionPose, ReducedMotionBehavior, TranslateUnit,
     TRANSFORM_CHANNEL_BITS,
 };
-use nativeview_tables::transform::Transform2D;
+use nativeview_tables::transform::{safe_skew_deg, Transform2D};
 
 use crate::{legacy_fallback, write_easing_css, REDUCED_MOTION_COND};
 
@@ -84,14 +84,16 @@ fn write_full_transform(tx: (f32, bool), ty: (f32, bool), tf: &Transform2D, has_
         write_f32(out, tf.rotate_y);
         out.push_str("deg)");
     }
-    if tf.skew_x.abs() > 1e-6 {
+    let kx = safe_skew_deg(tf.skew_x);
+    if kx.abs() > 1e-6 {
         out.push_str(" skewX(");
-        write_f32(out, tf.skew_x);
+        write_f32(out, kx);
         out.push_str("deg)");
     }
-    if tf.skew_y.abs() > 1e-6 {
+    let ky = safe_skew_deg(tf.skew_y);
+    if ky.abs() > 1e-6 {
         out.push_str(" skewY(");
-        write_f32(out, tf.skew_y);
+        write_f32(out, ky);
         out.push_str("deg)");
     }
     out.push(';');

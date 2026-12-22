@@ -204,7 +204,7 @@ fn write_conic<I>(center: (f32, f32), start_angle_rad: f32, stops: I, out: &mut 
 where
     I: ExactSizeIterator<Item = GradientStop> + Clone,
 {
-    let unit_pct = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) * 100.0 } else { 50.0 };
+    let pct = |v: f32| if v.is_finite() { v * 100.0 } else { 50.0 };
     let deg = if start_angle_rad.is_finite() {
         start_angle_rad.to_degrees()
     } else {
@@ -213,9 +213,9 @@ where
     out.push_str("conic-gradient(from ");
     write_f32(out, super::canonical_f32(deg));
     out.push_str("deg at ");
-    write_f32(out, unit_pct(center.0));
+    write_f32(out, super::canonical_f32(pct(center.0)));
     out.push_str("% ");
-    write_f32(out, unit_pct(center.1));
+    write_f32(out, super::canonical_f32(pct(center.1)));
     out.push('%');
     write_stops(stops, out);
     out.push(')');

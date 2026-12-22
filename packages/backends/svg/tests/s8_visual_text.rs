@@ -91,3 +91,52 @@ fn svg_exports_conic_wedges_skew_transform_and_decoration_styles() {
         assert!(svg.contains("<path d=\"M") && svg.contains("Q"), "wavy underline must emit quadratic wave path");
     }
 }
+
+#[test]
+fn svg_translucent_conic_wedges_do_not_overlap_adjacent_seams() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(100.0))
+            .height(Length::points(100.0));
+        let conic = BackgroundFillRes(BackgroundFill::conic_deg(
+            0.5,
+            0.5,
+            0.0,
+            vec![
+                GradientStop::new(0.0, ColorRgba::rgba(255, 0, 0, 128)),
+                GradientStop::new(1.0, ColorRgba::rgba(0, 0, 255, 128)),
+            ],
+        ));
+        tx.edit::<Visual>(NodeId::ROOT).background_fill(Some(&conic));
+        tx.commit_into(&mut changes);
+    }
+    let mut backend = SvgBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport { width: 100.0, height: 100.0, scale_factor: 1.0 },
+    );
+    backend.commit(&store, &changes).expect("commit");
+    let svg = backend.export_svg(&store);
+
+    // Every translucent wedge's end vertex (x1, y1) must match the next wedge's start vertex (x0, y0)
+    // exactly (zero angular overlap, preventing double-blended dark radial seams).
+    let mut wedges: Vec<(String, String)> = Vec::new();
+    for seg in svg.split("<path d=\"M50 50L").skip(1) {
+        if let Some(body) = seg.split("Z\"").next() {
+            if let Some((p0, p1)) = body.split_once('L') {
+                wedges.push((p0.to_owned(), p1.to_owned()));
+            }
+        }
+    }
+    assert!(wedges.len() >= 36, "expected >=36 translucent conic wedges, got {}", wedges.len());
+    for win in wedges.windows(2) {
+        assert_eq!(
+            win[0].1, win[1].0,
+            "adjacent translucent wedges must share exact boundary without overlap: {:?}",
+            win
+        );
+    }
+}

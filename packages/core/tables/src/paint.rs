@@ -169,9 +169,9 @@ impl RadialGradient {
 /// 12 o'clock (`0.0` = top, `π/2` = right, `π` = bottom), and ascending color stops around `360°`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConicGradient {
-    /// Normalized horizontal center (`0.0..=1.0` of box width).
+    /// Normalized horizontal center relative to box width (finite; `0.5` = centered, may lie off-box).
     pub center_x: f32,
-    /// Normalized vertical center (`0.0..=1.0` of box height).
+    /// Normalized vertical center relative to box height (finite; `0.5` = centered, may lie off-box).
     pub center_y: f32,
     /// Starting angle in radians clockwise from 12 o'clock (`0.0` = top).
     pub start_angle_rad: f32,
@@ -180,7 +180,7 @@ pub struct ConicGradient {
 }
 
 impl ConicGradient {
-    /// Creates a conic gradient with sanitized normalized center, finite `start_angle_rad`,
+    /// Creates a conic gradient with finite normalized center, finite `start_angle_rad`,
     /// and clamped, stably sorted stops.
     pub fn new(
         center_x: f32,
@@ -188,16 +188,8 @@ impl ConicGradient {
         start_angle_rad: f32,
         stops: impl Into<Vec<GradientStop>>,
     ) -> Self {
-        let cx = if center_x.is_finite() {
-            center_x.clamp(0.0, 1.0)
-        } else {
-            0.5
-        };
-        let cy = if center_y.is_finite() {
-            center_y.clamp(0.0, 1.0)
-        } else {
-            0.5
-        };
+        let cx = if center_x.is_finite() { center_x } else { 0.5 };
+        let cy = if center_y.is_finite() { center_y } else { 0.5 };
         let angle = if start_angle_rad.is_finite() {
             start_angle_rad
         } else {

@@ -321,28 +321,28 @@ fn try_parse_transform(
     }
 
     if let Some(rest) = unsigned.strip_prefix("rotate-x-") {
-        let deg = parse_rotate_deg(rest, negative, raw, span)?;
+        let deg = parse_angle_deg(rest, negative, "rotation", raw, span)?;
         return Ok(Some(UtilityDecl::RotateX(deg)));
     }
     if let Some(rest) = unsigned.strip_prefix("rotate-y-") {
-        let deg = parse_rotate_deg(rest, negative, raw, span)?;
+        let deg = parse_angle_deg(rest, negative, "rotation", raw, span)?;
         return Ok(Some(UtilityDecl::RotateY(deg)));
     }
     if let Some(rest) = unsigned.strip_prefix("rotate-z-") {
-        let deg = parse_rotate_deg(rest, negative, raw, span)?;
+        let deg = parse_angle_deg(rest, negative, "rotation", raw, span)?;
         return Ok(Some(UtilityDecl::Rotate(deg)));
     }
     if let Some(rest) = unsigned.strip_prefix("rotate-") {
-        let deg = parse_rotate_deg(rest, negative, raw, span)?;
+        let deg = parse_angle_deg(rest, negative, "rotation", raw, span)?;
         return Ok(Some(UtilityDecl::Rotate(deg)));
     }
 
     if let Some(rest) = unsigned.strip_prefix("skew-x-") {
-        let deg = parse_rotate_deg(rest, negative, raw, span)?;
+        let deg = parse_angle_deg(rest, negative, "skew", raw, span)?;
         return Ok(Some(UtilityDecl::SkewX(deg)));
     }
     if let Some(rest) = unsigned.strip_prefix("skew-y-") {
-        let deg = parse_rotate_deg(rest, negative, raw, span)?;
+        let deg = parse_angle_deg(rest, negative, "skew", raw, span)?;
         return Ok(Some(UtilityDecl::SkewY(deg)));
     }
 
@@ -434,9 +434,10 @@ fn parse_scale_factor(
     ))
 }
 
-fn parse_rotate_deg(
+fn parse_angle_deg(
     rest: &str,
     negative: bool,
+    kind: &str,
     full: &str,
     span: ByteSpan,
 ) -> Result<f32, StyleSyntaxError> {
@@ -460,7 +461,7 @@ fn parse_rotate_deg(
         }
         return Err(StyleSyntaxError::new(
             span,
-            format!("invalid arbitrary rotation `[{inner}]` in `{full}`"),
+            format!("invalid arbitrary {kind} `[{inner}]` in `{full}`"),
         ));
     }
     if let Some(d) = parse_strict_non_neg_f32(rest) {
@@ -468,7 +469,7 @@ fn parse_rotate_deg(
     }
     Err(StyleSyntaxError::new(
         span,
-        format!("invalid rotation `{rest}` in `{full}`"),
+        format!("invalid {kind} `{rest}` in `{full}`"),
     ))
 }
 
