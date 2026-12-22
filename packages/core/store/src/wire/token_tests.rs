@@ -287,7 +287,240 @@ fn nv02_sync_tokens_rejects_malformed_and_hostile_payloads() {
     let mut dead_scope = Vec::new();
     dead_scope.extend_from_slice(&NodeId::new(42, 0).raw().to_le_bytes());
     dead_scope.extend_from_slice(&1u32.to_le_bytes());
-    let dead_scope_frame =
-        build_frame(0, &[(Op::SyncTokens as u8, TOKEN_SUB_NODE_SCOPES, 1, &dead_scope)]);
-    assert_eq!(apply(&dead_scope_frame), Err(WireError::DeadNode(NodeId::new(42, 0).raw())));
+    let dead_scope_frame = build_frame(
+        0,
+        &[
+            (Op::CreateNodes as u8, 0, 1, &create_root),
+            (Op::SyncTokens as u8, TOKEN_SUB_NODE_SCOPES, 1, &dead_scope),
+        ],
+    );
+    assert_eq!(
+        apply(&dead_scope_frame),
+        Err(WireError::DeadNode(NodeId::new(42, 0).raw()))
+    );
+
+    // 7. Duplicate NodeId in TOKEN_SUB_NODE_SCOPES (count <= live_count) is rejected.
+    let node_a = NodeId::new(2, 0);
+    let mut create_two = Vec::new();
+    create_two.extend_from_slice(&NodeId::ROOT.raw().to_le_bytes());
+    create_two.extend_from_slice(&node_a.raw().to_le_bytes());
+    let mut dup_scopes = Vec::new();
+    dup_scopes.extend_from_slice(&node_a.raw().to_le_bytes());
+    dup_scopes.extend_from_slice(&1u32.to_le_bytes());
+    dup_scopes.extend_from_slice(&node_a.raw().to_le_bytes());
+    dup_scopes.extend_from_slice(&2u32.to_le_bytes());
+    let dup_scope_frame = build_frame(
+        0,
+        &[
+            (Op::CreateNodes as u8, 0, 2, &create_two),
+            (Op::SyncTokens as u8, TOKEN_SUB_NODE_SCOPES, 2, &dup_scopes),
+        ],
+    );
+    assert_eq!(apply(&dup_scope_frame), Err(WireError::InvalidTokens));
+
+    // 8. TOKEN_SUB_NODE_SCOPES count exceeding live_count() is rejected immediately.
+    let mut over_live_scopes = Vec::new();
+    for _ in 0..3 {
+        over_live_scopes.extend_from_slice(&NodeId::ROOT.raw().to_le_bytes());
+        over_live_scopes.extend_from_slice(&1u32.to_le_bytes());
+    }
+    let over_live_frame = build_frame(
+        0,
+        &[
+            (Op::CreateNodes as u8, 0, 2, &create_two),
+            (Op::SyncTokens as u8, TOKEN_SUB_NODE_SCOPES, 3, &over_live_scopes),
+        ],
+    );
+    assert_eq!(apply(&over_live_frame), Err(WireError::InvalidTokens));
+
+    // 9. Canonical TOKEN_SUB_PALETTES header invariants:
+    //    - root (raw_id == 0) cannot have a parent
+    //    - !has_parent requires raw_parent == 0
+    //    - has_parent cannot self-reference (raw_parent == raw_id)
+    for (label, raw_id, meta, raw_parent) in [
+        ("root with has_parent", 0u32, 2u32, 0u32),
+        ("!has_parent with non-zero raw_parent", 1u32, 0u32, 5u32),
+        ("self-parent scoped palette", 3u32, 2u32, 3u32),
+    ] {
+        let mut pal = Vec::new();
+        pal.extend_from_slice(&raw_id.to_le_bytes());
+        pal.extend_from_slice(&meta.to_le_bytes());
+        pal.extend_from_slice(&raw_parent.to_le_bytes());
+        let f = build_frame(0, &[(Op::SyncTokens as u8, TOKEN_SUB_PALETTES, 1, &pal)]);
+        assert_eq!(
+            apply(&f),
+            Err(WireError::InvalidTokens),
+            "must reject {label}"
+        );
+    }
+}
+
+#[test]
+fn nv02_node_scope_replacement_tracks_added_updated_unchanged_and_removed_in_linear_time() {
+    let mut src = NodeStore::new();
+    let mut dst = NodeStore::replica();
+    let mut enc = WireEncoder::default();
+    let mut dec = WireDecoder::default();
+    let mut buf = Vec::new();
+    let mut src_c = ChangeSet::default();
+    let mut dst_c = ChangeSet::default();
+
+    let c1 = ColorRgba::rgb(10, 20, 30);
+    let c2 = ColorRgba::rgb(40, 50, 60);
+    let c3 = ColorRgba::rgb(70, 80, 90);
+    let c_root = ColorRgba::rgb(1, 2, 3);
+
+    // Frame 1: bind a -> p1, b -> p1; leave c unbound.
+    let (a, b, c, p1, p2) = {
+        let mut tx = src.tx();
+        tx.set_root_token_palette(make_palette(c_root, c_root));
+        let p1 = tx.alloc_scoped_token_palette(Some(TokenPaletteId::ROOT), Some("p1"), make_palette(c1, c1));
+        let p2 = tx.alloc_scoped_token_palette(Some(TokenPaletteId::ROOT), Some("p2"), make_palette(c2, c2));
+        let a = tx.create();
+        let b = tx.create();
+        let c = tx.create();
+        tx.set_children(NodeId::ROOT, &[a, b, c]);
+        tx.bind_node_token_palette(a, p1);
+        tx.bind_node_token_palette(b, p1);
+        tx.commit_into(&mut src_c);
+        (a, b, c, p1, p2)
+    };
+    buf.clear();
+    enc.encode(&src, &src_c, &mut buf);
+    {
+        let mut tx = dst.tx();
+        dec.apply(&mut tx, &buf).expect("frame 1");
+        tx.commit_into(&mut dst_c);
+    }
+    assert_eq!(dst.resolve_node_palette(a).unwrap().id, p1);
+    assert_eq!(dst.resolve_node_palette(b).unwrap().id, p1);
+    assert_eq!(dst.resolve_node_palette(c).unwrap().id, TokenPaletteId::ROOT);
+
+    // Frame 2: keep a -> p1 (unchanged), update b -> p2 (changed), add c -> p3 (added),
+    // and then in Frame 3 remove a (removed).
+    let p3 = {
+        let mut tx = src.tx();
+        let p3 = tx.alloc_scoped_token_palette(Some(TokenPaletteId::ROOT), Some("p3"), make_palette(c3, c3));
+        tx.bind_node_token_palette(b, p2);
+        tx.bind_node_token_palette(c, p3);
+        tx.commit_into(&mut src_c);
+        p3
+    };
+    buf.clear();
+    enc.encode(&src, &src_c, &mut buf);
+    {
+        let mut tx = dst.tx();
+        dec.apply(&mut tx, &buf).expect("frame 2");
+        tx.commit_into(&mut dst_c);
+    }
+    assert!(!dst_c.touched.contains(&a), "unchanged scope anchor a must not be marked paint-dirty");
+    assert!(dst_c.touched.contains(&b), "rebound scope anchor b must be marked paint-dirty");
+    assert!(dst_c.touched.contains(&c), "added scope anchor c must be marked paint-dirty");
+    assert_eq!(dst.resolve_node_palette(a).unwrap().id, p1);
+    assert_eq!(dst.resolve_node_palette(b).unwrap().id, p2);
+    assert_eq!(dst.resolve_node_palette(c).unwrap().id, p3);
+
+    // Frame 3: unbind a -> must mark a paint-dirty and leave b/c untouched.
+    {
+        let mut tx = src.tx();
+        tx.unbind_node_token_palette(a);
+        tx.commit_into(&mut src_c);
+    }
+    buf.clear();
+    enc.encode(&src, &src_c, &mut buf);
+    {
+        let mut tx = dst.tx();
+        dec.apply(&mut tx, &buf).expect("frame 3");
+        tx.commit_into(&mut dst_c);
+    }
+    assert!(dst_c.touched.contains(&a), "removed scope anchor a must be marked paint-dirty");
+    assert!(!dst_c.touched.contains(&b), "unchanged scope anchor b must not be marked paint-dirty");
+    assert!(!dst_c.touched.contains(&c), "unchanged scope anchor c must not be marked paint-dirty");
+    assert_eq!(dst.resolve_node_palette(a).unwrap().id, TokenPaletteId::ROOT);
+    assert_eq!(dst.resolve_node_palette(b).unwrap().id, p2);
+    assert_eq!(dst.resolve_node_palette(c).unwrap().id, p3);
+}
+
+#[test]
+fn nv02_scoped_palette_slot_reuse_survives_5000_mount_unmount_cycles() {
+    let mut src = NodeStore::new();
+    let mut dst = NodeStore::replica();
+    let mut enc = WireEncoder::default();
+    let mut dec = WireDecoder::default();
+    let mut buf = Vec::new();
+    let mut src_c = ChangeSet::default();
+    let mut dst_c = ChangeSet::default();
+
+    let anchor = {
+        let mut tx = src.tx();
+        tx.set_root_token_palette(make_palette(ColorRgba::rgb(0, 0, 0), ColorRgba::rgb(0, 0, 0)));
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut src_c);
+        n
+    };
+    buf.clear();
+    enc.encode(&src, &src_c, &mut buf);
+    {
+        let mut tx = dst.tx();
+        dec.apply(&mut tx, &buf).expect("init");
+        tx.commit_into(&mut dst_c);
+    }
+
+    let mut last_pid = TokenPaletteId::ROOT;
+    for i in 0u32..5_000 {
+        let primary = ColorRgba::rgb((i & 0xFF) as u8, ((i >> 8) & 0xFF) as u8, 200);
+        let pid = {
+            let mut tx = src.tx();
+            let pid = tx.alloc_scoped_token_palette(
+                Some(TokenPaletteId::ROOT),
+                Some("ephemeral"),
+                make_palette(primary, primary),
+            );
+            tx.bind_node_token_palette(anchor, pid);
+            tx.commit_into(&mut src_c);
+            pid
+        };
+        assert!(
+            pid.raw() <= 2,
+            "disposed scoped palette slots must be reused in place (got id={})",
+            pid.raw()
+        );
+        buf.clear();
+        enc.encode(&src, &src_c, &mut buf);
+        {
+            let mut tx = dst.tx();
+            dec.apply(&mut tx, &buf)
+                .unwrap_or_else(|e| panic!("mount cycle {i} failed: {e:?}"));
+            tx.commit_into(&mut dst_c);
+        }
+        assert_eq!(
+            SLOT_PRIMARY.resolve(&dst.resolve_node_palette(anchor).unwrap().colors),
+            Some(primary)
+        );
+
+        // Unmount before next cycle (except leave the very last one mounted to verify final state).
+        last_pid = pid;
+        if i + 1 < 5_000 {
+            {
+                let mut tx = src.tx();
+                tx.unbind_node_token_palette(anchor);
+                tx.remove_token_palette(pid);
+                tx.commit_into(&mut src_c);
+            }
+            buf.clear();
+            enc.encode(&src, &src_c, &mut buf);
+            {
+                let mut tx = dst.tx();
+                dec.apply(&mut tx, &buf)
+                    .unwrap_or_else(|e| panic!("unmount cycle {i} failed: {e:?}"));
+                tx.commit_into(&mut dst_c);
+            }
+            assert_eq!(dst.resolve_node_palette(anchor).unwrap().id, TokenPaletteId::ROOT);
+        }
+    }
+
+    assert!(src.tokens().scoped_palettes_raw().len() <= 2);
+    assert!(dst.tokens().scoped_palettes_raw().len() <= 2);
+    assert_eq!(dst.resolve_node_palette(anchor).unwrap().id, last_pid);
 }

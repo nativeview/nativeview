@@ -226,7 +226,10 @@ pub(super) fn decode_tokens(
                 if attr_len > MAX_THEME_ATTR_ID_LEN {
                     return Err(WireError::InvalidTokens);
                 }
-                if has_parent && raw_parent > MAX_WIRE_PALETTE_ID {
+                if (raw_id == 0 && (has_parent || attr_len != 0))
+                    || (!has_parent && raw_parent != 0)
+                    || (has_parent && (raw_parent > MAX_WIRE_PALETTE_ID || raw_parent == raw_id))
+                {
                     return Err(WireError::InvalidTokens);
                 }
                 let parent = has_parent.then_some(TokenPaletteId(raw_parent));
@@ -269,8 +272,11 @@ pub(super) fn decode_tokens(
             if (count as usize) > r.remaining() / 8 {
                 return Err(WireError::Truncated);
             }
-            scopes_scratch.clear();
             let n = count as usize;
+            if n > tx.store().capacity().saturating_sub(1) || n > tx.store().live_count() {
+                return Err(WireError::InvalidTokens);
+            }
+            scopes_scratch.clear();
             if scopes_scratch.capacity() < n {
                 scopes_scratch
                     .try_reserve(n)
@@ -282,10 +288,16 @@ pub(super) fn decode_tokens(
                 if !tx.store().is_live(id) {
                     return Err(WireError::DeadNode(id.raw()));
                 }
-                if pid > MAX_WIRE_PALETTE_ID {
+                if pid == 0 || pid > MAX_WIRE_PALETTE_ID {
                     return Err(WireError::InvalidTokens);
                 }
                 scopes_scratch.push((id, TokenPaletteId(pid)));
+            }
+            if scopes_scratch.len() > 1 {
+                scopes_scratch.sort_unstable_by_key(|&(id, _)| id.raw());
+                if scopes_scratch.windows(2).any(|w| w[0].0 == w[1].0) {
+                    return Err(WireError::InvalidTokens);
+                }
             }
             tx.replace_node_token_scopes_replica(scopes_scratch);
         }

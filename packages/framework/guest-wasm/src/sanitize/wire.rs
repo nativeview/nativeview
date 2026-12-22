@@ -2,11 +2,12 @@
 //! `DefineResources`, `SetStrings`, and `Op::Patch` presentation tables.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
-use nativeview_abi::Key64;
+use nativeview_abi::{Key64, NV_MASK_IMAGE_MAX_STOPS, NV_MASK_IMAGE_RADIAL_HDR_WORDS};
 use nativeview_store::wire::{Op, WireDecoder, WireError, HEADER_WORDS};
-use nativeview_store::{FlatResource, NvTable, TextRes};
-use nativeview_tables::tables::Typography;
+use nativeview_store::{FlatResource, NvTable, TextRes, ValidatedWords};
+use nativeview_tables::tables::{MaskImage, MaskImageKind, MaskImageRes, MaskImageView, Typography};
 
 use crate::error::SanitizeError;
 
@@ -17,6 +18,9 @@ use super::{
 };
 
 const TABLE_FLAG_HAS_EVENTS: u16 = 1 << 4;
+const MAX_MASK_IMAGE_WORDS: usize =
+    NV_MASK_IMAGE_RADIAL_HDR_WORDS as usize + (NV_MASK_IMAGE_MAX_STOPS as usize) * 2;
+const MASK_IMAGE_STACK_WORDS: usize = 64;
 
 impl Nv02Sanitizer {
     /// Inspects and sanitizes one `NV02` wire frame before it enters `SurfaceRuntime`.
@@ -282,6 +286,8 @@ impl Nv02Sanitizer {
                     "nv.res.font"
                 };
                 self.sanitize_uri_resource_blob(kind, ctx, blob)?
+            } else if kind == MaskImageRes::KIND {
+                self.sanitize_mask_image_blob(kind, blob)?
             } else if kind == TextRes::KIND {
                 self.sanitize_text_res_blob(id, kind, blob)?
             } else {
@@ -364,6 +370,68 @@ impl Nv02Sanitizer {
                 kind: kind.0,
                 reason: "unknown ImageSrc/font resource tag",
             }),
+        }
+    }
+
+    fn sanitize_mask_image_blob(
+        &self,
+        kind: Key64,
+        blob: &[u8],
+    ) -> Result<Option<Vec<u8>>, SanitizeError> {
+        let word_count = blob.len() / 4;
+        if word_count == 0 || word_count > MAX_MASK_IMAGE_WORDS {
+            return Err(SanitizeError::MalformedResource {
+                kind: kind.0,
+                reason: "nv.res.mask_image blob out of bounds",
+            });
+        }
+        let mut stack = [0u32; MASK_IMAGE_STACK_WORDS];
+        let mut heap = Vec::new();
+        let words: &[u32] = if word_count <= MASK_IMAGE_STACK_WORDS {
+            for (dst, chunk) in stack[..word_count].iter_mut().zip(blob.chunks_exact(4)) {
+                *dst = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            }
+            &stack[..word_count]
+        } else {
+            heap.reserve_exact(word_count);
+            for chunk in blob.chunks_exact(4) {
+                heap.push(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+            }
+            &heap
+        };
+        let validated = ValidatedWords::<MaskImageRes>::try_new(words).ok_or(
+            SanitizeError::MalformedResource {
+                kind: kind.0,
+                reason: "malformed nv.res.mask_image resource blob",
+            },
+        )?;
+        match MaskImageRes::view(validated) {
+            MaskImageView::Linear { .. }
+            | MaskImageView::Radial { .. }
+            | MaskImageView::Conic { .. } => Ok(None),
+            MaskImageView::Image { mode, uri } => match self.sanitize_uri("nv.res.mask_image", uri)? {
+                Cow::Borrowed(_) => Ok(None),
+                Cow::Owned(new_uri) => {
+                    let rebuilt = MaskImageRes(MaskImage {
+                        mode,
+                        kind: MaskImageKind::Image {
+                            uri: Arc::from(new_uri),
+                        },
+                    });
+                    let mut out_words = Vec::new();
+                    if !rebuilt.write_words(&mut out_words) {
+                        return Err(SanitizeError::MalformedResource {
+                            kind: kind.0,
+                            reason: "sanitized nv.res.mask_image URI exceeds codec bounds",
+                        });
+                    }
+                    let mut out_bytes = Vec::with_capacity(out_words.len() * 4);
+                    for w in out_words {
+                        out_bytes.extend_from_slice(&w.to_le_bytes());
+                    }
+                    Ok(Some(out_bytes))
+                }
+            },
         }
     }
 

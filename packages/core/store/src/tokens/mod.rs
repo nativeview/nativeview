@@ -191,19 +191,40 @@ impl TokenTable {
         TokenPaletteId::ROOT
     }
 
-    /// Allocates a new nested scoped palette with a sanitized `data-nv-theme` attribute ID.
+    /// Allocates a new nested scoped palette with a sanitized `data-nv-theme` attribute ID,
+    /// reusing the first disposed (`!live`) slot in place so mount/unmount churn keeps IDs bounded.
     pub(crate) fn alloc_scoped_palette(
         &mut self,
         parent: Option<TokenPaletteId>,
         attr_id: Option<&str>,
         colors: [ColorRgba; SEMANTIC_COLOR_COUNT],
     ) -> TokenPaletteId {
+        self.epoch = self.epoch.wrapping_add(1).max(1);
+        self.dirty = true;
+        if let Some((slot_idx, slot)) = self
+            .scoped_palettes
+            .iter_mut()
+            .enumerate()
+            .find(|(_, p)| !p.live)
+        {
+            let num = (slot_idx as u32).saturating_add(1);
+            let id = TokenPaletteId(num);
+            let sanitized = attr_id
+                .and_then(sanitize_theme_attr_id)
+                .unwrap_or_else(|| format!("t{num}"));
+            slot.id = id;
+            slot.parent = parent;
+            slot.epoch = self.epoch;
+            slot.colors = colors;
+            slot.attr_id = sanitized;
+            slot.live = true;
+            return id;
+        }
         let next_num = (self.scoped_palettes.len() as u32).saturating_add(1);
         let id = TokenPaletteId(next_num);
         let sanitized = attr_id
             .and_then(sanitize_theme_attr_id)
             .unwrap_or_else(|| format!("t{next_num}"));
-        self.epoch = self.epoch.wrapping_add(1).max(1);
         self.scoped_palettes.push(TokenPalette {
             id,
             parent,
@@ -212,7 +233,6 @@ impl TokenTable {
             attr_id: sanitized,
             live: true,
         });
-        self.dirty = true;
         id
     }
 
@@ -365,33 +385,28 @@ impl TokenTable {
         }
     }
 
-    /// Replaces all node -> scoped-palette bindings on a wire replica store, invoking `on_changed`
-    /// for every added, updated, or removed anchor node.
+    /// Replaces all node -> scoped-palette bindings on a wire replica store in O(M + N), invoking
+    /// `on_changed` once for every added, updated, or removed anchor node.
     pub(crate) fn replace_node_scopes_replica(
         &mut self,
         next: &[(NodeId, TokenPaletteId)],
         mut on_changed: impl FnMut(NodeId),
     ) {
-        // Touch previously bound nodes that are removed or rebound.
-        for (old_id, &old_pid) in self.node_scopes.iter() {
-            let kept_same = next
-                .iter()
-                .any(|&(nid, pid)| nid == old_id && !pid.is_root() && pid == old_pid);
-            if !kept_same {
-                on_changed(old_id);
-            }
-        }
-        // Touch newly added nodes.
-        for &(nid, pid) in next {
-            if !pid.is_root() && self.node_scopes.get(nid).copied() != Some(pid) {
-                on_changed(nid);
-            }
-        }
-        self.node_scopes.clear();
+        let prev = core::mem::take(&mut self.node_scopes);
         self.scoped_node_count = 0;
         for &(nid, pid) in next {
-            if !pid.is_root() && self.node_scopes.insert(nid, pid).is_none() {
-                self.scoped_node_count += 1;
+            if !pid.is_root() {
+                if self.node_scopes.insert(nid, pid).is_none() {
+                    self.scoped_node_count += 1;
+                }
+                if prev.get(nid).copied() != Some(pid) {
+                    on_changed(nid);
+                }
+            }
+        }
+        for (old_id, _old_pid) in prev.iter() {
+            if self.node_scopes.get(old_id).is_none() {
+                on_changed(old_id);
             }
         }
         self.scope_epoch = self.scope_epoch.wrapping_add(1).max(1);
