@@ -93,6 +93,64 @@ pub(crate) fn write_alpha(out: &mut String, a: f32) {
     let _ = &mut digits;
 }
 
+/// Writes a font-unit coordinate rounded to 1 fractional digit without trailing `.0` or `-0`.
+#[inline]
+pub(crate) fn write_font_coord(out: &mut String, v: f32) {
+    let clean = sanitize_coord(v);
+    let scaled = (f64::from(clean) * 10.0).round() as i64;
+    if scaled == 0 {
+        out.push('0');
+        return;
+    }
+    let neg = scaled < 0;
+    let abs = scaled.unsigned_abs();
+    let int_part = abs / 10;
+    let frac_part = (abs % 10) as u32;
+    if neg {
+        out.push('-');
+    }
+    let _ = write!(out, "{int_part}");
+    if frac_part != 0 {
+        out.push('.');
+        out.push((b'0' + frac_part as u8) as char);
+    }
+}
+
+/// Writes a small scale factor (e.g. `font_size / units_per_em`) with up to 7 fractional digits,
+/// trimming trailing zeros so `units_per_em = 2048` scales stay exact across wide viewports.
+#[inline]
+pub(crate) fn write_scale(out: &mut String, v: f32) {
+    let clean = sanitize_coord(v);
+    let scaled = (f64::from(clean) * 10_000_000.0).round() as i64;
+    if scaled == 0 {
+        out.push('0');
+        return;
+    }
+    let neg = scaled < 0;
+    let abs = scaled.unsigned_abs();
+    let int_part = abs / 10_000_000;
+    let mut frac = (abs % 10_000_000) as u32;
+    if neg {
+        out.push('-');
+    }
+    let _ = write!(out, "{int_part}");
+    if frac != 0 {
+        out.push('.');
+        let mut digits = [0u8; 7];
+        for d in digits.iter_mut().rev() {
+            *d = b'0' + (frac % 10) as u8;
+            frac /= 10;
+        }
+        let mut len = 7usize;
+        while len > 1 && digits[len - 1] == b'0' {
+            len -= 1;
+        }
+        for &b in &digits[..len] {
+            out.push(b as char);
+        }
+    }
+}
+
 /// Writes `#rrggbb` for `color`.
 #[inline]
 pub(crate) fn write_hex_rgb(out: &mut String, color: ColorRgba) {

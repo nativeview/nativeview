@@ -22,7 +22,6 @@ pub(crate) enum DefKind {
     /// `<mask id="mN">`
     Mask = 3,
     /// `<path id="pN">` (glyph outline)
-    #[allow(dead_code)]
     Glyph = 4,
 }
 
@@ -80,6 +79,7 @@ pub(crate) struct DefRegistry {
     scratch: String,
     entries: Vec<DefEntry>,
     buckets: FxHashMap<u64, u32>,
+    glyph_ids: FxHashMap<u64, u32>,
     raw_seen: FxHashSet<u64>,
     counts: [u32; 5],
 }
@@ -91,6 +91,7 @@ impl DefRegistry {
         self.scratch.clear();
         self.entries.clear();
         self.buckets.clear();
+        self.glyph_ids.clear();
         self.raw_seen.clear();
         self.counts = [0; 5];
     }
@@ -163,6 +164,34 @@ impl DefRegistry {
         self.buckets.insert(hash, entry_idx);
 
         DefId { kind, index: id }
+    }
+
+    /// Interns a glyph outline `<path id="pN" d="..."/>` keyed by `outline_key` (`xxh64` of
+    /// `(font_id, glyph_id, font_weight, variations)`). Emits directly into `<defs>` on first
+    /// occurrence and returns in O(1) with zero formatting on subsequent uses.
+    pub(crate) fn intern_glyph(
+        &mut self,
+        outline_key: u64,
+        write_d: impl FnOnce(&mut String),
+    ) -> DefId {
+        if let Some(&index) = self.glyph_ids.get(&outline_key) {
+            return DefId {
+                kind: DefKind::Glyph,
+                index,
+            };
+        }
+        let slot = DefKind::Glyph as usize;
+        let id = self.counts[slot];
+        self.counts[slot] = id.wrapping_add(1);
+        self.buf.push_str("<path id=\"p");
+        let _ = write!(self.buf, "{id}\" d=\"");
+        write_d(&mut self.buf);
+        self.buf.push_str("\"/>");
+        self.glyph_ids.insert(outline_key, id);
+        DefId {
+            kind: DefKind::Glyph,
+            index: id,
+        }
     }
 
     /// Emits a raw plugin `<defs>` block once per `content_key`, avoiding duplicate IDs when the

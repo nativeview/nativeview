@@ -15,8 +15,8 @@ use nativeview_tables::filter::{Filter, FilterList, FilterListRes};
 use nativeview_tables::paint::{BackgroundFill, GradientStop};
 use nativeview_tables::shape::{BoxShape, BoxShapeRes};
 use nativeview_tables::tables::{
-    BackgroundFillRes, BoxShadow, BoxShadows, CornerCurve, FlexDirection, Layout, Overflow,
-    Transform, Visual,
+    BackgroundFillRes, BoxShadow, BoxShadows, CornerCurve, Display, FlexDirection, Layout,
+    Overflow, TextAlign, TextContent, TextDecoration, Transform, Typography, Visual,
 };
 
 fn rasterize_svg_rgba(svg: &str, w: u32, h: u32) -> Vec<u8> {
@@ -324,5 +324,144 @@ fn parity_clips_opacity_transforms_box_shape_and_filters() {
         140,
         ColorRgba::rgb(18, 22, 30),
         0.025,
+    );
+}
+
+#[test]
+fn parity_text_and_rich_paragraph_matches_skia() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(360.0))
+            .height(Length::points(180.0))
+            .flex_direction(FlexDirection::Column)
+            .row_gap(Length::points(12.0))
+            .padding_left(Length::points(18.0))
+            .padding_top(Length::points(18.0));
+        tx.edit::<Visual>(NodeId::ROOT)
+            .background(Rgba::rgb(14, 16, 22));
+
+        let mut h1 = tx.spawn();
+        h1.edit::<Layout>()
+            .width(Length::points(324.0))
+            .height(Length::points(30.0));
+        h1.edit::<TextContent>().text("Pro camera capture.");
+        h1.edit::<Typography>()
+            .font_size(22.0)
+            .font_weight(700)
+            .color(Rgba::rgb(245, 247, 252));
+        let h1_id = h1.id();
+
+        let mut centered = tx.spawn();
+        centered
+            .edit::<Layout>()
+            .width(Length::points(324.0))
+            .height(Length::points(22.0));
+        centered.edit::<TextContent>().text("One Rust API · 4K 60fps");
+        centered
+            .edit::<Typography>()
+            .font_size(14.0)
+            .font_weight(500)
+            .text_align(TextAlign::Center)
+            .color(Rgba::rgb(172, 182, 200));
+        let centered_id = centered.id();
+
+        let mut para = tx.spawn();
+        para.edit::<Layout>()
+            .width(Length::points(324.0))
+            .height(Length::points(44.0));
+        para.edit::<Typography>()
+            .font_size(14.0)
+            .font_weight(400)
+            .color(Rgba::rgb(220, 226, 238));
+        let para_id = para.id();
+
+        let mut s1 = tx.spawn();
+        s1.edit::<Layout>().display(Display::Inline);
+        s1.edit::<TextContent>().text("Run ");
+        let s1_id = s1.id();
+
+        let mut s2 = tx.spawn();
+        s2.edit::<Layout>().display(Display::Inline);
+        s2.edit::<TextContent>().text("camera.capture()");
+        s2.edit::<Visual>()
+            .background(Rgba::new(255, 255, 255, 28));
+        s2.edit::<Typography>()
+            .font_family("ui-monospace, monospace")
+            .font_weight(600)
+            .color(Rgba::rgb(251, 191, 36));
+        let s2_id = s2.id();
+
+        let mut s3 = tx.spawn();
+        s3.edit::<Layout>().display(Display::Inline);
+        s3.edit::<TextContent>().text(" directly");
+        s3.edit::<Typography>()
+            .text_decoration(TextDecoration::UNDERLINE)
+            .color(Rgba::rgb(147, 197, 253));
+        let s3_id = s3.id();
+
+        tx.set_children(para_id, &[s1_id, s2_id, s3_id]);
+        tx.set_children(NodeId::ROOT, &[h1_id, centered_id, para_id]);
+        tx.commit_into(&mut changes);
+    }
+
+    let w = 360u32;
+    let h = 180u32;
+    let clear = ColorRgba::rgb(14, 16, 22);
+    let engine = nativeview_export_fonts::bundled_export_text_engine();
+
+    let mut svg_backend = SvgBackend::with_text_engine(Arc::clone(&engine));
+    svg_backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: w as f32,
+            height: h as f32,
+            scale_factor: 1.0,
+        },
+    );
+    svg_backend.commit(&store, &changes).expect("svg commit");
+    let svg = svg_backend.export_svg_with_options(&store, SvgExportOptions::with_clear_color(clear));
+    assert!(!svg.contains("<text"), "exported SVG must not contain <text>");
+
+    let mut skia = SkiaBackend::with_text_engine(engine);
+    skia.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: w as f32,
+            height: h as f32,
+            scale_factor: 1.0,
+        },
+    );
+    skia.commit(&store, &changes).expect("skia commit");
+    let mut buf = PixelBuffer::new(w, h);
+    skia.rasterize_with_store(&store, &mut buf, clear);
+    let mut skia_rgba = Vec::with_capacity((w * h * 4) as usize);
+    for &px in buf.pixels() {
+        skia_rgba.push(((px >> 16) & 0xff) as u8);
+        skia_rgba.push(((px >> 8) & 0xff) as u8);
+        skia_rgba.push((px & 0xff) as u8);
+        skia_rgba.push(255);
+    }
+
+    let svg_rgba = rasterize_svg_rgba(&svg, w, h);
+    let cfg = GoldenDiffConfig::cross_os_perceptual()
+        .with_max_channel_delta(10)
+        .with_max_mismatch_ratio(0.02);
+    let report = diff_rgba(
+        RgbaView::tight(w, h, &skia_rgba).expect("skia view"),
+        RgbaView::tight(w, h, &svg_rgba).expect("svg view"),
+        &cfg,
+        None,
+    )
+    .expect("diff_rgba");
+    assert!(
+        report.passed,
+        "SVG vs Skia text parity failed: mismatched={} ({:.3}%), max_delta={}, max_yiq={:.3}",
+        report.mismatched_pixels,
+        report.mismatch_ratio * 100.0,
+        report.max_channel_delta_seen,
+        report.max_yiq_delta_seen
     );
 }

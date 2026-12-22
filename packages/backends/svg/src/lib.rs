@@ -1,14 +1,27 @@
-//! Standalone vector document export backend (`SvgBackend`) over [`LaidOutScene`] and
-//! [`CompositorScene`].
+//! Standalone vector document export backend (`SvgBackend`) over [`LaidOutScene`],
+//! [`CompositorScene`], and [`CosmicTextEngine`].
 //!
 //! `nativeview-backend-svg` implements [`StoreBackend`](nativeview_engine::StoreBackend) over
 //! `nativeview-layout` and `nativeview-compositor`, replays the committed scene through
 //! [`SvgReplaySink`] with content-hashed `<defs>` deduplication and reusable staging buffers, and
 //! emits a self-contained SVG document sized to the viewport in logical points.
 //!
+//! ## Text and fonts
+//!
+//! All text (`DrawText` and multi-run `DrawParagraph`) is shaped with `nativeview-text` and
+//! emitted as deduplicated `<path id="pN"/>` glyph outlines in `<defs>` instanced via `<use>`.
+//! Exported documents contain zero `<text>` elements and render identically without viewer fonts.
+//! Pass an explicit [`CosmicTextEngine`] via [`SvgBackend::with_text_engine`] to pin bundled fonts
+//! across operating systems.
+//!
+//! ## Plugins and limitations
+//!
 //! Capability modules extend export via [`SvgTableSystem`] without creating backend-to-module
 //! dependencies (for example `nativeview-svg-export` embeds `nv.svg` vector streams natively and
 //! `nativeview-canvas-svg` emits `nv.canvas` shapes as vector elements).
+//!
+//! Standalone SVG 1.1/2 omits cross-layer `backdrop-filter` sampling, projects 4x4 perspective
+//! transforms onto their 2D affine submatrix, and projects directional blur onto the X/Y axes.
 //!
 //! ## Example
 //!
@@ -17,7 +30,7 @@
 //! use nativeview_backend_svg::{SvgBackend, SvgExportOptions};
 //! use nativeview_engine::{StoreBackend, Viewport};
 //! use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-//! use nativeview_tables::tables::{CornerCurve, Layout, Visual};
+//! use nativeview_tables::tables::{CornerCurve, Layout, TextContent, Typography, Visual};
 //!
 //! let mut store = NodeStore::new();
 //! let mut changes = ChangeSet::default();
@@ -30,6 +43,11 @@
 //!         .background(Rgba::rgb(18, 22, 32))
 //!         .border_radius(20.0)
 //!         .corner_curve(CornerCurve::Continuous);
+//!     tx.edit::<TextContent>(NodeId::ROOT).text("NativeView");
+//!     tx.edit::<Typography>(NodeId::ROOT)
+//!         .font_size(18.0)
+//!         .font_weight(600)
+//!         .color(Rgba::rgb(245, 247, 252));
 //!     tx.commit_into(&mut changes);
 //! }
 //!
@@ -46,6 +64,7 @@
 //! );
 //! assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
 //! assert!(svg.ends_with("</svg>"));
+//! assert!(!svg.contains("<text"));
 //! ```
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -69,8 +88,10 @@ use nativeview_layout::{
     LaidOutScene, LeafMeasureHook, StoreLayoutEngine, TaffyStoreLayout, TextMeasurer,
 };
 use nativeview_store::{NodeStore, TableSlot};
+use nativeview_text::CosmicTextEngine;
 
 pub use nativeview_compositor::CompositorTableSystem;
+pub use nativeview_text::{GenericFamily, GlyphOutline, OutlineCommand};
 pub use paint::{SvgDocumentBuffers, SvgReplaySink};
 pub use table_system::{
     SvgMaskedSystemsIter, SvgPaintPhase, SvgPainter, SvgTableRegistry, SvgTableSystem,
@@ -112,6 +133,7 @@ pub struct SvgBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) viewport: Viewport,
     pub(crate) viewport_dirty: bool,
     pub(crate) last_dirty_kind: SceneDirtyKind,
+    pub(crate) text_engine: Arc<CosmicTextEngine>,
     pub(crate) buffers: SvgDocumentBuffers,
 }
 
@@ -122,23 +144,41 @@ impl Default for SvgBackend<TaffyStoreLayout> {
 }
 
 impl SvgBackend<TaffyStoreLayout> {
-    /// Creates a new [`SvgBackend`] backed by [`TaffyStoreLayout`].
+    /// Creates a new [`SvgBackend`] backed by [`TaffyStoreLayout`] and the shared
+    /// [`CosmicTextEngine`].
     #[must_use]
     pub fn new() -> Self {
-        Self::with_layout(TaffyStoreLayout::new())
+        Self::with_layout_and_text_engine(TaffyStoreLayout::new(), CosmicTextEngine::shared())
+    }
+
+    /// Creates a new [`SvgBackend`] backed by [`TaffyStoreLayout`] and an explicit
+    /// [`CosmicTextEngine`] (for example with bundled export fonts loaded for deterministic
+    /// cross-OS rendering).
+    #[must_use]
+    pub fn with_text_engine(text_engine: Arc<CosmicTextEngine>) -> Self {
+        Self::with_layout_and_text_engine(TaffyStoreLayout::new(), text_engine)
     }
 }
 
 impl<L: StoreLayoutEngine> SvgBackend<L> {
-    /// Creates a new [`SvgBackend`] over an explicit [`StoreLayoutEngine`].
+    /// Creates a new [`SvgBackend`] over an explicit [`StoreLayoutEngine`] using the shared
+    /// [`CosmicTextEngine`].
     #[must_use]
     pub fn with_layout(layout: L) -> Self {
+        Self::with_layout_and_text_engine(layout, CosmicTextEngine::shared())
+    }
+
+    /// Creates a new [`SvgBackend`] over an explicit [`StoreLayoutEngine`] and
+    /// [`CosmicTextEngine`].
+    #[must_use]
+    pub fn with_layout_and_text_engine(layout: L, text_engine: Arc<CosmicTextEngine>) -> Self {
         let viewport = Viewport {
             width: 800.0,
             height: 600.0,
             scale_factor: 1.0,
         };
         let mut layout_scene = LaidOutScene::new(layout);
+        layout_scene.set_text_measurer(Arc::clone(&text_engine) as Arc<dyn TextMeasurer>);
         layout_scene.set_viewport(viewport);
         Self {
             layout_scene,
@@ -152,8 +192,27 @@ impl<L: StoreLayoutEngine> SvgBackend<L> {
             viewport,
             viewport_dirty: true,
             last_dirty_kind: SceneDirtyKind::LayoutOrTree,
+            text_engine,
             buffers: SvgDocumentBuffers::new(),
         }
+    }
+
+    /// Returns the active [`CosmicTextEngine`] used for both layout measurement and vector glyph
+    /// outline shaping.
+    #[inline]
+    pub fn text_engine(&self) -> &Arc<CosmicTextEngine> {
+        &self.text_engine
+    }
+
+    /// Replaces the [`CosmicTextEngine`] used for both layout measurement and vector glyph
+    /// outline emission, invalidating cached shaped runs.
+    pub fn set_text_engine(&mut self, text_engine: Arc<CosmicTextEngine>) -> &mut Self {
+        self.layout_scene
+            .set_text_measurer(Arc::clone(&text_engine) as Arc<dyn TextMeasurer>);
+        self.text_engine = text_engine;
+        self.buffers.clear_text_cache();
+        self.viewport_dirty = true;
+        self
     }
 
     /// Replaces the text measurer used by [`LaidOutScene`] during layout.
@@ -295,7 +354,8 @@ impl<L: StoreLayoutEngine> SvgBackend<L> {
             self.viewport.scale_factor,
             store,
             &self.table_registry,
-        );
+        )
+        .with_text_engine(&self.text_engine);
         replay_scene_into(&self.compositor, &mut sink);
         self.buffers.finish_into(
             self.viewport.width,

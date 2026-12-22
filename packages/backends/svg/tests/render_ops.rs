@@ -13,8 +13,9 @@ use nativeview_tables::filter::{Filter, FilterList, FilterListRes};
 use nativeview_tables::paint::{BackgroundFill, GradientStop};
 use nativeview_tables::shape::{BoxShape, BoxShapeRes};
 use nativeview_tables::tables::{
-    BackgroundFillRes, BoxShadow, BoxShadows, CornerCurve, FadingEdgeExtents, FlexDirection,
-    Layout, Overflow, Transform, Visual,
+    BackgroundFillRes, BoxShadow, BoxShadows, CornerCurve, Display, FadingEdgeExtents,
+    FlexDirection, Layout, Overflow, TextAlign, TextContent, TextDecoration, Transform,
+    Typography, Visual,
 };
 
 fn assert_svg_valid_and_github_safe(svg: &str) {
@@ -345,5 +346,102 @@ fn deduplicates_identical_gradients_and_filters_across_tiles() {
         svg.matches("<filter").count(),
         1,
         "identical shadows across 3 same-sized tiles must deduplicate to 1: {svg}"
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn golden_vector_text_and_rich_paragraph() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(320.0))
+            .height(Length::points(120.0))
+            .flex_direction(FlexDirection::Column)
+            .row_gap(Length::points(10.0))
+            .padding_left(Length::points(16.0))
+            .padding_top(Length::points(16.0));
+        tx.edit::<Visual>(NodeId::ROOT)
+            .background(Rgba::rgb(12, 14, 20));
+
+        // Plain single-run text repeating characters to exercise `<defs><path id="pN">` dedup.
+        let mut heading = tx.spawn();
+        heading
+            .edit::<Layout>()
+            .width(Length::points(288.0))
+            .height(Length::points(28.0));
+        heading.edit::<TextContent>().text("Camera Camera");
+        heading
+            .edit::<Typography>()
+            .font_size(20.0)
+            .font_weight(700)
+            .color(Rgba::rgb(245, 247, 252));
+        let heading_id = heading.id();
+
+        // Rich multi-run paragraph with mixed weight, monospace family, highlight, and underline.
+        let mut para = tx.spawn();
+        para.edit::<Layout>()
+            .width(Length::points(288.0))
+            .height(Length::points(48.0));
+        para.edit::<Typography>()
+            .font_size(14.0)
+            .font_weight(400)
+            .text_align(TextAlign::Left)
+            .color(Rgba::rgb(200, 208, 224));
+        let para_id = para.id();
+
+        let mut span_a = tx.spawn();
+        span_a.edit::<Layout>().display(Display::Inline);
+        span_a.edit::<TextContent>().text("4K ");
+        span_a
+            .edit::<Typography>()
+            .font_weight(700)
+            .text_decoration(TextDecoration::UNDERLINE)
+            .color(Rgba::rgb(245, 158, 11));
+        let span_a_id = span_a.id();
+
+        let mut span_b = tx.spawn();
+        span_b.edit::<Layout>().display(Display::Inline);
+        span_b.edit::<TextContent>().text("nv()");
+        span_b
+            .edit::<Visual>()
+            .background(Rgba::new(255, 255, 255, 24));
+        span_b
+            .edit::<Typography>()
+            .font_family("ui-monospace, monospace")
+            .font_weight(500)
+            .color(Rgba::rgb(147, 197, 253));
+        let span_b_id = span_b.id();
+
+        tx.set_children(para_id, &[span_a_id, span_b_id]);
+        tx.set_children(NodeId::ROOT, &[heading_id, para_id]);
+        tx.commit_into(&mut changes);
+    }
+
+    let engine = nativeview_export_fonts::bundled_export_text_engine();
+    let mut backend = SvgBackend::with_text_engine(engine);
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 320.0,
+            height: 120.0,
+            scale_factor: 1.0,
+        },
+    );
+    backend.commit(&store, &changes).expect("commit");
+    let svg = backend.export_svg_with_options(
+        &store,
+        SvgExportOptions::with_clear_color(ColorRgba::rgb(12, 14, 20)),
+    );
+    check_svg_golden("vector_text_paragraph", &svg);
+
+    let glyph_defs = svg.matches("<path id=\"p").count();
+    let glyph_uses = svg.matches("<use href=\"#p").count();
+    assert!(glyph_defs >= 8, "expected interned glyph outlines, got {glyph_defs}");
+    assert!(
+        glyph_uses > glyph_defs,
+        "repeated glyphs must share one <path id> in <defs> (defs={glyph_defs}, uses={glyph_uses})"
     );
 }

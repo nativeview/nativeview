@@ -313,9 +313,8 @@
         "id": "svg",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Standalone vector SVG export backend (SvgBackend) over LaidOutScene and CompositorScene with SvgReplaySink, content-hashed xxh64 DefRegistry deduplication, SvgTableSystem plugin extension point (nativeview-svg-export and nativeview-canvas-svg leaves), CountingAlloc 0-alloc warm re-export guard, golden SVG suite, resvg vs Skia pixel-diff parity tests, and Criterion benches.",
+        "summary": "Standalone vector SVG export backend (SvgBackend) over LaidOutScene, CompositorScene, and nativeview-text (CosmicTextEngine + skrifa glyph outlines) with SvgReplaySink, content-hashed xxh64 DefRegistry deduplication (<path>/<use> glyphs, gradients, filters, clips, masks), SvgTableSystem plugin extension point (nativeview-svg-export and nativeview-canvas-svg leaves), CountingAlloc 0-alloc warm re-export guards (including rich text), golden SVG suite, resvg vs Skia pixel-diff parity tests, and Criterion benches.",
         "gaps": [
-          "Shaped vector glyph outline emission awaits integration with the shared cosmic-text engine crate.",
           "Cross-layer backdrop-filter sampling and arbitrary-angle directional blur are not supported by standalone SVG 1.1/2."
         ]
       },

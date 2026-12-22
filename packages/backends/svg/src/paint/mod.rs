@@ -19,12 +19,14 @@ use nativeview_tables::filter::FilterStages;
 use nativeview_tables::paint::GradientStop;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents};
+use nativeview_text::CosmicTextEngine;
 
 use crate::table_system::{SvgPainter, SvgTableRegistry};
 
 use self::defs::DefRegistry;
 use self::scope::{DeferredScope, ScopeStack};
 use self::shadow::{paint_box_shadow, paint_shape_shadow};
+use self::text::TextShapingCache;
 use self::writer::{write_fill_attrs, write_num};
 
 /// Reusable document staging buffers held by [`crate::SvgBackend`] for zero-allocation warm
@@ -37,6 +39,7 @@ pub struct SvgDocumentBuffers {
     pub(crate) stop_scratch: Vec<GradientStop>,
     pub(crate) path_scratch_a: String,
     pub(crate) path_scratch_b: String,
+    pub(crate) text_cache: TextShapingCache,
 }
 
 impl SvgDocumentBuffers {
@@ -46,7 +49,7 @@ impl SvgDocumentBuffers {
         Self::default()
     }
 
-    /// Clears all staged content while preserving heap capacities.
+    /// Clears all staged content while preserving heap capacities and the shaped-text cache.
     pub fn clear(&mut self) {
         self.defs.clear();
         self.body.clear();
@@ -54,6 +57,11 @@ impl SvgDocumentBuffers {
         self.stop_scratch.clear();
         self.path_scratch_a.clear();
         self.path_scratch_b.clear();
+    }
+
+    /// Clears the cached shaped runs and paragraphs held across exports.
+    pub fn clear_text_cache(&mut self) {
+        self.text_cache.clear();
     }
 
     /// Assembles the standalone `<svg ...>...</svg>` document into `out` (appending to `out`).
@@ -117,10 +125,11 @@ pub struct SvgReplaySink<'a> {
     bufs: &'a mut SvgDocumentBuffers,
     scale: f32,
     plugins: Option<PluginCtx<'a>>,
+    text_engine: Option<&'a CosmicTextEngine>,
 }
 
 impl<'a> SvgReplaySink<'a> {
-    /// Creates a replay sink writing into `bufs` without plugin dispatch.
+    /// Creates a replay sink writing into `bufs` without plugin dispatch or system text shaping.
     pub fn new(bufs: &'a mut SvgDocumentBuffers, scale: f32) -> Self {
         Self {
             bufs,
@@ -130,6 +139,7 @@ impl<'a> SvgReplaySink<'a> {
                 1.0
             },
             plugins: None,
+            text_engine: None,
         }
     }
 
@@ -148,7 +158,15 @@ impl<'a> SvgReplaySink<'a> {
                 1.0
             },
             plugins: Some((store, registry)),
+            text_engine: None,
         }
+    }
+
+    /// Attaches a [`CosmicTextEngine`] used to shape and outline `DrawText` and `DrawParagraph`.
+    #[inline]
+    pub fn with_text_engine(mut self, engine: &'a CosmicTextEngine) -> Self {
+        self.text_engine = Some(engine);
+        self
     }
 
     #[inline]
@@ -547,6 +565,8 @@ impl ReplaySink for SvgReplaySink<'_> {
                 text::paint_plain_text(
                     &mut self.bufs.defs,
                     &mut self.bufs.body,
+                    &mut self.bufs.text_cache,
+                    self.text_engine,
                     translate_rect(local_rect, wx, wy),
                     slice,
                     font_size,
@@ -568,6 +588,8 @@ impl ReplaySink for SvgReplaySink<'_> {
                     text::paint_paragraph(
                         &mut self.bufs.defs,
                         &mut self.bufs.body,
+                        &mut self.bufs.text_cache,
+                        self.text_engine,
                         translate_rect(local_rect, wx, wy),
                         para,
                     );

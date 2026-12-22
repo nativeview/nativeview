@@ -22,6 +22,7 @@ nativeview-hash = { workspace = true }
 nativeview-layout = { workspace = true, features = ["taffy"] }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
+nativeview-text = { workspace = true }
 rustc-hash = { workspace = true }
 
 [dev-dependencies]
@@ -33,6 +34,7 @@ tiny-skia = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
 nativeview-backend-skia = { workspace = true }
+nativeview-export-fonts = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
 resvg = { workspace = true }
 

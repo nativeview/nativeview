@@ -10,17 +10,30 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 
 [Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-backend-svg) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/backends/svg)
 
-Standalone vector document export backend (`SvgBackend`) over [`LaidOutScene`](https://docs.rs/nativeview-backend-svg/latest/nativeview_backend_svg/?search=LaidOutScene) and
-[`CompositorScene`](https://docs.rs/nativeview-backend-svg/latest/nativeview_backend_svg/?search=CompositorScene).
+Standalone vector document export backend (`SvgBackend`) over [`LaidOutScene`](https://docs.rs/nativeview-backend-svg/latest/nativeview_backend_svg/?search=LaidOutScene),
+[`CompositorScene`](https://docs.rs/nativeview-backend-svg/latest/nativeview_backend_svg/?search=CompositorScene), and [`CosmicTextEngine`](https://docs.rs/nativeview-backend-svg/latest/nativeview_backend_svg/?search=CosmicTextEngine).
 
 `nativeview-backend-svg` implements [`StoreBackend`](https://docs.rs/nativeview-engine/latest/nativeview_engine/?search=StoreBackend) over
 `nativeview-layout` and `nativeview-compositor`, replays the committed scene through
 [`SvgReplaySink`](https://docs.rs/nativeview-backend-svg/latest/nativeview_backend_svg/?search=SvgReplaySink) with content-hashed `<defs>` deduplication and reusable staging buffers, and
 emits a self-contained SVG document sized to the viewport in logical points.
 
+## Text and fonts
+
+All text (`DrawText` and multi-run `DrawParagraph`) is shaped with `nativeview-text` and
+emitted as deduplicated `<path id="pN"/>` glyph outlines in `<defs>` instanced via `<use>`.
+Exported documents contain zero `<text>` elements and render identically without viewer fonts.
+Pass an explicit [`CosmicTextEngine`](https://docs.rs/nativeview-backend-svg/latest/nativeview_backend_svg/?search=CosmicTextEngine) via [`SvgBackend::with_text_engine`](https://docs.rs/nativeview-backend-svg/latest/nativeview_backend_svg/?search=SvgBackend%3A%3Awith_text_engine) to pin bundled fonts
+across operating systems.
+
+## Plugins and limitations
+
 Capability modules extend export via [`SvgTableSystem`](https://docs.rs/nativeview-backend-svg/latest/nativeview_backend_svg/?search=SvgTableSystem) without creating backend-to-module
 dependencies (for example `nativeview-svg-export` embeds `nv.svg` vector streams natively and
 `nativeview-canvas-svg` emits `nv.canvas` shapes as vector elements).
+
+Standalone SVG 1.1/2 omits cross-layer `backdrop-filter` sampling, projects 4x4 perspective
+transforms onto their 2D affine submatrix, and projects directional blur onto the X/Y axes.
 
 ## Example
 
@@ -29,7 +42,7 @@ use nativeview_abi::{ColorRgba, SurfaceId};
 use nativeview_backend_svg::{SvgBackend, SvgExportOptions};
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nativeview_tables::tables::{CornerCurve, Layout, Visual};
+use nativeview_tables::tables::{CornerCurve, Layout, TextContent, Typography, Visual};
 
 let mut store = NodeStore::new();
 let mut changes = ChangeSet::default();
@@ -42,6 +55,11 @@ let mut changes = ChangeSet::default();
         .background(Rgba::rgb(18, 22, 32))
         .border_radius(20.0)
         .corner_curve(CornerCurve::Continuous);
+    tx.edit::<TextContent>(NodeId::ROOT).text("NativeView");
+    tx.edit::<Typography>(NodeId::ROOT)
+        .font_size(18.0)
+        .font_weight(600)
+        .color(Rgba::rgb(245, 247, 252));
     tx.commit_into(&mut changes);
 }
 
@@ -58,6 +76,7 @@ let svg = backend.export_svg_with_options(
 );
 assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
 assert!(svg.ends_with("</svg>"));
+assert!(!svg.contains("<text"));
 ```
 
 ## License
