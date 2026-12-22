@@ -27,7 +27,7 @@ final class NvFilterPaintTests: XCTestCase {
 
     /// An `nv.res.filter_list` payload holding only lowered stages (no typed functions).
     private func stagesPayload(_ stages: [(kind: UInt32, f: [Float])]) -> [UInt8] {
-        var words: [UInt32] = [0, UInt32(stages.count), nvFilterHeaderWords]
+        var words: [UInt32] = [0, UInt32(stages.count), nvFilterHeaderWords, 0]
         for s in stages {
             words.append(s.kind)
             for k in 0..<20 { words.append((k < s.f.count ? s.f[k] : 0).bitPattern) }

@@ -15,6 +15,7 @@
 #include <cmath>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 @interface NvLayerMaskState : NSObject {
@@ -91,15 +92,55 @@ struct MaskCGImageCacheEntry {
   std::string uri;
   bool luminance = false;
   CGImageRef image = nullptr;  // retained (nullptr caches negative lookups)
+
+  MaskCGImageCacheEntry() = default;
+  MaskCGImageCacheEntry(std::string u, bool lum, CGImageRef img) noexcept
+      : uri(std::move(u)), luminance(lum), image(img) {}
+  ~MaskCGImageCacheEntry() noexcept {
+    if (image != nullptr) CGImageRelease(image);
+  }
+  MaskCGImageCacheEntry(const MaskCGImageCacheEntry &) = delete;
+  MaskCGImageCacheEntry &operator=(const MaskCGImageCacheEntry &) = delete;
+  MaskCGImageCacheEntry(MaskCGImageCacheEntry &&o) noexcept
+      : uri(std::move(o.uri)), luminance(o.luminance), image(std::exchange(o.image, nullptr)) {}
+  MaskCGImageCacheEntry &operator=(MaskCGImageCacheEntry &&o) noexcept {
+    if (this != &o) {
+      if (image != nullptr) CGImageRelease(image);
+      uri = std::move(o.uri);
+      luminance = o.luminance;
+      image = std::exchange(o.image, nullptr);
+    }
+    return *this;
+  }
 };
 
 constexpr size_t kMaxMaskCGImageCache = 32u;
 
+bool nv_starts_with_ascii_ci(std::string_view s, std::string_view prefix) noexcept {
+  if (s.size() < prefix.size()) return false;
+  for (size_t i = 0u; i < prefix.size(); ++i) {
+    const unsigned char a = static_cast<unsigned char>(s[i]);
+    const unsigned char b = static_cast<unsigned char>(prefix[i]);
+    const unsigned char la = (a >= 'A' && a <= 'Z') ? static_cast<unsigned char>(a + ('a' - 'A')) : a;
+    const unsigned char lb = (b >= 'A' && b <= 'Z') ? static_cast<unsigned char>(b + ('a' - 'A')) : b;
+    if (la != lb) return false;
+  }
+  return true;
+}
+
+bool nv_contains_ascii_ci(std::string_view s, std::string_view needle) noexcept {
+  if (needle.empty() || s.size() < needle.size()) return false;
+  for (size_t i = 0u; i + needle.size() <= s.size(); ++i) {
+    if (nv_starts_with_ascii_ci(s.substr(i), needle)) return true;
+  }
+  return false;
+}
+
 CGImageRef nv_decode_mask_cgimage_uncached(std::string_view uri, bool luminance) {
   CGImageSourceRef src = nullptr;
-  if (uri.size() > 5u && uri.substr(0u, 5u) == "data:") {
+  if (uri.size() > 5u && nv_starts_with_ascii_ci(uri, "data:")) {
     const size_t comma = uri.find(',');
-    if (comma != std::string_view::npos && uri.substr(0u, comma).find(";base64") != std::string_view::npos) {
+    if (comma != std::string_view::npos && nv_contains_ascii_ci(uri.substr(0u, comma), ";base64")) {
       NSString *b64 = [[NSString alloc] initWithBytes:uri.data() + comma + 1u
                                                length:uri.size() - comma - 1u
                                              encoding:NSUTF8StringEncoding];
@@ -110,7 +151,7 @@ CGImageRef nv_decode_mask_cgimage_uncached(std::string_view uri, bool luminance)
         src = CGImageSourceCreateWithData((__bridge CFDataRef)data, nullptr);
       }
     }
-  } else if (uri.size() > 7u && uri.substr(0u, 7u) == "file://") {
+  } else if (uri.size() > 7u && nv_starts_with_ascii_ci(uri, "file://")) {
     NSString *s = [[NSString alloc] initWithBytes:uri.data() length:uri.size() encoding:NSUTF8StringEncoding];
     NSURL *url = s != nil ? [NSURL URLWithString:s] : nil;
     if (url != nil && url.isFileURL) {
@@ -162,10 +203,9 @@ CGImageRef nv_create_mask_cgimage(std::string_view uri, bool luminance) {
     }
   }
   if (lru.size() >= kMaxMaskCGImageCache) {
-    if (lru.back().image != nullptr) CGImageRelease(lru.back().image);
     lru.pop_back();
   }
-  lru.insert(lru.begin(), MaskCGImageCacheEntry{std::string(uri), luminance, decoded != nullptr ? CGImageRetain(decoded) : nullptr});
+  lru.emplace(lru.begin(), std::string(uri), luminance, decoded != nullptr ? CGImageRetain(decoded) : nullptr);
   return decoded;
 }
 

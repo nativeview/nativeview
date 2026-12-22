@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter/src/scene_blend_mask.dart';
 
 import 'src/support.dart';
 
@@ -223,6 +224,30 @@ void main() {
       final p2 = pixelAt(px2, 20, 10, 10);
       expect(p2.$1 > 240 && p2.$2 > 240 && p2.$3 > 240, isTrue, reason: 'decoded transparent image mask: $p2');
       painter.dispose();
+    });
+
+    test('NvMaskImageCache handles uppercase DATA: URIs and negatively caches invalid URIs', () async {
+      const upperPng =
+          'DATA:image/png;BASE64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQI12NgAAIAAAUAAeImBZsAAAAASUVORK5CYII=';
+      final cache = NvMaskImageCache();
+      var notifyCount = 0;
+      final decoded = Completer<void>();
+      cache.repaint.addListener(() {
+        notifyCount++;
+        if (!decoded.isCompleted) decoded.complete();
+      });
+
+      expect(cache.lookupOrLoad(upperPng, luminance: false), isNull);
+      await decoded.future.timeout(const Duration(seconds: 5));
+      expect(cache.lookupOrLoad(upperPng, luminance: false), isNotNull);
+      expect(notifyCount, 1);
+
+      // Invalid URI caches negatively (null) without firing repaint or retrying every frame.
+      expect(cache.lookupOrLoad('data:image/png;base64,!!!invalid!!!', luminance: false), isNull);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(cache.lookupOrLoad('data:image/png;base64,!!!invalid!!!', luminance: false), isNull);
+      expect(notifyCount, 1);
+      cache.dispose();
     });
   });
 }

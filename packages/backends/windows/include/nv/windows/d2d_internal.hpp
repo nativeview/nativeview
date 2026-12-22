@@ -535,6 +535,11 @@ inline void paint_box_outline_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, 
     ID2D1DeviceContext* dc, ID2D1Factory* factory, ID2D1SolidColorBrush* brush, D2DPaintCache& cache,
     ID2D1Image* content_image, const host::MaskImageView& m, const Rect& r, uint32_t depth,
     std::vector<Microsoft::WRL::ComPtr<ID2D1Effect>>& keep_alive);
+/// Applies post-mask `clip-path` and `opacity` to a recorded image before `mix-blend-mode` (`D2DBlendMask.cpp`).
+[[nodiscard]] Microsoft::WRL::ComPtr<ID2D1Image> apply_post_mask_clip_opacity(
+    ID2D1DeviceContext* dc, ID2D1Factory* factory, D2DPaintCache& cache, ID2D1Image* image,
+    std::span<const uint8_t> clip_path_bytes, const Rect& r, float opacity, uint32_t depth,
+    std::vector<Microsoft::WRL::ComPtr<ID2D1Effect>>& keep_alive);
 /// Composites `foreground_image` over `backdrop_list` using `CLSID_D2D1Blend` or `D2D1_COMPOSITE_MODE_PLUS` (`D2DBlendMask.cpp`).
 void draw_blended_image(ID2D1DeviceContext* dc, ID2D1Image* backdrop_list, ID2D1Image* foreground_image,
                         uint8_t blend_mode, const Rect& crop_rect);

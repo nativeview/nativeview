@@ -148,7 +148,7 @@ ui.Shader? nvBuildMaskShader(
 
 /// Wraps [paintContent] with `opacity`, `mix-blend-mode`, `transform`, `clip-path`, `mask-image`,
 /// and `filter` on a raw [Canvas] in CSS effect order (`opacity`/`blend` -> `transform` -> `clip`
-/// -> `mask` -> `filter` -> content), reusing [blendPaint], [maskSavePaint], and [maskPaint].
+/// -> `mask` -> `filter` -> content), reusing [blendPaint], [maskSavePaint], [maskPaint], and [filterPaint].
 void nvPaintCanvasEffects(
   Canvas canvas,
   Rect rect, {
@@ -162,6 +162,7 @@ void nvPaintCanvasEffects(
   required Paint blendPaint,
   required Paint maskSavePaint,
   required Paint maskPaint,
+  required Paint filterPaint,
   required void Function() paintContent,
 }) {
   final hasBlend = blendMode != NvBlendMode.normal;
@@ -175,25 +176,26 @@ void nvPaintCanvasEffects(
   }
   if (pushMatrix != null) { canvas..save()..transform(pushMatrix); saves++; }
   if (clipShapePath != null) { canvas..save()..clipPath(clipShapePath); saves++; }
-  final maskShader = maskImage == null ? null : nvBuildMaskShader(maskImage, rect, localCoords: false, imageCache: imageCache);
-  if (maskShader != null) {
-    canvas.saveLayer(rect, maskSavePaint..color = const Color(0xFFFFFFFF));
+  void paintFiltered() {
     if (filter != null) {
-      canvas.saveLayer(null, Paint()..imageFilter = filter);
+      filterPaint.imageFilter = filter;
+      canvas.saveLayer(null, filterPaint);
+      filterPaint.imageFilter = null;
       paintContent();
       canvas.restore();
     } else {
       paintContent();
     }
+  }
+  final maskShader = maskImage == null ? null : nvBuildMaskShader(maskImage, rect, localCoords: false, imageCache: imageCache);
+  if (maskShader != null) {
+    canvas.saveLayer(rect, maskSavePaint..color = const Color(0xFFFFFFFF));
+    paintFiltered();
     canvas.drawRect(rect, maskPaint..shader = maskShader);
     maskPaint.shader = null;
     canvas.restore();
-  } else if (filter != null) {
-    canvas.saveLayer(null, Paint()..imageFilter = filter);
-    paintContent();
-    canvas.restore();
   } else {
-    paintContent();
+    paintFiltered();
   }
   for (; saves > 0; saves--) { canvas.restore(); }
 }
@@ -202,10 +204,10 @@ final class _MaskImageNotifier extends ChangeNotifier {
   void notify() => notifyListeners();
 }
 
-/// Bounded asynchronous image cache for `MaskImageKind.image` (`data:` / `file://`) masks.
-/// Notifies [repaint] listeners whenever an async decode finishes so static scenes redraw.
+/// Bounded asynchronous LRU image cache for `MaskImageKind.image` (`data:` / `file://`) masks.
+/// Caches failed lookups negatively (`null`) and notifies [repaint] listeners when async decodes complete.
 final class NvMaskImageCache {
-  final Map<(String, bool), ui.Image> _ready = <(String, bool), ui.Image>{};
+  final Map<(String, bool), ui.Image?> _ready = <(String, bool), ui.Image?>{};
   final Set<(String, bool)> _inflight = <(String, bool)>{};
   final _MaskImageNotifier _repaint = _MaskImageNotifier();
   bool _disposed = false;
@@ -214,24 +216,25 @@ final class NvMaskImageCache {
 
   ui.Image? lookupOrLoad(String uri, {required bool luminance}) {
     final key = (uri, luminance);
-    final hit = _ready[key];
-    if (hit != null) return hit;
+    if (_ready.containsKey(key)) {
+      final hit = _ready.remove(key);
+      _ready[key] = hit;
+      return hit;
+    }
     if (!_inflight.add(key)) return null;
     _decodeAsync(uri, luminance).then((img) {
       _inflight.remove(key);
-      if (img != null) {
-        if (_disposed) {
-          img.dispose();
-          return;
-        }
-        if (_ready.length >= 64) {
-          final first = _ready.keys.first;
-          _ready.remove(first)?.dispose();
-        }
-        _ready[key] = img;
-        // Notify attached RenderObject / listeners so static frames repaint with the decoded mask.
-        _repaint.notify();
+      if (_disposed) {
+        img?.dispose();
+        return;
       }
+      if (_ready.length >= 64) {
+        final first = _ready.keys.first;
+        _ready.remove(first)?.dispose();
+      }
+      _ready[key] = img;
+      // Notify attached RenderObject / listeners so static frames repaint with the decoded mask.
+      if (img != null) _repaint.notify();
     });
     return null;
   }
@@ -239,12 +242,13 @@ final class NvMaskImageCache {
   Future<ui.Image?> _decodeAsync(String uri, bool luminance) async {
     try {
       Uint8List? bytes;
-      if (uri.startsWith('data:')) {
+      final lower = uri.toLowerCase();
+      if (lower.startsWith('data:')) {
         final comma = uri.indexOf(',');
-        if (comma > 0 && uri.substring(0, comma).toLowerCase().contains(';base64')) {
+        if (comma > 0 && lower.substring(0, comma).contains(';base64')) {
           bytes = base64Decode(uri.substring(comma + 1));
         }
-      } else if (uri.startsWith('file://')) {
+      } else if (lower.startsWith('file://')) {
         bytes = await File.fromUri(Uri.parse(uri)).readAsBytes();
       }
       if (bytes == null || bytes.isEmpty) return null;
@@ -275,7 +279,7 @@ final class NvMaskImageCache {
 
   void clear() {
     for (final img in _ready.values) {
-      img.dispose();
+      img?.dispose();
     }
     _ready.clear();
     _inflight.clear();

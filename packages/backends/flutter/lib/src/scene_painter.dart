@@ -44,6 +44,7 @@ final class NvScenePainter {
   final NvMaskImageCache _maskImages = NvMaskImageCache();
   final Paint _blendLayer = Paint();
   final Paint _maskLayer = Paint()..blendMode = BlendMode.dstIn;
+  final Paint _filterLayer = Paint();
 
   final bool _ownsTablePainters;
   List<NvTablePainter> _tablePainters;
@@ -440,7 +441,8 @@ final class NvScenePainter {
     nvPaintCanvasEffects(_canvas, rect,
         opacity: opacity, blendMode: blendMode, pushMatrix: pushMatrix, clipShapePath: clipShapePath,
         filter: filter, maskImage: maskImage, imageCache: _maskImages,
-        blendPaint: _blendLayer, maskSavePaint: _fill, maskPaint: _maskLayer, paintContent: paintContent);
+        blendPaint: _blendLayer, maskSavePaint: _fill, maskPaint: _maskLayer, filterPaint: _filterLayer,
+        paintContent: paintContent);
     if (hasBlend && savedPc != null) { _paintingContext = savedPc; _rawCanvas = savedRaw; }
   }
 

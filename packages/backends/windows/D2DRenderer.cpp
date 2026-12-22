@@ -41,22 +41,10 @@ struct Layer {
 
 /// What `enter` pushed, handed back to `leave` (the walk keeps it on its own stack).
 struct Pushed {
-  Layer group;       // opacity
-  Layer clip_path;   // CSS clip-path
-  Layer mask_layer;  // fast-path Linear/Radial `Visual::mask_image` opacity brush
-  Layer clip;        // rounded/continuous overflow clip
+  Layer group, clip_path, mask_layer, clip, fade_y, fade_x;
   D2DGeometryClipGuard shape_clip;  // BoxShape overflow clip (`inner_geom`)
-  Layer fade_y;      // scroll vertical fading-edge opacity brush
-  Layer fade_x;      // scroll horizontal fading-edge opacity brush
-  bool clip_path_empty = false;  // degenerate active clip-path (fail closed)
-  bool axis_clip = false;
-  bool transformed = false;  // `enter` set the frame's `nv.transform`; `leave` restores `prev`
-  bool skip = false;         // the walk halted (backdrop replay): nothing pushed, no descent
-  bool filtering = false;    // the subtree records for `filter`, `mix_blend_mode`, or deferred `mask_image`
-  bool complex_mask = false; // recorded subtree needs effect-graph mask composition (Conic/Image or mask+filter)
-  bool blending = false;     // recorded subtree composites via `Visual::mix_blend_mode`
-  bool recording_3d = false; // the flattened 3D plane records for `CLSID_D2D13DTransform`
-  bool waiting_start = false;  // backdrop replay descending to `start_at_` without painting ancestors
+  bool clip_path_empty = false, axis_clip = false, transformed = false, skip = false;
+  bool filtering = false, complex_mask = false, blending = false, recording_3d = false, waiting_start = false;
   uint32_t prev_isolate_root = 0u;
   D2D1::Matrix3x2F prev = D2D1::Matrix3x2F::Identity();
   D2D1::Matrix3x2F world = D2D1::Matrix3x2F::Identity();
@@ -109,9 +97,12 @@ class Painter {
       if (n.id == halt_at_) halted_ = true;
       p.skip = true; return p;
     }
+    bool skip_group_fx = false;
     if (start_at_ != 0u) {
       if (n.id != start_at_) { p.waiting_start = true; return p; }
       start_at_ = 0u;
+      // Outer isolating ancestor already owns its group effects; replay only its paint & children.
+      skip_group_fx = true;
     }
     const Rect& r = f.rect;
     rt_->GetTransform(&p.prev);
@@ -128,29 +119,29 @@ class Painter {
       const D2D1::Matrix3x2F next = world * base_inv_;
       if (!(next.IsIdentity() && p.prev.IsIdentity())) { rt_->SetTransform(next); p.transformed = true; }
     }
-    const auto mask_view = (n.has_mask_image() && !r.empty()) ? host::decode_mask_image(n.mask_image_bytes) : std::nullopt;
-    const bool has_blend = n.visual.mix_blend_mode != NV_BLEND_MODE_NORMAL && host::is_valid_blend_mode(n.visual.mix_blend_mode);
+    const auto mask_view = (!skip_group_fx && n.has_mask_image() && !r.empty()) ? host::decode_mask_image(n.mask_image_bytes) : std::nullopt;
+    const bool has_blend = !skip_group_fx && n.visual.mix_blend_mode != NV_BLEND_MODE_NORMAL && host::is_valid_blend_mode(n.visual.mix_blend_mode);
+    const bool has_filter = !skip_group_fx && !n.filter.empty();
     // Defer `mask-image` to `end_filter` for Conic/Image OR whenever paired with `filter` so
     // `mask-image` wraps outside `filter` (CSS effect order: blend -> opacity -> clip -> mask -> filter).
     const bool has_deferred_mask = mask_view.has_value() &&
-        (mask_view->tag == NV_MASK_IMAGE_TAG_CONIC || mask_view->tag == NV_MASK_IMAGE_TAG_IMAGE || !n.filter.empty());
+        (mask_view->tag == NV_MASK_IMAGE_TAG_CONIC || mask_view->tag == NV_MASK_IMAGE_TAG_IMAGE || has_filter);
     p.prev_isolate_root = isolate_root_;
-    if (n.visual.isolation == NV_ISOLATION_ISOLATE || n.visual.opacity < 0.999f || has_blend ||
-        mask_view.has_value() || !n.filter.empty() || !n.backdrop_filter.empty() || n.transform.has_transform_ops()) {
+    if (!skip_group_fx && (n.visual.isolation == NV_ISOLATION_ISOLATE || n.visual.opacity < 0.999f || has_blend ||
+        mask_view.has_value() || has_filter || !n.backdrop_filter.empty() || n.transform.has_transform_ops())) {
       isolate_root_ = n.id;
     }
     const float radius = corner_radius(n, r);
     const bool has_shape = n.has_border_shape();
     const bool continuous = !has_shape && n.visual.corner_curve == NV_CORNER_CURVE_CONTINUOUS && radius > 0.0f;
     const bool own_visible = f.visible && !f.backface_culled;
-    if (!n.backdrop_filter.empty() && own_visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(f.painted(r)))) {
+    if (!skip_group_fx && !n.backdrop_filter.empty() && own_visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(f.painted(r)))) {
       paint_backdrop(n, f, world, radius, continuous);
     }
-    if (!has_blend) push_opacity_clip(n, r, p);
-    if (!n.filter.empty() || has_deferred_mask || has_blend) {
+    if (!skip_group_fx && !has_blend) push_opacity_clip(n, r, p);
+    if (has_filter || has_deferred_mask || has_blend) {
       p.world = world; p.complex_mask = has_deferred_mask; p.blending = has_blend;
       begin_filter(p, world);
-      if (has_blend) push_opacity_clip(n, r, p);
     }
     if (mask_view.has_value() && !has_deferred_mask) {
       if (auto mb = d2d_internal::build_mask_opacity_brush(rt_, *mask_view, r)) {
@@ -198,9 +189,8 @@ class Painter {
     p.shape_clip.reset(); pop_layer(p.clip);
     if (!halted_ && !f.backface_culled) paint_after_children(n, f);
     pop_layer(p.mask_layer);
-    if (p.blending) pop_opacity_clip(p);
     if (p.filtering) end_filter(n, f, p);
-    if (!p.blending) pop_opacity_clip(p);
+    pop_opacity_clip(p);
     if (p.recording_3d) {
       --depth_; rt_ = p.outer_rt; dc_ = p.outer_dc; dirty_ = p.outer_dirty; base_inv_ = p.outer_base;
       if (const Microsoft::WRL::ComPtr<ID2D1CommandList> list = cache_.end_recording(depth_)) {
@@ -292,7 +282,9 @@ class Painter {
       }
     }
     if (p.blending) {
-      const float outset = std::max(n.shadow_reach, n.filter.paint_outset());
+      cur = d2d_internal::apply_post_mask_clip_opacity(
+          dc_, factory_, cache_, cur.Get(), n.clip_path_bytes, f.rect, n.visual.opacity, depth_, keep_alive);
+      const float outset = std::max(n.shadow_reach, host::filter_paint_outset(n.filter));
       const Rect blend_box = f.rect.inflate(outset);
       Microsoft::WRL::ComPtr<ID2D1CommandList> bg_list;
       D2D1::Matrix3x2F inv = p.world;

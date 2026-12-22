@@ -79,6 +79,26 @@ namespace {
   return !out.empty();
 }
 
+[[nodiscard]] bool starts_with_ascii_ci(std::string_view s, std::string_view prefix) noexcept {
+  if (s.size() < prefix.size()) return false;
+  for (size_t i = 0u; i < prefix.size(); ++i) {
+    const unsigned char a = static_cast<unsigned char>(s[i]);
+    const unsigned char b = static_cast<unsigned char>(prefix[i]);
+    const unsigned char la = (a >= 'A' && a <= 'Z') ? static_cast<unsigned char>(a + ('a' - 'A')) : a;
+    const unsigned char lb = (b >= 'A' && b <= 'Z') ? static_cast<unsigned char>(b + ('a' - 'A')) : b;
+    if (la != lb) return false;
+  }
+  return true;
+}
+
+[[nodiscard]] bool contains_ascii_ci(std::string_view s, std::string_view needle) noexcept {
+  if (needle.empty() || s.size() < needle.size()) return false;
+  for (size_t i = 0u; i + needle.size() <= s.size(); ++i) {
+    if (starts_with_ascii_ci(s.substr(i), needle)) return true;
+  }
+  return false;
+}
+
 [[nodiscard]] ComPtr<ID2D1Bitmap> decode_wic_mask_bitmap(ID2D1DeviceContext* dc, std::string_view uri) {
   if (dc == nullptr || uri.empty()) return nullptr;
   ComPtr<IWICImagingFactory> wic;
@@ -87,9 +107,9 @@ namespace {
   }
   ComPtr<IWICBitmapDecoder> decoder;
   std::vector<uint8_t> decoded_bytes;
-  if (uri.size() > 5u && uri.substr(0u, 5u) == "data:") {
+  if (uri.size() > 5u && starts_with_ascii_ci(uri, "data:")) {
     const size_t comma = uri.find(',');
-    if (comma == std::string_view::npos || uri.substr(0u, comma).find(";base64") == std::string_view::npos) {
+    if (comma == std::string_view::npos || !contains_ascii_ci(uri.substr(0u, comma), ";base64")) {
       return nullptr;
     }
     if (!decode_base64(uri.substr(comma + 1u), decoded_bytes)) return nullptr;
@@ -101,7 +121,7 @@ namespace {
     if (FAILED(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &decoder))) {
       return nullptr;
     }
-  } else if (uri.size() > 7u && uri.substr(0u, 7u) == "file://") {
+  } else if (uri.size() > 7u && starts_with_ascii_ci(uri, "file://")) {
     std::string_view path = uri.substr(7u);
     // RFC 8089 Windows drive URI (`file:///C:/dir/mask.png`) carries a leading `/` before `<drive>:`.
     if (path.size() >= 3u && path[0] == '/' &&
@@ -274,9 +294,56 @@ ComPtr<ID2D1Image> apply_complex_mask_effect(ID2D1DeviceContext* dc, ID2D1Factor
   return out;
 }
 
+ComPtr<ID2D1Image> apply_post_mask_clip_opacity(ID2D1DeviceContext* dc, ID2D1Factory* factory,
+                                                D2DPaintCache& cache, ID2D1Image* image,
+                                                std::span<const uint8_t> clip_path_bytes, const Rect& r,
+                                                float opacity, uint32_t depth,
+                                                std::vector<ComPtr<ID2D1Effect>>& keep_alive) {
+  ComPtr<ID2D1Image> cur = image;
+  if (dc == nullptr || !cur) return cur;
+  if (!clip_path_bytes.empty() && !r.empty()) {
+    if (ID2D1DeviceContext* rec = cache.begin_recording(dc, depth)) {
+      if (ID2D1PathGeometry* cg = build_box_shape_geometry(factory, r, clip_path_bytes, 0.0f)) {
+        D2DGeometryClipGuard guard(rec, cg, to_d2d(r), /*take_mask=*/true);
+        if (guard.active()) {
+          rec->DrawImage(cur.Get(), nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+        }
+      }
+      if (ComPtr<ID2D1CommandList> clipped = cache.end_recording(depth)) cur = std::move(clipped);
+    }
+  }
+  if (opacity < 0.999f) {
+    ComPtr<ID2D1Effect> fx;
+    if (SUCCEEDED(dc->CreateEffect(CLSID_D2D1ColorMatrix, &fx))) {
+      const float a = std::clamp(opacity, 0.0f, 1.0f);
+      const D2D1_MATRIX_5X4_F m = D2D1::Matrix5x4F(
+          a, 0.0f, 0.0f, 0.0f,
+          0.0f, a, 0.0f, 0.0f,
+          0.0f, 0.0f, a, 0.0f,
+          0.0f, 0.0f, 0.0f, a,
+          0.0f, 0.0f, 0.0f, 0.0f);
+      (void)fx->SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX, m);
+      (void)fx->SetValue(D2D1_COLORMATRIX_PROP_ALPHA_MODE, D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED);
+      fx->SetInput(0u, cur.Get());
+      ComPtr<ID2D1Image> out;
+      fx->GetOutput(&out);
+      if (out) cur = std::move(out);
+      keep_alive.push_back(std::move(fx));
+    }
+  }
+  return cur;
+}
+
 void draw_blended_image(ID2D1DeviceContext* dc, ID2D1Image* backdrop_list, ID2D1Image* foreground_image,
                         uint8_t blend_mode, const Rect& crop_rect) {
   if (dc == nullptr || foreground_image == nullptr) return;
+  auto draw_replaced = [&](ID2D1Effect* fx) {
+    // `crop(bg)` already holds the backdrop inside `crop_rect`; drawing back with `SOURCE_COPY`
+    // clipped to `crop_rect` avoids double-compositing semi-transparent backdrop pixels where `fg` is clear.
+    dc->PushAxisAlignedClip(to_d2d(crop_rect), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    dc->DrawImage(fx, nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_COPY);
+    dc->PopAxisAlignedClip();
+  };
   if (blend_mode == NV_BLEND_MODE_PLUS_LIGHTER) {
     if (backdrop_list == nullptr) {
       dc->DrawImage(foreground_image, nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_PLUS);
@@ -295,7 +362,7 @@ void draw_blended_image(ID2D1DeviceContext* dc, ID2D1Image* backdrop_list, ID2D1
     (void)comp->SetValue(D2D1_COMPOSITE_PROP_MODE, D2D1_COMPOSITE_MODE_PLUS);
     comp->SetInputEffect(0u, crop.Get());
     comp->SetInput(1u, foreground_image);
-    dc->DrawImage(comp.Get(), nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+    draw_replaced(comp.Get());
     return;
   }
   const auto mode = to_d2d_blend_mode(blend_mode);
@@ -316,7 +383,7 @@ void draw_blended_image(ID2D1DeviceContext* dc, ID2D1Image* backdrop_list, ID2D1
   (void)blend->SetValue(D2D1_BLEND_PROP_MODE, *mode);
   blend->SetInputEffect(0u, crop.Get());
   blend->SetInput(1u, foreground_image);
-  dc->DrawImage(blend.Get(), nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+  draw_replaced(blend.Get());
 }
 
 }  // namespace nv::win::d2d_internal

@@ -181,26 +181,26 @@ void main() {
     await tester.pumpWidget(liveHost(c));
     await settle(tester, c);
 
-    // Every interaction `state_rules` resource the kitchen sink publishes resolves through
+    // Every responsive `style_rules` resource the kitchen sink publishes resolves through
     // `resources` while the scene is held, and rejects mismatched expected kinds.
-    final stateRulesKind = constId('nv.res.state_rules');
+    final styleRulesKind = ResponsiveTable.styleRulesResourceKind;
     final otherKind = constId('nv.res.other_kind');
     final payloads = c.withTree((t) {
-      final table = t.s.findTable(InteractionTable.key);
+      final table = t.s.findTable(ResponsiveTable.key);
       final sizes = <int>[];
       for (var row = 0; table != null && row < table.rowCount; row++) {
-        final id = table.resource(row, InteractionTable.stateRules);
+        final id = table.resource(row, ResponsiveTable.styleRules);
         if (id != 0) {
-          sizes.add(c.resources.payload(id, expectedKind: stateRulesKind)?.length ?? -1);
+          sizes.add(c.resources.payload(id, expectedKind: styleRulesKind)?.length ?? -1);
           expect(c.resources.payload(id, expectedKind: otherKind), isNull);
         }
       }
-      expect(c.resources.payload(0, expectedKind: stateRulesKind), isNull);
+      expect(c.resources.payload(0, expectedKind: styleRulesKind), isNull);
       return sizes;
     });
-    expect(payloads, isNotEmpty, reason: 'kitchen sink publishes state rules');
+    expect(payloads, isNotEmpty, reason: 'kitchen sink publishes style rules');
     expect(payloads.every((n) => n > 0), isTrue, reason: '$payloads');
-    expect(() => c.resources.payload(1, expectedKind: stateRulesKind), throwsStateError,
+    expect(() => c.resources.payload(1, expectedKind: styleRulesKind), throwsStateError,
         reason: 'borrowed: only inside withTree');
 
     expect(c.setProps(const {'unknown': 1}), isFalse, reason: 'unknown props change nothing');
