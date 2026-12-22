@@ -290,9 +290,9 @@ fn code_editor_component_virtualizes_100k_lines_renders_syntax_aria_and_web_ssr(
         .try_row::<Typography>(editor_node)
         .expect("editor typography");
     assert!(
-        store.text_res(typo.font_family()).contains("monospace"),
+        surface.store().text_res(typo.font_family()).contains("monospace"),
         "expected monospace font family, got {:?}",
-        store.text_res(typo.font_family())
+        surface.store().text_res(typo.font_family())
     );
 
     // Assert actual syntax token ColorRgba on "let" (keyword) vs " line_0 = 42;" (plain).

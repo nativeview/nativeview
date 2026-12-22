@@ -1,6 +1,8 @@
 //! Transactional [`RowPatchView`] application and word-level diff-clearing onto live `NodeStore`
 //! rows, with full [`SemanticColorBindings`] (`TokenTable`) parity.
 
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use nativeview_abi::table::{FieldKind, TableDesc, TableKey, MAX_TABLE_WORDS};
 use nativeview_abi::{ColorRgba, Key64};
 
@@ -12,6 +14,13 @@ use super::{writer_at, TxCore};
 
 const VISUAL_TABLE_KEY: TableKey = Key64::of("nv.visual");
 const TYPOGRAPHY_TABLE_KEY: TableKey = Key64::of("nv.typography");
+const UNINIT_WORD: u8 = u8::MAX;
+const NONE_WORD: u8 = u8::MAX - 1;
+
+static VISUAL_BG_WORD: AtomicU8 = AtomicU8::new(UNINIT_WORD);
+static VISUAL_BORDER_WORD: AtomicU8 = AtomicU8::new(UNINIT_WORD);
+static VISUAL_OUTLINE_WORD: AtomicU8 = AtomicU8::new(UNINIT_WORD);
+static TYPO_COLOR_WORD: AtomicU8 = AtomicU8::new(UNINIT_WORD);
 
 #[derive(Clone, Copy)]
 enum SemanticChannel {
@@ -26,29 +35,77 @@ fn is_semantic_binding_table(key: TableKey) -> bool {
     key == VISUAL_TABLE_KEY || key == TYPOGRAPHY_TABLE_KEY
 }
 
-/// Resolves `(table_desc, word_idx)` to the corresponding [`SemanticColorBindings`] channel
-/// without hardcoding table word offsets.
-#[inline]
-fn semantic_channel_for(desc: &TableDesc, wi: usize) -> Option<SemanticChannel> {
-    if desc.key == VISUAL_TABLE_KEY {
-        for f in desc.fields {
-            if f.word as usize == wi && f.kind == FieldKind::Color && f.bits == 32 {
-                return match f.name {
-                    "background" => Some(SemanticChannel::Background),
-                    "border_color" => Some(SemanticChannel::BorderColor),
-                    "outline_color" => Some(SemanticChannel::OutlineColor),
-                    _ => None,
-                };
-            }
-        }
-    } else if desc.key == TYPOGRAPHY_TABLE_KEY {
-        for f in desc.fields {
-            if f.word as usize == wi && f.kind == FieldKind::Color && f.bits == 32 && f.name == "color" {
-                return Some(SemanticChannel::TextColor);
+#[cold]
+fn init_visual_semantic_words(desc: &TableDesc) -> (u8, u8, u8) {
+    let (mut bg, mut border, mut outline) = (NONE_WORD, NONE_WORD, NONE_WORD);
+    for f in desc.fields {
+        if f.kind == FieldKind::Color && f.bits == 32 {
+            match f.name {
+                "background" => bg = f.word,
+                "border_color" => border = f.word,
+                "outline_color" => outline = f.word,
+                _ => {}
             }
         }
     }
-    None
+    VISUAL_BORDER_WORD.store(border, Ordering::Relaxed);
+    VISUAL_OUTLINE_WORD.store(outline, Ordering::Relaxed);
+    VISUAL_BG_WORD.store(bg, Ordering::Release);
+    (bg, border, outline)
+}
+
+#[cold]
+fn init_typo_semantic_word(desc: &TableDesc) -> u8 {
+    let mut color = NONE_WORD;
+    for f in desc.fields {
+        if f.kind == FieldKind::Color && f.bits == 32 && f.name == "color" {
+            color = f.word;
+            break;
+        }
+    }
+    TYPO_COLOR_WORD.store(color, Ordering::Release);
+    color
+}
+
+/// Resolves `(table_desc, word_idx)` to the corresponding [`SemanticColorBindings`] channel in
+/// O(1) via cached `TableDesc`-derived word indices (zero hardcoded offsets, zero string scans on
+/// hot paths).
+#[inline]
+fn semantic_channel_for(desc: &TableDesc, wi: usize) -> Option<SemanticChannel> {
+    let w = wi as u8;
+    if desc.key == VISUAL_TABLE_KEY {
+        let bg = VISUAL_BG_WORD.load(Ordering::Acquire);
+        let (bg, border, outline) = if bg != UNINIT_WORD {
+            (
+                bg,
+                VISUAL_BORDER_WORD.load(Ordering::Relaxed),
+                VISUAL_OUTLINE_WORD.load(Ordering::Relaxed),
+            )
+        } else {
+            init_visual_semantic_words(desc)
+        };
+        if w == bg {
+            Some(SemanticChannel::Background)
+        } else if w == border {
+            Some(SemanticChannel::BorderColor)
+        } else if w == outline {
+            Some(SemanticChannel::OutlineColor)
+        } else {
+            None
+        }
+    } else if desc.key == TYPOGRAPHY_TABLE_KEY {
+        let mut color = TYPO_COLOR_WORD.load(Ordering::Acquire);
+        if color == UNINIT_WORD {
+            color = init_typo_semantic_word(desc);
+        }
+        if w == color {
+            Some(SemanticChannel::TextColor)
+        } else {
+            None
+        }
+    } else {
+        None
+    }
 }
 
 #[inline]
@@ -95,6 +152,7 @@ impl TxCore<'_> {
     /// Applies `patch` onto `id` like [`Self::apply_row_patch`], falling back to `fallback_palette`
     /// when `id` has no active store-registered [`crate::TokenPalette`] (e.g. ambient theme mount
     /// without a `ScopedTheme`).
+    #[inline]
     pub fn apply_row_patch_with_palette(
         &mut self,
         id: NodeId,
@@ -124,94 +182,106 @@ impl TxCore<'_> {
         mut blocked_masks: Option<&mut dyn FnMut(TableKey, &mut [u32; MAX_TABLE_WORDS])>,
     ) {
         assert!(self.store.is_live(id), "NodeStore: write to dead node {id:?}");
+
+        // Resolve palette pointer lazily at most once across all tables (zero 184-byte copy).
+        let mut cached_pal_ptr: Option<*const [ColorRgba; SEMANTIC_COLOR_COUNT]> = None;
+        let existing_bindings = self.store.tokens.bindings(id);
+        let mut sem_bindings = existing_bindings.unwrap_or(SemanticColorBindings::EMPTY);
+        let mut sem_changed = false;
+        let mut blocked = [0u32; MAX_TABLE_WORDS];
+
         for table in patch.tables() {
-            let Some(slot) = crate::table::slot_of(table.key()) else {
+            let Some((slot, desc)) = crate::table::lookup_static(table.key()) else {
                 continue;
             };
-            let desc = crate::table::desc(slot);
             let words_len = desc.words().min(MAX_TABLE_WORDS);
             let str_mask = desc.str_words | (desc.str_words << 1);
             let res_mask = desc.resource_words;
             let inherited = desc.inherited;
 
-            let mut blocked = [0u32; MAX_TABLE_WORDS];
             let has_blocked = if let Some(ref mut cb) = blocked_masks {
+                blocked[..words_len].fill(0);
                 cb(table.key(), &mut blocked);
                 blocked[..words_len].iter().any(|&m| m != 0)
             } else {
                 false
             };
 
-            let has_sem_op = table.ops().any(WordOp::is_semantic_color);
-            let palette_colors = if has_sem_op {
-                self.store
-                    .resolve_node_palette(id)
-                    .map(|p| p.colors)
-                    .or_else(|| fallback_palette.copied())
-            } else {
-                None
-            };
-
-            let has_valid = table.ops().any(|op| {
-                let wi = op.word() as usize;
-                let bit = 1u32 << (wi & 31);
-                if wi >= words_len
-                    || (str_mask & bit) != 0
-                    || op.is_resource() != ((res_mask & bit) != 0)
-                {
-                    return false;
-                }
-                if inherited && wi == 0 {
-                    return false;
-                }
-                if has_blocked && (op.clear_mask().raw() & !blocked[wi]) == 0 {
-                    return false;
-                }
-                match op.kind() {
-                    WordOpKind::Scalar => true,
-                    WordOpKind::Resource => {
-                        if has_blocked && blocked[wi] != 0 {
-                            return false;
-                        }
-                        let rid = ResourceId(op.set_bits());
-                        rid.is_none()
-                            || desc
-                                .resource_kind(wi)
-                                .is_some_and(|k| self.store.resources.is_live_with_kind(rid, k))
+            let already_attached = self.store.has_slot(id, slot);
+            if !already_attached {
+                let has_valid = table.ops().any(|op| {
+                    let wi = op.word() as usize;
+                    let bit = 1u32 << (wi & 31);
+                    if wi >= words_len
+                        || (str_mask & bit) != 0
+                        || op.is_resource() != ((res_mask & bit) != 0)
+                    {
+                        return false;
                     }
-                    WordOpKind::SemanticColor => {
-                        if has_blocked && blocked[wi] != 0 {
-                            return false;
-                        }
-                        palette_colors.as_ref().is_some_and(|pal| {
-                            op.semantic_color_slot()
-                                .and_then(|s| s.resolve(pal))
-                                .is_some()
-                        })
+                    if inherited && wi == 0 {
+                        return false;
                     }
+                    if has_blocked && (op.clear_mask().raw() & !blocked[wi]) == 0 {
+                        return false;
+                    }
+                    match op.kind() {
+                        WordOpKind::Scalar => true,
+                        WordOpKind::Resource => {
+                            if has_blocked && blocked[wi] != 0 {
+                                return false;
+                            }
+                            let rid = ResourceId(op.set_bits());
+                            rid.is_none()
+                                || desc
+                                    .resource_kind(wi)
+                                    .is_some_and(|k| self.store.resources.is_live_with_kind(rid, k))
+                        }
+                        WordOpKind::SemanticColor => {
+                            if has_blocked && blocked[wi] != 0 {
+                                return false;
+                            }
+                            let ptr = *cached_pal_ptr.get_or_insert_with(|| {
+                                self.store
+                                    .resolve_node_palette(id)
+                                    .map(|p| &p.colors as *const _)
+                                    .or_else(|| fallback_palette.map(|p| p as *const _))
+                                    .unwrap_or(core::ptr::null())
+                            });
+                            if ptr.is_null() {
+                                return false;
+                            }
+                            // SAFETY: `ptr` points into `self.store.tokens` or `fallback_palette`
+                            // and is read-only here.
+                            let pal = unsafe { &*ptr };
+                            op.semantic_color_slot().and_then(|s| s.resolve(pal)).is_some()
+                        }
+                    }
+                });
+                if !has_valid {
+                    continue;
                 }
-            });
-            if !has_valid {
-                continue;
             }
 
-            let track_sem = is_semantic_binding_table(table.key())
-                && (has_sem_op || self.store.tokens.bindings(id).is_some());
-            let mut sem_bindings = if track_sem {
-                self.store
-                    .tokens
-                    .bindings(id)
-                    .unwrap_or(SemanticColorBindings::EMPTY)
+            let track_sem = is_semantic_binding_table(table.key());
+            let mut explicit_op: Option<WordOp> = None;
+            let mut skipped_words_mask = 0u32;
+            let mut applied_masks = [0u32; MAX_TABLE_WORDS];
+
+            // Pre-resolve palette pointer once if this table might contain semantic colors.
+            let pal_ptr: *const [ColorRgba; SEMANTIC_COLOR_COUNT] = if track_sem {
+                *cached_pal_ptr.get_or_insert_with(|| {
+                    self.store
+                        .resolve_node_palette(id)
+                        .map(|p| &p.colors as *const _)
+                        .or_else(|| fallback_palette.map(|p| p as *const _))
+                        .unwrap_or(core::ptr::null())
+                })
             } else {
-                SemanticColorBindings::EMPTY
+                core::ptr::null()
             };
-            let mut sem_changed = false;
 
             {
                 let mut w = writer_at(self.store, id.node_index(), slot);
-                let mut explicit_op: Option<WordOp> = None;
-                let mut skipped_words_mask = 0u32;
-                let mut applied_masks = [0u32; MAX_TABLE_WORDS];
                 for op in table.ops() {
                     let wi = op.word() as usize;
                     let bit = 1u32 << (wi & 31);
@@ -242,7 +312,9 @@ impl TxCore<'_> {
                                 .is_some_and(|k| w.resources.is_live_with_kind(rid, k))
                         {
                             w.put_resource_id_wire(wi, rid);
-                            applied_masks[wi] |= op.clear_mask().raw();
+                            if inherited {
+                                applied_masks[wi] = u32::MAX;
+                            }
                         } else {
                             skipped_words_mask |= bit;
                         }
@@ -251,14 +323,23 @@ impl TxCore<'_> {
                             skipped_words_mask |= bit;
                             continue;
                         }
+                        let pal = if !pal_ptr.is_null() {
+                            // SAFETY: `pal_ptr` points either to `fallback_palette` or into
+                            // `self.store.tokens`, which `writer_at` never mutates.
+                            Some(unsafe { &*pal_ptr })
+                        } else {
+                            None
+                        };
                         if let Some(sem_slot) = op.semantic_color_slot()
-                            && let Some(color) = palette_colors
-                                .as_ref()
-                                .and_then(|pal| sem_slot.resolve(pal))
+                            && let Some(resolved) = pal.and_then(|c| sem_slot.resolve(c))
                         {
-                            let rgba = crate::value::Rgba::from(color).0;
-                            w.put(wi, 0, u32::MAX, rgba);
-                            applied_masks[wi] |= u32::MAX;
+                            let bits = u32::from_le_bytes([
+                                resolved.r, resolved.g, resolved.b, resolved.a,
+                            ]);
+                            w.put(wi, 0, WordMask::ALL.raw(), bits);
+                            if inherited {
+                                applied_masks[wi] = u32::MAX;
+                            }
                             if track_sem
                                 && let Some(ch) = semantic_channel_for(desc, wi)
                                 && set_binding_channel(&mut sem_bindings, ch, sem_slot)
@@ -269,19 +350,22 @@ impl TxCore<'_> {
                             skipped_words_mask |= bit;
                         }
                     } else {
-                        let eff_clear = if has_blocked {
+                        let eff_mask = if has_blocked {
                             op.clear_mask().raw() & !blocked[wi]
                         } else {
                             op.clear_mask().raw()
                         };
-                        if eff_clear == 0 {
+                        if eff_mask == 0 {
                             skipped_words_mask |= bit;
                             continue;
                         }
-                        w.put(wi, 0, eff_clear, op.set_bits() & eff_clear);
-                        applied_masks[wi] |= eff_clear;
+                        w.put(wi, 0, eff_mask, op.set_bits() & eff_mask);
+                        if inherited {
+                            applied_masks[wi] |= eff_mask;
+                        }
                         if track_sem
-                            && eff_clear == u32::MAX
+                            && (existing_bindings.is_some() || sem_changed)
+                            && eff_mask == WordMask::ALL.raw()
                             && let Some(ch) = semantic_channel_for(desc, wi)
                             && set_binding_channel(&mut sem_bindings, ch, SemanticColorSlot::NONE)
                         {
@@ -303,16 +387,16 @@ impl TxCore<'_> {
                     }
                 }
             }
+        }
 
-            if sem_changed {
-                self.set_semantic_colors(id, sem_bindings);
-            }
+        if sem_changed {
+            self.set_semantic_colors(id, sem_bindings);
         }
     }
 
-    /// Zero-allocation word-level diff-clear: resets every word bit written by `prev` that is not
-    /// written by `next` and not masked by `blocked_masks` back to [`TableDesc::defaults`], clears
-    /// dropped inherited word-0 explicit bits, unbinds dropped semantic color channels in
+    /// Word-level diff-clear between `prev` and `next` (or full clear when `next` is `None`),
+    /// restoring exact [`TableDesc::defaults`] for every dropped bit/word, clearing dropped
+    /// inherited word-0 explicit bits, unbinding dropped semantic color channels in
     /// [`crate::TokenTable`], and detaches tables permitted by `can_detach` when completely unused.
     pub fn clear_row_patch_diff(
         &mut self,
@@ -323,47 +407,32 @@ impl TxCore<'_> {
         mut can_detach: Option<&mut dyn FnMut(TableKey) -> bool>,
     ) {
         assert!(self.store.is_live(id), "NodeStore: write to dead node {id:?}");
+        let existing_bindings = self.store.tokens.bindings(id);
+        let mut sem_bindings = existing_bindings.unwrap_or(SemanticColorBindings::EMPTY);
+        let mut sem_changed = false;
+        let mut blocked = [0u32; MAX_TABLE_WORDS];
+        let mut next_masks = [0u32; MAX_TABLE_WORDS];
+
         for prev_t in prev.tables() {
             let key = prev_t.key();
-            let Some(slot) = crate::table::slot_of(key) else {
+            let Some((slot, desc)) = crate::table::lookup_static(key) else {
                 continue;
             };
-            let desc = crate::table::desc(slot);
             let words_len = desc.words().min(MAX_TABLE_WORDS);
             let str_mask = desc.str_words | (desc.str_words << 1);
             let res_mask = desc.resource_words;
             let inherited = desc.inherited;
 
             let next_t = next.and_then(|nv| nv.table_ops(key));
-            let mut next_masks = [0u32; MAX_TABLE_WORDS];
-            if let Some(nt) = next_t {
-                for op in nt.ops() {
-                    let wi = op.word() as usize;
-                    if wi < words_len {
-                        next_masks[wi] |= op.clear_mask().raw();
-                    }
-                }
-            }
-
-            let mut blocked = [0u32; MAX_TABLE_WORDS];
             let has_blocked = if let Some(ref mut cb) = blocked_masks {
+                blocked[..words_len].fill(0);
                 cb(key, &mut blocked);
                 blocked[..words_len].iter().any(|&m| m != 0)
             } else {
                 false
             };
 
-            let track_sem =
-                is_semantic_binding_table(key) && self.store.tokens.bindings(id).is_some();
-            let mut sem_bindings = if track_sem {
-                self.store
-                    .tokens
-                    .bindings(id)
-                    .unwrap_or(SemanticColorBindings::EMPTY)
-            } else {
-                SemanticColorBindings::EMPTY
-            };
-            let mut sem_changed = false;
+            let track_sem = is_semantic_binding_table(key) && existing_bindings.is_some();
 
             // Fast path: detach the entire table when `next` drops it, no override touches it, and
             // caller permits detaching this table key.
@@ -385,9 +454,6 @@ impl TxCore<'_> {
                     }
                 }
                 self.detach_slot(id, slot);
-                if sem_changed {
-                    self.set_semantic_colors(id, sem_bindings);
-                }
                 continue;
             }
 
@@ -395,61 +461,57 @@ impl TxCore<'_> {
                 continue;
             }
 
-            let mut any_drop = false;
+            next_masks[..words_len].fill(0);
+            if let Some(nt) = next_t {
+                for op in nt.ops() {
+                    let wi = op.word() as usize;
+                    if wi < words_len {
+                        next_masks[wi] |= op.clear_mask().raw();
+                    }
+                }
+            }
+
+            let mut w = writer_at(self.store, id.node_index(), slot);
             for op in prev_t.ops() {
                 let wi = op.word() as usize;
                 let bit = 1u32 << (wi & 31);
                 if wi >= words_len || (str_mask & bit) != 0 {
                     continue;
                 }
-                if (op.clear_mask().raw() & !next_masks[wi] & !blocked[wi]) != 0 {
-                    any_drop = true;
-                    break;
+                let drop_mask = if has_blocked {
+                    op.clear_mask().raw() & !next_masks[wi] & !blocked[wi]
+                } else {
+                    op.clear_mask().raw() & !next_masks[wi]
+                };
+                if drop_mask == 0 {
+                    continue;
                 }
-            }
-            if !any_drop {
-                continue;
-            }
-
-            {
-                let mut w = writer_at(self.store, id.node_index(), slot);
-                for op in prev_t.ops() {
-                    let wi = op.word() as usize;
-                    let bit = 1u32 << (wi & 31);
-                    if wi >= words_len || (str_mask & bit) != 0 {
-                        continue;
+                if inherited && wi == 0 {
+                    let drop_explicit = op.set_bits() & drop_mask;
+                    if drop_explicit != 0 {
+                        let merged = w.words()[0] & !drop_explicit;
+                        w.put_explicit_word(merged);
                     }
-                    let drop_mask = op.clear_mask().raw() & !next_masks[wi] & !blocked[wi];
-                    if drop_mask == 0 {
-                        continue;
+                } else if (res_mask & bit) != 0 {
+                    if op.is_resource() {
+                        w.put_resource_id_wire(wi, ResourceId::NONE);
                     }
-                    if inherited && wi == 0 {
-                        let drop_explicit = op.set_bits() & drop_mask;
-                        if drop_explicit != 0 {
-                            let merged = w.words()[0] & !drop_explicit;
-                            w.put_explicit_word(merged);
-                        }
-                    } else if (res_mask & bit) != 0 {
-                        if op.is_resource() {
-                            w.put_resource_id_wire(wi, ResourceId::NONE);
-                        }
-                    } else {
-                        let def_word = desc.defaults[wi];
-                        w.put(wi, 0, drop_mask, def_word & drop_mask);
-                        if track_sem
-                            && drop_mask == u32::MAX
-                            && let Some(ch) = semantic_channel_for(desc, wi)
-                            && set_binding_channel(&mut sem_bindings, ch, SemanticColorSlot::NONE)
-                        {
-                            sem_changed = true;
-                        }
+                } else {
+                    let def_word = desc.defaults[wi];
+                    w.put(wi, 0, drop_mask, def_word & drop_mask);
+                    if track_sem
+                        && drop_mask == u32::MAX
+                        && let Some(ch) = semantic_channel_for(desc, wi)
+                        && set_binding_channel(&mut sem_bindings, ch, SemanticColorSlot::NONE)
+                    {
+                        sem_changed = true;
                     }
                 }
             }
+        }
 
-            if sem_changed {
-                self.set_semantic_colors(id, sem_bindings);
-            }
+        if sem_changed {
+            self.set_semantic_colors(id, sem_bindings);
         }
     }
 }

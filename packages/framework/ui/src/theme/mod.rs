@@ -16,6 +16,7 @@ mod preset_code;
 mod presets;
 mod scale;
 mod skin;
+pub(crate) mod style_cache;
 mod tokens;
 
 use core::fmt;
@@ -25,8 +26,6 @@ use nativeview_interop::traits::{
     use_trait, use_trait_with_source, TextScale, TraitScopeContext, UiDensity,
 };
 use nativeview_reactive::{create_effect, provide_context, try_use_context, untrack, LocalSignal};
-use nativeview_style::TypedStyle;
-use nativeview_tables::tables::Display;
 use nativeview_view::{component, AnyView, Node, OptProp, Prop, ScopedTheme, View};
 
 pub use config::{Appearance, ThemeConfig, ThemeMode};
@@ -38,6 +37,7 @@ pub use preset_code::{PresentationPresetKey, PresetCodeError, ThemePresetCode};
 pub use presets::Theme;
 pub use scale::{Accent, Polarity, Scale, Tone};
 pub use skin::{Skin, TenantBrand};
+pub use style_cache::{cached_theme_style, clear_ui_style_cache, ui_preset_key, UiStyleCache};
 pub use tokens::{
     Border, Breakpoint, CubicBezier, Elevation, FontStack, Layer, Motion, Radius, Spacing,
     SpringSpec, StateLayer, Status, Surface, Syntax, Text, TypeStyle, Typography,
@@ -95,11 +95,7 @@ pub fn use_system_appearance() -> Appearance {
 pub(crate) fn wrap_color_scheme_node(ctx: LocalSignal<Theme>, children: AnyView) -> AnyView {
     AnyView::new(
         Node::new()
-            .style(move || {
-                TypedStyle::new()
-                    .display(Display::Contents)
-                    .color_scheme(ctx.get().scheme())
-            })
+            .class(move || style_cache::color_scheme_contents_spec(ctx.get().scheme()))
             .child(children),
     )
 }

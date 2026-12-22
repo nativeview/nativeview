@@ -42,7 +42,7 @@ use crate::recipes::{ProgressRecipe, ProgressRecipeProps, ProgressSlots};
 #[cfg(feature = "date-text")]
 use crate::surface::{SurfaceStyleExt, TypedTextStyle};
 #[cfg(feature = "date-text")]
-use crate::theme::use_theme;
+use crate::theme::{cached_theme_style, ui_preset_key, use_theme};
 
 /// Bounded gauge displaying `value` within `[min, max]` as a circular ring or linear bar
 /// (`nv.gauge`).
@@ -107,7 +107,7 @@ pub fn Gauge(
             };
             merge_slot_and_class(resolved.root, slot_root.clone(), class_copy.get())
         })
-        .style(move || TypedStyle::new().merge_opt(nv_style.get().as_ref()))
+        .style_opt(nv_style)
         .with(with)
 }
 
@@ -171,7 +171,7 @@ pub fn Progress(
             };
             merge_slot_and_class(resolved.root, slot_root.clone(), class_copy.get())
         })
-        .style(move || TypedStyle::new().merge_opt(nv_style.get().as_ref()))
+        .style_opt(nv_style)
         .with(with)
 }
 
@@ -208,19 +208,21 @@ pub fn DateText(
     LeafNode::new()
         .test_id(test_id)
         .with(table_value::<DateTextValue, _>(row_prop))
-        .style(move || {
+        .class(move || {
             let theme = use_theme();
-            TypedStyle::new()
-                .min_width_px(0.0)
-                .line_height_ratio(theme.typography.body.line_height)
-                .text_style(TypedTextStyle {
-                    color: theme.text.primary,
-                    font_size: theme.typography.body.size,
-                    font_weight: 400,
-                    text_align: TextAlign::Left,
-                    opacity: 1.0,
-                })
-                .merge_opt(nv_style.get().as_ref())
+            cached_theme_style(&theme, ui_preset_key("nv.ui.date_text", 0), |theme| {
+                TypedStyle::new()
+                    .min_width_px(0.0)
+                    .line_height_ratio(theme.typography.body.line_height)
+                    .text_style(TypedTextStyle {
+                        color: theme.text.primary,
+                        font_size: theme.typography.body.size,
+                        font_weight: 400,
+                        text_align: TextAlign::Left,
+                        opacity: 1.0,
+                    })
+            })
         })
+        .style_opt(nv_style)
         .with(with)
 }

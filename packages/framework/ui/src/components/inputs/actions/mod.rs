@@ -31,7 +31,9 @@ use crate::recipes::{merge_slot_and_class, try_use_recipe_theme, BadgeRecipe, Ba
 #[cfg(feature = "button")]
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 #[cfg(feature = "button")]
-use crate::theme::use_theme;
+use crate::theme::style_cache::{display_contents_spec, display_none_spec};
+#[cfg(feature = "button")]
+use crate::theme::{cached_theme_style, ui_preset_key, use_theme};
 #[cfg(feature = "button")]
 pub use native_button::NativeButton;
 #[cfg(feature = "button")]
@@ -301,84 +303,98 @@ pub fn IconButton(
     let nv_style = nv_style.into_copy();
     let blocked = CopyProp::from_derived(move || disabled.get() || loading.get());
 
-    let btn_style = move || {
+    let btn_class = Prop::Derived(Box::new(move || {
         let theme = use_theme();
         let is_blocked = blocked.get();
         let sz = size.get();
-        let ControlColors {
-            bg,
-            border_width: bw,
-            border: bc,
-            ..
-        } = button_colors(&theme, variant.get(), false, is_blocked);
-        let base_dim = match sz {
-            ButtonSize::Sm => 28.0,
-            ButtonSize::Md => 36.0,
-            ButtonSize::Lg => 44.0,
-        };
-        let type_style = match sz {
-            ButtonSize::Sm => theme.typography.ui,
-            ButtonSize::Md => theme.typography.body,
-            ButtonSize::Lg => theme.typography.title,
-        };
-        let min_dim = theme
-            .scaled_control_px(base_dim)
-            .max(type_style.line_height_px().ceil() + theme.spacing.xs * 2.0);
+        let var = variant.get();
+        let key = ui_preset_key(
+            "nv.ui.icon_button.root",
+            (var as u64) | ((sz as u64) << 4) | ((is_blocked as u64) << 8),
+        );
+        cached_theme_style(&theme, key, |theme| {
+            let ControlColors {
+                bg,
+                border_width: bw,
+                border: bc,
+                ..
+            } = button_colors(theme, var, false, is_blocked);
+            let base_dim = match sz {
+                ButtonSize::Sm => 28.0,
+                ButtonSize::Md => 36.0,
+                ButtonSize::Lg => 44.0,
+            };
+            let type_style = match sz {
+                ButtonSize::Sm => theme.typography.ui,
+                ButtonSize::Md => theme.typography.body,
+                ButtonSize::Lg => theme.typography.title,
+            };
+            let min_dim = theme
+                .scaled_control_px(base_dim)
+                .max(type_style.line_height_px().ceil() + theme.spacing.xs * 2.0);
 
-        with_pressable_states(
-            TypedStyle::new()
-                .min_width_px(min_dim)
-                .min_height_px(min_dim)
-                .flex_shrink(0.0)
-                .padding_xy(theme.spacing.xs, theme.spacing.xs)
-                .justify_content(FlexJustify::Center)
-                .align_items(FlexAlign::Center)
-                .surface(TypedSurfaceStyle {
-                    background: bg,
-                    border_width: bw,
-                    border_color: bc,
-                    border_radius: theme.radius.md,
-                    opacity: if is_blocked { 0.5 } else { 1.0 },
-                    box_shadow: None,
-                }),
-            &theme,
-            bg,
-            is_blocked,
-        )
-        .merge_opt(nv_style.get().as_ref())
-    };
+            with_pressable_states(
+                TypedStyle::new()
+                    .min_width_px(min_dim)
+                    .min_height_px(min_dim)
+                    .flex_shrink(0.0)
+                    .padding_xy(theme.spacing.xs, theme.spacing.xs)
+                    .justify_content(FlexJustify::Center)
+                    .align_items(FlexAlign::Center)
+                    .surface(TypedSurfaceStyle {
+                        background: bg,
+                        border_width: bw,
+                        border_color: bc,
+                        border_radius: theme.radius.md,
+                        opacity: if is_blocked { 0.5 } else { 1.0 },
+                        box_shadow: None,
+                    }),
+                theme,
+                bg,
+                is_blocked,
+            )
+        })
+    }));
 
-    let make_text_style = move || {
+    let make_text_class = move || {
         let theme = use_theme();
         let sz = size.get();
-        let ControlColors { fg, .. } = button_colors(&theme, variant.get(), false, blocked.get());
-        let type_style = match sz {
-            ButtonSize::Sm => theme.typography.ui,
-            ButtonSize::Md => theme.typography.body,
-            ButtonSize::Lg => theme.typography.title,
-        };
-        TypedStyle::new()
-            .line_height_ratio(type_style.line_height)
-            .text_style(TypedTextStyle {
-                color: fg,
-                font_size: type_style.size,
-                font_weight: 600,
-                text_align: TextAlign::Center,
-                opacity: 1.0,
-            })
+        let var = variant.get();
+        let is_blocked = blocked.get();
+        let key = ui_preset_key(
+            "nv.ui.icon_button.text",
+            (var as u64) | ((sz as u64) << 4) | ((is_blocked as u64) << 8),
+        );
+        cached_theme_style(&theme, key, |theme| {
+            let ControlColors { fg, .. } = button_colors(theme, var, false, is_blocked);
+            let type_style = match sz {
+                ButtonSize::Sm => theme.typography.ui,
+                ButtonSize::Md => theme.typography.body,
+                ButtonSize::Lg => theme.typography.title,
+            };
+            TypedStyle::new()
+                .line_height_ratio(type_style.line_height)
+                .text_style(TypedTextStyle {
+                    color: fg,
+                    font_size: type_style.size,
+                    font_weight: 600,
+                    text_align: TextAlign::Center,
+                    opacity: 1.0,
+                })
+        })
     };
 
     let a11y_label = accessibility_label.into_copy();
     let icon_copy = icon.into_copy();
 
     let body: AnyView = if let Some(child) = children {
-        let loading_text = Show::new(loading, move || Text("...").style(make_text_style));
+        let loading_text = Show::new(loading, move || Text("...").class(make_text_class));
         let child_wrap = Node::new()
-            .style(move || {
+            .class(move || {
                 if loading.get() {
-                    TypedStyle::new().display(nativeview_tables::tables::Display::None)
+                    display_none_spec()
                 } else {
-                    TypedStyle::new().display(nativeview_tables::tables::Display::Contents)
+                    display_contents_spec()
                 }
             })
             .child(child);
@@ -392,13 +408,14 @@ pub fn IconButton(
                     icon_copy.get()
                 }
             })
-            .style(make_text_style),
+            .class(make_text_class),
         )
     };
 
     let mut pressable = Pressable::builder()
         .id(id)
         .test_id(test_id)
+        .class(btn_class)
         .with(with)
         .disabled(disabled)
         .loading(loading)
@@ -414,7 +431,7 @@ pub fn IconButton(
         .aria_expanded(aria_expanded)
         .aria_controls(aria_controls)
         .aria_describedby(aria_describedby)
-        .nv_style(OptProp::Derived(Box::new(move || Some(btn_style()))))
+        .nv_style(nv_style)
         .children(body);
     if let Some(cb) = on_press {
         pressable = pressable.on_press(cb);

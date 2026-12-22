@@ -171,3 +171,250 @@ fn recipe_theme_default_look_and_skin_construction_allocate_nothing() {
         "lazy RecipeTheme constructors must perform 0 heap allocations"
     );
 }
+
+#[test]
+fn cached_theme_presets_and_skin_recipes_allocate_zero_in_steady_state() {
+    use std::sync::Arc;
+
+    use nativeview_abi::ColorRgba;
+    use nativeview_style::{StyleEnv, StyleSpec, ThemeStyleCache, TypedStyle};
+    use nativeview_ui::{
+        cached_theme_style, ui_preset_key, BadgeRecipeProps, BadgeVariant, CardRecipeProps,
+        CardVariant, InputRecipeProps, RecipeTheme, TenantBrand,
+    };
+
+    let preset_id = ui_preset_key("test.alloc.preset", 1);
+    let themes = [
+        Theme::preset(Polarity::Light, Skin::Precision),
+        Theme::preset(Polarity::Dark, Skin::Precision),
+        Theme::preset(Polarity::Light, Skin::Shadcn),
+        Theme::preset(Polarity::Dark, Skin::Editorial),
+        Theme::preset(Polarity::HighContrastDark, Skin::Soft),
+        Theme::preset(Polarity::Light, Skin::Shadcn)
+            .with_tenant(TenantBrand::from_srgb(ColorRgba::rgb(0xE1, 0x1D, 0x48))),
+    ];
+
+    // Every distinct (Skin, Polarity, TenantBrand) must yield a distinct cache key and distinct Arc.
+    let mut keys = Vec::new();
+    let mut warmed = Vec::new();
+    for theme in &themes {
+        keys.push(theme.style_cache_key());
+        let spec = cached_theme_style(theme, preset_id, |t| {
+            TypedStyle::new()
+                .bg(t.surface.raised)
+                .border(1.0, t.border.default)
+                .radius(t.radius.md)
+        });
+        let StyleSpec::Packed(arc) = spec else {
+            panic!("cached_theme_style must return StyleSpec::Packed");
+        };
+        warmed.push(arc);
+    }
+    for i in 0..keys.len() {
+        for j in (i + 1)..keys.len() {
+            assert_ne!(keys[i], keys[j], "themes {i} and {j} collided on style_cache_key");
+            assert!(
+                !Arc::ptr_eq(&warmed[i], &warmed[j]),
+                "distinct themes {i} and {j} must not share a PackedStyle"
+            );
+        }
+    }
+
+    // 500 steady-state lookups across all 6 themes must allocate 0 bytes and hit identical Arcs.
+    let ((), preset_allocs) = count_allocs(|| {
+        for _ in 0..500 {
+            for (theme, expected) in themes.iter().zip(warmed.iter()) {
+                let spec = black_box(cached_theme_style(theme, preset_id, |_| {
+                    unreachable!("cache hit must not invoke builder")
+                }));
+                let StyleSpec::Packed(arc) = spec else {
+                    panic!("expected StyleSpec::Packed");
+                };
+                assert!(Arc::ptr_eq(&arc, expected));
+            }
+        }
+    });
+    assert_eq!(
+        preset_allocs, 0,
+        "steady-state cached_theme_style hits allocated {preset_allocs} times"
+    );
+
+    // Non-default skins (Shadcn, Editorial, Soft) in RecipeTheme must resolve slots AND hit
+    // ThemeStyleCache with 0 heap allocations in steady state.
+    let cache = ThemeStyleCache::new();
+    let env = StyleEnv::default();
+    let badge_props = BadgeRecipeProps {
+        variant: BadgeVariant::Accent,
+        subtle: false,
+    };
+    let card_props = CardRecipeProps {
+        variant: CardVariant::Outlined,
+    };
+    let input_props = InputRecipeProps::default();
+
+    for skin in [Skin::Shadcn, Skin::Editorial, Skin::Soft] {
+        let rt = RecipeTheme::for_skin(skin);
+        let tv = Theme::preset(Polarity::Light, skin).to_theme_values();
+
+        // Warm up once.
+        let b_warm = rt.resolve_badge(&badge_props).root.resolve_cached(&cache, &tv, &env);
+        let c_warm = rt.resolve_card(&card_props).root.resolve_cached(&cache, &tv, &env);
+        let i_warm = rt.resolve_input(&input_props).field.resolve_cached(&cache, &tv, &env);
+
+        let ((), skin_allocs) = count_allocs(|| {
+            for _ in 0..200 {
+                let b = rt.resolve_badge(&badge_props).root.resolve_cached(&cache, &tv, &env);
+                let c = rt.resolve_card(&card_props).root.resolve_cached(&cache, &tv, &env);
+                let i = rt.resolve_input(&input_props).field.resolve_cached(&cache, &tv, &env);
+                assert!(Arc::ptr_eq(&b, &b_warm));
+                assert!(Arc::ptr_eq(&c, &c_warm));
+                assert!(Arc::ptr_eq(&i, &i_warm));
+            }
+        });
+        assert_eq!(
+            skin_allocs, 0,
+            "steady-state RecipeTheme({skin:?}) resolve + ThemeStyleCache hit allocated {skin_allocs} times"
+        );
+    }
+}
+
+#[test]
+fn cached_ui_controls_update_immediately_on_skin_polarity_and_tenant_brand_switches() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use nativeview_abi::ColorRgba;
+    use nativeview_backend_headless::HeadlessBackend;
+    use nativeview_reactive::LocalSignal;
+    use nativeview_store::Rgba;
+    use nativeview_tables::tables::Visual;
+    use nativeview_tables::TestIdExt;
+    use nativeview_ui::{
+        Button, ButtonVariant, Card, CardVariant, IconButton, PresentationPolicy, Stepper,
+        TenantBrand, ThemeMode, UiProvider,
+    };
+    use nativeview_view::{Node, Text};
+
+    let skin_h: Rc<RefCell<Option<LocalSignal<Skin>>>> = Rc::new(RefCell::new(None));
+    let mode_h: Rc<RefCell<Option<LocalSignal<ThemeMode>>>> = Rc::new(RefCell::new(None));
+    let tenant_h: Rc<RefCell<Option<LocalSignal<Option<TenantBrand>>>>> =
+        Rc::new(RefCell::new(None));
+    let (sh, mh, th) = (Rc::clone(&skin_h), Rc::clone(&mode_h), Rc::clone(&tenant_h));
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let skin = LocalSignal::new(Skin::Precision);
+        let mode = LocalSignal::new(ThemeMode::Light);
+        let tenant = LocalSignal::new(None::<TenantBrand>);
+        *sh.borrow_mut() = Some(skin);
+        *mh.borrow_mut() = Some(mode);
+        *th.borrow_mut() = Some(tenant);
+
+        UiProvider::builder()
+            .skin(skin)
+            .mode(mode)
+            .tenant(tenant)
+            .presentation(PresentationPolicy::CUSTOM)
+            .children(AnyView::new(
+                Node::new()
+                    .child(
+                        Card::builder()
+                            .test_id("card")
+                            .variant(CardVariant::Outlined)
+                            .children(AnyView::new(Text("Card")))
+                            .build(),
+                    )
+                    .child(
+                        Button::builder()
+                            .test_id("btn")
+                            .variant(ButtonVariant::Primary)
+                            .children(AnyView::new(Text("Action")))
+                            .build(),
+                    )
+                    .child(
+                        IconButton::builder()
+                            .test_id("icon-btn")
+                            .accessibility_label("Star")
+                            .icon("*")
+                            .variant(ButtonVariant::Primary)
+                            .build(),
+                    )
+                    .child(Stepper::builder().test_id("stepper").value(1.0).build()),
+            ))
+            .build()
+    });
+
+    let mut headless = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut headless).unwrap();
+
+    let card_id = surface.store().find_by_test_id("card").expect("card");
+    let btn_id = surface.store().find_by_test_id("btn").expect("btn");
+    let icon_id = surface.store().find_by_test_id("icon-btn").expect("icon-btn");
+    let dec_id = surface
+        .store()
+        .find_by_test_id("stepper-decrement")
+        .expect("stepper-decrement");
+
+    let precision_light = Theme::preset(Polarity::Light, Skin::Precision);
+    assert_eq!(
+        surface.store().try_row::<Visual>(icon_id).unwrap().background(),
+        Rgba::from(precision_light.status.accent.solid)
+    );
+    assert_eq!(
+        surface.store().try_row::<Visual>(dec_id).unwrap().border_radius(),
+        precision_light.radius.sm
+    );
+
+    // 1. Switch Skin -> Soft (pill button radius + soft 8px stepper sm radius).
+    let skin_sig = skin_h.borrow().expect("skin");
+    surface.run_in_runtime(|| skin_sig.set(Skin::Soft));
+    surface.commit_to(FrameId(2), &mut headless).unwrap();
+
+    let soft_light = Theme::preset(Polarity::Light, Skin::Soft);
+    assert_eq!(
+        surface.store().try_row::<Visual>(btn_id).unwrap().border_radius(),
+        9999.0,
+        "Soft skin Button must immediately switch to rounded-full"
+    );
+    assert_eq!(
+        surface.store().try_row::<Visual>(dec_id).unwrap().border_radius(),
+        soft_light.radius.sm,
+        "Soft skin Stepper must immediately update radius from cached Theme preset"
+    );
+    assert_eq!(
+        surface.store().try_row::<Visual>(card_id).unwrap().border_radius(),
+        soft_light
+            .to_theme_values()
+            .radius(nativeview_style::SemanticRadius::Xl2),
+        "Soft skin Card must immediately update radius"
+    );
+
+    // 2. Switch Polarity -> Dark.
+    let mode_sig = mode_h.borrow().expect("mode");
+    surface.run_in_runtime(|| mode_sig.set(ThemeMode::Dark));
+    surface.commit_to(FrameId(3), &mut headless).unwrap();
+
+    let soft_dark = Theme::preset(Polarity::Dark, Skin::Soft);
+    assert_eq!(
+        surface.store().try_row::<Visual>(dec_id).unwrap().background(),
+        Rgba::from(soft_dark.surface.raised),
+        "Dark polarity must immediately update cached Stepper surface color"
+    );
+
+    // 3. Apply TenantBrand override -> IconButton & Button primary accent must switch immediately.
+    let brand = TenantBrand::from_srgb(ColorRgba::rgb(0xE1, 0x1D, 0x48));
+    let tenant_sig = tenant_h.borrow().expect("tenant");
+    surface.run_in_runtime(|| tenant_sig.set(Some(brand)));
+    surface.commit_to(FrameId(4), &mut headless).unwrap();
+
+    let branded_dark = soft_dark.with_tenant(brand);
+    assert_eq!(
+        surface.store().try_row::<Visual>(icon_id).unwrap().background(),
+        Rgba::from(branded_dark.status.accent.solid),
+        "TenantBrand must immediately invalidate cached IconButton preset"
+    );
+    assert_eq!(
+        surface.store().try_row::<Visual>(btn_id).unwrap().background(),
+        Rgba::from(branded_dark.status.accent.solid),
+        "TenantBrand must immediately update Button primary background"
+    );
+}

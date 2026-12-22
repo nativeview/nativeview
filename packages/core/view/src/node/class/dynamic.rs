@@ -107,7 +107,9 @@ pub(super) fn apply_dynamic_spec_effect(
         StyleSpec::Packed(p) => {
             apply_dynamic_packed(payload, node, Arc::clone(p), prev, prev_overrides);
         }
-        StyleSpec::Themed { .. } | StyleSpec::Semantic { .. } => {
+        StyleSpec::Themed { .. }
+        | StyleSpec::Semantic { .. }
+        | StyleSpec::DynamicKeyed(_) => {
             let next = resolve_themed_spec_packed(spec, theme_scope);
             apply_dynamic_packed(payload, node, next, prev, prev_overrides);
         }

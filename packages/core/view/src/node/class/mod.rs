@@ -302,7 +302,10 @@ fn apply_static_spec(
         StyleSpec::Owned(ts) => {
             ts.apply_initial_to_tx(tx, node, overrides);
         }
-        StyleSpec::Themed { .. } | StyleSpec::Semantic { .. } | StyleSpec::Dynamic(_) => {}
+        StyleSpec::Themed { .. }
+        | StyleSpec::Semantic { .. }
+        | StyleSpec::DynamicKeyed(_)
+        | StyleSpec::Dynamic(_) => {}
     }
 }
 
@@ -340,7 +343,9 @@ fn resolve_spec_typed(spec: &StyleSpec, theme_scope: Option<&ThemeScope>) -> Typ
                 cp.to_typed_style(Some(&theme.colors))
             }
         }
-        StyleSpec::Themed { .. } | StyleSpec::Semantic { .. } => {
+        StyleSpec::Themed { .. }
+        | StyleSpec::Semantic { .. }
+        | StyleSpec::DynamicKeyed(_) => {
             resolve_themed_spec_packed(spec, theme_scope).style().clone()
         }
         StyleSpec::Dynamic(f) => {

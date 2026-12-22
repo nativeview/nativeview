@@ -460,12 +460,13 @@ pub use recipes::{
 #[cfg(feature = "charts")]
 pub use theme::ChartPalette;
 pub use theme::{
-    apca_contrast, composite, relative_luminance, use_system_appearance, use_theme,
-    use_theme_signal, wcag_contrast, with_alpha, Accent, Appearance, Border, Breakpoint,
-    ColorHex, ChromeMaterial, CubicBezier, Elevation, FontStack, Hex, Layer, Motion, Oklch,
-    PlatformLook, Polarity, PresentationPresetKey, PresetCodeError, Radius, Scale, Skin, Spacing,
-    SpringSpec, StateLayer, Status, Surface, Syntax, TenantBrand, Text, Theme, ThemeConfig,
-    ThemeMode, ThemePresetCode, ThemeProvider, Tone, TypeStyle, Typography,
+    apca_contrast, cached_theme_style, clear_ui_style_cache, composite, relative_luminance,
+    ui_preset_key, use_system_appearance, use_theme, use_theme_signal, wcag_contrast, with_alpha,
+    Accent, Appearance, Border, Breakpoint, ChromeMaterial, ColorHex, CubicBezier, Elevation,
+    FontStack, Hex, Layer, Motion, Oklch, PlatformLook, Polarity, PresentationPresetKey,
+    PresetCodeError, Radius, Scale, Skin, Spacing, SpringSpec, StateLayer, Status, Surface,
+    Syntax, TenantBrand, Text, Theme, ThemeConfig, ThemeMode, ThemePresetCode, ThemeProvider,
+    Tone, TypeStyle, Typography, UiStyleCache,
 };
 
 pub mod prelude;
