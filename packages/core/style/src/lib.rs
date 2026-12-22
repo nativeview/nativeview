@@ -551,6 +551,17 @@ impl TypedStyle {
             Dimension::Cqh(v) => Dimension::Cqh(Self::sanitize(v)),
             Dimension::Cqi(v) => Dimension::Cqi(Self::sanitize(v)),
             Dimension::Cqb(v) => Dimension::Cqb(Self::sanitize(v)),
+            Dimension::Vw(v) => Dimension::Vw(Self::sanitize(v)),
+            Dimension::Vh(v) => Dimension::Vh(Self::sanitize(v)),
+            Dimension::Dvh(v) => Dimension::Dvh(Self::sanitize(v)),
+            Dimension::Svh(v) => Dimension::Svh(Self::sanitize(v)),
+            Dimension::Lvh(v) => Dimension::Lvh(Self::sanitize(v)),
+            Dimension::Vmin(v) => Dimension::Vmin(Self::sanitize(v)),
+            Dimension::Vmax(v) => Dimension::Vmax(Self::sanitize(v)),
+            Dimension::MinContent => Dimension::MinContent,
+            Dimension::MaxContent => Dimension::MaxContent,
+            Dimension::FitContent(v) => Dimension::FitContent(Self::sanitize(v).max(0.0)),
+            Dimension::Calc(slot) => Dimension::Calc(slot),
         }
     }
 

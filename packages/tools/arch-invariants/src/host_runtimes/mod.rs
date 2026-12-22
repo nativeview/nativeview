@@ -260,7 +260,7 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
     let unit = |l: Length| {
         let w = l.to_word();
         match w & nativeview_abi::table::NV_LENGTH_TAG_MASK {
-            nativeview_abi::table::NV_LENGTH_TAG_EXT => 2 + i64::from((w >> 2) & 0x07),
+            nativeview_abi::table::NV_LENGTH_TAG_EXT => 2 + i64::from((w >> 2) & 0x0F),
             tag => i64::from(tag),
         }
     };
@@ -272,6 +272,17 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
         ("Cqh".to_owned(), unit(Length::cqh(10.0))),
         ("Cqi".to_owned(), unit(Length::cqi(10.0))),
         ("Cqb".to_owned(), unit(Length::cqb(10.0))),
+        ("Vw".to_owned(), unit(Length::vw(10.0))),
+        ("Vh".to_owned(), unit(Length::vh(10.0))),
+        ("Dvh".to_owned(), unit(Length::dvh(10.0))),
+        ("Svh".to_owned(), unit(Length::svh(10.0))),
+        ("Lvh".to_owned(), unit(Length::lvh(10.0))),
+        ("Vmin".to_owned(), unit(Length::vmin(10.0))),
+        ("Vmax".to_owned(), unit(Length::vmax(10.0))),
+        ("MinContent".to_owned(), unit(Length::MIN_CONTENT)),
+        ("MaxContent".to_owned(), unit(Length::MAX_CONTENT)),
+        ("FitContent".to_owned(), unit(Length::FIT_CONTENT)),
+        ("Calc".to_owned(), unit(Length::calc(0))),
     ];
     check_set(
         idx,

@@ -9,17 +9,11 @@ import 'dart:typed_data';
 
 import '../generated/nv_abi_const.generated.dart'
     show
-        nvLengthExtCqb,
-        nvLengthExtCqh,
-        nvLengthExtCqi,
-        nvLengthExtCqw,
-        nvLengthExtMask,
-        nvLengthTagExt,
-        nvLengthTagMask,
-        nvLengthTagPercent,
-        nvLengthTagPoints,
-        nvRowIndexNoPage,
-        nvRowIndexPageBits,
+        nvLengthExtCalc, nvLengthExtCqb, nvLengthExtCqh, nvLengthExtCqi, nvLengthExtCqw,
+        nvLengthExtDvh, nvLengthExtFitContent, nvLengthExtLvh, nvLengthExtMask,
+        nvLengthExtMaxContent, nvLengthExtMinContent, nvLengthExtSvh, nvLengthExtVh,
+        nvLengthExtVmax, nvLengthExtVmin, nvLengthExtVw, nvLengthTagExt, nvLengthTagMask,
+        nvLengthTagPercent, nvLengthTagPoints, nvRowIndexNoPage, nvRowIndexPageBits,
         nvRowIndexPageLen;
 import '../codec/key64.dart';
 
@@ -157,13 +151,16 @@ int _signExtend(int raw, int width) {
   return raw >= sign ? raw - span : raw;
 }
 
-/// Decoded `nativeview_store::Length` (f32 bits with a 2-bit primary tag and 5-bit extended sub-tags).
-enum LengthUnit { points, percent, auto, cqw, cqh, cqi, cqb }
+/// Decoded `nativeview_store::Length` (f32 bits with a 2-bit primary tag and 6-bit extended sub-tags).
+enum LengthUnit {
+  points, percent, auto, cqw, cqh, cqi, cqb,
+  vw, vh, dvh, svh, lvh, vmin, vmax, minContent, maxContent, fitContent, calc,
+}
 
 final class LengthValue {
   const LengthValue(this.unit, this.value);
 
-  /// Every bit pattern decodes; primary tag `11` and unknown sub-tags under `10` normalize to `auto` with value 0.
+  /// Every bit pattern decodes; primary tag `11` normalizes to `auto` with value 0.
   factory LengthValue.decode(int word) {
     final tag = word & nvLengthTagMask;
     if (tag == nvLengthTagPoints) {
@@ -179,6 +176,17 @@ final class LengthValue {
         nvLengthExtCqh => LengthValue(LengthUnit.cqh, v),
         nvLengthExtCqi => LengthValue(LengthUnit.cqi, v),
         nvLengthExtCqb => LengthValue(LengthUnit.cqb, v),
+        nvLengthExtVw => LengthValue(LengthUnit.vw, v),
+        nvLengthExtVh => LengthValue(LengthUnit.vh, v),
+        nvLengthExtDvh => LengthValue(LengthUnit.dvh, v),
+        nvLengthExtSvh => LengthValue(LengthUnit.svh, v),
+        nvLengthExtLvh => LengthValue(LengthUnit.lvh, v),
+        nvLengthExtVmin => LengthValue(LengthUnit.vmin, v),
+        nvLengthExtVmax => LengthValue(LengthUnit.vmax, v),
+        nvLengthExtMinContent => const LengthValue(LengthUnit.minContent, 0),
+        nvLengthExtMaxContent => const LengthValue(LengthUnit.maxContent, 0),
+        nvLengthExtFitContent => LengthValue(LengthUnit.fitContent, v),
+        nvLengthExtCalc => const LengthValue(LengthUnit.calc, 0),
         _ => const LengthValue(LengthUnit.auto, 0),
       };
     }

@@ -25,6 +25,28 @@ pub enum Dimension {
     Cqi(f32),
     /// Percentage of the query container's block size (`1cqb` = 1%).
     Cqb(f32),
+    /// Percentage of the viewport width (`1vw` = 1%).
+    Vw(f32),
+    /// Percentage of the viewport height (`1vh` = 1%).
+    Vh(f32),
+    /// Percentage of the dynamic viewport height (`1dvh` = 1%).
+    Dvh(f32),
+    /// Percentage of the small viewport height (`1svh` = 1%).
+    Svh(f32),
+    /// Percentage of the large viewport height (`1lvh` = 1%).
+    Lvh(f32),
+    /// Percentage of `min(vw, vh)` (`1vmin` = 1%).
+    Vmin(f32),
+    /// Percentage of `max(vw, vh)` (`1vmax` = 1%).
+    Vmax(f32),
+    /// Intrinsic `min-content` sizing keyword.
+    MinContent,
+    /// Intrinsic `max-content` sizing keyword.
+    MaxContent,
+    /// Intrinsic `fit-content` (`0.0` = unconstrained, `> 0.0` = px limit).
+    FitContent(f32),
+    /// Keyed `calc()` expression slot (`u16` field/slot key into `Layout::calc_exprs`).
+    Calc(u16),
 }
 
 /// Main-axis direction of a Flexbox container (CSS `flex-direction`).

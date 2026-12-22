@@ -247,11 +247,11 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Mitigation**: `nativeview-backend-web` (`dom_move.rs`) uses `moveBefore()` when available, else re-syncs every plugin node of the moved subtree in Step 6 (`queue_connected_sync_subtree`).
   - **Residual (per HTML, Chrome-verified)**: that re-sync must call `showModal()` again, which runs "hide all popovers" and light-dismisses OPEN AUTO popovers elsewhere (manual popovers survive); apps observe it through the bridged target-only `toggle` close, exactly like a user light dismiss.
 
-### Taffy (`taffy 0.16.1`)
+### Taffy (`taffy 0.17.0`)
 
 - **`SIMPLE_FLEX_1D` mirrors one exact Taffy release**
   - **Observed**: `packages/core/layout/src/taffy_store/flex1d` re-implements `compute/flexbox.rs` for non-wrapping 1D containers with exact parity. A semver-compatible lockfile bump (0.16.0 to 0.16.1, which made a content-based cross height indefinite for item percentages and stopped treating a fit-content cross width as definite only against definite available space) silently broke the seeded differential fuzzers.
-  - **Mitigation**: the workspace pins `taffy = "=0.16.1"`; a Taffy upgrade must re-diff `compute/flexbox.rs` against the kernel and keep `flex1d/tests` (`randomized`, `adversarial`, `definiteness`) green.
+  - **Mitigation**: the workspace pins `taffy = "=0.17.0"`; a Taffy upgrade must re-diff `compute/flexbox.rs` against the kernel and keep `flex1d/tests` (`randomized`, `adversarial`, `definiteness`) green.
 
 - **`compute_leaf_layout` drops `style.aspect_ratio` under `SizingMode::ContentSize`**
   - **Observed**: When Flexbox measures a leaf item's hypothetical cross size (`compute/flexbox.rs` passes `SizingMode::ContentSize` with `known_dimensions` populated from `flex-basis`), `compute/leaf.rs` resets `aspect_ratio` to `None`, so an empty leaf with `flex-basis` + `aspect-ratio` (and `width`/`height: auto`) collapses to `0` on the cross axis.

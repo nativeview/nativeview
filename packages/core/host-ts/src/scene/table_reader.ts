@@ -6,11 +6,22 @@
  * node-index → row index. Out-of-range reads throw `RangeError`.
  */
 import {
+  NV_LENGTH_EXT_CALC,
   NV_LENGTH_EXT_CQB,
   NV_LENGTH_EXT_CQH,
   NV_LENGTH_EXT_CQI,
   NV_LENGTH_EXT_CQW,
+  NV_LENGTH_EXT_DVH,
+  NV_LENGTH_EXT_FIT_CONTENT,
+  NV_LENGTH_EXT_LVH,
   NV_LENGTH_EXT_MASK,
+  NV_LENGTH_EXT_MAX_CONTENT,
+  NV_LENGTH_EXT_MIN_CONTENT,
+  NV_LENGTH_EXT_SVH,
+  NV_LENGTH_EXT_VH,
+  NV_LENGTH_EXT_VMAX,
+  NV_LENGTH_EXT_VMIN,
+  NV_LENGTH_EXT_VW,
   NV_LENGTH_TAG_EXT,
   NV_LENGTH_TAG_MASK,
   NV_LENGTH_TAG_PERCENT,
@@ -172,7 +183,26 @@ export function extractSigned(f: FieldSpec, value: number): number {
   return f.bits >= 32 ? value | 0 : (extractBits(f, value) << (32 - f.bits)) >> (32 - f.bits);
 }
 
-export const LengthUnit = { Points: 0, Percent: 1, Auto: 2, Cqw: 3, Cqh: 4, Cqi: 5, Cqb: 6 } as const;
+export const LengthUnit = {
+  Points: 0,
+  Percent: 1,
+  Auto: 2,
+  Cqw: 3,
+  Cqh: 4,
+  Cqi: 5,
+  Cqb: 6,
+  Vw: 7,
+  Vh: 8,
+  Dvh: 9,
+  Svh: 10,
+  Lvh: 11,
+  Vmin: 12,
+  Vmax: 13,
+  MinContent: 14,
+  MaxContent: 15,
+  FitContent: 16,
+  Calc: 17,
+} as const;
 export type LengthUnit = (typeof LengthUnit)[keyof typeof LengthUnit];
 
 /** Decoded `nativeview_store::Length` (f32 bits with a 2-bit unit tag in the low mantissa bits). */
@@ -205,7 +235,7 @@ export function f64FromBits(lo: number, hi: number): number {
   return FLOAT_SCRATCH.getFloat64(0, true);
 }
 
-/** Every bit pattern decodes; primary tag `11` and unknown sub-tags under `10` normalize to `auto` with value 0. */
+/** Every bit pattern decodes; primary tag `11` normalizes to `auto` with value 0. */
 export function decodeLength(word: number): LengthValue {
   const tag = word & NV_LENGTH_TAG_MASK;
   if (tag === NV_LENGTH_TAG_POINTS) return { unit: LengthUnit.Points, value: f32FromBits(word & ~NV_LENGTH_TAG_MASK) };
@@ -217,6 +247,17 @@ export function decodeLength(word: number): LengthValue {
       case NV_LENGTH_EXT_CQH: return { unit: LengthUnit.Cqh, value };
       case NV_LENGTH_EXT_CQI: return { unit: LengthUnit.Cqi, value };
       case NV_LENGTH_EXT_CQB: return { unit: LengthUnit.Cqb, value };
+      case NV_LENGTH_EXT_VW: return { unit: LengthUnit.Vw, value };
+      case NV_LENGTH_EXT_VH: return { unit: LengthUnit.Vh, value };
+      case NV_LENGTH_EXT_DVH: return { unit: LengthUnit.Dvh, value };
+      case NV_LENGTH_EXT_SVH: return { unit: LengthUnit.Svh, value };
+      case NV_LENGTH_EXT_LVH: return { unit: LengthUnit.Lvh, value };
+      case NV_LENGTH_EXT_VMIN: return { unit: LengthUnit.Vmin, value };
+      case NV_LENGTH_EXT_VMAX: return { unit: LengthUnit.Vmax, value };
+      case NV_LENGTH_EXT_MIN_CONTENT: return { unit: LengthUnit.MinContent, value: 0 };
+      case NV_LENGTH_EXT_MAX_CONTENT: return { unit: LengthUnit.MaxContent, value: 0 };
+      case NV_LENGTH_EXT_FIT_CONTENT: return { unit: LengthUnit.FitContent, value };
+      case NV_LENGTH_EXT_CALC: return { unit: LengthUnit.Calc, value: 0 };
       default: return { unit: LengthUnit.Auto, value: 0 };
     }
   }

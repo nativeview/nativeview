@@ -73,7 +73,8 @@ typedef struct NvTableDesc {
 } NvTableDesc;
 
 /* Mirrors Rust `nativeview_store::Length`: f32 bits with a 2-bit primary tag (`00` px, `01` %, `10` ext)
- * and 5-bit sub-tags under `10` (`auto`, `cqw`, `cqh`, `cqi`, `cqb`). */
+ * and 6-bit sub-tags under `10` (`auto`, `cqw`–`cqb`, `vw`–`vmax`, `min-content`, `max-content`,
+ * `fit-content`, `calc`). */
 typedef enum NvLengthUnit {
   NV_LENGTH_POINTS = 0,
   NV_LENGTH_PERCENT = 1,
@@ -81,7 +82,18 @@ typedef enum NvLengthUnit {
   NV_LENGTH_CQW = 3,
   NV_LENGTH_CQH = 4,
   NV_LENGTH_CQI = 5,
-  NV_LENGTH_CQB = 6
+  NV_LENGTH_CQB = 6,
+  NV_LENGTH_VW = 7,
+  NV_LENGTH_VH = 8,
+  NV_LENGTH_DVH = 9,
+  NV_LENGTH_SVH = 10,
+  NV_LENGTH_LVH = 11,
+  NV_LENGTH_VMIN = 12,
+  NV_LENGTH_VMAX = 13,
+  NV_LENGTH_MIN_CONTENT = 14,
+  NV_LENGTH_MAX_CONTENT = 15,
+  NV_LENGTH_FIT_CONTENT = 16,
+  NV_LENGTH_CALC = 17
 } NvLengthUnit;
 
 /* Mirrors Rust `nativeview_store::GridLine`: 16-bit CSS Grid line placement (`Auto`, `Line`, `Span`). */
@@ -121,7 +133,7 @@ NV_INLINE int32_t nv_field_i32(uint32_t word, NvFieldSpec f) {
   return nv_bits_sign_extend(nv_field_bits(word, f), f.bits);
 }
 
-/* Primary tag `11` and unknown sub-tags under `10` normalize to `auto`, so every bit pattern is valid. */
+/* Primary tag `11` normalizes to `auto`, so every bit pattern is valid. */
 NV_INLINE NvLengthUnit nv_length_unit(uint32_t word) {
   const uint32_t tag = word & NV_LENGTH_TAG_MASK;
   if (tag == NV_LENGTH_TAG_POINTS) return NV_LENGTH_POINTS;
@@ -132,18 +144,29 @@ NV_INLINE NvLengthUnit nv_length_unit(uint32_t word) {
     case NV_LENGTH_EXT_CQH: return NV_LENGTH_CQH;
     case NV_LENGTH_EXT_CQI: return NV_LENGTH_CQI;
     case NV_LENGTH_EXT_CQB: return NV_LENGTH_CQB;
+    case NV_LENGTH_EXT_VW: return NV_LENGTH_VW;
+    case NV_LENGTH_EXT_VH: return NV_LENGTH_VH;
+    case NV_LENGTH_EXT_DVH: return NV_LENGTH_DVH;
+    case NV_LENGTH_EXT_SVH: return NV_LENGTH_SVH;
+    case NV_LENGTH_EXT_LVH: return NV_LENGTH_LVH;
+    case NV_LENGTH_EXT_VMIN: return NV_LENGTH_VMIN;
+    case NV_LENGTH_EXT_VMAX: return NV_LENGTH_VMAX;
+    case NV_LENGTH_EXT_MIN_CONTENT: return NV_LENGTH_MIN_CONTENT;
+    case NV_LENGTH_EXT_MAX_CONTENT: return NV_LENGTH_MAX_CONTENT;
+    case NV_LENGTH_EXT_FIT_CONTENT: return NV_LENGTH_FIT_CONTENT;
+    case NV_LENGTH_EXT_CALC: return NV_LENGTH_CALC;
     default: return NV_LENGTH_AUTO;
   }
 }
 
-/* Raw `f32` bits of a length's magnitude (tag/sub-tag bits cleared; `auto`/unknown decodes to 0). */
+/* Raw `f32` bits of a length's magnitude (tag/sub-tag bits cleared; `auto`/keywords/`calc` decode to 0). */
 NV_INLINE uint32_t nv_length_value_bits(uint32_t word) {
   const uint32_t tag = word & NV_LENGTH_TAG_MASK;
   if (tag == NV_LENGTH_TAG_POINTS || tag == NV_LENGTH_TAG_PERCENT) return word & ~NV_LENGTH_TAG_MASK;
   if (tag == NV_LENGTH_TAG_EXT) {
     const uint32_t ext = word & NV_LENGTH_EXT_MASK;
-    if (ext == NV_LENGTH_EXT_CQW || ext == NV_LENGTH_EXT_CQH || ext == NV_LENGTH_EXT_CQI ||
-        ext == NV_LENGTH_EXT_CQB) {
+    if (ext != NV_LENGTH_EXT_AUTO && ext != NV_LENGTH_EXT_MIN_CONTENT &&
+        ext != NV_LENGTH_EXT_MAX_CONTENT && ext != NV_LENGTH_EXT_CALC) {
       return word & ~NV_LENGTH_EXT_MASK;
     }
   }

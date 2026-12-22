@@ -90,7 +90,15 @@ fn derive_nv_abi_handles_downstream_struct_union_and_signed_enum() {
 fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     let core = core_abi_descriptor();
     assert_eq!(core.namespace, Some("NvCoreAbi"));
-    assert_eq!(core.consts.len(), 132);
+    assert_eq!(core.consts.len(), 143);
+    assert!(core
+        .consts
+        .iter()
+        .any(|c| c.name == "NV_LENGTH_EXT_MASK" && c.value == 0x3F));
+    assert!(core
+        .consts
+        .iter()
+        .any(|c| c.name == "NV_LENGTH_EXT_CALC" && c.value == 0x3E));
     assert!(core
         .consts
         .iter()

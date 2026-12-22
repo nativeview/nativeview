@@ -102,7 +102,12 @@ void runTableScene(Check c) {
   c.eq(LengthValue.decode(0x41C8000A), const LengthValue(LengthUnit.cqh, 25), 'cqh');
   c.eq(LengthValue.decode(0x4120000E), const LengthValue(LengthUnit.cqi, 10), 'cqi');
   c.eq(LengthValue.decode(0x42960012), const LengthValue(LengthUnit.cqb, 75), 'cqb');
-  c.eq(LengthValue.decode(0x42480016), const LengthValue(LengthUnit.auto, 0), 'unknown ext sub-tag');
+  c.eq(LengthValue.decode(0x42480016), const LengthValue(LengthUnit.vw, 50), 'vw');
+  c.eq(LengthValue.decode(0x42C8001E), const LengthValue(LengthUnit.dvh, 100), 'dvh');
+  c.eq(LengthValue.decode(0x00000032), const LengthValue(LengthUnit.minContent, 0), 'min-content');
+  c.eq(LengthValue.decode(0x00000036), const LengthValue(LengthUnit.maxContent, 0), 'max-content');
+  c.eq(LengthValue.decode(0x43A0003A), const LengthValue(LengthUnit.fitContent, 320), 'fit-content');
+  c.eq(LengthValue.decode(0x0003003E), const LengthValue(LengthUnit.calc, 0), 'calc');
   c.eq(LengthValue.decodeOpt(0x42480006 ^ 3), const LengthValue(LengthUnit.cqw, 50), 'opt cqw');
   const rgba = Rgba(0x80402010);
   c.that(rgba.r == 0x10 && rgba.g == 0x20 && rgba.b == 0x40 && rgba.a == 0x80, 'rgba');

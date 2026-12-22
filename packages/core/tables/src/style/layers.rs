@@ -26,6 +26,17 @@ pub const fn dim_to_length(d: Dimension) -> Length {
         Dimension::Cqh(v) => Length::cqh(v),
         Dimension::Cqi(v) => Length::cqi(v),
         Dimension::Cqb(v) => Length::cqb(v),
+        Dimension::Vw(v) => Length::vw(v),
+        Dimension::Vh(v) => Length::vh(v),
+        Dimension::Dvh(v) => Length::dvh(v),
+        Dimension::Svh(v) => Length::svh(v),
+        Dimension::Lvh(v) => Length::lvh(v),
+        Dimension::Vmin(v) => Length::vmin(v),
+        Dimension::Vmax(v) => Length::vmax(v),
+        Dimension::MinContent => Length::MIN_CONTENT,
+        Dimension::MaxContent => Length::MAX_CONTENT,
+        Dimension::FitContent(v) => Length::fit_content(v),
+        Dimension::Calc(slot) => Length::calc(slot),
     }
 }
 

@@ -187,10 +187,9 @@ final class NvDateTextTablePainter extends NvTablePainter {
     final double? resolvedLineHeight = !lineHeightSet
         ? null
         : switch (lineHeightLen!.unit) {
-            LengthUnit.auto => null,
             LengthUnit.points => lineHeightLen.value > 0.0 ? lineHeightLen.value : null,
             LengthUnit.percent => lineHeightLen.value > 0.0 ? resolvedSize * lineHeightLen.value / 100.0 : null,
-            LengthUnit.cqw || LengthUnit.cqh || LengthUnit.cqi || LengthUnit.cqb => null,
+            _ => null,
           };
 
     return NvTextStyle(

@@ -441,8 +441,21 @@ fn resolve_sticky_inset(dim: Dimension, viewport_extent: f32, vw: f32, vh: f32) 
         Dimension::Auto => None,
         Dimension::Points(v) if v.is_finite() => Some(v),
         Dimension::Percent(p) if p.is_finite() => Some(viewport_extent * (p / 100.0)),
-        Dimension::Cqw(p) | Dimension::Cqi(p) if p.is_finite() => Some(vw * (p / 100.0)),
-        Dimension::Cqh(p) | Dimension::Cqb(p) if p.is_finite() => Some(vh * (p / 100.0)),
+        Dimension::Cqw(p) | Dimension::Cqi(p) | Dimension::Vw(p) if p.is_finite() => {
+            Some(vw * (p / 100.0))
+        }
+        Dimension::Cqh(p)
+        | Dimension::Cqb(p)
+        | Dimension::Vh(p)
+        | Dimension::Dvh(p)
+        | Dimension::Svh(p)
+        | Dimension::Lvh(p)
+            if p.is_finite() =>
+        {
+            Some(vh * (p / 100.0))
+        }
+        Dimension::Vmin(p) if p.is_finite() => Some(vw.min(vh) * (p / 100.0)),
+        Dimension::Vmax(p) if p.is_finite() => Some(vw.max(vh) * (p / 100.0)),
         _ => None,
     }
 }

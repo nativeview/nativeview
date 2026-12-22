@@ -147,7 +147,7 @@ pub use tokens::{
     TokenPaletteId, TokenTable, MAX_THEME_ATTR_ID_LEN, SEMANTIC_COLOR_COUNT,
 };
 pub use tx::{Transaction, TxCore};
-pub use value::{ContainerUnit, GridLine, Length, OptWord, Rgba, WordValue};
+pub use value::{ContainerUnit, GridLine, Length, OptWord, Rgba, ViewportUnit, WordValue};
 
 #[doc(hidden)]
 pub mod __private {

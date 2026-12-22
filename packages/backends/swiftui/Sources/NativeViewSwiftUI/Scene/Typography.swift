@@ -163,7 +163,7 @@ public struct NvTypographySpec: Equatable, Sendable {
         switch lineHeightUnit {
         case .points: return UInt8(NV_LINE_HEIGHT_POINTS)
         case .percent: return UInt8(NV_LINE_HEIGHT_PERCENT)
-        case .auto, .cqw, .cqh, .cqi, .cqb: return UInt8(NV_LINE_HEIGHT_AUTO)
+        default: return UInt8(NV_LINE_HEIGHT_AUTO)
         }
     }
 

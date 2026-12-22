@@ -176,9 +176,13 @@ public struct FieldSpec: Hashable, Sendable {
     }
 }
 
-/// Decoded `nativeview_store::Length` (f32 bits with a 2-bit primary tag and 5-bit extended sub-tags).
+/// Decoded `nativeview_store::Length` (f32 bits with a 2-bit primary tag and 6-bit extended sub-tags).
 public struct LengthValue: Equatable, Sendable {
-    public enum Unit: UInt8, Sendable { case points = 0, percent = 1, auto = 2, cqw = 3, cqh = 4, cqi = 5, cqb = 6 }
+    public enum Unit: UInt8, Sendable {
+        case points = 0, percent = 1, auto = 2, cqw = 3, cqh = 4, cqi = 5, cqb = 6,
+             vw = 7, vh = 8, dvh = 9, svh = 10, lvh = 11, vmin = 12, vmax = 13,
+             minContent = 14, maxContent = 15, fitContent = 16, calc = 17
+    }
 
     public let unit: Unit
     public let value: Float
@@ -188,17 +192,29 @@ public struct LengthValue: Equatable, Sendable {
         self.value = value
     }
 
-    /// Every bit pattern decodes; primary tag `11` and unknown sub-tags under `10` normalize to `auto` with value 0.
+    /// Every bit pattern decodes; primary tag `11` normalizes to `auto` with value 0.
     public init(word: UInt32) {
         switch word & nvLengthTagMask {
         case nvLengthTagPoints: self.init(unit: .points, value: Float(bitPattern: word & ~nvLengthTagMask))
         case nvLengthTagPercent: self.init(unit: .percent, value: Float(bitPattern: word & ~nvLengthTagMask))
         case nvLengthTagExt:
+            let v = Float(bitPattern: word & ~nvLengthExtMask)
             switch word & nvLengthExtMask {
-            case nvLengthExtCqw: self.init(unit: .cqw, value: Float(bitPattern: word & ~nvLengthExtMask))
-            case nvLengthExtCqh: self.init(unit: .cqh, value: Float(bitPattern: word & ~nvLengthExtMask))
-            case nvLengthExtCqi: self.init(unit: .cqi, value: Float(bitPattern: word & ~nvLengthExtMask))
-            case nvLengthExtCqb: self.init(unit: .cqb, value: Float(bitPattern: word & ~nvLengthExtMask))
+            case nvLengthExtCqw: self.init(unit: .cqw, value: v)
+            case nvLengthExtCqh: self.init(unit: .cqh, value: v)
+            case nvLengthExtCqi: self.init(unit: .cqi, value: v)
+            case nvLengthExtCqb: self.init(unit: .cqb, value: v)
+            case nvLengthExtVw: self.init(unit: .vw, value: v)
+            case nvLengthExtVh: self.init(unit: .vh, value: v)
+            case nvLengthExtDvh: self.init(unit: .dvh, value: v)
+            case nvLengthExtSvh: self.init(unit: .svh, value: v)
+            case nvLengthExtLvh: self.init(unit: .lvh, value: v)
+            case nvLengthExtVmin: self.init(unit: .vmin, value: v)
+            case nvLengthExtVmax: self.init(unit: .vmax, value: v)
+            case nvLengthExtMinContent: self.init(unit: .minContent, value: 0)
+            case nvLengthExtMaxContent: self.init(unit: .maxContent, value: 0)
+            case nvLengthExtFitContent: self.init(unit: .fitContent, value: v)
+            case nvLengthExtCalc: self.init(unit: .calc, value: 0)
             default: self.init(unit: .auto, value: 0)
             }
         default: self.init(unit: .auto, value: 0)

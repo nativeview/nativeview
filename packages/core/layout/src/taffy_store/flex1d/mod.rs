@@ -31,8 +31,8 @@ use taffy::util::{MaybeMath, MaybeResolve, ResolveOrZero};
 use super::style::StyleView;
 use super::view::LayoutView;
 use helpers::{
-    FlexDirExt, FlexRectExt, FlexSizeExt, finalize_scrollable_overflow, resolve_normal_alignment,
-    resolve_relative_inset,
+    FlexDirExt, FlexRectExt, FlexRectSumExt, FlexSizeExt, finalize_scrollable_overflow,
+    resolve_normal_alignment, resolve_relative_inset,
 };
 
 /// Reusable caller-owned scratch slab for nested `SIMPLE_FLEX_1D` passes (0 heap allocs after warm-up).
@@ -219,7 +219,7 @@ pub(in crate::taffy_store) fn prepare_simple_flex_1d(
     {
         let cross_size = styled_known.cross_val(dir).map(|size| {
             size.maybe_clamp(min_size.cross_val(dir), max_size.cross_val(dir))
-                .max(padding_border_sum.cross_val(dir))
+                .max((padding + border).cross_sum(dir))
         });
         let size = styled_known
             .with_cross_val(dir, cross_size)

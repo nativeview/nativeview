@@ -626,3 +626,199 @@ fn incremental_dirty_frames_changed_rects_and_dry_run_parity() {
     }
     check_step(&store, &changes, &mut fast, &mut reference, "restore_leaf_b");
 }
+
+#[test]
+fn flex_grow_zero_intrinsic_sizing_clamp_parity() {
+    // Regression guard for Taffy 0.17.0 `determine_container_main_size` under intrinsic sizing
+    // (`AvailableSpace::MinContent` / `MaxContent`): an item with `flex_grow == 0.0` clamps its
+    // max main contribution to `clamping_basis` (its `flex_basis`, or `max(flex_basis, width)` in
+    // row direction) instead of expanding to its unbounded content size.
+    let measurer: Arc<dyn TextMeasurer> = Arc::new(WrappingTextMeasurer);
+    let mut store = NodeStore::new();
+    store.set_realization_order(core_realization_order());
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        let outer = tx.create();
+        let inner_row = tx.create();
+        let inner_col = tx.create();
+        let row_item_fixed = tx.create();
+        let row_item_grow = tx.create();
+        let col_item_fixed = tx.create();
+        let col_item_grow = tx.create();
+
+        tx.set_children(NodeId::ROOT, &[outer]);
+        tx.set_children(outer, &[inner_row, inner_col]);
+        tx.set_children(inner_row, &[row_item_fixed, row_item_grow]);
+        tx.set_children(inner_col, &[col_item_fixed, col_item_grow]);
+
+        tx.edit::<Layout>(outer)
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .align_items(AlignItems::FlexStart)
+            .width(Length::points(400.0))
+            .height(Length::points(300.0));
+
+        // Row container with auto width so parent measures it under MinContent / MaxContent.
+        tx.edit::<Layout>(inner_row)
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Row)
+            .padding_left(Length::points(6.0))
+            .padding_right(Length::points(4.0))
+            .column_gap(Length::points(8.0));
+        tx.edit::<Layout>(row_item_fixed)
+            .display(Display::Flex)
+            .flex_grow(0.0)
+            .flex_shrink(1.0)
+            .flex_basis(Length::points(40.0));
+        tx.edit::<TextContent>(row_item_fixed)
+            .text("Longer content exceeding 40px flex basis");
+        tx.edit::<Layout>(row_item_grow)
+            .display(Display::Flex)
+            .flex_grow(1.0)
+            .flex_shrink(1.0)
+            .flex_basis(Length::points(40.0));
+        tx.edit::<TextContent>(row_item_grow)
+            .text("Growing item content exceeding 40px");
+
+        // Column container with auto height measured intrinsically.
+        tx.edit::<Layout>(inner_col)
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .padding_top(Length::points(5.0))
+            .padding_bottom(Length::points(7.0))
+            .row_gap(Length::points(6.0));
+        tx.edit::<Layout>(col_item_fixed)
+            .display(Display::Flex)
+            .flex_grow(0.0)
+            .flex_shrink(0.0)
+            .flex_basis(Length::points(24.0))
+            .width(Length::points(80.0));
+        tx.edit::<TextContent>(col_item_fixed)
+            .text("Wrapped text line one two three four five six");
+        tx.edit::<Layout>(col_item_grow)
+            .display(Display::Flex)
+            .flex_grow(1.0)
+            .flex_basis(Length::points(24.0))
+            .width(Length::points(80.0));
+        tx.edit::<TextContent>(col_item_grow)
+            .text("Wrapped text line one two three four five six");
+        tx.commit_into(&mut changes);
+    }
+
+    let mut fast = TaffyStoreLayout::new();
+    let mut reference = TaffyStoreLayout::new();
+    reference.force_taffy_flexbox = true;
+    fast.set_text_measurer(Arc::clone(&measurer));
+    reference.set_text_measurer(measurer);
+    fast.sync_changes(&store, &changes);
+    reference.sync_changes(&store, &changes);
+    let vp = Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 };
+    fast.compute_layout(&store, NodeId::ROOT, vp);
+    reference.compute_layout(&store, NodeId::ROOT, vp);
+    assert!(fast.flex1d_hits > 0, "expected SIMPLE_FLEX_1D hit");
+    assert_eq!(reference.flex1d_hits, 0);
+    assert_engines_match(&store, &fast, &reference, false, "flex_grow_zero_intrinsic");
+    assert_measure_root_parity(
+        &store,
+        &mut fast,
+        &mut reference,
+        SizeConstraints { min_w: 0.0, min_h: 0.0, max_w: 120.0, max_h: f32::INFINITY },
+        "flex_grow_zero_intrinsic_narrow",
+    );
+    for (label, c) in [
+        ("unbounded", SizeConstraints { min_w: 0.0, min_h: 0.0, max_w: f32::INFINITY, max_h: f32::INFINITY }),
+        ("bounded", SizeConstraints { min_w: 0.0, min_h: 0.0, max_w: 400.0, max_h: 300.0 }),
+    ] {
+        let mf = fast.measure_root(&store, NodeId::ROOT, c, false);
+        let mr = reference.measure_root(&store, NodeId::ROOT, c, false);
+        super::assert_surface_measure_parity(mf, mr, label);
+    }
+}
+
+#[test]
+fn compute_size_known_cross_clamp_parity() {
+    // Regression guard for Taffy 0.17.0 `ComputeSize` short-circuit clamping a known cross size
+    // against `min_size`, `max_size`, and `(padding + border).cross_sum(dir)`.
+    let mut store = NodeStore::new();
+    store.set_realization_order(core_realization_order());
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        let outer = tx.create();
+        let clamped_max = tx.create();
+        let clamped_pb = tx.create();
+        let leaf_a = tx.create();
+        let leaf_b = tx.create();
+
+        tx.set_children(NodeId::ROOT, &[outer]);
+        tx.set_children(outer, &[clamped_max, clamped_pb]);
+        tx.set_children(clamped_max, &[leaf_a]);
+        tx.set_children(clamped_pb, &[leaf_b]);
+
+        tx.edit::<Layout>(outer)
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .align_items(AlignItems::Stretch)
+            .width(Length::points(300.0))
+            .height(Length::points(240.0));
+
+        // Parent stretches width to 300, while `clamped_max` has definite height & max_width < 300
+        // plus asymmetric padding+border so ComputeSize short-circuit exercises cross clamping.
+        tx.edit::<Layout>(clamped_max)
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .height(Length::points(80.0))
+            .max_width(Length::points(120.0))
+            .padding_left(Length::points(13.333333))
+            .padding_right(Length::points(17.666666));
+        tx.edit::<Visual>(clamped_max).border_width(2.5);
+        tx.edit::<Layout>(leaf_a)
+            .display(Display::Flex)
+            .width(Length::points(40.0))
+            .height(Length::points(20.0));
+
+        // Cross size floor: known cross is smaller than `(padding + border).cross_sum(dir)`.
+        tx.edit::<Layout>(clamped_pb)
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Row)
+            .width(Length::points(200.0))
+            .height(Length::points(10.0))
+            .max_height(Length::points(12.0))
+            .padding_top(Length::points(11.25))
+            .padding_bottom(Length::points(14.75));
+        tx.edit::<Visual>(clamped_pb).border_width(3.25);
+        tx.edit::<Layout>(leaf_b)
+            .display(Display::Flex)
+            .width(Length::points(50.0))
+            .height(Length::points(15.0));
+        tx.commit_into(&mut changes);
+    }
+
+    let mut fast = TaffyStoreLayout::new();
+    let mut reference = TaffyStoreLayout::new();
+    reference.force_taffy_flexbox = true;
+    fast.sync_changes(&store, &changes);
+    reference.sync_changes(&store, &changes);
+    let vp = Viewport { width: 300.0, height: 240.0, scale_factor: 1.0 };
+    fast.compute_layout(&store, NodeId::ROOT, vp);
+    reference.compute_layout(&store, NodeId::ROOT, vp);
+    assert!(fast.flex1d_hits > 0, "expected SIMPLE_FLEX_1D hit");
+    assert_eq!(reference.flex1d_hits, 0);
+    assert_engines_match(&store, &fast, &reference, false, "compute_size_known_cross_clamp");
+    assert_measure_root_parity(
+        &store,
+        &mut fast,
+        &mut reference,
+        SizeConstraints { min_w: 0.0, min_h: 0.0, max_w: 100.0, max_h: 40.0 },
+        "compute_size_known_cross_clamp_small",
+    );
+    for (label, c) in [
+        ("unbounded", SizeConstraints { min_w: 0.0, min_h: 0.0, max_w: f32::INFINITY, max_h: f32::INFINITY }),
+        ("exact", SizeConstraints { min_w: 300.0, min_h: 240.0, max_w: 300.0, max_h: 240.0 }),
+    ] {
+        let mf = fast.measure_root(&store, NodeId::ROOT, c, false);
+        let mr = reference.measure_root(&store, NodeId::ROOT, c, false);
+        super::assert_surface_measure_parity(mf, mr, label);
+    }
+}
