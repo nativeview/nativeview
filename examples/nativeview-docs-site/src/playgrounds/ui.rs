@@ -3,11 +3,11 @@
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_reactive::Signal;
-use nativeview_style::TypedStyle;
+use nativeview_style::{TypedStyle, tw};
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
     Button, ButtonVariant, Card, Col, Dialog, Input, Row, Separator, Switch, ToastProvider,
-    use_theme, use_toast,
+    ToastSlots, ToastViewport, use_theme, use_toast,
 };
 use nativeview_view::{Node, Text, View, component};
 
@@ -80,8 +80,16 @@ pub fn ProjectSettings() -> impl View {
 pub fn UiComponentsDemo() -> impl View {
     ToastProvider::new()
         .max_visible(3)
-        .test_id("pg-ui-toast-viewport")
-        .children(UiComponentsCard::new())
+        .render_viewport(false)
+        .children((
+            UiComponentsCard::new(),
+            ToastViewport::new()
+                .test_id("pg-ui-toast-viewport")
+                .slots(ToastSlots {
+                    item: tw!("border border-border rounded-lg shadow-none"),
+                    ..Default::default()
+                }),
+        ))
 }
 
 #[component]

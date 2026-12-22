@@ -13,7 +13,7 @@ use nativeview_tables::tables::{
     AriaCurrent, AriaRole, CursorKind, Overflow, OverflowWrap, Typography, WhiteSpace,
 };
 use nativeview_tables::StylePatchExt;
-use nativeview_ui::{accent_indicator, link_href_modifier, use_theme, Disclosure};
+use nativeview_ui::{accent_indicator, link_href_modifier, use_theme, Disclosure, Orientation, Separator};
 use nativeview_view::{
     component, table_fn, AnyModifier, AnyView, AriaProps, Match, Node, Show, Text, View,
 };
@@ -241,22 +241,27 @@ pub fn DocsToc() -> impl View {
                 .width_px(TOC_WIDTH)
                 .height_pct(100.0)
                 .flex_shrink(0.0)
-                .flex_col()
-                .padding_top(36.0)
-                .padding_right(20.0)
-                .padding_left(8.0)
-                .gap(12.0)
+                .flex_row()
                 .bg(surface::sidebar(&theme))
         })
+        .child(
+            Separator::new()
+                .orientation(Orientation::Vertical)
+                .nv_style(TypedStyle::new().flex_shrink(0.0)),
+        )
         .child(Show::new(has_headings, || {
             Node::new()
                 .style(
                     TypedStyle::new()
                         .flex_grow(1.0)
                         .flex_shrink(1.0)
+                        .min_width_px(0.0)
                         .min_height_px(0.0)
-                        .width_pct(100.0)
+                        .height_pct(100.0)
                         .flex_col()
+                        .padding_top(36.0)
+                        .padding_right(20.0)
+                        .padding_left(16.0)
                         .gap(12.0),
                 )
                 .child(

@@ -6,10 +6,10 @@ use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_island::{IslandRegionValue, IslandTrigger};
 use nativeview_mdx::Block;
 use nativeview_reactive::LocalSignal;
-use nativeview_style::TypedStyle;
+use nativeview_style::{TypedStyle, tw};
 use nativeview_tables::tables::{AriaRole, FlexWrap, Overflow};
-use nativeview_ui::{use_theme, Separator, TabList, TabPanel, TabTrigger, TabsRoot};
-use nativeview_view::{component, table_value, AnyView, AriaProps, Node, Text, View};
+use nativeview_ui::{accent_indicator, use_theme, Separator, TabList, TabPanel, TabTrigger, TabsRoot, TabsSlots};
+use nativeview_view::{component, table_value, AnyView, AriaProps, Node, Show, Text, View};
 
 use crate::hooks::try_use_docs_state;
 use crate::tokens::card_radius;
@@ -52,11 +52,41 @@ pub fn LiveDemoView(
         .or_else(|| entry.as_ref().and_then(|e| e.meta.default_height))
         .unwrap_or(140);
     let group_for_value = tab_group.clone();
+    let group_for_preview_tab = tab_group.clone();
+    let group_for_code_tab = tab_group.clone();
     let group_for_change = tab_group;
     let id_for_preview = id.clone();
     let id_for_code = id.clone();
     let a11y_title = display_title.clone();
     let tab_list_label = format!("{display_title} view mode");
+
+    let is_preview_active = move || {
+        let mode = state.map_or_else(
+            || local_tab.get(),
+            |s| s.active_tab(&group_for_preview_tab, "preview"),
+        );
+        mode != "code"
+    };
+    let is_code_active = move || {
+        let mode = state.map_or_else(
+            || local_tab.get(),
+            |s| s.active_tab(&group_for_code_tab, "preview"),
+        );
+        mode == "code"
+    };
+    let underline = || {
+        Node::new().style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .position_absolute()
+                .inset_left_px(10.0)
+                .inset_right_px(10.0)
+                .inset_bottom_px(0.0)
+                .height_px(2.0)
+                .radius(1.0)
+                .bg(accent_indicator(&theme))
+        })
+    };
 
     let header = Node::new()
         .style(
@@ -66,22 +96,44 @@ pub fn LiveDemoView(
                 .flex_wrap(FlexWrap::Wrap)
                 .justify_content(FlexJustify::FlexStart)
                 .align_items(FlexAlign::Center)
-                .gap(8.0)
-                .padding_xy(12.0, 6.0),
+                .padding_x(8.0),
         )
         .child(
             TabList::new()
                 .accessibility_label(tab_list_label)
-                .nv_style(TypedStyle::new().flex_shrink(0.0).padding(2.0).gap(4.0))
+                .nv_style(
+                    TypedStyle::new()
+                        .width_auto()
+                        .flex_shrink(0.0)
+                        .padding(0.0)
+                        .gap(4.0)
+                        .bg(ColorRgba::TRANSPARENT)
+                        .border(0.0, ColorRgba::TRANSPARENT)
+                        .radius(0.0),
+                )
                 .children((
                     TabTrigger::new("preview")
                         .test_id(format!("docs-demo-tab-preview-{id}"))
-                        .nv_style(TypedStyle::new().padding_xy(10.0, 4.0))
-                        .children(Text("Preview")),
+                        .nv_style(
+                            TypedStyle::new()
+                                .position_relative()
+                                .padding_xy(10.0, 9.0)
+                                .bg(ColorRgba::TRANSPARENT)
+                                .border(0.0, ColorRgba::TRANSPARENT)
+                                .radius(0.0),
+                        )
+                        .children((Text("Preview"), Show::new(is_preview_active, underline))),
                     TabTrigger::new("code")
                         .test_id(format!("docs-demo-tab-code-{id}"))
-                        .nv_style(TypedStyle::new().padding_xy(10.0, 4.0))
-                        .children(Text("Code")),
+                        .nv_style(
+                            TypedStyle::new()
+                                .position_relative()
+                                .padding_xy(10.0, 9.0)
+                                .bg(ColorRgba::TRANSPARENT)
+                                .border(0.0, ColorRgba::TRANSPARENT)
+                                .radius(0.0),
+                        )
+                        .children((Text("Code"), Show::new(is_code_active, underline))),
                 )),
         );
 
@@ -131,8 +183,8 @@ pub fn LiveDemoView(
                     .width_pct(100.0)
                     .min_width_px(0.0)
                     .flex_col()
-                    .padding(10.0)
-                    .bg(theme.surface.base)
+                    .padding(0.0)
+                    .bg(theme.surface.sunken)
                     .border(0.0, ColorRgba::TRANSPARENT)
                     .radius(0.0),
             )
@@ -146,6 +198,7 @@ pub fn LiveDemoView(
                 format!("demo-code-{id_for_code}"),
             )
             .lang(Some(source_lang.clone()))
+            .class(tw!("max-w-none border-0 rounded-none"))
             .show_line_numbers(true)
         });
 
@@ -168,10 +221,15 @@ pub fn LiveDemoView(
                 .radius(card_radius(&theme))
                 .border(1.0, theme.border.default)
                 .bg(theme.surface.base)
-                .overflow_mode(Overflow::Visible)
+                .overflow_mode(Overflow::Hidden)
         })
         .child(
             TabsRoot::new()
+                .slots(TabsSlots {
+                    list: tw!("w-auto p-0 gap-1 bg-transparent border-0 rounded-none"),
+                    trigger: tw!("min-h-7 px-2.5 py-1 border-0 rounded-md"),
+                    ..Default::default()
+                })
                 .value(move || {
                     let mode = state.map_or_else(
                         || local_tab.get(),

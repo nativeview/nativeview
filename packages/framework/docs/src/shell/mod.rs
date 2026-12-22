@@ -411,10 +411,6 @@ fn DocsShellRoot() -> impl View {
                                         .min_height_px(0.0)
                                         .height_pct(100.0)
                                         .flex_col()
-                                        .at(
-                                            MediaQuery::min_width(DESKTOP_MIN_PX),
-                                            RowPatch::new().padding(8.0),
-                                        )
                                 })
                                 .child(
                                     page_scroll(Node::new(), state)
@@ -426,7 +422,6 @@ fn DocsShellRoot() -> impl View {
                                         })
                                         .style(move || {
                                             let theme = use_theme();
-                                            let inset_border = theme.border.subtle;
                                             TypedStyle::new()
                                                 .flex_grow(1.0)
                                                 .flex_shrink(1.0)
@@ -438,10 +433,7 @@ fn DocsShellRoot() -> impl View {
                                                 .bg(surface::reading(&theme))
                                                 .at(
                                                     MediaQuery::min_width(DESKTOP_MIN_PX),
-                                                    RowPatch::new()
-                                                        .bg(surface::elevated(&theme))
-                                                        .border(1.0, inset_border)
-                                                        .radius(8.0),
+                                                    RowPatch::new().bg(surface::elevated(&theme)),
                                                 )
                                         })
                                         .child(

@@ -4,7 +4,9 @@
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
+use nativeview_docs::DocsViewport;
 use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_interop::traits::use_trait_store;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
@@ -12,6 +14,18 @@ use wasm_bindgen::prelude::*;
 use super::chrome::{device_pixel_ratio, measure_browser_viewport};
 use super::pump::schedule_session_retry;
 use super::{DOCS_SURFACE_ID, DocsWebSession};
+
+impl DocsWebSession {
+    pub(super) fn sync_viewport_traits(&self, vp: DocsViewport) -> bool {
+        let rt = self.app.surface().runtime();
+        self.app.surface().run_in_runtime(|| {
+            let Some(store) = use_trait_store() else {
+                return false;
+            };
+            store.update_viewport(vp.width, vp.height).any_changed() && rt.has_dirty_work()
+        })
+    }
+}
 
 /// The installed DOM listeners; dropping them unregisters each one.
 pub(super) struct DocsListeners {
@@ -130,6 +144,9 @@ pub(super) fn install(
                         scale_factor: device_pixel_ratio(),
                     },
                 );
+                if s.sync_viewport_traits(next_vp) {
+                    let _ = s.render_next_frame();
+                }
                 let _ = s.sync_dom_scroll_spy_metrics();
             }
         }

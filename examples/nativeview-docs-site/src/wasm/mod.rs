@@ -608,7 +608,8 @@ pub fn hydrate_docs_app(
                 language || mode
             })
             .unwrap_or(false);
-        if restore {
+        let viewport_dirty = guard.sync_viewport_traits(actual_vp);
+        if restore || viewport_dirty {
             guard.render_next_frame().map_err(|e| JsValue::from_str(&e))?;
         }
         remove_ssr_appearance_overrides();

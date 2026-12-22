@@ -28,6 +28,7 @@ pub(crate) fn docs_head_chrome() -> String {
         concat!(
             "<style data-nv-docs-chrome>",
             "*,*::before,*::after{{box-sizing:border-box;}}",
+            "h1,h2,h3,h4,h5,h6{{margin:0;font-size:inherit;font-weight:inherit;}}",
             "html,body{{margin:0;padding:0;width:100%;height:100%;",
             "font-family:Inter,-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif;",
             "-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;}}",

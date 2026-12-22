@@ -1,3 +1,3 @@
-codegen = "Bi-Directional Codegen"
-islands = "Universal Interop & Islands"
-live-pairing = "Live Pairing (NvWireFrame)"
+codegen = "Code generation"
+islands = "Islands and embedding"
+live-pairing = "Live device pairing"

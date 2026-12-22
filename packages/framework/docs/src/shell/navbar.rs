@@ -135,7 +135,11 @@ fn search_trigger(state: DocsState) -> impl View {
                 .radius(row_radius(&theme))
                 .at(
                     MediaQuery::max_width(DESKTOP_MIN_PX - 1),
-                    RowPatch::new().width_px(28.0).padding(0.0),
+                    RowPatch::new()
+                        .width_px(28.0)
+                        .padding(0.0)
+                        .justify_content(FlexJustify::Center)
+                        .gap(0.0),
                 )
         })
         .on_press(move |_| state.open_search())
