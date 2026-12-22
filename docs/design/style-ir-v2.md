@@ -1,6 +1,6 @@
 # Style IR v2 — Unified Rules, Universal Patches, Multi-Axis Tokens, Layout Expressions & Box Decorations
 
-Status: **Approved (all 5 pillars + Path T1 for Taffy `subgrid`; executing `S0`–`S10`)**
+Status: **Implemented (Slices S0a–S9 landed & reviewed; S10a showcase & docs landed; S10b live multi-OS QA next)**
 
 Supersedes incremental piecemeal extensions over [styling-system.md](./styling-system.md) by factoring the styling, rule cascade, token/theme, layout-expression, and box-decoration stack down to five orthogonal universal roots — preserving `[INV:core-tables-minimal-box-set]` (exact 15 core tables), `[INV:interaction-zero-word-growth]` (restoring `Interaction` to 5 words), `[INV:single-style-cascade]`, `[INV:single-scene-abi]`, and `[INV:zero-runtime-class-parsing]`.
 
@@ -102,9 +102,11 @@ Replaces `StateRules`, `ResponsiveRules`, and `ContainerRules` with one flat `[u
 - **Orthogonal 2D + Tenant model**: Collapse `AppBrand`, `StylePreset`, and `RecipeBase` into:
   ```rust
   pub struct ThemeConfig {
-      pub skin: SkinId,           // Precision, Shadcn, Editorial, Soft, or custom Skin
-      pub polarity: Polarity,     // Light, Dark, HighContrastLight, HighContrastDark
+      pub skin: Skin,                  // Precision, Shadcn, Editorial, Soft
+      pub mode: ThemeMode,             // System, Light, Dark (resolves with contrast -> Polarity)
+      pub contrast: Option<ContrastLevel>,
       pub tenant: Option<TenantBrand>, // Runtime OKLCH contrast-clamped brand override
+      // plus accent, density, chrome_material
   }
   ```
   Eliminates the `use_theme()` vs `use_theme_values()` split on `Shadcn`, removes `bridge.rs` double-normalization drift, and fixes `compute_theme_epoch` to hash full font stacks, shadows, and custom tokens.
@@ -191,3 +193,15 @@ Every slice compiles, passes affected tests (`test_changed`), adds `CountingAllo
 | **S8** | `Transform::{skew_x, skew_y}` (14→16 w) + `BackgroundFillRes::Conic` + `Typography::text_decoration_style` across Core, Web, Skia, SVG, TUI, and **all 9 native hosts** | Host-touching | `host-runtimes`, `host-conformance`, live multi-OS QA |
 | **S9** | `Visual::mix_blend_mode` (W5) + `Visual::mask_image` (`MaskImageRes`) across Core, Web, Skia, SVG, TUI, and **all 9 native hosts** | Host-touching | `host-runtimes`, `host-conformance`, live multi-OS QA |
 | **S10** | Kitchen Sink showcase cards (compound variants, 2D themes, `calc()`/viewport/auto-fit/subgrid, per-side borders/rings/divide, blend/mask/conic/skew/decoration-style), live visual dogfooding on all runnable hosts, docs (`STYLE-SUPPORT.md`, `styling.mdx`), and multi-pass adversarial review | Full stack | Live Chrome CDP, Skia, macOS, iOS Sim, Android Emu, Flutter |
+
+---
+
+## 5. Measured Performance Results (Slice S3 Criterion Benchmarks)
+
+Measured locally with Criterion (`packages/core/style/benches/` and `CountingAlloc` zero-alloc guards):
+
+| Benchmark | Style IR v2 (`ConstPackedStyle` / `tw!`) | Legacy / Runtime Path | Heap Allocs |
+| :--- | ---: | ---: | ---: |
+| Compile-time `tw!` style construction | **5.18 µs** | 152.15 µs | 0 |
+| Node style mount (`ConstPackedStyle::apply_to_tx`) | **161 ns** | 182 ns / 224 ns | 0 |
+| Steady-state style switch (`apply_with_prev`) | **367 ns** | 441 ns | 0 |
