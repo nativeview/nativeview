@@ -177,6 +177,17 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             boxed: Vec::new(),
             seeds: RefCell::new(Vec::new()),
         };
+        // Record multi-field unions as byte-backed seeds for hybrid memory classification.
+        for local in mir.local_decls.indices() {
+            let ty = fx.monomorphize(mir.local_decls[local].ty);
+            if let ty::Adt(def, _) = crate::value::peel_pattern(ty).kind()
+                && def.is_union()
+                && crate::value::transparent_field(fx.tcx, ty).is_none()
+            {
+                let id = fx.cgu.intern_type(ty);
+                fx.record_seed(crate::ir::ByteSeed::MultiFieldUnion { ty: id });
+            }
+        }
         // A local whose address is taken and whose value is a JS primitive has no place a
         // `{ buf, off }` slot could name, so it is declared as a one element array instead. An
         // aggregate needs no box: its own object is the thing pointers point at.

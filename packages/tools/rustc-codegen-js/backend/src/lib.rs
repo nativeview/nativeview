@@ -58,6 +58,7 @@ mod ir;
 mod item;
 mod jsast;
 mod link;
+mod lower;
 mod minify;
 mod names;
 mod naming;

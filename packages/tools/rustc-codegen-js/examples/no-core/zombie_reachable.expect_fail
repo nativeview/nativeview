@@ -1,5 +1,4 @@
 examples/no-core/zombie_reachable.rs:
-ptr_mask
-cannot cast a pointer to `Pair` into a pointer to `Triple`
-in `repack`
+thread locals are not supported by rustc_codegen_js
+in `read_tls`
 required by `rust_entry`

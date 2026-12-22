@@ -320,6 +320,23 @@
     return handles[idx];
   };
 
+  // Converts a fresh JS heap block (or byte array block) into a linear memory
+  // allocation when cast to a byte-backed pointee type.
+  const toLinear = (p, align) => {
+    if (typeof p === "number") return p >>> 0;
+    if (p === null || typeof p !== "object" || p.buf === undefined) {
+      return handleOf(p);
+    }
+    const block = globalThis.__rt._heap_block(p.buf);
+    if (block !== undefined && block.fresh) {
+      const addr = block.zeroed ? linAllocZeroed(block.bytes, align) : linAlloc(block.bytes, align);
+      globalThis.__rt._blocks.delete(p.buf);
+      p.buf.length = 0;
+      return (addr + (p.off | 0)) >>> 0;
+    }
+    return handleOf(p);
+  };
+
   const rt = globalThis.__rt;
   rt.sp = HEAP_BASE;
   rt.lin_init = init;
@@ -336,4 +353,5 @@
   rt.sp_restore = spRestore;
   rt.handle_of = handleOf;
   rt.from_handle = fromHandle;
+  rt.to_linear = toLinear;
 })();

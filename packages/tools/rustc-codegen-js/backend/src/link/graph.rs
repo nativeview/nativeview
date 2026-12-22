@@ -21,7 +21,7 @@ pub(super) fn resolve(
         items.push(shim_import());
     }
 
-    let table = dedup(sess, items);
+    let mut table = dedup(sess, items);
     let split = !opts.chunks.is_empty();
 
     let (reachable, parents) = reach(sess, &table);
@@ -31,11 +31,18 @@ pub(super) fn resolve(
         .flat_map(|item| item.seeds.iter().copied())
         .collect();
     let byte_set = crate::classify::classify_program(types, &reachable_seeds);
-    let _has_ir = reachable
-        .iter()
-        .filter_map(|name| table.get(name))
-        .any(|item| item.ir.is_some());
-    let _ = byte_set.is_empty();
+    if !byte_set.is_empty() {
+        for name in &reachable {
+            if let Some(item) = table.get_mut(name)
+                && item
+                    .ir
+                    .as_ref()
+                    .is_some_and(|ir| crate::lower::touches_byte_set(ir, types, &byte_set))
+            {
+                crate::lower::lower_item(item, types, &byte_set);
+            }
+        }
+    }
     // With chunks the same zombie would otherwise be reported twice, once here and once for the
     // chunk that reaches it. The per-chunk report is the more useful of the two: its chain names
     // the entry point that pulled the item in.

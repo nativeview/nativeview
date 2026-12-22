@@ -215,6 +215,7 @@ globalThis.__rt.alloc_zeroed = (size, align) =>
 // `undefined` rather than the value it used to hold, and the `_freed` set turns
 // a later cast through that pointer into a refusal that says so.
 globalThis.__rt.dealloc = (p, size, align) => {
+  if (typeof p === "number") return globalThis.__rt.lin_dealloc(p, size, align);
   const buf = p === null || typeof p !== "object" ? null : p.buf;
   if (buf === null || !globalThis.__rt._blocks.has(buf)) {
     throw new Error(
@@ -235,6 +236,7 @@ globalThis.__rt.dealloc = (p, size, align) => {
 // whatever size the block currently holds, so a `Vec<i32>` that has already
 // been retyped grows by whole `i32`s.
 globalThis.__rt.realloc = (p, size, align, new_size) => {
+  if (typeof p === "number") return globalThis.__rt.lin_realloc(p, size, align, new_size);
   const buf = p === null || typeof p !== "object" ? null : p.buf;
   const block = buf === null ? undefined : globalThis.__rt._heap_block(buf);
   if (block === undefined) {

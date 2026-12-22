@@ -30,7 +30,6 @@ pub(crate) struct ByteSet {
 }
 
 impl ByteSet {
-    #[cfg(test)]
     pub(crate) fn contains(&self, id: TypeId) -> bool {
         self.types.contains(&id)
     }
