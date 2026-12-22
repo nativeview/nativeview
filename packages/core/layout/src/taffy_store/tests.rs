@@ -63,7 +63,7 @@ fn taffy_store_layout_flex_grid_rtl_oof_hidden_text_and_incremental() {
         .template_columns(Some(&GridTracks::new(vec![
             GridTrack::Px(120.0),
             GridTrack::Fr(1.0),
-            GridTrack::Repeat(
+            GridTrack::repeat(
                 1,
                 GridSingleTrack::MinMax(GridTrackUnit::Px(60.0), GridTrackUnit::Fr(1.0)),
             ),

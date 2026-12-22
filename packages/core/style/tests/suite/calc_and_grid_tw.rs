@@ -1,7 +1,7 @@
 //! End-to-end Style IR v2 S5 authoring tests: `tw!`, viewport/intrinsic units, `calc()`/`clamp()`,
 //! `PendingStylePatch` `CalcTable` merging by `field_id`, dynamic `GridTracks`, and `grid-auto-*`.
 
-use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_store::{ChangeSet, Length, NodeStore};
 use nativeview_style::{tw, StyleEnv, ThemeValues, TypedStyle};
 use nativeview_tables::layout_ext::{GridSingleTrack, GridTrackUnit, RepeatCount};
 use nativeview_tables::tables::{
