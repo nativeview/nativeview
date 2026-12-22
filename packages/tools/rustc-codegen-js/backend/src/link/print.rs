@@ -95,6 +95,7 @@ pub(super) fn shim_import() -> LinkItem {
         js: jsast::program_to_string_styled(std::slice::from_ref(&decl), style),
         refs: Default::default(),
         zombies: Vec::new(),
+        seeds: Vec::new(),
         linkage: Linkage {
             fixed_name: Some(SHIM_NAMESPACE.to_owned()),
             root: false,

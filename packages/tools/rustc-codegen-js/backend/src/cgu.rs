@@ -12,8 +12,9 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 
-use rustc_middle::ty::TyCtxt;
+use rustc_middle::ty::{Ty, TyCtxt};
 
+use crate::ir::{TypeId, TypeTable};
 use crate::item::{ItemKind, JsItem, JsName, Linkage};
 use crate::jsast::{self, Expr};
 use crate::naming::Namer;
@@ -28,6 +29,8 @@ pub(crate) struct CguCx<'tcx> {
     extra: RefCell<Vec<JsItem>>,
     /// The names already emitted into this unit, so an interned item is built exactly once.
     emitted: RefCell<BTreeSet<JsName>>,
+    /// Monomorphic types and layouts interned during this unit's lowering.
+    types: RefCell<TypeTable>,
 }
 
 impl<'tcx> CguCx<'tcx> {
@@ -38,7 +41,18 @@ impl<'tcx> CguCx<'tcx> {
             opts,
             extra: RefCell::new(Vec::new()),
             emitted: RefCell::new(BTreeSet::new()),
+            types: RefCell::new(TypeTable::default()),
         }
+    }
+
+    /// Interns `ty` (and its structural dependencies) into this unit's [`TypeTable`].
+    pub(crate) fn intern_type(&self, ty: Ty<'tcx>) -> TypeId {
+        crate::ir::extract::intern_type(self.tcx, &mut self.types.borrow_mut(), ty)
+    }
+
+    /// Takes the unit's interned [`TypeTable`].
+    pub(crate) fn take_types(&self) -> TypeTable {
+        std::mem::take(&mut self.types.borrow_mut())
     }
 
     /// Records that `name` has an item in this unit. Returns `false` if it already had one.

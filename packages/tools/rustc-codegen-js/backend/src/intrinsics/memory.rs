@@ -81,12 +81,18 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
             "raw_eq" => self.raw_eq(),
             // The one pointer operation with no answer here: a mask over an address says something
             // about the bits of a pointer, and a slot has no bits.
-            "ptr_mask" => self.unsupported(
-                "`ptr_mask` is not supported by rustc_codegen_js: masking the bits of a pointer \
-                 has no meaning in a model where a pointer is a buffer and a key rather than an \
-                 address"
-                    .to_string(),
-            ),
+            "ptr_mask" => {
+                if let Some(pointee) = self.pointee_of(0) {
+                    let ty_id = self.fx.cgu.intern_type(pointee);
+                    self.fx.record_seed(crate::ir::ByteSeed::ByteIntrinsic { ty: ty_id });
+                }
+                self.unsupported(
+                    "`ptr_mask` is not supported by rustc_codegen_js: masking the bits of a pointer \
+                     has no meaning in a model where a pointer is a buffer and a key rather than an \
+                     address"
+                        .to_string(),
+                )
+            }
             _ => return None,
         })
     }
@@ -193,6 +199,8 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
                 ));
             }
         if !compares_by_value(pointee) {
+            let ty_id = self.fx.cgu.intern_type(pointee);
+            self.fx.record_seed(crate::ir::ByteSeed::ByteIntrinsic { ty: ty_id });
             return self.unsupported(format!(
                 "`raw_eq` on `{pointee}` is not supported by rustc_codegen_js: the bytes of a \
                  value are not observable in a model where a value is a JavaScript object"

@@ -85,14 +85,15 @@ pub(crate) fn link(
     }
 
     let mut items = Vec::new();
+    let mut types = crate::ir::TypeTable::default();
     for module in &compiled_modules.modules {
         if let Some(path) = &module.object {
-            read_into(sess.dcx(), path, &mut items);
+            read_into(sess.dcx(), path, &mut types, &mut items);
         }
     }
     if let Some(module) = &compiled_modules.allocator_module
         && let Some(path) = &module.object {
-            read_into(sess.dcx(), path, &mut items);
+            read_into(sess.dcx(), path, &mut types, &mut items);
         }
 
     // Everything this crate depends on, in the archives rustc built for them.
@@ -105,7 +106,7 @@ pub(crate) fn link(
     let crate_type = sess.opts.crate_types.iter().copied().find(is_program);
     if let Err(err) = each_linked_rlib(&crate_info, crate_type, &mut |_, path| {
         let first = items.len();
-        read_archive_into(sess.dcx(), path, &mut items);
+        read_archive_into(sess.dcx(), path, &mut types, &mut items);
         for item in &mut items[first..] {
             item.linkage.demote();
         }
@@ -126,14 +127,14 @@ pub(crate) fn link(
     let path = outputs.path(OutputType::Exe);
     match &path {
         OutFileName::Real(path) => {
-            let program = resolve(sess, items, "program", Some(path.as_path()));
+            let program = resolve(sess, &types, items, "program", Some(path.as_path()));
             if let Err(err) = fs::write(path, program.as_bytes()) {
                 sess.dcx().err(format!("error writing `{}`: {err}", path.display()));
             }
         }
         // Nothing to hang a `.map` off: a program on stdout has no path to name one after.
         OutFileName::Stdout => {
-            let program = resolve(sess, items, "program", None);
+            let program = resolve(sess, &types, items, "program", None);
             print!("{program}");
         }
     }
@@ -171,11 +172,12 @@ pub(crate) fn prune_objects(sess: &Session, outputs: &OutputFilenames, modules: 
     };
 
     let mut items = Vec::new();
+    let mut types = crate::ir::TypeTable::default();
     for path in &candidates {
-        read_into(sess.dcx(), path, &mut items);
+        read_into(sess.dcx(), path, &mut types, &mut items);
     }
 
-    let program = resolve(sess, items, "program", Some(first.as_path()));
+    let program = resolve(sess, &types, items, "program", Some(first.as_path()));
     if let Err(err) = fs::write(first, program.as_bytes()) {
         sess.dcx().err(format!("error writing `{}`: {err}", first.display()));
     }
@@ -198,7 +200,12 @@ pub(crate) fn is_standalone_object(sess: &Session) -> bool {
 // Reading
 // -------------------------------------------------------------------------------------------
 
-fn read_into(dcx: DiagCtxtHandle<'_>, path: &Path, out: &mut Vec<LinkItem>) {
+fn read_into(
+    dcx: DiagCtxtHandle<'_>,
+    path: &Path,
+    types: &mut crate::ir::TypeTable,
+    out: &mut Vec<LinkItem>,
+) {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(err) => {
@@ -207,7 +214,10 @@ fn read_into(dcx: DiagCtxtHandle<'_>, path: &Path, out: &mut Vec<LinkItem>) {
         }
     };
     match read_object(&text) {
-        Ok(Some(items)) => out.extend(items),
+        Ok(Some((obj_types, items))) => {
+            types.merge(obj_types);
+            out.extend(items);
+        }
         // No footer: not one of ours, or already a finished program. Nothing to link.
         Ok(None) => {}
         Err(err) => {
@@ -217,7 +227,12 @@ fn read_into(dcx: DiagCtxtHandle<'_>, path: &Path, out: &mut Vec<LinkItem>) {
 }
 
 /// Reads every `rcgjs` object out of an `ar` archive.
-fn read_archive_into(dcx: DiagCtxtHandle<'_>, path: &Path, out: &mut Vec<LinkItem>) {
+fn read_archive_into(
+    dcx: DiagCtxtHandle<'_>,
+    path: &Path,
+    types: &mut crate::ir::TypeTable,
+    out: &mut Vec<LinkItem>,
+) {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(err) => {
@@ -238,7 +253,10 @@ fn read_archive_into(dcx: DiagCtxtHandle<'_>, path: &Path, out: &mut Vec<LinkIte
         // Metadata and anything else that is not UTF-8 is not one of our objects.
         let Ok(text) = std::str::from_utf8(data) else { continue };
         match read_object(text) {
-            Ok(Some(items)) => out.extend(items),
+            Ok(Some((obj_types, items))) => {
+                types.merge(obj_types);
+                out.extend(items);
+            }
             Ok(None) => {}
             Err(err) => {
                 dcx.err(format!(

@@ -191,6 +191,7 @@ pub(super) fn cross_chunk_import(chunk: &str, names: &BTreeSet<&str>) -> LinkIte
         js: jsast::program_to_string_styled(std::slice::from_ref(&decl), style),
         refs: Default::default(),
         zombies: Vec::new(),
+        seeds: Vec::new(),
         linkage: Linkage::internal(),
         debug_path: source,
         map: ItemMap::default(),

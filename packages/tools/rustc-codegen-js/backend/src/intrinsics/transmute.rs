@@ -184,9 +184,14 @@ pub(super) fn transmute_scalar<'tcx>(
         }
         _ => match niche_from_scalar(fx, inner_from, inner_to, value) {
             Some(decoded) => decoded,
-            None => fx.zombie(format!(
-                "`transmute` from `{from_ty}` to `{to_ty}` is not supported by rustc_codegen_js"
-            )),
+            None => {
+                let from_id = fx.cgu.intern_type(from_ty);
+                let to_id = fx.cgu.intern_type(to_ty);
+                fx.record_seed(crate::ir::ByteSeed::Transmute { from: from_id, to: to_id });
+                fx.zombie(format!(
+                    "`transmute` from `{from_ty}` to `{to_ty}` is not supported by rustc_codegen_js"
+                ))
+            }
         },
     }
 }

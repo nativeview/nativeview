@@ -89,6 +89,7 @@ pub(crate) fn codegen_fn<'tcx>(cgu: &CguCx<'tcx>, instance: Instance<'tcx>) -> J
         cgu.namer.linkage_of(instance),
         debug_path,
     )
+    .with_seeds(fx.seeds.take())
     .with_source(crate::names::location_of(tcx, mir.span), names)
     .with_dts(dts)
 }
@@ -147,6 +148,8 @@ pub(crate) struct FnCx<'a, 'tcx> {
     pub(crate) tag_discrs: crate::body::tag::TagDiscrs<'tcx>,
     /// Which locals are boxed, indexed by local. See [`FnCx::is_boxed`].
     boxed: Vec<bool>,
+    /// Byte-observation seeds collected while lowering this function.
+    seeds: RefCell<Vec<crate::ir::ByteSeed>>,
 }
 
 impl<'a, 'tcx> FnCx<'a, 'tcx> {
@@ -168,6 +171,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             uses,
             tag_discrs: crate::body::tag::TagDiscrs::of(cgu.tcx, instance, mir),
             boxed: Vec::new(),
+            seeds: RefCell::new(Vec::new()),
         };
         // A local whose address is taken and whose value is a JS primitive has no place a
         // `{ buf, off }` slot could name, so it is declared as a one element array instead. An
@@ -189,6 +193,11 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     /// See `body/uses.rs` for the question this answers and `place.rs` for what it does to the walk.
     pub(crate) fn is_boxed(&self, local: Local) -> bool {
         self.boxed.get(local.as_usize()).copied().unwrap_or(false)
+    }
+
+    /// Records a byte-observation seed for whole-program hybrid memory classification.
+    pub(crate) fn record_seed(&self, seed: crate::ir::ByteSeed) {
+        self.seeds.borrow_mut().push(seed);
     }
 
     /// Substitutes the instance's generic arguments into a type read off the MIR body.

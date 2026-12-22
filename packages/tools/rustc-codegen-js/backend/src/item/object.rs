@@ -13,6 +13,7 @@ pub(crate) struct LinkItem {
     pub(crate) js: String,
     pub(crate) refs: BTreeSet<JsName>,
     pub(crate) zombies: Vec<FlatZombie>,
+    pub(crate) seeds: Vec<crate::ir::ByteSeed>,
     pub(crate) linkage: Linkage,
     pub(crate) debug_path: String,
     /// The source map entries for `js`, relative to its first line. Empty unless source maps were
@@ -53,6 +54,12 @@ pub(crate) struct FlatZombie {
 }
 
 #[derive(Serialize, Deserialize)]
+pub(super) struct SerObject {
+    pub(super) types: crate::ir::TypeTable,
+    pub(super) items: Vec<SerItem>,
+}
+
+#[derive(Serialize, Deserialize)]
 pub(super) struct SerItem {
     pub(super) name: String,
     pub(super) kind: ItemKind,
@@ -61,6 +68,7 @@ pub(super) struct SerItem {
     pub(super) len: u32,
     pub(super) refs: Vec<String>,
     pub(super) zombies: Vec<SerZombie>,
+    pub(super) seeds: Vec<crate::ir::ByteSeed>,
     pub(super) fixed_name: Option<String>,
     pub(super) root: bool,
     pub(super) exported: bool,
@@ -76,7 +84,12 @@ pub(super) struct SerZombie {
 }
 
 /// Renders a codegen unit's items as an object file: runnable JavaScript plus the item table.
-pub(crate) fn write_object(prologue: &str, items: &[JsItem], comments: bool) -> String {
+pub(crate) fn write_object(
+    prologue: &str,
+    items: &[JsItem],
+    types: &crate::ir::TypeTable,
+    comments: bool,
+) -> String {
     let mut body = String::new();
     body.push_str(prologue);
 
@@ -99,6 +112,7 @@ pub(crate) fn write_object(prologue: &str, items: &[JsItem], comments: bool) -> 
                     message: z.message.clone(),
                 })
                 .collect(),
+            seeds: item.seeds.clone(),
             fixed_name: item.linkage.fixed_name.clone(),
             root: item.linkage.root,
             exported: item.linkage.exported,
@@ -108,9 +122,10 @@ pub(crate) fn write_object(prologue: &str, items: &[JsItem], comments: bool) -> 
         });
     }
 
+    let obj = SerObject { types: types.clone(), items: table };
     let mut encoded =
         postcard::to_allocvec(&FORMAT_VERSION).expect("a `u16` is always serializable");
-    encoded.extend(postcard::to_allocvec(&table).expect("the item table is always serializable"));
+    encoded.extend(postcard::to_allocvec(&obj).expect("the item table is always serializable"));
     let payload = base64::engine::general_purpose::STANDARD.encode(encoded);
     format!("{body}{FOOTER_PREFIX}{payload}\n")
 }
@@ -137,7 +152,9 @@ pub(crate) fn write_program(prologue: &str, items: &[&LinkItem]) -> (String, Vec
 /// ours that was already pruned down to a finished program. A footer this backend cannot read is
 /// an error rather than a `None`: dropping every item of a stale rlib on the floor would report
 /// itself as a program missing half of `core`.
-pub(crate) fn read_object(text: &str) -> Result<Option<Vec<LinkItem>>, String> {
+pub(crate) fn read_object(
+    text: &str,
+) -> Result<Option<(crate::ir::TypeTable, Vec<LinkItem>)>, String> {
     let Some(marker) = text.rfind(FOOTER_PREFIX) else {
         return Ok(None);
     };
@@ -161,11 +178,11 @@ pub(crate) fn read_object(text: &str) -> Result<Option<Vec<LinkItem>>, String> {
              (`scripts/build_sysroot.sh --clean`)"
         ));
     }
-    let table: Vec<SerItem> = postcard::from_bytes(rest)
+    let obj: SerObject = postcard::from_bytes(rest)
         .map_err(|err| format!("corrupt rcgjs item table (postcard: {err})"))?;
 
-    let mut items = Vec::with_capacity(table.len());
-    for entry in table {
+    let mut items = Vec::with_capacity(obj.items.len());
+    for entry in obj.items {
         let start = entry.start as usize;
         let end = start + entry.len as usize;
         let js = body
@@ -182,6 +199,7 @@ pub(crate) fn read_object(text: &str) -> Result<Option<Vec<LinkItem>>, String> {
             js: js.to_owned(),
             refs: entry.refs.into_iter().map(JsName::new).collect(),
             zombies,
+            seeds: entry.seeds,
             linkage: Linkage {
                 fixed_name: entry.fixed_name,
                 root: entry.root,
@@ -192,5 +210,5 @@ pub(crate) fn read_object(text: &str) -> Result<Option<Vec<LinkItem>>, String> {
             dts: entry.dts,
         });
     }
-    Ok(Some(items))
+    Ok(Some((obj.types, items)))
 }

@@ -75,6 +75,9 @@ pub(super) fn cast_pointer_at<'tcx>(
 ) -> Expr {
     let tcx = fx.tcx;
     let unsupported = || {
+        let from_id = fx.cgu.intern_type(from_pointee);
+        let to_id = fx.cgu.intern_type(to_pointee);
+        fx.record_seed(crate::ir::ByteSeed::PtrCast { from: from_id, to: to_id });
         fx.zombie(format!(
             "rustc_codegen_js cannot cast a pointer to `{from_pointee}` into a pointer to \
              `{to_pointee}`"
@@ -139,6 +142,9 @@ pub(super) fn cast_pointer_sized<'tcx>(
 ) -> Expr {
     let tcx = fx.tcx;
     let unsupported = || {
+        let from_id = fx.cgu.intern_type(from_pointee);
+        let to_id = fx.cgu.intern_type(to_pointee);
+        fx.record_seed(crate::ir::ByteSeed::PtrCast { from: from_id, to: to_id });
         fx.zombie(format!(
             "rustc_codegen_js cannot cast a pointer to `{from_pointee}` into a pointer to \
              `{to_pointee}`"

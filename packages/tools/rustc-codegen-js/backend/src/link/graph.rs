@@ -9,7 +9,13 @@ use super::*;
 /// and what the `sourceMappingURL` comment points at. Writing the `.map` happens here rather than
 /// at the call site because this is the only place that holds both the program text and the line
 /// each item landed on.
-pub(super) fn resolve(sess: &Session, mut items: Vec<LinkItem>, label: &str, path: Option<&Path>) -> String {
+pub(super) fn resolve(
+    sess: &Session,
+    types: &crate::ir::TypeTable,
+    mut items: Vec<LinkItem>,
+    label: &str,
+    path: Option<&Path>,
+) -> String {
     let opts = crate::opts::get();
     if opts.modules == Modules::Esm {
         items.push(shim_import());
@@ -19,6 +25,13 @@ pub(super) fn resolve(sess: &Session, mut items: Vec<LinkItem>, label: &str, pat
     let split = !opts.chunks.is_empty();
 
     let (reachable, parents) = reach(sess, &table);
+    let reachable_seeds: Vec<crate::ir::ByteSeed> = reachable
+        .iter()
+        .filter_map(|name| table.get(name))
+        .flat_map(|item| item.seeds.iter().copied())
+        .collect();
+    let byte_set = crate::classify::classify_program(types, &reachable_seeds);
+    let _ = byte_set.is_empty();
     // With chunks the same zombie would otherwise be reported twice, once here and once for the
     // chunk that reaches it. The per-chunk report is the more useful of the two: its chain names
     // the entry point that pulled the item in.
@@ -94,6 +107,7 @@ pub(super) fn stub_missing(table: &BTreeMap<JsName, LinkItem>, reachable: &[JsNa
                     js,
                     refs: Default::default(),
                     zombies: Vec::new(),
+                    seeds: Vec::new(),
                     linkage: Linkage::internal(),
                     debug_path: format!("stub for `{}`", referenced.as_str()),
                     map: ItemMap::default(),

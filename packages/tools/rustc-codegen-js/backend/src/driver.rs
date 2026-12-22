@@ -37,11 +37,16 @@ use crate::jsast;
 pub(crate) struct JsModule {
     pub(crate) cgu_name: String,
     pub(crate) items: Vec<JsItem>,
+    pub(crate) types: crate::ir::TypeTable,
 }
 
 impl JsModule {
     fn new(cgu_name: &str) -> JsModule {
-        JsModule { cgu_name: cgu_name.to_owned(), items: Vec::new() }
+        JsModule {
+            cgu_name: cgu_name.to_owned(),
+            items: Vec::new(),
+            types: crate::ir::TypeTable::default(),
+        }
     }
 
     /// The banner every object file and every finished program starts with.
@@ -112,6 +117,7 @@ fn codegen_cgu_inner(tcx: TyCtxt<'_>, cgu_name: Symbol) -> JsModule {
 
     // Items discovered while lowering — interned vtables and the like — come last.
     module.items.extend(cx.take_extra());
+    module.types = cx.take_types();
     module
 }
 
@@ -137,6 +143,7 @@ fn emit_module(
     let text = crate::item::write_object(
         &JsModule::prologue(&format!("codegen unit `{}`", module.cgu_name)),
         &module.items,
+        &module.types,
         crate::opts::get().comments,
     );
 
