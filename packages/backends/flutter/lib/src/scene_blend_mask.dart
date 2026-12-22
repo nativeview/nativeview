@@ -210,6 +210,7 @@ final class NvMaskImageCache {
   final Map<(String, bool), ui.Image?> _ready = <(String, bool), ui.Image?>{};
   final Set<(String, bool)> _inflight = <(String, bool)>{};
   final _MaskImageNotifier _repaint = _MaskImageNotifier();
+  int _generation = 0;
   bool _disposed = false;
 
   Listenable get repaint => _repaint;
@@ -222,16 +223,18 @@ final class NvMaskImageCache {
       return hit;
     }
     if (!_inflight.add(key)) return null;
+    final gen = _generation;
     _decodeAsync(uri, luminance).then((img) {
-      _inflight.remove(key);
-      if (_disposed) {
+      if (_disposed || gen != _generation) {
         img?.dispose();
         return;
       }
+      _inflight.remove(key);
       if (_ready.length >= 64) {
         final first = _ready.keys.first;
         _ready.remove(first)?.dispose();
       }
+      _ready.remove(key)?.dispose();
       _ready[key] = img;
       // Notify attached RenderObject / listeners so static frames repaint with the decoded mask.
       if (img != null) _repaint.notify();
@@ -278,6 +281,7 @@ final class NvMaskImageCache {
   }
 
   void clear() {
+    _generation++;
     for (final img in _ready.values) {
       img?.dispose();
     }

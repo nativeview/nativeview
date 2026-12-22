@@ -127,8 +127,8 @@ class Painter {
     const bool has_deferred_mask = mask_view.has_value() &&
         (mask_view->tag == NV_MASK_IMAGE_TAG_CONIC || mask_view->tag == NV_MASK_IMAGE_TAG_IMAGE || has_filter);
     p.prev_isolate_root = isolate_root_;
-    if (!skip_group_fx && (n.visual.isolation == NV_ISOLATION_ISOLATE || n.visual.opacity < 0.999f || has_blend ||
-        mask_view.has_value() || has_filter || !n.backdrop_filter.empty() || n.transform.has_transform_ops())) {
+    if (skip_group_fx || n.visual.isolation == NV_ISOLATION_ISOLATE || n.visual.opacity < 0.999f || has_blend ||
+        mask_view.has_value() || has_filter || !n.backdrop_filter.empty() || n.transform.has_transform_ops()) {
       isolate_root_ = n.id;
     }
     const float radius = corner_radius(n, r);

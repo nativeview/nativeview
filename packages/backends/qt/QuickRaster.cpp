@@ -82,25 +82,27 @@ void paint_quick_subtree_into(QImage& canvas, QPainter& p, const QuickNodeView& 
               QTransform::fromScale(dpr, dpr).mapRect(child_tf.mapRect(QRectF(QPointF(), csz))).toAlignedRect().intersected(canvas.rect());
           if (!dev_rect.isEmpty()) {
             QImage src_patch(dev_rect.size(), QImage::Format_ARGB32_Premultiplied);
-            src_patch.setDevicePixelRatio(dpr);
-            src_patch.fill(Qt::transparent);
-            {
-              QPainter sp(&src_patch);
-              sp.setRenderHint(QPainter::Antialiasing, true);
-              sp.translate(-static_cast<qreal>(dev_rect.x()) / dpr, -static_cast<qreal>(dev_rect.y()) / dpr);
-              sp.setTransform(child_tf, true);
-              sp.drawImage(QPointF(), sub);
-            }
             QImage backdrop_patch = canvas.copy(dev_rect);
-            blend_hsl_onto_qimage(backdrop_patch, src_patch, QPoint(0, 0), bm, p.opacity() * c->opacity);
-            backdrop_patch.setDevicePixelRatio(dpr);
-            p.save();
-            p.resetTransform();
-            p.setOpacity(1.0);
-            p.setCompositionMode(QPainter::CompositionMode_Source);
-            p.drawImage(QPointF(static_cast<qreal>(dev_rect.x()) / dpr, static_cast<qreal>(dev_rect.y()) / dpr),
-                        backdrop_patch);
-            p.restore();
+            if (!src_patch.isNull() && !backdrop_patch.isNull()) {
+              src_patch.setDevicePixelRatio(dpr);
+              src_patch.fill(Qt::transparent);
+              {
+                QPainter sp(&src_patch);
+                sp.setRenderHint(QPainter::Antialiasing, true);
+                sp.translate(-static_cast<qreal>(dev_rect.x()) / dpr, -static_cast<qreal>(dev_rect.y()) / dpr);
+                sp.setTransform(child_tf, true);
+                sp.drawImage(QPointF(), sub);
+              }
+              blend_hsl_onto_qimage(backdrop_patch, src_patch, QPoint(0, 0), bm, p.opacity() * c->opacity);
+              backdrop_patch.setDevicePixelRatio(dpr);
+              p.save();
+              p.resetTransform();
+              p.setOpacity(1.0);
+              p.setCompositionMode(QPainter::CompositionMode_Source);
+              p.drawImage(QPointF(static_cast<qreal>(dev_rect.x()) / dpr, static_cast<qreal>(dev_rect.y()) / dpr),
+                          backdrop_patch);
+              p.restore();
+            }
           }
         } else {
           p.save();

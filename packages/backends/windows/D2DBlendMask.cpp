@@ -340,7 +340,13 @@ void draw_blended_image(ID2D1DeviceContext* dc, ID2D1Image* backdrop_list, ID2D1
   auto draw_replaced = [&](ID2D1Effect* fx) {
     // `crop(bg)` already holds the backdrop inside `crop_rect`; drawing back with `SOURCE_COPY`
     // clipped to `crop_rect` avoids double-compositing semi-transparent backdrop pixels where `fg` is clear.
-    dc->PushAxisAlignedClip(to_d2d(crop_rect), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    // Under rotated/skewed transforms, `PER_PRIMITIVE` + `SOURCE_COPY` darkens partially covered clip edges,
+    // so use crisp `ALIASED` coverage instead.
+    D2D1_MATRIX_3X2_F xf{};
+    dc->GetTransform(&xf);
+    const D2D1_ANTIALIAS_MODE aa =
+        (xf._12 != 0.0f || xf._21 != 0.0f) ? D2D1_ANTIALIAS_MODE_ALIASED : D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
+    dc->PushAxisAlignedClip(to_d2d(crop_rect), aa);
     dc->DrawImage(fx, nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_COPY);
     dc->PopAxisAlignedClip();
   };

@@ -249,5 +249,33 @@ void main() {
       expect(notifyCount, 1);
       cache.dispose();
     });
+
+    test('NvMaskImageCache clear() invalidates in-flight decodes and disposes stale images', () async {
+      const transparentPng =
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQI12NgAAIAAAUAAeImBZsAAAAASUVORK5CYII=';
+      final cache = NvMaskImageCache();
+      var notifyCount = 0;
+      Completer<void>? nextNotify;
+      cache.repaint.addListener(() {
+        notifyCount++;
+        final c = nextNotify;
+        if (c != null && !c.isCompleted) c.complete();
+      });
+
+      // Start decode then clear() immediately before the async codec completes.
+      expect(cache.lookupOrLoad(transparentPng, luminance: false), isNull);
+      cache.clear();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      // Stale decode MUST have been discarded (no repaint notification).
+      expect(notifyCount, 0);
+
+      // A fresh lookup after clear() decodes cleanly and notifies once.
+      nextNotify = Completer<void>();
+      expect(cache.lookupOrLoad(transparentPng, luminance: false), isNull);
+      await nextNotify.future.timeout(const Duration(seconds: 5));
+      expect(notifyCount, 1);
+      expect(cache.lookupOrLoad(transparentPng, luminance: false), isNotNull);
+      cache.dispose();
+    });
   });
 }
