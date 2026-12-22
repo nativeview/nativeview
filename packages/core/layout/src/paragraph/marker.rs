@@ -30,23 +30,10 @@ impl ResolvedListStyle {
     /// Overrides every list field `row` sets explicitly.
     #[inline]
     pub(crate) fn inherit(&mut self, store: &NodeStore, row: &TypographyRef<'_>) {
-        if row.is_list_style_type_explicit() {
-            self.kind = row.list_style_type();
-        }
-        if row.is_list_style_position_explicit() {
-            self.position = row.list_style_position();
-        }
-        if row.is_list_marker_explicit() {
-            let id = row.list_marker();
-            self.template = if store.text_res(id).is_empty() {
-                ResourceId::NONE
-            } else {
-                id
-            };
-        }
-        if row.is_marker_color_explicit() {
-            self.color = row.marker_color();
-        }
+        let mut s = self.inherited();
+        s.inherit(store, row);
+        (self.kind, self.position, self.template, self.color) =
+            (s.kind, s.position, s.template, s.color);
     }
 
     /// Applies the list fields of a `@media` / `@container` / state patch.
