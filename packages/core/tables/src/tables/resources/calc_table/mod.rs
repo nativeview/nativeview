@@ -69,6 +69,8 @@ pub mod calc_field {
     pub const MARGIN_BOTTOM: u16 = 19;
     /// `Layout::margin_left` calc slot.
     pub const MARGIN_LEFT: u16 = 20;
+    /// Number of canonical `Layout` calc field slots (`0..COUNT`).
+    pub const COUNT: usize = 21;
 }
 
 pub(super) const OP_PX: u32 = 0x01;

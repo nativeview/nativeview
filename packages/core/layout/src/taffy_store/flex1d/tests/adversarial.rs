@@ -822,3 +822,82 @@ fn compute_size_known_cross_clamp_parity() {
         super::assert_surface_measure_parity(mf, mr, label);
     }
 }
+
+#[test]
+fn min_max_sizing_keyword_bailout_matches_taffy_reference() {
+    let mut store = NodeStore::new();
+    store.set_realization_order(core_realization_order());
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        let outer = tx.create();
+        let c_min = tx.create();
+        let c_max_fit = tx.create();
+        let c_item_kw = tx.create();
+        let item_kw = tx.create();
+        tx.set_children(NodeId::ROOT, &[outer]);
+        tx.set_children(outer, &[c_min, c_max_fit, c_item_kw]);
+        tx.set_children(c_item_kw, &[item_kw]);
+
+        tx.edit::<Layout>(outer)
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .align_items(AlignItems::FlexStart)
+            .width(Length::points(400.0))
+            .height(Length::points(300.0));
+
+        // Container with `min_width: min-content` and `width: 10px` (must expand to child width!).
+        let m1 = tx.create();
+        let m2 = tx.create();
+        tx.set_children(c_min, &[m1, m2]);
+        tx.edit::<Layout>(c_min)
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Row)
+            .width(Length::points(10.0))
+            .min_width(Length::MIN_CONTENT)
+            .min_height(Length::MAX_CONTENT);
+        tx.edit::<Layout>(m1).width(Length::points(40.0)).height(Length::points(25.0));
+        tx.edit::<Layout>(m2).width(Length::points(55.0)).height(Length::points(35.0));
+
+        // Container with `max_width: fit-content(70px)` and `width: 300px`.
+        let f1 = tx.create();
+        let f2 = tx.create();
+        tx.set_children(c_max_fit, &[f1, f2]);
+        tx.edit::<Layout>(c_max_fit)
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Row)
+            .width(Length::points(300.0))
+            .max_width(Length::fit_content(70.0));
+        tx.edit::<Layout>(f1).width(Length::points(40.0)).height(Length::points(20.0));
+        tx.edit::<Layout>(f2).width(Length::points(50.0)).height(Length::points(20.0));
+
+        // Flex row whose item carries `max_width: fit-content` & `min_width: min-content`.
+        let g1 = tx.create();
+        let g2 = tx.create();
+        tx.set_children(item_kw, &[g1, g2]);
+        tx.edit::<Layout>(c_item_kw)
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Row)
+            .width(Length::points(300.0));
+        tx.edit::<Layout>(item_kw)
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Row)
+            .flex_grow(1.0)
+            .min_width(Length::MIN_CONTENT)
+            .max_width(Length::FIT_CONTENT);
+        tx.edit::<Layout>(g1).width(Length::points(45.0)).height(Length::points(18.0));
+        tx.edit::<Layout>(g2).width(Length::points(35.0)).height(Length::points(18.0));
+
+        tx.commit_into(&mut changes);
+    }
+
+    let mut fast = TaffyStoreLayout::new();
+    let mut reference = TaffyStoreLayout::new();
+    reference.force_taffy_flexbox = true;
+    fast.sync_changes(&store, &changes);
+    reference.sync_changes(&store, &changes);
+    let vp = Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 };
+    fast.compute_layout(&store, NodeId::ROOT, vp);
+    reference.compute_layout(&store, NodeId::ROOT, vp);
+    assert_engines_match(&store, &fast, &reference, false, "min_max_sizing_keyword_bailout");
+}

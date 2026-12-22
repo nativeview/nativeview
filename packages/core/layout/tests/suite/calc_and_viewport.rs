@@ -369,3 +369,214 @@ fn warm_calc_and_viewport_relayout_is_zero_alloc() {
         "warm calc() + viewport unit relayout must allocate 0 times, got {allocs}"
     );
 }
+
+#[test]
+fn responsive_calc_five_matching_rules_compose_without_truncation() {
+    // Base sets width=A, then 5 simultaneously matching @media rules override width=B and set
+    // height=C, padding_left=D, padding_top=E, margin_left=F — none may be shadowed or truncated!
+    let mut store = new_store();
+    let mut changes = ChangeSet::default();
+    let (node, child) = {
+        let mut tx = store.tx();
+        let node = tx.create();
+        let child = tx.create();
+        tx.set_children(NodeId::ROOT, &[node]);
+        tx.set_children(node, &[child]);
+
+        let mut base_ct = CalcTable::new();
+        base_ct.set(calc_field::WIDTH, CalcExpr::new([CalcOp::Px(100.0)]));
+        let mut r1_ct = CalcTable::new();
+        r1_ct.set(
+            calc_field::WIDTH,
+            CalcExpr::new([CalcOp::Pct(50.0), CalcOp::Px(20.0), CalcOp::Sub]),
+        );
+        let mut r2_ct = CalcTable::new();
+        r2_ct.set(
+            calc_field::HEIGHT,
+            CalcExpr::new([CalcOp::Vh(50.0), CalcOp::Px(40.0), CalcOp::Sub]),
+        );
+        let mut r3_ct = CalcTable::new();
+        r3_ct.set(
+            calc_field::PADDING_LEFT,
+            CalcExpr::new([CalcOp::Vw(2.0), CalcOp::Px(4.0), CalcOp::Add]),
+        );
+        let mut r4_ct = CalcTable::new();
+        r4_ct.set(
+            calc_field::PADDING_TOP,
+            CalcExpr::new([CalcOp::Px(10.0), CalcOp::Px(5.0), CalcOp::Add]),
+        );
+        let mut r5_ct = CalcTable::new();
+        r5_ct.set(
+            calc_field::MARGIN_LEFT,
+            CalcExpr::new([CalcOp::Vw(1.0), CalcOp::Px(10.0), CalcOp::Add]),
+        );
+
+        tx.edit::<Layout>(node)
+            .display(Display::Flex)
+            .width(Length::calc(calc_field::WIDTH))
+            .calc_exprs(Some(&base_ct));
+        tx.edit::<Layout>(child)
+            .width(Length::points(30.0))
+            .height(Length::points(20.0));
+
+        tx.with_temp_resources(|scope| {
+            let mut rules = Vec::new();
+            for (bp, prop, slot, ct) in [
+                (400u16, Layout::WIDTH, calc_field::WIDTH, &r1_ct),
+                (500, Layout::HEIGHT, calc_field::HEIGHT, &r2_ct),
+                (600, Layout::PADDING_LEFT, calc_field::PADDING_LEFT, &r3_ct),
+                (700, Layout::PADDING_TOP, calc_field::PADDING_TOP, &r4_ct),
+                (800, Layout::MARGIN_LEFT, calc_field::MARGIN_LEFT, &r5_ct),
+            ] {
+                let cid = scope.intern(ct);
+                let mut patch = RowPatch::new();
+                patch.set(prop, Length::calc(slot));
+                patch.set_res_id(Layout::CALC_EXPRS, cid);
+                rules.push(ResponsiveRule::new(MediaQuery::min_width(bp), patch));
+            }
+            let res = ResponsiveRules::new(rules);
+            scope.tx().edit::<Responsive>(node).rules(Some(&res));
+        });
+        tx.commit_into(&mut changes);
+        (node, child)
+    };
+
+    let mut layout = TaffyStoreLayout::new();
+    layout.sync_changes(&store, &changes);
+    let vp = Viewport { width: 1000.0, height: 600.0, scale_factor: 1.0 };
+    assert!(layout.compute_layout(&store, NodeId::ROOT, vp));
+
+    let nr = layout.layout_of(node).unwrap();
+    let cr = layout.layout_of(child).unwrap();
+    // width = 50% of 1000 - 20 = 480 (NOT base 100!)
+    assert_eq!(nr.width, 480.0);
+    // height = 50vh of 600 - 40 = 260
+    assert_eq!(nr.height, 260.0);
+    // margin_left = 1vw (10) + 10 = 20
+    assert_eq!(nr.x, 20.0);
+    // padding_left = 2vw (20) + 4 = 24 -> child.x = 20 + 24 = 44
+    assert_eq!(cr.x, 44.0);
+    // padding_top = 10 + 5 = 15 -> child.y = 15
+    assert_eq!(cr.y, 15.0);
+}
+
+#[test]
+fn dry_measure_key_invalidates_on_safe_area_insets() {
+    use nativeview_layout::SizeConstraints;
+
+    let mut store = new_store();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        let box_id = tx.create();
+        tx.set_children(NodeId::ROOT, &[box_id]);
+
+        let mut ct = CalcTable::new();
+        ct.set(
+            calc_field::WIDTH,
+            CalcExpr::new([CalcOp::Px(100.0), CalcOp::SafeLeft, CalcOp::Add, CalcOp::SafeRight, CalcOp::Add]),
+        );
+        ct.set(
+            calc_field::HEIGHT,
+            CalcExpr::new([CalcOp::Px(50.0), CalcOp::SafeTop, CalcOp::Add, CalcOp::SafeBottom, CalcOp::Add]),
+        );
+        tx.edit::<Layout>(NodeId::ROOT).display(Display::Flex);
+        tx.edit::<Layout>(box_id)
+            .width(Length::calc(calc_field::WIDTH))
+            .height(Length::calc(calc_field::HEIGHT))
+            .calc_exprs(Some(&ct));
+        tx.commit_into(&mut changes);
+    }
+
+    let mut layout = TaffyStoreLayout::new();
+    layout.sync_changes(&store, &changes);
+    let constraints = SizeConstraints { min_w: 0.0, min_h: 0.0, max_w: 800.0, max_h: 600.0 };
+
+    layout.set_media_env(MediaEnv {
+        width_pt: 800.0,
+        height_pt: 600.0,
+        safe_top_px: 10.0,
+        safe_right_px: 5.0,
+        safe_bottom_px: 20.0,
+        safe_left_px: 15.0,
+        ..MediaEnv::default()
+    });
+    let m1 = layout.measure_root(&store, NodeId::ROOT, constraints, false);
+    assert_eq!(m1.width, 120.0);
+    assert_eq!(m1.height, 80.0);
+
+    // Changing only safe-area insets must invalidate DryMeasureKey cache!
+    layout.set_media_env(MediaEnv {
+        width_pt: 800.0,
+        height_pt: 600.0,
+        safe_top_px: 44.0,
+        safe_right_px: 12.0,
+        safe_bottom_px: 34.0,
+        safe_left_px: 18.0,
+        ..MediaEnv::default()
+    });
+    let m2 = layout.measure_root(&store, NodeId::ROOT, constraints, false);
+    assert_eq!(m2.width, 130.0);
+    assert_eq!(m2.height, 128.0);
+}
+
+#[test]
+fn anchored_overlay_size_match_clamps_viewport_and_calc_min_max() {
+    use nativeview_layout::LaidOutScene;
+    use nativeview_tables::tables::{
+        AnchorSizeMatch, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
+    };
+
+    let mut store = new_store();
+    let mut changes = ChangeSet::default();
+    let (pop_vw, pop_calc) = {
+        let mut tx = store.tx();
+        let trigger = tx.create();
+        let pop_vw = tx.create();
+        let pop_calc = tx.create();
+        tx.set_children(NodeId::ROOT, &[trigger, pop_vw, pop_calc]);
+
+        tx.edit::<Layout>(NodeId::ROOT).display(Display::Flex);
+        tx.edit::<Layout>(trigger)
+            .width(Length::points(400.0))
+            .height(Length::points(40.0));
+        tx.edit::<Responsive>(trigger).anchor_name("anchor-trigger");
+
+        // Trigger is 400px wide; pop_vw clamps matched width to max_width = 25vw (200px at 800w).
+        tx.edit::<Overlay>(pop_vw)
+            .layer(OverlayLayer::Popover)
+            .anchor_id("anchor-trigger")
+            .placement(OverlayPlacement::BottomStart)
+            .size_match(AnchorSizeMatch::Width)
+            .options(OverlayFlags::OPEN | OverlayFlags::FLIP);
+        tx.edit::<Layout>(pop_vw)
+            .max_width(Length::vw(25.0))
+            .height(Length::points(60.0));
+
+        // pop_calc clamps matched width to max_width = calc(50% - 100px) = 300px at 800w.
+        let mut ct = CalcTable::new();
+        ct.set(
+            calc_field::MAX_WIDTH,
+            CalcExpr::new([CalcOp::Pct(50.0), CalcOp::Px(100.0), CalcOp::Sub]),
+        );
+        tx.edit::<Overlay>(pop_calc)
+            .layer(OverlayLayer::Popover)
+            .anchor_id("anchor-trigger")
+            .placement(OverlayPlacement::BottomStart)
+            .size_match(AnchorSizeMatch::Width)
+            .options(OverlayFlags::OPEN | OverlayFlags::FLIP);
+        tx.edit::<Layout>(pop_calc)
+            .max_width(Length::calc(calc_field::MAX_WIDTH))
+            .calc_exprs(Some(&ct))
+            .height(Length::points(60.0));
+
+        tx.commit_into(&mut changes);
+        (pop_vw, pop_calc)
+    };
+
+    let mut scene = LaidOutScene::default();
+    scene.set_viewport(Viewport { width: 800.0, height: 600.0, scale_factor: 1.0 });
+    scene.commit_frame(&store, &changes);
+    assert_eq!(scene.resolved_overlay(pop_vw).expect("pop_vw").width, 200.0);
+    assert_eq!(scene.resolved_overlay(pop_calc).expect("pop_calc").width, 300.0);
+}

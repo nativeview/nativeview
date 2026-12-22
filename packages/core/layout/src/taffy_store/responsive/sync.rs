@@ -541,7 +541,7 @@ impl TaffyStoreLayout {
         changes: &nativeview_store::ChangeSet,
     ) {
         use nativeview_store::NvTable as _;
-        use nativeview_tables::tables::{DebugId, Interaction, Scroll, TextContent, Visual};
+        use nativeview_tables::tables::{DebugId, GridLayout, Interaction, Scroll, TextContent, Visual};
         for &id in &changes.removed {
             let idx = id.index();
             if idx < self.style_flags.len() {
@@ -619,6 +619,13 @@ impl TaffyStoreLayout {
         }
         if let Some(sc_td) = changes.table(Scroll::slot()) {
             for &id in sc_td.nodes.iter().chain(&sc_td.detached) {
+                if store.is_live(id) {
+                    self.sync_node_responsive_counters(store, id);
+                }
+            }
+        }
+        if let Some(grid_td) = changes.table(GridLayout::slot()) {
+            for &id in grid_td.nodes.iter().chain(&grid_td.detached) {
                 if store.is_live(id) {
                     self.sync_node_responsive_counters(store, id);
                 }

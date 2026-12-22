@@ -260,8 +260,36 @@ impl ExactSizeIterator for GridTrackIter<'_> {}
 #[derive(Clone)]
 pub(crate) struct GridAutoTrackIter<'a> {
     inner: GridTracksIter<'a>,
+    repeat_cur: Option<(GridSingleTracksIter<'a>, GridSingleTracksIter<'a>, u16)>,
+    remaining: usize,
     calc_ctx: &'a CalcContext<'a>,
     cq_basis: (f32, f32),
+}
+
+impl<'a> GridAutoTrackIter<'a> {
+    #[inline]
+    fn new(view: GridTracksView<'a>, calc_ctx: &'a CalcContext<'a>, cq_basis: (f32, f32)) -> Self {
+        let mut remaining = 0usize;
+        for comp in view.iter() {
+            match comp {
+                GridTrackView::Single(_) => remaining = remaining.saturating_add(1),
+                GridTrackView::Repeat(r) => {
+                    let reps = match r.count() {
+                        RepeatCount::Fixed(n) => usize::from(n.max(1)),
+                        RepeatCount::AutoFill | RepeatCount::AutoFit => 1,
+                    };
+                    remaining = remaining.saturating_add(reps.saturating_mul(r.iter().len()));
+                }
+            }
+        }
+        Self {
+            inner: view.iter(),
+            repeat_cur: None,
+            remaining,
+            calc_ctx,
+            cq_basis,
+        }
+    }
 }
 
 impl Iterator for GridAutoTrackIter<'_> {
@@ -269,17 +297,41 @@ impl Iterator for GridAutoTrackIter<'_> {
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        let comp = self.inner.next()?;
-        let single = match comp {
-            GridTrackView::Single(s) => s,
-            GridTrackView::Repeat(r) => r.iter().next().unwrap_or(GridSingleTrack::Auto),
-        };
-        Some(map_single_track(single, self.calc_ctx, self.cq_basis))
+        loop {
+            if let Some((cur, template, reps_left)) = &mut self.repeat_cur {
+                if let Some(single) = cur.next() {
+                    self.remaining = self.remaining.saturating_sub(1);
+                    return Some(map_single_track(single, self.calc_ctx, self.cq_basis));
+                }
+                if *reps_left > 1 {
+                    *reps_left -= 1;
+                    *cur = template.clone();
+                    continue;
+                }
+                self.repeat_cur = None;
+            }
+            match self.inner.next()? {
+                GridTrackView::Single(s) => {
+                    self.remaining = self.remaining.saturating_sub(1);
+                    return Some(map_single_track(s, self.calc_ctx, self.cq_basis));
+                }
+                GridTrackView::Repeat(r) => {
+                    let reps = match r.count() {
+                        RepeatCount::Fixed(n) => n.max(1),
+                        RepeatCount::AutoFill | RepeatCount::AutoFit => 1,
+                    };
+                    let it = r.iter();
+                    if it.len() > 0 {
+                        self.repeat_cur = Some((it.clone(), it, reps));
+                    }
+                }
+            }
+        }
     }
 
     #[inline]
     fn size_hint(&self) -> (usize, Option<usize>) {
-        self.inner.size_hint()
+        (self.remaining, Some(self.remaining))
     }
 }
 
@@ -360,11 +412,7 @@ impl GridContainerStyle for StyleView<'_> {
             .resource::<GridTracks>(rid)
             .filter(|v| !v.is_subgrid())
             .unwrap_or(GridTracksView::EMPTY);
-        GridAutoTrackIter {
-            inner: view.iter(),
-            calc_ctx: self.calc_ctx,
-            cq_basis: self.cq_basis,
-        }
+        GridAutoTrackIter::new(view, self.calc_ctx, self.cq_basis)
     }
 
     fn grid_auto_columns(&self) -> Self::AutoTrackList<'_> {
@@ -380,11 +428,7 @@ impl GridContainerStyle for StyleView<'_> {
             .resource::<GridTracks>(rid)
             .filter(|v| !v.is_subgrid())
             .unwrap_or(GridTracksView::EMPTY);
-        GridAutoTrackIter {
-            inner: view.iter(),
-            calc_ctx: self.calc_ctx,
-            cq_basis: self.cq_basis,
-        }
+        GridAutoTrackIter::new(view, self.calc_ctx, self.cq_basis)
     }
 
     fn grid_auto_flow(&self) -> GridAutoFlow {

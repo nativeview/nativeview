@@ -150,4 +150,8 @@ fn viewport_intrinsic_and_calc_units_roundtrip() {
         assert_ne!(opt_bits, 0);
         assert_eq!(<Option<Length> as WordValue>::from_bits(opt_bits), Some(c));
     }
+
+    // Raw reserved primary tag `0b11` returns 0.0 from `value()` rather than interpreting bits as f32.
+    assert_eq!(Length(0x3F80_0003).value(), 0.0);
+    assert_eq!(Length(0x42C8_0003).value(), 0.0);
 }

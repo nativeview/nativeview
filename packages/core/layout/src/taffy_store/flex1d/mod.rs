@@ -163,6 +163,8 @@ pub(in crate::taffy_store) fn prepare_simple_flex_1d(
 ) -> Option<Flex1dEntry> {
     let dir = style.flex_direction();
     let own_size = style.size();
+    let own_min = style.min_size();
+    let own_max = style.max_size();
     if !matches!(dir, FlexDirection::Row | FlexDirection::Column)
         || style.flex_wrap() != FlexWrap::NoWrap
         || style.align_items().keyword == AlignItemsKeyword::Baseline
@@ -170,6 +172,7 @@ pub(in crate::taffy_store) fn prepare_simple_flex_1d(
         || style.scrollbar_width() != 0.0
         || own_size.width.is_sizing_keyword()
         || own_size.height.is_sizing_keyword()
+        || style.has_min_max_sizing_keyword()
     {
         return None;
     }
@@ -191,12 +194,10 @@ pub(in crate::taffy_store) fn prepare_simple_flex_1d(
         Size::ZERO
     };
 
-    let min_size = style
-        .min_size()
+    let min_size = own_min
         .maybe_resolve(parent_size, calc)
         .maybe_add(box_sizing_adjustment);
-    let max_size = style
-        .max_size()
+    let max_size = own_max
         .maybe_resolve(parent_size, calc)
         .maybe_add(box_sizing_adjustment);
     let clamped_style_size = if inputs.sizing_mode == SizingMode::InherentSize {
@@ -388,9 +389,12 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
             return None;
         }
         let size_style = child_style.size();
+        let min_size_style = child_style.min_size();
+        let max_size_style = child_style.max_size();
         let flex_basis_style = child_style.flex_basis();
         if size_style.width.is_sizing_keyword()
             || size_style.height.is_sizing_keyword()
+            || child_style.has_min_max_sizing_keyword()
             || flex_basis_style.is_sizing_keyword()
             || flex_basis_style.is_content()
         {
@@ -426,15 +430,13 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
             .maybe_resolve(percent_resolution_main, calc)
             .maybe_add(child_bsa.main_val(dir));
 
-        let max_size_style = child_style.max_size();
         let item = FlexItem1D {
             node: child,
             order: order as u32,
             size: size_style
                 .maybe_resolve(percent_resolution_size, calc)
                 .maybe_add(child_bsa),
-            min_size: child_style
-                .min_size()
+            min_size: min_size_style
                 .maybe_resolve(percent_resolution_size, calc)
                 .maybe_add(child_bsa),
             max_size: max_size_style

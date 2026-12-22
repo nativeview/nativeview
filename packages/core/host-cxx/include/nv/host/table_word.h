@@ -331,7 +331,7 @@ NV_INLINE int nv_field_opt_encode(NvFieldSpec f, int present, uint32_t value, ui
     case NV_OPT_TAG_XOR:
       if (f.kind == (uint8_t)NV_FIELD_LENGTH) {
         const uint32_t norm =
-            (value & NV_LENGTH_TAG_MASK) == NV_LENGTH_TAG_MASK ? (uint32_t)NV_LENGTH_AUTO : value;
+            (value & NV_LENGTH_TAG_MASK) == NV_LENGTH_TAG_MASK ? (uint32_t)NV_LENGTH_EXT_AUTO : value;
         wb = present ? (norm ^ NV_LENGTH_TAG_MASK) : 0u;
       } else {
         const uint32_t norm =

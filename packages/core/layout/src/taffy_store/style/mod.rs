@@ -153,7 +153,19 @@ impl<'a> StyleView<'a> {
     #[inline]
     fn lookup_calc(&self, slot: u16) -> Option<(ResourceId, CalcExprView<'a>)> {
         if let Some(r) = self.responsive() {
-            for &rid in r.calc_layers[..usize::from(r.calc_layer_count)].iter().rev() {
+            let idx = usize::from(slot);
+            if idx < r.calc_slot_res.len() {
+                let rid = r.calc_slot_res[idx];
+                if rid.is_none() {
+                    return None;
+                }
+                return self
+                    .store
+                    .resource::<CalcTable>(rid)
+                    .and_then(|t| t.get(slot))
+                    .map(|e| (rid, e));
+            }
+            for &rid in r.calc_extra_layers[..usize::from(r.calc_extra_count)].iter().rev() {
                 if let Some(expr) = self.store.resource::<CalcTable>(rid).and_then(|t| t.get(slot)) {
                     return Some((rid, expr));
                 }
@@ -168,6 +180,15 @@ impl<'a> StyleView<'a> {
             .resource::<CalcTable>(rid)
             .and_then(|t| t.get(slot))
             .map(|e| (rid, e))
+    }
+
+    #[inline(always)]
+    pub(crate) fn has_min_max_sizing_keyword(&self) -> bool {
+        let l = self.layout();
+        l.min_width().is_intrinsic_keyword()
+            || l.min_height().is_intrinsic_keyword()
+            || l.max_width().is_intrinsic_keyword()
+            || l.max_height().is_intrinsic_keyword()
     }
 
     #[inline(always)]

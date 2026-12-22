@@ -290,3 +290,68 @@ fn warm_dynamic_grid_relayout_is_zero_alloc() {
     assert_eq!(clean_allocs, 0, "clean frame on dynamic grid must be 0 allocs");
     assert_eq!(layout.layout_of(child).unwrap().width, 250.0);
 }
+
+#[test]
+fn grid_layout_dynamic_mutation_tracks_vp_units_and_multi_track_auto_repeat() {
+    let mut store = new_store();
+    let mut changes = ChangeSet::default();
+    let (grid, items) = {
+        let mut tx = store.tx();
+        let grid = tx.create();
+        let items: Vec<NodeId> = (0..4).map(|_| tx.create()).collect();
+        tx.set_children(NodeId::ROOT, &[grid]);
+        tx.set_children(grid, &items);
+        // Initially NO GridLayout row at all!
+        tx.edit::<Layout>(grid)
+            .display(Display::Grid)
+            .width(Length::points(500.0));
+        tx.commit_into(&mut changes);
+        (grid, items)
+    };
+
+    let mut layout = TaffyStoreLayout::new();
+    layout.sync_changes(&store, &changes);
+    assert!(layout.compute_layout(
+        &store,
+        NodeId::ROOT,
+        Viewport { width: 1000.0, height: 600.0, scale_factor: 1.0 },
+    ));
+
+    // Dynamically attach GridLayout with a viewport-unit track (`25vw`) + multi-track `auto_rows`
+    // (`repeat(2, 20px 50px)` -> rows 0..4 get heights 20, 50, 20, 50!).
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        let cols = GridTracks::new(vec![GridTrack::MinMax(
+            GridTrackUnit::Min(Length::vw(25.0), Length::points(400.0)),
+            GridTrackUnit::Min(Length::vw(25.0), Length::points(400.0)),
+        )]);
+        let auto_rows = GridTracks::new(vec![GridTrack::repeat_many(
+            RepeatCount::Fixed(2),
+            [GridSingleTrack::px(20.0), GridSingleTrack::px(50.0)],
+        )]);
+        tx.edit::<GridLayout>(grid)
+            .template_columns(Some(&cols))
+            .auto_rows(Some(&auto_rows));
+        tx.commit_into(&mut changes);
+    }
+    layout.sync_changes(&store, &changes);
+    assert!(layout.compute_layout(
+        &store,
+        NodeId::ROOT,
+        Viewport { width: 1000.0, height: 600.0, scale_factor: 1.0 },
+    ));
+    assert_eq!(layout.layout_of(items[0]).unwrap().width, 250.0);
+    assert_eq!(layout.layout_of(items[0]).unwrap().height, 20.0);
+    assert_eq!(layout.layout_of(items[1]).unwrap().height, 50.0);
+    assert_eq!(layout.layout_of(items[2]).unwrap().height, 20.0);
+    assert_eq!(layout.layout_of(items[3]).unwrap().height, 50.0);
+
+    // Viewport resize MUST invalidate `grid` because `sync_style_flag_tables` synced `GridLayout`!
+    assert!(layout.compute_layout(
+        &store,
+        NodeId::ROOT,
+        Viewport { width: 800.0, height: 600.0, scale_factor: 1.0 },
+    ));
+    assert_eq!(layout.layout_of(items[0]).unwrap().width, 200.0);
+}

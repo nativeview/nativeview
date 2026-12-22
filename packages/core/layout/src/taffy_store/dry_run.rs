@@ -345,8 +345,14 @@ impl DryRunScratch {
                     let svh = u64::from(media_env.resolved_svh_px().to_bits());
                     let lvh = u64::from(media_env.resolved_lvh_px().to_bits());
                     let kb = u64::from(media_env.kb_bottom_px.to_bits());
+                    let st = u64::from(media_env.safe_top_px.to_bits());
+                    let sr = u64::from(media_env.safe_right_px.to_bits());
+                    let sb = u64::from(media_env.safe_bottom_px.to_bits());
+                    let sl = u64::from(media_env.safe_left_px.to_bits());
                     hash = super::responsive::mix64(hash, dvh | (svh << 32));
                     hash = super::responsive::mix64(hash, lvh | (kb << 32));
+                    hash = super::responsive::mix64(hash, st | (sr << 32));
+                    hash = super::responsive::mix64(hash, sb | (sl << 32));
                 }
             }
             DryMeasureKey::new(root, constraints, ideal, hash)

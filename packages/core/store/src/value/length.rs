@@ -257,19 +257,20 @@ impl Length {
         Self(((slot as u32) << 16) | Self::EXT_CALC)
     }
 
-    /// Extracts the numeric magnitude (`0.0` for `auto`, `min-content`, `max-content`, and `calc`).
+    /// Extracts the numeric magnitude (`0.0` for `auto`, `min-content`, `max-content`, `calc`,
+    /// and reserved tag `0b11`).
     #[inline(always)]
     pub const fn value(self) -> f32 {
-        if self.0 & Self::TAG_MASK == Self::TAG_EXT {
-            match self.0 & Self::EXT_MASK {
+        match self.0 & Self::TAG_MASK {
+            Self::TAG_POINTS | Self::TAG_PERCENT => f32::from_bits(self.0 & !Self::TAG_MASK),
+            Self::TAG_EXT => match self.0 & Self::EXT_MASK {
                 Self::EXT_AUTO
                 | Self::EXT_MIN_CONTENT
                 | Self::EXT_MAX_CONTENT
                 | Self::EXT_CALC => 0.0,
                 _ => f32::from_bits(self.0 & !Self::EXT_MASK),
-            }
-        } else {
-            f32::from_bits(self.0 & !Self::TAG_MASK)
+            },
+            _ => 0.0,
         }
     }
 

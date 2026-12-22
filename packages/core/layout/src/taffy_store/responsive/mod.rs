@@ -95,13 +95,43 @@ pub(crate) struct ResolvedResponsiveStyle {
     pub(crate) grid_item_words: [Word; 2],
     pub(crate) tf_words: [Word; nativeview_tables::tables::TRANSFORM_WORDS],
     pub(crate) has_transform: bool,
-    /// Stacked `CalcTable` resource layers (index 0 = base row, higher = matching rules) so
-    /// responsive rules patching different `calc()` fields compose cleanly with 0 heap allocs.
-    pub(crate) calc_layers: [ResourceId; 4],
-    pub(crate) calc_layer_count: u8,
+    /// Per-field winning `CalcTable` resource ID for canonical `Layout` calc slots (`0..21`).
+    /// Composes arbitrary numbers of matching responsive rules with 0 heap allocs and O(1) lookup.
+    pub(crate) calc_slot_res: [ResourceId; nativeview_tables::tables::calc_field::COUNT],
+    /// Fallback layer stack for non-canonical calc slots `>= calc_field::COUNT`.
+    pub(crate) calc_extra_layers: [ResourceId; 4],
+    pub(crate) calc_extra_count: u8,
 }
 
 impl ResolvedResponsiveStyle {
+    #[inline]
+    fn record_calc_table(&mut self, store: &NodeStore, cid: ResourceId) {
+        if cid.is_none() {
+            return;
+        }
+        let Some(table) = store.resource::<nativeview_tables::tables::CalcTable>(cid) else {
+            return;
+        };
+        let mut has_extra = false;
+        for (slot, _) in table.iter() {
+            let idx = usize::from(slot);
+            if idx < self.calc_slot_res.len() {
+                self.calc_slot_res[idx] = cid;
+            } else {
+                has_extra = true;
+            }
+        }
+        if has_extra {
+            let count = usize::from(self.calc_extra_count);
+            if count < self.calc_extra_layers.len() {
+                self.calc_extra_layers[count] = cid;
+                self.calc_extra_count += 1;
+            } else {
+                self.calc_extra_layers[self.calc_extra_layers.len() - 1] = cid;
+            }
+        }
+    }
+
     #[inline]
     fn from_store_base(store: &NodeStore, id: NodeId) -> Self {
         let mut layout_words = [0u32; nativeview_tables::tables::LAYOUT_WORDS];
@@ -137,12 +167,7 @@ impl ResolvedResponsiveStyle {
         store.copy_row_words::<TransformTable>(id, &mut tf_words);
         let has_transform = transform_words_non_identity(store, &tf_words);
         let base_calc = NvLayout::CALC_EXPRS.get(&layout_words);
-        let (calc_layers, calc_layer_count) = if base_calc.is_none() {
-            ([ResourceId::NONE; 4], 0)
-        } else {
-            ([base_calc, ResourceId::NONE, ResourceId::NONE, ResourceId::NONE], 1)
-        };
-        Self {
+        let mut out = Self {
             show_on_hidden: false,
             layout_words,
             border_width: vis.border_width(),
@@ -157,9 +182,12 @@ impl ResolvedResponsiveStyle {
             grid_item_words,
             tf_words,
             has_transform,
-            calc_layers,
-            calc_layer_count,
-        }
+            calc_slot_res: [ResourceId::NONE; nativeview_tables::tables::calc_field::COUNT],
+            calc_extra_layers: [ResourceId::NONE; 4],
+            calc_extra_count: 0,
+        };
+        out.record_calc_table(store, base_calc);
+        out
     }
 
     #[inline]
@@ -185,8 +213,9 @@ impl ResolvedResponsiveStyle {
             grid_item_words,
             tf_words,
             has_transform: false,
-            calc_layers: [ResourceId::NONE; 4],
-            calc_layer_count: 0,
+            calc_slot_res: [ResourceId::NONE; nativeview_tables::tables::calc_field::COUNT],
+            calc_extra_layers: [ResourceId::NONE; 4],
+            calc_extra_count: 0,
         }
     }
 
@@ -194,15 +223,8 @@ impl ResolvedResponsiveStyle {
     fn apply_patch(&mut self, store: &NodeStore, pv: RowPatchView<'_>) {
         if pv.has_table::<NvLayout>()
             && let Some(cid) = pv.get_res_id(NvLayout::CALC_EXPRS)
-            && !cid.is_none()
         {
-            let count = usize::from(self.calc_layer_count);
-            if count < self.calc_layers.len() {
-                self.calc_layers[count] = cid;
-                self.calc_layer_count += 1;
-            } else {
-                self.calc_layers[self.calc_layers.len() - 1] = cid;
-            }
+            self.record_calc_table(store, cid);
         }
         pv.apply_table::<NvLayout>(&mut self.layout_words);
         if pv.has_table::<Visual>() {
