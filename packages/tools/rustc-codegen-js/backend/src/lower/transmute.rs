@@ -6,7 +6,7 @@ use crate::ir::{TypeId, TypeKind};
 use crate::jsast::{self, BinOp, Expr, Stmt};
 
 use super::LowerCx;
-use super::cast::{convert_wide_ptr, peel_transparent, wrap_array_to_slot};
+use super::cast::{convert_wide_ptr, is_big_int, peel_transparent, wrap_array_to_slot};
 use super::mem::{is_linear_aggregate, load_linear, store_linear};
 use super::operand::{is_raw_ptr, mask_scalar, peel_scalar_kind, ptr_pointee, scalar_slot_kind};
 
@@ -125,7 +125,25 @@ fn lower_thin_ptr_transmute(
         return (Vec::new(), jsast::rt_call("to_linear", vec![val, jsast::num(align as f64)]));
     }
     if cx.byte_set.contains(fp) && cx.byte_set.contains(tp) {
-        return (Vec::new(), jsast::binary(BinOp::UShr, val, jsast::num(0)));
+        let from_scalar = scalar_slot_kind(cx.types, fp);
+        let to_scalar = scalar_slot_kind(cx.types, tp);
+        if from_scalar.is_none() && to_scalar.is_none() {
+            return (Vec::new(), jsast::binary(BinOp::UShr, val, jsast::num(0)));
+        }
+        if to_scalar.is_none() {
+            let align = cx.type_align(tp);
+            return (Vec::new(), jsast::rt_call("to_linear", vec![val, jsast::num(align as f64)]));
+        }
+        if !to_is_raw
+            && let Some(kind) = to_scalar
+        {
+            let from_is_raw = is_raw_ptr(cx.types, from_inner);
+            if !from_is_raw && from_scalar == Some(kind) {
+                return (Vec::new(), val);
+            }
+            return (Vec::new(), jsast::rt_call("lin_slot", vec![val, jsast::string(kind)]));
+        }
+        return (Vec::new(), val);
     }
     if !cx.byte_set.contains(fp) && !cx.byte_set.contains(tp) {
         if matches!(cx.types.get(fp).map(|i| &i.kind), Some(TypeKind::Array { .. }))
@@ -149,7 +167,7 @@ fn lower_thin_ptr_transmute(
     {
         return (Vec::new(), jsast::rt_call("from_handle_slot", vec![val, jsast::string(kind)]));
     }
-    if to_is_raw
+    let base = if to_is_raw
         && matches!(
             cx.types.get(tp).map(|i| &i.kind),
             Some(
@@ -159,9 +177,22 @@ fn lower_thin_ptr_transmute(
             )
         )
     {
-        return (Vec::new(), val);
+        val
+    } else {
+        jsast::rt_call("from_handle", vec![val])
+    };
+    let from_sz = cx.type_size(fp);
+    let to_sz = cx.type_size(tp);
+    if from_sz == 1 && to_sz > 1 {
+        let tp_inner = peel_transparent(cx.types, tp);
+        let mk = if is_big_int(cx.types, tp_inner) {
+            jsast::arrow(Vec::new(), jsast::bigint(0u32))
+        } else {
+            jsast::null()
+        };
+        return (Vec::new(), jsast::rt_call("unscale", vec![base, jsast::num(to_sz as f64), mk]));
     }
-    (Vec::new(), jsast::rt_call("from_handle", vec![val]))
+    (Vec::new(), base)
 }
 
 fn elide_scalar_or_ptr_int_transmute(
@@ -229,5 +260,99 @@ fn elide_scalar_or_ptr_int_transmute(
             Some(jsast::binary(BinOp::StrictNe, val.clone(), jsast::num(0)))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::classify::classify_program;
+    use crate::ir::body::*;
+    use crate::ir::types::ScalarKind;
+    use crate::ir::{ByteSeed, TypeId, TypeInfo, TypeKind, TypeTable};
+    use crate::jsast::{self, Style};
+    use crate::lower::{LinStaticPool, lower_fn};
+
+    fn render(ir_fn: &IrFn, types: &TypeTable, bs: &crate::classify::ByteSet) -> String {
+        let mut pool = LinStaticPool::default();
+        let mut zombies = Vec::new();
+        let stmt = lower_fn("f$h0", ir_fn, types, bs, &mut pool, &mut zombies);
+        jsast::program_to_string_styled(&[stmt], Style::Compact)
+    }
+
+    #[test]
+    fn byte_ptr_to_object_u32_ptr_calls_unscale_and_slice_to_lin_array_uses_lin_array_view() {
+        let mut types = TypeTable::default();
+        let u8_ty = TypeId(1);
+        let u32_ty = TypeId(2);
+        let ptr_u8 = TypeId(3);
+        let ptr_u32 = TypeId(4);
+        let slice_u32 = TypeId(5);
+        let arr7_u32 = TypeId(6);
+        let ref_slice = TypeId(7);
+        let ref_arr7 = TypeId(8);
+        types.insert(u8_ty, TypeInfo { size: 1, align: 1, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int { bits: 8, signed: false }) });
+        types.insert(u32_ty, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int { bits: 32, signed: false }) });
+        types.insert(ptr_u8, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: u8_ty, is_mut: true, is_raw: true } });
+        types.insert(ptr_u32, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: u32_ty, is_mut: true, is_raw: true } });
+        types.insert(slice_u32, TypeInfo { size: 0, align: 4, is_sized: false, is_zst: false, is_indirect_js: true, kind: TypeKind::Slice(u32_ty) });
+        types.insert(arr7_u32, TypeInfo { size: 28, align: 4, is_sized: true, is_zst: false, is_indirect_js: true, kind: TypeKind::Array { elem: u32_ty, len: 7 } });
+        types.insert(ref_slice, TypeInfo { size: 8, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: slice_u32, is_mut: false, is_raw: false } });
+        types.insert(ref_arr7, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: arr7_u32, is_mut: false, is_raw: false } });
+        let bs = classify_program(
+            &types,
+            &[
+                ByteSeed::ByteIntrinsic { ty: u8_ty },
+                ByteSeed::PtrCast { from: slice_u32, to: arr7_u32 },
+            ],
+        );
+
+        let cast_u8_u32 = IrFn {
+            arg_count: 1,
+            tracks_caller: false,
+            locals: vec![
+                IrLocal { name: "_0".into(), ty: ptr_u32, is_param: false, bare_borrowed: false, spread_arity: None },
+                IrLocal { name: "p".into(), ty: ptr_u8, is_param: true, bare_borrowed: false, spread_arity: None },
+            ],
+            blocks: vec![IrBlock {
+                stmts: vec![IrStmt::Assign {
+                    place: IrPlace { local: 0, projections: vec![] },
+                    rvalue: IrRvalue::Cast {
+                        kind: IrCastKind::PtrToPtr,
+                        operand: IrOperand::Copy(IrPlace { local: 1, projections: vec![] }),
+                        from_ty: ptr_u8,
+                        to_ty: ptr_u32,
+                    },
+                }],
+                term: IrTerm::Return,
+            }],
+        };
+        let js1 = render(&cast_u8_u32, &types, &bs);
+        assert!(js1.contains("__rt.unscale(p,4,null)"), "expected unscale, got: {js1}");
+
+        let slice_to_arr = IrFn {
+            arg_count: 1,
+            tracks_caller: false,
+            locals: vec![
+                IrLocal { name: "_0".into(), ty: ref_arr7, is_param: false, bare_borrowed: false, spread_arity: None },
+                IrLocal { name: "s".into(), ty: ref_slice, is_param: true, bare_borrowed: false, spread_arity: None },
+            ],
+            blocks: vec![IrBlock {
+                stmts: vec![IrStmt::Assign {
+                    place: IrPlace { local: 0, projections: vec![] },
+                    rvalue: IrRvalue::Cast {
+                        kind: IrCastKind::PtrToPtr,
+                        operand: IrOperand::Copy(IrPlace { local: 1, projections: vec![] }),
+                        from_ty: ref_slice,
+                        to_ty: ref_arr7,
+                    },
+                }],
+                term: IrTerm::Return,
+            }],
+        };
+        let js2 = render(&slice_to_arr, &types, &bs);
+        assert!(
+            js2.contains("__rt.lin_array_view(s,7,\"u32\",4)") && js2.contains("__rt.sp_restore($sp)"),
+            "expected lin_array_view with sp frame, got: {js2}"
+        );
     }
 }

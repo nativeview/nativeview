@@ -414,7 +414,8 @@ fn expr_calls_sp_alloc(expr: &Expr) -> bool {
             let is_sp = matches!(
                 &**callee,
                 Expr::Member(obj, method)
-                    if matches!(&**obj, Expr::Ident(n) if n == "__rt") && method == "sp_alloc"
+                    if matches!(&**obj, Expr::Ident(n) if n == "__rt")
+                        && matches!(method.as_str(), "sp_alloc" | "lin_array_view")
             );
             is_sp || expr_calls_sp_alloc(callee) || args.iter().any(expr_calls_sp_alloc)
         }

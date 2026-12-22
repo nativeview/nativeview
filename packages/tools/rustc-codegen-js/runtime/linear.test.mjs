@@ -464,3 +464,37 @@ test("_on_views notifies aliases on init, buffer growth, and late registration",
   assert.equal(lateDv, rt.DV);
   rt.lin_dealloc(big, 512 * 1024, 8);
 });
+
+test("lin_array_view packs JS scalar slices without corrupting Vec<u32> heap blocks and stays zero-copy on linear slices", () => {
+  const rt = loadRuntime();
+  // Allocate a Vec<u32>-like heap block and retype it via unscale.
+  const raw = rt.alloc(40, 4);
+  const typed = rt.unscale(raw, 4, null);
+  const blk = rt._heap_block(typed.buf);
+  assert.equal(blk.es, 4);
+  assert.equal(blk.fresh, false);
+  const words = [0x11223344, 0x55667788, 0x99aabbcc, 0xddeeff00, 1, 2, 3];
+  for (let i = 0; i < words.length; i++) typed.buf[2 + i] = words[i];
+
+  const savedSp = rt.sp;
+  const slice = { buf: typed.buf, off: 2, len: 7 };
+  const addr = rt.lin_array_view(slice, 7, "u32", 4);
+  assert.equal(typeof addr, "number");
+  // Source heap block must NOT be promoted/corrupted by byte truncation.
+  assert.equal(blk.linear, undefined);
+  for (let i = 0; i < words.length; i++) {
+    assert.equal(rt.DV.getUint32(addr + i * 4, true), words[i]);
+    assert.equal(typed.buf[2 + i], words[i]);
+  }
+  rt.sp_restore(savedSp);
+
+  // Already-linear slice returns exact byte address with zero stack allocation.
+  const lin = rt.lin_alloc(16, 4);
+  rt.DV.setUint32(lin + 4, 0xdeadbeef, true);
+  const linSlice = rt.lin_slice(lin + 4, 3, "u32");
+  const spBefore = rt.sp;
+  const direct = rt.lin_array_view(linSlice, 3, "u32", 4);
+  assert.equal(direct, lin + 4);
+  assert.equal(rt.sp, spBefore);
+  rt.lin_dealloc(lin, 16, 4);
+});

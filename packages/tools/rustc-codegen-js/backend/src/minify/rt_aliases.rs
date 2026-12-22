@@ -32,6 +32,7 @@ const IMMUTABLE_RT_HELPERS: &[&str] = &[
     "lin_write_bytes",
     "lin_slot",
     "lin_slice",
+    "lin_array_view",
     "lin_static",
     "lin_eq",
     "lin_compare_bytes",

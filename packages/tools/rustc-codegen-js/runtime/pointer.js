@@ -361,3 +361,41 @@ globalThis.__rt.subslice = (s, from, to, fromEnd, stride) => {
   }
   return { buf: s.buf, off: (s.off | 0) + from, len: newLen };
 };
+
+// lin_array_view(p, count, kind, align): produces a linear byte address for a
+// slice/pointer-to-array cast (`&[T]` / `*const T` -> `&[T; N]` where `[T; N]`
+// is byte-backed and `T` is a scalar). Already-linear buffers return their byte
+// address directly with zero copies; JS scalar arrays (e.g. `Vec<u32>` or an
+// Object-model `[u32; M]`) pack `count` elements into a linear stack scratch
+// slot without mutating or corrupting the source array.
+globalThis.__rt.lin_array_view = (p, count, kind, align) => {
+  const rt = globalThis.__rt;
+  rt.lin_init();
+  if (typeof p === "number") return p >>> 0;
+  if (p !== null && typeof p === "object") {
+    if (p.buf === rt.U8) return (p.off | 0) >>> 0;
+    if (p.buf && rt.U8 && p.buf.buffer === rt.U8.buffer && p.buf.BYTES_PER_ELEMENT) {
+      return ((p.off | 0) * p.buf.BYTES_PER_ELEMENT) >>> 0;
+    }
+    if (p.buf !== undefined) {
+      const stride =
+        kind === "u16" || kind === "i16" ? 2 :
+        kind === "u32" || kind === "i32" || kind === "f32" ? 4 :
+        kind === "u64" || kind === "i64" || kind === "f64" ? 8 : 1;
+      if (Array.isArray(p.buf)) {
+        const blk = rt._heap_block(p.buf);
+        if (blk !== undefined && blk.linear !== undefined) {
+          const es = blk.es > 1 ? blk.es : 1;
+          return (blk.linear + (p.off | 0) * es) >>> 0;
+        }
+        if (stride === 1 && blk !== undefined && blk.es === 1) {
+          return rt.to_linear(p, align);
+        }
+      }
+      const dst = rt.sp_alloc(Math.max(1, count * stride), align);
+      rt.copy_nonoverlapping(dst, p, count, undefined, kind);
+      return dst;
+    }
+  }
+  return rt.to_linear(p, align);
+};

@@ -7,7 +7,7 @@ use crate::jsast::{self, BinOp, Expr, Stmt};
 
 use super::LowerCx;
 use super::mem::{addr_offset, is_linear_aggregate, load_linear, store_linear};
-use super::operand::{mask_int, ptr_pointee};
+use super::operand::{mask_int, ptr_pointee, scalar_slot_kind};
 use super::transmute::lower_transmute;
 
 pub(super) fn lower_cast(
@@ -45,6 +45,38 @@ pub(super) fn lower_cast(
                 && let Some(res) = convert_wide_ptr(cx, from_p, to_p, &val)
             {
                 return res;
+            }
+            // Slice/element pointer to byte-backed scalar array (`&[T]` / `*const T` -> `&[T; N]`):
+            // when `T` is a scalar outside `ByteSet` (e.g. `Vec<u32>` sliced as `&[u32]` and
+            // converted via `try_into::<&[u32; 7]>()`), use `lin_array_view` so already-linear
+            // slices stay zero-copy while JS scalar arrays pack `N` elements into linear stack
+            // scratch without corrupting the source heap block.
+            if let (Some(fp), Some(tp)) = (from_p, to_p)
+                && cx.byte_set.contains(tp)
+                && let Some(TypeKind::Array { elem: arr_elem, len }) =
+                    cx.types.get(tp).map(|i| &i.kind)
+                && !cx.byte_set.contains(*arr_elem)
+                && let Some(kind) = scalar_slot_kind(cx.types, *arr_elem)
+            {
+                let from_elem = match cx.types.get(fp).map(|i| &i.kind) {
+                    Some(TypeKind::Slice(e)) => *e,
+                    _ => fp,
+                };
+                if from_elem == *arr_elem {
+                    let align = cx.type_align(tp);
+                    return (
+                        Vec::new(),
+                        jsast::rt_call(
+                            "lin_array_view",
+                            vec![
+                                val,
+                                jsast::num(*len as f64),
+                                jsast::string(kind),
+                                jsast::num(align as f64),
+                            ],
+                        ),
+                    );
+                }
             }
             // Wide-to-thin pointer cast (`*const [T] as *const T`, `*const [u32] as *const u8`,
             // `*const dyn Tr as *const ()`): extract the thin data pointer and unwrap a slice's
@@ -89,7 +121,7 @@ pub(super) fn lower_cast(
                     (Vec::new(), jsast::rt_call("to_linear", vec![val, jsast::num(align as f64)]))
                 }
                 (Some(fp), Some(tp)) if cx.byte_set.contains(fp) && !cx.byte_set.contains(tp) => {
-                    if cx.type_size(to_ty) == 8
+                    let base = if cx.type_size(to_ty) == 8
                         || matches!(
                             cx.types.get(tp).map(|i| &i.kind),
                             Some(
@@ -101,9 +133,25 @@ pub(super) fn lower_cast(
                             )
                         )
                     {
-                        (Vec::new(), val)
+                        val
                     } else {
-                        (Vec::new(), jsast::rt_call("from_handle", vec![val]))
+                        jsast::rt_call("from_handle", vec![val])
+                    };
+                    let from_sz = cx.type_size(fp);
+                    let to_sz = cx.type_size(tp);
+                    if cx.type_size(to_ty) == 4 && from_sz == 1 && to_sz > 1 {
+                        let tp_inner = peel_transparent(cx.types, tp);
+                        let mk = if is_big_int(cx.types, tp_inner) {
+                            jsast::arrow(Vec::new(), jsast::bigint(0u32))
+                        } else {
+                            jsast::null()
+                        };
+                        (
+                            Vec::new(),
+                            jsast::rt_call("unscale", vec![base, jsast::num(to_sz as f64), mk]),
+                        )
+                    } else {
+                        (Vec::new(), base)
                     }
                 }
                 (Some(fp), Some(tp)) if !cx.byte_set.contains(fp) && !cx.byte_set.contains(tp) => {

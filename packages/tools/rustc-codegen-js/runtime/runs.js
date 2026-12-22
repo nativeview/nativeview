@@ -172,7 +172,10 @@ globalThis.__rt.copy_nonoverlapping = (dst, src, count, clone, kind) => {
       for (let i = 0; i < count; i++) {
         const o = (base + i * stride) >>> 0;
         let v;
-        if (kind === "u32") v = dv.getUint32(o, true);
+        if (kind === "u8") v = dv.getUint8(o);
+        else if (kind === "i8") v = dv.getInt8(o);
+        else if (kind === "bool") v = dv.getUint8(o) !== 0;
+        else if (kind === "u32") v = dv.getUint32(o, true);
         else if (kind === "i32") v = dv.getInt32(o, true);
         else if (kind === "f32") v = dv.getFloat32(o, true);
         else if (kind === "u16") v = dv.getUint16(o, true);
@@ -189,7 +192,10 @@ globalThis.__rt.copy_nonoverlapping = (dst, src, count, clone, kind) => {
     for (let i = 0; i < count; i++) {
       const o = (base + i * stride) >>> 0;
       const v = sBuf[sOff + i];
-      if (kind === "u32") dv.setUint32(o, v, true);
+      if (kind === "u8") dv.setUint8(o, v & 0xff);
+      else if (kind === "i8") dv.setInt8(o, v);
+      else if (kind === "bool") dv.setUint8(o, v ? 1 : 0);
+      else if (kind === "u32") dv.setUint32(o, v, true);
       else if (kind === "i32") dv.setInt32(o, v, true);
       else if (kind === "f32") dv.setFloat32(o, v, true);
       else if (kind === "u16") dv.setUint16(o, v, true);
