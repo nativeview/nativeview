@@ -28,6 +28,8 @@ use super::overlays::{
     SelectRecipeProps, SelectRecipeSlots,
 };
 
+const MAX_SLOT_CACHE_ENTRIES: usize = 1024;
+
 macro_rules! cached_slots {
     ($cache_name:ident, $ty:ty, $key:expr, $build:expr) => {{
         thread_local! {
@@ -39,7 +41,11 @@ macro_rules! cached_slots {
                 return hit.clone();
             }
             let built = $build;
-            cell.borrow_mut().insert(key, built.clone());
+            let mut map = cell.borrow_mut();
+            if map.len() >= MAX_SLOT_CACHE_ENTRIES {
+                map.clear();
+            }
+            map.insert(key, built.clone());
             built
         })
     }};
@@ -59,10 +65,16 @@ pub(crate) fn button(
     if !terminal && skin == Skin::Precision {
         return ButtonRecipe.resolve_slots(props);
     }
-    let bits = (props.variant as u64)
-        | ((props.size as u64) << 4)
-        | ((props.loading as u64) << 8)
-        | ((props.disabled as u64) << 9);
+    let ButtonRecipeProps {
+        variant,
+        size,
+        loading,
+        disabled,
+    } = *props;
+    let bits = (variant as u64)
+        | ((size as u64) << 4)
+        | ((loading as u64) << 8)
+        | ((disabled as u64) << 9);
     cached_slots!(BUTTON_CACHE, ButtonRecipeSlots, skin_key(skin, terminal, bits), {
         let mut slots = ButtonRecipe.resolve_slots(props);
         if !terminal {
@@ -88,7 +100,8 @@ pub(crate) fn badge(skin: Skin, terminal: bool, props: &BadgeRecipeProps) -> Bad
     if !terminal && skin != Skin::Editorial {
         return BadgeRecipe.resolve_slots(props);
     }
-    let bits = (props.variant as u64) | ((props.subtle as u64) << 4);
+    let BadgeRecipeProps { variant, subtle } = *props;
+    let bits = (variant as u64) | ((subtle as u64) << 4);
     cached_slots!(BADGE_CACHE, BadgeRecipeSlots, skin_key(skin, terminal, bits), {
         let mut slots = BadgeRecipe.resolve_slots(props);
         if terminal {
@@ -105,7 +118,8 @@ pub(crate) fn card(skin: Skin, terminal: bool, props: &CardRecipeProps) -> CardR
     if terminal || skin == Skin::Precision {
         return CardRecipe.resolve_slots(props);
     }
-    let bits = props.variant as u64;
+    let CardRecipeProps { variant } = *props;
+    let bits = variant as u64;
     cached_slots!(CARD_CACHE, CardRecipeSlots, skin_key(skin, terminal, bits), {
         let mut slots = CardRecipe.resolve_slots(props);
         match skin {
@@ -128,10 +142,16 @@ pub(crate) fn input(skin: Skin, terminal: bool, props: &InputRecipeProps) -> Inp
     if !terminal && skin != Skin::Soft {
         return InputRecipe.resolve_slots(props);
     }
-    let bits = (props.invalid as u64)
-        | ((props.disabled as u64) << 1)
-        | ((props.read_only as u64) << 2)
-        | ((props.multiline as u64) << 3);
+    let InputRecipeProps {
+        invalid,
+        disabled,
+        read_only,
+        multiline,
+    } = *props;
+    let bits = (invalid as u64)
+        | ((disabled as u64) << 1)
+        | ((read_only as u64) << 2)
+        | ((multiline as u64) << 3);
     cached_slots!(INPUT_CACHE, InputRecipeSlots, skin_key(skin, terminal, bits), {
         let mut slots = InputRecipe.resolve_slots(props);
         if terminal {

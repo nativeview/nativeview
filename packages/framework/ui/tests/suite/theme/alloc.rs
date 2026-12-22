@@ -418,3 +418,145 @@ fn cached_ui_controls_update_immediately_on_skin_polarity_and_tenant_brand_switc
         "TenantBrand must immediately update Button primary background"
     );
 }
+
+#[test]
+fn ui_style_cache_is_reentrant_clock_evicted_and_hashes_all_theme_fields() {
+    use std::sync::Arc;
+
+    use nativeview_abi::ColorRgba;
+    use nativeview_style::TypedStyle;
+    use nativeview_ui::{cached_theme_style, ui_preset_key, UiStyleCache};
+
+    // 1. Re-entrant `cached_theme_style` inside `build(theme)` must NOT panic on RefCell borrow.
+    let theme = Theme::LIGHT;
+    let outer_key = ui_preset_key("test.reentrant.outer", 1);
+    let inner_key = ui_preset_key("test.reentrant.inner", 2);
+    let outer = cached_theme_style(&theme, outer_key, |t| {
+        let _nested = cached_theme_style(t, inner_key, |inner_t| {
+            TypedStyle::new().bg(inner_t.surface.sunken)
+        });
+        TypedStyle::new().bg(t.surface.raised)
+    });
+    assert!(matches!(outer, nativeview_style::StyleSpec::Packed(_)));
+
+    // 2. Bounded Clock eviction replaces ONE cold entry in-place instead of cliff-flushing all.
+    let cache = UiStyleCache::with_capacity(2);
+    let a = cache.get_or_build(&theme, 1, |_| TypedStyle::new().padding(4.0));
+    let b = cache.get_or_build(&theme, 2, |_| TypedStyle::new().padding(8.0));
+    // Touch `a` so it gets second-chance protection while `b` stays cold.
+    let a_hit = cache.get_or_build(&theme, 1, |_| unreachable!("a must hit"));
+    assert!(Arc::ptr_eq(&a, &a_hit));
+    let _c = cache.get_or_build(&theme, 3, |_| TypedStyle::new().padding(12.0));
+    assert_eq!(cache.len(), 2, "Clock eviction must keep capacity at 2, not flush to 1");
+    let a_survived = cache.get_or_build(&theme, 1, |_| unreachable!("hot entry a must survive Clock eviction"));
+    assert!(Arc::ptr_eq(&a, &a_survived));
+    drop(b);
+
+    // 3. Exhaustive `Theme::style_cache_key()` distinguishes elevation, motion, syntax, spacing.xl,
+    //    and typography.display_lg mutations (and allocates 0 bytes).
+    let base_key = theme.style_cache_key();
+    let mut t_elev = theme;
+    t_elev.elevation.raised = None;
+    assert_ne!(t_elev.style_cache_key(), base_key, "elevation change must invalidate key");
+
+    let mut t_motion = theme;
+    t_motion.motion = t_motion.motion.reduced();
+    assert_ne!(t_motion.style_cache_key(), base_key, "motion change must invalidate key");
+
+    let mut t_syntax = theme;
+    t_syntax.syntax.keyword = ColorRgba::rgb(1, 2, 3);
+    assert_ne!(t_syntax.style_cache_key(), base_key, "syntax change must invalidate key");
+
+    let mut t_spacing = theme;
+    t_spacing.spacing.xl += 4.0;
+    assert_ne!(t_spacing.style_cache_key(), base_key, "spacing.xl change must invalidate key");
+
+    let mut t_typo = theme;
+    t_typo.typography.display_lg.size += 2.0;
+    assert_ne!(t_typo.style_cache_key(), base_key, "typography.display_lg change must invalidate key");
+
+    let (_, allocs) = count_allocs(|| black_box(theme.style_cache_key()));
+    assert_eq!(allocs, 0, "Theme::style_cache_key must allocate 0 bytes");
+}
+
+#[test]
+fn card_nv_style_color_scheme_override_wins_across_theme_switches() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use nativeview_backend_headless::HeadlessBackend;
+    use nativeview_reactive::LocalSignal;
+    use nativeview_style::TypedStyle;
+    use nativeview_tables::tables::{ColorSchemeHint, Visual};
+    use nativeview_tables::TestIdExt;
+    use nativeview_ui::{Card, PresentationPolicy, ThemeMode, UiProvider};
+    use nativeview_view::{Node, Text};
+
+    let mode_h: Rc<RefCell<Option<LocalSignal<ThemeMode>>>> = Rc::new(RefCell::new(None));
+    let mh = Rc::clone(&mode_h);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let mode = LocalSignal::new(ThemeMode::Dark);
+        *mh.borrow_mut() = Some(mode);
+        UiProvider::builder()
+            .mode(mode)
+            .presentation(PresentationPolicy::CUSTOM)
+            .children(AnyView::new(
+                Node::new()
+                    .child(
+                        Card::builder()
+                            .test_id("card-override")
+                            .nv_style(TypedStyle::new().color_scheme(ColorSchemeHint::Light))
+                            .children(AnyView::new(Text("Forced Light")))
+                            .build(),
+                    )
+                    .child(
+                        Card::builder()
+                            .test_id("card-default")
+                            .children(AnyView::new(Text("Follows Theme")))
+                            .build(),
+                    ),
+            ))
+            .build()
+    });
+
+    let mut headless = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut headless).unwrap();
+    let card_override = surface.store().find_by_test_id("card-override").expect("card-override");
+    let card_default = surface.store().find_by_test_id("card-default").expect("card-default");
+
+    assert_eq!(
+        surface.store().try_row::<Visual>(card_override).unwrap().color_scheme(),
+        ColorSchemeHint::Light,
+        "explicit nv_style.color_scheme(Light) must override Dark UiProvider on Card"
+    );
+    assert_eq!(
+        surface.store().try_row::<Visual>(card_default).unwrap().color_scheme(),
+        ColorSchemeHint::Dark
+    );
+
+    // Flip Dark -> Light -> Dark: card-override MUST stay Light while card-default tracks theme.
+    let mode = mode_h.borrow().expect("mode");
+    surface.run_in_runtime(|| mode.set(ThemeMode::Light));
+    surface.commit_to(FrameId(2), &mut headless).unwrap();
+    assert_eq!(
+        surface.store().try_row::<Visual>(card_override).unwrap().color_scheme(),
+        ColorSchemeHint::Light
+    );
+    assert_eq!(
+        surface.store().try_row::<Visual>(card_default).unwrap().color_scheme(),
+        ColorSchemeHint::Light
+    );
+
+    surface.run_in_runtime(|| mode.set(ThemeMode::Dark));
+    surface.commit_to(FrameId(3), &mut headless).unwrap();
+    assert_eq!(
+        surface.store().try_row::<Visual>(card_override).unwrap().color_scheme(),
+        ColorSchemeHint::Light,
+        "explicit nv_style.color_scheme(Light) must survive Dark theme switch on Card"
+    );
+    assert_eq!(
+        surface.store().try_row::<Visual>(card_default).unwrap().color_scheme(),
+        ColorSchemeHint::Dark
+    );
+}

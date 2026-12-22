@@ -74,8 +74,8 @@ pub struct Theme {
     pub density: UiDensity,
     /// Active sanitized Dynamic Type scale multiplier (`[0.5, 3.5]`, default `1.0`).
     pub text_scale: f32,
-    explicit_text_scale: bool,
-    base_radius: Radius,
+    pub(super) explicit_text_scale: bool,
+    pub(super) base_radius: Radius,
 }
 
 impl Default for Theme {

@@ -6,17 +6,25 @@
 //! reactivity across every `Skin`, `Polarity`, `TenantBrand`, `Accent`, `UiDensity`, `TextScale`,
 //! `PlatformLook`, and `ChromeMaterial` change.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use nativeview_abi::hash::HashMap;
-use nativeview_abi::{xxh64, ColorRgba, ColorScheme};
+use nativeview_abi::{xxh64, ColorRgba, ColorScheme, Xxh64Hasher};
+#[cfg(feature = "charts")]
+use nativeview_charts::ChartPalette;
+use nativeview_physics::{CubicBezier, SpringSpec};
+use nativeview_store::Rgba;
 use nativeview_style::__macro_support::{ConstPackedStyle, ConstStyleBuilder};
 use nativeview_style::{PackedStyle, StyleSpec, TypedStyle};
-use nativeview_tables::tables::{ColorSchemeHint, CursorKind, Display};
+use nativeview_tables::tables::{BoxShadow, ColorSchemeHint, CursorKind, Display};
 
 use super::presets::Theme;
-use super::scale::Tone;
+use super::scale::{Accent, Tone};
+use super::tokens::{
+    Border, Elevation, Motion, Radius, Spacing, StateLayer, Status, Surface, Syntax, Text,
+    TypeStyle, Typography,
+};
 
 const CACHE_SEED: u64 = 0x517c_c1b7_2722_0a95;
 const PRESET_SEED: u64 = 0x9e37_79b9_7f4a_7c15;
@@ -107,108 +115,353 @@ pub const fn ui_preset_key(domain: &str, variant_bits: u64) -> u64 {
 }
 
 #[inline]
-fn push_u32(buf: &mut [u8], pos: &mut usize, v: u32) {
-    let bytes = v.to_le_bytes();
-    buf[*pos..*pos + 4].copy_from_slice(&bytes);
-    *pos += 4;
+const fn hash_color(h: &mut Xxh64Hasher, c: ColorRgba) {
+    h.update_u32(u32::from_le_bytes([c.r, c.g, c.b, c.a]));
 }
 
 #[inline]
-fn push_color(buf: &mut [u8], pos: &mut usize, c: ColorRgba) {
-    push_u32(buf, pos, u32::from_le_bytes([c.r, c.g, c.b, c.a]));
+const fn hash_rgba(h: &mut Xxh64Hasher, c: Rgba) {
+    h.update_u32(c.0);
 }
 
 #[inline]
-fn push_tone(buf: &mut [u8], pos: &mut usize, t: Tone) {
-    push_color(buf, pos, t.solid);
-    push_color(buf, pos, t.on_solid);
-    push_color(buf, pos, t.subtle);
-    push_color(buf, pos, t.border);
-    push_color(buf, pos, t.text);
+const fn hash_tone(h: &mut Xxh64Hasher, t: Tone) {
+    let Tone {
+        solid,
+        on_solid,
+        subtle,
+        border,
+        text,
+    } = t;
+    hash_color(h, solid);
+    hash_color(h, on_solid);
+    hash_color(h, subtle);
+    hash_color(h, border);
+    hash_color(h, text);
 }
 
 #[inline]
-fn push_f32(buf: &mut [u8], pos: &mut usize, v: f32) {
-    push_u32(buf, pos, v.to_bits());
+const fn hash_type_style(h: &mut Xxh64Hasher, ts: TypeStyle) {
+    let TypeStyle {
+        size,
+        line_height,
+        weight,
+        tracking,
+        family,
+    } = ts;
+    h.update_f32(size);
+    h.update_f32(line_height);
+    h.update_u32((weight as u32) | ((family as u32) << 16));
+    h.update_f32(tracking);
 }
 
-impl Theme {
-    /// Deterministic 64-bit `xxh64` visual fingerprint covering every token axis of this [`Theme`]
-    /// (`polarity`, `skin`, `look`, `chrome_material`, `density`, `text_scale`, `accent`,
-    /// `surface`, `state`, `text`, `border`, `status`, `scrim`, `spacing`, `radius`, `typography`).
-    ///
-    /// Strictly zero heap allocations. Any change to `Skin`, `Polarity`, `TenantBrand`, `Accent`,
-    /// `UiDensity`, `TextScale`, `PlatformLook`, or `ChromeMaterial` produces a distinct key.
-    pub fn style_cache_key(&self) -> u64 {
-        let mut buf = [0u8; 320];
-        let mut pos = 0usize;
-
-        let header = (self.polarity as u32)
-            | ((self.skin as u32) << 4)
-            | ((self.look as u32) << 8)
-            | ((self.chrome_material as u32) << 12)
-            | ((self.density as u32) << 16);
-        push_u32(&mut buf, &mut pos, header);
-        push_f32(&mut buf, &mut pos, self.text_scale);
-        push_f32(&mut buf, &mut pos, self.accent.hue);
-        push_f32(&mut buf, &mut pos, self.accent.chroma);
-        push_f32(&mut buf, &mut pos, self.accent.solid_l);
-
-        push_color(&mut buf, &mut pos, self.surface.canvas);
-        push_color(&mut buf, &mut pos, self.surface.base);
-        push_color(&mut buf, &mut pos, self.surface.raised);
-        push_color(&mut buf, &mut pos, self.surface.overlay);
-        push_color(&mut buf, &mut pos, self.surface.sunken);
-        push_color(&mut buf, &mut pos, self.surface.subtle);
-
-        push_color(&mut buf, &mut pos, self.state.hover);
-        push_color(&mut buf, &mut pos, self.state.active);
-        push_color(&mut buf, &mut pos, self.state.selected);
-
-        push_color(&mut buf, &mut pos, self.text.primary);
-        push_color(&mut buf, &mut pos, self.text.secondary);
-        push_color(&mut buf, &mut pos, self.text.tertiary);
-        push_color(&mut buf, &mut pos, self.text.link);
-        push_color(&mut buf, &mut pos, self.text.on_accent);
-
-        push_color(&mut buf, &mut pos, self.border.subtle);
-        push_color(&mut buf, &mut pos, self.border.default);
-        push_color(&mut buf, &mut pos, self.border.strong);
-        push_color(&mut buf, &mut pos, self.border.focus);
-
-        push_tone(&mut buf, &mut pos, self.status.accent);
-        push_tone(&mut buf, &mut pos, self.status.success);
-        push_tone(&mut buf, &mut pos, self.status.warning);
-        push_tone(&mut buf, &mut pos, self.status.danger);
-        push_tone(&mut buf, &mut pos, self.status.info);
-
-        push_color(&mut buf, &mut pos, self.scrim);
-
-        push_f32(&mut buf, &mut pos, self.spacing.xs);
-        push_f32(&mut buf, &mut pos, self.spacing.sm);
-        push_f32(&mut buf, &mut pos, self.spacing.md);
-        push_f32(&mut buf, &mut pos, self.spacing.lg);
-
-        push_f32(&mut buf, &mut pos, self.radius.sm);
-        push_f32(&mut buf, &mut pos, self.radius.md);
-        push_f32(&mut buf, &mut pos, self.radius.lg);
-        push_f32(&mut buf, &mut pos, self.radius.xl);
-
-        push_f32(&mut buf, &mut pos, self.typography.ui.size);
-        push_f32(&mut buf, &mut pos, self.typography.label.size);
-        push_f32(&mut buf, &mut pos, self.typography.body.size);
-        push_f32(&mut buf, &mut pos, self.typography.title.size);
-        push_u32(&mut buf, &mut pos, self.typography.body.family as u32);
-        push_u32(&mut buf, &mut pos, self.typography.title.family as u32);
-
-        xxh64(&buf[..pos], CACHE_SEED)
+#[inline]
+const fn hash_shadow(h: &mut Xxh64Hasher, shadow: Option<BoxShadow>) {
+    match shadow {
+        None => h.update_u32(0),
+        Some(BoxShadow {
+            offset_x,
+            offset_y,
+            blur_radius,
+            spread_radius,
+            color,
+            inset,
+        }) => {
+            h.update_u32(1 | ((inset as u32) << 1));
+            h.update_f32(offset_x);
+            h.update_f32(offset_y);
+            h.update_f32(blur_radius);
+            h.update_f32(spread_radius);
+            hash_rgba(h, color);
+        }
     }
 }
 
-/// Bounded per-`(theme_key, preset_key)` cache of pre-baked `Arc<PackedStyle>` UI presets.
+#[inline]
+const fn hash_radius(h: &mut Xxh64Hasher, r: Radius) {
+    let Radius {
+        sm,
+        md,
+        lg,
+        xl,
+        full,
+    } = r;
+    h.update_f32(sm);
+    h.update_f32(md);
+    h.update_f32(lg);
+    h.update_f32(xl);
+    h.update_f32(full);
+}
+
+#[inline]
+const fn hash_bezier(h: &mut Xxh64Hasher, b: CubicBezier) {
+    let CubicBezier { x1, y1, x2, y2 } = b;
+    h.update_f32(x1);
+    h.update_f32(y1);
+    h.update_f32(x2);
+    h.update_f32(y2);
+}
+
+#[inline]
+const fn hash_spring(h: &mut Xxh64Hasher, s: SpringSpec) {
+    let SpringSpec {
+        stiffness,
+        damping,
+        mass,
+        rest_displacement,
+        rest_velocity,
+    } = s;
+    h.update_f32(stiffness);
+    h.update_f32(damping);
+    h.update_f32(mass);
+    h.update_f32(rest_displacement);
+    h.update_f32(rest_velocity);
+}
+
+impl Theme {
+    /// Deterministic 64-bit `xxh64` visual fingerprint exhaustively covering every field of this
+    /// [`Theme`] (`polarity`, `skin`, `look`, `chrome_material`, `accent`, `surface`, `state`,
+    /// `text`, `border`, `status`, `syntax`, `charts`, `scrim`, `elevation`, `typography`,
+    /// `spacing`, `radius`, `motion`, `density`, `text_scale`, `explicit_text_scale`,
+    /// `base_radius`).
+    ///
+    /// Strictly zero heap allocations (`const fn`, streaming [`Xxh64Hasher`]). Adding any new
+    /// field to [`Theme`] or any nested token group fails compilation until included here.
+    pub const fn style_cache_key(&self) -> u64 {
+        let Self {
+            polarity,
+            skin,
+            look,
+            chrome_material,
+            accent: Accent {
+                hue,
+                chroma,
+                solid_l,
+            },
+            surface: Surface {
+                canvas,
+                base,
+                raised,
+                overlay,
+                sunken,
+                subtle,
+            },
+            state: StateLayer {
+                hover,
+                active,
+                selected,
+            },
+            text: Text {
+                primary,
+                secondary,
+                tertiary,
+                link,
+                on_accent,
+            },
+            border: Border {
+                subtle: border_subtle,
+                default: border_default,
+                strong: border_strong,
+                focus: border_focus,
+            },
+            status: Status {
+                accent: status_accent,
+                success,
+                warning,
+                danger,
+                info,
+            },
+            syntax: Syntax {
+                plain,
+                keyword,
+                type_name,
+                string,
+                comment,
+                number,
+                function,
+                macro_name,
+                attribute,
+                punctuation,
+                diff_add,
+                diff_del,
+            },
+            #[cfg(feature = "charts")]
+            charts:
+                ChartPalette {
+                    bg: chart_bg,
+                    surface: chart_surface,
+                    grid: chart_grid,
+                    axis: chart_axis,
+                    text: chart_text,
+                    text_muted: chart_text_muted,
+                    focus: chart_focus,
+                    threshold: chart_threshold,
+                    series: chart_series,
+                },
+            scrim,
+            elevation: Elevation {
+                raised: elev_raised,
+                overlay: elev_overlay,
+                modal: elev_modal,
+            },
+            typography: Typography {
+                caption,
+                label,
+                ui,
+                body,
+                docs_body,
+                serif_body,
+                title,
+                heading,
+                display_sm,
+                display_md,
+                display_lg,
+                code,
+            },
+            spacing: Spacing {
+                xs,
+                sm,
+                md,
+                lg,
+                xl,
+                xxl,
+            },
+            radius,
+            motion: Motion {
+                fast_ms,
+                base_ms,
+                slow_ms,
+                ease_out,
+                ease_in_out,
+                drag,
+            },
+            density,
+            text_scale,
+            explicit_text_scale,
+            base_radius,
+        } = *self;
+
+        let mut h = Xxh64Hasher::new(CACHE_SEED);
+        let header = (polarity as u32)
+            | ((skin as u32) << 4)
+            | ((look as u32) << 8)
+            | ((chrome_material as u32) << 12)
+            | ((density as u32) << 16)
+            | ((explicit_text_scale as u32) << 20);
+        h.update_u32(header);
+        h.update_f32(text_scale);
+        h.update_f32(hue);
+        h.update_f32(chroma);
+        h.update_f32(solid_l);
+
+        hash_color(&mut h, canvas);
+        hash_color(&mut h, base);
+        hash_color(&mut h, raised);
+        hash_color(&mut h, overlay);
+        hash_color(&mut h, sunken);
+        hash_color(&mut h, subtle);
+
+        hash_color(&mut h, hover);
+        hash_color(&mut h, active);
+        hash_color(&mut h, selected);
+
+        hash_color(&mut h, primary);
+        hash_color(&mut h, secondary);
+        hash_color(&mut h, tertiary);
+        hash_color(&mut h, link);
+        hash_color(&mut h, on_accent);
+
+        hash_color(&mut h, border_subtle);
+        hash_color(&mut h, border_default);
+        hash_color(&mut h, border_strong);
+        hash_color(&mut h, border_focus);
+
+        hash_tone(&mut h, status_accent);
+        hash_tone(&mut h, success);
+        hash_tone(&mut h, warning);
+        hash_tone(&mut h, danger);
+        hash_tone(&mut h, info);
+
+        hash_color(&mut h, plain);
+        hash_color(&mut h, keyword);
+        hash_color(&mut h, type_name);
+        hash_color(&mut h, string);
+        hash_color(&mut h, comment);
+        hash_color(&mut h, number);
+        hash_color(&mut h, function);
+        hash_color(&mut h, macro_name);
+        hash_color(&mut h, attribute);
+        hash_color(&mut h, punctuation);
+        hash_color(&mut h, diff_add);
+        hash_color(&mut h, diff_del);
+
+        #[cfg(feature = "charts")]
+        {
+            hash_rgba(&mut h, chart_bg);
+            hash_rgba(&mut h, chart_surface);
+            hash_rgba(&mut h, chart_grid);
+            hash_rgba(&mut h, chart_axis);
+            hash_rgba(&mut h, chart_text);
+            hash_rgba(&mut h, chart_text_muted);
+            hash_rgba(&mut h, chart_focus);
+            hash_rgba(&mut h, chart_threshold);
+            let mut i = 0;
+            while i < chart_series.len() {
+                hash_rgba(&mut h, chart_series[i]);
+                i += 1;
+            }
+        }
+
+        hash_color(&mut h, scrim);
+        hash_shadow(&mut h, elev_raised);
+        hash_shadow(&mut h, elev_overlay);
+        hash_shadow(&mut h, elev_modal);
+
+        hash_type_style(&mut h, caption);
+        hash_type_style(&mut h, label);
+        hash_type_style(&mut h, ui);
+        hash_type_style(&mut h, body);
+        hash_type_style(&mut h, docs_body);
+        hash_type_style(&mut h, serif_body);
+        hash_type_style(&mut h, title);
+        hash_type_style(&mut h, heading);
+        hash_type_style(&mut h, display_sm);
+        hash_type_style(&mut h, display_md);
+        hash_type_style(&mut h, display_lg);
+        hash_type_style(&mut h, code);
+
+        h.update_f32(xs);
+        h.update_f32(sm);
+        h.update_f32(md);
+        h.update_f32(lg);
+        h.update_f32(xl);
+        h.update_f32(xxl);
+
+        hash_radius(&mut h, radius);
+        hash_radius(&mut h, base_radius);
+
+        h.update_u32((fast_ms as u32) | ((base_ms as u32) << 16));
+        h.update_u32(slow_ms as u32);
+        hash_bezier(&mut h, ease_out);
+        hash_bezier(&mut h, ease_in_out);
+        hash_spring(&mut h, drag);
+
+        h.digest()
+    }
+}
+
+#[derive(Default)]
+struct UiCacheInner {
+    map: HashMap<(u64, u64), (Arc<PackedStyle>, Cell<bool>)>,
+    clock: Vec<(u64, u64)>,
+    hand: usize,
+}
+
+/// Bounded per-`(theme_key, preset_key)` cache of pre-baked `Arc<PackedStyle>` UI presets using
+/// O(1)-amortized Clock (second-chance) eviction and re-entrancy-safe `build` execution.
 pub struct UiStyleCache {
     max_entries: usize,
-    map: HashMap<(u64, u64), Arc<PackedStyle>>,
+    inner: RefCell<UiCacheInner>,
 }
 
 impl UiStyleCache {
@@ -220,60 +473,100 @@ impl UiStyleCache {
     pub fn with_capacity(max_entries: usize) -> Self {
         Self {
             max_entries: max_entries.max(1),
-            map: HashMap::default(),
+            inner: RefCell::new(UiCacheInner::default()),
         }
     }
 
     /// Returns a cached `Arc<PackedStyle>` for `(theme_key, preset_key)` with 0 heap allocations
-    /// on hit, or builds and packs it once on miss.
+    /// on hit, or builds and packs it once on miss without holding any `RefCell` borrow across
+    /// `build(theme)`.
     #[inline]
     pub fn get_or_build(
-        &mut self,
+        &self,
         theme: &Theme,
         preset_key: u64,
         build: impl FnOnce(&Theme) -> TypedStyle,
     ) -> Arc<PackedStyle> {
         let key = (theme.style_cache_key(), preset_key);
-        if let Some(hit) = self.map.get(&key) {
+        if let Some((hit, used)) = self.inner.borrow().map.get(&key) {
+            used.set(true);
             return Arc::clone(hit);
         }
         let packed = PackedStyle::new_arc(build(theme));
-        if self.map.len() >= self.max_entries {
-            self.map.clear();
+        let mut inner = self.inner.borrow_mut();
+        if let Some((existing, used)) = inner.map.get(&key) {
+            used.set(true);
+            return Arc::clone(existing);
         }
-        self.map.insert(key, Arc::clone(&packed));
+        if inner.map.len() >= self.max_entries {
+            let len = inner.clock.len();
+            if len == 0 {
+                inner.map.clear();
+                inner.hand = 0;
+            } else {
+                let mut hand = inner.hand % len;
+                for _ in 0..(len * 2 + 1) {
+                    let candidate = inner.clock[hand];
+                    let evict = match inner.map.get(&candidate) {
+                        Some((_, used)) if used.get() => {
+                            used.set(false);
+                            false
+                        }
+                        _ => true,
+                    };
+                    if evict {
+                        inner.map.remove(&candidate);
+                        inner.clock[hand] = key;
+                        inner.hand = (hand + 1) % len;
+                        inner.map.insert(key, (Arc::clone(&packed), Cell::new(false)));
+                        return packed;
+                    }
+                    hand = (hand + 1) % len;
+                }
+                let victim = inner.clock[hand];
+                inner.map.remove(&victim);
+                inner.clock[hand] = key;
+                inner.hand = (hand + 1) % len;
+                inner.map.insert(key, (Arc::clone(&packed), Cell::new(false)));
+                return packed;
+            }
+        }
+        inner.clock.push(key);
+        inner.map.insert(key, (Arc::clone(&packed), Cell::new(false)));
         packed
     }
 
     /// Number of currently cached presets.
     #[inline]
     pub fn len(&self) -> usize {
-        self.map.len()
+        self.inner.borrow().map.len()
     }
 
     /// Returns `true` when no presets are cached.
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.map.is_empty()
+        self.inner.borrow().map.is_empty()
     }
 
     /// Clears all cached presets while retaining backing capacity.
     #[inline]
-    pub fn clear(&mut self) {
-        self.map.clear();
+    pub fn clear(&self) {
+        let mut inner = self.inner.borrow_mut();
+        inner.map.clear();
+        inner.clock.clear();
+        inner.hand = 0;
     }
 }
 
 thread_local! {
-    static UI_STYLE_CACHE: RefCell<UiStyleCache> =
-        RefCell::new(UiStyleCache::with_capacity(UiStyleCache::DEFAULT_MAX_ENTRIES));
+    static UI_STYLE_CACHE: UiStyleCache =
+        UiStyleCache::with_capacity(UiStyleCache::DEFAULT_MAX_ENTRIES);
 }
 
 /// Resolves a `Theme`-cached [`StyleSpec::Packed`] preset for `(theme, preset_key)` with **0 heap
-/// allocations on cache hit** and O(1) `Arc::ptr_eq` skip on re-render.
+/// allocations on cache hit**, O(1) `Arc::ptr_eq` skip on re-render, and re-entrancy-safe `build`.
 ///
-/// Any change to `Skin`, `Polarity`, `TenantBrand`, `Accent`, `UiDensity`, `TextScale`,
-/// `PlatformLook`, or `ChromeMaterial` produces a distinct [`Theme::style_cache_key`] and
+/// Any change to any [`Theme`] token field produces a distinct [`Theme::style_cache_key`] and
 /// immediately resolves a fresh preset.
 #[inline]
 pub fn cached_theme_style(
@@ -281,12 +574,12 @@ pub fn cached_theme_style(
     preset_key: u64,
     build: impl FnOnce(&Theme) -> TypedStyle,
 ) -> StyleSpec {
-    let packed = UI_STYLE_CACHE.with(|cache| cache.borrow_mut().get_or_build(theme, preset_key, build));
+    let packed = UI_STYLE_CACHE.with(|cache| cache.get_or_build(theme, preset_key, build));
     StyleSpec::Packed(packed)
 }
 
 /// Clears the thread-local [`UiStyleCache`] (useful in benchmarks and deterministic tests).
 #[inline]
 pub fn clear_ui_style_cache() {
-    UI_STYLE_CACHE.with(|cache| cache.borrow_mut().map.clear());
+    UI_STYLE_CACHE.with(|cache| cache.clear());
 }
