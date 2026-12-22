@@ -155,6 +155,7 @@ impl WebBackend {
         self.renderer.registry().reset();
         self.own_text.clear();
         self.stylesheet.release_palette_sheet();
+        crate::wasm::transition_suppress::clear_now(self.mount_root.as_ref(), &self.transition_suppress_epoch);
         if let Some(doc) = &self.doc {
             self.document_color_scheme.release(doc);
         }
@@ -487,9 +488,7 @@ impl WebBackend {
         // 6. Flush compiled CSS rules BEFORE Step-6 measurements (`getBoundingClientRect`),
         //    `showModal()`/`showPopover()`, and `scrollLeft`/`scrollTop` writes so newly mounted
         //    classes (dimensions, overflow, anchor-name) are active before any layout read.
-        let suppress_gen = changes
-            .suppress_transitions
-            .then(|| crate::wasm::transition_suppress::begin(&mount_root));
+        let suppress_gen = changes.suppress_transitions.then(|| crate::wasm::transition_suppress::begin(&mount_root, &self.transition_suppress_epoch));
         if changes.tokens_changed || !changes.created.is_empty() {
             self.stylesheet.sync_token_palettes(store);
         }
@@ -604,9 +603,7 @@ impl WebBackend {
         if self.id_scope.is_none() {
             self.document_color_scheme.sync(&doc, store, changes);
         }
-        if let Some(epoch) = suppress_gen {
-            crate::wasm::transition_suppress::schedule_clear(&mount_root, epoch);
-        }
+        if let Some(epoch) = suppress_gen { crate::wasm::transition_suppress::schedule_clear(&mount_root, &self.transition_suppress_epoch, epoch); }
         core_muts + plugin_muts
     }
 

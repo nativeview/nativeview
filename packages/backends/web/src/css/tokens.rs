@@ -120,7 +120,14 @@ fn sync_rule_list(
 }
 
 /// Formats one `@property --name{syntax:"...";inherits:...;initial-value:...}` CSS at-rule.
-pub(crate) fn write_css_property_rule(prop: &CssPropertyRecord, out: &mut String) {
+///
+/// Returns `false` and writes nothing when a non-universal syntax lacks an `initial-value`,
+/// because CSS Properties & Values Level 1 §2.4 forbids omitting it and forbids the CSS-wide
+/// keyword `initial` as an `@property` `initial-value`.
+pub(crate) fn write_css_property_rule(prop: &CssPropertyRecord, out: &mut String) -> bool {
+    if prop.syntax != CssPropertySyntax::Universal && prop.initial_raw.is_none() {
+        return false;
+    }
     out.push_str("@property ");
     out.push_str(&prop.name);
     out.push_str("{syntax:\"");
@@ -130,20 +137,19 @@ pub(crate) fn write_css_property_rule(prop: &CssPropertyRecord, out: &mut String
     if let Some(ref initial) = prop.initial_raw {
         out.push_str(";initial-value:");
         out.push_str(initial);
-    } else if prop.syntax != CssPropertySyntax::Universal {
-        // Non-universal syntax requires an initial-value per CSS Properties & Values Level 1.
-        out.push_str(";initial-value:initial");
     }
     out.push('}');
+    true
 }
 
-/// Formats `(name, complete @property rule)` pairs for every registered [`CssPropertyRecord`].
+/// Formats `(name, complete @property rule)` pairs for every valid registered [`CssPropertyRecord`].
 pub(crate) fn format_css_property_rules(props: &[CssPropertyRecord]) -> Vec<(String, String)> {
     let mut out = Vec::with_capacity(props.len());
     for prop in props {
         let mut rule = String::with_capacity(prop.name.len() + 64);
-        write_css_property_rule(prop, &mut rule);
-        out.push((prop.name.clone(), rule));
+        if write_css_property_rule(prop, &mut rule) {
+            out.push((prop.name.clone(), rule));
+        }
     }
     out
 }

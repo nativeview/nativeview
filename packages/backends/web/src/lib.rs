@@ -309,6 +309,7 @@ pub struct WebBackend {
     #[cfg(target_arch = "wasm32")] pub(crate) overlay_anchor_targets: HashMap<NodeId, NodeId>,
     #[cfg(target_arch = "wasm32")] pub(crate) box_shapes: wasm::box_shape::BoxShapeOverlayManager,
     #[cfg(target_arch = "wasm32")] pub(crate) view_transition_names: HashMap<NodeId, String>,
+    #[cfg(target_arch = "wasm32")] pub(crate) transition_suppress_epoch: Rc<Cell<u64>>,
     pub(crate) overlay_layer: Option<Box<table_system::OverlaySlot>>,
 }
 
@@ -409,6 +410,7 @@ impl WebBackend {
             #[cfg(target_arch = "wasm32")] overlay_anchor_targets: HashMap::default(),
             #[cfg(target_arch = "wasm32")] box_shapes: wasm::box_shape::BoxShapeOverlayManager::default(),
             #[cfg(target_arch = "wasm32")] view_transition_names: HashMap::default(),
+            #[cfg(target_arch = "wasm32")] transition_suppress_epoch: Rc::new(Cell::new(0)),
             overlay_layer: None,
         }
     }

@@ -47,16 +47,18 @@ pub fn sanitize_css_property_name(raw: &str) -> Option<String> {
 }
 
 /// Sanitizes an optional CSS `@property` `initial-value` string, rejecting control characters,
-/// braces, semicolons, and HTML `</style>` breakout sequences.
+/// braces, semicolons, quotes, backslashes, CSS comments, and HTML `</style>` breakout sequences.
 pub fn sanitize_css_property_initial(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > MAX_CSS_PROPERTY_INITIAL_LEN {
         return None;
     }
     if trimmed.contains("</")
+        || trimmed.contains("/*")
+        || trimmed.contains("*/")
         || trimmed
             .chars()
-            .any(|c| c.is_control() || matches!(c, '{' | '}' | ';'))
+            .any(|c| c.is_control() || matches!(c, '{' | '}' | ';' | '\\' | '"' | '\''))
     {
         return None;
     }
@@ -171,6 +173,11 @@ mod tests {
             assert!(!tx.register_css_property("--bad;name", CssPropertySyntax::Color, true, Some("#000")));
             assert!(!tx.register_css_property("--needs-init", CssPropertySyntax::Color, true, None));
             assert!(!tx.register_css_property("--xss", CssPropertySyntax::Color, true, Some("red}</style>")));
+            assert!(!tx.register_css_property("--cmt1", CssPropertySyntax::Color, true, Some("red /* hi")));
+            assert!(!tx.register_css_property("--cmt2", CssPropertySyntax::Color, true, Some("red */")));
+            assert!(!tx.register_css_property("--esc", CssPropertySyntax::Color, true, Some(r"\7d red")));
+            assert!(!tx.register_css_property("--dq", CssPropertySyntax::Color, true, Some("\"red\"")));
+            assert!(!tx.register_css_property("--sq", CssPropertySyntax::Color, true, Some("'red'")));
             assert!(tx.register_css_property("--brand", CssPropertySyntax::Color, true, Some("#2563eb")));
             assert!(tx.register_css_property("--any-tok", CssPropertySyntax::Universal, false, None));
             tx.commit_into(&mut changes);

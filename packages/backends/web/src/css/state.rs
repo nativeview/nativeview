@@ -531,6 +531,42 @@ pub fn compile_node_style_rules_view_with(
     );
 }
 
+fn push_compiled_style_rule(
+    pred: &RulePredicateView<'_>,
+    decls: &str,
+    guard_hover_media: bool,
+    naming: CssClassNaming,
+    out: &mut Vec<CompiledStyleRule>,
+) {
+    let layer_rank = pred.layer_rank();
+    let wrap_hover = guard_hover_media && pred.has_hover();
+    let mut key_body = String::new();
+    let mut ok = true;
+    write_with_media_wrappers(pred.media, wrap_hover, &mut key_body, |buf| {
+        ok = write_container_and_selector_body(pred, "_", decls, naming, buf);
+    });
+    if !ok || key_body.is_empty() {
+        return;
+    }
+    let (r_pref, c_pref) = class_prefixes_for(pred);
+    let rank_byte = [layer_rank];
+    let class_name = format_content_class_with(
+        naming,
+        r_pref,
+        c_pref,
+        &[&rank_byte, &[0], key_body.as_bytes()],
+    );
+    if out.iter().any(|existing| existing.class_name == class_name) {
+        return;
+    }
+    let mut css_rule = String::with_capacity(key_body.len() + class_name.len() * 2);
+    write_with_media_wrappers(pred.media, wrap_hover, &mut css_rule, |buf| {
+        let _ = write_container_and_selector_body(pred, &class_name, decls, naming, buf);
+    });
+    let has_hit_outset = decls.contains("--nv-ho");
+    out.push(CompiledStyleRule { layer_rank, class_name, css_rule, has_hit_outset });
+}
+
 /// Compiles a zero-copy [`StyleRulesView`] into content-addressed [`CompiledStyleRule`]s with
 /// full node context (`PatchNodeCtx`) for composed padding and plugin patch decls.
 pub(crate) fn compile_node_style_rules_view_opts(
@@ -545,10 +581,7 @@ pub(crate) fn compile_node_style_rules_view_opts(
     if rules.is_empty() {
         return;
     }
-    let mut ordered: Vec<_> = rules
-        .iter()
-        .filter(|rv| !rv.patch.is_empty())
-        .collect();
+    let mut ordered: Vec<_> = rules.iter().filter(|rv| !rv.patch.is_empty()).collect();
     ordered.sort_by_key(|rv| (rv.predicate.layer_rank(), rv.predicate.cascade_sub_order()));
 
     for rv in ordered {
@@ -559,43 +592,20 @@ pub(crate) fn compile_node_style_rules_view_opts(
         if decls.is_empty() {
             continue;
         }
-        let layer_rank = pred.layer_rank();
-        let wrap_hover = guard_hover_media && pred.has_hover();
-
-        // Build a placeholder-keyed canonical body first so the content-addressed class hash
-        // captures every predicate atom, hover guard, layer rank, and declaration canonically.
-        let mut key_body = String::new();
-        let mut ok = true;
-        write_with_media_wrappers(pred.media, wrap_hover, &mut key_body, |buf| {
-            ok = write_container_and_selector_body(pred, "_", &decls, naming, buf);
-        });
-        if !ok || key_body.is_empty() {
-            continue;
+        push_compiled_style_rule(pred, &decls, guard_hover_media, naming, out);
+        // Preserve automatic `prefers-reduced-motion:reduce` parity for conditional motion
+        // patches unless the rule already specifies `motion-reduce:` or `motion-safe:`.
+        if pred.media.and_then(|m| m.reduced_motion_opt()).is_none()
+            && let (Some(store), Some(systems)) = (store, node.systems)
+        {
+            let mut rm_decls = String::new();
+            systems.write_patch_reduced_motion_css(store, node.node_id, naming, rv.patch, &mut rm_decls);
+            if !rm_decls.is_empty() {
+                let mut rm_pred = *pred;
+                rm_pred.media = Some(pred.media.unwrap_or(nativeview_tables::MediaQuery::EMPTY).and_reduced_motion(true));
+                push_compiled_style_rule(&rm_pred, &rm_decls, guard_hover_media, naming, out);
+            }
         }
-
-        let (r_pref, c_pref) = class_prefixes_for(pred);
-        let rank_byte = [layer_rank];
-        let class_name = format_content_class_with(
-            naming,
-            r_pref,
-            c_pref,
-            &[&rank_byte, &[0], key_body.as_bytes()],
-        );
-        if out.iter().any(|existing| existing.class_name == class_name) {
-            continue;
-        }
-
-        let mut css_rule = String::with_capacity(key_body.len() + class_name.len() * 2);
-        write_with_media_wrappers(pred.media, wrap_hover, &mut css_rule, |buf| {
-            let _ = write_container_and_selector_body(pred, &class_name, &decls, naming, buf);
-        });
-        let has_hit_outset = decls.contains("--nv-ho");
-        out.push(CompiledStyleRule {
-            layer_rank,
-            class_name,
-            css_rule,
-            has_hit_outset,
-        });
     }
 }
 

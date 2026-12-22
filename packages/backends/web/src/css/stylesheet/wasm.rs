@@ -20,6 +20,7 @@ impl StyleSheetCache {
     pub(crate) fn release_palette_sheet(&mut self) {
         self.palette_sheet = None;
         self.pending_palette = None;
+        self.property_rules.clear();
         self.token_rules.clear();
         self.token_epoch = 0;
     }

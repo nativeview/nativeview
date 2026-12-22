@@ -51,8 +51,9 @@ fn write_grid_line_css(g: GridLine, out: &mut String) {
 /// Base-style facts of the node a state/conditional patch applies to.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct PatchNodeCtx<'a> {
-    systems: Option<&'a crate::WebTableRegistry>,
+    pub(crate) systems: Option<&'a crate::WebTableRegistry>,
     pub(crate) node_id: Option<nativeview_store::NodeId>,
+    pub(crate) naming: crate::css::CssClassNaming,
     /// Horizontal padding composes with the inline-start inset (see `layout::emit_layout_decls`).
     pub(crate) composed_hpad: bool,
     /// The base `Visual::border_shape` is [`BoxShapeWebTier::CustomHybrid`]: its border color
@@ -66,11 +67,12 @@ pub(crate) struct PatchNodeCtx<'a> {
 }
 
 impl<'a> PatchNodeCtx<'a> {
-    pub(crate) fn of(store: &NodeStore, id: nativeview_store::NodeId, composed_hpad: bool, systems: &'a crate::WebTableRegistry) -> Self {
+    pub(crate) fn of(store: &NodeStore, id: nativeview_store::NodeId, composed_hpad: bool, naming: crate::css::CssClassNaming, systems: &'a crate::WebTableRegistry) -> Self {
         let vis = store.try_row::<Visual>(id);
         Self {
             systems: Some(systems),
             node_id: Some(id),
+            naming,
             composed_hpad,
             custom_border_shape: vis
                 .and_then(|v| node_border_shape(store, v))
@@ -622,6 +624,6 @@ pub(crate) fn write_patch_decls_opts(
         out,
     );
     if let (Some(store), Some(systems)) = (store, node.systems) {
-        systems.write_patch_css(store, patch, out);
+        systems.write_patch_css(store, node.node_id, node.naming, patch, out);
     }
 }

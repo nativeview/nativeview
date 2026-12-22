@@ -209,6 +209,34 @@ impl MotionWebSystem {
         Self::default()
     }
 
+    fn compile_cached_animations(
+        &self,
+        store: &NodeStore,
+        node: Option<NodeId>,
+        naming: CssClassNaming,
+        anims: nativeview_motion::AnimationsView<'_>,
+    ) -> Option<Arc<CompiledAnimationRule>> {
+        let uses_tf = anims.iter().any(|a| {
+            MotionChannel::ALL
+                .into_iter()
+                .any(|ch| ch.is_transform() && a.channel_mask() & ch.bit() != 0)
+        });
+        let authored_tf = if uses_tf {
+            node.and_then(|n| authored_transform(store, n))
+        } else {
+            None
+        }
+        .unwrap_or(Transform2D::IDENTITY);
+        let key = AnimationCacheKey {
+            naming: naming_tag(naming),
+            words: anims.words().into(),
+            authored_tf: uses_tf.then(|| transform_key(&authored_tf)),
+        };
+        memoized(&self.compiled_animations, key, || {
+            compile_animations(anims, authored_tf, naming).map(Arc::new)
+        })
+    }
+
     /// Scrubs or releases a shared-element flight between commits: the running projection
     /// animations are replaced from the engine's state (read back through `currentTime`).
     /// Returns `false` when the element has no flight yet; the next commit (within
@@ -239,7 +267,14 @@ impl WebTableSystem for MotionWebSystem {
             .union(WebTableCaps::FRAME_HOOKS)
     }
 
-    fn write_patch_css(&self, store: &NodeStore, patch: RowPatchView<'_>, out: &mut String) {
+    fn write_patch_css(
+        &self,
+        store: &NodeStore,
+        node: Option<NodeId>,
+        naming: CssClassNaming,
+        patch: RowPatchView<'_>,
+        out: &mut String,
+    ) {
         if let Some(rid) = patch.get_res_id(Motion::TRANSITIONS) {
             if rid.is_none() {
                 out.push_str("transition:none;");
@@ -252,46 +287,53 @@ impl WebTableSystem for MotionWebSystem {
         if let Some(rid) = patch.get_res_id(Motion::ANIMATIONS) {
             if rid.is_none() {
                 out.push_str("animation:none;");
-            } else if let Some(anims) = store.resource::<Animations>(rid) {
-                let key = AnimationCacheKey {
-                    naming: naming_tag(CssClassNaming::Readable),
-                    words: anims.words().into(),
-                    authored_tf: None,
-                };
-                let rule = memoized(&self.compiled_animations, key, || {
-                    compile_animations(anims, Transform2D::IDENTITY, CssClassNaming::Readable)
-                        .map(Arc::new)
-                });
-                if let Some(rule) = rule {
-                    out.push_str(&rule.decls);
-                }
+            } else if let Some(anims) = store.resource::<Animations>(rid)
+                && let Some(rule) = self.compile_cached_animations(store, node, naming, anims)
+            {
+                out.push_str(&rule.decls);
             }
+        }
+    }
+
+    fn write_patch_reduced_motion_css(
+        &self,
+        store: &NodeStore,
+        node: Option<NodeId>,
+        naming: CssClassNaming,
+        patch: RowPatchView<'_>,
+        out: &mut String,
+    ) {
+        if let Some(rid) = patch.get_res_id(Motion::TRANSITIONS)
+            && !rid.is_none()
+            && let Some(specs) = store.resource::<Transitions>(rid)
+            && let Some((_, Some(rm_decls))) = compile_transition_decls(specs.iter())
+        {
+            out.push_str(&rm_decls);
+        }
+        if let Some(rid) = patch.get_res_id(Motion::ANIMATIONS)
+            && !rid.is_none()
+            && let Some(anims) = store.resource::<Animations>(rid)
+            && let Some(rule) = self.compile_cached_animations(store, node, naming, anims)
+            && let Some(ref rm) = rule.reduced_motion_rule
+        {
+            out.push_str(&rm.decls);
         }
     }
 
     fn resolve_patch_resources(
         &self,
         store: &NodeStore,
+        node: NodeId,
         patch: RowPatchView<'_>,
         out: &mut ResolvedNodeStyle,
     ) {
         if let Some(rid) = patch.get_res_id(Motion::ANIMATIONS)
             && !rid.is_none()
             && let Some(anims) = store.resource::<Animations>(rid)
+            && let Some(rule) = self.compile_cached_animations(store, Some(node), out.class_naming(), anims)
         {
-            let key = AnimationCacheKey {
-                naming: naming_tag(CssClassNaming::Readable),
-                words: anims.words().into(),
-                authored_tf: None,
-            };
-            let rule = memoized(&self.compiled_animations, key, || {
-                compile_animations(anims, Transform2D::IDENTITY, CssClassNaming::Readable)
-                    .map(Arc::new)
-            });
-            if let Some(rule) = rule {
-                for (name, body) in &rule.keyframes {
-                    out.push_keyframes(name.clone(), body.clone());
-                }
+            for (name, body) in &rule.keyframes {
+                out.push_keyframes(name.clone(), body.clone());
             }
         }
     }
@@ -403,30 +445,15 @@ impl WebTableSystem for MotionWebSystem {
                 }
             }
         }
-        if let Some(anims) = store.resource::<Animations>(row.animations()) {
-            let uses_tf = anims.iter().any(|a| {
-                MotionChannel::ALL
-                    .into_iter()
-                    .any(|ch| ch.is_transform() && a.channel_mask() & ch.bit() != 0)
-            });
-            let authored_tf = if uses_tf { authored_transform(store, node) } else { None }
-                .unwrap_or(Transform2D::IDENTITY);
-            let key = AnimationCacheKey {
-                naming: naming_tag(naming),
-                words: anims.words().into(),
-                authored_tf: uses_tf.then(|| transform_key(&authored_tf)),
-            };
-            let rule = memoized(&self.compiled_animations, key, || {
-                compile_animations(anims, authored_tf, naming).map(Arc::new)
-            });
-            if let Some(rule) = rule {
-                for (name, body) in &rule.keyframes {
-                    out.push_keyframes(name.clone(), body.clone());
-                }
-                out.push_class_rule(rule.class_name.clone(), rule.decls.clone());
-                if let Some(ref rm) = rule.reduced_motion_rule {
-                    out.push_media_rule(rm.clone());
-                }
+        if let Some(anims) = store.resource::<Animations>(row.animations())
+            && let Some(rule) = self.compile_cached_animations(store, Some(node), naming, anims)
+        {
+            for (name, body) in &rule.keyframes {
+                out.push_keyframes(name.clone(), body.clone());
+            }
+            out.push_class_rule(rule.class_name.clone(), rule.decls.clone());
+            if let Some(ref rm) = rule.reduced_motion_rule {
+                out.push_media_rule(rm.clone());
             }
         }
         // A presence `enter` spec plays the entry as a WAAPI animation instead.

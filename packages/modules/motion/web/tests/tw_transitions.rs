@@ -81,7 +81,7 @@ fn conditional_motion_style_rules_emit_web_patch_css_and_keyframes() {
     let css = &ssr.style_css;
 
     assert!(
-        css.contains(":hover{") && css.contains("transition:background-color 200ms ease-out"),
+        css.contains(":where(:hover){") && css.contains("transition:background-color 200ms ease-out"),
         "hover:transition-colors hover:duration-200 must emit transition decl in :hover rule: {css}"
     );
     assert!(
@@ -94,7 +94,7 @@ fn conditional_motion_style_rules_emit_web_patch_css_and_keyframes() {
         "motion-reduce:animate-none must emit animation:none; in reduced-motion media rule: {css}"
     );
     assert!(
-        css.contains("@keyframes nv-kf-") && css.contains(":hover{animation:nv-kf-"),
+        css.contains("@keyframes nv-kf-") && css.contains(":where(:hover){animation:nv-kf-"),
         "hover:animate-pulse must emit both @keyframes and :hover animation decl: {css}"
     );
 }
@@ -132,5 +132,68 @@ fn css_theme_pack_at_property_registers_into_store_and_emits_in_web_ssr() {
             .contains("@property --brand-glow{syntax:\"<color>\";inherits:true;initial-value:#3b82f6}"),
         "CssThemePack @property must emit into SSR stylesheet: {}",
         ssr.style_css
+    );
+}
+
+#[test]
+fn conditional_motion_honors_compact_naming_authored_transform_and_reduced_motion() {
+    use nativeview_backend_web::css::CssClassNaming;
+
+    let mut web = WebBackend::new();
+    web.set_css_class_naming(CssClassNaming::Compact);
+    web.register_table_system(MotionWebSystem::new());
+    let theme = ThemeValues::light();
+    let env = StyleEnv::default();
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        let spinner = tx.create();
+        let hover_tr = tx.create();
+        tx.set_children(NodeId::ROOT, &[spinner, hover_tr]);
+
+        // Authored scale(1.5) + conditional hover:animate-spin under Compact naming.
+        tw!("scale-150 hover:animate-spin")
+            .resolve(&theme, &env)
+            .apply_to_tx(&mut tx, spinner);
+        // Conditional hover transition must also emit automatic reduced-motion override.
+        tw!("hover:transition-colors hover:duration-200")
+            .resolve(&theme, &env)
+            .apply_to_tx(&mut tx, hover_tr);
+        tx.commit_into(&mut changes);
+    }
+
+    web.commit(&store, &changes).expect("commit");
+    let ssr = web.render_ssr(&store);
+    let css = &ssr.style_css;
+
+    // 1. Compact naming must emit compact keyframes (no `nv-kf-` prefix) and match animation decl.
+    assert!(
+        !css.contains("@keyframes nv-kf-"),
+        "Compact naming must not hardcode Readable nv-kf- prefix: {css}"
+    );
+    let kf_start = css.find("@keyframes ").expect("compact @keyframes rule") + "@keyframes ".len();
+    let kf_name = &css[kf_start..kf_start + css[kf_start..].find('{').unwrap()];
+    assert!(
+        css.contains(&format!("animation:{kf_name} ")),
+        "animation decl must reference compact keyframe name {kf_name}: {css}"
+    );
+
+    // 2. Authored `scale(1.5,1.5)` must be preserved inside conditional `hover:animate-spin` keyframes.
+    assert!(
+        css.contains("scale(1.5,1.5)"),
+        "conditional hover:animate-spin must preserve authored Transform scale(1.5,1.5): {css}"
+    );
+
+    // 3. Automatic `prefers-reduced-motion:reduce` parity for conditional hover transition & animation.
+    assert!(
+        css.contains("(prefers-reduced-motion:reduce)")
+            && css.contains("transition-duration:0ms!important;transition-delay:0ms!important;"),
+        "conditional hover:transition-colors must emit reduced-motion instant override: {css}"
+    );
+    assert!(
+        css.contains("animation:none!important;"),
+        "conditional hover:animate-spin must emit reduced-motion animation:none!important override: {css}"
     );
 }
