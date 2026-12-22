@@ -62,14 +62,18 @@ enum ActiveMaskKind {
 }
 
 /// Lowers any `mask-*` declarations in `items` into `.mask_image(...)` or `.mask_none()` on
-/// `target`.
+/// `target`. When `is_conditional` is `true`, a standalone `mask-alpha` or `mask-luminance`
+/// without a mask source in the same variant group emits a compile-time error instead of being
+/// silently ignored.
 pub(crate) fn lower_group_mask(
     target: TokenStream,
     items: &[&ParsedClass],
     themed: bool,
+    is_conditional: bool,
     span: Span,
 ) -> syn::Result<TokenStream> {
     let mut mode = MaskModeKind::Alpha;
+    let mut mode_explicit = false;
     let mut active: Option<ActiveMaskKind> = None;
     let mut url: Option<&str> = None;
     let mut linear_angle_deg: f32 = 180.0;
@@ -87,6 +91,7 @@ pub(crate) fn lower_group_mask(
             }
             UtilityDecl::MaskMode(m) => {
                 mode = *m;
+                mode_explicit = true;
             }
             UtilityDecl::MaskUrl(u) => {
                 url = Some(u.as_str());
@@ -121,6 +126,12 @@ pub(crate) fn lower_group_mask(
     }
 
     let Some(kind) = active else {
+        if is_conditional && mode_explicit {
+            return Err(syn::Error::new(
+                span,
+                "`mask-alpha` / `mask-luminance` in a conditional variant requires a mask source (e.g. `hover:mask-b-from-50%`) in the same variant",
+            ));
+        }
         return Ok(target);
     };
 
@@ -206,5 +217,27 @@ pub(crate) fn lower_group_mask(
             };
             Ok(quote! { #target.mask_image(#mask_expr) })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::compile_tw_str;
+    use proc_macro2::Span;
+
+    #[test]
+    fn conditional_standalone_mask_mode_is_compile_error() {
+        let err = compile_tw_str("hover:mask-luminance", Span::call_site())
+            .expect_err("standalone hover:mask-luminance must error");
+        assert!(err.to_string().contains("requires a mask source"), "err={err}");
+
+        let err_alpha = compile_tw_str("focus:mask-alpha", Span::call_site())
+            .expect_err("standalone focus:mask-alpha must error");
+        assert!(err_alpha.to_string().contains("requires a mask source"), "err={err_alpha}");
+
+        assert!(
+            compile_tw_str("hover:mask-luminance hover:mask-b-from-50%", Span::call_site()).is_ok(),
+            "hover:mask-luminance paired with mask source must compile"
+        );
     }
 }

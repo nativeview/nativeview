@@ -194,9 +194,24 @@ final class NvMaskImageView {
     return true;
   }
 
+  static bool _startsWithUtf8BomOrWs(Uint8List raw, int off) {
+    final rem = raw.length - off;
+    if (rem >= 3 && raw[off] == 0xEF && raw[off + 1] == 0xBB && raw[off + 2] == 0xBF) return true;
+    if (rem >= 2 && raw[off] == 0xC2 && (raw[off + 1] == 0x85 || raw[off + 1] == 0xA0)) return true;
+    if (rem >= 3 && raw[off] == 0xE1 && raw[off + 1] == 0x9A && raw[off + 2] == 0x80) return true;
+    if (rem >= 3 && raw[off] == 0xE2 && raw[off + 1] == 0x80) {
+      final b2 = raw[off + 2];
+      if ((b2 >= 0x80 && b2 <= 0x8A) || b2 == 0xA8 || b2 == 0xA9 || b2 == 0xAF) return true;
+    }
+    if (rem >= 3 && raw[off] == 0xE2 && raw[off + 1] == 0x81 && raw[off + 2] == 0x9F) return true;
+    if (rem >= 3 && raw[off] == 0xE3 && raw[off + 1] == 0x80 && raw[off + 2] == 0x80) return true;
+    return false;
+  }
+
   static bool _isValidMaskUri(Uint8List raw) {
     if (raw.isEmpty || raw.length > nvMaskImageMaxUriBytes) return false;
     if (!isValidUtf8(raw)) return false;
+    if (raw.length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF) return false;
     for (var i = 0; i < raw.length; i++) {
       final ch = raw[i];
       if (ch < 0x20 || ch == 0x7F || ch == 0x29 || ch == 0x22 || ch == 0x27 || ch == 0x5C) {
@@ -208,8 +223,18 @@ final class NvMaskImageView {
     while (trim < raw.length && raw[trim] == 0x20) {
       trim++;
     }
+    if (trim == raw.length || _startsWithUtf8BomOrWs(raw, trim)) return false;
     if (_startsWithAsciiCI(raw, trim, 'javascript:') || _startsWithAsciiCI(raw, trim, 'vbscript:')) {
       return false;
+    }
+    if (_startsWithAsciiCI(raw, trim, 'data:')) {
+      var mime = trim + 5;
+      while (mime < raw.length && raw[mime] == 0x20) {
+        mime++;
+      }
+      if (_startsWithAsciiCI(raw, mime, 'text/html') || _startsWithAsciiCI(raw, mime, 'application/xhtml')) {
+        return false;
+      }
     }
     return true;
   }

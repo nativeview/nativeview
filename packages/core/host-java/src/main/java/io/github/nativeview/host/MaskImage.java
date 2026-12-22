@@ -200,9 +200,26 @@ public final class MaskImage {
         return true;
     }
 
+    private static boolean startsWithUtf8BomOrWs(ByteBuffer buf, int off, int rem) {
+        if (rem >= 3 && (buf.get(off) & 0xFF) == 0xEF && (buf.get(off + 1) & 0xFF) == 0xBB && (buf.get(off + 2) & 0xFF) == 0xBF) return true;
+        if (rem >= 2 && (buf.get(off) & 0xFF) == 0xC2) {
+            final int b1 = buf.get(off + 1) & 0xFF;
+            if (b1 == 0x85 || b1 == 0xA0) return true;
+        }
+        if (rem >= 3 && (buf.get(off) & 0xFF) == 0xE1 && (buf.get(off + 1) & 0xFF) == 0x9A && (buf.get(off + 2) & 0xFF) == 0x80) return true;
+        if (rem >= 3 && (buf.get(off) & 0xFF) == 0xE2 && (buf.get(off + 1) & 0xFF) == 0x80) {
+            final int b2 = buf.get(off + 2) & 0xFF;
+            if ((b2 >= 0x80 && b2 <= 0x8A) || b2 == 0xA8 || b2 == 0xA9 || b2 == 0xAF) return true;
+        }
+        if (rem >= 3 && (buf.get(off) & 0xFF) == 0xE2 && (buf.get(off + 1) & 0xFF) == 0x81 && (buf.get(off + 2) & 0xFF) == 0x9F) return true;
+        if (rem >= 3 && (buf.get(off) & 0xFF) == 0xE3 && (buf.get(off + 1) & 0xFF) == 0x80 && (buf.get(off + 2) & 0xFF) == 0x80) return true;
+        return false;
+    }
+
     private static boolean isValidMaskUri(ByteBuffer buf, int off, int len) {
         if (len <= 0 || len > NvRuntimeAbi.MASK_IMAGE_MAX_URI_BYTES) return false;
         if (!isValidUtf8(buf, off, len)) return false;
+        if (len >= 3 && (buf.get(off) & 0xFF) == 0xEF && (buf.get(off + 1) & 0xFF) == 0xBB && (buf.get(off + 2) & 0xFF) == 0xBF) return false;
         for (int i = 0; i < len; i++) {
             final int ch = buf.get(off + i) & 0xFF;
             if (ch < 0x20 || ch == 0x7F || ch == ')' || ch == '"' || ch == '\'' || ch == '\\') return false;
@@ -211,9 +228,19 @@ public final class MaskImage {
         int trim = 0;
         while (trim < len && (buf.get(off + trim) & 0xFF) == ' ') trim++;
         final int rem = len - trim;
+        if (rem == 0 || startsWithUtf8BomOrWs(buf, off + trim, rem)) return false;
         if (startsWithAsciiCI(buf, off + trim, rem, "javascript:")
                 || startsWithAsciiCI(buf, off + trim, rem, "vbscript:")) {
             return false;
+        }
+        if (startsWithAsciiCI(buf, off + trim, rem, "data:")) {
+            int mime = trim + 5;
+            while (mime < len && (buf.get(off + mime) & 0xFF) == ' ') mime++;
+            final int mimeRem = len - mime;
+            if (startsWithAsciiCI(buf, off + mime, mimeRem, "text/html")
+                    || startsWithAsciiCI(buf, off + mime, mimeRem, "application/xhtml")) {
+                return false;
+            }
         }
         return true;
     }

@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use nativeview_engine::LayoutRect;
 use nativeview_store::NodeId;
 use nativeview_tables::BoxShape;
+use nativeview_tables::tables::BlendMode;
 use nativeview_tables::transform::Transform2D;
 
 use super::super::stacking::StackingOverrides;
@@ -75,6 +76,18 @@ pub trait HitOverrides {
     #[inline]
     fn resolve_clip_rect(&self, _id: NodeId) -> Option<(LayoutRect, f32)> {
         None
+    }
+
+    /// Effective `mix-blend-mode` of `id` given its committed `base`.
+    #[inline]
+    fn resolve_mix_blend_mode(&self, _id: NodeId, base: BlendMode) -> BlendMode {
+        base
+    }
+
+    /// `true` when an active override supplies a non-empty `mask-image` for `id`.
+    #[inline]
+    fn has_mask_image_override(&self, _id: NodeId) -> bool {
+        false
     }
 
     /// Nodes promoted into the top layer, back to front (document order). Read only when the
@@ -162,6 +175,14 @@ impl<O: HitOverrides + ?Sized> HitOverrides for &O {
         (**self).resolve_clip_rect(id)
     }
     #[inline]
+    fn resolve_mix_blend_mode(&self, id: NodeId, base: BlendMode) -> BlendMode {
+        (**self).resolve_mix_blend_mode(id, base)
+    }
+    #[inline]
+    fn has_mask_image_override(&self, id: NodeId) -> bool {
+        (**self).has_mask_image_override(id)
+    }
+    #[inline]
     fn promoted(&self) -> &[NodeId] {
         (**self).promoted()
     }
@@ -195,5 +216,15 @@ impl<O: HitOverrides + ?Sized> StackingOverrides for HitStackingOverrides<'_, O>
     #[inline]
     fn clip_override(&self, id: NodeId) -> Option<(LayoutRect, f32)> {
         self.0.resolve_clip_rect(id)
+    }
+
+    #[inline]
+    fn resolve_mix_blend_mode(&self, id: NodeId, base: BlendMode) -> BlendMode {
+        self.0.resolve_mix_blend_mode(id, base)
+    }
+
+    #[inline]
+    fn has_mask_image_override(&self, id: NodeId) -> bool {
+        self.0.has_mask_image_override(id)
     }
 }

@@ -97,9 +97,24 @@ private func startsWithAsciiCI(_ bytes: UnsafeBufferPointer<UInt8>, from start: 
     }
 }
 
+private func startsWithUtf8BomOrWs(_ raw: UnsafeBufferPointer<UInt8>, from off: Int) -> Bool {
+    let rem = raw.count - off
+    if rem >= 3 && raw[off] == 0xEF && raw[off + 1] == 0xBB && raw[off + 2] == 0xBF { return true }
+    if rem >= 2 && raw[off] == 0xC2 && (raw[off + 1] == 0x85 || raw[off + 1] == 0xA0) { return true }
+    if rem >= 3 && raw[off] == 0xE1 && raw[off + 1] == 0x9A && raw[off + 2] == 0x80 { return true }
+    if rem >= 3 && raw[off] == 0xE2 && raw[off + 1] == 0x80 {
+        let b2 = raw[off + 2]
+        if (b2 >= 0x80 && b2 <= 0x8A) || b2 == 0xA8 || b2 == 0xA9 || b2 == 0xAF { return true }
+    }
+    if rem >= 3 && raw[off] == 0xE2 && raw[off + 1] == 0x81 && raw[off + 2] == 0x9F { return true }
+    if rem >= 3 && raw[off] == 0xE3 && raw[off + 1] == 0x80 && raw[off + 2] == 0x80 { return true }
+    return false
+}
+
 private func isValidMaskUri(_ raw: UnsafeBufferPointer<UInt8>) -> Bool {
     if raw.isEmpty || raw.count > Int(nvMaskImageMaxUriBytes) { return false }
     if !isValidUtf8Bytes(raw) { return false }
+    if raw.count >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF { return false }
     for i in 0..<raw.count {
         let ch = raw[i]
         if ch < 0x20 || ch == 0x7F || ch == 0x29 || ch == 0x22 || ch == 0x27 || ch == 0x5C {
@@ -111,10 +126,20 @@ private func isValidMaskUri(_ raw: UnsafeBufferPointer<UInt8>) -> Bool {
     }
     var trim = 0
     while trim < raw.count && raw[trim] == 0x20 { trim += 1 }
+    if trim == raw.count || startsWithUtf8BomOrWs(raw, from: trim) { return false }
     if startsWithAsciiCI(raw, from: trim, prefix: "javascript:")
         || startsWithAsciiCI(raw, from: trim, prefix: "vbscript:")
     {
         return false
+    }
+    if startsWithAsciiCI(raw, from: trim, prefix: "data:") {
+        var mime = trim + 5
+        while mime < raw.count && raw[mime] == 0x20 { mime += 1 }
+        if startsWithAsciiCI(raw, from: mime, prefix: "text/html")
+            || startsWithAsciiCI(raw, from: mime, prefix: "application/xhtml")
+        {
+            return false
+        }
     }
     return true
 }

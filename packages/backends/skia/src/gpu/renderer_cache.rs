@@ -248,6 +248,7 @@ impl SkiaRendererCaches {
     /// GPU device.
     pub(crate) fn evict_gpu_entries(&mut self) {
         self.evict_gpu_context_and_external_textures();
+        self.mask_scratch.clear_images();
         for c in &mut self.direct_caches { c.run(CacheOp::EvictGpu); }
     }
 

@@ -1,6 +1,8 @@
 //! Skia `mix-blend-mode` mapping and `mask-image` (`DstIn` shader + luminance-to-alpha)
 //! rendering with reusable zero-allocation mask slot pooling.
 
+use std::sync::Arc;
+
 use nativeview_engine::LayoutRect;
 use nativeview_tables::paint::LinearGradient;
 use nativeview_tables::tables::{BlendMode, MaskImage, MaskImageKind, MaskMode};
@@ -47,18 +49,61 @@ pub(crate) fn blend_mode_layer_paint(mode: BlendMode) -> Paint {
     paint
 }
 
+const MAX_MASK_BITMAP_CACHE_ENTRIES: usize = 32;
+
+/// Bounded LRU cache of decoded local/data-URI mask [`Image`]s (keyed by URI; luminance-to-alpha
+/// is applied via Skia's `luma_color_filter` on the `Paint`, so one decoded `Image` serves both
+/// `MaskMode::Alpha` and `MaskMode::Luminance`).
+#[derive(Debug, Default)]
+struct MaskBitmapLru {
+    entries: Vec<(Arc<str>, Option<Image>)>,
+}
+
+impl MaskBitmapLru {
+    fn get_or_decode(&mut self, uri: &Arc<str>) -> Option<Image> {
+        if let Some(pos) = self
+            .entries
+            .iter()
+            .position(|(k, _)| Arc::ptr_eq(k, uri) || k.as_ref() == uri.as_ref())
+        {
+            if pos != 0 {
+                self.entries[..=pos].rotate_right(1);
+            }
+            return self.entries[0].1.clone();
+        }
+        let decoded = decode_local_mask_bitmap(uri);
+        if self.entries.len() >= MAX_MASK_BITMAP_CACHE_ENTRIES {
+            self.entries.pop();
+        }
+        self.entries.insert(0, (Arc::clone(uri), decoded.clone()));
+        decoded
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
 /// Reusable stack-indexed pool of [`MaskImage`] buffers preserving inner `Vec`/`String`
-/// capacities across frames so warm replays with active masks perform zero heap allocations.
+/// capacities across frames so warm replays with active masks perform zero heap allocations,
+/// paired with a bounded LRU cache of decoded mask bitmaps.
 #[derive(Debug, Default)]
 pub(crate) struct MaskSlotPool {
     slots: Vec<MaskImage>,
     len: usize,
+    bitmaps: MaskBitmapLru,
 }
 
 impl MaskSlotPool {
     #[inline]
     pub(crate) fn reset(&mut self) {
         self.len = 0;
+    }
+
+    #[inline]
+    pub(crate) fn clear_images(&mut self) {
+        self.bitmaps.clear();
     }
 
     #[inline]
@@ -74,8 +119,17 @@ impl MaskSlotPool {
     }
 
     #[inline]
-    pub(crate) fn get(&self, idx: u32) -> Option<&MaskImage> {
-        self.slots.get(idx as usize)
+    pub(crate) fn draw_slot(
+        &mut self,
+        idx: u32,
+        canvas: &Canvas,
+        rect: LayoutRect,
+        paint: &mut Paint,
+        scratch: &mut GradientScratch,
+    ) {
+        if let Some(mask) = self.slots.get(idx as usize) {
+            draw_mask_layer_cached(canvas, rect, mask, paint, scratch, &mut self.bitmaps);
+        }
     }
 
     #[inline]
@@ -86,12 +140,13 @@ impl MaskSlotPool {
 
 /// Applies `mask` onto the currently active `save_layer` via `BlendMode::DstIn` (using
 /// `luma_color_filter::new()` when `mask.mode == MaskMode::Luminance`).
-pub(crate) fn draw_mask_layer(
+fn draw_mask_layer_cached(
     canvas: &Canvas,
     rect: LayoutRect,
     mask: &MaskImage,
     paint: &mut Paint,
     scratch: &mut GradientScratch,
+    bitmap_cache: &mut MaskBitmapLru,
 ) {
     if !rect_is_valid(rect) {
         return;
@@ -175,7 +230,7 @@ pub(crate) fn draw_mask_layer(
             }
         }
         MaskImageKind::Image { uri } => {
-            if let Some(img) = decode_local_mask_bitmap(uri)
+            if let Some(img) = bitmap_cache.get_or_decode(uri)
                 && img.width() > 0
                 && img.height() > 0
             {

@@ -128,5 +128,12 @@ int main() {
   CHECK(!decode_mask_image(encode_image_raw(0u, "/a\"b.svg")).has_value());
   CHECK(!decode_mask_image(encode_image_raw(0u, "  JaVaScRiPt:alert(1)")).has_value());
   CHECK(!decode_mask_image(encode_image_raw(0u, "</style><script>")).has_value());
+  CHECK(!decode_mask_image(encode_image_raw(0u, "\xEF\xBB\xBF" "javascript:alert(1)")).has_value());
+  CHECK(!decode_mask_image(encode_image_raw(0u, "  \xEF\xBB\xBF/mask.png")).has_value());
+  CHECK(!decode_mask_image(encode_image_raw(0u, "\xC2\xA0" "javascript:alert(1)")).has_value());
+  CHECK(!decode_mask_image(encode_image_raw(0u, "   ")).has_value());
+  CHECK(!decode_mask_image(encode_image_raw(0u, "data:text/html,<script>alert(1)</script>")).has_value());
+  CHECK(!decode_mask_image(encode_image_raw(0u, "  DATA: text/html;base64,PHNjcmlwdD4=")).has_value());
+  CHECK(!decode_mask_image(encode_image_raw(0u, "data:application/xhtml+xml,<svg/>")).has_value());
   return g_failures ? 1 : 0;
 }

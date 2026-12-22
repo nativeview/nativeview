@@ -172,10 +172,16 @@ impl MaskImage {
     /// - `1..=4096` UTF-8 bytes
     /// - zero ASCII control characters (`< 0x20` or `0x7F`, including NUL/CR/LF)
     /// - zero CSS string/url/tag breakout characters (`)`, `"`, `'`, `\`, `</`)
-    /// - rejects script schemes (`javascript:`, `vbscript:`)
+    /// - rejects leading UTF-8 BOM (`U+FEFF`), leading non-ASCII Unicode whitespace, and
+    ///   whitespace-only values
+    /// - rejects active script/HTML schemes (`javascript:`, `vbscript:`, `data:text/html`,
+    ///   `data:application/xhtml`)
     pub fn is_valid_uri(uri: &str) -> bool {
         let bytes = uri.as_bytes();
         if bytes.is_empty() || bytes.len() > NV_MASK_IMAGE_MAX_URI_BYTES as usize {
+            return false;
+        }
+        if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
             return false;
         }
         for (i, &b) in bytes.iter().enumerate() {
@@ -186,18 +192,48 @@ impl MaskImage {
                 return false;
             }
         }
-        let trimmed = uri.trim_start();
-        if trimmed
-            .get(..11)
-            .is_some_and(|p| p.eq_ignore_ascii_case("javascript:"))
-            || trimmed
-                .get(..9)
-                .is_some_and(|p| p.eq_ignore_ascii_case("vbscript:"))
-        {
+        let mut trim = 0;
+        while trim < bytes.len() && bytes[trim] == b' ' {
+            trim += 1;
+        }
+        let rem = &bytes[trim..];
+        if rem.is_empty() || starts_with_utf8_bom_or_ws(rem) {
             return false;
+        }
+        if starts_with_ascii_ci(rem, b"javascript:") || starts_with_ascii_ci(rem, b"vbscript:") {
+            return false;
+        }
+        if starts_with_ascii_ci(rem, b"data:") {
+            let mut mime = &rem[5..];
+            while let Some(&b' ') = mime.first() {
+                mime = &mime[1..];
+            }
+            if starts_with_ascii_ci(mime, b"text/html")
+                || starts_with_ascii_ci(mime, b"application/xhtml")
+            {
+                return false;
+            }
         }
         true
     }
+}
+
+#[inline]
+fn starts_with_ascii_ci(bytes: &[u8], prefix: &[u8]) -> bool {
+    bytes.len() >= prefix.len() && bytes[..prefix.len()].eq_ignore_ascii_case(prefix)
+}
+
+#[inline]
+fn starts_with_utf8_bom_or_ws(bytes: &[u8]) -> bool {
+    matches!(
+        bytes,
+        [0xEF, 0xBB, 0xBF, ..]
+            | [0xC2, 0x85 | 0xA0, ..]
+            | [0xE1, 0x9A, 0x80, ..]
+            | [0xE2, 0x80, 0x80..=0x8A | 0xA8 | 0xA9 | 0xAF, ..]
+            | [0xE2, 0x81, 0x9F, ..]
+            | [0xE3, 0x80, 0x80, ..]
+    )
 }
 
 /// Owned [`MaskImage`] wrapper stored as a flat `FlatResource` (`nv.res.mask_image`).

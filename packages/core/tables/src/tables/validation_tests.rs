@@ -442,12 +442,12 @@ fn mask_image_res_roundtrip_and_strict_adversarial_validation() {
             GradientStop::new(0.4, ColorRgba::TRANSPARENT),
         ]),
         MaskImage::linear(180.0, [
-            GradientStop::new(-0.1, ColorRgba::BLACK),
+            GradientStop { offset: -0.1, color: ColorRgba::BLACK },
             GradientStop::new(1.0, ColorRgba::TRANSPARENT),
         ]),
         MaskImage::linear(180.0, [
             GradientStop::new(0.0, ColorRgba::BLACK),
-            GradientStop::new(1.1, ColorRgba::TRANSPARENT),
+            GradientStop { offset: 1.1, color: ColorRgba::TRANSPARENT },
         ]),
         MaskImage::radial(0.5, 0.5, -0.1, 1.0, stops),
         MaskImage::radial(0.5, 0.5, 1.0, f32::NAN, stops),
@@ -463,6 +463,14 @@ fn mask_image_res_roundtrip_and_strict_adversarial_validation() {
         MaskImage::image("bad\\slash.png"),
         MaskImage::image("bad</style>.png"),
         MaskImage::image("javascript:alert(1)"),
+        MaskImage::image("\u{FEFF}javascript:alert(1)"),
+        MaskImage::image("  \u{FEFF}/mask.png"),
+        MaskImage::image("\u{00A0}javascript:alert(1)"),
+        MaskImage::image("\u{2003}javascript:alert(1)"),
+        MaskImage::image("   "),
+        MaskImage::image("data:text/html,<script>alert(1)</script>"),
+        MaskImage::image("  DATA: text/html;base64,PHNjcmlwdD4="),
+        MaskImage::image("data:application/xhtml+xml,<svg/>"),
     ];
     for bad in bad_masks {
         let mut empty = Vec::new();

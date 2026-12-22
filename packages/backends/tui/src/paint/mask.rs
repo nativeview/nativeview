@@ -57,9 +57,18 @@ impl TuiMaskEntry {
             }
             MaskImageKind::Image { .. } => return entry,
         };
-        let n = src_stops.len().min(MAX_TUI_MASK_STOPS);
-        entry.stops[..n].copy_from_slice(&src_stops[..n]);
-        entry.stop_len = n as u8;
+        if src_stops.len() <= MAX_TUI_MASK_STOPS {
+            let n = src_stops.len();
+            entry.stops[..n].copy_from_slice(src_stops);
+            entry.stop_len = n as u8;
+        } else {
+            let last = src_stops.len() - 1;
+            for i in 0..MAX_TUI_MASK_STOPS {
+                let idx = (i * last) / (MAX_TUI_MASK_STOPS - 1);
+                entry.stops[i] = src_stops[idx];
+            }
+            entry.stop_len = MAX_TUI_MASK_STOPS as u8;
+        }
         entry
     }
 }
@@ -226,4 +235,30 @@ fn sample_mask_stack_alpha(stack: &[TuiMaskEntry], wx: f32, wy: f32) -> f32 {
         alpha *= factor;
     }
     alpha.clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tui_mask_entry_preserves_final_stop_above_cap() {
+        let stops: Vec<GradientStop> = (0..12)
+            .map(|i| {
+                let t = i as f32 / 11.0;
+                let a = if i == 11 { 0 } else { 255 };
+                GradientStop::new(t, ColorRgba::rgba(255, 255, 255, a))
+            })
+            .collect();
+        let mask = MaskImage::linear(180.0, stops);
+        let rect = LayoutRect { x: 0.0, y: 0.0, width: 100.0, height: 100.0 };
+        let entry = TuiMaskEntry::from_mask(rect, &mask);
+        assert_eq!(entry.stop_len as usize, MAX_TUI_MASK_STOPS);
+        assert_eq!(entry.stops[0].offset, 0.0);
+        assert_eq!(entry.stops[0].color.a, 255);
+        assert_eq!(entry.stops[MAX_TUI_MASK_STOPS - 1].offset, 1.0);
+        assert_eq!(entry.stops[MAX_TUI_MASK_STOPS - 1].color.a, 0);
+        assert!(sample_mask_stack_alpha(&[entry], 50.0, 99.9) < 0.05);
+        assert!(sample_mask_stack_alpha(&[entry], 50.0, 0.1) > 0.95);
+    }
 }

@@ -125,4 +125,11 @@ test('MaskImage decodes linear, radial, conic, and image masks and rejects adver
   assert.equal(decodeMaskImage(encodeImage(0, '/a)b.svg')), null);
   assert.equal(decodeMaskImage(encodeImage(0, '  JaVaScRiPt:alert(1)')), null);
   assert.equal(decodeMaskImage(encodeImage(0, '</style>')), null);
+  assert.equal(decodeMaskImage(encodeImage(0, '\uFEFFjavascript:alert(1)')), null);
+  assert.equal(decodeMaskImage(encodeImage(0, '  \uFEFF/mask.png')), null);
+  assert.equal(decodeMaskImage(encodeImage(0, '\u00A0javascript:alert(1)')), null);
+  assert.equal(decodeMaskImage(encodeImage(0, '   ')), null);
+  assert.equal(decodeMaskImage(encodeImage(0, 'data:text/html,<script>alert(1)</script>')), null);
+  assert.equal(decodeMaskImage(encodeImage(0, '  DATA: text/html;base64,PHNjcmlwdD4=')), null);
+  assert.equal(decodeMaskImage(encodeImage(0, 'data:application/xhtml+xml,<svg/>')), null);
 });

@@ -200,6 +200,16 @@ impl<H: CompositorFrameHooks + ?Sized> HitOverrides for HookOverrides<'_, H> {
     }
 
     #[inline]
+    fn resolve_mix_blend_mode(&self, id: NodeId, base: BlendMode) -> BlendMode {
+        StackingOverrides::resolve_mix_blend_mode(self.0, id, base)
+    }
+
+    #[inline]
+    fn has_mask_image_override(&self, id: NodeId) -> bool {
+        self.0.resolve_mask_image(id).is_some()
+    }
+
+    #[inline]
     fn overrides_epoch(&self) -> Option<(HitOverrideSourceId, u64)> {
         self.0.overrides_epoch()
     }

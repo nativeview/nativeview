@@ -260,12 +260,11 @@ pub fn blend_mode_rgba(src: ColorRgba, dst: ColorRgba, mode: BlendMode) -> Color
     if mode == BlendMode::PlusLighter {
         let out_a = (sa + da).min(1.0);
         let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-        return ColorRgba::rgba(
-            to_u8(s[0] * sa + b[0] * da),
-            to_u8(s[1] * sa + b[1] * da),
-            to_u8(s[2] * sa + b[2] * da),
-            to_u8(out_a),
-        );
+        let ch = |i: usize| {
+            let premul = (s[i] * sa + b[i] * da).min(1.0);
+            if out_a > 1e-6 { premul / out_a } else { 0.0 }
+        };
+        return ColorRgba::rgba(to_u8(ch(0)), to_u8(ch(1)), to_u8(ch(2)), to_u8(out_a));
     }
     let blended = match mode {
         BlendMode::Hue => set_lum(set_sat(s, rgb_sat(b)), rgb_lum(b)),
@@ -575,5 +574,27 @@ mod tests {
 
         let plus = blend_mode_rgba(ColorRgba::rgb(200, 64, 0), gray, BlendMode::PlusLighter);
         assert_eq!((plus.r, plus.g, plus.b), (255, 192, 128));
+
+        // Semi-transparent PlusLighter over transparent must unpremultiply back to straight alpha.
+        let semi = blend_mode_rgba(
+            ColorRgba::rgba(200, 100, 50, 128),
+            ColorRgba::TRANSPARENT,
+            BlendMode::PlusLighter,
+        );
+        assert_eq!(semi.a, 128);
+        assert!((semi.r as i16 - 200).abs() <= 1, "r={}", semi.r);
+        assert!((semi.g as i16 - 100).abs() <= 1, "g={}", semi.g);
+        assert!((semi.b as i16 - 50).abs() <= 1, "b={}", semi.b);
+
+        // Semi-transparent PlusLighter over semi-transparent backdrop:
+        // premul = (200*0.5 + 0*0.25) = 100, out_a = 0.75 -> straight r = 100/0.75 ~= 133.
+        let semi_both = blend_mode_rgba(
+            ColorRgba::rgba(200, 0, 0, 128),
+            ColorRgba::rgba(0, 100, 0, 64),
+            BlendMode::PlusLighter,
+        );
+        assert!((semi_both.a as i16 - 192).abs() <= 1, "a={}", semi_both.a);
+        assert!((semi_both.r as i16 - 133).abs() <= 2, "r={}", semi_both.r);
+        assert!((semi_both.g as i16 - 33).abs() <= 2, "g={}", semi_both.g);
     }
 }

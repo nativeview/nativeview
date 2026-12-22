@@ -91,4 +91,11 @@ void runMaskImage(Check c) {
   c.that(NvMaskImageView.decode(_encodeImage(0, '/a)b.svg')) == null, 'css breakout');
   c.that(NvMaskImageView.decode(_encodeImage(0, '  JaVaScRiPt:alert(1)')) == null, 'js scheme');
   c.that(NvMaskImageView.decode(_encodeImage(0, '</style>')) == null, 'tag close');
+  c.that(NvMaskImageView.decode(_encodeImage(0, '\uFEFFjavascript:alert(1)')) == null, 'bom js');
+  c.that(NvMaskImageView.decode(_encodeImage(0, '  \uFEFF/mask.png')) == null, 'space bom');
+  c.that(NvMaskImageView.decode(_encodeImage(0, '\u00A0javascript:alert(1)')) == null, 'nbsp js');
+  c.that(NvMaskImageView.decode(_encodeImage(0, '   ')) == null, 'spaces only');
+  c.that(NvMaskImageView.decode(_encodeImage(0, 'data:text/html,<script>alert(1)</script>')) == null, 'data html');
+  c.that(NvMaskImageView.decode(_encodeImage(0, '  DATA: text/html;base64,PHNjcmlwdD4=')) == null, 'data html spaced');
+  c.that(NvMaskImageView.decode(_encodeImage(0, 'data:application/xhtml+xml,<svg/>')) == null, 'data xhtml');
 }

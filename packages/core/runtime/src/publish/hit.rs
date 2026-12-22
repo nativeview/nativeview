@@ -70,7 +70,7 @@ pub(crate) fn stacking_override_fingerprint(
     top_layer: &TopLayerShadow,
 ) -> u64 {
     let promoted = top_layer.promoted();
-    if overrides.entries.is_empty() && promoted.is_empty() {
+    if overrides.entries.is_empty() && overrides.resources.is_empty() && promoted.is_empty() {
         return 0;
     }
     let mut h = Xxh64Hasher::new(0x4849_544F_5645_5231);
@@ -107,10 +107,11 @@ pub(crate) fn stacking_override_fingerprint(
         } else {
             0
         };
-        let has_blend_sc: u32 = u32::from(
-            (entry.mask & OVERRIDE_MIX_BLEND_MODE) != 0
-                && entry.mix_blend_mode != BlendMode::Normal,
-        );
+        let has_blend_sc: u32 = if (entry.mask & OVERRIDE_MIX_BLEND_MODE) != 0 {
+            if entry.mix_blend_mode != BlendMode::Normal { 2 } else { 1 }
+        } else {
+            0
+        };
         let has_mask_sc: u32 = u32::from(
             (entry.mask & OVERRIDE_RESOURCES) != 0
                 && !entry.resources[OVERRIDE_RES_MASK_IMAGE as usize].is_none(),
@@ -118,7 +119,14 @@ pub(crate) fn stacking_override_fingerprint(
         if tf_tag != 0 || has_clip != 0 || has_blend_sc != 0 || has_mask_sc != 0 {
             any_relevant = true;
             h.write_u32(entry.node.raw());
-            h.write_u32(tf_tag | (has_clip << 31) | (has_blend_sc << 30) | (has_mask_sc << 29));
+            h.write_u32(tf_tag | (has_clip << 31) | (has_blend_sc << 29) | (has_mask_sc << 28));
+        }
+    }
+    for rec in &overrides.resources {
+        if rec.field == OVERRIDE_RES_MASK_IMAGE {
+            any_relevant = true;
+            h.write_u32(rec.node.raw());
+            h.write_u32(0x4D41_534B);
         }
     }
     if !any_relevant && promoted.is_empty() {
@@ -155,7 +163,8 @@ impl<'a> PublishHitOverrides<'a> {
         (buffers.rects_active()
             || top_layer.is_active()
             || overrides.has_transform_overrides()
-            || overrides.has_clip_overrides())
+            || overrides.has_clip_overrides()
+            || overrides.has_blend_or_mask_overrides())
         .then_some(Self { overrides, buffers, top_layer, source_id, epoch })
     }
 }
@@ -198,6 +207,16 @@ impl HitOverrides for PublishHitOverrides<'_> {
     #[inline]
     fn resolve_clip_rect(&self, id: NodeId) -> Option<(LayoutRect, f32)> {
         self.overrides.resolve_clip_rect(id)
+    }
+
+    #[inline]
+    fn resolve_mix_blend_mode(&self, id: NodeId, base: BlendMode) -> BlendMode {
+        self.overrides.resolve_mix_blend_mode(id, base)
+    }
+
+    #[inline]
+    fn has_mask_image_override(&self, id: NodeId) -> bool {
+        self.overrides.has_mask_image_override(id)
     }
 
     #[inline]
@@ -298,5 +317,34 @@ mod tests {
             0,
             "paint-only overrides with no promotions must return 0 (no spurious epoch bump)"
         );
+    }
+
+    #[test]
+    fn publish_hit_overrides_activate_and_forward_blend_and_mask() {
+        let node = NodeId::ROOT;
+        let tl = empty_top_layer();
+        let buffers = PublishOverrideBuffers::default();
+        let src = HitOverrideSourceId::next();
+
+        // Blend override activates PublishHitOverrides and forwards resolve_mix_blend_mode.
+        let mut blend_ov = ScenePublishOverrides::default();
+        let mut e = NodePublishOverride::new(node);
+        e.mask = OVERRIDE_MIX_BLEND_MODE;
+        e.mix_blend_mode = BlendMode::Multiply;
+        blend_ov.entries.push(e);
+        assert_ne!(stacking_override_fingerprint(&blend_ov, &tl), 0);
+        let hit = PublishHitOverrides::of(&blend_ov, &buffers, &tl, src, 1)
+            .expect("blend override must activate PublishHitOverrides");
+        assert_eq!(hit.resolve_mix_blend_mode(node, BlendMode::Normal), BlendMode::Multiply);
+        assert!(!hit.has_mask_image_override(node));
+
+        // Mask image resource override activates PublishHitOverrides and forwards has_mask_image_override.
+        let mut mask_ov = ScenePublishOverrides::default();
+        mask_ov.push_resource_words(node, OVERRIDE_RES_MASK_IMAGE, 1, &[1, 0, 2]);
+        assert_ne!(stacking_override_fingerprint(&mask_ov, &tl), 0);
+        let hit_mask = PublishHitOverrides::of(&mask_ov, &buffers, &tl, src, 2)
+            .expect("mask override must activate PublishHitOverrides");
+        assert!(hit_mask.has_mask_image_override(node));
+        assert_eq!(hit_mask.resolve_mix_blend_mode(node, BlendMode::Normal), BlendMode::Normal);
     }
 }

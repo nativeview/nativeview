@@ -262,6 +262,7 @@ impl NodePublishOverride {
     /// Creates an empty override targeting `node`.
     #[inline]
     pub const fn new(node: NodeId) -> Self {
+        let zero = NvLayoutRect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 };
         Self {
             node,
             mask: 0,
@@ -272,18 +273,8 @@ impl NodePublishOverride {
             mix_blend_mode: BlendMode::Normal,
             text_color: ColorRgba::BLACK,
             transform: Transform2D::IDENTITY,
-            rect: NvLayoutRect {
-                x: 0.0,
-                y: 0.0,
-                width: 0.0,
-                height: 0.0,
-            },
-            clip_rect: NvLayoutRect {
-                x: 0.0,
-                y: 0.0,
-                width: 0.0,
-                height: 0.0,
-            },
+            rect: zero,
+            clip_rect: zero,
             clip_radius: 0.0,
             resources: [ResourceId::NONE; OVERRIDE_RES_FIELDS],
         }
@@ -491,6 +482,38 @@ impl ScenePublishOverrides {
         self.entries.iter().any(NodePublishOverride::has_clip_rect)
     }
 
+    /// Returns `true` when at least one active override sets `mix_blend_mode` or `mask_image`.
+    #[inline]
+    pub fn has_blend_or_mask_overrides(&self) -> bool {
+        self.resources.iter().any(|r| r.field == OVERRIDE_RES_MASK_IMAGE)
+            || self.entries.iter().any(|e| {
+                e.has_mix_blend_mode()
+                    || ((e.mask & OVERRIDE_RESOURCES) != 0
+                        && !e.resources[OVERRIDE_RES_MASK_IMAGE as usize].is_none())
+            })
+    }
+
+    /// Resolves `id`'s effective `BlendMode`, defaulting to `base` when no blend override applies.
+    #[inline]
+    pub fn resolve_mix_blend_mode(&self, id: NodeId, base: BlendMode) -> BlendMode {
+        self.entries
+            .iter()
+            .rev()
+            .find(|e| e.node == id && e.has_mix_blend_mode())
+            .map_or(base, |e| e.mix_blend_mode)
+    }
+
+    /// Returns `true` when an active override supplies a non-empty `mask_image` resource for `id`.
+    #[inline]
+    pub fn has_mask_image_override(&self, id: NodeId) -> bool {
+        self.resources.iter().any(|r| r.node == id && r.field == OVERRIDE_RES_MASK_IMAGE)
+            || self.entries.iter().any(|e| {
+                e.node == id
+                    && (e.mask & OVERRIDE_RESOURCES) != 0
+                    && !e.resources[OVERRIDE_RES_MASK_IMAGE as usize].is_none()
+            })
+    }
+
     /// Returns `true` when any active override promotes `id` into the top layer. Zero allocations.
     #[inline]
     pub fn resolve_top_layer_promoted(&self, id: NodeId) -> bool {
@@ -525,39 +548,17 @@ impl ScenePublishOverrides {
                     out = Some(entry.transform);
                 } else {
                     let mut tf = out.unwrap_or(Transform2D::IDENTITY);
-                    if (entry.mask & OVERRIDE_TRANSLATE_X) != 0 {
-                        tf.translate_x = entry.transform.translate_x;
-                    }
-                    if (entry.mask & OVERRIDE_TRANSLATE_Y) != 0 {
-                        tf.translate_y = entry.transform.translate_y;
-                    }
-                    if (entry.mask & OVERRIDE_SCALE_X) != 0 {
-                        tf.scale_x = entry.transform.scale_x;
-                    }
-                    if (entry.mask & OVERRIDE_SCALE_Y) != 0 {
-                        tf.scale_y = entry.transform.scale_y;
-                    }
-                    if (entry.mask & OVERRIDE_ROTATE_DEG) != 0 {
-                        tf.rotate_deg = entry.transform.rotate_deg;
-                    }
-                    if (entry.mask & OVERRIDE_ROTATE_X) != 0 {
-                        tf.rotate_x = entry.transform.rotate_x;
-                    }
-                    if (entry.mask & OVERRIDE_ROTATE_Y) != 0 {
-                        tf.rotate_y = entry.transform.rotate_y;
-                    }
-                    if (entry.mask & OVERRIDE_TRANSLATE_Z) != 0 {
-                        tf.translate_z = entry.transform.translate_z;
-                    }
-                    if (entry.mask & OVERRIDE_PERSPECTIVE) != 0 {
-                        tf.perspective = entry.transform.perspective;
-                    }
-                    if (entry.mask & OVERRIDE_SKEW_X) != 0 {
-                        tf.skew_x = entry.transform.skew_x;
-                    }
-                    if (entry.mask & OVERRIDE_SKEW_Y) != 0 {
-                        tf.skew_y = entry.transform.skew_y;
-                    }
+                    if (entry.mask & OVERRIDE_TRANSLATE_X) != 0 { tf.translate_x = entry.transform.translate_x; }
+                    if (entry.mask & OVERRIDE_TRANSLATE_Y) != 0 { tf.translate_y = entry.transform.translate_y; }
+                    if (entry.mask & OVERRIDE_SCALE_X) != 0 { tf.scale_x = entry.transform.scale_x; }
+                    if (entry.mask & OVERRIDE_SCALE_Y) != 0 { tf.scale_y = entry.transform.scale_y; }
+                    if (entry.mask & OVERRIDE_ROTATE_DEG) != 0 { tf.rotate_deg = entry.transform.rotate_deg; }
+                    if (entry.mask & OVERRIDE_ROTATE_X) != 0 { tf.rotate_x = entry.transform.rotate_x; }
+                    if (entry.mask & OVERRIDE_ROTATE_Y) != 0 { tf.rotate_y = entry.transform.rotate_y; }
+                    if (entry.mask & OVERRIDE_TRANSLATE_Z) != 0 { tf.translate_z = entry.transform.translate_z; }
+                    if (entry.mask & OVERRIDE_PERSPECTIVE) != 0 { tf.perspective = entry.transform.perspective; }
+                    if (entry.mask & OVERRIDE_SKEW_X) != 0 { tf.skew_x = entry.transform.skew_x; }
+                    if (entry.mask & OVERRIDE_SKEW_Y) != 0 { tf.skew_y = entry.transform.skew_y; }
                     out = Some(tf);
                 }
             }

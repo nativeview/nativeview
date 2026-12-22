@@ -307,7 +307,7 @@ fn emit_group_stmt(
                 )?;
             }
             patch_expr = lower_group_conic(patch_expr, items, themed, span)?;
-            patch_expr = lower_group_mask(patch_expr, items, themed, span)?;
+            patch_expr = lower_group_mask(patch_expr, items, themed, true, span)?;
             out.extend(quote! {
                 __nv_style = __nv_style.when_with(#pred, |__nv_patch| #patch_expr);
             });
@@ -339,7 +339,7 @@ fn emit_group_stmt(
             )?;
         }
         style_expr = lower_group_conic(style_expr, items, themed, span)?;
-        style_expr = lower_group_mask(style_expr, items, themed, span)?;
+        style_expr = lower_group_mask(style_expr, items, themed, false, span)?;
         out.extend(quote! {
             __nv_style = #style_expr;
         });

@@ -86,5 +86,12 @@ struct MaskImageTests {
         #expect(nvDecodeMaskImage(encodeImage(0, "/a)b.svg")) == nil)
         #expect(nvDecodeMaskImage(encodeImage(0, "  JaVaScRiPt:alert(1)")) == nil)
         #expect(nvDecodeMaskImage(encodeImage(0, "</style>")) == nil)
+        #expect(nvDecodeMaskImage(encodeImage(0, "\u{FEFF}javascript:alert(1)")) == nil)
+        #expect(nvDecodeMaskImage(encodeImage(0, "  \u{FEFF}/mask.png")) == nil)
+        #expect(nvDecodeMaskImage(encodeImage(0, "\u{00A0}javascript:alert(1)")) == nil)
+        #expect(nvDecodeMaskImage(encodeImage(0, "   ")) == nil)
+        #expect(nvDecodeMaskImage(encodeImage(0, "data:text/html,<script>alert(1)</script>")) == nil)
+        #expect(nvDecodeMaskImage(encodeImage(0, "  DATA: text/html;base64,PHNjcmlwdD4=")) == nil)
+        #expect(nvDecodeMaskImage(encodeImage(0, "data:application/xhtml+xml,<svg/>")) == nil)
     }
 }

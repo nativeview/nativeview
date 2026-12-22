@@ -101,9 +101,23 @@ namespace detail {
   return true;
 }
 
+[[nodiscard]] inline bool starts_with_utf8_bom_or_ws(std::span<const uint8_t> b) noexcept {
+  if (b.size() >= 3u && b[0] == 0xEFu && b[1] == 0xBBu && b[2] == 0xBFu) return true;
+  if (b.size() >= 2u && b[0] == 0xC2u && (b[1] == 0x85u || b[1] == 0xA0u)) return true;
+  if (b.size() >= 3u && b[0] == 0xE1u && b[1] == 0x9Au && b[2] == 0x80u) return true;
+  if (b.size() >= 3u && b[0] == 0xE2u && b[1] == 0x80u &&
+      ((b[2] >= 0x80u && b[2] <= 0x8Au) || b[2] == 0xA8u || b[2] == 0xA9u || b[2] == 0xAFu)) {
+    return true;
+  }
+  if (b.size() >= 3u && b[0] == 0xE2u && b[1] == 0x81u && b[2] == 0x9Fu) return true;
+  if (b.size() >= 3u && b[0] == 0xE3u && b[1] == 0x80u && b[2] == 0x80u) return true;
+  return false;
+}
+
 [[nodiscard]] inline bool is_valid_mask_uri(std::span<const uint8_t> raw) noexcept {
   if (raw.empty() || raw.size() > NV_MASK_IMAGE_MAX_URI_BYTES) return false;
   if (!is_valid_utf8_bytes(raw)) return false;
+  if (raw.size() >= 3u && raw[0] == 0xEFu && raw[1] == 0xBBu && raw[2] == 0xBFu) return false;
   for (size_t i = 0u; i < raw.size(); ++i) {
     const uint8_t ch = raw[i];
     if (ch < 0x20u || ch == 0x7Fu || ch == ')' || ch == '"' || ch == '\'' || ch == '\\') return false;
@@ -111,8 +125,14 @@ namespace detail {
   }
   size_t trim = 0u;
   while (trim < raw.size() && raw[trim] == ' ') ++trim;
+  if (trim == raw.size() || starts_with_utf8_bom_or_ws(raw.subspan(trim))) return false;
   const std::string_view sv(reinterpret_cast<const char*>(raw.data() + trim), raw.size() - trim);
   if (starts_with_ascii_ci(sv, "javascript:") || starts_with_ascii_ci(sv, "vbscript:")) return false;
+  if (starts_with_ascii_ci(sv, "data:")) {
+    std::string_view mime = sv.substr(5u);
+    while (!mime.empty() && mime.front() == ' ') mime.remove_prefix(1u);
+    if (starts_with_ascii_ci(mime, "text/html") || starts_with_ascii_ci(mime, "application/xhtml")) return false;
+  }
   return true;
 }
 

@@ -50,7 +50,7 @@ export interface MaskImageView {
   stopColor(index: number): number;
 }
 
-const UTF8_STRICT = new TextDecoder('utf-8', { fatal: true });
+const UTF8_STRICT = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 function validateStops(view: DataView, totalWords: number, hdrW: number, count: number): boolean {
   if (count < NV_MASK_IMAGE_MIN_STOPS || count > NV_MASK_IMAGE_MAX_STOPS) return false;
@@ -64,8 +64,33 @@ function validateStops(view: DataView, totalWords: number, hdrW: number, count: 
   return true;
 }
 
+function startsWithUtf8BomOrWs(raw: Uint8Array, off: number): boolean {
+  const rem = raw.byteLength - off;
+  if (rem >= 3 && raw[off] === 0xef && raw[off + 1] === 0xbb && raw[off + 2] === 0xbf) return true;
+  if (rem >= 2 && raw[off] === 0xc2 && (raw[off + 1] === 0x85 || raw[off + 1] === 0xa0)) return true;
+  if (rem >= 3 && raw[off] === 0xe1 && raw[off + 1] === 0x9a && raw[off + 2] === 0x80) return true;
+  if (rem >= 3 && raw[off] === 0xe2 && raw[off + 1] === 0x80) {
+    const b2 = raw[off + 2]!;
+    if ((b2 >= 0x80 && b2 <= 0x8a) || b2 === 0xa8 || b2 === 0xa9 || b2 === 0xaf) return true;
+  }
+  if (rem >= 3 && raw[off] === 0xe2 && raw[off + 1] === 0x81 && raw[off + 2] === 0x9f) return true;
+  if (rem >= 3 && raw[off] === 0xe3 && raw[off + 1] === 0x80 && raw[off + 2] === 0x80) return true;
+  return false;
+}
+
+function startsWithAsciiCI(raw: Uint8Array, off: number, prefix: string): boolean {
+  if (raw.byteLength - off < prefix.length) return false;
+  for (let i = 0; i < prefix.length; i++) {
+    let a = raw[off + i]!;
+    if (a >= 0x41 && a <= 0x5a) a += 0x20;
+    if (a !== prefix.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
 function isValidMaskUriBytes(raw: Uint8Array): boolean {
   if (raw.byteLength === 0 || raw.byteLength > NV_MASK_IMAGE_MAX_URI_BYTES) return false;
+  if (raw.byteLength >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf) return false;
   for (let i = 0; i < raw.byteLength; i++) {
     const ch = raw[i]!;
     if (ch < 0x20 || ch === 0x7f || ch === 0x29 || ch === 0x22 || ch === 0x27 || ch === 0x5c) {
@@ -75,16 +100,18 @@ function isValidMaskUriBytes(raw: Uint8Array): boolean {
   }
   let trim = 0;
   while (trim < raw.byteLength && raw[trim] === 0x20) trim++;
-  const startsCI = (prefix: string): boolean => {
-    if (raw.byteLength - trim < prefix.length) return false;
-    for (let i = 0; i < prefix.length; i++) {
-      let a = raw[trim + i]!;
-      if (a >= 0x41 && a <= 0x5a) a += 0x20;
-      if (a !== prefix.charCodeAt(i)) return false;
+  if (trim === raw.byteLength || startsWithUtf8BomOrWs(raw, trim)) return false;
+  if (startsWithAsciiCI(raw, trim, 'javascript:') || startsWithAsciiCI(raw, trim, 'vbscript:')) {
+    return false;
+  }
+  if (startsWithAsciiCI(raw, trim, 'data:')) {
+    let mime = trim + 5;
+    while (mime < raw.byteLength && raw[mime] === 0x20) mime++;
+    if (startsWithAsciiCI(raw, mime, 'text/html') || startsWithAsciiCI(raw, mime, 'application/xhtml')) {
+      return false;
     }
-    return true;
-  };
-  return !startsCI('javascript:') && !startsCI('vbscript:');
+  }
+  return true;
 }
 
 function makeView(

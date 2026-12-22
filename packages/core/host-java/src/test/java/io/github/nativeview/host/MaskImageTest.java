@@ -93,5 +93,12 @@ final class MaskImageTest {
         c.that(MaskImage.decode(encodeImage(0, "/a)b.svg", (byte) 0)) == null, "css breakout");
         c.that(MaskImage.decode(encodeImage(0, "  JaVaScRiPt:alert(1)", (byte) 0)) == null, "js scheme");
         c.that(MaskImage.decode(encodeImage(0, "</style>", (byte) 0)) == null, "tag close");
+        c.that(MaskImage.decode(encodeImage(0, "\uFEFFjavascript:alert(1)", (byte) 0)) == null, "bom js");
+        c.that(MaskImage.decode(encodeImage(0, "  \uFEFF/mask.png", (byte) 0)) == null, "space bom");
+        c.that(MaskImage.decode(encodeImage(0, "\u00A0javascript:alert(1)", (byte) 0)) == null, "nbsp js");
+        c.that(MaskImage.decode(encodeImage(0, "   ", (byte) 0)) == null, "spaces only");
+        c.that(MaskImage.decode(encodeImage(0, "data:text/html,<script>alert(1)</script>", (byte) 0)) == null, "data html");
+        c.that(MaskImage.decode(encodeImage(0, "  DATA: text/html;base64,PHNjcmlwdD4=", (byte) 0)) == null, "data html spaced");
+        c.that(MaskImage.decode(encodeImage(0, "data:application/xhtml+xml,<svg/>", (byte) 0)) == null, "data xhtml");
     }
 }
