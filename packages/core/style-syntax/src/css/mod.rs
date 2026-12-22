@@ -2,6 +2,7 @@
 
 pub(crate) mod color_expr;
 mod parser;
+mod relative_color;
 mod scanner;
 pub(crate) mod value;
 
@@ -216,6 +217,31 @@ pub struct ColorMixStop {
     pub percent: Option<f32>,
 }
 
+/// Channel keyword inside CSS Color 5 Relative Color Syntax `oklch(from ...)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OklchChannel {
+    /// Origin perceptual lightness `l` (`0.0..=1.0`).
+    L,
+    /// Origin chroma `c` (`>= 0.0`).
+    C,
+    /// Origin hue `h` in degrees (`0.0..360.0`).
+    H,
+    /// Origin alpha `alpha` (`0.0..=1.0`).
+    Alpha,
+}
+
+/// Expression for one output channel in CSS `oklch(from <origin> <l> <c> <h> [/ <alpha>])`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RelativeChannelExpr {
+    /// Direct reference to an origin channel (`l`, `c`, `h`, or `alpha`).
+    Channel(OklchChannel),
+    /// Constant normalized value (`l`: `0..1`, `c`: `>= 0`, `h`: degrees, `alpha`: `0..1`).
+    Literal(f32),
+    /// Validated CSS math expression (`calc(...)`, `min(...)`, `max(...)`, `clamp(...)`) over
+    /// origin channels `l`, `c`, `h`, `alpha`.
+    Calc(String),
+}
+
 /// Structured CSS color expression.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CssColorExpr {
@@ -256,6 +282,19 @@ pub enum CssColorExpr {
         h: f32,
         /// Optional alpha (`0.0..=1.0`).
         alpha: Option<f32>,
+    },
+    /// `oklch(from <origin> <l> <c> <h> [/ <alpha>])` CSS Color 5 relative color expression.
+    RelativeOklch {
+        /// Origin color converted to OKLCH `(l, c, h)` + `alpha`.
+        origin: Box<CssColorExpr>,
+        /// Lightness channel expression (`0.0..=1.0`).
+        l: RelativeChannelExpr,
+        /// Chroma channel expression (`>= 0.0`).
+        c: RelativeChannelExpr,
+        /// Hue angle expression in degrees.
+        h: RelativeChannelExpr,
+        /// Optional alpha expression (`0.0..=1.0`); `None` preserves origin `alpha`.
+        alpha: Option<RelativeChannelExpr>,
     },
     /// `oklab(L a b [/ alpha])` with `L` normalized to `0.0..=1.0` and optional alpha in `0.0..=1.0`.
     Oklab {

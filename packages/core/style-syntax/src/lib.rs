@@ -102,7 +102,8 @@ pub use classes::{iter_whitespace_tokens, parse_class_token, parse_classes, Pars
 pub use css::{
     parse_color_expr, parse_css_theme, parse_css_value, ColorMixStop, CssColorExpr,
     CssColorMixSpace, CssLength, CssThemeSheet, CssValue, CustomVariantDecl, HueInterpolation,
-    LengthUnit, Rgba8, ThemeDecl, ThemePropKind, ThemeRule, ThemeScope,
+    LengthUnit, OklchChannel, RelativeChannelExpr, Rgba8, ThemeDecl, ThemePropKind, ThemeRule,
+    ThemeScope,
 };
 pub use error::{bounded_edit_distance, closest_match, CssParseError, StyleSyntaxError};
 pub use span::{hash_style_key, line_col_at, ByteSpan, LineCol};

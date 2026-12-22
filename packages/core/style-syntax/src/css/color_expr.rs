@@ -1,12 +1,13 @@
 //! CSS color expression parser (`#hex`, `rgb()`, `rgba()`, `hsl()`, `oklch()`, `oklab()`,
 //! `light-dark()`, `color-mix()`, `var()`, named colors).
 
+use crate::css::relative_color::{parse_relative_oklch, split_top_level_slash};
 use crate::css::value::{
     has_balanced_outer_parens, make_err, parse_var_inner, split_top_level_commas,
     split_top_level_whitespace, strip_call_ci,
 };
 use crate::css::{
-    CssColorExpr, ColorMixStop, CssColorMixSpace, HueInterpolation, MAX_CSS_NESTING_DEPTH, Rgba8,
+    ColorMixStop, CssColorExpr, CssColorMixSpace, HueInterpolation, MAX_CSS_NESTING_DEPTH, Rgba8,
 };
 use crate::error::CssParseError;
 use crate::span::ByteSpan;
@@ -69,7 +70,7 @@ pub(crate) fn parse_color_expr_in(
         return parse_hsl(full_src, inner, span);
     }
     if let Some(inner) = strip_call_ci(trimmed, "oklch") {
-        return parse_oklch(full_src, inner, span);
+        return parse_oklch(full_src, inner, span, depth);
     }
     if let Some(inner) = strip_call_ci(trimmed, "oklab") {
         return parse_oklab(full_src, inner, span);
@@ -186,8 +187,19 @@ fn parse_hsl(full_src: &str, inner: &str, span: ByteSpan) -> Result<CssColorExpr
     Ok(CssColorExpr::Hsl { h, s, l, alpha })
 }
 
-fn parse_oklch(full_src: &str, inner: &str, span: ByteSpan) -> Result<CssColorExpr, CssParseError> {
+fn parse_oklch(
+    full_src: &str,
+    inner: &str,
+    span: ByteSpan,
+    depth: usize,
+) -> Result<CssColorExpr, CssParseError> {
     let (channels, alpha_raw) = split_space_channels_and_alpha(inner, full_src, span)?;
+    if channels
+        .first()
+        .is_some_and(|tok| tok.eq_ignore_ascii_case("from"))
+    {
+        return parse_relative_oklch(full_src, &channels, alpha_raw, span, depth);
+    }
     if channels.len() != 3 {
         return Err(make_err(
             full_src,
@@ -425,10 +437,10 @@ fn split_space_channels_and_alpha<'a>(
     full_src: &str,
     span: ByteSpan,
 ) -> Result<(Vec<&'a str>, Option<&'a str>), CssParseError> {
-    if let Some((left, right)) = inner.split_once('/') {
-        let channels: Vec<&str> = left.split_whitespace().collect();
+    if let Some((left, right)) = split_top_level_slash(inner, full_src, span)? {
+        let channels = split_top_level_whitespace(left);
         let alpha = right.trim();
-        if alpha.is_empty() || alpha.contains('/') {
+        if alpha.is_empty() {
             return Err(make_err(
                 full_src,
                 span,
@@ -437,7 +449,7 @@ fn split_space_channels_and_alpha<'a>(
         }
         Ok((channels, Some(alpha)))
     } else {
-        Ok((inner.split_whitespace().collect(), None))
+        Ok((split_top_level_whitespace(inner), None))
     }
 }
 
@@ -468,7 +480,7 @@ fn parse_percent_strict(tok: &str) -> Option<f32> {
     (v.is_finite() && (0.0..=100.0).contains(&v)).then_some(v)
 }
 
-fn parse_unit_interval(tok: &str) -> Option<f32> {
+pub(crate) fn parse_unit_interval(tok: &str) -> Option<f32> {
     if tok.eq_ignore_ascii_case("none") {
         return Some(0.0);
     }
@@ -480,7 +492,7 @@ fn parse_unit_interval(tok: &str) -> Option<f32> {
     v.is_finite().then_some(v)
 }
 
-fn parse_oklch_chroma(tok: &str) -> Option<f32> {
+pub(crate) fn parse_oklch_chroma(tok: &str) -> Option<f32> {
     if tok.eq_ignore_ascii_case("none") {
         return Some(0.0);
     }
@@ -504,7 +516,7 @@ fn parse_oklab_axis(tok: &str) -> Option<f32> {
     v.is_finite().then_some(v)
 }
 
-fn parse_angle_deg(tok: &str) -> Option<f32> {
+pub(crate) fn parse_angle_deg(tok: &str) -> Option<f32> {
     if tok.eq_ignore_ascii_case("none") {
         return Some(0.0);
     }
@@ -528,7 +540,7 @@ fn parse_angle_deg(tok: &str) -> Option<f32> {
     v.is_finite().then_some(v)
 }
 
-fn parse_alpha(tok: &str) -> Option<f32> {
+pub(crate) fn parse_alpha(tok: &str) -> Option<f32> {
     if tok.eq_ignore_ascii_case("none") {
         return Some(0.0);
     }

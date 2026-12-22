@@ -1,9 +1,10 @@
 //! Zero-allocation `Copy` color and length token expressions ([`ColorRef`], [`ColorExpr`],
 //! [`LengthExpr`]).
 
+use nativeview_abi::num::quantize_u8;
 use nativeview_abi::{ColorRgba, Dimension};
 
-use crate::color::{mix_oklab, mix_srgb, scale_alpha};
+use crate::color::{mix_oklab, mix_srgb, scale_alpha, Oklch};
 
 use super::{
     SafeAreaEdge, SemanticColor, SemanticRadius, SemanticTextSize, StyleEnv, ThemeValues, TokenId,
@@ -115,6 +116,46 @@ impl ColorRef {
             ratio_a,
         }
     }
+
+    /// Derives a relative OKLCH color from `self` (`oklch(from <self> l c h / alpha)`).
+    #[inline]
+    pub const fn relative_oklch(
+        self,
+        l: ChannelOp,
+        c: ChannelOp,
+        h: ChannelOp,
+        alpha: ChannelOp,
+    ) -> ColorExpr {
+        ColorExpr::RelativeOklch {
+            origin: self,
+            l,
+            c,
+            h,
+            alpha,
+        }
+    }
+
+    /// Shifts this color's OKLCH perceptual lightness by `+delta_l` (clamped to `0.0..=1.0`).
+    #[inline]
+    pub const fn lighten(self, delta_l: f32) -> ColorExpr {
+        self.relative_oklch(
+            ChannelOp::add(delta_l),
+            ChannelOp::KEEP,
+            ChannelOp::KEEP,
+            ChannelOp::KEEP,
+        )
+    }
+
+    /// Shifts this color's OKLCH perceptual lightness by `-delta_l` (clamped to `0.0..=1.0`).
+    #[inline]
+    pub const fn darken(self, delta_l: f32) -> ColorExpr {
+        self.relative_oklch(
+            ChannelOp::add(-delta_l),
+            ChannelOp::KEEP,
+            ChannelOp::KEEP,
+            ChannelOp::KEEP,
+        )
+    }
 }
 
 impl core::hash::Hash for ColorRef {
@@ -146,6 +187,72 @@ impl From<SemanticColor> for ColorRef {
     #[inline]
     fn from(role: SemanticColor) -> Self {
         Self::Semantic(role)
+    }
+}
+
+/// Zero-allocation affine/replacement transform for one OKLCH or alpha channel in
+/// [`ColorExpr::RelativeOklch`].
+///
+/// Evaluates `origin * scale + offset`:
+/// - [`Self::KEEP`] (`scale = 1.0, offset = 0.0`) preserves the origin channel.
+/// - [`Self::set`] (`scale = 0.0, offset = v`) replaces it with a constant `v`.
+/// - [`Self::add`] (`scale = 1.0, offset = delta`) shifts the origin channel by `delta`.
+/// - [`Self::scale`] (`scale = factor, offset = 0.0`) scales the origin channel by `factor`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChannelOp {
+    /// Multiplicative factor applied to the origin channel.
+    pub scale: f32,
+    /// Additive offset (or constant value when `scale == 0.0`).
+    pub offset: f32,
+}
+
+impl ChannelOp {
+    /// Preserves the origin channel unchanged (`origin * 1.0 + 0.0`).
+    pub const KEEP: Self = Self {
+        scale: 1.0,
+        offset: 0.0,
+    };
+
+    /// Replaces the channel with a constant `value`.
+    #[inline]
+    pub const fn set(value: f32) -> Self {
+        Self {
+            scale: 0.0,
+            offset: value,
+        }
+    }
+
+    /// Shifts the origin channel by `delta` (`origin + delta`).
+    #[inline]
+    pub const fn add(delta: f32) -> Self {
+        Self {
+            scale: 1.0,
+            offset: delta,
+        }
+    }
+
+    /// Scales the origin channel by `factor` (`origin * factor`).
+    #[inline]
+    pub const fn scale(factor: f32) -> Self {
+        Self {
+            scale: factor,
+            offset: 0.0,
+        }
+    }
+
+    /// Computes `origin * scale + offset`.
+    #[inline]
+    pub const fn affine(scale: f32, offset: f32) -> Self {
+        Self { scale, offset }
+    }
+
+    /// Applies this channel transform to `origin` (non-finite `scale`/`offset` collapse to `0.0`).
+    #[inline]
+    pub const fn apply(self, origin: f32) -> f32 {
+        let s = if self.scale.is_finite() { self.scale } else { 0.0 };
+        let o = if self.offset.is_finite() { self.offset } else { 0.0 };
+        let res = origin * s + o;
+        if res.is_finite() { res } else { 0.0 }
     }
 }
 
@@ -192,6 +299,19 @@ pub enum ColorExpr {
         /// Multiplicative alpha factor (`0.0..=1.0`).
         alpha: f32,
     },
+    /// CSS Color 5 relative OKLCH color derivation (`oklch(from <origin> l c h / alpha)`).
+    RelativeOklch {
+        /// Origin color reference converted to OKLCH `(l, c, h)` + `alpha`.
+        origin: ColorRef,
+        /// Perceptual lightness channel transform (`0.0..=1.0`).
+        l: ChannelOp,
+        /// Chroma channel transform (`>= 0.0`).
+        c: ChannelOp,
+        /// Hue angle channel transform (degrees).
+        h: ChannelOp,
+        /// Alpha channel transform (`0.0..=1.0`).
+        alpha: ChannelOp,
+    },
 }
 
 impl ColorExpr {
@@ -199,7 +319,9 @@ impl ColorExpr {
     #[inline]
     pub const fn is_theme_dependent(&self) -> bool {
         match *self {
-            Self::Base(r) | Self::Alpha { base: r, .. } => r.is_theme_dependent(),
+            Self::Base(r)
+            | Self::Alpha { base: r, .. }
+            | Self::RelativeOklch { origin: r, .. } => r.is_theme_dependent(),
             Self::MixOklab { a, b, .. }
             | Self::MixSrgb { a, b, .. }
             | Self::MixAlpha { a, b, .. } => a.is_theme_dependent() || b.is_theme_dependent(),
@@ -227,6 +349,23 @@ impl ColorExpr {
                     mix_srgb(a.resolve(theme), b.resolve(theme), ratio_a)
                 };
                 scale_alpha(mixed, alpha)
+            }
+            Self::RelativeOklch {
+                origin,
+                l,
+                c,
+                h,
+                alpha,
+            } => {
+                let base = origin.resolve(theme);
+                let base_lch = Oklch::from_srgb(base);
+                let base_a = f32::from(base.a) / 255.0;
+                let out_l = l.apply(base_lch.l).clamp(0.0, 1.0);
+                let out_c = c.apply(base_lch.c).max(0.0);
+                let out_h = h.apply(base_lch.h);
+                let out_a = alpha.apply(base_a).clamp(0.0, 1.0);
+                let rgb = Oklch::new(out_l, out_c, out_h).to_srgb();
+                ColorRgba::rgba(rgb.r, rgb.g, rgb.b, quantize_u8(f64::from(out_a)))
             }
         }
     }
@@ -268,6 +407,30 @@ impl ColorExpr {
                 oklab,
                 alpha: sanitize_alpha(alpha) * factor,
             },
+            Self::RelativeOklch {
+                origin,
+                l,
+                c,
+                h,
+                alpha,
+            } => Self::RelativeOklch {
+                origin,
+                l,
+                c,
+                h,
+                alpha: ChannelOp {
+                    scale: if alpha.scale.is_finite() {
+                        alpha.scale * factor
+                    } else {
+                        0.0
+                    },
+                    offset: if alpha.offset.is_finite() {
+                        alpha.offset * factor
+                    } else {
+                        0.0
+                    },
+                },
+            },
         }
     }
 
@@ -278,7 +441,8 @@ impl ColorExpr {
             | Self::Alpha { base: r, .. }
             | Self::MixOklab { a: r, .. }
             | Self::MixSrgb { a: r, .. }
-            | Self::MixAlpha { a: r, .. } => r,
+            | Self::MixAlpha { a: r, .. }
+            | Self::RelativeOklch { origin: r, .. } => r,
         };
         if oklab {
             Self::MixOklab { a, b: other, ratio_a }

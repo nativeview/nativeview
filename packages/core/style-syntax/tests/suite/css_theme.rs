@@ -340,3 +340,99 @@ fn css_selector_lists_inline_comments_and_color_units() {
         CssValue::Length(CssLength::new(0.0, LengthUnit::Unitless))
     );
 }
+
+#[test]
+fn css_relative_oklch_parse_eval_clamping_and_errors() {
+    use nativeview_style_syntax::eval::{
+        color_expr_is_dynamic, color_expr_uses_light_dark, eval_color_expr, oklch_to_srgb,
+    };
+    use nativeview_style_syntax::{parse_color_expr, OklchChannel, RelativeChannelExpr, Rgba8};
+
+    // 1. Identity roundtrip preserves RGB and origin alpha when `/ alpha` is omitted.
+    let origin = Rgba8::new(59, 130, 246, 180);
+    let expr = parse_color_expr("oklch(from rgb(59 130 246 / 70.588%) l c h)").unwrap();
+    let evaluated = eval_color_expr(&expr, false, &|_, _| None, 0).unwrap();
+    assert_eq!(evaluated, origin);
+
+    // 2. Relative channel calc with var(--primary), percentages, angle units, and explicit alpha.
+    let rel = parse_color_expr("oklch(from var(--primary) calc(l + 0.08) calc(c * 0.85) calc(h + 0.5turn) / 80%)")
+        .unwrap();
+    assert!(color_expr_is_dynamic(&rel));
+    assert!(!color_expr_uses_light_dark(&rel));
+    assert!(matches!(
+        rel,
+        CssColorExpr::RelativeOklch {
+            l: RelativeChannelExpr::Calc(_),
+            c: RelativeChannelExpr::Calc(_),
+            h: RelativeChannelExpr::Calc(_),
+            alpha: Some(RelativeChannelExpr::Literal(_)),
+            ..
+        }
+    ));
+    let primary = CssValue::Color(CssColorExpr::Oklch {
+        l: 0.60,
+        c: 0.20,
+        h: 40.0,
+        alpha: None,
+    });
+    let derived = eval_color_expr(
+        &rel,
+        false,
+        &|name, _| (name == "--primary").then(|| Ok(primary.clone())),
+        0,
+    )
+    .unwrap();
+    // Compare against direct oklch_to_srgb from the sRGB-roundtripped origin.
+    let base_rgba = oklch_to_srgb(0.60, 0.20, 40.0, None);
+    let [bl, bc, bh] = nativeview_abi::oklch::srgb_to_oklch(base_rgba.r, base_rgba.g, base_rgba.b);
+    let expected = oklch_to_srgb(bl + 0.08, bc * 0.85, bh + 180.0, Some(0.8));
+    assert_eq!(derived, expected);
+
+    // 3. `calc()` with division `/` inside channels must not confuse the top-level `/ alpha` split.
+    let with_div = parse_color_expr("oklch(from #3b82f6 clamp(0.1, l + 0.1, 0.9) calc(c / 2) h / calc(alpha * 0.5))")
+        .unwrap();
+    let div_res = eval_color_expr(&with_div, false, &|_, _| None, 0).unwrap();
+    assert_eq!(div_res.a, 128);
+
+    // 4. Out-of-bounds clamping (L > 1, L < 0, negative C, out-of-gamut chroma, alpha > 1).
+    let clamped_hi = parse_color_expr("oklch(from #3b82f6 calc(l + 2.0) calc(c * 10) h / calc(alpha + 5))")
+        .unwrap();
+    assert_eq!(
+        eval_color_expr(&clamped_hi, false, &|_, _| None, 0).unwrap(),
+        Rgba8::new(255, 255, 255, 255)
+    );
+    let clamped_lo = parse_color_expr("oklch(from #3b82f6 calc(l - 2.0) calc(c - 1.0) none / calc(alpha - 2))")
+        .unwrap();
+    assert_eq!(
+        eval_color_expr(&clamped_lo, false, &|_, _| None, 0).unwrap(),
+        Rgba8::new(0, 0, 0, 0)
+    );
+
+    // 5. LightDark propagation inside RelativeOklch.
+    let ld_rel = parse_color_expr("oklch(from light-dark(#222222, #eeeeee) l c h)").unwrap();
+    assert!(color_expr_uses_light_dark(&ld_rel));
+    assert_eq!(
+        eval_color_expr(&ld_rel, false, &|_, _| None, 0).unwrap(),
+        Rgba8::new(0x22, 0x22, 0x22, 255)
+    );
+    assert_eq!(
+        eval_color_expr(&ld_rel, true, &|_, _| None, 0).unwrap(),
+        Rgba8::new(0xee, 0xee, 0xee, 255)
+    );
+
+    // 6. Malformed relative oklch expressions fail at parse time.
+    assert!(parse_color_expr("oklch(from #3b82f6 l c)").is_err());
+    assert!(parse_color_expr("oklch(from #3b82f6 calc(l + ) c h)").is_err());
+    assert!(parse_color_expr("oklch(from #3b82f6 calc(bogus + 1) c h)").is_err());
+    assert!(parse_color_expr("oklch(from #3b82f6 l c h / 50% / 20%)").is_err());
+    assert_eq!(
+        parse_color_expr("oklch(from #3b82f6 l c h)").unwrap(),
+        CssColorExpr::RelativeOklch {
+            origin: Box::new(CssColorExpr::Hex(Rgba8::new(0x3b, 0x82, 0xf6, 255))),
+            l: RelativeChannelExpr::Channel(OklchChannel::L),
+            c: RelativeChannelExpr::Channel(OklchChannel::C),
+            h: RelativeChannelExpr::Channel(OklchChannel::H),
+            alpha: None,
+        }
+    );
+}

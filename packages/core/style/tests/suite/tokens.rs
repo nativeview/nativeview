@@ -574,6 +574,7 @@ fn hot_token_resolution_cache_hit_and_packed_apply_are_zero_alloc() {
         ColorRef::Semantic(SemanticColor::Accent).alpha(0.75),
         ColorRef::Semantic(SemanticColor::Primary).mix(ColorRef::Fixed(ColorRgba::WHITE), 0.6),
         ColorRef::Semantic(SemanticColor::Destructive).mix_srgb(ColorRef::Fixed(ColorRgba::BLACK), 0.4),
+        ColorRef::Semantic(SemanticColor::Primary).lighten(0.08),
     ];
     let length_exprs = [
         LengthExpr::Px(12.0),

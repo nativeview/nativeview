@@ -1,175 +1,18 @@
 //! `const fn` OKLCH ⇄ sRGB conversion, premultiplied OKLab/sRGB color mixing, sRGB gamut
 //! mapping, and WCAG 2.1 / APCA contrast math.
 //!
-//! Every conversion and contrast function is `const` so theme palettes and token expressions can
-//! be baked at compile time or evaluated at runtime with zero heap allocations. Transcendental
-//! functions use range-reduced series accurate well below 1/255 per sRGB channel.
+//! All OKLCH/OKLab conversion and mixing math delegates to the single-source `const fn` core in
+//! [`nativeview_abi::oklch`] so compile-time CSS evaluation (`nativeview-style-syntax`) and
+//! runtime styling (`nativeview-style`, `nativeview-ui`) produce bit-identical quantized sRGBA
+//! values with zero heap allocations.
 
-use nativeview_abi::num::{oklab_to_linear, quantize_u8, srgb_in_gamut as in_gamut};
+use nativeview_abi::oklch::{
+    decode_srgb_channel, mix_oklab_rgba, mix_srgb_rgba, oklch_to_srgb_rgba, powf, scale_alpha_rgba,
+    srgb_to_oklch,
+};
 use nativeview_abi::ColorRgba;
 
-/// Chroma ceiling for generated colors (the sRGB gamut peaks near C 0.32).
-pub const MAX_CHROMA: f32 = 0.4;
-
-const PI: f64 = core::f64::consts::PI;
-const LN_2: f64 = core::f64::consts::LN_2;
-
-/// Reduces `x` into `[-π, π]` (callers pre-reduce degrees, so `|x|` stays small; non-finite → 0).
-const fn wrap_pi(x: f64) -> f64 {
-    if !x.is_finite() {
-        return 0.0;
-    }
-    let tau = 2.0 * PI;
-    let k = ((x + PI) / tau) as i64;
-    let mut r = x - k as f64 * tau;
-    if r > PI {
-        r -= tau;
-    }
-    if r < -PI {
-        r += tau;
-    }
-    r
-}
-
-/// Taylor series sine on `[-π, π]`.
-pub(crate) const fn sin(x: f64) -> f64 {
-    let x = wrap_pi(x);
-    let x2 = x * x;
-    let mut term = x;
-    let mut sum = x;
-    let mut n = 1;
-    while n < 14 {
-        term *= -x2 / ((2 * n) as f64 * (2 * n + 1) as f64);
-        sum += term;
-        n += 1;
-    }
-    sum
-}
-
-pub(crate) const fn cos(x: f64) -> f64 {
-    sin(x + PI / 2.0)
-}
-
-/// `e^x` via `x = k·ln2 + r` reduction and a Taylor series on `|r| ≤ ln2/2`.
-pub(crate) const fn exp(x: f64) -> f64 {
-    if x.is_nan() {
-        return f64::NAN;
-    }
-    if x < -700.0 {
-        return 0.0;
-    }
-    if x > 700.0 {
-        return f64::INFINITY;
-    }
-    let k = if x >= 0.0 {
-        (x / LN_2 + 0.5) as i64
-    } else {
-        (x / LN_2 - 0.5) as i64
-    };
-    let r = x - k as f64 * LN_2;
-    let mut term = 1.0;
-    let mut sum = 1.0;
-    let mut n = 1;
-    while n < 18 {
-        term *= r / n as f64;
-        sum += term;
-        n += 1;
-    }
-    // Scale by 2^k through the exponent bits (|k| stays far inside the normal range here).
-    let bits = ((k + 1023) as u64) << 52;
-    sum * f64::from_bits(bits)
-}
-
-/// Natural log for `x > 0` via mantissa/exponent split and the `atanh` series. NaN stays NaN
-/// (instead of reading the `0x7ff` exponent as a huge finite value).
-pub(crate) const fn ln(x: f64) -> f64 {
-    if x.is_nan() {
-        return f64::NAN;
-    }
-    if x <= 0.0 {
-        return f64::NEG_INFINITY;
-    }
-    if x.is_infinite() {
-        return f64::INFINITY;
-    }
-    let bits = x.to_bits();
-    let exponent = ((bits >> 52) & 0x7ff) as i64 - 1023;
-    let mantissa = f64::from_bits((bits & 0x000f_ffff_ffff_ffff) | 0x3ff0_0000_0000_0000);
-    let z = (mantissa - 1.0) / (mantissa + 1.0);
-    let z2 = z * z;
-    let mut term = z;
-    let mut sum = z;
-    let mut n = 1;
-    while n < 16 {
-        term *= z2;
-        sum += term / (2 * n + 1) as f64;
-        n += 1;
-    }
-    2.0 * sum + exponent as f64 * LN_2
-}
-
-/// `x^y` for finite `x ≥ 0`; non-finite or non-positive `x` → 0.
-pub(crate) const fn powf(x: f64, y: f64) -> f64 {
-    if !x.is_finite() || x <= 0.0 {
-        0.0
-    } else {
-        exp(y * ln(x))
-    }
-}
-
-pub(crate) const fn cbrt(x: f64) -> f64 {
-    if x == 0.0 {
-        0.0
-    } else if x < 0.0 {
-        -powf(-x, 1.0 / 3.0)
-    } else {
-        powf(x, 1.0 / 3.0)
-    }
-}
-
-const fn sqrt(x: f64) -> f64 {
-    powf(x, 0.5)
-}
-
-/// `atan` via two half-angle reductions and a Taylor series on `|z| ≤ tan(π/16)`.
-const fn atan(z: f64) -> f64 {
-    if z < 0.0 {
-        return -atan(-z);
-    }
-    if z > 1.0 {
-        return PI / 2.0 - atan(1.0 / z);
-    }
-    let z1 = z / (1.0 + sqrt(1.0 + z * z));
-    let z2 = z1 / (1.0 + sqrt(1.0 + z1 * z1));
-    let sq = z2 * z2;
-    let mut term = z2;
-    let mut sum = z2;
-    let mut n = 1;
-    while n < 12 {
-        term *= -sq;
-        sum += term / (2 * n + 1) as f64;
-        n += 1;
-    }
-    4.0 * sum
-}
-
-const fn atan2(y: f64, x: f64) -> f64 {
-    if x > 0.0 {
-        atan(y / x)
-    } else if x < 0.0 {
-        if y >= 0.0 {
-            atan(y / x) + PI
-        } else {
-            atan(y / x) - PI
-        }
-    } else if y > 0.0 {
-        PI / 2.0
-    } else if y < 0.0 {
-        -PI / 2.0
-    } else {
-        0.0
-    }
-}
+pub use nativeview_abi::oklch::MAX_CHROMA;
 
 /// A perceptual OKLCH color: lightness `l ∈ [0, 1]`, chroma `c ≥ 0`, hue `h` in degrees.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -191,42 +34,7 @@ impl Oklch {
     /// Maps into the sRGB gamut by bisecting chroma (hue and lightness are preserved), then
     /// quantizes to 8-bit sRGB.
     pub const fn to_srgb(self) -> ColorRgba {
-        // Non-finite inputs collapse to their neutral value instead of poisoning the encode.
-        let l = if self.l.is_nan() {
-            0.0
-        } else {
-            (self.l as f64).clamp(0.0, 1.0)
-        };
-        // Reduce degrees first: `h · π/180` for huge finite hues would overflow the radian wrap.
-        let h = if self.h.is_finite() {
-            (self.h % 360.0) as f64 * PI / 180.0
-        } else {
-            0.0
-        };
-        let (ca, sa) = (cos(h), sin(h));
-        // sRGB peaks near C 0.32; capping keeps the 18-step bisection precise for any input.
-        // The gamut collapses to a point at L = 0 (black) and L = 1 (white).
-        let mut c = if self.c > 0.0 && l > 0.0 && l < 1.0 {
-            (self.c as f64).min(MAX_CHROMA as f64)
-        } else {
-            0.0
-        };
-        if !in_gamut(oklab_to_linear(l, c * ca, c * sa)) {
-            let (mut lo, mut hi) = (0.0, c);
-            let mut i = 0;
-            while i < 18 {
-                let mid = (lo + hi) * 0.5;
-                if in_gamut(oklab_to_linear(l, mid * ca, mid * sa)) {
-                    lo = mid;
-                } else {
-                    hi = mid;
-                }
-                i += 1;
-            }
-            c = lo;
-        }
-        let [r, g, b] = oklab_to_linear(l, c * ca, c * sa);
-        ColorRgba::rgb(encode_channel(r), encode_channel(g), encode_channel(b))
+        oklch_to_srgb_rgba(self.l, self.c, self.h, 255)
     }
 
     /// Maps into the sRGB gamut and sets the alpha channel from a normalized `0.0..=1.0` factor.
@@ -236,59 +44,8 @@ impl Oklch {
 
     /// Converts an 8-bit sRGB color into OKLCH (alpha is ignored).
     pub const fn from_srgb(color: ColorRgba) -> Self {
-        let [l, a, bb] = srgb_to_oklab(color);
-        let c = sqrt(a * a + bb * bb);
-        let mut h = atan2(bb, a) * 180.0 / PI;
-        if h < 0.0 {
-            h += 360.0;
-        }
-        Self {
-            l: l as f32,
-            c: c as f32,
-            h: h as f32,
-        }
-    }
-}
-
-const fn srgb_to_oklab(color: ColorRgba) -> [f64; 3] {
-    let r = decode_channel(color.r);
-    let g = decode_channel(color.g);
-    let b = decode_channel(color.b);
-    let l_ = cbrt(0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b);
-    let m_ = cbrt(0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b);
-    let s_ = cbrt(0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b);
-    let l = 0.210_454_255_3 * l_ + 0.793_617_785_0 * m_ - 0.004_072_046_8 * s_;
-    let a = 1.977_998_495_1 * l_ - 2.428_592_205_0 * m_ + 0.450_593_709_9 * s_;
-    let bb = 0.025_904_037_1 * l_ + 0.782_771_766_2 * m_ - 0.808_675_766_0 * s_;
-    [l, a, bb]
-}
-
-/// Linear-light channel → 8-bit sRGB (IEC 61966-2-1 transfer function).
-const fn encode_channel(v: f64) -> u8 {
-    let v = if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) };
-    let e = if v <= 0.003_130_8 {
-        12.92 * v
-    } else {
-        1.055 * powf(v, 1.0 / 2.4) - 0.055
-    };
-    (e * 255.0 + 0.5) as u8
-}
-
-/// 8-bit sRGB → linear-light channel.
-const fn decode_channel(c: u8) -> f64 {
-    let v = c as f64 / 255.0;
-    if v <= 0.040_45 {
-        v / 12.92
-    } else {
-        powf((v + 0.055) / 1.055, 2.4)
-    }
-}
-
-const fn clamp_ratio(ratio_a: f32) -> f64 {
-    if ratio_a.is_nan() {
-        0.5
-    } else {
-        (ratio_a as f64).clamp(0.0, 1.0)
+        let [l, c, h] = srgb_to_oklch(color.r, color.g, color.b);
+        Self { l, c, h }
     }
 }
 
@@ -299,14 +56,7 @@ pub const fn with_alpha(color: ColorRgba, alpha: u8) -> ColorRgba {
 
 /// Multiplies `color`'s existing alpha channel by `factor` (clamped to `0.0..=1.0`, non-finite → `0`).
 pub const fn scale_alpha(color: ColorRgba, factor: f32) -> ColorRgba {
-    if !factor.is_finite() || factor <= 0.0 {
-        return ColorRgba::rgba(color.r, color.g, color.b, 0);
-    }
-    if factor >= 1.0 {
-        return color;
-    }
-    let scaled = (color.a as f64 * factor as f64 + 0.5) as u8;
-    ColorRgba::rgba(color.r, color.g, color.b, scaled)
+    scale_alpha_rgba(color, factor)
 }
 
 /// Premultiplied perceptual color mix in OKLab space, matching CSS Color 5
@@ -315,56 +65,7 @@ pub const fn scale_alpha(color: ColorRgba, factor: f32) -> ColorRgba {
 /// `ratio_a` is clamped to `0.0..=1.0` (`NaN` falls back to `0.5`). Mixing against a transparent
 /// color preserves the opaque color's chromaticity while scaling alpha by the opaque weight.
 pub const fn mix_oklab(a: ColorRgba, b: ColorRgba, ratio_a: f32) -> ColorRgba {
-    let p1 = clamp_ratio(ratio_a);
-    let p2 = 1.0 - p1;
-    let alpha_a = a.a as f64 / 255.0;
-    let alpha_b = b.a as f64 / 255.0;
-    let alpha_out = p1 * alpha_a + p2 * alpha_b;
-    if alpha_out <= 1e-9 {
-        return ColorRgba::TRANSPARENT;
-    }
-
-    let w1 = p1 * alpha_a / alpha_out;
-    let w2 = p2 * alpha_b / alpha_out;
-    if w2 <= 0.0 {
-        return ColorRgba::rgba(a.r, a.g, a.b, quantize_u8(alpha_out));
-    }
-    if w1 <= 0.0 {
-        return ColorRgba::rgba(b.r, b.g, b.b, quantize_u8(alpha_out));
-    }
-    let [la, aa, ba] = srgb_to_oklab(a);
-    let [lb, ab, bb] = srgb_to_oklab(b);
-
-    let l = (la * w1 + lb * w2).clamp(0.0, 1.0);
-    let mut oa = aa * w1 + ab * w2;
-    let mut ob = ba * w1 + bb * w2;
-
-    if l <= 0.0 || l >= 1.0 {
-        oa = 0.0;
-        ob = 0.0;
-    } else if !in_gamut(oklab_to_linear(l, oa, ob)) {
-        let (mut lo, mut hi) = (0.0, 1.0);
-        let mut i = 0;
-        while i < 18 {
-            let mid = (lo + hi) * 0.5;
-            if in_gamut(oklab_to_linear(l, oa * mid, ob * mid)) {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-            i += 1;
-        }
-        oa *= lo;
-        ob *= lo;
-    }
-
-    let [r, g, bl] = oklab_to_linear(l, oa, ob);
-    ColorRgba::rgba(
-        encode_channel(r),
-        encode_channel(g),
-        encode_channel(bl),
-        quantize_u8(alpha_out),
-    )
+    mix_oklab_rgba(a, b, ratio_a)
 }
 
 /// Premultiplied color mix in 8-bit sRGB space, matching CSS Color 5
@@ -372,32 +73,7 @@ pub const fn mix_oklab(a: ColorRgba, b: ColorRgba, ratio_a: f32) -> ColorRgba {
 ///
 /// `ratio_a` is clamped to `0.0..=1.0` (`NaN` falls back to `0.5`).
 pub const fn mix_srgb(a: ColorRgba, b: ColorRgba, ratio_a: f32) -> ColorRgba {
-    let p1 = clamp_ratio(ratio_a);
-    let p2 = 1.0 - p1;
-    let alpha_a = a.a as f64 / 255.0;
-    let alpha_b = b.a as f64 / 255.0;
-    let alpha_out = p1 * alpha_a + p2 * alpha_b;
-    if alpha_out <= 1e-9 {
-        return ColorRgba::TRANSPARENT;
-    }
-
-    let w1 = p1 * alpha_a / alpha_out;
-    let w2 = p2 * alpha_b / alpha_out;
-    if w2 <= 0.0 {
-        return ColorRgba::rgba(a.r, a.g, a.b, quantize_u8(alpha_out));
-    }
-    if w1 <= 0.0 {
-        return ColorRgba::rgba(b.r, b.g, b.b, quantize_u8(alpha_out));
-    }
-    let r = (a.r as f64 / 255.0) * w1 + (b.r as f64 / 255.0) * w2;
-    let g = (a.g as f64 / 255.0) * w1 + (b.g as f64 / 255.0) * w2;
-    let bl = (a.b as f64 / 255.0) * w1 + (b.b as f64 / 255.0) * w2;
-    ColorRgba::rgba(
-        quantize_u8(r),
-        quantize_u8(g),
-        quantize_u8(bl),
-        quantize_u8(alpha_out),
-    )
+    mix_srgb_rgba(a, b, ratio_a)
 }
 
 /// Source-over composites `fg` onto an opaque `bg` in 8-bit sRGB space (browser semantics).
@@ -411,7 +87,9 @@ pub const fn composite(fg: ColorRgba, bg: ColorRgba) -> ColorRgba {
 
 /// WCAG 2.1 relative luminance of an opaque sRGB color.
 pub const fn relative_luminance(c: ColorRgba) -> f64 {
-    0.2126 * decode_channel(c.r) + 0.7152 * decode_channel(c.g) + 0.0722 * decode_channel(c.b)
+    0.2126 * decode_srgb_channel(c.r)
+        + 0.7152 * decode_srgb_channel(c.g)
+        + 0.0722 * decode_srgb_channel(c.b)
 }
 
 /// WCAG 2.1 contrast ratio (`1.0 ..= 21.0`) between two opaque colors.
@@ -470,22 +148,6 @@ pub const fn best_foreground(fill: ColorRgba, light: ColorRgba, dark: ColorRgba)
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn transcendental_math_matches_std() {
-        for i in -40..=40 {
-            let x = i as f64 * 0.37;
-            assert!((sin(x) - x.sin()).abs() < 1e-9, "sin {x}");
-            assert!((cos(x) - x.cos()).abs() < 1e-9, "cos {x}");
-            assert!((exp(x / 4.0) - (x / 4.0).exp()).abs() < 1e-9 * (x / 4.0).exp().max(1.0));
-            assert!((atan2(x, 1.3) - x.atan2(1.3)).abs() < 1e-9, "atan2 {x}");
-            assert!((atan2(-1.1, x) - (-1.1f64).atan2(x)).abs() < 1e-9, "atan2 x {x}");
-        }
-        for x in [1e-6, 0.003, 0.5, 1.0, 2.0, 7.5, 1234.5] {
-            assert!((ln(x) - f64::ln(x)).abs() < 1e-10, "ln {x}");
-            assert!((cbrt(x) - x.cbrt()).abs() < 1e-9 * x.cbrt().max(1.0), "cbrt {x}");
-        }
-    }
 
     #[test]
     fn oklch_round_trips_known_tailwind_values() {

@@ -8,8 +8,8 @@ use nativeview_abi::{ColorRgba, Dimension};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba, Transaction};
 use nativeview_style::color::{mix_oklab, mix_srgb, scale_alpha};
 use nativeview_style::tokens::{
-    radii_from_base, ColorRef, LengthExpr, SafeAreaEdge, SemanticColor, SemanticTextSize,
-    StyleEnv, ThemeOverride, ThemeValues, TokenId,
+    radii_from_base, ChannelOp, ColorExpr, ColorRef, LengthExpr, SafeAreaEdge, SemanticColor,
+    SemanticTextSize, StyleEnv, ThemeOverride, ThemeValues, TokenId,
 };
 use nativeview_style::{
     PackedStyle, StyleExtension, StyleOverrideMask, ThemeStyleCache, TypedStyle, S_BG,
@@ -353,4 +353,53 @@ fn theme_style_cache_clock_eviction_prevents_thrashing_and_hits_zero_alloc() {
         }
     });
     assert_eq!(stats.allocs, 0, "ThemeStyleCache hit must perform 0 heap allocations, got {stats:?}");
+}
+
+#[test]
+fn runtime_relative_oklch_color_expr_matches_compile_time_and_stays_copy_zero_alloc() {
+    fn assert_copy<T: Copy>() {}
+    assert_copy::<ColorExpr>();
+    assert_copy::<ChannelOp>();
+
+    let theme = ThemeValues::light();
+    let origin_rgba = ColorRgba::rgba(0x3b, 0x82, 0xf6, 200);
+
+    // 1. Identity preserves RGB and alpha.
+    let identity = ColorRef::Fixed(origin_rgba).relative_oklch(
+        ChannelOp::KEEP,
+        ChannelOp::KEEP,
+        ChannelOp::KEEP,
+        ChannelOp::KEEP,
+    );
+    assert!(!identity.is_theme_dependent());
+    assert_eq!(identity.resolve(&theme), origin_rgba);
+
+    // 2. Semantic relative derivation tracks theme changes and matches Oklch::from_srgb math.
+    let hover = ColorRef::Semantic(SemanticColor::Primary).relative_oklch(
+        ChannelOp::add(0.08),
+        ChannelOp::scale(0.85),
+        ChannelOp::KEEP,
+        ChannelOp::set(0.8),
+    );
+    assert!(hover.is_theme_dependent());
+    let primary = theme.color(SemanticColor::Primary);
+    let base_lch = nativeview_style::Oklch::from_srgb(primary);
+    let expected_rgb =
+        nativeview_style::Oklch::new((base_lch.l + 0.08).clamp(0.0, 1.0), base_lch.c * 0.85, base_lch.h)
+            .to_srgb();
+    let resolved = hover.resolve(&theme);
+    assert_eq!(resolved, ColorRgba::rgba(expected_rgb.r, expected_rgb.g, expected_rgb.b, 204));
+
+    // 3. Chained `.alpha()` composes multiplicatively on top of RelativeOklch.
+    let half_hover = hover.alpha(0.5);
+    assert_eq!(half_hover.resolve(&theme).a, 102);
+
+    // 4. Non-finite channel ops sanitize cleanly without panic or NaN poison.
+    let bad = ColorRef::Fixed(origin_rgba).relative_oklch(
+        ChannelOp::affine(f32::NAN, f32::INFINITY),
+        ChannelOp::scale(-5.0),
+        ChannelOp::add(f32::NAN),
+        ChannelOp::set(f32::NEG_INFINITY),
+    );
+    assert_eq!(bad.resolve(&theme), ColorRgba::rgba(0, 0, 0, 0));
 }
