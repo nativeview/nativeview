@@ -126,7 +126,6 @@ fn assert_runs_partition_paragraph_text(store: &NodeStore, paras: &ParagraphStor
     assert_eq!(runs.len() as u32, span.run_len.raw());
 
     let mut cursor = 0u32;
-    let slab_len = store.text_slab().len();
     for run in runs {
         assert!(store.is_live(run.node_id));
         assert_eq!(run.text_off.raw(), cursor);
