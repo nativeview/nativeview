@@ -42,6 +42,7 @@ pub struct BackendSubmodule {
 const HEADLESS: &str = "headless";
 const SKIA: &str = "skia";
 const SKIA_DESKTOP: &str = "skia-desktop";
+const SVG: &str = "svg";
 const TUI: &str = "tui";
 const WEB: &str = "web";
 const WEB_RUNTIME: &str = "web-runtime";
@@ -86,6 +87,10 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     glue(SKIA_DESKTOP, "scroll/", "winit scroll input translation and vsync momentum scroll stepping"),
     render(SKIA_DESKTOP, "session/", "DesktopSession lifecycle, viewport sizing, GPU binding and rasterization"),
     render(SKIA_DESKTOP, "surface/", "swapchain presentation, HiDPI sizing, vsync, recovery and macOS observers"),
+    render(SVG, "commit.rs", "StoreBackend commit, layout sync and lifecycle of the vector export renderer"),
+    infra(SVG, "lib.rs", "crate root: standalone vector document StoreBackend and extension wiring"),
+    render(SVG, "paint/", "deduplicated vector ReplaySink, scope stack, gradients, shadows and filter graphs"),
+    infra(SVG, "table_system/", "table-system plugin extension point and RetainedTableRegistry-backed registry"),
     render(TUI, "cell/", "double-buffered fixed-size terminal cell grid, grapheme arena and diff iterator"),
     render(TUI, "color.rs", "terminal color depth detection, alpha blending and RGB palette quantization"),
     render(TUI, "flush/", "zero-allocation ANSI escape flusher with synchronized output and cursor tracking"),

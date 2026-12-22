@@ -1,0 +1,44 @@
+[package]
+name = "nativeview-backend-svg"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Standalone SVG export backend over nativeview-layout and nativeview-compositor."
+keywords = ["nativeview", "svg", "vector", "export", "gui"]
+categories = ["graphics", "gui"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-compositor = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-hash = { workspace = true }
+nativeview-layout = { workspace = true, features = ["taffy"] }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+rustc-hash = { workspace = true }
+
+[dev-dependencies]
+nativeview-golden = { workspace = true }
+nativeview-test-support = { workspace = true }
+usvg = { workspace = true }
+tiny-skia = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-backend-skia = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+resvg = { workspace = true }
+
+[[bench]]
+name = "export"
+harness = false
+
+[lints]
+workspace = true

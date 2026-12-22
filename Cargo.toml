@@ -40,6 +40,7 @@ members = [
     "packages/backends/headless",
     "packages/backends/skia",
     "packages/backends/skia-desktop",
+    "packages/backends/svg",
     "packages/backends/tui",
     "packages/backends/web",
     "packages/backends/web-runtime",
@@ -115,6 +116,7 @@ members = [
     "packages/modules/camera/web",
     "packages/modules/canvas",
     "packages/modules/canvas/skia",
+    "packages/modules/canvas/svg",
     "packages/modules/canvas/tui",
     "packages/modules/canvas/web",
     "packages/modules/charts",
@@ -242,6 +244,7 @@ members = [
     "packages/modules/svg",
     "packages/modules/svg/macros",
     "packages/modules/svg/skia",
+    "packages/modules/svg/svg",
     "packages/modules/svg/tui",
     "packages/modules/svg/web",
     "packages/modules/system-env",
@@ -386,6 +389,7 @@ nativeview-companion = { path = "packages/framework/companion" }
 nativeview-backend-headless = { version = "=0.1.0", path = "packages/backends/headless" }
 nativeview-backend-skia = { version = "=0.1.0", path = "packages/backends/skia" }
 nativeview-backend-skia-desktop = { version = "=0.1.0", path = "packages/backends/skia-desktop" }
+nativeview-backend-svg = { version = "=0.1.0", path = "packages/backends/svg" }
 nativeview-backend-tui = { version = "=0.1.0", path = "packages/backends/tui" }
 nativeview-backend-web = { version = "=0.1.0", path = "packages/backends/web" }
 nativeview-backend-web-runtime = { version = "=0.1.0", path = "packages/backends/web-runtime" }
@@ -593,6 +597,7 @@ rqrr = { version = "0.11", default-features = false }
 simplecss = "0.2.2"
 svgtypes = "0.16.2"
 usvg = { version = "0.51", default-features = false }
+resvg = { version = "0.51", default-features = false }
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 icy_sixel = "0.7"
 tungstenite = "0.30.0"

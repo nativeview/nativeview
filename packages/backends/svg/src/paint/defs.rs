@@ -1,0 +1,175 @@
+//! Content-hashed, collision-safe, zero-steady-state-allocation `<defs>` registry.
+//!
+//! Every clip path, gradient, filter, mask, and glyph outline is hashed with `xxh64` over its
+//! canonical serialized markup and deduplicated against the live `<defs>` buffer so identical
+//! definitions emit once per document and warm re-exports allocate zero heap memory.
+
+use core::fmt::Write as _;
+
+use nativeview_hash::xxh64;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// Category prefix for deduplicated `<defs>` identifiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub(crate) enum DefKind {
+    /// `<clipPath id="cN">`
+    Clip = 0,
+    /// `<linearGradient id="gN">` / `<radialGradient id="gN">`
+    Gradient = 1,
+    /// `<filter id="fN">`
+    Filter = 2,
+    /// `<mask id="mN">`
+    Mask = 3,
+    /// `<path id="pN">` (glyph outline)
+    #[allow(dead_code)]
+    Glyph = 4,
+}
+
+impl DefKind {
+    #[inline]
+    pub(crate) const fn prefix(self) -> char {
+        match self {
+            Self::Clip => 'c',
+            Self::Gradient => 'g',
+            Self::Filter => 'f',
+            Self::Mask => 'm',
+            Self::Glyph => 'p',
+        }
+    }
+}
+
+/// Stable identifier of one interned `<defs>` element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct DefId {
+    pub(crate) kind: DefKind,
+    pub(crate) index: u32,
+}
+
+impl DefId {
+    /// Writes the bare identifier (e.g. `c0`, `g3`, `f1`) into `out`.
+    #[inline]
+    pub(crate) fn write_id(self, out: &mut String) {
+        out.push(self.kind.prefix());
+        let _ = write!(out, "{}", self.index);
+    }
+
+    /// Writes `url(#<id>)` into `out`.
+    #[inline]
+    pub(crate) fn write_url(self, out: &mut String) {
+        out.push_str("url(#");
+        self.write_id(out);
+        out.push(')');
+    }
+}
+
+struct DefEntry {
+    kind: DefKind,
+    tag_open: &'static str,
+    id: u32,
+    payload_start: usize,
+    payload_end: usize,
+    /// Next entry index in the collision chain, or `u32::MAX` at the end.
+    next: u32,
+}
+
+/// Reusable `<defs>` staging buffer and open-chained `xxh64` deduplication table.
+#[derive(Default)]
+pub(crate) struct DefRegistry {
+    buf: String,
+    scratch: String,
+    entries: Vec<DefEntry>,
+    buckets: FxHashMap<u64, u32>,
+    raw_seen: FxHashSet<u64>,
+    counts: [u32; 5],
+}
+
+impl DefRegistry {
+    /// Clears all emitted definitions while preserving every backing heap allocation.
+    pub(crate) fn clear(&mut self) {
+        self.buf.clear();
+        self.scratch.clear();
+        self.entries.clear();
+        self.buckets.clear();
+        self.raw_seen.clear();
+        self.counts = [0; 5];
+    }
+
+    /// Returns `true` when no `<defs>` markup has been emitted.
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.buf.is_empty()
+    }
+
+    /// Borrowed inner `<defs>` XML markup (without outer `<defs>` / `</defs>` tags).
+    #[inline]
+    pub(crate) fn as_str(&self) -> &str {
+        &self.buf
+    }
+
+    /// Interns `<{tag_open} id="{kind}{N}"{payload}` by exact content hash + byte equality.
+    ///
+    /// `tag_open` must include the leading `<` and tag name (e.g. `"<clipPath"`,
+    /// `"<linearGradient"`). `write_payload` writes everything following `id="..."`, including the
+    /// rest of the opening tag, children, and closing tag.
+    pub(crate) fn intern(
+        &mut self,
+        kind: DefKind,
+        tag_open: &'static str,
+        write_payload: impl FnOnce(&mut String),
+    ) -> DefId {
+        self.scratch.clear();
+        write_payload(&mut self.scratch);
+        let seed = ((kind as u64) << 32) ^ xxh64(tag_open.as_bytes(), 0x4445_4653);
+        let hash = xxh64(self.scratch.as_bytes(), seed);
+
+        let mut head = self.buckets.get(&hash).copied().unwrap_or(u32::MAX);
+        while head != u32::MAX {
+            let entry = &self.entries[head as usize];
+            if entry.kind == kind
+                && entry.tag_open == tag_open
+                && &self.buf[entry.payload_start..entry.payload_end] == self.scratch.as_str()
+            {
+                return DefId {
+                    kind,
+                    index: entry.id,
+                };
+            }
+            head = entry.next;
+        }
+
+        let slot = kind as usize;
+        let id = self.counts[slot];
+        self.counts[slot] = id.wrapping_add(1);
+
+        self.buf.push_str(tag_open);
+        self.buf.push_str(" id=\"");
+        self.buf.push(kind.prefix());
+        let _ = write!(self.buf, "{id}\"");
+        let payload_start = self.buf.len();
+        self.buf.push_str(&self.scratch);
+        let payload_end = self.buf.len();
+
+        let prev_head = self.buckets.get(&hash).copied().unwrap_or(u32::MAX);
+        let entry_idx = self.entries.len() as u32;
+        self.entries.push(DefEntry {
+            kind,
+            tag_open,
+            id,
+            payload_start,
+            payload_end,
+            next: prev_head,
+        });
+        self.buckets.insert(hash, entry_idx);
+
+        DefId { kind, index: id }
+    }
+
+    /// Emits a raw plugin `<defs>` block once per `content_key`, avoiding duplicate IDs when the
+    /// same vector picture or resource is drawn multiple times in one document.
+    pub(crate) fn emit_raw_once(&mut self, content_key: u64, write: impl FnOnce(&mut String)) {
+        if self.raw_seen.insert(content_key) {
+            write(&mut self.buf);
+        }
+    }
+}

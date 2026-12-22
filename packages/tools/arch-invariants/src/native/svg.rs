@@ -68,6 +68,14 @@ pub const RENDERERS: &[Required] = &[
         ],
     },
     Required {
+        file: "packages/modules/svg/svg/src/lib.rs",
+        tokens: &[
+            "write_svg_defs_with_prefix_into",
+            "write_svg_body_with_prefix_into",
+            "view_box_transform",
+        ],
+    },
+    Required {
         file: "packages/modules/svg/tui/src/record.rs",
         tokens: &[
             "PathBuilder",
@@ -190,8 +198,8 @@ const UNIT_PREFIXES: [&str; 2] = ["hosts/", "packages/backends/"];
 /// `packages/modules/svg/<backend>/` may cover. Non-backend module subdirs such as `dart`, `cxx`,
 /// `ts`, `src`, or `tests` never map to `packages/backends/<dir>`.
 const MODULE_BACKEND_DIRS: &[&str] = &[
-    "android", "apple", "compose", "flutter", "gtk", "headless", "qt", "skia", "swiftui", "tui",
-    "web", "windows",
+    "android", "apple", "compose", "flutter", "gtk", "headless", "qt", "skia", "svg", "swiftui",
+    "tui", "web", "windows",
 ];
 
 /// Maps a renderer or call-site path to the host or backend unit it covers.

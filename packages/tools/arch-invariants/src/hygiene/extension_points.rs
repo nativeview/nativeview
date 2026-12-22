@@ -28,6 +28,7 @@ pub const EXTENSION_POINT_DIRS: &[&str] = &[
 /// Extension points declared outside [`EXTENSION_POINT_DIRS`] (backend infrastructure).
 pub const NAMED_EXTENSION_POINTS: &[&str] = &[
     "SkiaTableSystem",
+    "SvgTableSystem",
     "TuiTableSystem",
     "WebTableSystem",
     "PaintLayer",
