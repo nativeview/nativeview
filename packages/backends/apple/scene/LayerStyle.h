@@ -46,8 +46,12 @@ void apply_box_paint(CALayer *layer, NvAppliedLayerStyle *state, bool gradient_c
 void sync_box_paint_host(CALayer *layer);
 void clear_layer_masks(CALayer *layer);
 NSDictionary<NSString *, id<CAAction>> *paint_layer_actions();
+void sync_y_down_geometry(CALayer *child, CALayer *parent);
 void apply_border_dash_pattern(CAShapeLayer *layer, uint8_t style, float width);
+void append_per_side_border_sublayers(NSMutableArray<CALayer *> *subs, CGSize box,
+                                      const nv::host::ResolvedBoxBorders &rb);
 void apply_custom_borders_layer(CALayer *layer, const NodeStyle &style, CGSize box);
+void sync_custom_borders_layer_host(CALayer *layer);
 void remove_custom_borders_layer(CALayer *layer);
 void apply_focus_ring_layer(CALayer *layer, const NodeStyle &style, CGSize box);
 void sync_focus_ring_layer_host(CALayer *layer);

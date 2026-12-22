@@ -197,15 +197,15 @@ class Painter {
     const bool has_shape = n.has_border_shape();
     const bool continuous = !has_shape && n.visual.corner_curve == NV_CORNER_CURVE_CONTINUOUS;
     if (f.visible && n.resolved_borders.has_visible_border() && (dirty_ == nullptr || dirty_->intersects(f.painted(r)))) {
-      d2d_internal::paint_box_borders_d2d(rt_, factory_, brush_, n, r, radius, continuous);
+      d2d_internal::paint_box_borders_d2d(rt_, factory_, brush_, cache_, n, r, radius, continuous);
     }
     if (f.visible && n.resolved_borders.has_visible_ring() &&
         (dirty_ == nullptr || dirty_->intersects(f.painted(r.inflate(n.shadow_reach))))) {
-      d2d_internal::paint_focus_ring_d2d(rt_, factory_, brush_, n, r, radius, continuous);
+      d2d_internal::paint_focus_ring_d2d(rt_, factory_, brush_, cache_, n, r, radius, continuous);
     }
     if (f.visible && n.visual.outline_style != NV_BORDER_STYLE_NONE && (n.visual.outline_color >> 24u) != 0u &&
         (dirty_ == nullptr || dirty_->intersects(f.painted(r.inflate(n.shadow_reach))))) {
-      d2d_internal::paint_box_outline_d2d(rt_, factory_, brush_, n, r, continuous);
+      d2d_internal::paint_box_outline_d2d(rt_, factory_, brush_, cache_, n, r, continuous);
     }
     if (f.visible && !r.empty() && (n.active_paint & tree_.components().paint_foreground_mask()).any() &&
         (dirty_ == nullptr || dirty_->intersects(f.painted(r)))) {

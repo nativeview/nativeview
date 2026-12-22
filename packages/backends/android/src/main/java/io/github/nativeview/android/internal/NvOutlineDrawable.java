@@ -2,7 +2,6 @@ package io.github.nativeview.android.internal;
 
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
-import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
@@ -24,6 +23,7 @@ import java.util.Arrays;
 public final class NvOutlineDrawable extends Drawable implements View.OnLayoutChangeListener {
     private final View host;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final NvBoxBordersDrawable.DashCache dashCache = new NvBoxBordersDrawable.DashCache();
     private final RectF rect = new RectF();
     private final Path outlinePath = new Path();
     private final SceneSemantics.OutlineShape shape = new SceneSemantics.OutlineShape();
@@ -101,12 +101,8 @@ public final class NvOutlineDrawable extends Drawable implements View.OnLayoutCh
 
     private void drawBand(Canvas canvas, float w, float h, int argb, float swPx, float offPx, int style) {
         if (!(swPx > 0f) || style == NvTables.Values.BorderStyle.NONE || (argb >>> 24) == 0) return;
-        paint.setColor(argb);
-        paint.setStrokeWidth(swPx);
-        paint.setStrokeJoin(borderShapeBytes != null ? Paint.Join.ROUND : Paint.Join.MITER);
-        paint.setStrokeCap(style == NvTables.Values.BorderStyle.DOTTED ? Paint.Cap.ROUND : Paint.Cap.BUTT);
-        final float[] pat = BoxBorders.dashPattern(style, swPx);
-        paint.setPathEffect(pat != null ? new DashPathEffect(pat, 0f) : null);
+        dashCache.apply(paint, style, swPx, swPx, argb,
+                borderShapeBytes != null ? Paint.Join.ROUND : Paint.Join.MITER);
         if (borderShapeBytes != null) {
             final float midPx = (Float.isFinite(offPx) ? offPx : 0f) + 0.5f * swPx;
             if (NvBoxShapeDrawable.buildPath(outlinePath, borderShapeBytes, 0f, 0f, w, h, -midPx, density)) {
@@ -138,8 +134,8 @@ public final class NvOutlineDrawable extends Drawable implements View.OnLayoutCh
                     ringInset ? -(ringOffsetPx + ringWidthPx) : ringOffsetPx, NvTables.Values.BorderStyle.SOLID);
         }
         if (widthPx > 0f && outlineStyle != NvTables.Values.BorderStyle.NONE && (colorArgb >>> 24) != 0) {
-            if (outlineStyle == NvTables.Values.BorderStyle.DOUBLE && widthPx >= 3f) {
-                final float band = Math.max(1f, (float) Math.floor(widthPx / 3f));
+            if (outlineStyle == NvTables.Values.BorderStyle.DOUBLE && widthPx >= BoxBorders.DOUBLE_BORDER_MIN_WIDTH * density) {
+                final float band = widthPx / 3f;
                 drawBand(canvas, w, h, colorArgb, band, offsetPx, NvTables.Values.BorderStyle.SOLID);
                 drawBand(canvas, w, h, colorArgb, band, offsetPx + widthPx - band, NvTables.Values.BorderStyle.SOLID);
             } else {

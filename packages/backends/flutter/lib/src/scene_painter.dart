@@ -274,6 +274,8 @@ final class NvScenePainter {
     }
     final innerCollapsed = borderShapePath != null && resolveInnerShapePath() == null;
 
+    final rb = vr >= 0 ? nvResolveBoxBorders(s, s.findTable(LayoutTable.key), _resources, v!, vr, index) : null;
+
     void paintContent() {
       if (!ownHidden && rect.width > 0 && rect.height > 0) {
         final shadows = vr >= 0 ? _boxShadows(v!, vr) : null;
@@ -290,7 +292,13 @@ final class NvScenePainter {
               shapeBytes: borderShapeBytes, boxShapes: _boxShapes);
         }
         _leaf(index, rect, rrect, radius, style);
-        if (vr >= 0 && !skipBoxChrome) _boxBorder(v!, vr, index, rect, radius, continuous, borderShapePath);
+        if (rb != null && !skipBoxChrome) {
+          nvPaintResolvedBorders(
+            _canvas, rect, radius, continuous, _border, rb,
+            borderShapePath: borderShapePath, borderShapeBytes: borderShapeBytes,
+            boxShapes: _boxShapes, effects: _effects,
+          );
+        }
       }
       final kids = t.paintOrder(index);
       if (kids.isNotEmpty) {
@@ -386,8 +394,13 @@ final class NvScenePainter {
       }
       // Paint CSS outline after children (and outside child clip) so inset outlines remain
       // visible above opaque child cells and outward outlines are never clipped by `clipsChildren`.
-      if (!ownHidden && vr >= 0 && rect.width > 0 && rect.height > 0) {
-        _boxOutline(v!, vr, index, rect, radius, continuous, borderShapeBytes);
+      if (!ownHidden && rb != null && rect.width > 0 && rect.height > 0) {
+        nvPaintRingAndStyledOutline(
+          _canvas, _effects, rect, radius, continuous, _outline, rb.ring,
+          v!.f32(vr, VisualTable.outlineWidth), v.f32(vr, VisualTable.outlineOffset),
+          v.color(vr, VisualTable.outlineColor).packed, v.enumValue(vr, VisualTable.outlineStyle),
+          borderShapeBytes: borderShapeBytes, boxShapes: _boxShapes,
+        );
       }
     }
 
@@ -459,21 +472,6 @@ final class NvScenePainter {
       if (continuousPath != null) { _canvas.drawPath(continuousPath, _fill..color = nvColor(bg)); }
       else { _canvas.drawRRect(rrect, _fill..color = nvColor(bg)); }
     }
-  }
-
-  void _boxBorder(TableReader v, int row, int index, Rect rect, double radius, bool continuous, Path? borderShapePath) {
-    final rb = nvResolveBoxBorders(_tree.s, _tree.s.findTable(LayoutTable.key), _resources, v, row, index);
-    nvPaintResolvedBorders(_canvas, rect, radius, continuous, _border, rb, borderShapePath: borderShapePath);
-  }
-
-  void _boxOutline(TableReader v, int row, int index, Rect rect, double radius, bool continuous, Uint8List? borderShapeBytes) {
-    final rb = nvResolveBoxBorders(_tree.s, _tree.s.findTable(LayoutTable.key), _resources, v, row, index);
-    nvPaintRingAndStyledOutline(
-      _canvas, _effects, rect, radius, continuous, _outline, rb.ring,
-      v.f32(row, VisualTable.outlineWidth), v.f32(row, VisualTable.outlineOffset),
-      v.color(row, VisualTable.outlineColor).packed, v.enumValue(row, VisualTable.outlineStyle),
-      borderShapeBytes: borderShapeBytes, boxShapes: _boxShapes,
-    );
   }
 
   void _leaf(int index, Rect rect, RRect rrect, double radius, NvTextStyle style) {

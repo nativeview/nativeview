@@ -201,16 +201,21 @@ public final class NvViewStyle {
             final boolean useContinuous = !hasBorderShape && continuous && radius > 0f;
             if (hasBorderShape) {
                 if (st.boxShapeBg == null) st.boxShapeBg = new NvBoxShapeDrawable();
-                final int drawBorderArgb = (!paintView && stroke) ? borderArgb : 0;
-                st.boxShapeBg.update(st.borderShapeBytes, fill, bgArgb, bgWide, hasWideBg, drawBorderArgb, paintStrokePx, st.boxShadows, density);
+                final boolean shapeUniformSolid = rb.isUniformBorder() && rb.styles[0] == NvTables.Values.BorderStyle.SOLID;
+                final boolean paintViewHandlesShapeBorder = paintView && shapeUniformSolid;
+                final int drawBorderArgb = (!paintViewHandlesShapeBorder && stroke && rb.isUniformBorder()) ? borderArgb : 0;
+                final float shapeBorderPx = (stroke && rb.isUniformBorder()) ? Math.max(1f, effUniformBw * density) : 0f;
+                st.boxShapeBg.update(st.borderShapeBytes, fill, bgArgb, bgWide, hasWideBg, drawBorderArgb,
+                        shapeBorderPx, rb.styles[0], rb, !paintViewHandlesShapeBorder, st.boxShadows, density);
                 if (view.getBackground() != st.boxShapeBg) view.setBackground(st.boxShapeBg);
                 if (paintView) {
-                    final int paintColor = stroke ? borderArgb : 0;
+                    final int paintColor = (paintViewHandlesShapeBorder && stroke) ? borderArgb : 0;
+                    final float paintWidth = paintViewHandlesShapeBorder ? paintStrokePx : 0f;
                     final NvBoxViews.BorderStrokeTarget bst = (NvBoxViews.BorderStrokeTarget) view;
-                    bst.setBoxBorder(paintColor, paintStrokePx, 0f, false);
+                    bst.setBoxBorder(paintColor, paintWidth, 0f, false);
                     bst.setBoxBorderShape(st.borderShapeBytes, density);
                     st.lastBorderArgb = paintColor;
-                    st.lastPaintBorderBits = paintStrokeBits;
+                    st.lastPaintBorderBits = Float.floatToRawIntBits(paintWidth);
                     st.lastBorderPx = 0;
                 } else {
                     st.lastBorderArgb = borderArgb;
@@ -222,6 +227,14 @@ public final class NvViewStyle {
                 if (st.boxBordersBg == null) st.boxBordersBg = new NvBoxBordersDrawable();
                 st.boxBordersBg.update(fill, bgArgb, bgWide, hasWideBg, radiusPx, useContinuous, rb, density);
                 if (view.getBackground() != st.boxBordersBg) view.setBackground(st.boxBordersBg);
+                if (paintView) {
+                    final NvBoxViews.BorderStrokeTarget bst = (NvBoxViews.BorderStrokeTarget) view;
+                    bst.setBoxBorder(0, 0f, 0f, false);
+                    bst.setBoxBorderShape(null, density);
+                    st.lastBorderArgb = 0;
+                    st.lastPaintBorderBits = 0;
+                    st.lastBorderPx = 0;
+                }
                 st.lastBgArgb = bgArgb; st.lastRadiusBits = radiusBits;
                 st.hasBoxDrawable = true; st.lastContinuous = false; st.lastBorderShape = false; st.lastCustomBorders = true;
             } else if (useContinuous || hasWideBg || hasGradientBg) {
@@ -282,7 +295,8 @@ public final class NvViewStyle {
             st.lastRadiusBits = 0;
         }
         applyBoxOutline(view, st, outline, outlineWidth, outlineOffset, outlineStyle, rb, radius, density, continuous, st.borderShapeBytes);
-        final float clipBorderPx = stroke ? Math.max(1, Math.round(borderWidth * density)) : 0f;
+        final float maxResolvedBw = Math.max(Math.max(rb.widths[0], rb.widths[1]), Math.max(rb.widths[2], rb.widths[3]));
+        final float clipBorderPx = stroke ? Math.max(1, Math.round(maxResolvedBw * density)) : 0f;
         if (boxView) {
             ((NvBoxViews.BoxFrameLayout) view).setClipOverflow(clipsOverflow, radiusPx, clipBorderPx, continuous);
         }

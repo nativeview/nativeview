@@ -236,9 +236,16 @@ internal enum NvShapePaint {
         }
     }
 
-    /// Builds a `StrokeStyle` honoring `NvBorderStyle` (`solid`, `dashed`, `dotted`).
-    static func strokeStyle(_ style: NvBorderStyle, width: CGFloat, lineJoin: CGLineJoin = .miter) -> StrokeStyle {
-        if let pat = NvResolvedBoxBorders.dashPattern(style: style, strokeWidth: Float(width)) {
+    /// Builds a `StrokeStyle` honoring `NvBorderStyle` (`solid`, `dashed`, `dotted`), computing
+    /// dash intervals from logical border width `dashWidth` (which differs from `lineWidth` on
+    /// `2 * w` clipped strokes).
+    static func strokeStyle(
+        _ style: NvBorderStyle,
+        width: CGFloat,
+        dashWidth: CGFloat? = nil,
+        lineJoin: CGLineJoin = .miter
+    ) -> StrokeStyle {
+        if let pat = NvResolvedBoxBorders.dashPattern(style: style, strokeWidth: Float(dashWidth ?? width)) {
             return StrokeStyle(
                 lineWidth: width,
                 lineCap: style == .dotted ? .round : .butt,
@@ -249,50 +256,7 @@ internal enum NvShapePaint {
         return StrokeStyle(lineWidth: width, lineJoin: lineJoin)
     }
 
-    /// Concave-safe CSS border-box inner border: clips a nested `GraphicsContext` to `outerPath`
-    /// and strokes `outerPath` at `lineWidth = 2 * width` with `.round` joins.
-    static func strokeConcaveSafeBorder(
-        _ outerPath: Path,
-        color: Color,
-        width: CGFloat,
-        style: NvBorderStyle = .solid,
-        into ctx: inout GraphicsContext
-    ) {
-        guard width > 0, style != .none_ else { return }
-        var borderCtx = ctx
-        borderCtx.clip(to: outerPath)
-        borderCtx.stroke(outerPath, with: .color(color), style: strokeStyle(style, width: width * 2, lineJoin: .round))
-    }
-
-    /// Paints resolved uniform or per-side borders (including dashed/dotted/double) around `rect`.
-    static func strokeResolvedBorders(
-        _ rb: NvResolvedBoxBorders,
-        rect: CGRect,
-        radius: CGFloat,
-        cornerStyle: RoundedCornerStyle,
-        into ctx: inout GraphicsContext
-    ) {
-        guard rb.hasVisibleBorder else { return }
-        if rb.isUniformBorder {
-            let s = rb.top
-            let bw = CGFloat(s.width)
-            guard bw > 0, s.style != .none_, let col = NvSceneRenderer.color(NvColor(s.color)) else { return }
-            if s.style == .double && bw >= 3 {
-                let band = max(1, floor(bw / 3))
-                for inset in [band * 0.5, bw - band * 0.5] {
-                    let sr = rect.insetBy(dx: inset, dy: inset)
-                    guard sr.width > 0, sr.height > 0 else { continue }
-                    let p = radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - inset), style: cornerStyle) : Path(sr)
-                    ctx.stroke(p, with: .color(col), lineWidth: band)
-                }
-                return
-            }
-            let inset = bw * 0.5
-            let sr = rect.width > bw && rect.height > bw ? rect.insetBy(dx: inset, dy: inset) : rect
-            let p = radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - inset), style: cornerStyle) : Path(sr)
-            ctx.stroke(p, with: .color(col), style: strokeStyle(s.style, width: bw))
-            return
-        }
+    private static func drawPerSideEdges(_ rb: NvResolvedBoxBorders, rect: CGRect, into ctx: inout GraphicsContext) {
         let sides = [rb.top, rb.right, rb.bottom, rb.left]
         let allSolid = sides.allSatisfy { !$0.isVisible || $0.style == .solid }
         let x0 = rect.minX, y0 = rect.minY, x1 = rect.maxX, y1 = rect.maxY
@@ -311,11 +275,12 @@ internal enum NvShapePaint {
             fillTrap(rb.bottom, CGPoint(x: x1, y: y1), CGPoint(x: x0, y: y1), CGPoint(x: x0 + lw, y: y1 - bw), CGPoint(x: x1 - rw, y: y1 - bw))
             fillTrap(rb.left, CGPoint(x: x0, y: y1), CGPoint(x: x0, y: y0), CGPoint(x: x0 + lw, y: y0 + tw), CGPoint(x: x0 + lw, y: y1 - bw))
         } else {
+            let minDouble = CGFloat(NvResolvedBoxBorders.doubleBorderMinWidth)
             func strokeEdge(_ s: NvResolvedSideBorder, _ p0: CGPoint, _ p1: CGPoint, _ nx: CGFloat, _ ny: CGFloat) {
                 guard s.isVisible, let col = NvSceneRenderer.color(NvColor(s.color)) else { return }
                 let w = CGFloat(s.width)
-                if s.style == .double && w >= 3 {
-                    let band = max(1, floor(w / 3)), off = (w - band) * 0.5
+                if s.style == .double && w >= minDouble {
+                    let band = w / 3, off = (w - band) * 0.5
                     for k: CGFloat in [-1, 1] {
                         var p = Path()
                         p.move(to: CGPoint(x: p0.x + nx * off * k, y: p0.y + ny * off * k))
@@ -331,6 +296,89 @@ internal enum NvShapePaint {
             strokeEdge(rb.right, CGPoint(x: x1 - CGFloat(rb.right.width) * 0.5, y: y0), CGPoint(x: x1 - CGFloat(rb.right.width) * 0.5, y: y1), 1, 0)
             strokeEdge(rb.bottom, CGPoint(x: x0, y: y1 - CGFloat(rb.bottom.width) * 0.5), CGPoint(x: x1, y: y1 - CGFloat(rb.bottom.width) * 0.5), 0, 1)
             strokeEdge(rb.left, CGPoint(x: x0 + CGFloat(rb.left.width) * 0.5, y: y0), CGPoint(x: x0 + CGFloat(rb.left.width) * 0.5, y: y1), 1, 0)
+        }
+    }
+
+    /// Concave-safe CSS border-box inner border for `border_shape` nodes, handling uniform
+    /// (`solid`, `double`, `dashed`, `dotted`) and per-side clipped borders.
+    static func strokeBoxShapeBorders(
+        _ bytes: UnsafeRawBufferPointer?,
+        outerPath: Path,
+        rb: NvResolvedBoxBorders,
+        in rect: CGRect,
+        into ctx: inout GraphicsContext
+    ) {
+        guard rb.hasVisibleBorder else { return }
+        if !rb.isUniformBorder {
+            var clipped = ctx
+            clipped.clip(to: outerPath)
+            drawPerSideEdges(rb, rect: rect, into: &clipped)
+            return
+        }
+        let s = rb.top
+        let width = CGFloat(s.width)
+        guard width > 0, s.style != .none_, let color = NvSceneRenderer.color(NvColor(s.color)) else { return }
+        func strokeSolidBand(_ p: Path, _ bw: CGFloat) {
+            var borderCtx = ctx
+            borderCtx.clip(to: p)
+            borderCtx.stroke(p, with: .color(color), style: StrokeStyle(lineWidth: bw * 2, lineJoin: .round))
+        }
+        if s.style == .double && width >= CGFloat(NvResolvedBoxBorders.doubleBorderMinWidth) {
+            let band = width / 3
+            strokeSolidBand(outerPath, band)
+            if let bytes, let inner = boxShapePath(bytes, in: rect, inset: width - band) {
+                strokeSolidBand(inner, band)
+            }
+            return
+        }
+        if s.style == .dashed || s.style == .dotted {
+            if let bytes, let midPath = boxShapePath(bytes, in: rect, inset: width * 0.5) {
+                ctx.stroke(midPath, with: .color(color), style: strokeStyle(s.style, width: width, lineJoin: .round))
+                return
+            }
+            var borderCtx = ctx
+            borderCtx.clip(to: outerPath)
+            borderCtx.stroke(outerPath, with: .color(color), style: strokeStyle(s.style, width: width * 2, dashWidth: width, lineJoin: .round))
+            return
+        }
+        strokeSolidBand(outerPath, width)
+    }
+
+    /// Paints resolved uniform or per-side borders (including dashed/dotted/double) around `rect`.
+    static func strokeResolvedBorders(
+        _ rb: NvResolvedBoxBorders,
+        rect: CGRect,
+        radius: CGFloat,
+        cornerStyle: RoundedCornerStyle,
+        into ctx: inout GraphicsContext
+    ) {
+        guard rb.hasVisibleBorder else { return }
+        if rb.isUniformBorder {
+            let s = rb.top
+            let bw = CGFloat(s.width)
+            guard bw > 0, s.style != .none_, let col = NvSceneRenderer.color(NvColor(s.color)) else { return }
+            if s.style == .double && bw >= CGFloat(NvResolvedBoxBorders.doubleBorderMinWidth) {
+                let band = bw / 3
+                for inset in [band * 0.5, bw - band * 0.5] {
+                    let sr = rect.insetBy(dx: inset, dy: inset)
+                    guard sr.width > 0, sr.height > 0 else { continue }
+                    let p = radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - inset), style: cornerStyle) : Path(sr)
+                    ctx.stroke(p, with: .color(col), lineWidth: band)
+                }
+                return
+            }
+            let inset = bw * 0.5
+            let sr = rect.width > bw && rect.height > bw ? rect.insetBy(dx: inset, dy: inset) : rect
+            let p = radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - inset), style: cornerStyle) : Path(sr)
+            ctx.stroke(p, with: .color(col), style: strokeStyle(s.style, width: bw))
+            return
+        }
+        if radius > 0 {
+            var clipped = ctx
+            clipped.clip(to: Path(roundedRect: rect, cornerRadius: radius, style: cornerStyle))
+            drawPerSideEdges(rb, rect: rect, into: &clipped)
+        } else {
+            drawPerSideEdges(rb, rect: rect, into: &ctx)
         }
     }
 
@@ -366,8 +414,7 @@ internal enum NvShapePaint {
         }
     }
 
-    /// Focus `outline` around `border_shape`: clips a nested `GraphicsContext` to the outer offset
-    /// contour (`inset = -(offset + width)`) and strokes at `2 * width` with `.round` joins.
+    /// Focus `outline` around `border_shape`: handles `solid`, `double`, `dashed`, and `dotted`.
     static func drawOutline(
         bytes: UnsafeRawBufferPointer,
         in rect: CGRect,
@@ -379,12 +426,25 @@ internal enum NvShapePaint {
     ) {
         guard width.isFinite, width > 0, style != .none_ else { return }
         let off = offset.isFinite ? offset : 0
+        if style == .double && width >= CGFloat(NvResolvedBoxBorders.doubleBorderMinWidth) {
+            let band = width / 3
+            drawOutline(bytes: bytes, in: rect, width: band, offset: off, color: color, style: .solid, into: &ctx)
+            drawOutline(bytes: bytes, in: rect, width: band, offset: off + width - band, color: color, style: .solid, into: &ctx)
+            return
+        }
+        if style == .dashed || style == .dotted {
+            let mid = -(off + 0.5 * width)
+            if mid.isFinite, let midPath = boxShapePath(bytes, in: rect, inset: mid) {
+                ctx.stroke(midPath, with: .color(color), style: strokeStyle(style, width: width, lineJoin: .round))
+                return
+            }
+        }
         let outerInset = -(off + width)
         guard outerInset.isFinite,
               let outlineOuter = boxShapePath(bytes, in: rect, inset: outerInset)
         else { return }
         var outlineCtx = ctx
         outlineCtx.clip(to: outlineOuter)
-        outlineCtx.stroke(outlineOuter, with: .color(color), style: strokeStyle(style, width: width * 2, lineJoin: .round))
+        outlineCtx.stroke(outlineOuter, with: .color(color), style: strokeStyle(style, width: width * 2, dashWidth: width, lineJoin: .round))
     }
 }

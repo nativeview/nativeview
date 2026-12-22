@@ -131,8 +131,10 @@ public enum NvSceneRenderer {
             if hasArea {
                 if let outerPath = boxShapeOuter {
                     let rb = t.resolvedBoxBorders(i)
-                    if rb.top.isVisible, let border = color(NvColor(rb.top.color)) {
-                        NvShapePaint.strokeConcaveSafeBorder(outerPath, color: border, width: CGFloat(rb.top.width), style: rb.top.style, into: &ctx)
+                    if rb.hasVisibleBorder {
+                        _ = NvShapePaint.withBoxShape(borderShapeRes, t, store: store) { raw in
+                            NvShapePaint.strokeBoxShapeBorders(raw, outerPath: outerPath, rb: rb, in: rect, into: &ctx)
+                        }
                     }
                 } else {
                     strokeBorder(t, i, rect: rect, radius: radius, style: cornerStyle, into: &ctx)
@@ -294,8 +296,10 @@ public enum NvSceneRenderer {
             if !overlayOwnsChildren && !overlayOwnsChrome {
                 if let outerPath = boxShapeOuter {
                     let rb = t.resolvedBoxBorders(i)
-                    if rb.top.isVisible, let border = color(NvColor(rb.top.color)) {
-                        NvShapePaint.strokeConcaveSafeBorder(outerPath, color: border, width: CGFloat(rb.top.width), style: rb.top.style, into: &ctx)
+                    if rb.hasVisibleBorder {
+                        _ = NvShapePaint.withBoxShape(borderShapeRes, t, store: store) { raw in
+                            NvShapePaint.strokeBoxShapeBorders(raw, outerPath: outerPath, rb: rb, in: rect, into: &ctx)
+                        }
                     }
                 } else {
                     strokeBorder(t, i, rect: rect, radius: radius, style: cornerStyle, into: &ctx)

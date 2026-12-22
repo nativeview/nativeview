@@ -187,6 +187,9 @@ void detach_fade_bin(GtkWidget* bin) noexcept;
 /// Snapshots `child` under `parent`, pushing `clip-path` / continuous squircle masks around the
 /// full child render tree (CSS background, border, content, and descendants).
 void snapshot_masked_child(GtkWidget* parent, GtkWidget* child, GtkSnapshot* snapshot);
+void paint_box_shape_borders_and_rings(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
+void paint_squircle_borders(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
+void paint_squircle_ring(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
 /// Returns `true` when `(x, y)` in `widget`-local coordinates passes `v` and all ancestor clip-paths.
 [[nodiscard]] bool view_contains_point(const GtkNodeView* v, GtkWidget* widget, double x, double y) noexcept;
 /// Disconnects every handler bound to `v` before dropping the widget's controller.

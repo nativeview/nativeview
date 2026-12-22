@@ -89,4 +89,15 @@ if(NOT TARGET nv_backend_apple)
 
   # Keep Objective-C categories (e.g. `NvAppleComponentHost (Session)`, `NvAppKitSurfaceView (DragDrop)`).
   target_link_options(nv_backend_apple INTERFACE -ObjC)
+
+  option(NV_APPLE_TESTS "Build macOS AppKit pixel tests for nv_backend_apple" OFF)
+  if(NV_APPLE_TESTS AND APPLE AND NOT IOS AND NOT TVOS AND NOT VISIONOS)
+    add_executable(nv_apple_borders_pixel_test "${CMAKE_CURRENT_SOURCE_DIR}/Tests/BordersPixelTest.mm")
+    set_target_properties(nv_apple_borders_pixel_test PROPERTIES
+      CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
+      OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON
+    )
+    target_compile_options(nv_apple_borders_pixel_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+    target_link_libraries(nv_apple_borders_pixel_test PRIVATE nv_backend_apple)
+  endif()
 endif()

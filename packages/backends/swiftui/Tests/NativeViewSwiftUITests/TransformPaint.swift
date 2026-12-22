@@ -303,4 +303,72 @@ final class NvTransformPaintTests: XCTestCase {
         XCTAssertTrue(ring.g > 230 && ring.r < 25 && ring.b < 25, "focus ring green: \(ring)")
         XCTAssertTrue(out.r > 230 && out.b > 230 && out.g < 25, "outline magenta coexists: \(out)")
     }
+
+    @MainActor
+    func testDottedBorderHasGapsAndBorderShapePerSideBorders() throws {
+        // 1. Dotted border renders distinct dots with background gaps (not a solid line)
+        var s = SceneBuilder()
+        let root = s.node(rect: CGRect(x: 0, y: 0, width: 120, height: 80))
+        let box = s.node(parent: root, rect: CGRect(x: 10, y: 10, width: 100, height: 60))
+        s.setChildren(root, [box])
+        s.visual(root) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(255, 255, 255)) }
+        s.visual(box) {
+            SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(255, 255, 255))
+            SceneBuilder.put(&$0, NvTables.Visual.borderWidth, Float(4))
+            SceneBuilder.put(&$0, NvTables.Visual.borderColor, SceneBuilder.rgba(255, 0, 0))
+            SceneBuilder.put(&$0, NvTables.Visual.borderStyle, NvBorderStyle.dotted.rawValue)
+        }
+        MockRuntime.shared.scenesBySurface[75] = s
+        let c = try NvSurfaceController(surfaceId: 75, getInterface: noApp, runtimeApi: MockRuntime.api)
+        c.store.sync()
+        let v = Canvas { ctx, _ in NvSceneRenderer.draw(store: c.store, into: &ctx) }.frame(width: 120, height: 80)
+        let r = ImageRenderer(content: v); r.scale = 1
+        let img = try XCTUnwrap(r.cgImage)
+        var redPx = 0, whitePx = 0
+        for x in 18..<102 {
+            let p = pixel(img, x, 12)
+            if p.r > 200 && p.g < 80 && p.b < 80 { redPx += 1 }
+            else if p.r > 230 && p.g > 230 && p.b > 230 { whitePx += 1 }
+        }
+        XCTAssertGreaterThan(redPx, 8, "dotted border must paint visible red dots")
+        XCTAssertGreaterThan(whitePx, 8, "dotted border must leave visible white gaps between dots")
+
+        // 2. Per-side borders on a rounded box (`border_radius: 20`) clip cleanly to rounded corners
+        var s2 = SceneBuilder()
+        let root2 = s2.node(rect: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let rounded = s2.node(parent: root2, rect: CGRect(x: 10, y: 10, width: 80, height: 80))
+        s2.setChildren(root2, [rounded])
+        s2.visual(root2) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(255, 255, 255)) }
+        let bbId: UInt32 = 979
+        let bbFlags: UInt32 = (0x5 << nvBoxBordersSideWidthShift) | (0x5 << nvBoxBordersSideColorShift)
+        let bbWords: [UInt32] = [
+            bbFlags,
+            Float(6).bitPattern, 0, Float(6).bitPattern, 0,
+            SceneBuilder.rgba(255, 0, 0), 0, SceneBuilder.rgba(0, 0, 255), 0,
+        ]
+        var bbBytes = [UInt8]()
+        for w in bbWords {
+            var le = w.littleEndian
+            withUnsafeBytes(of: &le) { bbBytes.append(contentsOf: $0) }
+        }
+        MockRuntime.shared.resources[bbId] = bbBytes
+        MockRuntime.shared.resourceKinds[bbId] = NvBoxBordersView.resourceKind.value
+        s2.visual(rounded) {
+            SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(230, 230, 230))
+            SceneBuilder.put(&$0, NvTables.Visual.borderRadius, Float(20))
+            SceneBuilder.put(&$0, NvTables.Visual.boxBorders, bbId)
+        }
+        MockRuntime.shared.scenesBySurface[76] = s2
+        let c2 = try NvSurfaceController(surfaceId: 76, getInterface: noApp, runtimeApi: MockRuntime.api)
+        c2.store.sync()
+        let v2 = Canvas { ctx, _ in NvSceneRenderer.draw(store: c2.store, into: &ctx) }.frame(width: 100, height: 100)
+        let r2 = ImageRenderer(content: v2); r2.scale = 1
+        let img2 = try XCTUnwrap(r2.cgImage)
+        let topMid = pixel(img2, 50, 12)
+        let botMid = pixel(img2, 50, 87)
+        let cornerOut = pixel(img2, 11, 11) // outside 20px top-left corner curve -> white!
+        XCTAssertTrue(topMid.r > 220 && topMid.g < 30 && topMid.b < 30, "rounded top red: \(topMid)")
+        XCTAssertTrue(botMid.b > 220 && botMid.r < 30 && botMid.g < 30, "rounded bottom blue: \(botMid)")
+        XCTAssertTrue(cornerOut.r > 235 && cornerOut.g > 235 && cornerOut.b > 235, "per-side border clipped to rounded top corner: \(cornerOut)")
+    }
 }

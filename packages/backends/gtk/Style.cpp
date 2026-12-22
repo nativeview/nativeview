@@ -300,7 +300,7 @@ void build_css_rule_into(std::string& d, std::string_view selector, const host::
   } else if (kind != WidgetKind::NativeComponent) {
     d += "  outline: 0px none transparent;\n  outline-offset: 0px;\n";
   }
-  const bool css_ring = !has_border_shape && borders.has_visible_ring();
+  const bool css_ring = !has_border_shape && !gsk_squircle && borders.has_visible_ring();
   if (css_ring || !shadows.empty()) {
     d += "  box-shadow: ";
     bool first = true;

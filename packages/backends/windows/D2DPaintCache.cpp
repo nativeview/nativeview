@@ -238,6 +238,7 @@ void D2DPaintCache::release() noexcept {
   recorder_.Reset();
   dot_stroke_.Reset();
   dash_stroke_.Reset();
+  for (auto& s : border_strokes_) s.Reset();
   conic_wedge_opaque_.Reset();
   conic_wedge_alpha_.Reset();
   target_ = nullptr;
@@ -323,6 +324,30 @@ ID2D1StrokeStyle* D2DPaintCache::decoration_stroke(ID2D1Factory* factory, bool d
                                       D2D1_LINE_JOIN_MITER, 10.0f, ds, 0.0f),
           nullptr, 0u, &slot))) {
     slot.Reset();
+  }
+  return slot.Get();
+}
+
+ID2D1StrokeStyle* D2DPaintCache::border_stroke(ID2D1Factory* factory, uint8_t style, bool round_join) noexcept {
+  if (factory == nullptr) return nullptr;
+  const bool is_dashed = style == NV_BORDER_STYLE_DASHED;
+  const bool is_dotted = style == NV_BORDER_STYLE_DOTTED;
+  if (!is_dashed && !is_dotted && !round_join) return nullptr;
+  const size_t idx = (round_join ? 3u : 0u) + (is_dashed ? 1u : (is_dotted ? 2u : 0u));
+  auto& slot = border_strokes_[idx];
+  if (slot) return slot.Get();
+  const D2D1_LINE_JOIN join = round_join ? D2D1_LINE_JOIN_ROUND : D2D1_LINE_JOIN_MITER;
+  if (is_dashed || is_dotted) {
+    // D2D scales custom dashes by strokeWidth: `{3, 2}` for dashed, `{0.002, 2}` + Round cap for dotted.
+    const float dashes[2] = {is_dotted ? 0.002f : 3.0f, 2.0f};
+    const D2D1_CAP_STYLE cap = is_dotted ? D2D1_CAP_STYLE_ROUND : D2D1_CAP_STYLE_FLAT;
+    const D2D1_STROKE_STYLE_PROPERTIES props =
+        D2D1::StrokeStyleProperties(cap, cap, cap, join, 10.0f, D2D1_DASH_STYLE_CUSTOM, 0.0f);
+    if (FAILED(factory->CreateStrokeStyle(props, dashes, 2u, &slot))) slot.Reset();
+  } else {
+    const D2D1_STROKE_STYLE_PROPERTIES props =
+        D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, join);
+    if (FAILED(factory->CreateStrokeStyle(props, nullptr, 0u, &slot))) slot.Reset();
   }
   return slot.Get();
 }

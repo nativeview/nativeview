@@ -461,11 +461,18 @@ private fun Modifier.nvOutline(box: NvBox, rb: io.github.nativeview.host.BoxBord
     val hasOutline = box.outlineWidth > 0f && box.outlineStyle != NvTables.Values.BorderStyle.NONE && (box.outlineColor ushr 24) != 0
     if (!hasOutline && !rb.hasVisibleRing()) return this
     val shape = SceneSemantics.OutlineShape()
-    val shapeOutline = if (box.borderShape != null) NvShapeOutlinePath() else null
+    val shapeSlots = if (box.borderShape != null) NvShapeOutlineSlots() else null
+    val cache = NvBorderDrawCache()
     return drawWithContent {
         drawContent()
-        nvDrawRingAndStyledOutline(box, rb, density, shape, shapeOutline)
+        nvDrawRingAndStyledOutline(box, rb, density, shape, shapeSlots, cache)
     }
+}
+
+private fun Modifier.nvOutline(box: NvBox, density: Float = 1f): Modifier {
+    val rb = io.github.nativeview.host.BoxBorders.Resolved()
+    nvResolveBoxBorders(box, rb)
+    return nvOutline(box, rb, density)
 }
 
 /** Background, border, outline, overflow/corner clip, `border_shape`, and `clip-path`; plain unstyled box adds nothing. */

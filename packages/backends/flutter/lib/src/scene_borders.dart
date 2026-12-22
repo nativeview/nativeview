@@ -64,7 +64,15 @@ Path _dashPath(Path source, double onPx, double offPx) {
   return out;
 }
 
-void _strokeStyledPath(Canvas canvas, Path path, Paint paint, int style, double width, int rgba) {
+void _strokeStyledPath(
+  Canvas canvas,
+  Path path,
+  Paint paint,
+  int style,
+  double width,
+  int rgba, {
+  double? dashWidth,
+}) {
   if (!width.isFinite || width <= 0.0 || style == NvBorderStyle.none || (rgba >>> 24) == 0) return;
   paint
     ..style = PaintingStyle.stroke
@@ -72,11 +80,54 @@ void _strokeStyledPath(Canvas canvas, Path path, Paint paint, int style, double 
     ..strokeJoin = StrokeJoin.miter
     ..strokeCap = style == NvBorderStyle.dotted ? StrokeCap.round : StrokeCap.butt
     ..color = nvColor(rgba);
-  final pat = NvResolvedBoxBorders.dashPattern(style, width);
+  final pat = NvResolvedBoxBorders.dashPattern(style, dashWidth ?? width);
   if (pat != null) {
     canvas.drawPath(_dashPath(path, pat[0], pat[1]), paint);
   } else {
     canvas.drawPath(path, paint);
+  }
+}
+
+void _paintPerSideEdges(Canvas canvas, Rect rect, Paint paint, NvResolvedBoxBorders rb) {
+  final sides = <NvResolvedSideBorder>[rb.top, rb.right, rb.bottom, rb.left];
+  final allSolid = sides.every((s) => !s.isVisible || s.style == NvBorderStyle.solid);
+  final x0 = rect.left, y0 = rect.top, x1 = rect.right, y1 = rect.bottom;
+  final scratch = Path();
+  if (allSolid) {
+    final tw = rb.top.isVisible ? rb.top.width : 0.0;
+    final rw = rb.right.isVisible ? rb.right.width : 0.0;
+    final bw = rb.bottom.isVisible ? rb.bottom.width : 0.0;
+    final lw = rb.left.isVisible ? rb.left.width : 0.0;
+    paint.style = PaintingStyle.fill;
+    void trap(NvResolvedSideBorder s, double ax, double ay, double bx, double by, double cx, double cy, double dx, double dy) {
+      if (!s.isVisible) return;
+      scratch..reset()..moveTo(ax, ay)..lineTo(bx, by)..lineTo(cx, cy)..lineTo(dx, dy)..close();
+      canvas.drawPath(scratch, paint..color = nvColor(s.color));
+    }
+    trap(rb.top, x0, y0, x1, y0, x1 - rw, y0 + tw, x0 + lw, y0 + tw);
+    trap(rb.right, x1, y0, x1, y1, x1 - rw, y1 - bw, x1 - rw, y0 + tw);
+    trap(rb.bottom, x1, y1, x0, y1, x0 + lw, y1 - bw, x1 - rw, y1 - bw);
+    trap(rb.left, x0, y1, x0, y0, x0 + lw, y0 + tw, x0 + lw, y1 - bw);
+    paint.style = PaintingStyle.stroke;
+  } else {
+    void edge(NvResolvedSideBorder s, double ax, double ay, double bx, double by, double nx, double ny) {
+      if (!s.isVisible) return;
+      if (s.style == NvBorderStyle.double && s.width >= NvResolvedBoxBorders.doubleBorderMinWidth) {
+        final band = s.width / 3.0;
+        final off = (s.width - band) * 0.5;
+        for (final k in const <double>[-1.0, 1.0]) {
+          scratch..reset()..moveTo(ax + nx * off * k, ay + ny * off * k)..lineTo(bx + nx * off * k, by + ny * off * k);
+          _strokeStyledPath(canvas, scratch, paint, NvBorderStyle.solid, band, s.color);
+        }
+        return;
+      }
+      scratch..reset()..moveTo(ax, ay)..lineTo(bx, by);
+      _strokeStyledPath(canvas, scratch, paint, s.style, s.width, s.color);
+    }
+    edge(rb.top, x0, y0 + rb.top.width * 0.5, x1, y0 + rb.top.width * 0.5, 0, 1);
+    edge(rb.right, x1 - rb.right.width * 0.5, y0, x1 - rb.right.width * 0.5, y1, 1, 0);
+    edge(rb.bottom, x0, y1 - rb.bottom.width * 0.5, x1, y1 - rb.bottom.width * 0.5, 0, 1);
+    edge(rb.left, x0 + rb.left.width * 0.5, y0, x0 + rb.left.width * 0.5, y1, 1, 0);
   }
 }
 
@@ -89,22 +140,63 @@ void nvPaintResolvedBorders(
   Paint borderPaint,
   NvResolvedBoxBorders rb, {
   Path? borderShapePath,
+  Uint8List? borderShapeBytes,
+  NvBoxShapeResolver? boxShapes,
+  NvSceneEffectsPainter? effects,
 }) {
   if (!rb.hasVisibleBorder || rect.width <= 0 || rect.height <= 0) return;
   if (borderShapePath != null) {
+    if (!rb.isUniformBorder) {
+      canvas.save();
+      canvas.clipPath(borderShapePath);
+      _paintPerSideEdges(canvas, rect, borderPaint, rb);
+      canvas.restore();
+      return;
+    }
     final s = rb.top;
     if (!s.isVisible) return;
+    if (s.style == NvBorderStyle.double && s.width >= NvResolvedBoxBorders.doubleBorderMinWidth) {
+      final band = s.width / 3.0;
+      canvas.save();
+      canvas.clipPath(borderShapePath);
+      _strokeStyledPath(canvas, borderShapePath, borderPaint, NvBorderStyle.solid, band * 2.0, s.color);
+      canvas.restore();
+      if (borderShapeBytes != null && boxShapes != null && effects != null) {
+        final inner = effects.shapes.resolve(boxShapes, borderShapeBytes, rect, insetPx: s.width - band);
+        if (inner != null) {
+          canvas.save();
+          canvas.clipPath(inner);
+          _strokeStyledPath(canvas, inner, borderPaint, NvBorderStyle.solid, band * 2.0, s.color);
+          canvas.restore();
+        }
+      }
+      return;
+    }
+    if (s.style == NvBorderStyle.dashed || s.style == NvBorderStyle.dotted) {
+      if (borderShapeBytes != null && boxShapes != null && effects != null) {
+        final mid = effects.shapes.resolve(boxShapes, borderShapeBytes, rect, insetPx: s.width * 0.5);
+        if (mid != null) {
+          _strokeStyledPath(canvas, mid, borderPaint, s.style, s.width, s.color);
+          return;
+        }
+      }
+      canvas.save();
+      canvas.clipPath(borderShapePath);
+      _strokeStyledPath(canvas, borderShapePath, borderPaint, s.style, s.width * 2.0, s.color, dashWidth: s.width);
+      canvas.restore();
+      return;
+    }
     canvas.save();
     canvas.clipPath(borderShapePath);
-    _strokeStyledPath(canvas, borderShapePath, borderPaint, s.style, s.width * 2.0, s.color);
+    _strokeStyledPath(canvas, borderShapePath, borderPaint, NvBorderStyle.solid, s.width * 2.0, s.color);
     canvas.restore();
     return;
   }
   if (rb.isUniformBorder) {
     final s = rb.top;
     if (!s.isVisible) return;
-    if (s.style == NvBorderStyle.double && s.width >= 3.0) {
-      final band = math.max(1.0, (s.width / 3.0).floorToDouble());
+    if (s.style == NvBorderStyle.double && s.width >= NvResolvedBoxBorders.doubleBorderMinWidth) {
+      final band = s.width / 3.0;
       for (final inset in <double>[band * 0.5, s.width - band * 0.5]) {
         final sr = rect.deflate(inset);
         if (sr.width <= 0 || sr.height <= 0) continue;
@@ -137,43 +229,14 @@ void nvPaintResolvedBorders(
     return;
   }
 
-  final sides = <NvResolvedSideBorder>[rb.top, rb.right, rb.bottom, rb.left];
-  final allSolid = sides.every((s) => !s.isVisible || s.style == NvBorderStyle.solid);
-  final x0 = rect.left, y0 = rect.top, x1 = rect.right, y1 = rect.bottom;
-  if (allSolid) {
-    final tw = rb.top.isVisible ? rb.top.width : 0.0;
-    final rw = rb.right.isVisible ? rb.right.width : 0.0;
-    final bw = rb.bottom.isVisible ? rb.bottom.width : 0.0;
-    final lw = rb.left.isVisible ? rb.left.width : 0.0;
-    final fill = Paint()..style = PaintingStyle.fill;
-    void trap(NvResolvedSideBorder s, double ax, double ay, double bx, double by, double cx, double cy, double dx, double dy) {
-      if (!s.isVisible) return;
-      final p = Path()..moveTo(ax, ay)..lineTo(bx, by)..lineTo(cx, cy)..lineTo(dx, dy)..close();
-      canvas.drawPath(p, fill..color = nvColor(s.color));
-    }
-    trap(rb.top, x0, y0, x1, y0, x1 - rw, y0 + tw, x0 + lw, y0 + tw);
-    trap(rb.right, x1, y0, x1, y1, x1 - rw, y1 - bw, x1 - rw, y0 + tw);
-    trap(rb.bottom, x1, y1, x0, y1, x0 + lw, y1 - bw, x1 - rw, y1 - bw);
-    trap(rb.left, x0, y1, x0, y0, x0 + lw, y0 + tw, x0 + lw, y1 - bw);
+  if (radius > 0.0) {
+    canvas.save();
+    if (continuous) { canvas.clipPath(nvBoxPath(rect, radius, true)); }
+    else { canvas.clipRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius))); }
+    _paintPerSideEdges(canvas, rect, borderPaint, rb);
+    canvas.restore();
   } else {
-    void edge(NvResolvedSideBorder s, double ax, double ay, double bx, double by, double nx, double ny) {
-      if (!s.isVisible) return;
-      if (s.style == NvBorderStyle.double && s.width >= 3.0) {
-        final band = math.max(1.0, (s.width / 3.0).floorToDouble());
-        final off = (s.width - band) * 0.5;
-        for (final k in const <double>[-1.0, 1.0]) {
-          final p = Path()..moveTo(ax + nx * off * k, ay + ny * off * k)..lineTo(bx + nx * off * k, by + ny * off * k);
-          _strokeStyledPath(canvas, p, borderPaint, NvBorderStyle.solid, band, s.color);
-        }
-        return;
-      }
-      final p = Path()..moveTo(ax, ay)..lineTo(bx, by);
-      _strokeStyledPath(canvas, p, borderPaint, s.style, s.width, s.color);
-    }
-    edge(rb.top, x0, y0 + rb.top.width * 0.5, x1, y0 + rb.top.width * 0.5, 0, 1);
-    edge(rb.right, x1 - rb.right.width * 0.5, y0, x1 - rb.right.width * 0.5, y1, 1, 0);
-    edge(rb.bottom, x0, y1 - rb.bottom.width * 0.5, x1, y1 - rb.bottom.width * 0.5, 0, 1);
-    edge(rb.left, x0 + rb.left.width * 0.5, y0, x0 + rb.left.width * 0.5, y1, 1, 0);
+    _paintPerSideEdges(canvas, rect, borderPaint, rb);
   }
 }
 
@@ -224,8 +287,8 @@ void nvPaintRingAndStyledOutline(
   if (outlineStyle == NvBorderStyle.solid) {
     effects.paintBoxOutline(canvas, rect, radius, continuous, outlinePaint, ow, off, oc,
         borderShapeBytes: borderShapeBytes, boxShapes: boxShapes);
-  } else if (outlineStyle == NvBorderStyle.double && ow >= 3.0) {
-    final band = math.max(1.0, (ow / 3.0).floorToDouble());
+  } else if (outlineStyle == NvBorderStyle.double && ow >= NvResolvedBoxBorders.doubleBorderMinWidth) {
+    final band = ow / 3.0;
     strokeBand(band, off, oc, NvBorderStyle.solid);
     strokeBand(band, off + ow - band, oc, NvBorderStyle.solid);
   } else {

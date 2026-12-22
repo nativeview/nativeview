@@ -182,11 +182,13 @@ void paint_box_background(QPainter& p, const QRectF& box, const BoxVisual& v) {
   if (v.has_inset_shadow()) paint_box_inset_shadows(p, box, v);
 }
 
-QPen make_styled_pen(const QColor& color, qreal width, uint8_t style, Qt::PenJoinStyle join = Qt::MiterJoin) {
+QPen make_styled_pen(const QColor& color, qreal width, uint8_t style, Qt::PenJoinStyle join = Qt::MiterJoin,
+                     qreal dash_width = -1.0) {
   QPen pen(color, width);
   pen.setJoinStyle(join);
   if (style == NV_BORDER_STYLE_DASHED || style == NV_BORDER_STYLE_DOTTED) {
-    const auto pat = host::border_dash_pattern(style, static_cast<float>(width));
+    const qreal dw = dash_width > 0.0 ? dash_width : width;
+    const auto pat = host::border_dash_pattern(style, static_cast<float>(dw));
     const qreal denom = std::max<qreal>(width, 1e-3);
     pen.setCapStyle(style == NV_BORDER_STYLE_DOTTED ? Qt::RoundCap : Qt::FlatCap);
     pen.setDashPattern({static_cast<qreal>(pat[0]) / denom, static_cast<qreal>(pat[1]) / denom});
@@ -197,18 +199,31 @@ QPen make_styled_pen(const QColor& color, qreal width, uint8_t style, Qt::PenJoi
 void stroke_box_shape_band(QPainter& p, const QRectF& box, std::span<const uint8_t> bytes, float inset_px,
                            qreal width, const QColor& color, uint8_t style) {
   if (!(width > 0.0) || color.alpha() == 0 || style == NV_BORDER_STYLE_NONE) return;
-  if (style == NV_BORDER_STYLE_DOUBLE && width >= 3.0) {
+  if (style == NV_BORDER_STYLE_DOUBLE && width >= static_cast<qreal>(host::kBorderDoubleMinWidth)) {
     const qreal band = width / 3.0;
     stroke_box_shape_band(p, box, bytes, inset_px, band, color, NV_BORDER_STYLE_SOLID);
-    stroke_box_shape_band(p, box, bytes, inset_px + static_cast<float>(2.0 * band), band, color, NV_BORDER_STYLE_SOLID);
+    stroke_box_shape_band(p, box, bytes, inset_px + static_cast<float>(width - band), band, color,
+                          NV_BORDER_STYLE_SOLID);
     return;
+  }
+  if (style == NV_BORDER_STYLE_DASHED || style == NV_BORDER_STYLE_DOTTED) {
+    const QPainterPath mid = box_shape_path(box, bytes, inset_px + static_cast<float>(0.5 * width));
+    if (!mid.isEmpty()) {
+      p.save();
+      p.setRenderHint(QPainter::Antialiasing, true);
+      p.setPen(make_styled_pen(color, width, style, Qt::RoundJoin));
+      p.setBrush(Qt::NoBrush);
+      p.drawPath(mid);
+      p.restore();
+      return;
+    }
   }
   const QPainterPath outer = box_shape_path(box, bytes, inset_px);
   if (outer.isEmpty()) return;
   p.save();
   p.setRenderHint(QPainter::Antialiasing, true);
   p.setClipPath(outer, Qt::IntersectClip);
-  p.setPen(make_styled_pen(color, 2.0 * width, style, Qt::RoundJoin));
+  p.setPen(make_styled_pen(color, 2.0 * width, style, Qt::RoundJoin, width));
   p.setBrush(Qt::NoBrush);
   p.drawPath(outer);
   p.restore();
@@ -231,7 +246,7 @@ void stroke_ring_band(QPainter& p, const QRectF& box, const BoxVisual& v, qreal 
   pen.setJoinStyle(Qt::MiterJoin);
   p.setPen(pen);
   p.setBrush(Qt::NoBrush);
-  const qreal rr = std::max<qreal>(0.0, v.radius + expand);
+  const qreal rr = v.radius > 0.0 ? std::max<qreal>(0.0, v.radius + expand) : 0.0;
   if (rr > 0.0 && v.corner_curve == NV_CORNER_CURVE_CONTINUOUS) {
     p.drawPath(rounded_path(r, rr, v.corner_curve));
   } else if (rr > 0.0) {
@@ -257,13 +272,13 @@ void paint_focus_ring(QPainter& p, const QRectF& box, const BoxVisual& v, bool i
 void paint_box_border(QPainter& p, const QRectF& box, const BoxVisual& v) {
   if (!v.has_border()) return;
   const qreal half_min = std::min(box.width(), box.height()) * 0.5;
-  if (v.has_border_shape()) {
+  if (v.has_border_shape() && v.resolved_borders.is_uniform_border()) {
     const host::ResolvedSideBorder& s0 = v.resolved_borders.sides[0];
     const qreal bw = s0.visible() ? std::min<qreal>(s0.width, half_min) : 0.0;
     if (bw > 0.0) stroke_box_shape_band(p, box, v.border_shape_bytes, 0.0f, bw, qcolor(s0.color), s0.style);
     return;
   }
-  if (v.resolved_borders.is_uniform_border()) {
+  if (!v.has_border_shape() && v.resolved_borders.is_uniform_border()) {
     const host::ResolvedSideBorder& s0 = v.resolved_borders.sides[0];
     const qreal bw = std::min<qreal>(s0.width, half_min);
     if (bw <= 0.0) return;
@@ -277,7 +292,7 @@ void paint_box_border(QPainter& p, const QRectF& box, const BoxVisual& v) {
         ring = ring.subtracted(rounded_path(inner, std::max(0.0, v.radius - bw), v.corner_curve));
       }
       p.fillPath(ring, col);
-    } else if (s0.style == NV_BORDER_STYLE_DOUBLE && bw >= 3.0) {
+    } else if (s0.style == NV_BORDER_STYLE_DOUBLE && bw >= static_cast<qreal>(host::kBorderDoubleMinWidth)) {
       const qreal band = bw / 3.0;
       p.setBrush(Qt::NoBrush);
       p.setPen(make_styled_pen(col, band, NV_BORDER_STYLE_SOLID));
@@ -314,13 +329,20 @@ void paint_box_border(QPainter& p, const QRectF& box, const BoxVisual& v) {
   const qreal ws[4] = {tw, rw, bw, lw};
   p.save();
   p.setRenderHint(QPainter::Antialiasing, true);
-  if (v.radius > 0.0) p.setClipPath(rounded_path(box, v.radius, v.corner_curve), Qt::IntersectClip);
+  if (v.has_border_shape()) {
+    const QPainterPath clip = box_shape_path(box, v.border_shape_bytes, 0.0f);
+    if (clip.isEmpty()) { p.restore(); return; }
+    p.setClipPath(clip, Qt::IntersectClip);
+  } else if (v.radius > 0.0) {
+    p.setClipPath(rounded_path(box, v.radius, v.corner_curve), Qt::IntersectClip);
+  }
   for (int i = 0; i < 4; ++i) {
     const host::ResolvedSideBorder& s = v.resolved_borders.sides[static_cast<size_t>(i)];
     const qreal w = ws[i];
     if (!s.visible() || !(w > 0.0)) continue;
     const QColor col = qcolor(s.color);
-    if (s.style == NV_BORDER_STYLE_SOLID || (s.style == NV_BORDER_STYLE_DOUBLE && w < 3.0)) {
+    if (s.style == NV_BORDER_STYLE_SOLID ||
+        (s.style == NV_BORDER_STYLE_DOUBLE && w < static_cast<qreal>(host::kBorderDoubleMinWidth))) {
       p.setPen(Qt::NoPen);
       p.setBrush(col);
       p.drawPolygon(traps[i]);
@@ -384,10 +406,10 @@ void paint_box_outline(QPainter& p, const QRectF& box, const BoxVisual& v) {
     }
     p.restore();
   };
-  if (v.outline_style == NV_BORDER_STYLE_DOUBLE && v.outline_width >= 3.0) {
+  if (v.outline_style == NV_BORDER_STYLE_DOUBLE && v.outline_width >= static_cast<qreal>(host::kBorderDoubleMinWidth)) {
     const qreal band = v.outline_width / 3.0;
     stroke_outline(band, v.outline_offset, NV_BORDER_STYLE_SOLID);
-    stroke_outline(band, v.outline_offset + 2.0 * band, NV_BORDER_STYLE_SOLID);
+    stroke_outline(band, v.outline_offset + v.outline_width - band, NV_BORDER_STYLE_SOLID);
   } else {
     stroke_outline(v.outline_width, v.outline_offset, v.outline_style);
   }

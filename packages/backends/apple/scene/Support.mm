@@ -333,6 +333,7 @@ CALayer *sibling_host(CALayer *layer) {
 void sync_outline_layer_host(CALayer *layer) {
   if (layer == nil) return;
   sync_box_paint_host(layer);
+  sync_custom_borders_layer_host(layer);
   sync_focus_ring_layer_host(layer);
   CAShapeLayer *outline = static_cast<CAShapeLayer *>(objc_getAssociatedObject(layer, &kNvOutlineLayerKey));
   if (outline == nil) return;
@@ -353,18 +354,22 @@ void sync_outline_layer_host(CALayer *layer) {
       }
     }
     mirror_layer_geometry(outline, layer);
+    sync_y_down_geometry(outline, host);
   } else {
     if (outline.superlayer != layer) {
       [outline removeFromSuperlayer];
       [layer addSublayer:outline];
     }
-    if (!CGRectEqualToRect(outline.frame, CGRectZero)) outline.frame = CGRectZero;
+    if (!CGRectEqualToRect(outline.frame, CGRectMake(0.0, 0.0, layer.bounds.size.width, layer.bounds.size.height))) {
+      outline.frame = CGRectMake(0.0, 0.0, layer.bounds.size.width, layer.bounds.size.height);
+    }
     if (outline.opacity != 1.0f) outline.opacity = 1.0f;
     if (outline.hidden != NO) outline.hidden = NO;
     if (outline.zPosition != 10000.0) outline.zPosition = 10000.0;
     if (!CATransform3DEqualToTransform(outline.transform, CATransform3DIdentity)) {
       outline.transform = CATransform3DIdentity;
     }
+    sync_y_down_geometry(outline, layer);
   }
 }
 
@@ -544,8 +549,8 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   if (outlineEnabled && !shape.empty()) {
     ensure_outline();
     outline.fillColor = nil;
-    if (style.outline_style == NV_BORDER_STYLE_DOUBLE && shape.stroke_width >= 3.0f) {
-      const float bw = std::max(1.0f, std::floor(shape.stroke_width / 3.0f));
+    if (style.outline_style == NV_BORDER_STYLE_DOUBLE && shape.stroke_width >= nv::host::kBorderDoubleMinWidth) {
+      const float bw = shape.stroke_width / 3.0f;
       CGMutablePathRef dp = CGPathCreateMutable();
       for (float off : {style.outline_offset, style.outline_offset + style.outline_width - bw}) {
         const auto s2 = nv::host::outline_stroke_shape(0.0f, 0.0f, static_cast<float>(box.width), static_cast<float>(box.height), style.border_radius, bw, off);

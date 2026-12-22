@@ -231,21 +231,62 @@ void nv_rebuild_box_shape_layers(NvAppliedLayerStyle *state) {
     [subs addObject:fill];
   }
 
-  const bool borderVisible = state->resolvedBorders.has_visible_border() && state->borderStyle != NV_BORDER_STYLE_NONE;
-  const float shapeBw = state->resolvedBorders.sides[0].width;
-  nv_add_inset_shadows(subs, state, bounds, borderVisible ? shapeBw : 0.0f);
+  const auto &rb = state->resolvedBorders;
+  const float shapeBw = rb.is_uniform_border() && rb.sides[0].visible() ? rb.sides[0].width : 0.0f;
+  nv_add_inset_shadows(subs, state, bounds, shapeBw);
 
-  if (borderVisible && shapeBw > 0.0f) {
-    CAShapeLayer *border = nv_shape_sublayer<CAShapeLayer>(bounds);
-    border.fillColor = nil;
-    border.lineJoin = kCALineJoinRound;
-    border.lineCap = kCALineCapRound;
-    border.path = outerPath;
-    border.strokeColor = color_from_rgba(state->resolvedBorders.sides[0].color).CGColor;
-    border.lineWidth = static_cast<CGFloat>(shapeBw * 2.0f);
-    apply_border_dash_pattern(border, state->resolvedBorders.sides[0].style, shapeBw);
-    border.mask = nv_path_mask(bounds, outerPath);
-    [subs addObject:border];
+  if (rb.has_visible_border()) {
+    if (rb.is_uniform_border()) {
+      const auto &s0 = rb.sides[0];
+      const auto add_band = [&](float inset, float bandW) {
+        CGPathRef bp = inset == 0.0f ? CGPathRetain(outerPath)
+                                     : create_box_shape_path(state->borderShapeBytes, bounds, inset);
+        if (bp == nullptr) return;
+        CAShapeLayer *border = nv_shape_sublayer<CAShapeLayer>(bounds);
+        border.fillColor = nil;
+        border.lineJoin = kCALineJoinRound;
+        border.lineCap = kCALineCapRound;
+        border.path = bp;
+        border.strokeColor = color_from_rgba(s0.color).CGColor;
+        border.lineWidth = static_cast<CGFloat>(bandW * 2.0f);
+        border.mask = nv_path_mask(bounds, bp);
+        CGPathRelease(bp);
+        [subs addObject:border];
+      };
+      if (s0.style == NV_BORDER_STYLE_DOUBLE && s0.width >= nv::host::kBorderDoubleMinWidth) {
+        const float band = s0.width / 3.0f;
+        add_band(0.0f, band);
+        add_band(s0.width - band, band);
+      } else if (s0.style == NV_BORDER_STYLE_DASHED || s0.style == NV_BORDER_STYLE_DOTTED) {
+        CGPathRef midPath = create_box_shape_path(state->borderShapeBytes, bounds, 0.5f * s0.width);
+        CAShapeLayer *border = nv_shape_sublayer<CAShapeLayer>(bounds);
+        border.fillColor = nil;
+        border.lineJoin = kCALineJoinRound;
+        border.strokeColor = color_from_rgba(s0.color).CGColor;
+        if (midPath != nullptr) {
+          border.path = midPath;
+          border.lineWidth = static_cast<CGFloat>(s0.width);
+          apply_border_dash_pattern(border, s0.style, s0.width);
+          CGPathRelease(midPath);
+        } else {
+          border.path = outerPath;
+          border.lineWidth = static_cast<CGFloat>(s0.width * 2.0f);
+          apply_border_dash_pattern(border, s0.style, s0.width);
+          border.mask = nv_path_mask(bounds, outerPath);
+        }
+        [subs addObject:border];
+      } else if (s0.width > 0.0f) {
+        add_band(0.0f, s0.width);
+      }
+    } else {
+      CALayer *borderGroup = nv_shape_sublayer<CALayer>(bounds);
+      borderGroup.masksToBounds = NO;
+      NSMutableArray<CALayer *> *sideSubs = [NSMutableArray array];
+      append_per_side_border_sublayers(sideSubs, state->box, rb);
+      borderGroup.sublayers = sideSubs;
+      borderGroup.mask = nv_path_mask(bounds, outerPath);
+      [subs addObject:borderGroup];
+    }
   }
   CGPathRelease(outerPath);
 
@@ -427,15 +468,49 @@ void sync_box_paint(CALayer *layer, CGSize box) {
 
 bool configure_box_shape_outline_layer(CAShapeLayer *outline, const NodeStyle &style, CGSize box) {
   if (outline == nil || style.border_shape_bytes.size() < 4u || !(style.outline_width > 0.0f) ||
-      !std::isfinite(style.outline_width) || (style.outline_rgba >> 24u) == 0u) {
+      !std::isfinite(style.outline_width) || (style.outline_rgba >> 24u) == 0u ||
+      style.outline_style == NV_BORDER_STYLE_NONE) {
     return false;
   }
   const float off = std::isfinite(style.outline_offset) ? style.outline_offset : 0.0f;
+  const CGRect bounds = CGRectMake(0.0, 0.0, box.width, box.height);
+  if (style.outline_style == NV_BORDER_STYLE_DASHED || style.outline_style == NV_BORDER_STYLE_DOTTED) {
+    const float mid = off + 0.5f * style.outline_width;
+    CGPathRef midPath = create_box_shape_path(style.border_shape_bytes, bounds, -mid);
+    if (midPath == nullptr) return false;
+    outline.path = midPath;
+    outline.fillColor = nil;
+    outline.strokeColor = color_from_rgba(style.outline_rgba).CGColor;
+    outline.lineWidth = static_cast<CGFloat>(style.outline_width);
+    outline.lineJoin = kCALineJoinRound;
+    apply_border_dash_pattern(outline, style.outline_style, style.outline_width);
+    CGPathRelease(midPath);
+    return true;
+  }
+  if (style.outline_style == NV_BORDER_STYLE_DOUBLE && style.outline_width >= nv::host::kBorderDoubleMinWidth) {
+    const float band = style.outline_width / 3.0f;
+    CGMutablePathRef dp = CGPathCreateMutable();
+    for (float o : {off, off + style.outline_width - band}) {
+      if (CGPathRef sp = create_box_shape_path(style.border_shape_bytes, bounds, -(o + 0.5f * band))) {
+        CGPathAddPath(dp, nullptr, sp);
+        CGPathRelease(sp);
+      }
+    }
+    if (CGPathIsEmpty(dp)) { CGPathRelease(dp); return false; }
+    outline.path = dp;
+    outline.fillColor = nil;
+    outline.strokeColor = color_from_rgba(style.outline_rgba).CGColor;
+    outline.lineWidth = static_cast<CGFloat>(band);
+    outline.lineJoin = kCALineJoinRound;
+    outline.lineDashPattern = nil;
+    CGPathRelease(dp);
+    return true;
+  }
   const float outerInset = -(off + style.outline_width);
   if (!std::isfinite(outerInset)) return false;
-  const CGRect bounds = CGRectMake(0.0, 0.0, box.width, box.height);
   CGPathRef outerPath = create_box_shape_path(style.border_shape_bytes, bounds, outerInset);
   if (outerPath == nullptr) return false;
+  outline.lineDashPattern = nil;
   if (nv::host::box_shape_offsets_exactly(style.border_shape_bytes)) {  // exact offsets -> EvenOdd ring
     CGPathRef innerPath = create_box_shape_path(style.border_shape_bytes, bounds, -off);
     CGMutablePathRef ring = CGPathCreateMutable();

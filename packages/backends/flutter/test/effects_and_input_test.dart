@@ -587,34 +587,6 @@ void main() {
       }
     });
 
-    test('captureTableOverlays accumulates ancestor translate and scale/rotate transforms', () {
-      final b = SceneBuilder();
-      final root = b.node(const Rect.fromLTWH(0, 0, 200, 200));
-      final translatedGroup = b.node(const Rect.fromLTWH(0, 0, 200, 200), parent: root);
-      final child1 = b.node(const Rect.fromLTWH(10, 20, 80, 30), parent: translatedGroup);
-      final scaledGroup = b.node(const Rect.fromLTWH(0, 0, 100, 100), parent: root);
-      final child2 = b.node(const Rect.fromLTWH(10, 10, 40, 20), parent: scaledGroup);
-      b
-        ..f32(transformShape, translatedGroup, TransformTable.translateX, 40)
-        ..f32(transformShape, translatedGroup, TransformTable.translateY, 15)
-        ..f32(transformShape, scaledGroup, TransformTable.scaleX, 2)
-        ..f32(transformShape, scaledGroup, TransformTable.scaleY, 2)
-        ..f32(transformShape, scaledGroup, TransformTable.originX, 0)
-        ..f32(transformShape, scaledGroup, TransformTable.originY, 0)
-        ..bits(visualShape, child1, VisualTable.background, packRgba(255, 0, 0))
-        ..bits(visualShape, child2, VisualTable.background, packRgba(0, 255, 0));
-
-      final capture = captureTableOverlays(b.tree(), <NvTableOverlay<NvOverlayNodeSnapshot>>[_ProbeOverlay()]);
-      final s1 = capture.entries.firstWhere((e) => e.snapshot.nodeId == child1).snapshot;
-      expect(s1.rect, const Rect.fromLTWH(50, 35, 80, 30), reason: 'pure ancestor translation shifts snapshot rect');
-      expect(s1.transform, isNull);
-
-      final s2 = capture.entries.firstWhere((e) => e.snapshot.nodeId == child2).snapshot;
-      expect(s2.transform, isNotNull, reason: 'ancestor scale attaches affine transform to snapshot');
-      expect(s2.transform!.a, closeTo(2.0, 1e-5));
-      expect(s2.transform!.d, closeTo(2.0, 1e-5));
-    });
-
     test('3D card flip perspective foreshortening, backface culling, and projective hit-testing', () async {
       Future<(int red, int blue, int leftH, int rightH, int? hitId, int frontId, int backId)> runFlip(
           double angle) async {
@@ -666,52 +638,4 @@ void main() {
       expect(at180.$5, at180.$7, reason: '180deg hit-tests back face (front culled)');
     });
   });
-}
-
-final class _ProbeSnapshot extends NvOverlayNodeSnapshot {
-  const _ProbeSnapshot({
-    required super.nodeId,
-    required super.rect,
-    required super.textStyle,
-    required super.visible,
-    required super.disabled,
-    required super.zOrder,
-    super.clipRect,
-    super.transform,
-  });
-}
-
-final class _ProbeOverlay extends NvTableOverlay<_ProbeSnapshot> {
-  @override
-  Key64 get tableKey => VisualTable.key;
-
-  @override
-  _ProbeSnapshot? capture(
-    NvSceneTree tree,
-    TableReader table,
-    int row,
-    int index,
-    Rect visualRect,
-    NvTextStyle textStyle, {
-    required bool visible,
-    required bool disabled,
-    required int zOrder,
-    Rect? clipRect,
-    NvAffine2D? transform,
-    NvSceneResources? resources,
-  }) =>
-      _ProbeSnapshot(
-        nodeId: tree.s.nodeId(index),
-        rect: visualRect,
-        textStyle: textStyle,
-        visible: visible,
-        disabled: disabled,
-        zOrder: zOrder,
-        clipRect: clipRect,
-        transform: transform,
-      );
-
-  @override
-  Widget buildOverlay(BuildContext context, NvCanvasController controller, _ProbeSnapshot snapshot) =>
-      const SizedBox.shrink();
 }

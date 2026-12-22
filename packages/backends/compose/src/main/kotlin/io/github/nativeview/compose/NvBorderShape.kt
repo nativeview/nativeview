@@ -11,10 +11,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.nativeCanvas
@@ -127,8 +125,9 @@ internal fun Modifier.nvBorderShapeBox(
     val shapeBytes = box.borderShape?.bytes ?: return this
     val outerPath = Path()
     val innerPath = Path()
-    val outline = NvShapeOutlinePath()
+    val outlineSlots = NvShapeOutlineSlots()
     val outlineShape = SceneSemantics.OutlineShape()
+    val borderCache = NvBorderDrawCache()
     val resolvedBorders = BoxBorders.Resolved()
     val shadowPainter = NvShapeShadowPainter()
     val fillPaint = Paint().apply { isAntiAlias = true }
@@ -154,8 +153,9 @@ internal fun Modifier.nvBorderShapeBox(
             return@drawWithContent
         }
         nvResolveBoxBorders(box, resolvedBorders)
-        val borderPx = if (resolvedBorders.widths[0] > 0f) resolvedBorders.widths[0] * density else 0f
-        val hasStroke = resolvedBorders.hasVisibleBorder() && borderPx > 0f && resolvedBorders.styles[0] != NvTables.Values.BorderStyle.NONE
+        val uniform = resolvedBorders.isUniformBorder()
+        val borderPx = if (uniform && resolvedBorders.widths[0] > 0f) resolvedBorders.widths[0] * density else 0f
+        val hasStroke = resolvedBorders.hasVisibleBorder()
         val needInner = box.clipsOverflow || (box.boxShadows?.hasInset == true)
 
         if (builtW != w || builtH != h) {
@@ -222,14 +222,33 @@ internal fun Modifier.nvBorderShapeBox(
             clipPath(outerPath) { paintDraw() }
         }
 
-        // 5. Concave-safe inner border: clip outerPath + stroke 2 * borderPx with Round join.
+        // 5. Concave-safe inner border (uniform solid/double/dashed/dotted or per-side clipped to outerPath).
         if (hasStroke) {
-            clipPath(outerPath) {
-                drawPath(
-                    path = outerPath,
-                    color = argb(resolvedBorders.colors[0]),
-                    style = nvBorderStroke(resolvedBorders.styles[0], borderPx * 2f, StrokeJoin.Round),
-                )
+            if (!uniform) {
+                clipPath(outerPath) { nvDrawPerSideBorders(resolvedBorders, density, borderCache) }
+            } else {
+                val st = resolvedBorders.styles[0]
+                val col = argb(resolvedBorders.colors[0])
+                if (st == NvTables.Values.BorderStyle.DOUBLE && borderPx >= BoxBorders.DOUBLE_BORDER_MIN_WIDTH * density) {
+                    val band = borderPx / 3f
+                    val solid = borderCache.stroke(NvTables.Values.BorderStyle.SOLID, band * 2f, band, StrokeJoin.Round)
+                    clipPath(outerPath) { drawPath(path = outerPath, color = col, style = solid) }
+                    if (nvBuildBoxShapePath(borderCache.scratchPath, shapeBytes, 0f, 0f, w, h, borderPx - band, density)) {
+                        clipPath(borderCache.scratchPath) { drawPath(path = borderCache.scratchPath, color = col, style = solid) }
+                    }
+                } else if (st == NvTables.Values.BorderStyle.DASHED || st == NvTables.Values.BorderStyle.DOTTED) {
+                    if (nvBuildBoxShapePath(borderCache.scratchPath, shapeBytes, 0f, 0f, w, h, borderPx * 0.5f, density)) {
+                        drawPath(path = borderCache.scratchPath, color = col, style = borderCache.stroke(st, borderPx, borderPx, StrokeJoin.Round))
+                    } else {
+                        clipPath(outerPath) {
+                            drawPath(path = outerPath, color = col, style = borderCache.stroke(st, borderPx * 2f, borderPx, StrokeJoin.Round))
+                        }
+                    }
+                } else if (borderPx > 0f) {
+                    clipPath(outerPath) {
+                        drawPath(path = outerPath, color = col, style = borderCache.stroke(NvTables.Values.BorderStyle.SOLID, borderPx * 2f, borderPx, StrokeJoin.Round))
+                    }
+                }
             }
         }
 
@@ -247,6 +266,6 @@ internal fun Modifier.nvBorderShapeBox(
         }
 
         // 8. Unclipped decoupled focus ring + styled concentric outline above children.
-        nvDrawRingAndStyledOutline(box, resolvedBorders, density, outlineShape, outline)
+        nvDrawRingAndStyledOutline(box, resolvedBorders, density, outlineShape, outlineSlots, borderCache)
     }
 }
