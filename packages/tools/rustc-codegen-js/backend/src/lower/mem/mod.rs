@@ -1,13 +1,26 @@
 //! Linear-memory (`ArrayBuffer` / `DataView`) load, store, tag, and handle-table helpers.
 
 use crate::classify::ByteSet;
-use crate::ir::types::{EnumByteLayout, ScalarKind};
-use crate::ir::{TypeId, TypeInfo, TypeKind, TypeTable};
+use crate::ir::types::ScalarKind;
+use crate::ir::{TypeId, TypeKind, TypeTable};
 use crate::jsast::{self, BinOp, Expr, Stmt};
 
+use super::lin_static::LinStaticPool;
+
+mod enum_mem;
+
+pub(in crate::lower) use super::const_decode::decode_const_bytes;
+pub(in crate::lower) use enum_mem::{
+    is_zst_only_tag_enum, load_discriminant, store_discriminant, zst_tag_enum_view_call,
+};
+
 /// Whether a type's JS representation in linear memory is an in-memory byte address (composite)
-/// rather than an immediate JS scalar (number / BigInt / boolean).
-pub(super) fn is_linear_aggregate(types: &TypeTable, byte_set: &ByteSet, ty: TypeId) -> bool {
+/// rather than an immediate JS scalar (number / BigInt / boolean / fieldless tag string).
+pub(in crate::lower) fn is_linear_aggregate(
+    types: &TypeTable,
+    byte_set: &ByteSet,
+    ty: TypeId,
+) -> bool {
     if !byte_set.contains(ty) {
         return false;
     }
@@ -17,7 +30,11 @@ pub(super) fn is_linear_aggregate(types: &TypeTable, byte_set: &ByteSet, ty: Typ
     }
     match &info.kind {
         TypeKind::Scalar(_) | TypeKind::Ptr { .. } | TypeKind::Zst => false,
-        TypeKind::Enum { js_repr: crate::ir::types::EnumJsRepr::Number, .. } => false,
+        TypeKind::Enum {
+            js_repr: crate::ir::types::EnumJsRepr::Number
+                | crate::ir::types::EnumJsRepr::Tag { fieldless: true },
+            ..
+        } => false,
         TypeKind::Struct { fields, transparent_field: Some(idx), .. }
         | TypeKind::Union { fields, transparent_field: Some(idx) } => fields
             .get(*idx)
@@ -27,7 +44,7 @@ pub(super) fn is_linear_aggregate(types: &TypeTable, byte_set: &ByteSet, ty: Typ
 }
 
 /// Adds a constant byte offset to a linear address expression, folding nested constant adds.
-pub(super) fn addr_offset(base: Expr, offset: u32) -> Expr {
+pub(in crate::lower) fn addr_offset(base: Expr, offset: u32) -> Expr {
     if offset == 0 {
         return base;
     }
@@ -44,17 +61,25 @@ pub(super) fn addr_offset(base: Expr, offset: u32) -> Expr {
     jsast::binary(BinOp::Add, base, jsast::num(f64::from(offset)))
 }
 
-/// Reads a value of `ty` from linear memory at `addr`.
-///
-/// - Scalars are loaded via `__rt.U8` / `__rt.DV.get*(addr, true)`.
-/// - Pointers are loaded as `u32`: returned directly if the pointee is byte-backed, or decoded
-///   through `__rt.from_handle(...)` if the pointee stays in the Object model.
-/// - Byte-backed aggregates evaluate to their linear address `addr` itself.
-pub(super) fn load_linear(
+/// Reads a value of `ty` from linear memory at `addr` (without hoisting string tables).
+#[cfg(test)]
+pub(in crate::lower) fn load_linear(
     types: &TypeTable,
     byte_set: &ByteSet,
     ty: TypeId,
     addr: Expr,
+) -> Expr {
+    load_linear_pooled(types, byte_set, ty, addr, None)
+}
+
+/// Reads a value of `ty` from linear memory at `addr`, optionally hoisting variant-name arrays
+/// into `pool`.
+pub(in crate::lower) fn load_linear_pooled(
+    types: &TypeTable,
+    byte_set: &ByteSet,
+    ty: TypeId,
+    addr: Expr,
+    mut pool: Option<&mut LinStaticPool>,
 ) -> Expr {
     let Some(info) = types.get(ty) else { return jsast::undefined() };
     if info.is_zst {
@@ -100,23 +125,27 @@ pub(super) fn load_linear(
                 jsast::rt_call("from_handle", vec![raw])
             }
         }
-        // Transparent wrappers over a scalar/pointer load their inner field directly.
         TypeKind::Struct { fields, transparent_field: Some(idx), .. }
         | TypeKind::Union { fields, transparent_field: Some(idx) } => {
             if let Some(f) = fields.get(*idx) {
-                load_linear(types, byte_set, f.ty, addr_offset(addr, f.offset))
+                load_linear_pooled(types, byte_set, f.ty, addr_offset(addr, f.offset), pool)
             } else {
                 jsast::undefined()
             }
         }
-        // Object-model composites read back out of a linear scratch slot (e.g. `transmute` into
-        // a non-`ByteSet` `[u8; N]`, struct, tuple, or enum) must reconstruct their JS shape
-        // rather than returning a raw linear byte address.
         TypeKind::Array { elem, len } if !byte_set.contains(ty) => {
             let stride = types.get(*elem).map_or(0, |i| i.size);
             let a = jsast::id("$a");
             let elems = (0..*len)
-                .map(|i| load_linear(types, byte_set, *elem, addr_offset(a.clone(), (i as u32) * stride)))
+                .map(|i| {
+                    load_linear_pooled(
+                        types,
+                        byte_set,
+                        *elem,
+                        addr_offset(a.clone(), (i as u32) * stride),
+                        pool.as_deref_mut(),
+                    )
+                })
                 .collect();
             jsast::call(jsast::arrow(vec!["$a".to_owned()], jsast::array(elems)), vec![addr])
         }
@@ -124,7 +153,18 @@ pub(super) fn load_linear(
             let a = jsast::id("$a");
             let entries = fields
                 .iter()
-                .map(|f| (f.name.clone(), load_linear(types, byte_set, f.ty, addr_offset(a.clone(), f.offset))))
+                .map(|f| {
+                    (
+                        f.name.clone(),
+                        load_linear_pooled(
+                            types,
+                            byte_set,
+                            f.ty,
+                            addr_offset(a.clone(), f.offset),
+                            pool.as_deref_mut(),
+                        ),
+                    )
+                })
                 .collect();
             jsast::call(jsast::arrow(vec!["$a".to_owned()], jsast::object(entries)), vec![addr])
         }
@@ -134,76 +174,50 @@ pub(super) fn load_linear(
             let a = jsast::id("$a");
             let elems = fields
                 .iter()
-                .map(|f| load_linear(types, byte_set, f.ty, addr_offset(a.clone(), f.offset)))
+                .map(|f| {
+                    load_linear_pooled(
+                        types,
+                        byte_set,
+                        f.ty,
+                        addr_offset(a.clone(), f.offset),
+                        pool.as_deref_mut(),
+                    )
+                })
                 .collect();
             jsast::call(jsast::arrow(vec!["$a".to_owned()], jsast::array(elems)), vec![addr])
         }
         TypeKind::Enum { js_repr: crate::ir::types::EnumJsRepr::Tag { fieldless }, variants, .. }
             if !byte_set.contains(ty) =>
         {
-            load_object_enum(types, byte_set, info, *fieldless, variants, addr)
+            enum_mem::load_object_enum(types, byte_set, info, *fieldless, variants, addr, pool)
         }
         _ => addr,
     }
 }
 
-fn load_object_enum(
-    types: &TypeTable,
-    byte_set: &ByteSet,
-    info: &TypeInfo,
-    fieldless: bool,
-    variants: &[crate::ir::types::VariantLayout],
-    addr: Expr,
-) -> Expr {
-    let a = jsast::id("$a");
-    let build_variant = |v: &crate::ir::types::VariantLayout| -> Expr {
-        if fieldless {
-            return jsast::string(v.name.clone());
-        }
-        let mut entries = Vec::with_capacity(1 + v.fields.len());
-        entries.push(("TAG".to_owned(), jsast::string(v.name.clone())));
-        for f in &v.fields {
-            entries.push((f.name.clone(), load_linear(types, byte_set, f.ty, addr_offset(a.clone(), f.offset))));
-        }
-        jsast::object(entries)
-    };
-    let discr = load_discriminant(info, a.clone());
-    let discr_for = |idx: usize| -> Expr {
-        if let TypeKind::Enum {
-            byte_layout: EnumByteLayout::Direct { tag_size, discriminants, .. },
-            ..
-        } = &info.kind
-        {
-            let val = discriminants
-                .iter()
-                .find(|(v, _)| *v == idx as u32)
-                .map(|(_, d)| *d)
-                .unwrap_or(idx as u128);
-            let fits_u32 = discriminants.iter().all(|(_, d)| *d <= u128::from(u32::MAX));
-            if *tag_size > 4 && !fits_u32 {
-                return jsast::bigint(val);
-            }
-            return jsast::num((val as u32) as f64);
-        }
-        jsast::num(idx as f64)
-    };
-    let mut expr = variants.first().map(build_variant).unwrap_or_else(jsast::undefined);
-    for (idx, v) in variants.iter().enumerate().skip(1) {
-        let cond = jsast::binary(BinOp::StrictEq, discr.clone(), discr_for(idx));
-        expr = jsast::cond(cond, build_variant(v), expr);
-    }
-    jsast::call(jsast::arrow(vec!["$a".to_owned()], expr), vec![addr])
-}
-
-/// Stores `value` of type `ty` into linear memory at `addr`.
-pub(super) fn store_linear(
+/// Stores `value` of type `ty` into linear memory at `addr` (without hoisting string tables).
+#[cfg(test)]
+pub(in crate::lower) fn store_linear(
     types: &TypeTable,
     byte_set: &ByteSet,
     ty: TypeId,
     addr: Expr,
     value: Expr,
 ) -> Vec<Stmt> {
-    store_linear_inner(types, byte_set, ty, addr, value, 0)
+    store_linear_inner(types, byte_set, ty, addr, value, 0, None)
+}
+
+/// Stores `value` of type `ty` into linear memory at `addr`, optionally hoisting variant-name
+/// arrays into `pool`.
+pub(in crate::lower) fn store_linear_pooled(
+    types: &TypeTable,
+    byte_set: &ByteSet,
+    ty: TypeId,
+    addr: Expr,
+    value: Expr,
+    pool: Option<&mut LinStaticPool>,
+) -> Vec<Stmt> {
+    store_linear_inner(types, byte_set, ty, addr, value, 0, pool)
 }
 
 fn store_linear_inner(
@@ -213,6 +227,7 @@ fn store_linear_inner(
     addr: Expr,
     value: Expr,
     depth: usize,
+    mut pool: Option<&mut LinStaticPool>,
 ) -> Vec<Stmt> {
     let Some(info) = types.get(ty) else { return Vec::new() };
     if info.is_zst || info.size == 0 || matches!(value, Expr::Undefined) {
@@ -253,7 +268,15 @@ fn store_linear_inner(
         TypeKind::Struct { fields, transparent_field: Some(idx), .. }
         | TypeKind::Union { fields, transparent_field: Some(idx) } => {
             if let Some(f) = fields.get(*idx) {
-                store_linear_inner(types, byte_set, f.ty, addr_offset(addr, f.offset), value, depth)
+                store_linear_inner(
+                    types,
+                    byte_set,
+                    f.ty,
+                    addr_offset(addr, f.offset),
+                    value,
+                    depth,
+                    pool,
+                )
             } else {
                 Vec::new()
             }
@@ -272,7 +295,15 @@ fn store_linear_inner(
                 jsast::binary(BinOp::Mul, jsast::id(&i_name), jsast::num(stride as f64)),
             );
             let elem_val = jsast::index(jsast::id(&v_name), jsast::id(&i_name));
-            let mut body = store_linear_inner(types, byte_set, *elem, elem_addr, elem_val, depth + 1);
+            let mut body = store_linear_inner(
+                types,
+                byte_set,
+                *elem,
+                elem_addr,
+                elem_val,
+                depth + 1,
+                pool,
+            );
             body.push(jsast::assign_stmt(
                 jsast::id(&i_name),
                 jsast::binary(BinOp::Add, jsast::id(&i_name), jsast::num(1)),
@@ -302,6 +333,7 @@ fn store_linear_inner(
                     addr_offset(jsast::id(&a_name), f.offset),
                     jsast::member(jsast::id(&v_name), f.name.clone()),
                     depth + 1,
+                    pool.as_deref_mut(),
                 ));
             }
             vec![Stmt::Block(stmts)]
@@ -323,6 +355,7 @@ fn store_linear_inner(
                     addr_offset(jsast::id(&a_name), f.offset),
                     jsast::index(jsast::id(&v_name), jsast::num(i as f64)),
                     depth + 1,
+                    pool.as_deref_mut(),
                 ));
             }
             vec![Stmt::Block(stmts)]
@@ -330,6 +363,11 @@ fn store_linear_inner(
         TypeKind::Enum { js_repr: crate::ir::types::EnumJsRepr::Tag { fieldless }, variants, .. }
             if !byte_set.contains(ty) =>
         {
+            if let Some(fast) =
+                enum_mem::try_store_simple_fieldless_enum(info, &addr, &value, pool.as_deref_mut())
+            {
+                return fast;
+            }
             let a_name = format!("$a{depth}");
             let v_name = format!("$v{depth}");
             let tag_expr = if *fieldless {
@@ -351,6 +389,7 @@ fn store_linear_inner(
                         addr_offset(jsast::id(&a_name), f.offset),
                         jsast::member(jsast::id(&v_name), f.name.clone()),
                         depth + 1,
+                        pool.as_deref_mut(),
                     ));
                 }
                 if let Some(tag_stmt) = store_discriminant(info, jsast::id(&a_name), idx as u32) {
@@ -363,18 +402,15 @@ fn store_linear_inner(
             }
             vec![Stmt::Block(stmts)]
         }
-        _ => {
-            // Composite value is a linear address: copy its bytes into `addr`.
-            vec![jsast::expr_stmt(jsast::rt_call(
-                "lin_copy",
-                vec![addr, value, jsast::num(info.size as f64)],
-            ))]
-        }
+        _ => vec![jsast::expr_stmt(jsast::rt_call(
+            "lin_copy",
+            vec![addr, value, jsast::num(info.size as f64)],
+        ))],
     }
 }
 
 /// Loads a scalar from linear memory at `addr`.
-pub(super) fn load_scalar(scalar: ScalarKind, addr: Expr) -> Expr {
+pub(in crate::lower) fn load_scalar(scalar: ScalarKind, addr: Expr) -> Expr {
     match scalar {
         ScalarKind::Bool => jsast::binary(
             BinOp::StrictNe,
@@ -394,7 +430,6 @@ pub(super) fn load_scalar(scalar: ScalarKind, addr: Expr) -> Expr {
         ScalarKind::Int { bits: 64, signed: false } => dv_get("getBigUint64", addr),
         ScalarKind::Int { bits: 64, signed: true } => dv_get("getBigInt64", addr),
         ScalarKind::Int { bits: 128, signed } => {
-            // Little-endian 128-bit: lo | (hi << 64n).
             let lo = dv_get("getBigUint64", addr.clone());
             let hi = dv_get(
                 if signed { "getBigInt64" } else { "getBigUint64" },
@@ -411,7 +446,7 @@ pub(super) fn load_scalar(scalar: ScalarKind, addr: Expr) -> Expr {
 }
 
 /// Stores a scalar into linear memory at `addr`.
-pub(super) fn store_scalar(scalar: ScalarKind, addr: Expr, value: Expr) -> Stmt {
+pub(in crate::lower) fn store_scalar(scalar: ScalarKind, addr: Expr, value: Expr) -> Stmt {
     match scalar {
         ScalarKind::Bool => jsast::assign_stmt(
             jsast::index(rt_member("U8"), addr),
@@ -444,114 +479,7 @@ pub(super) fn store_scalar(scalar: ScalarKind, addr: Expr, value: Expr) -> Stmt 
     }
 }
 
-/// Reads an enum discriminant from linear memory at `addr`.
-pub(super) fn load_discriminant(info: &TypeInfo, addr: Expr) -> Expr {
-    let (TypeKind::Enum { byte_layout, .. } | TypeKind::Coroutine { byte_layout, .. }) = &info.kind
-    else {
-        return jsast::num(0);
-    };
-    match byte_layout {
-        EnumByteLayout::Empty => jsast::num(0),
-        EnumByteLayout::Single { variant } => jsast::num(*variant as f64),
-        EnumByteLayout::Direct { tag_offset, tag_size, tag_signed, discriminants } => {
-            let tag_addr = addr_offset(addr, *tag_offset);
-            let raw = load_scalar(
-                ScalarKind::Int { bits: u16::from(*tag_size) * 8, signed: *tag_signed },
-                tag_addr,
-            );
-            if *tag_size > 4 && discriminants.iter().all(|(_, d)| *d <= u128::from(u32::MAX)) {
-                jsast::call(jsast::id("Number"), vec![raw])
-            } else {
-                raw
-            }
-        }
-        EnumByteLayout::Niche {
-            tag_offset,
-            tag_size,
-            untagged_variant,
-            niche_start,
-            niche_end,
-            niche_value_start,
-        } => {
-            let tag_addr = addr_offset(addr, *tag_offset);
-            let raw = load_scalar(
-                ScalarKind::Int { bits: u16::from(*tag_size) * 8, signed: false },
-                tag_addr,
-            );
-            if *niche_start == *niche_end {
-                let cmp = jsast::binary(
-                    BinOp::StrictEq,
-                    raw,
-                    int_lit(u16::from(*tag_size) * 8, *niche_value_start),
-                );
-                jsast::cond(cmp, jsast::num(*niche_start as f64), jsast::num(*untagged_variant as f64))
-            } else {
-                // Multi-niche: `(raw - niche_value_start) <= (niche_end - niche_start)`
-                let count = (*niche_end - *niche_start) as f64;
-                let rel = jsast::binary(
-                    BinOp::Sub,
-                    raw,
-                    int_lit(u16::from(*tag_size) * 8, *niche_value_start),
-                );
-                let in_range = jsast::binary(
-                    BinOp::BitAnd,
-                    jsast::binary(BinOp::Ge, rel.clone(), jsast::num(0)),
-                    jsast::binary(BinOp::Le, rel.clone(), jsast::num(count)),
-                );
-                jsast::cond(
-                    in_range,
-                    jsast::binary(BinOp::Add, rel, jsast::num(*niche_start as f64)),
-                    jsast::num(*untagged_variant as f64),
-                )
-            }
-        }
-    }
-}
-
-/// Writes an enum variant's tag into linear memory at `addr`.
-pub(super) fn store_discriminant(info: &TypeInfo, addr: Expr, variant: u32) -> Option<Stmt> {
-    let (TypeKind::Enum { byte_layout, .. } | TypeKind::Coroutine { byte_layout, .. }) = &info.kind
-    else {
-        return None;
-    };
-    match byte_layout {
-        EnumByteLayout::Empty | EnumByteLayout::Single { .. } => None,
-        EnumByteLayout::Direct { tag_offset, tag_size, tag_signed, discriminants } => {
-            let discr = discriminants
-                .iter()
-                .find(|(v, _)| *v == variant)
-                .map(|(_, d)| *d)
-                .unwrap_or(u128::from(variant));
-            let tag_addr = addr_offset(addr, *tag_offset);
-            Some(store_scalar(
-                ScalarKind::Int { bits: u16::from(*tag_size) * 8, signed: *tag_signed },
-                tag_addr,
-                int_lit(u16::from(*tag_size) * 8, discr),
-            ))
-        }
-        EnumByteLayout::Niche {
-            tag_offset,
-            tag_size,
-            untagged_variant,
-            niche_start,
-            niche_value_start,
-            ..
-        } => {
-            if variant == *untagged_variant {
-                return None;
-            }
-            let val = niche_value_start.wrapping_add(u128::from(variant - *niche_start));
-            let tag_addr = addr_offset(addr, *tag_offset);
-            Some(store_scalar(
-                ScalarKind::Int { bits: u16::from(*tag_size) * 8, signed: false },
-                tag_addr,
-                int_lit(u16::from(*tag_size) * 8, val),
-            ))
-        }
-    }
-}
-
-pub(super) fn int_lit(bits: u16, value: u128) -> Expr {
+pub(in crate::lower) fn int_lit(bits: u16, value: u128) -> Expr {
     if bits > 32 {
         jsast::bigint(value)
     } else {
@@ -559,7 +487,7 @@ pub(super) fn int_lit(bits: u16, value: u128) -> Expr {
     }
 }
 
-fn rt_member(name: &str) -> Expr {
+pub(super) fn rt_member(name: &str) -> Expr {
     jsast::member(jsast::id("__rt"), name)
 }
 
@@ -631,5 +559,3 @@ fn slice_load_args(
     }
     vec![addr, jsast::string("u8")]
 }
-
-pub(super) use super::const_decode::decode_const_bytes;

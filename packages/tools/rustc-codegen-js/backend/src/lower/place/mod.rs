@@ -1,32 +1,44 @@
 //! Place resolution, read/write, address-of, and discriminant set for the link-time hybrid lowerer.
 
 use crate::ir::body::*;
-use crate::ir::types::{EnumJsRepr, ScalarKind};
+use crate::ir::types::ScalarKind;
 use crate::ir::{TypeId, TypeKind};
 use crate::jsast::{self, BinOp, Expr, Stmt};
 
 use super::LowerCx;
-use super::mem::{addr_offset, is_linear_aggregate, load_linear, store_discriminant, store_linear};
+use super::mem::{addr_offset, is_linear_aggregate};
 use super::operand::{
     elem_type, field_js_access, field_name_opt, field_offset, is_raw_ptr, is_transparent,
     peel_scalar_kind, ptr_pointee, scalar_slot_kind,
 };
 
+mod dual;
+
+pub(in crate::lower) use dual::{
+    dual_enum_read, dual_slot_read, lin_slot_kind, lower_set_discriminant,
+};
+use dual::{
+    dual_ptr_read, dual_read, dual_scalar_read, dual_slot_write, dual_write, lin_ref_slot,
+};
+
 /// A resolved place in either linear memory or the JS Object model.
-pub(super) enum ResolvedPlace {
+pub(in crate::lower) enum ResolvedPlace {
     /// Byte address in linear `ArrayBuffer` memory.
     Linear { addr: Expr, ty: TypeId },
     /// Scalar pointer that may hold either a linear address (`number`) or a JS `{ buf, off }` slot.
     DualScalarPtr { ptr: Expr, scalar: ScalarKind, ty: TypeId },
     /// Thin pointer-to-pointer (`&&T`, `&mut *const T`) that may be a linear address or JS slot.
     DualPtr { ptr: Expr, ty: TypeId },
+    /// Pointer to a non-`ByteSet` fieldless or all-ZST-field tagged enum that may be a linear
+    /// address (`number`) or a JS `{ buf, off }` slot.
+    DualEnumPtr { ptr: Expr, ty: TypeId },
     /// Raw pointer to a non-ByteSet aggregate (`*mut T`) that may be a linear address or JS slot.
     DualSlotPtr { ptr: Expr, ty: TypeId },
     /// Assignable JS expression (`x`, `x[0]`, `obj.field`, `p.buf[p.off]`).
     JsVar { expr: Expr, ty: TypeId },
 }
 
-pub(super) fn resolve_place(
+pub(in crate::lower) fn resolve_place(
     cx: &LowerCx<'_>,
     place: &IrPlace,
 ) -> (Vec<Stmt>, ResolvedPlace, bool) {
@@ -50,13 +62,12 @@ pub(super) fn resolve_place(
         match elem {
             IrPlaceElem::Deref => {
                 let (ptr_expr, ptr_ty) = match current {
-                    ResolvedPlace::Linear { addr, ty } => {
-                        (load_linear(cx.types, cx.byte_set, ty, addr), ty)
-                    }
+                    ResolvedPlace::Linear { addr, ty } => (cx.load_linear(ty, addr), ty),
                     ResolvedPlace::DualScalarPtr { ptr, scalar, ty } => {
                         (dual_scalar_read(ptr, scalar), ty)
                     }
                     ResolvedPlace::DualPtr { ptr, ty } => (dual_ptr_read(cx, ptr, ty), ty),
+                    ResolvedPlace::DualEnumPtr { ptr, ty } => (dual_enum_read(cx, ptr, ty), ty),
                     ResolvedPlace::DualSlotPtr { ptr, ty } => (dual_slot_read(ptr), ty),
                     ResolvedPlace::JsVar { expr, ty } => (expr, ty),
                 };
@@ -83,8 +94,7 @@ pub(super) fn resolve_place(
                 } else if let Some(scalar) = peel_scalar_kind(cx.types, pointee) {
                     let (bind, tmp) = cx.temp(ptr_expr);
                     pre.push(bind);
-                    current =
-                        ResolvedPlace::DualScalarPtr { ptr: tmp, scalar, ty: pointee };
+                    current = ResolvedPlace::DualScalarPtr { ptr: tmp, scalar, ty: pointee };
                 } else if let Some(inner_p) = ptr_pointee(cx.types, pointee)
                     && (cx.type_size(pointee) == 4
                         || (cx.type_size(pointee) == 8
@@ -98,6 +108,10 @@ pub(super) fn resolve_place(
                 {
                     current = ResolvedPlace::JsVar { expr: ptr_expr, ty: pointee };
                     is_direct_ref = true;
+                } else if super::mem::is_zst_only_tag_enum(cx.types, pointee) {
+                    let (bind, tmp) = cx.temp(ptr_expr);
+                    pre.push(bind);
+                    current = ResolvedPlace::DualEnumPtr { ptr: tmp, ty: pointee };
                 } else {
                     let (bind, tmp) = cx.temp(ptr_expr);
                     pre.push(bind);
@@ -112,6 +126,7 @@ pub(super) fn resolve_place(
                 ResolvedPlace::Linear { ty: t, .. }
                 | ResolvedPlace::DualScalarPtr { ty: t, .. }
                 | ResolvedPlace::DualPtr { ty: t, .. }
+                | ResolvedPlace::DualEnumPtr { ty: t, .. }
                 | ResolvedPlace::DualSlotPtr { ty: t, .. }
                 | ResolvedPlace::JsVar { ty: t, .. } => {
                     *t = *ty;
@@ -183,6 +198,9 @@ pub(super) fn resolve_place(
                     ResolvedPlace::DualPtr { ptr, .. } => {
                         ResolvedPlace::DualPtr { ptr, ty: *field_ty }
                     }
+                    ResolvedPlace::DualEnumPtr { ptr, .. } => {
+                        ResolvedPlace::DualEnumPtr { ptr, ty: *field_ty }
+                    }
                     ResolvedPlace::DualSlotPtr { ptr, ty } => {
                         if is_transparent(cx.types, ty) {
                             ResolvedPlace::DualSlotPtr { ptr, ty: *field_ty }
@@ -213,10 +231,8 @@ pub(super) fn resolve_place(
             }
             IrPlaceElem::Index { local } => {
                 is_direct_ref = false;
-                let (idx_pre, idx_expr) = read_place(
-                    cx,
-                    &IrPlace { local: *local, projections: Vec::new() },
-                );
+                let (idx_pre, idx_expr) =
+                    read_place(cx, &IrPlace { local: *local, projections: Vec::new() });
                 pre.extend(idx_pre);
                 current = match current {
                     ResolvedPlace::Linear { addr, ty } => {
@@ -226,9 +242,13 @@ pub(super) fn resolve_place(
                         ResolvedPlace::DualScalarPtr { ptr, scalar, ty }
                     }
                     ResolvedPlace::DualPtr { ptr, ty } => ResolvedPlace::DualPtr { ptr, ty },
+                    ResolvedPlace::DualEnumPtr { ptr, ty } => {
+                        ResolvedPlace::DualEnumPtr { ptr, ty }
+                    }
                     ResolvedPlace::DualSlotPtr { ptr, ty } => {
                         let elem_ty = elem_type(cx.types, ty).unwrap_or(ty);
-                        let indexed = index_js_seq(cx, &mut pre, dual_slot_read(ptr), ty, idx_expr, false);
+                        let indexed =
+                            index_js_seq(cx, &mut pre, dual_slot_read(ptr), ty, idx_expr, false);
                         ResolvedPlace::JsVar { expr: indexed, ty: elem_ty }
                     }
                     ResolvedPlace::JsVar { expr, ty } => {
@@ -245,12 +265,22 @@ pub(super) fn resolve_place(
                     ResolvedPlace::Linear { addr, ty } => {
                         let idx =
                             if *from_end { min_length.saturating_sub(*offset) } else { *offset };
-                        index_linear_seq(cx, &mut pre, addr, ty, jsast::num(idx as f64), Some(idx as u32))
+                        index_linear_seq(
+                            cx,
+                            &mut pre,
+                            addr,
+                            ty,
+                            jsast::num(idx as f64),
+                            Some(idx as u32),
+                        )
                     }
                     ResolvedPlace::DualScalarPtr { ptr, scalar, ty } => {
                         ResolvedPlace::DualScalarPtr { ptr, scalar, ty }
                     }
                     ResolvedPlace::DualPtr { ptr, ty } => ResolvedPlace::DualPtr { ptr, ty },
+                    ResolvedPlace::DualEnumPtr { ptr, ty } => {
+                        ResolvedPlace::DualEnumPtr { ptr, ty }
+                    }
                     ResolvedPlace::DualSlotPtr { ptr, ty } => {
                         let elem_ty = elem_type(cx.types, ty).unwrap_or(ty);
                         let indexed = index_js_seq(
@@ -309,6 +339,9 @@ pub(super) fn resolve_place(
                         ResolvedPlace::DualScalarPtr { ptr, scalar, ty }
                     }
                     ResolvedPlace::DualPtr { ptr, ty } => ResolvedPlace::DualPtr { ptr, ty },
+                    ResolvedPlace::DualEnumPtr { ptr, ty } => {
+                        ResolvedPlace::DualEnumPtr { ptr, ty }
+                    }
                     ResolvedPlace::DualSlotPtr { ptr, ty } => {
                         ResolvedPlace::DualSlotPtr { ptr, ty }
                     }
@@ -416,22 +449,20 @@ fn index_js_seq(
     } else if from_end {
         let (bind, tmp) = cx.temp(expr);
         pre.push(bind);
-        jsast::index(
-            tmp.clone(),
-            jsast::binary(BinOp::Sub, jsast::member(tmp, "length"), offset),
-        )
+        jsast::index(tmp.clone(), jsast::binary(BinOp::Sub, jsast::member(tmp, "length"), offset))
     } else {
         jsast::index(expr, offset)
     }
 }
 
-pub(super) fn read_place(cx: &LowerCx<'_>, place: &IrPlace) -> (Vec<Stmt>, Expr) {
+pub(in crate::lower) fn read_place(cx: &LowerCx<'_>, place: &IrPlace) -> (Vec<Stmt>, Expr) {
     let (pre, resolved, _) = resolve_place(cx, place);
     let has_deref = place.projections.iter().any(|p| matches!(p, IrPlaceElem::Deref));
     let val = match resolved {
-        ResolvedPlace::Linear { addr, ty } => load_linear(cx.types, cx.byte_set, ty, addr),
+        ResolvedPlace::Linear { addr, ty } => cx.load_linear(ty, addr),
         ResolvedPlace::DualScalarPtr { ptr, scalar, .. } => dual_scalar_read(ptr, scalar),
         ResolvedPlace::DualPtr { ptr, ty } => dual_ptr_read(cx, ptr, ty),
+        ResolvedPlace::DualEnumPtr { ptr, ty } => dual_enum_read(cx, ptr, ty),
         ResolvedPlace::DualSlotPtr { ptr, ty } => {
             if cx.is_zst(ty) {
                 jsast::undefined()
@@ -457,27 +488,18 @@ pub(super) fn read_place(cx: &LowerCx<'_>, place: &IrPlace) -> (Vec<Stmt>, Expr)
     (pre, val)
 }
 
-fn dual_write(ptr: Expr, value: Expr, lin: Vec<Stmt>) -> Stmt {
-    let is_num = jsast::method_call(jsast::id("Number"), "isInteger", vec![ptr.clone()]);
-    let slot = jsast::assign_stmt(
-        jsast::index(jsast::member(ptr.clone(), "buf"), jsast::member(ptr, "off")),
-        value,
-    );
-    jsast::if_else(is_num, lin, vec![slot])
-}
-
-pub(super) fn write_place(cx: &LowerCx<'_>, place: &IrPlace, value: Expr) -> Vec<Stmt> {
+pub(in crate::lower) fn write_place(cx: &LowerCx<'_>, place: &IrPlace, value: Expr) -> Vec<Stmt> {
     let (mut out, resolved, is_direct_ref) = resolve_place(cx, place);
     match resolved {
         ResolvedPlace::Linear { addr, ty } => {
-            out.extend(store_linear(cx.types, cx.byte_set, ty, addr, value));
+            out.extend(cx.store_linear(ty, addr, value));
         }
         ResolvedPlace::DualScalarPtr { ptr, scalar, .. } => {
             let lin = vec![super::mem::store_scalar(scalar, ptr.clone(), value.clone())];
             out.push(dual_write(ptr, value, lin));
         }
-        ResolvedPlace::DualPtr { ptr, ty } => {
-            let lin = store_linear(cx.types, cx.byte_set, ty, ptr.clone(), value.clone());
+        ResolvedPlace::DualPtr { ptr, ty } | ResolvedPlace::DualEnumPtr { ptr, ty } => {
+            let lin = cx.store_linear(ty, ptr.clone(), value.clone());
             out.push(dual_write(ptr, value, lin));
         }
         ResolvedPlace::DualSlotPtr { ptr, ty } if !cx.is_zst(ty) => {
@@ -485,7 +507,7 @@ pub(super) fn write_place(cx: &LowerCx<'_>, place: &IrPlace, value: Expr) -> Vec
                 "lin_obj_set",
                 vec![ptr.clone(), value.clone()],
             ))];
-            out.push(dual_write(ptr, value, lin));
+            out.push(dual_slot_write(ptr, value, lin));
         }
         ResolvedPlace::DualSlotPtr { .. } => {}
         ResolvedPlace::JsVar { expr, ty } if !cx.is_zst(ty) => {
@@ -500,37 +522,11 @@ pub(super) fn write_place(cx: &LowerCx<'_>, place: &IrPlace, value: Expr) -> Vec
     out
 }
 
-pub(super) fn lin_slot_kind(cx: &LowerCx<'_>, ty: TypeId) -> Option<&'static str> {
-    let ty = super::cast::peel_transparent(cx.types, ty);
-    if let Some(kind) = scalar_slot_kind(cx.types, ty) {
-        return Some(kind);
-    }
-    let info = cx.types.get(ty)?;
-    if matches!(info.kind, TypeKind::Scalar(ScalarKind::FnPtr)) {
-        return Some("handle");
-    }
-    if let TypeKind::Ptr { pointee, is_raw, .. } = info.kind {
-        if info.size == 8
-            && !is_raw
-            && matches!(cx.types.get(pointee).map(|p| &p.kind), Some(TypeKind::Str))
-        {
-            return Some("str");
-        }
-        if info.size == 4 {
-            return Some(if cx.byte_set.contains(pointee) { "u32" } else { "handle" });
-        }
-    }
-    None
-}
-
-fn lin_ref_slot(cx: &LowerCx<'_>, addr: Expr, ty: TypeId) -> Expr {
-    match lin_slot_kind(cx, ty) {
-        Some(kind) => jsast::rt_call("lin_slot", vec![addr, jsast::string(kind)]),
-        None => addr,
-    }
-}
-
-pub(super) fn addr_of_place(cx: &LowerCx<'_>, place: &IrPlace, is_raw: bool) -> (Vec<Stmt>, Expr) {
+pub(in crate::lower) fn addr_of_place(
+    cx: &LowerCx<'_>,
+    place: &IrPlace,
+    is_raw: bool,
+) -> (Vec<Stmt>, Expr) {
     let (pre, resolved, _) = resolve_place(cx, place);
     let ptr = match resolved {
         ResolvedPlace::Linear { addr, ty }
@@ -542,6 +538,18 @@ pub(super) fn addr_of_place(cx: &LowerCx<'_>, place: &IrPlace, is_raw: bool) -> 
                 lin_ref_slot(cx, addr, ty)
             } else {
                 addr
+            }
+        }
+        ResolvedPlace::DualEnumPtr { ptr, ty } => {
+            if !is_raw {
+                if cx.types.get(ty).is_some_and(|i| i.is_indirect_js) {
+                    let lin = cx.zst_tag_enum_view(ty, ptr.clone()).unwrap_or_else(|| ptr.clone());
+                    dual_read(ptr, lin)
+                } else {
+                    cx.zst_tag_enum_view(ty, ptr.clone()).unwrap_or(ptr)
+                }
+            } else {
+                ptr
             }
         }
         ResolvedPlace::DualSlotPtr { ptr, ty } => {
@@ -562,9 +570,7 @@ pub(super) fn addr_of_place(cx: &LowerCx<'_>, place: &IrPlace, is_raw: bool) -> 
                 expr
             } else {
                 match expr {
-                    Expr::Index(buf, off) => {
-                        jsast::object_of(vec![("buf", *buf), ("off", *off)])
-                    }
+                    Expr::Index(buf, off) => jsast::object_of(vec![("buf", *buf), ("off", *off)]),
                     Expr::Member(buf, prop) => {
                         jsast::object_of(vec![("buf", *buf), ("off", jsast::string(prop))])
                     }
@@ -574,71 +580,4 @@ pub(super) fn addr_of_place(cx: &LowerCx<'_>, place: &IrPlace, is_raw: bool) -> 
         }
     };
     (pre, ptr)
-}
-
-fn dual_read(ptr: Expr, lin: Expr) -> Expr {
-    let is_num = jsast::method_call(jsast::id("Number"), "isInteger", vec![ptr.clone()]);
-    jsast::cond(is_num, lin, jsast::index(jsast::member(ptr.clone(), "buf"), jsast::member(ptr, "off")))
-}
-
-fn dual_ptr_read(cx: &LowerCx<'_>, ptr: Expr, ty: TypeId) -> Expr {
-    dual_read(ptr.clone(), load_linear(cx.types, cx.byte_set, ty, ptr))
-}
-
-pub(super) fn dual_slot_read(ptr: Expr) -> Expr {
-    dual_read(ptr.clone(), jsast::rt_call("lin_obj_get", vec![ptr]))
-}
-
-fn dual_scalar_read(ptr: Expr, scalar: ScalarKind) -> Expr {
-    match scalar {
-        ScalarKind::Int { bits: 64, signed: false } => jsast::rt_call("read_u64", vec![ptr]),
-        ScalarKind::Int { bits: 64, signed: true } => jsast::rt_call("read_i64", vec![ptr]),
-        _ => dual_read(ptr.clone(), super::mem::load_scalar(scalar, ptr)),
-    }
-}
-
-pub(super) fn lower_set_discriminant(
-    cx: &LowerCx<'_>,
-    place: &IrPlace,
-    ty: TypeId,
-    variant: u32,
-) -> Vec<Stmt> {
-    let (mut out, resolved, _) = resolve_place(cx, place);
-    let Some(info) = cx.types.get(ty) else { return out };
-    match resolved {
-        ResolvedPlace::Linear { addr, .. } => {
-            if let Some(stmt) = store_discriminant(info, addr, variant) {
-                out.push(stmt);
-            }
-        }
-        ResolvedPlace::DualScalarPtr { .. }
-        | ResolvedPlace::DualPtr { .. }
-        | ResolvedPlace::DualSlotPtr { .. } => {}
-        ResolvedPlace::JsVar { expr, .. } => match &info.kind {
-            TypeKind::Enum { js_repr, variants, .. } => {
-                let tag = match js_repr {
-                    EnumJsRepr::Number => super::operand::enum_number_variant_expr(info, variant),
-                    EnumJsRepr::State => jsast::num(variant as f64),
-                    EnumJsRepr::Tag { .. } => {
-                        let name = variants.get(variant as usize).map_or("", |v| v.name.as_str());
-                        jsast::string(name)
-                    }
-                };
-                match js_repr {
-                    EnumJsRepr::Tag { fieldless: false } | EnumJsRepr::State => {
-                        out.push(jsast::assign_stmt(jsast::member(expr, "TAG"), tag));
-                    }
-                    _ => out.push(jsast::assign_stmt(expr, tag)),
-                }
-            }
-            TypeKind::Coroutine { .. } => {
-                out.push(jsast::assign_stmt(
-                    jsast::member(expr, "TAG"),
-                    jsast::num(variant as f64),
-                ));
-            }
-            _ => {}
-        },
-    }
-    out
 }

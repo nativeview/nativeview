@@ -9,7 +9,7 @@ use crate::jsast::{self, BinOp, Expr, Stmt};
 
 use super::LowerCx;
 use super::lin_static::{LinStaticPool, build_lin_static_call};
-use super::mem::{is_linear_aggregate, load_linear};
+use super::mem::{is_linear_aggregate, load_linear_pooled};
 use super::place::read_place;
 
 pub(super) fn scalar_slot_kind(types: &TypeTable, ty: TypeId) -> Option<&'static str> {
@@ -241,11 +241,11 @@ pub(super) fn lower_const_standalone(
                 return expr;
             }
             let align = types.get(*ty).map_or(4, |i| i.align.max(1));
-            let addr = emit_lin_static(bytes, align, relocs, lin_statics);
+            let addr = emit_lin_static(bytes, align, relocs, lin_statics.as_deref_mut());
             if is_linear_aggregate(types, byte_set, *ty) {
                 addr
             } else {
-                load_linear(types, byte_set, *ty, addr)
+                load_linear_pooled(types, byte_set, *ty, addr, lin_statics)
             }
         }
         IrConst::Unsupported(msg) => {

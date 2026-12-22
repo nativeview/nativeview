@@ -8,7 +8,7 @@ use crate::jsast::{self, BinOp, Expr, Stmt, UnOp};
 use super::LowerCx;
 use super::aggregate::{fill_linear_repeat, lower_aggregate};
 use super::cast::lower_cast;
-use super::mem::{addr_offset, is_linear_aggregate, load_discriminant, store_linear};
+use super::mem::{addr_offset, is_linear_aggregate, load_discriminant};
 use super::operand::{lower_operand, mask_int, ptr_pointee};
 use super::place::{ResolvedPlace, addr_of_place, read_place, resolve_place};
 
@@ -116,6 +116,54 @@ pub(super) fn lower_rvalue(cx: &LowerCx<'_>, rv: &IrRvalue) -> (Vec<Stmt>, Expr)
                         TypeKind::Coroutine { .. } => jsast::member(expr, "TAG"),
                         _ => jsast::num(0),
                     }
+                }
+                ResolvedPlace::DualEnumPtr { ptr, .. } => {
+                    let is_num =
+                        jsast::method_call(jsast::id("Number"), "isInteger", vec![ptr.clone()]);
+                    let lin = load_discriminant(info, ptr.clone());
+                    let slot_expr = jsast::index(
+                        jsast::member(ptr.clone(), "buf"),
+                        jsast::member(ptr, "off"),
+                    );
+                    let js_discr = match &info.kind {
+                        TypeKind::Enum {
+                            js_repr: EnumJsRepr::Tag { fieldless },
+                            byte_layout,
+                            variants,
+                        } => {
+                            let tag_expr = if *fieldless {
+                                slot_expr
+                            } else {
+                                jsast::member(slot_expr, "TAG")
+                            };
+                            let entries: Vec<(String, Expr)> = variants
+                                .iter()
+                                .enumerate()
+                                .map(|(v_idx, v)| {
+                                    let discr = match byte_layout {
+                                        crate::ir::types::EnumByteLayout::Direct {
+                                            discriminants,
+                                            ..
+                                        } => discriminants
+                                            .iter()
+                                            .find(|(i, _)| *i == v_idx as u32)
+                                            .map(|(_, d)| *d)
+                                            .unwrap_or(v_idx as u128),
+                                        _ => v_idx as u128,
+                                    };
+                                    let lit = if discr > u32::MAX as u128 {
+                                        jsast::bigint(discr)
+                                    } else {
+                                        jsast::num(discr as f64)
+                                    };
+                                    (v.name.clone(), lit)
+                                })
+                                .collect();
+                            jsast::index(jsast::object(entries), tag_expr)
+                        }
+                        _ => jsast::num(0),
+                    };
+                    jsast::cond(is_num, lin, js_discr)
                 }
                 ResolvedPlace::DualPtr { .. } => jsast::num(0),
             };
@@ -345,13 +393,7 @@ fn lower_binop(
                 let p = jsast::id("$p");
                 let mut seq = Vec::new();
                 for (f, val) in fields.iter().zip([wrapped, overflow]) {
-                    for s in store_linear(
-                        cx.types,
-                        cx.byte_set,
-                        f.ty,
-                        addr_offset(p.clone(), f.offset),
-                        val,
-                    ) {
+                    for s in cx.store_linear(f.ty, addr_offset(p.clone(), f.offset), val) {
                         if let Stmt::Expr(e) = s {
                             seq.push(e);
                         }

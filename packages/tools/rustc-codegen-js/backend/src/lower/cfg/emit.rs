@@ -9,7 +9,6 @@ use crate::ir::types::ScalarKind;
 use crate::jsast::{self, BinOp, Expr, Stmt};
 
 use super::super::LowerCx;
-use super::super::mem::load_linear;
 use super::{IrFlow, IrScrutinee};
 
 pub(super) fn emit_flow(
@@ -92,12 +91,7 @@ impl IrEmitter<'_, '_> {
                 None
             } else if self.cx.is_linear_local(0) {
                 let ty = self.cx.ir_fn.locals[0].ty;
-                Some(load_linear(
-                    self.cx.types,
-                    self.cx.byte_set,
-                    ty,
-                    jsast::id(self.cx.local_name(0)),
-                ))
+                Some(self.cx.load_linear(ty, jsast::id(self.cx.local_name(0))))
             } else if self.cx.is_js_boxed(0) {
                 Some(jsast::index(jsast::id(self.cx.local_name(0)), jsast::num(0)))
             } else {

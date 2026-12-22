@@ -7,7 +7,7 @@ use crate::jsast::{self, BinOp, Expr, Stmt};
 
 use super::LowerCx;
 use super::cast::{convert_wide_ptr, is_big_int, peel_transparent, wrap_array_to_slot};
-use super::mem::{is_linear_aggregate, load_linear, store_linear};
+use super::mem::is_linear_aggregate;
 use super::operand::{is_raw_ptr, mask_scalar, peel_scalar_kind, ptr_pointee, scalar_slot_kind};
 
 /// Byte-faithful `transmute::<from_ty, to_ty>` when either side is in `ByteSet`.
@@ -92,7 +92,7 @@ pub(super) fn lower_transmute(
     }
     match (from_agg, to_agg) {
         (true, true) => (Vec::new(), val),
-        (true, false) => (Vec::new(), load_linear(cx.types, cx.byte_set, to_ty, val)),
+        (true, false) => (Vec::new(), cx.load_linear(to_ty, val)),
         (false, true) => {
             let size = cx.type_size(to_ty).max(1);
             let align = cx.type_align(to_ty);
@@ -101,7 +101,7 @@ pub(super) fn lower_transmute(
                 vec![jsast::num(size as f64), jsast::num(align as f64)],
             ));
             let mut pre = vec![bind];
-            pre.extend(store_linear(cx.types, cx.byte_set, from_ty, addr.clone(), val));
+            pre.extend(cx.store_linear(from_ty, addr.clone(), val));
             (pre, addr)
         }
         (false, false) => {
@@ -112,8 +112,8 @@ pub(super) fn lower_transmute(
                 vec![jsast::num(size as f64), jsast::num(align as f64)],
             ));
             let mut pre = vec![bind];
-            pre.extend(store_linear(cx.types, cx.byte_set, from_ty, addr.clone(), val));
-            let loaded = load_linear(cx.types, cx.byte_set, to_ty, addr);
+            pre.extend(cx.store_linear(from_ty, addr.clone(), val));
+            let loaded = cx.load_linear(to_ty, addr);
             (pre, loaded)
         }
     }
@@ -197,15 +197,23 @@ fn lower_thin_ptr_transmute(
     {
         return (Vec::new(), jsast::rt_call("from_handle_slot", vec![val, jsast::string(kind)]));
     }
+    let tp_is_zst_enum = super::mem::is_zst_only_tag_enum(cx.types, tp);
+    if !to_is_raw
+        && tp_is_zst_enum
+        && let Some(view) = cx.zst_tag_enum_view(tp, jsast::rt_call("from_handle", vec![val.clone()]))
+    {
+        return (Vec::new(), view);
+    }
     let base = if to_is_raw
-        && matches!(
-            cx.types.get(tp).map(|i| &i.kind),
-            Some(
-                TypeKind::Scalar(_)
-                    | TypeKind::Enum { js_repr: EnumJsRepr::Number, .. }
-                    | TypeKind::Ptr { .. }
-            )
-        )
+        && (tp_is_zst_enum
+            || matches!(
+                cx.types.get(tp).map(|i| &i.kind),
+                Some(
+                    TypeKind::Scalar(_)
+                        | TypeKind::Enum { js_repr: EnumJsRepr::Number, .. }
+                        | TypeKind::Ptr { .. }
+                )
+            ))
     {
         val
     } else {

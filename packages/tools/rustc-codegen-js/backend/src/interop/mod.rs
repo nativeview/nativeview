@@ -5,6 +5,7 @@
 //! * [`lower_extern`]: a call to a `#[js_extern]` interface, whose format is [`descriptor`];
 //! * [`map`]: the host `Map` behind `nativeview-js-host`'s collections.
 
+pub(crate) mod alloc_markers;
 pub(crate) mod block;
 pub(crate) mod descriptor;
 pub(crate) mod lower_block;

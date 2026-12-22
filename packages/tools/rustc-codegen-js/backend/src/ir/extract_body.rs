@@ -418,6 +418,8 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
                     let section_str = section.as_str();
                     if section_str.starts_with("rcgjs.vec.")
                         || section_str.starts_with("rcgjs.str.")
+                        || section_str.starts_with("rcgjs.box.")
+                        || section_str.starts_with("rcgjs.rc.")
                         || section_str.starts_with("rcgjs.map.")
                     {
                         let type_args = generic_args

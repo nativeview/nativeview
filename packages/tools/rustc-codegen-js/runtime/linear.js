@@ -153,6 +153,8 @@
       if (addr !== null && typeof addr === "object") {
         if (addr._linAddr !== undefined) {
           addr = addr._linAddr >>> 0;
+        } else if (addr._enumLinAddr !== undefined) {
+          addr = addr._enumLinAddr >>> 0;
         } else if (addr.buf === boolView) {
           addr = addr.off >>> 0;
         } else if (buf !== null && addr.buf && addr.buf.buffer === buf && addr.buf.BYTES_PER_ELEMENT) {
@@ -191,6 +193,63 @@
         };
       default: return p;
     }
+  };
+
+  const readTagVal = (p, tagKind) => {
+    const rt = globalThis.__rt;
+    if (!tagKind || tagKind === "u8") return rt.U8[p];
+    if (tagKind === "i8") return rt.DV.getInt8(p);
+    const ops = DV_OPS[tagKind];
+    return ops ? rt.DV[ops[0]](p, true) : rt.U8[p];
+  };
+
+  const writeTagVal = (p, tagKind, v) => {
+    const rt = globalThis.__rt;
+    if (!tagKind || tagKind === "u8") { rt.U8[p] = v; return; }
+    if (tagKind === "i8") { rt.DV.setInt8(p, v); return; }
+    const ops = DV_OPS[tagKind];
+    if (ops) rt.DV[ops[1]](p, v, true);
+    else rt.U8[p] = v;
+  };
+
+  const decodeTag = (raw, names, discrs) => {
+    if (!discrs) return names[raw] !== undefined ? names[raw] : names[0];
+    const idx = discrs.indexOf(raw);
+    return idx >= 0 ? names[idx] : names[0];
+  };
+
+  const encodeTag = (name, names, discrs) => {
+    const idx = names.indexOf(name);
+    if (idx < 0) return discrs ? discrs[0] : 0;
+    return discrs ? discrs[idx] : idx;
+  };
+
+  const linTagSlot = (addr, names, tagOff, tagKind, discrs) => {
+    if (typeof addr !== "number") return addr;
+    init();
+    const base = addr >>> 0;
+    const p = (base + (tagOff | 0)) >>> 0;
+    return {
+      buf: {
+        get 0() { return decodeTag(readTagVal(p, tagKind), names, discrs); },
+        set 0(v) { writeTagVal(p, tagKind, encodeTag(v, names, discrs)); },
+      },
+      off: 0,
+      _enumLinAddr: base,
+    };
+  };
+
+  const linZstEnum = (addr, names, tagOff, tagKind, discrs) => {
+    if (typeof addr !== "number") return addr;
+    init();
+    const base = addr >>> 0;
+    const p = (base + (tagOff | 0)) >>> 0;
+    const obj = {
+      get TAG() { return decodeTag(readTagVal(p, tagKind), names, discrs); },
+      set TAG(v) { writeTagVal(p, tagKind, encodeTag(v, names, discrs)); },
+    };
+    Object.defineProperty(obj, "_enumLinAddr", { value: base, enumerable: false });
+    return obj;
   };
 
   const init = () => {
@@ -443,6 +502,7 @@
   const ptrOff = (p) => {
     if (typeof p === "number") return p >>> 0;
     if (p === null || typeof p !== "object") return 0;
+    if (p._enumLinAddr !== undefined) return p._enumLinAddr >>> 0;
     if (buf !== null && p.buf && p.buf.buffer === buf && p.buf.BYTES_PER_ELEMENT) {
       return ((p.off | 0) * p.buf.BYTES_PER_ELEMENT) >>> 0;
     }
@@ -597,6 +657,9 @@
   // into a linear memory address when cast to a byte-backed pointee type.
   const toLinear = (p, align) => {
     if (typeof p === "number") return p >>> 0;
+    if (p !== null && typeof p === "object" && p._enumLinAddr !== undefined) {
+      return p._enumLinAddr >>> 0;
+    }
     if (p === null || typeof p !== "object" || p.buf === undefined) {
       return handleOf(p);
     }
@@ -714,7 +777,8 @@
     lin_realloc: linRealloc, lin_dealloc: linDealloc, lin_is_live: (addr) => live.has(addr >>> 0),
     lin_static: linStatic, _ls: [],
     lin_copy: linCopy, lin_write_bytes: linWriteBytes, lin_compare_bytes: linCompareBytes,
-    lin_eq: linEq, lin_slot: linSlot, lin_slice: linSlice,
+    lin_eq: linEq, lin_slot: linSlot, lin_tag_slot: linTagSlot, lin_zst_enum: linZstEnum,
+    lin_slice: linSlice,
     lin_store_slice: linStoreSlice, lin_load_slice: linLoadSlice, lin_load_str: linLoadStr,
     ptr_off: ptrOff, sp_alloc: spAlloc, sp_restore: spRestore,
     handle_of: handleOf, from_handle: fromHandle, to_linear: toLinear, _on_views: onViews,

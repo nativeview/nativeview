@@ -27,6 +27,12 @@ pub(super) fn lower_marker(
     if let Some(op) = section.strip_prefix("rcgjs.str.") {
         return lower_str_marker(cx, op, args, dest);
     }
+    if let Some(op) = section.strip_prefix("rcgjs.box.") {
+        return lower_box_marker(cx, op, type_args, args, dest);
+    }
+    if let Some(op) = section.strip_prefix("rcgjs.rc.") {
+        return lower_rc_marker(cx, op, args, dest);
+    }
     if let Some(op) = section.strip_prefix("rcgjs.map.") {
         return lower_map_marker(cx, op, type_args, args, dest);
     }
@@ -59,6 +65,59 @@ fn lower_str_marker(
     } else {
         write_place(cx, dest, call)
     }
+}
+
+fn lower_box_marker(
+    cx: &LowerCx<'_>,
+    op: &str,
+    type_args: &[TypeId],
+    args: Vec<Expr>,
+    dest: &IrPlace,
+) -> Vec<Stmt> {
+    if op != "new" {
+        return vec![jsast::expr_stmt(cx.zombie(format!(
+            "unknown `rcgjs.box.{op}` marker in hybrid lowerer"
+        )))];
+    }
+    let elem_ty = type_args.first().copied();
+    let is_zst = elem_ty.is_some_and(|t| cx.is_zst(t));
+    let elem_align = elem_ty.map_or(1, |t| cx.type_align(t).max(1));
+    let val = args.into_iter().next().unwrap_or_else(jsast::undefined);
+    if is_zst {
+        return write_place(cx, dest, jsast::num(elem_align as f64));
+    }
+    if let Some(ty) = elem_ty
+        && cx.byte_set.contains(ty)
+    {
+        let elem_size = cx.type_size(ty).max(1);
+        let (bind, addr) = cx.temp(jsast::rt_call(
+            "lin_alloc",
+            vec![jsast::num(elem_size as f64), jsast::num(elem_align as f64)],
+        ));
+        let mut out = vec![bind];
+        out.extend(cx.store_linear(ty, addr.clone(), val));
+        out.extend(write_place(cx, dest, addr));
+        return out;
+    }
+    write_place(cx, dest, jsast::rt_call("box_new", vec![val]))
+}
+
+fn lower_rc_marker(
+    cx: &LowerCx<'_>,
+    op: &str,
+    args: Vec<Expr>,
+    dest: &IrPlace,
+) -> Vec<Stmt> {
+    let expr = match op {
+        "from_raw" => jsast::rt_call("rc_from_raw", args),
+        "from_raw_dangling" => args.into_iter().next().unwrap_or_else(jsast::undefined),
+        _ => {
+            return vec![jsast::expr_stmt(cx.zombie(format!(
+                "unknown `rcgjs.rc.{op}` marker in hybrid lowerer"
+            )))];
+        }
+    };
+    write_place(cx, dest, expr)
 }
 
 fn lower_map_marker(

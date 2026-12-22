@@ -131,6 +131,7 @@ globalThis.__rt.addr = (p, size) => {
   if (typeof p === "function") return globalThis.__rt.handle_of(p);
   if (typeof p === "string") p = globalThis.__rt.str_bytes(p);
   if (typeof p !== "object") return 0;
+  if (p._enumLinAddr !== undefined) return p._enumLinAddr >>> 0;
   if (p.buf === globalThis.__rt.U8 && typeof p.off === "number") return p.off >>> 0;
   globalThis.__rt._named(p, "addr");
   const key = typeof p.buf === "object" && p.buf !== null ? p.buf : p;
@@ -211,12 +212,18 @@ globalThis.__rt.offset_from = (a, b, size = 1) => {
 // the reference form of the source.
 globalThis.__rt.ptr_eq = (a, b) => {
   if (a === b) return true;
-  if (typeof a === "number" && b !== null && typeof b === "object" && b.buf === globalThis.__rt.U8) {
-    return (a >>> 0) === (b.off >>> 0);
-  }
-  if (typeof b === "number" && a !== null && typeof a === "object" && a.buf === globalThis.__rt.U8) {
-    return (b >>> 0) === (a.off >>> 0);
-  }
+  const u8 = globalThis.__rt.U8;
+  const aLin = typeof a === "number" ? (a >>> 0)
+    : (a !== null && typeof a === "object"
+      ? (a._enumLinAddr !== undefined ? (a._enumLinAddr >>> 0)
+        : (u8 !== undefined && a.buf === u8 ? (a.off >>> 0) : -1))
+      : -1);
+  const bLin = typeof b === "number" ? (b >>> 0)
+    : (b !== null && typeof b === "object"
+      ? (b._enumLinAddr !== undefined ? (b._enumLinAddr >>> 0)
+        : (u8 !== undefined && b.buf === u8 ? (b.off >>> 0) : -1))
+      : -1);
+  if (aLin >= 0 && bLin >= 0) return aLin === bLin;
   if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
   globalThis.__rt._named(a, "ptr_eq");
   globalThis.__rt._named(b, "ptr_eq");

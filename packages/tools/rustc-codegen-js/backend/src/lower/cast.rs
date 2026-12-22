@@ -6,7 +6,7 @@ use crate::ir::{TypeId, TypeKind};
 use crate::jsast::{self, BinOp, Expr, Stmt};
 
 use super::LowerCx;
-use super::mem::{addr_offset, is_linear_aggregate, load_linear, store_linear};
+use super::mem::{addr_offset, is_linear_aggregate};
 use super::operand::{mask_int, ptr_pointee, scalar_slot_kind};
 use super::transmute::lower_transmute;
 
@@ -345,7 +345,7 @@ fn lower_unsize(
         return (Vec::new(), val);
     };
     let raw_ptr = if is_linear_aggregate(cx.types, cx.byte_set, from_ty) {
-        load_linear(cx.types, cx.byte_set, from_ptr_ty, addr_offset(val, from_off))
+        cx.load_linear(from_ptr_ty, addr_offset(val, from_off))
     } else {
         let mut cur = val;
         for (s_ty, idx) in &from_chain {
@@ -364,7 +364,16 @@ fn lower_unsize(
         // existing concrete `{ ptr, meta }` carried by `raw_ptr`.
         raw_ptr
     } else if let Some(vt) = vtable {
-        jsast::object_of(vec![("ptr", raw_ptr), ("meta", jsast::id(vt.as_str()))])
+        let data_ptr = if matches!(cx.types.get(to_p).map(|i| &i.kind), Some(TypeKind::DynTrait))
+            && !cx.byte_set.contains(from_p)
+            && super::operand::is_raw_ptr(cx.types, from_ptr_ty)
+            && cx.types.get(from_p).is_some_and(|i| i.is_indirect_js)
+        {
+            jsast::rt_call("tail_rec", vec![raw_ptr])
+        } else {
+            raw_ptr
+        };
+        jsast::object_of(vec![("ptr", data_ptr), ("meta", jsast::id(vt.as_str()))])
     } else if let Some(TypeKind::Array { elem, len }) = cx.types.get(from_p).map(|i| &i.kind) {
         if *len == 0 || cx.is_zst(*elem) {
             if cx.byte_set.contains(from_p) {
@@ -414,13 +423,7 @@ fn lower_unsize(
             vec![jsast::num(size as f64), jsast::num(align as f64)],
         ));
         let mut pre = vec![bind];
-        pre.extend(store_linear(
-            cx.types,
-            cx.byte_set,
-            to_ptr_ty,
-            addr_offset(tmp.clone(), to_off),
-            fat_ptr,
-        ));
+        pre.extend(cx.store_linear(to_ptr_ty, addr_offset(tmp.clone(), to_off), fat_ptr));
         (pre, tmp)
     } else if !to_chain.is_empty() {
         let mut cur = fat_ptr;
@@ -493,7 +496,7 @@ pub(super) fn convert_ptr_rep(
                         vec![jsast::num(size as f64), jsast::num(align as f64)],
                     ),
                 )];
-                pack.extend(store_linear(cx.types, cx.byte_set, fp, addr_id.clone(), cell_val));
+                pack.extend(cx.store_linear(fp, addr_id.clone(), cell_val));
                 let cond = jsast::binary(BinOp::Lt, addr_id.clone(), jsast::num(0));
                 (vec![bind_src, bind_addr, Stmt::If(cond, pack, None)], addr_id)
             } else {
@@ -501,7 +504,10 @@ pub(super) fn convert_ptr_rep(
             }
         }
         (Some(fp), Some(tp)) if cx.byte_set.contains(fp) && !cx.byte_set.contains(tp) => {
+            let to_is_raw = super::operand::is_raw_ptr(cx.types, to_ty);
+            let tp_is_zst_enum = super::mem::is_zst_only_tag_enum(cx.types, tp);
             let base = if cx.type_size(to_ty) == 8
+                || tp_is_zst_enum
                 || matches!(
                     cx.types.get(tp).map(|i| &i.kind),
                     Some(
@@ -527,6 +533,12 @@ pub(super) fn convert_ptr_rep(
                     jsast::null()
                 };
                 (Vec::new(), jsast::rt_call("unscale", vec![base, jsast::num(to_sz as f64), mk]))
+            } else if cx.type_size(to_ty) == 4
+                && !to_is_raw
+                && tp_is_zst_enum
+                && let Some(view) = cx.zst_tag_enum_view(tp, base.clone())
+            {
+                (Vec::new(), view)
             } else if cx.type_size(to_ty) == 4
                 && let Some(kind) = super::place::lin_slot_kind(cx, tp)
             {

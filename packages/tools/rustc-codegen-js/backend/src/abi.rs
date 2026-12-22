@@ -84,6 +84,20 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 let marker = crate::interop::str::str_section(tcx, def_id).expect("just matched");
                 return self.codegen_str_marker(&marker, args, destination);
             }
+            ty::FnDef(def_id, generic_args)
+                if crate::interop::alloc_markers::box_section(tcx, def_id).is_some() =>
+            {
+                let marker =
+                    crate::interop::alloc_markers::box_section(tcx, def_id).expect("just matched");
+                return self.codegen_box_marker(&marker, generic_args, args, destination);
+            }
+            ty::FnDef(def_id, generic_args)
+                if crate::interop::alloc_markers::rc_section(tcx, def_id).is_some() =>
+            {
+                let marker =
+                    crate::interop::alloc_markers::rc_section(tcx, def_id).expect("just matched");
+                return self.codegen_rc_marker(&marker, generic_args, args, destination);
+            }
             // A `#[js_extern]` declaration is recognized here for the same reason, and it has to be
             // here rather than later: its marker is an ordinary Rust function, so without this it
             // would resolve and emit a call to a body whose only statement is `unreachable!`.

@@ -7,7 +7,7 @@ use base64::Engine as _;
 
 use crate::ir::body::{IrReloc, IrRelocTarget};
 use crate::item::{ItemKind, ItemMap, JsName, LinkItem, Linkage};
-use crate::jsast::{self, BinOp, Expr, Style};
+use crate::jsast::{self, BinOp, Expr, Stmt, Style};
 
 use super::operand::closure_once_wrapper;
 
@@ -68,6 +68,43 @@ impl LinStaticPool {
             dts: None,
         });
         jsast::call(jsast::id(name.as_str()), Vec::new())
+    }
+
+    /// Interns an immutable JS string array (e.g. enum variant names) into a hoisted `const`
+    /// `ItemKind::Const` binding so repeated linear enum loads/stores share one minified name.
+    pub(crate) fn intern_strings(&mut self, names: &[&str]) -> Expr {
+        let arr = jsast::array(names.iter().map(|s| jsast::string((*s).to_owned())).collect());
+        let key = format!(
+            "strarr:{}",
+            jsast::program_to_string_styled(
+                std::slice::from_ref(&jsast::expr_stmt(arr.clone())),
+                Style::Compact,
+            )
+        );
+        if let Some(existing) = self.by_key.get(&key) {
+            return jsast::id(existing.as_str());
+        }
+        let idx = self.next_id;
+        self.next_id += 1;
+        let name = JsName::new(format!("tag_names${idx}"));
+        let stmt = Stmt::Const(name.as_str().to_owned(), arr);
+        let style = if crate::opts::get().minify { Style::Compact } else { Style::Readable };
+        let js = jsast::program_to_string_styled(std::slice::from_ref(&stmt), style);
+        self.by_key.insert(key, name.clone());
+        self.pending.push(LinkItem {
+            name: name.clone(),
+            kind: ItemKind::Const,
+            js,
+            refs: BTreeSet::new(),
+            zombies: Vec::new(),
+            seeds: Vec::new(),
+            ir: None,
+            linkage: Linkage::internal(),
+            debug_path: format!("tag_names${idx}"),
+            map: ItemMap::default(),
+            dts: None,
+        });
+        jsast::id(name.as_str())
     }
 
     /// Drains newly interned `LinkItem`s created since the last drain.

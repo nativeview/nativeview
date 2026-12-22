@@ -481,6 +481,52 @@ globalThis.__rt.vec_clear_slot = (p) => {
   }
 };
 
+// ---------------------------------------------------------------------------
+// Fast JS-native Box::new and Rc/Arc::from_raw (`rcgjs.box.*` / `rcgjs.rc.*`)
+// ---------------------------------------------------------------------------
+
+globalThis.__rt._rc_of = new WeakMap();
+
+globalThis.__rt.box_new = (x) => {
+  const slot = { buf: [x], off: 0 };
+  if (x !== null && typeof x === "object") {
+    globalThis.__rt._boxes.set(x, slot);
+    if (typeof x.strong === "number" && typeof x.weak === "number") {
+      const payload = "value" in x ? x.value : ("data" in x ? x.data : undefined);
+      if (payload !== null && typeof payload === "object") {
+        globalThis.__rt._rc_of.set(payload, slot);
+      }
+    }
+  }
+  return slot;
+};
+
+globalThis.__rt.rc_from_raw = (p, offset) => {
+  if (typeof p === "number") {
+    if ((p & 0x80000000) !== 0) p = globalThis.__rt.from_handle(p);
+    else return (p - (offset >>> 0)) >>> 0;
+  }
+  if (p === null || typeof p !== "object") return p;
+  if (p.ptr !== undefined && p.buf === undefined) {
+    const inner = globalThis.__rt.rc_from_raw(p.ptr, offset);
+    return { ptr: inner, meta: p.meta };
+  }
+  if (globalThis.__rt.U8 !== undefined && p.buf === globalThis.__rt.U8) {
+    const addr = ((p.off >>> 0) - (offset >>> 0)) >>> 0;
+    return p.len !== undefined ? { ptr: addr, meta: p.len } : addr;
+  }
+  if (p.len !== undefined && Array.isArray(p.buf) && p.off === 1) {
+    return { ptr: { buf: p.buf, off: 0 }, meta: p.len };
+  }
+  if (p.buf !== undefined && (p.off === "value" || p.off === "data")) {
+    return globalThis.__rt.box(p.buf);
+  }
+  const byPayload = globalThis.__rt._rc_of.get(p);
+  if (byPayload !== undefined) return byPayload;
+  if (p.buf !== undefined) return p;
+  return globalThis.__rt.box(p);
+};
+
 // alloc_error(size, align): `__rust_alloc_error_handler`. Diverging, and there
 // is nothing better to do: a JavaScript array does not run out before the
 // engine does.

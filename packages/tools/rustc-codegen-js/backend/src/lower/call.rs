@@ -5,7 +5,7 @@ use crate::ir::{TypeId, TypeKind};
 use crate::jsast::{self, BinOp, Expr, Stmt};
 
 use super::LowerCx;
-use super::mem::{addr_offset, is_linear_aggregate, load_linear, store_linear};
+use super::mem::{addr_offset, is_linear_aggregate};
 use super::operand::lower_operand;
 use super::place::write_place;
 use super::transmute::lower_transmute;
@@ -41,12 +41,7 @@ pub(super) fn lower_call(
                     let (bind, base) = cx.temp(e);
                     out.push(bind);
                     for f in fields {
-                        arg_exprs.push(load_linear(
-                            cx.types,
-                            cx.byte_set,
-                            f.ty,
-                            addr_offset(base.clone(), f.offset),
-                        ));
+                        arg_exprs.push(cx.load_linear(f.ty, addr_offset(base.clone(), f.offset)));
                     }
                 } else {
                     let tup = if fields.len() > 1 && !matches!(e, Expr::Ident(_)) {
@@ -191,7 +186,7 @@ fn lower_intrinsic(
         "read_via_copy" | "volatile_load" | "unaligned_volatile_load" => {
             let ty = t0?;
             let p = args.into_iter().next()?;
-            let expr = load_linear(cx.types, cx.byte_set, ty, p);
+            let expr = cx.load_linear(ty, p);
             Some(write_place(cx, dest, expr))
         }
         "write_via_move" | "volatile_store" | "unaligned_volatile_store" => {
@@ -199,7 +194,7 @@ fn lower_intrinsic(
             let mut it = args.into_iter();
             let p = it.next()?;
             let v = it.next()?;
-            Some(store_linear(cx.types, cx.byte_set, ty, p, v))
+            Some(cx.store_linear(ty, p, v))
         }
         "copy" | "copy_nonoverlapping" => {
             let ty = t0?;

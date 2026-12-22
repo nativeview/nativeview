@@ -525,3 +525,48 @@ test("handles stay 8-byte aligned, lin_load_fat/lin_store_fat round-trip fat ptr
   assert.equal(rt.lin_slot(objSlot, "u32"), objSlot);
   rt.lin_dealloc(linObj, 16, 4);
 });
+
+test("lin_tag_slot, lin_zst_enum, box_new, and rc_from_raw preserve linear/Object semantics", () => {
+  const rt = loadRuntime();
+  // Distinct RcInner objects compare unequal before linear init (`__rt.U8 === undefined`).
+  const rcA = rt.box_new({ strong: 1, weak: 1, value: { id: 1 } });
+  const rcB = rt.box_new({ strong: 1, weak: 1, value: { id: 1 } });
+  assert.equal(rt.ptr_eq(rcA.buf[0], rcB.buf[0]), false);
+  assert.equal(rt.ptr_eq(rcA.buf[0], rcA.buf[0]), true);
+
+  // Rc::from_raw recovers sized RcInner, slice-tail RcInner<[T]>, and dyn payload via _rc_of.
+  const fieldPtr = { buf: rcA.buf[0], off: "value" };
+  assert.equal(rt.rc_from_raw(fieldPtr, 8), rcA);
+  const dynPtr = { ptr: rcA.buf[0].value, meta: ["vtable"] };
+  const recoveredDyn = rt.rc_from_raw(dynPtr, 8);
+  assert.equal(recoveredDyn.ptr, rcA);
+  assert.deepEqual(recoveredDyn.meta, ["vtable"]);
+  const sliceBuf = [{ strong: 1, weak: 1 }, 10, 20, 30];
+  const recoveredSlice = rt.rc_from_raw({ buf: sliceBuf, off: 1, len: 3 }, 8);
+  assert.equal(recoveredSlice.ptr.buf, sliceBuf);
+  assert.equal(recoveredSlice.ptr.off, 0);
+  assert.equal(recoveredSlice.meta, 3);
+
+  // Linear fieldless and ZST-field enum views read/write linear memory and survive overwrite/copy.
+  const mem = rt.lin_alloc(8, 4);
+  rt.U8[mem] = 1;
+  rt.U8[mem + 1] = 0;
+  const tagSlot = rt.lin_tag_slot(mem, ["Disposed", "WrongRuntime", "CycleDetected"]);
+  assert.equal(tagSlot.buf[tagSlot.off], "WrongRuntime");
+  tagSlot.buf[tagSlot.off] = "CycleDetected";
+  assert.equal(rt.U8[mem], 2);
+  assert.equal(rt.to_linear(tagSlot, 1), mem);
+  assert.equal(rt.ptr_eq(tagSlot, mem), true);
+
+  const zstView = rt.lin_zst_enum(mem + 1, ["Ok", "Err"]);
+  assert.equal(zstView.TAG, "Ok");
+  rt.overwrite(zstView, { TAG: "Err" });
+  assert.equal(rt.U8[mem + 1], 1);
+  assert.equal(zstView.TAG, "Err");
+  const copied = rt.shallow_copy(zstView);
+  assert.equal(copied.TAG, "Err");
+  assert.deepEqual(Object.keys(copied), ["TAG"]);
+  assert.equal(copied._enumLinAddr, undefined);
+  assert.equal(rt.rc_from_raw(mem + 8, 8), mem);
+  rt.lin_dealloc(mem, 8, 4);
+});

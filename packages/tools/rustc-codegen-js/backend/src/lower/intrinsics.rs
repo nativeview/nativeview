@@ -7,7 +7,6 @@ use crate::ir::TypeId;
 use crate::jsast::{self, BinOp, Expr, Stmt};
 
 use super::LowerCx;
-use super::mem::{load_linear, store_linear};
 use super::operand::mask_int;
 use super::place::write_place;
 
@@ -157,9 +156,7 @@ pub(super) fn lower_ext_intrinsic(
                         cx.types.get(dest_ty).map(|i| &i.kind)
                     {
                         for (i, f) in fields.iter().enumerate() {
-                            out.extend(store_linear(
-                                cx.types,
-                                cx.byte_set,
+                            out.extend(cx.store_linear(
                                 f.ty,
                                 super::mem::addr_offset(addr_id.clone(), f.offset),
                                 jsast::index(res_id.clone(), jsast::num(i as f64)),
@@ -446,13 +443,13 @@ fn lower_atomic(
     let is_lin = jsast::method_call(jsast::id("Number"), "isInteger", vec![p.clone()]);
     let read_cur = jsast::cond(
         is_lin.clone(),
-        load_linear(cx.types, cx.byte_set, ty, p.clone()),
+        cx.load_linear(ty, p.clone()),
         jsast::index(jsast::member(p.clone(), "buf"), jsast::member(p.clone(), "off")),
     );
     let write_val = |val: Expr| -> Stmt {
         jsast::if_else(
             is_lin.clone(),
-            store_linear(cx.types, cx.byte_set, ty, p.clone(), val.clone()),
+            cx.store_linear(ty, p.clone(), val.clone()),
             vec![jsast::expr_stmt(jsast::assign(
                 jsast::index(jsast::member(p.clone(), "buf"), jsast::member(p.clone(), "off")),
                 val,
@@ -519,9 +516,7 @@ fn lower_atomic(
                 ));
                 stmts.push(bt);
                 for (f, val) in fields.iter().zip([cur, ok]) {
-                    stmts.extend(store_linear(
-                        cx.types,
-                        cx.byte_set,
+                    stmts.extend(cx.store_linear(
                         f.ty,
                         super::mem::addr_offset(tmp.clone(), f.offset),
                         val,

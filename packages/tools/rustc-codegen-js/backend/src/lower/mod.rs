@@ -32,7 +32,7 @@ mod transmute;
 
 pub(crate) use lin_static::LinStaticPool;
 pub(crate) use touch::{collect_chunk_cast_seeds, collect_hybrid_callees, touches_byte_set};
-use mem::{is_linear_aggregate, store_linear};
+use mem::is_linear_aggregate;
 
 /// Re-lowers `item` at link time with hybrid Object + Linear Memory codegen.
 pub(crate) fn lower_item(
@@ -48,7 +48,7 @@ pub(crate) fn lower_item(
             lower_fn(item.name.as_str(), ir_fn, types, byte_set, lin_statics, &mut zombies)
         }
         IrItem::Static(ref ir_static) => {
-            lower_static(item.name.as_str(), ir_static, types, byte_set, &mut zombies)
+            lower_static(item.name.as_str(), ir_static, types, byte_set, lin_statics, &mut zombies)
         }
     };
     // Collect item references BEFORE local renaming so a minified local name can never
@@ -78,6 +78,7 @@ fn lower_static(
     ir_static: &IrStatic,
     types: &TypeTable,
     byte_set: &ByteSet,
+    lin_statics: &mut LinStaticPool,
     zombies: &mut Vec<FlatZombie>,
 ) -> Stmt {
     let init = if byte_set.contains(ir_static.ty) {
@@ -97,7 +98,14 @@ fn lower_static(
                     "lin_alloc",
                     vec![jsast::num(size as f64), jsast::num(align as f64)],
                 );
-                let store = store_linear(types, byte_set, ir_static.ty, jsast::id("$s"), init);
+                let store = mem::store_linear_pooled(
+                    types,
+                    byte_set,
+                    ir_static.ty,
+                    jsast::id("$s"),
+                    init,
+                    Some(lin_statics),
+                );
                 let mut body_exprs = Vec::new();
                 for s in store {
                     if let Stmt::Expr(e) = s {
@@ -187,6 +195,21 @@ impl<'a> LowerCx<'a> {
 
     pub(super) fn is_zst(&self, ty: TypeId) -> bool {
         self.types.get(ty).is_some_and(|i| i.is_zst)
+    }
+
+    pub(super) fn load_linear(&self, ty: TypeId, addr: Expr) -> Expr {
+        let mut pool = self.lin_statics.borrow_mut();
+        mem::load_linear_pooled(self.types, self.byte_set, ty, addr, Some(*pool))
+    }
+
+    pub(super) fn store_linear(&self, ty: TypeId, addr: Expr, value: Expr) -> Vec<Stmt> {
+        let mut pool = self.lin_statics.borrow_mut();
+        mem::store_linear_pooled(self.types, self.byte_set, ty, addr, value, Some(*pool))
+    }
+
+    pub(super) fn zst_tag_enum_view(&self, ty: TypeId, addr: Expr) -> Option<Expr> {
+        let mut pool = self.lin_statics.borrow_mut();
+        mem::zst_tag_enum_view_call(self.types, ty, addr, Some(*pool))
     }
 }
 
@@ -315,9 +338,7 @@ fn lower_fn(
                         types.get(local.ty).map(|i| &i.kind)
                     {
                         for (i, f) in fields.iter().enumerate() {
-                            prelude_stmts.extend(store_linear(
-                                types,
-                                byte_set,
+                            prelude_stmts.extend(cx.store_linear(
                                 f.ty,
                                 mem::addr_offset(jsast::id(local.name.clone()), f.offset),
                                 jsast::id(format!("{}${i}", local.name)),
@@ -344,9 +365,7 @@ fn lower_fn(
                 declared_set.insert(saved.clone());
                 decls.push((saved.clone(), Some(jsast::id(local.name.clone()))));
                 prelude_stmts.push(jsast::assign_stmt(jsast::id(local.name.clone()), slot));
-                prelude_stmts.extend(store_linear(
-                    types,
-                    byte_set,
+                prelude_stmts.extend(cx.store_linear(
                     local.ty,
                     jsast::id(local.name.clone()),
                     jsast::id(saved),

@@ -7,7 +7,7 @@ use crate::ir::{TypeId, TypeKind};
 use crate::jsast::{self, BinOp, Expr, Stmt};
 
 use super::LowerCx;
-use super::mem::{addr_offset, is_linear_aggregate, store_discriminant, store_linear};
+use super::mem::{addr_offset, is_linear_aggregate, store_discriminant};
 use super::operand::{
     is_transparent, lower_operand, peel_scalar_kind, ptr_pointee, transparent_idx,
 };
@@ -44,9 +44,7 @@ fn store_linear_aggregate_vals(
         (TypeKind::Array { elem, .. }, _) => {
             let stride = cx.type_size(*elem);
             for (i, v) in vals.into_iter().enumerate() {
-                out.extend(store_linear(
-                    cx.types,
-                    cx.byte_set,
+                out.extend(cx.store_linear(
                     *elem,
                     addr_offset(addr.clone(), (i as u32) * stride),
                     v,
@@ -60,19 +58,13 @@ fn store_linear_aggregate_vals(
             _,
         ) => {
             for (f, v) in fields.iter().zip(vals) {
-                out.extend(store_linear(
-                    cx.types,
-                    cx.byte_set,
-                    f.ty,
-                    addr_offset(addr.clone(), f.offset),
-                    v,
-                ));
+                out.extend(cx.store_linear(f.ty, addr_offset(addr.clone(), f.offset), v));
             }
         }
         (TypeKind::Union { fields, .. }, IrAggregateKind::Union { active_field }) => {
             if let (Some(f), Some(v)) = (fields.get(*active_field as usize), vals.into_iter().next())
             {
-                out.extend(store_linear(cx.types, cx.byte_set, f.ty, addr, v));
+                out.extend(cx.store_linear(f.ty, addr, v));
             }
         }
         (TypeKind::Enum { variants, .. }, IrAggregateKind::Enum { variant }) => {
@@ -81,13 +73,7 @@ fn store_linear_aggregate_vals(
             }
             if let Some(vinfo) = variants.get(*variant as usize) {
                 for (f, v) in vinfo.fields.iter().zip(vals) {
-                    out.extend(store_linear(
-                        cx.types,
-                        cx.byte_set,
-                        f.ty,
-                        addr_offset(addr.clone(), f.offset),
-                        v,
-                    ));
+                    out.extend(cx.store_linear(f.ty, addr_offset(addr.clone(), f.offset), v));
                 }
             }
         }
@@ -97,13 +83,7 @@ fn store_linear_aggregate_vals(
             }
             if let Some(upvars) = variants.first() {
                 for (f, v) in upvars.fields.iter().zip(vals) {
-                    out.extend(store_linear(
-                        cx.types,
-                        cx.byte_set,
-                        f.ty,
-                        addr_offset(addr.clone(), f.offset),
-                        v,
-                    ));
+                    out.extend(cx.store_linear(f.ty, addr_offset(addr.clone(), f.offset), v));
                 }
             }
         }
@@ -291,9 +271,7 @@ pub(super) fn fill_linear_repeat(
     out.push(bind_v);
     if count <= 8 {
         for i in 0..count {
-            out.extend(store_linear(
-                cx.types,
-                cx.byte_set,
+            out.extend(cx.store_linear(
                 elem_ty,
                 addr_offset(addr.clone(), (i as u32) * stride),
                 v_id.clone(),
@@ -311,7 +289,7 @@ pub(super) fn fill_linear_repeat(
                 jsast::binary(BinOp::Mul, idx.clone(), jsast::num(stride as f64)),
             )
         };
-        let mut body = store_linear(cx.types, cx.byte_set, elem_ty, elem_addr, v_id);
+        let mut body = cx.store_linear(elem_ty, elem_addr, v_id);
         body.push(jsast::assign_stmt(
             idx.clone(),
             jsast::binary(BinOp::Add, idx.clone(), jsast::num(1)),
