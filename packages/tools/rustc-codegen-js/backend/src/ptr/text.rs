@@ -21,7 +21,7 @@ pub(crate) fn str_to_bytes(string: Expr) -> Expr {
 /// The same byte view as [`str_to_bytes`], reduced to a slot: a thin pointer carries no length, and
 /// leaving one on the record would put a `len` on a pointer that is about to be offset past it.
 pub(crate) fn str_to_byte_ptr(string: Expr) -> Expr {
-    slot(slot_buf(str_to_bytes(string)), jsast::num(0))
+    jsast::rt_call("slice_ptr", vec![string])
 }
 
 /// `str::from_utf8_unchecked(v)`: the JavaScript string `v`'s bytes spell.
@@ -70,6 +70,17 @@ pub(crate) fn cast_str<'tcx>(
     to_pointee: Ty<'tcx>,
     value: Expr,
 ) -> Option<Expr> {
+    cast_str_with_mut(fx, from_pointee, to_pointee, false, false, value)
+}
+
+fn cast_str_with_mut<'tcx>(
+    fx: &FnCx<'_, 'tcx>,
+    from_pointee: Ty<'tcx>,
+    to_pointee: Ty<'tcx>,
+    from_is_mut: bool,
+    to_is_mut: bool,
+    value: Expr,
+) -> Option<Expr> {
     let from = peel_pattern(from_pointee);
     let to = peel_pattern(to_pointee);
     let (from_str, to_str) = (matches!(from.kind(), ty::Str), matches!(to.kind(), ty::Str));
@@ -84,7 +95,13 @@ pub(crate) fn cast_str<'tcx>(
         ))
     };
     Some(match (from_str, to_str) {
-        (true, true) => value,
+        (true, true) => {
+            if from_is_mut && !to_is_mut {
+                jsast::rt_call("as_str", vec![value])
+            } else {
+                value
+            }
+        }
         (true, false) => match to.kind() {
             ty::Slice(element) if is_u8(element) => str_to_bytes(value),
             _ if is_u8(to) => str_to_byte_ptr(value),
@@ -92,6 +109,7 @@ pub(crate) fn cast_str<'tcx>(
         },
         (false, true) => match from.kind() {
             ty::Slice(element) => match ByteElement::of(fx.tcx, element) {
+                Some(_) if to_is_mut => value,
                 Some(form) => bytes_to_str(fx, form, value),
                 None => unsupported(),
             },
@@ -112,9 +130,19 @@ pub(crate) fn cast_str_ptr<'tcx>(
     to_ty: Ty<'tcx>,
     value: Expr,
 ) -> Option<Expr> {
-    let from_pointee = peel_pattern(from_ty).builtin_deref(true)?;
-    let to_pointee = peel_pattern(to_ty).builtin_deref(true)?;
-    cast_str(fx, from_pointee, to_pointee, value)
+    let from_p = peel_pattern(from_ty);
+    let to_p = peel_pattern(to_ty);
+    let from_pointee = from_p.builtin_deref(true)?;
+    let to_pointee = to_p.builtin_deref(true)?;
+    let from_is_mut = matches!(
+        from_p.kind(),
+        ty::Ref(_, _, ty::Mutability::Mut) | ty::RawPtr(_, ty::Mutability::Mut)
+    );
+    let to_is_mut = matches!(
+        to_p.kind(),
+        ty::Ref(_, _, ty::Mutability::Mut) | ty::RawPtr(_, ty::Mutability::Mut)
+    );
+    cast_str_with_mut(fx, from_pointee, to_pointee, from_is_mut, to_is_mut, value)
 }
 
 /// Whether `ty` is `u8`, the element of every byte view.

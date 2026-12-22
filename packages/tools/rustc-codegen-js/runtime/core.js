@@ -23,7 +23,7 @@ globalThis.__rt = {
   js_log_i64: (x) => console.log(x.toString()),
   js_log_f64: (x) => console.log(x),
   js_log_bool: (x) => console.log(x),
-  js_log_str: (s) => console.log(s),
+  js_log_str: (s) => console.log(globalThis.__rt.as_str(s)),
   js_abort: (msg) => {
     throw new Error("rust abort: " + msg);
   },

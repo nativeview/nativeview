@@ -31,7 +31,7 @@ mod touch;
 mod transmute;
 
 pub(crate) use lin_static::LinStaticPool;
-pub(crate) use touch::{collect_chunk_cast_seeds, collect_unsize_vtables, touches_byte_set};
+pub(crate) use touch::{collect_chunk_cast_seeds, collect_hybrid_callees, touches_byte_set};
 use mem::{is_linear_aggregate, store_linear};
 
 /// Re-lowers `item` at link time with hybrid Object + Linear Memory codegen.

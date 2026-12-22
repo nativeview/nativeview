@@ -95,6 +95,7 @@ pub(super) fn resolve(
         loop {
             let mut any_lowered = false;
             let mut new_vtables: Vec<JsName> = Vec::new();
+            let mut new_forced: Vec<JsName> = Vec::new();
             for name in &reachable {
                 if hybrid_lowered.contains(name) {
                     continue;
@@ -108,7 +109,7 @@ pub(super) fn resolve(
                             .is_some_and(|ir| crate::lower::touches_byte_set(ir, types, &byte_set)))
                 {
                     if let Some(ir) = item.ir.as_ref() {
-                        crate::lower::collect_unsize_vtables(ir, &mut new_vtables);
+                        crate::lower::collect_hybrid_callees(ir, &mut new_vtables, &mut new_forced);
                     }
                     crate::lower::lower_item(item, types, &byte_set, &mut lin_statics);
                     hybrid_lowered.insert(name.clone());
@@ -119,6 +120,11 @@ pub(super) fn resolve(
                 table.insert(ls_item.name.clone(), ls_item);
             }
             let mut added_forced = false;
+            for target in new_forced {
+                if forced_hybrid.insert(target.clone()) && !hybrid_lowered.contains(&target) {
+                    added_forced = true;
+                }
+            }
             while let Some(vt) = new_vtables.pop() {
                 if !visited_vtables.insert(vt.clone()) {
                     continue;

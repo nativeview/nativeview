@@ -172,11 +172,15 @@ fn term_hits(term: &IrTerm, hit: &impl Fn(TypeId) -> bool) -> bool {
     }
 }
 
-/// Collects vtable item names referenced by `IrCastKind::Unsize` in `ir`.
-/// When a hybrid-lowered function unsizes a linear pointer (e.g. `Rc<Box<dyn Fn>>` ->
-/// `Rc<dyn Fn>`), the vtable's methods may be invoked with a raw linear address as `self`
-/// even if the concrete receiver type stays out of `ByteSet`.
-pub(crate) fn collect_unsize_vtables(ir: &IrItem, out: &mut Vec<crate::item::JsName>) {
+/// Collects vtable item names referenced by `IrCastKind::Unsize` and drop-glue callees invoked by
+/// a hybrid-lowered function. Both may receive a raw linear address (e.g. an unsized `self` or a
+/// field offset inside a linear `ArcInner`/`Struct`) even when the concrete pointee stays out of
+/// `ByteSet` (such as `Box<dyn Trait>`), so they must be lowered by Pass 2.
+pub(crate) fn collect_hybrid_callees(
+    ir: &IrItem,
+    vtables_out: &mut Vec<crate::item::JsName>,
+    forced_out: &mut Vec<crate::item::JsName>,
+) {
     let IrItem::Fn(func) = ir else { return };
     for blk in &func.blocks {
         for stmt in &blk.stmts {
@@ -185,8 +189,20 @@ pub(crate) fn collect_unsize_vtables(ir: &IrItem, out: &mut Vec<crate::item::JsN
                 ..
             } = stmt
             {
-                out.push(vt.clone());
+                vtables_out.push(vt.clone());
             }
+        }
+        match &blk.term {
+            IrTerm::Drop { drop_fn: Some(name), .. } => {
+                forced_out.push(name.clone());
+            }
+            IrTerm::Call { callee: IrCallee::Direct(name), .. }
+                if name.as_str().contains("drop_glue")
+                    || name.as_str().contains("drop_in_place") =>
+            {
+                forced_out.push(name.clone());
+            }
+            _ => {}
         }
     }
 }

@@ -22,11 +22,11 @@ pub(super) fn lower_cast(
         IrCastKind::PtrToPtr | IrCastKind::MutToConstPointer | IrCastKind::FnPtrToPtr => {
             let from_p = ptr_pointee(cx.types, from_ty);
             let to_p = ptr_pointee(cx.types, to_ty);
-            let to_is_raw = matches!(
+            let to_is_raw_or_mut = matches!(
                 cx.types.get(to_ty).map(|i| &i.kind),
-                Some(TypeKind::Ptr { is_raw: true, .. })
+                Some(TypeKind::Ptr { is_raw: true, .. } | TypeKind::Ptr { is_mut: true, .. })
             );
-            if !to_is_raw
+            if !to_is_raw_or_mut
                 && to_p
                     .is_some_and(|p| matches!(cx.types.get(p).map(|i| &i.kind), Some(TypeKind::Str)))
             {

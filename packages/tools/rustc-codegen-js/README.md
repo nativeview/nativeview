@@ -12,14 +12,14 @@ Mode enabled. It is not wired into NativeView's web build yet; see Status below.
 
 The backend compiles `#![no_core]`, `#![no_std]`, and full `std` crates (including `web-sys` / `js-sys` / `#[wasm_bindgen]` apps) against the real `core`, `alloc`, `hashbrown`, and `std`, which `scripts/build_sysroot.sh` compiles into a `wasm32-unknown-unknown` sysroot. `{:?}` (`Debug`), `std::collections::{HashMap, HashSet}`, `Mutex`, `OnceLock`, `thread_local!`, and a zero-WASM `wasm-bindgen` runtime (`backend/src/wbg.rs`, `runtime/{wbg,wbg_bind}.js`) are supported.
 
-Verified in headless Chrome with `--js-flags=--jitless` (`WebAssembly` undefined, runtime `shim.js` is `136.7 KiB` raw / `36.4 KiB` gzip):
+Verified in headless Chrome with `--js-flags=--jitless` (`WebAssembly` undefined, runtime `shim.js` is `151.4 KiB` raw / `38.9 KiB` gzip):
 
 | Crate | Mode | Raw JS | Gzip JS | `--jitless` init / mount | Verified interactions |
 |---|---|---:|---:|---:|---|
-| `nativeview-embed-card` | default | `33.5 MiB` | `2.96 MiB` | `7.4 ms` / `425 ms` | Renders `20×20` `#0ea5e9` `<svg>` icon; button increments `Count: 0 -> 1` |
-| `nativeview-embed-card` | `js-minify=on` | `17.2 MiB` | `2.10 MiB` | `8.0 ms` / `403 ms` | Same interactive + visual checks, 0 errors |
-| `nativeview-docs-site` (215+ crates) | default | `275.6 MiB` | `18.49 MiB` | `18.2 ms` / `27.7 s` | Landing render, Dark→Light theme toggle, navbar `"Docs"` + sidebar `"Quickstart"` (`limn` syntax highlighting), 0 errors |
-| `nativeview-docs-site` (215+ crates) | `js-minify=on` | `149.5 MiB` | `11.96 MiB` | `17.9 ms` / `29.2 s` | Same interactive + visual checks, 0 errors |
+| `nativeview-embed-card` (`--features web`) | `js-minify=on` | `5.80 MiB` | `1.02 MiB` | `4.0 ms` / `219.3 ms` | Renders `20×20` `#0ea5e9` `<svg>` icon; button increments `Count: 0 -> 1`, 0 errors |
+| `nativeview-docs-site` (default features) | `js-minify=on` | `47.39 MiB` | `6.79 MiB` | `10.3 ms` / `8.12 s` | Full landing render (603 DOM nodes, live `Spring & Controls` chart, benchmarks section), 0 errors |
+
+Stdlib collections (`HashMap`, `BTreeMap`, `Vec<T>`, and `String`) use JS-native storage in the Object-model path (`patches/raw_vec/mod.rs`, `patches/0005-string-js-native.patch`, `backend/src/interop/{map,vec,str}.rs`): `Vec<T>` allocates plain JS `Array` buffers for non-ZST `T ∉ ByteSet` (zero allocation for ZSTs, linear memory for `T ∈ ByteSet`), and `String` keeps a native JS `string` on the fast path while lazily demoting to `Vec<u8>` on mutable byte access (`as_mut_vec`, `as_mut_str`, `into_bytes`, `into_raw_parts`).
 
 Values use a **hybrid memory model**: by default, an integer up to 32 bits is a number, a 64 or
 128 bit integer is a `BigInt`, a struct is an object, and a pointer is a `{ buf, off }` slot into
@@ -45,7 +45,7 @@ Known defects:
 | `structurizer/` | `nativeview-structurizer`: rebuilds loops, `if`s and `switch`es from a control-flow graph |
 | `js-host/` | `nativeview-js-host`: the JavaScript engine's `Map` as `HashMap`/`HashSet` for compiled programs |
 | `runtime/` | the `__rt` runtime shim compiled programs call, in fragments (`scripts/env.sh` lists the order) |
-| `patches/` | the two patches applied to the copied `library/` sources before building the sysroot |
+| `patches/` | sysroot patches and JS-native stdlib kernels (`BTreeMap`, `RawVec`, `String`, `Vec`) applied before building the sysroot |
 | `examples/no-core/` | `#![no_core]` programs against `examples/mini_core.rs`, with expected output |
 | `examples/core-tests/` | `#![no_std]` programs against the backend-built `core` and `alloc` |
 | `examples/emit/` | golden files of the emitted JavaScript |

@@ -1,0 +1,720 @@
+--- a/library/alloc/src/str.rs	2026-12-22 22:59:45
++++ b/library/alloc/src/str.rs	2026-12-22 23:04:44
+@@ -258,8 +258,7 @@
+ 
+     #[inline]
+     fn to_owned(&self) -> String {
+-        // SAFETY: `self` is a valid UTF-8 str.
+-        unsafe { String::from_utf8_unchecked(self.as_bytes().to_owned()) }
++        String::from_str_native(self)
+     }
+ 
+     #[inline]
+@@ -808,9 +807,7 @@
+     #[must_use = "`self` will be dropped if the result is not used"]
+     #[inline]
+     pub fn into_string(self: Box<Self>) -> String {
+-        let slice = Box::<[u8]>::from(self);
+-        // SAFETY: `slice` is a valid UTF-8 sequence because it is created from a `Box<str>`.
+-        unsafe { String::from_utf8_unchecked(slice.into_vec()) }
++        String::from_str_native(&self)
+     }
+ 
+     /// Creates a new [`String`] by repeating a string `n` times.
+--- a/library/alloc/src/string.rs	2026-12-22 22:59:45
++++ b/library/alloc/src/string.rs	2026-12-22 23:07:02
+@@ -70,6 +70,47 @@
+ #[cfg(not(no_global_oom_handling))]
+ use crate::str::{FromStr, from_boxed_utf8_unchecked};
+ use crate::vec::{self, Vec};
++
++#[repr(transparent)]
++#[derive(Clone, Copy)]
++struct JsStr(*const ());
++
++unsafe impl Send for JsStr {}
++unsafe impl Sync for JsStr {}
++
++impl JsStr {
++    const EMPTY: Self = JsStr(core::ptr::null());
++}
++
++#[unsafe(link_section = "rcgjs.str.as_str")]
++#[inline(never)]
++const unsafe fn js_str_as_str<'a>(_s: JsStr) -> &'a str {
++    unreachable!()
++}
++
++#[unsafe(link_section = "rcgjs.str.from_str")]
++#[inline(never)]
++fn js_str_from_str(_s: &str) -> JsStr {
++    unreachable!()
++}
++
++#[unsafe(link_section = "rcgjs.str.push_str")]
++#[inline(never)]
++fn js_str_push_str(_a: JsStr, _b: &str) -> JsStr {
++    unreachable!()
++}
++
++#[unsafe(link_section = "rcgjs.str.push_char")]
++#[inline(never)]
++fn js_str_push_char(_a: JsStr, _ch: char) -> JsStr {
++    unreachable!()
++}
++
++#[unsafe(link_section = "rcgjs.str.into_raw")]
++#[inline(never)]
++const fn js_str_into_raw(_s: JsStr, _cap_hint: usize) -> (*mut u8, usize, usize) {
++    unreachable!()
++}
+ 
+ /// A UTF-8–encoded, growable string.
+ ///
+@@ -351,13 +392,43 @@
+ /// [Deref]: core::ops::Deref "ops::Deref"
+ /// [`Deref`]: core::ops::Deref "ops::Deref"
+ /// [`as_str()`]: String::as_str
+-#[derive(PartialEq, PartialOrd, Eq, Ord)]
+ #[stable(feature = "rust1", since = "1.0.0")]
+ #[lang = "String"]
+ pub struct String {
+     vec: Vec<u8>,
++    js_str: JsStr,
++    byte_len: usize,
++    cap_hint: usize,
++    is_js: bool,
+ }
+ 
++#[stable(feature = "rust1", since = "1.0.0")]
++impl PartialEq for String {
++    #[inline]
++    fn eq(&self, other: &String) -> bool {
++        PartialEq::eq(self.as_str(), other.as_str())
++    }
++}
++
++#[stable(feature = "rust1", since = "1.0.0")]
++impl Eq for String {}
++
++#[stable(feature = "rust1", since = "1.0.0")]
++impl PartialOrd for String {
++    #[inline]
++    fn partial_cmp(&self, other: &String) -> Option<core::cmp::Ordering> {
++        PartialOrd::partial_cmp(self.as_str(), other.as_str())
++    }
++}
++
++#[stable(feature = "rust1", since = "1.0.0")]
++impl Ord for String {
++    #[inline]
++    fn cmp(&self, other: &String) -> core::cmp::Ordering {
++        Ord::cmp(self.as_str(), other.as_str())
++    }
++}
++
+ /// A possible error value when converting a `String` from a UTF-8 byte vector.
+ ///
+ /// This type is the error type for the [`from_utf8`] method on [`String`]. It
+@@ -426,6 +497,39 @@
+ }
+ 
+ impl String {
++    #[inline]
++    const fn from_vec(vec: Vec<u8>) -> String {
++        String { vec, js_str: JsStr::EMPTY, byte_len: 0, cap_hint: 0, is_js: false }
++    }
++
++    #[inline]
++    pub(crate) fn from_str_native(s: &str) -> String {
++        let len = s.len();
++        let js_str = if len == 0 { JsStr::EMPTY } else { js_str_from_str(s) };
++        String { vec: Vec::new(), js_str, byte_len: len, cap_hint: len, is_js: true }
++    }
++
++    #[inline]
++    #[rustc_allow_const_fn_unstable(const_heap, const_precise_live_drops)]
++    const fn demote_to_vec(&mut self) {
++        if self.is_js {
++            if self.byte_len != 0 || self.cap_hint != 0 {
++                let (ptr, len, cap) = js_str_into_raw(self.js_str, self.cap_hint);
++                // SAFETY: `js_str_into_raw` allocates a fresh JS-native `Vec<u8>` buffer
++                // holding the exact UTF-8 bytes of `self.js_str` with capacity `cap >= len`.
++                let vec = unsafe { Vec::from_raw_parts(ptr, len, cap) };
++                // When `self.is_js` is true, `self.vec` is always an empty `Vec::new()`
++                // with no heap allocation, so forgetting it leaks nothing and stays const-valid.
++                let old = core::mem::replace(&mut self.vec, vec);
++                core::mem::forget(old);
++            }
++            self.js_str = JsStr::EMPTY;
++            self.byte_len = 0;
++            self.cap_hint = 0;
++            self.is_js = false;
++        }
++    }
++
+     /// Creates a new empty `String`.
+     ///
+     /// Given that the `String` is empty, this will not allocate any initial
+@@ -448,7 +552,7 @@
+     #[stable(feature = "rust1", since = "1.0.0")]
+     #[must_use]
+     pub const fn new() -> String {
+-        String { vec: Vec::new() }
++        String { vec: Vec::new(), js_str: JsStr::EMPTY, byte_len: 0, cap_hint: 0, is_js: true }
+     }
+ 
+     /// Creates a new empty `String` with at least the specified capacity.
+@@ -495,7 +599,10 @@
+     #[stable(feature = "rust1", since = "1.0.0")]
+     #[must_use]
+     pub fn with_capacity(capacity: usize) -> String {
+-        String { vec: Vec::with_capacity(capacity) }
++        if capacity > isize::MAX as usize {
++            panic!("capacity overflow");
++        }
++        String { vec: Vec::new(), js_str: JsStr::EMPTY, byte_len: 0, cap_hint: capacity, is_js: true }
+     }
+ 
+     /// Creates a new empty `String` with at least the specified capacity.
+@@ -508,7 +615,16 @@
+     #[inline]
+     #[unstable(feature = "try_with_capacity", issue = "91913")]
+     pub fn try_with_capacity(capacity: usize) -> Result<String, TryReserveError> {
+-        Ok(String { vec: Vec::try_with_capacity(capacity)? })
++        if capacity > isize::MAX as usize {
++            return Err(Vec::<u8>::try_with_capacity(capacity).unwrap_err());
++        }
++        Ok(String {
++            vec: Vec::new(),
++            js_str: JsStr::EMPTY,
++            byte_len: 0,
++            cap_hint: capacity,
++            is_js: true,
++        })
+     }
+ 
+     /// Converts a vector of bytes to a `String`.
+@@ -572,7 +688,7 @@
+     #[rustc_diagnostic_item = "string_from_utf8"]
+     pub fn from_utf8(vec: Vec<u8>) -> Result<String, FromUtf8Error> {
+         match str::from_utf8(&vec) {
+-            Ok(..) => Ok(String { vec }),
++            Ok(..) => Ok(String::from_vec(vec)),
+             Err(e) => Err(FromUtf8Error { bytes: vec, error: e }),
+         }
+     }
+@@ -983,7 +1099,8 @@
+     #[must_use = "losing the pointer will leak memory"]
+     #[stable(feature = "vec_into_raw_parts", since = "1.93.0")]
+     #[inline]
+-    pub fn into_raw_parts(self) -> (*mut u8, usize, usize) {
++    pub fn into_raw_parts(mut self) -> (*mut u8, usize, usize) {
++        self.demote_to_vec();
+         self.vec.into_raw_parts()
+     }
+ 
+@@ -1027,7 +1144,7 @@
+     #[stable(feature = "rust1", since = "1.0.0")]
+     pub unsafe fn from_raw_parts(buf: *mut u8, length: usize, capacity: usize) -> String {
+         // SAFETY: Upheld by caller.
+-        unsafe { String { vec: Vec::from_raw_parts(buf, length, capacity) } }
++        unsafe { String::from_vec(Vec::from_raw_parts(buf, length, capacity)) }
+     }
+ 
+     /// Converts a vector of bytes to a `String` without checking that the
+@@ -1060,7 +1177,7 @@
+     #[must_use]
+     #[stable(feature = "rust1", since = "1.0.0")]
+     pub unsafe fn from_utf8_unchecked(bytes: Vec<u8>) -> String {
+-        String { vec: bytes }
++        String::from_vec(bytes)
+     }
+ 
+     /// Converts a `String` into a byte vector.
+@@ -1080,7 +1197,8 @@
+     #[stable(feature = "rust1", since = "1.0.0")]
+     #[rustc_const_stable(feature = "const_vec_string_slice", since = "1.87.0")]
+     #[rustc_allow_const_fn_unstable(const_precise_live_drops)]
+-    pub const fn into_bytes(self) -> Vec<u8> {
++    pub const fn into_bytes(mut self) -> Vec<u8> {
++        self.demote_to_vec();
+         self.vec
+     }
+ 
+@@ -1099,9 +1217,18 @@
+     #[rustc_diagnostic_item = "string_as_str"]
+     #[rustc_const_stable(feature = "const_vec_string_slice", since = "1.87.0")]
+     pub const fn as_str(&self) -> &str {
+-        // SAFETY: String contents are stipulated to be valid UTF-8, invalid contents are an error
+-        // at construction.
+-        unsafe { str::from_utf8_unchecked(self.vec.as_slice()) }
++        if self.is_js {
++            if self.byte_len == 0 {
++                ""
++            } else {
++                // SAFETY: `self.js_str` holds a valid JS string constructed from valid UTF-8.
++                unsafe { js_str_as_str(self.js_str) }
++            }
++        } else {
++            // SAFETY: String contents are stipulated to be valid UTF-8, invalid contents are an error
++            // at construction.
++            unsafe { str::from_utf8_unchecked(self.vec.as_slice()) }
++        }
+     }
+ 
+     /// Converts a `String` into a mutable string slice.
+@@ -1122,6 +1249,7 @@
+     #[rustc_diagnostic_item = "string_as_mut_str"]
+     #[rustc_const_stable(feature = "const_vec_string_slice", since = "1.87.0")]
+     pub const fn as_mut_str(&mut self) -> &mut str {
++        self.demote_to_vec();
+         // SAFETY: String contents are stipulated to be valid UTF-8, invalid contents are an error
+         // at construction.
+         unsafe { str::from_utf8_unchecked_mut(self.vec.as_mut_slice()) }
+@@ -1148,7 +1276,22 @@
+     #[rustc_confusables("append", "push")]
+     #[rustc_diagnostic_item = "string_push_str"]
+     pub fn push_str(&mut self, string: &str) {
+-        self.vec.extend_from_slice(string.as_bytes())
++        if self.is_js {
++            let add = string.len();
++            if add != 0 {
++                let new_len = self.byte_len.checked_add(add).expect("capacity overflow");
++                if new_len > isize::MAX as usize {
++                    panic!("capacity overflow");
++                }
++                self.js_str = js_str_push_str(self.js_str, string);
++                self.byte_len = new_len;
++                if new_len > self.cap_hint {
++                    self.cap_hint = new_len;
++                }
++            }
++        } else {
++            self.vec.extend_from_slice(string.as_bytes());
++        }
+     }
+ 
+     /// Appends a given string slice onto the end of this `String`, returning
+@@ -1161,12 +1304,36 @@
+         )
+     )]
+     pub(crate) fn try_push_str(&mut self, string: &str) -> Result<(), TryReserveError> {
+-        self.vec.try_extend_from_slice_of_bytes(string.as_bytes())
++        if self.is_js {
++            let add = string.len();
++            let Some(new_len) = self.byte_len.checked_add(add) else {
++                return self.vec.try_reserve(usize::MAX);
++            };
++            if new_len > isize::MAX as usize {
++                return self.vec.try_reserve(usize::MAX);
++            }
++            if add != 0 {
++                self.js_str = js_str_push_str(self.js_str, string);
++                self.byte_len = new_len;
++                if new_len > self.cap_hint {
++                    self.cap_hint = new_len;
++                }
++            }
++            Ok(())
++        } else {
++            self.vec.try_extend_from_slice_of_bytes(string.as_bytes())
++        }
+     }
+ 
+     #[cfg(not(no_global_oom_handling))]
+     #[inline]
+     fn push_str_slice(&mut self, slice: &[&str]) {
++        if self.is_js {
++            for new in slice {
++                self.push_str(new);
++            }
++            return;
++        }
+         // use saturating arithmetic to ensure that in the case of an overflow, reserve() throws OOM
+         let additional: Saturating<usize> = slice.iter().map(|x| Saturating(x.len())).sum();
+         self.reserve(additional.0);
+@@ -1217,6 +1384,7 @@
+         assert!(self.is_char_boundary(start));
+         assert!(self.is_char_boundary(end));
+ 
++        self.demote_to_vec();
+         self.vec.extend_from_within(src);
+     }
+ 
+@@ -1234,7 +1402,11 @@
+     #[stable(feature = "rust1", since = "1.0.0")]
+     #[rustc_const_stable(feature = "const_vec_string_slice", since = "1.87.0")]
+     pub const fn capacity(&self) -> usize {
+-        self.vec.capacity()
++        if self.is_js {
++            if self.cap_hint >= self.byte_len { self.cap_hint } else { self.byte_len }
++        } else {
++            self.vec.capacity()
++        }
+     }
+ 
+     /// Reserves capacity for at least `additional` bytes more than the
+@@ -1281,7 +1453,17 @@
+     #[inline]
+     #[stable(feature = "rust1", since = "1.0.0")]
+     pub fn reserve(&mut self, additional: usize) {
+-        self.vec.reserve(additional)
++        if self.is_js {
++            let new_cap = self.byte_len.checked_add(additional).expect("capacity overflow");
++            if new_cap > isize::MAX as usize {
++                panic!("capacity overflow");
++            }
++            if new_cap > self.cap_hint {
++                self.cap_hint = new_cap;
++            }
++        } else {
++            self.vec.reserve(additional);
++        }
+     }
+ 
+     /// Reserves the minimum capacity for at least `additional` bytes more than
+@@ -1331,7 +1513,17 @@
+     #[inline]
+     #[stable(feature = "rust1", since = "1.0.0")]
+     pub fn reserve_exact(&mut self, additional: usize) {
+-        self.vec.reserve_exact(additional)
++        if self.is_js {
++            let new_cap = self.byte_len.checked_add(additional).expect("capacity overflow");
++            if new_cap > isize::MAX as usize {
++                panic!("capacity overflow");
++            }
++            if new_cap > self.cap_hint {
++                self.cap_hint = new_cap;
++            }
++        } else {
++            self.vec.reserve_exact(additional);
++        }
+     }
+ 
+     /// Tries to reserve capacity for at least `additional` bytes more than the
+@@ -1366,7 +1558,20 @@
+     /// ```
+     #[stable(feature = "try_reserve", since = "1.57.0")]
+     pub fn try_reserve(&mut self, additional: usize) -> Result<(), TryReserveError> {
+-        self.vec.try_reserve(additional)
++        if self.is_js {
++            let Some(new_cap) = self.byte_len.checked_add(additional) else {
++                return self.vec.try_reserve(usize::MAX);
++            };
++            if new_cap > isize::MAX as usize {
++                return self.vec.try_reserve(usize::MAX);
++            }
++            if new_cap > self.cap_hint {
++                self.cap_hint = new_cap;
++            }
++            Ok(())
++        } else {
++            self.vec.try_reserve(additional)
++        }
+     }
+ 
+     /// Tries to reserve the minimum capacity for at least `additional` bytes
+@@ -1407,7 +1612,20 @@
+     /// ```
+     #[stable(feature = "try_reserve", since = "1.57.0")]
+     pub fn try_reserve_exact(&mut self, additional: usize) -> Result<(), TryReserveError> {
+-        self.vec.try_reserve_exact(additional)
++        if self.is_js {
++            let Some(new_cap) = self.byte_len.checked_add(additional) else {
++                return self.vec.try_reserve_exact(usize::MAX);
++            };
++            if new_cap > isize::MAX as usize {
++                return self.vec.try_reserve_exact(usize::MAX);
++            }
++            if new_cap > self.cap_hint {
++                self.cap_hint = new_cap;
++            }
++            Ok(())
++        } else {
++            self.vec.try_reserve_exact(additional)
++        }
+     }
+ 
+     /// Shrinks the capacity of this `String` to match its length.
+@@ -1427,7 +1645,11 @@
+     #[inline]
+     #[stable(feature = "rust1", since = "1.0.0")]
+     pub fn shrink_to_fit(&mut self) {
+-        self.vec.shrink_to_fit()
++        if self.is_js {
++            self.cap_hint = self.byte_len;
++        } else {
++            self.vec.shrink_to_fit();
++        }
+     }
+ 
+     /// Shrinks the capacity of this `String` with a lower bound.
+@@ -1454,7 +1676,14 @@
+     #[inline]
+     #[stable(feature = "shrink_to", since = "1.56.0")]
+     pub fn shrink_to(&mut self, min_capacity: usize) {
+-        self.vec.shrink_to(min_capacity)
++        if self.is_js {
++            let target = self.byte_len.max(min_capacity);
++            if target < self.cap_hint {
++                self.cap_hint = target;
++            }
++        } else {
++            self.vec.shrink_to(min_capacity);
++        }
+     }
+ 
+     /// Appends the given [`char`] to the end of this `String`.
+@@ -1478,6 +1707,19 @@
+     #[inline]
+     #[stable(feature = "rust1", since = "1.0.0")]
+     pub fn push(&mut self, ch: char) {
++        if self.is_js {
++            let ch_len = ch.len_utf8();
++            let new_len = self.byte_len.checked_add(ch_len).expect("capacity overflow");
++            if new_len > isize::MAX as usize {
++                panic!("capacity overflow");
++            }
++            self.js_str = js_str_push_char(self.js_str, ch);
++            self.byte_len = new_len;
++            if new_len > self.cap_hint {
++                self.cap_hint = new_len;
++            }
++            return;
++        }
+         let len = self.len();
+         let ch_len = ch.len_utf8();
+         self.reserve(ch_len);
+@@ -1507,7 +1749,11 @@
+     #[stable(feature = "rust1", since = "1.0.0")]
+     #[rustc_const_stable(feature = "const_vec_string_slice", since = "1.87.0")]
+     pub const fn as_bytes(&self) -> &[u8] {
+-        self.vec.as_slice()
++        if self.is_js {
++            self.as_str().as_bytes()
++        } else {
++            self.vec.as_slice()
++        }
+     }
+ 
+     /// Shortens this `String` to the specified length.
+@@ -1539,6 +1785,7 @@
+             return;
+         }
+         assert!(self.is_char_boundary(new_len));
++        self.demote_to_vec();
+         self.vec.truncate(new_len)
+     }
+ 
+@@ -1562,6 +1809,7 @@
+     pub fn pop(&mut self) -> Option<char> {
+         let ch = self.chars().rev().next()?;
+         let newlen = self.len() - ch.len_utf8();
++        self.demote_to_vec();
+         // SAFETY: `newlen` is less than old length.
+         unsafe {
+             self.vec.set_len(newlen);
+@@ -1601,6 +1849,7 @@
+ 
+         let next = idx + ch.len_utf8();
+         let len = self.len();
++        self.demote_to_vec();
+         // SAFETY:
+         // * Since `next` is not bigger than `len`, `self.vec.as_ptr().add(next)`
+         //   is valid for reads and `self.vec.as_mut_ptr().add(idx)` is valid for writes.
+@@ -1660,6 +1909,7 @@
+             rejections.into_iter().chain(core::iter::once((front, self.len())))
+         };
+ 
++        self.demote_to_vec();
+         let mut len = 0;
+         let ptr = self.vec.as_mut_ptr();
+ 
+@@ -1732,6 +1982,7 @@
+             }
+         }
+ 
++        self.demote_to_vec();
+         let len = self.len();
+         let mut guard = SetLenOnDrop { s: self, idx: 0, del_bytes: 0 };
+ 
+@@ -1754,7 +2005,7 @@
+                 // is safe.
+                 ch.encode_utf8(unsafe {
+                     crate::slice::from_raw_parts_mut(
+-                        guard.s.as_mut_ptr().add(guard.idx - guard.del_bytes),
++                        guard.s.vec.as_mut_ptr().add(guard.idx - guard.del_bytes),
+                         ch.len_utf8(),
+                     )
+                 });
+@@ -1798,6 +2049,11 @@
+     #[rustc_confusables("set")]
+     pub fn insert(&mut self, idx: usize, ch: char) {
+         assert!(self.is_char_boundary(idx));
++        if self.is_js && idx == self.byte_len {
++            self.push(ch);
++            return;
++        }
++        self.demote_to_vec();
+ 
+         let len = self.len();
+         let ch_len = ch.len_utf8();
+@@ -1856,6 +2112,11 @@
+     #[rustc_diagnostic_item = "string_insert_str"]
+     pub fn insert_str(&mut self, idx: usize, string: &str) {
+         assert!(self.is_char_boundary(idx));
++        if self.is_js && idx == self.byte_len {
++            self.push_str(string);
++            return;
++        }
++        self.demote_to_vec();
+ 
+         let len = self.len();
+         let amt = string.len();
+@@ -1871,7 +2132,11 @@
+         // or into the uninitialized spare capacity otherwise.
+         // SAFETY: The borrow checker ensures that the source and destination do not overlap.
+         unsafe {
+-            ptr::copy_nonoverlapping(string.as_ptr(), self.vec.as_mut_ptr().add(idx), amt);
++            ptr::copy_nonoverlapping(
++                string.as_bytes().as_ptr(),
++                self.vec.as_mut_ptr().add(idx),
++                amt,
++            );
+         }
+ 
+         // Update the length to include the newly added bytes.
+@@ -1908,6 +2173,7 @@
+     #[stable(feature = "rust1", since = "1.0.0")]
+     #[rustc_const_stable(feature = "const_vec_string_slice", since = "1.87.0")]
+     pub const unsafe fn as_mut_vec(&mut self) -> &mut Vec<u8> {
++        self.demote_to_vec();
+         &mut self.vec
+     }
+ 
+@@ -1932,7 +2198,7 @@
+     #[rustc_confusables("length", "size")]
+     #[lint::no_implicit_autorefs]
+     pub const fn len(&self) -> usize {
+-        self.vec.len()
++        if self.is_js { self.byte_len } else { self.vec.len() }
+     }
+ 
+     /// Returns `true` if this `String` has a length of zero, and `false` otherwise.
+@@ -1985,6 +2251,7 @@
+     #[must_use = "use `.truncate()` if you don't need the other half"]
+     pub fn split_off(&mut self, at: usize) -> String {
+         assert!(self.is_char_boundary(at));
++        self.demote_to_vec();
+         let other = self.vec.split_off(at);
+         // SAFETY: `other` contains only valid UTF-8 because `at` is on a `UTF-8` code point boundary.
+         unsafe { String::from_utf8_unchecked(other) }
+@@ -2009,7 +2276,12 @@
+     #[inline]
+     #[stable(feature = "rust1", since = "1.0.0")]
+     pub fn clear(&mut self) {
+-        self.vec.clear()
++        if self.is_js {
++            self.js_str = JsStr::EMPTY;
++            self.byte_len = 0;
++        } else {
++            self.vec.clear();
++        }
+     }
+ 
+     /// Removes the specified range from the string in bulk, returning all
+@@ -2250,7 +2522,8 @@
+     #[stable(feature = "box_str", since = "1.4.0")]
+     #[must_use = "`self` will be dropped if the result is not used"]
+     #[inline]
+-    pub fn into_boxed_str(self) -> Box<str> {
++    pub fn into_boxed_str(mut self) -> Box<str> {
++        self.demote_to_vec();
+         let slice = self.vec.into_boxed_slice();
+         // SAFETY: `slice` contains only valid UTF-8 because `String` is guaranteed to be valid UTF-8.
+         unsafe { from_boxed_utf8_unchecked(slice) }
+@@ -2282,7 +2555,8 @@
+     /// ```
+     #[stable(feature = "string_leak", since = "1.72.0")]
+     #[inline]
+-    pub fn leak<'a>(self) -> &'a mut str {
++    pub fn leak<'a>(mut self) -> &'a mut str {
++        self.demote_to_vec();
+         let slice = self.vec.leak();
+         // SAFETY: `slice` contains only valid UTF-8 because `String` is guaranteed to be valid UTF-8.
+         unsafe { from_utf8_unchecked_mut(slice) }
+@@ -2451,7 +2725,17 @@
+ #[stable(feature = "rust1", since = "1.0.0")]
+ impl Clone for String {
+     fn clone(&self) -> Self {
+-        String { vec: self.vec.clone() }
++        if self.is_js {
++            String {
++                vec: Vec::new(),
++                js_str: self.js_str,
++                byte_len: self.byte_len,
++                cap_hint: self.byte_len,
++                is_js: true,
++            }
++        } else {
++            String::from_vec(self.vec.clone())
++        }
+     }
+ 
+     /// Clones the contents of `source` into `self`.
+@@ -2459,7 +2743,27 @@
+     /// This method is preferred over simply assigning `source.clone()` to `self`,
+     /// as it avoids reallocation if possible.
+     fn clone_from(&mut self, source: &Self) {
+-        self.vec.clone_from(&source.vec);
++        if source.is_js {
++            if self.is_js {
++                self.js_str = source.js_str;
++                self.byte_len = source.byte_len;
++                if self.byte_len > self.cap_hint {
++                    self.cap_hint = self.byte_len;
++                }
++            } else {
++                self.vec.clear();
++                self.vec.extend_from_slice(source.as_bytes());
++            }
++        } else if self.is_js {
++            let s = source.as_str();
++            self.js_str = if s.is_empty() { JsStr::EMPTY } else { js_str_from_str(s) };
++            self.byte_len = s.len();
++            if self.byte_len > self.cap_hint {
++                self.cap_hint = self.byte_len;
++            }
++        } else {
++            self.vec.clone_from(&source.vec);
++        }
+     }
+ }
+ 
+@@ -2723,12 +3027,14 @@
+ impl Extend<core::ascii::Char> for String {
+     #[inline]
+     fn extend<I: IntoIterator<Item = core::ascii::Char>>(&mut self, iter: I) {
+-        self.vec.extend(iter.into_iter().map(|c| c.to_u8()));
++        for c in iter {
++            self.push(c.to_char());
++        }
+     }
+ 
+     #[inline]
+     fn extend_one(&mut self, c: core::ascii::Char) {
+-        self.vec.push(c.to_u8());
++        self.push(c.to_char());
+     }
+ }
+ 
+@@ -2742,7 +3048,7 @@
+ 
+     #[inline]
+     fn extend_one(&mut self, c: &'a core::ascii::Char) {
+-        self.vec.push(c.to_u8());
++        self.push(c.to_char());
+     }
+ }
+ 

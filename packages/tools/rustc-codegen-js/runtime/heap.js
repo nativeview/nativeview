@@ -264,7 +264,7 @@ globalThis.__rt.dealloc = (p, size, align) => {
     return;
   }
   if (Array.isArray(buf) && !globalThis.__rt._freed.has(buf)) {
-    if (globalThis.__rt._dangling_of.has(buf)) return;
+    if (globalThis.__rt._dangling_of.has(buf) || buf._strMemo) return;
     globalThis.__rt._freed.add(buf);
     buf.length = 0;
     return;

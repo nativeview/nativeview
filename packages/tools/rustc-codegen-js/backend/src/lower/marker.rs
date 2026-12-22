@@ -24,12 +24,41 @@ pub(super) fn lower_marker(
     if let Some(op) = section.strip_prefix("rcgjs.vec.") {
         return lower_vec_marker(cx, op, type_args, args, dest);
     }
+    if let Some(op) = section.strip_prefix("rcgjs.str.") {
+        return lower_str_marker(cx, op, args, dest);
+    }
     if let Some(op) = section.strip_prefix("rcgjs.map.") {
         return lower_map_marker(cx, op, type_args, args, dest);
     }
     vec![jsast::expr_stmt(cx.zombie(format!(
         "unsupported marker `{section}` in hybrid lowerer"
     )))]
+}
+
+fn lower_str_marker(
+    cx: &LowerCx<'_>,
+    op: &str,
+    args: Vec<Expr>,
+    dest: &IrPlace,
+) -> Vec<Stmt> {
+    let member = match op {
+        "as_str" => "str_as_str",
+        "from_str" => "str_from_str",
+        "push_str" => "str_push_str",
+        "push_char" => "str_push_char",
+        "into_raw" => "str_into_raw",
+        _ => {
+            return vec![jsast::expr_stmt(cx.zombie(format!(
+                "unknown `rcgjs.str.{op}` marker in hybrid lowerer"
+            )))];
+        }
+    };
+    let call = jsast::rt_call(member, args);
+    if cx.is_zst(cx.local_info(dest.local).ty) && dest.projections.is_empty() {
+        vec![jsast::expr_stmt(call)]
+    } else {
+        write_place(cx, dest, call)
+    }
 }
 
 fn lower_map_marker(

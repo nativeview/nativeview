@@ -386,4 +386,40 @@ function loadRuntime() {
   assert.equal(popSlot.buf[1], undefined);
 }
 
+// 8. Slice 2D: JS-native dual-state String helpers + wbg String round-trip.
+{
+  const ctx = loadRuntime();
+  const rt = ctx.__rt;
+  const w = rt._wbg;
+
+  assert.equal(rt.str_as_str(0), "");
+  assert.equal(rt.str_as_str("hello"), "hello");
+  let s = rt.str_from_str("héllo");
+  s = rt.str_push_char(s, " ".codePointAt(0));
+  s = rt.str_push_char(s, "🦀".codePointAt(0));
+  s = rt.str_push_str(s, "!");
+  assert.equal(rt.str_as_str(s), "héllo 🦀!");
+
+  // Demote multi-byte JS string to raw Vec<u8> buffer and read via wbg.readString.
+  const [slot, len, cap] = rt.str_into_raw(s, 32);
+  assert.equal(len, 12);
+  assert.equal(cap, 32);
+  assert.ok(Array.isArray(slot.buf));
+  assert.equal(rt.bytes_str(slot.buf, slot.off, len), "héllo 🦀!");
+  const synthAddr = rt.addr(slot, 1);
+  assert.equal(w.readString(synthAddr, len), "héllo 🦀!");
+  rt.vec_dealloc(slot, cap, 1, 1);
+
+  // Empty string with zero capacity returns a dangling pointer with cap 0.
+  const [dPtr, dLen, dCap] = rt.str_into_raw(0, 0);
+  assert.equal(dLen, 0);
+  assert.equal(dCap, 0);
+  assert.ok(rt._dangling_of.has(dPtr.buf));
+
+  // wbg writeString -> linear bytes -> vec_from_raw -> bytes_str round-trip (UTF-8 emoji).
+  const [wPtr, wLen] = w.writeString("wbg-🚀-ok");
+  const wSlot = rt.vec_from_raw(wPtr, wLen, 1, "u8");
+  assert.equal(rt.bytes_str(wSlot.buf, wSlot.off, wLen), "wbg-🚀-ok");
+}
+
 console.log("wbg.test.mjs: all assertions passed");

@@ -52,6 +52,11 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 } else {
                     value
                 };
+                if let Some(converted) =
+                    crate::ptr::cast_str_ptr(self, from_ty, to_ty, value.clone())
+                {
+                    return converted;
+                }
                 crate::ptr::cast_pointer(self, from_pointee, to_pointee, value)
             }
             // Exposing an address is the pointer to integer direction: a real pointer's synthetic

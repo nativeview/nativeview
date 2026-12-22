@@ -4,6 +4,20 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `rustc_codegen_js` Phase 2: JS-native `Vec<T>` and dual-state `String` (`e96c67435e` + Slice 2D)
+
+- **Per-type JS-native `RawVec<T, Global>` / `Vec<T>` (Slice 2C, `e96c67435e`)**:
+  - Replaced upstream's shared non-generic `RawVecInner<Global>` in the sysroot with per-`T` `RawVec<T, A>` (`patches/raw_vec/mod.rs`) backed by generalized `#[link_section = "rcgjs.*"]` markers (`IrCallee::Marker`, `backend/src/{interop/vec.rs,lower/marker.rs}`), disabled `in_place_collect` buffer-punning (`patches/0004-vec-disable-in-place-collect.patch`), and cleared popped slots in `Vec::pop`.
+  - Non-ZST `T ∉ ByteSet` uses direct JS `Array` buffers (`{ buf: new Array(cap), off: 0 }`); ZST `T` allocates nothing (`capacity() == usize::MAX`); `T ∈ ByteSet` lowers directly to linear `ArrayBuffer` memory (`lin_alloc` / `lin_realloc` / `lin_dealloc`).
+  - Added `wbg.js` linear-pointer support to `vec_from_raw` and synthetic `_ADDR_BASE` handling to `__rt.dealloc` / `__rt.realloc`, fixed `NonNull<T>::addr()` pattern-type peeling in `intrinsics/transmute.rs`, fixed Pass 1 and Pass 2 static `&'static [T]` / `&'static str` wrapping (`constant/slice.rs`, `lower/{const_decode,operand}.rs`), and added `Top ByteSet hubs` diagnostics to `classify.rs`.
+- **JS-native dual-state `String` and `&mut str` / linear drop-glue fixes (Slice 2D)**:
+  - Patched `alloc/src/string.rs` and `alloc/src/str.rs` (`patches/0005-string-js-native.patch`) with `rcgjs.str.{as_str,from_str,push_str,push_char,into_raw}` markers (`backend/src/interop/str.rs`, `runtime/text.js`): `String` keeps a native JS `string` on the fast path (`new`, `with_capacity`, `from(&str)` / `to_owned`, `as_str`, `len`, `as_bytes`, `push_str`, `push`, `clone`, `clear`, `format!`) and lazily demotes to `Vec<u8>` only on mutable byte/slice access (`as_mut_vec`, `as_mut_str`, `into_bytes`, `into_raw_parts`, `truncate`, `pop`, `remove`, `insert`, `retain`, `split_off`, `into_boxed_str`, `leak`).
+  - Preserved mutable `{ buf, off, len }` slices for `&mut [u8]` → `&mut str` / `*mut str` casts (`backend/src/{ptr/text.rs,rvalue/cast.rs,lower/cast.rs}`), protected `_strBytes` memo arrays from `dealloc`, and extended `link/graph.rs` (`collect_hybrid_callees`) to force Pass 2 lowering for drop-glue callees invoked from hybrid functions.
+- **Verified live in headless Chrome `--js-flags=--jitless` (`WebAssembly` undefined, `js-minify=on`, `shim.js` `151.4 KiB` raw / `38.9 KiB` gzip)**:
+  - `nativeview-embed-card` (`--features web`): `5.80 MiB` raw / `1.02 MiB` gzip (`12,500 / 15,755` hybrid = `79.3%`), `4.0 ms` init / `219.3 ms` mount (down from `1.06 MiB` gzip / `228.8 ms` baseline), 0 errors, SVG + button click verified.
+  - `nativeview-docs-site` (default features): `47.39 MiB` raw / `6.79 MiB` gzip (`116,240 / 130,282` hybrid = `89.2%`), `10.3 ms` init / `8.12 s` mount (down from `8.87 s` baseline), 0 errors, 603 DOM nodes verified.
+  - All suites pass: `cargo clippy -D warnings`, 129/129 Rust unit tests, 14/14 Node runtime tests (`linear.test.mjs`, `wbg.test.mjs`), and 63/63 `scripts/test.sh` tests (including new `37_vec_native` and `38_string_native`).
+
 ## Full 6-language module/framework docs coverage, `[INV:langtabs-complete]`, and anchored popover / iOS Select fixes
 
 - **`lottie` & `particles` overview docs and strengthened package-docs parity (`3cd7e4f8ce`)**:
