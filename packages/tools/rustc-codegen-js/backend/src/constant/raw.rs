@@ -8,6 +8,7 @@
 //! Nothing here reports anything. A function returns what it found or an error describing what it
 //! could not read, and the caller turns that into whichever kind of diagnostic it deals in.
 
+use base64::Engine as _;
 use rustc_abi::{Size, TagEncoding, VariantIdx, Variants};
 use rustc_middle::mir::interpret::{
     AllocId, Allocation, CtfeProvenance, read_target_uint, write_target_uint,
@@ -200,4 +201,26 @@ pub(crate) fn read_str(
 pub(crate) fn slice_fits(alloc: &Allocation, offset: Size, stride: u64, length: usize) -> bool {
     let end = offset.bytes().saturating_add(stride.saturating_mul(length as u64));
     end <= alloc.len() as u64
+}
+
+/// Base64-encodes a `u8` array/slice of length `> 64` for compact `__rt.b64a("...")` emission.
+pub(crate) fn encode_u8_slice_b64<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    alloc: &Allocation,
+    offset: Size,
+    element_ty: Ty<'tcx>,
+    count: usize,
+) -> Option<String> {
+    if count <= 64
+        || !matches!(
+            crate::value::peel_pattern(crate::value::peel_transparent(tcx, element_ty)).kind(),
+            ty::Uint(ty::UintTy::U8)
+        )
+        || !slice_fits(alloc, offset, 1, count)
+    {
+        return None;
+    }
+    let start = offset.bytes_usize();
+    let bytes = alloc.inspect_with_uninit_and_ptr_outside_interpreter(start..start + count);
+    Some(base64::engine::general_purpose::STANDARD.encode(bytes))
 }

@@ -14,134 +14,34 @@ use crate::jsast::{self, BinOp, Expr, Stmt};
 
 mod call;
 mod cast;
+mod const_decode;
 mod expr;
 mod intrinsics;
+mod lin_static;
 mod mem;
 mod operand;
 mod place;
+#[cfg(test)]
+mod tests;
+mod touch;
 
+pub(crate) use lin_static::LinStaticPool;
+pub(crate) use touch::{collect_chunk_cast_seeds, touches_byte_set};
 use mem::{is_linear_aggregate, load_linear, store_linear};
 
-/// Whether `ir` mentions any non-scalar type in `byte_set` or any pointer to a type in `byte_set`.
-pub(crate) fn touches_byte_set(ir: &IrItem, types: &TypeTable, byte_set: &ByteSet) -> bool {
-    if byte_set.is_empty() {
-        return false;
-    }
-    let hit = |ty: TypeId| {
-        if let Some(info) = types.get(ty) {
-            match info.kind {
-                TypeKind::Ptr { pointee, .. } => return byte_set.contains(pointee),
-                TypeKind::Scalar(_) => return false,
-                _ => return byte_set.contains(ty),
-            }
-        }
-        false
-    };
-    match ir {
-        IrItem::Static(s) => hit(s.ty),
-        IrItem::Fn(f) => {
-            if f.locals.iter().any(|l| hit(l.ty)) {
-                return true;
-            }
-            for block in &f.blocks {
-                for stmt in &block.stmts {
-                    match stmt {
-                        IrStmt::Assign { place, rvalue } => {
-                            if place_hits(place, &hit) || rvalue_hits(rvalue, &hit) {
-                                return true;
-                            }
-                        }
-                        IrStmt::SetDiscriminant { place, ty, .. } => {
-                            if place_hits(place, &hit) || hit(*ty) {
-                                return true;
-                            }
-                        }
-                        IrStmt::CopyNonOverlapping { src, dst, count, pointee } => {
-                            if operand_hits(src, &hit)
-                                || operand_hits(dst, &hit)
-                                || operand_hits(count, &hit)
-                                || hit(*pointee)
-                            {
-                                return true;
-                            }
-                        }
-                        IrStmt::Loc(_) => {}
-                    }
-                }
-                if term_hits(&block.term, &hit) {
-                    return true;
-                }
-            }
-            false
-        }
-    }
-}
-
-fn place_hits(place: &IrPlace, hit: &impl Fn(TypeId) -> bool) -> bool {
-    place.projections.iter().any(|elem| match elem {
-        IrPlaceElem::Field { ty, .. } | IrPlaceElem::OpaqueCast { ty } => hit(*ty),
-        _ => false,
-    })
-}
-
-fn operand_hits(op: &IrOperand, hit: &impl Fn(TypeId) -> bool) -> bool {
-    match op {
-        IrOperand::Copy(p) | IrOperand::Move(p) => place_hits(p, hit),
-        IrOperand::Const(IrConst::RawAlloc { ty, .. } | IrConst::StaticRef { ty, .. }) => hit(*ty),
-        IrOperand::Const(_) => false,
-    }
-}
-
-fn rvalue_hits(rv: &IrRvalue, hit: &impl Fn(TypeId) -> bool) -> bool {
-    match rv {
-        IrRvalue::Use(op) => operand_hits(op, hit),
-        IrRvalue::CopyForDeref(p)
-        | IrRvalue::Ref { place: p, .. }
-        | IrRvalue::RawPtr { place: p, .. }
-        | IrRvalue::Reborrow { place: p } => place_hits(p, hit),
-        IrRvalue::Cast { operand, from_ty, to_ty, .. } => {
-            operand_hits(operand, hit) || hit(*from_ty) || hit(*to_ty)
-        }
-        IrRvalue::BinaryOp { lhs, rhs, lhs_ty, rhs_ty, res_ty, .. } => {
-            operand_hits(lhs, hit)
-                || operand_hits(rhs, hit)
-                || hit(*lhs_ty)
-                || hit(*rhs_ty)
-                || hit(*res_ty)
-        }
-        IrRvalue::UnaryOp { operand, ty, .. } => operand_hits(operand, hit) || hit(*ty),
-        IrRvalue::Discriminant { place, ty } => place_hits(place, hit) || hit(*ty),
-        IrRvalue::Aggregate { operands, ty, .. } => {
-            operands.iter().any(|o| operand_hits(o, hit)) || hit(*ty)
-        }
-        IrRvalue::Repeat { operand, elem_ty, .. } => operand_hits(operand, hit) || hit(*elem_ty),
-        IrRvalue::Unsupported(_) => false,
-    }
-}
-
-fn term_hits(term: &IrTerm, hit: &impl Fn(TypeId) -> bool) -> bool {
-    match term {
-        IrTerm::Drop { place, ty, .. } => place_hits(place, hit) || hit(*ty),
-        IrTerm::SwitchInt { discr, discr_ty, .. } => operand_hits(discr, hit) || hit(*discr_ty),
-        IrTerm::Assert { cond, .. } => operand_hits(cond, hit),
-        IrTerm::Call { callee, args, dest, .. } => {
-            let callee_hit = match callee {
-                IrCallee::Intrinsic { type_args, .. } => type_args.iter().copied().any(hit),
-                IrCallee::Indirect(op) => operand_hits(op, hit),
-                _ => false,
-            };
-            callee_hit || args.iter().any(|a| operand_hits(a, hit)) || place_hits(dest, hit)
-        }
-        _ => false,
-    }
-}
-
 /// Re-lowers `item` at link time with hybrid Object + Linear Memory codegen.
-pub(crate) fn lower_item(item: &mut LinkItem, types: &TypeTable, byte_set: &ByteSet) {
+pub(crate) fn lower_item(
+    item: &mut LinkItem,
+    types: &TypeTable,
+    byte_set: &ByteSet,
+    lin_statics: &mut LinStaticPool,
+) {
     let Some(ir) = item.ir.clone() else { return };
     let mut zombies = Vec::new();
     let decl = match ir {
-        IrItem::Fn(ref ir_fn) => lower_fn(item.name.as_str(), ir_fn, types, byte_set, &mut zombies),
+        IrItem::Fn(ref ir_fn) => {
+            lower_fn(item.name.as_str(), ir_fn, types, byte_set, lin_statics, &mut zombies)
+        }
         IrItem::Static(ref ir_static) => {
             lower_static(item.name.as_str(), ir_static, types, byte_set, &mut zombies)
         }
@@ -173,32 +73,44 @@ fn lower_static(
     byte_set: &ByteSet,
     zombies: &mut Vec<FlatZombie>,
 ) -> Stmt {
-    let init = operand::lower_const_standalone(&ir_static.init, types, byte_set, zombies);
     let init = if byte_set.contains(ir_static.ty) {
-        if is_linear_aggregate(types, byte_set, ir_static.ty) {
+        if let IrConst::RawAlloc { bytes, relocs, .. } = &ir_static.init {
+            let align = types.get(ir_static.ty).map_or(4, |i| i.align.max(1));
+            lin_static::build_lin_static_call(bytes, align, relocs, None)
+        } else {
+            let init =
+                operand::lower_const_standalone(&ir_static.init, types, byte_set, None, zombies);
+            if is_linear_aggregate(types, byte_set, ir_static.ty) {
+                init
+            } else {
+                // Byte-backed scalar static: place in linear memory so `&STATIC` is a linear address.
+                let size = types.get(ir_static.ty).map_or(4, |i| i.size.max(1));
+                let align = types.get(ir_static.ty).map_or(4, |i| i.align.max(1));
+                let addr = jsast::rt_call(
+                    "lin_alloc",
+                    vec![jsast::num(size as f64), jsast::num(align as f64)],
+                );
+                let store = store_linear(types, byte_set, ir_static.ty, jsast::id("$s"), init);
+                let mut body_exprs = Vec::new();
+                for s in store {
+                    if let Stmt::Expr(e) = s {
+                        body_exprs.push(e);
+                    }
+                }
+                body_exprs.push(jsast::id("$s"));
+                jsast::call(
+                    jsast::arrow(vec!["$s".to_owned()], jsast::seq(body_exprs)),
+                    vec![addr],
+                )
+            }
+        }
+    } else {
+        let init = operand::lower_const_standalone(&ir_static.init, types, byte_set, None, zombies);
+        if types.get(ir_static.ty).is_some_and(|i| i.is_indirect_js) {
             init
         } else {
-            // Byte-backed scalar static: place in linear memory so `&STATIC` is a linear address.
-            let size = types.get(ir_static.ty).map_or(4, |i| i.size.max(1));
-            let align = types.get(ir_static.ty).map_or(4, |i| i.align.max(1));
-            let addr = jsast::rt_call("lin_alloc", vec![jsast::num(size as f64), jsast::num(align as f64)]);
-            let store = store_linear(types, byte_set, ir_static.ty, jsast::id("$s"), init);
-            let mut body_exprs = Vec::new();
-            for s in store {
-                if let Stmt::Expr(e) = s {
-                    body_exprs.push(e);
-                }
-            }
-            body_exprs.push(jsast::id("$s"));
-            jsast::call(
-                jsast::arrow(vec!["$s".to_owned()], jsast::seq(body_exprs)),
-                vec![addr],
-            )
+            jsast::array(vec![init])
         }
-    } else if types.get(ir_static.ty).is_some_and(|i| i.is_indirect_js) {
-        init
-    } else {
-        jsast::array(vec![init])
     };
     jsast::let_(name, init)
 }
@@ -207,6 +119,7 @@ pub(super) struct LowerCx<'a> {
     pub(super) types: &'a TypeTable,
     pub(super) byte_set: &'a ByteSet,
     pub(super) ir_fn: &'a IrFn,
+    pub(super) lin_statics: RefCell<&'a mut LinStaticPool>,
     pub(super) zombies: RefCell<Vec<FlatZombie>>,
     pub(super) temps: RefCell<Vec<String>>,
     /// Whether this function saves and restores `__rt.sp` around its body.
@@ -269,6 +182,7 @@ fn lower_fn(
     ir_fn: &IrFn,
     types: &TypeTable,
     byte_set: &ByteSet,
+    lin_statics: &mut LinStaticPool,
     zombies_out: &mut Vec<FlatZombie>,
 ) -> Stmt {
     let ret_is_lin_agg = ir_fn
@@ -280,12 +194,15 @@ fn lower_fn(
         is_linear_aggregate(types, byte_set, l.ty)
             || (l.bare_borrowed && byte_set.contains(l.ty))
     });
-    let has_sp_frame = any_inner_linear || ret_is_lin_agg;
+    let has_sp_frame = any_inner_linear
+        || ret_is_lin_agg
+        || lin_static::has_const_lin_agg_call_arg(ir_fn, types, byte_set);
 
     let cx = LowerCx {
         types,
         byte_set,
         ir_fn,
+        lin_statics: RefCell::new(lin_statics),
         zombies: RefCell::new(Vec::new()),
         temps: RefCell::new(Vec::new()),
         has_sp_frame,
@@ -364,25 +281,24 @@ fn lower_fn(
                     prelude.push(jsast::let_(local.name.clone(), jsast::array(elems)));
                 }
             } else if cx.is_linear_local(idx) {
-                if !is_linear_aggregate(types, byte_set, local.ty) {
-                    // Bare-borrowed byte-backed scalar parameter: spill to linear stack slot.
-                    let size = cx.type_size(local.ty).max(1);
-                    let align = cx.type_align(local.ty);
-                    let slot = jsast::rt_call(
-                        "sp_alloc",
-                        vec![jsast::num(size as f64), jsast::num(align as f64)],
-                    );
-                    let (bind_v, v_id) = cx.temp(jsast::id(local.name.clone()));
-                    prelude.push(bind_v);
-                    prelude.push(jsast::assign_stmt(jsast::id(local.name.clone()), slot));
-                    prelude.extend(store_linear(
-                        types,
-                        byte_set,
-                        local.ty,
-                        jsast::id(local.name.clone()),
-                        v_id,
-                    ));
-                }
+                // Spill by-value linear aggregate and bare-borrowed linear scalar parameters into
+                // the callee's own stack slot so mutations cannot alias the caller's local.
+                let size = cx.type_size(local.ty).max(1);
+                let align = cx.type_align(local.ty);
+                let slot = jsast::rt_call(
+                    "sp_alloc",
+                    vec![jsast::num(size as f64), jsast::num(align as f64)],
+                );
+                let (bind_v, v_id) = cx.temp(jsast::id(local.name.clone()));
+                prelude.push(bind_v);
+                prelude.push(jsast::assign_stmt(jsast::id(local.name.clone()), slot));
+                prelude.extend(store_linear(
+                    types,
+                    byte_set,
+                    local.ty,
+                    jsast::id(local.name.clone()),
+                    v_id,
+                ));
             } else if cx.is_js_boxed(idx) {
                 prelude.push(jsast::assign_stmt(
                     jsast::id(local.name.clone()),
@@ -443,6 +359,14 @@ fn lower_block_stmts(cx: &LowerCx<'_>, block: &IrBlock) -> Vec<Stmt> {
         match stmt {
             IrStmt::Loc(_) => {}
             IrStmt::Assign { place, rvalue } => {
+                if let IrRvalue::Repeat { operand, elem_ty, count } = rvalue {
+                    let (mut pre, resolved, _) = place::resolve_place(cx, place);
+                    if let place::ResolvedPlace::Linear { addr, .. } = resolved {
+                        out.append(&mut pre);
+                        out.extend(expr::fill_linear_repeat(cx, addr, operand, *elem_ty, *count));
+                        continue;
+                    }
+                }
                 let (mut pre, value) = expr::lower_rvalue(cx, rvalue);
                 out.append(&mut pre);
                 out.extend(place::write_place(cx, place, value));
@@ -470,11 +394,18 @@ fn lower_block_stmts(cx: &LowerCx<'_>, block: &IrBlock) -> Vec<Stmt> {
                     )));
                 } else {
                     let mut args = vec![dst_e, src_e, cnt_e];
+                    let clone_arg = if cx.types.get(*pointee).is_some_and(|i| i.is_indirect_js) {
+                        Some(jsast::member(jsast::id("__rt"), "shallow_copy"))
+                    } else {
+                        None
+                    };
                     if cx.type_size(*pointee) > 1
                         && let Some(kind) = operand::scalar_slot_kind(cx.types, *pointee)
                     {
-                        args.push(jsast::undefined());
+                        args.push(clone_arg.unwrap_or_else(jsast::undefined));
                         args.push(jsast::string(kind));
+                    } else if let Some(c) = clone_arg {
+                        args.push(c);
                     }
                     out.push(jsast::expr_stmt(jsast::rt_call("copy_nonoverlapping", args)));
                 }

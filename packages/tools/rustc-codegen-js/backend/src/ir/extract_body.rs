@@ -513,6 +513,9 @@ fn unsize_vtable_name<'tcx>(
     let to_pointee = peel_to_deref(cgu.tcx, to_ty)?;
     let (from_tail, to_tail) =
         cgu.tcx.struct_lockstep_tails_for_codegen(from_pointee, to_pointee, typing_env());
+    if matches!(from_tail.kind(), ty::Dynamic(..)) {
+        return None;
+    }
     let ty::Dynamic(preds, _) = to_tail.kind() else { return None };
     let principal =
         preds.principal().map(|p| cgu.tcx.instantiate_bound_regions_with_erased(p));

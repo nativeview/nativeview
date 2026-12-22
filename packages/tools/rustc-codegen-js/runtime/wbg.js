@@ -28,15 +28,19 @@
   };
 
   // Externref heap slab.
+  const FREE = Symbol("wbg_free");
   const heap = new Array(JSIDX_OFFSET).fill(undefined);
   heap.push(undefined, null, true, false);
-  let heapNext = heap.length;
+  const freeList = [];
 
-  const getObject = (idx) => heap[idx];
+  const getObject = (idx) => {
+    const v = heap[idx];
+    return v === FREE ? undefined : v;
+  };
   const dropObject = (idx) => {
-    if (idx < JSIDX_OFFSET + 4) return;
-    heap[idx] = heapNext;
-    heapNext = idx;
+    if (idx < JSIDX_OFFSET + 4 || idx >= heap.length || heap[idx] === FREE) return;
+    heap[idx] = FREE;
+    freeList.push(idx);
   };
   const takeObject = (idx) => {
     const ret = getObject(idx);
@@ -48,9 +52,7 @@
     if (obj === null) return JSIDX_NULL;
     if (obj === true) return JSIDX_TRUE;
     if (obj === false) return JSIDX_FALSE;
-    if (heapNext === heap.length) heap.push(heap.length + 1);
-    const idx = heapNext;
-    heapNext = heap[idx];
+    const idx = freeList.length > 0 ? freeList.pop() : heap.length;
     heap[idx] = obj;
     return idx;
   };
@@ -138,14 +140,20 @@
       case T.ENUM:
         return { tag, hole: next() };
       case T.STRING_ENUM: {
+        const name = readName();
         const count = next();
-        return { tag, count };
+        const crateId = readName();
+        const modHash = next();
+        return { tag, name, count, invalid: count, hole: count + 1, crateId, modHash };
       }
       case T.DYNAMIC_UNION: {
+        const name = readName();
+        const crateId = readName();
+        const modHash = next();
         const n = next();
         const variants = [];
         for (let k = 0; k < n; k++) variants.push(parseDesc(buf, st));
-        return { tag, variants };
+        return { tag, name, variants, crateId, modHash };
       }
       case T.REF:
       case T.REFMUT:
@@ -244,9 +252,56 @@
     return real;
   };
 
-  const readTypedSlice = (elemTag, ptr, len) => {
-    const bytes = readBytes(ptr, len * elemByteSize(elemTag));
+  const readTypedSlice = (elemTag, ptr, len, writebacks) => {
     const n = len >>> 0;
+    const stride = elemByteSize(elemTag);
+    const total = n * stride;
+    if (writebacks && total > 0) {
+      const p = ptr >>> 0;
+      const viewOf = (ab, byteOff) => {
+        if (elemTag === T.U8) return new Uint8Array(ab, byteOff, n);
+        if (elemTag === T.I8) return new Int8Array(ab, byteOff, n);
+        if (elemTag === T.U16) return new Uint16Array(ab, byteOff, n);
+        if (elemTag === T.I16) return new Int16Array(ab, byteOff, n);
+        if (elemTag === T.U32) return new Uint32Array(ab, byteOff, n);
+        if (elemTag === T.I32) return new Int32Array(ab, byteOff, n);
+        if (elemTag === T.F32) return new Float32Array(ab, byteOff, n);
+        if (elemTag === T.F64) return new Float64Array(ab, byteOff, n);
+        return new Uint8Array(ab, byteOff, total);
+      };
+      if ((p & 0x80000000) === 0 && p < globalThis.__rt._ADDR_BASE) {
+        return viewOf(globalThis.__rt.U8.buffer, p);
+      }
+      let targetBuf = null;
+      let targetOff = 0;
+      if ((p & 0x80000000) !== 0) {
+        const slot = globalThis.__rt.from_handle(p);
+        if (slot && typeof slot === "object" && slot.buf) {
+          targetBuf = slot.buf;
+          targetOff = slot.off | 0;
+        }
+      } else {
+        const base = (p & ~4095) >>> 0;
+        const b = globalThis.__rt._addrToBuf.get(base);
+        if (b !== undefined) {
+          targetBuf = b;
+          targetOff = p - base;
+        }
+      }
+      const scratch = new Uint8Array(readBytes(ptr, total));
+      const view = viewOf(scratch.buffer, scratch.byteOffset);
+      if (targetBuf !== null) {
+        writebacks.push(() => {
+          if (targetBuf instanceof Uint8Array) {
+            targetBuf.set(scratch, targetOff);
+          } else {
+            for (let i = 0; i < total; i++) targetBuf[targetOff + i] = scratch[i];
+          }
+        });
+      }
+      return view;
+    }
+    const bytes = readBytes(ptr, total);
     if (elemTag === T.U8) return new Uint8Array(bytes);
     if (elemTag === T.I8) return new Int8Array(bytes.buffer, bytes.byteOffset, n);
     if (elemTag === T.U16) return new Uint16Array(bytes.buffer, bytes.byteOffset, n);
@@ -268,7 +323,7 @@
     }
   };
 
-  const decodeFromWasm = (desc, p1, p2, p3, p4) => {
+  const decodeFromWasm = (desc, p1, p2, p3, p4, writebacks) => {
     if (!desc) return undefined;
     switch (desc.tag) {
       case T.UNIT:
@@ -298,7 +353,10 @@
         if (desc.inner.tag === T.EXTERNREF || desc.inner.tag === T.NAMED_EXTERNREF) {
           return getObject(p1 >>> 0);
         }
-        return decodeFromWasm(desc.inner, p1, p2, p3, p4);
+        if (desc.tag === T.REFMUT && (desc.inner.tag === T.SLICE || desc.inner.tag === T.VECTOR)) {
+          return readTypedSlice(desc.inner.inner.tag, p1, p2, writebacks);
+        }
+        return decodeFromWasm(desc.inner, p1, p2, p3, p4, writebacks);
       case T.SLICE:
       case T.VECTOR:
         return readTypedSlice(desc.inner.tag, p1, p2);
@@ -308,6 +366,12 @@
         return decodeFromWasm(desc.inner, p1, p2, p3, p4);
       case T.CLOSURE:
         return makeClosure(desc, p1, p2);
+      case T.STRING_ENUM: {
+        const idx = p1 >>> 0;
+        if (idx >= desc.count) return undefined;
+        const vals = (globalThis.__wbg_string_enums || {})[desc.name];
+        return vals ? vals[idx] : idx;
+      }
       case T.RUST_STRUCT: {
         const ptr = p1 >>> 0;
         const Ctor = exportedClasses.get(desc.name);
@@ -316,8 +380,18 @@
       case T.OPTIONAL:
       case T.NULLABLE: {
         const inner = desc.inner;
-        if (inner.tag === T.STRING || inner.tag === T.CACHED_STRING) {
+        const deref =
+          inner.tag === T.REF || inner.tag === T.REFMUT || inner.tag === T.LONGREF
+            ? inner.inner
+            : inner;
+        if (deref.tag === T.STRING || deref.tag === T.CACHED_STRING) {
           return (p1 >>> 0) === 0 ? undefined : readString(p1, p2);
+        }
+        if (deref.tag === T.SLICE || deref.tag === T.VECTOR) {
+          return (p1 >>> 0) === 0 ? undefined : readTypedSlice(deref.inner.tag, p1, p2);
+        }
+        if (deref.tag === T.CLAMPED) {
+          return (p1 >>> 0) === 0 ? undefined : new Uint8ClampedArray(readBytes(p1, p2));
         }
         if (inner.tag === T.EXTERNREF || inner.tag === T.NAMED_EXTERNREF) {
           return (p1 >>> 0) === 0 ? undefined : takeObject(p1 >>> 0);
@@ -340,6 +414,12 @@
         }
         if (inner.tag === T.F64) {
           return p1 === 0 ? undefined : p2;
+        }
+        if (inner.tag === T.STRING_ENUM) {
+          const idx = p1 >>> 0;
+          if (idx >= inner.count) return undefined;
+          const vals = (globalThis.__wbg_string_enums || {})[inner.name];
+          return vals ? vals[idx] : idx;
         }
         if (inner.tag === T.RUST_STRUCT) {
           return (p1 >>> 0) === 0 ? undefined : decodeFromWasm(inner, p1, p2, p3, p4);
@@ -406,12 +486,21 @@
       }
       case T.SEQ_MODE:
         return encodeToWasm(desc.inner, val);
+      case T.STRING_ENUM: {
+        const vals = (globalThis.__wbg_string_enums || {})[desc.name];
+        const idx = vals ? vals.indexOf(val) : -1;
+        return [idx >= 0 ? idx : desc.invalid, undefined, undefined, undefined];
+      }
       case T.RUST_STRUCT:
         return [val ? val.__wbg_ptr >>> 0 : 0, undefined, undefined, undefined];
       case T.OPTIONAL:
       case T.NULLABLE: {
         const inner = desc.inner;
-        if (inner.tag === T.STRING || inner.tag === T.CACHED_STRING) {
+        const deref =
+          inner.tag === T.REF || inner.tag === T.REFMUT || inner.tag === T.LONGREF
+            ? inner.inner
+            : inner;
+        if (deref.tag === T.STRING || deref.tag === T.CACHED_STRING) {
           if (isLikeNone(val)) return [0, 0, undefined, undefined];
           const [ptr, len] = writeString(val);
           return [ptr, len, undefined, undefined];
@@ -433,6 +522,12 @@
         }
         if (inner.tag === T.F64) {
           return isLikeNone(val) ? [0, 0, undefined, undefined] : [1, Number(val), undefined, undefined];
+        }
+        if (inner.tag === T.STRING_ENUM) {
+          if (isLikeNone(val)) return [inner.hole, undefined, undefined, undefined];
+          const vals = (globalThis.__wbg_string_enums || {})[inner.name];
+          const idx = vals ? vals.indexOf(val) : -1;
+          return [idx >= 0 ? idx : inner.invalid, undefined, undefined, undefined];
         }
         if (isLikeNone(val)) return [0, 0, undefined, undefined];
         return encodeToWasm(inner, val);

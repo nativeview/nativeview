@@ -259,6 +259,9 @@ fn read_alloc<'tcx>(
         }
         ty::Array(element_ty, count) => {
             let count = count.try_to_target_usize(tcx).unwrap_or_default() as usize;
+            if let Some(encoded) = raw::encode_u8_slice_b64(tcx, alloc, offset, element_ty, count) {
+                return jsast::rt_call("b64a", vec![jsast::string(encoded)]);
+            }
             jsast::array((0..count).map(|i| field(i, element_ty)).collect())
         }
         // A pointer stored *inside* an allocation: `static S: &str`, `static P: &Point`.
@@ -477,9 +480,14 @@ fn pointer_expr<'tcx>(
                 && alloc.inner().len() > 1
             {
                 let raw = alloc.inner();
-                let bytes = raw.inspect_with_uninit_and_ptr_outside_interpreter(0..raw.len());
-                let elems = bytes.iter().map(|&b| jsast::num(f64::from(b))).collect();
-                return crate::ptr::slot(jsast::array(elems), jsast::num(offset.bytes() as f64));
+                let buf = match raw::encode_u8_slice_b64(tcx, raw, Size::ZERO, pointee, raw.len()) {
+                    Some(encoded) => jsast::rt_call("b64a", vec![jsast::string(encoded)]),
+                    None => {
+                        let bytes = raw.inspect_with_uninit_and_ptr_outside_interpreter(0..raw.len());
+                        jsast::array(bytes.iter().map(|&b| jsast::num(f64::from(b))).collect())
+                    }
+                };
+                return crate::ptr::slot(buf, jsast::num(offset.bytes() as f64));
             }
             let value = read_alloc(cgu, log, alloc.inner(), offset, pointee, span);
             if is_indirect(cgu.tcx, pointee) {
@@ -561,6 +569,10 @@ fn slice_expr<'tcx>(
             span,
             format!("a `&{pointee}` constant runs past the end of its allocation"),
         );
+    }
+    if let Some(encoded) = raw::encode_u8_slice_b64(tcx, alloc, offset, element_ty, length) {
+        let buf = jsast::rt_call("b64a", vec![jsast::string(encoded)]);
+        return crate::ptr::fat_slice(buf, jsast::num(0), jsast::num(length as f64));
     }
     let elements = (0..length)
         .map(|index| {

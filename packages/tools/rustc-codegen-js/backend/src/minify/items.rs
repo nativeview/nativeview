@@ -53,6 +53,8 @@ pub(crate) fn item_renames(corpus: &str, items: &[&LinkItem]) -> BTreeMap<String
     for_each_ident(corpus, |_, ident| {
         if renamable.contains(ident) {
             *counts.entry(ident).or_default() += 1;
+        } else if ident.starts_with('$') {
+            kept.insert(ident.to_owned());
         }
     });
 

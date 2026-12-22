@@ -142,6 +142,204 @@ function loadRuntime() {
   const [p, len] = w.writeString("hello-wbg");
   assert.equal(w.readString(p, len), "hello-wbg");
   rt.lin_dealloc(p, len, 1);
+
+  // 0.2.130 multi-value __wbindgen_number_get / string_get / debug_string.
+  ctx.__wbg_programs = [{
+    imports: [
+      { kind: "fn", shim: "__wbg___wbindgen_number_get_test", name: "__wbindgen_number_get" },
+      { kind: "fn", shim: "__wbg___wbindgen_string_get_test", name: "__wbindgen_string_get" },
+      { kind: "fn", shim: "__wbg___wbindgen_debug_string_test", name: "__wbindgen_debug_string" },
+    ],
+    exports: [],
+  }];
+  rt.initWbg();
+  const numIdx = w.addHeapObject(42.5);
+  const numRet = rt.__wbg___wbindgen_number_get_test(numIdx);
+  assert.equal(numRet.prim1, 1);
+  assert.equal(numRet.prim2, 42.5);
+  const strIdx = w.addHeapObject("nv-docs");
+  const strRet = rt.__wbg___wbindgen_string_get_test(strIdx);
+  assert.equal(w.readString(strRet.prim1, strRet.prim2), "nv-docs");
+  rt.lin_dealloc(strRet.prim1, strRet.prim2, 1);
+  const dbgRet = rt.__wbg___wbindgen_debug_string_test(numIdx);
+  assert.equal(w.readString(dbgRet.prim1, dbgRet.prim2), "42.5");
+  rt.lin_dealloc(dbgRet.prim1, dbgRet.prim2, 1);
+
+  // local_modules with relative ES import resolution.
+  ctx.__wbg_local_modules = {
+    "crate-abc/js/policy.js": "export const LIMIT = 7;",
+    "crate-abc/js/host.js": "import { LIMIT } from './policy.js';\nexport function getLimit() { return LIMIT * 2; }",
+  };
+  ctx.__wbg_programs = [{
+    inline_js: [],
+    imports: [{
+      module: { named: "crate-abc/js/host.js" },
+      kind: "fn",
+      shim: "__wbg_getLimit_test",
+      name: "getLimit",
+      desc: () => { for (const t of [15, 0, 0, 4, 4]) rt.__wbindgen_describe(t); },
+    }],
+    exports: [],
+  }];
+  rt.initWbg();
+  assert.equal(rt.__wbg_getLimit_test().prim1, 14);
+}
+
+// 4. OPTIONAL(REF(STRING|SLICE|CLAMPED)) decoding/encoding + prog.structs new_shim/methods/free.
+{
+  const ctx = loadRuntime();
+  const rt = ctx.__rt;
+  const w = rt._wbg;
+  ctx.__wbg_rt = { malloc: (n, a) => rt.lin_alloc(n, a) };
+
+  // OPTIONAL(REF(STRING)): e.g. `ns: Option<&str>` for SVG namespace URI.
+  const optRefStr = { tag: w.T.OPTIONAL, inner: { tag: w.T.REF, inner: { tag: w.T.STRING } } };
+  const [svgPtr, svgLen] = w.writeString("http://www.w3.org/2000/svg");
+  assert.equal(w.decodeFromWasm(optRefStr, svgPtr, svgLen, 0, 0), "http://www.w3.org/2000/svg");
+  assert.equal(w.decodeFromWasm(optRefStr, 0, 0, 0, 0), undefined);
+  const encSome = w.encodeToWasm(optRefStr, "http://www.w3.org/2000/svg");
+  assert.equal(w.readString(encSome[0], encSome[1]), "http://www.w3.org/2000/svg");
+  const encNone = w.encodeToWasm(optRefStr, undefined);
+  assert.equal(encNone[0], 0);
+  assert.equal(encNone[1], 0);
+  rt.lin_dealloc(svgPtr, svgLen, 1);
+  rt.lin_dealloc(encSome[0], encSome[1], 1);
+
+  // OPTIONAL(REF(SLICE(U8))) & OPTIONAL(REF(CLAMPED)).
+  const optRefSlice = {
+    tag: w.T.OPTIONAL,
+    inner: { tag: w.T.REF, inner: { tag: w.T.SLICE, inner: { tag: w.T.U8 } } },
+  };
+  const optRefClamped = {
+    tag: w.T.OPTIONAL,
+    inner: { tag: w.T.REF, inner: { tag: w.T.CLAMPED } },
+  };
+  const bp = rt.lin_alloc(3, 1);
+  rt.U8.set([10, 20, 30], bp);
+  assert.deepEqual([...w.decodeFromWasm(optRefSlice, bp, 3, 0, 0)], [10, 20, 30]);
+  assert.equal(w.decodeFromWasm(optRefSlice, 0, 0, 0, 0), undefined);
+  const cl = w.decodeFromWasm(optRefClamped, bp, 3, 0, 0);
+  assert.ok(cl instanceof ctx.Uint8ClampedArray);
+  assert.deepEqual([...cl], [10, 20, 30]);
+  assert.equal(w.decodeFromWasm(optRefClamped, 0, 0, 0, 0), undefined);
+  rt.lin_dealloc(bp, 3, 1);
+
+  // prog.structs `new_shim`, exported class method, and `free`.
+  let freedPtr = 0;
+  let seenSelf = 0;
+  ctx.__wbg_programs = [{
+    inline_js: [],
+    imports: [],
+    structs: [{ name: "DemoEvents", new_shim: "__wbg_demoevents_new_1234", free: (p) => { freedPtr = p; } }],
+    exports: [{
+      name: "ping",
+      class: "DemoEvents",
+      free: (p) => { freedPtr = p; },
+      fn: (selfPtr, x) => { seenSelf = selfPtr; return { prim1: (x | 0) + 5 }; },
+      desc: () => {
+        // FUNCTION, 0, 2 args (RUST_STRUCT "DemoEvents", I32=4), ret I32=4
+        const nm = Array.from("DemoEvents", (c) => c.charCodeAt(0));
+        for (const t of [15, 0, 2, 23, nm.length, ...nm, 4, 4, 4]) rt.__wbindgen_describe(t);
+      },
+    }],
+  }];
+  const ex = rt.initWbg();
+  const handle = rt.__wbg_demoevents_new_1234(777);
+  const inst = w.takeObject(handle);
+  assert.ok(inst instanceof ex.DemoEvents);
+  assert.equal(inst.ping(10), 15);
+  assert.equal(seenSelf, 777);
+  inst.free();
+  assert.equal(freedPtr, 777);
+}
+
+// 5. instanceof returns bare 1/0, _wbg_cb_unref borrows without double-free, and dotted
+//    `Uint8Array.prototype.set.call` writes back into `&mut [u8]`.
+{
+  const ctx = loadRuntime();
+  const rt = ctx.__rt;
+  const w = rt._wbg;
+  let unrefCalls = 0;
+
+  ctx.__wbg_programs = [{
+    inline_js: [],
+    imports: [
+      { kind: "type", shim: "__wbg_instanceof_Uint8Array_test", name: "Uint8Array", ns: [] },
+      { kind: "fn", shim: "__wbg__wbg_cb_unref_test", name: "_wbg_cb_unref" },
+      {
+        kind: "fn",
+        shim: "__wbg_prototypesetcall_test",
+        ns: ["Uint8Array"],
+        name: "prototype.set.call",
+        desc: () => {
+          // FUNCTION, 0, 2 args: REFMUT(SLICE(U8)), REF(NAMED_EXTERNREF("Uint8Array")), ret UNIT
+          const nm = Array.from("Uint8Array", (c) => c.charCodeAt(0));
+          for (const t of [15, 0, 2, 20, 22, 1, 19, 25, nm.length, ...nm, 33, 33]) {
+            rt.__wbindgen_describe(t);
+          }
+        },
+      },
+    ],
+    exports: [],
+  }];
+  rt.initWbg();
+
+  // instanceof returns bare numeric 1 / 0 (not { prim1 }).
+  const arrIdx = w.addHeapObject(new ctx.Uint8Array([9, 8, 7]));
+  const strIdx = w.addHeapObject("not-a-typed-array");
+  assert.strictEqual(rt.__wbg_instanceof_Uint8Array_test(arrIdx), 1);
+  assert.strictEqual(rt.__wbg_instanceof_Uint8Array_test(strIdx), 0);
+
+  // _wbg_cb_unref borrows (does not free), so subsequent drop does not corrupt free list.
+  const cb = () => {};
+  cb._wbg_cb_unref = () => { unrefCalls += 1; };
+  const cbIdx = w.addHeapObject(cb);
+  rt.__wbg__wbg_cb_unref_test(cbIdx);
+  assert.equal(unrefCalls, 1);
+  assert.equal(w.getObject(cbIdx), cb);
+  rt.__wbindgen_object_drop_ref(cbIdx);
+  rt.__wbindgen_object_drop_ref(cbIdx); // idempotent double-drop guard
+  const nextA = w.addHeapObject({ a: 1 });
+  const nextB = w.addHeapObject({ b: 2 });
+  assert.notEqual(nextA, nextB);
+  assert.deepEqual(w.getObject(nextA), { a: 1 });
+  assert.deepEqual(w.getObject(nextB), { b: 2 });
+
+  // Uint8Array.prototype.set.call writes into linear memory and into Object-model byte arrays.
+  const linDst = rt.lin_alloc(3, 1);
+  rt.__wbg_prototypesetcall_test(linDst, 3, 0, 0, arrIdx, 0, 0, 0);
+  assert.deepEqual([...rt.U8.slice(linDst, linDst + 3)], [9, 8, 7]);
+  rt.lin_dealloc(linDst, 3, 1);
+
+  const objBuf = [0, 0, 0];
+  const objAddr = rt.addr({ buf: objBuf, off: 0 }, 1);
+  rt.__wbg_prototypesetcall_test(objAddr, 3, 0, 0, arrIdx, 0, 0, 0);
+  assert.deepEqual(objBuf, [9, 8, 7]);
+}
+
+// 6. T.STRING_ENUM descriptor parsing + decode/encode (e.g. ResizeObserverBoxOptions).
+{
+  const ctx = loadRuntime();
+  const rt = ctx.__rt;
+  const w = rt._wbg;
+  ctx.__wbg_string_enums = {
+    ResizeObserverBoxOptions: ["content-box", "border-box", "device-pixel-content-box"],
+  };
+  const nm = Array.from("ResizeObserverBoxOptions", (c) => c.charCodeAt(0));
+  const cr = Array.from("web-sys", (c) => c.charCodeAt(0));
+  const stream = [w.T.STRING_ENUM, nm.length, ...nm, 3, cr.length, ...cr, 42];
+  const desc = w.parseDesc(stream, { i: 0 });
+  assert.equal(desc.name, "ResizeObserverBoxOptions");
+  assert.equal(desc.count, 3);
+  assert.equal(w.decodeFromWasm(desc, 0, 0, 0, 0), "content-box");
+  assert.equal(w.decodeFromWasm(desc, 1, 0, 0, 0), "border-box");
+  assert.equal(w.decodeFromWasm(desc, 3, 0, 0, 0), undefined);
+  assert.equal(w.encodeToWasm(desc, "border-box")[0], 1);
+  assert.equal(w.encodeToWasm(desc, "unknown")[0], 3);
+  const optDesc = { tag: w.T.OPTIONAL, inner: desc };
+  assert.equal(w.decodeFromWasm(optDesc, 1, 0, 0, 0), "border-box");
+  assert.equal(w.decodeFromWasm(optDesc, 4, 0, 0, 0), undefined);
+  assert.equal(w.encodeToWasm(optDesc, undefined)[0], 4);
 }
 
 console.log("wbg.test.mjs: all assertions passed");

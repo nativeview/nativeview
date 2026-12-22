@@ -27,48 +27,37 @@ pub(super) fn resolve(
 
     let (mut reachable, mut parents) = reach(sess, &table);
     let mut wbg_referenced_shims = std::collections::HashSet::new();
+    let table_keys: std::collections::HashSet<String> = if wbg_sections.is_empty() {
+        std::collections::HashSet::new()
+    } else {
+        table.keys().map(|k| k.as_str().to_owned()).collect()
+    };
     if !wbg_sections.is_empty() {
-        for name in &reachable {
-            if let Some(item) = table.get(name) {
-                collect_wbg_rt_calls(&item.js, &mut wbg_referenced_shims);
-            }
-        }
-        let mut extra_wbg_roots: Vec<JsName> = Vec::new();
-        for core_rt in [
-            "__wbindgen_malloc",
-            "__wbindgen_realloc",
-            "__wbindgen_free",
-            "__wbindgen_exn_store",
-            "__wbindgen_destroy_closure",
-            "__wbindgen_jspi_set_rejected",
-        ] {
-            let key = JsName::new(core_rt.to_owned());
-            if table.contains_key(&key) {
-                extra_wbg_roots.push(key);
-            }
-        }
-        for shim in &wbg_referenced_shims {
-            let desc = JsName::new(format!("__wbindgen_describe_{shim}"));
-            if table.contains_key(&desc) {
-                extra_wbg_roots.push(desc);
-            }
-        }
-        if !extra_wbg_roots.is_empty() {
-            let mut all_roots: Vec<JsName> = reachable.clone();
-            all_roots.extend(extra_wbg_roots);
-            let (r2, p2) = reach_from(&table, &all_roots);
-            reachable = r2;
-            parents = p2;
-        }
+        expand_wbg(
+            &table,
+            &table_keys,
+            wbg_sections,
+            &mut reachable,
+            &mut parents,
+            &mut wbg_referenced_shims,
+        );
     }
-    let reachable_seeds: Vec<crate::ir::ByteSeed> = reachable
+    let mut reachable_seeds: Vec<crate::ir::ByteSeed> = reachable
         .iter()
         .filter_map(|name| table.get(name))
         .flat_map(|item| item.seeds.iter().copied())
         .collect();
+    if !reachable_seeds.is_empty() {
+        for name in &reachable {
+            if let Some(ir) = table.get(name).and_then(|item| item.ir.as_ref()) {
+                crate::lower::collect_chunk_cast_seeds(ir, types, &mut reachable_seeds);
+            }
+        }
+    }
     let byte_set = crate::classify::classify_program(types, &reachable_seeds);
     if !byte_set.is_empty() {
         let mut lowered: BTreeSet<JsName> = BTreeSet::new();
+        let mut lin_statics = crate::lower::LinStaticPool::default();
         loop {
             let mut any_lowered = false;
             for name in &reachable {
@@ -82,19 +71,34 @@ pub(super) fn resolve(
                             .as_ref()
                             .is_some_and(|ir| crate::lower::touches_byte_set(ir, types, &byte_set)))
                 {
-                    crate::lower::lower_item(item, types, &byte_set);
+                    crate::lower::lower_item(item, types, &byte_set, &mut lin_statics);
                     any_lowered = true;
                 }
+            }
+            for ls_item in lin_statics.drain_new() {
+                lowered.insert(ls_item.name.clone());
+                table.insert(ls_item.name.clone(), ls_item);
             }
             if !any_lowered {
                 break;
             }
+            let prev_len = reachable.len();
             let (r2, p2) = reach_from(&table, &reachable);
-            if r2.len() == reachable.len() {
-                break;
-            }
             reachable = r2;
             parents = p2;
+            if !wbg_sections.is_empty() {
+                expand_wbg(
+                    &table,
+                    &table_keys,
+                    wbg_sections,
+                    &mut reachable,
+                    &mut parents,
+                    &mut wbg_referenced_shims,
+                );
+            }
+            if reachable.len() == prev_len {
+                break;
+            }
         }
     }
     // With chunks the same zombie would otherwise be reported twice, once here and once for the
@@ -137,6 +141,71 @@ pub(super) fn resolve(
         ));
     }
     out
+}
+
+/// Iteratively discovers `__rt.__wbg_*` / `__rt.__wbindgen_*` shims referenced by reachable
+/// items, plus `__wbindgen_describe_*` functions and live `#[wasm_bindgen]` struct methods/frees,
+/// expanding `reachable` until fixpoint.
+fn expand_wbg(
+    table: &BTreeMap<JsName, LinkItem>,
+    table_keys: &std::collections::HashSet<String>,
+    wbg_sections: &[Vec<u8>],
+    reachable: &mut Vec<JsName>,
+    parents: &mut HashMap<JsName, JsName>,
+    wbg_referenced_shims: &mut std::collections::HashSet<String>,
+) {
+    loop {
+        let prev_len = reachable.len();
+        let prev_shims = wbg_referenced_shims.len();
+        for name in reachable.iter() {
+            if let Some(item) = table.get(name) {
+                collect_wbg_rt_calls(&item.js, wbg_referenced_shims);
+            }
+        }
+        let mut extra_wbg_roots: Vec<JsName> = Vec::new();
+        for core_rt in [
+            "__wbindgen_malloc",
+            "__wbindgen_realloc",
+            "__wbindgen_free",
+            "__wbindgen_exn_store",
+            "__wbindgen_destroy_closure",
+            "__wbindgen_jspi_set_rejected",
+        ] {
+            let key = JsName::new(core_rt.to_owned());
+            if table.contains_key(&key) {
+                extra_wbg_roots.push(key);
+            }
+        }
+        for shim in wbg_referenced_shims.iter() {
+            let desc = JsName::new(format!("__wbindgen_describe_{shim}"));
+            if table.contains_key(&desc) {
+                extra_wbg_roots.push(desc);
+            }
+        }
+        let reachable_names: std::collections::HashSet<String> =
+            reachable.iter().map(|n| n.as_str().to_owned()).collect();
+        for sym in crate::wbg::collect_extra_roots(
+            wbg_sections,
+            table_keys,
+            &reachable_names,
+            wbg_referenced_shims,
+        ) {
+            let key = JsName::new(sym);
+            if table.contains_key(&key) {
+                extra_wbg_roots.push(key);
+            }
+        }
+        if !extra_wbg_roots.is_empty() {
+            let mut all_roots: Vec<JsName> = reachable.clone();
+            all_roots.extend(extra_wbg_roots);
+            let (r2, p2) = reach_from(table, &all_roots);
+            *reachable = r2;
+            *parents = p2;
+        }
+        if reachable.len() == prev_len && wbg_referenced_shims.len() == prev_shims {
+            break;
+        }
+    }
 }
 
 /// Scans lowered JS text for `__rt.__wbg_*` / `__rt.__wbindgen_*` foreign calls.

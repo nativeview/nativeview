@@ -144,7 +144,7 @@ impl Printer {
                 // only shape the grammar allows bare — and the only shape this AST can build,
                 // having no destructuring and no defaults.
                 match (self.compact(), params.as_slice()) {
-                    (true, [only]) => self.out.push_str(only),
+                    (true, [only]) if !only.starts_with("...") => self.out.push_str(only),
                     _ => self.params(params),
                 }
                 match body {

@@ -152,14 +152,20 @@ impl<'tcx> Namer<'tcx> {
         ty: Ty<'tcx>,
         trait_ref: Option<ExistentialTraitRef<'tcx>>,
     ) -> JsName {
-        let ty = self.stable_ty(ty);
-        let (path, key) = match trait_ref {
-            Some(trait_ref) => {
-                let trait_ = self.stable_trait(trait_ref);
-                (format!("vtable::{ty}::{trait_}"), format!("vtable\u{1}{ty}\u{1}{trait_}"))
-            }
-            None => (format!("vtable::{ty}"), format!("vtable\u{1}{ty}")),
+        let erased_ty = self.tcx.erase_and_anonymize_regions(ty);
+        let erased_tr = trait_ref.map(|tr| self.tcx.erase_and_anonymize_regions(tr));
+        let hash = self.tcx.with_stable_hashing_context(|mut hcx| {
+            let mut hasher = StableHasher::new();
+            erased_ty.stable_hash(&mut hcx, &mut hasher);
+            erased_tr.stable_hash(&mut hcx, &mut hasher);
+            hasher.finish::<Hash64>()
+        });
+        let ty_str = self.stable_ty(ty);
+        let path = match trait_ref {
+            Some(trait_ref) => format!("vtable::{ty_str}::{}", self.stable_trait(trait_ref)),
+            None => format!("vtable::{ty_str}"),
         };
+        let key = format!("vtable\u{1}{:016x}", hash.as_u64());
         match self.style {
             // Even in mangled mode a vtable has no symbol to fall back on.
             NameStyle::Readable | NameStyle::Mangled => JsName::new(readable(&path, &key)),
@@ -180,13 +186,18 @@ impl<'tcx> Namer<'tcx> {
     /// no def path in it at all and prints the same from anywhere.
     fn stable_ty(&self, ty: Ty<'tcx>) -> String {
         let args = |args: ty::GenericArgs<'tcx>| {
-            let tys: Vec<String> = args
+            let parts: Vec<String> = args
                 .as_slice()
                 .iter()
-                .filter_map(|arg| arg.as_type())
-                .map(|arg| self.stable_ty(arg))
+                .filter_map(|arg| {
+                    if let Some(t) = arg.as_type() {
+                        Some(self.stable_ty(t))
+                    } else {
+                        arg.as_const().map(|c| format!("{c}"))
+                    }
+                })
                 .collect();
-            if tys.is_empty() { String::new() } else { format!("<{}>", tys.join(",")) }
+            if parts.is_empty() { String::new() } else { format!("<{}>", parts.join(",")) }
         };
         match ty.kind() {
             ty::Adt(def, generics) => format!("{}{}", self.stem(def.did()), args(generics)),
@@ -210,17 +221,35 @@ impl<'tcx> Namer<'tcx> {
                 format!("*{} {}", mutability.ptr_str(), self.stable_ty(inner))
             }
             ty::Slice(element) => format!("[{}]", self.stable_ty(element)),
-            ty::Array(element, _) => format!("[{};N]", self.stable_ty(element)),
+            ty::Array(element, len) => {
+                let n = len
+                    .try_to_target_usize(self.tcx)
+                    .map_or_else(|| format!("{len}"), |v| v.to_string());
+                format!("[{};{n}]", self.stable_ty(element))
+            }
             ty::Pat(base, _) => self.stable_ty(base),
             ty::Tuple(elements) => {
                 let parts: Vec<String> =
                     elements.iter().map(|element| self.stable_ty(element)).collect();
                 format!("({})", parts.join(","))
             }
-            ty::Dynamic(predicates, ..) => match predicates.principal() {
-                Some(principal) => format!("dyn {}", self.stem(principal.skip_binder().def_id)),
-                None => "dyn".to_string(),
-            },
+            ty::Dynamic(predicates, ..) => {
+                let parts: Vec<String> = predicates
+                    .iter()
+                    .map(|pred| match pred.skip_binder() {
+                        ty::ExistentialPredicate::Trait(tr) => self.stable_trait(tr),
+                        ty::ExistentialPredicate::Projection(proj) => {
+                            let rhs = match proj.term.kind() {
+                                ty::TermKind::Ty(t) => self.stable_ty(t),
+                                ty::TermKind::Const(c) => format!("{c}"),
+                            };
+                            format!("{}={rhs}", self.stem(proj.def_id))
+                        }
+                        ty::ExistentialPredicate::AutoTrait(did) => self.stem(did),
+                    })
+                    .collect();
+                if parts.is_empty() { "dyn".to_string() } else { format!("dyn {}", parts.join("+")) }
+            }
             // No def path anywhere in it: the primitives, `str`, `!`, a function pointer.
             _ => with_no_trimmed_paths!(format!("{ty}")),
         }

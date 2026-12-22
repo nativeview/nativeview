@@ -29,6 +29,7 @@ function loadRuntime() {
     String,
     TextEncoder,
     TextDecoder,
+    atob,
   };
   ctx.globalThis = ctx;
   vm.createContext(ctx);
@@ -246,4 +247,184 @@ test("subslice, lin_obj_get/set across lin_copy, lin_compare_bytes on slots, fro
 
   rt.lin_dealloc(p, 16, 4);
   rt.lin_dealloc(q, 16, 4);
+
+  // b64, b64a, bitreverse, copysign helpers.
+  assert.deepEqual([...rt.b64("SGVsbG8=")], [72, 101, 108, 108, 111]);
+  const arrB64 = rt.b64a("SGVsbG8=");
+  assert.ok(Array.isArray(arrB64));
+  assert.deepEqual(arrB64, [72, 101, 108, 108, 111]);
+  assert.equal(rt.bitreverse(0b10110000, 8), 0b00001101);
+  assert.equal(rt.bitreverse(0x80000001, 32), 0x80000001);
+  assert.equal(rt.bitreverse(1n, 64), 1n << 63n);
+  assert.equal(rt.copysign(3.5, -1), -3.5);
+  assert.equal(rt.copysign(-3.5, 1), 3.5);
+  assert.ok(Object.is(rt.copysign(0, -0), -0));
+  assert.equal(rt.pow(10, 2), 100);
+  assert.equal(rt.powf(2, 3), 8);
+  assert.equal(rt.hypot(3, 4), 5);
+  assert.equal(rt.hypotf(3, 4), 5);
+  assert.equal(rt.atan2(0, 1), 0);
+});
+
+test("from_handle high-bit sentinels, lin_slot('str'), and ptrOff heap-block promotion", () => {
+  const rt = loadRuntime();
+
+  // High-bit sentinel addresses (e.g. rc::Weak::new uses usize::MAX = 0xffffffff).
+  assert.equal(rt.from_handle(0xffffffff), 0xffffffff);
+  assert.equal(rt.from_handle(0x80000000), 0x80000000);
+
+  // lin_slot(addr, "str") decodes a linear fat &str {ptr, len} into a 1-slot JS string box.
+  const textBytes = new TextEncoder().encode("nativeview");
+  const strBuf = rt.lin_alloc(textBytes.length, 1);
+  rt.U8.set(textBytes, strBuf);
+  const fatAddr = rt.lin_alloc(8, 4);
+  rt.DV.setUint32(fatAddr, strBuf, true);
+  rt.DV.setUint32(fatAddr + 4, textBytes.length, true);
+  const strSlot = rt.lin_slot(fatAddr, "str");
+  assert.equal(strSlot.buf[strSlot.off], "nativeview");
+  rt.lin_dealloc(fatAddr, 8, 4);
+  rt.lin_dealloc(strBuf, textBytes.length, 1);
+
+  // lin_slot passes through existing JS slots and supports "handle" slots for &T in linear memory.
+  const existing = { buf: [42], off: 0 };
+  assert.equal(rt.lin_slot(existing, "u8"), existing);
+  const hp = rt.lin_alloc(4, 4);
+  const targetA = { label: "a" };
+  const targetB = { label: "b" };
+  rt.DV.setUint32(hp, rt.handle_of(targetA), true);
+  const hSlot = rt.lin_slot(hp, "handle");
+  assert.equal(hSlot.buf[hSlot.off], targetA);
+  hSlot.buf[hSlot.off] = targetB;
+  assert.equal(rt.from_handle(rt.DV.getUint32(hp, true)), targetB);
+  assert.equal(rt.handle_of(hSlot), hp);
+  rt.lin_dealloc(hp, 4, 4);
+
+  // ptrOff promotes an Object-model byte heap block to linear memory during lin_copy.
+  const heapPtr = rt.alloc(4, 1);
+  heapPtr.buf[0] = 0xde;
+  heapPtr.buf[1] = 0xad;
+  heapPtr.buf[2] = 0xbe;
+  heapPtr.buf[3] = 0xef;
+  const dst = rt.lin_alloc(4, 4);
+  rt.lin_copy(dst, heapPtr, 4);
+  assert.deepEqual([...rt.U8.slice(dst, dst + 4)], [0xde, 0xad, 0xbe, 0xef]);
+  rt.lin_dealloc(dst, 4, 4);
+
+  // slice() over a scaled u32 pointer (e.g. *const [u32] as *const u8) unpacks little-endian bytes.
+  const words = [0x61746164, 0x0000766e]; // "data", "nv\0\0"
+  const scaled = rt.scale({ buf: words, off: 0 }, 4);
+  const byteSlice = rt.slice(scaled, 6);
+  assert.equal(rt.as_str(byteSlice), "datanv");
+
+  // slice() over a dangling alignment (0 < addr < 4096) with len=0 preserves a valid empty buffer.
+  const danglingSlice = rt.slice(4, 0);
+  assert.ok(Array.isArray(danglingSlice.buf));
+  assert.equal(danglingSlice.off, 0);
+  assert.equal(danglingSlice.len, 0);
+  assert.equal(rt.ptr_eq({ buf: danglingSlice.buf, off: 0 }, { buf: danglingSlice.buf, off: 0 }), true);
+
+  // copy(dst, src, count) handles zero-count copies and overlapping Object-model slices.
+  const arr = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }];
+  rt.copy({ buf: arr, off: 1 }, { buf: arr, off: 0 }, 2);
+  assert.deepEqual(arr.map((o) => o.id), [1, 1, 2, 4]);
+  rt.copy(4, 4, 0);
+
+  // scale() on linear U8 and U32 views preserves the real linear byte address.
+  const linWords = rt.lin_alloc(8, 4);
+  rt.DV.setUint32(linWords, 0x61746164, true);
+  assert.equal(rt.scale({ buf: rt.U8, off: linWords }, 4), linWords);
+  assert.equal(rt.scale({ buf: rt.U32, off: linWords >>> 2 }, 4), linWords);
+  rt.lin_dealloc(linWords, 8, 4);
+
+  // slice_ptr() on a JS string yields its UTF-8 byte slot (used by str::get_unchecked/trim/split).
+  const sp = rt.slice_ptr("/docs/api");
+  assert.equal(rt.as_str(rt.slice(rt.offset(sp, 1, 1), 4)), "docs");
+
+  // lin_load_str() honors slice handle's own `.len` over uninitialized stack bytes at addr+4.
+  const fatSlot = rt.lin_alloc(8, 4);
+  rt.DV.setUint32(fatSlot, rt.handle_of(rt.str_bytes("0 0 24 24")), true);
+  rt.DV.setUint32(fatSlot + 4, 9999, true); // stale stack garbage
+  assert.equal(rt.lin_load_str(fatSlot), "0 0 24 24");
+  rt.lin_dealloc(fatSlot, 8, 4);
+
+  // ptr_off handles any linear TypedArray view (U8/U32) and from_handle preserves non-number values.
+  const typedAddr = rt.lin_alloc(16, 4);
+  assert.equal(rt.ptr_off({ buf: rt.U8, off: typedAddr, len: 16 }), typedAddr);
+  assert.equal(rt.ptr_off({ buf: rt.U32, off: typedAddr >>> 2, len: 4 }), typedAddr);
+  const slotVal = { buf: rt.U8, off: typedAddr };
+  assert.equal(rt.from_handle(slotVal), slotVal);
+
+  // lin_copy unwraps handle-encoded JS byte array slots (e.g. core::fmt template bytes).
+  const tplSlot = { buf: [197, 32, 0, 0, 112, 2, 0], off: 5 };
+  const tplHandle = rt.to_linear(tplSlot, 1);
+  rt.lin_copy(typedAddr, tplHandle, 2);
+  assert.equal(rt.DV.getUint16(typedAddr, true), 2);
+  rt.lin_dealloc(typedAddr, 16, 4);
+});
+
+test("lin_slice, lin_load_slice (str/slice/handle/bool), slotKey len, unwindow ownership, ptr_eq mixed", () => {
+  const rt = loadRuntime();
+
+  // lin_slice over linear i16 and bool views.
+  const i16Buf = rt.lin_alloc(8, 2);
+  rt.DV.setInt16(i16Buf, -1234, true);
+  rt.DV.setInt16(i16Buf + 2, 5678, true);
+  const s16 = rt.lin_slice(i16Buf, 2, "i16");
+  assert.equal(s16.buf[s16.off], -1234);
+  assert.equal(s16.buf[s16.off + 1], 5678);
+  assert.equal(s16.len, 2);
+  rt.lin_dealloc(i16Buf, 8, 2);
+
+  // lin_load_slice with "str" and "slice" (static &[&str] / &[&[u8]] tables).
+  const s0 = rt.lin_static(new Uint8Array([47, 47]), 1); // "//"
+  const s1 = rt.lin_static(new Uint8Array([58]), 1); // ":"
+  const strTable = rt.lin_static(new Uint8Array([0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]), 4, [0, s0, 8, s1]);
+  const fatStrSlice = rt.lin_alloc(8, 4);
+  rt.DV.setUint32(fatStrSlice, strTable, true);
+  rt.DV.setUint32(fatStrSlice + 4, 2, true);
+  const loadedStrs = rt.lin_load_slice(fatStrSlice, "str");
+  assert.equal(loadedStrs.len, 2);
+  assert.equal(loadedStrs.buf[loadedStrs.off], "//");
+  assert.equal(loadedStrs.buf[loadedStrs.off + 1], ":");
+  const loadedSlices = rt.lin_load_slice(fatStrSlice, "slice", "u8");
+  assert.equal(loadedSlices.len, 2);
+  assert.equal(loadedSlices.buf[0].len, 2);
+  assert.equal(loadedSlices.buf[0].buf[loadedSlices.buf[0].off], 47);
+  assert.equal(loadedSlices.buf[1].len, 1);
+  assert.equal(loadedSlices.buf[1].buf[loadedSlices.buf[1].off], 58);
+
+  // lin_load_slice with "handle" decodes a static &[fn()] table.
+  const fnA = () => 1;
+  const fnB = () => 2;
+  const fnTable = rt.lin_static(new Uint8Array(8), 4, [0, fnA, 4, fnB]);
+  rt.DV.setUint32(fatStrSlice, fnTable, true);
+  rt.DV.setUint32(fatStrSlice + 4, 2, true);
+  const loadedFns = rt.lin_load_slice(fatStrSlice, "handle");
+  assert.equal(loadedFns.buf[0], fnA);
+  assert.equal(loadedFns.buf[1], fnB);
+  rt.lin_dealloc(fatStrSlice, 8, 4);
+
+  // slotKey distinguishes fat slice handles from thin pointer handles at the same offset.
+  const shared = [1, 2, 3];
+  const thin = { buf: shared, off: 0 };
+  const fat = { buf: shared, off: 0, len: 3 };
+  assert.notEqual(rt.handle_of(thin), rt.handle_of(fat));
+  assert.equal(rt.from_handle(rt.handle_of(thin)).len, undefined);
+  assert.equal(rt.from_handle(rt.handle_of(fat)).len, 3);
+
+  // unwindow transfers heap-block ownership from Box<[T; N]> to its inner element array.
+  const boxedArr = rt.alloc(8, 4);
+  const inner = ["line0", "line1"];
+  boxedArr.buf[0] = inner;
+  const unwound = rt.unwindow(boxedArr);
+  assert.equal(unwound.buf, inner);
+  assert.equal(unwound.off, 0);
+  rt.dealloc(unwound, 8, 4);
+
+  // ptr_eq compares linear addresses against { buf: U8, off } slots.
+  const p = rt.lin_alloc(8, 4);
+  assert.equal(rt.ptr_eq(p, { buf: rt.U8, off: p }), true);
+  assert.equal(rt.ptr_eq({ buf: rt.U8, off: p }, p), true);
+  assert.equal(rt.ptr_eq(p, { buf: rt.U8, off: p + 4 }), false);
+  rt.lin_dealloc(p, 8, 4);
 });

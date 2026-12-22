@@ -283,3 +283,39 @@ fn the_hottest_name_gets_the_shortest() {
     assert!(text.starts_with("function f$h0(a) {"), "{text}");
     assert!(text.contains("let d = 0;\n  let b = 0;\n  let c = 0;"), "{text}");
 }
+
+#[test]
+fn item_renames_never_collide_with_existing_dollar_locals() {
+    let item = |name: &str, js: &str| LinkItem {
+        name: crate::item::JsName::new(name.to_owned()),
+        kind: crate::item::ItemKind::Fn,
+        js: js.to_owned(),
+        refs: BTreeSet::new(),
+        zombies: Vec::new(),
+        seeds: Vec::new(),
+        ir: None,
+        linkage: crate::item::Linkage::internal(),
+        debug_path: String::new(),
+        map: crate::item::ItemMap::default(),
+        dts: None,
+    };
+    let mut items = vec![item(
+        "hybrid_fn$h0",
+        "function hybrid_fn$h0($caller) { let $sp = __rt.sp; let $bb = 0; let $t0 = $sp; return $t0 + $bb; }\n",
+    )];
+    // Generate enough items so the $a..$z..$__ sequence crosses `$sp`, `$bb`, and `$t0`.
+    for i in 0..2500 {
+        let name = format!("f_{i}$h0");
+        let js = format!("function {name}() {{ return {i}; }}\n");
+        items.push(item(&name, &js));
+    }
+    let refs: Vec<&LinkItem> = items.iter().collect();
+    let corpus: String = items.iter().map(|i| i.js.clone()).collect();
+    let renames = item_renames(&corpus, &refs);
+    for forbidden in ["$sp", "$bb", "$t0", "$caller"] {
+        assert!(
+            !renames.values().any(|v| v == forbidden),
+            "item_renames assigned colliding name `{forbidden}`"
+        );
+    }
+}

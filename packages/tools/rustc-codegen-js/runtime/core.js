@@ -121,3 +121,59 @@ globalThis.__rt.ctpop = (v, bits) => {
   x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
   return Math.imul((x + (x >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
 };
+
+globalThis.__rt.bitreverse = (v, bits) => {
+  if (typeof v === "bigint") {
+    let x = BigInt.asUintN(bits, v);
+    let out = 0n;
+    for (let i = 0; i < bits; i++) {
+      out = (out << 1n) | (x & 1n);
+      x >>= 1n;
+    }
+    return out;
+  }
+  let x = v >>> 0;
+  let out = 0;
+  for (let i = 0; i < bits; i++) {
+    out = ((out << 1) | (x & 1)) >>> 0;
+    x >>>= 1;
+  }
+  return out >>> 0;
+};
+
+globalThis.__rt.copysign = (x, y) => {
+  const a = Math.abs(x);
+  return y < 0 || Object.is(y, -0) ? -a : a;
+};
+
+globalThis.__rt.b64 = (s) => {
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+};
+
+globalThis.__rt.b64a = (s) => Array.from(globalThis.__rt.b64(s));
+
+// Standard C libm externs (`std::f32` / `std::f64` transcendental methods).
+(() => {
+  const rt = globalThis.__rt;
+  const f = Math.fround;
+  const libm = {
+    sin: Math.sin, cos: Math.cos, tan: Math.tan,
+    asin: Math.asin, acos: Math.acos, atan: Math.atan, atan2: Math.atan2,
+    sinh: Math.sinh, cosh: Math.cosh, tanh: Math.tanh,
+    asinh: Math.asinh, acosh: Math.acosh, atanh: Math.atanh,
+    exp: Math.exp, exp2: (x) => 2 ** x, expm1: Math.expm1,
+    log: Math.log, log2: Math.log2, log10: Math.log10, log1p: Math.log1p,
+    pow: Math.pow, cbrt: Math.cbrt, hypot: Math.hypot, sqrt: Math.sqrt,
+    fabs: Math.abs, floor: Math.floor, ceil: Math.ceil, trunc: Math.trunc,
+    round: (x) => (x < 0 ? -Math.floor(-x + 0.5) : Math.floor(x + 0.5)),
+    fmod: (x, y) => x % y, fma: (x, y, z) => x * y + z, ldexp: (x, n) => x * 2 ** n,
+    copysign: rt.copysign,
+  };
+  for (const [k, fn] of Object.entries(libm)) {
+    if (rt[k] === undefined) rt[k] = fn;
+    if (rt[k + "f"] === undefined) rt[k + "f"] = (...a) => f(fn(...a));
+  }
+})();

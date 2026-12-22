@@ -45,25 +45,39 @@ pub(super) fn lower_cast(
             {
                 return res;
             }
-            // Wide-to-thin pointer cast (`*const [T] as *const T`, `*const dyn Tr as *const ()`):
-            // extract the thin data pointer before any representation conversion.
-            let val = if cx.type_size(from_ty) == 8 && cx.type_size(to_ty) == 4 {
+            // Wide-to-thin pointer cast (`*const [T] as *const T`, `*const [u32] as *const u8`,
+            // `*const dyn Tr as *const ()`): extract the thin data pointer and unwrap a slice's
+            // element type so subsequent `scale` / `unscale` / `to_linear` checks see `T`, not `[T]`.
+            let (val, from_p) = if cx.type_size(from_ty) == 8 && cx.type_size(to_ty) == 4 {
                 match from_p.and_then(|p| cx.types.get(p)).map(|i| &i.kind) {
-                    Some(TypeKind::Slice(_) | TypeKind::Str) => {
-                        if from_p.is_some_and(|fp| cx.byte_set.contains(fp))
+                    Some(TypeKind::Slice(elem)) => {
+                        let elem = *elem;
+                        let thin = if cx.byte_set.contains(elem)
+                            || (from_p.is_some_and(|fp| cx.byte_set.contains(fp))
+                                && to_p.is_some_and(|tp| cx.byte_set.contains(tp)))
+                        {
+                            jsast::rt_call("ptr_off", vec![val])
+                        } else {
+                            jsast::rt_call("slice_ptr", vec![val])
+                        };
+                        (thin, Some(elem))
+                    }
+                    Some(TypeKind::Str) => {
+                        let thin = if from_p.is_some_and(|fp| cx.byte_set.contains(fp))
                             && to_p.is_some_and(|tp| cx.byte_set.contains(tp))
                         {
                             jsast::rt_call("ptr_off", vec![val])
                         } else {
                             jsast::rt_call("slice_ptr", vec![val])
-                        }
+                        };
+                        (thin, from_p)
                     }
                     // `DynTrait` and unsized-tail structs (`RcInner<dyn Any>`, `ArcInner<[T]>`)
                     // both use `{ ptr, meta }`.
-                    _ => jsast::member(val, "ptr"),
+                    _ => (jsast::member(val, "ptr"), from_p),
                 }
             } else {
-                val
+                (val, from_p)
             };
             match (from_p, to_p) {
                 (Some(fp), Some(tp)) if cx.byte_set.contains(fp) && cx.byte_set.contains(tp) => {
@@ -82,6 +96,7 @@ pub(super) fn lower_cast(
                                     | TypeKind::Enum { js_repr: EnumJsRepr::Number, .. }
                                     | TypeKind::Str
                                     | TypeKind::Slice(_)
+                                    | TypeKind::Ptr { .. }
                             )
                         )
                     {
@@ -356,21 +371,47 @@ fn lower_unsize(
         }
         cur
     };
-    let fat_ptr = if let Some(vt) = vtable {
+    let from_unsized = cx.types.get(from_p).is_some_and(|i| !i.is_sized);
+    let to_unsized = cx.types.get(to_p).is_some_and(|i| !i.is_sized);
+    let fat_ptr = if from_unsized && to_unsized {
+        // Trait object upcast (`&(dyn Any + Send + Sync) -> &dyn Any`, etc.): preserve the
+        // existing concrete `{ ptr, meta }` carried by `raw_ptr`.
+        raw_ptr
+    } else if let Some(vt) = vtable {
         jsast::object_of(vec![("ptr", raw_ptr), ("meta", jsast::id(vt.as_str()))])
-    } else if let Some(TypeKind::Array { len, .. }) = cx.types.get(from_p).map(|i| &i.kind) {
-        if cx.byte_set.contains(from_p) {
-            jsast::object_of(vec![
-                ("buf", jsast::member(jsast::id("__rt"), "U8")),
-                ("off", raw_ptr),
-                ("len", jsast::num(*len as f64)),
-            ])
+    } else if let Some(TypeKind::Array { elem, len }) = cx.types.get(from_p).map(|i| &i.kind) {
+        if *len == 0 || cx.is_zst(*elem) {
+            if cx.byte_set.contains(from_p) {
+                let align = cx.type_align(from_p).max(1);
+                jsast::object_of(vec![
+                    ("buf", jsast::member(jsast::id("__rt"), "U8")),
+                    ("off", jsast::num(align as f64)),
+                    ("len", jsast::num(*len as f64)),
+                ])
+            } else {
+                jsast::object_of(vec![
+                    ("buf", jsast::array(Vec::new())),
+                    ("off", jsast::num(0)),
+                    ("len", jsast::num(*len as f64)),
+                ])
+            }
+        } else if cx.byte_set.contains(from_p) {
+            if let Some(kind) = super::operand::scalar_slot_kind(cx.types, *elem)
+                && kind != "u8"
+            {
+                jsast::rt_call(
+                    "lin_slice",
+                    vec![raw_ptr, jsast::num(*len as f64), jsast::string(kind)],
+                )
+            } else {
+                jsast::object_of(vec![
+                    ("buf", jsast::member(jsast::id("__rt"), "U8")),
+                    ("off", raw_ptr),
+                    ("len", jsast::num(*len as f64)),
+                ])
+            }
         } else {
-            jsast::object_of(vec![
-                ("buf", raw_ptr),
-                ("off", jsast::num(0)),
-                ("len", jsast::num(*len as f64)),
-            ])
+            jsast::rt_call("unwindow_slice", vec![raw_ptr, jsast::num(*len as f64)])
         }
     } else if cx.types.get(to_p).is_some_and(|i| !i.is_sized)
         && let Some(len) = unsized_struct_array_tail_len(cx.types, from_p, to_p)

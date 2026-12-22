@@ -28,7 +28,7 @@ pub(super) fn extract_const_value<'tcx>(
                     bits: ft.bit_width() as u16,
                     raw_bits: int.to_uint(int.size()) as u64,
                 },
-                ty::Int(_) | ty::Uint(_) => {
+                ty::Int(_) | ty::Uint(_) | ty::RawPtr(..) => {
                     let bits = int.size().bits() as u16;
                     let signed = matches!(peeled.kind(), ty::Int(_));
                     IrConst::Int { bits, signed, value: int.to_uint(int.size()) }

@@ -62,7 +62,12 @@ pub(super) fn resolve_place(
                 };
                 let pointee = ptr_pointee(cx.types, ptr_ty).unwrap_or(ptr_ty);
                 is_direct_ref = false;
-                if cx.byte_set.contains(pointee) {
+                if let Some(TypeKind::Scalar(scalar)) = cx.types.get(pointee).map(|i| &i.kind) {
+                    let (bind, tmp) = cx.temp(ptr_expr);
+                    pre.push(bind);
+                    current =
+                        ResolvedPlace::DualScalarPtr { ptr: tmp, scalar: *scalar, ty: pointee };
+                } else if cx.byte_set.contains(pointee) {
                     current = ResolvedPlace::Linear { addr: ptr_expr, ty: pointee };
                 } else if matches!(
                     cx.types.get(pointee).map(|i| &i.kind),
@@ -74,7 +79,14 @@ pub(super) fn resolve_place(
                     pre.push(bind);
                     current =
                         ResolvedPlace::DualScalarPtr { ptr: tmp, scalar, ty: pointee };
-                } else if cx.type_size(pointee) == 4 && ptr_pointee(cx.types, pointee).is_some() {
+                } else if let Some(inner_p) = ptr_pointee(cx.types, pointee)
+                    && (cx.type_size(pointee) == 4
+                        || (cx.type_size(pointee) == 8
+                            && matches!(
+                                cx.types.get(inner_p).map(|i| &i.kind),
+                                Some(TypeKind::Slice(_) | TypeKind::Str)
+                            )))
+                {
                     let (bind, tmp) = cx.temp(ptr_expr);
                     pre.push(bind);
                     current = ResolvedPlace::DualPtr { ptr: tmp, ty: pointee };
@@ -104,7 +116,7 @@ pub(super) fn resolve_place(
             },
             IrPlaceElem::Field { index, ty: field_ty } => {
                 is_direct_ref = false;
-                if cx.is_zst(*field_ty) {
+                if cx.is_zst(*field_ty) && !matches!(current, ResolvedPlace::Linear { .. }) {
                     current = ResolvedPlace::JsVar { expr: jsast::undefined(), ty: *field_ty };
                     variant = None;
                     continue;
@@ -205,43 +217,7 @@ pub(super) fn resolve_place(
                 pre.extend(idx_pre);
                 current = match current {
                     ResolvedPlace::Linear { addr, ty } => {
-                        let elem_ty = elem_type(cx.types, ty).unwrap_or(ty);
-                        let stride = cx.type_size(elem_ty);
-                        if matches!(cx.types.get(ty).map(|i| &i.kind), Some(TypeKind::Slice(_)))
-                            && let Some(scalar) = peel_scalar_kind(cx.types, elem_ty)
-                            && let Some(kind) = scalar_slot_kind(cx.types, elem_ty)
-                        {
-                            let slot = jsast::rt_call(
-                                "slice_slot",
-                                vec![
-                                    addr,
-                                    idx_expr,
-                                    jsast::num(stride.max(1) as f64),
-                                    jsast::string(kind),
-                                ],
-                            );
-                            let (bind, tmp) = cx.temp(slot);
-                            pre.push(bind);
-                            ResolvedPlace::DualScalarPtr { ptr: tmp, scalar, ty: elem_ty }
-                        } else {
-                            let base = if matches!(
-                                cx.types.get(ty).map(|i| &i.kind),
-                                Some(TypeKind::Slice(_))
-                            ) {
-                                jsast::rt_call("ptr_off", vec![addr])
-                            } else {
-                                addr
-                            };
-                            let off = if stride <= 1 {
-                                idx_expr
-                            } else {
-                                jsast::binary(BinOp::Mul, idx_expr, jsast::num(stride as f64))
-                            };
-                            ResolvedPlace::Linear {
-                                addr: jsast::binary(BinOp::Add, base, off),
-                                ty: elem_ty,
-                            }
-                        }
+                        index_linear_seq(cx, &mut pre, addr, ty, idx_expr, None)
                     }
                     ResolvedPlace::DualScalarPtr { ptr, scalar, ty } => {
                         ResolvedPlace::DualScalarPtr { ptr, scalar, ty }
@@ -249,26 +225,12 @@ pub(super) fn resolve_place(
                     ResolvedPlace::DualPtr { ptr, ty } => ResolvedPlace::DualPtr { ptr, ty },
                     ResolvedPlace::DualSlotPtr { ptr, ty } => {
                         let elem_ty = elem_type(cx.types, ty).unwrap_or(ty);
-                        ResolvedPlace::JsVar {
-                            expr: jsast::index(dual_slot_read(ptr), idx_expr),
-                            ty: elem_ty,
-                        }
+                        let indexed = index_js_seq(cx, &mut pre, dual_slot_read(ptr), ty, idx_expr, false);
+                        ResolvedPlace::JsVar { expr: indexed, ty: elem_ty }
                     }
                     ResolvedPlace::JsVar { expr, ty } => {
                         let elem_ty = elem_type(cx.types, ty).unwrap_or(ty);
-                        let indexed = if matches!(
-                            cx.types.get(ty).map(|i| &i.kind),
-                            Some(TypeKind::Slice(_))
-                        ) {
-                            let (bind, tmp) = cx.temp(expr);
-                            pre.push(bind);
-                            jsast::index(
-                                jsast::member(tmp.clone(), "buf"),
-                                jsast::binary(BinOp::Add, jsast::member(tmp, "off"), idx_expr),
-                            )
-                        } else {
-                            jsast::index(expr, idx_expr)
-                        };
+                        let indexed = index_js_seq(cx, &mut pre, expr, ty, idx_expr, false);
                         ResolvedPlace::JsVar { expr: indexed, ty: elem_ty }
                     }
                 };
@@ -278,40 +240,9 @@ pub(super) fn resolve_place(
                 is_direct_ref = false;
                 current = match current {
                     ResolvedPlace::Linear { addr, ty } => {
-                        let elem_ty = elem_type(cx.types, ty).unwrap_or(ty);
-                        let stride = cx.type_size(elem_ty);
                         let idx =
                             if *from_end { min_length.saturating_sub(*offset) } else { *offset };
-                        if matches!(cx.types.get(ty).map(|i| &i.kind), Some(TypeKind::Slice(_)))
-                            && let Some(scalar) = peel_scalar_kind(cx.types, elem_ty)
-                            && let Some(kind) = scalar_slot_kind(cx.types, elem_ty)
-                        {
-                            let slot = jsast::rt_call(
-                                "slice_slot",
-                                vec![
-                                    addr,
-                                    jsast::num(idx as f64),
-                                    jsast::num(stride.max(1) as f64),
-                                    jsast::string(kind),
-                                ],
-                            );
-                            let (bind, tmp) = cx.temp(slot);
-                            pre.push(bind);
-                            ResolvedPlace::DualScalarPtr { ptr: tmp, scalar, ty: elem_ty }
-                        } else {
-                            let base = if matches!(
-                                cx.types.get(ty).map(|i| &i.kind),
-                                Some(TypeKind::Slice(_))
-                            ) {
-                                jsast::rt_call("ptr_off", vec![addr])
-                            } else {
-                                addr
-                            };
-                            ResolvedPlace::Linear {
-                                addr: addr_offset(base, (idx as u32) * stride),
-                                ty: elem_ty,
-                            }
-                        }
+                        index_linear_seq(cx, &mut pre, addr, ty, jsast::num(idx as f64), Some(idx as u32))
                     }
                     ResolvedPlace::DualScalarPtr { ptr, scalar, ty } => {
                         ResolvedPlace::DualScalarPtr { ptr, scalar, ty }
@@ -319,30 +250,27 @@ pub(super) fn resolve_place(
                     ResolvedPlace::DualPtr { ptr, ty } => ResolvedPlace::DualPtr { ptr, ty },
                     ResolvedPlace::DualSlotPtr { ptr, ty } => {
                         let elem_ty = elem_type(cx.types, ty).unwrap_or(ty);
-                        let base = dual_slot_read(ptr);
-                        let idx = if *from_end {
-                            jsast::binary(
-                                BinOp::Sub,
-                                jsast::member(base.clone(), "length"),
-                                jsast::num(*offset as f64),
-                            )
-                        } else {
-                            jsast::num(*offset as f64)
-                        };
-                        ResolvedPlace::JsVar { expr: jsast::index(base, idx), ty: elem_ty }
+                        let indexed = index_js_seq(
+                            cx,
+                            &mut pre,
+                            dual_slot_read(ptr),
+                            ty,
+                            jsast::num(*offset as f64),
+                            *from_end,
+                        );
+                        ResolvedPlace::JsVar { expr: indexed, ty: elem_ty }
                     }
                     ResolvedPlace::JsVar { expr, ty } => {
                         let elem_ty = elem_type(cx.types, ty).unwrap_or(ty);
-                        let idx = if *from_end {
-                            jsast::binary(
-                                BinOp::Sub,
-                                jsast::member(expr.clone(), "length"),
-                                jsast::num(*offset as f64),
-                            )
-                        } else {
-                            jsast::num(*offset as f64)
-                        };
-                        ResolvedPlace::JsVar { expr: jsast::index(expr, idx), ty: elem_ty }
+                        let indexed = index_js_seq(
+                            cx,
+                            &mut pre,
+                            expr,
+                            ty,
+                            jsast::num(*offset as f64),
+                            *from_end,
+                        );
+                        ResolvedPlace::JsVar { expr: indexed, ty: elem_ty }
                     }
                 };
                 variant = None;
@@ -410,6 +338,75 @@ pub(super) fn resolve_place(
     (pre, current, is_direct_ref)
 }
 
+fn index_linear_seq(
+    cx: &LowerCx<'_>,
+    pre: &mut Vec<Stmt>,
+    addr: Expr,
+    ty: TypeId,
+    idx_expr: Expr,
+    const_idx: Option<u32>,
+) -> ResolvedPlace {
+    let elem_ty = elem_type(cx.types, ty).unwrap_or(ty);
+    let stride = cx.type_size(elem_ty);
+    let is_slice = matches!(cx.types.get(ty).map(|i| &i.kind), Some(TypeKind::Slice(_)));
+    if is_slice
+        && let Some(scalar) = peel_scalar_kind(cx.types, elem_ty)
+        && let Some(kind) = scalar_slot_kind(cx.types, elem_ty)
+    {
+        let slot = jsast::rt_call(
+            "slice_slot",
+            vec![addr, idx_expr, jsast::num(stride.max(1) as f64), jsast::string(kind)],
+        );
+        let (bind, tmp) = cx.temp(slot);
+        pre.push(bind);
+        return ResolvedPlace::DualScalarPtr { ptr: tmp, scalar, ty: elem_ty };
+    }
+    let base = if is_slice { jsast::rt_call("ptr_off", vec![addr]) } else { addr };
+    let next = if let Some(ci) = const_idx {
+        addr_offset(base, ci * stride)
+    } else {
+        let off = if stride <= 1 {
+            idx_expr
+        } else {
+            jsast::binary(BinOp::Mul, idx_expr, jsast::num(stride as f64))
+        };
+        jsast::binary(BinOp::Add, base, off)
+    };
+    ResolvedPlace::Linear { addr: next, ty: elem_ty }
+}
+
+fn index_js_seq(
+    cx: &LowerCx<'_>,
+    pre: &mut Vec<Stmt>,
+    expr: Expr,
+    ty: TypeId,
+    offset: Expr,
+    from_end: bool,
+) -> Expr {
+    if matches!(cx.types.get(ty).map(|i| &i.kind), Some(TypeKind::Slice(_))) {
+        let (bind, tmp) = cx.temp(expr);
+        pre.push(bind);
+        let idx = if from_end {
+            jsast::binary(BinOp::Sub, jsast::member(tmp.clone(), "len"), offset)
+        } else {
+            offset
+        };
+        jsast::index(
+            jsast::member(tmp.clone(), "buf"),
+            jsast::binary(BinOp::Add, jsast::member(tmp, "off"), idx),
+        )
+    } else if from_end {
+        let (bind, tmp) = cx.temp(expr);
+        pre.push(bind);
+        jsast::index(
+            tmp.clone(),
+            jsast::binary(BinOp::Sub, jsast::member(tmp, "length"), offset),
+        )
+    } else {
+        jsast::index(expr, offset)
+    }
+}
+
 pub(super) fn read_place(cx: &LowerCx<'_>, place: &IrPlace) -> (Vec<Stmt>, Expr) {
     let (pre, resolved, _) = resolve_place(cx, place);
     let has_deref = place.projections.iter().any(|p| matches!(p, IrPlaceElem::Deref));
@@ -442,6 +439,15 @@ pub(super) fn read_place(cx: &LowerCx<'_>, place: &IrPlace) -> (Vec<Stmt>, Expr)
     (pre, val)
 }
 
+fn dual_write(ptr: Expr, value: Expr, lin: Vec<Stmt>) -> Stmt {
+    let is_num = jsast::method_call(jsast::id("Number"), "isInteger", vec![ptr.clone()]);
+    let slot = jsast::assign_stmt(
+        jsast::index(jsast::member(ptr.clone(), "buf"), jsast::member(ptr, "off")),
+        value,
+    );
+    jsast::if_else(is_num, lin, vec![slot])
+}
+
 pub(super) fn write_place(cx: &LowerCx<'_>, place: &IrPlace, value: Expr) -> Vec<Stmt> {
     let (mut out, resolved, is_direct_ref) = resolve_place(cx, place);
     match resolved {
@@ -449,66 +455,76 @@ pub(super) fn write_place(cx: &LowerCx<'_>, place: &IrPlace, value: Expr) -> Vec
             out.extend(store_linear(cx.types, cx.byte_set, ty, addr, value));
         }
         ResolvedPlace::DualScalarPtr { ptr, scalar, .. } => {
-            let is_num = jsast::method_call(jsast::id("Number"), "isInteger", vec![ptr.clone()]);
-            let slot_write = jsast::assign_stmt(
-                jsast::index(jsast::member(ptr.clone(), "buf"), jsast::member(ptr.clone(), "off")),
-                value.clone(),
-            );
-            let lin_write = super::mem::store_scalar(scalar, ptr, value);
-            out.push(jsast::if_else(is_num, vec![lin_write], vec![slot_write]));
+            let lin = vec![super::mem::store_scalar(scalar, ptr.clone(), value.clone())];
+            out.push(dual_write(ptr, value, lin));
         }
         ResolvedPlace::DualPtr { ptr, ty } => {
-            let is_num = jsast::method_call(jsast::id("Number"), "isInteger", vec![ptr.clone()]);
-            let slot_write = jsast::assign_stmt(
-                jsast::index(jsast::member(ptr.clone(), "buf"), jsast::member(ptr.clone(), "off")),
-                value.clone(),
-            );
-            let lin_write = store_linear(cx.types, cx.byte_set, ty, ptr, value);
-            out.push(jsast::if_else(is_num, lin_write, vec![slot_write]));
+            let lin = store_linear(cx.types, cx.byte_set, ty, ptr.clone(), value.clone());
+            out.push(dual_write(ptr, value, lin));
         }
-        ResolvedPlace::DualSlotPtr { ptr, ty } => {
-            if !cx.is_zst(ty) {
-                let is_num =
-                    jsast::method_call(jsast::id("Number"), "isInteger", vec![ptr.clone()]);
-                let lin_write =
-                    jsast::expr_stmt(jsast::rt_call("lin_obj_set", vec![ptr.clone(), value.clone()]));
-                let slot_write = jsast::assign_stmt(
-                    jsast::index(jsast::member(ptr.clone(), "buf"), jsast::member(ptr, "off")),
-                    value,
-                );
-                out.push(jsast::if_else(is_num, vec![lin_write], vec![slot_write]));
+        ResolvedPlace::DualSlotPtr { ptr, ty } if !cx.is_zst(ty) => {
+            let lin = vec![jsast::expr_stmt(jsast::rt_call(
+                "lin_obj_set",
+                vec![ptr.clone(), value.clone()],
+            ))];
+            out.push(dual_write(ptr, value, lin));
+        }
+        ResolvedPlace::DualSlotPtr { .. } => {}
+        ResolvedPlace::JsVar { expr, ty } if !cx.is_zst(ty) => {
+            out.push(if is_direct_ref {
+                jsast::expr_stmt(jsast::rt_call("overwrite", vec![expr, value]))
+            } else {
+                jsast::assign_stmt(expr, value)
+            });
+        }
+        ResolvedPlace::JsVar { .. } => {}
+    }
+    out
+}
+
+fn lin_ref_slot(cx: &LowerCx<'_>, addr: Expr, ty: TypeId) -> Expr {
+    if let Some(kind) = scalar_slot_kind(cx.types, ty) {
+        return jsast::rt_call("lin_slot", vec![addr, jsast::string(kind)]);
+    }
+    if let Some(info) = cx.types.get(ty) {
+        if matches!(info.kind, TypeKind::Scalar(ScalarKind::FnPtr)) {
+            return jsast::rt_call("lin_slot", vec![addr, jsast::string("handle")]);
+        }
+        if let TypeKind::Ptr { pointee, is_raw, .. } = info.kind {
+            if info.size == 8
+                && !is_raw
+                && matches!(cx.types.get(pointee).map(|p| &p.kind), Some(TypeKind::Str))
+            {
+                return jsast::rt_call("lin_slot", vec![addr, jsast::string("str")]);
             }
-        }
-        ResolvedPlace::JsVar { expr, ty } => {
-            if !cx.is_zst(ty) {
-                if is_direct_ref {
-                    out.push(jsast::expr_stmt(jsast::rt_call("overwrite", vec![expr, value])));
-                } else {
-                    out.push(jsast::assign_stmt(expr, value));
-                }
+            if info.size == 4 {
+                let kind = if cx.byte_set.contains(pointee) { "u32" } else { "handle" };
+                return jsast::rt_call("lin_slot", vec![addr, jsast::string(kind)]);
             }
         }
     }
-    out
+    addr
 }
 
 pub(super) fn addr_of_place(cx: &LowerCx<'_>, place: &IrPlace, is_raw: bool) -> (Vec<Stmt>, Expr) {
     let (pre, resolved, _) = resolve_place(cx, place);
     let ptr = match resolved {
-        ResolvedPlace::Linear { addr, ty } => {
-            if !is_raw
-                && !cx.byte_set.contains(ty)
-                && let Some(kind) = scalar_slot_kind(cx.types, ty)
-            {
-                jsast::rt_call("lin_slot", vec![addr, jsast::string(kind)])
+        ResolvedPlace::Linear { addr, ty }
+        | ResolvedPlace::DualScalarPtr { ptr: addr, ty, .. }
+        | ResolvedPlace::DualPtr { ptr: addr, ty } => {
+            if !is_raw && matches!(cx.types.get(ty).map(|i| &i.kind), Some(TypeKind::Str)) {
+                jsast::rt_call("as_str", vec![addr])
+            } else if !is_raw && !cx.byte_set.contains(ty) {
+                lin_ref_slot(cx, addr, ty)
             } else {
                 addr
             }
         }
-        ResolvedPlace::DualScalarPtr { ptr, .. } | ResolvedPlace::DualPtr { ptr, .. } => ptr,
         ResolvedPlace::DualSlotPtr { ptr, ty } => {
-            if !is_raw && cx.types.get(ty).is_some_and(|i| i.is_indirect_js) {
+            if !is_raw && !cx.is_zst(ty) && cx.types.get(ty).is_some_and(|i| i.is_indirect_js) {
                 dual_slot_read(ptr)
+            } else if !is_raw && !cx.byte_set.contains(ty) {
+                lin_ref_slot(cx, ptr, ty)
             } else {
                 ptr
             }
@@ -539,37 +555,25 @@ pub(super) fn addr_of_place(cx: &LowerCx<'_>, place: &IrPlace, is_raw: bool) -> 
     (pre, ptr)
 }
 
-fn dual_ptr_read(cx: &LowerCx<'_>, ptr: Expr, ty: TypeId) -> Expr {
+fn dual_read(ptr: Expr, lin: Expr) -> Expr {
     let is_num = jsast::method_call(jsast::id("Number"), "isInteger", vec![ptr.clone()]);
-    jsast::cond(
-        is_num,
-        load_linear(cx.types, cx.byte_set, ty, ptr.clone()),
-        jsast::index(jsast::member(ptr.clone(), "buf"), jsast::member(ptr, "off")),
-    )
+    jsast::cond(is_num, lin, jsast::index(jsast::member(ptr.clone(), "buf"), jsast::member(ptr, "off")))
+}
+
+fn dual_ptr_read(cx: &LowerCx<'_>, ptr: Expr, ty: TypeId) -> Expr {
+    dual_read(ptr.clone(), load_linear(cx.types, cx.byte_set, ty, ptr))
 }
 
 pub(super) fn dual_slot_read(ptr: Expr) -> Expr {
-    let is_num = jsast::method_call(jsast::id("Number"), "isInteger", vec![ptr.clone()]);
-    jsast::cond(
-        is_num,
-        jsast::rt_call("lin_obj_get", vec![ptr.clone()]),
-        jsast::index(jsast::member(ptr.clone(), "buf"), jsast::member(ptr, "off")),
-    )
+    dual_read(ptr.clone(), jsast::rt_call("lin_obj_get", vec![ptr]))
 }
 
 fn dual_scalar_read(ptr: Expr, scalar: ScalarKind) -> Expr {
-    if matches!(scalar, ScalarKind::Int { bits: 64, signed: false }) {
-        return jsast::rt_call("read_u64", vec![ptr]);
+    match scalar {
+        ScalarKind::Int { bits: 64, signed: false } => jsast::rt_call("read_u64", vec![ptr]),
+        ScalarKind::Int { bits: 64, signed: true } => jsast::rt_call("read_i64", vec![ptr]),
+        _ => dual_read(ptr.clone(), super::mem::load_scalar(scalar, ptr)),
     }
-    if matches!(scalar, ScalarKind::Int { bits: 64, signed: true }) {
-        return jsast::rt_call("read_i64", vec![ptr]);
-    }
-    let is_num = jsast::method_call(jsast::id("Number"), "isInteger", vec![ptr.clone()]);
-    jsast::cond(
-        is_num,
-        super::mem::load_scalar(scalar, ptr.clone()),
-        jsast::index(jsast::member(ptr.clone(), "buf"), jsast::member(ptr, "off")),
-    )
 }
 
 pub(super) fn lower_set_discriminant(
@@ -589,10 +593,11 @@ pub(super) fn lower_set_discriminant(
         ResolvedPlace::DualScalarPtr { .. }
         | ResolvedPlace::DualPtr { .. }
         | ResolvedPlace::DualSlotPtr { .. } => {}
-        ResolvedPlace::JsVar { expr, .. } => {
-            if let TypeKind::Enum { js_repr, variants, .. } = &info.kind {
+        ResolvedPlace::JsVar { expr, .. } => match &info.kind {
+            TypeKind::Enum { js_repr, variants, .. } => {
                 let tag = match js_repr {
-                    EnumJsRepr::Number | EnumJsRepr::State => jsast::num(variant as f64),
+                    EnumJsRepr::Number => super::operand::enum_number_variant_expr(info, variant),
+                    EnumJsRepr::State => jsast::num(variant as f64),
                     EnumJsRepr::Tag { .. } => {
                         let name = variants.get(variant as usize).map_or("", |v| v.name.as_str());
                         jsast::string(name)
@@ -605,7 +610,14 @@ pub(super) fn lower_set_discriminant(
                     _ => out.push(jsast::assign_stmt(expr, tag)),
                 }
             }
-        }
+            TypeKind::Coroutine { .. } => {
+                out.push(jsast::assign_stmt(
+                    jsast::member(expr, "TAG"),
+                    jsast::num(variant as f64),
+                ));
+            }
+            _ => {}
+        },
     }
     out
 }

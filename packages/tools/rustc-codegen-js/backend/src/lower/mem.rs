@@ -55,38 +55,36 @@ pub(super) fn load_linear(
         TypeKind::Zst => jsast::undefined(),
         TypeKind::Scalar(scalar) => load_scalar(*scalar, addr),
         TypeKind::Enum { js_repr: crate::ir::types::EnumJsRepr::Number, .. } => {
-            load_scalar(ScalarKind::Int { bits: (info.size.max(1) as u16) * 8, signed: false }, addr)
+            load_scalar(super::operand::enum_number_scalar(info), addr)
         }
         TypeKind::Ptr { pointee, is_raw, .. } => {
             if info.size == 8 {
                 match types.get(*pointee).map(|i| &i.kind) {
-                    Some(TypeKind::Str) => {
+                    Some(TypeKind::Str) if !*is_raw => {
                         return jsast::rt_call("lin_load_str", vec![addr]);
                     }
+                    Some(TypeKind::Str) => {
+                        return jsast::rt_call(
+                            "lin_load_slice",
+                            vec![addr, jsast::string("u8")],
+                        );
+                    }
                     Some(TypeKind::Slice(elem)) => {
-                        if byte_set.contains(*elem) {
-                            return jsast::object_of(vec![
-                                ("buf", rt_member("U8")),
-                                ("off", dv_get("getUint32", addr.clone())),
-                                ("len", dv_get("getUint32", addr_offset(addr, 4))),
-                            ]);
-                        }
-                        if let Some(kind) = super::operand::scalar_slot_kind(types, *elem) {
-                            return jsast::rt_call(
-                                "lin_load_slice",
-                                vec![addr, jsast::string(kind)],
-                            );
-                        }
+                        return jsast::rt_call(
+                            "lin_load_slice",
+                            slice_load_args(types, byte_set, *elem, addr),
+                        );
                     }
                     _ => {}
                 }
             }
             let raw = dv_get("getUint32", addr);
-            if info.size == 4 && byte_set.contains(*pointee) {
+            let pointee_scalar = super::operand::scalar_slot_kind(types, *pointee);
+            if info.size == 4 && byte_set.contains(*pointee) && pointee_scalar.is_none() {
                 raw
             } else if info.size == 4
                 && !*is_raw
-                && let Some(kind) = super::operand::scalar_slot_kind(types, *pointee)
+                && let Some(kind) = pointee_scalar
             {
                 jsast::rt_call("from_handle_slot", vec![raw, jsast::string(kind)])
             } else {
@@ -114,50 +112,41 @@ pub(super) fn store_linear(
     addr: Expr,
     value: Expr,
 ) -> Vec<Stmt> {
+    store_linear_inner(types, byte_set, ty, addr, value, 0)
+}
+
+fn store_linear_inner(
+    types: &TypeTable,
+    byte_set: &ByteSet,
+    ty: TypeId,
+    addr: Expr,
+    value: Expr,
+    depth: usize,
+) -> Vec<Stmt> {
     let Some(info) = types.get(ty) else { return Vec::new() };
-    if info.is_zst || info.size == 0 {
+    if info.is_zst || info.size == 0 || matches!(value, Expr::Undefined) {
         return Vec::new();
     }
     match &info.kind {
         TypeKind::Zst => Vec::new(),
         TypeKind::Scalar(scalar) => vec![store_scalar(*scalar, addr, value)],
         TypeKind::Enum { js_repr: crate::ir::types::EnumJsRepr::Number, .. } => {
-            vec![store_scalar(
-                ScalarKind::Int { bits: (info.size.max(1) as u16) * 8, signed: false },
-                addr,
-                value,
-            )]
+            vec![store_scalar(super::operand::enum_number_scalar(info), addr, value)]
         }
         TypeKind::Ptr { pointee, .. } => {
             if info.size == 8
-                && let Some(TypeKind::Slice(elem)) = types.get(*pointee).map(|i| &i.kind)
+                && let Some(TypeKind::Str | TypeKind::Slice(_)) =
+                    types.get(*pointee).map(|i| &i.kind)
             {
-                if byte_set.contains(*elem) {
-                    return vec![
-                        dv_set(
-                            "setUint32",
-                            addr.clone(),
-                            jsast::binary(
-                                BinOp::UShr,
-                                jsast::member(value.clone(), "off"),
-                                jsast::num(0),
-                            ),
-                        ),
-                        dv_set(
-                            "setUint32",
-                            addr_offset(addr, 4),
-                            jsast::binary(BinOp::UShr, jsast::member(value, "len"), jsast::num(0)),
-                        ),
-                    ];
-                }
-                if super::operand::scalar_slot_kind(types, *elem).is_some() {
-                    return vec![jsast::expr_stmt(jsast::rt_call(
-                        "lin_store_slice",
-                        vec![addr, value],
-                    ))];
-                }
+                return vec![jsast::expr_stmt(jsast::rt_call(
+                    "lin_store_slice",
+                    vec![addr, value],
+                ))];
             }
-            let encoded = if info.size == 4 && byte_set.contains(*pointee) {
+            let encoded = if info.size == 4
+                && byte_set.contains(*pointee)
+                && super::operand::scalar_slot_kind(types, *pointee).is_none()
+            {
                 jsast::binary(BinOp::UShr, value, jsast::num(0))
             } else {
                 jsast::rt_call("handle_of", vec![value])
@@ -167,10 +156,79 @@ pub(super) fn store_linear(
         TypeKind::Struct { fields, transparent_field: Some(idx), .. }
         | TypeKind::Union { fields, transparent_field: Some(idx) } => {
             if let Some(f) = fields.get(*idx) {
-                store_linear(types, byte_set, f.ty, addr_offset(addr, f.offset), value)
+                store_linear_inner(types, byte_set, f.ty, addr_offset(addr, f.offset), value, depth)
             } else {
                 Vec::new()
             }
+        }
+        TypeKind::Array { elem, len } if !byte_set.contains(ty) => {
+            let stride = types.get(*elem).map_or(0, |i| i.size);
+            if *len == 0 || stride == 0 {
+                return Vec::new();
+            }
+            let a_name = format!("$a{depth}");
+            let v_name = format!("$v{depth}");
+            let i_name = format!("$i{depth}");
+            let elem_addr = jsast::binary(
+                BinOp::Add,
+                jsast::id(&a_name),
+                jsast::binary(BinOp::Mul, jsast::id(&i_name), jsast::num(stride as f64)),
+            );
+            let elem_val = jsast::index(jsast::id(&v_name), jsast::id(&i_name));
+            let mut body = store_linear_inner(types, byte_set, *elem, elem_addr, elem_val, depth + 1);
+            body.push(jsast::assign_stmt(
+                jsast::id(&i_name),
+                jsast::binary(BinOp::Add, jsast::id(&i_name), jsast::num(1)),
+            ));
+            vec![Stmt::Block(vec![
+                Stmt::Const(a_name, addr),
+                Stmt::Const(v_name, value),
+                Stmt::Let(i_name.clone(), Some(jsast::num(0))),
+                Stmt::While(
+                    jsast::binary(BinOp::Lt, jsast::id(&i_name), jsast::num(*len as f64)),
+                    body,
+                ),
+            ])]
+        }
+        TypeKind::Struct { fields, transparent_field: None, .. } if !byte_set.contains(ty) => {
+            let a_name = format!("$a{depth}");
+            let v_name = format!("$v{depth}");
+            let mut stmts = vec![
+                Stmt::Const(a_name.clone(), addr),
+                Stmt::Const(v_name.clone(), value),
+            ];
+            for f in fields {
+                stmts.extend(store_linear_inner(
+                    types,
+                    byte_set,
+                    f.ty,
+                    addr_offset(jsast::id(&a_name), f.offset),
+                    jsast::member(jsast::id(&v_name), f.name.clone()),
+                    depth + 1,
+                ));
+            }
+            vec![Stmt::Block(stmts)]
+        }
+        TypeKind::Tuple { fields } | TypeKind::Closure { upvars: fields }
+            if !byte_set.contains(ty) =>
+        {
+            let a_name = format!("$a{depth}");
+            let v_name = format!("$v{depth}");
+            let mut stmts = vec![
+                Stmt::Const(a_name.clone(), addr),
+                Stmt::Const(v_name.clone(), value),
+            ];
+            for (i, f) in fields.iter().enumerate() {
+                stmts.extend(store_linear_inner(
+                    types,
+                    byte_set,
+                    f.ty,
+                    addr_offset(jsast::id(&a_name), f.offset),
+                    jsast::index(jsast::id(&v_name), jsast::num(i as f64)),
+                    depth + 1,
+                ));
+            }
+            vec![Stmt::Block(stmts)]
         }
         _ => {
             // Composite value is a linear address: copy its bytes into `addr`.
@@ -394,254 +452,51 @@ fn dv_set(method: &str, addr: Expr, value: Expr) -> Stmt {
     jsast::expr_stmt(dv_set_expr(method, addr, value))
 }
 
-/// Decodes a static `IrConst::RawAlloc` byte buffer into an Object-model JS value at link time.
-pub(super) fn decode_const_bytes(
+fn slice_load_args(
     types: &TypeTable,
-    ty: TypeId,
-    bytes: &[u8],
-    relocs: &[crate::ir::body::IrReloc],
-    offset: usize,
-) -> Option<Expr> {
-    let info = types.get(ty)?;
-    if !info.is_sized {
-        return None;
+    byte_set: &ByteSet,
+    elem: TypeId,
+    addr: Expr,
+) -> Vec<Expr> {
+    if let Some(kind) = super::operand::scalar_slot_kind(types, elem) {
+        return vec![addr, jsast::string(kind)];
     }
-    if info.is_zst || info.size == 0 {
-        return Some(jsast::undefined());
+    if byte_set.contains(elem) {
+        return vec![addr, jsast::string("u8")];
     }
-    let size = info.size as usize;
-    if offset.checked_add(size)? > bytes.len() {
-        return None;
-    }
-    match &info.kind {
-        TypeKind::Zst => Some(jsast::undefined()),
-        TypeKind::Scalar(ScalarKind::FnPtr) => {
-            let reloc = relocs.iter().find(|r| r.offset as usize == offset)?;
-            match &reloc.target {
-                crate::ir::body::IrRelocTarget::Fn(name)
-                | crate::ir::body::IrRelocTarget::Static(name) => Some(jsast::id(name.as_str())),
-                crate::ir::body::IrRelocTarget::ClosureOnceFn(name) => {
-                    Some(Expr::Raw(format!("((...$a) => {}(undefined, ...$a))", name.as_str())))
-                }
-                crate::ir::body::IrRelocTarget::Alloc { .. } => None,
+    if let Some(elem_info) = types.get(elem) {
+        match &elem_info.kind {
+            TypeKind::Scalar(ScalarKind::FnPtr) => {
+                return vec![addr, jsast::string("handle")];
             }
-        }
-        TypeKind::Scalar(scalar) => decode_const_scalar(*scalar, &bytes[offset..offset + size]),
-        TypeKind::Ptr { pointee, is_raw, .. } => {
-            if size < 4 {
-                return None;
-            }
-            if let Some(reloc) = relocs.iter().find(|r| r.offset as usize == offset) {
-                return match &reloc.target {
-                    crate::ir::body::IrRelocTarget::Fn(name)
-                    | crate::ir::body::IrRelocTarget::Static(name) => Some(jsast::id(name.as_str())),
-                    crate::ir::body::IrRelocTarget::ClosureOnceFn(name) => Some(Expr::Raw(format!(
-                        "((...$a) => {}(undefined, ...$a))",
-                        name.as_str()
-                    ))),
-                    crate::ir::body::IrRelocTarget::Alloc {
-                        bytes: inner_bytes,
-                        relocs: inner_relocs,
-                    } => {
-                        let addend =
-                            u32::from_le_bytes(bytes[offset..offset + 4].try_into().ok()?) as usize;
-                        let p_info = types.get(*pointee)?;
-                        match &p_info.kind {
-                            TypeKind::Str if size >= 8 => {
-                                let len = u32::from_le_bytes(
-                                    bytes[offset + 4..offset + 8].try_into().ok()?,
-                                ) as usize;
-                                let end = addend.checked_add(len)?;
-                                let s = std::str::from_utf8(inner_bytes.get(addend..end)?).ok()?;
-                                Some(jsast::string(s))
-                            }
-                            TypeKind::Slice(elem) if size >= 8 => {
-                                let len = u32::from_le_bytes(
-                                    bytes[offset + 4..offset + 8].try_into().ok()?,
-                                ) as usize;
-                                let stride = types.get(*elem)?.size as usize;
-                                let mut elems = Vec::with_capacity(len);
-                                for i in 0..len {
-                                    let el = decode_const_bytes(
-                                        types,
-                                        *elem,
-                                        inner_bytes,
-                                        inner_relocs,
-                                        addend + i * stride,
-                                    )?;
-                                    elems.push(el);
-                                }
-                                Some(jsast::object_of(vec![
-                                    ("buf", jsast::array(elems)),
-                                    ("off", jsast::num(0)),
-                                    ("len", jsast::num(len as f64)),
-                                ]))
-                            }
-                            _ => {
-                                let decoded = decode_const_bytes(
-                                    types,
-                                    *pointee,
-                                    inner_bytes,
-                                    inner_relocs,
-                                    addend,
-                                )?;
-                                Some(if !*is_raw && p_info.is_indirect_js {
-                                    decoded
-                                } else {
-                                    jsast::rt_call("box", vec![decoded])
-                                })
-                            }
-                        }
+            TypeKind::Ptr { pointee, is_raw, .. } if elem_info.size == 8 => {
+                match types.get(*pointee).map(|p| &p.kind) {
+                    Some(TypeKind::Str) if !*is_raw => return vec![addr, jsast::string("str")],
+                    Some(TypeKind::Str) => {
+                        return vec![addr, jsast::string("slice"), jsast::string("u8")];
                     }
-                };
+                    Some(TypeKind::Slice(inner)) => {
+                        let inner_kind =
+                            super::operand::scalar_slot_kind(types, *inner).unwrap_or("u8");
+                        return vec![addr, jsast::string("slice"), jsast::string(inner_kind)];
+                    }
+                    _ => {}
+                }
             }
-            let addr = u32::from_le_bytes(bytes[offset..offset + 4].try_into().ok()?);
-            Some(jsast::num(f64::from(addr)))
-        }
-        TypeKind::Struct { fields, transparent_field: Some(idx), .. }
-        | TypeKind::Union { fields, transparent_field: Some(idx) } => {
-            let f = fields.get(*idx)?;
-            decode_const_bytes(types, f.ty, bytes, relocs, offset + f.offset as usize)
-        }
-        TypeKind::Struct { fields, transparent_field: None, .. } => {
-            let mut entries = Vec::with_capacity(fields.len());
-            for f in fields {
-                let val =
-                    decode_const_bytes(types, f.ty, bytes, relocs, offset + f.offset as usize)?;
-                entries.push((f.name.clone(), val));
-            }
-            Some(jsast::object(entries))
-        }
-        TypeKind::Tuple { fields } => {
-            let mut elems = Vec::with_capacity(fields.len());
-            for f in fields {
-                elems.push(decode_const_bytes(
-                    types,
-                    f.ty,
-                    bytes,
-                    relocs,
-                    offset + f.offset as usize,
-                )?);
-            }
-            Some(jsast::array(elems))
-        }
-        TypeKind::Array { elem, len } => {
-            let stride = types.get(*elem)?.size as usize;
-            let mut elems = Vec::with_capacity(*len as usize);
-            for i in 0..(*len as usize) {
-                elems.push(decode_const_bytes(types, *elem, bytes, relocs, offset + i * stride)?);
-            }
-            Some(jsast::array(elems))
-        }
-        TypeKind::Enum { js_repr, byte_layout, variants } => {
-            let (v_idx, discr) = decode_enum_tag(byte_layout, bytes, offset)?;
-            let variant = variants.get(v_idx as usize)?;
-            match js_repr {
-                crate::ir::types::EnumJsRepr::Number => Some(if discr > u32::MAX as u128 {
-                    jsast::bigint(discr)
+            TypeKind::Ptr { pointee, .. } if elem_info.size == 4 => {
+                let kind = if byte_set.contains(*pointee)
+                    && super::operand::scalar_slot_kind(types, *pointee).is_none()
+                {
+                    "u32"
                 } else {
-                    jsast::num(discr as f64)
-                }),
-                crate::ir::types::EnumJsRepr::Tag { fieldless: true } => {
-                    Some(jsast::string(variant.name.clone()))
-                }
-                crate::ir::types::EnumJsRepr::Tag { fieldless: false } => {
-                    let mut entries = Vec::with_capacity(variant.fields.len() + 1);
-                    entries.push(("TAG".to_owned(), jsast::string(variant.name.clone())));
-                    for f in &variant.fields {
-                        let val = decode_const_bytes(
-                            types,
-                            f.ty,
-                            bytes,
-                            relocs,
-                            offset + f.offset as usize,
-                        )?;
-                        entries.push((f.name.clone(), val));
-                    }
-                    Some(jsast::object(entries))
-                }
-                crate::ir::types::EnumJsRepr::State => None,
+                    "handle"
+                };
+                return vec![addr, jsast::string(kind)];
             }
-        }
-        _ => None,
-    }
-}
-
-fn read_le_uint(slice: &[u8]) -> Option<u128> {
-    if slice.len() > 16 {
-        return None;
-    }
-    let mut val = 0u128;
-    for (i, &b) in slice.iter().enumerate() {
-        val |= u128::from(b) << (i * 8);
-    }
-    Some(val)
-}
-
-fn decode_const_scalar(scalar: ScalarKind, slice: &[u8]) -> Option<Expr> {
-    let raw = read_le_uint(slice)?;
-    Some(match scalar {
-        ScalarKind::Bool => jsast::boolean(raw != 0),
-        ScalarKind::Char => jsast::num((raw as u32) as f64),
-        ScalarKind::Float { bits: 32 } => jsast::num(f32::from_bits(raw as u32) as f64),
-        ScalarKind::Float { .. } => jsast::num(f64::from_bits(raw as u64)),
-        ScalarKind::Int { bits, signed } if bits <= 32 => {
-            if signed {
-                let shift = 32 - bits;
-                let v = ((raw as u32) << shift) as i32 >> shift;
-                jsast::num(f64::from(v))
-            } else {
-                let mask = if bits == 32 { u32::MAX } else { (1u32 << bits) - 1 };
-                jsast::num(f64::from((raw as u32) & mask))
-            }
-        }
-        ScalarKind::Int { bits: 64, signed: true } => signed_bigint(raw as i64 as i128),
-        ScalarKind::Int { bits: 128, signed: true } => signed_bigint(raw as i128),
-        ScalarKind::Int { .. } => jsast::bigint(raw),
-        ScalarKind::FnPtr => return None,
-    })
-}
-
-fn signed_bigint(v: i128) -> Expr {
-    if v < 0 {
-        jsast::unary(crate::jsast::UnOp::Neg, jsast::bigint(v.unsigned_abs()))
-    } else {
-        jsast::bigint(v as u128)
-    }
-}
-
-fn decode_enum_tag(
-    byte_layout: &EnumByteLayout,
-    bytes: &[u8],
-    offset: usize,
-) -> Option<(u32, u128)> {
-    match byte_layout {
-        EnumByteLayout::Empty => None,
-        EnumByteLayout::Single { variant } => Some((*variant, u128::from(*variant))),
-        EnumByteLayout::Direct { tag_offset, tag_size, discriminants, .. } => {
-            let start = offset + *tag_offset as usize;
-            let end = start + *tag_size as usize;
-            let raw = read_le_uint(bytes.get(start..end)?)?;
-            let mask = if *tag_size >= 16 { u128::MAX } else { (1u128 << (*tag_size * 8)) - 1 };
-            let (v_idx, discr) = discriminants.iter().find(|(_, d)| (*d & mask) == raw)?;
-            Some((*v_idx, *discr))
-        }
-        EnumByteLayout::Niche {
-            tag_offset,
-            tag_size,
-            untagged_variant,
-            niche_start,
-            niche_end,
-            niche_value_start,
-        } => {
-            let start = offset + *tag_offset as usize;
-            let end = start + *tag_size as usize;
-            let raw = read_le_uint(bytes.get(start..end)?)?;
-            let mask = if *tag_size >= 16 { u128::MAX } else { (1u128 << (*tag_size * 8)) - 1 };
-            let rel = raw.wrapping_sub(*niche_value_start) & mask;
-            let count = u128::from(niche_end.saturating_sub(*niche_start));
-            let v_idx = if rel <= count { *niche_start + rel as u32 } else { *untagged_variant };
-            Some((v_idx, u128::from(v_idx)))
+            _ => {}
         }
     }
+    vec![addr, jsast::string("u8")]
 }
+
+pub(super) use super::const_decode::decode_const_bytes;

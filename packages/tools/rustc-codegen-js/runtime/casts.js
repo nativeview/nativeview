@@ -77,6 +77,10 @@ globalThis.__rt.erase = (p, size) => {
 globalThis.__rt.scale = (p, size) => {
   if (typeof p === "number") return p;
   if (p === null || p === undefined) return 0;
+  if (p.buf === globalThis.__rt.U8) return p.off >>> 0;
+  if (p.buf && globalThis.__rt.U8 && p.buf.buffer === globalThis.__rt.U8.buffer && p.buf.BYTES_PER_ELEMENT) {
+    return ((p.off | 0) * p.buf.BYTES_PER_ELEMENT) >>> 0;
+  }
   return { buf: p.buf, off: p.off * size, sc: size };
 };
 
@@ -263,6 +267,7 @@ globalThis.__rt.thin = (p, size) => {
 // element, so the pointer has to step into it. Both come back naming the same
 // first element, which is what the cast owes.
 globalThis.__rt.unwindow = (p) => {
+  if (typeof p === "number") return { buf: globalThis.__rt.U8, off: p >>> 0 };
   if (p === null || typeof p !== "object") {
     throw new Error("rustc_codegen_js: this pointer does not name an array");
   }
@@ -270,6 +275,19 @@ globalThis.__rt.unwindow = (p) => {
   // pointer (`Arguments::new`'s `&[u8; N] -> NonNull<u8>` transmute): the pointer to
   // its first element is the array itself with index zero.
   if (Array.isArray(p)) return { buf: p, off: 0 };
-  if (p.w === undefined) return { buf: p.buf[p.off], off: 0 };
+  if (p.buf === globalThis.__rt.U8) return { buf: p.buf, off: p.off };
+  if (p.w === undefined) {
+    const inner = p.buf[p.off];
+    if (p.off === 0 && Array.isArray(inner) && globalThis.__rt._blocks.has(p.buf)) {
+      const blk = globalThis.__rt._blocks.get(p.buf);
+      if (!globalThis.__rt._blocks.has(inner)) {
+        globalThis.__rt._blocks.delete(p.buf);
+        blk.es = inner.length > 0 ? blk.bytes / inner.length : blk.bytes;
+        blk.fresh = false;
+        globalThis.__rt._blocks.set(inner, blk);
+      }
+    }
+    return { buf: inner, off: 0 };
+  }
   return { buf: p.buf, off: p.off };
 };

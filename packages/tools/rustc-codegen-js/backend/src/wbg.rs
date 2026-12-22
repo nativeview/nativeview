@@ -167,19 +167,9 @@ macro_rules! decode_api {
 
 wasm_bindgen_shared::shared_api!(decode_api);
 
-/// Decodes all collected `__wasm_bindgen_unstable` sections and emits a JS snippet assigning
-/// `globalThis.__wbg_programs = [...]` (or an empty string when there are no programs).
-pub(crate) fn emit_wbg_programs(
-    sections: &[Vec<u8>],
-    reachable: &HashSet<String>,
-    referenced_shims: &HashSet<String>,
-) -> String {
-    if sections.is_empty() {
-        return String::new();
-    }
-    let mut prog_exprs = Vec::new();
-    let mut seen_shims: HashSet<String> = HashSet::new();
-
+/// Decodes every binary `Program` embedded in `__wasm_bindgen_unstable` sections.
+fn decode_sections<'a>(sections: &'a [Vec<u8>]) -> Vec<Program<'a>> {
+    let mut programs = Vec::new();
     for raw in sections {
         let mut slice = raw.as_slice();
         while slice.len() >= 4 {
@@ -199,12 +189,113 @@ pub(crate) fn emit_wbg_programs(
             }
             let mut payload = &slice[..payload_len];
             slice = &slice[payload_len..];
-            if let Some(prog) = Program::decode(&mut payload)
-                && let Some(expr) =
-                    program_to_js(&prog, &mut seen_shims, reachable, referenced_shims)
-            {
-                prog_exprs.push(expr);
+            if let Some(prog) = Program::decode(&mut payload) {
+                programs.push(prog);
             }
+        }
+    }
+    programs
+}
+
+/// Collects additional link roots required by live `#[wasm_bindgen]` classes and exports
+/// (including structs constructed in dependency rlibs whose `#[export_name]` methods had their
+/// root linkage demoted).
+pub(crate) fn collect_extra_roots(
+    sections: &[Vec<u8>],
+    table_keys: &HashSet<String>,
+    reachable: &HashSet<String>,
+    referenced_shims: &HashSet<String>,
+) -> Vec<String> {
+    if sections.is_empty() {
+        return Vec::new();
+    }
+    let programs = decode_sections(sections);
+    let mut live_classes: HashSet<&str> = HashSet::new();
+    for prog in &programs {
+        for st in &prog.structs {
+            let new_base = wasm_bindgen_shared::new_function(st.name);
+            let free_base = wasm_bindgen_shared::free_function(st.name);
+            if find_export_sym(referenced_shims, &new_base).is_some()
+                || find_export_sym(reachable, &free_base).is_some()
+            {
+                live_classes.insert(st.name);
+            }
+        }
+        for exp in &prog.exports {
+            if let Some(c) = exp.class {
+                let base = wasm_bindgen_shared::struct_function_export_name(c, exp.function.name);
+                if find_export_sym(reachable, &base).is_some() {
+                    live_classes.insert(c);
+                }
+            }
+        }
+    }
+    let mut roots = Vec::new();
+    for &c in &live_classes {
+        let free_base = wasm_bindgen_shared::free_function(c);
+        if let Some(sym) = find_export_sym(table_keys, &free_base) {
+            roots.push(sym.to_owned());
+        }
+    }
+    for prog in &programs {
+        for exp in &prog.exports {
+            let base_sym = if let Some(c) = exp.class {
+                if !live_classes.contains(c) {
+                    continue;
+                }
+                wasm_bindgen_shared::struct_function_export_name(c, exp.function.name)
+            } else {
+                let base = wasm_bindgen_shared::free_function_export_name(exp.function.name);
+                if find_export_sym(reachable, &base).is_none() {
+                    continue;
+                }
+                base
+            };
+            if let Some(sym) = find_export_sym(table_keys, &base_sym) {
+                roots.push(sym.to_owned());
+            }
+            let desc_base = format!("__wbindgen_describe_{base_sym}");
+            if let Some(sym) = find_export_sym(table_keys, &desc_base) {
+                roots.push(sym.to_owned());
+            }
+        }
+    }
+    roots
+}
+
+/// Decodes all collected `__wasm_bindgen_unstable` sections and emits a JS snippet assigning
+/// `globalThis.__wbg_programs = [...]` (or an empty string when there are no programs).
+pub(crate) fn emit_wbg_programs(
+    sections: &[Vec<u8>],
+    reachable: &HashSet<String>,
+    referenced_shims: &HashSet<String>,
+) -> String {
+    if sections.is_empty() {
+        return String::new();
+    }
+    let mut prog_exprs = Vec::new();
+    let mut local_mod_entries: Vec<(String, Expr)> = Vec::new();
+    let mut seen_local_mods: HashSet<String> = HashSet::new();
+    let mut string_enum_entries: Vec<(String, Expr)> = Vec::new();
+    let mut seen_string_enums: HashSet<String> = HashSet::new();
+    let mut seen_shims: HashSet<String> = HashSet::new();
+
+    for prog in decode_sections(sections) {
+        for lm in &prog.local_modules {
+            if seen_local_mods.insert(lm.identifier.to_owned()) {
+                local_mod_entries.push((lm.identifier.to_owned(), jsast::string(lm.contents)));
+            }
+        }
+        for imp in &prog.imports {
+            if let ImportKind::Enum(se) = &imp.kind
+                && seen_string_enums.insert(se.name.to_owned())
+            {
+                let vals = se.variant_values.iter().map(|v| jsast::string(*v)).collect();
+                string_enum_entries.push((se.name.to_owned(), jsast::array(vals)));
+            }
+        }
+        if let Some(expr) = program_to_js(&prog, &mut seen_shims, reachable, referenced_shims) {
+            prog_exprs.push(expr);
         }
     }
 
@@ -224,6 +315,18 @@ pub(crate) fn emit_wbg_programs(
         stmts.push(jsast::expr_stmt(jsast::assign(
             jsast::member(jsast::id("globalThis"), "__wbg_rt"),
             jsast::object_of(rt_fields),
+        )));
+    }
+    if !local_mod_entries.is_empty() {
+        stmts.push(jsast::expr_stmt(jsast::assign(
+            jsast::member(jsast::id("globalThis"), "__wbg_local_modules"),
+            jsast::object(local_mod_entries),
+        )));
+    }
+    if !string_enum_entries.is_empty() {
+        stmts.push(jsast::expr_stmt(jsast::assign(
+            jsast::member(jsast::id("globalThis"), "__wbg_string_enums"),
+            jsast::object(string_enum_entries),
         )));
     }
     if !prog_exprs.is_empty() {
@@ -252,17 +355,40 @@ fn program_to_js(
     }
     let mut exports = Vec::new();
     for exp in &prog.exports {
-        exports.push(export_to_js(exp, reachable));
+        if let Some(e) = export_to_js(exp, reachable) {
+            exports.push(e);
+        }
     }
-    if imports.is_empty() && exports.is_empty() {
+    let mut structs = Vec::new();
+    for st in &prog.structs {
+        let new_base = wasm_bindgen_shared::new_function(st.name);
+        let new_shim = find_export_sym(referenced_shims, &new_base);
+        let free_base = wasm_bindgen_shared::free_function(st.name);
+        let free_sym = find_export_sym(reachable, &free_base);
+        if new_shim.is_some() || free_sym.is_some() {
+            let mut fields: Vec<(&str, Expr)> = vec![("name", jsast::string(st.name))];
+            if let Some(shim) = new_shim {
+                fields.push(("new_shim", jsast::string(shim)));
+            }
+            if let Some(free) = free_sym {
+                fields.push(("free", jsast::id(free)));
+            }
+            structs.push(jsast::object_of(fields));
+        }
+    }
+    if imports.is_empty() && exports.is_empty() && structs.is_empty() {
         return None;
     }
     let inline_js = jsast::array(prog.inline_js.iter().map(|s| jsast::string(*s)).collect());
-    Some(jsast::object_of(vec![
+    let mut obj_fields = vec![
         ("inline_js", inline_js),
         ("imports", jsast::array(imports)),
         ("exports", jsast::array(exports)),
-    ]))
+    ];
+    if !structs.is_empty() {
+        obj_fields.push(("structs", jsast::array(structs)));
+    }
+    Some(jsast::object_of(obj_fields))
 }
 
 fn import_to_js(
@@ -395,7 +521,7 @@ fn find_export_sym<'a>(reachable: &'a HashSet<String>, base: &str) -> Option<&'a
         .map(String::as_str)
 }
 
-fn export_to_js(exp: &Export<'_>, reachable: &HashSet<String>) -> Expr {
+fn export_to_js(exp: &Export<'_>, reachable: &HashSet<String>) -> Option<Expr> {
     let mut fields: Vec<(&str, Expr)> = vec![("name", jsast::string(exp.function.name))];
     let base_sym = if let Some(c) = exp.class {
         fields.push(("class", jsast::string(c)));
@@ -407,12 +533,11 @@ fn export_to_js(exp: &Export<'_>, reachable: &HashSet<String>) -> Expr {
     } else {
         wasm_bindgen_shared::free_function_export_name(exp.function.name)
     };
-    if let Some(fn_sym) = find_export_sym(reachable, &base_sym) {
-        fields.push(("fn", jsast::id(fn_sym)));
-    }
+    let fn_sym = find_export_sym(reachable, &base_sym)?;
+    fields.push(("fn", jsast::id(fn_sym)));
     let desc_base = format!("__wbindgen_describe_{base_sym}");
     if let Some(desc_sym) = find_export_sym(reachable, &desc_base) {
         fields.push(("desc", jsast::id(desc_sym)));
     }
-    jsast::object_of(fields)
+    Some(jsast::object_of(fields))
 }

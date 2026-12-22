@@ -80,7 +80,17 @@ globalThis.__rt._scales = (a, b, op) => {
 // and handles the overlap itself. Otherwise the loop runs away from the
 // overlap: upwards when the destination is below the source, downwards when it
 // is above.
-globalThis.__rt.copy = (dst, src, count, clone) => {
+globalThis.__rt.copy = (dst, src, count, clone, stride) => {
+  if (count === 0) return;
+  if (typeof dst === "number" && typeof src === "number") {
+    return globalThis.__rt.lin_copy(dst, src, count * (stride || 1));
+  }
+  if (
+    dst && src && typeof dst === "object" && typeof src === "object" &&
+    dst.buf === globalThis.__rt.U8 && src.buf === globalThis.__rt.U8
+  ) {
+    return globalThis.__rt.lin_copy(dst.off, src.off, count * (stride || 1));
+  }
   globalThis.__rt._scales(dst, src, "copy");
   const d = globalThis.__rt._run(dst, count, "copy");
   const s = globalThis.__rt._run(src, count, "copy");

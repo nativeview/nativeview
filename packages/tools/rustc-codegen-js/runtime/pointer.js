@@ -211,6 +211,12 @@ globalThis.__rt.offset_from = (a, b, size = 1) => {
 // the reference form of the source.
 globalThis.__rt.ptr_eq = (a, b) => {
   if (a === b) return true;
+  if (typeof a === "number" && b !== null && typeof b === "object" && b.buf === globalThis.__rt.U8) {
+    return (a >>> 0) === (b.off >>> 0);
+  }
+  if (typeof b === "number" && a !== null && typeof a === "object" && a.buf === globalThis.__rt.U8) {
+    return (b >>> 0) === (a.off >>> 0);
+  }
   if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
   globalThis.__rt._named(a, "ptr_eq");
   globalThis.__rt._named(b, "ptr_eq");
@@ -283,8 +289,12 @@ globalThis.__rt.read_i64 = (p) => BigInt.asIntN(64, globalThis.__rt.read_u64(p))
 
 globalThis.__rt.slice_ptr = (p) => {
   if (typeof p === "number") return p >>> 0;
+  if (typeof p === "string") {
+    const b = globalThis.__rt.str_bytes(p);
+    return { buf: b.buf, off: b.off };
+  }
   if (p !== null && typeof p === "object" && p.buf !== undefined) {
-    return { buf: p.buf, off: p.off };
+    return p.sc !== undefined ? { buf: p.buf, off: p.off, sc: p.sc } : { buf: p.buf, off: p.off };
   }
   return p;
 };
@@ -293,9 +303,25 @@ globalThis.__rt.slice = (data, meta) => {
   if (typeof data === "number") {
     if ((data & 0x80000000) !== 0) {
       data = globalThis.__rt.from_handle(data);
+    } else if (data > 0 && data < 4096 && meta === 0) {
+      const d = globalThis.__rt._dangling(data);
+      return { buf: d.buf, off: d.off, len: 0 };
     } else {
       return { buf: globalThis.__rt.U8, off: data >>> 0, len: meta };
     }
+  }
+  if (data !== null && typeof data === "object" && data.sc > 1 && Array.isArray(data.buf)) {
+    const sc = data.sc;
+    const baseOff = data.off | 0;
+    const out = new Uint8Array(meta);
+    for (let i = 0; i < meta; i++) {
+      const bytePos = baseOff + i;
+      const elIdx = Math.floor(bytePos / sc);
+      const shift = (bytePos - elIdx * sc) * 8;
+      const el = data.buf[elIdx];
+      out[i] = typeof el === "bigint" ? Number((el >> BigInt(shift)) & 0xffn) : (el >>> shift) & 0xff;
+    }
+    return { buf: out, off: 0, len: meta };
   }
   return { buf: data.buf, off: data.off, len: meta };
 };
