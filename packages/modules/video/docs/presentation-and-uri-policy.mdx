@@ -19,6 +19,8 @@ The `VideoPlayer` table (`nv.video_player`) connects a layout node in `NodeStore
 | `poster_uri` | `Str` | `""` | Preview image URI shown before the first video frame paints (validated against URI policy on Web). |
 | `initial_src` | `Str` | `""` | SSR bootstrap source URI emitted when `session_id == 0` so `<video>` can preload before client hydration binds a live session. |
 
+<LangOnly lang="rust">
+
 You can edit `VideoPlayer` directly in a `NodeStore` transaction or reactively via `table_effect` in `view!`:
 
 ```rust
@@ -50,6 +52,14 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In Swift, Kotlin, Dart, C++, and TypeScript apps, create and control sessions through `VideoClient` and pass the returned `sessionId` to your platform host's video presentation surface (`AVPlayerLayer` on Apple, `SurfaceView` on Android, `<video>` on Web, or the Skia/Flutter external-texture view) along with the desired resize fit (`contain`, `cover`, or `fill`).
+
+</LangOnly>
+
 ## Native Controls vs. Custom Overlays
 
 Native transport chrome varies by platform:
@@ -71,6 +81,8 @@ Every host (Rust, C/Apple, Kotlin/Android, JavaScript/Web, Dart/Flutter) enforce
   - `MediaUriSchemePolicy::Native`: `https://<authority>`, `http://<authority>` (non-empty host/authority), and `file://<path>` (non-empty path).
   - `MediaUriSchemePolicy::Web`: all native schemes plus `blob:<rest>`.
 - **Rejected inputs**: empty/blank strings, `javascript:`, `data:`, `about:`, protocol-relative `//`, any ASCII control byte (`< 0x20` or `0x7F`), and any unencoded ASCII space inside the trimmed URI.
+
+<LangOnly lang="rust">
 
 Validate user-supplied URLs in your UI before calling `create_session` or `set_source` to give immediate form feedback:
 
@@ -107,3 +119,11 @@ fn main() {
     );
 }
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Every platform host runs these exact URI checks inside `createSession` and `setSource` (`create_session` and `set_source` in C++) and rejects disallowed schemes, control bytes, oversized strings (`> 8,192` bytes), or unencoded whitespace with `InvalidArg`.
+
+</LangOnly>

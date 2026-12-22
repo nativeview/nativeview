@@ -6,7 +6,7 @@ order: 2
 
 # Sessions, Navigation & History
 
-Every embedded WebView is backed by a surface-owned numeric `session_id` (`u32`, always non-zero when valid). You control it synchronously through `DirectWebViewClient` and receive lifecycle updates through push events.
+Every embedded WebView is backed by a surface-owned numeric `session_id` (`u32`, always non-zero when valid). You control it synchronously through `WebViewClient` (`DirectWebViewClient` in Rust) and receive lifecycle updates through push events.
 
 ## Creating and Closing Sessions
 
@@ -34,6 +34,8 @@ When recreating a session, call `create_session` first and only close the previo
 - `set_allows_back_forward(session_id, enabled)` toggles history navigation policy at runtime without allocating.
 - `navigation_state(session_id)` returns an 8-byte `WebViewNavigationState` snapshot (`progress_bps` in `0..=10_000`, `can_go_back`, `can_go_forward`, `is_loading`, `attached`).
 - `current_url(session_id)` returns the active URL string.
+
+<LangTabs>
 
 ```rust
 use std::sync::Arc;
@@ -90,6 +92,217 @@ client.stop_loading(sid).expect("stop_loading");
 client.close_session(sid).expect("close_session");
 ```
 
+```swift
+import NativeViewWebViewApple
+
+let webview = WebViewClient()
+
+let sid = try webview.createSession(
+    WebViewConfig(
+        initialUrl: "https://example.com/start",
+        allowsBackForward: true,
+        javascriptEnabled: true,
+        userAgent: "MyApp/1.0",
+        dataPartition: "tenant-a",
+        ephemeral: false
+    )
+)
+
+try webview.navigate(sessionId: sid, url: "https://example.com/step-2")
+let state = try webview.navigationState(sid)
+if state.canGoBack {
+    try webview.goBack(sid)
+}
+let current = try webview.currentUrl(sid)
+if try webview.navigationState(sid).canGoForward {
+    try webview.goForward(sid)
+}
+
+// Disable history traversal dynamically.
+try webview.setAllowsBackForward(sessionId: sid, enabled: false)
+
+// Load inline HTML with a validated base URL.
+try webview.loadHtml(
+    sessionId: sid,
+    html: "<!doctype html><html><body><h1>Preview</h1></body></html>",
+    baseUrl: "https://example.com/preview"
+)
+
+try webview.reload(sid)
+try webview.stopLoading(sid)
+try webview.closeSession(sid)
+_ = current
+```
+
+```kotlin
+import io.github.nativeview.hybrid.WebViewClient
+import io.github.nativeview.hybrid.WebViewConfig
+
+val webview = WebViewClient()
+
+val sid = webview.createSession(
+    WebViewConfig(
+        initialUrl = "https://example.com/start",
+        allowsBackForward = true,
+        javascriptEnabled = true,
+        userAgent = "MyApp/1.0",
+        dataPartition = "tenant-a",
+        ephemeral = false,
+    ),
+)
+
+webview.navigate(sid, "https://example.com/step-2")
+val state = webview.navigationState(sid)
+if (state.canGoBack) {
+    webview.goBack(sid)
+}
+val current = webview.currentUrl(sid)
+if (webview.navigationState(sid).canGoForward) {
+    webview.goForward(sid)
+}
+
+// Disable history traversal dynamically.
+webview.setAllowsBackForward(sid, false)
+
+// Load inline HTML with a validated base URL.
+webview.loadHtml(
+    sid,
+    "<!doctype html><html><body><h1>Preview</h1></body></html>",
+    "https://example.com/preview",
+)
+
+webview.reload(sid)
+webview.stopLoading(sid)
+webview.closeSession(sid)
+println(current)
+```
+
+```dart
+import 'package:nativeview_webview_dart/nativeview_webview_dart.dart';
+
+final webview = WebViewClient();
+
+final sid = webview.createSession(
+  const WebViewConfig(
+    initialUrl: 'https://example.com/start',
+    allowsBackForward: true,
+    javascriptEnabled: true,
+    userAgent: 'MyApp/1.0',
+    dataPartition: 'tenant-a',
+    ephemeral: false,
+  ),
+);
+
+webview.navigate(sid, 'https://example.com/step-2');
+final state = webview.navigationState(sid);
+if (state.canGoBack) {
+  webview.goBack(sid);
+}
+final current = webview.currentUrl(sid);
+if (webview.navigationState(sid).canGoForward) {
+  webview.goForward(sid);
+}
+
+// Disable history traversal dynamically.
+webview.setAllowsBackForward(sid, false);
+
+// Load inline HTML with a validated base URL.
+webview.loadHtml(
+  sid,
+  '<!doctype html><html><body><h1>Preview</h1></body></html>',
+  'https://example.com/preview',
+);
+
+webview.reload(sid);
+webview.stopLoading(sid);
+webview.closeSession(sid);
+print(current);
+```
+
+```cpp
+#include <nv/webview/WebviewHybridSpec.generated.hpp>
+
+#include <optional>
+#include <string>
+
+nv::hybrid::WebViewClient webview;
+
+nv::hybrid::WebViewConfig cfg{};
+cfg.initialUrl = "https://example.com/start";
+cfg.allowsBackForward = true;
+cfg.javascriptEnabled = true;
+cfg.userAgent = "MyApp/1.0";
+cfg.dataPartition = "tenant-a";
+cfg.ephemeral = false;
+
+if (auto sid = webview.create_session(cfg); sid.has_value()) {
+  (void)webview.navigate(*sid, "https://example.com/step-2");
+  if (auto st = webview.navigation_state(*sid); st.has_value() && st->canGoBack) {
+    (void)webview.go_back(*sid);
+  }
+  auto current = webview.current_url(*sid);
+  (void)current;
+  if (auto st = webview.navigation_state(*sid); st.has_value() && st->canGoForward) {
+    (void)webview.go_forward(*sid);
+  }
+
+  // Disable history traversal dynamically.
+  (void)webview.set_allows_back_forward(*sid, false);
+
+  // Load inline HTML with a validated base URL.
+  (void)webview.load_html(
+      *sid,
+      "<!doctype html><html><body><h1>Preview</h1></body></html>",
+      std::optional<std::string>("https://example.com/preview"));
+
+  (void)webview.reload(*sid);
+  (void)webview.stop_loading(*sid);
+  (void)webview.close_session(*sid);
+}
+```
+
+```typescript
+import { WebViewClient } from '@nativeview/webview';
+
+const webview = new WebViewClient();
+
+const sid = webview.createSession({
+  initialUrl: 'https://example.com/start',
+  allowsBackForward: true,
+  javascriptEnabled: true,
+  userAgent: 'MyApp/1.0',
+  dataPartition: 'tenant-a',
+  ephemeral: false,
+});
+
+webview.navigate(sid, 'https://example.com/step-2');
+const state = webview.navigationState(sid);
+if (state.canGoBack) {
+  webview.goBack(sid);
+}
+const current = webview.currentUrl(sid);
+if (webview.navigationState(sid).canGoForward) {
+  webview.goForward(sid);
+}
+
+// Disable history traversal dynamically.
+webview.setAllowsBackForward(sid, false);
+
+// Load inline HTML with a validated base URL.
+webview.loadHtml(
+  sid,
+  '<!doctype html><html><body><h1>Preview</h1></body></html>',
+  'https://example.com/preview',
+);
+
+webview.reload(sid);
+webview.stopLoading(sid);
+webview.closeSession(sid);
+console.log(current);
+```
+
+</LangTabs>
+
 ## Decoding Push Events
 
 Hosts emit four non-retained push events, identified by `EVENT_LOAD_START`, `EVENT_LOAD_END`, `EVENT_ERROR`, and `EVENT_MESSAGE`. Decode raw event bytes with `WebViewDirectEvent::read_direct(event_id, payload)`:
@@ -103,6 +316,12 @@ Hosts emit four non-retained push events, identified by `EVENT_LOAD_START`, `EVE
 
 Always check `session_id` inside your event handler if your surface hosts more than one WebView or recreates sessions.
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Subscribe directly to the typed event streams on `WebViewClient`: `loadStart`, `loadEnd`, `error`, and `message` (Swift `AsyncSequence`, Kotlin `Flow`, Dart `Stream`, TypeScript `AsyncIterable` with optional `AbortSignal`), or `on_load_start`, `on_load_end`, `on_error`, and `on_message` in C++.
+
+</LangOnly>
+
 ## Surface-Scoped Ownership & Teardown
 
 Every session is owned by the `SurfaceToken` that created it:
@@ -110,6 +329,8 @@ Every session is owned by the `SurfaceToken` that created it:
 - Calls from a different `SurfaceToken` fail with `NvModStatus::NotFound` before mutating session state.
 - When a surface tears down (`client.on_surface_teardown(surface)`), all sessions owned by that surface are closed and any in-flight `evaluate_script` requests for those sessions are cancelled.
 - Sessions created with `SurfaceToken::NULL` (typical in unit tests) never broadcast push events to avoid leaking across surfaces.
+
+<LangOnly lang="rust">
 
 ```rust
 use std::sync::Arc;
@@ -166,3 +387,5 @@ let slots = ServiceSlots::builder()
 let service = slots.get::<WebViewService>().expect("WebViewService slot");
 assert!(service.capabilities(SurfaceToken::NULL).expect("caps").supported);
 ```
+
+</LangOnly>

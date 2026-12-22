@@ -21,6 +21,8 @@ Embedded WebViews often load untrusted or user-supplied content. `nativeview-web
    - `about:blank` (exact, case-insensitive)
 5. **Blocked schemes**: `javascript:`, `data:`, `file:`, `vbscript:`, `about:srcdoc`, protocol-relative `//host/path`, and all other schemes are rejected with `None` (and `NvModStatus::InvalidArg` on service calls).
 
+<LangOnly lang="rust">
+
 ```rust
 use nativeview_webview::{is_safe_webview_url, validate_webview_url, MAX_URL_BYTES};
 
@@ -43,6 +45,14 @@ for blocked in [
     assert!(!is_safe_webview_url(blocked), "must block {blocked:?}");
 }
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Every platform host applies these exact rules inside `createSession`, `navigate`, and `loadHtml` (`create_session`, `navigate`, and `load_html` in C++) and returns `InvalidArg` for blocked schemes, oversized URLs (`> 8,192` bytes), or control characters.
+
+</LangOnly>
 
 <Callout kind="info" title="Pre-validate URLs in your UI">
 Call `is_safe_webview_url(input)` in your form or address-bar UI to give immediate feedback before calling `create_session`, `navigate`, or `load_html`. The host still re-validates every call independently.
@@ -80,6 +90,8 @@ Use `WebViewConfig::data_partition` and `WebViewConfig::ephemeral` to isolate co
 - **`data_partition: Some(id)` (with `ephemeral: false`)**: Binds the session to a dedicated persistent store for `id`. Partition IDs are validated across every host by `validate_data_partition` (`1..=MAX_DATA_PARTITION_BYTES`, i.e. 1..=128 ASCII `[A-Za-z0-9._-]`, rejecting `"."`, `".."`, path separators, whitespace, and control bytes; invalid values return `NvModStatus::InvalidArg`).
 - **`data_partition: None, ephemeral: false`**: Uses the platform default store.
 
+<LangOnly lang="rust">
+
 ```rust
 use nativeview_webview::{
     is_valid_data_partition, validate_data_partition, MAX_DATA_PARTITION_BYTES,
@@ -91,6 +103,14 @@ for bad in ["", ".", "..", "a..b", "a/b", "a\\b", "bad id"] {
     assert!(!is_valid_data_partition(bad), "must reject {bad:?}");
 }
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Set `dataPartition` (and `ephemeral`) on `WebViewConfig` when calling `createSession` (`create_session` in C++). Every host validates `dataPartition` against the same `1..=128` ASCII `[A-Za-z0-9._-]` grammar (rejecting `"."`, `".."`, path separators, whitespace, and control bytes with `InvalidArg`).
+
+</LangOnly>
 
 ### Platform Storage Backends
 

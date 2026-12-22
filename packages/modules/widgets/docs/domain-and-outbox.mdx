@@ -17,6 +17,8 @@ OS widget extensions run in separate, short-lived processes with tight memory an
 
 Implement `WidgetDomain` on a compact, `NvCodec`-serializable struct shared between your main app crate and your widget extension crate:
 
+<LangOnly lang="rust">
+
 ```rust
 use nativeview_codec::NvCodec;
 use nativeview_widgets::WidgetDomain;
@@ -57,6 +59,14 @@ impl WidgetDomain for TodoDomain {
 }
 ```
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+`WidgetDomain` and `WidgetOutboxStore` live in the shared Rust widget crate (`nativeview-widgets`) linked by your OS widget extension. From Swift, Kotlin, Dart, C++, or TypeScript app code, locate the shared container directory via `WidgetsHostClient.sharedContainerDir()` (`shared_container_dir()` in C++) and request widget refreshes via `reloadTimelines(...)` (`reload_timelines(...)`).
+
+</LangOnly>
+
 Keep `apply` pure and deterministic: both the widget extension (`fold_state`) and the main app (`drain_into_snapshot`) replay the same `Op` against `widget-state.nv`.
 
 ## Hybrid Logical Clock `OpId`
@@ -73,6 +83,8 @@ Every outbox file is identified by a 16-byte `OpId { hlc_ns: u64, logical_seq: u
   2. Apply newly settled ops in `OpId` order, record each `OpId` in `applied_op_ids` (bounded to `MAX_APPLIED_OP_IDS = 256` with `applied_floor_hlc` preventing double-apply after eviction), and bump `snapshot_version`.
   3. Atomically publish `widget-state.nv` (`create_new` temp file -> iOS `CLASS_C` `NSFileProtectionCompleteUntilFirstUserAuthentication` via `F_SETPROTECTIONCLASS` -> write -> `sync_all` -> `rename` -> directory `fsync`).
   4. Unlink only the specific drained filenames (`unlink_drained_files`) and sync the outbox directory. Uncommitted, non-expired `PendingApply` ops remain in `outbox/` until they commit, roll back, or expire.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_codec::{NvCodec, NvEncode};
@@ -137,6 +149,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+</LangOnly>
 
 ## Limits and Error Handling
 

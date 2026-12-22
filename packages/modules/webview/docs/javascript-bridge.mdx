@@ -6,14 +6,14 @@ order: 3
 
 # JavaScript Bridge & Messaging
 
-`nativeview-webview` supports two communication patterns between your Rust app and the hosted document:
+`nativeview-webview` supports two communication patterns between your app and the hosted document:
 
-1. **Message passing** (`post_message` + `WebViewDirectEvent::Message`) — supported on every platform, including sandboxed Web `<iframe>` hosts.
-2. **Async script evaluation** (`evaluate_script`) — supported on native OS WebViews (`caps.supports_evaluate_script == true`), and unavailable on sandboxed Web iframes.
+1. **Message passing** (`post_message` / `postMessage` + `message` push events) — supported on every platform, including sandboxed Web `<iframe>` hosts.
+2. **Async script evaluation** (`evaluate_script` / `evaluateScript`) — supported on native OS WebViews (`caps.supports_evaluate_script == true`), and unavailable on sandboxed Web iframes.
 
-## Outbound Messages (Rust → Page)
+## Outbound Messages (App → Page)
 
-Call `client.post_message(session_id, message)` to deliver a UTF-8 string (such as JSON) to the hosted document.
+Call `post_message` / `postMessage` on your WebView client to deliver a UTF-8 string (such as JSON) to the hosted document.
 
 - Payloads larger than `MAX_MESSAGE_BYTES` (256 KiB) are rejected with `NvModStatus::InvalidArg`.
 - Sessions created with `javascript_enabled: false` reject `post_message` with `NvModStatus::PermissionDenied`.
@@ -23,11 +23,11 @@ On the page side, listen for incoming messages:
 - **iOS, macOS, Android, Linux (GTK4 & Qt 6), Web**: `window.addEventListener('message', (ev) => { /* ev.data */ })`
 - **Windows (`WebView2`)**: `window.chrome.webview.addEventListener('message', (ev) => { /* ev.data */ })`
 
-## Inbound Messages (Page → Rust)
+## Inbound Messages (Page → App)
 
-Each platform exposes a native bridge endpoint inside the hosted page. Incoming messages are clamped to `MAX_MESSAGE_BYTES` on a valid UTF-8 boundary and delivered to your surface as `WebViewDirectEvent::Message { session_id, body }`.
+Each platform exposes a native bridge endpoint inside the hosted page. Incoming messages are clamped to `MAX_MESSAGE_BYTES` on a valid UTF-8 boundary and delivered to your surface as a `message` event (`session_id`, `body`).
 
-| Platform | Page-Side Call to Send to Rust |
+| Platform | Page-Side Call to Send to App |
 | :--- | :--- |
 | **iOS & macOS (`WKWebView`)** | `window.webkit.messageHandlers.nv.postMessage(payload)` |
 | **Android (`WebView`)** | `window.nvWebView.postMessage(payload)` |
@@ -72,6 +72,8 @@ function onNativeViewMessage(handler) {
 - Returns `Option<u64>`: `Some(request_id)` when the evaluation is pending asynchronously (pass `request_id` to `client.cancel(request_id)` to cancel it), or `None` when it already completed synchronously.
 - Native engines stringify the JS result (`undefined` → `"undefined"`, `null` → `"null"`, booleans/numbers/strings directly, JSON-serializable objects/arrays as JSON).
 - Always check `caps.supports_evaluate_script` before calling `evaluate_script` and guard your callback against a changed or closed `session_id`.
+
+<LangTabs>
 
 ```rust
 use std::sync::{Arc, Mutex};
@@ -125,7 +127,140 @@ assert_eq!(
 );
 ```
 
+```swift
+import NativeViewWebViewApple
+
+let webview = WebViewClient()
+let sid = try webview.createSession(
+    WebViewConfig(
+        initialUrl: "https://example.com/checkout",
+        allowsBackForward: true,
+        javascriptEnabled: true
+    )
+)
+
+try webview.postMessage(sessionId: sid, message: #"{"theme":"dark"}"#)
+
+// Evaluate asynchronously; cancel the Swift Task to cancel an in-flight call.
+let evalTask = Task {
+    try await webview.evaluateScript(sessionId: sid, script: "document.title")
+}
+let title = try await evalTask.value
+print("title=\(title)")
+
+try webview.closeSession(sid)
+```
+
+```kotlin
+import io.github.nativeview.hybrid.WebViewClient
+import io.github.nativeview.hybrid.WebViewConfig
+
+suspend fun runBridge(webview: WebViewClient) {
+    val sid = webview.createSession(
+        WebViewConfig(
+            initialUrl = "https://example.com/checkout",
+            allowsBackForward = true,
+            javascriptEnabled = true,
+        ),
+    )
+
+    webview.postMessage(sid, """{"theme":"dark"}""")
+
+    // Coroutine cancellation cancels the in-flight evaluateScript request.
+    val title = webview.evaluateScript(sid, "document.title")
+    println("title=$title")
+
+    webview.closeSession(sid)
+}
+```
+
+```dart
+import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_webview_dart/nativeview_webview_dart.dart';
+
+Future<void> runBridge(WebViewClient webview) async {
+  final sid = webview.createSession(
+    const WebViewConfig(
+      initialUrl: 'https://example.com/checkout',
+      allowsBackForward: true,
+      javascriptEnabled: true,
+      userAgent: null,
+      dataPartition: null,
+      ephemeral: false,
+    ),
+  );
+
+  webview.postMessage(sid, '{"theme":"dark"}');
+
+  final cancelToken = NvCancelToken();
+  final title = await webview.evaluateScript(
+    sid,
+    'document.title',
+    cancelToken: cancelToken,
+  );
+  print('title=$title');
+
+  webview.closeSession(sid);
+}
+```
+
+```cpp
+#include <nv/webview/WebviewHybridSpec.generated.hpp>
+
+#include <string>
+
+nv::hybrid::WebViewClient webview;
+nv::hybrid::WebViewConfig cfg{};
+cfg.initialUrl = "https://example.com/checkout";
+cfg.allowsBackForward = true;
+cfg.javascriptEnabled = true;
+
+if (auto sid = webview.create_session(cfg); sid.has_value()) {
+  (void)webview.post_message(*sid, R"({"theme":"dark"})");
+
+  auto call = webview.evaluate_script(*sid, "document.title", [](auto res) {
+    if (res.has_value()) {
+      const std::string& title = res.value();
+      (void)title;
+    }
+  });
+  // Call `call.cancel()` while in-flight to abort the evaluation.
+  (void)call;
+  (void)webview.close_session(*sid);
+}
+```
+
+```typescript
+import { WebViewClient } from '@nativeview/webview';
+
+const webview = new WebViewClient();
+const sid = webview.createSession({
+  initialUrl: 'https://example.com/checkout',
+  allowsBackForward: true,
+  javascriptEnabled: true,
+  userAgent: null,
+  dataPartition: null,
+  ephemeral: false,
+});
+
+webview.postMessage(sid, '{"theme":"dark"}');
+
+const controller = new AbortController();
+const title = await webview.evaluateScript(sid, 'document.title', {
+  signal: controller.signal,
+});
+console.log('title=', title);
+
+webview.closeSession(sid);
+```
+
+</LangTabs>
+
 ## Message Size Validation & Clamping
+
+Outbound messages exceeding `MAX_MESSAGE_BYTES` (`256 KiB`) are rejected with `InvalidArg`, and inbound messages from the page are clamped to `256 KiB` on a valid UTF-8 character boundary.
+
+<LangOnly lang="rust">
 
 Use `validate_message_body` before sending user-generated payloads, or `clamp_message_body` to bound arbitrary text safely on a UTF-8 character boundary:
 
@@ -146,3 +281,11 @@ let clamped = clamp_message_body(&emoji_stream);
 assert!(clamped.len() <= MAX_MESSAGE_BYTES);
 assert!(clamped.is_char_boundary(clamped.len()));
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Check UTF-8 byte length before calling `postMessage` (`post_message` in C++) when sending user-generated payloads so your UI can split or reject strings larger than `262,144` bytes before hitting `InvalidArg`.
+
+</LangOnly>

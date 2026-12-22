@@ -20,6 +20,8 @@ Annotate a pure constructor function that returns your `WidgetDomain::Op` with `
 
 The macro emits a call function returning `WidgetActionCall<Op>` (or `WidgetToggleActionCall<Op>`) plus a companion module `<fn_name>::descriptor()` for registering with `WidgetActionRouter`.
 
+<LangOnly lang="rust">
+
 ```rust
 use nativeview_codec::NvCodec;
 use nativeview_widgets::{
@@ -122,6 +124,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+`#[widget_action]`, `#[widget_rpc]`, and `WidgetActionRouter` are authored in the shared Rust widget crate (`nativeview-widgets`) linked by your OS widget extension. In Swift, Kotlin, Dart, C++, and TypeScript app code, observe interactive Live Activity action taps through `WidgetsHostClient.liveActivityAction` (`on_live_activity_action` in C++) and widget pin/configuration updates through `widgetsChanged` (`on_widgets_changed` in C++).
+
+</LangOnly>
+
 ## Async HTTP Actions (`#[widget_rpc]`)
 
 Widget extensions cannot run an embedded async runtime like Tokio without exceeding OS memory budgets. `#[widget_rpc]` delegates the HTTP call to the OS host's native HTTP stack (`URLSession` on Apple, `HttpURLConnection` on Android, WinRT `HttpClient` on Windows):
@@ -135,6 +145,8 @@ Widget extensions cannot run an embedded async runtime like Tokio without exceed
 <Callout kind="warning">
 Every `#[widget_action]` and `#[widget_rpc]` embeds a compile-time `schema_hash`. If an OS widget renders an older binary's tree and dispatches it after an app upgrade changes the argument types, `WidgetActionRouter::dispatch` rejects decoding with `DispatchError::SchemaMismatch` (and the C ABI returns `WidgetActionResult::SchemaMismatch { reload_kind }`) so the host reloads the widget timeline cleanly instead of reading corrupt bytes.
 </Callout>
+
+<LangOnly lang="rust">
 
 ## Wiring Actions in `view!` Components
 
@@ -167,3 +179,5 @@ view! {
 ```
 
 When building scenes directly on a `NodeStore` without `nativeview-view`, write the action table row via `WidgetActionBinding::write_to(&call, &mut tx, node)` (zero intermediate clones) or `WidgetActionRow::write(&mut tx, node, &call.to_action_row())`.
+
+</LangOnly>

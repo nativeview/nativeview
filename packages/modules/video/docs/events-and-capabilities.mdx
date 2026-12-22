@@ -20,6 +20,8 @@ Call `capabilities()` before constructing playback UI or enabling optional contr
 | `supports_rate_control` | Host supports `set_playback_rate` | `true` on Apple, Windows, GTK4, Qt 6, Web, and Android API 23+; `false` on Android below API 23. |
 | `supports_pip` | Host supports Picture-in-Picture | Currently `false` across all built-in hosts. Gate any PiP button on `caps.supports_pip`. |
 
+<LangTabs>
+
 ```rust
 use nativeview_abi::{NvModStatus, SurfaceId, SurfaceToken};
 use nativeview_video::{MemoryVideo, VideoBackend};
@@ -41,6 +43,68 @@ fn main() -> Result<(), NvModStatus> {
 }
 ```
 
+```swift
+import NativeViewVideoApple
+
+let video = VideoClient()
+let caps = try video.capabilities()
+if caps.supported {
+    let showRateControl = caps.supportsRateControl
+    let showPipButton = caps.supportsPip
+    print("hwDecode=\(caps.supportsHardwareDecode) rate=\(showRateControl) pip=\(showPipButton)")
+}
+```
+
+```kotlin
+import io.github.nativeview.hybrid.VideoClient
+
+val video = VideoClient()
+val caps = video.capabilities()
+if (caps.supported) {
+    val showRateControl = caps.supportsRateControl
+    val showPipButton = caps.supportsPip
+    println("hwDecode=${caps.supportsHardwareDecode} rate=$showRateControl pip=$showPipButton")
+}
+```
+
+```dart
+import 'package:nativeview_video_dart/nativeview_video_dart.dart';
+
+final video = VideoClient();
+final caps = video.capabilities();
+if (caps.supported) {
+  final showRateControl = caps.supportsRateControl;
+  final showPipButton = caps.supportsPip;
+  print('hwDecode=${caps.supportsHardwareDecode} rate=$showRateControl pip=$showPipButton');
+}
+```
+
+```cpp
+#include <nv/video/VideoHybridSpec.generated.hpp>
+
+nv::hybrid::VideoClient video;
+if (auto caps = video.capabilities(); caps.has_value() && caps->supported) {
+  const bool show_rate_control = caps->supportsRateControl;
+  const bool show_pip_button = caps->supportsPip;
+  (void)show_rate_control;
+  (void)show_pip_button;
+}
+```
+
+```typescript
+import { VideoClient } from '@nativeview/video';
+
+const video = new VideoClient();
+const caps = video.capabilities();
+if (caps.supported) {
+  const showRateControl = caps.supportsRateControl;
+  const showPipButton = caps.supportsPip;
+  console.log({ hwDecode: caps.supportsHardwareDecode, showRateControl, showPipButton });
+}
+```
+
+</LangTabs>
+
 ## Subscribing to Push Events
 
 The control plane emits five typed push events:
@@ -53,7 +117,9 @@ The control plane emits five typed push events:
 | `EVENT_ENDED` | `VideoEvent::Ended { session_id }` | Playback reaches the end of the current media item. |
 | `EVENT_ERROR` | `VideoEvent::Error { session_id, code, message }` | Loading, decoding, or playback fails. |
 
-In a `view!` component, register handlers with `use_direct_event` and decode payloads with `VideoEvent::read_direct`:
+Subscribe to lifecycle, progress, completion, and error events using your SDK's typed event stream or callback API:
+
+<LangTabs>
 
 ```rust,ignore
 use nativeview_app::use_direct_event;
@@ -92,6 +158,155 @@ for event_id in [
     });
 }
 ```
+
+```swift
+import NativeViewVideoApple
+
+let video = VideoClient()
+
+let readyTask = Task {
+    for try await ev in video.ready {
+        print("ready sid=\(ev.sessionId) \(ev.width)x\(ev.height) dur=\(ev.durationMs)ms")
+    }
+}
+let stateTask = Task {
+    for try await ev in video.stateChanged {
+        print("state sid=\(ev.sessionId) state=\(ev.state)")
+    }
+}
+let progressTask = Task {
+    for try await ev in video.progress {
+        print("progress sid=\(ev.sessionId) \(ev.positionMs)/\(ev.durationMs)ms")
+    }
+}
+let endedTask = Task {
+    for try await ev in video.ended {
+        print("ended sid=\(ev.sessionId)")
+    }
+}
+let errorTask = Task {
+    for try await ev in video.error {
+        print("error sid=\(ev.sessionId) code=\(ev.code) msg=\(ev.message)")
+    }
+}
+// Cancel tasks when the player view disappears to unsubscribe.
+```
+
+```kotlin
+import io.github.nativeview.hybrid.VideoClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+fun observeVideo(scope: CoroutineScope, video: VideoClient) {
+    scope.launch {
+        video.ready.collect { ev ->
+            println("ready sid=${ev.sessionId} ${ev.width}x${ev.height} dur=${ev.durationMs}ms")
+        }
+    }
+    scope.launch {
+        video.stateChanged.collect { ev ->
+            println("state sid=${ev.sessionId} state=${ev.state}")
+        }
+    }
+    scope.launch {
+        video.progress.collect { ev ->
+            println("progress sid=${ev.sessionId} ${ev.positionMs}/${ev.durationMs}ms")
+        }
+    }
+    scope.launch {
+        video.ended.collect { ev ->
+            println("ended sid=${ev.sessionId}")
+        }
+    }
+    scope.launch {
+        video.error.collect { ev ->
+            println("error sid=${ev.sessionId} code=${ev.code} msg=${ev.message}")
+        }
+    }
+}
+```
+
+```dart
+import 'package:nativeview_video_dart/nativeview_video_dart.dart';
+
+final video = VideoClient();
+
+final readySub = video.ready.listen((ev) {
+  print('ready sid=${ev.sessionId} ${ev.width}x${ev.height} dur=${ev.durationMs}ms');
+});
+final stateSub = video.stateChanged.listen((ev) {
+  print('state sid=${ev.sessionId} state=${ev.state}');
+});
+final progressSub = video.progress.listen((ev) {
+  print('progress sid=${ev.sessionId} ${ev.positionMs}/${ev.durationMs}ms');
+});
+final endedSub = video.ended.listen((ev) {
+  print('ended sid=${ev.sessionId}');
+});
+final errorSub = video.error.listen((ev) {
+  print('error sid=${ev.sessionId} code=${ev.code} msg=${ev.message}');
+});
+// Cancel each StreamSubscription on dispose.
+```
+
+```cpp
+#include <nv/video/VideoHybridSpec.generated.hpp>
+
+nv::hybrid::VideoClient video;
+
+auto ready_sub = video.on_ready([](const nv::hybrid::VideoReadyEvent& ev) {
+  (void)ev.sessionId; (void)ev.durationMs; (void)ev.width; (void)ev.height;
+}).value();
+auto state_sub = video.on_state_changed([](const nv::hybrid::VideoStateChangedEvent& ev) {
+  (void)ev.sessionId; (void)ev.state;
+}).value();
+auto progress_sub = video.on_progress([](const nv::hybrid::VideoProgressEvent& ev) {
+  (void)ev.sessionId; (void)ev.positionMs; (void)ev.durationMs; (void)ev.bufferedMs;
+}).value();
+auto ended_sub = video.on_ended([](const nv::hybrid::VideoEndedEvent& ev) {
+  (void)ev.sessionId;
+}).value();
+auto error_sub = video.on_error([](const nv::hybrid::VideoErrorEvent& ev) {
+  (void)ev.sessionId; (void)ev.code; (void)ev.message;
+}).value();
+// Subscriptions automatically unsubscribe on destruction or `.reset()`.
+```
+
+```typescript
+import { VideoClient } from '@nativeview/video';
+
+const video = new VideoClient();
+const controller = new AbortController();
+
+void (async () => {
+  for await (const ev of video.ready(controller.signal)) {
+    console.log('ready', ev.sessionId, ev.width, ev.height, ev.durationMs);
+  }
+})();
+void (async () => {
+  for await (const ev of video.stateChanged(controller.signal)) {
+    console.log('state', ev.sessionId, ev.state);
+  }
+})();
+void (async () => {
+  for await (const ev of video.progress(controller.signal)) {
+    console.log('progress', ev.sessionId, ev.positionMs, ev.durationMs, ev.bufferedMs);
+  }
+})();
+void (async () => {
+  for await (const ev of video.ended(controller.signal)) {
+    console.log('ended', ev.sessionId);
+  }
+})();
+void (async () => {
+  for await (const ev of video.error(controller.signal)) {
+    console.log('error', ev.sessionId, ev.code, ev.message);
+  }
+})();
+// Call controller.abort() to unsubscribe all active streams.
+```
+
+</LangTabs>
 
 <Callout kind="info">
 Set `progress_interval_ms: 0` when you do not display a live timecode or scrubber. With `0`, hosts stop their progress timer completely instead of firing unused events.

@@ -6,6 +6,10 @@ order: 5
 
 # Headless Testing & Errors
 
+Test navigation history, URL and message validation, async script evaluation, and push events deterministically in CI without launching a browser binary or OS WebView.
+
+<LangOnly lang="rust">
+
 `MemoryWebView` implements the full `WebViewBackend` and `WebViewAsyncBackend` traits in pure Rust with deterministic navigation history, URL and message validation, surface ownership, and event emission — no browser binary or OS WebView required.
 
 ## Testing with `MemoryWebView`
@@ -103,9 +107,25 @@ assert!(events.iter().any(|ev| matches!(
 mem.set_event_sink(None);
 ```
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+## Headless Testing Across SDKs
+
+Every SDK lets you register a fake or in-memory `WebViewProvider` (or pass a mock transport to `WebViewClient`) so navigation, messaging, script evaluation, and event flows run headlessly in CI:
+
+- **Swift (`NativeViewWebViewApple`)**: Construct `AppleWebViewHost(isolated: true)` or a custom `WebViewProvider`, register it on `NvServiceRegistry.shared` for `WebViewDirectConstants.serviceId`, or pass a mock `NvServiceTransport` to `WebViewClient(transport: ...)` to verify `loadEnd` / `message` `AsyncSequence` fan-out and `Task.cancel()` handling.
+- **Kotlin (`io.github.nativeview.hybrid`)**: Register a fake `WebViewProvider` via `NvServiceRegistry.registerProvider(WebViewDirectConstants.SERVICE_ID, provider)`, or pass a mock `NvTransport` to `WebViewClient(transport)` to test Kotlin `Flow` collectors (`loadStart`, `loadEnd`, `message`, `error`).
+- **Dart (`nativeview_webview_dart`)**: Construct `NvWebViewHost(backend: InMemoryWebViewBackend())` and call `host.registerDefault()` in `dart test` to run deterministic navigation and `evaluateScript` checks with zero OS WebView dependency.
+- **C++ (`nv::hybrid::WebViewClient`)**: Implement `nv::hybrid::WebViewProvider` and call `nv::hybrid::WebViewClient::register_provider(provider)` (or pass a mock `nv::host::ServiceTransport` to test `evaluate_script` cancellation and RAII event subscriptions).
+- **TypeScript (`@nativeview/webview`)**: Register `createWebViewHost(...)` or a stub `WebViewProvider` via `NvServiceRegistry.registerProvider(WebViewClient.SERVICE_ID, provider)`, or use `WebViewClient.fromTransport(tx)` to test `for await` event streams and `AbortController` cancellation.
+
+</LangOnly>
+
 ## Error Reference (`NvModStatus`)
 
-Every fallible method on `DirectWebViewClient` returns `Result<T, NvModStatus>`:
+Every fallible method on `WebViewClient` (`DirectWebViewClient` in Rust) reports errors via `ModStatus` / `NvModStatus`:
 
 | Status | Typical Cause | Recommended Handling |
 | :--- | :--- | :--- |

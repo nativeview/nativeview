@@ -6,7 +6,9 @@ order: 5
 
 # Testing, Studio Preview & C ABI
 
-You can verify almost every layer of your widgets — domain folding, action dispatch, optimistic HTTP rollbacks, scene budgets, and worker caching — directly in `cargo test` with zero simulators or OS hosts.
+You can verify widget control-plane calls, Live Activity lifecycles, domain folding, action dispatch, optimistic HTTP rollbacks, and scene budgets headlessly in CI with zero simulators or OS hosts.
+
+<LangOnly lang="rust">
 
 ## Headless Testing in Rust
 
@@ -166,9 +168,27 @@ let cfg = WidgetPreviewConfig {
 let _ssr = WidgetPreviewSsr::new(cfg);
 ```
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+## Headless Testing Across SDKs
+
+Test `WidgetsHostClient` timeline reloads, pinned widget queries, Live Activity lifecycles, and push-token / action events headlessly by registering an in-memory provider on the service registry (or passing a mock transport):
+
+- **Swift (`NativeViewWidgetsHostApple`)**: Implement `WidgetsHostProvider` and register it with `NvServiceRegistry.shared.registerProvider(provider, for: WidgetsHostDirectConstants.serviceId)`, or pass a mock `NvServiceTransport` to `WidgetsHostClient(transport: ...)` to test `widgetsChanged`, `liveActivityPushToken`, `liveActivityPushToStartToken`, and `liveActivityAction` `AsyncSequence` streams.
+- **Kotlin (`io.github.nativeview.hybrid`)**: Register a fake `WidgetsHostProvider` via `NvServiceRegistry.registerProvider(WidgetsHostDirectConstants.SERVICE_ID, provider)`, or pass a mock `NvTransport` to `WidgetsHostClient(transport)` to test Kotlin `Flow` event collectors.
+- **Dart (`nativeview_widgets_dart`)**: Implement `WidgetsHostLocalProvider`, register it via `NvServiceRegistry.registerProvider(WidgetsHostDirectConstants.serviceId, provider)`, and clear `NvServiceRegistry.clear()` in `tearDown`.
+- **C++ (`nv::hybrid::WidgetsHostClient`)**: Implement `nv::hybrid::WidgetsHostProvider` and register it with `nv::hybrid::WidgetsHostClient::register_provider(provider)` (or test `on_widgets_changed`, `on_live_activity_push_token`, `on_live_activity_push_to_start_token`, and `on_live_activity_action` over a mock `nv::host::ServiceTransport`).
+- **TypeScript (`@nativeview/widgets`)**: Register a mock `WidgetsHostProvider` via `NvServiceRegistry.registerProvider(WidgetsHostClient.SERVICE_ID, provider)` or pass a mock transport to `WidgetsHostClient.fromTransport(tx)` to test `for await` event streams.
+
+</LangOnly>
+
 ## Stateless Provider C ABI (`include/nv/widgets/scene.h`)
 
-Native widget extensions (Swift WidgetKit `.appex`, Android JNI `AppWidgetProvider`, Windows C++ `IWidgetProvider`) install your Rust runtime once at startup:
+Native widget extensions (Swift WidgetKit `.appex`, Android JNI `AppWidgetProvider`, Windows C++ `IWidgetProvider`) install the Rust widget runtime once at startup:
+
+<LangOnly lang="rust">
 
 ```rust,no_run
 use std::path::PathBuf;
@@ -180,6 +200,8 @@ fn init_widget_runtime(producer: Arc<dyn WidgetProducer>, router: Arc<WidgetActi
     WidgetRuntime::set_container_dir(PathBuf::from("/path/to/shared/container"));
 }
 ```
+
+</LangOnly>
 
 Once installed, the host calls the 10 `extern "C"` entry points declared in `include/nv/widgets/scene.h`. Every function catches panics before crossing FFI and returns an `NvRuntimeStatus` code:
 
