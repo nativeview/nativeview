@@ -26,6 +26,7 @@
   const live = new Map();
   // Address-sorted disjoint free intervals: { base, size }.
   const freeList = [];
+  const viewListeners = [];
 
   const syncViews = () => {
     const rt = globalThis.__rt;
@@ -40,7 +41,9 @@
     rt.U64 = new BigUint64Array(buf);
     rt.I64 = new BigInt64Array(buf);
     rt.DV = new DataView(buf);
+    for (let i = 0; i < viewListeners.length; i++) viewListeners[i](rt.DV, rt.U8);
   };
+  const onViews = (fn) => { viewListeners.push(fn); if (buf !== null) fn(globalThis.__rt.DV, globalThis.__rt.U8); };
 
   const boolView = new Proxy(
     {},
@@ -636,6 +639,6 @@
     lin_eq: linEq, lin_slot: linSlot, lin_slice: linSlice,
     lin_store_slice: linStoreSlice, lin_load_slice: linLoadSlice, lin_load_str: linLoadStr,
     ptr_off: ptrOff, sp_alloc: spAlloc, sp_restore: spRestore,
-    handle_of: handleOf, from_handle: fromHandle, to_linear: toLinear,
+    handle_of: handleOf, from_handle: fromHandle, to_linear: toLinear, _on_views: onViews,
   });
 })();

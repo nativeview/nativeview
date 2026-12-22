@@ -428,3 +428,39 @@ test("lin_slice, lin_load_slice (str/slice/handle/bool), slotKey len, unwindow o
   assert.equal(rt.ptr_eq(p, { buf: rt.U8, off: p + 4 }), false);
   rt.lin_dealloc(p, 8, 4);
 });
+
+test("_on_views notifies aliases on init, buffer growth, and late registration", () => {
+  const rt = loadRuntime();
+  let dv, u8;
+  let calls = 0;
+  rt._on_views((d, u) => {
+    dv = d;
+    u8 = u;
+    calls += 1;
+  });
+  assert.equal(calls, 0);
+  assert.equal(dv, undefined);
+
+  const s = rt.sp_alloc(16, 4);
+  assert.equal(calls, 1);
+  assert.equal(dv, rt.DV);
+  assert.equal(u8, rt.U8);
+  dv.setUint32(s, 0x12345678, true);
+
+  // Force buffer growth -> views must update to the new DataView / Uint8Array.
+  const prevDv = dv;
+  const big = rt.lin_alloc(512 * 1024, 8);
+  assert.ok(calls >= 2);
+  assert.notEqual(dv, prevDv);
+  assert.equal(dv, rt.DV);
+  assert.equal(u8, rt.U8);
+  assert.equal(dv.getUint32(s, true), 0x12345678);
+
+  // Late registration after init fires immediately.
+  let lateDv;
+  rt._on_views((d) => {
+    lateDv = d;
+  });
+  assert.equal(lateDv, rt.DV);
+  rt.lin_dealloc(big, 512 * 1024, 8);
+});

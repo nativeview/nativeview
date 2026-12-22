@@ -27,10 +27,34 @@ pub(super) struct Unit<'a> {
 /// program is renamed exactly as it was before chunks existed.
 pub(super) fn print_units(sess: &Session, units: &[Unit<'_>]) -> Vec<String> {
     let opts = crate::opts::get();
-    let bodies: Vec<(String, Vec<u32>)> = units
+    let mut bodies: Vec<(String, Vec<u32>)> = units
         .iter()
         .map(|unit| write_program(&JsModule::prologue(&unit.label), &unit.items))
         .collect();
+
+    // Short 2-char top-level aliases for hot `__rt.*` helpers & live views (`DV`, `U8`) in
+    // minified builds. Runs before `item_renames` so the allocated `$`-names enter the corpus
+    // and are automatically excluded from item renaming.
+    if opts.minify && opts.minify_items {
+        let mut excluded: BTreeSet<String> = BTreeSet::new();
+        for unit in units {
+            for item in &unit.items {
+                if let Some(fixed) = &item.linkage.fixed_name {
+                    excluded.insert(fixed.clone());
+                }
+            }
+        }
+        for (body, _) in &bodies {
+            crate::minify::for_each_ident_kind(body, |_, ident, kind| {
+                if kind == crate::minify::IdentKind::Code && ident.starts_with('$') {
+                    excluded.insert(ident.to_owned());
+                }
+            });
+        }
+        for (body, _) in &mut bodies {
+            *body = crate::minify::shorten_rt_helpers(body, &mut excluded);
+        }
+    }
 
     // The whole-program half of minification: an item name can only be shortened once every
     // reference to it is in one place, which is here and nowhere earlier. See `minify/`.
