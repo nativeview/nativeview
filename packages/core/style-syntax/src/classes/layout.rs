@@ -1,18 +1,19 @@
 //! Layout, positioning, flex, grid, sizing, aspect-ratio, and spacing utility parsers.
 
+use crate::classes::calc_rpn::{is_css_math_call, parse_css_math_rpn};
+use crate::classes::grid::try_parse_grid;
 use crate::classes::parse_util::{
-    decode_tailwind_underscores, parse_strict_non_neg_f32, parse_strict_non_neg_i32,
-    parse_strict_pos_i16, parse_strict_u16, strip_bracket_prefix, try_parse_custom_var_ref,
+    parse_strict_non_neg_f32, parse_strict_non_neg_i32, parse_strict_u16, strip_bracket_prefix,
+    try_parse_custom_var_ref,
 };
 use crate::classes::suggest::suggest_utility;
 use crate::classes::utility::{
     AlignItemsKind, AlignSelfKind, AspectValue, Axis2D, ContainerKind, DisplayKind, FlexDir,
-    FlexShorthand, FlexWrapKind, GridLineValue, GridSpan, GridTemplate, InsetEdge, JustifyContentKind,
-    NamedSizeToken, PositionKind, SizeProperty, SizeValue, SpacingEdge, SpacingValue, UtilityDecl,
-    ZIndexValue,
+    FlexShorthand, FlexWrapKind, InsetEdge, JustifyContentKind, NamedSizeToken, PositionKind,
+    SizeProperty, SizeValue, SpacingEdge, SpacingValue, UtilityDecl, ZIndexValue,
 };
 use crate::classes::variant::is_valid_scope_name;
-use crate::css::value::parse_css_length;
+use crate::css::value::{parse_css_length, strip_call_ci};
 use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
 
@@ -249,123 +250,6 @@ fn match_static_layout_keyword(raw: &str) -> Option<UtilityDecl> {
     Some(d)
 }
 
-fn try_parse_grid(
-    unsigned: &str,
-    negative: bool,
-    full: &str,
-    span: ByteSpan,
-) -> Result<Option<UtilityDecl>, StyleSyntaxError> {
-    if !negative && let Some(rest) = unsigned.strip_prefix("grid-cols-") {
-        return Ok(Some(UtilityDecl::GridCols(parse_grid_template(rest, full, span)?)));
-    }
-    if !negative && let Some(rest) = unsigned.strip_prefix("grid-rows-") {
-        return Ok(Some(UtilityDecl::GridRows(parse_grid_template(rest, full, span)?)));
-    }
-    if !negative && let Some(rest) = unsigned.strip_prefix("col-span-") {
-        return Ok(Some(UtilityDecl::ColSpan(parse_grid_span(rest, full, span)?)));
-    }
-    if !negative && let Some(rest) = unsigned.strip_prefix("row-span-") {
-        return Ok(Some(UtilityDecl::RowSpan(parse_grid_span(rest, full, span)?)));
-    }
-    if let Some(rest) = unsigned.strip_prefix("col-start-") {
-        return Ok(Some(UtilityDecl::ColStart(parse_grid_line(rest, negative, full, span)?)));
-    }
-    if let Some(rest) = unsigned.strip_prefix("col-end-") {
-        return Ok(Some(UtilityDecl::ColEnd(parse_grid_line(rest, negative, full, span)?)));
-    }
-    if let Some(rest) = unsigned.strip_prefix("row-start-") {
-        return Ok(Some(UtilityDecl::RowStart(parse_grid_line(rest, negative, full, span)?)));
-    }
-    if let Some(rest) = unsigned.strip_prefix("row-end-") {
-        return Ok(Some(UtilityDecl::RowEnd(parse_grid_line(rest, negative, full, span)?)));
-    }
-    Ok(None)
-}
-
-fn parse_grid_template(
-    rest: &str,
-    full: &str,
-    span: ByteSpan,
-) -> Result<GridTemplate, StyleSyntaxError> {
-    if rest == "none" {
-        return Ok(GridTemplate::None);
-    }
-    if rest == "subgrid" {
-        return Ok(GridTemplate::Subgrid);
-    }
-    if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        let trimmed = inner.trim();
-        if trimmed.is_empty() {
-            return Err(StyleSyntaxError::new(span, format!("empty grid template in `{full}`")));
-        }
-        return Ok(GridTemplate::Arbitrary(decode_tailwind_underscores(trimmed)));
-    }
-    if let Some(n) = parse_strict_u16(rest)
-        && n >= 1
-    {
-        return Ok(GridTemplate::Count(n));
-    }
-    Err(StyleSyntaxError::new(
-        span,
-        format!("invalid grid template `{rest}` in `{full}` (expected positive integer, `none`, `subgrid`, or `[...]`)"),
-    ))
-}
-
-fn parse_grid_span(rest: &str, full: &str, span: ByteSpan) -> Result<GridSpan, StyleSyntaxError> {
-    if rest == "full" {
-        return Ok(GridSpan::Full);
-    }
-    if rest == "auto" {
-        return Ok(GridSpan::Auto);
-    }
-    let parsed = if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        parse_strict_u16(inner.trim())
-    } else {
-        parse_strict_u16(rest)
-    };
-    if let Some(n) = parsed
-        && n >= 1
-    {
-        return Ok(GridSpan::Count(n));
-    }
-    Err(StyleSyntaxError::new(
-        span,
-        format!("invalid grid span `{rest}` in `{full}` (expected positive integer, `full`, or `auto`)"),
-    ))
-}
-
-fn parse_grid_line(
-    rest: &str,
-    negative: bool,
-    full: &str,
-    span: ByteSpan,
-) -> Result<GridLineValue, StyleSyntaxError> {
-    if rest == "auto" && !negative {
-        return Ok(GridLineValue::Auto);
-    }
-    let parsed = if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        inner.trim().parse::<i16>().ok()
-    } else {
-        parse_strict_pos_i16(rest)
-    };
-    if let Some(n) = parsed
-        && n != 0
-    {
-        let signed = if negative {
-            n.checked_neg().ok_or_else(|| {
-                StyleSyntaxError::new(span, format!("grid line integer overflow in `{full}`"))
-            })?
-        } else {
-            n
-        };
-        return Ok(GridLineValue::Line(signed));
-    }
-    Err(StyleSyntaxError::new(
-        span,
-        format!("invalid grid line `{rest}` in `{full}` (expected non-zero integer or `auto`)"),
-    ))
-}
-
 fn parse_z_index(
     rest: &str,
     negative: bool,
@@ -496,6 +380,12 @@ pub(crate) fn parse_size_value(
         "full" => return Ok(SizeValue::Full),
         "auto" => return Ok(SizeValue::Auto),
         "screen" => return Ok(SizeValue::Screen),
+        "dvh" => return Ok(SizeValue::Dvh),
+        "svh" => return Ok(SizeValue::Svh),
+        "lvh" => return Ok(SizeValue::Lvh),
+        "dvw" => return Ok(SizeValue::Dvw),
+        "svw" => return Ok(SizeValue::Svw),
+        "lvw" => return Ok(SizeValue::Lvw),
         "fit" => return Ok(SizeValue::Fit),
         "min" => return Ok(SizeValue::Min),
         "max" => return Ok(SizeValue::Max),
@@ -538,6 +428,21 @@ pub(crate) fn parse_size_value(
 
     if let Some(inner) = raw.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         let t = inner.trim();
+        if let Some(fc_arg) = strip_call_ci(t, "fit-content") {
+            if let Some(len) = parse_css_length(fc_arg.trim())
+                && len.value >= 0.0
+            {
+                return Ok(SizeValue::FitContent(len));
+            }
+            return Err(StyleSyntaxError::new(
+                span,
+                format!("invalid `fit-content(...)` argument in `[{inner}]`"),
+            ));
+        }
+        if is_css_math_call(t) {
+            let ops = parse_css_math_rpn(t).map_err(|msg| StyleSyntaxError::new(span, msg))?;
+            return Ok(SizeValue::Calc(ops));
+        }
         if let Some(len) = parse_css_length(t) {
             if !allow_negative_len && len.value < 0.0 {
                 return Err(StyleSyntaxError::new(
@@ -549,7 +454,7 @@ pub(crate) fn parse_size_value(
         }
         return Err(StyleSyntaxError::new(
             span,
-            format!("invalid arbitrary dimension `[{inner}]` (expected e.g. `[280px]`, `[50%]`, `[10rem]`)"),
+            format!("invalid arbitrary dimension `[{inner}]` (expected e.g. `[280px]`, `[50%]`, `[100vw]`, `[calc(100%-24px)]`)"),
         ));
     }
 
@@ -594,6 +499,16 @@ fn parse_spacing_value(
     }
     if let Some(inner) = raw.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         let t = inner.trim();
+        if is_css_math_call(t) {
+            if negative {
+                return Err(StyleSyntaxError::new(
+                    span,
+                    format!("negate inside `calc(...)` instead of `-` prefix in `{full}`"),
+                ));
+            }
+            let ops = parse_css_math_rpn(t).map_err(|msg| StyleSyntaxError::new(span, msg))?;
+            return Ok(SpacingValue::Calc(ops));
+        }
         if let Some(mut len) = parse_css_length(t) {
             if !allow_auto && len.value < 0.0 {
                 return Err(StyleSyntaxError::new(

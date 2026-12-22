@@ -414,6 +414,10 @@ pub enum LengthUnit {
     Dvw,
     /// `dvh` dynamic viewport height percentage.
     Dvh,
+    /// `vmin` minimum viewport axis percentage.
+    Vmin,
+    /// `vmax` maximum viewport axis percentage.
+    Vmax,
     /// `cqw` container query width percentage.
     Cqw,
     /// `cqh` container query height percentage.

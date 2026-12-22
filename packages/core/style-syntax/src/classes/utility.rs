@@ -19,8 +19,9 @@ pub use crate::classes::effects::{
 };
 pub use crate::classes::types::{
     AlignItemsKind, AlignSelfKind, AspectValue, Axis2D, ContainerKind, DisplayKind, FlexDir,
-    FlexShorthand, FlexWrapKind, GridLineValue, GridSpan, GridTemplate, InsetEdge, JustifyContentKind,
-    NamedSizeToken, PositionKind, SizeProperty, SizeValue, SpacingEdge, SpacingValue, ZIndexValue,
+    FlexShorthand, FlexWrapKind, GridAutoFlowKind, GridAutoTrack, GridLineValue, GridSpan,
+    GridTemplate, InsetEdge, JustifyContentKind, NamedSizeToken, PositionKind, SizeProperty,
+    SizeValue, SpacingEdge, SpacingValue, ZIndexValue,
 };
 
 /// Canonical AST node for a single parsed Tailwind CSS v4 / Uniwind utility class.
@@ -77,6 +78,12 @@ pub enum UtilityDecl {
     GridCols(GridTemplate),
     /// Grid row template (`grid-rows-*`).
     GridRows(GridTemplate),
+    /// Grid auto-column sizing (`auto-cols-*`).
+    GridAutoCols(GridAutoTrack),
+    /// Grid auto-row sizing (`auto-rows-*`).
+    GridAutoRows(GridAutoTrack),
+    /// Grid auto-placement flow (`grid-flow-*`).
+    GridAutoFlow(GridAutoFlowKind),
     /// Grid column span (`col-span-*`).
     ColSpan(GridSpan),
     /// Grid row span (`row-span-*`).

@@ -402,6 +402,9 @@ fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::JustifyContent(_)
         | UtilityDecl::GridCols(_)
         | UtilityDecl::GridRows(_)
+        | UtilityDecl::GridAutoCols(_)
+        | UtilityDecl::GridAutoRows(_)
+        | UtilityDecl::GridAutoFlow(_)
         | UtilityDecl::ColSpan(_)
         | UtilityDecl::RowSpan(_)
         | UtilityDecl::ColStart(_)
@@ -509,7 +512,7 @@ fn color_is_static(spec: &ColorSpec) -> bool {
 fn spacing_is_static(v: &SpacingValue) -> bool {
     match v {
         SpacingValue::Scale(step) => *step == 0.0,
-        SpacingValue::OnePx { .. } | SpacingValue::Auto => true,
+        SpacingValue::OnePx { .. } | SpacingValue::Auto | SpacingValue::Calc(_) => true,
         SpacingValue::Length(len) => css_length_is_static(len),
         SpacingValue::SafeArea | SpacingValue::Keyboard | SpacingValue::CustomVar { .. } => false,
     }
@@ -522,13 +525,20 @@ fn size_is_static(v: &SizeValue) -> bool {
         | SizeValue::Full
         | SizeValue::Auto
         | SizeValue::Screen
+        | SizeValue::Dvh
+        | SizeValue::Svh
+        | SizeValue::Lvh
+        | SizeValue::Dvw
+        | SizeValue::Svw
+        | SizeValue::Lvw
         | SizeValue::Fit
         | SizeValue::Min
         | SizeValue::Max
         | SizeValue::None
         | SizeValue::Named(_)
-        | SizeValue::Fraction(_, _) => true,
-        SizeValue::Length(len) => css_length_is_static(len),
+        | SizeValue::Fraction(_, _)
+        | SizeValue::Calc(_) => true,
+        SizeValue::FitContent(len) | SizeValue::Length(len) => css_length_is_static(len),
         SizeValue::Safe | SizeValue::CustomVar(_) => false,
     }
 }

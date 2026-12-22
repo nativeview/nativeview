@@ -76,18 +76,21 @@ pub mod span;
 
 /// Filter function values carried by [`UtilityDecl::Filter`].
 pub use nativeview_tables::filter::Filter;
+/// RPN `calc()` instruction carried by [`SizeValue::Calc`] / [`SpacingValue::Calc`].
+pub use nativeview_tables::tables::CalcOp;
 pub use classes::color::{
     classify_static_color, ColorAlpha, ColorSpec, ColorValue, PaletteFamily, PaletteShade,
     SemanticColor,
 };
 pub use classes::suggest::{KNOWN_UTILITIES, KNOWN_VARIANTS};
+pub use classes::calc_rpn::{is_css_math_call, parse_css_math_rpn};
 pub use classes::utility::{
     AlignItemsKind, AlignSelfKind, AnimationPreset, AspectValue, Axis2D, ContainerKind, Corner,
-    CornerCurveKind,
-    CursorValue, DisplayKind, EasingKind, FlexDir, FlexShorthand, FlexWrapKind, FontFamilyKind,
-    FontSizeValue, GridLineValue, GridSpan, GridTemplate, InsetEdge, JustifyContentKind,
-    LineHeightValue, NamedSizeToken, OverflowKind, OverscrollKind, PositionKind, RadiusValue,
-    ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness,
+    CornerCurveKind, CursorValue, DisplayKind, EasingKind, FlexDir, FlexShorthand, FlexWrapKind,
+    FontFamilyKind, FontSizeValue, GridAutoFlowKind, GridAutoTrack, GridLineValue, GridSpan,
+    GridTemplate, InsetEdge, JustifyContentKind, LineHeightValue, NamedSizeToken, OverflowKind,
+    OverscrollKind, PositionKind, RadiusValue, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop,
+    ScrollSnapStrictness,
     ShadowKind, SizeProperty, SizeValue, SpacingEdge, SpacingValue, StrokeWidth, TextAlignKind,
     TextDecorationKind, TextOverflowValue, TextTransformKind, TouchActionKind, TrackingValue, TransformOrigin,
     TransitionPreset, UserSelectKind, UtilityDecl, VisibilityKind, WhiteSpaceKind, WordBreakKind,

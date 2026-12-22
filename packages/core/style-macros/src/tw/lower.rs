@@ -2,15 +2,18 @@
 
 use nativeview_style_syntax::{
     AspectValue, Axis2D, ContainerKind, Corner, CornerCurveKind, FlexDir, FlexShorthand,
-    FontFamilyKind, InsetEdge, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop,
-    ScrollSnapStrictness, ShadowKind, SizeProperty, SpacingEdge, TextOverflowValue, UtilityDecl,
-    ZIndexValue,
+    FontFamilyKind, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness,
+    ShadowKind, SpacingEdge, SpacingValue, TextOverflowValue, UtilityDecl, ZIndexValue,
 };
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
 use super::color_lower::{lower_color, semantic_color_tokens};
 use super::filter_lower::lower_filter;
+use super::grid_lower::{
+    lower_calc_expr, lower_grid_auto_flow, lower_grid_auto_track, lower_grid_template_call,
+};
+use super::size_lower::{lower_inset, lower_size};
 use super::spacing_lower::{lower_margin, lower_padding};
 use super::transition_lower::{
     lower_animation_preset, lower_duration_or_delay_ms, lower_easing, lower_transition_preset,
@@ -19,12 +22,11 @@ use super::transition_lower::{
 use super::values::{
     align_items_tokens, align_self_tokens, cursor_tokens, display_tokens, flex_wrap_tokens,
     grid_line_tokens, justify_tokens, lower_css_length_px, lower_font_size, lower_grid_span,
-    lower_grid_template, lower_line_height, lower_radius_px, lower_size_dim, lower_size_px,
-    lower_spacing_px, lower_stroke_px, lower_tracking_px, overflow_tokens, overscroll_tokens,
-    position_tokens, semantic_shadow_tokens, text_align_tokens, text_decoration_tokens,
-    text_transform_tokens, touch_action_tokens, transform_origin_coords, user_select_tokens,
-    visibility_tokens,
-    white_space_tokens, word_break_tokens,
+    lower_line_height, lower_radius_px, lower_size_px, lower_spacing_px, lower_stroke_px,
+    lower_tracking_px, overflow_tokens, overscroll_tokens, position_tokens, semantic_shadow_tokens,
+    text_align_tokens, text_decoration_tokens, text_transform_tokens, touch_action_tokens,
+    transform_origin_coords, user_select_tokens, visibility_tokens, white_space_tokens,
+    word_break_tokens,
 };
 
 /// Target builder kind for [`lower_utility`].
@@ -96,43 +98,7 @@ pub(crate) fn lower_utility(
             quote! { #target.position(#p) }
         }
         UtilityDecl::Inset { edge, value, negative } => {
-            let dim = lower_size_dim(value, *negative, themed);
-            match edge {
-                InsetEdge::All => quote! {
-                    {
-                        let __nv_dim = #dim;
-                        #target.inset_top(__nv_dim).inset_right(__nv_dim).inset_bottom(__nv_dim).inset_left(__nv_dim)
-                    }
-                },
-                InsetEdge::X => quote! {
-                    {
-                        let __nv_dim = #dim;
-                        #target.inset_left(__nv_dim).inset_right(__nv_dim)
-                    }
-                },
-                InsetEdge::Y => quote! {
-                    {
-                        let __nv_dim = #dim;
-                        #target.inset_top(__nv_dim).inset_bottom(__nv_dim)
-                    }
-                },
-                InsetEdge::Top => quote! { #target.inset_top(#dim) },
-                InsetEdge::Right => quote! { #target.inset_right(#dim) },
-                InsetEdge::Bottom => quote! { #target.inset_bottom(#dim) },
-                InsetEdge::Left => quote! { #target.inset_left(#dim) },
-                InsetEdge::Start => quote! {
-                    {
-                        let __s = #target;
-                        if __nv_env.is_rtl { __s.inset_right(#dim) } else { __s.inset_left(#dim) }
-                    }
-                },
-                InsetEdge::End => quote! {
-                    {
-                        let __s = #target;
-                        if __nv_env.is_rtl { __s.inset_left(#dim) } else { __s.inset_right(#dim) }
-                    }
-                },
-            }
+            lower_inset(target, *edge, value, *negative, themed)
         }
         UtilityDecl::ZIndex(z) => match z {
             ZIndexValue::Auto => quote! { #target.z_index_auto() },
@@ -184,20 +150,35 @@ pub(crate) fn lower_utility(
             quote! { #target.justify_content(#jc) }
         }
         UtilityDecl::Gap { axis, value } => {
-            let px = lower_spacing_px(value, themed);
-            match axis {
-                Axis2D::Both => quote! { #target.gap(#px) },
-                Axis2D::X => quote! { #target.column_gap(#px) },
-                Axis2D::Y => quote! { #target.row_gap(#px) },
+            if let SpacingValue::Calc(ops) = value {
+                let expr = lower_calc_expr(ops);
+                match axis {
+                    Axis2D::Both => quote! { #target.gap_calc(#expr) },
+                    Axis2D::X => quote! { #target.column_gap_calc(#expr) },
+                    Axis2D::Y => quote! { #target.row_gap_calc(#expr) },
+                }
+            } else {
+                let px = lower_spacing_px(value, themed);
+                match axis {
+                    Axis2D::Both => quote! { #target.gap(#px) },
+                    Axis2D::X => quote! { #target.column_gap(#px) },
+                    Axis2D::Y => quote! { #target.row_gap(#px) },
+                }
             }
         }
-        UtilityDecl::GridCols(t) => {
-            let tracks = lower_grid_template(t);
-            quote! { #target.grid_cols(#tracks) }
+        UtilityDecl::GridCols(t) => lower_grid_template_call(target, t, true),
+        UtilityDecl::GridRows(t) => lower_grid_template_call(target, t, false),
+        UtilityDecl::GridAutoCols(t) => {
+            let tracks = lower_grid_auto_track(t);
+            quote! { #target.grid_auto_cols(#tracks) }
         }
-        UtilityDecl::GridRows(t) => {
-            let tracks = lower_grid_template(t);
-            quote! { #target.grid_rows(#tracks) }
+        UtilityDecl::GridAutoRows(t) => {
+            let tracks = lower_grid_auto_track(t);
+            quote! { #target.grid_auto_rows(#tracks) }
+        }
+        UtilityDecl::GridAutoFlow(f) => {
+            let flow = lower_grid_auto_flow(*f);
+            quote! { #target.grid_auto_flow(#flow) }
         }
         UtilityDecl::ColSpan(s) => lower_grid_span(target, *s, true),
         UtilityDecl::RowSpan(s) => lower_grid_span(target, *s, false),
@@ -217,24 +198,7 @@ pub(crate) fn lower_utility(
             let gl = grid_line_tokens(*l);
             quote! { #target.grid_row_end(#gl) }
         }
-        UtilityDecl::Size { property, value } => {
-            let dim = lower_size_dim(value, false, themed);
-            match property {
-                SizeProperty::Width => quote! { #target.width(#dim) },
-                SizeProperty::Height => quote! { #target.height(#dim) },
-                SizeProperty::Size => quote! {
-                    {
-                        let __nv_dim = #dim;
-                        #target.width(__nv_dim).height(__nv_dim)
-                    }
-                },
-                SizeProperty::MinWidth => quote! { #target.min_width(#dim) },
-                SizeProperty::MaxWidth => quote! { #target.max_width(#dim) },
-                SizeProperty::MinHeight => quote! { #target.min_height(#dim) },
-                SizeProperty::MaxHeight => quote! { #target.max_height(#dim) },
-                SizeProperty::FlexBasis => quote! { #target.flex_basis(#dim) },
-            }
-        }
+        UtilityDecl::Size { property, value } => lower_size(target, *property, value, themed),
         UtilityDecl::AspectRatio(ar) => match ar {
             AspectValue::Square => quote! { #target.aspect_ratio(1.0) },
             AspectValue::Video => quote! { #target.aspect_ratio(16.0 / 9.0) },

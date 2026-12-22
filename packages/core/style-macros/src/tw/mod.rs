@@ -3,7 +3,9 @@
 mod analyze;
 mod color_lower;
 mod filter_lower;
+mod grid_lower;
 mod lower;
+mod size_lower;
 mod spacing_lower;
 mod state_flag;
 mod transition_lower;

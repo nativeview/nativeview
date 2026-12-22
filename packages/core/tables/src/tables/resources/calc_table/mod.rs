@@ -156,8 +156,10 @@ pub enum CalcOp {
 }
 
 impl CalcOp {
+    /// Number of flat `u32` words occupied by this instruction (`1` for zero-arg ops, `2` for
+    /// immediate-operand ops).
     #[inline(always)]
-    pub(super) const fn word_len(self) -> usize {
+    pub const fn word_len(self) -> usize {
         match self {
             Self::Px(_)
             | Self::Pct(_)

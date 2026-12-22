@@ -314,3 +314,78 @@ fn sizing_aspect_spacing_and_uniwind_safe_area_tokens() {
     assert!(parse_classes("-p-4").is_err());
     assert!(parse_classes("p-auto").is_err());
 }
+
+#[test]
+fn parses_s5_viewport_intrinsic_calc_and_dynamic_grid_utilities() {
+    use nativeview_style_syntax::{GridAutoFlowKind, GridAutoTrack};
+    use nativeview_tables::tables::CalcOp;
+
+    let list = parse_classes(
+        "w-screen h-screen min-h-screen h-dvh h-svh h-lvh w-fit w-min w-max h-fit \
+         w-[100vw] h-[50dvh] w-[25vmin] h-[75vmax] w-[fit-content(240px)] \
+         w-[calc(100%-24px)] h-[clamp(12px,4vw,32px)] w-[min(240px,100%)] \
+         p-[calc(env(safe-area-inset-top)+8px)] \
+         auto-cols-auto auto-cols-min auto-cols-max auto-cols-fr auto-rows-[minmax(60px,auto)] \
+         grid-flow-row grid-flow-col grid-flow-dense grid-flow-row-dense grid-flow-col-dense \
+         grid-cols-[repeat(auto-fill,minmax(min(240px,100%),1fr))]",
+    )
+    .expect("valid S5 utilities");
+    let u: Vec<&UtilityDecl> = list.classes.iter().map(|c| &c.utility).collect();
+    assert_eq!(u[3], &UtilityDecl::Size { property: SizeProperty::Height, value: SizeValue::Dvh });
+    assert_eq!(u[4], &UtilityDecl::Size { property: SizeProperty::Height, value: SizeValue::Svh });
+    assert_eq!(u[5], &UtilityDecl::Size { property: SizeProperty::Height, value: SizeValue::Lvh });
+    assert_eq!(
+        u[12],
+        &UtilityDecl::Size {
+            property: SizeProperty::Width,
+            value: SizeValue::Length(CssLength::new(25.0, LengthUnit::Vmin)),
+        }
+    );
+    assert_eq!(
+        u[14],
+        &UtilityDecl::Size {
+            property: SizeProperty::Width,
+            value: SizeValue::FitContent(CssLength::new(240.0, LengthUnit::Px)),
+        }
+    );
+    assert_eq!(
+        u[15],
+        &UtilityDecl::Size {
+            property: SizeProperty::Width,
+            value: SizeValue::Calc(vec![CalcOp::Pct(100.0), CalcOp::Px(24.0), CalcOp::Sub]),
+        }
+    );
+    assert_eq!(
+        u[16],
+        &UtilityDecl::Size {
+            property: SizeProperty::Height,
+            value: SizeValue::Calc(vec![
+                CalcOp::Px(12.0),
+                CalcOp::Vw(4.0),
+                CalcOp::Px(32.0),
+                CalcOp::Clamp,
+            ]),
+        }
+    );
+    assert_eq!(
+        u[18],
+        &UtilityDecl::Padding {
+            edge: SpacingEdge::All,
+            value: SpacingValue::Calc(vec![CalcOp::SafeTop, CalcOp::Px(8.0), CalcOp::Add]),
+        }
+    );
+    assert_eq!(u[19], &UtilityDecl::GridAutoCols(GridAutoTrack::Auto));
+    assert_eq!(u[22], &UtilityDecl::GridAutoCols(GridAutoTrack::Fr));
+    assert_eq!(
+        u[23],
+        &UtilityDecl::GridAutoRows(GridAutoTrack::Arbitrary("minmax(60px,auto)".to_owned()))
+    );
+    assert_eq!(u[25], &UtilityDecl::GridAutoFlow(GridAutoFlowKind::Column));
+    assert_eq!(u[26], &UtilityDecl::GridAutoFlow(GridAutoFlowKind::RowDense));
+    assert_eq!(u[28], &UtilityDecl::GridAutoFlow(GridAutoFlowKind::ColumnDense));
+
+    // Invalid math expressions rejected at compile/parse time.
+    assert!(parse_classes("w-[calc(100%/0)]").is_err());
+    assert!(parse_classes("w-[clamp(10px,20px)]").is_err());
+    assert!(parse_classes("grid-flow-invalid").is_err());
+}

@@ -4,6 +4,7 @@ use nativeview_style_syntax::{SpacingEdge, SpacingValue};
 use proc_macro2::TokenStream;
 use quote::quote;
 
+use super::grid_lower::lower_calc_expr;
 use super::values::lower_spacing_px;
 
 pub(super) fn lower_padding(
@@ -54,6 +55,39 @@ pub(super) fn lower_padding(
                     __nv_env.safe_inset(#sa::Right)
                 })
             },
+        };
+    }
+
+    if let SpacingValue::Calc(ops) = value {
+        let expr = lower_calc_expr(ops);
+        return match edge {
+            SpacingEdge::All => quote! {
+                {
+                    let __nv_c = #expr;
+                    #target
+                        .padding_top_calc(__nv_c.clone())
+                        .padding_right_calc(__nv_c.clone())
+                        .padding_bottom_calc(__nv_c.clone())
+                        .padding_left_calc(__nv_c)
+                }
+            },
+            SpacingEdge::X => quote! {
+                {
+                    let __nv_c = #expr;
+                    #target.padding_left_calc(__nv_c.clone()).padding_right_calc(__nv_c)
+                }
+            },
+            SpacingEdge::Y => quote! {
+                {
+                    let __nv_c = #expr;
+                    #target.padding_top_calc(__nv_c.clone()).padding_bottom_calc(__nv_c)
+                }
+            },
+            SpacingEdge::Top => quote! { #target.padding_top_calc(#expr) },
+            SpacingEdge::Right => quote! { #target.padding_right_calc(#expr) },
+            SpacingEdge::Bottom => quote! { #target.padding_bottom_calc(#expr) },
+            SpacingEdge::Left | SpacingEdge::Start => quote! { #target.padding_left_calc(#expr) },
+            SpacingEdge::End => quote! { #target.padding_right_calc(#expr) },
         };
     }
 
@@ -119,6 +153,39 @@ pub(super) fn lower_margin(
                     __nv_env.safe_inset(#sa::Right)
                 })
             },
+        };
+    }
+
+    if let SpacingValue::Calc(ops) = value {
+        let expr = lower_calc_expr(ops);
+        return match edge {
+            SpacingEdge::All => quote! {
+                {
+                    let __nv_c = #expr;
+                    #target
+                        .margin_top_calc(__nv_c.clone())
+                        .margin_right_calc(__nv_c.clone())
+                        .margin_bottom_calc(__nv_c.clone())
+                        .margin_left_calc(__nv_c)
+                }
+            },
+            SpacingEdge::X => quote! {
+                {
+                    let __nv_c = #expr;
+                    #target.margin_left_calc(__nv_c.clone()).margin_right_calc(__nv_c)
+                }
+            },
+            SpacingEdge::Y => quote! {
+                {
+                    let __nv_c = #expr;
+                    #target.margin_top_calc(__nv_c.clone()).margin_bottom_calc(__nv_c)
+                }
+            },
+            SpacingEdge::Top => quote! { #target.margin_top_calc(#expr) },
+            SpacingEdge::Right => quote! { #target.margin_right_calc(#expr) },
+            SpacingEdge::Bottom => quote! { #target.margin_bottom_calc(#expr) },
+            SpacingEdge::Left | SpacingEdge::Start => quote! { #target.margin_left_calc(#expr) },
+            SpacingEdge::End => quote! { #target.margin_right_calc(#expr) },
         };
     }
 

@@ -201,9 +201,9 @@ fn font_size_line_height_shorthand_starting_variant_neg_var_and_viewport_units()
     assert_eq!(s.layout().margin.left, -12.0);
     // `starting:opacity-0` must not clobber resting `opacity-100`.
     assert_eq!(s.style().opacity, 1.0);
-    // `w-[65ch]` -> 65 * 0.5rem * 16 = 520px; `h-[100svh]` -> 100%.
+    // `w-[65ch]` -> 65 * 0.5rem * 16 = 520px; `h-[100svh]` -> true Svh(100.0).
     assert_eq!(s.layout().width, nativeview_abi::Dimension::Points(520.0));
-    assert_eq!(s.layout().height, nativeview_abi::Dimension::Percent(100.0));
+    assert_eq!(s.layout().height, nativeview_abi::Dimension::Svh(100.0));
 }
 
 #[test]

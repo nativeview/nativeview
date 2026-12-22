@@ -2,7 +2,7 @@
 
 use nativeview_style_syntax::{
     AlignItemsKind, AlignSelfKind, CssLength, CursorValue, DisplayKind, FlexWrapKind, FontSizeValue,
-    GridLineValue, GridSpan, GridTemplate, JustifyContentKind, LengthUnit, LineHeightValue, OverflowKind,
+    GridLineValue, GridSpan, JustifyContentKind, LengthUnit, LineHeightValue, OverflowKind,
     OverscrollKind, PositionKind, RadiusValue, ShadowKind, SizeValue, SpacingValue, StrokeWidth,
     TextAlignKind, TextDecorationKind, TextTransformKind, TouchActionKind, TrackingValue,
     TransformOrigin, UserSelectKind, VisibilityKind, WhiteSpaceKind, WordBreakKind,
@@ -32,6 +32,7 @@ pub(crate) fn lower_spacing_px(v: &SpacingValue, themed: bool) -> TokenStream {
             quote! { ::nativeview_style::LengthExpr::KeyboardBottom.resolve_px(__nv_theme, __nv_env) }
         }
         SpacingValue::Length(len) => lower_css_length_px(*len, themed),
+        SpacingValue::Calc(_) => quote! { 0.0f32 },
         SpacingValue::CustomVar { name, negative } => {
             let base = quote! {
                 ::nativeview_style::LengthExpr::Custom {
@@ -49,7 +50,12 @@ pub(crate) fn lower_spacing_px(v: &SpacingValue, themed: bool) -> TokenStream {
     }
 }
 
-pub(crate) fn lower_size_dim(v: &SizeValue, negative: bool, themed: bool) -> TokenStream {
+pub(crate) fn lower_size_dim(
+    v: &SizeValue,
+    is_vertical: bool,
+    negative: bool,
+    themed: bool,
+) -> TokenStream {
     let ms = quote! { ::nativeview_style::__macro_support };
     let sign: f32 = if negative { -1.0 } else { 1.0 };
     match v {
@@ -66,11 +72,42 @@ pub(crate) fn lower_size_dim(v: &SizeValue, negative: bool, themed: bool) -> Tok
             let px = 1.0 * sign;
             quote! { #ms::Dimension::Points(#px) }
         }
-        SizeValue::Full | SizeValue::Screen => {
+        SizeValue::Full => {
             let pct = 100.0 * sign;
             quote! { #ms::Dimension::Percent(#pct) }
         }
-        SizeValue::Auto | SizeValue::Fit | SizeValue::Min | SizeValue::Max | SizeValue::None => {
+        SizeValue::Screen => {
+            let v = 100.0 * sign;
+            if is_vertical {
+                quote! { #ms::Dimension::Vh(#v) }
+            } else {
+                quote! { #ms::Dimension::Vw(#v) }
+            }
+        }
+        SizeValue::Dvh => {
+            let v = 100.0 * sign;
+            quote! { #ms::Dimension::Dvh(#v) }
+        }
+        SizeValue::Svh => {
+            let v = 100.0 * sign;
+            quote! { #ms::Dimension::Svh(#v) }
+        }
+        SizeValue::Lvh => {
+            let v = 100.0 * sign;
+            quote! { #ms::Dimension::Lvh(#v) }
+        }
+        SizeValue::Dvw | SizeValue::Svw | SizeValue::Lvw => {
+            let v = 100.0 * sign;
+            quote! { #ms::Dimension::Vw(#v) }
+        }
+        SizeValue::Fit => quote! { #ms::Dimension::FitContent(0.0) },
+        SizeValue::FitContent(len) => {
+            let px = lower_css_length_px(*len, themed);
+            quote! { #ms::Dimension::FitContent(#px) }
+        }
+        SizeValue::Min => quote! { #ms::Dimension::MinContent },
+        SizeValue::Max => quote! { #ms::Dimension::MaxContent },
+        SizeValue::Auto | SizeValue::None | SizeValue::Calc(_) => {
             quote! { #ms::Dimension::Auto }
         }
         SizeValue::Safe => quote! {
@@ -176,17 +213,16 @@ fn lower_css_length_dim(len: CssLength, sign: f32, themed: bool) -> TokenStream 
     let v = len.value * sign;
     match len.unit {
         LengthUnit::Px | LengthUnit::Unitless => quote! { #ms::Dimension::Points(#v) },
-        LengthUnit::Percent
-        | LengthUnit::Vw
-        | LengthUnit::Vh
-        | LengthUnit::Svw
-        | LengthUnit::Svh
-        | LengthUnit::Lvw
-        | LengthUnit::Lvh
-        | LengthUnit::Dvw
-        | LengthUnit::Dvh => {
-            quote! { #ms::Dimension::Percent(#v) }
+        LengthUnit::Percent => quote! { #ms::Dimension::Percent(#v) },
+        LengthUnit::Vw | LengthUnit::Svw | LengthUnit::Lvw | LengthUnit::Dvw => {
+            quote! { #ms::Dimension::Vw(#v) }
         }
+        LengthUnit::Vh => quote! { #ms::Dimension::Vh(#v) },
+        LengthUnit::Dvh => quote! { #ms::Dimension::Dvh(#v) },
+        LengthUnit::Svh => quote! { #ms::Dimension::Svh(#v) },
+        LengthUnit::Lvh => quote! { #ms::Dimension::Lvh(#v) },
+        LengthUnit::Vmin => quote! { #ms::Dimension::Vmin(#v) },
+        LengthUnit::Vmax => quote! { #ms::Dimension::Vmax(#v) },
         LengthUnit::Cqw => quote! { #ms::Dimension::Cqw(#v) },
         LengthUnit::Cqh => quote! { #ms::Dimension::Cqh(#v) },
         LengthUnit::Cqi => quote! { #ms::Dimension::Cqi(#v) },
@@ -324,66 +360,6 @@ pub(crate) fn lower_tracking_px(tr: TrackingValue, themed: bool) -> TokenStream 
             quote! { ::nativeview_style::LengthExpr::Rem(0.1).resolve_px(__nv_theme, __nv_env) }
         }
         TrackingValue::Length(len) => lower_css_length_px(len, themed),
-    }
-}
-
-pub(crate) fn lower_grid_template(t: &GridTemplate) -> TokenStream {
-    let gt = quote! { ::nativeview_style::__macro_support::GridTrack };
-    match t {
-        GridTemplate::Count(n) => quote! { [#gt::repeat_minmax_zero_fr(#n)] },
-        GridTemplate::None | GridTemplate::Subgrid => quote! { ::std::vec::Vec::<#gt>::new() },
-        GridTemplate::Arbitrary(raw) => {
-            let tracks = parse_arbitrary_grid_tracks(raw);
-            quote! { [#(#tracks),*] }
-        }
-    }
-}
-
-fn parse_arbitrary_grid_tracks(raw: &str) -> Vec<TokenStream> {
-    let gt = quote! { ::nativeview_style::__macro_support::GridTrack };
-    let gu = quote! { ::nativeview_style::__macro_support::GridTrackUnit };
-    raw.split(['_', ' '])
-        .filter(|s| !s.is_empty())
-        .map(|part| {
-            let p = part.trim();
-            if p == "auto" {
-                quote! { #gt::auto() }
-            } else if let Some(n) = p.strip_suffix("fr").and_then(|s| s.parse::<f32>().ok()) {
-                quote! { #gt::fr(#n) }
-            } else if let Some(n) = p.strip_suffix("px").and_then(|s| s.parse::<f32>().ok()) {
-                quote! { #gt::px(#n) }
-            } else if let Some(n) = p.strip_suffix('%').and_then(|s| s.parse::<f32>().ok()) {
-                quote! { #gt::percent(#n) }
-            } else if let Some(inner) = p.strip_prefix("minmax(").and_then(|s| s.strip_suffix(')'))
-                && let Some((a, b)) = inner.split_once(',')
-            {
-                let ua = parse_grid_unit(a.trim(), &gu);
-                let ub = parse_grid_unit(b.trim(), &gu);
-                quote! { #gt::minmax(#ua, #ub) }
-            } else {
-                quote! { #gt::auto() }
-            }
-        })
-        .collect()
-}
-
-fn parse_grid_unit(raw: &str, gu: &TokenStream) -> TokenStream {
-    if raw == "auto" {
-        quote! { #gu::Auto }
-    } else if raw == "min-content" {
-        quote! { #gu::MinContent }
-    } else if raw == "max-content" {
-        quote! { #gu::MaxContent }
-    } else if let Some(n) = raw.strip_suffix("fr").and_then(|s| s.parse::<f32>().ok()) {
-        quote! { #gu::Fr(#n) }
-    } else if let Some(n) = raw.strip_suffix("px").and_then(|s| s.parse::<f32>().ok()) {
-        quote! { #gu::Px(#n) }
-    } else if let Some(n) = raw.strip_suffix('%').and_then(|s| s.parse::<f32>().ok()) {
-        quote! { #gu::Percent(#n) }
-    } else if raw == "0" {
-        quote! { #gu::Px(0.0) }
-    } else {
-        quote! { #gu::Auto }
     }
 }
 
