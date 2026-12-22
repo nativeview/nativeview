@@ -479,6 +479,21 @@ impl TaffyStoreLayout {
     ) {
         use nativeview_store::NvTable as _;
         use nativeview_tables::tables::{DebugId, GridLayout, Scroll, TextContent, Visual};
+        if self.counts_dirty {
+            self.rebuild_responsive_counters(store);
+            let resp_changed = changes.table(Responsive::slot()).is_some();
+            if resp_changed {
+                self.responsive_changed_this_pass = true;
+                self.top_layer.invalidate();
+            }
+            if (self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty())
+                && (resp_changed || changes.table(DebugId::slot()).is_some())
+            {
+                self.layout_dirty = true;
+                self.full_layout_needed = true;
+            }
+            return;
+        }
         for &id in &changes.removed {
             let idx = id.index();
             if idx < self.style_flags.len() {

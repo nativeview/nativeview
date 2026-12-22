@@ -396,14 +396,16 @@ impl TaffyStoreLayout {
         // physical pixel grid (`viewport.scale_factor`), matching `YogaLayoutEngine`.
         let scale = sanitize_scale_factor(viewport.scale_factor);
         let vp_key = (root, viewport.width, viewport.height);
-        if self.last_viewport != Some(vp_key) {
-            if self.last_viewport.is_some_and(|(r, _, _)| r != root) {
-                // A new root re-resolves inheritance from itself down and re-hoists fixed boxes
-                // to itself. Caches (keyed by size inputs only) and hoisted lists recorded under
-                // the old root would otherwise be hit or walked again: e.g. a node laid out with
-                // root-pass inputs under the new root would keep the old root's fixed boxes.
-                self.invalidate_all(store);
-            }
+        let vp_changed = self.last_viewport != Some(vp_key);
+        if vp_changed && self.last_viewport.is_some_and(|(r, _, _)| r != root) {
+            // A new root re-resolves inheritance from itself down and re-hoists fixed boxes
+            // to itself; caches and hoisted lists recorded under the old root must be dropped.
+            self.invalidate_all(store);
+        }
+        if self.counts_dirty {
+            self.rebuild_responsive_counters(store);
+        }
+        if vp_changed {
             self.media_env.width_pt = viewport.width;
             self.media_env.height_pt = viewport.height;
             self.media_signature_dirty = true;
