@@ -54,7 +54,7 @@ fn ssr_resolves_the_inherited_mode_and_token_at_the_clamped_node() {
         tx.set_children(parent, &[text]);
         tx.edit::<Typography>(parent)
             .text_overflow(TextOverflow::Token)
-            .text_overflow_token("… more");
+            .text_overflow_token(Some(&nativeview_store::TextRes::from("… more")));
         tx.edit::<TextContent>(text).text("inherits the parent's token");
         tx.edit::<Typography>(text).max_lines(NonZeroU16::new(1)).white_space(WhiteSpace::NoWrap);
         tx.edit::<TextContent>(own).text("own clip");

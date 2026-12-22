@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use std::num::NonZeroU16;
 
 use nativeview_abi::ColorRgba;
-use nativeview_store::{NodeId, Rgba, RowPatch, Transaction};
+use nativeview_store::{NodeId, Rgba, RowPatch, TextRes, Transaction};
 use nativeview_tables::font_settings::FontFeatures;
 use nativeview_tables::tables::{
     ListStylePosition, ListStyleType, TextOverflow, Typography, VerticalAlign,
@@ -59,11 +59,11 @@ macro_rules! text_ext_resources {
     };
 }
 
-/// The string fields, which never travel in row patches.
-macro_rules! text_ext_strings {
+/// The `TextRes` resource fields, interned on apply (they travel as `Res<TextRes>` in patches).
+macro_rules! text_ext_text_resources {
     ($m:ident) => {
-        $m!(marker, list_marker, clear_list_marker);
-        $m!(text_overflow_token, text_overflow_token, clear_text_overflow_token);
+        $m!(marker, list_marker, list_marker_with, clear_list_marker);
+        $m!(text_overflow_token, text_overflow_token, text_overflow_token_with, clear_text_overflow_token);
     };
 }
 
@@ -75,7 +75,7 @@ impl TextExt {
             };
         }
         text_ext_fields!(merge);
-        text_ext_strings!(merge);
+        text_ext_text_resources!(merge);
         text_ext_resources!(merge);
     }
 }
@@ -174,14 +174,20 @@ impl TypedStyle {
                     let _ = tx.edit::<Typography>(node).$set($conv);
                 }
             };
-            ($f:ident, $set:ident, $clear:ident) => {
+        }
+        text_ext_fields!(apply);
+        macro_rules! apply_text_res {
+            ($f:ident, $set:ident, $set_with:ident, $clear:ident) => {
                 if let Some(v) = e.$f.as_deref().filter(|_| p.is_none_or(|p| p.$f != e.$f)) {
-                    let _ = tx.edit::<Typography>(node).$set(v);
+                    if v.is_empty() {
+                        let _ = tx.edit::<Typography>(node).$set(None);
+                    } else {
+                        let _ = tx.edit::<Typography>(node).$set_with(|out| TextRes::write_str(out, v));
+                    }
                 }
             };
         }
-        text_ext_fields!(apply);
-        text_ext_strings!(apply);
+        text_ext_text_resources!(apply_text_res);
         macro_rules! apply_res {
             ($f:ident, $set:ident, $clear:ident) => {
                 if let Some(v) = e.$f.as_ref().filter(|_| p.is_none_or(|p| p.$f != e.$f)) {
@@ -206,8 +212,15 @@ impl TypedStyle {
                 }
             };
         }
+        macro_rules! clear_text_res {
+            ($f:ident, $set:ident, $set_with:ident, $clear:ident) => {
+                if e.$f.is_some() && n.is_none_or(|n| n.$f.is_none()) {
+                    let _ = tx.edit::<Typography>(node).$clear();
+                }
+            };
+        }
         text_ext_fields!(clear);
-        text_ext_strings!(clear);
+        text_ext_text_resources!(clear_text_res);
         text_ext_resources!(clear);
     }
 

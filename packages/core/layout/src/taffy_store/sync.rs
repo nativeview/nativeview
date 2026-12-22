@@ -90,6 +90,9 @@ impl TaffyStoreLayout {
                 }
             }
         }
+        if changes.tokens_changed {
+            self.mark_inherit_full();
+        }
         // Box Typography edits (and inline ones reaching nested overlay cards) require subtree
         // inheritance propagation; pure inline edits are handled O(1) directly inside
         // `ParagraphStore::sync_changes`.

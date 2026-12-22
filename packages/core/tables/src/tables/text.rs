@@ -1,7 +1,7 @@
 //! Inherited text styling (`Typography`), text leaf content (`TextContent`), list markers, and
 //! their text enums.
 
-use nativeview_store::{word_flags, Length, NvTable, Res, Rgba, Str, WordEnum};
+use nativeview_store::{word_flags, Length, NvTable, Res, Rgba, Str, TextRes, WordEnum};
 
 pub use super::list_marker::{GeneratedText, ListStylePosition, ListStyleType};
 pub use super::text_transform::TextTransform;
@@ -271,7 +271,7 @@ pub struct Typography {
     /// Inherited marker template (`::marker { content }`): replaces the default marker when
     /// non-empty; `{n}` is the item's counter in [`Self::list_style_type`] (`decimal` for `none`).
     #[effect(measure)]
-    pub list_marker: Str,
+    pub list_marker: Res<TextRes>,
     /// Inherited marker color (`::marker { color }`; `None` = the item's text color).
     #[effect(paint)]
     pub marker_color: Option<Rgba>,
@@ -280,11 +280,11 @@ pub struct Typography {
     pub text_overflow: TextOverflow,
     /// Inherited string [`TextOverflow::Token`] draws at the cut (an empty token clips).
     #[effect(paint)]
-    pub text_overflow_token: Str,
+    pub text_overflow_token: Res<TextRes>,
 }
 
 const _: () = {
-    assert!(<Typography as nativeview_store::NvTable>::DESC.words() == 17);
+    assert!(<Typography as nativeview_store::NvTable>::DESC.words() == 15);
 };
 
 /// Resolves explicitly set inherited `(font_size, font_weight)` for `id` by walking [`Typography`]
@@ -345,7 +345,7 @@ pub fn resolve_inherited_text_overflow(
                 mode = Some(row.text_overflow());
             }
             if token.is_none() && row.is_text_overflow_token_explicit() {
-                token = Some(store.text(row.text_overflow_token_span()));
+                token = Some(store.text_res(row.text_overflow_token()));
             }
             if mode.is_some() && token.is_some() {
                 break;

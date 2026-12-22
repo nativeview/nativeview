@@ -236,9 +236,10 @@ impl ParagraphStore {
                 if is_inline_node_interactive(store, nid) {
                     frame.is_interactive = true;
                 }
+                let palette = store.resolve_node_palette(nid).map(|p| &p.colors);
                 let effective = cascade.fold_box(store, nid, |_, pv| {
-                    apply_patch_to_resolved_text_style(pv, &mut frame.style);
-                    if let Some(bg) = pv.get_prop(Visual::BACKGROUND) {
+                    apply_patch_to_resolved_text_style(store, nid, pv, &mut frame.style);
+                    if let Some(bg) = pv.get_prop_with_palette(Visual::BACKGROUND, palette) {
                         frame.background = bg;
                     }
                     if let Some(vis) = pv.get_prop(Visual::VISIBILITY) {
@@ -338,13 +339,19 @@ impl ParagraphStore {
         };
 
         let overflow = root_style.text_overflow;
+        let overflow_tok = store.text_res(overflow.token);
+        let overflow_tok_hash = if overflow_tok.is_empty() {
+            0
+        } else {
+            nativeview_abi::xxh64(overflow_tok.as_bytes(), 0)
+        };
         let (new_layout_hash, new_paint_hash) = compute_paragraph_hashes(
             &new_span,
             text_bytes,
             store.text_slab(),
             &self.scratch_runs,
             var_hasher.digest(),
-            overflow.token.hash ^ overflow.mode as u64,
+            overflow_tok_hash ^ overflow.mode as u64,
         );
 
         let pidx = pid.index();
@@ -516,7 +523,7 @@ fn apply_root_interaction_state_rules(
         return;
     };
     visit_state_rules_in_cascade(rules, state, |patch| {
-        apply_patch_to_resolved_text_style(patch, style);
+        apply_patch_to_resolved_text_style(store, id, patch, style);
     });
 }
 

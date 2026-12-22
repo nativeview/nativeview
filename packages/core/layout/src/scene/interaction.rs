@@ -9,7 +9,8 @@ use nativeview_tables::interaction::{
 };
 use nativeview_engine::semantics::SemanticStyleOracle;
 use nativeview_engine::snapshots::{
-    LayoutSnapshot, VisualSnapshot, apply_patch_view_to_layout, apply_patch_view_to_visual,
+    LayoutSnapshot, VisualSnapshot, apply_patch_view_to_layout,
+    apply_patch_view_to_visual_with_palette,
 };
 use nativeview_tables::tables::{
     DragDrop, Interaction, PointerCaptureMode, TextAlign, Typography, Visual,
@@ -309,35 +310,28 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     /// Resolves the effective [`VisualSnapshot`] for `id` with responsive and pseudo-state rules
-    /// applied.
+    /// applied (resolving `WordOpKind::SemanticColor` live against `id`'s active `TokenPalette`).
     pub fn effective_visual(&self, store: &NodeStore, id: NodeId) -> VisualSnapshot {
         let mut visual = visual_snapshot_of(store, id);
-        self.visit_effective_patches(store, id, |pv| apply_patch_view_to_visual(pv, &mut visual));
-        if self.style_cascade().is_display_contents(store, id) {
-            visual.without_box_paint()
-        } else {
-            visual
-        }
+        let palette = store.resolve_node_palette(id).map(|p| &p.colors);
+        self.visit_effective_patches(store, id, |pv| {
+            apply_patch_view_to_visual_with_palette(pv, palette, &mut visual);
+        });
+        if self.style_cascade().is_display_contents(store, id) { visual.without_box_paint() } else { visual }
     }
 
     /// Resolves both [`LayoutSnapshot`] and [`VisualSnapshot`] for `id` with responsive and
-    /// pseudo-state rules applied.
-    pub fn effective_layout_and_visual(
-        &self,
-        store: &NodeStore,
-        id: NodeId,
-    ) -> (LayoutSnapshot, VisualSnapshot) {
+    /// pseudo-state rules applied (resolving `WordOpKind::SemanticColor` live against `id`'s active
+    /// `TokenPalette`).
+    pub fn effective_layout_and_visual(&self, store: &NodeStore, id: NodeId) -> (LayoutSnapshot, VisualSnapshot) {
         let mut layout = layout_snapshot_of(store, id);
         let mut visual = visual_snapshot_of(store, id);
+        let palette = store.resolve_node_palette(id).map(|p| &p.colors);
         self.visit_effective_patches(store, id, |pv| {
             apply_patch_view_to_layout(pv, &mut layout);
-            apply_patch_view_to_visual(pv, &mut visual);
+            apply_patch_view_to_visual_with_palette(pv, palette, &mut visual);
         });
-        let visual = if self.style_cascade().is_display_contents(store, id) {
-            visual.without_box_paint()
-        } else {
-            visual
-        };
+        let visual = if self.style_cascade().is_display_contents(store, id) { visual.without_box_paint() } else { visual };
         (layout, visual)
     }
 
@@ -422,11 +416,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// state-rule patches (including solid `background` overrides clearing a base gradient).
     #[inline]
     pub fn effective_background_fill_res(&self, store: &NodeStore, id: NodeId) -> Option<ResourceId> {
+        let palette = store.resolve_node_palette(id).map(|p| &p.colors);
         let mut patched: Option<ResourceId> = None;
         self.visit_effective_patches(store, id, |pv| {
             if let Some(rid) = pv.get_res_id(Visual::BACKGROUND_FILL) {
                 patched = Some(rid);
-            } else if pv.get_prop(Visual::BACKGROUND).is_some() {
+            } else if pv.get_prop_with_palette(Visual::BACKGROUND, palette).is_some() {
                 patched = Some(ResourceId::NONE);
             }
         });
@@ -469,8 +464,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             .map_or(parent_fv, |t| t.font_variations());
         let (mut color_ov, mut size_ov, mut weight_ov, mut align_ov) =
             (color_hooked, false, None, None);
+        let palette = store.resolve_node_palette(id).map(|p| &p.colors);
         self.visit_effective_patches(store, id, |pv| {
-            if pv.get_prop(Typography::COLOR).is_some() {
+            if pv.get_prop_with_palette(Typography::COLOR, palette).is_some() {
                 color_ov = true;
             }
             if pv.get_prop(Typography::FONT_SIZE).is_some() {

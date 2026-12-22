@@ -151,17 +151,23 @@ pub(crate) fn paragraph_has_inline_responsive_typo(store: &NodeStore, pid: NodeI
 }
 
 /// Applies every `Typography` property present in `pv` onto `style` (the same fold as
-/// [`resolve_inherited_text`]).
+/// [`resolve_inherited_text`]), resolving `WordOpKind::SemanticColor` against `id`'s active palette.
 #[inline]
 pub(crate) fn apply_patch_to_resolved_text_style(
+    store: &NodeStore,
+    id: NodeId,
     pv: RowPatchView<'_>,
     style: &mut ResolvedTextStyle,
 ) {
     if !pv.has_table::<Typography>() {
         return;
     }
-    style.list.apply_patch(pv);
-    crate::text_inherit::fold_typography(style, &pv);
+    style.list.apply_patch(store, pv);
+    let palette = store.resolve_node_palette(id).map(|p| &p.colors);
+    crate::text_inherit::fold_typography(
+        style,
+        &crate::text_inherit::PatchTypographyFields { patch: pv, palette },
+    );
 }
 
 /// Effective text style of `id` under `env`: `base -> @media -> @container` resolved on every
@@ -204,7 +210,7 @@ pub(crate) fn responsive_inherited_text(
                 (env.container_scope_of)(n),
                 env.container_records,
                 |_, pv| {
-                    apply_patch_to_resolved_text_style(pv, &mut style);
+                    apply_patch_to_resolved_text_style(store, n, pv, &mut style);
                 },
             );
         }

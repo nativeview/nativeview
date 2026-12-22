@@ -38,8 +38,8 @@ impl<const STRIDE: usize> FlatStrideList<STRIDE> {
         words.get(start..start + STRIDE)?.try_into().ok()
     }
 
-    /// Encodes `items` as `[count: u32, (encode(item))*]`, rolling back `out` on overflow or if
-    /// `encode` returns `None` for any element.
+    /// Encodes `items` as `[count: u32, (encode(item))*]`, pre-validating every item before
+    /// reserving or writing into `out` (zero reserve on invalid input) and rolling back on failure.
     #[inline]
     pub fn write<T>(
         out: &mut Vec<u32>,
@@ -56,6 +56,12 @@ impl<const STRIDE: usize> FlatStrideList<STRIDE> {
         let Some(total) = items.len().checked_mul(STRIDE).and_then(|n| n.checked_add(1)) else {
             return false;
         };
+        // Pre-validate every item before reserving/writing `out` so rejected inputs never allocate.
+        for item in items {
+            if encode(item).is_none() {
+                return false;
+            }
+        }
         let start = out.len();
         out.reserve(total);
         out.push(count_u32);
@@ -242,7 +248,12 @@ mod tests {
         assert!(!FlatStrideList::<2>::validate(&buf, 2, |_| true));
         assert!(!FlatStrideList::<2>::validate(&[1, 10], 8, |_| true));
 
-        // Rollback on element rejection.
+        // Zero-reserve on invalid input and rollback on non-empty buffer.
+        let mut empty_out = Vec::new();
+        assert!(!FlatStrideList::<2>::write(&mut empty_out, &items, 8, |&(a, b)| {
+            (a != 3).then_some([a, b])
+        }));
+        assert_eq!(empty_out.capacity(), 0);
         let mut rollback = vec![99u32];
         assert!(!FlatStrideList::<2>::write(&mut rollback, &items, 8, |&(a, b)| {
             (a != 3).then_some([a, b])

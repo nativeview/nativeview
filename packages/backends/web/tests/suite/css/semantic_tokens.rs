@@ -193,3 +193,101 @@ fn theme_attr_id_is_xss_safe_and_streaming_ssr_deduplicates_palettes() {
     assert!(!delta.html.contains("<script"), "{}", delta.html);
     assert!(!delta.style_css.contains("display:none"), "{}", delta.style_css);
 }
+
+#[test]
+fn semantic_color_and_text_res_patches_emit_css_vars_and_survive_theme_flip() {
+    use nativeview_store::{RowPatch, TextRes};
+    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+    use nativeview_tables::tables::{
+        Interaction, ListStyleType, Responsive, ResponsiveRules, StateRules, TextOverflow,
+    };
+    use nativeview_tables::StylePatchExt;
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let light = test_palette(0xF8, ColorRgba::rgb(0x25, 0x63, 0xEB));
+
+    {
+        let mut tx = store.tx();
+        tx.set_root_token_palette(light);
+        let btn = tx.create();
+        tx.set_children(NodeId::ROOT, &[btn]);
+
+        let hover_patch = RowPatch::new()
+            .bind_bg_semantic(SemanticColor::Primary, Some(0.8))
+            .bind_border_color_semantic(SemanticColor::Border, None)
+            .bind_outline_color_semantic(SemanticColor::Ring, None);
+        tx.set_resource(
+            btn,
+            Interaction::STATE_RULES,
+            Some(&StateRules::new(vec![StateStyleRule::new(
+                InteractionState::HOVER,
+                hover_patch,
+            )])),
+        );
+
+        tx.with_temp_resources(|scope| {
+            let tok_id = scope.intern(&TextRes::from("…more"));
+            let marker_id = scope.intern(&TextRes::from("» "));
+            let md_patch = RowPatch::new()
+                .bind_color_semantic(SemanticColor::Muted, None)
+                .text_overflow(TextOverflow::Token)
+                .text_overflow_token_id(tok_id)
+                .list_style_type(ListStyleType::Disc)
+                .list_marker_id(marker_id);
+            scope.tx().edit::<Responsive>(btn).rules(Some(&ResponsiveRules::new(vec![
+                ResponsiveRule {
+                    query: MediaQuery::min_width(768),
+                    patch: md_patch,
+                },
+            ])));
+        });
+        tx.commit_into(&mut changes);
+    }
+
+    let backend = WebBackend::new();
+    let ssr_light = backend.render_ssr(&store);
+
+    assert!(
+        ssr_light.style_css.contains(
+            "background-color:color-mix(in srgb,var(--nv-primary) 80%,transparent);"
+        ),
+        "hover:bg-primary/80 must emit CSS var color-mix: {}",
+        ssr_light.style_css
+    );
+    assert!(
+        ssr_light.style_css.contains("border-color:var(--nv-border);"),
+        "hover:border-border must emit var(--nv-border): {}",
+        ssr_light.style_css
+    );
+    assert!(
+        ssr_light.style_css.contains("outline-color:var(--nv-ring);"),
+        "hover:outline-ring must emit var(--nv-ring): {}",
+        ssr_light.style_css
+    );
+    assert!(
+        ssr_light.style_css.contains("color:var(--nv-muted);"),
+        "md:text-muted must emit var(--nv-muted): {}",
+        ssr_light.style_css
+    );
+    assert!(
+        ssr_light.style_css.contains("text-overflow:\"…more\";"),
+        "md:text-overflow-[…more] must emit text-overflow token: {}",
+        ssr_light.style_css
+    );
+
+    // Flip root palette to Dark: HTML classes remain 100% identical (0 DOM mutations!).
+    let dark = test_palette(0x0A, ColorRgba::rgb(0x60, 0xA5, 0xFA));
+    {
+        let mut tx = store.tx();
+        tx.update_token_palette(TokenPaletteId::ROOT, dark);
+        tx.commit_into(&mut changes);
+    }
+    let ssr_dark = backend.render_ssr(&store);
+    assert_eq!(
+        ssr_light.html, ssr_dark.html,
+        "flipping root palette must keep HTML classes identical for semantic-color patches"
+    );
+    assert!(ssr_dark.style_css.contains("--nv-primary:#60a5fa;"), "{}", ssr_dark.style_css);
+}

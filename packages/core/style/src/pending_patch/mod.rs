@@ -4,6 +4,7 @@
 mod commit;
 mod shape;
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 pub(crate) use commit::{commit_staged_rules, staged_rules_unchanged};
@@ -54,6 +55,10 @@ pub struct PendingStylePatch {
     pub grid_template_rows: Option<Arc<[GridTrack]>>,
     /// Optional uninterned `box-shadow` list (`Some(empty)` clears shadows on hover/media).
     pub box_shadows: Option<Arc<[BoxShadow]>>,
+    /// Optional uninterned `Typography::list_marker` template (`Res<TextRes>`, `""` clears).
+    pub list_marker: Option<Cow<'static, str>>,
+    /// Optional uninterned `Typography::text_overflow_token` string (`Res<TextRes>`, `""` clips).
+    pub text_overflow_token: Option<Cow<'static, str>>,
     /// Staged `filter` list or function edits onto the base list.
     pub(crate) filter: Option<Box<FilterRule>>,
     /// Staged `backdrop-filter` list or function edits onto the base list.
@@ -75,12 +80,14 @@ impl PendingStylePatch {
             grid_template_columns: None,
             grid_template_rows: None,
             box_shadows: None,
+            list_marker: None,
+            text_overflow_token: None,
             filter: None,
             backdrop_filter: None,
         }
     }
 
-    /// Returns `true` if any uninterned fill, clip-path, border-shape, or grid track resources are staged.
+    /// Returns `true` if any uninterned fill, clip-path, border-shape, text-res, or grid track resources are staged.
     #[inline]
     pub fn has_pending_resources(&self) -> bool {
         self.background_fill.is_some()
@@ -92,6 +99,8 @@ impl PendingStylePatch {
             || self.grid_template_columns.is_some()
             || self.grid_template_rows.is_some()
             || self.box_shadows.is_some()
+            || self.list_marker.is_some()
+            || self.text_overflow_token.is_some()
             || self.filter.is_some()
             || self.backdrop_filter.is_some()
     }
@@ -276,10 +285,37 @@ impl PendingStylePatch {
         self
     }
 
+    /// Stages pre-shared `Arc<[BoxShadow]>` layers on this patch without cloning the slice.
+    #[inline]
+    pub fn box_shadows_arc(mut self, shadows: Arc<[BoxShadow]>) -> Self {
+        self.box_shadows = Some(shadows);
+        self
+    }
+
     /// Explicitly clears `box-shadow` to `none` when this patch is active.
     #[inline]
     pub fn clear_box_shadows(mut self) -> Self {
         self.box_shadows = Some(Arc::from([]));
+        self
+    }
+
+    /// Stages a `Typography::list_marker` template (`Res<TextRes>`) on this patch (`""` restores
+    /// the default marker).
+    #[inline]
+    pub fn list_marker(mut self, template: impl Into<Cow<'static, str>>) -> Self {
+        self.list_marker = Some(template.into());
+        self
+    }
+
+    /// Stages `Typography::text_overflow = TextOverflow::Token` and its `Typography::text_overflow_token`
+    /// string (`Res<TextRes>`) on this patch (`""` clips).
+    #[inline]
+    pub fn text_overflow_token(mut self, token: impl Into<Cow<'static, str>>) -> Self {
+        self.patch.set(
+            nativeview_tables::tables::Typography::TEXT_OVERFLOW,
+            nativeview_tables::tables::TextOverflow::Token,
+        );
+        self.text_overflow_token = Some(token.into());
         self
     }
 
@@ -333,9 +369,29 @@ impl PendingStylePatch {
             let id = if shadows.is_empty() {
                 nativeview_store::ResourceId::NONE
             } else {
-                scope.intern(&BoxShadows::new(shadows.to_vec()))
+                scope.intern(&BoxShadows(Arc::clone(shadows)))
             };
             patch.set_res_id(Visual::BOX_SHADOWS, id);
+        }
+        if let Some(ref marker) = self.list_marker {
+            let id = if marker.is_empty() {
+                nativeview_store::ResourceId::NONE
+            } else {
+                scope.intern_with::<nativeview_store::TextRes>(|out| {
+                    nativeview_store::TextRes::write_str(out, marker)
+                })
+            };
+            patch.set_res_id(Typography::LIST_MARKER, id);
+        }
+        if let Some(ref token) = self.text_overflow_token {
+            let id = if token.is_empty() {
+                nativeview_store::ResourceId::NONE
+            } else {
+                scope.intern_with::<nativeview_store::TextRes>(|out| {
+                    nativeview_store::TextRes::write_str(out, token)
+                })
+            };
+            patch.set_res_id(Typography::TEXT_OVERFLOW_TOKEN, id);
         }
         for (rule, base, field) in [
             (&self.filter, base.filter, Visual::FILTER),
@@ -369,6 +425,8 @@ impl From<RowPatch> for PendingStylePatch {
             grid_template_columns: None,
             grid_template_rows: None,
             box_shadows: None,
+            list_marker: None,
+            text_overflow_token: None,
             filter: None,
             backdrop_filter: None,
         }

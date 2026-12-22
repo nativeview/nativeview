@@ -126,7 +126,7 @@ fn ssr_marker_style_inherits_position_color_and_template_through_custom_properti
         tx.edit::<Typography>(list)
             .list_style_type(ListStyleType::UpperRoman)
             .list_style_position(ListStylePosition::Inside)
-            .list_marker("Part {n} — ")
+            .list_marker(Some(&nativeview_store::TextRes::from("Part {n} — ")))
             .marker_color(Some(nativeview_store::Rgba(0xff00_00ff)));
         // A nested override on one marker: only the type changes, the template stays.
         tx.edit::<Typography>(markers[1]).list_style_type(ListStyleType::LowerAlpha);

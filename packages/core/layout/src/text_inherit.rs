@@ -63,15 +63,21 @@ impl TypographyFields for RowFields<'_> {
     }
 }
 
-impl TypographyFields for RowPatchView<'_> {
+/// Palette-aware [`RowPatchView`] adapter for [`fold_typography`].
+pub(crate) struct PatchTypographyFields<'a> {
+    pub(crate) patch: RowPatchView<'a>,
+    pub(crate) palette: Option<&'a [nativeview_abi::ColorRgba; nativeview_store::SEMANTIC_COLOR_COUNT]>,
+}
+
+impl TypographyFields for PatchTypographyFields<'_> {
     #[inline]
     fn prop<V: ScalarField>(&self, prop: Prop<Typography, V>) -> Option<V> {
-        self.get_prop(prop)
+        self.patch.get_prop_with_palette(prop, self.palette)
     }
 
     #[inline]
     fn res<R: FlatResource>(&self, prop: ResProp<Typography, R>) -> Option<ResourceId> {
-        self.get_res_id(prop)
+        self.patch.get_res_id(prop)
     }
 }
 
@@ -137,6 +143,9 @@ pub(crate) fn fold_typography(style: &mut ResolvedTextStyle, src: &impl Typograp
     if let Some(ff) = src.res(Typography::FONT_FEATURES) {
         style.font_features = ff;
     }
+    if let Some(tok) = src.res(Typography::TEXT_OVERFLOW_TOKEN) {
+        style.text_overflow.token = tok;
+    }
 }
 
 /// Resolves one node's inherited [`ResolvedTextStyle`] from its parent's resolved typography and
@@ -157,9 +166,6 @@ pub fn resolve_inherited_text(
     };
     if t.is_font_family_explicit() {
         parent.font_family = ResolvedStr::new(store, t.font_family_span());
-    }
-    if t.is_text_overflow_token_explicit() {
-        parent.text_overflow.token = ResolvedStr::new(store, t.text_overflow_token_span());
     }
     parent.list.inherit(store, &t);
     parent

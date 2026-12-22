@@ -5,8 +5,10 @@
 //! `Visual`, `Typography`, `Transform`, `Interaction`, `Scroll`, `GridLayout`, `GridItem`) with
 //! zero intermediate patch structs or codecs.
 
-use nativeview_abi::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
-use nativeview_store::{GridLine, Length, ResourceId, Rgba, RowPatch};
+use nativeview_abi::{
+    ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify, SemanticColor,
+};
+use nativeview_store::{GridLine, Length, ResourceId, Rgba, RowPatch, SemanticColorSlot};
 
 use crate::interaction::CursorKind;
 use crate::layout_ext::{sanitize, GridTrackPlacement, LayoutDirection, PositionMode};
@@ -37,6 +39,43 @@ macro_rules! patch_res {
             $(#[$doc])*
             #[inline]
             fn $name(mut self, id: ResourceId) -> Self { self.row_patch_mut().set_res_id($prop, id); self }
+        )+
+    };
+}
+
+macro_rules! patch_semantic_color {
+    ($($(#[$doc:meta])* $name:ident => $prop:expr;)+) => {
+        $(
+            $(#[$doc])*
+            #[inline]
+            fn $name(mut self, role: SemanticColor, alpha: Option<f32>) -> Self {
+                let slot = match alpha {
+                    Some(a) => SemanticColorSlot::role_alpha(role.index() as u8, a),
+                    None => SemanticColorSlot::role(role.index() as u8),
+                };
+                self.row_patch_mut().set_semantic_color($prop, slot);
+                self
+            }
+        )+
+    };
+}
+
+macro_rules! patch_const {
+    ($($(#[$doc:meta])* $name:ident => $prop:expr, $val:expr;)+) => {
+        $(
+            $(#[$doc])*
+            #[inline]
+            fn $name(mut self) -> Self { self.row_patch_mut().set($prop, $val); self }
+        )+
+    };
+}
+
+macro_rules! patch_multi {
+    ($($(#[$doc:meta])* $name:ident($($arg:ident: $ty:ty),*) => |$p:ident| $body:block;)+) => {
+        $(
+            $(#[$doc])*
+            #[inline]
+            fn $name(mut self, $($arg: $ty),*) -> Self { let $p = self.row_patch_mut(); $body; self }
         )+
     };
 }
@@ -259,6 +298,21 @@ pub trait StylePatchExt: Sized {
         border_shape_id => Visual::BORDER_SHAPE;
         /// Sets `Typography::font_variations` to a pre-interned [`crate::FontVariations`] [`ResourceId`].
         font_variations_id => Typography::FONT_VARIATIONS;
+        /// Sets `Typography::list_marker` to a pre-interned [`nativeview_store::TextRes`] [`ResourceId`].
+        list_marker_id => Typography::LIST_MARKER;
+        /// Sets `Typography::text_overflow_token` to a pre-interned [`nativeview_store::TextRes`] [`ResourceId`].
+        text_overflow_token_id => Typography::TEXT_OVERFLOW_TOKEN;
+    }
+
+    patch_semantic_color! {
+        /// Binds `Visual::background` to a live [`SemanticColor`] role (`WordOpKind::SemanticColor`).
+        bind_bg_semantic => Visual::BACKGROUND;
+        /// Binds inherited `Typography::color` to a live [`SemanticColor`] role (`WordOpKind::SemanticColor`).
+        bind_color_semantic => Typography::COLOR;
+        /// Binds `Visual::border_color` to a live [`SemanticColor`] role (`WordOpKind::SemanticColor`).
+        bind_border_color_semantic => Visual::BORDER_COLOR;
+        /// Binds `Visual::outline_color` to a live [`SemanticColor`] role (`WordOpKind::SemanticColor`).
+        bind_outline_color_semantic => Visual::OUTLINE_COLOR;
     }
 
     patch_alias! {
@@ -387,197 +441,9 @@ pub trait StylePatchExt: Sized {
     /// CSS `flex: <grow>` shorthand (`flex-grow: grow; flex-shrink: 1; flex-basis: 0%`).
     #[inline]
     fn flex(self, grow: f32) -> Self { self.flex_grow(grow).flex_shrink(1.0).flex_basis_pct(0.0) }
-    /// Sets both `Layout::row_gap` and `Layout::column_gap` in logical points.
-    #[inline]
-    fn gap(mut self, v: f32) -> Self {
-        let len = Length::points(sanitize(v).max(0.0));
-        self.row_patch_mut().set(Layout::ROW_GAP, len).set(Layout::COLUMN_GAP, len);
-        self
-    }
-    /// Sets `Layout::aspect_ratio` when `ratio` is finite and positive.
-    #[inline]
-    fn aspect_ratio(mut self, ratio: f32) -> Self {
-        if ratio.is_finite() && ratio > 0.0 { self.row_patch_mut().set(Layout::ASPECT_RATIO, Some(ratio)); }
-        self
-    }
-    /// Sets physical left and right padding in logical points.
-    #[inline]
-    fn padding_x(mut self, v: f32) -> Self {
-        let len = Length::points(sanitize(v).max(0.0));
-        self.row_patch_mut()
-            .set(Layout::PADDING_LEFT, len)
-            .set(Layout::PADDING_RIGHT, len)
-            .set(Layout::PADDING_INLINE_LOGICAL, false);
-        self
-    }
-    /// Sets top and bottom padding in logical points.
-    #[inline]
-    fn padding_y(mut self, v: f32) -> Self {
-        let len = Length::points(sanitize(v).max(0.0));
-        self.row_patch_mut().set(Layout::PADDING_TOP, len).set(Layout::PADDING_BOTTOM, len);
-        self
-    }
-    /// Sets physical right padding in logical points.
-    #[inline]
-    fn padding_right(mut self, v: f32) -> Self {
-        self.row_patch_mut()
-            .set(Layout::PADDING_RIGHT, Length::points(sanitize(v).max(0.0)))
-            .set(Layout::PADDING_INLINE_LOGICAL, false);
-        self
-    }
-    /// Sets physical left padding in logical points.
-    #[inline]
-    fn padding_left(mut self, v: f32) -> Self {
-        self.row_patch_mut()
-            .set(Layout::PADDING_LEFT, Length::points(sanitize(v).max(0.0)))
-            .set(Layout::PADDING_INLINE_LOGICAL, false);
-        self
-    }
-    /// Grows the pointer hit area per physical side without changing layout ([`HitOutset`]).
-    #[inline]
-    fn hit_outset_edges(mut self, o: HitOutset) -> Self {
-        self.row_patch_mut()
-            .set(Interaction::HIT_OUTSET_TOP, o.top)
-            .set(Interaction::HIT_OUTSET_RIGHT, o.right)
-            .set(Interaction::HIT_OUTSET_BOTTOM, o.bottom)
-            .set(Interaction::HIT_OUTSET_LEFT, o.left);
-        self
-    }
     /// Grows the pointer hit area by `px` logical px on every side ([`HitOutset::all`]).
     #[inline]
     fn hit_outset(self, px: f32) -> Self { self.hit_outset_edges(HitOutset::all(px)) }
-    /// Grows the pointer hit area by `px` on the left and right sides only.
-    #[inline]
-    fn hit_outset_x(mut self, px: f32) -> Self {
-        let v = HitOutset::clamp_px(px);
-        self.row_patch_mut().set(Interaction::HIT_OUTSET_LEFT, v).set(Interaction::HIT_OUTSET_RIGHT, v);
-        self
-    }
-    /// Grows the pointer hit area by `px` on the top and bottom sides only.
-    #[inline]
-    fn hit_outset_y(mut self, px: f32) -> Self {
-        let v = HitOutset::clamp_px(px);
-        self.row_patch_mut().set(Interaction::HIT_OUTSET_TOP, v).set(Interaction::HIT_OUTSET_BOTTOM, v);
-        self
-    }
-    /// Sets physical top/right/bottom/left padding from [`EdgeInsets`].
-    #[inline]
-    fn padding_insets(mut self, insets: EdgeInsets) -> Self {
-        self.row_patch_mut()
-            .set(Layout::PADDING_TOP, Length::points(sanitize(insets.top).max(0.0)))
-            .set(Layout::PADDING_RIGHT, Length::points(sanitize(insets.right).max(0.0)))
-            .set(Layout::PADDING_BOTTOM, Length::points(sanitize(insets.bottom).max(0.0)))
-            .set(Layout::PADDING_LEFT, Length::points(sanitize(insets.left).max(0.0)))
-            .set(Layout::PADDING_INLINE_LOGICAL, false);
-        self
-    }
-    /// Sets logical inline-start padding in logical points.
-    #[inline]
-    fn padding_inline_start(mut self, v: f32) -> Self {
-        self.row_patch_mut()
-            .set(Layout::PADDING_INLINE_LOGICAL, true)
-            .set(Layout::PADDING_LEFT, Length::points(sanitize(v).max(0.0)));
-        self
-    }
-    /// Sets logical inline-end padding in logical points.
-    #[inline]
-    fn padding_inline_end(mut self, v: f32) -> Self {
-        self.row_patch_mut()
-            .set(Layout::PADDING_INLINE_LOGICAL, true)
-            .set(Layout::PADDING_RIGHT, Length::points(sanitize(v).max(0.0)));
-        self
-    }
-    /// Sets physical left and right margin in logical points.
-    #[inline]
-    fn margin_x(mut self, v: f32) -> Self {
-        let len = Length::points(sanitize(v));
-        self.row_patch_mut()
-            .set(Layout::MARGIN_LEFT, len)
-            .set(Layout::MARGIN_RIGHT, len)
-            .set(Layout::MARGIN_INLINE_LOGICAL, false);
-        self
-    }
-    /// Sets top and bottom margin in logical points.
-    #[inline]
-    fn margin_y(mut self, v: f32) -> Self {
-        let len = Length::points(sanitize(v));
-        self.row_patch_mut().set(Layout::MARGIN_TOP, len).set(Layout::MARGIN_BOTTOM, len);
-        self
-    }
-    /// Sets physical right margin in logical points.
-    #[inline]
-    fn margin_right(mut self, v: f32) -> Self {
-        self.row_patch_mut()
-            .set(Layout::MARGIN_RIGHT, Length::points(sanitize(v)))
-            .set(Layout::MARGIN_INLINE_LOGICAL, false);
-        self
-    }
-    /// Sets physical left margin in logical points.
-    #[inline]
-    fn margin_left(mut self, v: f32) -> Self {
-        self.row_patch_mut()
-            .set(Layout::MARGIN_LEFT, Length::points(sanitize(v)))
-            .set(Layout::MARGIN_INLINE_LOGICAL, false);
-        self
-    }
-    /// Sets physical top/right/bottom/left margin from [`EdgeInsets`].
-    #[inline]
-    fn margin_insets(mut self, insets: EdgeInsets) -> Self {
-        self.row_patch_mut()
-            .set(Layout::MARGIN_TOP, Length::points(sanitize(insets.top)))
-            .set(Layout::MARGIN_RIGHT, Length::points(sanitize(insets.right)))
-            .set(Layout::MARGIN_BOTTOM, Length::points(sanitize(insets.bottom)))
-            .set(Layout::MARGIN_LEFT, Length::points(sanitize(insets.left)))
-            .set(Layout::MARGIN_INLINE_LOGICAL, false);
-        self
-    }
-    /// Sets logical inline-start margin in logical points.
-    #[inline]
-    fn margin_inline_start(mut self, v: f32) -> Self {
-        self.row_patch_mut()
-            .set(Layout::MARGIN_INLINE_LOGICAL, true)
-            .set(Layout::MARGIN_LEFT, Length::points(sanitize(v)));
-        self
-    }
-    /// Sets logical inline-end margin in logical points.
-    #[inline]
-    fn margin_inline_end(mut self, v: f32) -> Self {
-        self.row_patch_mut()
-            .set(Layout::MARGIN_INLINE_LOGICAL, true)
-            .set(Layout::MARGIN_RIGHT, Length::points(sanitize(v)));
-        self
-    }
-    /// Sets `Layout::direction` (`Ltr` or `Rtl`).
-    #[inline]
-    fn direction(mut self, dir: LayoutDirection) -> Self {
-        let d = match dir { LayoutDirection::Ltr => Direction::Ltr, LayoutDirection::Rtl => Direction::Rtl };
-        self.row_patch_mut().set(Layout::DIRECTION, d);
-        self
-    }
-    /// Sets `GridItem::column_start` and `GridItem::column_end`.
-    #[inline]
-    fn grid_column(mut self, p: GridTrackPlacement) -> Self {
-        self.row_patch_mut().set(GridItem::COLUMN_START, p.start).set(GridItem::COLUMN_END, p.end);
-        self
-    }
-    /// Sets `GridItem::row_start` and `GridItem::row_end`.
-    #[inline]
-    fn grid_row(mut self, p: GridTrackPlacement) -> Self {
-        self.row_patch_mut().set(GridItem::ROW_START, p.start).set(GridItem::ROW_END, p.end);
-        self
-    }
-    /// Sets both `Visual::border_width` and `Visual::border_color`.
-    #[inline]
-    fn border(mut self, w: f32, c: ColorRgba) -> Self {
-        self.row_patch_mut().set(Visual::BORDER_WIDTH, sanitize(w).max(0.0)).set(Visual::BORDER_COLOR, Rgba::from(c));
-        self
-    }
-    /// Sets both layout-neutral `Visual::outline_width` and `Visual::outline_color`.
-    #[inline]
-    fn outline(mut self, w: f32, c: ColorRgba) -> Self {
-        self.row_patch_mut().set(Visual::OUTLINE_WIDTH, sanitize(w).max(0.0)).set(Visual::OUTLINE_COLOR, Rgba::from(c));
-        self
-    }
     /// Explicitly removes any focus ring (`outline: 0 transparent; outline-offset: 0`).
     #[inline]
     fn ring_none(self) -> Self { self.outline(0.0, ColorRgba::TRANSPARENT).outline_offset(0.0) }
@@ -587,136 +453,117 @@ pub trait StylePatchExt: Sized {
         self.row_patch_mut().set(Visual::COLOR_SCHEME, scheme.into());
         self
     }
-    /// Clears `Visual::z_index` back to CSS `auto`.
-    #[inline]
-    fn z_index_auto(mut self) -> Self { self.row_patch_mut().set(Visual::Z_INDEX, None); self }
-    /// Sets both `Visual::overflow_x` and `Visual::overflow_y`.
-    #[inline]
-    fn overflow(mut self, ov: Overflow) -> Self {
-        self.row_patch_mut().set(Visual::OVERFLOW_X, ov).set(Visual::OVERFLOW_Y, ov);
-        self
+
+    patch_multi! {
+        /// Sets both `Layout::row_gap` and `Layout::column_gap` in logical points.
+        gap(v: f32) => |p| { let l = Length::points(sanitize(v).max(0.0)); p.set(Layout::ROW_GAP, l).set(Layout::COLUMN_GAP, l); };
+        /// Sets `Layout::aspect_ratio` when `ratio` is finite and positive.
+        aspect_ratio(ratio: f32) => |p| { if ratio.is_finite() && ratio > 0.0 { p.set(Layout::ASPECT_RATIO, Some(ratio)); } };
+        /// Sets physical left and right padding in logical points.
+        padding_x(v: f32) => |p| { let l = Length::points(sanitize(v).max(0.0)); p.set(Layout::PADDING_LEFT, l).set(Layout::PADDING_RIGHT, l).set(Layout::PADDING_INLINE_LOGICAL, false); };
+        /// Sets top and bottom padding in logical points.
+        padding_y(v: f32) => |p| { let l = Length::points(sanitize(v).max(0.0)); p.set(Layout::PADDING_TOP, l).set(Layout::PADDING_BOTTOM, l); };
+        /// Sets physical right padding in logical points.
+        padding_right(v: f32) => |p| { p.set(Layout::PADDING_RIGHT, Length::points(sanitize(v).max(0.0))).set(Layout::PADDING_INLINE_LOGICAL, false); };
+        /// Sets physical left padding in logical points.
+        padding_left(v: f32) => |p| { p.set(Layout::PADDING_LEFT, Length::points(sanitize(v).max(0.0))).set(Layout::PADDING_INLINE_LOGICAL, false); };
+        /// Grows the pointer hit area per physical side without changing layout ([`HitOutset`]).
+        hit_outset_edges(o: HitOutset) => |p| { p.set(Interaction::HIT_OUTSET_TOP, o.top).set(Interaction::HIT_OUTSET_RIGHT, o.right).set(Interaction::HIT_OUTSET_BOTTOM, o.bottom).set(Interaction::HIT_OUTSET_LEFT, o.left); };
+        /// Grows the pointer hit area by `px` on the left and right sides only.
+        hit_outset_x(px: f32) => |p| { let v = HitOutset::clamp_px(px); p.set(Interaction::HIT_OUTSET_LEFT, v).set(Interaction::HIT_OUTSET_RIGHT, v); };
+        /// Grows the pointer hit area by `px` on the top and bottom sides only.
+        hit_outset_y(px: f32) => |p| { let v = HitOutset::clamp_px(px); p.set(Interaction::HIT_OUTSET_TOP, v).set(Interaction::HIT_OUTSET_BOTTOM, v); };
+        /// Sets physical top/right/bottom/left padding from [`EdgeInsets`].
+        padding_insets(i: EdgeInsets) => |p| { p.set(Layout::PADDING_TOP, Length::points(sanitize(i.top).max(0.0))).set(Layout::PADDING_RIGHT, Length::points(sanitize(i.right).max(0.0))).set(Layout::PADDING_BOTTOM, Length::points(sanitize(i.bottom).max(0.0))).set(Layout::PADDING_LEFT, Length::points(sanitize(i.left).max(0.0))).set(Layout::PADDING_INLINE_LOGICAL, false); };
+        /// Sets logical inline-start padding in logical points.
+        padding_inline_start(v: f32) => |p| { p.set(Layout::PADDING_INLINE_LOGICAL, true).set(Layout::PADDING_LEFT, Length::points(sanitize(v).max(0.0))); };
+        /// Sets logical inline-end padding in logical points.
+        padding_inline_end(v: f32) => |p| { p.set(Layout::PADDING_INLINE_LOGICAL, true).set(Layout::PADDING_RIGHT, Length::points(sanitize(v).max(0.0))); };
+        /// Sets physical left and right margin in logical points.
+        margin_x(v: f32) => |p| { let l = Length::points(sanitize(v)); p.set(Layout::MARGIN_LEFT, l).set(Layout::MARGIN_RIGHT, l).set(Layout::MARGIN_INLINE_LOGICAL, false); };
+        /// Sets top and bottom margin in logical points.
+        margin_y(v: f32) => |p| { let l = Length::points(sanitize(v)); p.set(Layout::MARGIN_TOP, l).set(Layout::MARGIN_BOTTOM, l); };
+        /// Sets physical right margin in logical points.
+        margin_right(v: f32) => |p| { p.set(Layout::MARGIN_RIGHT, Length::points(sanitize(v))).set(Layout::MARGIN_INLINE_LOGICAL, false); };
+        /// Sets physical left margin in logical points.
+        margin_left(v: f32) => |p| { p.set(Layout::MARGIN_LEFT, Length::points(sanitize(v))).set(Layout::MARGIN_INLINE_LOGICAL, false); };
+        /// Sets physical top/right/bottom/left margin from [`EdgeInsets`].
+        margin_insets(i: EdgeInsets) => |p| { p.set(Layout::MARGIN_TOP, Length::points(sanitize(i.top))).set(Layout::MARGIN_RIGHT, Length::points(sanitize(i.right))).set(Layout::MARGIN_BOTTOM, Length::points(sanitize(i.bottom))).set(Layout::MARGIN_LEFT, Length::points(sanitize(i.left))).set(Layout::MARGIN_INLINE_LOGICAL, false); };
+        /// Sets logical inline-start margin in logical points.
+        margin_inline_start(v: f32) => |p| { p.set(Layout::MARGIN_INLINE_LOGICAL, true).set(Layout::MARGIN_LEFT, Length::points(sanitize(v))); };
+        /// Sets logical inline-end margin in logical points.
+        margin_inline_end(v: f32) => |p| { p.set(Layout::MARGIN_INLINE_LOGICAL, true).set(Layout::MARGIN_RIGHT, Length::points(sanitize(v))); };
+        /// Sets `Layout::direction` (`Ltr` or `Rtl`).
+        direction(dir: LayoutDirection) => |p| { p.set(Layout::DIRECTION, match dir { LayoutDirection::Ltr => Direction::Ltr, LayoutDirection::Rtl => Direction::Rtl }); };
+        /// Sets `GridItem::column_start` and `GridItem::column_end`.
+        grid_column(g: GridTrackPlacement) => |p| { p.set(GridItem::COLUMN_START, g.start).set(GridItem::COLUMN_END, g.end); };
+        /// Sets `GridItem::row_start` and `GridItem::row_end`.
+        grid_row(g: GridTrackPlacement) => |p| { p.set(GridItem::ROW_START, g.start).set(GridItem::ROW_END, g.end); };
+        /// Sets both `Visual::border_width` and `Visual::border_color`.
+        border(w: f32, c: ColorRgba) => |p| { p.set(Visual::BORDER_WIDTH, sanitize(w).max(0.0)).set(Visual::BORDER_COLOR, Rgba::from(c)); };
+        /// Sets both layout-neutral `Visual::outline_width` and `Visual::outline_color`.
+        outline(w: f32, c: ColorRgba) => |p| { p.set(Visual::OUTLINE_WIDTH, sanitize(w).max(0.0)).set(Visual::OUTLINE_COLOR, Rgba::from(c)); };
+        /// Sets both `Visual::overflow_x` and `Visual::overflow_y`.
+        overflow(ov: Overflow) => |p| { p.set(Visual::OVERFLOW_X, ov).set(Visual::OVERFLOW_Y, ov); };
+        /// Sets `Scroll::overscroll_behavior_x` and `Scroll::overscroll_behavior_y`.
+        overscroll_behavior(m: OverscrollBehavior) => |p| { p.set(Scroll::OVERSCROLL_BEHAVIOR_X, m).set(Scroll::OVERSCROLL_BEHAVIOR_Y, m); };
+        /// Sets uniform scroll padding on all four edges (`scroll-padding`).
+        scroll_padding(px: f32) => |p| { let v = sanitize(px).clamp(0.0, u16::MAX as f32).round() as u16; p.set(Scroll::SCROLL_PADDING_TOP, v).set(Scroll::SCROLL_PADDING_RIGHT, v).set(Scroll::SCROLL_PADDING_BOTTOM, v).set(Scroll::SCROLL_PADDING_LEFT, v); };
+        /// Sets horizontal scroll padding (`scroll-padding-left` and `scroll-padding-right`).
+        scroll_padding_x(px: f32) => |p| { let v = sanitize(px).clamp(0.0, u16::MAX as f32).round() as u16; p.set(Scroll::SCROLL_PADDING_LEFT, v).set(Scroll::SCROLL_PADDING_RIGHT, v); };
+        /// Sets vertical scroll padding (`scroll-padding-top` and `scroll-padding-bottom`).
+        scroll_padding_y(px: f32) => |p| { let v = sanitize(px).clamp(0.0, u16::MAX as f32).round() as u16; p.set(Scroll::SCROLL_PADDING_TOP, v).set(Scroll::SCROLL_PADDING_BOTTOM, v); };
+        /// Sets all fields of `Transform` from a [`Transform2D`].
+        transform(tf: Transform2D) => |p| { crate::transform::write_transform_to_patch(p, tf); };
+        /// Sets `Transform::perspective_origin_x` and `Transform::perspective_origin_y` (default `0.5`).
+        perspective_origin(ox: f32, oy: f32) => |p| { p.set(Transform::PERSPECTIVE_ORIGIN_X, if ox.is_finite() { ox.clamp(0.0, 1.0) } else { 0.5 }).set(Transform::PERSPECTIVE_ORIGIN_Y, if oy.is_finite() { oy.clamp(0.0, 1.0) } else { 0.5 }); };
+        /// Sets `Transform::translate_x` and `Transform::translate_y` in logical points.
+        translate(x: f32, y: f32) => |p| { p.set(Transform::TRANSLATE_X, sanitize(x)).set(Transform::TRANSLATE_Y, sanitize(y)); };
+        /// Sets `Transform::scale_x` and `Transform::scale_y`.
+        scale_xy(sx: f32, sy: f32) => |p| { p.set(Transform::SCALE_X, if sx.is_finite() { sx } else { 1.0 }).set(Transform::SCALE_Y, if sy.is_finite() { sy } else { 1.0 }); };
+        /// Sets `Transform::origin_x` and `Transform::origin_y` (default `0.5`).
+        transform_origin(ox: f32, oy: f32) => |p| { p.set(Transform::ORIGIN_X, if ox.is_finite() { ox.clamp(0.0, 1.0) } else { 0.5 }).set(Transform::ORIGIN_Y, if oy.is_finite() { oy.clamp(0.0, 1.0) } else { 0.5 }); };
     }
-    /// Sets `Scroll::overscroll_behavior_x` and `Scroll::overscroll_behavior_y`.
-    #[inline]
-    fn overscroll_behavior(mut self, mode: OverscrollBehavior) -> Self {
-        self.row_patch_mut().set(Scroll::OVERSCROLL_BEHAVIOR_X, mode).set(Scroll::OVERSCROLL_BEHAVIOR_Y, mode);
-        self
+
+    patch_const! {
+        /// Clears `Visual::z_index` back to CSS `auto`.
+        z_index_auto => Visual::Z_INDEX, None;
+        /// Marks this node as a `group` ancestor (`Interaction::is_group = true`).
+        group => Interaction::IS_GROUP, true;
+        /// Enables `transform-style: preserve-3d`.
+        preserve_3d => Transform::TRANSFORM_STYLE, TransformStyle::Preserve3d;
+        /// Sets `transform-style: flat`.
+        flat_3d => Transform::TRANSFORM_STYLE, TransformStyle::Flat;
+        /// Sets `backface-visibility: hidden`.
+        backface_hidden => Transform::BACKFACE_VISIBILITY, BackfaceVisibility::Hidden;
+        /// Sets `backface-visibility: visible`.
+        backface_visible => Transform::BACKFACE_VISIBILITY, BackfaceVisibility::Visible;
     }
-    /// Disables scroll snapping (`scroll-snap-type: none`).
-    #[inline]
-    fn scroll_snap_none(self) -> Self { self.scroll_snap_axis(ScrollSnapAxis::None) }
-    /// Enables horizontal scroll snapping (`scroll-snap-type: x ...`).
-    #[inline]
-    fn scroll_snap_x(self) -> Self { self.scroll_snap_axis(ScrollSnapAxis::X) }
-    /// Enables vertical scroll snapping (`scroll-snap-type: y ...`).
-    #[inline]
-    fn scroll_snap_y(self) -> Self { self.scroll_snap_axis(ScrollSnapAxis::Y) }
-    /// Enables dual-axis scroll snapping (`scroll-snap-type: both ...`).
-    #[inline]
-    fn scroll_snap_both(self) -> Self { self.scroll_snap_axis(ScrollSnapAxis::Both) }
-    /// Sets scroll-snap strictness to `Mandatory`.
-    #[inline]
-    fn scroll_snap_mandatory(self) -> Self { self.scroll_snap_strictness(ScrollSnapStrictness::Mandatory) }
-    /// Sets scroll-snap strictness to `Proximity`.
-    #[inline]
-    fn scroll_snap_proximity(self) -> Self { self.scroll_snap_strictness(ScrollSnapStrictness::Proximity) }
-    /// Sets uniform scroll padding on all four edges (`scroll-padding`).
-    #[inline]
-    fn scroll_padding(mut self, px: f32) -> Self {
-        let v = sanitize(px).clamp(0.0, u16::MAX as f32).round() as u16;
-        self.row_patch_mut()
-            .set(Scroll::SCROLL_PADDING_TOP, v)
-            .set(Scroll::SCROLL_PADDING_RIGHT, v)
-            .set(Scroll::SCROLL_PADDING_BOTTOM, v)
-            .set(Scroll::SCROLL_PADDING_LEFT, v);
-        self
-    }
-    /// Sets horizontal scroll padding (`scroll-padding-left` and `scroll-padding-right`).
-    #[inline]
-    fn scroll_padding_x(mut self, px: f32) -> Self {
-        let v = sanitize(px).clamp(0.0, u16::MAX as f32).round() as u16;
-        self.row_patch_mut()
-            .set(Scroll::SCROLL_PADDING_LEFT, v)
-            .set(Scroll::SCROLL_PADDING_RIGHT, v);
-        self
-    }
-    /// Sets vertical scroll padding (`scroll-padding-top` and `scroll-padding-bottom`).
-    #[inline]
-    fn scroll_padding_y(mut self, px: f32) -> Self {
-        let v = sanitize(px).clamp(0.0, u16::MAX as f32).round() as u16;
-        self.row_patch_mut()
-            .set(Scroll::SCROLL_PADDING_TOP, v)
-            .set(Scroll::SCROLL_PADDING_BOTTOM, v);
-        self
-    }
-    /// Sets child `scroll-snap-align: start`.
-    #[inline]
-    fn snap_start(self) -> Self { self.scroll_snap_align(ScrollSnapAlign::Start) }
-    /// Sets child `scroll-snap-align: center`.
-    #[inline]
-    fn snap_center(self) -> Self { self.scroll_snap_align(ScrollSnapAlign::Center) }
-    /// Sets child `scroll-snap-align: end`.
-    #[inline]
-    fn snap_end(self) -> Self { self.scroll_snap_align(ScrollSnapAlign::End) }
-    /// Sets child `scroll-snap-align: none`.
-    #[inline]
-    fn snap_align_none(self) -> Self { self.scroll_snap_align(ScrollSnapAlign::None) }
-    /// Sets child `scroll-snap-stop: always`.
-    #[inline]
-    fn snap_always(self) -> Self { self.scroll_snap_stop(ScrollSnapStop::Always) }
-    /// Sets child `scroll-snap-stop: normal`.
-    #[inline]
-    fn snap_normal(self) -> Self { self.scroll_snap_stop(ScrollSnapStop::Normal) }
-    /// Marks this node as a `group` ancestor (`Interaction::is_group = true`).
-    #[inline]
-    fn group(mut self) -> Self { self.row_patch_mut().set(Interaction::IS_GROUP, true); self }
-    /// Sets all fields of `Transform` from a [`Transform2D`].
-    #[inline]
-    fn transform(mut self, tf: Transform2D) -> Self {
-        crate::transform::write_transform_to_patch(self.row_patch_mut(), tf);
-        self
-    }
-    /// Sets `Transform::perspective_origin_x` and `Transform::perspective_origin_y` (default `0.5`).
-    #[inline]
-    fn perspective_origin(mut self, ox: f32, oy: f32) -> Self {
-        let p = self.row_patch_mut();
-        p.set(Transform::PERSPECTIVE_ORIGIN_X, if ox.is_finite() { ox.clamp(0.0, 1.0) } else { 0.5 })
-            .set(Transform::PERSPECTIVE_ORIGIN_Y, if oy.is_finite() { oy.clamp(0.0, 1.0) } else { 0.5 });
-        self
-    }
-    /// Enables `transform-style: preserve-3d`.
-    #[inline]
-    fn preserve_3d(mut self) -> Self { self.row_patch_mut().set(Transform::TRANSFORM_STYLE, TransformStyle::Preserve3d); self }
-    /// Sets `transform-style: flat`.
-    #[inline]
-    fn flat_3d(mut self) -> Self { self.row_patch_mut().set(Transform::TRANSFORM_STYLE, TransformStyle::Flat); self }
-    /// Sets `backface-visibility: hidden`.
-    #[inline]
-    fn backface_hidden(mut self) -> Self { self.row_patch_mut().set(Transform::BACKFACE_VISIBILITY, BackfaceVisibility::Hidden); self }
-    /// Sets `backface-visibility: visible`.
-    #[inline]
-    fn backface_visible(mut self) -> Self { self.row_patch_mut().set(Transform::BACKFACE_VISIBILITY, BackfaceVisibility::Visible); self }
-    /// Sets `Transform::translate_x` and `Transform::translate_y` in logical points.
-    #[inline]
-    fn translate(mut self, x: f32, y: f32) -> Self {
-        self.row_patch_mut().set(Transform::TRANSLATE_X, sanitize(x)).set(Transform::TRANSLATE_Y, sanitize(y));
-        self
-    }
-    /// Sets `Transform::scale_x` and `Transform::scale_y`.
-    #[inline]
-    fn scale_xy(mut self, sx: f32, sy: f32) -> Self {
-        self.row_patch_mut()
-            .set(Transform::SCALE_X, if sx.is_finite() { sx } else { 1.0 })
-            .set(Transform::SCALE_Y, if sy.is_finite() { sy } else { 1.0 });
-        self
-    }
-    /// Sets `Transform::origin_x` and `Transform::origin_y` (default `0.5`).
-    #[inline]
-    fn transform_origin(mut self, ox: f32, oy: f32) -> Self {
-        self.row_patch_mut()
-            .set(Transform::ORIGIN_X, if ox.is_finite() { ox } else { 0.5 })
-            .set(Transform::ORIGIN_Y, if oy.is_finite() { oy } else { 0.5 });
-        self
+    patch_alias! {
+        /// Disables scroll snapping (`scroll-snap-type: none`).
+        scroll_snap_none() => scroll_snap_axis(ScrollSnapAxis::None);
+        /// Enables horizontal scroll snapping (`scroll-snap-type: x ...`).
+        scroll_snap_x() => scroll_snap_axis(ScrollSnapAxis::X);
+        /// Enables vertical scroll snapping (`scroll-snap-type: y ...`).
+        scroll_snap_y() => scroll_snap_axis(ScrollSnapAxis::Y);
+        /// Enables dual-axis scroll snapping (`scroll-snap-type: both ...`).
+        scroll_snap_both() => scroll_snap_axis(ScrollSnapAxis::Both);
+        /// Sets scroll-snap strictness to `Mandatory`.
+        scroll_snap_mandatory() => scroll_snap_strictness(ScrollSnapStrictness::Mandatory);
+        /// Sets scroll-snap strictness to `Proximity`.
+        scroll_snap_proximity() => scroll_snap_strictness(ScrollSnapStrictness::Proximity);
+        /// Sets child `scroll-snap-align: start`.
+        snap_start() => scroll_snap_align(ScrollSnapAlign::Start);
+        /// Sets child `scroll-snap-align: center`.
+        snap_center() => scroll_snap_align(ScrollSnapAlign::Center);
+        /// Sets child `scroll-snap-align: end`.
+        snap_end() => scroll_snap_align(ScrollSnapAlign::End);
+        /// Sets child `scroll-snap-align: none`.
+        snap_align_none() => scroll_snap_align(ScrollSnapAlign::None);
+        /// Sets child `scroll-snap-stop: always`.
+        snap_always() => scroll_snap_stop(ScrollSnapStop::Always);
+        /// Sets child `scroll-snap-stop: normal`.
+        snap_normal() => scroll_snap_stop(ScrollSnapStop::Normal);
     }
 }
 

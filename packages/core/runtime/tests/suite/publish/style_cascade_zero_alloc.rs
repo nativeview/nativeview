@@ -174,3 +174,98 @@ fn inactive_fast_path_and_warm_cascade_steady_and_toggle_allocate_zero() {
     });
     assert_eq!(toggle_allocs, 0, "warm cascade toggle (exit + enter) must perform 0 allocs");
 }
+
+#[test]
+fn warm_semantic_color_patch_cascade_toggle_and_palette_flip_allocate_zero() {
+    use nativeview_store::{SemanticColorSlot, SEMANTIC_COLOR_COUNT};
+    use nativeview_tables::tables::Typography;
+
+    let mut light = [ColorRgba::TRANSPARENT; SEMANTIC_COLOR_COUNT];
+    light[0] = ColorRgba::rgb(248, 250, 252);
+    light[1] = ColorRgba::rgb(37, 99, 235);
+    light[2] = ColorRgba::rgb(15, 23, 42);
+
+    let mut dark = [ColorRgba::TRANSPARENT; SEMANTIC_COLOR_COUNT];
+    dark[0] = ColorRgba::rgb(15, 23, 42);
+    dark[1] = ColorRgba::rgb(96, 165, 250);
+    dark[2] = ColorRgba::rgb(241, 245, 249);
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let btn = {
+        let mut tx = store.tx();
+        tx.set_root_token_palette(light);
+        let btn = tx.create();
+        tx.edit::<Layout>(btn).width(Length::points(100.0)).height(Length::points(40.0));
+        tx.edit::<Visual>(btn).background(BLUE);
+        tx.edit::<Interaction>(btn).focusable(true);
+        let mut fp = RowPatch::new();
+        fp.set_semantic_color(Visual::BACKGROUND, SemanticColorSlot::role_alpha(1, 0.8))
+            .set_semantic_color(Typography::COLOR, SemanticColorSlot::role(2));
+        tx.set_resource(
+            btn,
+            Interaction::STATE_RULES,
+            Some(&StateRules::new(vec![StateStyleRule::new(InteractionState::FOCUS, fp)])),
+        );
+        tx.set_children(NodeId::ROOT, &[btn]);
+        tx.commit_into(&mut changes);
+        btn
+    };
+    let mut rt = RuntimeBuilder::new()
+        .viewport(vp(400.0))
+        .app(Box::new(DirectApp { store, changes, dirty: true }))
+        .build();
+    assert!(rt.tick(0.0).expect("init"));
+
+    let mut focus_ev = EventBatchBuf::new();
+    focus_ev.push_focus(SurfaceId::ROOT, btn, TimestampUs(1));
+    let mut blur_ev = EventBatchBuf::new();
+    blur_ev.push_blur(SurfaceId::ROOT, btn, TimestampUs(2));
+
+    // Warm focus -> blur -> focus cycle.
+    for _ in 0..2 {
+        assert!(rt.dispatch_events_with_outcome(focus_ev.as_validated()).expect("warm focus").scene_dirty);
+        assert!(rt.tick(0.0).expect("warm focus tick"));
+        assert!(rt.dispatch_events_with_outcome(blur_ev.as_validated()).expect("warm blur").scene_dirty);
+        assert!(rt.tick(0.0).expect("warm blur tick"));
+    }
+
+    let ((), toggle_allocs) = count_allocs(|| {
+        assert!(rt.dispatch_events_with_outcome(focus_ev.as_validated()).expect("focus").scene_dirty);
+        assert!(rt.tick(0.0).expect("focus tick"));
+        assert!(rt.dispatch_events_with_outcome(blur_ev.as_validated()).expect("blur").scene_dirty);
+        assert!(rt.tick(0.0).expect("blur tick"));
+    });
+    assert_eq!(
+        toggle_allocs, 0,
+        "warm WordOpKind::SemanticColor cascade toggle must perform 0 allocs"
+    );
+
+    // Also test warm palette flip on Session (NV02 wire path -> PublishOverrideBuffers::apply_full).
+    let mut sess = Session::new(400.0);
+    let _styled = sess.commit(|tx| {
+        tx.set_root_token_palette(light);
+        let id = tx.create();
+        tx.edit::<Layout>(id).width(Length::points(100.0)).height(Length::points(40.0));
+        let mut p = RowPatch::new();
+        p.set_semantic_color(Visual::BACKGROUND, SemanticColorSlot::role_alpha(1, 0.8))
+            .set_semantic_color(Typography::COLOR, SemanticColorSlot::role(2));
+        tx.edit::<Responsive>(id).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
+            query: MediaQuery::min_width(300),
+            patch: p,
+        }])));
+        tx.set_children(NodeId::ROOT, &[id]);
+        id
+    });
+    // Warm two palette flips so shadow buffers reach steady capacity.
+    sess.commit(|tx| { tx.set_root_token_palette(dark); });
+    sess.commit(|tx| { tx.set_root_token_palette(light); });
+    let ((), flip_allocs) = count_allocs(|| {
+        sess.commit(|tx| { tx.set_root_token_palette(dark); });
+        sess.commit(|tx| { tx.set_root_token_palette(light); });
+    });
+    assert_eq!(
+        flip_allocs, 0,
+        "warm root palette flip with active WordOpKind::SemanticColor patches must perform 0 allocs"
+    );
+}

@@ -160,9 +160,23 @@ fn compound_variant_stacks_guard_outer_and_lower_inner() {
     assert_eq!(s_dark.container_rules()[0].name.as_deref(), Some("sidebar"));
     assert_eq!(s_dark.container_rules()[0].query.min_width_opt(), Some(448));
 
-    let expected = nativeview_style::color::scale_alpha(dark.color(SemanticColor::Primary), 0.8);
+    let expected_slot = nativeview_store::SemanticColorSlot::role_alpha(
+        SemanticColor::Primary.index() as u8,
+        0.8,
+    );
     assert_eq!(
-        s_dark.state_rules()[0].patch.patch.get_prop(Visual::BACKGROUND),
+        s_dark.state_rules()[0]
+            .patch
+            .patch
+            .get_semantic_color(Visual::BACKGROUND),
+        Some(expected_slot)
+    );
+    let expected = expected_slot.resolve(&dark.colors).unwrap();
+    assert_eq!(
+        s_dark.state_rules()[0]
+            .patch
+            .patch
+            .get_prop_with_palette(Visual::BACKGROUND, Some(&dark.colors)),
         Some(nativeview_store::Rgba::from(expected))
     );
     let _ = Layout::PADDING_TOP;
@@ -222,4 +236,144 @@ fn state_variant_corner_shapes_inherit_base_radius_and_shape() {
         Some(BoxShape::Rect { corners: [CornerSpec::bevel(12.0); 4] })
     );
     assert_eq!(resolve(tw!("rounded-md hover:rounded-xl").resolve(&theme, &env)), None);
+}
+
+#[test]
+fn semantic_colors_shadows_and_text_res_lower_into_patches() {
+    use nativeview_store::{NodeId, NodeStore, Rgba, SemanticColorSlot};
+    use nativeview_style::PendingStylePatch;
+    use nativeview_tables::tables::{BoxShadows, Interaction, Responsive, StateRules, Typography};
+
+    let pure_semantic_spec = tw!(
+        "bg-surface hover:bg-primary/80 hover:border-border focus-visible:ring-2 \
+         focus-visible:ring-ring md:text-muted md:text-overflow-[…_more]"
+    );
+    assert!(
+        pure_semantic_spec.is_pure_semantic(),
+        "semantic colors in state/media patches must preserve pure-semantic class identity"
+    );
+
+    let spec = tw!(
+        "bg-surface hover:bg-primary/80 hover:border-border hover:shadow-md \
+         active:shadow-none focus-visible:ring-2 focus-visible:ring-ring \
+         md:text-muted md:text-overflow-[…_more]"
+    );
+
+    let light = ThemeValues::light();
+    let dark = ThemeValues::dark();
+    let s = spec.resolve(&light, &StyleEnv::default());
+
+    let hover = s
+        .state_rules()
+        .iter()
+        .find(|r| r.state == InteractionState::HOVER)
+        .expect("hover rule");
+    let primary_80 = SemanticColorSlot::role_alpha(SemanticColor::Primary.index() as u8, 0.8);
+    assert_eq!(hover.patch.patch.get_semantic_color(Visual::BACKGROUND), Some(primary_80));
+    assert_eq!(
+        hover.patch.patch.get_semantic_color(Visual::BORDER_COLOR),
+        Some(SemanticColorSlot::role(SemanticColor::Border.index() as u8))
+    );
+    assert_eq!(
+        hover
+            .patch
+            .patch
+            .get_prop_with_palette(Visual::BACKGROUND, Some(&light.colors)),
+        Some(Rgba::from(primary_80.resolve(&light.colors).unwrap()))
+    );
+    assert_eq!(
+        hover
+            .patch
+            .patch
+            .get_prop_with_palette(Visual::BACKGROUND, Some(&dark.colors)),
+        Some(Rgba::from(primary_80.resolve(&dark.colors).unwrap()))
+    );
+    assert!(
+        hover.patch.box_shadows.as_deref().is_some_and(|sh| !sh.is_empty()),
+        "hover:shadow-md must stage non-empty box_shadows"
+    );
+
+    let active = s
+        .state_rules()
+        .iter()
+        .find(|r| r.state == InteractionState::ACTIVE)
+        .expect("active rule");
+    assert_eq!(
+        active.patch.box_shadows.as_deref(),
+        Some(&[][..]),
+        "active:shadow-none must stage Some(empty) to clear shadows"
+    );
+
+    let fv = s
+        .state_rules()
+        .iter()
+        .find(|r| r.state == InteractionState::FOCUS_VISIBLE)
+        .expect("focus-visible rule");
+    assert_eq!(
+        fv.patch.patch.get_semantic_color(Visual::OUTLINE_COLOR),
+        Some(SemanticColorSlot::role(SemanticColor::Ring.index() as u8))
+    );
+
+    let md = &s.responsive_rules()[0];
+    assert_eq!(
+        md.patch.patch.get_semantic_color(Typography::COLOR),
+        Some(SemanticColorSlot::role(SemanticColor::Muted.index() as u8))
+    );
+    assert_eq!(md.patch.text_overflow_token.as_deref(), Some("… more"));
+
+    // Apply onto NodeStore and verify staged shadows, text_overflow_token, and list_marker intern
+    // into `Res<BoxShadows>` and `Res<TextRes>` inside the stored rules.
+    let styled = s.on_state(
+        InteractionState::OPEN,
+        PendingStylePatch::new().list_marker("({n}) "),
+    );
+    let mut store = NodeStore::new();
+    let mut changes = nativeview_store::ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let id = tx.create();
+        tx.set_children(NodeId::ROOT, &[id]);
+        styled.apply_to_tx(&mut tx, id);
+        tx.commit_into(&mut changes);
+        id
+    };
+
+    let sr_id = store.row::<Interaction>(node).state_rules();
+    let sr = store.resource::<StateRules>(sr_id).expect("state rules");
+    let (_, hover_stored) = sr
+        .iter()
+        .find(|(st, _)| *st == InteractionState::HOVER)
+        .expect("stored hover");
+    let sh_id = hover_stored
+        .get_res_id(Visual::BOX_SHADOWS)
+        .expect("stored shadow res");
+    assert!(!store.resource::<BoxShadows>(sh_id).expect("shadows").is_empty());
+
+    let (_, active_stored) = sr
+        .iter()
+        .find(|(st, _)| *st == InteractionState::ACTIVE)
+        .expect("stored active");
+    assert_eq!(
+        active_stored.get_res_id(Visual::BOX_SHADOWS),
+        Some(nativeview_store::ResourceId::NONE)
+    );
+
+    let (_, open_stored) = sr
+        .iter()
+        .find(|(st, _)| *st == InteractionState::OPEN)
+        .expect("stored open");
+    let lm_id = open_stored
+        .get_res_id(Typography::LIST_MARKER)
+        .expect("stored list_marker");
+    assert_eq!(store.text_res(lm_id), "({n}) ");
+
+    let rr_id = store.row::<Responsive>(node).rules();
+    let rr = store
+        .resource::<nativeview_tables::tables::ResponsiveRules>(rr_id)
+        .expect("responsive rules");
+    let (_, md_stored) = rr.iter().next().expect("stored md rule");
+    let tok_id = md_stored
+        .get_res_id(Typography::TEXT_OVERFLOW_TOKEN)
+        .expect("stored text_overflow_token");
+    assert_eq!(store.text_res(tok_id), "… more");
 }

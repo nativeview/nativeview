@@ -158,64 +158,6 @@ pub(super) fn write_patch_scroll_css(
     }
 }
 
-pub(super) fn write_patch_typography_css(
-    tw: &[nativeview_store::Word],
-    tm: &[u32],
-    fv_id: Option<nativeview_store::ResourceId>,
-    ff_id: Option<nativeview_store::ResourceId>,
-    store: Option<&NodeStore>,
-    out: &mut String,
-) {
-    if nativeview_store::prop_written(tm, Typography::COLOR) {
-        out.push_str("color:");
-        ColorRgba::from(Typography::COLOR.get(tw)).write_css(out);
-        out.push(';');
-    }
-    if nativeview_store::prop_written(tm, Typography::FONT_SIZE) {
-        out.push_str("font-size:");
-        crate::css::write_px(super::canonical_f32(Typography::FONT_SIZE.get(tw)).max(1.0), out);
-        out.push(';');
-    }
-    if nativeview_store::prop_written(tm, Typography::TEXT_ALIGN) {
-        out.push_str("text-align:");
-        out.push_str(Typography::TEXT_ALIGN.get(tw).keyword());
-        out.push(';');
-    }
-    if nativeview_store::prop_written(tm, Typography::FONT_WEIGHT) {
-        out.push_str("font-weight:");
-        write_u64(out, u64::from(Typography::FONT_WEIGHT.get(tw).clamp(1, 1000)));
-        out.push(';');
-    }
-    if nativeview_store::prop_written(tm, Typography::FONT_STYLE) {
-        write_font_style_css(Typography::FONT_STYLE.get(tw), out);
-    }
-    if nativeview_store::prop_written(tm, Typography::LETTER_SPACING) {
-        out.push_str("letter-spacing:");
-        crate::css::write_px(super::canonical_f32(Typography::LETTER_SPACING.get(tw)), out);
-        out.push(';');
-    }
-    if nativeview_store::prop_written(tm, Typography::TEXT_DECORATION) {
-        write_text_decoration_css(Typography::TEXT_DECORATION.get(tw), out);
-    }
-    if nativeview_store::prop_written(tm, Typography::TEXT_TRANSFORM) {
-        write_text_transform_css(Typography::TEXT_TRANSFORM.get(tw), out);
-    }
-    if nativeview_store::prop_written(tm, Typography::USER_SELECT) {
-        write_user_select_css(Typography::USER_SELECT.get(tw), out);
-    }
-    crate::css::list::write_patch_list_css(tw, tm, out);
-    if let Some(id) = fv_id {
-        write_font_settings_css::<Axes>("font-variation-settings", id, store, out);
-    }
-    if let Some(id) = ff_id {
-        write_font_settings_css::<Features>("font-feature-settings", id, store, out);
-    }
-    if nativeview_store::prop_written(tm, Typography::VERTICAL_ALIGN) {
-        let size_explicit = nativeview_store::prop_written(tm, Typography::FONT_SIZE);
-        write_vertical_align_css(Typography::VERTICAL_ALIGN.get(tw), size_explicit, None, out);
-    }
-}
-
 /// `visual` is the patched Visual `(words, write mask)` when the patch touches the table.
 pub(super) fn write_patch_corner_and_clip_css(
     visual: Option<(&[nativeview_store::Word], &[u32])>,

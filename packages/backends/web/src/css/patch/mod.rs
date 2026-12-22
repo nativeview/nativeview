@@ -6,7 +6,7 @@ use crate::css::{Keyword, WriteCss};
 use nativeview_abi::num::{write_i64, write_u64};
 use nativeview_abi::ColorRgba;
 use nativeview_store::{
-    prop_written, GridLine, NodeStore, NvTable, ResourceId, RowPatchView, Word,
+    prop_written, GridLine, NodeStore, NvTable, ResourceId, RowPatchView, SemanticColorSlot, Word,
 };
 use nativeview_tables::tables::{
     BackgroundFillRes, BoxShadows, GridItem, GridLayout, GridTracks,
@@ -15,8 +15,27 @@ use nativeview_tables::tables::{
 use nativeview_tables::transform::Transform2D;
 
 use crate::css::box_shape::{BORDER_COLOR_VAR, BoxShapeWebTier, classify_box_shape_web, node_border_shape, scalar_squircle};
+use crate::css::tokens::write_semantic_color_var;
 use crate::css::{canonical_f32, write_compact_num};
 use nativeview_tables::BoxShapeRes;
+
+#[derive(Clone, Copy)]
+enum PatchColor {
+    Concrete(ColorRgba),
+    Semantic(SemanticColorSlot),
+}
+
+impl PatchColor {
+    #[inline]
+    fn write_css(self, out: &mut String) {
+        match self {
+            Self::Concrete(c) => c.write_css(out),
+            Self::Semantic(slot) => {
+                let _ = write_semantic_color_var(slot, out);
+            }
+        }
+    }
+}
 
 fn write_grid_line_css(g: GridLine, out: &mut String) {
     match g {
@@ -90,8 +109,14 @@ struct PatchedTables<'a> {
     border_shape_id: Option<ResourceId>,
     font_variations_id: Option<ResourceId>,
     font_features_id: Option<ResourceId>,
+    list_marker_id: Option<ResourceId>,
+    text_overflow_token_id: Option<ResourceId>,
     cols_id: Option<ResourceId>,
     rows_id: Option<ResourceId>,
+    bg_sem: Option<SemanticColorSlot>,
+    border_sem: Option<SemanticColorSlot>,
+    outline_sem: Option<SemanticColorSlot>,
+    text_sem: Option<SemanticColorSlot>,
 }
 
 /// Emits patched border width/color. While the base's [`BoxShapeWebTier::CustomHybrid`] shape
@@ -99,9 +124,18 @@ struct PatchedTables<'a> {
 /// [`BORDER_COLOR_VAR`], which the native `border-shape` upgrade and the vector overlay read. A
 /// custom shape only the patch stages has neither, so its border is a plain CSS border (painted
 /// along the shape by native `border-shape`, clipped by the fallback `clip-path`).
-fn emit_border_decls(vw: &[Word], vm: &[u32], var_color: bool, out: &mut String) {
+fn emit_border_decls(
+    vw: &[Word],
+    vm: &[u32],
+    border_sem: Option<SemanticColorSlot>,
+    var_color: bool,
+    out: &mut String,
+) {
     let width = prop_written(vm, Visual::BORDER_WIDTH).then(|| canonical_f32(Visual::BORDER_WIDTH.get(vw)).max(0.0));
-    let color = prop_written(vm, Visual::BORDER_COLOR).then(|| ColorRgba::from(Visual::BORDER_COLOR.get(vw)));
+    let color = border_sem.map(PatchColor::Semantic).or_else(|| {
+        prop_written(vm, Visual::BORDER_COLOR)
+            .then(|| PatchColor::Concrete(ColorRgba::from(Visual::BORDER_COLOR.get(vw))))
+    });
     if var_color {
         if let Some(w) = width {
             out.push_str("border-style:solid;border-width:");
@@ -138,8 +172,19 @@ fn emit_border_decls(vw: &[Word], vm: &[u32], var_color: bool, out: &mut String)
     }
 }
 
-fn emit_visual_decls(vw: &[Word], vm: &[u32], custom_border_shape: bool, out: &mut String) {
-    if prop_written(vm, Visual::BACKGROUND) {
+fn emit_visual_decls(
+    vw: &[Word],
+    vm: &[u32],
+    bg_sem: Option<SemanticColorSlot>,
+    outline_sem: Option<SemanticColorSlot>,
+    custom_border_shape: bool,
+    out: &mut String,
+) {
+    if let Some(slot) = bg_sem {
+        out.push_str("background-color:");
+        let _ = write_semantic_color_var(slot, out);
+        out.push(';');
+    } else if prop_written(vm, Visual::BACKGROUND) {
         out.push_str("background-color:");
         ColorRgba::from(Visual::BACKGROUND.get(vw)).write_css(out);
         out.push(';');
@@ -150,9 +195,12 @@ fn emit_visual_decls(vw: &[Word], vm: &[u32], custom_border_shape: bool, out: &m
         out.push(';');
     }
     let has_ow = prop_written(vm, Visual::OUTLINE_WIDTH);
-    let has_oc = prop_written(vm, Visual::OUTLINE_COLOR);
-    match (has_ow, has_oc) {
-        (true, true) => {
+    let outline_color = outline_sem.map(PatchColor::Semantic).or_else(|| {
+        prop_written(vm, Visual::OUTLINE_COLOR)
+            .then(|| PatchColor::Concrete(ColorRgba::from(Visual::OUTLINE_COLOR.get(vw))))
+    });
+    match (has_ow, outline_color) {
+        (true, Some(oc)) => {
             let w = canonical_f32(Visual::OUTLINE_WIDTH.get(vw)).max(0.0);
             if w == 0.0 {
                 out.push_str("outline:0;");
@@ -160,11 +208,11 @@ fn emit_visual_decls(vw: &[Word], vm: &[u32], custom_border_shape: bool, out: &m
                 out.push_str("outline:");
                 crate::css::write_px(w, out);
                 out.push_str(" solid ");
-                ColorRgba::from(Visual::OUTLINE_COLOR.get(vw)).write_css(out);
+                oc.write_css(out);
                 out.push(';');
             }
         }
-        (true, false) => {
+        (true, None) => {
             let w = canonical_f32(Visual::OUTLINE_WIDTH.get(vw)).max(0.0);
             if w == 0.0 {
                 out.push_str("outline:0;");
@@ -174,12 +222,12 @@ fn emit_visual_decls(vw: &[Word], vm: &[u32], custom_border_shape: bool, out: &m
                 out.push(';');
             }
         }
-        (false, true) => {
+        (false, Some(oc)) => {
             out.push_str("outline-color:");
-            ColorRgba::from(Visual::OUTLINE_COLOR.get(vw)).write_css(out);
+            oc.write_css(out);
             out.push(';');
         }
-        (false, false) => {}
+        (false, None) => {}
     }
     if prop_written(vm, Visual::OUTLINE_OFFSET) {
         out.push_str("outline-offset:");
@@ -259,9 +307,15 @@ fn emit_row_patch_decls(
         }
         None => (node.custom_border_shape, node.custom_border_shape && !node.scalar_squircle),
     };
-    if t.has_v {
-        emit_border_decls(t.vw, t.vm, custom_border_shape && node.custom_border_shape, out);
-        emit_visual_decls(t.vw, t.vm, shape_owns_radius, out);
+    if t.has_v || t.bg_sem.is_some() || t.border_sem.is_some() || t.outline_sem.is_some() {
+        emit_border_decls(
+            t.vw,
+            t.vm,
+            t.border_sem,
+            custom_border_shape && node.custom_border_shape,
+            out,
+        );
+        emit_visual_decls(t.vw, t.vm, t.bg_sem, t.outline_sem, shape_owns_radius, out);
     }
 
     if let (Some(store), Some(bg_id)) = (store, t.bg_fill_id)
@@ -280,8 +334,24 @@ fn emit_row_patch_decls(
     );
     super::paint::write_patch_scroll_css(t.scw, t.scm, t.has_sc, out);
 
-    if t.has_t || t.font_variations_id.is_some() || t.font_features_id.is_some() {
-        super::paint::write_patch_typography_css(t.tw, t.tm, t.font_variations_id, t.font_features_id, store, out);
+    if t.has_t
+        || t.text_sem.is_some()
+        || t.font_variations_id.is_some()
+        || t.font_features_id.is_some()
+        || t.list_marker_id.is_some()
+        || t.text_overflow_token_id.is_some()
+    {
+        super::text::write_patch_typography_css(
+            t.tw,
+            t.tm,
+            t.text_sem,
+            t.font_variations_id,
+            t.font_features_id,
+            t.list_marker_id,
+            t.text_overflow_token_id,
+            store,
+            out,
+        );
     }
 
     if let (Some(store), Some(cid)) = (store, t.cols_id)
@@ -484,8 +554,14 @@ pub(crate) fn write_patch_decls_opts(
             border_shape_id: patch.get_res_id(Visual::BORDER_SHAPE),
             font_variations_id: patch.get_res_id(Typography::FONT_VARIATIONS),
             font_features_id: patch.get_res_id(Typography::FONT_FEATURES),
+            list_marker_id: patch.get_res_id(Typography::LIST_MARKER),
+            text_overflow_token_id: patch.get_res_id(Typography::TEXT_OVERFLOW_TOKEN),
             cols_id: patch.get_res_id(GridLayout::TEMPLATE_COLUMNS),
             rows_id: patch.get_res_id(GridLayout::TEMPLATE_ROWS),
+            bg_sem: patch.get_semantic_color(Visual::BACKGROUND),
+            border_sem: patch.get_semantic_color(Visual::BORDER_COLOR),
+            outline_sem: patch.get_semantic_color(Visual::OUTLINE_COLOR),
+            text_sem: patch.get_semantic_color(Typography::COLOR),
         },
         store,
         node,

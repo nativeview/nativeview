@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use nativeview_abi::Key64;
-use nativeview_store::{FlatResource, ResourceId, RowPatch, RowPatchView, ValidatedWords};
+use nativeview_store::{FlatResource, FlatRuleList, ResourceId, RowPatch, RowPatchView, ValidatedWords};
 
 use super::name::{self, ContainerNameBuf, is_valid_container_name};
 use super::{CONTAINER_FLAG_HAS_NAME, ContainerQuery};
@@ -100,7 +100,7 @@ impl<'a> ContainerRulesView<'a> {
     /// Returns the number of encoded `@container` rules.
     #[inline(always)]
     pub const fn len(self) -> usize {
-        if self.0.is_empty() { 0 } else { self.0[0] as usize }
+        FlatRuleList::len(self.0)
     }
 
     /// Returns `true` when zero `@container` rules are encoded.
@@ -169,17 +169,14 @@ impl<'a> Iterator for NamedContainerRulesIter<'a> {
         } else {
             (Key64(0), None)
         };
-        let plen = *self.words.get(cursor)? as usize;
-        let start = cursor + 1;
-        let end = start.checked_add(plen)?;
-        let patch_words = self.words.get(start..end)?;
-        self.pos = end;
+        let patch = FlatRuleList::read_patch(self.words, &mut cursor)?;
+        self.pos = cursor;
         self.remaining -= 1;
         Some(NamedContainerRule {
             query,
             name_key,
             name,
-            patch: RowPatchView::from_validated_words(patch_words),
+            patch,
         })
     }
 }
@@ -204,9 +201,8 @@ impl FlatResource for ContainerRules {
     type View<'a> = ContainerRulesView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
-        if self.0.len() > MAX_ITEMS {
-            return false;
-        }
+        // Pre-validate every rule predicate and name before reserving/writing `out` so invalid
+        // producer inputs leave empty buffers at capacity 0.
         for rule in self.0.iter() {
             let mut q = rule.query;
             if rule.name.is_some() {
@@ -222,10 +218,11 @@ impl FlatResource for ContainerRules {
             {
                 return false;
             }
+            if rule.patch.get_prop(Layout::DISPLAY) == Some(Display::Contents) {
+                return false;
+            }
         }
-        let start = out.len();
-        out.push(self.0.len() as u32);
-        for rule in self.0.iter() {
+        FlatRuleList::write(out, &self.0, MAX_ITEMS, |rule, out| {
             let mut q = rule.query;
             if rule.name.is_some() {
                 q.flags |= CONTAINER_FLAG_HAS_NAME;
@@ -237,78 +234,37 @@ impl FlatResource for ContainerRules {
             if let Some(ref n) = rule.name
                 && !name::write_name_words(n, out)
             {
-                out.truncate(start);
                 return false;
             }
-            let len_idx = out.len();
-            out.push(0);
-            let patch_start = out.len();
-            if !rule.patch.write_words(out)
-                || patch_enters_display_contents(RowPatchView::from_validated_words(
-                    &out[patch_start..],
-                ))
-            {
-                out.truncate(start);
-                return false;
-            }
-            let plen = out.len() - patch_start;
-            let Ok(plen_u32) = u32::try_from(plen) else {
-                out.truncate(start);
-                return false;
-            };
-            out[len_idx] = plen_u32;
-        }
-        true
+            FlatRuleList::write_patch(out, &rule.patch, |pv| !patch_enters_display_contents(pv))
+        })
     }
 
     fn validate(words: &[u32]) -> bool {
-        let Some(&count_u32) = words.first() else {
-            return false;
-        };
-        let count = count_u32 as usize;
-        if count > MAX_ITEMS {
-            return false;
-        }
-        let mut pos = 1usize;
-        for _ in 0..count {
-            let Some(&w0) = words.get(pos) else {
+        FlatRuleList::validate(words, MAX_ITEMS, |words, pos| {
+            let Some(&w0) = words.get(*pos) else {
                 return false;
             };
-            let Some(&w1) = words.get(pos + 1) else {
+            let Some(&w1) = words.get(*pos + 1) else {
                 return false;
             };
-            let Some(&w2) = words.get(pos + 2) else {
+            let Some(&w2) = words.get(*pos + 2) else {
                 return false;
             };
             let q = unpack_container_query(w0, w1, w2);
             if !q.is_valid() {
                 return false;
             }
-            pos += 3;
+            *pos += 3;
             if q.has_name() {
-                let Some((_, _, used)) = name::decode_name_words(words, pos) else {
+                let Some((_, _, used)) = name::decode_name_words(words, *pos) else {
                     return false;
                 };
-                pos += used;
+                *pos += used;
             }
-            let Some(&plen_u32) = words.get(pos) else {
-                return false;
-            };
-            pos += 1;
-            let Some(end) = pos.checked_add(plen_u32 as usize) else {
-                return false;
-            };
-            let Some(patch_words) = words.get(pos..end) else {
-                return false;
-            };
-            if !RowPatch::validate(patch_words)
-                || patch_enters_display_contents(RowPatchView::from_validated_words(patch_words))
-            {
-                return false;
-            }
-            pos = end;
-        }
-        pos == words.len()
+            FlatRuleList::validate_patch(words, pos)
+                .is_some_and(|pv| !patch_enters_display_contents(pv))
+        })
     }
 
     #[inline(always)]
@@ -317,8 +273,6 @@ impl FlatResource for ContainerRules {
     }
 
     fn child_resources(words: &[u32], visit: &mut dyn FnMut(ResourceId)) {
-        for (_, patch) in ContainerRulesView(words).iter() {
-            patch.visit_resources(visit);
-        }
+        FlatRuleList::visit_child_resources(ContainerRulesView(words).iter().map(|(_, p)| p), visit);
     }
 }

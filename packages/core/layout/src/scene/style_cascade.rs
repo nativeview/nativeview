@@ -260,7 +260,8 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         base
     }
 
-    /// The last cascaded override of `prop` on `id` (`None` = the base row value stands).
+    /// The last cascaded override of `prop` on `id` (`None` = the base row value stands),
+    /// resolving `WordOpKind::SemanticColor` against `id`'s active `TokenPalette` with zero allocs.
     #[inline]
     pub fn patched<T: NvTable, V: ScalarField>(
         &self,
@@ -268,9 +269,10 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         id: NodeId,
         prop: Prop<T, V>,
     ) -> Option<V> {
+        let palette = store.resolve_node_palette(id).map(|p| &p.colors);
         let mut out = None;
         self.visit(store, id, |_, pv| {
-            if let Some(v) = pv.get_prop(prop) {
+            if let Some(v) = pv.get_prop_with_palette(prop, palette) {
                 out = Some(v);
             }
         });

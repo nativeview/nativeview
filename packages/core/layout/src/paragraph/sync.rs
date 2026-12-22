@@ -4,7 +4,7 @@
 use nativeview_abi::{NodeId, NV_PARAGRAPH_NONE};
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{ChangeSet, NodeStore, NvTable, ResourceId};
-use nativeview_tables::tables::Typography;
+use nativeview_tables::tables::{Interaction, Responsive, Typography};
 use nativeview_tables::tables::list_marker::is_counted_list_item;
 
 use crate::measure::ResolvedTextStyle;
@@ -203,6 +203,7 @@ impl ParagraphStore {
             && changes.touched.is_empty()
             && changes.resources_defined.is_empty()
             && changes.resources_released.is_empty()
+            && !changes.tokens_changed
         {
             return;
         }
@@ -341,6 +342,24 @@ impl ParagraphStore {
                 }
             }
             self.subtree_stack.truncate(base);
+        }
+
+        if changes.tokens_changed {
+            for i in 0..self.spans.len() {
+                let pid = self.spans[i].owner_node_id;
+                if !store.is_live(pid) {
+                    continue;
+                }
+                let may_use_tokens = store
+                    .semantic_color_bindings(pid)
+                    .is_some_and(|b| !b.text_color.is_none() || !b.background.is_none())
+                    || store.has::<Interaction>(pid)
+                    || store.has::<Responsive>(pid)
+                    || !store.children(pid).is_empty();
+                if may_use_tokens {
+                    self.queue_dirty(pid, push_list);
+                }
+            }
         }
 
         if push_list {

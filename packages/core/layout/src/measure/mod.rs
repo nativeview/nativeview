@@ -66,13 +66,13 @@ pub struct TextStyle<F> {
     pub text_overflow: ResolvedTextOverflow,
 }
 
-/// A node's resolved inherited `text-overflow`: the mode plus its token string.
+/// A node's resolved inherited `text-overflow`: the mode plus its token string resource.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ResolvedTextOverflow {
     /// What marks the cut.
     pub mode: TextOverflow,
-    /// The string [`TextOverflow::Token`] draws (unused by the other modes).
-    pub token: ResolvedStr,
+    /// The [`nativeview_store::TextRes`] resource [`TextOverflow::Token`] draws (`ResourceId::NONE` = empty).
+    pub token: ResourceId,
 }
 
 /// A resolved inherited string (font family, marker template, overflow token): where it lives in

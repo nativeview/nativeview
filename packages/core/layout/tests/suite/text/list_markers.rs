@@ -131,7 +131,9 @@ fn styles_templates_colors_and_nested_lists() {
     tx.set_children(nested, &[a, b]);
     kids.push(nested);
     tx.set_children(first, &kids);
-    tx.edit::<Typography>(nested).list_style_type(ListStyleType::LowerAlpha).list_marker("({n}) ");
+    tx.edit::<Typography>(nested)
+        .list_style_type(ListStyleType::LowerAlpha)
+        .list_marker(Some(&nativeview_store::TextRes::from("({n}) ")));
     tx.edit::<Typography>(l.list).marker_color(Some(Rgba(0xff00_00ff)));
     tx.commit_into(&mut changes);
     frame(&mut layout, &store, &changes);

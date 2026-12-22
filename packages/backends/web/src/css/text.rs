@@ -303,3 +303,89 @@ pub(crate) fn write_vertical_align_css(
         out.push_str("em;");
     }
 }
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn write_patch_typography_css(
+    tw: &[nativeview_store::Word],
+    tm: &[u32],
+    text_sem: Option<nativeview_store::SemanticColorSlot>,
+    fv_id: Option<nativeview_store::ResourceId>,
+    ff_id: Option<nativeview_store::ResourceId>,
+    list_marker_id: Option<nativeview_store::ResourceId>,
+    text_overflow_token_id: Option<nativeview_store::ResourceId>,
+    store: Option<&NodeStore>,
+    out: &mut String,
+) {
+    use crate::css::tokens::write_semantic_color_var;
+    use crate::css::{Keyword, WriteCss};
+    use nativeview_abi::num::write_u64;
+    use nativeview_abi::ColorRgba;
+    use nativeview_tables::font_settings::{Axes, Features};
+    use nativeview_tables::tables::{TextOverflow, Typography};
+
+    if let Some(slot) = text_sem {
+        out.push_str("color:");
+        let _ = write_semantic_color_var(slot, out);
+        out.push(';');
+    } else if nativeview_store::prop_written(tm, Typography::COLOR) {
+        out.push_str("color:");
+        ColorRgba::from(Typography::COLOR.get(tw)).write_css(out);
+        out.push(';');
+    }
+    if nativeview_store::prop_written(tm, Typography::FONT_SIZE) {
+        out.push_str("font-size:");
+        crate::css::write_px(super::canonical_f32(Typography::FONT_SIZE.get(tw)).max(1.0), out);
+        out.push(';');
+    }
+    if nativeview_store::prop_written(tm, Typography::TEXT_ALIGN) {
+        out.push_str("text-align:");
+        out.push_str(Typography::TEXT_ALIGN.get(tw).keyword());
+        out.push(';');
+    }
+    if nativeview_store::prop_written(tm, Typography::FONT_WEIGHT) {
+        out.push_str("font-weight:");
+        write_u64(out, u64::from(Typography::FONT_WEIGHT.get(tw).clamp(1, 1000)));
+        out.push(';');
+    }
+    if nativeview_store::prop_written(tm, Typography::FONT_STYLE) {
+        write_font_style_css(Typography::FONT_STYLE.get(tw), out);
+    }
+    if nativeview_store::prop_written(tm, Typography::LETTER_SPACING) {
+        out.push_str("letter-spacing:");
+        crate::css::write_px(super::canonical_f32(Typography::LETTER_SPACING.get(tw)), out);
+        out.push(';');
+    }
+    if nativeview_store::prop_written(tm, Typography::TEXT_DECORATION) {
+        write_text_decoration_css(Typography::TEXT_DECORATION.get(tw), out);
+    }
+    if nativeview_store::prop_written(tm, Typography::TEXT_TRANSFORM) {
+        write_text_transform_css(Typography::TEXT_TRANSFORM.get(tw), out);
+    }
+    if nativeview_store::prop_written(tm, Typography::TEXT_OVERFLOW)
+        || text_overflow_token_id.is_some()
+    {
+        let mode = if nativeview_store::prop_written(tm, Typography::TEXT_OVERFLOW) {
+            Typography::TEXT_OVERFLOW.get(tw)
+        } else {
+            TextOverflow::Token
+        };
+        let token = text_overflow_token_id
+            .and_then(|id| store.map(|s| s.text_res(id)))
+            .unwrap_or("");
+        write_text_overflow_css(mode, token, out);
+    }
+    if nativeview_store::prop_written(tm, Typography::USER_SELECT) {
+        write_user_select_css(Typography::USER_SELECT.get(tw), out);
+    }
+    crate::css::list::write_patch_list_css(tw, tm, list_marker_id, store, out);
+    if let Some(id) = fv_id {
+        write_font_settings_css::<Axes>("font-variation-settings", id, store, out);
+    }
+    if let Some(id) = ff_id {
+        write_font_settings_css::<Features>("font-feature-settings", id, store, out);
+    }
+    if nativeview_store::prop_written(tm, Typography::VERTICAL_ALIGN) {
+        let size_explicit = nativeview_store::prop_written(tm, Typography::FONT_SIZE);
+        write_vertical_align_css(Typography::VERTICAL_ALIGN.get(tw), size_explicit, None, out);
+    }
+}

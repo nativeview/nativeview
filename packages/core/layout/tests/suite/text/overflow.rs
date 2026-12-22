@@ -109,11 +109,16 @@ fn spoken(scene: &LaidOutScene<TaffyStoreLayout>, store: &NodeStore, id: NodeId)
 fn clamp(lines: u16, overflow: TextOverflow, token: &str) -> impl FnOnce(&mut Transaction<'_>, NodeId) {
     let token = token.to_owned();
     move |tx, n| {
-        tx.edit::<Typography>(n)
+        let t = tx
+            .edit::<Typography>(n)
             .max_lines(NonZeroU16::new(lines))
             .white_space(if lines == 1 { WhiteSpace::NoWrap } else { WhiteSpace::Normal })
-            .text_overflow(overflow)
-            .text_overflow_token(&token);
+            .text_overflow(overflow);
+        if token.is_empty() {
+            t.text_overflow_token(None);
+        } else {
+            t.text_overflow_token_with(|out| nativeview_store::TextRes::write_str(out, &token));
+        }
     }
 }
 
@@ -220,7 +225,10 @@ fn inherited_token_and_responses_to_edits() {
     f.edit(|tx, n| { tx.edit::<Layout>(n).width(Length::points(90.0)); });
     assert_eq!(f.painted(), "Hello wond…more");
     // Token change.
-    f.edit(|tx, n| { tx.edit::<Typography>(n).text_overflow_token("›"); });
+    f.edit(|tx, n| {
+        tx.edit::<Typography>(n)
+            .text_overflow_token(Some(&nativeview_store::TextRes::from("›")));
+    });
     assert_eq!(f.painted(), "Hello wonderfu›");
     // Text that now fits republishes the full text.
     f.edit(|tx, n| { tx.edit::<TextContent>(n).text("Hi"); });
@@ -302,4 +310,87 @@ fn resizing_between_widths_allocates_nothing_once_warm() {
     });
     assert_eq!(allocs, 0, "re-cutting on resize allocates nothing once warm");
     assert_eq!(frame(&mut f, 400.0), "Hello…more");
+}
+
+#[test]
+fn responsive_text_overflow_token_and_semantic_color_patch_update_live() {
+    use nativeview_abi::{ColorRgba, SemanticColor};
+    use nativeview_store::{Rgba, RowPatch, SEMANTIC_COLOR_COUNT, TextRes};
+    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+    use nativeview_tables::tables::{Responsive, ResponsiveRules, Visual};
+    use nativeview_tables::StylePatchExt;
+
+    let mut light = [ColorRgba::TRANSPARENT; SEMANTIC_COLOR_COUNT];
+    light[SemanticColor::Primary.index()] = ColorRgba::rgb(37, 99, 235);
+    light[SemanticColor::Muted.index()] = ColorRgba::rgb(100, 116, 139);
+
+    let mut dark = [ColorRgba::TRANSPARENT; SEMANTIC_COLOR_COUNT];
+    dark[SemanticColor::Primary.index()] = ColorRgba::rgb(96, 165, 250);
+    dark[SemanticColor::Muted.index()] = ColorRgba::rgb(148, 163, 184);
+
+    let mut f = Fixture::new("Hello wonderful world", 60.0, |tx, n| {
+        tx.set_root_token_palette(light);
+        clamp(1, TextOverflow::Ellipsis, "")(tx, n);
+        tx.with_temp_resources(|scope| {
+            let tok_id = scope.intern(&TextRes::from("…more"));
+            let p = RowPatch::new()
+                .text_overflow(TextOverflow::Token)
+                .text_overflow_token_id(tok_id)
+                .bind_bg_semantic(SemanticColor::Primary, Some(0.5))
+                .bind_color_semantic(SemanticColor::Muted, None);
+            scope.tx().edit::<Responsive>(n).rules(Some(&ResponsiveRules::new(vec![
+                ResponsiveRule {
+                    query: MediaQuery::min_width(500),
+                    patch: p,
+                },
+            ])));
+        });
+    });
+
+    // At width 400 (initial): media rule inactive -> base ellipsis.
+    assert_eq!(f.painted(), "Hello won…");
+
+    // At width 600: media rule activates -> custom TextRes token + Light semantic colors.
+    let empty = ChangeSet::default();
+    f.scene.set_viewport(Viewport { width: 600.0, height: 400.0, scale_factor: 1.0 });
+    f.scene.commit_frame(&f.store, &empty);
+    assert_eq!(f.painted(), "Hello…more");
+
+    let light_bg = f.scene.effective_visual(&f.store, f.text).background;
+    assert_eq!(
+        light_bg,
+        nativeview_store::SemanticColorSlot::role_alpha(SemanticColor::Primary.index() as u8, 0.5)
+            .resolve(&light)
+            .unwrap()
+    );
+    let light_run_color = {
+        let pv = f.scene.paragraphs().unwrap().paragraph_view(&f.store, f.text).unwrap();
+        paragraph_runs(&pv)[0].color
+    };
+    assert_eq!(light_run_color, Rgba::from(light[SemanticColor::Muted.index()]).0);
+
+    // Flip root palette to Dark without touching the node: both effective_visual and paragraph run
+    // color update live!
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = f.store.tx();
+        tx.set_root_token_palette(dark);
+        tx.commit_into(&mut changes);
+    }
+    assert!(changes.tokens_changed);
+    f.scene.commit_frame(&f.store, &changes);
+
+    let dark_bg = f.scene.effective_visual(&f.store, f.text).background;
+    assert_eq!(
+        dark_bg,
+        nativeview_store::SemanticColorSlot::role_alpha(SemanticColor::Primary.index() as u8, 0.5)
+            .resolve(&dark)
+            .unwrap()
+    );
+    let dark_run_color = {
+        let pv = f.scene.paragraphs().unwrap().paragraph_view(&f.store, f.text).unwrap();
+        paragraph_runs(&pv)[0].color
+    };
+    assert_eq!(dark_run_color, Rgba::from(dark[SemanticColor::Muted.index()]).0);
+    let _ = Visual::BACKGROUND;
 }

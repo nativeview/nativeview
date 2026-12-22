@@ -259,18 +259,25 @@ pub(crate) fn lower_utility(
             target, c, themed, span, is_patch, quote! { outline_color }, quote! { bind_outline_color_semantic },
         )?,
         UtilityDecl::RingColor(c) => {
-            let col = lower_color(c, themed, span)?;
-            if is_patch {
-                quote! { #target.outline_color(#col) }
-            } else if let nativeview_style_syntax::ColorValue::Semantic(sem) = c.color {
+            if let nativeview_style_syntax::ColorValue::Semantic(sem) = c.color {
                 let role = semantic_color_tokens(sem);
                 let alpha = match c.alpha.map(|a| a.as_fraction()) {
                     Some(f) => quote! { ::core::option::Option::Some(#f) },
                     None => quote! { ::core::option::Option::None },
                 };
-                quote! { #target.ring_color(#col).bind_outline_color_semantic(#role, #alpha) }
+                if is_patch {
+                    quote! { #target.bind_outline_color_semantic(#role, #alpha) }
+                } else {
+                    let col = lower_color(c, themed, span)?;
+                    quote! { #target.ring_color(#col).bind_outline_color_semantic(#role, #alpha) }
+                }
             } else {
-                quote! { #target.ring_color(#col) }
+                let col = lower_color(c, themed, span)?;
+                if is_patch {
+                    quote! { #target.outline_color(#col) }
+                } else {
+                    quote! { #target.ring_color(#col) }
+                }
             }
         }
         UtilityDecl::RingOffsetColor(_) => target,
@@ -403,8 +410,6 @@ pub(crate) fn lower_utility(
         UtilityDecl::TextOverflow(TextOverflowValue::Clip) => {
             quote! { #target.text_overflow(#ms::TextOverflow::Clip) }
         }
-        // Strings never travel in state / responsive patches.
-        UtilityDecl::TextOverflow(TextOverflowValue::Token(_)) if is_patch => target,
         UtilityDecl::TextOverflow(TextOverflowValue::Token(token)) => {
             quote! { #target.text_overflow_token(#token) }
         }
@@ -431,7 +436,6 @@ pub(crate) fn lower_utility(
         }
         UtilityDecl::Opacity(o) => quote! { #target.opacity(#o) },
         UtilityDecl::Filter { backdrop, func } => lower_filter(target, *backdrop, func.as_ref()),
-        UtilityDecl::Shadow(_) if is_patch => target,
         UtilityDecl::Shadow(sk) => match sk {
             ShadowKind::None => quote! { #target.box_shadows([]) },
             other => {
@@ -597,19 +601,20 @@ fn lower_semantic_color_setter(
     setter: TokenStream,
     binder: TokenStream,
 ) -> Result<TokenStream, syn::Error> {
-    let col = lower_color(c, themed, span)?;
-    if !is_patch
-        && let nativeview_style_syntax::ColorValue::Semantic(sem) = c.color
-    {
+    if let nativeview_style_syntax::ColorValue::Semantic(sem) = c.color {
         let role = semantic_color_tokens(sem);
         let alpha = match c.alpha.map(|a| a.as_fraction()) {
             Some(f) => quote! { ::core::option::Option::Some(#f) },
             None => quote! { ::core::option::Option::None },
         };
-        Ok(quote! { #target.#setter(#col).#binder(#role, #alpha) })
-    } else {
-        Ok(quote! { #target.#setter(#col) })
+        if is_patch {
+            return Ok(quote! { #target.#binder(#role, #alpha) });
+        }
+        let col = lower_color(c, themed, span)?;
+        return Ok(quote! { #target.#setter(#col).#binder(#role, #alpha) });
     }
+    let col = lower_color(c, themed, span)?;
+    Ok(quote! { #target.#setter(#col) })
 }
 
 fn corner_tokens(corner: Corner) -> TokenStream {

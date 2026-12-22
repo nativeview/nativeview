@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use nativeview_abi::Key64;
-use nativeview_store::{FlatResource, ResourceId, RowPatch, RowPatchView, ValidatedWords};
+use nativeview_store::{FlatResource, FlatRuleList, ResourceId, RowPatchView, ValidatedWords};
 
 use crate::interaction::{InteractionState, StateStyleRule};
 use crate::media::{
@@ -57,7 +57,7 @@ impl<'a> ResponsiveRulesView<'a> {
     /// Returns the number of responsive rules in this view.
     #[inline(always)]
     pub const fn len(self) -> usize {
-        if self.0.is_empty() { 0 } else { self.0[0] as usize }
+        FlatRuleList::len(self.0)
     }
 
     /// Returns `true` when this view contains no responsive rules.
@@ -95,16 +95,10 @@ impl<'a> Iterator for ResponsiveRulesIter<'a> {
         }
         let w0 = *self.words.get(self.pos)?;
         let w1 = *self.words.get(self.pos + 1)?;
-        let plen = *self.words.get(self.pos + 2)? as usize;
-        let start = self.pos + 3;
-        let end = start.checked_add(plen)?;
-        let patch_words = self.words.get(start..end)?;
-        self.pos = end;
+        self.pos += 2;
+        let patch = FlatRuleList::read_patch(self.words, &mut self.pos)?;
         self.remaining -= 1;
-        Some((
-            unpack_media_query(w0, w1),
-            RowPatchView::from_validated_words(patch_words),
-        ))
+        Some((unpack_media_query(w0, w1), patch))
     }
 }
 
@@ -113,49 +107,20 @@ impl FlatResource for ResponsiveRules {
     type View<'a> = ResponsiveRulesView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
-        if self.0.len() > MAX_ITEMS {
-            return false;
-        }
-        let start = out.len();
-        out.push(self.0.len() as u32);
-        for rule in self.0.iter() {
+        FlatRuleList::write(out, &self.0, MAX_ITEMS, |rule, out| {
             let (w0, w1) = crate::tables::Responsive::pack_media_query(rule.query);
             out.push(w0);
             out.push(w1);
-            let len_idx = out.len();
-            out.push(0);
-            let patch_start = out.len();
-            if !rule.patch.write_words(out) {
-                out.truncate(start);
-                return false;
-            }
-            let plen = out.len() - patch_start;
-            let Ok(plen_u32) = u32::try_from(plen) else {
-                out.truncate(start);
-                return false;
-            };
-            out[len_idx] = plen_u32;
-        }
-        true
+            FlatRuleList::write_patch(out, &rule.patch, |_| true)
+        })
     }
 
     fn validate(words: &[u32]) -> bool {
-        let Some(&count_u32) = words.first() else {
-            return false;
-        };
-        let count = count_u32 as usize;
-        if count > MAX_ITEMS {
-            return false;
-        }
-        let mut pos = 1usize;
-        for _ in 0..count {
-            let Some(&w0) = words.get(pos) else {
+        FlatRuleList::validate(words, MAX_ITEMS, |words, pos| {
+            let Some(&w0) = words.get(*pos) else {
                 return false;
             };
-            let Some(&w1) = words.get(pos + 1) else {
-                return false;
-            };
-            let Some(&plen_u32) = words.get(pos + 2) else {
+            let Some(&w1) = words.get(*pos + 1) else {
                 return false;
             };
             let q = unpack_media_query(w0, w1);
@@ -166,19 +131,9 @@ impl FlatResource for ResponsiveRules {
             {
                 return false;
             }
-            pos += 3;
-            let Some(end) = pos.checked_add(plen_u32 as usize) else {
-                return false;
-            };
-            let Some(patch_words) = words.get(pos..end) else {
-                return false;
-            };
-            if !RowPatch::validate(patch_words) {
-                return false;
-            }
-            pos = end;
-        }
-        pos == words.len()
+            *pos += 2;
+            FlatRuleList::validate_patch(words, pos).is_some()
+        })
     }
 
     #[inline(always)]
@@ -187,9 +142,7 @@ impl FlatResource for ResponsiveRules {
     }
 
     fn child_resources(words: &[u32], visit: &mut dyn FnMut(ResourceId)) {
-        for (_, patch) in ResponsiveRulesView(words).iter() {
-            patch.visit_resources(visit);
-        }
+        FlatRuleList::visit_child_resources(ResponsiveRulesView(words).iter().map(|(_, p)| p), visit);
     }
 }
 
@@ -219,7 +172,7 @@ impl<'a> StateRulesView<'a> {
     /// Returns the number of state style rules in this view.
     #[inline(always)]
     pub const fn len(self) -> usize {
-        if self.0.is_empty() { 0 } else { self.0[0] as usize }
+        FlatRuleList::len(self.0)
     }
 
     /// Returns `true` when this view contains no state style rules.
@@ -267,16 +220,10 @@ impl<'a> Iterator for StateRulesIter<'a> {
             return None;
         }
         let state_bits = *self.words.get(self.pos)?;
-        let plen = *self.words.get(self.pos + 1)? as usize;
-        let start = self.pos + 2;
-        let end = start.checked_add(plen)?;
-        let patch_words = self.words.get(start..end)?;
-        self.pos = end;
+        self.pos += 1;
+        let patch = FlatRuleList::read_patch(self.words, &mut self.pos)?;
         self.remaining -= 1;
-        Some((
-            InteractionState::from_bits_truncate(state_bits),
-            RowPatchView::from_validated_words(patch_words),
-        ))
+        Some((InteractionState::from_bits_truncate(state_bits), patch))
     }
 }
 
@@ -285,63 +232,24 @@ impl FlatResource for StateRules {
     type View<'a> = StateRulesView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
-        if self.0.len() > MAX_ITEMS {
-            return false;
-        }
-        let start = out.len();
-        out.push(self.0.len() as u32);
-        for rule in self.0.iter() {
+        FlatRuleList::write(out, &self.0, MAX_ITEMS, |rule, out| {
             out.push(rule.state.bits());
-            let len_idx = out.len();
-            out.push(0);
-            let patch_start = out.len();
-            if !rule.patch.write_words(out) {
-                out.truncate(start);
-                return false;
-            }
-            let plen = out.len() - patch_start;
-            let Ok(plen_u32) = u32::try_from(plen) else {
-                out.truncate(start);
-                return false;
-            };
-            out[len_idx] = plen_u32;
-        }
-        true
+            FlatRuleList::write_patch(out, &rule.patch, |_| true)
+        })
     }
 
     fn validate(words: &[u32]) -> bool {
-        let Some(&count_u32) = words.first() else {
-            return false;
-        };
-        let count = count_u32 as usize;
-        if count > MAX_ITEMS {
-            return false;
-        }
         let max_bits = InteractionState::ALL.bits();
-        let mut pos = 1usize;
-        for _ in 0..count {
-            let Some(&state_bits) = words.get(pos) else {
-                return false;
-            };
-            let Some(&plen_u32) = words.get(pos + 1) else {
+        FlatRuleList::validate(words, MAX_ITEMS, |words, pos| {
+            let Some(&state_bits) = words.get(*pos) else {
                 return false;
             };
             if (state_bits & !max_bits) != 0 {
                 return false;
             }
-            pos += 2;
-            let Some(end) = pos.checked_add(plen_u32 as usize) else {
-                return false;
-            };
-            let Some(patch_words) = words.get(pos..end) else {
-                return false;
-            };
-            if !RowPatch::validate(patch_words) {
-                return false;
-            }
-            pos = end;
-        }
-        pos == words.len()
+            *pos += 1;
+            FlatRuleList::validate_patch(words, pos).is_some()
+        })
     }
 
     #[inline(always)]
@@ -350,8 +258,6 @@ impl FlatResource for StateRules {
     }
 
     fn child_resources(words: &[u32], visit: &mut dyn FnMut(ResourceId)) {
-        for (_, patch) in StateRulesView(words).iter() {
-            patch.visit_resources(visit);
-        }
+        FlatRuleList::visit_child_resources(StateRulesView(words).iter().map(|(_, p)| p), visit);
     }
 }

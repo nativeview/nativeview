@@ -65,7 +65,7 @@ fn list_style_round_trips_through_the_store_and_clears_dropped_fields() {
     let t = store.row::<Typography>(node);
     assert_eq!(t.list_style_type(), ListStyleType::LowerRoman);
     assert_eq!(t.list_style_position(), ListStylePosition::Inside);
-    assert_eq!(t.list_marker(), "Step {n}: ");
+    assert_eq!(store.text_res(t.list_marker()), "Step {n}: ");
     assert_eq!(t.marker_color(), Some(Rgba::from(ColorRgba::rgb(0x05, 0x96, 0x69))));
 
     // Restyle to only `list-disc`: the other three fields clear back to inherited.

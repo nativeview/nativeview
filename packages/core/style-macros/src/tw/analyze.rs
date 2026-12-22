@@ -610,7 +610,7 @@ pub(crate) fn is_pure_semantic_classes(
         if utility_is_static(&cls.utility) {
             continue;
         }
-        if cv.has_state() || cv.has_media() || cv.has_container() || cv.is_starting {
+        if cv.is_starting {
             return false;
         }
         let is_sem_color = match &cls.utility {

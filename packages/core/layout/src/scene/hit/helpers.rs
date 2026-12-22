@@ -311,7 +311,7 @@ pub(crate) fn point_in_text_foreground<R: crate::scene::ResponsivePatches + ?Siz
             align = ty.text_align();
         }
         cascade.visit(store, anc, |_, pv| {
-            crate::responsive::text::apply_patch_to_resolved_text_style(pv, &mut resolved);
+            crate::responsive::text::apply_patch_to_resolved_text_style(store, anc, pv, &mut resolved);
             if let Some(a) = pv.get_prop(Typography::TEXT_ALIGN) {
                 align = a;
             }

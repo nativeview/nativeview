@@ -152,23 +152,24 @@ pub(super) fn apply_cascade_visual_row(
 ) {
     const VIS_WORDS: usize = Visual::DESC.words();
     let bg_fill_word = Visual::BACKGROUND_FILL.word() as usize;
+    let palette = store.resolve_node_palette(id).map(|p| &p.colors);
     if let Some(bindings) = store.semantic_color_bindings(id)
-        && let Some(palette) = store.resolve_node_palette(id)
+        && let Some(colors) = palette
     {
-        if let Some(bg) = bindings.background.resolve(&palette.colors) {
+        if let Some(bg) = bindings.background.resolve(colors) {
             patch_row_prop(row, Visual::BACKGROUND, Rgba::from(bg));
             row[bg_fill_word] = 0;
         }
-        if let Some(bc) = bindings.border_color.resolve(&palette.colors) {
+        if let Some(bc) = bindings.border_color.resolve(colors) {
             patch_row_prop(row, Visual::BORDER_COLOR, Rgba::from(bc));
         }
-        if let Some(oc) = bindings.outline_color.resolve(&palette.colors) {
+        if let Some(oc) = bindings.outline_color.resolve(colors) {
             patch_row_prop(row, Visual::OUTLINE_COLOR, Rgba::from(oc));
         }
     }
     cascade.visit(store, id, |_, pv| {
         let mut written = [0u32; VIS_WORDS];
-        if pv.apply_table_with_mask::<Visual>(row, &mut written)
+        if pv.apply_table_with_mask_and_palette::<Visual>(palette, row, &mut written)
             && pv.get_res_id(Visual::BACKGROUND_FILL).is_none()
             && prop_written(&written, Visual::BACKGROUND)
         {
@@ -199,14 +200,15 @@ pub(super) fn apply_cascade_typography_row(
     id: NodeId,
     row: &mut [u32],
 ) {
+    let palette = store.resolve_node_palette(id).map(|p| &p.colors);
     if let Some(bindings) = store.semantic_color_bindings(id)
-        && let Some(palette) = store.resolve_node_palette(id)
-        && let Some(tc) = bindings.text_color.resolve(&palette.colors)
+        && let Some(colors) = palette
+        && let Some(tc) = bindings.text_color.resolve(colors)
     {
         patch_row_prop(row, Typography::COLOR, Rgba::from(tc));
     }
     cascade.visit(store, id, |_, pv| {
-        pv.apply_table::<Typography>(row);
+        pv.apply_table_with_palette::<Typography>(palette, row);
     });
 }
 
