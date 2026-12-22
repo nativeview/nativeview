@@ -203,4 +203,29 @@ final class NvBlendMaskPaintTests: XCTestCase {
         XCTAssertTrue(east.r > 240 && east.g < 25, "conic mask east opaque red: \(east)")
         XCTAssertTrue(west.r > 240 && west.g > 240 && west.b > 240, "conic mask west transparent white: \(west)")
     }
+
+    @MainActor
+    func testMaskClipsOverflowingDescendantToBorderBox() throws {
+        var s = SceneBuilder()
+        let root = s.node(rect: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let parent = s.node(parent: root, rect: CGRect(x: 10, y: 10, width: 40, height: 40))
+        // Child overflows outside parent's border box (x: 40..90 inside parent = 50..100 in root)
+        let overflowChild = s.node(parent: parent, rect: CGRect(x: 0, y: 0, width: 80, height: 40))
+        s.setChildren(root, [parent])
+        s.setChildren(parent, [overflowChild])
+        s.visual(root) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(255, 255, 255)) }
+        let solidMaskRes: UInt32 = 954
+        MockRuntime.shared.resources[solidMaskRes] = encodeLinearMask(mode: .alpha, angleDeg: 90, stops: [
+            (0.0, Rgba(r: 0, g: 0, b: 0, a: 255)),
+            (1.0, Rgba(r: 0, g: 0, b: 0, a: 255)),
+        ])
+        MockRuntime.shared.resourceKinds[solidMaskRes] = NvTables.Visual.maskImageResourceKind.value
+        s.visual(parent) { SceneBuilder.put(&$0, NvTables.Visual.maskImage, solidMaskRes) }
+        s.visual(overflowChild) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(255, 0, 0)) }
+        let img = try render(s, surfaceId: 96)
+        let inside = pixel(img, 25, 25)
+        let outside = pixel(img, 70, 25)
+        XCTAssertTrue(inside.r > 240 && inside.g < 20 && inside.b < 20, "inside parent rect must remain red: \(inside)")
+        XCTAssertTrue(outside.r > 240 && outside.g > 240 && outside.b > 240, "overflowing child outside mask border-box must be cleared: \(outside)")
+    }
 }

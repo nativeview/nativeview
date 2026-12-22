@@ -286,8 +286,8 @@ bool prepare_view_for_recycle(NodeKind kind, NvPlatformView *_Nullable view) {
     if (layer.masksToBounds) layer.masksToBounds = NO;
     if (layer.opacity != 1.0f) layer.opacity = 1.0f;
     if (layer.zPosition != 0.0) layer.zPosition = 0.0;
-    if (layer.mask != nil) layer.mask = nil;
-    if (layer.compositingFilter != nil) layer.compositingFilter = nil;
+    clear_layer_masks(layer);
+    reset_layer_filters_for_recycle(layer);
     if (layer.shadowOpacity != 0.0f) layer.shadowOpacity = 0.0f;
     if (layer.shadowPath != nil) layer.shadowPath = nil;
   }

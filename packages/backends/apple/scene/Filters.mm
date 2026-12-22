@@ -231,6 +231,35 @@ static id _Nullable blend_compositing_filter(uint8_t mode) {
 
 namespace nv::apple {
 
+void sync_blend_mode_superview(NvPlatformView *view) {
+#if TARGET_OS_OSX
+  if (view == nil) return;
+  CALayer *layer = view.layer;
+  if (layer == nil) return;
+  NvAppliedFilters *applied = objc_getAssociatedObject(layer, &kNvFiltersKey);
+  if (applied != nil && applied->blendMode != NV_BLEND_MODE_NORMAL) {
+    view.layerUsesCoreImageFilters = YES;
+    if (view.superview != nil) {
+      view.superview.wantsLayer = YES;
+      view.superview.layerUsesCoreImageFilters = YES;
+    }
+  }
+#else
+  (void)view;
+#endif
+}
+
+void reset_layer_filters_for_recycle(CALayer *layer) {
+  if (layer == nil) return;
+  NvAppliedFilters *applied = objc_getAssociatedObject(layer, &kNvFiltersKey);
+  if (applied != nil) {
+    [applied->backdropLayer removeFromSuperlayer];
+    objc_setAssociatedObject(layer, &kNvFiltersKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  if (layer.compositingFilter != nil) layer.compositingFilter = nil;
+  if (layer.filters != nil) layer.filters = nil;
+}
+
 void apply_layer_blend_mode(CALayer *layer, uint8_t blend_mode) {
   if (layer == nil) return;
   const uint8_t mode = nv::host::is_valid_blend_mode(blend_mode) ? blend_mode : NV_BLEND_MODE_NORMAL;
@@ -240,14 +269,21 @@ void apply_layer_blend_mode(CALayer *layer, uint8_t blend_mode) {
     applied = [[NvAppliedFilters alloc] init];
     objc_setAssociatedObject(layer, &kNvFiltersKey, applied, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
-  if (applied->blendMode == mode) return;
+  if (applied->blendMode == mode) {
+#if TARGET_OS_OSX
+    if (mode != NV_BLEND_MODE_NORMAL && [layer.delegate isKindOfClass:[NSView class]]) {
+      sync_blend_mode_superview((NSView *)layer.delegate);
+    }
+#endif
+    return;
+  }
+  applied->blendMode = mode;
 #if TARGET_OS_OSX
   if (mode != NV_BLEND_MODE_NORMAL && [layer.delegate isKindOfClass:[NSView class]]) {
-    ((NSView *)layer.delegate).layerUsesCoreImageFilters = YES;
+    sync_blend_mode_superview((NSView *)layer.delegate);
   }
 #endif
   layer.compositingFilter = blend_compositing_filter(mode);
-  applied->blendMode = mode;
 }
 
 void apply_layer_filters(CALayer *layer, const NodeStyle &style, CGSize box) {

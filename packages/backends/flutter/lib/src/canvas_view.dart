@@ -461,7 +461,10 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
     markNeedsSemanticsUpdate();
   }
 
-  void _bindRepaints(bool listen) => _bindRepaintsFor(_painter.tablePainters, _painter.layerPainters, listen);
+  void _bindRepaints(bool listen) {
+    listen ? _painter.repaint.addListener(markNeedsPaint) : _painter.repaint.removeListener(markNeedsPaint);
+    _bindRepaintsFor(_painter.tablePainters, _painter.layerPainters, listen);
+  }
 
   void _bindRepaintsFor(List<NvTablePainter> tables, List<NvTableLayerPainter> layers, bool listen) {
     void bind(Listenable? r) { if (r != null) listen ? r.addListener(markNeedsPaint) : r.removeListener(markNeedsPaint); }

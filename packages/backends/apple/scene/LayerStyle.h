@@ -47,6 +47,8 @@ CALayer *sibling_host(CALayer *layer);
 void apply_box_paint(CALayer *layer, NvAppliedLayerStyle *state, bool gradient_changed);
 void sync_box_paint_host(CALayer *layer);
 void clear_layer_masks(CALayer *layer);
+void reset_layer_filters_for_recycle(CALayer *layer);
+void sync_blend_mode_superview(NvPlatformView *view);
 NSDictionary<NSString *, id<CAAction>> *paint_layer_actions();
 void sync_y_down_geometry(CALayer *child, CALayer *parent);
 void apply_border_dash_pattern(CAShapeLayer *layer, uint8_t style, float width);

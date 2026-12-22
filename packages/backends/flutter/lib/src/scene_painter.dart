@@ -58,6 +58,8 @@ final class NvScenePainter {
 
   bool get isDisposed => _disposed;
   bool get hasLayerPainters => _layerPainters.isNotEmpty;
+  /// Fires when an async `MaskImageKind.image` decode completes so static scenes repaint.
+  Listenable get repaint => _maskImages.repaint;
 
   /// Replaces registered module painters in place while keeping cached text layouts intact.
   /// Duplicate `tableKey`s throw [ArgumentError] before mutating state. When `ownsTablePainters` is
@@ -414,21 +416,25 @@ final class NvScenePainter {
     final hasBlend = blendMode != NvBlendMode.normal;
 
     if (_paintingContext case final pc? when !hasBlend) {
+      // CSS effect order: opacity -> transform -> clip-path -> mask-image -> filter -> content.
       final maskShader = maskImage == null ? null : nvBuildMaskShader(maskImage, rect, localCoords: true, imageCache: _maskImages);
+      void runFilter(PaintingContext c, Offset _) => filter == null
+          ? _withContext(c, paintContent)
+          : c.pushLayer(ImageFilterLayer(imageFilter: filter), (cc, _) => _withContext(cc, paintContent), Offset.zero);
       void runMask(PaintingContext c, Offset _) => maskShader != null
           ? c.pushLayer(ShaderMaskLayer(shader: maskShader, maskRect: rect, blendMode: BlendMode.dstIn),
-              (cc, _) => _withContext(cc, paintContent), Offset.zero, childPaintBounds: rect)
-          : _withContext(c, paintContent);
+              runFilter, Offset.zero, childPaintBounds: rect)
+          : runFilter(c, Offset.zero);
       void runClip(PaintingContext c, Offset _) => clipShapePath != null
           ? c.pushClipPath(true, Offset.zero, rect, clipShapePath, runMask) : runMask(c, Offset.zero);
       void runTransform(PaintingContext c, Offset _) => pushMatrix != null
           ? c.pushTransform(true, Offset.zero, Matrix4.fromFloat64List(pushMatrix), runClip) : runClip(c, Offset.zero);
-      void runFilter(PaintingContext c, Offset o) =>
-          filter == null ? runTransform(c, o) : c.pushLayer(ImageFilterLayer(imageFilter: filter), runTransform, Offset.zero);
-      opacity < 0.999 ? pc.pushOpacity(Offset.zero, (opacity * 255).round().clamp(0, 255), runFilter) : runFilter(pc, Offset.zero);
+      opacity < 0.999 ? pc.pushOpacity(Offset.zero, (opacity * 255).round().clamp(0, 255), runTransform) : runTransform(pc, Offset.zero);
       return;
     }
 
+    // Blended nodes drop to `savedPc.canvas` so `saveLayer(blendMode)` composites against the
+    // active stacking context's backdrop (non-composited siblings share this same PictureLayer).
     final savedPc = _paintingContext, savedRaw = _rawCanvas;
     if (hasBlend && savedPc != null) { _rawCanvas = savedPc.canvas; _paintingContext = null; }
     nvPaintCanvasEffects(_canvas, rect,
@@ -631,7 +637,7 @@ final class NvScenePainter {
     _text.clear();
     for (final p in _paragraphs.values) { p.dispose(); }
     _paragraphs.clear();
-    _maskImages.clear();
+    _maskImages.dispose();
     if (_ownsTablePainters) { for (final p in _tablePainters) { p.dispose(); } }
   }
 }

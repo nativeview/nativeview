@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
@@ -48,6 +49,17 @@ Uint8List _encodeConicMask(int mode, double cx, double cy, double startRad, List
     bd.setUint32((nvMaskImageConicHdrWords + i * 2 + 1) * 4, stops[i].$2, Endian.little);
   }
   return bd.buffer.asUint8List();
+}
+
+Uint8List _encodeImageMask(int mode, String uri) {
+  final utf8 = encodeUtf8Strict(uri);
+  final uriWords = (utf8.length + 3) >>> 2;
+  final out = Uint8List((nvMaskImageImageHdrWords + uriWords) * 4);
+  final bd = ByteData.sublistView(out);
+  bd.setUint32(0, nvMaskImageTagImage | (mode << nvMaskImageModeShift), Endian.little);
+  bd.setUint32(4, utf8.length, Endian.little);
+  out.setRange(8, 8 + utf8.length, utf8);
+  return out;
 }
 
 Future<Uint8List> _paint(
@@ -178,6 +190,39 @@ void main() {
         expect(east.$1 > 240 && east.$2 < 25, isTrue, reason: 'conic east: $east');
         expect(west.$1 > 240 && west.$2 > 240 && west.$3 > 240, isTrue, reason: 'conic west: $west');
       }
+    });
+
+    test('async image mask decode fires repaint listener and paints on second frame', () async {
+      // 1x1 transparent PNG (alpha = 0): masks out the red box completely once decoded.
+      const transparentPng =
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQI12NgAAIAAAUAAeImBZsAAAAASUVORK5CYII=';
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 20, 20));
+      final box = b.node(const Rect.fromLTWH(0, 0, 20, 20), parent: root);
+      b.bits(visualShape, root, VisualTable.background, packRgba(255, 255, 255));
+      b.bits(visualShape, box, VisualTable.background, packRgba(255, 0, 0));
+      b.bits(visualShape, box, VisualTable.maskImage, 10);
+      final res = InMemorySceneResources(<int, (Key64, Uint8List)>{
+        10: (VisualTable.maskImageResourceKind, _encodeImageMask(nvMaskModeAlpha, transparentPng)),
+      });
+      final painter = NvScenePainter();
+      final repainted = Completer<void>();
+      painter.repaint.addListener(() {
+        if (!repainted.isCompleted) repainted.complete();
+      });
+
+      // Frame 1 kicks off async decode (image not cached yet -> box still draws red).
+      final px1 = await rasterize(20, 20, (c) => painter.paint(c, b.tree(), Offset.zero, resources: res));
+      expect(pixelAt(px1, 20, 10, 10).$1, greaterThan(240));
+
+      // Wait for decode completion -> repaint listener MUST fire.
+      await repainted.future.timeout(const Duration(seconds: 5));
+
+      // Frame 2 applies the decoded transparent PNG mask -> white root shows through.
+      final px2 = await rasterize(20, 20, (c) => painter.paint(c, b.tree(), Offset.zero, resources: res));
+      final p2 = pixelAt(px2, 20, 10, 10);
+      expect(p2.$1 > 240 && p2.$2 > 240 && p2.$3 > 240, isTrue, reason: 'decoded transparent image mask: $p2');
+      painter.dispose();
     });
   });
 }

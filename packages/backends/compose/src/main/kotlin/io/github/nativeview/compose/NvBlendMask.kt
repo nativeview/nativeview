@@ -10,16 +10,21 @@ import android.graphics.Shader
 import android.graphics.SweepGradient
 import android.util.Base64
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.platform.InspectorInfo
 import io.github.nativeview.host.MaskImage
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
+import java.util.LinkedHashMap
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.cos
@@ -60,8 +65,18 @@ private fun nvMaskStopArgb(rgba: Int, luminance: Boolean): Int {
     return luma shl 24
 }
 
+private const val MAX_MASK_BITMAP_CACHE = 32
+private val nvMaskBitmapCache = object : LinkedHashMap<String, Bitmap?>(32, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap?>?): Boolean =
+        size > MAX_MASK_BITMAP_CACHE
+}
+
 private fun nvDecodeMaskBitmap(uri: String?, luminance: Boolean): Bitmap? {
     if (uri.isNullOrEmpty()) return null
+    val key = (if (luminance) "L|" else "A|") + uri
+    synchronized(nvMaskBitmapCache) {
+        if (nvMaskBitmapCache.containsKey(key)) return nvMaskBitmapCache[key]
+    }
     val raw: Bitmap? = when {
         uri.startsWith("data:") -> {
             val comma = uri.indexOf(',')
@@ -77,22 +92,30 @@ private fun nvDecodeMaskBitmap(uri: String?, luminance: Boolean): Bitmap? {
         uri.startsWith("file://") -> BitmapFactory.decodeFile(uri.substring(7))
         else -> null
     }
-    if (raw == null || !luminance) return raw
-    val w = raw.width
-    val h = raw.height
-    if (w <= 0 || h <= 0) return null
-    val px = IntArray(w * h)
-    raw.getPixels(px, 0, w, 0, 0, w, h)
-    for (i in px.indices) {
-        val argb = px[i]
-        val a = (argb ushr 24) and 0xFF
-        val r = (argb ushr 16) and 0xFF
-        val g = (argb ushr 8) and 0xFF
-        val b = argb and 0xFF
-        val luma = ((0.2126 * r + 0.7152 * g + 0.0722 * b) * (a / 255.0)).roundToInt().coerceIn(0, 255)
-        px[i] = luma shl 24
+    val result: Bitmap? = if (raw == null || !luminance) {
+        raw
+    } else {
+        val w = raw.width
+        val h = raw.height
+        if (w <= 0 || h <= 0) {
+            null
+        } else {
+            val px = IntArray(w * h)
+            raw.getPixels(px, 0, w, 0, 0, w, h)
+            for (i in px.indices) {
+                val argb = px[i]
+                val a = (argb ushr 24) and 0xFF
+                val r = (argb ushr 16) and 0xFF
+                val g = (argb ushr 8) and 0xFF
+                val b = argb and 0xFF
+                val luma = ((0.2126 * r + 0.7152 * g + 0.0722 * b) * (a / 255.0)).roundToInt().coerceIn(0, 255)
+                px[i] = luma shl 24
+            }
+            Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+        }
     }
-    return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+    synchronized(nvMaskBitmapCache) { nvMaskBitmapCache[key] = result }
+    return result
 }
 
 private fun nvBuildMaskShader(mask: MaskImage, w: Float, h: Float): Shader? {
@@ -151,34 +174,54 @@ private fun nvBuildMaskShader(mask: MaskImage, w: Float, h: Float): Shader? {
     }
 }
 
-/** Applies `Visual::mix_blend_mode` (isolated `saveLayer` blend) around a node and its subtree. */
-internal fun Modifier.nvMixBlendMode(mode: Int): Modifier {
-    if (mode == NvTables.Values.BlendMode.NORMAL || !MaskImage.isValidBlendMode(mode)) return this
-    val paint = Paint().apply { blendMode = nvComposeBlendMode(mode) }
-    return drawWithContent {
-        val bounds = Rect(Offset.Zero, size)
-        drawContext.canvas.saveLayer(bounds, paint)
+private class NvMixBlendModeNode(var mode: Int) : Modifier.Node(), DrawModifierNode {
+    private val paint = Paint().apply { blendMode = nvComposeBlendMode(mode) }
+
+    fun updateMode(next: Int) {
+        if (mode != next) {
+            mode = next
+            paint.blendMode = nvComposeBlendMode(next)
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        val nc = drawContext.canvas.nativeCanvas
+        val save = nc.saveLayer(null, paint.asFrameworkPaint())
         try {
             drawContent()
         } finally {
-            drawContext.canvas.restore()
+            nc.restoreToCount(save)
         }
     }
 }
 
-/** Applies `Visual::mask_image` (`Linear | Radial | Conic | Image`, `Alpha | Luminance`) via `BlendMode.DstIn`. */
-internal fun Modifier.nvMaskImage(mask: MaskImage?): Modifier {
-    if (mask == null) return this
-    val paint = Paint().apply { blendMode = BlendMode.DstIn }
-    var cachedW = -1f
-    var cachedH = -1f
-    var cachedShader: Shader? = null
-    return graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+private data class NvMixBlendModeElement(val mode: Int) : ModifierNodeElement<NvMixBlendModeNode>() {
+    override fun create(): NvMixBlendModeNode = NvMixBlendModeNode(mode)
+    override fun update(node: NvMixBlendModeNode) { node.updateMode(mode) }
+    override fun InspectorInfo.inspectableProperties() { name = "nvMixBlendMode"; properties["mode"] = mode }
+}
+
+private class NvMaskImageNode(var mask: MaskImage) : Modifier.Node(), DrawModifierNode {
+    private val paint = Paint().apply { blendMode = BlendMode.DstIn }
+    private var cachedMask: MaskImage? = null
+    private var cachedW = -1f
+    private var cachedH = -1f
+    private var cachedShader: Shader? = null
+
+    fun updateMask(next: MaskImage) {
+        if (mask != next) {
+            mask = next
+            cachedMask = null
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
         drawContent()
         val w = size.width
         val h = size.height
         if (w > 0f && h > 0f) {
-            if (w != cachedW || h != cachedH) {
+            if (cachedMask != mask || w != cachedW || h != cachedH) {
+                cachedMask = mask
                 cachedW = w
                 cachedH = h
                 cachedShader = nvBuildMaskShader(mask, w, h)
@@ -191,4 +234,22 @@ internal fun Modifier.nvMaskImage(mask: MaskImage?): Modifier {
             }
         }
     }
+}
+
+private data class NvMaskImageElement(val mask: MaskImage) : ModifierNodeElement<NvMaskImageNode>() {
+    override fun create(): NvMaskImageNode = NvMaskImageNode(mask)
+    override fun update(node: NvMaskImageNode) { node.updateMask(mask) }
+    override fun InspectorInfo.inspectableProperties() { name = "nvMaskImage" }
+}
+
+/** Applies `Visual::mix_blend_mode` (isolated unbounded `saveLayer` blend) around a node and its subtree. */
+internal fun Modifier.nvMixBlendMode(mode: Int): Modifier {
+    if (mode == NvTables.Values.BlendMode.NORMAL || !MaskImage.isValidBlendMode(mode)) return this
+    return this.then(NvMixBlendModeElement(mode))
+}
+
+/** Applies `Visual::mask_image` (`Linear | Radial | Conic | Image`, `Alpha | Luminance`) via `BlendMode.DstIn`. */
+internal fun Modifier.nvMaskImage(mask: MaskImage?): Modifier {
+    if (mask == null) return this
+    return this.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.then(NvMaskImageElement(mask))
 }

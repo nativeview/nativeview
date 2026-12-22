@@ -13,6 +13,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
+#include <string>
 #include <vector>
 
 @interface NvLayerMaskState : NSObject {
@@ -85,7 +87,15 @@ CGColorRef nv_mask_stop_cgcolor(uint32_t rgba, bool luminance) {
   return color_from_rgba(packed).CGColor;
 }
 
-CGImageRef nv_create_mask_cgimage(std::string_view uri, bool luminance) {
+struct MaskCGImageCacheEntry {
+  std::string uri;
+  bool luminance = false;
+  CGImageRef image = nullptr;  // retained (nullptr caches negative lookups)
+};
+
+constexpr size_t kMaxMaskCGImageCache = 32u;
+
+CGImageRef nv_decode_mask_cgimage_uncached(std::string_view uri, bool luminance) {
   CGImageSourceRef src = nullptr;
   if (uri.size() > 5u && uri.substr(0u, 5u) == "data:") {
     const size_t comma = uri.find(',');
@@ -129,6 +139,34 @@ CGImageRef nv_create_mask_cgimage(std::string_view uri, bool luminance) {
   CGImageRef out = CGBitmapContextCreateImage(ctx);
   CGContextRelease(ctx);
   return out;
+}
+
+CGImageRef nv_create_mask_cgimage(std::string_view uri, bool luminance) {
+  static std::mutex mu;
+  static std::vector<MaskCGImageCacheEntry> lru;
+  {
+    std::lock_guard<std::mutex> lock(mu);
+    for (size_t i = 0u; i < lru.size(); ++i) {
+      if (lru[i].luminance == luminance && lru[i].uri == uri) {
+        if (i != 0u) std::rotate(lru.begin(), lru.begin() + static_cast<ptrdiff_t>(i), lru.begin() + static_cast<ptrdiff_t>(i + 1u));
+        return lru[0].image != nullptr ? CGImageRetain(lru[0].image) : nullptr;
+      }
+    }
+  }
+  CGImageRef decoded = nv_decode_mask_cgimage_uncached(uri, luminance);
+  std::lock_guard<std::mutex> lock(mu);
+  for (size_t i = 0u; i < lru.size(); ++i) {
+    if (lru[i].luminance == luminance && lru[i].uri == uri) {
+      if (decoded != nullptr) CGImageRelease(decoded);
+      return lru[i].image != nullptr ? CGImageRetain(lru[i].image) : nullptr;
+    }
+  }
+  if (lru.size() >= kMaxMaskCGImageCache) {
+    if (lru.back().image != nullptr) CGImageRelease(lru.back().image);
+    lru.pop_back();
+  }
+  lru.insert(lru.begin(), MaskCGImageCacheEntry{std::string(uri), luminance, decoded != nullptr ? CGImageRetain(decoded) : nullptr});
+  return decoded;
 }
 
 CALayer *nv_build_mask_image_layer(const nv::host::MaskImageView &m, CGSize box, BOOL parentFlipped) {

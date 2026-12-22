@@ -445,19 +445,25 @@ internal fun NvNodeContent(
 
 internal fun argb(rgba: Int): Color = Color(Rgba.toArgb(rgba))
 
-/** Opacity / `visibility: hidden`, `filter`, `mix-blend-mode`, and `mask-image` as one composed layer. */
+/** Opacity / `visibility: hidden`, `mix-blend-mode`, `mask-image`, and `filter` in CSS effect order:
+ *  `mix-blend-mode` (outermost) -> `opacity` -> `mask-image` -> `filter` (innermost). */
 private fun Modifier.nvLayer(box: NvBox): Modifier {
     val alpha = if (box.visible) box.opacity else 0f
     val filter = box.filter?.takeIf { !it.isEmpty && android.os.Build.VERSION.SDK_INT >= 31 }
     var m = this
     if (box.mixBlendMode != NvTables.Values.BlendMode.NORMAL) m = m.nvMixBlendMode(box.mixBlendMode)
-    if (alpha < 1f || filter != null) {
+    if (box.maskImage != null) {
+        if (alpha < 1f) m = m.graphicsLayer { this.alpha = alpha }
+        m = m.nvMaskImage(box.maskImage)
+        if (filter != null) {
+            m = m.graphicsLayer { renderEffect = NvFilterEffects.renderEffect(filter, density)?.asComposeRenderEffect() }
+        }
+    } else if (alpha < 1f || filter != null) {
         m = m.graphicsLayer {
             this.alpha = alpha
             if (filter != null) renderEffect = NvFilterEffects.renderEffect(filter, density)?.asComposeRenderEffect()
         }
     }
-    if (box.maskImage != null) m = m.nvMaskImage(box.maskImage)
     return m
 }
 

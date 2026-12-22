@@ -11,6 +11,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable;
 import 'package:flutter/rendering.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
@@ -145,8 +146,9 @@ ui.Shader? nvBuildMaskShader(
   }
 }
 
-/// Wraps [paintContent] with `opacity`, `mix-blend-mode`, `transform`, `clip-path`, `filter`,
-/// and `mask-image` on a raw [Canvas], reusing [blendPaint], [maskSavePaint], and [maskPaint].
+/// Wraps [paintContent] with `opacity`, `mix-blend-mode`, `transform`, `clip-path`, `mask-image`,
+/// and `filter` on a raw [Canvas] in CSS effect order (`opacity`/`blend` -> `transform` -> `clip`
+/// -> `mask` -> `filter` -> content), reusing [blendPaint], [maskSavePaint], and [maskPaint].
 void nvPaintCanvasEffects(
   Canvas canvas,
   Rect rect, {
@@ -173,13 +175,22 @@ void nvPaintCanvasEffects(
   }
   if (pushMatrix != null) { canvas..save()..transform(pushMatrix); saves++; }
   if (clipShapePath != null) { canvas..save()..clipPath(clipShapePath); saves++; }
-  if (filter != null) { canvas.saveLayer(null, Paint()..imageFilter = filter); saves++; }
   final maskShader = maskImage == null ? null : nvBuildMaskShader(maskImage, rect, localCoords: false, imageCache: imageCache);
   if (maskShader != null) {
     canvas.saveLayer(rect, maskSavePaint..color = const Color(0xFFFFFFFF));
-    paintContent();
+    if (filter != null) {
+      canvas.saveLayer(null, Paint()..imageFilter = filter);
+      paintContent();
+      canvas.restore();
+    } else {
+      paintContent();
+    }
     canvas.drawRect(rect, maskPaint..shader = maskShader);
     maskPaint.shader = null;
+    canvas.restore();
+  } else if (filter != null) {
+    canvas.saveLayer(null, Paint()..imageFilter = filter);
+    paintContent();
     canvas.restore();
   } else {
     paintContent();
@@ -187,10 +198,19 @@ void nvPaintCanvasEffects(
   for (; saves > 0; saves--) { canvas.restore(); }
 }
 
+final class _MaskImageNotifier extends ChangeNotifier {
+  void notify() => notifyListeners();
+}
+
 /// Bounded asynchronous image cache for `MaskImageKind.image` (`data:` / `file://`) masks.
+/// Notifies [repaint] listeners whenever an async decode finishes so static scenes redraw.
 final class NvMaskImageCache {
   final Map<(String, bool), ui.Image> _ready = <(String, bool), ui.Image>{};
   final Set<(String, bool)> _inflight = <(String, bool)>{};
+  final _MaskImageNotifier _repaint = _MaskImageNotifier();
+  bool _disposed = false;
+
+  Listenable get repaint => _repaint;
 
   ui.Image? lookupOrLoad(String uri, {required bool luminance}) {
     final key = (uri, luminance);
@@ -200,11 +220,17 @@ final class NvMaskImageCache {
     _decodeAsync(uri, luminance).then((img) {
       _inflight.remove(key);
       if (img != null) {
+        if (_disposed) {
+          img.dispose();
+          return;
+        }
         if (_ready.length >= 64) {
           final first = _ready.keys.first;
           _ready.remove(first)?.dispose();
         }
         _ready[key] = img;
+        // Notify attached RenderObject / listeners so static frames repaint with the decoded mask.
+        _repaint.notify();
       }
     });
     return null;
@@ -253,5 +279,11 @@ final class NvMaskImageCache {
     }
     _ready.clear();
     _inflight.clear();
+  }
+
+  void dispose() {
+    _disposed = true;
+    clear();
+    _repaint.dispose();
   }
 }

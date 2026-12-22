@@ -83,12 +83,48 @@ public enum NvBlendMask {
         return Color(.sRGB, red: 0, green: 0, blue: 0, opacity: lumaAlpha)
     }
 
-    /// Applies `mask` onto an isolated `GraphicsContext` layer via `destinationIn`.
+    /// Bounded thread-safe LRU cache of decoded `(uri, luminance) -> CGImage?` mask bitmaps.
+    private final class ImageLruCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [(key: String, luminance: Bool, image: CGImage?)] = []
+        private let maxEntries = 32
+
+        func getOrLoad(uri: String, luminance: Bool, decode: () -> CGImage?) -> CGImage? {
+            lock.lock()
+            if let idx = entries.firstIndex(where: { $0.luminance == luminance && $0.key == uri }) {
+                let hit = entries.remove(at: idx)
+                entries.insert(hit, at: 0)
+                lock.unlock()
+                return hit.image
+            }
+            lock.unlock()
+            let decoded = decode()
+            lock.lock()
+            if let idx = entries.firstIndex(where: { $0.luminance == luminance && $0.key == uri }) {
+                let hit = entries[idx].image
+                lock.unlock()
+                return hit
+            }
+            if entries.count >= maxEntries { entries.removeLast() }
+            entries.insert((uri, luminance, decoded), at: 0)
+            lock.unlock()
+            return decoded
+        }
+    }
+
+    private static let imageCache = ImageLruCache()
+
+    /// Applies `mask` onto an isolated `GraphicsContext` layer via `destinationIn`, enforcing CSS
+    /// `mask-clip: border-box` by clearing any overflowing descendants or filter outsets outside `rect`.
     static func drawMask(_ mask: NvMaskImage, in rect: CGRect, into layer: inout GraphicsContext) {
         guard rect.width > 0, rect.height > 0,
               rect.origin.x.isFinite, rect.origin.y.isFinite,
               rect.width.isFinite, rect.height.isFinite
         else { return }
+        var outside = Path(CGRect(x: rect.minX - 1e5, y: rect.minY - 1e5, width: rect.width + 2e5, height: rect.height + 2e5))
+        outside.addRect(rect)
+        layer.blendMode = .clear
+        layer.fill(outside, with: .color(.black), style: FillStyle(eoFill: true))
         layer.blendMode = .destinationIn
         let lum = mask.isLuminance
         switch mask.kind {
@@ -167,21 +203,24 @@ public enum NvBlendMask {
         }
     }
 
-    /// Decodes a local `file://` or inline `data:...;base64,...` mask image, optionally converting
-    /// pixels to Rec.709 premultiplied `luminance * alpha` in the alpha channel.
+    /// Decodes a local `file://` or inline `data:...;base64,...` mask image (bounded 32-entry LRU
+    /// cache keyed by `(uri, luminance)`), optionally converting pixels to Rec.709 premultiplied
+    /// `luminance * alpha` in the alpha channel.
     private static func loadMaskCGImage(uri: String, luminance: Bool) -> CGImage? {
-        var source: CGImageSource?
-        if uri.hasPrefix("data:"), let comma = uri.firstIndex(of: ",") {
-            let header = uri[..<comma]
-            let payload = String(uri[uri.index(after: comma)...])
-            if header.lowercased().contains(";base64"), let data = Data(base64Encoded: payload, options: .ignoreUnknownCharacters) {
-                source = CGImageSourceCreateWithData(data as CFData, nil)
+        imageCache.getOrLoad(uri: uri, luminance: luminance) {
+            var source: CGImageSource?
+            if uri.hasPrefix("data:"), let comma = uri.firstIndex(of: ",") {
+                let header = uri[..<comma]
+                let payload = String(uri[uri.index(after: comma)...])
+                if header.lowercased().contains(";base64"), let data = Data(base64Encoded: payload, options: .ignoreUnknownCharacters) {
+                    source = CGImageSourceCreateWithData(data as CFData, nil)
+                }
+            } else if let url = URL(string: uri), url.isFileURL {
+                source = CGImageSourceCreateWithURL(url as CFURL, nil)
             }
-        } else if let url = URL(string: uri), url.isFileURL {
-            source = CGImageSourceCreateWithURL(url as CFURL, nil)
+            guard let src = source, let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+            return luminance ? convertToLuminanceAlpha(img) : img
         }
-        guard let src = source, let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
-        return luminance ? convertToLuminanceAlpha(img) : img
     }
 
     private static func convertToLuminanceAlpha(_ img: CGImage) -> CGImage? {

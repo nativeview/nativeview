@@ -5,6 +5,7 @@
 // 3. `border_shape` (rounded top corners) + per-side borders clips cleanly to the shape (Important #7).
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
+#import <nv/apple/component_view_base.h>
 #import <nv/apple/offscreen_capture.h>
 #import <nv/apple/support.h>
 
@@ -190,6 +191,33 @@ void test_dotted_border_gaps_and_border_shape_per_side() {
   }
 }
 
+void test_blend_mode_recycle_and_superview_ci_filters() {
+  NSView *parent1 = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+  parent1.wantsLayer = YES;
+  NvAppleContainerView *child = [[NvAppleContainerView alloc] initWithFrame:NSMakeRect(0, 0, 50, 50)];
+  child.wantsLayer = YES;
+
+  // Apply blend mode BEFORE attach, then attach: superview MUST receive layerUsesCoreImageFilters = YES.
+  nv::apple::apply_layer_blend_mode(child.layer, NV_BLEND_MODE_MULTIPLY);
+  check(child.layer.compositingFilter != nil, "initial multiply compositingFilter set");
+  [parent1 addSubview:child];
+  nv::apple::sync_sublayer_transform_on_attach(child);
+  check(parent1.layerUsesCoreImageFilters, "superview.layerUsesCoreImageFilters enabled on attach");
+
+  // Recycle view: must reset associated NvAppliedFilters::blendMode + layer.compositingFilter + masks.
+  [child removeFromSuperview];
+  check(nv::apple::prepare_view_for_recycle(nv::apple::NodeKind::Container, child), "view recycled cleanly");
+  check(child.layer.compositingFilter == nil, "compositingFilter cleared on recycle");
+
+  // Re-apply identical blend mode after recycle: must NOT be skipped by stale NvAppliedFilters::blendMode.
+  NSView *parent2 = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+  parent2.wantsLayer = YES;
+  [parent2 addSubview:child];
+  nv::apple::apply_layer_blend_mode(child.layer, NV_BLEND_MODE_MULTIPLY);
+  check(child.layer.compositingFilter != nil, "identical blend_mode re-applied after recycle");
+  check(parent2.layerUsesCoreImageFilters, "new superview.layerUsesCoreImageFilters enabled");
+}
+
 }  // namespace
 
 int main() {
@@ -199,6 +227,7 @@ int main() {
     test_per_side_orientation(false);
     test_standalone_unflipped_layer_cgcontext();
     test_dotted_border_gaps_and_border_shape_per_side();
+    test_blend_mode_recycle_and_superview_ci_filters();
   }
   if (g_failures == 0) {
     std::printf("nv_apple_borders_pixel_test: all checks passed\n");

@@ -30,6 +30,8 @@ final class NvViewFilters {
         int lastRes;
         FilterStages applied = FilterStages.NONE;
         float density;
+        /** Composed API < 31 color-matrix filter applied by {@link NvViewBlendMask#syncLayerPaint}. */
+        ColorMatrixColorFilter colorFilter;
         /** The `Visual::backdrop_filter` resource last read (box views only). */
         State backdrop;
     }
@@ -72,16 +74,11 @@ final class NvViewFilters {
         st.applied = next;
         st.density = density;
         if (Build.VERSION.SDK_INT >= 31) {
+            st.colorFilter = null;
             view.setRenderEffect(next.isEmpty() ? null : NvFilterEffects.renderEffect(next, density));
         } else {
             final float[] m = NvFilterEffects.composedMatrix(next);
-            if (m == null) {
-                if (view.getLayerType() == View.LAYER_TYPE_HARDWARE) view.setLayerType(View.LAYER_TYPE_NONE, null);
-            } else {
-                final Paint p = new Paint();
-                p.setColorFilter(new ColorMatrixColorFilter(m));
-                view.setLayerType(View.LAYER_TYPE_HARDWARE, p);
-            }
+            st.colorFilter = m == null ? null : new ColorMatrixColorFilter(m);
         }
     }
 }

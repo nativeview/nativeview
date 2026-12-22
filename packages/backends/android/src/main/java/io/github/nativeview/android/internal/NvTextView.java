@@ -42,10 +42,12 @@ import io.github.nativeview.host.generated.NvTables;
  * {@code StaticLayout.Builder} work on first measure/draw) and dirty-gates style setters so
  * unchanged truncated or selectable text avoids redundant relayouts on attach/update.
  */
-public final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarget, NvBoxViews.ClipShapeTarget {
+public final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarget, NvBoxViews.ClipShapeTarget, NvBoxViews.MaskImageTarget {
     private CharSequence accessibilityText;
     private final java.util.function.Consumer<Canvas> superDraw = super::draw;
     private final NvBoxViews.ClipShapeHelper clipHelper = new NvBoxViews.ClipShapeHelper();
+    private final java.util.function.Consumer<Canvas> drawClipped = c -> clipHelper.draw(this, c, 0f, 0f, superDraw);
+    private final NvViewBlendMask.MaskHelper maskHelper = new NvViewBlendMask.MaskHelper();
     private boolean pointerEventsNone;
     private StaticLayout handedOffLayout;
     private int handedOffEpoch = -1;
@@ -92,10 +94,11 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
     @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
     @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
     @Override public void setClipShape(byte[] shapeBytes, float density) { clipHelper.set(this, shapeBytes, density); }
+    @Override public void setMaskImage(io.github.nativeview.host.MaskImage mask) { maskHelper.set(this, mask); }
     @Override public boolean dispatchTouchEvent(MotionEvent ev) {
         return !pointerEventsNone && clipHelper.containsTouch(this, ev) && super.dispatchTouchEvent(ev);
     }
-    @Override public void draw(Canvas canvas) { clipHelper.draw(this, canvas, 0f, 0f, superDraw); }
+    @Override public void draw(Canvas canvas) { maskHelper.draw(this, canvas, 0f, 0f, drawClipped); }
 
     /** {@code true} when a font settings or font-family resource of the plain text style republished. */
     boolean hasDirtyStyleSettings(SceneReader s) {

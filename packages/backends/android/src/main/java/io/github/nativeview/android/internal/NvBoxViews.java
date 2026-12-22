@@ -54,6 +54,7 @@ public final class NvBoxViews {
     public interface ClipShapeTarget { void setClipShape(byte[] shapeBytes, float density); }
     /** {@code insetPx}: border width that insets the inner (padding-box) child clip. */
     public interface BorderShapeTarget { void setBorderShape(byte[] shapeBytes, float density, float insetPx); }
+    public interface MaskImageTarget { void setMaskImage(io.github.nativeview.host.MaskImage mask); }
     public interface BorderStrokeTarget {
         void setBoxBorder(int borderArgb, float borderWidthPx, float borderRadiusPx, boolean continuous);
         default void setBoxBorderShape(byte[] shapeBytes, float density) {}
@@ -213,7 +214,7 @@ public final class NvBoxViews {
         if (st.hasRipple && st.ripple != null && view.getForeground() == st.ripple) view.setForeground(null);
         st.hasRipple = false;
         if (view instanceof BoxFrameLayout && st.outline == null
-                && st.clipPathBytes == null
+                && st.clipPathBytes == null && st.blendMask.mask == null
                 && view.getBackground() == null && view.getForeground() == null) {
             view.setWillNotDraw(true);
         }
@@ -243,12 +244,12 @@ public final class NvBoxViews {
         }
     }
 
-    public static class BoxFrameLayout extends FrameLayout implements PointerEventsTarget, ClipShapeTarget, BorderShapeTarget {
+    public static class BoxFrameLayout extends FrameLayout implements PointerEventsTarget, ClipShapeTarget, BorderShapeTarget, MaskImageTarget {
         private final Consumer<Canvas> superDraw = super::draw;
         private final Consumer<Canvas> superDispatch = super::dispatchDraw;
-        private io.github.nativeview.host.MaskImage maskImage;
-        private Paint maskImagePaint;
         private final ClipShapeHelper clipHelper = new ClipShapeHelper();
+        private final Consumer<Canvas> drawClipped = c -> clipHelper.draw(this, c, 0f, 0f, superDraw);
+        private final NvViewBlendMask.MaskHelper maskHelper = new NvViewBlendMask.MaskHelper();
         final NvViewBackdrop.State backdrop = new NvViewBackdrop.State();
         private Path clipPath;
         private RectF clipRect;
@@ -416,22 +417,13 @@ public final class NvBoxViews {
             try { return child.dispatchTouchEvent(ev); } finally { ev.offsetLocation(-ox, -oy); }
         }
 
-        public void setMaskImage(io.github.nativeview.host.MaskImage mask) {
-            if (this.maskImage == mask) return;
-            this.maskImage = mask;
-            if (mask != null) setWillNotDraw(false);
-            invalidate();
-        }
+        @Override
+        public void setMaskImage(io.github.nativeview.host.MaskImage mask) { maskHelper.set(this, mask); }
 
         @Override
         public void draw(Canvas c) {
             NvViewBackdrop.draw(this, backdrop, c);
-            if (maskImage != null) {
-                if (maskImagePaint == null) maskImagePaint = NvViewBlendMask.newDstInPaint();
-                NvViewBlendMask.drawWithMask(this, maskImage, maskImagePaint, c, canvas -> clipHelper.draw(this, canvas, 0f, 0f, superDraw));
-            } else {
-                clipHelper.draw(this, c, 0f, 0f, superDraw);
-            }
+            maskHelper.draw(this, c, 0f, 0f, drawClipped);
         }
 
         @Override
