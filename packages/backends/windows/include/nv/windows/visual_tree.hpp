@@ -10,6 +10,7 @@
 #include <nv/host/box_shape.hpp>
 #include <nv/host/core_resources.hpp>
 #include <nv/host/filter_stages.hpp>
+#include <nv/host/mask_image.hpp>
 #include <nv/host/retained_tree.hpp>
 #include <nv/host/runtime_session.hpp>
 #include <nv/host/scene_nodes.hpp>
@@ -139,6 +140,7 @@ struct WinNodeVisual {
   std::vector<host::BoxShadow> shadows;
   std::vector<uint8_t> clip_path_bytes;  // `Visual::clip_path` (`nv.res.box_shape`)
   std::vector<uint8_t> border_shape_bytes;
+  std::vector<uint8_t> mask_image_bytes;  // `Visual::mask_image` (`nv.res.mask_image`)
   std::vector<host::FilterStage> filter;           // `Visual::filter` lowered stages (empty: none)
   std::vector<host::FilterStage> backdrop_filter;  // `Visual::backdrop_filter` lowered stages
   float filter_outset = 0.0f;  // how far `filter` moves the node's and its subtree's paint
@@ -152,6 +154,7 @@ struct WinNodeVisual {
   uint32_t border_shape_res = 0u;
   uint32_t filter_res = 0u;
   uint32_t backdrop_filter_res = 0u;
+  uint32_t mask_image_res = 0u;
   uint32_t background_fill_res = 0u;
   uint32_t font_variations_res = 0u;
   uint32_t font_features_res = 0u;
@@ -203,6 +206,7 @@ struct WinNodeVisual {
   }
   [[nodiscard]] bool has_clip_path() const noexcept { return host::box_shape_active(clip_path_bytes); }
   [[nodiscard]] bool has_border_shape() const noexcept { return host::box_shape_active(border_shape_bytes); }
+  [[nodiscard]] bool has_mask_image() const noexcept { return !mask_image_bytes.empty(); }
 };
 
 /// Where (and how) a node paints: absolute scroll-shifted rect, inherited clip, visibility,

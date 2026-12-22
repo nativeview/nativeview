@@ -1,0 +1,254 @@
+package io.github.nativeview.android.internal;
+
+import android.annotation.TargetApi;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.BitmapShader;
+import android.graphics.BlendMode;
+import android.graphics.Canvas;
+import android.graphics.LinearGradient;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
+import android.graphics.RadialGradient;
+import android.graphics.Shader;
+import android.graphics.SweepGradient;
+import android.os.Build;
+import android.util.Base64;
+import android.view.View;
+
+import java.nio.ByteBuffer;
+import java.util.function.Consumer;
+
+import io.github.nativeview.host.FrameHost;
+import io.github.nativeview.host.MaskImage;
+import io.github.nativeview.host.SceneReader;
+import io.github.nativeview.host.TableReader;
+import io.github.nativeview.host.generated.NvRuntimeAbi;
+import io.github.nativeview.host.generated.NvTables;
+
+/**
+ * {@code Visual::mix_blend_mode} and {@code Visual::mask_image} ({@link MaskImage}) on Android
+ * Views: hardware-layer isolated blend compositing across all 17 CSS modes (API 29+ {@link
+ * BlendMode}, {@link PorterDuff.Mode} fallback below 29) and {@code DST_IN} linear / elliptical
+ * radial / conic / image masking with exact Rec.709 premultiplied luminance-to-alpha conversion.
+ */
+final class NvViewBlendMask {
+    private NvViewBlendMask() {}
+
+    /** Per-view blend/mask state reused across frames. */
+    static final class State {
+        int blendMode = NvTables.Values.BlendMode.NORMAL;
+        int lastMaskRes;
+        MaskImage mask;
+        Paint blendPaint;
+    }
+
+    static boolean isDirty(SceneReader s, State st) {
+        return st.lastMaskRes != 0 && s.isResourceDirty(st.lastMaskRes);
+    }
+
+    @TargetApi(29)
+    static BlendMode toAndroidBlendMode(int mode) {
+        switch (mode) {
+            case NvTables.Values.BlendMode.MULTIPLY: return BlendMode.MULTIPLY;
+            case NvTables.Values.BlendMode.SCREEN: return BlendMode.SCREEN;
+            case NvTables.Values.BlendMode.OVERLAY: return BlendMode.OVERLAY;
+            case NvTables.Values.BlendMode.DARKEN: return BlendMode.DARKEN;
+            case NvTables.Values.BlendMode.LIGHTEN: return BlendMode.LIGHTEN;
+            case NvTables.Values.BlendMode.COLOR_DODGE: return BlendMode.COLOR_DODGE;
+            case NvTables.Values.BlendMode.COLOR_BURN: return BlendMode.COLOR_BURN;
+            case NvTables.Values.BlendMode.HARD_LIGHT: return BlendMode.HARD_LIGHT;
+            case NvTables.Values.BlendMode.SOFT_LIGHT: return BlendMode.SOFT_LIGHT;
+            case NvTables.Values.BlendMode.DIFFERENCE: return BlendMode.DIFFERENCE;
+            case NvTables.Values.BlendMode.EXCLUSION: return BlendMode.EXCLUSION;
+            case NvTables.Values.BlendMode.HUE: return BlendMode.HUE;
+            case NvTables.Values.BlendMode.SATURATION: return BlendMode.SATURATION;
+            case NvTables.Values.BlendMode.COLOR: return BlendMode.COLOR;
+            case NvTables.Values.BlendMode.LUMINOSITY: return BlendMode.LUMINOSITY;
+            case NvTables.Values.BlendMode.PLUS_LIGHTER: return BlendMode.PLUS;
+            default: return BlendMode.SRC_OVER;
+        }
+    }
+
+    static PorterDuff.Mode toPorterDuffFallback(int mode) {
+        switch (mode) {
+            case NvTables.Values.BlendMode.MULTIPLY: return PorterDuff.Mode.MULTIPLY;
+            case NvTables.Values.BlendMode.SCREEN: return PorterDuff.Mode.SCREEN;
+            case NvTables.Values.BlendMode.OVERLAY: return PorterDuff.Mode.OVERLAY;
+            case NvTables.Values.BlendMode.DARKEN: return PorterDuff.Mode.DARKEN;
+            case NvTables.Values.BlendMode.LIGHTEN: return PorterDuff.Mode.LIGHTEN;
+            case NvTables.Values.BlendMode.PLUS_LIGHTER: return PorterDuff.Mode.ADD;
+            default: return null;
+        }
+    }
+
+    static void apply(
+            View view, State st, NvViewFilters.State filters, TableReader v, int row, SceneReader s, FrameHost surface) {
+        final int rawMode = v.u32(row, NvTables.Visual.MIX_BLEND_MODE);
+        final int mode = MaskImage.isValidBlendMode(rawMode) ? rawMode : NvTables.Values.BlendMode.NORMAL;
+        if (mode != st.blendMode) {
+            st.blendMode = mode;
+            if (mode == NvTables.Values.BlendMode.NORMAL) {
+                if (Build.VERSION.SDK_INT >= 31 || filters.applied.isEmpty()) {
+                    if (view.getLayerType() == View.LAYER_TYPE_HARDWARE) view.setLayerType(View.LAYER_TYPE_NONE, null);
+                }
+            } else {
+                if (st.blendPaint == null) st.blendPaint = new Paint();
+                if (Build.VERSION.SDK_INT >= 29) {
+                    st.blendPaint.setBlendMode(toAndroidBlendMode(mode));
+                    view.setLayerType(View.LAYER_TYPE_HARDWARE, st.blendPaint);
+                } else {
+                    final PorterDuff.Mode pd = toPorterDuffFallback(mode);
+                    if (pd != null) {
+                        st.blendPaint.setXfermode(new PorterDuffXfermode(pd));
+                        view.setLayerType(View.LAYER_TYPE_HARDWARE, st.blendPaint);
+                    }
+                }
+            }
+        }
+        final int maskRes = v.u32(row, NvTables.Visual.MASK_IMAGE);
+        MaskImage nextMask = st.mask;
+        if (maskRes == 0) {
+            nextMask = null;
+        } else if (surface != null && (maskRes != st.lastMaskRes || s.isResourceDirty(maskRes))) {
+            final ByteBuffer bytes = surface.resource(maskRes);
+            nextMask = bytes != null && MaskImage.KIND.equals(surface.resourceKind()) ? MaskImage.decode(bytes) : null;
+        }
+        st.lastMaskRes = maskRes;
+        if (nextMask != st.mask) {
+            st.mask = nextMask;
+            if (view instanceof NvBoxViews.BoxFrameLayout) {
+                ((NvBoxViews.BoxFrameLayout) view).setMaskImage(nextMask);
+            }
+        }
+    }
+
+    /** Exact CSS Masking L1 mask stop color: alpha channel for alpha mode, Rec.709 {@code luma * a} for luminance. */
+    static int maskStopArgb(int rgba, boolean luminance) {
+        final int a = (rgba >>> 24) & 0xFF;
+        if (!luminance) return a << 24;
+        final int r = rgba & 0xFF;
+        final int g = (rgba >>> 8) & 0xFF;
+        final int b = (rgba >>> 16) & 0xFF;
+        final int luma = Math.max(0, Math.min(255, (int) Math.round((0.2126 * r + 0.7152 * g + 0.0722 * b) * (a / 255.0))));
+        return luma << 24;
+    }
+
+    static Shader buildMaskShader(MaskImage mask, float w, float h) {
+        if (mask == null || !(w > 0f) || !(h > 0f)) return null;
+        final boolean lum = mask.isLuminance();
+        if (mask.tag == NvRuntimeAbi.MASK_IMAGE_TAG_IMAGE) {
+            final Bitmap bmp = decodeMaskBitmap(mask.uri, lum);
+            if (bmp == null || bmp.getWidth() <= 0 || bmp.getHeight() <= 0) return null;
+            final BitmapShader sh = new BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            final Matrix m = new Matrix();
+            m.setScale(w / bmp.getWidth(), h / bmp.getHeight());
+            sh.setLocalMatrix(m);
+            return sh;
+        }
+        final int n = mask.stopCount;
+        if (n < 2) return null;
+        final int[] colors = new int[n];
+        final float[] offsets = new float[n];
+        for (int i = 0; i < n; i++) {
+            colors[i] = maskStopArgb(mask.stopColor(i), lum);
+            offsets[i] = Math.max(0f, Math.min(1f, mask.stopOffset(i)));
+        }
+        if (mask.tag == NvRuntimeAbi.MASK_IMAGE_TAG_LINEAR) {
+            final double rad = Math.toRadians(mask.angleDeg);
+            final double dx = Math.sin(rad), dy = -Math.cos(rad);
+            final double half = 0.5 * (Math.abs(dx) * w + Math.abs(dy) * h);
+            final double cx = w * 0.5, cy = h * 0.5;
+            return new LinearGradient(
+                    (float) (cx - dx * half), (float) (cy - dy * half),
+                    (float) (cx + dx * half), (float) (cy + dy * half),
+                    colors, offsets, Shader.TileMode.CLAMP);
+        }
+        if (mask.tag == NvRuntimeAbi.MASK_IMAGE_TAG_RADIAL) {
+            final float cx = mask.cx * w, cy = mask.cy * h;
+            final float rx = mask.rx * w * 0.5f, ry = mask.ry * h * 0.5f;
+            if (rx <= 1e-6f || ry <= 1e-6f) {
+                final int last = colors[n - 1];
+                return new LinearGradient(0f, 0f, w, 0f, new int[]{last, last}, new float[]{0f, 1f}, Shader.TileMode.CLAMP);
+            }
+            final float r = Math.max(rx, ry);
+            final RadialGradient grad = new RadialGradient(cx, cy, r, colors, offsets, Shader.TileMode.CLAMP);
+            if (Math.abs(rx - ry) > 1e-4f && r > 0f) {
+                final Matrix m = new Matrix();
+                m.setScale(rx / r, ry / r, cx, cy);
+                grad.setLocalMatrix(m);
+            }
+            return grad;
+        }
+        if (mask.tag == NvRuntimeAbi.MASK_IMAGE_TAG_CONIC) {
+            final float cx = mask.cx * w, cy = mask.cy * h;
+            final SweepGradient grad = new SweepGradient(cx, cy, colors, offsets);
+            final Matrix m = new Matrix();
+            m.setRotate((float) Math.toDegrees(mask.startAngleRad) - 90f, cx, cy);
+            grad.setLocalMatrix(m);
+            return grad;
+        }
+        return null;
+    }
+
+    private static Bitmap decodeMaskBitmap(String uri, boolean luminance) {
+        if (uri == null || uri.isEmpty()) return null;
+        Bitmap raw = null;
+        if (uri.startsWith("data:")) {
+            final int comma = uri.indexOf(',');
+            if (comma > 0 && uri.substring(0, comma).toLowerCase(java.util.Locale.ROOT).contains(";base64")) {
+                try {
+                    final byte[] bytes = Base64.decode(uri.substring(comma + 1), Base64.DEFAULT);
+                    raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                } catch (IllegalArgumentException ignored) {
+                    return null;
+                }
+            }
+        } else if (uri.startsWith("file://")) {
+            raw = BitmapFactory.decodeFile(uri.substring(7));
+        }
+        if (raw == null || !luminance) return raw;
+        final int w = raw.getWidth(), h = raw.getHeight();
+        if (w <= 0 || h <= 0) return null;
+        final int[] px = new int[w * h];
+        raw.getPixels(px, 0, w, 0, 0, w, h);
+        for (int i = 0; i < px.length; i++) {
+            final int argb = px[i];
+            final int a = (argb >>> 24) & 0xFF;
+            final int r = (argb >>> 16) & 0xFF;
+            final int g = (argb >>> 8) & 0xFF;
+            final int b = argb & 0xFF;
+            final int luma = Math.max(0, Math.min(255, (int) Math.round((0.2126 * r + 0.7152 * g + 0.0722 * b) * (a / 255.0))));
+            px[i] = luma << 24;
+        }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
+    }
+
+    static Paint newDstInPaint() {
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
+        return p;
+    }
+
+    static void drawWithMask(View view, MaskImage mask, Paint maskPaint, Canvas c, Consumer<Canvas> drawBody) {
+        final float w = view.getWidth(), h = view.getHeight();
+        if (mask == null || !(w > 0f) || !(h > 0f)) {
+            drawBody.accept(c);
+            return;
+        }
+        final int save = c.saveLayer(0f, 0f, w, h, null);
+        try {
+            drawBody.accept(c);
+            final Shader sh = buildMaskShader(mask, w, h);
+            if (sh != null) {
+                maskPaint.setShader(sh);
+                c.drawRect(0f, 0f, w, h, maskPaint);
+                maskPaint.setShader(null);
+            }
+        } finally {
+            c.restoreToCount(save);
+        }
+    }
+}

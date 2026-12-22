@@ -287,6 +287,7 @@ bool prepare_view_for_recycle(NodeKind kind, NvPlatformView *_Nullable view) {
     if (layer.opacity != 1.0f) layer.opacity = 1.0f;
     if (layer.zPosition != 0.0) layer.zPosition = 0.0;
     if (layer.mask != nil) layer.mask = nil;
+    if (layer.compositingFilter != nil) layer.compositingFilter = nil;
     if (layer.shadowOpacity != 0.0f) layer.shadowOpacity = 0.0f;
     if (layer.shadowPath != nil) layer.shadowPath = nil;
   }
@@ -421,6 +422,11 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   const bool clipPathChanged = !clipResUnchanged &&
                                (!init || !std::ranges::equal(cached->clipPathBytes, style.clip_path_bytes));
   if (boxChanged || clipPathChanged) apply_clip_path_mask(layer, style.clip_path_bytes, box);
+  const bool maskResUnchanged = init && style.scene_epoch != 0u && cached->sceneEpoch == style.scene_epoch &&
+                                cached->maskImageRes == style.mask_image_res && !style.mask_image_dirty;
+  const bool maskImageChanged = !maskResUnchanged &&
+                                (!init || !std::ranges::equal(cached->maskImageBytes, style.mask_image_bytes));
+  if (boxChanged || maskImageChanged) apply_mask_image_mask(layer, style.mask_image_bytes, box);
   // Without a clip path the shaped background can sit outside the padding-box mask.
   const bool hasClipPath = !style.clip_path_bytes.empty();  // `Nodes.mm` keeps only active shapes
   if (boxChanged || shapeChanged || clipsChanged || borderChanged || clipPathChanged) {
@@ -449,9 +455,11 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
     if (clipsChanged || shapeChanged) layer.masksToBounds = style.clips_children;
   }
   if (clipPathChanged) cached->clipPathBytes.assign(style.clip_path_bytes.begin(), style.clip_path_bytes.end());
+  if (maskImageChanged) cached->maskImageBytes.assign(style.mask_image_bytes.begin(), style.mask_image_bytes.end());
   cached->sceneEpoch = style.scene_epoch;
   cached->clipPathRes = style.clip_path_res;
   cached->borderShapeRes = style.border_shape_res;
+  cached->maskImageRes = style.mask_image_res;
   cached->backgroundRgba = style.background_rgba;
   cached->backgroundWideColor = style.background_wide_color;
   if (gradientChanged) cached->backgroundGradient = style.background_gradient;
@@ -478,6 +486,7 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   const bool opacityChanged = layer.opacity != nextOpacity;
   if (opacityChanged) layer.opacity = nextOpacity;
   apply_layer_filters(layer, style, box);
+  apply_layer_blend_mode(layer, style.mix_blend_mode);
   const CGFloat nextZ = static_cast<CGFloat>(style.z_index);
   const bool zChanged = layer.zPosition != nextZ;
   if (zChanged) layer.zPosition = nextZ;

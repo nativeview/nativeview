@@ -43,6 +43,7 @@ struct Layer {
 struct Pushed {
   Layer group;       // opacity
   Layer clip_path;   // CSS clip-path
+  Layer mask_layer;  // fast-path Linear/Radial `Visual::mask_image` opacity brush
   Layer clip;        // rounded/continuous overflow clip
   D2DGeometryClipGuard shape_clip;  // BoxShape overflow clip (`inner_geom`)
   Layer fade_y;      // scroll vertical fading-edge opacity brush
@@ -51,9 +52,12 @@ struct Pushed {
   bool axis_clip = false;
   bool transformed = false;  // `enter` set the frame's `nv.transform`; `leave` restores `prev`
   bool skip = false;         // the walk halted (backdrop replay): nothing pushed, no descent
-  bool filtering = false;    // the subtree records for the node's `filter`
+  bool filtering = false;    // the subtree records for `filter`, `mix_blend_mode`, or complex `mask_image`
+  bool complex_mask = false; // recorded subtree needs `Conic`/`Image` mask composition
+  bool blending = false;     // recorded subtree composites via `Visual::mix_blend_mode`
   bool recording_3d = false; // the flattened 3D plane records for `CLSID_D2D13DTransform`
   D2D1::Matrix3x2F prev = D2D1::Matrix3x2F::Identity();
+  D2D1::Matrix3x2F world = D2D1::Matrix3x2F::Identity();
   // While `filtering`: what the painter drew to before.
   ID2D1RenderTarget* outer_rt = nullptr;
   ID2D1DeviceContext* outer_dc = nullptr;
@@ -131,7 +135,19 @@ class Painter {
     if (!n.backdrop_filter.empty() && own_visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(f.painted(r)))) {
       paint_backdrop(n, f, world, radius, continuous);
     }
-    if (!n.filter.empty()) begin_filter(p, world);
+    const auto mask_view = (n.has_mask_image() && !r.empty()) ? host::decode_mask_image(n.mask_image_bytes) : std::nullopt;
+    const bool has_complex_mask = mask_view.has_value() &&
+        (mask_view->tag == NV_MASK_IMAGE_TAG_CONIC || mask_view->tag == NV_MASK_IMAGE_TAG_IMAGE);
+    const bool has_blend = n.visual.mix_blend_mode != NV_BLEND_MODE_NORMAL && host::is_valid_blend_mode(n.visual.mix_blend_mode);
+    if (!n.filter.empty() || has_complex_mask || has_blend) {
+      p.world = world; p.complex_mask = has_complex_mask; p.blending = has_blend;
+      begin_filter(p, world);
+    }
+    if (mask_view.has_value() && !has_complex_mask) {
+      if (auto mb = d2d_internal::build_mask_opacity_brush(rt_, *mask_view, r)) {
+        p.mask_layer = push_layer(nullptr, 1.0f, &r, mb.Detach());
+      }
+    }
     if (own_visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(f.painted(r.inflate(n.shadow_reach))))) {
       cache_.paint_shadows(root_rt_, dc_, n, r, radius, false);
       paint_background(n, r, radius, continuous);
@@ -173,7 +189,8 @@ class Painter {
     p.shape_clip.reset();
     pop_layer(p.clip);
     if (!halted_ && !f.backface_culled) paint_after_children(n, f);
-    if (p.filtering) end_filter(n, p);
+    pop_layer(p.mask_layer);
+    if (p.filtering) end_filter(n, f, p);
     if (p.clip_path_empty) rt_->PopAxisAlignedClip();
     pop_layer(p.clip_path);
     pop_layer(p.group);
@@ -246,8 +263,8 @@ class Painter {
     ++depth_;
   }
 
-  /// Ends `begin_filter`: the recording drawn through the node's filter graph.
-  void end_filter(const WinNodeVisual& n, Pushed& p) {
+  /// Ends `begin_filter`: draws the recorded subtree through `filter`, complex `mask_image`, and `mix_blend_mode`.
+  void end_filter(const WinNodeVisual& n, const PaintFrame& f, Pushed& p) {
     --depth_;
     rt_ = p.outer_rt;
     dc_ = p.outer_dc;
@@ -255,9 +272,43 @@ class Painter {
     base_inv_ = p.outer_base;
     const Microsoft::WRL::ComPtr<ID2D1CommandList> list = cache_.end_recording(depth_);
     if (!list) return;
-    if (ID2D1Image* out = cache_.filter_output(dc_, n.id, false, n.filter, list.Get(), nullptr)) {
-      dc_->DrawImage(out, nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+    Microsoft::WRL::ComPtr<ID2D1Image> cur = list;
+    if (!n.filter.empty()) {
+      if (ID2D1Image* f_out = cache_.filter_output(dc_, n.id, false, n.filter, cur.Get(), nullptr)) cur = f_out;
     }
+    std::vector<Microsoft::WRL::ComPtr<ID2D1Effect>> keep_alive;
+    if (p.complex_mask) {
+      if (const auto m = host::decode_mask_image(n.mask_image_bytes)) {
+        if (auto masked = d2d_internal::apply_complex_mask_effect(dc_, factory_, brush_, cache_, cur.Get(), *m,
+                                                                  f.rect, depth_, keep_alive)) {
+          cur = std::move(masked);
+        }
+      }
+    }
+    if (p.blending) {
+      if (n.visual.mix_blend_mode == NV_BLEND_MODE_PLUS_LIGHTER) {
+        d2d_internal::draw_blended_image(dc_, nullptr, cur.Get(), n.visual.mix_blend_mode, f.rect);
+        return;
+      }
+      Microsoft::WRL::ComPtr<ID2D1CommandList> bg_list;
+      D2D1::Matrix3x2F inv = p.world;
+      if (backdrop_nesting_ < kMaxBackdropNesting && inv.Invert()) {
+        if (ID2D1DeviceContext* rec = cache_.begin_recording(dc_, depth_)) {
+          const Rect area = f.painted(f.rect);
+          Painter below(rec, rec, factory_, brush_, tree_, text_, cache_, &area, offscreen_, scrgb_linear_);
+          below.root_rt_ = root_rt_; below.base_inv_ = inv; below.depth_ = depth_ + 1u;
+          below.halt_at_ = n.id; below.backdrop_nesting_ = backdrop_nesting_ + 1u;
+          rec->SetTransform(inv);
+          brush_->SetColor(root_fill(tree_, scrgb_linear_));
+          rec->FillRectangle(to_d2d(tree_.root_rect()), brush_);
+          below.paint_scene(brush_);
+          bg_list = cache_.end_recording(depth_);
+        }
+      }
+      d2d_internal::draw_blended_image(dc_, bg_list.Get(), cur.Get(), n.visual.mix_blend_mode, f.rect);
+      return;
+    }
+    dc_->DrawImage(cur.Get(), nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
   }
 
   /// The scene painted before `n` (replayed into a recording in `n`'s untransformed space, culled

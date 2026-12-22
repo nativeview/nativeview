@@ -445,15 +445,20 @@ internal fun NvNodeContent(
 
 internal fun argb(rgba: Int): Color = Color(Rgba.toArgb(rgba))
 
-/** Opacity / `visibility: hidden` and `filter` (a `RenderEffect`, API 31+) as one layer, only when needed. */
+/** Opacity / `visibility: hidden`, `filter`, `mix-blend-mode`, and `mask-image` as one composed layer. */
 private fun Modifier.nvLayer(box: NvBox): Modifier {
     val alpha = if (box.visible) box.opacity else 0f
     val filter = box.filter?.takeIf { !it.isEmpty && android.os.Build.VERSION.SDK_INT >= 31 }
-    if (alpha >= 1f && filter == null) return this
-    return graphicsLayer {
-        this.alpha = alpha
-        if (filter != null) renderEffect = NvFilterEffects.renderEffect(filter, density)?.asComposeRenderEffect()
+    var m = this
+    if (box.mixBlendMode != NvTables.Values.BlendMode.NORMAL) m = m.nvMixBlendMode(box.mixBlendMode)
+    if (alpha < 1f || filter != null) {
+        m = m.graphicsLayer {
+            this.alpha = alpha
+            if (filter != null) renderEffect = NvFilterEffects.renderEffect(filter, density)?.asComposeRenderEffect()
+        }
     }
+    if (box.maskImage != null) m = m.nvMaskImage(box.maskImage)
+    return m
 }
 
 /** Layout-neutral decoupled focus ring + styled CSS outline drawn above content and outside any corner clip. */

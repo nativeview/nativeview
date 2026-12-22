@@ -124,7 +124,7 @@ struct NvAppleAdapter {
         return rid != 0u && std::ranges::find(dirty_resources, rid) != dirty_resources.end();
       };
       v.style.clip_path_dirty = is_dirty(v.style.clip_path_res);
-      v.style.border_shape_dirty = is_dirty(v.style.border_shape_res);
+      v.style.border_shape_dirty = is_dirty(v.style.border_shape_res); v.style.mask_image_dirty = is_dirty(v.style.mask_image_res);
     }
     if (span_resources) nv::apple::resolve_node_style_resources(v, span_resources, para);
     else nv::apple::resolve_node_style_resources(v, resources, para);

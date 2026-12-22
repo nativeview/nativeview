@@ -72,6 +72,8 @@ NodeView node_view(const NodeData &n) {
   s.box_shadows_res = n.visual.box_shadows;
   s.filter_res = n.visual.filter;
   s.backdrop_filter_res = n.visual.backdrop_filter;
+  s.mix_blend_mode = n.visual.mix_blend_mode;
+  s.mask_image_res = n.visual.mask_image;
   s.outline_rgba = n.visual.outline_color;
   s.outline_width = std::max(0.0f, n.visual.outline_width);
   s.outline_offset = std::isfinite(n.visual.outline_offset) ? n.visual.outline_offset : 0.0f;
@@ -249,14 +251,16 @@ uint16_t core_node_subtag(const nv::host::SceneReader &scene,
 
 namespace {
 
-template <class FetchBoxShapeFn, class FetchSpanFn>
+template <class FetchBoxShapeFn, class FetchMaskImageFn, class FetchSpanFn>
 void resolve_node_style_resources_impl(NodeView &v,
                                        FetchBoxShapeFn &&fetch_box_shape,
+                                       FetchMaskImageFn &&fetch_mask_image,
                                        FetchSpanFn &&fetch_span,
                                        const NvTextParagraphView *_Nullable para) {
   // `clip_path` and `border_shape` are both `nv.res.box_shape` resources.
   fetch_box_shape(v.style.clip_path_res, v.style.clip_path_bytes, v.style.clip_path_owner);
   fetch_box_shape(v.style.border_shape_res, v.style.border_shape_bytes, v.style.border_shape_owner);
+  fetch_mask_image(v.style.mask_image_res, v.style.mask_image_bytes, v.style.mask_image_owner);
   if (v.style.box_borders_res != 0u) {
     const auto bytes = fetch_span(v.style.box_borders_res, nv::host::kBoxBordersKind.value);
     if (const auto decoded = nv::host::decode_box_borders(bytes)) {
@@ -337,6 +341,12 @@ void resolve_node_style_resources(NodeView &v,
         const auto bytes = resources(res_id, nv::host::kBoxShapeKind.value);
         if (nv::host::box_shape_active(bytes)) out = bytes;  // skip `BoxShape::None`, 0 copies
       },
+      [&](uint32_t res_id, std::span<const uint8_t> &out, NSData *__strong _Nullable &owner) {
+        owner = nil;
+        if (res_id == 0u) return;
+        const auto bytes = resources(res_id, nv::host::kMaskImageKind.value);
+        if (!bytes.empty()) out = bytes;
+      },
       [&](uint32_t res_id, uint64_t kind) -> std::span<const uint8_t> {
         return res_id != 0u ? resources(res_id, kind) : std::span<const uint8_t>{};
       },
@@ -359,6 +369,14 @@ void resolve_node_style_resources(NodeView &v,
           owner = data;
           out = bytes;
         }
+      },
+      [&](uint32_t res_id, std::span<const uint8_t> &out, NSData *__strong _Nullable &owner) {
+        owner = nil;
+        if (res_id == 0u) return;
+        NSData *data = resources(res_id, nv::host::kMaskImageKind.value);
+        if (data == nil || data.length == 0u) return;
+        owner = data;
+        out = std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length);
       },
       [&](uint32_t res_id, uint64_t kind) -> std::span<const uint8_t> {
         NSData *data = res_id != 0u ? resources(res_id, kind) : nil;

@@ -60,6 +60,7 @@ public final class NvViewStyle {
         public BoxBorders boxBorders;
         public final BoxBorders.Resolved resolvedBorders = new BoxBorders.Resolved();
         final NvViewFilters.State filters = new NvViewFilters.State();
+        final NvViewBlendMask.State blendMask = new NvViewBlendMask.State();
         public final NvViewA11y.Delegate a11y = new NvViewA11y.Delegate();
         /** Non-editable text selectability last applied to a {@link TextView}. */
         public boolean textSelectable;
@@ -166,6 +167,7 @@ public final class NvViewStyle {
         final boolean isRtl = s.facts().layoutDirectionAt(index) == NvRuntimeAbi.LAYOUT_DIR_RTL;
         BoxBorders.resolve(borderWidth, border, borderStyle, st.boxBorders, isRtl, st.resolvedBorders);
         NvViewFilters.apply(view, st.filters, v, row, s, surface, density, radiusPx);
+        NvViewBlendMask.apply(view, st.blendMask, st.filters, v, row, s, surface);
         final BackgroundFill fill = st.bgFill;
         final boolean hasBorderShape = st.borderShapeBytes != null;
         final boolean isWideSolid = fill != null && fill.isWideSolid();
@@ -387,7 +389,8 @@ public final class NvViewStyle {
                 || (st.lastBorderShapeRes != 0 && s.isResourceDirty(st.lastBorderShapeRes))
                 || (st.lastBoxShadowsRes != 0 && s.isResourceDirty(st.lastBoxShadowsRes))
                 || (st.lastBoxBordersRes != 0 && s.isResourceDirty(st.lastBoxBordersRes))
-                || NvViewFilters.isDirty(s, st.filters);
+                || NvViewFilters.isDirty(s, st.filters)
+                || NvViewBlendMask.isDirty(s, st.blendMask);
     }
 
     /** Active {@code nv.res.box_shape} bytes of resource {@code res} ({@code clip_path} or {@code border_shape}). */

@@ -108,11 +108,13 @@ void NvQtQuickItem::Impl::rasterize(QuickNodeView& v, qreal dpr) {
   r.solid = false;
   r.painted = raster(size, dpr, [&](QPainter& p) {
     paint_node(p, QRectF(QPointF(), size), v.paint, &paint_components());  // the raster is the cache
+    if (visual.has_mask_image()) apply_qt_mask_image(p, QRectF(QPointF(), size), visual.mask_image_bytes);
   });
   const bool has_fg = (v.paint.active_paint & paint_components().paint_foreground_mask()).any();
   if (has_fg) {
     r.foreground = raster(size, dpr, [&](QPainter& p) {
       paint_node_foreground(p, QRectF(QPointF(), size), v.paint, &paint_components());
+      if (visual.has_mask_image()) apply_qt_mask_image(p, QRectF(QPointF(), size), visual.mask_image_bytes);
     });
   } else {
     r.foreground = QImage();

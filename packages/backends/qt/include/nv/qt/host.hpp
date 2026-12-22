@@ -59,6 +59,7 @@ struct AppliedResources {
   uint32_t border_shape = 0u;
   uint32_t background_fill = 0u;
   uint32_t filter = 0u;
+  uint32_t mask_image = 0u;
   std::optional<QColor> background_fill_override;
   std::optional<host::BoxBorders> box_borders_decoded;
 };

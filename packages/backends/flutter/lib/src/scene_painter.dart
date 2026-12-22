@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter/rendering.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
+import 'scene_blend_mask.dart';
 import 'scene_borders.dart';
 import 'scene_effects.dart';
 import 'scene_style.dart';
@@ -40,6 +41,9 @@ final class NvScenePainter {
   /// Reused for every layout-neutral CSS outline stroke (zero per-node `Paint` allocation).
   final Paint _outline = Paint()..style = PaintingStyle.stroke;
   final NvSceneEffectsPainter _effects = NvSceneEffectsPainter();
+  final NvMaskImageCache _maskImages = NvMaskImageCache();
+  final Paint _blendLayer = Paint();
+  final Paint _maskLayer = Paint()..blendMode = BlendMode.dstIn;
 
   final bool _ownsTablePainters;
   List<NvTablePainter> _tablePainters;
@@ -404,39 +408,34 @@ final class NvScenePainter {
       }
     }
 
-    if (_paintingContext case final pc?) {
-      void runClip(PaintingContext c, Offset _) => clipShapePath != null
-          ? c.pushClipPath(true, Offset.zero, rect, clipShapePath, (cc, _) => _withContext(cc, paintContent))
+    final blendMode = vr < 0 ? NvBlendMode.normal : v!.enumValue(vr, VisualTable.mixBlendMode);
+    final maskImage = vr < 0 ? null : nvDecodeNodeMaskImage(_resources, v!, vr);
+    final filter = vr < 0 ? null : nvVisualImageFilter(_resources, v!, vr, VisualTable.filter);
+    final hasBlend = blendMode != NvBlendMode.normal;
+
+    if (_paintingContext case final pc? when !hasBlend) {
+      final maskShader = maskImage == null ? null : nvBuildMaskShader(maskImage, rect, localCoords: true, imageCache: _maskImages);
+      void runMask(PaintingContext c, Offset _) => maskShader != null
+          ? c.pushLayer(ShaderMaskLayer(shader: maskShader, maskRect: rect, blendMode: BlendMode.dstIn),
+              (cc, _) => _withContext(cc, paintContent), Offset.zero, childPaintBounds: rect)
           : _withContext(c, paintContent);
+      void runClip(PaintingContext c, Offset _) => clipShapePath != null
+          ? c.pushClipPath(true, Offset.zero, rect, clipShapePath, runMask) : runMask(c, Offset.zero);
       void runTransform(PaintingContext c, Offset _) => pushMatrix != null
-          ? c.pushTransform(true, Offset.zero, Matrix4.fromFloat64List(pushMatrix), runClip)
-          : runClip(c, Offset.zero);
-      final filter = vr < 0 ? null : nvVisualImageFilter(_resources, v!, vr, VisualTable.filter);
+          ? c.pushTransform(true, Offset.zero, Matrix4.fromFloat64List(pushMatrix), runClip) : runClip(c, Offset.zero);
       void runFilter(PaintingContext c, Offset o) =>
           filter == null ? runTransform(c, o) : c.pushLayer(ImageFilterLayer(imageFilter: filter), runTransform, Offset.zero);
       opacity < 0.999 ? pc.pushOpacity(Offset.zero, (opacity * 255).round().clamp(0, 255), runFilter) : runFilter(pc, Offset.zero);
       return;
     }
 
-    var saves = 0;
-    if (opacity < 0.999) {
-      _canvas.saveLayer(null, _fill..color = Color.fromRGBO(0, 0, 0, opacity));
-      saves++;
-    }
-    if (pushMatrix != null) {
-      _canvas..save()..transform(pushMatrix);
-      saves++;
-    }
-    if (clipShapePath != null) {
-      _canvas..save()..clipPath(clipShapePath);
-      saves++;
-    }
-    if ((vr < 0 ? null : nvVisualImageFilter(_resources, v!, vr, VisualTable.filter)) case final f?) {
-      _canvas.saveLayer(null, Paint()..imageFilter = f);
-      saves++;
-    }
-    paintContent();
-    for (; saves > 0; saves--) { _canvas.restore(); }
+    final savedPc = _paintingContext, savedRaw = _rawCanvas;
+    if (hasBlend && savedPc != null) { _rawCanvas = savedPc.canvas; _paintingContext = null; }
+    nvPaintCanvasEffects(_canvas, rect,
+        opacity: opacity, blendMode: blendMode, pushMatrix: pushMatrix, clipShapePath: clipShapePath,
+        filter: filter, maskImage: maskImage, imageCache: _maskImages,
+        blendPaint: _blendLayer, maskSavePaint: _fill, maskPaint: _maskLayer, paintContent: paintContent);
+    if (hasBlend && savedPc != null) { _paintingContext = savedPc; _rawCanvas = savedRaw; }
   }
 
   Float64List _matrix(TableReader tf, int row, Rect rect) =>
@@ -632,6 +631,7 @@ final class NvScenePainter {
     _text.clear();
     for (final p in _paragraphs.values) { p.dispose(); }
     _paragraphs.clear();
+    _maskImages.clear();
     if (_ownsTablePainters) { for (final p in _tablePainters) { p.dispose(); } }
   }
 }

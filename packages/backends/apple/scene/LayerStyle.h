@@ -29,8 +29,10 @@
   uint32_t sceneEpoch;
   uint32_t clipPathRes;
   uint32_t borderShapeRes;
+  uint32_t maskImageRes;
   std::vector<uint8_t> clipPathBytes;
   std::vector<uint8_t> borderShapeBytes;
+  std::vector<uint8_t> maskImageBytes;
   std::vector<nv::host::BoxShadow> boxShadows;
 }
 - (void)placePaintBelow:(CALayer *)layer;

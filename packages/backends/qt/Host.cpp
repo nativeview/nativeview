@@ -546,15 +546,16 @@ bool QtHost::resolve_visual(BoxVisual& target, const host::NodeData& node, Appli
     }
     applied.box_shadows = id;
   }
-  const auto update_shape = [&](uint32_t res_id, uint32_t& applied_id, std::vector<uint8_t>& bytes) {
+  const auto update_bytes = [&](uint32_t res_id, host::Key64 kind, uint32_t& applied_id, std::vector<uint8_t>& bytes) {
     if (!resource_unchanged(res_id, applied_id)) {
-      const auto raw = res_id != 0u ? scene_resource(res_id, host::kBoxShapeKind) : std::span<const uint8_t>{};
+      const auto raw = res_id != 0u ? scene_resource(res_id, kind) : std::span<const uint8_t>{};
       if (!std::ranges::equal(bytes, raw)) { bytes.assign(raw.begin(), raw.end()); changed = true; }
       applied_id = res_id;
     }
   };
-  update_shape(node.visual.clip_path, applied.clip_path, target.clip_path_bytes);
-  update_shape(node.visual.border_shape, applied.border_shape, target.border_shape_bytes);
+  update_bytes(node.visual.clip_path, host::kBoxShapeKind, applied.clip_path, target.clip_path_bytes);
+  update_bytes(node.visual.border_shape, host::kBoxShapeKind, applied.border_shape, target.border_shape_bytes);
+  update_bytes(node.visual.mask_image, host::kMaskImageKind, applied.mask_image, target.mask_image_bytes);
   if (const uint32_t bf_id = node.visual.background_fill; bf_id == 0u) {
     applied.background_fill_override.reset();
     if (target.background_fill.has_value()) { target.background_fill.reset(); changed = true; }

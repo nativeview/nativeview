@@ -8,6 +8,7 @@
 
 #include <nv/host/box_shape.hpp>
 #include <nv/host/core_resources.hpp>
+#include <nv/host/mask_image.hpp>
 #include <nv/host/scene_nodes.hpp>
 
 #include <QColor>
@@ -51,6 +52,8 @@ struct BoxVisual {
   uint8_t corner_curve = NV_CORNER_CURVE_CIRCULAR;
   std::vector<uint8_t> clip_path_bytes;  // `Visual::clip_path` (`nv.res.box_shape`)
   std::vector<uint8_t> border_shape_bytes;
+  uint8_t mix_blend_mode = NV_BLEND_MODE_NORMAL;
+  std::vector<uint8_t> mask_image_bytes;  // `Visual::mask_image` (`nv.res.mask_image`)
   QColor outline_color{Qt::transparent};
   qreal outline_width = 0.0;
   qreal outline_offset = 0.0;
@@ -59,6 +62,7 @@ struct BoxVisual {
 
   [[nodiscard]] bool has_clip_path() const noexcept { return host::box_shape_active(clip_path_bytes); }
   [[nodiscard]] bool has_border_shape() const noexcept { return host::box_shape_active(border_shape_bytes); }
+  [[nodiscard]] bool has_mask_image() const noexcept { return !mask_image_bytes.empty(); }
   [[nodiscard]] bool has_gradient_background() const noexcept {
     return background_fill.has_value() &&
            (background_fill->kind == host::BackgroundFill::Kind::Linear ||
@@ -127,6 +131,7 @@ inline bool update_box_visual_scalars(BoxVisual& target, const host::NodeData& n
   set(target.outline_width, static_cast<qreal>(vs.outline_width));
   set(target.outline_offset, static_cast<qreal>(vs.outline_offset));
   set(target.outline_style, vs.outline_style);
+  set(target.mix_blend_mode, host::is_valid_blend_mode(vs.mix_blend_mode) ? vs.mix_blend_mode : static_cast<uint8_t>(NV_BLEND_MODE_NORMAL));
   return changed;
 }
 
@@ -146,6 +151,10 @@ inline void assign_box_visual(BoxVisual& dst, const BoxVisual& src) {
   }
   if (dst.border_shape_bytes != src.border_shape_bytes) {
     dst.border_shape_bytes.assign(src.border_shape_bytes.begin(), src.border_shape_bytes.end());
+  }
+  dst.mix_blend_mode = src.mix_blend_mode;
+  if (dst.mask_image_bytes != src.mask_image_bytes) {
+    dst.mask_image_bytes.assign(src.mask_image_bytes.begin(), src.mask_image_bytes.end());
   }
   dst.outline_color = src.outline_color;
   dst.outline_width = src.outline_width;
@@ -192,6 +201,12 @@ void paint_outer_box_outline(QPainter& p, const QRectF& area, const QRectF& box,
 [[nodiscard]] QPainterPath box_shape_path(const QRectF& box, std::span<const uint8_t> bytes, float inset_px = 0.0f);
 /// Composites `CompositionMode_DestinationIn` fading-edge gradients onto `p` over `viewport`.
 void paint_fading_edges(QPainter& p, const QRectF& viewport, uint8_t axes, float length, QPointF scroll, QSizeF content);
+/// Maps `NV_BLEND_MODE_*` onto `QPainter::CompositionMode` (`BlendMask.cpp`).
+[[nodiscard]] QPainter::CompositionMode qt_composition_mode(uint8_t blend_mode) noexcept;
+/// Composites validated `nv.res.mask_image` onto `p` over `rect` via `CompositionMode_DestinationIn` (`BlendMask.cpp`).
+void apply_qt_mask_image(QPainter& p, const QRectF& rect, std::span<const uint8_t> mask_bytes);
+/// Applies validated `nv.res.mask_image` onto premultiplied `img` over `logical_rect` (`BlendMask.cpp`).
+void apply_qt_mask_image_to_image(QImage& img, const QRectF& logical_rect, std::span<const uint8_t> mask_bytes);
 
 /// Core content a node paints between its background and its border (capability plugins paint via
 /// `QtPaintComponent` when `active_paint` is non-empty).
@@ -216,7 +231,8 @@ struct NodePaint {
     return content == NodeContent::None && active_paint.empty() && !visual.has_border() &&
            !(visual.has_outline() && visual.outline_offset < 0.0) && !visual.has_inset_ring() &&
            !visual.has_inset_shadow() && visual.radius <= 0.0 && !visual.has_clip_path() &&
-           !visual.has_border_shape() && !visual.has_gradient_background();
+           !visual.has_border_shape() && !visual.has_gradient_background() &&
+           !visual.has_mask_image() && visual.mix_blend_mode == NV_BLEND_MODE_NORMAL;
   }
 };
 

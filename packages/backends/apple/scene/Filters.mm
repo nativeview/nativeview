@@ -51,6 +51,7 @@ struct AppliedFilters {
  @public
   AppliedFilters state;
   CALayer *backdropLayer;
+  uint8_t blendMode;
 }
 @end
 @implementation NvAppliedFilters
@@ -178,7 +179,76 @@ static CALayer *backdrop_layer(NvAppliedFilters *applied) {
   return layer;
 }
 
+static id _Nullable blend_compositing_filter(uint8_t mode) {
+  if (mode == NV_BLEND_MODE_NORMAL) return nil;
+#if TARGET_OS_OSX
+  NSString *name = nil;
+  switch (mode) {
+    case NV_BLEND_MODE_MULTIPLY: name = @"CIMultiplyBlendMode"; break;
+    case NV_BLEND_MODE_SCREEN: name = @"CIScreenBlendMode"; break;
+    case NV_BLEND_MODE_OVERLAY: name = @"CIOverlayBlendMode"; break;
+    case NV_BLEND_MODE_DARKEN: name = @"CIDarkenBlendMode"; break;
+    case NV_BLEND_MODE_LIGHTEN: name = @"CILightenBlendMode"; break;
+    case NV_BLEND_MODE_COLOR_DODGE: name = @"CIColorDodgeBlendMode"; break;
+    case NV_BLEND_MODE_COLOR_BURN: name = @"CIColorBurnBlendMode"; break;
+    case NV_BLEND_MODE_HARD_LIGHT: name = @"CIHardLightBlendMode"; break;
+    case NV_BLEND_MODE_SOFT_LIGHT: name = @"CISoftLightBlendMode"; break;
+    case NV_BLEND_MODE_DIFFERENCE: name = @"CIDifferenceBlendMode"; break;
+    case NV_BLEND_MODE_EXCLUSION: name = @"CIExclusionBlendMode"; break;
+    case NV_BLEND_MODE_HUE: name = @"CIHueBlendMode"; break;
+    case NV_BLEND_MODE_SATURATION: name = @"CISaturationBlendMode"; break;
+    case NV_BLEND_MODE_COLOR: name = @"CIColorBlendMode"; break;
+    case NV_BLEND_MODE_LUMINOSITY: name = @"CILuminosityBlendMode"; break;
+    case NV_BLEND_MODE_PLUS_LIGHTER: name = @"CIAdditionCompositing"; break;
+    default: return nil;
+  }
+  return [CIFilter filterWithName:name];
+#else
+  if (!ca_filters_available()) return nil;
+  NSString *type = nil;
+  switch (mode) {
+    case NV_BLEND_MODE_MULTIPLY: type = @"multiplyBlendMode"; break;
+    case NV_BLEND_MODE_SCREEN: type = @"screenBlendMode"; break;
+    case NV_BLEND_MODE_OVERLAY: type = @"overlayBlendMode"; break;
+    case NV_BLEND_MODE_DARKEN: type = @"darkenBlendMode"; break;
+    case NV_BLEND_MODE_LIGHTEN: type = @"lightenBlendMode"; break;
+    case NV_BLEND_MODE_COLOR_DODGE: type = @"colorDodgeBlendMode"; break;
+    case NV_BLEND_MODE_COLOR_BURN: type = @"colorBurnBlendMode"; break;
+    case NV_BLEND_MODE_HARD_LIGHT: type = @"hardLightBlendMode"; break;
+    case NV_BLEND_MODE_SOFT_LIGHT: type = @"softLightBlendMode"; break;
+    case NV_BLEND_MODE_DIFFERENCE: type = @"differenceBlendMode"; break;
+    case NV_BLEND_MODE_EXCLUSION: type = @"exclusionBlendMode"; break;
+    case NV_BLEND_MODE_HUE: type = @"hueBlendMode"; break;
+    case NV_BLEND_MODE_SATURATION: type = @"saturationBlendMode"; break;
+    case NV_BLEND_MODE_COLOR: type = @"colorBlendMode"; break;
+    case NV_BLEND_MODE_LUMINOSITY: type = @"luminosityBlendMode"; break;
+    case NV_BLEND_MODE_PLUS_LIGHTER: type = @"plusL"; break;
+    default: return nil;
+  }
+  return ca_filter(type);
+#endif
+}
+
 namespace nv::apple {
+
+void apply_layer_blend_mode(CALayer *layer, uint8_t blend_mode) {
+  if (layer == nil) return;
+  const uint8_t mode = nv::host::is_valid_blend_mode(blend_mode) ? blend_mode : NV_BLEND_MODE_NORMAL;
+  NvAppliedFilters *applied = objc_getAssociatedObject(layer, &kNvFiltersKey);
+  if (applied == nil) {
+    if (mode == NV_BLEND_MODE_NORMAL) return;
+    applied = [[NvAppliedFilters alloc] init];
+    objc_setAssociatedObject(layer, &kNvFiltersKey, applied, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  if (applied->blendMode == mode) return;
+#if TARGET_OS_OSX
+  if (mode != NV_BLEND_MODE_NORMAL && [layer.delegate isKindOfClass:[NSView class]]) {
+    ((NSView *)layer.delegate).layerUsesCoreImageFilters = YES;
+  }
+#endif
+  layer.compositingFilter = blend_compositing_filter(mode);
+  applied->blendMode = mode;
+}
 
 void apply_layer_filters(CALayer *layer, const NodeStyle &style, CGSize box) {
   if (layer == nil) return;

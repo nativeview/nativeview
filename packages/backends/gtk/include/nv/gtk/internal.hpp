@@ -51,6 +51,8 @@ struct GtkNodeView {
   }
   std::vector<uint8_t> clip_path_bytes;  // `Visual::clip_path` (`nv.res.box_shape`)
   host::FilterStages filter;               // `Visual::filter` lowered stages
+  uint8_t mix_blend_mode = NV_BLEND_MODE_NORMAL;
+  std::vector<uint8_t> mask_image_bytes;   // `Visual::mask_image` (`nv.res.mask_image`)
   std::vector<uint8_t> border_shape_bytes;
   std::vector<host::BoxShadow> box_shadows;  // decoded `Visual::box_shadows` (CSS or shape paint)
   uint32_t background_rgba = 0u;
@@ -60,6 +62,7 @@ struct GtkNodeView {
   uint32_t applied_clip_path_res = 0u;
   uint32_t applied_border_shape_res = 0u;
   uint32_t applied_filter_res = 0u;
+  uint32_t applied_mask_image_res = 0u;
   uint32_t applied_background_fill_res = 0u;
   uint32_t applied_box_shadows_res = 0u;
   uint32_t applied_box_borders_res = 0u;
@@ -190,6 +193,13 @@ void snapshot_masked_child(GtkWidget* parent, GtkWidget* child, GtkSnapshot* sna
 void paint_box_shape_borders_and_rings(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
 void paint_squircle_borders(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
 void paint_squircle_ring(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
+/// Snapshots every child of `parent`, pushing `gtk_snapshot_push_blend` for any blended child.
+void snapshot_children_with_blend(GtkWidget* parent, GtkSnapshot* snapshot);
+/// Pushes `gtk_snapshot_push_mask` (`ALPHA` or `LUMINANCE`) for `nv.res.mask_image` (`BlendMask.cpp`).
+bool push_mask_image(GtkSnapshot* snapshot, std::span<const uint8_t> bytes, const graphene_rect_t& bounds);
+/// Updates `v`'s `mix_blend_mode` and `mask_image_bytes`; returns `true` when snapshot redraw is needed.
+bool update_blend_mask_state(GtkNodeView& v, uint8_t blend_mode, uint32_t mask_res,
+                             bool unchanged, std::span<const uint8_t> raw_bytes);
 /// Returns `true` when `(x, y)` in `widget`-local coordinates passes `v` and all ancestor clip-paths.
 [[nodiscard]] bool view_contains_point(const GtkNodeView* v, GtkWidget* widget, double x, double y) noexcept;
 /// Disconnects every handler bound to `v` before dropping the widget's controller.

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <nv/host/box_shape.hpp>
+#include <nv/host/mask_image.hpp>
 #include <nv/host/utf16.hpp>
 #include <nv/windows/d2d_clip_guard.hpp>
 #include <nv/windows/host_window.hpp>
@@ -523,5 +524,19 @@ inline void paint_box_outline_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, 
     stroke_one(ow, off, n.visual.outline_style);
   }
 }
+
+/// Maps `NV_BLEND_MODE_*` onto `D2D1_BLEND_MODE` (`nullopt` for `NORMAL` / `PLUS_LIGHTER`, `D2DBlendMask.cpp`).
+[[nodiscard]] std::optional<D2D1_BLEND_MODE> to_d2d_blend_mode(uint8_t mode) noexcept;
+/// Fast-path `ID2D1Brush` opacity mask for `Linear` / `Radial` `nv.res.mask_image` (`D2DBlendMask.cpp`).
+[[nodiscard]] Microsoft::WRL::ComPtr<ID2D1Brush> build_mask_opacity_brush(
+    ID2D1RenderTarget* rt, const host::MaskImageView& m, const Rect& r);
+/// Applies a `Conic` or `Image` `nv.res.mask_image` via `CLSID_D2D1Composite(DESTINATION_IN)` (`D2DBlendMask.cpp`).
+[[nodiscard]] Microsoft::WRL::ComPtr<ID2D1Image> apply_complex_mask_effect(
+    ID2D1DeviceContext* dc, ID2D1Factory* factory, ID2D1SolidColorBrush* brush, D2DPaintCache& cache,
+    ID2D1Image* content_image, const host::MaskImageView& m, const Rect& r, uint32_t depth,
+    std::vector<Microsoft::WRL::ComPtr<ID2D1Effect>>& keep_alive);
+/// Composites `foreground_image` over `backdrop_list` using `CLSID_D2D1Blend` or `D2D1_COMPOSITE_MODE_PLUS` (`D2DBlendMask.cpp`).
+void draw_blended_image(ID2D1DeviceContext* dc, ID2D1Image* backdrop_list, ID2D1Image* foreground_image,
+                        uint8_t blend_mode, const Rect& crop_rect);
 
 }  // namespace nv::win::d2d_internal

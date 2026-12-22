@@ -216,9 +216,6 @@ public enum NvSceneRenderer {
             }
             childMat3D = cm
             baseCtxForChildren = ctx
-            if ownMat3D != .identity {
-                ctx.addFilter(.projectionTransform(projectionTransform(of: ownMat3D)))
-            }
         } else if !transform.isIdentity {
             // Pure 2D fast path: concatenate directly onto the GraphicsContext CTM.
             let m = transform.matrix(x: Float(rect.minX), y: Float(rect.minY), width: Float(rect.width), height: Float(rect.height))
@@ -227,28 +224,37 @@ public enum NvSceneRenderer {
             baseCtxForChildren = ctx
         }
         let ownVisible = visible && !ownBackfaceCulled
-        NvShapePaint.addFilters(t, i, store: store, into: &ctx)
+        let blendMode = t.mixBlendMode(i)
         let hasArea = rect.width > 0 && rect.height > 0
-        let radius = min(t.borderRadius(i), min(rect.width, rect.height) / 2)
-        let cornerStyle: RoundedCornerStyle = t.cornerCurveContinuous(i) ? .continuous : .circular
-        let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius, style: cornerStyle) : Path(rect)
-        let bw = t.borderWidth(i)
-        let borderShapeRes = hasArea ? t.borderShapeResourceId(i) : 0
-        let resolvedBox: (outer: Path, inner: Path)? = NvShapePaint.withBoxShape(borderShapeRes, t, store: store) { raw -> (Path, Path)? in
-            guard let outer = NvShapePaint.boxShapePath(raw, in: rect, inset: 0) else { return nil }
-            return (outer, NvShapePaint.boxShapeInnerPath(raw, outer: outer, in: rect, borderWidth: bw))
-        } ?? nil
-        let boxShapeOuter = resolvedBox?.outer
-        let boxShapeInner = resolvedBox?.inner
-        if hasArea {
-            _ = NvShapePaint.withBoxShape(t.clipPathResourceId(i), t, store: store) { clipRaw in
-                ctx.clip(to: NvShapePaint.boxShapePath(clipRaw, in: rect) ?? Path(), style: FillStyle(eoFill: true))
+        let maskImage = hasArea ? NvBlendMask.resolveMaskImage(t, i, store: store) : nil
+        let needsIsolationLayer = blendMode != .normal || maskImage != nil
+        let paintBody: (inout GraphicsContext) -> Void = { bodyCtx in
+            var ctx = bodyCtx
+            let baseCtxForChildren = bodyCtx
+            if scopeHas3D && ownMat3D != .identity {
+                ctx.addFilter(.projectionTransform(projectionTransform(of: ownMat3D)))
             }
-        }
-        let component = t.registeredPaintComponent(at: i)
-        let overlay = component == nil ? t.registeredOverlayComponent(at: i) : nil
-        let overlayOwnsChildren = visible && overlay != nil && skipOverlayIds.contains(id) && overlay!.component.rendersChildrenInOverlay
-        let overlayOwnsChrome = visible && overlay != nil && overlay!.component.paintsOwnChrome && !t.hasVisualChildren(i)
+            NvShapePaint.addFilters(t, i, store: store, into: &ctx)
+            let radius = min(t.borderRadius(i), min(rect.width, rect.height) / 2)
+            let cornerStyle: RoundedCornerStyle = t.cornerCurveContinuous(i) ? .continuous : .circular
+            let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius, style: cornerStyle) : Path(rect)
+            let bw = t.borderWidth(i)
+            let borderShapeRes = hasArea ? t.borderShapeResourceId(i) : 0
+            let resolvedBox: (outer: Path, inner: Path)? = NvShapePaint.withBoxShape(borderShapeRes, t, store: store) { raw -> (Path, Path)? in
+                guard let outer = NvShapePaint.boxShapePath(raw, in: rect, inset: 0) else { return nil }
+                return (outer, NvShapePaint.boxShapeInnerPath(raw, outer: outer, in: rect, borderWidth: bw))
+            } ?? nil
+            let boxShapeOuter = resolvedBox?.outer
+            let boxShapeInner = resolvedBox?.inner
+            if hasArea {
+                _ = NvShapePaint.withBoxShape(t.clipPathResourceId(i), t, store: store) { clipRaw in
+                    ctx.clip(to: NvShapePaint.boxShapePath(clipRaw, in: rect) ?? Path(), style: FillStyle(eoFill: true))
+                }
+            }
+            let component = t.registeredPaintComponent(at: i)
+            let overlay = component == nil ? t.registeredOverlayComponent(at: i) : nil
+            let overlayOwnsChildren = visible && overlay != nil && skipOverlayIds.contains(id) && overlay!.component.rendersChildrenInOverlay
+            let overlayOwnsChrome = visible && overlay != nil && overlay!.component.paintsOwnChrome && !t.hasVisualChildren(i)
 
         if ownVisible && hasArea {
             let shadows = (boxShapeOuter != nil && !overlayOwnsChrome) ? NvShapePaint.resolveBoxShadows(t, i, store: store) : []
@@ -414,6 +420,25 @@ public enum NvSceneRenderer {
                     }
                 }
             }
+        }
+        } // end paintBody
+        if needsIsolationLayer {
+            var isoCtx = baseCtxForChildren
+            if blendMode != .normal { isoCtx.blendMode = NvBlendMask.graphicsBlendMode(blendMode) }
+            isoCtx.drawLayer { layer in
+                var inner = layer
+                inner.blendMode = .normal
+                paintBody(&inner)
+                if let mask = maskImage {
+                    var maskCtx = layer
+                    if scopeHas3D && ownMat3D != .identity {
+                        maskCtx.addFilter(.projectionTransform(projectionTransform(of: ownMat3D)))
+                    }
+                    NvBlendMask.drawMask(mask, in: rect, into: &maskCtx)
+                }
+            }
+        } else {
+            paintBody(&baseCtxForChildren)
         }
     }
 

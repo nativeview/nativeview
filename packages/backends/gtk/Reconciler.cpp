@@ -2,6 +2,7 @@
 
 #include <nv/host/box_shape.hpp>
 #include <nv/host/drag_events.hpp>
+#include <nv/host/mask_image.hpp>
 #include <nv/host/scrollbar.hpp>
 
 #include <algorithm>
@@ -131,12 +132,7 @@ void nv_gtk_paint_fixed_dispose(GObject* object) {
 void nv_gtk_paint_fixed_snapshot(GtkWidget* widget, GtkSnapshot* snapshot) {
   auto* self = reinterpret_cast<NvGtkPaintFixed*>(widget);
   GtkNodeView* v = self->view;
-  const auto snapshot_kids = [&]() {
-    for (GtkWidget* child = gtk_widget_get_first_child(widget); child != nullptr;
-         child = gtk_widget_get_next_sibling(child)) {
-      gtk_internal::snapshot_masked_child(widget, child, snapshot);
-    }
-  };
+  const auto snapshot_kids = [&]() { gtk_internal::snapshot_children_with_blend(widget, snapshot); };
   if (v == nullptr || v->active_paint.empty() || v->host == nullptr) {
     snapshot_kids();
     return;
@@ -323,6 +319,11 @@ void NvGtkHost::apply_chrome(GtkNodeView& v, const host::NodeData& node) {
   };
   const bool clip_changed = update_box_shape(node.visual.clip_path, v.applied_clip_path_res, v.clip_path_bytes);
   const bool shape_changed = update_box_shape(node.visual.border_shape, v.applied_border_shape_res, v.border_shape_bytes);
+  const bool mask_unchanged = resource_unchanged(v, node.visual.mask_image, v.applied_mask_image_res);
+  const bool blend_mask_changed = gtk_internal::update_blend_mask_state(
+      v, node.visual.mix_blend_mode, node.visual.mask_image, mask_unchanged,
+      (!mask_unchanged && node.visual.mask_image != 0u) ? scene_resource(node.visual.mask_image, host::kMaskImageKind) : std::span<const uint8_t>{});
+  if (blend_mask_changed && w != nullptr) { if (GtkWidget* p = gtk_widget_get_parent(w)) gtk_widget_queue_draw(p); }
   // `background_fill` (`nv.res.background_fill`): decoded once here and reused by `apply_css` + `ClipFade.cpp`.
   const bool was_conic = v.background_fill.has_value() && v.background_fill->kind == host::BackgroundFill::Kind::Conic;
   bool bg_fill_changed = false;

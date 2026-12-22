@@ -273,13 +273,18 @@ public struct NvRuntimeTables {
         let br = visual.f32(r, NvTables.Visual.borderRadius) ?? 0
         return br == 0 && background(i) == nil && borderColor(i) == nil && borderWidth(i) <= 0
             && opacity(i) >= 1.0 && visual.i32(r, NvTables.Visual.zIndex) == nil
-            && (visual.enumValue(r, NvTables.Visual.isolation) ?? 0) == 0 && !cornerCurveContinuous(i)
+            && (visual.enumValue(r, NvTables.Visual.isolation) ?? 0) == 0 && mixBlendMode(i) == .normal
+            && maskImageResourceId(i) == 0 && !cornerCurveContinuous(i)
             && (visual.u32(r, NvTables.Visual.boxShadows) ?? 0) == 0 && backgroundFillResourceId(i) == 0
             && clipPathResourceId(i) == 0 && borderShapeResourceId(i) == 0 && outlineColor(i) == nil && outlineWidth(i) <= 0 && outlineOffset(i) == 0
             && (visual.enumValue(r, NvTables.Visual.visibility) ?? 0) == NvVisibility.inherit.rawValue
             && (visual.enumValue(r, NvTables.Visual.overflowX) ?? 0) == NvOverflow.visible.rawValue
             && (visual.enumValue(r, NvTables.Visual.overflowY) ?? 0) == NvOverflow.visible.rawValue
     }
+    public func mixBlendMode(_ i: Int) -> NvBlendMode {
+        NvBlendMode(rawValue: visualField(i) { $0.enumValue($1, NvTables.Visual.mixBlendMode) } ?? 0) ?? .normal
+    }
+    public func maskImageResourceId(_ i: Int) -> UInt32 { visualField(i) { $0.u32($1, NvTables.Visual.maskImage) } ?? 0 }
     public func cornerCurveContinuous(_ i: Int) -> Bool {
         (visualField(i) { $0.enumValue($1, NvTables.Visual.cornerCurve) } ?? 0) == NvCornerCurve.continuous.rawValue
     }

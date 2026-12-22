@@ -36,6 +36,7 @@ static inline CGRect nv_content_rect(CGRect bounds, CGRect content_box, bool has
 #include <nv/host/platform/apple_objc.hpp>
 #include <nv/host/core_resources.hpp>
 #include <nv/host/filter_stages.hpp>
+#include <nv/host/mask_image.hpp>
 #include <nv/host/scene_nodes.hpp>
 #include <nv/host/transform.hpp>
 
@@ -139,6 +140,11 @@ struct NodeStyle {
   uint32_t backdrop_filter_res{0u};
   nv::host::FilterStages filter;           // `Visual::filter` lowered stages
   nv::host::FilterStages backdrop_filter;  // `Visual::backdrop_filter` lowered stages
+  uint8_t mix_blend_mode{NV_BLEND_MODE_NORMAL};
+  uint32_t mask_image_res{0u};
+  std::span<const uint8_t> mask_image_bytes;  // `Visual::mask_image` (`nv.res.mask_image`), borrowed
+  NSData *_Nullable mask_image_owner{nil};    // legacy `NvAppleResourceProvider` fallback
+  bool mask_image_dirty{true};
   uint32_t outline_rgba{0u};
   float outline_width{0.0f};
   float outline_offset{0.0f};
@@ -307,6 +313,8 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
 void apply_common_layer_style(CALayer *_Nullable layer, const NodeStyle &style, CGSize box, bool paints_content = false);
 /// Applies `style.filter` / `style.backdrop_filter` to `layer` (`scene/Filters.mm`).
 void apply_layer_filters(CALayer *_Nullable layer, const NodeStyle &style, CGSize box);
+/// Applies `Visual::mix_blend_mode` (`NV_BLEND_MODE_*`) onto `layer.compositingFilter` (`scene/Filters.mm`).
+void apply_layer_blend_mode(CALayer *_Nullable layer, uint8_t blend_mode);
 
 /// `view`'s untransformed layout frame in its superview. `UIView.frame` is the transformed
 /// bounding box once a layer transform is set, so UIKit reads `center` + `bounds`;
@@ -363,6 +371,8 @@ bool configure_box_shape_outline_layer(CAShapeLayer *_Nonnull outline, const Nod
 
 /// Applies or clears `clip-path` masking on `layer`, composing cleanly with any active fading-edge mask.
 void apply_clip_path_mask(CALayer *_Nullable layer, std::span<const uint8_t> clip, CGSize box);
+/// Applies or clears `Visual::mask_image` (`nv.res.mask_image`) on `layer`, composing with other masks.
+void apply_mask_image_mask(CALayer *_Nullable layer, std::span<const uint8_t> bytes, CGSize box);
 
 /// Applies or clears `border_shape` overflow clipping mask and hit-test bytes on `layer`, composing
 /// cleanly with any active `clip-path` and scroll fading-edge masks. Children clip to the padding

@@ -14,6 +14,7 @@ import io.github.nativeview.host.BoxShadows
 import io.github.nativeview.host.FilterStages
 import io.github.nativeview.host.FontSettings
 import io.github.nativeview.host.Key64
+import io.github.nativeview.host.MaskImage
 import io.github.nativeview.host.OverlaySlab
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
@@ -54,6 +55,9 @@ data class NvBox(
     val boxShadowsResId: Int = 0,
     val filter: FilterStages? = null,
     val filterResId: Int = 0,
+    val mixBlendMode: Int = NvTables.Values.BlendMode.NORMAL,
+    val maskImage: MaskImage? = null,
+    val maskImageResId: Int = 0,
     val outlineColor: Int = 0,
     val outlineWidth: Float = 0f,
     val outlineOffset: Float = 0f,

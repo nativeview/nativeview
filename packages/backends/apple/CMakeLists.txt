@@ -76,13 +76,13 @@ if(NOT TARGET nv_backend_apple)
     "-framework QuartzCore"
     "-framework CoreGraphics"
     "-framework CoreText"
+    "-framework ImageIO"
   )
   if(IOS OR TVOS OR VISIONOS)
     target_link_libraries(nv_backend_apple PUBLIC "-framework UIKit")
   else()
     target_link_libraries(nv_backend_apple PUBLIC
       "-framework Cocoa"
-      "-framework ImageIO"
       "-framework Metal"
     )
   endif()

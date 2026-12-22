@@ -465,6 +465,14 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
   };
   reread_box_shape(v.clip_path_res, node.visual.clip_path, v.clip_path_bytes);
   reread_box_shape(v.border_shape_res, node.visual.border_shape, v.border_shape_bytes);
+  if (tree->reread(v, v.mask_image_res, node.visual.mask_image)) {
+    v.mask_image_res = node.visual.mask_image;
+    v.mask_image_bytes.clear();
+    if (node.visual.mask_image != 0u) {
+      const auto raw = tree->resource(node.visual.mask_image, host::kMaskImageKind);
+      v.mask_image_bytes.assign(raw.begin(), raw.end());
+    }
+  }
   if (tree->reread(v, v.background_fill_res, node.visual.background_fill)) {
     v.background_fill_res = node.visual.background_fill;
     v.background_wide_color.reset();
