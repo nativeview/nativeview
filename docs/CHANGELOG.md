@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `rustc_codegen_js` zero-WASM bringup for `nativeview-embed-card` and `nativeview-docs-site` (`7bf21460d0`)
+
+- **Zero-WASM `wasm-bindgen` runtime (`packages/tools/rustc-codegen-js/{backend/src/wbg.rs,runtime/{wbg,wbg_bind}.js}`)**:
+  - Decoded `__wasm_bindgen_unstable` sections at link time to emit `globalThis.__wbg_programs`, `globalThis.__wbg_local_modules` (with relative ES import loading), `globalThis.__wbg_string_enums`, and `globalThis.__wbg_rt`, binding `__wbg_*` / `__wbindgen_*` imports, `prog.structs` `new_shim` / class methods / `free`, and exported wrappers without WebAssembly or `wasm-bindgen-cli`.
+  - Unwrapped `T.REF`/`T.REFMUT`/`T.LONGREF` inside `T.OPTIONAL`/`T.NULLABLE` (`Option<&str>` SVG namespaces, `Option<&[u8]>`, `Option<Uint8ClampedArray>`) and implemented `T.STRING_ENUM` / `T.DYNAMIC_UNION` descriptor parsing and marshalling (`ResizeObserverBoxOptions`).
+- **Hybrid memory model & minifier completions (`packages/tools/rustc-codegen-js/{backend/src/lower/,backend/src/minify/,runtime/{core,linear,pointer,casts}.js}`)**:
+  - Hoisted and deduplicated immutable `__rt.lin_static(...)` allocations into lazy module helpers (`LinStaticPool`), added `__rt.b64a` for large Object-model `[u8; N]` constants (`count > 64`), and prevented minified item renames from colliding with `$`-prefixed locals.
+  - Spilled by-value linear aggregate parameters into the callee stack frame, routed all linear `&[T]` loads/stores through `lin_load_slice`/`lin_store_slice` (including `"str"`, `"slice"`, `"handle"`, `"bool"`, and typed scalar `__rt.lin_slice` views for `miniz_oxide`), preserved linear addresses for ZST field projections (`Arc<ZstWaker>`), fixed `IrConst::RawAlloc` decoding for transparent scalar wrappers (`MaybeUninit<u8>` in `dragon::format_exact`) while keeping linear statics in `lin_static`, passed relocations into niche enum decoding, and added `shallow_copy` cloning for Object-model `copy`/`copy_nonoverlapping`/`Repeat` plus `_blocks` ownership transfer in `unwindow`.
+- **Verified live in headless Chrome `--js-flags=--jitless` (`WebAssembly` undefined)**:
+  - `nativeview-embed-card`: `33.5 MiB` raw / `2.96 MiB` gzip default (`425 ms` mount), `17.2 MiB` raw / `2.10 MiB` gzip with `js-minify=on` (`403 ms` mount); renders the `20×20` `#0ea5e9` `<svg>` icon and increments `Count: 0 -> 1`.
+  - `nativeview-docs-site` (215+ crates): `275.6 MiB` raw / `18.49 MiB` gzip default (`27.7 s` mount), `149.5 MiB` raw / `11.96 MiB` gzip with `js-minify=on` (`29.2 s` mount); `shim.js` is `136.7 KiB` raw / `36.4 KiB` gzip; mounts landing page (`stiffnessVal: "400"`), toggles Dark→Light theme via Workbench popover, navigates via navbar `"Docs"` to Overview and sidebar `"Quickstart"` (`limn` syntax-highlighted code blocks) with zero console/runtime errors.
+  - All suites pass: `cargo clippy -D warnings`, 119/119 Rust unit tests, 11/11 JS runtime tests (`linear.test.mjs`, `wbg.test.mjs`), and 60/60 `scripts/test.sh` tests.
+
 ## Framework SDK crate docs on the docs site (`COLOCATED_DOCS_ROOTS`)
 
 - **One shared docs-root walker (`nativeview_mdx::{COLOCATED_DOCS_ROOTS, colocated_crates}`)**: `packages/modules` and `packages/framework` crate `docs/` folders both mount at `/modules/<slug>/`, and two crates mounting the same slug is an error. Seven hand-rolled `packages/modules` walkers now use it: the docs-site build script, `nativeview-docs-site check` (page loading and `[INV:langtabs-complete]`), the `nv docs dev` watcher, the repo-path link test, the module directory test, `cargo xtask docs sync` README doc links, and `[INV:honest-user-docs]`. The `i18n`, `math`, `mdx`, `query`, `router`, `sync`, and `vault` SDK pages (6-language `<LangTabs>`) are now published, searchable, and editable from the site.

@@ -10,10 +10,16 @@ Mode enabled. It is not wired into NativeView's web build yet; see Status below.
 
 ## Status
 
-The backend compiles `#![no_core]`, `#![no_std]`, and full `std` crates against the real `core`,
-`alloc`, `hashbrown`, and `std`, which `scripts/build_sysroot.sh` compiles itself into a
-`wasm32-unknown-unknown` sysroot. `{:?}` (`Debug`), `std::collections::{HashMap, HashSet}`,
-`Mutex`, `OnceLock`, and `thread_local!` are supported.
+The backend compiles `#![no_core]`, `#![no_std]`, and full `std` crates (including `web-sys` / `js-sys` / `#[wasm_bindgen]` apps) against the real `core`, `alloc`, `hashbrown`, and `std`, which `scripts/build_sysroot.sh` compiles into a `wasm32-unknown-unknown` sysroot. `{:?}` (`Debug`), `std::collections::{HashMap, HashSet}`, `Mutex`, `OnceLock`, `thread_local!`, and a zero-WASM `wasm-bindgen` runtime (`backend/src/wbg.rs`, `runtime/{wbg,wbg_bind}.js`) are supported.
+
+Verified in headless Chrome with `--js-flags=--jitless` (`WebAssembly` undefined, runtime `shim.js` is `136.7 KiB` raw / `36.4 KiB` gzip):
+
+| Crate | Mode | Raw JS | Gzip JS | `--jitless` init / mount | Verified interactions |
+|---|---|---:|---:|---:|---|
+| `nativeview-embed-card` | default | `33.5 MiB` | `2.96 MiB` | `7.4 ms` / `425 ms` | Renders `20×20` `#0ea5e9` `<svg>` icon; button increments `Count: 0 -> 1` |
+| `nativeview-embed-card` | `js-minify=on` | `17.2 MiB` | `2.10 MiB` | `8.0 ms` / `403 ms` | Same interactive + visual checks, 0 errors |
+| `nativeview-docs-site` (215+ crates) | default | `275.6 MiB` | `18.49 MiB` | `18.2 ms` / `27.7 s` | Landing render, Dark→Light theme toggle, navbar `"Docs"` + sidebar `"Quickstart"` (`limn` syntax highlighting), 0 errors |
+| `nativeview-docs-site` (215+ crates) | `js-minify=on` | `149.5 MiB` | `11.96 MiB` | `17.9 ms` / `29.2 s` | Same interactive + visual checks, 0 errors |
 
 Values use a **hybrid memory model**: by default, an integer up to 32 bits is a number, a 64 or
 128 bit integer is a `BigInt`, a struct is an object, and a pointer is a `{ buf, off }` slot into
