@@ -86,11 +86,15 @@ final class NvResolvedBoxBorders {
   bool get hasVisibleBorder => top.isVisible || right.isVisible || bottom.isVisible || left.isVisible;
   bool get hasVisibleRing => ring?.isVisible ?? false;
 
+  /// Minimum border/outline width (`1.5px`) required to render twin lines for `double`.
+  static const double doubleBorderMinWidth = nvBorderDoubleMinWidthTenths * 0.1;
+
   /// Returns `[onPx, offPx]` dash intervals for `dashed`/`dotted`, else `null`.
+  /// `dotted` uses `[0.01, 2*w]` with round caps so dots keep a full `w` gap.
   static List<double>? dashPattern(int borderStyle, double strokeWidth) {
     final w = strokeWidth > 1.0 ? strokeWidth : 1.0;
     if (borderStyle == NvBorderStyle.dashed) return <double>[3.0 * w, 2.0 * w];
-    if (borderStyle == NvBorderStyle.dotted) return <double>[w, w];
+    if (borderStyle == NvBorderStyle.dotted) return <double>[0.01, 2.0 * w];
     return null;
   }
 }
@@ -224,10 +228,12 @@ final class NvBoxBordersView {
       ];
       var anyBound = false;
       for (var i = 0; i < 6; i++) {
-        if (slots[i] != 0) {
-          if (!present[i]) return null;
-          anyBound = true;
-        }
+        final raw = slots[i];
+        if (raw == nvSemanticSlotNoneRaw) continue;
+        if (!present[i]) return null;
+        if ((raw & nvSemanticSlotRoleMask) >= nvSemanticColorCount) return null;
+        if ((raw & nvSemanticSlotAlphaFlag) == 0 && (raw >>> 8) != 0) return null;
+        anyBound = true;
       }
       if (!anyBound) return null;
     }

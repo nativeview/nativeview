@@ -24,6 +24,11 @@ inline constexpr Key64 kBoxBordersKind = Key64(NV_TABLE_VISUAL_BOX_BORDERS_RESOU
 /// is authored without an explicit `ring-<color>`.
 inline constexpr uint32_t kDefaultRingColorRgba = 0x80F6823Bu;
 
+/// Minimum border/outline width in logical pixels (`1.5px`) required to render twin lines for
+/// `BorderStyle::Double` (thinner widths fall back to a solid stroke).
+inline constexpr float kBorderDoubleMinWidth =
+    static_cast<float>(NV_BORDER_DOUBLE_MIN_WIDTH_TENTHS) * 0.1f;
+
 /// Decoded stack-resident `nv.res.box_borders` payload (0 heap allocations).
 struct BoxBorders {
   uint8_t side_width_mask = 0u;
@@ -100,11 +105,12 @@ struct ResolvedBoxBorders {
 };
 
 /// Stroke dash pattern `(on_px, off_px)` matching Skia/Web for `Dashed` and `Dotted` styles.
+/// `Dotted` uses `(0.01, 2*w)` with round caps so each circular dot has a full `w` gap.
 /// Returns `{0, 0}` for `Solid`, `Double`, or `None`.
 [[nodiscard]] constexpr std::array<float, 2> border_dash_pattern(uint8_t style, float stroke_width) noexcept {
   const float w = stroke_width > 1.0f ? stroke_width : 1.0f;
   if (style == static_cast<uint8_t>(NV_BORDER_STYLE_DASHED)) return {3.0f * w, 2.0f * w};
-  if (style == static_cast<uint8_t>(NV_BORDER_STYLE_DOTTED)) return {w, w};
+  if (style == static_cast<uint8_t>(NV_BORDER_STYLE_DOTTED)) return {0.01f, 2.0f * w};
   return {0.0f, 0.0f};
 }
 
@@ -237,10 +243,12 @@ struct ResolvedBoxBorders {
     };
     bool any_bound = false;
     for (size_t i = 0u; i < 6u; ++i) {
-      if (sem_slots[i] != 0u) {
-        if (!present[i]) return std::nullopt;
-        any_bound = true;
-      }
+      const uint16_t raw = sem_slots[i];
+      if (raw == static_cast<uint16_t>(NV_SEMANTIC_SLOT_NONE_RAW)) continue;
+      if (!present[i]) return std::nullopt;
+      if ((raw & NV_SEMANTIC_SLOT_ROLE_MASK) >= NV_SEMANTIC_COLOR_COUNT) return std::nullopt;
+      if ((raw & NV_SEMANTIC_SLOT_ALPHA_FLAG) == 0u && (raw >> 8) != 0u) return std::nullopt;
+      any_bound = true;
     }
     if (!any_bound) return std::nullopt;
   }

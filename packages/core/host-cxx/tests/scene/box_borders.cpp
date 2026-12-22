@@ -68,7 +68,7 @@ void test_decoupled_ring_and_semantic_skip() {
   std::vector<uint32_t> words = {
       flags,
       fbits(3.0f), 0xFF3B82F6u, fbits(2.0f), 0xFFFFFFFFu,
-      0u, 0u, 0x00010002u,  // semantic slots bound on ring + ring_offset
+      0x007F007Fu, 0x007F007Fu, 0x00010000u,  // semantic slots bound on ring (role 0) + ring_offset (role 1)
   };
   const auto bytes = to_bytes(words);
   const auto dec = decode_box_borders(bytes);
@@ -114,10 +114,19 @@ void test_strict_validation_rejects_malformed() {
   CHECK(!decode_box_borders(to_bytes({NV_BOX_BORDERS_FLAG_RING_WIDTH, fbits(2.0f), 0u, 0u, 0u, 0u})).has_value());
   // Unset channel carrying non-zero word rejected
   CHECK(!decode_box_borders(to_bytes({NV_BOX_BORDERS_FLAG_RING_WIDTH, fbits(2.0f), 0xFFu, 0u, 0u})).has_value());
-  // Semantic section with all-zero slots rejected
-  CHECK(!decode_box_borders(to_bytes({NV_BOX_BORDERS_FLAG_RING_WIDTH | NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, fbits(2.0f), 0u, 0u, 0u, 0u, 0u, 0u})).has_value());
-  // Semantic slot bound to absent color channel rejected
-  CHECK(!decode_box_borders(to_bytes({NV_BOX_BORDERS_FLAG_RING_WIDTH | NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, fbits(2.0f), 0u, 0u, 0u, 0u, 0u, 1u})).has_value());
+  // Semantic section with all-NONE slots rejected
+  CHECK(!decode_box_borders(to_bytes({NV_BOX_BORDERS_FLAG_RING_WIDTH | NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, fbits(2.0f), 0u, 0u, 0u, 0x007F007Fu, 0x007F007Fu, 0x007F007Fu})).has_value());
+  // Semantic slot bound to absent color channel rejected (including role 0)
+  CHECK(!decode_box_borders(to_bytes({NV_BOX_BORDERS_FLAG_RING_WIDTH | NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, fbits(2.0f), 0u, 0u, 0u, 0x007F007Fu, 0x007F007Fu, 0x007F0000u})).has_value());
+  // Out-of-range semantic role (>= NV_SEMANTIC_COLOR_COUNT) rejected
+  CHECK(!decode_box_borders(to_bytes({NV_BOX_BORDERS_FLAG_RING_WIDTH | NV_BOX_BORDERS_FLAG_RING_COLOR | NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, fbits(2.0f), 0xFF3B82F6u, 0u, 0u, 0x007F007Fu, 0x007F007Fu, 0x007F0000u | NV_SEMANTIC_COLOR_COUNT})).has_value());
+  // Non-zero upper byte without ALPHA_FLAG rejected; with ALPHA_FLAG accepted
+  CHECK(!decode_box_borders(to_bytes({NV_BOX_BORDERS_FLAG_RING_WIDTH | NV_BOX_BORDERS_FLAG_RING_COLOR | NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, fbits(2.0f), 0xFF3B82F6u, 0u, 0u, 0x007F007Fu, 0x007F007Fu, 0x007F8002u})).has_value());
+  CHECK(decode_box_borders(to_bytes({NV_BOX_BORDERS_FLAG_RING_WIDTH | NV_BOX_BORDERS_FLAG_RING_COLOR | NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, fbits(2.0f), 0xFF3B82F6u, 0u, 0u, 0x007F007Fu, 0x007F007Fu, 0x007F8082u})).has_value());
+  // Dotted dash pattern uses 0.01 dot + 2*w gap, and double border min width is 1.5px
+  const auto dot = border_dash_pattern(NV_BORDER_STYLE_DOTTED, 4.0f);
+  CHECK(std::fabs(dot[0] - 0.01f) < 1e-5f && std::fabs(dot[1] - 8.0f) < 1e-5f);
+  CHECK(std::fabs(kBorderDoubleMinWidth - 1.5f) < 1e-5f);
 }
 
 }  // namespace

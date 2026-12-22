@@ -60,7 +60,7 @@ void runBoxBorders(Check c) {
       nvBoxBordersFlagRingInset |
       nvBoxBordersFlagHasSemanticSlots;
   final ringDec = NvBoxBordersView.tryDecode(_words(<int>[
-    rFlags, _fbits(3.0), 0xFF3B82F6, _fbits(2.0), 0xFFFFFFFF, 0, 0, 0x00010002,
+    rFlags, _fbits(3.0), 0xFF3B82F6, _fbits(2.0), 0xFFFFFFFF, 0x007F007F, 0x007F007F, 0x00010000,
   ]));
   c.that(ringDec != null, 'box_borders decodes ring with semantic slots');
   if (ringDec != null) {
@@ -86,6 +86,12 @@ void runBoxBorders(Check c) {
   c.that(NvBoxBordersView.tryDecode(_words(<int>[nvBoxBordersFlagRingWidth, _fbits(-1.0), 0, 0, 0])) == null, 'reject negative');
   c.that(NvBoxBordersView.tryDecode(_words(<int>[nvBoxBordersFlagRingWidth, 0x80000000, 0, 0, 0])) == null, 'reject -0.0');
   c.that(NvBoxBordersView.tryDecode(_words(<int>[nvBoxBordersFlagRingWidth, _fbits(2.0), 0, 0, 0, 0])) == null, 'reject trailing word');
-  c.that(NvBoxBordersView.tryDecode(_words(<int>[nvBoxBordersFlagRingWidth | nvBoxBordersFlagHasSemanticSlots, _fbits(2.0), 0, 0, 0, 0, 0, 0])) == null, 'reject empty semantic section');
-  c.that(NvBoxBordersView.tryDecode(_words(<int>[nvBoxBordersFlagRingWidth | nvBoxBordersFlagHasSemanticSlots, _fbits(2.0), 0, 0, 0, 0, 0, 1])) == null, 'reject orphan semantic slot');
+  c.that(NvBoxBordersView.tryDecode(_words(<int>[nvBoxBordersFlagRingWidth | nvBoxBordersFlagHasSemanticSlots, _fbits(2.0), 0, 0, 0, 0x007F007F, 0x007F007F, 0x007F007F])) == null, 'reject empty semantic section');
+  c.that(NvBoxBordersView.tryDecode(_words(<int>[nvBoxBordersFlagRingWidth | nvBoxBordersFlagHasSemanticSlots, _fbits(2.0), 0, 0, 0, 0x007F007F, 0x007F007F, 0x007F0000])) == null, 'reject orphan semantic slot role 0');
+  c.that(NvBoxBordersView.tryDecode(_words(<int>[nvBoxBordersFlagRingWidth | nvBoxBordersFlagRingColor | nvBoxBordersFlagHasSemanticSlots, _fbits(2.0), 0xFF3B82F6, 0, 0, 0x007F007F, 0x007F007F, 0x007F0000 | nvSemanticColorCount])) == null, 'reject out-of-range semantic role');
+  c.that(NvBoxBordersView.tryDecode(_words(<int>[nvBoxBordersFlagRingWidth | nvBoxBordersFlagRingColor | nvBoxBordersFlagHasSemanticSlots, _fbits(2.0), 0xFF3B82F6, 0, 0, 0x007F007F, 0x007F007F, 0x007F8002])) == null, 'reject upper byte without alpha flag');
+  c.that(NvBoxBordersView.tryDecode(_words(<int>[nvBoxBordersFlagRingWidth | nvBoxBordersFlagRingColor | nvBoxBordersFlagHasSemanticSlots, _fbits(2.0), 0xFF3B82F6, 0, 0, 0x007F007F, 0x007F007F, 0x007F8082])) != null, 'accept alpha-modulated semantic slot');
+  final dot = NvResolvedBoxBorders.dashPattern(NvBorderStyle.dotted, 4.0);
+  c.that(dot != null && (dot[0] - 0.01).abs() < 1e-5 && (dot[1] - 8.0).abs() < 1e-5, 'dotted dash pattern');
+  c.that((NvResolvedBoxBorders.doubleBorderMinWidth - 1.5).abs() < 1e-5, 'double border min width');
 }

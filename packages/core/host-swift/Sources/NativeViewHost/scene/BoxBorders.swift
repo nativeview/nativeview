@@ -140,12 +140,16 @@ public struct NvResolvedBoxBorders: Equatable, Hashable, Sendable {
         ring?.isVisible ?? false
     }
 
+    /// Minimum border/outline width (`1.5px`) required to render twin lines for `.double`.
+    public static let doubleBorderMinWidth: Float = Float(nvBorderDoubleMinWidthTenths) * 0.1
+
     /// Stroke dash pattern `(onPx, offPx)` matching Skia/Web for `dashed` and `dotted` styles.
+    /// `dotted` uses `(0.01, 2*w)` with round caps so adjacent dots have a full `w` gap.
     public static func dashPattern(style: NvBorderStyle, strokeWidth: Float) -> (Float, Float)? {
         let w: Float = strokeWidth > 1 ? strokeWidth : 1
         switch style {
         case .dashed: return (3 * w, 2 * w)
-        case .dotted: return (w, w)
+        case .dotted: return (0.01, 2 * w)
         case .solid, .double, .none_: return nil
         }
     }
@@ -289,26 +293,27 @@ public enum NvBoxBordersView {
             let s0 = loadU32(bytes, at: cursor * 4)
             let s1 = loadU32(bytes, at: (cursor + 1) * 4)
             let s2 = loadU32(bytes, at: (cursor + 2) * 4)
-            let slots: (UInt16, UInt16, UInt16, UInt16, UInt16, UInt16) = (
-                UInt16(truncatingIfNeeded: s0),
-                UInt16(truncatingIfNeeded: s0 >> 16),
-                UInt16(truncatingIfNeeded: s1),
-                UInt16(truncatingIfNeeded: s1 >> 16),
-                UInt16(truncatingIfNeeded: s2),
-                UInt16(truncatingIfNeeded: s2 >> 16)
-            )
-            let p0 = (sc & 1) != 0
-            let p1 = (sc & 2) != 0
-            let p2 = (sc & 4) != 0
-            let p3 = (sc & 8) != 0
-            let p4 = (flags & nvBoxBordersFlagRingColor) != 0
-            let p5 = (flags & nvBoxBordersFlagRingOffsetColor) != 0
-            if (slots.0 != 0 && !p0) || (slots.1 != 0 && !p1) || (slots.2 != 0 && !p2)
-                || (slots.3 != 0 && !p3) || (slots.4 != 0 && !p4) || (slots.5 != 0 && !p5)
-            {
-                return nil
+            let noneRaw = UInt16(nvSemanticSlotNoneRaw)
+            let roleMask = UInt16(nvSemanticSlotRoleMask)
+            let alphaFlag = UInt16(nvSemanticSlotAlphaFlag)
+            let maxRoles = UInt16(nvSemanticColorCount)
+            var anyBound = false
+            func checkSlot(_ raw: UInt16, _ present: Bool) -> Bool {
+                if raw == noneRaw { return true }
+                guard present else { return false }
+                guard (raw & roleMask) < maxRoles else { return false }
+                if (raw & alphaFlag) == 0 && (raw >> 8) != 0 { return false }
+                anyBound = true
+                return true
             }
-            if slots.0 == 0 && slots.1 == 0 && slots.2 == 0 && slots.3 == 0 && slots.4 == 0 && slots.5 == 0 {
+            guard checkSlot(UInt16(truncatingIfNeeded: s0), (sc & 1) != 0),
+                  checkSlot(UInt16(truncatingIfNeeded: s0 >> 16), (sc & 2) != 0),
+                  checkSlot(UInt16(truncatingIfNeeded: s1), (sc & 4) != 0),
+                  checkSlot(UInt16(truncatingIfNeeded: s1 >> 16), (sc & 8) != 0),
+                  checkSlot(UInt16(truncatingIfNeeded: s2), (flags & nvBoxBordersFlagRingColor) != 0),
+                  checkSlot(UInt16(truncatingIfNeeded: s2 >> 16), (flags & nvBoxBordersFlagRingOffsetColor) != 0),
+                  anyBound
+            else {
                 return nil
             }
         }

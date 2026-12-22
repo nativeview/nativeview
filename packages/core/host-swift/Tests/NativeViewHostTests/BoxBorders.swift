@@ -61,7 +61,7 @@ final class BoxBordersTests: XCTestCase {
         let bytes = packWords([
             flags,
             Float(3.0).bitPattern, 0xFF3B_82F6, Float(2.0).bitPattern, 0xFFFF_FFFF,
-            0, 0, 0x0001_0002,
+            0x007F_007F, 0x007F_007F, 0x0001_0000,
         ])
         guard let dec = NvBoxBordersView.decode(bytes) else {
             return XCTFail("expected valid ring BoxBorders")
@@ -88,7 +88,14 @@ final class BoxBordersTests: XCTestCase {
         XCTAssertNil(NvBoxBordersView.decode(packWords([nvBoxBordersFlagRingWidth, Float(-1).bitPattern, 0, 0, 0])))
         XCTAssertNil(NvBoxBordersView.decode(packWords([nvBoxBordersFlagRingWidth, 0x8000_0000, 0, 0, 0])))
         XCTAssertNil(NvBoxBordersView.decode(packWords([nvBoxBordersFlagRingWidth, Float(2).bitPattern, 0, 0, 0, 0])))
-        XCTAssertNil(NvBoxBordersView.decode(packWords([nvBoxBordersFlagRingWidth | nvBoxBordersFlagHasSemanticSlots, Float(2).bitPattern, 0, 0, 0, 0, 0, 0])))
-        XCTAssertNil(NvBoxBordersView.decode(packWords([nvBoxBordersFlagRingWidth | nvBoxBordersFlagHasSemanticSlots, Float(2).bitPattern, 0, 0, 0, 0, 0, 1])))
+        XCTAssertNil(NvBoxBordersView.decode(packWords([nvBoxBordersFlagRingWidth | nvBoxBordersFlagHasSemanticSlots, Float(2).bitPattern, 0, 0, 0, 0x007F_007F, 0x007F_007F, 0x007F_007F])))
+        XCTAssertNil(NvBoxBordersView.decode(packWords([nvBoxBordersFlagRingWidth | nvBoxBordersFlagHasSemanticSlots, Float(2).bitPattern, 0, 0, 0, 0x007F_007F, 0x007F_007F, 0x007F_0000])))
+        XCTAssertNil(NvBoxBordersView.decode(packWords([nvBoxBordersFlagRingWidth | nvBoxBordersFlagRingColor | nvBoxBordersFlagHasSemanticSlots, Float(2).bitPattern, 0xFF3B_82F6, 0, 0, 0x007F_007F, 0x007F_007F, 0x007F_0000 | nvSemanticColorCount])))
+        XCTAssertNil(NvBoxBordersView.decode(packWords([nvBoxBordersFlagRingWidth | nvBoxBordersFlagRingColor | nvBoxBordersFlagHasSemanticSlots, Float(2).bitPattern, 0xFF3B_82F6, 0, 0, 0x007F_007F, 0x007F_007F, 0x007F_8002])))
+        XCTAssertNotNil(NvBoxBordersView.decode(packWords([nvBoxBordersFlagRingWidth | nvBoxBordersFlagRingColor | nvBoxBordersFlagHasSemanticSlots, Float(2).bitPattern, 0xFF3B_82F6, 0, 0, 0x007F_007F, 0x007F_007F, 0x007F_8082])))
+        let dot = NvResolvedBoxBorders.dashPattern(style: .dotted, strokeWidth: 4)
+        XCTAssertEqual(dot?.0 ?? -1, 0.01, accuracy: 1e-5)
+        XCTAssertEqual(dot?.1 ?? -1, 8.0, accuracy: 1e-5)
+        XCTAssertEqual(NvResolvedBoxBorders.doubleBorderMinWidth, 1.5, accuracy: 1e-5)
     }
 }

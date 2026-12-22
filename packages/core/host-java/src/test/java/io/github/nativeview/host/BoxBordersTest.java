@@ -58,8 +58,11 @@ final class BoxBordersTest {
                 | NvRuntimeAbi.BOX_BORDERS_FLAG_RING_INSET
                 | NvRuntimeAbi.BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS;
         final BoxBorders ringDec = BoxBorders.decode(words(
-                rFlags, fbits(3f), 0xFF3B82F6, fbits(2f), 0xFFFFFFFF, 0, 0, 0x00010002));
-        c.that(ringDec != null, "box_borders decodes ring with trailing semantic slots");
+                rFlags, fbits(3f), 0xFF3B82F6, fbits(2f), 0xFFFFFFFF, 0x007F007F, 0x007F007F, 0x00010000));
+        final BoxBorders ringDec2 = BoxBorders.decode(words(
+                rFlags, fbits(3f), 0xFF3B82F6, fbits(2f), 0xFFFFFFFF, 0x007F007F, 0x007F007F, 0x00010000));
+        c.that(ringDec != null && ringDec.equals(ringDec2) && ringDec.hashCode() == ringDec2.hashCode(), "structural equality + hashCode");
+        c.that(ringDec != null && !ringDec.equals(dec), "distinct BoxBorders not equal");
         if (ringDec != null) {
             final BoxBorders.Resolved res = new BoxBorders.Resolved();
             BoxBorders.resolve(0f, 0, NvTables.Values.BorderStyle.SOLID, ringDec, false, res);
@@ -82,7 +85,13 @@ final class BoxBordersTest {
         c.that(BoxBorders.decode(words(NvRuntimeAbi.BOX_BORDERS_FLAG_RING_WIDTH, fbits(-1f), 0, 0, 0)) == null, "reject negative width");
         c.that(BoxBorders.decode(words(NvRuntimeAbi.BOX_BORDERS_FLAG_RING_WIDTH, 0x80000000, 0, 0, 0)) == null, "reject -0.0 width");
         c.that(BoxBorders.decode(words(NvRuntimeAbi.BOX_BORDERS_FLAG_RING_WIDTH, fbits(2f), 0, 0, 0, 0)) == null, "reject trailing word");
-        c.that(BoxBorders.decode(words(NvRuntimeAbi.BOX_BORDERS_FLAG_RING_WIDTH | NvRuntimeAbi.BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, fbits(2f), 0, 0, 0, 0, 0, 0)) == null, "reject empty semantic section");
-        c.that(BoxBorders.decode(words(NvRuntimeAbi.BOX_BORDERS_FLAG_RING_WIDTH | NvRuntimeAbi.BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, fbits(2f), 0, 0, 0, 0, 0, 1)) == null, "reject orphan semantic slot");
+        c.that(BoxBorders.decode(words(NvRuntimeAbi.BOX_BORDERS_FLAG_RING_WIDTH | NvRuntimeAbi.BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, fbits(2f), 0, 0, 0, 0x007F007F, 0x007F007F, 0x007F007F)) == null, "reject empty semantic section");
+        c.that(BoxBorders.decode(words(NvRuntimeAbi.BOX_BORDERS_FLAG_RING_WIDTH | NvRuntimeAbi.BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, fbits(2f), 0, 0, 0, 0x007F007F, 0x007F007F, 0x007F0000)) == null, "reject orphan semantic slot role 0");
+        c.that(BoxBorders.decode(words(NvRuntimeAbi.BOX_BORDERS_FLAG_RING_WIDTH | NvRuntimeAbi.BOX_BORDERS_FLAG_RING_COLOR | NvRuntimeAbi.BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, fbits(2f), 0xFF3B82F6, 0, 0, 0x007F007F, 0x007F007F, 0x007F0000 | NvRuntimeAbi.SEMANTIC_COLOR_COUNT)) == null, "reject out-of-range semantic role");
+        c.that(BoxBorders.decode(words(NvRuntimeAbi.BOX_BORDERS_FLAG_RING_WIDTH | NvRuntimeAbi.BOX_BORDERS_FLAG_RING_COLOR | NvRuntimeAbi.BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, fbits(2f), 0xFF3B82F6, 0, 0, 0x007F007F, 0x007F007F, 0x007F8002)) == null, "reject upper byte without alpha flag");
+        c.that(BoxBorders.decode(words(NvRuntimeAbi.BOX_BORDERS_FLAG_RING_WIDTH | NvRuntimeAbi.BOX_BORDERS_FLAG_RING_COLOR | NvRuntimeAbi.BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, fbits(2f), 0xFF3B82F6, 0, 0, 0x007F007F, 0x007F007F, 0x007F8082)) != null, "accept alpha-modulated semantic slot");
+        final float[] dot = BoxBorders.dashPattern(NvTables.Values.BorderStyle.DOTTED, 4f);
+        c.that(dot != null && Math.abs(dot[0] - 0.01f) < 1e-5f && Math.abs(dot[1] - 8f) < 1e-5f, "dotted dash pattern");
+        c.that(Math.abs(BoxBorders.DOUBLE_BORDER_MIN_WIDTH - 1.5f) < 1e-5f, "double border min width");
     }
 }

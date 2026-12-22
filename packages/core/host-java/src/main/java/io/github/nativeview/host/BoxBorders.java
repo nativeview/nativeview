@@ -16,6 +16,9 @@ public final class BoxBorders {
     /** Default Tailwind v4 focus ring color ({@code rgba(59, 130, 246, 128)}). */
     public static final int DEFAULT_RING_COLOR_RGBA = 0x80F6823B;
 
+    /** Minimum border/outline width ({@code 1.5px}) required to render twin lines for {@code DOUBLE}. */
+    public static final float DOUBLE_BORDER_MIN_WIDTH = NvRuntimeAbi.BORDER_DOUBLE_MIN_WIDTH_TENTHS * 0.1f;
+
     private static final int NEG_ZERO_BITS = 0x80000000;
 
     public final int sideWidthMask;
@@ -263,10 +266,12 @@ public final class BoxBorders {
             };
             boolean anyBound = false;
             for (int i = 0; i < 6; i++) {
-                if (slots[i] != 0) {
-                    if (!present[i]) return null;
-                    anyBound = true;
-                }
+                final int raw = slots[i];
+                if (raw == NvRuntimeAbi.SEMANTIC_SLOT_NONE_RAW) continue;
+                if (!present[i]) return null;
+                if ((raw & NvRuntimeAbi.SEMANTIC_SLOT_ROLE_MASK) >= NvRuntimeAbi.SEMANTIC_COLOR_COUNT) return null;
+                if ((raw & NvRuntimeAbi.SEMANTIC_SLOT_ALPHA_FLAG) == 0 && (raw >>> 8) != 0) return null;
+                anyBound = true;
             }
             if (!anyBound) return null;
         }
@@ -334,11 +339,66 @@ public final class BoxBorders {
         }
     }
 
-    /** Returns {@code [onPx, offPx]} dash intervals for {@code DASHED}/{@code DOTTED}, else {@code null}. */
+    /**
+     * Returns {@code [onPx, offPx]} dash intervals for {@code DASHED}/{@code DOTTED}, else {@code null}.
+     * {@code DOTTED} uses {@code [0.01, 2*w]} with round caps so dots keep a full {@code w} gap.
+     */
     public static float[] dashPattern(int borderStyle, float strokeWidth) {
         final float w = Math.max(1f, strokeWidth);
         if (borderStyle == NvTables.Values.BorderStyle.DASHED) return new float[]{3f * w, 2f * w};
-        if (borderStyle == NvTables.Values.BorderStyle.DOTTED) return new float[]{w, w};
+        if (borderStyle == NvTables.Values.BorderStyle.DOTTED) return new float[]{0.01f, 2f * w};
         return null;
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+        if (this == obj) return true;
+        if (!(obj instanceof BoxBorders)) return false;
+        final BoxBorders o = (BoxBorders) obj;
+        return sideWidthMask == o.sideWidthMask
+                && sideColorMask == o.sideColorMask
+                && sideStyleMask == o.sideStyleMask
+                && logicalInline == o.logicalInline
+                && Float.floatToIntBits(widthTop) == Float.floatToIntBits(o.widthTop)
+                && Float.floatToIntBits(widthRight) == Float.floatToIntBits(o.widthRight)
+                && Float.floatToIntBits(widthBottom) == Float.floatToIntBits(o.widthBottom)
+                && Float.floatToIntBits(widthLeft) == Float.floatToIntBits(o.widthLeft)
+                && colorTop == o.colorTop && colorRight == o.colorRight
+                && colorBottom == o.colorBottom && colorLeft == o.colorLeft
+                && styleTop == o.styleTop && styleRight == o.styleRight
+                && styleBottom == o.styleBottom && styleLeft == o.styleLeft
+                && ringFlags == o.ringFlags
+                && Float.floatToIntBits(ringWidth) == Float.floatToIntBits(o.ringWidth)
+                && ringColor == o.ringColor
+                && Float.floatToIntBits(ringOffsetWidth) == Float.floatToIntBits(o.ringOffsetWidth)
+                && ringOffsetColor == o.ringOffsetColor
+                && ringInset == o.ringInset;
+    }
+
+    @Override
+    public int hashCode() {
+        int h = sideWidthMask;
+        h = 31 * h + sideColorMask;
+        h = 31 * h + sideStyleMask;
+        h = 31 * h + (logicalInline ? 1 : 0);
+        h = 31 * h + Float.floatToIntBits(widthTop);
+        h = 31 * h + Float.floatToIntBits(widthRight);
+        h = 31 * h + Float.floatToIntBits(widthBottom);
+        h = 31 * h + Float.floatToIntBits(widthLeft);
+        h = 31 * h + colorTop;
+        h = 31 * h + colorRight;
+        h = 31 * h + colorBottom;
+        h = 31 * h + colorLeft;
+        h = 31 * h + styleTop;
+        h = 31 * h + styleRight;
+        h = 31 * h + styleBottom;
+        h = 31 * h + styleLeft;
+        h = 31 * h + ringFlags;
+        h = 31 * h + Float.floatToIntBits(ringWidth);
+        h = 31 * h + ringColor;
+        h = 31 * h + Float.floatToIntBits(ringOffsetWidth);
+        h = 31 * h + ringOffsetColor;
+        h = 31 * h + (ringInset ? 1 : 0);
+        return h;
     }
 }

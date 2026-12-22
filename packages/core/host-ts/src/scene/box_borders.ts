@@ -3,6 +3,7 @@
  * word-identical to Rust `nativeview_tables::tables::BoxBorders`.
  */
 import {
+  NV_BORDER_DOUBLE_MIN_WIDTH_TENTHS,
   NV_BOX_BORDERS_ANY_SIDE_MASK,
   NV_BOX_BORDERS_BORDER_STYLE_MAX,
   NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS,
@@ -24,8 +25,12 @@ import {
   NV_BOX_BORDERS_STYLE_BITS_PER_SIDE,
   NV_BOX_BORDERS_STYLE_BITS_SHIFT,
   NV_BOX_BORDERS_STYLE_MASK,
+  NV_SEMANTIC_COLOR_COUNT,
+  NV_SEMANTIC_SLOT_ALPHA_FLAG,
+  NV_SEMANTIC_SLOT_NONE_RAW,
+  NV_SEMANTIC_SLOT_ROLE_MASK,
 } from '../generated/nv_abi.generated.ts';
-import { VisualTable } from '../generated/nv_tables.generated.ts';
+import { NvBorderStyle, VisualTable } from '../generated/nv_tables.generated.ts';
 
 /** Resource kind key of `nv.res.box_borders` (`BoxBorders::KIND`). */
 export const NV_BOX_BORDERS_KIND = VisualTable.resourceKinds.boxBorders;
@@ -33,24 +38,8 @@ export const NV_BOX_BORDERS_KIND = VisualTable.resourceKinds.boxBorders;
 /** Default Tailwind v4 focus ring color (`rgba(59, 130, 246, 128)`). */
 export const NV_DEFAULT_RING_COLOR_RGBA = 0x80f6823b;
 
-/** `BorderStyle` discriminants (`Solid=0, Dashed=1, Dotted=2, Double=3, None=4`). */
-export const NV_BORDER_STYLE = Object.freeze({
-  Solid: 0,
-  Dashed: 1,
-  Dotted: 2,
-  Double: 3,
-  None: 4,
-} as const);
-
-/** `CornerShapeKind` discriminants (`Round=0, Squircle=1, Bevel=2, Scoop=3, Notch=4, Square=5`). */
-export const NV_CORNER_SHAPE_KIND = Object.freeze({
-  Round: 0,
-  Squircle: 1,
-  Bevel: 2,
-  Scoop: 3,
-  Notch: 4,
-  Square: 5,
-} as const);
+/** Minimum border/outline width (`1.5px`) required to render twin lines for `BorderStyle::Double`. */
+export const NV_BORDER_DOUBLE_MIN_WIDTH = NV_BORDER_DOUBLE_MIN_WIDTH_TENTHS * 0.1;
 
 export interface BoxBorders {
   readonly sideWidthMask: number;
@@ -199,10 +188,12 @@ export function decodeBoxBorders(bytes: Uint8Array): BoxBorders | null {
     ];
     let anyBound = false;
     for (let i = 0; i < 6; i++) {
-      if (slots[i]! !== 0) {
-        if (!present[i]) return null;
-        anyBound = true;
-      }
+      const raw = slots[i]!;
+      if (raw === NV_SEMANTIC_SLOT_NONE_RAW) continue;
+      if (!present[i]) return null;
+      if ((raw & NV_SEMANTIC_SLOT_ROLE_MASK) >= NV_SEMANTIC_COLOR_COUNT) return null;
+      if ((raw & NV_SEMANTIC_SLOT_ALPHA_FLAG) === 0 && (raw >>> 8) !== 0) return null;
+      anyBound = true;
     }
     if (!anyBound) return null;
   }
@@ -237,9 +228,9 @@ export function resolveBoxBorders(
   isRtl = false,
 ): ResolvedBoxBorders {
   const effBaseStyle =
-    baseStyle >= 0 && baseStyle <= NV_BOX_BORDERS_BORDER_STYLE_MAX ? baseStyle : NV_BORDER_STYLE.Solid;
+    baseStyle >= 0 && baseStyle <= NV_BOX_BORDERS_BORDER_STYLE_MAX ? baseStyle : NvBorderStyle.SOLID;
   const rawBase = cleanNonNeg(baseWidth);
-  const effBaseW = effBaseStyle === NV_BORDER_STYLE.None ? 0 : rawBase;
+  const effBaseW = effBaseStyle === NvBorderStyle.NONE ? 0 : rawBase;
   const def: ResolvedSideBorder = { width: effBaseW, color: baseColor >>> 0, style: effBaseStyle };
   if (borders === null) {
     return { sides: [def, def, def, def], ring: null };
@@ -252,7 +243,7 @@ export function resolveBoxBorders(
     const bit = 1 << slot;
     const st = (borders.sideStyleMask & bit) !== 0 ? borders.styles[slot]! : effBaseStyle;
     const w =
-      st === NV_BORDER_STYLE.None
+      st === NvBorderStyle.NONE
         ? 0
         : (borders.sideWidthMask & bit) !== 0
           ? cleanNonNeg(borders.widths[slot]!)

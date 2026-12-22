@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  NV_BORDER_STYLE,
+  NV_BORDER_DOUBLE_MIN_WIDTH,
   NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS,
   NV_BOX_BORDERS_FLAG_LOGICAL_INLINE,
   NV_BOX_BORDERS_FLAG_RING_COLOR,
@@ -15,6 +15,9 @@ import {
   NV_BOX_BORDERS_SIDE_STYLE_SHIFT,
   NV_BOX_BORDERS_SIDE_WIDTH_SHIFT,
   NV_BOX_BORDERS_STYLE_BITS_SHIFT,
+  NV_SEMANTIC_COLOR_COUNT,
+  NvBorderStyle,
+  NvCornerShapeKind,
   decodeBoxBorders,
   resolveBoxBorders,
 } from '../src/index.ts';
@@ -39,9 +42,9 @@ test('BoxBorders decodes per-side logical borders, RTL swap, decoupled ring, and
       (0x0d << NV_BOX_BORDERS_SIDE_COLOR_SHIFT) |
       (0x0e << NV_BOX_BORDERS_SIDE_STYLE_SHIFT) |
       NV_BOX_BORDERS_FLAG_LOGICAL_INLINE |
-      (NV_BORDER_STYLE.None << (NV_BOX_BORDERS_STYLE_BITS_SHIFT + 3)) |
-      (NV_BORDER_STYLE.Dashed << (NV_BOX_BORDERS_STYLE_BITS_SHIFT + 6)) |
-      (NV_BORDER_STYLE.Dotted << (NV_BOX_BORDERS_STYLE_BITS_SHIFT + 9))) >>>
+      (NvBorderStyle.NONE << (NV_BOX_BORDERS_STYLE_BITS_SHIFT + 3)) |
+      (NvBorderStyle.DASHED << (NV_BOX_BORDERS_STYLE_BITS_SHIFT + 6)) |
+      (NvBorderStyle.DOTTED << (NV_BOX_BORDERS_STYLE_BITS_SHIFT + 9))) >>>
     0;
   const dec = decodeBoxBorders(
     packWords([
@@ -51,18 +54,18 @@ test('BoxBorders decodes per-side logical borders, RTL swap, decoupled ring, and
     ]),
   );
   assert.ok(dec !== null);
-  const ltr = resolveBoxBorders(1, 0xffffffff, NV_BORDER_STYLE.Solid, dec, false);
+  const ltr = resolveBoxBorders(1, 0xffffffff, NvBorderStyle.SOLID, dec, false);
   assert.equal(ltr.sides[0].width, 2);
   assert.equal(ltr.sides[1].width, 0);
-  assert.equal(ltr.sides[1].style, NV_BORDER_STYLE.None);
+  assert.equal(ltr.sides[1].style, NvBorderStyle.NONE);
   assert.equal(ltr.sides[2].width, 1);
-  assert.equal(ltr.sides[2].style, NV_BORDER_STYLE.Dashed);
+  assert.equal(ltr.sides[2].style, NvBorderStyle.DASHED);
   assert.equal(ltr.sides[3].width, 6);
-  assert.equal(ltr.sides[3].style, NV_BORDER_STYLE.Dotted);
+  assert.equal(ltr.sides[3].style, NvBorderStyle.DOTTED);
 
-  const rtl = resolveBoxBorders(1, 0xffffffff, NV_BORDER_STYLE.Solid, dec, true);
+  const rtl = resolveBoxBorders(1, 0xffffffff, NvBorderStyle.SOLID, dec, true);
   assert.equal(rtl.sides[1].width, 6);
-  assert.equal(rtl.sides[1].style, NV_BORDER_STYLE.Dotted);
+  assert.equal(rtl.sides[1].style, NvBorderStyle.DOTTED);
   assert.equal(rtl.sides[3].width, 0);
 
   const rFlags =
@@ -75,10 +78,10 @@ test('BoxBorders decodes per-side logical borders, RTL swap, decoupled ring, and
       NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS) >>>
     0;
   const ringDec = decodeBoxBorders(
-    packWords([rFlags, fbits(3), 0xff3b82f6, fbits(2), 0xffffffff, 0, 0, 0x00010002]),
+    packWords([rFlags, fbits(3), 0xff3b82f6, fbits(2), 0xffffffff, 0x007f007f, 0x007f007f, 0x00010000]),
   );
   assert.ok(ringDec !== null);
-  const rRes = resolveBoxBorders(0, 0, NV_BORDER_STYLE.Solid, ringDec, false);
+  const rRes = resolveBoxBorders(0, 0, NvBorderStyle.SOLID, ringDec, false);
   assert.ok(rRes.ring !== null);
   assert.equal(rRes.ring.width, 3);
   assert.equal(rRes.ring.color, 0xff3b82f6);
@@ -96,6 +99,11 @@ test('BoxBorders decodes per-side logical borders, RTL swap, decoupled ring, and
   assert.equal(decodeBoxBorders(packWords([NV_BOX_BORDERS_FLAG_RING_WIDTH, fbits(-1), 0, 0, 0])), null);
   assert.equal(decodeBoxBorders(packWords([NV_BOX_BORDERS_FLAG_RING_WIDTH, 0x80000000, 0, 0, 0])), null);
   assert.equal(decodeBoxBorders(packWords([NV_BOX_BORDERS_FLAG_RING_WIDTH, fbits(2), 0, 0, 0, 0])), null);
-  assert.equal(decodeBoxBorders(packWords([NV_BOX_BORDERS_FLAG_RING_WIDTH | NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, fbits(2), 0, 0, 0, 0, 0, 0])), null);
-  assert.equal(decodeBoxBorders(packWords([NV_BOX_BORDERS_FLAG_RING_WIDTH | NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, fbits(2), 0, 0, 0, 0, 0, 1])), null);
+  assert.equal(decodeBoxBorders(packWords([NV_BOX_BORDERS_FLAG_RING_WIDTH | NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, fbits(2), 0, 0, 0, 0x007f007f, 0x007f007f, 0x007f007f])), null);
+  assert.equal(decodeBoxBorders(packWords([NV_BOX_BORDERS_FLAG_RING_WIDTH | NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, fbits(2), 0, 0, 0, 0x007f007f, 0x007f007f, 0x007f0000])), null);
+  assert.equal(decodeBoxBorders(packWords([NV_BOX_BORDERS_FLAG_RING_WIDTH | NV_BOX_BORDERS_FLAG_RING_COLOR | NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, fbits(2), 0xff3b82f6, 0, 0, 0x007f007f, 0x007f007f, 0x007f0000 | NV_SEMANTIC_COLOR_COUNT])), null);
+  assert.equal(decodeBoxBorders(packWords([NV_BOX_BORDERS_FLAG_RING_WIDTH | NV_BOX_BORDERS_FLAG_RING_COLOR | NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, fbits(2), 0xff3b82f6, 0, 0, 0x007f007f, 0x007f007f, 0x007f8002])), null);
+  assert.ok(decodeBoxBorders(packWords([NV_BOX_BORDERS_FLAG_RING_WIDTH | NV_BOX_BORDERS_FLAG_RING_COLOR | NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, fbits(2), 0xff3b82f6, 0, 0, 0x007f007f, 0x007f007f, 0x007f8082])) !== null);
+  assert.equal(NvCornerShapeKind.SQUIRCLE, 1);
+  assert.ok(Math.abs(NV_BORDER_DOUBLE_MIN_WIDTH - 1.5) < 1e-6);
 });
