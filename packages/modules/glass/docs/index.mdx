@@ -5,9 +5,25 @@ description: Add Liquid Glass material surfaces, shape-merging containers, and g
 
 `nativeview-glass` provides a declarative Liquid Glass material primitive (`GlassSpec` and `NodeGlassExt`) plus a grouping container (`GlassEffectContainer`) that merges nearby glass elements smoothly.
 
-## Applying Liquid Glass to any node
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-glass` is a UI material crate (`nv.glass`), not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering glass nodes with the standard host packs (or individual `glass` host leaves), or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
+</Callout>
 
-Call `.glass(...)` on a `Node` (or attach `glass_modifier(...)` via `.with(...)`) with a static or reactive `Option<GlassSpec>`. Returning `None` detaches the glass surface cleanly.
+## Quickstart
+
+<LangOnly lang="rust">
+
+Call `.glass(...)` on a `Node` (or attach `glass_modifier(...)` via `.with(...)`) with a static or reactive `Option<GlassSpec>`. Returning `None` detaches the glass surface cleanly:
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Mount a NativeView surface with the standard host pack or glass host leaf to render `nv.glass` material layers natively:
+
+</LangOnly>
+
+<LangTabs>
 
 ```rust
 use nativeview_abi::ColorRgba;
@@ -34,95 +50,6 @@ fn glass_cards() -> impl View {
             .style(TypedStyle::new().padding(16.0).radius(20.0))
             .child(Text("Tinted")),
     )
-}
-```
-
-### `GlassSpec` options
-
-- `GlassSpec::regular()` — balanced backdrop blur, lens refraction, and specular rim.
-- `GlassSpec::clear()` — lighter blur and subtle tint for media backdrops.
-- `GlassSpec::tinted(color)` — tinted glass body blended with `color`.
-- `.interactive(true)` — enables interactive specular boost and OS-native interactive glass behavior.
-- `.continuous_corners(true)` — uses continuous superellipse corners instead of circular arcs.
-- `.refraction(0.0..=1.0)` / `.specular(0.0..=1.0)` — overrides variant defaults.
-- `.corner_radius(px)` — overrides `Visual::border_radius` for the lens shape.
-- `.merge_group(id)` / `.merge_spacing(px)` — groups nearby sibling shapes for smooth-union merging.
-
-## Merging nearby shapes
-
-Wrap adjacent glass pills in `GlassEffectContainer` to merge shapes whose edges fall within `spacing` logical pixels:
-
-```rust
-use nativeview_style::TypedStyle;
-use nativeview_ui::{GlassEffectContainer, GlassSpec, NodeGlassExt};
-use nativeview_view::{view, Node, Text, View};
-
-fn media_pills() -> impl View {
-    let pill = GlassSpec::regular()
-        .interactive(true)
-        .merge_group(1)
-        .merge_spacing(24.0);
-
-    view! {
-        GlassEffectContainer(spacing: 24.0, merge_group: 1u32) {
-            Node(style: TypedStyle::new().flex_row().gap(8.0)) {
-                Node::new()
-                    .glass(Some(pill))
-                    .style(TypedStyle::new().padding_xy(16.0, 8.0).radius(999.0))
-                    .child(Text("Play"))
-                Node::new()
-                    .glass(Some(pill))
-                    .style(TypedStyle::new().padding_xy(16.0, 8.0).radius(999.0))
-                    .child(Text("Next"))
-            }
-        }
-    }
-}
-```
-
-## Theme preference and `nativeview-ui` controls
-
-`Theme::with_chrome_material(ChromeMaterial)` controls whether floating chrome (`Toolbar`, `TabList`, `Sheet`, and `BottomSheet`) uses Liquid Glass by default:
-
-- `ChromeMaterial::Platform` (default) — enables Liquid Glass automatically when `Theme::look` is `PlatformLook::Apple` (standard contrast) and keeps opaque surfaces elsewhere.
-- `ChromeMaterial::Glass` — opts in to Liquid Glass chrome on every platform (disabled automatically in high-contrast themes).
-- `ChromeMaterial::Flat` — keeps opaque surfaces everywhere.
-
-Individual components can also opt in directly regardless of the theme setting:
-
-- `Button(variant: ButtonVariant::Glass)`
-- `Toolbar(variant: ToolbarVariant::Glass)`
-- `TabList(variant: TabListVariant::Glass)`
-- `Sheet(variant: SheetVariant::Glass, ...)` and `BottomSheet(variant: SheetVariant::Glass, ...)`
-
-## Standard frosted backdrop presets
-
-When you only need frosted backdrop blur without lens refraction or shape merging, use `TypedStyle::backdrop_material` from `nativeview-style`:
-
-```rust
-use nativeview_style::{BlurMaterial, TypedStyle};
-
-let frosted = TypedStyle::new()
-    .backdrop_material(BlurMaterial::Regular)
-    .radius(16.0);
-```
-
-## Using from Other Languages
-
-<Callout kind="info" title="UI Component Crate (Not a Service Client)">
-`nativeview-glass` is a UI material crate (`nv.glass`), not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering glass nodes with the standard host packs (or individual `glass` host leaves), or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
-</Callout>
-
-<LangTabs>
-
-```rust title="Rust (view! node modifier)"
-use nativeview_ui::{GlassSpec, NodeGlassExt};
-use nativeview_view::{Node, Text, View};
-
-pub fn GlassBadge() -> impl View {
-    Node::new()
-        .glass(Some(GlassSpec::regular().continuous_corners(true)))
-        .child(Text("Liquid Glass"))
 }
 ```
 
@@ -179,3 +106,81 @@ export {};
 ```
 
 </LangTabs>
+
+### `GlassSpec` options
+
+- `GlassSpec::regular()` — balanced backdrop blur, lens refraction, and specular rim.
+- `GlassSpec::clear()` — lighter blur and subtle tint for media backdrops.
+- `GlassSpec::tinted(color)` — tinted glass body blended with `color`.
+- `.interactive(true)` — enables interactive specular boost and OS-native interactive glass behavior.
+- `.continuous_corners(true)` — uses continuous superellipse corners instead of circular arcs.
+- `.refraction(0.0..=1.0)` / `.specular(0.0..=1.0)` — overrides variant defaults.
+- `.corner_radius(px)` — overrides `Visual::border_radius` for the lens shape.
+- `.merge_group(id)` / `.merge_spacing(px)` — groups nearby sibling shapes for smooth-union merging.
+
+## Merging nearby shapes
+
+Wrap adjacent glass pills in `GlassEffectContainer` to merge shapes whose edges fall within `spacing` logical pixels:
+
+<LangOnly lang="rust">
+
+```rust
+use nativeview_style::TypedStyle;
+use nativeview_ui::{GlassEffectContainer, GlassSpec, NodeGlassExt};
+use nativeview_view::{view, Node, Text, View};
+
+fn media_pills() -> impl View {
+    let pill = GlassSpec::regular()
+        .interactive(true)
+        .merge_group(1)
+        .merge_spacing(24.0);
+
+    view! {
+        GlassEffectContainer(spacing: 24.0, merge_group: 1u32) {
+            Node(style: TypedStyle::new().flex_row().gap(8.0)) {
+                Node::new()
+                    .glass(Some(pill))
+                    .style(TypedStyle::new().padding_xy(16.0, 8.0).radius(999.0))
+                    .child(Text("Play"))
+                Node::new()
+                    .glass(Some(pill))
+                    .style(TypedStyle::new().padding_xy(16.0, 8.0).radius(999.0))
+                    .child(Text("Next"))
+            }
+        }
+    }
+}
+```
+
+</LangOnly>
+
+## Theme preference and `nativeview-ui` controls
+
+`Theme::with_chrome_material(ChromeMaterial)` controls whether floating chrome (`Toolbar`, `TabList`, `Sheet`, and `BottomSheet`) uses Liquid Glass by default:
+
+- `ChromeMaterial::Platform` (default) — enables Liquid Glass automatically when `Theme::look` is `PlatformLook::Apple` (standard contrast) and keeps opaque surfaces elsewhere.
+- `ChromeMaterial::Glass` — opts in to Liquid Glass chrome on every platform (disabled automatically in high-contrast themes).
+- `ChromeMaterial::Flat` — keeps opaque surfaces everywhere.
+
+Individual components can also opt in directly regardless of the theme setting:
+
+- `Button(variant: ButtonVariant::Glass)`
+- `Toolbar(variant: ToolbarVariant::Glass)`
+- `TabList(variant: TabListVariant::Glass)`
+- `Sheet(variant: SheetVariant::Glass, ...)` and `BottomSheet(variant: SheetVariant::Glass, ...)`
+
+## Standard frosted backdrop presets
+
+When you only need frosted backdrop blur without lens refraction or shape merging, use `TypedStyle::backdrop_material` from `nativeview-style`:
+
+<LangOnly lang="rust">
+
+```rust
+use nativeview_style::{BlurMaterial, TypedStyle};
+
+let frosted = TypedStyle::new()
+    .backdrop_material(BlurMaterial::Regular)
+    .radius(16.0);
+```
+
+</LangOnly>

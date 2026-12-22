@@ -9,11 +9,13 @@ order: 1
 
 <LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
-<Callout kind="info" title="Rust-only guide">
-This guide covers Rust Web/SSR setup for `nativeview-web-html`. Native hosts ignore HTML5-specific tables; see the [Web HTML overview](/modules/web-html), [WebView](/modules/webview), and [Language SDKs](/sdks).
+<Callout kind="info" title="Rust-only crate">
+`nativeview-web-html` is a Rust-only Web/SSR crate with no Swift, Kotlin, Dart, C++, or TypeScript client bindings. Switch the language selector to **Rust** to view installation and code examples. Native hosts ignore HTML5-specific tables; see the [Web HTML overview](/modules/web-html), [WebView](/modules/webview), and [Language SDKs](/sdks).
 </Callout>
 
 </LangOnly>
+
+<LangOnly lang="rust">
 
 ## Dependencies & Feature Flags
 
@@ -83,6 +85,8 @@ fn main() {
   </Tab>
 </Tabs>
 
+</LangOnly>
+
 <Callout kind="info" title="Zero Built-In HTML5 Knowledge in WebBackend">
 Without `register_web_html_systems`, `WebBackend` and `WebStoreRenderer` treat nodes carrying `HtmlSemantics`, `HtmlForm`, or `WebHtml` as plain `<div>` elements and emit none of their attributes or inner HTML. Always register the systems on both server (SSR) and client (hydration / live DOM) registries.
 </Callout>
@@ -95,6 +99,8 @@ With `features = ["view"]` enabled, `nativeview-web-html` exports builders and `
 - **`StreamSlot`**: Container `Node` writing `StreamBoundary { stream_slot, slot_role }` around Stage-1 fallback children or `StreamSlotRole::Input` form controls. Defaults to `StreamSlotRole::Output`; override with `.role(...)`.
 - **`StreamBoundaryView`** (aliased as `view::StreamBoundary`): Container `Node` writing `StreamBoundary { suspense }` via `StreamBoundaryView::new(suspense_id)` or a streaming slot via `StreamBoundaryView::for_slot(slot_id, role)` / `.stream_slot(slot_id, role)`.
 - **Direct modifiers**: `web_html_modifier(tag, html)`, `stream_slot_modifier(slot_id, role)`, and `suspense_boundary_modifier(slot_id)` attach to any `LeafNode` or `Node` via `.with(...)`.
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 use nativeview_abi::ColorRgba;
@@ -127,5 +133,7 @@ fn article_and_comments(body_html: LocalSignal<String>) -> impl View {
     }
 }
 ```
+
+</LangOnly>
 
 For tables without a dedicated builder (`HtmlSemantics`, `HtmlInvoker`, `HtmlForm`, `HtmlFormControl`, `HtmlTableCell`, `HtmlDataAttrs`), write a small `Modifier` implementing `nativeview_view::Modifier` and use `nativeview_view::table_effect` for reactive signals. See [Elements, Forms & Streaming SSR](/modules/web-html/elements-forms-and-streaming) for complete table recipes.

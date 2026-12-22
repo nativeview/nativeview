@@ -14,9 +14,25 @@ Use `nativeview-date-text` instead of updating a plain `Text` node from a reacti
 - **Selective repaints**: Only rows whose formatted string actually changed are marked paint-dirty, without mutating authored table words or re-running `view!` reconciliation.
 - **Native host ticking**: Apple SwiftUI (`NvDateTextView`) and Android `RemoteViews` (`DateTextRemoteViews`) lower live rows to OS-managed `Text(timerInterval:countsDown:)` and `Chronometer` views.
 
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-date-text` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.date_text` (via the standard host packs or individual paint leaves) or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
+</Callout>
+
 ## Quickstart
 
+<LangOnly lang="rust">
+
 Format a bounded countdown and an ISO-8601 UTC timestamp into a `StackTextBuf`:
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Mount a NativeView surface with the standard host pack or date-text paint leaf to render live `nv.date_text` nodes natively:
+
+</LangOnly>
+
+<LangTabs>
 
 ```rust
 use nativeview_date_text::{write_iso8601_utc, DateText, DateTextMode, StackTextBuf};
@@ -35,6 +51,59 @@ fn main() {
 }
 ```
 
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewDateTextSwiftUI and call registry.register(NvDateTextPaintComponent()).
+// NativeViewDateTextApple also exports standalone NvDateTextView(model:).
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register directly from nativeview-date-text-compose / nativeview-date-text-android:
+// NvComposeComponentRegistry().register(io.github.nativeview.modules.datetext.compose.NvDateTextComposeComponent())
+// NvAndroidComponentRegistry().register(io.github.nativeview.modules.datetext.NvDateTextAndroidComponent())
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (standard pack or individual leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Individual leaf: package:nativeview_date_text_flutter/nativeview_date_text_flutter.dart
+// provides NvDateTextTablePainter() (paint-only, no overlay required).
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/date_text/gtk/paint_component.hpp>      // nv::date_text_gtk::make_date_text_paint_component()
+// #include <nv/date_text/qt/paint_component.hpp>    // nv::date_text_qt::make_date_text_paint_component()
+// #include <nv/date_text/windows/paint_component.hpp> // nv::date_text_windows::make_date_text_paint_component()
+
+void register_date_text(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::date_text_gtk::make_date_text_paint_component());
+}
+```
+
+```typescript title="TypeScript (Web & React Native exported surface)"
+// `nativeview-date-text` has no standalone TS wrapper package.
+// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
+// `--target rn-pkg` (@nativeview/rn), or export a wrapper via `cargo nv codegen export --target web,rn`.
+// Web formats and ticks live text via `nativeview-date-text-web`.
+export {};
+```
+
+</LangTabs>
+
 ## Formatting Modes (`DateTextMode`)
 
 Every `DateText` row stores `start_epoch_s: i64`, `target_epoch_s: i64`, `mode: DateTextMode`, and `fallback: Str`. An epoch value of `0` means unset.
@@ -47,6 +116,8 @@ Every `DateText` row stores `start_epoch_s: i64`, `target_epoch_s: i64`, `mode: 
 | `Offset` | `"offset"` | Signed compact relative offset (`+future`, `-past`, `now`) | `target == 0` with non-empty `fallback` renders `fallback` | `+5m`, `-2h`, `now` |
 | `Time` | `"time"` | Static UTC wall-clock time (`HH:MM`) | `target == 0` with non-empty `fallback` renders `fallback` | `14:05` |
 | `Date` | `"date"` | Static UTC calendar date (`YYYY-MM-DD`) | `target == 0` with non-empty `fallback` renders `fallback` | `2024-02-29` |
+
+<LangOnly lang="rust">
 
 `utc_components` and `write_iso8601_utc` use Howard Hinnant's civil-from-days integer algorithm, handling leap years, pre-1970 negative epochs, and the full `i64::MIN..=i64::MAX` range without overflow:
 
@@ -153,6 +224,8 @@ pub fn CountdownBadge(start_s: i64, target_s: i64) -> impl View {
 }
 ```
 
+</LangOnly>
+
 ## Live Ticking with `DateTextTickHook`
 
 Register `DateTextTickHook` on your runtime session at `TickPriority::TIMER`. On each wake, `DateTextTickHook`:
@@ -160,6 +233,8 @@ Register `DateTextTickHook` on your runtime session at `TickPriority::TIMER`. On
 1. Scans all `DateText` rows in `NodeStore` and computes the earliest millisecond boundary where any visible string will change.
 2. Marks only rows whose formatted string actually changed paint-dirty (`mark_table_paint_dirty::<DateText>`).
 3. Returns `TickDemand::AfterMs(ms)` for the next boundary, or `TickDemand::Idle` when all rows are static or expired.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_date_text::{DateText, DateTextMode, DateTextTickHook};
@@ -258,6 +333,8 @@ session.add_tick_hook_with_priority(TickPriority::TIMER, Box::new(hook));
 </Tab>
 </Tabs>
 
+</LangOnly>
+
 ## Supported Platforms
 
 | Platform / Host | Implementation | Live Ticking & Semantics |
@@ -295,76 +372,3 @@ Pin the wall clock in tests so rendered text, HTML snapshots, and Skia frames ne
 - **UTC vs. OS-localized `Time` / `Date`**: Rust, Web, Skia, C++ (GTK/Qt/Windows/CoreText), Android Canvas, and Dart format `DateTextMode::Time` (`HH:MM`) and `DateTextMode::Date` (`YYYY-MM-DD`) in UTC. Apple's `NvDateTextView` delegates to SwiftUI `Text(_:style:)`, which formats in the device's locale and time zone and falls back to static text outside `0001-01-01`..`9999-12-31`.
 
 A runnable cross-platform showcase exercising all 6 modes, 5 timestamp presets, 3 UTC reference epochs, and target nudges lives in `packages/modules/date-text/example/`.
-
-## Using from Other Languages
-
-<Callout kind="info" title="UI Component Crate (Not a Service Client)">
-`nativeview-date-text` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.date_text` (via the standard host packs or individual paint leaves) or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
-</Callout>
-
-<LangTabs>
-
-```rust title="Rust (NodeStore attachment)"
-use nativeview_date_text::{DateText, DateTextMode};
-use nativeview_store::{NodeId, NodeStore};
-
-fn set_countdown(store: &mut NodeStore, node: NodeId, target_epoch_s: i64) {
-    let mut tx = store.tx();
-    tx.edit::<DateText>(node)
-        .mode(DateTextMode::Countdown)
-        .target_epoch_s(target_epoch_s);
-}
-```
-
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Or import NativeViewDateTextSwiftUI and call registry.register(NvDateTextPaintComponent()).
-// NativeViewDateTextApple also exports standalone NvDateTextView(model:).
-
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
-)
-```
-
-```kotlin title="Kotlin (Jetpack Compose or Android Views)"
-import io.github.nativeview.compose.NvStandardAndroidComponents
-// Or register directly from nativeview-date-text-compose / nativeview-date-text-android:
-// NvComposeComponentRegistry().register(io.github.nativeview.modules.datetext.compose.NvDateTextComposeComponent())
-// NvAndroidComponentRegistry().register(io.github.nativeview.modules.datetext.NvDateTextAndroidComponent())
-
-val composeComponents = NvStandardAndroidComponents.composeRegistry()
-val viewsComponents = NvStandardAndroidComponents.androidRegistry()
-```
-
-```dart title="Dart / Flutter (standard pack or individual leaf)"
-import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
-// Individual leaf: package:nativeview_date_text_flutter/nativeview_date_text_flutter.dart
-// provides NvDateTextTablePainter() (paint-only, no overlay required).
-
-Widget buildSurface(NvCanvasController controller) => NvCanvasView(
-  controller: controller,
-  tablePainters: standardFlutterTablePainters(),
-);
-```
-
-```cpp title="C++20 (GTK4, Qt 6, Windows)"
-#include <nv/date_text/gtk/paint_component.hpp>      // nv::date_text_gtk::make_date_text_paint_component()
-// #include <nv/date_text/qt/paint_component.hpp>    // nv::date_text_qt::make_date_text_paint_component()
-// #include <nv/date_text/windows/paint_component.hpp> // nv::date_text_windows::make_date_text_paint_component()
-
-void register_date_text(nv::gtk::NvGtkHost& host) {
-  host.register_component(nv::date_text_gtk::make_date_text_paint_component());
-}
-```
-
-```typescript title="TypeScript (Web & React Native exported surface)"
-// `nativeview-date-text` has no standalone TS wrapper package.
-// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
-// `--target rn-pkg` (@nativeview/rn), or export a wrapper via `cargo nv codegen export --target web,rn`.
-// Web formats and ticks live text via `nativeview-date-text-web`.
-export {};
-```
-
-</LangTabs>

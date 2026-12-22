@@ -6,7 +6,7 @@ order: 1
 
 # Building Graphs & Layouts
 
-`graph-layout` computes deterministic nested hex/Barnes-Hut overview layouts, layered Sugiyama k-hop focus views, shortest-path routing, cluster-level LOD edge bundles, and XXH64-verified binary layout caches from a single Rust implementation shared across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
+`graph-layout` computes deterministic nested hex/Barnes-Hut overview layouts, layered Sugiyama k-hop focus views, shortest-path routing, cluster-level LOD edge bundles, and checksum-verified binary layout caches from a single Rust implementation shared across Rust, Swift, Kotlin, Dart, C++, and TypeScript.
 
 ## Adding the Dependency
 
@@ -125,6 +125,8 @@ Non-Rust hosts execute the Rust layout engine through the standalone `graph-layo
 
 You can build a graph incrementally with `add_node` / `add_node_ordered` / `add_edge`, or load existing flat arrays directly with `Graph::from_parts`:
 
+<LangOnly lang="rust">
+
 ```rust
 use nativeview_graph_layout::{EdgeKind, Graph};
 
@@ -147,6 +149,8 @@ assert_eq!(graph.node_count(), 5);
 assert_eq!(graph.edge_count(), 3);
 ```
 
+</LangOnly>
+
 <Callout kind="info" title="Deterministic sibling ordering">
 When two siblings share the same `order` value (including the default `0` from `add_node`), `Forest::new` breaks ties by `NodeIndex`. Use `Forest::with_sibling_cmp` if you want to sort siblings by external metadata such as display name.
 </Callout>
@@ -157,6 +161,8 @@ When two siblings share the same `order` value (including the default `0` from `
 
 - Out-of-range parent indices and `NodeIndex::INVALID` become roots (`None`).
 - Parent cycles (including self-parents) are broken so every node on the cycle becomes a root while descendants below the cycle remain attached.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_graph_layout::{Forest, Graph, NodeIndex};
@@ -183,6 +189,8 @@ assert!(forest.is_leaf(NodeIndex::new(2)));
 assert!(!forest.is_leaf(NodeIndex::new(0)));
 ```
 
+</LangOnly>
+
 `Forest` also provides `forest.root(node)` to find the top-level ancestor and `forest.chain(node, &mut buf)` to write the root-to-node ancestor chain into a reusable buffer without allocating per call.
 
 ## Computing Nested Overview Layouts
@@ -192,6 +200,8 @@ assert!(!forest.is_leaf(NodeIndex::new(0)));
 1. Sibling groups containing only leaves are packed on a hexagonal disc (`pack::hex`) spaced by `2 * leaf_radius + leaf_gap`.
 2. Sibling groups containing at least one cluster are placed by the Barnes-Hut circle force solver (`force::layout`). Every cross-branch edge is lifted to the two siblings directly below their lowest common ancestor with logarithmic spring weight `1.0 + ln(count)`.
 3. Each parent receives an enclosing circle around its children plus `cluster_pad`.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_graph_layout::force::ForceParams;
@@ -225,6 +235,8 @@ assert!(layout.radius[c0.index()] > layout.radius[a.index()]);
 assert!(layout.pos.iter().all(|p| p.is_finite()));
 ```
 
+</LangOnly>
+
 ### `OverviewParams` & `ForceParams` Defaults
 
 | Field | Default | Effect |
@@ -246,6 +258,8 @@ Non-finite or negative numeric parameters are sanitized to safe fallbacks rather
 ## Cluster-Level LOD Edge Bundling
 
 When zoomed out, drawing every leaf-to-leaf edge creates visual clutter. `bundles(&graph, &forest)` collapses all edges whose endpoints belong to different clusters (`forest.cluster(from) != forest.cluster(to)`) into sorted `Bundle` records keyed by `(from, to, kind)`:
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_graph_layout::{EdgeKind, Forest, Graph, bundles};
@@ -271,9 +285,13 @@ assert_eq!(lod[0].kind, kind_rpc);
 assert_eq!(lod[0].count, 2);
 ```
 
+</LangOnly>
+
 ## Low-Level `pack` and `force` Primitives
 
 If you manage your own node hierarchy or want to place arbitrary weighted circles directly, call `pack::hex` or `force::layout` without constructing a `Graph`:
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_graph_layout::force::{self, ForceParams, Link, max_overlap};
@@ -291,5 +309,7 @@ let fp = ForceParams::default();
 let positions = force::layout(&radii, &links, &fp);
 assert!(max_overlap(&positions, &radii, fp.padding) < 1e-3);
 ```
+
+</LangOnly>
 
 `force::collide(&mut pos, &radii, padding, strength)` is also public if you want to run incremental sweep-and-prune overlap separation passes on custom positions.

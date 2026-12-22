@@ -104,6 +104,8 @@ Keep shared layout properties in `TypedStyle` and use separate CSS properties fo
 | `WebElementAttrsView<'a>` | `len(self) -> usize`, `is_empty(self) -> bool`, `iter(self) -> WebElementAttrsIter<'a>` | Borrowed view over the validated attribute pairs in the store. |
 | `WebElementWebSystem` | `impl WebTableSystem for WebElementWebSystem` (`nativeview-web-element-web`) | Web/SSR backend plugin that validates tags and attributes, writes SSR markup, and diffs live DOM attributes with automatic removal of dropped keys. |
 
+<LangOnly lang="rust">
+
 ## Mounting a Custom Element in `view!`
 
 Use `table_effect` to reactively write `WebElement` and `WebElementAttrs` onto a `Node` while keeping core `AriaProps` and `TypedStyle` working on the same element:
@@ -206,6 +208,8 @@ pub fn mount(container_id: &str) -> Result<(), wasm_bindgen::JsValue> {
   </Tab>
 </Tabs>
 
+</LangOnly>
+
 ## Live DOM Ownership Contract (ADR-019)
 
 `WebBackend` never reads live DOM state back to decide whether to write; it tracks its own last writes and keeps core and plugin attribute ownership strictly disjoint:
@@ -234,6 +238,8 @@ Define your custom element class with `customElements.define("nv-status-card", .
 
 `WebElementAttrs` encodes into flat `u32` words for `NodeStore` and cross-boundary transport. Each `WebElementAttrs` payload holds at most **512** pairs and **64 KiB** per key or value string. Duplicate keys passed to `from_pairs` are sorted lexicographically and deduplicated (keeping the first entry for a given key).
 
+<LangOnly lang="rust">
+
 ```rust
 use nativeview_store::{FlatResource, ValidatedWords};
 use nativeview_web_element::WebElementAttrs;
@@ -260,6 +266,8 @@ fn main() {
     assert!(!WebElementAttrs::validate(&[]));
 }
 ```
+
+</LangOnly>
 
 ## Supported Platforms
 

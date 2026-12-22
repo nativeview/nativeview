@@ -6,6 +6,79 @@ order: 1
 
 # Installation & Rendering
 
+## Using from Other Languages
+
+`nativeview-image` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.image` with the standard host packs (or individual host leaves), or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`. For standalone placement/crop math or asset loading from foreign code, use the callable `media-fit` (`MediaFitClient`) and `assets` (`AssetsClient`) service SDKs.
+
+<LangTabs>
+
+```rust title="Rust (NodeStore attachment)"
+use nativeview_image::{Image, ImageFit, ImageSrc};
+use nativeview_store::{NodeId, NodeStore};
+
+fn attach_hero(store: &mut NodeStore, node: NodeId) {
+    let mut tx = store.tx();
+    tx.edit::<Image>(node)
+        .src(Some(ImageSrc::Url("asset://hero.png".into())))
+        .fit(ImageFit::Cover)
+        .alt("Hero banner");
+}
+```
+
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewImageSwiftUI and call registry.register(NvImagePaintComponent()).
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register directly from nativeview-image-compose / nativeview-image-android:
+// NvComposeComponentRegistry().register(io.github.nativeview.modules.image.compose.NvImageComposeComponent())
+// NvAndroidComponentRegistry().register(io.github.nativeview.modules.image.NvImageAndroidComponent())
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (standard pack or individual leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Individual leaf: package:nativeview_image_flutter/nativeview_image_flutter.dart
+// provides NvImageTablePainter(imageCache) and NvSceneImageCache (paint-only).
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/image/gtk/component.hpp>             // nv::image_gtk::make_image_component()
+// #include <nv/image/qt/paint_component.hpp>     // nv::image_qt::make_image_paint_component()
+// #include <nv/image/windows/paint_component.hpp> // nv::image_windows::make_image_paint_component()
+
+void register_image(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::image_gtk::make_image_component());
+}
+```
+
+```typescript title="TypeScript (Web & React Native exported surface)"
+// `nativeview-image` has no standalone TS wrapper package.
+// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
+// `--target rn-pkg` (@nativeview/rn), or export a wrapper via `cargo nv codegen export --target web,rn`.
+// Web renders `<img>` via `nativeview-image-web`. For standalone placement math, use `MediaFitClient`.
+export {};
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
 Add `nativeview-image` to your crate's `Cargo.toml`:
 
 ```toml
@@ -97,12 +170,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+</LangOnly>
+
 ## Fit, Sampling, and Intrinsic Sizing
 
 `nativeview-image` re-exports placement and sampling helpers from `nativeview-media-fit`:
 
 - **`ImageFit`**: `Cover` (fill box, cropping excess), `Contain` (letterbox inside box), `Fill` (stretch to box), `None` (draw at natural 1:1 size), and `ScaleDown` (`None` when smaller than box, `Contain` when larger).
 - **`ImageSampling`**: `Auto` (selects nearest for exact 1:1, trilinear for minification, linear/cubic as appropriate), `Nearest` (pixel-art / crisp edges; emits `image-rendering: pixelated` on Web), `Linear`, `Trilinear`, and `Cubic`.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_image::{
@@ -121,12 +198,16 @@ let pixel_art = resolve_sampling_mode(ImageSampling::Nearest, false, false);
 assert_eq!(pixel_art, ResolvedSampling::Nearest);
 ```
 
+</LangOnly>
+
 ## Cropping and Aligning (`view_box`, `position`)
 
 The `Image` component and the `nv.image` table take two more framing properties, the equivalents of CSS `object-view-box` and `object-position`:
 
 - **`view_box: ViewBox`** picks the part of the image that is shown, as fractions of its natural size. The fit then applies to that part. `ViewBox::from_px(x, y, w, h, natural_w, natural_h)` converts a pixel rectangle, `ViewBox::grid_cell(cols, rows, col, row)` picks a sprite-sheet cell, and `ViewBox::inset(top, right, bottom, left)` trims edges. The default `ViewBox::FULL` shows the whole image.
 - **`position: ObjectPosition`** aligns the fitted image in its box, as fractions (`ObjectPosition::TOP_LEFT` is `0, 0`, `ObjectPosition::BOTTOM_RIGHT` is `1, 1`). The default `ObjectPosition::CENTER` centers it. It matters wherever the fitted image and the box differ in size: the free space of `Contain`, `None` and `ScaleDown`, and the cropped overflow of `Cover`.
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 use nativeview_ui::{Image, ImageFit, ImageSrc, ObjectPosition, ViewBox};
@@ -176,11 +257,15 @@ let node = {
 assert_eq!(store.try_row::<Image>(node).unwrap().framing(), framing);
 ```
 
+</LangOnly>
+
 View boxes use fractions so a crop stays put when the same picture is served at another resolution. A view box can reach past the image (for example `ViewBox::new(-0.25, 0.0, 1.5, 1.0)` adds empty space on both sides); that area stays transparent. Decoders request the image at the size the cropped part is shown at, so a zoomed-in view box stays sharp.
 
 On the web, framing maps to `object-fit`, `object-position` and `object-view-box`; see [Testing & Platforms](./testing-and-platforms) for browsers without `object-view-box`. Native hosts compute the same placement (`nativeview_media_fit::compute_placement`) and draw it with their own image views.
 
 When using `nativeview-layout`, enable the `layout` feature and register `ImageMeasureHook` so nodes with `intrinsic_width` / `intrinsic_height` compute replaced-element sizes and preserve aspect ratios automatically.
+
+<LangOnly lang="rust">
 
 ## Wiring Desktop and Web Backends
 
@@ -229,77 +314,8 @@ pub fn register_web_tables(reg: &mut WebTableRegistry) {
   </Tab>
 </Tabs>
 
+</LangOnly>
+
 ## Drag-and-Drop Payloads
 
 To let users drag `nv.image` nodes out of a scene, register `ImageDragContributor` on your `DragPayloadRegistry` with `register_image_drag_contributor(&mut registry)`. It contributes `text/uri-list` for URL-backed images and falls back to `text/plain` using the node's non-empty `alt` text.
-
-## Using from Other Languages
-
-`nativeview-image` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.image` with the standard host packs (or individual host leaves), or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`. For standalone placement/crop math or asset loading from foreign code, use the callable `media-fit` (`MediaFitClient`) and `assets` (`AssetsClient`) service SDKs.
-
-<LangTabs>
-
-```rust title="Rust (NodeStore attachment)"
-use nativeview_image::{Image, ImageFit, ImageSrc};
-use nativeview_store::{NodeId, NodeStore};
-
-fn attach_hero(store: &mut NodeStore, node: NodeId) {
-    let mut tx = store.tx();
-    tx.edit::<Image>(node)
-        .src(Some(ImageSrc::Url("asset://hero.png".into())))
-        .fit(ImageFit::Cover)
-        .alt("Hero banner");
-}
-```
-
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Or import NativeViewImageSwiftUI and call registry.register(NvImagePaintComponent()).
-
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
-)
-```
-
-```kotlin title="Kotlin (Jetpack Compose or Android Views)"
-import io.github.nativeview.compose.NvStandardAndroidComponents
-// Or register directly from nativeview-image-compose / nativeview-image-android:
-// NvComposeComponentRegistry().register(io.github.nativeview.modules.image.compose.NvImageComposeComponent())
-// NvAndroidComponentRegistry().register(io.github.nativeview.modules.image.NvImageAndroidComponent())
-
-val composeComponents = NvStandardAndroidComponents.composeRegistry()
-val viewsComponents = NvStandardAndroidComponents.androidRegistry()
-```
-
-```dart title="Dart / Flutter (standard pack or individual leaf)"
-import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
-// Individual leaf: package:nativeview_image_flutter/nativeview_image_flutter.dart
-// provides NvImageTablePainter(imageCache) and NvSceneImageCache (paint-only).
-
-Widget buildSurface(NvCanvasController controller) => NvCanvasView(
-  controller: controller,
-  tablePainters: standardFlutterTablePainters(),
-);
-```
-
-```cpp title="C++20 (GTK4, Qt 6, Windows)"
-#include <nv/image/gtk/component.hpp>             // nv::image_gtk::make_image_component()
-// #include <nv/image/qt/paint_component.hpp>     // nv::image_qt::make_image_paint_component()
-// #include <nv/image/windows/paint_component.hpp> // nv::image_windows::make_image_paint_component()
-
-void register_image(nv::gtk::NvGtkHost& host) {
-  host.register_component(nv::image_gtk::make_image_component());
-}
-```
-
-```typescript title="TypeScript (Web & React Native exported surface)"
-// `nativeview-image` has no standalone TS wrapper package.
-// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
-// `--target rn-pkg` (@nativeview/rn), or export a wrapper via `cargo nv codegen export --target web,rn`.
-// Web renders `<img>` via `nativeview-image-web`. For standalone placement math, use `MediaFitClient`.
-export {};
-```
-
-</LangTabs>

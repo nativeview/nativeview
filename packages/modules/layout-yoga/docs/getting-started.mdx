@@ -9,11 +9,13 @@ order: 1
 
 <LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
-<Callout kind="info" title="Rust-only guide">
-This guide covers Rust engine setup for `nativeview-layout-yoga`. Native host shells receive computed `LayoutRect` values directly from the Rust engine; see the [Yoga Layout Engine overview](/modules/layout-yoga) and [Language SDKs](/sdks).
+<Callout kind="info" title="Rust-only crate">
+`nativeview-layout-yoga` is a Rust-only layout engine crate with no Swift, Kotlin, Dart, C++, or TypeScript client bindings. Switch the language selector to **Rust** to view installation and code examples. Native host shells receive computed `LayoutRect` values directly from the Rust engine; see the [Yoga Layout Engine overview](/modules/layout-yoga) and [Language SDKs](/sdks).
 </Callout>
 
 </LangOnly>
+
+<LangOnly lang="rust">
 
 ## 1. Add the Dependency
 
@@ -31,6 +33,8 @@ The crate has one Cargo feature:
 | `native` | Enabled | Allows `build.rs` to compile the Yoga C++20 sources and link `nv_rn_yoga` on non-`wasm32` targets. |
 
 Disable `default-features` (or set `NV_DISABLE_YOGA=1`) to compile the crate without C++ sources; `YogaLayoutEngine` then resolves to the stub type whose `new()` returns `YogaUnavailableError`.
+
+</LangOnly>
 
 ## 2. Provide Yoga C++20 Sources and Generated Headers
 
@@ -58,6 +62,8 @@ If none is found, or if `NV_DISABLE_YOGA=1` or target architecture is `wasm32`, 
 <Callout kind="info" title="C++20 compiler requirement">
 Building with Yoga enabled requires a C++20-capable host or cross compiler (`cc` crate) with exceptions and RTTI enabled.
 </Callout>
+
+<LangOnly lang="rust">
 
 ## 3. Wire into `RuntimeBuilder` with a Safe Fallback
 
@@ -163,6 +169,8 @@ fn main() {
     assert_eq!(body_rect.height, 236.0);
 }
 ```
+
+</LangOnly>
 
 ## Next Steps
 

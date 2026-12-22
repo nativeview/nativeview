@@ -118,6 +118,8 @@ engine.destroy_arena(arena).unwrap();
 
 </LangTabs>
 
+<LangOnly lang="rust">
+
 ## Cargo Features
 
 Add `nativeview-gestures` to `Cargo.toml` with the features your layer needs:
@@ -217,6 +219,8 @@ fn main() {
 
 Every gesture modifier on a node merges into its single `nv.gesture` row. Adding or removing a gesture dynamically while another gesture on the same node is running replaces the node's graph, cancels the running gesture, and calls its `on_finalize(false)`.
 
+</LangOnly>
+
 ## Configuration, OS Defaults, and Pointer Filters
 
 Numeric thresholds set to `0` (or `0.0`) inherit the live OS setting from `NvGestureSettings`:
@@ -234,6 +238,8 @@ Every recognizer except `PinchConfig` and `RotateConfig` accepts a `PointerFilte
 - `min_pointers` / `max_pointers`: valid range `1..=10` (default: `1..=10`).
 
 `PanConfig` also accepts `OffsetRange` bounds (`active_offset_x/y`, `fail_offset_x/y`) from either `OffsetRange::symmetric(d)`, an inclusive range (`-12.0..=12.0`), or a single `f32` (`p >= 0.0` means `(-inf, p]`; `p < 0.0` means `[p, inf)`).
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_gestures::{ButtonMask, PointerKinds};
@@ -253,6 +259,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Automatic `touch-action` Derivation
 
 When you attach gestures in `view!`, the surface writes the minimal `Interaction::TOUCH_ACTION` value derived by `derived_touch_action(flags)` so native scroll views and browsers keep scrolling along unclaimed axes:
@@ -266,6 +274,8 @@ When you attach gestures in `view!`, the surface writes the minimal `Interaction
 | No recognizers | `TouchAction::AUTO` |
 
 If your app sets `Interaction::TOUCH_ACTION` explicitly or calls `.manual_touch_action()` on the node, your explicit setting always wins and `nativeview-gestures` does not overwrite it.
+
+<LangOnly lang="rust">
 
 ## Low-Level `NodeStore` Authoring
 
@@ -309,9 +319,13 @@ fn main() -> Result<(), GraphError> {
 
 `GraphError` variants: `Empty`, `EmptyGroup`, `TooManyLeaves` (`> 16`), `TooManyGroups` (`> 16`), `TooManyRelations` (`> 16`), and `InvalidRecognizer { slot }` (for example `min_pointers == 0`, `min_pointers > max_pointers`, `max_pointers > 10`, or `NaN` thresholds).
 
+</LangOnly>
+
 ## Angular Drag (`AngularDrag` & `NodeAngularDragExt`)
 
 For single-pointer rotation around a center point (rotary dials, circular sliders, knobs, and inertial spinners), use `AngularDrag` directly or attach `NodeAngularDragExt::on_angular_drag` (`view` feature) to any `Node`:
+
+<LangOnly lang="rust">
 
 ```rust
 use core::f32::consts::TAU;
@@ -334,6 +348,8 @@ fn main() {
     assert!(sample.detent_crossed.is_some());
 }
 ```
+
+</LangOnly>
 
 - **Continuous unwrapping**: angles unwrap across the `±π` boundary without jumps; each `AngularDragSample` reports `angle_rad` (cumulative), `delta_rad`, `wrapped_angle_rad` (`[0, 2π)`), `turns`, `radius`, `velocity_rad_s`, `overscroll_rad`, `detent_index`, and `detent_crossed`.
 - **Center dead-zone**: samples inside `min_radius` do not update the angle and re-anchor cleanly on exit so dragging across the origin never flips 180°.

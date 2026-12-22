@@ -17,7 +17,19 @@ Use `nativeview-svg` for icons, brand marks, and vector illustrations. For curat
 
 ## Quickstart
 
+<LangOnly lang="rust">
+
 Build an `SvgPicture` from SVG path data, attach it to an `Svg` node in `NodeStore` with a `currentColor` tint, and emit an inline `<svg>` fragment:
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Mount a NativeView surface with the standard host pack or SVG paint leaf to render `nv.svg` vector graphics natively:
+
+</LangOnly>
+
+<LangTabs>
 
 ```rust
 use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
@@ -42,6 +54,59 @@ fn main() {
     assert!(html.contains("#22c55e"));
 }
 ```
+
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewSvgSwiftUI and call registry.register(NvSvgPaintComponent()).
+// NativeViewSvgApple also exports standalone SwiftUI NvSvgPathView.
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register directly from nativeview-svg-compose / nativeview-svg-android:
+// NvComposeComponentRegistry().register(io.github.nativeview.modules.svg.compose.NvSvgComposeComponent())
+// NvAndroidComponentRegistry().register(io.github.nativeview.modules.svg.NvSvgAndroidComponent())
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (standard pack or individual leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Individual leaf: package:nativeview_svg_flutter/nativeview_svg_flutter.dart
+// provides NvSvgTablePainter() (paint-only, no overlay required).
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/svg/gtk/paint_component.hpp>      // nv::svg_gtk::make_svg_paint_component()
+// #include <nv/svg/qt/paint_component.hpp>    // nv::svg_qt::make_svg_paint_component()
+// #include <nv/svg/windows/paint_component.hpp> // nv::svg_windows::make_svg_paint_component()
+
+void register_svg(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::svg_gtk::make_svg_paint_component());
+}
+```
+
+```typescript title="TypeScript (Web & React Native exported surface)"
+// `nativeview-svg` has no standalone TS wrapper package.
+// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
+// `--target rn-pkg` (@nativeview/rn), or export a wrapper via `cargo nv codegen export --target web,rn`.
+// Web renders inline `<svg>` via `nativeview-svg-web`. For icon-pack lookups, use `IconsClient`.
+export {};
+```
+
+</LangTabs>
 
 ## Capabilities
 

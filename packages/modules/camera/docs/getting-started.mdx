@@ -128,6 +128,8 @@ if let Some(camera) = DirectCameraClient::new() {
 
 ## 3. Declare Platform Permissions
 
+<LangOnly lang="rust">
+
 Linking `nativeview-camera` requests camera and microphone access for you, with generic prompt texts. Set your own texts in your app's `nativeview.toml`; this is what iOS and macOS show in the permission prompt:
 
 ```toml
@@ -137,6 +139,14 @@ microphone = "Microphone access is needed when recording video with audio."
 ```
 
 Set `microphone = false` if your app never records audio. The camera example declares its texts in `packages/modules/camera/example/nativeview.toml`.
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Declare camera (and optional microphone) usage descriptions or capabilities in your platform manifest (`Info.plist`, `AndroidManifest.xml`, or `AppxManifest.xml`), or configure `[permissions]` in `nativeview.toml` when building with `cargo nv`:
+
+</LangOnly>
 
 `cargo nv build`, `cargo nv run`, and `cargo nv dev` map these permissions to each platform's native manifest entries:
 

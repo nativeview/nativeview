@@ -11,7 +11,13 @@ stage: module-slider
 
 The crate itself has zero backend or UI-kit dependencies. Most app developers use `NativeSlider` from `nativeview-ui` inside `view!` components (which writes `SliderValue` rows and wires keyboard, pointer, and AccessKit support automatically), while custom runtimes, host adapters, and headless tests use `nativeview-slider` directly.
 
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-slider` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface that renders `nv.slider` (using the standard host packs or the module's host leaf) or export a custom `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
+</Callout>
+
 ## Quickstart
+
+<LangOnly lang="rust">
 
 Add `nativeview-slider` to your `Cargo.toml`:
 
@@ -23,6 +29,16 @@ nativeview-slider = { workspace = true }
 ```
 
 Create a `Slider` node in a `NodeStore`, subscribe to `Change` and `Commit` events, and decode incoming events:
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Mount a NativeView surface with the standard host pack or slider leaf to render `nv.slider` controls natively:
+
+</LangOnly>
+
+<LangTabs>
 
 ```rust
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
@@ -74,6 +90,60 @@ fn main() {
 }
 ```
 
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewSliderSwiftUI and call registry.register(NvSliderOverlayComponent()).
+// NativeViewSliderApple also provides NvSliderDisplayView for standalone display.
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register directly from nativeview-slider-compose / nativeview-slider-android:
+// NvComposeComponentRegistry().register(io.github.nativeview.modules.slider.compose.NvSliderComposeComponent())
+// NvAndroidComponentRegistry().register(io.github.nativeview.modules.slider.NvSliderAndroidComponent())
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (standard pack or individual leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Individual leaf: package:nativeview_slider_flutter/nativeview_slider_flutter.dart
+// provides NvSliderTablePainter() and const NvSliderFlutterOverlay().
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  overlays: standardFlutterOverlays(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/slider/gtk/component.hpp>      // nv::slider_gtk::make_slider_component()
+// #include <nv/slider/qt/component.hpp>    // nv::slider_qt::make_slider_component()
+// #include <nv/slider/windows/component.hpp> // nv::slider_windows::make_slider_component()
+
+void register_slider(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::slider_gtk::make_slider_component());
+}
+```
+
+```typescript title="TypeScript (Web & React Native exported surface)"
+// `nativeview-slider` has no standalone TS wrapper package.
+// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
+// `--target rn-pkg` (@nativeview/rn), or generate a typed wrapper via `cargo nv codegen export --target web,rn`.
+// Web renders `<input type="range">` via `nativeview-slider-web`.
+export {};
+```
+
+</LangTabs>
+
 ## Capabilities
 
 - **Continuous and stepped ranges**: `min` (default `0.0`), `max` (default `100.0`), and `step` (`0.0` or non-positive for continuous; positive for grid snapping anchored at `min` with `max` always reachable).
@@ -106,6 +176,8 @@ When a `Slider` node has no visual children (`Display::None` children are ignore
 </Callout>
 
 ## Usage Recipes
+
+<LangOnly lang="rust">
 
 ### Using `NativeSlider` in `view!` Components
 
@@ -214,12 +286,16 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ### Registering Platform Leaves in Custom Hosts
 
 Standard Native View Engine shells register slider leaves automatically via `[package.metadata.nativeview.component]`. If you assemble a custom host manually, register the matching leaf:
 
 <Tabs default="Web">
   <Tab label="Web">
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 use nativeview_backend_web::WebTableRegistry;
@@ -228,8 +304,18 @@ let mut registry = WebTableRegistry::new();
 nativeview_slider_web::register(&mut registry);
 ```
 
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In Rust Web/SSR hosts, call `nativeview_slider_web::register(&mut registry)` on `WebTableRegistry` (standard Web presets register it automatically).
+
+</LangOnly>
+
   </Tab>
   <Tab label="Skia">
+
+<LangOnly lang="rust">
 
 ```rust,ignore
 use nativeview_backend_skia::SkiaTableRegistry;
@@ -237,6 +323,14 @@ use nativeview_backend_skia::SkiaTableRegistry;
 let mut registry = SkiaTableRegistry::new();
 nativeview_slider_skia::register(&mut registry);
 ```
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In Rust Skia hosts, call `nativeview_slider_skia::register(&mut registry)` on `SkiaTableRegistry`.
+
+</LangOnly>
 
   </Tab>
   <Tab label="C++ Hosts (Apple / GTK / Qt / Windows)">
@@ -265,6 +359,8 @@ auto win_slider = nv::slider_windows::make_slider_component();
 
   </Tab>
 </Tabs>
+
+<LangOnly lang="rust">
 
 ## Testing
 
@@ -316,6 +412,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ## Troubleshooting
 
 - **Slider snaps back on Web when dragging**: `Slider` is controlled. If your app does not update `Slider::value` in response to `SliderEvent::Change` (or forgets `.listen(SliderEvent::Change)`), `nativeview-slider-web` snaps the DOM `<input>` value back to the store value on the next commit.
@@ -323,83 +421,3 @@ fn main() {
 - **Slider does not paint or collapses when children are attached**: Adding any visible child (anything other than `Display::None`) turns the node into a composite slider; `SliderMeasureHook` returns `None` and native leaves defer rendering to the children. Remove visual children if you want the native control.
 - **No pointer drag on Skia or Qt Quick**: `nativeview-slider-skia` and `NvQtQuickSliderItem` are paint-only leaves. Use `NativeSlider` from `nativeview-ui` (or wire pointer/keyboard input in your custom runtime) to emit `SliderEvent::Change` and `SliderEvent::Commit`.
 - **Inverted `min` / `max` or `NaN` values**: `normalize_slider_bounds` swaps inverted bounds and maps non-finite bounds to `(0.0, 0.0)`, and `decode_slider_value` returns `None` for `NaN`/infinities. Check that `min < max` if a slider appears immobile (zero-span ranges disable interaction on native hosts).
-
-## Using from Other Languages
-
-<Callout kind="info" title="UI Component Crate (Not a Service Client)">
-`nativeview-slider` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface that renders `nv.slider` (using the standard host packs or the module's host leaf) or export a custom `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
-</Callout>
-
-<LangTabs>
-
-```rust title="Rust (view! component)"
-use nativeview_ui::prelude::*;
-
-pub fn VolumeSlider(level: LocalSignal<f64>) -> impl View {
-    view! {
-        NativeSlider(
-            value: level,
-            min: 0.0,
-            max: 100.0,
-            step: 5.0,
-            label: "Volume",
-            on_change: move |v| level.set(v),
-            on_commit: move |v| level.set(v),
-        )
-    }
-}
-```
-
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Or import NativeViewSliderSwiftUI and call registry.register(NvSliderOverlayComponent()).
-// NativeViewSliderApple also provides NvSliderDisplayView for standalone display.
-
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
-)
-```
-
-```kotlin title="Kotlin (Jetpack Compose or Android Views)"
-import io.github.nativeview.compose.NvStandardAndroidComponents
-// Or register directly from nativeview-slider-compose / nativeview-slider-android:
-// NvComposeComponentRegistry().register(io.github.nativeview.modules.slider.compose.NvSliderComposeComponent())
-// NvAndroidComponentRegistry().register(io.github.nativeview.modules.slider.NvSliderAndroidComponent())
-
-val composeComponents = NvStandardAndroidComponents.composeRegistry()
-val viewsComponents = NvStandardAndroidComponents.androidRegistry()
-```
-
-```dart title="Dart / Flutter (standard pack or individual leaf)"
-import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
-// Individual leaf: package:nativeview_slider_flutter/nativeview_slider_flutter.dart
-// provides NvSliderTablePainter() and const NvSliderFlutterOverlay().
-
-Widget buildSurface(NvCanvasController controller) => NvCanvasView(
-  controller: controller,
-  tablePainters: standardFlutterTablePainters(),
-  overlays: standardFlutterOverlays(),
-);
-```
-
-```cpp title="C++20 (GTK4, Qt 6, Windows)"
-#include <nv/slider/gtk/component.hpp>      // nv::slider_gtk::make_slider_component()
-// #include <nv/slider/qt/component.hpp>    // nv::slider_qt::make_slider_component()
-// #include <nv/slider/windows/component.hpp> // nv::slider_windows::make_slider_component()
-
-void register_slider(nv::gtk::NvGtkHost& host) {
-  host.register_component(nv::slider_gtk::make_slider_component());
-}
-```
-
-```typescript title="TypeScript (Web & React Native exported surface)"
-// `nativeview-slider` has no standalone TS wrapper package.
-// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
-// `--target rn-pkg` (@nativeview/rn), or generate a typed wrapper via `cargo nv codegen export --target web,rn`.
-// Web renders `<input type="range">` via `nativeview-slider-web`.
-export {};
-```
-
-</LangTabs>

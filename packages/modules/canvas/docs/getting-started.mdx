@@ -6,6 +6,80 @@ order: 1
 
 # Getting Started & Primitives
 
+## Using from Other Languages
+
+`nativeview-canvas` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.canvas` with the standard host packs (or individual paint leaves), or export a `#[nv_hybrid_view]` wrapper via `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
+
+<LangTabs>
+
+```rust title="Rust (DrawList attachment)"
+use nativeview_abi::ColorRgba;
+use nativeview_canvas::{Canvas, DrawList};
+use nativeview_store::{NodeId, NodeStore};
+
+fn attach_dot(store: &mut NodeStore, node: NodeId) {
+    let dl = DrawList::record(|p| {
+        p.fill_circle(24.0, 24.0, 12.0, ColorRgba::rgb(56, 189, 248));
+    });
+    let mut tx = store.tx();
+    tx.edit::<Canvas>(node).draw_list(Some(dl));
+}
+```
+
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewCanvasSwiftUI and call registry.register(NvCanvasPaintComponent()).
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register directly from nativeview-canvas-compose / nativeview-canvas-android:
+// NvComposeComponentRegistry().register(io.github.nativeview.modules.canvas.compose.NvCanvasComposeComponent())
+// NvAndroidComponentRegistry().register(io.github.nativeview.modules.canvas.NvCanvasAndroidComponent())
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (standard pack or individual leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Individual leaf: package:nativeview_canvas_flutter/nativeview_canvas_flutter.dart
+// provides NvCanvasTablePainter() and NvDrawListPainter (paint-only, no overlay required).
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/canvas/gtk/paint_component.hpp>      // nv::canvas_gtk::make_canvas_paint_component()
+// #include <nv/canvas/qt/paint_component.hpp>    // nv::canvas_qt::make_canvas_paint_component()
+// #include <nv/canvas/windows/paint_component.hpp> // nv::canvas_windows::make_canvas_paint_component()
+
+void register_canvas(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::canvas_gtk::make_canvas_paint_component());
+}
+```
+
+```typescript title="TypeScript (Web/RN surface + @nativeview/canvas codecs)"
+// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
+// `--target rn-pkg` (@nativeview/rn), or `cargo nv codegen export --target web,rn`.
+// Custom TS hosts decoding `nv.canvas` / `nv.res.draw_list` directly can import the
+// generated table and DrawList codecs from `@nativeview/canvas` (`packages/modules/canvas/js`).
+export * from '@nativeview/canvas';
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
 ## Installation
 
 Add `nativeview-canvas` to your app crate. It is a pure-spec crate with zero backend dependencies. In your host binaries, also add the matching backend plugin crate (`nativeview-canvas-skia` for Skia desktop or `nativeview-canvas-web` for browser WASM/SSR):
@@ -135,6 +209,8 @@ fn mount_canvas_app() -> Result<(), wasm_bindgen::JsValue> {
   </Tab>
 </Tabs>
 
+</LangOnly>
+
 ## The 8 Drawing Primitives
 
 Every `CanvasPainter` (including `DrawListRecorder`, `SkiaCanvasPainter`, and `WebCanvas2dPainter`) supports the same 8 operations in logical pixel coordinates (`(0, 0)` at top-left, `+x` right, `+y` down):
@@ -149,6 +225,8 @@ Every `CanvasPainter` (including `DrawListRecorder`, `SkiaCanvasPainter`, and `W
 | `stroke_polyline` | `points: &[(f32, f32)], width, color` | Strokes connected line segments with round caps/joins. A 1-point slice renders a round dot of diameter `width`. |
 | `clip_rect` | `x, y, w, h` | Pushes an axis-aligned clip rectangle (up to `MAX_CLIP_DEPTH = 64`). |
 | `restore_clip` | *(none)* | Pops the most recent clip rectangle. Restores without an active clip are ignored; unclosed clips unwind automatically. |
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_abi::ColorRgba;
@@ -259,74 +337,4 @@ fn main() {
 }
 ```
 
-## Using from Other Languages
-
-`nativeview-canvas` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.canvas` with the standard host packs (or individual paint leaves), or export a `#[nv_hybrid_view]` wrapper via `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
-
-<LangTabs>
-
-```rust title="Rust (DrawList attachment)"
-use nativeview_abi::ColorRgba;
-use nativeview_canvas::{Canvas, DrawList};
-use nativeview_store::{NodeId, NodeStore};
-
-fn attach_dot(store: &mut NodeStore, node: NodeId) {
-    let dl = DrawList::record(|p| {
-        p.fill_circle(24.0, 24.0, 12.0, ColorRgba::rgb(56, 189, 248));
-    });
-    let mut tx = store.tx();
-    tx.edit::<Canvas>(node).draw_list(Some(dl));
-}
-```
-
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Or import NativeViewCanvasSwiftUI and call registry.register(NvCanvasPaintComponent()).
-
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
-)
-```
-
-```kotlin title="Kotlin (Jetpack Compose or Android Views)"
-import io.github.nativeview.compose.NvStandardAndroidComponents
-// Or register directly from nativeview-canvas-compose / nativeview-canvas-android:
-// NvComposeComponentRegistry().register(io.github.nativeview.modules.canvas.compose.NvCanvasComposeComponent())
-// NvAndroidComponentRegistry().register(io.github.nativeview.modules.canvas.NvCanvasAndroidComponent())
-
-val composeComponents = NvStandardAndroidComponents.composeRegistry()
-val viewsComponents = NvStandardAndroidComponents.androidRegistry()
-```
-
-```dart title="Dart / Flutter (standard pack or individual leaf)"
-import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
-// Individual leaf: package:nativeview_canvas_flutter/nativeview_canvas_flutter.dart
-// provides NvCanvasTablePainter() and NvDrawListPainter (paint-only, no overlay required).
-
-Widget buildSurface(NvCanvasController controller) => NvCanvasView(
-  controller: controller,
-  tablePainters: standardFlutterTablePainters(),
-);
-```
-
-```cpp title="C++20 (GTK4, Qt 6, Windows)"
-#include <nv/canvas/gtk/paint_component.hpp>      // nv::canvas_gtk::make_canvas_paint_component()
-// #include <nv/canvas/qt/paint_component.hpp>    // nv::canvas_qt::make_canvas_paint_component()
-// #include <nv/canvas/windows/paint_component.hpp> // nv::canvas_windows::make_canvas_paint_component()
-
-void register_canvas(nv::gtk::NvGtkHost& host) {
-  host.register_component(nv::canvas_gtk::make_canvas_paint_component());
-}
-```
-
-```typescript title="TypeScript (Web/RN surface + @nativeview/canvas codecs)"
-// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
-// `--target rn-pkg` (@nativeview/rn), or `cargo nv codegen export --target web,rn`.
-// Custom TS hosts decoding `nv.canvas` / `nv.res.draw_list` directly can import the
-// generated table and DrawList codecs from `@nativeview/canvas` (`packages/modules/canvas/js`).
-export * from '@nativeview/canvas';
-```
-
-</LangTabs>
+</LangOnly>

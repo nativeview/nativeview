@@ -9,13 +9,15 @@ order: 1
 
 <LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
-<Callout kind="info" title="Rust-only guide">
-This guide covers Rust `LaidOutScene` / Skia scroll physics setup. Native hosts use their platform scroll views directly; for standalone animation physics see [Motion](/modules/motion), the [Scroll Physics overview](/modules/scroll-physics), and [Language SDKs](/sdks).
+<Callout kind="info" title="Rust-only crate">
+`nativeview-scroll-physics` is a Rust-only `LaidOutScene` / Skia scroll physics crate with no Swift, Kotlin, Dart, C++, or TypeScript client bindings. Switch the language selector to **Rust** to view installation and code examples. Native hosts use their platform scroll views directly; for standalone animation physics see [Motion](/modules/motion), the [Scroll Physics overview](/modules/scroll-physics), and [Language SDKs](/sdks).
 </Callout>
 
 </LangOnly>
 
 This guide walks through adding `nativeview-scroll-physics`, installing it onto a scene or desktop Skia backend, stepping scroll animations, and configuring per-container overrides from a `view!` component.
+
+<LangOnly lang="rust">
 
 ## 1. Add the Dependency
 
@@ -23,6 +25,8 @@ This guide walks through adding `nativeview-scroll-physics`, installing it onto 
 [dependencies]
 nativeview-scroll-physics = "0.1"
 ```
+
+</LangOnly>
 
 ## 2. Choose a Platform Profile
 
@@ -34,6 +38,8 @@ nativeview-scroll-physics = "0.1"
 | `Android` | `0.997` | `20.0 rad/s` | `0.065 s` | `40.0 px` | `true` |
 | `Windows` | `0.996` | `20.0 rad/s` | `0.075 s` | `48.0 px` | `false` |
 | `Linux` | `0.996` | `20.0 rad/s` | `0.065 s` | `40.0 px` | `false` |
+
+<LangOnly lang="rust">
 
 ## 3. Install on `LaidOutScene` and Step Frames
 
@@ -166,5 +172,7 @@ pub fn PagingCarousel() -> impl View {
     }
 }
 ```
+
+</LangOnly>
 
 See [Custom Behaviors & Per-Container Overrides](/modules/scroll-physics/behaviors-and-overrides) for all decorator types and override resolution rules.

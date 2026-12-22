@@ -17,7 +17,13 @@ stage: module-segmented-control
 
 In `view!` applications, mount `NativeSegmentedControl` from `nativeview-ui` for a reactive component that manages `SegmentedControl` rows and `SegmentedControlEvent::Change` callbacks. Use `nativeview-segmented-control` directly when writing to `NodeStore`, registering layout hooks, building host adapters, or writing headless tests.
 
+<Callout kind="info" title="UI Component Crate (Not a Service Client)">
+`nativeview-segmented-control` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.segmented_control` (via the standard host packs or individual host leaves) or export a custom `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
+</Callout>
+
 ## Quickstart
+
+<LangOnly lang="rust">
 
 Add `nativeview-segmented-control` (with optional `layout` feature for `SegmentedControlMeasureHook`) and `nativeview-store` to `Cargo.toml`:
 
@@ -28,6 +34,16 @@ nativeview-store = { workspace = true }
 ```
 
 Create a `SegmentedControl` node, read its `SegmentedOptionsView`, and decode a `SegmentedControlEvent::Change` event:
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+Mount a NativeView surface with the standard host pack or segmented-control leaf to render `nv.segmented_control` natively:
+
+</LangOnly>
+
+<LangTabs>
 
 ```rust
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
@@ -74,7 +90,63 @@ fn main() {
 }
 ```
 
+```swift title="Swift (SwiftUI standard pack or individual leaf)"
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+// Or import NativeViewSegmentedControlSwiftUI and call registry.register(NvSegmentedControlOverlayComponent()).
+// NativeViewSegmentedControlApple also exports NvAppleSegmentedRepresentable and NvSegmentedOptionsCodec.
+
+let controller = try NvSurfaceController(
+    dylibPath: "/path/to/libmy_app.dylib",
+    components: NvStandardComponents.makeRegistry()
+)
+```
+
+```kotlin title="Kotlin (Jetpack Compose or Android Views)"
+import io.github.nativeview.compose.NvStandardAndroidComponents
+// Or register directly from nativeview-segmented-control-compose / nativeview-segmented-control-android:
+// NvComposeComponentRegistry().register(io.github.nativeview.modules.segmented_control.compose.NvSegmentedControlComposeComponent())
+// NvAndroidComponentRegistry().register(io.github.nativeview.modules.segmented_control.NvSegmentedControlAndroidComponent())
+
+val composeComponents = NvStandardAndroidComponents.composeRegistry()
+val viewsComponents = NvStandardAndroidComponents.androidRegistry()
+```
+
+```dart title="Dart / Flutter (standard pack or individual leaf)"
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+// Individual leaf: package:nativeview_segmented_control_flutter/nativeview_segmented_control_flutter.dart
+// provides NvSegmentedControlTablePainter() and const NvSegmentedControlFlutterOverlay().
+
+Widget buildSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  overlays: standardFlutterOverlays(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/segmented_control/gtk/component.hpp>      // nv::segmented_control_gtk::make_segmented_control_component()
+// #include <nv/segmented_control/qt/component.hpp>    // nv::segmented_control_qt::make_segmented_control_component()
+// #include <nv/segmented_control/windows/component.hpp> // nv::segmented_control_windows::make_segmented_control_component()
+
+void register_segmented_control(nv::gtk::NvGtkHost& host) {
+  host.register_component(nv::segmented_control_gtk::make_segmented_control_component());
+}
+```
+
+```typescript title="TypeScript (Web/RN surface + @nativeview/segmented-control table helpers)"
+// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
+// `--target rn-pkg` (@nativeview/rn), or `cargo nv codegen export --target web,rn`.
+// Custom TS hosts can import generated table/policy constants and option/style helpers from
+// `@nativeview/segmented-control` (`packages/modules/segmented-control/ts`).
+export * from '@nativeview/segmented-control';
+```
+
+</LangTabs>
+
 ## Recipes
+
+<LangOnly lang="rust">
 
 ### Reactive `view!` Usage with `NativeSegmentedControl`
 
@@ -256,6 +328,8 @@ fn main() {
 }
 ```
 
+</LangOnly>
+
 ### Standalone vs. Composite Nodes
 
 - **Standalone nodes** (no visible children, ignoring `Display::None` children): hosts render the native segmented control and `SegmentedControlMeasureHook` supplies intrinsic dimensions.
@@ -313,80 +387,3 @@ Drive `SegmentedControl` state and events in `cargo test` using `NodeStore`, `Ev
 - **Unselected event index looks like `u32::MAX`:** Event payloads encode `None` as `SEGMENT_NONE` (`u32::MAX`), whereas the table's `selected_index` field uses `< 0` (default `-1`). Always decode event payloads with `segmented_control_event_index` or `decode_segment_index`.
 - **Control collapses to zero size in `LaidOutScene`:** Enable `features = ["layout"]` on `nativeview-segmented-control` and register `SegmentedControlMeasureHook` on your `LaidOutScene` before committing frames.
 - **Native segmented control does not render when children are attached:** Any visible child (not `Display::None`) switches the node into composite mode so custom child layouts take over.
-
-## Using from Other Languages
-
-<Callout kind="info" title="UI Component Crate (Not a Service Client)">
-`nativeview-segmented-control` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.segmented_control` (via the standard host packs or individual host leaves) or export a custom `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`.
-</Callout>
-
-<LangTabs>
-
-```rust title="Rust (view! component)"
-use nativeview_ui::prelude::*;
-
-pub fn WindowSelector(range: LocalSignal<String>) -> impl View {
-    view! {
-        NativeSegmentedControl(
-            options: vec![ListOption::new("day", "Day"), ListOption::new("week", "Week")],
-            value: move || Some(range.get()),
-            accessibility_label: "Reporting window",
-            on_change: move |v| range.set(v),
-        )
-    }
-}
-```
-
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Or import NativeViewSegmentedControlSwiftUI and call registry.register(NvSegmentedControlOverlayComponent()).
-// NativeViewSegmentedControlApple also exports NvAppleSegmentedRepresentable and NvSegmentedOptionsCodec.
-
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
-)
-```
-
-```kotlin title="Kotlin (Jetpack Compose or Android Views)"
-import io.github.nativeview.compose.NvStandardAndroidComponents
-// Or register directly from nativeview-segmented-control-compose / nativeview-segmented-control-android:
-// NvComposeComponentRegistry().register(io.github.nativeview.modules.segmented_control.compose.NvSegmentedControlComposeComponent())
-// NvAndroidComponentRegistry().register(io.github.nativeview.modules.segmented_control.NvSegmentedControlAndroidComponent())
-
-val composeComponents = NvStandardAndroidComponents.composeRegistry()
-val viewsComponents = NvStandardAndroidComponents.androidRegistry()
-```
-
-```dart title="Dart / Flutter (standard pack or individual leaf)"
-import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
-// Individual leaf: package:nativeview_segmented_control_flutter/nativeview_segmented_control_flutter.dart
-// provides NvSegmentedControlTablePainter() and const NvSegmentedControlFlutterOverlay().
-
-Widget buildSurface(NvCanvasController controller) => NvCanvasView(
-  controller: controller,
-  tablePainters: standardFlutterTablePainters(),
-  overlays: standardFlutterOverlays(),
-);
-```
-
-```cpp title="C++20 (GTK4, Qt 6, Windows)"
-#include <nv/segmented_control/gtk/component.hpp>      // nv::segmented_control_gtk::make_segmented_control_component()
-// #include <nv/segmented_control/qt/component.hpp>    // nv::segmented_control_qt::make_segmented_control_component()
-// #include <nv/segmented_control/windows/component.hpp> // nv::segmented_control_windows::make_segmented_control_component()
-
-void register_segmented_control(nv::gtk::NvGtkHost& host) {
-  host.register_component(nv::segmented_control_gtk::make_segmented_control_component());
-}
-```
-
-```typescript title="TypeScript (Web/RN surface + @nativeview/segmented-control table helpers)"
-// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
-// `--target rn-pkg` (@nativeview/rn), or `cargo nv codegen export --target web,rn`.
-// Custom TS hosts can import generated table/policy constants and option/style helpers from
-// `@nativeview/segmented-control` (`packages/modules/segmented-control/ts`).
-export * from '@nativeview/segmented-control';
-```
-
-</LangTabs>
