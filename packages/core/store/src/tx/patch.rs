@@ -74,7 +74,11 @@ impl TxCore<'_> {
                     continue;
                 }
                 if inherited && wi == 0 {
-                    explicit_op = Some(op);
+                    if op.kind() == WordOpKind::Scalar {
+                        explicit_op = Some(op);
+                    } else {
+                        skipped_words_mask |= 1;
+                    }
                 } else if op.is_resource() {
                     let rid = ResourceId(op.set_bits());
                     if rid.is_none()

@@ -4,7 +4,8 @@
 use nativeview_abi::{NodeId, NV_PARAGRAPH_NONE};
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{ChangeSet, NodeStore, NvTable, ResourceId};
-use nativeview_tables::tables::{Interaction, Responsive, Typography};
+use nativeview_tables::container::ContainerRules;
+use nativeview_tables::tables::{Interaction, Responsive, ResponsiveRules, StateRules, Typography};
 use nativeview_tables::tables::list_marker::is_counted_list_item;
 
 use crate::measure::ResolvedTextStyle;
@@ -323,43 +324,51 @@ impl ParagraphStore {
                     self.subtree_stack.push(id);
                 }
             });
-            let mut visited = 0usize;
-            let cap = store.capacity().max(1);
-            while self.subtree_stack.len() > base {
-                let Some(nid) = self.subtree_stack.pop() else {
-                    break;
-                };
-                if visited > cap || !store.is_live(nid) {
-                    continue;
-                }
-                visited += 1;
-                if store.is_inline(nid) || store.is_inline_context_root(nid) {
-                    self.lift_to_paragraph(store, nid, push_list);
-                } else {
-                    for &child in store.children(nid) {
-                        self.subtree_stack.push(child);
+            self.invalidate_subtrees(store, base, push_list);
+        }
+
+        if changes.tokens_changed && !self.spans.is_empty() {
+            let base = self.subtree_stack.len();
+            if store.tokens().has_bindings() {
+                for (id, b) in store.tokens().iter_bindings() {
+                    if store.is_live(id) && (!b.text_color.is_none() || !b.background.is_none()) {
+                        self.subtree_stack.push(id);
                     }
                 }
             }
-            self.subtree_stack.truncate(base);
-        }
-
-        if changes.tokens_changed {
-            for i in 0..self.spans.len() {
-                let pid = self.spans[i].owner_node_id;
-                if !store.is_live(pid) {
+            for &id in store.row_owners::<Responsive>() {
+                if !store.is_live(id) {
                     continue;
                 }
-                let may_use_tokens = store
-                    .semantic_color_bindings(pid)
-                    .is_some_and(|b| !b.text_color.is_none() || !b.background.is_none())
-                    || store.has::<Interaction>(pid)
-                    || store.has::<Responsive>(pid)
-                    || !store.children(pid).is_empty();
-                if may_use_tokens {
-                    self.queue_dirty(pid, push_list);
+                let Some(resp) = store.try_row::<Responsive>(id) else {
+                    continue;
+                };
+                let has_sem = (!resp.rules().is_none()
+                    && store
+                        .resource::<ResponsiveRules>(resp.rules())
+                        .is_some_and(|r| r.iter().any(|(_, pv)| pv.has_semantic_colors())))
+                    || (!resp.container_rules().is_none()
+                        && store
+                            .resource::<ContainerRules>(resp.container_rules())
+                            .is_some_and(|r| r.iter().any(|(_, pv)| pv.has_semantic_colors())));
+                if has_sem {
+                    self.subtree_stack.push(id);
                 }
             }
+            for &id in store.row_owners::<Interaction>() {
+                if !store.is_live(id) {
+                    continue;
+                }
+                let has_sem = store
+                    .try_row::<Interaction>(id)
+                    .filter(|i| !i.state_rules().is_none())
+                    .and_then(|i| store.resource::<StateRules>(i.state_rules()))
+                    .is_some_and(|sr| sr.iter().any(|(_, pv)| pv.has_semantic_colors()));
+                if has_sem {
+                    self.subtree_stack.push(id);
+                }
+            }
+            self.invalidate_subtrees(store, base, push_list);
         }
 
         if push_list {
@@ -396,6 +405,37 @@ impl ParagraphStore {
             }
             self.dirty_paras.clear();
         }
+    }
+
+    /// Walks queued subtree roots in `self.subtree_stack[base..]` (zero allocs) and marks every
+    /// owned or descendant paragraph dirty.
+    fn invalidate_subtrees(&mut self, store: &NodeStore, base: usize, push_list: bool) {
+        let mut visited = 0usize;
+        let cap = store.capacity().max(1);
+        while self.subtree_stack.len() > base {
+            let Some(nid) = self.subtree_stack.pop() else {
+                break;
+            };
+            if visited > cap || !store.is_live(nid) {
+                continue;
+            }
+            visited += 1;
+            if store.is_inline(nid) || store.is_inline_context_root(nid) {
+                self.lift_to_paragraph(store, nid, push_list);
+                if store.is_inline_context_root(nid) {
+                    for &child in store.children(nid) {
+                        if !store.is_inline(child) {
+                            self.subtree_stack.push(child);
+                        }
+                    }
+                }
+            } else {
+                for &child in store.children(nid) {
+                    self.subtree_stack.push(child);
+                }
+            }
+        }
+        self.subtree_stack.truncate(base);
     }
 
     #[inline]

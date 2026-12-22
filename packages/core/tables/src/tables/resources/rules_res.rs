@@ -107,12 +107,25 @@ impl FlatResource for ResponsiveRules {
     type View<'a> = ResponsiveRulesView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
-        FlatRuleList::write(out, &self.0, MAX_ITEMS, |rule, out| {
-            let (w0, w1) = crate::tables::Responsive::pack_media_query(rule.query);
-            out.push(w0);
-            out.push(w1);
-            FlatRuleList::write_patch(out, &rule.patch, |_| true)
-        })
+        FlatRuleList::write(
+            out,
+            &self.0,
+            MAX_ITEMS,
+            |rule| {
+                let q = rule.query;
+                q._pad == 0
+                    && (q.flags & !VALID_MEDIA_FLAGS) == 0
+                    && q.color_scheme <= 2
+                    && q.pointer <= 2
+                    && rule.patch.can_write_words()
+            },
+            |rule, out| {
+                let (w0, w1) = crate::tables::Responsive::pack_media_query(rule.query);
+                out.push(w0);
+                out.push(w1);
+                FlatRuleList::write_patch(out, &rule.patch, |_| true)
+            },
+        )
     }
 
     fn validate(words: &[u32]) -> bool {
@@ -232,10 +245,17 @@ impl FlatResource for StateRules {
     type View<'a> = StateRulesView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
-        FlatRuleList::write(out, &self.0, MAX_ITEMS, |rule, out| {
-            out.push(rule.state.bits());
-            FlatRuleList::write_patch(out, &rule.patch, |_| true)
-        })
+        let max_bits = InteractionState::ALL.bits();
+        FlatRuleList::write(
+            out,
+            &self.0,
+            MAX_ITEMS,
+            |rule| (rule.state.bits() & !max_bits) == 0 && rule.patch.can_write_words(),
+            |rule, out| {
+                out.push(rule.state.bits());
+                FlatRuleList::write_patch(out, &rule.patch, |_| true)
+            },
+        )
     }
 
     fn validate(words: &[u32]) -> bool {

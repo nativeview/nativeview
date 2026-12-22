@@ -313,6 +313,7 @@ pub(super) fn write_patch_typography_css(
     ff_id: Option<nativeview_store::ResourceId>,
     list_marker_id: Option<nativeview_store::ResourceId>,
     text_overflow_token_id: Option<nativeview_store::ResourceId>,
+    node_id: Option<nativeview_store::NodeId>,
     store: Option<&NodeStore>,
     out: &mut String,
 ) {
@@ -321,7 +322,7 @@ pub(super) fn write_patch_typography_css(
     use nativeview_abi::num::write_u64;
     use nativeview_abi::ColorRgba;
     use nativeview_tables::font_settings::{Axes, Features};
-    use nativeview_tables::tables::{TextOverflow, Typography};
+    use nativeview_tables::tables::{resolve_inherited_text_overflow_ids, TextOverflow, Typography};
 
     if let Some(slot) = text_sem {
         out.push_str("color:");
@@ -369,15 +370,19 @@ pub(super) fn write_patch_typography_css(
         } else {
             TextOverflow::Token
         };
-        let token = text_overflow_token_id
-            .and_then(|id| store.map(|s| s.text_res(id)))
-            .unwrap_or("");
+        let token_id = text_overflow_token_id.unwrap_or_else(|| {
+            match (store, node_id) {
+                (Some(s), Some(id)) => resolve_inherited_text_overflow_ids(s, id).1,
+                _ => nativeview_store::ResourceId::NONE,
+            }
+        });
+        let token = store.map_or("", |s| s.text_res(token_id));
         write_text_overflow_css(mode, token, out);
     }
     if nativeview_store::prop_written(tm, Typography::USER_SELECT) {
         write_user_select_css(Typography::USER_SELECT.get(tw), out);
     }
-    crate::css::list::write_patch_list_css(tw, tm, list_marker_id, store, out);
+    crate::css::list::write_patch_list_css(tw, tm, list_marker_id, node_id, store, out);
     if let Some(id) = fv_id {
         write_font_settings_css::<Axes>("font-variation-settings", id, store, out);
     }

@@ -588,10 +588,10 @@ fn css_length_is_static(len: &CssLength) -> bool {
     !matches!(len.unit, LengthUnit::Rem | LengthUnit::Em | LengthUnit::Ch)
 }
 
-/// Returns `true` when every non-static class in `classes` is purely an unconditional base-layer
-/// built-in `SemanticColor` binding (`bg-*`, `text-*`, `border-*`, `outline-*`, `ring-*`), so
-/// `StyleSpec::Semantic` can bind `SemanticColorBindings` into `NodeStore::tokens` with zero
-/// per-node reactive effects inside any `ScopedTheme`.
+/// Returns `true` when every non-static class in `classes` is a built-in `SemanticColor` utility
+/// (`bg-*`, `text-*`, `border-*`, `outline-*`, `ring-*`) on the base layer or inside state /
+/// `@media` / `@container` patches (`WordOpKind::SemanticColor`), excluding `starting:` /
+/// `marker:` rules, so `StyleSpec::Semantic` stays theme-invariant inside any `ScopedTheme`.
 pub(crate) fn is_pure_semantic_classes(
     classes: &[ParsedClass],
     classified: &[ClassifiedVariants],

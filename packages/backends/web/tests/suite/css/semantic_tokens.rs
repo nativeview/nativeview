@@ -291,3 +291,108 @@ fn semantic_color_and_text_res_patches_emit_css_vars_and_survive_theme_flip() {
     );
     assert!(ssr_dark.style_css.contains("--nv-primary:#60a5fa;"), "{}", ssr_dark.style_css);
 }
+
+#[test]
+fn patch_css_gates_semantic_vars_on_palette_and_preserves_base_list_and_overflow_token() {
+    use nativeview_store::{ResourceId, RowPatch, TextRes};
+    use nativeview_tables::interaction::{InteractionState, StateStyleRule};
+    use nativeview_tables::tables::{Interaction, ListStyleType, StateRules, TextOverflow};
+    use nativeview_tables::StylePatchExt;
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        // Deliberately NO root token palette attached: semantic color patches must NOT emit
+        // undefined `var(--nv-*)` declarations.
+        let no_pal = tx.create();
+        let sem_hover = RowPatch::new()
+            .bind_bg_semantic(SemanticColor::Primary, None)
+            .bind_color_semantic(SemanticColor::Muted, None);
+        tx.set_resource(
+            no_pal,
+            Interaction::STATE_RULES,
+            Some(&StateRules::new(vec![StateStyleRule::new(
+                InteractionState::HOVER,
+                sem_hover,
+            )])),
+        );
+
+        // List with base `UpperRoman`; hover patches ONLY `list_marker("({n}) ")` -> must preserve
+        // `upper-roman` counter style.
+        let roman_list = tx.create();
+        tx.edit::<Typography>(roman_list).list_style_type(ListStyleType::UpperRoman);
+        tx.with_temp_resources(|scope| {
+            let tmpl = scope.intern(&TextRes::from("({n}) "));
+            let patch = RowPatch::new().list_marker_id(tmpl);
+            scope.tx().set_resource(
+                roman_list,
+                Interaction::STATE_RULES,
+                Some(&StateRules::new(vec![StateStyleRule::new(
+                    InteractionState::HOVER,
+                    patch,
+                )])),
+            );
+        });
+
+        // List with base `Disc` + custom `list_marker("» ")`; hover clears `list_marker(NONE)` ->
+        // must restore base `Disc` bullet (`"• "`), not `--nv-mkd:none`.
+        let clear_list = tx.create();
+        tx.edit::<Typography>(clear_list)
+            .list_style_type(ListStyleType::Disc)
+            .list_marker(Some(&TextRes::from("» ")));
+        let clear_patch = RowPatch::new().list_marker_id(ResourceId::NONE);
+        tx.set_resource(
+            clear_list,
+            Interaction::STATE_RULES,
+            Some(&StateRules::new(vec![StateStyleRule::new(
+                InteractionState::HOVER,
+                clear_patch,
+            )])),
+        );
+
+        // Ancestor sets `text_overflow_token("…more")`; child switches `text_overflow` to `Token`
+        // on `:hover` without re-specifying the token -> must preserve inherited `"…more"`.
+        let tok_parent = tx.create();
+        tx.edit::<Typography>(tok_parent)
+            .text_overflow_token(Some(&TextRes::from("…more")));
+        let tok_child = tx.create();
+        tx.set_children(tok_parent, &[tok_child]);
+        let tok_patch = RowPatch::new().text_overflow(TextOverflow::Token);
+        tx.set_resource(
+            tok_child,
+            Interaction::STATE_RULES,
+            Some(&StateRules::new(vec![StateStyleRule::new(
+                InteractionState::HOVER,
+                tok_patch,
+            )])),
+        );
+
+        tx.set_children(NodeId::ROOT, &[no_pal, roman_list, clear_list, tok_parent]);
+        tx.commit_into(&mut changes);
+    }
+
+    let backend = WebBackend::new();
+    let ssr = backend.render_ssr(&store);
+
+    assert!(
+        !ssr.style_css.contains("var(--nv-"),
+        "without an attached palette, patch CSS must not emit undefined var(--nv-*): {}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("counter(nv-li,upper-roman)"),
+        "patching only list_marker must preserve base UpperRoman counter: {}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("--nv-mkd:block;--nv-mkc:counter(nv-li,disc) \" \";"),
+        "clearing list_marker in a patch must restore base Disc bullet: {}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("text-overflow:\"…more\";"),
+        "switching text_overflow to Token in a patch must preserve inherited token: {}",
+        ssr.style_css
+    );
+}

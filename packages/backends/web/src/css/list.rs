@@ -106,17 +106,22 @@ pub(crate) fn write_patch_list_css(
     tw: &[nativeview_store::Word],
     tm: &[u32],
     list_marker_id: Option<nativeview_store::ResourceId>,
+    node_id: Option<NodeId>,
     store: Option<&NodeStore>,
     out: &mut String,
 ) {
     let has_type = nativeview_store::prop_written(tm, Typography::LIST_STYLE_TYPE);
     if has_type || list_marker_id.is_some() {
+        let base = match (store, node_id) {
+            (Some(s), Some(id)) => resolve_inherited_list_style(s, id),
+            _ => InheritedListStyle::default(),
+        };
         let kind = if has_type {
             Typography::LIST_STYLE_TYPE.get(tw)
         } else {
-            ListStyleType::None
+            base.kind
         };
-        let template_id = list_marker_id.unwrap_or(nativeview_store::ResourceId::NONE);
+        let template_id = list_marker_id.unwrap_or(base.template);
         let template = store.map_or("", |s| s.text_res(template_id));
         let style = InheritedListStyle {
             kind,
@@ -125,7 +130,7 @@ pub(crate) fn write_patch_list_css(
             } else {
                 template_id
             },
-            ..InheritedListStyle::default()
+            ..base
         };
         write_marker_content(&style, template, out);
     }

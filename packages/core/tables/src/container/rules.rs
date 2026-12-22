@@ -201,43 +201,39 @@ impl FlatResource for ContainerRules {
     type View<'a> = ContainerRulesView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
-        // Pre-validate every rule predicate and name before reserving/writing `out` so invalid
-        // producer inputs leave empty buffers at capacity 0.
-        for rule in self.0.iter() {
-            let mut q = rule.query;
-            if rule.name.is_some() {
-                q.flags |= CONTAINER_FLAG_HAS_NAME;
-            } else if q.has_name() {
-                return false;
-            }
-            if !q.is_valid() {
-                return false;
-            }
-            if let Some(ref n) = rule.name
-                && !is_valid_container_name(n)
-            {
-                return false;
-            }
-            if rule.patch.get_prop(Layout::DISPLAY) == Some(Display::Contents) {
-                return false;
-            }
-        }
-        FlatRuleList::write(out, &self.0, MAX_ITEMS, |rule, out| {
-            let mut q = rule.query;
-            if rule.name.is_some() {
-                q.flags |= CONTAINER_FLAG_HAS_NAME;
-            }
-            let (w0, w1, w2) = pack_container_query(q);
-            out.push(w0);
-            out.push(w1);
-            out.push(w2);
-            if let Some(ref n) = rule.name
-                && !name::write_name_words(n, out)
-            {
-                return false;
-            }
-            FlatRuleList::write_patch(out, &rule.patch, |pv| !patch_enters_display_contents(pv))
-        })
+        FlatRuleList::write(
+            out,
+            &self.0,
+            MAX_ITEMS,
+            |rule| {
+                let mut q = rule.query;
+                if rule.name.is_some() {
+                    q.flags |= CONTAINER_FLAG_HAS_NAME;
+                } else if q.has_name() {
+                    return false;
+                }
+                q.is_valid()
+                    && rule.name.as_deref().is_none_or(is_valid_container_name)
+                    && rule.patch.get_prop(Layout::DISPLAY) != Some(Display::Contents)
+                    && rule.patch.can_write_words()
+            },
+            |rule, out| {
+                let mut q = rule.query;
+                if rule.name.is_some() {
+                    q.flags |= CONTAINER_FLAG_HAS_NAME;
+                }
+                let (w0, w1, w2) = pack_container_query(q);
+                out.push(w0);
+                out.push(w1);
+                out.push(w2);
+                if let Some(ref n) = rule.name
+                    && !name::write_name_words(n, out)
+                {
+                    return false;
+                }
+                FlatRuleList::write_patch(out, &rule.patch, |pv| !patch_enters_display_contents(pv))
+            },
+        )
     }
 
     fn validate(words: &[u32]) -> bool {

@@ -90,8 +90,16 @@ impl TaffyStoreLayout {
                 }
             }
         }
-        if changes.tokens_changed {
-            self.mark_inherit_full();
+        if changes.tokens_changed && store.tokens().has_bindings() {
+            for (id, b) in store.tokens().iter_bindings() {
+                if !b.text_color.is_none() && store.is_live(id) && store.inherits_into_boxes(id) {
+                    if id == root_id {
+                        self.mark_inherit_full();
+                        break;
+                    }
+                    self.enqueue_inherit_root(store, id, false, interaction);
+                }
+            }
         }
         // Box Typography edits (and inline ones reaching nested overlay cards) require subtree
         // inheritance propagation; pure inline edits are handled O(1) directly inside

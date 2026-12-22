@@ -329,13 +329,13 @@ pub fn resolve_inherited_font_explicit(
     (font_size, font_weight)
 }
 
-/// Resolves the inherited `(text_overflow, text_overflow_token)` of `id` by walking up the
-/// ancestor chain (0-alloc; `(Ellipsis, "")` when no ancestor sets them).
+/// Resolves the inherited `(text_overflow, text_overflow_token_id)` of `id` by walking up the
+/// ancestor chain (0-alloc; `(Ellipsis, ResourceId::NONE)` when no ancestor sets them).
 #[inline]
-pub fn resolve_inherited_text_overflow(
+pub fn resolve_inherited_text_overflow_ids(
     store: &nativeview_store::NodeStore,
     id: nativeview_store::NodeId,
-) -> (TextOverflow, &str) {
+) -> (TextOverflow, nativeview_store::ResourceId) {
     let (mut mode, mut token) = (None, None);
     let mut cur = Some(id);
     for _ in 0..nativeview_store::MAX_TREE_DEPTH {
@@ -345,7 +345,7 @@ pub fn resolve_inherited_text_overflow(
                 mode = Some(row.text_overflow());
             }
             if token.is_none() && row.is_text_overflow_token_explicit() {
-                token = Some(store.text_res(row.text_overflow_token()));
+                token = Some(row.text_overflow_token());
             }
             if mode.is_some() && token.is_some() {
                 break;
@@ -353,7 +353,18 @@ pub fn resolve_inherited_text_overflow(
         }
         cur = store.parent(n).filter(|&p| p != n);
     }
-    (mode.unwrap_or_default(), token.unwrap_or(""))
+    (mode.unwrap_or_default(), token.unwrap_or(nativeview_store::ResourceId::NONE))
+}
+
+/// Resolves the inherited `(text_overflow, text_overflow_token)` of `id` by walking up the
+/// ancestor chain (0-alloc; `(Ellipsis, "")` when no ancestor sets them).
+#[inline]
+pub fn resolve_inherited_text_overflow(
+    store: &nativeview_store::NodeStore,
+    id: nativeview_store::NodeId,
+) -> (TextOverflow, &str) {
+    let (mode, token_id) = resolve_inherited_text_overflow_ids(store, id);
+    (mode, store.text_res(token_id))
 }
 
 /// Resolves inherited `(font_size, font_weight)` for `id`, falling back to

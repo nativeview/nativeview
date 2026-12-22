@@ -68,7 +68,7 @@ pub use text::{
     TextDecoration, TextOverflow, TextTransform, Typography, TypographyMut, TypographyRef, UserSelect,
     VerticalAlign, WhiteSpace, WordBreak, resolve_inherited_font, resolve_inherited_font_explicit,
     resolve_inherited_font_or_override,
-    resolve_inherited_text_overflow,
+    resolve_inherited_text_overflow, resolve_inherited_text_overflow_ids,
 };
 pub use visual::{
     BackfaceVisibility, CornerCurve, Isolation, OPACITY_OPAQUE_THRESHOLD, OutlineOuterBox,

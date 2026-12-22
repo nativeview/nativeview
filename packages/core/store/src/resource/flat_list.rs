@@ -40,6 +40,9 @@ impl<const STRIDE: usize> FlatStrideList<STRIDE> {
 
     /// Encodes `items` as `[count: u32, (encode(item))*]`, pre-validating every item before
     /// reserving or writing into `out` (zero reserve on invalid input) and rolling back on failure.
+    ///
+    /// `encode` is invoked twice per item (once to pre-validate before reserving, once to write)
+    /// and must be pure/deterministic. Returns `false` when `STRIDE == 0` or `items.len() > max_items`.
     #[inline]
     pub fn write<T>(
         out: &mut Vec<u32>,
@@ -47,7 +50,7 @@ impl<const STRIDE: usize> FlatStrideList<STRIDE> {
         max_items: usize,
         mut encode: impl FnMut(&T) -> Option<[u32; STRIDE]>,
     ) -> bool {
-        if items.len() > max_items {
+        if STRIDE == 0 || items.len() > max_items {
             return false;
         }
         let Ok(count_u32) = u32::try_from(items.len()) else {
@@ -75,14 +78,17 @@ impl<const STRIDE: usize> FlatStrideList<STRIDE> {
         true
     }
 
-    /// Validates `[count: u32, (words[STRIDE])*]`: checks `count <= max_items`, exact word length
-    /// with checked arithmetic, and runs `item_ok` on every `STRIDE`-word chunk.
+    /// Validates `[count: u32, (words[STRIDE])*]`: checks `STRIDE > 0`, `count <= max_items`,
+    /// exact word length with checked arithmetic, and runs `item_ok` on every `STRIDE`-word chunk.
     #[inline]
     pub fn validate(
         words: &[u32],
         max_items: usize,
         mut item_ok: impl FnMut(&[u32; STRIDE]) -> bool,
     ) -> bool {
+        if STRIDE == 0 {
+            return false;
+        }
         let Some(&count_u32) = words.first() else {
             return false;
         };
@@ -112,13 +118,15 @@ impl FlatRuleList {
         if words.is_empty() { 0 } else { words[0] as usize }
     }
 
-    /// Encodes a count-prefixed rule list `[count: u32, (rule)*]`, rolling back `out` if
-    /// `items.len() > max_items` or `write_rule` returns `false` for any item.
+    /// Encodes a count-prefixed rule list `[count: u32, (rule)*]`, pre-validating every item via
+    /// `pre_check` before pushing/reserving into `out` (zero reserve on rejected input) and
+    /// rolling back `out` if `write_rule` returns `false`.
     #[inline]
     pub fn write<T>(
         out: &mut Vec<u32>,
         items: &[T],
         max_items: usize,
+        mut pre_check: impl FnMut(&T) -> bool,
         mut write_rule: impl FnMut(&T, &mut Vec<u32>) -> bool,
     ) -> bool {
         if items.len() > max_items {
@@ -127,6 +135,9 @@ impl FlatRuleList {
         let Ok(count_u32) = u32::try_from(items.len()) else {
             return false;
         };
+        if !items.iter().all(&mut pre_check) {
+            return false;
+        }
         let start = out.len();
         out.push(count_u32);
         for item in items {
@@ -247,6 +258,11 @@ mod tests {
         assert!(FlatStrideList::<2>::validate(&buf, 8, |w| w[0] < w[1]));
         assert!(!FlatStrideList::<2>::validate(&buf, 2, |_| true));
         assert!(!FlatStrideList::<2>::validate(&[1, 10], 8, |_| true));
+        // STRIDE == 0 must return false without panicking in `as_chunks::<0>()`.
+        assert!(!FlatStrideList::<0>::validate(&[0], 8, |_| true));
+        let mut z_out = Vec::new();
+        assert!(!FlatStrideList::<0>::write(&mut z_out, &[()], 8, |_| Some([])));
+        assert_eq!(z_out.capacity(), 0);
 
         // Zero-reserve on invalid input and rollback on non-empty buffer.
         let mut empty_out = Vec::new();
@@ -265,10 +281,16 @@ mod tests {
     fn flat_rule_list_round_trip_and_rollback() {
         let p1 = RowPatch::new();
         let mut buf = Vec::new();
-        assert!(FlatRuleList::write(&mut buf, &[7u32, 8u32], 4, |&tag, out| {
-            out.push(tag);
-            FlatRuleList::write_patch(out, &p1, |_| true)
-        }));
+        assert!(FlatRuleList::write(
+            &mut buf,
+            &[7u32, 8u32],
+            4,
+            |&tag| tag >= 7,
+            |&tag, out| {
+                out.push(tag);
+                FlatRuleList::write_patch(out, &p1, |_| true)
+            },
+        ));
         assert_eq!(FlatRuleList::len(&buf), 2);
         assert!(FlatRuleList::validate(&buf, 4, |words, pos| {
             let Some(&tag) = words.get(*pos) else { return false };
@@ -276,12 +298,32 @@ mod tests {
             tag >= 7 && FlatRuleList::validate_patch(words, pos).is_some()
         }));
 
-        // Rollback when predicate rejects.
+        // Zero-reserve when pre_check rejects an element.
+        let mut empty_out = Vec::new();
+        assert!(!FlatRuleList::write(
+            &mut empty_out,
+            &[1u32, 2u32],
+            4,
+            |&tag| tag == 1,
+            |&tag, out| {
+                out.push(tag);
+                FlatRuleList::write_patch(out, &p1, |_| true)
+            },
+        ));
+        assert_eq!(empty_out.capacity(), 0);
+
+        // Rollback when write_rule rejects.
         let mut rollback = vec![42u32];
-        assert!(!FlatRuleList::write(&mut rollback, &[1u32, 2u32], 4, |&tag, out| {
-            out.push(tag);
-            FlatRuleList::write_patch(out, &p1, |_| tag == 1)
-        }));
+        assert!(!FlatRuleList::write(
+            &mut rollback,
+            &[1u32, 2u32],
+            4,
+            |_| true,
+            |&tag, out| {
+                out.push(tag);
+                FlatRuleList::write_patch(out, &p1, |_| tag == 1)
+            },
+        ));
         assert_eq!(rollback, vec![42u32]);
     }
 }

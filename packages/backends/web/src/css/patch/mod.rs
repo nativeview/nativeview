@@ -52,6 +52,7 @@ fn write_grid_line_css(g: GridLine, out: &mut String) {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct PatchNodeCtx<'a> {
     systems: Option<&'a crate::WebTableRegistry>,
+    pub(crate) node_id: Option<nativeview_store::NodeId>,
     /// Horizontal padding composes with the inline-start inset (see `layout::emit_layout_decls`).
     pub(crate) composed_hpad: bool,
     /// The base `Visual::border_shape` is [`BoxShapeWebTier::CustomHybrid`]: its border color
@@ -69,6 +70,7 @@ impl<'a> PatchNodeCtx<'a> {
         let vis = store.try_row::<Visual>(id);
         Self {
             systems: Some(systems),
+            node_id: Some(id),
             composed_hpad,
             custom_border_shape: vis
                 .and_then(|v| node_border_shape(store, v))
@@ -349,6 +351,7 @@ fn emit_row_patch_decls(
             t.font_features_id,
             t.list_marker_id,
             t.text_overflow_token_id,
+            node.node_id,
             store,
             out,
         );
@@ -523,6 +526,7 @@ pub(crate) fn write_patch_decls_opts(
     scw[..scn].copy_from_slice(Scroll::DESC.defaults);
     let has_sc = patch.apply_table_with_mask::<Scroll>(&mut scw[..scn], &mut scm[..scn]);
 
+    let has_palette = store.is_some_and(|s| s.tokens().has_any_palette());
     emit_row_patch_decls(
         PatchedTables {
             lw: &lw[..ln],
@@ -558,10 +562,10 @@ pub(crate) fn write_patch_decls_opts(
             text_overflow_token_id: patch.get_res_id(Typography::TEXT_OVERFLOW_TOKEN),
             cols_id: patch.get_res_id(GridLayout::TEMPLATE_COLUMNS),
             rows_id: patch.get_res_id(GridLayout::TEMPLATE_ROWS),
-            bg_sem: patch.get_semantic_color(Visual::BACKGROUND),
-            border_sem: patch.get_semantic_color(Visual::BORDER_COLOR),
-            outline_sem: patch.get_semantic_color(Visual::OUTLINE_COLOR),
-            text_sem: patch.get_semantic_color(Typography::COLOR),
+            bg_sem: has_palette.then(|| patch.get_semantic_color(Visual::BACKGROUND)).flatten(),
+            border_sem: has_palette.then(|| patch.get_semantic_color(Visual::BORDER_COLOR)).flatten(),
+            outline_sem: has_palette.then(|| patch.get_semantic_color(Visual::OUTLINE_COLOR)).flatten(),
+            text_sem: has_palette.then(|| patch.get_semantic_color(Typography::COLOR)).flatten(),
         },
         store,
         node,

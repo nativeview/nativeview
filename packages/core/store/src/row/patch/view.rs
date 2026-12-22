@@ -316,6 +316,10 @@ fn apply_ops_iter_with_palette<T: NvTable>(
 ) {
     let str_mask = T::DESC.str_words | (T::DESC.str_words << 1);
     let res_mask = T::DESC.resource_words;
+    let inherited = T::DESC.inherited;
+    let mut explicit_op: Option<WordOp> = None;
+    let mut skipped_words_mask = 0u32;
+    let mut applied_masks = [0u32; MAX_TABLE_WORDS];
     for op in ops {
         let w = op.word() as usize;
         if w >= out.len() || w >= MAX_TABLE_WORDS {
@@ -323,38 +327,69 @@ fn apply_ops_iter_with_palette<T: NvTable>(
         }
         let bit = 1u32 << w;
         if (str_mask & bit) != 0 {
+            skipped_words_mask |= bit;
+            continue;
+        }
+        if inherited && w == 0 {
+            if op.kind() == WordOpKind::Scalar {
+                explicit_op = Some(op);
+            } else {
+                skipped_words_mask |= 1;
+            }
             continue;
         }
         match op.kind() {
             WordOpKind::Scalar => {
                 if (res_mask & bit) != 0 {
+                    skipped_words_mask |= bit;
                     continue;
                 }
                 out[w] = op.clear_mask().apply(out[w], op.set_bits());
             }
             WordOpKind::Resource => {
                 if (res_mask & bit) == 0 {
+                    skipped_words_mask |= bit;
                     continue;
                 }
                 out[w] = op.clear_mask().apply(out[w], op.set_bits());
             }
             WordOpKind::SemanticColor => {
                 if (res_mask & bit) != 0 {
+                    skipped_words_mask |= bit;
                     continue;
                 }
                 let Some(pal) = palette else {
+                    skipped_words_mask |= bit;
                     continue;
                 };
                 let Some(color) = op.semantic_color_slot().and_then(|slot| slot.resolve(pal)) else {
+                    skipped_words_mask |= bit;
                     continue;
                 };
                 out[w] = Rgba::from(color).0;
             }
         }
+        let m = op.clear_mask().raw();
+        applied_masks[w] |= m;
         if let Some(wm) = written_masks.as_deref_mut()
             && w < wm.len()
         {
-            wm[w] |= op.clear_mask().raw();
+            wm[w] |= m;
+        }
+    }
+    if let Some(op) = explicit_op
+        && !out.is_empty()
+    {
+        let effective_clear =
+            effective_inherited_explicit_clear(&T::DESC, op, skipped_words_mask, &applied_masks);
+        if effective_clear != 0 {
+            let effective_set = op.set_bits() & effective_clear;
+            out[0] = WordMask(effective_clear).apply(out[0], effective_set);
+            if let Some(wm) = written_masks.as_deref_mut()
+                && !wm.is_empty()
+            {
+                wm[0] |= effective_clear;
+            }
         }
     }
 }
@@ -443,6 +478,19 @@ pub(crate) fn effective_inherited_explicit_clear(
         }
     }
     op.clear_mask().raw() & valid_field_bits & !masked_explicit_bits
+}
+
+impl RowPatch {
+    /// Returns `true` iff [`FlatResource::write_words`] will succeed without exceeding table/op
+    /// limits (used by [`crate::FlatRuleList::write`] pre-validation to avoid reserving on error).
+    #[inline]
+    pub fn can_write_words(&self) -> bool {
+        self.tables.len() <= MAX_PATCH_TABLES
+            && self
+                .tables
+                .iter()
+                .all(|tp| !tp.ops.is_empty() && tp.ops.len() <= MAX_TABLE_WORDS)
+    }
 }
 
 impl FlatResource for RowPatch {

@@ -394,3 +394,112 @@ fn responsive_text_overflow_token_and_semantic_color_patch_update_live() {
     assert_eq!(dark_run_color, Rgba::from(dark[SemanticColor::Muted.index()]).0);
     let _ = Visual::BACKGROUND;
 }
+
+#[test]
+fn inline_span_responsive_semantic_bg_and_ancestor_responsive_semantic_text_update_on_palette_flip() {
+    use nativeview_abi::{ColorRgba, SemanticColor};
+    use nativeview_store::{Rgba, RowPatch, SEMANTIC_COLOR_COUNT};
+    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+    use nativeview_tables::tables::{Responsive, ResponsiveRules};
+    use nativeview_tables::StylePatchExt;
+
+    let mut light = [ColorRgba::TRANSPARENT; SEMANTIC_COLOR_COUNT];
+    light[SemanticColor::Primary.index()] = ColorRgba::rgb(37, 99, 235);
+    light[SemanticColor::Muted.index()] = ColorRgba::rgb(100, 116, 139);
+
+    let mut dark = [ColorRgba::TRANSPARENT; SEMANTIC_COLOR_COUNT];
+    dark[SemanticColor::Primary.index()] = ColorRgba::rgb(96, 165, 250);
+    dark[SemanticColor::Muted.index()] = ColorRgba::rgb(148, 163, 184);
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (para_with_span, leaf_under_resp) = {
+        let mut tx = store.tx();
+        tx.set_root_token_palette(light);
+
+        // Case 1 (Blocker 2): Paragraph root with an inline Span carrying `md:bg-primary`.
+        let para = tx.create();
+        tx.edit::<Layout>(para).width(Length::points(200.0));
+        tx.edit::<TextContent>(para).text("");
+        let span = tx.create();
+        tx.edit::<TextContent>(span).text("Badge");
+        let span_patch = RowPatch::new().bind_bg_semantic(SemanticColor::Primary, None);
+        tx.edit::<Responsive>(span).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
+            query: MediaQuery::min_width(500),
+            patch: span_patch,
+        }])));
+        tx.set_children(para, &[span]);
+
+        // Case 2 (Blocker 3): Box ancestor carrying `md:text-muted`, with a plain leaf Text child
+        // (NO own Responsive, NO own Interaction, NO own SemanticColorBindings, NO children).
+        let resp_box = tx.create();
+        tx.edit::<Layout>(resp_box).width(Length::points(200.0));
+        let anc_patch = RowPatch::new().bind_color_semantic(SemanticColor::Muted, None);
+        tx.edit::<Responsive>(resp_box).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
+            query: MediaQuery::min_width(500),
+            patch: anc_patch,
+        }])));
+        let leaf = tx.create();
+        tx.edit::<TextContent>(leaf).text("Inherited leaf");
+        tx.set_children(resp_box, &[leaf]);
+
+        tx.set_children(NodeId::ROOT, &[para, resp_box]);
+        tx.commit_into(&mut changes);
+        (para, leaf)
+    };
+
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport { width: 400.0, height: 400.0, scale_factor: 1.0 });
+    scene.commit_frame(&store, &changes);
+
+    // Narrow viewport (400 < 500): `md` inactive -> span bg is transparent.
+    {
+        let pv = scene.paragraphs().unwrap().paragraph_view(&store, para_with_span).unwrap();
+        assert_eq!(paragraph_runs(&pv)[0].background, 0);
+    }
+
+    // Wide viewport (600 >= 500): `md` activates -> inline span gets Light Primary bg, and leaf
+    // text inherits Light Muted color from its Responsive box ancestor.
+    let empty = ChangeSet::default();
+    scene.set_viewport(Viewport { width: 600.0, height: 400.0, scale_factor: 1.0 });
+    scene.commit_frame(&store, &empty);
+    {
+        let pv_span = scene.paragraphs().unwrap().paragraph_view(&store, para_with_span).unwrap();
+        assert_eq!(
+            paragraph_runs(&pv_span)[0].background,
+            Rgba::from(light[SemanticColor::Primary.index()]).0,
+            "md:bg-primary on inline span must activate at md width"
+        );
+        let pv_leaf = scene.paragraphs().unwrap().paragraph_view(&store, leaf_under_resp).unwrap();
+        assert_eq!(
+            paragraph_runs(&pv_leaf)[0].color,
+            Rgba::from(light[SemanticColor::Muted.index()]).0,
+            "leaf text must inherit md:text-muted from Responsive box ancestor"
+        );
+    }
+
+    // O(1) root palette flip Light -> Dark (zero node writes): BOTH the inline span's background
+    // AND the plain leaf Text's ancestor-inherited color must update live!
+    {
+        let mut tx = store.tx();
+        tx.set_root_token_palette(dark);
+        tx.commit_into(&mut changes);
+    }
+    assert!(changes.tokens_changed);
+    assert!(changes.touched.is_empty());
+    scene.commit_frame(&store, &changes);
+    {
+        let pv_span = scene.paragraphs().unwrap().paragraph_view(&store, para_with_span).unwrap();
+        assert_eq!(
+            paragraph_runs(&pv_span)[0].background,
+            Rgba::from(dark[SemanticColor::Primary.index()]).0,
+            "md:bg-primary on inline span must update on palette flip"
+        );
+        let pv_leaf = scene.paragraphs().unwrap().paragraph_view(&store, leaf_under_resp).unwrap();
+        assert_eq!(
+            paragraph_runs(&pv_leaf)[0].color,
+            Rgba::from(dark[SemanticColor::Muted.index()]).0,
+            "leaf text inheriting md:text-muted from Responsive ancestor must update on palette flip"
+        );
+    }
+}

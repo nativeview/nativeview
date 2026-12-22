@@ -85,6 +85,7 @@ fn patch_touches_inline_content(pv: RowPatchView<'_>) -> bool {
     pv.has_table::<Typography>()
         || pv.get_prop(Layout::DISPLAY).is_some()
         || pv.get_prop(Visual::BACKGROUND).is_some()
+        || pv.get_semantic_color(Visual::BACKGROUND).is_some()
         || pv.get_prop(Visual::VISIBILITY).is_some()
 }
 

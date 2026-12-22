@@ -224,8 +224,9 @@ impl TypedStyle {
         text_ext_resources!(clear);
     }
 
-    /// Adds the patchable fields to a state / responsive `patch`; returns `false` when a string or
-    /// resource field is set (neither travels in packed row patches).
+    /// Adds the scalar patchable fields to a packed `RowPatch`; returns `false` when any
+    /// resource-backed field (`list_marker`, `text_overflow_token`, `font_features`) is set,
+    /// since packed static styles do not intern resources into a `NodeStore`.
     pub(crate) fn pack_text_ext(&self, patch: &mut RowPatch) -> bool {
         let Some(e) = self.text_ext_value() else { return true };
         macro_rules! pack {
