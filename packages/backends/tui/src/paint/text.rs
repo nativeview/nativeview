@@ -49,8 +49,13 @@ fn write_clipped_grapheme(
 /// of `clip` yet cell rounding placed it on the border row `clip.y - 1` (e.g. the first option in
 /// a bordered `overflow-y: auto` popover whose 1px border inflated to a full cell row).
 #[inline]
-fn snap_text_rows(world: LayoutRect, clip: CellRect, metrics: CellMetrics) -> (i32, i32, i32, i32) {
-    let (x0, mut y0, x1, mut y1) = metrics.snap_rect_signed(world);
+pub(super) fn nudge_clipped_text_rows(
+    world: LayoutRect,
+    snapped: (i32, i32, i32, i32),
+    clip: CellRect,
+    metrics: CellMetrics,
+) -> (i32, i32, i32, i32) {
+    let (x0, mut y0, x1, mut y1) = snapped;
     if y1 == y0 + 1
         && y0 + 1 == i32::from(clip.y)
         && clip.height > 0
@@ -62,6 +67,7 @@ fn snap_text_rows(world: LayoutRect, clip: CellRect, metrics: CellMetrics) -> (i
     (x0, y0, x1, y1)
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_plain_text(
     grid: &mut CellGrid,
@@ -75,20 +81,57 @@ pub(super) fn paint_plain_text(
     text_align: TextAlign,
     color: ColorRgba,
 ) {
+    let snapped = nudge_clipped_text_rows(world, metrics.snap_rect_signed(world), clip, metrics);
+    let _ = paint_plain_text_snapped(
+        grid,
+        metrics,
+        mode_2027,
+        effective_opacity,
+        clip,
+        text,
+        world,
+        snapped,
+        None,
+        font_weight,
+        text_align,
+        color,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_plain_text_snapped(
+    grid: &mut CellGrid,
+    metrics: CellMetrics,
+    mode_2027: bool,
+    effective_opacity: f32,
+    clip: CellRect,
+    text: &str,
+    world: LayoutRect,
+    snapped: (i32, i32, i32, i32),
+    max_cols_cap: Option<usize>,
+    font_weight: u16,
+    text_align: TextAlign,
+    color: ColorRgba,
+) -> bool {
     if text.is_empty() || clip.is_empty() {
-        return;
+        return false;
     }
     let effective = apply_opacity(color, effective_opacity);
     if effective.a == 0 {
-        return;
+        return false;
     }
 
-    let (x0, y0, _x1, y1) = snap_text_rows(world, clip, metrics);
-    // Use `width_to_cols(world.width)` to match `CellTextMeasurer::max_cols_opt` exactly.
-    let box_cols = if world.width.is_finite() && world.width > 0.0 {
+    let (x0, y0, _x1, y1) = snapped;
+    // Use `width_to_cols(world.width)` to match `CellTextMeasurer::max_cols_opt` exactly; when
+    // inside an enclosing border, cap `box_cols` only against the right border interior.
+    let raw_cols = if world.width.is_finite() && world.width > 0.0 {
         metrics.width_to_cols(world.width).max(1)
     } else {
         0
+    };
+    let box_cols = match max_cols_cap {
+        Some(cap) if raw_cols > 0 => raw_cols.min(cap.max(1)),
+        _ => raw_cols,
     };
     let max_cols = if box_cols > 0 { Some(box_cols) } else { None };
     let attrs = if font_weight >= 600 {
@@ -106,6 +149,7 @@ pub(super) fn paint_plain_text(
         mode_2027,
     };
 
+    let mut painted = false;
     let mut row_idx = 0i32;
     for_each_cell_line(text, opts, |line| {
         let cy = y0 + row_idx;
@@ -138,12 +182,15 @@ pub(super) fn paint_plain_text(
                     existing_bg,
                     attrs,
                 );
+                painted = true;
             }
             cx += i32::from(w);
         }
     });
+    painted
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn paint_paragraph(
     grid: &mut CellGrid,
     metrics: CellMetrics,
@@ -152,21 +199,28 @@ pub(super) fn paint_paragraph(
     clip: CellRect,
     para: &SceneParagraph,
     world: LayoutRect,
-) {
+    snapped: (i32, i32, i32, i32),
+    max_cols_cap: Option<usize>,
+) -> bool {
     if para.text.is_empty() || clip.is_empty() {
-        return;
+        return false;
     }
-    let (x0, y0, _x1, y1) = snap_text_rows(world, clip, metrics);
-    let box_cols = if world.width.is_finite() && world.width > 0.0 {
+    let (x0, y0, _x1, y1) = snapped;
+    let raw_cols = if world.width.is_finite() && world.width > 0.0 {
         metrics.width_to_cols(world.width).max(1)
     } else {
         0
+    };
+    let box_cols = match max_cols_cap {
+        Some(cap) if raw_cols > 0 => raw_cols.min(cap.max(1)),
+        _ => raw_cols,
     };
     let max_cols = if box_cols > 0 { Some(box_cols) } else { None };
     let view = para.as_view();
     let opts = WrapOptions::from_paragraph(&view, max_cols, mode_2027);
     let text_align = TextAlign::from_word(u32::from(para.span.text_align));
 
+    let mut painted = false;
     let mut row_idx = 0i32;
     let mut run_cursor = 0usize;
     for_each_cell_line(&para.text, opts, |line| {
@@ -218,8 +272,10 @@ pub(super) fn paint_paragraph(
                 }
 
                 write_clipped_grapheme(grid, clip, cx, uy, g, w, fg_color, bg_color, attrs);
+                painted = true;
             }
             cx += i32::from(w);
         }
     });
+    painted
 }

@@ -131,7 +131,7 @@ fn search_trigger(state: DocsState) -> impl View {
                 .gap(8.0)
                 .width_px(176.0)
                 .height_px(28.0)
-                .padding_xy(8.0, 0.0)
+                .padding_xy(12.0, 0.0)
                 .radius(row_radius(&theme))
                 .at(
                     MediaQuery::max_width(DESKTOP_MIN_PX - 1),
@@ -145,7 +145,7 @@ fn search_trigger(state: DocsState) -> impl View {
         .on_press(move |_| state.open_search())
         .child(
             Node::new()
-                .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0))
+                .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0))
                 .child(icon(icons::SEARCH, 14.0, |t| t.text.secondary))
                 .child(Text("Search").show_on(MediaQuery::min_width(DESKTOP_MIN_PX)).style(move || {
                     let theme = use_theme();

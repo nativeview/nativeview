@@ -128,23 +128,25 @@ fn rasterize_cartesian_grid(
     if spec.horizontal && is_bar {
         if spec.show_grid {
             for tick in &axis.ticks {
-                let x = (plot.x + tick.position * plot.w).clamp(0.5, (plot.w - 0.5).max(0.5));
+                let x = (plot.x + tick.position * plot.w)
+                    .clamp(plot.x + 0.5, (plot.right() - 0.5).max(plot.x + 0.5));
                 draw_segment(pixmap, x, plot.y, x, plot.bottom(), grid_c, &thin);
             }
         }
         if spec.show_axes {
-            draw_segment(pixmap, 0.5, plot.y, 0.5, plot.bottom(), axis_c, &thin);
+            let ax = (plot.x + 0.5).min(plot.right().max(0.5));
+            draw_segment(pixmap, ax, plot.y, ax, plot.bottom(), axis_c, &thin);
         }
     } else {
         if spec.show_grid {
             for tick in &axis.ticks {
-                let y =
-                    (plot.bottom() - tick.position * plot.h).clamp(0.5, (plot.h - 0.5).max(0.5));
+                let y = (plot.bottom() - tick.position * plot.h)
+                    .clamp(plot.y + 0.5, (plot.bottom() - 0.5).max(plot.y + 0.5));
                 draw_segment(pixmap, plot.x, y, plot.right(), y, grid_c, &thin);
             }
         }
         if spec.show_axes {
-            let by = (plot.bottom() - 0.5).max(0.5);
+            let by = (plot.bottom() - 0.5).max(plot.y + 0.5);
             draw_segment(pixmap, plot.x, by, plot.right(), by, axis_c, &thin);
         }
     }
@@ -164,11 +166,12 @@ fn rasterize_reference_lines(
         let color = rgba_to_color(palette.color(r.color_slot));
         let stroke = line_stroke(1.5, r.dashed);
         if spec.horizontal && matches!(spec.kind, ChartKind::Bar | ChartKind::StackedBar) {
-            let x = (plot.x + axis.map(r.value) * plot.w).clamp(0.5, (plot.w - 0.5).max(0.5));
+            let x = (plot.x + axis.map(r.value) * plot.w)
+                .clamp(plot.x + 0.5, (plot.right() - 0.5).max(plot.x + 0.5));
             draw_segment(pixmap, x, plot.y, x, plot.bottom(), color, &stroke);
         } else {
-            let y =
-                (plot.bottom() - axis.map(r.value) * plot.h).clamp(0.5, (plot.h - 0.5).max(0.5));
+            let y = (plot.bottom() - axis.map(r.value) * plot.h)
+                .clamp(plot.y + 0.5, (plot.bottom() - 0.5).max(plot.y + 0.5));
             draw_segment(pixmap, plot.x, y, plot.right(), y, color, &stroke);
         }
     }

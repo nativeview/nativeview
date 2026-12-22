@@ -111,7 +111,7 @@ pub fn BenchmarkExplorerPanel(#[prop(default = false)] show_trends: bool) -> imp
                                         .flex_shrink(0.0)
                                         .flex_row()
                                         .align_items(FlexAlign::Center)
-                                        .gap(6.0)
+                                        .gap(8.0)
                                         .padding_xy(8.0, 4.0)
                                         .radius(6.0)
                                         .bg(theme.surface.subtle)

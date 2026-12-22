@@ -81,7 +81,10 @@ fn paints_bar_and_stacked_bar_with_axes_legend_and_reference_line() {
     backend.paint_with_store(&store);
 
     let text = render_text(&backend);
-    assert!(text.contains("Sales"), "title should render: {text}");
+    assert!(
+        !text.contains("Sales"),
+        "Chart::title is a11y/tooltip metadata (parity with Skia/Web) and must not duplicate visually: {text}"
+    );
     assert!(text.contains("Rev"), "legend should render: {text}");
     assert!(text.contains("Quarter"), "x axis title should render: {text}");
     assert!(text.contains('▀'), "plot area should contain half-block raster cells: {text}");
@@ -279,7 +282,8 @@ fn cjk_labels_and_dense_heatmap_and_bordered_chart_keyed_slot_reuse() {
     crate::register_on_with_cache(&mut backend, Arc::new(ChartsTuiCache::new(8, 1024 * 1024)));
     backend.commit(&store, &changes).expect("commit");
     backend.paint_with_store(&store);
-    assert!(render_text(&backend).contains("統計"));
+    let text = render_text(&backend);
+    assert!(text.contains("Col00") || text.contains("行00"), "heatmap axes should render: {text}");
 
     // Bordered chart respects content_rect and reuses Kitty stable_key slot across spec updates.
     let spec1 = ChartSpec::bar().series(ChartSeries::from_ys("A", ChartColorSlot::Series0, [1.0, 3.0]));
@@ -308,4 +312,108 @@ fn cjk_labels_and_dense_heatmap_and_bordered_chart_keyed_slot_reuse() {
     b_backend.commit(&b_store, &b_changes).expect("commit 2");
     b_backend.paint_with_store(&b_store);
     assert_eq!(b_backend.presenter().cache_len(), 1);
+}
+
+#[test]
+fn chart_title_is_not_duplicated_and_cartesian_pad_y_centers_top_and_bottom_gridlines() {
+    use crate::render::{render_chart_surface, ChartRenderParams};
+
+    let spec = ChartSpec::area()
+        .show_legend(true)
+        .x_labels(["Nov 25", "Dec 1", "Dec 18"])
+        .series(ChartSeries::from_ys("L2+ Core %", ChartColorSlot::Series0, [20.0, 60.0, 100.0]));
+    let (store, changes, _) = build_chart_scene(
+        48,
+        10,
+        &spec,
+        Some(&ChartPalette::DEFAULT_DARK),
+        "Duplicate Title Sentinel",
+        None,
+    );
+    let mut backend = TuiBackend::new(48, 10);
+    crate::register_on_with_cache(&mut backend, Arc::new(ChartsTuiCache::new(8, 1024 * 1024)));
+    backend.commit(&store, &changes).expect("commit");
+    backend.paint_with_store(&store);
+    let text = render_text(&backend);
+    assert!(
+        !text.contains("Duplicate Title Sentinel"),
+        "Chart::title is a11y metadata only and must not duplicate card headings:\n{text}"
+    );
+    assert!(text.contains("L2+ Core %"), "legend should render on row 0:\n{text}");
+
+    // Verify Retina pixel mode (38px cell height) centers top/bottom gridlines on the vertical
+    // midpoint of row 0 / last row (no stroke clipped at pixel row y = 0).
+    let palette = ChartPalette::DEFAULT_DARK;
+    let retina = render_chart_surface(ChartRenderParams {
+        spec: &spec,
+        palette: &palette,
+        selected: None,
+        cols: 48,
+        rows: 10,
+        rec_px_w: 48 * 18,
+        rec_px_h: 10 * 38,
+        allow_inner_text: false,
+        mode_2027: true,
+    })
+    .expect("retina surface");
+    let bg_px = [palette.bg.r(), palette.bg.g(), palette.bg.b(), palette.bg.a()];
+    let top_row_is_bg = (0..retina.px_w as usize).all(|x| {
+        let i = x * 4;
+        retina.rgba[i..i + 4] == bg_px
+    });
+    assert!(top_row_is_bg, "Retina pad_y must leave top margin above 100% gridline so strokes never clip at y=0");
+    let mid_row_y = (retina.px_h / u32::from(retina.plot_rect.height)) / 2;
+    let mid_row_has_ink = (0..retina.px_w as usize).any(|x| {
+        let i = (mid_row_y as usize * retina.px_w as usize + x) * 4;
+        retina.rgba[i..i + 4] != bg_px
+    });
+    assert!(mid_row_has_ink, "top gridline should center around mid_row_y={mid_row_y}");
+
+    // Verify half-block mode (2 sub-pixels per row) uses pad_y = 1.0 (half a cell row, NOT 2.0)
+    // so bottom baseline lands inside the last plot row rather than leaving it empty.
+    let half = render_chart_surface(ChartRenderParams {
+        spec: &spec,
+        palette: &palette,
+        selected: None,
+        cols: 48,
+        rows: 10,
+        rec_px_w: 48,
+        rec_px_h: 20,
+        allow_inner_text: true,
+        mode_2027: true,
+    })
+    .expect("half-block surface");
+    let last_cell_top_subpixel = (half.px_h - 2) as usize;
+    let has_bottom_ink = (0..half.px_w as usize).any(|x| {
+        let i = (last_cell_top_subpixel * half.px_w as usize + x) * 4;
+        half.rgba[i..i + 4] != bg_px
+    });
+    assert!(has_bottom_ink, "half-block bottom baseline must draw inside last plot row");
+
+    // Horizontal bar charts map categories directly onto rows and must NOT apply vertical pad_y
+    // (vertical axis spans pixel row 0..px_h cleanly without half-cell top/bottom gaps).
+    let hbar = ChartSpec::bar()
+        .horizontal(true)
+        .x_labels(["Alpha", "Beta"])
+        .series(ChartSeries::from_ys("Latency", ChartColorSlot::Series0, [10.0, 20.0]));
+    let hsurf = render_chart_surface(ChartRenderParams {
+        spec: &hbar,
+        palette: &palette,
+        selected: None,
+        cols: 40,
+        rows: 6,
+        rec_px_w: 40 * 18,
+        rec_px_h: 6 * 38,
+        allow_inner_text: false,
+        mode_2027: true,
+    })
+    .expect("horizontal bar surface");
+    let top_row_has_axis = (0..hsurf.px_w as usize).any(|x| {
+        let i = x * 4;
+        hsurf.rgba[i..i + 4] != bg_px
+    });
+    assert!(
+        top_row_has_axis,
+        "horizontal bar vertical axis must start at y=0 (no spurious pad_y offset)"
+    );
 }

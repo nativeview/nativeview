@@ -276,6 +276,12 @@ pub(crate) fn stroke_box_border_styled(
     let top = y0;
     let bottom = y1 - 1;
     let compact_control = !is_outline && !is_hairline && bottom - top <= 1;
+    // 2-col compact controls (`right - left <= 1`) have zero interior columns, so `│` pipes
+    // consume the entire box; larger non-capsule controls (e.g. 3-col `⌘K` keycaps) keep edges,
+    // while `<= 4`-col full capsules are suppressed in `stroke_world_rect`.
+    if compact_control && left < right && right - left <= 1 {
+        return;
+    }
 
     let clip_x0 = i32::from(clip.x);
     let clip_x1 = i32::from(clip.right());

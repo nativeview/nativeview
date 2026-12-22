@@ -8,7 +8,7 @@ use nativeview_motion::{NodeMotionExt, SpringPreset, SpringSpec};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_svg::Svg;
-use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind, TextAlign};
+use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind, TextAlign, WhiteSpace};
 use nativeview_ui::{NativeSlider, Orientation, use_theme, with_pressable_states, with_subtle_nav_states};
 use nativeview_view::{AnyView, AriaProps, Match, Node, Text, View, component, table_effect};
 
@@ -341,7 +341,9 @@ fn render_live_panel(
                     )
                     .child(Text("Stiffness").style(move || {
                         TypedStyle::new()
-                            .width_px(64.0)
+                            .min_width_px(64.0)
+                            .flex_shrink(0.0)
+                            .white_space(WhiteSpace::NoWrap)
                             .font_size(12.0)
                             .color(use_theme().text.secondary)
                     }))

@@ -424,6 +424,18 @@ impl CellGrid {
         };
     }
 
+    /// Restores a previously snapshotted single-column [`Cell`] at `(x, y)` (repairing any wide
+    /// neighbor written in the meantime).
+    #[inline]
+    pub(crate) fn restore_cell(&mut self, x: u16, y: u16, cell: Cell) {
+        debug_assert!(!cell.is_continuation() && cell.glyph.width() <= 1);
+        let Some(i) = self.idx(x, y) else {
+            return;
+        };
+        self.repair_wide_neighbors(x, y);
+        self.cells[i] = cell;
+    }
+
     /// Writes a single-column raster placeholder or skip cell with explicit `raster_id` and
     /// diff `flags`, maintaining wide-character neighbor invariants cleanly.
     #[allow(clippy::too_many_arguments)]
