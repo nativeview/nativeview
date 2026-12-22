@@ -24,6 +24,10 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - **Phase 2 — Unified Companion Shell Across All 5 OSes (Lockstep)**: Phase 2.1 (`packages/framework/companion` + `packages/framework/companion/runtime` unified staticlib), Phase 2.2a/c (Apple, Windows, Linux shells), Phase 2.3 (`nativeview.org` `/.well-known/{nativeview.json,apple-app-site-association,assetlinks.json}` + guest `.wasm` publishing in `.github/workflows/docs.yml`, `DocsWorkbench` handoff, and `/download` page), and Phase 2.4 (`nv dev --companion` + mDNS discovery) shipped; remaining: Android Compose Companion shell (`libnv_companion_android.so`) and Milestone 2 live OS verification across all 5 OSes.
   - **Phase 3 — 5-OS Packaging, Signing & Release Pipeline**: Extend `nv build` (macOS `.dmg`, iOS `archive`/`-exportArchive`/TestFlight, Android multi-ABI `.apk`/`.aab`, Windows `MakeAppx` `.msix`, Linux `.AppImage` + `.desktop`) and `.github/workflows/companion-release.yml` with graceful unsigned fallback.
 
+- [ ] **SVG export backend (`nativeview-backend-svg`) follow-ups**:
+  - Standalone SVG 1.1/2 omits cross-layer `backdrop-filter` sampling (`paint_backdrop_filter` is a no-op), projects 4x4 perspective transforms onto their 2D affine submatrix (`Mat4::to_affine_2d()`), and projects `FilterStage::DirectionalBlur` onto the X/Y axes (exact at 0°/90°/180°/270°, approximate at arbitrary angles).
+  - Add `SvgTableSystem` export leaves for additional visual modules (`image` inline data-URI/embedded `<image>`, `charts`, `gauge`) as docs/marketing views adopt SVG export.
+
 - [ ] **TUI Render Target** — design: [docs/design/tui/README.md](./design/tui/README.md) ([ADR-020](./architecture.md#adr-020-tui-render-target))
   - **Remaining M6b verification**: Windows ConPTY PTY E2E (`portable-pty`) and live Kitty/WezTerm screenshot verification (all 23 M2–M5 TUI module leaves, `Host::Tui` conformance, `vtparse` escape/teardown assertions, Bubble Tea v2–inspired Slices 1–6 lifecycle/chrome/inline improvements, `.pi/land.json` + `scripts/check-all.sh --only tui`, and user-facing TUI docs are shipped).
 
