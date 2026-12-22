@@ -21,9 +21,12 @@ fn assert_slave_fionread_zero(slave_fd: i32) {
     // non-newline escape fragments queued in the kernel's raw input buffer.
     // SAFETY: `libc::termios` is a plain C struct safe to zero-initialize before `tcgetattr`.
     let mut t: libc::termios = unsafe { core::mem::zeroed() };
-    // SAFETY: querying termios on the open retained PTY slave fd.
+    let tcget_rc = {
+        // SAFETY: querying termios on the open retained PTY slave fd.
+        unsafe { libc::tcgetattr(slave_fd, &mut t) }
+    };
     assert_eq!(
-        unsafe { libc::tcgetattr(slave_fd, &mut t) },
+        tcget_rc,
         0,
         "tcgetattr on retained PTY slave fd failed: {}",
         std::io::Error::last_os_error()
@@ -34,18 +37,24 @@ fn assert_slave_fionread_zero(slave_fd: i32) {
         t.c_lflag
     );
     t.c_lflag &= !libc::ICANON;
-    // SAFETY: switching retained slave fd to non-canonical mode to inspect raw unread bytes.
+    let tcset_rc = {
+        // SAFETY: switching retained slave fd to non-canonical mode to inspect raw unread bytes.
+        unsafe { libc::tcsetattr(slave_fd, libc::TCSANOW, &t) }
+    };
     assert_eq!(
-        unsafe { libc::tcsetattr(slave_fd, libc::TCSANOW, &t) },
+        tcset_rc,
         0,
         "tcsetattr(~ICANON) on retained PTY slave fd failed: {}",
         std::io::Error::last_os_error()
     );
 
     let mut unread: libc::c_int = -1;
-    // SAFETY: `FIONREAD` writes pending unread input bytes on a valid open PTY slave fd.
+    let ioctl_rc = {
+        // SAFETY: `FIONREAD` writes pending unread input bytes on a valid open PTY slave fd.
+        unsafe { libc::ioctl(slave_fd, libc::FIONREAD, &mut unread) }
+    };
     assert_eq!(
-        unsafe { libc::ioctl(slave_fd, libc::FIONREAD, &mut unread) },
+        ioctl_rc,
         0,
         "FIONREAD on retained PTY slave fd failed: {}",
         std::io::Error::last_os_error()
@@ -120,9 +129,12 @@ fn real_pty_ctrl_z_and_sigtstp_suspend_and_sigcont_resume_cleanly() {
     let check_cooked = |master_fd: i32, expect_cooked: bool| {
         // SAFETY: `libc::termios` is a plain C struct safe to zero-initialize before `tcgetattr`.
         let mut t: libc::termios = unsafe { core::mem::zeroed() };
-        // SAFETY: querying termios on valid PTY master fd.
+        let rc = {
+            // SAFETY: querying termios on valid PTY master fd.
+            unsafe { libc::tcgetattr(master_fd, &mut t) }
+        };
         assert_eq!(
-            unsafe { libc::tcgetattr(master_fd, &mut t) },
+            rc,
             0,
             "tcgetattr on PTY master fd failed: {}",
             std::io::Error::last_os_error()

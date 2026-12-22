@@ -9,6 +9,8 @@ mod host;
 mod session;
 mod systems;
 #[cfg(test)]
+mod host_dylib_tests;
+#[cfg(test)]
 mod tests;
 
 fn main() {

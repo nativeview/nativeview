@@ -222,13 +222,11 @@ mod unix_pty {
         }
     }
 
-    fn spawn_demo_in_pty(slave: OwnedFd, extra_args: &[&str], attach_ctty: bool) -> ChildGuard {
+    fn spawn_in_pty(slave: OwnedFd, args: &[&str], attach_ctty: bool) -> ChildGuard {
         use std::os::unix::process::CommandExt;
-        let slave_in = slave.try_clone().expect("clone slave stdin");
-        let slave_out = slave.try_clone().expect("clone slave stdout");
+        let (slave_in, slave_out) = (slave.try_clone().expect("stdin"), slave.try_clone().expect("stdout"));
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_nativeview-tui-shell"));
-        cmd.arg("--demo")
-            .args(extra_args)
+        cmd.args(args)
             .env("TERM", "xterm-256color")
             .env("COLORTERM", "truecolor")
             .stdin(Stdio::from(slave_in))
@@ -238,10 +236,7 @@ mod unix_pty {
             // SAFETY: `setsid` and `ioctl(0, TIOCSCTTY, 0)` are async-signal-safe.
             unsafe {
                 cmd.pre_exec(|| {
-                    if libc::setsid() == -1 {
-                        return Err(io::Error::last_os_error());
-                    }
-                    if libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as _, 0) == -1 {
+                    if libc::setsid() == -1 || libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as _, 0) == -1 {
                         return Err(io::Error::last_os_error());
                     }
                     Ok(())
@@ -334,6 +329,13 @@ mod unix_pty {
     }
 
     impl PtySession {
+        /// Opens a `cols × rows` PTY and spawns `nativeview-tui-shell <args...>` inside it.
+        pub fn spawn_with_args(cols: u16, rows: u16, args: &[&str]) -> Self {
+            let (master, slave) = open_pty(cols, rows).expect("openpty");
+            let child = spawn_in_pty(slave, args, true);
+            Self { master, child, parser: super::new_vt_parser(cols, rows), raw_log: Vec::new(), direct_sigwinch: false }
+        }
+
         /// Opens a `cols × rows` PTY and spawns `nativeview-tui-shell --demo` inside it.
         pub fn spawn_demo(cols: u16, rows: u16) -> Self {
             Self::spawn_demo_with_args(cols, rows, &[])
@@ -341,9 +343,10 @@ mod unix_pty {
 
         /// Opens a `cols × rows` PTY and spawns `nativeview-tui-shell --demo <extra_args...>` inside it.
         pub fn spawn_demo_with_args(cols: u16, rows: u16, extra_args: &[&str]) -> Self {
-            let (master, slave) = open_pty(cols, rows).expect("openpty");
-            let child = spawn_demo_in_pty(slave, extra_args, true);
-            Self { master, child, parser: super::new_vt_parser(cols, rows), raw_log: Vec::new(), direct_sigwinch: false }
+            let mut args = Vec::with_capacity(1 + extra_args.len());
+            args.push("--demo");
+            args.extend_from_slice(extra_args);
+            Self::spawn_with_args(cols, rows, &args)
         }
 
         /// Opens a `cols × rows` PTY, spawns `nativeview-tui-shell --demo` as a non-session-leader
@@ -352,7 +355,7 @@ mod unix_pty {
         pub fn spawn_demo_with_slave(cols: u16, rows: u16) -> (Self, OwnedFd) {
             let (master, slave) = open_pty(cols, rows).expect("openpty");
             let retained_slave = slave.try_clone().expect("clone retained slave");
-            let child = spawn_demo_in_pty(slave, &[], false);
+            let child = spawn_in_pty(slave, &["--demo"], false);
             (
                 Self { master, child, parser: super::new_vt_parser(cols, rows), raw_log: Vec::new(), direct_sigwinch: true },
                 retained_slave,

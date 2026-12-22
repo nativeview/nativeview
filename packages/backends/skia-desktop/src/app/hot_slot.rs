@@ -6,92 +6,37 @@ use std::path::Path;
 use std::sync::Arc;
 
 use nativeview_abi::{
-    FrameId, HostServiceId, NvDirectHostEnv, NvHostCallbacks, NvIntrinsicSize, NvMapEntry,
-    NvSizeConstraints, NvStrSlice, NvValue, SurfaceId, SurfaceToken, ValidatedEvents,
+    FrameId, HostServiceId, NvIntrinsicSize, NvSizeConstraints, SurfaceId, SurfaceToken,
+    ValidatedEvents,
 };
 use nativeview_engine::loader::HotAppInstance;
 use nativeview_engine::tracker::PointerCaptureRequest;
-use nativeview_engine::{NvAppModule, WakeBridge};
-use nv_runtime::direct::{next_global_reload_gen, DirectDrainScratch, DirectSurfaceBinding};
+use nativeview_engine::NvAppModule;
+use nv_runtime::direct::DirectSurfaceBinding;
+use nv_runtime::{with_mount_prop_entries, HostBindingState};
 
 use crate::core_services::{CoreHostServices, SlotHostBinding};
 use crate::host_bridge::DesktopHostEvent;
 use crate::{DesktopApp, DesktopHostError};
 
-fn new_direct_binding(surface_id: SurfaceId, svc: &Arc<CoreHostServices>) -> DirectSurfaceBinding {
-    let wake = Arc::new(WakeBridge::new());
-    let svc_weak = Arc::downgrade(svc);
-    wake.set_sink(Arc::new(move || { if let Some(h) = svc_weak.upgrade() { h.request_frame_wake(); } }));
-    DirectSurfaceBinding::new(SurfaceToken::new(surface_id, next_global_reload_gen()), wake).0
-}
-
-/// Shared `NV_IFACE_HOST = 5` and `NV_IFACE_DIRECT_HOST = 6` binding state for desktop apps.
-#[derive(Default)]
-pub(crate) struct HostBindingState {
-    pub(crate) direct_binding: Option<DirectSurfaceBinding>,
-    pub(crate) direct_scratch: DirectDrainScratch,
-    pub(crate) slot_binding: Option<Arc<SlotHostBinding>>,
-    pub(crate) host_services: Option<Arc<CoreHostServices>>,
-}
-
-impl HostBindingState {
-    pub(crate) fn next_bindings(&self, sid: SurfaceId) -> (Option<Arc<SlotHostBinding>>, Option<DirectSurfaceBinding>) {
-        let Some(svc) = self.host_services.as_ref() else { return (None, None); };
-        (Some(svc.new_slot_binding()), Some(new_direct_binding(sid, svc)))
+pub(crate) fn dispatch_desktop_host_event<T>(
+    target: Option<&mut T>,
+    event: &DesktopHostEvent,
+    on_ev: impl FnOnce(&mut T, HostServiceId, u32, u32, &[u8]) -> bool,
+) -> bool {
+    match (target, event) {
+        (
+            Some(t),
+            DesktopHostEvent::DirectEvent {
+                service_id,
+                event_id,
+                flags,
+                payload,
+                ..
+            },
+        ) => on_ev(t, *service_id, *event_id, *flags, payload),
+        _ => false,
     }
-
-    pub(crate) fn discard_pair(svc: Option<&Arc<CoreHostServices>>, slot: Option<Arc<SlotHostBinding>>, direct: Option<DirectSurfaceBinding>) {
-        if let Some(db) = direct { db.deactivate_and_invalidate(); drop(db); }
-        if let (Some(svc), Some(b)) = (svc, slot.as_ref()) { let _ = svc.discard_pending_for_owner(b.owner_tag()); }
-    }
-
-    pub(crate) fn deactivate_direct(&self) { if let Some(ref db) = self.direct_binding { db.deactivate_and_invalidate(); } }
-
-    pub(crate) fn take_and_discard(&mut self) {
-        let (db, slot, svc) = (self.direct_binding.take(), self.slot_binding.take(), self.host_services.take());
-        Self::discard_pair(svc.as_ref(), slot, db);
-    }
-
-    pub(crate) fn replace_active(&mut self, slot: Option<Arc<SlotHostBinding>>, direct: Option<DirectSurfaceBinding>) {
-        let old_db = std::mem::replace(&mut self.direct_binding, direct);
-        let old_slot = std::mem::replace(&mut self.slot_binding, slot);
-        Self::discard_pair(self.host_services.as_ref(), old_slot, old_db);
-    }
-
-    pub(crate) fn bind<T>(&mut self, sid: SurfaceId, services: Option<Arc<CoreHostServices>>, target: Option<&mut T>, bind_fn: impl FnOnce(&mut T, Option<NvHostCallbacks>, Option<NvDirectHostEnv>) -> bool) -> bool {
-        match services {
-            Some(svc) => {
-                let (next_slot, next_db) = (svc.new_slot_binding(), new_direct_binding(sid, &svc));
-                let bound = target.is_some_and(|t| bind_fn(t, Some(next_slot.callbacks()), Some(next_db.env())));
-                let (prev_db, prev_slot, prev_svc) = (self.direct_binding.replace(next_db), self.slot_binding.replace(next_slot), self.host_services.replace(svc));
-                Self::discard_pair(prev_svc.as_ref(), prev_slot, prev_db);
-                bound
-            }
-            None => {
-                self.deactivate_direct();
-                let had = target.is_some_and(|t| bind_fn(t, None, None));
-                self.take_and_discard();
-                had
-            }
-        }
-    }
-
-    pub(crate) fn drain_direct<T>(&mut self, target: Option<&mut T>, on_comp: impl FnMut(&mut T, u64, i32, &[u8]) -> bool, on_ev: impl FnMut(&mut T, HostServiceId, u32, u32, &[u8]) -> bool) -> bool {
-        let (Some(db), Some(target)) = (self.direct_binding.as_ref(), target) else { return false; };
-        let (dirtied, has_more) = db.queue().drain_with(&mut self.direct_scratch, target, on_comp, on_ev);
-        if has_more && let Some(svc) = self.host_services.as_ref() { svc.request_frame_wake(); }
-        dirtied
-    }
-
-    pub(crate) fn dispatch_event<T>(target: Option<&mut T>, event: &DesktopHostEvent, on_ev: impl FnOnce(&mut T, HostServiceId, u32, u32, &[u8]) -> bool) -> bool {
-        match (target, event) {
-            (Some(t), DesktopHostEvent::DirectEvent { service_id, event_id, flags, payload, .. }) => on_ev(t, *service_id, *event_id, *flags, payload),
-            _ => false,
-        }
-    }
-
-    pub(crate) fn owner_tag(&self) -> u64 { self.slot_binding.as_ref().map_or(0, |b| b.owner_tag()) }
-    pub(crate) fn surface_token(&self) -> SurfaceToken { self.direct_binding.as_ref().map_or(SurfaceToken::NULL, DirectSurfaceBinding::token) }
 }
 
 fn apply_surface_mount_props(
@@ -100,29 +45,9 @@ fn apply_surface_mount_props(
     initial_props: &[u8],
     launch_props: &[(String, String)],
 ) {
-    if surface_key.is_empty() && initial_props.is_empty() && launch_props.is_empty() {
-        return;
-    }
-    let mut entries = Vec::with_capacity(2 + launch_props.len());
-    if !surface_key.is_empty() {
-        entries.push(NvMapEntry {
-            key: NvStrSlice::from_str("surface_key"),
-            value: NvValue::from_str(surface_key),
-        });
-    }
-    if !initial_props.is_empty() {
-        entries.push(NvMapEntry {
-            key: NvStrSlice::from_str("initial_props"),
-            value: NvValue::from_bytes(initial_props),
-        });
-    }
-    for (k, v) in launch_props {
-        entries.push(NvMapEntry {
-            key: NvStrSlice::from_str(k),
-            value: NvValue::from_str(v),
-        });
-    }
-    let _ = inst.set_props(&entries);
+    let _ = with_mount_prop_entries(surface_key, initial_props, launch_props, |entries| {
+        inst.set_props(entries)
+    });
 }
 
 /// Owns a live [`HotAppInstance`] and preserves the last state snapshot and bound
@@ -291,9 +216,9 @@ impl DesktopApp for HotAppSlot {
             let (next_binding, next_direct) = self.bindings.next_bindings(surface_id);
             let next_cbs = next_binding.as_ref().map(SlotHostBinding::callbacks);
             let next_direct_env = next_direct.as_ref().map(DirectSurfaceBinding::env);
-            let prev_direct = self.bindings.direct_binding.as_ref();
-            let prev_owner_tag = self.bindings.slot_binding.as_ref().map(|b| b.owner_tag());
-            let svc_for_discard = self.bindings.host_services.clone();
+            let prev_direct = self.bindings.direct_binding();
+            let prev_owner_tag = self.bindings.slot_binding().map(|b| b.owner_tag());
+            let svc_for_discard = self.bindings.services().cloned();
             let outcome = match inst.reload_with_hosts_and_state(
                 new_dylib_path,
                 next_cbs,
@@ -309,7 +234,7 @@ impl DesktopApp for HotAppSlot {
                 Ok(outcome) => outcome,
                 Err(err) => {
                     HostBindingState::discard_pair(
-                        self.bindings.host_services.as_ref(),
+                        self.bindings.services(),
                         next_binding,
                         next_direct,
                     );
@@ -318,8 +243,7 @@ impl DesktopApp for HotAppSlot {
             };
             self.surface_id = surface_id;
             self.generation = outcome.generation;
-            self.bindings.direct_binding = next_direct;
-            self.bindings.slot_binding = next_binding;
+            self.bindings.replace_active(next_binding, next_direct);
             apply_surface_mount_props(inst, &self.surface_key, &self.initial_props, &self.launch_props);
         } else {
             let mut loaded = HotAppInstance::load(new_dylib_path, surface_id, self.generation + 1, prior)?;
@@ -377,5 +301,5 @@ impl DesktopApp for HotAppSlot {
     fn drain_direct_host_events(&mut self) -> bool { self.bindings.drain_direct(self.instance.as_mut(), HotAppInstance::dispatch_direct_completion, HotAppInstance::dispatch_direct_event) }
     fn host_owner_tag(&self) -> u64 { self.bindings.owner_tag() }
     fn direct_surface_token(&self) -> SurfaceToken { self.bindings.surface_token() }
-    fn dispatch_host_event(&mut self, event: &DesktopHostEvent) -> bool { HostBindingState::dispatch_event(self.instance.as_mut(), event, HotAppInstance::dispatch_direct_event) }
+    fn dispatch_host_event(&mut self, event: &DesktopHostEvent) -> bool { dispatch_desktop_host_event(self.instance.as_mut(), event, HotAppInstance::dispatch_direct_event) }
 }

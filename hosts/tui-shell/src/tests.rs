@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use nativeview_abi::{
     ColorRgba, ColorScheme, EventBatchBuf, FrameId, InteractionEvent, LocalAsyncTable, NodeId,
-    NvModStatus, SurfaceId, SurfaceToken,
+    NvModStatus, OwnedBufGuard, SurfaceId, SurfaceToken,
 };
 use nativeview_backend_tui::terminal::input::{KeyMods, KeyPhase, ProbeReply, TerminalInput};
 use nativeview_backend_tui::{
@@ -34,6 +34,10 @@ use crate::clipboard::Osc52TextExchange;
 use crate::demo::DemoThemeHandle;
 use crate::dispatch::{handle_terminal_input, InputOutcome};
 use crate::host::{register_global_system_env, AppHost, TuiSystemEnv};
+
+/// Serializes tests in this binary that register/emit on process-global `DirectHostRegistry` /
+/// `DirectEventHub` so parallel `cargo test` runs never cross-contaminate retained events.
+pub(crate) static GLOBAL_DIRECT_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 struct DispatchHarness {
     host: AppHost,
@@ -148,6 +152,9 @@ impl Osc52Transport for MockOsc52Transport {
 
 #[test]
 fn direct_clipboard_and_system_env_clients_deliver_osc52_and_retained_theme_events() {
+    let _global_lock = GLOBAL_DIRECT_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     // 1. DirectClipboardClient routed through Osc52Clipboard + global Direct-FFI ops.
     let osc52 = Arc::new(Osc52Clipboard::with_config(
         MockOsc52Transport::new(Some("ZnJvbSBkaXJlY3Q=")),
@@ -199,9 +206,10 @@ fn direct_clipboard_and_system_env_clients_deliver_osc52_and_retained_theme_even
     let seen_cb = Arc::clone(&seen);
     let obs_id = DirectEventHub::global().add_observer_and_replay_retained(Arc::new(
         move |_target, service_id, event_id, _flags, payload| {
+            let guard = OwnedBufGuard::new(payload);
             if service_id == NV_MOD_SYSTEM_ENV_SERVICE_ID
                 && event_id == EVENT_THEME_CHANGED
-                && let Ok(ev) = decode_system_env_theme_changed(payload)
+                && let Ok(ev) = decode_system_env_theme_changed(guard.as_slice())
             {
                 let snap = ThemeSnapshot::from(ev.snapshot);
                 seen_cb.lock().unwrap().push(snap.color_scheme);
@@ -233,6 +241,9 @@ fn direct_clipboard_and_system_env_clients_deliver_osc52_and_retained_theme_even
 
 #[test]
 fn ctrl_shift_c_avoids_quit_and_late_osc11_does_not_clobber_mode_2031() {
+    let _global_lock = GLOBAL_DIRECT_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     // Query target extraction + matching covers raw, tmux, screen, clipboard, and primary.
     assert_eq!(extract_query_target(b"\x1b]52;c;?\x1b\\"), "c");
     assert_eq!(extract_query_target(b"\x1b]52;p;?\x07"), "p");

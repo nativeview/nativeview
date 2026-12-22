@@ -262,7 +262,7 @@ fn in_process_native_pickers_trigger_keyboard_stepping_and_vt100_ansi_contrast()
                     style: move || {
                         TypedStyle::new()
                             .flex_col()
-                            .align_items(AlignItems::FlexStart.into())
+                            .align_items(AlignItems::FlexStart)
                             .width(Dimension::Percent(100.0))
                             .height(Dimension::Percent(100.0))
                             .bg(ColorRgba::rgb(15, 23, 42))

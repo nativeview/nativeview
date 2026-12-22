@@ -8,10 +8,10 @@ use nativeview_abi::{FrameId, SurfaceId, SurfaceToken, ValidatedEvents};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_engine::{AppFrame, HotPatchMsg, RuntimeApp, WakeBridge};
 use nativeview_view::{ReactiveSurface, View};
-use nv_runtime::PairReplicaClient;
+use nv_runtime::{HostBindingState, PairReplicaClient};
 use nativeview_store::wire::WireEncoder;
 
-use crate::app::hot_slot::HostBindingState;
+use crate::app::hot_slot::dispatch_desktop_host_event;
 use crate::core_services::CoreHostServices;
 use crate::host_bridge::{DesktopHostBridge, DesktopHostEvent, MinimalDesktopHostBridge};
 use crate::{session, DesktopApp, DesktopHostError, DesktopPreviewOptions, DesktopWindowHost};
@@ -142,7 +142,7 @@ impl<A: RuntimeApp> DesktopApp for RuntimeAppDesktopBridge<A> {
         if attaching && bound { let _ = self.drain_direct_host_events(); }
         bound
     }
-    fn dispatch_host_event(&mut self, event: &DesktopHostEvent) -> bool { HostBindingState::dispatch_event(self.app.as_mut(), event, RuntimeApp::dispatch_direct_event) }
+    fn dispatch_host_event(&mut self, event: &DesktopHostEvent) -> bool { dispatch_desktop_host_event(self.app.as_mut(), event, RuntimeApp::dispatch_direct_event) }
     fn install_wake_callback(&mut self, wake: Arc<dyn Fn() + Send + Sync>) { self.wake.set_sink(wake); }
     fn poll_async_work(&mut self) -> bool { let _ = self.wake.take_pending(); self.app.as_mut().is_some_and(RuntimeApp::poll_async_work) }
     fn dispatch_host_batch(&mut self, batch: &[u8]) -> bool { self.app.as_mut().is_some_and(|a| a.dispatch_host_events(batch)) }
