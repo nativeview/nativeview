@@ -17,6 +17,7 @@ final class FontSettingsAndFillTest {
         testParagraphViewDirectBuffersAndZeroAlloc(c);
         testBackgroundFill(c);
         testInheritedFontVariations(c);
+        testTextRes(c);
     }
 
     private static void testFontFeaturesAndParagraphRuns(Check c) {
@@ -292,6 +293,32 @@ final class FontSettingsAndFillTest {
         c.eq(st.resolve(s, t, 3).fontVariations, 42, "node 3 inherits fontVariations = 42");
         c.eq(st.resolve(s, t, 4).fontVariations, 0, "node 4 explicit reset fontVariations = 0");
         c.eq(st.resolve(s, t, 5).fontVariations, 0, "node 5 inherits reset fontVariations = 0");
+    }
+
+    private static void testTextRes(Check c) {
+        final String[] cases = {"", "a", "ab", "abc", "abcd", "JetBrains Mono, monospace", "\u65e5\u672c\u8a9e\ud83d\ude80"};
+        for (String s : cases) {
+            final byte[] enc = TextRes.encode(s);
+            c.that(enc != null && (enc.length & 3) == 0, "TextRes encode aligned: " + s);
+            final ByteBuffer heap = ByteBuffer.wrap(enc);
+            c.eq(TextRes.decode(heap), s, "TextRes heap round-trip");
+            final ByteBuffer slice = TextRes.decodeSlice(heap);
+            c.that(slice != null && slice.hasArray() && slice.array() == enc, "TextRes decodeSlice zero-copy");
+            final ByteBuffer direct = ByteBuffer.allocateDirect(enc.length);
+            direct.put(enc).flip();
+            c.eq(TextRes.decode(direct), s, "TextRes direct round-trip");
+        }
+        c.that(TextRes.decode(ByteBuffer.wrap(new byte[0])) == null, "TextRes rejects empty");
+        c.that(TextRes.decode(ByteBuffer.wrap(new byte[] {1, 0, 0, 0, 'a'})) == null, "TextRes rejects unaligned");
+        c.that(TextRes.decode(ByteBuffer.wrap(new byte[] {8, 0, 0, 0, 'a', 'b', 'c', 'd'})) == null, "TextRes rejects lying length");
+        c.that(TextRes.decode(ByteBuffer.wrap(new byte[] {0, 0, 0, 0, 0, 0, 0, 0})) == null, "TextRes rejects trailing word");
+        c.that(TextRes.decode(ByteBuffer.wrap(new byte[] {1, 0, 0, 0, 'a', (byte) 0xFF, 0, 0})) == null, "TextRes rejects non-zero pad");
+        c.that(TextRes.decode(ByteBuffer.wrap(new byte[] {1, 0, 0, 0, (byte) 0x80, 0, 0, 0})) == null, "TextRes rejects bad utf8");
+        c.that(TextRes.decode(ByteBuffer.wrap(new byte[] {2, 0, 0, 0, (byte) 0xC0, (byte) 0xAF, 0, 0})) == null, "TextRes rejects overlong utf8");
+        final byte[] huge = new byte[4 + TextRes.MAX_BYTES + 4];
+        final int over = TextRes.MAX_BYTES + 1;
+        huge[0] = (byte) over; huge[1] = (byte) (over >>> 8); huge[2] = (byte) (over >>> 16); huge[3] = (byte) (over >>> 24);
+        c.that(TextRes.decode(ByteBuffer.wrap(huge)) == null, "TextRes rejects oversized");
     }
 
     private static ByteBuffer words(int... ws) {

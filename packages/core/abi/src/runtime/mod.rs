@@ -154,6 +154,8 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_OVERLAY_PLACEMENT_MAX: u8 = 11;
     /// Most entries a reader accepts in `NvSceneView::facts` (scanned once per frame).
     pub const NV_SCENE_FACT_MAX: u32 = 16;
+    /// Maximum UTF-8 byte length permitted in a flat `nv.res.text` (`TextRes`) resource payload (`256 KiB`).
+    pub const NV_RES_TEXT_MAX_BYTES: u32 = 256 * 1024;
     /// `top_layer_states` scene fact: not a top-layer root.
     pub const NV_TOP_LAYER_STATE_NONE: u8 = 0;
     /// `top_layer_states` scene fact: effectively-open top-layer root (listed in `overlays`).

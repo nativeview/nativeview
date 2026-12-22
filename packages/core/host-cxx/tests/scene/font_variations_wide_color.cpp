@@ -320,12 +320,52 @@ void test_font_variations_inheritance_and_reset() {
   CHECK(top_down_3.font_variations == 0u);
 }
 
+void test_text_res_codec() {
+  for (std::string_view s : {"", "a", "ab", "abc", "abcd", "JetBrains Mono, monospace", "日本語🚀"}) {
+    const auto enc = encode_text_res(s);
+    CHECK(enc.has_value());
+    if (!enc) continue;
+    CHECK((enc->size() & 3u) == 0u);
+    const auto dec = decode_text_res(*enc);
+    CHECK(dec.has_value() && *dec == s);
+    if (!s.empty()) {
+      CHECK(dec->data() == reinterpret_cast<const char*>(enc->data() + 4u));  // zero-copy view
+    }
+  }
+  // Reject malformed payloads: empty, unaligned, lying length, trailing word, non-zero pad, bad UTF-8, oversized.
+  CHECK(!decode_text_res({}).has_value());
+  const uint8_t unaligned[5] = {1u, 0u, 0u, 0u, 'a'};
+  CHECK(!decode_text_res(unaligned).has_value());
+  std::vector<uint8_t> lying_short;
+  put_u32(lying_short, 8u);
+  put_u32(lying_short, 0x64636261u);
+  CHECK(!decode_text_res(lying_short).has_value());
+  std::vector<uint8_t> trailing;
+  put_u32(trailing, 0u);
+  put_u32(trailing, 0u);
+  CHECK(!decode_text_res(trailing).has_value());
+  const uint8_t nonzero_pad[8] = {1u, 0u, 0u, 0u, 'a', 0xFFu, 0u, 0u};
+  CHECK(!decode_text_res(nonzero_pad).has_value());
+  const uint8_t bad_utf8[8] = {1u, 0u, 0u, 0u, 0x80u, 0u, 0u, 0u};
+  CHECK(!decode_text_res(bad_utf8).has_value());
+  const uint8_t overlong[8] = {2u, 0u, 0u, 0u, 0xC0u, 0xAFu, 0u, 0u};
+  CHECK(!decode_text_res(overlong).has_value());
+  std::vector<uint8_t> huge(4u + NV_RES_TEXT_MAX_BYTES + 4u, 'a');
+  const uint32_t over = NV_RES_TEXT_MAX_BYTES + 1u;
+  huge[0] = static_cast<uint8_t>(over);
+  huge[1] = static_cast<uint8_t>(over >> 8u);
+  huge[2] = static_cast<uint8_t>(over >> 16u);
+  huge[3] = static_cast<uint8_t>(over >> 24u);
+  CHECK(!decode_text_res(huge).has_value());
+}
+
 }  // namespace
 
 int main() {
   test_font_variations();
   test_wide_solid_background_fill();
   test_font_variations_inheritance_and_reset();
+  test_text_res_codec();
   if (g_failures != 0) return 1;
   std::puts("font_variations_wide_color: ok");
   return 0;

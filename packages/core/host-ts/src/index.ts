@@ -22,4 +22,5 @@ export * from './scene/reader.ts';
 export { SceneError } from './scene/slabs.ts';
 export type { SceneErrorKind, SceneSlabs } from './scene/slabs.ts';
 export * from './scene/table_reader.ts';
+export * from './scene/text_res.ts';
 export { utf8ByteLen } from './codec/utf8.ts';

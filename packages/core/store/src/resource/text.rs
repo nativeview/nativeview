@@ -16,7 +16,7 @@ use crate::resource::ingress::{
 };
 
 /// Maximum UTF-8 byte length permitted for a [`TextRes`] payload (`256 KiB`).
-pub const MAX_TEXT_RES_BYTES: usize = 256 * 1024;
+pub const MAX_TEXT_RES_BYTES: usize = nativeview_abi::NV_RES_TEXT_MAX_BYTES as usize;
 
 /// Owned UTF-8 text value stored as a flat deduplicated [`FlatResource`] (`nv.res.text`).
 ///
@@ -222,8 +222,17 @@ mod tests {
                 .unwrap();
             assert_eq!(id, id_dup, "identical TextRes payloads must deduplicate");
             assert_eq!(store.text_res(id), s);
+            let (boff, blen) = store.resources.text_res_byte_range(id);
+            assert_eq!(blen as usize, s.len());
+            if blen > 0 {
+                let slab = crate::words_as_le_bytes(store.resources.word_slab());
+                assert_eq!(&slab[boff as usize..(boff + blen) as usize], s.as_bytes());
+            } else {
+                assert_eq!(boff, 0);
+            }
             ids.push(id);
         }
+        assert_eq!(store.resources.text_res_byte_range(ResourceId::NONE), (0, 0));
         assert_eq!(store.text_res(ResourceId::NONE), "");
         assert_eq!(TextResView::EMPTY.as_str(), "");
         for id in ids {

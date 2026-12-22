@@ -25,6 +25,7 @@
 #include "le_bytes.hpp"
 #include "detail/background_fill.hpp"
 #include "font_settings.hpp"
+#include "text_res.hpp"
 #include "utf8.h"
 #include "xxh64.hpp"
 

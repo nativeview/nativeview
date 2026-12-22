@@ -126,6 +126,27 @@ impl ResourceStore {
         self.words.data()
     }
 
+    /// Returns the zero-copy `(byte_off, byte_len)` of a validated [`TextRes`] inside
+    /// `words_as_le_bytes(self.word_slab())`, or `(0, 0)` when `id` is `NONE`, missing, invalid,
+    /// or empty.
+    #[inline]
+    pub fn text_res_byte_range(&self, id: ResourceId) -> (u32, u32) {
+        let Some(view) = self.get::<TextRes>(id) else {
+            return (0, 0);
+        };
+        let byte_len = view.len();
+        if byte_len == 0 {
+            return (0, 0);
+        }
+        let Some(e) = self.entry(id) else {
+            return (0, 0);
+        };
+        let Some(byte_off) = e.span.off().checked_add(1).and_then(|w| w.checked_mul(4)) else {
+            return (0, 0);
+        };
+        (byte_off, byte_len as u32)
+    }
+
     /// Number of live `u32` words currently occupied in the payload slab.
     #[inline(always)]
     pub fn words_live(&self) -> usize {

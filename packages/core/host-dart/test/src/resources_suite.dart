@@ -227,4 +227,29 @@ void runCoreResources(Check c) {
     ..setUint32(4, 0x77676874, Endian.little)
     ..setFloat32(8, double.nan, Endian.little);
   c.that(NvFontSettingsView.tryDecode(nanFv) == null, 'font_variations rejects NaN value');
+
+  // TextRes (`nv.res.text`) round-trip, zero-copy view, and strict validation.
+  for (final s in const ['', 'a', 'ab', 'abc', 'abcd', 'JetBrains Mono, monospace', '日本語🚀']) {
+    final enc = encodeTextRes(s);
+    c.eq(enc.length & 3, 0, 'text_res 4-byte aligned');
+    final slice = tryDecodeTextResBytes(enc);
+    c.that(slice != null && slice.offsetInBytes == enc.offsetInBytes + 4, 'text_res zero-copy slice offset');
+    c.eq(tryDecodeTextRes(enc), s, 'text_res round-trip');
+    if (slice != null && slice.isNotEmpty) {
+      final orig = enc[4];
+      enc[4] = orig ^ 1;
+      c.eq(slice[0], enc[4], 'text_res slice aliases input bytes zero-copy');
+      enc[4] = orig;
+    }
+  }
+  c.that(tryDecodeTextRes(Uint8List(0)) == null, 'text_res rejects empty');
+  c.that(tryDecodeTextRes(Uint8List.fromList([1, 0, 0, 0, 0x61])) == null, 'text_res rejects unaligned');
+  c.that(tryDecodeTextRes(Uint8List.fromList([8, 0, 0, 0, 0x61, 0x62, 0x63, 0x64])) == null, 'text_res rejects lying length');
+  c.that(tryDecodeTextRes(Uint8List.fromList([0, 0, 0, 0, 0, 0, 0, 0])) == null, 'text_res rejects trailing word');
+  c.that(tryDecodeTextRes(Uint8List.fromList([1, 0, 0, 0, 0x61, 0xFF, 0, 0])) == null, 'text_res rejects nonzero pad');
+  c.that(tryDecodeTextRes(Uint8List.fromList([1, 0, 0, 0, 0x80, 0, 0, 0])) == null, 'text_res rejects invalid utf8');
+  c.that(tryDecodeTextRes(Uint8List.fromList([2, 0, 0, 0, 0xC0, 0xAF, 0, 0])) == null, 'text_res rejects overlong utf8');
+  final hugeText = Uint8List(4 + nvResTextMaxBytes + 4);
+  ByteData.sublistView(hugeText, 0, 4).setUint32(0, nvResTextMaxBytes + 1, Endian.little);
+  c.that(tryDecodeTextRes(hugeText) == null, 'text_res rejects oversized');
 }
