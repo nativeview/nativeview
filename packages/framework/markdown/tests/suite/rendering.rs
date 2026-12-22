@@ -143,7 +143,7 @@ Works outside DocsShell.
     assert_eq!(copied_code.borrow().as_slice(), &["fn hello() -> u32 { 42 }"]);
     assert!(subtree_texts(surface.store(), NodeId::ROOT, TextScope::All)
         .join("\n")
-        .contains("✓ Copied"));
+        .contains("Copied to clipboard"));
 
     let link_node = find_link_node(surface.store(), "https://nativeview.org");
     press_node(&mut surface, link_node);

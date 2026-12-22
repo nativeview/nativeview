@@ -40,14 +40,14 @@ use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_tables::{RowPatch, StylePatchExt};
-use nativeview_ui::{use_theme, Separator};
+use nativeview_ui::{use_theme, Separator, Tooltip, TooltipTriggerContext};
 use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
 
 use crate::primitives::module::part;
 use crate::primitives::{
     page_module, page_stage, DocsLinkExt, InteractiveStage, PageModule, SplitStageLayout, ZoomNodeExt,
 };
-use crate::shell::{icons, Breadcrumbs};
+use crate::shell::{icons, Breadcrumbs, DocsTocMobile};
 use crate::state::{use_docs_state, DocsState};
 use crate::tokens::{
     icon, icon_group_hover, quiet_row, text, ARTICLE_MAX_WIDTH, COMPACT_MAX_PX,
@@ -56,22 +56,45 @@ use crate::tokens::{
 /// `copied_code_key` of the article's Copy .md action.
 const COPY_MARKDOWN_KEY: &str = "docs-copy-markdown";
 
-/// Copies the page's standalone Markdown ([`page_markdown::page_markdown`]) with `Copied`
-/// feedback as a quiet icon+text action (no heavy button chrome).
-fn copy_markdown_button(state: DocsState, page: CompiledPage) -> Node {
-    let copied = move || state.signals.copied_code_key().with(|k| k.as_deref() == Some(COPY_MARKDOWN_KEY));
-    Node::new()
+/// Copies the page's standalone Markdown ([`page_markdown::page_markdown`]) as an icon-only
+/// action wrapped in a `"Copy page as Markdown"` [`Tooltip`].
+fn copy_markdown_button(state: DocsState, page: CompiledPage) -> impl View {
+    let copied =
+        move || state.signals.copied_code_key().with(|k| k.as_deref() == Some(COPY_MARKDOWN_KEY));
+    let copied_tip = copied;
+    Tooltip::new(move || if copied_tip() { "Copied" } else { "Copy page as Markdown" })
+        .test_id("docs-copy-markdown-tooltip")
+        .children(CopyMarkdownIconButton::new(state, page))
+}
+
+#[component]
+fn CopyMarkdownIconButton(state: DocsState, page: CompiledPage) -> impl View {
+    let copied =
+        move || state.signals.copied_code_key().with(|k| k.as_deref() == Some(COPY_MARKDOWN_KEY));
+    let tip_ctx = nativeview_reactive::try_use_context::<TooltipTriggerContext>();
+    let described_by = nativeview_view::OptTextProp::Derived(Box::new(move || {
+        tip_ctx
+            .and_then(|c| c.described_by.get())
+            .map(std::borrow::Cow::Owned)
+    }));
+    let mut btn = Node::new()
         .test_id(COPY_MARKDOWN_KEY)
         .group()
-        .aria(AriaProps::new().role(AriaRole::Button).label("Copy page as Markdown"))
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Button)
+                .label(move || if copied() { "Copied" } else { "Copy page as Markdown" })
+                .described_by(described_by),
+        )
         .with(focusable_mod())
         .style(move || {
             let theme = use_theme();
             let hover_fg = theme.text.primary;
             quiet_row(&theme)
+                .justify_content(FlexJustify::Center)
+                .width_px(32.0)
+                .height_px(32.0)
                 .flex_shrink(0.0)
-                .gap(5.0)
-                .padding_xy(8.0, 4.0)
                 .color(theme.text.secondary)
                 .on_hover_with(|p| p.color(hover_fg))
         })
@@ -80,20 +103,16 @@ fn copy_markdown_button(state: DocsState, page: CompiledPage) -> Node {
                 state.with_untracked(|s| page_markdown::page_markdown(&page, &s.config, &s.playgrounds));
             state.copy_code(COPY_MARKDOWN_KEY, &markdown);
         })
-        .child(Show::new(copied, || icon(icons::CHECK, 14.0, |t| t.status.success.text)))
+        .child(Show::new(copied, || icon(icons::CHECK, 15.0, |t| t.status.success.text)))
         .child(Show::new(move || !copied(), || {
-            icon_group_hover(icons::COPY, 14.0, |t| t.text.secondary, |t| t.text.primary)
-        }))
-        .child(
-            Text(move || if copied() { "Copied" } else { "Copy .md" })
-                .show_on(MediaQuery::min_width(COMPACT_MAX_PX + 1))
-                .style(move || {
-                    let theme = use_theme();
-                    let hover_fg = theme.text.primary;
-                    text(theme.typography.label.size, 500, theme.text.secondary)
-                        .on_group_hover_with(|p| p.color(hover_fg))
-                }),
-        )
+            icon_group_hover(icons::COPY, 15.0, |t| t.text.secondary, |t| t.text.primary)
+        }));
+    if let Some(ctx) = tip_ctx {
+        btn = btn
+            .on_focus(move |_| ctx.on_focus.call(()))
+            .on_blur(move |_| ctx.on_blur.call(()));
+    }
+    btn
 }
 
 /// Quiet icon+text link to the module crate's API reference, shown once the API index has the crate.
@@ -265,6 +284,7 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
         None => title,
     };
     let is_modules_index = page.route == "/modules";
+    let page_toc_enabled = page.frontmatter.toc;
     let actions = Node::new()
         .test_id("docs-page-actions")
         .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0).flex_shrink(0.0))
@@ -325,6 +345,7 @@ pub fn DocsArticle(page: CompiledPage) -> impl View {
                 .child(chips_view)
                 .child(Separator::new().nv_style(TypedStyle::new().margin_top(12.0))),
         )
+        .child(page_toc_enabled.then(DocsTocMobile::new))
         .child(body)
 }
 

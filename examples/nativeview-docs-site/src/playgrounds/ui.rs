@@ -6,8 +6,8 @@ use nativeview_reactive::Signal;
 use nativeview_style::{TypedStyle, tw};
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
-    Button, ButtonVariant, Card, Col, Dialog, Input, Row, Separator, Switch, ToastProvider,
-    ToastSlots, ToastViewport, use_theme, use_toast,
+    Button, ButtonSlots, ButtonVariant, Card, Col, Dialog, Input, Row, Separator, Switch,
+    ToastProvider, ToastSlots, ToastViewport, use_theme, use_toast,
 };
 use nativeview_view::{Node, Text, View, component};
 
@@ -37,16 +37,16 @@ pub fn ProjectSettings() -> impl View {
                 )
                 Row(gap: 8.0) {
                     Button(
+                        label: "Delete project",
+                        variant: ButtonVariant::Ghost,
+                        on_press: move |()| confirm_delete.set(true),
+                    )
+                    Button(
                         label: "Save",
                         variant: ButtonVariant::Primary,
                         on_press: move |()| {
                             toast.success("Changes saved");
                         },
-                    )
-                    Button(
-                        label: "Delete project",
-                        variant: ButtonVariant::Destructive,
-                        on_press: move |()| confirm_delete.set(true),
                     )
                 }
             }
@@ -154,24 +154,34 @@ fn UiComponentsCard() -> impl View {
                         .nv_style(
                             TypedStyle::row()
                                 .width_pct(100.0)
-                                .justify_content(FlexJustify::SpaceBetween)
+                                .justify_content(FlexJustify::FlexEnd)
                                 .align_items(FlexAlign::Center)
                                 .flex_wrap(FlexWrap::Wrap)
                                 .gap(8.0),
                         )
                         .children((
                             Button::new()
+                                .test_id("pg-ui-delete")
+                                .label("Delete project")
+                                .variant(ButtonVariant::Ghost)
+                                .slots(ButtonSlots {
+                                    root: tw!("h-9 min-h-9 py-0 px-3 hover:bg-destructive-subtle"),
+                                    label: tw!("text-sm font-medium text-destructive-text"),
+                                    ..Default::default()
+                                })
+                                .on_press(move |()| confirm_delete.set(true)),
+                            Button::new()
                                 .test_id("pg-ui-save")
                                 .label("Save")
                                 .variant(ButtonVariant::Primary)
+                                .slots(ButtonSlots {
+                                    root: tw!("h-9 min-h-9 py-0 px-4"),
+                                    label: tw!("text-sm font-medium"),
+                                    ..Default::default()
+                                })
                                 .on_press(move |()| {
                                     toast.success("Changes saved");
                                 }),
-                            Button::new()
-                                .test_id("pg-ui-delete")
-                                .label("Delete project")
-                                .variant(ButtonVariant::Destructive)
-                                .on_press(move |()| confirm_delete.set(true)),
                         )),
                 )),
         )
@@ -196,11 +206,21 @@ fn UiComponentsCard() -> impl View {
                                 .test_id("pg-ui-confirm-cancel")
                                 .label("Cancel")
                                 .variant(ButtonVariant::Secondary)
+                                .slots(ButtonSlots {
+                                    root: tw!("h-9 min-h-9 py-0 px-4"),
+                                    label: tw!("text-sm font-medium"),
+                                    ..Default::default()
+                                })
                                 .on_press(move |()| confirm_delete.set(false)),
                             Button::new()
                                 .test_id("pg-ui-confirm-delete")
                                 .label("Delete")
                                 .variant(ButtonVariant::Destructive)
+                                .slots(ButtonSlots {
+                                    root: tw!("h-9 min-h-9 py-0 px-4"),
+                                    label: tw!("text-sm font-medium"),
+                                    ..Default::default()
+                                })
                                 .on_press(move |()| {
                                     confirm_delete.set(false);
                                     toast.warning("Project deleted");

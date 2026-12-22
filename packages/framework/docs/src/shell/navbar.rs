@@ -57,7 +57,7 @@ fn section_tab(state: DocsState, sec: DocsNavSection) -> AnyView {
                 } else {
                     theme.text.secondary
                 };
-                above_indicator(text(theme.typography.ui.size, 500, color))
+                above_indicator(text(14.0 * theme.text_scale, 500, color))
             }))
             .child(
                 sec.badge
@@ -298,7 +298,7 @@ pub fn DocsNavbar() -> impl View {
         )
         .child(Text(site_title.clone()).test_id("docs-brand-title").show_on(MediaQuery::min_width(DESKTOP_MIN_PX)).style(move || {
             let theme = use_theme();
-            text(theme.typography.ui.size, 600, theme.text.primary).letter_spacing(-0.2)
+            text(14.0 * theme.text_scale, 600, theme.text.primary).letter_spacing(-0.2)
         }));
 
     let github = config.github_repo_url.clone().map(|repo_url| {

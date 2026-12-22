@@ -19,7 +19,6 @@ use nativeview_mdx::{compile_site_with_validation, CompileOptions, SiteSource};
 use nativeview_tables::tables::Scroll;
 use nativeview_tables::TestIdExt;
 use nativeview_view::ReactiveSurface;
-use nativeview_test_support::text::{subtree_text, TextScope};
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 
 fn multi_heading_source() -> SiteSource {
@@ -161,10 +160,6 @@ impl DocsHarness {
         found.expect("checked above")
     }
 
-    fn collect_text(&self, id: NodeId) -> String {
-        subtree_text(self.surface.store(), id, TextScope::All)
-    }
-
     fn root_attr(&self, key: &str) -> Option<String> {
         let store = self.surface.store();
         let id = self.find("docs-root");
@@ -243,11 +238,19 @@ fn timed_copy_reset_cancels_on_rapid_recopy_route_change_and_unmount() {
     let copy_btns = h.all_copy_buttons();
     assert_eq!(copy_btns.len(), 2, "expected 2 code-block copy buttons");
 
-    // 1. Click Copy on first code block -> switches to "✓ Copied" and writes clipboard.
-    assert_eq!(h.collect_text(copy_btns[0]), "Copy");
+    let copy_label = |h: &DocsHarness, id: NodeId| {
+        h.surface
+            .store()
+            .try_row::<nativeview_tables::tables::Accessibility>(id)
+            .map(|a| a.label().to_owned())
+            .unwrap_or_default()
+    };
+
+    // 1. Click Copy on first code block -> switches to "Copied to clipboard" and writes clipboard.
+    assert_eq!(copy_label(&h, copy_btns[0]), "Copy code to clipboard");
     h.press(copy_btns[0]);
-    assert_eq!(h.collect_text(copy_btns[0]), "✓ Copied");
-    assert_eq!(h.collect_text(copy_btns[1]), "Copy");
+    assert_eq!(copy_label(&h, copy_btns[0]), "Copied to clipboard");
+    assert_eq!(copy_label(&h, copy_btns[1]), "Copy code to clipboard");
     let clip = h
         .services
         .clipboard()
@@ -259,26 +262,26 @@ fn timed_copy_reset_cancels_on_rapid_recopy_route_change_and_unmount() {
     // 2. Rapid re-copy on second block before first timer expires (at ~35ms):
     //    first timer MUST NOT prematurely clear the second copy!
     h.advance_real_time(35);
-    assert_eq!(h.collect_text(copy_btns[0]), "✓ Copied");
+    assert_eq!(copy_label(&h, copy_btns[0]), "Copied to clipboard");
     h.press(copy_btns[1]);
-    assert_eq!(h.collect_text(copy_btns[0]), "Copy");
-    assert_eq!(h.collect_text(copy_btns[1]), "✓ Copied");
+    assert_eq!(copy_label(&h, copy_btns[0]), "Copy code to clipboard");
+    assert_eq!(copy_label(&h, copy_btns[1]), "Copied to clipboard");
 
     // Wait 45ms (past timer #1's 70ms deadline, before timer #2's 70ms deadline):
-    // block #2 MUST still show "✓ Copied"!
+    // block #2 MUST still show "Copied to clipboard"!
     h.advance_real_time(45);
     assert_eq!(
-        h.collect_text(copy_btns[1]),
-        "✓ Copied",
+        copy_label(&h, copy_btns[1]),
+        "Copied to clipboard",
         "stale timer #1 must not prematurely clear newer copy #2"
     );
 
-    // Wait another 55ms -> timer #2 expires and resets to "Copy" automatically!
+    // Wait another 55ms -> timer #2 expires and resets automatically!
     h.advance_real_time(55);
     assert_eq!(
-        h.collect_text(copy_btns[1]),
-        "Copy",
-        "timer #2 must auto-reset label back to Copy"
+        copy_label(&h, copy_btns[1]),
+        "Copy code to clipboard",
+        "timer #2 must auto-reset label back to Copy code to clipboard"
     );
     assert_eq!(
         h.handle.read_with(|s| s.copied_code_key.clone()),
@@ -287,7 +290,7 @@ fn timed_copy_reset_cancels_on_rapid_recopy_route_change_and_unmount() {
 
     // 3. Route change while timer is armed immediately clears copied_code_key and cancels timer.
     h.press(copy_btns[0]);
-    assert_eq!(h.collect_text(copy_btns[0]), "✓ Copied");
+    assert_eq!(copy_label(&h, copy_btns[0]), "Copied to clipboard");
     let other_nav = h.find("docs-nav-other");
     h.press(other_nav);
     assert_eq!(
@@ -304,7 +307,7 @@ fn timed_copy_reset_cancels_on_rapid_recopy_route_change_and_unmount() {
     let mut h2 = DocsHarness::mount(50, DocsViewport::desktop_default());
     let btn = h2.all_copy_buttons()[0];
     h2.press(btn);
-    assert_eq!(h2.collect_text(btn), "✓ Copied");
+    assert_eq!(copy_label(&h2, btn), "Copied to clipboard");
     let handle2 = h2.handle.clone();
     drop(h2);
     std::thread::sleep(Duration::from_millis(80));

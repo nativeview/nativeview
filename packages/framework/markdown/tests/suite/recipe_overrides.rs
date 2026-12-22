@@ -156,7 +156,7 @@ fn code_block_state_variants_and_slot_overrides_win_over_defaults() {
     });
     let store = surface.store();
     let copy = first_slot(store, "md-code-copy");
-    assert_eq!(bg(store, copy), tv.color(SemanticColor::Subtle));
+    assert_eq!(bg(store, copy), tv.color(SemanticColor::Surface));
     assert_eq!(border_color(store, copy), tv.color(SemanticColor::Border));
     let markers = by_slot(store, "md-code-line-marker");
     assert_eq!(

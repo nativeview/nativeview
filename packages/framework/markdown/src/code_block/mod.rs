@@ -11,14 +11,15 @@ pub use ambient::{
     provide_mutable_ambient_code_highlighter, try_use_ambient_code_highlighter,
 };
 
-use nativeview_abi::FlexAlign;
 use nativeview_mdx::{CodeBlock, HighlightLine, highlight_code, highlighted_source};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::{StyleSpec, TypedStyle};
+use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
     AlignSelf, AriaLive, AriaRole, Overflow, ScrollAxes, UserSelect, WhiteSpace,
 };
-use nativeview_ui::{Separator, use_theme};
+use nativeview_tables::{RowPatch, StylePatchExt};
+use nativeview_ui::use_theme;
 use nativeview_view::{
     AnyView, AriaProps, Match, Node, Prop, ScrollProps, Show, Text, View, component,
     use_style_env, use_theme_values,
@@ -131,10 +132,14 @@ pub fn HighlightedCodeView(
     let host_for_copy = host.clone();
     // Copied state: host-tracked when the host reports one, else local.
     let host_for_refs = host.clone();
+    let host_for_icon_copy = host.clone();
+    let host_for_icon_check = host.clone();
     let copied = move || is_code_copied(host.as_ref(), local_copied, &block_key);
     let copied_for_button = copied.clone();
-    let copied_for_label = copied.clone();
-    let copied_for_text = copied.clone();
+    let copied_for_aria = copied.clone();
+    let copied_for_vis = copied.clone();
+    let copied_for_icon = copied.clone();
+    let copied_for_not_icon = copied.clone();
     let button_styles = styles.clone();
     let label_styles = styles.clone();
 
@@ -143,50 +148,23 @@ pub fn HighlightedCodeView(
         .filter(|s| !s.trim().is_empty())
         .map(str::to_string);
     let a11y_label = title
-        .clone()
-        .or_else(|| lang_badge.clone())
+        .or(lang_badge)
         .unwrap_or_else(|| "Code block".to_string());
 
     let display_line_numbers = show_line_numbers || lines.iter().any(|l| l.highlighted);
 
-    let title_view = title.map(|fname| {
-        Text(fname)
-            .data_slot("md-code-title")
-            .class(styles.class(|s| &s.slots.title))
-            .style(move || {
-                let theme = use_theme();
-                TypedStyle::new()
-                    .font_size(theme.typography.label.size)
-                    .font_family(theme.typography.code.family.css())
-            })
-    });
-
-    let lang_view = lang_badge.map(|lang_label| {
-        Node::new()
-            .data_slot("md-code-lang")
-            .class(styles.class(|s| &s.slots.lang_badge))
-            .child(Text(lang_label).style(move || {
-                let theme = use_theme();
-                TypedStyle::new()
-                    .font_size(theme.typography.caption.size)
-                    .font_weight(500)
-                    .color(theme.text.secondary)
-            }))
-    });
-
     let body_view: AnyView = if lines.is_empty() {
         AnyView::new(
-            Node::new()
-                .style(TypedStyle::new().padding_x(14.0))
-                .child(Text(code).style(move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .font_size(theme.typography.code.size)
-                        .font_family(theme.typography.code.family.css())
-                        .white_space(WhiteSpace::Pre)
-                        .color(theme.syntax.plain)
-                        .user_select(selectable.user_select())
-                })),
+            Node::new().child(Text(code).style(move || {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .font_size(14.0 * theme.text_scale)
+                    .line_height_ratio(1.6)
+                    .font_family(theme.typography.code.family.css())
+                    .white_space(WhiteSpace::Pre)
+                    .color(theme.syntax.plain)
+                    .user_select(selectable.user_select())
+            })),
         )
     } else {
         let body = CodeLines {
@@ -238,115 +216,130 @@ pub fn HighlightedCodeView(
         ))
     };
 
+    let label_styles_copied = label_styles.clone();
+    let copy_button = Node::new()
+        .test_id(copy_tid)
+        .data_slot("md-code-copy")
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Button)
+                .label(move || {
+                    if copied_for_aria() {
+                        "Copied to clipboard"
+                    } else {
+                        "Copy code to clipboard"
+                    }
+                }),
+        )
+        .with(focusable_mod())
+        .with(html_data_attrs_static(&[("code-copy", "true")]))
+        .class(move || {
+            button_styles.with(|s| {
+                if copied_for_button() {
+                    s.copied_button.clone()
+                } else {
+                    s.slots.copy_button.clone()
+                }
+            })
+        })
+        .style(move || {
+            let theme = use_theme();
+            let base_opacity = if copied_for_vis() { 1.0 } else { 0.0 };
+            TypedStyle::new()
+                .position_absolute()
+                .inset_top_px(8.0)
+                .inset_right_px(8.0)
+                .z_index(2)
+                .user_select(UserSelect::None)
+                .opacity(base_opacity)
+                .transition_all()
+                .duration_ms(u32::from(theme.motion.fast_ms))
+                .ease_out()
+                .on_group_hover_with(|p| p.opacity(1.0))
+                .on_hover_with(|p| p.opacity(1.0))
+                .on_focus_visible_with(|p| p.opacity(1.0))
+                .at(MediaQuery::coarse_pointer(), RowPatch::new().opacity(1.0))
+        })
+        .on_press(move |_| {
+            if host_for_copy
+                .as_ref()
+                .is_some_and(|h| h.copy_code(&key_for_copy, &code_for_copy))
+            {
+                return;
+            }
+            dispatch_standalone_copy(&code_for_copy, local_copied);
+        })
+        .child(Show::new(copied_for_icon, move || {
+            if let Some(view) = host_for_icon_check
+                .as_ref()
+                .and_then(|h| h.code_copy_icon(true))
+            {
+                view
+            } else {
+                let ls = label_styles_copied.clone();
+                AnyView::new(
+                    Text("✓")
+                        .data_slot("md-code-copy-label")
+                        .class(move || ls.with(|s| s.copied_label.clone()))
+                        .style(move || {
+                            TypedStyle::new().font_size(use_theme().typography.caption.size)
+                        }),
+                )
+            }
+        }))
+        .child(Show::new(
+            move || !copied_for_not_icon(),
+            move || {
+                if let Some(view) = host_for_icon_copy
+                    .as_ref()
+                    .and_then(|h| h.code_copy_icon(false))
+                {
+                    view
+                } else {
+                    let ls = label_styles.clone();
+                    AnyView::new(
+                        Text("⧉")
+                            .data_slot("md-code-copy-label")
+                            .class(move || ls.with(|s| s.slots.copy_label.clone()))
+                            .style(move || {
+                                TypedStyle::new().font_size(use_theme().typography.caption.size)
+                            }),
+                    )
+                }
+            },
+        ));
+
+    let copy_status = Node::new()
+        .test_id(copy_live_tid)
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Status)
+                .live(AriaLive::Polite),
+        )
+        .style(
+            TypedStyle::new()
+                .position_absolute()
+                .width_px(1.0)
+                .height_px(1.0)
+                .overflow_mode(Overflow::Hidden),
+        )
+        .child(Show::new(copied, || {
+            Text("Copied to clipboard").style(move || {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .font_size(theme.typography.caption.size)
+                    .color(theme.text.primary)
+            })
+        }));
+
     Node::new()
         .test_id(frame_tid)
+        .group()
         .data_slot("md-code-block")
         .aria(AriaProps::new().role(AriaRole::CodeBlock).label(a11y_label))
         .class(styles.class_with(|s| &s.slots.root, class.into_copy()))
-        .child(
-            Node::new()
-                .data_slot("md-code-header")
-                .class(styles.class(|s| &s.slots.header))
-                .style(TypedStyle::new().user_select(UserSelect::None))
-                .child(
-                    Node::new()
-                        .style(
-                            TypedStyle::new()
-                                .flex_row()
-                                .align_items(FlexAlign::Center)
-                                .gap(8.0),
-                        )
-                        .child(title_view)
-                        .child(lang_view),
-                )
-                .child(
-                    Node::new()
-                        .style(
-                            TypedStyle::new()
-                                .flex_row()
-                                .align_items(FlexAlign::Center)
-                                .gap(4.0),
-                        )
-                        .child(
-                            Node::new()
-                                .test_id(copy_tid)
-                                .data_slot("md-code-copy")
-                                .aria(
-                                    AriaProps::new()
-                                        .role(AriaRole::Button)
-                                        .label("Copy code to clipboard"),
-                                )
-                                .with(focusable_mod())
-                                .with(html_data_attrs_static(&[("code-copy", "true")]))
-                                .class(move || {
-                                    button_styles.with(|s| {
-                                        if copied_for_button() {
-                                            s.copied_button.clone()
-                                        } else {
-                                            s.slots.copy_button.clone()
-                                        }
-                                    })
-                                })
-                                .on_press(move |_| {
-                                    if host_for_copy
-                                        .as_ref()
-                                        .is_some_and(|h| h.copy_code(&key_for_copy, &code_for_copy))
-                                    {
-                                        return;
-                                    }
-                                    dispatch_standalone_copy(&code_for_copy, local_copied);
-                                })
-                                .child(
-                                    Text(move || {
-                                        if copied_for_text() {
-                                            "✓ Copied"
-                                        } else {
-                                            "Copy"
-                                        }
-                                    })
-                                    .data_slot("md-code-copy-label")
-                                    .class(move || {
-                                        label_styles.with(|s| {
-                                            if copied_for_label() {
-                                                s.copied_label.clone()
-                                            } else {
-                                                s.slots.copy_label.clone()
-                                            }
-                                        })
-                                    })
-                                    .style(move || {
-                                        TypedStyle::new()
-                                            .font_size(use_theme().typography.caption.size)
-                                    }),
-                                ),
-                        )
-                        .child(
-                            Node::new()
-                                .test_id(copy_live_tid)
-                                .aria(
-                                    AriaProps::new()
-                                        .role(AriaRole::Status)
-                                        .live(AriaLive::Polite),
-                                )
-                                .style(
-                                    TypedStyle::new()
-                                        .position_absolute()
-                                        .width_px(1.0)
-                                        .height_px(1.0)
-                                        .overflow_mode(Overflow::Hidden),
-                                )
-                                .child(Show::new(copied, || {
-                                    Text("Copied to clipboard").style(move || {
-                                        let theme = use_theme();
-                                        TypedStyle::new()
-                                            .font_size(theme.typography.caption.size)
-                                            .color(theme.text.primary)
-                                    })
-                                })),
-                        ),
-                ),
-        )
-        .child(Separator::new())
+        .child(copy_button)
+        .child(copy_status)
         .child(
             Node::new()
                 .data_slot("md-code-body")

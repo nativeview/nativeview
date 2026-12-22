@@ -580,9 +580,18 @@ fn theme_follows_os_then_toggle_pins_canvas_and_surface_colors() {
 
 #[test]
 fn code_block_copy_writes_exact_snippet_to_clipboard() {
+    use nativeview_tables::tables::Accessibility;
+
     let mut h = DocsHarness::mount("/", DocsViewport::desktop_default());
     let copy_btn = h.find_prefix("docs-code-copy-");
-    assert_eq!(h.collect_text(copy_btn), "Copy");
+    let aria_label = |h: &DocsHarness, id| {
+        h.surface
+            .store()
+            .try_row::<Accessibility>(id)
+            .map(|a| a.label().to_owned())
+            .unwrap_or_default()
+    };
+    assert_eq!(aria_label(&h, copy_btn), "Copy code to clipboard");
 
     h.press_id(copy_btn);
 
@@ -594,7 +603,7 @@ fn code_block_copy_writes_exact_snippet_to_clipboard() {
     assert_eq!(copied, RUST_SNIPPET);
 
     let copy_btn_after = h.find_prefix("docs-code-copy-");
-    assert_eq!(h.collect_text(copy_btn_after), "✓ Copied");
+    assert_eq!(aria_label(&h, copy_btn_after), "Copied to clipboard");
     let root = h.find("docs-root");
     assert_eq!(h.raw_str(root, "data-copied-seq").as_deref(), Some("1"));
 }
@@ -941,8 +950,8 @@ fn docs_text_scale_returns_to_100_percent_without_split_brain() {
         "expected docs-page-description at 200% (32px), got {desc_200}"
     );
     assert!(
-        (toc_200 - 24.0).abs() < 0.1,
-        "expected docs-toc-title (token typography) at 200% (24px), got {toc_200}"
+        (toc_200 - 26.0).abs() < 0.1,
+        "expected docs-toc-title (token typography) at 200% (26px), got {toc_200}"
     );
 
     // Browser / OS returns to 100% via TypedEventBus ONLY (simulating the web system-env host):
@@ -967,7 +976,7 @@ fn docs_text_scale_returns_to_100_percent_without_split_brain() {
         "expected docs-page-description back at 100% (16px), got {desc_100}"
     );
     assert!(
-        (toc_100 - 12.0).abs() < 0.1,
-        "expected docs-toc-title back at 100% (12px), got {toc_100}"
+        (toc_100 - 13.0).abs() < 0.1,
+        "expected docs-toc-title back at 100% (13px), got {toc_100}"
     );
 }

@@ -373,11 +373,6 @@ fn DocsShellRoot() -> impl View {
                 )
             } else {
                 let container_style = article_container_style;
-                let toc_enabled_mobile = move || {
-                    state
-                        .current_page()
-                        .is_none_or(|p| p.frontmatter.toc)
-                };
                 let toc_enabled_desktop = move || {
                     !page_has_stage(state)
                         && !is_wide_hub_page()
@@ -440,10 +435,6 @@ fn DocsShellRoot() -> impl View {
                                             Node::new()
                                                 .test_id("docs-article-container")
                                                 .style(container_style)
-                                                .child(Show::new(
-                                                    toc_enabled_mobile,
-                                                    DocsTocMobile::new,
-                                                ))
                                                 .child(stage_host::PersistentStageArticle::new()),
                                         ),
                                 ),
@@ -501,32 +492,25 @@ fn DocsShellRoot() -> impl View {
         .child(SearchModal::new())
 }
 
-/// Docs-specific Markdown slot recipe overrides: keeps prose at the 720px reading column while
-/// letting tables and live demos extend to 840px, with borderless inline code and 48px section gap.
+/// Docs-specific Markdown slot recipe overrides: single unified content width with 48px
+/// section rhythm, tight borderless inline code, and 8px rounded code/callout frames.
 fn docs_markdown_recipe_theme() -> MarkdownRecipeTheme {
     MarkdownRecipeTheme::default()
         .extend_prose(|props, slots| {
-            let measure = tw!("max-w-[720px]");
-            slots.paragraph = core::mem::take(&mut slots.paragraph).merge(measure.clone());
             let heading_pad = if props.major_heading {
                 tw!("pt-8 pb-0")
             } else {
                 tw!("pt-4 pb-0")
             };
-            slots.heading = core::mem::take(&mut slots.heading)
-                .merge(measure.clone())
-                .merge(heading_pad);
-            slots.list = core::mem::take(&mut slots.list).merge(measure.clone());
-            slots.blockquote = core::mem::take(&mut slots.blockquote).merge(measure.clone());
-            slots.thematic_break = core::mem::take(&mut slots.thematic_break).merge(measure);
+            slots.heading = core::mem::take(&mut slots.heading).merge(heading_pad);
             slots.inline_code =
-                core::mem::take(&mut slots.inline_code).merge(tw!("border-0 rounded-[4px]"));
+                core::mem::take(&mut slots.inline_code).merge(tw!("px-[4px] py-[1.5px] border-0 rounded-[4px]"));
         })
         .extend_code_block(|_, slots| {
-            slots.root = core::mem::take(&mut slots.root).merge(tw!("max-w-[720px] rounded-lg"));
+            slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-lg"));
         })
         .extend_callout(|_, slots| {
-            slots.root = core::mem::take(&mut slots.root).merge(tw!("max-w-[720px] rounded-lg"));
+            slots.root = core::mem::take(&mut slots.root).merge(tw!("rounded-lg"));
         })
 }
 

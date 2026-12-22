@@ -194,6 +194,16 @@ pub trait MarkdownHost: 'static {
     fn render_component(&self, _comp: &ComponentNode, _scope_key: &str) -> Option<AnyView> {
         None
     }
+
+    /// Optional vector icon for the code-block copy action (`copied == true` renders a check).
+    fn code_copy_icon(&self, _copied: bool) -> Option<AnyView> {
+        None
+    }
+
+    /// Optional vector icon for heading anchor links (`#` text fallback when `None`).
+    fn heading_anchor_icon(&self) -> Option<AnyView> {
+        None
+    }
 }
 
 /// Cloneable ambient handle wrapping a [`MarkdownHost`] implementation, provided via
@@ -235,6 +245,18 @@ impl MarkdownHostContext {
     #[inline]
     pub fn bold_weight(&self) -> u16 {
         self.inner.bold_weight()
+    }
+
+    /// Optional vector icon for the code-block copy action.
+    #[inline]
+    pub fn code_copy_icon(&self, copied: bool) -> Option<AnyView> {
+        self.inner.code_copy_icon(copied)
+    }
+
+    /// Optional vector icon for heading anchor links.
+    #[inline]
+    pub fn heading_anchor_icon(&self) -> Option<AnyView> {
+        self.inner.heading_anchor_icon()
     }
 
     /// Resolves a raw Markdown link URL.

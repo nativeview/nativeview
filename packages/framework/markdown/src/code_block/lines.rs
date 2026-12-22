@@ -68,9 +68,9 @@ impl ResolvedCodeLineStyles {
             .user_select(UserSelect::None);
         let paragraph = TypedStyle::new()
             .color(theme.syntax.plain)
-            .font_size(theme.typography.code.size)
+            .font_size(14.0 * theme.text_scale)
             .font_family(theme.typography.code.family.css())
-            .line_height_ratio(theme.typography.code.line_height)
+            .line_height_ratio(1.6)
             .font_weight(theme.typography.body.weight)
             .overflow_wrap(OverflowWrap::BreakWord)
             .white_space(WhiteSpace::Pre)

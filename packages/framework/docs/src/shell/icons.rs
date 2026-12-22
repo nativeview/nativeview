@@ -47,3 +47,5 @@ pub const SMARTPHONE: SvgPicture = svg_picture!("assets/icons/smartphone.svg");
 pub const BOOK_OPEN: SvgPicture = svg_picture!("assets/icons/book-open.svg");
 /// Heading / section search result.
 pub const HASH: SvgPicture = svg_picture!("assets/icons/hash.svg");
+/// Heading anchor link icon.
+pub const LINK: SvgPicture = svg_picture!("assets/icons/link.svg");

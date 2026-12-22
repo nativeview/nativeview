@@ -18,10 +18,10 @@ pub const SIDEBAR_WIDTH: f32 = 272.0;
 pub const DRAWER_WIDTH: f32 = 300.0;
 /// Right "On this page" rail width.
 pub const TOC_WIDTH: f32 = 232.0;
-/// Reading column maximum width (prose, headings, lists, code blocks).
-pub const ARTICLE_MAX_WIDTH: f32 = 720.0;
-/// Maximum width for wide blocks (interactive demos and tables).
-pub const WIDE_BLOCK_MAX_WIDTH: f32 = 840.0;
+/// Single content width for prose, headings, code blocks, tables, and demos.
+pub const ARTICLE_MAX_WIDTH: f32 = 740.0;
+/// Alias for [`ARTICLE_MAX_WIDTH`] so every block shares one clean right edge.
+pub const WIDE_BLOCK_MAX_WIDTH: f32 = ARTICLE_MAX_WIDTH;
 /// Viewport width from which the sidebar and section tabs render inline.
 pub const DESKTOP_MIN_PX: u16 = 960;
 /// Viewport width from which the right table of contents renders.
@@ -99,9 +99,9 @@ pub fn text(size: f32, weight: u16, color: ColorRgba) -> TypedStyle {
     TypedStyle::new().font_size(size).font_weight(weight).color(color)
 }
 
-/// Small semibold group label ("On this page", search result pages, drawer sections).
+/// Small semibold muted group label ("On this page", sidebar groups, drawer sections).
 pub fn eyebrow(theme: &Theme) -> TypedStyle {
-    text(theme.typography.label.size, 600, theme.text.secondary).letter_spacing(0.2)
+    text(13.0 * theme.text_scale, 600, theme.text.secondary)
 }
 
 /// A quiet interactive row: transparent at rest, hover tint, focus ring, pointer cursor.

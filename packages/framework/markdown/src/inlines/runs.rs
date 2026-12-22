@@ -61,9 +61,9 @@ impl ResolvedRunTheme {
         let theme = &self.theme;
         let fs = self.font_size;
         let size = if code {
-            fs.saturating_sub(1).max(11)
+            (fs as f32 * 0.9).max(11.0)
         } else {
-            fs
+            fs as f32
         };
         let weight = if st.strong {
             self.strong_weight
@@ -80,7 +80,7 @@ impl ResolvedRunTheme {
             self.color_override.unwrap_or(theme.text.primary)
         };
         let mut style = TypedStyle::new()
-            .font_size(size as f32)
+            .font_size(size)
             .font_weight(weight)
             .color(color);
         if st.italic {

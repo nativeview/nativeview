@@ -22,8 +22,9 @@ use crate::primitives::lang::{
 };
 use crate::render::live_demo::{LiveDemoView, ModuleBentoView};
 use crate::route::DocsRoute;
-use crate::shell::route_test_id_slug;
+use crate::shell::{icons, route_test_id_slug};
 use crate::state::{DocsState, navigate_to_target};
+use crate::tokens::icon;
 
 /// [`MarkdownHost`] adapter backed by a mounted [`DocsState`].
 #[derive(Clone, Copy)]
@@ -100,6 +101,18 @@ impl MarkdownHost for DocsMarkdownHost {
 
     fn bold_weight(&self) -> u16 {
         600
+    }
+
+    fn code_copy_icon(&self, copied: bool) -> Option<AnyView> {
+        if copied {
+            Some(AnyView::new(icon(icons::CHECK, 14.0, |t| t.status.success.text)))
+        } else {
+            Some(AnyView::new(icon(icons::COPY, 14.0, |t| t.text.secondary)))
+        }
+    }
+
+    fn heading_anchor_icon(&self) -> Option<AnyView> {
+        Some(AnyView::new(icon(icons::LINK, 15.0, |t| t.text.tertiary)))
     }
 
     fn inline_code_revision(&self) -> u64 {

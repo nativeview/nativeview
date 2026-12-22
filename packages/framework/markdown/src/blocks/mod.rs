@@ -12,6 +12,7 @@ use nativeview_abi::FlexAlign;
 use nativeview_mdx::{Block, Inline};
 use nativeview_reactive::create_effect;
 use nativeview_style::TypedStyle;
+use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{AriaRole, UserSelect};
 use nativeview_ui::{Separator, link_href_modifier, use_theme, with_subtle_nav_states};
 use nativeview_view::{
@@ -223,6 +224,18 @@ fn heading_anchor(
     let ctx_href = anchor_href.clone();
     let ctx_label = heading_text.to_owned();
     let anchor_id = id.to_owned();
+    let anchor_icon = host
+        .as_ref()
+        .and_then(MarkdownHostContext::heading_anchor_icon)
+        .unwrap_or_else(|| {
+            AnyView::new(Text("#").style(move || {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .font_size(theme.typography.body.size)
+                    .font_weight(600)
+                    .color(theme.text.secondary)
+            }))
+        });
     let activate = move || dispatch_anchor_link(host.as_ref(), &anchor_id);
     let press = activate.clone();
     let node = Node::new()
@@ -236,27 +249,32 @@ fn heading_anchor(
         .with(link_href_modifier(anchor_href))
         .style(move || {
             let theme = use_theme();
+            let hover_bg = theme.state.hover;
+            let focus = theme.border.focus;
             with_subtle_nav_states(
                 TypedStyle::new()
-                    .padding_xy(5.0, 2.0)
+                    .flex_row()
+                    .align_items(FlexAlign::Center)
+                    .padding_xy(4.0, 4.0)
                     .radius(4.0)
                     .flex_shrink(0.0)
-                    .user_select(UserSelect::None),
+                    .user_select(UserSelect::None)
+                    .opacity(0.0)
+                    .transition_all()
+                    .duration_ms(u32::from(theme.motion.fast_ms))
+                    .ease_out(),
                 &theme,
                 false,
             )
+            .on_group_hover_with(|p| p.opacity(1.0))
+            .on_hover_with(|p| p.opacity(1.0).bg(hover_bg))
+            .on_focus_visible_with(|p| p.opacity(1.0).outline(2.0, focus).outline_offset(2.0))
         })
         .on_press(move |_| press())
         .on_context_menu(move |cx| {
             dispatch_markdown_link_context(&ctx_href, &ctx_label, cx.event().x(), cx.event().y());
         })
-        .child(Text("#").style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .font_size(theme.typography.body.size)
-                .font_weight(600)
-                .color(theme.text.secondary)
-        }));
+        .child(anchor_icon);
     on_enter(node, activate)
 }
 
@@ -282,6 +300,7 @@ fn heading_view(
     let mut container = Node::new()
         .test_id(format!("{prefix}-heading-{id}"))
         .debug_id(id.clone())
+        .group()
         .data_slot("md-heading")
         .aria(
             AriaProps::new()
@@ -315,7 +334,7 @@ fn heading_view(
                     )
                     .child(
                         Node::new()
-                            .style(TypedStyle::new().flex_grow(1.0).min_width_px(0.0))
+                            .style(TypedStyle::new().flex_shrink(1.0).min_width_px(0.0))
                             .child(
                                 InlinesView::new(content)
                                     .font_size(move || {

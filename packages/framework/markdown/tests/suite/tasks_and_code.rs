@@ -217,12 +217,12 @@ fn code_block_selects_tokens_not_chrome_and_scrolls_long_lines_horizontally() {
     for &n in &numbers {
         assert_eq!(own_user_select(store, n), UserSelect::None, "gutter");
     }
-    for slot in ["md-code-line-marker", "md-code-header"] {
+    for slot in ["md-code-line-marker", "md-code-copy"] {
         for id in by_slot(store, slot) {
             assert_eq!(own_user_select(store, id), UserSelect::None, "{slot}");
         }
     }
-    for slot in ["md-code-copy", "md-code-copy-label", "md-code-lang"] {
+    for slot in ["md-code-copy", "md-code-copy-label"] {
         for id in by_slot(store, slot) {
             assert_eq!(effective_user_select(store, id), UserSelect::None, "{slot}");
         }

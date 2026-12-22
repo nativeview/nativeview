@@ -165,8 +165,18 @@ fn compact_viewports_hide_the_workbench() {
 
 #[test]
 fn copy_markdown_writes_the_page_markdown_with_copied_feedback() {
+    use nativeview_tables::tables::Accessibility;
+
     let mut h = DocsHarness::mount("/guides/quickstart", DocsViewport::desktop_default());
-    assert!(h.text_of("docs-copy-markdown").contains("Copy .md"));
+    let btn = h.find("docs-copy-markdown");
+    let label = |h: &DocsHarness| {
+        let store = h.surface.store();
+        store
+            .try_row::<Accessibility>(btn)
+            .map(|a| a.label().to_owned())
+            .unwrap_or_default()
+    };
+    assert_eq!(label(&h), "Copy page as Markdown");
     h.press("docs-copy-markdown");
     let copied = h.clipboard.read_text().unwrap().unwrap_or_default();
     assert!(copied.starts_with("# Quickstart\n"), "{copied}");
@@ -174,7 +184,7 @@ fn copy_markdown_writes_the_page_markdown_with_copied_feedback() {
     assert!(!copied.contains("title: \"Quickstart\""), "frontmatter stripped: {copied}");
     assert!(!copied.contains(":::") && !copied.contains("::step"), "directives flattened: {copied}");
     assert_eq!(copied.matches("# Quickstart").count(), 1, "body H1 replaced by the title: {copied}");
-    assert!(h.text_of("docs-copy-markdown").contains("Copied"));
+    assert_eq!(label(&h), "Copied");
 }
 
 #[test]
@@ -246,7 +256,7 @@ fn toc_surface_sidebar_debug_id_toggle_hover_and_group_hover_actions() {
         })
         .count();
     assert!(
-        group_hover_children >= 2,
-        "expected both icon and label under docs-copy-markdown to use on_group_hover_with color, found {group_hover_children}"
+        group_hover_children >= 1,
+        "expected icon under docs-copy-markdown to use on_group_hover_with color, found {group_hover_children}"
     );
 }

@@ -110,9 +110,6 @@ Styled via CalloutRecipe.
         "md-list-marker",
         "md-thematic-break",
         "md-code-block",
-        "md-code-header",
-        "md-code-title",
-        "md-code-lang",
         "md-code-copy",
         "md-code-copy-label",
         "md-code-body",
@@ -157,7 +154,7 @@ fn code_block_and_markdown_input_accept_class_and_slots_overrides() {
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
         let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::LIGHT);
         let cb_slots = CodeBlockSlots {
-            header: tw!("p-4"),
+            body: tw!("p-6"),
             ..Default::default()
         };
         let input_slots = MarkdownInputSlots {
@@ -194,10 +191,10 @@ fn code_block_and_markdown_input_accept_class_and_slots_overrides() {
     surface.commit_to(FrameId(1), &mut backend).expect("commit");
 
     let store = surface.store();
-    let cb_header = find_by_slot(store, "md-code-header");
+    let cb_body = find_by_slot(store, "md-code-body");
     assert_eq!(
-        store.try_row::<Layout>(cb_header).unwrap().padding_left(),
-        Length::points(16.0)
+        store.try_row::<Layout>(cb_body).unwrap().padding_left(),
+        Length::points(24.0)
     );
 
     let input_root = store.get_by_test_id("styled-ed-root").expect("input root");

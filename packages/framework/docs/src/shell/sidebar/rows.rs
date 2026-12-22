@@ -70,15 +70,29 @@ fn row_label(title: String, active: impl Fn() -> bool + 'static, heading: bool) 
     Text(title).style(move || {
         let theme = use_theme();
         let is_active = active();
-        let color = if is_active {
-            theme.text.link
-        } else if heading {
-            theme.text.primary
+        let (size, weight, color) = if heading {
+            (
+                13.0 * theme.text_scale,
+                600,
+                if is_active {
+                    theme.text.link
+                } else {
+                    theme.text.secondary
+                },
+            )
         } else {
-            theme.text.secondary
+            (
+                14.0 * theme.text_scale,
+                if is_active { 500 } else { 400 },
+                if is_active {
+                    theme.text.link
+                } else {
+                    theme.text.secondary
+                },
+            )
         };
-        let weight = if is_active || heading { 500 } else { 400 };
-        above_indicator(text(theme.typography.ui.size, weight, color))
+        above_indicator(text(size, weight, color))
+            .line_height_ratio(1.35)
             .flex_grow(1.0)
             .min_width_px(0.0)
     })
@@ -133,8 +147,9 @@ fn page_link(
             let theme = use_theme();
             let row = quiet_row(&theme)
                 .min_width_px(0.0)
+                .min_height_px(theme.scaled_control_px(32.0))
                 .justify_content(FlexJustify::SpaceBetween)
-                .padding_xy(10.0, 6.0)
+                .padding_xy(10.0, 5.0)
                 .gap(8.0);
             if folder { row.flex_grow(1.0) } else { row.width_pct(100.0) }
         })
@@ -173,15 +188,17 @@ pub(crate) fn SidebarNodeView(node: NavNode, depth: usize) -> impl View {
                     Some(
                         quiet_row(&theme)
                             .width_pct(100.0)
+                            .min_height_px(theme.scaled_control_px(32.0))
                             .justify_content(FlexJustify::SpaceBetween)
-                            .padding_xy(10.0, 6.0)
+                            .padding_xy(10.0, 5.0)
                             .gap(8.0),
                     )
                 })
                 .children((
                     Text(format!("{title} ↗")).style(move || {
                         let theme = use_theme();
-                        text(theme.typography.ui.size, 400, theme.text.secondary)
+                        text(14.0 * theme.text_scale, 400, theme.text.secondary)
+                            .line_height_ratio(1.35)
                     }),
                     row_badge(badge),
                 )),
@@ -250,10 +267,13 @@ fn folder_view(
             folder_toggle(state, &slug, &title)
                 .style(move || {
                     let theme = use_theme();
+                    let pad_y = if depth == 0 { 4.0 } else { 5.0 };
+                    let min_h = if depth == 0 { 28.0 } else { 32.0 };
                     quiet_row(&theme)
                         .width_pct(100.0)
+                        .min_height_px(theme.scaled_control_px(min_h))
                         .justify_content(FlexJustify::SpaceBetween)
-                        .padding_xy(10.0, 6.0)
+                        .padding_xy(10.0, pad_y)
                         .gap(8.0)
                 })
                 .child(row_label(title, || false, depth == 0))
@@ -286,7 +306,13 @@ fn folder_view(
 
     Node::new()
         .test_id(format!("docs-sidebar-folder-{slug}"))
-        .style(TypedStyle::new().width_pct(100.0).flex_col().gap(1.0))
+        .style(move || {
+            let mut st = TypedStyle::new().width_pct(100.0).flex_col().gap(1.0);
+            if depth == 0 {
+                st = st.margin_top(12.0);
+            }
+            st
+        })
         .child(header)
         .child(body)
 }
@@ -336,12 +362,16 @@ pub(crate) fn SidebarGroupView(group: SidebarGroup, first: bool) -> impl View {
                     .with(focusable_mod())
                     .style(move || {
                         let theme = use_theme();
-                        quiet_row(&theme).width_pct(100.0).padding_xy(10.0, 6.0).gap(8.0)
+                        quiet_row(&theme)
+                            .width_pct(100.0)
+                            .min_height_px(theme.scaled_control_px(28.0))
+                            .padding_xy(10.0, 4.0)
+                            .gap(8.0)
                     })
                     .on_press(move |_| state.toggle_category(&k_press))
                     .child(Text(title).style(move || {
                         let theme = use_theme();
-                        text(theme.typography.caption.size, 600, theme.text.tertiary)
+                        text(13.0 * theme.text_scale, 600, theme.text.secondary)
                             .flex_grow(1.0)
                             .min_width_px(0.0)
                     }))

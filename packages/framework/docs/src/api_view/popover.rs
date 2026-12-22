@@ -193,7 +193,7 @@ pub(crate) fn api_inline_code_link(
 }
 
 fn chip_font_size(paragraph: u32) -> f32 {
-    paragraph.saturating_sub(1).max(11) as f32
+    (paragraph as f32 * 0.9).max(11.0)
 }
 
 /// Link style of a symbol; shared with plain (std, crate, repository file) code links.
@@ -209,7 +209,7 @@ pub(crate) fn symbol_style(theme: &Theme, style: SymbolStyle) -> TypedStyle {
                 .font_size(chip_font_size(font_size.get()))
                 .font_family(theme.typography.code.family.css())
                 .color(theme.text.primary)
-                .padding_xy(4.0, 1.0)
+                .padding_xy(4.0, 1.5)
                 .radius(4.0)
                 .bg(theme.surface.sunken)
                 .text_decoration(TextDecoration::UNDERLINE)
