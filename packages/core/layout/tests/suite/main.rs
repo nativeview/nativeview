@@ -28,5 +28,6 @@ mod scroll;
 mod slot_registry_seams;
 mod style_rules_s1;
 mod subgrid;
+mod subgrid_edge_cases;
 mod text;
 mod zero_alloc;
