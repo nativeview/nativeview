@@ -14,7 +14,9 @@ use crate::path_parser::MAX_SVG_COORD_ABS;
 use crate::shape::{FillRule, Paint, StrokeCap, StrokeJoin, VectorPathCmd};
 
 pub(crate) use items::{write_items_svg_children_into, write_shapes_svg_children_into};
-pub(crate) use ops::write_ops_svg_children_into;
+pub(crate) use ops::{
+    write_ops_svg_body_into, write_ops_svg_children_into, write_ops_svg_defs_inner_into,
+};
 
 pub(crate) fn write_css_color(color: ColorRgba, out: &mut String) {
     if color.a == 255 {

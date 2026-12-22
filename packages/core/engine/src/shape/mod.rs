@@ -10,6 +10,7 @@ mod corner;
 pub mod geometry;
 pub mod morph;
 mod polygon;
+pub mod shadow;
 pub mod squircle;
 
 pub use builders::{BoxShapeExt, BoxShapeViewExt, Callout, Cutout, EdgeNotch};
@@ -20,6 +21,10 @@ pub use geometry::{
 pub use morph::{
     CornerKindExt, ShapeLerp, lerp_box_shape, superellipse_from_half_corner,
     superellipse_half_corner,
+};
+pub use shadow::{
+    InsetGeometry, MAX_BLUR_SIGMA, OuterShadowGeometry, linear_ctm_scales, physical_blur_sigma,
+    resolve_inset_geometry, resolve_outer_shadow_geometry,
 };
 pub use squircle::{
     CONTINUOUS_CORNER_EXTENSION, ContinuousCornerParams, PathVerb, emit_continuous_rrect,

@@ -14,7 +14,8 @@ use super::renderer::to_skia_color;
 use crate::font::{for_each_bitmap_cell_in_glyph, for_each_bitmap_glyph_pass};
 use crate::gpu::shadow_geometry::{
     linear_ctm_scales, physical_blur_sigma, plan_shadow_nine_slice, resolve_inset_geometry,
-    InsetGeometry, InsetShadowPathKey, MAX_BLUR_SIGMA,
+    resolve_outer_shadow_geometry, InsetGeometry, InsetShadowPathKey, OuterShadowGeometry,
+    MAX_BLUR_SIGMA,
 };
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::text_cache::{sanitize_font_size, sanitize_font_weight, wrap_width_from_rect, TextLayoutParams};
@@ -204,32 +205,21 @@ pub(crate) fn draw_shadow_cached(
         color,
         corner_curve,
     } = *params;
-    if !rect_is_valid(rect)
-        || !offset_x.is_finite()
-        || !offset_y.is_finite()
-        || !blur_radius.is_finite()
-        || !spread_radius.is_finite()
-        || color.a == 0
-    {
+    if !blur_radius.is_finite() || color.a == 0 {
         return;
     }
-    let sw = rect.width + spread_radius * 2.0;
-    let sh = rect.height + spread_radius * 2.0;
-    if !sw.is_finite() || !sh.is_finite() || sw <= 0.0 || sh <= 0.0 {
+    let Some(OuterShadowGeometry {
+        rect: LayoutRect {
+            x: sx,
+            y: sy,
+            width: sw,
+            height: sh,
+        },
+        radius: clamped_r,
+    }) = resolve_outer_shadow_geometry(rect, radius, offset_x, offset_y, spread_radius)
+    else {
         return;
-    }
-    let sx = rect.x + offset_x - spread_radius;
-    let sy = rect.y + offset_y - spread_radius;
-    if !sx.is_finite() || !sy.is_finite() {
-        return;
-    }
-    let r = safe_radius(radius);
-    let base_r = if r > 0.01 {
-        (r + spread_radius).max(0.0)
-    } else {
-        0.0
     };
-    let clamped_r = base_r.min(sw * 0.5).min(sh * 0.5);
     let is_continuous = corner_curve == CornerCurve::Continuous && clamped_r > 0.01;
 
     shadow_paint.set_color(to_skia_color(color));

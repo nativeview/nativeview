@@ -18,13 +18,26 @@ use super::{
     write_id, write_layer_open, write_linear_grad_open, write_radial_grad_open,
 };
 
-fn write_ops_defs(
+/// Writes inner `<defs>` children (gradients, clip paths, filters — without wrapping `<defs>`)
+/// for a validated flat [`SvgPictureView`] using `id_prefix`.
+pub(crate) fn write_ops_svg_defs_inner_into(
+    view: SvgPictureView<'_>,
+    id_prefix: &str,
+    out: &mut String,
+) {
+    let words = &view.words()[HEADER_WORDS..];
+    if !view.has_defs() {
+        return;
+    }
+    write_ops_defs_inner(words, view.view_box(), id_prefix, out);
+}
+
+fn write_ops_defs_inner(
     words: &[u32],
     view_box: (f32, f32, f32, f32),
     id_prefix: &str,
     out: &mut String,
 ) {
-    out.push_str("<defs>");
     let mut grad_idx = 0usize;
     let mut clip_idx = 0usize;
     let mut filter_idx = 0usize;
@@ -136,7 +149,6 @@ fn write_ops_defs(
     if let Some(close) = open_grad_tag.take() {
         out.push_str(close);
     }
-    out.push_str("</defs>");
 }
 
 /// Zero-allocation two-pass inline `<svg>` child emitter over a validated flat [`SvgPictureView`].
@@ -149,10 +161,23 @@ pub(crate) fn write_ops_svg_children_into(
     id_prefix: &str,
     out: &mut String,
 ) {
-    let words = &view.words()[HEADER_WORDS..];
     if view.has_defs() {
-        write_ops_defs(words, view.view_box(), id_prefix, out);
+        out.push_str("<defs>");
+        write_ops_svg_defs_inner_into(view, id_prefix, out);
+        out.push_str("</defs>");
     }
+    write_ops_svg_body_into(view, tint_mode, id_prefix, out);
+}
+
+/// Zero-allocation inline `<svg>` body emitter (excluding `<defs>`) over a validated flat
+/// [`SvgPictureView`], referencing `<defs>` IDs emitted under `id_prefix`.
+pub(crate) fn write_ops_svg_body_into(
+    view: SvgPictureView<'_>,
+    tint_mode: Option<Option<ColorRgba>>,
+    id_prefix: &str,
+    out: &mut String,
+) {
+    let words = &view.words()[HEADER_WORDS..];
 
     let mut grad_idx = 0usize;
     let mut clip_idx = 0usize;
