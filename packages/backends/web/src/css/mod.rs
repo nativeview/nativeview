@@ -251,7 +251,9 @@ pub(crate) fn write_compact_length_with_calc(
             }
             None => out.push_str("fit-content"),
         }
-    } else if let Some(slot) = l.calc_slot() {
+    } else if (cfg!(not(target_arch = "wasm32")) || nativeview_tables::usage::calc_exprs_used())
+        && let Some(slot) = l.calc_slot()
+    {
         if let Some(expr) = calc_table.get(slot) {
             write_calc_expr(expr, out);
         } else {
@@ -434,11 +436,13 @@ pub(crate) fn write_store_node_css_scoped_opts(
             write_compact_num(l.flex_shrink(), out);
             out.push(';');
         }
-        let calc_table = CalcTables::single(if l.calc_exprs().is_none() {
-            None
-        } else {
-            store.resource::<CalcTable>(l.calc_exprs())
-        });
+        let calc_table = CalcTables::single(
+            if !nativeview_tables::usage::calc_exprs_used() || l.calc_exprs().is_none() {
+                None
+            } else {
+                store.resource::<CalcTable>(l.calc_exprs())
+            },
+        );
         for (prop, len) in [
             ("flex-basis:", l.flex_basis()),
             ("width:", l.width()),
@@ -552,7 +556,9 @@ pub(crate) fn write_store_node_css_scoped_opts(
         layout_ext::write_composed_base_hpad(None, CalcTables::EMPTY, out);
     }
 
-    if let Some(gl) = store.try_row::<GridLayout>(id) {
+    if nativeview_tables::usage::grid_used()
+        && let Some(gl) = store.try_row::<GridLayout>(id)
+    {
         if !gl.template_columns().is_none()
             && let Some(tracks) = store.resource::<GridTracks>(gl.template_columns())
             && !tracks.is_empty()
@@ -595,7 +601,9 @@ pub(crate) fn write_store_node_css_scoped_opts(
         }
     }
 
-    if let Some(gi) = store.try_row::<GridItem>(id) {
+    if nativeview_tables::usage::grid_used()
+        && let Some(gi) = store.try_row::<GridItem>(id)
+    {
         if gi.column_start() != GridLine::Auto || gi.column_end() != GridLine::Auto {
             out.push_str("grid-column:");
             write_grid_line(gi.column_start(), out);

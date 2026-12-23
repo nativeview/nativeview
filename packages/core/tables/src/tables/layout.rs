@@ -330,6 +330,7 @@ pub struct Layout {
     pub padding_phys_right: f32,
     /// Keyed RPN `calc()` expression table (`nv.res.calc_table`), referenced by `Length::calc(slot)`.
     #[effect(layout)]
+    #[witness(crate::usage::CALC_EXPRS)]
     pub calc_exprs: Res<CalcTable>,
 }
 

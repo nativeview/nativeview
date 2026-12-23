@@ -23,6 +23,7 @@ pub(crate) fn semantic_slot(role: SemanticColor, alpha: Option<f32>) -> Semantic
 impl TypedStyle {
     #[inline]
     pub(crate) fn box_borders_mut(&mut self) -> &mut BoxBorders {
+        nativeview_tables::usage::BOX_BORDERS.mark();
         self.extra_mut()
             .box_borders
             .get_or_insert(BoxBorders::EMPTY)
@@ -166,6 +167,7 @@ impl TypedStyle {
     /// Replaces the style's [`BoxBorders`] resource directly.
     #[inline]
     pub fn box_borders(mut self, borders: BoxBorders) -> Self {
+        nativeview_tables::usage::BOX_BORDERS.mark();
         self.extra_mut().box_borders = Some(borders);
         self
     }

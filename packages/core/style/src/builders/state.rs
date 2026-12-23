@@ -79,6 +79,7 @@ impl TypedStyle {
         let extra = self.extra_mut();
         extra.is_group = Some(true);
         if nativeview_tables::rules::is_valid_selector_ident(&name) {
+            nativeview_tables::usage::SELECTOR_META.mark();
             let meta = extra
                 .selector_meta
                 .get_or_insert_with(|| std::sync::Arc::new(NodeSelectors::new()));
@@ -93,6 +94,7 @@ impl TypedStyle {
         let extra = self.extra_mut();
         extra.is_peer = Some(true);
         if nativeview_tables::rules::is_valid_selector_ident(&name) {
+            nativeview_tables::usage::SELECTOR_META.mark();
             let meta = extra
                 .selector_meta
                 .get_or_insert_with(|| std::sync::Arc::new(NodeSelectors::new()));
@@ -107,6 +109,7 @@ impl TypedStyle {
         if !nativeview_tables::rules::is_valid_data_attr_key(&key) {
             return self;
         }
+        nativeview_tables::usage::SELECTOR_META.mark();
         let extra = self.extra_mut();
         let meta = extra
             .selector_meta
@@ -132,6 +135,7 @@ impl TypedStyle {
         {
             return self;
         }
+        nativeview_tables::usage::SELECTOR_META.mark();
         let extra = self.extra_mut();
         let meta = extra
             .selector_meta

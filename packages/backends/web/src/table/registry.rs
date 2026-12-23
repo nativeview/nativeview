@@ -373,6 +373,9 @@ impl WebTableRegistry {
         if caps.contains(WebTableCaps::VALUE_CONTROL) {
             nativeview_tables::usage::KEY_EVENTS.mark();
         }
+        if caps.contains(WebTableCaps::STYLE) || caps.contains(WebTableCaps::STRUCTURAL_CSS) {
+            nativeview_tables::usage::STYLE_PROVIDER_SYSTEM.mark();
+        }
         let owns_children = system.owns_children();
         let tracked_events = system.tracked_events_word().is_some();
         self.slots

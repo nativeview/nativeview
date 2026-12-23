@@ -167,6 +167,7 @@ impl PendingStylePatch {
     /// Stages a [`BackgroundFill`] override on this patch.
     #[inline]
     pub fn background_fill(mut self, fill: BackgroundFill) -> Self {
+        nativeview_tables::usage::BACKGROUND_FILL.mark();
         self.background_fill = Some(fill);
         self
     }
@@ -175,6 +176,7 @@ impl PendingStylePatch {
     #[inline]
     pub fn background_wide(mut self, color: WideColor) -> Self {
         self.background_fill = Some(BackgroundFill::wide_solid(color));
+        nativeview_tables::usage::BACKGROUND_FILL.mark();
         self
     }
 
@@ -191,6 +193,7 @@ impl PendingStylePatch {
         angle_deg: f32,
         stops: impl Into<Vec<GradientStop>>,
     ) -> Self {
+        nativeview_tables::usage::BACKGROUND_FILL.mark();
         self.background_fill = Some(BackgroundFill::Linear(LinearGradient::new(
             angle_deg, stops,
         )));
@@ -206,6 +209,7 @@ impl PendingStylePatch {
         radius: f32,
         stops: impl Into<Vec<GradientStop>>,
     ) -> Self {
+        nativeview_tables::usage::BACKGROUND_FILL.mark();
         self.background_fill = Some(BackgroundFill::Radial(RadialGradient::new(
             center_x, center_y, radius, stops,
         )));
@@ -222,6 +226,7 @@ impl PendingStylePatch {
         start_angle_rad: f32,
         stops: impl Into<Vec<GradientStop>>,
     ) -> Self {
+        nativeview_tables::usage::BACKGROUND_FILL.mark();
         self.background_fill = Some(BackgroundFill::Conic(ConicGradient::new(
             center_x,
             center_y,
@@ -348,6 +353,7 @@ impl PendingStylePatch {
     /// Stages OpenType variable-font axis settings (`font-variation-settings`) on this patch.
     #[inline]
     pub fn font_variations(mut self, variations: FontVariations) -> Self {
+        nativeview_tables::usage::FONT_SETTINGS.mark();
         self.font_variations = Some(variations);
         self
     }
@@ -419,6 +425,7 @@ impl PendingStylePatch {
     /// Stages a single `box-shadow` override on this patch (e.g. hover elevation).
     #[inline]
     pub fn box_shadow(mut self, shadow: BoxShadow) -> Self {
+        nativeview_tables::usage::BOX_SHADOWS.mark();
         self.box_shadows = Some(Arc::from([shadow]));
         self
     }
@@ -426,6 +433,7 @@ impl PendingStylePatch {
     /// Stages multiple `box-shadow` layers on this patch (`empty` clears shadows to `none`).
     #[inline]
     pub fn box_shadows(mut self, shadows: impl Into<Vec<BoxShadow>>) -> Self {
+        nativeview_tables::usage::BOX_SHADOWS.mark();
         self.box_shadows = Some(Arc::from(shadows.into()));
         self
     }
@@ -433,6 +441,7 @@ impl PendingStylePatch {
     /// Stages pre-shared `Arc<[BoxShadow]>` layers on this patch without cloning the slice.
     #[inline]
     pub fn box_shadows_arc(mut self, shadows: Arc<[BoxShadow]>) -> Self {
+        nativeview_tables::usage::BOX_SHADOWS.mark();
         self.box_shadows = Some(shadows);
         self
     }
@@ -440,6 +449,7 @@ impl PendingStylePatch {
     /// Explicitly clears `box-shadow` to `none` when this patch is active.
     #[inline]
     pub fn clear_box_shadows(mut self) -> Self {
+        nativeview_tables::usage::BOX_SHADOWS.mark();
         self.box_shadows = Some(Arc::from([]));
         self
     }
@@ -456,6 +466,7 @@ impl PendingStylePatch {
     /// the default marker).
     #[inline]
     pub fn list_marker(mut self, template: impl Into<Cow<'static, str>>) -> Self {
+        nativeview_tables::usage::LIST_STYLE.mark();
         self.list_marker = Some(template.into());
         self
     }
@@ -475,6 +486,7 @@ impl PendingStylePatch {
     /// Stages `Visual::mask_image` on this patch.
     #[inline]
     pub fn mask_image(mut self, mask: MaskImage) -> Self {
+        nativeview_tables::usage::MASK_IMAGE.mark();
         self.mask_image = Some(Some(mask));
         self
     }
@@ -482,6 +494,7 @@ impl PendingStylePatch {
     /// Explicitly clears `Visual::mask_image` (`mask-none`) when this patch is active.
     #[inline]
     pub fn mask_none(mut self) -> Self {
+        nativeview_tables::usage::MASK_IMAGE.mark();
         self.mask_image = Some(None);
         self
     }

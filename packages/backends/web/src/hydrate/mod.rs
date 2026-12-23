@@ -421,9 +421,26 @@ impl WebBackend {
     /// `<style data-nv-ssr-chunk data-nv-hashes="...">` moved into `document.head`) so subsequent
     /// client renders never duplicate already-present CSS rules. Returns the newly seeded count.
     pub fn seed_ssr_hashes(&mut self, hashes_csv: &str) -> usize {
-        let before = self.stylesheet.rule_count();
-        self.stylesheet.seed_ssr_hashes(hashes_csv.split(','));
-        self.stylesheet.rule_count().saturating_sub(before)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let before = self.stylesheet.rule_count();
+            self.stylesheet.seed_ssr_hashes(hashes_csv.split(','));
+            self.stylesheet.rule_count().saturating_sub(before)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let Some(sheet) = crate::wasm::hooks::ensure_stylesheet(
+                &mut self.stylesheet,
+                self.id_scope.as_deref(),
+                self.class_naming,
+                self.naming_explicit,
+            ) else {
+                return 0;
+            };
+            let before = sheet.rule_count();
+            sheet.seed_ssr_hashes_csv(hashes_csv);
+            sheet.rule_count().saturating_sub(before)
+        }
     }
 }
 

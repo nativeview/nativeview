@@ -68,6 +68,7 @@ impl TypedStyle {
     /// Registers a `CalcExpr` in `Layout::calc_exprs` at `slot`.
     #[inline]
     pub fn calc_expr(mut self, slot: u16, expr: CalcExpr) -> Self {
+        nativeview_tables::usage::CALC_EXPRS.mark();
         self.extra_mut()
             .calc_exprs
             .get_or_insert_with(CalcTable::new)
@@ -237,6 +238,7 @@ impl PendingStylePatch {
     /// expressions by `field_id`.
     #[inline]
     pub fn calc_expr(mut self, slot: u16, expr: CalcExpr) -> Self {
+        nativeview_tables::usage::CALC_EXPRS.mark();
         self.calc_exprs
             .get_or_insert_with(CalcTable::new)
             .set(slot, expr);

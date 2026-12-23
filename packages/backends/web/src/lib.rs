@@ -246,24 +246,21 @@ pub struct WebBackend {
     pub(crate) viewport: Viewport,
     pub(crate) id_scope: Option<String>,
     pub(crate) renderer: WebStoreRenderer,
-    pub(crate) stylesheet: StyleSheetCache,
+    #[cfg(not(target_arch = "wasm32"))] pub(crate) stylesheet: StyleSheetCache,
+    #[cfg(target_arch = "wasm32")] pub(crate) stylesheet: Option<Box<dyn wasm::hooks::StyleSheetHook>>,
+    #[cfg(target_arch = "wasm32")] pub(crate) class_naming: CssClassNaming,
+    #[cfg(target_arch = "wasm32")] pub(crate) naming_explicit: bool,
     pub(crate) pending_events: Rc<RefCell<EventBatchBuf>>,
     pub(crate) event_state: Rc<RefCell<WebEventState>>,
     pub(crate) drag_contributors: nativeview_engine::drag::DragPayloadRegistry,
     pub(crate) on_event: Rc<RefCell<Option<RenderCallback>>>,
     pub(crate) key_hooks: Rc<key_events::WebKeyHooks>,
-    #[cfg(feature = "hydrate")]
-    pub(crate) hydration_report: HydrationReport,
-    #[cfg(feature = "hydrate")]
-    pub(crate) pre_hydration_events: Vec<CapturedPreHydrationEvent>,
-    #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
-    pub(crate) native_dom: Option<hydrate_native::NativeDom>,
-    #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
-    pub(crate) hydrate_root: Option<web_sys::Element>,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) mount_root: Option<web_sys::Element>,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) live_elements: HashMap<NodeId, web_sys::Element>,
+    #[cfg(feature = "hydrate")] pub(crate) hydration_report: HydrationReport,
+    #[cfg(feature = "hydrate")] pub(crate) pre_hydration_events: Vec<CapturedPreHydrationEvent>,
+    #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))] pub(crate) native_dom: Option<hydrate_native::NativeDom>,
+    #[cfg(all(target_arch = "wasm32", feature = "hydrate"))] pub(crate) hydrate_root: Option<web_sys::Element>,
+    #[cfg(target_arch = "wasm32")] pub(crate) mount_root: Option<web_sys::Element>,
+    #[cfg(target_arch = "wasm32")] pub(crate) live_elements: HashMap<NodeId, web_sys::Element>,
     /// The own text node of each element the sync wrote text into (`wasm/inline.rs`).
     #[cfg(target_arch = "wasm32")]
     pub(crate) own_text: wasm::inline::OwnTextNodes,
@@ -367,20 +364,19 @@ impl WebBackend {
             viewport: Viewport::default(),
             id_scope: None,
             renderer: WebStoreRenderer::new(),
-            stylesheet: StyleSheetCache::new(),
+            #[cfg(not(target_arch = "wasm32"))] stylesheet: StyleSheetCache::new(),
+            #[cfg(target_arch = "wasm32")] stylesheet: None,
+            #[cfg(target_arch = "wasm32")] class_naming: CssClassNaming::default(),
+            #[cfg(target_arch = "wasm32")] naming_explicit: false,
             pending_events: Rc::new(RefCell::new(EventBatchBuf::new())),
             event_state: Rc::new(RefCell::new(WebEventState::new())),
             drag_contributors: nativeview_engine::drag::DragPayloadRegistry::new(),
             on_event: Rc::new(RefCell::new(None)),
             key_hooks: Rc::default(),
-            #[cfg(feature = "hydrate")]
-            hydration_report: HydrationReport::default(),
-            #[cfg(feature = "hydrate")]
-            pre_hydration_events: Vec::new(),
-            #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))]
-            native_dom: None,
-            #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
-            hydrate_root: None,
+            #[cfg(feature = "hydrate")] hydration_report: HydrationReport::default(),
+            #[cfg(feature = "hydrate")] pre_hydration_events: Vec::new(),
+            #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate", feature = "ssr"))] native_dom: None,
+            #[cfg(all(target_arch = "wasm32", feature = "hydrate"))] hydrate_root: None,
             #[cfg(target_arch = "wasm32")] mount_root: None,
             #[cfg(target_arch = "wasm32")] live_elements: HashMap::default(),
             #[cfg(target_arch = "wasm32")] own_text: Default::default(),
@@ -422,7 +418,10 @@ impl WebBackend {
     /// Sets or clears the optional DOM `id` / ARIA IDREF / CSS anchor scope prefix.
     pub fn set_id_scope(&mut self, scope: Option<String>) {
         let norm = scope.filter(|s| !s.trim().is_empty());
+        #[cfg(not(target_arch = "wasm32"))]
         self.stylesheet.set_id_scope(norm.clone());
+        #[cfg(target_arch = "wasm32")]
+        if let Some(sheet) = self.stylesheet.as_deref_mut() { sheet.set_id_scope(norm.clone()); }
         self.id_scope = norm;
     }
 
@@ -440,13 +439,19 @@ impl WebBackend {
 
     /// Overrides generated CSS class naming (`Readable` vs `Compact`).
     pub fn set_css_class_naming(&mut self, naming: CssClassNaming) {
-        self.stylesheet.set_class_naming(naming);
+        #[cfg(not(target_arch = "wasm32"))] self.stylesheet.set_class_naming(naming);
+        #[cfg(target_arch = "wasm32")] {
+            self.class_naming = naming;
+            self.naming_explicit = true;
+            if let Some(sheet) = self.stylesheet.as_deref_mut() { sheet.set_class_naming(naming); }
+        }
     }
 
     /// Active generated CSS class naming style.
     #[inline]
     pub fn css_class_naming(&self) -> CssClassNaming {
-        self.stylesheet.class_naming()
+        #[cfg(not(target_arch = "wasm32"))] { self.stylesheet.class_naming() }
+        #[cfg(target_arch = "wasm32")] { self.stylesheet.as_deref().map_or(self.class_naming, |s| s.class_naming()) }
     }
 
     /// Registers a [`WebTableSystem`] plugin onto this backend's [`WebTableRegistry`].
@@ -555,6 +560,7 @@ impl WebBackend {
     #[inline]
     pub fn renderer_mut(&mut self) -> &mut WebStoreRenderer { &mut self.renderer }
     /// Returns a shared reference to the deduplicated [`StyleSheetCache`].
+    #[cfg(not(target_arch = "wasm32"))]
     #[inline]
     pub fn stylesheet(&self) -> &StyleSheetCache { &self.stylesheet }
     /// Returns the active surface [`Viewport`].
@@ -582,14 +588,17 @@ impl WebBackend {
     pub fn full_style_rebuilds(&self) -> u64 { self.renderer.full_style_rebuilds }
 
     pub(crate) fn warm_stylesheet(&mut self, store: &NodeStore, changes: &ChangeSet) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let sheet = Some(&mut self.stylesheet);
+        #[cfg(target_arch = "wasm32")]
+        let sheet = crate::wasm::hooks::ensure_stylesheet(&mut self.stylesheet, self.id_scope.as_deref(), self.class_naming, self.naming_explicit);
+        let Some(sheet) = sheet else { return };
         for &id in &changes.created {
-            if store.is_live(id) {
-                let _ = self.stylesheet.resolve_node(store, id, self.renderer.registry());
-            }
+            if store.is_live(id) { let _ = sheet.resolve_node(store, id, self.renderer.registry()); }
         }
         for (&id, &fx) in changes.touched.iter().zip(changes.effects.iter()) {
             if store.is_live(id) && (fx & !(nativeview_abi::table::effect::COMPOSITE | nativeview_abi::table::effect::SEMANTICS)) != 0 {
-                let _ = self.stylesheet.resolve_node(store, id, self.renderer.registry());
+                let _ = sheet.resolve_node(store, id, self.renderer.registry());
             }
         }
     }

@@ -410,3 +410,109 @@ pub(crate) fn ensure_layout_observer(
     }
     Some(&mut **slot.get_or_insert_with(|| Box::new(LayoutObserver::default())))
 }
+
+/// Lazy hook slot for the runtime CSS-in-Rust stylesheet compiler ([`crate::StyleSheetCache`]).
+///
+/// Apps that only emit static pre-extracted CSS classes (`class_tokens`) + inline styles never
+/// mark [`nativeview_tables::usage::runtime_css_used`], allowing LTO to dead-strip
+/// `StyleSheetCache`, `resolve_store_node_style_scoped_with_active`,
+/// `write_store_node_css_scoped_opts`, `emit_row_patch_decls`, and `document_host::cascade`.
+pub(crate) trait StyleSheetHook {
+    fn set_id_scope(&mut self, scope: Option<String>);
+    fn set_class_naming(&mut self, naming: crate::CssClassNaming);
+    fn class_naming(&self) -> crate::CssClassNaming;
+    fn clear(&mut self);
+    fn rule_count(&self) -> usize;
+    fn seed_ssr_hashes_csv(&mut self, hashes_csv: &str);
+    fn resolve_node(
+        &mut self,
+        store: &NodeStore,
+        id: NodeId,
+        systems: &crate::WebTableRegistry,
+    ) -> std::rc::Rc<crate::stylesheet::AppliedStyle>;
+    fn resolve_node_with_active(
+        &mut self,
+        store: &NodeStore,
+        id: NodeId,
+        systems: &crate::WebTableRegistry,
+        active: u128,
+    ) -> std::rc::Rc<crate::stylesheet::AppliedStyle>;
+    fn has_pending_rules(&self) -> bool;
+    fn sync_token_palettes(&mut self, store: &NodeStore);
+    fn flush_to_dom(&mut self, doc: &web_sys::Document);
+    fn release_palette_sheet(&mut self);
+}
+
+impl StyleSheetHook for crate::StyleSheetCache {
+    fn set_id_scope(&mut self, scope: Option<String>) {
+        crate::StyleSheetCache::set_id_scope(self, scope);
+    }
+    fn set_class_naming(&mut self, naming: crate::CssClassNaming) {
+        crate::StyleSheetCache::set_class_naming(self, naming);
+    }
+    fn class_naming(&self) -> crate::CssClassNaming {
+        crate::StyleSheetCache::class_naming(self)
+    }
+    fn clear(&mut self) {
+        crate::StyleSheetCache::clear(self);
+    }
+    fn rule_count(&self) -> usize {
+        crate::StyleSheetCache::rule_count(self)
+    }
+    fn seed_ssr_hashes_csv(&mut self, hashes_csv: &str) {
+        crate::StyleSheetCache::seed_ssr_hashes(self, hashes_csv.split(','));
+    }
+    fn resolve_node(
+        &mut self,
+        store: &NodeStore,
+        id: NodeId,
+        systems: &crate::WebTableRegistry,
+    ) -> std::rc::Rc<crate::stylesheet::AppliedStyle> {
+        crate::StyleSheetCache::resolve_node(self, store, id, systems)
+    }
+    fn resolve_node_with_active(
+        &mut self,
+        store: &NodeStore,
+        id: NodeId,
+        systems: &crate::WebTableRegistry,
+        active: u128,
+    ) -> std::rc::Rc<crate::stylesheet::AppliedStyle> {
+        crate::StyleSheetCache::resolve_node_with_active(self, store, id, systems, active)
+    }
+    fn has_pending_rules(&self) -> bool {
+        crate::StyleSheetCache::has_pending_rules(self)
+    }
+    fn sync_token_palettes(&mut self, store: &NodeStore) {
+        if nativeview_tables::usage::token_palette_used() {
+            crate::StyleSheetCache::sync_token_palettes(self, store);
+        }
+    }
+    fn flush_to_dom(&mut self, doc: &web_sys::Document) {
+        crate::StyleSheetCache::flush_to_dom(self, doc);
+    }
+    fn release_palette_sheet(&mut self) {
+        crate::StyleSheetCache::release_palette_sheet(self);
+    }
+}
+
+#[inline(always)]
+pub(crate) fn ensure_stylesheet<'a>(
+    slot: &'a mut Option<Box<dyn StyleSheetHook>>,
+    id_scope: Option<&str>,
+    class_naming: crate::CssClassNaming,
+    naming_explicit: bool,
+) -> Option<&'a mut dyn StyleSheetHook> {
+    if !nativeview_tables::usage::runtime_css_used() {
+        return None;
+    }
+    Some(&mut **slot.get_or_insert_with(|| {
+        let mut sheet = crate::StyleSheetCache::new();
+        if let Some(scope) = id_scope {
+            sheet.set_id_scope(Some(scope.to_owned()));
+        }
+        if naming_explicit {
+            sheet.set_class_naming(class_naming);
+        }
+        Box::new(sheet)
+    }))
+}

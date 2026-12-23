@@ -102,7 +102,9 @@ impl WebBackend {
         self.renderer.dom_shadow.clear();
         self.renderer.registry().reset();
         self.own_text.clear();
-        self.stylesheet.release_palette_sheet();
+        if let Some(sheet) = self.stylesheet.as_deref_mut() {
+            sheet.release_palette_sheet();
+        }
         crate::wasm::transition_suppress::clear_now(self.mount_root.as_ref(), &self.transition_suppress_epoch);
         if let Some(doc) = &self.doc && let Some(cs) = self.document_color_scheme.as_deref_mut() {
             cs.release(doc);
@@ -174,7 +176,8 @@ impl WebBackend {
         }
         // Nothing the store owns changed, so no element, attribute, text or focus anchor needs a
         // write: only overlay fallback geometry dirtied between commits (resize, scroll) moves.
-        if changes.is_empty() && !self.stylesheet.has_pending_rules() {
+        let has_pending_css = self.stylesheet.as_deref().is_some_and(|s| s.has_pending_rules());
+        if changes.is_empty() && !has_pending_css {
             if let Some(anchors) = self.anchor_fallback.as_deref_mut() {
                 anchors.reposition_if_dirty();
             }
@@ -196,7 +199,7 @@ impl WebBackend {
         let deferred_focus_recovery = self.pre_commit_focus_recovery(&doc, &mount_root, store);
         if let Some(ms) = crate::wasm::hooks::ensure_maintain_scroll(&mut self.maintain_scroll) {
             ms.sync_nodes(store, changes);
-            ms.capture_anchors(store, changes, self.stylesheet.has_pending_rules(), &self.live_elements);
+            ms.capture_anchors(store, changes, has_pending_css, &self.live_elements);
         }
 
         // 0b. Frame hooks observe the previous frame's DOM (e.g. FLIP "first" measurements).
@@ -447,10 +450,19 @@ impl WebBackend {
         //    `showModal()`/`showPopover()`, and `scrollLeft`/`scrollTop` writes so newly mounted
         //    classes (dimensions, overflow, anchor-name) are active before any layout read.
         let suppress_gen = changes.suppress_transitions.then(|| crate::wasm::transition_suppress::begin(&mount_root, &self.transition_suppress_epoch));
-        if changes.tokens_changed || !changes.created.is_empty() {
-            self.stylesheet.sync_token_palettes(store);
+        if let Some(sheet) = crate::wasm::hooks::ensure_stylesheet(
+            &mut self.stylesheet,
+            self.id_scope.as_deref(),
+            self.class_naming,
+            self.naming_explicit,
+        ) {
+            if nativeview_tables::usage::token_palette_used()
+                && (changes.tokens_changed || !changes.created.is_empty())
+            {
+                sheet.sync_token_palettes(store);
+            }
+            sheet.flush_to_dom(&doc);
         }
-        self.stylesheet.flush_to_dom(&doc);
 
         // 6b. Reconcile lazy per-node `ResizeObserver` after children attach and CSS rules flush.
         if nativeview_tables::usage::layout_events_used() {
@@ -493,8 +505,10 @@ impl WebBackend {
                 }
             }
         }
-        if self.stylesheet.has_pending_rules() {
-            self.stylesheet.flush_to_dom(&doc);
+        if let Some(sheet) = self.stylesheet.as_deref_mut()
+            && sheet.has_pending_rules()
+        {
+            sheet.flush_to_dom(&doc);
         }
 
         // 7b. Restore `maintainVisibleContentPosition` scroll anchors AFTER styles flush and

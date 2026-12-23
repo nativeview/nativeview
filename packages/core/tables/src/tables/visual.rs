@@ -301,12 +301,15 @@ pub struct Visual {
     pub corners_logical: bool,
     /// Optional per-side borders and decoupled layout-neutral focus ring (`nv.res.box_borders`).
     #[effect(layout, paint)]
+    #[witness(crate::usage::BOX_BORDERS)]
     pub box_borders: Res<BoxBorders>,
     /// Optional drop/inset shadow stack (`box-shadow`).
     #[effect(paint)]
+    #[witness(crate::usage::BOX_SHADOWS)]
     pub box_shadows: Res<BoxShadows>,
     /// Gradient fills (solid fills use `background`).
     #[effect(paint)]
+    #[witness(crate::usage::BACKGROUND_FILL)]
     pub background_fill: Res<BackgroundFillRes>,
     /// Optional CSS `clip-path` shape (`nv.res.box_shape`): clips paint and hit-testing of the
     /// node and its subtree to a [`crate::BoxShape`].
@@ -330,14 +333,17 @@ pub struct Visual {
     /// Filter functions applied to the node and its subtree (`filter`, `nv.res.filter_list`); a
     /// present list creates a stacking context.
     #[effect(paint)]
+    #[witness(crate::usage::FILTER)]
     pub filter: Res<FilterListRes>,
     /// Filter functions applied to what is painted behind the node, inside its border shape
     /// (`backdrop-filter`, `nv.res.filter_list`); a present list creates a stacking context.
     #[effect(paint)]
+    #[witness(crate::usage::FILTER)]
     pub backdrop_filter: Res<FilterListRes>,
     /// Optional CSS `mask-image` / `mask-mode` (`nv.res.mask_image`); a present mask creates a
     /// stacking context.
     #[effect(paint)]
+    #[witness(crate::usage::MASK_IMAGE)]
     pub mask_image: Res<MaskImageRes>,
 }
 

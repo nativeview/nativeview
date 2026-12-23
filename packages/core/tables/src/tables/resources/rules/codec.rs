@@ -33,7 +33,11 @@ impl StyleRules {
     /// Wraps a sequence of [`StyleRule`]s in a [`StyleRules`] resource.
     #[inline]
     pub fn new(rules: impl Into<Arc<[StyleRule]>>) -> Self {
-        Self(rules.into())
+        let rules = rules.into();
+        if !rules.is_empty() {
+            crate::usage::STYLE_RULES.mark();
+        }
+        Self(rules)
     }
 }
 

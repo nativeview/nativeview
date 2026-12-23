@@ -184,12 +184,31 @@ impl WebBackend {
         defer_anchor_tabindex: bool,
     ) -> bool {
         let active = self.renderer.registry().active_mask(store, id);
-        let resolved = self.stylesheet.resolve_node_with_active(store, id, self.renderer.registry(), active);
         let mut inline = String::new();
-        inline.push_str(&resolved.inline_fallback);
+        let (classes_owned, compositor_in_stylesheet);
+        let resolved_rc;
+        let classes_ref: &str;
+        if let Some(sheet) = crate::wasm::hooks::ensure_stylesheet(
+            &mut self.stylesheet,
+            self.id_scope.as_deref(),
+            self.class_naming,
+            self.naming_explicit,
+        ) {
+            resolved_rc = Some(sheet.resolve_node_with_active(store, id, self.renderer.registry(), active));
+            let resolved = resolved_rc.as_deref().unwrap();
+            inline.push_str(&resolved.inline_fallback);
+            classes_ref = &resolved.classes;
+            compositor_in_stylesheet = resolved.compositor_in_stylesheet;
+        } else {
+            let mut cls = String::from(if id == NodeId::ROOT { "nv nv-r" } else { "nv" });
+            self.renderer.registry().append_class_tokens(store, id, active, &mut cls);
+            classes_owned = cls;
+            classes_ref = &classes_owned;
+            compositor_in_stylesheet = false;
+        }
         // The `class` attribute, never `className`: SVG-namespace elements (`nv.svg`) expose
         // `className` as a read-only `SVGAnimatedString`, so assigning it throws.
-        let write = self.renderer.dom_shadow.class(id, &resolved.classes);
+        let write = self.renderer.dom_shadow.class(id, classes_ref);
         // A custom element's own code adds class tokens of its own (`hydrated`, state classes):
         // there the core adds and removes only its own tokens.
         if write != AttrWrite::Keep {
@@ -203,17 +222,17 @@ impl WebBackend {
                 None
             };
             if let Some(prev) = previous {
-                apply_class_diff(el, prev, &resolved.classes);
+                apply_class_diff(el, prev, classes_ref);
             } else if write == AttrWrite::Set {
-                let _ = el.set_attribute("class", &resolved.classes);
+                let _ = el.set_attribute("class", classes_ref);
             } else {
                 let _ = el.remove_attribute("class");
             }
             if custom || previous.is_some() {
-                self.renderer.dom_shadow.set_class_text(id, resolved.classes.clone());
+                self.renderer.dom_shadow.set_class_text(id, classes_ref.to_owned());
             }
         }
-        if !resolved.compositor_in_stylesheet {
+        if !compositor_in_stylesheet && nativeview_tables::usage::runtime_css_used() {
             write_compositor_css(store, id, &mut inline);
         }
         if let Some(vt_name) = self.view_transitions.as_deref().and_then(|v| v.name_of(id)) {

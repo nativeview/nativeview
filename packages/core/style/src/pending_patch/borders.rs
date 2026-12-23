@@ -15,12 +15,14 @@ use super::PendingStylePatch;
 impl PendingStylePatch {
     #[inline]
     pub(crate) fn box_borders_mut(&mut self) -> &mut BoxBorders {
+        nativeview_tables::usage::BOX_BORDERS.mark();
         self.box_borders.get_or_insert(BoxBorders::EMPTY)
     }
 
     /// Stages a complete [`BoxBorders`] override on this patch.
     #[inline]
     pub fn box_borders(mut self, borders: BoxBorders) -> Self {
+        nativeview_tables::usage::BOX_BORDERS.mark();
         self.box_borders = Some(borders);
         self
     }

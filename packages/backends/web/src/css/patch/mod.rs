@@ -124,19 +124,23 @@ fn emit_row_patch_decls(
     out: &mut String,
 ) {
     if t.has_l {
-        let calc_tables = store.map_or(crate::css::CalcTables::EMPTY, |s| {
-            let primary = t
-                .calc_exprs_id
-                .filter(|id| !id.is_none())
-                .and_then(|id| s.resource::<nativeview_tables::tables::CalcTable>(id));
-            let fallback = node
-                .node_id
-                .and_then(|nid| s.try_row::<Layout>(nid))
-                .map(|l| l.calc_exprs())
-                .filter(|rid| !rid.is_none())
-                .and_then(|rid| s.resource::<nativeview_tables::tables::CalcTable>(rid));
-            crate::css::CalcTables { primary, fallback }
-        });
+        let calc_tables = if nativeview_tables::usage::calc_exprs_used() {
+            store.map_or(crate::css::CalcTables::EMPTY, |s| {
+                let primary = t
+                    .calc_exprs_id
+                    .filter(|id| !id.is_none())
+                    .and_then(|id| s.resource::<nativeview_tables::tables::CalcTable>(id));
+                let fallback = node
+                    .node_id
+                    .and_then(|nid| s.try_row::<Layout>(nid))
+                    .map(|l| l.calc_exprs())
+                    .filter(|rid| !rid.is_none())
+                    .and_then(|rid| s.resource::<nativeview_tables::tables::CalcTable>(rid));
+                crate::css::CalcTables { primary, fallback }
+            })
+        } else {
+            crate::css::CalcTables::EMPTY
+        };
         layout::emit_layout_decls(t.lw, t.lm, node.composed_hpad, calc_tables, out);
     }
     // The shape in effect while the patch applies: the patched one, else the base's.
@@ -167,7 +171,8 @@ fn emit_row_patch_decls(
         emit_visual_decls(t.vw, t.vm, t.bg_sem, t.outline_sem, shape_owns_radius, out);
     }
 
-    if let (Some(store), Some(bg_id)) = (store, t.bg_fill_id)
+    if nativeview_tables::usage::background_fill_used()
+        && let (Some(store), Some(bg_id)) = (store, t.bg_fill_id)
         && !bg_id.is_none()
         && let Some(fill) = store.resource::<BackgroundFillRes>(bg_id)
     {
@@ -206,84 +211,92 @@ fn emit_row_patch_decls(
         );
     }
 
-    if let (Some(store), Some(cid)) = (store, t.cols_id)
-        && !cid.is_none()
-        && let Some(tracks) = store.resource::<GridTracks>(cid)
-        && !tracks.is_empty()
-    {
-        out.push_str("grid-template-columns:");
-        tracks.write_css(out);
-        out.push(';');
-    }
-    if let (Some(store), Some(rid)) = (store, t.rows_id)
-        && !rid.is_none()
-        && let Some(tracks) = store.resource::<GridTracks>(rid)
-        && !tracks.is_empty()
-    {
-        out.push_str("grid-template-rows:");
-        tracks.write_css(out);
-        out.push(';');
-    }
-    if let (Some(store), Some(acid)) = (store, t.auto_cols_id)
-        && !acid.is_none()
-        && let Some(tracks) = store.resource::<GridTracks>(acid)
-        && !tracks.is_subgrid()
-        && !tracks.is_empty()
-    {
-        out.push_str("grid-auto-columns:");
-        tracks.write_css(out);
-        out.push(';');
-    }
-    if let (Some(store), Some(arid)) = (store, t.auto_rows_id)
-        && !arid.is_none()
-        && let Some(tracks) = store.resource::<GridTracks>(arid)
-        && !tracks.is_subgrid()
-        && !tracks.is_empty()
-    {
-        out.push_str("grid-auto-rows:");
-        tracks.write_css(out);
-        out.push(';');
-    }
-    if let Some(flow) = t.auto_flow {
-        out.push_str("grid-auto-flow:");
-        out.push_str(flow.keyword());
-        out.push(';');
-    }
-
-    if t.has_gi {
-        if prop_written(t.gim, GridItem::COLUMN_START) || prop_written(t.gim, GridItem::COLUMN_END) {
-            let s = GridItem::COLUMN_START.get(t.giw);
-            let e = GridItem::COLUMN_END.get(t.giw);
-            out.push_str("grid-column:");
-            write_grid_line_css(s, out);
-            if e != GridLine::Auto {
-                out.push('/');
-                write_grid_line_css(e, out);
-            }
+    if nativeview_tables::usage::grid_used() {
+        if let (Some(store), Some(cid)) = (store, t.cols_id)
+            && !cid.is_none()
+            && let Some(tracks) = store.resource::<GridTracks>(cid)
+            && !tracks.is_empty()
+        {
+            out.push_str("grid-template-columns:");
+            tracks.write_css(out);
             out.push(';');
         }
-        if prop_written(t.gim, GridItem::ROW_START) || prop_written(t.gim, GridItem::ROW_END) {
-            let s = GridItem::ROW_START.get(t.giw);
-            let e = GridItem::ROW_END.get(t.giw);
-            out.push_str("grid-row:");
-            write_grid_line_css(s, out);
-            if e != GridLine::Auto {
-                out.push('/');
-                write_grid_line_css(e, out);
-            }
+        if let (Some(store), Some(rid)) = (store, t.rows_id)
+            && !rid.is_none()
+            && let Some(tracks) = store.resource::<GridTracks>(rid)
+            && !tracks.is_empty()
+        {
+            out.push_str("grid-template-rows:");
+            tracks.write_css(out);
             out.push(';');
+        }
+        if let (Some(store), Some(acid)) = (store, t.auto_cols_id)
+            && !acid.is_none()
+            && let Some(tracks) = store.resource::<GridTracks>(acid)
+            && !tracks.is_subgrid()
+            && !tracks.is_empty()
+        {
+            out.push_str("grid-auto-columns:");
+            tracks.write_css(out);
+            out.push(';');
+        }
+        if let (Some(store), Some(arid)) = (store, t.auto_rows_id)
+            && !arid.is_none()
+            && let Some(tracks) = store.resource::<GridTracks>(arid)
+            && !tracks.is_subgrid()
+            && !tracks.is_empty()
+        {
+            out.push_str("grid-auto-rows:");
+            tracks.write_css(out);
+            out.push(';');
+        }
+        if let Some(flow) = t.auto_flow {
+            out.push_str("grid-auto-flow:");
+            out.push_str(flow.keyword());
+            out.push(';');
+        }
+
+        if t.has_gi {
+            if prop_written(t.gim, GridItem::COLUMN_START) || prop_written(t.gim, GridItem::COLUMN_END) {
+                let s = GridItem::COLUMN_START.get(t.giw);
+                let e = GridItem::COLUMN_END.get(t.giw);
+                out.push_str("grid-column:");
+                write_grid_line_css(s, out);
+                if e != GridLine::Auto {
+                    out.push('/');
+                    write_grid_line_css(e, out);
+                }
+                out.push(';');
+            }
+            if prop_written(t.gim, GridItem::ROW_START) || prop_written(t.gim, GridItem::ROW_END) {
+                let s = GridItem::ROW_START.get(t.giw);
+                let e = GridItem::ROW_END.get(t.giw);
+                out.push_str("grid-row:");
+                write_grid_line_css(s, out);
+                if e != GridLine::Auto {
+                    out.push('/');
+                    write_grid_line_css(e, out);
+                }
+                out.push(';');
+            }
         }
     }
 
-    if t.has_tf {
+    if t.has_tf && nativeview_tables::usage::transform_used() {
         let tf = Transform2D::from_words(t.tfw);
         crate::css::write_transform_patch_decls(&tf, t.tfm, out);
     }
 
-    let patch_bb = store
-        .zip(t.box_borders_id)
-        .and_then(|(s, rid)| load_box_borders(s, rid));
-    if let Some(ref bb) = patch_bb {
+    let patch_bb = if nativeview_tables::usage::box_borders_used() {
+        store
+            .zip(t.box_borders_id)
+            .and_then(|(s, rid)| load_box_borders(s, rid))
+    } else {
+        None
+    };
+    if nativeview_tables::usage::box_borders_used()
+        && let Some(ref bb) = patch_bb
+    {
         let base_style = if prop_written(t.vm, Visual::BORDER_STYLE) {
             Visual::BORDER_STYLE.get(t.vw)
         } else {
@@ -299,38 +312,44 @@ fn emit_row_patch_decls(
             out,
         );
     }
-    let patch_has_ring = patch_bb.as_ref().is_some_and(|b| b.has_ring());
-    if t.box_shadows_id.is_some() || patch_has_ring {
-        let base_vis = store.zip(node.node_id).and_then(|(s, nid)| s.try_row::<Visual>(nid));
-        let eff_bb = if patch_has_ring {
-            let mut merged = store
-                .zip(base_vis)
-                .and_then(|(s, v)| load_box_borders(s, v.box_borders()))
-                .unwrap_or_default();
-            if let Some(pb) = patch_bb {
-                merged.merge_from(&pb, false);
-            }
-            Some(merged)
-        } else {
-            store
-                .zip(base_vis)
-                .and_then(|(s, v)| load_box_borders(s, v.box_borders()))
-        };
-        let eff_shadows = t
-            .box_shadows_id
-            .or_else(|| base_vis.map(|v| v.box_shadows()).filter(|r| !r.is_none()));
-        write_combined_box_shadow_css(eff_bb.as_ref(), eff_shadows, store, true, out);
+    if nativeview_tables::usage::box_borders_used() || nativeview_tables::usage::box_shadows_used() {
+        let patch_has_ring = patch_bb.as_ref().is_some_and(|b| b.has_ring());
+        if t.box_shadows_id.is_some() || patch_has_ring {
+            let base_vis = store.zip(node.node_id).and_then(|(s, nid)| s.try_row::<Visual>(nid));
+            let eff_bb = if patch_has_ring {
+                let mut merged = store
+                    .zip(base_vis)
+                    .and_then(|(s, v)| load_box_borders(s, v.box_borders()))
+                    .unwrap_or_default();
+                if let Some(pb) = patch_bb {
+                    merged.merge_from(&pb, false);
+                }
+                Some(merged)
+            } else {
+                store
+                    .zip(base_vis)
+                    .and_then(|(s, v)| load_box_borders(s, v.box_borders()))
+            };
+            let eff_shadows = t
+                .box_shadows_id
+                .or_else(|| base_vis.map(|v| v.box_shadows()).filter(|r| !r.is_none()));
+            write_combined_box_shadow_css(eff_bb.as_ref(), eff_shadows, store, true, out);
+        }
     }
 
     if let Some(store) = store {
-        use crate::css::filter::{write_filter_res_decl, FilterProperty};
-        if let Some(id) = t.filter_id {
-            write_filter_res_decl(store, FilterProperty::Filter, id, true, out);
+        if nativeview_tables::usage::filter_used() {
+            use crate::css::filter::{write_filter_res_decl, FilterProperty};
+            if let Some(id) = t.filter_id {
+                write_filter_res_decl(store, FilterProperty::Filter, id, true, out);
+            }
+            if let Some(id) = t.backdrop_filter_id {
+                write_filter_res_decl(store, FilterProperty::Backdrop, id, true, out);
+            }
         }
-        if let Some(id) = t.backdrop_filter_id {
-            write_filter_res_decl(store, FilterProperty::Backdrop, id, true, out);
-        }
-        if let Some(id) = t.mask_image_id {
+        if nativeview_tables::usage::mask_image_used()
+            && let Some(id) = t.mask_image_id
+        {
             crate::css::values::write_mask_res_decls(store, id, true, out);
         }
     }
@@ -431,7 +450,8 @@ pub(crate) fn write_patch_decls_opts(
     scw[..scn].copy_from_slice(Scroll::DESC.defaults);
     let has_sc = patch.apply_table_with_mask::<Scroll>(&mut scw[..scn], &mut scm[..scn]);
 
-    let has_palette = store.is_some_and(|s| s.tokens().has_any_palette());
+    let has_palette = nativeview_tables::usage::token_palette_used()
+        && store.is_some_and(|s| s.tokens().has_any_palette());
     emit_row_patch_decls(
         PatchedTables {
             lw: &lw[..ln],

@@ -15,16 +15,20 @@ use super::resources::{NodeSelectors, StyleRules};
 pub struct Responsive {
     /// `MediaQuery` bytes 0..4 (`min_width_px | max_width_px << 16`); `0` = unconstrained.
     #[effect(layout, paint)]
+    #[witness(crate::usage::SHOW_ON)]
     pub show_on_widths: u32,
     /// `MediaQuery` bytes 4..8 (`flags | color_scheme << 8 | pointer << 16 | extra_flags << 24`).
     #[effect(layout, paint)]
+    #[witness(crate::usage::SHOW_ON)]
     pub show_on_env: u32,
     /// Unified conditional style rules (`@media`, `@container`, pseudo-states, `group`, `peer`,
     /// `data-*`, `:has()`, and structural predicates).
     #[effect(layout, paint, composite)]
+    #[witness(crate::usage::STYLE_RULES)]
     pub style_rules: Res<StyleRules>,
     /// Sparse per-node selector metadata (`group/<name>`, `peer/<name>`, custom `data-*` attrs).
     #[effect(layout, paint)]
+    #[witness(crate::usage::SELECTOR_META)]
     pub selector_meta: Res<NodeSelectors>,
     /// CSS `container-name` (`<custom-ident>` validated by `is_valid_container_name`; empty = unnamed).
     #[effect(layout, paint)]

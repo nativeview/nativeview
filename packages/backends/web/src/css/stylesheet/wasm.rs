@@ -37,7 +37,9 @@ impl StyleSheetCache {
             &blocks,
             [&structural, &media, s0, s1, s2, s3, s4, s5, s6, s7, s8],
         );
-        if let Some(css) = self.pending_palette.take() {
+        if nativeview_tables::usage::token_palette_used()
+            && let Some(css) = self.pending_palette.take()
+        {
             if self.palette_sheet.is_none() {
                 self.palette_sheet = crate::document_host::PaletteSheet::mount(doc);
             }

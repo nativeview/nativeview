@@ -314,6 +314,7 @@ impl TypedStyle {
             }
             return self;
         };
+        nativeview_tables::usage::BOX_SHADOWS.mark();
         self.extra_mut().box_shadows =
             Some(core::iter::once(first).chain(iter).collect::<Arc<[BoxShadow]>>());
         self
@@ -321,6 +322,7 @@ impl TypedStyle {
 
     /// Sets the node's shadows from a pre-shared `Arc<[BoxShadow]>` with zero heap allocations.
     pub fn box_shadows_arc(mut self, shadows: Arc<[BoxShadow]>) -> Self {
+        nativeview_tables::usage::BOX_SHADOWS.mark();
         self.extra_mut().box_shadows = Some(shadows);
         self
     }
@@ -561,6 +563,7 @@ impl TypedStyle {
 
     /// Shows this node only while `query` matches.
     pub fn show_on(mut self, query: MediaQuery) -> Self {
+        nativeview_tables::usage::SHOW_ON.mark();
         self.extra_mut().show_on = Some(query);
         self
     }

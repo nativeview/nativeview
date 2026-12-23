@@ -413,12 +413,16 @@ pub(super) fn write_patch_typography_css(
     if nativeview_store::prop_written(tm, Typography::USER_SELECT) {
         write_user_select_css(Typography::USER_SELECT.get(tw), out);
     }
-    crate::css::list::write_patch_list_css(tw, tm, list_marker_id, node_id, store, out);
-    if let Some(id) = fv_id {
-        write_font_settings_css::<Axes>("font-variation-settings", id, store, out);
+    if nativeview_tables::usage::list_style_used() {
+        crate::css::list::write_patch_list_css(tw, tm, list_marker_id, node_id, store, out);
     }
-    if let Some(id) = ff_id {
-        write_font_settings_css::<Features>("font-feature-settings", id, store, out);
+    if nativeview_tables::usage::font_settings_used() {
+        if let Some(id) = fv_id {
+            write_font_settings_css::<Axes>("font-variation-settings", id, store, out);
+        }
+        if let Some(id) = ff_id {
+            write_font_settings_css::<Features>("font-feature-settings", id, store, out);
+        }
     }
     if nativeview_store::prop_written(tm, Typography::VERTICAL_ALIGN) {
         let size_explicit = nativeview_store::prop_written(tm, Typography::FONT_SIZE);

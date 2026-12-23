@@ -91,12 +91,14 @@ impl TypedStyle {
 
     /// Sets the marker counter style of list items (`list-style-type`).
     pub fn list_style_type(mut self, kind: ListStyleType) -> Self {
+        nativeview_tables::usage::LIST_STYLE.mark();
         self.text_ext_mut().list_kind = Some(kind);
         self
     }
 
     /// Sets where list item markers sit (`list-style-position`).
     pub fn list_style_position(mut self, position: ListStylePosition) -> Self {
+        nativeview_tables::usage::LIST_STYLE.mark();
         self.text_ext_mut().list_position = Some(position);
         self
     }
@@ -105,12 +107,14 @@ impl TypedStyle {
     /// item's counter in the list style type (`decimal` for `none`), the rest is literal. An empty
     /// template restores the default marker.
     pub fn list_marker(mut self, template: impl Into<Cow<'static, str>>) -> Self {
+        nativeview_tables::usage::LIST_STYLE.mark();
         self.text_ext_mut().marker = Some(template.into());
         self
     }
 
     /// Sets the marker color (`::marker { color }`).
     pub fn marker_color(mut self, color: ColorRgba) -> Self {
+        nativeview_tables::usage::LIST_STYLE.mark();
         self.text_ext_mut().marker_color = Some(color);
         self
     }
@@ -215,26 +219,27 @@ impl TypedStyle {
             let mut sink = TxTableSink::<Typography>::new(tx.edit_row_writer::<Typography>(node));
             scalars::lower_text_ext_scalars(e, p, &mut sink);
         }
-        macro_rules! apply_text_res {
-            ($f:ident, $set:ident, $set_with:ident, $clear:ident) => {
-                if let Some(v) = e.$f.as_deref().filter(|_| p.is_none_or(|p| p.$f != e.$f)) {
-                    if v.is_empty() {
-                        let _ = tx.edit::<Typography>(node).$set(None);
-                    } else {
-                        let _ = tx.edit::<Typography>(node).$set_with(|out| TextRes::write_str(out, v));
-                    }
-                }
-            };
+        if nativeview_tables::usage::list_style_used()
+            && let Some(v) = e.marker.as_deref().filter(|_| p.is_none_or(|p| p.marker != e.marker))
+        {
+            if v.is_empty() {
+                tx.set_resource(node, Typography::LIST_MARKER, None);
+            } else {
+                tx.set_resource_with(node, Typography::LIST_MARKER, |out| TextRes::write_str(out, v));
+            }
         }
-        text_ext_text_resources!(apply_text_res);
-        macro_rules! apply_res {
-            ($f:ident, $set:ident, $clear:ident) => {
-                if let Some(v) = e.$f.as_ref().filter(|_| p.is_none_or(|p| p.$f != e.$f)) {
-                    let _ = tx.edit::<Typography>(node).$set((!v.is_empty()).then_some(v));
-                }
-            };
+        if let Some(v) = e.text_overflow_token.as_deref().filter(|_| p.is_none_or(|p| p.text_overflow_token != e.text_overflow_token)) {
+            if v.is_empty() {
+                tx.set_resource(node, Typography::TEXT_OVERFLOW_TOKEN, None);
+            } else {
+                tx.set_resource_with(node, Typography::TEXT_OVERFLOW_TOKEN, |out| TextRes::write_str(out, v));
+            }
         }
-        text_ext_resources!(apply_res);
+        if nativeview_tables::usage::font_settings_used()
+            && let Some(v) = e.font_features.as_ref().filter(|_| p.is_none_or(|p| p.font_features != e.font_features))
+        {
+            tx.set_resource(node, Typography::FONT_FEATURES, (!v.is_empty()).then_some(v));
+        }
     }
 
     /// Clears the fields `self` set that `next` no longer sets.

@@ -220,19 +220,26 @@ pub(super) fn write_visual_and_typography_css(
     write_plugin_decls: impl FnOnce(&mut String),
     out: &mut String,
 ) {
-    let sem = store
-        .tokens()
-        .has_any_palette()
-        .then(|| store.semantic_color_bindings(id))
-        .flatten();
+    let sem = if nativeview_tables::usage::token_palette_used() {
+        store
+            .tokens()
+            .has_any_palette()
+            .then(|| store.semantic_color_bindings(id))
+            .flatten()
+    } else {
+        None
+    };
     if let Some(v) = store.try_row::<Visual>(id) {
-        if !v.background_fill().is_none()
+        if nativeview_tables::usage::background_fill_used()
+            && !v.background_fill().is_none()
             && let Some(fill) = store.resource::<BackgroundFillRes>(v.background_fill())
         {
             out.push_str("background:");
             fill.write_css(out);
             out.push(';');
-        } else if let Some(bg_slot) = sem.map(|b| b.background).filter(|s| s.is_some()) {
+        } else if nativeview_tables::usage::token_palette_used()
+            && let Some(bg_slot) = sem.map(|b| b.background).filter(|s| s.is_some())
+        {
             out.push_str("background:");
             write_semantic_color_var(bg_slot, out);
             out.push(';');
@@ -267,10 +274,16 @@ pub(super) fn write_visual_and_typography_css(
             out.push_str(border_style_keyword(b_style));
             out.push(';');
         }
-        let bb = load_box_borders(store, v.box_borders());
+        let bb = if nativeview_tables::usage::box_borders_used() {
+            load_box_borders(store, v.box_borders())
+        } else {
+            None
+        };
         let border_shorthand_emitted =
             v.border_width() > 0.0 && b_style != BorderStyle::None && tier != BoxShapeWebTier::CustomHybrid;
-        if let Some(ref borders) = bb {
+        if nativeview_tables::usage::box_borders_used()
+            && let Some(ref borders) = bb
+        {
             if borders.has_sides()
                 && !border_shorthand_emitted
                 && (sem.is_some_and(|b| b.border_color.is_some())
@@ -377,14 +390,16 @@ pub(super) fn write_visual_and_typography_css(
         {
             write_clip_path_decl(shape, out);
         }
-        write_combined_box_shadow_css(
-            bb.as_ref(),
-            (!v.box_shadows().is_none()).then_some(v.box_shadows()),
-            Some(store),
-            false,
-            out,
-        );
-        {
+        if nativeview_tables::usage::box_borders_used() || nativeview_tables::usage::box_shadows_used() {
+            write_combined_box_shadow_css(
+                bb.as_ref(),
+                (!v.box_shadows().is_none()).then_some(v.box_shadows()),
+                Some(store),
+                false,
+                out,
+            );
+        }
+        if nativeview_tables::usage::filter_used() {
             use crate::css::filter::{write_filter_res_decl, FilterProperty};
             if !v.filter().is_none() {
                 write_filter_res_decl(store, FilterProperty::Filter, v.filter(), false, out);
@@ -393,7 +408,7 @@ pub(super) fn write_visual_and_typography_css(
                 write_filter_res_decl(store, FilterProperty::Backdrop, v.backdrop_filter(), false, out);
             }
         }
-        if !v.mask_image().is_none() {
+        if nativeview_tables::usage::mask_image_used() && !v.mask_image().is_none() {
             crate::css::values::write_mask_res_decls(store, v.mask_image(), false, out);
         }
         if include_compositor {
@@ -547,12 +562,16 @@ pub(super) fn write_visual_and_typography_css(
         if t.is_user_select_explicit() {
             write_user_select_css(t.user_select(), out);
         }
-        crate::css::list::write_list_style_css(store, id, &t, out);
-        if t.is_font_variations_explicit() {
-            write_font_settings_css::<Axes>("font-variation-settings", t.font_variations(), Some(store), out);
+        if nativeview_tables::usage::list_style_used() {
+            crate::css::list::write_list_style_css(store, id, &t, out);
         }
-        if t.is_font_features_explicit() {
-            write_font_settings_css::<Features>("font-feature-settings", t.font_features(), Some(store), out);
+        if nativeview_tables::usage::font_settings_used() {
+            if t.is_font_variations_explicit() {
+                write_font_settings_css::<Axes>("font-variation-settings", t.font_variations(), Some(store), out);
+            }
+            if t.is_font_features_explicit() {
+                write_font_settings_css::<Features>("font-feature-settings", t.font_features(), Some(store), out);
+            }
         }
         if t.is_vertical_align_explicit() {
             let parent = store.parent(id).filter(|&p| p != id);
@@ -562,6 +581,7 @@ pub(super) fn write_visual_and_typography_css(
     }
 
     if include_compositor
+        && nativeview_tables::usage::transform_used()
         && let Some(tf) = store.try_row::<Transform>(id)
     {
         write_transform_css(tf, out);

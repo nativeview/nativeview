@@ -26,6 +26,7 @@ impl TypedStyle {
     /// Sets a typed [`BackgroundFill`] (`Solid`, `WideSolid`, `Linear`, or `Radial`) with zero CSS
     /// string serialization.
     pub fn background_fill(mut self, fill: BackgroundFill) -> Self {
+        nativeview_tables::usage::BACKGROUND_FILL.mark();
         self.extra_mut().background_fill = Some(fill);
         self
     }
@@ -33,6 +34,7 @@ impl TypedStyle {
     /// Sets a wide-gamut or HDR solid background fill (`Display P3`, `Rec.2020`, `Linear sRGB`,
     /// `Linear Display P3`) with zero dense-table word overhead.
     pub fn background_wide(mut self, color: WideColor) -> Self {
+        nativeview_tables::usage::BACKGROUND_FILL.mark();
         self.extra_mut().background_fill = Some(BackgroundFill::wide_solid(color));
         self
     }
@@ -44,12 +46,14 @@ impl TypedStyle {
 
     /// Sets OpenType variable-font axis settings (`font-variation-settings`).
     pub fn font_variations(mut self, variations: FontVariations) -> Self {
+        nativeview_tables::usage::FONT_SETTINGS.mark();
         self.extra_mut().font_variations = Some(variations);
         self
     }
 
     /// Sets or updates a single OpenType variable-font axis (e.g. `FontTag::WGHT`, `650.0`).
     pub fn font_variation(mut self, tag: FontTag, value: f32) -> Self {
+        nativeview_tables::usage::FONT_SETTINGS.mark();
         upsert_font_variation(&mut self.extra_mut().font_variations, tag, value);
         self
     }
@@ -61,6 +65,7 @@ impl TypedStyle {
         angle_deg: f32,
         stops: impl Into<Vec<GradientStop>>,
     ) -> Self {
+        nativeview_tables::usage::BACKGROUND_FILL.mark();
         self.extra_mut().background_fill = Some(BackgroundFill::Linear(LinearGradient::new(
             angle_deg, stops,
         )));
@@ -76,6 +81,7 @@ impl TypedStyle {
         radius: f32,
         stops: impl Into<Vec<GradientStop>>,
     ) -> Self {
+        nativeview_tables::usage::BACKGROUND_FILL.mark();
         self.extra_mut().background_fill = Some(BackgroundFill::Radial(RadialGradient::new(
             center_x, center_y, radius, stops,
         )));
@@ -91,6 +97,7 @@ impl TypedStyle {
         start_angle_rad: f32,
         stops: impl Into<Vec<GradientStop>>,
     ) -> Self {
+        nativeview_tables::usage::BACKGROUND_FILL.mark();
         self.extra_mut().background_fill = Some(BackgroundFill::Conic(ConicGradient::new(
             center_x,
             center_y,
@@ -174,12 +181,14 @@ impl TypedStyle {
 
     /// Sets CSS `mask-image` + `mask-mode` (`Visual::mask_image`).
     pub fn mask_image(mut self, mask: nativeview_tables::tables::MaskImage) -> Self {
+        nativeview_tables::usage::MASK_IMAGE.mark();
         self.extra_mut().mask_image = Some(Some(mask));
         self
     }
 
     /// Explicitly clears CSS `mask-image` to `none`.
     pub fn mask_none(mut self) -> Self {
+        nativeview_tables::usage::MASK_IMAGE.mark();
         self.extra_mut().mask_image = Some(None);
         self
     }
@@ -494,6 +503,9 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
+        if !nativeview_tables::usage::token_palette_used() {
+            return;
+        }
         let sm = self.style_mask.bits();
         if self.semantic_colors.is_empty() && tx.store().semantic_color_bindings(node).is_none() {
             return;

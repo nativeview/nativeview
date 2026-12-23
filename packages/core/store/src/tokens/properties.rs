@@ -81,6 +81,7 @@ impl TokenTable {
     /// Upserts a validated [`CssPropertyRecord`] by `name`. Returns `true` when inserted or
     /// updated (bumping `epoch` and marking `dirty`).
     pub(crate) fn register_css_property(&mut self, record: CssPropertyRecord) -> bool {
+        crate::TOKEN_PALETTE_WITNESS.mark();
         if let Some(existing) = self
             .css_properties
             .iter_mut()

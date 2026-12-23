@@ -278,23 +278,29 @@ pub struct Typography {
     /// Inherited OpenType variable-font axis settings (`nv.res.font_variations`; CSS
     /// `font-variation-settings`).
     #[effect(measure)]
+    #[witness(crate::usage::FONT_SETTINGS)]
     pub font_variations: Res<FontVariations>,
     /// Inherited OpenType feature settings (`nv.res.font_features`; CSS `font-feature-settings`).
     /// A node that sets them replaces the inherited list as a whole.
     #[effect(measure)]
+    #[witness(crate::usage::FONT_SETTINGS)]
     pub font_features: Res<FontFeatures>,
     /// Inherited marker counter style of list items (CSS `list-style-type`).
     #[effect(measure)]
+    #[witness(crate::usage::LIST_STYLE)]
     pub list_style_type: ListStyleType,
     /// Inherited marker placement of list items (CSS `list-style-position`).
     #[effect(measure)]
+    #[witness(crate::usage::LIST_STYLE)]
     pub list_style_position: ListStylePosition,
     /// Inherited marker template (`::marker { content }`): replaces the default marker when
     /// non-empty; `{n}` is the item's counter in [`Self::list_style_type`] (`decimal` for `none`).
     #[effect(measure)]
+    #[witness(crate::usage::LIST_STYLE)]
     pub list_marker: Res<TextRes>,
     /// Inherited marker color (`::marker { color }`; `None` = the item's text color).
     #[effect(paint)]
+    #[witness(crate::usage::LIST_STYLE)]
     pub marker_color: Option<Rgba>,
     /// Inherited mark at the cut where [`Self::max_lines`] truncates text (CSS `text-overflow`).
     #[effect(paint)]

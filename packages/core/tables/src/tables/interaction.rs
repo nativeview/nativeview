@@ -90,12 +90,15 @@ impl TouchAction {
 pub struct Interaction {
     /// Pointer cursor shape displayed while hovering this node.
     #[effect(paint)]
+    #[witness(crate::usage::INTERACTION_CSS)]
     pub cursor: CursorKind,
     /// Marks this node as a `group` ancestor for descendant `group-*` state rules (`.group`).
     #[effect(paint)]
+    #[witness(crate::usage::INTERACTION_CSS)]
     pub is_group: bool,
     /// Marks this node as a `peer` preceding sibling for sibling `peer-*` state rules (`.peer`).
     #[effect(paint)]
+    #[witness(crate::usage::INTERACTION_CSS)]
     pub is_peer: bool,
     /// Disables user interaction and marks the node disabled in semantics/state rules.
     #[effect(semantics, events, paint)]
@@ -113,6 +116,7 @@ pub struct Interaction {
     /// CSS `touch-action` ([`TouchAction`], `auto` by default).
     #[effect(semantics, events)]
     #[default(TouchAction::AUTO)]
+    #[witness(crate::usage::INTERACTION_CSS)]
     pub touch_action: TouchAction,
     /// Requests initial keyboard focus when connected or entering an open modal dialog.
     #[effect(semantics, events)]
@@ -124,6 +128,7 @@ pub struct Interaction {
     pub keep_focus_on_press: bool,
     /// Explicit pointer hit-test participation (`None` = inherit from ancestor, defaulting to `Auto`).
     #[effect(semantics, events)]
+    #[witness(crate::usage::INTERACTION_CSS)]
     pub pointer_events: Option<PointerEvents>,
     /// Captures printable/editing keyboard input (e.g. `TextInput`, `WebView`, canvas editors,
     /// terminal widgets) without requiring a core `TextInput` row.
@@ -143,15 +148,19 @@ pub struct Interaction {
     pub global_key_target: bool,
     /// Pointer hit-area outset past the top border edge in logical px ([`HitOutset`]).
     #[effect(semantics, events)]
+    #[witness(crate::usage::INTERACTION_CSS)]
     pub hit_outset_top: u8,
     /// Pointer hit-area outset past the right border edge in logical px ([`HitOutset`]).
     #[effect(semantics, events)]
+    #[witness(crate::usage::INTERACTION_CSS)]
     pub hit_outset_right: u8,
     /// Pointer hit-area outset past the bottom border edge in logical px ([`HitOutset`]).
     #[effect(semantics, events)]
+    #[witness(crate::usage::INTERACTION_CSS)]
     pub hit_outset_bottom: u8,
     /// Pointer hit-area outset past the left border edge in logical px ([`HitOutset`]).
     #[effect(semantics, events)]
+    #[witness(crate::usage::INTERACTION_CSS)]
     pub hit_outset_left: u8,
 }
 

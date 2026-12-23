@@ -148,7 +148,12 @@ impl StoreBackend for WebBackend {
 
     fn reset(&mut self) {
         self.renderer.reset();
+        #[cfg(not(target_arch = "wasm32"))]
         self.stylesheet.clear();
+        #[cfg(target_arch = "wasm32")]
+        if let Some(sheet) = self.stylesheet.as_deref_mut() {
+            sheet.clear();
+        }
         self.pending_events.borrow_mut().clear();
         self.event_state.borrow_mut().reset();
         self.sync_dom_listeners();

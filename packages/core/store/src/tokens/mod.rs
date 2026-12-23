@@ -169,6 +169,7 @@ impl TokenTable {
         &mut self,
         colors: [ColorRgba; SEMANTIC_COLOR_COUNT],
     ) -> TokenPaletteId {
+        crate::TOKEN_PALETTE_WITNESS.mark();
         if let Some(ref mut existing) = self.root_palette {
             if existing.colors != colors {
                 existing.colors = colors;
@@ -199,6 +200,7 @@ impl TokenTable {
         attr_id: Option<&str>,
         colors: [ColorRgba; SEMANTIC_COLOR_COUNT],
     ) -> TokenPaletteId {
+        crate::TOKEN_PALETTE_WITNESS.mark();
         self.epoch = self.epoch.wrapping_add(1).max(1);
         self.dirty = true;
         if let Some((slot_idx, slot)) = self
@@ -339,6 +341,7 @@ impl TokenTable {
         attr_id: String,
         live: bool,
     ) {
+        crate::TOKEN_PALETTE_WITNESS.mark();
         self.epoch = self.epoch.wrapping_add(1).max(1);
         self.dirty = true;
         if id.is_root() {

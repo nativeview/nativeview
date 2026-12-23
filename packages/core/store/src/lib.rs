@@ -152,7 +152,10 @@ pub use tokens::{
     SEMANTIC_COLOR_COUNT,
 };
 pub use tx::{Transaction, TxCore};
-pub use usage::{UsageWitness, ALWAYS_USED_WITNESS, CONST_PATCH_WITNESS, WIRE_DECODER_WITNESS};
+pub use usage::{
+    UsageWitness, ALWAYS_USED_WITNESS, CONST_PATCH_WITNESS, TOKEN_PALETTE_WITNESS,
+    WIRE_DECODER_WITNESS,
+};
 pub use value::{ContainerUnit, GridLine, Length, OptWord, Rgba, ViewportUnit, WordValue};
 
 #[doc(hidden)]

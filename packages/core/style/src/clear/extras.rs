@@ -29,6 +29,9 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
+        if !nativeview_tables::usage::token_palette_used() {
+            return;
+        }
         let Some(mut cur) = tx.store().semantic_color_bindings(node) else {
             return;
         };
@@ -227,7 +230,8 @@ impl TypedStyle {
             if drop_meta_full { row = row.selector_meta(None); }
             let _ = row;
         }
-        if !drop_meta_full
+        if nativeview_tables::usage::selector_meta_used()
+            && !drop_meta_full
             && (ov_extra & OVERRIDE_SELECTOR_META) != OVERRIDE_SELECTOR_META
             && let Some(prev_meta) = extra.selector_meta.as_deref()
         {
@@ -246,8 +250,7 @@ impl TypedStyle {
                 if clear_group { cur.group_name = None; }
                 if clear_peer { cur.peer_name = None; }
                 if clear_attrs { cur.data_attrs.clear(); }
-                tx.edit::<Responsive>(node)
-                    .selector_meta((!cur.is_empty()).then_some(&cur));
+                tx.set_resource(node, Responsive::SELECTOR_META, (!cur.is_empty()).then_some(&cur));
             }
         }
         if nativeview_tables::usage::anchor_used() && let Some(ref a) = extra.anchor {

@@ -9,7 +9,7 @@ use crate::hydrate::{
     collapse_ascii_whitespace, pair_ssr_dom, listbox_display_size_is_one, HydratedControlState,
     HydrationPass, HydrationReport, SsrDomTree,
 };
-use crate::{StyleSheetCache, WebBackend};
+use crate::WebBackend;
 
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "
 export function nv_promote_dsd_stream_host(container, canMove) {
@@ -151,8 +151,11 @@ fn is_ssr_style_complete(el: &web_sys::Element) -> bool {
             .is_some_and(|p| p.has_attribute("data-nv-dsd-host"))
 }
 
-fn seed_all_ssr_styles(container: &web_sys::Element, stylesheet: &mut StyleSheetCache) -> usize {
-    const SEL: &str = "style[data-nv-ssr],style[data-nv-ssr-chunk]";
+fn seed_all_ssr_styles(
+    container: &web_sys::Element,
+    stylesheet: &mut dyn crate::wasm::hooks::StyleSheetHook,
+) -> usize {
+    const SEL: &str = "style[data-nv-ssr],style[data-nv-ssr-chunk],link[data-nv-ssr]";
     let before = stylesheet.rule_count();
     let mut seed_list = |list: web_sys::NodeList| {
         for i in 0..list.length() {
@@ -162,7 +165,7 @@ fn seed_all_ssr_styles(container: &web_sys::Element, stylesheet: &mut StyleSheet
                 && is_ssr_style_complete(&el)
                 && let Some(hashes) = el.get_attribute("data-nv-hashes")
             {
-                stylesheet.seed_ssr_hashes(hashes.split(','));
+                stylesheet.seed_ssr_hashes_csv(&hashes);
             }
         }
     };
@@ -390,7 +393,16 @@ impl WebBackend {
     /// queue (`document.__nvHost.replay[container.id]`).
     pub fn hydrate_into(container: web_sys::Element) -> Self {
         let mut backend = Self::attach_into(container.clone(), false);
-        let seeded = seed_all_ssr_styles(&container, &mut backend.stylesheet);
+        let seeded = if let Some(sheet) = crate::wasm::hooks::ensure_stylesheet(
+            &mut backend.stylesheet,
+            backend.id_scope.as_deref(),
+            backend.class_naming,
+            backend.naming_explicit,
+        ) {
+            seed_all_ssr_styles(&container, sheet)
+        } else {
+            0
+        };
         let _ = nv_promote_dsd_stream_host(&container, crate::web_caps().has(crate::WebCap::MoveBefore));
         let root = find_hydrate_root(&container);
         let root_hash = root.as_ref().and_then(|r| r.get_attribute("data-nv-ssr-hash"));

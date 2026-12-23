@@ -103,3 +103,7 @@ pub static WIRE_DECODER_WITNESS: UsageWitness = UsageWitness::new();
 /// Marked by compile-time `ConstPackedStyle` patch application (`apply_trusted_const_patch` /
 /// `switch_trusted_const_patch`) when linked into a binary.
 pub static CONST_PATCH_WITNESS: UsageWitness = UsageWitness::new();
+
+/// Marked by [`crate::TokenTable`] whenever any semantic color palette, node semantic binding, or
+/// registered CSS `@property` is written.
+pub static TOKEN_PALETTE_WITNESS: UsageWitness = UsageWitness::new();

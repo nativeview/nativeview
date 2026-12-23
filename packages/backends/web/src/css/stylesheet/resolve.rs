@@ -97,7 +97,7 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
         } else if paragraph {
             out.classes.push_str(" nv-p");
         }
-        if is_list_marker(store, id) {
+        if nativeview_tables::usage::list_style_used() && is_list_marker(store, id) {
             out.classes.push_str(" nv-mk");
         }
     }
@@ -106,7 +106,9 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
     // axes so the base layer can keep scroll content at its natural size on those axes.
     let mut has_sy = false;
     let mut has_sx = false;
-    if let Some(scroll) = store.try_row::<Scroll>(id) {
+    if nativeview_tables::usage::scroll_used()
+        && let Some(scroll) = store.try_row::<Scroll>(id)
+    {
         let axes = scroll.axes();
         has_sy = matches!(axes, ScrollAxes::Vertical | ScrollAxes::Both);
         has_sx = matches!(axes, ScrollAxes::Horizontal | ScrollAxes::Both);
@@ -198,7 +200,9 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
         }
     }
 
-    if let Some(sel) = node_selectors_of(store, id) {
+    if nativeview_tables::usage::selector_meta_used()
+        && let Some(sel) = node_selectors_of(store, id)
+    {
         if let Some(name) = sel.group_name() {
             out.classes.push(' ');
             out.classes.push_str(&named_group_class_with(naming, name));
@@ -209,14 +213,20 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
         }
     }
 
-    if let Some(resp) = store.try_row::<Responsive>(id) {
-        let m_start = out.media_rules.len();
-        push_show_on_rules(resp.show_on(), naming, &mut out.media_rules);
-        for compiled in &out.media_rules[m_start..] {
-            out.classes.push(' ');
-            out.classes.push_str(&compiled.class_name);
+    if (nativeview_tables::usage::show_on_used() || nativeview_tables::usage::style_rules_used())
+        && let Some(resp) = store.try_row::<Responsive>(id)
+    {
+        if nativeview_tables::usage::show_on_used() {
+            let m_start = out.media_rules.len();
+            push_show_on_rules(resp.show_on(), naming, &mut out.media_rules);
+            for compiled in &out.media_rules[m_start..] {
+                out.classes.push(' ');
+                out.classes.push_str(&compiled.class_name);
+            }
         }
-        if let Some(rules) = style_rules_of(store, id) {
+        if nativeview_tables::usage::style_rules_used()
+            && let Some(rules) = style_rules_of(store, id)
+        {
             for rv in rules.iter() {
                 systems.resolve_patch_resources(store, id, rv.patch, &mut out);
             }

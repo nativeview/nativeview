@@ -98,8 +98,11 @@ impl TypedStyle {
         overrides: Option<&StyleOverrideMask>,
     ) {
         if scalars::has_layout_core_writes(self, overrides) {
-            if let Some(ct) = self.extra.as_deref().and_then(|e| e.calc_exprs.as_ref()) {
-                tx.edit::<Layout>(node).calc_exprs(Some(ct));
+            if nativeview_tables::usage::calc_exprs_used()
+                && let Some(ct) = self.extra.as_deref().and_then(|e| e.calc_exprs.as_ref())
+            {
+                tx.edit_row_writer::<Layout>(node)
+                    .put_resource(Layout::CALC_EXPRS.word() as usize, Some(ct));
             }
             let mut sink = TxTableSink::<Layout>::new(tx.edit_row_writer::<Layout>(node));
             scalars::lower_layout_core_scalars(self, overrides, &mut sink);
@@ -174,21 +177,32 @@ impl TypedStyle {
             let mut sink = TxTableSink::<Typography>::new(tx.edit_row_writer::<Typography>(node));
             scalars::lower_typography_core_scalars(self, overrides, &mut sink);
         }
+        let write_fv = if nativeview_tables::usage::font_settings_used() {
+            write_fv
+        } else {
+            None
+        };
         if write_ff.is_none() && write_fv.is_none() {
             return;
         }
-        let mut typo = tx.edit::<Typography>(node);
         if let Some(ff) = write_ff {
+            let mut typo = tx.edit::<Typography>(node);
             typo = if ff.is_empty() {
                 typo.font_family(None)
             } else {
                 typo.font_family_with(|out| nativeview_store::TextRes::write_str(out, ff))
             };
+            let _ = typo;
         }
-        if let Some(fv) = write_fv {
-            typo = typo.font_variations((!fv.is_empty()).then_some(fv));
+        if nativeview_tables::usage::font_settings_used()
+            && let Some(fv) = write_fv
+        {
+            tx.set_resource(
+                node,
+                Typography::FONT_VARIATIONS,
+                (!fv.is_empty()).then_some(fv),
+            );
         }
-        let _ = typo;
     }
 
     fn apply_typography_layer_initial(

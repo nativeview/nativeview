@@ -246,11 +246,11 @@ pub trait StylePatchExt: Sized {
         /// Sets `Typography::text_transform`.
         text_transform(transform: TextTransform) => Typography::TEXT_TRANSFORM, transform;
         /// Sets `Typography::list_style_type`.
-        list_style_type(kind: ListStyleType) => Typography::LIST_STYLE_TYPE, kind;
+        list_style_type(kind: ListStyleType) => Typography::LIST_STYLE_TYPE, { if kind != ListStyleType::None { crate::usage::LIST_STYLE.mark(); } kind };
         /// Sets `Typography::list_style_position`.
-        list_style_position(position: ListStylePosition) => Typography::LIST_STYLE_POSITION, position;
+        list_style_position(position: ListStylePosition) => Typography::LIST_STYLE_POSITION, { crate::usage::LIST_STYLE.mark(); position };
         /// Sets `Typography::marker_color`.
-        marker_color(color: ColorRgba) => Typography::MARKER_COLOR, Some(Rgba::from(color));
+        marker_color(color: ColorRgba) => Typography::MARKER_COLOR, { crate::usage::LIST_STYLE.mark(); Some(Rgba::from(color)) };
         /// Sets `Typography::max_lines` (`0` = unlimited).
         max_lines(lines: u16) => Typography::MAX_LINES, core::num::NonZeroU16::new(lines);
         /// Sets `Typography::text_overflow`.
@@ -268,11 +268,11 @@ pub trait StylePatchExt: Sized {
         /// Sets `Typography::vertical_align`.
         vertical_align(align: VerticalAlign) => Typography::VERTICAL_ALIGN, align;
         /// Sets `Interaction::cursor`.
-        cursor(cursor: CursorKind) => Interaction::CURSOR, cursor;
+        cursor(cursor: CursorKind) => Interaction::CURSOR, { if cursor != CursorKind::Auto { crate::usage::INTERACTION_CSS.mark(); } cursor };
         /// Sets `Interaction::pointer_events`.
-        pointer_events(mode: PointerEvents) => Interaction::POINTER_EVENTS, Some(mode);
+        pointer_events(mode: PointerEvents) => Interaction::POINTER_EVENTS, { crate::usage::INTERACTION_CSS.mark(); Some(mode) };
         /// Sets `Interaction::touch_action`.
-        touch_action(action: TouchAction) => Interaction::TOUCH_ACTION, action;
+        touch_action(action: TouchAction) => Interaction::TOUCH_ACTION, { if action != TouchAction::AUTO { crate::usage::INTERACTION_CSS.mark(); } action };
         /// Sets `Interaction::capture_mode`.
         capture_mode(mode: PointerCaptureMode) => Interaction::CAPTURE_MODE, { if mode != PointerCaptureMode::None { crate::usage::POINTER_EVENTS.mark(); } mode };
         /// Sets `Transform::translate_x` in logical points.
@@ -308,18 +308,42 @@ pub trait StylePatchExt: Sized {
         grid_cols_id => GridLayout::TEMPLATE_COLUMNS;
         /// Sets `GridLayout::template_rows` to a pre-interned [`ResourceId`].
         grid_rows_id => GridLayout::TEMPLATE_ROWS;
-        /// Sets `Visual::background_fill` to a pre-interned gradient [`ResourceId`].
-        background_fill_id => Visual::BACKGROUND_FILL;
-        /// Sets `Visual::box_borders` to a pre-interned [`crate::BoxBorders`] [`ResourceId`].
-        box_borders_id => Visual::BOX_BORDERS;
         /// Sets `Typography::font_family` to a pre-interned [`nativeview_store::TextRes`] [`ResourceId`].
         font_family_id => Typography::FONT_FAMILY;
-        /// Sets `Typography::font_variations` to a pre-interned [`crate::FontVariations`] [`ResourceId`].
-        font_variations_id => Typography::FONT_VARIATIONS;
-        /// Sets `Typography::list_marker` to a pre-interned [`nativeview_store::TextRes`] [`ResourceId`].
-        list_marker_id => Typography::LIST_MARKER;
         /// Sets `Typography::text_overflow_token` to a pre-interned [`nativeview_store::TextRes`] [`ResourceId`].
         text_overflow_token_id => Typography::TEXT_OVERFLOW_TOKEN;
+    }
+
+    /// Sets `Visual::background_fill` to a pre-interned gradient [`ResourceId`].
+    #[inline]
+    fn background_fill_id(mut self, id: ResourceId) -> Self {
+        if !id.is_none() { crate::usage::BACKGROUND_FILL.mark(); }
+        self.row_patch_mut().set_res_id(Visual::BACKGROUND_FILL, id);
+        self
+    }
+
+    /// Sets `Visual::box_borders` to a pre-interned [`crate::BoxBorders`] [`ResourceId`].
+    #[inline]
+    fn box_borders_id(mut self, id: ResourceId) -> Self {
+        if !id.is_none() { crate::usage::BOX_BORDERS.mark(); }
+        self.row_patch_mut().set_res_id(Visual::BOX_BORDERS, id);
+        self
+    }
+
+    /// Sets `Typography::font_variations` to a pre-interned [`crate::FontVariations`] [`ResourceId`].
+    #[inline]
+    fn font_variations_id(mut self, id: ResourceId) -> Self {
+        if !id.is_none() { crate::usage::FONT_SETTINGS.mark(); }
+        self.row_patch_mut().set_res_id(Typography::FONT_VARIATIONS, id);
+        self
+    }
+
+    /// Sets `Typography::list_marker` to a pre-interned [`nativeview_store::TextRes`] [`ResourceId`].
+    #[inline]
+    fn list_marker_id(mut self, id: ResourceId) -> Self {
+        crate::usage::LIST_STYLE.mark();
+        self.row_patch_mut().set_res_id(Typography::LIST_MARKER, id);
+        self
     }
 
     patch_semantic_color! {
@@ -503,11 +527,11 @@ pub trait StylePatchExt: Sized {
         /// Sets physical left padding in logical points.
         padding_left(v: f32) => |p| { p.set(Layout::PADDING_LEFT, Length::points(sanitize(v).max(0.0))).set(Layout::PADDING_INLINE_LOGICAL, false); };
         /// Grows the pointer hit area per physical side without changing layout ([`HitOutset`]).
-        hit_outset_edges(o: HitOutset) => |p| { p.set(Interaction::HIT_OUTSET_TOP, o.top).set(Interaction::HIT_OUTSET_RIGHT, o.right).set(Interaction::HIT_OUTSET_BOTTOM, o.bottom).set(Interaction::HIT_OUTSET_LEFT, o.left); };
+        hit_outset_edges(o: HitOutset) => |p| { if !o.is_zero() { crate::usage::INTERACTION_CSS.mark(); } p.set(Interaction::HIT_OUTSET_TOP, o.top).set(Interaction::HIT_OUTSET_RIGHT, o.right).set(Interaction::HIT_OUTSET_BOTTOM, o.bottom).set(Interaction::HIT_OUTSET_LEFT, o.left); };
         /// Grows the pointer hit area by `px` on the left and right sides only.
-        hit_outset_x(px: f32) => |p| { let v = HitOutset::clamp_px(px); p.set(Interaction::HIT_OUTSET_LEFT, v).set(Interaction::HIT_OUTSET_RIGHT, v); };
+        hit_outset_x(px: f32) => |p| { let v = HitOutset::clamp_px(px); if v > 0 { crate::usage::INTERACTION_CSS.mark(); } p.set(Interaction::HIT_OUTSET_LEFT, v).set(Interaction::HIT_OUTSET_RIGHT, v); };
         /// Grows the pointer hit area by `px` on the top and bottom sides only.
-        hit_outset_y(px: f32) => |p| { let v = HitOutset::clamp_px(px); p.set(Interaction::HIT_OUTSET_TOP, v).set(Interaction::HIT_OUTSET_BOTTOM, v); };
+        hit_outset_y(px: f32) => |p| { let v = HitOutset::clamp_px(px); if v > 0 { crate::usage::INTERACTION_CSS.mark(); } p.set(Interaction::HIT_OUTSET_TOP, v).set(Interaction::HIT_OUTSET_BOTTOM, v); };
         /// Sets physical top/right/bottom/left padding from [`EdgeInsets`].
         padding_insets(i: EdgeInsets) => |p| { p.set(Layout::PADDING_TOP, Length::points(sanitize(i.top).max(0.0))).set(Layout::PADDING_RIGHT, Length::points(sanitize(i.right).max(0.0))).set(Layout::PADDING_BOTTOM, Length::points(sanitize(i.bottom).max(0.0))).set(Layout::PADDING_LEFT, Length::points(sanitize(i.left).max(0.0))).set(Layout::PADDING_INLINE_LOGICAL, false); };
         /// Sets logical inline-start padding in logical points.
