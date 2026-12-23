@@ -6,17 +6,13 @@ order: 0
 
 # Particles (`nativeview-particles`)
 
-`nativeview-particles` provides a declarative particle emitter table (`nv.particles`), fluent `ParticleSpec` presets (`confetti`, `sparkles`, `celebration_burst`, `coin_burst`), a deterministic fixed-capacity `ParticlePool`, and a pass-through `ParticleEmitter` overlay component (`PointerEvents::None` by default). Apple hosts render via native `CAEmitterLayer` + `CAEmitterCell`, while Skia, Web, Android, Compose, Flutter, Direct2D, GTK4, Qt 6, and TUI share the deterministic particle pool and return to 0 Hz when bursts finish.
+`nativeview-particles` provides standalone cross-language `NvParticles` views, a declarative particle emitter table (`nv.particles`), fluent `ParticleSpec` presets (`confetti`, `sparkles`, `celebration_burst`, `coin_burst`), a deterministic fixed-capacity `ParticlePool`, and a pass-through `ParticleEmitter` overlay component (`PointerEvents::None` by default). Apple hosts render via native `CAEmitterLayer` + `CAEmitterCell`, while Skia, Web, Android, Compose, Flutter, Direct2D, GTK4, Qt 6, and TUI share the deterministic particle pool and return to 0 Hz when bursts finish.
 
-Use `nativeview-particles` for celebration confetti, coin fountains, reward sparkles, and subtle ambient streams. For authored vector keyframe animations, see [Lottie](/modules/lottie); for GPU fragment effects, see [Shader](/modules/shader); for spring and transition animations on layout nodes, see [Motion](/modules/motion).
-
-<Callout kind="info" title="UI Component Crate (Not a Service Client)">
-`nativeview-particles` is a UI component crate (`nv.particles`), not a callable Direct-FFI service SDK (`<Name>Client`). Foreign-language apps render `nv.particles` by embedding a Native View surface with the standard host pack (or the module's host leaf) or exporting a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export`.
-</Callout>
+Use `nativeview-particles` for celebration confetti, coin fountains, reward sparkles, and subtle ambient streams. Every platform leaf ships both a standalone `NvParticles` component (no `NvSurface` required) and a thin Scene Adapter for embedded Native View surfaces. For authored vector keyframe animations, see [Lottie](/modules/lottie); for GPU fragment effects, see [Shader](/modules/shader); for spring and transition animations on layout nodes, see [Motion](/modules/motion).
 
 ## Quickstart
 
-Configure a burst emitter and mount `nv.particles` in your target language:
+Mount a standalone `NvParticles` emitter or trigger a burst in your target language:
 
 <LangTabs>
 
@@ -49,63 +45,86 @@ fn main() {
 }
 ```
 
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Standard pack already registers `NvParticlesOverlayComponent()` (backed by `CAEmitterLayer`).
-// For a standalone leaf, import `NativeViewParticlesSwiftUI` and register:
-// registry.register(NvParticlesOverlayComponent())
+```swift title="Swift (Standalone SwiftUI NvParticles)"
+import SwiftUI
+import NativeViewParticlesApple
 
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
-)
-```
+struct CelebrationView: View {
+    @State private var burstSeq: UInt32 = 0
 
-```kotlin title="Kotlin (Jetpack Compose or Android Views)"
-import io.github.nativeview.compose.NvStandardAndroidComponents
-// Standard pack registers both Compose and Views leaves automatically.
-// Individual leaves:
-//   NvComposeComponentRegistry().register(
-//       io.github.nativeview.modules.particles.compose.NvParticlesComposeComponent()
-//   )
-//   NvAndroidComponentRegistry().register(
-//       io.github.nativeview.modules.particles.NvParticlesAndroidComponent()
-//   )
-
-val composeComponents = NvStandardAndroidComponents.composeRegistry()
-val viewsComponents = NvStandardAndroidComponents.androidRegistry()
-```
-
-```dart title="Dart / Flutter (standard pack or individual leaf)"
-import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
-// Standard pack includes `NvParticlesTablePainter()`.
-// Individual leaf: `package:nativeview_particles_flutter/nativeview_particles_flutter.dart`.
-
-Widget buildSurface(NvCanvasController controller) => NvCanvasView(
-  controller: controller,
-  tablePainters: standardFlutterTablePainters(),
-  overlays: standardFlutterOverlays(),
-);
-```
-
-```cpp title="C++20 (GTK4, Qt 6, Windows)"
-#include <nv/particles/gtk/paint_component.hpp>      // nv::particles_gtk::make_particles_paint_component()
-// #include <nv/particles/qt/paint_component.hpp>    // nv::particles_qt::make_particles_paint_component()
-// #include <nv/particles/windows/paint_component.hpp> // nv::particles_windows::make_particles_paint_component()
-
-void register_particles(nv::gtk::NvGtkHost& host) {
-  host.register_paint_component(nv::particles_gtk::make_particles_paint_component());
+    var body: some View {
+        ZStack {
+            Button("Celebrate") { burstSeq += 1 }
+            NvParticles(preset: .confetti, burstSeq: burstSeq)
+        }
+    }
 }
 ```
 
-```typescript title="TypeScript (Web & React Native embedded surface)"
-// `nativeview-particles` has no standalone TS wrapper package.
-// Mount the Rust surface packaged via `nv build --target web-pkg` (@nativeview/web)
-// or `--target rn-pkg` (@nativeview/rn), or exported via `cargo nv codegen export --target web,rn`.
-// Web renders a `pointer-events: none` DPR-scaled `<canvas data-nv-decoration>` overlay when
-// `ParticlesWebSystem` is registered.
-export {};
+```kotlin title="Kotlin (Standalone Jetpack Compose NvParticles)"
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import io.github.nativeview.modules.particles.compose.NvParticles
+import io.github.nativeview.modules.particles.compose.NvParticlesPreset
+
+@Composable
+fun CelebrationStage(burstSeq: Int, onDone: () -> Unit) {
+    Box(Modifier.fillMaxSize()) {
+        NvParticles(
+            preset = NvParticlesPreset.Confetti,
+            burstSeq = burstSeq,
+            modifier = Modifier.matchParentSize(),
+            onBurstComplete = onDone,
+        )
+    }
+}
+// Android Views: `NvParticlesView(context)` + `view.fireBurst()`.
+// Scene Adapters: `NvParticlesComposeComponent()` / `NvParticlesAndroidComponent()`.
+```
+
+```dart title="Dart / Flutter (Standalone NvParticles)"
+import 'package:flutter/widgets.dart';
+import 'package:nativeview_particles_flutter/nativeview_particles_flutter.dart';
+
+Widget buildCelebration({required int burstSeq, VoidCallback? onDone, required Widget child}) {
+  return NvParticles.preset(
+    NvParticlesPreset.confetti,
+    burstSeq: burstSeq,
+    onBurstComplete: onDone,
+    child: child,
+  );
+}
+// Scene Adapter: `NvParticlesTablePainter()` (included in `standardFlutterTablePainters()`).
+```
+
+```cpp title="C++20 (Standalone ParticlesPlayer & GTK/Qt/Windows Views)"
+#include <nv/particles/player.hpp>
+// Platform views: <nv/particles/gtk/paint_component.hpp> (GtkParticlesView),
+// <nv/particles/qt/paint_component.hpp> (QtParticlesView),
+// <nv/particles/windows/paint_component.hpp> (WinParticlesView).
+
+void trigger_celebration() {
+  nv::particles_cxx::ParticlesPlayer player(nv::particles_cxx::ParticleConfig::confetti());
+  player.fire_burst(320.0f, 240.0f);
+  while (player.step(1.0f / 60.0f, 320.0f, 240.0f)) {
+    // Paint `player.particles()[0..player.active_count()]` or use Gtk/Qt/WinParticlesView.
+  }
+}
+```
+
+```typescript title="TypeScript / Web (@nativeview/particles)"
+import { defineNvParticlesElement, ParticlesPlayer, confettiProps } from '@nativeview/particles';
+
+// Light-DOM Custom Element (`<nv-particles preset="confetti" burst-seq="1"></nv-particles>`):
+defineNvParticlesElement();
+
+// Or drive a Canvas2D element directly with 0 Hz idle scheduling:
+const player = new ParticlesPlayer({ props: confettiProps({ count: 72 }) });
+player.fireBurst();
+
+// React wrapper: `const NvParticles = createReactNvParticles(React);`
 ```
 
 </LangTabs>
@@ -237,16 +256,16 @@ fn register_tui(registry: &mut nativeview_backend_tui::TuiTableRegistry) {
 
 | Platform / Host | Leaf Package / Target | Rendering & Scheduling |
 | :--- | :--- | :--- |
-| **macOS & iOS (AppKit / UIKit)** | `NativeViewParticlesApple` (`nv::particles::apple::make_particles_table_plugin`, `NvAppleParticlesView`) | Native `CAEmitterLayer` + `CAEmitterCell` (`birthRate = 0` at rest). |
-| **Apple (SwiftUI)** | `NativeViewParticlesSwiftUI` (`NvParticlesOverlayComponent`) | Included in `NativeViewStandardSwift`; overlay view backed by `CAEmitterLayer`. |
+| **macOS & iOS (AppKit / UIKit)** | `NativeViewParticlesApple` (`NvAppleParticlesView`, `nv::particles::apple::make_particles_table_plugin`) | Native `CAEmitterLayer` + `CAEmitterCell` (`birthRate = 0` at rest). |
+| **Apple (SwiftUI)** | `NativeViewParticlesApple` (standalone `NvParticles`) | Native `CAEmitterLayer` view (`allowsHitTesting(false)`, watchOS `Canvas` fallback). |
 | **Skia Desktop** | `nativeview-particles-skia` (`ParticlesSkiaSystem`) | `SkiaPaintPhase::Foreground` with `CoalescedWake` on-demand redraws. |
-| **Web** | `nativeview-particles-web` (`ParticlesWebSystem`) | `pointer-events: none` DPR-scaled `<canvas data-nv-decoration>` overlay, on-demand `rAF`, `prefers-reduced-motion`. |
-| **Android (Views)** | `io.github.nativeview.modules.particles` (`NvParticlesAndroidComponent`, `NvParticlesView`) | Shared JVM `ParticlePool` rendered to `Canvas`. |
-| **Android (Compose)** | `io.github.nativeview.modules.particles.compose` (`NvParticlesComposeComponent`) | Included in `NvStandardAndroidComponents`; `withFrameNanos` on-demand ticking. |
-| **Flutter / Dart** | `nativeview_particles_dart` + `nativeview_particles_flutter` (`NvParticlesTablePainter`) | Included in `standardFlutterTablePainters()`; typed-data `ParticlePool` + `SchedulerBinding`. |
-| **Windows (Direct2D)** | `nv::particles_windows` (`make_particles_paint_component`) | Shared C++20 `ParticlePool` rendered via Direct2D. |
-| **Linux (GTK4)** | `nv::particles_gtk` (`make_particles_paint_component`) | Shared C++20 `ParticlePool` rendered via `GtkSnapshot` / Cairo. |
-| **Desktop (Qt 6)** | `nv::particles_qt` (`make_particles_paint_component`) | Shared C++20 `ParticlePool` rendered via `QPainter` (Qt Widgets & Qt Quick). |
+| **Web (TypeScript & Rust WASM)** | `@nativeview/particles` (`<nv-particles>`, `ParticlesPlayer`, `createReactNvParticles`) & `nativeview-particles-web` | `pointer-events: none` DPR-scaled Canvas2D overlay, on-demand `rAF`, `prefers-reduced-motion`. |
+| **Android (Views)** | `io.github.nativeview.modules.particles` (standalone `NvParticlesView`, Scene Adapter `NvParticlesAndroidComponent`) | Shared JVM `ParticlePool` rendered to `Canvas`. |
+| **Android (Compose)** | `io.github.nativeview.modules.particles.compose` (standalone `NvParticles`, Scene Adapter `NvParticlesComposeComponent`) | Included in `NvStandardAndroidComponents`; `withFrameNanos` on-demand ticking. |
+| **Flutter / Dart** | `nativeview_particles_dart` + `nativeview_particles_flutter` (standalone `NvParticles`, Scene Adapter `NvParticlesTablePainter`) | Typed-data `ParticlePool` + `Ticker`/`SchedulerBinding` (0 Hz idle). |
+| **Windows (Direct2D)** | `nv::particles_windows` (`WinParticlesView`, `paint_particles_d2d`, `make_particles_paint_component`) | Shared C++20 `ParticlesPlayer`/`ParticlePool` rendered via Direct2D. |
+| **Linux (GTK4)** | `nv::particles_gtk` (`GtkParticlesView`, `paint_particles_cairo`, `make_particles_paint_component`) | Shared C++20 `ParticlesPlayer`/`ParticlePool` rendered via `GtkSnapshot` / Cairo. |
+| **Desktop (Qt 6)** | `nv::particles_qt` (`QtParticlesView`, `paint_particles_qt`, `make_particles_paint_component`) | Shared C++20 `ParticlesPlayer`/`ParticlePool` rendered via `QPainter` (Qt Widgets & Qt Quick). |
 | **Terminal (TUI)** | `nativeview-particles-tui` (`ParticlesTuiSystem`) | Unicode/Braille confetti and sparkle cells on `TuiBackend`. |
 | **Headless / Tests** | `nativeview-particles` | Deterministic `ParticlePool` and `NodeStore` roundtrips in `cargo test`. |
 

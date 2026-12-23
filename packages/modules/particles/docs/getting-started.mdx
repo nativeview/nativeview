@@ -19,52 +19,45 @@ nativeview-store = "0.1"
 ```
 
 ```swift title="Package.swift / SwiftUI"
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Standard pack registers `NvParticlesOverlayComponent()` automatically (`CAEmitterLayer`).
-// Standalone leaf: import `NativeViewParticlesSwiftUI` and register `NvParticlesOverlayComponent()`.
+import SwiftUI
+import NativeViewParticlesApple
 
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
-)
+// Standalone SwiftUI view (no NvSurface required):
+NvParticles(preset: .confetti, burstSeq: burstSeq)
 ```
 
 ```kotlin title="Kotlin (Jetpack Compose & Android Views)"
-import io.github.nativeview.compose.NvStandardAndroidComponents
-// Standard pack registers `NvParticlesComposeComponent()` and `NvParticlesAndroidComponent()`.
+import io.github.nativeview.modules.particles.compose.NvParticles
+import io.github.nativeview.modules.particles.compose.NvParticlesPreset
 
-val composeRegistry = NvStandardAndroidComponents.composeRegistry()
-val viewsRegistry = NvStandardAndroidComponents.androidRegistry()
+// Standalone Compose emitter (no NvSurface required):
+NvParticles(preset = NvParticlesPreset.Confetti, burstSeq = burstSeq)
+// Standalone Android View: `NvParticlesView(context)` + `view.fireBurst()`.
 ```
 
 ```dart title="Dart / Flutter"
-import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
-// Standard pack includes `NvParticlesTablePainter()`.
-// Standalone leaf: `package:nativeview_particles_flutter/nativeview_particles_flutter.dart`.
+import 'package:nativeview_particles_flutter/nativeview_particles_flutter.dart';
 
-Widget buildSurface(NvCanvasController controller) => NvCanvasView(
-  controller: controller,
-  tablePainters: standardFlutterTablePainters(),
-  overlays: standardFlutterOverlays(),
-);
+// Standalone Flutter widget (no NvCanvasController required):
+NvParticles.preset(NvParticlesPreset.confetti, burstSeq: burstSeq, child: content)
 ```
 
 ```cpp title="C++20 (GTK4, Qt 6, Windows)"
-#include <nv/particles/gtk/paint_component.hpp>
-// Qt 6:    #include <nv/particles/qt/paint_component.hpp>
-// Windows: #include <nv/particles/windows/paint_component.hpp>
+#include <nv/particles/player.hpp>
+// Standalone views: <nv/particles/gtk/paint_component.hpp> (GtkParticlesView),
+// <nv/particles/qt/paint_component.hpp> (QtParticlesView),
+// <nv/particles/windows/paint_component.hpp> (WinParticlesView).
 
-void install_particles(nv::gtk::NvGtkHost& host) {
-  host.register_paint_component(nv::particles_gtk::make_particles_paint_component());
-}
+nv::particles_cxx::ParticlesPlayer player(nv::particles_cxx::ParticleConfig::confetti());
+player.fire_burst(320.0f, 240.0f);
 ```
 
-```typescript title="TypeScript (Web & React Native surface)"
-// Mount the Rust surface packaged with `nv build --target web-pkg` (@nativeview/web)
-// or `--target rn-pkg` (@nativeview/rn), or exported via `cargo nv codegen export --target web,rn`.
-// Register `nativeview_particles_web::ParticlesWebSystem::new()` in the Rust Web entry point.
-export {};
+```typescript title="TypeScript / Web (@nativeview/particles)"
+import { defineNvParticlesElement, createReactNvParticles } from '@nativeview/particles';
+
+defineNvParticlesElement();
+// HTML: <nv-particles preset="confetti" burst-seq="1"></nv-particles>
+// React: const NvParticles = createReactNvParticles(React);
 ```
 
 </LangTabs>

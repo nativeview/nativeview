@@ -7,6 +7,14 @@ public typealias NvParticleShape = NvParticlesTables.Values.ParticleShape
 public typealias NvEmitterShape = NvParticlesTables.Values.EmitterShape
 public typealias NvEmissionMode = NvParticlesTables.Values.EmissionMode
 
+/// Built-in particle emitter presets matching Rust `ParticleSpec`.
+public enum NvParticlesPreset: String, CaseIterable, Equatable, Hashable, Sendable {
+    case confetti
+    case sparkles
+    case celebrationBurst
+    case coinBurst
+}
+
 /// Decoded `nv.particles` row (`NvParticlesTables.Particles`) using single-source
 /// `NvParticlesPolicy` defaults and bounds.
 public struct NvParticlesProps: Equatable, Hashable, Sendable {
@@ -29,6 +37,180 @@ public struct NvParticlesProps: Equatable, Hashable, Sendable {
     public let originY: Float
     public let paletteLen: UInt32
     public let palette: [UInt32]
+
+    public static var confettiPalette: [UInt32] {
+        NvParticlesPolicy.particlesConfettiPaletteRgba.map { UInt32(truncatingIfNeeded: $0) }
+    }
+
+    public static var sparklePalette: [UInt32] {
+        NvParticlesPolicy.particlesSparklePaletteRgba.map { UInt32(truncatingIfNeeded: $0) }
+    }
+
+    public static var coinPalette: [UInt32] {
+        NvParticlesPolicy.particlesCoinPaletteRgba.map { UInt32(truncatingIfNeeded: $0) }
+    }
+
+    public static func confetti(
+        burstSeq: UInt32 = 0,
+        count: UInt32 = 72,
+        mode: NvEmissionMode = .burst,
+        flags: UInt32 = 0
+    ) -> NvParticlesProps {
+        NvParticlesProps(
+            shape: .confetti,
+            emitterShape: .line,
+            mode: mode,
+            flags: flags,
+            burstSeq: burstSeq,
+            count: count,
+            birthRate: 28.0,
+            lifetimeMs: 1700,
+            velocity: 380.0,
+            spreadDeg: 72.0,
+            directionDeg: -90.0,
+            gravity: 460.0,
+            drag: 1.35,
+            spinSpeed: 300.0,
+            scale: 1.05,
+            originX: 0.5,
+            originY: 0.72,
+            paletteLen: UInt32(NvParticlesPolicy.particlesMaxPaletteColors),
+            palette: confettiPalette
+        )
+    }
+
+    public static func sparkles(
+        burstSeq: UInt32 = 0,
+        count: UInt32 = 48,
+        mode: NvEmissionMode = .burst,
+        flags: UInt32 = 0
+    ) -> NvParticlesProps {
+        NvParticlesProps(
+            shape: .sparkle,
+            emitterShape: .circle,
+            mode: mode,
+            flags: flags,
+            burstSeq: burstSeq,
+            count: count,
+            birthRate: 20.0,
+            lifetimeMs: 1250,
+            velocity: 110.0,
+            spreadDeg: 360.0,
+            directionDeg: -90.0,
+            gravity: -25.0,
+            drag: 1.8,
+            spinSpeed: 140.0,
+            scale: 1.15,
+            originX: 0.5,
+            originY: 0.5,
+            paletteLen: UInt32(NvParticlesPolicy.particlesMaxPaletteColors),
+            palette: sparklePalette
+        )
+    }
+
+    public static func celebrationBurst(
+        burstSeq: UInt32 = 0,
+        count: UInt32 = 96,
+        mode: NvEmissionMode = .burst,
+        flags: UInt32 = 0
+    ) -> NvParticlesProps {
+        NvParticlesProps(
+            shape: .star,
+            emitterShape: .point,
+            mode: mode,
+            flags: flags,
+            burstSeq: burstSeq,
+            count: count,
+            birthRate: 36.0,
+            lifetimeMs: 1600,
+            velocity: 340.0,
+            spreadDeg: 360.0,
+            directionDeg: -90.0,
+            gravity: 300.0,
+            drag: 1.1,
+            spinSpeed: 260.0,
+            scale: 1.1,
+            originX: 0.5,
+            originY: 0.48,
+            paletteLen: UInt32(NvParticlesPolicy.particlesMaxPaletteColors),
+            palette: confettiPalette
+        )
+    }
+
+    public static func coinBurst(
+        burstSeq: UInt32 = 0,
+        count: UInt32 = 40,
+        mode: NvEmissionMode = .burst,
+        flags: UInt32 = 0
+    ) -> NvParticlesProps {
+        NvParticlesProps(
+            shape: .circle,
+            emitterShape: .point,
+            mode: mode,
+            flags: flags,
+            burstSeq: burstSeq,
+            count: count,
+            birthRate: 18.0,
+            lifetimeMs: 1450,
+            velocity: 420.0,
+            spreadDeg: 56.0,
+            directionDeg: -90.0,
+            gravity: 680.0,
+            drag: 0.65,
+            spinSpeed: 220.0,
+            scale: 1.15,
+            originX: 0.5,
+            originY: 0.75,
+            paletteLen: UInt32(NvParticlesPolicy.particlesMaxPaletteColors),
+            palette: coinPalette
+        )
+    }
+
+    public static func preset(
+        _ preset: NvParticlesPreset,
+        burstSeq: UInt32 = 0,
+        mode: NvEmissionMode = .burst,
+        flags: UInt32 = 0
+    ) -> NvParticlesProps {
+        switch preset {
+        case .confetti:
+            return .confetti(burstSeq: burstSeq, mode: mode, flags: flags)
+        case .sparkles:
+            return .sparkles(burstSeq: burstSeq, mode: mode, flags: flags)
+        case .celebrationBurst:
+            return .celebrationBurst(burstSeq: burstSeq, mode: mode, flags: flags)
+        case .coinBurst:
+            return .coinBurst(burstSeq: burstSeq, mode: mode, flags: flags)
+        }
+    }
+
+    public func with(
+        burstSeq: UInt32? = nil,
+        mode: NvEmissionMode? = nil,
+        flags: UInt32? = nil
+    ) -> NvParticlesProps {
+        NvParticlesProps(
+            shape: shape,
+            emitterShape: emitterShape,
+            mode: mode ?? self.mode,
+            flags: flags ?? self.flags,
+            burstSeq: burstSeq ?? self.burstSeq,
+            count: count,
+            birthRate: birthRate,
+            lifetimeMs: lifetimeMs,
+            velocity: velocity,
+            spreadDeg: spreadDeg,
+            directionDeg: directionDeg,
+            gravity: gravity,
+            drag: drag,
+            spinSpeed: spinSpeed,
+            scale: scale,
+            originX: originX,
+            originY: originY,
+            paletteLen: paletteLen,
+            palette: palette
+        )
+    }
 
     public var isReducedMotion: Bool {
         (flags & UInt32(NvParticlesPolicy.particlesFlagReducedMotion)) != 0
@@ -78,7 +260,7 @@ public struct NvParticlesProps: Equatable, Hashable, Sendable {
         originX: Float = 0.5,
         originY: Float = 0.5,
         paletteLen: UInt32 = UInt32(NvParticlesPolicy.particlesMaxPaletteColors),
-        palette: [UInt32] = [0xFF5E3FF4, 0xFF24BFFB, 0xFF81B910, 0xFFF8BD38, 0xFFF755A8, 0xFF1673F9]
+        palette: [UInt32] = NvParticlesProps.confettiPalette
     ) {
         let maxPal = Int(NvParticlesPolicy.particlesMaxPaletteColors)
         var padded = Array(palette.prefix(maxPal))

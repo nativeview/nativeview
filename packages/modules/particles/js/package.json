@@ -1,0 +1,26 @@
+{
+  "name": "@nativeview/particles",
+  "version": "0.1.0-rc.1",
+  "description": "Standalone NativeView Particles package: zero-alloc TypedArray ParticlePool, Canvas2D ParticlesPlayer, Light-DOM <nv-particles> custom element, and typed React wrapper.",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "main": "./index.ts",
+  "types": "./index.ts",
+  "exports": {
+    ".": "./index.ts",
+    "./pool": "./pool.ts",
+    "./renderer": "./renderer.ts",
+    "./element": "./element.ts",
+    "./react": "./react.ts"
+  },
+  "dependencies": {
+    "@nativeview/host": "0.1.0-rc.1"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --import ../../../core/host-ts/test/resolve_source.mjs --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}

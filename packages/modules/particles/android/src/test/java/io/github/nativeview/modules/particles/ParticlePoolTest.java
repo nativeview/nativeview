@@ -87,4 +87,26 @@ final class ParticlePoolTest {
         assertEquals(x0, pool.x[0], 1e-6f);
         assertEquals(y0, pool.y[0], 1e-6f);
     }
+
+    @Test
+    void presetFactoriesUsePolicyPalettesAndCopyHelpersWork() {
+        final ParticlesProps confetti = ParticlesProps.confetti(2);
+        assertEquals(NvParticlesTables.Values.ParticleShape.CONFETTI, confetti.shape);
+        assertEquals(72, confetti.count);
+        assertEquals(2, confetti.burstSeq);
+        assertEquals((int) NvParticlesPolicy.particlesConfettiPaletteRgba(0), confetti.palette[0]);
+
+        final ParticlesProps sparkles = ParticlesProps.sparkles(1);
+        assertEquals(NvParticlesTables.Values.ParticleShape.SPARKLE, sparkles.shape);
+        assertEquals((int) NvParticlesPolicy.particlesSparklePaletteRgba(0), sparkles.palette[0]);
+
+        final ParticlesProps coins = ParticlesProps.coinBurst(3);
+        assertEquals(NvParticlesTables.Values.ParticleShape.CIRCLE, coins.shape);
+        assertEquals(680.0f, coins.gravity, 1e-4f);
+        assertEquals((int) NvParticlesPolicy.particlesCoinPaletteRgba(0), coins.palette[0]);
+
+        final ParticlesProps next = coins.withBurstSeq(4).withFlags(NvParticlesPolicy.PARTICLES_FLAG_CLIP_TO_BOUNDS);
+        assertEquals(4, next.burstSeq);
+        assertTrue(next.clipsToBounds());
+    }
 }

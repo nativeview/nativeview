@@ -50,4 +50,23 @@ void main() {
     expect(pool.x[0], x0);
     expect(pool.y[0], y0);
   });
+
+  test('Preset constructors use single-source policy palettes and copyWith preserves fields', () {
+    final confetti = ParticlesProps.confetti(burstSeq: 2);
+    expect(confetti.shape, NvParticleShape.confetti);
+    expect(confetti.count, 72);
+    expect(confetti.palette[0], NvParticlesPolicy.particlesConfettiPaletteRgba[0]);
+
+    final sparkles = ParticlesProps.sparkles(burstSeq: 1);
+    expect(sparkles.shape, NvParticleShape.sparkle);
+    expect(sparkles.palette[0], NvParticlesPolicy.particlesSparklePaletteRgba[0]);
+
+    final coins = ParticlesProps.coinBurst(burstSeq: 3);
+    expect(coins.shape, NvParticleShape.circle);
+    expect(coins.palette[0], NvParticlesPolicy.particlesCoinPaletteRgba[0]);
+
+    final updated = coins.copyWith(burstSeq: 4, flags: NvParticlesPolicy.particlesFlagClipToBounds);
+    expect(updated.burstSeq, 4);
+    expect(updated.clipToBounds, isTrue);
+  });
 }
