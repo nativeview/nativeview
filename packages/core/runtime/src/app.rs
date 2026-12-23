@@ -163,31 +163,13 @@ impl<A: NvApp> RuntimeApp for NvAppAdapter<A> {
     }
 }
 
-/// Owns the raw `Arc<WakeBridge>` pointer passed as `ctx` to `NvSurfaceApi::set_wake_callback`.
-///
-/// Declared AFTER `app: CAbiAppInstance` in [`CAbiAppAdapter`] so `CAbiAppInstance::drop`
-/// synchronously clears the wake callback, destroys the app handle, and unloads the module
-/// strictly BEFORE `Arc::from_raw` releases the `WakeBridge`.
-struct WakeCtxGuard(Option<*const WakeBridge>);
-
-impl Drop for WakeCtxGuard {
-    fn drop(&mut self) {
-        if let Some(raw) = self.0.take() {
-            // SAFETY: `raw` was produced by `Arc::into_raw` in `install_wake_bridge`, and
-            // `CAbiAppInstance::drop` has already run `set_wake_callback(None)` and `destroy`,
-            // so no thread can dereference `raw`.
-            unsafe { drop(Arc::from_raw(raw)) };
-        }
-    }
-}
-
 /// Adapts a foreign or statically linked C ABI `nv_get_interface` module to [`RuntimeApp`].
 pub struct CAbiAppAdapter {
     // Field order is load-bearing: `app` MUST drop before `wake_ctx` so `clear_wake_callback`,
     // `surface.destroy`, and module unload complete before `Arc<WakeBridge>` is released.
     app: CAbiAppInstance,
     patch_scratch: Vec<u8>,
-    wake_ctx: WakeCtxGuard,
+    wake_ctx: Option<Arc<WakeBridge>>,
 }
 
 /// Trampoline passed to `NvSurfaceApi::set_wake_callback`: forwards any-thread C ABI wakes into
@@ -204,12 +186,8 @@ unsafe extern "C" fn c_abi_wake_trampoline(ctx: *mut std::ffi::c_void) {
 
 fn c_abi_app_error(err: CAbiAppError) -> RuntimeError {
     match err {
-        CAbiAppError::MissingSurfaceInterface => RuntimeError::Unsupported(
-            "app exports no complete NV_IFACE_SURFACE (missing table or NULL slot)",
-        ),
-        CAbiAppError::NullHandle => {
-            RuntimeError::InvalidArg("app surface create returned a NULL app handle")
-        }
+        CAbiAppError::MissingSurfaceInterface => RuntimeError::Unsupported(err.message()),
+        CAbiAppError::NullHandle => RuntimeError::InvalidArg(err.message()),
     }
 }
 
@@ -218,7 +196,7 @@ impl CAbiAppAdapter {
         Self {
             app,
             patch_scratch: Vec::new(),
-            wake_ctx: WakeCtxGuard(None),
+            wake_ctx: None,
         }
     }
 
@@ -306,25 +284,17 @@ impl RuntimeApp for CAbiAppAdapter {
     /// pre-install pending wake synchronously through `c_abi_wake_trampoline` -> `wake.trigger()`
     /// (which honors any active `WakeBridge::defer_guard` while the surface write lock is held).
     fn install_wake_bridge(&mut self, wake: Arc<WakeBridge>) -> bool {
-        if !self.app.has_wake_callback_support() {
-            return false;
-        }
-        if let Some(prev) = self.wake_ctx.0.take() {
+        if self.wake_ctx.is_some() {
             self.app.clear_wake_callback();
-            // SAFETY: `prev` came from `Arc::into_raw` below and `clear_wake_callback()` blocked
-            // until any in-flight `c_abi_wake_trampoline` invocation returned.
-            unsafe { drop(Arc::from_raw(prev)) };
+            self.wake_ctx = None;
         }
-        let raw = Arc::into_raw(wake);
-        // SAFETY: `self.app` is live; `raw` stays alive in `self.wake_ctx` until unregistered
-        // via `clear_wake_callback()` in a later install or `CAbiAppInstance::drop` (which drops
-        // strictly before `self.wake_ctx`).
-        let installed = unsafe {
-            self.app
-                .set_wake_callback(Some(c_abi_wake_trampoline), raw.cast_mut().cast())
-        };
-        debug_assert!(installed);
-        self.wake_ctx.0 = Some(raw);
+        let slot = self.wake_ctx.insert(wake);
+        let raw = Arc::as_ptr(slot).cast_mut().cast();
+        // SAFETY: `self.app` is live; `self.wake_ctx` keeps the `Arc` alive until cleared above
+        // or after `self.app` drops (`clear_wake_callback` + `destroy` + module unload).
+        if !unsafe { self.app.set_wake_callback(Some(c_abi_wake_trampoline), raw) } {
+            self.wake_ctx = None;
+        }
         false
     }
 

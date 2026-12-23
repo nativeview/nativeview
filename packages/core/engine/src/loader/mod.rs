@@ -36,7 +36,6 @@ pub struct HotAppInstance {
     app: CAbiAppInstance,
     bound_tick_hooks: Option<SharedTickHooks>,
     installed_tick_hooks: Vec<TickHookId>,
-    generation: u64,
 }
 
 impl HotAppInstance {
@@ -60,13 +59,11 @@ impl HotAppInstance {
         surface_id: SurfaceId,
         prior_state: Option<&[u8]>,
     ) -> Result<Self, LoaderError> {
-        let generation = module.generation();
         let app = CAbiAppInstance::from_module_with_state(module.clone(), surface_id, prior_state)?;
         Ok(Self {
             app,
             bound_tick_hooks: None,
             installed_tick_hooks: Vec::new(),
-            generation,
         })
     }
 
@@ -85,7 +82,7 @@ impl HotAppInstance {
     /// Returns the currently loaded hot-reload generation number.
     #[inline]
     pub fn generation(&self) -> u64 {
-        self.generation
+        self.app.module().map_or(0, NvAppModule::generation)
     }
 
     /// Returns the filesystem path of the staged or in-place `cdylib` currently loaded.
@@ -328,7 +325,7 @@ impl HotAppInstance {
         next_direct: Option<NvDirectHostEnv>,
     ) -> Result<ReloadOutcome, LoaderError> {
         let surface_id = self.surface_id();
-        let next_gen = self.generation + 1;
+        let next_gen = self.generation() + 1;
         let (candidate, preserved_state_bytes) = {
             let saved = self.snapshot_state();
             let len = saved.len();
@@ -381,7 +378,7 @@ impl HotAppInstance {
     ) -> Result<ReloadOutcome, LoaderError> {
         let len = prior_state.map_or(0, <[u8]>::len);
         let candidate =
-            Self::load(new_dylib_path, self.surface_id(), self.generation + 1, prior_state)?;
+            Self::load(new_dylib_path, self.surface_id(), self.generation() + 1, prior_state)?;
         Ok(self.commit_reloaded_candidate(
             candidate,
             next_host,
@@ -401,8 +398,8 @@ impl HotAppInstance {
         on_old_direct_deactivate: impl FnOnce(),
         on_old_unbound: impl FnOnce(),
     ) -> ReloadOutcome {
-        let previous_generation = self.generation;
-        let next_gen = candidate.generation;
+        let previous_generation = self.generation();
+        let next_gen = candidate.generation();
         let next_tick_hooks = self.bound_tick_hooks.clone();
         if let Some(cb) = next_host {
             candidate.bind_host(Some(cb));
@@ -412,6 +409,7 @@ impl HotAppInstance {
         }
         let mut old = std::mem::replace(self, candidate);
         old.clear_tick_hooks();
+        old.app.clear_wake_callback();
         on_old_direct_deactivate();
         if old.app.bound_direct_host().is_some() {
             let _ = old.bind_direct_host(None);

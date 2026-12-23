@@ -2,7 +2,7 @@
 //!
 //! Single-sources all 9 modular NV C-ABI vtables (`NV_IFACE_SURFACE`, `LAYOUT`, `COMPONENT`,
 //! `DEV`, `HOST`, `DIRECT_HOST`, `POINTER`, `FRAME`, `TICK_HOOKS`) and their zero-copy FFI calls
-//! + safe teardown ordering for both [`crate::loader::HotAppInstance`] and `nv_runtime`'s
+//! + safe teardown ordering for both `loader::HotAppInstance` and `nv_runtime`'s
 //! `CAbiAppAdapter`. Works on every target including `wasm32` (no `dynamic-loader` required).
 
 use core::ffi::c_void;
@@ -36,14 +36,22 @@ pub enum CAbiAppError {
     NullHandle,
 }
 
-impl fmt::Display for CAbiAppError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl CAbiAppError {
+    /// Static human-readable diagnostic message for this error.
+    #[inline]
+    pub const fn message(self) -> &'static str {
         match self {
             Self::MissingSurfaceInterface => {
-                f.write_str("app exports no complete NV_IFACE_SURFACE (missing table or NULL slot)")
+                "app exports no complete NV_IFACE_SURFACE (missing table or NULL slot)"
             }
-            Self::NullHandle => f.write_str("app surface create returned a NULL app handle"),
+            Self::NullHandle => "app surface create returned a NULL app handle",
         }
+    }
+}
+
+impl fmt::Display for CAbiAppError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.message())
     }
 }
 
@@ -408,13 +416,8 @@ impl CAbiAppInstance {
     pub fn set_props(&mut self, entries: &[NvMapEntry]) -> Result<bool, CapabilityUnsupported> {
         let api = self.tables.component.ok_or(CapabilityUnsupported)?;
         let count = u32::try_from(entries.len()).map_err(|_| CapabilityUnsupported)?;
-        let ptr = if entries.is_empty() {
-            core::ptr::null()
-        } else {
-            entries.as_ptr()
-        };
         // SAFETY: `self.handle` is live and `entries` stays borrowed for this synchronous FFI call.
-        Ok(unsafe { (api.set_props)(self.handle, ptr, count) != 0 })
+        Ok(unsafe { (api.set_props)(self.handle, slab_ptr(entries), count) != 0 })
     }
 
     /// Drains outbound component events as an ingress-validated zero-copy [`ValidatedEvents`].
