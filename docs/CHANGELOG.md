@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## One Caller for C-ABI Tick Hooks
+
+- **`RawTickHook` (`packages/core/engine/src/app/raw_tick_hook.rs`)** owns a tick hook's vtable and context and makes every call into it. The native host and the WASM guest had a copy each. A guest now applies the host's checks too: a hook without a `tick` callback is rejected, and overrides without a node or without any changed field are dropped.
+
+---
+
 ## `rustc_codegen_js` Emit Goldens Restored & Unused Interop Removed
 
 - **Functions that return nothing emit nothing (`packages/tools/rustc-codegen-js/backend/src/body/uses.rs`)**: the MIR visitor reports a `return` as a read of `_0`, which kept `let _0; … _0 = undefined;` alive in every such function of the Object model. The use counts no longer include that read.

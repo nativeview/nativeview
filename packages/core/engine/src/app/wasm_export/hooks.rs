@@ -1,121 +1,54 @@
-//! Owned guest-side [`AppTickHook`] container and registrar trampoline for `export_nv_wasm_app!`.
+//! Guest side of the tick hooks for `export_nv_wasm_app!`: the registrar trampoline and the buffers
+//! that published overrides are encoded from.
 
 use core::ffi::c_void;
-use core::mem::size_of;
 
 use nativeview_abi::{
-    NodeId, NvPublishOverride, NvRuntimeStatus, NvTickHookVtable, NvTickHookWakeFn,
+    NodeId, NvPublishOverride, NvRuntimeStatus, NvTickHookVtable, ResourceOverrideRecord,
+    ResourceOverrideSlice,
 };
 
-use crate::ext::frame::TickDemand;
+use crate::app::raw_tick_hook::{read_tick_hook_vtable, OverrideSink, RawTickHook};
 
-/// Owned guest-side `AppTickHook` registered via [`crate::NvApp::install_tick_hooks`].
-pub(super) struct GuestTickHook {
-    pub(super) vtable: NvTickHookVtable,
-    ctx: *mut c_void,
+/// Raw published overrides of one frame, reused so a steady-state frame allocates nothing.
+#[derive(Default)]
+pub(super) struct GuestOverrides {
+    pub(super) overrides: Vec<NvPublishOverride>,
+    pub(super) settled: Vec<(NodeId, u32)>,
+    resources: Vec<ResourceOverrideRecord>,
+    resource_words: Vec<u32>,
 }
 
-impl GuestTickHook {
-    pub(super) fn demand(&self) -> TickDemand {
-        let Some(f) = self.vtable.demand else {
-            return TickDemand::Idle;
-        };
-        let mut next_ms = 0u32;
-        // SAFETY: `self.ctx` is owned exclusively by `self` until `Drop`.
-        let raw = unsafe { f(self.ctx, &mut next_ms) };
-        TickDemand::from_abi(raw, next_ms).unwrap_or(TickDemand::Idle)
+impl GuestOverrides {
+    pub(super) fn clear(&mut self) {
+        self.overrides.clear();
+        self.settled.clear();
+        self.resources.clear();
+        self.resource_words.clear();
     }
 
-    pub(super) fn tick(&mut self, dt_s: f32, now_ms: u64) -> TickDemand {
-        let Some(f) = self.vtable.tick else {
-            return self.demand();
-        };
-        let mut next_ms = 0u32;
-        // SAFETY: `self.ctx` is owned exclusively by `self`.
-        let raw = unsafe { f(self.ctx, dt_s, now_ms, &mut next_ms) };
-        TickDemand::from_abi(raw, next_ms).unwrap_or(TickDemand::Idle)
+    pub(super) fn is_empty(&self) -> bool {
+        self.overrides.is_empty() && self.settled.is_empty() && self.resources.is_empty()
     }
 
-    pub(super) fn has_publish_overrides(&self) -> bool {
-        let Some(f) = self.vtable.has_publish_overrides else {
-            return false;
-        };
-        // SAFETY: `self.ctx` is owned exclusively by `self`.
-        unsafe { f(self.ctx) != 0 }
-    }
-
-    pub(super) fn take_publish_dirty(&mut self) -> bool {
-        let Some(f) = self.vtable.take_publish_dirty else {
-            return false;
-        };
-        // SAFETY: `self.ctx` is owned exclusively by `self`.
-        unsafe { f(self.ctx) != 0 }
-    }
-
-    pub(super) fn collect_publish_overrides(
-        &mut self,
-        overrides: &mut Vec<NvPublishOverride>,
-        settled: &mut Vec<(NodeId, u32)>,
-        resources: &mut Vec<nativeview_abi::ResourceOverrideRecord>,
-        resource_words: &mut Vec<u32>,
-    ) {
-        let Some(f) = self.vtable.collect_publish_overrides else {
-            return;
-        };
-        struct Collector<'a> {
-            overrides: &'a mut Vec<NvPublishOverride>,
-            settled: &'a mut Vec<(NodeId, u32)>,
-            resources: &'a mut Vec<nativeview_abi::ResourceOverrideRecord>,
-            resource_words: &'a mut Vec<u32>,
-        }
-        unsafe extern "C" fn emit_resource(ctx: *mut c_void, node: NodeId, field: u32, kind: u64, words: *const u32, len: u32) {
-            if ctx.is_null() || words.is_null() || len == 0 || len > nativeview_abi::NV_OVERRIDE_RES_MAX_WORDS {
-                return;
-            }
-            // SAFETY: Stack `Collector` lives for the entire synchronous `collect` call.
-            let col = unsafe { &mut *ctx.cast::<Collector<'_>>() };
-            let start = col.resource_words.len() as u32;
-            // SAFETY: The hook guarantees `words[..len]` is readable for the call.
-            col.resource_words.extend_from_slice(unsafe { core::slice::from_raw_parts(words, len as usize) });
-            col.resources.push(nativeview_abi::ResourceOverrideRecord { node, field, kind, start, len });
-        }
-        unsafe extern "C" fn emit_override(ctx: *mut c_void, ov: *const NvPublishOverride) {
-            if ctx.is_null() || ov.is_null() {
-                return;
-            }
-            // SAFETY: Stack `Collector` lives for the entire synchronous `collect` call.
-            let col = unsafe { &mut *ctx.cast::<Collector<'_>>() };
-            // SAFETY: Hook guarantees `ov` points to a readable `NvPublishOverride`.
-            col.overrides.push(unsafe { *ov });
-        }
-        unsafe extern "C" fn emit_settled(ctx: *mut c_void, node: NodeId, mask: u32) {
-            if ctx.is_null() {
-                return;
-            }
-            // SAFETY: Stack `Collector` lives for the entire synchronous `collect` call.
-            let col = unsafe { &mut *ctx.cast::<Collector<'_>>() };
-            col.settled.push((node, mask));
-        }
-        let mut col = Collector { overrides, settled, resources, resource_words };
-        let col_ptr = core::ptr::from_mut(&mut col).cast::<c_void>();
-        // SAFETY: `self.ctx` is live and `col_ptr` remains valid for this synchronous call.
-        unsafe { f(self.ctx, col_ptr, emit_override, emit_resource, emit_settled) };
-    }
-
-    pub(super) fn bind_waker(&mut self, wake: NvTickHookWakeFn, wake_ctx: *mut c_void) {
-        if let Some(f) = self.vtable.bind_waker {
-            // SAFETY: `self.ctx` is live and `wake_ctx` outlives this hook (dropped after `hooks`).
-            unsafe { f(self.ctx, wake, wake_ctx) };
-        }
+    pub(super) fn resources(&self) -> ResourceOverrideSlice<'_> {
+        ResourceOverrideSlice { records: &self.resources, words: &self.resource_words }
     }
 }
 
-impl Drop for GuestTickHook {
-    fn drop(&mut self) {
-        if let Some(destroy) = self.vtable.destroy {
-            // SAFETY: `self.ctx` was transferred to us on registration and is destroyed once.
-            unsafe { destroy(self.ctx) };
-        }
+impl OverrideSink for GuestOverrides {
+    fn push_override(&mut self, ov: &NvPublishOverride) {
+        self.overrides.push(*ov);
+    }
+
+    fn push_resource(&mut self, node: NodeId, field: u32, kind: u64, words: &[u32]) {
+        let start = self.resource_words.len() as u32;
+        self.resource_words.extend_from_slice(words);
+        self.resources.push(ResourceOverrideRecord { node, field, kind, start, len: words.len() as u32 });
+    }
+
+    fn push_settled(&mut self, node: NodeId, mask: u32) {
+        self.settled.push((node, mask));
     }
 }
 
@@ -124,34 +57,35 @@ pub(super) unsafe extern "C" fn registrar_add_guest_hook(
     hook: *const NvTickHookVtable,
     ctx: *mut c_void,
 ) -> i32 {
-    if registrar_ctx.is_null()
-        || !registrar_ctx.cast::<Vec<GuestTickHook>>().is_aligned()
-        || hook.is_null()
-        || !hook.is_aligned()
-    {
+    let hooks = registrar_ctx.cast::<Vec<RawTickHook>>();
+    if hooks.is_null() || !hooks.is_aligned() {
         return NvRuntimeStatus::InvalidArg.as_i32();
     }
-    // SAFETY: `hook` is non-null and aligned for `NvTickHookVtable` (alignment >= `align_of::<u32>()`),
-    // and caller guarantees the leading `u32` `struct_size` prefix is readable before dereferencing.
-    let struct_size = unsafe { *hook.cast::<u32>() };
-    if (struct_size as usize) < size_of::<NvTickHookVtable>() {
+    // SAFETY: Caller upholds the `NvTickHookAddFn` contract for `hook`.
+    let Ok(vtable) = (unsafe { read_tick_hook_vtable(hook) }) else {
         return NvRuntimeStatus::InvalidArg.as_i32();
+    };
+    // SAFETY: `registrar_ctx` points to an aligned `Vec` on the caller's stack, and the registering
+    // app keeps `vtable`'s callbacks and `ctx` valid until the hook is destroyed.
+    let (hooks, hook) = unsafe { (&mut *hooks, RawTickHook::new(vtable, ctx)) };
+    hooks.push(hook);
+    // Armed only now: a failed push leaves `ctx` to the caller.
+    if let Some(hook) = hooks.last_mut() {
+        hook.arm_ownership();
     }
-    // SAFETY: Prefix confirmed `struct_size >= size_of::<NvTickHookVtable>()` and `hook` is aligned.
-    let vtable = unsafe { *hook };
-    // SAFETY: `registrar_ctx` points to an aligned `Vec<GuestTickHook>` on the caller's stack.
-    let hooks = unsafe { &mut *registrar_ctx.cast::<Vec<GuestTickHook>>() };
-    hooks.push(GuestTickHook { vtable, ctx });
     NvRuntimeStatus::Ok.as_i32()
 }
 
 #[cfg(test)]
 mod tests {
+    use core::cell::Cell;
+    use core::mem::size_of;
+
     use super::*;
 
     #[test]
     fn registrar_rejects_null_misaligned_and_undersized_vtable_before_deref() {
-        let mut hooks: Vec<GuestTickHook> = Vec::new();
+        let mut hooks: Vec<RawTickHook> = Vec::new();
         let reg_ctx = core::ptr::from_mut(&mut hooks).cast::<c_void>();
 
         // SAFETY: `reg_ctx` points to `hooks`; null `hook` is rejected without dereferencing.
@@ -180,5 +114,26 @@ mod tests {
         let rc_small = unsafe { registrar_add_guest_hook(reg_ctx, tiny_ptr, core::ptr::null_mut()) };
         assert_eq!(rc_small, NvRuntimeStatus::InvalidArg.as_i32());
         assert!(hooks.is_empty());
+    }
+
+    #[test]
+    fn registrar_accepts_an_exact_vtable_with_tick_and_then_owns_its_context() {
+        let valid = crate::app::raw_tick_hook::tests::vtable();
+        let mut larger = valid;
+        larger.struct_size += 8;
+        let without_tick = NvTickHookVtable { tick: None, ..valid };
+        let (destroyed, mut hooks) = (Cell::new(0u32), Vec::<RawTickHook>::new());
+        let ctx = core::ptr::from_ref(&destroyed).cast_mut().cast::<c_void>();
+        let mut add = |vtable: &NvTickHookVtable| {
+            // SAFETY: `hooks`, `vtable` and `ctx` are live for the call, and `ctx` outlives `hooks`.
+            unsafe { registrar_add_guest_hook((&raw mut hooks).cast(), vtable, ctx) }
+        };
+        assert_eq!(add(&larger), NvRuntimeStatus::InvalidArg.as_i32());
+        assert_eq!(add(&without_tick), NvRuntimeStatus::InvalidArg.as_i32());
+        assert_eq!(add(&valid), NvRuntimeStatus::Ok.as_i32());
+        assert_eq!(hooks.len(), 1);
+        assert_eq!(destroyed.get(), 0, "a rejected hook keeps its context");
+        drop(hooks);
+        assert_eq!(destroyed.get(), 1);
     }
 }

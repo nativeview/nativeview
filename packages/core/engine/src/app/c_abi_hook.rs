@@ -10,34 +10,17 @@ use nativeview_abi::{
     slab_ptr, NodeId, NvAnimKeyframe, NvAppHandle, NvBufferSlice, NvCommitView,
     NvCompositorAnimation, NvLayoutRect, NvNodeRow, NvPublishOverride, NvRuntimeStatus,
     NvScrollContainer, NvScrollOffset, NvTickHookRegistrar, NvTickHookVtable, NvTickHooksApi,
-    NvTickOutcome, NV_COMMIT_FLAG_SUPPRESS_TRANSITIONS, NV_COMMIT_FLAG_TOKENS_CHANGED,
+    NV_COMMIT_FLAG_SUPPRESS_TRANSITIONS, NV_COMMIT_FLAG_TOKENS_CHANGED,
     NV_SETTLED_RECT, NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
 };
 use nativeview_store::{ChangeSet, NodeStore, ResourceId, ResourceStore, Transaction};
 
 use super::ffi_catch_unwind;
+use super::raw_tick_hook::{read_tick_hook_vtable, tick_hook_priority, OverrideSink, RawTickHook};
 use crate::ext::frame::{
     FrameTickHook, FrameTickRegistry, NodePublishOverride, ScenePublishOverrides, SlotWaker,
-    TickDemand, TickHookId, TickPriority,
+    TickDemand, TickHookId,
 };
-
-#[derive(Clone, Copy)]
-struct SendPtr(*mut c_void);
-
-// SAFETY: Ownership of the raw C-ABI hook context transfers to the registry; every callback runs
-// under the registry's exclusive `&mut` access until `destroy`.
-unsafe impl Send for SendPtr {}
-
-#[inline]
-fn demand_from_abi(raw: u32, next_ms: u32) -> TickDemand {
-    TickDemand::from_outcome(NvTickOutcome {
-        changed: 0,
-        demand: raw,
-        next_tick_ms: next_ms,
-        flags: 0,
-    })
-    .unwrap_or(TickDemand::Idle)
-}
 
 unsafe extern "C" fn commit_resource_payload(
     resource_ctx: *mut c_void,
@@ -63,63 +46,26 @@ unsafe extern "C" fn commit_resource_payload(
     NvRuntimeStatus::Ok.as_i32()
 }
 
-unsafe extern "C" fn emit_publish_override(sink_ctx: *mut c_void, ov: *const NvPublishOverride) {
-    if sink_ctx.is_null() || ov.is_null() {
-        return;
+impl OverrideSink for ScenePublishOverrides {
+    fn push_override(&mut self, ov: &NvPublishOverride) {
+        self.entries.extend(NodePublishOverride::from_abi(ov));
     }
-    // SAFETY: `sink_ctx` borrows `&mut ScenePublishOverrides` for `collect_publish_overrides`.
-    let out = unsafe { &mut *(sink_ctx.cast::<ScenePublishOverrides>()) };
-    // SAFETY: Non-null `ov` points to a readable `NvPublishOverride`.
-    let raw = unsafe { *ov };
-    if let Some(entry) = NodePublishOverride::from_abi(&raw) {
-        out.entries.push(entry);
-    }
-}
 
-unsafe extern "C" fn emit_resource_override(
-    sink_ctx: *mut c_void,
-    node_id: NodeId,
-    field: u32,
-    kind: u64,
-    words: *const u32,
-    len: u32,
-) {
-    if sink_ctx.is_null()
-        || node_id.is_null()
-        || words.is_null()
-        || len == 0
-        || len > nativeview_abi::NV_OVERRIDE_RES_MAX_WORDS
-    {
-        return;
+    fn push_resource(&mut self, node: NodeId, field: u32, kind: u64, words: &[u32]) {
+        self.push_resource_words(node, field, kind, words);
     }
-    // SAFETY: `sink_ctx` borrows `&mut ScenePublishOverrides` for `collect_publish_overrides`.
-    let out = unsafe { &mut *(sink_ctx.cast::<ScenePublishOverrides>()) };
-    // SAFETY: The hook guarantees `words[..len]` is readable for the call.
-    let words = unsafe { core::slice::from_raw_parts(words, len as usize) };
-    out.push_resource_words(node_id, field, kind, words);
-}
 
-unsafe extern "C" fn emit_settled_override(
-    sink_ctx: *mut c_void,
-    node_id: NodeId,
-    settled_mask: u32,
-) {
-    if sink_ctx.is_null() || node_id.is_null() || settled_mask == 0 {
-        return;
-    }
-    // SAFETY: `sink_ctx` borrows `&mut ScenePublishOverrides` for `collect_publish_overrides`.
-    let out = unsafe { &mut *(sink_ctx.cast::<ScenePublishOverrides>()) };
-    if (settled_mask & NV_SETTLED_VISUAL) != 0 {
-        out.settled_visual.push(node_id);
-    }
-    if (settled_mask & NV_SETTLED_TRANSFORM) != 0 {
-        out.settled_transform.push(node_id);
-    }
-    if (settled_mask & NV_SETTLED_TYPOGRAPHY) != 0 {
-        out.settled_typography.push(node_id);
-    }
-    if (settled_mask & NV_SETTLED_RECT) != 0 {
-        out.settled_rect.push(node_id);
+    fn push_settled(&mut self, node: NodeId, mask: u32) {
+        for (bit, settled) in [
+            (NV_SETTLED_VISUAL, &mut self.settled_visual),
+            (NV_SETTLED_TRANSFORM, &mut self.settled_transform),
+            (NV_SETTLED_TYPOGRAPHY, &mut self.settled_typography),
+            (NV_SETTLED_RECT, &mut self.settled_rect),
+        ] {
+            if (mask & bit) != 0 {
+                settled.push(node);
+            }
+        }
     }
 }
 
@@ -157,45 +103,11 @@ unsafe extern "C" fn slot_wake(wake_ctx: *mut c_void) {
     unsafe { &*wake_ctx.cast::<SlotWaker>() }.wake();
 }
 
-/// Validates and copies a caller's [`NvTickHookVtable`] (`struct_size`, required `tick`).
-///
-/// # Safety
-/// `hook` must be null or point to at least a readable leading `u32` `struct_size`, and if that
-/// equals `size_of::<NvTickHookVtable>()`, to a readable [`NvTickHookVtable`].
-pub unsafe fn read_tick_hook_vtable(
-    hook: *const NvTickHookVtable,
-) -> Result<NvTickHookVtable, &'static str> {
-    if hook.is_null() || !hook.is_aligned() {
-        return Err("null or misaligned NvTickHookVtable");
-    }
-    // SAFETY: Non-null, aligned `hook` points to at least its leading `u32` `struct_size` field.
-    let struct_size = unsafe { hook.cast::<u32>().read() } as usize;
-    if struct_size != core::mem::size_of::<NvTickHookVtable>() {
-        return Err("NvTickHookVtable::struct_size mismatch");
-    }
-    // SAFETY: Verified `struct_size == size_of::<NvTickHookVtable>()` and alignment above.
-    let vtable = unsafe { hook.read() };
-    if vtable.tick.is_none() {
-        return Err("NvTickHookVtable::tick callback is required");
-    }
-    Ok(vtable)
-}
-
-/// Converts a validated [`NvTickHookVtable::priority`] into a [`TickPriority`].
-#[inline]
-pub fn tick_hook_priority(vtable: &NvTickHookVtable) -> TickPriority {
-    TickPriority(vtable.priority.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16)
-}
-
 /// Zero-alloc steady-state [`FrameTickHook`] wrapping a caller-supplied [`NvTickHookVtable`].
 pub struct CAbiTickHook {
-    vtable: NvTickHookVtable,
-    ctx: SendPtr,
-    /// Armed immediately before ownership transfers; while `false`, `Drop` leaves `ctx` to the
-    /// caller so failed/panicking registrations never double-free `ctx`.
-    owns_ctx: bool,
-    /// The slot waker handed to `vtable.bind_waker`; boxed so its address stays stable, and
-    /// dropped only after `destroy` returned (fields drop after `Drop::drop`).
+    /// Declared first: `destroy` returns before `waker` drops.
+    raw: RawTickHook,
+    /// The slot waker handed to `vtable.bind_waker`; boxed so its address stays stable.
     waker: Option<Box<SlotWaker>>,
     /// Reusable `NvTableView` scratch populated and cleared synchronously inside `on_commit`
     /// (capacity stays warm for 0 allocs; never retains borrowed pointers across calls).
@@ -204,8 +116,8 @@ pub struct CAbiTickHook {
     dirty_buf: Vec<NodeId>,
 }
 
-// SAFETY: `CAbiTickHook` is owned exclusively by its registry; `ctx` ownership transfers under
-// the C-ABI contract, and `tables` is always empty between calls.
+// SAFETY: `CAbiTickHook` is owned exclusively by its registry, and `tables` is always empty between
+// calls.
 unsafe impl Send for CAbiTickHook {}
 
 impl CAbiTickHook {
@@ -217,9 +129,8 @@ impl CAbiTickHook {
     /// `ctx` must be the context `vtable`'s callbacks expect.
     pub unsafe fn new(vtable: NvTickHookVtable, ctx: *mut c_void) -> Self {
         Self {
-            vtable,
-            ctx: SendPtr(ctx),
-            owns_ctx: false,
+            // SAFETY: Forwarded caller contract.
+            raw: unsafe { RawTickHook::new(vtable, ctx) },
             waker: None,
             tables: Vec::new(),
             dirty_buf: Vec::new(),
@@ -229,35 +140,18 @@ impl CAbiTickHook {
     /// Arms `Drop` to invoke `vtable.destroy(ctx)`.
     #[inline]
     pub fn arm_ownership(&mut self) {
-        self.owns_ctx = true;
-    }
-}
-
-impl Drop for CAbiTickHook {
-    fn drop(&mut self) {
-        if self.owns_ctx
-            && let Some(destroy) = self.vtable.destroy
-        {
-            // SAFETY: Hook ownership transferred to this wrapper on registration success.
-            unsafe { destroy(self.ctx.0) };
-        }
+        self.raw.arm_ownership();
     }
 }
 
 impl FrameTickHook for CAbiTickHook {
     #[inline]
     fn demand(&self) -> TickDemand {
-        let Some(f) = self.vtable.demand else {
-            return TickDemand::Idle;
-        };
-        let mut next_ms = 0u32;
-        // SAFETY: `ctx` is live until `Drop`.
-        let raw = unsafe { f(self.ctx.0, &raw mut next_ms) };
-        demand_from_abi(raw, next_ms)
+        self.raw.demand()
     }
 
     fn on_commit(&mut self, store: &NodeStore, changes: &ChangeSet) -> TickDemand {
-        let Some(f) = self.vtable.on_commit else {
+        let Some(f) = self.raw.vtable.on_commit else {
             return self.demand();
         };
         store.publish_table_views(changes, &mut self.tables, &mut self.dirty_buf);
@@ -284,11 +178,10 @@ impl FrameTickHook for CAbiTickHook {
             resource_ctx: core::ptr::from_ref(store.resources()).cast_mut().cast(),
             resource_payload: Some(commit_resource_payload),
         };
-        let mut next_ms = 0u32;
         // SAFETY: `commit` and its borrowed slices/resource_ctx live for the duration of this call.
-        let raw = unsafe { f(self.ctx.0, &raw const commit, &raw mut next_ms) };
+        let demand = self.raw.call(|ctx, next_ms| unsafe { f(ctx, &raw const commit, next_ms) });
         self.tables.clear();
-        demand_from_abi(raw, next_ms)
+        demand
     }
 
     fn on_layout(
@@ -298,23 +191,21 @@ impl FrameTickHook for CAbiTickHook {
         box_kinds: &[u8],
         flags: u32,
     ) -> TickDemand {
-        let Some(f) = self.vtable.on_layout else {
+        let Some(f) = self.raw.vtable.on_layout else {
             return TickDemand::Idle;
         };
         let cap = rects.len().min(box_kinds.len()) as u32;
-        let mut next_ms = 0u32;
         // SAFETY: `rects` and `box_kinds` remain valid for `cap` entries during this call.
-        let raw = unsafe {
+        self.raw.call(|ctx, next_ms| unsafe {
             f(
-                self.ctx.0,
+                ctx,
                 slab_ptr(rects),
                 slab_ptr(box_kinds),
                 cap,
                 flags,
-                &raw mut next_ms,
+                next_ms,
             )
-        };
-        demand_from_abi(raw, next_ms)
+        })
     }
 
     fn on_scroll(
@@ -323,124 +214,90 @@ impl FrameTickHook for CAbiTickHook {
         scroll_offsets: &[NvScrollOffset],
         scroll_containers: &[NvScrollContainer],
     ) -> TickDemand {
-        let Some(f) = self.vtable.on_scroll else {
+        let Some(f) = self.raw.vtable.on_scroll else {
             return TickDemand::Idle;
         };
-        let mut next_ms = 0u32;
         // SAFETY: `scroll_offsets` and `scroll_containers` live for this synchronous call.
-        let raw = unsafe {
+        self.raw.call(|ctx, next_ms| unsafe {
             f(
-                self.ctx.0,
+                ctx,
                 slab_ptr(scroll_offsets),
                 scroll_offsets.len() as u32,
                 slab_ptr(scroll_containers),
                 scroll_containers.len() as u32,
-                &raw mut next_ms,
+                next_ms,
             )
-        };
-        demand_from_abi(raw, next_ms)
+        })
     }
 
+    #[inline]
     fn tick(&mut self, _tx: &mut Transaction<'_>, dt_s: f32, now_ms: u64) -> TickDemand {
-        let Some(f) = self.vtable.tick else {
-            return TickDemand::Idle;
-        };
-        let mut next_ms = 0u32;
-        // SAFETY: `ctx` is live until `Drop`.
-        let raw = unsafe { f(self.ctx.0, dt_s, now_ms, &raw mut next_ms) };
-        demand_from_abi(raw, next_ms)
+        self.raw.tick(dt_s, now_ms)
     }
 
     #[inline]
     fn has_publish_overrides(&self) -> bool {
-        let Some(f) = self.vtable.has_publish_overrides else {
-            return false;
-        };
-        // SAFETY: `ctx` is live until `Drop`.
-        unsafe { f(self.ctx.0) != 0 }
+        self.raw.has_publish_overrides()
     }
 
     #[inline]
     fn take_publish_dirty(&mut self) -> bool {
-        let Some(f) = self.vtable.take_publish_dirty else {
-            return false;
-        };
-        // SAFETY: `ctx` is live until `Drop`.
-        unsafe { f(self.ctx.0) != 0 }
+        self.raw.take_publish_dirty()
     }
 
     fn collect_publish_overrides(&mut self, out: &mut ScenePublishOverrides) {
-        if let Some(f) = self.vtable.collect_publish_overrides {
-            // SAFETY: `out` lives for the synchronous call; trampolines push directly into `out`.
+        self.raw.collect_publish_overrides(out);
+        if let Some(f) = self.raw.vtable.collect_compositor_animations {
+            // SAFETY: `out` lives for the synchronous call; the trampoline pushes directly into it.
             unsafe {
-                f(
-                    self.ctx.0,
-                    core::ptr::from_mut(out).cast(),
-                    emit_publish_override,
-                    emit_resource_override,
-                    emit_settled_override,
-                );
-            }
-        }
-        if let Some(f) = self.vtable.collect_compositor_animations {
-            // SAFETY: `out` lives for the synchronous call; trampoline pushes directly into `out`.
-            unsafe {
-                f(
-                    self.ctx.0,
-                    core::ptr::from_mut(out).cast(),
-                    emit_compositor_animation,
-                );
+                f(self.raw.ctx(), core::ptr::from_mut(out).cast(), emit_compositor_animation);
             }
         }
     }
 
     fn on_clock(&mut self, now_ms: u64) {
-        if let Some(f) = self.vtable.on_clock {
+        if let Some(f) = self.raw.vtable.on_clock {
             // SAFETY: `ctx` is live until `Drop`.
-            unsafe { f(self.ctx.0, now_ms) };
+            unsafe { f(self.raw.ctx(), now_ms) };
         }
     }
 
     fn on_scene_reset(&mut self) {
-        if let Some(f) = self.vtable.on_scene_reset {
+        if let Some(f) = self.raw.vtable.on_scene_reset {
             // SAFETY: `ctx` is live until `Drop`.
-            unsafe { f(self.ctx.0) };
+            unsafe { f(self.raw.ctx()) };
         }
     }
 
     fn bind_waker(&mut self, waker: SlotWaker) {
-        let Some(f) = self.vtable.bind_waker else {
+        if self.raw.vtable.bind_waker.is_none() {
             return;
-        };
+        }
         let previous = self.waker.replace(Box::new(waker));
         let wake_ctx = self
             .waker
             .as_deref()
             .map_or(core::ptr::null_mut(), |w| core::ptr::from_ref(w).cast_mut().cast());
-        // SAFETY: `ctx` is live; `wake_ctx` (boxed, stable address) stays valid until after
+        // SAFETY: `wake_ctx` (boxed, stable address) stays valid until after
         // `destroy` returns or the next `bind_waker` returns.
-        unsafe { f(self.ctx.0, slot_wake, wake_ctx) };
+        unsafe { self.raw.bind_waker(slot_wake, wake_ctx) };
         drop(previous);
     }
 
     fn set_reduced_motion(&mut self, reduced: bool) -> TickDemand {
-        let Some(f) = self.vtable.set_reduced_motion else {
+        let Some(f) = self.raw.vtable.set_reduced_motion else {
             return TickDemand::Idle;
         };
-        let mut next_ms = 0u32;
         // SAFETY: `ctx` is live until `Drop`.
-        let raw = unsafe { f(self.ctx.0, u32::from(reduced), &raw mut next_ms) };
-        demand_from_abi(raw, next_ms)
+        self.raw.call(|ctx, next_ms| unsafe { f(ctx, u32::from(reduced), next_ms) })
     }
 
     fn set_compositor_anim_caps(&mut self, caps: u32) -> TickDemand {
-        let Some(f) = self.vtable.set_compositor_anim_caps else {
+        let Some(f) = self.raw.vtable.set_compositor_anim_caps else {
             return TickDemand::Idle;
         };
-        let mut next_ms = 0u32;
         // SAFETY: `ctx` is live until `Drop`.
-        let raw = unsafe { f(self.ctx.0, caps, &raw mut next_ms) };
-        demand_from_abi(raw, next_ms)
+        self.raw.call(|ctx, next_ms| unsafe { f(ctx, caps, next_ms) })
     }
 }
 
