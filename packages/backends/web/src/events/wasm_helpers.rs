@@ -16,6 +16,25 @@ pub fn now_us() -> TimestampUs {
     TimestampUs((performance_now_ms() * 1000.0) as u64)
 }
 
+/// `el.style` of an HTML or SVG element.
+pub fn inline_style(el: &web_sys::Element) -> Option<web_sys::CssStyleDeclaration> {
+    match el.dyn_ref::<web_sys::HtmlElement>() {
+        Some(html) => Some(html.style()),
+        None => el.dyn_ref::<web_sys::SvgElement>().map(web_sys::SvgElement::style),
+    }
+}
+
+/// Replaces `el`'s inline style. Goes through CSSOM because a Content Security Policy without
+/// `'unsafe-inline'` blocks the `style` attribute but not `style.cssText`.
+pub fn set_style_text(el: &web_sys::Element, css: &str) {
+    match inline_style(el) {
+        Some(style) => style.set_css_text(css),
+        None => {
+            let _ = el.set_attribute("style", css);
+        }
+    }
+}
+
 /// Converts a DOM [`web_sys::EventTarget`] (element or text node) into its owning [`web_sys::Element`].
 pub fn target_to_element(target: Option<web_sys::EventTarget>) -> Option<web_sys::Element> {
     let t = target?;

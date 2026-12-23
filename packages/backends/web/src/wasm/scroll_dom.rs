@@ -467,13 +467,7 @@ impl WebBackend {
 /// Applies `effect::COMPOSITE` properties (`opacity`, `z-index`, `transform`, `transform-origin`,
 /// and `Scroll` `overflow-anchor`) directly via CSSOM `style.setProperty`/`removeProperty`.
 pub(crate) fn apply_compositor_properties_live(store: &NodeStore, id: NodeId, el: &web_sys::Element) {
-    let style = if let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
-        html_el.style()
-    } else if let Some(svg_el) = el.dyn_ref::<web_sys::SvgElement>() {
-        svg_el.style()
-    } else {
-        return;
-    };
+    let Some(style) = crate::events::wasm_helpers::inline_style(el) else { return };
     if nativeview_tables::usage::scroll_used() {
         if let Some(sc) = store.try_row::<Scroll>(id) {
             if sc.maintain_visible_content_position() { let _ = style.set_property("overflow-anchor", "auto"); }

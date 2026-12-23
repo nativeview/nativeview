@@ -154,7 +154,7 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     ":where(dialog.nv,.nv[popover],.nv[role=\"dialog\"],.nv[role=\"tooltip\"],.nv[role=\"menu\"],.nv[role=\"listbox\"]){border-color:CanvasText;background:Canvas;color:CanvasText}",
     "}",
     "}",
-    ".nv:is(dialog:not([open]),[popover]:not(:popover-open)){display:none}",
+    ".nv:is(dialog:not([open]),[popover]:not(:popover-open)){display:none!important}",
     "html:has(dialog.nv[open]:modal){overflow:hidden;scrollbar-gutter:stable}",
     // `--nv-backdrop` carries the `Overlay::backdrop_color` scrim (`HtmlSemanticsWebSystem`), and
     // `--nv-backdrop-filter` lets interactive overlays scrub backdrop blur down to `none`.
@@ -166,12 +166,13 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     // Tier-2 unlayered Forced Colors invariants: focus rings, checked/selected/pressed state
     // highlights, invalid non-color cues, and disabled opacity/GrayText (all wrapped in `:where()`
     // with uniform `0,0,0` specificity so disabled `GrayText` always wins over checked/selected/invalid).
+    // `!important` keeps them above structural declarations that had to go inline.
     "@media (forced-colors:active){",
-    ":where(button.nv,a.nv,input.nv,textarea.nv,.nv[tabindex]):focus-visible{outline:2px solid Highlight;outline-offset:2px}",
-    ":where(.nv[role=\"checkbox\"][aria-checked=\"true\"] > .nv:first-child,.nv[role=\"checkbox\"][aria-checked=\"mixed\"] > .nv:first-child,.nv[role=\"switch\"][aria-checked=\"true\"] > .nv:first-child){border-color:Highlight}",
-    ":where(.nv[aria-selected=\"true\"],.nv[aria-pressed=\"true\"]){border-color:Highlight}",
-    ":where(input.nv[aria-invalid=\"true\"],textarea.nv[aria-invalid=\"true\"]){border-width:2px;border-style:dashed;border-color:LinkText}",
-    ":where(button.nv:disabled,input.nv:disabled,textarea.nv:disabled,.nv[aria-disabled=\"true\"],.nv[aria-disabled=\"true\"] .nv,.nv:has(> input.nv:disabled,> textarea.nv:disabled) > .nv){opacity:1!important;color:GrayText;border-color:GrayText}",
+    ":where(button.nv,a.nv,input.nv,textarea.nv,.nv[tabindex]):focus-visible{outline:2px solid Highlight!important;outline-offset:2px!important}",
+    ":where(.nv[role=\"checkbox\"][aria-checked=\"true\"] > .nv:first-child,.nv[role=\"checkbox\"][aria-checked=\"mixed\"] > .nv:first-child,.nv[role=\"switch\"][aria-checked=\"true\"] > .nv:first-child){border-color:Highlight!important}",
+    ":where(.nv[aria-selected=\"true\"],.nv[aria-pressed=\"true\"]){border-color:Highlight!important}",
+    ":where(input.nv[aria-invalid=\"true\"],textarea.nv[aria-invalid=\"true\"]){border-width:2px!important;border-style:dashed!important;border-color:LinkText!important}",
+    ":where(button.nv:disabled,input.nv:disabled,textarea.nv:disabled,.nv[aria-disabled=\"true\"],.nv[aria-disabled=\"true\"] .nv,.nv:has(> input.nv:disabled,> textarea.nv:disabled) > .nv){opacity:1!important;color:GrayText!important;border-color:GrayText!important}",
     "dialog.nv::backdrop{background:Canvas;opacity:.75}",
     "svg.nv{forced-color-adjust:auto}",
     "canvas.nv,[data-nv-preserve-color]{forced-color-adjust:none}",
@@ -326,9 +327,12 @@ pub fn write_store_node_css_scoped(
     out: &mut String,
 ) {
     let composed_hpad = layout_ext::node_needs_composed_hpad(store, id);
-    write_store_node_css_scoped_opts(store, id, include_compositor, id_scope, composed_hpad, |_| {}, out);
+    write_store_node_css_scoped_opts(
+        store, id, include_compositor, id_scope, composed_hpad, |_| {}, &mut resolved_style::GeometrySpans::default(), out,
+    );
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn write_store_node_css_scoped_opts(
     store: &NodeStore,
     id: NodeId,
@@ -336,6 +340,7 @@ pub(crate) fn write_store_node_css_scoped_opts(
     id_scope: Option<&str>,
     composed_hpad: bool,
     write_plugin_decls: impl FnOnce(&mut String),
+    geometry: &mut resolved_style::GeometrySpans,
     out: &mut String,
 ) {
     let size_ct = store
@@ -443,8 +448,13 @@ pub(crate) fn write_store_node_css_scoped_opts(
                 store.resource::<CalcTable>(l.calc_exprs())
             },
         );
+        if !l.flex_basis().is_auto() {
+            out.push_str("flex-basis:");
+            write_compact_length_with_calc(l.flex_basis(), calc_table, out);
+            out.push(';');
+        }
+        let size_start = out.len();
         for (prop, len) in [
-            ("flex-basis:", l.flex_basis()),
             ("width:", l.width()),
             ("height:", l.height()),
             ("min-width:", l.min_width()),
@@ -458,11 +468,13 @@ pub(crate) fn write_store_node_css_scoped_opts(
                 out.push(';');
             }
         }
+        geometry.size = size_start..out.len();
         if let Some(ar) = l.aspect_ratio().filter(|&r| r.is_finite() && r > 0.0) {
             out.push_str("aspect-ratio:");
             write_compact_num(ar, out);
             out.push(';');
         }
+        let inset_start = out.len();
         for (prop, len) in [
             ("top:", l.inset_top()),
             ("right:", l.inset_right()),
@@ -475,6 +487,7 @@ pub(crate) fn write_store_node_css_scoped_opts(
                 out.push(';');
             }
         }
+        geometry.inset = inset_start..out.len();
         let non_zero_len = |len: Length| {
             !len.is_auto() && (len.is_calc() || len.is_intrinsic_keyword() || len.value() != 0.0)
         };

@@ -108,6 +108,10 @@ pub struct StyleSheetCache {
     /// mutating layout dimensions (virtual-list spacers/offsets, sliders, progress bars) to inline
     /// `style` instead of invalidating the document stylesheet via `insertRule`.
     pub(crate) node_style_churn: Vec<NodeStyleChurn>,
+    /// See [`Self::live`].
+    live: bool,
+    /// SSR classes were seeded: hydrated nodes keep them.
+    ssr_seeded: bool,
     /// Pending top-level blocks ([`ResolvedNodeStyle::push_at_rule`] / `@keyframes`), each one or
     /// more complete rules; the only cascade input split into rules by the browser's parser.
     #[cfg(target_arch = "wasm32")]
@@ -146,6 +150,8 @@ impl Default for StyleSheetCache {
             layered: core::array::from_fn(|_| Vec::new()),
             layered_seen: HashSet::default(),
             node_style_churn: Vec::new(),
+            live: false,
+            ssr_seeded: false,
             #[cfg(target_arch = "wasm32")]
             pending_blocks: Vec::new(),
             #[cfg(target_arch = "wasm32")]
@@ -163,9 +169,18 @@ impl Default for StyleSheetCache {
 }
 
 impl StyleSheetCache {
-    /// Creates an empty [`StyleSheetCache`] with default class naming.
+    /// Creates an empty [`StyleSheetCache`] with default class naming for serialized documents
+    /// (SSR, snapshots): every structural declaration is in a class, so the markup needs no
+    /// inline `style` under a strict CSP.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Creates the cache of a live document. Absolutely positioned boxes keep their own place and
+    /// size inline: virtualized cells mount at a new position on every scroll step, and a rule
+    /// per position would grow the sheet and invalidate the document's style each time.
+    pub fn live() -> Self {
+        Self { live: true, ..Self::default() }
     }
 
     /// Sets the surface's optional CSS anchor-name scope (`None` for the root page surface).
@@ -211,6 +226,7 @@ impl StyleSheetCache {
         self.layered_seen.clear();
         self.memo.clear();
         self.node_style_churn.clear();
+        self.ssr_seeded = false;
         #[cfg(target_arch = "wasm32")]
         { self.pending_blocks.clear(); self.pending_structural.clear(); self.pending_media.clear(); self.pending_state = Default::default(); self.pending_palette = None; self.palette_sheet = None; }
     }
@@ -233,6 +249,7 @@ impl StyleSheetCache {
             && self.structural.is_empty()
             && self.media.is_empty()
             && self.layered.iter().all(Vec::is_empty);
+        self.memo.clear();
         let (mut saw_compact, mut saw_readable) = (false, false);
         for h in hashes {
             let trimmed = h.trim();
@@ -244,6 +261,7 @@ impl StyleSheetCache {
                         None => {}
                     }
                 }
+                self.ssr_seeded = true;
                 if !self.structural_known.contains(trimmed) {
                     self.structural_known.insert(Rc::from(trimmed));
                 }

@@ -9,6 +9,7 @@ use nativeview_tables::tables::list_marker::is_list_marker;
 
 use crate::css::layout_ext::{node_needs_composed_hpad, node_uses_stylesheet_compositor};
 use crate::css::{CssClassNaming, format_content_class_with, write_store_node_css_scoped_opts};
+use crate::css::resolved_style::GeometrySpans;
 use super::ResolvedNodeStyle;
 use crate::media_css::push_show_on_rules;
 use crate::state_css::{
@@ -70,8 +71,33 @@ pub fn resolve_store_node_style_with_naming(
 ) -> ResolvedNodeStyle {
     let active = systems.active_mask(store, id);
     resolve_store_node_style_scoped_with_active(
-        store, id, systems, active, allow_new, id_scope, naming, has_rule,
+        store, id, systems, active, allow_new, id_scope, naming, GeometryPlacement::Class, has_rule,
     )
+}
+
+/// Where the box geometry of an absolutely positioned node goes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GeometryPlacement {
+    /// Into the structural class like every other declaration.
+    Class,
+    /// Into the inline `style`, unless a rule may have to override it.
+    Inline,
+    /// Like [`Self::Inline`], keeping a structural class the document already has.
+    InlineUnlessKnown,
+}
+
+/// `true` when nothing outside `id`'s own rows can set its box geometry, so inline declarations
+/// (which outrank every stylesheet rule) cannot hide another rule. Overlays are sized by the
+/// anchor fallback, `Responsive` nodes by their state and conditional rules, and nodes with
+/// class tokens by the app's stylesheets.
+fn owns_box_geometry(store: &NodeStore, id: NodeId, systems: &WebTableRegistry, active: u128) -> bool {
+    use nativeview_tables::tables::{Layout, Position};
+    store
+        .try_row::<Layout>(id)
+        .is_some_and(|l| matches!(l.position(), Position::Absolute | Position::Fixed))
+        && !store.has::<Responsive>(id)
+        && !store.has::<nativeview_tables::tables::Overlay>(id)
+        && active & systems.class_tokens_mask() == 0
 }
 
 /// Same as [`resolve_store_node_style_with_naming`], reusing a precomputed `active` plugin bitmask.
@@ -84,6 +110,7 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
     allow_new: bool,
     id_scope: Option<&str>,
     naming: CssClassNaming,
+    placement: GeometryPlacement,
     has_rule: impl Fn(&str) -> bool,
 ) -> ResolvedNodeStyle {
     let mut out = ResolvedNodeStyle::with_naming(naming);
@@ -154,6 +181,7 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
     out.compositor_in_stylesheet = include_compositor;
     let patch_node = crate::patch_css::PatchNodeCtx::of(store, id, composed_hpad, naming, systems);
     let mut decls = String::new();
+    let mut geometry = GeometrySpans::default();
     let struct_mask = active & systems.structural_css_mask();
     write_store_node_css_scoped_opts(
         store,
@@ -168,11 +196,15 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
                 });
             }
         },
+        &mut geometry,
         &mut decls,
     );
+    let inline_geometry =
+        placement != GeometryPlacement::Class && owns_box_geometry(store, id, systems, active);
     if !decls.is_empty() {
         let cls = format_content_class_with(naming, "n", "_n", &[decls.as_bytes()]);
-        if allow_new || has_rule(&cls) {
+        // Inline geometry changes the class, so whether its rule exists is asked after that.
+        if inline_geometry || allow_new || has_rule(&cls) {
             out.classes.push(' ');
             out.classes.push_str(&cls);
             out.structural_rule = Some((cls, decls));
@@ -252,6 +284,15 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
     }
 
     out.resolve_plugins(store, id, id_scope, systems, active, (allow_new, &has_rule));
+    if inline_geometry {
+        if out.class_rules.is_empty() && out.media_rules.is_empty() {
+            let keep_known = placement == GeometryPlacement::InlineUnlessKnown;
+            out.move_geometry_inline(&geometry, |cls| keep_known && has_rule(cls));
+        }
+        if !allow_new {
+            out.inline_unknown_structural_rule(&has_rule);
+        }
+    }
     // A rule rejection must never revoke an independently supplied attribute token.
     systems.append_class_tokens(store, id, active, &mut out.classes);
     out

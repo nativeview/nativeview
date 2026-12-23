@@ -166,7 +166,7 @@ fn s7_web_ssr_emits_per_side_borders_styles_logical_corners_rings_and_dividers()
     assert!(css.contains("corner-shape:scoop;"), "missing hover:corner-scoop:\n{css}");
 
     assert!(
-        css.contains(" > :where(:not([hidden]):not([style*=\"display:none\"]) ~ :not([hidden]):not([style*=\"display:none\"])){border-top-width:2px;border-top-style:dashed;border-top-color:var(--nv-border);}"),
+        css.contains(" > :where(:not([hidden]):not([style*=\"display:none\"],[style*=\"display: none\"]) ~ :not([hidden]):not([style*=\"display:none\"],[style*=\"display: none\"])){border-top-width:2px;border-top-style:dashed;border-top-color:var(--nv-border);}"),
         "missing divide-y child combinator CSS:\n{css}"
     );
 }
