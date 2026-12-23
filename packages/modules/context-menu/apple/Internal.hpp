@@ -277,6 +277,7 @@ void layout_uikit_mounted_accessories(const std::vector<MountedUiViewRecord> &mo
 @property (nonatomic, assign) CGFloat cornerRadius;
 @property (nonatomic, copy, nullable) void (^onTeardown)(void);
 @property (nonatomic, copy, nullable) void (^onLayout)(void);
+@property (nonatomic, copy, nullable) void (^onHostViewLoaded)(UIView *hostView);
 - (instancetype)initWithContentView:(UIView *)contentView
                       preferredSize:(CGSize)preferredSize
                        cornerRadius:(CGFloat)cornerRadius

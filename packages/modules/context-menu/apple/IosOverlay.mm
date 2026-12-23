@@ -35,7 +35,15 @@ MountedUiViewRecord capture_ui_view_record(uint32_t node_id, UIView *view) {
 void restore_ui_view_record(const MountedUiViewRecord &rec) {
   UIView *v = rec.view;
   if (v == nil) return;
+  UIView *expectedHost = rec.slot_view;
   UIView *origSuper = rec.original_superview;
+  // Guard against zombie view resurrection: if the reconciler unmounted or recycled `v` while
+  // hoisted, `v.superview` is no longer our host container — do not re-add or mutate it.
+  if (expectedHost != nil) {
+    if (v.superview != expectedHost) return;
+  } else if (v.superview != origSuper) {
+    return;
+  }
   if (v.superview != origSuper) {
     [v removeFromSuperview];
     if (origSuper != nil) {
@@ -302,6 +310,7 @@ void layout_uikit_mounted_accessories(const std::vector<MountedUiViewRecord> &mo
     self.contentView.frame = self.view.bounds;
     self.contentView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:self.contentView];
+    if (self.onHostViewLoaded != nil) self.onHostViewLoaded(self.view);
   }
 }
 

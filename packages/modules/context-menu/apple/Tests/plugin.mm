@@ -138,6 +138,8 @@ struct LiveContextMenuApp {
   bool initialized = false;
   uint32_t dismiss_revision = 0u;
   bool include_deferred_resolution = false;
+  bool repatch_interactive_layout = false;
+  bool remove_passive_accessory = false;
   std::vector<uint8_t> frame;
 
   static nv::context_menu::MenuSpec make_spec() {
@@ -274,6 +276,23 @@ struct LiveContextMenuApp {
         m |= set_field(row, NV_TABLE_CONTEXT_MENU_DEFERRED_RESOLUTION, 11u);
       }
       b.patch(kContextMenuSlot, kTrigger, m, row);
+      if (app->repatch_interactive_layout) {
+        app->repatch_interactive_layout = false;
+        std::array<uint32_t, NV_TABLE_LAYOUT_WORDS> lay{};
+        std::copy(std::begin(NV_TABLE_LAYOUT_DEFAULTS), std::end(NV_TABLE_LAYOUT_DEFAULTS), lay.begin());
+        const uint32_t lm = set_field(lay, NV_TABLE_LAYOUT_WIDTH, nv::host::length_points(180.0f)) |
+                            set_field(lay, NV_TABLE_LAYOUT_HEIGHT, nv::host::length_points(40.0f)) |
+                            set_field(lay, NV_TABLE_LAYOUT_POSITION, NV_POSITION_ABSOLUTE) |
+                            set_field(lay, NV_TABLE_LAYOUT_INSET_LEFT, nv::host::length_points(-10000.0f)) |
+                            set_field(lay, NV_TABLE_LAYOUT_INSET_TOP, nv::host::length_points(0.0f));
+        b.patch(slot(NV_TABLE_LAYOUT_KEY), kAccInteractive, lm, lay);
+        b.set_children(1u, {kTrigger, kAccInteractive, kAccPassive});
+      }
+      if (app->remove_passive_accessory) {
+        app->remove_passive_accessory = false;
+        b.set_children(1u, {kTrigger, kAccInteractive});
+        b.remove_nodes({kAccPassive});
+      }
     }
     app->frame = b.finish();
     return NvBufferSlice{app->frame.data(), app->frame.size()};
@@ -318,6 +337,9 @@ void test_macos_accessories_live_mounting_restoration_and_dismiss_revision() {
   const NSRect origInterFrame = accInter.frame;
   const NSRect origPassiveFrame = accPassive.frame;
   EXPECT(origInterSuper != nil && origPassiveSuper != nil);
+  const NSUInteger origInterIdx = [origInterSuper.subviews indexOfObjectIdenticalTo:accInter];
+  const NSUInteger origPassiveIdx = [origPassiveSuper.subviews indexOfObjectIdenticalTo:accPassive];
+  EXPECT(origInterIdx < origPassiveIdx);
   EXPECT(accInter.nvPointerEventsNone == YES);
   EXPECT(accPassive.nvPointerEventsNone == YES);
   EXPECT(accInter.layer.opacity < 0.01f);
@@ -363,18 +385,24 @@ void test_macos_accessories_live_mounting_restoration_and_dismiss_revision() {
   EXPECT(accPassive.nvPointerEventsNone == YES);
   EXPECT(!NSIntersectsRect(interPanel.frame, passivePanel.frame));
 
-  // Verify live deferred resolution replaces placeholder 42 with item 43 while open.
+  // Verify live deferred resolution AND a scene commit re-patching off-screen layout while open
+  // keep the externally hosted accessory inside its panel at origin (0, 0).
   LiveContextMenuApp::current->include_deferred_resolution = true;
+  LiveContextMenuApp::current->repatch_interactive_layout = true;
   LiveContextMenuApp::current->dirty = true;
   [v.nvHost dispatchCustomEvent:@"resolve" onNodeId:1u];
   EXPECT([menu itemWithTag:42] == nil);
   EXPECT([menu itemWithTag:43] != nil);
+  EXPECT(accInter.superview == interPanel.contentView);
+  EXPECT(NSEqualRects(accInter.frame, interPanel.contentView.bounds));
 
-  // Closing the menu restores both live views cleanly to their original superviews and styles.
+  // Closing the menu restores both live views cleanly in reverse order, preserving exact sibling indices!
   [target menuDidClose:menu];
   EXPECT(target.mountedAccessoryPanelCount == 0u);
   EXPECT(accInter.superview == origInterSuper);
   EXPECT(accPassive.superview == origPassiveSuper);
+  EXPECT([origInterSuper.subviews indexOfObjectIdenticalTo:accInter] == origInterIdx);
+  EXPECT([origPassiveSuper.subviews indexOfObjectIdenticalTo:accPassive] == origPassiveIdx);
   EXPECT(NSEqualRects(accInter.frame, origInterFrame));
   EXPECT(NSEqualRects(accPassive.frame, origPassiveFrame));
   EXPECT(accInter.nvPointerEventsNone == YES);
@@ -382,24 +410,48 @@ void test_macos_accessories_live_mounting_restoration_and_dismiss_revision() {
   EXPECT(accInter.layer.opacity < 0.01f);
   EXPECT(accPassive.layer.opacity < 0.01f);
 
-  // Reopen and verify programmatic `dismiss_revision` bump tears down panels & restores views!
+  // Reopen and verify programmatic `dismiss_revision` bump + uint32 wraparound (`UINT32_MAX -> 0`)
+  // tear down panels & restore views cleanly!
   NSMenu *menu2 = [trigger menuForEvent:rightClick];
   EXPECT(menu2 != nil);
   [target menuWillOpen:menu2];
   EXPECT(target.mountedAccessoryPanelCount == 2u);
 
-  LiveContextMenuApp::current->dismiss_revision = 1u;
+  LiveContextMenuApp::current->dismiss_revision = UINT32_MAX;
   LiveContextMenuApp::current->dirty = true;
   [v.nvHost dispatchCustomEvent:@"dismiss" onNodeId:1u];
   EXPECT(target.mountedAccessoryPanelCount == 0u);
   EXPECT(accInter.superview == origInterSuper);
   EXPECT(accPassive.superview == origPassiveSuper);
 
+  NSMenu *menuWrap = [trigger menuForEvent:rightClick];
+  EXPECT(menuWrap != nil);
+  [target menuWillOpen:menuWrap];
+  EXPECT(target.mountedAccessoryPanelCount == 2u);
+  LiveContextMenuApp::current->dismiss_revision = 0u;
+  LiveContextMenuApp::current->dirty = true;
+  [v.nvHost dispatchCustomEvent:@"dismiss-wrap" onNodeId:1u];
+  EXPECT(target.mountedAccessoryPanelCount == 0u);
+
+  // Reopen, unmount `accPassive` while open, and verify closing does NOT resurrect it into origPassiveSuper.
+  NSMenu *menuUnmount = [trigger menuForEvent:rightClick];
+  EXPECT(menuUnmount != nil);
+  [target menuWillOpen:menuUnmount];
+  EXPECT(target.mountedAccessoryPanelCount == 2u);
+  __weak NSView *weakPassive = accPassive;
+  LiveContextMenuApp::current->remove_passive_accessory = true;
+  LiveContextMenuApp::current->dirty = true;
+  [v.nvHost dispatchCustomEvent:@"unmount-passive" onNodeId:1u];
+  [target menuDidClose:menuUnmount];
+  EXPECT(target.mountedAccessoryPanelCount == 0u);
+  EXPECT(accInter.superview == origInterSuper);
+  EXPECT(weakPassive == nil || weakPassive.superview != origPassiveSuper);
+
   // Reopen once more and verify `clearNativeNodeViews` (`invalidate`) restores cleanly with zero UAF.
   NSMenu *menu3 = [trigger menuForEvent:rightClick];
   EXPECT(menu3 != nil);
   [target menuWillOpen:menu3];
-  EXPECT(target.mountedAccessoryPanelCount == 2u);
+  EXPECT(target.mountedAccessoryPanelCount == 1u);
 
   [v.nvHost clearNativeNodeViews];
   EXPECT(target.mountedAccessoryPanelCount == 0u);

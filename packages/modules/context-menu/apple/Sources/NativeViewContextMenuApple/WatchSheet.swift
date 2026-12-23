@@ -397,7 +397,7 @@ public struct NvWatchContextMenuModifier: ViewModifier {
             }
             .task(id: dismissRevision) {
                 if let prev = lastDismissRevision {
-                    if dismissRevision > prev && isPresented {
+                    if dismissRevision != prev && isPresented {
                         isPresented = false
                     }
                     lastDismissRevision = dismissRevision

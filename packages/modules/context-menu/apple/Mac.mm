@@ -65,11 +65,13 @@ MountedNsViewRecord capture_ns_view_record(uint32_t node_id, NSView *view) {
 }
 
 void restore_ns_view_record(MountedNsViewRecord &rec) {
+  NSView *expectedHost = rec.panel.contentView;
   if (rec.panel != nil) {
     [rec.panel orderOut:nil];
   }
   NSView *v = rec.view;
-  if (v != nil) {
+  // Guard against zombie view resurrection: only restore if `v` is still mounted in our panel.
+  if (v != nil && expectedHost != nil && v.superview == expectedHost) {
     NSView *origSuper = rec.original_superview;
     if (v.superview != origSuper) {
       [v removeFromSuperview];
@@ -134,11 +136,12 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
 
 - (void)_restoreAccessoriesNow {
   NvAppleComponentHost *host = self.host;
-  for (auto &rec : mountedAccessories_) {
-    if (host != nil && rec.node_id != 0u) {
-      [host setNodeId:rec.node_id externallyHosted:NO];
+  // Restore in reverse order so original sibling indices remain exact.
+  for (auto it = mountedAccessories_.rbegin(); it != mountedAccessories_.rend(); ++it) {
+    if (host != nil && it->node_id != 0u) {
+      [host setNodeId:it->node_id externallyHosted:NO];
     }
-    restore_ns_view_record(rec);
+    restore_ns_view_record(*it);
   }
   mountedAccessories_.clear();
 }
@@ -149,11 +152,9 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
     lastDismissRevision_ = revision;
     return;
   }
-  if (revision > lastDismissRevision_) {
+  if (revision != lastDismissRevision_) {
     lastDismissRevision_ = revision;
     [self dismissActiveMenu];
-  } else if (revision < lastDismissRevision_) {
-    lastDismissRevision_ = revision;
   }
 }
 

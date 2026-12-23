@@ -162,11 +162,9 @@ TvResolvedLevel tv_resolve_level(const nv::context_menu::MenuSpec &spec,
     lastDismissRevision_ = revision;
     return;
   }
-  if (revision > lastDismissRevision_) {
+  if (revision != lastDismissRevision_) {
     lastDismissRevision_ = revision;
     [self dismissActiveMenu];
-  } else if (revision < lastDismissRevision_) {
-    lastDismissRevision_ = revision;
   }
 }
 

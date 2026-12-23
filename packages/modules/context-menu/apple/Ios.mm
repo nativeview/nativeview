@@ -51,11 +51,12 @@ using nv::context_menu::apple::restore_ui_view_record;
 
 - (void)_restoreAccessoriesNow {
   NvAppleComponentHost *host = self.host;
-  for (const auto &rec : mountedAccessories_) {
-    if (host != nil && rec.node_id != 0u) {
-      [host setNodeId:rec.node_id externallyHosted:NO];
+  // Restore in reverse order so original sibling indices remain exact.
+  for (auto it = mountedAccessories_.rbegin(); it != mountedAccessories_.rend(); ++it) {
+    if (host != nil && it->node_id != 0u) {
+      [host setNodeId:it->node_id externallyHosted:NO];
     }
-    restore_ui_view_record(rec);
+    restore_ui_view_record(*it);
   }
   mountedAccessories_.clear();
   _mountedAccessoryContainer.onLayout = nil;
@@ -76,6 +77,7 @@ using nv::context_menu::apple::restore_ui_view_record;
   }
   if (activePreviewController_ != nil) {
     activePreviewController_.onLayout = nil;
+    activePreviewController_.onHostViewLoaded = nil;
   }
   activePreviewController_ = nil;
 }
@@ -107,11 +109,9 @@ using nv::context_menu::apple::restore_ui_view_record;
     lastDismissRevision_ = revision;
     return;
   }
-  if (revision > lastDismissRevision_) {
+  if (revision != lastDismissRevision_) {
     lastDismissRevision_ = revision;
     [self dismissActiveMenu];
-  } else if (revision < lastDismissRevision_) {
-    lastDismissRevision_ = revision;
   }
 }
 
@@ -358,6 +358,12 @@ using nv::context_menu::apple::restore_ui_view_record;
                   preferredSize:pref
                    cornerRadius:radius
                      onTeardown:^{ [weakSelf _restorePreviewIfToken:pvTok]; }];
+        vc.onHostViewLoaded = ^(UIView *hostView) {
+          NvIOSContextMenuDelegate *strongSelf = weakSelf;
+          if (strongSelf != nil && strongSelf->previewToken_ == pvTok && strongSelf->mountedPreview_.has_value()) {
+            strongSelf->mountedPreview_->slot_view = hostView;
+          }
+        };
         vc.onLayout = ^{
           NvIOSContextMenuDelegate *strongSelf = weakSelf;
           if (strongSelf != nil) {
@@ -564,10 +570,8 @@ using nv::context_menu::apple::restore_ui_view_record;
     }];
     [animator addCompletion:^{
       NvIOSContextMenuDelegate *s = weakSelf;
-      if (s == nil) return;
-      if (s->presentationToken_ == token) {
-        [s _restoreAllNow];
-      }
+      if (s == nil || s->presentationToken_ != token) return;
+      [s _restoreAllNow];
       [s _cancelPendingDeferred];
       [s _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_CLOSE word0:0u hasWord:NO];
     }];
