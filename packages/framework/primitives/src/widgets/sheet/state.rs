@@ -181,6 +181,8 @@ pub struct SheetState {
     pub(super) reduced_motion: bool,
     /// Whether a pointer drag is currently active.
     pub(super) dragging: bool,
+    /// Whether a body pointer-down has paused springs while waiting for axis-lock slop.
+    pub(super) pending_drag: bool,
     /// Drag start extent (px) for drift-free drag tracking.
     pub(super) drag_start_extent_px: f32,
     /// Drag start progress for drift-free drag tracking.
@@ -226,6 +228,7 @@ impl SheetState {
             lifecycle: SheetLifecycleState::Closed,
             reduced_motion: false,
             dragging: false,
+            pending_drag: false,
             drag_start_extent_px: vp * 0.5,
             drag_start_progress: 1.0,
             drag_start_slide_offset_px: 0.0,
@@ -280,6 +283,7 @@ impl SheetState {
     pub fn with_open_immediate(mut self, open: bool) -> Self {
         self.open = open;
         self.dragging = false;
+        self.pending_drag = false;
         self.slide_offset_px = 0.0;
         self.overscroll_spring = SpringState::settled(0.0);
         if open {
@@ -393,7 +397,7 @@ impl SheetState {
     /// Returns `true` while any spring animation is still active and needs another frame tick.
     #[inline]
     pub fn is_animating(&self) -> bool {
-        if self.dragging {
+        if self.dragging || self.pending_drag {
             return false;
         }
         !self.progress_spring.is_settled(&self.config.spring)
@@ -555,6 +559,7 @@ impl SheetState {
         self.docked = false;
         self.transition_kind = kind;
         self.dragging = false;
+        self.pending_drag = false;
         self.axis_lock = AxisLock::Undecided;
         self.slide_offset_px = 0.0;
         self.overscroll_spring = SpringState::settled(0.0);
@@ -588,6 +593,7 @@ impl SheetState {
         self.docked = docked;
         self.transition_kind = kind;
         self.dragging = false;
+        self.pending_drag = false;
         self.axis_lock = AxisLock::Undecided;
         self.slide_offset_px = 0.0;
         self.overscroll_spring = SpringState::settled(0.0);

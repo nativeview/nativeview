@@ -228,6 +228,7 @@ impl SheetState {
         self.docked = false;
         self.transition_kind = SheetCloseKind::Dock;
         self.dragging = true;
+        self.pending_drag = false;
         self.lifecycle = SheetLifecycleState::Dragging;
         self.extent_px = target_px;
         self.extent_spring = SpringState::settled(target_px);
@@ -308,10 +309,10 @@ impl SheetState {
         ];
 
         // Cross-fade curves matching Mail's docked sheet transition:
-        // dock preview fades cleanly over the first ~54% of expansion; full sheet content fades in
-        // smoothly from 22% -> 78% so header and draft title never clash or jump.
-        let content_opacity = smoothstep(0.22, 0.78, t);
-        let dock_preview_opacity = 1.0 - smoothstep(0.08, 0.54, t);
+        // dock preview fades cleanly over 6% -> 52% while sheet content fades in over 32% -> 80%,
+        // paired with identical 36px grabber geometry so there is zero double-grabber ghosting.
+        let content_opacity = smoothstep(0.32, 0.80, t);
+        let dock_preview_opacity = 1.0 - smoothstep(0.06, 0.52, t);
         let panel_opacity = if self.lifecycle == SheetLifecycleState::Closed {
             0.0
         } else {

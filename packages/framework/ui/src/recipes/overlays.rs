@@ -152,23 +152,23 @@ recipe! {
             side: nativeview_tables::tables::Side {
                 Bottom => {
                     root: "flex-col bottom-0 left-0 right-0 w-full max-h-[92%]",
-                    handle: "w-full py-2 flex-row",
-                    handle_bar: "w-[44px] h-1",
+                    handle: "w-full pt-2 pb-1 flex-row",
+                    handle_bar: "w-9 h-1",
                 },
                 Top => {
                     root: "flex-col top-0 left-0 right-0 w-full max-h-[92%]",
-                    handle: "w-full py-2 flex-row",
-                    handle_bar: "w-[44px] h-1",
+                    handle: "w-full pt-2 pb-1 flex-row",
+                    handle_bar: "w-9 h-1",
                 },
                 Left => {
                     root: "flex-row top-0 bottom-0 left-0 max-w-[88%] h-full",
                     handle: "h-full px-1.5 flex-col",
-                    handle_bar: "w-1 h-[44px]",
+                    handle_bar: "w-1 h-9",
                 },
                 Right => {
                     root: "flex-row top-0 bottom-0 right-0 max-w-[88%] h-full",
                     handle: "h-full px-1.5 flex-col",
-                    handle_bar: "w-1 h-[44px]",
+                    handle_bar: "w-1 h-9",
                 },
             },
             dragging: bool {
@@ -215,22 +215,28 @@ recipe! {
             wide: bool {
                 true => {},
             },
+            clickable: bool {
+                true => {
+                    root: "cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                },
+            },
+            draggable: bool {
+                true => {
+                    root: "cursor-grab hover:bg-accent active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                },
+            },
             dragging: bool {
                 true => {
                     root: "cursor-grabbing",
-                },
-            },
-            clickable: bool {
-                true => {
-                    root: "cursor-grab hover:bg-accent active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
                 },
             },
         },
         default_variants: {
             floating: false,
             wide: false,
-            dragging: false,
             clickable: false,
+            draggable: false,
+            dragging: false,
         },
     }
 }

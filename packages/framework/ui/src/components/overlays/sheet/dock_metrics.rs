@@ -181,11 +181,17 @@ impl SheetDockMetrics {
 
 /// Minimum inward drag distance (logical px) on iOS native Layer 2 before handing off to UIKit
 /// `_UISheetAnimationController` presentation.
-const NATIVE_DRAG_UP_HANDOFF_PX: f32 = 14.0;
+const NATIVE_DRAG_UP_HANDOFF_PX: f32 = 18.0;
 /// Inward flick velocity (logical px/s) on iOS native Layer 2 that triggers immediate handoff.
 const NATIVE_DRAG_UP_VELOCITY_PX_S: f32 = 280.0;
+/// Damping ratio for pre-trigger tactile lift so max lift reaches `NATIVE_DRAG_UP_MAX_LIFT_PX`
+/// smoothly right at `NATIVE_DRAG_UP_HANDOFF_PX`.
+const NATIVE_DRAG_UP_LIFT_SCALE: f32 = 0.5;
 /// Maximum damped tactile pre-trigger pull (logical px) on iOS native Layer 2 before handoff.
-const NATIVE_DRAG_UP_MAX_LIFT_PX: f32 = 12.0;
+const NATIVE_DRAG_UP_MAX_LIFT_PX: f32 = NATIVE_DRAG_UP_HANDOFF_PX * NATIVE_DRAG_UP_LIFT_SCALE;
+/// Short expiry window (ms) to swallow the synthetic click emitted right after a completed drag
+/// without ever swallowing subsequent AT / VoiceOver activations.
+const PRESS_SUPPRESS_WINDOW_MS: f64 = 80.0;
 
 /// Builds the bidirectional primary-pointer drag-up gesture modifier for [`super::SheetDock`].
 #[allow(clippy::too_many_arguments)]
@@ -195,9 +201,10 @@ pub(super) fn build_dock_drag_pan(
     on_press: Option<nativeview_reactive::Callback<()>>,
     pan_engaged: nativeview_reactive::StoredValue<bool>,
     native_triggered: nativeview_reactive::StoredValue<bool>,
-    suppress_next_press: nativeview_reactive::StoredValue<bool>,
+    suppress_press_until_ms: nativeview_reactive::StoredValue<f64>,
     native_pull_px: nativeview_reactive::LocalSignal<f32>,
 ) -> impl nativeview_view::Modifier {
+    use nativeview_interop::traits::{use_trait, ReducedMotion};
     use nativeview_primitives::sheet::DEFAULT_AXIS_LOCK_SLOP_PX;
     use nativeview_reactive::untrack;
 
@@ -222,24 +229,33 @@ pub(super) fn build_dock_drag_pan(
             PanPhase::Start => {
                 pan_engaged.set(false);
                 native_triggered.set(false);
-                suppress_next_press.set(false);
+                suppress_press_until_ms.set(f64::NEG_INFINITY);
                 native_pull_px.set(0.0);
             }
             PanPhase::Move => {
                 if native {
                     if !native_triggered.get() && inward > 0.0 && inward >= cross * 0.85 {
-                        native_pull_px.set((inward * 0.45).min(NATIVE_DRAG_UP_MAX_LIFT_PX));
+                        if !untrack(|| use_trait::<ReducedMotion>()) {
+                            native_pull_px.set(
+                                (inward * NATIVE_DRAG_UP_LIFT_SCALE).min(NATIVE_DRAG_UP_MAX_LIFT_PX),
+                            );
+                        } else if untrack(|| native_pull_px.get()) != 0.0 {
+                            native_pull_px.set(0.0);
+                        }
                         let v_inward = -edge.project_dismiss(dir, pan.vx, pan.vy);
                         if inward >= NATIVE_DRAG_UP_HANDOFF_PX
                             || v_inward >= NATIVE_DRAG_UP_VELOCITY_PX_S
                         {
                             native_triggered.set(true);
-                            suppress_next_press.set(true);
+                            suppress_press_until_ms
+                                .set(nativeview_timer::now_ms() + PRESS_SUPPRESS_WINDOW_MS);
                             native_pull_px.set(0.0);
                             if let Some(cb) = on_press {
                                 let _ = cb.try_call(());
                             }
                         }
+                    } else if untrack(|| native_pull_px.get()) != 0.0 {
+                        native_pull_px.set(0.0);
                     }
                     return;
                 }
@@ -254,7 +270,6 @@ pub(super) fn build_dock_drag_pan(
                         });
                         if started {
                             pan_engaged.set(true);
-                            suppress_next_press.set(true);
                             dock.set_dragging_up(true);
                             let _ = dock.dispatch_drag(DockDragEvent {
                                 phase: PanPhase::Move,
@@ -279,24 +294,41 @@ pub(super) fn build_dock_drag_pan(
             }
             PanPhase::End | PanPhase::Cancel => {
                 native_pull_px.set(0.0);
+                let is_end = pan.phase == PanPhase::End;
                 if pan_engaged.get() {
                     pan_engaged.set(false);
                     dock.set_dragging_up(false);
+                    if is_end {
+                        suppress_press_until_ms
+                            .set(nativeview_timer::now_ms() + PRESS_SUPPRESS_WINDOW_MS);
+                    } else {
+                        suppress_press_until_ms.set(f64::NEG_INFINITY);
+                    }
                     let _ = dock.dispatch_drag(DockDragEvent {
                         phase: pan.phase,
                         total_dx: pan.total_dx,
                         total_dy: pan.total_dy,
-                        vx: if pan.phase == PanPhase::End { pan.vx } else { 0.0 },
-                        vy: if pan.phase == PanPhase::End { pan.vy } else { 0.0 },
+                        vx: if is_end { pan.vx } else { 0.0 },
+                        vy: if is_end { pan.vy } else { 0.0 },
                     });
-                } else if !native_triggered.get()
-                    && pan.max_abs_dx.max(pan.max_abs_dy) >= DEFAULT_AXIS_LOCK_SLOP_PX
-                {
-                    suppress_next_press.set(true);
-                    if pan.phase == PanPhase::End && inward >= NATIVE_DRAG_UP_HANDOFF_PX * 2.0 {
-                        if let Some(cb) = on_press {
-                            let _ = cb.try_call(());
+                } else if native_triggered.get() {
+                    if is_end {
+                        suppress_press_until_ms
+                            .set(nativeview_timer::now_ms() + PRESS_SUPPRESS_WINDOW_MS);
+                    } else {
+                        suppress_press_until_ms.set(f64::NEG_INFINITY);
+                    }
+                } else if pan.max_abs_dx.max(pan.max_abs_dy) >= DEFAULT_AXIS_LOCK_SLOP_PX {
+                    if is_end {
+                        suppress_press_until_ms
+                            .set(nativeview_timer::now_ms() + PRESS_SUPPRESS_WINDOW_MS);
+                        if inward >= NATIVE_DRAG_UP_HANDOFF_PX * 2.0 && inward >= cross * 0.85 {
+                            if let Some(cb) = on_press {
+                                let _ = cb.try_call(());
+                            }
                         }
+                    } else {
+                        suppress_press_until_ms.set(f64::NEG_INFINITY);
                     }
                 }
                 native_triggered.set(false);

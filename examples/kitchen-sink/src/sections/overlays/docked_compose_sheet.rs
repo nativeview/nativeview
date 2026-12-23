@@ -6,13 +6,14 @@
 
 use nativeview_abi::{EdgeInsets, FlexAlign, FlexJustify};
 use nativeview_reactive::LocalSignal;
-use nativeview_style::{tw, TypedStyle};
+use nativeview_style::{tw, SlotRecipe, TypedStyle};
 use nativeview_tables::tables::{CursorKind, Overflow, TextOverflow, WhiteSpace};
 use nativeview_tables::{FlexWrap, StylePatchExt};
 use nativeview_ui::{
     themed_icon, use_sheet_dock, use_theme, use_toast, use_window_safe_area_insets, Button,
     ButtonSize, ButtonVariant, Input, InputSlots, Pressable, Separator, Sheet, SheetDetent,
-    SheetDock, SheetDockMetrics, SheetEdge, SheetSlots, ToastOptions, ToastVariant,
+    SheetDock, SheetDockMetrics, SheetDockRecipe, SheetDockRecipeProps, SheetEdge, SheetSlots,
+    ToastOptions, ToastVariant,
 };
 use nativeview_view::{component, view, Prop, View};
 
@@ -130,6 +131,7 @@ pub(super) fn DockedComposeSheetStage(pseudo: Prop<bool>) -> impl View {
 
         if has_draft.get() {
             SheetDock(
+                id: "ks-docked-compose-pill",
                 dock: compose_dock,
                 floating: true,
                 test_id: "ks-docked-compose-pill",
@@ -163,13 +165,23 @@ pub(super) fn DockedComposeSheetStage(pseudo: Prop<bool>) -> impl View {
             dock: compose_dock,
             detents: vec![SheetDetent::Full],
             show_handle: None,
-            previous_focus: "ks-docked-compose-open",
+            previous_focus: move || {
+                if compose_dock.is_docked() {
+                    Some("ks-docked-compose-pill")
+                } else {
+                    Some("ks-docked-compose-open")
+                }
+            },
             accessibility_label: display_title,
             slots: SheetSlots {
                 content: tw!("flex-1 min-h-0 flex flex-col overflow-hidden"),
                 ..Default::default()
             },
             dock_preview: move || {
+                let dock_slots = SheetDockRecipe.resolve_slots(&SheetDockRecipeProps {
+                    floating: true,
+                    ..SheetDockRecipeProps::default()
+                });
                 view! {
                     Node(
                         style: move || {
@@ -191,16 +203,18 @@ pub(super) fn DockedComposeSheetStage(pseudo: Prop<bool>) -> impl View {
                                 })
                         },
                     ) {
-                        Node(class: "w-full shrink-0 flex flex-row items-center justify-center pt-2 pb-1") {
-                            Node(class: "w-9 h-1 rounded-full bg-border-strong opacity-65") {}
+                        Node(class: dock_slots.grabber) {
+                            Node(class: dock_slots.grabber_bar) {}
                         }
                         Node(
-                            style: TypedStyle::new()
-                                .width_pct(100.0)
-                                .flex_row()
-                                .align_items(FlexAlign::Center)
-                                .justify_content(FlexJustify::Center)
-                                .padding_top(2.0),
+                            class: dock_slots.content,
+                            style: move || {
+                                let theme = use_theme();
+                                let safe = use_window_safe_area_insets();
+                                let pad = SheetDockMetrics::from_theme(&theme)
+                                    .content_padding(safe.bottom, true);
+                                TypedStyle::new().padding_top(pad.top)
+                            },
                         ) {
                             Text(
                                 display_title,
@@ -229,54 +243,68 @@ pub(super) fn DockedComposeSheetStage(pseudo: Prop<bool>) -> impl View {
                     .min_height_px(0.0)
                     .width_pct(100.0),
             ) {
-                // Native Mail Compose Navigation Header
+                // Native Mail Compose Navigation Header (equal-width side slots for true optical title centering
+                // and >= 44pt Apple HIG touch targets on every header action)
                 Node(
                     style: TypedStyle::new()
                         .width_pct(100.0)
                         .flex_shrink(0.0)
                         .flex_row()
                         .align_items(FlexAlign::Center)
-                        .justify_content(FlexJustify::SpaceBetween)
-                        .gap(12.0)
+                        .gap(8.0)
                         .padding_insets(EdgeInsets {
-                            top: 4.0,
-                            right: 16.0,
-                            bottom: 12.0,
-                            left: 16.0,
+                            top: 0.0,
+                            right: 12.0,
+                            bottom: 4.0,
+                            left: 10.0,
                         }),
                 ) {
-                    Pressable(
-                        test_id: "ks-docked-compose-close",
-                        accessibility_label: "Cancel and discard draft",
-                        nv_style: move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .flex_shrink(0.0)
-                                .padding_insets(EdgeInsets::symmetric(6.0, 4.0))
-                                .radius(theme.radius.sm)
-                                .cursor(CursorKind::Pointer)
-                                .on_hover_with(|p| p.bg(theme.state.hover))
-                        },
-                        on_press: move |()| reset_draft(),
-                    ) {
-                        Text(
-                            move || copy("Cancel", pseudo.get()),
-                            style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(15.0)
-                                    .font_weight(500)
-                                    .color(theme.text.link)
-                            },
-                        )
-                    }
-
                     Node(
                         style: TypedStyle::new()
                             .flex_grow(1.0)
                             .flex_shrink(1.0)
+                            .flex_basis_px(0.0)
+                            .min_width_px(104.0)
+                            .flex_row()
+                            .align_items(FlexAlign::Center)
+                            .justify_content(FlexJustify::FlexStart),
+                    ) {
+                        Pressable(
+                            test_id: "ks-docked-compose-close",
+                            accessibility_label: "Cancel and discard draft",
+                            nv_style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .flex_shrink(0.0)
+                                    .min_height_px(44.0)
+                                    .padding_insets(EdgeInsets::symmetric(0.0, 6.0))
+                                    .radius(theme.radius.sm)
+                                    .flex_row()
+                                    .align_items(FlexAlign::Center)
+                                    .cursor(CursorKind::Pointer)
+                                    .on_hover_with(|p| p.bg(theme.state.hover))
+                            },
+                            on_press: move |()| reset_draft(),
+                        ) {
+                            Text(
+                                move || copy("Cancel", pseudo.get()),
+                                style: move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
+                                        .font_size(15.0)
+                                        .font_weight(500)
+                                        .color(theme.text.link)
+                                },
+                            )
+                        }
+                    }
+
+                    Node(
+                        style: TypedStyle::new()
+                            .flex_shrink(1.0)
                             .min_width_px(0.0)
                             .flex_row()
+                            .align_items(FlexAlign::Center)
                             .justify_content(FlexJustify::Center),
                     ) {
                         Text(
@@ -291,37 +319,50 @@ pub(super) fn DockedComposeSheetStage(pseudo: Prop<bool>) -> impl View {
 
                     Node(
                         style: TypedStyle::new()
-                            .flex_shrink(0.0)
+                            .flex_grow(1.0)
+                            .flex_shrink(1.0)
+                            .flex_basis_px(0.0)
+                            .min_width_px(104.0)
                             .flex_row()
                             .align_items(FlexAlign::Center)
-                            .gap(8.0),
+                            .justify_content(FlexJustify::FlexEnd)
+                            .gap(2.0),
                     ) {
                         Pressable(
                             test_id: "ks-docked-compose-minimize",
                             accessibility_label: "Dock draft to bottom bar",
-                            nv_style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .width_px(30.0)
-                                    .height_px(30.0)
-                                    .radius(theme.radius.full)
-                                    .bg(theme.surface.subtle)
-                                    .flex_row()
-                                    .align_items(FlexAlign::Center)
-                                    .justify_content(FlexJustify::Center)
-                                    .cursor(CursorKind::Pointer)
-                                    .on_hover_with(|p| p.bg(theme.state.hover))
-                            },
+                            nv_style: TypedStyle::new()
+                                .width_px(44.0)
+                                .height_px(44.0)
+                                .flex_row()
+                                .align_items(FlexAlign::Center)
+                                .justify_content(FlexJustify::Center)
+                                .cursor(CursorKind::Pointer),
                             on_press: move |()| compose_dock.minimize(),
                         ) {
                             Node(
-                                style: TypedStyle::new()
-                                    .flex_row()
-                                    .align_items(FlexAlign::Center)
-                                    .justify_content(FlexJustify::Center)
-                                    .rotate(90.0),
+                                style: move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
+                                        .width_px(30.0)
+                                        .height_px(30.0)
+                                        .radius(theme.radius.full)
+                                        .bg(theme.surface.subtle)
+                                        .flex_row()
+                                        .align_items(FlexAlign::Center)
+                                        .justify_content(FlexJustify::Center)
+                                        .on_hover_with(|p| p.bg(theme.state.hover))
+                                },
                             ) {
-                                {themed_icon(icons::CHEVRON_RIGHT, 15.0, |t| t.text.secondary)}
+                                Node(
+                                    style: TypedStyle::new()
+                                        .flex_row()
+                                        .align_items(FlexAlign::Center)
+                                        .justify_content(FlexJustify::Center)
+                                        .rotate(90.0),
+                                ) {
+                                    {themed_icon(icons::CHEVRON_RIGHT, 15.0, |t| t.text.secondary)}
+                                }
                             }
                         }
 
@@ -330,17 +371,10 @@ pub(super) fn DockedComposeSheetStage(pseudo: Prop<bool>) -> impl View {
                             accessibility_label: "Send message",
                             disabled: move || !can_send(),
                             nv_style: move || {
-                                let theme = use_theme();
                                 let enabled = can_send();
                                 TypedStyle::new()
-                                    .height_px(30.0)
-                                    .padding_insets(EdgeInsets::symmetric(0.0, 12.0))
-                                    .radius(theme.radius.full)
-                                    .bg(if enabled {
-                                        theme.status.accent.solid
-                                    } else {
-                                        theme.surface.subtle
-                                    })
+                                    .min_height_px(44.0)
+                                    .min_width_px(56.0)
                                     .flex_row()
                                     .align_items(FlexAlign::Center)
                                     .justify_content(FlexJustify::Center)
@@ -364,20 +398,39 @@ pub(super) fn DockedComposeSheetStage(pseudo: Prop<bool>) -> impl View {
                                 reset_draft();
                             },
                         ) {
-                            Text(
-                                move || copy("Send", pseudo.get()),
+                            Node(
                                 style: move || {
                                     let theme = use_theme();
+                                    let enabled = can_send();
                                     TypedStyle::new()
-                                        .font_size(13.0)
-                                        .font_weight(600)
-                                        .color(if can_send() {
-                                            theme.status.accent.on_solid
+                                        .height_px(30.0)
+                                        .padding_insets(EdgeInsets::symmetric(0.0, 12.0))
+                                        .radius(theme.radius.full)
+                                        .bg(if enabled {
+                                            theme.status.accent.solid
                                         } else {
-                                            theme.text.tertiary
+                                            theme.surface.subtle
                                         })
+                                        .flex_row()
+                                        .align_items(FlexAlign::Center)
+                                        .justify_content(FlexJustify::Center)
                                 },
-                            )
+                            ) {
+                                Text(
+                                    move || copy("Send", pseudo.get()),
+                                    style: move || {
+                                        let theme = use_theme();
+                                        TypedStyle::new()
+                                            .font_size(13.0)
+                                            .font_weight(600)
+                                            .color(if can_send() {
+                                                theme.status.accent.on_solid
+                                            } else {
+                                                theme.text.tertiary
+                                            })
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -409,7 +462,7 @@ pub(super) fn DockedComposeSheetStage(pseudo: Prop<bool>) -> impl View {
                     )
                 }
 
-                Node(style: TypedStyle::new().width_pct(100.0).padding_left(16.0).flex_shrink(0.0)) {
+                Node(style: TypedStyle::new().width_pct(100.0).padding_inline_start(16.0).flex_shrink(0.0)) {
                     Separator()
                 }
 
@@ -435,7 +488,7 @@ pub(super) fn DockedComposeSheetStage(pseudo: Prop<bool>) -> impl View {
                                 on_change: move |v: String| cc.set(v),
                             )
                         }
-                        Node(style: TypedStyle::new().width_pct(100.0).padding_left(16.0)) {
+                        Node(style: TypedStyle::new().width_pct(100.0).padding_inline_start(16.0)) {
                             Separator()
                         }
                         Node(
@@ -484,7 +537,7 @@ pub(super) fn DockedComposeSheetStage(pseudo: Prop<bool>) -> impl View {
                     }
                 }
 
-                Node(style: TypedStyle::new().width_pct(100.0).padding_left(16.0).flex_shrink(0.0)) {
+                Node(style: TypedStyle::new().width_pct(100.0).padding_inline_start(16.0).flex_shrink(0.0)) {
                     Separator()
                 }
 

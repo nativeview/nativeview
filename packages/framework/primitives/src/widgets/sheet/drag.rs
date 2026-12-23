@@ -21,10 +21,6 @@ impl SheetState {
         if !self.is_mounted() {
             return;
         }
-        if !self.open {
-            self.open = true;
-            self.docked = false;
-        }
         self.progress = self.progress.clamp(0.0, 1.0);
         self.progress_spring = SpringState::settled(self.progress);
         self.extent_spring = SpringState::settled(self.extent_px);
@@ -33,11 +29,61 @@ impl SheetState {
         self.drag_start_progress = self.progress;
         self.drag_start_slide_offset_px = self.slide_offset_px;
         self.drag_from_handle = from_handle;
-        self.axis_lock = if from_handle {
-            AxisLock::SheetAxis
+        if from_handle {
+            if !self.open {
+                self.open = true;
+                self.docked = false;
+            }
+            self.dragging = true;
+            self.pending_drag = false;
+            self.lifecycle = SheetLifecycleState::Dragging;
+            self.axis_lock = AxisLock::SheetAxis;
         } else {
-            AxisLock::Undecided
-        };
+            self.dragging = false;
+            self.pending_drag = true;
+            self.axis_lock = AxisLock::Undecided;
+        }
+    }
+
+    /// Cancels a pending body drag that ended without crossing axis-lock slop (e.g. tapping an
+    /// `Opening` or `Closing` sheet body), resuming any interrupted spring toward `self.open`.
+    /// Returns `true` when animation stepping must resume.
+    pub fn cancel_pending_drag(&mut self) -> bool {
+        if !self.pending_drag {
+            return false;
+        }
+        self.pending_drag = false;
+        self.axis_lock = AxisLock::Undecided;
+        if self.dragging {
+            return false;
+        }
+        if self.open {
+            let target_px = self.detent_px(self.active_index);
+            if self.progress < 1.0 - EPS
+                || (self.extent_px - target_px).abs() > 0.5
+                || self.slide_offset_px.abs() > 0.5
+            {
+                self.progress_spring = SpringState::with_velocity(self.progress, 0.0, 1.0);
+                self.extent_spring = SpringState::with_velocity(self.extent_px, 0.0, target_px);
+                self.overscroll_spring = SpringState::with_velocity(self.slide_offset_px, 0.0, 0.0);
+                self.lifecycle = if self.progress < 1.0 - EPS {
+                    SheetLifecycleState::Opening
+                } else {
+                    SheetLifecycleState::Open
+                };
+                return true;
+            }
+            self.reconcile_settled_lifecycle();
+            false
+        } else if self.progress > EPS {
+            self.progress_spring = SpringState::with_velocity(self.progress, 0.0, 0.0);
+            self.overscroll_spring = SpringState::settled(0.0);
+            self.lifecycle = SheetLifecycleState::Closing;
+            true
+        } else {
+            self.reconcile_settled_lifecycle();
+            false
+        }
     }
 
     /// Drift-free 2D pointer drag update computed from `(total_dx, total_dy)` since drag start.
@@ -56,7 +102,7 @@ impl SheetState {
         total_dy: f32,
         inner_scroll_offset: f32,
     ) -> DragHandoff {
-        if !self.open || !total_dx.is_finite() || !total_dy.is_finite() {
+        if (!self.open && !self.pending_drag) || !total_dx.is_finite() || !total_dy.is_finite() {
             return DragHandoff::InnerScroll { delta: 0.0 };
         }
         let scroll_off = if inner_scroll_offset.is_finite() {
@@ -115,7 +161,7 @@ impl SheetState {
         total_dismiss_px: f32,
         inner_scroll_offset: f32,
     ) -> DragHandoff {
-        if !self.open || !total_dismiss_px.is_finite() {
+        if (!self.open && !self.pending_drag) || !total_dismiss_px.is_finite() {
             return DragHandoff::InnerScroll { delta: 0.0 };
         }
         let scroll_off = if inner_scroll_offset.is_finite() {
@@ -161,7 +207,12 @@ impl SheetState {
             };
         }
 
+        if !self.open {
+            self.open = true;
+            self.docked = false;
+        }
         self.dragging = true;
+        self.pending_drag = false;
         self.lifecycle = SheetLifecycleState::Dragging;
 
         let travel = if self.transition_kind == SheetCloseKind::Dock || self.config.dockable {
@@ -232,6 +283,7 @@ impl SheetState {
     /// detent or dismiss, launching closed-form springs with exact release velocity.
     pub fn end_drag(&mut self, dismiss_velocity_px_s: f32, animate: bool) -> SheetSnapOutcome {
         self.dragging = false;
+        self.pending_drag = false;
         self.axis_lock = AxisLock::Undecided;
         let v = if dismiss_velocity_px_s.is_finite() {
             dismiss_velocity_px_s
@@ -296,9 +348,13 @@ impl SheetState {
         if self.drag_start_progress < 0.5 && self.config.dockable {
             let projected_progress =
                 (self.progress - (v * self.config.projection_time_s) / travel).clamp(0.0, 2.0);
-            if self.progress >= DEFAULT_DOCK_OPEN_PROGRESS_THRESHOLD
-                || projected_progress >= DEFAULT_DOCK_OPEN_PROGRESS_THRESHOLD
-            {
+            let should_open = if v > 0.0 {
+                projected_progress >= DEFAULT_DOCK_OPEN_PROGRESS_THRESHOLD
+            } else {
+                self.progress >= DEFAULT_DOCK_OPEN_PROGRESS_THRESHOLD
+                    || projected_progress >= DEFAULT_DOCK_OPEN_PROGRESS_THRESHOLD
+            };
+            if should_open {
                 let target_idx = if projected_virtual > min_px + 2.0 {
                     self.nearest_detent_for_px(projected_virtual)
                 } else {
@@ -333,7 +389,7 @@ impl SheetState {
     /// Advances all active closed-form springs by `dt_s` seconds. Returns `true` if still
     /// animating and another frame is needed. Allocation-free.
     pub fn step(&mut self, dt_s: f32) -> bool {
-        if self.dragging || !dt_s.is_finite() || dt_s <= 0.0 {
+        if self.dragging || self.pending_drag || !dt_s.is_finite() || dt_s <= 0.0 {
             return self.is_animating();
         }
         let dt = dt_s.min(0.1);
@@ -404,6 +460,7 @@ impl SheetState {
         let idx = index.min(self.detent_count().saturating_sub(1));
         self.open = true;
         self.docked = false;
+        self.pending_drag = false;
         self.active_index = idx;
         let detent = self.detents[idx];
         let target_px = self.detent_px(idx);

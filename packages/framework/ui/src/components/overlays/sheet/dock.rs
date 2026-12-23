@@ -274,6 +274,7 @@ pub fn SheetDock(
     #[prop(default)]
     metrics: OptProp<SheetDockMetrics>,
     #[prop(optional, strip_option, into)] on_press: Option<Callback<()>>,
+    #[prop(default)] id: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
@@ -301,7 +302,7 @@ pub fn SheetDock(
     let live_rect = use_node_rect(dock.node_ref());
     let pan_engaged = StoredValue::new(false);
     let native_triggered = StoredValue::new(false);
-    let suppress_next_press = StoredValue::new(false);
+    let suppress_press_until_ms = StoredValue::new(f64::NEG_INFINITY);
     let native_pull_px = LocalSignal::new(0.0f32);
 
     dock.mounted.set(true);
@@ -413,8 +414,9 @@ pub fn SheetDock(
         let props = SheetDockRecipeProps {
             floating: floating_copy.get(),
             wide: m.is_wide(vw),
+            clickable,
+            draggable: draggable_copy.get(),
             dragging: dock.is_dragging() || native_pull_px.get() > 0.5,
-            clickable: clickable || draggable_copy.get(),
         };
         match recipe_theme {
             Some(sig) => sig.with(|rt| rt.resolve_sheet_dock(&props)),
@@ -468,7 +470,7 @@ pub fn SheetDock(
         on_press,
         pan_engaged,
         native_triggered,
-        suppress_next_press,
+        suppress_press_until_ms,
         native_pull_px,
     );
 
@@ -509,6 +511,7 @@ pub fn SheetDock(
 
     let mut node = Node::new()
         .node_ref(dock.node_ref())
+        .debug_id(id)
         .test_id(test_id)
         .data_slot("sheet-dock")
         .with(shared_mod)
@@ -524,8 +527,8 @@ pub fn SheetDock(
         node = node
             .with(InteractionProps::new().focusable(true).tab_index(0i16))
             .on_press(move |cx| {
-                if suppress_next_press.get() {
-                    suppress_next_press.set(false);
+                if nativeview_timer::now_ms() < suppress_press_until_ms.get() {
+                    suppress_press_until_ms.set(f64::NEG_INFINITY);
                     cx.stop_propagation();
                     return;
                 }

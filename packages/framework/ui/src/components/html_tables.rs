@@ -376,6 +376,9 @@ pub(crate) fn html_dialog_mod(
                     .element(Some(SemanticElement::Dialog))
                     .open(*open)
                     .closed_by(Some(overlay.html_closed_by()));
+                if *open {
+                    tx.mark_table_paint_dirty::<HtmlSemantics>(node);
+                }
             }
             #[cfg(not(feature = "web-html"))]
             let _ = (open, data_pairs);

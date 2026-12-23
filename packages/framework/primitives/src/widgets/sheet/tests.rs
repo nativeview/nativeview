@@ -507,3 +507,82 @@ fn dock_drag_up_tracks_1_to_1_commits_or_rebounds_and_catches_mid_flight() {
     assert_eq!(rtl.lifecycle(), SheetLifecycleState::Open);
 }
 
+#[test]
+fn mid_flight_begin_drag_does_not_teleport_and_tap_on_closing_body_resumes_close() {
+    // 1. Holding handle mid-Opening immediately enters Dragging and pauses step(16ms) with zero teleport.
+    let mut opening = SheetState::new(SheetEdge::Bottom, &[SheetDetent::Full], 0, 800.0)
+        .with_dockable(true);
+    opening.open_from_dock(0, true);
+    for _ in 0..5 {
+        let _ = opening.step(1.0 / 60.0);
+    }
+    let p_mid = opening.progress();
+    assert!(p_mid > 0.05 && p_mid < 0.9, "p_mid={p_mid}");
+    opening.begin_drag(true);
+    assert!(opening.is_dragging());
+    assert_eq!(opening.lifecycle(), SheetLifecycleState::Dragging);
+    let _ = opening.step(1.0 / 60.0);
+    assert!(
+        (opening.progress() - p_mid).abs() < 1e-4,
+        "handle hold must not teleport progress: expected {p_mid}, got {}",
+        opening.progress()
+    );
+
+    // 2. Tapping a Closing sheet body pauses while pointer is down, does NOT flip open=true,
+    //    and cancel_pending_drag() resumes closing cleanly to Closed/docked (never wedges open).
+    let mut closing = SheetState::new(SheetEdge::Bottom, &[SheetDetent::Full], 0, 800.0)
+        .with_dockable(true)
+        .with_open_immediate(true);
+    closing.dock(true, 300.0);
+    for _ in 0..6 {
+        let _ = closing.step(1.0 / 60.0);
+    }
+    let p_close = closing.progress();
+    assert!(p_close > 0.1 && p_close < 0.9, "p_close={p_close}");
+    closing.begin_drag(false);
+    assert!(!closing.is_dragging());
+    assert!(!closing.is_open(), "body pointer-down must not flip open=true before slop");
+    assert_eq!(
+        closing.transition_kind(),
+        SheetCloseKind::Dock,
+        "body pointer-down must preserve dock transition before slop"
+    );
+    let _ = closing.step(1.0 / 60.0);
+    assert!(
+        (closing.progress() - p_close).abs() < 1e-4,
+        "body hold must pause closing spring without teleporting: expected {p_close}, got {}",
+        closing.progress()
+    );
+    assert!(closing.cancel_pending_drag(), "cancelling pending drag must resume closing spring");
+    assert_eq!(closing.lifecycle(), SheetLifecycleState::Closing);
+    for _ in 0..180 {
+        if !closing.step(1.0 / 60.0) {
+            break;
+        }
+    }
+    assert_eq!(closing.lifecycle(), SheetLifecycleState::Closed);
+    assert!(!closing.is_open());
+    assert!(closing.is_docked());
+
+    // 3. Mid-drag reversal: drag UP from dock past 0.25, then push back DOWN with downward
+    //    velocity below flick threshold -> must dock instead of snapping open against velocity.
+    let mut rev = SheetState::new(SheetEdge::Bottom, &[SheetDetent::Full], 0, 800.0)
+        .with_dockable(true);
+    rev.set_dock_extent_px(56.0);
+    rev.begin_drag_from_dock(0);
+    let _ = rev.update_drag_2d(LayoutDirection::Ltr, 0.0, -238.0, 0.0); // 238 / 680 = 0.35
+    assert!((rev.progress() - 0.35).abs() < 1e-2);
+    // Downward velocity +450 px/s (< 600 flick threshold): projected_progress = 0.35 - 0.106 = 0.244 < 0.25.
+    let out = rev.end_drag_2d(LayoutDirection::Ltr, 0.0, 450.0, true);
+    assert_eq!(out, SheetSnapOutcome::Docked, "downward reversal must dock, not snap open");
+    assert!(!rev.is_open());
+    assert_eq!(rev.lifecycle(), SheetLifecycleState::Closing);
+    for _ in 0..180 {
+        if !rev.step(1.0 / 60.0) {
+            break;
+        }
+    }
+    assert!(rev.is_docked());
+}
+
+

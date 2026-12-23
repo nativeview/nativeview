@@ -2,6 +2,8 @@
 //! config synchronization, and bidirectional drag-up / minimize coordination for [`super::Sheet`].
 
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use nativeview_abi::Dimension;
 use nativeview_interop::traits::{use_trait, ContainerSize, HostToolkit, ReducedMotion};
@@ -23,7 +25,11 @@ use nativeview_view::{table_effect, AriaProps, ChildrenFn, Modifier, Node, Prop}
 
 use super::dock::{DockDragEvent, SheetDockHandle};
 use super::parts::{live_viewport_extent, resolve_detents, resolve_layout_dir};
+use crate::components::overlays::{register_trap_cleanup, TrapCleanupState};
 use crate::components::pan::PanPhase;
+use crate::focus::{
+    current_focused_id, notify_focus_scope, use_focus_scope, FocusTrap, FocusableEntry,
+};
 
 /// Writes `SharedTransition { tag, mode: Native, role: SheetDestination }` onto the sheet root
 /// while native iOS bottom docked-sheet presentation is active, detaching it otherwise.
@@ -58,6 +64,32 @@ pub(super) fn sheet_destination_mod(
     })
 }
 
+/// Cache key invalidating `settled_open_rect` across viewport resize, orientation change, edge, or
+/// layout-direction changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SettledOpenKey {
+    pub(super) vp_w_q: i32,
+    pub(super) vp_h_q: i32,
+    pub(super) edge: SheetEdge,
+    pub(super) dir: LayoutDirection,
+}
+
+impl SettledOpenKey {
+    #[inline]
+    pub(super) fn from_env(cs: ContainerSize, edge: SheetEdge, dir: LayoutDirection) -> Self {
+        let w = if cs.width.is_finite() && cs.width > 100.0 { cs.width.round() as i32 } else { 0 };
+        let h = if cs.height.is_finite() && cs.height > 100.0 { cs.height.round() as i32 } else { 0 };
+        Self { vp_w_q: w, vp_h_q: h, edge, dir }
+    }
+}
+
+/// Measured open-sheet rect tagged with the viewport/edge/direction under which it was measured.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct KeyedSettledRect {
+    pub(super) key: SettledOpenKey,
+    pub(super) rect: SheetDockRect,
+}
+
 /// Resolved Layer 1 morph frame plus the exact surface viewport extents used to anchor
 /// edge-relative CSS insets (`inset_bottom_px` for `Bottom`, `inset_right_px` for `Right`)
 /// without embedded-shell viewport offset drift.
@@ -76,7 +108,7 @@ pub(super) fn eval_sheet_morph(
     edge: SheetEdge,
     dir: LayoutDirection,
     sheet_corner_radius: f32,
-    settled_open: Option<SheetDockRect>,
+    settled_open: Option<KeyedSettledRect>,
 ) -> Option<ResolvedSheetMorph> {
     if native_docked {
         return None;
@@ -84,15 +116,18 @@ pub(super) fn eval_sheet_morph(
     let d = dock?;
     let dock_rect = d.rect()?;
     let cs = use_trait::<ContainerSize>();
+    let cur_key = SettledOpenKey::from_env(cs, edge, dir);
     let base_w = if cs.width.is_finite() && cs.width > 100.0 { cs.width } else { 1200.0 };
     let base_h = if cs.height.is_finite() && cs.height > 100.0 { cs.height } else { 800.0 };
     let side = edge.resolve(dir);
     state.with(|s| {
         let vp_w = base_w.max(dock_rect.x + dock_rect.width);
         let vp_h = base_h.max(dock_rect.y + dock_rect.height);
-        let open_rect = if let Some(mut measured) = settled_open
-            && measured.is_valid()
+        let open_rect = if let Some(entry) = settled_open
+            && entry.key == cur_key
+            && entry.rect.is_valid()
         {
+            let mut measured = entry.rect;
             measured.corner_radius = sheet_corner_radius;
             measured
         } else {
@@ -292,7 +327,7 @@ pub(super) fn watch_sheet_config_sync(
     detents_copy: CopyProp<Vec<SheetDetent>>,
     dock: Option<SheetDockHandle>,
     panel_rect: nativeview_reactive::ReadSignal<Option<nativeview_layout::LayoutRect>>,
-    settled_open_rect: LocalSignal<Option<SheetDockRect>>,
+    settled_open_rect: LocalSignal<Option<KeyedSettledRect>>,
     state: LocalSignal<SheetState>,
     use_native_docked: impl Fn() -> bool + Copy + 'static,
 ) {
@@ -300,11 +335,18 @@ pub(super) fn watch_sheet_config_sync(
         let e = edge_copy.get();
         let w = width_copy.get();
         let vp = live_viewport_extent(e, vp_override_copy.get());
+        let cs = use_trait::<ContainerSize>();
         let dis = dismissible_copy.get();
         let sp = spring_copy.get();
         let reduced = use_trait::<ReducedMotion>();
         let mode = mode_copy.get();
         let dir = resolve_layout_dir(dir_copy.get());
+        let cur_key = SettledOpenKey::from_env(cs, e, dir);
+        if let Some(prev) = untrack(|| settled_open_rect.get())
+            && prev.key != cur_key
+        {
+            settled_open_rect.set(None);
+        }
         let dock_extent = dock
             .and_then(|dk| dk.rect())
             .map_or(0.0, |r| if e.is_vertical() { r.height } else { r.width });
@@ -325,13 +367,20 @@ pub(super) fn watch_sheet_config_sync(
                     && state.with(|s| !s.is_dragging() && s.progress() >= 0.999)
             })
         {
-            let next = SheetDockRect::new(pr.x, pr.y, pr.width, pr.height, 0.0);
+            let next = KeyedSettledRect {
+                key: cur_key,
+                rect: SheetDockRect::new(pr.x, pr.y, pr.width, pr.height, 0.0),
+            };
             if untrack(|| settled_open_rect.get()) != Some(next) {
                 settled_open_rect.set(Some(next));
             }
         }
         detents_copy.with(|d| {
             let resolved = resolve_detents(e, d, w);
+            let detents_changed = state.with_untracked(|s| s.detents() != resolved.as_slice());
+            if detents_changed && !untrack(|| open_copy.get()) && untrack(|| settled_open_rect.get()).is_some() {
+                settled_open_rect.set(None);
+            }
             state.with_mut(|s| {
                 s.set_reduced_motion(reduced);
                 s.set_dockable(dockable);
@@ -383,8 +432,8 @@ pub(super) fn register_dock_drag_handler(
             }
             PanPhase::Cancel => {
                 if state.with_untracked(|s| s.is_dragging()) {
-                    let outcome = state.with_mut(|s| s.end_drag_2d(dir, 0.0, 0.0, is_live));
-                    let _ = apply_outcome.try_call(outcome);
+                    state.with_mut(|s| s.dock(is_live, 0.0));
+                    let _ = apply_outcome.try_call(SheetSnapOutcome::Docked);
                 }
             }
         }
@@ -394,4 +443,166 @@ pub(super) fn register_dock_drag_handler(
         dk.set_drag_handler(None);
         dk.set_dragging_up(false);
     });
+}
+
+/// Synchronizes `state` and `presenter` when the sheet's logical `open` prop changes.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn sync_sheet_open_state(
+    is_open: bool,
+    initial_detent_copy: CopyProp<usize>,
+    dock: Option<SheetDockHandle>,
+    presenter: Option<SheetPresenterContext>,
+    presenter_token: StoredValue<Option<SheetToken>>,
+    inner_scroll: StoredValue<f32>,
+    closed_by_native: StoredValue<bool>,
+    state: LocalSignal<SheetState>,
+    use_native_docked: impl Fn() -> bool + Copy + 'static,
+    sync_presenter: impl Fn() + Copy + 'static,
+    ensure_anim_loop: impl Fn() + Copy + 'static,
+) {
+    let is_live = untrack(|| use_trait::<HostToolkit>() != HostToolkit::Headless);
+    let native_dk = untrack(use_native_docked);
+    if is_open {
+        closed_by_native.set(false);
+        let init_idx = untrack(|| initial_detent_copy.get());
+        let from_dock = dock.is_some_and(|dk| untrack(|| dk.is_docked()));
+        if let Some(dk) = dock {
+            dk.set_docked(false);
+        }
+        let engaged = state.with_untracked(|s| {
+            s.is_open()
+                && (s.is_dragging()
+                    || s.lifecycle() == nativeview_primitives::sheet::SheetLifecycleState::Opening
+                    || s.progress() >= 0.99)
+        });
+        let animate_open = is_live && !native_dk;
+        if !engaged {
+            state.with_mut(|s| {
+                if from_dock {
+                    s.open_from_dock(init_idx, animate_open);
+                } else {
+                    s.open_at(init_idx, animate_open);
+                }
+            });
+            inner_scroll.set(0.0);
+        }
+        sync_presenter();
+        if animate_open {
+            ensure_anim_loop();
+        }
+    } else {
+        let is_web = untrack(|| use_trait::<HostToolkit>() == HostToolkit::WebDom);
+        let native_closed = closed_by_native.get();
+        let animate_close = is_live && !native_dk && !(is_web && native_closed);
+        let docked = dock.is_some_and(|dk| untrack(|| dk.is_docked()));
+        if !animate_close {
+            if let Some(p) = presenter
+                && let Some(tok) = presenter_token.try_write(Option::take).ok().flatten()
+            {
+                p.unregister(tok, is_live && !native_dk && native_closed);
+            }
+            state.with_mut(|s| {
+                if docked {
+                    s.dock(false, 0.0);
+                } else {
+                    s.close(false, 0.0);
+                }
+            });
+            sync_presenter();
+        } else {
+            state.with_mut(|s| {
+                if s.is_mounted()
+                    && s.lifecycle() != nativeview_primitives::sheet::SheetLifecycleState::Closing
+                {
+                    if docked {
+                        s.dock(true, 0.0);
+                    } else {
+                        s.close(true, 0.0);
+                    }
+                }
+            });
+            sync_presenter();
+            ensure_anim_loop();
+        }
+    }
+}
+
+pub(super) fn use_sheet_focus_trap(
+    focusable_copy: CopyProp<Vec<String>>,
+) -> (LocalSignal<FocusTrap>, Rc<RefCell<TrapCleanupState>>) {
+    let focus_scope = use_focus_scope();
+    let cleanup = Rc::new(RefCell::new(TrapCleanupState::default()));
+    register_trap_cleanup(Rc::clone(&cleanup), focus_scope);
+    let trap = LocalSignal::new(untrack(|| {
+        focusable_copy.with(|ids| FocusTrap::from_ids(ids.iter().cloned()))
+    }));
+    create_effect(move || {
+        focusable_copy.with(|ids| {
+            let needs_sync = trap.with_untracked(|t| {
+                let existing = t.scope().items();
+                existing.len() != ids.len()
+                    || existing
+                        .iter()
+                        .zip(ids.iter())
+                        .any(|(entry, fid)| entry.disabled || entry.id != *fid)
+            });
+            if needs_sync {
+                trap.with_mut(|t| {
+                    t.scope_mut()
+                        .set_items(ids.iter().cloned().map(FocusableEntry::new).collect());
+                });
+            }
+        });
+    });
+    (trap, cleanup)
+}
+
+pub(super) fn sync_focus_on_open(
+    is_open: bool,
+    trap: LocalSignal<FocusTrap>,
+    cleanup: &Rc<RefCell<TrapCleanupState>>,
+    prev_focus_copy: CopyProp<Option<Cow<'static, str>>>,
+    on_focus_change: Option<Callback<Option<String>>>,
+) {
+    if is_open {
+        let prev = untrack(|| prev_focus_copy.get())
+            .filter(|pf| !pf.is_empty())
+            .map(Cow::into_owned)
+            .or_else(current_focused_id);
+        let initial_focus = trap.with_mut(|t| t.activate(prev.clone()).map(str::to_owned));
+        {
+            let mut c = cleanup.borrow_mut();
+            c.active = true;
+            c.previous_focus = prev;
+            c.active_focus = initial_focus.clone();
+        }
+        if let Some(ref fid) = initial_focus {
+            notify_focus_scope(fid);
+        }
+        if let Some(handler) = on_focus_change {
+            let _ = handler.try_call(initial_focus);
+        }
+    } else {
+        let trap_restored = if trap.with_untracked(|t| t.is_open()) {
+            trap.with_mut(|t| t.deactivate())
+        } else {
+            cleanup.borrow_mut().previous_focus.take()
+        };
+        let restored = untrack(|| prev_focus_copy.get())
+            .filter(|pf| !pf.is_empty())
+            .map(Cow::into_owned)
+            .or(trap_restored);
+        {
+            let mut c = cleanup.borrow_mut();
+            c.active = false;
+            c.previous_focus = None;
+            c.active_focus = None;
+        }
+        if let Some(ref fid) = restored {
+            notify_focus_scope(fid);
+        }
+        if let Some(handler) = on_focus_change {
+            let _ = handler.try_call(restored);
+        }
+    }
 }
