@@ -115,7 +115,8 @@ pub(crate) fn emit_swift_unified_client(
         writeln!(out, "    private let _useRegistryEvents: Bool");
     }
     if needs_req_id {
-        writeln!(out, "    private let _nextReqId = NvLockedState<UInt64>(1)");
+        // Shared by every instance: clients of one host must never reuse each other's ids.
+        writeln!(out, "    private static let _nextReqId = NvLockedState<UInt64>(1)");
     }
     writeln!(out);
 
@@ -251,7 +252,7 @@ pub(crate) fn emit_swift_unified_client(
 
     if needs_req_id {
         writeln!(out, "    private func _allocReqId() -> UInt64 {{");
-        writeln!(out, "        _nextReqId.withLock {{ v in let id = v; v &+= 1; if v == 0 {{ v = 1 }}; return id }}");
+        writeln!(out, "        Self._nextReqId.withLock {{ v in let id = v; v &+= 1; if v == 0 {{ v = 1 }}; return id }}");
         writeln!(out, "    }}");
         writeln!(out);
     }

@@ -75,6 +75,11 @@ pub(crate) fn emit_kotlin_unified_client(
     let provider = &model.provider_name;
     let has_async = model.methods.iter().any(|m| m.is_async);
 
+    if model.has_in_process_host && has_async {
+        // Shared by every instance: clients of one host must never reuse each other's ids.
+        writeln!(out, "private val next{client}RequestId = java.util.concurrent.atomic.AtomicLong(1L)");
+        writeln!(out);
+    }
     write_sdk_block_doc(out, "", model.module.doc.as_deref(), "kotlin");
     writeln!(out, "class {client} private constructor(");
     if model.has_in_process_host {
@@ -96,14 +101,6 @@ pub(crate) fn emit_kotlin_unified_client(
         format!("class {client} : AutoCloseable"),
         model.module.doc.as_deref(),
     );
-
-    if model.has_in_process_host && has_async {
-        writeln!(
-            out,
-            "    private val nextRequestId = java.util.concurrent.atomic.AtomicLong(1L)"
-        );
-        writeln!(out);
-    }
 
     let default_sig = "constructor()".to_owned();
     let reg_ev_true = if model.events.is_empty() { "" } else { "true, " };
@@ -315,7 +312,8 @@ fn emit_kotlin_client_method(
         if cm.is_async {
             writeln!(
                 out,
-                "            val _nvReqId = nextRequestId.getAndIncrement()"
+                "            val _nvReqId = next{}RequestId.getAndIncrement()",
+                model.client_name
             );
             writeln!(
                 out,

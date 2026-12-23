@@ -344,7 +344,8 @@ pub(crate) fn emit_dart_host_to_client_adapter(
     writeln!(out, "  final {provider} _host;");
     writeln!(out, "  final NvSurfaceToken _surface;");
     if model.methods.iter().any(|cm| cm.is_async) {
-        writeln!(out, "  int _nextReqId = 1;");
+        // Shared by every instance: clients of one host must never reuse each other's ids.
+        writeln!(out, "  static int _nextReqId = 1;");
     }
     for cm in &model.methods {
         let mname = dart_ident(&cm.camel_name);

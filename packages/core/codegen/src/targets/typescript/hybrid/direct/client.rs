@@ -136,7 +136,8 @@ pub(crate) fn emit_ts_unified_client(
             writeln!(out, "  private _surface: bigint;");
         }
         if model.methods.iter().any(|m| m.is_async) {
-            writeln!(out, "  private _nextReqId = 1;");
+            // Shared by every instance: clients of one host must never reuse each other's ids.
+            writeln!(out, "  private static _nextReqId = 1;");
         }
     }
     if model.is_rust_impl {
@@ -381,7 +382,7 @@ fn emit_ts_client_method(
         if cm.is_async {
             writeln!(out, "      const _sig = {opt}?.signal;");
             writeln!(out, "      if (_sig?.aborted) throw new _nv.DirectError(_nv.ModStatus.Cancelled, 'aborted');");
-            writeln!(out, "      const _reqId = this._nextReqId++;");
+            writeln!(out, "      const _reqId = {client}._nextReqId++;");
             args.push("_reqId".to_owned());
             writeln!(out, "      const _onAbort = () => this._host?.cancel?.(_reqId);");
             writeln!(out, "      _sig?.addEventListener('abort', _onAbort, {{ once: true }});");
