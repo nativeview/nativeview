@@ -21,8 +21,8 @@ use crate::components::native_slider::NativeSlider;
 #[cfg(feature = "slider")]
 use nativeview_slider::{quantize_slider_ticks, slider_fill_span, slider_neutral_fraction};
 use crate::components::inputs::slider_fluid::{
-    apply_fluid_rail_style, fluid_stretch_for_norm, step_by_ticks, wrap_flanking_slots,
-    SliderStyle,
+    apply_fluid_rail_style, fluid_stretch_for_norm, slider_neutral_marker_layer,
+    slider_ticks_layer, step_by_ticks, wrap_flanking_slots, SliderStyle,
 };
 use crate::presentation::PresentationPolicy;
 
@@ -430,6 +430,7 @@ pub fn Slider(
                                 if style_copy.get() == SliderStyle::Fluid {
                                     s = apply_fluid_rail_style(
                                         s,
+                                        &theme,
                                         is_vertical,
                                         use_is_rtl(direction_copy.get()),
                                         dragging_sig.get(),
@@ -463,7 +464,21 @@ pub fn Slider(
                                         let (start_pct, len_pct) = (0.0, pct);
                                         slider_fill_style(&theme, start_pct, len_pct, is_vertical, is_rtl)
                                     }),
-                            ),
+                            )
+                            .child(slider_ticks_layer(
+                                tick_count_copy,
+                                range,
+                                current,
+                                neutral_copy,
+                                orientation_copy,
+                                direction_copy,
+                            ))
+                            .child(slider_neutral_marker_layer(
+                                range,
+                                neutral_copy,
+                                orientation_copy,
+                                direction_copy,
+                            )),
                     )
                     .child(Show::new(
                         CopyProp::from_derived(move || style_copy.get() != SliderStyle::Fluid),

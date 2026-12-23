@@ -10,13 +10,17 @@ use std::rc::Rc;
 
 use nativeview_abi::num::saturating_f32;
 use nativeview_abi::{ColorRgba, InteractionEvent};
-use nativeview_reactive::{Callback, CopyProp, StoredValue, create_effect, untrack};
+use nativeview_reactive::{
+    Callback, CopyProp, LocalSignal, StoredValue, create_effect, untrack,
+};
 pub use nativeview_slider::{Slider as SliderTable, SliderEvent, SliderStyle, SliderValue};
 use nativeview_slider::policy::{slider_default_length, slider_fluid_stretch_limit};
 use nativeview_slider::{decode_slider_value, quantize_slider_ticks, rubber_band_stretch};
 use nativeview_style::TypedStyle;
 use nativeview_tables::LayoutDirection;
-use nativeview_tables::tables::{AriaOrientation, AriaRole, Interaction, PointerCaptureMode};
+use nativeview_tables::tables::{
+    AriaOrientation, AriaRole, AriaTriState, Interaction, PointerCaptureMode,
+};
 use nativeview_view::{
     AriaProps, CustomEventModifier, LeafNode, ModifierList, OptProp, OptTextProp, Prop, TextProp,
     TypedEventModifier, View, component, table_value,
@@ -24,7 +28,7 @@ use nativeview_view::{
 
 use crate::components::control_chrome::use_is_rtl;
 use crate::components::inputs::form_view::use_form_value;
-use crate::components::inputs::slider_fluid::step_by_ticks;
+use crate::components::inputs::slider_fluid::{apply_fluid_stretch_transform, step_by_ticks};
 use crate::components::interactive::{InteractionProps, custom_event_f64};
 use crate::components::pan::{PanPhase, pan_modifier};
 use crate::components::slider_state::{SliderKeyStep, SliderRange, parse_slider_key};
@@ -200,6 +204,8 @@ pub fn NativeSlider(
     let has_value_handler = on_change.is_some() || on_commit.is_some() || on_stretch.is_some();
 
     let is_web = nativeview_style::PlatformKind::runtime().is_web();
+    let dragging_sig = LocalSignal::new(false);
+    let stretch_sig = LocalSignal::new(0.0f32);
     let inter_props = InteractionProps::new()
         .disabled(disabled_copy)
         .focusable(focusable_copy)
@@ -231,6 +237,7 @@ pub fn NativeSlider(
                         AriaOrientation::Horizontal
                     })
                 })
+                .pressed(move || (!is_web && dragging_sig.get()).then_some(AriaTriState::True))
                 .value_min(move || Some(saturating_f32(range.get().min())))
                 .value_max(move || Some(saturating_f32(range.get().max())))
                 .value_now(move || Some(saturating_f32(current.get())))
@@ -243,7 +250,8 @@ pub fn NativeSlider(
         || direction_copy.is_reactive()
         || direction_copy.get().is_some()
         || untrack(|| is_rtl.get())
-        || tip_ctx.is_some();
+        || tip_ctx.is_some()
+        || (!is_web && (style_copy.is_reactive() || style_copy.get() == SliderStyle::Fluid));
     if needs_style {
         node = node.style(move || {
             let mut base = TypedStyle::new();
@@ -251,6 +259,14 @@ pub fn NativeSlider(
                 base = base.direction(dir);
             } else if is_rtl.get() {
                 base = base.direction(LayoutDirection::Rtl);
+            }
+            if !is_web && style_copy.get() == SliderStyle::Fluid {
+                base = apply_fluid_stretch_transform(
+                    base,
+                    orientation_copy.get() == Orientation::Vertical,
+                    is_rtl.get(),
+                    stretch_sig.get(),
+                );
             }
             let merged = base.merge_opt(nv_style_copy.get().as_ref());
             apply_tooltip_disabled_pointer_events(merged, disabled_copy.get(), tip_ctx)
@@ -260,24 +276,44 @@ pub fn NativeSlider(
     node = node.with(mods);
 
     if tip_ctx.is_some() {
-        node = node
-            .on_focus(move |_| {
-                TooltipTriggerContext::notify_focus(tip_ctx, untrack(|| disabled_copy.get()));
-            })
-            .on_blur(move |_| TooltipTriggerContext::notify_blur(tip_ctx));
+        node = node.on_focus(move |_| {
+            TooltipTriggerContext::notify_focus(tip_ctx, untrack(|| disabled_copy.get()));
+        });
+    }
+    if tip_ctx.is_some() || (!is_web && has_value_handler) {
+        node = node.on_blur(move |_| {
+            TooltipTriggerContext::notify_blur(tip_ctx);
+            if !is_web {
+                if untrack(|| dragging_sig.get()) {
+                    dragging_sig.set(false);
+                }
+                if untrack(|| stretch_sig.get()).abs() > 1e-4 {
+                    stretch_sig.set(0.0);
+                    emit_stretch(0.0);
+                }
+            }
+        });
     }
 
     if has_value_handler {
         let last_stretch = StoredValue::new(0.0f64);
-        if on_stretch.is_some() {
-            create_effect(move || {
-                let is_dis = disabled_copy.get();
-                let is_fluid = style_copy.get() == SliderStyle::Fluid;
-                if (is_dis || !is_fluid) && last_stretch.get().abs() > 1e-4 {
+        create_effect(move || {
+            let is_dis = disabled_copy.get();
+            let is_fluid = style_copy.get() == SliderStyle::Fluid;
+            if is_dis || !is_fluid {
+                if untrack(|| dragging_sig.get()) {
+                    dragging_sig.set(false);
+                }
+                if untrack(|| stretch_sig.get()).abs() > 1e-4 {
+                    stretch_sig.set(0.0);
+                }
+                if last_stretch.get().abs() > 1e-4 {
                     last_stretch.set(0.0);
                     emit_stretch(0.0);
                 }
-            });
+            }
+        });
+        if on_stretch.is_some() {
             node = node.with(TypedEventModifier::<SliderTable> {
                 event: SliderEvent::Stretch,
                 listener: Rc::new(move |cx| {
@@ -408,6 +444,12 @@ pub fn NativeSlider(
                 list.push(pan_modifier(move |pan| {
                     if untrack(|| disabled_copy.get()) {
                         last_drag.set(None);
+                        if untrack(|| dragging_sig.get()) {
+                            dragging_sig.set(false);
+                        }
+                        if untrack(|| stretch_sig.get()).abs() > 1e-4 {
+                            stretch_sig.set(0.0);
+                        }
                         if last_stretch.get().abs() > 1e-4 {
                             last_stretch.set(0.0);
                             emit_stretch(0.0);
@@ -416,11 +458,17 @@ pub fn NativeSlider(
                     }
                     match pan.phase {
                         PanPhase::Start | PanPhase::Move => {
+                            if matches!(pan.phase, PanPhase::Start) {
+                                dragging_sig.set(true);
+                            }
                             if let Some((next, stretch)) =
                                 value_and_stretch_from_pan(pan.norm_x, pan.norm_y)
                             {
                                 last_drag.set(Some(next));
                                 emit_change(next);
+                                if (stretch as f32 - untrack(|| stretch_sig.get())).abs() > 1e-4 {
+                                    stretch_sig.set(stretch as f32);
+                                }
                                 if (stretch - last_stretch.get()).abs() > 1e-4 {
                                     last_stretch.set(stretch);
                                     emit_stretch(stretch);
@@ -432,6 +480,12 @@ pub fn NativeSlider(
                                 .map(|(v, _)| v)
                                 .or_else(|| last_drag.get());
                             last_drag.set(None);
+                            if untrack(|| dragging_sig.get()) {
+                                dragging_sig.set(false);
+                            }
+                            if untrack(|| stretch_sig.get()).abs() > 1e-4 {
+                                stretch_sig.set(0.0);
+                            }
                             if last_stretch.get().abs() > 1e-4 {
                                 last_stretch.set(0.0);
                                 emit_stretch(0.0);
@@ -443,6 +497,12 @@ pub fn NativeSlider(
                         }
                         PanPhase::Cancel => {
                             last_drag.set(None);
+                            if untrack(|| dragging_sig.get()) {
+                                dragging_sig.set(false);
+                            }
+                            if untrack(|| stretch_sig.get()).abs() > 1e-4 {
+                                stretch_sig.set(0.0);
+                            }
                             if last_stretch.get().abs() > 1e-4 {
                                 last_stretch.set(0.0);
                                 emit_stretch(0.0);
