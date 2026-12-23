@@ -19,34 +19,13 @@ use super::GradientStopsView;
 
 /// CSS `mask-mode` (`alpha` vs `luminance`).
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
 pub enum MaskMode {
     /// Mask opacity comes from the mask image's alpha channel (`mask-mode: alpha`, default).
     #[default]
     Alpha = 0,
     /// Mask opacity comes from Rec. 709 luminance × alpha (`mask-mode: luminance`).
     Luminance = 1,
-}
-
-impl MaskMode {
-    /// Decodes a raw discriminant byte into a [`MaskMode`].
-    #[inline(always)]
-    pub const fn try_from_u8(raw: u8) -> Option<Self> {
-        match raw {
-            0 => Some(Self::Alpha),
-            1 => Some(Self::Luminance),
-            _ => None,
-        }
-    }
-
-    /// Returns the CSS keyword representation (`"alpha"` or `"luminance"`).
-    #[inline(always)]
-    pub const fn as_css(self) -> &'static str {
-        match self {
-            Self::Alpha => "alpha",
-            Self::Luminance => "luminance",
-        }
-    }
 }
 
 /// Mask image source payload carried inside [`MaskImage`].

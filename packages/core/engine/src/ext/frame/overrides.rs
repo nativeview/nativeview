@@ -196,7 +196,7 @@ impl NodePublishOverride {
         let clip_on = (mask & NV_OVERRIDE_CLIP_RECT) != 0;
         let raw_blend = (raw.transform_flags & NV_OVERRIDE_MIX_BLEND_MODE_MASK)
             >> NV_OVERRIDE_MIX_BLEND_MODE_SHIFT;
-        let mix_blend_mode = match BlendMode::try_from_u8(raw_blend as u8) {
+        let mix_blend_mode = match BlendMode::try_from_word(raw_blend) {
             Some(m) => m,
             None => {
                 mask &= !NV_OVERRIDE_MIX_BLEND_MODE;

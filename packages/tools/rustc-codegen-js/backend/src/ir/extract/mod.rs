@@ -1,5 +1,8 @@
 //! Extracting canonical [`TypeInfo`] entries from `rustc_middle::ty::Ty<'tcx>`.
 
+pub(crate) mod body;
+mod const_eval;
+
 use rustc_abi::{TagEncoding, Variants};
 use rustc_middle::ty::{self, Ty, TyCtxt};
 

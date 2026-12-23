@@ -61,6 +61,7 @@ fn is_core_synthetic_test_or_bench(rel: &str) -> bool {
     rel.starts_with("packages/core/")
         && (rel.contains("/tests/")
             || rel.contains("/benches/")
+            || rel.contains("/bench/")
             || rel.contains("/test/")
             || rel.ends_with("/tests.rs"))
 }

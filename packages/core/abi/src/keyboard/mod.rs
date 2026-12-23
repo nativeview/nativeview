@@ -122,6 +122,9 @@ pub struct KeyboardInsets {
 const _: () = {
     assert!(size_of::<KeyboardInsets>() == 8);
     assert!(align_of::<KeyboardInsets>() == 4);
+    assert!(core::mem::offset_of!(KeyboardInsets, height) == 0);
+    assert!(core::mem::offset_of!(KeyboardInsets, animation_duration_ms) == 4);
+    assert!(core::mem::offset_of!(KeyboardInsets, flags) == 6);
     assert!(KeyboardInsetFlags::VISIBLE.bits() as u32 == NV_KEYBOARD_INSET_FLAG_VISIBLE);
     assert!(
         KeyboardInsetFlags::INTERACTIVE_DISMISS.bits() as u32

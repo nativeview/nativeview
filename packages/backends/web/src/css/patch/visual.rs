@@ -207,7 +207,7 @@ pub(super) fn emit_visual_decls(
     }
     if prop_written(vm, Visual::MIX_BLEND_MODE) {
         out.push_str("mix-blend-mode:");
-        out.push_str(Visual::MIX_BLEND_MODE.get(vw).as_css());
+        out.push_str(crate::css::paint::blend_mode_css(Visual::MIX_BLEND_MODE.get(vw)));
         out.push(';');
     }
     let has_ox = prop_written(vm, Visual::OVERFLOW_X);

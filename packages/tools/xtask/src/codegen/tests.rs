@@ -184,14 +184,14 @@ fn codegen_target_parsers_and_abi_hybrid_end_to_end() {
     }
 
     // Leftovers of moved / renamed outputs anywhere under an owned root (including directories
-    // codegen no longer writes to at all, like legacy `packages/core/host-dart/lib/nve_*.generated.dart`)
+    // codegen no longer writes to at all, like retired `packages/core/host-dart/lib/nv_old_*.generated.dart`)
     // are drift under `--check` and removed on write; hand-written files and per-crate spec
     // bindings stay untouched by `abi-codegen`.
     let stale = [
         "packages/core/host-ts/src/generated/nv_renamed_draw_list.generated.ts",
         "packages/core/host-cxx/include/nv/generated/nv_draw_list.generated.hpp",
         "packages/core/host-java/src/main/java/io/github/nativeview/host/generated/NvDrawList.java",
-        "packages/core/host-dart/lib/nve_legacy.generated.dart",
+        "packages/core/host-dart/lib/nv_old_legacy.generated.dart",
         "packages/core/host-dart/lib/nv_draw_list.generated.dart",
         "cxx/cmake/NvOldCatalog.generated.cmake",
     ];

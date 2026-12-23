@@ -276,8 +276,27 @@ impl ScopeStack {
                     if mode.is_normal() {
                         0
                     } else {
+                        const BLEND_MODE_NAMES: [&str; 17] = [
+                            "normal",
+                            "multiply",
+                            "screen",
+                            "overlay",
+                            "darken",
+                            "lighten",
+                            "color-dodge",
+                            "color-burn",
+                            "hard-light",
+                            "soft-light",
+                            "difference",
+                            "exclusion",
+                            "hue",
+                            "saturation",
+                            "color",
+                            "luminosity",
+                            "plus-lighter",
+                        ];
                         body.push_str("<g style=\"mix-blend-mode:");
-                        body.push_str(mode.as_css());
+                        body.push_str(BLEND_MODE_NAMES[mode as usize]);
                         body.push_str("\">");
                         1
                     }

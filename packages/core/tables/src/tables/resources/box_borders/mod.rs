@@ -48,18 +48,6 @@ const fn canon_f32_bits(v: f32) -> u32 {
     if v == 0.0 { 0.0f32.to_bits() } else { v.to_bits() }
 }
 
-#[inline(always)]
-pub(super) const fn style_from_u32(v: u32) -> Option<BorderStyle> {
-    match v {
-        0 => Some(BorderStyle::Solid),
-        1 => Some(BorderStyle::Dashed),
-        2 => Some(BorderStyle::Dotted),
-        3 => Some(BorderStyle::Double),
-        4 => Some(BorderStyle::None),
-        _ => None,
-    }
-}
-
 /// Outward paint/damage expansion beyond a node's border box caused by a decoupled focus ring.
 /// Returns `0.0` when `inset` is true or `width` is non-positive/non-finite.
 #[inline]

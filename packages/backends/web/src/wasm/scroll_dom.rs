@@ -441,7 +441,7 @@ pub(crate) fn apply_compositor_properties_live(store: &NodeStore, id: NodeId, el
         else { let _ = style.remove_property("z-index"); }
         if v.isolation() == Isolation::Isolate { let _ = style.set_property("isolation", "isolate"); }
         else { let _ = style.remove_property("isolation"); }
-        if !v.mix_blend_mode().is_normal() { let _ = style.set_property("mix-blend-mode", v.mix_blend_mode().as_css()); }
+        if !v.mix_blend_mode().is_normal() { let _ = style.set_property("mix-blend-mode", crate::css::paint::blend_mode_css(v.mix_blend_mode())); }
         else { let _ = style.remove_property("mix-blend-mode"); }
     } else {
         let _ = style.remove_property("opacity");

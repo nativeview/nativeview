@@ -111,7 +111,7 @@ pub(crate) fn codegen_fn<'tcx>(cgu: &CguCx<'tcx>, instance: Instance<'tcx>) -> J
     let mut names = vec![(name.as_str().to_owned(), debug_path.clone())];
     names.extend(fx.names.originals().iter().cloned());
 
-    let ir = crate::ir::extract_body::extract_fn(cgu, instance);
+    let ir = crate::ir::extract::body::extract_fn(cgu, instance);
     JsItem::new(
         name,
         ItemKind::Fn,
@@ -149,7 +149,7 @@ pub(crate) fn codegen_static<'tcx>(cgu: &CguCx<'tcx>, def_id: DefId) -> JsItem {
     let debug_path = with_no_trimmed_paths!(tcx.def_path_str(def_id));
 
     let names = vec![(name.as_str().to_owned(), debug_path.clone())];
-    let ir = crate::ir::extract_body::extract_static(cgu, def_id);
+    let ir = crate::ir::extract::body::extract_static(cgu, def_id);
 
     JsItem::new(
         name.clone(),

@@ -41,6 +41,13 @@ pub struct RustServiceOps {
     pub host_ctx: *mut c_void,
 }
 
+const _: () = {
+    assert!(core::mem::size_of::<RustServiceOps>() == 24 + core::mem::size_of::<*mut c_void>());
+    assert!(core::mem::align_of::<RustServiceOps>() == 8);
+    assert!(core::mem::offset_of!(RustServiceOps, header) == 0);
+    assert!(core::mem::offset_of!(RustServiceOps, host_ctx) == 24);
+};
+
 // SAFETY: `RustServiceOps` stores an immutable `DirectOpsHeader` and an `Arc::into_raw` pointer
 // created exclusively from `Arc<T>` where `T: Send + Sync + 'static`.
 unsafe impl Send for RustServiceOps {}

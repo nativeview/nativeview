@@ -3,6 +3,8 @@
 //! UI wake callbacks and zero-allocation dirty draining.
 
 mod ops;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod service;
 
 use core::any::TypeId;
 

@@ -13,7 +13,7 @@ use crate::{
 /// Every listed file MUST exist so this scanner can never silently no-op.
 pub const EXISTING_HOT_PATH_FILES: &[&str] = &[
     "packages/core/layout/src/engine.rs",
-    "packages/core/layout/src/measure.rs",
+    "packages/core/layout/src/measure/mod.rs",
     "packages/core/wire-core/src/frame.rs",
     "packages/core/store/src/store/mod.rs",
     "packages/core/store/src/tx/mod.rs",

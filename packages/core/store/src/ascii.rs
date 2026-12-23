@@ -25,8 +25,10 @@ impl<const N: usize> StackStr<N> {
     /// The written text.
     #[inline]
     pub fn as_str(&self) -> &str {
-        // Only whole chars of `&str`s are ever copied in.
-        core::str::from_utf8(&self.buf[..self.len]).unwrap_or_default()
+        // SAFETY: `self.buf[..self.len]` is only ever populated by `Write::write_str`, which
+        // copies prefixes of valid `&str`s ending on char boundaries, and `truncate` only shrinks
+        // `self.len` to a char boundary.
+        unsafe { core::str::from_utf8_unchecked(&self.buf[..self.len]) }
     }
 
     /// Shortens the text to `len` bytes when `len` is a char boundary.

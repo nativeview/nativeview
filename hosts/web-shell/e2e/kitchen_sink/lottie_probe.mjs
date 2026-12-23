@@ -67,12 +67,14 @@ async function inspectLottieCanvas() {
       const ctx = canvas.getContext('2d');
       const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
       let lit = 0;
-      let hash = 2166136261 >>> 0;
+      let hash = 0x9e3779b1 >>> 0;
       for (let i = 0; i < data.length; i += 4) {
         const a = data[i + 3];
         if (a > 20) lit++;
         if ((i & 63) === 0) {
-          hash = Math.imul(hash ^ (data[i] | (data[i + 1] << 8) | (data[i + 2] << 16) | (a << 24)), 16777619) >>> 0;
+          const word = (data[i] | (data[i + 1] << 8) | (data[i + 2] << 16) | (a << 24)) >>> 0;
+          hash = (hash + Math.imul(word, 0xc2b2ae3d)) >>> 0;
+          hash = Math.imul((hash << 17) | (hash >>> 15), 0x27d4eb2f) >>> 0;
         }
       }
       return {

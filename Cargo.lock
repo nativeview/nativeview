@@ -6138,6 +6138,7 @@ version = "0.1.0"
 dependencies = [
  "cosmic-text",
  "nativeview-text",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -8951,6 +8952,7 @@ name = "nativeview-text"
 version = "0.1.0"
 dependencies = [
  "cosmic-text",
+ "criterion",
  "nativeview-abi",
  "nativeview-compositor",
  "nativeview-engine",
@@ -8959,6 +8961,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
  "sys-locale",
  "unicode-script",
  "unicode-segmentation",

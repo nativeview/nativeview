@@ -40,7 +40,7 @@ pub use nativeview_companion::c_api::{
 pub use nv_runtime::c_api::box_shape::{
     nv_box_shape_contains_point, nv_box_shape_offsets_exactly, nv_box_shape_resolve,
 };
-pub use nv_runtime::c_api::linking::{
+pub use nv_runtime::c_api::url_queue::{
     nv_linking_queue_clear, nv_linking_queue_create, nv_linking_queue_destroy,
     nv_linking_queue_discard_surface, nv_linking_queue_enqueue, nv_linking_queue_len,
     nv_linking_queue_take, nv_linking_validate_url,

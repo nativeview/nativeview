@@ -140,7 +140,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
   - Extend `nv build -t web` PWA manifest config (`start_url`, `scope`, `id`, `description`, `maskable` icons, dynamic per-host manifest hook) and stage origin-root PWA push Service Workers with `skipWaiting` and `beforeinstallprompt` hooks.
 - [ ] **Streaming Client HTTP, Multipart/Progress Uploads & Generic App WebSocket / SSE Client**:
   - Extend `packages/modules/http` (and `nativeview-http-web`) with streaming response readers (`text/event-stream` SSE & NDJSON without 16 MiB buffering), streaming `FormData`/multipart uploads from browser `File`/`Blob` or native file handles, upload/download progress callbacks, cooperative cancellation, `credentials` mode, and `traceparent`/`baggage` propagation.
-  - Add a general-purpose cross-platform `WebSocket` (text + binary, custom close codes, auth/origin headers, reconnect) and `EventSource` client module for non-NVE realtime servers.
+  - Add a general-purpose cross-platform `WebSocket` (text + binary, custom close codes, auth/origin headers, reconnect) and `EventSource` client module for non-NativeView realtime servers.
 - [ ] **WASM Crash Isolation (`ErrorBoundary`) & Source-Map / Crash Observability**:
   - Optional `.wasm.map` / DWARF preservation in `nativeview-web-pack` (currently runs `wasm-opt --strip-debug` unconditionally), browser `std::panic::set_hook` / `window.onerror` / `unhandledrejection` / client problem-recorder hooks, and addressing `ErrorBoundary` isolation under `wasm32` `panic = "abort"`.
 - [ ] **Relational Entity Sync, Persistent Optimistic Mutation Outbox & Windowed Pagination (`nativeview-query`)**:

@@ -233,55 +233,6 @@ impl BlendMode {
     pub const fn is_normal(self) -> bool {
         matches!(self, Self::Normal)
     }
-
-    /// Decodes a raw discriminant byte into a [`BlendMode`].
-    #[inline(always)]
-    pub const fn try_from_u8(raw: u8) -> Option<Self> {
-        match raw {
-            0 => Some(Self::Normal),
-            1 => Some(Self::Multiply),
-            2 => Some(Self::Screen),
-            3 => Some(Self::Overlay),
-            4 => Some(Self::Darken),
-            5 => Some(Self::Lighten),
-            6 => Some(Self::ColorDodge),
-            7 => Some(Self::ColorBurn),
-            8 => Some(Self::HardLight),
-            9 => Some(Self::SoftLight),
-            10 => Some(Self::Difference),
-            11 => Some(Self::Exclusion),
-            12 => Some(Self::Hue),
-            13 => Some(Self::Saturation),
-            14 => Some(Self::Color),
-            15 => Some(Self::Luminosity),
-            16 => Some(Self::PlusLighter),
-            _ => None,
-        }
-    }
-
-    /// Returns the CSS kebab-case keyword for `mix-blend-mode`.
-    #[inline(always)]
-    pub const fn as_css(self) -> &'static str {
-        match self {
-            Self::Normal => "normal",
-            Self::Multiply => "multiply",
-            Self::Screen => "screen",
-            Self::Overlay => "overlay",
-            Self::Darken => "darken",
-            Self::Lighten => "lighten",
-            Self::ColorDodge => "color-dodge",
-            Self::ColorBurn => "color-burn",
-            Self::HardLight => "hard-light",
-            Self::SoftLight => "soft-light",
-            Self::Difference => "difference",
-            Self::Exclusion => "exclusion",
-            Self::Hue => "hue",
-            Self::Saturation => "saturation",
-            Self::Color => "color",
-            Self::Luminosity => "luminosity",
-            Self::PlusLighter => "plus-lighter",
-        }
-    }
 }
 
 /// Paint + compositor inputs every node can have. Dense: read by every paint pass.

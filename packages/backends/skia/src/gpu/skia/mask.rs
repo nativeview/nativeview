@@ -55,11 +55,11 @@ const MAX_MASK_BITMAP_CACHE_ENTRIES: usize = 32;
 /// is applied via Skia's `luma_color_filter` on the `Paint`, so one decoded `Image` serves both
 /// `MaskMode::Alpha` and `MaskMode::Luminance`).
 #[derive(Debug, Default)]
-struct MaskBitmapLru {
+struct MaskBitmapCache {
     entries: Vec<(Arc<str>, Option<Image>)>,
 }
 
-impl MaskBitmapLru {
+impl MaskBitmapCache {
     fn get_or_decode(&mut self, uri: &Arc<str>) -> Option<Image> {
         if let Some(pos) = self
             .entries
@@ -92,7 +92,7 @@ impl MaskBitmapLru {
 pub(crate) struct MaskSlotPool {
     slots: Vec<MaskImage>,
     len: usize,
-    bitmaps: MaskBitmapLru,
+    bitmaps: MaskBitmapCache,
 }
 
 impl MaskSlotPool {
@@ -146,7 +146,7 @@ fn draw_mask_layer_cached(
     mask: &MaskImage,
     paint: &mut Paint,
     scratch: &mut GradientScratch,
-    bitmap_cache: &mut MaskBitmapLru,
+    bitmap_cache: &mut MaskBitmapCache,
 ) {
     if !rect_is_valid(rect) {
         return;

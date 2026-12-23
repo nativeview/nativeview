@@ -17,7 +17,7 @@ use nativeview_store::{FlatResource, Rgba, SemanticColorSlot, ValidatedWords};
 use crate::tables::visual::BorderStyle;
 
 use super::{
-    sanitize_non_neg, style_from_u32, BoxBorders, SEM_SLOT_RING, SEM_SLOT_RING_OFFSET,
+    sanitize_non_neg, BoxBorders, SEM_SLOT_RING, SEM_SLOT_RING_OFFSET,
 };
 
 impl BoxBorders {
@@ -235,7 +235,7 @@ impl<'a> BoxBordersView<'a> {
                     >> (NV_BOX_BORDERS_STYLE_BITS_SHIFT
                         + (i as u32) * NV_BOX_BORDERS_STYLE_BITS_PER_SIDE))
                     & NV_BOX_BORDERS_STYLE_MASK;
-                out.styles[i] = style_from_u32(raw_style).unwrap_or(BorderStyle::Solid);
+                out.styles[i] = BorderStyle::from_word(raw_style);
             }
             cursor += NV_BOX_BORDERS_SIDES_WORDS as usize;
         }

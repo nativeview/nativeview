@@ -594,4 +594,4 @@ fn map_binop(op: BinOp) -> IrBinOp {
     }
 }
 
-use super::extract_const::{extract_alloc_bytes, extract_const_value};
+use super::const_eval::{extract_alloc_bytes, extract_const_value};

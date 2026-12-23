@@ -12,7 +12,8 @@ use std::borrow::Cow;
 use nativeview_abi::Key64;
 
 use crate::resource::ingress::{
-    read_str_words_unchecked, validate_str_words, write_str_words, FlatResource, ValidatedWords,
+    decode_str_words_le_bytes, read_str_words_unchecked, validate_str_words, write_str_words,
+    FlatResource, ValidatedWords,
 };
 
 /// Maximum UTF-8 byte length permitted for a [`TextRes`] payload (`256 KiB`).
@@ -52,22 +53,7 @@ impl TextRes {
     /// (such as from `NvRuntimeApi::resource_payload` or `ResourceLookup::resource_payload`).
     #[inline]
     pub fn decode_bytes(bytes: &[u8]) -> Option<&str> {
-        if bytes.len() < 4 || (bytes.len() & 3) != 0 {
-            return None;
-        }
-        let byte_len = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
-        let payload_len = bytes.len() - 4;
-        if byte_len > MAX_TEXT_RES_BYTES || byte_len > payload_len {
-            return None;
-        }
-        let expected_words = byte_len.div_ceil(4);
-        if expected_words * 4 != payload_len {
-            return None;
-        }
-        if bytes[4 + byte_len..].iter().any(|&b| b != 0) {
-            return None;
-        }
-        core::str::from_utf8(&bytes[4..4 + byte_len]).ok()
+        decode_str_words_le_bytes(bytes, MAX_TEXT_RES_BYTES)
     }
 }
 

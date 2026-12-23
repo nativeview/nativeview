@@ -569,9 +569,35 @@ fn write_visual_compositor_decls(v: nativeview_tables::tables::VisualRef<'_>, ou
     let bm = v.mix_blend_mode();
     if !bm.is_normal() {
         out.push_str("mix-blend-mode:");
-        out.push_str(bm.as_css());
+        out.push_str(blend_mode_css(bm));
         out.push(';');
     }
+}
+
+/// CSS kebab-case keywords for `mix-blend-mode` indexed by [`BlendMode`] discriminant (`0..=16`).
+const BLEND_MODE_CSS: [&str; 17] = [
+    "normal",
+    "multiply",
+    "screen",
+    "overlay",
+    "darken",
+    "lighten",
+    "color-dodge",
+    "color-burn",
+    "hard-light",
+    "soft-light",
+    "difference",
+    "exclusion",
+    "hue",
+    "saturation",
+    "color",
+    "luminosity",
+    "plus-lighter",
+];
+
+#[inline(always)]
+pub(crate) const fn blend_mode_css(mode: nativeview_tables::tables::BlendMode) -> &'static str {
+    BLEND_MODE_CSS[mode as usize]
 }
 
 /// Emits compositor-only inline CSS (`opacity`, `z-index`, `isolation`, `transform`) for the 120 Hz
