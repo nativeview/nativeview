@@ -4,6 +4,7 @@
 
 #include <nv/filesystem/FilesystemHybridSpec.generated.hpp>
 #include <nv/filesystem/helpers_c.h>
+#include <nv/host/api.h>
 #include <nv/host/utf16.hpp>
 
 #include <cstdint>
@@ -271,13 +272,6 @@ class AsyncDialogPool final : public std::enable_shared_from_this<AsyncDialogPoo
 
 namespace detail {
 
-[[nodiscard]] inline int hex_nibble(char c) noexcept {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-  return -1;
-}
-
 [[nodiscard]] inline bool has_other_uri_scheme(std::string_view s) noexcept {
   const size_t pos = s.find("://");
   if (pos == std::string_view::npos || pos < 2u) return false;
@@ -314,8 +308,8 @@ namespace detail {
     decoded.reserve(rest.size());
     for (size_t i = 0u; i < rest.size(); ++i) {
       if (rest[i] == '%' && i + 2u < rest.size()) {
-        const int hi = detail::hex_nibble(rest[i + 1u]);
-        const int lo = detail::hex_nibble(rest[i + 2u]);
+        const int hi = nv_ascii_hex(static_cast<uint8_t>(rest[i + 1u]));
+        const int lo = nv_ascii_hex(static_cast<uint8_t>(rest[i + 2u]));
         if (hi >= 0 && lo >= 0) {
           const char ch = static_cast<char>((hi << 4) | lo);
           if (ch == '\0') return NV_MOD_INVALID_ARG;

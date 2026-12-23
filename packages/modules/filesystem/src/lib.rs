@@ -251,8 +251,7 @@ impl FilesystemBackend for MemoryFilesystem {
             .state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .capabilities
-            .clone())
+            .capabilities)
     }
 
     fn standard_path(&self, kind: StandardPathKind) -> Result<String, NvModStatus> {
@@ -420,13 +419,14 @@ impl FilesystemAsyncBackend for MemoryFilesystem {
         let res = validate_mem_arg(uri).map(|()| {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             for (stored_uri, stored_mode, state) in guard.grants.values() {
-                if stored_uri == uri && mode_covers(*stored_mode, mode) {
-                    if matches!(
+                if stored_uri == uri
+                    && mode_covers(*stored_mode, mode)
+                    && matches!(
                         *state,
                         GrantState::Granted | GrantState::Denied | GrantState::Unsupported
-                    ) {
-                        return *state;
-                    }
+                    )
+                {
+                    return *state;
                 }
             }
             let id = guard.next_grant_id;

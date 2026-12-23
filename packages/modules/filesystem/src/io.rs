@@ -1,8 +1,6 @@
 //! Cross-platform URI normalization, OS file I/O, and native grant checks for [`crate::NativeFilesystem`].
 
-use nativeview_abi::NvModStatus;
-
-use crate::{AccessMode, FilesystemCapabilities, GrantState};
+use crate::FilesystemCapabilities;
 
 /// Returns the capability matrix of [`crate::NativeFilesystem`] on the current target.
 pub const fn native_capabilities() -> FilesystemCapabilities {
@@ -48,30 +46,25 @@ mod host {
 
     use crate::{AccessMode, GrantState};
 
-    fn hex_val(b: u8) -> Option<u8> {
-        match b {
-            b'0'..=b'9' => Some(b - b'0'),
-            b'a'..=b'f' => Some(b - b'a' + 10),
-            b'A'..=b'F' => Some(b - b'A' + 10),
-            _ => None,
-        }
-    }
-
     fn percent_decode(input: &str) -> Result<String, NvModStatus> {
         let bytes = input.as_bytes();
         let mut out = Vec::with_capacity(bytes.len());
         let mut i = 0;
         while i < bytes.len() {
-            if bytes[i] == b'%' && i + 2 < bytes.len() {
-                if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
-                    let decoded = (hi << 4) | lo;
-                    if decoded == 0 {
-                        return Err(NvModStatus::InvalidArg);
-                    }
-                    out.push(decoded);
-                    i += 3;
-                    continue;
+            if bytes[i] == b'%'
+                && i + 2 < bytes.len()
+                && let (Some(hi), Some(lo)) = (
+                    char::from(bytes[i + 1]).to_digit(16),
+                    char::from(bytes[i + 2]).to_digit(16),
+                )
+            {
+                let decoded = ((hi << 4) | lo) as u8;
+                if decoded == 0 {
+                    return Err(NvModStatus::InvalidArg);
                 }
+                out.push(decoded);
+                i += 3;
+                continue;
             }
             if bytes[i] == 0 {
                 return Err(NvModStatus::InvalidArg);
@@ -101,15 +94,17 @@ mod host {
         }
         if let Some(rest) = uri.strip_prefix("file://") {
             let stripped = rest.strip_prefix("localhost").unwrap_or(rest);
-            let mut decoded = percent_decode(stripped)?;
+            let decoded = percent_decode(stripped)?;
             #[cfg(windows)]
-            if decoded.len() >= 3
+            let decoded = if decoded.len() >= 3
                 && decoded.as_bytes()[0] == b'/'
                 && decoded.as_bytes()[1].is_ascii_alphabetic()
                 && decoded.as_bytes()[2] == b':'
             {
-                decoded.remove(0);
-            }
+                decoded[1..].to_owned()
+            } else {
+                decoded
+            };
             if decoded.is_empty() {
                 return Err(NvModStatus::InvalidArg);
             }
