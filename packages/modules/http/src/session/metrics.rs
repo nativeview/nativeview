@@ -99,6 +99,10 @@ impl MetricsTracker {
         self.reused_connection = reused;
     }
 
+    pub(crate) fn set_proxy_used(&mut self, used: bool) {
+        self.proxy_used = used;
+    }
+
     pub(crate) fn set_remote_addr(&mut self, addr: SocketAddr) {
         self.remote_ip = Some(addr.ip().to_string());
     }

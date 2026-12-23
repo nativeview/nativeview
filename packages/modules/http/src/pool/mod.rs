@@ -7,6 +7,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use crate::proxy::ProxyEndpoint;
 use crate::ssrf::{SchemePolicy, SsrfPolicy, is_ip_allowed, is_loopback_ip};
 
 /// Default maximum idle connections retained per `(scheme, host, port, tls_key)` origin.
@@ -16,23 +17,31 @@ pub const DEFAULT_MAX_IDLE_TOTAL: usize = 64;
 /// Default idle TTL for pooled HTTP/1.1 keep-alive connections (`60 s`).
 pub const DEFAULT_IDLE_TTL: Duration = Duration::from_secs(60);
 
-/// Pool lookup key isolating plaintext/TLS, host, port, and TLS configuration identity.
+/// Pool lookup key isolating plaintext/TLS, host, port, TLS configuration, and proxy.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct PoolKey {
     pub is_https: bool,
     pub host_lower: String,
     pub port: u16,
     pub tls_cfg_key: u64,
+    pub proxy: Option<ProxyEndpoint>,
 }
 
 impl PoolKey {
     #[must_use]
-    pub(crate) fn new(is_https: bool, host: &str, port: u16, tls_cfg_key: u64) -> Self {
+    pub(crate) fn new(
+        is_https: bool,
+        host: &str,
+        port: u16,
+        tls_cfg_key: u64,
+        proxy: Option<ProxyEndpoint>,
+    ) -> Self {
         Self {
             is_https,
             host_lower: host.to_ascii_lowercase(),
             port,
             tls_cfg_key,
+            proxy,
         }
     }
 }

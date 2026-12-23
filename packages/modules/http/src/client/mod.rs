@@ -21,11 +21,12 @@ use crate::policy::{
 use crate::pool::{
     ConnectionPool, DEFAULT_IDLE_TTL, DEFAULT_MAX_IDLE_PER_HOST, DEFAULT_MAX_IDLE_TOTAL,
 };
+use crate::proxy::{ProxyEndpoint, ProxySelector};
 use crate::session::metrics::inject_w3c_trace_headers;
 use crate::session::{build_session_cache, build_session_cookies, merge_session_headers};
 use crate::spec::{
-    HttpCacheConfig, HttpCachePolicy, HttpCookie, HttpCookieConfig, HttpHeader, HttpRedirectPolicy,
-    HttpRequest, HttpResponse, HttpTracePropagation,
+    HttpCacheConfig, HttpCachePolicy, HttpCookie, HttpCookieConfig, HttpHeader, HttpProxyConfig,
+    HttpRedirectPolicy, HttpRequest, HttpResponse, HttpTracePropagation,
 };
 use crate::ssrf::{SchemePolicy, SsrfPolicy};
 use crate::streaming::reader::HttpResponseStream;
@@ -99,6 +100,8 @@ pub struct HttpClientConfig {
     pub pool_max_idle_per_host: usize,
     /// Idle TTL for pooled HTTP/1.1 keep-alive connections.
     pub pool_idle_ttl: Duration,
+    /// How requests reach their targets (default: directly).
+    pub proxy: HttpProxyConfig,
     /// Optional custom `rustls::ClientConfig`.
     #[cfg(feature = "https")]
     pub tls_config: Option<Arc<rustls::ClientConfig>>,
@@ -126,6 +129,7 @@ impl Default for HttpClientConfig {
             cookie_config: None,
             pool_max_idle_per_host: DEFAULT_MAX_IDLE_PER_HOST,
             pool_idle_ttl: DEFAULT_IDLE_TTL,
+            proxy: HttpProxyConfig::Direct,
             #[cfg(feature = "https")]
             tls_config: None,
         }
@@ -291,6 +295,27 @@ impl HttpClient {
             head_idle,
             body_idle,
         }
+    }
+
+    /// Chooses the proxy for one hop.
+    ///
+    /// Behind a proxy the client neither resolves nor sees the target's address, so an address
+    /// policy cannot be enforced and such requests are refused.
+    pub(super) fn select_proxy(
+        &self,
+        target: &ParsedUrl,
+    ) -> Result<Option<ProxyEndpoint>, HttpError> {
+        let proxy = match &self.config.proxy {
+            HttpProxyConfig::Direct => None,
+            config => ProxySelector::from_config(config)?.select(target)?,
+        };
+        if proxy.is_some() && self.config.ssrf_policy != SsrfPolicy::AllowAll {
+            return Err(HttpError::InvalidRequest(
+                "address policies cannot be enforced through a proxy; use SsrfPolicy::AllowAll"
+                    .into(),
+            ));
+        }
+        Ok(proxy)
     }
 
     pub(super) fn resolve_redirect_policy(&self, req: &HttpRequest) -> (bool, u32) {

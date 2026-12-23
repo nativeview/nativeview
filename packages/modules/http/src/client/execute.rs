@@ -149,11 +149,14 @@ impl HttpClient {
             let mut hop_headers = headers.clone();
             self.attach_cookies_for_hop(&current, &mut hop_headers);
 
+            let proxy = self.select_proxy(&current)?;
+            metrics.set_proxy_used(proxy.is_some());
             let is_head = method_str.eq_ignore_ascii_case("HEAD");
             let params = ExchangeParams {
                 method_str: &method_str,
                 is_head,
                 parsed: &current,
+                proxy: proxy.as_ref(),
                 headers: &hop_headers,
                 body: &prepared_body,
                 user_agent: &self.config.user_agent,
@@ -169,6 +172,7 @@ impl HttpClient {
                 &current.host,
                 current.port,
                 self.tls_config_key(),
+                proxy.clone(),
             );
             let can_retry_stale = is_idempotent_method(&method_str)
                 && matches!(prepared_body, PreparedBody::Empty | PreparedBody::Bytes(_));
@@ -325,11 +329,14 @@ impl HttpClient {
             let mut hop_headers = headers.clone();
             self.attach_cookies_for_hop(&current, &mut hop_headers);
 
+            let proxy = self.select_proxy(&current)?;
+            metrics.set_proxy_used(proxy.is_some());
             let is_head = method_str.eq_ignore_ascii_case("HEAD");
             let params = ExchangeParams {
                 method_str: &method_str,
                 is_head,
                 parsed: &current,
+                proxy: proxy.as_ref(),
                 headers: &hop_headers,
                 body: &prepared_body,
                 user_agent: &self.config.user_agent,
@@ -345,6 +352,7 @@ impl HttpClient {
                 &current.host,
                 current.port,
                 self.tls_config_key(),
+                proxy.clone(),
             );
             let can_retry_stale = is_idempotent_method(&method_str)
                 && matches!(prepared_body, PreparedBody::Empty | PreparedBody::Bytes(_));
@@ -463,7 +471,8 @@ impl HttpClient {
             }
         }
 
-        let mut fresh = self.dial_connection(parsed, connect_timeout, params.guard, metrics)?;
+        let mut fresh =
+            self.dial_connection(parsed, params.proxy, connect_timeout, params.guard, metrics)?;
         metrics.set_reused_connection(false);
         metrics.set_remote_addr(fresh.remote_addr);
         let cb = on_upload_progress
@@ -499,7 +508,8 @@ impl HttpClient {
             }
         }
 
-        let mut fresh = self.dial_connection(parsed, connect_timeout, params.guard, metrics)?;
+        let mut fresh =
+            self.dial_connection(parsed, params.proxy, connect_timeout, params.guard, metrics)?;
         metrics.set_reused_connection(false);
         metrics.set_remote_addr(fresh.remote_addr);
         let head = send_and_read_head(&mut fresh.reader, params, metrics, None)?;

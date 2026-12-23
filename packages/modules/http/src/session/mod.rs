@@ -11,6 +11,7 @@ use nativeview_abi::NvModStatus;
 
 use crate::cache::{CookieJar, HttpCacheStore};
 use crate::client::{HttpClient, HttpClientConfig};
+use crate::proxy::ProxySelector;
 use crate::spec::{
     HttpCacheConfig, HttpCachePolicy, HttpCapabilities, HttpCookieConfig, HttpCookieMode,
     HttpEngine, HttpHeader, HttpNetworkConstraints, HttpProxyConfig, HttpRedirectPolicy,
@@ -35,7 +36,7 @@ pub const fn rust_engine_capabilities() -> HttpCapabilities {
         pause_resume: true,
         cert_pinning: false,
         mtls_os_keystore: false,
-        system_proxy: false,
+        system_proxy: cfg!(target_os = "linux"),
         auth_challenges: false,
         http_cache: true,
         cookie_jar: true,
@@ -159,13 +160,16 @@ impl SessionRegistry {
             || config.tls.client_identity.is_some()
             || config.tls.min_version != HttpTlsVersion::Tls12
             || config.tls.max_version != HttpTlsVersion::Tls13
-            || !matches!(config.proxy, HttpProxyConfig::Direct)
+            || (config.proxy == HttpProxyConfig::System && !cfg!(target_os = "linux"))
+            || (matches!(config.proxy, HttpProxyConfig::Manual { .. })
+                && config.ssrf_policy != HttpSsrfPolicy::AllowAll)
             || restricts_network
             || config.cookies.mode == HttpCookieMode::SharedWithWebView
             || config.background_session_id.is_some()
         {
             return Err(NvModStatus::Unsupported);
         }
+        ProxySelector::from_config(&config.proxy).map_err(|_| NvModStatus::InvalidArg)?;
         #[cfg(not(feature = "https"))]
         if !config.tls.extra_ca_pem.is_empty() {
             return Err(NvModStatus::Unsupported);
@@ -187,6 +191,7 @@ impl SessionRegistry {
             trace_propagation: config.trace_propagation,
             cache_config: Some(config.cache),
             cookie_config: Some(config.cookies),
+            proxy: config.proxy,
             ..base_cfg
         };
         // Propagate any extra PEM CA certs into rustls config when `https` is enabled.

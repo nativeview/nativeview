@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use crate::error::HttpError;
 use crate::pool::TransportStream;
+use crate::proxy::{ProxyEndpoint, ProxyProtocol, basic_credentials};
 use crate::session::metrics::{MetricsTracker, elapsed_u32};
 use crate::spec::{HttpHeader, HttpMethod, HttpProtocol};
 use crate::streaming::body::PreparedBody;
@@ -50,6 +51,7 @@ pub(crate) struct ExchangeParams<'a> {
     pub method_str: &'a str,
     pub is_head: bool,
     pub parsed: &'a ParsedUrl,
+    pub proxy: Option<&'a ProxyEndpoint>,
     pub headers: &'a [HttpHeader],
     pub body: &'a PreparedBody<'a>,
     pub user_agent: &'a str,
@@ -96,11 +98,27 @@ pub(crate) fn encode_request_head(
         }
     }
 
+    let forwarded = params
+        .proxy
+        .filter(|proxy| proxy.protocol == ProxyProtocol::Http && !params.parsed.is_https);
     let _ = write!(
         out,
-        "{} {} HTTP/1.1\r\nHost: {}\r\n",
-        params.method_str, params.parsed.path_and_query, params.parsed.host_header
+        "{} {}{} HTTP/1.1\r\nHost: {}\r\n",
+        params.method_str,
+        // A forwarding proxy needs the full URL (RFC 9112 §3.2.2).
+        forwarded.map_or_else(String::new, |_| {
+            format!("http://{}", params.parsed.host_header)
+        }),
+        params.parsed.path_and_query,
+        params.parsed.host_header
     );
+    if let Some((user, pass)) = forwarded.and_then(|proxy| proxy.credentials.as_ref()) {
+        let _ = write!(
+            out,
+            "Proxy-Authorization: {}\r\n",
+            basic_credentials(user, pass)
+        );
+    }
 
     if !has_user_agent && !params.user_agent.is_empty() {
         validate_header_value(params.user_agent)?;

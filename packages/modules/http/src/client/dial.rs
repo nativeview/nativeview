@@ -8,6 +8,7 @@ use crate::connect::connect_interruptible;
 use crate::error::HttpError;
 use crate::framing::{IoGuard, downcast_http_io_err};
 use crate::pool::{PooledConn, TransportStream};
+use crate::proxy::{ProxyEndpoint, ProxyProtocol, open_tunnel};
 use crate::session::metrics::{MetricsTracker, elapsed_u32};
 use crate::ssrf::{SchemePolicy, is_loopback_ip, validate_resolved_addrs};
 use crate::url::ParsedUrl;
@@ -18,52 +19,78 @@ impl HttpClient {
     pub(super) fn dial_connection(
         &self,
         parsed: &ParsedUrl,
+        proxy: Option<&ProxyEndpoint>,
         connect_timeout: Duration,
         guard: IoGuard<'_>,
         metrics: &mut MetricsTracker,
     ) -> Result<PooledConn, HttpError> {
-        let (tcp, remote_addr) =
-            self.resolve_and_connect(parsed, connect_timeout, guard, metrics)?;
+        // Handshakes are part of connecting, so a silent peer fails within that budget even when
+        // the request itself has no total deadline.
+        let handshake = || IoGuard {
+            deadline: guard.deadline.min(Instant::now() + connect_timeout),
+            ..guard
+        };
+        let (tcp, remote_addr) = match proxy {
+            None => self.connect_to(
+                &parsed.host,
+                parsed.port,
+                Some(parsed),
+                connect_timeout,
+                guard,
+                metrics,
+            )?,
+            Some(proxy) => {
+                let (mut tcp, addr) = self.connect_to(
+                    &proxy.host,
+                    proxy.port,
+                    None,
+                    connect_timeout,
+                    guard,
+                    metrics,
+                )?;
+                if parsed.is_https || proxy.protocol == ProxyProtocol::Socks5 {
+                    open_tunnel(&mut tcp, proxy, parsed, handshake())?;
+                }
+                (tcp, addr)
+            }
+        };
         let transport = if parsed.is_https {
-            // The handshake is part of connecting, so a silent peer fails within that budget even
-            // when the request itself has no total deadline.
-            let handshake = IoGuard {
-                deadline: guard.deadline.min(Instant::now() + connect_timeout),
-                ..guard
-            };
-            self.wrap_tls(tcp, &parsed.host, handshake, metrics)?
+            self.wrap_tls(tcp, &parsed.host, handshake(), metrics)?
         } else {
             TransportStream::Plain(tcp)
         };
         Ok(PooledConn::new(transport, remote_addr))
     }
 
-    fn resolve_and_connect(
+    /// Connects to `host:port`, applying the address policies when it is the request's `target`
+    /// rather than a proxy.
+    fn connect_to(
         &self,
-        parsed: &ParsedUrl,
+        host: &str,
+        port: u16,
+        target: Option<&ParsedUrl>,
         connect_timeout: Duration,
         guard: IoGuard<'_>,
         metrics: &mut MetricsTracker,
     ) -> Result<(TcpStream, SocketAddr), HttpError> {
         guard.check()?;
         let dns_start = Instant::now();
-        let addrs: Vec<SocketAddr> = (parsed.host.as_str(), parsed.port)
+        let addrs: Vec<SocketAddr> = (host, port)
             .to_socket_addrs()
-            .map_err(|e| {
-                HttpError::Io(format!("DNS resolution failed for '{}': {e}", parsed.host))
-            })?
+            .map_err(|e| HttpError::Io(format!("DNS resolution failed for '{host}': {e}")))?
             .collect();
         metrics.add_dns_ms(elapsed_u32(dns_start));
 
-        validate_resolved_addrs(&parsed.host, &addrs, self.config.ssrf_policy)?;
-        if !parsed.is_https && self.config.scheme_policy == SchemePolicy::HttpsOrLoopbackHttp {
-            for addr in &addrs {
-                if !is_loopback_ip(addr.ip()) {
-                    return Err(HttpError::SchemeBlocked(format!(
-                        "plaintext http:// resolved '{}' to non-loopback address {}",
-                        parsed.host,
-                        addr.ip()
-                    )));
+        if let Some(target) = target {
+            validate_resolved_addrs(host, &addrs, self.config.ssrf_policy)?;
+            if !target.is_https && self.config.scheme_policy == SchemePolicy::HttpsOrLoopbackHttp {
+                for addr in &addrs {
+                    if !is_loopback_ip(addr.ip()) {
+                        return Err(HttpError::SchemeBlocked(format!(
+                            "plaintext http:// resolved '{host}' to non-loopback address {}",
+                            addr.ip()
+                        )));
+                    }
                 }
             }
         }
@@ -98,17 +125,17 @@ impl HttpClient {
             ) {
                 return Err(HttpError::Timeout(format!(
                     "TCP connect to {}:{} timed out: {err}",
-                    parsed.host, parsed.port
+                    host, port
                 )));
             }
             return Err(HttpError::Io(format!(
                 "TCP connect to {}:{} failed: {err}",
-                parsed.host, parsed.port
+                host, port
             )));
         }
         Err(HttpError::Io(format!(
             "TCP connect to {}:{} failed: no resolved addresses",
-            parsed.host, parsed.port
+            host, port
         )))
     }
 

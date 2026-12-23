@@ -331,7 +331,7 @@ fn p1_9_and_p1_10_session_fail_closed_manual_redirect_and_close_session_isolatio
 
     let mut engine = DirectHttpEngine::new();
 
-    // Unsupported TLS pin / mTLS / TLS 1.3-only / non-Direct proxy fail closed with Unsupported.
+    // Unsupported TLS pin / mTLS / TLS 1.3-only / a proxy under an address policy fail closed with Unsupported.
     let mut c_pin = default_session_config();
     c_pin.tls.spki_sha256_pins.push(HttpHostPin {
         host: "example.com".into(),
@@ -352,7 +352,13 @@ fn p1_9_and_p1_10_session_fail_closed_manual_redirect_and_close_session_isolatio
     );
 
     let mut c_proxy = default_session_config();
-    c_proxy.proxy = HttpProxyConfig::System;
+    // A proxy hides the target's address, which this session's address policy has to check.
+    c_proxy.proxy = HttpProxyConfig::Manual {
+        url: "http://proxy.test:8080".into(),
+        username: None,
+        password: None,
+        bypass_hosts: Vec::new(),
+    };
     assert_eq!(
         engine.create_session(c_proxy),
         Err(NvModStatus::Unsupported)

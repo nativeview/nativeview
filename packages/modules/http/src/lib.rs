@@ -40,6 +40,8 @@ mod ios_trust;
 pub mod policy;
 #[cfg(not(target_arch = "wasm32"))]
 mod pool;
+#[cfg(not(target_arch = "wasm32"))]
+mod proxy;
 /// Optional [`nativeview_rpc::Transport`] adapter over [`HttpAsyncBackend`].
 #[cfg(feature = "rpc")]
 pub mod rpc_transport;
