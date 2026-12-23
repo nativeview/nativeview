@@ -100,6 +100,45 @@ Mount charts directly in any native or web view hierarchy without creating a `Nv
 
 <LangTabs>
 
+```rust
+use nativeview_charts::{
+    chart_selection_of, Chart, ChartColorSlot, ChartPalette, ChartSelection, ChartSeries,
+    ChartSpec, ChartValue,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let spec = ChartSpec::bar()
+        .show_grid(true)
+        .show_axes(true)
+        .x_labels(["Q1", "Q2", "Q3", "Q4"])
+        .series(ChartSeries::from_ys(
+            "Revenue",
+            ChartColorSlot::Series0,
+            [42.0, 58.0, 71.0, 84.0],
+        ));
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+    ChartValue {
+        spec: Some(spec),
+        palette: Some(ChartPalette::DEFAULT_DARK),
+        title: "Revenue".to_owned(),
+        aria_label: "Quarterly revenue bar chart".to_owned(),
+        ..ChartValue::default()
+    }
+    .with_selection(Some(ChartSelection::new(0, 1)))
+    .write(&mut tx, node);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<Chart>(node).expect("chart row attached");
+    assert_eq!(row.title(), "Revenue");
+    assert_eq!(chart_selection_of(row), Some(ChartSelection::new(0, 1)));
+}
+```
+
 ```swift
 import NativeViewChartsWatchOS
 
