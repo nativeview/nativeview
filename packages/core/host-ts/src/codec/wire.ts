@@ -232,6 +232,8 @@ export class WireReader {
   private pos = 0;
   private end: number;
   private depth = 0;
+  /** Whether `bytes` is memory whose owner may reuse or free it after decoding. */
+  private borrowed = false;
 
   constructor(bytes: Uint8Array) {
     this.bytes = bytes;
@@ -241,9 +243,11 @@ export class WireReader {
 
   /**
    * Re-targets this reader at `[start, end)` of `bytes` (with `view` over the same range origin),
-   * so one reader decodes in place from cached wasm-memory views without allocating.
+   * so one reader decodes in place from cached wasm-memory views without allocating. Set `borrowed`
+   * when that memory is reused or freed after decoding: decoded byte fields are then copied out.
    */
-  reset(bytes: Uint8Array, view: DataView, start: number, end: number): this {
+  reset(bytes: Uint8Array, view: DataView, start: number, end: number, borrowed: boolean): this {
+    this.borrowed = borrowed;
     this.bytes = bytes;
     this.view = view;
     this.pos = start;
@@ -351,7 +355,14 @@ export class WireReader {
     return f64View.getFloat64(0, true);
   }
 
+  /** Bytes the caller may keep: a view of an owned buffer, or a copy out of borrowed memory. */
   readBytes(): Uint8Array {
+    const view = this.readBytesView();
+    return this.borrowed ? view.slice() : view;
+  }
+
+  /** Bytes that are only valid while decoding. */
+  readBytesView(): Uint8Array {
     const len = this.readU32();
     if (len > WIRE_DEFAULT_MAX_BYTES) {
       throw new WireCodecError('lenOverflow', `${len}`);
@@ -360,15 +371,11 @@ export class WireReader {
   }
 
   readStr(): string {
-    const len = this.readU32();
-    if (len > WIRE_DEFAULT_MAX_BYTES) {
-      throw new WireCodecError('lenOverflow', `${len}`);
-    }
-    const slice = this.readExact(len);
+    const slice = this.readBytesView();
     try {
       return UTF8_DECODER.decode(slice);
     } catch {
-      throw new WireCodecError('invalidUtf8', `byte length ${len}`);
+      throw new WireCodecError('invalidUtf8', `byte length ${slice.byteLength}`);
     }
   }
 }
