@@ -142,76 +142,35 @@ pub fn ComposeDraft() -> impl View {
     let open = Signal::new(false);
     let has_draft = Signal::new(false);
     let subject = Signal::new(String::new());
-    let compose_dock = use_sheet_dock("mail-compose-draft");
+    let dock = use_sheet_dock("mail-compose-draft");
     let title = move || {
         let s = subject.get();
-        if s.trim().is_empty() {
-            String::from("New message")
-        } else {
-            s
-        }
+        if s.trim().is_empty() { String::from("New message") } else { s }
     };
 
     view! {
         Button(
-            label: "New message",
+            test_id: "compose-btn",
+            label: move || if has_draft.get() && !open.get() { "Resume draft" } else { "New message" },
             variant: ButtonVariant::Primary,
-            on_press: move |()| {
-                has_draft.set(true);
-                open.set(true);
-            },
+            on_press: move |()| { has_draft.set(true); open.set(true); },
         )
         if has_draft.get() {
-            SheetDock(
-                dock: compose_dock,
-                floating: true,
-                on_press: move |()| open.set(true),
-            ) {
+            SheetDock(test_id: "compose-dock", dock: dock, floating: true, on_press: move |()| open.set(true)) {
                 Text(title)
             }
         }
         Sheet(
-            open: open,
-            edge: SheetEdge::Bottom,
-            dock: compose_dock,
-            title: title,
-            close_label: "Discard",
+            open: open, edge: SheetEdge::Bottom, dock: dock, title: title, close_label: "Discard",
+            close_on_escape: false, close_on_backdrop: false,
+            previous_focus: move || Some(if dock.is_docked() { "compose-dock" } else { "compose-btn" }),
             on_open_change: move |next| open.set(next),
-            on_dock: move |()| {
-                has_draft.set(true);
-                open.set(false);
-            },
-            on_close: move |()| {
-                compose_dock.set_docked(false);
-                open.set(false);
-                has_draft.set(false);
-                subject.set(String::new());
-            },
+            on_dock: move |()| has_draft.set(true),
+            on_close: move |()| { has_draft.set(false); subject.set(String::new()); },
         ) {
             Col(gap: 12.0) {
-                Input(
-                    label: "Subject",
-                    placeholder: "Quarterly update",
-                    value: subject,
-                    on_change: move |text| subject.set(text),
-                )
-                Row(gap: 8.0) {
-                    Button(
-                        label: "Dock",
-                        variant: ButtonVariant::Secondary,
-                        on_press: move |()| compose_dock.minimize(),
-                    )
-                    Button(
-                        label: "Send",
-                        variant: ButtonVariant::Primary,
-                        on_press: move |()| {
-                            compose_dock.set_docked(false);
-                            open.set(false);
-                            has_draft.set(false);
-                            subject.set(String::new());
-                        },
-                    )
-                }
+                Input(label: "Subject", placeholder: "Quarterly update", value: subject, on_change: move |s| subject.set(s))
+                Button(label: "Dock", variant: ButtonVariant::Secondary, on_press: move |()| dock.minimize())
             }
         }
     }

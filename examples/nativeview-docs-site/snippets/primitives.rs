@@ -15,7 +15,11 @@ pub fn LampSwitch() -> impl View {
             with: || table_fn(|tx, node| {
                 tx.edit::<Visual>(node).z_index(Some(4));
             }),
-            action: ToggleAction::from_modifier(toggle_lamp_modifier),
+            action: ToggleAction::from_modifier(|| {
+                table_fn(|tx, node| {
+                    tx.edit::<Visual>(node).opacity(1.0);
+                })
+            }),
         )
     }
 }
@@ -67,15 +71,22 @@ pub fn HoverPreview() -> impl View {
 // endregion: hover_intent
 
 // region: hybrid_view
+// Define props/events in src/spec.rs with #[nv_hybrid_view(name = "FilterSheet")],
+// build the view tree with `nativeview_primitives`, and run:
+//   cargo nv codegen export src/spec.rs --target swiftui,compose,flutter,web,rn --out generated/export
 #[component]
-pub fn FilterSheet(children: AnyView) -> impl View {
-    PresentationPolicyProvider::builder()
-        .policy(PresentationPolicy::ADAPTIVE)
-        .children(children)
-        .build()
+pub fn FilterSheet(open: Signal<bool>) -> impl View {
+    view! {
+        PresentationPolicyProvider(policy: PresentationPolicy::ADAPTIVE) {
+            Sheet(
+                open: open,
+                edge: SheetEdge::Trailing,
+                title: "Filters",
+                on_open_change: move |next| open.set(next),
+            ) {
+                Text("Active filters")
+            }
+        }
+    }
 }
 // endregion: hybrid_view
-
-fn toggle_lamp_modifier() -> impl Modifier {
-    table_fn(|_tx, _node| {})
-}

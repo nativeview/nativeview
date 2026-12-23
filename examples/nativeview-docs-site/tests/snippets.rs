@@ -9,6 +9,7 @@ mod ui_components;
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_reactive::Signal;
 use nativeview_ui::prelude::*;
 use nativeview_view::{ReactiveSurface, view};
 
@@ -56,9 +57,8 @@ fn primitives_snippets_compile_and_mount() {
                     Col(gap: 12.0) {
                         primitives::LampSwitch()
                         primitives::HoverPreview()
-                        primitives::FilterSheet(children: AnyView::new(view! {
-                            Text(primitives::resolved_mode_label())
-                        }))
+                        primitives::FilterSheet(open: Signal::new(false))
+                        Text(primitives::resolved_mode_label())
                     }
                 }))
             }

@@ -12,7 +12,7 @@ Use `nativeview-primitives` when you want unstyled, accessible compound UI primi
 <LangOnly lang="swift,kotlin,dart,cpp,typescript">
 
 <Callout kind="info" title="Using primitives from other languages">
-Swift, Kotlin, Dart, C++, and TypeScript apps embed surfaces built on `nativeview-primitives` through their standard host pack so `PresentationPolicy::ADAPTIVE` renders OS controls automatically. You can also export typed wrappers with `cargo nv codegen export` — see [Use from other languages](#use-from-other-languages) and [Language SDKs](/sdks).
+Swift, Kotlin, Dart, C++, and TypeScript apps embed surfaces built on `nativeview-primitives` through their standard host pack so `PresentationPolicy::ADAPTIVE` renders OS controls automatically. You can also export typed wrappers with `cargo nv codegen export` — see [Other languages](#other-languages) and [Language SDKs](/sdks).
 </Callout>
 
 </LangOnly>
@@ -137,7 +137,7 @@ Switch `PresentationPolicy` between custom, adaptive, native popup, and native m
 
 <LiveDemo id="module-context-menu" hydrate="interaction" height={340} />
 
-## Use from other languages
+## Other languages
 
 <Callout kind="info" title="UI component crate">
 `nativeview-primitives` is a `view!` UI component crate rather than a standalone service client. Swift, Kotlin, Dart, C++, and TypeScript apps consume surfaces built on `nativeview-primitives` by embedding the Rust surface with their standard host pack installed, or by exporting a typed wrapper with `cargo nv codegen export`.

@@ -2,7 +2,7 @@
 //! `use_sheet_dock`, `SheetDock`, and `Sheet`.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_reactive::LocalSignal;
+use nativeview_reactive::Signal;
 use nativeview_style::{TypedStyle, tw};
 use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::FlexWrap;
@@ -13,89 +13,22 @@ use nativeview_ui::{
 };
 use nativeview_view::{Node, Show, Text, View, component, view};
 
-pub const DOCKED_SHEET_SOURCE: &str = r#"use nativeview_reactive::Signal;
-use nativeview_ui::prelude::*;
-use nativeview_view::{View, component, view};
+const DEFAULT_RECIPIENT: &str = "maya@acme.com";
+const UI_COMPONENTS_SNIPPETS_RS: &str = include_str!("../../snippets/ui_components.rs");
 
-#[component]
-pub fn ComposeDraft() -> impl View {
-    let open = Signal::new(false);
-    let has_draft = Signal::new(false);
-    let subject = Signal::new(String::new());
-    let compose_dock = use_sheet_dock("mail-compose-draft");
-    let title = move || {
-        let s = subject.get();
-        if s.trim().is_empty() {
-            String::from("New message")
-        } else {
-            s
-        }
-    };
-
-    view! {
-        Button(
-            label: "New message",
-            variant: ButtonVariant::Primary,
-            on_press: move |()| {
-                has_draft.set(true);
-                open.set(true);
-            },
-        )
-        if has_draft.get() {
-            SheetDock(
-                dock: compose_dock,
-                floating: true,
-                on_press: move |()| open.set(true),
-            ) {
-                Text(title)
-            }
-        }
-        Sheet(
-            open: open,
-            edge: SheetEdge::Bottom,
-            dock: compose_dock,
-            title: title,
-            close_label: "Discard",
-            on_open_change: move |next| open.set(next),
-            on_dock: move |()| {
-                has_draft.set(true);
-                open.set(false);
-            },
-            on_close: move |()| {
-                compose_dock.set_docked(false);
-                open.set(false);
-                has_draft.set(false);
-                subject.set(String::new());
-            },
-        ) {
-            Col(gap: 12.0) {
-                Input(
-                    label: "Subject",
-                    placeholder: "Quarterly update",
-                    value: subject,
-                    on_change: move |text| subject.set(text),
-                )
-                Row(gap: 8.0) {
-                    Button(
-                        label: "Dock",
-                        variant: ButtonVariant::Secondary,
-                        on_press: move |()| compose_dock.minimize(),
-                    )
-                    Button(
-                        label: "Send",
-                        variant: ButtonVariant::Primary,
-                        on_press: move |()| {
-                            compose_dock.set_docked(false);
-                            open.set(false);
-                            has_draft.set(false);
-                            subject.set(String::new());
-                        },
-                    )
-                }
-            }
-        }
-    }
-}"#;
+/// Single-sources the `"docked-sheet"` `Code` tab directly from the compiled `docked_sheet`
+/// region in `snippets/ui_components.rs`.
+pub fn docked_sheet_source() -> String {
+    let start_marker = "// region: docked_sheet\n";
+    let end_marker = "\n// endregion: docked_sheet";
+    let body = UI_COMPONENTS_SNIPPETS_RS
+        .split_once(start_marker)
+        .and_then(|(_, rest)| rest.split_once(end_marker))
+        .map_or("", |(region, _)| region.trim());
+    format!(
+        "use nativeview_reactive::Signal;\nuse nativeview_ui::prelude::*;\nuse nativeview_view::{{View, component, view}};\n\n{body}"
+    )
+}
 
 #[component]
 pub fn DockedSheetDemo() -> impl View {
@@ -111,6 +44,40 @@ pub fn DockedSheetDemo() -> impl View {
                     ..Default::default()
                 }),
         ))
+}
+
+fn format_draft_title(subject: Signal<String>) -> String {
+    let s = subject.get();
+    if s.trim().is_empty() {
+        String::from("New message")
+    } else {
+        s
+    }
+}
+
+#[component]
+fn DraftBarContent(subject: Signal<String>) -> impl View {
+    view! {
+        Text(
+            move || format_draft_title(subject),
+            style: move || {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .font_size(theme.typography.ui.size)
+                    .font_weight(500)
+                    .color(theme.text.primary)
+            },
+        )
+        Text(
+            "Draft",
+            style: move || {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .font_size(theme.typography.caption.size)
+                    .color(theme.text.secondary)
+            },
+        )
+    }
 }
 
 #[component]
@@ -151,27 +118,17 @@ fn InboxRow(sender: &'static str, subject: &'static str, time: &'static str) -> 
 
 #[component]
 fn DockedInboxCard() -> impl View {
-    let open = LocalSignal::new(false);
-    let has_draft = LocalSignal::new(false);
-    let recipient = LocalSignal::new(String::from("maya@acme.com"));
-    let subject = LocalSignal::new(String::new());
-    let body = LocalSignal::new(String::new());
+    let open = Signal::new(false);
+    let has_draft = Signal::new(false);
+    let recipient = Signal::new(String::from(DEFAULT_RECIPIENT));
+    let subject = Signal::new(String::new());
+    let body = Signal::new(String::new());
     let compose_dock = use_sheet_dock("docs-mail-compose-draft");
     let toast = use_toast();
 
-    let draft_title = move || {
-        let s = subject.get();
-        if s.trim().is_empty() {
-            String::from("New message")
-        } else {
-            s
-        }
-    };
-
-    let clear_draft = move || {
-        compose_dock.set_docked(false);
-        open.set(false);
+    let reset_draft = move || {
         has_draft.set(false);
+        recipient.set(String::from(DEFAULT_RECIPIENT));
         subject.set(String::new());
         body.set(String::new());
     };
@@ -205,25 +162,22 @@ fn DockedInboxCard() -> impl View {
                                 .gap(8.0),
                         )
                         .children((
-                            Col::new().gap(2.0).children((
-                                Text("Inbox").style(move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .font_size(theme.typography.body.size)
-                                        .font_weight(600)
-                                        .color(theme.text.primary)
-                                }),
-                                Text("Open a draft, dock it to keep reading, then tap the bar to resume.")
-                                    .style(move || {
-                                        let theme = use_theme();
-                                        TypedStyle::new()
-                                            .font_size(theme.typography.ui.size)
-                                            .color(theme.text.secondary)
-                                    }),
-                            )),
+                            Text("Inbox").style(move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(theme.typography.body.size)
+                                    .font_weight(600)
+                                    .color(theme.text.primary)
+                            }),
                             Button::new()
                                 .test_id("pg-docked-sheet-compose")
-                                .label("New message")
+                                .label(move || {
+                                    if has_draft.get() && !open.get() {
+                                        "Resume draft"
+                                    } else {
+                                        "New message"
+                                    }
+                                })
                                 .variant(ButtonVariant::Primary)
                                 .size(ButtonSize::Sm)
                                 .slots(ButtonSlots {
@@ -253,7 +207,7 @@ fn DockedInboxCard() -> impl View {
                                     floating: false,
                                     corner_radius: 10.0,
                                     test_id: "pg-docked-sheet-dock",
-                                    accessibility_label: move || format!("Resume draft {}", draft_title()),
+                                    accessibility_label: move || format!("Resume draft {}", format_draft_title(subject)),
                                     nv_style: move || {
                                         let theme = use_theme();
                                         let hover_bg = theme.state.hover;
@@ -270,25 +224,7 @@ fn DockedInboxCard() -> impl View {
                                     },
                                     on_press: move |()| open.set(true),
                                 ) {
-                                    Text(
-                                        draft_title,
-                                        style: move || {
-                                            let theme = use_theme();
-                                            TypedStyle::new()
-                                                .font_size(theme.typography.ui.size)
-                                                .font_weight(500)
-                                                .color(theme.text.primary)
-                                        },
-                                    )
-                                    Text(
-                                        "Draft",
-                                        style: move || {
-                                            let theme = use_theme();
-                                            TypedStyle::new()
-                                                .font_size(theme.typography.caption.size)
-                                                .color(theme.text.secondary)
-                                        },
-                                    )
+                                    DraftBarContent(subject: subject)
                                 }
                             }
                         },
@@ -300,12 +236,20 @@ fn DockedInboxCard() -> impl View {
                 open: open,
                 edge: SheetEdge::Bottom,
                 dock: compose_dock,
-                detents: vec![SheetDetent::Px(420.0)],
-                title: draft_title,
+                detents: vec![SheetDetent::Px(480.0)],
+                title: move || format_draft_title(subject),
                 close_label: "Discard",
+                close_on_escape: false,
+                close_on_backdrop: false,
                 test_id: "pg-docked-sheet-dialog",
                 close_test_id: "pg-docked-sheet-close",
-                previous_focus: "pg-docked-sheet-compose",
+                previous_focus: move || {
+                    Some(if compose_dock.is_docked() {
+                        "pg-docked-sheet-dock"
+                    } else {
+                        "pg-docked-sheet-compose"
+                    })
+                },
                 dock_preview: move || {
                     view! {
                         Node(
@@ -316,81 +260,75 @@ fn DockedInboxCard() -> impl View {
                                 .justify_content(FlexJustify::SpaceBetween)
                                 .padding_xy(14.0, 11.0),
                         ) {
-                            Text(
-                                draft_title,
-                                style: move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .font_size(theme.typography.ui.size)
-                                        .font_weight(500)
-                                        .color(theme.text.primary)
-                                },
-                            )
-                            Text(
-                                "Draft",
-                                style: move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .font_size(theme.typography.caption.size)
-                                        .color(theme.text.secondary)
-                                },
-                            )
+                            DraftBarContent(subject: subject)
                         }
                     }
                 },
                 on_open_change: move |next: bool| open.set(next),
-                on_dock: move |()| {
-                    has_draft.set(true);
-                    open.set(false);
-                },
-                on_close: move |()| clear_draft(),
+                on_dock: move |()| has_draft.set(true),
+                on_close: move |()| reset_draft(),
             ) {
-                Col(gap: 12.0, nv_style: TypedStyle::col().width_pct(100.0).padding(16.0).gap(12.0)) {
-                    Input(
-                        test_id: "pg-docked-sheet-to",
-                        label: "To",
-                        value: recipient,
-                        placeholder: "name@example.com",
-                        on_change: move |v: String| recipient.set(v),
-                    )
-                    Input(
-                        test_id: "pg-docked-sheet-subject",
-                        label: "Subject",
-                        value: subject,
-                        placeholder: "Quarterly update",
-                        on_change: move |v: String| subject.set(v),
-                    )
-                    Input(
-                        test_id: "pg-docked-sheet-body",
-                        label: "Message",
-                        multiline: true,
-                        value: body,
-                        placeholder: "Write a message...",
-                        on_change: move |v: String| body.set(v),
-                    )
-                    Row(
-                        gap: 8.0,
-                        nv_style: TypedStyle::row()
+                Node(
+                    style: TypedStyle::col()
+                        .width_pct(100.0)
+                        .align_items(FlexAlign::Center)
+                        .padding_xy(20.0, 16.0),
+                ) {
+                    Col(
+                        gap: 12.0,
+                        nv_style: TypedStyle::col()
                             .width_pct(100.0)
-                            .justify_content(FlexJustify::FlexEnd)
-                            .align_items(FlexAlign::Center)
-                            .gap(8.0),
+                            .max_width_px(560.0)
+                            .gap(12.0),
                     ) {
-                        Button(
-                            test_id: "pg-docked-sheet-minimize",
-                            label: "Dock",
-                            variant: ButtonVariant::Secondary,
-                            on_press: move |()| compose_dock.minimize(),
+                        Input(
+                            test_id: "pg-docked-sheet-to",
+                            label: "To",
+                            value: recipient,
+                            placeholder: "name@example.com",
+                            on_change: move |v: String| recipient.set(v),
                         )
-                        Button(
-                            test_id: "pg-docked-sheet-send",
-                            label: "Send",
-                            variant: ButtonVariant::Primary,
-                            on_press: move |()| {
-                                clear_draft();
-                                toast.success("Message sent");
-                            },
+                        Input(
+                            test_id: "pg-docked-sheet-subject",
+                            label: "Subject",
+                            value: subject,
+                            placeholder: "Quarterly update",
+                            on_change: move |v: String| subject.set(v),
                         )
+                        Input(
+                            test_id: "pg-docked-sheet-body",
+                            label: "Message",
+                            multiline: true,
+                            value: body,
+                            placeholder: "Write a message...",
+                            on_change: move |v: String| body.set(v),
+                        )
+                        Row(
+                            gap: 8.0,
+                            nv_style: TypedStyle::row()
+                                .width_pct(100.0)
+                                .justify_content(FlexJustify::FlexEnd)
+                                .align_items(FlexAlign::Center)
+                                .gap(8.0),
+                        ) {
+                            Button(
+                                test_id: "pg-docked-sheet-minimize",
+                                label: "Dock",
+                                variant: ButtonVariant::Secondary,
+                                on_press: move |()| compose_dock.minimize(),
+                            )
+                            Button(
+                                test_id: "pg-docked-sheet-send",
+                                label: "Send",
+                                variant: ButtonVariant::Primary,
+                                on_press: move |()| {
+                                    compose_dock.set_docked(false);
+                                    open.set(false);
+                                    reset_draft();
+                                    toast.success("Message sent");
+                                },
+                            )
+                        }
                     }
                 }
             }

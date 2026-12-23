@@ -30,7 +30,7 @@ use canvas_draw1::CANVAS_DRAW1_SOURCE;
 use crdt_simulator::{CRDT_SIMULATOR_SOURCE, CrdtSimulatorDemo};
 #[cfg(feature = "devtools")]
 use devtools_sandbox::{DEVTOOLS_SANDBOX_SOURCE, DevToolsSandboxDemo};
-use docked_sheet::{DOCKED_SHEET_SOURCE, DockedSheetDemo};
+use docked_sheet::{DockedSheetDemo, docked_sheet_source};
 use headless_forms::{HEADLESS_FORMS_SOURCE, HeadlessFormsDemo};
 use native_controls::NATIVE_CONTROLS_SOURCE;
 use router_sandbox::{ROUTER_SANDBOX_SOURCE, RouterSandboxDemo};
@@ -107,7 +107,7 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
     );
 
     reg.register_split(
-        PlaygroundMeta::new("docked-sheet", "Docked compose sheet", DOCKED_SHEET_SOURCE)
+        PlaygroundMeta::new("docked-sheet", "Docked compose sheet", docked_sheet_source())
             .with_description(
                 "An inbox card with a compose sheet that docks into a bottom bar and reopens with its draft intact.",
             )

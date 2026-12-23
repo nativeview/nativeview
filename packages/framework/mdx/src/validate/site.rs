@@ -366,18 +366,52 @@ fn validate_link(
     }
 }
 
-/// Returns `true` when `route` is a well-formed generated API reference route (`/api/<crate>[/<item>…]`).
+/// Returns `true` when `route` matches the API reference grammar:
+/// `/api/<crate>` or `/api/<crate>[/<mod>...]/<kind>.<Item>`, with `<kind>` in [`crate::api::ApiItemKind`].
 pub fn is_valid_api_route(route: &str) -> bool {
-    let Some(rest) = route.strip_prefix("/api/") else {
+    let trimmed = route.trim_end_matches('/');
+    let Some(rest) = trimmed.strip_prefix("/api/") else {
         return false;
     };
-    !rest.is_empty()
-        && rest.split('/').all(|seg| {
-            !seg.is_empty()
-                && seg
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-        })
+    if rest.is_empty() {
+        return false;
+    }
+    let mut segs = rest.split('/');
+    let Some(crate_seg) = segs.next() else {
+        return false;
+    };
+    if !is_valid_crate_or_mod_segment(crate_seg) {
+        return false;
+    }
+    let tail: Vec<&str> = segs.collect();
+    if tail.is_empty() {
+        return true;
+    }
+    let (&leaf, mods) = tail.split_last().expect("non-empty tail");
+    if !mods.iter().all(|seg| is_valid_crate_or_mod_segment(seg)) {
+        return false;
+    }
+    let Some((kind_slug, item_name)) = leaf.split_once('.') else {
+        return false;
+    };
+    crate::api::ApiItemKind::from_slug(kind_slug).is_some()
+        && is_valid_api_item_name(item_name)
+}
+
+fn is_valid_crate_or_mod_segment(seg: &str) -> bool {
+    let bytes = seg.as_bytes();
+    matches!(bytes.first(), Some(b) if b.is_ascii_alphabetic() || *b == b'_')
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn is_valid_api_item_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    matches!(bytes.first(), Some(b) if b.is_ascii_alphabetic() || *b == b'_')
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
 }
 
 fn unsafe_url_diag(url: &str, pos: SourcePos, page: &CompiledPage) -> Diagnostic {
@@ -388,5 +422,48 @@ fn unsafe_url_diag(url: &str, pos: SourcePos, page: &CompiledPage) -> Diagnostic
         line: pos.line,
         column: pos.column,
         message: format!("Unsafe URL scheme rejected: `{url}`"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_valid_api_route;
+
+    #[test]
+    fn valid_api_routes_match_crate_and_kind_item_grammar() {
+        for route in [
+            "/api/nativeview-ui",
+            "/api/nativeview-ui/",
+            "/api/nativeview-ui/struct.Sheet",
+            "/api/nativeview-ui/struct.SheetDock",
+            "/api/nativeview-ui/fn.use_sheet_dock",
+            "/api/nativeview-ui/components/overlays/struct.Sheet",
+            "/api/nativeview_core/enum.HeroTransitionMode",
+        ] {
+            assert!(is_valid_api_route(route), "expected valid API route: {route}");
+        }
+    }
+
+    #[test]
+    fn invalid_api_routes_reject_traversal_unknown_kinds_and_malformed_segments() {
+        for route in [
+            "/api",
+            "/api/",
+            "/api/..",
+            "/api/.",
+            "/api/nativeview-ui/..",
+            "/api/nativeview-ui/./struct.Sheet",
+            "/api/nativeview-ui/../struct.Sheet",
+            "/api/nativeview-ui/bogus.Sheet",
+            "/api/nativeview-ui/struct.Sheet.Extra",
+            "/api/nativeview-ui/struct.",
+            "/api/nativeview-ui/.Sheet",
+            "/api/nativeview-ui/Sheet",
+            "/api/nativeview-ui//struct.Sheet",
+            "/api/123bad/struct.Sheet",
+            "/api/nativeview-ui/struct.123Bad",
+        ] {
+            assert!(!is_valid_api_route(route), "expected invalid API route: {route}");
+        }
     }
 }

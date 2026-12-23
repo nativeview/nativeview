@@ -13,7 +13,7 @@ use nativeview_accessibility::TableSortDirection;
 use nativeview_tables::tables::{Accessibility, AriaTriState};
 use nativeview_docs::{DocsViewport, default_component_registry};
 use nativeview_engine::{StoreBackend, StoreWireReplica};
-use nativeview_mdx::{is_valid_api_route, validate_site};
+use nativeview_mdx::{API_INDEX_FILE_NAME, ApiIndex, is_valid_api_route, validate_site};
 
 use nativeview_docs_site::{
     create_nv_docs_surface, embedded_compiled_site, playground_registry, register_web_systems,
@@ -417,18 +417,61 @@ fn playground_1_ui_components_settings_card_is_interactive() {
     assert!(h.maybe_find("pg-docked-sheet-root").is_some());
     assert!(h.maybe_find("pg-docked-sheet-dialog").is_none());
     assert!(h.maybe_find("pg-docked-sheet-dock").is_none());
+    assert_eq!(h.text_of("pg-docked-sheet-compose"), "New message");
 
     h.press("pg-docked-sheet-compose");
-    assert!(
-        h.maybe_find("pg-docked-sheet-dialog").is_some(),
-        "pressing New message should open the compose sheet"
-    );
+    let sheet_id = h.find("pg-docked-sheet-dialog");
     assert!(
         h.maybe_find("pg-docked-sheet-dock").is_some(),
         "mounting the draft should mount the dock anchor"
     );
 
+    // Escape and backdrop clicks must never silently discard a compose draft.
+    {
+        use nativeview_tables::tables::{Overlay, OverlayFlags};
+        let ov = h
+            .surface
+            .store()
+            .try_row::<Overlay>(sheet_id)
+            .expect("sheet overlay row");
+        assert!(
+            !ov.options().closes_on_escape(),
+            "compose sheet must disable close_on_escape so Escape never discards the draft"
+        );
+        assert!(
+            !ov.options().light_dismiss_on(ov.layer())
+                && !ov.options().contains(OverlayFlags::LIGHT_DISMISS),
+            "compose sheet must disable close_on_backdrop so backdrop clicks never discard the draft"
+        );
+    }
+
+    h.type_text("pg-docked-sheet-to", "alex@acme.com");
     h.type_text("pg-docked-sheet-subject", "Release notes");
+    h.type_text("pg-docked-sheet-body", "Ready to ship.");
+
+    // Dispatching an Escape keydown on the open sheet keeps it open with the draft intact.
+    {
+        let mut batch = nativeview_abi::EventBatchBuf::new();
+        batch.push_key_down(nativeview_abi::KeyEventInput {
+            surface: SurfaceId::ROOT,
+            node: sheet_id,
+            timestamp: nativeview_abi::TimestampUs(99_000),
+            key: "Escape",
+            code: "Escape",
+            flags: nativeview_abi::EventFlags::EMPTY,
+            key_code: 27,
+        });
+        let _ = h.surface.dispatch_events(batch.as_validated());
+        h.frame_id += 1;
+        h.surface
+            .commit_to(FrameId(h.frame_id), &mut h.backend)
+            .expect("commit after Escape");
+        assert!(
+            h.maybe_find("pg-docked-sheet-dialog").is_some(),
+            "Escape must not dismiss or discard the compose draft"
+        );
+    }
+
     h.press("pg-docked-sheet-minimize");
     assert!(
         h.maybe_find("pg-docked-sheet-dialog").is_none(),
@@ -438,6 +481,11 @@ fn playground_1_ui_components_settings_card_is_interactive() {
         h.text_of("pg-docked-sheet-dock").contains("Release notes"),
         "docked bar should show the draft subject"
     );
+    assert_eq!(
+        h.text_of("pg-docked-sheet-compose"),
+        "Resume draft",
+        "trigger button should switch to Resume draft while docked"
+    );
 
     h.press("pg-docked-sheet-dock");
     assert!(
@@ -445,6 +493,36 @@ fn playground_1_ui_components_settings_card_is_interactive() {
         "pressing the docked bar should reopen the compose sheet"
     );
 
+    // Send clears the draft, resets recipient/subject/body, and shows a confirmation toast.
+    h.press("pg-docked-sheet-send");
+    assert!(h.maybe_find("pg-docked-sheet-dialog").is_none());
+    assert!(h.maybe_find("pg-docked-sheet-dock").is_none());
+    assert!(
+        h.text_of("pg-docked-sheet-toast-viewport")
+            .contains("Message sent"),
+        "pressing Send should enqueue a confirmation toast"
+    );
+    assert_eq!(h.text_of("pg-docked-sheet-compose"), "New message");
+
+    // Reopening after Send starts from the default recipient and empty subject.
+    h.press("pg-docked-sheet-compose");
+    let reopened_to = h.find("pg-docked-sheet-to");
+    let to_value = h
+        .surface
+        .store()
+        .try_row::<nativeview_text_input::TextInput>(reopened_to)
+        .map(|row| row.value().to_owned())
+        .unwrap_or_default();
+    assert_eq!(
+        to_value, "maya@acme.com",
+        "Send must reset recipient back to default"
+    );
+    assert!(
+        h.text_of("pg-docked-sheet-dialog").contains("New message"),
+        "Send must clear previous subject"
+    );
+
+    // Explicit Discard closes the sheet and removes the docked bar.
     h.press("pg-docked-sheet-close");
     assert!(h.maybe_find("pg-docked-sheet-dialog").is_none());
     assert!(h.maybe_find("pg-docked-sheet-dock").is_none());
@@ -860,6 +938,27 @@ fn all_rendered_internal_hrefs_resolve_to_valid_routes() {
     let docs_prefix = api_root.strip_suffix("/api").unwrap_or("").to_owned();
     valid_routes.insert(api_root.clone());
 
+    let api_index: Option<ApiIndex> = {
+        let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(std::path::Path::parent)
+            .expect("workspace root");
+        let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| workspace_root.join("target"));
+        let api_path = target_dir.join("nv-docs-api").join(API_INDEX_FILE_NAME);
+        if api_path.is_file() {
+            let bytes = std::fs::read(&api_path)
+                .unwrap_or_else(|e| panic!("failed to read {}: {e}", api_path.display()));
+            Some(
+                ApiIndex::decode(&bytes)
+                    .unwrap_or_else(|e| panic!("failed to decode {}: {e}", api_path.display())),
+            )
+        } else {
+            None
+        }
+    };
+
     let mut routes_to_check: Vec<String> = nativeview_docs_site::CUSTOM_ROUTES
         .iter()
         .map(|m| m.route.to_string())
@@ -902,9 +1001,13 @@ fn all_rendered_internal_hrefs_resolve_to_valid_routes() {
             } else {
                 path.trim_end_matches('/')
             };
-            let is_api_item = norm
-                .strip_prefix(docs_prefix.as_str())
-                .is_some_and(is_valid_api_route);
+            let is_api_item = norm.strip_prefix(docs_prefix.as_str()).is_some_and(|api_route| {
+                if let Some(ref idx) = api_index {
+                    is_valid_api_route(api_route) && idx.lookup_route(api_route).is_some()
+                } else {
+                    is_valid_api_route(api_route)
+                }
+            });
             if !valid_routes.contains(norm) && !is_api_item {
                 broken.push(format!("{route} -> href=\"{href}\" (normalized \"{norm}\")"));
             }
