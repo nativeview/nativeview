@@ -280,7 +280,7 @@ fn table_specs_are_validated_before_any_host_sees_them() {
     );
     assert!(!dart_mod.content.contains('\r'));
     assert!(dart_mod.content.ends_with('\n'));
-    assert!(dart_mod.content.contains("import 'package:nativeview_host/nativeview_host.dart' show FieldKind, FieldSpec, Key64, NvTableInfo, OptEncoding;"));
+    assert!(dart_mod.content.contains("import 'package:nativeview_host/nativeview_host.dart' show FieldKind, FieldSpec, Key64, NvTableInfo, OptEncoding, TableReader;"));
     assert!(dart_mod.content.contains("final List<NvTableInfo> nvTestTables ="));
     assert!(dart_mod.content.contains("abstract final class NvTestTables {"));
     assert!(dart_mod.content.contains("abstract final class TestTable {"));

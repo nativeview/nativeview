@@ -1,7 +1,9 @@
 //! The word-table view-model every host table mirror renders: per-table metadata (inheritance,
 //! `EventSet` word), per-field host specs (kind, `Option` encoding, wide value word, explicit
-//! bit, resource kind), and the named value sets, all validated once so every host constructor
-//! accepts them.
+//! bit, resource kind, typed default value), and the named value sets, all validated once so every
+//! host constructor accepts them.
+
+pub mod row;
 
 use std::collections::BTreeSet;
 
@@ -13,6 +15,36 @@ use nativeview_hash::Key64;
 
 use super::model::U64Split;
 use crate::error::CodegenError;
+
+/// Decoded typed default value of a table field, computed from `TableDesc::defaults` and the
+/// field's `FieldKind` / `OptEncoding` / bit-slice metadata.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DefaultVal {
+    /// Optional field whose default row encodes `None`.
+    None,
+    /// Unsigned 32-bit integer, enum discriminant, `ResourceId`, or `NodeId`.
+    U32(u32),
+    /// Signed 32-bit integer (sign-extended from payload width).
+    I32(i32),
+    /// 32-bit IEEE 754 float.
+    F32(f32),
+    /// Boolean flag.
+    Bool(bool),
+    /// Packed `RGBA8888` colour word.
+    Color(u32),
+    /// Packed `Length` word.
+    Length(u32),
+    /// Packed 16-bit `GridLine` word.
+    GridLine(u32),
+    /// Two-word `{ offset, len }` string span.
+    Str(u32, u32),
+    /// Two-word unsigned 64-bit integer.
+    U64(u64),
+    /// Two-word signed 64-bit integer.
+    I64(i64),
+    /// Two-word 64-bit IEEE 754 float.
+    F64(f64),
+}
 
 /// 0-based event discriminants and listener bitmasks derived from `TableDesc::events`
 /// (`EventEnum::EVENT_SET`), where every `(name, bit)` has `bit == 1 << id`.
@@ -35,6 +67,8 @@ pub struct TableModel<'a> {
     pub ident: String,
     /// `nv.text_input` -> `TEXT_INPUT` (C macro / Java constant prefix).
     pub screaming: String,
+    /// `nv.text_input` -> `text_input` (C++ decode helper suffix).
+    pub snake: String,
     /// 64-bit table key hash split into 32-bit halves.
     pub key: U64Split,
     /// 64-bit table schema hash split into 32-bit halves.
@@ -84,6 +118,8 @@ pub struct FieldModel<'a> {
     pub inherits: bool,
     /// `FlatResource::KIND` of a `Resource` field.
     pub resource_kind: Option<U64Split>,
+    /// Decoded typed default value computed from `TableDesc::defaults`.
+    pub default: DefaultVal,
 }
 
 impl FieldModel<'_> {
@@ -91,11 +127,96 @@ impl FieldModel<'_> {
     pub fn name(&self) -> &str {
         self.desc.name
     }
+
+    /// Returns `true` when this field carries an optional `OptEncoding`.
+    pub fn is_optional(&self) -> bool {
+        self.desc.opt_encoding != OptEncoding::Required
+    }
+
+    /// Returns `true` when this field is a two-word `Str` span.
+    pub fn is_str(&self) -> bool {
+        self.desc.kind == FieldKind::Str
+    }
 }
 
 /// Fields spanning two whole words (`{ offset, len }` / `lo, hi`).
 fn two_word(k: FieldKind) -> bool {
     matches!(k, FieldKind::Str | FieldKind::U64 | FieldKind::I64 | FieldKind::F64)
+}
+
+/// Sign-extends `val` from `width` (`1..=32`) bits into `i32`.
+fn sign_extend(val: u32, width: u8) -> i32 {
+    if width >= 32 || width == 0 {
+        val as i32
+    } else {
+        let sh = 32 - u32::from(width);
+        ((val << sh) as i32) >> sh
+    }
+}
+
+/// Decodes a field's typed default value from `desc.defaults` using its `FieldKind`,
+/// `OptEncoding`, `word`, `shift`, `bits`, and `val_word`.
+fn decode_default(desc: &TableDesc, f: &FieldDesc) -> DefaultVal {
+    let w = desc.defaults[usize::from(f.word)];
+    if two_word(f.kind) {
+        let hi = desc.defaults[usize::from(f.word) + 1];
+        let full = u64::from(w) | (u64::from(hi) << 32);
+        return match f.kind {
+            FieldKind::Str => DefaultVal::Str(w, hi),
+            FieldKind::U64 => DefaultVal::U64(full),
+            FieldKind::I64 => DefaultVal::I64(full as i64),
+            FieldKind::F64 => DefaultVal::F64(f64::from_bits(full)),
+            _ => unreachable!(),
+        };
+    }
+    let raw = if f.bits >= 32 {
+        w >> f.shift
+    } else {
+        (w >> f.shift) & ((1u32 << f.bits) - 1)
+    };
+    let present_bits: Option<u32> = match f.opt_encoding {
+        OptEncoding::Required => Some(raw),
+        OptEncoding::ZeroNiche => (raw != 0).then_some(raw),
+        OptEncoding::Bit0Present => ((raw & 1) != 0).then_some(raw >> 1),
+        OptEncoding::PlusOne => {
+            if f.kind == FieldKind::Bool {
+                match raw {
+                    1 => Some(0),
+                    2 => Some(1),
+                    _ => None,
+                }
+            } else {
+                (raw != 0).then(|| raw - 1)
+            }
+        }
+        OptEncoding::TagXor => {
+            let niche = if f.kind == FieldKind::GridLine { 0xC000u32 } else { 0x3u32 };
+            ((raw & niche) != 0).then_some(raw ^ niche)
+        }
+        OptEncoding::WideBit => ((raw & 1) != 0).then(|| desc.defaults[usize::from(f.val_word)]),
+    };
+    let Some(bits) = present_bits else {
+        return DefaultVal::None;
+    };
+    match f.kind {
+        FieldKind::U32 | FieldKind::Enum | FieldKind::Resource | FieldKind::Node => {
+            DefaultVal::U32(bits)
+        }
+        FieldKind::I32 => {
+            let width = match f.opt_encoding {
+                OptEncoding::Bit0Present => f.bits - 1,
+                OptEncoding::WideBit | OptEncoding::PlusOne => 32,
+                OptEncoding::Required | OptEncoding::ZeroNiche | OptEncoding::TagXor => f.bits,
+            };
+            DefaultVal::I32(sign_extend(bits, width))
+        }
+        FieldKind::F32 => DefaultVal::F32(f32::from_bits(bits)),
+        FieldKind::Bool => DefaultVal::Bool((bits & 1) != 0),
+        FieldKind::Color => DefaultVal::Color(bits),
+        FieldKind::Length => DefaultVal::Length(bits),
+        FieldKind::GridLine => DefaultVal::GridLine(bits),
+        FieldKind::Str | FieldKind::U64 | FieldKind::I64 | FieldKind::F64 => unreachable!(),
+    }
 }
 
 /// Validates `tables` (unique names, keys that match their names, fields every host reader
@@ -125,9 +246,12 @@ pub fn tables_model<'a>(tables: &[&'a TableDesc]) -> Result<Vec<TableModel<'a>>,
             .map(|(i, f)| field_model(desc, i, f, words))
             .collect::<Result<Vec<_>, _>>()?;
         let event_enum = desc.events.map(|set| event_enum_model(desc, set)).transpose()?;
+        let snake = short.replace('.', "_").to_ascii_lowercase();
+        let screaming = snake.to_ascii_uppercase();
         out.push(TableModel {
             desc,
-            screaming: short.replace('.', "_").to_ascii_uppercase(),
+            screaming,
+            snake,
             ident,
             key: U64Split::new(desc.key.0),
             schema: U64Split::new(desc.schema_hash),
@@ -259,6 +383,7 @@ fn field_model<'a>(
         (FieldKind::Resource, None) => return bad("has no `FlatResource::KIND`"),
         _ => None,
     };
+    let default = decode_default(desc, f);
     Ok(FieldModel {
         desc: f,
         bits: if two_word(f.kind) { 32 } else { f.bits },
@@ -266,6 +391,7 @@ fn field_model<'a>(
         explicit_bit: if desc.inherited { index as u8 } else { NO_VAL_WORD },
         inherits: desc.inherited && !f.no_inherit,
         resource_kind,
+        default,
     })
 }
 
@@ -279,14 +405,6 @@ pub fn value_sets(tables: &[TableModel<'_>]) -> Result<Vec<&'static ValueSetDesc
 
 /// Like [`value_sets`], validating `tables` against already-emitted `shared_sets` (core
 /// `NvTables` value sets plus any registered cross-module shared value sets, e.g. `nativeview-media-fit`).
-///
-/// Any value set whose name matches an entry in `shared_sets` MUST have an identical definition
-/// (otherwise validation fails with `"defined twice differently"`). When `omit_shared` is `true`
-/// (Swift, Dart, Java, TypeScript), shared sets are omitted from the returned list so they are
-/// defined once in their owning module/core; when `false` (standalone C/C++ module headers using
-/// `#ifndef`), they are retained so standalone inclusion stays self-contained. Every field
-/// carrying a shared set is still checked for bit-width fit, and new module sets are checked for
-/// constant collisions against `shared_sets`.
 pub fn value_sets_with_core(
     tables: &[TableModel<'_>],
     shared_sets: &[&'static ValueSetDesc],
@@ -304,8 +422,6 @@ pub fn value_sets_with_core(
         let fields = t.desc.fields.iter().filter_map(|f| f.values.map(|set| (set, Some(f))));
         for (set, field) in t.desc.events.map(|set| (set, None)).into_iter().chain(fields) {
             let fail = |why: String| table_error(t.desc, &format!("value set `{}`: {why}", set.name));
-            // Every field that carries the set must hold every value, also when the set was
-            // already emitted for a wider field.
             if let Some(f) = field
                 && let Some(&(name, _)) = set.values.iter().find(|&&(_, v)| !fits(f, v))
             {
@@ -379,17 +495,11 @@ fn fits(f: &FieldDesc, v: u32) -> bool {
     f.bits >= 32 || stored >> f.bits == 0
 }
 
-/// A set's name and member spellings are identifiers unique after each host's escaping, its
-/// values are distinct (single bits for a flag set), and its `NV_<SET>_<VALUE>` constants are
-/// new.
 fn check_set(set: &ValueSetDesc, constants: &mut BTreeSet<String>) -> Result<(), String> {
     let prefix = super::spell::screaming(set.name);
     if !is_ident(set.name) || set.values.is_empty() || prefix == "TABLE" || prefix.starts_with("TABLE_") {
         return Err("needs an identifier name outside `TABLE*` and at least one value".into());
     }
-    // Per-set member spellings each host renders (keyword-escaped), and the values: a collision
-    // after escaping or a repeated value would not compile (Swift raw values) or would alias two
-    // members.
     let (mut swift, mut dart, mut values) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
     for &(name, value) in set.values {
         let constant = format!("{prefix}_{}", super::spell::screaming(name));
@@ -441,22 +551,10 @@ pub mod kind {
         NAMES[k as usize]
     }
 
-    /// C `NvFieldKind` constant.
-    pub fn c(k: &FieldKind) -> &'static str {
-        row(*k).1
-    }
+    pub fn c(k: &FieldKind) -> &'static str { row(*k).1 }
+    pub fn swift(k: &FieldKind) -> &'static str { row(*k).2 }
+    pub fn java(k: &FieldKind) -> &'static str { row(*k).4 }
 
-    /// Swift `FieldKind` case.
-    pub fn swift(k: &FieldKind) -> &'static str {
-        row(*k).2
-    }
-
-    /// Java `FieldKind` constant.
-    pub fn java(k: &FieldKind) -> &'static str {
-        row(*k).4
-    }
-
-    /// Dart `FieldKind` value (`bool` is a keyword there).
     pub fn dart(k: &FieldKind) -> &'static str {
         match k {
             FieldKind::Bool => "boolean",
@@ -464,10 +562,7 @@ pub mod kind {
         }
     }
 
-    /// TypeScript `FieldKind` key.
-    pub fn ts(k: &FieldKind) -> &'static str {
-        row(*k).3
-    }
+    pub fn ts(k: &FieldKind) -> &'static str { row(*k).3 }
 
     #[cfg(test)]
     mod tests {
@@ -500,25 +595,10 @@ pub mod opt {
         NAMES[o as usize]
     }
 
-    /// C `NvOptEncoding` constant.
-    pub fn c(o: &OptEncoding) -> &'static str {
-        row(*o).1
-    }
-
-    /// Swift / Dart `OptEncoding` case.
-    pub fn swift(o: &OptEncoding) -> &'static str {
-        row(*o).2
-    }
-
-    /// Java `OptEncoding` constant.
-    pub fn java(o: &OptEncoding) -> &'static str {
-        row(*o).4
-    }
-
-    /// TypeScript `OptEncoding` key.
-    pub fn ts(o: &OptEncoding) -> &'static str {
-        row(*o).3
-    }
+    pub fn c(o: &OptEncoding) -> &'static str { row(*o).1 }
+    pub fn swift(o: &OptEncoding) -> &'static str { row(*o).2 }
+    pub fn java(o: &OptEncoding) -> &'static str { row(*o).4 }
+    pub fn ts(o: &OptEncoding) -> &'static str { row(*o).3 }
 
     #[cfg(test)]
     mod tests {

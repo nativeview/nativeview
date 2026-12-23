@@ -90,6 +90,37 @@ public enum {{ namespace }} {
 {%- endfor %}
         }
 {%- endif %}
+
+        /// Typed decoded row of `{{ t.desc.name }}`.
+        public struct Row: Equatable, Sendable {
+{%- for f in t.fields %}
+            public let {{ tables::row::swift_ident(f.name()) }}: {{ tables::row::swift_type(f) }}
+{%- endfor %}
+{% if t.fields.is_empty() %}
+            public init() {}
+{% else %}
+            public init(
+{%- for f in t.fields %}
+                {{ tables::row::swift_ident(f.name()) }}: {{ tables::row::swift_type(f) }} = {{ tables::row::swift_default(f) }}{% if !loop.last %},{% endif %}
+{%- endfor %}
+            ) {
+{%- for f in t.fields %}
+                self.{{ tables::row::swift_ident(f.name()) }} = {{ tables::row::swift_ident(f.name()) }}
+{%- endfor %}
+            }
+{% endif %}
+            public static func decode(table: TableReader, row: Int) -> Row {
+{%- if t.fields.is_empty() %}
+                Row()
+{%- else %}
+                Row(
+{%- for f in t.fields %}
+                    {{ tables::row::swift_ident(f.name()) }}: table.{{ tables::row::swift_method(f) }}(row, {{ t.ident }}.{{ spell::camel(f.name()) }}){% if !f.is_optional() %} ?? {{ tables::row::swift_default(f) }}{% endif %}{% if !loop.last %},{% endif %}
+{%- endfor %}
+                )
+{%- endif %}
+            }
+        }
     }
 {%- endfor %}
 {%- if nest_value_sets && !value_sets.is_empty() %}

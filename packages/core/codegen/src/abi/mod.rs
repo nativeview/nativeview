@@ -302,6 +302,13 @@ impl<'a> CTables<'a> {
         let table_word = if module.is_some() { "<nv/host/table_word.h>" } else { "\"../host/table_word.h\"" };
         Self { tables, value_sets, guard, table_word, core: module.is_none() }
     }
+
+    fn uses_nonfinite_float(&self) -> bool {
+        self.tables.iter().flat_map(|t| &t.fields).any(|f| {
+            matches!(f.default, tables::DefaultVal::F32(v) if !v.is_finite())
+                || matches!(f.default, tables::DefaultVal::F64(v) if !v.is_finite())
+        })
+    }
 }
 
 /// Swift table mirror: field specs plus one `Nv<Set>` enum (variants) or namespace (flags) per
@@ -340,6 +347,24 @@ struct DartTables<'a> {
     value_sets: &'a [&'static ValueSetDesc],
 }
 
+impl DartTables<'_> {
+    fn uses_kind(&self, k: nativeview_abi::table::FieldKind) -> bool {
+        self.tables.iter().flat_map(|t| &t.fields).any(|f| f.desc.kind == k)
+    }
+
+    fn uses_rgba(&self) -> bool {
+        self.uses_kind(nativeview_abi::table::FieldKind::Color)
+    }
+
+    fn uses_length(&self) -> bool {
+        self.uses_kind(nativeview_abi::table::FieldKind::Length)
+    }
+
+    fn uses_grid_line(&self) -> bool {
+        self.uses_kind(nativeview_abi::table::FieldKind::GridLine)
+    }
+}
+
 /// TypeScript word-table mirror (core `host-ts` or per-module leaf importing `@nativeview/host`).
 #[derive(Template)]
 #[template(path = "ts/tables.ts", escape = "none")]
@@ -348,6 +373,20 @@ struct TsTables<'a> {
     list_name: &'a str,
     tables: &'a [TableModel<'a>],
     value_sets: &'a [&'static ValueSetDesc],
+}
+
+impl TsTables<'_> {
+    fn uses_kind(&self, k: nativeview_abi::table::FieldKind) -> bool {
+        self.tables.iter().flat_map(|t| &t.fields).any(|f| f.desc.kind == k)
+    }
+
+    fn uses_length(&self) -> bool {
+        self.uses_kind(nativeview_abi::table::FieldKind::Length)
+    }
+
+    fn uses_grid_line(&self) -> bool {
+        self.uses_kind(nativeview_abi::table::FieldKind::GridLine)
+    }
 }
 
 /// Field specs, keys, schema hashes, and named field values of `tables` for every host runtime.

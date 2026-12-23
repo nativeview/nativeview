@@ -5,7 +5,7 @@
 import '../codec/key64.dart';
 import '../scene/table_reader.dart';
 {%- else %}
-import 'package:nativeview_host/nativeview_host.dart' show FieldKind, FieldSpec, Key64, NvTableInfo, OptEncoding;
+import 'package:nativeview_host/nativeview_host.dart' show FieldKind, FieldSpec{% if self.uses_grid_line() %}, GridLineValue{% endif %}, Key64{% if self.uses_length() %}, LengthUnit, LengthValue{% endif %}, NvTableInfo, OptEncoding{% if self.uses_rgba() %}, Rgba{% endif %}{% if !tables.is_empty() %}, TableReader{% endif %};
 {%- endif %}
 {% if core %}
 /// Key, row width, and field specs of one generated word table.
@@ -69,6 +69,28 @@ abstract final class {{ t.ident }}Table {
   static const int listener{{ spell::pascal(n) }} = {{ bit }};
 {%- endfor %}
 {%- endif %}
+}
+
+/// Typed decoded row of `{{ t.desc.name }}`.
+final class {{ t.ident }}Row {
+{%- if t.fields.is_empty() %}
+  const {{ t.ident }}Row();
+{%- else %}
+  const {{ t.ident }}Row({
+{%- for f in t.fields %}
+    this.{{ tables::row::dart_ident(f.name()) }} = {{ tables::row::dart_default(f) }},
+{%- endfor %}
+  });
+{%- endif %}
+{% for f in t.fields %}
+  final {{ tables::row::dart_type(f) }} {{ tables::row::dart_ident(f.name()) }};
+{%- endfor %}
+
+  factory {{ t.ident }}Row.decode(TableReader table, int row) => {% if t.fields.is_empty() %}const {{ t.ident }}Row();{% else %}{{ t.ident }}Row(
+{%- for f in t.fields %}
+        {{ tables::row::dart_ident(f.name()) }}: table.{{ tables::row::dart_method(f) }}(row, {{ t.ident }}Table.{{ spell::camel(f.name()) }}),
+{%- endfor %}
+      );{% endif %}
 }
 {%- endfor %}
 {%- for s in value_sets %}
