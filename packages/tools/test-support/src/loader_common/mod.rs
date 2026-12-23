@@ -16,8 +16,13 @@ pub struct TempDirGuard(PathBuf);
 impl TempDirGuard {
     /// Creates a unique temporary directory under `std::env::temp_dir()` labeled with `tag`.
     pub fn new(tag: &str) -> Self {
+        Self::new_in(&std::env::temp_dir(), tag)
+    }
+
+    /// Creates a unique temporary directory under `parent` labeled with `tag`.
+    pub fn new_in(parent: &Path, tag: &str) -> Self {
         let seq = TEMP_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
+        let dir = parent.join(format!(
             "nv-engine-loader-test-{tag}-{}-{seq}",
             std::process::id()
         ));
@@ -50,9 +55,15 @@ pub fn dylib_ext() -> &'static str {
 }
 
 /// Compiles `rust_source` into a standalone `--crate-type=cdylib` under `dir` using `rustc`.
+///
+/// Builds in a directory of its own and renames the library into place, because test processes may
+/// compile the same `name` into one shared `dir` at once and `rustc` keeps its objects beside `-o`.
 pub fn compile_test_cdylib(dir: &Path, name: &str, rust_source: &str) -> PathBuf {
-    let src_path = dir.join(format!("{name}.rs"));
-    let out_path = dir.join(format!("lib{name}.{}", dylib_ext()));
+    let build = TempDirGuard::new_in(dir, name);
+    let file_name = format!("lib{name}.{}", dylib_ext());
+    let src_path = build.path().join(format!("{name}.rs"));
+    let built_path = build.path().join(&file_name);
+    let out_path = dir.join(file_name);
     std::fs::write(&src_path, rust_source).expect("write test cdylib source");
     let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
     let output = ProcessCommand::new(rustc)
@@ -63,7 +74,7 @@ pub fn compile_test_cdylib(dir: &Path, name: &str, rust_source: &str) -> PathBuf
             "opt-level=0",
             "-o",
         ])
-        .arg(&out_path)
+        .arg(&built_path)
         .arg(&src_path)
         .output()
         .expect("invoke rustc for test cdylib");
@@ -73,6 +84,7 @@ pub fn compile_test_cdylib(dir: &Path, name: &str, rust_source: &str) -> PathBuf
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    std::fs::rename(&built_path, &out_path).expect("move test cdylib into place");
     out_path
 }
 
