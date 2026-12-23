@@ -225,7 +225,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                 }
             }
             if in_clip {
-                if self.table_registry.has_before_background_on(self.store, id) {
+                if self.table_registry.retained().has_before_background_on(self.store, id) {
                     let rt = self.resolved_text.get(id.index()).copied().unwrap_or_default();
                     let plugin_epoch = self.plugin_epochs.get(id.index()).copied().unwrap_or(0).max(self.base_plugin_epoch);
                     let is_rtl = self.layout_tree.scene().style_cascade().is_rtl(self.store, id);
@@ -270,7 +270,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                         });
                     }
                 }
-                if self.table_registry.has_before_borders_on(self.store, id) {
+                if self.table_registry.retained().has_before_borders_on(self.store, id) {
                     let rt = self.resolved_text.get(id.index()).copied().unwrap_or_default();
                     let plugin_epoch = self.plugin_epochs.get(id.index()).copied().unwrap_or(0).max(self.base_plugin_epoch);
                     let is_rtl = self.layout_tree.scene().style_cascade().is_rtl(self.store, id);
@@ -341,8 +341,8 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                 .get(id.index())
                 .copied()
                 .unwrap_or_default();
-            let active_plugins = self.table_registry.active_mask(self.store, id);
-            if (active_plugins & self.table_registry.suppresses_text_mask()) == 0 {
+            let active_plugins = self.table_registry.retained().active_mask(self.store, id);
+            if (active_plugins & self.table_registry.retained().suppresses_text_mask()) == 0 {
                 if let Some(op) = crate::retained::paragraph_arena::build_oracle_paragraph_op(
                     self.store,
                     self.layout_tree.scene(),
@@ -377,7 +377,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                     }
                 }
             }
-            if self.table_registry.has_foreground_on(self.store, id) {
+            if self.table_registry.retained().has_foreground_on(self.store, id) {
                 let plugin_epoch = self.plugin_epochs.get(id.index()).copied().unwrap_or(0).max(self.base_plugin_epoch);
                 let is_rtl = self.layout_tree.scene().style_cascade().is_rtl(self.store, id);
                 let is_dark_color_scheme = nativeview_compositor::resolve_effective_is_dark_color_scheme(self.store, self.layout_tree.scene(), self.frame_hooks, Some(id));

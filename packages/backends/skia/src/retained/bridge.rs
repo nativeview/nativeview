@@ -18,7 +18,7 @@ macro_rules! sync_env {
             layout_scene: $self.layout_tree.scene(),
             focused_node: $self.focused_node,
             frame_hooks: &$self.frame_hooks,
-            plugins: &$self.table_registry,
+            plugins: $self.table_registry.retained(),
             plugin_epochs: &$self.plugin_epochs,
             base_plugin_epoch: $self.base_plugin_epoch,
         }

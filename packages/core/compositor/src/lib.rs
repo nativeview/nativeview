@@ -78,6 +78,7 @@ pub mod chunks;
 pub mod damage;
 #[cfg(feature = "devtools")]
 pub mod devtools;
+pub mod edit_host;
 pub mod emit;
 pub mod frame_hook;
 mod frame_ring;
@@ -134,6 +135,7 @@ pub use sync::CompositorStackingStyleSource;
 pub use nativeview_tables::tables::{
     default_control_watched_slots, interactive_watched_slots, is_node_rtl, resolve_node_rtl,
 };
+pub use edit_host::{EditHostBackend, RetainedEditHost};
 pub use table_registry::{
     bump_plugin_epoch, next_plugin_epoch, CompositorTableSystem, RetainedTableRegistry,
 };

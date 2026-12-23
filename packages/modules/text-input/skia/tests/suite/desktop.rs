@@ -1,4 +1,5 @@
 use nativeview_abi::{ColorRgba, NodeId};
+use nativeview_backend_skia::RetainedEditHost;
 use winit::event::Ime;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 

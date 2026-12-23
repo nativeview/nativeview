@@ -1,18 +1,17 @@
 //! Generic focused-control [`EditHandler`] dispatch and [`CompositorFrameHook`] animation stepping
 //! on [`TuiBackend`].
 
-use nativeview_abi::{EventBatchBuf, FocusMove, InteractionEvent, NodeId, SurfaceId, TimestampUs};
-use nativeview_compositor::SyncCommitParams;
+use std::sync::Arc;
+
+use nativeview_abi::{EventBatchBuf, FocusMove, InteractionEvent, NodeId};
+use nativeview_compositor::{EditHostBackend, RetainedTableRegistry, SyncCommitParams};
 use nativeview_engine::ext::input::pointer_norm_owner;
-use nativeview_engine::{LayoutRect, TextExchange};
-use nativeview_layout::{
-    A11yEditOp, EditCtx, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
-    FocusTraverseFlags, StoreLayoutEngine,
-};
+use nativeview_engine::LayoutRect;
+use nativeview_layout::{FocusTraverseFlags, StoreLayoutEngine, TextMeasurer};
 use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_tables::FocusModality;
 
-use crate::table_system::node_content_rect;
+use crate::table_system::{node_content_rect, TuiTableSystem};
 use crate::units::CellRect;
 use crate::TuiBackend;
 
@@ -104,12 +103,6 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         }
     }
 
-    /// Returns `true` when `node` is owned by a registered [`EditHandler`].
-    #[inline]
-    pub fn is_editable_node(&self, store: &NodeStore, node: NodeId) -> bool {
-        self.table_registry.edit_handler_for(store, node).is_some()
-    }
-
     /// Returns the viewport visual rectangle of `node` (accounting for ancestor scroll offsets).
     #[inline]
     pub fn visual_rect_of(&self, store: &NodeStore, node: NodeId) -> Option<LayoutRect> {
@@ -127,162 +120,6 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         } else {
             self.curr_painted = false;
         }
-    }
-
-    /// Routes a keyboard press to the focused editable control's [`nativeview_layout::EditHandler`].
-    pub fn handle_focused_key(
-        &mut self,
-        store: &NodeStore,
-        surface_id: SurfaceId,
-        timestamp: TimestampUs,
-        key: EditKeyInput<'_>,
-        clipboard: &mut dyn TextExchange,
-        events: &mut EventBatchBuf,
-    ) -> Option<EditKeyOutcome> {
-        let id = self.focused_node?;
-        let mut ctx = EditCtx {
-            store,
-            text_measurer: self.text_measurer.as_ref(),
-            surface_id,
-            timestamp,
-            scale_factor: self.viewport.scale_factor,
-            events,
-        };
-        let (out, dirty) = self
-            .table_registry
-            .inner()
-            .dispatch_edit_key(&mut ctx, id, key, clipboard)?;
-        if dirty {
-            self.invalidate_node_paint(store, id);
-        }
-        Some(out)
-    }
-
-    /// Routes a platform IME update to the focused editable control's [`nativeview_layout::EditHandler`].
-    pub fn handle_focused_ime(
-        &mut self,
-        store: &NodeStore,
-        surface_id: SurfaceId,
-        timestamp: TimestampUs,
-        event: EditImeEvent<'_>,
-        events: &mut EventBatchBuf,
-    ) -> EditOutcome {
-        let Some(id) = self.focused_node else {
-            return EditOutcome::default();
-        };
-        let mut ctx = EditCtx {
-            store,
-            text_measurer: self.text_measurer.as_ref(),
-            surface_id,
-            timestamp,
-            scale_factor: self.viewport.scale_factor,
-            events,
-        };
-        let out = self
-            .table_registry
-            .inner()
-            .dispatch_edit_ime(&mut ctx, id, event);
-        if out.visual_changed {
-            self.invalidate_node_paint(store, id);
-        }
-        out
-    }
-
-    /// Routes bracketed paste text into the focused editable control's [`EditHandler`] without
-    /// modifying the clipboard buffer (applying single-line/multiline sanitization and length
-    /// bounds).
-    pub fn handle_focused_paste(
-        &mut self,
-        store: &NodeStore,
-        surface_id: SurfaceId,
-        timestamp: TimestampUs,
-        text: &str,
-        events: &mut EventBatchBuf,
-    ) -> EditOutcome {
-        let Some(id) = self.focused_node else {
-            return EditOutcome::default();
-        };
-        self.handle_a11y_edit(
-            store,
-            surface_id,
-            timestamp,
-            id,
-            A11yEditOp::ReplaceSelectedText(text),
-            events,
-        )
-        .unwrap_or_default()
-    }
-
-    /// Routes a primary pointer press on `next_focus` to its [`EditHandler`] for caret placement,
-    /// multi-click selection, and drag-selection initiation.
-    #[allow(clippy::too_many_arguments)]
-    pub fn handle_focused_pointer_down(
-        &mut self,
-        store: &NodeStore,
-        surface_id: SurfaceId,
-        timestamp: TimestampUs,
-        next_focus: Option<NodeId>,
-        x: f32,
-        y: f32,
-        click_count: u32,
-        events: &mut EventBatchBuf,
-    ) -> bool {
-        let Some(id) = self.focused_node.filter(|&fid| next_focus == Some(fid)) else {
-            self.clear_focused_pointer_drag();
-            return false;
-        };
-        let Some(sys) = self.table_registry.edit_system_for(store, id).cloned() else {
-            self.clear_focused_pointer_drag();
-            return false;
-        };
-        let (Some(handler), Some(visual_rect)) =
-            (sys.edit_handler(), self.visual_rect_of(store, id))
-        else {
-            return false;
-        };
-        let mut ctx = EditCtx {
-            store,
-            text_measurer: self.text_measurer.as_ref(),
-            surface_id,
-            timestamp,
-            scale_factor: self.viewport.scale_factor,
-            events,
-        };
-        let changed = handler.handle_pointer_down(&mut ctx, id, x, y, visual_rect, click_count);
-        if changed {
-            self.invalidate_node_paint(store, id);
-        }
-        changed
-    }
-
-    /// Routes pointer motion during drag-selection inside a focused editable control.
-    #[allow(clippy::too_many_arguments)]
-    pub fn handle_focused_pointer_move(
-        &mut self,
-        store: &NodeStore,
-        surface_id: SurfaceId,
-        timestamp: TimestampUs,
-        x: f32,
-        y: f32,
-        events: &mut EventBatchBuf,
-    ) -> Option<NodeId> {
-        let focused = self.focused_node;
-        let visual_rect = focused.and_then(|nid| self.visual_rect_of(store, nid));
-        let mut ctx = EditCtx {
-            store,
-            text_measurer: self.text_measurer.as_ref(),
-            surface_id,
-            timestamp,
-            scale_factor: self.viewport.scale_factor,
-            events,
-        };
-        let changed_id = self
-            .table_registry
-            .find_edit_handler(|h| h.handle_pointer_move(&mut ctx, focused, x, y, visual_rect));
-        if let Some(id) = changed_id {
-            self.invalidate_node_paint(store, id);
-        }
-        changed_id
     }
 
     /// Annotates resolved pointer events in `batch` with cell-quantized `TARGET_LOCAL_NORM` from
@@ -334,48 +171,6 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
                 batch.set_target_local_norm(idx, nx, ny);
             }
         }
-    }
-
-    /// Clears any active pointer drag-selection across registered [`EditHandler`]s.
-    #[inline]
-    pub fn clear_focused_pointer_drag(&self) {
-        self.table_registry
-            .for_each_edit_handler(|h| h.clear_pointer_drag());
-    }
-
-    /// Returns `true` while any [`EditHandler`] is actively drag-selecting.
-    #[inline]
-    pub fn is_dragging_selection(&self) -> bool {
-        self.table_registry
-            .any_edit_handler(|h| h.is_dragging_selection())
-    }
-
-    /// Routes an accessibility edit action to the owning [`nativeview_layout::EditHandler`], if any.
-    pub fn handle_a11y_edit(
-        &mut self,
-        store: &NodeStore,
-        surface_id: SurfaceId,
-        timestamp: TimestampUs,
-        node: NodeId,
-        op: A11yEditOp<'_>,
-        events: &mut EventBatchBuf,
-    ) -> Option<EditOutcome> {
-        let mut ctx = EditCtx {
-            store,
-            text_measurer: self.text_measurer.as_ref(),
-            surface_id,
-            timestamp,
-            scale_factor: self.viewport.scale_factor,
-            events,
-        };
-        let out = self
-            .table_registry
-            .inner()
-            .dispatch_a11y_edit(&mut ctx, node, op)?;
-        if out.visual_changed {
-            self.invalidate_node_paint(store, node);
-        }
-        Some(out)
     }
 
     /// Scans live laid-out nodes owning `may_be_time_varying` tables and refreshes the backend's
@@ -520,5 +315,39 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         }
 
         self.needs_next_frame()
+    }
+}
+
+impl<L: StoreLayoutEngine> EditHostBackend for TuiBackend<L> {
+    type System = Arc<dyn TuiTableSystem>;
+
+    #[inline]
+    fn edit_focused_node(&self) -> Option<NodeId> {
+        self.focused_node
+    }
+
+    #[inline]
+    fn edit_table_registry(&self) -> &RetainedTableRegistry<Self::System> {
+        &self.table_registry
+    }
+
+    #[inline]
+    fn edit_text_measurer(&self) -> &dyn TextMeasurer {
+        self.text_measurer.as_ref()
+    }
+
+    #[inline]
+    fn edit_scale_factor(&self) -> f32 {
+        self.viewport.scale_factor
+    }
+
+    #[inline]
+    fn edit_visual_rect_of(&self, store: &NodeStore, node: NodeId) -> Option<LayoutRect> {
+        self.visual_rect_of(store, node)
+    }
+
+    #[inline]
+    fn invalidate_edit_node_paint(&mut self, store: &NodeStore, node: NodeId) {
+        self.invalidate_node_paint(store, node);
     }
 }

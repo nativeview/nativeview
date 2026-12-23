@@ -35,39 +35,13 @@ impl<L: StoreLayoutEngine> StoreBackend for SvgBackend<L> {
 
         let mut plugin_dirty = std::mem::take(&mut self.plugin_dirty_scratch);
         plugin_dirty.clear();
-        if !self.table_registry.is_empty() {
-            for &removed in &changes.removed {
-                self.table_registry.remove_node(removed);
-            }
-            for tc in changes.tables() {
-                let slot = tc.slot;
-                if let Some(sys) = self.table_registry.get(slot) {
-                    sys.prepare_batch(store, &tc.nodes, &tc.detached);
-                    for &nid in tc.nodes.iter().chain(tc.detached.iter()) {
-                        self.bump_plugin_epoch(nid);
-                        plugin_dirty.push(nid);
-                    }
-                }
-                let watchers = self.table_registry.watchers_of(slot);
-                if watchers != 0 {
-                    for &nid in tc.nodes.iter().chain(tc.detached.iter()) {
-                        if store.is_live(nid) && (store.node_tables(nid).raw() & watchers) != 0 {
-                            self.bump_plugin_epoch(nid);
-                            plugin_dirty.push(nid);
-                        }
-                    }
-                }
-            }
-            let child_mask = self.table_registry.invalidates_on_children_mask();
-            if child_mask != 0 {
-                for &nid in &changes.children {
-                    if store.is_live(nid) && (store.node_tables(nid).raw() & child_mask) != 0 {
-                        self.bump_plugin_epoch(nid);
-                        plugin_dirty.push(nid);
-                    }
-                }
-            }
-        }
+        self.table_registry.prepare_commit(
+            store,
+            changes,
+            &mut self.plugin_epochs,
+            &mut plugin_dirty,
+            false,
+        );
         let base_changed = self.plugin_base_epoch_dirty;
         self.plugin_base_epoch_dirty = false;
 

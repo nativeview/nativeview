@@ -2,7 +2,7 @@
 
 use nativeview_abi::NodeId;
 use nativeview_backend_skia::gpu::{FrameTelemetry, GpuBackendKind};
-use nativeview_backend_skia::{CursorKind, GpuSurfaceBackend, PixelBuffer};
+use nativeview_backend_skia::{CursorKind, GpuSurfaceBackend, PixelBuffer, RetainedEditHost};
 use nativeview_engine::{LayoutRect, StoreWireReplica, Viewport};
 use nativeview_store::NodeStore;
 

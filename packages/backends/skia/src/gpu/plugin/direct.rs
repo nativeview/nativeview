@@ -580,7 +580,7 @@ pub(crate) fn draw_plugin_op(
             Some(&mut tc),
         );
     };
-    let phase_mask = registry.active_phase_mask(store, node_id, phase);
+    let phase_mask = registry.retained().active_phase_mask(store, node_id, phase);
     let direct_mask = phase_mask & registry.paints_directly_mask();
     let ext_mask = phase_mask & registry.external_texture_mask();
     if direct_mask == 0 && ext_mask == 0 {
@@ -588,7 +588,7 @@ pub(crate) fn draw_plugin_op(
         return;
     }
     if direct_mask != 0 {
-        registry.for_each_in_mask(direct_mask, |sys| {
+        registry.retained().for_each_in_mask(direct_mask, |sys| {
             let mut ctx = DirectPaintCtx {
                 canvas,
                 rect,
@@ -612,7 +612,7 @@ pub(crate) fn draw_plugin_op(
         });
     }
     if ext_mask != 0 {
-        registry.for_each_in_mask(ext_mask, |sys| {
+        registry.retained().for_each_in_mask(ext_mask, |sys| {
             let mut query = ExternalTextureQuery::new(registry.external_frames());
             if let Some(binding) = sys.external_texture(store, node_id, rect, &mut query) {
                 draw_external_texture(

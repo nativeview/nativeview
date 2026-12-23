@@ -115,7 +115,8 @@ pub use flush::{
     AnsiFlusher, CursorShape, HardwareCursor, Osc94Indicator, ProgramResume, ProgramStatus,
     ProgramStatusKind, ProgramStatusState, ScreenMode, TerminalChrome,
 };
-pub use nativeview_compositor::CompositorTableSystem;
+use nativeview_compositor::RetainedTableRegistry;
+pub use nativeview_compositor::{CompositorTableSystem, RetainedEditHost};
 pub use nativeview_layout::{
     A11yEditOp, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
 };
@@ -247,7 +248,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         store: &NodeStore,
         f: impl FnOnce(
             &mut CompositorScene,
-            &SceneSyncEnv<'_, L, CompositorFrameHookList, TuiTableRegistry>,
+            &SceneSyncEnv<'_, L, CompositorFrameHookList, RetainedTableRegistry<Arc<dyn TuiTableSystem>>>,
         ) -> R,
     ) -> R {
         let env = SceneSyncEnv {
@@ -255,7 +256,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
             layout_scene: &self.layout_scene,
             focused_node: self.focused_node,
             frame_hooks: &self.frame_hooks,
-            plugins: &self.table_registry,
+            plugins: &*self.table_registry,
             plugin_epochs: &self.plugin_epochs,
             base_plugin_epoch: self.base_plugin_epoch,
         };

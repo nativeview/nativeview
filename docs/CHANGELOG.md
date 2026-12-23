@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## One Edit Host & One Commit Pass for Skia, TUI and SVG
+
+- **Editing (`packages/core/compositor/src/edit_host.rs`)**: `RetainedEditHost` routes keys, IME, paste, pointer selection and accessibility edits to the focused control. Skia and TUI supply six small hooks instead of a copy each.
+- **Commits (`packages/core/compositor/src/table_registry.rs`)**: `RetainedTableRegistry::prepare_commit` tells table plugins about removed, changed and dependent nodes. It replaces the separate loops in Skia, TUI and SVG.
+- **Double-clicks**: on Skia desktop, `click_count` now reaches 2 on buttons, rows and other controls without a text field. A press there used to reset it.
+
+---
+
 ## `nativeview-http` v2 Phase 3: Android `PlatformEngine`
 
 - **OkHttp engine (`packages/modules/http/android/`)**: `HttpClient(PlatformEngine.get(context))` runs every `HttpSpec` method on OkHttp with HTTP/2, isolated sessions (TLS versions, SPKI pins, extra CAs, `AndroidKeyStore` / PKCS#12 / PEM identities, proxies, cache policies, cookies including the `WebView` store, W3C trace headers), credit-gated streams, FIFO pushed uploads, 401/407 challenges (Basic and Digest), and per-request metrics. Settings it cannot enforce fail `create_session` with `Unsupported`.

@@ -3,7 +3,7 @@
 //! lives in [`crate::pointer`].
 
 use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, TimestampUs};
-use nativeview_backend_skia::{FocusModality, InteractionState};
+use nativeview_backend_skia::{FocusModality, InteractionState, RetainedEditHost};
 use nativeview_engine::ext::input::{annotate_pointer_norms, PointerGeometry};
 use nativeview_engine::LayoutRect;
 use nativeview_store::NodeStore;

@@ -2,7 +2,7 @@
 //! [`DesktopSession`].
 
 use nativeview_abi::{EventBatchBuf, TimestampUs};
-use nativeview_backend_skia::EditImeEvent;
+use nativeview_backend_skia::{EditImeEvent, RetainedEditHost};
 use winit::event::Ime;
 
 use crate::session::{now_us, DesktopSession};

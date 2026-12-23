@@ -74,6 +74,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
   - **Self-initiated native relayout & synchronous first-frame sheet measurement**: allow content-mutating native controls (`TextInput` IME typing) to trigger scoped root relayout inside `viewDidLayoutSubviews` (iOS) / `Choreographer` pre-draw (Android) without an app round-trip, and measure presented native sheets synchronously before frame 1.
   - **Cross-host text & clock precision**: `ceil` measured text widths to physical pixel boundaries on high-DPI Android, verify HarfBuzz 1/64 font-unit shaping for variable-font kerning parity, and use sleep-safe `mach_absolute_time` for macOS frame deltas.
   - **Taffy conformance & dependency-tracked style invalidation**: track browser/Yoga flexbox conformance fixtures and navigation-layout benchmarks on `TaffyStoreLayout`, and add profile-gated dependency-tracked custom-property / Bloom-filter ancestor invalidation if large-tree theme switches bottleneck.
+- [ ] **`SkiaTableSystem` on top of `CompositorTableSystem`**: the TUI and SVG plugin traits extend the shared one, but `SkiaTableSystem` declares the same ten methods again and `packages/backends/skia/src/table_system/registry.rs` forwards them. Make it a subtrait and move the shared methods of its 46 implementing files into `impl CompositorTableSystem`.
 
 ---
 

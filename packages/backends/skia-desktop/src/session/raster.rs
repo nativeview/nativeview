@@ -78,7 +78,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     pub fn has_external_texture_ops(&self) -> bool {
         let (_, reg) = self.replica.backend().scene_paint_parts();
         let store = self.replica.store();
-        reg.any_in_mask(reg.external_texture_mask(), |s| {
+        reg.retained().any_in_mask(reg.external_texture_mask(), |s| {
             let Some(storage) = store.table_storage(s.slot()) else {
                 return false;
             };
@@ -100,7 +100,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     pub fn has_direct_paint_ops(&self) -> bool {
         let (_, reg) = self.replica.backend().scene_paint_parts();
         let store = self.replica.store();
-        reg.any_in_mask(reg.paints_directly_mask(), |s| {
+        reg.retained().any_in_mask(reg.paints_directly_mask(), |s| {
             store.table_storage(s.slot()).is_some_and(|st| st.row_count > 0)
         })
     }
