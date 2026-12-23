@@ -253,4 +253,62 @@ mod tests {
         assert!(setup_surface.has_pending_extensions());
         assert!(surface_texts(&setup_surface).iter().any(|t| t == "Setup Split"));
     }
+
+    define_routes! {
+        enum AutoSplitRoute {
+            #[route("/", title = "Home")]
+            #[view(|| Text("Auto Home"))]
+            Home,
+            #[route("/benchmarks", title = "Benchmarks", split = "auto_benchmarks")]
+            #[view(|| Text("Auto Benchmarks"), setup: |cx| {
+                cx.register_backend_extension_once("ext:auto_bench", |_| {});
+            })]
+            Benchmarks,
+            #[route("/docs/:slug", title = "Doc", split = "auto_doc")]
+            #[view(|slug| Text(format!("AutoDoc:{slug}")), fallback: || Text("Loading doc..."))]
+            Doc { slug: String },
+        }
+    }
+
+    #[test]
+    fn define_routes_automatic_split_metadata_and_zero_overhead_native_render() {
+        use crate::Routable;
+
+        assert_eq!(AutoSplitRoute::Home.split_chunk_id(), None);
+        assert_eq!(
+            AutoSplitRoute::Benchmarks.split_chunk_id(),
+            Some("auto_benchmarks")
+        );
+        assert_eq!(
+            AutoSplitRoute::Doc { slug: "intro".into() }.split_chunk_id(),
+            Some("auto_doc")
+        );
+
+        let renderer = AutoSplitRoute::route_renderer();
+        for (idx, (uri, expected)) in [
+            ("/", "Auto Home"),
+            ("/benchmarks", "Auto Benchmarks"),
+            ("/docs/intro", "AutoDoc:intro"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let route = AutoSplitRoute::parse_uri(uri).expect("parse route");
+            let r = renderer.clone();
+            let mut surface = ReactiveSurface::new(SurfaceId::new(300 + idx as u32, 0), move || {
+                let r = r.clone();
+                RouterProvider::new(route.clone(), move |rt: &AutoSplitRoute| r.render(rt))
+            });
+            let _ = surface.reconcile(FrameId(1));
+            let texts = surface_texts(&surface);
+            assert!(
+                texts.iter().any(|t| t == expected),
+                "expected {expected:?} in {texts:?} for uri {uri}"
+            );
+            if uri == "/benchmarks" {
+                assert!(surface.mounted_split_chunks().contains("auto_benchmarks"));
+                assert!(surface.has_pending_extensions());
+            }
+        }
+    }
 }

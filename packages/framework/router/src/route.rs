@@ -30,6 +30,14 @@ pub trait Routable: Clone + PartialEq + Eq + Debug + 'static {
         KeepAlive::Inherit
     }
 
+    /// Optional WASM split chunk ID declared for this route variant via
+    /// `#[route("...", split = "<chunk_id>")]` in [`crate::define_routes!`].
+    ///
+    /// Returns `None` for routes that stay in the Primary bundle.
+    fn split_chunk_id(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Convenience helper parsing a full relative URI (`"/issues/42?tab=comments#top"`).
     fn parse_uri(uri: &str) -> Option<Self> {
         let (path, query) = QueryParams::from_uri(uri).ok()?;

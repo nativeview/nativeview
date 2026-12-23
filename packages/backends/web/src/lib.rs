@@ -564,6 +564,14 @@ impl WebBackend {
     #[cfg(not(target_arch = "wasm32"))]
     #[inline]
     pub fn stylesheet(&self) -> &StyleSheetCache { &self.stylesheet }
+    /// Returns the number of deduplicated rules currently stored in the stylesheet cache.
+    #[inline]
+    pub fn stylesheet_rule_count(&self) -> usize {
+        #[cfg(not(target_arch = "wasm32"))]
+        { self.stylesheet.rule_count() }
+        #[cfg(target_arch = "wasm32")]
+        { self.stylesheet.as_deref().map_or(0, |s| s.rule_count()) }
+    }
     /// Returns the active surface [`Viewport`].
     #[inline]
     pub fn viewport(&self) -> Viewport { self.viewport }

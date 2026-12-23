@@ -17,6 +17,7 @@ use nativeview_docs::tokens::{card_radius, control_radius, row_radius};
 use nativeview_docs::{
     CustomPageRegistry, DocsRoute, DocsState, SpanGrid, focusable_mod, navigate_to, use_docs_state,
 };
+use nativeview_router::{Routable, define_routes};
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, FlexWrap, Overflow};
@@ -27,7 +28,7 @@ use nativeview_ui::{
 #[cfg(feature = "web")]
 use nativeview_view::modifier::table_fn;
 use nativeview_view::{
-    component, define_split_view, AnyView, AriaProps, LazyView, ModifierList, Node, Text, View,
+    component, AnyView, AriaProps, ModifierList, Node, Text, View,
 };
 #[cfg(feature = "web")]
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
@@ -38,54 +39,58 @@ use crate::site::{CUSTOM_ROUTES, GITHUB_REPO_URL};
 
 pub use examples::ExamplesGalleryPage;
 
-define_split_view!(
-    landing_page_split,
-    "docs_landing",
-    || LandingPage::new(),
-    setup: |cx| {
-        #[cfg(all(target_arch = "wasm32", feature = "web"))]
-        nativeview_backend_web::register_lazy_web_systems(cx, "web:landing", |reg| {
-            nativeview_slider_web::register(reg);
-            nativeview_progress_web::register(reg);
-            reg.register(nativeview_charts_web::ChartWebSystem);
-        });
-        let _ = cx;
+define_routes! {
+    /// Typed custom full-bleed routes for `nativeview-docs-site` with automatic WASM route
+    /// splitting (`__nv_split_docs_*` + `document.__nvHost.loadChunk`) and zero-indirection
+    /// direct mounting on native targets.
+    pub enum DocsSiteCustomRoute {
+        #[route("/", title = "Native View Engine", split = "docs_landing")]
+        #[view(|| LandingPage::new(), setup: |cx| {
+            #[cfg(all(target_arch = "wasm32", feature = "web"))]
+            nativeview_backend_web::register_lazy_web_systems(cx, "web:landing", |reg| {
+                nativeview_slider_web::register(reg);
+                nativeview_progress_web::register(reg);
+                reg.register(nativeview_charts_web::ChartWebSystem);
+            });
+            let _ = cx;
+        })]
+        Landing,
+        #[route("/progress", title = "Project Progress", split = "docs_progress")]
+        #[view(|| ProgressPage::new(), setup: |cx| {
+            #[cfg(all(target_arch = "wasm32", feature = "web"))]
+            nativeview_backend_web::register_lazy_web_systems(cx, "web:progress", |reg| {
+                nativeview_progress_web::register(reg);
+                reg.register(nativeview_charts_web::ChartWebSystem)
+                    .register(nativeview_gauge_web::GaugeWebSystem);
+            });
+            let _ = cx;
+        })]
+        Progress,
+        #[route("/benchmarks", title = "Live Benchmarks", split = "docs_benchmarks")]
+        #[view(|| BenchmarksPage::new(), setup: |cx| {
+            #[cfg(all(target_arch = "wasm32", feature = "web"))]
+            nativeview_backend_web::register_lazy_web_systems(cx, "web:benchmarks", |reg| {
+                nativeview_progress_web::register(reg);
+                reg.register(nativeview_charts_web::ChartWebSystem)
+                    .register(nativeview_gauge_web::GaugeWebSystem);
+            });
+            let _ = cx;
+        })]
+        Benchmarks,
+        #[route("/examples", title = "Interactive Examples", split = "docs_examples")]
+        #[view(|| ExamplesGalleryPage::new())]
+        Examples,
+        #[route("/examples/studio", title = "Aether Workspace + NV Studio")]
+        #[view(|| island_page::ExampleIslandPage::new("studio"))]
+        Studio,
+        #[route("/examples/kitchen-sink", title = "NV Kitchen Sink Gallery")]
+        #[view(|| island_page::ExampleIslandPage::new("kitchen-sink"))]
+        KitchenSink,
+        #[route("/download", title = "Download Companion", split = "docs_download")]
+        #[view(|| download::DownloadPage::new())]
+        Download,
     }
-);
-define_split_view!(
-    progress_page_split,
-    "docs_progress",
-    || ProgressPage::new(),
-    setup: |cx| {
-        #[cfg(all(target_arch = "wasm32", feature = "web"))]
-        nativeview_backend_web::register_lazy_web_systems(cx, "web:progress", |reg| {
-            nativeview_progress_web::register(reg);
-            reg.register(nativeview_charts_web::ChartWebSystem)
-                .register(nativeview_gauge_web::GaugeWebSystem);
-        });
-        let _ = cx;
-    }
-);
-define_split_view!(
-    benchmarks_page_split,
-    "docs_benchmarks",
-    || BenchmarksPage::new(),
-    setup: |cx| {
-        #[cfg(all(target_arch = "wasm32", feature = "web"))]
-        nativeview_backend_web::register_lazy_web_systems(cx, "web:benchmarks", |reg| {
-            nativeview_progress_web::register(reg);
-            reg.register(nativeview_charts_web::ChartWebSystem)
-                .register(nativeview_gauge_web::GaugeWebSystem);
-        });
-        let _ = cx;
-    }
-);
-define_split_view!(examples_gallery_split, "docs_examples", || {
-    ExamplesGalleryPage::new()
-});
-define_split_view!(download_page_split, "docs_download", || {
-    download::DownloadPage::new()
-});
+}
 
 /// Four-step typography scale shared across `/`, `/examples/`, `/download`, and benchmarks.
 /// Every role scales with `theme.text_scale` and uses only weights `400`, `500`, and `600`.
@@ -179,39 +184,15 @@ pub(crate) fn hard_nav_link_mod(href: String) -> ModifierList {
     mods
 }
 
-/// Build and cache the custom full-bleed page registry driven by [`CUSTOM_ROUTES`].
+/// Build and cache the custom full-bleed page registry driven by [`CUSTOM_ROUTES`] and
+/// [`DocsSiteCustomRoute`].
 pub fn nv_site_custom_pages() -> Arc<CustomPageRegistry> {
     static PAGES: OnceLock<Arc<CustomPageRegistry>> = OnceLock::new();
     Arc::clone(PAGES.get_or_init(|| {
         let mut reg = CustomPageRegistry::new();
         for meta in CUSTOM_ROUTES {
-            match meta.route {
-                "/" => {
-                    reg.register(meta.route, || LazyView::from_split(landing_page_split()));
-                }
-                "/progress" => {
-                    reg.register(meta.route, || LazyView::from_split(progress_page_split()));
-                }
-                "/benchmarks" => {
-                    reg.register(meta.route, || LazyView::from_split(benchmarks_page_split()));
-                }
-                "/examples" => {
-                    reg.register(meta.route, || LazyView::from_split(examples_gallery_split()));
-                }
-                "/examples/studio" => {
-                    reg.register(meta.route, || {
-                        island_page::ExampleIslandPage::new("studio")
-                    });
-                }
-                "/examples/kitchen-sink" => {
-                    reg.register(meta.route, || {
-                        island_page::ExampleIslandPage::new("kitchen-sink")
-                    });
-                }
-                "/download" => {
-                    reg.register(meta.route, || LazyView::from_split(download_page_split()));
-                }
-                _ => {}
+            if let Some(route) = DocsSiteCustomRoute::parse_uri(meta.route) {
+                reg.register(meta.route, move || route.render_view());
             }
         }
         Arc::new(reg)
