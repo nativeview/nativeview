@@ -114,6 +114,8 @@ final class NativeViewSliderAppleTests: XCTestCase {
     func testSliderMathHandlesEdgeCases() {
         XCTAssertEqual(NvSliderModel.quantize(value: 23.0, min: 0, max: 100, step: 5), 25.0)
         XCTAssertEqual(NvSliderModel.quantize(value: 10.0, min: 0, max: 10, step: 3), 10.0)
+        XCTAssertEqual(NvSliderModel.quantize(value: 9.6, min: 0, max: 10, step: 3), 10.0)
+        XCTAssertEqual(NvSliderModel.quantize(value: 9.4, min: 0, max: 10, step: 3), 9.0)
         XCTAssertEqual(NvSliderModel.quantize(value: 23.0, min: 100, max: 0, step: 5), 25.0)
         XCTAssertEqual(NvSliderModel.quantize(value: .nan, min: 10, max: 50, step: 5), 10.0)
         XCTAssertEqual(NvSliderModel.fraction(value: 50, min: 0, max: 100), 0.5, accuracy: 1e-6)
@@ -198,6 +200,7 @@ final class NativeViewSliderAppleTests: XCTestCase {
         XCTAssertEqual(NvSliderModel.fluidStretchLimitPx, 17)
         XCTAssertEqual(NvSliderModel.fluidIconNudgePx, 8)
         XCTAssertEqual(NvSliderModel.tickDiameterPx, 4)
+        XCTAssertEqual(NvSliderModel.maxRenderedTicks, 128)
 
         let ticked = NvSliderModel(value: 38, min: 0, max: 100, step: 1, style: .fluid, neutralValue: 50, tickCount: 5, snapToTicks: true)
         XCTAssertTrue(ticked.isFluid)

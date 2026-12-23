@@ -89,24 +89,27 @@ public struct NvUiKitSliderRepresentable: UIViewRepresentable {
             if slider.sliderStyle != desiredStyle {
                 slider.sliderStyle = desiredStyle
             }
-            let neutral = model.neutralValue.flatMap { $0.isFinite ? min(max($0, lo), maxV) : nil }
+            let maxTicks = UInt16(NvSliderPolicy.sliderMaxRenderedTicks)
+            let visualTicks: UInt16 = model.tickCount >= 2 ? min(model.tickCount, maxTicks) : 0
+            let allowsTickOnly = visualTicks >= 2 && model.snapToTicks && model.tickCount <= maxTicks
+            let neutralFrac = model.neutralFraction
             let key = Coordinator.TrackConfigKey(
-                tickCount: model.tickCount,
-                snapToTicks: model.snapToTicks,
-                neutralValue: neutral
+                tickCount: visualTicks,
+                snapToTicks: allowsTickOnly,
+                neutralFraction: neutralFrac
             )
             if c.lastTrackConfig != key {
                 c.lastTrackConfig = key
-                if model.tickCount >= 2 {
+                if visualTicks >= 2 {
                     slider.trackConfiguration = UISlider.TrackConfiguration(
-                        allowsTickValuesOnly: model.snapToTicks,
-                        neutralValue: neutral ?? lo,
-                        numberOfTicks: Int(model.tickCount)
+                        allowsTickValuesOnly: allowsTickOnly,
+                        neutralValue: neutralFrac ?? 0,
+                        numberOfTicks: Int(visualTicks)
                     )
-                } else if let nv = neutral {
+                } else if let nf = neutralFrac {
                     slider.trackConfiguration = UISlider.TrackConfiguration(
                         allowsTickValuesOnly: false,
-                        neutralValue: nv,
+                        neutralValue: nf,
                         ticks: []
                     )
                 } else if slider.trackConfiguration != nil {
@@ -127,7 +130,7 @@ public struct NvUiKitSliderRepresentable: UIViewRepresentable {
         struct TrackConfigKey: Equatable {
             let tickCount: UInt16
             let snapToTicks: Bool
-            let neutralValue: Float?
+            let neutralFraction: Float?
         }
 
         var parent: NvUiKitSliderRepresentable

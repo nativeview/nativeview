@@ -65,11 +65,14 @@
 
 @implementation NvIosSlider {
   UILongPressGestureRecognizer *_stretchGesture;
+#if (defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000) || \
+    (defined(__VISION_OS_VERSION_MAX_ALLOWED) && __VISION_OS_VERSION_MAX_ALLOWED >= 260000)
   uint16_t _cachedTicks;
   BOOL _cachedSnap;
   BOOL _cachedHasNeutral;
-  float _cachedNeutral;
+  float _cachedNeutralFrac;
   BOOL _trackConfigInit;
+#endif
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -130,41 +133,58 @@
             maxVal:(float)hi {
   self.nvFluid = fluid;
   _stretchGesture.enabled = fluid && self.enabled;
+#if (defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000) || \
+    (defined(__VISION_OS_VERSION_MAX_ALLOWED) && __VISION_OS_VERSION_MAX_ALLOWED >= 260000)
   if (@available(iOS 26.0, visionOS 26.0, *)) {
     const UISliderStyle desiredStyle = fluid ? UISliderStyleThumbless : UISliderStyleDefault;
     if (self.sliderStyle != desiredStyle) {
       self.sliderStyle = desiredStyle;
     }
-    const float clampedNeutral = hasNeutral ? std::clamp(neutral, lo, hi) : 0.0f;
-    const BOOL changed = !_trackConfigInit || _cachedTicks != ticks || _cachedSnap != snap ||
-                         _cachedHasNeutral != hasNeutral ||
-                         (hasNeutral && std::abs(_cachedNeutral - clampedNeutral) > 1e-6f);
+    const uint16_t visualTicks =
+        ticks >= 2 ? std::min<uint16_t>(ticks, static_cast<uint16_t>(NV_SLIDER_MAX_RENDERED_TICKS)) : 0u;
+    const BOOL allowsTickOnly =
+        (visualTicks >= 2 && snap && ticks <= static_cast<uint16_t>(NV_SLIDER_MAX_RENDERED_TICKS)) ? YES : NO;
+    const std::optional<float> neutralOpt = hasNeutral ? std::optional<float>(neutral) : std::nullopt;
+    const std::optional<float> neutralFracOpt = nv::slider::slider_neutral_fraction(neutralOpt, lo, hi);
+    const BOOL effectiveHasNeutral = neutralFracOpt.has_value() ? YES : NO;
+    const float neutralFrac = neutralFracOpt.value_or(0.0f);
+    const BOOL changed = !_trackConfigInit || _cachedTicks != visualTicks || _cachedSnap != allowsTickOnly ||
+                         _cachedHasNeutral != effectiveHasNeutral ||
+                         (effectiveHasNeutral && std::abs(_cachedNeutralFrac - neutralFrac) > 1e-6f);
     if (changed) {
       _trackConfigInit = YES;
-      _cachedTicks = ticks;
-      _cachedSnap = snap;
-      _cachedHasNeutral = hasNeutral;
-      _cachedNeutral = clampedNeutral;
-      if (ticks >= 2 || hasNeutral) {
+      _cachedTicks = visualTicks;
+      _cachedSnap = allowsTickOnly;
+      _cachedHasNeutral = effectiveHasNeutral;
+      _cachedNeutralFrac = neutralFrac;
+      if (visualTicks >= 2 || effectiveHasNeutral) {
         UISliderTrackConfiguration *cfg =
-            ticks >= 2 ? [UISliderTrackConfiguration configurationWithNumberOfTicks:static_cast<NSInteger>(ticks)]
-                       : [UISliderTrackConfiguration configurationWithTicks:@[]];
-        cfg.allowsTickValuesOnly = (ticks >= 2 && snap) ? YES : NO;
-        if (hasNeutral) cfg.neutralValue = clampedNeutral;
+            visualTicks >= 2 ? [UISliderTrackConfiguration configurationWithNumberOfTicks:static_cast<NSInteger>(visualTicks)]
+                             : [UISliderTrackConfiguration configurationWithTicks:@[]];
+        cfg.allowsTickValuesOnly = allowsTickOnly;
+        cfg.neutralValue = neutralFrac;
         self.trackConfiguration = cfg;
       } else if (self.trackConfiguration != nil) {
         self.trackConfiguration = nil;
       }
     }
-  } else {
-    static UIImage *s_clearThumb = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-      UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(1.0, 1.0)];
-      s_clearThumb = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) { (void)ctx; }];
-    });
-    [self setThumbImage:(fluid ? s_clearThumb : nil) forState:UIControlStateNormal];
+    return;
   }
+#else
+  (void)ticks;
+  (void)snap;
+  (void)hasNeutral;
+  (void)neutral;
+  (void)lo;
+  (void)hi;
+#endif
+  static UIImage *s_clearThumb = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(1.0, 1.0)];
+    s_clearThumb = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) { (void)ctx; }];
+  });
+  [self setThumbImage:(fluid ? s_clearThumb : nil) forState:UIControlStateNormal];
 }
 
 - (BOOL)nvOwnsContinuousDrag {

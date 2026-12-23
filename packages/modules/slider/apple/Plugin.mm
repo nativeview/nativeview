@@ -84,7 +84,8 @@
 }
 
 - (void)_dispatchEvent:(uint32_t)eventId value:(float)value {
-  if (self.host == nil || self.nodeId == 0u || !self.interactive) return;
+  const BOOL isStretchSettle = (eventId == NV_SLIDER_EVENT_STRETCH && value == 0.0f);
+  if (self.host == nil || self.nodeId == 0u || (!self.interactive && !isStretchSettle)) return;
   const float canonical = (value == 0.0f) ? 0.0f : value;
   const uint32_t bits = std::bit_cast<uint32_t>(canonical);
   [self.host dispatchTableEvent:eventId
@@ -486,8 +487,15 @@ class SliderViewComponent final : public nv::apple::NativeViewComponent {
       slider.vertical = props.vertical ? YES : NO;
       slider.minValue = static_cast<double>(lo);
       slider.maxValue = static_cast<double>(hi > lo ? hi : lo + 1.0f);
-      slider.numberOfTickMarks = props.tick_count >= 2 ? static_cast<NSInteger>(props.tick_count) : 0;
-      slider.allowsTickMarkValuesOnly = (props.tick_count >= 2 && props.snap_to_ticks) ? YES : NO;
+      const uint16_t visualTicks =
+          props.tick_count >= 2
+              ? std::min<uint16_t>(props.tick_count, static_cast<uint16_t>(NV_SLIDER_MAX_RENDERED_TICKS))
+              : 0u;
+      slider.numberOfTickMarks = static_cast<NSInteger>(visualTicks);
+      slider.allowsTickMarkValuesOnly =
+          (visualTicks >= 2 && props.snap_to_ticks && props.tick_count <= static_cast<uint16_t>(NV_SLIDER_MAX_RENDERED_TICKS))
+              ? YES
+              : NO;
       slider.doubleValue = static_cast<double>(q);
       if (target != nil) target.syncing = NO;
       slider.continuous = YES;
@@ -569,6 +577,7 @@ class SliderViewComponent final : public nv::apple::NativeViewComponent {
         ((NvAppleContainerView *)view).nvFocusHost = nil;
       }
 #endif
+      [target handleSliderStretch:0.0f];
       [target invalidate];
       targets_.erase(it);
     }

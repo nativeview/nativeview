@@ -319,5 +319,45 @@ final class NvSliderOverlayComponentTests: XCTestCase {
         let img = try XCTUnwrap(vr.cgImage)
         XCTAssertGreaterThan(img.width, 0)
         XCTAssertGreaterThan(img.height, 0)
+
+        // Mid-drag disable still delivers Stretch(0) settle while blocking non-zero stretch.
+        d.dispatchedBatches.removeAll()
+        let activeStretch = NvSliderModel.rubberBandStretch(overscrollPx: 30)
+        view.dispatchStretch(activeStretch)
+        let disabledMidDrag = NvSliderDescriptor(
+            id: sliders[0].id,
+            frame: sliders[0].frame,
+            visibleClip: sliders[0].visibleClip,
+            model: sliders[0].model,
+            coreDisabled: true
+        )
+        let midDisabledView = NvSwiftUISliderView(descriptor: disabledMidDrag, controller: controller)
+        midDisabledView.interaction.lastStretch = activeStretch
+        midDisabledView.dispatchStretch(activeStretch * 0.5)  // non-zero blocked when disabled
+        midDisabledView.dispatchStretch(0)  // zero settle allowed even when disabled
+        let settleEvents = d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .tableEvent }
+        XCTAssertEqual(settleEvents.count, 2)
+        if settleEvents.count == 2 {
+            XCTAssertEqual(settleEvents[0].payload, .tableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.stretch.rawValue, p0: activeStretch.bitPattern))
+            XCTAssertEqual(settleEvents[1].payload, .tableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.stretch.rawValue, p0: Float(0).bitPattern))
+        }
+
+        // RTL default/fluid fallback paint, vertical bottom-aligned fill, and bounded max tickCount=65535.
+        let rtlDefault = NvSliderModel(value: 25, min: 0, max: 100, tint: Rgba(r: 30, g: 200, b: 90, a: 255), tickCount: 5)
+        let rtlRenderer = ImageRenderer(content: Canvas { ctx, sz in
+            NvSliderOverlayComponent.draw(rtlDefault, in: CGRect(origin: .zero, size: sz), isRtl: true, into: &ctx)
+        }.frame(width: 160, height: 28))
+        rtlRenderer.scale = 1
+        let rtlImg = try XCTUnwrap(rtlRenderer.cgImage)
+        XCTAssertGreaterThan(nvPixelAt(rtlImg, x: 148, y: 14).1, 140, "RTL default fill anchors to right edge")
+        XCTAssertGreaterThan(nvPixelAt(rtlImg, x: 16, y: 14).0, 180, "RTL default left side remains unfilled track")
+
+        let vertModel = NvSliderModel(value: 50, min: 0, max: 100, vertical: true, tint: Rgba(r: 30, g: 200, b: 90, a: 255), tickCount: 65535)
+        let vertRenderer = ImageRenderer(content: Canvas { ctx, sz in
+            NvSliderOverlayComponent.draw(vertModel, in: CGRect(origin: .zero, size: sz), into: &ctx)
+        }.frame(width: 28, height: 120))
+        vertRenderer.scale = 1
+        let vertImg = try XCTUnwrap(vertRenderer.cgImage)
+        XCTAssertGreaterThan(nvPixelAt(vertImg, x: 14, y: 116).1, 140, "default vertical slider fill reaches bottom edge")
     }
 }

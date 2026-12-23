@@ -78,8 +78,6 @@ public struct StubTextRun: TextRunABI {
     public var font_feat_off: UInt16
     public var font_feat_len: UInt16
     public var baseline_shift: Float
-    public var text_decoration_style: UInt8 = 0
-    public var font_family: UInt32 = 0
 
     public init(
         text_off: UInt32 = 0, text_len: UInt32 = 0, node_id: UInt32 = 0,

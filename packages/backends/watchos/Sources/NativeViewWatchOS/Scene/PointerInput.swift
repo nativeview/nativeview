@@ -208,7 +208,7 @@ private struct NvScenePointerInputModifier: ViewModifier {
         let base = content
             .onChange(of: gestureActive) { if !$0 { forwarder.cancelAll() } }
             .onDisappear { forwarder.cancelAll() }
-        if #available(watchOS 11, macOS 15, *) {
+        if #available(iOS 18, visionOS 2, watchOS 11, macOS 15, *) {
             base.gesture(SpatialEventGesture(coordinateSpace: .local).updating($gestureActive) { _, a, _ in a = true }
                 .onChanged { Self.forward($0, forwarder, origin: origin, final: false) }
                 .onEnded { Self.forward($0, forwarder, origin: origin, final: true) })
@@ -219,7 +219,7 @@ private struct NvScenePointerInputModifier: ViewModifier {
         }
     }
 
-    @available(watchOS 11, macOS 15, *)
+    @available(iOS 18, visionOS 2, watchOS 11, macOS 15, *)
     private static func forward(_ events: SpatialEventCollection, _ forwarder: NvScenePointerForwarder, origin: CGPoint, final: Bool) {
         for e in events {
             forwarder.sample(

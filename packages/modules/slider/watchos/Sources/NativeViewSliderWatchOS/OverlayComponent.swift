@@ -68,16 +68,18 @@ public struct NvSliderDescriptor: Identifiable, Equatable, Sendable {
 
 // MARK: - SwiftUI Native Slider View
 
-internal final class NvSliderInteractionBox: @unchecked Sendable {
+@MainActor
+internal final class NvSliderInteractionBox {
     var lastInteractedValue: Float?
     var lastStretch: Float = 0
+    nonisolated init() {}
 }
 
 internal struct NvSwiftUISliderView: View {
     let descriptor: NvSliderDescriptor
     let controller: NvSurfaceController
     @State private var snapRev: UInt = 0
-    @State private var interaction = NvSliderInteractionBox()
+    @State var interaction = NvSliderInteractionBox()
 
     @MainActor
     internal func dispatchSliderEvent(_ event: NvSliderTables.Slider.Event, rawValue: Float) {
@@ -124,8 +126,9 @@ internal struct NvSwiftUISliderView: View {
 
     @MainActor
     internal func dispatchStretch(_ stretchPx: Float) {
-        guard !descriptor.isDisabled, descriptor.hasValidSpan else { return }
         let canonical: Float = (!stretchPx.isFinite || stretchPx == 0) ? 0 : stretchPx
+        let isSettle = canonical == 0
+        guard (!descriptor.isDisabled && descriptor.hasValidSpan) || isSettle else { return }
         if abs(canonical - interaction.lastStretch) <= 1e-4 && !(canonical == 0 && interaction.lastStretch != 0) {
             return
         }
@@ -192,7 +195,7 @@ internal struct NvSwiftUISliderView: View {
             let hi = range.upperBound
             let neutral: Double? = model.neutralValue.flatMap { $0.isFinite ? min(max(Double($0), lo), hi) : nil }
             if model.tickCount >= 2 {
-                let count = Int(model.tickCount)
+                let count = min(Int(model.tickCount), NvSliderPolicy.sliderMaxRenderedTicks)
                 let tickValues = (0..<count).map { idx in lo + (hi - lo) * (Double(idx) / Double(count - 1)) }
                 Slider(
                     value: makeValueBinding(),
@@ -252,6 +255,7 @@ internal struct NvSwiftUISliderView: View {
             .tint(resolvedTint)
             .disabled(effectivelyDisabled)
             .onChange(of: descriptor.model.quantizedValue) { _ in clearStaleInteraction() }
+            .onDisappear { dispatchStretch(0) }
             .nvOverlayChrome(
                 background: descriptor.background,
                 borderColor: descriptor.borderColor,
@@ -429,18 +433,10 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         ) else { return }
         let effectiveDisabled = decoded.disabled || paintContext.tables.isSubtreeDisabled(paintContext.nodeIndex)
         let model = NvSliderModel(
-            value: decoded.value,
-            min: decoded.min,
-            max: decoded.max,
-            step: decoded.step,
-            disabled: effectiveDisabled,
-            vertical: decoded.vertical,
-            label: decoded.label,
-            tint: decoded.tint,
-            style: decoded.style,
-            neutralValue: decoded.neutralValue,
-            tickCount: decoded.tickCount,
-            snapToTicks: decoded.snapToTicks
+            value: decoded.value, min: decoded.min, max: decoded.max, step: decoded.step,
+            disabled: effectiveDisabled, vertical: decoded.vertical, label: decoded.label, tint: decoded.tint,
+            style: decoded.style, neutralValue: decoded.neutralValue,
+            tickCount: decoded.tickCount, snapToTicks: decoded.snapToTicks
         )
         let rect = paintContext.rect
         let inner = paintContext.tables.contentRect(paintContext.nodeIndex, borderBox: rect)
@@ -458,7 +454,13 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         if let bg = NvSceneRenderer.color(bgColor) {
             ctx.fill(shape, with: .color(bg))
         }
-        Self.draw(model, in: inner, hasExplicitBackground: bgColor != nil, into: &ctx)
+        Self.draw(
+            model,
+            in: inner,
+            hasExplicitBackground: bgColor != nil,
+            isRtl: paintContext.tables.effectiveIsRtl(paintContext.nodeIndex),
+            into: &ctx
+        )
         if borderWidth > 0, let stroke = NvSceneRenderer.color(borderColor) {
             let inset = borderWidth * 0.5
             let sr = rect.width > borderWidth && rect.height > borderWidth ? rect.insetBy(dx: inset, dy: inset) : rect
@@ -498,6 +500,7 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         _ model: NvSliderModel,
         in rect: CGRect,
         hasExplicitBackground: Bool = false,
+        isRtl: Bool = false,
         into context: inout GraphicsContext
     ) {
         let w = rect.width
@@ -511,6 +514,7 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         let track = NvSceneRenderer.color(NvColor(NvSliderModel.defaultTrackColor)) ?? .gray
         let thumbFill = NvSceneRenderer.color(NvColor(NvSliderModel.defaultThumbColor)) ?? .white
         let thumbStroke = NvSceneRenderer.color(NvColor(model.effectiveThumbBorderColor())) ?? .gray
+        let tickCount = model.tickCount >= 2 ? min(Int(model.tickCount), NvSliderPolicy.sliderMaxRenderedTicks) : 0
 
         if model.isFluid {
             let thick = max(min(CGFloat(NvSliderModel.fluidRestThicknessPx), min(w, h)), 1.0)
@@ -519,26 +523,27 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
                 ? CGRect(x: rect.midX - radius, y: rect.minY, width: thick, height: h)
                 : CGRect(x: rect.minX, y: rect.midY - radius, width: w, height: thick)
             let capsule = Path(roundedRect: trackRect, cornerRadius: radius)
-            if !hasExplicitBackground {
-                context.fill(capsule, with: .color(track))
-            }
+            if !hasExplicitBackground { context.fill(capsule, with: .color(track)) }
             var clipped = context
             clipped.clip(to: capsule)
             if endF > startF {
-                let fillRect = model.vertical
+                let fillRect: CGRect = model.vertical
                     ? CGRect(x: trackRect.minX, y: trackRect.maxY - h * endF, width: thick, height: h * (endF - startF))
-                    : CGRect(x: trackRect.minX + w * startF, y: trackRect.minY, width: w * (endF - startF), height: thick)
+                    : (isRtl
+                        ? CGRect(x: trackRect.maxX - w * endF, y: trackRect.minY, width: w * (endF - startF), height: thick)
+                        : CGRect(x: trackRect.minX + w * startF, y: trackRect.minY, width: w * (endF - startF), height: thick))
                 clipped.fill(Path(fillRect), with: .color(accent))
             }
-            if model.tickCount >= 2 {
+            if tickCount >= 2 {
                 let dotD = min(CGFloat(NvSliderModel.tickDiameterPx), thick * 0.55)
                 let dotR = dotD * 0.5
                 let inset = min(radius, (model.vertical ? h : w) * 0.25)
                 let usable = max(0, (model.vertical ? h : w) - inset * 2)
-                for i in 0..<Int(model.tickCount) {
-                    let tf = CGFloat(i) / CGFloat(model.tickCount - 1)
+                for i in 0..<tickCount {
+                    let tf = CGFloat(i) / CGFloat(tickCount - 1)
                     let inFill = tf >= startF && tf <= endF && endF > startF
-                    let cx = model.vertical ? trackRect.midX : (trackRect.minX + inset + usable * tf)
+                    let effTf = (!model.vertical && isRtl) ? (1.0 - tf) : tf
+                    let cx = model.vertical ? trackRect.midX : (trackRect.minX + inset + usable * effTf)
                     let cy = model.vertical ? (trackRect.maxY - inset - usable * tf) : trackRect.midY
                     let color = inFill ? Color.white.opacity(0.65) : Color.black.opacity(0.35)
                     clipped.fill(Path(ellipseIn: CGRect(x: cx - dotR, y: cy - dotR, width: dotD, height: dotD)), with: .color(color))
@@ -560,48 +565,50 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
             let travel = max(h - thumbD, 0.0)
             let cy = rect.minY + thumbR + travel * (1.0 - frac)
             let yTop = endF > startF ? (rect.minY + thumbR + travel * (1.0 - endF)) : cy
-            let yBot = endF > startF ? (rect.minY + thumbR + travel * (1.0 - startF)) : cy
+            let yBot = endF > startF ? (model.neutralValue == nil ? rect.maxY : (rect.minY + thumbR + travel * (1.0 - startF))) : cy
             if !hasExplicitBackground {
                 let topH = min(max(yTop - rect.minY, 0.0), h)
-                if topH > 0 {
-                    context.fill(Path(roundedRect: CGRect(x: railX, y: rect.minY, width: railThick, height: topH), cornerRadius: railR), with: .color(track))
-                }
+                if topH > 0 { context.fill(Path(roundedRect: CGRect(x: railX, y: rect.minY, width: railThick, height: topH), cornerRadius: railR), with: .color(track)) }
                 let botH = min(max(rect.maxY - yBot, 0.0), h)
-                if botH > 0 {
-                    context.fill(Path(roundedRect: CGRect(x: railX, y: yBot, width: railThick, height: botH), cornerRadius: railR), with: .color(track))
-                }
+                if botH > 0 { context.fill(Path(roundedRect: CGRect(x: railX, y: yBot, width: railThick, height: botH), cornerRadius: railR), with: .color(track)) }
             }
-            if endF > startF {
-                let fillH = max(0, yBot - yTop)
-                if fillH > 0 {
-                    context.fill(Path(roundedRect: CGRect(x: railX, y: yTop, width: railThick, height: fillH), cornerRadius: railR), with: .color(accent))
-                }
+            if endF > startF, yBot > yTop {
+                context.fill(Path(roundedRect: CGRect(x: railX, y: yTop, width: railThick, height: yBot - yTop), cornerRadius: railR), with: .color(accent))
             }
             thumbCenter = CGPoint(x: cx, y: cy)
         } else {
             let cy = rect.midY
             let railY = cy - railThick * 0.5
             let travel = max(w - thumbD, 0.0)
-            let cx = rect.minX + thumbR + travel * frac
-            let x0 = endF > startF ? (model.neutralValue == nil ? rect.minX : (rect.minX + thumbR + travel * startF)) : cx
-            let x1 = endF > startF ? (rect.minX + thumbR + travel * endF) : cx
+            let effFrac = isRtl ? (1.0 - frac) : frac
+            let cx = rect.minX + thumbR + travel * effFrac
+            let (x0, x1): (CGFloat, CGFloat) = endF > startF
+                ? (model.neutralValue == nil
+                    ? (isRtl ? (cx, rect.maxX) : (rect.minX, cx))
+                    : (rect.minX + thumbR + travel * (isRtl ? (1.0 - endF) : startF),
+                       rect.minX + thumbR + travel * (isRtl ? (1.0 - startF) : endF)))
+                : (cx, cx)
             if !hasExplicitBackground {
                 let leftW = min(max(x0 - rect.minX, 0.0), w)
-                if leftW > 0 {
-                    context.fill(Path(roundedRect: CGRect(x: rect.minX, y: railY, width: leftW, height: railThick), cornerRadius: railR), with: .color(track))
-                }
+                if leftW > 0 { context.fill(Path(roundedRect: CGRect(x: rect.minX, y: railY, width: leftW, height: railThick), cornerRadius: railR), with: .color(track)) }
                 let rightW = min(max(rect.maxX - x1, 0.0), w)
-                if rightW > 0 {
-                    context.fill(Path(roundedRect: CGRect(x: x1, y: railY, width: rightW, height: railThick), cornerRadius: railR), with: .color(track))
-                }
+                if rightW > 0 { context.fill(Path(roundedRect: CGRect(x: x1, y: railY, width: rightW, height: railThick), cornerRadius: railR), with: .color(track)) }
             }
-            if endF > startF {
-                let fillW = max(0, x1 - x0)
-                if fillW > 0 {
-                    context.fill(Path(roundedRect: CGRect(x: x0, y: railY, width: fillW, height: railThick), cornerRadius: railR), with: .color(accent))
-                }
+            if endF > startF, x1 > x0 {
+                context.fill(Path(roundedRect: CGRect(x: x0, y: railY, width: x1 - x0, height: railThick), cornerRadius: railR), with: .color(accent))
             }
             thumbCenter = CGPoint(x: cx, y: cy)
+        }
+        if tickCount >= 2 {
+            let dotD = min(CGFloat(NvSliderModel.tickDiameterPx), max(railThick, 2.0))
+            let dotR = dotD * 0.5
+            let travel = max((model.vertical ? h : w) - thumbD, 0.0)
+            for i in 0..<tickCount {
+                let tf = CGFloat(i) / CGFloat(tickCount - 1)
+                let cx = model.vertical ? rect.midX : (rect.minX + thumbR + travel * (isRtl ? (1.0 - tf) : tf))
+                let cy = model.vertical ? (rect.minY + thumbR + travel * (1.0 - tf)) : rect.midY
+                context.fill(Path(ellipseIn: CGRect(x: cx - dotR, y: cy - dotR, width: dotD, height: dotD)), with: .color(thumbStroke))
+            }
         }
 
         let thumbRect = CGRect(x: thumbCenter.x - thumbR, y: thumbCenter.y - thumbR, width: thumbR * 2, height: thumbR * 2)

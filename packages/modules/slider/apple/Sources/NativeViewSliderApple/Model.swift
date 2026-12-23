@@ -114,8 +114,10 @@ public struct NvSliderModel: Hashable, Sendable {
         let step64 = Double(step)
         let span64 = hi64 - lo64
         guard span64.isFinite, step64 >= span64 * 1e-7 else { return clamped == 0 ? 0 : clamped }
-        let steps = ((Double(clamped) - lo64) / step64).rounded()
-        let snapped = Float(Swift.min(Swift.max(lo64 + steps * step64, lo64), hi64))
+        let clamped64 = Double(clamped)
+        let steps = ((clamped64 - lo64) / step64).rounded()
+        let grid = Swift.min(Swift.max(lo64 + steps * step64, lo64), hi64)
+        let snapped: Float = (grid < hi64 && (hi64 - clamped64) < abs(clamped64 - grid)) ? hi : Float(grid)
         return snapped == 0 ? 0 : snapped
     }
 
@@ -179,6 +181,7 @@ public struct NvSliderModel: Hashable, Sendable {
     public static var fluidStretchLimitPx: Double { Double(NvSliderPolicy.sliderFluidStretchLimitPx) }
     public static var fluidIconNudgePx: Double { Double(NvSliderPolicy.sliderFluidIconNudgePx) }
     public static var tickDiameterPx: Double { Double(NvSliderPolicy.sliderTickDiameterPx) }
+    public static var maxRenderedTicks: Int { NvSliderPolicy.sliderMaxRenderedTicks }
     public static var defaultFillColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSliderPolicy.sliderFillRgba)) }
     public static var defaultTrackColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSliderPolicy.sliderTrackRgba)) }
     public static var defaultThumbColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSliderPolicy.sliderThumbRgba)) }

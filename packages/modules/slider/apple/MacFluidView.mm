@@ -71,13 +71,39 @@ constexpr float kAnimSpeed = 16.0f;
 - (void)detach {
   [self _stopTimer];
   _dragging = NO;
+  _activeT = 0.0f;
+  _targetActiveT = 0.0f;
+  _stretchPx = 0.0f;
+  _targetStretchPx = 0.0f;
+  [self _emitStretchIfChanged:0.0f];
   _nvDelegate = nil;
   _nvFocusHost = nil;
 }
 
+- (void)_cancelDragAndResetStretch {
+  const BOOL active = _dragging || _targetActiveT != 0.0f || _targetStretchPx != 0.0f || _stretchPx != 0.0f;
+  _dragging = NO;
+  _targetActiveT = 0.0f;
+  _targetStretchPx = 0.0f;
+  [self _emitStretchIfChanged:0.0f];
+  if (active) {
+    if (self.window != nil) {
+      [self _startTimerIfNeeded];
+    } else {
+      _activeT = 0.0f;
+      _stretchPx = 0.0f;
+      [self _stopTimer];
+    }
+    [self setNeedsDisplay:YES];
+  }
+}
+
 - (void)viewDidMoveToWindow {
   [super viewDidMoveToWindow];
-  if (self.window == nil) [self _stopTimer];
+  if (self.window == nil) {
+    [self _cancelDragAndResetStretch];
+    [self _stopTimer];
+  }
 }
 
 - (float)currentStretchPx {
@@ -106,18 +132,18 @@ constexpr float kAnimSpeed = 16.0f;
 }
 
 - (BOOL)resignFirstResponder {
-  return nv::apple::notify_responder_focus([super resignFirstResponder], self.nvFocusHost, self.nvNodeId, NO);
+  const BOOL resigned = [super resignFirstResponder];
+  if (resigned) {
+    [self _cancelDragAndResetStretch];
+  }
+  return nv::apple::notify_responder_focus(resigned, self.nvFocusHost, self.nvNodeId, NO);
 }
 
 - (void)setEnabled:(BOOL)enabled {
   if (_enabled == enabled) return;
   _enabled = enabled;
   if (!enabled) {
-    _dragging = NO;
-    _targetActiveT = 0.0f;
-    _targetStretchPx = 0.0f;
-    [self _emitStretchIfChanged:0.0f];
-    [self _startTimerIfNeeded];
+    [self _cancelDragAndResetStretch];
   }
   [self setNeedsDisplay:YES];
 }
@@ -400,14 +426,15 @@ constexpr float kAnimSpeed = 16.0f;
   }
 
   if (_tickCount >= 2) {
+    const uint16_t visualTicks = std::min<uint16_t>(_tickCount, static_cast<uint16_t>(NV_SLIDER_MAX_RENDERED_TICKS));
     const CGFloat dotD = std::min<CGFloat>(static_cast<CGFloat>(nv::slider::policy_tick_diameter_px()), thick * 0.55);
     const CGFloat dotR = dotD * 0.5;
     const CGFloat inset = std::min<CGFloat>(radius, (_vertical ? NSHeight(trackRect) : NSWidth(trackRect)) * 0.25);
     const CGFloat usable = std::max<CGFloat>(0.0, (_vertical ? NSHeight(trackRect) : NSWidth(trackRect)) - inset * 2.0);
     NSColor *tickOnFill = [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.65];
     NSColor *tickOnTrack = [NSColor colorWithSRGBRed:0.25 green:0.30 blue:0.38 alpha:0.45];
-    for (uint16_t i = 0; i < _tickCount; ++i) {
-      const float tf = nv::slider::slider_tick_fraction(i, _tickCount);
+    for (uint16_t i = 0; i < visualTicks; ++i) {
+      const float tf = nv::slider::slider_tick_fraction(i, visualTicks);
       const bool inFill = tf >= spanStart && tf <= spanEnd && spanEnd > spanStart;
       CGFloat cx = NSMidX(trackRect);
       CGFloat cy = NSMidY(trackRect);

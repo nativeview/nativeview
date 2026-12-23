@@ -562,6 +562,8 @@ struct FluidApp {
   bool dirty = true;
   bool initialized = false;
   bool swap_to_default = false;
+  bool disable_fluid = false;
+  uint32_t default_ticks = 5u;
   float fluid_val = 50.0f;
   std::vector<uint8_t> frame;
 
@@ -618,6 +620,16 @@ struct FluidApp {
       b.set_string(kSliderSlot, kFluid, NV_TABLE_SLIDER_LABEL.word, "Balance");
       b.set_children(1u, {kTickedDefault, kFluid});
     } else {
+      std::array<uint32_t, NV_TABLE_SLIDER_WORDS> def_row{};
+      std::copy(std::begin(NV_TABLE_SLIDER_DEFAULTS), std::end(NV_TABLE_SLIDER_DEFAULTS), def_row.begin());
+      def_row[NV_TABLE_SLIDER_EVENTS_WORD] =
+          NV_SLIDER_EVENT_SET_CHANGE | NV_SLIDER_EVENT_SET_COMMIT | NV_SLIDER_EVENT_SET_STRETCH;
+      const uint32_t dm = (1u << NV_TABLE_SLIDER_EVENTS_WORD) |
+                          set_field(def_row, NV_TABLE_SLIDER_VALUE, f32_bits(25.0f)) |
+                          set_field(def_row, NV_TABLE_SLIDER_TICK_COUNT, app->default_ticks) |
+                          set_field(def_row, NV_TABLE_SLIDER_SNAP_TO_TICKS, 1u);
+      b.patch(kSliderSlot, kTickedDefault, dm, def_row);
+
       std::array<uint32_t, NV_TABLE_SLIDER_WORDS> fl_row{};
       std::copy(std::begin(NV_TABLE_SLIDER_DEFAULTS), std::end(NV_TABLE_SLIDER_DEFAULTS), fl_row.begin());
       fl_row[NV_TABLE_SLIDER_EVENTS_WORD] =
@@ -625,6 +637,7 @@ struct FluidApp {
       const uint32_t fm =
           (1u << NV_TABLE_SLIDER_EVENTS_WORD) |
           set_field(fl_row, NV_TABLE_SLIDER_VALUE, f32_bits(app->fluid_val)) |
+          set_field(fl_row, NV_TABLE_SLIDER_DISABLED, app->disable_fluid ? 1u : 0u) |
           set_field(fl_row, NV_TABLE_SLIDER_STYLE, app->swap_to_default ? NV_SLIDER_STYLE_DEFAULT : NV_SLIDER_STYLE_FLUID) |
           set_field(fl_row, NV_TABLE_SLIDER_NEUTRAL_VALUE, f32_bits(50.0f)) |
           set_field(fl_row, NV_TABLE_SLIDER_TICK_COUNT, 5u) |
@@ -718,7 +731,32 @@ void test_fluid_slider_ticks_neutral_stretch_and_style_swap() {
   EXPECT([fluid accessibilityPerformDecrement]);
   EXPECT(FluidApp::events.size() == 2u && std::abs(FluidApp::events[0].value - 75.0f) < 1e-4f);
 
+  // 2b. Disabling mid-drag emits Stretch(0.0f) settle instead of dropping it, and tick_count=65535 caps to 128.
+  fluid.frame = NSMakeRect(20.0, 20.0, 160.0, 28.0);
+  FluidApp::events.clear();
+  [fluid mouseDown:make_mouse(NSEventTypeLeftMouseDown, NSMakePoint(fw * 0.5, fh * 0.5))];
+  [fluid mouseDragged:make_mouse(NSEventTypeLeftMouseDragged, NSMakePoint(fw + 20.0, fh * 0.5))];
+  EXPECT(fluid.currentStretchPx > 0.0f);
+  FluidApp::current->disable_fluid = true;
+  FluidApp::current->default_ticks = 65535u;
+  FluidApp::current->dirty = true;
+  [v.nvHost dispatchCustomEvent:@"disable_mid_drag" onNodeId:1u];
+  __block bool mainQDrained = false;
+  dispatch_async(dispatch_get_main_queue(), ^{ mainQDrained = true; });
+  for (int i = 0; i < 20 && !mainQDrained; ++i) {
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
+  }
+  bool sawDisableZeroStretch = false;
+  for (const auto &e : FluidApp::events) {
+    if (e.node_id == FluidApp::kFluid && e.event_id == NV_SLIDER_EVENT_STRETCH && std::abs(e.value) < 1e-5f) {
+      sawDisableZeroStretch = true;
+    }
+  }
+  EXPECT(sawDisableZeroStretch);
+  EXPECT(ticked.numberOfTickMarks == static_cast<NSInteger>(NV_SLIDER_MAX_RENDERED_TICKS));
+
   // 3. Dynamic style swap Fluid -> Default swaps NvMacFluidSliderView to NSSlider cleanly.
+  FluidApp::current->disable_fluid = false;
   FluidApp::current->swap_to_default = true;
   FluidApp::current->dirty = true;
   [v.nvHost dispatchCustomEvent:@"swap" onNodeId:1u];

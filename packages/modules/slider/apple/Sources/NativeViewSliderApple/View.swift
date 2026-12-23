@@ -5,8 +5,10 @@ import SwiftUI
 import UIKit
 #endif
 
-internal final class NvSliderDisplayInteraction: @unchecked Sendable {
+@MainActor
+internal final class NvSliderDisplayInteraction {
     var lastInteractedValue: Float?
+    nonisolated init() {}
 }
 
 /// Concrete standalone SwiftUI slider view for app hosts and previews.
@@ -64,7 +66,7 @@ public struct NvSliderDisplayView: View {
         if #available(iOS 26.0, macOS 26.0, watchOS 26.0, visionOS 26.0, *) {
             let neutral: Double? = model.neutralValue.flatMap { $0.isFinite ? Double(min(max($0, Float(lo)), Float(hi))) : nil }
             if model.tickCount >= 2 {
-                let count = Int(model.tickCount)
+                let count = min(Int(model.tickCount), NvSliderPolicy.sliderMaxRenderedTicks)
                 let tickValues = (0..<count).map { idx in lo + (hi - lo) * (Double(idx) / Double(count - 1)) }
                 Slider(
                     value: makeValueBinding(),
