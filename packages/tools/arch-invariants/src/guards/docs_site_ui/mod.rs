@@ -1,13 +1,18 @@
 //! [INV:docs-site-visual-guidelines]: enforces `docs/design/guidelines.md` across
 //! `examples/nativeview-docs-site`:
 //! 1. Zero `PillBadge` symbol anywhere in `examples/nativeview-docs-site/src/`.
-//! 2. Zero `.font_weight(N)` with `N > 600` in `landing/` or `benchmarks/explorer.rs` (AST-checked).
-//! 3. Zero `.radius(R)` with `R > 8.0` in `landing/` or `benchmarks/explorer.rs` unless the
-//!    enclosing style chain defines a genuine circle (`width_px(d)` + `height_px(d)` + `radius(d/2)`).
+//! 2. Zero `.font_weight(N)` with `N > 600` (including conditional `if`/`match` branches and
+//!    `tw!(...)` heavy weight classes) in `landing/` or `benchmarks/explorer.rs` (AST-checked).
+//! 3. Zero `.radius(R)` with `R > 8.0` (including conditional branches and `tw!(...)` oversized
+//!    radius classes) in `landing/` or `benchmarks/explorer.rs` unless the enclosing style chain
+//!    defines a genuine circle (`width_px(d)` + `height_px(d)` + `radius(d/2)`).
 //! 4. Zero promotional hype adjectives, internal engine terms/types (`nativeview-mdx` canonical
 //!    tables), `layer N`, or docs-site marketing jargon in user-facing string literals (including
 //!    `concat!`) across `landing/`, `site.rs`, `playgrounds/mod.rs`, `playgrounds/modules/mod.rs`,
 //!    and `benchmarks/explorer.rs`.
+
+#[cfg(test)]
+mod tests;
 
 use std::sync::LazyLock;
 
@@ -17,6 +22,8 @@ use nativeview_mdx::validate::{
 };
 use proc_macro2::{TokenStream, TokenTree};
 use regex::Regex;
+use syn::parse::Parser;
+use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 
 use crate::source::lexer::{Strip, strip_path};
@@ -136,16 +143,6 @@ fn unwrap_expr(mut expr: &syn::Expr) -> &syn::Expr {
     }
 }
 
-fn parse_u32_lit(expr: &syn::Expr) -> Option<u32> {
-    match unwrap_expr(expr) {
-        syn::Expr::Lit(syn::ExprLit {
-            lit: syn::Lit::Int(i),
-            ..
-        }) => i.base10_parse::<u32>().ok(),
-        _ => None,
-    }
-}
-
 fn parse_f64_lit(expr: &syn::Expr) -> Option<f64> {
     match unwrap_expr(expr) {
         syn::Expr::Lit(syn::ExprLit {
@@ -158,6 +155,134 @@ fn parse_f64_lit(expr: &syn::Expr) -> Option<f64> {
         }) => i.base10_parse::<u64>().ok().map(|v| v as f64),
         _ => None,
     }
+}
+
+fn collect_u32_lits(expr: &syn::Expr, out: &mut Vec<(u32, usize)>) {
+    match unwrap_expr(expr) {
+        syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Int(i),
+            ..
+        }) => {
+            if let Ok(v) = i.base10_parse::<u32>() {
+                out.push((v, i.span().start().line));
+            }
+        }
+        syn::Expr::Block(b) => {
+            if let Some(syn::Stmt::Expr(e, None)) = b.block.stmts.last() {
+                collect_u32_lits(e, out);
+            }
+        }
+        syn::Expr::If(i) => {
+            if let Some(syn::Stmt::Expr(e, None)) = i.then_branch.stmts.last() {
+                collect_u32_lits(e, out);
+            }
+            if let Some((_, else_expr)) = &i.else_branch {
+                collect_u32_lits(else_expr, out);
+            }
+        }
+        syn::Expr::Match(m) => {
+            for arm in &m.arms {
+                collect_u32_lits(&arm.body, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_f64_lits(expr: &syn::Expr, out: &mut Vec<(f64, usize)>) {
+    match unwrap_expr(expr) {
+        syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Float(f),
+            ..
+        }) => {
+            if let Ok(v) = f.base10_parse::<f64>() {
+                out.push((v, f.span().start().line));
+            }
+        }
+        syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Int(i),
+            ..
+        }) => {
+            if let Ok(v) = i.base10_parse::<u64>() {
+                out.push((v as f64, i.span().start().line));
+            }
+        }
+        syn::Expr::Block(b) => {
+            if let Some(syn::Stmt::Expr(e, None)) = b.block.stmts.last() {
+                collect_f64_lits(e, out);
+            }
+        }
+        syn::Expr::If(i) => {
+            if let Some(syn::Stmt::Expr(e, None)) = i.then_branch.stmts.last() {
+                collect_f64_lits(e, out);
+            }
+            if let Some((_, else_expr)) = &i.else_branch {
+                collect_f64_lits(else_expr, out);
+            }
+        }
+        syn::Expr::Match(m) => {
+            for arm in &m.arms {
+                collect_f64_lits(&arm.body, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_string_literals(tokens: TokenStream, out: &mut Vec<(String, usize)>) {
+    for tt in tokens {
+        match tt {
+            TokenTree::Group(g) => collect_string_literals(g.stream(), out),
+            TokenTree::Literal(lit) => {
+                if let Ok(lit_str) = syn::parse2::<syn::LitStr>(TokenTree::Literal(lit).into()) {
+                    out.push((lit_str.value(), lit_str.span().start().line));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn is_fixed_tw_size(sz: &str) -> bool {
+    !sz.is_empty() && !matches!(sz, "auto" | "full" | "screen" | "min" | "max" | "fit")
+}
+
+fn has_tw_square_circle(tokens: &[&str]) -> bool {
+    let mut w: Option<&str> = None;
+    let mut h: Option<&str> = None;
+    for &tok in tokens {
+        if tok.contains(':') {
+            continue;
+        }
+        if let Some(sz) = tok.strip_prefix("size-")
+            && is_fixed_tw_size(sz)
+        {
+            w = Some(sz);
+            h = Some(sz);
+        } else if let Some(sz) = tok.strip_prefix("w-") {
+            w = is_fixed_tw_size(sz).then_some(sz);
+        } else if let Some(sz) = tok.strip_prefix("h-") {
+            h = is_fixed_tw_size(sz).then_some(sz);
+        }
+    }
+    matches!((w, h), (Some(a), Some(b)) if a == b)
+}
+
+fn tw_oversized_radius_suffix(util: &str) -> Option<&str> {
+    let rest = util.strip_prefix("rounded-")?;
+    let suffix = match rest.split_once('-') {
+        Some((dir, sz))
+            if matches!(
+                dir,
+                "t" | "r" | "b" | "l" | "s" | "e" | "tl" | "tr" | "br" | "bl" | "ss" | "se" | "ee" | "es"
+            ) =>
+        {
+            sz
+        }
+        None => rest,
+        _ => return None,
+    };
+    matches!(suffix, "xl" | "2xl" | "3xl" | "full").then_some(suffix)
 }
 
 struct DocsSiteAstVisitor<'a> {
@@ -255,24 +380,49 @@ impl DocsSiteAstVisitor<'_> {
         self.check_text(&lit.value(), lit.span().start().line);
     }
 
-    fn scan_tokens(&mut self, tokens: TokenStream, concat_buf: Option<&mut String>) {
-        let mut concat_buf = concat_buf;
-        for tt in tokens {
-            match tt {
-                TokenTree::Group(g) => {
-                    self.scan_tokens(g.stream(), concat_buf.as_deref_mut());
-                }
-                TokenTree::Literal(lit) => {
-                    if let Ok(lit_str) = syn::parse2::<syn::LitStr>(TokenTree::Literal(lit).into())
-                    {
-                        self.check_lit(&lit_str);
-                        if let Some(buf) = concat_buf.as_deref_mut() {
-                            buf.push_str(&lit_str.value());
-                        }
-                    }
-                }
-                _ => {}
+    fn check_tw_classes(&mut self, classes: &str, line_no: usize) {
+        if line_in_ranges(line_no, self.tests) {
+            return;
+        }
+        let tokens: Vec<&str> = classes.split_whitespace().collect();
+        let is_square_circle = has_tw_square_circle(&tokens);
+        for tok in tokens {
+            let util = tok.rsplit(':').next().unwrap_or(tok);
+            let heavy_weight = matches!(util, "font-bold" | "font-extrabold" | "font-black")
+                || util
+                    .strip_prefix("font-[")
+                    .and_then(|s| s.strip_suffix(']'))
+                    .and_then(|n| n.parse::<u32>().ok())
+                    .is_some_and(|w| w > 600);
+            if heavy_weight {
+                self.out.push(Violation::at(
+                    self.rel,
+                    self.raw,
+                    line_no,
+                    format!(
+                        "tw! class `{tok}` exceeds font_weight 600 ([INV:docs-site-visual-guidelines]); use font-normal, font-medium, or font-semibold"
+                    ),
+                ));
+            } else if let Some(suffix) = tw_oversized_radius_suffix(util)
+                && (suffix != "full" || !is_square_circle)
+            {
+                self.out.push(Violation::at(
+                    self.rel,
+                    self.raw,
+                    line_no,
+                    format!(
+                        "tw! class `{tok}` exceeds 8px radius ([INV:docs-site-visual-guidelines]); use rounded-md / rounded-lg or a square circular primitive"
+                    ),
+                ));
             }
+        }
+    }
+
+    fn scan_tokens_for_copy(&mut self, tokens: TokenStream) {
+        let mut lits = Vec::new();
+        collect_string_literals(tokens, &mut lits);
+        for (val, line_no) in lits {
+            self.check_text(&val, line_no);
         }
     }
 
@@ -288,9 +438,10 @@ impl DocsSiteAstVisitor<'_> {
         };
 
         if self.check_styles {
+            // Walk inner-to-outer so last-writer-wins applies accurately to width_px / height_px.
             let mut width_px: Option<f64> = None;
             let mut height_px: Option<f64> = None;
-            for call in &calls {
+            for call in calls.iter().rev() {
                 let name = call.method.to_string();
                 if name == "width_px" {
                     width_px = call.args.first().and_then(parse_f64_lit);
@@ -303,41 +454,51 @@ impl DocsSiteAstVisitor<'_> {
                 _ => None,
             };
 
+            let mut u32_lits = Vec::new();
+            let mut f64_lits = Vec::new();
             for call in calls.iter().rev() {
-                let line_no = call.method.span().start().line;
-                if line_in_ranges(line_no, self.tests) {
+                let call_line = call.method.span().start().line;
+                if line_in_ranges(call_line, self.tests) {
                     continue;
                 }
                 let name = call.method.to_string();
                 if name == "font_weight"
                     && let Some(arg) = call.args.first()
-                    && let Some(weight) = parse_u32_lit(arg)
-                    && weight > 600
                 {
-                    self.out.push(Violation::at(
-                        self.rel,
-                        self.raw,
-                        line_no,
-                        format!(
-                            "font_weight({weight}) exceeds 600 ([INV:docs-site-visual-guidelines]); use weights 400, 500, or 600"
-                        ),
-                    ));
+                    u32_lits.clear();
+                    collect_u32_lits(arg, &mut u32_lits);
+                    for &(weight, lit_line) in &u32_lits {
+                        if weight > 600 && !line_in_ranges(lit_line, self.tests) {
+                            self.out.push(Violation::at(
+                                self.rel,
+                                self.raw,
+                                lit_line,
+                                format!(
+                                    "font_weight({weight}) exceeds 600 ([INV:docs-site-visual-guidelines]); use weights 400, 500, or 600"
+                                ),
+                            ));
+                        }
+                    }
                 } else if name == "radius"
                     && let Some(arg) = call.args.first()
-                    && let Some(radius) = parse_f64_lit(arg)
-                    && radius > 8.0
                 {
-                    let is_genuine_circle =
-                        circle_diameter.is_some_and(|d| (radius - d / 2.0).abs() < 0.01);
-                    if !is_genuine_circle {
-                        self.out.push(Violation::at(
-                            self.rel,
-                            self.raw,
-                            line_no,
-                            format!(
-                                "radius({radius}) exceeds 8.0 ([INV:docs-site-visual-guidelines]); use card_radius (8px) / control_radius (6px) or a genuine square circle (`width_px(d).height_px(d).radius(d / 2.0)`)"
-                            ),
-                        ));
+                    f64_lits.clear();
+                    collect_f64_lits(arg, &mut f64_lits);
+                    for &(radius, lit_line) in &f64_lits {
+                        if radius > 8.0 && !line_in_ranges(lit_line, self.tests) {
+                            let is_genuine_circle =
+                                circle_diameter.is_some_and(|d| (radius - d / 2.0).abs() < 0.01);
+                            if !is_genuine_circle {
+                                self.out.push(Violation::at(
+                                    self.rel,
+                                    self.raw,
+                                    lit_line,
+                                    format!(
+                                        "radius({radius}) exceeds 8.0 ([INV:docs-site-visual-guidelines]); use card_radius (8px) / control_radius (6px) or a genuine square circle (`width_px(d).height_px(d).radius(d / 2.0)`)"
+                                    ),
+                                ));
+                            }
+                        }
                     }
                 }
             }
@@ -389,7 +550,7 @@ impl<'ast> Visit<'ast> for DocsSiteAstVisitor<'_> {
     }
 
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        if !self.check_copy {
+        if !self.check_copy && !self.check_styles {
             return;
         }
         let macro_name = mac
@@ -405,166 +566,47 @@ impl<'ast> Visit<'ast> for DocsSiteAstVisitor<'_> {
             return;
         }
         if macro_name == "concat" {
-            let mut joined = String::new();
-            let before = self.out.len();
-            self.scan_tokens(mac.tokens.clone(), Some(&mut joined));
-            if self.out.len() == before && !joined.is_empty() {
-                let line_no = mac
-                    .path
-                    .segments
-                    .last()
-                    .map_or(1, |s| s.ident.span().start().line);
-                self.check_text(&joined, line_no);
-            }
-        } else {
-            self.scan_tokens(mac.tokens.clone(), None);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::scan_file;
-
-    fn scan(rel: &str, src: &str) -> Vec<String> {
-        let mut out = Vec::new();
-        scan_file(rel, src, &mut out);
-        out.into_iter().map(|v| v.reason).collect()
-    }
-
-    #[test]
-    fn clean_landing_site_and_playgrounds_produce_zero_violations() {
-        let landing = r#"
-            /// Comments mentioning PillBadge, NvCrdtDelta, or seamless are ignored.
-            fn hero() {
-                let s = style.font_weight(600).radius(8.0);
-                let c = style.font_weight(500).radius(6.0);
-                let puck = style.width_px(24.0).height_px(24.0).radius(12.0).bg(accent);
-                let route = "/docs/guides/canvas-draw1";
-                let label = "Run standalone example applications or try components inline.";
-            }
-
-            #[cfg(test)]
-            mod tests {
-                fn allowed_in_tests() {
-                    let _ = PillBadge::new("flagship NvCrdtDelta");
-                    let _ = style.font_weight(800).radius(14.0);
+            if self.check_copy {
+                let mut parts = Vec::new();
+                collect_string_literals(mac.tokens.clone(), &mut parts);
+                let joined: String = parts.iter().map(|(s, _)| s.as_str()).collect();
+                if !joined.is_empty() {
+                    let line_no = mac
+                        .path
+                        .segments
+                        .last()
+                        .map_or(1, |s| s.ident.span().start().line);
+                    self.check_text(&joined, line_no);
                 }
             }
-        "#;
-        let v = scan("examples/nativeview-docs-site/src/landing/examples.rs", landing);
-        assert!(v.is_empty(), "{v:?}");
-
-        let site = r#"
-            const TITLE: &str = "Examples — Native View Engine";
-            const DESC: &str = "Run standalone example applications or try components inline.";
-        "#;
-        assert!(scan("examples/nativeview-docs-site/src/site.rs", site).is_empty());
-
-        let pg = r#"
-            const META: (&str, &str) = ("Offline sync", "Edit two peers while offline and merge concurrent changes.");
-        "#;
-        assert!(scan("examples/nativeview-docs-site/src/playgrounds/mod.rs", pg).is_empty());
-        assert!(
-            scan("examples/nativeview-docs-site/src/playgrounds/modules/mod.rs", pg).is_empty()
-        );
-    }
-
-    #[test]
-    fn catches_pill_badge_anywhere_in_docs_site_src() {
-        let src = r#"
-            fn bar() {
-                let _ = PillBadge::new("WASM");
-            }
-        "#;
-        let v = scan("examples/nativeview-docs-site/src/other.rs", src);
-        assert_eq!(v.len(), 1, "{v:?}");
-        assert!(v[0].contains("PillBadge"), "{v:?}");
-    }
-
-    #[test]
-    fn catches_heavy_font_weights_and_oversized_radii_via_ast_including_loopholes() {
-        let src = r#"
-            fn card() {
-                let a = style.font_weight (650).radius(10.);
-                let b = style.font_weight(700u16).radius(
-                    14.0_f32
-                );
-                let c = style.font_weight(800).width_px(32.0).height_px(18.0).radius(999.0); // circular primitive
-                let d = style.at(mq, RowPatch::new().radius(12.0));
-            }
-        "#;
-        let v = scan("examples/nativeview-docs-site/src/landing/strip.rs", src);
-        assert_eq!(v.len(), 7, "{v:?}");
-        assert!(v.iter().any(|r| r.contains("font_weight(650)")), "{v:?}");
-        assert!(v.iter().any(|r| r.contains("font_weight(700)")), "{v:?}");
-        assert!(v.iter().any(|r| r.contains("font_weight(800)")), "{v:?}");
-        assert!(v.iter().any(|r| r.contains("radius(10)")), "{v:?}");
-        assert!(v.iter().any(|r| r.contains("radius(14)")), "{v:?}");
-        assert!(v.iter().any(|r| r.contains("radius(999)")), "{v:?}");
-        assert!(v.iter().any(|r| r.contains("radius(12)")), "{v:?}");
-
-        let explorer = r#"
-            fn bench() {
-                let _ = style.font_weight(700).radius(14.0);
-            }
-        "#;
-        let ve = scan(
-            "examples/nativeview-docs-site/src/benchmarks/explorer.rs",
-            explorer,
-        );
-        assert_eq!(ve.len(), 2, "{ve:?}");
-    }
-
-    #[test]
-    fn catches_hype_adjectives_internal_terms_concat_and_multiple_violations_per_literal() {
-        let src = r#"
-            fn copy() {
-                let _ = "Flagship engine with seamless, ultra-fast, blazingly robust rendering";
-                let _ = "Aether Workspace with NV_DRAW1 and NvCrdtDelta";
-                let _ = "100k Fenwick VirtualList and Portal Bar";
-                let _ = "Zero-copy binary FFI and ABI over NvSceneView NodeStore layer 2";
-                let _ = concat!("Seamlessly ", "built");
-                let _ = concat!("Command", "Buffer");
-                let _ = format!("{} Tracked Packages · L0–L4 · Live Embedded Playgrounds", 10);
-            }
-        "#;
-        let v = scan("examples/nativeview-docs-site/src/landing/examples.rs", src);
-        for needle in [
-            "flagship",
-            "seamless",
-            "ultra-fast",
-            "blazingly",
-            "robust",
-            "Aether Workspace",
-            "NV_DRAW1",
-            "NvCrdtDelta",
-            "Fenwick",
-            "Portal Bar",
-            "zero-copy",
-            "ffi",
-            "abi",
-            "sceneview",
-            "nodestore",
-            "layer N",
-            "seamlessly",
-            "commandbuffer",
-            "Tracked Packages",
-            "L0–L4",
-            "Live Embedded Playgrounds",
-        ] {
-            assert!(
-                v.iter().any(|r| r.contains(needle)),
-                "expected violation mentioning `{needle}`, got:\n{v:#?}"
-            );
+            return;
         }
-    }
-
-    #[test]
-    fn reports_parse_error_instead_of_silently_passing_invalid_rust() {
-        let broken = "fn nope( { let _ = \"flagship\";";
-        let v = scan("examples/nativeview-docs-site/src/landing/hero.rs", broken);
-        assert_eq!(v.len(), 1, "{v:?}");
-        assert!(v[0].contains("failed to parse Rust file"), "{v:?}");
+        if macro_name == "tw" {
+            if self.check_styles {
+                let mut lits = Vec::new();
+                collect_string_literals(mac.tokens.clone(), &mut lits);
+                for (classes, line_no) in lits {
+                    self.check_tw_classes(&classes, line_no);
+                }
+            }
+            return;
+        }
+        if let Ok(exprs) =
+            Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated.parse2(mac.tokens.clone())
+        {
+            for expr in &exprs {
+                self.visit_expr(expr);
+            }
+            return;
+        }
+        if let Ok(stmts) = syn::Block::parse_within.parse2(mac.tokens.clone()) {
+            for stmt in &stmts {
+                self.visit_stmt(stmt);
+            }
+            return;
+        }
+        if self.check_copy {
+            self.scan_tokens_for_copy(mac.tokens.clone());
+        }
     }
 }

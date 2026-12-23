@@ -7,6 +7,7 @@ mod rule;
 mod shape;
 
 pub use rule::PendingRule;
+pub(crate) use rule::push_coalesced_rule;
 
 use std::borrow::Cow;
 use std::sync::Arc;

@@ -463,3 +463,96 @@ impl StyleSheetCache {
 fn is_wrapped_rule(decls: &str) -> bool {
     decls.starts_with('@')
 }
+
+#[cfg(test)]
+mod style_rule_cascade_tests {
+    use nativeview_abi::ColorRgba;
+    use nativeview_store::{NodeId, NodeStore, RowPatch};
+    use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::rules::{StyleRule, StyleRules};
+    use nativeview_tables::tables::Responsive;
+    use nativeview_tables::StylePatchExt;
+
+    use super::StyleSheetCache;
+    use crate::table_system::WebTableRegistry;
+
+    #[test]
+    fn coalesced_hover_rule_wins_even_when_registered_before_accent_in_stylesheet() {
+        nativeview_tables::tables::register_core_tables();
+        let subtle = ColorRgba::rgba(15, 23, 42, 16);
+        let accent = ColorRgba::rgb(99, 102, 241);
+        let ink = ColorRgba::rgb(17, 24, 39);
+
+        let mut store = NodeStore::new();
+        let (navbar_node, tabs_recipe_node, coalesced_trigger_node) = {
+            let mut tx = store.tx();
+            let a = tx.create();
+            let b = tx.create();
+            let c = tx.create();
+            tx.set_children(NodeId::ROOT, &[a, b, c]);
+
+            // Node A (Navbar): registers hover:bg-subtle FIRST in stylesheet insertion order.
+            let nav_rules = StyleRules::new(vec![StyleRule::state(
+                InteractionState::HOVER,
+                RowPatch::new().bg(subtle),
+            )]);
+            tx.edit::<Responsive>(a).style_rules(Some(&nav_rules));
+
+            // Node B (TabsRecipe): registers hover:bg-accent SECOND in stylesheet insertion order.
+            let recipe_rules = StyleRules::new(vec![StyleRule::state(
+                InteractionState::HOVER,
+                RowPatch::new().bg(accent),
+            )]);
+            tx.edit::<Responsive>(b).style_rules(Some(&recipe_rules));
+
+            // Node C (TabTrigger merging TabsRecipe + hover:bg-subtle overlay): after TypedStyle
+            // coalescing, carries ONE HOVER rule with bg=subtle (plus preserved non-overlapping
+            // properties like color).
+            let mut merged_patch = RowPatch::new().bg(accent).color(ink);
+            merged_patch.merge(&RowPatch::new().bg(subtle));
+            let coalesced_rules =
+                StyleRules::new(vec![StyleRule::state(InteractionState::HOVER, merged_patch)]);
+            tx.edit::<Responsive>(c).style_rules(Some(&coalesced_rules));
+            (a, b, c)
+        };
+
+        let mut cache = StyleSheetCache::new();
+        let systems = WebTableRegistry::default();
+        let _ = cache.resolve_node(&store, navbar_node, &systems);
+        let _ = cache.resolve_node(&store, tabs_recipe_node, &systems);
+        let resolved_c = cache.resolve_node(&store, coalesced_trigger_node, &systems);
+
+        // Node C must emit ONE `:hover` class (never two competing `:hover` classes where
+        // stylesheet insertion order would let `bg-accent` override `bg-subtle`).
+        let hover_classes: Vec<&str> = resolved_c
+            .classes
+            .split_whitespace()
+            .filter(|cls| cls.starts_with("nv-s-"))
+            .collect();
+        assert_eq!(
+            hover_classes.len(),
+            1,
+            "expected exactly one :hover class on coalesced node, got {hover_classes:?} (classes: {})",
+            resolved_c.classes
+        );
+
+        let (css, _) = cache.serialize_css();
+        let cls = hover_classes[0];
+        let rule_start = css.find(cls).expect("coalesced class present in stylesheet");
+        let rule_slice = &css[rule_start..];
+        let rule_end = rule_slice.find('}').expect("closing brace");
+        let decl = &rule_slice[..rule_end];
+        assert!(
+            decl.contains("rgba(15,23,42,") || decl.contains("rgba(15, 23, 42,"),
+            "expected subtle hover bg in `{decl}`"
+        );
+        assert!(
+            !decl.contains("rgb(99,102,241)") && !decl.contains("#6366f1"),
+            "accent hover bg must not leak into `{decl}`"
+        );
+        assert!(
+            decl.contains("color:"),
+            "non-overlapping hover text color must be preserved in `{decl}`"
+        );
+    }
+}

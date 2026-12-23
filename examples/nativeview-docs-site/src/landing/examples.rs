@@ -268,20 +268,23 @@ pub fn ExamplesGalleryPage() -> impl View {
                     .nv_style(move || {
                         let theme = state.theme();
                         let active = is_selected();
-                        Some(
-                            quiet_row(&theme)
-                                .width_pct(100.0)
-                                .justify_content(FlexJustify::FlexStart)
-                                .padding_xy(10.0, 7.0)
-                                .gap(8.0)
-                                .border(0.0, ColorRgba::TRANSPARENT)
-                                .bg(if active {
-                                    active_fill(&theme)
-                                } else {
-                                    ColorRgba::TRANSPARENT
-                                })
-                                .at(MediaQuery::max_width(959), RowPatch::new().width_auto()),
-                        )
+                        let mut style = quiet_row(&theme)
+                            .width_pct(100.0)
+                            .justify_content(FlexJustify::FlexStart)
+                            .padding_xy(10.0, 7.0)
+                            .gap(8.0)
+                            .border(0.0, ColorRgba::TRANSPARENT)
+                            .bg(if active {
+                                active_fill(&theme)
+                            } else {
+                                ColorRgba::TRANSPARENT
+                            })
+                            .at(MediaQuery::max_width(959), RowPatch::new().width_auto());
+                        if active {
+                            let fill = active_fill(&theme);
+                            style = style.on_hover_with(|p| p.bg(fill));
+                        }
+                        Some(style)
                     })
                     .children((
                         Show::new(is_selected, move || {
@@ -508,7 +511,7 @@ pub fn ExamplesGalleryPage() -> impl View {
                                 .id_prefix("examples-pg")
                                 .slots(TabsSlots {
                                     list: tw!("p-0 bg-transparent border-0 rounded-none"),
-                                    trigger: tw!("min-h-0 p-0 border-0 bg-transparent hover:bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0"),
+                                    trigger: tw!("min-h-0 p-0 border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0"),
                                     trigger_label: tw!("w-full flex flex-row items-center text-left"),
                                     panel: tw!("p-0 bg-transparent border-0 rounded-none"),
                                     ..Default::default()

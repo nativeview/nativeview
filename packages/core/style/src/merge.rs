@@ -378,7 +378,11 @@ impl TypedStyle {
                 }
             }
         }
-        merge_arc_rules(&mut dst.style_rules, &other_ex.style_rules);
+        let is_rtl = matches!(
+            eff_dir,
+            Some(nativeview_tables::layout_ext::LayoutDirection::Rtl)
+        );
+        merge_style_rules(&mut dst.style_rules, &other_ex.style_rules, is_rtl);
         if other_ex.rules_hook.0.is_some() {
             dst.rules_hook = other_ex.rules_hook;
         }
@@ -403,7 +407,11 @@ impl TypedStyle {
 }
 
 #[inline]
-fn merge_arc_rules<T: Clone>(dst: &mut Option<Arc<Vec<T>>>, src: &Option<Arc<Vec<T>>>) {
+fn merge_style_rules(
+    dst: &mut Option<Arc<Vec<crate::pending_patch::PendingRule>>>,
+    src: &Option<Arc<Vec<crate::pending_patch::PendingRule>>>,
+    is_rtl: bool,
+) {
     let Some(src_arc) = src else {
         return;
     };
@@ -412,7 +420,10 @@ fn merge_arc_rules<T: Clone>(dst: &mut Option<Arc<Vec<T>>>, src: &Option<Arc<Vec
     }
     match dst {
         Some(dst_arc) => {
-            Arc::make_mut(dst_arc).extend(src_arc.iter().cloned());
+            let rules = Arc::make_mut(dst_arc);
+            for rule in src_arc.iter() {
+                crate::pending_patch::push_coalesced_rule(rules, rule.clone(), is_rtl);
+            }
         }
         None => {
             *dst = Some(Arc::clone(src_arc));
@@ -461,4 +472,92 @@ fn apply_layout_ext_merge(dst: &mut LayoutExt, src: &LayoutExt, mask: u32) {
     if mask & E_GRID_COL_ITEM != 0 { dst.grid_item.column = src.grid_item.column; }
     if mask & E_GRID_ROW_ITEM != 0 { dst.grid_item.row = src.grid_item.row; }
     if mask & E_CONTAINER_TYPE != 0 { dst.container_type = src.container_type; }
+}
+
+#[cfg(test)]
+mod style_rule_coalescing_tests {
+    use nativeview_abi::ColorRgba;
+    use nativeview_store::SemanticColorSlot;
+    use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::rules::RulePredicate;
+    use nativeview_tables::tables::{Typography, Visual};
+    use nativeview_tables::StylePatchExt;
+
+    use crate::TypedStyle;
+
+    #[test]
+    fn merge_coalesces_same_predicate_rules_last_writer_wins_and_preserves_other_props() {
+        let accent = ColorRgba::rgb(99, 102, 241);
+        let subtle = ColorRgba::rgba(15, 23, 42, 16);
+        let ink = ColorRgba::rgb(255, 255, 255);
+        let focus = ColorRgba::rgb(59, 130, 246);
+
+        let base = TypedStyle::new()
+            .on_hover_with(|p| p.bg(accent).color(ink))
+            .on_focus_visible_with(|p| p.ring(2.0, accent).ring_offset(2.0));
+        let overlay = TypedStyle::new()
+            .on_hover_with(|p| p.bg(subtle))
+            .on_focus_visible_with(|p| p.ring_none().outline(2.0, focus).outline_offset(-2.0));
+
+        let merged = base.merged(&overlay);
+        let rules = merged.style_rules();
+        assert_eq!(rules.len(), 2, "expected 1 HOVER + 1 FOCUS_VISIBLE rule, got {rules:?}");
+
+        let hover = rules
+            .iter()
+            .find(|r| r.predicate == RulePredicate::state(InteractionState::HOVER))
+            .expect("coalesced hover rule");
+        assert_eq!(
+            hover.patch.patch.get_prop(Visual::BACKGROUND).map(ColorRgba::from),
+            Some(subtle),
+            "later hover bg must overwrite earlier hover bg"
+        );
+        assert_eq!(
+            hover.patch.patch.get_prop(Typography::COLOR).map(ColorRgba::from),
+            Some(ink),
+            "non-overlapping hover text color from earlier rule must be preserved"
+        );
+
+        let fv = rules
+            .iter()
+            .find(|r| r.predicate == RulePredicate::state(InteractionState::FOCUS_VISIBLE))
+            .expect("coalesced focus-visible rule");
+        assert_eq!(fv.patch.box_borders.expect("ring_none").ring_width, 0.0);
+        assert_eq!(
+            fv.patch.patch.get_prop(Visual::OUTLINE_COLOR).map(ColorRgba::from),
+            Some(focus)
+        );
+    }
+
+    #[test]
+    fn chaining_and_semantic_color_override_coalesce_in_declaration_order() {
+        let subtle = ColorRgba::rgba(15, 23, 42, 16);
+        let pressed = ColorRgba::rgba(15, 23, 42, 28);
+        let ink = ColorRgba::rgb(17, 24, 39);
+
+        // Concrete hover bg overrides an earlier semantic hover:bg-accent while moving the
+        // coalesced rule to the end past an intervening predicate.
+        let s = TypedStyle::new()
+            .on_hover_with(|mut p| {
+                p.patch
+                    .set_semantic_color(Visual::BACKGROUND, SemanticColorSlot::role(1));
+                p.color(ink)
+            })
+            .on_active_with(|p| p.bg(pressed))
+            .on_hover_with(|p| p.bg(subtle));
+
+        let rules = s.style_rules();
+        assert_eq!(rules.len(), 2, "chaining same predicate twice must coalesce");
+        assert_eq!(rules[0].predicate, RulePredicate::state(InteractionState::ACTIVE));
+        assert_eq!(rules[1].predicate, RulePredicate::state(InteractionState::HOVER));
+        assert_eq!(rules[1].patch.patch.get_semantic_color(Visual::BACKGROUND), None);
+        assert_eq!(
+            rules[1].patch.patch.get_prop(Visual::BACKGROUND).map(ColorRgba::from),
+            Some(subtle)
+        );
+        assert_eq!(
+            rules[1].patch.patch.get_prop(Typography::COLOR).map(ColorRgba::from),
+            Some(ink)
+        );
+    }
 }

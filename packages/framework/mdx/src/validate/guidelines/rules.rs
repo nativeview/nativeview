@@ -447,7 +447,10 @@ pub(super) fn check_forbidden_terms(
         );
     }
 
-    for word in FORBIDDEN_PROMO_WORDS {
+    for &word in FORBIDDEN_PROMO_WORDS
+        .iter()
+        .chain(EXTRA_HYPE_ADJECTIVES.iter())
+    {
         if contains_word_phrase(&lower, word) {
             push(
                 out,

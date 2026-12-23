@@ -143,18 +143,27 @@ impl TypedStyle {
         self
     }
 
-    /// Attaches a unified conditional style rule guarded by `predicate`.
+    /// Attaches a unified conditional style rule guarded by `predicate`, coalescing into any
+    /// existing rule with the exact same predicate (last-writer-wins per property).
     pub fn when(
         mut self,
         predicate: RulePredicate,
         patch: impl Into<PendingStylePatch>,
     ) -> Self {
+        let is_rtl = matches!(
+            self.direction_value(),
+            Some(nativeview_tables::layout_ext::LayoutDirection::Rtl)
+        );
         self.enable_rules_hook();
         let rules = self
             .extra_mut()
             .style_rules
             .get_or_insert_with(|| std::sync::Arc::new(Vec::new()));
-        std::sync::Arc::make_mut(rules).push(PendingRule::new(predicate, patch.into()));
+        crate::pending_patch::push_coalesced_rule(
+            std::sync::Arc::make_mut(rules),
+            PendingRule::new(predicate, patch.into()),
+            is_rtl,
+        );
         self
     }
 

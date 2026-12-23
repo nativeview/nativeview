@@ -262,7 +262,7 @@ pub fn LiveDemoView(
             TabsRoot::new()
                 .slots(TabsSlots {
                     list: tw!("w-auto p-0 gap-1 bg-transparent border-0 rounded-none"),
-                    trigger: tw!("min-h-7 px-2.5 py-1 border-0 rounded-none bg-transparent hover:bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0"),
+                    trigger: tw!("min-h-7 px-2.5 py-1 border-0 rounded-none bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0"),
                     trigger_label: tw!("font-medium text-muted-foreground"),
                     ..Default::default()
                 })

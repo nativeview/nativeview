@@ -394,55 +394,61 @@ impl TypedStyle {
     }
 
     pub(crate) fn merge_extension(&mut self, other: &TypedStyle, other_sm: u32) {
-        let self_empty = self.extension.is_empty();
-        let other_empty = other.extension.is_empty();
+        self.extension
+            .merge_from(&other.extension, color_channels_from_style_mask(other_sm));
+    }
+}
+
+impl StyleExtensions {
+    /// Merges `other` onto `self` with `channels` (`STYLE_COLOR_*`) marking core color channels
+    /// overwritten by the incoming style/patch.
+    pub(crate) fn merge_from(&mut self, other: &Self, channels: u8) {
+        let self_empty = self.is_empty();
+        let other_empty = other.is_empty();
         if self_empty && other_empty {
             return;
         }
-        let channels = color_channels_from_style_mask(other_sm);
         if self_empty {
-            self.extension = other.extension.clone();
+            *self = other.clone();
             return;
         }
-        let self_ext = &mut self.extension;
         if other_empty {
             if channels == 0 {
                 return;
             }
-            match self_ext {
-                StyleExtensions::Empty => {}
-                StyleExtensions::One(dst) => {
+            match self {
+                Self::Empty => {}
+                Self::One(dst) => {
                     if !dst.make_mut().merge_from(None, channels) {
-                        *self_ext = StyleExtensions::Empty;
+                        *self = Self::Empty;
                     }
                 }
-                StyleExtensions::Many(arc_v) => {
+                Self::Many(arc_v) => {
                     let v = Arc::make_mut(arc_v);
                     v.retain_mut(|dst| dst.make_mut().merge_from(None, channels));
-                    self_ext.normalize_many();
+                    self.normalize_many();
                 }
             }
             return;
         }
-        let other_ext = &other.extension;
         // Single-slot same-type fast path: zero Vec allocation.
-        if let (StyleExtensions::One(dst), StyleExtensions::One(src)) = (&mut *self_ext, other_ext)
+        if let (Self::One(dst), Self::One(src)) = (&mut *self, other)
             && dst.ext_type_id() == src.ext_type_id()
         {
             if !dst.make_mut().merge_from(Some(src.0.as_ref()), channels) {
-                *self_ext = StyleExtensions::Empty;
+                *self = Self::Empty;
             }
             return;
         }
         // Multi-extension merge: preserve distinct extension types and merge matching TypeIds.
-        let mut merged = match core::mem::take(self_ext) {
-            StyleExtensions::Empty => Vec::new(),
-            StyleExtensions::One(b) => {
-                let mut v = Vec::with_capacity(1 + other_ext.len());
+        let mut merged = match core::mem::take(self) {
+            Self::Empty => Vec::new(),
+            Self::One(b) => {
+                let mut v = Vec::with_capacity(1 + other.len());
                 v.push(b);
                 v
             }
-            StyleExtensions::Many(arc_v) => match Arc::try_unwrap(arc_v) {
+            Self::Many(arc_v) => match Arc::try_unwrap(arc_v) {
                 Ok(v) => v,
                 Err(arc) => (*arc).clone(),
             },
@@ -452,7 +458,7 @@ impl TypedStyle {
         let mut pruned_overflow = Vec::new();
         merged.retain_mut(|dst| {
             let tid = dst.ext_type_id();
-            let other_match = other_ext.find_by_type_id(tid).map(|b| b.0.as_ref());
+            let other_match = other.find_by_type_id(tid).map(|b| b.0.as_ref());
             if other_match.is_none() && channels == 0 {
                 return true;
             }
@@ -467,7 +473,7 @@ impl TypedStyle {
             }
             keep
         });
-        for src in other_ext.as_slice() {
+        for src in other.as_slice() {
             let tid = src.ext_type_id();
             let was_pruned = pruned_inline[..pruned_len].contains(&Some(tid))
                 || pruned_overflow.contains(&tid);
@@ -475,6 +481,6 @@ impl TypedStyle {
                 merged.push(src.clone());
             }
         }
-        *self_ext = StyleExtensions::from_vec(merged);
+        *self = Self::from_vec(merged);
     }
 }

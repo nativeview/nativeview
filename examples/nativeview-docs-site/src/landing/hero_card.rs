@@ -12,10 +12,10 @@ use nativeview_svg::Svg;
 use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{AriaRole, AriaTriState, TextAlign, WhiteSpace};
 use nativeview_ui::{
-    NativeSlider, Orientation, Separator, Switch, TabList, TabTrigger, TabsRoot, TabsSlots,
-    accent_indicator, use_theme, with_pressable_states,
+    NativeSlider, Orientation, Separator, Switch, TabList, TabPanel, TabTrigger, TabsRoot,
+    TabsSlots, accent_indicator, use_theme, with_pressable_states,
 };
-use nativeview_view::{AnyView, AriaProps, Match, Node, Show, Text, View, component, table_effect};
+use nativeview_view::{AnyView, AriaProps, Node, Show, Text, View, component, table_effect};
 
 use crate::landing::typo;
 use crate::playgrounds::motion_stage::{
@@ -456,6 +456,14 @@ pub(crate) fn HeroInteractiveCard() -> impl View {
         })
         .collect();
 
+    let panel_style = TypedStyle::new()
+        .width_pct(100.0)
+        .padding(0.0)
+        .gap(0.0)
+        .bg(ColorRgba::TRANSPARENT)
+        .border(0.0, ColorRgba::TRANSPARENT)
+        .radius(0.0);
+
     Node::new()
         .test_id("landing-hero-preview")
         .style(move || {
@@ -475,8 +483,9 @@ pub(crate) fn HeroInteractiveCard() -> impl View {
             TabsRoot::new()
                 .slots(TabsSlots {
                     list: tw!("w-auto p-0 gap-1 bg-transparent border-0 rounded-none"),
-                    trigger: tw!("min-h-7 px-2.5 py-1 border-0 rounded-none bg-transparent hover:bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0"),
+                    trigger: tw!("min-h-7 px-2.5 py-1 border-0 rounded-none bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0"),
                     trigger_label: tw!("font-medium text-muted-foreground"),
+                    panel: tw!("p-0 bg-transparent border-0 rounded-none"),
                     ..Default::default()
                 })
                 .value(move || Some(active_tab.get()))
@@ -513,19 +522,21 @@ pub(crate) fn HeroInteractiveCard() -> impl View {
                     Separator::new(),
                     Node::new()
                         .test_id("hero-preview-body")
-                        .aria(AriaProps::new().role(AriaRole::TabPanel))
                         .style(
                             TypedStyle::new()
                                 .width_pct(100.0)
                                 .padding_xy(14.0, 12.0)
                                 .flex_col(),
                         )
-                        .child(Match::new(
-                            move || active_tab.get(),
-                            move |tab: &&'static str| match *tab {
-                                "code" => render_code_panel(state),
-                                _ => render_live_panel(preset, stiffness, reduced, detent_right),
-                            },
+                        .children((
+                            TabPanel::new("live")
+                                .nv_style(panel_style.clone())
+                                .children(move || {
+                                    render_live_panel(preset, stiffness, reduced, detent_right)
+                                }),
+                            TabPanel::new("code")
+                                .nv_style(panel_style)
+                                .children(move || render_code_panel(state)),
                         )),
                 )),
         )

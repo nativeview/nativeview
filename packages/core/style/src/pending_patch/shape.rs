@@ -23,7 +23,7 @@ pub(crate) enum ShapeEdit {
 }
 
 impl ShapeEdit {
-    fn apply(self, mut shape: BoxShape) -> BoxShape {
+    pub(super) fn apply(self, mut shape: BoxShape) -> BoxShape {
         match self {
             Self::CornerShape(kind) => shape.corner_shape(kind),
             Self::CornerRadius(corner, r) => set_shape_corner_radius(shape, corner, r),

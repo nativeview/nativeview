@@ -306,7 +306,7 @@ pub fn ExampleIslandPage(slug: &'static str) -> impl View {
                                     Some(if suspended.get() {
                                         "Resume example".to_owned()
                                     } else {
-                                        "Pause example".to_owned()
+                                        "Suspend example".to_owned()
                                     })
                                 }))
                                 .with(focusable_mod())

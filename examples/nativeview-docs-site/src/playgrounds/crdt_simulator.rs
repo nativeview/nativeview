@@ -512,7 +512,7 @@ pub fn CrdtSimulatorDemo() -> impl View {
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Sm)
                         .on_press(move |_| sim.set(CrdtSimState::new()))
-                        .children(Text("Reset Peers")),
+                        .children(Text("Reset peers")),
                 ),
         )
 }
