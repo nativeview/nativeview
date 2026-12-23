@@ -81,20 +81,11 @@ static char kNvWindowSelectionEditorKey;
   return editor;
 }
 
-- (void)dealloc {
-  [[NSNotificationCenter defaultCenter] removeObserver:self];
-  _nvLayoutManager.delegate = nil;
-}
-
-- (BOOL)nvOwnsContinuousDrag {
-  return YES;
-}
-
-- (void)_nvWindowWillClose:(NSNotification *)note {
-  (void)note;
-  NvAppleStaticTextView *host = self.nvHostView;
-  if (host != nil) [host nvEndTextSelection];
-}
+- (void)dealloc { [[NSNotificationCenter defaultCenter] removeObserver:self]; _nvLayoutManager.delegate = nil; }
+- (BOOL)nvOwnsContinuousDrag { return YES; }
+- (void)_nvWindowWillClose:(NSNotification *)note { (void)note; if (NvAppleStaticTextView *host = self.nvHostView) [host nvEndTextSelection]; }
+- (void)insertTab:(id)sender { (void)sender; if (NSWindow *win = self.window) [win selectNextKeyView:self]; }
+- (void)insertBacktab:(id)sender { (void)sender; if (NSWindow *win = self.window) [win selectPreviousKeyView:self]; }
 
 - (BOOL)resignFirstResponder {
   const BOOL ok = [super resignFirstResponder];
@@ -120,11 +111,23 @@ static char kNvWindowSelectionEditorKey;
   }
 }
 
+- (void)setSelectedRanges:(NSArray<NSValue *> *)ranges
+                 affinity:(NSSelectionAffinity)affinity
+           stillSelecting:(BOOL)stillSelectingFlag {
+  [super setSelectedRanges:ranges affinity:affinity stillSelecting:stillSelectingFlag];
+  if (!self.nvDetaching) {
+    if (NvAppleStaticTextView *host = self.nvHostView) {
+      NSAccessibilityPostNotification(host, NSAccessibilitySelectedTextChangedNotification);
+    }
+  }
+}
+
 - (void)keyDown:(NSEvent *)event {
   const NSEventModifierFlags mods = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
-  const BOOL isNavOrCmd = (mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) != 0u ||
-                          event.keyCode == 48u || event.keyCode == 53u ||
-                          (event.keyCode >= 115u && event.keyCode <= 126u);
+  const unsigned short kc = event.keyCode;
+  const BOOL isNavKey = kc == 48u || kc == 53u || kc == 115u || kc == 116u || kc == 119u || kc == 121u ||
+                        (kc >= 123u && kc <= 126u);
+  const BOOL isNavOrCmd = (mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) != 0u || isNavKey;
   if (!isNavOrCmd) {
     if (NSResponder *next = self.nvHostView.nextResponder) {
       [next keyDown:event];
@@ -154,27 +157,11 @@ static char kNvWindowSelectionEditorKey;
   [super rightMouseDown:event];
 }
 
-- (void)insertTab:(id)sender {
-  (void)sender;
-  if (NSWindow *win = self.window) [win selectNextKeyView:self];
-}
-
-- (void)insertBacktab:(id)sender {
-  (void)sender;
-  if (NSWindow *win = self.window) [win selectPreviousKeyView:self];
-}
-
 @end
 
-BOOL nv_apple_is_selection_editor(id _Nullable obj) {
-  return [obj isKindOfClass:[NvMacSelectionEditor class]] ? YES : NO;
-}
-
+BOOL nv_apple_is_selection_editor(id _Nullable obj) { return [obj isKindOfClass:[NvMacSelectionEditor class]] ? YES : NO; }
 void nv_apple_dismiss_selection_editor(NSWindow *_Nullable window) {
-  if (window == nil) return;
-  if ([window.firstResponder isKindOfClass:[NvMacSelectionEditor class]]) {
-    [window makeFirstResponder:nil];
-  }
+  if (window != nil && [window.firstResponder isKindOfClass:[NvMacSelectionEditor class]]) [window makeFirstResponder:nil];
 }
 
 using nv::apple::clamp_composed_range;
@@ -252,15 +239,10 @@ using nv::apple::sanitize_editor_box;
 - (void)dealloc {
   NvMacSelectionEditor *editor = _activeEditor;
   _activeEditor = nil;
-  if (editor != nil && (editor.nvHostView == self || editor.superview == self)) {
+  if (editor != nil && editor.superview == self) {
     editor.nvDetaching = YES;
-    if (editor.window != nil && editor.window.firstResponder == editor) {
-      [editor.window makeFirstResponder:nil];
-    }
     editor.selectedRange = NSMakeRange(0, 0);
     [editor.nvStorage setAttributedString:[[NSAttributedString alloc] init]];
-    if (editor.superview == self) [editor removeFromSuperview];
-    if (editor.nvHostView == self) editor.nvHostView = nil;
     editor.nvDetaching = NO;
   }
 }
@@ -389,6 +371,10 @@ using nv::apple::sanitize_editor_box;
       [self nvEndTextSelection];
       return nil;
     }
+    if (self.nvActiveSelectionEditor != existing || self.window == nil || self.window.firstResponder != existing) {
+      [self nvEndTextSelection];
+      return nil;
+    }
     return existing;
   }
   NvMacSelectionEditor *editor = [NvMacSelectionEditor sharedEditorForWindow:self.window];
@@ -405,7 +391,8 @@ using nv::apple::sanitize_editor_box;
   editor.selectedRange = NSMakeRange(0, 0);
   [self _nvExpandOverflowEditorFrame:editor box:box unbounded:unbounded];
   if (editor.superview != self) [self addSubview:editor];
-  if (![self.window makeFirstResponder:editor]) {
+  if (![self.window makeFirstResponder:editor] ||
+      self.nvActiveSelectionEditor != editor || self.window == nil || self.window.firstResponder != editor) {
     [self nvEndTextSelection];
     return nil;
   }
@@ -442,6 +429,12 @@ using nv::apple::sanitize_editor_box;
   }
   const BOOL hittable = (_nvSelectable && _attributedStringValue.length > 0u) || nv::apple::takes_node_presses(self);
   if (!hittable) return nil;
+  if (!self.layer.masksToBounds && self.superview != nil) {
+    if (NSTextView *ed = self.nvActiveSelectionEditor) {
+      const NSPoint local = [self convertPoint:point fromView:self.superview];
+      if (NSPointInRect(local, ed.frame)) return ed;
+    }
+  }
   NSView *hit = [super hitTest:point];
   if (hit == nil || self.superview == nil) return hit;
   const NSPoint local = [self convertPoint:point fromView:self.superview];
@@ -541,7 +534,7 @@ using nv::apple::sanitize_editor_box;
   if (self.nvActiveSelectionEditor == nil) {
     [[self _nvEnsureLayoutForBox:box] drawAtPoint:box.origin];
   }
-  if (self.nvOverline && (self.nvActiveSelectionEditor != nil || [_attributedStringValue attribute:@"nv.text.deco" atIndex:0u effectiveRange:nullptr] == nil)) {
+  if (self.nvOverline && [_attributedStringValue attribute:@"nv.text.deco" atIndex:0u effectiveRange:nullptr] == nil) {
     NSColor *col = self.nvOverlineColor ?: NSColor.labelColor;
     [col setFill];
     NSRectFill(NSMakeRect(box.origin.x, box.origin.y, box.size.width, 1.0));
@@ -568,7 +561,7 @@ using nv::apple::sanitize_editor_box;
 
 - (void)setAccessibilitySelectedTextRange:(NSRange)range {
   if (!_nvSelectable) return;
-  if (range.length == 0u) {
+  if (range.location == 0u && range.length == 0u) {
     [self nvEndTextSelection];
     return;
   }

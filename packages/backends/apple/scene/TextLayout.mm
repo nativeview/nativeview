@@ -592,7 +592,8 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
 - (CGRect)boundingRectForCharacterRange:(NSRange)range {
   if (_lines.empty() || range.location >= _text.length) return CGRectZero;
   const NSUInteger reqStart = range.location;
-  const NSUInteger reqEnd = std::min(_text.length, reqStart + std::max<NSUInteger>(1u, range.length));
+  const NSUInteger reqLen = std::max<NSUInteger>(1u, range.length);
+  const NSUInteger reqEnd = (reqLen >= _text.length - reqStart) ? _text.length : (reqStart + reqLen);
   CGRect out = CGRectNull;
   for (const LaidOutLine &entry : _lines) {
     const NSUInteger s = std::max(reqStart, entry.stringRange.location);
@@ -600,8 +601,10 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
     if (s >= e) continue;
     CGFloat x0 = entry.x, x1 = entry.x + entry.visibleWidth;
     if (entry.line != nullptr) {
-      const CGFloat o0 = CTLineGetOffsetForStringIndex(entry.line, static_cast<CFIndex>(s), nullptr);
-      const CGFloat o1 = CTLineGetOffsetForStringIndex(entry.line, static_cast<CFIndex>(e), nullptr);
+      const CFRange lr = CTLineGetStringRange(entry.line);
+      const CFIndex delta = lr.location - static_cast<CFIndex>(entry.stringRange.location);
+      const CGFloat o0 = CTLineGetOffsetForStringIndex(entry.line, static_cast<CFIndex>(s) + delta, nullptr);
+      const CGFloat o1 = CTLineGetOffsetForStringIndex(entry.line, static_cast<CFIndex>(e) + delta, nullptr);
       x0 = entry.x + std::min(o0, o1); x1 = entry.x + std::max(o0, o1);
     }
     const CGRect seg = CGRectMake(x0, entry.top, std::max<CGFloat>(1.0, x1 - x0), entry.height);

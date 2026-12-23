@@ -404,7 +404,14 @@ static char kNvNativeDragOwnerKey;
   }
   if (t == NSEventTypeLeftMouseDown && hitRoot.superview != nil) {
     NSView *hit = [hitRoot hitTest:[hitRoot.superview convertPoint:event.locationInWindow fromView:nil]];
-    if (nv::apple::owns_native_pointer(hit)) {
+    const BOOL isPressableTextSelection =
+        [hit isKindOfClass:[NvAppleStaticTextView class]] &&
+        ((NvAppleStaticTextView *)hit).nvSelectable &&
+        !((NvAppleStaticTextView *)hit).nvVisibilityHidden &&
+        !((NvAppleStaticTextView *)hit).nvPointerEventsNone &&
+        ((NvAppleStaticTextView *)hit).stringValue.length > 0u &&
+        (event.clickCount >= 2 || (event.modifierFlags & NSEventModifierFlagControl) != 0u);
+    if (nv::apple::owns_native_pointer(hit) || isPressableTextSelection) {
       if (inRootWindow && ![_reconciler topLayer].empty() && [self pressTopLayerAtPoint:p hitView:hit]) return YES;
       objc_setAssociatedObject(self, &kNvNativeDragOwnerKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
       return NO;

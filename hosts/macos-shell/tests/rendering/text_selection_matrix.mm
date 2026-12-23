@@ -23,6 +23,29 @@
 - (BOOL)_forwardMouseEvent:(NSEvent *)event;
 @end
 
+@interface NvKeySpyContainer : NvAppleContainerView
+@property (nonatomic, assign) NSInteger forwardedKeys;
+@end
+
+@implementation NvKeySpyContainer
+- (void)keyDown:(NSEvent *)event {
+  (void)event;
+  _forwardedKeys += 1;
+}
+@end
+
+@interface NvBlurDetachResponder : NSView
+@property (nonatomic, weak) NvAppleStaticTextView *targetToHide;
+@end
+
+@implementation NvBlurDetachResponder
+- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)resignFirstResponder {
+  if (_targetToHide != nil) _targetToHide.hidden = YES;
+  return YES;
+}
+@end
+
 namespace {
 
 NSWindow *make_window(CGFloat w = 480.0, CGFloat h = 360.0) {
@@ -153,17 +176,24 @@ void test_custom_deco_and_overflow_visible_expansion() {
 
   NvAppleStaticTextView *vDeco = [[NvAppleStaticTextView alloc] initWithFrame:NSMakeRect(10, 60, box.width, box.height)];
   vDeco.nvSelectable = YES;
+  vDeco.nvOverline = YES;  // Real SurfaceView sets BOTH nvOverline=YES and @"nv.text.deco"!
   vDeco.attributedStringValue = decorated;
   [root addSubview:vDeco];
+  const std::vector<InkBox> idleDeco = render_ink_lines(vDeco, box);
   NSTextView *edDeco = [vDeco nvBeginTextSelection];
   edDeco.selectedRange = NSMakeRange(0, 0);
   size_t decoInk = 0u;
-  (void)render_ink_lines(vDeco, box, &decoInk);
-  // Active NvMacSelectionLayoutManager MUST draw extra pixels for wavy underline + overline!
+  const std::vector<InkBox> activeDeco = render_ink_lines(vDeco, box, &decoInk);
+  // Active NvMacSelectionLayoutManager MUST match idle wavy-underline + overline vertical bounds (no inverted baseline / double overline!).
   CHECK(decoInk > plainInk + 100u);
+  CHECK(idleDeco.size() == activeDeco.size() && !idleDeco.empty());
+  if (!idleDeco.empty() && idleDeco.size() == activeDeco.size()) {
+    CHECK(std::fabs(idleDeco[0].top - activeDeco[0].top) <= 1.5);
+    CHECK(std::fabs(idleDeco[0].bottom - activeDeco[0].bottom) <= 1.5);
+  }
   [vDeco nvEndTextSelection];
 
-  // overflow: visible + nvNoWrap expands editor.frame width so overflowing text is not clipped.
+  // overflow: visible + nvNoWrap expands editor.frame width AND hitTest: succeeds outside self.bounds!
   NvAppleStaticTextView *vOverflow = [[NvAppleStaticTextView alloc] initWithFrame:NSMakeRect(10, 120, 60, 28)];
   vOverflow.nvSelectable = YES;
   vOverflow.nvNoWrap = YES;
@@ -174,6 +204,60 @@ void test_custom_deco_and_overflow_visible_expansion() {
   [root addSubview:vOverflow];
   NSTextView *edOv = [vOverflow nvBeginTextSelection];
   CHECK(edOv != nil && edOv.frame.size.width > 150.0);
+  CHECK([vOverflow hitTest:NSMakePoint(110.0, 134.0)] == edOv);
+
+  // Nested child container inside keep_focus_on_press button preserves selection on click.
+  NvAppleContainerView *toolbarBtn = [[NvAppleContainerView alloc] initWithFrame:NSMakeRect(10, 160, 120, 30)];
+  toolbarBtn.nvKeepFocusOnPress = YES;
+  NvAppleContainerView *innerRow = [[NvAppleContainerView alloc] initWithFrame:NSMakeRect(4, 4, 112, 22)];
+  [toolbarBtn addSubview:innerRow];
+  [root addSubview:toolbarBtn];
+  edOv.selectedRange = NSMakeRange(0, 4);
+  [innerRow mouseDown:make_mouse_event(NSEventTypeLeftMouseDown, win, NSMakePoint(30, 175), 1)];
+  CHECK(vOverflow.nvActiveSelectionEditor == edOv && NSEqualRanges(edOv.selectedRange, NSMakeRange(0, 4)));
+
+  // Synchronous blur re-entrancy hiding self during makeFirstResponder: returns nil cleanly.
+  NvBlurDetachResponder *blurTrap = [[NvBlurDetachResponder alloc] initWithFrame:NSMakeRect(10, 200, 40, 20)];
+  NvAppleStaticTextView *vReent = [[NvAppleStaticTextView alloc] initWithFrame:NSMakeRect(60, 200, 180, 28)];
+  vReent.nvSelectable = YES;
+  vReent.attributedStringValue = [[NSAttributedString alloc] initWithString:@"Reentrancy check"];
+  blurTrap.targetToHide = vReent;
+  [root addSubview:blurTrap];
+  [root addSubview:vReent];
+  CHECK([win makeFirstResponder:blurTrap]);
+  CHECK([vReent nvBeginTextSelection] == nil);
+  CHECK(vReent.nvActiveSelectionEditor == nil);
+
+  // ForwardDelete (117), F4 (118), F2 (120), F1 (122) forward to nextResponder (not swallowed).
+  NvKeySpyContainer *keySpy = [[NvKeySpyContainer alloc] initWithFrame:NSMakeRect(10, 240, 220, 30)];
+  NvAppleStaticTextView *vKey = [[NvAppleStaticTextView alloc] initWithFrame:NSMakeRect(0, 0, 200, 28)];
+  vKey.nvSelectable = YES;
+  vKey.attributedStringValue = [[NSAttributedString alloc] initWithString:@"Key forward test"];
+  [keySpy addSubview:vKey];
+  [root addSubview:keySpy];
+  NSTextView *edKey = [vKey nvBeginTextSelection];
+  CHECK(edKey != nil);
+  for (unsigned short kc : {117u, 118u, 120u, 122u}) {
+    NSEvent *ke = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+                                  timestamp:1.0 windowNumber:win.windowNumber context:nil
+                                 characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:kc];
+    [edKey keyDown:ke];
+  }
+  CHECK(keySpy.forwardedKeys == 4);
+
+  // VoiceOver caret {5, 0} stays attached at {5, 0}, while {0, 0} detaches cleanly.
+  vKey.accessibilitySelectedTextRange = NSMakeRange(5, 0);
+  CHECK(vKey.nvActiveSelectionEditor == edKey && NSEqualRanges(edKey.selectedRange, NSMakeRange(5, 0)));
+  vKey.accessibilitySelectedTextRange = NSMakeRange(0, 0);
+  CHECK(vKey.nvActiveSelectionEditor == nil);
+
+  // Truncated line-2 accessibilityFrameForRange: with huge length does not overflow.
+  vKey.nvMaxLines = 2u;
+  vKey.frame = NSMakeRect(0, 0, 80, 48);
+  vKey.attributedStringValue = [[NSAttributedString alloc]
+      initWithString:@"First line wraps here\nSecond line is very long and truncates with ellipsis"
+          attributes:@{NSFontAttributeName: [NSFont systemFontOfSize:14.0]}];
+  CHECK(!NSIsEmptyRect([vKey accessibilityFrameForRange:NSMakeRange(22, NSUIntegerMax)]));
 
   [win close];
 }
