@@ -8,6 +8,7 @@ let package = Package(
         .library(name: "NativeViewSvgAppleCore", targets: ["NativeViewSvgAppleCore"]),
         .library(name: "NativeViewSvgApple", targets: ["NativeViewSvgApple"]),
         .library(name: "NativeViewSvgWatchOS", targets: ["NativeViewSvgWatchOS"]),
+        .library(name: "NativeViewSvgDirect", targets: ["NativeViewSvgDirect"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
@@ -15,6 +16,24 @@ let package = Package(
         .package(path: "../../tools/test-support/swift"),
     ],
     targets: [
+        .target(
+            name: "SvgHybridAbi",
+            dependencies: [
+                .product(name: "CNvAbi", package: "host-swift"),
+            ],
+            path: "apple/Sources/SvgHybridAbi"
+        ),
+        .target(
+            name: "NativeViewSvgDirect",
+            dependencies: [
+                "SvgHybridAbi",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
+            ],
+            path: "apple/Sources/NativeViewSvgDirect",
+            swiftSettings: [.define("NV_NO_DIRECT_C_CLIENT"), .define("NV_MODULE_AUTOREGISTER")]
+        ),
         .target(
             name: "NativeViewSvgAppleCore",
             path: "apple/Sources/NativeViewSvgAppleCore",
@@ -36,6 +55,8 @@ let package = Package(
         .target(
             name: "NativeViewSvgApple",
             dependencies: [
+                "NativeViewSvgAppleCore",
+                "NativeViewSvgDirect",
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],
             path: "apple/Sources/NativeViewSvgApple"
@@ -55,7 +76,9 @@ let package = Package(
             dependencies: [
                 "NativeViewSvgApple",
                 "NativeViewSvgAppleCore",
+                "NativeViewSvgDirect",
                 .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
                 .product(name: "NativeViewHostTestSupport", package: "swift"),
             ],
             path: "apple/Tests/NativeViewSvgAppleTests"

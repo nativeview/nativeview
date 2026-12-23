@@ -58,6 +58,7 @@
 mod arc;
 mod decoder;
 mod desc;
+pub mod direct;
 mod emit;
 mod flat;
 mod gradient;
@@ -69,7 +70,12 @@ pub mod macro_support;
 mod markup;
 pub mod path_parser;
 mod picture;
+pub mod runtime_service;
 mod shape;
+#[macro_use]
+pub mod spec;
+#[cfg(all(feature = "cdylib", nv_runtime_module))]
+mod cdylib_exports;
 
 #[cfg(feature = "layout")]
 pub use layout_hooks::{SvgHitTestHook, SvgMeasureHook};
@@ -88,7 +94,12 @@ pub use desc::{
     PAINT_STROKE_JOIN_BEVEL, PAINT_STROKE_JOIN_MITER, SPREAD_PAD, SPREAD_REFLECT, SPREAD_REPEAT,
     SVG_PICTURE_CODEC_DESC,
 };
+pub use direct::DirectSvgEngine;
 pub use emit::{view_box_transform, write_path_data_into};
+pub use runtime_service::{
+    register_svg_direct_service, svg_runtime_service, unregister_svg_direct_service,
+    wire_to_direct_svg_service, SvgRuntimeServiceHandle, SvgRuntimeServiceOps,
+};
 pub use flat::{
     compute_svg_content_hash, compute_svg_items_content_hash, SvgOpIter, SvgOpVisitor,
     SvgPictureView, SvgStreamOp, VectorPathCmdsIter, VectorShapeView, VectorShapesIter,

@@ -1,0 +1,5 @@
+module SvgHybridAbi [system] {
+  header "nv/svg/SvgHybridAbi.generated.h"
+  header "nv/svg/SvgHybridWire.generated.h"
+  export *
+}
