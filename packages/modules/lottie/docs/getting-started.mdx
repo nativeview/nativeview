@@ -4,11 +4,11 @@ description: "Play, loop, and scrub Lottie JSON vector animations via nv.lottie 
 order: 1
 ---
 
-`nativeview-lottie` provides a declarative `nv.lottie` table, a `LottieAsset` compiler for standard Lottie JSON, a procedural `LottieBuilder` API, and the `LottieView` component.
+`nativeview-lottie` ships standalone native `NvLottie` views and a `LottieClient` compiler across Rust, Swift, Kotlin, Dart, C++, and TypeScript, plus a declarative `nv.lottie` table, `LottieBuilder`, and `LottieView` for Rust `NodeStore` scenes.
 
 ## Setup by Language
 
-Wire `nv.lottie` into your app or host shell:
+Use `NvLottie` + `LottieClient` standalone in any app, or register the thin scene adapter when mounting a Rust `NodeStore` surface:
 
 <LangTabs>
 
@@ -18,53 +18,103 @@ nativeview-lottie = { version = "0.1", features = ["view"] }
 nativeview-store = "0.1"
 ```
 
-```swift title="Package.swift / SwiftUI"
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Standard pack registers `NvLottieOverlayComponent()` automatically.
-// Standalone leaf: import `NativeViewLottieSwiftUI` and register `NvLottieOverlayComponent()`.
+```swift title="Swift (SwiftUI standalone & scene adapter)"
+import SwiftUI
+import NativeViewLottieDirect
+import NativeViewLottieSwiftUI
 
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
-)
+// Standalone SwiftUI view (compiles JSON once via LottieClient and caches it):
+struct BadgeView: View {
+    let json: String
+    var body: some View {
+        NvLottie(json: json, playing: true, loopMode: .once, fit: .contain)
+            .frame(width: 120, height: 120)
+    }
+}
+
+// Or precompile with `LottieClient().parseJson(json)` and pass `NvLottie(assetData: Data(bytes))`.
+// Optional scene adapter (for embedded Rust surfaces):
+// `NativeViewStandardSwift` registers `NvLottieOverlayComponent()` automatically.
 ```
 
 ```kotlin title="Kotlin (Jetpack Compose & Android Views)"
-import io.github.nativeview.compose.NvStandardAndroidComponents
-// Standard pack registers `NvLottieComposeComponent()` and `NvLottieAndroidComponent()`.
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.github.nativeview.hybrid.LottieClient
+import io.github.nativeview.modules.lottie.compose.NvLottie
+import io.github.nativeview.modules.lottie.generated.NvLottieTables
 
-val composeRegistry = NvStandardAndroidComponents.composeRegistry()
-val viewsRegistry = NvStandardAndroidComponents.androidRegistry()
+// Standalone Jetpack Compose view (or pass `json = jsonString` directly):
+@Composable
+fun BadgeAnimation(assetBytes: ByteArray) {
+    NvLottie(
+        assetBytes = assetBytes,
+        modifier = Modifier.size(120.dp),
+        loopMode = NvLottieTables.Values.LottieLoopMode.ONCE,
+    )
+}
+
+// Compile JSON via `LottieClient().parseJson(json)`.
+// Android Views standalone widget: `io.github.nativeview.modules.lottie.NvLottieView`.
+// Optional scene adapters: `NvStandardAndroidComponents` registers
+// `NvLottieComposeComponent()` and `NvLottieAndroidComponent()`.
 ```
 
-```dart title="Dart / Flutter"
-import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
-// Standard pack includes `NvLottieTablePainter()`.
-// Standalone leaf: `package:nativeview_lottie_flutter/nativeview_lottie_flutter.dart`.
+```dart title="Dart / Flutter (standalone & scene adapter)"
+import 'dart:typed_data';
+import 'package:flutter/widgets.dart';
+import 'package:nativeview_lottie_dart/ffi.dart' show LottieClient;
+import 'package:nativeview_lottie_flutter/nativeview_lottie_flutter.dart';
 
-Widget buildSurface(NvCanvasController controller) => NvCanvasView(
-  controller: controller,
-  tablePainters: standardFlutterTablePainters(),
-  overlays: standardFlutterOverlays(),
+// Standalone Flutter widget from precompiled bytes:
+Widget buildBadge(Uint8List assetBytes) => NvLottie(
+  assetBytes: assetBytes,
+  width: 120,
+  height: 120,
+  loopMode: NvLottieLoopMode.once,
 );
+
+// Or compile JSON on demand via `LottieClient().parseJson`:
+Widget buildFromJson(String json) => NvLottie.json(
+  json: json,
+  width: 120,
+  height: 120,
+);
+
+// Optional scene adapter: `standardFlutterTablePainters()` includes `NvLottieTablePainter()`.
 ```
 
-```cpp title="C++20 (GTK4, Qt 6, Windows)"
-#include <nv/lottie/gtk/paint_component.hpp>
-// Qt 6:    #include <nv/lottie/qt/paint_component.hpp>
-// Windows: #include <nv/lottie/windows/paint_component.hpp>
+```cpp title="C++20 (GTK4, Qt 6, Windows Direct2D)"
+#include <nv/lottie/gtk/lottie_widget.hpp>       // nv::lottie_gtk::LottieWidget
+// Qt 6:    #include <nv/lottie/qt/lottie_widget.hpp>       // nv::lottie_qt::LottieWidget
+// Windows: #include <nv/lottie/windows/lottie_view.hpp>    // nv::lottie_windows::LottieView
+// Scene adapters: <nv/lottie/{gtk,qt,windows}/paint_component.hpp>
 
-void install_lottie(nv::gtk::NvGtkHost& host) {
-  host.register_paint_component(nv::lottie_gtk::make_lottie_paint_component());
+void load_badge(nv::lottie_gtk::LottieWidget& widget, const std::string& json) {
+  nv::hybrid::LottieClient client;
+  const auto bytes = client.parse_json(json).value();
+  widget.set_asset(bytes);
 }
 ```
 
-```typescript title="TypeScript (Web & React Native surface)"
-// Mount the Rust surface packaged with `nv build --target web-pkg` (@nativeview/web)
-// or `--target rn-pkg` (@nativeview/rn), or exported via `cargo nv codegen export --target web,rn`.
-// Register `nativeview_lottie_web::LottieWebSystem::new()` in the Rust Web entry point.
-export {};
+```typescript title="TypeScript / Web (@nativeview/lottie)"
+import {
+  defineNvLottieElement,
+  loadLottieWasm,
+  setDefaultLottieClient,
+  NvLottie,
+} from '@nativeview/lottie';
+
+// Initialize the WASM compiler once and register `<nv-lottie>`:
+const { client } = await loadLottieWasm('/assets/nativeview_lottie.wasm');
+setDefaultLottieClient(client);
+defineNvLottieElement();
+
+// Use `<nv-lottie json="..." loop-mode="once"></nv-lottie>` in HTML,
+// `<NvLottie json={json} loopMode="once" />` in React, or `NvLottieCanvasPlayer` directly.
+// Optional Rust Web surface adapter: register `nativeview_lottie_web::LottieWebSystem::new()`.
 ```
 
 </LangTabs>
@@ -171,12 +221,12 @@ assert_eq!(asset.view().header().width, 120.0);
 
 ## Platform rendering
 
-| Platform | Implementation |
-| --- | --- |
-| Skia | `LottieSkiaSystem` (`skia_safe::Canvas`, `CoalescedWake`) |
-| Web | `LottieWebSystem` (DPR-scaled `<canvas data-nv-decoration>`, on-demand `rAF`, `prefers-reduced-motion`) |
-| Apple (iOS UIKit, macOS AppKit, SwiftUI) | `NvAppleLottieView` & `NvLottieOverlayComponent` (CoreGraphics `CGContext`, `CADisplayLink`/`CVDisplayLink`) |
-| Android Views & Jetpack Compose | Shared JVM `LottieEvaluator`, `NvLottieView` (`Choreographer`), `NvLottieComposeComponent` (`withFrameNanos`) |
-| Flutter | Pure-Dart typed-data `LottieEvaluator` and `NvLottieTablePainter` (`SchedulerBinding`) |
-| Windows Direct2D, GTK4, Qt 6 | Shared C++20 `nv::lottie::Evaluator` wired to Direct2D (`ID2D1PathGeometry`), GTK4 (`Cairo`), and Qt 6 (`QPainterPath`) |
-| TUI | `LottieTuiSystem` frame progress indicator cell |
+| Platform | Standalone View / Player | Scene Adapter |
+| --- | --- | --- |
+| Skia | `LottieAsset`, `LottieEvalScratch` | `LottieSkiaSystem` (`skia_safe::Canvas`, `CoalescedWake`) |
+| Web / TypeScript | `@nativeview/lottie` (`loadLottieWasm`, `LottieClient`, `NvLottieCanvasPlayer`, `<nv-lottie>`, React `NvLottie`) | `LottieWebSystem` (DPR-scaled `<canvas>`, on-demand `rAF`, `prefers-reduced-motion`) |
+| Apple (iOS UIKit, macOS AppKit, SwiftUI) | `LottieClient`, `NvAppleLottieView`, `NvLottie(assetData:)`, `NvLottie(json:)` | `NvLottieOverlayComponent` (CoreGraphics `CGContext`, `CADisplayLink`/`CVDisplayLink`) |
+| Android Views & Jetpack Compose | `LottieClient`, `NvLottieView` (`Choreographer`), `@Composable fun NvLottie(...)` (`withFrameNanos`) | `NvLottieAndroidComponent`, `NvLottieComposeComponent` |
+| Flutter / Dart | `LottieClient`, `NvLottie`, `NvLottie.json` (`SchedulerBinding`) | `NvLottieTablePainter` (pure-Dart typed-data `LottieEvaluator`) |
+| Windows Direct2D, GTK4, Qt 6 | `nv::hybrid::LottieClient`, `nv::lottie_cxx::LottiePlayer`, `nv::lottie_windows::LottieView`, `nv::lottie_gtk::LottieWidget`, `nv::lottie_qt::LottieWidget` | `make_lottie_paint_component()` (Direct2D, Cairo, `QPainterPath`) |
+| TUI | `LottieAsset`, `LottiePlaybackState` | `LottieTuiSystem` frame progress indicator cell |
