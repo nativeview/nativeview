@@ -53,7 +53,7 @@ pub(crate) fn coerce_unsized<'tcx>(
             // it. Its lockstep tails are the tail *field's* two types, which say how long the tail
             // is and nothing about where the record lives, so they are read for the metadata only.
             if unsized_tail(tcx, target).is_some() {
-                return fatten_tail(fx, value, source, target, raw);
+                return fatten_tail(fx, value, source, target);
             }
             let (source, target) =
                 tcx.struct_lockstep_tails_for_codegen(source, target, typing_env());
@@ -129,7 +129,6 @@ fn fatten_tail<'tcx>(
     value: Expr,
     source: Ty<'tcx>,
     target: Ty<'tcx>,
-    raw: bool,
 ) -> Expr {
     let tcx = fx.tcx;
     let (source_tail, target_tail) =
@@ -144,8 +143,10 @@ fn fatten_tail<'tcx>(
                     ));
                 }
             };
-            let record = if raw { crate::ptr::raw_to_ref(fx, source, value) } else { value };
-            crate::ptr::fat_dyn(record, meta)
+            // Keep raw pointers as their `{ buf, off }` heap slot so `Rc::drop` / `Arc::drop`
+            // deallocation and raw-pointer derefs see the heap block directly; references keep
+            // their object form (same rule as the `ty::Dynamic` arm below).
+            crate::ptr::fat_dyn(value, meta)
         }
         (ty::Dynamic(data_a, _), ty::Dynamic(data_b, _)) => {
             let principal_b = data_b.principal_def_id();

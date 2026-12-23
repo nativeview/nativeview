@@ -1,4 +1,5 @@
 use core::cell::{Cell, OnceCell};
+#[cfg(not(target_arch = "wasm32"))]
 use core::mem::{align_of, size_of};
 use std::rc::Rc;
 
@@ -12,8 +13,11 @@ use nativeview_tables::TestIdExt;
 
 use crate::{LeafNode, Node, ReactiveSurface};
 
+#[cfg(not(target_arch = "wasm32"))]
 use super::payloads::FnCopy;
-use super::{FastOp, INLINE_ALIGN, INLINE_BYTES};
+use super::FastOp;
+#[cfg(not(target_arch = "wasm32"))]
+use super::{INLINE_ALIGN, INLINE_BYTES};
 
 #[test]
 fn probe_verifies_single_effect_for_5_reactive_and_zero_for_5_static() {
@@ -131,6 +135,7 @@ fn inline_fast_op_supports_interior_mutability_on_apply_reactive() {
         f: F,
         write: fn(&mut Transaction<'_>, NodeId, T),
     ) -> FastOp {
+        #[cfg(not(target_arch = "wasm32"))]
         assert!(
             size_of::<FnCopy<T, F>>() <= INLINE_BYTES
                 && align_of::<FnCopy<T, F>>() <= INLINE_ALIGN,

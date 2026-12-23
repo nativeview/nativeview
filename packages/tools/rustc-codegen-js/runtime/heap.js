@@ -230,7 +230,7 @@ globalThis.__rt.alloc_zeroed = (size, align) =>
 // `undefined` rather than the value it used to hold, and the `_freed` set turns
 // a later cast through that pointer into a refusal that says so.
 globalThis.__rt.dealloc = (p, size, align) => {
-  if (p !== null && typeof p === "object" && p.ptr !== undefined && p.buf === undefined) {
+  if (p !== null && typeof p === "object" && p.ptr !== undefined && p.meta !== undefined && p.buf === undefined) {
     p = p.ptr;
   }
   if (typeof p === "number") {
@@ -247,6 +247,13 @@ globalThis.__rt.dealloc = (p, size, align) => {
       }
     } else {
       return globalThis.__rt.lin_dealloc(p, size, align);
+    }
+  }
+  if (p !== null && typeof p === "object" && p.buf === undefined) {
+    const boxed = globalThis.__rt._boxes.get(p);
+    if (boxed !== undefined) {
+      globalThis.__rt._boxes.delete(p);
+      p = boxed;
     }
   }
   const buf = p === null || typeof p !== "object" ? null : p.buf;
@@ -283,7 +290,7 @@ globalThis.__rt.dealloc = (p, size, align) => {
 // whatever size the block currently holds, so a `Vec<i32>` that has already
 // been retyped grows by whole `i32`s.
 globalThis.__rt.realloc = (p, size, align, new_size) => {
-  if (p !== null && typeof p === "object" && p.ptr !== undefined && p.buf === undefined) {
+  if (p !== null && typeof p === "object" && p.ptr !== undefined && p.meta !== undefined && p.buf === undefined) {
     p = p.ptr;
   }
   if (typeof p === "number") {
@@ -491,7 +498,7 @@ globalThis.__rt.box_new = (x) => {
   const slot = { buf: [x], off: 0 };
   if (x !== null && typeof x === "object") {
     globalThis.__rt._boxes.set(x, slot);
-    if (typeof x.strong === "number" && typeof x.weak === "number") {
+    if ("strong" in x && "weak" in x) {
       const payload = "value" in x ? x.value : ("data" in x ? x.data : undefined);
       if (payload !== null && typeof payload === "object") {
         globalThis.__rt._rc_of.set(payload, slot);

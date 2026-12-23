@@ -4,6 +4,24 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `rustc_codegen_js` Phase 2H: Object-Model Chunk Views, `#[repr(C)]` Prefix Casts, `wasm32` `FastOp`, Tagged `LazyLock` & Interned Clone Helpers
+
+- **Object-model `as_chunks` / `as_chunks_mut` / `as_rchunks` / `as_flattened` (`backend/src/{lower/{aggregate,cast,mod,touch},link/graph,minify/rt_aliases}.rs`, `runtime/{casts,core,pointer,runs}.js`)**:
+  - Replaced `collect_chunk_cast_seeds` with cached `Proxy` chunk views (`__rt._chunk_view`, `__rt.window`, `__rt.chunk_slice`) backed by aliasing `_element_view` slots, with `overwrite`, `read_array`, `write_array`, `unwindow`, and `addr` support so slice-to-array-chunk casts stay in the Object model with 0 `ByteSeed`s (`guard_as_chunks` converted from abort guard to passing regression test).
+- **`#[repr(C)]` field-0 & flattened prefix-header casts (`backend/src/ptr/cast.rs`, `packages/core/abi/src/sink/{owned_ops,direct/mod}.rs`)**:
+  - Generalized `reproject_to_field` ahead of the same-size identity check to project `#[repr(C)]` offset-0 fields (`*mut ReprCOpsAndCtx<T> -> *mut T`) and flattened prefix-header structs (`*const NvMod*HostOps -> *const DirectOpsHeader`), and replaced raw `.cast::<u8>().add(24)` / `.add(td_offset)` byte arithmetic in `extract_ops_host_ctx` and `extract_surface_teardown_fn` with `#[repr(C)]` prefix structs guarded by compile-time `offset_of!` assertions.
+- **Safe `wasm32` `FastOp` storage (`packages/core/view/src/node/fast_ops/{mod,tests}.rs`)**:
+  - Stored `Box<dyn DynFastPayload>` on `#[cfg(target_arch = "wasm32")]` (eliminating all 16 `InlineStorage([MaybeUninit<u64>; 5])` `ByteSeed`s in `embed-card` with zero runtime allocations on ticks), while keeping native `InlineStorage` and all 0-alloc `CountingAlloc` guarantees unchanged.
+- **Tagged `LazyLock` & `UniqueArcUninit`/`UniqueRcUninit` sysroot patches (`patches/{0009-lazy-lock-enum,0010-rc-arc-uninit-data-ptr}.patch`)**:
+  - Replaced `std::sync::LazyLock`'s multi-field `union Data<T, F>` with a tagged `enum Data<T, F> { Value(T), Init(F), Empty }` (eliminating 51,047 `ByteSet` types in `docs-site`) and projected `.data` / `.value` directly in `UniqueArcUninit::data_ptr` / `UniqueRcUninit::data_ptr` instead of raw `byte_add(offset)`.
+- **Interned per-type clone helpers & pure-Object-model fixes (`backend/src/{value/clone,naming,abi,place,unsize,constant/mod,ptr/cast,intrinsics/layout,interop/alloc_markers}.rs`, `runtime/{casts,heap,pointer,runs}.js`)**:
+  - Outlined copies of wide (`> 3` fields) and nested aggregates into per-type interned `clone$<Type>` helpers (deduplicated at link time via `stable_hash` and ICF), reducing `docs-site` raw JS by 66% vs inline clones and 13% vs Phase 2G.
+  - Fixed Pass 1 edge cases exposed at `0.0%` hybrid: `Rc<str>` / `Arc<str>` unsized tails, `Box<dyn FnOnce>::call_once` `VTableShim` raw receivers, raw-to-ZST casts on numeric/dangling pointers (`Weak::new()`'s `usize::MAX`), `Arc<[T; N]> as Arc<[T]>` raw tail unsizing (`__rt.tail_slice`), direct fat-pointer `dyn` tails (`Rc<Box<dyn Trait>>` via `__rt.dyn_field`), `_element_view` string field keys (`slice::from_ref(&obj.field)`), `Arc::<Zst>::into_raw` ZST-field raw slots, erased `Box::into_raw` deallocation via `_boxes`, `thin` fresh-block struct init, and zero-length dangling wide slice / `ty::FnDef` constants.
+- **Verified live in headless Chrome `--js-flags=--jitless` (`WebAssembly` undefined, `js-minify=on`, `shim.js` `171.5 KiB` raw / `43.4 KiB` gzip)**:
+  - `nativeview-embed-card` (`--features web`): `5.08 MiB` raw / `875.6 KiB` gzip (`0 / 15,398` hybrid = `0.0%`, `0` `ByteSet` types, `0/0` seeds — down from `5.64 MiB` raw / `1.02 MiB` gzip, `79.2%` hybrid, `9,364` `ByteSet` types, `20/20` seeds), `4.1 ms` init / `107.1 ms` mount (down from `214.7 ms`, `2.0×` faster), 0 errors, SVG + button increment (`Count: 0 -> 1`, `on_increment`) verified.
+  - `nativeview-docs-site` (default features): `40.16 MiB` raw / `5.49 MiB` gzip (`3 / 134,576` hybrid = `0.0%`, `9` `ByteSet` types, `6/2` seeds in `core::slice::rotate::ptr_rotate_memmove` — down from `46.13 MiB` raw / `6.73 MiB` gzip, `88.0%` hybrid, `51,143` `ByteSet` types, `336/322` seeds), `11.5 ms` init / `3.62 s` mount (down from `8.39 s`, `2.3×` faster), 0 errors, 1,074 DOM nodes verified.
+  - All suites pass: `cargo clippy -D warnings`, 131/131 Rust backend unit tests, 17/17 Node runtime tests (`linear.test.mjs`, `wbg.test.mjs`), 66/66 `scripts/test.sh` tests (including new `41_phase2h_chunks_prefix` with 0 `ByteSeed`s and positive `guard_as_chunks` / `guard_rc_str`), 123/123 `nativeview-view` tests, and 20/20 `nativeview-abi` sink tests.
+
 ## `rustc_codegen_js` Phase 2G: Direct `catch_unwind`, 1-Byte Niche/Single Enum Boundaries, Fat-Pointer `transmute_copy` & Linear-Unsized `Rc`/`Arc`
 
 - **Direct `catch_unwind` sysroot patch (`patches/0007-catch-unwind-direct.patch`)**:

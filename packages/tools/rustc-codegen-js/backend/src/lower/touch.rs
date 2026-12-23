@@ -40,45 +40,6 @@ pub(crate) fn collect_linear_unsized_targets(
     }
 }
 
-/// Collects `ByteSeed::PtrCast` seeds for `as_chunks`-style slice/element-to-array pointer casts
-/// (`*const [T]` / `*const T` -> `*const [T; N]`) only when the source slice or element type is
-/// already byte-backed in `byte_set`. Object-model slices cast to byte-backed scalar arrays are
-/// handled directly by `lower/cast.rs` via `__rt.lin_array_view` without seeding `ByteSet`.
-pub(crate) fn collect_chunk_cast_seeds(
-    ir: &IrItem,
-    types: &TypeTable,
-    byte_set: &ByteSet,
-    out: &mut Vec<crate::ir::ByteSeed>,
-) {
-    let IrItem::Fn(f) = ir else { return };
-    for block in &f.blocks {
-        for stmt in &block.stmts {
-            if let IrStmt::Assign {
-                rvalue: IrRvalue::Cast { kind: IrCastKind::PtrToPtr, from_ty, to_ty, .. },
-                ..
-            } = stmt
-                && let Some(TypeKind::Ptr { pointee: from_p, .. }) =
-                    types.get(*from_ty).map(|i| &i.kind)
-                && let Some(TypeKind::Ptr { pointee: to_p, .. }) =
-                    types.get(*to_ty).map(|i| &i.kind)
-                && let Some(TypeKind::Array { elem: arr_elem, .. }) =
-                    types.get(*to_p).map(|i| &i.kind)
-            {
-                let from_elem = match types.get(*from_p).map(|i| &i.kind) {
-                    Some(TypeKind::Slice(e)) => *e,
-                    _ => *from_p,
-                };
-                if from_elem == *arr_elem
-                    && (byte_set.contains(*from_p) || byte_set.contains(*arr_elem))
-                    && !byte_set.contains(*to_p)
-                {
-                    out.push(crate::ir::ByteSeed::PtrCast { from: *from_p, to: *to_p });
-                }
-            }
-        }
-    }
-}
-
 /// Whether `ir` mentions any non-scalar type in `byte_set`, any pointer to a type in `byte_set`,
 /// or any pointer to an unsized-tail struct in `linear_unsized`.
 pub(crate) fn touches_byte_set(
@@ -255,64 +216,6 @@ mod tests {
     use super::*;
     use crate::ir::types::ScalarKind;
     use crate::ir::{ByteSeed, TypeInfo};
-
-    #[test]
-    fn collect_chunk_cast_seeds_matches_slice_and_elem_to_array_casts() {
-        let mut types = TypeTable::default();
-        let unit = TypeId(0);
-        let u32_ty = TypeId(1);
-        let u8_ty = TypeId(2);
-        let slice_u32 = TypeId(3);
-        let arr7_u32 = TypeId(4);
-        let ptr_slice_u32 = TypeId(5);
-        let ptr_u32 = TypeId(6);
-        let ptr_u8 = TypeId(7);
-        let ptr_arr7_u32 = TypeId(8);
-        types.insert(unit, TypeInfo { size: 0, align: 1, is_sized: true, is_zst: true, is_indirect_js: false, kind: TypeKind::Tuple { fields: vec![] } });
-        types.insert(u32_ty, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int { bits: 32, signed: false }) });
-        types.insert(u8_ty, TypeInfo { size: 1, align: 1, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Scalar(ScalarKind::Int { bits: 8, signed: false }) });
-        types.insert(slice_u32, TypeInfo { size: 0, align: 4, is_sized: false, is_zst: false, is_indirect_js: true, kind: TypeKind::Slice(u32_ty) });
-        types.insert(arr7_u32, TypeInfo { size: 28, align: 4, is_sized: true, is_zst: false, is_indirect_js: true, kind: TypeKind::Array { elem: u32_ty, len: 7 } });
-        types.insert(ptr_slice_u32, TypeInfo { size: 8, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: slice_u32, is_mut: false, is_raw: true } });
-        types.insert(ptr_u32, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: u32_ty, is_mut: false, is_raw: true } });
-        types.insert(ptr_u8, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: u8_ty, is_mut: false, is_raw: true } });
-        types.insert(ptr_arr7_u32, TypeInfo { size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false, kind: TypeKind::Ptr { pointee: arr7_u32, is_mut: false, is_raw: true } });
-
-        let cast_stmt = |from_ty, to_ty| IrStmt::Assign {
-            place: IrPlace { local: 0, projections: vec![] },
-            rvalue: IrRvalue::Cast {
-                kind: IrCastKind::PtrToPtr,
-                operand: IrOperand::Copy(IrPlace { local: 0, projections: vec![] }),
-                from_ty,
-                to_ty,
-            },
-        };
-        let ir = IrItem::Fn(IrFn {
-            arg_count: 0,
-            tracks_caller: false,
-            locals: vec![IrLocal { name: "_0".into(), ty: unit, is_param: false, bare_borrowed: false, spread_arity: None }],
-            blocks: vec![IrBlock {
-                stmts: vec![
-                    cast_stmt(ptr_slice_u32, ptr_arr7_u32),
-                    cast_stmt(ptr_u32, ptr_arr7_u32),
-                    cast_stmt(ptr_u8, ptr_arr7_u32),
-                ],
-                term: IrTerm::Return,
-            }],
-        });
-
-        let mut seeds = Vec::new();
-        let empty_bs = ByteSet::default();
-        collect_chunk_cast_seeds(&ir, &types, &empty_bs, &mut seeds);
-        assert!(seeds.is_empty(), "non-byte-backed source must not seed chunk casts");
-
-        let bs_slice = crate::classify::classify_program(
-            &types,
-            &[ByteSeed::ByteIntrinsic { ty: slice_u32 }],
-        );
-        collect_chunk_cast_seeds(&ir, &types, &bs_slice, &mut seeds);
-        assert_eq!(seeds, vec![ByteSeed::PtrCast { from: slice_u32, to: arr7_u32 }]);
-    }
 
     #[test]
     fn collect_linear_unsized_targets_marks_rc_inner_dyn_when_unsized_from_byteset() {

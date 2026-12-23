@@ -131,7 +131,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 };
                 let transmuted = crate::intrinsics::codegen_transmute(self, src_ty, dst_ty, val);
                 let out = if crate::value::needs_clone(tcx, dst_ty) {
-                    crate::value::clone_expr(tcx, dst_ty, transmuted)
+                    crate::value::clone_expr(self.cgu, dst_ty, transmuted)
                 } else {
                     transmuted
                 };
@@ -281,7 +281,23 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 };
                 let (bind, receiver) = self.temp(receiver.clone());
                 out.push(bind);
-                let mut call_args = vec![jsast::member(receiver.clone(), "ptr")];
+                // `VTableShim` (by-value `dyn Trait`, e.g. `Box<dyn FnOnce>::call_once`) and raw
+                // smart-pointer receivers (`self: Box<Self>`) expect a raw pointer slot
+                // `{ buf, off }`, whereas `unsize.rs` stores aggregate receivers as bare objects.
+                let needs_raw_receiver = args.first().is_some_and(|arg| {
+                    let mut ty = crate::value::peel_pattern(self.operand_ty(&arg.node));
+                    while let Some((_, inner)) = crate::value::transparent_field_indexed(self.tcx, ty) {
+                        ty = crate::value::peel_pattern(inner);
+                    }
+                    matches!(ty.kind(), ty::Dynamic(..) | ty::RawPtr(..))
+                });
+                let data_ptr = jsast::member(receiver.clone(), "ptr");
+                let data_arg = if needs_raw_receiver {
+                    jsast::rt_call("unref", vec![data_ptr])
+                } else {
+                    data_ptr
+                };
+                let mut call_args = vec![data_arg];
                 call_args.extend(rest.iter().cloned());
                 jsast::call(vtable_slot(receiver, idx as f64), call_args)
             }
@@ -353,7 +369,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 }
                 let element = jsast::index(pack_value.clone(), jsast::num(i as f64));
                 out.push(if crate::value::needs_clone(self.tcx, element_ty) {
-                    crate::value::clone_expr(self.tcx, element_ty, element)
+                    crate::value::clone_expr(self.cgu, element_ty, element)
                 } else {
                     element
                 });

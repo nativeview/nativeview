@@ -1,6 +1,12 @@
 //! Copies: which values are shared JavaScript objects that a Rust copy has to clone, and the clone.
 
 use super::*;
+use crate::cgu::CguCx;
+use crate::item::{ItemKind, JsItem, Linkage};
+
+/// Field count above which a flat struct/tuple/closure copy is outlined into an interned helper
+/// function instead of expanded inline at every `Operand::Copy` site.
+const INLINE_CLONE_FIELD_LIMIT: usize = 3;
 
 /// Whether `Operand::Copy` of this type has to clone the JS object rather than alias it.
 ///
@@ -35,14 +41,116 @@ pub(crate) fn needs_clone<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
 /// one level deep — correct unless a payload is itself an aggregate.
 pub(super) const MAX_CLONED_VARIANTS: usize = 8;
 
+/// Whether copying `peeled` (already stripped of transparent wrappers) is wide or nested enough
+/// to justify interning a shared `clone$<Type>(v)` helper function.
+fn should_outline<'tcx>(tcx: TyCtxt<'tcx>, peeled: Ty<'tcx>) -> bool {
+    match peeled.kind() {
+        ty::Adt(def, args) if def.is_struct() || def.is_union() => {
+            let fields = &def.non_enum_variant().fields;
+            fields.len() > INLINE_CLONE_FIELD_LIMIT
+                || fields.iter().any(|f| {
+                    let fty = tcx.normalize_erasing_regions(typing_env(), f.ty(tcx, args));
+                    needs_clone(tcx, fty)
+                })
+        }
+        ty::Adt(def, args) if def.is_enum() => {
+            def.variants().len() <= MAX_CLONED_VARIANTS
+                && def.variants().iter().any(|v| {
+                    v.fields.iter().any(|f| {
+                        let fty = tcx.normalize_erasing_regions(typing_env(), f.ty(tcx, args));
+                        needs_clone(tcx, fty)
+                    })
+                })
+        }
+        ty::Tuple(tys) => {
+            tys.len() > INLINE_CLONE_FIELD_LIMIT || tys.iter().any(|t| needs_clone(tcx, t))
+        }
+        ty::Closure(_, args) => {
+            let upvars = args.as_closure().upvar_tys();
+            upvars.len() > INLINE_CLONE_FIELD_LIMIT
+                || upvars.iter().any(|t| needs_clone(tcx, t))
+        }
+        _ => false,
+    }
+}
+
+/// Interns `function clone$<ty>(v) { return <body(v)>; }` once per module and returns its name.
+fn intern_clone_fn<'tcx>(cgu: &CguCx<'tcx>, ty: Ty<'tcx>) -> Expr {
+    let ty = cgu.tcx.erase_and_anonymize_regions(ty);
+    let name = cgu.namer.clone_name(ty);
+    cgu.intern(name.clone(), || {
+        let param = "$v";
+        let body = clone_inline(cgu, ty, jsast::id(param));
+        let decl = jsast::function(
+            name.as_str(),
+            vec![param.to_string()],
+            vec![jsast::ret(body)],
+        );
+        JsItem::new(
+            name.clone(),
+            ItemKind::Fn,
+            decl,
+            Vec::new(),
+            Linkage::internal(),
+            format!("clone<{ty}>"),
+        )
+    });
+    jsast::id(name.into_string())
+}
+
+/// A JS function expression `(v) => clone(v)` for `Array.prototype.map` and `__rt.copy*`.
+///
+/// Outlined types return their interned helper identifier directly (zero per-call closure
+/// allocation); small inline types wrap [`clone_expr`] in a single-parameter arrow.
+pub(crate) fn clone_fn_expr<'tcx>(cgu: &CguCx<'tcx>, ty: Ty<'tcx>, param: &str) -> Expr {
+    let tcx = cgu.tcx;
+    let ty = tcx.erase_and_anonymize_regions(ty);
+    let peeled = peel_transparent(tcx, ty);
+    if peeled != ty {
+        if !needs_clone(tcx, peeled) {
+            return jsast::arrow(vec![param.to_string()], jsast::id(param));
+        }
+        if !crosses_transparent_union(tcx, ty) {
+            return clone_fn_expr(cgu, peeled, param);
+        }
+        if should_outline(tcx, peeled) {
+            return intern_clone_fn(cgu, ty);
+        }
+    } else if should_outline(tcx, peeled) {
+        return intern_clone_fn(cgu, ty);
+    }
+    jsast::arrow(vec![param.to_string()], clone_inline(cgu, ty, jsast::id(param)))
+}
+
 /// A copy of an aggregate value that shares nothing with the original.
 ///
-/// Structs, tuples, enums and closure environments are rebuilt field by field, so a nested
-/// aggregate is copied too; an array copies its spine with `slice()`, or with `map()` when its
-/// elements need copies of their own. This is what makes `Operand::Copy` of an aggregate a copy
-/// rather than an alias: JS objects have reference semantics, so a shallow copy of a struct
-/// holding a struct would still let a write through one be seen through the other.
-pub(crate) fn clone_expr<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, value: Expr) -> Expr {
+/// Small flat aggregates (<= 3 primitive fields) stay inline; wider or nested aggregates call an
+/// interned per-type helper (`clone$<Type>(value)`) so repeated `Operand::Copy` sites do not blow
+/// up emitted JS size.
+pub(crate) fn clone_expr<'tcx>(cgu: &CguCx<'tcx>, ty: Ty<'tcx>, value: Expr) -> Expr {
+    let tcx = cgu.tcx;
+    let ty = tcx.erase_and_anonymize_regions(ty);
+    let peeled = peel_transparent(tcx, ty);
+    if peeled != ty {
+        if !needs_clone(tcx, peeled) {
+            return value;
+        }
+        if !crosses_transparent_union(tcx, ty) {
+            return clone_expr(cgu, peeled, value);
+        }
+        if should_outline(tcx, peeled) {
+            return jsast::call(intern_clone_fn(cgu, ty), vec![value]);
+        }
+    } else if should_outline(tcx, peeled) {
+        return jsast::call(intern_clone_fn(cgu, ty), vec![value]);
+    }
+    clone_inline(cgu, ty, value)
+}
+
+/// Builds the inline clone expression for `ty` (used directly for small types and as the body of
+/// interned clone helpers for wider/nested types).
+fn clone_inline<'tcx>(cgu: &CguCx<'tcx>, ty: Ty<'tcx>, value: Expr) -> Expr {
+    let tcx = cgu.tcx;
     // A transparent wrapper is its field, and is copied the way the field is — except when a union
     // is among the wrappers, where it may hold nothing at all. `MaybeUninit::uninit()` is
     // `undefined` (see [`transparent_field_indexed`]), and a copy of an uninitialized value is
@@ -53,7 +161,7 @@ pub(crate) fn clone_expr<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, value: Expr) -> 
         if !needs_clone(tcx, peeled) {
             return value;
         }
-        let copy = clone_expr(tcx, peeled, value.clone());
+        let copy = clone_expr(cgu, peeled, value.clone());
         if !crosses_transparent_union(tcx, ty) {
             return copy;
         }
@@ -65,7 +173,7 @@ pub(crate) fn clone_expr<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, value: Expr) -> 
     }
     // `x` if `x` is copied as is, `clone_expr(x)` if it needs one of its own.
     let clone_field = |field_ty: Ty<'tcx>, read: Expr| {
-        if needs_clone(tcx, field_ty) { clone_expr(tcx, field_ty, read) } else { read }
+        if needs_clone(tcx, field_ty) { clone_expr(cgu, field_ty, read) } else { read }
     };
 
     match ty.kind() {
@@ -83,7 +191,7 @@ pub(crate) fn clone_expr<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, value: Expr) -> 
                 .collect();
             jsast::object(entries)
         }
-        ty::Adt(def, args) if def.is_enum() => clone_enum(tcx, def, args, value),
+        ty::Adt(def, args) if def.is_enum() => clone_enum(cgu, def, args, value),
         ty::Tuple(tys) => jsast::array(
             tys.iter()
                 .enumerate()
@@ -97,10 +205,7 @@ pub(crate) fn clone_expr<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, value: Expr) -> 
         ty::Array(element_ty, _) if needs_clone(tcx, element_ty) => jsast::method_call(
             value,
             "map",
-            vec![jsast::arrow(
-                vec!["$e".to_string()],
-                clone_expr(tcx, element_ty, jsast::id("$e")),
-            )],
+            vec![clone_fn_expr(cgu, element_ty, "$e")],
         ),
         ty::Array(..) => jsast::method_call(value, "slice", vec![]),
         // A closure environment is an array of the captured values, in capture order.
@@ -133,11 +238,12 @@ pub(super) fn shallow_clone(value: Expr) -> Expr {
 /// Only reached for an enum that has an object: a [primitive](is_primitive_enum) one needs no copy
 /// at all ([`needs_clone`]).
 pub(super) fn clone_enum<'tcx>(
-    tcx: TyCtxt<'tcx>,
+    cgu: &CguCx<'tcx>,
     def: ty::AdtDef<'tcx>,
     args: ty::GenericArgs<'tcx>,
     value: Expr,
 ) -> Expr {
+    let tcx = cgu.tcx;
     let payload_needs_clone = def.variants().iter().any(|variant| {
         variant.fields.iter().any(|field| {
             needs_clone(tcx, tcx.normalize_erasing_regions(typing_env(), field.ty(tcx, args)))
@@ -158,7 +264,7 @@ pub(super) fn clone_enum<'tcx>(
             let field_ty = tcx.normalize_erasing_regions(typing_env(), field.ty(tcx, args));
             let read = jsast::member(value.clone(), key.clone());
             let read = if needs_clone(tcx, field_ty) {
-                clone_expr(tcx, field_ty, read)
+                clone_expr(cgu, field_ty, read)
             } else {
                 read
             };

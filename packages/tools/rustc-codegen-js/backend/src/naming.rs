@@ -172,6 +172,25 @@ impl<'tcx> Namer<'tcx> {
         }
     }
 
+    /// The name of the interned clone helper for an aggregate type `ty`.
+    ///
+    /// Uses the same cross-crate stable hash as [`Namer::vtable_name`] so identical helpers
+    /// interned in different crates share one name and deduplicate cleanly at link time.
+    pub(crate) fn clone_name(&self, ty: Ty<'tcx>) -> JsName {
+        let erased_ty = self.tcx.erase_and_anonymize_regions(ty);
+        let hash = self.tcx.with_stable_hashing_context(|mut hcx| {
+            let mut hasher = StableHasher::new();
+            erased_ty.stable_hash(&mut hcx, &mut hasher);
+            hasher.finish::<Hash64>()
+        });
+        let ty_str = self.stable_ty(ty);
+        let path = format!("clone::{ty_str}");
+        let key = format!("clone\u{1}{:016x}", hash.as_u64());
+        match self.style {
+            NameStyle::Readable | NameStyle::Mangled => JsName::new(readable(&path, &key)),
+        }
+    }
+
     /// A spelling of `ty` that every crate in a program agrees on.
     ///
     /// `format!("{ty}")` will not do. rustc prints a path relative to the crate printing it, and it

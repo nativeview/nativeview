@@ -690,3 +690,51 @@ test("hmap runtime helpers handle Tier 1 direct ops, Tier 2 collisions, tokens, 
   assert.equal(rt.hmap_typeid(linTid), rt.hmap_typeid(objTid));
   rt.lin_dealloc(linTid, 16, 4);
 });
+
+test("chunk_slice Object-model chunk views support aliasing, overwrite, copy isolation, unwindow, and addr", () => {
+  const rt = loadRuntime();
+  const flat = [10, 20, 30, 40, 50, 60, 70];
+  const win = { buf: flat, off: 1, w: 2 };
+  const chunks = rt.chunk_slice(win, 3, 2);
+  assert.equal(chunks.len, 3);
+  assert.equal(chunks.off, 0);
+  // Read through chunk view
+  assert.deepEqual(Array.from(chunks.buf[0]), [20, 30]);
+  assert.deepEqual(Array.from(chunks.buf[2]), [60, 70]);
+  // Element write aliases backing buffer
+  chunks.buf[1][0] = 44;
+  assert.equal(flat[3], 44);
+  // Whole-chunk overwrite preserves accessors and updates backing buffer
+  rt.overwrite(chunks.buf[1], [45, 55]);
+  assert.equal(flat[3], 45);
+  assert.equal(flat[4], 55);
+  // Accessors still live after overwrite
+  chunks.buf[1][1] = 56;
+  assert.equal(flat[4], 56);
+  // read_array produces an independent copy (does not alias backing buffer)
+  const copy = rt.read_array({ buf: chunks.buf, off: 0 }, 2);
+  copy[0] = 999;
+  assert.equal(flat[1], 20);
+  // write_array writes through to backing buffer
+  rt.write_array({ buf: chunks.buf, off: 2 }, [61, 71]);
+  assert.equal(flat[5], 61);
+  assert.equal(flat[6], 71);
+  // unwindow restores original flat buffer + offset (as_flattened)
+  const unwound = rt.unwindow({ buf: chunks.buf, off: 1 });
+  assert.equal(unwound.buf, flat);
+  assert.equal(unwound.off, 3);
+  // Synthetic address matches flat pointer at same element
+  assert.equal(rt.addr({ buf: chunks.buf, off: 1 }, 8), rt.addr({ buf: flat, off: 3 }, 4));
+
+  // Scale/unscale on field slot and prefix-header round-trip
+  const container = { ops: { abi_version: 1, host_ctx: 42 }, drop_arg: 7 };
+  const boxSlot = rt.box_new(container);
+  const opsPtr = { buf: container, off: "ops" };
+  const erased = rt.scale(opsPtr, 64);
+  assert.equal(erased.off, "ops");
+  assert.equal(erased.bo, 0);
+  const hdrPtr = rt.unscale(erased, 24, null);
+  assert.equal(hdrPtr.buf[hdrPtr.off].abi_version, 1);
+  const recoveredBox = rt.unscale(erased, 80, null);
+  assert.equal(recoveredBox, boxSlot);
+});

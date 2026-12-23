@@ -45,7 +45,9 @@ impl<'tcx> FnCx<'_, 'tcx> {
             }
             // The two part ways for an aggregate pointee: a reference to one is the object
             // itself, a raw pointer to one is a slot. See `ptr/`.
-            Rvalue::Ref(_, _, place) => self.codegen_ref(*place),
+            Rvalue::Ref(_, kind, place) => {
+                self.codegen_ref(*place, matches!(kind, rustc_middle::mir::BorrowKind::Mut { .. }))
+            }
             Rvalue::RawPtr(_, place) => self.codegen_raw_ptr(*place),
             Rvalue::Reborrow(_, _, place) => {
                 // The place already holds a reference; a reborrow copies it.
@@ -126,7 +128,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
                         self.codegen_operand(operand)
                     }
                     _ => value::clone_expr(
-                        self.tcx,
+                        self.cgu,
                         element_ty,
                         self.codegen_operand_aliased(operand),
                     ),

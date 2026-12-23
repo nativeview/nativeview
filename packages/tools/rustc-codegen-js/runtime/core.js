@@ -86,6 +86,10 @@ globalThis.__rt.overwrite = (target, value) => {
     else if (value !== null && typeof value === "object") target.TAG = value.TAG;
     return target;
   }
+  if (globalThis.__rt._elem_views && globalThis.__rt._elem_views.has(target)) {
+    for (let i = 0; i < value.length; i++) target[i] = value[i];
+    return target;
+  }
   if (Array.isArray(target)) {
     target.length = 0;
   } else {

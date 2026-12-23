@@ -112,7 +112,7 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
         let pointee = self.type_at(0);
         let read = ptr::deref_read(self.fx, pointee, self.arg(0));
         if value::needs_clone(tcx, pointee) {
-            value::clone_expr(tcx, pointee, read)
+            value::clone_expr(self.fx.cgu, pointee, read)
         } else {
             read
         }
@@ -133,7 +133,7 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
         let (x, y) = (self.arg(0), self.arg(1));
         let read = ptr::deref_read(self.fx, pointee, x.clone());
         let copy = if value::needs_clone(tcx, pointee) {
-            value::clone_expr(tcx, pointee, read)
+            value::clone_expr(self.fx.cgu, pointee, read)
         } else {
             read
         };

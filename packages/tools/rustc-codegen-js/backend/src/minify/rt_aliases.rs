@@ -109,6 +109,8 @@ const IMMUTABLE_RT_HELPERS: &[&str] = &[
     "unscale",
     "scale",
     "unwindow",
+    "window",
+    "chunk_slice",
 ];
 
 #[derive(Clone, Copy)]

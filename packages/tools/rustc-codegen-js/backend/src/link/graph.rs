@@ -54,39 +54,7 @@ pub(super) fn resolve(
             }
         }
     }
-    let mut byte_set = crate::classify::classify_program(types, &reachable_seeds);
-    if !byte_set.is_empty() {
-        loop {
-            let before = reachable_seeds.len();
-            for name in &reachable {
-                if let Some(item) = table.get(name)
-                    && let Some(ir) = item.ir.as_ref()
-                {
-                    let item_before = reachable_seeds.len();
-                    crate::lower::collect_chunk_cast_seeds(
-                        ir,
-                        types,
-                        &byte_set,
-                        &mut reachable_seeds,
-                    );
-                    if opts.byteset_report {
-                        for &seed in &reachable_seeds[item_before..] {
-                            seed_sources.push((seed, format!("chunk-cast: {}", item.debug_path)));
-                        }
-                    }
-                }
-            }
-            if reachable_seeds.len() == before {
-                break;
-            }
-            let next_set = crate::classify::classify_program(types, &reachable_seeds);
-            if next_set.len() == byte_set.len() {
-                byte_set = next_set;
-                break;
-            }
-            byte_set = next_set;
-        }
-    }
+    let byte_set = crate::classify::classify_program(types, &reachable_seeds);
     let mut hybrid_lowered: BTreeSet<JsName> = BTreeSet::new();
     if !byte_set.is_empty() || !reachable_seeds.is_empty() {
         let mut linear_unsized: std::collections::HashSet<crate::ir::TypeId> =

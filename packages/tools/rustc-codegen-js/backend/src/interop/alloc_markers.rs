@@ -12,7 +12,7 @@
 
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir;
-use rustc_middle::ty::{self, Binder, GenericArgs, TyCtxt};
+use rustc_middle::ty::{Binder, GenericArgs, TyCtxt};
 use rustc_span::Spanned;
 
 use crate::base::FnCx;
@@ -82,24 +82,12 @@ impl<'tcx> FnCx<'_, 'tcx> {
         destination: mir::Place<'tcx>,
     ) -> Vec<Stmt> {
         let tcx = self.tcx;
-        let bound_args = generic_args.skip_binder();
-        let mut types = bound_args.types();
-        let data_ty = types.next().unwrap_or(tcx.types.u8);
-        let inner_ty = types.next().unwrap_or(tcx.types.u8);
-
+        let _ = generic_args;
         let lowered: Vec<Expr> =
             args.iter().map(|arg| self.at(arg.span, || self.codegen_operand(&arg.node))).collect();
 
         let expr = match marker {
-            "from_raw" => {
-                if matches!(value::peel_pattern(data_ty).kind(), ty::Str) {
-                    return vec![jsast::expr_stmt(self.zombie(format!(
-                        "rustc_codegen_js cannot cast a pointer to `{data_ty}` into a pointer to \
-                         `{inner_ty}`"
-                    )))];
-                }
-                jsast::rt_call("rc_from_raw", lowered)
-            }
+            "from_raw" => jsast::rt_call("rc_from_raw", lowered),
             "from_raw_dangling" => lowered.into_iter().next().unwrap_or_else(jsast::undefined),
             _ => {
                 return vec![jsast::expr_stmt(self.zombie(format!(

@@ -32,8 +32,7 @@ mod transmute;
 
 pub(crate) use lin_static::LinStaticPool;
 pub(crate) use touch::{
-    collect_chunk_cast_seeds, collect_hybrid_callees, collect_linear_unsized_targets,
-    touches_byte_set,
+    collect_hybrid_callees, collect_linear_unsized_targets, touches_byte_set,
 };
 use mem::is_linear_aggregate;
 

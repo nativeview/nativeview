@@ -158,16 +158,25 @@ pub(super) fn lower_aggregate(
                 pre.append(&mut p2);
                 return (pre, ptr);
             }
-            if let Some(pointee) = to_p
-                && matches!(
+            if let Some(pointee) = to_p {
+                if let Some(TypeKind::Slice(elem)) = cx.types.get(pointee).map(|i| &i.kind)
+                    && !cx.byte_set.contains(*elem)
+                    && let Some(TypeKind::Array { len, .. }) = cx.types.get(*elem).map(|i| &i.kind)
+                {
+                    return (
+                        pre,
+                        jsast::rt_call("chunk_slice", vec![ptr, meta, jsast::num(*len as f64)]),
+                    );
+                }
+                if matches!(
                     cx.types.get(pointee).map(|i| &i.kind),
                     Some(TypeKind::Slice(_) | TypeKind::Str)
-                )
-            {
-                return (
-                    pre,
-                    jsast::call(jsast::member(jsast::id("__rt"), "slice"), vec![ptr, meta]),
-                );
+                ) {
+                    return (
+                        pre,
+                        jsast::call(jsast::member(jsast::id("__rt"), "slice"), vec![ptr, meta]),
+                    );
+                }
             }
             let (mut p2, ptr) = if from_p.is_some_and(|fp| !cx.byte_set.contains(fp))
                 && to_p.is_some_and(|tp| cx.byte_set.contains(tp))

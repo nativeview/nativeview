@@ -207,7 +207,7 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
             .map(|(i, element_ty)| {
                 let element = jsast::index(pack.clone(), jsast::num(i as f64));
                 if value::needs_clone(tcx, element_ty) {
-                    value::clone_expr(tcx, element_ty, element)
+                    value::clone_expr(self.fx.cgu, element_ty, element)
                 } else {
                     element
                 }

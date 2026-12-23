@@ -133,6 +133,13 @@ globalThis.__rt.addr = (p, size) => {
   if (typeof p !== "object") return 0;
   if (p._enumLinAddr !== undefined) return p._enumLinAddr >>> 0;
   if (p.buf === globalThis.__rt.U8 && typeof p.off === "number") return p.off >>> 0;
+  const cmeta = globalThis.__rt._chunk_meta && globalThis.__rt._chunk_meta.get(p.buf);
+  if (cmeta !== undefined) {
+    return globalThis.__rt.addr(
+      { buf: cmeta.buf, off: cmeta.off + (p.off | 0) * cmeta.w },
+      cmeta.w > 0 ? size / cmeta.w : size,
+    );
+  }
   globalThis.__rt._named(p, "addr");
   const key = typeof p.buf === "object" && p.buf !== null ? p.buf : p;
   // A dangling pointer keeps the alignment it was born as, which is the
@@ -249,6 +256,13 @@ globalThis.__rt.ptr_cmp = (a, b, size) => {
 // Hybrid pointer/slice helpers (shared across Object-model and linear memory)
 // ---------------------------------------------------------------------------
 
+globalThis.__rt.dyn_field = (rec, key) => {
+  const v = rec[key];
+  const isPtrVal = v !== null && typeof v === "object"
+    && (("buf" in v && "off" in v) || ("ptr" in v && Array.isArray(v.meta)));
+  return v !== null && typeof v === "object" && !isPtrVal ? v : { buf: rec, off: key };
+};
+
 globalThis.__rt.fat_field_ptr = (p, off, name, meta) => {
   const a = Array.isArray(meta) && typeof meta[2] === "number" && meta[2] > 1 ? meta[2] : 1;
   const alignedOff = (off + a - 1) & ~(a - 1);
@@ -257,12 +271,7 @@ globalThis.__rt.fat_field_ptr = (p, off, name, meta) => {
     if (p.buf === globalThis.__rt.U8) return (p.off + alignedOff) >>> 0;
     const rec = p.buf !== undefined && p.off !== undefined ? p.buf[p.off] : p;
     if (name !== undefined) {
-      if (Array.isArray(meta)) {
-        const v = rec[name];
-        const isPtrVal = v !== null && typeof v === "object"
-          && (("buf" in v && "off" in v) || ("ptr" in v && Array.isArray(v.meta)));
-        return v !== null && typeof v === "object" && !isPtrVal ? v : { buf: rec, off: name };
-      }
+      if (Array.isArray(meta)) return globalThis.__rt.dyn_field(rec, name);
       return { buf: rec, off: name };
     }
   }
@@ -423,9 +432,30 @@ globalThis.__rt.lin_array_view = (p, count, kind, align) => {
 };
 
 // tail_rec(p): unwraps a `{ buf, off }` heap slot when a reference `&RcInner<dyn T>`
-// arrives from `NonNull::as_ref` on a raw fat pointer, while passing plain struct
-// objects through unchanged.
-globalThis.__rt.tail_rec = (p) =>
-  p !== null && typeof p === "object" && p.buf !== undefined && p.off !== undefined
-    ? p.buf[p.off]
-    : p;
+// or erased `*const Aggregate -> *const ()` arrives from a raw pointer, while passing
+// plain struct objects, numeric addresses (`null()`, `Weak::new()`'s `usize::MAX`), and
+// dangling alignment slots through unchanged.
+globalThis.__rt.tail_rec = (p) => {
+  if (p !== null && typeof p === "object" && p.buf !== undefined && p.off !== undefined
+      && !globalThis.__rt._dangling_of.has(p.buf)) {
+    const obj = p.buf[p.off];
+    if (obj !== null && typeof obj === "object" && !globalThis.__rt._boxes.has(obj)) {
+      globalThis.__rt._boxes.set(obj, p);
+    }
+    return obj;
+  }
+  return p;
+};
+
+// tail_slice(p, key, meta): projects the unsized slice tail of a raw
+// `*mut RcInner<[T]>` / `*mut ArcInner<[T]>`. Coercions from `Rc<[T; N]>` /
+// `Arc<[T; N]>` store the array in `rec[key]`; `retype_rc` allocations place
+// the elements in `p.buf` immediately after the header at `p.off + 1`.
+globalThis.__rt.tail_slice = (p, key, meta) => {
+  const isSlot = p !== null && typeof p === "object" && p.buf !== undefined && p.off !== undefined;
+  const rec = isSlot ? p.buf[p.off] : p;
+  const field = rec[key];
+  if (Array.isArray(field)) return { buf: field, off: 0, len: meta };
+  if (isSlot) return { buf: p.buf, off: (p.off | 0) + 1, len: meta };
+  return { buf: field, off: 0, len: meta };
+};

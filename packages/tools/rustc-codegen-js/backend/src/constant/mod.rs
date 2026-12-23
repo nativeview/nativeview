@@ -271,6 +271,8 @@ fn read_alloc<'tcx>(
             let upvars = args.as_closure().upvar_tys();
             if upvars.is_empty() { jsast::undefined() } else { jsast::array(upvars.iter().enumerate().map(|(i, el)| field(i, el)).collect()) }
         }
+        // A function item (`fn() {foo}`) is a zero-sized marker type.
+        ty::FnDef(..) => jsast::undefined(),
         ty::Array(element_ty, count) => {
             let count = count.try_to_target_usize(tcx).unwrap_or_default() as usize;
             if let Some(encoded) = raw::encode_u8_slice_b64(tcx, alloc, offset, element_ty, count) {
@@ -383,6 +385,30 @@ fn read_pointer<'tcx>(
         // pointer. A thin one is that number. A wide one is not: `{ buf, off, len }` needs a
         // buffer, and there is none to name.
         if wide {
+            let addr = pointer.offset.bytes();
+            let is_raw = matches!(ty.kind(), ty::RawPtr(..));
+            if pointer.readable
+                && pointer.meta == Some(0)
+                && ((addr > 0 && addr < 4096) || (is_raw && addr == 0))
+            {
+                let pointee = ty.builtin_deref(true);
+                if matches!(ty.kind(), ty::Ref(_, inner, ty::Mutability::Not) if matches!(inner.kind(), ty::Str)) {
+                    return jsast::string(String::new());
+                }
+                if matches!(pointee.map(Ty::kind), Some(ty::Slice(_) | ty::Str)) {
+                    if addr > 0 && addr < 4096 {
+                        return jsast::rt_call(
+                            "slice",
+                            vec![jsast::num(addr as f64), jsast::num(0.0)],
+                        );
+                    }
+                    return crate::ptr::fat_slice(
+                        jsast::array(Vec::new()),
+                        jsast::num(0.0),
+                        jsast::num(0.0),
+                    );
+                }
+            }
             return zombie(
                 cgu,
                 log,

@@ -70,13 +70,16 @@ pub(crate) fn cast_str<'tcx>(
     to_pointee: Ty<'tcx>,
     value: Expr,
 ) -> Option<Expr> {
-    cast_str_with_mut(fx, from_pointee, to_pointee, false, false, value)
+    cast_str_with_flags(fx, from_pointee, to_pointee, false, false, false, false, value)
 }
 
-fn cast_str_with_mut<'tcx>(
+#[allow(clippy::too_many_arguments)]
+fn cast_str_with_flags<'tcx>(
     fx: &FnCx<'_, 'tcx>,
     from_pointee: Ty<'tcx>,
     to_pointee: Ty<'tcx>,
+    from_is_raw: bool,
+    to_is_raw: bool,
     from_is_mut: bool,
     to_is_mut: bool,
     value: Expr,
@@ -85,6 +88,11 @@ fn cast_str_with_mut<'tcx>(
     let to = peel_pattern(to_pointee);
     let (from_str, to_str) = (matches!(from.kind(), ty::Str), matches!(to.kind(), ty::Str));
     if !from_str && !to_str {
+        return None;
+    }
+    if crate::value::unsized_tail(fx.tcx, to).is_some()
+        || crate::value::unsized_tail(fx.tcx, from).is_some()
+    {
         return None;
     }
     let unsupported = || {
@@ -96,7 +104,7 @@ fn cast_str_with_mut<'tcx>(
     };
     Some(match (from_str, to_str) {
         (true, true) => {
-            if from_is_mut && !to_is_mut {
+            if !to_is_raw && !to_is_mut && (from_is_raw || from_is_mut) {
                 jsast::rt_call("as_str", vec![value])
             } else {
                 value
@@ -109,7 +117,7 @@ fn cast_str_with_mut<'tcx>(
         },
         (false, true) => match from.kind() {
             ty::Slice(element) => match ByteElement::of(fx.tcx, element) {
-                Some(_) if to_is_mut => value,
+                Some(_) if to_is_mut || to_is_raw => value,
                 Some(form) => bytes_to_str(fx, form, value),
                 None => unsupported(),
             },
@@ -134,6 +142,8 @@ pub(crate) fn cast_str_ptr<'tcx>(
     let to_p = peel_pattern(to_ty);
     let from_pointee = from_p.builtin_deref(true)?;
     let to_pointee = to_p.builtin_deref(true)?;
+    let from_is_raw = matches!(from_p.kind(), ty::RawPtr(..));
+    let to_is_raw = matches!(to_p.kind(), ty::RawPtr(..));
     let from_is_mut = matches!(
         from_p.kind(),
         ty::Ref(_, _, ty::Mutability::Mut) | ty::RawPtr(_, ty::Mutability::Mut)
@@ -142,7 +152,16 @@ pub(crate) fn cast_str_ptr<'tcx>(
         to_p.kind(),
         ty::Ref(_, _, ty::Mutability::Mut) | ty::RawPtr(_, ty::Mutability::Mut)
     );
-    cast_str_with_mut(fx, from_pointee, to_pointee, from_is_mut, to_is_mut, value)
+    cast_str_with_flags(
+        fx,
+        from_pointee,
+        to_pointee,
+        from_is_raw,
+        to_is_raw,
+        from_is_mut,
+        to_is_mut,
+        value,
+    )
 }
 
 /// Whether `ty` is `u8`, the element of every byte view.

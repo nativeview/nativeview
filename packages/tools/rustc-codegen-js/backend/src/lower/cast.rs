@@ -191,13 +191,8 @@ pub(super) fn lower_cast(
                 cx.types.get(to_ty).map(|i| &i.kind)
                 && *bits > 32
             {
-                (
-                    Vec::new(),
-                    jsast::rt_call(
-                        "f2i_big",
-                        vec![val, jsast::num(f64::from(*bits)), jsast::boolean(*signed)],
-                    ),
-                )
+                let args = vec![val, jsast::num(f64::from(*bits)), jsast::boolean(*signed)];
+                (Vec::new(), jsast::rt_call("f2i_big", args))
             } else {
                 (Vec::new(), mask_int(cx.types, to_ty, jsast::binary(BinOp::BitOr, val, jsast::num(0))))
             }
@@ -207,10 +202,7 @@ pub(super) fn lower_cast(
             Vec::new(),
             jsast::arrow(
                 vec!["...$a".to_owned()],
-                jsast::call(
-                    jsast::id(name.as_str()),
-                    vec![jsast::undefined(), jsast::id("...$a")],
-                ),
+                jsast::call(jsast::id(name.as_str()), vec![jsast::undefined(), jsast::id("...$a")]),
             ),
         ),
         IrCastKind::ArrayToPointer => wrap_array_to_slot(cx, val),
@@ -556,10 +548,20 @@ pub(super) fn convert_ptr_rep(
         (Some(fp), Some(tp)) if !cx.byte_set.contains(fp) && !cx.byte_set.contains(tp) => {
             let from_sz = cx.type_size(fp);
             let to_sz = cx.type_size(tp);
-            if matches!(cx.types.get(fp).map(|i| &i.kind), Some(TypeKind::Array { .. }))
+            if let Some(TypeKind::Array { elem, len }) = cx.types.get(tp).map(|i| &i.kind)
+                && peel_transparent(cx.types, fp) == peel_transparent(cx.types, *elem)
+            {
+                let mut args = vec![val, jsast::num(*len as f64)];
+                if let Some(kind) = super::place::lin_slot_kind(cx, *elem) {
+                    args.push(jsast::string(kind));
+                }
+                (Vec::new(), jsast::rt_call("window", args))
+            } else if matches!(cx.types.get(fp).map(|i| &i.kind), Some(TypeKind::Array { .. }))
                 && !matches!(cx.types.get(tp).map(|i| &i.kind), Some(TypeKind::Array { .. }))
             {
-                wrap_array_to_slot(cx, val)
+                (Vec::new(), jsast::rt_call("unwindow", vec![val]))
+            } else if let Some(reproj) = reproject_object_field0(cx, fp, tp, &val) {
+                reproj
             } else if from_sz == 1 && to_sz > 1 {
                 let tp_inner = peel_transparent(cx.types, tp);
                 let mk = if is_big_int(cx.types, tp_inner) {
@@ -584,6 +586,44 @@ pub(super) fn convert_ptr_rep(
         }
         _ => (Vec::new(), val),
     }
+}
+
+fn reproject_object_field0(
+    cx: &LowerCx<'_>,
+    fp: TypeId,
+    tp: TypeId,
+    val: &Expr,
+) -> Option<(Vec<Stmt>, Expr)> {
+    let (mut cur, target) = (peel_transparent(cx.types, fp), peel_transparent(cx.types, tp));
+    if cur == target {
+        return None;
+    }
+    let mut names = Vec::new();
+    for _ in 0..8 {
+        let Some(TypeKind::Struct { fields, transparent_field: None, .. }) =
+            cx.types.get(cur).map(|i| &i.kind)
+        else {
+            return None;
+        };
+        let first = fields.iter().find(|f| cx.types.get(f.ty).is_some_and(|i| !i.is_zst))?;
+        if first.offset != 0 {
+            return None;
+        }
+        names.push(first.name.clone());
+        cur = peel_transparent(cx.types, first.ty);
+        if cur == target {
+            let (bind, mut tmp) = cx.temp(val.clone());
+            let mut pre = vec![bind];
+            for name in names {
+                let obj = jsast::index(jsast::member(tmp.clone(), "buf"), jsast::member(tmp, "off"));
+                let (b, t) = cx.temp(jsast::object_of(vec![("buf", obj), ("off", jsast::string(name))]));
+                pre.push(b);
+                tmp = t;
+            }
+            return Some((pre, tmp));
+        }
+    }
+    None
 }
 
 pub(super) fn peel_transparent(types: &crate::ir::TypeTable, mut ty: TypeId) -> TypeId {

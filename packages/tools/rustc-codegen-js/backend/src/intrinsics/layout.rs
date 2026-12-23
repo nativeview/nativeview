@@ -181,6 +181,14 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
                 };
                 Outcome::Value(jsast::binary(JsBinOp::Add, prefix, tail_bytes))
             }
+            ty::Str => {
+                if !size {
+                    return Outcome::Value(self.usize_literal(layout.align.bytes()));
+                }
+                let prefix = self.usize_literal(layout.size.bytes());
+                let meta = jsast::member(self.arg(0), "meta");
+                Outcome::Value(jsast::binary(JsBinOp::Add, prefix, meta))
+            }
             ty::Dynamic(..) => {
                 let meta = self.temp(jsast::member(self.arg(0), "meta"));
                 let tail_align = jsast::index(meta.clone(), jsast::num(VTABLE_ALIGN_SLOT));

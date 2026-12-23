@@ -12,12 +12,12 @@ Mode enabled. It is not wired into NativeView's web build yet; see Status below.
 
 The backend compiles `#![no_core]`, `#![no_std]`, and full `std` crates (including `web-sys` / `js-sys` / `#[wasm_bindgen]` apps) against `core`, `alloc`, and `std`, which `scripts/build_sysroot.sh` compiles into a `wasm32-unknown-unknown` sysroot. `{:?}` (`Debug`), `std::collections::{HashMap, HashSet}` (backed by a two-tier JS `Map` kernel rather than `hashbrown`), `Mutex`, `OnceLock`, `thread_local!`, and a zero-WASM `wasm-bindgen` runtime (`backend/src/wbg.rs`, `runtime/{wbg,wbg_bind}.js`) are supported.
 
-Verified in headless Chrome with `--js-flags=--jitless` (`WebAssembly` undefined, runtime `shim.js` is `164.5 KiB` raw / `41.9 KiB` gzip):
+Verified in headless Chrome with `--js-flags=--jitless` (`WebAssembly` undefined, runtime `shim.js` is `171.5 KiB` raw / `43.4 KiB` gzip):
 
-| Crate | Mode | Raw JS | Gzip JS | `--jitless` init / mount | Verified interactions |
-|---|---|---:|---:|---:|---|
-| `nativeview-embed-card` (`--features web`) | `js-minify=on` | `5.64 MiB` | `1.02 MiB` | `4.3 ms` / `214.7 ms` | Renders `20×20` `#0ea5e9` `<svg>` icon; button increments `Count: 0 -> 1`, 0 errors |
-| `nativeview-docs-site` (default features) | `js-minify=on` | `46.13 MiB` | `6.73 MiB` | `10.7 ms` / `8.39 s` | Full landing render (603 DOM nodes, 327 scene nodes, live `Spring & Controls` chart, benchmarks section), 0 errors |
+| Crate | Mode | Raw JS | Gzip JS | Hybrid funcs | `--jitless` init / mount | Verified interactions |
+|---|---|---:|---:|---:|---:|---|
+| `nativeview-embed-card` (`--features web`) | `js-minify=on` | `5.08 MiB` | `875.6 KiB` | `0 / 15,398` (`0.0%`) | `4.1 ms` / `107.1 ms` | Renders `20×20` `#0ea5e9` `<svg>` icon; button increments `Count: 0 -> 1` and emits `on_increment`, 0 errors |
+| `nativeview-docs-site` (default features) | `js-minify=on` | `40.16 MiB` | `5.49 MiB` | `3 / 134,576` (`0.0%`) | `11.5 ms` / `3.62 s` | Full docs page render (1,074 DOM nodes, sidebar, top nav, code block, TOC), 0 errors |
 
 Stdlib collections and smart pointers (`HashMap`, `HashSet`, `BTreeMap`, `Vec<T>`, `String`, `Box`, `Rc`/`Arc`) use JS-native storage in the Object-model path (`patches/hash/`, `patches/btree/`, `patches/raw_vec/mod.rs`, `patches/0005-string-js-native.patch`, `patches/0006-box-rc-arc-js-native.patch`, `backend/src/interop/{hmap,vec,str,alloc_markers}.rs`): `HashMap`/`HashSet` use a direct JS `Map` for stdlib primitive, string, and `TypeId` keys with standard hashers and a hash-bucket JS `Map` fallback for all other `(K, S)` pairs; `Vec<T>` allocates plain JS `Array` buffers for non-ZST `T ∉ ByteSet` (zero allocation for ZSTs, linear memory for `T ∈ ByteSet`); and `String` keeps a native JS `string` on the fast path while lazily demoting to `Vec<u8>` on mutable byte access (`as_mut_vec`, `as_mut_str`, `into_bytes`, `into_raw_parts`).
 
@@ -45,7 +45,7 @@ Known defects:
 | `structurizer/` | `nativeview-structurizer`: rebuilds loops, `if`s and `switch`es from a control-flow graph |
 | `js-host/` | `nativeview-js-host`: the JavaScript engine's `Map` as `HashMap`/`HashSet` for compiled programs |
 | `runtime/` | the `__rt` runtime shim compiled programs call, in fragments (`scripts/env.sh` lists the order) |
-| `patches/` | sysroot patches and JS-native stdlib kernels (`HashMap`/`HashSet`, `BTreeMap`, `RawVec`, `String`, `Box`/`Rc`, direct `catch_unwind`, `transmute_copy`) applied before building the sysroot |
+| `patches/` | sysroot patches and JS-native stdlib kernels (`HashMap`/`HashSet`, `BTreeMap`, `RawVec`, `String`, `Box`/`Rc`, direct `catch_unwind`, `transmute_copy`, tagged `LazyLock`, `Rc`/`Arc` uninit `data_ptr`) applied before building the sysroot |
 | `examples/no-core/` | `#![no_core]` programs against `examples/mini_core.rs`, with expected output |
 | `examples/core-tests/` | `#![no_std]` programs against the backend-built `core` and `alloc` |
 | `examples/emit/` | golden files of the emitted JavaScript |
