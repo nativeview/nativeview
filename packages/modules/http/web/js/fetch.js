@@ -32,7 +32,7 @@ import { NvHttpPolicy } from './nv_http_policy.generated.js';
  * }} CancellableHttpCall
  */
 
-const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']);
+const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
 const FORBIDDEN_HEADER_RE = /[\r\n\0]/;
 const NV_HTTP_ERR = Symbol('nvHttpStatus');
 
@@ -109,6 +109,52 @@ export function resolveRequestBounds(req) {
   const maxResponseBytes = Math.min(requestedCap, NvHttpPolicy.maxResponseBytes);
   const maxRedirects = req.followRedirects === false ? 0 : NvHttpPolicy.maxRedirects;
   return { timeoutMs, maxResponseBytes, maxRedirects };
+}
+
+/**
+ * Resolves single-sourced streaming credit, transfer progress throttle, and beacon limits
+ * from `NvHttpPolicy` (`[INV:host-policy-single-source]`).
+ */
+export function resolveStreamAndTransferBounds() {
+  return {
+    progressMinIntervalMs: NvHttpPolicy.progressMinIntervalMs,
+    progressMinBytesDelta: NvHttpPolicy.progressMinBytesDelta,
+    defaultStreamReadCredits: NvHttpPolicy.defaultStreamReadCredits,
+    maxBeaconBytes: NvHttpPolicy.maxBeaconBytes,
+  };
+}
+
+/**
+ * Dispatches a lifecycle-safe browser beacon bounded by `NvHttpPolicy.maxBeaconBytes`.
+ * @param {string} rawUrl
+ * @param {Uint8Array | null | undefined} body
+ * @param {string} [contentType]
+ * @param {((url: string, data?: BodyInit | null) => boolean) | null} [beaconImpl]
+ * @returns {boolean}
+ */
+export function sendBrowserBeacon(rawUrl, body, contentType, beaconImpl) {
+  const targetUrl = validateBrowserUrl(rawUrl);
+  const bytes = body ? new Uint8Array(body) : new Uint8Array(0);
+  if (bytes.byteLength > NvHttpPolicy.maxBeaconBytes) {
+    throw httpStatusError(
+      HttpStatus.InvalidArg,
+      `HTTP beacon payload (${bytes.byteLength}) exceeds limit (${NvHttpPolicy.maxBeaconBytes})`,
+    );
+  }
+  const fn =
+    typeof beaconImpl === 'function'
+      ? beaconImpl
+      : typeof globalThis.navigator?.sendBeacon === 'function'
+        ? globalThis.navigator.sendBeacon.bind(globalThis.navigator)
+        : null;
+  if (!fn) {
+    throw httpStatusError(HttpStatus.Unsupported, 'navigator.sendBeacon is unavailable');
+  }
+  const payload =
+    typeof Blob === 'function' && contentType
+      ? new Blob([bytes], { type: contentType })
+      : bytes;
+  return Boolean(fn(targetUrl, payload));
 }
 
 /**

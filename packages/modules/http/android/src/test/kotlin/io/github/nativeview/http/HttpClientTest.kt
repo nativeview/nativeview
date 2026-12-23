@@ -52,6 +52,7 @@ private fun methodName(method: HttpMethod): String = when (method) {
     HttpMethod.Patch -> "PATCH"
     HttpMethod.Delete -> "DELETE"
     HttpMethod.Head -> "HEAD"
+    HttpMethod.Options -> "OPTIONS"
 }
 
 /** Minimal loopback HTTP/1.1 test server built on [ServerSocket] (works on JVM and Android unit tests). */

@@ -42,6 +42,7 @@ final class _DartIoHttpTransport implements NvServiceTransport {
         headers: headers,
         body: Uint8List.fromList(chunks),
         finalUrl: req.url,
+        protocol: HttpProtocol.http11,
       );
       final w = WireWriter();
       out.encodeWire(w);
@@ -76,6 +77,9 @@ Future<void> main() async {
       timeoutMs: 0,
       maxResponseBytes: 0,
       followRedirects: true,
+      sessionId: 0,
+      connectTimeoutMs: 0,
+      readTimeoutMs: 0,
     ));
     final body = utf8.decode(response.body);
     // #endregion quickstart

@@ -289,6 +289,7 @@ fn handle_action(
                 body_preview,
                 error,
                 timestamp_ms: 0,
+                metrics: None,
             });
             Ok(PluginValue::map([
                 ("id", PluginValue::Int(id as i64)),

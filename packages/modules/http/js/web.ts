@@ -3,6 +3,7 @@ import {
   HttpClient,
   HttpMethod,
   HttpMethods,
+  HttpProtocol,
   decodeHttpRequestWire,
   encodeHttpResponseWire,
   type HttpDirectWasmExports,
@@ -22,6 +23,7 @@ const HTTP_METHOD_NAMES: Record<number, string> = {
   [HttpMethod.Patch]: 'PATCH',
   [HttpMethod.Delete]: 'DELETE',
   [HttpMethod.Head]: 'HEAD',
+  [HttpMethod.Options]: 'OPTIONS',
 };
 
 export interface LoadedHttpModule {
@@ -79,6 +81,8 @@ export async function loadHttpWasm(
               headers: respHeaders,
               body: respBody,
               finalUrl: res.url || req.url,
+              protocol: HttpProtocol.Unknown,
+              metrics: null,
             });
             const encoded = w.toBytes();
             const ptr = wasmExports.nv_hybrid_alloc(encoded.byteLength);

@@ -4,6 +4,7 @@ import type { NvRawHostEvent, NvServiceTransport } from '@nativeview/host';
 import {
   HttpClient,
   HttpMethod,
+  HttpProtocol,
   decodeHttpRequestWire,
   encodeHttpResponseWire,
   type HttpHeader,
@@ -30,7 +31,14 @@ class FetchHttpTransport implements NvServiceTransport {
     res.headers.forEach((value, name) => headers.push({ name, value }));
     const body = new Uint8Array(await res.arrayBuffer());
     const w = new _nv.WireWriter();
-    encodeHttpResponseWire(w, { status: res.status, headers, body, finalUrl: res.url || req.url });
+    encodeHttpResponseWire(w, {
+      status: res.status,
+      headers,
+      body,
+      finalUrl: res.url || req.url,
+      protocol: HttpProtocol.Unknown,
+      metrics: null,
+    });
     return w.toBytes();
   }
 
@@ -58,6 +66,14 @@ async function main(): Promise<void> {
       timeoutMs: 0,
       maxResponseBytes: 0,
       followRedirects: true,
+      sessionId: 0n,
+      customMethod: null,
+      bodySource: null,
+      connectTimeoutMs: 0,
+      readTimeoutMs: 0,
+      redirectPolicyOverride: null,
+      cachePolicyOverride: null,
+      webOptions: null,
     });
     const body = new TextDecoder().decode(response.body);
     // #endregion quickstart

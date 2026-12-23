@@ -1,0 +1,306 @@
+//! Isolated HTTP session registry (`session_id = 0` default + `create_session`/`close_session`),
+//! `HttpCapabilities` reporting, W3C trace propagation, and interactive auth challenge tracking.
+
+pub mod metrics;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+use nativeview_abi::NvModStatus;
+
+use crate::cache::{CookieJar, HttpCacheStore};
+use crate::client::{HttpClient, HttpClientConfig};
+use crate::spec::{
+    AuthChallenge, AuthChallengeDecision, HttpCacheConfig, HttpCachePolicy, HttpCapabilities,
+    HttpCookieConfig, HttpCookieMode, HttpEngine, HttpHeader, HttpNetworkConstraints,
+    HttpProxyConfig, HttpRedirectPolicy, HttpSchemePolicy, HttpSessionConfig, HttpSsrfPolicy,
+    HttpTlsConfig, HttpTlsVersion, HttpTracePropagation, push_http_auth_challenge,
+};
+use crate::ssrf::{SchemePolicy, SsrfPolicy};
+
+pub use metrics::{MetricsTracker, generate_traceparent, inject_w3c_trace_headers};
+
+/// Returns the [`HttpCapabilities`] reported by the embedded Rust `nativeview-http` engine.
+#[must_use]
+pub const fn rust_engine_capabilities() -> HttpCapabilities {
+    HttpCapabilities {
+        http2: false,
+        http3: false,
+        streaming_response: true,
+        streaming_request: true,
+        multipart_file_stream: true,
+        background_download: false,
+        background_upload: false,
+        pause_resume: true,
+        cert_pinning: false,
+        mtls_os_keystore: false,
+        system_proxy: false,
+        auth_challenges: true,
+        http_cache: true,
+        cookie_jar: true,
+        webview_cookie_sync: false,
+        transaction_metrics: true,
+        keepalive_beacon: true,
+        hardened_ssrf: true,
+    }
+}
+
+/// Converts a spec [`HttpSsrfPolicy`] into [`SsrfPolicy`].
+#[must_use]
+pub const fn map_ssrf_policy(policy: HttpSsrfPolicy) -> SsrfPolicy {
+    match policy {
+        HttpSsrfPolicy::AllowAll => SsrfPolicy::AllowAll,
+        HttpSsrfPolicy::BlockNonGlobal | HttpSsrfPolicy::BlockPrivate => SsrfPolicy::BlockNonGlobal,
+        HttpSsrfPolicy::AllowLoopback => SsrfPolicy::AllowLoopback,
+    }
+}
+
+/// Converts a spec [`HttpSchemePolicy`] into [`SchemePolicy`].
+#[must_use]
+pub const fn map_scheme_policy(policy: HttpSchemePolicy) -> SchemePolicy {
+    match policy {
+        HttpSchemePolicy::HttpsOnly => SchemePolicy::HttpsOnly,
+        HttpSchemePolicy::HttpAndHttps => SchemePolicy::HttpAndHttps,
+        HttpSchemePolicy::HttpsOrLoopbackHttp => SchemePolicy::HttpsOrLoopbackHttp,
+    }
+}
+
+/// Constructs a sensible default [`HttpSessionConfig`] matching `HttpClientConfig::default()`.
+#[must_use]
+pub fn default_session_config() -> HttpSessionConfig {
+    HttpSessionConfig {
+        engine: HttpEngine::HardenedRust,
+        ssrf_policy: HttpSsrfPolicy::BlockNonGlobal,
+        scheme_policy: HttpSchemePolicy::HttpAndHttps,
+        tls: HttpTlsConfig {
+            min_version: HttpTlsVersion::Tls12,
+            max_version: HttpTlsVersion::Tls13,
+            spki_sha256_pins: Vec::new(),
+            extra_ca_pem: Vec::new(),
+            client_identity: None,
+        },
+        proxy: HttpProxyConfig::Direct,
+        cache: HttpCacheConfig {
+            policy: HttpCachePolicy::NoStore,
+            memory_capacity_bytes: 0,
+            disk_capacity_bytes: 0,
+            disk_path: None,
+        },
+        cookies: HttpCookieConfig {
+            mode: HttpCookieMode::Disabled,
+            storage_path: None,
+        },
+        constraints: HttpNetworkConstraints {
+            allows_cellular: true,
+            allows_expensive: true,
+            allows_constrained: true,
+            waits_for_connectivity: false,
+        },
+        redirect_policy: HttpRedirectPolicy::Follow {
+            max_hops: crate::policy::MAX_REDIRECTS,
+        },
+        default_headers: Vec::new(),
+        user_agent: None,
+        trace_propagation: HttpTracePropagation::Disabled,
+        background_session_id: None,
+    }
+}
+
+/// One live HTTP session owning an isolated [`HttpClient`] (with its own connection pool,
+/// HTTP cache, and cookie jar).
+pub(crate) struct HttpSession {
+    pub client: Arc<HttpClient>,
+}
+
+/// Pending auth challenge slot resolved asynchronously by `respond_auth_challenge`.
+struct PendingChallenge {
+    decision: Mutex<Option<AuthChallengeDecision>>,
+    cv: Condvar,
+}
+
+/// Registry of live sessions (`session_id = 0` default + created sessions) and auth challenges.
+pub(crate) struct SessionRegistry {
+    default_session: Arc<HttpSession>,
+    next_session_id: AtomicU64,
+    sessions: Mutex<HashMap<u64, Arc<HttpSession>>>,
+    next_challenge_id: AtomicU64,
+    challenges: Mutex<HashMap<u64, Arc<PendingChallenge>>>,
+}
+
+impl SessionRegistry {
+    #[must_use]
+    pub(crate) fn new(default_client: HttpClient) -> Self {
+        Self {
+            default_session: Arc::new(HttpSession {
+                client: Arc::new(default_client),
+            }),
+            next_session_id: AtomicU64::new(1),
+            sessions: Mutex::new(HashMap::new()),
+            next_challenge_id: AtomicU64::new(1),
+            challenges: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub(crate) fn default_client(&self) -> &Arc<HttpClient> {
+        &self.default_session.client
+    }
+
+    pub(crate) fn get(&self, session_id: u64) -> Result<Arc<HttpSession>, NvModStatus> {
+        if session_id == 0 {
+            return Ok(Arc::clone(&self.default_session));
+        }
+        self.sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&session_id)
+            .cloned()
+            .ok_or(NvModStatus::NotFound)
+    }
+
+    pub(crate) fn create_session(&self, config: HttpSessionConfig) -> Result<u64, NvModStatus> {
+        let base_cfg = self.default_session.client.config().clone();
+        let max_redirects = match config.redirect_policy {
+            HttpRedirectPolicy::Follow { max_hops } => max_hops,
+            HttpRedirectPolicy::Manual => 0,
+        };
+        #[allow(unused_mut)]
+        let mut client_cfg = HttpClientConfig {
+            ssrf_policy: map_ssrf_policy(config.ssrf_policy),
+            scheme_policy: map_scheme_policy(config.scheme_policy),
+            max_redirects,
+            user_agent: config.user_agent.unwrap_or(base_cfg.user_agent),
+            default_headers: config.default_headers,
+            trace_propagation: config.trace_propagation,
+            cache_config: Some(config.cache),
+            cookie_config: Some(config.cookies),
+            ..base_cfg
+        };
+        // Propagate any extra PEM CA certs into rustls config when `https` is enabled.
+        #[cfg(feature = "https")]
+        if !config.tls.extra_ca_pem.is_empty() {
+            if let Ok(tls_cfg) = crate::client::tls_config_with_extra_pem(&config.tls.extra_ca_pem) {
+                client_cfg.tls_config = Some(tls_cfg);
+            } else {
+                return Err(NvModStatus::InvalidArg);
+            }
+        }
+
+        let client = HttpClient::with_config(client_cfg);
+        let id = self.next_session_id.fetch_add(1, Ordering::Relaxed);
+        self.sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                id,
+                Arc::new(HttpSession {
+                    client: Arc::new(client),
+                }),
+            );
+        Ok(id)
+    }
+
+    pub(crate) fn close_session(&self, session_id: u64) -> Result<(), NvModStatus> {
+        if session_id == 0 {
+            return Err(NvModStatus::InvalidArg);
+        }
+        let removed = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&session_id);
+        let Some(sess) = removed else {
+            return Err(NvModStatus::NotFound);
+        };
+        sess.client.clear_pool();
+        Ok(())
+    }
+
+    /// Emits an `auth_challenge` event and waits up to `timeout` for `respond_auth_challenge`.
+    #[allow(dead_code)]
+    pub(crate) fn request_auth_challenge(
+        &self,
+        mut challenge: AuthChallenge,
+        timeout: Duration,
+    ) -> Option<AuthChallengeDecision> {
+        let id = self.next_challenge_id.fetch_add(1, Ordering::Relaxed);
+        challenge.challenge_id = id;
+        let pending = Arc::new(PendingChallenge {
+            decision: Mutex::new(None),
+            cv: Condvar::new(),
+        });
+        self.challenges
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, Arc::clone(&pending));
+        let _ = push_http_auth_challenge(challenge);
+
+        let deadline = std::time::Instant::now() + timeout;
+        let mut guard = pending.decision.lock().unwrap_or_else(|e| e.into_inner());
+        while guard.is_none() {
+            let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) else {
+                break;
+            };
+            let (next, _) = pending
+                .cv
+                .wait_timeout(guard, rem)
+                .unwrap_or_else(|e| e.into_inner());
+            guard = next;
+        }
+        let result = guard.take();
+        self.challenges
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&id);
+        result
+    }
+
+    pub(crate) fn respond_auth_challenge(
+        &self,
+        challenge_id: u64,
+        decision: AuthChallengeDecision,
+    ) -> Result<(), NvModStatus> {
+        let pending = self
+            .challenges
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&challenge_id);
+        let Some(pending) = pending else {
+            return Err(NvModStatus::NotFound);
+        };
+        let mut guard = pending.decision.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(decision);
+        pending.cv.notify_all();
+        Ok(())
+    }
+}
+
+pub(crate) fn merge_session_headers(
+    req_headers: &[HttpHeader],
+    default_headers: &[HttpHeader],
+) -> Vec<HttpHeader> {
+    let mut merged = req_headers.to_vec();
+    for dh in default_headers {
+        if !merged.iter().any(|h| h.name.eq_ignore_ascii_case(&dh.name)) {
+            merged.push(dh.clone());
+        }
+    }
+    merged
+}
+
+pub(crate) fn build_session_cache(cfg: Option<&HttpCacheConfig>) -> Option<Arc<HttpCacheStore>> {
+    let cfg = cfg?;
+    if cfg.memory_capacity_bytes == 0 && cfg.disk_capacity_bytes == 0 {
+        return None;
+    }
+    Some(Arc::new(HttpCacheStore::new(cfg.clone())))
+}
+
+pub(crate) fn build_session_cookies(cfg: Option<&HttpCookieConfig>) -> Option<Arc<CookieJar>> {
+    let cfg = cfg?;
+    if cfg.mode == HttpCookieMode::Disabled {
+        return None;
+    }
+    Some(Arc::new(CookieJar::new(cfg)))
+}

@@ -38,6 +38,8 @@ impl HttpAsyncBackend for MockAsyncBackend {
             }],
             body: self.body.clone(),
             final_url: req.url,
+            protocol: nativeview_http::HttpProtocol::Http11,
+            metrics: None,
         }));
         None
     }
@@ -107,6 +109,7 @@ fn recorder_ring_buffer_evicts_oldest_and_bounds_previews() {
             body_preview: "b".repeat(500),
             error: None,
             timestamp_ms: 1000 + i,
+            metrics: None,
         });
         assert_eq!(id, i);
     }

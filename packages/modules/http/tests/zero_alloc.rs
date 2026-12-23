@@ -5,8 +5,8 @@ use std::hint::black_box;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use nativeview_http::{
-    SsrfPolicy, is_ip_allowed, is_sensitive_redirect_header, validate_header_name,
-    validate_header_value,
+    HttpMethod, SsrfPolicy, is_ip_allowed, is_sensitive_redirect_header, parse_http_date_ms,
+    validate_header_name, validate_header_value,
 };
 use nativeview_test_support::count_allocs;
 nativeview_test_support::install_counting_allocator!();
@@ -37,10 +37,28 @@ fn ssrf_and_header_validation_hot_paths_allocate_zero_bytes() {
             let _ = black_box(validate_header_value("Bearer abcdef0123456789"));
             black_box(is_sensitive_redirect_header("Authorization"));
             black_box(is_sensitive_redirect_header("X-Trace-Id"));
+            black_box(HttpMethod::Options.as_str());
         }
     });
     assert_eq!(
         allocs, 0,
         "SSRF & header validation hot paths must allocate 0 bytes, observed {allocs}"
     );
+}
+
+#[test]
+fn http_date_parser_allocates_zero_bytes_and_matches_rfc9110() {
+    let (_, probe) = count_allocs(|| black_box(Box::new(1u8)));
+    assert!(probe >= 1);
+    let (res, allocs) = count_allocs(|| {
+        let mut last = None;
+        for _ in 0..1_000 {
+            last = black_box(parse_http_date_ms(black_box("Sun, 06 Nov 1994 08:49:37 GMT")));
+            black_box(parse_http_date_ms(black_box("Sunday, 06-Nov-94 08:49:37 GMT")));
+            black_box(parse_http_date_ms(black_box("Sun Nov  6 08:49:37 1994")));
+        }
+        last
+    });
+    assert_eq!(res, Some(784_111_777_000));
+    assert_eq!(allocs, 0, "parse_http_date_ms must allocate 0 bytes, observed {allocs}");
 }

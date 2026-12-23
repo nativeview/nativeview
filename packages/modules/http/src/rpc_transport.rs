@@ -287,15 +287,13 @@ impl<B: HttpAsyncBackend + 'static> Transport for HttpRpcTransport<B> {
         }
         headers.extend(self.config.extra_headers.iter().cloned());
 
-        let http_req = HttpRequest {
-            method,
-            url,
-            headers,
-            body,
-            timeout_ms: self.config.timeout_ms,
-            max_response_bytes: self.config.max_response_bytes,
-            follow_redirects: false,
-        };
+        let mut http_req = HttpRequest::get(url);
+        http_req.method = method;
+        http_req.headers = headers;
+        http_req.body = body;
+        http_req.timeout_ms = self.config.timeout_ms;
+        http_req.max_response_bytes = self.config.max_response_bytes;
+        http_req.follow_redirects = false;
 
         let state = Arc::new(Mutex::new(PendingRpcState {
             result: None,

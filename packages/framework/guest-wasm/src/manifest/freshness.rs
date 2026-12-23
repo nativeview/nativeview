@@ -97,6 +97,8 @@ mod tests {
             .into_iter()
             .map(|(name, value)| HttpHeader { name: name.into(), value: value.into() })
             .collect(),
+            protocol: nativeview_http::HttpProtocol::Http11,
+            metrics: None,
         }
     }
 

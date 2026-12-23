@@ -20,6 +20,14 @@ nativeview_abi::nv_policy! {
     pub const DEFAULT_TIMEOUT_MS: u32 = 15_000;
     /// Maximum UTF-8 URL length in bytes (`4_096`).
     pub const MAX_URL_BYTES: u32 = 4_096;
+    /// Minimum wall-clock interval in milliseconds between `transfer_progress` events (`100`).
+    pub const PROGRESS_MIN_INTERVAL_MS: u32 = 100;
+    /// Minimum byte delta between `transfer_progress` events when interval has not elapsed (`64 KiB`).
+    pub const PROGRESS_MIN_BYTES_DELTA: u32 = 64 * 1024;
+    /// Default initial streaming response read credit window in bytes (`256 KiB`).
+    pub const DEFAULT_STREAM_READ_CREDITS: u32 = 256 * 1024;
+    /// Maximum payload size in bytes accepted by `send_beacon` (`64 KiB`, matching browser `keepalive`).
+    pub const MAX_BEACON_BYTES: u32 = 64 * 1024;
 }
 
 /// Default TCP connect timeout in milliseconds (`10_000`).

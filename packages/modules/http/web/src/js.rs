@@ -264,6 +264,8 @@ fn decode_ok_response(val: JsValue) -> Result<HttpResponse, NvModStatus> {
         headers,
         body,
         final_url,
+        protocol: nativeview_http::HttpProtocol::Unknown,
+        metrics: None,
     })
 }
 

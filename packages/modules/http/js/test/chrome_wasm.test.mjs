@@ -86,11 +86,23 @@ function startBrowserHarnessServer() {
     import {
       HttpClient,
       HttpMethod,
+      HttpProtocol,
       decodeHttpRequestWire,
       encodeHttpResponseWire,
     } from '/http.js';
 
-    const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'];
+    const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+    const baseReq = (r) => ({
+      sessionId: 0n,
+      customMethod: null,
+      bodySource: null,
+      connectTimeoutMs: 0,
+      readTimeoutMs: 0,
+      redirectPolicyOverride: null,
+      cachePolicyOverride: null,
+      webOptions: null,
+      ...r,
+    });
 
     window.__runHttpWasmTest = async () => {
       const host = new nv.DirectWasmHost();
@@ -125,6 +137,8 @@ function startBrowserHarnessServer() {
                   headers: hdrs,
                   body,
                   finalUrl: f.url || req.url,
+                  protocol: HttpProtocol.Unknown,
+                  metrics: null,
                 });
                 const out = w.toBytes();
                 const ptr = wasmExports.nv_hybrid_alloc(out.byteLength);
@@ -153,7 +167,7 @@ function startBrowserHarnessServer() {
       const client = HttpClient.fromWasm(wasmExports, host);
       try {
         const origin = location.origin;
-        const getResp = await client.send({
+        const getResp = await client.send(baseReq({
           method: HttpMethod.Get,
           url: origin + '/api/hello',
           headers: [{ name: 'X-Caller', value: 'chrome-wasm' }],
@@ -161,8 +175,8 @@ function startBrowserHarnessServer() {
           timeoutMs: 5000,
           maxResponseBytes: 65536,
           followRedirects: true,
-        });
-        const postResp = await client.send({
+        }));
+        const postResp = await client.send(baseReq({
           method: HttpMethod.Post,
           url: origin + '/api/echo',
           headers: [{ name: 'Content-Type', value: 'text/plain' }],
@@ -170,12 +184,12 @@ function startBrowserHarnessServer() {
           timeoutMs: 5000,
           maxResponseBytes: 65536,
           followRedirects: false,
-        });
+        }));
         const ac = new AbortController();
         setTimeout(() => ac.abort(), 50);
         let cancelCode = null;
         try {
-          await client.send({
+          await client.send(baseReq({
             method: HttpMethod.Get,
             url: origin + '/api/slow',
             headers: [],
@@ -183,7 +197,7 @@ function startBrowserHarnessServer() {
             timeoutMs: 5000,
             maxResponseBytes: 65536,
             followRedirects: false,
-          }, { signal: ac.signal });
+          }), { signal: ac.signal });
         } catch (e) {
           cancelCode = e.code ?? -1;
         }

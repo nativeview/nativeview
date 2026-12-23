@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import {
   HttpStatus,
   resolveRequestBounds,
+  resolveStreamAndTransferBounds,
+  sendBrowserBeacon,
   sendBrowserHttp,
   validateBrowserUrl,
 } from './fetch.js';
@@ -161,4 +163,36 @@ test('sendBrowserHttp handles opaqueredirect cleanly when followRedirects is fal
   assert.equal(resp.status, 302);
   assert.equal(resp.body.byteLength, 0);
   assert.equal(resp.finalUrl, 'https://example.com/redir');
+});
+
+test('sendBrowserBeacon and resolveStreamAndTransferBounds enforce NvHttpPolicy ceilings', () => {
+  const bounds = resolveStreamAndTransferBounds();
+  assert.equal(bounds.progressMinIntervalMs, NvHttpPolicy.progressMinIntervalMs);
+  assert.equal(bounds.progressMinBytesDelta, NvHttpPolicy.progressMinBytesDelta);
+  assert.equal(bounds.defaultStreamReadCredits, NvHttpPolicy.defaultStreamReadCredits);
+  assert.equal(bounds.maxBeaconBytes, NvHttpPolicy.maxBeaconBytes);
+
+  let sent = null;
+  const ok = sendBrowserBeacon(
+    'https://example.com/beacon',
+    new Uint8Array([1, 2, 3]),
+    'application/octet-stream',
+    (url, data) => {
+      sent = { url, data };
+      return true;
+    },
+  );
+  assert.equal(ok, true);
+  assert.equal(sent.url, 'https://example.com/beacon');
+
+  assert.throws(
+    () =>
+      sendBrowserBeacon(
+        'https://example.com/beacon',
+        new Uint8Array(NvHttpPolicy.maxBeaconBytes + 1),
+        undefined,
+        () => true,
+      ),
+    (err) => err && err.code === HttpStatus.InvalidArg,
+  );
 });

@@ -1,6 +1,7 @@
 //! Asynchronous [`HttpAsyncBackend`] trait, [`WireHttpClient`] adapter, and bounded-pool
-//! [`DirectHttpEngine`] (`impl = "rust"`). Wire dispatch is generated in
-//! [`crate::spec::wire::dispatch_http_wire_async`].
+//! [`DirectHttpEngine`] (`impl = "rust"`) implementing the full v2 [`crate::HttpHybrid`] surface.
+
+mod hybrid_impl;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::{HashMap, VecDeque};
@@ -12,17 +13,26 @@ use std::sync::{Condvar, Mutex};
 #[cfg(not(target_arch = "wasm32"))]
 use std::thread::{self, JoinHandle};
 
-use nativeview_abi::codec::ByteTransport;
 use nativeview_abi::NvModStatus;
+use nativeview_abi::codec::ByteTransport;
 
-use crate::spec::wire::WireHttpClient;
-use crate::spec::{HttpHybrid, HttpRequest, HttpResponse};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::client::HttpClient;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::error::http_error_to_status;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::policy::{DEFAULT_MAX_INFLIGHT, DEFAULT_WORKER_THREADS};
+use crate::policy::{DEFAULT_MAX_INFLIGHT, DEFAULT_WORKER_THREADS, MAX_BEACON_BYTES};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::session::SessionRegistry;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::streaming::StreamManager;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::transfer::TransferManager;
+use crate::spec::wire::WireHttpClient;
+use crate::spec::{
+    DownloadRequest, HttpBodySource, HttpCookie, HttpRequest, HttpResponse, ResumeTransferRequest,
+    UploadRequest,
+};
 
 /// Completion callback delivered once for an asynchronous HTTP request.
 pub type HttpDoneFn = Box<dyn FnOnce(Result<HttpResponse, NvModStatus>) + Send>;
@@ -66,6 +76,7 @@ impl<T: ByteTransport> HttpAsyncBackend for WireHttpClient<T> {
 #[cfg(not(target_arch = "wasm32"))]
 struct QueuedJob {
     request_id: u64,
+    client: Arc<HttpClient>,
     req: HttpRequest,
     cancel: Arc<AtomicBool>,
     on_done: HttpDoneFn,
@@ -80,8 +91,10 @@ struct PoolState {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-struct PoolInner {
-    client: HttpClient,
+pub(super) struct PoolInner {
+    pub sessions: SessionRegistry,
+    pub streams: StreamManager,
+    pub transfers: TransferManager,
     worker_threads: usize,
     max_inflight: usize,
     next_id: AtomicU64,
@@ -90,11 +103,11 @@ struct PoolInner {
     handles: Mutex<Vec<JoinHandle<()>>>,
 }
 
-/// Off-UI Direct-FFI HTTP engine (`impl = "rust"`) backed by [`HttpClient`] and a bounded
-/// lazy-spawned worker thread pool with cooperative cancellation on `cancel()` or `Drop`.
+/// Off-UI Direct-FFI HTTP engine (`impl = "rust"`) backed by [`HttpClient`], isolated sessions,
+/// credit-gated streaming, resumable disk transfers, and a bounded worker thread pool.
 #[cfg(not(target_arch = "wasm32"))]
 pub struct DirectHttpEngine {
-    inner: Arc<PoolInner>,
+    pub(super) inner: Arc<PoolInner>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -122,7 +135,9 @@ impl DirectHttpEngine {
     #[must_use]
     pub fn with_pool(client: HttpClient, worker_threads: usize, max_inflight: usize) -> Self {
         let inner = Arc::new(PoolInner {
-            client,
+            sessions: SessionRegistry::new(client),
+            streams: StreamManager::new(),
+            transfers: TransferManager::new(),
             worker_threads: worker_threads.max(1),
             max_inflight: max_inflight.max(1),
             next_id: AtomicU64::new(1),
@@ -138,13 +153,13 @@ impl DirectHttpEngine {
         Self { inner }
     }
 
-    /// Returns a reference to the underlying [`HttpClient`].
+    /// Returns a reference to the default session's underlying [`HttpClient`].
     #[must_use]
     pub fn client(&self) -> &HttpClient {
-        &self.inner.client
+        self.inner.sessions.default_client()
     }
 
-    /// Returns the number of currently queued or executing requests.
+    /// Returns the number of currently queued or executing buffered requests.
     #[must_use]
     pub fn inflight_count(&self) -> usize {
         self.inner
@@ -155,10 +170,6 @@ impl DirectHttpEngine {
             .len()
     }
 
-    /// Ensures at least one worker thread is running before accepting jobs.
-    ///
-    /// Returns `Ok(())` when workers are active, `Err(NvModStatus::Cancelled)` if the engine is
-    /// shutting down, or `Err(NvModStatus::InternalError)` if zero worker threads could be spawned.
     fn ensure_workers_spawned(&self) -> Result<(), NvModStatus> {
         {
             let st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -207,16 +218,26 @@ impl DirectHttpEngine {
         }
     }
 
-    /// Enqueues an asynchronous HTTP request under a caller-supplied `request_id` so callers
-    /// (such as `DirectWireDispatcher` bridges) can cancel it by exact ID via
-    /// [`HttpAsyncBackend::cancel`].
-    ///
-    /// Returns `true` if queued, or `false` if rejected immediately (with `on_done` already called).
+    /// Enqueues an asynchronous HTTP request under a caller-supplied `request_id`.
     pub fn send_with_id(&self, request_id: u64, req: HttpRequest, on_done: HttpDoneFn) -> bool {
-        self.enqueue(request_id, req, on_done)
+        let session_id = req.session_id;
+        self.enqueue(request_id, session_id, req, on_done)
     }
 
-    fn enqueue(&self, request_id: u64, req: HttpRequest, on_done: HttpDoneFn) -> bool {
+    pub(super) fn enqueue(
+        &self,
+        request_id: u64,
+        session_id: u64,
+        req: HttpRequest,
+        on_done: HttpDoneFn,
+    ) -> bool {
+        let session = match self.inner.sessions.get(session_id) {
+            Ok(s) => s,
+            Err(status) => {
+                on_done(Err(status));
+                return false;
+            }
+        };
         if let Err(status) = self.ensure_workers_spawned() {
             on_done(Err(status));
             return false;
@@ -241,6 +262,7 @@ impl DirectHttpEngine {
         st.inflight.insert(request_id, Arc::clone(&cancel));
         st.queue.push_back(QueuedJob {
             request_id,
+            client: Arc::clone(&session.client),
             req,
             cancel,
             on_done,
@@ -249,7 +271,7 @@ impl DirectHttpEngine {
         true
     }
 
-    fn cancel_request(&self, request_id: u64) {
+    pub(super) fn cancel_request(&self, request_id: u64) {
         let mut removed_queued: Option<QueuedJob> = None;
         {
             let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -266,6 +288,127 @@ impl DirectHttpEngine {
                 (job.on_done)(Err(NvModStatus::Cancelled));
             }));
         }
+    }
+
+    pub(super) fn send_beacon_impl(
+        &self,
+        session_id: u64,
+        req: HttpRequest,
+    ) -> Result<bool, NvModStatus> {
+        let payload_len = match req.body_source.as_ref() {
+            None => req.body.len(),
+            Some(HttpBodySource::Empty) => 0,
+            Some(HttpBodySource::Bytes(b)) => b.len(),
+            Some(_) => return Err(NvModStatus::InvalidArg),
+        };
+        if payload_len > MAX_BEACON_BYTES as usize {
+            return Err(NvModStatus::InvalidArg);
+        }
+        let session = self.inner.sessions.get(session_id)?;
+        let client = Arc::clone(&session.client);
+        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
+        if !self.enqueue(
+            id,
+            session_id,
+            req,
+            Box::new(move |_| {
+                let _ = client;
+            }),
+        ) {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    pub(super) fn close_session_impl(&self, session_id: u64) -> Result<(), NvModStatus> {
+        self.inner.streams.cancel_session(session_id);
+        self.inner.transfers.cancel_session(session_id);
+        self.inner.sessions.close_session(session_id)
+    }
+
+    pub(super) fn open_stream_impl(
+        &self,
+        session_id: u64,
+        req: HttpRequest,
+        initial_read_credits: u32,
+    ) -> Result<u64, NvModStatus> {
+        let session = self.inner.sessions.get(session_id)?;
+        self.inner.streams.open_stream(
+            session_id,
+            Arc::clone(&session.client),
+            req,
+            initial_read_credits,
+        )
+    }
+
+    pub(super) fn start_download_impl(
+        &self,
+        session_id: u64,
+        req: DownloadRequest,
+    ) -> Result<String, NvModStatus> {
+        let session = self.inner.sessions.get(session_id)?;
+        self.inner
+            .transfers
+            .start_download(session_id, Arc::clone(&session.client), req)
+    }
+
+    pub(super) fn start_upload_impl(
+        &self,
+        session_id: u64,
+        req: UploadRequest,
+    ) -> Result<String, NvModStatus> {
+        let session = self.inner.sessions.get(session_id)?;
+        self.inner
+            .transfers
+            .start_upload(session_id, Arc::clone(&session.client), req)
+    }
+
+    pub(super) fn resume_transfer_impl(
+        &self,
+        session_id: u64,
+        req: ResumeTransferRequest,
+    ) -> Result<String, NvModStatus> {
+        let session = self.inner.sessions.get(session_id)?;
+        self.inner
+            .transfers
+            .resume_transfer(session_id, Arc::clone(&session.client), req)
+    }
+
+    pub(super) fn clear_cache_impl(&self, session_id: u64) -> Result<(), NvModStatus> {
+        let session = self.inner.sessions.get(session_id)?;
+        session.client.clear_cache();
+        Ok(())
+    }
+
+    pub(super) fn get_cookies_impl(
+        &self,
+        session_id: u64,
+        url: &str,
+    ) -> Result<Vec<HttpCookie>, NvModStatus> {
+        let session = self.inner.sessions.get(session_id)?;
+        session
+            .client
+            .get_cookies(url)
+            .map_err(|e| http_error_to_status(&e))
+    }
+
+    pub(super) fn set_cookie_impl(
+        &self,
+        session_id: u64,
+        url: &str,
+        cookie: HttpCookie,
+    ) -> Result<(), NvModStatus> {
+        let session = self.inner.sessions.get(session_id)?;
+        session
+            .client
+            .set_cookie(url, &cookie)
+            .map_err(|e| http_error_to_status(&e))
+    }
+
+    pub(super) fn clear_cookies_impl(&self, session_id: u64) -> Result<(), NvModStatus> {
+        let session = self.inner.sessions.get(session_id)?;
+        session.client.clear_cookies();
+        Ok(())
     }
 }
 
@@ -290,7 +433,7 @@ fn worker_loop(pool: Arc<PoolInner>) {
             Err(NvModStatus::Cancelled)
         } else {
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                pool.client
+                job.client
                     .send_cancellable(&job.req, &job.cancel)
                     .map_err(|e| http_error_to_status(&e))
             })) {
@@ -312,6 +455,8 @@ fn worker_loop(pool: Arc<PoolInner>) {
 #[cfg(not(target_arch = "wasm32"))]
 impl Drop for DirectHttpEngine {
     fn drop(&mut self) {
+        self.inner.streams.cancel_all();
+        self.inner.transfers.cancel_all();
         let mut drained = Vec::new();
         {
             let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -347,7 +492,8 @@ impl Drop for DirectHttpEngine {
 impl HttpAsyncBackend for DirectHttpEngine {
     fn send(&self, req: HttpRequest, on_done: HttpDoneFn) -> Option<u64> {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
-        if self.enqueue(id, req, on_done) {
+        let session_id = req.session_id;
+        if self.enqueue(id, session_id, req, on_done) {
             Some(id)
         } else {
             None
@@ -355,38 +501,6 @@ impl HttpAsyncBackend for DirectHttpEngine {
     }
 
     fn cancel(&self, request_id: u64) {
-        self.cancel_request(request_id);
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl HttpHybrid for DirectHttpEngine {
-    fn send(
-        &mut self,
-        request_id: u64,
-        req: HttpRequest,
-        on_done: impl FnOnce(Result<HttpResponse, NvModStatus>) + Send + 'static,
-    ) {
-        let _ = self.enqueue(request_id, req, Box::new(on_done));
-    }
-
-    fn send_cancel(&mut self, request_id: u64) {
-        self.cancel_request(request_id);
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl HttpHybrid for &DirectHttpEngine {
-    fn send(
-        &mut self,
-        request_id: u64,
-        req: HttpRequest,
-        on_done: impl FnOnce(Result<HttpResponse, NvModStatus>) + Send + 'static,
-    ) {
-        let _ = self.enqueue(request_id, req, Box::new(on_done));
-    }
-
-    fn send_cancel(&mut self, request_id: u64) {
         self.cancel_request(request_id);
     }
 }
@@ -418,29 +532,5 @@ impl HttpAsyncBackend for DirectHttpEngine {
     fn send(&self, _req: HttpRequest, on_done: HttpDoneFn) -> Option<u64> {
         on_done(Err(NvModStatus::Unsupported));
         None
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-impl HttpHybrid for DirectHttpEngine {
-    fn send(
-        &mut self,
-        _request_id: u64,
-        _req: HttpRequest,
-        on_done: impl FnOnce(Result<HttpResponse, NvModStatus>) + Send + 'static,
-    ) {
-        on_done(Err(NvModStatus::Unsupported));
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-impl HttpHybrid for &DirectHttpEngine {
-    fn send(
-        &mut self,
-        _request_id: u64,
-        _req: HttpRequest,
-        on_done: impl FnOnce(Result<HttpResponse, NvModStatus>) + Send + 'static,
-    ) {
-        on_done(Err(NvModStatus::Unsupported));
     }
 }

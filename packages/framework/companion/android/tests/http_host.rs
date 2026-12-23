@@ -75,15 +75,9 @@ fn http_host_policy_mismatch_wire_cancel_and_nonblocking_teardown() {
         }
     });
 
-    let req = HttpRequest {
-        method: HttpMethod::Get,
-        url: format!("http://{addr}/slow"),
-        headers: Vec::new(),
-        body: Vec::new(),
-        timeout_ms: 10_000,
-        follow_redirects: false,
-        max_response_bytes: 0,
-    };
+    let mut req = HttpRequest::get(format!("http://{addr}/slow"));
+    req.timeout_ms = 10_000;
+    req.follow_redirects = false;
     let wire_req = req.encode_to_vec().expect("encode HttpRequest");
 
     let (done_tx, done_rx) = mpsc::channel::<DoneReply>();

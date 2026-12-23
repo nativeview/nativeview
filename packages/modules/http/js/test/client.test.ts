@@ -11,12 +11,28 @@ import {
   HttpClient,
   HttpMethod,
   HttpMethods,
+  HttpProtocol,
   decodeHttpRequestWire,
   encodeHttpResponseWire,
   loadHttpWasm,
   type HttpHeader,
+  type HttpRequest,
   type HttpResponse,
 } from '../index.ts';
+
+function makeReq(partial: Pick<HttpRequest, 'method' | 'url' | 'headers' | 'body' | 'timeoutMs' | 'maxResponseBytes' | 'followRedirects'>): HttpRequest {
+  return {
+    ...partial,
+    sessionId: 0n,
+    customMethod: null,
+    bodySource: null,
+    connectTimeoutMs: 0,
+    readTimeoutMs: 0,
+    redirectPolicyOverride: null,
+    cachePolicyOverride: null,
+    webOptions: null,
+  };
+}
 
 const METHOD_NAMES: Record<number, string> = {
   [HttpMethod.Get]: 'GET',
@@ -25,6 +41,7 @@ const METHOD_NAMES: Record<number, string> = {
   [HttpMethod.Patch]: 'PATCH',
   [HttpMethod.Delete]: 'DELETE',
   [HttpMethod.Head]: 'HEAD',
+  [HttpMethod.Options]: 'OPTIONS',
 };
 
 async function startLocalServer(): Promise<{ baseUrl: string; close: () => Promise<void> }> {
@@ -105,6 +122,8 @@ class FetchHttpTransport implements NvServiceTransport {
       headers: respHeaders,
       body,
       finalUrl: res.url || req.url,
+      protocol: HttpProtocol.Unknown,
+      metrics: null,
     };
     const w = new _nv.WireWriter();
     encodeHttpResponseWire(w, out);
@@ -120,7 +139,7 @@ test('HttpClient.fromTransport executes live GET/POST/404 against local HTTP ser
     const tx = new FetchHttpTransport();
     const client = HttpClient.fromTransport(tx);
 
-    const getResp = await client.send({
+    const getResp = await client.send(makeReq({
       method: HttpMethod.Get,
       url: `${srv.baseUrl}/hello`,
       headers: [{ name: 'X-Caller', value: 'ts-transport' }],
@@ -128,14 +147,14 @@ test('HttpClient.fromTransport executes live GET/POST/404 against local HTTP ser
       timeoutMs: 5_000,
       maxResponseBytes: 65_536,
       followRedirects: true,
-    });
+    }));
     assert.equal(getResp.status, 200);
     assert.equal(_nv.decodeUtf8Strict(getResp.body), 'hello-from-node-http-server');
     assert.ok(
       getResp.headers.some((h) => h.name.toLowerCase() === 'x-test-server' && h.value === 'node-loopback'),
     );
 
-    const postResp = await client.send({
+    const postResp = await client.send(makeReq({
       method: HttpMethod.Post,
       url: `${srv.baseUrl}/echo`,
       headers: [{ name: 'Content-Type', value: 'text/plain' }],
@@ -143,7 +162,7 @@ test('HttpClient.fromTransport executes live GET/POST/404 against local HTTP ser
       timeoutMs: 5_000,
       maxResponseBytes: 65_536,
       followRedirects: false,
-    });
+    }));
     assert.equal(postResp.status, 200);
     assert.equal(_nv.decodeUtf8Strict(postResp.body), 'echo:ts-transport-body');
     assert.equal(tx.calls, 2);
@@ -171,7 +190,7 @@ test('HttpClient.fromWasm + WasmServiceRouter execute live Rust wasm32 HttpHybri
 
     try {
       // 1. Live GET via direct WASM client
-      const getResp = await client.send({
+      const getResp = await client.send(makeReq({
         method: HttpMethod.Get,
         url: `${srv.baseUrl}/hello`,
         headers: [{ name: 'X-Caller', value: 'ts-wasm' }],
@@ -179,12 +198,12 @@ test('HttpClient.fromWasm + WasmServiceRouter execute live Rust wasm32 HttpHybri
         timeoutMs: 5_000,
         maxResponseBytes: 65_536,
         followRedirects: true,
-      });
+      }));
       assert.equal(getResp.status, 200);
       assert.equal(_nv.decodeUtf8Strict(getResp.body), 'hello-from-node-http-server');
 
       // 2. Live POST via shared WasmServiceRouter (`HttpClient.fromTransport(router)`)
-      const postResp = await routedClient.send({
+      const postResp = await routedClient.send(makeReq({
         method: HttpMethod.Post,
         url: `${srv.baseUrl}/echo`,
         headers: [{ name: 'Content-Type', value: 'text/plain' }],
@@ -192,14 +211,14 @@ test('HttpClient.fromWasm + WasmServiceRouter execute live Rust wasm32 HttpHybri
         timeoutMs: 5_000,
         maxResponseBytes: 65_536,
         followRedirects: false,
-      });
+      }));
       assert.equal(postResp.status, 200);
       assert.equal(_nv.decodeUtf8Strict(postResp.body), 'echo:wasm-http-body');
 
       // 3. Invalid URL rejected in Rust `nativeview_http::parse_url`
       await assert.rejects(
         () =>
-          client.send({
+          client.send(makeReq({
             method: HttpMethod.Get,
             url: 'not-a-valid-url',
             headers: [],
@@ -207,14 +226,14 @@ test('HttpClient.fromWasm + WasmServiceRouter execute live Rust wasm32 HttpHybri
             timeoutMs: 5_000,
             maxResponseBytes: 65_536,
             followRedirects: false,
-          }),
+          })),
         (e: unknown) => e instanceof _nv.DirectError && e.code === _nv.ModStatus.InvalidArg,
       );
 
       // 4. AbortSignal cancels in-flight fetch via `nv_mod_http_send_cancel`
       const ac = new AbortController();
       const pending = routedClient.send(
-        {
+        makeReq({
           method: HttpMethod.Get,
           url: `${srv.baseUrl}/slow`,
           headers: [],
@@ -222,7 +241,7 @@ test('HttpClient.fromWasm + WasmServiceRouter execute live Rust wasm32 HttpHybri
           timeoutMs: 10_000,
           maxResponseBytes: 65_536,
           followRedirects: false,
-        },
+        }),
         { signal: ac.signal },
       );
       setTimeout(() => ac.abort(), 30);

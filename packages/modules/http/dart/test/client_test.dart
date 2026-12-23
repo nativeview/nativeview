@@ -71,6 +71,9 @@ void main() {
           timeoutMs: 5000,
           maxResponseBytes: 65536,
           followRedirects: true,
+          sessionId: 0,
+          connectTimeoutMs: 0,
+          readTimeoutMs: 0,
         ));
         expect(getResp.status, 200);
         expect(utf8.decode(getResp.body), 'hello-from-dart-http-server');
@@ -87,6 +90,9 @@ void main() {
           timeoutMs: 5000,
           maxResponseBytes: 65536,
           followRedirects: false,
+          sessionId: 0,
+          connectTimeoutMs: 0,
+          readTimeoutMs: 0,
         ));
         expect(postResp.status, 200);
         expect(utf8.decode(postResp.body), 'echo:dart-payload');
@@ -99,6 +105,9 @@ void main() {
           timeoutMs: 5000,
           maxResponseBytes: 65536,
           followRedirects: false,
+          sessionId: 0,
+          connectTimeoutMs: 0,
+          readTimeoutMs: 0,
         ));
         expect(notFound.status, 404);
 
@@ -111,6 +120,9 @@ void main() {
             timeoutMs: 5000,
             maxResponseBytes: 65536,
             followRedirects: false,
+            sessionId: 0,
+            connectTimeoutMs: 0,
+            readTimeoutMs: 0,
           )),
           throwsA(isA<DirectException>()),
         );

@@ -6658,6 +6658,7 @@ dependencies = [
  "criterion",
  "flate2",
  "libc",
+ "minicbor",
  "nativeview-abi",
  "nativeview-codec",
  "nativeview-codegen",
@@ -6677,6 +6678,7 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "security-framework",
+ "sha2 0.11.3",
 ]
 
 [[package]]

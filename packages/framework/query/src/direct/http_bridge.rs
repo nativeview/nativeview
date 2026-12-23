@@ -14,7 +14,7 @@ use nativeview_http::{
     client::{HttpClient, HttpClientConfig},
     direct::DirectHttpEngine,
     rpc_transport::HttpRpcConfig,
-    spec::{HttpHeader, HttpMethod, HttpRequest},
+    spec::{HttpHeader, HttpRequest},
     ssrf::SsrfPolicy,
 };
 #[cfg(not(target_arch = "wasm32"))]
@@ -146,15 +146,12 @@ pub(super) fn build_http_rpc_request(
         });
     }
     headers.extend(cfg.extra_headers.iter().cloned());
-    HttpRequest {
-        method: HttpMethod::Post,
-        url,
-        headers,
-        body: body.to_vec(),
-        timeout_ms: cfg.timeout_ms,
-        max_response_bytes: cfg.max_response_bytes,
-        follow_redirects: false,
-    }
+    let mut req = HttpRequest::post(url, body.to_vec());
+    req.headers = headers;
+    req.timeout_ms = cfg.timeout_ms;
+    req.max_response_bytes = cfg.max_response_bytes;
+    req.follow_redirects = false;
+    req
 }
 
 #[cfg(not(target_arch = "wasm32"))]

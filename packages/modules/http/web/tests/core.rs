@@ -19,6 +19,8 @@ fn browser_http_client_validates_and_dispatches_via_driver() {
         }],
         body: br#"{"ok":true}"#.to_vec(),
         final_url: "https://example.com/api".into(),
+        protocol: nativeview_http::HttpProtocol::Http11,
+        metrics: None,
     }));
 
     let out = Arc::new(Mutex::new(None));

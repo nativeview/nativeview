@@ -11,6 +11,8 @@ pub enum HttpError {
     InvalidUrl(String),
     /// Request header name or value contains illegal characters (e.g. CR/LF/NUL injection).
     InvalidHeader(String),
+    /// Request method, body source, multipart boundary, or policy parameter is invalid.
+    InvalidRequest(String),
     /// Target resolved to an IP address blocked by the active [`crate::SsrfPolicy`].
     SsrfBlocked {
         /// Target hostname.
@@ -53,6 +55,7 @@ impl fmt::Display for HttpError {
         match self {
             Self::InvalidUrl(msg) => write!(f, "invalid HTTP URL: {msg}"),
             Self::InvalidHeader(msg) => write!(f, "invalid HTTP header: {msg}"),
+            Self::InvalidRequest(msg) => write!(f, "invalid HTTP request: {msg}"),
             Self::SsrfBlocked { host, addr } => {
                 write!(f, "SSRF policy blocked request to '{host}' (resolved to {addr})")
             }
@@ -83,7 +86,9 @@ impl std::error::Error for HttpError {}
 #[inline]
 pub fn http_error_to_status(err: &HttpError) -> NvModStatus {
     match err {
-        HttpError::InvalidUrl(_) | HttpError::InvalidHeader(_) => NvModStatus::InvalidArg,
+        HttpError::InvalidUrl(_)
+        | HttpError::InvalidHeader(_)
+        | HttpError::InvalidRequest(_) => NvModStatus::InvalidArg,
         HttpError::SsrfBlocked { .. } | HttpError::SchemeBlocked(_) => NvModStatus::PermissionDenied,
         HttpError::UnsupportedHttps | HttpError::Unavailable(_) => NvModStatus::Unsupported,
         HttpError::Cancelled => NvModStatus::Cancelled,

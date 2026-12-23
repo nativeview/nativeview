@@ -17,7 +17,7 @@ use nativeview_abi::{NV_DIRECT_ABI_VERSION, NvModStatus};
 use nativeview_http::spec::wire::WireHttpClient;
 use nativeview_http::{
     DirectHttpEngine, HttpAsyncBackend, HttpClient, HttpClientConfig, HttpError, HttpHeader,
-    HttpMethod, HttpRequest, MAX_REDIRECTS, NV_MOD_HTTP_SCHEMA_HASH, SchemePolicy, SsrfPolicy,
+    HttpRequest, MAX_REDIRECTS, NV_MOD_HTTP_SCHEMA_HASH, SchemePolicy, SsrfPolicy,
     dispatch_http_wire_async,
 };
 
@@ -119,10 +119,9 @@ fn cross_origin_redirect_strips_authorization_and_cookie_while_same_origin_keeps
     });
 
     let client = HttpClient::with_ssrf_policy(SsrfPolicy::AllowLoopback);
-    let make_req = |path: &str| HttpRequest {
-        method: HttpMethod::Get,
-        url: format!("http://{origin_addr}{path}"),
-        headers: vec![
+    let make_req = |path: &str| {
+        let mut r = HttpRequest::get(format!("http://{origin_addr}{path}"));
+        r.headers = vec![
             HttpHeader {
                 name: "Authorization".into(),
                 value: "Bearer super-secret-token".into(),
@@ -135,11 +134,10 @@ fn cross_origin_redirect_strips_authorization_and_cookie_while_same_origin_keeps
                 name: "X-Trace".into(),
                 value: "keep-me".into(),
             },
-        ],
-        body: Vec::new(),
-        timeout_ms: 5_000,
-        max_response_bytes: 0,
-        follow_redirects: true,
+        ];
+        r.timeout_ms = 5_000;
+        r.follow_redirects = true;
+        r
     };
 
     let same_resp = client.send(&make_req("/same")).expect("same-origin redirect");
@@ -463,28 +461,7 @@ fn direct_http_engine_roundtrip_wire_bridge_and_cooperative_cancellation() {
 #[test]
 fn export_http_direct_macro_emits_valid_c_abi_symbols() {
     mod exported {
-        use nativeview_abi::NvModStatus;
-        use nativeview_http::{DirectHttpEngine, HttpHybrid, HttpRequest, HttpResponse};
-
-        #[derive(Default)]
-        pub struct ExportedHttp(DirectHttpEngine);
-
-        impl HttpHybrid for ExportedHttp {
-            fn send(
-                &mut self,
-                request_id: u64,
-                req: HttpRequest,
-                on_done: impl FnOnce(Result<HttpResponse, NvModStatus>) + Send + 'static,
-            ) {
-                self.0.send(request_id, req, on_done);
-            }
-
-            fn send_cancel(&mut self, request_id: u64) {
-                self.0.send_cancel(request_id);
-            }
-        }
-
-        nativeview_http::export_http_direct!(ExportedHttp);
+        nativeview_http::export_http_direct!(nativeview_http::DirectHttpEngine);
     }
 
     assert_eq!(exported::nv_mod_http_abi_version(), NV_DIRECT_ABI_VERSION);

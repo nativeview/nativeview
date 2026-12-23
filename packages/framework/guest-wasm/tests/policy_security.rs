@@ -430,3 +430,115 @@ fn p0_6_and_p1_2_3_4_6_http_redirects_app_scene_webview_camera_storage_quota() {
     );
     assert!(reopened.storage_bytes_used() > 0, "must scan existing disk usage on startup");
 }
+
+#[test]
+fn http_v2_guest_sandbox_blocks_fs_sessions_cookies_and_forces_manual_redirects() {
+    use nativeview_http::{
+        HttpBodySource, HttpMultipartPart, HttpMultipartSource, HttpRedirectPolicy,
+        NV_MOD_HTTP_METHOD_CAPABILITIES, NV_MOD_HTTP_METHOD_CLEAR_CACHE,
+        NV_MOD_HTTP_METHOD_CLEAR_COOKIES, NV_MOD_HTTP_METHOD_CREATE_SESSION,
+        NV_MOD_HTTP_METHOD_GET_COOKIES, NV_MOD_HTTP_METHOD_OPEN_STREAM,
+        NV_MOD_HTTP_METHOD_RESPOND_AUTH_CHALLENGE, NV_MOD_HTTP_METHOD_SEND,
+        NV_MOD_HTTP_METHOD_SEND_BEACON, NV_MOD_HTTP_METHOD_SET_COOKIE,
+        NV_MOD_HTTP_METHOD_START_DOWNLOAD, NV_MOD_HTTP_METHOD_START_UPLOAD,
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (_perms, proxy) = proxy_with_root(tmp.path(), SurfaceId::new(4, 0));
+
+    // Capabilities is read-only and allowed.
+    assert!(matches!(
+        proxy.evaluate_call(SVC_HTTP, NV_MOD_HTTP_METHOD_CAPABILITIES, &[]),
+        ProxyAction::Forward { .. }
+    ));
+
+    // File body source is blocked on send.
+    let file_req = HttpRequest::get("https://nativeview.org/up").with_body_source(
+        HttpBodySource::File {
+            path: "/etc/passwd".into(),
+            offset: 0,
+            length: None,
+        },
+    );
+    assert!(matches!(
+        proxy.evaluate_call(SVC_HTTP, NV_MOD_HTTP_METHOD_SEND, &file_req.encode_to_vec().unwrap()),
+        ProxyAction::Deny(NvModStatus::PermissionDenied)
+    ));
+
+    // Multipart containing a File part is blocked.
+    let mp_file_req = HttpRequest::get("https://nativeview.org/up").with_body_source(
+        HttpBodySource::Multipart {
+            boundary: None,
+            parts: vec![HttpMultipartPart {
+                name: "f".into(),
+                filename: Some("secret".into()),
+                content_type: None,
+                headers: Vec::new(),
+                source: HttpMultipartSource::File {
+                    path: "/etc/hosts".into(),
+                    offset: 0,
+                    length: None,
+                },
+            }],
+        },
+    );
+    assert!(matches!(
+        proxy.evaluate_call(SVC_HTTP, NV_MOD_HTTP_METHOD_SEND, &mp_file_req.encode_to_vec().unwrap()),
+        ProxyAction::Deny(NvModStatus::PermissionDenied)
+    ));
+
+    // Non-zero session_id is blocked.
+    let mut bad_sess = HttpRequest::get("https://nativeview.org/api");
+    bad_sess.session_id = 7;
+    assert!(matches!(
+        proxy.evaluate_call(SVC_HTTP, NV_MOD_HTTP_METHOD_SEND, &bad_sess.encode_to_vec().unwrap()),
+        ProxyAction::Deny(NvModStatus::PermissionDenied)
+    ));
+
+    // open_stream forces manual redirects and allows same-origin session 0.
+    let mut os_w = ByteWriter::new();
+    os_w.put_u64(0).unwrap();
+    let mut os_req = HttpRequest::get("https://nativeview.org/stream");
+    os_req.follow_redirects = true;
+    os_req.encode(&mut os_w).unwrap();
+    os_w.put_u32(65_536).unwrap();
+    match proxy.evaluate_call(SVC_HTTP, NV_MOD_HTTP_METHOD_OPEN_STREAM, &os_w.into_bytes()) {
+        ProxyAction::Forward { req: rewritten, .. } => {
+            let mut r = nativeview_codec::ByteReader::new(&rewritten);
+            assert_eq!(r.read_u64().unwrap(), 0);
+            let dec = HttpRequest::decode(&mut r).unwrap();
+            assert!(!dec.follow_redirects);
+            assert_eq!(dec.redirect_policy_override, Some(HttpRedirectPolicy::Manual));
+            assert_eq!(r.read_u32().unwrap(), 65_536);
+        }
+        _ => panic!("expected Forward for same-origin open_stream"),
+    }
+
+    // Beacon exceeding MAX_BEACON_BYTES is rejected.
+    let mut big_beacon = ByteWriter::new();
+    big_beacon.put_u64(0).unwrap();
+    HttpRequest::post("https://nativeview.org/beacon", vec![0u8; 70_000])
+        .encode(&mut big_beacon)
+        .unwrap();
+    assert!(matches!(
+        proxy.evaluate_call(SVC_HTTP, NV_MOD_HTTP_METHOD_SEND_BEACON, &big_beacon.into_bytes()),
+        ProxyAction::Deny(NvModStatus::InvalidArg)
+    ));
+
+    // Host sessions, transfers, caches, cookies, and auth challenges are denied for untrusted guests.
+    for mid in [
+        NV_MOD_HTTP_METHOD_CREATE_SESSION,
+        NV_MOD_HTTP_METHOD_START_DOWNLOAD,
+        NV_MOD_HTTP_METHOD_START_UPLOAD,
+        NV_MOD_HTTP_METHOD_CLEAR_CACHE,
+        NV_MOD_HTTP_METHOD_GET_COOKIES,
+        NV_MOD_HTTP_METHOD_SET_COOKIE,
+        NV_MOD_HTTP_METHOD_CLEAR_COOKIES,
+        NV_MOD_HTTP_METHOD_RESPOND_AUTH_CHALLENGE,
+    ] {
+        assert!(
+            matches!(proxy.evaluate_call(SVC_HTTP, mid, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)),
+            "method_id {mid} must be denied for untrusted guest"
+        );
+    }
+}
