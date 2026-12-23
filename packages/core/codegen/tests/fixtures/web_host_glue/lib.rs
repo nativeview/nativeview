@@ -9,7 +9,7 @@ mod app_scene;
 
 nativeview_clipboard::export_clipboard_web_host!(
     nativeview_clipboard::spec,
-    "/clipboard_host.js",
+    "/clipboard_host.js", files = ["/nv_clipboard_policy.generated.js"],
 );
 nativeview_system_env::export_system_env_web_host!(nativeview_system_env::spec, "/system_env_host.js");
 glue_fixture::export_probe_web_host!(

@@ -342,7 +342,7 @@ export function createMediaPickerHost(env = {}) {
     },
 
     async captureMedia(_surface, opts, requestId = 0) {
-      const files = await launchFileInput(
+      const [file] = await launchFileInput(
         {
           accept: captureModeToAccept(opts.mode),
           multiple: false,
@@ -350,8 +350,8 @@ export function createMediaPickerHost(env = {}) {
         },
         requestId,
       );
-      if (files.length === 0) return null;
-      return fileToPickedMedia(files[0], `web-cap-${nextAssetSeq++}`, urlApi);
+      if (!file) return null;
+      return fileToPickedMedia(file, `web-cap-${nextAssetSeq++}`, urlApi);
     },
 
     openEmbedded(surface, opts) {

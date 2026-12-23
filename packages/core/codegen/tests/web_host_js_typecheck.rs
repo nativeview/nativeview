@@ -48,6 +48,7 @@ fn every_web_host_module_type_checks_against_its_generated_interface() {
         }
         hosts += 1;
         let cap = module.file_name().to_string_lossy().into_owned();
+        let leaf = std::fs::read_to_string(module.path().join("web/src/lib.rs")).expect("read web/src/lib.rs");
         // `host.js` plus the extra host modules it imports (`files = [..]`).
         let mut files = Vec::new();
         for entry in std::fs::read_dir(&js_dir).expect("read web/js").flatten() {
@@ -57,6 +58,14 @@ fn every_web_host_module_type_checks_against_its_generated_interface() {
             }
             let src = std::fs::read_to_string(entry.path()).expect("read host js");
             assert!(src.starts_with("// @ts-check"), "{cap}/web/js/{name} must start with `// @ts-check`");
+            // A module listed in `files = [..]` without the marker makes the whole wasm bundle fail
+            // to instantiate (`LinkError`) in the browser.
+            assert!(
+                name == "host.js"
+                    || !leaf.contains(&format!("\"/js/{name}\""))
+                    || src.contains("export function nvHostModule()"),
+                "{cap}/web/js/{name} must export the `nvHostModule` marker"
+            );
             files.push((name, src));
         }
         stage_module(&dir, &cap, &module.path(), &files);
