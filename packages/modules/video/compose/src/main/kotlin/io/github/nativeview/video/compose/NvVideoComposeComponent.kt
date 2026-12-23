@@ -1,11 +1,8 @@
 package io.github.nativeview.video.compose
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.viewinterop.AndroidView
 import io.github.nativeview.compose.NvComponentSnapshot
 import io.github.nativeview.compose.NvComposeNativeViewComponent
 import io.github.nativeview.compose.NvNode
@@ -14,14 +11,13 @@ import io.github.nativeview.compose.NvSurfaceController
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.TableReader
 import io.github.nativeview.video.AndroidVideoHost
-import io.github.nativeview.video.VideoPlayerContainerView
 import io.github.nativeview.video.VideoPlayerSpec
 import io.github.nativeview.video.generated.NvVideoTables.VideoPlayer
 
 @Immutable
 internal data class VideoPlayerSnapshot(val spec: VideoPlayerSpec) : NvComponentSnapshot
 
-/** Presents the player created by the surface's Direct video client in a Compose scene. */
+/** Thin Scene Adapter delegating `nv.video_player` scene nodes to the standalone [NvVideo] composable. */
 class NvVideoComposeComponent(private val host: AndroidVideoHost) : NvComposeNativeViewComponent {
     override val tableKey = VideoPlayer.KEY
 
@@ -54,15 +50,12 @@ class NvVideoComposeComponent(private val host: AndroidVideoHost) : NvComposeNat
         children: @Composable () -> Unit,
     ) {
         val player = snapshot as? VideoPlayerSnapshot ?: return
-        Box(modifier) {
-            key(host, node.id) {
-                AndroidView(
-                    modifier = Modifier.matchParentSize(),
-                    factory = { VideoPlayerContainerView(it, host) },
-                    update = { it.present(player.spec) },
-                    onRelease = { it.detachAndCleanup() },
-                )
-            }
+        NvVideo(
+            host = host,
+            spec = player.spec,
+            modifier = modifier,
+            viewKey = node.id,
+        ) {
             children()
         }
     }

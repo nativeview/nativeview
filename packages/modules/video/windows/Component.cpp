@@ -39,6 +39,38 @@ struct VideoViewTraits {
 
 }  // namespace
 
+NvVideo::NvVideo(void* host_hwnd, std::shared_ptr<WinVideoRegistry> registry)
+    : registry_(registry ? std::move(registry) : shared_registry()), hwnd_(host_hwnd) {}
+
+NvVideo::~NvVideo() { detach(); }
+
+bool NvVideo::attach(uint32_t session_id, uint32_t fit) noexcept {
+  if (session_id == session_id_) {
+    if (session_id_ != 0) update(fit);
+    return session_id_ != 0;
+  }
+  detach();
+  if (session_id == 0 || !hwnd_) return false;
+  if (attach_session_hwnd(registry_, session_id, hwnd_, fit)) {
+    session_id_ = session_id;
+    return true;
+  }
+  return false;
+}
+
+void NvVideo::update(uint32_t fit) noexcept {
+  if (session_id_ != 0) {
+    update_session_video(registry_, session_id_, fit);
+  }
+}
+
+void NvVideo::detach() noexcept {
+  if (session_id_ != 0 && hwnd_) {
+    detach_session_hwnd(registry_, session_id_, hwnd_);
+  }
+  session_id_ = 0;
+}
+
 std::unique_ptr<nv::win::WinNativeViewComponent> make_video_component(
     std::shared_ptr<WinVideoRegistry> registry) {
   return std::make_unique<nv::win::WinSessionViewComponent<VideoViewTraits>>(std::move(registry));

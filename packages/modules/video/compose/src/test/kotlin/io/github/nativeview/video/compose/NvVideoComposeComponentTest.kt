@@ -153,4 +153,43 @@ class NvVideoComposeComponentTest {
         assertEquals(1, host.sessionCount())
         assertEquals(VideoPlaybackState.Idle, host.playbackState(8, direct).state)
     }
+
+    @Test
+    fun standaloneNvVideoMountsAndDetachesWithoutScene() {
+        val uri = "https://example.org/standalone.mp4"
+        media(uri)
+        val session = host.createSession(9, VideoPlayerConfig(sourceUri = uri, volume = 1f))
+        val mounted = mutableStateOf(true)
+        val fitState = mutableStateOf(VideoResizeMode.CONTAIN)
+        compose.setContent {
+            root = LocalView.current.rootView
+            if (mounted.value) {
+                NvVideo(
+                    host = host,
+                    sessionId = session,
+                    fit = fitState.value,
+                    controls = true,
+                    posterUri = "file:///poster.png",
+                    modifier = Modifier.size(200.dp, 112.dp),
+                ) {
+                    BasicText("Standalone overlay")
+                }
+            }
+        }
+        compose.onNodeWithText("Standalone overlay").assertIsDisplayed()
+        val view = player()
+        assertEquals(session, view.boundSessionId)
+        assertTrue(view.controlsEnabled)
+        assertEquals(VideoResizeMode.CONTAIN, view.fitMode)
+
+        compose.runOnIdle { fitState.value = VideoResizeMode.COVER }
+        assertSame(view, player())
+        assertEquals(VideoResizeMode.COVER, view.fitMode)
+
+        compose.runOnIdle { mounted.value = false }
+        compose.waitForIdle()
+        assertEquals(0, view.boundSessionId)
+        host.onSurfaceTeardown(9)
+        assertEquals(0, host.sessionCount())
+    }
 }

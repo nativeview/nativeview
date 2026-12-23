@@ -77,6 +77,18 @@ The Rust example runs against the in-memory `MemoryVideo` backend with no OS win
 
 </LangOnly>
 
+## Standalone UI Component
+
+Each native host UI leaf exports a standalone `NvVideo` component (and `<nv-video>` / `createNvVideoComponent` on Web) that mounts directly with a session handle from `VideoClient`—no `NvSurfaceController` or `NvSceneView` required:
+
+- **SwiftUI (`NativeViewVideoApple`)**: `NvVideo(sessionId: sid, fit: .cover, controls: true, cornerRadius: 12)`
+- **Jetpack Compose (`io.github.nativeview.video.compose`)**: `NvVideo(host = host, sessionId = sid, fit = VideoResizeMode.COVER, controls = true)`
+- **Flutter (`nativeview_video_flutter`)**: `NvVideo(host: host, sessionId: sid, fit: NvVideoResizeMode.cover, controls: true)`
+- **Web / TypeScript (`@nativeview/video`)**: `<nv-video session-id="1" fit="cover" controls></nv-video>` or `const NvVideo = createNvVideoComponent(React.createElement)`
+- **C++ (GTK4 / Qt 6 / Windows)**: `nv::video_gtk::NvVideo`, `nv::video_qt::NvVideo`, `nv::video_windows::NvVideo`
+
+When rendering inside a Native View scene, `NvVideoComposeComponent` (Compose), `NvVideoPlayerTableOverlay` (Flutter), and `make_video_component` (C++) act as thin scene adapters delegating to the same standalone views.
+
 ## Capabilities
 
 - **Session lifecycle & transport controls** — create and close sessions, swap media sources (`set_source`), play, pause, seek (`seek_ms`), adjust volume/mute, toggle looping, and set playback rate (`0.0625x`–`16.0x`).
