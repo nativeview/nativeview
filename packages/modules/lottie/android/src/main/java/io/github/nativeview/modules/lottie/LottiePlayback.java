@@ -3,7 +3,7 @@ package io.github.nativeview.modules.lottie;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
-import io.github.nativeview.modules.lottie.generated.NvLottiePolicy;
+import io.github.nativeview.modules.lottie.generated.NvLottieFormatPolicy;
 import io.github.nativeview.modules.lottie.generated.NvLottieTables;
 
 /** Flat {@code nv.res.lottie} header decoder and zero-allocation playback state machine. */
@@ -35,16 +35,16 @@ public final class LottiePlayback {
         if (buf == null) return null;
         final ByteBuffer dup = buf.duplicate().order(ByteOrder.LITTLE_ENDIAN);
         final int rem = dup.remaining();
-        if (rem < NvLottiePolicy.LOTTIE_HEADER_WORDS * 4 || (rem & 3) != 0) return null;
+        if (rem < NvLottieFormatPolicy.LOTTIE_HEADER_WORDS * 4 || (rem & 3) != 0) return null;
         final int[] words = new int[rem >>> 2];
         dup.asIntBuffer().get(words);
         return words;
     }
 
     public static boolean parseHeader(int[] words, Header out) {
-        if (words == null || words.length < NvLottiePolicy.LOTTIE_HEADER_WORDS) return false;
-        if (words[0] != NvLottiePolicy.LOTTIE_ASSET_MAGIC
-                || words[1] != NvLottiePolicy.LOTTIE_ASSET_VERSION) {
+        if (words == null || words.length < NvLottieFormatPolicy.LOTTIE_HEADER_WORDS) return false;
+        if (words[0] != NvLottieFormatPolicy.LOTTIE_ASSET_MAGIC
+                || words[1] != NvLottieFormatPolicy.LOTTIE_ASSET_VERSION) {
             return false;
         }
         out.contentHash = (words[2] & 0xFFFFFFFFL) | ((words[3] & 0xFFFFFFFFL) << 32);
@@ -73,18 +73,18 @@ public final class LottiePlayback {
         out.compCount = words[15];
         if (out.compCount <= 0
                 || out.layerCount < 0
-                || out.layerCount > NvLottiePolicy.LOTTIE_MAX_LAYERS
+                || out.layerCount > NvLottieFormatPolicy.LOTTIE_MAX_LAYERS
                 || out.shapeCount < 0
-                || out.shapeCount > NvLottiePolicy.LOTTIE_MAX_SHAPES) {
+                || out.shapeCount > NvLottieFormatPolicy.LOTTIE_MAX_SHAPES) {
             return false;
         }
-        out.offComps = NvLottiePolicy.LOTTIE_HEADER_WORDS;
-        out.offLayers = out.offComps + out.compCount * NvLottiePolicy.LOTTIE_COMP_WORDS;
-        out.offShapes = out.offLayers + out.layerCount * NvLottiePolicy.LOTTIE_LAYER_WORDS;
-        out.offTracks = out.offShapes + out.shapeCount * NvLottiePolicy.LOTTIE_SHAPE_WORDS;
-        out.offKeyframes = out.offTracks + out.trackCount * NvLottiePolicy.LOTTIE_TRACK_WORDS;
-        out.offPathKfs = out.offKeyframes + out.keyframeCount * NvLottiePolicy.LOTTIE_KEYFRAME_WORDS;
-        out.offFloats = out.offPathKfs + out.pathKfCount * NvLottiePolicy.LOTTIE_PATH_KF_WORDS;
+        out.offComps = NvLottieFormatPolicy.LOTTIE_HEADER_WORDS;
+        out.offLayers = out.offComps + out.compCount * NvLottieFormatPolicy.LOTTIE_COMP_WORDS;
+        out.offShapes = out.offLayers + out.layerCount * NvLottieFormatPolicy.LOTTIE_LAYER_WORDS;
+        out.offTracks = out.offShapes + out.shapeCount * NvLottieFormatPolicy.LOTTIE_SHAPE_WORDS;
+        out.offKeyframes = out.offTracks + out.trackCount * NvLottieFormatPolicy.LOTTIE_TRACK_WORDS;
+        out.offPathKfs = out.offKeyframes + out.keyframeCount * NvLottieFormatPolicy.LOTTIE_KEYFRAME_WORDS;
+        out.offFloats = out.offPathKfs + out.pathKfCount * NvLottieFormatPolicy.LOTTIE_PATH_KF_WORDS;
         return out.offFloats + out.floatCount == words.length;
     }
 
@@ -158,7 +158,7 @@ public final class LottiePlayback {
             return;
         }
 
-        final float maxDt = NvLottiePolicy.LOTTIE_MAX_DT_MS * 0.001f;
+        final float maxDt = NvLottieFormatPolicy.LOTTIE_MAX_DT_MS * 0.001f;
         final float dt = (Float.isFinite(dtSec) && dtSec > 0f) ? Math.min(dtSec, maxDt) : 0f;
         final float dir = (p.loopMode == NvLottieTables.Values.LottieLoopMode.PING_PONG) ? pingDir : 1f;
         float next = frame + dt * h.fps * p.speed * dir;

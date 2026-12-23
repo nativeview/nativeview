@@ -35,8 +35,8 @@ Uint8List _buildAnimatedTrimCheckBytes() {
   ];
   final w = <int>[
     // Header (16 words)
-    NvLottiePolicy.lottieAssetMagic,
-    NvLottiePolicy.lottieAssetVersion,
+    NvLottieFormatPolicy.lottieAssetMagic,
+    NvLottieFormatPolicy.lottieAssetVersion,
     0x12345678,
     0,
     _f32Bits(120.0),
@@ -54,42 +54,42 @@ Uint8List _buildAnimatedTrimCheckBytes() {
     // Comp 0 (2 words)
     0, 1,
     // Layer 0 (18 words): Shape layer
-    NvLottiePolicy.lottieLayerShape,
-    NvLottiePolicy.lottieNoneIndex,
+    NvLottieFormatPolicy.lottieLayerShape,
+    NvLottieFormatPolicy.lottieNoneIndex,
     _f32Bits(0.0), _f32Bits(60.0), _f32Bits(0.0),
-    NvLottiePolicy.lottieNoneIndex, NvLottiePolicy.lottieNoneIndex, NvLottiePolicy.lottieNoneIndex,
-    NvLottiePolicy.lottieNoneIndex, NvLottiePolicy.lottieNoneIndex,
+    NvLottieFormatPolicy.lottieNoneIndex, NvLottieFormatPolicy.lottieNoneIndex, NvLottieFormatPolicy.lottieNoneIndex,
+    NvLottieFormatPolicy.lottieNoneIndex, NvLottieFormatPolicy.lottieNoneIndex,
     0, 5, // first_shape, shape_count
     0, 0, _f32Bits(1.0), 0, 0, 0,
     // Shape 0: GroupStart (12 words)
-    NvLottiePolicy.lottieShapeGroupStart,
-    NvLottiePolicy.lottieNoneIndex, NvLottiePolicy.lottieNoneIndex, NvLottiePolicy.lottieNoneIndex,
-    NvLottiePolicy.lottieNoneIndex, NvLottiePolicy.lottieNoneIndex, NvLottiePolicy.lottieNoneIndex,
-    NvLottiePolicy.lottieNoneIndex,
+    NvLottieFormatPolicy.lottieShapeGroupStart,
+    NvLottieFormatPolicy.lottieNoneIndex, NvLottieFormatPolicy.lottieNoneIndex, NvLottieFormatPolicy.lottieNoneIndex,
+    NvLottieFormatPolicy.lottieNoneIndex, NvLottieFormatPolicy.lottieNoneIndex, NvLottieFormatPolicy.lottieNoneIndex,
+    NvLottieFormatPolicy.lottieNoneIndex,
     3, 0, 0, 0,
     // Shape 1: Path
-    NvLottiePolicy.lottieShapePath,
-    NvLottiePolicy.lottieNoneIndex, NvLottiePolicy.lottieNoneIndex, NvLottiePolicy.lottieNoneIndex,
-    NvLottiePolicy.lottieNoneIndex, NvLottiePolicy.lottieNoneIndex, NvLottiePolicy.lottieNoneIndex,
-    NvLottiePolicy.lottieNoneIndex,
+    NvLottieFormatPolicy.lottieShapePath,
+    NvLottieFormatPolicy.lottieNoneIndex, NvLottieFormatPolicy.lottieNoneIndex, NvLottieFormatPolicy.lottieNoneIndex,
+    NvLottieFormatPolicy.lottieNoneIndex, NvLottieFormatPolicy.lottieNoneIndex, NvLottieFormatPolicy.lottieNoneIndex,
+    NvLottieFormatPolicy.lottieNoneIndex,
     0, 1, 0, 0,
     // Shape 2: Stroke (cap=1 round, join=1 round, ml=4.0 -> 40<<8 | 1<<4 | 1 = 10257)
-    NvLottiePolicy.lottieShapeStroke,
-    0, NvLottiePolicy.lottieNoneIndex, 1,
-    NvLottiePolicy.lottieNoneIndex, NvLottiePolicy.lottieNoneIndex, NvLottiePolicy.lottieNoneIndex,
-    NvLottiePolicy.lottieNoneIndex,
+    NvLottieFormatPolicy.lottieShapeStroke,
+    0, NvLottieFormatPolicy.lottieNoneIndex, 1,
+    NvLottieFormatPolicy.lottieNoneIndex, NvLottieFormatPolicy.lottieNoneIndex, NvLottieFormatPolicy.lottieNoneIndex,
+    NvLottieFormatPolicy.lottieNoneIndex,
     0, 0, (40 << 8) | (1 << 4) | 1, 0,
     // Shape 3: Trim (start=NONE(0), end=track 2, offset=NONE(0), mode=1)
-    NvLottiePolicy.lottieShapeTrim,
-    NvLottiePolicy.lottieNoneIndex, 2, NvLottiePolicy.lottieNoneIndex,
-    NvLottiePolicy.lottieNoneIndex, NvLottiePolicy.lottieNoneIndex, NvLottiePolicy.lottieNoneIndex,
-    NvLottiePolicy.lottieNoneIndex,
+    NvLottieFormatPolicy.lottieShapeTrim,
+    NvLottieFormatPolicy.lottieNoneIndex, 2, NvLottieFormatPolicy.lottieNoneIndex,
+    NvLottieFormatPolicy.lottieNoneIndex, NvLottieFormatPolicy.lottieNoneIndex, NvLottieFormatPolicy.lottieNoneIndex,
+    NvLottieFormatPolicy.lottieNoneIndex,
     0, 0, 1, 0,
     // Shape 4: GroupEnd
-    NvLottiePolicy.lottieShapeGroupEnd,
-    NvLottiePolicy.lottieNoneIndex, NvLottiePolicy.lottieNoneIndex, NvLottiePolicy.lottieNoneIndex,
-    NvLottiePolicy.lottieNoneIndex, NvLottiePolicy.lottieNoneIndex, NvLottiePolicy.lottieNoneIndex,
-    NvLottiePolicy.lottieNoneIndex,
+    NvLottieFormatPolicy.lottieShapeGroupEnd,
+    NvLottieFormatPolicy.lottieNoneIndex, NvLottieFormatPolicy.lottieNoneIndex, NvLottieFormatPolicy.lottieNoneIndex,
+    NvLottieFormatPolicy.lottieNoneIndex, NvLottieFormatPolicy.lottieNoneIndex, NvLottieFormatPolicy.lottieNoneIndex,
+    NvLottieFormatPolicy.lottieNoneIndex,
     0, 0, 0, 0,
     // Tracks (3 * 4 words)
     3, 0, 0, 0, // track 0: static color at floats[0..3]

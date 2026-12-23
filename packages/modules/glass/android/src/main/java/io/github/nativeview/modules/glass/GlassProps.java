@@ -2,6 +2,7 @@ package io.github.nativeview.modules.glass;
 
 import io.github.nativeview.host.TableReader;
 import io.github.nativeview.host.generated.NvTables;
+import io.github.nativeview.modules.glass.generated.NvGlassOpticsPolicy;
 import io.github.nativeview.modules.glass.generated.NvGlassPolicy;
 import io.github.nativeview.modules.glass.generated.NvGlassTables;
 
@@ -84,51 +85,51 @@ public final class GlassProps {
     public float blurSigmaDp() {
         switch (variant) {
             case NvGlassTables.Values.GlassVariant.CLEAR:
-                return NvGlassPolicy.GLASS_CLEAR_BLUR_PX;
+                return NvGlassOpticsPolicy.GLASS_CLEAR_BLUR_PX;
             case NvGlassTables.Values.GlassVariant.TINTED:
-                return NvGlassPolicy.GLASS_TINTED_BLUR_PX;
+                return NvGlassOpticsPolicy.GLASS_TINTED_BLUR_PX;
             case NvGlassTables.Values.GlassVariant.CONTAINER:
                 return 0f;
             default:
-                return NvGlassPolicy.GLASS_REGULAR_BLUR_PX;
+                return NvGlassOpticsPolicy.GLASS_REGULAR_BLUR_PX;
         }
     }
 
     public float saturation() {
         switch (variant) {
             case NvGlassTables.Values.GlassVariant.CLEAR:
-                return NvGlassPolicy.GLASS_CLEAR_SATURATION_PCT / 100f;
+                return NvGlassOpticsPolicy.GLASS_CLEAR_SATURATION_PCT / 100f;
             case NvGlassTables.Values.GlassVariant.TINTED:
-                return NvGlassPolicy.GLASS_TINTED_SATURATION_PCT / 100f;
+                return NvGlassOpticsPolicy.GLASS_TINTED_SATURATION_PCT / 100f;
             case NvGlassTables.Values.GlassVariant.CONTAINER:
                 return 1f;
             default:
-                return NvGlassPolicy.GLASS_REGULAR_SATURATION_PCT / 100f;
+                return NvGlassOpticsPolicy.GLASS_REGULAR_SATURATION_PCT / 100f;
         }
     }
 
     public float resolvedRefraction() {
         if (isContainer()) return 0f;
-        float def = NvGlassPolicy.GLASS_REGULAR_REFRACTION_PCT / 100f;
+        float def = NvGlassOpticsPolicy.GLASS_REGULAR_REFRACTION_PCT / 100f;
         if (variant == NvGlassTables.Values.GlassVariant.CLEAR) {
-            def = NvGlassPolicy.GLASS_CLEAR_REFRACTION_PCT / 100f;
+            def = NvGlassOpticsPolicy.GLASS_CLEAR_REFRACTION_PCT / 100f;
         } else if (variant == NvGlassTables.Values.GlassVariant.TINTED) {
-            def = NvGlassPolicy.GLASS_TINTED_REFRACTION_PCT / 100f;
+            def = NvGlassOpticsPolicy.GLASS_TINTED_REFRACTION_PCT / 100f;
         }
         return sanitizeUnit(refraction, def);
     }
 
     public float displacementDp() {
-        return resolvedRefraction() * NvGlassPolicy.GLASS_MAX_DISPLACEMENT_PX;
+        return resolvedRefraction() * NvGlassOpticsPolicy.GLASS_MAX_DISPLACEMENT_PX;
     }
 
     public float resolvedSpecular() {
         if (isContainer()) return 0f;
-        float def = NvGlassPolicy.GLASS_REGULAR_SPECULAR_PCT / 100f;
+        float def = NvGlassOpticsPolicy.GLASS_REGULAR_SPECULAR_PCT / 100f;
         if (variant == NvGlassTables.Values.GlassVariant.CLEAR) {
-            def = NvGlassPolicy.GLASS_CLEAR_SPECULAR_PCT / 100f;
+            def = NvGlassOpticsPolicy.GLASS_CLEAR_SPECULAR_PCT / 100f;
         } else if (variant == NvGlassTables.Values.GlassVariant.TINTED) {
-            def = NvGlassPolicy.GLASS_TINTED_SPECULAR_PCT / 100f;
+            def = NvGlassOpticsPolicy.GLASS_TINTED_SPECULAR_PCT / 100f;
         }
         float s = sanitizeUnit(specular, def);
         return isInteractive() ? Math.min(1f, s + 0.10f) : s;

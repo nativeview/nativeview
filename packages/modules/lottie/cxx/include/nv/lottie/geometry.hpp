@@ -2,6 +2,7 @@
 // `nv.lottie` C++20 hosts (Apple CoreGraphics, Windows Direct2D, GTK4 Cairo, Qt 6 QPainter).
 #pragma once
 
+#include <nv/lottie/nv_lottie_format_policy.generated.h>
 #include <nv/lottie/nv_lottie_policy.generated.h>
 #include <nv/lottie/nv_lottie_tables.generated.h>
 

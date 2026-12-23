@@ -2,6 +2,7 @@ package io.github.nativeview.modules.lottie;
 
 import org.junit.jupiter.api.Test;
 
+import io.github.nativeview.modules.lottie.generated.NvLottieFormatPolicy;
 import io.github.nativeview.modules.lottie.generated.NvLottiePolicy;
 import io.github.nativeview.modules.lottie.generated.NvLottieTables;
 
@@ -10,12 +11,12 @@ import static org.junit.jupiter.api.Assertions.*;
 final class LottieEvaluatorTest {
     private static int[] buildSolidAssetWords(float w, float h, float fps, float ip, float op) {
         // 1 comp, 1 solid layer, 0 shapes, 0 tracks, 0 kfs, 0 path kfs, 0 floats
-        final int total = NvLottiePolicy.LOTTIE_HEADER_WORDS
-                + NvLottiePolicy.LOTTIE_COMP_WORDS
-                + NvLottiePolicy.LOTTIE_LAYER_WORDS;
+        final int total = NvLottieFormatPolicy.LOTTIE_HEADER_WORDS
+                + NvLottieFormatPolicy.LOTTIE_COMP_WORDS
+                + NvLottieFormatPolicy.LOTTIE_LAYER_WORDS;
         final int[] words = new int[total];
-        words[0] = NvLottiePolicy.LOTTIE_ASSET_MAGIC;
-        words[1] = NvLottiePolicy.LOTTIE_ASSET_VERSION;
+        words[0] = NvLottieFormatPolicy.LOTTIE_ASSET_MAGIC;
+        words[1] = NvLottieFormatPolicy.LOTTIE_ASSET_VERSION;
         words[2] = 12345;
         words[3] = 0;
         words[4] = Float.floatToRawIntBits(w);
@@ -25,20 +26,20 @@ final class LottieEvaluatorTest {
         words[8] = Float.floatToRawIntBits(op);
         words[9] = 1;  // layer_count
         words[15] = 1; // comp_count
-        final int cb = NvLottiePolicy.LOTTIE_HEADER_WORDS;
+        final int cb = NvLottieFormatPolicy.LOTTIE_HEADER_WORDS;
         words[cb] = 0;
         words[cb + 1] = 1;
-        final int lb = cb + NvLottiePolicy.LOTTIE_COMP_WORDS;
-        words[lb] = NvLottiePolicy.LOTTIE_LAYER_SOLID;
-        words[lb + 1] = NvLottiePolicy.LOTTIE_NONE_INDEX;
+        final int lb = cb + NvLottieFormatPolicy.LOTTIE_COMP_WORDS;
+        words[lb] = NvLottieFormatPolicy.LOTTIE_LAYER_SOLID;
+        words[lb + 1] = NvLottieFormatPolicy.LOTTIE_NONE_INDEX;
         words[lb + 2] = Float.floatToRawIntBits(ip);
         words[lb + 3] = Float.floatToRawIntBits(op);
         words[lb + 4] = Float.floatToRawIntBits(0f);
-        words[lb + 5] = NvLottiePolicy.LOTTIE_NONE_INDEX;
-        words[lb + 6] = NvLottiePolicy.LOTTIE_NONE_INDEX;
-        words[lb + 7] = NvLottiePolicy.LOTTIE_NONE_INDEX;
-        words[lb + 8] = NvLottiePolicy.LOTTIE_NONE_INDEX;
-        words[lb + 9] = NvLottiePolicy.LOTTIE_NONE_INDEX;
+        words[lb + 5] = NvLottieFormatPolicy.LOTTIE_NONE_INDEX;
+        words[lb + 6] = NvLottieFormatPolicy.LOTTIE_NONE_INDEX;
+        words[lb + 7] = NvLottieFormatPolicy.LOTTIE_NONE_INDEX;
+        words[lb + 8] = NvLottieFormatPolicy.LOTTIE_NONE_INDEX;
+        words[lb + 9] = NvLottieFormatPolicy.LOTTIE_NONE_INDEX;
         words[lb + 11] = 0xFF33AA55; // solid rgba
         words[lb + 12] = Float.floatToRawIntBits(w);
         words[lb + 13] = Float.floatToRawIntBits(h);

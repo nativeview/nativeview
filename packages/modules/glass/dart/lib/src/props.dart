@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:nativeview_host/nativeview_host.dart';
 
+import 'nv_glass_optics_policy.generated.dart';
 import 'nv_glass_policy.generated.dart';
 import 'nv_glass_tables.generated.dart';
 
@@ -150,24 +151,24 @@ GlassOptics resolveGlassOptics(
   final double ca;
   switch (v) {
     case NvGlassVariant.clear:
-      blur = NvGlassPolicy.glassClearBlurPx.toDouble();
-      sat = NvGlassPolicy.glassClearSaturationPct / 100.0;
-      defRef = NvGlassPolicy.glassClearRefractionPct / 100.0;
-      defSpec = NvGlassPolicy.glassClearSpecularPct / 100.0;
+      blur = NvGlassOpticsPolicy.glassClearBlurPx.toDouble();
+      sat = NvGlassOpticsPolicy.glassClearSaturationPct / 100.0;
+      defRef = NvGlassOpticsPolicy.glassClearRefractionPct / 100.0;
+      defSpec = NvGlassOpticsPolicy.glassClearSpecularPct / 100.0;
       wash = 0.06;
       ca = 0.09;
     case NvGlassVariant.tinted:
-      blur = NvGlassPolicy.glassTintedBlurPx.toDouble();
-      sat = NvGlassPolicy.glassTintedSaturationPct / 100.0;
-      defRef = NvGlassPolicy.glassTintedRefractionPct / 100.0;
-      defSpec = NvGlassPolicy.glassTintedSpecularPct / 100.0;
+      blur = NvGlassOpticsPolicy.glassTintedBlurPx.toDouble();
+      sat = NvGlassOpticsPolicy.glassTintedSaturationPct / 100.0;
+      defRef = NvGlassOpticsPolicy.glassTintedRefractionPct / 100.0;
+      defSpec = NvGlassOpticsPolicy.glassTintedSpecularPct / 100.0;
       wash = 0.26;
       ca = 0.05;
     default:
-      blur = NvGlassPolicy.glassRegularBlurPx.toDouble();
-      sat = NvGlassPolicy.glassRegularSaturationPct / 100.0;
-      defRef = NvGlassPolicy.glassRegularRefractionPct / 100.0;
-      defSpec = NvGlassPolicy.glassRegularSpecularPct / 100.0;
+      blur = NvGlassOpticsPolicy.glassRegularBlurPx.toDouble();
+      sat = NvGlassOpticsPolicy.glassRegularSaturationPct / 100.0;
+      defRef = NvGlassOpticsPolicy.glassRegularRefractionPct / 100.0;
+      defSpec = NvGlassOpticsPolicy.glassRegularSpecularPct / 100.0;
       wash = 0.14;
       ca = 0.07;
   }
@@ -178,7 +179,7 @@ GlassOptics resolveGlassOptics(
     saturation: sat,
     brightness: interactive ? 1.07 : 1.04,
     refraction: ref,
-    displacementPx: ref * NvGlassPolicy.glassMaxDisplacementPx,
+    displacementPx: ref * NvGlassOpticsPolicy.glassMaxDisplacementPx,
     specular: spec,
     baseTintAlpha: wash,
     chromaticAberration: ca,

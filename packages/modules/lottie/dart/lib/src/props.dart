@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:nativeview_host/nativeview_host.dart' show TableReader;
 
+import 'nv_lottie_format_policy.generated.dart';
 import 'nv_lottie_policy.generated.dart';
 import 'nv_lottie_tables.generated.dart';
 
@@ -90,7 +91,7 @@ final class LottieHeader {
   }
 
   static Uint32List? decodeWords(Uint8List bytes) {
-    if (bytes.length < NvLottiePolicy.lottieHeaderWords * 4 || (bytes.length & 3) != 0) {
+    if (bytes.length < NvLottieFormatPolicy.lottieHeaderWords * 4 || (bytes.length & 3) != 0) {
       return null;
     }
     final bd = ByteData.sublistView(bytes);
@@ -103,9 +104,9 @@ final class LottieHeader {
   }
 
   bool parse(Uint32List words) {
-    if (words.length < NvLottiePolicy.lottieHeaderWords) return false;
-    if (words[0] != NvLottiePolicy.lottieAssetMagic ||
-        words[1] != NvLottiePolicy.lottieAssetVersion) {
+    if (words.length < NvLottieFormatPolicy.lottieHeaderWords) return false;
+    if (words[0] != NvLottieFormatPolicy.lottieAssetMagic ||
+        words[1] != NvLottieFormatPolicy.lottieAssetVersion) {
       return false;
     }
     hashLo = words[2];
@@ -134,17 +135,17 @@ final class LottieHeader {
     floatCount = words[14];
     compCount = words[15];
     if (compCount <= 0 ||
-        layerCount > NvLottiePolicy.lottieMaxLayers ||
-        shapeCount > NvLottiePolicy.lottieMaxShapes) {
+        layerCount > NvLottieFormatPolicy.lottieMaxLayers ||
+        shapeCount > NvLottieFormatPolicy.lottieMaxShapes) {
       return false;
     }
-    offComps = NvLottiePolicy.lottieHeaderWords;
-    offLayers = offComps + compCount * NvLottiePolicy.lottieCompWords;
-    offShapes = offLayers + layerCount * NvLottiePolicy.lottieLayerWords;
-    offTracks = offShapes + shapeCount * NvLottiePolicy.lottieShapeWords;
-    offKeyframes = offTracks + trackCount * NvLottiePolicy.lottieTrackWords;
-    offPathKfs = offKeyframes + keyframeCount * NvLottiePolicy.lottieKeyframeWords;
-    offFloats = offPathKfs + pathKfCount * NvLottiePolicy.lottiePathKfWords;
+    offComps = NvLottieFormatPolicy.lottieHeaderWords;
+    offLayers = offComps + compCount * NvLottieFormatPolicy.lottieCompWords;
+    offShapes = offLayers + layerCount * NvLottieFormatPolicy.lottieLayerWords;
+    offTracks = offShapes + shapeCount * NvLottieFormatPolicy.lottieShapeWords;
+    offKeyframes = offTracks + trackCount * NvLottieFormatPolicy.lottieTrackWords;
+    offPathKfs = offKeyframes + keyframeCount * NvLottieFormatPolicy.lottieKeyframeWords;
+    offFloats = offPathKfs + pathKfCount * NvLottieFormatPolicy.lottiePathKfWords;
     return offFloats + floatCount == words.length;
   }
 }
@@ -233,7 +234,7 @@ final class LottiePlayback {
       return;
     }
 
-    final maxDt = NvLottiePolicy.lottieMaxDtMs * 0.001;
+    final maxDt = NvLottieFormatPolicy.lottieMaxDtMs * 0.001;
     final dt = (dtSec.isFinite && dtSec > 0.0) ? (dtSec < maxDt ? dtSec : maxDt) : 0.0;
     final dir = p.loopMode == NvLottieLoopMode.pingPong ? _pingDir : 1.0;
     var next = frame + dt * h.fps * p.speed * dir;

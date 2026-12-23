@@ -2,7 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'geometry.dart';
-import 'nv_lottie_policy.generated.dart';
+import 'nv_lottie_format_policy.generated.dart';
 import 'props.dart';
 
 /// Typed-data per-frame evaluator over validated flat `nv.res.lottie` word slabs.
@@ -24,7 +24,7 @@ final class LottieEvaluator {
   final LottieTrimScratch _trimScratch = LottieTrimScratch();
   Int32List _childIndices = Int32List(64);
   int _childLen = 0;
-  final Int32List _parentChain = Int32List(NvLottiePolicy.lottieMaxParentDepth + 1);
+  final Int32List _parentChain = Int32List(NvLottieFormatPolicy.lottieMaxParentDepth + 1);
   final Float32List _tmpTrack = Float32List(4);
   final Float32List _tmpMat = Float32List(6);
   final Float32List _tmpV0 = Float32List(6);
@@ -75,8 +75,8 @@ final class LottieEvaluator {
 
   void _evalTrack(Uint32List w, LottieHeader h, int tid, double frame, double d0, double d1, double d2) {
     _tmpTrack[0] = d0; _tmpTrack[1] = d1; _tmpTrack[2] = d2; _tmpTrack[3] = 0.0;
-    if (tid == NvLottiePolicy.lottieNoneIndex || tid < 0 || tid >= h.trackCount) return;
-    final tb = h.offTracks + tid * NvLottiePolicy.lottieTrackWords;
+    if (tid == NvLottieFormatPolicy.lottieNoneIndex || tid < 0 || tid >= h.trackCount) return;
+    final tb = h.offTracks + tid * NvLottieFormatPolicy.lottieTrackWords;
     final dims = math.min(w[tb], 4);
     final first = w[tb + 1];
     final kfc = w[tb + 2];
@@ -84,13 +84,13 @@ final class LottieEvaluator {
       for (var i = 0; i < dims; i++) { _tmpTrack[i] = LottieHeader.bitsToF32(w[h.offFloats + first + i]); }
       return;
     }
-    final fkb = h.offKeyframes + first * NvLottiePolicy.lottieKeyframeWords;
+    final fkb = h.offKeyframes + first * NvLottieFormatPolicy.lottieKeyframeWords;
     if (frame <= LottieHeader.bitsToF32(w[fkb]) || kfc == 1) {
       final vo = w[fkb + 1];
       for (var i = 0; i < dims; i++) { _tmpTrack[i] = LottieHeader.bitsToF32(w[h.offFloats + vo + i]); }
       return;
     }
-    final lkb = h.offKeyframes + (first + kfc - 1) * NvLottiePolicy.lottieKeyframeWords;
+    final lkb = h.offKeyframes + (first + kfc - 1) * NvLottieFormatPolicy.lottieKeyframeWords;
     if (frame >= LottieHeader.bitsToF32(w[lkb])) {
       final vo = w[lkb + 1];
       for (var i = 0; i < dims; i++) { _tmpTrack[i] = LottieHeader.bitsToF32(w[h.offFloats + vo + i]); }
@@ -99,11 +99,11 @@ final class LottieEvaluator {
     var lo = 0, hi = kfc - 1;
     while (lo + 1 < hi) {
       final mid = (lo + hi) >>> 1;
-      if (LottieHeader.bitsToF32(w[h.offKeyframes + (first + mid) * NvLottiePolicy.lottieKeyframeWords]) <= frame) { lo = mid; }
+      if (LottieHeader.bitsToF32(w[h.offKeyframes + (first + mid) * NvLottieFormatPolicy.lottieKeyframeWords]) <= frame) { lo = mid; }
       else { hi = mid; }
     }
-    final k0 = h.offKeyframes + (first + lo) * NvLottiePolicy.lottieKeyframeWords;
-    final k1 = h.offKeyframes + (first + lo + 1) * NvLottiePolicy.lottieKeyframeWords;
+    final k0 = h.offKeyframes + (first + lo) * NvLottieFormatPolicy.lottieKeyframeWords;
+    final k1 = h.offKeyframes + (first + lo + 1) * NvLottieFormatPolicy.lottieKeyframeWords;
     final ta = LottieHeader.bitsToF32(w[k0]), tbT = LottieHeader.bitsToF32(w[k1]);
     final vo0 = w[k0 + 1], vo1 = w[k1 + 1];
     if ((w[k0 + 6] & 1) != 0 || (tbT - ta).abs() <= 1e-6) {
@@ -128,15 +128,15 @@ final class LottieEvaluator {
 
   double _resolveLayerXf(Uint32List w, LottieHeader h, int li, double frame, Float32List parentXf, double parentOp, Float32List outXf) {
     var len = 0, cur = li;
-    while (cur >= 0 && cur < h.layerCount && len <= NvLottiePolicy.lottieMaxParentDepth) {
+    while (cur >= 0 && cur < h.layerCount && len <= NvLottieFormatPolicy.lottieMaxParentDepth) {
       _parentChain[len++] = cur;
-      final p = w[h.offLayers + cur * NvLottiePolicy.lottieLayerWords + 1];
-      if (p == NvLottiePolicy.lottieNoneIndex) break;
+      final p = w[h.offLayers + cur * NvLottieFormatPolicy.lottieLayerWords + 1];
+      if (p == NvLottieFormatPolicy.lottieNoneIndex) break;
       cur = p;
     }
     outXf.setRange(0, 6, parentXf);
     for (var i = len - 1; i >= 0; i--) {
-      final lb = h.offLayers + _parentChain[i] * NvLottiePolicy.lottieLayerWords;
+      final lb = h.offLayers + _parentChain[i] * NvLottieFormatPolicy.lottieLayerWords;
       _evalTrack(w, h, w[lb + 5], frame, 0.0, 0.0, 0.0);
       final ax = _tmpTrack[0], ay = _tmpTrack[1];
       _evalTrack(w, h, w[lb + 6], frame, 0.0, 0.0, 0.0);
@@ -147,20 +147,20 @@ final class LottieEvaluator {
       lottieBuildMatrix(ax, ay, px, py, sx, sy, rot, _tmpMat);
       lottieMulMatrix(outXf, _tmpMat, outXf);
     }
-    final lb = h.offLayers + li * NvLottiePolicy.lottieLayerWords;
+    final lb = h.offLayers + li * NvLottieFormatPolicy.lottieLayerWords;
     final ownOp = (_eval1d(w, h, w[lb + 9], frame, 100.0) * 0.01).clamp(0.0, 1.0);
     return parentOp * ownOp;
   }
 
   void _evalComp(Uint32List w, LottieHeader h, int compIdx, double frame, Float32List parentXf, double parentOp, int depth) {
-    if (depth > NvLottiePolicy.lottieMaxPrecompDepth || compIdx < 0 || compIdx >= h.compCount) return;
-    final cb = h.offComps + compIdx * NvLottiePolicy.lottieCompWords;
+    if (depth > NvLottieFormatPolicy.lottieMaxPrecompDepth || compIdx < 0 || compIdx >= h.compCount) return;
+    final cb = h.offComps + compIdx * NvLottieFormatPolicy.lottieCompWords;
     final firstL = w[cb], cntL = w[cb + 1];
     final layerXf = Float32List(6);
     for (var rev = cntL - 1; rev >= 0; rev--) {
       final li = firstL + rev;
       if (li < 0 || li >= h.layerCount) continue;
-      final lb = h.offLayers + li * NvLottiePolicy.lottieLayerWords;
+      final lb = h.offLayers + li * NvLottieFormatPolicy.lottieLayerWords;
       if ((w[lb + 15] & 1) != 0) continue;
       final ip = LottieHeader.bitsToF32(w[lb + 2]), op = LottieHeader.bitsToF32(w[lb + 3]);
       if (frame < ip || frame >= op) {
@@ -169,7 +169,9 @@ final class LottieEvaluator {
       final layerOp = _resolveLayerXf(w, h, li, frame, parentXf, parentOp, layerXf);
       if (layerOp <= 1e-4) continue;
       final kind = w[lb];
-      if (kind == NvLottiePolicy.lottieLayerSolid) {
+      if (kind == NvLottieFormatPolicy.lottieLayerNull) {
+        continue;
+      } else if (kind == NvLottieFormatPolicy.lottieLayerSolid) {
         final sw = LottieHeader.bitsToF32(w[lb + 12]), sh = LottieHeader.bitsToF32(w[lb + 13]);
         if (sw > 0.0 && sh > 0.0) {
           final raw = w[lb + 11];
@@ -183,12 +185,12 @@ final class LottieEvaluator {
             }
           }
         }
-      } else if (kind == NvLottiePolicy.lottieLayerShape) {
+      } else if (kind == NvLottieFormatPolicy.lottieLayerShape) {
         final firstS = w[lb + 10], cntS = w[lb + 11];
         final geoBase = _geoCmds.count;
         _evalShapeScope(w, h, firstS, firstS + cntS, frame, layerXf, layerOp, false, 0.0, 100.0, 0.0, false, 0);
         _geoCmds.truncate(geoBase);
-      } else if (kind == NvLottiePolicy.lottieLayerPrecomp) {
+      } else if (kind == NvLottieFormatPolicy.lottieLayerPrecomp) {
         final childComp = w[lb + 10];
         final st = LottieHeader.bitsToF32(w[lb + 4]);
         final sr = LottieHeader.bitsToF32(w[lb + 14]);
@@ -199,18 +201,20 @@ final class LottieEvaluator {
 
   void _evalShapeScope(Uint32List w, LottieHeader h, int startSi, int endSi, double frame, Float32List xf, double opacity,
       bool hasTrim, double trimS, double trimE, double trimO, bool trimInd, int depth) {
-    if (depth > NvLottiePolicy.lottieMaxGroupDepth || startSi >= endSi || endSi > h.shapeCount) return;
+    if (depth > NvLottieFormatPolicy.lottieMaxGroupDepth || startSi >= endSi || endSi > h.shapeCount) return;
     final listBase = _childLen;
     var si = startSi;
     while (si < endSi) {
-      final sb = h.offShapes + si * NvLottiePolicy.lottieShapeWords;
+      final sb = h.offShapes + si * NvLottieFormatPolicy.lottieShapeWords;
       final kind = w[sb];
       final hidden = (w[sb + 11] & 1) != 0;
       _pushChild(si);
-      if (kind == NvLottiePolicy.lottieShapeGroupStart) {
+      if (kind == NvLottieFormatPolicy.lottieShapeGroupStart) {
         si += 1 + w[sb + 8] + 1;
+      } else if (kind == NvLottieFormatPolicy.lottieShapeGroupEnd) {
+        si++;
       } else {
-        if (kind == NvLottiePolicy.lottieShapeTrim && !hidden) {
+        if (kind == NvLottieFormatPolicy.lottieShapeTrim && !hidden) {
           hasTrim = true;
           trimS = _eval1d(w, h, w[sb + 1], frame, 0.0);
           trimE = _eval1d(w, h, w[sb + 2], frame, 100.0);
@@ -225,24 +229,24 @@ final class LottieEvaluator {
 
     for (var pos = listBase; pos < listEnd; pos++) {
       final idx = _childIndices[pos];
-      final sb = h.offShapes + idx * NvLottiePolicy.lottieShapeWords;
+      final sb = h.offShapes + idx * NvLottieFormatPolicy.lottieShapeWords;
       if ((w[sb + 11] & 1) != 0) continue;
       final kind = w[sb];
-      if (kind == NvLottiePolicy.lottieShapePath) {
+      if (kind == NvLottieFormatPolicy.lottieShapePath) {
         _emitPathKfs(w, h, w[sb + 8], w[sb + 9], frame, xf);
-      } else if (kind == NvLottiePolicy.lottieShapeRect) {
+      } else if (kind == NvLottieFormatPolicy.lottieShapeRect) {
         _evalTrack(w, h, w[sb + 1], frame, 0.0, 0.0, 0.0);
         final px = _tmpTrack[0], py = _tmpTrack[1];
         _evalTrack(w, h, w[sb + 2], frame, 0.0, 0.0, 0.0);
         final sx = _tmpTrack[0], sy = _tmpTrack[1];
         lottieEmitRect(px, py, sx, sy, _eval1d(w, h, w[sb + 3], frame, 0.0), w[sb + 10] == 3, xf, _geoCmds);
-      } else if (kind == NvLottiePolicy.lottieShapeEllipse) {
+      } else if (kind == NvLottieFormatPolicy.lottieShapeEllipse) {
         _evalTrack(w, h, w[sb + 1], frame, 0.0, 0.0, 0.0);
         final px = _tmpTrack[0], py = _tmpTrack[1];
         _evalTrack(w, h, w[sb + 2], frame, 0.0, 0.0, 0.0);
         final ccw = w[sb + 10] == 3;
         lottieEmitEllipse(px, py, _tmpTrack[0], _tmpTrack[1], ccw, xf, _geoCmds);
-      } else if (kind == NvLottiePolicy.lottieShapePolystar) {
+      } else if (kind == NvLottieFormatPolicy.lottieShapePolystar) {
         _evalTrack(w, h, w[sb + 1], frame, 0.0, 0.0, 0.0);
         final px = _tmpTrack[0], py = _tmpTrack[1];
         lottieEmitPolystar(w[sb + 10] != 2, px, py,
@@ -255,10 +259,10 @@ final class LottieEvaluator {
 
     for (var pos = listEnd - 1; pos >= listBase; pos--) {
       final idx = _childIndices[pos];
-      final sb = h.offShapes + idx * NvLottiePolicy.lottieShapeWords;
+      final sb = h.offShapes + idx * NvLottieFormatPolicy.lottieShapeWords;
       if ((w[sb + 11] & 1) != 0) continue;
       final kind = w[sb];
-      if (kind == NvLottiePolicy.lottieShapeGroupStart) {
+      if (kind == NvLottieFormatPolicy.lottieShapeGroupStart) {
         _evalTrack(w, h, w[sb + 1], frame, 0.0, 0.0, 0.0);
         final ax = _tmpTrack[0], ay = _tmpTrack[1];
         _evalTrack(w, h, w[sb + 2], frame, 0.0, 0.0, 0.0);
@@ -274,7 +278,7 @@ final class LottieEvaluator {
           lottieMulMatrix(xf, _tmpMat, childXf);
           _evalShapeScope(w, h, idx + 1, idx + 1 + w[sb + 8], frame, childXf, childOp, hasTrim, trimS, trimE, trimO, trimInd, depth + 1);
         }
-      } else if (kind == NvLottiePolicy.lottieShapeFill && geoEnd > geoStart) {
+      } else if (kind == NvLottieFormatPolicy.lottieShapeFill && geoEnd > geoStart) {
         _evalTrack(w, h, w[sb + 1], frame, 0.0, 0.0, 0.0);
         final r = (_tmpTrack[0].clamp(0.0, 1.0) * 255.0).round();
         final g = (_tmpTrack[1].clamp(0.0, 1.0) * 255.0).round();
@@ -285,7 +289,7 @@ final class LottieEvaluator {
           _emitPaint(geoStart, geoEnd, hasTrim, trimS, trimE, trimO, trimInd, false,
             (a << 24) | (r << 16) | (g << 8) | b, w[sb + 10] == 2, 0.0, 1, 1, 4.0);
         }
-      } else if (kind == NvLottiePolicy.lottieShapeStroke && geoEnd > geoStart) {
+      } else if (kind == NvLottieFormatPolicy.lottieShapeStroke && geoEnd > geoStart) {
         _evalTrack(w, h, w[sb + 1], frame, 0.0, 0.0, 0.0);
         final r = (_tmpTrack[0].clamp(0.0, 1.0) * 255.0).round();
         final g = (_tmpTrack[1].clamp(0.0, 1.0) * 255.0).round();
@@ -338,7 +342,7 @@ final class LottieEvaluator {
   }
 
   void _emitSinglePk(Uint32List w, LottieHeader h, int pkIdx, Float32List xf) {
-    final pb = h.offPathKfs + pkIdx * NvLottiePolicy.lottiePathKfWords;
+    final pb = h.offPathKfs + pkIdx * NvLottieFormatPolicy.lottiePathKfWords;
     final n = w[pb + 1];
     if (n <= 0) return;
     final fo = w[pb + 2];
@@ -357,22 +361,22 @@ final class LottieEvaluator {
   void _emitPathKfs(Uint32List w, LottieHeader h, int firstPk, int cntPk, double frame, Float32List xf) {
     if (cntPk <= 0 || firstPk + cntPk > h.pathKfCount) return;
     if (cntPk == 1) { _emitSinglePk(w, h, firstPk, xf); return; }
-    if (frame <= LottieHeader.bitsToF32(w[h.offPathKfs + firstPk * NvLottiePolicy.lottiePathKfWords])) {
+    if (frame <= LottieHeader.bitsToF32(w[h.offPathKfs + firstPk * NvLottieFormatPolicy.lottiePathKfWords])) {
       _emitSinglePk(w, h, firstPk, xf); return;
     }
     final lastIdx = firstPk + cntPk - 1;
-    if (frame >= LottieHeader.bitsToF32(w[h.offPathKfs + lastIdx * NvLottiePolicy.lottiePathKfWords])) {
+    if (frame >= LottieHeader.bitsToF32(w[h.offPathKfs + lastIdx * NvLottieFormatPolicy.lottiePathKfWords])) {
       _emitSinglePk(w, h, lastIdx, xf); return;
     }
     var lo = 0, hi = cntPk - 1;
     while (lo + 1 < hi) {
       final mid = (lo + hi) >>> 1;
-      if (LottieHeader.bitsToF32(w[h.offPathKfs + (firstPk + mid) * NvLottiePolicy.lottiePathKfWords]) <= frame) { lo = mid; }
+      if (LottieHeader.bitsToF32(w[h.offPathKfs + (firstPk + mid) * NvLottieFormatPolicy.lottiePathKfWords]) <= frame) { lo = mid; }
       else { hi = mid; }
     }
     final idx0 = firstPk + lo, idx1 = idx0 + 1;
-    final p0b = h.offPathKfs + idx0 * NvLottiePolicy.lottiePathKfWords;
-    final p1b = h.offPathKfs + idx1 * NvLottiePolicy.lottiePathKfWords;
+    final p0b = h.offPathKfs + idx0 * NvLottieFormatPolicy.lottiePathKfWords;
+    final p1b = h.offPathKfs + idx1 * NvLottieFormatPolicy.lottiePathKfWords;
     final n0 = w[p0b + 1], n1 = w[p1b + 1];
     final ta = LottieHeader.bitsToF32(w[p0b]), tb = LottieHeader.bitsToF32(w[p1b]);
     if ((w[p0b + 7] & 1) != 0 || n0 <= 0 || n0 != n1 || (tb - ta).abs() <= 1e-6) {

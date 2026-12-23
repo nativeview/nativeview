@@ -2,6 +2,9 @@
 // generator, and per-node `GlassPaintState` used by Windows Direct2D, GTK4, and Qt 6 leaves.
 #pragma once
 
+#include <nv/glass/nv_glass_displacement_policy.generated.h>
+#include <nv/glass/nv_glass_lens_policy.generated.h>
+#include <nv/glass/nv_glass_optics_policy.generated.h>
 #include <nv/glass/nv_glass_policy.generated.h>
 #include <nv/glass/nv_glass_tables.generated.h>
 #include <nv/generated/nv_tables.generated.h>

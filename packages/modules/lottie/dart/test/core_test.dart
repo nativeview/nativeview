@@ -9,12 +9,12 @@ int _f32Bits(double v) {
 }
 
 Uint32List buildSolidAssetWords(double w, double h, double fps, double ip, double op) {
-  final total = NvLottiePolicy.lottieHeaderWords +
-      NvLottiePolicy.lottieCompWords +
-      NvLottiePolicy.lottieLayerWords;
+  final total = NvLottieFormatPolicy.lottieHeaderWords +
+      NvLottieFormatPolicy.lottieCompWords +
+      NvLottieFormatPolicy.lottieLayerWords;
   final words = Uint32List(total);
-  words[0] = NvLottiePolicy.lottieAssetMagic;
-  words[1] = NvLottiePolicy.lottieAssetVersion;
+  words[0] = NvLottieFormatPolicy.lottieAssetMagic;
+  words[1] = NvLottieFormatPolicy.lottieAssetVersion;
   words[2] = 9999;
   words[4] = _f32Bits(w);
   words[5] = _f32Bits(h);
@@ -23,19 +23,19 @@ Uint32List buildSolidAssetWords(double w, double h, double fps, double ip, doubl
   words[8] = _f32Bits(op);
   words[9] = 1;
   words[15] = 1;
-  final cb = NvLottiePolicy.lottieHeaderWords;
+  final cb = NvLottieFormatPolicy.lottieHeaderWords;
   words[cb] = 0;
   words[cb + 1] = 1;
-  final lb = cb + NvLottiePolicy.lottieCompWords;
-  words[lb] = NvLottiePolicy.lottieLayerSolid;
-  words[lb + 1] = NvLottiePolicy.lottieNoneIndex;
+  final lb = cb + NvLottieFormatPolicy.lottieCompWords;
+  words[lb] = NvLottieFormatPolicy.lottieLayerSolid;
+  words[lb + 1] = NvLottieFormatPolicy.lottieNoneIndex;
   words[lb + 2] = _f32Bits(ip);
   words[lb + 3] = _f32Bits(op);
-  words[lb + 5] = NvLottiePolicy.lottieNoneIndex;
-  words[lb + 6] = NvLottiePolicy.lottieNoneIndex;
-  words[lb + 7] = NvLottiePolicy.lottieNoneIndex;
-  words[lb + 8] = NvLottiePolicy.lottieNoneIndex;
-  words[lb + 9] = NvLottiePolicy.lottieNoneIndex;
+  words[lb + 5] = NvLottieFormatPolicy.lottieNoneIndex;
+  words[lb + 6] = NvLottieFormatPolicy.lottieNoneIndex;
+  words[lb + 7] = NvLottieFormatPolicy.lottieNoneIndex;
+  words[lb + 8] = NvLottieFormatPolicy.lottieNoneIndex;
+  words[lb + 9] = NvLottieFormatPolicy.lottieNoneIndex;
   words[lb + 11] = 0xFF22C55E;
   words[lb + 12] = _f32Bits(w);
   words[lb + 13] = _f32Bits(h);
