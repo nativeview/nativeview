@@ -118,23 +118,31 @@ fn mount_class_and_style(
     }
 }
 
-fn mount_class_only(class_prop: Prop<StyleSpec>, cx: &mut MountCx<'_>, node: NodeId, scope: ScopeId) {
+/// Applies a compile-time `tw!(...)` [`ConstPackedStyle`] directly to `node` with zero
+/// `ElementCore` / `ErasedClass` boxing (used by `mount_class_only` and `StaticTemplate`).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn mount_const_packed_style(
+    cp: &'static ConstPackedStyle,
+    cx: &mut MountCx<'_>,
+    node: NodeId,
+    scope: ScopeId,
+) {
+    if !cp.has_semantic_colors() {
+        let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
+        let overrides = cx.style_overrides(node).copied();
+        cp.apply_to_tx_with_palette(&mut cx.tx, node, None, overrides.as_ref());
+        super::resync_scroll_if_attached(cx, node, had_scroll);
+    } else {
+        mount_const_packed_semantic(cp, cx, node, scope);
+    }
+}
+
+pub(crate) fn mount_class_only(class_prop: Prop<StyleSpec>, cx: &mut MountCx<'_>, node: NodeId, scope: ScopeId) {
     match class_prop {
-        // True AOT `ConstPackedStyle` without semantic colors: zero-effect, zero-alloc direct
-        // `tx.apply_row_patch` on mount.
-        Prop::Static(StyleSpec::ConstPacked(cp)) if !cp.has_semantic_colors() => {
-            let had_scroll = cx.tx.store().has::<nativeview_tables::tables::Scroll>(node);
-            let overrides = cx.style_overrides(node).copied();
-            cp.apply_to_tx_with_palette(&mut cx.tx, node, None, overrides.as_ref());
-            super::resync_scroll_if_attached(cx, node, had_scroll);
-        }
-        // True AOT `ConstPackedStyle` with live `WordOpKind::SemanticColor`:
-        // - Inside any `ScopedTheme` (or when a store palette is registered): zero-effect,
-        //   zero-alloc direct `tx.apply_row_patch` binding `TokenTable` in O(1).
-        // - Outside `ScopedTheme`: resolves with ambient palette once at mount (or subscribes
-        //   only when a `ThemeScope` exists without a store palette).
+        // True AOT `ConstPackedStyle`: zero-effect, zero-alloc direct `tx.apply_row_patch` on
+        // mount (and palette-bound semantic colors inside `ScopedTheme`).
         Prop::Static(StyleSpec::ConstPacked(cp)) => {
-            mount_const_packed_semantic(cp, cx, node, scope);
+            mount_const_packed_style(cp, cx, node, scope);
         }
         // Zero-closure fast path: static non-themed spec applied once during mount with zero
         // reactive effect subscription and zero ThemeStyleCache lookup.

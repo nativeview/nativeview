@@ -176,6 +176,28 @@ pub const fn fn_view_is_static<Args, F: FnViewReturn<Args>>(_: &F) -> bool {
     <F::Ret as View>::IS_STATIC
 }
 
+/// Zero-overhead direct-mount [`View`] closure emitted by `view!`.
+///
+/// Mounts children directly into `MountCx` / `ChildTarget` without allocating intermediate
+/// `Node`, `SmallVec<[AnyView; 4]>`, `Vec<AnyView>`, or per-child `AnyView` boxes.
+pub struct ViewFn<F>(pub F);
+
+impl<F: FnOnce(&mut MountCx<'_>, &mut ChildTarget<'_>)> ViewFn<F> {
+    /// Constructs a [`ViewFn`] with higher-ranked `(&mut MountCx<'_>, &mut ChildTarget<'_>)`
+    /// closure signature inference.
+    #[inline]
+    pub const fn new(f: F) -> Self {
+        Self(f)
+    }
+}
+
+impl<F: FnOnce(&mut MountCx<'_>, &mut ChildTarget<'_>)> View for ViewFn<F> {
+    #[inline]
+    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
+        (self.0)(cx, target);
+    }
+}
+
 type MountViewFn = Box<dyn FnOnce(&mut MountCx<'_>, &mut ChildTarget<'_>)>;
 
 enum AnyViewInner {

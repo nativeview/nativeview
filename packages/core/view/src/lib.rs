@@ -166,7 +166,7 @@ pub use theme::{
 pub use traits::{PlatformOnly, TraitProvider, TraitScope, TraitSwitch, TraitValueScope};
 pub use view::{
     AnchoredView, AnyView, ChildrenFn, IntoAnyView, IntoChildrenFn, LazyChildren, StaticAnd,
-    StaticFalse, StaticTrue, StaticWitness, TextPropWitness, View, ViewWitness, WithStatic,
+    StaticFalse, StaticTrue, StaticWitness, TextPropWitness, View, ViewFn, ViewWitness, WithStatic,
 };
 
 #[cfg(feature = "macros")]
@@ -176,6 +176,9 @@ pub use nativeview_view_macros::{component, view, FlatState, ReactiveStore};
 pub mod __macro_support {
     pub use nativeview_reactive as reactive;
     pub use nativeview_style as style;
+    pub use crate::node::template::{
+        mount_node_with_children, mount_template, StaticOp, StaticTemplate, NO_STYLE,
+    };
     pub use crate::prop::interp::{
         AsReactiveHandle, EagerInterpCapture, EagerSlot, ForKeyWrap, InterpWrap, IntoForVec,
         OwnedForKey, ReactiveHandle, ReactiveSlot, Set, Unset,

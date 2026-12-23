@@ -6,6 +6,7 @@ mod data;
 mod fast_lanes;
 mod fast_ops;
 mod list;
+pub(crate) mod template;
 
 use core::mem::ManuallyDrop;
 use core::ptr::NonNull;
@@ -330,7 +331,7 @@ impl ElementCore {
 #[derive(Default)]
 pub struct Node {
     pub(crate) core: ElementCore,
-    children: SmallVec<[AnyView; 4]>,
+    pub(crate) children: SmallVec<[AnyView; 4]>,
 }
 
 impl Node {
