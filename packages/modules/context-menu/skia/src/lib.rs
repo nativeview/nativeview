@@ -12,25 +12,18 @@ pub mod cascade;
 mod layout;
 mod overlay;
 mod paint_extras;
+mod paint_panel;
 pub mod state;
 
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{EventBatchBuf, InteractionEvent, SurfaceId, TimestampUs};
 use nativeview_backend_skia::{
-    PluginCanvas, PluginTextStyle, SkiaPaintPhase, SkiaTableRegistry, SkiaTableSystem, to_skia_color,
+    PluginCanvas, SkiaPaintPhase, SkiaTableRegistry, SkiaTableSystem,
 };
-use nativeview_context_menu::policy::{
-    menu_bg_color, menu_border_color, menu_corner_radius, menu_destructive_color,
-    menu_disabled_alpha, menu_hover_bg_color, menu_padding_x, menu_separator_color,
-    menu_subtitle_color, menu_text_color,
-};
-use nativeview_context_menu::{
-    ContextMenu, ContextMenuEventBufExt, MenuItemState, MenuPopup, MenuRowKind,
-};
+use nativeview_context_menu::{ContextMenu, ContextMenuEventBufExt, MenuPopup};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_tables::tables::Interaction;
-use skia_safe::{Paint, PaintStyle, RRect, Rect};
 
 pub use cascade::CascadePanel;
 pub use overlay::ContextMenuPaintLayer;
@@ -282,7 +275,7 @@ impl ContextMenuSkiaSystem {
 
     /// Paints the primary menu panel and optional cascading submenu panel onto `target`.
     pub(crate) fn paint_panels_only(popup: &ContextMenuPopupState, target: &PluginCanvas<'_>) {
-        Self::paint_panel(
+        paint_panel::paint_panel(
             popup.origin_x,
             popup.origin_y,
             popup.width,
@@ -292,7 +285,7 @@ impl ContextMenuSkiaSystem {
             target,
         );
         if let Some(cas) = popup.cascade.as_ref() {
-            Self::paint_panel(
+            paint_panel::paint_panel(
                 cas.origin_x,
                 cas.origin_y,
                 cas.width,
@@ -301,173 +294,6 @@ impl ContextMenuSkiaSystem {
                 cas.active_row,
                 target,
             );
-        }
-    }
-
-    fn paint_panel(
-        ox: f32,
-        oy: f32,
-        width: f32,
-        height: f32,
-        rows: &[SkiaMenuRow],
-        active_row: Option<usize>,
-        target: &PluginCanvas<'_>,
-    ) {
-        let is_dark = target.is_dark_color_scheme();
-        let bg = menu_bg_color(is_dark);
-        let border = menu_border_color(is_dark);
-        let text = menu_text_color(is_dark);
-        let subtitle = menu_subtitle_color(is_dark);
-        let hover_bg = menu_hover_bg_color(is_dark);
-        let destructive = menu_destructive_color(is_dark);
-        let sep = menu_separator_color(is_dark);
-        let radius = menu_corner_radius();
-        let pad_x = menu_padding_x();
-
-        let canvas = target.canvas();
-        let mut paint = Paint::default();
-        paint.set_anti_alias(true);
-
-        let rect = Rect::from_xywh(ox, oy, width, height);
-        let rrect = RRect::new_rect_xy(rect, radius, radius);
-
-        // Surface fill and 1px border.
-        paint.set_style(PaintStyle::Fill).set_color(to_skia_color(bg));
-        canvas.draw_rrect(rrect, &paint);
-        paint
-            .set_style(PaintStyle::Stroke)
-            .set_stroke_width(1.0)
-            .set_color(to_skia_color(border));
-        canvas.draw_rrect(
-            RRect::new_rect_xy(
-                Rect::from_xywh(ox + 0.5, oy + 0.5, width - 1.0, height - 1.0),
-                (radius - 0.5).max(0.0),
-                (radius - 0.5).max(0.0),
-            ),
-            &paint,
-        );
-
-        for (idx, row) in rows.iter().enumerate() {
-            let ry = oy + row.y;
-            let is_active = active_row == Some(idx);
-            if is_active && row.kind.is_interactive() {
-                paint.set_style(PaintStyle::Fill).set_color(to_skia_color(hover_bg));
-                let hr = RRect::new_rect_xy(
-                    Rect::from_xywh(
-                        ox + 4.0,
-                        ry + 1.0,
-                        (width - 8.0).max(0.0),
-                        (row.height - 2.0).max(0.0),
-                    ),
-                    6.0,
-                    6.0,
-                );
-                canvas.draw_rrect(hr, &paint);
-            }
-            match &row.kind {
-                MenuRowKind::Header(title) => {
-                    let st = PluginTextStyle {
-                        font_size: 12.0,
-                        font_weight: 600,
-                        color: subtitle,
-                        monospace: false,
-                    };
-                    target.draw_text(title, ox + pad_x, ry + 5.0, st);
-                }
-                MenuRowKind::Back => {
-                    let st = PluginTextStyle {
-                        font_size: 13.0,
-                        font_weight: 600,
-                        color: text,
-                        monospace: false,
-                    };
-                    target.draw_text("\u{2039} Back", ox + pad_x, ry + 7.0, st);
-                }
-                MenuRowKind::Separator => {
-                    let sy = ry + row.height * 0.5;
-                    paint
-                        .set_style(PaintStyle::Stroke)
-                        .set_stroke_width(1.0)
-                        .set_color(to_skia_color(sep));
-                    canvas.draw_line(
-                        (ox + 8.0, sy),
-                        (ox + (width - 8.0).max(8.0), sy),
-                        &paint,
-                    );
-                }
-                MenuRowKind::Action {
-                    title,
-                    subtitle: sub,
-                    attributes,
-                    state,
-                    ..
-                } => {
-                    let disabled = attributes.is_disabled();
-                    if disabled {
-                        canvas.save_layer_alpha_f(None, menu_disabled_alpha());
-                    }
-                    let fg = if attributes.is_destructive() {
-                        destructive
-                    } else {
-                        text
-                    };
-                    let check = match state {
-                        MenuItemState::On => "\u{2713}",
-                        MenuItemState::Mixed => "\u{2212}",
-                        MenuItemState::Off => "",
-                    };
-                    let label_st = PluginTextStyle {
-                        font_size: 14.0,
-                        font_weight: 400,
-                        color: fg,
-                        monospace: false,
-                    };
-                    if !check.is_empty() {
-                        target.draw_text(check, ox + pad_x, ry + 7.0, label_st);
-                    }
-                    let text_x = ox + pad_x + 18.0;
-                    target.draw_text(title, text_x, ry + 7.0, label_st);
-                    if let Some(sub_str) = sub {
-                        let sub_st = PluginTextStyle {
-                            font_size: 11.5,
-                            font_weight: 400,
-                            color: subtitle,
-                            monospace: false,
-                        };
-                        target.draw_text(sub_str, text_x, ry + 24.0, sub_st);
-                    }
-                    if disabled {
-                        canvas.restore();
-                    }
-                }
-                MenuRowKind::Submenu {
-                    title, destructive: is_destr, ..
-                } => {
-                    let fg = if *is_destr { destructive } else { text };
-                    let st = PluginTextStyle {
-                        font_size: 14.0,
-                        font_weight: 400,
-                        color: fg,
-                        monospace: false,
-                    };
-                    target.draw_text(title, ox + pad_x + 18.0, ry + 7.0, st);
-                    target.draw_text(
-                        "\u{25B8}",
-                        ox + (width - pad_x - 10.0).max(pad_x),
-                        ry + 7.0,
-                        st,
-                    );
-                }
-                MenuRowKind::Deferred { .. } => {
-                    let st = PluginTextStyle {
-                        font_size: 13.0,
-                        font_weight: 400,
-                        color: subtitle,
-                        monospace: false,
-                    };
-                    target.draw_text("Loading\u{2026}", ox + pad_x + 18.0, ry + 7.0, st);
-                }
-            }
         }
     }
 }

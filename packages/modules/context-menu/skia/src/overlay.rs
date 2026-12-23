@@ -25,10 +25,11 @@ struct SurfaceChromeSnapshot {
 }
 
 impl SurfaceChromeSnapshot {
-    fn from_store(store: &NodeStore, node_id: NodeId) -> Self {
+    fn from_store(store: &NodeStore, node_id: NodeId, bg_override: Option<Rgba>) -> Self {
         let vis = store.try_row::<Visual>(node_id);
         Self {
-            background: vis.as_ref().map(|v| v.background()).filter(|c| c.a() > 0),
+            background: bg_override
+                .or_else(|| vis.as_ref().map(|v| v.background()).filter(|c| c.a() > 0)),
             border_color: vis.as_ref().map(|v| v.border_color()).filter(|c| c.a() > 0),
             border_radius: vis
                 .as_ref()
@@ -144,7 +145,7 @@ impl PopupPaintSnapshot {
             collect_subtree_texts(store, placed.node_id, 0, &mut raw_lines);
             PreviewPaintSnapshot {
                 placed,
-                chrome: SurfaceChromeSnapshot::from_store(store, placed.node_id),
+                chrome: SurfaceChromeSnapshot::from_store(store, placed.node_id, placed.background_color),
                 lines: raw_lines.into_iter().map(str::to_owned).collect(),
             }
         });
@@ -178,7 +179,7 @@ impl PopupPaintSnapshot {
                 };
                 AccessoryPaintSnapshot {
                     placed: placed.clone(),
-                    chrome: SurfaceChromeSnapshot::from_store(store, placed.node_id),
+                    chrome: SurfaceChromeSnapshot::from_store(store, placed.node_id, None),
                     children,
                     fallback_label,
                 }

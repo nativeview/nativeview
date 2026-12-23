@@ -9,12 +9,14 @@ use nativeview_context_menu::policy::{
     menu_subtitle_color, menu_text_color, menu_viewport_margin,
 };
 use nativeview_context_menu::{
-    AccessoryPlacementInput, DEFAULT_ACCESSORY_SIZE, DEFAULT_ACCESSORY_STACK_GAP,
-    DEFAULT_PREVIEW_SIZE, DEFAULT_STACK_GAP, MenuStackInput, MenuStackLayout, PreviewConfig,
-    compute_menu_stack,
+    AccessoryEdge, AccessoryLocation, AccessoryPlacementInput, AccessoryTransition,
+    DEFAULT_ACCESSORY_SIZE, DEFAULT_ACCESSORY_STACK_GAP, DEFAULT_MENU_SIZE, DEFAULT_PREVIEW_SIZE,
+    DEFAULT_STACK_GAP, MenuAccessory, MenuStackInput, MenuStackLayout, PreviewConfig, PreviewSize,
+    StackRect, compute_menu_stack,
 };
 use nativeview_store::Rgba;
 
+use crate::icons::unpack_rgba_css;
 use crate::menu::CachedMenuSpec;
 
 /// Measured logical `(width, height)` sizes of the live menu panel, optional preview slot, and
@@ -50,6 +52,69 @@ pub const fn dismiss_revision_changed(prev: Option<u32>, next: u32) -> bool {
     }
 }
 
+/// Returns the CSS `rgba(r, g, b, a)` background string for [`PreviewConfig::background_color`],
+/// if present.
+#[inline]
+#[must_use]
+pub fn preview_background_css(preview: &PreviewConfig) -> Option<String> {
+    preview.background_color.map(unpack_rgba_css)
+}
+
+/// Resolves the effective attachment [`AccessoryEdge`] of `acc` (converting `Auto` to `Top` or
+/// `Bottom` based on its placed `acc_rect` relative to its anchor target).
+#[inline]
+#[must_use]
+pub fn resolved_accessory_edge(
+    acc: &MenuAccessory,
+    acc_rect: StackRect,
+    layout: &MenuStackLayout,
+) -> AccessoryEdge {
+    if acc.edge != AccessoryEdge::Auto {
+        return acc.edge;
+    }
+    let target = match (acc.location, layout.preview) {
+        (AccessoryLocation::Preview, Some(pv)) => pv,
+        _ => layout.menu,
+    };
+    let acc_cy = acc_rect.y + acc_rect.h * 0.5;
+    let target_cy = target.y + target.h * 0.5;
+    if acc_cy <= target_cy {
+        AccessoryEdge::Top
+    } else {
+        AccessoryEdge::Bottom
+    }
+}
+
+/// Builds the CSS `animation` shorthand value for a [`MenuAccessory`] entrance transition, or
+/// `None` for [`AccessoryTransition::None`].
+#[must_use]
+pub fn accessory_transition_css(
+    transition: AccessoryTransition,
+    resolved_edge: AccessoryEdge,
+    delay_ms: u16,
+    is_rtl: bool,
+) -> Option<String> {
+    let delay = delay_ms.min(1000);
+    match transition {
+        AccessoryTransition::None => None,
+        AccessoryTransition::FadeScale => {
+            Some(format!("nv-cm-acc-fade-scale 180ms cubic-bezier(.2,.8,.2,1) {delay}ms both"))
+        }
+        AccessoryTransition::Fade => Some(format!("nv-cm-acc-fade 160ms ease-out {delay}ms both")),
+        AccessoryTransition::Slide => {
+            let kf = match resolved_edge {
+                AccessoryEdge::Top | AccessoryEdge::Auto => "nv-cm-acc-slide-top",
+                AccessoryEdge::Bottom => "nv-cm-acc-slide-bottom",
+                AccessoryEdge::Leading if !is_rtl => "nv-cm-acc-slide-left",
+                AccessoryEdge::Leading => "nv-cm-acc-slide-right",
+                AccessoryEdge::Trailing if !is_rtl => "nv-cm-acc-slide-right",
+                AccessoryEdge::Trailing => "nv-cm-acc-slide-left",
+            };
+            Some(format!("{kf} 200ms cubic-bezier(.2,.8,.2,1) {delay}ms both"))
+        }
+    }
+}
+
 /// Computes non-overlapping, viewport-clamped rectangles for the Web context menu panel, optional
 /// live lifted `Preview`, and all attached [`nativeview_context_menu::MenuAccessory`] overlays.
 #[must_use]
@@ -61,11 +126,24 @@ pub fn layout_web_stack(
     sizes: &WebStackSizes,
     is_rtl: bool,
 ) -> MenuStackLayout {
+    let margin = menu_viewport_margin();
     let preview_size = spec.preview.and_then(|pv| {
-        pv.custom_node_id?;
+        pv.custom_node_id.or(pv.target_node_id)?;
         let measured = sizes.preview.unwrap_or(DEFAULT_PREVIEW_SIZE);
         let w = if pv.width.is_finite() && pv.width > 0.0 {
             pv.width
+        } else if pv.size_mode == PreviewSize::Stretch {
+            let menu_w = if sizes.menu.0.is_finite() && sizes.menu.0 > 0.0 {
+                sizes.menu.0
+            } else {
+                DEFAULT_MENU_SIZE.0
+            };
+            let avail_vw = (viewport.0 - 2.0 * margin).max(0.0);
+            if avail_vw > 0.0 {
+                menu_w.max(measured.0).min(avail_vw)
+            } else {
+                menu_w.max(measured.0)
+            }
         } else {
             measured.0
         };
@@ -166,12 +244,29 @@ pub fn build_popover_css() -> String {
          visibility:visible !important;}}\
          .nv-cm-accessory-slot[data-interactive='true'] > *{{pointer-events:auto !important;}}\
          .nv-cm-accessory-slot[data-interactive='false'],.nv-cm-accessory-slot[data-interactive='false'] *{{pointer-events:none !important;}}\
+         .nv-cm-accessory-slot[data-stretched='horizontal'] > *{{width:100% !important;box-sizing:border-box !important;}}\
+         .nv-cm-accessory-slot[data-stretched='vertical'] > *{{height:100% !important;box-sizing:border-box !important;}}\
+         @keyframes nv-cm-acc-fade-scale{{from{{opacity:0;transform:scale(.92);}}to{{opacity:1;transform:scale(1);}}}}\
+         @keyframes nv-cm-acc-fade{{from{{opacity:0;}}to{{opacity:1;}}}}\
+         @keyframes nv-cm-acc-slide-top{{from{{opacity:0;transform:translateY(8px);}}to{{opacity:1;transform:translateY(0);}}}}\
+         @keyframes nv-cm-acc-slide-bottom{{from{{opacity:0;transform:translateY(-8px);}}to{{opacity:1;transform:translateY(0);}}}}\
+         @keyframes nv-cm-acc-slide-left{{from{{opacity:0;transform:translateX(8px);}}to{{opacity:1;transform:translateX(0);}}}}\
+         @keyframes nv-cm-acc-slide-right{{from{{opacity:0;transform:translateX(-8px);}}to{{opacity:1;transform:translateX(0);}}}}\
+         @media(prefers-reduced-motion:reduce){{.nv-cm-accessory-slot{{animation:none !important;}}}}\
          .nv-cm-title{{padding:4px {pad_x}px 6px;font-size:12px;font-weight:600;color:{sub_l};}}\
          .nv-cm-sec{{padding:4px {pad_x}px 2px;font-size:11px;font-weight:600;text-transform:uppercase;color:{sub_l};}}\
          .nv-cm-sep{{height:1px;margin:4px 0;background:{sep_l};}}\
+         .nv-cm-grid-small{{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;padding:4px;}}\
+         .nv-cm-grid-medium{{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:4px;}}\
          .nv-cm-item,.nv-cm-back{{display:flex;align-items:center;gap:8px;width:calc(100% - 8px);margin:0 4px;\
          min-height:{item_h}px;padding:4px {item_pad_x}px;border:0;border-radius:6px;background:transparent;\
          color:inherit;text-align:left;cursor:pointer;font:inherit;box-sizing:border-box;}}\
+         .nv-cm-item-compact{{flex-direction:column;justify-content:center;gap:4px;position:relative;width:100%;\
+         margin:0;min-height:48px;padding:8px 4px;border-radius:8px;text-align:center;font-size:12px;font-weight:500;}}\
+         .nv-cm-item-compact .nv-cm-icon{{width:24px;height:24px;border-radius:6px;}}\
+         .nv-cm-item-compact .nv-cm-check-badge{{position:absolute;top:4px;right:6px;font-size:10px;line-height:1;opacity:.8;}}\
+         .nv-cm-icon{{width:20px;height:20px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;flex:none;}}\
+         .nv-cm-icon svg{{width:15px;height:15px;display:block;}}\
          .nv-cm-item:hover,.nv-cm-item:focus,.nv-cm-item:focus-visible,.nv-cm-back:hover,.nv-cm-back:focus,.nv-cm-back:focus-visible{{background:{hover_l};outline:none;}}\
          .nv-cm-item[data-destructive='true']{{color:{destr_l};}}\
          .nv-cm-item[aria-disabled='true']{{opacity:{disabled_alpha};cursor:not-allowed;}}\

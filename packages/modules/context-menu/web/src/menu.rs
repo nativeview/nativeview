@@ -1,12 +1,14 @@
 //! Pure-Rust menu flattening, accessible HTML rendering (`role="menu"`), roving-focus keyboard
 //! navigation, and viewport clamping shared between SSR/tests and `wasm32` live popovers.
 
-use nativeview_backend_web::html::{push_text_escaped, write_attr};
 use nativeview_context_menu::policy::clamp_menu_origin;
 use nativeview_context_menu::{
     ContextMenuDeferredView, ContextMenuSpecView, MenuAccessory, MenuActionAttributes,
-    MenuItemState, MenuNode, MenuSubmenuOptions, PreviewConfig, active_level, build_menu_nodes,
+    MenuElementSize, MenuIconRenderingMode, MenuItemState, MenuNode, MenuSubmenuOptions,
+    PreviewConfig, active_level_with_size, build_menu_nodes,
 };
+
+pub use crate::html::{render_cascade_panel_html, render_menu_html};
 
 /// Owned resolved menu snapshot for one node (merging `ContextMenuSpec` with any
 /// `ContextMenuDeferred` resolutions, preview, accessories, and dismiss revision).
@@ -14,6 +16,8 @@ use nativeview_context_menu::{
 pub struct CachedMenuSpec {
     /// Optional menu header title.
     pub title: String,
+    /// Preferred element layout size hint for top-level menu items.
+    pub preferred_element_size: MenuElementSize,
     /// Top-level items (with resolved deferred items spliced in).
     pub items: Vec<MenuNode>,
     /// Optional lifted preview configuration decoded from `ContextMenuSpec`.
@@ -38,6 +42,7 @@ impl CachedMenuSpec {
         let items = build_menu_nodes(spec.items(), deferred, &mut pending);
         Self {
             title: spec.title().to_owned(),
+            preferred_element_size: spec.preferred_element_size(),
             items,
             preview: spec.preview(),
             accessories: spec.accessories().iter().map(|a| a.to_owned()).collect(),
@@ -74,12 +79,18 @@ pub enum FlatMenuRow<'a> {
         subtitle: Option<&'a str>,
         /// Optional icon.
         icon: Option<&'a str>,
+        /// Optional icon tint color as a packed engine `Rgba` word.
+        icon_color: Option<u32>,
+        /// Icon rendering mode.
+        icon_rendering: MenuIconRenderingMode,
         /// Attributes.
         attributes: MenuActionAttributes,
         /// Check state.
         state: MenuItemState,
         /// Whether enclosed in a single-selection group.
         single_selection: bool,
+        /// Preferred layout size inherited from enclosing section/menu.
+        element_size: MenuElementSize,
     },
     /// Nested submenu trigger row.
     SubmenuTrigger {
@@ -91,8 +102,14 @@ pub enum FlatMenuRow<'a> {
         subtitle: Option<&'a str>,
         /// Optional icon.
         icon: Option<&'a str>,
+        /// Optional icon tint color as a packed engine `Rgba` word.
+        icon_color: Option<u32>,
+        /// Icon rendering mode.
+        icon_rendering: MenuIconRenderingMode,
         /// Submenu options.
         options: MenuSubmenuOptions,
+        /// Preferred element layout size hint for children.
+        preferred_element_size: MenuElementSize,
         /// Nested child items.
         children: &'a [MenuNode],
     },
@@ -122,6 +139,18 @@ pub fn flatten_level<'a>(
     single_selection: bool,
     out: &mut Vec<FlatMenuRow<'a>>,
 ) {
+    flatten_level_sized(items, single_selection, MenuElementSize::Default, out);
+}
+
+/// Flattens one menu level's items with an inherited [`MenuElementSize`], expanding
+/// `DISPLAY_INLINE` submenus as separated inline sections while preserving each section's
+/// `preferred_element_size`.
+pub fn flatten_level_sized<'a>(
+    items: &'a [MenuNode],
+    single_selection: bool,
+    inherited_size: MenuElementSize,
+    out: &mut Vec<FlatMenuRow<'a>>,
+) {
     for item in items {
         match item {
             MenuNode::Action {
@@ -129,9 +158,10 @@ pub fn flatten_level<'a>(
                 title,
                 subtitle,
                 icon,
+                icon_color,
+                icon_rendering,
                 attributes,
                 state,
-                ..
             } => {
                 if !attributes.is_hidden() {
                     out.push(FlatMenuRow::Action {
@@ -139,9 +169,12 @@ pub fn flatten_level<'a>(
                         title,
                         subtitle: subtitle.as_deref(),
                         icon: icon.as_deref(),
+                        icon_color: *icon_color,
+                        icon_rendering: *icon_rendering,
                         attributes: *attributes,
                         state: *state,
                         single_selection,
+                        element_size: inherited_size,
                     });
                 }
             }
@@ -150,9 +183,11 @@ pub fn flatten_level<'a>(
                 title,
                 subtitle,
                 icon,
+                icon_color,
+                icon_rendering,
                 options,
+                preferred_element_size,
                 children,
-                ..
             } => {
                 if options.is_display_inline() {
                     if !out.is_empty() && !matches!(out.last(), Some(FlatMenuRow::Separator)) {
@@ -161,7 +196,12 @@ pub fn flatten_level<'a>(
                     if !title.is_empty() {
                         out.push(FlatMenuRow::Header(title));
                     }
-                    flatten_level(children, options.is_single_selection(), out);
+                    let child_size = if *preferred_element_size != MenuElementSize::Default {
+                        *preferred_element_size
+                    } else {
+                        inherited_size
+                    };
+                    flatten_level_sized(children, options.is_single_selection(), child_size, out);
                     if !out.is_empty() && !matches!(out.last(), Some(FlatMenuRow::Separator)) {
                         out.push(FlatMenuRow::Separator);
                     }
@@ -171,7 +211,10 @@ pub fn flatten_level<'a>(
                         title,
                         subtitle: subtitle.as_deref(),
                         icon: icon.as_deref(),
+                        icon_color: *icon_color,
+                        icon_rendering: *icon_rendering,
                         options: *options,
+                        preferred_element_size: *preferred_element_size,
                         children,
                     });
                 }
@@ -261,13 +304,15 @@ impl MenuNavState {
 
     /// Resolves the active submenu's items according to `submenu_path`.
     pub fn active_items<'a>(&self, spec: &'a CachedMenuSpec) -> &'a [MenuNode] {
-        active_level(&spec.items, &self.submenu_path)
+        active_level_with_size(&spec.items, spec.preferred_element_size, &self.submenu_path).0
     }
 
     /// Returns flattened rows for the currently active menu panel.
     pub fn active_rows<'a>(&self, spec: &'a CachedMenuSpec) -> Vec<FlatMenuRow<'a>> {
+        let (items, size) =
+            active_level_with_size(&spec.items, spec.preferred_element_size, &self.submenu_path);
         let mut out = Vec::new();
-        flatten_level(self.active_items(spec), false, &mut out);
+        flatten_level_sized(items, false, size, &mut out);
         out
     }
 
@@ -294,19 +339,57 @@ impl MenuNavState {
                 MenuNavOutcome::Updated
             }
             "ArrowRight" => {
-                if let Some(idx) = self.focused_index
-                    && let Some(FlatMenuRow::SubmenuTrigger { id, children, .. }) = rows.get(idx)
-                {
-                    let sub_id = *id;
-                    let mut child_rows = Vec::new();
-                    flatten_level(children, false, &mut child_rows);
-                    self.submenu_path.push(sub_id);
-                    self.focused_index = child_rows.iter().position(FlatMenuRow::is_focusable);
-                    return MenuNavOutcome::Updated;
+                if let Some(idx) = self.focused_index {
+                    match rows.get(idx) {
+                        Some(FlatMenuRow::SubmenuTrigger {
+                            id,
+                            preferred_element_size,
+                            children,
+                            ..
+                        }) => {
+                            let sub_id = *id;
+                            let mut child_rows = Vec::new();
+                            flatten_level_sized(children, false, *preferred_element_size, &mut child_rows);
+                            self.submenu_path.push(sub_id);
+                            self.focused_index = child_rows.iter().position(FlatMenuRow::is_focusable);
+                            return MenuNavOutcome::Updated;
+                        }
+                        Some(FlatMenuRow::Action {
+                            element_size: sz @ (MenuElementSize::Small | MenuElementSize::Medium),
+                            ..
+                        }) => {
+                            if let Some(next) = ((idx + 1)..rows.len()).find(|&i| {
+                                matches!(rows[i], FlatMenuRow::Action { element_size, .. } if element_size == *sz)
+                                    && rows[i].is_focusable()
+                            }) && rows[idx + 1..=next].iter().all(|r| {
+                                matches!(r, FlatMenuRow::Action { element_size, .. } if *element_size == *sz)
+                            }) {
+                                self.focused_index = Some(next);
+                                return MenuNavOutcome::Updated;
+                            }
+                        }
+                        _ => {}
+                    }
                 }
                 MenuNavOutcome::Ignored
             }
             "ArrowLeft" => {
+                if let Some(idx) = self.focused_index
+                    && let Some(FlatMenuRow::Action {
+                        element_size: sz @ (MenuElementSize::Small | MenuElementSize::Medium),
+                        ..
+                    }) = rows.get(idx)
+                    && let Some(prev) = (0..idx).rev().find(|&i| {
+                        matches!(rows[i], FlatMenuRow::Action { element_size, .. } if element_size == *sz)
+                            && rows[i].is_focusable()
+                    })
+                    && rows[prev..idx].iter().all(|r| {
+                        matches!(r, FlatMenuRow::Action { element_size, .. } if *element_size == *sz)
+                    })
+                {
+                    self.focused_index = Some(prev);
+                    return MenuNavOutcome::Updated;
+                }
                 if let Some(closed_id) = self.submenu_path.pop() {
                     let parent_rows = self.active_rows(spec);
                     self.focused_index = parent_rows
@@ -369,148 +452,6 @@ impl MenuNavState {
             if rows[next].is_focusable() {
                 self.focused_index = Some(next);
                 return;
-            }
-        }
-    }
-}
-
-/// Renders accessible `role="menu"` inner HTML for a desktop cascading submenu panel (no Back row).
-pub fn render_cascade_panel_html(spec: &CachedMenuSpec, nav: &MenuNavState, out: &mut String) {
-    render_rows_html(spec, nav, out);
-}
-
-/// Renders accessible `role="menu"` inner HTML for the active panel of `spec` and `nav`.
-pub fn render_menu_html(spec: &CachedMenuSpec, nav: &MenuNavState, out: &mut String) {
-    if !nav.submenu_path.is_empty() {
-        out.push_str(
-            "<button type=\"button\" class=\"nv-cm-back\" data-nv-cm-back=\"true\" tabindex=\"-1\">\u{2039} Back</button>",
-        );
-    } else if !spec.title.is_empty() {
-        out.push_str("<div class=\"nv-cm-title\" data-nv-cm-title=\"true\">");
-        push_text_escaped(&spec.title, out);
-        out.push_str("</div>");
-    }
-    render_rows_html(spec, nav, out);
-}
-
-fn render_rows_html(spec: &CachedMenuSpec, nav: &MenuNavState, out: &mut String) {
-
-    let rows = nav.active_rows(spec);
-    for (idx, row) in rows.iter().enumerate() {
-        let is_focused = nav.focused_index == Some(idx);
-        let tab = if is_focused { "0" } else { "-1" };
-        match row {
-            FlatMenuRow::Header(heading) => {
-                out.push_str("<div class=\"nv-cm-sec\" role=\"presentation\">");
-                push_text_escaped(heading, out);
-                out.push_str("</div>");
-            }
-            FlatMenuRow::Separator => {
-                out.push_str("<div class=\"nv-cm-sep\" role=\"separator\"></div>");
-            }
-            FlatMenuRow::Deferred { deferred_id } => {
-                out.push_str("<div class=\"nv-cm-item nv-cm-loading\" role=\"menuitem\" aria-disabled=\"true\"");
-                write_attr("data-nv-cm-deferred", &deferred_id.to_string(), out);
-                out.push_str(">Loading\u{2026}</div>");
-            }
-            FlatMenuRow::Action {
-                id,
-                title,
-                subtitle,
-                icon,
-                attributes,
-                state,
-                single_selection,
-            } => {
-                let is_check = *single_selection || *state != MenuItemState::Off;
-                let role = if is_check {
-                    "menuitemcheckbox"
-                } else {
-                    "menuitem"
-                };
-                out.push_str("<button type=\"button\" class=\"nv-cm-item\"");
-                write_attr("role", role, out);
-                write_attr("tabindex", tab, out);
-                write_attr("data-nv-cm-idx", &idx.to_string(), out);
-                write_attr("data-nv-cm-id", &id.to_string(), out);
-                if is_check {
-                    let checked = match state {
-                        MenuItemState::Off => "false",
-                        MenuItemState::On => "true",
-                        MenuItemState::Mixed => "mixed",
-                    };
-                    write_attr("aria-checked", checked, out);
-                }
-                if attributes.is_destructive() {
-                    write_attr("data-destructive", "true", out);
-                }
-                if attributes.is_disabled() {
-                    write_attr("aria-disabled", "true", out);
-                    out.push_str(" disabled");
-                }
-                if attributes.keeps_menu_presented() {
-                    write_attr("data-keeps-open", "true", out);
-                }
-                out.push('>');
-
-                out.push_str("<span class=\"nv-cm-check\" aria-hidden=\"true\">");
-                match state {
-                    MenuItemState::On => out.push('\u{2713}'),
-                    MenuItemState::Mixed => out.push('\u{2212}'),
-                    MenuItemState::Off => {}
-                }
-                out.push_str("</span>");
-
-                out.push_str("<span class=\"nv-cm-body\"><span class=\"nv-cm-label\">");
-                push_text_escaped(title, out);
-                out.push_str("</span>");
-                if let Some(sub) = subtitle {
-                    out.push_str("<span class=\"nv-cm-sub\">");
-                    push_text_escaped(sub, out);
-                    out.push_str("</span>");
-                }
-                out.push_str("</span>");
-
-                if let Some(ic) = icon {
-                    out.push_str("<span class=\"nv-cm-icon\" aria-hidden=\"true\"");
-                    write_attr("data-icon", ic, out);
-                    out.push_str("></span>");
-                }
-                out.push_str("</button>");
-            }
-            FlatMenuRow::SubmenuTrigger {
-                id,
-                title,
-                subtitle,
-                icon,
-                options,
-                ..
-            } => {
-                out.push_str("<button type=\"button\" class=\"nv-cm-item nv-cm-sub-trigger\" role=\"menuitem\" aria-haspopup=\"menu\" aria-expanded=\"false\"");
-                write_attr("tabindex", tab, out);
-                write_attr("data-nv-cm-idx", &idx.to_string(), out);
-                write_attr("data-nv-cm-submenu", &id.to_string(), out);
-                if options.is_destructive() {
-                    write_attr("data-destructive", "true", out);
-                }
-                out.push('>');
-
-                out.push_str("<span class=\"nv-cm-check\" aria-hidden=\"true\"></span>");
-                out.push_str("<span class=\"nv-cm-body\"><span class=\"nv-cm-label\">");
-                push_text_escaped(title, out);
-                out.push_str("</span>");
-                if let Some(sub) = subtitle {
-                    out.push_str("<span class=\"nv-cm-sub\">");
-                    push_text_escaped(sub, out);
-                    out.push_str("</span>");
-                }
-                out.push_str("</span>");
-                if let Some(ic) = icon {
-                    out.push_str("<span class=\"nv-cm-icon\" aria-hidden=\"true\"");
-                    write_attr("data-icon", ic, out);
-                    out.push_str("></span>");
-                }
-                out.push_str("<span class=\"nv-cm-chev\" aria-hidden=\"true\">\u{25B8}</span></button>");
             }
         }
     }

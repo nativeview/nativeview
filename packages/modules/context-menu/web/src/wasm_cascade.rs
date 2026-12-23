@@ -11,6 +11,7 @@ use wasm_bindgen::closure::Closure;
 use crate::cascade::{CascadeHoverAction, CascadeHoverState};
 use crate::menu::{CachedMenuSpec, MenuNavState, render_cascade_panel_html};
 use crate::panel::PanelHit;
+use crate::wasm_events::resolve_panel_target;
 
 /// Live side-by-side cascading submenu DOM state owned by [`super::wasm::ActivePopover`].
 #[derive(Default)]
@@ -89,17 +90,15 @@ impl CascadeDom {
         let Some(target) = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) else {
             return;
         };
-        let Some(child) = nativeview_backend_web::owned_child_index(parent_el, &target) else {
+        let hits = parent_nav.panel_child_hits(spec, true);
+        let Some((hit, btn)) = resolve_panel_target(parent_el, &target, &hits) else {
             return;
         };
         // Only item rows (actions, submenu triggers) move the cascade.
-        let hovered_sub_id = match parent_nav.panel_hits(spec, true).get(child).copied() {
-            Some(PanelHit::Submenu(id)) => Some(id),
-            Some(PanelHit::Action { .. } | PanelHit::DisabledAction) => None,
-            Some(PanelHit::Back | PanelHit::Inert) | None => return,
-        };
-        let Some(btn) = parent_el.children().item(child as u32) else {
-            return;
+        let hovered_sub_id = match hit {
+            PanelHit::Submenu(id) => Some(id),
+            PanelHit::Action { .. } | PanelHit::DisabledAction => None,
+            PanelHit::Back | PanelHit::Inert => return,
         };
         let sub_rect = self.sub_rect();
 
@@ -195,7 +194,7 @@ impl CascadeDom {
 
         let sinks_click = sinks.clone();
         // The panel is re-rendered (and this listener replaced) whenever its rows change.
-        let hits = sub_nav.panel_hits(spec, false);
+        let hits = sub_nav.panel_child_hits(spec, false);
         let panel = el.clone();
         let click_cb = Closure::<dyn FnMut(web_sys::Event)>::new(move |ev: web_sys::Event| {
             ev.stop_propagation();
@@ -203,8 +202,9 @@ impl CascadeDom {
             else {
                 return;
             };
-            let child = nativeview_backend_web::owned_child_index(&panel, &target);
-            if let Some(&PanelHit::Action { id: item_id, keep_open }) = child.and_then(|i| hits.get(i)) {
+            if let Some((PanelHit::Action { id: item_id, keep_open }, _)) =
+                resolve_panel_target(&panel, &target, &hits)
+            {
                 sinks_click
                     .emit(|q, sid, ts| q.push_context_menu_action(sid, node_id, ts, item_id));
                 if !keep_open {

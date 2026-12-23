@@ -105,7 +105,9 @@ pub use stack::{
     StackRect, compute_menu_stack,
 };
 pub use tree::{
-    MenuNode, MenuRowKind, active_level, build_menu_nodes, find_submenu_children, flatten_menu_level,
+    MenuNode, MenuRowKind, active_level, active_level_with_size, build_menu_nodes,
+    find_submenu_children, find_submenu_children_with_size, flatten_menu_level,
+    flatten_menu_level_sized,
 };
 pub use codec::{
     ContextMenuAccessoriesIter, ContextMenuAccessoriesView, ContextMenuAccessoryRef,

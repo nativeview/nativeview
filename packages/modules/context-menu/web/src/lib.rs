@@ -12,6 +12,8 @@
 #![warn(missing_docs)]
 
 pub mod cascade;
+pub mod html;
+pub mod icons;
 pub mod menu;
 pub mod panel;
 pub mod stack;
@@ -19,6 +21,8 @@ pub mod stack;
 mod wasm;
 #[cfg(target_arch = "wasm32")]
 mod wasm_cascade;
+#[cfg(target_arch = "wasm32")]
+mod wasm_events;
 #[cfg(target_arch = "wasm32")]
 mod wasm_triggers;
 
@@ -36,14 +40,15 @@ use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_engine::semantics::is_subtree_disabled;
 use nativeview_tables::tables::{Accessibility, Interaction};
 
+pub use icons::{render_icon_html, unpack_rgba_css};
 pub use menu::{
-    CachedMenuSpec, FlatMenuRow, MenuNavOutcome, MenuNavState, flatten_level,
+    CachedMenuSpec, FlatMenuRow, MenuNavOutcome, MenuNavState, flatten_level, flatten_level_sized,
     render_menu_html,
 };
-pub use panel::PanelHit;
+pub use panel::{PanelChild, PanelHit};
 pub use stack::{
-    WebStackSizes, build_popover_css, dismiss_revision_changed, layout_web_stack,
-    preview_border_radius,
+    WebStackSizes, accessory_transition_css, build_popover_css, dismiss_revision_changed,
+    layout_web_stack, preview_background_css, preview_border_radius, resolved_accessory_edge,
 };
 
 const CM_SPEC_MASK: u32 =

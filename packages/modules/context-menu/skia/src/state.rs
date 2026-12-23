@@ -3,16 +3,17 @@
 
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_context_menu::policy::{
-    CONTEXT_MENU_PREVIEW_DEFAULT_RADIUS_PX, clamp_menu_origin, menu_item_height, menu_max_width,
-    menu_min_width, menu_padding_x, menu_padding_y, menu_viewport_margin,
+    CONTEXT_MENU_PREVIEW_DEFAULT_RADIUS_PX, clamp_menu_origin, menu_item_height, menu_min_width,
+    menu_padding_y, menu_viewport_margin,
 };
 use nativeview_context_menu::{
     AccessoryPlacementInput, ContextMenuEventBufExt, DEFAULT_ACCESSORY_SIZE,
-    DEFAULT_ACCESSORY_STACK_GAP, DEFAULT_PREVIEW_SIZE, DEFAULT_STACK_GAP, MenuPopup, MenuRowKind,
-    MenuSession, MenuStackInput, active_level, compute_menu_stack,
+    DEFAULT_ACCESSORY_STACK_GAP, DEFAULT_PREVIEW_SIZE, DEFAULT_STACK_GAP, MenuElementSize,
+    MenuPopup, MenuRowKind, MenuSession, MenuStackInput, PreviewSize, active_level_with_size,
+    compute_menu_stack,
 };
 use nativeview_layout::overlay::Point;
-use nativeview_store::{NodeId, NodeStore};
+use nativeview_store::{NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::is_node_rtl;
 
 use crate::cascade::CascadePanel;
@@ -20,7 +21,7 @@ pub use crate::layout::{
     ContextMenuHit, PlacedAccessory, PlacedChildHit, PlacedPreview, SkiaMenuRow,
 };
 use crate::layout::{
-    compute_accessory_child_hits, estimate_node_size, hit_row, layout_rows,
+    compute_accessory_child_hits, estimate_node_size, hit_row, layout_rows, rescale_child_hits,
 };
 
 /// Live interactive popup state managed by [`crate::ContextMenuSkiaSystem`].
@@ -186,11 +187,16 @@ impl ContextMenuPopupState {
             if self.cascade.as_ref().is_none_or(|c| c.submenu_id != id) {
                 let mut sub_path = self.session.submenu_path.clone();
                 sub_path.push(id);
-                let kids = active_level(&self.session.items, &sub_path);
+                let (kids, elem_size) = active_level_with_size(
+                    &self.session.items,
+                    self.session.preferred_element_size,
+                    &sub_path,
+                );
                 let trigger_y = self.origin_y + self.rows[idx].y;
                 self.cascade = Some(CascadePanel::build(
                     id,
                     kids,
+                    elem_size,
                     self.origin_x,
                     self.width,
                     trigger_y,
@@ -299,20 +305,51 @@ impl ContextMenuPopupState {
                 true
             }
             "ArrowRight" => {
-                if let Some(idx) = self.active_row
-                    && let Some(SkiaMenuRow {
-                        kind: MenuRowKind::Submenu { id, .. },
-                        ..
-                    }) = self.rows.get(idx)
-                {
-                    let sub_id = *id;
-                    self.session.submenu_path.push(sub_id);
-                    self.relayout();
-                    self.active_row = self.rows.iter().position(|r| r.kind.is_interactive());
+                if let Some(idx) = self.active_row {
+                    match self.rows.get(idx).map(|r| &r.kind) {
+                        Some(MenuRowKind::Submenu { id, .. }) => {
+                            let sub_id = *id;
+                            self.session.submenu_path.push(sub_id);
+                            self.relayout();
+                            self.active_row = self.rows.iter().position(|r| r.kind.is_interactive());
+                        }
+                        Some(MenuRowKind::Action {
+                            element_size: sz @ (MenuElementSize::Small | MenuElementSize::Medium),
+                            ..
+                        }) => {
+                            let target_sz = *sz;
+                            if let Some(next) = ((idx + 1)..self.rows.len()).find(|&i| {
+                                matches!(self.rows[i].kind, MenuRowKind::Action { element_size, .. } if element_size == target_sz)
+                                    && self.rows[i].kind.is_interactive()
+                            }) && self.rows[idx + 1..=next].iter().all(|r| {
+                                matches!(r.kind, MenuRowKind::Action { element_size, .. } if element_size == target_sz)
+                            }) {
+                                self.active_row = Some(next);
+                            }
+                        }
+                        _ => {}
+                    }
                 }
                 true
             }
             "ArrowLeft" => {
+                if let Some(idx) = self.active_row
+                    && let Some(MenuRowKind::Action {
+                        element_size: sz @ (MenuElementSize::Small | MenuElementSize::Medium),
+                        ..
+                    }) = self.rows.get(idx).map(|r| &r.kind)
+                {
+                    let target_sz = *sz;
+                    if let Some(prev) = (0..idx).rev().find(|&i| {
+                        matches!(self.rows[i].kind, MenuRowKind::Action { element_size, .. } if element_size == target_sz)
+                            && self.rows[i].kind.is_interactive()
+                    }) && self.rows[prev..idx].iter().all(|r| {
+                        matches!(r.kind, MenuRowKind::Action { element_size, .. } if element_size == target_sz)
+                    }) {
+                        self.active_row = Some(prev);
+                        return true;
+                    }
+                }
                 self.pop_submenu();
                 true
             }
@@ -432,14 +469,13 @@ impl ContextMenuPopupState {
         let laid = layout_rows(kinds, menu_padding_y(), titled, 16);
         self.rows = laid.rows;
         let item_h = menu_item_height();
-        let est_w = (laid.max_chars as f32) * 8.2 + menu_padding_x() * 2.0 + 36.0;
-        self.width = est_w.clamp(menu_min_width(), menu_max_width());
+        self.width = laid.width;
         self.height = (laid.bottom + menu_padding_y()).max(item_h);
 
         let custom_preview = self
             .session
             .preview
-            .and_then(|pv| pv.custom_node_id.map(|nid| (nid, pv)));
+            .and_then(|pv| pv.custom_node_id.or(pv.target_node_id).map(|nid| (nid, pv)));
         if custom_preview.is_none() && self.session.accessories.is_empty() {
             let (cx, cy) = clamp_menu_origin(
                 self.anchor_x,
@@ -456,13 +492,25 @@ impl ContextMenuPopupState {
             return;
         }
 
+        let margin = menu_viewport_margin();
         let preview_size = custom_preview.map(|(pv_nid, pv)| {
             let fallback = self
                 .preview
                 .filter(|prev| prev.node_id == pv_nid)
                 .map_or(DEFAULT_PREVIEW_SIZE, |prev| (prev.width, prev.height));
             let est = store.map_or(fallback, |s| estimate_node_size(s, pv_nid, DEFAULT_PREVIEW_SIZE));
-            let w = if pv.width.is_finite() && pv.width > 0.0 { pv.width } else { est.0 };
+            let w = if pv.width.is_finite() && pv.width > 0.0 {
+                pv.width
+            } else if pv.size_mode == PreviewSize::Stretch {
+                let avail_vw = (self.view_w - 2.0 * margin).max(0.0);
+                if avail_vw > 0.0 {
+                    self.width.max(est.0).min(avail_vw)
+                } else {
+                    self.width.max(est.0)
+                }
+            } else {
+                est.0
+            };
             let h = if pv.height.is_finite() && pv.height > 0.0 { pv.height } else { est.1 };
             (w, h)
         });
@@ -521,6 +569,7 @@ impl ContextMenuPopupState {
                     width: r.w,
                     height: r.h,
                     border_radius,
+                    background_color: pv.background_color.map(Rgba),
                 })
             }
             _ => None,
@@ -539,18 +588,7 @@ impl ContextMenuPopupState {
                 } else if let Some(s) = store {
                     compute_accessory_child_hits(s, acc.node_id, *r)
                 } else if let Some(old) = prev_accs.iter().find(|p| p.node_id == acc.node_id) {
-                    let dx = r.x - old.x;
-                    let dy = r.y - old.y;
-                    old.child_hits
-                        .iter()
-                        .map(|c| PlacedChildHit {
-                            node_id: c.node_id,
-                            x: c.x + dx,
-                            y: c.y + dy,
-                            width: c.width,
-                            height: c.height,
-                        })
-                        .collect()
+                    rescale_child_hits(&old.child_hits, old.rect(), *r)
                 } else {
                     Vec::new()
                 };

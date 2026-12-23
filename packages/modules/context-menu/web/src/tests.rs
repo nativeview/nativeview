@@ -438,3 +438,200 @@ fn web_dismiss_revision_tracks_updates_across_commits() {
     assert_eq!(sys.dismiss_revision(card), Some(1));
     assert_eq!(sys.cached_spec(card).expect("cached").dismiss_revision, 1);
 }
+
+#[test]
+fn web_element_size_grids_tinted_icons_and_keyboard_nav() {
+    use nativeview_context_menu::{MenuElementSize, MenuIconRenderingMode};
+    use crate::{PanelChild, PanelHit, unpack_rgba_css};
+
+    let blue = u32::from_le_bytes([0x25, 0x63, 0xEB, 0xFF]);
+    let semi_teal = u32::from_le_bytes([0x0D, 0x94, 0x88, 0x80]);
+    assert_eq!(unpack_rgba_css(blue), "rgba(37, 99, 235, 1)");
+    assert_eq!(unpack_rgba_css(0), "rgba(0, 0, 0, 0)");
+    assert!(unpack_rgba_css(semi_teal).starts_with("rgba(13, 148, 136, 0.50"));
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let n = tx.create();
+    tx.set_children(NodeId::ROOT, &[n]);
+    let spec = ContextMenuSpec::new(vec![
+        MenuSubmenu::new(
+            100,
+            "Quick Actions",
+            vec![
+                MenuAction::new(1, "Pin")
+                    .icon("pin.fill")
+                    .icon_color(blue)
+                    .icon_rendering(MenuIconRenderingMode::Hierarchical)
+                    .state(MenuItemState::On)
+                    .keeps_menu_presented()
+                    .into(),
+                MenuAction::new(2, "Copy")
+                    .icon("doc.on.doc")
+                    .icon_color(semi_teal)
+                    .icon_rendering(MenuIconRenderingMode::Monochrome)
+                    .into(),
+                MenuAction::new(3, "Share")
+                    .icon("square.and.arrow.up")
+                    .icon_color(blue)
+                    .icon_rendering(MenuIconRenderingMode::Multicolor)
+                    .into(),
+            ],
+        )
+        .display_inline()
+        .preferred_element_size(MenuElementSize::Small)
+        .into(),
+        MenuSubmenu::new(
+            200,
+            "Layout",
+            vec![MenuAction::new(20, "Grid").icon("list.bullet").into(), MenuAction::new(21, "List").icon("doc.text").into()],
+        )
+        .display_inline()
+        .preferred_element_size(MenuElementSize::Medium)
+        .into(),
+        MenuSubmenu::new(300, "Export", vec![MenuAction::new(31, "JSON").into()])
+            .icon("link")
+            .icon_color(blue)
+            .icon_rendering(MenuIconRenderingMode::Hierarchical)
+            .into(),
+    ])
+    .title("Asset");
+    ContextMenuValue { spec: Some(spec), deferred_resolution: None, disabled: false, label: String::new(), dismiss_revision: 0 }
+        .write(&mut tx, n);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<ContextMenu>(n).expect("row");
+    let cached = CachedMenuSpec::from_views(read_context_menu_spec(&store, row.spec()).expect("spec"), None);
+    let mut nav = MenuNavState::open(&cached, 20.0, 20.0, 240.0, 220.0, 1024.0, 768.0);
+    assert_eq!(nav.focused_index, Some(1));
+    assert_eq!(nav.handle_key(&cached, "ArrowRight"), MenuNavOutcome::Updated);
+    assert_eq!(nav.focused_index, Some(2));
+    assert_eq!(nav.handle_key(&cached, "ArrowLeft"), MenuNavOutcome::Updated);
+    assert_eq!(nav.focused_index, Some(1));
+    assert_eq!(nav.handle_key(&cached, "Enter"), MenuNavOutcome::Activate { item_id: 1, keep_open: true });
+
+    let mut html = String::new();
+    render_menu_html(&cached, &nav, &mut html);
+    assert!(html.contains("class=\"nv-cm-grid nv-cm-grid-small\"") && html.contains("class=\"nv-cm-grid nv-cm-grid-medium\""));
+    assert!(html.contains("class=\"nv-cm-item nv-cm-item-compact\"") && html.contains("color:rgba(37, 99, 235, 1)"));
+    assert!(html.contains("data-icon-rendering=\"hierarchical\"") && html.contains("data-icon-rendering=\"monochrome\"") && html.contains("data-icon-rendering=\"multicolor\""));
+
+    assert_eq!(
+        nav.panel_child_hits(&cached, true),
+        vec![
+            PanelChild::Single(PanelHit::Inert),
+            PanelChild::Single(PanelHit::Inert),
+            PanelChild::Group(vec![
+                PanelHit::Action { id: 1, keep_open: true },
+                PanelHit::Action { id: 2, keep_open: false },
+                PanelHit::Action { id: 3, keep_open: false },
+            ]),
+            PanelChild::Single(PanelHit::Inert),
+            PanelChild::Single(PanelHit::Inert),
+            PanelChild::Group(vec![
+                PanelHit::Action { id: 20, keep_open: false },
+                PanelHit::Action { id: 21, keep_open: false },
+            ]),
+            PanelChild::Single(PanelHit::Inert),
+            PanelChild::Single(PanelHit::Submenu(300)),
+        ]
+    );
+}
+
+#[test]
+fn web_preview_bg_stretch_and_accessory_transition_css() {
+    use nativeview_context_menu::{
+        AccessoryAlignment, AccessoryEdge, AccessoryLocation, AccessoryTransition, MenuAccessory,
+        PreviewConfig, PreviewSize,
+    };
+    use crate::{
+        WebStackSizes, accessory_transition_css, build_popover_css, layout_web_stack,
+        preview_background_css, resolved_accessory_edge,
+    };
+
+    let bg_word = u32::from_le_bytes([0x1E, 0x29, 0x3B, 0xFF]);
+    let pv_cfg = PreviewConfig::default()
+        .background_color(bg_word)
+        .size_mode(PreviewSize::Stretch);
+    assert_eq!(preview_background_css(&pv_cfg).as_deref(), Some("rgba(30, 41, 59, 1)"));
+    assert_eq!(
+        preview_background_css(&PreviewConfig::default().background_color(0)).as_deref(),
+        Some("rgba(0, 0, 0, 0)")
+    );
+    assert_eq!(preview_background_css(&PreviewConfig::default()), None);
+
+    // Transition CSS for every variant + delay + RTL slide mirroring.
+    assert_eq!(
+        accessory_transition_css(AccessoryTransition::None, AccessoryEdge::Top, 50, false),
+        None
+    );
+    let fs = accessory_transition_css(AccessoryTransition::FadeScale, AccessoryEdge::Top, 40, false)
+        .expect("fade-scale");
+    assert!(fs.contains("nv-cm-acc-fade-scale") && fs.contains("40ms"));
+    let fade = accessory_transition_css(AccessoryTransition::Fade, AccessoryEdge::Bottom, 0, false)
+        .expect("fade");
+    assert!(fade.contains("nv-cm-acc-fade") && fade.contains("0ms"));
+    let slide_top = accessory_transition_css(AccessoryTransition::Slide, AccessoryEdge::Top, 60, false)
+        .expect("slide top");
+    assert!(slide_top.contains("nv-cm-acc-slide-top") && slide_top.contains("60ms"));
+    let slide_lead_ltr = accessory_transition_css(AccessoryTransition::Slide, AccessoryEdge::Leading, 0, false)
+        .expect("slide lead ltr");
+    let slide_lead_rtl = accessory_transition_css(AccessoryTransition::Slide, AccessoryEdge::Leading, 0, true)
+        .expect("slide lead rtl");
+    assert!(slide_lead_ltr.contains("nv-cm-acc-slide-left"));
+    assert!(slide_lead_rtl.contains("nv-cm-acc-slide-right"));
+
+    // PreviewSize::Stretch + StretchTarget + StretchScreen + Auto edge resolution.
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let trigger = tx.create();
+    let pv_node = tx.create();
+    let acc_target = tx.create();
+    let acc_screen = tx.create();
+    tx.set_children(NodeId::ROOT, &[trigger, pv_node, acc_target, acc_screen]);
+    let spec = ContextMenuSpec::new(vec![MenuAction::new(1, "Open").into()])
+        .preview(PreviewConfig::custom(pv_node).size_mode(PreviewSize::Stretch).background_color(bg_word))
+        .accessories(vec![
+            MenuAccessory::new(acc_target)
+                .location(AccessoryLocation::Menu)
+                .edge(AccessoryEdge::Auto)
+                .alignment(AccessoryAlignment::StretchTarget)
+                .transition(AccessoryTransition::Slide)
+                .transition_delay_ms(40),
+            MenuAccessory::new(acc_screen)
+                .location(AccessoryLocation::Menu)
+                .edge(AccessoryEdge::Bottom)
+                .alignment(AccessoryAlignment::StretchScreen),
+        ]);
+    ContextMenuValue {
+        spec: Some(spec),
+        deferred_resolution: None,
+        disabled: false,
+        label: String::new(),
+        dismiss_revision: 0,
+    }
+    .write(&mut tx, trigger);
+    tx.commit_into(&mut ChangeSet::default());
+    let row = store.try_row::<ContextMenu>(trigger).expect("row");
+    let cached = CachedMenuSpec::from_views(
+        read_context_menu_spec(&store, row.spec()).expect("spec"),
+        None,
+    );
+    let sizes = WebStackSizes {
+        menu: (280.0, 140.0),
+        preview: Some((160.0, 90.0)),
+        accessories: vec![(0, (100.0, 36.0)), (1, (100.0, 32.0))],
+    };
+    let layout = layout_web_stack(&cached, 200.0, 300.0, (800.0, 600.0), &sizes, false);
+    assert_eq!(layout.preview.expect("pv").w, 280.0, "PreviewSize::Stretch matches menu width");
+    assert_eq!(layout.accessories[0].1.w, 280.0, "StretchTarget matches menu width");
+    assert_eq!(layout.accessories[1].1.w, 784.0, "StretchScreen spans viewport minus margins");
+    let resolved = resolved_accessory_edge(&cached.accessories[0], layout.accessories[0].1, &layout);
+    assert!(matches!(resolved, AccessoryEdge::Top | AccessoryEdge::Bottom));
+
+    let css = build_popover_css();
+    assert!(css.contains(".nv-cm-grid-small{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;padding:4px;}"));
+    assert!(css.contains(".nv-cm-grid-medium{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:4px;}"));
+    assert!(css.contains("@keyframes nv-cm-acc-slide-top"));
+    assert!(css.contains(".nv-cm-accessory-slot[data-stretched='horizontal'] > *{width:100% !important;"));
+}

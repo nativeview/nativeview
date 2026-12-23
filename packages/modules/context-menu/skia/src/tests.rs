@@ -417,3 +417,188 @@ fn skia_preview_accessories_clamping_hit_routing_painting_and_dismiss_revision()
     assert_eq!(decode_context_menu_event(&vi.get(0).expect("wc")), Some(ContextMenuEventData::WillClose));
     assert_eq!(decode_context_menu_event(&vi.get(1).expect("dc")), Some(ContextMenuEventData::DidClose));
 }
+
+#[test]
+fn skia_element_size_compact_cells_hit_testing_tinted_icons_and_stretched_extras() {
+    use nativeview_abi::InteractionEvent;
+    use nativeview_backend_skia::PaintLayer;
+    use nativeview_context_menu::policy::menu_viewport_margin;
+    use nativeview_context_menu::{
+        AccessoryAlignment, AccessoryEdge, AccessoryLocation, MenuAccessory, MenuElementSize,
+        MenuIconRenderingMode, PreviewConfig, PreviewSize,
+    };
+    use nativeview_store::{Length, Rgba};
+    use nativeview_tables::tables::{FlexDirection, Interaction, Layout, TextContent};
+
+    use crate::ContextMenuHit;
+
+    let icon_blue = u32::from_le_bytes([0x25, 0x63, 0xEB, 0xFF]);
+    let preview_bg = u32::from_le_bytes([0x18, 0x77, 0x33, 0xFF]);
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let trigger = tx.create();
+    let pv_node = tx.create();
+    let acc_stretch_target = tx.create();
+    let acc_btn_a = tx.create();
+    let acc_btn_b = tx.create();
+    let acc_stretch_screen = tx.create();
+    tx.set_children(NodeId::ROOT, &[trigger, pv_node, acc_stretch_target, acc_stretch_screen]);
+    tx.set_children(acc_stretch_target, &[acc_btn_a, acc_btn_b]);
+    tx.edit::<TextContent>(pv_node).text("Stretched Preview");
+    tx.edit::<Layout>(pv_node).width(Length::points(120.0)).height(Length::points(80.0));
+    tx.edit::<Layout>(acc_stretch_target)
+        .flex_direction(FlexDirection::Row)
+        .width(Length::points(90.0))
+        .height(Length::points(36.0));
+    tx.edit::<Interaction>(acc_btn_a).listen(InteractionEvent::Press);
+    tx.edit::<TextContent>(acc_btn_a).text("A");
+    tx.edit::<Interaction>(acc_btn_b).listen(InteractionEvent::Press);
+    tx.edit::<TextContent>(acc_btn_b).text("B");
+    tx.edit::<Layout>(acc_stretch_screen)
+        .width(Length::points(80.0))
+        .height(Length::points(30.0));
+    tx.edit::<TextContent>(acc_stretch_screen).text("Banner");
+
+    let spec = ContextMenuSpec::new(vec![
+        MenuSubmenu::new(
+            100,
+            "Quick",
+            vec![
+                MenuAction::new(1, "Pin")
+                    .icon("pin.fill")
+                    .icon_color(icon_blue)
+                    .icon_rendering(MenuIconRenderingMode::Hierarchical)
+                    .keeps_menu_presented()
+                    .into(),
+                MenuAction::new(2, "Copy")
+                    .icon("doc.on.doc")
+                    .icon_color(icon_blue)
+                    .into(),
+                MenuAction::new(3, "Share")
+                    .icon("square.and.arrow.up")
+                    .icon_color(icon_blue)
+                    .into(),
+            ],
+        )
+        .display_inline()
+        .preferred_element_size(MenuElementSize::Small)
+        .into(),
+        MenuSubmenu::new(
+            200,
+            "Two Up",
+            vec![
+                MenuAction::new(21, "One").icon("list.bullet").into(),
+                MenuAction::new(22, "Two").icon("link").into(),
+                MenuAction::new(23, "Three").icon("clock").into(),
+            ],
+        )
+        .display_inline()
+        .preferred_element_size(MenuElementSize::Medium)
+        .into(),
+    ])
+    .preview(
+        PreviewConfig::custom(pv_node)
+            .size_mode(PreviewSize::Stretch)
+            .background_color(preview_bg),
+    )
+    .accessories(vec![
+        MenuAccessory::new(acc_stretch_target)
+            .location(AccessoryLocation::Menu)
+            .edge(AccessoryEdge::Bottom)
+            .alignment(AccessoryAlignment::StretchTarget)
+            .interactive(true),
+        MenuAccessory::new(acc_stretch_screen)
+            .location(AccessoryLocation::Preview)
+            .edge(AccessoryEdge::Top)
+            .alignment(AccessoryAlignment::StretchScreen)
+            .interactive(false),
+    ]);
+    ContextMenuValue {
+        spec: Some(spec),
+        deferred_resolution: None,
+        disabled: false,
+        label: String::new(),
+        dismiss_revision: 0,
+    }
+    .write(&mut tx, trigger);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let sys = ContextMenuSkiaSystem::new();
+    let mut ev = EventBatchBuf::new();
+    assert!(sys.open(&store, trigger, 180.0, 260.0, 800.0, 600.0, SurfaceId::ROOT, TimestampUs(1), &mut ev));
+    let popup = sys.active_popup().expect("popup");
+
+    // Small strip: rows[1..=3] share the same Y and are horizontally ordered without overlap.
+    let (r_pin, r_copy, r_share) = (&popup.rows[1], &popup.rows[2], &popup.rows[3]);
+    assert_eq!(r_pin.y, r_copy.y);
+    assert_eq!(r_copy.y, r_share.y);
+    assert!(r_pin.x + r_pin.width < r_copy.x);
+    assert!(r_copy.x + r_copy.width < r_share.x);
+
+    // Hit-testing each compact cell by X resolves its exact row index!
+    let hit_pin = popup.hit_test(popup.origin_x + r_pin.x + r_pin.width * 0.5, popup.origin_y + r_pin.y + 10.0);
+    let hit_copy = popup.hit_test(popup.origin_x + r_copy.x + r_copy.width * 0.5, popup.origin_y + r_copy.y + 10.0);
+    let hit_share = popup.hit_test(popup.origin_x + r_share.x + r_share.width * 0.5, popup.origin_y + r_share.y + 10.0);
+    assert_eq!((hit_pin, hit_copy, hit_share), (Some(1), Some(2), Some(3)));
+
+    // Medium 2-up grid: One & Two share row 0, Three sits on row 1.
+    let idx_one = popup.rows.iter().position(|r| matches!(r.kind, MenuRowKind::Action { id: 21, .. })).expect("one");
+    let (r_one, r_two, r_three) = (&popup.rows[idx_one], &popup.rows[idx_one + 1], &popup.rows[idx_one + 2]);
+    assert_eq!(r_one.y, r_two.y);
+    assert!(r_one.x + r_one.width < r_two.x);
+    assert!(r_three.y >= r_one.y + r_one.height);
+
+    // PreviewSize::Stretch + background_color propagated cleanly.
+    let pv = popup.preview.expect("placed preview");
+    assert_eq!(pv.width, popup.width, "PreviewSize::Stretch matches menu width");
+    assert_eq!(pv.background_color, Some(Rgba(preview_bg)));
+
+    // StretchTarget matches menu width and distributes child_hits across full stretched span.
+    let st_target = &popup.accessories[0];
+    assert_eq!(st_target.width, popup.width);
+    assert_eq!(st_target.child_hits.len(), 2);
+    let right_btn = st_target.child_hits[1];
+    assert!(right_btn.x + right_btn.width > st_target.x + st_target.width - 10.0);
+    assert_eq!(
+        sys.hit_test_stack(right_btn.x + right_btn.width * 0.5, right_btn.y + right_btn.height * 0.5),
+        Some(ContextMenuHit::Accessory {
+            accessory_node: acc_stretch_target,
+            target_node: acc_btn_b,
+        })
+    );
+    // StretchScreen spans viewport minus margins.
+    let st_screen = &popup.accessories[1];
+    assert_eq!(st_screen.width, 800.0 - 2.0 * menu_viewport_margin());
+
+    // Paint via ContextMenuPaintLayer and verify preview background color + tinted icon pixels!
+    let mut surface = skia_safe::surfaces::raster_n32_premul((800, 600)).expect("surface");
+    let mut layer = crate::ContextMenuPaintLayer::new();
+    layer.prepare(&sys, &store, false);
+    layer.paint(surface.canvas(), 1.0);
+    let img = surface.image_snapshot();
+    let mut px = [0u8; 4];
+    let info = skia_safe::ImageInfo::new(
+        (1, 1),
+        skia_safe::ColorType::RGBA8888,
+        skia_safe::AlphaType::Premul,
+        None,
+    );
+    assert!(img.read_pixels(&info, &mut px, 4, ((pv.x + pv.width - 10.0) as i32, (pv.y + pv.height - 10.0) as i32), skia_safe::image::CachingHint::Disallow));
+    assert_eq!((px[0], px[1], px[2]), (0x18, 0x77, 0x33), "PreviewConfig::background_color must fill preview platter");
+
+    // Clicking the middle compact cell ("Copy") fires Action(2) and closes!
+    let mut ev_click = EventBatchBuf::new();
+    assert!(sys.handle_pointer_down(
+        popup.origin_x + r_copy.x + r_copy.width * 0.5,
+        popup.origin_y + r_copy.y + 10.0,
+        SurfaceId::ROOT,
+        TimestampUs(10),
+        &mut ev_click,
+    ));
+    assert!(!sys.is_open());
+    assert_eq!(
+        decode_context_menu_event(&ev_click.as_validated().get(0).expect("copy")),
+        Some(ContextMenuEventData::Action { item_id: 2 })
+    );
+}

@@ -10,17 +10,25 @@ use std::sync::{Arc, Mutex};
 use nativeview_abi::hash::HashMap;
 use nativeview_backend_web::WebRootEventSinks;
 use nativeview_context_menu::policy::{CONTEXT_MENU_MAX_WIDTH_PX, CONTEXT_MENU_MIN_WIDTH_PX};
-use nativeview_context_menu::{ContextMenuEventBufExt, MenuAccessory, PreviewConfig};
+use nativeview_context_menu::{
+    AccessoryAlignment, AccessoryEdge, ContextMenuEventBufExt, MenuAccessory, PreviewConfig,
+    PreviewSize,
+};
 use nativeview_store::NodeId;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
-use crate::menu::{CachedMenuSpec, FlatMenuRow, MenuNavOutcome, MenuNavState, render_menu_html};
-use crate::panel::PanelHit;
-use crate::stack::{WebStackSizes, build_popover_css, layout_web_stack, preview_border_radius};
+use crate::menu::{CachedMenuSpec, MenuNavState, render_menu_html};
+use crate::stack::{
+    WebStackSizes, accessory_transition_css, build_popover_css, layout_web_stack,
+    preview_background_css, preview_border_radius, resolved_accessory_edge,
+};
 use crate::wasm_cascade::CascadeDom;
+use crate::wasm_events::{PreviewMount, attach_popover_listeners, strip_node_ids};
 pub(crate) use crate::wasm_triggers::{attach_root_listeners, hide_top_layer, show_top_layer};
-use crate::wasm_triggers::{HoistedSlot, focus_active_item, hoist_node_into_slot, viewport_size};
+use crate::wasm_triggers::{
+    HoistedSlot, find_node_element, focus_active_item, hoist_node_into_slot, viewport_size,
+};
 
 pub(crate) struct ActivePopover {
     pub node_id: NodeId,
@@ -31,8 +39,8 @@ pub(crate) struct ActivePopover {
     pub nav: MenuNavState,
     pub stack_el: web_sys::HtmlElement,
     pub element: web_sys::HtmlElement,
-    hoisted_preview: Option<HoistedSlot>,
-    hoisted_accessories: Vec<(usize, HoistedSlot)>,
+    pub(crate) hoisted_preview: Option<PreviewMount>,
+    pub(crate) hoisted_accessories: Vec<(usize, HoistedSlot)>,
     preview_snapshot: Option<PreviewConfig>,
     accessories_snapshot: Vec<MenuAccessory>,
     preview_click_cb: Option<Closure<dyn FnMut(web_sys::Event)>>,
@@ -90,16 +98,22 @@ impl ActivePopover {
     }
 }
 
-pub(crate) fn on_cascade_panel_enter() {
-    ACTIVE_POPOVER.with(|slot| {
-        if let Some(active) = slot.borrow_mut().as_mut() {
-            active.cascade.state.on_enter_submenu_panel();
-        }
-    });
-}
-
 thread_local! {
     static ACTIVE_POPOVER: RefCell<Option<ActivePopover>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn with_active_popover<R>(f: impl FnOnce(&mut ActivePopover) -> Option<R>) -> Option<R> {
+    ACTIVE_POPOVER.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        f(guard.as_mut()?)
+    })
+}
+
+pub(crate) fn on_cascade_panel_enter() {
+    with_active_popover(|active| {
+        active.cascade.state.on_enter_submenu_panel();
+        Some(())
+    });
 }
 
 fn ensure_popover_stylesheet(doc: &web_sys::Document) {
@@ -124,16 +138,15 @@ fn mount_hoisted_extras(
     node_id: NodeId,
     sinks: &WebRootEventSinks,
 ) -> (
-    Option<HoistedSlot>,
+    Option<PreviewMount>,
     Option<Closure<dyn FnMut(web_sys::Event)>>,
     Vec<(usize, HoistedSlot)>,
 ) {
     let mut used = Vec::with_capacity(1 + spec.accessories.len());
-    let mut preview_slot = None;
+    let mut preview_mount = None;
     let mut preview_cb = None;
 
     if let Some(pv) = spec.preview
-        && let Some(pv_node_id) = pv.custom_node_id
         && let Ok(raw) = doc.create_element("div")
         && let Ok(slot_el) = raw.dyn_into::<web_sys::HtmlElement>()
     {
@@ -141,22 +154,40 @@ fn mount_hoisted_extras(
         let _ = slot_el.set_attribute("data-nv-cm-popover", "true");
         let _ = slot_el.set_attribute("data-nv-cm-preview", "true");
         let radius = preview_border_radius(&pv);
-        let _ = slot_el
-            .style()
-            .set_property("border-radius", &format!("{radius}px"));
+        let _ = slot_el.style().set_property("border-radius", &format!("{radius}px"));
+        if let Some(bg_css) = preview_background_css(&pv) {
+            let _ = slot_el.style().set_property("background-color", &bg_css);
+        }
         if pv.width.is_finite() && pv.width > 0.0 {
-            let _ = slot_el
-                .style()
-                .set_property("width", &format!("{}px", pv.width));
+            let _ = slot_el.style().set_property("width", &format!("{}px", pv.width));
         }
         if pv.height.is_finite() && pv.height > 0.0 {
-            let _ = slot_el
-                .style()
-                .set_property("height", &format!("{}px", pv.height));
+            let _ = slot_el.style().set_property("height", &format!("{}px", pv.height));
         }
-        if let Some(hoisted) =
-            hoist_node_into_slot(doc, root, stack_el, &slot_el, pv_node_id, &mut used)
-        {
+
+        let mounted = if let Some(pv_node_id) = pv.custom_node_id {
+            hoist_node_into_slot(doc, root, stack_el, &slot_el, pv_node_id, &mut used).map(
+                |hoisted| PreviewMount {
+                    hoisted: Some(hoisted),
+                    slot_el: slot_el.clone(),
+                },
+            )
+        } else if let Some(target_id) = pv.target_node_id {
+            find_node_element(root, target_id).and_then(|target_el| {
+                let clone = target_el.clone_node_with_deep(true).ok()?;
+                let clone_el = clone.dyn_into::<web_sys::Element>().ok()?;
+                strip_node_ids(&clone_el);
+                slot_el.append_child(&clone_el).ok()?;
+                Some(PreviewMount {
+                    hoisted: None,
+                    slot_el: slot_el.clone(),
+                })
+            })
+        } else {
+            None
+        };
+
+        if let Some(pm) = mounted {
             let sinks_pv = sinks.clone();
             let cb = Closure::<dyn FnMut(web_sys::Event)>::new(move |ev: web_sys::Event| {
                 ev.stop_propagation();
@@ -165,32 +196,24 @@ fn mount_hoisted_extras(
             });
             let _ = slot_el.add_event_listener_with_callback("click", cb.as_ref().unchecked_ref());
             let _ = stack_el.append_child(&slot_el);
-            preview_slot = Some(hoisted);
+            preview_mount = Some(pm);
             preview_cb = Some(cb);
         }
     }
 
     let mut accessories = Vec::with_capacity(spec.accessories.len());
     for (idx, acc) in spec.accessories.iter().enumerate() {
-        let Ok(raw) = doc.create_element("div") else {
-            continue;
-        };
-        let Ok(slot_el) = raw.dyn_into::<web_sys::HtmlElement>() else {
-            continue;
-        };
+        let Ok(raw) = doc.create_element("div") else { continue };
+        let Ok(slot_el) = raw.dyn_into::<web_sys::HtmlElement>() else { continue };
         let _ = slot_el.set_attribute("class", "nv-cm-accessory-slot");
         if acc.interactive {
             let _ = slot_el.set_attribute("data-nv-cm-popover", "true");
         }
         let _ = slot_el.set_attribute("data-nv-cm-accessory", "true");
-        let _ = slot_el.set_attribute(
-            "data-interactive",
-            if acc.interactive { "true" } else { "false" },
-        );
-        let _ = slot_el.style().set_property(
-            "pointer-events",
-            if acc.interactive { "auto" } else { "none" },
-        );
+        let _ = slot_el.set_attribute("data-interactive", if acc.interactive { "true" } else { "false" });
+        let _ = slot_el
+            .style()
+            .set_property("pointer-events", if acc.interactive { "auto" } else { "none" });
         if let Some(hoisted) =
             hoist_node_into_slot(doc, root, stack_el, &slot_el, acc.node_id, &mut used)
         {
@@ -199,21 +222,21 @@ fn mount_hoisted_extras(
         }
     }
 
-    (preview_slot, preview_cb, accessories)
+    (preview_mount, preview_cb, accessories)
 }
 
-fn position_stack(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn position_stack(
     root: &web_sys::Element,
     panel_el: &web_sys::HtmlElement,
-    preview: Option<&HoistedSlot>,
+    preview: Option<&PreviewMount>,
     accessories: &[(usize, HoistedSlot)],
     spec: &CachedMenuSpec,
     anchor_x: f32,
     anchor_y: f32,
+    apply_entrance: bool,
 ) {
-    let Some(win) = web_sys::window() else {
-        return;
-    };
+    let Some(win) = web_sys::window() else { return };
     let viewport = viewport_size(&win);
     let panel_rect = panel_el.get_bounding_client_rect();
     let preview_sz = preview.map(|pv| {
@@ -251,6 +274,14 @@ fn position_stack(
             .slot_el
             .style()
             .set_property("top", &format!("{}px", pv_rect.y.round() as i32));
+        if spec.preview.is_some_and(|pv| {
+            pv.size_mode == PreviewSize::Stretch && !(pv.width.is_finite() && pv.width > 0.0)
+        }) {
+            let _ = pv_slot
+                .slot_el
+                .style()
+                .set_property("width", &format!("{}px", pv_rect.w.round() as i32));
+        }
     }
 
     for (idx, acc_slot) in accessories {
@@ -263,6 +294,45 @@ fn position_stack(
                 .slot_el
                 .style()
                 .set_property("top", &format!("{}px", r.y.round() as i32));
+            if let Some(acc) = spec.accessories.get(*idx) {
+                let edge = resolved_accessory_edge(acc, *r, &layout);
+                if matches!(
+                    acc.alignment,
+                    AccessoryAlignment::StretchTarget | AccessoryAlignment::StretchScreen
+                ) {
+                    match edge {
+                        AccessoryEdge::Top | AccessoryEdge::Bottom | AccessoryEdge::Auto => {
+                            let _ = acc_slot
+                                .slot_el
+                                .style()
+                                .set_property("width", &format!("{}px", r.w.round() as i32));
+                            let _ = acc_slot.slot_el.set_attribute("data-stretched", "horizontal");
+                        }
+                        AccessoryEdge::Leading | AccessoryEdge::Trailing => {
+                            let _ = acc_slot
+                                .slot_el
+                                .style()
+                                .set_property("height", &format!("{}px", r.h.round() as i32));
+                            let _ = acc_slot.slot_el.set_attribute("data-stretched", "vertical");
+                        }
+                    }
+                }
+                if apply_entrance {
+                    if let Some(anim) =
+                        accessory_transition_css(acc.transition, edge, acc.transition_delay_ms, is_rtl)
+                    {
+                        let _ = acc_slot.slot_el.style().set_property("animation", &anim);
+                        if acc.transition_delay_ms > 0 {
+                            let _ = acc_slot.slot_el.style().set_property(
+                                "animation-delay",
+                                &format!("{}ms", acc.transition_delay_ms.min(1000)),
+                            );
+                        }
+                    } else {
+                        let _ = acc_slot.slot_el.style().set_property("animation", "none");
+                    }
+                }
+            }
         }
     }
 }
@@ -271,9 +341,7 @@ fn position_stack(
 /// updates from Rust, re-clamping roving focus, updating hoisted extras, and requesting newly
 /// introduced deferred IDs. Closes cleanly if `dismiss_revision` changed.
 pub(crate) fn refresh_open_popover_if_matching(node: NodeId, spec: &CachedMenuSpec) {
-    let action = ACTIVE_POPOVER.with(|slot| {
-        let mut guard = slot.borrow_mut();
-        let active = guard.as_mut()?;
+    let action = with_active_popover(|active| {
         if active.node_id != node {
             return None;
         }
@@ -286,7 +354,9 @@ pub(crate) fn refresh_open_popover_if_matching(node: NodeId, spec: &CachedMenuSp
         render_menu_html(spec, &active.nav, &mut html);
         active.element.set_inner_html(&html);
 
-        if active.preview_snapshot != spec.preview || active.accessories_snapshot != spec.accessories {
+        let extras_remounted =
+            active.preview_snapshot != spec.preview || active.accessories_snapshot != spec.accessories;
+        if extras_remounted {
             active.restore_hoisted();
             if let Some(doc) = active.root.owner_document() {
                 let (pv, pv_cb, accs) = mount_hoisted_extras(
@@ -313,6 +383,7 @@ pub(crate) fn refresh_open_popover_if_matching(node: NodeId, spec: &CachedMenuSp
             spec,
             active.anchor_x,
             active.anchor_y,
+            extras_remounted,
         );
         focus_active_item(&active.element);
 
@@ -348,9 +419,7 @@ pub(crate) fn close_open_popover_if_matching(node: NodeId, emit_events: bool) {
 /// listeners, restores trigger focus, and emits `WillClose` + `DidClose` when `emit_events` is `true`.
 pub(crate) fn close_open_popover(emit_events: bool) {
     let closed = ACTIVE_POPOVER.with(|slot| slot.borrow_mut().take());
-    let Some(mut active) = closed else {
-        return;
-    };
+    let Some(mut active) = closed else { return };
     active.detach_listeners();
     hide_top_layer(&active.stack_el);
     active.stack_el.remove();
@@ -379,12 +448,8 @@ pub(crate) fn open_popover_for_node(
 ) {
     let spec = {
         let map = specs.lock().unwrap_or_else(|e| e.into_inner());
-        let Some((s, disabled)) = map.get(&node_id) else {
-            return;
-        };
-        if *disabled {
-            return;
-        }
+        let Some((s, disabled)) = map.get(&node_id) else { return };
+        if *disabled { return }
         s.clone()
     };
 
@@ -406,30 +471,18 @@ pub(crate) fn open_popover_for_node(
 
     sinks.emit(|q, sid, ts| q.push_context_menu_will_open(sid, node_id, ts));
 
-    let Ok(stack_raw) = doc.create_element("div") else {
-        return;
-    };
-    let Ok(stack_el) = stack_raw.dyn_into::<web_sys::HtmlElement>() else {
-        return;
-    };
+    let Ok(stack_raw) = doc.create_element("div") else { return };
+    let Ok(stack_el) = stack_raw.dyn_into::<web_sys::HtmlElement>() else { return };
     let _ = stack_el.set_attribute("popover", "manual");
     let _ = stack_el.set_attribute("data-nv-cm-stack", "true");
 
-    let Ok(raw_el) = doc.create_element("div") else {
-        return;
-    };
-    let Ok(el) = raw_el.dyn_into::<web_sys::HtmlElement>() else {
-        return;
-    };
+    let Ok(raw_el) = doc.create_element("div") else { return };
+    let Ok(el) = raw_el.dyn_into::<web_sys::HtmlElement>() else { return };
     let _ = el.set_attribute("class", "nv-cm-panel");
     let _ = el.set_attribute("role", "menu");
     let _ = el.set_attribute("data-nv-cm-popover", "true");
-    let _ = el
-        .style()
-        .set_property("left", &format!("{}px", nav.anchor_x));
-    let _ = el
-        .style()
-        .set_property("top", &format!("{}px", nav.anchor_y));
+    let _ = el.style().set_property("left", &format!("{}px", nav.anchor_x));
+    let _ = el.style().set_property("top", &format!("{}px", nav.anchor_y));
 
     let mut html = String::new();
     render_menu_html(&spec, &nav, &mut html);
@@ -453,148 +506,12 @@ pub(crate) fn open_popover_for_node(
         &spec,
         client_x,
         client_y,
+        true,
     );
     focus_active_item(&el);
 
     let pending = spec.pending_deferred_ids.clone();
-
-    let specs_click = Arc::clone(specs);
-    let sinks_click = sinks.clone();
-    let click_cb = Closure::<dyn FnMut(web_sys::Event)>::new(move |ev: web_sys::Event| {
-        ev.stop_propagation();
-        let Some(target) = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) else {
-            return;
-        };
-        let action = ACTIVE_POPOVER.with(|slot| {
-            let mut guard = slot.borrow_mut();
-            let active = guard.as_mut()?;
-            let map = specs_click.lock().unwrap_or_else(|e| e.into_inner());
-            let (s, _) = map.get(&active.node_id)?;
-            let child = nativeview_backend_web::owned_child_index(&active.element, &target)?;
-            match active.nav.panel_hits(s, true).get(child).copied()? {
-                PanelHit::DisabledAction | PanelHit::Inert => return None,
-                PanelHit::Action { id, keep_open } => return Some((active.node_id, id, keep_open)),
-                PanelHit::Back => {
-                    let _ = active.nav.handle_key(s, "ArrowLeft");
-                }
-                PanelHit::Submenu(sub_id) => {
-                    active.nav.submenu_path.push(sub_id);
-                    let rows = active.nav.active_rows(s);
-                    active.nav.focused_index = rows.iter().position(FlatMenuRow::is_focusable);
-                }
-            }
-            let mut html = String::new();
-            render_menu_html(s, &active.nav, &mut html);
-            active.element.set_inner_html(&html);
-            position_stack(
-                &active.root,
-                &active.element,
-                active.hoisted_preview.as_ref(),
-                &active.hoisted_accessories,
-                s,
-                active.anchor_x,
-                active.anchor_y,
-            );
-            focus_active_item(&active.element);
-            None
-        });
-        if let Some((nid, item_id, keep_open)) = action {
-            sinks_click.emit(|q, sid, ts| q.push_context_menu_action(sid, nid, ts, item_id));
-            if !keep_open {
-                close_open_popover(true);
-            }
-        }
-    });
-    let _ = el.add_event_listener_with_callback("click", click_cb.as_ref().unchecked_ref());
-
-    let specs_move = Arc::clone(specs);
-    let move_cb = Closure::<dyn FnMut(web_sys::Event)>::new(move |ev: web_sys::Event| {
-        ACTIVE_POPOVER.with(|slot| {
-            if let Some(active) = slot.borrow_mut().as_mut() {
-                let map = specs_move.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some((s, _)) = map.get(&active.node_id) {
-                    active.cascade.handle_parent_pointer_move(
-                        &ev,
-                        &active.element,
-                        s,
-                        &active.nav,
-                        active.node_id,
-                        &active.sinks,
-                    );
-                }
-            }
-        });
-    });
-    let _ = el.add_event_listener_with_callback("pointermove", move_cb.as_ref().unchecked_ref());
-
-    let specs_key = Arc::clone(specs);
-    let sinks_key = sinks.clone();
-    let key_cb = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |ev: web_sys::KeyboardEvent| {
-        let key = ev.key();
-        let outcome = ACTIVE_POPOVER.with(|slot| {
-            let mut guard = slot.borrow_mut();
-            let active = guard.as_mut()?;
-            let map = specs_key.lock().unwrap_or_else(|e| e.into_inner());
-            let (s, _) = map.get(&active.node_id)?;
-            let out = active.nav.handle_key(s, &key);
-            if matches!(out, MenuNavOutcome::Updated) {
-                active.cascade.close();
-                let mut html = String::new();
-                render_menu_html(s, &active.nav, &mut html);
-                active.element.set_inner_html(&html);
-                position_stack(
-                    &active.root,
-                    &active.element,
-                    active.hoisted_preview.as_ref(),
-                    &active.hoisted_accessories,
-                    s,
-                    active.anchor_x,
-                    active.anchor_y,
-                );
-                focus_active_item(&active.element);
-            }
-            Some((active.node_id, out))
-        });
-        let Some((nid, outcome)) = outcome else { return };
-        if !matches!(outcome, MenuNavOutcome::Ignored) {
-            ev.prevent_default();
-            ev.stop_propagation();
-        }
-        match outcome {
-            MenuNavOutcome::Activate { item_id, keep_open } => {
-                sinks_key.emit(|q, sid, ts| q.push_context_menu_action(sid, nid, ts, item_id));
-                if !keep_open {
-                    close_open_popover(true);
-                }
-            }
-            MenuNavOutcome::Close => close_open_popover(true),
-            MenuNavOutcome::Updated | MenuNavOutcome::Ignored => {}
-        }
-    });
-    let _ = el.add_event_listener_with_callback("keydown", key_cb.as_ref().unchecked_ref());
-
-    let stack_key_cb =
-        Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |ev: web_sys::KeyboardEvent| {
-            if ev.key() == "Escape" {
-                ev.prevent_default();
-                ev.stop_propagation();
-                close_open_popover(true);
-            }
-        });
-    let _ = stack_el
-        .add_event_listener_with_callback("keydown", stack_key_cb.as_ref().unchecked_ref());
-
-    let doc_cb = Closure::<dyn FnMut(web_sys::Event)>::new(move |ev: web_sys::Event| {
-        let is_inside = ev
-            .target()
-            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-            .and_then(|target_el| target_el.closest("[data-nv-cm-popover]").ok().flatten())
-            .is_some();
-        if !is_inside {
-            close_open_popover(true);
-        }
-    });
-    let _ = doc.add_event_listener_with_callback("pointerdown", doc_cb.as_ref().unchecked_ref());
+    let listeners = attach_popover_listeners(&doc, &stack_el, &el, specs, sinks);
 
     ACTIVE_POPOVER.with(|slot| {
         *slot.borrow_mut() = Some(ActivePopover {
@@ -615,11 +532,11 @@ pub(crate) fn open_popover_for_node(
             sinks: sinks.clone(),
             requested_deferred: pending.clone(),
             previous_focus,
-            click_cb,
-            move_cb,
-            key_cb,
-            stack_key_cb,
-            doc_pointerdown: Some((doc, doc_cb)),
+            click_cb: listeners.click_cb,
+            move_cb: listeners.move_cb,
+            key_cb: listeners.key_cb,
+            stack_key_cb: listeners.stack_key_cb,
+            doc_pointerdown: Some(listeners.doc_pointerdown),
         });
     });
 

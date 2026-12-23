@@ -6,7 +6,7 @@ use nativeview_context_menu::policy::{
     menu_bg_color, menu_border_color, menu_corner_radius, menu_hover_bg_color,
     menu_subtitle_color, menu_text_color,
 };
-use nativeview_store::{NodeId, NodeStore};
+use nativeview_store::{NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::{TextContent, Visual};
 use skia_safe::{ClipOp, Paint, PaintStyle, RRect, Rect};
 
@@ -44,6 +44,7 @@ pub(crate) fn first_subtree_text<'a>(store: &'a NodeStore, node: NodeId, depth: 
     None
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_surface_chrome(
     store: Option<&NodeStore>,
     node_id: NodeId,
@@ -52,15 +53,17 @@ fn draw_surface_chrome(
     width: f32,
     height: f32,
     default_radius: f32,
+    bg_override: Option<Rgba>,
     target: &PluginCanvas<'_>,
 ) -> RRect {
     let is_dark = target.is_dark_color_scheme();
     let vis = store.and_then(|s| s.try_row::<Visual>(node_id));
-    let bg = vis
-        .as_ref()
-        .map(|v| v.background())
-        .filter(|c| c.a() > 0)
-        .unwrap_or_else(|| menu_bg_color(is_dark));
+    let bg = bg_override.unwrap_or_else(|| {
+        vis.as_ref()
+            .map(|v| v.background())
+            .filter(|c| c.a() > 0)
+            .unwrap_or_else(|| menu_bg_color(is_dark))
+    });
     let border = vis
         .as_ref()
         .map(|v| v.border_color())
@@ -116,6 +119,7 @@ pub(crate) fn paint_preview(
         pv.width,
         pv.height,
         pv.border_radius,
+        pv.background_color,
         target,
     );
     let Some(store) = store else {
@@ -173,6 +177,7 @@ pub(crate) fn paint_accessory(
         acc.width,
         acc.height,
         default_radius,
+        None,
         target,
     );
     let Some(store) = store else {

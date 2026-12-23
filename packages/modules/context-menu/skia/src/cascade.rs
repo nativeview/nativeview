@@ -1,10 +1,8 @@
 //! Side-by-side cascading submenu panel and safe-polygon hover corridor for
 //! `nativeview-context-menu-skia`.
 
-use nativeview_context_menu::policy::{
-    menu_item_height, menu_max_width, menu_min_width, menu_padding_x, menu_padding_y,
-};
-use nativeview_context_menu::{MenuNode, flatten_menu_level};
+use nativeview_context_menu::policy::{menu_item_height, menu_padding_y};
+use nativeview_context_menu::{MenuElementSize, MenuNode, flatten_menu_level_sized};
 use nativeview_layout::overlay::{point_in_buffered_safe_polygon, Point, Rect};
 
 use crate::layout::{SkiaMenuRow, hit_row, layout_rows};
@@ -33,9 +31,11 @@ pub struct CascadePanel {
 impl CascadePanel {
     /// Builds a cascading submenu panel for `submenu_id` aligned to `trigger_y` beside
     /// `(parent_x, parent_w)` and clamped inside `(view_w, view_h)`.
+    #[allow(clippy::too_many_arguments)]
     pub fn build(
         submenu_id: u32,
         children: &[MenuNode],
+        element_size: MenuElementSize,
         parent_x: f32,
         parent_w: f32,
         trigger_y: f32,
@@ -44,14 +44,11 @@ impl CascadePanel {
     ) -> Self {
         let item_h = menu_item_height();
         let mut kinds = Vec::new();
-        flatten_menu_level(children, &mut kinds);
+        flatten_menu_level_sized(children, element_size, &mut kinds);
         let laid = layout_rows(kinds, menu_padding_y(), false, 14);
-        let (rows, max_chars) = (laid.rows, laid.max_chars);
-        let y = laid.bottom + menu_padding_y();
-
-        let width = ((max_chars as f32) * 8.2 + menu_padding_x() * 2.0 + 36.0)
-            .clamp(menu_min_width(), menu_max_width());
-        let height = y.max(item_h);
+        let rows = laid.rows;
+        let width = laid.width;
+        let height = (laid.bottom + menu_padding_y()).max(item_h);
 
         let margin = 8.0;
         let right_x = parent_x + parent_w - 2.0;

@@ -152,14 +152,24 @@ fn build_level(
     out
 }
 
-/// Children of submenu `target_id` in `items`, searching through inline sections.
-pub fn find_submenu_children(items: &[MenuNode], target_id: u32) -> Option<&[MenuNode]> {
+/// Children and `preferred_element_size` of submenu `target_id` in `items`, searching through
+/// inline sections.
+pub fn find_submenu_children_with_size(
+    items: &[MenuNode],
+    target_id: u32,
+) -> Option<(&[MenuNode], MenuElementSize)> {
     items.iter().find_map(|item| match item {
-        MenuNode::Submenu { id, options, children, .. } => {
+        MenuNode::Submenu {
+            id,
+            options,
+            preferred_element_size,
+            children,
+            ..
+        } => {
             if *id == target_id {
-                Some(children.as_slice())
+                Some((children.as_slice(), *preferred_element_size))
             } else if options.is_display_inline() {
-                find_submenu_children(children, target_id)
+                find_submenu_children_with_size(children, target_id)
             } else {
                 None
             }
@@ -168,16 +178,35 @@ pub fn find_submenu_children(items: &[MenuNode], target_id: u32) -> Option<&[Men
     })
 }
 
-/// The level reached by following submenu IDs `path` from `root` (stops at the first miss).
-pub fn active_level<'a>(root: &'a [MenuNode], path: &[u32]) -> &'a [MenuNode] {
+/// Children of submenu `target_id` in `items`, searching through inline sections.
+pub fn find_submenu_children(items: &[MenuNode], target_id: u32) -> Option<&[MenuNode]> {
+    find_submenu_children_with_size(items, target_id).map(|(children, _)| children)
+}
+
+/// The level and effective [`MenuElementSize`] reached by following submenu IDs `path` from
+/// `root` (stops at the first miss).
+pub fn active_level_with_size<'a>(
+    root: &'a [MenuNode],
+    root_size: MenuElementSize,
+    path: &[u32],
+) -> (&'a [MenuNode], MenuElementSize) {
     let mut cur = root;
+    let mut size = root_size;
     for &sub_id in path {
-        match find_submenu_children(cur, sub_id) {
-            Some(next) => cur = next,
+        match find_submenu_children_with_size(cur, sub_id) {
+            Some((next, next_size)) => {
+                cur = next;
+                size = next_size;
+            }
             None => break,
         }
     }
-    cur
+    (cur, size)
+}
+
+/// The level reached by following submenu IDs `path` from `root` (stops at the first miss).
+pub fn active_level<'a>(root: &'a [MenuNode], path: &[u32]) -> &'a [MenuNode] {
+    active_level_with_size(root, MenuElementSize::Default, path).0
 }
 
 /// One owned row of an open menu panel.
@@ -197,10 +226,18 @@ pub enum MenuRowKind {
         title: String,
         /// Optional subtitle.
         subtitle: Option<String>,
+        /// Optional icon name.
+        icon: Option<String>,
+        /// Optional icon tint color as a packed engine `Rgba` word.
+        icon_color: Option<u32>,
+        /// Icon rendering mode.
+        icon_rendering: MenuIconRenderingMode,
         /// Attributes.
         attributes: MenuActionAttributes,
         /// Check state.
         state: MenuItemState,
+        /// Preferred layout size inherited from enclosing section/menu.
+        element_size: MenuElementSize,
     },
     /// Nested submenu trigger.
     Submenu {
@@ -208,8 +245,16 @@ pub enum MenuRowKind {
         id: u32,
         /// Submenu title.
         title: String,
+        /// Optional icon name.
+        icon: Option<String>,
+        /// Optional icon tint color as a packed engine `Rgba` word.
+        icon_color: Option<u32>,
+        /// Icon rendering mode.
+        icon_rendering: MenuIconRenderingMode,
         /// Destructive submenu flag.
         destructive: bool,
+        /// Preferred element layout size for this submenu's children.
+        preferred_element_size: MenuElementSize,
     },
     /// Pending deferred loading row.
     Deferred {
@@ -244,6 +289,17 @@ impl MenuRowKind {
 /// Appends the rows of one menu level to `out`, expanding `DISPLAY_INLINE` submenus as
 /// separator-delimited sections (never two separators in a row, none trailing).
 pub fn flatten_menu_level(items: &[MenuNode], out: &mut Vec<MenuRowKind>) {
+    flatten_menu_level_sized(items, MenuElementSize::Default, out);
+}
+
+/// Appends the rows of one menu level to `out` with an inherited [`MenuElementSize`], expanding
+/// `DISPLAY_INLINE` submenus as separator-delimited sections while preserving each section's
+/// `preferred_element_size`.
+pub fn flatten_menu_level_sized(
+    items: &[MenuNode],
+    inherited_size: MenuElementSize,
+    out: &mut Vec<MenuRowKind>,
+) {
     fn push_separator(out: &mut Vec<MenuRowKind>) {
         if !out.is_empty() && !matches!(out.last(), Some(MenuRowKind::Separator)) {
             out.push(MenuRowKind::Separator);
@@ -251,30 +307,62 @@ pub fn flatten_menu_level(items: &[MenuNode], out: &mut Vec<MenuRowKind>) {
     }
     for item in items {
         match item {
-            MenuNode::Action { id, title, subtitle, attributes, state, .. } => {
+            MenuNode::Action {
+                id,
+                title,
+                subtitle,
+                icon,
+                icon_color,
+                icon_rendering,
+                attributes,
+                state,
+            } => {
                 if !attributes.is_hidden() {
                     out.push(MenuRowKind::Action {
                         id: *id,
                         title: title.clone(),
                         subtitle: subtitle.clone(),
+                        icon: icon.clone(),
+                        icon_color: *icon_color,
+                        icon_rendering: *icon_rendering,
                         attributes: *attributes,
                         state: *state,
+                        element_size: inherited_size,
                     });
                 }
             }
-            MenuNode::Submenu { id, title, options, children, .. } => {
+            MenuNode::Submenu {
+                id,
+                title,
+                icon,
+                icon_color,
+                icon_rendering,
+                options,
+                preferred_element_size,
+                children,
+                ..
+            } => {
                 if options.is_display_inline() {
                     push_separator(out);
                     if !title.is_empty() {
                         out.push(MenuRowKind::Header(title.clone()));
                     }
-                    flatten_menu_level(children, out);
+                    let child_size = if *preferred_element_size != MenuElementSize::Default {
+                        *preferred_element_size
+                    } else {
+                        inherited_size
+                    };
+                    flatten_menu_level_sized(children, child_size, out);
                     push_separator(out);
                 } else {
                     out.push(MenuRowKind::Submenu {
                         id: *id,
                         title: title.clone(),
+                        icon: icon.clone(),
+                        icon_color: *icon_color,
+                        icon_rendering: *icon_rendering,
                         destructive: options.is_destructive(),
+                        preferred_element_size: *preferred_element_size,
                     });
                 }
             }

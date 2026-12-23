@@ -5,9 +5,11 @@ use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
 use nativeview_store::NodeStore;
 use nativeview_engine::semantics::is_subtree_disabled;
 
-use crate::tree::{MenuNode, MenuRowKind, active_level, build_menu_nodes, flatten_menu_level};
+use crate::tree::{
+    MenuNode, MenuRowKind, active_level_with_size, build_menu_nodes, flatten_menu_level_sized,
+};
 use crate::{
-    ContextMenu, ContextMenuEventBufExt, MenuAccessory, PreviewConfig,
+    ContextMenu, ContextMenuEventBufExt, MenuAccessory, MenuElementSize, PreviewConfig,
     read_context_menu_deferred, read_context_menu_spec,
 };
 
@@ -18,6 +20,8 @@ pub struct MenuSession {
     pub node: NodeId,
     /// Menu header title.
     pub title: String,
+    /// Preferred element layout size hint for top-level items.
+    pub preferred_element_size: MenuElementSize,
     /// Root menu tree (with resolved deferred items spliced in).
     pub items: Vec<MenuNode>,
     /// Optional lifted preview configuration decoded from `ContextMenuSpec`.
@@ -36,6 +40,7 @@ pub struct MenuSession {
 
 struct ReadMenuSnapshot {
     title: String,
+    preferred_element_size: MenuElementSize,
     items: Vec<MenuNode>,
     preview: Option<PreviewConfig>,
     accessories: Vec<MenuAccessory>,
@@ -53,6 +58,7 @@ fn read_menu(store: &NodeStore, node: NodeId, pending: &mut Vec<u32>) -> Option<
     let deferred = read_context_menu_deferred(store, row.deferred_resolution());
     Some(ReadMenuSnapshot {
         title: spec.title().to_owned(),
+        preferred_element_size: spec.preferred_element_size(),
         items: build_menu_nodes(spec.items(), deferred, pending),
         preview: spec.preview(),
         accessories: spec.accessories().iter().map(|a| a.to_owned()).collect(),
@@ -80,6 +86,7 @@ impl MenuSession {
         Some(Self {
             node,
             title: snap.title,
+            preferred_element_size: snap.preferred_element_size,
             items: snap.items,
             preview: snap.preview,
             accessories: snap.accessories,
@@ -103,6 +110,7 @@ impl MenuSession {
             return false;
         }
         self.title = snap.title;
+        self.preferred_element_size = snap.preferred_element_size;
         self.items = snap.items;
         self.preview = snap.preview;
         self.accessories = snap.accessories;
@@ -138,7 +146,13 @@ impl MenuSession {
     /// The items of the visible level.
     #[inline]
     pub fn level(&self) -> &[MenuNode] {
-        active_level(&self.items, &self.submenu_path)
+        active_level_with_size(&self.items, self.preferred_element_size, &self.submenu_path).0
+    }
+
+    /// Effective [`MenuElementSize`] of the visible level.
+    #[inline]
+    pub fn level_element_size(&self) -> MenuElementSize {
+        active_level_with_size(&self.items, self.preferred_element_size, &self.submenu_path).1
     }
 
     /// Rows of the visible level into `out` (cleared first): a `Back` row inside a submenu, else
@@ -150,7 +164,9 @@ impl MenuSession {
         } else if !self.title.is_empty() {
             out.push(MenuRowKind::Header(self.title.clone()));
         }
-        flatten_menu_level(self.level(), out);
+        let (items, size) =
+            active_level_with_size(&self.items, self.preferred_element_size, &self.submenu_path);
+        flatten_menu_level_sized(items, size, out);
     }
 }
 

@@ -2,9 +2,11 @@
 //! interactive accessory subtree hit-rect computation for `nativeview-context-menu-skia`.
 
 use nativeview_abi::InteractionEvent;
-use nativeview_context_menu::policy::{menu_item_height, menu_separator_height};
-use nativeview_context_menu::{MenuRowKind, StackRect};
-use nativeview_store::{NodeId, NodeStore};
+use nativeview_context_menu::policy::{
+    menu_item_height, menu_max_width, menu_min_width, menu_padding_x, menu_separator_height,
+};
+use nativeview_context_menu::{MenuElementSize, MenuRowKind, StackRect};
+use nativeview_store::{NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::{FlexDirection, Interaction, Layout, TextContent};
 
 /// Height of the popup title header row.
@@ -13,6 +15,14 @@ const TITLE_HEADER_HEIGHT: f32 = 26.0;
 const SECTION_HEADER_HEIGHT: f32 = 24.0;
 /// Extra height of an action row with a subtitle line.
 const SUBTITLE_EXTRA_HEIGHT: f32 = 14.0;
+/// Height of a `MenuElementSize::Small` compact horizontal action cell.
+const COMPACT_SMALL_CELL_HEIGHT: f32 = 48.0;
+/// Height of a `MenuElementSize::Medium` 2-up action cell.
+const COMPACT_MEDIUM_CELL_HEIGHT: f32 = 44.0;
+/// Horizontal inset from panel edges for compact cell grids.
+const COMPACT_GRID_PAD_X: f32 = 4.0;
+/// Gap between compact cells.
+const COMPACT_GRID_GAP: f32 = 4.0;
 /// Horizontal padding inside an accessory pill/strip when laying out child hit targets.
 const ACCESSORY_PAD_X: f32 = 6.0;
 /// Vertical padding inside an accessory pill/strip when laying out child hit targets.
@@ -20,12 +30,16 @@ const ACCESSORY_PAD_Y: f32 = 4.0;
 /// Gap between laid-out interactive children inside an accessory container.
 const ACCESSORY_CHILD_GAP: f32 = 4.0;
 
-/// Flattened row laid out vertically inside a popup panel.
+/// Flattened row or compact cell laid out inside a popup panel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkiaMenuRow {
+    /// Horizontal offset in panel-local logical px.
+    pub x: f32,
     /// Vertical offset in panel-local logical px.
     pub y: f32,
-    /// Row height in logical px.
+    /// Row or cell width in logical px.
+    pub width: f32,
+    /// Row or cell height in logical px.
     pub height: f32,
     /// Row payload.
     pub kind: MenuRowKind,
@@ -70,6 +84,8 @@ pub struct PlacedPreview {
     pub height: f32,
     /// Corner radius in logical px.
     pub border_radius: f32,
+    /// Optional platter background color override from [`nativeview_context_menu::PreviewConfig`].
+    pub background_color: Option<Rgba>,
 }
 
 impl PlacedPreview {
@@ -160,23 +176,126 @@ pub enum ContextMenuHit {
     },
 }
 
-/// Rows of a laid-out panel plus the content extent its width and height derive from.
+/// Rows of a laid-out panel plus the computed width and content bottom extent.
 #[derive(Debug, Default)]
 pub(crate) struct PanelLayout {
     pub rows: Vec<SkiaMenuRow>,
+    /// Computed panel width in logical px.
+    pub width: f32,
     /// Bottom of the last row (panel-local logical px, before bottom padding).
     pub bottom: f32,
-    /// Longest label in characters (at least the caller's minimum).
-    pub max_chars: usize,
 }
 
-/// Stacks `kinds` downwards from `top`. A leading `Header` is the popup title when `titled`.
+/// Stacks `kinds` downwards from `top`, laying out contiguous `Small` actions as a compact
+/// horizontal strip and `Medium` actions as a 2-column grid. A leading `Header` is the popup
+/// title when `titled`.
 pub(crate) fn layout_rows(kinds: Vec<MenuRowKind>, top: f32, titled: bool, min_chars: usize) -> PanelLayout {
     let item_h = menu_item_height();
-    let mut y = top;
     let mut max_chars = min_chars;
+    let mut compact_min_w = 0.0f32;
+    let mut scan = 0usize;
+    while scan < kinds.len() {
+        if let MenuRowKind::Action {
+            element_size: sz @ (MenuElementSize::Small | MenuElementSize::Medium),
+            ..
+        } = &kinds[scan]
+        {
+            let target_sz = *sz;
+            let start = scan;
+            while scan < kinds.len()
+                && matches!(&kinds[scan], MenuRowKind::Action { element_size, .. } if *element_size == target_sz)
+            {
+                scan += 1;
+            }
+            let count = scan - start;
+            let needed = match target_sz {
+                MenuElementSize::Small => {
+                    count as f32 * 62.0 + count.saturating_sub(1) as f32 * COMPACT_GRID_GAP + COMPACT_GRID_PAD_X * 2.0 + 8.0
+                }
+                MenuElementSize::Medium => {
+                    let cols = count.min(2);
+                    cols as f32 * 96.0 + cols.saturating_sub(1) as f32 * COMPACT_GRID_GAP + COMPACT_GRID_PAD_X * 2.0 + 8.0
+                }
+                _ => 0.0,
+            };
+            compact_min_w = compact_min_w.max(needed);
+        } else {
+            if let Some(title) = kinds[scan].title() {
+                max_chars = max_chars.max(title.chars().count());
+            }
+            scan += 1;
+        }
+    }
+
+    let est_w = (max_chars as f32) * 8.2 + menu_padding_x() * 2.0 + 36.0;
+    let panel_width = est_w.max(compact_min_w).clamp(menu_min_width(), menu_max_width());
+    let inner_x = COMPACT_GRID_PAD_X;
+    let inner_w = (panel_width - COMPACT_GRID_PAD_X * 2.0).max(1.0);
+
+    let mut y = top;
     let mut rows = Vec::with_capacity(kinds.len());
-    for (i, kind) in kinds.into_iter().enumerate() {
+    let mut iter = kinds.into_iter().enumerate().peekable();
+    while let Some((i, kind)) = iter.next() {
+        if let MenuRowKind::Action {
+            element_size: sz @ (MenuElementSize::Small | MenuElementSize::Medium),
+            ..
+        } = &kind
+        {
+            let target_sz = *sz;
+            let mut group = vec![kind];
+            while let Some((_, next_kind)) = iter.peek() {
+                if matches!(next_kind, MenuRowKind::Action { element_size, .. } if *element_size == target_sz) {
+                    if let Some((_, k)) = iter.next() {
+                        group.push(k);
+                    }
+                } else {
+                    break;
+                }
+            }
+            let count = group.len();
+            match target_sz {
+                MenuElementSize::Small => {
+                    let total_gap = COMPACT_GRID_GAP * count.saturating_sub(1) as f32;
+                    let cell_w = ((inner_w - total_gap) / count as f32).max(1.0);
+                    for (col, item) in group.into_iter().enumerate() {
+                        let cx = inner_x + col as f32 * (cell_w + COMPACT_GRID_GAP);
+                        rows.push(SkiaMenuRow {
+                            x: cx,
+                            y,
+                            width: cell_w,
+                            height: COMPACT_SMALL_CELL_HEIGHT,
+                            kind: item,
+                        });
+                    }
+                    y += COMPACT_SMALL_CELL_HEIGHT + 2.0;
+                }
+                MenuElementSize::Medium => {
+                    let cols = count.min(2).max(1);
+                    let total_gap = COMPACT_GRID_GAP * cols.saturating_sub(1) as f32;
+                    let cell_w = ((inner_w - total_gap) / cols as f32).max(1.0);
+                    let num_rows = count.div_ceil(cols);
+                    for (idx, item) in group.into_iter().enumerate() {
+                        let r = idx / cols;
+                        let c = idx % cols;
+                        let cx = inner_x + c as f32 * (cell_w + COMPACT_GRID_GAP);
+                        let cy = y + r as f32 * (COMPACT_MEDIUM_CELL_HEIGHT + COMPACT_GRID_GAP);
+                        rows.push(SkiaMenuRow {
+                            x: cx,
+                            y: cy,
+                            width: cell_w,
+                            height: COMPACT_MEDIUM_CELL_HEIGHT,
+                            kind: item,
+                        });
+                    }
+                    y += num_rows as f32 * COMPACT_MEDIUM_CELL_HEIGHT
+                        + num_rows.saturating_sub(1) as f32 * COMPACT_GRID_GAP
+                        + 2.0;
+                }
+                _ => unreachable!(),
+            }
+            continue;
+        }
+
         let height = match &kind {
             MenuRowKind::Separator => menu_separator_height(),
             MenuRowKind::Header(_) if titled && i == 0 => TITLE_HEADER_HEIGHT,
@@ -184,17 +303,24 @@ pub(crate) fn layout_rows(kinds: Vec<MenuRowKind>, top: f32, titled: bool, min_c
             MenuRowKind::Action { subtitle: Some(_), .. } => item_h + SUBTITLE_EXTRA_HEIGHT,
             _ => item_h,
         };
-        if let Some(title) = kind.title() {
-            max_chars = max_chars.max(title.chars().count());
-        }
-        rows.push(SkiaMenuRow { y, height, kind });
+        rows.push(SkiaMenuRow {
+            x: 0.0,
+            y,
+            width: panel_width,
+            height,
+            kind,
+        });
         y += height;
     }
-    PanelLayout { rows, bottom: y, max_chars }
+    PanelLayout {
+        rows,
+        width: panel_width,
+        bottom: y,
+    }
 }
 
-/// Index of the row of `rows` (laid out from `(origin_x, origin_y)` in a `width` x `height`
-/// panel) under surface point `(x, y)`.
+/// Index of the row or compact cell of `rows` (laid out from `(origin_x, origin_y)` in a
+/// `width` x `height` panel) under surface point `(x, y)`.
 pub(crate) fn hit_row(
     rows: &[SkiaMenuRow],
     (origin_x, origin_y, width, height): (f32, f32, f32, f32),
@@ -204,8 +330,38 @@ pub(crate) fn hit_row(
     if x < origin_x || x > origin_x + width || y < origin_y || y > origin_y + height {
         return None;
     }
+    let lx = x - origin_x;
     let ly = y - origin_y;
-    rows.iter().position(|r| ly >= r.y && ly < r.y + r.height)
+    rows.iter()
+        .position(|r| lx >= r.x && lx <= r.x + r.width && ly >= r.y && ly < r.y + r.height)
+}
+
+/// Rescales/translates previously laid-out child hit rects when a stretched accessory changes size
+/// during a store-less relayout (e.g. submenu navigation).
+pub(crate) fn rescale_child_hits(
+    old: &[PlacedChildHit],
+    old_rect: StackRect,
+    new_rect: StackRect,
+) -> Vec<PlacedChildHit> {
+    let old_inner_w = (old_rect.w - ACCESSORY_PAD_X * 2.0).max(1.0);
+    let old_inner_h = (old_rect.h - ACCESSORY_PAD_Y * 2.0).max(1.0);
+    let new_inner_w = (new_rect.w - ACCESSORY_PAD_X * 2.0).max(1.0);
+    let new_inner_h = (new_rect.h - ACCESSORY_PAD_Y * 2.0).max(1.0);
+    let sx = new_inner_w / old_inner_w;
+    let sy = new_inner_h / old_inner_h;
+    old.iter()
+        .map(|c| {
+            let rel_x = c.x - (old_rect.x + ACCESSORY_PAD_X);
+            let rel_y = c.y - (old_rect.y + ACCESSORY_PAD_Y);
+            PlacedChildHit {
+                node_id: c.node_id,
+                x: new_rect.x + ACCESSORY_PAD_X + rel_x * sx,
+                y: new_rect.y + ACCESSORY_PAD_Y + rel_y * sy,
+                width: (c.width * sx).max(1.0),
+                height: (c.height * sy).max(1.0),
+            }
+        })
+        .collect()
 }
 
 #[inline]
