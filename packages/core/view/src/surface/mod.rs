@@ -6,8 +6,11 @@ use core::cell::Cell;
 use core::ptr::NonNull;
 use core::task::Waker;
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
+
+use rustc_hash::FxHashSet;
 
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_engine::{BackendApplyStats, BackendError, StoreBackend, WakeBridge, WakeCallback};
@@ -37,7 +40,9 @@ use smallvec::SmallVec;
 
 #[cfg(any(test, feature = "probe"))]
 use crate::context::RenderProbe;
-use crate::context::{ChildTarget, MountCx, NodeRectRegistry, PayloadCarrier, PostMountEntry};
+use crate::context::{
+    ChildTarget, MountCx, NodeRectRegistry, PayloadCarrier, PendingExtension, PostMountEntry,
+};
 #[cfg(feature = "devtools")]
 use crate::devtools::ComponentTrace;
 use crate::events::EventRegistry;
@@ -101,6 +106,9 @@ pub struct ReactiveSurface {
     node_scopes: NodeSlotTable<ScopeId>,
     post_mount: Vec<PostMountEntry>,
     node_rects: NodeRectRegistry,
+    pub(super) pending_extensions: Vec<PendingExtension>,
+    applied_extension_keys: FxHashSet<&'static str>,
+    pub(super) mounted_split_chunks: BTreeSet<&'static str>,
     #[cfg(feature = "hot-reload")]
     hot_patches: HotPatchIndex,
     #[cfg(feature = "hot-reload")]
@@ -170,6 +178,9 @@ impl ReactiveSurface {
             node_scopes: NodeSlotTable::new(),
             post_mount: Vec::new(),
             node_rects: NodeRectRegistry::default(),
+            pending_extensions: Vec::new(),
+            applied_extension_keys: FxHashSet::default(),
+            mounted_split_chunks: BTreeSet::new(),
             #[cfg(feature = "hot-reload")]
             hot_patches: HotPatchIndex::new(),
             #[cfg(feature = "hot-reload")]
@@ -223,6 +234,7 @@ impl ReactiveSurface {
             surface.shared_bridge.clear_for_drop();
             surface.root_factory = None;
             surface.post_mount.clear();
+            surface.pending_extensions.clear();
             dispose_scope(ScopeId::ROOT);
         }
         *core::mem::replace(&mut surface.store, Box::new(NodeStore::new()))
@@ -427,6 +439,9 @@ impl ReactiveSurface {
             node_scopes: &mut self.node_scopes,
             post_mount: &mut self.post_mount,
             node_rects: &mut self.node_rects,
+            pending_extensions: &mut self.pending_extensions,
+            applied_extension_keys: &mut self.applied_extension_keys,
+            mounted_split_chunks: &mut self.mounted_split_chunks,
             #[cfg(feature = "hot-reload")]
             hot_patches: &mut self.hot_patches,
             #[cfg(feature = "devtools")]
@@ -535,6 +550,7 @@ impl ReactiveSurface {
         backend: &mut B,
     ) -> Result<BackendApplyStats, BackendError> {
         let _ = self.reconcile(frame_id);
+        self.flush_pending_extensions(backend);
         let stats = backend.commit(&self.store, &self.last_changes)?;
         if !self.ever_polled_work && !self.warned_unpolled_work {
             self.check_unpolled_work_warning();
@@ -566,6 +582,7 @@ impl Drop for ReactiveSurface {
         self.shared_bridge.clear_for_drop();
         self.root_factory = None;
         self.post_mount.clear();
+        self.pending_extensions.clear();
         let tx = self.store.tx();
         let mut mount_cx = MountCx {
             tx,
@@ -575,6 +592,9 @@ impl Drop for ReactiveSurface {
             node_scopes: &mut self.node_scopes,
             post_mount: &mut self.post_mount,
             node_rects: &mut self.node_rects,
+            pending_extensions: &mut self.pending_extensions,
+            applied_extension_keys: &mut self.applied_extension_keys,
+            mounted_split_chunks: &mut self.mounted_split_chunks,
             #[cfg(feature = "hot-reload")]
             hot_patches: &mut self.hot_patches,
             #[cfg(feature = "devtools")]

@@ -229,8 +229,9 @@ pub use streaming::{
 pub use stylesheet::{ResolvedNodeStyle, StyleSheetCache, MAX_DYNAMIC_RULES};
 pub use nativeview_abi::MemoryPressureLevel;
 pub use table_system::{
-    is_safe_custom_tag, is_safe_web_attr, is_safe_web_url, RealizedWebNode, WebStoreRenderer,
-    WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem, DECORATION_ATTR,
+    is_safe_custom_tag, is_safe_web_attr, is_safe_web_url, register_lazy_web_systems,
+    RealizedWebNode, WebStoreRenderer, WebSystemCommitCtx, WebTableCaps, WebTableRegistry,
+    WebTableSystem, DECORATION_ATTR,
 };
 pub use caps::{ProbeTarget, WebCap, WebCapProbe, WebCaps};
 #[cfg(target_arch = "wasm32")]

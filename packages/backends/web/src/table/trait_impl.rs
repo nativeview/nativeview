@@ -1,11 +1,32 @@
 //! [`StoreBackend`] implementation for [`crate::WebBackend`].
 
 use nativeview_abi::{EventBatchBuf, SurfaceId};
-use nativeview_engine::{BackendApplyStats, BackendError, StoreBackend, Viewport};
+use nativeview_engine::{
+    BackendApplyStats, BackendError, BackendExtensionRegistrar, StoreBackend, Viewport,
+};
 use nativeview_store::{ChangeSet, NodeStore};
 
-use super::DomOverlayCommitCtx;
+use super::{DomOverlayCommitCtx, WebTableRegistry};
 use crate::WebBackend;
+
+/// Queues a one-shot lazy [`WebTableRegistry`] registration on `cx` keyed by `key`.
+///
+/// The closure runs via [`StoreBackend::apply_extension`] on [`WebBackend`] right after
+/// reconciliation and strictly before [`StoreBackend::commit`] on the same frame, so split
+/// chunks can register chunk-exclusive `*-web` table systems without pulling them into Primary.
+/// Subsequent calls with the same `key` return `false` with zero allocations.
+#[inline]
+pub fn register_lazy_web_systems<R: BackendExtensionRegistrar>(
+    cx: &mut R,
+    key: &'static str,
+    f: impl FnOnce(&mut WebTableRegistry) + 'static,
+) -> bool {
+    cx.register_backend_extension_once(key, move |any| {
+        if let Some(backend) = any.downcast_mut::<WebBackend>() {
+            f(backend.table_registry_mut());
+        }
+    })
+}
 
 impl WebBackend {
     /// Returns `true` when queued DOM or table-plugin events have not yet been drained.
@@ -119,6 +140,10 @@ impl StoreBackend for WebBackend {
             out.extend_from_validated(self.renderer.events.as_validated());
             self.renderer.events.clear();
         }
+    }
+
+    fn apply_extension(&mut self, ext: &mut dyn FnMut(&mut dyn core::any::Any)) {
+        ext(self);
     }
 
     fn reset(&mut self) {

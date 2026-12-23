@@ -1,0 +1,89 @@
+//! Internal side-table registries and deferred hook queues owned by `ReactiveSurface` and
+//! borrowed by `MountCx` during reconciliation.
+
+use core::any::Any;
+
+use nativeview_engine::LayoutRect;
+use nativeview_reactive::{ScopeId, WriteSignal};
+use nativeview_store::{NodeId, NodeSlotTable, Transaction};
+use smallvec::SmallVec;
+
+/// Deferred one-shot backend extension callback queued via
+/// `MountCx::register_backend_extension_once` and drained via `StoreBackend::apply_extension`
+/// right before `StoreBackend::commit`.
+pub(crate) type PendingExtension = Box<dyn FnOnce(&mut dyn Any)>;
+
+/// Deferred FIFO post-mount callback registered via [`crate::MountCx::on_post_mount`] or
+/// [`crate::MountCx::on_node_post_mount`].
+pub(crate) struct PostMountEntry {
+    pub(crate) owner_scope: ScopeId,
+    pub(crate) node: Option<NodeId>,
+    pub(crate) hook: Box<dyn FnOnce(&mut Transaction<'_>)>,
+}
+
+/// Per-node [`LayoutRect`] observer registry backing [`crate::use_node_rect`].
+#[derive(Default)]
+pub(crate) struct NodeRectRegistry {
+    slots: NodeSlotTable<SmallVec<[WriteSignal<Option<LayoutRect>>; 1]>>,
+}
+
+impl NodeRectRegistry {
+    pub(crate) fn register(&mut self, node: NodeId, writer: WriteSignal<Option<LayoutRect>>) {
+        if node.is_null() {
+            return;
+        }
+        if let Some(list) = self.slots.get_mut(node) {
+            if !list.contains(&writer) {
+                list.push(writer);
+            }
+        } else {
+            let mut list = SmallVec::new();
+            list.push(writer);
+            self.slots.insert(node, list);
+        }
+    }
+
+    pub(crate) fn unregister(&mut self, node: NodeId, writer: WriteSignal<Option<LayoutRect>>) {
+        if let Some(list) = self.slots.get_mut(node) {
+            list.retain(|w| *w != writer);
+            if list.is_empty() {
+                let _ = self.slots.remove(node);
+            }
+        }
+    }
+
+    pub(crate) fn update_rect(&mut self, node: NodeId, rect: LayoutRect) -> bool {
+        let Some(list) = self.slots.get_mut(node) else {
+            return false;
+        };
+        let mut updated = false;
+        list.retain(|writer| {
+            if writer.is_alive() {
+                let _ = writer.try_set(Some(rect));
+                updated = true;
+                true
+            } else {
+                false
+            }
+        });
+        if list.is_empty() {
+            let _ = self.slots.remove(node);
+        }
+        updated
+    }
+
+    #[inline]
+    pub(crate) fn has_observers(&self, node: NodeId) -> bool {
+        self.slots.get(node).is_some_and(|list| !list.is_empty())
+    }
+
+    pub(crate) fn clear_node(&mut self, node: NodeId) {
+        if let Some(list) = self.slots.remove(node) {
+            for writer in list {
+                if writer.is_alive() {
+                    let _ = writer.try_set(None);
+                }
+            }
+        }
+    }
+}

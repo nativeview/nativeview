@@ -21,7 +21,7 @@ pub mod snapshot;
 #[cfg(all(target_arch = "wasm32", feature = "ssr"))]
 pub mod ssr;
 #[cfg(target_arch = "wasm32")]
-pub(crate) mod view_host;
+pub mod view_host;
 #[cfg(target_arch = "wasm32")]
 pub mod wake;
 pub mod window_env;

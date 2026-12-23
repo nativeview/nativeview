@@ -33,12 +33,14 @@ pub use retain::{
     SuspendedHideMode, DEFAULT_MAX_HIDDEN, DEFAULT_MAX_SNAPSHOTS,
 };
 pub use split::{
-    clear_wasm_chunk_loader, is_valid_chunk_id, is_wasm_chunk_loaded, load_wasm_chunk,
-    reset_wasm_chunk_cache, set_default_wasm_chunk_loader, set_wasm_chunk_loader,
+    clear_split_chunk_prefetcher, clear_wasm_chunk_loader, is_valid_chunk_id,
+    is_wasm_chunk_loaded, load_wasm_chunk, mark_split_chunk_loaded, prefetch_split_chunk,
+    reset_wasm_chunk_cache, set_default_split_chunk_is_loaded, set_default_split_chunk_prefetcher,
+    set_default_wasm_chunk_loader, set_split_chunk_prefetcher, set_wasm_chunk_loader,
     split_export_symbol, validate_chunk_id,
-    ChunkLoadFuture, ChunkLoaderFn, LoadWasmChunkFuture, SplitChunk, SplitChunkError,
-    MAX_CHUNK_ID_LEN, SPLIT_CHUNK_FILE_PREFIX, SPLIT_HOST_FN, SPLIT_HOST_OBJECT,
-    SPLIT_SYMBOL_PREFIX,
+    ChunkLoadFuture, ChunkLoaderFn, ChunkPrefetcherFn, LoadWasmChunkFuture, SplitChunk,
+    SplitChunkError, MAX_CHUNK_ID_LEN, SPLIT_CHUNK_FILE_PREFIX, SPLIT_HOST_FN, SPLIT_HOST_OBJECT,
+    SPLIT_HOST_PREFETCH_FN, SPLIT_SYMBOL_PREFIX,
 };
 
 // ===========================================================================

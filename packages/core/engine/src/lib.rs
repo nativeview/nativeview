@@ -157,7 +157,7 @@ pub use ext::vsync::{
     DEFAULT_REFRESH_RATE_MILLIHERTZ,
 };
 pub use runtime_app::{AppFrame, CapabilityUnsupported, RuntimeApp};
-pub use store_backend::{StoreBackend, StoreWireReplica};
+pub use store_backend::{BackendExtensionRegistrar, StoreBackend, StoreWireReplica};
 pub use wake::{AppWake, WakeBridge, WakeCallback, WakeDeferGuard, WakeToken};
 pub use focus::{
     first_focusable_in_subtree, first_matching_in_subtree, is_composite_aria_group,

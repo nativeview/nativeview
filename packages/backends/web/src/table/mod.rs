@@ -22,6 +22,7 @@ use nativeview_engine::{BackendApplyStats, BackendError, StoreBackend};
 use nativeview_store::{ChangeSet, EventBatchBuf, NodeId, NodeStore, TableSlot};
 
 mod trait_impl;
+pub use trait_impl::register_lazy_web_systems;
 pub mod css_lock;
 mod ctx;
 mod decoration;

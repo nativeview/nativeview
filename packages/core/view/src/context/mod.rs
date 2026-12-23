@@ -2,14 +2,17 @@
 //! and zero-TLS payload carrier for `nativeview_reactive::flush_with_payload`.
 
 mod child_target;
+mod side_tables;
 
 pub use child_target::ChildTarget;
+pub(crate) use side_tables::{NodeRectRegistry, PendingExtension, PostMountEntry};
 
 use core::any::Any;
 use core::ptr::NonNull;
+use std::collections::BTreeSet;
 
 use nativeview_abi::{EventSet, ScrollEvent};
-use nativeview_engine::LayoutRect;
+use nativeview_engine::{BackendExtensionRegistrar, LayoutRect};
 #[cfg(feature = "hot-reload")]
 use nativeview_hot_reload::{AnchorKey, HotPatchIndex};
 use nativeview_reactive::{
@@ -20,7 +23,7 @@ use nativeview_reactive::{
 use nativeview_store::{HasEvents, NodeId, NodeSlotTable, NodeStore, Transaction};
 use nativeview_style::StyleOverrideMask;
 use nativeview_tables::tables::Scroll;
-use smallvec::SmallVec;
+use rustc_hash::FxHashSet;
 
 #[cfg(feature = "devtools")]
 use crate::devtools::ComponentTrace;
@@ -41,81 +44,6 @@ pub struct RenderProbe {
     pub events_dispatched: u64,
     /// Total number of reactive effects executed during reconciliation.
     pub effects_run: u64,
-}
-
-/// Deferred FIFO post-mount callback registered via [`MountCx::on_post_mount`] or
-/// [`MountCx::on_node_post_mount`].
-pub(crate) struct PostMountEntry {
-    pub(crate) owner_scope: ScopeId,
-    pub(crate) node: Option<NodeId>,
-    pub(crate) hook: Box<dyn FnOnce(&mut Transaction<'_>)>,
-}
-
-/// Per-node [`LayoutRect`] observer registry backing [`crate::use_node_rect`].
-#[derive(Default)]
-pub(crate) struct NodeRectRegistry {
-    slots: NodeSlotTable<SmallVec<[WriteSignal<Option<LayoutRect>>; 1]>>,
-}
-
-impl NodeRectRegistry {
-    pub(crate) fn register(&mut self, node: NodeId, writer: WriteSignal<Option<LayoutRect>>) {
-        if node.is_null() {
-            return;
-        }
-        if let Some(list) = self.slots.get_mut(node) {
-            if !list.contains(&writer) {
-                list.push(writer);
-            }
-        } else {
-            let mut list = SmallVec::new();
-            list.push(writer);
-            self.slots.insert(node, list);
-        }
-    }
-
-    pub(crate) fn unregister(&mut self, node: NodeId, writer: WriteSignal<Option<LayoutRect>>) {
-        if let Some(list) = self.slots.get_mut(node) {
-            list.retain(|w| *w != writer);
-            if list.is_empty() {
-                let _ = self.slots.remove(node);
-            }
-        }
-    }
-
-    pub(crate) fn update_rect(&mut self, node: NodeId, rect: LayoutRect) -> bool {
-        let Some(list) = self.slots.get_mut(node) else {
-            return false;
-        };
-        let mut updated = false;
-        list.retain(|writer| {
-            if writer.is_alive() {
-                let _ = writer.try_set(Some(rect));
-                updated = true;
-                true
-            } else {
-                false
-            }
-        });
-        if list.is_empty() {
-            let _ = self.slots.remove(node);
-        }
-        updated
-    }
-
-    #[inline]
-    pub(crate) fn has_observers(&self, node: NodeId) -> bool {
-        self.slots.get(node).is_some_and(|list| !list.is_empty())
-    }
-
-    pub(crate) fn clear_node(&mut self, node: NodeId) {
-        if let Some(list) = self.slots.remove(node) {
-            for writer in list {
-                if writer.is_alive() {
-                    let _ = writer.try_set(None);
-                }
-            }
-        }
-    }
 }
 
 /// Stack-scoped `'static` pointer carrier passed through `flush_with_payload` and
@@ -181,6 +109,9 @@ pub struct MountCx<'a> {
     pub(crate) node_scopes: &'a mut NodeSlotTable<ScopeId>,
     pub(crate) post_mount: &'a mut Vec<PostMountEntry>,
     pub(crate) node_rects: &'a mut NodeRectRegistry,
+    pub(crate) pending_extensions: &'a mut Vec<PendingExtension>,
+    pub(crate) applied_extension_keys: &'a mut FxHashSet<&'static str>,
+    pub(crate) mounted_split_chunks: &'a mut BTreeSet<&'static str>,
     #[cfg(feature = "hot-reload")]
     pub(crate) hot_patches: &'a mut HotPatchIndex,
     #[cfg(feature = "devtools")]
@@ -493,6 +424,35 @@ impl<'a> MountCx<'a> {
         }
     }
 
+    /// Registers a one-shot backend extension callback keyed by `key` to run via
+    /// [`nativeview_engine::StoreBackend::apply_extension`] after reconciliation and strictly
+    /// before [`nativeview_engine::StoreBackend::commit`] on the same frame.
+    ///
+    /// Subsequent calls with the same `key` return `false` immediately without boxing `f`
+    /// (zero allocations once registered).
+    #[inline]
+    pub fn register_backend_extension_once(
+        &mut self,
+        key: &'static str,
+        f: impl FnOnce(&mut dyn Any) + 'static,
+    ) -> bool {
+        if self.applied_extension_keys.contains(key) {
+            return false;
+        }
+        self.applied_extension_keys.insert(key);
+        self.pending_extensions.push(Box::new(f));
+        true
+    }
+
+    /// Records that split chunk `chunk_id` mounted on this surface (used during SSR/SSG to emit
+    /// route-scoped initial chunk `<link rel="preload">` tags with zero manual route tables).
+    #[inline]
+    pub fn record_split_chunk(&mut self, chunk_id: &'static str) {
+        if !self.mounted_split_chunks.contains(chunk_id) {
+            self.mounted_split_chunks.insert(chunk_id);
+        }
+    }
+
     /// Registers a FIFO post-mount hook running after reactive waves and `dirty_parents` settle.
     pub fn on_post_mount(&mut self, f: impl FnOnce(&mut Transaction<'_>) + 'static) {
         self.post_mount.push(PostMountEntry {
@@ -644,5 +604,16 @@ impl<'a> MountCx<'a> {
                 self.probe.nodes_removed += 1;
             }
         }
+    }
+}
+
+impl BackendExtensionRegistrar for MountCx<'_> {
+    #[inline]
+    fn register_backend_extension_once(
+        &mut self,
+        key: &'static str,
+        f: impl FnOnce(&mut dyn Any) + 'static,
+    ) -> bool {
+        MountCx::register_backend_extension_once(self, key, f)
     }
 }

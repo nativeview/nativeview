@@ -112,16 +112,18 @@ pub use devtools::{ComponentFrame, ComponentId, ComponentTrace};
 pub use context::RenderProbe;
 pub use context::{with_mount_cx, ChildTarget, MountCx};
 pub use control::{
-    clear_wasm_chunk_loader, is_valid_chunk_id, is_wasm_chunk_loaded, load_wasm_chunk,
-    reset_wasm_chunk_cache, set_default_wasm_chunk_loader, set_wasm_chunk_loader,
+    clear_split_chunk_prefetcher, clear_wasm_chunk_loader, is_valid_chunk_id,
+    is_wasm_chunk_loaded, load_wasm_chunk, mark_split_chunk_loaded, prefetch_split_chunk,
+    reset_wasm_chunk_cache, set_default_split_chunk_is_loaded, set_default_split_chunk_prefetcher,
+    set_default_wasm_chunk_loader, set_split_chunk_prefetcher, set_wasm_chunk_loader,
     split_export_symbol, validate_chunk_id,
-    BranchUpdate, ChunkLoadFuture, ChunkLoaderFn, Deferred, ErrorBoundary, For, ForKeyed,
-    ForKeyedRange, KeepAlive, KeepAliveSwitch, KeyedRemount, LazyCache, LazyView,
+    BranchUpdate, ChunkLoadFuture, ChunkLoaderFn, ChunkPrefetcherFn, Deferred, ErrorBoundary, For,
+    ForKeyed, ForKeyedRange, KeepAlive, KeepAliveSwitch, KeyedRemount, LazyCache, LazyView,
     LoadWasmChunkFuture, Match, MatchSwitch, MemoryPressurePolicy, MountBudget,
     ProgressiveHandle, ProgressiveMount, RetainPolicy, RetainSet, RetainSlot, Show, SplitChunk,
     SplitChunkError, SuspendedHideMode, SuspenseBoundary, DEFAULT_MAX_HIDDEN,
     DEFAULT_MAX_SNAPSHOTS, MAX_CHUNK_ID_LEN, SPLIT_CHUNK_FILE_PREFIX, SPLIT_HOST_FN,
-    SPLIT_HOST_OBJECT, SPLIT_SYMBOL_PREFIX,
+    SPLIT_HOST_OBJECT, SPLIT_HOST_PREFETCH_FN, SPLIT_SYMBOL_PREFIX,
 };
 pub use events::{
     on_dispatch_batch_end, CustomEventModifier, DragPayloadView, EventCx, EventListener,
