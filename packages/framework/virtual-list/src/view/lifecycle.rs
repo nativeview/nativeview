@@ -4,23 +4,47 @@
 use nativeview_reactive::{LocalSignal, ReadSignal, StoredValue, create_effect, untrack};
 
 use crate::estimator::{ItemKey, ItemType};
-use crate::recycle::{RecycleMode, RecyclePoolConfig, SlotId};
+use crate::recycle::{ContentRebind, RecycleMode, RecyclePoolConfig, SlotId};
 use crate::size_model::ItemLoadState;
+use crate::view::engine::types::MountedItemInit;
+use crate::view::slot::{Slot, SlotBinding};
 
-/// Row mounting and reuse strategy for [`crate::view::VirtualList`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Row mounting and reuse strategy of the virtualized views.
+///
+/// In every mode an item's content is mounted under its stable [`ItemKey`] (never the raw index):
+/// it stays mounted while the item is in the window, also across prepends and inserts, and is
+/// unmounted when the item leaves. The default is [`Self::STALE`] on the web, where mounting
+/// content is what a fast scroll waits for, and [`Self::Keyed`] elsewhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LifecycleMode {
-    /// Default keyed mode: mounted rows are keyed by stable [`ItemKey`] (never raw index), so
-    /// prepends and mid-list inserts preserve still-visible row subtrees without unmounting.
-    #[default]
+    /// Every item gets its own wrapper node, mounted and unmounted with it.
     Keyed,
-    /// Opt-in slot recycling mode backed by [`crate::RenderStack`]: mounts a bounded pool of
-    /// reusable slot subtrees per [`ItemType`] and rebinds reactive slot signals during scrolling
-    /// with zero `NodeStore` node creation or destruction in steady state.
+    /// Wrapper nodes are reused: a slot whose item left the window moves to an entering item.
+    /// `render_item` content is swapped when it does; `render_recycled_item` content is mounted
+    /// once per slot and updated through [`RecycledSlot`], with no node created or destroyed in
+    /// steady state. [`RecyclePoolConfig::rebind`] decides when.
     Recycled(RecyclePoolConfig),
 }
 
+impl Default for LifecycleMode {
+    fn default() -> Self {
+        if nativeview_style::PlatformKind::runtime().is_web() {
+            Self::STALE
+        } else {
+            Self::Keyed
+        }
+    }
+}
+
 impl LifecycleMode {
+    /// Recycled slots that keep showing the previous item's content until the new one's fits into
+    /// a frame ([`ContentRebind::Stale`]), so fast scrolling never shows an empty row.
+    pub const STALE: Self = Self::Recycled(RecyclePoolConfig {
+        max_pool_size: 64,
+        max_per_type: 32,
+        rebind: ContentRebind::Stale,
+    });
+
     /// Converts to the sans-IO [`RecycleMode`] consumed by [`crate::RenderStack`].
     #[inline(always)]
     pub const fn to_recycle_mode(self) -> RecycleMode {
@@ -86,35 +110,52 @@ pub fn use_recycling_state<T: 'static>(
     state
 }
 
-/// Reactive signals backing one mounted item in [`LifecycleMode::Keyed`].
+/// Reactive signals backing one mounted slot. Place and size belong to the assigned item; `index`,
+/// `key`, `epoch`, and `load_state` to the shown one.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct KeyedRowSignals {
-    pub index: LocalSignal<usize>,
-    pub main_offset: LocalSignal<f32>,
-    pub cross_offset: LocalSignal<f32>,
-    pub cross_size: LocalSignal<f32>,
-    pub fixed_main_size: LocalSignal<Option<f32>>,
-    pub load_state: LocalSignal<ItemLoadState>,
-    pub item_type: ItemType,
-}
-
-/// Reactive signals backing one mounted reusable slot in [`LifecycleMode::Recycled`].
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct RecycledSlotSignals {
+pub(crate) struct SlotSignals {
     pub slot_id: SlotId,
     pub item_type: ItemType,
+    pub binding: SlotBinding<ItemKey>,
+    pub active: LocalSignal<bool>,
     pub index: LocalSignal<usize>,
     pub key: LocalSignal<ItemKey>,
     pub epoch: LocalSignal<u64>,
-    pub active: LocalSignal<bool>,
+    pub load_state: LocalSignal<ItemLoadState>,
     pub main_offset: LocalSignal<f32>,
     pub cross_offset: LocalSignal<f32>,
     pub cross_size: LocalSignal<f32>,
     pub fixed_main_size: LocalSignal<Option<f32>>,
-    pub load_state: LocalSignal<ItemLoadState>,
+    /// Main size the slot is held at while it shows another item's content, so rows below it do
+    /// not move with that content's size.
+    pub held_main_size: LocalSignal<Option<f32>>,
 }
 
-impl RecycledSlotSignals {
+impl Slot<ItemKey> for SlotSignals {
+    fn binding(&self) -> SlotBinding<ItemKey> {
+        self.binding
+    }
+}
+
+impl SlotSignals {
+    pub(crate) fn new(slot_id: SlotId, init: &MountedItemInit) -> Self {
+        Self {
+            slot_id,
+            item_type: init.item_type,
+            binding: SlotBinding::new(init.active.then_some(init.key)),
+            active: LocalSignal::new(init.active),
+            index: LocalSignal::new(init.index),
+            key: LocalSignal::new(init.key),
+            epoch: LocalSignal::new(init.epoch),
+            load_state: LocalSignal::new(init.load_state),
+            main_offset: LocalSignal::new(init.main_offset),
+            cross_offset: LocalSignal::new(init.cross_offset),
+            cross_size: LocalSignal::new(init.cross_size),
+            fixed_main_size: LocalSignal::new(init.fixed_main_size),
+            held_main_size: LocalSignal::new(None),
+        }
+    }
+
     /// Produces the public read-only [`RecycledSlot`] handle for user render callbacks.
     #[inline]
     pub fn as_public(self) -> RecycledSlot {

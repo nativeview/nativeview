@@ -6,13 +6,13 @@ use nativeview_reactive::untrack;
 use nativeview_view::PostDispatchHookId;
 
 use crate::anchor::{AnchorAction, AnchorEngine, ReconcileTrigger, RevealPhase, UserScrollState};
-use crate::estimator::{ItemKey, ItemType, LayoutSignature};
+use crate::estimator::{ItemKey, LayoutSignature};
 use crate::layout::{
     Axis, InlineDirection, ItemCatalog, LinearLayout, LinearLayoutConfig, NavDirection, PlacedItem,
     ViewportGeometry, VirtualLayout, VisibleWindow,
 };
 use crate::px::{Px16, Px16Sum};
-use crate::recycle::{AssignedSlot, RenderStack, SlotId};
+use crate::recycle::AssignedSlot;
 use crate::scroll_helpers::{
     CoordMapper, EdgeLatch, VelocityTracker, ViewabilityEvent, ViewabilityTracker,
 };
@@ -24,7 +24,8 @@ use crate::view::engine::types::{
     DeferredCallbacks, PendingMeasurement, PreparedWindow, ScrollCommand, advance_scroll_seq,
     resolve_key_index, step_clock,
 };
-use crate::view::lifecycle::{KeyedRowSignals, RecycledSlotSignals};
+use crate::view::lifecycle::SlotSignals;
+use crate::view::slot::SlotSet;
 
 /// Duration (ms) without scroll events before an active `Flinging` gesture settles back to `Idle`.
 const FLING_SETTLE_MS: u64 = 150;
@@ -39,7 +40,6 @@ pub(crate) struct ControllerEngine {
     pub coord_mapper: CoordMapper,
     pub edge_latch: EdgeLatch,
     pub viewability: ViewabilityTracker,
-    pub render_stack: RenderStack,
     pub sticky_engine: StickyHeaderEngine,
     pub sticky_specs: Vec<StickySpec>,
     pub sticky_flat: Vec<usize>,
@@ -58,10 +58,9 @@ pub(crate) struct ControllerEngine {
     pub visible_buf: Vec<PlacedItem>,
     pub sticky_buf: Vec<StickyHeaderPlacement>,
     pub viewability_events_buf: Vec<ViewabilityEvent>,
-    pub pooled_ids_buf: Vec<SlotId>,
-    pub next_slot_order_buf: Vec<SlotId>,
-    pub keyed_rows: Vec<(ItemKey, KeyedRowSignals)>,
-    pub recycled_slots: Vec<RecycledSlotSignals>,
+    pub slots: SlotSet<ItemKey, SlotSignals>,
+    /// Items were inserted, removed, or reordered since the slots were last moved.
+    pub reindexed: bool,
     pub last_window: VisibleWindow,
     pub pending_measurement: Option<PendingMeasurement>,
     pub post_dispatch_hook: Option<PostDispatchHookId>,
@@ -94,9 +93,6 @@ impl ControllerEngine {
         } else {
             CoordMapper::native()
         };
-        let mut render_stack = RenderStack::with_capacity(config.lifecycle.to_recycle_mode(), 64);
-        render_stack.register_item_type(ItemType::DEFAULT);
-
         let mut velocity = VelocityTracker::new();
         velocity.seed_offset(Px16Sum::ZERO);
 
@@ -110,7 +106,6 @@ impl ControllerEngine {
             anchor,
             velocity,
             coord_mapper,
-            render_stack,
             sticky_specs: Vec::new(),
             sticky_flat: Vec::new(),
             sticky_has_levels: false,
@@ -128,10 +123,8 @@ impl ControllerEngine {
             visible_buf: Vec::with_capacity(64),
             sticky_buf: Vec::with_capacity(8),
             viewability_events_buf: Vec::with_capacity(64),
-            pooled_ids_buf: Vec::with_capacity(64),
-            next_slot_order_buf: Vec::with_capacity(64),
-            keyed_rows: Vec::with_capacity(64),
-            recycled_slots: Vec::with_capacity(64),
+            slots: SlotSet::new(config.lifecycle.to_recycle_mode(), 64),
+            reindexed: false,
             last_window: VisibleWindow::default(),
             pending_measurement: None,
             post_dispatch_hook: None,
@@ -334,6 +327,11 @@ impl ControllerEngine {
             _ => trigger,
         };
         self.reconcile_count = self.reconcile_count.wrapping_add(1);
+        // Item indices may have moved, and a slot only knows the index its item had when shown.
+        self.reindexed |= matches!(
+            trigger,
+            ReconcileTrigger::Prepend { .. } | ReconcileTrigger::Mutation
+        );
         let prepend_shift = match trigger {
             ReconcileTrigger::Prepend { count } => count,
             _ => 0,
@@ -452,6 +450,7 @@ impl ControllerEngine {
                 base_before,
                 base_after,
                 self.prepared_window.range,
+                self.config.lifecycle,
             );
         if !keep_prepared {
             self.prepared_window.clear();
@@ -534,10 +533,9 @@ impl ControllerEngine {
             .align_items_at_end_spacer(window.total_extent_px16);
         let spacer_snap = self.compute_spacer_snapshot(&window, align_end_px16);
 
-        if self.config.lifecycle.is_recycled() {
-            self.sync_render_stack();
-        }
+        self.assign_slots();
         self.compute_sticky_headers(&catalog, logical_scroll);
+        let reindexed = core::mem::take(&mut self.reindexed);
 
         let deferred = self.collect_deferred_callbacks(logical_scroll, &window, now_ms);
         self.commit_signals(
@@ -547,6 +545,7 @@ impl ControllerEngine {
             align_end_px16,
             spacer_snap,
             next_scroll_cmd,
+            reindexed,
         );
         deferred
     }
@@ -635,7 +634,7 @@ impl ControllerEngine {
     }
 
     pub(crate) fn assigned_slot_count(&self) -> usize {
-        self.render_stack.active_slots().len()
+        self.slots.active().len()
     }
 
     pub(crate) fn navigate(&self, current: usize, dir: NavDirection) -> Option<usize> {
@@ -644,6 +643,6 @@ impl ControllerEngine {
     }
 
     pub(crate) fn active_slots_snapshot(&self) -> &[AssignedSlot] {
-        self.render_stack.active_slots()
+        self.slots.active()
     }
 }

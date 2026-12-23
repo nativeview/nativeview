@@ -306,7 +306,7 @@ pub fn DataGrid(
                             emit(DataGridAction::Selected(range));
                         }
                     })
-                    .child(render_cell.call((row, col))),
+                    .child(render_cell.render((row, col))),
             )
         })
         .build();

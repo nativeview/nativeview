@@ -6,6 +6,7 @@ pub mod builders;
 pub mod controller;
 pub mod descriptors;
 mod engine;
+mod items;
 mod render;
 
 pub use builders::{
@@ -31,7 +32,9 @@ use crate::layout::{Axis, InlineDirection};
 use crate::sticky::StickyMode;
 use crate::view::aria::{AriaConfig, build_container_aria};
 use crate::view::engine::types::ScrollCommand;
+use crate::view::lifecycle::LifecycleMode;
 use crate::view::pos_finite;
+use crate::view::slot::on_scroll_settled;
 use crate::view::sliver::render::{
     build_sliver_boxes, build_sliver_items, build_sliver_sticky_overlay,
 };
@@ -87,6 +90,10 @@ pub fn SliverScrollView(
     /// Preserves visible scroll anchor when slivers above the viewport resize (default `true`).
     #[prop(default = true)]
     mvcp_enabled: bool,
+    /// How items share wrapper nodes (see [`LifecycleMode`] for the platform default). Ignored
+    /// when `controller` is set, which carries its own.
+    #[prop(default)]
+    lifecycle: LifecycleMode,
     /// Optional explicit main-axis viewport length override.
     #[prop(default)]
     viewport_override: OptProp<f32>,
@@ -123,6 +130,7 @@ pub fn SliverScrollView(
             sticky_mode,
             overscan_px,
             mvcp_enabled,
+            lifecycle,
         }),
     };
 
@@ -138,6 +146,13 @@ pub fn SliverScrollView(
 
     let boxes_view = build_sliver_boxes(ctrl, eff_axis, base_id.clone());
     let items_view = build_sliver_items(ctrl, eff_axis, base_id.clone());
+
+    let scrolled = on_scroll_settled(move || {
+        // A finger resting on the content has not let go.
+        if ctrl.user_scroll_state() != UserScrollState::Dragging {
+            ctrl.set_user_scroll_state(UserScrollState::Idle);
+        }
+    });
 
     let mut canvas = Node::new();
     if let Some(ref id) = base_id {
@@ -245,6 +260,7 @@ pub fn SliverScrollView(
                 },
             };
             ctrl.on_host_scroll(offset, now_ms);
+            scrolled();
         })
         .on_scroll_snap(move |cx| {
             let now_ms = cx.event().timestamp().0 / 1_000;

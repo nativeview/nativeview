@@ -222,6 +222,7 @@ fn recycled_lifecycle_zero_node_churn_and_use_recycling_state_auto_reset() {
             lifecycle: LifecycleMode::Recycled(RecyclePoolConfig {
                 max_pool_size: 32,
                 max_per_type: 32,
+                ..RecyclePoolConfig::default()
             }),
             overscan: OverscanConfig {
                 base_px16: Px16::from_px_u32(96),

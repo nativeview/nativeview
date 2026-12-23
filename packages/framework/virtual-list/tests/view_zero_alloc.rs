@@ -183,6 +183,7 @@ fn assert_recycled_steady_state_zero_node_churn_at_100k() {
         LifecycleMode::Recycled(RecyclePoolConfig {
             max_pool_size: 32,
             max_per_type: 32,
+            ..RecyclePoolConfig::default()
         }),
         PositioningMode::PositionedCanvas,
     );

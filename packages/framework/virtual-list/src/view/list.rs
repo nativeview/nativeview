@@ -37,7 +37,7 @@ pub fn VirtualList(
     /// Optional reactive item count synchronized into the controller when changed.
     #[prop(default)]
     item_count: OptProp<usize>,
-    /// Renders an item at logical `index` in [`LifecycleMode::Keyed`] (or fallback in recycled mode).
+    /// Renders the item at logical `index`, mounted while the item is in the window.
     #[prop(optional, strip_option, into)]
     render_item: Option<Callback<usize, AnyView>>,
     /// Renders a reusable slot in [`LifecycleMode::Recycled`], mounted once per slot with reactive
@@ -80,7 +80,7 @@ pub fn VirtualList(
     /// Item placement mode (`FlowSpacers` default or `PositionedCanvas`).
     #[prop(default)]
     positioning: PositioningMode,
-    /// Row lifecycle strategy (`Keyed` default or `Recycled(RecyclePoolConfig)`).
+    /// How items share wrapper nodes (see [`LifecycleMode`] for the platform default).
     #[prop(default)]
     lifecycle: LifecycleMode,
     /// Inter-item main-axis spacing in logical pixels.

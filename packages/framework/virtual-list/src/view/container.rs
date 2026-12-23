@@ -21,11 +21,12 @@ use crate::sticky::{StickyHeaderPlacement, StickySpec};
 use crate::view::aria::{AriaConfig, build_container_aria};
 use crate::view::controller::VirtualListController;
 use crate::view::engine::types::{ControllerCallbacks, ScrollCommand, SpacerSnapshot};
-use crate::view::lifecycle::{LifecycleMode, RecycledSlot};
+use crate::view::lifecycle::RecycledSlot;
 use crate::view::rows::{
-    build_flow_spacers_body, build_keyed_rows, build_positioned_canvas_body, build_recycled_slots,
+    RowsConfig, build_flow_spacers_body, build_positioned_canvas_body, build_rows,
     key_to_nav_direction,
 };
+use crate::view::slot::on_scroll_settled;
 use crate::view::sticky::build_sticky_overlay;
 
 /// Arguments passed to [`mount_virtual_scroll_view`] by `VirtualList`, `VirtualGrid`, and
@@ -89,7 +90,6 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
     let eff_axis = cfg.axis;
     let eff_direction = cfg.direction;
     let eff_positioning = cfg.positioning;
-    let eff_lifecycle = cfg.lifecycle;
     let eff_gap = cfg.gap;
     let signals = ctrl.signals();
 
@@ -162,37 +162,24 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
     let use_lazy_show = get_load_state.is_some() || args.render_placeholder.is_some();
     let auto_measure_items = !ctrl.has_fixed_item_size() && !has_get_item_size;
 
-    let rows_view: AnyView = match eff_lifecycle {
-        LifecycleMode::Keyed => build_keyed_rows(
-            ctrl,
-            eff_axis,
-            eff_positioning,
-            auto_measure_items,
-            use_lazy_show,
-            args.render_item,
-            args.render_placeholder,
-            &args.aria,
+    let rows_view = build_rows(
+        ctrl,
+        RowsConfig {
+            axis: eff_axis,
+            positioning: eff_positioning,
+            mode: cfg.lifecycle.to_recycle_mode(),
+            auto_measure: auto_measure_items,
+            lazy: use_lazy_show,
+            render_item: args.render_item,
+            render_recycled_item: args.render_recycled_item,
+            render_placeholder: args.render_placeholder,
+            aria: args.aria.clone(),
             selected_read,
             local_selected,
-            args.on_select,
-            base_id.clone(),
-        ),
-        LifecycleMode::Recycled(_) => build_recycled_slots(
-            ctrl,
-            eff_axis,
-            eff_positioning,
-            auto_measure_items,
-            use_lazy_show,
-            args.render_recycled_item,
-            args.render_item,
-            args.render_placeholder,
-            &args.aria,
-            selected_read,
-            local_selected,
-            args.on_select,
-            base_id.clone(),
-        ),
-    };
+            on_select: args.on_select,
+            base_id: base_id.clone(),
+        },
+    );
 
     let body_view: AnyView = match eff_positioning {
         PositioningMode::FlowSpacers => build_flow_spacers_body(
@@ -229,6 +216,12 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
         ));
     }
 
+    let scrolled = on_scroll_settled(move || {
+        // A finger resting on the content has not let go.
+        if ctrl.user_scroll_state() != UserScrollState::Dragging {
+            ctrl.set_user_scroll_state(UserScrollState::Idle);
+        }
+    });
     let on_select = args.on_select;
     let on_navigate = args.on_navigate;
 
@@ -340,6 +333,7 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
                 Axis::Horizontal => f64::from(ev.x()),
             };
             ctrl.on_host_scroll(offset, now_ms);
+            scrolled();
         })
         .on_scroll_snap(move |cx| {
             let now_ms = cx.event().timestamp().0 / 1_000;

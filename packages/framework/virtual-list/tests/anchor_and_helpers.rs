@@ -475,6 +475,7 @@ fn render_stack_two_pass_preservation_typed_isolation_and_zero_pool() {
     let mut stack = RenderStack::new(RecycleMode::Recycled(RecyclePoolConfig {
         max_pool_size: 8,
         max_per_type: 4,
+        ..RecyclePoolConfig::default()
     }));
     let frame1 = [mk(0, 0), mk(1, 0), mk(2, 1)];
     let s1 = stack.sync(&frame1).to_vec();
@@ -503,6 +504,7 @@ fn render_stack_two_pass_preservation_typed_isolation_and_zero_pool() {
     let mut zero_pool = RenderStack::new(RecycleMode::Recycled(RecyclePoolConfig {
         max_pool_size: 0,
         max_per_type: 4,
+        ..RecyclePoolConfig::default()
     }));
     let z1 = zero_pool.sync(&[mk(0, 0)]).to_vec();
     let z2 = zero_pool.sync(&[mk(1, 0)]).to_vec();

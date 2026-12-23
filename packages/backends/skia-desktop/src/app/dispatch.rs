@@ -135,6 +135,8 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// rects after a committed frame. Returns `true` when the app dirtied state and another
     /// bounded settle pass remains (`pass + 1 < MAX_INGEST_FEEDBACK_PASSES`).
     pub(crate) fn dispatch_post_commit_events(&mut self, pass: u8, frame_committed: bool) -> bool {
+        // Rendering can leave work for the next frame (`nativeview_view::FrameJob`).
+        self.refresh_app_deadline();
         let focus_transition = self.replica.backend_mut().take_focus_transition();
         if let Some((prev, next, _)) = focus_transition {
             if let Some(old_id) = prev {

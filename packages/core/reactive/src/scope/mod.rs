@@ -157,6 +157,8 @@ impl ScopeRecord {
 pub(crate) struct ScopeTree {
     pub(crate) runtime_id: RuntimeId,
     pub(crate) records: Vec<ScopeRecord>,
+    /// Whether any scope faulted yet; until then no ancestor walk can find one.
+    pub(crate) ever_faulted: bool,
     pub(crate) free_list: VecDeque<u32>,
 }
 
@@ -165,6 +167,7 @@ impl ScopeTree {
         Self {
             runtime_id,
             records: vec![ScopeRecord::new_root()],
+            ever_faulted: false,
             free_list: VecDeque::new(),
         }
     }
@@ -197,7 +200,7 @@ impl ScopeTree {
     /// boundary scope, returning `true` if `id` or any ancestor inside the same boundary faulted.
     #[inline]
     pub(crate) fn is_faulted(&self, mut id: ScopeId) -> bool {
-        if !id.belongs_to(self.runtime_id) {
+        if !self.ever_faulted || !id.belongs_to(self.runtime_id) {
             return false;
         }
         loop {
@@ -627,6 +630,7 @@ impl RuntimeCore {
             && node.generation == scope.generation
         {
             node.faulted = true;
+            self.scopes.ever_faulted = true;
         }
     }
 }

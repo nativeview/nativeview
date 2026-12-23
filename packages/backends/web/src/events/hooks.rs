@@ -150,8 +150,9 @@ impl ScrollEventsHook for ScrollEventsState {
         let want_scroll = st.tracker.has_active_of::<Scroll>(ScrollEvent::Scroll);
         let want_scroll_prepare = st.want_scroll_prepare_listener();
         let want_scroll_snap = st.want_scroll_snap_listener();
-        sync_slot!(self.scroll, want_scroll, attach_scroll_listener(root, sinks, scroll_guard));
+        // First, so its rect is queued when the scroll listener dispatches.
         sync_slot!(self.scroll_prepare, want_scroll_prepare, attach_scroll_prepare_listener(root, sinks));
+        sync_slot!(self.scroll, want_scroll, attach_scroll_listener(root, sinks, scroll_guard));
         sync_slot!(self.scrollsnapchange, want_scroll_snap, attach_scroll_snap_listener(root, sinks, snap_guard));
         sync_slot!(
             self.keyboard_dismiss_scroll,

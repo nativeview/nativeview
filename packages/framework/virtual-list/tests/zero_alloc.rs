@@ -162,6 +162,7 @@ fn hot_paths_perform_zero_heap_allocations_at_100k() {
         RecycleMode::Recycled(RecyclePoolConfig {
             max_pool_size: 64,
             max_per_type: 64,
+            ..RecyclePoolConfig::default()
         }),
         128,
     );

@@ -43,7 +43,7 @@ pub struct VirtualListControllerConfig {
     pub viewability: ViewabilityConfig,
     /// Sticky header mode (`Push` or `Stack { max_depth }`).
     pub sticky_mode: StickyMode,
-    /// Row lifecycle mode (`Keyed` default or `Recycled(RecyclePoolConfig)`).
+    /// How items share wrapper nodes (see [`LifecycleMode`] for the platform default).
     pub lifecycle: LifecycleMode,
     /// Enables page-based coordinate compression for lists exceeding `web_max_safe_scroll_px`.
     /// Defaults to `PlatformKind::runtime().is_web()`.
@@ -80,7 +80,7 @@ impl Default for VirtualListControllerConfig {
             edge_latch: EdgeLatchConfig::default(),
             viewability: ViewabilityConfig::default(),
             sticky_mode: StickyMode::Push,
-            lifecycle: LifecycleMode::Keyed,
+            lifecycle: LifecycleMode::default(),
             enable_web_coord_compression: is_web,
             web_max_safe_scroll_px: DEFAULT_WEB_MAX_SAFE_SCROLL_PX,
             web_page_span_px: DEFAULT_PAGE_SPAN_PX,

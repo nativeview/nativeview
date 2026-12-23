@@ -4,6 +4,28 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Virtualized Views: Stale Recycled Slots & the Surface Frame-Job Queue
+
+- **`FrameJob` (`packages/core/view/src/events/frame_job.rs`)**: one queue and one time budget per surface for work spread over frames. `ReactiveSurface::reconcile` runs it after the effects settled, in `FrameRank` order, and flushes the reactive work of each step before it reads the clock again. `ProgressiveMount` and `Deferred` run on it (their own scheduler is gone), and `create_deferred_effect` follows a value within the budget, skipping values that were replaced before their turn. `nativeview_engine::ext::frame::set_work_clock` lets a `wasm32` host supply the clock.
+- **`ContentRebind::Stale` / `LifecycleMode::STALE`**: a recycled slot moves in the frame that scrolls it and keeps the old item's content until the new one's fits into a frame. Rows on screen come first, rows that already left are never mounted, and a scroll that fits its frame never shows a wrong row. Default on the web for `VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`, and `DataGrid`; other platforms keep `Keyed`.
+- **One slot implementation (`view/slot.rs`)** for the list, 2D grid, and sliver engines, replacing their separate keyed and recycled row builders and lookups. A pooled slot gives up its content, node order follows the visual order again once a scroll settles, and an item bound into a slot that already has its size is measured (hosts only report size changes).
+- **One render per scroll on the web**: a DOM scroll rendered up to three times, because the speculative `ScrollEvent::Prepare` rects of the wheel and scroll listeners were dispatched on their own. They are now queued and delivered with the scroll they announce. Stale slots also no longer mount the rows a scroll jumps past.
+- **Frames for work a render leaves behind**: `WebAppSession` and the Skia desktop session ask the app for its frame demand after a render too, not only after an event, so `Deferred`, `ProgressiveMount`, and stale rows finish without another event.
+- **Measured** (kitchen-sink `DataGrid 10k×50`, Chrome, median of three alternating runs on a loaded machine): fast scrolling down 3 long tasks to 0 and p95 frame 51 ms to 42 ms, diagonal 1 to 0 and 59 ms to 41 ms, 120 px steps down p95 46 ms to 28 ms.
+- **`Callback::render`**: runs a view-building callback in the scope it mounts into. Row, cell, header, and panel renderers used `call`, which runs in the scope that created the callback, so everything a row created (one selection memo per `DataGrid` cell) stayed alive until the whole grid was unmounted.
+
+---
+
+## Web: Positioned Boxes Keep Their Geometry Out of the Stylesheet
+
+- **Root cause of the laggy web `DataGrid` (`packages/backends/web/src/css/`)**: every virtualized cell mounts at its own `top`/`left`, so each one compiled a new content-addressed class and inserted a rule into the adopted sheet. Every insert invalidated the document's style, and once `MAX_DYNAMIC_RULES` was reached every other new style in the app went inline. The per-node churn tracker only sees one node changing repeatedly, never fresh nodes.
+- **`StyleSheetCache::live()`**: in a live document, an absolutely positioned node's own size and insets go inline and its class is named after the rest, so cells that differ only in place share one rule. Geometry stays in the class where another rule may have to override it: overlays (sized by the anchor fallback), nodes with state or conditional rules, plugin class rules, or app class tokens. Hydrated nodes keep their SSR class. SSR and snapshots (`StyleSheetCache::new()`) put everything in classes.
+- **Inline styles are written through CSSOM** (`style.cssText`), which a Content Security Policy without `'unsafe-inline'` allows; the `style` attribute it blocks.
+- **Closed dialogs and popovers and the forced-colors invariants are `!important`**, so structural declarations that had to go inline (rule budget, churn) can no longer override them.
+- **Web backend suite**: the attribute parity test covers `<ol start reversed>`, the stacking test checks the `:where(.nv)` rule itself, and the page replay script is back under its 3,500 byte budget (repeated lookups and abort checks removed).
+
+---
+
 ## One Caller for C-ABI Tick Hooks
 
 - **`RawTickHook` (`packages/core/engine/src/app/raw_tick_hook.rs`)** owns a tick hook's vtable and context and makes every call into it. The native host and the WASM guest had a copy each. A guest now applies the host's checks too: a hook without a `tick` callback is rejected, and overrides without a node or without any changed field are dropped.

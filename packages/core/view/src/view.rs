@@ -320,7 +320,7 @@ impl From<Callback<(), AnyView>> for ChildrenFn {
     #[inline]
     fn from(cb: Callback<(), AnyView>) -> Self {
         Self {
-            render: Rc::new(move || cb.try_call(()).unwrap_or_else(AnyView::empty)),
+            render: Rc::new(move || cb.try_render(()).unwrap_or_else(AnyView::empty)),
         }
     }
 }

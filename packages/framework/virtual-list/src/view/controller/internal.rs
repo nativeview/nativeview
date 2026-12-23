@@ -14,7 +14,7 @@ use crate::view::controller::VirtualListController;
 use crate::view::engine::types::{
     ControllerCallbacks, ControllerSignals, MountedItemInit, PendingMeasurement,
 };
-use crate::view::lifecycle::{KeyedRowSignals, RecycledSlotSignals};
+use crate::view::lifecycle::SlotSignals;
 
 impl VirtualListController {
     pub(crate) fn config(self) -> VirtualListControllerConfig {
@@ -337,51 +337,19 @@ impl VirtualListController {
         deferred.flush();
     }
 
-    pub(crate) fn initial_for_key(self, key: ItemKey) -> Option<MountedItemInit> {
-        self.engine.with(|eng| eng.initial_for_key(key))
-    }
-
     pub(crate) fn initial_for_slot(self, slot_id: SlotId) -> MountedItemInit {
         self.engine.with(|eng| eng.initial_for_slot(slot_id))
     }
 
-    pub(crate) fn register_keyed_row(self, key: ItemKey, row: KeyedRowSignals) {
-        self.engine.with_mut(|eng| {
-            if let Some(existing) = eng.keyed_rows.iter_mut().find(|(k, _)| *k == key) {
-                existing.1 = row;
-            } else {
-                eng.keyed_rows.push((key, row));
-            }
-        });
+    pub(crate) fn show_slot(self, slot: SlotSignals, key: ItemKey) {
+        self.engine.with(|eng| eng.show_slot(slot, key));
     }
 
-    pub(crate) fn unregister_keyed_row(self, key: ItemKey) {
-        let _ = self.engine.try_write(|eng| {
-            if let Some(pos) = eng.keyed_rows.iter().position(|(k, _)| *k == key) {
-                eng.keyed_rows.swap_remove(pos);
-            }
-        });
+    pub(crate) fn register_slot(self, slot: SlotSignals) {
+        self.engine.with_mut(|eng| eng.slots.mounted(slot.slot_id, slot));
     }
 
-    pub(crate) fn register_recycled_slot(self, slot: RecycledSlotSignals) {
-        self.engine.with_mut(|eng| {
-            if let Some(existing) = eng
-                .recycled_slots
-                .iter_mut()
-                .find(|s| s.slot_id == slot.slot_id)
-            {
-                *existing = slot;
-            } else {
-                eng.recycled_slots.push(slot);
-            }
-        });
-    }
-
-    pub(crate) fn unregister_recycled_slot(self, slot_id: SlotId) {
-        let _ = self.engine.try_write(|eng| {
-            if let Some(pos) = eng.recycled_slots.iter().position(|s| s.slot_id == slot_id) {
-                eng.recycled_slots.swap_remove(pos);
-            }
-        });
+    pub(crate) fn unregister_slot(self, slot_id: SlotId) {
+        let _ = self.engine.try_write(|eng| eng.slots.unmounted(slot_id));
     }
 }

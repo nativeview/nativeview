@@ -20,10 +20,24 @@ impl SlotId {
 /// Capacity bounds for [`RecycleMode::Recycled`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecyclePoolConfig {
-    /// Maximum total retired slots held across all item types (default `64`).
+    /// Maximum unused slots kept across all item types (default `64`; `0` turns reuse off).
     pub max_pool_size: usize,
-    /// Maximum retired slots held for any single [`ItemType`] (default `32`).
+    /// Maximum unused slots kept for any single [`ItemType`] (default `32`; `0` turns reuse off).
     pub max_per_type: usize,
+    /// When a reused slot swaps the old item's content for the new one's.
+    pub rebind: ContentRebind,
+}
+
+/// When a recycled slot that moved to another item swaps its content. The default is
+/// [`Self::Stale`] on the web and [`Self::Immediate`] elsewhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContentRebind {
+    /// In the frame the slot moves, however long that takes.
+    Immediate,
+    /// In the frame the slot moves if the frame has time for it; otherwise the slot shows the old
+    /// item's content at the new place until a later frame does. Fast scrolling then never waits
+    /// for content and never shows an empty slot.
+    Stale,
 }
 
 impl Default for RecyclePoolConfig {
@@ -31,7 +45,18 @@ impl Default for RecyclePoolConfig {
         Self {
             max_pool_size: 64,
             max_per_type: 32,
+            rebind: ContentRebind::default(),
         }
+    }
+}
+
+impl Default for ContentRebind {
+    fn default() -> Self {
+        #[cfg(feature = "view")]
+        if nativeview_style::PlatformKind::runtime().is_web() {
+            return Self::Stale;
+        }
+        Self::Immediate
     }
 }
 
@@ -53,13 +78,13 @@ impl Default for RecycleMode {
 
 /// Slot assignment produced by [`RenderStack::sync`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AssignedSlot {
+pub struct AssignedSlot<K = ItemKey> {
     /// Physical host view slot identifier.
     pub slot_id: SlotId,
     /// Logical item index currently bound to this slot.
     pub index: usize,
-    /// Stable [`ItemKey`] currently bound to this slot.
-    pub key: ItemKey,
+    /// Stable key currently bound to this slot.
+    pub key: K,
     /// [`ItemType`] of this slot (invariant across reuses).
     pub item_type: ItemType,
     /// Monotonic reuse counter (`0` on first mount, incremented on every recycle).
@@ -68,27 +93,73 @@ pub struct AssignedSlot {
     pub reused: bool,
 }
 
+/// One item asking [`RenderStack::sync_requests`] for a slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SlotRequest<K = ItemKey> {
+    /// Logical item index.
+    pub index: usize,
+    /// Stable identity.
+    pub key: K,
+    /// Archetype; a slot is only reused within its type.
+    pub item_type: ItemType,
+}
+
 #[derive(Clone, Copy, Debug)]
-struct FreeSlot {
+struct FreeSlot<K> {
     slot_id: SlotId,
     recycle_epoch: u32,
+    /// The item the slot held when it was retired.
+    key: K,
+}
+
+/// Position of an unmatched request for `key` (and `item_type`, when given).
+fn find_request<K: Copy + Ord>(
+    by_key: &[(K, usize)],
+    matched: &[bool],
+    requests: &[AssignedSlot<K>],
+    key: K,
+    item_type: Option<ItemType>,
+) -> Option<usize> {
+    let first = by_key.partition_point(|&(k, _)| k < key);
+    by_key[first..]
+        .iter()
+        .take_while(|&&(k, _)| k == key)
+        .map(|&(_, pos)| pos)
+        .find(|&pos| !matched[pos] && item_type.is_none_or(|t| requests[pos].item_type == t))
 }
 
 /// Typed view-slot allocator supporting both [`RecycleMode::Keyed`] and
 /// [`RecycleMode::Recycled`] with 2-pass stable-`ItemKey` preservation and zero steady-state
 /// heap allocations.
 #[derive(Clone, Debug)]
-pub struct RenderStack {
+pub struct RenderStack<K = ItemKey> {
     mode: RecycleMode,
     next_slot_id: u32,
-    active: Vec<AssignedSlot>,
-    next_active: Vec<AssignedSlot>,
+    active: Vec<AssignedSlot<K>>,
+    next_active: Vec<AssignedSlot<K>>,
     matched_incoming: Vec<bool>,
-    free_pools: Vec<(ItemType, Vec<FreeSlot>)>,
+    /// `(key, position)` of the incoming requests, sorted.
+    by_key: Vec<(K, usize)>,
+    free_pools: Vec<(ItemType, Vec<FreeSlot<K>>)>,
     total_pooled: usize,
 }
 
 impl RenderStack {
+    /// Synchronizes active slots against `visible`; see [`Self::sync_requests`].
+    pub fn sync(&mut self, visible: &[PlacedItem]) -> &[AssignedSlot] {
+        self.sync_requests(
+            visible.iter().map(|it| SlotRequest {
+                index: it.index,
+                key: it.key,
+                item_type: it.item_type,
+            }),
+            |_| None,
+            |_, _| 0,
+        )
+    }
+}
+
+impl<K: Copy + Ord> RenderStack<K> {
     /// Creates a [`RenderStack`] with `mode` and default working capacity (`64` active slots).
     pub fn new(mode: RecycleMode) -> Self {
         Self::with_capacity(mode, 64)
@@ -102,6 +173,7 @@ impl RenderStack {
             active: Vec::with_capacity(active_capacity),
             next_active: Vec::with_capacity(active_capacity),
             matched_incoming: Vec::with_capacity(active_capacity),
+            by_key: Vec::with_capacity(active_capacity),
             free_pools: Vec::new(),
             total_pooled: 0,
         }
@@ -118,20 +190,7 @@ impl RenderStack {
         self.mode = mode;
         match mode {
             RecycleMode::Keyed => self.clear_pool(),
-            RecycleMode::Recycled(cfg) => {
-                for (_, pool) in &mut self.free_pools {
-                    if pool.len() > cfg.max_per_type {
-                        let excess = pool.len() - cfg.max_per_type;
-                        pool.truncate(cfg.max_per_type);
-                        self.total_pooled = self.total_pooled.saturating_sub(excess);
-                    }
-                }
-                while self.total_pooled > cfg.max_pool_size {
-                    if !self.evict_one_pooled() {
-                        break;
-                    }
-                }
-            }
+            RecycleMode::Recycled(_) => self.trim_pools(),
         }
     }
 
@@ -149,7 +208,7 @@ impl RenderStack {
 
     /// Currently active slot assignments from the last [`Self::sync`].
     #[inline(always)]
-    pub fn active_slots(&self) -> &[AssignedSlot] {
+    pub fn active_slots(&self) -> &[AssignedSlot<K>] {
         &self.active
     }
 
@@ -203,106 +262,112 @@ impl RenderStack {
         self.clear_pool();
     }
 
-    /// Synchronizes active slots against `visible` using 2-pass stable-key preservation:
+    /// Synchronizes active slots against `requests` using 2-pass stable-key preservation:
     ///
-    /// 1. Pass 1 keeps every still-visible `(ItemKey, ItemType)` bound to its exact [`SlotId`]
+    /// 1. Pass 1 keeps every still-requested `(ItemKey, ItemType)` bound to its exact [`SlotId`]
     ///    and `recycle_epoch`, and retires departed slots to the typed pool (in `Recycled` mode).
+    ///    A slot whose content lags behind its assignment is matched by the item it `shown`s
+    ///    first, so a reversed scroll takes back what is on screen and no item is shown twice.
     /// 2. Pass 2 assigns entering items either a recycled slot of matching [`ItemType`] (with
-    ///    incremented `recycle_epoch` and `reused = true`) or a freshly allocated [`SlotId`].
+    ///    incremented `recycle_epoch` and `reused = true`) or a freshly allocated [`SlotId`]. Of
+    ///    the pooled slots it takes the one that last held the same key, else the one with the
+    ///    highest `affinity(last_key, key)`, else the one retired last: it is still displayed, so
+    ///    reusing it only moves it.
     ///
-    /// Returns `&[AssignedSlot]` ordered identically to `visible` with zero steady-state heap
-    /// allocations once buffers and type pools are warm.
-    pub fn sync(&mut self, visible: &[PlacedItem]) -> &[AssignedSlot] {
-        let count = visible.len();
-        self.matched_incoming.clear();
-        self.matched_incoming.resize(count, false);
-
+    /// Returns `&[AssignedSlot]` in request order with zero steady-state heap allocations once
+    /// buffers and type pools are warm.
+    pub fn sync_requests(
+        &mut self,
+        requests: impl Iterator<Item = SlotRequest<K>>,
+        shown: impl Fn(SlotId) -> Option<K>,
+        affinity: impl Fn(K, K) -> u8,
+    ) -> &[AssignedSlot<K>] {
         self.next_active.clear();
-        self.next_active.resize(
-            count,
-            AssignedSlot {
-                slot_id: SlotId(0),
-                index: 0,
-                key: ItemKey(0),
-                item_type: ItemType::DEFAULT,
-                recycle_epoch: 0,
-                reused: false,
-            },
-        );
+        self.next_active.extend(requests.map(|r| AssignedSlot {
+            slot_id: SlotId(0),
+            index: r.index,
+            key: r.key,
+            item_type: r.item_type,
+            recycle_epoch: 0,
+            reused: false,
+        }));
+        self.matched_incoming.clear();
+        self.matched_incoming.resize(self.next_active.len(), false);
+        self.by_key.clear();
+        self.by_key
+            .extend(self.next_active.iter().enumerate().map(|(pos, slot)| (slot.key, pos)));
+        self.by_key.sort_unstable();
 
-        // Pass 1: Preserve exact SlotIds for items still present with matching (key, item_type),
-        // and retire departing slots into the free pool.
-        let mut active_len = self.active.len();
-        let mut i = 0;
-        while i < active_len {
-            let slot = self.active[i];
-            let mut matched_pos = None;
-            for (pos, item) in visible.iter().enumerate() {
-                if !self.matched_incoming[pos]
-                    && item.key == slot.key
-                    && item.item_type == slot.item_type
-                {
-                    matched_pos = Some(pos);
-                    break;
+        if matches!(self.mode, RecycleMode::Recycled(_)) {
+            self.active.retain(|slot| {
+                let claimed = shown(slot.slot_id)
+                    .filter(|&key| key != slot.key)
+                    .and_then(|key| find_request(&self.by_key, &self.matched_incoming, &self.next_active, key, Some(slot.item_type)));
+                if let Some(pos) = claimed {
+                    self.matched_incoming[pos] = true;
+                    self.next_active[pos].slot_id = slot.slot_id;
+                    self.next_active[pos].recycle_epoch = slot.recycle_epoch;
                 }
+                claimed.is_none()
+            });
+            for (item_type, pool) in &mut self.free_pools {
+                pool.retain(|free| {
+                    let claimed = shown(free.slot_id).and_then(|key| {
+                        find_request(&self.by_key, &self.matched_incoming, &self.next_active, key, Some(*item_type))
+                    });
+                    if let Some(pos) = claimed {
+                        self.matched_incoming[pos] = true;
+                        self.next_active[pos].slot_id = free.slot_id;
+                        self.next_active[pos].recycle_epoch = free.recycle_epoch;
+                        self.total_pooled -= 1;
+                    }
+                    claimed.is_none()
+                });
             }
-            if let Some(pos) = matched_pos {
+        }
+
+        // A keyed slot belongs to its key alone; a pooled one can only be reused within its type.
+        let keyed = matches!(self.mode, RecycleMode::Keyed);
+        for i in 0..self.active.len() {
+            let slot = self.active[i];
+            let item_type = (!keyed).then_some(slot.item_type);
+            let matched =
+                find_request(&self.by_key, &self.matched_incoming, &self.next_active, slot.key, item_type);
+            if let Some(pos) = matched {
                 self.matched_incoming[pos] = true;
-                self.next_active[pos] = AssignedSlot {
-                    slot_id: slot.slot_id,
-                    index: visible[pos].index,
-                    key: visible[pos].key,
-                    item_type: slot.item_type,
-                    recycle_epoch: slot.recycle_epoch,
-                    reused: false,
-                };
+                self.next_active[pos].slot_id = slot.slot_id;
+                self.next_active[pos].recycle_epoch = slot.recycle_epoch;
             } else {
                 self.retire_slot(slot);
             }
-            i += 1;
-            active_len = self.active.len();
         }
 
-        // Pass 2: Assign newly entering items from matching typed pool or allocate fresh SlotIds.
-        for (pos, item) in visible.iter().enumerate() {
+        for pos in 0..self.next_active.len() {
             if self.matched_incoming[pos] {
                 continue;
             }
-            if let Some(recycled) = self.pop_pooled(item.item_type) {
-                self.next_active[pos] = AssignedSlot {
-                    slot_id: recycled.slot_id,
-                    index: item.index,
-                    key: item.key,
-                    item_type: item.item_type,
-                    recycle_epoch: recycled.recycle_epoch.saturating_add(1),
-                    reused: true,
-                };
+            let AssignedSlot { key, item_type, .. } = self.next_active[pos];
+            if let Some(recycled) = self.take_pooled(item_type, key, &affinity) {
+                let slot = &mut self.next_active[pos];
+                slot.slot_id = recycled.slot_id;
+                slot.recycle_epoch = recycled.recycle_epoch.saturating_add(1);
+                slot.reused = true;
             } else {
-                let slot_id = SlotId(self.next_slot_id);
+                self.next_active[pos].slot_id = SlotId(self.next_slot_id);
                 self.next_slot_id = self.next_slot_id.wrapping_add(1);
-                self.next_active[pos] = AssignedSlot {
-                    slot_id,
-                    index: item.index,
-                    key: item.key,
-                    item_type: item.item_type,
-                    recycle_epoch: 0,
-                    reused: false,
-                };
             }
         }
+        self.trim_pools();
 
         core::mem::swap(&mut self.active, &mut self.next_active);
         &self.active
     }
 
-    fn retire_slot(&mut self, slot: AssignedSlot) {
+    fn retire_slot(&mut self, slot: AssignedSlot<K>) {
         let RecycleMode::Recycled(cfg) = self.mode else {
             return;
         };
         if cfg.max_pool_size == 0 || cfg.max_per_type == 0 {
-            return;
-        }
-        if self.total_pooled >= cfg.max_pool_size {
             return;
         }
         let pos = match self
@@ -316,32 +381,62 @@ impl RenderStack {
                 p
             }
         };
-        let pool = &mut self.free_pools[pos].1;
-        if pool.len() < cfg.max_per_type {
-            pool.push(FreeSlot {
-                slot_id: slot.slot_id,
-                recycle_epoch: slot.recycle_epoch,
-            });
-            self.total_pooled += 1;
-        }
+        self.free_pools[pos].1.push(FreeSlot {
+            slot_id: slot.slot_id,
+            recycle_epoch: slot.recycle_epoch,
+            key: slot.key,
+        });
+        self.total_pooled += 1;
     }
 
-    fn pop_pooled(&mut self, item_type: ItemType) -> Option<FreeSlot> {
-        if !matches!(self.mode, RecycleMode::Recycled(_)) || self.total_pooled == 0 {
+    fn take_pooled(
+        &mut self,
+        item_type: ItemType,
+        key: K,
+        affinity: &impl Fn(K, K) -> u8,
+    ) -> Option<FreeSlot<K>> {
+        if self.total_pooled == 0 {
             return None;
         }
         let pos = self
             .free_pools
             .binary_search_by_key(&item_type, |&(t, _)| t)
             .ok()?;
-        let popped = self.free_pools[pos].1.pop()?;
-        self.total_pooled = self.total_pooled.saturating_sub(1);
-        Some(popped)
+        let pool = &mut self.free_pools[pos].1;
+        let mut best: Option<(usize, u8)> = None;
+        for (i, free) in pool.iter().enumerate() {
+            if free.key == key {
+                best = Some((i, u8::MAX));
+                break;
+            }
+            let score = affinity(free.key, key);
+            if best.is_none_or(|(_, top)| score >= top) {
+                best = Some((i, score));
+            }
+        }
+        let taken = pool.remove(best?.0);
+        self.total_pooled -= 1;
+        Some(taken)
+    }
+
+    /// Drops the slots beyond the pool bounds, longest retired first. Runs after assignment: the
+    /// bounds limit the slots kept unused, not how many a jump can reuse.
+    fn trim_pools(&mut self) {
+        let RecycleMode::Recycled(cfg) = self.mode else {
+            return;
+        };
+        for (_, pool) in &mut self.free_pools {
+            let excess = pool.len().saturating_sub(cfg.max_per_type);
+            pool.drain(..excess);
+            self.total_pooled -= excess;
+        }
+        while self.total_pooled > cfg.max_pool_size && self.evict_one_pooled() {}
     }
 
     fn evict_one_pooled(&mut self) -> bool {
         for (_, pool) in &mut self.free_pools {
-            if pool.pop().is_some() {
+            if !pool.is_empty() {
+                pool.remove(0);
                 self.total_pooled = self.total_pooled.saturating_sub(1);
                 return true;
             }

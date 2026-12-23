@@ -223,7 +223,7 @@ pub fn SuggestionBar(
                     index: idx,
                     select,
                 };
-                if let Some(view) = custom_render.try_call(ctx) {
+                if let Some(view) = custom_render.try_render(ctx) {
                     return view;
                 }
             }

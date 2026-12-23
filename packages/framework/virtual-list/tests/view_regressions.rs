@@ -123,6 +123,7 @@ fn stale_inflight_layout_event_after_recycle_never_poisons_new_item() {
             lifecycle: LifecycleMode::Recycled(RecyclePoolConfig {
                 max_pool_size: 16,
                 max_per_type: 16,
+                ..RecyclePoolConfig::default()
             }),
             overscan: OverscanConfig {
                 base_px16: Px16::ZERO,
@@ -604,6 +605,7 @@ fn rtl_compressed_positioned_canvas_and_recycled_fallback_plus_pooled_item_type(
             .lifecycle(LifecycleMode::Recycled(RecyclePoolConfig {
                 max_pool_size: 4,
                 max_per_type: 4,
+                ..RecyclePoolConfig::default()
             }))
             .get_item_type(|idx| ItemType::new((idx % 2) as u16))
             .overscan(OverscanConfig {

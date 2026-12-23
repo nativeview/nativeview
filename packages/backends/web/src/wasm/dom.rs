@@ -39,6 +39,8 @@ impl WebBackend {
         if clear_existing {
             container.set_inner_html("");
         }
+        // Lets the surface stop queued work at a time budget (`nativeview_view::FrameJob`).
+        nativeview_engine::ext::frame::set_work_clock(Some(|| crate::events::wasm_helpers::now_us().0));
         let mut backend = Self::new();
         backend.renderer.dom_shadow = crate::table_system::shadow::DomShadow::new(random_seed());
         if container.get_attribute(crate::document_host::MOUNT_ROOT_ATTR).as_deref() != Some("") {

@@ -251,7 +251,7 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
                 move || row_meta.get(),
                 move |opt_row: &Option<VisibleTreeRow<K>>| {
                     if let Some(row) = opt_row.clone() {
-                        render_row.call((row, sel_ro, foc_ro))
+                        render_row.render((row, sel_ro, foc_ro))
                     } else {
                         AnyView::new(Node::new())
                     }

@@ -57,7 +57,7 @@ pub fn VirtualMasonry(
     /// Optional per-item column span resolver `(index, active_columns) -> span`.
     #[prop(optional, strip_option, into)]
     get_col_span: Option<Callback<(usize, usize), usize>>,
-    /// Renders an item at logical `index` in [`LifecycleMode::Keyed`] (or fallback in recycled mode).
+    /// Renders the item at logical `index`, mounted while the item is in the window.
     #[prop(optional, strip_option, into)]
     render_item: Option<Callback<usize, AnyView>>,
     /// Renders a reusable slot in [`LifecycleMode::Recycled`].
@@ -99,7 +99,7 @@ pub fn VirtualMasonry(
     /// Inline layout direction (`Ltr` default or `Rtl`).
     #[prop(default)]
     direction: InlineDirection,
-    /// Item lifecycle strategy (`Keyed` default or `Recycled(RecyclePoolConfig)`).
+    /// How items share wrapper nodes (see [`LifecycleMode`] for the platform default).
     #[prop(default)]
     lifecycle: LifecycleMode,
     /// Spacing between consecutive items in the same column in logical pixels.

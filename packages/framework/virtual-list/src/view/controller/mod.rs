@@ -85,7 +85,6 @@ impl VirtualListController {
                 ..SpacerSnapshot::default()
             }),
             scroll_cmd: LocalSignal::new(ScrollCommand::default()),
-            visible_keys: LocalSignal::new(Vec::with_capacity(64)),
             slot_order: LocalSignal::new(Vec::with_capacity(64)),
             sticky_placements: LocalSignal::new(Vec::with_capacity(8)),
             sticky_scroll_px16: LocalSignal::new(Px16Sum::ZERO),
@@ -455,7 +454,7 @@ impl VirtualListController {
         untrack(|| self.signals.scroll_cmd.get().seq)
     }
 
-    /// Number of active recycled slots currently bound in [`super::LifecycleMode::Recycled`].
+    /// Number of mounted slots that hold an item.
     pub fn active_slot_count(self) -> usize {
         self.flush_pending_measurements();
         self.engine.with(|eng| eng.assigned_slot_count())

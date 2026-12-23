@@ -7,12 +7,14 @@ use nativeview_view::PostDispatchHookId;
 
 use crate::anchor::UserScrollState;
 use crate::layout::{
-    CellCoord, CellPin, Grid2DConfig, Grid2DLayout, InlineDirection, NavDirection, PlacedCell,
+    CellCoord, Grid2DConfig, Grid2DLayout, InlineDirection, NavDirection, PlacedCell,
     ScrollAlign,
 };
 use crate::px::{Px16, Px16Sum};
+use crate::recycle::SlotId;
 use crate::view::engine::types::{ScrollCommand, sanitize_nonneg_f64};
 use crate::view::grid2d::engine::{CellBand, CellSignals, Grid2DEngine, Grid2DSignals};
+use crate::view::lifecycle::LifecycleMode;
 
 /// Configuration for [`VirtualGrid2DController::new`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,6 +49,8 @@ pub struct Grid2DControllerConfig {
     pub overscan_cols: usize,
     /// Inline layout direction (`Ltr` default or `Rtl`).
     pub direction: InlineDirection,
+    /// How cells share wrapper nodes (see [`LifecycleMode`] for the platform default).
+    pub lifecycle: LifecycleMode,
 }
 
 impl Default for Grid2DControllerConfig {
@@ -67,6 +71,7 @@ impl Default for Grid2DControllerConfig {
             overscan_rows: 2,
             overscan_cols: 2,
             direction: InlineDirection::Ltr,
+            lifecycle: LifecycleMode::default(),
         }
     }
 }
@@ -94,6 +99,7 @@ impl Grid2DControllerConfig {
 pub struct VirtualGrid2DController {
     engine: StoredValue<Grid2DEngine>,
     signals: Grid2DSignals,
+    lifecycle: LifecycleMode,
 }
 
 impl VirtualGrid2DController {
@@ -116,15 +122,14 @@ impl VirtualGrid2DController {
             frozen_rows_extent: LocalSignal::new(eng.layout.frozen_rows_extent().to_f32()),
             frozen_cols_extent: LocalSignal::new(eng.layout.frozen_cols_extent().to_f32()),
             scroll_cmd: LocalSignal::new(ScrollCommand::default()),
-            body_keys: LocalSignal::new(Vec::with_capacity(128)),
-            frozen_row_keys: LocalSignal::new(Vec::with_capacity(32)),
-            frozen_col_keys: LocalSignal::new(Vec::with_capacity(32)),
-            frozen_corner_keys: LocalSignal::new(Vec::with_capacity(8)),
+            slot_orders: [128, 32, 32, 8].map(|n| LocalSignal::new(Vec::with_capacity(n))),
+            occupied: core::array::from_fn(|_| LocalSignal::new(false)),
             persisted_scroll,
         };
         let ctrl = Self {
             engine: StoredValue::new(eng),
             signals,
+            lifecycle: config.lifecycle,
         };
         if restored.0.is_finite()
             && restored.1.is_finite()
@@ -581,49 +586,19 @@ impl VirtualGrid2DController {
         })
     }
 
-    pub(crate) fn initial_cell_geometry(self, coord: CellCoord) -> (f32, f32, f32, f32, CellPin) {
-        self.engine.with(|eng| {
-            if let Some(cell) = eng.find_placed(coord).or_else(|| {
-                eng.layout
-                    .cell_rect(coord, eng.scroll_x_px16, eng.scroll_y_px16)
-            }) {
-                let (rx, ry) = eng.cell_render_xy(&cell);
-                (
-                    rx,
-                    ry,
-                    cell.width_px16.to_f32(),
-                    cell.height_px16.to_f32(),
-                    cell.pin,
-                )
-            } else {
-                (0.0, 0.0, 0.0, 0.0, CellPin::Scrollable)
-            }
-        })
+    pub(crate) fn initial_cell(self, band: CellBand, id: SlotId) -> CellSignals {
+        self.engine.with(|eng| eng.initial_cell(band, id))
     }
 
-    pub(crate) fn register_cell(self, band: CellBand, coord: CellCoord, sigs: CellSignals) {
-        self.engine.with_mut(|eng| {
-            if let Some(existing) = eng
-                .mounted_cells
-                .iter_mut()
-                .find(|(b, c, _)| *b == band && *c == coord)
-            {
-                existing.2 = sigs;
-            } else {
-                eng.mounted_cells.push((band, coord, sigs));
-            }
-        });
+    pub(crate) fn register_cell(self, band: CellBand, id: SlotId, slot: CellSignals) {
+        self.engine.with_mut(|eng| eng.register_cell(band, id, slot));
     }
 
-    pub(crate) fn unregister_cell(self, band: CellBand, coord: CellCoord) {
-        let _ = self.engine.try_write(|eng| {
-            if let Some(pos) = eng
-                .mounted_cells
-                .iter()
-                .position(|(b, c, _)| *b == band && *c == coord)
-            {
-                eng.mounted_cells.swap_remove(pos);
-            }
-        });
+    pub(crate) fn unregister_cell(self, band: CellBand, id: SlotId) {
+        let _ = self.engine.try_write(|eng| eng.unregister_cell(band, id));
+    }
+
+    pub(crate) fn lifecycle(self) -> LifecycleMode {
+        self.lifecycle
     }
 }

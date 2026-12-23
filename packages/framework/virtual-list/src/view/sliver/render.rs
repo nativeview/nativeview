@@ -10,9 +10,11 @@ use nativeview_view::{AnyView, ForKeyed, IntoAnyView, Node, table_effect};
 
 use crate::estimator::ItemKey;
 use crate::layout::{Axis, InlineDirection};
+use crate::recycle::{RecycleMode, SlotId};
 use crate::sliver::SliverStickyPlacement;
 use crate::view::sliver::controller::SliverController;
 use crate::view::sliver::engine::{BoxSliverSignals, SliverItemKey, SliverItemSignals};
+use crate::view::slot::SlotMeasure;
 
 pub(crate) fn build_sliver_boxes(
     ctrl: SliverController,
@@ -81,91 +83,89 @@ pub(crate) fn build_sliver_items(
     axis: Axis,
     base_id: Option<Arc<str>>,
 ) -> AnyView {
-    let signals = ctrl.signals();
-    ForKeyed::new(
-        move || signals.item_keys.get(),
-        move |key: SliverItemKey| {
-            let (s_idx, i_idx, item_type, main_off, cross_off, cross_sz, fixed_main) =
-                ctrl.initial_item_info(key);
-            let item_sigs = SliverItemSignals {
-                sliver_index: LocalSignal::new(s_idx),
-                item_index: LocalSignal::new(i_idx),
-                item_type,
-                main_offset: LocalSignal::new(main_off),
-                cross_offset: LocalSignal::new(cross_off),
-                cross_size: LocalSignal::new(cross_sz),
-                fixed_main_size: LocalSignal::new(fixed_main),
-            };
-            ctrl.register_item(key, item_sigs);
-            on_cleanup(move || ctrl.unregister_item(key));
+    let mode = ctrl.config().lifecycle.to_recycle_mode();
+    ForKeyed::from_signal(ctrl.signals().item_slots.read_only(), move |slot_id: SlotId| {
+        let slot = ctrl.initial_item(slot_id);
+        ctrl.register_item(slot);
+        on_cleanup(move || ctrl.unregister_item(slot_id));
 
-            let content = ctrl.render_item_view(s_idx, i_idx);
-            let mut node = Node::new();
-            if let Some(ref base) = base_id {
-                node = node.test_id(format!(
-                    "{base}-sliver-{}-item-{}",
-                    key.sliver_key.raw(),
-                    key.item_key.raw()
-                ));
-            }
-            node = node.style(move || {
-                let m_off = item_sigs.main_offset.get();
-                let c_off = item_sigs.cross_offset.get();
-                let c_sz = item_sigs.cross_size.get();
-                let mut s = match axis {
-                    Axis::Vertical => {
-                        let base = TypedStyle::new()
-                            .position(Position::Absolute)
-                            .inset_top_px(m_off)
-                            .inset_left_px(c_off);
-                        if c_sz.is_finite() && c_sz > 0.0 {
-                            base.width_px(c_sz)
-                        } else {
-                            base.width_pct(100.0)
-                        }
-                    }
-                    Axis::Horizontal => {
-                        let base = TypedStyle::new()
-                            .position(Position::Absolute)
-                            .inset_left_px(m_off)
-                            .inset_top_px(c_off);
-                        if c_sz.is_finite() && c_sz > 0.0 {
-                            base.height_px(c_sz)
-                        } else {
-                            base.height_pct(100.0)
-                        }
-                    }
-                };
-                if let Some(fixed) = item_sigs.fixed_main_size.get() {
-                    s = match axis {
-                        Axis::Vertical => s.height_px(fixed),
-                        Axis::Horizontal => s.width_px(fixed),
-                    };
+        // A keyed slot stays in its sliver; a recycled one can move to one that measures.
+        let measures = matches!(mode, RecycleMode::Recycled(_))
+            || untrack(|| slot.fixed_main_size.get()).is_none();
+        let measure = measures.then(|| {
+            SlotMeasure::new(slot.binding, move |key: SliverItemKey, w, h| {
+                let (s, i) = untrack(|| (slot.sliver_index.get(), slot.item_index.get()));
+                ctrl.on_item_layout(s, i, key.item_key, slot.item_type, w, h, |_| false);
+            })
+        });
+        let rebound = measure.clone();
+        let content = slot.binding.content(
+            mode,
+            move |_| {
+                let (s, i) = untrack(|| (slot.sliver_index.get(), slot.item_index.get()));
+                ctrl.render_item_view(s, i)
+            },
+            move |key| {
+                ctrl.show_item(slot, key);
+                if let Some(measure) = &rebound {
+                    measure.rebound();
                 }
-                s
+            },
+        );
+
+        let mut node = Node::new();
+        if let Some(base) = base_id.clone() {
+            node = node.test_id(move || {
+                slot.binding.shown.get().map_or_else(
+                    || format!("{base}-pooled"),
+                    |key| {
+                        format!("{base}-sliver-{}-item-{}", key.sliver_key.raw(), key.item_key.raw())
+                    },
+                )
             });
-
-            if fixed_main.is_none() {
-                node = node.on_resize(move |cx| {
-                    let (w, h) = (cx.event().width(), cx.event().height());
-                    let cur_s = untrack(|| item_sigs.sliver_index.get());
-                    let cur_i = untrack(|| item_sigs.item_index.get());
-                    ctrl.on_item_layout(
-                        cur_s,
-                        cur_i,
-                        key.item_key,
-                        item_sigs.item_type,
-                        w,
-                        h,
-                        |id| cx.mark_post_dispatch(id),
-                    );
+        }
+        node = node.style(move || sliver_item_style(axis, slot));
+        if let Some(measure) = measure {
+            node = node.on_resize(move |cx| {
+                let (w, h) = (cx.event().width(), cx.event().height());
+                let Some(key) = measure.sized(w, h) else {
+                    return;
+                };
+                let (s, i) = untrack(|| (slot.sliver_index.get(), slot.item_index.get()));
+                ctrl.on_item_layout(s, i, key.item_key, slot.item_type, w, h, |id| {
+                    cx.mark_post_dispatch(id)
                 });
-            }
-
-            node.child(content)
-        },
-    )
+            });
+        }
+        node.child(content)
+    })
     .into_any_view()
+}
+
+fn sliver_item_style(axis: Axis, slot: SliverItemSignals) -> TypedStyle {
+    if slot.binding.assigned.get().is_none() {
+        return TypedStyle::new().display(Display::None);
+    }
+    let main = slot.main_offset.get();
+    let cross = slot.cross_offset.get();
+    let cross_size = Some(slot.cross_size.get()).filter(|px| px.is_finite() && *px > 0.0);
+    let base = TypedStyle::new().position(Position::Absolute);
+    let mut s = match (axis, cross_size) {
+        (Axis::Vertical, Some(px)) => base.inset_top_px(main).inset_left_px(cross).width_px(px),
+        (Axis::Vertical, None) => base.inset_top_px(main).inset_left_px(cross).width_pct(100.0),
+        (Axis::Horizontal, Some(px)) => base.inset_left_px(main).inset_top_px(cross).height_px(px),
+        (Axis::Horizontal, None) => base.inset_left_px(main).inset_top_px(cross).height_pct(100.0),
+    };
+    let main_size = slot.fixed_main_size.get().or_else(|| {
+        let held = slot.held_main_size.get()?;
+        s = core::mem::take(&mut s).overflow_clip();
+        Some(held)
+    });
+    match (axis, main_size) {
+        (_, None) => s,
+        (Axis::Vertical, Some(px)) => s.height_px(px),
+        (Axis::Horizontal, Some(px)) => s.width_px(px),
+    }
 }
 
 pub(crate) fn build_sliver_sticky_overlay(

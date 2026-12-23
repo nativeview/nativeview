@@ -90,6 +90,7 @@ fn property_600_randomized_sequences_preserve_all_invariants() {
             RecycleMode::Recycled(RecyclePoolConfig {
                 max_pool_size: 24,
                 max_per_type: 12,
+                ..RecyclePoolConfig::default()
             })
         });
         let sticky = StickyHeaderEngine::new(if seq % 2 == 0 {

@@ -1,6 +1,6 @@
 //! DOM (`wasm32`) scroll, `scrollsnapchange`, speculative prepare, and keyboard-dismiss listeners.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nativeview_abi::hash::HashMap;
@@ -169,12 +169,45 @@ fn emit_scroll_event(
     });
 }
 
-fn emit_scroll_prepare(sinks: &EventSinks, id: NodeId, (x, y, width, height): (f32, f32, f32, f32)) {
-    sinks.emit(|q, sid, ts| {
-        q.push_scroll_prepare(nativeview_abi::ScrollPrepareEventInput {
-            surface: sid, node: id, timestamp: ts, x, y, width, height,
+/// Queues speculative prepare rects without a host dispatch of their own. The scroll they
+/// announce follows in the same frame, so its dispatch delivers both and the app renders once; a
+/// frame callback delivers a rect no scroll followed (the app cancelled the wheel).
+struct PrepareQueue {
+    sinks: EventSinks,
+    frame: Rc<Cell<Option<i32>>>,
+    flush: Closure<dyn FnMut(f64)>,
+}
+
+impl PrepareQueue {
+    fn new(sinks: &EventSinks) -> Rc<Self> {
+        let frame = Rc::new(Cell::new(None));
+        let (fired, on_event) = (Rc::clone(&frame), Rc::clone(&sinks.on_event));
+        let flush = Closure::new(move |_| {
+            fired.set(None);
+            crate::events::state::notify_event(&on_event);
         });
-    });
+        Rc::new(Self { sinks: sinks.clone(), frame, flush })
+    }
+
+    fn push(&self, id: NodeId, (x, y, width, height): (f32, f32, f32, f32)) {
+        self.sinks.queue(|q, sid, ts| {
+            q.push_scroll_prepare(nativeview_abi::ScrollPrepareEventInput {
+                surface: sid, node: id, timestamp: ts, x, y, width, height,
+            });
+        });
+        if self.frame.get().is_none() {
+            let flush = self.flush.as_ref().unchecked_ref();
+            self.frame.set(web_sys::window().and_then(|w| w.request_animation_frame(flush).ok()));
+        }
+    }
+}
+
+impl Drop for PrepareQueue {
+    fn drop(&mut self) {
+        if let (Some(frame), Some(window)) = (self.frame.get(), web_sys::window()) {
+            let _ = window.cancel_animation_frame(frame);
+        }
+    }
 }
 
 /// Capture-phase `scroll` listener (non-bubbling in the DOM): attributes ONLY to
@@ -311,8 +344,10 @@ pub(crate) fn attach_scroll_prepare_listener(
     root: &web_sys::Element,
     sinks: &EventSinks,
 ) -> [DomListenerGuard; 2] {
+    let queue = PrepareQueue::new(sinks);
     let r_wheel = root.clone();
     let sinks_wheel = sinks.clone();
+    let wheel_queue = Rc::clone(&queue);
     let wheel_cb = Closure::<dyn Fn(web_sys::Event)>::new(move |ev: web_sys::Event| {
         let Some(we) = ev.dyn_ref::<web_sys::WheelEvent>() else { return };
         let Some(el) = target_to_element(ev.target()) else { return };
@@ -349,7 +384,7 @@ pub(crate) fn attach_scroll_prepare_listener(
             found
         };
         if let Some((id, rect)) = hit {
-            emit_scroll_prepare(&sinks_wheel, id, rect);
+            wheel_queue.push(id, rect);
         }
     });
     let wheel_guard =
@@ -376,7 +411,7 @@ pub(crate) fn attach_scroll_prepare_listener(
             (ox - prev.0, oy - prev.1)
         };
         if let Some(rect) = compute_scroll_prepare_rect(metrics, delta) {
-            emit_scroll_prepare(&sinks_scroll, id, rect);
+            queue.push(id, rect);
         }
     });
     let scroll_guard =

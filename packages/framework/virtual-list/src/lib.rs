@@ -100,7 +100,9 @@ pub use layout::{
     SliceCatalog, Viewport2D, ViewportGeometry, VirtualLayout, VisibleWindow, VisibleWindow2D,
 };
 pub use px::{HYSTERESIS_PX16, MIN_ITEM_PX16, PX16_SCALE, Px16, Px16Sum};
-pub use recycle::{AssignedSlot, RecycleMode, RecyclePoolConfig, RenderStack, SlotId};
+pub use recycle::{
+    AssignedSlot, ContentRebind, RecycleMode, RecyclePoolConfig, RenderStack, SlotId, SlotRequest,
+};
 pub use scroll_helpers::{
     CoordMapper, DEFAULT_PAGE_SPAN_PX, DEFAULT_WEB_MAX_SAFE_SCROLL_PX, EdgeEvents, EdgeLatch,
     EdgeLatchConfig, EdgeThreshold, OverscanConfig, PrefetchConfig, TravelDirection,

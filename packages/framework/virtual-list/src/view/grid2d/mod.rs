@@ -27,8 +27,10 @@ use crate::view::aria::{AriaConfig, build_container_aria};
 use crate::view::engine::types::ScrollCommand;
 use crate::view::grid2d::cells::{CellRenderContext, build_cell_band, build_frozen_overlays};
 use crate::view::grid2d::engine::CellBand;
+use crate::view::lifecycle::LifecycleMode;
 use crate::view::pos_finite;
 use crate::view::rows::key_to_nav_direction;
+use crate::view::slot::on_scroll_settled;
 
 /// Headless dual-axis X×Y virtualized 2D grid component backed by [`crate::Grid2DLayout`].
 ///
@@ -90,6 +92,10 @@ pub fn VirtualGrid2D(
     /// Inline layout direction (`Ltr` default or `Rtl`).
     #[prop(default)]
     direction: InlineDirection,
+    /// How cells share wrapper nodes (see [`LifecycleMode`] for the platform default). Ignored
+    /// when `controller` is set, which carries its own.
+    #[prop(default)]
+    lifecycle: LifecycleMode,
     /// Auto-measure row heights from mounted cell `.on_resize` feedback (default `false`).
     #[prop(default)]
     auto_measure_rows: bool,
@@ -171,6 +177,7 @@ pub fn VirtualGrid2D(
                 overscan_rows,
                 overscan_cols,
                 direction,
+                lifecycle,
             })
         }
     };
@@ -244,7 +251,6 @@ pub fn VirtualGrid2D(
 
     let body_cells = build_cell_band(
         CellBand::Body,
-        signals.body_keys,
         ctx,
         &aria,
         base_id.clone(),
@@ -262,6 +268,13 @@ pub fn VirtualGrid2D(
                 .height_px(signals.total_height.get() as f32)
         })
         .child(body_cells);
+
+    let scrolled = on_scroll_settled(move || {
+        // A finger resting on the content has not let go.
+        if ctrl.user_scroll_state() != UserScrollState::Dragging {
+            ctrl.set_user_scroll_state(UserScrollState::Idle);
+        }
+    });
 
     let mut scroll_node = Node::new();
     if let Some(ref id) = base_id {
@@ -347,6 +360,7 @@ pub fn VirtualGrid2D(
             {
                 let _ = cb.try_call(offset);
             }
+            scrolled();
         })
         .on_scroll_snap(move |cx| {
             let now_ms = cx.event().timestamp().0 / 1_000;
