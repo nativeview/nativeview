@@ -8,7 +8,17 @@ order: 2
 
 `packages/core/interop` coordinates hybrid applications in both directions: embedding NV surfaces inside React Native, Flutter, SwiftUI, Jetpack Compose, or Web apps, **and** hosting opt-in foreign framework `<Island>` surfaces inside an NV view tree — all unified behind `InteropRuntime`.
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Embedding Surfaces & Web Islands from Foreign Hosts">
+Swift, Kotlin, Dart/Flutter, C++, and TypeScript apps embed Native View surfaces through their host SDK packages and exchange retained binary snapshots (theme, locale, auth, navigation) over `NvChannelBus`. On the Web, exported Custom Elements (`<nv-island>`) and generated React wrappers mount directly from TypeScript — see the [TypeScript SDK](/sdks/typescript), [Language SDKs](/sdks), and the [Island module](/modules/island).
+</Callout>
+
+</LangOnly>
+
 ## `InteropRuntime` Subsystems
+
+<LangOnly lang="rust">
 
 ```rust title="packages/core/interop/src/lib.rs"
 pub struct InteropRuntime {
@@ -17,6 +27,8 @@ pub struct InteropRuntime {
     pub windows: WindowManager,
 }
 ```
+
+</LangOnly>
 
 ### 1. `SurfaceOrchestrator`
 

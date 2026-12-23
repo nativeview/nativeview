@@ -15,44 +15,148 @@ Native platform capabilities are decomposed into a tiny shared core (`packages/c
 
 | Crate | Client | Operations |
 | :--- | :--- | :--- |
-| `nativeview-clipboard` | `ClipboardClient` | `read_text()`, `write_text(&str)`, `has_text()`, `clear()` |
-| `nativeview-filesystem` | `FilesystemClient` | `pick_open_files(...)`, `pick_save_file(...)`, `standard_path(StandardPathKind)` |
-| `nativeview-secure-store` | `SecureStoreClient` | `get(service, account)`, `set(...)`, `delete(...)` |
-| `nativeview-linking` | `LinkingClient` | `open_url(&str)`, `can_open_url(&str)`, `take_pending_url()`, payload-free `LinkingEvent::UrlReceived` wake-up |
-| `nativeview-system-env` | `SystemEnvClient` | `get_theme()` (`NVT2`), `get_locale()` (`NVL1`), live `SystemEnvBridge` pushes |
-| `nativeview-haptics` | `HapticsClient` | `impact(ImpactStyle)`, `selection()`, `notification(NotificationHaptic)` |
-| `nativeview-storage` | `KvStore` / `StorageBackend` | Standalone pure-Rust crash-safe WAL binary KV store (`open`, `get`, `put`, `delete`, `scan_prefix`, `commit_batch`, `compact`) |
-| `nativeview-camera` | `CameraPreview` spec | Optional VisionCamera v5 adapter + typed `CameraPreview` `NativeViewSpec` (`NV_VIEW_PROPS`/`NV_VIEW_COMMAND`/`NVCF`) |
+| [`nativeview-clipboard`](/modules/clipboard) | `ClipboardClient` / `DirectClipboardClient` | `read_text()`, `write_text(&str)`, `has_text()`, `clear()`, `read_rich()`, `write_rich(...)` |
+| [`nativeview-filesystem`](/modules/filesystem) | `FilesystemClient` / `DirectFilesystemClient` | `standard_path(StandardPathKind)`, `pick_files(...)`, `save_file(...)` |
+| [`nativeview-secure-store`](/modules/secure-store) | `SecureStoreClient` / `DirectSecureStoreClient` | `get(service, account)`, `set(...)`, `delete(...)` |
+| [`nativeview-linking`](/modules/linking) | `LinkingClient` / `DirectLinkingClient` | `open_url(&str)`, `can_open_url(&str)`, `take_pending_url()`, payload-free `LinkingEvent::UrlReceived` wake-up |
+| [`nativeview-system-env`](/modules/system-env) | `SystemEnvClient` / `DirectSystemEnvClient` | `get_theme()` (`NVT2`), `get_locale()` (`NVL1`), live `SystemEnvBridge` pushes |
+| [`nativeview-haptics`](/modules/haptics) | `HapticsClient` / `DirectHapticsClient` | `prepare(HapticStyle)`, `impact(ImpactStyle)`, `selection()`, `notification(NotificationHaptic)`, `interaction(InteractionHaptic)` |
+| [`nativeview-storage`](/modules/storage) | `StorageClient` / `KvStore` | Crash-safe WAL binary KV store (`open`, `get`, `put`, `delete`, `scan_prefix`, `commit_batch`, `compact`) |
+| [`nativeview-camera`](/modules/camera) | `CameraClient` / `CameraPreview` | Optional VisionCamera v5 adapter + typed `CameraPreview` `NativeViewSpec` (`NV_VIEW_PROPS`/`NV_VIEW_COMMAND`/`NVCF`) |
 
 ## Composing Only What You Need
 
-Each host-service module's client (`nativeview-clipboard` .. `nativeview-haptics`) borrows `&dyn HostServiceProvider` — backed by `FfiHostServices` in hosted `NvApp` modules, `HostServiceRegistry` on desktop, or `MemoryHostServices` in tests (while `nativeview-storage` is used directly via `KvStore` / `StorageBackend` without a `nativeview-host-services` dependency):
+Each capability module ships a standalone client across all 6 SDK languages. Combine only the modules your feature touches — for example, reading a token from Secure Store, copying it to the Clipboard, firing a medium haptic impact, and resolving the app's standard data directory:
 
-```rust title="Direct typed clients from standalone capability crates" highlight="1-5,8-18"
-use nativeview_clipboard::ClipboardClient;
-use nativeview_filesystem::{FileFilter, FilePickerOptions, FilesystemClient, StandardPathKind};
-use nativeview_haptics::{HapticsClient, ImpactStyle};
-use nativeview_host_services::{HostServiceProvider, ServiceError};
-use nativeview_secure_store::SecureStoreClient;
+<LangTabs>
 
-pub fn export_workspace_token(host: &dyn HostServiceProvider) -> Result<(), ServiceError> {
-    if let Some(secret) = SecureStoreClient::new(host).get_string("nv.studio", "sync_token")? {
-        ClipboardClient::new(host).write_text(&secret)?;
-        HapticsClient::new(host).impact(ImpactStyle::Medium)?;
+```rust title="Rust (Direct*Client via DirectHostHandle)"
+use nativeview_abi::NvModStatus;
+use nativeview_app::DirectHostHandle;
+use nativeview_clipboard::{ClipboardBackend, DirectClipboardClient};
+use nativeview_filesystem::{DirectFilesystemClient, FilesystemBackend, StandardPathKind};
+use nativeview_haptics::{DirectHapticsClient, HapticsBackend, ImpactStyle};
+use nativeview_secure_store::{DirectSecureStoreClient, SecureStoreBackend};
+
+pub fn export_workspace_token(host: &DirectHostHandle) -> Result<String, NvModStatus> {
+    if let (Some(store), Some(clipboard), Some(haptics)) = (
+        host.client::<DirectSecureStoreClient>(),
+        host.client::<DirectClipboardClient>(),
+        host.client::<DirectHapticsClient>(),
+    ) && let Some(bytes) = store.get("nv.studio", "sync_token")?
+        && let Ok(secret) = String::from_utf8(bytes)
+    {
+        clipboard.write_text(&secret)?;
+        haptics.impact(ImpactStyle::Medium)?;
     }
 
-    let fs = FilesystemClient::new(host);
-    let data_dir = fs.standard_path(StandardPathKind::AppData)?;
-    let _picked = fs.pick_open_files(&FilePickerOptions {
-        title: Some("Import Snapshot".into()),
-        multiple: false,
-        filters: vec![FileFilter::new("NV Snapshot", &["nvsnap", "nvwal"])],
-        ..Default::default()
-    })?;
-    println!("AppData: {data_dir}");
-    Ok(())
+    let fs = host.client::<DirectFilesystemClient>().ok_or(NvModStatus::Unsupported)?;
+    fs.standard_path(StandardPathKind::Data)
 }
 ```
+
+```swift title="Swift (SecureStore, Clipboard, Haptics, Filesystem)"
+import Foundation
+import NativeViewClipboardApple
+import NativeViewFilesystemApple
+import NativeViewHapticsApple
+import NativeViewSecureStoreApple
+
+func exportWorkspaceToken() throws -> String {
+    let store = SecureStoreClient()
+    if let secret = try store.get(service: "nv.studio", account: "sync_token") {
+        let token = String(decoding: secret, as: UTF8.self)
+        try ClipboardClient().writeText(token)
+        try HapticsClient().impact(.medium)
+    }
+
+    let fs = FilesystemClient()
+    return try fs.standardPath(.data)
+}
+```
+
+```kotlin title="Kotlin (io.github.nativeview.hybrid.*)"
+import io.github.nativeview.hybrid.ClipboardClient
+import io.github.nativeview.hybrid.FilesystemClient
+import io.github.nativeview.hybrid.HapticsClient
+import io.github.nativeview.hybrid.ImpactStyle
+import io.github.nativeview.hybrid.SecureStoreClient
+import io.github.nativeview.hybrid.StandardPathKind
+
+fun exportWorkspaceToken(): String {
+    val store = SecureStoreClient()
+    val secret = store.get("nv.studio", "sync_token")
+    if (secret != null) {
+        ClipboardClient().writeText(secret.toString(Charsets.UTF_8))
+        HapticsClient().impact(ImpactStyle.Medium)
+    }
+
+    val fs = FilesystemClient()
+    return fs.standardPath(StandardPathKind.Data)
+}
+```
+
+```dart title="Dart (nativeview_*_dart)"
+import 'dart:convert';
+import 'package:nativeview_clipboard_dart/nativeview_clipboard_dart.dart';
+import 'package:nativeview_filesystem_dart/nativeview_filesystem_dart.dart';
+import 'package:nativeview_haptics_dart/nativeview_haptics_dart.dart';
+import 'package:nativeview_secure_store_dart/nativeview_secure_store_dart.dart';
+
+String exportWorkspaceToken() {
+  final store = SecureStoreClient();
+  final secret = store.getValue('nv.studio', 'sync_token');
+  if (secret != null) {
+    ClipboardClient().writeText(utf8.decode(secret));
+    HapticsClient().impact(ImpactStyle.medium);
+  }
+
+  final fs = FilesystemClient();
+  return fs.standardPath(StandardPathKind.data);
+}
+```
+
+```cpp title="C++20 (nv::hybrid::*Client)"
+#include <nv/clipboard/ClipboardHybridSpec.generated.hpp>
+#include <nv/filesystem/FilesystemHybridSpec.generated.hpp>
+#include <nv/haptics/HapticsHybridSpec.generated.hpp>
+#include <nv/secure_store/SecureStoreHybridSpec.generated.hpp>
+
+#include <string>
+
+std::string export_workspace_token() {
+  nv::hybrid::SecureStoreClient store;
+  if (auto secret = store.get("nv.studio", "sync_token"); secret && secret->has_value()) {
+    std::string token(secret->value().begin(), secret->value().end());
+    (void)nv::hybrid::ClipboardClient{}.write_text(token);
+    (void)nv::hybrid::HapticsClient{}.impact(nv::hybrid::ImpactStyle::Medium);
+  }
+
+  nv::hybrid::FilesystemClient fs;
+  return fs.standard_path(nv::hybrid::StandardPathKind::Data).value();
+}
+```
+
+```typescript title="TypeScript (@nativeview/*)"
+import { ClipboardClient } from '@nativeview/clipboard';
+import { FilesystemClient, StandardPathKind } from '@nativeview/filesystem';
+import { HapticsClient, ImpactStyle } from '@nativeview/haptics';
+import { SecureStoreClient } from '@nativeview/secure-store';
+
+export function exportWorkspaceToken(): string {
+  const store = new SecureStoreClient();
+  const secret = store.get('nv.studio', 'sync_token');
+  if (secret) {
+    new ClipboardClient().writeText(new TextDecoder().decode(secret));
+    new HapticsClient().impact(ImpactStyle.Medium);
+  }
+
+  const fs = new FilesystemClient();
+  return fs.standardPath(StandardPathKind.Data);
+}
+```
+
+</LangTabs>
 
 ## Live Theme (`NVT2`) & Locale (`NVL1`) on `NvChannelBus`
 

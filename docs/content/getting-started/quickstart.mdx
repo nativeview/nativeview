@@ -89,7 +89,124 @@ When `--pair` is enabled, `nv dev` simultaneously streams binary `NvWireFrame` f
 
 ## Build Your First App
 
-`cargo nv new app my-nv-app` scaffolds exactly this crate. Every NV application is a `view!` tree hosted by `ReactiveSurfaceApp`, which implements the safe `nativeview_engine::NvApp` trait (zero `unsafe`) and exports the modular `nv_get_interface` C ABI via `export_nv_app!`.
+Mount a Native View surface in your preferred language using the verified host SDKs, or author a new Rust `view!` crate and export it for any host target:
+
+<LangTabs>
+
+```rust title="examples/my-app/src/lib.rs"
+use nativeview::prelude::*;
+
+#[component]
+pub fn App() -> impl View {
+    let count = Signal::new(0i32);
+    view! {
+        Node(style: TypedStyle::new().width_pct(100.0).height_pct(100.0).padding(24.0).gap(16.0)) {
+            Text("Count: {count}", style: TypedStyle::new().font_size(28.0))
+            Button(on_press: move |()| count.update(|n| *n += 1)) {
+                Text("Increment +")
+            }
+        }
+    }
+}
+```
+
+```swift title="ContentView.swift"
+import SwiftUI
+import NativeViewSwiftUI
+
+struct HostView: View {
+    @StateObject private var controller = try! NvSurfaceController(vtableSymbol: "nv_get_interface")
+
+    var body: some View {
+        NvSurfaceRepresentable(
+            componentName: "EmbedCard",
+            props: ["title": "Embedded Card", "count": 1],
+            controller: controller
+        )
+    }
+}
+```
+
+```kotlin title="MainActivity.kt"
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import io.github.nativeview.compose.NvSource
+import io.github.nativeview.compose.NvSurface
+import io.github.nativeview.compose.rememberNvSurfaceController
+
+@Composable
+fun EmbeddedSurface(appSoPath: String) {
+    val controller = rememberNvSurfaceController(source = NvSource.App(appSoPath))
+    NvSurface(controller = controller, modifier = Modifier.fillMaxSize())
+}
+```
+
+```dart title="lib/main.dart"
+import 'dart:ffi' as ffi;
+import 'package:flutter/material.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+
+class HostScreen extends StatefulWidget {
+  const HostScreen({super.key, required this.appPath});
+  final String appPath;
+
+  @override
+  State<HostScreen> createState() => _HostScreenState();
+}
+
+class _HostScreenState extends State<HostScreen> {
+  late final NvCanvasController _controller = NvCanvasController.open(
+    app: ffi.DynamicLibrary.open(widget.appPath),
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => NvCanvasView(controller: _controller);
+}
+```
+
+```cpp title="main.cpp"
+#include <nv/qt/widget.hpp>
+#include <QApplication>
+
+int main(int argc, char** argv) {
+  QApplication app(argc, argv);
+  nv::qt::NvQtWidget widget({1u, 800.0f, 600.0f, 1.0f});
+  widget.host().load_dylib("libnativeview_example_kitchen_sink.so");
+  widget.show();
+  return app.exec();
+}
+```
+
+```typescript title="src/App.tsx"
+import { useState } from 'react';
+import { EmbedCard, ThemeTone } from '@nativeview/embed-card';
+
+export function App() {
+  const [count, setCount] = useState(1);
+  return (
+    <EmbedCard
+      title="Embedded Card"
+      count={count}
+      tone={ThemeTone.Ocean}
+      tags={['rust', 'wasm']}
+      onIncrement={(detail) => setCount(detail.newCount)}
+    />
+  );
+}
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
+`cargo nv new app my-nv-app` scaffolds the full Rust crate below. Every NV application is a `view!` tree hosted by `ReactiveSurfaceApp`, which implements the safe `nativeview_engine::NvApp` trait (zero `unsafe`) and exports the modular `nv_get_interface` C ABI via `export_nv_app!`.
 
 :::steps
 ::step{title="Configure Cargo.toml as an rlib + cdylib crate"}
@@ -146,6 +263,21 @@ cargo build -p my-nv-app
 cargo run -p nativeview-skia-shell -- target/debug/libmy_nv_app.dylib --no-ws
 ```
 :::
+
+</LangOnly>
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+To embed a compiled Native View surface or call standalone capability modules from your app, install your language's SDK package and optionally generate typed component wrappers with `cargo nv codegen export` (see [Bi-Directional Codegen](/reference/codegen)):
+
+- **Overview & install manifests**: [Language SDKs](/sdks)
+- **Swift (SwiftUI / AppKit / UIKit)**: [Swift SDK](/sdks/swift)
+- **Kotlin / Android (Compose & Views)**: [Kotlin SDK](/sdks/kotlin)
+- **Dart / Flutter**: [Dart SDK](/sdks/dart)
+- **C++20 (GTK4 / Qt 6 / Windows)**: [C++ SDK](/sdks/cpp)
+- **TypeScript (Web & React Native)**: [TypeScript SDK](/sdks/typescript)
+
+</LangOnly>
 
 ## Next Steps
 

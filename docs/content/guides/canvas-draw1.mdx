@@ -38,6 +38,16 @@ Toggle vector primitives, sparkline samples, clip bounds, and inspect the exact 
 
 <LiveDemo id="canvas-draw1" hydrate="visible" height={340} />
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Embedding Vector & GPU Canvas Surfaces">
+`DrawList` payloads are authored inside Rust `view!` surfaces and decoded natively by each platform host pack (SwiftUI `Canvas`, Jetpack Compose `DrawScope`, Android `Canvas`, Flutter `dart:ui.Canvas`, Direct2D, Cairo, `QPainter`, and HTML5 `<canvas>`). See the [Canvas module](/modules/canvas) for host registration details, [GPU Canvas](/modules/gpu-canvas) for programmable 2D/3D GPU rendering across all 6 SDK languages, and [Language SDKs](/sdks) for surface embedding setup.
+</Callout>
+
+</LangOnly>
+
+<LangOnly lang="rust">
+
 ## Building a `DrawList` in Rust
 
 ```rust title="Recording a telemetry sparkline into flat nv.res.draw_list" highlight="4-16"
@@ -58,6 +68,8 @@ pub fn record_sparkline(samples: &[f32]) -> DrawList {
     rec.finish()
 }
 ```
+
+</LangOnly>
 
 ## Native Host Renderer Mapping
 

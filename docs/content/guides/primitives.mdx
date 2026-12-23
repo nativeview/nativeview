@@ -9,6 +9,14 @@ order: 10
 
 `nativeview-primitives` provides 25 unstyled, accessible compound UI primitives with zero visual opinions. Every primitive owns its WAI-ARIA roles and relations (`aria-labelledby`, `aria-describedby`, `aria-expanded`, `aria-controls`, `aria-checked`, `aria-selected`, `aria-activedescendant`, `aria-invalid`), keyboard navigation, focus management, overlay close-request routing, `data-slot` attributes, and native semantic table wiring (`nv.pressable`, `nv.text_input`, `nv.context_menu`, `nv.drag_drop`, `Overlay`).
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Consuming Primitives-Based Surfaces from Foreign Apps">
+Foreign-language apps (Swift, Kotlin, Dart/Flutter, C++, TypeScript) embed surfaces built on `nativeview-primitives` with their standard host pack registered — so `PresentationPolicy::ADAPTIVE` lowers native leaves automatically — or export typed `#[nv_hybrid_view]` wrappers via `cargo nv codegen export`. See [Using `nativeview-primitives` from Other Languages](#using-nativeview-primitives-from-other-languages) below and [Language SDKs](/sdks).
+</Callout>
+
+</LangOnly>
+
 ## The 3-Layer Design System
 
 NativeView separates OS bindings, interaction behavior, and visual styling into three composable layers:
@@ -48,6 +56,8 @@ A control only shows its OS-native leaf when the host it runs in can render that
 
 The decision follows changes after mount. When the host's report arrives after the first frame (an `nv://pair` session whose host connects later, or a host that reports late), or when a `PresentationPolicyProvider` policy or a control's `presentation` prop is reactive and changes, mounted controls switch between their native leaf and their own drawing. Values you pass in (`value`, `checked`) carry over to the new rendering, and keyboard focus moves to the control that replaced the focused one. When the host report is already there at mount, the first frame shows the final rendering, with no intermediate frame.
 
+<LangOnly lang="rust">
+
 Because such a control can mount its root more than once, the switching controls (`Select`, `SegmentedControl`, `Switch`, `Checkbox`, `Slider`, `Stepper`, `Button`, `DatePicker`, `TimePicker`) take `with:` as a closure that builds the modifiers, and `PressAction` / `ToggleAction` take a closure that builds their node modifier:
 
 ```rust title="Modifiers and actions on a control that switches presentation"
@@ -64,7 +74,11 @@ view! {
 }
 ```
 
+</LangOnly>
+
 A custom control with its own native leaf resolves its mode the same way with `use_leaf_presentation_mode::<Table>(policy)`, where `Table` is the leaf's node table. An anchored panel of your own resolves its `Overlay` presentation with `use_overlay_presentation(policy)`, and draws its chrome when that returns `OverlayPresentation::Inline`. Any other control passes the host keys of its native leaf and native popup to `PresentationCaps::declared_by_host(leaf, popup)` and resolves with `use_presentation_mode(policy, caps)`. To switch a leaf control as the mode changes, pass both renderings to `leaf_presentation::<Table, _, _>(policy, native, drawn)`, where `policy` is `presentation.into_copy()` and each closure builds its rendering from `Copy` props (`into_copy()`).
+
+<LangOnly lang="rust">
 
 ```rust title="Authoring a custom PresentationPolicy and reading the resolved mode"
 use nativeview_primitives::{
@@ -98,6 +112,8 @@ pub fn resolved_mode_label() -> &'static str {
 }
 ```
 
+</LangOnly>
+
 When using `UiProvider`, pass `presentation: PresentationPolicy::ADAPTIVE` (or a custom rule set) once at the root and override individual controls with their `presentation:` prop when needed.
 
 ## Primitive Catalog (25 Primitives)
@@ -130,7 +146,9 @@ When using `UiProvider`, pass `presentation: PresentationPolicy::ADAPTIVE` (or a
 | **Compound Form Primitives** | `Combobox` (`combobox`) | Filterable autocomplete (`Root`, `Input`, `Trigger`, `Content`, `Item`, `Empty`) with `aria-activedescendant` |
 | **Compound Form Primitives** | `Dropzone` (`dropzone`) | Native `nv.drag_drop` drop target (`Root`, `DropzoneConfig`, `validate_dropzone_files`) with MIME/extension, size, and count validation |
 
-Tooltips and hover cards share one hover-intent implementation, `hover_intent::use_hover_intent`, which you can use for your own hover-triggered overlays:
+Tooltips and hover cards share one hover-intent implementation, `hover_intent::use_hover_intent`, which you can use for your own hover-triggered overlays.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_primitives::use_hover_intent;
@@ -143,6 +161,8 @@ let intent = use_hover_intent(
 let trigger = intent.bind_trigger(Node::new()).child(label);
 let card = intent.bind_content(Node::new()).child(body);
 ```
+
+</LangOnly>
 
 When the pointer leaves the trigger toward the content, a triangle from the exit point to the content's edges keeps the content open; moving away from it closes the content at once, and pausing longer than the close grace closes it too. Touch contacts never open or close the content by hover; keyboard focus opens it immediately.
 
