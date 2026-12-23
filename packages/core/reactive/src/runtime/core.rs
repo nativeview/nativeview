@@ -57,11 +57,16 @@ pub(crate) struct CallbackSlot {
     pub(crate) func: Option<Rc<dyn Any>>,
 }
 
+pub(crate) trait ErasedDerivedProp: Any {
+    fn value_type_id(&self) -> TypeId;
+    fn eval_erased(&self, f: &mut dyn FnMut(*const ()));
+}
+
 pub(crate) struct DerivedPropSlot {
     pub(crate) generation: u32,
     pub(crate) live: bool,
     pub(crate) owner_scope: ScopeId,
-    pub(crate) func: Option<Rc<dyn Any>>,
+    pub(crate) func: Option<Rc<dyn ErasedDerivedProp>>,
 }
 
 pub(crate) struct ObserverFrame {
@@ -559,7 +564,7 @@ impl RuntimeCore {
         slot.live = false;
         slot.generation = next_gen(slot.generation);
         self.free_derived_props.push_back(id.index);
-        slot.func.take()
+        slot.func.take().map(|rc| rc as Rc<dyn Any>)
     }
 
     pub(crate) fn dispose_field_entry(&mut self, id: FieldId) -> Option<Rc<dyn Any>> {
@@ -570,7 +575,7 @@ impl RuntimeCore {
         slot.live = false;
         slot.generation = next_gen(slot.generation);
         self.free_fields.push_back(id.index);
-        slot.reader.take()
+        slot.reader.take().map(|rc| rc as Rc<dyn Any>)
     }
 
     #[inline]

@@ -454,6 +454,61 @@ pub fn create_child_scope(parent: ScopeId) -> Option<ScopeId> {
     with_runtime(|rt| rt.core.borrow_mut().scopes.create_child(parent))
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn push_cleanup_boxed(scope: Option<ScopeId>, f: Box<dyn FnOnce()>) {
+    let rejected = with_runtime(|rt| {
+        let sid = scope.unwrap_or_else(|| rt.current_scope.get());
+        let mut core = rt.core.borrow_mut();
+        if core.scopes.is_alive(sid) {
+            core.scopes.records[sid.index as usize].cleanups.push(f);
+            None
+        } else {
+            Some(f)
+        }
+    });
+    drop(rejected);
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn push_node_cleanup_boxed(scope: Option<ScopeId>, node_scope: ScopeId, f: NodeCleanupFn) {
+    let rejected = with_runtime(|rt| {
+        let sid = scope.unwrap_or_else(|| rt.current_scope.get());
+        let mut core = rt.core.borrow_mut();
+        if core.scopes.is_alive(sid) {
+            core.scopes.records[sid.index as usize]
+                .node_cleanups
+                .push(NodeCleanupEntry { node_scope, func: f });
+            None
+        } else {
+            Some(f)
+        }
+    });
+    drop(rejected);
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn find_context_any_current(tid: TypeId) -> Option<Rc<dyn Any>> {
+    crate::runtime::try_with_runtime(|rt| {
+        let mut scope = rt.current_scope.get();
+        let core = rt.core.borrow();
+        if !scope.belongs_to(core.scopes.runtime_id) {
+            return None;
+        }
+        loop {
+            let node = core.scopes.records.get(scope.index as usize)?;
+            if node.generation != scope.generation || node.state == ScopeState::Dead {
+                return None;
+            }
+            if let Some((_, rc)) = node.contexts.iter().find(|(t, _)| *t == tid) {
+                return Some(Rc::clone(rc));
+            }
+            scope = node.parent?;
+        }
+    })
+    .ok()
+    .flatten()
+}
+
 /// Provides a typed context value on the current scope (shadowing any ancestor context of type `T`).
 #[inline]
 pub fn provide_context<T: 'static>(value: T) {
@@ -474,110 +529,57 @@ pub fn provide_context_in_scope<T: 'static>(scope: ScopeId, value: T) {
 /// Looks up a `Clone` context of type `T` walking up from the current scope.
 ///
 /// Returns `None` if no context of type `T` is provided or if no reactive runtime is active.
-#[inline]
+#[inline(always)]
 pub fn try_use_context<T: Clone + 'static>() -> Option<T> {
-    let rc = crate::runtime::try_with_runtime(|rt| {
-        let sid = rt.current_scope.get();
-        rt.core.borrow().scopes.find_context::<T>(sid)
-    })
-    .ok()
-    .flatten()?;
-    Some((*rc).clone())
+    let rc = find_context_any_current(TypeId::of::<T>())?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "find_context_any_current matched TypeId::of::<T>() against ScopeRecord::contexts"
+    )]
+    rc.downcast_ref::<T>().cloned()
 }
 
 /// Borrows a context of type `T` from the nearest ancestor scope without requiring `T: Clone`.
 ///
 /// Returns `None` if no context of type `T` is provided or if no reactive runtime is active.
-#[inline]
+#[inline(always)]
 pub fn with_context<T: 'static, R>(f: impl FnOnce(&T) -> R) -> Option<R> {
-    let rc = crate::runtime::try_with_runtime(|rt| {
-        let sid = rt.current_scope.get();
-        rt.core.borrow().scopes.find_context::<T>(sid)
-    })
-    .ok()
-    .flatten()?;
-    Some(f(&rc))
+    let rc = find_context_any_current(TypeId::of::<T>())?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "find_context_any_current matched TypeId::of::<T>() against ScopeRecord::contexts"
+    )]
+    let val = rc.downcast_ref::<T>()?;
+    Some(f(val))
 }
 
 /// Registers a cleanup closure to run LIFO when the current scope is disposed.
-#[inline]
+#[inline(always)]
 pub fn on_cleanup(f: impl FnOnce() + 'static) {
-    let rejected = with_runtime(|rt| {
-        let sid = rt.current_scope.get();
-        let mut core = rt.core.borrow_mut();
-        if core.scopes.is_alive(sid) {
-            core.scopes.records[sid.index as usize]
-                .cleanups
-                .push(Box::new(f));
-            None
-        } else {
-            Some(f)
-        }
-    });
-    drop(rejected);
+    push_cleanup_boxed(None, Box::new(f));
 }
 
 /// Registers a cleanup closure to run LIFO when an explicit `scope` is disposed.
-#[inline]
+#[inline(always)]
 pub fn on_cleanup_in_scope(scope: ScopeId, f: impl FnOnce() + 'static) {
-    let rejected = with_runtime(|rt| {
-        let mut core = rt.core.borrow_mut();
-        if core.scopes.is_alive(scope) {
-            core.scopes.records[scope.index as usize]
-                .cleanups
-                .push(Box::new(f));
-            None
-        } else {
-            Some(f)
-        }
-    });
-    drop(rejected);
+    push_cleanup_boxed(Some(scope), Box::new(f));
 }
 
 /// Registers a type-erased node cleanup callback on the current scope, receiving `&mut dyn Any`
 /// (e.g. `&mut Transaction` passed by `core/view`) and `node_scope_disposing: bool`.
-#[inline]
+#[inline(always)]
 pub fn on_node_cleanup(node_scope: ScopeId, f: impl FnOnce(&mut dyn Any, bool) + 'static) {
-    let rejected = with_runtime(|rt| {
-        let sid = rt.current_scope.get();
-        let mut core = rt.core.borrow_mut();
-        if core.scopes.is_alive(sid) {
-            core.scopes.records[sid.index as usize]
-                .node_cleanups
-                .push(NodeCleanupEntry {
-                    node_scope,
-                    func: Box::new(f),
-                });
-            None
-        } else {
-            Some(f)
-        }
-    });
-    drop(rejected);
+    push_node_cleanup_boxed(None, node_scope, Box::new(f));
 }
 
 /// Registers a type-erased node cleanup callback on an explicit `scope`.
-#[inline]
+#[inline(always)]
 pub fn on_node_cleanup_in_scope(
     scope: ScopeId,
     node_scope: ScopeId,
     f: impl FnOnce(&mut dyn Any, bool) + 'static,
 ) {
-    let rejected = with_runtime(|rt| {
-        let mut core = rt.core.borrow_mut();
-        if core.scopes.is_alive(scope) {
-            core.scopes.records[scope.index as usize]
-                .node_cleanups
-                .push(NodeCleanupEntry {
-                    node_scope,
-                    func: Box::new(f),
-                });
-            None
-        } else {
-            Some(f)
-        }
-    });
-    drop(rejected);
+    push_node_cleanup_boxed(Some(scope), node_scope, Box::new(f));
 }
 
 /// Disposes `scope` and all its descendants using 3-phase stack-local panic-isolated teardown.

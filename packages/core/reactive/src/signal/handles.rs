@@ -145,7 +145,10 @@ impl Trigger {
     #[track_caller]
     #[inline]
     pub fn track(self) {
-        let caller = Location::caller();
+        self.track_at(Location::caller());
+    }
+
+    pub(crate) fn track_at(self, caller: &'static Location<'static>) {
         let _ = try_with_runtime(|rt| {
             if self.runtime_id != rt.id {
                 debug_assert_eq!(
@@ -310,6 +313,49 @@ impl<In: 'static, Out: 'static, F: Fn(In) -> Out + 'static> From<F> for Callback
     }
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn register_callback_slot(scope: ScopeId, erased: Rc<dyn Any>) -> (CallbackId, RuntimeId) {
+    with_pinned_runtime(|rt| {
+        let mut core = rt.core.borrow_mut();
+        assert!(
+            core.scopes.is_alive(scope),
+            "cannot create Callback on disposed scope"
+        );
+        let id = if let Some(idx) = core.free_callbacks.pop_front() {
+            let s = &mut core.callbacks[idx as usize];
+            let generation = s.generation;
+            s.live = true;
+            s.owner_scope = scope;
+            s.func = Some(erased);
+            CallbackId::new(idx, generation)
+        } else {
+            let idx = u32::try_from(core.callbacks.len()).expect("Callback limit exceeded");
+            core.callbacks.push(CallbackSlot {
+                generation: 1,
+                live: true,
+                owner_scope: scope,
+                func: Some(erased),
+            });
+            CallbackId::new(idx, 1)
+        };
+        core.scopes.records[scope.index as usize]
+            .owned_callbacks
+            .push(id);
+        (id, rt.id)
+    })
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn callback_is_alive(runtime_id: RuntimeId, index: u32, generation: u32) -> bool {
+    try_with_owned_runtime(runtime_id, |rt| {
+        let core = rt.core.borrow();
+        core.callbacks.get(index as usize).is_some_and(|s| {
+            s.live && s.generation == generation && core.scopes.is_alive(s.owner_scope)
+        })
+    })
+    .unwrap_or(false)
+}
+
 impl<In: 'static, Out: 'static> Callback<In, Out> {
     /// Creates a scope-owned [`Callback`] anchored to the current reactive scope.
     pub fn new(f: impl Fn(In) -> Out + 'static) -> Self {
@@ -319,55 +365,21 @@ impl<In: 'static, Out: 'static> Callback<In, Out> {
 
     /// Creates a scope-owned [`Callback`] anchored to `scope`.
     pub fn new_in_scope(scope: ScopeId, f: impl Fn(In) -> Out + 'static) -> Self {
-        with_pinned_runtime(|rt| {
-            let mut core = rt.core.borrow_mut();
-            assert!(
-                core.scopes.is_alive(scope),
-                "cannot create Callback on disposed scope"
-            );
-            let typed: Rc<dyn Fn(In) -> Out> = Rc::new(f);
-            let erased: Rc<dyn Any> = Rc::new(typed);
-            let id = if let Some(idx) = core.free_callbacks.pop_front() {
-                let s = &mut core.callbacks[idx as usize];
-                let generation = s.generation;
-                s.live = true;
-                s.owner_scope = scope;
-                s.func = Some(erased);
-                CallbackId::new(idx, generation)
-            } else {
-                let idx = u32::try_from(core.callbacks.len()).expect("Callback limit exceeded");
-                core.callbacks.push(CallbackSlot {
-                    generation: 1,
-                    live: true,
-                    owner_scope: scope,
-                    func: Some(erased),
-                });
-                CallbackId::new(idx, 1)
-            };
-            core.scopes.records[scope.index as usize]
-                .owned_callbacks
-                .push(id);
-            Self {
-                index: id.index,
-                generation: id.generation,
-                runtime_id: rt.id,
-                _marker: PhantomData,
-            }
-        })
+        let typed: Rc<dyn Fn(In) -> Out> = Rc::new(f);
+        let erased: Rc<dyn Any> = Rc::new(typed);
+        let (id, runtime_id) = register_callback_slot(scope, erased);
+        Self {
+            index: id.index,
+            generation: id.generation,
+            runtime_id,
+            _marker: PhantomData,
+        }
     }
 
     /// Returns `true` if this callback and its owning scope are still alive on its owning runtime.
-    #[inline]
+    #[inline(always)]
     pub fn is_alive(self) -> bool {
-        try_with_owned_runtime(self.runtime_id, |rt| {
-            let core = rt.core.borrow();
-            core.callbacks.get(self.index as usize).is_some_and(|s| {
-                s.live
-                    && s.generation == self.generation
-                    && core.scopes.is_alive(s.owner_scope)
-            })
-        })
-        .unwrap_or(false)
+        callback_is_alive(self.runtime_id, self.index, self.generation)
     }
 
     /// Invokes this callback inside its owning scope, returning `None` if disposed or foreign.

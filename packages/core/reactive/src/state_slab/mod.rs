@@ -90,6 +90,8 @@ impl SlotHeader {
 }
 
 pub(crate) type MaterializeFn = unsafe fn(&StateSlab, u32, *mut ());
+pub(crate) type WithFlatSlotFn =
+    fn(&std::cell::RefCell<StateSlab>, SlotId, &mut dyn FnMut(*const ())) -> Result<(), ReactiveError>;
 pub(crate) type WriteFromPtrFn = unsafe fn(&mut StateSlab, u32, *const ()) -> bool;
 pub(crate) type ValidateFn = fn(SlabData<'_>) -> bool;
 
@@ -110,6 +112,7 @@ pub(crate) struct SlotMeta {
     pub(crate) byte_span: Span<u8>,
     pub(crate) rust_type_id: TypeId,
     pub(crate) materialize: Option<MaterializeFn>,
+    pub(crate) with_erased: Option<WithFlatSlotFn>,
     pub(crate) write_from_ptr: Option<WriteFromPtrFn>,
     pub(crate) validate: ValidateFn,
     pub(crate) hydrated_from_default: bool,
@@ -228,6 +231,7 @@ impl StateSlab {
         flags: u32,
         default_val: &T,
         materialize: Option<MaterializeFn>,
+        with_erased: Option<WithFlatSlotFn>,
         scoped_snap_idx: Option<usize>,
     ) -> SlotId {
         self.scratch_words.clear();
@@ -259,6 +263,7 @@ impl StateSlab {
             m.byte_span = byte_span;
             m.rust_type_id = TypeId::of::<T>();
             m.materialize = materialize;
+            m.with_erased = with_erased;
             m.write_from_ptr = Some(write_ref::<T>);
             m.validate = T::validate_slab_bytes;
             m.hydrated_from_default = missed_default;
@@ -273,6 +278,7 @@ impl StateSlab {
                 byte_span,
                 rust_type_id: TypeId::of::<T>(),
                 materialize,
+                with_erased,
                 write_from_ptr: Some(write_ref::<T>),
                 validate: T::validate_slab_bytes,
                 hydrated_from_default: missed_default,
@@ -405,9 +411,27 @@ impl StateSlab {
         }
     }
 
+    /// Non-generic type-checked lookup of the slot's erased materializing reader.
+    pub(crate) fn get_with_erased(
+        &self,
+        id: SlotId,
+        expected_type: TypeId,
+    ) -> Result<WithFlatSlotFn, ReactiveError> {
+        if !self.is_alive(id) {
+            return Err(ReactiveError::Disposed);
+        }
+        let m = &self.meta[id.index as usize];
+        if m.rust_type_id != expected_type {
+            return Err(ReactiveError::TypeMismatch);
+        }
+        m.with_erased.ok_or(ReactiveError::TypeMismatch)
+    }
+
     #[inline]
     pub(crate) fn has_materialize(&self, id: SlotId) -> bool {
-        self.is_alive(id) && self.meta[id.index as usize].materialize.is_some()
+        self.is_alive(id)
+            && self.meta[id.index as usize].materialize.is_some()
+            && self.meta[id.index as usize].with_erased.is_some()
     }
 
     /// Ensures a live flat slot created via `Signal::new_flat` has its `FlatStateOwned`
@@ -417,11 +441,17 @@ impl StateSlab {
         &mut self,
         id: SlotId,
         mat: MaterializeFn,
+        with_erased: WithFlatSlotFn,
     ) {
         if self.is_alive(id) {
             let m = &mut self.meta[id.index as usize];
-            if m.rust_type_id == TypeId::of::<T>() && m.materialize.is_none() {
-                m.materialize = Some(mat);
+            if m.rust_type_id == TypeId::of::<T>() {
+                if m.materialize.is_none() {
+                    m.materialize = Some(mat);
+                }
+                if m.with_erased.is_none() {
+                    m.with_erased = Some(with_erased);
+                }
             }
         }
     }
@@ -473,6 +503,7 @@ impl StateSlab {
         self.headers[i] = SlotHeader::EMPTY;
         self.meta[i].generation = next_gen(self.meta[i].generation);
         self.meta[i].materialize = None;
+        self.meta[i].with_erased = None;
         self.meta[i].write_from_ptr = None;
         self.meta[i].validate = reject_slot_data;
         self.meta[i].hydrated_from_default = false;

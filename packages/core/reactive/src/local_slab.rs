@@ -196,13 +196,39 @@ impl<T> Drop for WriteBorrowGuard<T> {
     }
 }
 
-/// Type-erased deferred drop token coercing an already-allocated `Rc<Chunk<T>>` with **0 heap
-/// allocations**, allowing `dispose_scope` Phase 3 to drop `T` strictly outside all runtime borrows.
-pub(crate) trait DeferredChunkDrop {
+/// Type-erased chunk handle coercing an already-allocated `Rc<Chunk<T>>` with **0 heap
+/// allocations**, allowing `dispose_scope` Phase 3 to drop `T` strictly outside all runtime
+/// borrows and enabling non-generic erased reads across `LocalSignal`/`StoredValue`/`ReadSignal`/
+/// `CopyProp`.
+pub(crate) trait ErasedChunk {
     fn finish_drop(&self, offset: usize);
+    fn try_with_erased(
+        &self,
+        offset: usize,
+        f: &mut dyn FnMut(*const ()),
+    ) -> Result<(), ReactiveError>;
 }
 
-impl<T: 'static> DeferredChunkDrop for Chunk<T> {
+/// Stack-local shared borrow guard for [`ErasedChunk::try_with_erased`]; the caller owns an
+/// `Rc<dyn ErasedChunk>` on the stack for the duration of the call, guaranteeing chunk liveness
+/// even across re-entrant scope disposal or runtime drop with 0 extra refcount ops.
+struct StackReadGuard<'a, T> {
+    chunk: &'a Chunk<T>,
+    offset: usize,
+}
+
+impl<T> Drop for StackReadGuard<'_, T> {
+    fn drop(&mut self) {
+        let slot = &self.chunk.slots[self.offset];
+        let next = slot.borrow_count.get() - 1;
+        slot.borrow_count.set(next);
+        if next == 0 && slot.pending_drop.replace(false) {
+            self.chunk.drop_slot_payload(self.offset);
+        }
+    }
+}
+
+impl<T: 'static> ErasedChunk for Chunk<T> {
     fn finish_drop(&self, offset: usize) {
         let slot = &self.slots[offset];
         let next = slot.borrow_count.get() - 1;
@@ -211,11 +237,35 @@ impl<T: 'static> DeferredChunkDrop for Chunk<T> {
             self.drop_slot_payload(offset);
         }
     }
+
+    fn try_with_erased(
+        &self,
+        offset: usize,
+        f: &mut dyn FnMut(*const ()),
+    ) -> Result<(), ReactiveError> {
+        let slot = &self.slots[offset];
+        if !slot.occupied.get() || slot.pending_drop.get() {
+            return Err(ReactiveError::Disposed);
+        }
+        let count = slot.borrow_count.get();
+        if count < 0 || count == i32::MAX {
+            return Err(ReactiveError::BorrowConflict);
+        }
+        slot.borrow_count.set(count + 1);
+        let _guard = StackReadGuard {
+            chunk: self,
+            offset,
+        };
+        // SAFETY: `StackReadGuard` holds `borrow_count > 0` on an occupied slot until exit.
+        let val_ref = unsafe { (*slot.value.get()).assume_init_ref() };
+        f(core::ptr::from_ref(val_ref).cast::<()>());
+        Ok(())
+    }
 }
 
 /// Handle representing a slot payload whose `Drop` must execute outside all runtime borrows.
 pub(crate) struct DeferredSlotDrop {
-    chunk: Rc<dyn DeferredChunkDrop>,
+    chunk: Rc<dyn ErasedChunk>,
     offset: usize,
 }
 
@@ -297,7 +347,7 @@ impl<T: 'static> Slab<T> {
         }
         slot.borrow_count.set(1);
         let cloned: Rc<Chunk<T>> = Rc::clone(chunk);
-        let erased: Rc<dyn DeferredChunkDrop> = cloned;
+        let erased: Rc<dyn ErasedChunk> = cloned;
         Some(DeferredSlotDrop {
             chunk: erased,
             offset,
@@ -308,6 +358,7 @@ impl<T: 'static> Slab<T> {
 trait AnySlab {
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
+    fn get_erased_chunk(&self, global_idx: u32) -> Option<(Rc<dyn ErasedChunk>, usize)>;
     fn mark_remove_erased(&mut self, global_idx: u32) -> Option<DeferredSlotDrop>;
 }
 
@@ -318,6 +369,11 @@ impl<T: 'static> AnySlab for Slab<T> {
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+
+    fn get_erased_chunk(&self, global_idx: u32) -> Option<(Rc<dyn ErasedChunk>, usize)> {
+        let (chunk, off) = self.get_chunk(global_idx)?;
+        Some((chunk as Rc<dyn ErasedChunk>, off))
     }
 
     fn mark_remove_erased(&mut self, global_idx: u32) -> Option<DeferredSlotDrop> {
@@ -351,15 +407,18 @@ impl LocalArenas {
         typed.insert(value)
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "LocalArenas is keyed by TypeId::of::<T>() and stores heterogeneous typed Slab<T> instances behind AnySlab"
-    )]
     #[inline]
-    pub(crate) fn get_chunk<T: 'static>(&self, global_idx: u32) -> Option<(Rc<Chunk<T>>, usize)> {
-        let slab = self.slabs.get(&TypeId::of::<T>())?;
-        let typed = slab.as_any().downcast_ref::<Slab<T>>()?;
-        typed.get_chunk(global_idx)
+    pub(crate) fn get_any(&self, tid: TypeId) -> Option<&dyn Any> {
+        self.slabs.get(&tid).map(|slab| slab.as_any())
+    }
+
+    #[inline]
+    pub(crate) fn get_erased_chunk(
+        &self,
+        tid: TypeId,
+        global_idx: u32,
+    ) -> Option<(Rc<dyn ErasedChunk>, usize)> {
+        self.slabs.get(&tid)?.get_erased_chunk(global_idx)
     }
 
     #[inline]

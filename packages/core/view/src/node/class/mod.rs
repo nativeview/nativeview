@@ -29,9 +29,13 @@ impl ElementCore {
     /// Attaches or merges a static or reactive [`StyleSpec`] onto this node's `.class(...)` slot.
     ///
     /// Multiple `.class(...)` calls compose left-to-right via O(1) bitmask merge (last-writer-wins).
-    #[inline]
+    #[inline(always)]
     pub(crate) fn set_class<M>(&mut self, spec: impl IntoStyleSpecProp<M>) {
-        let next = spec.into_style_spec_prop();
+        self.set_class_prop(spec.into_style_spec_prop());
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn set_class_prop(&mut self, next: Prop<StyleSpec>) {
         let prev = self.class.take().map(|erased| {
             // SAFETY: `ElementCore::class` is only ever populated here with `Prop<StyleSpec>`.
             unsafe { erased.into_inner::<Prop<StyleSpec>>() }
@@ -383,7 +387,7 @@ macro_rules! impl_class_builders {
             /// `&'static ConstPackedStyle`, `StyleList`, tuples up to 6 items, `Option`, reactive
             /// handles, and `Fn() -> S` closures. Static non-themed and pure semantic `ConstPacked`
             /// specs apply once at mount with zero effects and zero heap allocations.
-            #[inline]
+            #[inline(always)]
             pub fn class<M>(mut self, spec: impl IntoStyleSpecProp<M>) -> Self {
                 self.core.set_class(spec);
                 self

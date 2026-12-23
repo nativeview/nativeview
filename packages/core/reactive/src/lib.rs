@@ -124,7 +124,8 @@ pub use shared::{
     SharedReadGuard, SharedSignal, SharedSignalHandle,
 };
 pub use signal::{
-    Callback, CopyProp, LocalSignal, ReadSignal, Signal, StoredValue, Trigger, WriteSignal,
+    Callback, CopyProp, ErasedReadHandle, LocalSignal, ReadSignal, Signal, StoredValue, Trigger,
+    WriteSignal,
 };
 pub use slot_triggers::{notify_triggers, SlotTriggerTable};
 pub use state_slab::{

@@ -8,6 +8,7 @@ mod opt_text;
 mod style_spec;
 mod text;
 
+use std::any::TypeId;
 use std::borrow::Cow;
 
 use nativeview_reactive::{CopyProp, FlatStr, Memo, ReadSignal, Signal};
@@ -46,7 +47,7 @@ impl<T: 'static> Prop<T> {
 
     /// Reads the current value by reference (subscribing the active reactive observer if reactive).
     #[track_caller]
-    #[inline]
+    #[inline(always)]
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         if let Self::Static(v) = self {
             return f(v);
@@ -67,15 +68,19 @@ impl<T: 'static> Prop<T> {
     #[track_caller]
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn with_reactive_dyn(&self, f: &mut dyn FnMut(&T)) {
-        match self {
-            Self::Static(v) => f(v),
-            Self::Signal(sig) => sig.with(|v| f(v)),
-            Self::Memo(memo) => memo.with(|v| f(v)),
+        let handle = match self {
+            Self::Static(v) => return f(v),
+            Self::Signal(sig) => sig.erased(),
+            Self::Memo(memo) => memo.erased(),
             Self::Derived(func) => {
                 let val = func();
-                f(&val);
+                return f(&val);
             }
-        }
+        };
+        handle.with_erased_ptr(TypeId::of::<T>(), &mut |ptr| {
+            // SAFETY: `with_erased_ptr` verified `TypeId::of::<T>()`.
+            f(unsafe { &*ptr.cast::<T>() });
+        });
     }
 
     /// Reads a cloned copy of the current value (subscribing the active observer if reactive).
@@ -156,7 +161,7 @@ impl<T: 'static> OptProp<T> {
     /// Reads the current `Option<&T>` (subscribing the active observer if reactive) with zero
     /// `T: Clone` requirement and zero allocation on `SignalSome`/`MemoSome`.
     #[track_caller]
-    #[inline]
+    #[inline(always)]
     pub fn with<R>(&self, f: impl FnOnce(Option<&T>) -> R) -> R {
         if let Self::Static(opt) = self {
             return f(opt.as_ref());
@@ -177,17 +182,31 @@ impl<T: 'static> OptProp<T> {
     #[track_caller]
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn with_reactive_dyn(&self, f: &mut dyn FnMut(Option<&T>)) {
-        match self {
-            Self::Static(opt) => f(opt.as_ref()),
-            Self::Signal(sig) => sig.with(|opt| f(opt.as_ref())),
-            Self::SignalSome(sig) => sig.with(|v| f(Some(v))),
-            Self::Memo(memo) => memo.with(|opt| f(opt.as_ref())),
-            Self::MemoSome(memo) => memo.with(|v| f(Some(v))),
+        let (handle, is_opt) = match self {
+            Self::Static(opt) => return f(opt.as_ref()),
+            Self::Signal(sig) => (sig.erased(), true),
+            Self::Memo(memo) => (memo.erased(), true),
+            Self::SignalSome(sig) => (sig.erased(), false),
+            Self::MemoSome(memo) => (memo.erased(), false),
             Self::Derived(func) => {
                 let opt = func();
-                f(opt.as_ref());
+                return f(opt.as_ref());
             }
-        }
+        };
+        let tid = if is_opt {
+            TypeId::of::<Option<T>>()
+        } else {
+            TypeId::of::<T>()
+        };
+        handle.with_erased_ptr(tid, &mut |ptr| {
+            if is_opt {
+                // SAFETY: `with_erased_ptr` verified `TypeId::of::<Option<T>>()`.
+                f(unsafe { &*ptr.cast::<Option<T>>() }.as_ref());
+            } else {
+                // SAFETY: `with_erased_ptr` verified `TypeId::of::<T>()`.
+                f(Some(unsafe { &*ptr.cast::<T>() }));
+            }
+        });
     }
 
     /// Reads a cloned `Option<T>`.

@@ -3,23 +3,27 @@
 
 use core::fmt;
 use core::marker::PhantomData;
-use std::any::Any;
+use core::panic::Location;
+use std::any::TypeId;
 use std::rc::Rc;
 
 use crate::ids::{
-    pack_tagged, unpack_tagged, DerivedPropId, FieldId, MemoId, ReactiveError, RuntimeId,
+    unpack_tagged, DerivedPropId, MemoId, ReactiveError, RuntimeId, SlotId,
 };
-use crate::memo::Memo;
-use crate::runtime::{try_with_owned_runtime, with_pinned_runtime, DerivedPropSlot};
+use crate::memo::{read_memo_erased, Memo};
+use crate::runtime::{
+    try_with_owned_runtime, with_pinned_runtime, DerivedPropSlot, ErasedDerivedProp,
+};
 use crate::state_slab::FlatStateOwned;
-use crate::store::FieldSignal;
+use crate::store::read_field_erased;
 
-use super::local::{LocalSignal, StoredValue};
+use super::local::{read_local_erased, LocalSignal};
+use super::stored::{read_stored_erased, StoredValue};
 use super::views::{
     fmt_display_with, ReadSignal, TaggedSlotIndex, READ_KIND_FIELD, READ_KIND_FLAT,
     READ_KIND_LOCAL, READ_KIND_MEMO,
 };
-use super::Signal;
+use super::{read_flat_erased, Signal};
 
 const COPY_PROP_STORED: u8 = 0;
 const COPY_PROP_LOCAL: u8 = 1;
@@ -44,6 +48,99 @@ const fn unpack_copy_prop(raw: TaggedSlotIndex) -> (u8, u32) {
         (raw.0 >> COPY_PROP_TAG_SHIFT) as u8,
         raw.0 & COPY_PROP_INDEX_MASK,
     )
+}
+
+struct TypedDerivedProp<T: 'static, F: Fn() -> T + 'static> {
+    func: F,
+    _marker: PhantomData<fn() -> T>,
+}
+
+impl<T: 'static, F: Fn() -> T + 'static> ErasedDerivedProp for TypedDerivedProp<T, F> {
+    fn value_type_id(&self) -> TypeId {
+        TypeId::of::<T>()
+    }
+
+    fn eval_erased(&self, f: &mut dyn FnMut(*const ())) {
+        let val = (self.func)();
+        f(core::ptr::from_ref(&val).cast::<()>());
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn register_derived_prop(erased: Rc<dyn ErasedDerivedProp>) -> (DerivedPropId, RuntimeId) {
+    with_pinned_runtime(|rt| {
+        let scope = rt.current_scope.get();
+        let mut core = rt.core.borrow_mut();
+        assert!(
+            core.scopes.is_alive(scope),
+            "cannot create CopyProp on disposed scope"
+        );
+        let id = if let Some(idx) = core.free_derived_props.pop_front() {
+            let s = &mut core.derived_props[idx as usize];
+            let generation = s.generation;
+            s.live = true;
+            s.owner_scope = scope;
+            s.func = Some(erased);
+            DerivedPropId::new(idx, generation)
+        } else {
+            let idx = u32::try_from(core.derived_props.len()).expect("CopyProp limit exceeded");
+            core.derived_props.push(DerivedPropSlot {
+                generation: 1,
+                live: true,
+                owner_scope: scope,
+                func: Some(erased),
+            });
+            DerivedPropId::new(idx, 1)
+        };
+        core.scopes.records[scope.index as usize]
+            .owned_derived_props
+            .push(id);
+        (id, rt.id)
+    })
+}
+
+/// Non-generic core implementation of `CopyProp<T>::try_with` across all 6 variants (0 allocs).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn read_copy_prop_erased(
+    runtime_id: RuntimeId,
+    tagged_index: TaggedSlotIndex,
+    generation: u32,
+    expected_type: TypeId,
+    caller: &'static Location<'static>,
+    f: &mut dyn FnMut(*const ()),
+) -> Result<(), ReactiveError> {
+    let (kind, idx) = unpack_copy_prop(tagged_index);
+    match kind {
+        COPY_PROP_STORED => read_stored_erased(runtime_id, idx, generation, expected_type, f),
+        COPY_PROP_FLAT => {
+            read_flat_erased(runtime_id, SlotId::new(idx, generation), expected_type, caller, f)
+        }
+        COPY_PROP_LOCAL => {
+            read_local_erased(runtime_id, idx, generation, expected_type, Some(caller), f)
+        }
+        COPY_PROP_MEMO => {
+            read_memo_erased(runtime_id, MemoId::new(idx, generation), expected_type, caller, f)
+        }
+        COPY_PROP_FIELD => read_field_erased(runtime_id, idx, generation, expected_type, caller, f),
+        COPY_PROP_DERIVED => {
+            let func = try_with_owned_runtime(runtime_id, |rt| {
+                let core = rt.core.borrow();
+                let slot = core
+                    .derived_props
+                    .get(idx as usize)
+                    .filter(|s| s.live && s.generation == generation)
+                    .ok_or(ReactiveError::Disposed)?;
+                let func = slot.func.as_ref().ok_or(ReactiveError::Disposed)?;
+                if func.value_type_id() != expected_type {
+                    return Err(ReactiveError::TypeMismatch);
+                }
+                Ok(Rc::clone(func))
+            })??;
+            func.eval_erased(f);
+            Ok(())
+        }
+        _ => Err(ReactiveError::Disposed),
+    }
 }
 
 /// Owner-qualified `Copy` prop handle wrapping `StoredValue<T>`, `LocalSignal<T>`, `Memo<T>`,
@@ -135,42 +232,17 @@ impl<T: 'static> CopyProp<T> {
 
     /// Wraps a scope-owned derived closure `Fn() -> T` into a [`CopyProp<T>`].
     pub fn from_derived(f: impl Fn() -> T + 'static) -> Self {
-        with_pinned_runtime(|rt| {
-            let scope = rt.current_scope.get();
-            let mut core = rt.core.borrow_mut();
-            assert!(
-                core.scopes.is_alive(scope),
-                "cannot create CopyProp on disposed scope"
-            );
-            let boxed: Rc<dyn Fn() -> T> = Rc::new(f);
-            let erased: Rc<dyn Any> = Rc::new(boxed);
-            let id = if let Some(idx) = core.free_derived_props.pop_front() {
-                let s = &mut core.derived_props[idx as usize];
-                let generation = s.generation;
-                s.live = true;
-                s.owner_scope = scope;
-                s.func = Some(erased);
-                DerivedPropId::new(idx, generation)
-            } else {
-                let idx = u32::try_from(core.derived_props.len()).expect("CopyProp limit exceeded");
-                core.derived_props.push(DerivedPropSlot {
-                    generation: 1,
-                    live: true,
-                    owner_scope: scope,
-                    func: Some(erased),
-                });
-                DerivedPropId::new(idx, 1)
-            };
-            core.scopes.records[scope.index as usize]
-                .owned_derived_props
-                .push(id);
-            Self {
-                tagged_index: pack_copy_prop(COPY_PROP_DERIVED, id.index),
-                generation: id.generation,
-                runtime_id: rt.id,
-                _marker: PhantomData,
-            }
-        })
+        let erased: Rc<dyn ErasedDerivedProp> = Rc::new(TypedDerivedProp {
+            func: f,
+            _marker: PhantomData,
+        });
+        let (id, runtime_id) = register_derived_prop(erased);
+        Self {
+            tagged_index: pack_copy_prop(COPY_PROP_DERIVED, id.index),
+            generation: id.generation,
+            runtime_id,
+            _marker: PhantomData,
+        }
     }
 
     /// Returns `true` if this copy prop reads reactive state rather than a static stored value.
@@ -181,61 +253,24 @@ impl<T: 'static> CopyProp<T> {
 
     /// Fallibly evaluates or reads the prop and passes `&T` into `f`.
     #[track_caller]
-    #[inline]
+    #[inline(always)]
     pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {
-        let (kind, idx) = unpack_copy_prop(self.tagged_index);
-        match kind {
-            COPY_PROP_STORED => StoredValue::<T> {
-                index: idx,
-                generation: self.generation,
-                runtime_id: self.runtime_id,
-                _marker: PhantomData,
-            }
-            .try_with(f),
-            COPY_PROP_FLAT => ReadSignal::<T> {
-                tagged_index: TaggedSlotIndex(pack_tagged(READ_KIND_FLAT, idx)),
-                generation: self.generation,
-                runtime_id: self.runtime_id,
-                _marker: PhantomData,
-            }
-            .try_with(f),
-            COPY_PROP_LOCAL => LocalSignal::<T> {
-                index: idx,
-                generation: self.generation,
-                runtime_id: self.runtime_id,
-                _marker: PhantomData,
-            }
-            .try_with(f),
-            COPY_PROP_MEMO => {
-                Memo::<T>::from_raw(MemoId::new(idx, self.generation), self.runtime_id).try_with(f)
-            }
-            COPY_PROP_FIELD => {
-                FieldSignal::<T>::from_raw(FieldId::new(idx, self.generation), self.runtime_id)
-                    .try_with(f)
-            }
-            COPY_PROP_DERIVED => {
-                let func: Rc<dyn Fn() -> T> = try_with_owned_runtime(self.runtime_id, |rt| {
-                    let core = rt.core.borrow();
-                    let slot = core
-                        .derived_props
-                        .get(idx as usize)
-                        .filter(|s| s.live && s.generation == self.generation)
-                        .ok_or(ReactiveError::Disposed)?;
-                    let any = slot.func.as_ref().ok_or(ReactiveError::Disposed)?;
-                    #[expect(
-                        clippy::disallowed_methods,
-                        reason = "DerivedPropSlot stores type-erased Rc<dyn Any> so dispose_scope frees derived props without knowing T"
-                    )]
-                    let typed = any
-                        .downcast_ref::<Rc<dyn Fn() -> T>>()
-                        .ok_or(ReactiveError::TypeMismatch)?;
-                    Ok(Rc::clone(typed))
-                })??;
-                let val = func();
-                Ok(f(&val))
-            }
-            _ => Err(ReactiveError::Disposed),
-        }
+        let mut f = Some(f);
+        let mut out: Option<R> = None;
+        read_copy_prop_erased(
+            self.runtime_id,
+            self.tagged_index,
+            self.generation,
+            TypeId::of::<T>(),
+            Location::caller(),
+            &mut |ptr| {
+                if let Some(func) = f.take() {
+                    // SAFETY: `read_copy_prop_erased` verified `TypeId::of::<T>()`.
+                    out = Some(func(unsafe { &*ptr.cast::<T>() }));
+                }
+            },
+        )?;
+        out.ok_or(ReactiveError::Disposed)
     }
 
     /// Reads or evaluates the prop and passes `&T` into `f`, panicking if disposed.
