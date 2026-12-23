@@ -7,6 +7,7 @@
 #include <nv/slider/state.hpp>
 
 #include <QFocusEvent>
+#include <QHideEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -180,6 +181,32 @@ class NvFluidSliderWidget final : public nv::qt_util::NvForwardingWidget<QWidget
 
   void sync_visual() { update(); }
 
+  void cancel_drag(bool emit_reset = true) {
+    const QPointer<NvFluidSliderWidget> self(this);
+    const bool was_dragging = dragging_;
+    const bool had_stretch = std::fabs(stretch_px_) > 1e-3f;
+    dragging_ = false;
+    if (entry_ != nullptr) entry_->dirty_since_commit = false;
+    if (was_dragging || active_t_ > 0.0f || target_active_t_ > 0.0f) {
+      set_target_active(0.0f);
+    }
+    if (had_stretch) {
+      stretch_px_ = 0.0f;
+      if (emit_reset) emit_stretch(0.0f);
+    }
+    if (!self.isNull() && (was_dragging || had_stretch)) update();
+  }
+
+  void detach() noexcept {
+    dragging_ = false;
+    stretch_px_ = 0.0f;
+    active_t_ = 0.0f;
+    target_active_t_ = 0.0f;
+    anim_timer_.stop();
+    if (entry_ != nullptr) entry_->dirty_since_commit = false;
+    NvForwardingWidget<QWidget, SliderWidgetEntry>::detach();
+  }
+
  protected:
   void paintEvent(QPaintEvent*) override {
     if (entry_ == nullptr || !entry_->synced || entry_->state.defer_to_children()) return;
@@ -209,8 +236,9 @@ class NvFluidSliderWidget final : public nv::qt_util::NvForwardingWidget<QWidget
     }
     if (paint_entry.tick_count >= 2u && geom->tick_radius > 0.0f) {
       p.setBrush(qt::qcolor(geom->tick_color));
-      for (uint16_t i = 0u; i < paint_entry.tick_count; ++i) {
-        const auto [tx, ty] = nv::slider::slider_tick_center(paint_entry, *geom, i);
+      const uint16_t count = std::min(paint_entry.tick_count, nv::slider::policy_max_rendered_ticks());
+      for (uint16_t i = 0u; i < count; ++i) {
+        const auto [tx, ty] = nv::slider::slider_tick_center(paint_entry, *geom, i, count);
         p.drawEllipse(QPointF(tx, ty), geom->tick_radius, geom->tick_radius);
       }
     }
@@ -230,7 +258,8 @@ class NvFluidSliderWidget final : public nv::qt_util::NvForwardingWidget<QWidget
   }
 
   void mouseMoveEvent(QMouseEvent* event) override {
-    if (!dragging_ || event == nullptr || entry_ == nullptr) {
+    if (!dragging_ || event == nullptr || entry_ == nullptr || entry_->state.effective_disabled() ||
+        entry_->state.has_degenerate_range()) {
       QWidget::mouseMoveEvent(event);
       return;
     }
@@ -284,6 +313,7 @@ class NvFluidSliderWidget final : public nv::qt_util::NvForwardingWidget<QWidget
   }
 
   void wheelEvent(QWheelEvent* event) override {
+    const QPointer<NvFluidSliderWidget> self(this);
     if (event == nullptr || entry_ == nullptr || entry_->state.effective_disabled() ||
         entry_->state.has_degenerate_range()) {
       QWidget::wheelEvent(event);
@@ -296,8 +326,14 @@ class NvFluidSliderWidget final : public nv::qt_util::NvForwardingWidget<QWidget
     const float step = (std::isfinite(eff_step) && eff_step > 0.0f) ? eff_step : ((hi - lo) * 0.01f);
     const float qv = entry_->state.quantize(entry_->state.quantized_value() + (delta > 0 ? step : -step));
     emit_change(qv);
-    emit_commit();
+    if (!self.isNull() && entry_ != nullptr) emit_commit();
     event->accept();
+  }
+
+  void hideEvent(QHideEvent* event) override {
+    const QPointer<NvFluidSliderWidget> self(this);
+    cancel_drag();
+    if (!self.isNull()) NvForwardingWidget<QWidget, SliderWidgetEntry>::hideEvent(event);
   }
 
   void focusOutEvent(QFocusEvent* event) override {
@@ -305,7 +341,7 @@ class NvFluidSliderWidget final : public nv::qt_util::NvForwardingWidget<QWidget
     NvForwardingWidget<QWidget, SliderWidgetEntry>::focusOutEvent(event);
     if (self.isNull() || entry_ == nullptr) return;
     if (dragging_) {
-      finish_drag();
+      cancel_drag();
     } else if (entry_->dirty_since_commit) {
       emit_commit();
     }
@@ -355,7 +391,10 @@ class NvFluidSliderWidget final : public nv::qt_util::NvForwardingWidget<QWidget
   }
 
   void emit_change(float qv) {
-    if (entry_ == nullptr || entry_->host == nullptr) return;
+    if (entry_ == nullptr || entry_->host == nullptr || entry_->state.effective_disabled() ||
+        entry_->state.has_degenerate_range()) {
+      return;
+    }
     entry_->last_emitted = qv;
     entry_->dirty_since_commit = true;
     const std::array<uint32_t, 6> words{nv::slider::encode_f32_bits(qv), 0u, 0u, 0u, 0u, 0u};
@@ -364,6 +403,10 @@ class NvFluidSliderWidget final : public nv::qt_util::NvForwardingWidget<QWidget
 
   void emit_commit() {
     if (entry_ == nullptr || entry_->host == nullptr || !entry_->dirty_since_commit) return;
+    if (entry_->state.effective_disabled() || entry_->state.has_degenerate_range()) {
+      entry_->dirty_since_commit = false;
+      return;
+    }
     const float qv = entry_->last_emitted;
     entry_->dirty_since_commit = false;
     const std::array<uint32_t, 6> words{nv::slider::encode_f32_bits(qv), 0u, 0u, 0u, 0u, 0u};
@@ -480,6 +523,13 @@ class QtWidgetSliderComponent final : public QtWidgetNativeViewComponent {
           if (sl.styleSheet() != css) sl.setStyleSheet(css);
         }
       } else if (entry_is_fluid(e)) {
+        const bool was_enabled = e.fluid_slider->isEnabled();
+        if (was_enabled && !enabled) {
+          const QPointer<NvFluidSliderWidget> fl = e.fluid_slider;
+          fl->cancel_drag();
+          const auto recheck = entries_.find(it.id);
+          if (recheck == entries_.end() || !recheck->second || recheck->second->fluid_slider.isNull()) continue;
+        }
         if (e.fluid_slider->isEnabled() != enabled) e.fluid_slider->setEnabled(enabled);
         if (changed) e.fluid_slider->sync_visual();
       } else if (e.widget->isEnabled() != enabled) {

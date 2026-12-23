@@ -49,6 +49,9 @@ inline constexpr int kSliderIntRange = 10000;
 [[nodiscard]] constexpr float policy_tick_diameter_px() noexcept {
   return static_cast<float>(NV_SLIDER_TICK_DIAMETER_PX);
 }
+[[nodiscard]] constexpr uint16_t policy_max_rendered_ticks() noexcept {
+  return static_cast<uint16_t>(NV_SLIDER_MAX_RENDERED_TICKS);
+}
 
 [[nodiscard]] constexpr host::Rgba policy_fill_color() noexcept {
   return host::Rgba{static_cast<uint32_t>(NV_SLIDER_FILL_RGBA)};
@@ -131,8 +134,11 @@ inline constexpr int kSliderIntRange = 10000;
   if (!std::isfinite(span64) || step64 < span64 * 1e-7) {
     return clamped == 0.0f ? 0.0f : clamped;
   }
-  const double steps = std::round((static_cast<double>(clamped) - lo64) / step64);
-  const float snapped = static_cast<float>(std::clamp(lo64 + steps * step64, lo64, hi64));
+  const double clamped64 = static_cast<double>(clamped);
+  const double steps = std::round((clamped64 - lo64) / step64);
+  const double grid = std::clamp(lo64 + steps * step64, lo64, hi64);
+  const float snapped =
+      (grid < hi64 && (hi64 - clamped64) < std::fabs(clamped64 - grid)) ? hi : static_cast<float>(grid);
   return snapped == 0.0f ? 0.0f : snapped;
 }
 
@@ -173,7 +179,8 @@ inline constexpr int kSliderIntRange = 10000;
   const float t = std::isfinite(active_t) ? std::clamp(active_t, 0.0f, 1.0f) : 0.0f;
   const float sr = std::isfinite(stretch_ratio) ? std::clamp(std::fabs(stretch_ratio), 0.0f, 1.0f) : 0.0f;
   const float base = resting_px + (expanded_px - resting_px) * t;
-  const float thickness = std::max(1.0f, base * (1.0f - 0.14f * sr));
+  const float thinning = static_cast<float>(NV_SLIDER_FLUID_THINNING_MILLE) / 1000.0f;
+  const float thickness = std::max(1.0f, base * (1.0f - thinning * sr));
   return thickness == 0.0f ? 0.0f : thickness;
 }
 

@@ -32,6 +32,7 @@ struct SliderEntry {
   bool vertical = false;
   bool rtl = false;
   std::optional<host::Rgba> tint;
+  std::optional<host::Rgba> visual_background;
   bool has_explicit_bg = false;
   bool has_explicit_opacity = false;
   bool defer_to_children = false;
@@ -64,10 +65,14 @@ struct SliderGeometry {
   host::Rgba tick_color{};
 };
 
-/// Returns the `(cx, cy)` center of tick `index` within `entry.tick_count` ticks along `g`'s track.
+/// Returns the `(cx, cy)` center of tick `index` within `rendered_count` (defaulting to
+/// `min(entry.tick_count, policy_max_rendered_ticks())`) evenly spaced ticks along `g`'s track.
 [[nodiscard]] inline std::pair<float, float> slider_tick_center(const SliderEntry& entry, const SliderGeometry& g,
-                                                                uint16_t index) noexcept {
-  const float tf = slider_tick_fraction(index, entry.tick_count);
+                                                                uint16_t index,
+                                                                uint16_t rendered_count = 0u) noexcept {
+  const uint16_t total =
+      rendered_count >= 2u ? rendered_count : std::min(entry.tick_count, policy_max_rendered_ticks());
+  const float tf = slider_tick_fraction(index, total);
   if (entry.vertical) {
     const float inset = entry.is_fluid() ? std::min(g.rail_radius, g.track_h * 0.5f) : 0.0f;
     const float usable = std::max(0.0f, g.track_h - inset * 2.0f);
@@ -100,6 +105,7 @@ struct SliderGeometry {
   g.tick_color = host::scale_rgba_alpha(policy_thumb_border_color(), alpha_scale);
 
   if (entry.is_fluid()) {
+    g.track_color = host::scale_rgba_alpha(entry.visual_background.value_or(policy_track_color()), alpha_scale);
     const float limit = policy_fluid_stretch_limit_px();
     const float stretch = std::isfinite(stretch_px) ? std::clamp(stretch_px, -limit, limit) : 0.0f;
     const float stretch_ratio = limit > 0.0f ? (stretch / limit) : 0.0f;
@@ -126,7 +132,7 @@ struct SliderGeometry {
       g.track_w = rail_thick;
       g.track_h = track_h;
 
-      g.draw_inactive = !entry.has_explicit_bg && rail_thick > 0.0f && track_h > 0.0f;
+      g.draw_inactive = rail_thick > 0.0f && track_h > 0.0f;
       g.inactive_x = track_x;
       g.inactive_y = track_y;
       g.inactive_w = rail_thick;
@@ -156,7 +162,7 @@ struct SliderGeometry {
       g.track_w = track_w;
       g.track_h = rail_thick;
 
-      g.draw_inactive = !entry.has_explicit_bg && track_w > 0.0f && rail_thick > 0.0f;
+      g.draw_inactive = track_w > 0.0f && rail_thick > 0.0f;
       g.inactive_x = track_x;
       g.inactive_y = track_y;
       g.inactive_w = track_w;
@@ -375,6 +381,7 @@ struct SliderResolvedState {
         vertical,
         rtl,
         tint,
+        style.visual_background,
         style.visual_background.has_value(),
         style.has_explicit_opacity,
         has_visual_children,

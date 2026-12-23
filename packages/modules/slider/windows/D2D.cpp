@@ -46,8 +46,9 @@ bool render_slider_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, co
   }
   if (entry.tick_count >= 2u && geom->tick_radius > 0.0f) {
     brush->SetColor(to_d2d(geom->tick_color));
-    for (uint16_t i = 0u; i < entry.tick_count; ++i) {
-      const auto [tx, ty] = slider::slider_tick_center(entry, *geom, i);
+    const uint16_t count = std::min(entry.tick_count, slider::policy_max_rendered_ticks());
+    for (uint16_t i = 0u; i < count; ++i) {
+      const auto [tx, ty] = slider::slider_tick_center(entry, *geom, i, count);
       rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(tx, ty), geom->tick_radius, geom->tick_radius), brush);
     }
   }

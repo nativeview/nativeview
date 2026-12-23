@@ -26,7 +26,15 @@ using nv::win_child::BusyGuard;
 
 constexpr wchar_t kFluidSliderClassName[] = L"NvFluidSliderWnd";
 
-[[nodiscard]] COLORREF to_colorref(nv::host::Rgba c) noexcept { return RGB(c.r(), c.g(), c.b()); }
+[[nodiscard]] COLORREF blend_colorref(nv::host::Rgba fg, COLORREF bg) noexcept {
+  const uint32_t a = fg.a();
+  if (a == 255u) return RGB(fg.r(), fg.g(), fg.b());
+  const uint32_t inv = 255u - a;
+  const uint32_t r = (static_cast<uint32_t>(fg.r()) * a + static_cast<uint32_t>(GetRValue(bg)) * inv + 127u) / 255u;
+  const uint32_t g = (static_cast<uint32_t>(fg.g()) * a + static_cast<uint32_t>(GetGValue(bg)) * inv + 127u) / 255u;
+  const uint32_t b = (static_cast<uint32_t>(fg.b()) * a + static_cast<uint32_t>(GetBValue(bg)) * inv + 127u) / 255u;
+  return RGB(static_cast<BYTE>(r), static_cast<BYTE>(g), static_cast<BYTE>(b));
+}
 
 void ensure_fluid_class(WNDPROC proc) noexcept {
   WNDCLASSEXW wc{};
@@ -308,11 +316,8 @@ void WinSliderComponent::paint_fluid_hwnd(HWND hwnd, const Entry& e) const noexc
   RECT rc{};
   ::GetClientRect(hwnd, &rc);
   const float scale = (std::isfinite(e.scale_sent) && e.scale_sent > 0.0f) ? e.scale_sent : 1.0f;
-  const HBRUSH bg = e.state.style.visual_background.has_value()
-                        ? ::CreateSolidBrush(to_colorref(*e.state.style.visual_background))
-                        : ::GetSysColorBrush(COLOR_WINDOW);
-  ::FillRect(hdc, &rc, bg);
-  if (e.state.style.visual_background.has_value()) ::DeleteObject(bg);
+  const COLORREF bg_color = ::GetSysColor(COLOR_WINDOW);
+  ::FillRect(hdc, &rc, ::GetSysColorBrush(COLOR_WINDOW));
 
   const float w = static_cast<float>(rc.right - rc.left) / scale;
   const float h = static_cast<float>(rc.bottom - rc.top) / scale;
@@ -323,7 +328,7 @@ void WinSliderComponent::paint_fluid_hwnd(HWND hwnd, const Entry& e) const noexc
     const int rad_d = std::max(1, sx(geom->rail_radius * 2.0f));
     const HGDIOBJ prev_pen = ::SelectObject(hdc, ::GetStockObject(NULL_PEN));
     if (geom->draw_inactive) {
-      HBRUSH trk = ::CreateSolidBrush(to_colorref(geom->track_color));
+      HBRUSH trk = ::CreateSolidBrush(blend_colorref(geom->track_color, bg_color));
       const HGDIOBJ prev_br = ::SelectObject(hdc, trk);
       ::RoundRect(hdc, sx(geom->inactive_x), sx(geom->inactive_y), sx(geom->inactive_x + geom->inactive_w) + 1,
                   sx(geom->inactive_y + geom->inactive_h) + 1, rad_d, rad_d);
@@ -334,7 +339,7 @@ void WinSliderComponent::paint_fluid_hwnd(HWND hwnd, const Entry& e) const noexc
       HRGN clip = ::CreateRoundRectRgn(sx(geom->track_x), sx(geom->track_y), sx(geom->track_x + geom->track_w) + 1,
                                        sx(geom->track_y + geom->track_h) + 1, rad_d, rad_d);
       if (clip != nullptr) ::SelectClipRgn(hdc, clip);
-      HBRUSH fl = ::CreateSolidBrush(to_colorref(geom->fill_color));
+      HBRUSH fl = ::CreateSolidBrush(blend_colorref(geom->fill_color, bg_color));
       RECT fr{sx(geom->fill_x), sx(geom->fill_y), sx(geom->fill_x + geom->fill_w), sx(geom->fill_y + geom->fill_h)};
       ::FillRect(hdc, &fr, fl);
       ::DeleteObject(fl);
@@ -344,11 +349,12 @@ void WinSliderComponent::paint_fluid_hwnd(HWND hwnd, const Entry& e) const noexc
       }
     }
     if (paint_entry.tick_count >= 2u && geom->tick_radius > 0.0f) {
-      HBRUSH tb = ::CreateSolidBrush(to_colorref(geom->tick_color));
+      HBRUSH tb = ::CreateSolidBrush(blend_colorref(geom->tick_color, bg_color));
       const HGDIOBJ prev_br = ::SelectObject(hdc, tb);
       const float tr = geom->tick_radius;
-      for (uint16_t i = 0u; i < paint_entry.tick_count; ++i) {
-        const auto [tx, ty] = nv::slider::slider_tick_center(paint_entry, *geom, i);
+      const uint16_t count = std::min(paint_entry.tick_count, nv::slider::policy_max_rendered_ticks());
+      for (uint16_t i = 0u; i < count; ++i) {
+        const auto [tx, ty] = nv::slider::slider_tick_center(paint_entry, *geom, i, count);
         ::Ellipse(hdc, sx(tx - tr), sx(ty - tr), sx(tx + tr) + 1, sx(ty + tr) + 1);
       }
       ::SelectObject(hdc, prev_br);
@@ -385,34 +391,44 @@ void WinSliderComponent::handle_fluid_pointer(HWND hwnd, uint32_t node_id, int p
   }
 }
 
-void WinSliderComponent::finish_fluid_drag(HWND hwnd, uint32_t node_id) {
+void WinSliderComponent::finish_fluid_drag(HWND hwnd, uint32_t node_id, bool commit) {
   const auto it = entries_.find(node_id);
   if (it == entries_.end()) return;
+  const auto comp_alive = alive_;
   const bool was_dragging = it->second.fluid_dragging;
+  const bool had_stretch = std::fabs(it->second.fluid_stretch_px) > 1e-3f;
+  const bool was_dirty = it->second.dirty_since_commit;
+  const float last_emitted = it->second.last_emitted;
+  const bool can_commit = commit && !busy_ && was_dirty && !it->second.state.effective_disabled() &&
+                          !it->second.state.has_degenerate_range();
+  // Clear drag/stretch/dirty BEFORE `::ReleaseCapture()` so synchronous re-entrant `WM_CAPTURECHANGED` is a no-op.
   it->second.fluid_dragging = false;
   it->second.fluid_active_t = 0.0f;
-  const bool had_stretch = std::fabs(it->second.fluid_stretch_px) > 1e-3f;
   it->second.fluid_stretch_px = 0.0f;
-  if (was_dragging && ::GetCapture() == hwnd) ::ReleaseCapture();
-  const auto comp_alive = alive_;
-  if (had_stretch && host_ != nullptr) {
+  it->second.dirty_since_commit = false;
+  if (was_dragging && ::GetCapture() == hwnd) {
+    ::ReleaseCapture();
+    if (!comp_alive->load(std::memory_order_acquire)) return;
+  }
+  if (had_stretch && !busy_ && host_ != nullptr) {
     const std::array<uint32_t, 6> sw{nv::slider::encode_f32_bits(0.0f), 0u, 0u, 0u, 0u, 0u};
     (void)host_->dispatch_table_event(NV_TABLE_SLIDER_KEY, node_id, NV_SLIDER_EVENT_STRETCH, sw);
     if (!comp_alive->load(std::memory_order_acquire)) return;
   }
-  if (const auto cur = entries_.find(node_id); cur != entries_.end() && cur->second.dirty_since_commit && host_ != nullptr) {
-    const float qv = cur->second.last_emitted;
-    cur->second.dirty_since_commit = false;
-    const std::array<uint32_t, 6> cw{nv::slider::encode_f32_bits(qv), 0u, 0u, 0u, 0u, 0u};
+  if (can_commit && host_ != nullptr && entries_.find(node_id) != entries_.end()) {
+    const std::array<uint32_t, 6> cw{nv::slider::encode_f32_bits(last_emitted), 0u, 0u, 0u, 0u, 0u};
     (void)host_->dispatch_table_event(NV_TABLE_SLIDER_KEY, node_id, NV_SLIDER_EVENT_COMMIT, cw);
+    if (!comp_alive->load(std::memory_order_acquire)) return;
   }
   if (::IsWindow(hwnd)) ::InvalidateRect(hwnd, nullptr, FALSE);
 }
 
-void WinSliderComponent::step_fluid_key(HWND hwnd, uint32_t node_id, WPARAM vk) {
-  if (host_ == nullptr) return;
+bool WinSliderComponent::step_fluid_key(HWND hwnd, uint32_t node_id, WPARAM vk) {
+  if (host_ == nullptr) return false;
   const auto it = entries_.find(node_id);
-  if (it == entries_.end() || it->second.state.effective_disabled() || it->second.state.has_degenerate_range()) return;
+  if (it == entries_.end() || it->second.state.effective_disabled() || it->second.state.has_degenerate_range()) {
+    return false;
+  }
   const auto [lo, hi] = it->second.state.normalized_bounds();
   const float span = hi - lo;
   const float eff_step = it->second.state.effective_step();
@@ -430,15 +446,16 @@ void WinSliderComponent::step_fluid_key(HWND hwnd, uint32_t node_id, WPARAM vk) 
     case VK_PRIOR: target = cur + page; break;
     case VK_HOME: target = lo; break;
     case VK_END: target = hi; break;
-    default: return;
+    default: return false;
   }
   const float qv = it->second.state.quantize(target);
   const auto comp_alive = alive_;
   const std::array<uint32_t, 6> words{nv::slider::encode_f32_bits(qv), 0u, 0u, 0u, 0u, 0u};
   (void)host_->dispatch_table_event(NV_TABLE_SLIDER_KEY, node_id, NV_SLIDER_EVENT_CHANGE, words);
-  if (!comp_alive->load(std::memory_order_acquire) || host_ == nullptr) return;
+  if (!comp_alive->load(std::memory_order_acquire) || host_ == nullptr) return true;
   (void)host_->dispatch_table_event(NV_TABLE_SLIDER_KEY, node_id, NV_SLIDER_EVENT_COMMIT, words);
   if (::IsWindow(hwnd)) ::InvalidateRect(hwnd, nullptr, FALSE);
+  return true;
 }
 
 LRESULT CALLBACK WinSliderComponent::fluid_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
@@ -447,8 +464,25 @@ LRESULT CALLBACK WinSliderComponent::fluid_wnd_proc(HWND hwnd, UINT msg, WPARAM 
   const auto hit = self->by_hwnd_.find(hwnd);
   if (hit == self->by_hwnd_.end()) return ::DefWindowProcW(hwnd, msg, wparam, lparam);
   const uint32_t id = hit->second;
+  const auto comp_alive = self->alive_;
   switch (msg) {
     case WM_ERASEBKGND: return 1;
+    case WM_SETFOCUS:
+      if (self->host_ != nullptr) {
+        (void)self->host_->dispatch_focus(id, true);
+        if (!comp_alive->load(std::memory_order_acquire) || !::IsWindow(hwnd)) return 0;
+      }
+      return 0;
+    case WM_KILLFOCUS:
+      if (const auto it = self->entries_.find(id); it != self->entries_.end() && it->second.fluid_dragging) {
+        self->finish_fluid_drag(hwnd, id, /*commit=*/false);
+        if (!comp_alive->load(std::memory_order_acquire) || !::IsWindow(hwnd)) return 0;
+      }
+      if (self->host_ != nullptr) {
+        (void)self->host_->dispatch_focus(id, false);
+        if (!comp_alive->load(std::memory_order_acquire) || !::IsWindow(hwnd)) return 0;
+      }
+      return 0;
     case WM_PAINT:
       if (const auto it = self->entries_.find(id); it != self->entries_.end()) {
         self->paint_fluid_hwnd(hwnd, it->second);
@@ -460,9 +494,15 @@ LRESULT CALLBACK WinSliderComponent::fluid_wnd_proc(HWND hwnd, UINT msg, WPARAM 
           it != self->entries_.end() && !it->second.state.effective_disabled() &&
           !it->second.state.has_degenerate_range()) {
         ::SetFocus(hwnd);
+        if (!comp_alive->load(std::memory_order_acquire) || !::IsWindow(hwnd)) return 0;
+        const auto cur = self->entries_.find(id);
+        if (cur == self->entries_.end() || cur->second.state.effective_disabled() ||
+            cur->second.state.has_degenerate_range()) {
+          return 0;
+        }
         ::SetCapture(hwnd);
-        it->second.fluid_dragging = true;
-        it->second.fluid_active_t = 1.0f;
+        cur->second.fluid_dragging = true;
+        cur->second.fluid_active_t = 1.0f;
         self->handle_fluid_pointer(hwnd, id, static_cast<int>(static_cast<short>(LOWORD(lparam))),
                                    static_cast<int>(static_cast<short>(HIWORD(lparam))));
         return 0;
@@ -476,22 +516,53 @@ LRESULT CALLBACK WinSliderComponent::fluid_wnd_proc(HWND hwnd, UINT msg, WPARAM 
       }
       break;
     case WM_LBUTTONUP:
+      self->finish_fluid_drag(hwnd, id, /*commit=*/true);
+      return 0;
     case WM_CAPTURECHANGED:
-      self->finish_fluid_drag(hwnd, id);
+      self->finish_fluid_drag(hwnd, id, /*commit=*/false);
       return 0;
     case WM_KEYDOWN:
-      if (wparam == VK_TAB && self->on_tab_ != nullptr) {
-        self->on_tab_(self->window_user_, (::GetKeyState(VK_SHIFT) & 0x8000) != 0);
-        return 0;
+    case WM_SYSKEYDOWN: {
+      if (self->host_ != nullptr) {
+        const nv::win::MappedWinKey mk = nv::win::map_win32_key(wparam, lparam, true);
+        const bool no_cmd =
+            (mk.flags & (NV_EVENT_FLAG_MOD_CTRL | NV_EVENT_FLAG_MOD_ALT | NV_EVENT_FLAG_MOD_META)) == 0u;
+        if (wparam == VK_TAB && no_cmd && self->on_tab_ != nullptr) {
+          (void)self->host_->dispatch_key(id, NV_INTERACTION_EVENT_KEY_DOWN, mk.key, mk.code, mk.flags, mk.key_code);
+          if (comp_alive->load(std::memory_order_acquire) && self->entries_.find(id) != self->entries_.end() &&
+              ::IsWindow(hwnd) && self->on_tab_ != nullptr) {
+            self->on_tab_(self->window_user_, (mk.flags & NV_EVENT_FLAG_MOD_SHIFT) != 0u);
+          }
+          return 0;
+        }
+        const bool listened = nv::win_child::node_listens_key(*self->host_, id, NV_INTERACTION_EVENT_KEY_DOWN);
+        const bool dispatched =
+            self->host_->dispatch_key(id, NV_INTERACTION_EVENT_KEY_DOWN, mk.key, mk.code, mk.flags, mk.key_code);
+        if (!comp_alive->load(std::memory_order_acquire) || self->entries_.find(id) == self->entries_.end() ||
+            !::IsWindow(hwnd)) {
+          return 0;
+        }
+        if (listened || dispatched) return 0;
+        if (msg == WM_KEYDOWN && no_cmd && self->step_fluid_key(hwnd, id, wparam)) return 0;
       }
-      self->step_fluid_key(hwnd, id, wparam);
-      return 0;
+      break;
+    }
+    case WM_KEYUP:
+    case WM_SYSKEYUP:
+      if (self->host_ != nullptr) {
+        const nv::win::MappedWinKey mk = nv::win::map_win32_key(wparam, lparam, false);
+        (void)self->host_->dispatch_key(id, NV_INTERACTION_EVENT_KEY_UP, mk.key, mk.code, mk.flags, mk.key_code);
+        if (!comp_alive->load(std::memory_order_acquire) || !::IsWindow(hwnd)) return 0;
+      }
+      break;
     case WM_MOUSEWHEEL: {
       const short delta = GET_WHEEL_DELTA_WPARAM(wparam);
-      if (delta != 0) self->step_fluid_key(hwnd, id, delta > 0 ? VK_UP : VK_DOWN);
+      if (delta != 0) (void)self->step_fluid_key(hwnd, id, delta > 0 ? VK_UP : VK_DOWN);
       return 0;
     }
-    case WM_NCDESTROY: self->by_hwnd_.erase(hwnd); break;
+    case WM_NCDESTROY:
+      nv::win_child::on_ncdestroy_cleanup(hwnd, id, comp_alive, self->by_hwnd_, self->entries_);
+      break;
     default: break;
   }
   return ::DefWindowProcW(hwnd, msg, wparam, lparam);

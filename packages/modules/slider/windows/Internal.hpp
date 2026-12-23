@@ -95,8 +95,8 @@ class WinSliderComponent final : public nv::win::WinNativeViewComponent, public 
   bool on_scroll(WPARAM wparam, LPARAM lparam);
   void paint_fluid_hwnd(HWND hwnd, const Entry& e) const noexcept;
   void handle_fluid_pointer(HWND hwnd, uint32_t node_id, int px, int py);
-  void finish_fluid_drag(HWND hwnd, uint32_t node_id);
-  void step_fluid_key(HWND hwnd, uint32_t node_id, WPARAM vk);
+  void finish_fluid_drag(HWND hwnd, uint32_t node_id, bool commit);
+  bool step_fluid_key(HWND hwnd, uint32_t node_id, WPARAM vk);
   static LRESULT CALLBACK fluid_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
   static LRESULT CALLBACK control_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR node_id,
                                        DWORD_PTR self_ptr);

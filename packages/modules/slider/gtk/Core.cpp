@@ -36,13 +36,15 @@ std::string build_slider_css_rule(const std::string& selector, const SliderResol
 
   std::string out;
   // Do NOT emit CSS `opacity:` here: `NvGtkHost::apply_chrome` already calls `gtk_widget_set_opacity`.
+  // Fluid capsules paint `visual_background` as the capsule track color in Cairo; CSS styles borders/radius.
+  const auto css_bg = s.is_fluid() ? std::optional<nv::host::Rgba>{} : s.style.visual_background;
   const std::string base =
-      visual_box_css_props(s.style.visual_background, s.style.has_visual_border(), s.style.visual_border_width,
+      visual_box_css_props(css_bg, s.style.has_visual_border(), s.style.visual_border_width,
                            s.style.visual_border_color, s.style.visual_border_radius);
   if (!base.empty()) {
-    out += "scale." + selector + " {\n" + base + "}\n";
+    out += (s.is_fluid() ? "drawingarea." : "scale.") + selector + " {\n" + base + "}\n";
   }
-  if (s.tint.has_value()) {
+  if (!s.is_fluid() && s.tint.has_value()) {
     const std::string color = css_rgba(*s.tint);
     out += "scale." + selector + " highlight {\n  background-color: " + color +
            ";\n  border-color: " + color + ";\n  background-image: none;\n}\n";
@@ -166,6 +168,9 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
         cb.emit_change = &on_fluid_change;
         cb.emit_commit = &on_fluid_commit;
         cb.emit_stretch = &on_fluid_stretch;
+        cb.clear_dirty = [](void* p) noexcept {
+          if (p != nullptr) static_cast<Entry*>(p)->dirty_since_commit = false;
+        };
         cb.get_state = [](const void* p) noexcept { return &static_cast<const Entry*>(p)->state; };
         cb.get_widget = [](const void* p) noexcept { return static_cast<const Entry*>(p)->widget; };
         attach_fluid_drawing_area(widget, entry->fluid, entry.get(), cb);
@@ -234,30 +239,39 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
       e.state = next;
       e.synced = true;
 
-      reconcile_slider_state(e);
+      const bool now_enabled = !e.state.effective_disabled() && !e.state.has_degenerate_range();
+      if (e.is_fluid && !now_enabled &&
+          (e.fluid.dragging || e.fluid.active_t != 0.0f || std::fabs(e.fluid.stretch_px) > 1e-3f)) {
+        if (!cancel_fluid_drag(e.fluid)) continue;
+        ep = entries_.find(it.id);
+        if (ep == nullptr || ep->widget == nullptr) continue;
+      }
+      Entry& cur_e = *ep;
 
-      const gboolean sensitive = (!e.state.effective_disabled() && !e.state.has_degenerate_range()) ? TRUE : FALSE;
-      if (gtk_widget_get_sensitive(e.widget) != sensitive) {
-        gtk_widget_set_sensitive(e.widget, sensitive);
+      reconcile_slider_state(cur_e);
+
+      const gboolean sensitive = now_enabled ? TRUE : FALSE;
+      if (gtk_widget_get_sensitive(cur_e.widget) != sensitive) {
+        gtk_widget_set_sensitive(cur_e.widget, sensitive);
       }
       if (changed) {
-        css_.set_rule(it.id, build_slider_css_rule(e.css_class, e.state, e.has_visual_children));
+        css_.set_rule(it.id, build_slider_css_rule(cur_e.css_class, cur_e.state, cur_e.has_visual_children));
       }
 
       if (ctx.host != nullptr) {
-        const auto [lo, hi] = e.state.normalized_bounds();
-        const float qv = e.state.quantized_value();
+        const auto [lo, hi] = cur_e.state.normalized_bounds();
+        const float qv = cur_e.state.quantized_value();
         const GtkAccessibleRole role = resolve_role(scene, tables, it.index, GTK_ACCESSIBLE_ROLE_SLIDER);
         const bool explicit_label = has_explicit_a11y_label(scene, tables, it.index);
         ctx.host->update_native_semantics(it.id, [&](GtkNodeSemantics& s) {
           s.role = role;
-          if (!explicit_label) s.label = e.state.label;
+          if (!explicit_label) s.label = cur_e.state.label;
           s.value_min = lo;
           s.value_max = hi;
           s.value_now = qv;
           s.orientation =
-              static_cast<uint8_t>(e.state.vertical ? NV_ARIA_ORIENTATION_VERTICAL : NV_ARIA_ORIENTATION_HORIZONTAL);
-          s.disabled = e.state.effective_disabled() || e.state.has_degenerate_range();
+              static_cast<uint8_t>(cur_e.state.vertical ? NV_ARIA_ORIENTATION_VERTICAL : NV_ARIA_ORIENTATION_HORIZONTAL);
+          s.disabled = !now_enabled;
         });
       }
     }
@@ -490,26 +504,55 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
     return FALSE;
   }
 
-  static void on_fluid_change(void* data, float qv) {
+  static bool on_fluid_change(void* data, float qv) {
     auto* e = static_cast<Entry*>(data);
-    if (e == nullptr || e->syncing || e->host == nullptr) return;
-    if (e->state.effective_disabled() || e->state.has_degenerate_range()) return;
+    if (e == nullptr || e->syncing || e->host == nullptr) return e != nullptr;
+    if (e->state.effective_disabled() || e->state.has_degenerate_range()) return true;
+    const auto comp_alive = e->alive;
+    GtkSliderComponent* const owner = e->owner;
+    NvGtkHost* const host = e->host;
+    const uint32_t id = e->id;
     e->last_emitted = qv;
     e->dirty_since_commit = true;
     const std::array<uint32_t, 6> words{nv::slider::encode_f32_bits(qv), 0u, 0u, 0u, 0u, 0u};
-    (void)e->host->dispatch_table_event(NV_TABLE_SLIDER_KEY, e->id, NV_SLIDER_EVENT_CHANGE, words);
+    (void)host->dispatch_table_event(NV_TABLE_SLIDER_KEY, id, NV_SLIDER_EVENT_CHANGE, words);
+    return comp_alive && comp_alive->load(std::memory_order_acquire) && owner != nullptr &&
+           owner->entries_.find(id) != nullptr;
   }
 
-  static void on_fluid_commit(void* data) { commit_if_dirty(static_cast<Entry*>(data)); }
-
-  static void on_fluid_stretch(void* data, float stretch_px) {
+  static bool on_fluid_commit(void* data) {
     auto* e = static_cast<Entry*>(data);
-    if (e == nullptr || e->host == nullptr) return;
-    const std::array<uint32_t, 6> words{nv::slider::encode_f32_bits(stretch_px), 0u, 0u, 0u, 0u, 0u};
-    (void)e->host->dispatch_table_event(NV_TABLE_SLIDER_KEY, e->id, NV_SLIDER_EVENT_STRETCH, words);
+    if (e == nullptr) return false;
+    const auto comp_alive = e->alive;
+    GtkSliderComponent* const owner = e->owner;
+    const uint32_t id = e->id;
+    commit_if_dirty(e);
+    return comp_alive && comp_alive->load(std::memory_order_acquire) && owner != nullptr &&
+           owner->entries_.find(id) != nullptr;
   }
 
-  static void on_focus_leave(GtkEventControllerFocus*, gpointer data) { commit_if_dirty(static_cast<Entry*>(data)); }
+  static bool on_fluid_stretch(void* data, float stretch_px) {
+    auto* e = static_cast<Entry*>(data);
+    if (e == nullptr || e->host == nullptr) return e != nullptr;
+    const auto comp_alive = e->alive;
+    GtkSliderComponent* const owner = e->owner;
+    NvGtkHost* const host = e->host;
+    const uint32_t id = e->id;
+    const std::array<uint32_t, 6> words{nv::slider::encode_f32_bits(stretch_px), 0u, 0u, 0u, 0u, 0u};
+    (void)host->dispatch_table_event(NV_TABLE_SLIDER_KEY, id, NV_SLIDER_EVENT_STRETCH, words);
+    return comp_alive && comp_alive->load(std::memory_order_acquire) && owner != nullptr &&
+           owner->entries_.find(id) != nullptr;
+  }
+
+  static void on_focus_leave(GtkEventControllerFocus*, gpointer data) {
+    auto* e = static_cast<Entry*>(data);
+    if (e == nullptr) return;
+    if (e->is_fluid) {
+      (void)cancel_fluid_drag(e->fluid);
+      return;
+    }
+    commit_if_dirty(e);
+  }
 
   static void on_click_released(GtkGestureClick*, gint, gdouble, gdouble, gpointer data) {
     commit_if_dirty(static_cast<Entry*>(data));

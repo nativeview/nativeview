@@ -41,6 +41,11 @@ void test_policy_codec_and_range_math() {
   assert(policy_fluid_stretch_limit_px() == static_cast<float>(NV_SLIDER_FLUID_STRETCH_LIMIT_PX));
   assert(policy_fluid_icon_nudge_px() == static_cast<float>(NV_SLIDER_FLUID_ICON_NUDGE_PX));
   assert(policy_tick_diameter_px() == static_cast<float>(NV_SLIDER_TICK_DIAMETER_PX));
+  assert(policy_max_rendered_ticks() == static_cast<uint16_t>(NV_SLIDER_MAX_RENDERED_TICKS));
+  assert(policy_max_rendered_ticks() == 128u);
+  // Fluid thinning uses generated `NV_SLIDER_FLUID_THINNING_MILLE` (140 -> 0.14).
+  assert(std::fabs(fluid_track_thickness(10.0f, 10.0f, 0.0f, 1.0f) -
+                   10.0f * (1.0f - static_cast<float>(NV_SLIDER_FLUID_THINNING_MILLE) / 1000.0f)) < 1e-5f);
 
   // IEEE-754 f32 payload codec.
   const auto dec = decode_f32_bits(encode_f32_bits(37.25f));
@@ -52,6 +57,9 @@ void test_policy_codec_and_range_math() {
   // Stepped quantization & non-dividing max reachability (matching Rust `quantize_slider_value`).
   assert(quantize_slider_value(23.0f, 0.0f, 100.0f, 5.0f) == 25.0f);
   assert(quantize_slider_value(10.0f, 0.0f, 10.0f, 3.0f) == 10.0f);
+  // Fair near-max snap: grid=9 vs max=10 -> 9.6 is closer to 10, 9.4 is closer to 9.
+  assert(quantize_slider_value(9.6f, 0.0f, 10.0f, 3.0f) == 10.0f);
+  assert(quantize_slider_value(9.4f, 0.0f, 10.0f, 3.0f) == 9.0f);
   assert(quantize_slider_value(150.0f, 0.0f, 100.0f, 5.0f) == 100.0f);
   assert(quantize_slider_value(-10.0f, 0.0f, 100.0f, 5.0f) == 0.0f);
   assert(quantize_slider_value(12.34f, 0.0f, 100.0f, 0.0f) == 12.34f);
@@ -340,10 +348,21 @@ void test_fluid_geometry_stretch_neutral_and_ticks() {
   assert(std::fabs(g_stretch_neg->inactive_x - (-8.0f)) < 1e-4f);
   assert(std::fabs(g_stretch_neg->inactive_w - 208.0f) < 1e-4f);
 
-  // Tick center stays inside capsule ends.
+  // Tick center stays inside capsule ends and caps huge tick_count to `policy_max_rendered_ticks()`.
   const auto [t0x, t0y] = slider_tick_center(fe, *g_rest, 0u);
   const auto [t4x, t4y] = slider_tick_center(fe, *g_rest, 4u);
   assert(t0x > 0.0f && t4x < 200.0f && std::fabs(t0y - 14.0f) < 1e-4f && std::fabs(t4y - 14.0f) < 1e-4f);
+  SliderEntry fe_many = fe;
+  fe_many.tick_count = 65535u;
+  const auto [tlast_x, tlast_y] = slider_tick_center(fe_many, *g_rest, policy_max_rendered_ticks() - 1u);
+  assert(std::fabs(tlast_x - t4x) < 1e-4f && std::fabs(tlast_y - 14.0f) < 1e-4f);
+
+  // Fluid capsule stays visible with `Visual::background` and uses it as track color.
+  SliderEntry fe_bg = fe;
+  fe_bg.has_explicit_bg = true;
+  fe_bg.visual_background = nv::host::rgba_color(10u, 20u, 30u, 255u);
+  const auto g_bg = compute_slider_geometry(fe_bg, 200.0f, 28.0f, 0.0f, 0.0f);
+  assert(g_bg.has_value() && g_bg->draw_inactive && g_bg->track_color.packed == fe_bg.visual_background->packed);
 
   // Fluid vertical geometry with positive stretch (past top=max).
   SliderEntry fv = fe;

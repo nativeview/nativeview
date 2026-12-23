@@ -81,8 +81,9 @@ class NvQtQuickSliderItem final : public QQuickPaintedItem {
     }
     if (entry.tick_count >= 2u && geom->tick_radius > 0.0f) {
       p->setBrush(qt::qcolor(geom->tick_color));
-      for (uint16_t i = 0u; i < entry.tick_count; ++i) {
-        const auto [tx, ty] = nv::slider::slider_tick_center(entry, *geom, i);
+      const uint16_t count = std::min(entry.tick_count, nv::slider::policy_max_rendered_ticks());
+      for (uint16_t i = 0u; i < count; ++i) {
+        const auto [tx, ty] = nv::slider::slider_tick_center(entry, *geom, i, count);
         p->drawEllipse(QPointF(tx, ty), geom->tick_radius, geom->tick_radius);
       }
     }
