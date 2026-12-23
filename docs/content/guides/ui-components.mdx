@@ -190,51 +190,20 @@ A dialog blocks the screen until the user answers. Focus moves into the dialog, 
 
 Use a `Sheet` instead when the user should still see the screen behind it, for example an inspector or a filter panel. See the [sheet reference](/api/nativeview-ui/struct.Sheet) for edges, sizes and drag behavior.
 
-### Dock a sheet into a bottom bar
+## Dock a sheet
 
-Pair `Sheet` with `use_sheet_dock` and `SheetDock` for Mail-style compose or draft flows that minimize into a bottom-anchored bar and expand back from it while keeping state intact:
+Pair `Sheet` with `SheetDock` when a compose flow should minimize into a bottom bar without losing its draft state. Create a shared handle with `use_sheet_dock` so dragging the sheet down morphs it into the bar and tapping the bar reopens it.
 
-```rust
-let open = LocalSignal::new(false);
-let has_draft = LocalSignal::new(false);
-let compose_dock = use_sheet_dock("mail-compose-draft");
+<LiveDemo id="docked-sheet" hydrate="interaction" height={340} />
 
-view! {
-    if has_draft.get() {
-        SheetDock(
-            dock: compose_dock,
-            floating: true,
-            corner_radius: 24.0,
-            on_press: move |()| open.set(true),
-        ) {
-            Text("Draft")
-        }
-    }
+<LangOnly lang="rust">
 
-    Sheet(
-        open: open,
-        edge: SheetEdge::Bottom,
-        dock: compose_dock,
-        title: "New Message",
-        on_open_change: move |next| open.set(next),
-        on_dock: move |()| {
-            has_draft.set(true);
-            open.set(false);
-        },
-        on_close: move |()| {
-            compose_dock.set_docked(false);
-            open.set(false);
-            has_draft.set(false);
-        },
-    ) {
-        Button(on_press: move |()| compose_dock.minimize()) {
-            Text("Dock")
-        }
-    }
-}
+```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=docked_sheet
 ```
 
-Dragging down or calling `compose_dock.minimize()` morphs the sheet into `SheetDock` using iOS's native `_UISheetAnimationController` where available and a cross-platform spring morph everywhere else. Pass `dock_preview` to cross-fade custom bar content during flight, or `transition_mode: HeroTransitionMode::Custom` to force the cross-platform spring morph.
+</LangOnly>
+
+Call `minimize()` on the dock handle to dock programmatically, or pass `dock_preview` to cross-fade bar content during the transition. Set `transition_mode` to `HeroTransitionMode::CrossPlatform` if you want the cross-platform spring morph on iOS instead of the native sheet transition.
 
 ## Confirm an action with a toast
 

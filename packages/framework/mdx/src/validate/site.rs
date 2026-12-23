@@ -366,7 +366,8 @@ fn validate_link(
     }
 }
 
-fn is_valid_api_route(route: &str) -> bool {
+/// Returns `true` when `route` is a well-formed generated API reference route (`/api/<crate>[/<item>…]`).
+pub fn is_valid_api_route(route: &str) -> bool {
     let Some(rest) = route.strip_prefix("/api/") else {
         return false;
     };

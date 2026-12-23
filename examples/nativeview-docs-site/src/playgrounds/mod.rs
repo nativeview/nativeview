@@ -10,6 +10,7 @@ pub mod context_menu;
 pub mod crdt_simulator;
 #[cfg(feature = "devtools")]
 pub mod devtools_sandbox;
+pub mod docked_sheet;
 pub mod headless_forms;
 pub mod modules;
 pub mod motion_stage;
@@ -29,6 +30,7 @@ use canvas_draw1::CANVAS_DRAW1_SOURCE;
 use crdt_simulator::{CRDT_SIMULATOR_SOURCE, CrdtSimulatorDemo};
 #[cfg(feature = "devtools")]
 use devtools_sandbox::{DEVTOOLS_SANDBOX_SOURCE, DevToolsSandboxDemo};
+use docked_sheet::{DOCKED_SHEET_SOURCE, DockedSheetDemo};
 use headless_forms::{HEADLESS_FORMS_SOURCE, HeadlessFormsDemo};
 use native_controls::NATIVE_CONTROLS_SOURCE;
 use router_sandbox::{ROUTER_SANDBOX_SOURCE, RouterSandboxDemo};
@@ -60,6 +62,7 @@ pub(crate) const PG_SYS_HEADLESS_FORMS: u8 = 5;
 pub(crate) const PG_SYS_MODULE_AI: u8 = 6;
 #[cfg(feature = "devtools")]
 pub(crate) const PG_SYS_DEVTOOLS: u8 = 7;
+pub(crate) const PG_SYS_DOCKED_SHEET: u8 = 8;
 
 define_split_view!(
     pub(crate) pg_systems_split,
@@ -74,6 +77,7 @@ define_split_view!(
         PG_SYS_MODULE_AI => AnyView::new(modules::ai::ModuleAiDemo::new()),
         #[cfg(feature = "devtools")]
         PG_SYS_DEVTOOLS => AnyView::new(DevToolsSandboxDemo::new()),
+        PG_SYS_DOCKED_SHEET => AnyView::new(DockedSheetDemo::new()),
         _ => AnyView::new(()),
     },
     setup: |cx| {
@@ -99,6 +103,15 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
             )
             .with_default_height(320),
         || pg_systems_split(PG_SYS_UI_COMPONENTS),
+    );
+
+    reg.register_split(
+        PlaygroundMeta::new("docked-sheet", "Docked compose sheet", DOCKED_SHEET_SOURCE)
+            .with_description(
+                "An inbox card with a compose sheet that docks into a bottom bar and reopens with its draft intact.",
+            )
+            .with_default_height(340),
+        || pg_systems_split(PG_SYS_DOCKED_SHEET),
     );
 
     reg.register_split(

@@ -136,6 +136,88 @@ pub fn DeleteProjectButton() -> impl View {
 }
 // endregion: dialog
 
+// region: docked_sheet
+#[component]
+pub fn ComposeDraft() -> impl View {
+    let open = Signal::new(false);
+    let has_draft = Signal::new(false);
+    let subject = Signal::new(String::new());
+    let compose_dock = use_sheet_dock("mail-compose-draft");
+    let title = move || {
+        let s = subject.get();
+        if s.trim().is_empty() {
+            String::from("New message")
+        } else {
+            s
+        }
+    };
+
+    view! {
+        Button(
+            label: "New message",
+            variant: ButtonVariant::Primary,
+            on_press: move |()| {
+                has_draft.set(true);
+                open.set(true);
+            },
+        )
+        if has_draft.get() {
+            SheetDock(
+                dock: compose_dock,
+                floating: true,
+                on_press: move |()| open.set(true),
+            ) {
+                Text(title)
+            }
+        }
+        Sheet(
+            open: open,
+            edge: SheetEdge::Bottom,
+            dock: compose_dock,
+            title: title,
+            close_label: "Discard",
+            on_open_change: move |next| open.set(next),
+            on_dock: move |()| {
+                has_draft.set(true);
+                open.set(false);
+            },
+            on_close: move |()| {
+                compose_dock.set_docked(false);
+                open.set(false);
+                has_draft.set(false);
+                subject.set(String::new());
+            },
+        ) {
+            Col(gap: 12.0) {
+                Input(
+                    label: "Subject",
+                    placeholder: "Quarterly update",
+                    value: subject,
+                    on_change: move |text| subject.set(text),
+                )
+                Row(gap: 8.0) {
+                    Button(
+                        label: "Dock",
+                        variant: ButtonVariant::Secondary,
+                        on_press: move |()| compose_dock.minimize(),
+                    )
+                    Button(
+                        label: "Send",
+                        variant: ButtonVariant::Primary,
+                        on_press: move |()| {
+                            compose_dock.set_docked(false);
+                            open.set(false);
+                            has_draft.set(false);
+                            subject.set(String::new());
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+// endregion: docked_sheet
+
 // region: toast
 #[component]
 pub fn SaveButton() -> impl View {

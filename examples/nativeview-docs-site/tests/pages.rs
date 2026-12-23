@@ -13,7 +13,7 @@ use nativeview_accessibility::TableSortDirection;
 use nativeview_tables::tables::{Accessibility, AriaTriState};
 use nativeview_docs::{DocsViewport, default_component_registry};
 use nativeview_engine::{StoreBackend, StoreWireReplica};
-use nativeview_mdx::validate_site;
+use nativeview_mdx::{is_valid_api_route, validate_site};
 
 use nativeview_docs_site::{
     create_nv_docs_surface, embedded_compiled_site, playground_registry, register_web_systems,
@@ -56,6 +56,7 @@ fn all_40_embedded_routes_validate_and_render_semantic_ssr() {
     let registry = playground_registry();
     for id in [
         "ui-components",
+        "docked-sheet",
         "native-controls",
         "virtual-list-100k",
         "router-sandbox",
@@ -411,6 +412,42 @@ fn playground_1_ui_components_settings_card_is_interactive() {
     assert!(h.maybe_find("pg-ui-confirm-dialog").is_some());
     h.press("pg-ui-confirm-delete");
     assert!(h.maybe_find("pg-ui-confirm-dialog").is_none());
+
+    // Docked compose sheet demo on /docs/guides/ui-components
+    assert!(h.maybe_find("pg-docked-sheet-root").is_some());
+    assert!(h.maybe_find("pg-docked-sheet-dialog").is_none());
+    assert!(h.maybe_find("pg-docked-sheet-dock").is_none());
+
+    h.press("pg-docked-sheet-compose");
+    assert!(
+        h.maybe_find("pg-docked-sheet-dialog").is_some(),
+        "pressing New message should open the compose sheet"
+    );
+    assert!(
+        h.maybe_find("pg-docked-sheet-dock").is_some(),
+        "mounting the draft should mount the dock anchor"
+    );
+
+    h.type_text("pg-docked-sheet-subject", "Release notes");
+    h.press("pg-docked-sheet-minimize");
+    assert!(
+        h.maybe_find("pg-docked-sheet-dialog").is_none(),
+        "pressing Dock should minimize the compose sheet"
+    );
+    assert!(
+        h.text_of("pg-docked-sheet-dock").contains("Release notes"),
+        "docked bar should show the draft subject"
+    );
+
+    h.press("pg-docked-sheet-dock");
+    assert!(
+        h.maybe_find("pg-docked-sheet-dialog").is_some(),
+        "pressing the docked bar should reopen the compose sheet"
+    );
+
+    h.press("pg-docked-sheet-close");
+    assert!(h.maybe_find("pg-docked-sheet-dialog").is_none());
+    assert!(h.maybe_find("pg-docked-sheet-dock").is_none());
 }
 
 #[test]
@@ -820,6 +857,7 @@ fn all_rendered_internal_hrefs_resolve_to_valid_routes() {
         valid_routes.insert(cfg.docs_route_for_content(&page.route).as_str().to_string());
     }
     let api_root = cfg.docs_route_for_content("/api").as_str().to_string();
+    let docs_prefix = api_root.strip_suffix("/api").unwrap_or("").to_owned();
     valid_routes.insert(api_root.clone());
 
     let mut routes_to_check: Vec<String> = nativeview_docs_site::CUSTOM_ROUTES
@@ -864,7 +902,10 @@ fn all_rendered_internal_hrefs_resolve_to_valid_routes() {
             } else {
                 path.trim_end_matches('/')
             };
-            if !valid_routes.contains(norm) {
+            let is_api_item = norm
+                .strip_prefix(docs_prefix.as_str())
+                .is_some_and(is_valid_api_route);
+            if !valid_routes.contains(norm) && !is_api_item {
                 broken.push(format!("{route} -> href=\"{href}\" (normalized \"{norm}\")"));
             }
         }

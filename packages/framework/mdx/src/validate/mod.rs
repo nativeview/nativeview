@@ -37,7 +37,7 @@ pub use self::meta::{DocsDiagnostic, validate_meta_manifests};
 #[cfg(feature = "compile")]
 pub use self::schema::{ChildPropRef, ComponentRegistry, ComponentSchema, MdxPropType, PropSchema};
 #[cfg(feature = "compile")]
-pub use self::site::validate_site;
+pub use self::site::{is_valid_api_route, validate_site};
 
 /// Severity level of a validation [`Diagnostic`].
 #[cfg(feature = "compile")]

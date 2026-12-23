@@ -1,6 +1,8 @@
 //! Compiles and mounts documentation snippet sources so published code blocks cannot drift from
 //! the live API.
 
+#[path = "../snippets/primitives.rs"]
+mod primitives;
 #[path = "../snippets/ui_components.rs"]
 mod ui_components;
 
@@ -23,6 +25,7 @@ fn ui_components_snippets_compile_and_mount() {
                         ui_components::SettingsScreen()
                         ui_components::AudioControls()
                         ui_components::DeleteProjectButton()
+                        ui_components::ComposeDraft()
                         ui_components::SaveButton()
                     }
                 }
@@ -42,4 +45,36 @@ fn ui_components_snippets_compile_and_mount() {
         .commit_to(FrameId(1), &mut backend)
         .expect("mount ui_components snippets");
     assert!(surface.store().live_nodes().count() > 10);
+}
+
+#[test]
+fn primitives_snippets_compile_and_mount() {
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+        view! {
+            UiProvider {
+                primitives::AdaptiveShell(children: AnyView::new(view! {
+                    Col(gap: 12.0) {
+                        primitives::LampSwitch()
+                        primitives::HoverPreview()
+                        primitives::FilterSheet(children: AnyView::new(view! {
+                            Text(primitives::resolved_mode_label())
+                        }))
+                    }
+                }))
+            }
+        }
+    });
+    let mut backend = HeadlessBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 800.0,
+            height: 600.0,
+            scale_factor: 1.0,
+        },
+    );
+    surface
+        .commit_to(FrameId(1), &mut backend)
+        .expect("mount primitives snippets");
+    assert!(surface.store().live_nodes().count() > 5);
 }
