@@ -194,11 +194,16 @@ impl StyleSheetCache {
             self.class_naming,
             |cls| self.knows_structural(cls),
         );
-        // Inline declarations outrank every `@layer`, so nodes with state / responsive rules
-        // always keep their structural class.
+        // Inline declarations outrank every `@layer`, so nodes with state / responsive rules or
+        // any rule meant to override the structural one (plugin `@supports` / `@starting-style`
+        // doubled-class rules, conditional and state tiers) always keep their structural class.
+        let overridable = layered
+            || !resolved.class_rules.is_empty()
+            || !resolved.media_rules.is_empty()
+            || !resolved.style_rules.is_empty();
         let admitted = match (&mut self.shared_admission, &resolved.structural_rule) {
             (Some(shared), Some((cls, _)))
-                if !layered && !self.structural_known.contains(cls.as_str()) =>
+                if !overridable && !self.structural_known.contains(cls.as_str()) =>
             {
                 shared.admit(store, id, nativeview_abi::xxh64(cls.as_bytes(), 0))
             }
