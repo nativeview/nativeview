@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
         .library(name: "NativeViewShaderApple", targets: ["NativeViewShaderApple"]),
+        .library(name: "NativeViewShaderSwiftUI", targets: ["NativeViewShaderSwiftUI"]),
         .library(name: "NativeViewShaderWatchOS", targets: ["NativeViewShaderWatchOS"]),
     ],
     dependencies: [
@@ -28,6 +29,14 @@ let package = Package(
             ]
         ),
         .target(
+            name: "NativeViewShaderSwiftUI",
+            dependencies: [
+                "NativeViewShaderApple",
+                .product(name: "NativeViewHost", package: "host-swift"),
+            ],
+            path: "swiftui/Sources/NativeViewShaderSwiftUI"
+        ),
+        .target(
             name: "NativeViewShaderWatchOS",
             dependencies: [
                 "NativeViewShaderApple",
@@ -45,6 +54,15 @@ let package = Package(
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
             path: "apple/Tests/NativeViewShaderAppleTests"
+        ),
+        .testTarget(
+            name: "NativeViewShaderSwiftUITests",
+            dependencies: [
+                "NativeViewShaderSwiftUI",
+                "NativeViewShaderApple",
+                .product(name: "NativeViewHost", package: "host-swift"),
+            ],
+            path: "swiftui/Tests/NativeViewShaderSwiftUITests"
         ),
         .testTarget(
             name: "NativeViewShaderWatchOSTests",

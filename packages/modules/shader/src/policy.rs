@@ -25,6 +25,10 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::Dart,
             path: "packages/modules/shader/dart/lib/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::TypeScript,
+            path: "packages/modules/shader/js/",
+        },
     ];
     /// Maximum number of typed uniform entries permitted in one `ShaderUniforms` buffer.
     pub const MAX_SHADER_UNIFORMS: usize = 32;
