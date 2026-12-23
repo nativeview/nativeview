@@ -350,7 +350,7 @@ mod tests {
     };
     use nativeview_backend_headless::HeadlessBackend;
     use nativeview_style::PendingStylePatch;
-    use nativeview_tables::interaction::{InteractionState, state_rules_of};
+    use nativeview_tables::interaction::{InteractionState, style_rules_of};
     use nativeview_tables::tables::DragDrop;
     use nativeview_tables::{StylePatchExt, TestIdExt};
     use nativeview_view::{ReactiveSurface, Text};
@@ -472,10 +472,10 @@ mod tests {
         assert!(drag_row.listeners().contains(DragDropEvent::Drop));
 
         // Verify `:drag-over` zero-recomposition state rule was attached.
-        let rules = state_rules_of(surface.store(), dz_node).expect("drag-over state rules");
+        let rules = style_rules_of(surface.store(), dz_node).expect("drag-over state rules");
         assert!(rules
-            .iter()
-            .any(|(state, _)| state == InteractionState::DRAG_OVER));
+            .referenced_self_states()
+            .contains(InteractionState::DRAG_OVER));
 
         let read_label = |s: &ReactiveSurface| -> String {
             let child = s.store().children(dz_node)[0];
