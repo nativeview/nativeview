@@ -7,11 +7,32 @@ let package = Package(
     products: [
         .library(name: "NativeViewLottieAppleCore", targets: ["NativeViewLottieAppleCore"]),
         .library(name: "NativeViewLottieApple", targets: ["NativeViewLottieApple"]),
+        .library(name: "NativeViewLottieSwiftUI", targets: ["NativeViewLottieSwiftUI"]),
+        .library(name: "NativeViewLottieDirect", targets: ["NativeViewLottieDirect"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
+        .package(path: "../../backends/swiftui"),
     ],
     targets: [
+        .target(
+            name: "LottieHybridAbi",
+            dependencies: [
+                .product(name: "CNvAbi", package: "host-swift"),
+            ],
+            path: "apple/Sources/LottieHybridAbi"
+        ),
+        .target(
+            name: "NativeViewLottieDirect",
+            dependencies: [
+                "LottieHybridAbi",
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
+            ],
+            path: "apple/Sources/NativeViewLottieDirect",
+            swiftSettings: [.define("NV_NO_DIRECT_C_CLIENT"), .define("NV_MODULE_AUTOREGISTER")]
+        ),
         .target(
             name: "NativeViewLottieAppleCore",
             path: "apple/Sources/NativeViewLottieAppleCore",
@@ -40,6 +61,18 @@ let package = Package(
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],
             path: "apple/Sources/NativeViewLottieApple"
+        ),
+        .target(
+            name: "NativeViewLottieSwiftUI",
+            dependencies: [
+                "NativeViewLottieApple",
+                "NativeViewLottieAppleCore",
+                "NativeViewLottieDirect",
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
+            ],
+            path: "swiftui/Sources/NativeViewLottieSwiftUI"
         ),
         .testTarget(
             name: "NativeViewLottieAppleTests",

@@ -1,0 +1,5 @@
+module LottieHybridAbi [system] {
+  header "nv/lottie/LottieHybridAbi.generated.h"
+  header "nv/lottie/LottieHybridWire.generated.h"
+  export *
+}

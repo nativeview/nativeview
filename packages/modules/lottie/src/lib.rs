@@ -9,11 +9,16 @@
 #![warn(missing_docs)]
 
 pub mod builder;
+pub mod direct;
 pub mod eval;
 pub mod format;
 pub mod parser;
 pub mod policy;
+pub mod runtime_service;
+pub mod spec;
 pub mod types;
+#[cfg(all(feature = "cdylib", nv_runtime_module))]
+mod cdylib_exports;
 #[cfg(feature = "view")]
 mod view_ext;
 
@@ -37,6 +42,11 @@ pub use format::{
     LottieAssetView, LottieHeader, LOTTIE_ASSET_KIND, MAX_LOTTIE_WORDS,
 };
 pub use parser::{parse_lottie_json, parse_lottie_json_bytes, LottieParseError};
+pub use direct::DirectLottieEngine;
+pub use runtime_service::{
+    lottie_runtime_service, register_lottie_direct_service, unregister_lottie_direct_service,
+    wire_to_direct_lottie_service, LottieRuntimeServiceHandle, LottieRuntimeServiceOps,
+};
 pub use types::{
     LottieConfig, LottieEvent, LottieFit, LottieLoopMode, LottiePlaybackState, LottiePlaybackStep,
     LottieSpec, LOTTIE_REDUCED_MOTION_BIT,
