@@ -23,7 +23,7 @@ use crate::stack::RouteEntry;
 
 use super::RetentionPolicy;
 use crate::view_ui::back::BackGestureState;
-use crate::view_ui::hero_view::{host_supports_native_zoom, ReactiveSharedTransition, ZoomSlotContext};
+use crate::view_ui::hero_transition::{host_supports_native_zoom, ReactiveSharedTransition, ZoomSlotContext};
 use crate::view_ui::{Navigator, RouteRenderer};
 
 /// Live presentation state of a mounted route slot inside [`RetainedOutlet`].

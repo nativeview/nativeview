@@ -7,11 +7,11 @@ use crate::jsast::{self, BinOp, Expr, Stmt};
 
 use super::lin_static::LinStaticPool;
 
-mod enum_mem;
+mod enum_layout;
 
 pub(in crate::lower) use crate::classify::is_scalar_tag_enum as is_zst_only_tag_enum;
 pub(in crate::lower) use super::const_decode::decode_const_bytes;
-pub(in crate::lower) use enum_mem::{
+pub(in crate::lower) use enum_layout::{
     load_discriminant, store_discriminant, zst_tag_enum_view_call,
 };
 
@@ -190,7 +190,7 @@ pub(in crate::lower) fn load_linear_pooled(
         TypeKind::Enum { js_repr: crate::ir::types::EnumJsRepr::Tag { .. }, .. }
             if !byte_set.contains(ty) =>
         {
-            enum_mem::load_object_enum(types, byte_set, ty, info, addr, pool)
+            enum_layout::load_object_enum(types, byte_set, ty, info, addr, pool)
         }
         _ => addr,
     }
@@ -364,7 +364,7 @@ fn store_linear_inner(
         TypeKind::Enum { js_repr: crate::ir::types::EnumJsRepr::Tag { fieldless }, variants, .. }
             if !byte_set.contains(ty) =>
         {
-            if let Some(fast) = enum_mem::try_store_simple_fieldless_enum(
+            if let Some(fast) = enum_layout::try_store_simple_fieldless_enum(
                 types,
                 ty,
                 info,

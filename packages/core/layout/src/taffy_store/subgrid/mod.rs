@@ -4,7 +4,7 @@
 //! stock `taffy::compute_grid_layout`. Grids containing one or more 1D, 2D, or nested subgrids
 //! execute this zero-alloc solver backed by [`SubgridScratch`].
 
-mod col_subgrid;
+mod col;
 mod compact;
 mod distribute;
 mod expand;

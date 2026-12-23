@@ -7,7 +7,7 @@
 //! router at library load time — duplicating zero runtime, transport, or host-registry code.
 
 mod dispatch;
-mod event_sink;
+mod event;
 mod macros;
 #[cfg(test)]
 mod tests;
@@ -28,7 +28,7 @@ pub use dispatch::{
     borrow_rust_service_state, dispatch_rust_async_wire, dispatch_rust_sync_wire,
     RustWireResponder,
 };
-pub use event_sink::{rust_module_event_sink, set_rust_module_event_sink};
+pub use event::{rust_module_event_sink, set_rust_module_event_sink};
 
 /// Minimal C-ABI host ops table shared by every `impl = "rust"` runtime service:
 /// [`DirectOpsHeader`] at offset 0 followed by an opaque `Arc<T>` raw pointer (`host_ctx`) at

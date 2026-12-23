@@ -11,7 +11,7 @@ Keep this file lean. Detailed specs, ADRs, and `[INV:<id>]` definitions live in 
 - [docs/UPSTREAM.md](docs/UPSTREAM.md) — Known upstream/toolchain/OS bugs and mitigations.
 - [docs/iteration-speed.md](docs/iteration-speed.md) — UI hot-reload loop (`nv dev wait`), builds, tests, and benchmarks.
 - [docs/design/archive/backend-slimming.md](docs/design/archive/backend-slimming.md) — Backend/host placement rules and extension points (completed migration plan, archived).
-- [docs/design/docs-guidelines.md](docs/design/docs-guidelines.md) — Public documentation writing, demo, visual design, and lint rules.
+- [docs/design/guidelines.md](docs/design/guidelines.md) — Public documentation writing, demo, visual design, and lint rules.
 - [docs/delegate-brief.md](docs/delegate-brief.md) — Required lines for implementation delegate briefs.
 
 ## Core Invariants

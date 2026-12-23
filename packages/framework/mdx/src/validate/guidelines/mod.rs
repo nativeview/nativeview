@@ -1,4 +1,4 @@
-//! Public documentation guideline lint rules (see `docs/design/docs-guidelines.md`).
+//! Public documentation guideline lint rules (see `docs/design/guidelines.md`).
 //!
 //! Enforces every `[lint]` rule as [`DiagnosticSeverity::Error`] on pages that declare a
 //! frontmatter `type:`, and reports violations as [`DiagnosticSeverity::Warning`] on untyped
@@ -45,7 +45,7 @@ pub fn validate_site_guidelines(
     diagnostics
 }
 
-/// Validate a single [`CompiledPage`] against every `[lint]` rule in `docs/design/docs-guidelines.md`.
+/// Validate a single [`CompiledPage`] against every `[lint]` rule in `docs/design/guidelines.md`.
 ///
 /// Pages with frontmatter `type:` receive [`DiagnosticSeverity::Error`] for all violations;
 /// pages without `type:` receive [`DiagnosticSeverity::Warning`].

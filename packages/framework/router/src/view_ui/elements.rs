@@ -14,7 +14,7 @@ use crate::devtools::{track_router_node, untrack_router_node, RouterNodeKind};
 use crate::route::Routable;
 
 use super::back::BackGestureState;
-use super::hero_view::{ReactiveSharedTransition, ZoomSlotContext};
+use super::hero_transition::{ReactiveSharedTransition, ZoomSlotContext};
 use super::retention::{RetainedOutlet, RetentionPolicy};
 use super::{use_active_modal, use_router, Navigator, RouteRenderer};
 

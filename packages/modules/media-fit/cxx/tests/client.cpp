@@ -40,7 +40,7 @@ std::filesystem::path find_repo_root() {
     if (parent == cur) break;
     cur = parent;
   }
-  // Fallback relative to __FILE__: packages/modules/media-fit/cxx/tests/client_test.cpp -> 5 parents up.
+  // Fallback relative to __FILE__: packages/modules/media-fit/cxx/tests/client.cpp -> 5 parents up.
   auto src = std::filesystem::path(__FILE__).parent_path();
   for (int i = 0; i < 5 && !src.empty(); ++i) {
     if (std::filesystem::is_regular_file(src / "Cargo.lock", ec)) return src;

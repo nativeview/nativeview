@@ -19,7 +19,7 @@ use super::super::flex1d::helpers::{
     OverflowContainer, child_first_baseline, compute_scrollable_overflow_contribution,
 };
 use super::super::view::LayoutView;
-use super::col_subgrid::{resize_row_subgrid_indep_cols, size_and_align_col_subgrid_rows};
+use super::col::{resize_row_subgrid_indep_cols, size_and_align_col_subgrid_rows};
 use super::distribute::align_tracks;
 pub(super) use super::item_pos::{
     align_and_position_item, collect_hidden_and_oof_children, finalize_grid_overflow,

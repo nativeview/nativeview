@@ -10,7 +10,7 @@ use taffy::util::{MaybeMath, MaybeResolve, ResolveOrZero};
 
 use super::super::flex1d::helpers::measure_child_axis;
 use super::super::view::LayoutView;
-use super::col_subgrid::{measure_col_subgrid_block_size, measure_row_subgrid_inline_size};
+use super::col::{measure_col_subgrid_block_size, measure_row_subgrid_inline_size};
 use super::types::{AxisExt, KnownDimsCache, SendCompact, SubGridItem, SubTrack, TrackCounts};
 
 #[derive(Copy, Clone)]

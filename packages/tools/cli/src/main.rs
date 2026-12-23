@@ -20,7 +20,7 @@
 
 mod build;
 mod cache;
-mod cli_args;
+mod args;
 mod debug;
 mod dev;
 mod docs;
@@ -37,7 +37,7 @@ pub(crate) use nativeview_cli::{add, cargo_env, codegen, hot_diff, manifest, sha
 
 use clap::{Parser, Subcommand};
 
-pub(crate) use crate::cli_args::{
+pub(crate) use crate::args::{
     BuildArgs, DebugArgs, DevArgs, InitArgs, McpArgs, PairArgs, RunArgs, ServeArgs, XcframeworkArgs,
 };
 

@@ -1,6 +1,6 @@
 //! Safe `NvApp` module wrapper for Aether Workspace + NV Studio.
 
-mod nv_app;
+mod app;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};

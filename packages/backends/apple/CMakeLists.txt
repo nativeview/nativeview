@@ -92,7 +92,7 @@ if(NOT TARGET nv_backend_apple)
 
   option(NV_APPLE_TESTS "Build macOS AppKit pixel tests for nv_backend_apple" OFF)
   if(NV_APPLE_TESTS AND APPLE AND NOT IOS AND NOT TVOS AND NOT VISIONOS)
-    add_executable(nv_apple_borders_pixel_test "${CMAKE_CURRENT_SOURCE_DIR}/Tests/BordersPixelTest.mm")
+    add_executable(nv_apple_borders_pixel_test "${CMAKE_CURRENT_SOURCE_DIR}/Tests/BordersPixel.mm")
     set_target_properties(nv_apple_borders_pixel_test PROPERTIES
       CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
       OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON
