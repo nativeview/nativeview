@@ -355,9 +355,8 @@ pub(super) fn build_sheet_overlay_mods(
 ) -> ModifierList {
     let mut mods = ModifierList::new();
     let detent_pct = Memo::new(move || (state.with(|s| s.extent_fraction()) * 100.0).round() as u32);
-    let in_flight = Memo::new(move || {
-        state.with(|s| s.is_dragging() || s.lifecycle() == SheetLifecycleState::Opening)
-    });
+    let dragging = Memo::new(move || state.with(|s| s.is_dragging()));
+    let opening = Memo::new(move || state.with(|s| s.lifecycle() == SheetLifecycleState::Opening));
     mods.push(html_dialog_mod(move || {
         let _resync = dialog_resync_nonce.get();
         let theme = use_theme();
@@ -382,7 +381,10 @@ pub(super) fn build_sheet_overlay_mods(
             eff_dim,
         ));
         let mounted = is_open || state.with_untracked(|s| s.is_mounted());
-        let allow_close = is_open && !in_flight.get() && dis;
+        let allow_close = is_open && dis && !dragging.get();
+        // The release that ends an opening drag also clicks the backdrop, so a press there does not
+        // count until the sheet has opened. A key press is always meant: `Escape` interrupts.
+        let allow_backdrop = allow_close && !opening.get();
         let data = vec![
             ("sheet-edge".to_owned(), edge_val.as_str().to_owned()),
             ("sheet-side".to_owned(), side.as_str().to_owned()),
@@ -390,7 +392,7 @@ pub(super) fn build_sheet_overlay_mods(
         ];
         let mut spec = OverlaySpec::modal(
             mounted,
-            allow_close && close_bd_copy.get(),
+            allow_backdrop && close_bd_copy.get(),
             allow_close && close_esc_copy.get(),
             initial_scrim,
         )
