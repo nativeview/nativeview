@@ -14,6 +14,10 @@ use nativeview_test_support::loader_common::{compile_test_cdylib, TempDirGuard, 
 use nv_runtime::{CoreHostServices, ManagedHotApp};
 
 fn build_lifecycle_cdylib(dir: &Path, name: &str, log_path: &Path, tag: &str) -> std::path::PathBuf {
+    build_lifecycle_cdylib_with_state(dir, name, log_path, tag, "snap-v1")
+}
+
+fn build_lifecycle_cdylib_with_state(dir: &Path, name: &str, log_path: &Path, tag: &str, state: &str) -> std::path::PathBuf {
     let src = format!(
         r#"
 {SHARED_ABI_DEFS}
@@ -35,7 +39,7 @@ struct State {{
 
 unsafe extern "C" fn create(_sid: u32) -> *mut c_void {{
     log("create");
-    Box::into_raw(Box::new(State {{ saved: b"snap-v1".to_vec() }})).cast()
+    Box::into_raw(Box::new(State {{ saved: {state:?}.as_bytes().to_vec() }})).cast()
 }}
 
 unsafe extern "C" fn destroy(h: *mut c_void) {{
@@ -239,4 +243,22 @@ fn managed_hot_app_enforces_lifecycle_reload_and_unbind_order() {
             "{tag} must unbind tick hooks, wake, direct, and host before destroy:\n{log}"
         );
     }
+}
+
+/// An app that has no state to save must not bring back what an older generation saved.
+#[test]
+fn a_reload_restores_the_live_apps_state_and_nothing_older() {
+    let dir = TempDirGuard::new("managed-hot-app-state");
+    let log_path = dir.path().join("lifecycle.log");
+    let full = build_lifecycle_cdylib(dir.path(), "state_full", &log_path, "full");
+    let empty = build_lifecycle_cdylib_with_state(dir.path(), "state_empty", &log_path, "empty", "");
+    let last = build_lifecycle_cdylib(dir.path(), "state_last", &log_path, "last");
+    let mut app = ManagedHotApp::load(&full, SurfaceId::ROOT).expect("load");
+    app.reload(&empty, SurfaceId::ROOT).expect("reload into the app without state");
+    assert!(app.reload(&dir.path().join("missing.dylib"), SurfaceId::ROOT).is_err());
+    app.reload(&last, SurfaceId::ROOT).expect("reload from the app without state");
+    drop(app);
+    let log = std::fs::read_to_string(&log_path).expect("read lifecycle log");
+    assert!(log.contains("empty:restore:7"), "{log}");
+    assert!(!log.contains("last:restore"), "{log}");
 }

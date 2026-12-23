@@ -20,6 +20,7 @@ mod loader;
     )
 ))]
 mod module_cache;
+mod ops;
 mod queues;
 mod sandbox;
 #[cfg(any(feature = "engine-wasmi", feature = "engine-wasmtime"))]

@@ -4,11 +4,12 @@
 //! `<defs>` entries until the first actual paint operation executes inside the scope, so empty or
 //! culled subtrees emit zero markup and allocate zero memory.
 
+use nativeview_compositor::{DeferredScopes, PoppedScope};
 use nativeview_engine::LayoutRect;
 use nativeview_tables::filter::FilterStages;
 use nativeview_tables::paint::GradientStop;
 use nativeview_tables::shape::BoxShape;
-use nativeview_tables::tables::{BlendMode, CornerCurve, FadingEdgeExtents, MaskImage};
+use nativeview_tables::tables::MaskImage;
 use nativeview_tables::transform::Mat4;
 
 use super::defs::{DefKind, DefRegistry};
@@ -18,87 +19,28 @@ use super::writer::{
     write_alpha, write_box_shape_subpath, write_rrect_element_open, write_transform_attr,
 };
 
-const INLINE_SCOPE_DEPTH: usize = 64;
-const INLINE_SHAPE_DEPTH: usize = 16;
+/// A scope whose filter payload is the stage list itself.
+pub(crate) type DeferredScope = nativeview_compositor::DeferredScope<FilterStages>;
 
-#[derive(Clone, Copy)]
-pub(crate) enum DeferredScope {
-    Opacity(f32),
-    Transform([f32; 6]),
-    /// 4×4 projective transform; SVG 1.1/2 `<g transform>` supports 2D affine matrices, so
-    /// flushing extracts the 2D affine submatrix via `Mat4::to_affine_2d()`.
-    Transform3D([f32; 16]),
-    Clip(LayoutRect, f32, CornerCurve),
-    ShapeClip(LayoutRect, u32, f32),
-    FadingEdge(LayoutRect, FadingEdgeExtents),
-    Filter(FilterStages),
-    BlendMode(BlendMode),
-    MaskImage(LayoutRect, u32),
-}
-
+/// [`DeferredScopes`] plus the masks its [`DeferredScope::MaskImage`] scopes index. The value each
+/// scope opens with is its number of `<g>` tags (`0`, `1`, or `2` for dual-axis fading edges).
+#[derive(Default)]
 pub(crate) struct ScopeStack {
-    inline: [DeferredScope; INLINE_SCOPE_DEPTH],
-    /// Number of `<g>` tags actually opened for each flushed slot (`0`, `1`, or `2` for
-    /// dual-axis fading edges).
-    opened_inline: [u8; INLINE_SCOPE_DEPTH],
-    len: usize,
-    flushed: usize,
-    overflow: Vec<DeferredScope>,
-    opened_overflow: Vec<u8>,
-    shapes_inline: [BoxShape; INLINE_SHAPE_DEPTH],
-    shapes_len: usize,
-    shapes_overflow: Vec<BoxShape>,
+    scopes: DeferredScopes<FilterStages>,
     masks: Vec<MaskImage>,
     masks_len: usize,
 }
 
-impl Default for ScopeStack {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl ScopeStack {
-    pub(crate) fn new() -> Self {
-        Self {
-            inline: [DeferredScope::Opacity(1.0); INLINE_SCOPE_DEPTH],
-            opened_inline: [0; INLINE_SCOPE_DEPTH],
-            len: 0,
-            flushed: 0,
-            overflow: Vec::new(),
-            opened_overflow: Vec::new(),
-            shapes_inline: [const { BoxShape::None }; INLINE_SHAPE_DEPTH],
-            shapes_len: 0,
-            shapes_overflow: Vec::new(),
-            masks: Vec::new(),
-            masks_len: 0,
-        }
-    }
-
     /// Resets stack state in place while preserving any overflow capacities.
     pub(crate) fn clear(&mut self) {
-        self.len = 0;
-        self.flushed = 0;
-        self.overflow.clear();
-        self.opened_overflow.clear();
-        for i in 0..self.shapes_len.min(INLINE_SHAPE_DEPTH) {
-            self.shapes_inline[i] = BoxShape::None;
-        }
-        self.shapes_len = 0;
-        self.shapes_overflow.clear();
+        self.scopes.clear();
         self.masks_len = 0;
     }
 
     #[inline]
     pub(crate) fn push(&mut self, scope: DeferredScope) {
-        if self.len < INLINE_SCOPE_DEPTH {
-            self.inline[self.len] = scope;
-            self.opened_inline[self.len] = 0;
-        } else {
-            self.overflow.push(scope);
-            self.opened_overflow.push(0);
-        }
-        self.len += 1;
+        self.scopes.push(scope);
     }
 
     #[inline]
@@ -113,66 +55,10 @@ impl ScopeStack {
         self.push(DeferredScope::MaskImage(rect, idx as u32));
     }
 
+    /// See [`DeferredScopes::push_shape_clip`].
     #[inline]
     pub(crate) fn push_shape_clip(&mut self, rect: LayoutRect, shape: &BoxShape, inset_px: f32) {
-        let idx = self.shapes_len;
-        if idx < INLINE_SHAPE_DEPTH {
-            self.shapes_inline[idx] = shape.clone();
-        } else {
-            self.shapes_overflow.push(shape.clone());
-        }
-        self.shapes_len += 1;
-        self.push(DeferredScope::ShapeClip(rect, idx as u32, inset_px));
-    }
-
-    #[inline]
-    fn get(&self, idx: usize) -> DeferredScope {
-        if idx < INLINE_SCOPE_DEPTH {
-            self.inline[idx]
-        } else {
-            self.overflow[idx - INLINE_SCOPE_DEPTH]
-        }
-    }
-
-    #[inline]
-    fn set_opened(&mut self, idx: usize, count: u8) {
-        if idx < INLINE_SCOPE_DEPTH {
-            self.opened_inline[idx] = count;
-        } else {
-            self.opened_overflow[idx - INLINE_SCOPE_DEPTH] = count;
-        }
-    }
-
-    #[inline]
-    fn get_opened(&self, idx: usize) -> u8 {
-        if idx < INLINE_SCOPE_DEPTH {
-            self.opened_inline[idx]
-        } else {
-            self.opened_overflow[idx - INLINE_SCOPE_DEPTH]
-        }
-    }
-
-    #[inline]
-    fn shape(&self, idx: u32) -> &BoxShape {
-        let i = idx as usize;
-        if i < INLINE_SHAPE_DEPTH {
-            &self.shapes_inline[i]
-        } else {
-            &self.shapes_overflow[i - INLINE_SHAPE_DEPTH]
-        }
-    }
-
-    #[inline]
-    fn pop_shape(&mut self) {
-        if self.shapes_len == 0 {
-            return;
-        }
-        self.shapes_len -= 1;
-        if self.shapes_len < INLINE_SHAPE_DEPTH {
-            self.shapes_inline[self.shapes_len] = BoxShape::None;
-        } else {
-            self.shapes_overflow.pop();
-        }
+        self.scopes.push_shape_clip(rect, shape, inset_px);
     }
 
     /// Opens `<g ...>` wrappers for all pending scopes before a paint operation executes.
@@ -182,10 +68,9 @@ impl ScopeStack {
         stop_scratch: &mut Vec<GradientStop>,
         body: &mut String,
     ) {
-        while self.flushed < self.len {
-            let idx = self.flushed;
-            let scope = self.get(idx);
-            let opened: u8 = match scope {
+        let masks = &self.masks;
+        self.scopes.flush_to(self.scopes.len(), |scope, scopes| {
+            match scope {
                 DeferredScope::Opacity(alpha) => {
                     if alpha >= 0.9999 {
                         0
@@ -218,7 +103,7 @@ impl ScopeStack {
                     1
                 }
                 DeferredScope::ShapeClip(rect, shape_idx, inset_px) => {
-                    let shape = self.shape(shape_idx);
+                    let shape = scopes.shape(shape_idx);
                     if shape.is_none() {
                         0
                     } else {
@@ -302,7 +187,7 @@ impl ScopeStack {
                     }
                 }
                 DeferredScope::MaskImage(rect, midx) => {
-                    if let Some(mask) = self.masks.get(midx as usize)
+                    if let Some(mask) = masks.get(midx as usize)
                         && let Some(mid) = intern_mask_def(defs, stop_scratch, rect, mask)
                     {
                         body.push_str("<g mask=\"");
@@ -313,44 +198,24 @@ impl ScopeStack {
                         0
                     }
                 }
-            };
-            self.set_opened(idx, opened);
-            self.flushed += 1;
-        }
+            }
+        });
     }
 
     /// Pops the top scope and closes any `<g>` elements that were flushed for it.
     pub(crate) fn pop(&mut self, body: &mut String) {
-        if self.len == 0 {
-            return;
-        }
-        let idx = self.len - 1;
-        let popped = self.get(idx);
-        let opened = if self.flushed > idx {
-            self.flushed = idx;
-            self.get_opened(idx)
-        } else {
-            0
-        };
-        self.len = idx;
-        if idx >= INLINE_SCOPE_DEPTH {
-            self.overflow.pop();
-            self.opened_overflow.pop();
-        }
-        if matches!(popped, DeferredScope::ShapeClip(..)) {
-            self.pop_shape();
-        }
-        if matches!(popped, DeferredScope::MaskImage(..)) {
+        let Some(PoppedScope { scope, opened }) = self.scopes.pop() else { return };
+        if matches!(scope, DeferredScope::MaskImage(..)) {
             self.masks_len = self.masks_len.saturating_sub(1);
         }
-        for _ in 0..opened {
+        for _ in 0..opened.unwrap_or(0) {
             body.push_str("</g>");
         }
     }
 
     /// Closes any still-open flushed groups (safety net at end of document).
     pub(crate) fn close_all(&mut self, body: &mut String) {
-        while self.len > 0 {
+        while !self.scopes.is_empty() {
             self.pop(body);
         }
     }

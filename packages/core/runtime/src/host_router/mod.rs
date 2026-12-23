@@ -9,6 +9,7 @@ mod caller_slots;
 mod events;
 mod invoke;
 mod slots;
+mod tokens;
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};

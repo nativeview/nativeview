@@ -1,4 +1,4 @@
-//! Generational router token table and host-side event observer state (`DirectEventHub` bridge +
+//! Router tokens and host-side event observer state (`DirectEventHub` bridge +
 //! zero-allocation fast-path dispatch) for [`super::RuntimeHostRouter`].
 
 use std::ffi::c_void;
@@ -11,86 +11,24 @@ use nativeview_abi::{
 };
 
 use super::slots::{DrainingSlotGuard, EventObserverSlot, HostEventObserver};
+use super::tokens::TokenTable;
 use super::HostRouterShared;
 use crate::direct::DirectEventHub;
 
-#[cfg(target_pointer_width = "64")]
-const ROUTER_SLOT_BITS: u32 = 16;
-#[cfg(not(target_pointer_width = "64"))]
-const ROUTER_SLOT_BITS: u32 = 12;
-
-const ROUTER_SLOT_MASK: usize = (1usize << ROUTER_SLOT_BITS) - 1;
-const ROUTER_GEN_MASK: usize = usize::MAX >> ROUTER_SLOT_BITS;
-
-struct RouterWeakSlot {
-    generation: usize,
-    router: Option<Weak<HostRouterShared>>,
-}
-
-static ROUTER_REGISTRY: LazyLock<RwLock<Vec<RouterWeakSlot>>> = LazyLock::new(|| {
-    let lock = RwLock::new(Vec::new());
-    drop(lock.read());
-    lock
-});
+static ROUTERS: LazyLock<TokenTable<Weak<HostRouterShared>>> = LazyLock::new(TokenTable::new);
 
 /// Registers a weak handle to `shared` and returns a non-zero generational token safe to pass as
 /// an opaque `done_ctx` into `DirectWireBridgeRegistry` async calls.
 pub(super) fn register_router_token(shared: &Arc<HostRouterShared>) -> usize {
-    let mut table = ROUTER_REGISTRY.write().unwrap_or_else(|e| e.into_inner());
-    let idx = if let Some(free) = table.iter().position(|s| s.router.is_none()) {
-        free
-    } else {
-        let next = table.len();
-        assert!(
-            next <= ROUTER_SLOT_MASK,
-            "RuntimeHostRouter: router token table exhausted"
-        );
-        table.push(RouterWeakSlot {
-            generation: 0,
-            router: None,
-        });
-        next
-    };
-    let slot = &mut table[idx];
-    let mut next_gen = slot.generation.wrapping_add(1) & ROUTER_GEN_MASK;
-    if next_gen == 0 {
-        next_gen = 1;
-    }
-    slot.generation = next_gen;
-    slot.router = Some(Arc::downgrade(shared));
-    (next_gen << ROUTER_SLOT_BITS) | idx
+    ROUTERS.insert_with(|_| Arc::downgrade(shared))
 }
 
 pub(super) fn unregister_router_token(token: usize) {
-    if token == 0 {
-        return;
-    }
-    let idx = token & ROUTER_SLOT_MASK;
-    let generation = token >> ROUTER_SLOT_BITS;
-    let mut table = ROUTER_REGISTRY.write().unwrap_or_else(|e| e.into_inner());
-    if let Some(slot) = table.get_mut(idx)
-        && slot.generation == generation
-    {
-        slot.router = None;
-    }
+    drop(ROUTERS.remove(token));
 }
 
 pub(super) fn lookup_router_token(raw: *mut c_void) -> Option<Arc<HostRouterShared>> {
-    let token = raw as usize;
-    if token == 0 {
-        return None;
-    }
-    let idx = token & ROUTER_SLOT_MASK;
-    let generation = token >> ROUTER_SLOT_BITS;
-    if generation == 0 {
-        return None;
-    }
-    let guard = ROUTER_REGISTRY.read().unwrap_or_else(|e| e.into_inner());
-    let slot = guard.get(idx)?;
-    if slot.generation != generation {
-        return None;
-    }
-    slot.router.as_ref()?.upgrade()
+    ROUTERS.with(raw.addr(), Weak::upgrade).flatten()
 }
 
 struct RegisteredObserver {

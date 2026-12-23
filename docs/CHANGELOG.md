@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## One Token Table, One Dispatch Funnel, One Scope Stack & One Guest Runner Core
+
+- **Close requests (`packages/core/{layout,runtime}/`)**: an `Escape` or Back key that closes an overlay does so before later keys of the same batch are delivered, on every host. Of several such keys the first one closes, and several context-menu keys in one batch open one menu.
+- **Host callbacks (`packages/core/runtime/src/host_router/tokens.rs`)**: one generational token table stands behind every context the router hands to C, instead of two with different rules.
+- **Paint scopes (`packages/core/compositor/src/replay/scopes.rs`)**: Skia and SVG share the stack that opens a clip, transform, opacity, filter or mask group only when something paints inside it.
+- **WASM guests (`packages/framework/guest-wasm/src/runner/ops.rs`)**: the inline runner and the worker thread share the guest operations. A guest that traps is no longer asked for more frames.
+- **`nv pair` (`packages/tools/cli/src/pair/app.rs`)**: the paired app uses the same `ManagedHotApp` as the desktop and terminal hosts. It now also offers the window host service, and a reload restores only the running app's own state.
+
+---
+
 ## Escape Interrupts an Opening Sheet
 
 - **`Sheet` (`packages/framework/ui/src/components/overlays/sheet/`)**: `Escape` closes a sheet that is still sliding in. It used to do nothing until the opening animation had finished. A press on the backdrop still counts only once the sheet has opened, because the release that ends an opening drag also lands there.

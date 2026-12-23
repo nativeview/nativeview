@@ -126,6 +126,7 @@ pub use property_tree::{
     ScrollPropertyNode, TransformNode,
 };
 pub use replay::display_list::materialize_scene_display_list;
+pub use replay::{DeferredScope, DeferredScopes, PoppedScope};
 pub use replay::{
     replay_scene_into, replay_scene_into_clipped, snap_world_rect, translate_rect, ReplaySink,
     SdfBatchSink, SdfQuadInstance, SDF_KIND_RECT, SDF_KIND_SHADOW, UNCLIPPED_RECT,

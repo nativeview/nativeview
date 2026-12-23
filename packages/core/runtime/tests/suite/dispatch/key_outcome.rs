@@ -142,6 +142,20 @@ fn default_prevented_key_reports_consumed_prevent_default_dirty_or_not() {
 }
 
 #[test]
+fn a_batch_of_context_menu_keys_opens_one_menu() {
+    for with_default_action in [false, true] {
+        let mut h = mount(with_default_action);
+        h.outcome.set(KeyOutcome::Unconsumed);
+        let mut batch = EventBatchBuf::new();
+        for (ts, key) in [(1, "ContextMenu"), (2, "a"), (3, "ContextMenu")] {
+            batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: h.item, timestamp: TimestampUs(ts), key, code: "", flags: EventFlags::EMPTY, key_code: 0 });
+        }
+        h.rt.dispatch_events_with_outcome(batch.as_validated()).expect("dispatch");
+        assert_eq!(h.context_menus.get(), 1, "da={with_default_action}");
+    }
+}
+
+#[test]
 fn prevented_context_menu_key_never_synthesizes_context_menu() {
     for with_default_action in [false, true] {
         let mut h = mount(with_default_action);

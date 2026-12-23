@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use nativeview_abi::{
     FrameId, HostServiceId, KeyOutcome, NvDirectHostEnv, NvHostCallbacks, NvIntrinsicSize,
+    NvMapEntry,
     NvSizeConstraints, SurfaceId, SurfaceToken, ValidatedEvents,
 };
 use nativeview_engine::loader::{HotAppInstance, LoaderError};
@@ -374,6 +375,14 @@ impl ManagedHotApp {
         bound
     }
 
+    /// Updates the running surface's props. Reloads re-apply only the mount props given at load.
+    #[inline]
+    pub fn set_props(&mut self, entries: &[NvMapEntry]) -> bool {
+        self.instance
+            .as_mut()
+            .is_some_and(|inst| inst.set_props(entries))
+    }
+
     /// Dispatches a canonical `NvHostEventBatch` (`NVHB` v1) buffer to `NvHostApi`.
     #[inline]
     pub fn dispatch_host_batch(&mut self, batch: &[u8]) -> bool {
@@ -435,13 +444,12 @@ impl ManagedHotApp {
         })
     }
 
+    /// Takes the live app's state, even when that is empty: what an older generation saved is only
+    /// for an app that is gone.
     fn capture_saved_state(&mut self) {
         if let Some(inst) = self.instance.as_mut() {
-            let state = inst.snapshot_state();
-            if !state.is_empty() {
-                self.last_saved_state.clear();
-                self.last_saved_state.extend_from_slice(state);
-            }
+            self.last_saved_state.clear();
+            self.last_saved_state.extend_from_slice(inst.snapshot_state());
         }
     }
 
