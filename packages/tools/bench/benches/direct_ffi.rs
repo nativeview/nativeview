@@ -30,7 +30,8 @@ mod native {
     use nativeview_hybrid_macros::nativeview_hybrid_spec as _;
     use nativeview_test_support::rustc::Rustc;
 
-    const DIRECT_SERVICES_SPEC: &str = include_str!("../tests/fixtures/direct_services.rs");
+    const DIRECT_SERVICES_SPEC: &str =
+        include_str!("../../../core/codegen/tests/fixtures/direct_services.rs");
 
     const SVC_ID: u32 = 0x10BB_0001;
     const METHOD_CLEAR: u32 = 1;

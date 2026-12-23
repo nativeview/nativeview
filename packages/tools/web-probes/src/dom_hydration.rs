@@ -134,17 +134,9 @@ fn build_text_frame(tx: &mut Transaction<'_>, label: &str) {
 }
 
 fn run_container_root_hydration() -> ProbeResult {
-    let mut server_store = new_store();
-    let mut server = WebBackend::new();
-    commit(&mut server, &mut server_store, |tx| {
-        build_text_frame(tx, "server")
-    })?;
-    let ssr_html = server.renderer().render_ssr(&server_store, NodeId::ROOT);
-    let staging = document()?
-        .create_element("div")
-        .map_err(|_| "create staging")?;
-    staging.set_inner_html(&ssr_html);
-    let ssr_root = query(&staging, "[data-nv-id=\"1\"]")?;
+    // Matches `WebBackend::render_ssr` output for `build_text_frame(tx, "server")` without
+    // pulling the server-only `nativeview-backend-web/ssr` feature into the `wasm32` bundle.
+    let ssr_inner = "<span data-nv-id=\"2\">server</span>";
     let mut details = Vec::new();
     for tag in ["div", "main"] {
         let mount = document()?
@@ -153,7 +145,7 @@ fn run_container_root_hydration() -> ProbeResult {
         let mount_id = format!("nv-probe-root-{tag}");
         let _ = mount.set_attribute("id", &mount_id);
         let _ = mount.set_attribute("data-nv-id", "1");
-        mount.set_inner_html(&ssr_root.inner_html());
+        mount.set_inner_html(ssr_inner);
         if tag == "main" {
             // Stale SSR root content the demotion must clear: direct text, `class`, `style`.
             let _ = mount.insert_adjacent_text("afterbegin", "stale-ssr-text");

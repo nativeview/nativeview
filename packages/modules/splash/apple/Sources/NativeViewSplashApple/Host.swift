@@ -8,6 +8,9 @@ import SplashHybridAbi
 /// Configuration for creating an isolated `AppleSplashHost` instance (typically for tests or
 /// custom embedding).
 public struct SplashAppleConfig: Sendable, Equatable {
+    /// Default splash exit animation duration in milliseconds from `nv_splash_policy.generated.h`.
+    public static var defaultExitDurationMs: UInt32 { nv_splash_apple_default_exit_duration_ms() }
+
     public var backgroundHex: String?
     public var darkBackgroundHex: String?
     public var imageName: String?

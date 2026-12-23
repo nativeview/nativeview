@@ -81,8 +81,8 @@ fun main() {
                         url = "http://127.0.0.1:$port/hello",
                         headers = listOf(HttpHeader("X-Client", "nativeview-kotlin")),
                         body = ByteArray(0),
-                        timeoutMs = 5_000,
-                        maxResponseBytes = 65_536,
+                        timeoutMs = 0,
+                        maxResponseBytes = 0,
                         followRedirects = true,
                     ),
                 )

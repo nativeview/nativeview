@@ -42,10 +42,13 @@ pub struct RustServiceOps {
 }
 
 const _: () = {
-    assert!(core::mem::size_of::<RustServiceOps>() == 24 + core::mem::size_of::<*mut c_void>());
-    assert!(core::mem::align_of::<RustServiceOps>() == 8);
+    let align = core::mem::align_of::<RustServiceOps>();
+    let unpadded = core::mem::size_of::<DirectOpsHeader>() + core::mem::size_of::<*mut c_void>();
+    let expected = (unpadded + align - 1) & !(align - 1);
+    assert!(core::mem::size_of::<RustServiceOps>() == expected);
+    assert!(core::mem::align_of::<RustServiceOps>() == core::mem::align_of::<DirectOpsHeader>());
     assert!(core::mem::offset_of!(RustServiceOps, header) == 0);
-    assert!(core::mem::offset_of!(RustServiceOps, host_ctx) == 24);
+    assert!(core::mem::offset_of!(RustServiceOps, host_ctx) == core::mem::size_of::<DirectOpsHeader>());
 };
 
 // SAFETY: `RustServiceOps` stores an immutable `DirectOpsHeader` and an `Arc::into_raw` pointer

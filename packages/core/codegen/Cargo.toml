@@ -44,13 +44,5 @@ nativeview-workspace-hack = { workspace = true }
 name = "bench"
 harness = false
 
-[[bench]]
-name = "direct_ffi"
-harness = false
-
-[[bench]]
-name = "direct_batch"
-harness = false
-
 [lints]
 workspace = true

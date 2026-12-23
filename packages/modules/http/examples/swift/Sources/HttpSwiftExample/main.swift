@@ -90,8 +90,8 @@ struct HttpSwiftExample {
             url: url,
             headers: [HttpHeader(name: "X-Client", value: "nativeview-swift")],
             body: [],
-            timeoutMs: 5_000,
-            maxResponseBytes: 65_536,
+            timeoutMs: 0,
+            maxResponseBytes: 0,
             followRedirects: true
         ))
         let body = String(decoding: response.body, as: UTF8.self)

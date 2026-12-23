@@ -116,8 +116,8 @@ int main() {
   req.method = nv::hybrid::HttpMethod::Get;
   req.url = "http://127.0.0.1:" + std::to_string(port) + "/hello";
   req.headers.push_back({"X-Client", "nativeview-cpp"});
-  req.timeoutMs = 5000u;
-  req.maxResponseBytes = 65536u;
+  req.timeoutMs = 0u;
+  req.maxResponseBytes = 0u;
   req.followRedirects = true;
 
   std::promise<nv::host::Expected<nv::hybrid::HttpResponse, nv::hybrid::DirectError>> prom;

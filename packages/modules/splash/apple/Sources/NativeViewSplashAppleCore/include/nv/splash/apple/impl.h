@@ -25,6 +25,7 @@ extern "C" {
 #ifdef NV_SPLASH_APPLE_RUST_BUILD
 #define nv_splash_apple_is_supported nv_splash_apple_rs_is_supported
 #define nv_splash_apple_default_image_width_pt nv_splash_apple_rs_default_image_width_pt
+#define nv_splash_apple_default_exit_duration_ms nv_splash_apple_rs_default_exit_duration_ms
 #define nv_splash_apple_shared nv_splash_apple_rs_shared
 #define nv_splash_apple_create nv_splash_apple_rs_create
 #define nv_splash_apple_create_with_config nv_splash_apple_rs_create_with_config
@@ -70,6 +71,9 @@ uint8_t nv_splash_apple_is_supported(void);
 
 /* Returns the single-sourced default icon width in logical pt (`NV_DEFAULT_IMAGE_WIDTH_DP`). */
 uint32_t nv_splash_apple_default_image_width_pt(void);
+
+/* Returns the single-sourced default exit duration in ms (`NV_DEFAULT_EXIT_DURATION_MS`). */
+uint32_t nv_splash_apple_default_exit_duration_ms(void);
 
 /* Returns the process-wide shared Apple splash handle initialized from `Bundle.main.infoDictionary`. */
 NvSplashAppleHandle *nv_splash_apple_shared(void);

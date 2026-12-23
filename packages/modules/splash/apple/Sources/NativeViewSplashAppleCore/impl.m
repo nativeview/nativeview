@@ -87,6 +87,10 @@ uint32_t nv_splash_apple_default_image_width_pt(void) {
   return nv_splash_default_image_width_dp();
 }
 
+uint32_t nv_splash_apple_default_exit_duration_ms(void) {
+  return nv_splash_default_exit_duration_ms();
+}
+
 NvSplashAppleHandle *nv_splash_apple_shared(void) {
   static NvSplashAppleState *g_shared = nil;
   static dispatch_once_t once;

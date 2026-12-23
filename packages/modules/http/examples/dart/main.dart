@@ -73,8 +73,8 @@ Future<void> main() async {
       url: 'http://127.0.0.1:${server.port}/hello',
       headers: const <HttpHeader>[HttpHeader(name: 'X-Client', value: 'nativeview-dart')],
       body: Uint8List(0),
-      timeoutMs: 5000,
-      maxResponseBytes: 65536,
+      timeoutMs: 0,
+      maxResponseBytes: 0,
       followRedirects: true,
     ));
     final body = utf8.decode(response.body);

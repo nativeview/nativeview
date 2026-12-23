@@ -26,7 +26,8 @@ mod native {
     use nativeview_hybrid_macros::nativeview_hybrid_spec as _;
     use nativeview_test_support::rustc::Rustc;
 
-    const BATCH_SERVICES_SPEC: &str = include_str!("../tests/fixtures/batch_services.rs");
+    const BATCH_SERVICES_SPEC: &str =
+        include_str!("../../../core/codegen/tests/fixtures/batch_services.rs");
 
     const GENERATED_BATCH_CDYLIB_SRC: &str = r#"
 use core::ffi::c_void;

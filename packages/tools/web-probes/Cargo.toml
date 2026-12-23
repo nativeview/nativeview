@@ -13,7 +13,6 @@ bench = false
 [features]
 # Live DOM overlay, close-bridge, hydration, and TV D-Pad probes.
 issues-probes = [
-    "nativeview-backend-web/ssr",
     "dep:nativeview-accessibility-web",
     "dep:nativeview-app",
     "dep:nativeview-backend-web-runtime",

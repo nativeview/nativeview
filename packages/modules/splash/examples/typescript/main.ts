@@ -1,12 +1,12 @@
 import { NvServiceRegistry } from '@nativeview/host';
-import { SplashClient, SplashExitKind, SplashState, type SplashProvider } from '../../js/index.ts';
+import { NvSplashPolicy, SplashClient, SplashExitKind, SplashState, type SplashProvider } from '../../js/index.ts';
 
 function runQuickstart(): SplashState {
   // #region quickstart
   const splash = new SplashClient();
   splash.preventAutoHide();
   if (splash.metrics().visible) {
-    splash.hide({ kind: SplashExitKind.Fade, durationMs: 240, scaleX1000: 1000 });
+    splash.hide({ kind: SplashExitKind.Fade, durationMs: NvSplashPolicy.defaultExitDurationMs, scaleX1000: 1000 });
   }
   const state = splash.state();
   // #endregion quickstart

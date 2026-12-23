@@ -54,10 +54,6 @@ harness = false
 name = "box_kinds"
 harness = false
 
-[[bench]]
-name = "host_invoke"
-harness = false
-
 [dev-dependencies]
 nativeview-test-support = { workspace = true }
 

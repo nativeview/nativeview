@@ -55,8 +55,8 @@ async function main(): Promise<void> {
       url: `http://127.0.0.1:${port}/hello`,
       headers: [{ name: 'X-Client', value: 'nativeview-ts' }],
       body: new Uint8Array(0),
-      timeoutMs: 5_000,
-      maxResponseBytes: 65_536,
+      timeoutMs: 0,
+      maxResponseBytes: 0,
       followRedirects: true,
     });
     const body = new TextDecoder().decode(response.body);
