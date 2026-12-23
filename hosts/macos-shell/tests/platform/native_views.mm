@@ -91,6 +91,13 @@ void test_end_to_end_plugins_and_commands() {
     CHECK(weakWk != nil);
 
     RCTNvMacComponentView *rootView = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 800, 600)];
+    // The webview mount lock protects containers that are in a window.
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:rootView.frame
+                                                   styleMask:NSWindowStyleMaskBorderless
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:YES];
+    window.releasedWhenClosed = NO;
+    [window.contentView addSubview:rootView];
     NvAppleComponentHost *host = rootView.nvHost;
     CHECK(host != nil);
     [host updateSurfaceWidth:800.0f height:600.0f scaleFactor:2.0f];

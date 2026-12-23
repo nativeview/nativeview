@@ -109,13 +109,17 @@ pub(in crate::window) fn click_test_id(session: &mut KitchenSinkSession, tid: &s
 }
 
 /// Drives async work the way a woken host loop does (poll + render) until `done` holds; real
-/// `nativeview-timer` delays (tooltip open/close) elapse in wall-clock time.
+/// `nativeview-timer` delays (tooltip open/close) elapse in wall-clock time. Fails after 5 s without
+/// a frame, so an animation is not cut off when debug-build frames are slow, or after 60 s in all.
 pub(in crate::window) fn pump_async_until(session: &mut KitchenSinkSession, what: &str, done: impl Fn(&KitchenSinkSession) -> bool) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let start = std::time::Instant::now();
+    let mut last_frame = start;
     while !done(session) {
-        assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
+        assert!(last_frame.elapsed().as_secs() < 5, "no frame for 5 s while waiting for {what}");
+        assert!(start.elapsed().as_secs() < 60, "timed out waiting for {what}");
         if crate::window::DesktopApp::poll_async_work(session.app_mut()) {
             session.render_and_rasterize().expect("async frame");
+            last_frame = std::time::Instant::now();
         } else {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }

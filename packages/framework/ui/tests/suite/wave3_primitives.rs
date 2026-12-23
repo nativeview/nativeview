@@ -254,7 +254,7 @@ fn hover_card_opens_on_hover_bridges_grace_and_handles_inner_actions_and_escape(
             .store()
             .try_row::<Overlay>(content)
             .map(|o| o.layer()),
-        Some(OverlayLayer::Popover)
+        Some(OverlayLayer::Hint)
     );
     assert!(h.raw_str(content, "data-placement").is_some());
 

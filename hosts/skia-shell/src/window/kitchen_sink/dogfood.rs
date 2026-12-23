@@ -124,7 +124,7 @@ fn kitchen_sink_skia_inspector_forms_and_theme_dogfood_e2e() {
 }
 
 #[test]
-fn kitchen_sink_skia_mobile_and_dynamic_type_wheel_scroll_over_chrome_and_reset() {
+fn kitchen_sink_skia_mobile_and_dynamic_type_wheel_scroll_and_section_reset() {
     let app = nativeview_example_kitchen_sink_app::create_surface(SurfaceId::ROOT);
     let mut session = DesktopSession::new(
         RuntimeAppDesktopBridge::new(app),
@@ -141,14 +141,13 @@ fn kitchen_sink_skia_mobile_and_dynamic_type_wheel_scroll_over_chrome_and_reset(
 
     let root_id = session
         .store()
-        .find_by_test_id("kitchen-sink-root")
-        .expect("kitchen-sink-root mounted");
-    // Wheel-scroll directly over the top toolbar chrome (y = 24) on mobile (< 900px) must scroll
-    // `kitchen-sink-root` instead of returning None.
+        .find_by_test_id("ks-main-scroll")
+        .expect("ks-main-scroll mounted");
+    // The chrome is pinned on mobile (< 900px): only the content below it scrolls.
     let scrolled = session
-        .handle_scroll_logical(195.0, 24.0, 0.0, 320.0)
-        .expect("wheel scroll over mobile chrome");
-    assert!(scrolled, "wheel scroll over mobile toolbar chrome must scroll kitchen-sink-root");
+        .handle_scroll_logical(195.0, 600.0, 0.0, 320.0)
+        .expect("wheel scroll over content");
+    assert!(scrolled, "wheel scroll over the content must scroll ks-main-scroll");
     let root_y_before = session
         .backend()
         .layout_tree()
@@ -157,10 +156,10 @@ fn kitchen_sink_skia_mobile_and_dynamic_type_wheel_scroll_over_chrome_and_reset(
         .1;
     assert!(
         root_y_before > 100.0,
-        "expected kitchen-sink-root scroll_y > 100 on mobile after wheel over chrome, got {root_y_before}"
+        "expected ks-main-scroll scroll_y > 100 after a wheel over the content, got {root_y_before}"
     );
 
-    // Switching section via mobile tab must reset `kitchen-sink-root` scroll offset back to 0.
+    // Switching section via mobile tab must reset `ks-main-scroll` scroll offset back to 0.
     // Scroll back slightly or click mobile tab directly via ensure_visible_in_viewport.
     click_test_id(&mut session, "ks-mobile-tab-forms");
     let root_y_after = session
@@ -171,17 +170,17 @@ fn kitchen_sink_skia_mobile_and_dynamic_type_wheel_scroll_over_chrome_and_reset(
         .1;
     assert_eq!(
         root_y_after, 0.0,
-        "switching section on mobile must reset kitchen-sink-root scroll offset to 0"
+        "switching section on mobile must reset ks-main-scroll scroll offset to 0"
     );
 
-    // Switch to 200% Dynamic Type via Workbench, wheel-scroll over top chrome, then switch section -> resets to 0.
+    // Switch to 200% Dynamic Type via Workbench, wheel-scroll the content, then switch section -> resets to 0.
     click_test_id(&mut session, "ks-workbench-toggle");
     click_test_id(&mut session, "ks-text-scale-200");
     click_test_id(&mut session, "ks-workbench-toggle");
     let scrolled_200 = session
-        .handle_scroll_logical(195.0, 24.0, 0.0, 360.0)
-        .expect("wheel scroll over 200% chrome");
-    assert!(scrolled_200, "wheel scroll over 200% Dynamic Type chrome must scroll kitchen-sink-root");
+        .handle_scroll_logical(195.0, 600.0, 0.0, 360.0)
+        .expect("wheel scroll at 200%");
+    assert!(scrolled_200, "wheel scroll at 200% Dynamic Type must scroll ks-main-scroll");
     assert!(
         session
             .backend()
@@ -200,7 +199,7 @@ fn kitchen_sink_skia_mobile_and_dynamic_type_wheel_scroll_over_chrome_and_reset(
             .scroll_offset(root_id)
             .1,
         0.0,
-        "switching section at 200% Dynamic Type must reset kitchen-sink-root scroll offset to 0"
+        "switching section at 200% Dynamic Type must reset ks-main-scroll scroll offset to 0"
     );
 }
 

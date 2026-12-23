@@ -386,7 +386,8 @@ mod tests {
     }
 
     /// Every inline-code repository path in the docs autolinks, so each must exist; the
-    /// repository docs (`docs/*.md`) must also keep their relative Markdown links resolvable.
+    /// repository docs (`docs/*.md`) must also keep their relative Markdown links resolvable. The
+    /// changelog names files as they were when each entry shipped, so it is not checked.
     #[test]
     fn docs_repo_path_links_resolve_to_existing_files() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
@@ -394,7 +395,9 @@ mod tests {
             std::fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path())
         };
         let is_doc = |path: &std::path::Path| path.extension().is_some_and(|e| e == "mdx" || e == "md");
-        let repo_docs: Vec<_> = read_dir(&root.join("docs")).filter(|p| p.is_file() && is_doc(p)).collect();
+        let repo_docs: Vec<_> = read_dir(&root.join("docs"))
+            .filter(|p| p.is_file() && is_doc(p) && !p.ends_with("CHANGELOG.md"))
+            .collect();
         assert!(repo_docs.len() >= 5, "docs/*.md not found under {}", root.display());
         let mut docs = repo_docs.clone();
         let mut dirs = vec![root.join("docs/content")];

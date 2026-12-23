@@ -133,6 +133,7 @@ int main() {
           auto *self = static_cast<DragSpyApp *>(h);
           for (const NvEvent &ev : nv::host::batch_events(batch)) {
             if (ev.table == NV_TABLE_CUSTOM && ev.node == 0x00FFFFFFu) return self->dirty ? 1u : 0u;
+            if (ev.table != NV_TABLE_DRAG_DROP_KEY) continue;  // attaching also reports layout
             const auto b = nv::host::event_bytes(ev, batch);
             self->events.push_back(DragSpyEvent{ev, std::vector<uint8_t>(b.begin(), b.end())});
           }

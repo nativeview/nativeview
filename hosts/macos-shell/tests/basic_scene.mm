@@ -491,15 +491,17 @@ void run_basic_scene_tests(RCTNvMacComponentView *view) {
     // a `nil` `borderColor` as opaque black, so it takes zero width instead.
     CALayer *layer = [CALayer layer];
     nv::apple::NodeStyle style;
-    style.border_width = 1.0f;
-    style.border_rgba = 0x00FF0000u;
-    nv::apple::apply_common_layer_style(layer, style, CGSizeMake(40, 20));
+    auto apply_border = [&](uint32_t rgba) {
+      style.border_width = 1.0f;
+      style.border_rgba = rgba;
+      style.resolved_borders = nv::host::resolve_box_borders(1.0f, rgba, NV_BORDER_STYLE_SOLID, nullptr, false);
+      nv::apple::apply_common_layer_style(layer, style, CGSizeMake(40, 20));
+    };
+    apply_border(0x00FF0000u);
     CHECK(near(layer.borderWidth, 0.0));
-    style.border_rgba = 0xFF102030u;
-    nv::apple::apply_common_layer_style(layer, style, CGSizeMake(40, 20));
+    apply_border(0xFF102030u);
     CHECK(near(layer.borderWidth, 1.0) && layer.borderColor != nil && CGColorGetAlpha(layer.borderColor) > 0.99);
-    style.border_rgba = 0u;
-    nv::apple::apply_common_layer_style(layer, style, CGSizeMake(40, 20));
+    apply_border(0u);
     CHECK(near(layer.borderWidth, 0.0));
   }
 
