@@ -185,4 +185,64 @@ final class AppleFilesystemHostTests: XCTestCase {
             XCTAssertEqual(count, 0)
         }
     }
+
+    func testCapabilitiesFileIoAndSecurityScopedGrants() async throws {
+        let host = AppleFilesystemHost()
+        let client = FilesystemClient(provider: host, surface: surf)
+
+        let caps = try client.capabilities()
+        XCTAssertTrue(caps.supportsAppStorage)
+        XCTAssertTrue(caps.supportsFileIo)
+        XCTAssertTrue(caps.supportsPersistableGrants)
+        XCTAssertTrue(caps.supportsRawPaths)
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nv-fs-apple-v2-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let fileURL = tmpDir.appendingPathComponent("sample.bin")
+        let path = fileURL.path
+        let payload: [UInt8] = [0x4E, 0x56, 0x00, 0x01, 0xFE, 0xFF]
+
+        // Missing file -> notFound; invalid empty/NUL -> invalidArg.
+        do {
+            _ = try await client.readFile(path)
+            XCTFail("expected notFound")
+        } catch DirectError.status(let code) {
+            XCTAssertEqual(code, ModStatus.notFound.rawValue)
+        }
+        do {
+            try await client.writeFile(uri: "", data: payload)
+            XCTFail("expected invalidArg")
+        } catch DirectError.status(let code) {
+            XCTAssertEqual(code, ModStatus.invalidArg.rawValue)
+        }
+
+        // Write + read round-trip via raw path and file:// URL.
+        try await client.writeFile(uri: path, data: payload)
+        let readRaw = try await client.readFile(path)
+        XCTAssertEqual(readRaw, payload)
+        let readUri = try await client.readFile(fileURL.absoluteString)
+        XCTAssertEqual(readUri, payload)
+
+        // Grant check/request/persist/resolve/release lifecycle.
+        let rwGrant = try await client.checkGrant(uri: path, mode: .readWrite)
+        XCTAssertEqual(rwGrant, .granted)
+        let reqGrant = try await client.requestGrant(uri: fileURL.absoluteString, mode: .read)
+        XCTAssertEqual(reqGrant, .granted)
+        let token = try await client.persistGrant(uri: path, mode: .readWrite)
+        XCTAssertFalse(token.isEmpty)
+        let resolved = try await client.resolveGrant(token)
+        XCTAssertEqual(
+            URL(fileURLWithPath: resolved).resolvingSymlinksInPath().path,
+            fileURL.resolvingSymlinksInPath().path
+        )
+        try await client.releaseGrant(token)
+
+        // Delete and verify missing afterward.
+        try await client.deleteFile(path)
+        let afterDeleteGrant = try await client.checkGrant(uri: path, mode: .read)
+        XCTAssertEqual(afterDeleteGrant, .denied)
+    }
 }

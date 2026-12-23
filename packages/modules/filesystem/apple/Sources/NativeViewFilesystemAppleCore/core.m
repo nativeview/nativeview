@@ -5,7 +5,7 @@ NSString* nv_fs_nsstring_utf8(const char* ptr, size_t len) {
   return nv_objc_nsstring_from_utf8(ptr, len);
 }
 
-static void nv_emit_nsstring_path(
+void nv_fs_emit_nsstring_path(
     NSString* path,
     BOOL strip_slash,
     nv_fs_apple_str_cb on_path,
@@ -246,6 +246,7 @@ NSString* nv_fs_sanitize_ios_filename(NSString* raw_name) {
   if ((self = [super init])) {
     pthread_mutex_init(&_mu, NULL);
     _pending = [NSMutableDictionary dictionary];
+    _trackedGrants = [NSMutableSet set];
     _destroyed = NO;
   }
   return self;
@@ -331,7 +332,7 @@ int32_t nv_fs_apple_standard_path(uint8_t kind, nv_fs_apple_str_cb on_path, void
     if (kind == NV_FS_STD_TEMP) {
       NSString* tmp = NSTemporaryDirectory();
       if (tmp.length == 0u) return NV_FS_APPLE_IO_ERROR;
-      nv_emit_nsstring_path(tmp, YES, on_path, ctx);
+      nv_fs_emit_nsstring_path(tmp, YES, on_path, ctx);
       return NV_FS_APPLE_OK;
     }
 
@@ -358,7 +359,7 @@ int32_t nv_fs_apple_standard_path(uint8_t kind, nv_fs_apple_str_cb on_path, void
     if (kind == NV_FS_STD_CONFIG) {
       url = [url URLByAppendingPathComponent:@"Preferences" isDirectory:YES];
     }
-    nv_emit_nsstring_path(url.path, YES, on_path, ctx);
+    nv_fs_emit_nsstring_path(url.path, YES, on_path, ctx);
     return NV_FS_APPLE_OK;
   }
 }
@@ -379,6 +380,7 @@ void nv_fs_apple_host_destroy(NvFsAppleHost* host) {
     impl->_destroyed = YES;
     ops = impl->_pending.allValues;
     [impl->_pending removeAllObjects];
+    [impl->_trackedGrants removeAllObjects];
     pthread_mutex_unlock(&impl->_mu);
 
     for (NvFsApplePendingOp* op in ops) {

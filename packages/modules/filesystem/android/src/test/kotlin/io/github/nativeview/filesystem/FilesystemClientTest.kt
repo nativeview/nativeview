@@ -6,12 +6,18 @@ import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.NvServiceRegistry
 import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.hybrid.AccessMode
 import io.github.nativeview.hybrid.FileFilter
 import io.github.nativeview.hybrid.FilePickerOptions
+import io.github.nativeview.hybrid.FilesystemCapabilities
 import io.github.nativeview.hybrid.FilesystemClient
 import io.github.nativeview.hybrid.FilesystemDirectConstants
+import io.github.nativeview.hybrid.GrantState
 import io.github.nativeview.hybrid.SaveFileOptions
 import io.github.nativeview.hybrid.StandardPathKind
+import java.io.File
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertFalse
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -64,6 +70,20 @@ class FilesystemClientTest {
     private class MockFilesystemTransport : NvTransport {
         override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray {
             assertEquals(FilesystemDirectConstants.SERVICE_ID, serviceId)
+            if (methodId == FilesystemDirectConstants.METHOD_CAPABILITIES) {
+                val w = WireCodec.Writer()
+                FilesystemCapabilities(
+                    supportsAppStorage = true,
+                    supportsUserDirs = true,
+                    supportsPickFiles = true,
+                    supportsPickDirectories = true,
+                    supportsSaveInPlace = true,
+                    supportsFileIo = true,
+                    supportsPersistableGrants = true,
+                    supportsRawPaths = false,
+                ).encodeWire(w)
+                return w.toByteArray()
+            }
             if (methodId == FilesystemDirectConstants.METHOD_STANDARD_PATH) {
                 val r = WireCodec.Reader(request)
                 val kind = StandardPathKind.fromRaw(r.readU8())
@@ -120,8 +140,28 @@ class FilesystemClientTest {
         NvServiceRegistry.registerProvider(FilesystemDirectConstants.SERVICE_ID, host)
 
         val client = FilesystemClient()
+        val caps = client.capabilities()
+        assertTrue(caps.supportsAppStorage)
+        assertTrue(caps.supportsFileIo)
+        assertTrue(caps.supportsPersistableGrants)
+        assertFalse(caps.supportsRawPaths)
+
         val dataPath = client.standardPath(StandardPathKind.Data)
         assertTrue(dataPath.isNotEmpty())
+
+        // Local file I/O + grant lifecycle via FilesystemClient.
+        val sampleFile = File(dataPath, "v2_sample.bin")
+        val payload = byteArrayOf(1, 2, 3, 127, -1)
+        client.writeFile(sampleFile.absolutePath, payload)
+        assertArrayEquals(payload, client.readFile(sampleFile.absolutePath))
+        assertArrayEquals(payload, client.readFile(sampleFile.toURI().toString()))
+        assertEquals(GrantState.Granted, client.checkGrant(sampleFile.absolutePath, AccessMode.ReadWrite))
+        assertEquals(GrantState.Granted, client.requestGrant(sampleFile.absolutePath, AccessMode.Read))
+        val token = client.persistGrant(sampleFile.absolutePath, AccessMode.ReadWrite)
+        assertEquals(sampleFile.canonicalPath, client.resolveGrant(token))
+        client.releaseGrant(token)
+        client.deleteFile(sampleFile.absolutePath)
+        assertEquals(GrantState.Denied, client.checkGrant(sampleFile.absolutePath, AccessMode.Read))
 
         val picked = client.pickFiles(
             FilePickerOptions(

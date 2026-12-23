@@ -30,6 +30,7 @@
 #define NvFsApplePendingOp NvFsAppleRustPendingOp
 #define NvFsAppleHostImpl NvFsAppleRustHostImpl
 #define nv_fs_nsstring_utf8 nv_fs_rs_nsstring_utf8
+#define nv_fs_emit_nsstring_path nv_fs_rs_emit_nsstring_path
 #define nv_fs_content_types_from_filters nv_fs_rs_content_types_from_filters
 #define nv_fs_invoke_pick_urls nv_fs_rs_invoke_pick_urls
 #define nv_fs_invoke_save_url nv_fs_rs_invoke_save_url
@@ -69,6 +70,7 @@ NSString* nv_fs_sanitize_ios_filename(NSString* raw_name);
  @public
   pthread_mutex_t _mu;
   NSMutableDictionary<NSNumber*, NvFsApplePendingOp*>* _pending;
+  NSMutableSet<NSString*>* _trackedGrants;
   BOOL _destroyed;
 }
 - (BOOL)isPendingOp:(NvFsApplePendingOp*)op forRequestId:(uint64_t)request_id;
@@ -76,6 +78,11 @@ NSString* nv_fs_sanitize_ios_filename(NSString* raw_name);
 @end
 
 NSString* nv_fs_nsstring_utf8(const char* ptr, size_t len);
+void nv_fs_emit_nsstring_path(
+    NSString* path,
+    BOOL strip_slash,
+    nv_fs_apple_str_cb on_path,
+    void* ctx);
 NSArray<UTType*>* nv_fs_content_types_from_filters(
     const NvFsAppleFilter* filters,
     size_t filter_count);

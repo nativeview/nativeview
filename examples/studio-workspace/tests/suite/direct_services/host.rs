@@ -108,6 +108,19 @@ impl ControllableAsyncFs {
 }
 
 impl FilesystemBackend for ControllableAsyncFs {
+    fn capabilities(&self) -> Result<nativeview_filesystem::FilesystemCapabilities, NvModStatus> {
+        Ok(nativeview_filesystem::FilesystemCapabilities {
+            supports_app_storage: true,
+            supports_user_dirs: true,
+            supports_pick_files: true,
+            supports_pick_directories: true,
+            supports_save_in_place: true,
+            supports_file_io: false,
+            supports_persistable_grants: false,
+            supports_raw_paths: true,
+        })
+    }
+
     fn standard_path(&self, _kind: StandardPathKind) -> Result<String, NvModStatus> {
         Ok(std::env::temp_dir().to_string_lossy().into_owned())
     }
@@ -140,6 +153,82 @@ impl FilesystemAsyncBackend for ControllableAsyncFs {
         }
         self.pending_saves.lock().expect("saves lock").push(on_done);
         Some(self.next_backend_id.fetch_add(1, Ordering::Relaxed))
+    }
+
+    fn read_file(
+        &self,
+        _uri: &str,
+        on_done: Box<dyn FnOnce(Result<Vec<u8>, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Err(NvModStatus::Unsupported));
+        None
+    }
+
+    fn write_file(
+        &self,
+        _uri: &str,
+        _data: &[u8],
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Err(NvModStatus::Unsupported));
+        None
+    }
+
+    fn delete_file(
+        &self,
+        _uri: &str,
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Err(NvModStatus::Unsupported));
+        None
+    }
+
+    fn persist_grant(
+        &self,
+        _uri: &str,
+        _mode: nativeview_filesystem::AccessMode,
+        on_done: Box<dyn FnOnce(Result<String, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Err(NvModStatus::Unsupported));
+        None
+    }
+
+    fn resolve_grant(
+        &self,
+        _token: &str,
+        on_done: Box<dyn FnOnce(Result<String, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Err(NvModStatus::Unsupported));
+        None
+    }
+
+    fn check_grant(
+        &self,
+        _uri: &str,
+        _mode: nativeview_filesystem::AccessMode,
+        on_done: Box<dyn FnOnce(Result<nativeview_filesystem::GrantState, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Ok(nativeview_filesystem::GrantState::Unsupported));
+        None
+    }
+
+    fn request_grant(
+        &self,
+        _uri: &str,
+        _mode: nativeview_filesystem::AccessMode,
+        on_done: Box<dyn FnOnce(Result<nativeview_filesystem::GrantState, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Ok(nativeview_filesystem::GrantState::Unsupported));
+        None
+    }
+
+    fn release_grant(
+        &self,
+        _token: &str,
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Err(NvModStatus::Unsupported));
+        None
     }
 
     fn cancel(&self, _request_id: u64) {

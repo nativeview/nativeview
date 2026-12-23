@@ -9,16 +9,33 @@ import {
   type NvServiceTransport,
 } from '@nativeview/host';
 import {
+  AccessMode,
   FilesystemClient,
   FilesystemMethods,
+  GrantState,
   StandardPathKind,
   decodeSaveFileOptionsWire,
+  encodeFilesystemCapabilitiesWire,
   type FilesystemProvider,
 } from '../index.ts';
 
 class MockFilesystemTransport implements NvServiceTransport {
   invokeSync(serviceId: number, methodId: number, request: Uint8Array): Uint8Array {
     assert.equal(serviceId, FilesystemClient.SERVICE_ID);
+    if (methodId === FilesystemMethods.capabilities) {
+      const w = new WireWriter();
+      encodeFilesystemCapabilitiesWire(w, {
+        supportsAppStorage: true,
+        supportsUserDirs: true,
+        supportsPickFiles: true,
+        supportsPickDirectories: true,
+        supportsSaveInPlace: true,
+        supportsFileIo: true,
+        supportsPersistableGrants: true,
+        supportsRawPaths: false,
+      });
+      return w.toBytes();
+    }
     if (methodId === FilesystemMethods.standardPath) {
       const r = new WireReader(request);
       const kind = r.readU8();
@@ -58,15 +75,53 @@ class MockFilesystemTransport implements NvServiceTransport {
       out.set(encoded, 1);
       return out;
     }
+    if (methodId === FilesystemMethods.readFile) {
+      return new Uint8Array([0xde, 0xad, 0xbe, 0xef]);
+    }
+    if (
+      methodId === FilesystemMethods.writeFile ||
+      methodId === FilesystemMethods.deleteFile ||
+      methodId === FilesystemMethods.releaseGrant
+    ) {
+      return new Uint8Array();
+    }
+    if (methodId === FilesystemMethods.persistGrant) {
+      return new TextEncoder().encode('mock-grant-token');
+    }
+    if (methodId === FilesystemMethods.resolveGrant) {
+      return new TextEncoder().encode('/mock/documents/v2.bin');
+    }
+    if (
+      methodId === FilesystemMethods.checkGrant ||
+      methodId === FilesystemMethods.requestGrant
+    ) {
+      return new Uint8Array([GrantState.Granted]);
+    }
     throw new DirectError(ModStatus.Unsupported, 'unknown async');
   }
 
   async *events(): AsyncIterable<{ serviceId: number; eventId: number; flags: number; payload: Uint8Array }> {}
 }
 
-test('FilesystemClient over registered in-process provider handles paths, pick/save, and AbortSignal', async () => {
+test('FilesystemClient over registered in-process provider handles v2 capabilities, I/O, grants, pick/save, and AbortSignal', async () => {
   const cancelledIds: number[] = [];
+  const files = new Map<string, Uint8Array>();
+  const grants = new Map<string, { uri: string; mode: AccessMode }>();
+  let nextGrant = 1;
+
   const provider: FilesystemProvider = {
+    capabilities() {
+      return {
+        supportsAppStorage: true,
+        supportsUserDirs: true,
+        supportsPickFiles: true,
+        supportsPickDirectories: true,
+        supportsSaveInPlace: true,
+        supportsFileIo: true,
+        supportsPersistableGrants: true,
+        supportsRawPaths: true,
+      };
+    },
     standardPath(kind) {
       if (kind === StandardPathKind.Downloads) {
         throw new DirectError(ModStatus.Unsupported, 'unsupported');
@@ -79,6 +134,42 @@ test('FilesystemClient over registered in-process provider handles paths, pick/s
     async saveFile(opts) {
       return opts.defaultName ? `/mem/${opts.defaultName}` : null;
     },
+    async readFile(uri) {
+      const bytes = files.get(uri);
+      if (!bytes) throw new DirectError(ModStatus.NotFound, 'missing');
+      return bytes;
+    },
+    async writeFile(uri, data) {
+      files.set(uri, new Uint8Array(data));
+    },
+    async deleteFile(uri) {
+      if (!files.delete(uri)) throw new DirectError(ModStatus.NotFound, 'missing');
+    },
+    async persistGrant(uri, mode) {
+      const token = `js-grant-${nextGrant++}`;
+      grants.set(token, { uri, mode });
+      return token;
+    },
+    async resolveGrant(token) {
+      const entry = grants.get(token);
+      if (!entry) throw new DirectError(ModStatus.NotFound, 'missing token');
+      return entry.uri;
+    },
+    async checkGrant(uri, mode) {
+      for (const entry of grants.values()) {
+        if (entry.uri === uri && (entry.mode === AccessMode.ReadWrite || mode === AccessMode.Read)) {
+          return GrantState.Granted;
+        }
+      }
+      return GrantState.Prompt;
+    },
+    async requestGrant(uri, mode) {
+      grants.set(`req-${nextGrant++}`, { uri, mode });
+      return GrantState.Granted;
+    },
+    async releaseGrant(token) {
+      if (!grants.delete(token)) throw new DirectError(ModStatus.NotFound, 'missing token');
+    },
     cancel(reqId) {
       cancelledIds.push(reqId);
     },
@@ -87,6 +178,10 @@ test('FilesystemClient over registered in-process provider handles paths, pick/s
   NvServiceRegistry.registerProvider(FilesystemClient.SERVICE_ID, provider);
   try {
     const client = new FilesystemClient();
+    const caps = client.capabilities();
+    assert.equal(caps.supportsFileIo, true);
+    assert.equal(caps.supportsPersistableGrants, true);
+
     assert.equal(client.standardPath(StandardPathKind.Documents), '/mem/documents');
     assert.throws(
       () => client.standardPath(StandardPathKind.Downloads),
@@ -110,6 +205,18 @@ test('FilesystemClient over registered in-process provider handles paths, pick/s
     });
     assert.equal(saved, '/mem/report.txt');
 
+    // File I/O + grants round-trip.
+    const payload = new Uint8Array([1, 2, 3, 255]);
+    await client.writeFile('/mem/docs/v2.bin', payload);
+    assert.deepEqual(await client.readFile('/mem/docs/v2.bin'), payload);
+    assert.equal(await client.checkGrant('/mem/docs/v2.bin', AccessMode.Read), GrantState.Prompt);
+    const token = await client.persistGrant('/mem/docs/v2.bin', AccessMode.ReadWrite);
+    assert.equal(await client.resolveGrant(token), '/mem/docs/v2.bin');
+    assert.equal(await client.checkGrant('/mem/docs/v2.bin', AccessMode.ReadWrite), GrantState.Granted);
+    assert.equal(await client.requestGrant('/mem/docs/v2.bin', AccessMode.Read), GrantState.Granted);
+    await client.releaseGrant(token);
+    await client.deleteFile('/mem/docs/v2.bin');
+
     const ac = new AbortController();
     ac.abort();
     await assert.rejects(
@@ -126,8 +233,11 @@ test('FilesystemClient over registered in-process provider handles paths, pick/s
   }
 });
 
-test('FilesystemClient.fromTransport over MockFilesystemTransport round-trips', async () => {
+test('FilesystemClient.fromTransport over MockFilesystemTransport round-trips v2 methods', async () => {
   const client = FilesystemClient.fromTransport(new MockFilesystemTransport());
+  const caps = client.capabilities();
+  assert.equal(caps.supportsFileIo, true);
+  assert.equal(caps.supportsRawPaths, false);
   assert.equal(client.standardPath(StandardPathKind.Documents), '/mock/documents');
   assert.deepEqual(
     await client.pickFiles({ title: null, initialDir: null, filters: [], allowMultiple: false, pickDirectories: false }),
@@ -137,4 +247,13 @@ test('FilesystemClient.fromTransport over MockFilesystemTransport round-trips', 
     await client.saveFile({ title: null, defaultName: null, initialDir: null, filters: [] }),
     null,
   );
+  assert.deepEqual(await client.readFile('/mock/v2.bin'), new Uint8Array([0xde, 0xad, 0xbe, 0xef]));
+  await client.writeFile('/mock/v2.bin', new Uint8Array([1, 2]));
+  await client.deleteFile('/mock/v2.bin');
+  const tok = await client.persistGrant('/mock/v2.bin', AccessMode.ReadWrite);
+  assert.equal(tok, 'mock-grant-token');
+  assert.equal(await client.resolveGrant(tok), '/mock/documents/v2.bin');
+  assert.equal(await client.checkGrant('/mock/v2.bin', AccessMode.Read), GrantState.Granted);
+  assert.equal(await client.requestGrant('/mock/v2.bin', AccessMode.ReadWrite), GrantState.Granted);
+  await client.releaseGrant(tok);
 });

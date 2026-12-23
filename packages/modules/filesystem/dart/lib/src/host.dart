@@ -157,6 +157,21 @@ final class DartFilesystemHost extends FilesystemProvider {
   int get pendingRequestCount => _pendingCancels.length;
 
   @override
+  FilesystemCapabilities capabilities(NvSurfaceToken surface) {
+    final hasPicker = _pickerDelegate != null;
+    return FilesystemCapabilities(
+      supportsAppStorage: true,
+      supportsUserDirs: !Platform.isIOS,
+      supportsPickFiles: hasPicker,
+      supportsPickDirectories: hasPicker,
+      supportsSaveInPlace: hasPicker,
+      supportsFileIo: true,
+      supportsPersistableGrants: true,
+      supportsRawPaths: true,
+    );
+  }
+
+  @override
   String standardPath(NvSurfaceToken surface, StandardPathKind kind) {
     final override = _standardPathResolver?.call(kind);
     if (override != null) {
@@ -309,6 +324,128 @@ final class DartFilesystemHost extends FilesystemProvider {
     return completer.future;
   }
 
+  static String _normalizeUriToPath(String uri) {
+    _requireNonEmptyPath(uri);
+    if (uri.startsWith('file://')) {
+      final parsed = Uri.tryParse(uri);
+      if (parsed == null) {
+        throw DirectException(ModStatus.invalidArg.code, 'malformed file URI');
+      }
+      final filePath = parsed.toFilePath(windows: Platform.isWindows);
+      _requireNonEmptyPath(filePath);
+      return filePath;
+    }
+    final schemeIdx = uri.indexOf('://');
+    if (schemeIdx >= 2) {
+      throw DirectException(ModStatus.unsupported.code, 'unsupported URI scheme: $uri');
+    }
+    return uri;
+  }
+
+  static GrantState _checkPathGrantSync(String path, AccessMode mode) {
+    final type = FileSystemEntity.typeSync(path);
+    if (type == FileSystemEntityType.notFound) {
+      return GrantState.denied;
+    }
+    if (type == FileSystemEntityType.directory) {
+      try {
+        Directory(path).listSync(followLinks: false);
+        return GrantState.granted;
+      } on FileSystemException {
+        return GrantState.denied;
+      }
+    }
+    try {
+      final raf = File(path).openSync(
+        mode: mode == AccessMode.read ? FileMode.read : FileMode.append,
+      );
+      raf.closeSync();
+      return GrantState.granted;
+    } on FileSystemException {
+      return GrantState.denied;
+    }
+  }
+
+  @override
+  Future<Uint8List> readFile(NvSurfaceToken surface, String uri, {int requestId = 0}) async {
+    final path = _normalizeUriToPath(uri);
+    try {
+      return await File(path).readAsBytes();
+    } on FileSystemException catch (e) {
+      throw DirectException(mapFileSystemExceptionStatus(e).code, e.message);
+    }
+  }
+
+  @override
+  Future<void> writeFile(NvSurfaceToken surface, String uri, Uint8List data, {int requestId = 0}) async {
+    final path = _normalizeUriToPath(uri);
+    try {
+      await File(path).writeAsBytes(data, flush: true);
+    } on FileSystemException catch (e) {
+      throw DirectException(mapFileSystemExceptionStatus(e).code, e.message);
+    }
+  }
+
+  @override
+  Future<void> deleteFile(NvSurfaceToken surface, String uri, {int requestId = 0}) async {
+    final path = _normalizeUriToPath(uri);
+    try {
+      await File(path).delete();
+    } on FileSystemException catch (e) {
+      throw DirectException(mapFileSystemExceptionStatus(e).code, e.message);
+    }
+  }
+
+  @override
+  Future<String> persistGrant(NvSurfaceToken surface, String uri, AccessMode mode, {int requestId = 0}) async {
+    final path = _normalizeUriToPath(uri);
+    final type = FileSystemEntity.typeSync(path);
+    if (type == FileSystemEntityType.notFound) {
+      throw DirectException(ModStatus.notFound.code, 'path not found: $path');
+    }
+    if (_checkPathGrantSync(path, mode) != GrantState.granted) {
+      throw DirectException(ModStatus.permissionDenied.code, 'permission denied: $path');
+    }
+    try {
+      return type == FileSystemEntityType.directory
+          ? Directory(path).resolveSymbolicLinksSync()
+          : File(path).resolveSymbolicLinksSync();
+    } on FileSystemException catch (e) {
+      throw DirectException(mapFileSystemExceptionStatus(e).code, e.message);
+    }
+  }
+
+  @override
+  Future<String> resolveGrant(NvSurfaceToken surface, String token, {int requestId = 0}) async {
+    final path = _normalizeUriToPath(token);
+    final type = FileSystemEntity.typeSync(path);
+    if (type == FileSystemEntityType.notFound) {
+      throw DirectException(ModStatus.notFound.code, 'grant target not found: $path');
+    }
+    try {
+      return type == FileSystemEntityType.directory
+          ? Directory(path).resolveSymbolicLinksSync()
+          : File(path).resolveSymbolicLinksSync();
+    } on FileSystemException catch (e) {
+      throw DirectException(mapFileSystemExceptionStatus(e).code, e.message);
+    }
+  }
+
+  @override
+  Future<GrantState> checkGrant(NvSurfaceToken surface, String uri, AccessMode mode, {int requestId = 0}) async {
+    final path = _normalizeUriToPath(uri);
+    return _checkPathGrantSync(path, mode);
+  }
+
+  @override
+  Future<GrantState> requestGrant(NvSurfaceToken surface, String uri, AccessMode mode, {int requestId = 0}) =>
+      checkGrant(surface, uri, mode, requestId: requestId);
+
+  @override
+  Future<void> releaseGrant(NvSurfaceToken surface, String token, {int requestId = 0}) async {
+    _normalizeUriToPath(token);
+  }
+
   @override
   void cancel(int requestId) {
     if (requestId == 0) {
@@ -443,6 +580,9 @@ final class _DartHostLocalProvider implements FilesystemLocalProvider {
   int _nextReqId = 1;
 
   @override
+  FilesystemCapabilities capabilities() => _host.capabilities(nvSurfaceToken());
+
+  @override
   String standardPath(StandardPathKind kind) => _host.standardPath(nvSurfaceToken(), kind);
 
   @override
@@ -464,4 +604,36 @@ final class _DartHostLocalProvider implements FilesystemLocalProvider {
     final unreg = cancelToken?.onCancel(() => _host.cancel(reqId));
     return _host.saveFile(nvSurfaceToken(), opts, requestId: reqId).whenComplete(() => unreg?.call());
   }
+
+  @override
+  Future<Uint8List> readFile(String uri, {NvCancelToken? cancelToken}) =>
+      _host.readFile(nvSurfaceToken(), uri, requestId: _nextReqId++);
+
+  @override
+  Future<void> writeFile(String uri, Uint8List data, {NvCancelToken? cancelToken}) =>
+      _host.writeFile(nvSurfaceToken(), uri, data, requestId: _nextReqId++);
+
+  @override
+  Future<void> deleteFile(String uri, {NvCancelToken? cancelToken}) =>
+      _host.deleteFile(nvSurfaceToken(), uri, requestId: _nextReqId++);
+
+  @override
+  Future<String> persistGrant(String uri, AccessMode mode, {NvCancelToken? cancelToken}) =>
+      _host.persistGrant(nvSurfaceToken(), uri, mode, requestId: _nextReqId++);
+
+  @override
+  Future<String> resolveGrant(String token, {NvCancelToken? cancelToken}) =>
+      _host.resolveGrant(nvSurfaceToken(), token, requestId: _nextReqId++);
+
+  @override
+  Future<GrantState> checkGrant(String uri, AccessMode mode, {NvCancelToken? cancelToken}) =>
+      _host.checkGrant(nvSurfaceToken(), uri, mode, requestId: _nextReqId++);
+
+  @override
+  Future<GrantState> requestGrant(String uri, AccessMode mode, {NvCancelToken? cancelToken}) =>
+      _host.requestGrant(nvSurfaceToken(), uri, mode, requestId: _nextReqId++);
+
+  @override
+  Future<void> releaseGrant(String token, {NvCancelToken? cancelToken}) =>
+      _host.releaseGrant(nvSurfaceToken(), token, requestId: _nextReqId++);
 }

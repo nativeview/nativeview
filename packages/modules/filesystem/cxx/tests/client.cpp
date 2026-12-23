@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -19,16 +20,23 @@ using nv::host::ServiceTransport;
 using nv::host::Unexpected;
 using nv::host::WireReader;
 using nv::host::WireWriter;
+using nv::hybrid::AccessMode;
 using nv::hybrid::FileFilter;
 using nv::hybrid::FilePickerOptions;
+using nv::hybrid::FilesystemCapabilities;
 using nv::hybrid::FilesystemClient;
 using nv::hybrid::FilesystemHostRegistration;
 using nv::hybrid::FilesystemProvider;
+using nv::hybrid::GrantState;
 using nv::hybrid::SaveFileOptions;
 using nv::hybrid::StandardPathKind;
 
 class StubFilesystemProvider final : public FilesystemProvider {
  public:
+  FilesystemCapabilities capabilities(NvSurfaceToken) override {
+    return FilesystemCapabilities{true, true, true, true, true, true, true, true};
+  }
+
   std::string standardPath(NvSurfaceToken, StandardPathKind kind) override {
     switch (kind) {
       case StandardPathKind::Data: return "/mem/data";
@@ -67,6 +75,68 @@ class StubFilesystemProvider final : public FilesystemProvider {
     on_done(NV_MOD_OK, dir + "/" + name);
   }
 
+  void readFile(NvSurfaceToken, uint64_t, std::string_view uri,
+                std::function<void(int32_t, std::vector<uint8_t>)> on_done) override {
+    const auto it = files.find(std::string(uri));
+    if (it == files.end()) {
+      on_done(NV_MOD_NOT_FOUND, {});
+      return;
+    }
+    on_done(NV_MOD_OK, it->second);
+  }
+
+  void writeFile(NvSurfaceToken, uint64_t, std::string_view uri, std::span<const uint8_t> data,
+                 std::function<void(int32_t)> on_done) override {
+    files[std::string(uri)] = std::vector<uint8_t>(data.begin(), data.end());
+    on_done(NV_MOD_OK);
+  }
+
+  void deleteFile(NvSurfaceToken, uint64_t, std::string_view uri,
+                  std::function<void(int32_t)> on_done) override {
+    const size_t erased = files.erase(std::string(uri));
+    on_done(erased > 0u ? NV_MOD_OK : NV_MOD_NOT_FOUND);
+  }
+
+  void persistGrant(NvSurfaceToken, uint64_t, std::string_view uri, AccessMode,
+                    std::function<void(int32_t, std::string)> on_done) override {
+    const std::string token = "cpp-grant-" + std::string(uri);
+    grants[token] = std::string(uri);
+    on_done(NV_MOD_OK, token);
+  }
+
+  void resolveGrant(NvSurfaceToken, uint64_t, std::string_view token,
+                    std::function<void(int32_t, std::string)> on_done) override {
+    const auto it = grants.find(std::string(token));
+    if (it == grants.end()) {
+      on_done(NV_MOD_NOT_FOUND, {});
+      return;
+    }
+    on_done(NV_MOD_OK, it->second);
+  }
+
+  void checkGrant(NvSurfaceToken, uint64_t, std::string_view uri, AccessMode,
+                  std::function<void(int32_t, GrantState)> on_done) override {
+    for (const auto& [_, u] : grants) {
+      if (u == uri) {
+        on_done(NV_MOD_OK, GrantState::Granted);
+        return;
+      }
+    }
+    on_done(NV_MOD_OK, GrantState::Prompt);
+  }
+
+  void requestGrant(NvSurfaceToken, uint64_t, std::string_view uri, AccessMode,
+                    std::function<void(int32_t, GrantState)> on_done) override {
+    grants["req-" + std::string(uri)] = std::string(uri);
+    on_done(NV_MOD_OK, GrantState::Granted);
+  }
+
+  void releaseGrant(NvSurfaceToken, uint64_t, std::string_view token,
+                    std::function<void(int32_t)> on_done) override {
+    const size_t erased = grants.erase(std::string(token));
+    on_done(erased > 0u ? NV_MOD_OK : NV_MOD_NOT_FOUND);
+  }
+
   void cancel(NvSurfaceToken, uint64_t request_id) override {
     cancelled_ids.push_back(request_id);
     if (pending_pick_cb && pending_pick_id == request_id) {
@@ -81,6 +151,8 @@ class StubFilesystemProvider final : public FilesystemProvider {
   uint64_t pending_pick_id = 0u;
   std::function<void(int32_t, std::vector<std::string>)> pending_pick_cb;
   std::vector<uint64_t> cancelled_ids;
+  std::unordered_map<std::string, std::vector<uint8_t>> files;
+  std::unordered_map<std::string, std::string> grants;
 };
 
 class MockFilesystemTransport final : public ServiceTransport {
@@ -155,6 +227,8 @@ void test_in_process_and_cancel() {
   FilesystemClient::register_provider(provider);
 
   FilesystemClient client;
+  const auto caps = client.capabilities();
+  assert(caps && caps->supportsFileIo && caps->supportsPersistableGrants);
   assert(client.standard_path(StandardPathKind::Documents).value() == "/mem/documents");
   auto dl = client.standard_path(StandardPathKind::Downloads);
   assert(!dl && dl.error().code() == NV_MOD_UNSUPPORTED);
@@ -198,6 +272,51 @@ void test_in_process_and_cancel() {
   h.cancel();
   assert(cancel_code == NV_MOD_CANCELLED);
   assert(provider->cancelled_ids.size() == 1u);
+
+  // Exercise v2 file I/O + grants over FilesystemClient.
+  const std::vector<uint8_t> payload = {1u, 2u, 3u, 255u};
+  bool wrote = false;
+  (void)client.write_file("/mem/v2.bin", payload, [&](auto res) {
+    assert(res.has_value());
+    wrote = true;
+  });
+  assert(wrote);
+  bool read_ok = false;
+  (void)client.read_file("/mem/v2.bin", [&](auto res) {
+    assert(res && *res == payload);
+    read_ok = true;
+  });
+  assert(read_ok);
+  std::string grant_tok;
+  (void)client.persist_grant("/mem/v2.bin", AccessMode::ReadWrite, [&](auto res) {
+    assert(res.has_value());
+    grant_tok = *res;
+  });
+  assert(!grant_tok.empty());
+  bool resolved_ok = false;
+  (void)client.resolve_grant(grant_tok, [&](auto res) {
+    assert(res && *res == "/mem/v2.bin");
+    resolved_ok = true;
+  });
+  assert(resolved_ok);
+  bool checked_ok = false;
+  (void)client.check_grant("/mem/v2.bin", AccessMode::ReadWrite, [&](auto res) {
+    assert(res && *res == GrantState::Granted);
+    checked_ok = true;
+  });
+  assert(checked_ok);
+  bool released_ok = false;
+  (void)client.release_grant(grant_tok, [&](auto res) {
+    assert(res.has_value());
+    released_ok = true;
+  });
+  assert(released_ok);
+  bool deleted_ok = false;
+  (void)client.delete_file("/mem/v2.bin", [&](auto res) {
+    assert(res.has_value());
+    deleted_ok = true;
+  });
+  assert(deleted_ok);
 
   ServiceRegistry::unregister_provider(FilesystemClient::kServiceId);
 }

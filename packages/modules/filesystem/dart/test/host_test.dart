@@ -272,4 +272,47 @@ void main() {
       doneCallable.close();
     }
   });
+
+  test('DartFilesystemHost implements v2 capabilities, async file I/O, and grant lifecycle', () async {
+    final host = DartFilesystemHost();
+    final client = host.toClient();
+
+    final caps = client.capabilities();
+    expect(caps.supportsAppStorage, isTrue);
+    expect(caps.supportsFileIo, isTrue);
+    expect(caps.supportsPersistableGrants, isTrue);
+    expect(caps.supportsRawPaths, isTrue);
+    expect(caps.supportsPickFiles, isFalse);
+
+    final root = Directory.systemTemp.createTempSync('nv_fs_dart_v2_');
+    try {
+      final path = '${root.path}/sample.bin';
+      final fileUri = Uri.file(path).toString();
+      final payload = Uint8List.fromList(<int>[0x4E, 0x56, 0x00, 0x7F, 0xFF]);
+
+      await expectLater(
+        client.readFile(path),
+        throwsA(isA<DirectException>().having((e) => e.statusCode, 'code', ModStatus.notFound.code)),
+      );
+      await expectLater(
+        client.writeFile('', payload),
+        throwsA(isA<DirectException>().having((e) => e.statusCode, 'code', ModStatus.invalidArg.code)),
+      );
+
+      await client.writeFile(path, payload);
+      expect(await client.readFile(path), payload);
+      expect(await client.readFile(fileUri), payload);
+
+      expect(await client.checkGrant(path, AccessMode.readWrite), GrantState.granted);
+      expect(await client.requestGrant(fileUri, AccessMode.read), GrantState.granted);
+      final token = await client.persistGrant(fileUri, AccessMode.readWrite);
+      expect(await client.resolveGrant(token), File(path).resolveSymbolicLinksSync());
+      await client.releaseGrant(token);
+
+      await client.deleteFile(path);
+      expect(await client.checkGrant(path, AccessMode.read), GrantState.denied);
+    } finally {
+      root.deleteSync(recursive: true);
+    }
+  });
 }

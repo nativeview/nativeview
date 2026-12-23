@@ -7,6 +7,20 @@ private final class StringCollector {
     var value = ""
 }
 
+private final class BytesCollector {
+    var value: [UInt8] = []
+}
+
+private func collectBytesTrampoline(
+    ctx: UnsafeMutableRawPointer?,
+    ptr: UnsafePointer<UInt8>?,
+    len: Int
+) {
+    guard let ctx, let ptr, len > 0 else { return }
+    let box = Unmanaged<BytesCollector>.fromOpaque(ctx).takeUnretainedValue()
+    box.value = Array(UnsafeBufferPointer(start: ptr, count: len))
+}
+
 private final class PickCallbackBox: Sendable {
     let completion: @Sendable (Result<[String], DirectError>) -> Void
     init(_ completion: @escaping @Sendable (Result<[String], DirectError>) -> Void) {
@@ -192,6 +206,22 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
         }
     }
 
+    public func capabilities(surface: NvSurfaceToken) throws -> FilesystemCapabilities {
+        _ = surface
+        var raw = NvFsAppleCapabilities()
+        nv_fs_apple_capabilities(&raw)
+        return FilesystemCapabilities(
+            supportsAppStorage: raw.supports_app_storage != 0,
+            supportsUserDirs: raw.supports_user_dirs != 0,
+            supportsPickFiles: raw.supports_pick_files != 0,
+            supportsPickDirectories: raw.supports_pick_directories != 0,
+            supportsSaveInPlace: raw.supports_save_in_place != 0,
+            supportsFileIo: raw.supports_file_io != 0,
+            supportsPersistableGrants: raw.supports_persistable_grants != 0,
+            supportsRawPaths: raw.supports_raw_paths != 0
+        )
+    }
+
     public func standardPath(surface: NvSurfaceToken, kind: StandardPathKind) throws -> String {
         _ = surface
         let collector = StringCollector()
@@ -261,6 +291,197 @@ public final class AppleFilesystemHost: FilesystemProvider, Sendable {
                     }
                 }
             }
+        }
+    }
+
+    public func readFile(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        uri: String,
+        completion: @escaping @Sendable (Result<[UInt8], DirectError>) -> Void
+    ) {
+        _ = surface
+        _ = requestId
+        let collector = BytesCollector()
+        let rc = uri.utf8.withContiguousStorageIfAvailable { buf -> Int32 in
+            buf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: buf.count) { ptr in
+                nv_fs_apple_read_file(ptr, buf.count, collectBytesTrampoline, Unmanaged.passUnretained(collector).toOpaque())
+            } ?? NV_FS_APPLE_INVALID_ARG
+        } ?? {
+            let bytes = Array(uri.utf8)
+            return bytes.withUnsafeBufferPointer { buf in
+                buf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: buf.count) { ptr in
+                    nv_fs_apple_read_file(ptr, buf.count, collectBytesTrampoline, Unmanaged.passUnretained(collector).toOpaque())
+                } ?? NV_FS_APPLE_INVALID_ARG
+            }
+        }()
+        if rc == NV_FS_APPLE_OK {
+            completion(.success(collector.value))
+        } else {
+            completion(.failure(.status(rc)))
+        }
+    }
+
+    public func writeFile(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        uri: String,
+        data: [UInt8],
+        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
+    ) {
+        _ = surface
+        _ = requestId
+        let uriBytes = Array(uri.utf8)
+        let rc = uriBytes.withUnsafeBufferPointer { uBuf in
+            data.withUnsafeBufferPointer { dBuf in
+                let uPtr = uBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: uBuf.count) { $0 }
+                return nv_fs_apple_write_file(uPtr, uBuf.count, dBuf.baseAddress, dBuf.count)
+            }
+        }
+        if rc == NV_FS_APPLE_OK {
+            completion(.success(()))
+        } else {
+            completion(.failure(.status(rc)))
+        }
+    }
+
+    public func deleteFile(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        uri: String,
+        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
+    ) {
+        _ = surface
+        _ = requestId
+        let uriBytes = Array(uri.utf8)
+        let rc = uriBytes.withUnsafeBufferPointer { uBuf in
+            let uPtr = uBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: uBuf.count) { $0 }
+            return nv_fs_apple_delete_file(uPtr, uBuf.count)
+        }
+        if rc == NV_FS_APPLE_OK {
+            completion(.success(()))
+        } else {
+            completion(.failure(.status(rc)))
+        }
+    }
+
+    public func persistGrant(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        uri: String,
+        mode: AccessMode,
+        completion: @escaping @Sendable (Result<String, DirectError>) -> Void
+    ) {
+        _ = surface
+        _ = requestId
+        let collector = StringCollector()
+        let uriBytes = Array(uri.utf8)
+        let rc = uriBytes.withUnsafeBufferPointer { uBuf in
+            let uPtr = uBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: uBuf.count) { $0 }
+            return nv_fs_apple_persist_grant(
+                core,
+                uPtr,
+                uBuf.count,
+                mode.rawValue,
+                collectPathTrampoline,
+                Unmanaged.passUnretained(collector).toOpaque()
+            )
+        }
+        if rc == NV_FS_APPLE_OK && !collector.value.isEmpty {
+            completion(.success(collector.value))
+        } else {
+            completion(.failure(.status(rc != NV_FS_APPLE_OK ? rc : ModStatus.ioError.rawValue)))
+        }
+    }
+
+    public func resolveGrant(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        token: String,
+        completion: @escaping @Sendable (Result<String, DirectError>) -> Void
+    ) {
+        _ = surface
+        _ = requestId
+        let collector = StringCollector()
+        let tokBytes = Array(token.utf8)
+        let rc = tokBytes.withUnsafeBufferPointer { tBuf in
+            let tPtr = tBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: tBuf.count) { $0 }
+            return nv_fs_apple_resolve_grant(
+                core,
+                tPtr,
+                tBuf.count,
+                collectPathTrampoline,
+                Unmanaged.passUnretained(collector).toOpaque()
+            )
+        }
+        if rc == NV_FS_APPLE_OK && !collector.value.isEmpty {
+            completion(.success(collector.value))
+        } else {
+            completion(.failure(.status(rc != NV_FS_APPLE_OK ? rc : ModStatus.ioError.rawValue)))
+        }
+    }
+
+    public func checkGrant(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        uri: String,
+        mode: AccessMode,
+        completion: @escaping @Sendable (Result<GrantState, DirectError>) -> Void
+    ) {
+        _ = surface
+        _ = requestId
+        var stateRaw: UInt8 = 0
+        let uriBytes = Array(uri.utf8)
+        let rc = uriBytes.withUnsafeBufferPointer { uBuf in
+            let uPtr = uBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: uBuf.count) { $0 }
+            return nv_fs_apple_check_grant(uPtr, uBuf.count, mode.rawValue, &stateRaw)
+        }
+        guard rc == NV_FS_APPLE_OK, let state = GrantState(rawValue: stateRaw) else {
+            completion(.failure(.status(rc != NV_FS_APPLE_OK ? rc : ModStatus.internalError.rawValue)))
+            return
+        }
+        completion(.success(state))
+    }
+
+    public func requestGrant(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        uri: String,
+        mode: AccessMode,
+        completion: @escaping @Sendable (Result<GrantState, DirectError>) -> Void
+    ) {
+        _ = surface
+        _ = requestId
+        var stateRaw: UInt8 = 0
+        let uriBytes = Array(uri.utf8)
+        let rc = uriBytes.withUnsafeBufferPointer { uBuf in
+            let uPtr = uBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: uBuf.count) { $0 }
+            return nv_fs_apple_request_grant(uPtr, uBuf.count, mode.rawValue, &stateRaw)
+        }
+        guard rc == NV_FS_APPLE_OK, let state = GrantState(rawValue: stateRaw) else {
+            completion(.failure(.status(rc != NV_FS_APPLE_OK ? rc : ModStatus.internalError.rawValue)))
+            return
+        }
+        completion(.success(state))
+    }
+
+    public func releaseGrant(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        token: String,
+        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
+    ) {
+        _ = surface
+        _ = requestId
+        let tokBytes = Array(token.utf8)
+        let rc = tokBytes.withUnsafeBufferPointer { tBuf in
+            let tPtr = tBuf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: tBuf.count) { $0 }
+            return nv_fs_apple_release_grant(core, tPtr, tBuf.count)
+        }
+        if rc == NV_FS_APPLE_OK {
+            completion(.success(()))
+        } else {
+            completion(.failure(.status(rc)))
         }
     }
 

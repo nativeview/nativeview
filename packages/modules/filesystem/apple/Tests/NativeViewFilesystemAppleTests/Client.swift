@@ -10,8 +10,23 @@ private final class StubFilesystemProvider: FilesystemProvider, @unchecked Senda
     struct State {
         var cancelledIds: [UInt64] = []
         var dismissSave = false
+        var files: [String: [UInt8]] = [:]
+        var grants: [String: String] = [:]
     }
     let state = NvLockedState(State())
+
+    func capabilities(surface _: NvSurfaceToken) throws -> FilesystemCapabilities {
+        FilesystemCapabilities(
+            supportsAppStorage: true,
+            supportsUserDirs: true,
+            supportsPickFiles: true,
+            supportsPickDirectories: true,
+            supportsSaveInPlace: true,
+            supportsFileIo: true,
+            supportsPersistableGrants: true,
+            supportsRawPaths: true
+        )
+    }
 
     func standardPath(surface _: NvSurfaceToken, kind: StandardPathKind) throws -> String {
         switch kind {
@@ -52,6 +67,97 @@ private final class StubFilesystemProvider: FilesystemProvider, @unchecked Senda
         completion(.success("\(dir)/\(name)"))
     }
 
+    func readFile(
+        surface _: NvSurfaceToken,
+        requestId _: UInt64,
+        uri: String,
+        completion: @escaping @Sendable (Result<[UInt8], DirectError>) -> Void
+    ) {
+        if let bytes = state.withLock({ $0.files[uri] }) {
+            completion(.success(bytes))
+        } else {
+            completion(.failure(.status(ModStatus.notFound.rawValue)))
+        }
+    }
+
+    func writeFile(
+        surface _: NvSurfaceToken,
+        requestId _: UInt64,
+        uri: String,
+        data: [UInt8],
+        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
+    ) {
+        state.withLock { $0.files[uri] = data }
+        completion(.success(()))
+    }
+
+    func deleteFile(
+        surface _: NvSurfaceToken,
+        requestId _: UInt64,
+        uri: String,
+        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
+    ) {
+        let removed = state.withLock { $0.files.removeValue(forKey: uri) != nil }
+        completion(removed ? .success(()) : .failure(.status(ModStatus.notFound.rawValue)))
+    }
+
+    func persistGrant(
+        surface _: NvSurfaceToken,
+        requestId _: UInt64,
+        uri: String,
+        mode _: AccessMode,
+        completion: @escaping @Sendable (Result<String, DirectError>) -> Void
+    ) {
+        let token = "stub-grant-\(uri)"
+        state.withLock { $0.grants[token] = uri }
+        completion(.success(token))
+    }
+
+    func resolveGrant(
+        surface _: NvSurfaceToken,
+        requestId _: UInt64,
+        token: String,
+        completion: @escaping @Sendable (Result<String, DirectError>) -> Void
+    ) {
+        if let uri = state.withLock({ $0.grants[token] }) {
+            completion(.success(uri))
+        } else {
+            completion(.failure(.status(ModStatus.notFound.rawValue)))
+        }
+    }
+
+    func checkGrant(
+        surface _: NvSurfaceToken,
+        requestId _: UInt64,
+        uri: String,
+        mode _: AccessMode,
+        completion: @escaping @Sendable (Result<GrantState, DirectError>) -> Void
+    ) {
+        let has = state.withLock { $0.grants.values.contains(uri) }
+        completion(.success(has ? .granted : .prompt))
+    }
+
+    func requestGrant(
+        surface _: NvSurfaceToken,
+        requestId _: UInt64,
+        uri: String,
+        mode _: AccessMode,
+        completion: @escaping @Sendable (Result<GrantState, DirectError>) -> Void
+    ) {
+        state.withLock { $0.grants["req-\(uri)"] = uri }
+        completion(.success(.granted))
+    }
+
+    func releaseGrant(
+        surface _: NvSurfaceToken,
+        requestId _: UInt64,
+        token: String,
+        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
+    ) {
+        let removed = state.withLock { $0.grants.removeValue(forKey: token) != nil }
+        completion(removed ? .success(()) : .failure(.status(ModStatus.notFound.rawValue)))
+    }
+
     func cancel(surface _: NvSurfaceToken, requestId: UInt64) {
         state.withLock { $0.cancelledIds.append(requestId) }
     }
@@ -63,6 +169,19 @@ private final class MockFilesystemTransport: NvServiceTransport, @unchecked Send
             throw DirectError.status(ModStatus.unsupported.rawValue)
         }
         switch methodId {
+        case FilesystemDirectConstants.methodCapabilities:
+            var w = WireWriter()
+            try FilesystemCapabilities(
+                supportsAppStorage: true,
+                supportsUserDirs: true,
+                supportsPickFiles: true,
+                supportsPickDirectories: true,
+                supportsSaveInPlace: true,
+                supportsFileIo: true,
+                supportsPersistableGrants: true,
+                supportsRawPaths: true
+            ).encodeWire(into: &w)
+            return w.bytes
         case FilesystemDirectConstants.methodStandardPath:
             var r = WireReader(request)
             let raw = try r.readU8()

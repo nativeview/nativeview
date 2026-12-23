@@ -1,5 +1,7 @@
 /// Web-safe test suite verifying `package:nativeview_filesystem_dart/web.dart` compiles and runs
 /// with zero `dart:ffi` or `dart:io` imports.
+import 'dart:typed_data';
+
 import 'package:nativeview_filesystem_dart/web.dart';
 import 'package:test/test.dart';
 
@@ -21,6 +23,25 @@ void main() {
     );
     expect(opts.allowMultiple, isTrue);
     expect(opts.filters.single.extensions, const <String>['md', 'mdx']);
+  });
+
+  test('InMemoryFilesystemLocalProvider handles v2 capabilities, file I/O, and grants without dart:io', () async {
+    final provider = InMemoryFilesystemLocalProvider();
+    final client = provider.toClient();
+    final caps = client.capabilities();
+    expect(caps.supportsAppStorage, isTrue);
+    expect(caps.supportsFileIo, isTrue);
+    expect(caps.supportsPersistableGrants, isTrue);
+
+    final bytes = Uint8List.fromList(<int>[1, 2, 3, 255]);
+    await client.writeFile('/mem/doc.bin', bytes);
+    expect(await client.readFile('/mem/doc.bin'), bytes);
+    expect(await client.checkGrant('/mem/doc.bin', AccessMode.read), GrantState.prompt);
+    final token = await client.persistGrant('/mem/doc.bin', AccessMode.readWrite);
+    expect(await client.resolveGrant(token), '/mem/doc.bin');
+    expect(await client.checkGrant('/mem/doc.bin', AccessMode.readWrite), GrantState.granted);
+    await client.releaseGrant(token);
+    await client.deleteFile('/mem/doc.bin');
   });
 
   test('sanitizeFilterExtension and isWildcardExtension match helpers_c.h exactly', () {

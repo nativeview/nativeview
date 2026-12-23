@@ -7,11 +7,15 @@
 #include <nv/host/utf16.hpp>
 
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -264,5 +268,258 @@ class AsyncDialogPool final : public std::enable_shared_from_this<AsyncDialogPoo
   std::unordered_map<uint64_t, std::shared_ptr<PendingRequest>> pending_;
   std::vector<std::thread> finished_workers_;
 };
+
+namespace detail {
+
+[[nodiscard]] inline int hex_nibble(char c) noexcept {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+[[nodiscard]] inline bool has_other_uri_scheme(std::string_view s) noexcept {
+  const size_t pos = s.find("://");
+  if (pos == std::string_view::npos || pos < 2u) return false;
+  for (size_t i = 0u; i < pos; ++i) {
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.';
+    if (!ok) return false;
+  }
+  return true;
+}
+
+}  // namespace detail
+
+/// Maps a `std::error_code` onto the closest `NV_MOD_*` status code.
+[[nodiscard]] inline int32_t map_fs_error_code(const std::error_code& ec) noexcept {
+  if (!ec) return NV_MOD_OK;
+  if (ec == std::errc::no_such_file_or_directory) return NV_MOD_NOT_FOUND;
+  if (ec == std::errc::permission_denied || ec == std::errc::operation_not_permitted) {
+    return NV_MOD_PERMISSION_DENIED;
+  }
+  if (ec == std::errc::invalid_argument) return NV_MOD_INVALID_ARG;
+  return NV_MOD_IO_ERROR;
+}
+
+/// Normalizes a raw path or `file://` URI into a `std::filesystem::path`.
+[[nodiscard]] inline int32_t normalize_uri_to_path(
+    std::string_view uri, std::filesystem::path& out) {
+  if (uri.empty() || uri.find('\0') != std::string_view::npos) return NV_MOD_INVALID_ARG;
+  if (uri.starts_with("file://")) {
+    std::string_view rest = uri.substr(7u);
+    if (rest.starts_with("localhost/")) rest = rest.substr(9u);
+    std::string decoded;
+    decoded.reserve(rest.size());
+    for (size_t i = 0u; i < rest.size(); ++i) {
+      if (rest[i] == '%' && i + 2u < rest.size()) {
+        const int hi = detail::hex_nibble(rest[i + 1u]);
+        const int lo = detail::hex_nibble(rest[i + 2u]);
+        if (hi >= 0 && lo >= 0) {
+          const char ch = static_cast<char>((hi << 4) | lo);
+          if (ch == '\0') return NV_MOD_INVALID_ARG;
+          decoded.push_back(ch);
+          i += 2u;
+          continue;
+        }
+      }
+      if (rest[i] == '\0') return NV_MOD_INVALID_ARG;
+      decoded.push_back(rest[i]);
+    }
+#ifdef _WIN32
+    if (decoded.size() >= 3u && decoded[0] == '/' &&
+        ((decoded[1] >= 'A' && decoded[1] <= 'Z') || (decoded[1] >= 'a' && decoded[1] <= 'z')) &&
+        decoded[2] == ':') {
+      decoded.erase(0u, 1u);
+    }
+#endif
+    if (decoded.empty()) return NV_MOD_INVALID_ARG;
+    out = std::filesystem::path(std::u8string_view(
+        reinterpret_cast<const char8_t*>(decoded.data()), decoded.size()));
+    return NV_MOD_OK;
+  }
+  if (detail::has_other_uri_scheme(uri)) return NV_MOD_UNSUPPORTED;
+  out = std::filesystem::path(
+      std::u8string_view(reinterpret_cast<const char8_t*>(uri.data()), uri.size()));
+  return NV_MOD_OK;
+}
+
+[[nodiscard]] inline std::string path_to_utf8(const std::filesystem::path& p) {
+  const std::u8string u8 = p.u8string();
+  return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+}
+
+[[nodiscard]] inline nv::hybrid::FilesystemCapabilities make_desktop_capabilities(
+    bool supports_pick_files = true,
+    bool supports_pick_directories = true,
+    bool supports_save_in_place = true) noexcept {
+  nv::hybrid::FilesystemCapabilities caps{};
+  caps.supportsAppStorage = true;
+  caps.supportsUserDirs = true;
+  caps.supportsPickFiles = supports_pick_files;
+  caps.supportsPickDirectories = supports_pick_directories;
+  caps.supportsSaveInPlace = supports_save_in_place;
+  caps.supportsFileIo = true;
+  caps.supportsPersistableGrants = true;
+  caps.supportsRawPaths = true;
+  return caps;
+}
+
+[[nodiscard]] inline nv::hybrid::GrantState check_path_access(
+    const std::filesystem::path& path, nv::hybrid::AccessMode mode) {
+  std::error_code ec;
+  const auto status = std::filesystem::status(path, ec);
+  if (ec || !std::filesystem::exists(status)) return nv::hybrid::GrantState::Denied;
+  if (std::filesystem::is_directory(status)) {
+    std::filesystem::directory_iterator it(path, ec);
+    if (ec) return nv::hybrid::GrantState::Denied;
+    if (mode == nv::hybrid::AccessMode::Read) return nv::hybrid::GrantState::Granted;
+    const auto perms = status.permissions();
+    const bool writable = (perms & (std::filesystem::perms::owner_write |
+                                    std::filesystem::perms::group_write |
+                                    std::filesystem::perms::others_write)) !=
+                          std::filesystem::perms::none;
+    return writable ? nv::hybrid::GrantState::Granted : nv::hybrid::GrantState::Denied;
+  }
+  if (mode == nv::hybrid::AccessMode::Read) {
+    std::ifstream f(path, std::ios::binary);
+    return f.is_open() ? nv::hybrid::GrantState::Granted : nv::hybrid::GrantState::Denied;
+  }
+  std::fstream f(path, std::ios::binary | std::ios::in | std::ios::out);
+  return f.is_open() ? nv::hybrid::GrantState::Granted : nv::hybrid::GrantState::Denied;
+}
+
+inline void dispatch_local_read_file(
+    std::string_view uri,
+    const std::function<void(int32_t, std::vector<uint8_t>)>& on_done) {
+  std::filesystem::path path;
+  if (const int32_t rc = normalize_uri_to_path(uri, path); rc != NV_MOD_OK) {
+    on_done(rc, {});
+    return;
+  }
+  std::error_code ec;
+  if (!std::filesystem::exists(path, ec)) {
+    on_done(ec ? map_fs_error_code(ec) : NV_MOD_NOT_FOUND, {});
+    return;
+  }
+  std::ifstream in(path, std::ios::binary | std::ios::ate);
+  if (!in.is_open()) {
+    on_done(NV_MOD_PERMISSION_DENIED, {});
+    return;
+  }
+  const std::streampos end = in.tellg();
+  if (end < 0) {
+    on_done(NV_MOD_IO_ERROR, {});
+    return;
+  }
+  std::vector<uint8_t> bytes(static_cast<size_t>(end));
+  in.seekg(0, std::ios::beg);
+  if (!bytes.empty() && !in.read(reinterpret_cast<char*>(bytes.data()),
+                                 static_cast<std::streamsize>(bytes.size()))) {
+    on_done(NV_MOD_IO_ERROR, {});
+    return;
+  }
+  on_done(NV_MOD_OK, std::move(bytes));
+}
+
+inline void dispatch_local_write_file(
+    std::string_view uri,
+    std::span<const uint8_t> data,
+    const std::function<void(int32_t)>& on_done) {
+  std::filesystem::path path;
+  if (const int32_t rc = normalize_uri_to_path(uri, path); rc != NV_MOD_OK) {
+    on_done(rc);
+    return;
+  }
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  if (!out.is_open()) {
+    std::error_code ec;
+    const auto parent = path.parent_path();
+    if (!parent.empty() && !std::filesystem::exists(parent, ec)) {
+      on_done(NV_MOD_NOT_FOUND);
+    } else {
+      on_done(NV_MOD_PERMISSION_DENIED);
+    }
+    return;
+  }
+  if (!data.empty()) {
+    out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+  }
+  out.flush();
+  on_done(out.good() ? NV_MOD_OK : NV_MOD_IO_ERROR);
+}
+
+inline void dispatch_local_delete_file(
+    std::string_view uri, const std::function<void(int32_t)>& on_done) {
+  std::filesystem::path path;
+  if (const int32_t rc = normalize_uri_to_path(uri, path); rc != NV_MOD_OK) {
+    on_done(rc);
+    return;
+  }
+  std::error_code ec;
+  const bool removed = std::filesystem::remove(path, ec);
+  if (ec) {
+    on_done(map_fs_error_code(ec));
+    return;
+  }
+  on_done(removed ? NV_MOD_OK : NV_MOD_NOT_FOUND);
+}
+
+inline void dispatch_local_persist_grant(
+    std::string_view uri,
+    nv::hybrid::AccessMode mode,
+    const std::function<void(int32_t, std::string)>& on_done) {
+  std::filesystem::path path;
+  if (const int32_t rc = normalize_uri_to_path(uri, path); rc != NV_MOD_OK) {
+    on_done(rc, {});
+    return;
+  }
+  std::error_code ec;
+  const auto canonical = std::filesystem::canonical(path, ec);
+  if (ec) {
+    on_done(map_fs_error_code(ec), {});
+    return;
+  }
+  if (check_path_access(canonical, mode) != nv::hybrid::GrantState::Granted) {
+    on_done(NV_MOD_PERMISSION_DENIED, {});
+    return;
+  }
+  on_done(NV_MOD_OK, path_to_utf8(canonical));
+}
+
+inline void dispatch_local_resolve_grant(
+    std::string_view token, const std::function<void(int32_t, std::string)>& on_done) {
+  std::filesystem::path path;
+  if (const int32_t rc = normalize_uri_to_path(token, path); rc != NV_MOD_OK) {
+    on_done(rc, {});
+    return;
+  }
+  std::error_code ec;
+  const auto canonical = std::filesystem::canonical(path, ec);
+  if (ec) {
+    on_done(map_fs_error_code(ec), {});
+    return;
+  }
+  on_done(NV_MOD_OK, path_to_utf8(canonical));
+}
+
+inline void dispatch_local_check_grant(
+    std::string_view uri,
+    nv::hybrid::AccessMode mode,
+    const std::function<void(int32_t, nv::hybrid::GrantState)>& on_done) {
+  std::filesystem::path path;
+  if (const int32_t rc = normalize_uri_to_path(uri, path); rc != NV_MOD_OK) {
+    on_done(rc, nv::hybrid::GrantState::Denied);
+    return;
+  }
+  on_done(NV_MOD_OK, check_path_access(path, mode));
+}
+
+inline void dispatch_local_release_grant(
+    std::string_view token, const std::function<void(int32_t)>& on_done) {
+  std::filesystem::path path;
+  on_done(normalize_uri_to_path(token, path));
+}
 
 }  // namespace nv::filesystem_cxx

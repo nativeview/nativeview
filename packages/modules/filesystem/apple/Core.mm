@@ -68,6 +68,21 @@ NvFsAppleHost* AppleFilesystemHost::ensure_core() noexcept {
   return created;
 }
 
+nv::hybrid::FilesystemCapabilities AppleFilesystemHost::capabilities(NvSurfaceToken /*surface*/) {
+  NvFsAppleCapabilities raw{};
+  nv_fs_apple_capabilities(&raw);
+  nv::hybrid::FilesystemCapabilities out{};
+  out.supportsAppStorage = raw.supports_app_storage != 0u;
+  out.supportsUserDirs = raw.supports_user_dirs != 0u;
+  out.supportsPickFiles = raw.supports_pick_files != 0u;
+  out.supportsPickDirectories = raw.supports_pick_directories != 0u;
+  out.supportsSaveInPlace = raw.supports_save_in_place != 0u;
+  out.supportsFileIo = raw.supports_file_io != 0u;
+  out.supportsPersistableGrants = raw.supports_persistable_grants != 0u;
+  out.supportsRawPaths = raw.supports_raw_paths != 0u;
+  return out;
+}
+
 std::string AppleFilesystemHost::standardPath(
     NvSurfaceToken /*surface*/, nv::hybrid::StandardPathKind kind) {
   std::string out;
@@ -120,6 +135,105 @@ void AppleFilesystemHost::saveFile(
   };
   auto* box = new SaveDoneBox{std::move(on_done)};
   nv_fs_apple_save_file_async(ensure_core(), request_id, &c_opts, &on_save_done, box);
+}
+
+void AppleFilesystemHost::readFile(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    std::function<void(int32_t, std::vector<uint8_t>)> on_done) {
+  std::vector<uint8_t> out;
+  auto collect = [](void* ctx, const uint8_t* ptr, size_t len) {
+    if (ptr != nullptr && len > 0u) {
+      static_cast<std::vector<uint8_t>*>(ctx)->assign(ptr, ptr + len);
+    }
+  };
+  const int32_t st = nv_fs_apple_read_file(uri.data(), uri.size(), collect, &out);
+  on_done(st, std::move(out));
+}
+
+void AppleFilesystemHost::writeFile(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    std::span<const uint8_t> data,
+    std::function<void(int32_t)> on_done) {
+  const int32_t st = nv_fs_apple_write_file(uri.data(), uri.size(), data.data(), data.size());
+  on_done(st);
+}
+
+void AppleFilesystemHost::deleteFile(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    std::function<void(int32_t)> on_done) {
+  const int32_t st = nv_fs_apple_delete_file(uri.data(), uri.size());
+  on_done(st);
+}
+
+void AppleFilesystemHost::persistGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    nv::hybrid::AccessMode mode,
+    std::function<void(int32_t, std::string)> on_done) {
+  std::string token;
+  const int32_t st = nv_fs_apple_persist_grant(
+      ensure_core(),
+      uri.data(),
+      uri.size(),
+      static_cast<uint8_t>(mode),
+      &nv::filesystem_cxx::collect_utf8_string,
+      &token);
+  on_done(st, std::move(token));
+}
+
+void AppleFilesystemHost::resolveGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view token,
+    std::function<void(int32_t, std::string)> on_done) {
+  std::string resolved;
+  const int32_t st = nv_fs_apple_resolve_grant(
+      ensure_core(),
+      token.data(),
+      token.size(),
+      &nv::filesystem_cxx::collect_utf8_string,
+      &resolved);
+  on_done(st, std::move(resolved));
+}
+
+void AppleFilesystemHost::checkGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    nv::hybrid::AccessMode mode,
+    std::function<void(int32_t, nv::hybrid::GrantState)> on_done) {
+  uint8_t state = NV_FS_APPLE_GRANT_DENIED;
+  const int32_t st =
+      nv_fs_apple_check_grant(uri.data(), uri.size(), static_cast<uint8_t>(mode), &state);
+  on_done(st, static_cast<nv::hybrid::GrantState>(state));
+}
+
+void AppleFilesystemHost::requestGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    nv::hybrid::AccessMode mode,
+    std::function<void(int32_t, nv::hybrid::GrantState)> on_done) {
+  uint8_t state = NV_FS_APPLE_GRANT_DENIED;
+  const int32_t st =
+      nv_fs_apple_request_grant(uri.data(), uri.size(), static_cast<uint8_t>(mode), &state);
+  on_done(st, static_cast<nv::hybrid::GrantState>(state));
+}
+
+void AppleFilesystemHost::releaseGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view token,
+    std::function<void(int32_t)> on_done) {
+  const int32_t st = nv_fs_apple_release_grant(ensure_core(), token.data(), token.size());
+  on_done(st);
 }
 
 void AppleFilesystemHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {

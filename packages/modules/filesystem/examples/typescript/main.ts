@@ -1,6 +1,7 @@
 import { NvServiceRegistry } from '@nativeview/host';
 import {
   FilesystemClient,
+  GrantState,
   StandardPathKind,
   type FilesystemProvider,
 } from '../../js/index.ts';
@@ -14,9 +15,27 @@ function runQuickstart(): string {
 }
 
 const provider: FilesystemProvider = {
+  capabilities: () => ({
+    supportsAppStorage: true,
+    supportsUserDirs: true,
+    supportsPickFiles: true,
+    supportsPickDirectories: true,
+    supportsSaveInPlace: true,
+    supportsFileIo: true,
+    supportsPersistableGrants: true,
+    supportsRawPaths: true,
+  }),
   standardPath: () => '/mem/documents',
   pickFiles: async () => ['/mem/documents/notes.txt'],
   saveFile: async (opts) => `/mem/documents/${opts.defaultName ?? 'export.txt'}`,
+  readFile: async () => new Uint8Array(),
+  writeFile: async () => {},
+  deleteFile: async () => {},
+  persistGrant: async (uri) => uri,
+  resolveGrant: async (token) => token,
+  checkGrant: async () => GrantState.Granted,
+  requestGrant: async () => GrantState.Granted,
+  releaseGrant: async () => {},
 };
 
 NvServiceRegistry.registerProvider(FilesystemClient.SERVICE_ID, provider);

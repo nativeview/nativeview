@@ -251,6 +251,14 @@ void GtkFilesystemHost::set_parent_window(GtkWindow* parent) noexcept {
   g_weak_ref_set(&state_->parent_ref, parent);
 }
 
+nv::hybrid::FilesystemCapabilities GtkFilesystemHost::capabilities(NvSurfaceToken /*surface*/) {
+#if GTK_CHECK_VERSION(4, 10, 0)
+  return nv::filesystem_cxx::make_desktop_capabilities(true, true, true);
+#else
+  return nv::filesystem_cxx::make_desktop_capabilities(false, false, false);
+#endif
+}
+
 std::string GtkFilesystemHost::standardPath(
     NvSurfaceToken /*surface*/, nv::hybrid::StandardPathKind kind) {
   const char* raw = nullptr;
@@ -445,6 +453,74 @@ void GtkFilesystemHost::saveFile(
   (void)opts;
   on_done(NV_MOD_UNSUPPORTED, std::nullopt);
 #endif
+}
+
+void GtkFilesystemHost::readFile(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    std::function<void(int32_t, std::vector<uint8_t>)> on_done) {
+  nv::filesystem_cxx::dispatch_local_read_file(uri, on_done);
+}
+
+void GtkFilesystemHost::writeFile(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    std::span<const uint8_t> data,
+    std::function<void(int32_t)> on_done) {
+  nv::filesystem_cxx::dispatch_local_write_file(uri, data, on_done);
+}
+
+void GtkFilesystemHost::deleteFile(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    std::function<void(int32_t)> on_done) {
+  nv::filesystem_cxx::dispatch_local_delete_file(uri, on_done);
+}
+
+void GtkFilesystemHost::persistGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    nv::hybrid::AccessMode mode,
+    std::function<void(int32_t, std::string)> on_done) {
+  nv::filesystem_cxx::dispatch_local_persist_grant(uri, mode, on_done);
+}
+
+void GtkFilesystemHost::resolveGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view token,
+    std::function<void(int32_t, std::string)> on_done) {
+  nv::filesystem_cxx::dispatch_local_resolve_grant(token, on_done);
+}
+
+void GtkFilesystemHost::checkGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    nv::hybrid::AccessMode mode,
+    std::function<void(int32_t, nv::hybrid::GrantState)> on_done) {
+  nv::filesystem_cxx::dispatch_local_check_grant(uri, mode, on_done);
+}
+
+void GtkFilesystemHost::requestGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    nv::hybrid::AccessMode mode,
+    std::function<void(int32_t, nv::hybrid::GrantState)> on_done) {
+  nv::filesystem_cxx::dispatch_local_check_grant(uri, mode, on_done);
+}
+
+void GtkFilesystemHost::releaseGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view token,
+    std::function<void(int32_t)> on_done) {
+  nv::filesystem_cxx::dispatch_local_release_grant(token, on_done);
 }
 
 void GtkFilesystemHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {

@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:nativeview_host/nativeview_host.dart';
 
@@ -122,8 +123,33 @@ final class InMemoryFilesystemLocalProvider implements FilesystemLocalProvider {
         };
 
   final Map<StandardPathKind, String> _paths;
+  final Map<String, Uint8List> _files = <String, Uint8List>{};
+  final Map<String, (String, AccessMode, GrantState)> _grants =
+      <String, (String, AccessMode, GrantState)>{};
   FilePickerDelegate? pickerDelegate;
   int _nextReqId = 1;
+  int _nextGrantId = 1;
+
+  static void _requireNonEmpty(String value) {
+    if (value.isEmpty || value.contains('\u0000')) {
+      throw DirectException(ModStatus.invalidArg.code, 'URI/token must be non-empty without NUL');
+    }
+  }
+
+  static bool _modeCovers(AccessMode granted, AccessMode requested) =>
+      granted == AccessMode.readWrite || requested == AccessMode.read;
+
+  @override
+  FilesystemCapabilities capabilities() => FilesystemCapabilities(
+        supportsAppStorage: true,
+        supportsUserDirs: true,
+        supportsPickFiles: pickerDelegate != null,
+        supportsPickDirectories: pickerDelegate != null,
+        supportsSaveInPlace: pickerDelegate != null,
+        supportsFileIo: true,
+        supportsPersistableGrants: true,
+        supportsRawPaths: true,
+      );
 
   @override
   String standardPath(StandardPathKind kind) {
@@ -196,6 +222,78 @@ final class InMemoryFilesystemLocalProvider implements FilesystemLocalProvider {
       },
     );
     return completer.future;
+  }
+
+  @override
+  Future<Uint8List> readFile(String uri, {NvCancelToken? cancelToken}) async {
+    _requireNonEmpty(uri);
+    final bytes = _files[uri];
+    if (bytes == null) {
+      throw DirectException(ModStatus.notFound.code, 'file not found: $uri');
+    }
+    return Uint8List.fromList(bytes);
+  }
+
+  @override
+  Future<void> writeFile(String uri, Uint8List data, {NvCancelToken? cancelToken}) async {
+    _requireNonEmpty(uri);
+    _files[uri] = Uint8List.fromList(data);
+  }
+
+  @override
+  Future<void> deleteFile(String uri, {NvCancelToken? cancelToken}) async {
+    _requireNonEmpty(uri);
+    if (_files.remove(uri) == null) {
+      throw DirectException(ModStatus.notFound.code, 'file not found: $uri');
+    }
+  }
+
+  @override
+  Future<String> persistGrant(String uri, AccessMode mode, {NvCancelToken? cancelToken}) async {
+    _requireNonEmpty(uri);
+    final token = 'mem-grant-${_nextGrantId++}';
+    _grants[token] = (uri, mode, GrantState.granted);
+    return token;
+  }
+
+  @override
+  Future<String> resolveGrant(String token, {NvCancelToken? cancelToken}) async {
+    _requireNonEmpty(token);
+    final entry = _grants[token];
+    if (entry == null) {
+      throw DirectException(ModStatus.notFound.code, 'grant token not found: $token');
+    }
+    return entry.$1;
+  }
+
+  @override
+  Future<GrantState> checkGrant(String uri, AccessMode mode, {NvCancelToken? cancelToken}) async {
+    _requireNonEmpty(uri);
+    GrantState? fallback;
+    for (final entry in _grants.values) {
+      if (entry.$1 == uri && _modeCovers(entry.$2, mode)) {
+        if (entry.$3 == GrantState.granted) return GrantState.granted;
+        fallback = entry.$3;
+      }
+    }
+    return fallback ?? GrantState.prompt;
+  }
+
+  @override
+  Future<GrantState> requestGrant(String uri, AccessMode mode, {NvCancelToken? cancelToken}) async {
+    _requireNonEmpty(uri);
+    final current = await checkGrant(uri, mode);
+    if (current != GrantState.prompt) return current;
+    _grants['mem-req-${_nextGrantId++}'] = (uri, mode, GrantState.granted);
+    return GrantState.granted;
+  }
+
+  @override
+  Future<void> releaseGrant(String token, {NvCancelToken? cancelToken}) async {
+    _requireNonEmpty(token);
+    if (_grants.remove(token) == null) {
+      throw DirectException(ModStatus.notFound.code, 'grant token not found: $token');
+    }
   }
 }
 

@@ -17,6 +17,7 @@ nv_define_os_module(
   QT_SOURCES             qt/Core.cpp
   APPLE_SOURCES          apple/Sources/NativeViewFilesystemAppleCore/core.m
                          apple/Sources/NativeViewFilesystemAppleCore/dialogs.m
+                         apple/Sources/NativeViewFilesystemAppleCore/io.m
                          apple/Core.mm
   APPLE_PRIVATE_INCLUDES apple/Sources/NativeViewFilesystemAppleCore/include
   APPLE_WEAK_FRAMEWORKS  UniformTypeIdentifiers

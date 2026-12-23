@@ -338,6 +338,19 @@ private final class ConfigurableStandardPathHost: FilesystemProvider, @unchecked
         lock.withLock { results[kind] = result }
     }
 
+    func capabilities(surface _: NvSurfaceToken) throws -> FilesystemCapabilities {
+        FilesystemCapabilities(
+            supportsAppStorage: true,
+            supportsUserDirs: true,
+            supportsPickFiles: true,
+            supportsPickDirectories: true,
+            supportsSaveInPlace: true,
+            supportsFileIo: false,
+            supportsPersistableGrants: false,
+            supportsRawPaths: true
+        )
+    }
+
     func standardPath(surface: NvSurfaceToken, kind: StandardPathKind) throws -> String {
         _ = surface
         let result = lock.withLock { results[kind] } ?? .failure(.status(ModStatus.notFound.rawValue))
@@ -362,6 +375,38 @@ private final class ConfigurableStandardPathHost: FilesystemProvider, @unchecked
     ) {
         _ = (surface, requestId, opts)
         completion(.success(nil))
+    }
+
+    func readFile(surface _: NvSurfaceToken, requestId _: UInt64, uri _: String, completion: @escaping @Sendable (Result<[UInt8], DirectError>) -> Void) {
+        completion(.failure(.status(ModStatus.unsupported.rawValue)))
+    }
+
+    func writeFile(surface _: NvSurfaceToken, requestId _: UInt64, uri _: String, data _: [UInt8], completion: @escaping @Sendable (Result<Void, DirectError>) -> Void) {
+        completion(.failure(.status(ModStatus.unsupported.rawValue)))
+    }
+
+    func deleteFile(surface _: NvSurfaceToken, requestId _: UInt64, uri _: String, completion: @escaping @Sendable (Result<Void, DirectError>) -> Void) {
+        completion(.failure(.status(ModStatus.unsupported.rawValue)))
+    }
+
+    func persistGrant(surface _: NvSurfaceToken, requestId _: UInt64, uri _: String, mode _: AccessMode, completion: @escaping @Sendable (Result<String, DirectError>) -> Void) {
+        completion(.failure(.status(ModStatus.unsupported.rawValue)))
+    }
+
+    func resolveGrant(surface _: NvSurfaceToken, requestId _: UInt64, token _: String, completion: @escaping @Sendable (Result<String, DirectError>) -> Void) {
+        completion(.failure(.status(ModStatus.unsupported.rawValue)))
+    }
+
+    func checkGrant(surface _: NvSurfaceToken, requestId _: UInt64, uri _: String, mode _: AccessMode, completion: @escaping @Sendable (Result<GrantState, DirectError>) -> Void) {
+        completion(.success(.unsupported))
+    }
+
+    func requestGrant(surface _: NvSurfaceToken, requestId _: UInt64, uri _: String, mode _: AccessMode, completion: @escaping @Sendable (Result<GrantState, DirectError>) -> Void) {
+        completion(.success(.unsupported))
+    }
+
+    func releaseGrant(surface _: NvSurfaceToken, requestId _: UInt64, token _: String, completion: @escaping @Sendable (Result<Void, DirectError>) -> Void) {
+        completion(.failure(.status(ModStatus.unsupported.rawValue)))
     }
 
     func cancel(surface: NvSurfaceToken, requestId: UInt64) {

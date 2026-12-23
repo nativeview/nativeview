@@ -29,6 +29,10 @@ LinuxFilesystemHost::LinuxFilesystemHost() : state_(std::make_shared<State>()) {
 
 LinuxFilesystemHost::~LinuxFilesystemHost() { state_->pool->shutdown(); }
 
+nv::hybrid::FilesystemCapabilities LinuxFilesystemHost::capabilities(NvSurfaceToken /*surface*/) {
+  return nv::filesystem_cxx::make_desktop_capabilities();
+}
+
 std::string LinuxFilesystemHost::standardPath(
     NvSurfaceToken /*surface*/, nv::hybrid::StandardPathKind kind) {
   std::string out;
@@ -99,6 +103,74 @@ void LinuxFilesystemHost::saveFile(
         cb(collected.status, std::move(collected.path));
       },
       [&](int32_t st) { on_done(st, std::nullopt); });
+}
+
+void LinuxFilesystemHost::readFile(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    std::function<void(int32_t, std::vector<uint8_t>)> on_done) {
+  nv::filesystem_cxx::dispatch_local_read_file(uri, on_done);
+}
+
+void LinuxFilesystemHost::writeFile(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    std::span<const uint8_t> data,
+    std::function<void(int32_t)> on_done) {
+  nv::filesystem_cxx::dispatch_local_write_file(uri, data, on_done);
+}
+
+void LinuxFilesystemHost::deleteFile(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    std::function<void(int32_t)> on_done) {
+  nv::filesystem_cxx::dispatch_local_delete_file(uri, on_done);
+}
+
+void LinuxFilesystemHost::persistGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    nv::hybrid::AccessMode mode,
+    std::function<void(int32_t, std::string)> on_done) {
+  nv::filesystem_cxx::dispatch_local_persist_grant(uri, mode, on_done);
+}
+
+void LinuxFilesystemHost::resolveGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view token,
+    std::function<void(int32_t, std::string)> on_done) {
+  nv::filesystem_cxx::dispatch_local_resolve_grant(token, on_done);
+}
+
+void LinuxFilesystemHost::checkGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    nv::hybrid::AccessMode mode,
+    std::function<void(int32_t, nv::hybrid::GrantState)> on_done) {
+  nv::filesystem_cxx::dispatch_local_check_grant(uri, mode, on_done);
+}
+
+void LinuxFilesystemHost::requestGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view uri,
+    nv::hybrid::AccessMode mode,
+    std::function<void(int32_t, nv::hybrid::GrantState)> on_done) {
+  nv::filesystem_cxx::dispatch_local_check_grant(uri, mode, on_done);
+}
+
+void LinuxFilesystemHost::releaseGrant(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    std::string_view token,
+    std::function<void(int32_t)> on_done) {
+  nv::filesystem_cxx::dispatch_local_release_grant(token, on_done);
 }
 
 void LinuxFilesystemHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
