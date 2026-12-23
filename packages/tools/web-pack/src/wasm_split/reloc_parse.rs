@@ -38,6 +38,23 @@ const SYMTAB_TABLE: u8 = 5;
 const SYM_UNDEFINED: u32 = 0x10;
 const SYM_EXPLICIT_NAME: u32 = 0x40;
 
+pub(crate) const fn is_memory_addr_reloc(rtype: u8) -> bool {
+    matches!(
+        rtype,
+        R_WASM_MEMORY_ADDR_LEB
+            | R_WASM_MEMORY_ADDR_SLEB
+            | R_WASM_MEMORY_ADDR_I32
+            | R_WASM_MEMORY_ADDR_REL_SLEB
+            | R_WASM_MEMORY_ADDR_LEB64
+            | R_WASM_MEMORY_ADDR_SLEB64
+            | R_WASM_MEMORY_ADDR_I64
+            | R_WASM_MEMORY_ADDR_REL_SLEB64
+            | R_WASM_MEMORY_ADDR_TLS_SLEB
+            | R_WASM_MEMORY_ADDR_LOCREL_I32
+            | R_WASM_MEMORY_ADDR_TLS_SLEB64
+    )
+}
+
 const fn reloc_has_addend(rtype: u8) -> bool {
     matches!(
         rtype,
@@ -70,6 +87,13 @@ pub(crate) struct RelocEntry {
     pub rtype: u8,
     pub offset: usize,
     pub sym_idx: u32,
+    pub addend: i64,
+}
+
+pub(crate) struct LinkingDataSymbols {
+    pub objects: Vec<DataObject>,
+    pub sym_to_obj: HashMap<u32, usize>,
+    pub sym_addrs: HashMap<u32, u32>,
 }
 
 pub(crate) fn collect_active_data_segs<'a>(
@@ -151,14 +175,18 @@ pub(crate) fn parse_reloc_section(bytes: &[u8]) -> Option<Vec<RelocEntry>> {
         pos = next;
         let (sym_idx, next) = read_leb_u64(bytes, pos)?;
         pos = next;
-        if reloc_has_addend(rtype) {
-            let (_addend, next) = read_leb_i64(bytes, pos)?;
+        let addend = if reloc_has_addend(rtype) {
+            let (val, next) = read_leb_i64(bytes, pos)?;
             pos = next;
-        }
+            val
+        } else {
+            0
+        };
         entries.push(RelocEntry {
             rtype,
             offset: offset as usize,
             sym_idx: sym_idx as u32,
+            addend,
         });
     }
     Some(entries)
@@ -167,7 +195,7 @@ pub(crate) fn parse_reloc_section(bytes: &[u8]) -> Option<Vec<RelocEntry>> {
 pub(crate) fn parse_linking_data_objects(
     bytes: &[u8],
     segs: &[ActiveDataSeg<'_>],
-) -> Option<(Vec<DataObject>, HashMap<u32, usize>)> {
+) -> Option<LinkingDataSymbols> {
     let (version, mut pos) = read_leb_u64(bytes, 0)?;
     if version != 2 {
         return None;
@@ -175,6 +203,7 @@ pub(crate) fn parse_linking_data_objects(
     let seg_bases: HashMap<usize, u32> = segs.iter().map(|s| (s.seg_idx, s.mem_base)).collect();
     let mut intervals: Vec<(u32, u32)> = Vec::new();
     let mut sym_starts: Vec<(u32, u32)> = Vec::new();
+    let mut sym_addrs: HashMap<u32, u32> = HashMap::new();
 
     while pos < bytes.len() {
         let sub_type = *bytes.get(pos)?;
@@ -211,13 +240,14 @@ pub(crate) fn parse_linking_data_objects(
                             let (off, next) = read_leb_u64(bytes, next)?;
                             let (sz, next) = read_leb_u64(bytes, next)?;
                             p = next;
-                            if sz > 0
-                                && let Some(&base) = seg_bases.get(&(seg_idx as usize))
-                            {
+                            if let Some(&base) = seg_bases.get(&(seg_idx as usize)) {
                                 let start = base.saturating_add(off as u32);
-                                let end = start.saturating_add(sz as u32);
-                                intervals.push((start, end));
-                                sym_starts.push((sym_idx as u32, start));
+                                sym_addrs.insert(sym_idx as u32, start);
+                                if sz > 0 {
+                                    let end = start.saturating_add(sz as u32);
+                                    intervals.push((start, end));
+                                    sym_starts.push((sym_idx as u32, start));
+                                }
                             }
                         }
                     }
@@ -239,7 +269,11 @@ pub(crate) fn parse_linking_data_objects(
             sym_to_obj.insert(sym_idx, obj_id);
         }
     }
-    Some((objects, sym_to_obj))
+    Some(LinkingDataSymbols {
+        objects,
+        sym_to_obj,
+        sym_addrs,
+    })
 }
 
 pub(crate) fn build_synthetic_data_objects(

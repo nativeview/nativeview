@@ -210,9 +210,10 @@ pub(crate) fn partition_call_graph(module: &ParsedModule<'_>) -> Result<SplitPla
         chunk_states.push(state);
     }
 
-    // 4b. Fixed-point soundness closure for `elem[0]` slots: any slot that is NOT exclusively
-    //     owned by a single chunk (including shared or unreachable slots) stays in Primary, so
-    //     its target function and transitive closure must also stay in Primary.
+    // 4b. Joint fixed-point soundness closure for `elem[0]` slots and `DataObject`s: any slot or
+    //     data object that is NOT exclusively owned by a single chunk (including shared or
+    //     unreached items) stays in Primary, so its target functions, outgoing `reloc.DATA` refs,
+    //     and transitive closure must also stay in Primary.
     let mut chunk_exclusive_slots: Vec<Vec<(u32, u32)>> = vec![Vec::new(); module.split_roots.len()];
     let mut partitioned_table_slots = HashSet::new();
     let partitioned_elem_indices = slot_analysis
@@ -223,6 +224,7 @@ pub(crate) fn partition_call_graph(module: &ParsedModule<'_>) -> Result<SplitPla
     if let Some(ref analysis) = slot_analysis {
         loop {
             let mut newly_pinned_funcs = Vec::new();
+            let mut newly_pinned_objs = Vec::new();
             for (&slot, &orig_func) in &analysis.slot_to_func {
                 if primary_state.slots.contains(&slot) {
                     continue;
@@ -248,14 +250,24 @@ pub(crate) fn partition_call_graph(module: &ParsedModule<'_>) -> Result<SplitPla
                     }
                 }
             }
-            if newly_pinned_funcs.is_empty() {
+            for obj_id in 0..analysis.data_objects.len() {
+                if primary_state.objs.contains(&obj_id) {
+                    continue;
+                }
+                if analysis.pinned_primary_data_objs.contains(&obj_id)
+                    || unique_owner_in(&chunk_states, |s| s.objs.contains(&obj_id)).is_none()
+                {
+                    newly_pinned_objs.push(obj_id);
+                }
+            }
+            if newly_pinned_funcs.is_empty() && newly_pinned_objs.is_empty() {
                 break;
             }
             expand_joint_reachable(
                 &mut primary_state,
                 &newly_pinned_funcs,
                 &[],
-                &[],
+                &newly_pinned_objs,
                 num_imp_funcs,
                 &summaries,
                 Some(analysis),

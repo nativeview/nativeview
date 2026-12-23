@@ -13,8 +13,8 @@ use super::ops::{eval_const_i32, operator_memarg, read_leb_i64, read_leb_u64};
 use super::parse::ParsedModule;
 use super::reloc_parse::{
     build_synthetic_data_objects, collect_active_data_segs, data_address_bounds,
-    find_data_seg_at_sec_offset, lookup_data_obj, lookup_data_obj_ending_at,
-    parse_linking_data_objects, parse_reloc_section, R_WASM_FUNCTION_INDEX_LEB,
+    find_data_seg_at_sec_offset, is_memory_addr_reloc, lookup_data_obj, lookup_data_obj_ending_at,
+    parse_linking_data_objects, parse_reloc_section, RelocEntry, R_WASM_FUNCTION_INDEX_LEB,
     R_WASM_FUNCTION_OFFSET_I32, R_WASM_MEMORY_ADDR_I32, R_WASM_MEMORY_ADDR_LEB,
     R_WASM_MEMORY_ADDR_LOCREL_I32, R_WASM_MEMORY_ADDR_SLEB, R_WASM_SECTION_OFFSET_I32,
     R_WASM_TABLE_INDEX_I32, R_WASM_TABLE_INDEX_SLEB,
@@ -151,28 +151,37 @@ pub(crate) fn analyze_table_slots(
 
     // 4. Build disjoint `DataObject` intervals from `linking` `SYMTAB_DATA` (or synthetic 4-byte
     //    objects from `reloc.DATA` when `linking` is absent).
-    let (mut data_objects, sym_to_obj, from_linking) =
+    let (mut data_objects, sym_to_obj, sym_addrs, from_linking) =
         if let Some(linking_bytes) = module.linking_section {
-            let Some((objs, sym_map)) =
-                parse_linking_data_objects(linking_bytes, &active_data_segs)
-            else {
+            let Some(linked) = parse_linking_data_objects(linking_bytes, &active_data_segs) else {
                 return Ok(None);
             };
-            (objs, sym_map, true)
+            (linked.objects, linked.sym_to_obj, linked.sym_addrs, true)
         } else {
             (
                 build_synthetic_data_objects(&reloc_data_entries, &active_data_segs),
+                HashMap::new(),
                 HashMap::new(),
                 false,
             )
         };
 
+    // 4b. Parse `reloc.CODE` (if present). Sound DataSection partitioning requires `reloc.CODE`
+    //     so LLVM LSR out-of-object addends (e.g. `sym + len + field_offset`) are preserved even
+    //     when `wasm-bindgen` re-encodes `CodeSection` and shifts instruction byte offsets.
+    let reloc_code_entries = match module.reloc_code_section {
+        Some(bytes) => parse_reloc_section(bytes),
+        None => None,
+    };
+
     let can_partition_data = from_linking
+        && reloc_code_entries.is_some()
         && !has_passive_data
         && !data_objects.is_empty()
         && module.memory0_type().is_some();
 
-    // 5. Populate `DataObject` -> `table_slot` and `DataObject` -> `DataObject` edges from `reloc.DATA`.
+    // 5. Populate `DataObject` -> `table_slot` and `DataObject` -> `DataObject` edges from `reloc.DATA`,
+    //    verifying every `R_WASM_MEMORY_ADDR_I32`/`LOCREL_I32` relocation against `sym_addr + addend`.
     let mut pinned_primary_slots = HashSet::new();
     let mut pinned_primary_data_objs = HashSet::new();
     for entry in &reloc_data_entries {
@@ -208,6 +217,12 @@ pub(crate) fn analyze_table_slots(
                 } else {
                     raw_val
                 };
+                if let Some(&sym_addr) = sym_addrs.get(&entry.sym_idx) {
+                    let expected = sym_addr.wrapping_add(entry.addend as u32);
+                    if target_addr != expected {
+                        return Ok(None);
+                    }
+                }
                 if let Some(&dst_obj) = sym_to_obj.get(&entry.sym_idx) {
                     if let Some(obj_id) = src_obj {
                         data_objects[obj_id].refs.push(dst_obj);
@@ -228,6 +243,37 @@ pub(crate) fn analyze_table_slots(
         }
     }
 
+    // 5b. Build out-of-object `resolved_addr -> [obj_id]` map from `reloc.CODE` so post-bindgen
+    //     code scans recover exact `SYMTAB_DATA` objects for LLVM LSR folded addresses (such as
+    //     negative-induction-variable `sym + len + field_offset` pointers).
+    let mut reloc_addr_to_objs: HashMap<u32, Vec<usize>> = HashMap::new();
+    if let Some(ref entries) = reloc_code_entries {
+        for entry in entries {
+            match entry.rtype {
+                R_WASM_MEMORY_ADDR_LEB | R_WASM_MEMORY_ADDR_SLEB => {
+                    if let (Some(&sym_addr), Some(&obj_id)) = (
+                        sym_addrs.get(&entry.sym_idx),
+                        sym_to_obj.get(&entry.sym_idx),
+                    ) {
+                        let resolved = sym_addr.wrapping_add(entry.addend as u32);
+                        if lookup_data_obj(&data_objects, resolved) != Some(obj_id) {
+                            let list = reloc_addr_to_objs.entry(resolved).or_default();
+                            if !list.contains(&obj_id) {
+                                list.push(obj_id);
+                            }
+                        }
+                    }
+                }
+                rt if is_memory_addr_reloc(rt) => {
+                    if let Some(&obj_id) = sym_to_obj.get(&entry.sym_idx) {
+                        pinned_primary_data_objs.insert(obj_id);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     // 6. Pin any table slots or data objects referenced by Global initializers in Primary.
     for global in &module.globals {
         let mut reader = global.init_expr.get_operators_reader();
@@ -238,10 +284,14 @@ pub(crate) fn analyze_table_slots(
                 if slot_to_func.contains_key(&u) {
                     pinned_primary_slots.insert(u);
                 }
+                if let Some(extra) = reloc_addr_to_objs.get(&u) {
+                    pinned_primary_data_objs.extend(extra.iter().copied());
+                }
                 if u >= data_min && u <= data_max {
                     if let Some(obj_id) = lookup_data_obj(&data_objects, u) {
                         pinned_primary_data_objs.insert(obj_id);
-                    } else if let Some(obj_id) = lookup_data_obj_ending_at(&data_objects, u) {
+                    }
+                    if let Some(obj_id) = lookup_data_obj_ending_at(&data_objects, u) {
                         pinned_primary_data_objs.insert(obj_id);
                     }
                 }
@@ -254,15 +304,19 @@ pub(crate) fn analyze_table_slots(
     let mut func_direct_slots = vec![Vec::new(); num_def_funcs];
     let mut func_data_refs = vec![Vec::new(); num_def_funcs];
 
-    let used_exact_reloc_code = try_apply_exact_reloc_code(
-        module,
-        &slot_to_func,
-        &data_objects,
-        &sym_to_obj,
-        &mut func_direct_slots,
-        &mut func_data_refs,
-    );
+    let used_exact_reloc_code = reloc_code_entries.as_deref().is_some_and(|entries| {
+        try_apply_exact_reloc_code(
+            module,
+            entries,
+            &slot_to_func,
+            &data_objects,
+            &sym_to_obj,
+            &mut func_direct_slots,
+            &mut func_data_refs,
+        )
+    });
 
+    let has_reloc_code = reloc_code_entries.is_some();
     if !used_exact_reloc_code {
         for (def_idx, body) in module.code_bodies.iter().enumerate() {
             let mut reader = body
@@ -277,25 +331,28 @@ pub(crate) fn analyze_table_slots(
                     if slot_to_func.contains_key(&u) {
                         slots.push(u);
                     }
-                    if u >= data_min && u <= data_max {
-                        if let Some(obj_id) = lookup_data_obj(&data_objects, u) {
-                            data_refs.push(obj_id);
-                        } else if let Some(obj_id) = lookup_data_obj_ending_at(&data_objects, u) {
-                            data_refs.push(obj_id);
-                        }
-                    }
+                    record_data_addr_refs(
+                        u,
+                        data_min,
+                        data_max,
+                        has_reloc_code,
+                        &data_objects,
+                        &reloc_addr_to_objs,
+                        data_refs,
+                    );
                 } else if let Some(memarg) = operator_memarg(&op)
                     && memarg.memory == 0
                     && memarg.offset <= u32::MAX as u64
                 {
-                    let u = memarg.offset as u32;
-                    if u >= data_min && u <= data_max {
-                        if let Some(obj_id) = lookup_data_obj(&data_objects, u) {
-                            data_refs.push(obj_id);
-                        } else if let Some(obj_id) = lookup_data_obj_ending_at(&data_objects, u) {
-                            data_refs.push(obj_id);
-                        }
-                    }
+                    record_data_addr_refs(
+                        memarg.offset as u32,
+                        data_min,
+                        data_max,
+                        has_reloc_code,
+                        &data_objects,
+                        &reloc_addr_to_objs,
+                        data_refs,
+                    );
                 }
             }
         }
@@ -313,25 +370,44 @@ pub(crate) fn analyze_table_slots(
     }))
 }
 
+fn record_data_addr_refs(
+    u: u32,
+    data_min: u32,
+    data_max: u32,
+    has_reloc_code: bool,
+    data_objects: &[DataObject],
+    reloc_addr_to_objs: &HashMap<u32, Vec<usize>>,
+    out: &mut Vec<usize>,
+) {
+    if let Some(extra) = reloc_addr_to_objs.get(&u) {
+        out.extend_from_slice(extra);
+    }
+    if u >= data_min && u <= data_max {
+        if let Some(obj_id) = lookup_data_obj(data_objects, u) {
+            out.push(obj_id);
+        } else if !has_reloc_code
+            && let Some(obj_id) = lookup_data_obj_ending_at(data_objects, u)
+        {
+            out.push(obj_id);
+        }
+    }
+}
+
 fn try_apply_exact_reloc_code(
     module: &ParsedModule<'_>,
+    entries: &[RelocEntry],
     slot_to_func: &HashMap<u32, u32>,
     data_objects: &[DataObject],
     sym_to_obj: &HashMap<u32, usize>,
     func_direct_slots: &mut [Vec<u32>],
     func_data_refs: &mut [Vec<usize>],
 ) -> bool {
-    let (Some(reloc_bytes), Some(code_range)) =
-        (module.reloc_code_section, module.code_section_range.as_ref())
-    else {
-        return false;
-    };
-    let Some(entries) = parse_reloc_section(reloc_bytes) else {
+    let Some(code_range) = module.code_section_range.as_ref() else {
         return false;
     };
     let code_bytes = &module.wasm_bytes[code_range.clone()];
 
-    for entry in &entries {
+    for entry in entries {
         if entry.offset >= code_bytes.len() {
             return false;
         }
@@ -363,7 +439,7 @@ fn try_apply_exact_reloc_code(
         })
         .collect();
 
-    for entry in &entries {
+    for entry in entries {
         let idx = body_ranges.partition_point(|&(start, _)| start <= entry.offset);
         let Some(def_idx) = idx.checked_sub(1) else {
             return false;
@@ -387,8 +463,7 @@ fn try_apply_exact_reloc_code(
                 };
                 if let Some(&obj_id) = sym_to_obj.get(&entry.sym_idx) {
                     func_data_refs[def_idx].push(obj_id);
-                }
-                if let Some(obj_id) = lookup_data_obj(data_objects, val as u32) {
+                } else if let Some(obj_id) = lookup_data_obj(data_objects, val as u32) {
                     func_data_refs[def_idx].push(obj_id);
                 }
             }
@@ -398,8 +473,7 @@ fn try_apply_exact_reloc_code(
                 };
                 if let Some(&obj_id) = sym_to_obj.get(&entry.sym_idx) {
                     func_data_refs[def_idx].push(obj_id);
-                }
-                if let Some(obj_id) = lookup_data_obj(data_objects, val as u32) {
+                } else if let Some(obj_id) = lookup_data_obj(data_objects, val as u32) {
                     func_data_refs[def_idx].push(obj_id);
                 }
             }

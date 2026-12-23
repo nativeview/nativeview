@@ -1126,14 +1126,71 @@ fn data_section_partitioning_moves_chunk_exclusive_rodata_out_of_primary_and_int
         data: Cow::Borrowed(&linking),
     });
 
-    // Empty `reloc.DATA` custom section (standard wasm-ld output with `--emit-relocs` when
-    // `.rodata` contains plain bytes with no interior pointer relocations).
+    // Empty `reloc.DATA` custom section + exact `reloc.CODE` entries for `i32.const 64/96/160`
+    // (matching standard `wasm-ld --emit-relocs` output).
     let mut reloc_data = Vec::new();
     push_uleb(&mut reloc_data, 11);
     push_uleb(&mut reloc_data, 0);
     m.section(&CustomSection {
         name: Cow::Borrowed("reloc.DATA"),
         data: Cow::Borrowed(&reloc_data),
+    });
+
+    let pre = m.clone().finish();
+    let mut code_sec_start = 0usize;
+    let mut code_sec_bytes: Vec<u8> = Vec::new();
+    let mut body_ranges: Vec<(usize, usize)> = Vec::new();
+    for payload in Parser::new(0).parse_all(&pre) {
+        match payload.expect("parse") {
+            Payload::CodeSectionStart { range, .. } => {
+                code_sec_start = range.start;
+                code_sec_bytes = pre[range].to_vec();
+            }
+            Payload::CodeSectionEntry(body) => {
+                let r = body.range();
+                body_ranges.push((r.start - code_sec_start, r.end - code_sec_start));
+            }
+            _ => {}
+        }
+    }
+    let find_i32_const = |def_idx: usize, val: i32| -> usize {
+        let mut needle = vec![0x41u8];
+        let mut v = i64::from(val);
+        loop {
+            let byte = (v & 0x7f) as u8;
+            v >>= 7;
+            let done = (v == 0 && (byte & 0x40) == 0) || (v == -1 && (byte & 0x40) != 0);
+            if done {
+                needle.push(byte);
+                break;
+            }
+            needle.push(byte | 0x80);
+        }
+        let (s, e) = body_ranges[def_idx];
+        let pos = code_sec_bytes[s..e]
+            .windows(needle.len())
+            .position(|w| w == needle.as_slice())
+            .expect("find i32.const in body");
+        s + pos + 1
+    };
+    let reloc_entries = [
+        (find_i32_const(0, 64), 0u64),  // main -> primary_rodata
+        (find_i32_const(1, 96), 1u64),  // alpha -> alpha_rodata
+        (find_i32_const(1, 160), 2u64), // alpha -> shared_rodata
+        (find_i32_const(2, 160), 2u64), // beta -> shared_rodata
+    ];
+    let mut reloc_code = Vec::new();
+    push_uleb(&mut reloc_code, 10);
+    push_uleb(&mut reloc_code, reloc_entries.len() as u64);
+    for (off, sym_idx) in reloc_entries {
+        reloc_code.push(4); // R_WASM_MEMORY_ADDR_SLEB
+        push_uleb(&mut reloc_code, off as u64);
+        push_uleb(&mut reloc_code, sym_idx);
+        reloc_code.push(0); // addend = 0
+    }
+    m.section(&CustomSection {
+        name: Cow::Borrowed("reloc.CODE"),
+        data: Cow::Borrowed(&reloc_code),
     });
 
     let input = m.finish();

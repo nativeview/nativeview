@@ -348,7 +348,13 @@ fn sync_only_boot_config_omits_absent_fields_and_escapes_protocols() {
             "s": {"ws": "wss://sync.example.com/room", "p": [protocol, "nv-sync"]}
         }),
     );
-    assert_eq!(tag.to_ascii_lowercase().matches("</script").count(), 1);
+    assert_eq!(
+        tag.as_bytes()
+            .windows(8)
+            .filter(|w| w.eq_ignore_ascii_case(b"</script"))
+            .count(),
+        1
+    );
 }
 
 #[test]

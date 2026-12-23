@@ -108,12 +108,15 @@ pub(crate) fn encode_primary_data_section<R: Reencode<Error = std::convert::Infa
     Ok(datas)
 }
 
+/// Carved secondary active memory-0 `(addr, bytes)` slices and their total byte count.
+pub(crate) type SecondaryDataSegments<'a> = (Vec<(u32, &'a [u8])>, usize);
+
 /// Extracts and merges contiguous active memory-0 byte slices for a secondary chunk's
 /// `exclusive_ranges` (`[start, end)`), returning `(segments, total_bytes)`.
 pub(crate) fn build_secondary_data_segments<'a>(
     module: &ParsedModule<'a>,
     exclusive_ranges: &[(u32, u32)],
-) -> Result<(Vec<(u32, &'a [u8])>, usize), SplitError> {
+) -> Result<SecondaryDataSegments<'a>, SplitError> {
     if exclusive_ranges.is_empty() {
         return Ok((Vec::new(), 0));
     }
