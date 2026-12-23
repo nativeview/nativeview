@@ -13,69 +13,70 @@ static char kNvNativeDragOwnerKey;
 
 #include <algorithm>
 #include <utility>
+#include <vector>
 
 #if !TARGET_OS_OSX
 #import <UIKit/UIGestureRecognizerSubclass.h>
 
+namespace {
+/// A contact core knows is down. `touch` is an identity key only, never dereferenced.
+struct LiveContact {
+  const void *touch;
+  uint32_t id;
+  uint8_t type;
+  CGPoint last;
+};
+}  // namespace
+
 /// Forwards UIKit touch samples (`touchesBegan/Moved/Ended/Cancelled`) as untargeted `RAW_POINTER`
 /// samples to core with OS `UITouch.timestamp` and force/pressure. Keeps the platform arena unless
 /// core returns `MODAL_BARRIER | CLAIMED | CONSUMED`, in which case it claims the gesture so
-/// enclosing `UIScrollView`s and native recognizers yield immediately.
+/// enclosing `UIScrollView`s and native recognizers yield immediately. Every DOWN is balanced by
+/// one UP or CANCEL: a contact UIKit stops reporting is cancelled in `reset`.
 @interface NvAppleTopLayerPressRecognizer : UIGestureRecognizer
 @property (nonatomic, weak) NvAppleComponentHost *nvHost;
 @property (nonatomic, assign) CGPoint nvOriginOffset;
 @end
 
 @implementation NvAppleTopLayerPressRecognizer {
-  NSMapTable<UITouch *, NSNumber *> *_touchIds;
-  uint32_t _nextTouchId;
+  std::vector<LiveContact> _contacts;
   BOOL _claimed;
-}
-
-- (instancetype)initWithTarget:(nullable id)target action:(nullable SEL)action {
-  if ((self = [super initWithTarget:target action:action])) {
-    _touchIds = [NSMapTable weakToStrongObjectsMapTable];
-    _nextTouchId = 1u;
-  }
-  return self;
-}
-
-- (uint32_t)_idForTouch:(UITouch *)touch create:(BOOL)create {
-  NSNumber *existing = [_touchIds objectForKey:touch];
-  if (existing != nil) return existing.unsignedIntValue;
-  if (!create) return 0u;
-  const uint32_t next = _nextTouchId++;
-  if (_nextTouchId == 0u) _nextTouchId = 1u;
-  [_touchIds setObject:@(next) forKey:touch];
-  return next;
 }
 
 - (uint32_t)_forwardTouches:(NSSet<UITouch *> *)touches
                        kind:(NvInteractionEvent)kind
                     buttons:(uint16_t)buttons
                      remove:(BOOL)remove {
+  // Shared by every recognizer: a root and a presented sheet can hold contacts at the same time.
+  static uint32_t lastContactId = 0u;
   NvAppleComponentHost *host = self.nvHost;
   UIView *root = self.view;
   if (host == nil || root == nil) return 0u;
   uint32_t agg = 0u;
   for (UITouch *touch in touches) {
-    const uint32_t tid = [self _idForTouch:touch create:(kind == NV_INTERACTION_EVENT_POINTER_DOWN)];
-    if (tid == 0u) continue;
+    const void *key = (__bridge const void *)touch;
+    auto it = std::find_if(_contacts.begin(), _contacts.end(), [key](const LiveContact &c) { return c.touch == key; });
+    if (it == _contacts.end()) {
+      if (kind != NV_INTERACTION_EVENT_POINTER_DOWN) continue;
+      if (++lastContactId == 0u) lastContactId = 1u;
+      const uint8_t type = touch.type == UITouchTypePencil ? NV_POINTER_TYPE_PEN : NV_POINTER_TYPE_TOUCH;
+      it = _contacts.insert(_contacts.end(), LiveContact{key, lastContactId, type, CGPointZero});
+    }
     const CGPoint local = [touch locationInView:root];
-    const CGPoint pt = CGPointMake(local.x + self.nvOriginOffset.x, local.y + self.nvOriginOffset.y);
-    const uint8_t ptype = touch.type == UITouchTypePencil ? NV_POINTER_TYPE_PEN : NV_POINTER_TYPE_TOUCH;
+    it->last = CGPointMake(local.x + self.nvOriginOffset.x, local.y + self.nvOriginOffset.y);
+    const LiveContact contact = *it;
+    if (remove) _contacts.erase(it);
     const float pressure =
         touch.maximumPossibleForce > 0.0 ? static_cast<float>(touch.force / touch.maximumPossibleForce) : 0.0f;
     const uint64_t tsUs = touch.timestamp > 0.0 ? static_cast<uint64_t>(touch.timestamp * 1e6) : 0u;
     agg |= [host _dispatchPointerRawKind:kind
-                                   point:pt
-                               pointerId:tid
-                             pointerType:ptype
+                                   point:contact.last
+                               pointerId:contact.id
+                             pointerType:contact.type
                                   button:0u
                                  buttons:buttons
                                 pressure:pressure
                              timestampUs:tsUs];
-    if (remove) [_touchIds removeObjectForKey:touch];
   }
   return agg;
 }
@@ -100,7 +101,7 @@ static char kNvNativeDragOwnerKey;
   }
   const uint32_t outcome = [self _forwardTouches:touches kind:NV_INTERACTION_EVENT_POINTER_DOWN buttons:1u remove:NO];
   constexpr uint32_t kClaim = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
-  if (!_claimed && (outcome & kClaim) != 0u) {
+  if (!_claimed && !_contacts.empty() && (outcome & kClaim) != 0u) {
     _claimed = YES; self.cancelsTouchesInView = YES; self.state = UIGestureRecognizerStateBegan;
   } else if (!_claimed) { self.cancelsTouchesInView = NO; }
 }
@@ -109,7 +110,7 @@ static char kNvNativeDragOwnerKey;
   [super touchesMoved:touches withEvent:event]; (void)event;
   const uint32_t outcome = [self _forwardTouches:touches kind:NV_INTERACTION_EVENT_POINTER_MOVE buttons:1u remove:NO];
   constexpr uint32_t kClaim = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
-  if (!_claimed && (outcome & kClaim) != 0u) {
+  if (!_claimed && !_contacts.empty() && (outcome & kClaim) != 0u) {
     _claimed = YES; self.cancelsTouchesInView = YES; self.state = UIGestureRecognizerStateBegan;
   } else if (_claimed) { self.state = UIGestureRecognizerStateChanged; }
 }
@@ -117,7 +118,7 @@ static char kNvNativeDragOwnerKey;
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
   [super touchesEnded:touches withEvent:event]; (void)event;
   (void)[self _forwardTouches:touches kind:NV_INTERACTION_EVENT_POINTER_UP buttons:0u remove:YES];
-  if (_touchIds.count == 0u) {
+  if (_contacts.empty()) {
     self.state = _claimed ? UIGestureRecognizerStateEnded : UIGestureRecognizerStateFailed;
     _claimed = NO; self.cancelsTouchesInView = NO;
   }
@@ -126,16 +127,43 @@ static char kNvNativeDragOwnerKey;
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
   [super touchesCancelled:touches withEvent:event]; (void)event;
   (void)[self _forwardTouches:touches kind:NV_INTERACTION_EVENT_POINTER_CANCEL buttons:0u remove:YES];
-  if (_touchIds.count == 0u) {
+  if (_contacts.empty()) {
     self.state = _claimed ? UIGestureRecognizerStateCancelled : UIGestureRecognizerStateFailed;
     _claimed = NO; self.cancelsTouchesInView = NO;
   }
 }
 
+/// When another recognizer wins while this one is still `Possible` (a scroll view pan, a sheet
+/// drag), UIKit fails it straight into `reset` with no `touchesEnded` / `touchesCancelled`. Core
+/// must still see those contacts end, or they stay its primary pointer and later taps are lost.
 - (void)reset {
-  [super reset]; [_touchIds removeAllObjects]; _claimed = NO; self.cancelsTouchesInView = NO;
+  [super reset];
+  _claimed = NO; self.cancelsTouchesInView = NO;
+  [self _cancelContacts];
+}
+
+- (void)_cancelContacts {
+  while (!_contacts.empty()) {
+    const LiveContact contact = _contacts.back();
+    _contacts.pop_back();
+    (void)[self.nvHost _dispatchPointerRawKind:NV_INTERACTION_EVENT_POINTER_CANCEL
+                                         point:contact.last
+                                     pointerId:contact.id
+                                   pointerType:contact.type
+                                        button:0u
+                                       buttons:0u
+                                      pressure:0.0f
+                                   timestampUs:0u];
+  }
 }
 @end
+
+void nv_apple_remove_top_layer_press(UIGestureRecognizer *recognizer) {
+  if ([recognizer isKindOfClass:[NvAppleTopLayerPressRecognizer class]]) {
+    [(NvAppleTopLayerPressRecognizer *)recognizer _cancelContacts];
+  }
+  [recognizer.view removeGestureRecognizer:recognizer];
+}
 #endif
 
 @implementation NvAppleComponentHost (Pointer)
@@ -170,7 +198,16 @@ static char kNvNativeDragOwnerKey;
                             buttons:(uint16_t)buttons
                            pressure:(float)pressure
                         timestampUs:(uint64_t)timestampUs {
-  if (_reconciling || _tornDown || !_appAttached) return 0u;
+  if (_tornDown || !_appAttached) return 0u;
+  if (_reconciling) {
+    // Reconcile removed the touched view, so its contact ends mid-pass: core hears it right after.
+    if (kind == NV_INTERACTION_EVENT_POINTER_UP || kind == NV_INTERACTION_EVENT_POINTER_CANCEL) {
+      _pendingPointerCancels.push_back({point, pointerId, pointerType});
+    }
+    return 0u;
+  }
+  [self _drainPendingPointerCancels];
+  if (_tornDown) return 0u;
   _rawPointerEvents.clear();
   const uint32_t flags =
       (static_cast<uint32_t>(button & 7u) << NV_EVENT_FLAG_BUTTON_SHIFT) & NV_EVENT_FLAG_BUTTON_MASK;
@@ -206,6 +243,15 @@ static char kNvNativeDragOwnerKey;
   }
   [self _finishRawDispatch:changed outcome:outcome];
   return outcome;
+}
+
+- (void)_drainPendingPointerCancels {
+  while (!_pendingPointerCancels.empty() && !_reconciling && !_tornDown) {
+    const nv::apple::PendingPointerCancel c = _pendingPointerCancels.back();
+    _pendingPointerCancels.pop_back();
+    (void)[self _dispatchPointerRawKind:NV_INTERACTION_EVENT_POINTER_CANCEL point:c.point pointerId:c.pointer_id
+                            pointerType:c.pointer_type button:0u buttons:0u pressure:0.0f timestampUs:0u];
+  }
 }
 
 - (BOOL)_dispatchRawEvents:(uint32_t *)outcome changed:(bool *)changed {

@@ -73,7 +73,7 @@ struct ZoomTransitionHost::Impl {
     vc.closingFromRust = YES;
     vc.onOsDismiss = nil;
     if (vc.pressRecognizer != nil) {
-      [vc.view removeGestureRecognizer:vc.pressRecognizer];
+      nv_apple_remove_top_layer_press(vc.pressRecognizer);
       vc.pressRecognizer = nil;
     }
     if (vc.presentingViewController != nil) {

@@ -23,7 +23,7 @@ pub type LocCeiling = (&'static str, usize);
 
 pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
     ("packages/backends/android", 9_218),
-    ("packages/backends/apple", 17_154),
+    ("packages/backends/apple", 17_237),
     ("packages/backends/compose", 4_753),
     ("packages/backends/flutter", 6_247),
     ("packages/backends/gtk", 5_737),
