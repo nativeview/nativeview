@@ -343,3 +343,79 @@ fn flags_subpage_partial_langtabs_non_rust_langonly_nested_langtabs_and_empty_sp
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn enforces_docs_content_unwrapped_fences_partial_langtabs_and_exemptions() {
+    let base = repo_index();
+    let dir = scratch_dir("docs-content");
+
+    let bad_idx = base.overlaid(
+        [
+            (
+                "docs/content/guides/probe-unwrapped.mdx".into(),
+                "---\ntitle: Unwrapped\n---\n\n```rust\nfn leak() {}\n```\n".into(),
+            ),
+            (
+                "docs/content/guides/probe-toml.mdx".into(),
+                "---\ntitle: Cargo\n---\n\n```toml\n[dependencies]\n```\n\n```toml title=\"Cargo.toml\"\n[package]\nname = \"x\"\n```\n".into(),
+            ),
+            (
+                "docs/content/guides/probe-partial.mdx".into(),
+                "---\ntitle: Partial\n---\n\n<LangTabs>\n\n```rust\nlet _ = 1;\n```\n\n```swift\nlet _ = 1\n```\n\n</LangTabs>\n".into(),
+            ),
+            (
+                "docs/content/hosts/probe-nested.mdx".into(),
+                "---\ntitle: Nested Host\n---\n\n<LangOnly lang=\"swift\">\n\n<LangTabs>\n\n```swift\nlet _ = 1\n```\n\n```dart\nfinal x = 1;\n```\n\n</LangTabs>\n\n</LangOnly>\n".into(),
+            ),
+        ],
+        &dir.join("bad"),
+    );
+    let bad_v = check_langtabs_complete(&bad_idx);
+    assert!(
+        bad_v.iter().any(|v| {
+            v.path == "docs/content/guides/probe-unwrapped.mdx" && v.reason.contains("Unwrapped `rust`")
+        }),
+        "unwrapped rust fence on docs/content/guides/*.mdx must fail: {bad_v:?}"
+    );
+    assert_eq!(
+        bad_v
+            .iter()
+            .filter(|v| v.path == "docs/content/guides/probe-toml.mdx" && v.reason.contains("Unwrapped `toml`"))
+            .count(),
+        2,
+        "untitled toml and Cargo.toml on docs/content/guides/*.mdx must both fail: {bad_v:?}"
+    );
+    assert!(
+        bad_v.iter().any(|v| {
+            v.path == "docs/content/guides/probe-partial.mdx" && v.reason.contains("missing SDK language(s)")
+        }),
+        "incomplete <LangTabs> on docs/content/guides/*.mdx must fail: {bad_v:?}"
+    );
+    assert!(
+        bad_v.iter().any(|v| {
+            v.path == "docs/content/hosts/probe-nested.mdx" && v.reason.contains("nests `<LangTabs>` inside `<LangOnly>`")
+        }),
+        "<LangTabs> nested inside <LangOnly> under docs/content/hosts/ must fail: {bad_v:?}"
+    );
+
+    let ok_idx = base.overlaid(
+        [
+            (
+                "docs/content/guides/probe-manifest.mdx".into(),
+                "---\ntitle: Manifest\n---\n\n```toml title=\"nativeview.toml\"\n[app]\nname = \"Demo\"\n```\n".into(),
+            ),
+            (
+                "docs/content/hosts/probe-host-pair.mdx".into(),
+                "---\ntitle: Host Pair\n---\n\n<LangTabs>\n\n```swift\nlet _ = 1\n```\n\n```dart\nfinal x = 1;\n```\n\n</LangTabs>\n".into(),
+            ),
+        ],
+        &dir.join("ok"),
+    );
+    let ok_v = check_langtabs_complete(&ok_idx);
+    assert!(
+        ok_v.is_empty(),
+        "nativeview.toml manifest and 2-language host <LangTabs> must pass: {ok_v:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

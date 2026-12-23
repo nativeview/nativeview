@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Site-wide 267-page language-switcher coverage & `[INV:langtabs-complete]` guard (`9d82d04dc3`, `52fa787881`)
+
+- **Top-level `docs/content/` guides, quickstart, host, and reference pages**: Added verified 6-language `<LangTabs>` examples (`rust`, `swift`, `kotlin`, `dart`, `cpp`, `typescript`) and `<LangOnly>` scoping across `docs/content/getting-started/quickstart.mdx`, core `docs/content/guides/*.mdx`, `docs/content/hosts/*.mdx`, and `docs/content/reference/{cli,codegen}.mdx`, completing language-switcher responsiveness across all 267 site pages.
+- **Site-wide mechanical `[INV:langtabs-complete]` enforcement (`nativeview-mdx`, `nativeview-arch-invariants`, `nativeview-docs-site check`)**: Exempted cross-language `toml title="nativeview.toml"` manifests while continuing to flag untitled `toml` and `Cargo.toml` blocks, and extended the shared AST guard across all `docs/content/**/*.mdx` pages (enforcing zero unwrapped `rust`/`rs`/non-`nativeview.toml` `toml` blocks, zero `<LangTabs>` nested inside `<LangOnly>`, and complete 6-language `<LangTabs>` on every non-`hosts/` page).
+
 ## `rustc_codegen_js` Phase 3: Production Safari Lockdown Mode (Zero-WASM) Web & Docs Integration
 
 - **Zero-WASM `wasm-bindgen` start/getter/pointer fixes (`packages/tools/rustc-codegen-js/{backend/src/{wbg,link/mod,rvalue/cast,lower/cast,ir/extract/const_eval}.rs,runtime/{wbg_bind,pointer}.js,scripts/build_sysroot.sh}`)**:

@@ -1,4 +1,5 @@
 use super::*;
+use nativeview_mdx::LANGTABS_ALLOWLIST_PATH;
 
 const COMPLETE_LANG_TABS: &str = "\
 <LangTabs>
@@ -45,7 +46,7 @@ fn validate_content_dir_expands_lang_tabs_includes_and_fails_on_missing_file_or_
     .unwrap();
     std::fs::write(
         content.join("index.mdx"),
-        "---\ntitle: Home\n---\n\n<LangTabs>\n\n```swift file=../examples/Main.swift region=copy\n```\n\n</LangTabs>\n",
+        "---\ntitle: Home\n---\n\n<LangTabs>\n\n```rust\nlet _ = 1;\n```\n\n```swift file=../examples/Main.swift region=copy\n```\n\n```kotlin\nval x = 1\n```\n\n```dart\nfinal x = 1;\n```\n\n```cpp\nint x = 1;\n```\n\n```typescript\nconst x = 1;\n```\n\n</LangTabs>\n",
     )
     .unwrap();
 
@@ -201,6 +202,97 @@ fn validate_content_dir_catches_subpage_partial_non_rust_langonly_nested_and_emp
     assert!(
         report.diagnostics.iter().any(|d| d.file == "packages/modules/nodocs-spec/docs/getting-started.mdx"),
         "spec crate without docs/ must fail on docs/getting-started.mdx: {:?}",
+        report.diagnostics
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn validate_content_dir_guards_docs_content_pages_and_exempts_manifest_and_hosts() {
+    let tmp = std::env::temp_dir().join(format!("nv-docs-check-content-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let content = tmp.join("docs/content");
+    let guides = content.join("guides");
+    let hosts = content.join("hosts");
+    std::fs::create_dir_all(&guides).unwrap();
+    std::fs::create_dir_all(&hosts).unwrap();
+    std::fs::write(content.join("index.mdx"), "---\ntitle: Home\n---\n\n# Home\n").unwrap();
+
+    // Unwrapped rust fence, untitled toml + Cargo.toml, partial <LangTabs> under guides/,
+    // and nested <LangTabs> inside <LangOnly> under hosts/ must all fail.
+    std::fs::write(
+        guides.join("unwrapped.mdx"),
+        "---\ntitle: Unwrapped\n---\n\n```rust\nfn leak() {}\n```\n",
+    )
+    .unwrap();
+    std::fs::write(
+        guides.join("toml-leak.mdx"),
+        "---\ntitle: Toml\n---\n\n```toml\n[dependencies]\n```\n\n```toml title=\"Cargo.toml\"\n[package]\nname = \"x\"\n```\n",
+    )
+    .unwrap();
+    std::fs::write(
+        guides.join("partial.mdx"),
+        "---\ntitle: Partial\n---\n\n<LangTabs>\n\n```rust\nlet _ = 1;\n```\n\n```swift\nlet _ = 1\n```\n\n</LangTabs>\n",
+    )
+    .unwrap();
+    std::fs::write(
+        hosts.join("nested.mdx"),
+        "---\ntitle: Nested\n---\n\n<LangOnly lang=\"swift\">\n\n<LangTabs>\n\n```swift\nlet _ = 1\n```\n\n```dart\nfinal x = 1;\n```\n\n</LangTabs>\n\n</LangOnly>\n",
+    )
+    .unwrap();
+    // Exempt: nativeview.toml manifest + 2-language Swift/Dart <LangTabs> under hosts/.
+    std::fs::write(
+        guides.join("manifest.mdx"),
+        "---\ntitle: Manifest\n---\n\n```toml title=\"nativeview.toml\"\n[app]\nname = \"Demo\"\n```\n",
+    )
+    .unwrap();
+    std::fs::write(
+        hosts.join("swiftui-flutter.mdx"),
+        "---\ntitle: SwiftUI & Flutter\n---\n\n<LangTabs>\n\n```swift\nlet _ = 1\n```\n\n```dart\nfinal x = 1;\n```\n\n</LangTabs>\n",
+    )
+    .unwrap();
+
+    let report = validate_content_dir(&content).expect("validate docs/content rules");
+    assert!(
+        report.diagnostics.iter().any(|d| {
+            d.file == "guides/unwrapped.mdx" && d.message.contains("Unwrapped `rust`")
+        }),
+        "unwrapped rust fence on guides/*.mdx must fail: {:?}",
+        report.diagnostics
+    );
+    assert_eq!(
+        report
+            .diagnostics
+            .iter()
+            .filter(|d| d.file == "guides/toml-leak.mdx" && d.message.contains("Unwrapped `toml`"))
+            .count(),
+        2,
+        "untitled toml and Cargo.toml on guides/*.mdx must both fail: {:?}",
+        report.diagnostics
+    );
+    assert!(
+        report.diagnostics.iter().any(|d| {
+            d.file == "guides/partial.mdx" && d.message.contains("missing SDK language(s)")
+        }),
+        "incomplete <LangTabs> on guides/*.mdx must fail: {:?}",
+        report.diagnostics
+    );
+    assert!(
+        report.diagnostics.iter().any(|d| {
+            d.file == "hosts/nested.mdx" && d.message.contains("nests `<LangTabs>` inside `<LangOnly>`")
+        }),
+        "<LangTabs> nested inside <LangOnly> under hosts/ must fail: {:?}",
+        report.diagnostics
+    );
+    assert!(
+        !report.diagnostics.iter().any(|d| d.file == "guides/manifest.mdx"),
+        "toml title=\"nativeview.toml\" must pass: {:?}",
+        report.diagnostics
+    );
+    assert!(
+        !report.diagnostics.iter().any(|d| d.file == "hosts/swiftui-flutter.mdx"),
+        "2-language <LangTabs> on hosts/swiftui-flutter.mdx must pass: {:?}",
         report.diagnostics
     );
 

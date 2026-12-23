@@ -4,6 +4,20 @@ use nativeview_reactive::Signal;
 use nativeview_ui::prelude::*;
 use nativeview_view::{View, component, view};
 
+// region: mount_surface
+#[component]
+pub fn ActionBarApp() -> impl View {
+    view! {
+        UiProvider {
+            Row(gap: 8.0) {
+                Button(label: "Save", variant: ButtonVariant::Primary)
+                Button(label: "Cancel", variant: ButtonVariant::Secondary)
+            }
+        }
+    }
+}
+// endregion: mount_surface
+
 // region: provider
 #[component]
 pub fn App() -> impl View {

@@ -415,7 +415,7 @@ fn apple_five_os_manifests() {
 fn spec_module_getting_started_langtabs_cover_all_six_sdks() {
     let idx = repo_index();
     assert_no_violations(
-        "Every non-Rust-only colocated crate ships 6-language <LangTabs> on docs/index.mdx and docs/getting-started.mdx, and every colocated docs/*.mdx has zero unwrapped rust/rs/toml fences ([INV:langtabs-complete])",
+        "Every non-Rust-only colocated crate ships 6-language <LangTabs> on docs/index.mdx and docs/getting-started.mdx, and every colocated docs/*.mdx and docs/content/**/*.mdx page has zero unwrapped rust/rs/non-nativeview.toml fences and complete <LangTabs> ([INV:langtabs-complete])",
         &langtabs_guard::check_langtabs_complete(idx),
     );
 }

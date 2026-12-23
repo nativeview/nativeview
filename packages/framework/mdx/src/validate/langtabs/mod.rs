@@ -15,8 +15,11 @@ pub const LANG_ONLY_COMPONENT: &str = "LangOnly";
 /// Repository-relative path of the shrinking `[INV:langtabs-complete]` allowlist.
 pub const LANGTABS_ALLOWLIST_PATH: &str = "docs/langtabs-allowlist.txt";
 
-/// A Rust (`rust`, `rs`) or TOML (`toml`) fenced code block found outside `<LangTabs>` and
-/// `<LangOnly>`.
+/// Repository-relative root directory of top-level site documentation pages.
+pub const DOCS_CONTENT_DIR: &str = "docs/content";
+
+/// A Rust (`rust`, `rs`) or non-`nativeview.toml` TOML (`toml`) fenced code block found outside
+/// `<LangTabs>` and `<LangOnly lang="rust">`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnwrappedRustCodeBlock {
     /// 1-based starting line number in the source document.
@@ -31,6 +34,18 @@ pub fn frontmatter_is_rust_only(fm: &Frontmatter) -> bool {
     fm.badge
         .as_deref()
         .is_some_and(|badge| badge.trim().eq_ignore_ascii_case("rust-only"))
+}
+
+/// Returns `true` when a `docs/content/` page lives under `hosts/` (where host-specific
+/// comparison pages such as `hosts/swiftui-flutter.mdx` intentionally show a subset of SDK
+/// languages in `<LangTabs>`).
+#[must_use]
+pub fn content_page_allows_partial_langtabs(path: &str) -> bool {
+    let normalized = path.trim_start_matches('/');
+    let rel = normalized
+        .strip_prefix("docs/content/")
+        .unwrap_or(normalized);
+    rel.starts_with("hosts/")
 }
 
 /// A `<LangTabs>` block that omits one or more of the 6 SDK languages or is nested inside
@@ -66,8 +81,20 @@ fn lang_only_is_strictly_rust(comp: &ComponentNode) -> bool {
     found_any
 }
 
-/// Recursively walks `blocks` and returns every Rust (`rust`, `rs`) or TOML (`toml`) fenced
-/// code block that is not enclosed by `<LangTabs>` or a strictly Rust `<LangOnly lang="rust">`.
+/// Returns `true` for a cross-language `nativeview.toml` app build manifest block
+/// (` ```toml title="nativeview.toml" `), which applies across all 6 SDK languages.
+/// Untitled `toml` blocks and `Cargo.toml` blocks return `false` and remain flagged.
+fn is_cross_language_manifest(lang: &str, cb: &CodeBlock) -> bool {
+    lang == "toml"
+        && cb
+            .title
+            .as_deref()
+            .is_some_and(|t| t.trim().eq_ignore_ascii_case("nativeview.toml"))
+}
+
+/// Recursively walks `blocks` and returns every Rust (`rust`, `rs`) or non-`nativeview.toml` TOML
+/// (`toml`) fenced code block that is not enclosed by `<LangTabs>` or a strictly Rust
+/// `<LangOnly lang="rust">`.
 #[must_use]
 pub fn find_unwrapped_rust_code_blocks(blocks: &[Block]) -> Vec<UnwrappedRustCodeBlock> {
     let mut out = Vec::new();
@@ -122,7 +149,9 @@ fn walk_blocks_for_unwrapped_rust(blocks: &[Block], out: &mut Vec<UnwrappedRustC
                         .unwrap_or(raw_lang)
                         .trim()
                         .to_ascii_lowercase();
-                    if matches!(token.as_str(), "rust" | "rs" | "toml") {
+                    if matches!(token.as_str(), "rust" | "rs" | "toml")
+                        && !is_cross_language_manifest(&token, cb)
+                    {
                         out.push(UnwrappedRustCodeBlock {
                             line: cb.line,
                             lang: token,
@@ -313,316 +342,4 @@ fn walk_blocks_for_langtabs(blocks: &[Block], best_missing: &mut Option<Vec<ApiL
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::compile_document;
-
-    #[test]
-    fn detects_complete_missing_and_absent_langtabs() {
-        let complete = compile_document(
-            "/m",
-            "m.mdx",
-            "<LangTabs>\n\n```rust\nfn a() {}\n```\n\n```swift\nfunc a() {}\n```\n\n```kotlin\nfun a() {}\n```\n\n```dart\nvoid a() {}\n```\n\n```cpp\nvoid a() {}\n```\n\n```typescript\nfunction a() {}\n```\n\n</LangTabs>\n",
-        );
-        assert_eq!(
-            check_blocks_langtabs_complete(&complete.blocks),
-            LangTabsCompleteness::Complete
-        );
-
-        let partial = compile_document(
-            "/m",
-            "m.mdx",
-            "<LangTabs>\n\n```rust\nfn a() {}\n```\n\n```yaml sdk=dart\nname: x\n```\n\n</LangTabs>\n",
-        );
-        assert_eq!(
-            check_blocks_langtabs_complete(&partial.blocks),
-            LangTabsCompleteness::MissingLanguages(vec![
-                ApiLanguage::Swift,
-                ApiLanguage::Kotlin,
-                ApiLanguage::Cpp,
-                ApiLanguage::TypeScript,
-            ])
-        );
-
-        let none = compile_document("/m", "m.mdx", "# Title\n\n```rust\nfn a() {}\n```\n");
-        assert_eq!(
-            check_blocks_langtabs_complete(&none.blocks),
-            LangTabsCompleteness::NoLangTabs
-        );
-    }
-
-    #[test]
-    fn finds_unwrapped_rust_rs_and_toml_with_accurate_line_numbers() {
-        let mdx = "\
----
-title: Test
----
-
-```rust
-fn plain() {}
-```
-
-```rust,ignore
-fn ignored() {}
-```
-
-```rs
-fn short_tag() {}
-```
-
-```toml
-[dependencies]
-foo = \"0.1\"
-```
-";
-        let page = compile_document("/m", "m.mdx", mdx);
-        assert_eq!(
-            find_unwrapped_rust_code_blocks(&page.blocks),
-            vec![
-                UnwrappedRustCodeBlock {
-                    line: 5,
-                    lang: "rust".into()
-                },
-                UnwrappedRustCodeBlock {
-                    line: 9,
-                    lang: "rust".into()
-                },
-                UnwrappedRustCodeBlock {
-                    line: 13,
-                    lang: "rust".into()
-                },
-                UnwrappedRustCodeBlock {
-                    line: 17,
-                    lang: "toml".into()
-                },
-            ]
-        );
-
-        // Defensive check for raw AST blocks whose `lang` was not normalized by the parser.
-        let raw_blocks = vec![
-            Block::CodeBlock(CodeBlock {
-                lang: Some("rs,no_run".into()),
-                title: None,
-                highlight_lines: Vec::new(),
-                show_line_numbers: false,
-                live: false,
-                meta: String::new(),
-                code: "let _ = 1;".into(),
-                highlighted: Vec::new(),
-                line: 42,
-            }),
-            Block::CodeBlock(CodeBlock {
-                lang: Some("TOML".into()),
-                title: None,
-                highlight_lines: Vec::new(),
-                show_line_numbers: false,
-                live: false,
-                meta: String::new(),
-                code: "x = 1".into(),
-                highlighted: Vec::new(),
-                line: 48,
-            }),
-        ];
-        assert_eq!(
-            find_unwrapped_rust_code_blocks(&raw_blocks),
-            vec![
-                UnwrappedRustCodeBlock {
-                    line: 42,
-                    lang: "rs".into()
-                },
-                UnwrappedRustCodeBlock {
-                    line: 48,
-                    lang: "toml".into()
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn ignores_fences_inside_langtabs_and_langonly_including_nested_containers() {
-        let mdx = "\
----
-title: Scoped
----
-
-<LangTabs>
-
-```rust
-fn in_tabs() {}
-```
-
-```toml sdk=rust
-[dependencies]
-foo = \"0.1\"
-```
-
-</LangTabs>
-
-<LangOnly lang=\"rust\">
-
-```rust
-fn in_lang_only() {}
-```
-
-:::callout{type=\"tip\"}
-
-```toml
-[dependencies]
-bar = \"0.1\"
-```
-
-:::
-
-:::tabs
-@tab Cargo
-```rust,ignore
-fn inside_directive_tabs() {}
-```
-:::
-
-- List item:
-
-  ```rs
-  fn inside_list() {}
-  ```
-
-</LangOnly>
-";
-        let page = compile_document("/m", "m.mdx", mdx);
-        assert!(
-            find_unwrapped_rust_code_blocks(&page.blocks).is_empty(),
-            "fences inside <LangTabs>/<LangOnly> must not be flagged: {:?}",
-            find_unwrapped_rust_code_blocks(&page.blocks)
-        );
-    }
-
-    #[test]
-    fn ignores_non_rust_fences_and_flags_nested_unwrapped_fences() {
-        let ok_mdx = "\
----
-title: Non-Rust
----
-
-```xml
-<manifest/>
-```
-
-```json
-{\"ok\": true}
-```
-
-```css
-body { color: red; }
-```
-
-```bash
-echo hi
-```
-
-```wgsl
-@fragment fn main() -> @location(0) vec4<f32> { return vec4(1.0); }
-```
-
-```javascript
-console.log(1);
-```
-";
-        let ok_page = compile_document("/m", "m.mdx", ok_mdx);
-        assert!(find_unwrapped_rust_code_blocks(&ok_page.blocks).is_empty());
-
-        let nested_bad = "\
-:::callout{type=\"note\"}
-
-```rust
-fn leaked_in_callout() {}
-```
-
-:::
-
-- item
-
-  ```toml
-  a = 1
-  ```
-";
-        let bad_page = compile_document("/m", "m.mdx", nested_bad);
-        assert_eq!(
-            find_unwrapped_rust_code_blocks(&bad_page.blocks),
-            vec![
-                UnwrappedRustCodeBlock {
-                    line: 3,
-                    lang: "rust".into()
-                },
-                UnwrappedRustCodeBlock {
-                    line: 11,
-                    lang: "toml".into()
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn detects_rust_only_frontmatter_badge() {
-        let ro = compile_document(
-            "/m",
-            "m.mdx",
-            "---\ntitle: Internal\nbadge: \"Rust-only\"\n---\n",
-        );
-        assert!(frontmatter_is_rust_only(&ro.frontmatter));
-
-        let ro_lower = compile_document(
-            "/m",
-            "m.mdx",
-            "---\ntitle: Internal\nbadge: \" rust-only \"\n---\n",
-        );
-        assert!(frontmatter_is_rust_only(&ro_lower.frontmatter));
-
-        let normal = compile_document(
-            "/m",
-            "m.mdx",
-            "---\ntitle: Normal\nbadge: \"New\"\n---\n",
-        );
-        assert!(!frontmatter_is_rust_only(&normal.frontmatter));
-    }
-
-    #[test]
-    fn closes_non_rust_langonly_nested_langtabs_and_incomplete_subpage_loopholes() {
-        // 1. Non-Rust and mixed <LangOnly> must NOT suppress unwrapped rust/rs/toml fences.
-        let non_rust_only = compile_document(
-            "/m",
-            "m.mdx",
-            "<LangOnly lang=\"swift\">\n\n```rust\nfn leak_swift() {}\n```\n\n</LangOnly>\n\n\
-             <LangOnly lang=\"rust,swift\">\n\n```toml\n[dependencies]\n```\n\n</LangOnly>\n\n\
-             <LangOnly lang=\"swift,kotlin\">\n\n```rs\nfn leak_sk() {}\n```\n\n</LangOnly>\n",
-        );
-        let leaks = find_unwrapped_rust_code_blocks(&non_rust_only.blocks);
-        assert_eq!(leaks.len(), 3, "expected all 3 non-strictly-Rust <LangOnly> fences flagged: {leaks:?}");
-
-        // 2. <LangTabs> hidden inside <LangOnly> must NOT satisfy completeness and MUST be flagged.
-        let hidden_tabs = compile_document(
-            "/m",
-            "m.mdx",
-            "<LangOnly lang=\"rust\">\n\n<LangTabs>\n\n```rust\nfn a() {}\n```\n\n```swift\nfunc a() {}\n```\n\n```kotlin\nfun a() {}\n```\n\n```dart\nvoid a() {}\n```\n\n```cpp\nvoid a() {}\n```\n\n```typescript\nfunction a() {}\n```\n\n</LangTabs>\n\n</LangOnly>\n",
-        );
-        assert_eq!(check_blocks_langtabs_complete(&hidden_tabs.blocks), LangTabsCompleteness::NoLangTabs);
-        let hidden_hits = find_incomplete_langtabs(&hidden_tabs.blocks);
-        assert_eq!(hidden_hits.len(), 1);
-        assert!(hidden_hits[0].inside_lang_only && hidden_hits[0].missing.is_empty());
-
-        // 3. Partial <LangTabs> on any page (even alongside a complete one) is flagged by find_incomplete_langtabs.
-        let subpage = compile_document(
-            "/m",
-            "m.mdx",
-            "<LangTabs>\n\n```rust\nfn a() {}\n```\n\n</LangTabs>\n",
-        );
-        let inc = find_incomplete_langtabs(&subpage.blocks);
-        assert_eq!(inc.len(), 1);
-        assert!(!inc[0].inside_lang_only);
-        assert_eq!(inc[0].missing.len(), 5);
-
-        // 4. Shared allowlist format validator catches duplicates and unsorted entries.
-        let errs = validate_langtabs_allowlist_format("# comment\nbeta\nalpha\nbeta\n");
-        assert_eq!(errs.len(), 2, "expected unsorted + duplicate errors: {errs:?}");
-        assert!(validate_langtabs_allowlist_format("# comment\nalpha\nbeta\n").is_empty());
-    }
-}
+mod tests;

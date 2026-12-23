@@ -4,15 +4,18 @@
 //! `cpp`, `typescript`) on `docs/index.mdx` and `docs/getting-started.mdx` (required for every
 //! workspace spec crate declaring `[package.metadata.nativeview] spec`, and checked whenever
 //! present for non-spec crates), ratcheted via `docs/langtabs-allowlist.txt`. Every `.mdx` page
-//! under `<crate>/docs/` across all colocated crates (including `Rust-only` crates) must also
-//! have zero unwrapped `rust`, `rs`, or `toml` fenced code blocks outside `<LangTabs>` /
-//! `<LangOnly>`.
+//! across both `<crate>/docs/` (including `Rust-only` crates) and `docs/content/**/*.mdx` must
+//! have zero unwrapped `rust`, `rs`, or non-`nativeview.toml` `toml` fenced code blocks outside
+//! `<LangTabs>` / `<LangOnly lang="rust">`, zero `<LangTabs>` nested inside `<LangOnly>`, and
+//! complete 6-language `<LangTabs>` (exempting partial `<LangTabs>` only under
+//! `docs/content/hosts/`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use nativeview_mdx::{
-    COLOCATED_DOCS_ROOTS, CompiledPage, LANGTABS_ALLOWLIST_PATH, LangTabsCompleteness,
-    check_blocks_langtabs_complete, compile_document, find_incomplete_langtabs,
+    COLOCATED_DOCS_ROOTS, CompiledPage, DOCS_CONTENT_DIR, LANGTABS_ALLOWLIST_PATH,
+    LangTabsCompleteness, check_blocks_langtabs_complete, compile_document,
+    content_page_allows_partial_langtabs, find_incomplete_langtabs,
     find_unwrapped_rust_code_blocks, frontmatter_is_rust_only, parse_langtabs_allowlist,
     validate_langtabs_allowlist_format,
 };
@@ -152,8 +155,9 @@ fn find_rust_only_doc_token(doc: &str) -> Option<&'static str> {
     None
 }
 
-/// Enforces `[INV:langtabs-complete]` across all workspace spec crates and all colocated
-/// module/framework crates under [`nativeview_mdx::COLOCATED_DOCS_ROOTS`] that ship `docs/`.
+/// Enforces `[INV:langtabs-complete]` across all workspace spec crates, all colocated
+/// module/framework crates under [`nativeview_mdx::COLOCATED_DOCS_ROOTS`] that ship `docs/`,
+/// and all site documentation pages under [`nativeview_mdx::DOCS_CONTENT_DIR`].
 pub fn check_langtabs_complete(idx: &RepoIndex) -> Vec<Violation> {
     let spec_modules = enumerate_spec_crates_from_graph(idx);
     check_langtabs_complete_for(idx, &spec_modules)
@@ -337,52 +341,98 @@ fn check_langtabs_complete_for(idx: &RepoIndex, spec_modules: &[SpecDocTarget]) 
                 &owned_page
             };
 
-            for hit in find_unwrapped_rust_code_blocks(&page.blocks) {
-                violations.push(Violation::new(
-                    mdx_rel,
-                    hit.line,
-                    format!("```{}", hit.lang),
-                    format!(
-                        "Unwrapped `{}` code block in `{mdx_rel}` (line {}): upgrade to a 6-language `<LangTabs>` block or wrap Rust-only snippets in `<LangOnly lang=\"rust\">` ([INV:langtabs-complete])",
-                        hit.lang, hit.line
-                    ),
-                ));
-            }
-
             let allowlist_exempt_tabs =
                 allowlisted && (mdx_rel == &index_path || mdx_rel == &gs_path);
-            if !allowlist_exempt_tabs {
-                for hit in find_incomplete_langtabs(&page.blocks) {
-                    if hit.inside_lang_only {
-                        violations.push(Violation::new(
-                            mdx_rel,
-                            hit.line,
-                            "<LangTabs>",
-                            format!(
-                                "Crate `{slug}` `{mdx_rel}` (line {}) nests `<LangTabs>` inside `<LangOnly>`, hiding it from non-matching languages ([INV:langtabs-complete])",
-                                hit.line
-                            ),
-                        ));
-                    }
-                    if !hit.missing.is_empty() {
-                        let names: Vec<&str> = hit.missing.iter().map(|l| l.as_str()).collect();
-                        violations.push(Violation::new(
-                            mdx_rel,
-                            hit.line,
-                            names.join(", "),
-                            format!(
-                                "Crate `{slug}` `{mdx_rel}` (line {}) `<LangTabs>` is missing SDK language(s): {} ([INV:langtabs-complete])",
-                                hit.line,
-                                names.join(", ")
-                            ),
-                        ));
-                    }
-                }
-            }
+            check_page_blocks(
+                mdx_rel,
+                &format!("Crate `{slug}` `{mdx_rel}`"),
+                page,
+                !allowlist_exempt_tabs,
+                false,
+                &mut violations,
+            );
         }
     }
 
+    // Rule C: Every `.mdx` page under `docs/content/` must have zero unwrapped `rust`, `rs`, or
+    // non-`nativeview.toml` `toml` code blocks, zero `<LangTabs>` nested inside `<LangOnly>`, and
+    // complete 6-language `<LangTabs>` everywhere outside `docs/content/hosts/`.
+    let content_mdx: Vec<String> = idx
+        .files_under(DOCS_CONTENT_DIR)
+        .into_iter()
+        .filter(|rel| rel.ends_with(".mdx"))
+        .collect();
+    assert!(
+        !content_mdx.is_empty(),
+        "expected at least one .mdx file under `{DOCS_CONTENT_DIR}` ([INV:langtabs-complete])"
+    );
+    for mdx_rel in &content_mdx {
+        let Some(page) = compile_if_present(idx, "/content", mdx_rel) else {
+            continue;
+        };
+        check_page_blocks(
+            mdx_rel,
+            &format!("Docs page `{mdx_rel}`"),
+            &page,
+            true,
+            content_page_allows_partial_langtabs(mdx_rel),
+            &mut violations,
+        );
+    }
+
     violations
+}
+
+fn check_page_blocks(
+    mdx_rel: &str,
+    scope_label: &str,
+    page: &CompiledPage,
+    check_langtabs: bool,
+    allow_partial_langtabs: bool,
+    violations: &mut Vec<Violation>,
+) {
+    for hit in find_unwrapped_rust_code_blocks(&page.blocks) {
+        violations.push(Violation::new(
+            mdx_rel,
+            hit.line,
+            format!("```{}", hit.lang),
+            format!(
+                "Unwrapped `{}` code block in `{mdx_rel}` (line {}): upgrade to a 6-language `<LangTabs>` block or wrap Rust-only snippets in `<LangOnly lang=\"rust\">` ([INV:langtabs-complete])",
+                hit.lang, hit.line
+            ),
+        ));
+    }
+
+    if !check_langtabs {
+        return;
+    }
+
+    for hit in find_incomplete_langtabs(&page.blocks) {
+        if hit.inside_lang_only {
+            violations.push(Violation::new(
+                mdx_rel,
+                hit.line,
+                "<LangTabs>",
+                format!(
+                    "{scope_label} (line {}) nests `<LangTabs>` inside `<LangOnly>`, hiding it from non-matching languages ([INV:langtabs-complete])",
+                    hit.line
+                ),
+            ));
+        }
+        if !allow_partial_langtabs && !hit.missing.is_empty() {
+            let names: Vec<&str> = hit.missing.iter().map(|l| l.as_str()).collect();
+            violations.push(Violation::new(
+                mdx_rel,
+                hit.line,
+                names.join(", "),
+                format!(
+                    "{scope_label} (line {}) `<LangTabs>` is missing SDK language(s): {} ([INV:langtabs-complete])",
+                    hit.line,
+                    names.join(", ")
+                ),
+            ));
+        }
+    }
 }
 
 fn compile_if_present(idx: &RepoIndex, route: &str, rel_path: &str) -> Option<CompiledPage> {
