@@ -1,4 +1,10 @@
 #import "HostInternal.h"
+#if TARGET_OS_OSX
+#import <nv/apple/mac_label_field.h>
+#import <nv/apple/node_press.h>
+#import <objc/runtime.h>
+static char kNvHoverIBeamKey;
+#endif
 #import <nv/apple/top_layer.h>
 
 #include <nv/host/owned_events.hpp>
@@ -346,6 +352,24 @@
        t == NSEventTypeMouseExited);
   if (!isDragOrUp && !NSPointInRect(localPt, localBounds)) return NO;
 
+  if (t == NSEventTypeMouseMoved && inRootWindow && hitRoot.superview != nil) {
+    NSView *hit = [hitRoot hitTest:[hitRoot.superview convertPoint:event.locationInWindow fromView:nil]];
+    const BOOL wantIBeam = [hit isKindOfClass:[NvAppleStaticTextView class]] &&
+                           ((NvAppleStaticTextView *)hit).nvSelectable &&
+                           !nv::apple::takes_node_presses(hit);
+    const BOOL wasIBeam = objc_getAssociatedObject(self, &kNvHoverIBeamKey) != nil;
+    if (wantIBeam && !wasIBeam) {
+      objc_setAssociatedObject(self, &kNvHoverIBeamKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      [NSCursor.IBeamCursor set];
+    } else if (!wantIBeam && wasIBeam) {
+      objc_setAssociatedObject(self, &kNvHoverIBeamKey, nil, OBJC_ASSOCIATION_ASSIGN);
+      [NSCursor.arrowCursor set];
+    }
+  } else if (t == NSEventTypeMouseExited && objc_getAssociatedObject(self, &kNvHoverIBeamKey) != nil) {
+    objc_setAssociatedObject(self, &kNvHoverIBeamKey, nil, OBJC_ASSOCIATION_ASSIGN);
+    [NSCursor.arrowCursor set];
+  }
+
   // Suppress trigger-click bounce when `NSPopoverBehaviorTransient` just dismissed on this anchor.
   if (inRootWindow && t == NSEventTypeLeftMouseUp && _suppressPopoverClickUp) {
     _suppressPopoverClickUp = NO;
@@ -369,6 +393,12 @@
   // `LeftMouseDown` directly; run `pressTopLayerAtPoint:hitView:` first if an overlay is open.
   if (t == NSEventTypeLeftMouseDown && hitRoot.superview != nil) {
     NSView *hit = [hitRoot hitTest:[hitRoot.superview convertPoint:event.locationInWindow fromView:nil]];
+    if (hitRoot.window != nil && ![hit isKindOfClass:[NvAppleStaticTextView class]] &&
+        ![hit isKindOfClass:[NSTextView class]] &&
+        [hitRoot.window.firstResponder isKindOfClass:[NSTextView class]] &&
+        !((NSTextView *)hitRoot.window.firstResponder).isEditable) {
+      [hitRoot.window makeFirstResponder:nil];
+    }
     if (nv::apple::owns_native_pointer(hit)) {
       if (inRootWindow && ![_reconciler topLayer].empty() && [self pressTopLayerAtPoint:p hitView:hit]) return YES;
       return NO;

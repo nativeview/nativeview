@@ -311,6 +311,9 @@ using nv::apple::NodeView;
     const BOOL selectable = (node.style.user_select == NV_USER_SELECT_TEXT ||
                              node.style.user_select == NV_USER_SELECT_ALL) ? YES : NO;
     lbl.nvSelectable = selectable;
+    lbl.nvSelectAll = (node.style.user_select == NV_USER_SELECT_ALL) ? YES : NO;
+    lbl.nvNoWrap = (node.style.white_space == NV_WHITE_SPACE_NO_WRAP ||
+                    node.style.white_space == NV_WHITE_SPACE_PRE) ? YES : NO;
     lbl.nvMaxLines = node.style.max_lines;
     const BOOL overline = (node.style.text_decoration & NV_TEXT_DECORATION_OVERLINE) != 0u;
     NSColor *nextOverlineColor = overline ? nv::apple::color_from_rgba(node.style.text_rgba) : nil;

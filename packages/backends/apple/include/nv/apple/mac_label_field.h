@@ -19,6 +19,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// The node's `max_lines` (`0` = unlimited), as `native_paragraph_measure` sees it.
 @property (nonatomic, assign) uint32_t nvMaxLines;
 @property (nonatomic, assign) BOOL nvSelectable;
+@property (nonatomic, assign) BOOL nvSelectAll;
+@property (nonatomic, assign) BOOL nvNoWrap;
 @property (nonatomic, assign) BOOL nvOverline;
 @property (nonatomic, strong, nullable) NSColor *nvOverlineColor;
 /// Non-nil only while this view actively owns the window's shared selection editor.

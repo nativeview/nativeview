@@ -140,10 +140,34 @@ static char kNvWindowSelectionEditorKey;
   [self setNeedsDisplay:YES];
 }
 
+- (void)dealloc {
+  NvMacSelectionEditor *editor = _activeEditor;
+  _activeEditor = nil;
+  if (editor != nil && (editor.nvHostView == self || editor.superview == self)) {
+    editor.nvDetaching = YES;
+    editor.selectedRange = NSMakeRange(0, 0);
+    [editor.nvStorage setAttributedString:[[NSAttributedString alloc] init]];
+    if (editor.superview == self) [editor removeFromSuperview];
+    if (editor.nvHostView == self) editor.nvHostView = nil;
+    editor.nvDetaching = NO;
+  }
+}
+
+- (void)setHidden:(BOOL)hidden {
+  if (hidden) [self nvEndTextSelection];
+  [super setHidden:hidden];
+}
+
 - (void)setNvSelectable:(BOOL)nvSelectable {
   if (_nvSelectable == nvSelectable) return;
   _nvSelectable = nvSelectable;
   if (!nvSelectable) [self nvEndTextSelection];
+}
+
+- (void)setNvNoWrap:(BOOL)nvNoWrap {
+  if (_nvNoWrap == nvNoWrap) return;
+  _nvNoWrap = nvNoWrap;
+  if (_activeEditor != nil) [self _nvSyncActiveEditor];
 }
 
 - (void)setFrameSize:(NSSize)newSize {
@@ -174,7 +198,10 @@ static char kNvWindowSelectionEditorKey;
   }
   const NSRect box = nv_content_rect(self.bounds, _nvContentBox, _nvHasContentBox);
   if (!NSEqualRects(editor.frame, box)) editor.frame = box;
-  editor.nvContainer.containerSize = NSMakeSize(std::max<CGFloat>(0.0, box.size.width), CGFLOAT_MAX);
+  const BOOL unboundedWidth = _nvNoWrap && _nvMaxLines == 0u;
+  editor.nvContainer.widthTracksTextView = !unboundedWidth;
+  editor.nvContainer.containerSize =
+      NSMakeSize(unboundedWidth ? CGFLOAT_MAX : std::max<CGFloat>(0.0, box.size.width), CGFLOAT_MAX);
   nv::apple::configure_css_text_container(editor.nvContainer, _nvMaxLines);
   if (![editor.nvStorage isEqualToAttributedString:text]) {
     const NSRange prevSel = editor.selectedRange;
@@ -188,7 +215,10 @@ static char kNvWindowSelectionEditorKey;
 }
 
 - (nullable NSTextView *)nvBeginTextSelection {
-  if (!_nvSelectable || self.window == nil || self.attributedStringValue.length == 0u) return nil;
+  if (!_nvSelectable || self.window == nil || self.isHiddenOrHasHiddenAncestor ||
+      self.attributedStringValue.length == 0u) {
+    return nil;
+  }
   if (NSTextView *existing = self.nvActiveSelectionEditor) {
     [self _nvSyncActiveEditor];
     if (self.window.firstResponder != existing) [self.window makeFirstResponder:existing];
@@ -202,7 +232,10 @@ static char kNvWindowSelectionEditorKey;
   _activeEditor = editor;
   const NSRect box = nv_content_rect(self.bounds, _nvContentBox, _nvHasContentBox);
   editor.frame = box;
-  editor.nvContainer.containerSize = NSMakeSize(std::max<CGFloat>(0.0, box.size.width), CGFLOAT_MAX);
+  const BOOL unboundedWidth = _nvNoWrap && _nvMaxLines == 0u;
+  editor.nvContainer.widthTracksTextView = !unboundedWidth;
+  editor.nvContainer.containerSize =
+      NSMakeSize(unboundedWidth ? CGFLOAT_MAX : std::max<CGFloat>(0.0, box.size.width), CGFLOAT_MAX);
   nv::apple::configure_css_text_container(editor.nvContainer, _nvMaxLines);
   [editor.nvStorage setAttributedString:self.attributedStringValue];
   editor.selectedRange = NSMakeRange(0, 0);
@@ -239,7 +272,11 @@ static char kNvWindowSelectionEditorKey;
   if (_nvSelectable && (!pressable || event.clickCount >= 2) && self.window != nil &&
       self.attributedStringValue.length > 0u) {
     if (NSTextView *editor = [self nvBeginTextSelection]) {
-      [editor mouseDown:event];
+      if (_nvSelectAll && event.clickCount == 1) {
+        [editor selectAll:nil];
+      } else {
+        [editor mouseDown:event];
+      }
       return;
     }
   }
@@ -332,6 +369,35 @@ static char kNvWindowSelectionEditorKey;
   return NSMakeRange(0, self.stringValue.length);
 }
 
+- (nullable NSString *)accessibilityStringForRange:(NSRange)range {
+  NSString *s = self.stringValue;
+  const NSUInteger len = s.length;
+  if (range.location >= len || range.length == 0u) return @"";
+  const NSUInteger clampedLen = std::min(range.length, len - range.location);
+  return [s substringWithRange:NSMakeRange(range.location, clampedLen)];
+}
+
+- (NSRect)accessibilityFrameForRange:(NSRange)range {
+  if (NSTextView *ed = self.nvActiveSelectionEditor) {
+    const NSRect r = [ed accessibilityFrameForRange:range];
+    if (!NSIsEmptyRect(r)) return r;
+  }
+  NSWindow *win = self.window;
+  if (win == nil) return NSZeroRect;
+  const NSRect inWin = [self convertRect:nv_content_rect(self.bounds, _nvContentBox, _nvHasContentBox) toView:nil];
+  return [win convertRectToScreen:inWin];
+}
+
+- (NSInteger)accessibilityLineForIndex:(NSInteger)index {
+  if (NSTextView *ed = self.nvActiveSelectionEditor) return [ed accessibilityLineForIndex:index];
+  return 0;
+}
+
+- (NSRange)accessibilityRangeForLine:(NSInteger)line {
+  if (NSTextView *ed = self.nvActiveSelectionEditor) return [ed accessibilityRangeForLine:line];
+  return line == 0 ? NSMakeRange(0, self.stringValue.length) : NSMakeRange(NSNotFound, 0);
+}
+
 - (void)nvResetForRecycle {
   [self nvEndTextSelection];
   _nvHasContentBox = NO;
@@ -341,6 +407,8 @@ static char kNvWindowSelectionEditorKey;
   _layoutGen = 0u;
   _nvMaxLines = 0u;
   _nvSelectable = NO;
+  _nvSelectAll = NO;
+  _nvNoWrap = NO;
   self.nvOverline = NO;
   self.nvOverlineColor = nil;
   _accessibilityValueOverride = nil;

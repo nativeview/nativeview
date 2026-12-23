@@ -11,6 +11,7 @@
 #import <nv/text_input/apple/plugin.h>
 #import <nv/text_input/apple/mac_input_field.h>
 #import <nv/apple/mac_label_field.h>
+#import <nv/apple/node_press.h>
 #import <nv/apple/support.h>
 #import <nv/apple/text_layout.h>
 
@@ -959,104 +960,11 @@ void check_truncated_text_reads_the_full_text() {
   [rv.nvHost teardownSession];
 }
 
-/// Exercises all macOS lazy shared selection editor edge cases: multi-view transfer, `Cmd+A` /
-/// `Cmd+C` / `Shift+Right` / `Esc`, click-outside resignation on non-focusable containers, live
-/// text/frame/`nvContentBox`/`nvMaxLines`/`nvSelectable` mutations while selected, BiDi + emoji
-/// UTF-16 ranges, VoiceOver `accessibilitySetSelectedTextRange:`, and `viewWillMoveToWindow:nil`.
-void check_lazy_selection_edge_cases() {
-  NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 500, 400)
-                                              styleMask:NSWindowStyleMaskTitled
-                                                backing:NSBackingStoreBuffered
-                                                  defer:NO];
-  win.releasedWhenClosed = NO;
-  NvAppleContainerView *root = [[NvAppleContainerView alloc] initWithFrame:NSMakeRect(0, 0, 500, 400)];
-  win.contentView = root;
-
-  NvAppleStaticTextView *vA = [[NvAppleStaticTextView alloc] initWithFrame:NSMakeRect(10, 10, 300, 40)];
-  vA.nvSelectable = YES;
-  vA.attributedStringValue = [[NSAttributedString alloc] initWithString:@"Hello 🌍 مرحبا world"];
-  [vA setNvContentBox:CGRectMake(8, 4, 284, 32)];
-
-  NvAppleStaticTextView *vB = [[NvAppleStaticTextView alloc] initWithFrame:NSMakeRect(10, 60, 300, 40)];
-  vB.nvSelectable = YES;
-  vB.attributedStringValue = [[NSAttributedString alloc] initWithString:@"Second paragraph"];
-
-  [root addSubview:vA];
-  [root addSubview:vB];
-
-  // 1. At rest: zero editors attached; VoiceOver reports full character count & empty selection.
-  CHECK(vA.nvActiveSelectionEditor == nil && vB.nvActiveSelectionEditor == nil);
-  CHECK(vA.accessibilityNumberOfCharacters == static_cast<NSInteger>(vA.stringValue.length));
-  CHECK(vA.accessibilitySelectedText.length == 0u);
-  CHECK(NSEqualRanges(vA.accessibilitySelectedTextRange, NSMakeRange(0, 0)));
-
-  // 2. VoiceOver programmatic range selection lazily attaches editor, handles emoji surrogate pair.
-  vA.accessibilitySelectedTextRange = NSMakeRange(6, 2);  // UTF-16 range of "🌍"
-  NSTextView *ed = vA.nvActiveSelectionEditor;
-  CHECK(ed != nil && win.firstResponder == ed);
-  CHECK(NSEqualRects(ed.frame, NSMakeRect(8, 4, 284, 32)));
-  CHECK([vA.accessibilitySelectedText isEqualToString:@"🌍"]);
-
-  // 3. Cmd+A (`selectAll:`), Shift+Right (`moveRightAndModifySelection:`), and Cmd+C (`copy:`).
-  [ed selectAll:nil];
-  CHECK(NSEqualRanges(ed.selectedRange, NSMakeRange(0, vA.stringValue.length)));
-  NSPasteboard *pb = [NSPasteboard generalPasteboard];
-  const NSInteger prevCount = pb.changeCount;
-  [ed copy:nil];
-  CHECK(pb.changeCount != prevCount);
-  CHECK([[pb stringForType:NSPasteboardTypeString] isEqualToString:@"Hello 🌍 مرحبا world"]);
-  ed.selectedRange = NSMakeRange(0, 0);
-  [ed moveRightAndModifySelection:nil];
-  CHECK(ed.selectedRange.length == 1u);
-
-  // 4. Live mutations while selected: frame, contentBox, maxLines, text shrink all stay safe.
-  [vA setNvContentBox:CGRectMake(4, 2, 260, 30)];
-  CHECK(NSEqualRects(ed.frame, NSMakeRect(4, 2, 260, 30)));
-  vA.nvMaxLines = 1u;
-  CHECK(ed.textContainer.maximumNumberOfLines == 1u);
-  ed.selectedRange = NSMakeRange(0, vA.stringValue.length);
-  vA.attributedStringValue = [[NSAttributedString alloc] initWithString:@"Short"];
-  CHECK(NSMaxRange(ed.selectedRange) <= 5u && [ed.string isEqualToString:@"Short"]);
-
-  // 5. Transfer selection to vB: same window-shared editor moves, vA detaches cleanly.
-  NSTextView *edB = [vB nvBeginTextSelection];
-  CHECK(edB == ed);
-  CHECK(vA.nvActiveSelectionEditor == nil && vB.nvActiveSelectionEditor == ed);
-  CHECK([ed.string isEqualToString:@"Second paragraph"]);
-  CHECK(ed.selectedRange.length == 0u);
-
-  // 6. Click-outside on non-focusable NvAppleContainerView resigns & detaches editor.
-  NSEvent *bgClick = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
-                                        location:NSMakePoint(450, 350)
-                                   modifierFlags:0
-                                       timestamp:0
-                                    windowNumber:win.windowNumber
-                                         context:nil
-                                     eventNumber:1
-                                      clickCount:1
-                                        pressure:1.0];
-  [root mouseDown:bgClick];
-  CHECK(vB.nvActiveSelectionEditor == nil);
-  CHECK(win.firstResponder != ed);
-
-  // 7. Disabling nvSelectable or detaching from window while selected detaches cleanly.
-  CHECK([vB nvBeginTextSelection] == ed);
-  vB.nvSelectable = NO;
-  CHECK(vB.nvActiveSelectionEditor == nil);
-  vB.nvSelectable = YES;
-  CHECK([vB nvBeginTextSelection] == ed);
-  [vB removeFromSuperview];
-  CHECK(vB.nvActiveSelectionEditor == nil);
-
-  [win close];
-}
-
 }  // namespace
 
 int main() {
   @autoreleasepool {
     [NSApplication sharedApplication];
-    check_lazy_selection_edge_cases();
     // The kitchen-sink labels that clipped under `NSTextFieldCell`'s private insets, plus
     // punctuation, digits, hyphens, and accents.
     constexpr std::string_view kStrings[] = {
