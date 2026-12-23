@@ -26,8 +26,7 @@ use crate::policy::{DEFAULT_MAX_INFLIGHT, DEFAULT_WORKER_THREADS};
 use crate::session::SessionRegistry;
 use crate::spec::wire::WireHttpClient;
 use crate::spec::{
-    DownloadRequest, HttpCookie, HttpRequest, HttpResponse, ResumeTransferRequest,
-    UploadRequest,
+    HttpCookie, HttpRequest, HttpResponse,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::streaming::StreamManager;
@@ -373,46 +372,16 @@ impl DirectHttpEngine {
         })
     }
 
-    pub(super) fn start_download_impl(
+    /// Runs one of the [`TransferManager`] starters for an open session; the transfer is cancelled
+    /// again when the session closed in the meantime.
+    pub(super) fn start_transfer<R>(
         &self,
         session_id: u64,
-        req: DownloadRequest,
+        req: R,
+        start: fn(&TransferManager, u64, Arc<HttpClient>, R) -> Result<String, NvModStatus>,
     ) -> Result<String, NvModStatus> {
         let session = self.inner.sessions.get(session_id)?;
-        let id =
-            self.inner
-                .transfers
-                .start_download(session_id, Arc::clone(&session.client), req)?;
-        self.ensure_session_open(session_id, id, |inner, id| {
-            inner.transfers.cancel_transfer(id)
-        })
-    }
-
-    pub(super) fn start_upload_impl(
-        &self,
-        session_id: u64,
-        req: UploadRequest,
-    ) -> Result<String, NvModStatus> {
-        let session = self.inner.sessions.get(session_id)?;
-        let id = self
-            .inner
-            .transfers
-            .start_upload(session_id, Arc::clone(&session.client), req)?;
-        self.ensure_session_open(session_id, id, |inner, id| {
-            inner.transfers.cancel_transfer(id)
-        })
-    }
-
-    pub(super) fn resume_transfer_impl(
-        &self,
-        session_id: u64,
-        req: ResumeTransferRequest,
-    ) -> Result<String, NvModStatus> {
-        let session = self.inner.sessions.get(session_id)?;
-        let id =
-            self.inner
-                .transfers
-                .resume_transfer(session_id, Arc::clone(&session.client), req)?;
+        let id = start(&self.inner.transfers, session_id, Arc::clone(&session.client), req)?;
         self.ensure_session_open(session_id, id, |inner, id| {
             inner.transfers.cancel_transfer(id)
         })

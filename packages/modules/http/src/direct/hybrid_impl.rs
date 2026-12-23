@@ -9,6 +9,7 @@ use std::thread;
 use nativeview_abi::NvModStatus;
 
 #[cfg(not(target_arch = "wasm32"))]
+use crate::transfer::TransferManager;
 use crate::session::rust_engine_capabilities;
 use crate::spec::{
     AuthChallengeDecision, DownloadRequest, HttpCapabilities, HttpCookie, HttpHybrid, HttpRequest,
@@ -113,7 +114,7 @@ macro_rules! impl_http_hybrid_for_engine {
                 session_id: u64,
                 req: DownloadRequest,
             ) -> Result<String, NvModStatus> {
-                self.start_download_impl(session_id, req)
+                self.start_transfer(session_id, req, TransferManager::start_download)
             }
 
             fn start_upload(
@@ -121,7 +122,7 @@ macro_rules! impl_http_hybrid_for_engine {
                 session_id: u64,
                 req: UploadRequest,
             ) -> Result<String, NvModStatus> {
-                self.start_upload_impl(session_id, req)
+                self.start_transfer(session_id, req, TransferManager::start_upload)
             }
 
             fn pause_transfer(
@@ -157,7 +158,7 @@ macro_rules! impl_http_hybrid_for_engine {
                 session_id: u64,
                 req: ResumeTransferRequest,
             ) -> Result<String, NvModStatus> {
-                self.resume_transfer_impl(session_id, req)
+                self.start_transfer(session_id, req, TransferManager::resume_transfer)
             }
 
             fn cancel_transfer(&mut self, transfer_id: &str) -> Result<(), NvModStatus> {
