@@ -286,3 +286,272 @@ fn vetoed_close_marks_html_semantics_dirty_to_resync_web_dialog() {
         "vetoed close must mark HtmlSemantics dirty so web-html re-runs sync_connected -> showModal()"
     );
 }
+
+#[test]
+fn handle_drag_does_not_bubble_into_body_pan_when_scrolled_or_sub_slop() {
+    use nativeview_abi::ScrollEventInput;
+    use nativeview_tables::tables::{Accessibility, AriaRole};
+
+    let last_progress = Rc::new(Cell::new(1.0_f32));
+    let lp = Rc::clone(&last_progress);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let open = LocalSignal::new(true);
+        let lp = Rc::clone(&lp);
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                Sheet(
+                    open: open,
+                    edge: SheetEdge::Bottom,
+                    detents: vec![SheetDetent::Full],
+                    initial_detent: 0,
+                    test_id: "handle-bubble-sheet",
+                    on_progress: move |p: f32| lp.set(p),
+                    on_open_change: move |next: bool| open.set(next),
+                ) {
+                    Text("Scrolled body")
+                }
+            }
+        }
+    });
+    let mut headless = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut headless).unwrap();
+
+    let sheet_id = surface
+        .store()
+        .find_by_test_id("handle-bubble-sheet")
+        .expect("sheet mounted");
+    let handle_id = surface
+        .store()
+        .children(sheet_id)
+        .iter()
+        .copied()
+        .find(|&n| {
+            surface
+                .store()
+                .try_row::<Accessibility>(n)
+                .is_some_and(|a| a.role() == Some(AriaRole::Slider))
+        })
+        .expect("sheet grab handle");
+    let body_id = surface
+        .store()
+        .children(sheet_id)
+        .iter()
+        .copied()
+        .last()
+        .expect("sheet body child");
+
+    // Simulate inner scroll offset > 0 before starting a handle drag.
+    let mut scroll_batch = EventBatchBuf::new();
+    scroll_batch.push_scroll(ScrollEventInput {
+        surface: SurfaceId::ROOT,
+        node: body_id,
+        timestamp: TimestampUs(5_000),
+        x: 0.0,
+        y: 120.0,
+        content_width: 400.0,
+        content_height: 1200.0,
+    });
+    surface.dispatch_events(scroll_batch.as_validated());
+    surface.commit_to(FrameId(2), &mut headless).unwrap();
+
+    // PointerDown on handle + small 4px downward drag (< 6px body slop!) must immediately move the
+    // sheet because handle drags bypass slop and ignore inner_scroll; body_pan must NOT clobber it.
+    let ptr = |ev: InteractionEvent, ts: u64, y: f32, buttons: u16| PointerEventInput {
+        surface: SurfaceId::ROOT,
+        node: handle_id,
+        timestamp: TimestampUs(ts),
+        event: ev,
+        x: 200.0,
+        y,
+        pointer_id: 1,
+        buttons,
+        pointer_type: NV_POINTER_TYPE_TOUCH,
+        primary: true,
+        flags: EventFlags::EMPTY,
+        norm: None,
+    };
+    let mut down = EventBatchBuf::new();
+    down.push_pointer(ptr(InteractionEvent::PointerDown, 10_000, 100.0, 1));
+    assert!(surface.dispatch_events(down.as_validated()));
+    surface.commit_to(FrameId(3), &mut headless).unwrap();
+
+    let mut mov = EventBatchBuf::new();
+    mov.push_pointer(ptr(InteractionEvent::PointerMove, 26_000, 104.0, 1));
+    assert!(surface.dispatch_events(mov.as_validated()));
+    surface.commit_to(FrameId(4), &mut headless).unwrap();
+
+    assert!(
+        last_progress.get() < 1.0,
+        "handle drag must move sheet immediately even at 4px (< body slop) and inner_scroll=120, got progress={}",
+        last_progress.get()
+    );
+
+    // End the handle drag without telling the panel (its up goes to the capturing handle only), as
+    // when the handle unmounts mid-drag: a body drag must still start afterwards.
+    let steps = [
+        (InteractionEvent::PointerUp, handle_id, 200_000, 104.0, 0, EventFlags::NO_BUBBLE),
+        (InteractionEvent::PointerDown, sheet_id, 300_000, 200.0, 1, EventFlags::EMPTY),
+        (InteractionEvent::PointerMove, sheet_id, 316_000, 230.0, 1, EventFlags::EMPTY),
+        (InteractionEvent::PointerMove, sheet_id, 332_000, 280.0, 1, EventFlags::EMPTY),
+    ];
+    for (i, (event, node, ts, y, buttons, flags)) in steps.into_iter().enumerate() {
+        let mut batch = EventBatchBuf::new();
+        if event == InteractionEvent::PointerDown {
+            // Back at the top, where a body drag moves the sheet instead of the content.
+            batch.push_scroll(ScrollEventInput {
+                surface: SurfaceId::ROOT,
+                node: body_id,
+                timestamp: TimestampUs(ts - 1),
+                x: 0.0,
+                y: 0.0,
+                content_width: 400.0,
+                content_height: 1200.0,
+            });
+            last_progress.set(1.0);
+        }
+        batch.push_pointer(PointerEventInput { node, flags, ..ptr(event, ts, y, buttons) });
+        surface.dispatch_events(batch.as_validated());
+        surface.commit_to(FrameId(5 + i as u64), &mut headless).unwrap();
+    }
+    assert!(last_progress.get() < 1.0, "body drag after a handle drag must move the sheet");
+}
+
+#[test]
+fn vetoed_web_native_close_clears_closed_by_native_for_subsequent_programmatic_close() {
+    use nativeview_interop::traits::HostToolkit;
+
+    let open_sig = Rc::new(RefCell::new(Option::<Signal<bool>>::None));
+    let open_slot = Rc::clone(&open_sig);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let open = Signal::new(true);
+        *open_slot.borrow_mut() = Some(open);
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                {TraitValueScope::<HostToolkit, _>::new(move || HostToolkit::WebDom, view! {
+                    Sheet(
+                        open: open,
+                        dismissible: true,
+                        test_id: "web-veto-sheet",
+                        on_open_change: move |_next: bool| {},
+                    ) {
+                        Text("Vetoed")
+                    }
+                })}
+            }
+        }
+    });
+    let mut headless = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut headless).unwrap();
+
+    let sheet_id = surface
+        .store()
+        .find_by_test_id("web-veto-sheet")
+        .expect("sheet mounted");
+
+    // 1. Native Web <dialog> close event fires while parent vetoes open=true.
+    let mut batch = EventBatchBuf::new();
+    batch.push_custom(SurfaceId::ROOT, sheet_id, TimestampUs(20_000), "close", b"");
+    assert!(surface.dispatch_events(batch.as_validated()));
+    surface.commit_to(FrameId(2), &mut headless).unwrap();
+    assert!(
+        surface.store().find_by_test_id("web-veto-sheet").is_some(),
+        "vetoed sheet must stay mounted"
+    );
+
+    // 2. Subsequent programmatic close must animate (stay mounted in Closing state while live)
+    // rather than snapping unmounted immediately from stale `closed_by_native == true`.
+    open_sig.borrow().expect("open signal").set(false);
+    surface.commit_to(FrameId(3), &mut headless).unwrap();
+    assert!(
+        surface.store().find_by_test_id("web-veto-sheet").is_some(),
+        "programmatic close after vetoed Web native close must animate (stay mounted during Closing)"
+    );
+}
+
+/// Taps a floating, draggable `SheetDock` through raw touch samples, after `before` has replayed its
+/// own `(event, pointer_id)` samples on the bar; returns how often `on_press` fired.
+fn raw_dock_tap_presses(before: &[(InteractionEvent, u32)]) -> u32 {
+    use nativeview_abi::RawPointerInput;
+    use nativeview_engine::Viewport;
+    use nativeview_interop::traits::{ContainerSize, SizeClass};
+    use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
+    use nativeview_store::ChangeSet;
+
+    let pressed = Rc::new(Cell::new(0u32));
+    let p_c = Rc::clone(&pressed);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let dock = use_sheet_dock("raw-tap-dock");
+        let p_c = Rc::clone(&p_c);
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                {TraitValueScope::<ContainerSize, _>::new(
+                    move || ContainerSize { width: 402.0, height: 874.0, class: SizeClass::Compact },
+                    view! {
+                        SheetDock(
+                            id: "raw-tap-pill",
+                            dock: dock,
+                            floating: true,
+                            draggable: true,
+                            test_id: "raw-tap-pill",
+                            on_press: move |()| p_c.set(p_c.get() + 1),
+                        ) {
+                            Text("Q4 Design Review")
+                        }
+                    },
+                )}
+            }
+        }
+    });
+    let mut headless = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut headless).unwrap();
+
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport { width: 402.0, height: 874.0, scale_factor: 1.0 });
+    let mut all_changes = ChangeSet::default();
+    all_changes.created.extend(surface.store().live_nodes());
+    scene.commit_frame(surface.store(), &all_changes);
+
+    let dock_id = surface.store().find_by_test_id("raw-tap-pill").expect("dock");
+    let bar = *scene.open_overlays().iter().find(|o| o.node == dock_id).expect("floating dock is an open overlay");
+    let (x, y) = (bar.origin_x + bar.width * 0.5, bar.origin_y + bar.height * 0.5);
+
+    let tap = [(InteractionEvent::PointerDown, 90), (InteractionEvent::PointerUp, 90)];
+    for (i, &(event, pointer_id)) in before.iter().chain(&tap).enumerate() {
+        let step = i as u64 + 1;
+        let mut raw = EventBatchBuf::new();
+        raw.push_pointer_raw(RawPointerInput {
+            surface: SurfaceId::ROOT,
+            timestamp: TimestampUs(step * 40_000),
+            event,
+            x,
+            y,
+            pointer_id,
+            buttons: u16::from(event == InteractionEvent::PointerDown),
+            pointer_type: NV_POINTER_TYPE_TOUCH,
+            flags: EventFlags::EMPTY,
+        });
+        let mut out = EventBatchBuf::new();
+        let ev = raw.as_validated().iter().next().unwrap();
+        scene.resolve_pointer(surface.store(), &ev, &mut out).unwrap();
+        surface.dispatch_events(out.as_validated());
+        surface.commit_to(FrameId(step + 1), &mut headless).unwrap();
+    }
+    pressed.get()
+}
+
+#[test]
+fn raw_touch_tap_on_floating_draggable_sheet_dock_presses_once() {
+    assert_eq!(raw_dock_tap_presses(&[]), 1);
+}
+
+/// A scroll view or sheet drag takes a touch over: the host ends it with `PointerCancel`. Without
+/// that cancel the lost contact stays primary and the next tap on the bar is dropped.
+#[test]
+fn sheet_dock_tap_needs_the_taken_over_touch_to_be_cancelled() {
+    let (down, cancel) = (InteractionEvent::PointerDown, InteractionEvent::PointerCancel);
+    assert_eq!(raw_dock_tap_presses(&[(down, 7), (cancel, 7)]), 1);
+    assert_eq!(raw_dock_tap_presses(&[(down, 7), (down, 8), (cancel, 8), (cancel, 7)]), 1);
+    assert_eq!(raw_dock_tap_presses(&[(down, 7)]), 0, "a leaked contact makes the tap non-primary");
+}

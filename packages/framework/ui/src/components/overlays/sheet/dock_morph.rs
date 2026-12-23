@@ -493,6 +493,9 @@ pub(super) fn sync_sheet_open_state(
     } else {
         let is_web = untrack(|| use_trait::<HostToolkit>() == HostToolkit::WebDom);
         let native_closed = closed_by_native.get();
+        if native_closed {
+            closed_by_native.set(false);
+        }
         let animate_close = is_live && !native_dk && !(is_web && native_closed);
         let docked = dock.is_some_and(|dk| untrack(|| dk.is_docked()));
         if !animate_close {

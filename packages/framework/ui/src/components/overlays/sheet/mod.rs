@@ -269,6 +269,7 @@ pub fn Sheet(
         if !untrack(|| open_copy.get()) {
             return;
         }
+        closed_by_native.set(false);
         if let Some(dk) = dock {
             dk.set_docked(false);
         }
@@ -438,8 +439,10 @@ pub fn Sheet(
                 .filter(|m| m.frame.morphing)
                 .map(|m| m.frame.content_opacity)
         };
+        // Whether the current drag was started by (and is driven from) the panel body.
+        let body_owned = StoredValue::new(false);
         let (leading_handle, trailing_handle) = build_sheet_handles(
-            h_id, edge_copy, dir_copy, show_handle_copy, draggable_copy, state, use_native_docked,
+            h_id, edge_copy, dir_copy, show_handle_copy, draggable_copy, state, body_owned, use_native_docked,
             slot_handle.clone(), slot_handle_bar.clone(), resolve_sheet, sync_presenter,
             apply_outcome, handle_opacity,
         );
@@ -459,11 +462,14 @@ pub fn Sheet(
         );
 
         let sheet_style = move || {
+            let e = edge_copy.get();
+            let has_handle = show_handle_copy.get().unwrap_or_else(|| e.is_vertical());
             resolve_sheet_root_style(
-                edge_copy.get(),
+                e,
                 resolve_layout_dir(dir_copy.get()),
                 safe_area_copy.get(),
                 use_native_docked(),
+                has_handle,
                 state,
                 nv_style_copy.get().as_ref(),
                 current_morph(),
@@ -475,6 +481,7 @@ pub fn Sheet(
             dir_copy,
             inner_scroll,
             state,
+            body_owned,
             use_native_docked,
             sync_presenter,
             ensure_anim_loop,

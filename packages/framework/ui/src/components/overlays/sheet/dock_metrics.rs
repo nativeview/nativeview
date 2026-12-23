@@ -49,7 +49,7 @@ impl SheetDockMetrics {
     #[inline]
     pub fn from_theme(theme: &Theme) -> Self {
         let min_height =
-            (theme.typography.ui.line_height_px() + theme.spacing.lg * 2.0 + theme.spacing.xs)
+            (theme.typography.ui.line_height_px() + theme.spacing.lg * 2.0 + theme.spacing.sm)
                 .max(48.0);
         let ambient_shadow = theme.elevation.overlay.map(|ov| {
             BoxShadow::new(

@@ -15,7 +15,7 @@ use nativeview_store::Rgba;
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::shape::{CornerKind, CornerSpec};
 use nativeview_tables::tables::{
-    AriaOrientation, AriaRole, Overlay, OverlayPresentation, Side, Transform, Visual,
+    AriaOrientation, AriaRole, Interaction, Overlay, OverlayPresentation, PointerEvents, Side, Transform, Visual,
 };
 use nativeview_tables::LayoutDirection;
 use nativeview_view::{table_effect, AriaProps, ModifierList, Node, OptTextProp, Prop, Show, Text, View};
@@ -44,30 +44,17 @@ use std::rc::Rc;
 
 #[inline]
 pub(super) fn resolve_layout_dir(override_dir: Option<LayoutDirection>) -> LayoutDirection {
-    if use_is_rtl(override_dir) {
-        LayoutDirection::Rtl
-    } else {
-        LayoutDirection::Ltr
-    }
+    if use_is_rtl(override_dir) { LayoutDirection::Rtl } else { LayoutDirection::Ltr }
 }
 
 #[inline]
 pub(super) fn live_viewport_extent(edge: SheetEdge, override_px: Option<f32>) -> f32 {
-    if let Some(v) = override_px
-        && v.is_finite()
-        && v > 1.0
-    {
+    if let Some(v) = override_px && v.is_finite() && v > 1.0 {
         return v;
     }
     let cs = use_trait::<ContainerSize>();
     let raw = if edge.is_vertical() { cs.height } else { cs.width };
-    if raw.is_finite() && raw > 100.0 {
-        raw
-    } else if edge.is_vertical() {
-        800.0
-    } else {
-        1200.0
-    }
+    if raw.is_finite() && raw > 100.0 { raw } else if edge.is_vertical() { 800.0 } else { 1200.0 }
 }
 
 #[inline]
@@ -86,12 +73,7 @@ pub(super) fn resolve_detents(edge: SheetEdge, detents: &[SheetDetent], width_px
         return detents.to_vec();
     }
     if edge.is_horizontal() {
-        let w = if width_px.is_finite() && width_px > 0.0 {
-            width_px
-        } else {
-            320.0
-        };
-        vec![SheetDetent::Px(w)]
+        vec![SheetDetent::Px(if width_px.is_finite() && width_px > 0.0 { width_px } else { 320.0 })]
     } else {
         vec![SheetDetent::Half]
     }
@@ -128,6 +110,7 @@ pub(super) fn build_sheet_handle(
     dir_copy: CopyProp<Option<LayoutDirection>>,
     draggable_copy: CopyProp<bool>,
     state: LocalSignal<SheetState>,
+    body_owned: StoredValue<bool>,
     slot_handle: StyleSpec,
     slot_handle_bar: StyleSpec,
     resolve_sheet: impl Fn() -> SheetSlots + Copy + 'static,
@@ -162,6 +145,9 @@ pub(super) fn build_sheet_handle(
             let s = TypedStyle::new().capture_on_primary_down();
             if let Some(op) = handle_opacity() { s.opacity(op) } else { s }
         })
+        // The handle owns its touches: the panel's body pan must neither start on them nor, with a
+        // finger already resting on the body, keep driving the sheet.
+        .on_event::<Interaction>(InteractionEvent::PointerDown, |cx| cx.stop_propagation())
         .on_pan(move |pan| {
             if !untrack(|| draggable_copy.get()) {
                 return;
@@ -170,6 +156,7 @@ pub(super) fn build_sheet_handle(
             let is_live = untrack(|| use_trait::<HostToolkit>() != HostToolkit::Headless);
             match pan.phase {
                 PanPhase::Start => {
+                    body_owned.set(false);
                     state.with_mut(|s| s.begin_drag(true));
                 }
                 PanPhase::Move => {
@@ -297,6 +284,7 @@ pub(super) fn build_body_pan(
     dir_copy: CopyProp<Option<LayoutDirection>>,
     inner_scroll: StoredValue<f32>,
     state: LocalSignal<SheetState>,
+    body_owned: StoredValue<bool>,
     use_native_docked: impl Fn() -> bool + Copy + 'static,
     sync_presenter: impl Fn() + Copy + 'static,
     ensure_anim_loop: impl Fn() + Copy + 'static,
@@ -304,13 +292,21 @@ pub(super) fn build_body_pan(
 ) -> impl Modifier {
     pan_modifier(move |pan| {
         if !untrack(|| draggable_copy.get()) || untrack(use_native_docked) {
+            body_owned.set(false);
             return;
         }
         let dir = untrack(|| resolve_layout_dir(dir_copy.get()));
         let is_live = untrack(|| use_trait::<HostToolkit>() != HostToolkit::Headless);
         match pan.phase {
-            PanPhase::Start => state.with_mut(|s| s.begin_drag(false)),
-            PanPhase::Move if pan.dx.abs() > 1e-3 || pan.dy.abs() > 1e-3 => {
+            PanPhase::Start => {
+                if state.with_untracked(|s| s.is_dragging()) {
+                    body_owned.set(false);
+                } else {
+                    body_owned.set(true);
+                    state.with_mut(|s| s.begin_drag(false));
+                }
+            }
+            PanPhase::Move if body_owned.get() && (pan.dx.abs() > 1e-3 || pan.dy.abs() > 1e-3) => {
                 let scroll_off = inner_scroll.get();
                 let moved = state.with_mut(|s| {
                     matches!(
@@ -323,6 +319,10 @@ pub(super) fn build_body_pan(
                 }
             }
             PanPhase::End | PanPhase::Cancel => {
+                if !body_owned.get() {
+                    return;
+                }
+                body_owned.set(false);
                 if state.with_untracked(|s| s.is_dragging()) {
                     let (vx, vy) = if pan.phase == PanPhase::End { (pan.vx, pan.vy) } else { (0.0, 0.0) };
                     let outcome = state.with_mut(|s| s.end_drag_2d(dir, vx, vy, is_live));
@@ -447,6 +447,7 @@ pub(super) fn resolve_sheet_root_style(
     dir: LayoutDirection,
     safe_mask: SafeAreaEdges,
     native_docked: bool,
+    has_handle: bool,
     state: LocalSignal<SheetState>,
     nv_style: Option<&TypedStyle>,
     morph: Option<ResolvedSheetMorph>,
@@ -463,7 +464,7 @@ pub(super) fn resolve_sheet_root_style(
     if native_docked {
         // Match UIKit `UIModalPresentationPageSheet` (`largeDetent`) content height so bottom
         // actions and `sheet-content` scrolling never clip past the presented sheet's bottom edge,
-        // while keeping clean top clearance under UIKit's native grabber and avoiding the soft keyboard.
+        // while keeping clean top clearance and avoiding the soft keyboard.
         let cs = use_trait::<ContainerSize>();
         let win_safe = use_window_safe_area_insets();
         let mut s = TypedStyle::new().width_pct(100.0).max_height_pct(100.0);
@@ -481,7 +482,7 @@ pub(super) fn resolve_sheet_root_style(
             s = s.height_pct(100.0);
         }
         return s.merge_opt(nv_style).add_padding_insets(EdgeInsets {
-            top: safe.top.max(theme.spacing.md),
+            top: if has_handle { safe.top } else { safe.top.max(theme.spacing.md) },
             right: safe.right,
             bottom: eff_bottom,
             left: safe.left,
@@ -521,6 +522,7 @@ pub(super) fn build_sheet_handles(
     show_handle_copy: CopyProp<Option<bool>>,
     draggable_copy: CopyProp<bool>,
     state: LocalSignal<SheetState>,
+    body_owned: StoredValue<bool>,
     use_native_docked: impl Fn() -> bool + Copy + 'static,
     slot_handle: StyleSpec,
     slot_handle_bar: StyleSpec,
@@ -530,25 +532,42 @@ pub(super) fn build_sheet_handles(
     handle_opacity: impl Fn() -> Option<f32> + Copy + 'static,
 ) -> (impl View, impl View) {
     let want_handle = move || {
-        !use_native_docked()
-            && show_handle_copy
-                .get()
-                .unwrap_or_else(|| edge_copy.get().is_vertical())
+        show_handle_copy
+            .get()
+            .unwrap_or_else(|| edge_copy.get().is_vertical())
     };
     let handle_after = move || {
         let side = edge_copy.get().resolve(resolve_layout_dir(dir_copy.get()));
         matches!(side, Side::Top | Side::Left)
     };
-    let h_id_trail = h_id.clone();
-    let sh_trail = slot_handle.clone();
-    let shb_trail = slot_handle_bar.clone();
-    let leading = Show::new(move || want_handle() && !handle_after(), move || {
+    // Native sheet: UIKit owns the drag and its accessibility, so the pill (which must match the
+    // docked bar's across the transition) is decorative.
+    let (native_id, native_handle, native_bar) = (h_id.clone(), slot_handle.clone(), slot_handle_bar.clone());
+    let native_pill = Show::new(
+        move || want_handle() && !handle_after() && use_native_docked(),
+        move || {
+            let (handle, bar) = (native_handle.clone(), native_bar.clone());
+            Node::new()
+                .test_id(native_id.clone())
+                .data_slot("sheet-handle")
+                .aria(AriaProps::new().hidden(true))
+                .class(move || resolve_sheet().handle.merge(handle.clone()))
+                .style(TypedStyle::new().pointer_events(PointerEvents::None))
+                .child(
+                    Node::new()
+                        .data_slot("sheet-handle-bar")
+                        .class(move || resolve_sheet().handle_bar.merge(bar.clone())),
+                )
+        },
+    );
+    let handle = Rc::new(move || {
         build_sheet_handle(
             h_id.clone(),
             edge_copy,
             dir_copy,
             draggable_copy,
             state,
+            body_owned,
             slot_handle.clone(),
             slot_handle_bar.clone(),
             resolve_sheet,
@@ -557,22 +576,10 @@ pub(super) fn build_sheet_handles(
             handle_opacity,
         )
     });
-    let trailing = Show::new(move || want_handle() && handle_after(), move || {
-        build_sheet_handle(
-            h_id_trail.clone(),
-            edge_copy,
-            dir_copy,
-            draggable_copy,
-            state,
-            sh_trail.clone(),
-            shb_trail.clone(),
-            resolve_sheet,
-            sync_presenter,
-            apply_outcome,
-            handle_opacity,
-        )
-    });
-    (leading, trailing)
+    let leading_build = Rc::clone(&handle);
+    let leading = Show::new(move || want_handle() && !handle_after() && !use_native_docked(), move || leading_build());
+    let trailing = Show::new(move || want_handle() && handle_after() && !use_native_docked(), move || handle());
+    ((leading, native_pill), trailing)
 }
 
 #[allow(clippy::too_many_arguments)]
