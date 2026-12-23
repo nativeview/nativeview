@@ -6170,6 +6170,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-filesystem-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-filesystem",
+ "nativeview-host-services",
+ "nativeview-hybrid-web",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-gauge"
 version = "0.1.0"
 dependencies = [
@@ -9715,6 +9727,7 @@ dependencies = [
  "nativeview-charts-web",
  "nativeview-clipboard",
  "nativeview-engine",
+ "nativeview-filesystem",
  "nativeview-gauge",
  "nativeview-gauge-web",
  "nativeview-gestures",
@@ -9780,6 +9793,8 @@ dependencies = [
  "nativeview-example-issues-api",
  "nativeview-example-issues-client",
  "nativeview-example-kitchen-sink-app",
+ "nativeview-filesystem",
+ "nativeview-filesystem-web",
  "nativeview-gestures",
  "nativeview-gestures-web",
  "nativeview-glass-web",

@@ -260,8 +260,7 @@ pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View 
     )
 }
 
-/// Desktop-only native Markdown file import/save leaf; isolates `fs_busy` & `on_cleanup`
-/// cancellation from `DocsView` and compiles to empty on Web (`app-studio` omits `filesystem` feature).
+/// Markdown file import/save leaf; isolates `fs_busy` & `on_cleanup` cancellation from `DocsView`.
 #[component]
 fn DocsFileActions() -> impl View {
     #[cfg(not(feature = "filesystem"))]
@@ -273,10 +272,10 @@ fn DocsFileActions() -> impl View {
         let fs_ctrl = FsOpController::from_root();
 
         let drop_ctrl = fs_ctrl.clone();
-        let drop_host = host.clone();
+        let (drop_host, drop_services) = (host.clone(), store.services());
         on_cleanup(move || {
             if let Some(ctrl) = drop_ctrl {
-                ctrl.cancel_owned(FsOpOwner::DocsView, &drop_host);
+                ctrl.cancel_owned(FsOpOwner::DocsView, &drop_host, drop_services.slots());
             }
         });
 

@@ -22,7 +22,7 @@ pub fn register_host_services_probe_hooks(hooks: HostServicesProbeHooks) {
     HOST_HOOKS.with(|slot| slot.set(Some(hooks)));
 }
 
-fn hooks() -> Option<HostServicesProbeHooks> {
+pub(crate) fn hooks() -> Option<HostServicesProbeHooks> {
     HOST_HOOKS.with(Cell::get)
 }
 

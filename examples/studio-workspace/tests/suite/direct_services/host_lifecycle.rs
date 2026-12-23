@@ -130,10 +130,13 @@ fn cabi_app_adapter_full_round_trip_system_env_frame1_linking_menu_and_async_fs(
     );
     assert_eq!(host.fs.pick_calls.load(Ordering::Acquire), 1);
     assert!(host.fs.complete_next_pick(Ok(vec![md_path.to_string_lossy().into_owned()])));
-    let completions = host.async_host.drain_completions();
-    assert_eq!(completions.len(), 1);
-    let (local_id, st, payload) = &completions[0];
-    assert!(app.dispatch_direct_completion(*local_id, *st, payload));
+    // The picker completion starts the read, which completes on its own.
+    for step in ["picker", "file read"] {
+        let completions = host.async_host.drain_completions();
+        assert_eq!(completions.len(), 1, "{step}");
+        let (local_id, st, payload) = &completions[0];
+        assert!(app.dispatch_direct_completion(*local_id, *st, payload), "{step}");
+    }
 
     let AppFrame::Wire(f2) = app.render_frame(FrameId(2)) else {
         panic!("expected NV02 wire frame 2");
@@ -303,7 +306,7 @@ fn p1_2_idempotent_bind_preserves_inflight_fs_op_and_does_not_hijack_navigation(
     assert!(host
         .fs
         .complete_next_pick(Ok(vec![md_path.to_string_lossy().into_owned()])));
-    assert_eq!(drain_completions_into_module(&host, &mut module), 1);
+    drain_pick_then_io(&host, &mut module);
     assert_eq!(
         module.state_snapshot().active_doc().map(|d| d.title.as_str()),
         Some("Survived Rebind")

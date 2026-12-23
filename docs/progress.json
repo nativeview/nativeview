@@ -1035,6 +1035,7 @@
           "gtk": "cross-verified",
           "linux": "cross-verified",
           "qt": "cross-verified",
+          "web": "verified",
           "windows": "verified"
         },
         "example_platforms": [
@@ -1043,9 +1044,9 @@
           "macos"
         ],
         "disposition": "keep-and-harden",
-        "summary": "Canonical per-OS Direct-FFI cores for standard directories and cancellable native open/save dialogs: Apple ARC ObjC (NSFileManager, NSOpenPanel/NSSavePanel/UIDocumentPickerViewController), C11 Win32 (SHGetKnownFolderPath, COM STA IFileOpenDialog/IFileSaveDialog), C11 Linux XDG + pure-GIO org.freedesktop.portal.FileChooser, GTK4/Qt6 transient dialogs, Android Context + SAF, Dart/Flutter dart:ffi, and standalone showcase apps (Skia desktop, macOS & iOS Simulator SwiftUI, Android, Flutter, Qt 6 Widgets, and GTK4).",
+        "summary": "Canonical per-OS Direct-FFI cores for standard directories and cancellable native open/save dialogs: Apple ARC ObjC (NSFileManager, NSOpenPanel/NSSavePanel/UIDocumentPickerViewController), C11 Win32 (SHGetKnownFolderPath, COM STA IFileOpenDialog/IFileSaveDialog), C11 Linux XDG + pure-GIO org.freedesktop.portal.FileChooser, GTK4/Qt6 transient dialogs, Android Context + SAF, a browser leaf (OPFS, File System Access pickers with DOM fallbacks, IndexedDB grants), Dart/Flutter dart:ffi, and standalone showcase apps (Skia desktop, macOS & iOS Simulator SwiftUI, Android, Flutter, Qt 6 Widgets, and GTK4).",
         "gaps": [
-          "No web/ leaf (wasm32 returns Unsupported); dart/ returns Unsupported for Android standard paths and pickers unless an external delegate is attached.",
+          "dart/ returns Unsupported for Android standard paths and pickers unless an external delegate is attached.",
           "Live Linux XDG FileChooser portal / GTK4 / Qt 6, real Android SAF, and iOS Simulator UIDocumentPickerViewController QA remain pending."
         ]
       },

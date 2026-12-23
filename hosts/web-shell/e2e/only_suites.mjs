@@ -14,6 +14,7 @@ import { runContainerQuerySuite } from "./kitchen_sink/container_query.mjs";
 import { runDataGridScrollSuite } from "./kitchen_sink/data_grid_scroll.mjs";
 import { runLayoutAndDndSection, runLayoutObserverCheck } from "./kitchen_sink/layout_dnd.mjs";
 import { runCoreControlsSuite } from "./controls/core.mjs";
+import { runFilesystemWebSuite } from "./platform/filesystem.mjs";
 import { runGesturesWebSuite } from "./platform/gestures.mjs";
 import { runForcedColorsBehavioralSuite } from "./kitchen_sink/forced_colors.mjs";
 import { runKitchenSinkBehavioralSuite, setViewport } from "./kitchen_sink/behavioral.mjs";
@@ -154,6 +155,12 @@ const ONLY_SUITES = {
     url: "?app=studio&ws=off&bundle=dev",
     ready: STUDIO_DEV_READY,
     run: (ctx) => runClipboardWebSuite(ctx),
+  },
+  filesystem: {
+    bundle: "dev",
+    url: "?app=studio&ws=off&bundle=dev&reset=1",
+    ready: STUDIO_DEV_READY,
+    run: (ctx) => runFilesystemWebSuite(ctx),
   },
   conformance: {
     bundle: "dev",

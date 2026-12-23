@@ -113,8 +113,8 @@ pub mod ffi {
         /// `"/path/to/Documents"`, or an error status if it cannot be resolved.
         fn standard_path(&self, kind: StandardPathKind) -> Result<String, NvModStatus>;
         /// Shows the native open dialog and waits for the user. Returns the chosen paths, e.g.
-        /// `["/path/to/a.png"]`, or fails with `Cancelled` if the user cancelled, or
-        /// another error status on failure.
+        /// `["/path/to/a.png"]`, or an empty list if the user dismissed the dialog. Fails with
+        /// `Cancelled` only when the app cancels the request.
         async fn pick_files(&self, opts: FilePickerOptions) -> Result<Vec<String>, NvModStatus>;
         /// Shows the native save dialog and waits for the user. Returns the chosen path,
         /// or null/absent if the user cancelled.

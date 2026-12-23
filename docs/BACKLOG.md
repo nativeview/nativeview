@@ -17,6 +17,11 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
 
 ## P1 — Live Bugs & Regressions
 
+- [ ] **`cargo test -p nativeview-codegen --test suite` has 17 reds on `main`** (seen 23.12.2026 at `f4fa3ef0a1`):
+  - Dart analyze (9 tests): generated `Row` defaults in `nv_tables.generated.dart` trip `avoid_init_to_null`.
+  - Swift: `flat_op_str_drivers.rs` compiles `NativeViewHost/{Xxh64,Key64,BinCodec}.swift`, which moved into `codec/`; two more drivers fail Swift 6 type checks (`swift6_client_protocol_status_with_detail_is_not_op_failed`, `swift6_ext2_ext3_ext4_ext5_real_runtime`).
+  - Kotlin/JNI (3 tests): the harness passes `src/main/java22` together with `src/main/java` to `javac`, so `NvDefaultTransportFactory` is a duplicate class.
+  - ABI layout: `c_headers_carry_their_schema_hashes_and_no_hand_written_layout_cases` expects a stale `NvSceneView.rows` offset, and `align_of::<NvGuestAbiInfo>() == 8` fails on the 32-bit data models.
 - [ ] **Issues e2e suite 3 `inside-chunk-style` red on `main`**: pausing the `stats` slot chunk inside its chunk `<style>` while WASM boots ends in 5 mismatches / 5 replaced nodes (`examples/fullstack-issues/e2e/stream_split_suites.mjs`), stopping the run before suites 4–9.
 - [ ] **Web-shell e2e suites red on `main`** (same failures on the `f4fa3ef0a1` bundle, Chrome, `NV_E2E_ONLY=<suite>`): `overlays` times out on "Stacked Nested Sheet closed cleanly"; `native-controls` looks for `ks-theme-toggle`, which is not on the page it opens; `container-queries` (and `virtualization`, which runs it first) expects `ks-cq-row` (`ScaledRow`, `stack_below_width: 299`) to be a row in a 300px container, but it still stacks at 300.1px; `layout-observer` expects no `ResizeObserver` on Overview and finds two observed nodes.
 - [ ] **`ResizeObserver loop` warnings while auto-measured `DataGrid` rows scroll in** (Chrome, kitchen-sink `DataGrid 10k×50`, about 20 per 60 wheel steps on rows seen for the first time): the row height measured in the observer callback changes other observed cells in the same frame. The browser delivers those sizes one frame later, so nothing is lost.
@@ -188,8 +193,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
   - **Native Printing, Print Preview & Full Vector PDF**: OS print dialogs and pagination (`NSPrintOperation`, `UIPrintInteractionController`, Android `PrintManager`, Win32 `PrintDlg`, `window.print()`, mobile HTML-tab fallback), wired to `print:` styling (see Styling Engine), plus upgrading `nativeview-ui::document::pdf` to full Unicode font subsetting and embedded image XObjects.
   - **Rive vector animation (optional)**: evaluate a `rive` module alongside the shipped `packages/modules/lottie` (`nv.lottie`).
   - **App Lifecycle & Distribution Hooks**: foreground/background (`visibilitychange`), `pagehide`/`pageshow`, `beforeunload` unsaved-work guards, background tasks (`BGTaskScheduler`/`WorkManager`), auto-update hooks (Sparkle/WinSparkle/Play In-App Updates), crash/ANR symbolication hooks, and In-App Purchases (StoreKit 2/Play Billing).
-- [ ] **Browser File I/O, Programmatic Download, Dropped-File Reads & In-Memory File Share**:
-  - Web leaf for `packages/modules/filesystem` (arbitrary file picking via `<input type="file">` / File System Access API and `Blob` + `<a download>`).
+- [ ] **Dropped-File Reads & In-Memory File Share**:
   - Cross-platform Rust byte/stream API for dropped files (`DragFileEntry` currently exposes `read_dropped_file` only internally on `WebSurfaceController`).
   - In-memory `SharePayload::bytes` / Web `navigator.share({ files: [new File(...)] })` support in `packages/modules/share`.
 - [ ] **Node `on_paste`, Viewport Visibility (`on_visible`), Arbitrary `matchMedia` & Extended Browser Storage/Channel APIs**:

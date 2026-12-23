@@ -4,6 +4,20 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `FilesystemSpec` v2 Browser Leaf (`nativeview-filesystem-web`)
+
+- **Browser host crate (`packages/modules/filesystem/web/`, `packages/modules/filesystem/js/`)**:
+  - Added `nativeview-filesystem-web` using `nativeview_filesystem::export_filesystem_web_host!` (`WebFilesystem`, `web_filesystem()`, `web_filesystem_service()`, `web_filesystem_host_ops()`; aliases `MemoryFilesystem` off `wasm32`) and wired `@nativeview/filesystem` (`js/web.ts`) onto the generated `web/ts/filesystem_hybrid.generated.ts` bindings.
+  - Implemented `// @ts-check` browser host modules (`web/js/{host,opfs,grants,pickers}.js`): runtime feature detection (`capabilities()`), OPFS standard roots (`opfs://data|cache|config|temp`; `Documents`/`Downloads` return `Unsupported`), Chromium File System Access pickers (`showOpenFilePicker`, `showDirectoryPicker`, `showSaveFilePicker` → `nv-file://`) with `<input type="file">` (read-only files, or one URI per picked directory) and `<a download>` (`nv-download://`) fallbacks for Firefox, Safari, and cross-origin frames, URI validation (rejecting empty URIs, NUL bytes, backslashes, and raw or percent-encoded `..` traversal), OPFS and handle `readFile`/`writeFile`/`deleteFile` (including child paths beneath picked directory handles), IndexedDB handle persistence (`nv_filesystem_grants` → `nv-grant://`) with `queryPermission`/`requestPermission`, `cancel(requestId)`, and `dispose()`.
+- **Host contract**: a dismissed open dialog is an empty list and a URI that names a directory is `IoError`, as on every native host (the spec rustdoc claimed `Cancelled` for dismissal).
+- **Generated clients (`packages/core/codegen/`)**: TypeScript, Dart, Swift, and Kotlin clients number requests per client type instead of per instance, so two clients of one host no longer cancel each other's calls.
+- **Web shell & Studio (`hosts/web-shell`, `examples/studio-workspace`)**:
+  - Added the `host-filesystem` feature (in `web-host-services` and the Studio bundle).
+  - Studio's Markdown import and save go through `read_file` / `write_file` instead of `std::fs`, so they work on Web and with Android `content://` documents; `uri_file_name` gives the display name of any returned path or URI.
+- **Verification**: `NV_E2E_ONLY=filesystem node hosts/web-shell/e2e/run.mjs` drives real Chrome through the Rust binding: OPFS I/O and an exceeded quota, `<input>` files, directories and dismissal, downloads on disk, dismissed File System Access pickers, permission states, and IndexedDB grants across a reload. CDP cannot choose files in the File System Access pickers or accept the permission prompt, so those handles come from a real file drop and from origin-private storage.
+
+---
+
 ## One Edit Host & One Commit Pass for Skia, TUI and SVG
 
 - **Editing (`packages/core/compositor/src/edit_host.rs`)**: `RetainedEditHost` routes keys, IME, paste, pointer selection and accessibility edits to the focused control. Skia and TUI supply six small hooks instead of a copy each.
@@ -4266,7 +4280,6 @@ Design: [docs/design/composable-gestures.md](./design/composable-gestures.md).
 
 ---
 
-# <<<<<<< HEAD
 
 ## Backend Slimming S7a: `nativeview-store::lru`, `nativeview-layout::image_place`, `nativeview-resources`, X5 `ResourceLoader`, X9 C ABI & Q1 Bench
 

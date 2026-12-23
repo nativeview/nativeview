@@ -67,6 +67,7 @@ pub mod devtools;
 #[cfg(feature = "native")]
 mod io;
 pub mod spec;
+mod uri;
 #[cfg(feature = "native")]
 pub mod native;
 
@@ -75,6 +76,7 @@ use std::sync::Mutex;
 
 pub use asset_source::{register_standard_path_assets, StandardPathAssetSource, DEFAULT_ASSET_PATH_KINDS};
 
+pub use uri::uri_file_name;
 pub use spec::{
     box_filesystem_host_ops, AccessMode, DirectFilesystemClient, FileFilter, FilePickerOptions,
     FilesystemAsyncBackend, FilesystemBackend, FilesystemCapabilities, FilesystemContract,

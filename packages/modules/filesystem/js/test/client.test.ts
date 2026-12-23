@@ -14,6 +14,8 @@ import {
   FilesystemMethods,
   GrantState,
   StandardPathKind,
+  createBrowserFilesystemClient,
+  registerBrowserFilesystemProvider,
   decodeSaveFileOptionsWire,
   encodeFilesystemCapabilitiesWire,
   type FilesystemProvider,
@@ -256,4 +258,39 @@ test('FilesystemClient.fromTransport over MockFilesystemTransport round-trips v2
   assert.equal(await client.checkGrant('/mock/v2.bin', AccessMode.Read), GrantState.Granted);
   assert.equal(await client.requestGrant('/mock/v2.bin', AccessMode.ReadWrite), GrantState.Granted);
   await client.releaseGrant(tok);
+});
+
+test('clients of one provider never share request ids', async () => {
+  const ids: Array<number> = [];
+  const provider = {
+    readFile: async (_uri: string, requestId: number) => {
+      ids.push(requestId);
+      return new Uint8Array();
+    },
+  } as unknown as FilesystemProvider;
+  await Promise.all([
+    FilesystemClient.fromProvider(provider).readFile('a'),
+    FilesystemClient.fromProvider(provider).readFile('b'),
+  ]);
+  assert.notEqual(ids[0], ids[1]);
+});
+
+test('the browser provider backs default, registered, and standalone clients', async () => {
+  NvServiceRegistry.clear();
+  try {
+    // Node has no OPFS, so the browser host reports it as unsupported.
+    const unsupported = (client: FilesystemClient) => {
+      assert.equal(client.capabilities().supportsAppStorage, false);
+      assert.throws(
+        () => client.standardPath(StandardPathKind.Data),
+        (err: unknown) => (err as { code?: number }).code === ModStatus.Unsupported,
+      );
+    };
+    unsupported(createBrowserFilesystemClient());
+    const provider = registerBrowserFilesystemProvider();
+    assert.equal(NvServiceRegistry.provider(FilesystemClient.SERVICE_ID), provider);
+    unsupported(new FilesystemClient());
+  } finally {
+    NvServiceRegistry.clear();
+  }
 });
