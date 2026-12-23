@@ -26,6 +26,7 @@ use crate::document::{
 use crate::examples::{
     ExamplesStageSummary, build_island_frame0, island_slug_for_route, stage_example_apps,
 };
+use crate::islands::{docs_prose_islands_body_scripts, page_has_interactive_playground};
 use crate::machine_readable::{
     DocsCorpus, bento_og_url, emit_machine_readable, markdown_alternate_link,
 };
@@ -290,6 +291,20 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     }
 
     let docs_backend = nativeview_docs_site::ssr::new_docs_web_backend(None);
+    let prose_island_scripts = docs_prose_islands_body_scripts(
+        &base_path,
+        wasm_manifest.as_ref(),
+        &encoded_island_srcs,
+        api_ref.is_some(),
+        false,
+    );
+    let playground_island_scripts = docs_prose_islands_body_scripts(
+        &base_path,
+        wasm_manifest.as_ref(),
+        &encoded_island_srcs,
+        api_ref.is_some(),
+        true,
+    );
     for page in &site.pages {
         let public_route = site_cfg.docs_route_for_content(&page.route);
         let page_title = format!("{} — Native View Engine", page.title);
@@ -302,25 +317,16 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             &base_path,
             DocsViewport::desktop_default(),
         )?;
-        let preloads = RoutePreloads {
-            initial_chunks: &mounted_chunks,
-            nav_manifest: Some(&ssg_assets.nav_manifest_rel),
-            initial_page: ssg_assets.page_paths.get(&page.route).map(String::as_str),
-            progress_data: None,
-            benchmarks_data: None,
-            has_api_index: api_ref.is_some(),
-            api_crate_shard: None,
-        };
+        let has_playground =
+            page_has_interactive_playground(page) || !mounted_chunks.is_empty();
         let page_head = format!(
-            "{}{}",
-            build_head(&preloads),
+            "{base_head}{}",
             markdown_alternate_link(&site_root, public_route.as_str(), &page.title)
         );
-        let page_scripts = build_scripts(&preloads);
-        let docs_hydration_mode = if page_scripts.is_some() {
-            SsrHydrationMode::Full
+        let page_scripts = if has_playground {
+            &playground_island_scripts
         } else {
-            SsrHydrationMode::Static
+            &prose_island_scripts
         };
         let (html_len, css_len) = write_ssr_document(
             &ssr_out,
@@ -332,8 +338,8 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             &page_title,
             desc,
             &page_head,
-            page_scripts.as_deref(),
-            docs_hydration_mode,
+            Some(page_scripts.as_str()),
+            SsrHydrationMode::IslandsOnly,
         )?;
         total_html_bytes += html_len;
         total_css_bytes += css_len;
