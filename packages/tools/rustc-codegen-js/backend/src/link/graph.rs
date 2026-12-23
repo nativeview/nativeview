@@ -190,6 +190,9 @@ pub(super) fn resolve(
 
     if !opts.source_map {
         icf::fold_identical_functions(&mut table, &mut reachable);
+        if opts.minify && inline::inline_tiny_functions(&mut table, &mut reachable) > 0 {
+            icf::fold_identical_functions(&mut table, &mut reachable);
+        }
     }
 
     let ordered = order(&table, &reachable);

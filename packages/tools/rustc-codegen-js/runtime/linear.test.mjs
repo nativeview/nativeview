@@ -680,6 +680,15 @@ test("integer-tag ($) linear enum views, clone_val, and compact trap helper u()"
   assert.equal(loaded._0, 1);
 
   rt.lin_dealloc(mem, 8, 4);
+
+  // tail_rec preserves uninitialized / primitive `{ buf, off }` slots so `unref` can write back.
+  const uninitSlot = { buf: [undefined], off: 0 };
+  assert.equal(rt.tail_rec(uninitSlot), uninitSlot);
+  assert.equal(rt.unref(rt.tail_rec(uninitSlot)), uninitSlot);
+  const objVal = { a: 1 };
+  const objSlot = { buf: [objVal], off: 0 };
+  assert.equal(rt.tail_rec(objSlot), objVal);
+  assert.equal(rt.unref(objVal), objSlot);
 });
 
 test("hmap runtime helpers handle Tier 1 direct ops, Tier 2 collisions, tokens, and TypeId", () => {

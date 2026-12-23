@@ -78,15 +78,19 @@ const unsafe fn vec_alloc_zeroed<T>(_cap: usize) -> NonNull<T> {
     NonNull::dangling()
 }
 
-#[cfg_attr(target_arch = "wasm32", unsafe(link_section = "rcgjs.vec.realloc"))]
+#[cfg_attr(target_arch = "wasm32", unsafe(link_section = "rcgjs.vec.realloc_sized"))]
 #[inline(never)]
-const unsafe fn vec_realloc<T>(ptr: NonNull<T>, _old_cap: usize, _new_cap: usize) -> NonNull<T> {
+const unsafe fn vec_realloc_sized<T>(
+    ptr: NonNull<T>, _old_cap: usize, _new_cap: usize, _elem_size: usize, _elem_align: usize,
+) -> NonNull<T> {
     ptr
 }
 
-#[cfg_attr(target_arch = "wasm32", unsafe(link_section = "rcgjs.vec.dealloc"))]
+#[cfg_attr(target_arch = "wasm32", unsafe(link_section = "rcgjs.vec.dealloc_sized"))]
 #[inline(never)]
-const unsafe fn vec_dealloc<T>(_ptr: NonNull<T>, _cap: usize) {}
+const unsafe fn vec_dealloc_sized<T>(
+    _ptr: NonNull<T>, _cap: usize, _elem_size: usize, _elem_align: usize,
+) {}
 
 #[cfg_attr(target_arch = "wasm32", unsafe(link_section = "rcgjs.vec.ptr"))]
 #[inline(never)]
@@ -183,18 +187,52 @@ const impl<T, A: [const] Allocator + [const] Destruct> RawVec<T, A> {
     }
 
     #[cfg(not(no_global_oom_handling))]
-    #[inline(never)]
+    #[inline(always)]
     pub(crate) fn grow_one(&mut self) {
-        if let Err(err) = self.grow_amortized(self.cap.as_inner(), 1) {
+        self.grow_one_inner(size_of::<T>(), align_of::<T>());
+    }
+
+    #[cfg(not(no_global_oom_handling))]
+    #[inline(never)]
+    fn grow_one_inner(&mut self, elem_size: usize, elem_align: usize) {
+        if let Err(err) = self.grow_amortized_inner(self.cap.as_inner(), 1, elem_size, elem_align) {
             handle_error(err);
         }
     }
 
+    #[inline(always)]
     fn try_allocate_in(
         capacity: usize,
         init: AllocInit,
         alloc: A,
     ) -> Result<Self, TryReserveError> {
+        if matches!(init, AllocInit::Uninitialized) {
+            Self::try_allocate_uninit_inner(capacity, alloc, size_of::<T>(), align_of::<T>())
+        } else {
+            Self::try_allocate_zeroed_inner(capacity, alloc)
+        }
+    }
+
+    #[inline(never)]
+    fn try_allocate_uninit_inner(
+        capacity: usize, alloc: A, elem_size: usize, elem_align: usize,
+    ) -> Result<Self, TryReserveError> {
+        let layout = check_layout_sized(capacity, elem_size, elem_align)?;
+        if layout.size() == 0 {
+            return Ok(Self { ptr: NonNull::dangling(), cap: ZERO_CAP, alloc, _marker: PhantomData });
+        }
+        let ptr = if <A as IsGlobalAlloc>::is_global() {
+            unsafe { vec_alloc::<T>(capacity) }
+        } else {
+            match alloc.allocate(layout) {
+                Ok(ptr) => ptr.cast::<T>(),
+                Err(_) => return Err(AllocError { layout, non_exhaustive: () }.into()),
+            }
+        };
+        Ok(Self { ptr, cap: unsafe { Cap::new_unchecked(capacity) }, alloc, _marker: PhantomData })
+    }
+
+    fn try_allocate_zeroed_inner(capacity: usize, alloc: A) -> Result<Self, TryReserveError> {
         let layout = check_layout(capacity, T::LAYOUT)?;
 
         if layout.size() == 0 {
@@ -202,17 +240,19 @@ const impl<T, A: [const] Allocator + [const] Destruct> RawVec<T, A> {
         }
 
         let ptr = if <A as IsGlobalAlloc>::is_global() {
-            match init {
-                AllocInit::Uninitialized => unsafe { vec_alloc::<T>(capacity) },
-                #[cfg(not(no_global_oom_handling))]
-                AllocInit::Zeroed => unsafe { vec_alloc_zeroed::<T>(capacity) },
+            #[cfg(not(no_global_oom_handling))]
+            {
+                unsafe { vec_alloc_zeroed::<T>(capacity) }
+            }
+            #[cfg(no_global_oom_handling)]
+            {
+                unsafe { vec_alloc::<T>(capacity) }
             }
         } else {
-            let result = match init {
-                AllocInit::Uninitialized => alloc.allocate(layout),
-                #[cfg(not(no_global_oom_handling))]
-                AllocInit::Zeroed => alloc.allocate_zeroed(layout),
-            };
+            #[cfg(not(no_global_oom_handling))]
+            let result = alloc.allocate_zeroed(layout);
+            #[cfg(no_global_oom_handling)]
+            let result = alloc.allocate(layout);
             match result {
                 Ok(ptr) => ptr.cast::<T>(),
                 Err(_) => return Err(AllocError { layout, non_exhaustive: () }.into()),
@@ -227,28 +267,34 @@ const impl<T, A: [const] Allocator + [const] Destruct> RawVec<T, A> {
         })
     }
 
-    fn grow_amortized(&mut self, len: usize, additional: usize) -> Result<(), TryReserveError> {
-        let cap = calc_grow_amortized(self.cap.as_inner(), len, additional, size_of::<T>())?;
-        let ptr = self.finish_grow(cap)?;
+    #[inline(never)]
+    fn grow_amortized_inner(
+        &mut self, len: usize, additional: usize, elem_size: usize, elem_align: usize,
+    ) -> Result<(), TryReserveError> {
+        let cap = calc_grow_amortized(self.cap.as_inner(), len, additional, elem_size)?;
+        let ptr = self.finish_grow_inner(cap, elem_size, elem_align)?;
         self.ptr = ptr;
         self.cap = unsafe { Cap::new_unchecked(cap) };
         Ok(())
     }
 
     #[cold]
-    fn finish_grow(&self, cap: usize) -> Result<NonNull<T>, TryReserveError> {
-        let new_layout = check_layout(cap, T::LAYOUT)?;
+    #[inline(never)]
+    fn finish_grow_inner(
+        &self, cap: usize, elem_size: usize, elem_align: usize,
+    ) -> Result<NonNull<T>, TryReserveError> {
+        let new_layout = check_layout_sized(cap, elem_size, elem_align)?;
         if <A as IsGlobalAlloc>::is_global() {
             let old_cap = self.cap.as_inner();
             let ptr = if old_cap == 0 {
                 unsafe { vec_alloc::<T>(cap) }
             } else {
-                unsafe { vec_realloc::<T>(self.ptr, old_cap, cap) }
+                unsafe { vec_realloc_sized::<T>(self.ptr, old_cap, cap, elem_size, elem_align) }
             };
             return Ok(ptr);
         }
 
-        let memory = if let Some((ptr, old_layout)) = self.current_memory() {
+        let memory = if let Some((ptr, old_layout)) = self.current_memory_sized(elem_size, elem_align) {
             debug_assert!(old_layout.align() == new_layout.align());
             unsafe {
                 hint::assert_unchecked(old_layout.align() == new_layout.align());
@@ -261,6 +307,19 @@ const impl<T, A: [const] Allocator + [const] Destruct> RawVec<T, A> {
         memory
             .map(NonNull::cast)
             .map_err(const |_| AllocError { layout: new_layout, non_exhaustive: () }.into())
+    }
+
+    #[inline]
+    fn current_memory_sized(&self, elem_size: usize, elem_align: usize) -> Option<(NonNull<u8>, Layout)> {
+        if elem_size == 0 || self.cap.as_inner() == 0 {
+            None
+        } else {
+            unsafe {
+                let alloc_size = elem_size.unchecked_mul(self.cap.as_inner());
+                let layout = Layout::from_size_align_unchecked(alloc_size, elem_align);
+                Some((self.ptr.cast(), layout))
+            }
+        }
     }
 }
 
@@ -347,46 +406,33 @@ impl<T, A: Allocator> RawVec<T, A> {
         additional > self.capacity().wrapping_sub(len)
     }
 
-    #[inline]
-    #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
-    const fn current_memory(&self) -> Option<(NonNull<u8>, Layout)> {
-        if T::IS_ZST || self.cap.as_inner() == 0 {
-            None
-        } else {
-            unsafe {
-                let alloc_size = size_of::<T>().unchecked_mul(self.cap.as_inner());
-                let layout = Layout::from_size_align_unchecked(alloc_size, align_of::<T>());
-                Some((self.ptr.cast(), layout))
-            }
+    #[cfg(not(no_global_oom_handling))]
+    #[inline(always)]
+    pub(crate) fn reserve(&mut self, len: usize, additional: usize) {
+        if self.needs_to_grow(len, additional) {
+            self.do_reserve_and_handle_inner(len, additional, size_of::<T>(), align_of::<T>());
         }
     }
 
     #[cfg(not(no_global_oom_handling))]
-    #[inline]
-    pub(crate) fn reserve(&mut self, len: usize, additional: usize) {
-        #[cold]
-        fn do_reserve_and_handle<T, A: Allocator>(
-            slf: &mut RawVec<T, A>,
-            len: usize,
-            additional: usize,
-        ) {
-            if let Err(err) = slf.grow_amortized(len, additional) {
-                handle_error(err);
-            }
-        }
-
-        if self.needs_to_grow(len, additional) {
-            do_reserve_and_handle(self, len, additional);
+    #[cold]
+    #[inline(never)]
+    fn do_reserve_and_handle_inner(
+        &mut self, len: usize, additional: usize, elem_size: usize, elem_align: usize,
+    ) {
+        if let Err(err) = self.grow_amortized_inner(len, additional, elem_size, elem_align) {
+            handle_error(err);
         }
     }
 
+    #[inline(always)]
     pub(crate) fn try_reserve(
         &mut self,
         len: usize,
         additional: usize,
     ) -> Result<(), TryReserveError> {
         if self.needs_to_grow(len, additional) {
-            self.grow_amortized(len, additional)?;
+            self.grow_amortized_inner(len, additional, size_of::<T>(), align_of::<T>())?;
         }
         unsafe {
             hint::assert_unchecked(!self.needs_to_grow(len, additional));
@@ -395,19 +441,21 @@ impl<T, A: Allocator> RawVec<T, A> {
     }
 
     #[cfg(not(no_global_oom_handling))]
+    #[inline(always)]
     pub(crate) fn reserve_exact(&mut self, len: usize, additional: usize) {
         if let Err(err) = self.try_reserve_exact(len, additional) {
             handle_error(err);
         }
     }
 
+    #[inline(always)]
     pub(crate) fn try_reserve_exact(
         &mut self,
         len: usize,
         additional: usize,
     ) -> Result<(), TryReserveError> {
         if self.needs_to_grow(len, additional) {
-            self.grow_exact(len, additional)?;
+            self.grow_exact_inner(len, additional, size_of::<T>(), align_of::<T>())?;
         }
         unsafe {
             hint::assert_unchecked(!self.needs_to_grow(len, additional));
@@ -415,52 +463,63 @@ impl<T, A: Allocator> RawVec<T, A> {
         Ok(())
     }
 
-    fn grow_exact(&mut self, len: usize, additional: usize) -> Result<(), TryReserveError> {
-        let cap = calc_grow_exact(len, additional, size_of::<T>())?;
-        let ptr = self.finish_grow(cap)?;
+    #[inline(never)]
+    fn grow_exact_inner(
+        &mut self, len: usize, additional: usize, elem_size: usize, elem_align: usize,
+    ) -> Result<(), TryReserveError> {
+        let cap = calc_grow_exact(len, additional, elem_size)?;
+        let ptr = self.finish_grow_inner(cap, elem_size, elem_align)?;
         self.ptr = ptr;
         self.cap = unsafe { Cap::new_unchecked(cap) };
         Ok(())
     }
 
     #[cfg(not(no_global_oom_handling))]
-    #[inline]
+    #[inline(always)]
     pub(crate) fn shrink_to_fit(&mut self, cap: usize) {
         if let Err(err) = self.shrink(cap) {
             handle_error(err);
         }
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn try_shrink_to_fit(&mut self, cap: usize) -> Result<(), TryReserveError> {
         self.shrink(cap)
     }
 
-    #[inline]
+    #[inline(always)]
     fn shrink(&mut self, cap: usize) -> Result<(), TryReserveError> {
         assert!(cap <= self.capacity(), "Tried to shrink to a larger capacity");
-        self.shrink_unchecked(cap)
+        self.shrink_unchecked_inner(cap, size_of::<T>(), align_of::<T>())
     }
 
-    fn shrink_unchecked(&mut self, cap: usize) -> Result<(), TryReserveError> {
-        if T::IS_ZST || self.cap.as_inner() == 0 {
+    #[inline(never)]
+    fn shrink_unchecked_inner(
+        &mut self,
+        cap: usize,
+        elem_size: usize,
+        elem_align: usize,
+    ) -> Result<(), TryReserveError> {
+        if elem_size == 0 || self.cap.as_inner() == 0 {
             return Ok(());
         }
 
         if <A as IsGlobalAlloc>::is_global() {
             let old_cap = self.cap.as_inner();
             if cap == 0 {
-                unsafe { vec_dealloc::<T>(self.ptr, old_cap) };
+                unsafe { vec_dealloc_sized::<T>(self.ptr, old_cap, elem_size, elem_align) };
                 self.ptr = NonNull::dangling();
                 self.cap = ZERO_CAP;
             } else {
-                self.ptr = unsafe { vec_realloc::<T>(self.ptr, old_cap, cap) };
+                self.ptr = unsafe {
+                    vec_realloc_sized::<T>(self.ptr, old_cap, cap, elem_size, elem_align)
+                };
                 self.cap = unsafe { Cap::new_unchecked(cap) };
             }
             return Ok(());
         }
 
-        let Some((ptr, layout)) = self.current_memory() else {
+        let Some((ptr, layout)) = self.current_memory_sized(elem_size, elem_align) else {
             return Ok(());
         };
         if cap == 0 {
@@ -469,7 +528,7 @@ impl<T, A: Allocator> RawVec<T, A> {
             self.cap = ZERO_CAP;
         } else {
             let new_ptr = unsafe {
-                let new_size = size_of::<T>().unchecked_mul(cap);
+                let new_size = elem_size.unchecked_mul(cap);
                 let new_layout = Layout::from_size_align_unchecked(new_size, layout.align());
                 self.alloc
                     .shrink(ptr, layout, new_layout)
@@ -483,16 +542,28 @@ impl<T, A: Allocator> RawVec<T, A> {
 }
 
 #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
-const unsafe impl<#[may_dangle] T, A: [const] Allocator + [const] Destruct> Drop for RawVec<T, A> {
-    fn drop(&mut self) {
-        if T::IS_ZST || self.cap.as_inner() == 0 {
+const impl<T, A: [const] Allocator + [const] Destruct> RawVec<T, A> {
+    #[inline(never)]
+    fn drop_inner(&mut self, elem_size: usize, elem_align: usize) {
+        if elem_size == 0 || self.cap.as_inner() == 0 {
             return;
         }
         if <A as IsGlobalAlloc>::is_global() {
-            unsafe { vec_dealloc::<T>(self.ptr, self.cap.as_inner()) };
-        } else if let Some((ptr, layout)) = self.current_memory() {
+            unsafe { vec_dealloc_sized::<T>(self.ptr, self.cap.as_inner(), elem_size, elem_align) };
+        } else if let Some((ptr, layout)) = self.current_memory_sized(elem_size, elem_align) {
             unsafe { self.alloc.deallocate(ptr, layout) };
         }
+    }
+}
+
+#[rustc_const_unstable(feature = "const_heap", issue = "79597")]
+const unsafe impl<#[may_dangle] T, A: [const] Allocator + [const] Destruct> Drop for RawVec<T, A> {
+    #[inline(always)]
+    fn drop(&mut self) {
+        if T::IS_ZST {
+            return;
+        }
+        self.drop_inner(size_of::<T>(), align_of::<T>());
     }
 }
 
@@ -516,11 +587,15 @@ const fn check_layout(cap: usize, elem_layout: Layout) -> Result<Layout, TryRese
 
 #[inline(never)]
 #[rustc_const_unstable(feature = "const_heap", issue = "79597")]
+const fn check_layout_sized(cap: usize, elem_size: usize, elem_align: usize) -> Result<Layout, TryReserveError> {
+    let elem_layout = unsafe { Layout::from_size_align_unchecked(elem_size, elem_align) };
+    check_layout(cap, elem_layout)
+}
+
+#[inline(never)]
+#[rustc_const_unstable(feature = "const_heap", issue = "79597")]
 const fn calc_grow_amortized(
-    old_cap: usize,
-    len: usize,
-    additional: usize,
-    elem_size: usize,
+    old_cap: usize, len: usize, additional: usize, elem_size: usize,
 ) -> Result<usize, TryReserveError> {
     if elem_size == 0 {
         return Err(CapacityOverflow.into());
@@ -533,11 +608,7 @@ const fn calc_grow_amortized(
 }
 
 #[inline(never)]
-fn calc_grow_exact(
-    len: usize,
-    additional: usize,
-    elem_size: usize,
-) -> Result<usize, TryReserveError> {
+fn calc_grow_exact(len: usize, additional: usize, elem_size: usize) -> Result<usize, TryReserveError> {
     if elem_size == 0 {
         return Err(CapacityOverflow.into());
     }

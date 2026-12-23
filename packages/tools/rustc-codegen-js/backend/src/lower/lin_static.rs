@@ -115,10 +115,10 @@ impl LinStaticPool {
             return jsast::id(existing.as_str());
         }
         let name = JsName::new("loc$empty".to_owned());
-        let obj = jsast::object_of(vec![
-            ("filename", jsast::string("")),
-            ("line", jsast::num(0.0)),
-            ("col", jsast::num(0.0)),
+        let obj = jsast::object(vec![
+            (crate::naming::Namer::field_ident("filename"), jsast::string("")),
+            (crate::naming::Namer::field_ident("line"), jsast::num(0.0)),
+            (crate::naming::Namer::field_ident("col"), jsast::num(0.0)),
         ]);
         let stmt = Stmt::Const(name.as_str().to_owned(), obj);
         let style = if crate::opts::get().minify { Style::Compact } else { Style::Readable };

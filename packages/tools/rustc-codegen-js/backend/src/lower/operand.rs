@@ -430,7 +430,10 @@ pub(super) fn field_js_access(
             jsast::index(base, jsast::num(idx as f64))
         }
         TypeKind::Struct { fields, .. } | TypeKind::Union { fields, .. } => {
-            let name = fields.get(idx).map_or_else(|| format!("_{idx}"), |f| f.name.clone());
+            let name = fields.get(idx).map_or_else(
+                || crate::naming::Namer::field_ident(&idx.to_string()),
+                |f| f.name.clone(),
+            );
             jsast::member(base, name)
         }
         TypeKind::Enum { variants, .. } => {
@@ -438,7 +441,10 @@ pub(super) fn field_js_access(
             let name = variants
                 .get(v)
                 .and_then(|vi| vi.fields.get(idx))
-                .map_or_else(|| format!("_{idx}"), |f| f.name.clone());
+                .map_or_else(
+                    || crate::naming::Namer::field_ident(&idx.to_string()),
+                    |f| f.name.clone(),
+                );
             jsast::member(base, name)
         }
         TypeKind::Coroutine { variants, .. } => match variant {

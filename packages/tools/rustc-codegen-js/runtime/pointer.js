@@ -456,10 +456,12 @@ globalThis.__rt.tail_rec = (p) => {
   if (p !== null && typeof p === "object" && p.buf !== undefined && p.off !== undefined
       && !globalThis.__rt._dangling_of.has(p.buf)) {
     const obj = p.buf[p.off];
-    if (obj !== null && typeof obj === "object" && !globalThis.__rt._boxes.has(obj)) {
-      globalThis.__rt._boxes.set(obj, p);
+    if (obj !== null && typeof obj === "object") {
+      if (!globalThis.__rt._boxes.has(obj)) {
+        globalThis.__rt._boxes.set(obj, p);
+      }
+      return obj;
     }
-    return obj;
   }
   return p;
 };

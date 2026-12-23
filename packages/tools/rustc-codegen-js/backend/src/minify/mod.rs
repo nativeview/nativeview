@@ -80,12 +80,14 @@ use crate::jsast::{self, ArrowBody, Expr, Stmt};
 
 mod items;
 mod locals;
+mod props;
 mod rt_aliases;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use items::*;
 pub(crate) use locals::*;
+pub(crate) use props::*;
 pub(crate) use rt_aliases::*;
 
 /// Globals the emitted JavaScript reads. A generated name is never one of these.

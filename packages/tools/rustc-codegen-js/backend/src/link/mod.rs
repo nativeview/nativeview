@@ -52,6 +52,7 @@ use crate::opts::Modules;
 mod chunks;
 mod graph;
 mod icf;
+mod inline;
 mod print;
 
 use chunks::*;

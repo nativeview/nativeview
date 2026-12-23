@@ -149,9 +149,18 @@ pub fn pack_js_fallback_from_compiled(
     )?;
 
     let app_stem = format!("{lib_stem}.fallback");
+    let minified_app: Option<String> = if release {
+        let src = std::str::from_utf8(compiled_app_js).map_err(|e| {
+            PackError::Message(format!("compiled app JS is not valid UTF-8: {e}"))
+        })?;
+        Some(minify_app_script(src).map_err(PackError::Message)?)
+    } else {
+        None
+    };
+    let app_bytes = minified_app.as_deref().map_or(compiled_app_js, str::as_bytes);
     let app = write_hashed_js_asset(
         &app_stem,
-        compiled_app_js,
+        app_bytes,
         out_dir,
         assets_subdir,
         precompress,
@@ -306,6 +315,47 @@ pub fn assemble_shim_js(runtime_dir: &Path, minify: bool) -> Result<String, Pack
     }
 }
 
+/// Parses and compresses a compiled classic app script via `oxc_minifier` (skipping whole-file
+/// mangling since `rustc-codegen-js` already shortened locals, items, and struct properties,
+/// keeping memory and runtime low on large bundles).
+///
+/// For `wasm-bindgen` classic scripts (`globalThis.__wbg_programs`), wraps the program in an IIFE
+/// so top-level `const`/function bindings are lexical rather than global — preventing `oxc` from
+/// duplicating single-use hoisted `const` blobs while keeping the top-level declaration alive.
+pub fn minify_app_script(source: &str) -> Result<String, String> {
+    let wrapped: String;
+    let input = if source.contains("globalThis.__wbg_programs") {
+        wrapped = format!("(()=>{{{source}\n}})();");
+        wrapped.as_str()
+    } else {
+        source
+    };
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, input, SourceType::script()).parse();
+    if !parsed.diagnostics.is_empty() {
+        let details = parsed
+            .diagnostics
+            .iter()
+            .take(5)
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(format!("oxc failed to parse compiled app JS: {details}"));
+    }
+    let mut program = parsed.program;
+    let min_opts = MinifierOptions {
+        mangle: None,
+        compress: Some(CompressOptions::smallest()),
+        ..MinifierOptions::default()
+    };
+    let min_ret = Minifier::new(min_opts).minify(&allocator, &mut program);
+    Ok(Codegen::new()
+        .with_options(CodegenOptions::minify())
+        .with_scoping(min_ret.scoping)
+        .build(&program)
+        .code)
+}
+
 /// Parses and minifies a classic (non-module) JavaScript script via `oxc_minifier`.
 pub fn minify_classic_script(source: &str) -> Result<String, String> {
     let allocator = Allocator::default();
@@ -441,5 +491,17 @@ mod tests {
         assert!(dir.path().join(&fb.shim.path).is_file());
         assert!(dir.path().join(format!("{}.br", fb.shim.path)).is_file());
         assert!(dir.path().join(format!("{}.gz", fb.app.path)).is_file());
+    }
+
+    #[test]
+    fn minify_app_script_wraps_wbg_in_iife_without_duplicating_hoisted_consts() {
+        let blob = "X".repeat(2048);
+        let src = format!(
+            "const $blob=\"{blob}\";function entry(){{return $blob;}}\
+             globalThis.__wbg_programs=[{{exports:[{{fn:entry}}]}}];"
+        );
+        let out = minify_app_script(&src).expect("minify wbg app script");
+        assert_eq!(out.matches(&blob).count(), 1, "hoisted const must not be duplicated");
+        assert!(out.contains("globalThis.__wbg_programs"), "{out}");
     }
 }

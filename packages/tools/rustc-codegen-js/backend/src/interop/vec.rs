@@ -108,6 +108,19 @@ impl<'tcx> FnCx<'_, 'tcx> {
                     )
                 }
             }
+            "realloc_sized" => {
+                let mut it = lowered.into_iter();
+                let ptr = it.next().unwrap_or_else(jsast::undefined);
+                if is_zst {
+                    ptr
+                } else {
+                    let old_cap = it.next().unwrap_or_else(|| jsast::num(0));
+                    let new_cap = it.next().unwrap_or_else(|| jsast::num(0));
+                    let sz = it.next().unwrap_or_else(|| jsast::num(elem_size as f64));
+                    let al = it.next().unwrap_or_else(|| jsast::num(elem_align as f64));
+                    jsast::rt_call("vec_realloc", vec![ptr, old_cap, new_cap, sz, al])
+                }
+            }
             "dealloc" => {
                 if is_zst {
                     return Vec::new();
@@ -118,6 +131,20 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 return vec![jsast::expr_stmt(jsast::rt_call(
                     "vec_dealloc",
                     vec![ptr, cap, jsast::num(elem_size as f64), jsast::num(elem_align as f64)],
+                ))];
+            }
+            "dealloc_sized" => {
+                if is_zst {
+                    return Vec::new();
+                }
+                let mut it = lowered.into_iter();
+                let ptr = it.next().unwrap_or_else(jsast::undefined);
+                let cap = it.next().unwrap_or_else(|| jsast::num(0));
+                let sz = it.next().unwrap_or_else(|| jsast::num(elem_size as f64));
+                let al = it.next().unwrap_or_else(|| jsast::num(elem_align as f64));
+                return vec![jsast::expr_stmt(jsast::rt_call(
+                    "vec_dealloc",
+                    vec![ptr, cap, sz, al],
                 ))];
             }
             "ptr" => {

@@ -124,10 +124,10 @@ pub(super) fn lower_call(
         if crate::opts::get().strip_locations {
             arg_exprs.push(cx.lin_statics.borrow_mut().intern_empty_loc());
         } else {
-            arg_exprs.push(jsast::object_of(vec![
-                ("filename", jsast::string(file.clone())),
-                ("line", jsast::num(*line as f64)),
-                ("col", jsast::num(*col as f64)),
+            arg_exprs.push(jsast::object(vec![
+                (crate::naming::Namer::field_ident("filename"), jsast::string(file.clone())),
+                (crate::naming::Namer::field_ident("line"), jsast::num(*line as f64)),
+                (crate::naming::Namer::field_ident("col"), jsast::num(*col as f64)),
             ]));
         }
     }
@@ -489,10 +489,10 @@ fn lower_intrinsic(
             } else if crate::opts::get().strip_locations {
                 cx.lin_statics.borrow_mut().intern_empty_loc()
             } else {
-                jsast::object_of(vec![
-                    ("filename", jsast::string("<inlined>")),
-                    ("line", jsast::num(0)),
-                    ("col", jsast::num(0)),
+                jsast::object(vec![
+                    (crate::naming::Namer::field_ident("filename"), jsast::string("<inlined>")),
+                    (crate::naming::Namer::field_ident("line"), jsast::num(0)),
+                    (crate::naming::Namer::field_ident("col"), jsast::num(0)),
                 ])
             };
             Some(write_place(cx, dest, loc_expr))

@@ -204,7 +204,7 @@ pub(in crate::lower) fn resolve_place(
                         } else {
                             let off = field_offset(cx.types, ty, variant, idx);
                             let fname = field_name_opt(cx.types, ty, variant, idx)
-                                .unwrap_or_else(|| format!("_{idx}"));
+                                .unwrap_or_else(|| crate::naming::Namer::field_ident(&idx.to_string()));
                             let is_num = jsast::method_call(
                                 jsast::id("Number"),
                                 "isInteger",

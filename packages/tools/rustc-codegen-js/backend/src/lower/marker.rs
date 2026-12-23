@@ -254,6 +254,29 @@ fn lower_vec_marker(
                 )
             }
         }
+        "realloc_sized" => {
+            let mut it = args.into_iter();
+            let ptr = it.next().unwrap_or_else(jsast::undefined);
+            let old_cap = it.next().unwrap_or_else(|| jsast::num(0));
+            let new_cap = it.next().unwrap_or_else(|| jsast::num(0));
+            let sz = it.next().unwrap_or_else(|| jsast::num(elem_size as f64));
+            let al = it.next().unwrap_or_else(|| jsast::num(elem_align as f64));
+            if is_zst {
+                ptr
+            } else if is_byte {
+                jsast::rt_call(
+                    "lin_realloc",
+                    vec![
+                        jsast::rt_call("to_linear", vec![ptr, jsast::num(elem_align as f64)]),
+                        byte_len(old_cap),
+                        jsast::num(elem_align as f64),
+                        byte_len(new_cap),
+                    ],
+                )
+            } else {
+                jsast::rt_call("vec_realloc", vec![ptr, old_cap, new_cap, sz, al])
+            }
+        }
         "dealloc" => {
             if is_zst {
                 return Vec::new();
@@ -265,6 +288,17 @@ fn lower_vec_marker(
                 "vec_dealloc",
                 vec![ptr, cap, jsast::num(elem_size as f64), jsast::num(elem_align as f64)],
             ))];
+        }
+        "dealloc_sized" => {
+            if is_zst {
+                return Vec::new();
+            }
+            let mut it = args.into_iter();
+            let ptr = it.next().unwrap_or_else(jsast::undefined);
+            let cap = it.next().unwrap_or_else(|| jsast::num(0));
+            let sz = it.next().unwrap_or_else(|| jsast::num(elem_size as f64));
+            let al = it.next().unwrap_or_else(|| jsast::num(elem_align as f64));
+            return vec![jsast::expr_stmt(jsast::rt_call("vec_dealloc", vec![ptr, cap, sz, al]))];
         }
         "ptr" => {
             let ptr = args.into_iter().next().unwrap_or_else(jsast::undefined);

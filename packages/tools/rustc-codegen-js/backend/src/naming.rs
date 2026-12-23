@@ -64,6 +64,11 @@ pub(crate) const STRING_PREFIX: &str = "s";
 /// The `prefix` [`Namer::synthetic_name`] is called with for a hoisted immutable aggregate/blob.
 pub(crate) const CONST_PREFIX: &str = "c";
 
+/// Marker prefix emitted on Rust struct/enum field names under `js-minify=on` so the link-time
+/// property mangler (`minify/props.rs`) can shorten them to 1-2 char identifiers without colliding
+/// with runtime, DOM, or JS built-in properties.
+pub(crate) const FIELD_MANGLE_PREFIX: &str = "$f$";
+
 /// Whether `name` is one of the hoisted constants [`crate::cgu::CguCx::hoist`] invents.
 ///
 /// Such a name is `loc$h<16 hex digits>`, `s$h<16 hex digits>` or `c$h<16 hex digits>` exactly,
@@ -308,16 +313,32 @@ impl<'tcx> Namer<'tcx> {
     /// would otherwise overwrite the tag with its own value, which is a silent wrong answer rather
     /// than a rejection. Structs are escaped the same way so that one field name has one spelling
     /// wherever it appears.
-    pub(crate) fn field_name(variant: &ty::VariantDef, field: FieldIdx) -> String {
-        let name = variant.fields[field].name;
-        let name = name.as_str();
-        if name.starts_with(|c: char| c.is_ascii_digit()) {
+    /// Formats a sanitized Rust field name (escaping numeric names and `TAG`), adding
+    /// [`FIELD_MANGLE_PREFIX`] under `js-minify` so the link-time property mangler can shorten it.
+    ///
+    /// Leaves runtime-inspected ABI fields unprefixed: `wasm-bindgen`'s `WasmRet` (`prim1`..`prim4`),
+    /// `RcInner`/`ArcInner` (`strong`, `weak`, `value`, `data`), and `TypeId` (`data`).
+    pub(crate) fn field_ident(name: &str) -> String {
+        let base = if name.starts_with(|c: char| c.is_ascii_digit()) {
             format!("_{name}")
         } else if name == crate::value::TAG {
             format!("{name}_")
         } else {
             jsast::sanitize_ident(name)
+        };
+        let keep_unmangled = matches!(
+            name,
+            "prim1" | "prim2" | "prim3" | "prim4" | "strong" | "weak" | "value" | "data"
+        );
+        if crate::opts::get().minify && !keep_unmangled {
+            format!("{FIELD_MANGLE_PREFIX}{base}")
+        } else {
+            base
         }
+    }
+
+    pub(crate) fn field_name(variant: &ty::VariantDef, field: FieldIdx) -> String {
+        Self::field_ident(variant.fields[field].name.as_str())
     }
 
     /// How an item joins the program: exported under its exact name, or internal.

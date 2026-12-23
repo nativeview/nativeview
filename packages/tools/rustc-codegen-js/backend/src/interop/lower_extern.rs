@@ -214,7 +214,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
             tcx,
             ty,
             variant("Some")?,
-            vec![("_0".to_owned(), held.clone())],
+            vec![(crate::naming::Namer::field_ident("0"), held.clone())],
         )
         .ok_or_else(|| format!("`{ty}` has no enum representation"))?;
         let none = crate::value::enum_value(tcx, ty, variant("None")?, Vec::new())

@@ -4,6 +4,25 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `rustc_codegen_js` Size Refactor (Track 1: Slices 1A & 1B)
+
+- **Slice 1A (`fd5db24f25`) — Compact traps, integer enum tags, stripped panic locations, hoisted constants, generic clone helpers & ZST field erasure (`packages/tools/rustc-codegen-js/`, `packages/tools/web-pack/src/js_codegen/`)**:
+  - Replaced repeated `throw new Error("rustc_codegen_js: ...")` sites with `__rt.u()` (aliased to 2-char `$x()`), omitted dead throws after diverging calls under `js-minify=on`, and moved `stub_missing` ahead of ICF so all missing stubs collapse to one function.
+  - Emitted compact integer enum tags (`0, 1, 2, ...`) under short key `"$"` in `js-minify=on` across Object-model, Hybrid, and runtime linear enum views.
+  - Added `-Cllvm-args=js-strip-locations=on` (enabled by default for release builds in `nativeview-web-pack`) to share one empty `Location` constant across panic sites and unlock ICF folding.
+  - Auto-enabled `hoist_consts` under `js-minify=on` (hoisting immutable `is_freeze` slices/structs `>= 96` bytes and long strings keyed by `xxh64`), replaced per-type `clone$*` helpers with `__rt.shallow_copy` / `__rt.clone_val`, and erased ZST struct fields from object literals.
+- **Slice 1B — Whole-program struct property mangling, ICF-shared `RawVec` helpers, link-time tiny-function inlining & IIFE `oxc` app compression (`packages/tools/rustc-codegen-js/`, `packages/tools/web-pack/src/js_codegen/mod.rs`)**:
+  - Added link-time frequency-ordered `$f$<field>` -> 1–2 char property mangling (`backend/src/minify/props.rs`, `naming.rs`) across property reads, object keys, and exact slot-key string literals while preserving runtime/JS/WBG ABI fields (`prim1`..`prim4`, `strong`, `weak`, `value`, `data`, `buf`, `off`, `len`, `ptr`, `meta`, `w`, `sc`, `$`, `TAG`).
+  - Added static JS builtin aliasing (`BigInt.asUintN`, `BigInt.asIntN`, `Math.imul`, `Math.fround`) in `minify/rt_aliases.rs` and switched remaining `shallow_clone` sites to `__rt.shallow_copy`.
+  - Factored `patches/raw_vec/mod.rs` heavy allocation/growth/shrink/drop paths into `#[inline(never)]` `*_inner(..., elem_size, elem_align)` helpers backed by `rcgjs.vec.{realloc_sized,dealloc_sized}` so all Object-model `RawVec<T, Global>` instantiations collapse via ICF without contaminating `ByteSet`.
+  - Added link-time tiny-function and pure tail-call wrapper inlining (`backend/src/link/inline.rs`, followed by a second ICF pass) with JS evaluation-order and adjacency parenthesization guards, and fixed `runtime/pointer.js::tail_rec` to keep uninitialized/primitive `{ buf, off }` slots intact for `__rt.unref`.
+  - Wired `oxc_minifier` (`minify_app_script`, wrapping `globalThis.__wbg_programs` scripts in an IIFE so top-level hoisted `const` blobs are lexical and never duplicated) into `pack_js_fallback_from_compiled` for release builds.
+- **Measured results (verified live in headless Chrome `--js-flags=--jitless`, `WebAssembly` undefined, 0 console/page errors)**:
+  - `nativeview-embed-card` (`--features web`): `5.08 MiB` -> `3.78 MiB` (1A) -> **`2.89 MiB` raw (`-43.1%`)**, `875.6 KiB` -> `784.5 KiB` -> **`693.8 KiB` gzip (`-20.8%`)**, `602.0 KiB` -> `560.1 KiB` -> **`509.1 KiB` brotli (`-15.4%`)**, `11,278` -> `10,716` -> **`9,426` fns (`-16.4%`)** (`238.3 ms` cold page mount, `+1 Increment` click -> `Count: 1`).
+  - `nativeview-docs-site` (`--web-engine js`): `36.64 MiB` -> `27.04 MiB` (1A) -> **`17.45 MiB` raw (`-52.4%`)**, `5.15 MiB` -> `4.55 MiB` -> **`4.12 MiB` gzip (`-20.0%`)**, `3.56 MiB` -> `3.29 MiB` -> **`3.15 MiB` brotli (`-11.5%`)**, `73,127` -> `70,219` -> **`56,497` fns (`-22.7%`)**, **`3.33 s`** `--jitless` hydrate (`296` adopted, `0` mismatches, SPA navigation to `/docs/modules`).
+
+---
+
 ## Docs Site Visual Guidelines Redesign & `[INV:docs-site-visual-guidelines]`
 
 - **Examples gallery & landing pages cleanup (`examples/nativeview-docs-site/src/landing/`, `src/site.rs`, `src/playgrounds/mod.rs`, `packages/framework/docs/src/lib.rs`)**:

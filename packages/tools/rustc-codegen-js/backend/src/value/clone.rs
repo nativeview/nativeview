@@ -327,9 +327,13 @@ fn clone_inline<'tcx>(cgu: &CguCx<'tcx>, ty: Ty<'tcx>, value: Expr) -> Expr {
     }
 }
 
-/// `Object.assign({}, value)`, a one level copy for a shape this module cannot take apart.
+/// One-level shallow copy for a shape this module cannot take apart.
 pub(super) fn shallow_clone(value: Expr) -> Expr {
-    jsast::call(jsast::member(jsast::id("Object"), "assign"), vec![jsast::object(vec![]), value])
+    if crate::opts::get().minify {
+        jsast::rt_call("shallow_copy", vec![value])
+    } else {
+        jsast::call(jsast::member(jsast::id("Object"), "assign"), vec![jsast::object(vec![]), value])
+    }
 }
 
 /// A copy of an enum value: `TAG === "A" ? { TAG: "A", _0: ... } : ...`.

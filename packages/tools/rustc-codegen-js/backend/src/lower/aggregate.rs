@@ -242,8 +242,11 @@ pub(super) fn lower_aggregate(
             let name = match cx.types.get(ty).map(|i| &i.kind) {
                 Some(TypeKind::Union { fields, .. }) => fields
                     .get(*active_field as usize)
-                    .map_or_else(|| format!("_{active_field}"), |f| f.name.clone()),
-                _ => format!("_{active_field}"),
+                    .map_or_else(
+                        || crate::naming::Namer::field_ident(&active_field.to_string()),
+                        |f| f.name.clone(),
+                    ),
+                _ => crate::naming::Namer::field_ident(&active_field.to_string()),
             };
             let v = vals.into_iter().next().unwrap_or_else(jsast::undefined);
             jsast::object(vec![(name, v)])

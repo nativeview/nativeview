@@ -115,10 +115,21 @@ const IMMUTABLE_RT_HELPERS: &[&str] = &[
     "chunk_slice",
 ];
 
+/// Static JS builtin methods that never depend on `this` and are frequently emitted in arithmetic
+/// and BigInt masking (`BigInt.asUintN(64, x)`, `Math.imul(a, b)`, `Math.fround(x)`).
+const IMMUTABLE_BUILTIN_METHODS: &[(&str, &str)] = &[
+    ("BigInt", "asUintN"),
+    ("BigInt", "asIntN"),
+    ("Math", "imul"),
+    ("Math", "fround"),
+];
+
 #[derive(Clone, Copy)]
 struct RtSite<'a> {
     rt_start: usize,
     prop_end: usize,
+    /// `"__rt"` for runtime shim accesses, or `"BigInt"` / `"Math"` for static builtin methods.
+    root: &'a str,
     prop: &'a str,
 }
 
@@ -134,48 +145,63 @@ pub(crate) fn shorten_rt_helpers(body: &str, excluded: &mut BTreeSet<String>) ->
         return body.to_owned();
     }
 
-    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut counts: BTreeMap<(&str, &str), usize> = BTreeMap::new();
     for site in &sites {
-        *counts.entry(site.prop).or_default() += 1;
+        *counts.entry((site.root, site.prop)).or_default() += 1;
     }
 
-    // Decide which immutable helpers and live views (`DV`, `U8`) occur frequently enough to pay
-    // for their prelude binding.
-    let dv_count = counts.get("DV").copied().unwrap_or(0);
-    let u8_count = counts.get("U8").copied().unwrap_or(0);
+    // Decide which immutable helpers, static builtins, and live views (`DV`, `U8`) occur
+    // frequently enough to pay for their prelude binding.
+    let dv_count = counts.get(&("__rt", "DV")).copied().unwrap_or(0);
+    let u8_count = counts.get(&("__rt", "U8")).copied().unwrap_or(0);
     let use_dv = dv_count >= 2;
     let use_u8 = u8_count >= 2;
 
-    let mut hot: Vec<(&str, usize)> = Vec::new();
+    let mut hot: Vec<((&str, &str), usize)> = Vec::new();
     if use_dv {
-        hot.push(("DV", dv_count));
+        hot.push((("__rt", "DV"), dv_count));
     }
     if use_u8 {
-        hot.push(("U8", u8_count));
+        hot.push((("__rt", "U8"), u8_count));
     }
     for &helper in IMMUTABLE_RT_HELPERS {
-        if let Some(&c) = counts.get(helper)
+        if let Some(&c) = counts.get(&("__rt", helper))
             && c >= 2
         {
-            hot.push((helper, c));
+            hot.push((("__rt", helper), c));
+        }
+    }
+    for &(root, method) in IMMUTABLE_BUILTIN_METHODS {
+        if let Some(&c) = counts.get(&(root, method))
+            && c >= 3
+        {
+            hot.push(((root, method), c));
         }
     }
 
-    let aliased_set: BTreeSet<&str> = hot.iter().map(|(name, _)| *name).collect();
-    let remaining_rt_count = sites.iter().filter(|s| !aliased_set.contains(s.prop)).count();
-    let use_rt_alias = !hot.is_empty() || remaining_rt_count >= 3;
-    if !use_rt_alias {
+    let aliased_set: BTreeSet<(&str, &str)> = hot.iter().map(|(k, _)| *k).collect();
+    let remaining_rt_count = sites
+        .iter()
+        .filter(|s| s.root == "__rt" && !aliased_set.contains(&(s.root, s.prop)))
+        .count();
+    let has_rt_hot = hot.iter().any(|((root, _), _)| *root == "__rt");
+    let use_rt_alias = has_rt_hot || remaining_rt_count >= 3;
+    if !use_rt_alias && hot.is_empty() {
         return body.to_owned();
     }
 
     // Assign shortest `$` names in descending frequency order so the hottest helpers (and `__rt`
     // itself when it has many remaining refs) claim the shortest spellings.
-    let mut ranked: Vec<(&str, usize)> = hot;
-    ranked.push(("__rt", remaining_rt_count + ranked.len()));
-    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    let mut ranked: Vec<((&str, &str), usize)> = hot;
+    if use_rt_alias {
+        let rt_refs = remaining_rt_count
+            + ranked.iter().filter(|((root, _), _)| *root == "__rt").count();
+        ranked.push((("__rt", ""), rt_refs));
+    }
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
     let mut names = Names::items(excluded);
-    let mut alias_of: BTreeMap<&str, String> = BTreeMap::new();
+    let mut alias_of: BTreeMap<(&str, &str), String> = BTreeMap::new();
     for (key, _) in ranked {
         alias_of.insert(key, names.take());
     }
@@ -183,12 +209,12 @@ pub(crate) fn shorten_rt_helpers(body: &str, excluded: &mut BTreeSet<String>) ->
         excluded.insert(alias.clone());
     }
 
-    let rt_alias = alias_of["__rt"].as_str();
-    let dv_alias = use_dv.then(|| alias_of["DV"].as_str());
-    let u8_alias = use_u8.then(|| alias_of["U8"].as_str());
+    let rt_alias = alias_of.get(&("__rt", "")).map(String::as_str);
+    let dv_alias = use_dv.then(|| alias_of[&("__rt", "DV")].as_str());
+    let u8_alias = use_u8.then(|| alias_of[&("__rt", "U8")].as_str());
 
     // Build compact prelude:
-    //   let $d,$u;const $r=__rt,$a=$r.sp_alloc,...;$r._on_views((_0,_1)=>{$d=_0;$u=_1});\n
+    //   let $d,$u;const $r=__rt,$a=$r.sp_alloc,$b=BigInt.asUintN,...;$r._on_views(...);\n
     let mut prelude = String::new();
     match (dv_alias, u8_alias) {
         (Some(d), Some(u)) => prelude.push_str(&format!("let {d},{u};")),
@@ -197,26 +223,40 @@ pub(crate) fn shorten_rt_helpers(body: &str, excluded: &mut BTreeSet<String>) ->
         (None, None) => {}
     }
 
-    prelude.push_str(&format!("const {rt_alias}=__rt"));
-    for (&prop, alias) in &alias_of {
-        if prop == "__rt" || prop == "DV" || prop == "U8" {
+    let mut const_decls: Vec<String> = Vec::new();
+    if let Some(ra) = rt_alias {
+        const_decls.push(format!("{ra}=__rt"));
+    }
+    for (&(root, prop), alias) in &alias_of {
+        if prop.is_empty() || (root == "__rt" && (prop == "DV" || prop == "U8")) {
             continue;
         }
-        prelude.push_str(&format!(",{alias}={rt_alias}.{prop}"));
+        if root == "__rt" {
+            let ra = rt_alias.unwrap_or("__rt");
+            const_decls.push(format!("{alias}={ra}.{prop}"));
+        } else {
+            const_decls.push(format!("{alias}={root}.{prop}"));
+        }
     }
-    prelude.push(';');
+    if !const_decls.is_empty() {
+        prelude.push_str("const ");
+        prelude.push_str(&const_decls.join(","));
+        prelude.push(';');
+    }
 
-    match (dv_alias, u8_alias) {
-        (Some(d), Some(u)) => {
-            prelude.push_str(&format!("{rt_alias}._on_views((_0,_1)=>{{{d}=_0;{u}=_1}});"));
+    if let Some(ra) = rt_alias {
+        match (dv_alias, u8_alias) {
+            (Some(d), Some(u)) => {
+                prelude.push_str(&format!("{ra}._on_views((_0,_1)=>{{{d}=_0;{u}=_1}});"));
+            }
+            (Some(d), None) => {
+                prelude.push_str(&format!("{ra}._on_views(_0=>{{{d}=_0}});"));
+            }
+            (None, Some(u)) => {
+                prelude.push_str(&format!("{ra}._on_views((_0,_1)=>{{{u}=_1}});"));
+            }
+            (None, None) => {}
         }
-        (Some(d), None) => {
-            prelude.push_str(&format!("{rt_alias}._on_views(_0=>{{{d}=_0}});"));
-        }
-        (None, Some(u)) => {
-            prelude.push_str(&format!("{rt_alias}._on_views((_0,_1)=>{{{u}=_1}});"));
-        }
-        (None, None) => {}
     }
     prelude.push('\n');
 
@@ -235,12 +275,15 @@ pub(crate) fn shorten_rt_helpers(body: &str, excluded: &mut BTreeSet<String>) ->
         if site.rt_start < cursor {
             continue;
         }
-        out.push_str(&body[cursor..site.rt_start]);
-        if let Some(alias) = alias_of.get(site.prop) {
+        if let Some(alias) = alias_of.get(&(site.root, site.prop)) {
+            out.push_str(&body[cursor..site.rt_start]);
             out.push_str(alias);
             cursor = site.prop_end;
-        } else {
-            out.push_str(rt_alias);
+        } else if site.root == "__rt"
+            && let Some(ra) = rt_alias
+        {
+            out.push_str(&body[cursor..site.rt_start]);
+            out.push_str(ra);
             cursor = site.rt_start + 4; // "__rt"
         }
     }
@@ -261,7 +304,7 @@ fn collect_rt_sites(body: &str) -> Vec<RtSite<'_>> {
     let is_part = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$';
     let mut sites = Vec::new();
     for_each_ident_kind(body, |at, ident, kind| {
-        if kind != IdentKind::Code || ident != "__rt" {
+        if kind != IdentKind::Code || !matches!(ident, "__rt" | "BigInt" | "Math") {
             return;
         }
         let dot = at + ident.len();
@@ -276,15 +319,16 @@ fn collect_rt_sites(body: &str) -> Vec<RtSite<'_>> {
         while prop_end < bytes.len() && is_part(bytes[prop_end]) {
             prop_end += 1;
         }
-        // Skip direct assignment targets like `__rt.sp = ...`? Wait: for `$r.sp = ...` rewriting
-        // `__rt` -> `$r` is still 100% valid! Only guard aliased helpers/views against assignment.
         let prop = &body[prop_start..prop_end];
-        if (prop == "DV" || prop == "U8" || IMMUTABLE_RT_HELPERS.contains(&prop))
+        if ident != "__rt" && !IMMUTABLE_BUILTIN_METHODS.contains(&(ident, prop)) {
+            return;
+        }
+        if (ident != "__rt" || prop == "DV" || prop == "U8" || IMMUTABLE_RT_HELPERS.contains(&prop))
             && is_direct_assign(bytes, prop_end)
         {
             return;
         }
-        sites.push(RtSite { rt_start: at, prop_end, prop });
+        sites.push(RtSite { rt_start: at, prop_end, root: ident, prop });
     });
     sites
 }
@@ -338,5 +382,19 @@ mod tests {
         assert!(!out.contains("__rt.U8"), "{out}");
         assert!(!out.contains("__rt.lin_copy("), "{out}");
         assert!(!out.contains("return __rt.sp}"), "remaining __rt.sp should use short alias:\n{out}");
+    }
+
+    #[test]
+    fn aliases_hot_bigint_and_math_static_methods() {
+        let input = concat!(
+            "function f(a,b){return BigInt.asUintN(64,BigInt.asUintN(64,a)+BigInt.asUintN(64,b))",
+            "+BigInt(Math.imul(1,Math.imul(2,Math.imul(3,4))))}\n",
+        );
+        let mut excluded = BTreeSet::new();
+        let out = shorten_rt_helpers(input, &mut excluded);
+        assert!(out.contains("=BigInt.asUintN"), "{out}");
+        assert!(out.contains("=Math.imul"), "{out}");
+        assert_eq!(out.matches("BigInt.asUintN").count(), 1, "{out}");
+        assert_eq!(out.matches("Math.imul").count(), 1, "{out}");
     }
 }

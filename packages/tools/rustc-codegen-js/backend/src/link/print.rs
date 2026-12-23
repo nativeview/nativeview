@@ -58,20 +58,28 @@ pub(super) fn print_units(sess: &Session, units: &[Unit<'_>]) -> Vec<String> {
 
     // The whole-program half of minification: an item name can only be shortened once every
     // reference to it is in one place, which is here and nowhere earlier. See `minify/`.
-    let renames = match opts.minify && opts.minify_items {
-        false => BTreeMap::new(),
-        true => {
+    let (renames, prop_renames) = if opts.minify {
+        let corpus: String = bodies.iter().map(|(text, _)| text.as_str()).collect();
+        let renames = if opts.minify_items {
             let items: Vec<&LinkItem> =
                 units.iter().flat_map(|unit| unit.items.iter().copied()).collect();
             warn_short_fixed_names(sess, &items);
-            let corpus: String = bodies.iter().map(|(text, _)| text.as_str()).collect();
             crate::minify::item_renames(&corpus, &items)
-        }
+        } else {
+            BTreeMap::new()
+        };
+        let prop_renames = crate::minify::prop_renames(&corpus);
+        (renames, prop_renames)
+    } else {
+        (BTreeMap::new(), BTreeMap::new())
     };
 
     let mut printed = Vec::with_capacity(units.len());
     for (unit, (body, starts)) in units.iter().zip(&bodies) {
         let mut text = crate::minify::apply_renames(body, &renames);
+        if !prop_renames.is_empty() {
+            text = crate::minify::apply_prop_renames(&text, &prop_renames);
+        }
         // After the rename, so that the clause is written once, out of the names that survived it,
         // and never scanned as if it were an item's code.
         text.push_str(&export_clause(unit, &renames));
