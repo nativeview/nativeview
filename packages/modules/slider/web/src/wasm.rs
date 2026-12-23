@@ -25,16 +25,13 @@ struct ActiveFluidDrag {
 
 fn apply_fluid_live_style(el: &web_sys::Element, state: FluidSliderState, stretch: f32, thick: f32, rect_len: f32) {
     if let Some(html) = el.dyn_ref::<web_sys::HtmlElement>() {
-        let _ = html.style().set_property("--nv-sf-thick", &format!("{thick:.2}px"));
-    }
-    if let Ok(Some(track)) = el.query_selector(".nv-slf-track")
-        && let Some(track_html) = track.dyn_ref::<web_sys::HtmlElement>()
-    {
+        let style = html.style();
+        let _ = style.set_property("--nv-sf-thick", &format!("{thick:.2}px"));
         let tf = fluid_track_transform_css(state, stretch, rect_len);
         if tf.is_empty() {
-            let _ = track_html.style().remove_property("transform");
+            let _ = style.remove_property("--nv-sf-tf");
         } else {
-            let _ = track_html.style().set_property("transform", &tf);
+            let _ = style.set_property("--nv-sf-tf", &tf);
         }
     }
 }
@@ -43,12 +40,9 @@ fn clear_fluid_live_style(el: &web_sys::Element) {
     let _ = el.remove_attribute("data-nv-slider-active");
     let _ = el.remove_attribute("data-nv-slider-dragging");
     if let Some(html) = el.dyn_ref::<web_sys::HtmlElement>() {
-        let _ = html.style().remove_property("--nv-sf-thick");
-    }
-    if let Ok(Some(track)) = el.query_selector(".nv-slf-track")
-        && let Some(track_html) = track.dyn_ref::<web_sys::HtmlElement>()
-    {
-        let _ = track_html.style().remove_property("transform");
+        let style = html.style();
+        let _ = style.remove_property("--nv-sf-thick");
+        let _ = style.remove_property("--nv-sf-tf");
     }
 }
 

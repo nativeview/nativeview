@@ -284,6 +284,7 @@ pub use components::{
     PressAction, PressActivationKeys, PrintPreview, RangeSlider, RotaryDial, RotaryDialVariant, Row,
     SafeArea, SafeAreaEdges,
     SafeAreaInsets, ScaledRow, Separator, SinglePaneMode, Slider, SliderKeyStep, SliderRange,
+    SliderStyle,
     Spacer, SpanIndicator, SplitBound, SplitPane, SplitPaneState, Stack, StylusEventDecision,
     StylusPredictorConfig, StylusSample, StylusStrokePredictor, StylusTracker, Table, TableAlign,
     TableBody, TableCell, TableFoot, TableHead, TableHeaderCell, TableHeaderScope, TableRow,

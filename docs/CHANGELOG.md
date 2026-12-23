@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Fluid Slider (`SliderStyle::Fluid`), Neutral Anchor, Ticks & Stretch Events
+
+- **Core `nv.slider` schema, policy & math (`packages/modules/slider/`)**: Added `SliderStyle::{Default, Fluid}`, `neutral_value: Option<f32>`, `tick_count: u16`, `snap_to_ticks: bool`, `SliderEvent::Stretch`, single-source `SLIDER_POLICY` fluid constants, and pure-Rust `rubber_band_stretch`, `fluid_track_thickness`, `fluid_icon_nudge`, `slider_neutral_fraction`, `slider_fill_span`, `slider_tick_fraction`, and `quantize_slider_ticks`.
+- **All-platform leaves & `nativeview-ui`**: Implemented fluid capsule rendering, press expansion, rubber-band edge stretch, neutral bidirectional fill, tick marks/snapping, and `SliderEvent::Stretch` across Web, Skia, Apple (AppKit/UIKit), SwiftUI, Android Views, Jetpack Compose, Flutter, GTK4, Qt, and Windows, plus `leading`/`trailing` flanking icon nudge on `nativeview_ui::Slider` and `on_stretch` on `NativeSlider`/`Slider`.
+- **Kitchen Sink showcase & docs (`examples/kitchen-sink/`, `packages/modules/slider/docs/index.mdx`)**: Added section `4b. Fluid Slider (Volume + Neutral Balance + Ticks)` pairing `NativeSlider` and `Slider` (with flanking speaker icon nudge and live stretch px readout) and updated module documentation with verified doctests.
+
+---
+
 ## Site-wide 267-page language-switcher coverage & `[INV:langtabs-complete]` guard (`9d82d04dc3`, `52fa787881`)
 
 - **Top-level `docs/content/` guides, quickstart, host, and reference pages**: Added verified 6-language `<LangTabs>` examples (`rust`, `swift`, `kotlin`, `dart`, `cpp`, `typescript`) and `<LangOnly>` scoping across `docs/content/getting-started/quickstart.mdx`, core `docs/content/guides/*.mdx`, `docs/content/hosts/*.mdx`, and `docs/content/reference/{cli,codegen}.mdx`, completing language-switcher responsiveness across all 267 site pages.

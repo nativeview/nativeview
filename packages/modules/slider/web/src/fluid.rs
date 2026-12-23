@@ -43,7 +43,7 @@ pub const SLIDER_FLUID_PARTS_RULE_KEY: &str = "nv-slider-fluid-parts";
 /// `@layer nv-base` CSS rules styling the fluid capsule track, active fill, tick dots, neutral
 /// marker, press-expansion spring transition, and focus ring (strictly below `@layer nv-s`).
 pub const SLIDER_FLUID_PARTS_CSS: &str = "@layer nv-base{\
-.nv-slider-fluid>.nv-slf-track{position:relative;overflow:hidden;border-radius:9999px;background:color-mix(in srgb,CanvasText 14%,transparent);transition:height 220ms cubic-bezier(0.22,1.2,0.36,1),width 220ms cubic-bezier(0.22,1.2,0.36,1),transform 220ms cubic-bezier(0.22,1.2,0.36,1);will-change:transform;}\
+.nv-slider-fluid>.nv-slf-track{position:relative;overflow:hidden;border-radius:9999px;background:color-mix(in srgb,CanvasText 14%,transparent);pointer-events:none;transform:var(--nv-sf-tf,none);transition:height 220ms cubic-bezier(0.22,1.2,0.36,1),width 220ms cubic-bezier(0.22,1.2,0.36,1),transform 220ms cubic-bezier(0.22,1.2,0.36,1);will-change:transform;}\
 .nv-slider-fluid-h>.nv-slf-track{width:100%;height:var(--nv-sf-thick,7px);}\
 .nv-slider-fluid-h[data-nv-slider-active=\"true\"]>.nv-slf-track,.nv-slider-fluid-h:active:not([data-nv-slider-disabled=\"true\"])>.nv-slf-track{height:var(--nv-sf-thick,14px);}\
 .nv-slider-fluid-v>.nv-slf-track{height:100%;width:var(--nv-sf-thick,7px);}\

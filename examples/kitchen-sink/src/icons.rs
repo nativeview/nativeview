@@ -21,6 +21,8 @@ pub const MOON: SvgPicture = svg_picture!("assets/icons/moon.svg");
 pub const CHEVRON_RIGHT: SvgPicture = svg_picture!("assets/icons/chevron-right.svg");
 pub const CHECK: SvgPicture = svg_picture!("assets/icons/check.svg");
 pub const SETTINGS: SvgPicture = svg_picture!("assets/icons/settings.svg");
+pub const VOLUME_LOW: SvgPicture = svg_picture!("assets/icons/volume-1.svg");
+pub const VOLUME_HIGH: SvgPicture = svg_picture!("assets/icons/volume-2.svg");
 
 /// Returns the Lucide icon picture for a gallery navigation section.
 pub const fn section_icon(section: GallerySection) -> SvgPicture {
