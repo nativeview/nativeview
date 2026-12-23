@@ -1,6 +1,6 @@
 // Pure-C++20 accessory geometry solver shared across GTK4, Qt 6, and Windows `nv.context_menu`
-// leaves: anchors `MenuAccessory` items to the preview/target or menu rect, mirrors RTL edges and
-// horizontal alignments, stacks siblings on the same `(location, edge)`, and clamps to viewport.
+// leaves: anchors `MenuAccessory` items to the preview/target or menu rect, resolves `Auto` edges
+// and `StretchTarget`/`StretchScreen` alignments, mirrors RTL, stacks siblings, and clamps to viewport.
 #pragma once
 
 #include <nv/context_menu/state.hpp>
@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace nv::context_menu {
@@ -37,29 +38,47 @@ struct AccessorySize {
 
 namespace detail {
 
-[[nodiscard]] inline float align_horizontal(float start, float target_w, float item_w, AccessoryAlignment align,
-                                            bool rtl) noexcept {
-  switch (align) {
-    case AccessoryAlignment::Start:
-      return rtl ? (start + target_w - item_w) : start;
-    case AccessoryAlignment::End:
-      return rtl ? start : (start + target_w - item_w);
-    case AccessoryAlignment::Center:
-    default:
-      return start + (target_w - item_w) * 0.5f;
+[[nodiscard]] inline AccessoryEdge resolve_auto_edge(AccessoryEdge edge, const AccessoryRect& target,
+                                                     const AccessoryRect& viewport, float margin) noexcept {
+  if (edge != AccessoryEdge::Auto) return edge;
+  if (!viewport.empty()) {
+    const float space_above = target.y - (viewport.y + margin);
+    const float space_below = (viewport.bottom() - margin) - target.bottom();
+    return (space_below > space_above) ? AccessoryEdge::Bottom : AccessoryEdge::Top;
   }
+  return AccessoryEdge::Top;
 }
 
-[[nodiscard]] inline float align_vertical(float start, float target_h, float item_h,
-                                          AccessoryAlignment align) noexcept {
-  switch (align) {
+[[nodiscard]] inline std::pair<float, float> align_cross_axis(float target_start, float target_len, float item_len,
+                                                              float offset, AccessoryAlignment align, bool flip,
+                                                              bool has_viewport, float vp_start, float vp_len,
+                                                              float margin) noexcept {
+  if (align == AccessoryAlignment::StretchTarget) {
+    const float len = (target_len > 0.0f) ? target_len : item_len;
+    return {target_start + offset, len};
+  }
+  if (align == AccessoryAlignment::StretchScreen) {
+    if (has_viewport) {
+      const float avail = std::max(0.0f, vp_len - 2.0f * margin);
+      const float len = (avail > 0.0f) ? avail : item_len;
+      return {vp_start + margin + offset, len};
+    }
+    const float len = (target_len > 0.0f) ? target_len : item_len;
+    return {target_start + offset, len};
+  }
+  AccessoryAlignment eff = align;
+  if (flip) {
+    if (align == AccessoryAlignment::Start) eff = AccessoryAlignment::End;
+    else if (align == AccessoryAlignment::End) eff = AccessoryAlignment::Start;
+  }
+  switch (eff) {
     case AccessoryAlignment::Start:
-      return start;
+      return {target_start + offset, item_len};
     case AccessoryAlignment::End:
-      return start + target_h - item_h;
+      return {target_start + target_len - item_len + offset, item_len};
     case AccessoryAlignment::Center:
     default:
-      return start + (target_h - item_h) * 0.5f;
+      return {target_start + (target_len - item_len) * 0.5f + offset, item_len};
   }
 }
 
@@ -95,6 +114,7 @@ namespace detail {
   const float fallback_h = kAccessoryFallbackHeightPx * s;
   const bool has_preview = !preview_rect.empty();
   const bool has_menu = !menu_rect.empty();
+  const bool has_vp = !viewport.empty();
 
   std::array<float, 8> edge_stacks{};
   std::vector<AccessoryRect> out;
@@ -103,8 +123,8 @@ namespace detail {
   for (size_t i = 0u; i < accessories.size(); ++i) {
     const auto& acc = accessories[i];
     const AccessorySize sz = (i < sizes.size()) ? sizes[i] : AccessorySize{};
-    const float w = (std::isfinite(sz.width) && sz.width > 0.0f) ? sz.width : fallback_w;
-    const float h = (std::isfinite(sz.height) && sz.height > 0.0f) ? sz.height : fallback_h;
+    const float base_w = (std::isfinite(sz.width) && sz.width > 0.0f) ? sz.width : fallback_w;
+    const float base_h = (std::isfinite(sz.height) && sz.height > 0.0f) ? sz.height : fallback_h;
     const float ox = std::isfinite(acc.offset_x) ? acc.offset_x * s : 0.0f;
     const float oy = std::isfinite(acc.offset_y) ? acc.offset_y * s : 0.0f;
 
@@ -121,37 +141,57 @@ namespace detail {
       target = &preview_rect;
     }
 
-    const size_t edge_idx = std::min<size_t>(static_cast<size_t>(acc.edge), 3u);
+    const AccessoryEdge edge = detail::resolve_auto_edge(acc.edge, *target, viewport, margin);
+    const size_t edge_idx = std::min<size_t>(static_cast<size_t>(edge), 3u);
     const size_t slot = loc_idx * 4u + edge_idx;
     const float stack = edge_stacks[slot];
     float x = 0.0f;
     float y = 0.0f;
+    float w = base_w;
+    float h = base_h;
 
-    switch (acc.edge) {
+    switch (edge) {
       case AccessoryEdge::Top:
-        x = detail::align_horizontal(target->x, target->width, w, acc.alignment, rtl) + ox;
+      case AccessoryEdge::Auto: {
+        auto [cx, cw] = detail::align_cross_axis(target->x, target->width, base_w, ox, acc.alignment, rtl, has_vp,
+                                                 viewport.x, viewport.width, margin);
+        x = cx;
+        w = cw;
         y = target->y - h + oy - stack;
         edge_stacks[slot] = stack + h + gap;
         break;
-      case AccessoryEdge::Bottom:
-        x = detail::align_horizontal(target->x, target->width, w, acc.alignment, rtl) + ox;
+      }
+      case AccessoryEdge::Bottom: {
+        auto [cx, cw] = detail::align_cross_axis(target->x, target->width, base_w, ox, acc.alignment, rtl, has_vp,
+                                                 viewport.x, viewport.width, margin);
+        x = cx;
+        w = cw;
         y = target->bottom() + oy + stack;
         edge_stacks[slot] = stack + h + gap;
         break;
-      case AccessoryEdge::Leading:
+      }
+      case AccessoryEdge::Leading: {
+        auto [cy, ch] = detail::align_cross_axis(target->y, target->height, base_h, oy, acc.alignment, false, has_vp,
+                                                 viewport.y, viewport.height, margin);
         x = rtl ? (target->right() - ox + stack) : (target->x - w + ox - stack);
-        y = detail::align_vertical(target->y, target->height, h, acc.alignment) + oy;
+        y = cy;
+        h = ch;
         edge_stacks[slot] = stack + w + gap;
         break;
+      }
       case AccessoryEdge::Trailing:
-      default:
+      default: {
+        auto [cy, ch] = detail::align_cross_axis(target->y, target->height, base_h, oy, acc.alignment, false, has_vp,
+                                                 viewport.y, viewport.height, margin);
         x = rtl ? (target->x - w - ox - stack) : (target->right() + ox + stack);
-        y = detail::align_vertical(target->y, target->height, h, acc.alignment) + oy;
+        y = cy;
+        h = ch;
         edge_stacks[slot] = stack + w + gap;
         break;
+      }
     }
 
-    if (!viewport.empty()) {
+    if (has_vp) {
       const float min_x = viewport.x + margin;
       const float max_x = std::max(min_x, viewport.right() - margin - w);
       const float min_y = viewport.y + margin;

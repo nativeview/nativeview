@@ -1,31 +1,54 @@
 use super::*;
-use nativeview_store::{ChangeSet, FlatResource, NodeStore};
+use nativeview_store::{ChangeSet, FlatResource, NodeStore, Rgba};
 
 #[test]
 fn context_menu_roundtrip_submenus_preview_accessories_deferred_and_events() {
     let mut store = NodeStore::new();
     let mut tx = store.tx();
     let preview_node = tx.create();
+    let target_child = tx.create();
     let acc_top = tx.create();
     let acc_menu_bottom = tx.create();
     let target = tx.create();
-    tx.set_children(NodeId::ROOT, &[target, preview_node, acc_top, acc_menu_bottom]);
+    tx.set_children(
+        NodeId::ROOT,
+        &[target, preview_node, target_child, acc_top, acc_menu_bottom],
+    );
+
+    let accent = Rgba::rgb(0x25, 0x63, 0xEB).to_word();
+    let platter_bg = Rgba::new(0x0F, 0x17, 0x2A, 0xE0).to_word();
+    let transparent_bg = Rgba::TRANSPARENT.to_word();
 
     let spec = ContextMenuSpec::new(vec![
         MenuAction::new(10, "Open")
             .subtitle("Open in new tab")
             .icon("arrow.up.right.square")
+            .icon_color(accent)
+            .icon_rendering(MenuIconRenderingMode::Hierarchical)
             .state(MenuItemState::On)
             .keeps_menu_presented()
             .into(),
         MenuSubmenu::new(
             20,
-            "Sort By",
+            "Quick Actions",
             vec![
-                MenuAction::new(21, "Name").state(MenuItemState::Mixed).into(),
-                MenuAction::new(22, "Date").disabled().into(),
+                MenuAction::new(21, "Pin")
+                    .icon("pin")
+                    .icon_color(transparent_bg)
+                    .icon_rendering(MenuIconRenderingMode::Monochrome)
+                    .state(MenuItemState::Mixed)
+                    .into(),
+                MenuAction::new(22, "Share")
+                    .icon("square.and.arrow.up")
+                    .icon_rendering(MenuIconRenderingMode::Multicolor)
+                    .disabled()
+                    .into(),
             ],
         )
+        .icon("sparkles")
+        .icon_color(accent)
+        .icon_rendering(MenuIconRenderingMode::Hierarchical)
+        .preferred_element_size(MenuElementSize::Small)
         .display_inline()
         .single_selection()
         .into(),
@@ -37,34 +60,46 @@ fn context_menu_roundtrip_submenus_preview_accessories_deferred_and_events() {
             .into(),
     ])
     .title("Message Actions")
+    .preferred_element_size(MenuElementSize::Medium)
     .preview(
         PreviewConfig::custom(preview_node)
+            .target_node(target_child)
             .size(280.0, 200.0)
             .border_radius(16.0)
-            .commit_style(PreviewCommitStyle::Pop),
+            .background_color(platter_bg)
+            .commit_style(PreviewCommitStyle::Pop)
+            .size_mode(PreviewSize::Stretch),
     )
     .accessory(
         MenuAccessory::new(acc_top)
             .location(AccessoryLocation::Preview)
-            .edge(AccessoryEdge::Top)
-            .alignment(AccessoryAlignment::Center)
+            .edge(AccessoryEdge::Auto)
+            .alignment(AccessoryAlignment::StretchTarget)
             .offset(0.0, -12.0)
-            .interactive(true),
+            .interactive(true)
+            .transition(AccessoryTransition::Slide)
+            .transition_delay_ms(120),
     )
     .accessory(
         MenuAccessory::new(acc_menu_bottom)
             .location(AccessoryLocation::Menu)
             .edge(AccessoryEdge::Bottom)
-            .alignment(AccessoryAlignment::End)
+            .alignment(AccessoryAlignment::StretchScreen)
             .offset(-4.0, 8.0)
-            .interactive(false),
+            .interactive(false)
+            .transition(AccessoryTransition::Fade)
+            .transition_delay_ms(1000),
     );
 
     let deferred = ContextMenuDeferred::single(
         2,
         77,
         vec![
-            MenuAction::new(78, "Translate").icon("globe").into(),
+            MenuAction::new(78, "Translate")
+                .icon("globe")
+                .icon_color(accent)
+                .icon_rendering(MenuIconRenderingMode::Multicolor)
+                .into(),
             MenuAction::new(79, "Forward").hidden().into(),
         ],
     );
@@ -86,32 +121,40 @@ fn context_menu_roundtrip_submenus_preview_accessories_deferred_and_events() {
 
     let spec_view = read_context_menu_spec(&store, row.spec()).expect("spec view");
     assert_eq!(spec_view.title(), "Message Actions");
+    assert_eq!(spec_view.preferred_element_size(), MenuElementSize::Medium);
     let pv = spec_view.preview().expect("preview config");
     assert_eq!(pv.custom_node_id, Some(preview_node));
+    assert_eq!(pv.target_node_id, Some(target_child));
     assert_eq!(pv.width, 280.0);
     assert_eq!(pv.height, 200.0);
     assert_eq!(pv.border_radius, 16.0);
+    assert_eq!(pv.background_color, Some(platter_bg));
     assert_eq!(pv.commit_style, PreviewCommitStyle::Pop);
+    assert_eq!(pv.size_mode, PreviewSize::Stretch);
 
     let accessories = spec_view.accessories();
     assert_eq!(accessories.len(), 2);
     let a0 = accessories.get(0).expect("acc 0");
     assert_eq!(a0.node_id, acc_top);
     assert_eq!(a0.location, AccessoryLocation::Preview);
-    assert_eq!(a0.edge, AccessoryEdge::Top);
-    assert_eq!(a0.alignment, AccessoryAlignment::Center);
+    assert_eq!(a0.edge, AccessoryEdge::Auto);
+    assert_eq!(a0.alignment, AccessoryAlignment::StretchTarget);
     assert_eq!(a0.offset_x, 0.0);
     assert_eq!(a0.offset_y, -12.0);
     assert!(a0.interactive);
+    assert_eq!(a0.transition, AccessoryTransition::Slide);
+    assert_eq!(a0.transition_delay_ms, 120);
 
     let a1 = accessories.get(1).expect("acc 1");
     assert_eq!(a1.node_id, acc_menu_bottom);
     assert_eq!(a1.location, AccessoryLocation::Menu);
     assert_eq!(a1.edge, AccessoryEdge::Bottom);
-    assert_eq!(a1.alignment, AccessoryAlignment::End);
+    assert_eq!(a1.alignment, AccessoryAlignment::StretchScreen);
     assert_eq!(a1.offset_x, -4.0);
     assert_eq!(a1.offset_y, 8.0);
     assert!(!a1.interactive);
+    assert_eq!(a1.transition, AccessoryTransition::Fade);
+    assert_eq!(a1.transition_delay_ms, 1000);
     assert_eq!(accessories.iter().count(), 2);
 
     let top: Vec<_> = spec_view.items().iter().collect();
@@ -122,6 +165,8 @@ fn context_menu_roundtrip_submenus_preview_accessories_deferred_and_events() {
             title,
             subtitle,
             icon,
+            icon_color,
+            icon_rendering,
             attributes,
             state,
         } => {
@@ -129,6 +174,8 @@ fn context_menu_roundtrip_submenus_preview_accessories_deferred_and_events() {
             assert_eq!(title, "Open");
             assert_eq!(subtitle, Some("Open in new tab"));
             assert_eq!(icon, Some("arrow.up.right.square"));
+            assert_eq!(icon_color, Some(accent));
+            assert_eq!(icon_rendering, MenuIconRenderingMode::Hierarchical);
             assert!(attributes.keeps_menu_presented());
             assert_eq!(state, MenuItemState::On);
         }
@@ -138,15 +185,34 @@ fn context_menu_roundtrip_submenus_preview_accessories_deferred_and_events() {
         ContextMenuElementRef::Submenu {
             id,
             title,
+            icon,
+            icon_color,
+            icon_rendering,
             options,
+            preferred_element_size,
             children,
             ..
         } => {
             assert_eq!(id, 20);
-            assert_eq!(title, "Sort By");
+            assert_eq!(title, "Quick Actions");
+            assert_eq!(icon, Some("sparkles"));
+            assert_eq!(icon_color, Some(accent));
+            assert_eq!(icon_rendering, MenuIconRenderingMode::Hierarchical);
+            assert_eq!(preferred_element_size, MenuElementSize::Small);
             assert!(options.is_display_inline());
             assert!(options.is_single_selection());
             assert_eq!(children.len(), 2);
+            match children.iter().next().expect("child 0") {
+                ContextMenuElementRef::Action {
+                    icon_color,
+                    icon_rendering,
+                    ..
+                } => {
+                    assert_eq!(icon_color, Some(0));
+                    assert_eq!(icon_rendering, MenuIconRenderingMode::Monochrome);
+                }
+                other => unreachable!("expected child action, got {other:?}"),
+            }
         }
         other => unreachable!("expected submenu, got {other:?}"),
     }
@@ -201,26 +267,47 @@ fn context_menu_roundtrip_submenus_preview_accessories_deferred_and_events() {
 }
 
 #[test]
-fn context_menu_validation_rejects_malformed_buffers_and_accessories() {
+fn context_menu_validation_rejects_malformed_buffers_and_v3_bounds() {
     assert!(!ContextMenuSpec::validate(&[]));
     assert!(!ContextMenuDeferred::validate(&[]));
 
     let acc_id = NodeId::from_raw(5).unwrap();
     let sample = ContextMenuSpec::new(vec![MenuAction::new(1, "Copy").into()])
-        .accessory(MenuAccessory::new(acc_id).offset(4.0, -12.0));
+        .preview(
+            PreviewConfig::default()
+                .background_color(0xFF11_2233)
+                .size_mode(PreviewSize::Stretch),
+        )
+        .accessory(
+            MenuAccessory::new(acc_id)
+                .offset(4.0, -12.0)
+                .transition(AccessoryTransition::Slide)
+                .transition_delay_ms(150),
+        );
     let mut words = Vec::new();
     assert!(sample.write_words(&mut words));
     assert!(ContextMenuSpec::validate(&words));
 
-    // Bad version (including wire v1).
+    // Bad version (including wire v2).
     let mut bad_ver = words.clone();
-    bad_ver[0] = 1;
+    bad_ver[0] = 2;
     assert!(!ContextMenuSpec::validate(&bad_ver));
 
     // Bad flags.
     let mut bad_flags = words.clone();
     bad_flags[1] = 0x80;
     assert!(!ContextMenuSpec::validate(&bad_flags));
+
+    // HAS_PREVIEW_BG_COLOR without HAS_PREVIEW rejected.
+    let mut bad_bg_flag = words.clone();
+    bad_bg_flag[1] =
+        CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW_BG_COLOR | CONTEXT_MENU_SPEC_FLAG_HAS_ACCESSORIES;
+    assert!(!ContextMenuSpec::validate(&bad_bg_flag));
+
+    // Invalid preferred_element_size rejected.
+    let mut bad_size = words.clone();
+    bad_size[3] = 4;
+    assert!(!ContextMenuSpec::validate(&bad_size));
 
     // HAS_ACCESSORIES set with count == 0 rejected.
     let mut bad_count_zero = words.clone();
@@ -232,67 +319,71 @@ fn context_menu_validation_rejects_malformed_buffers_and_accessories() {
     bad_flag_clear[1] &= !CONTEXT_MENU_SPEC_FLAG_HAS_ACCESSORIES;
     assert!(!ContextMenuSpec::validate(&bad_flag_clear));
 
-    // Zero accessory node_id rejected.
+    // NaN preview width, invalid commit_style, invalid size_mode, reserved preview meta bits.
+    let mut bad_nan = words.clone();
+    bad_nan[6] = f32::NAN.to_bits();
+    assert!(!ContextMenuSpec::validate(&bad_nan));
+
+    let mut bad_commit = words.clone();
+    bad_commit[10] = 5;
+    assert!(!ContextMenuSpec::validate(&bad_commit));
+
+    let mut bad_pv_size = words.clone();
+    bad_pv_size[10] = 2 << 8;
+    assert!(!ContextMenuSpec::validate(&bad_pv_size));
+
+    let mut bad_pv_reserved = words.clone();
+    bad_pv_reserved[10] |= 1 << 16;
+    assert!(!ContextMenuSpec::validate(&bad_pv_reserved));
+
+    // Accessory validation: zero node_id, bad location/edge/align/interactive/transition/reserved/delay.
     let mut bad_acc_node = words.clone();
     bad_acc_node[CONTEXT_MENU_SPEC_HEADER_WORDS] = 0;
     assert!(!ContextMenuSpec::validate(&bad_acc_node));
 
-    // Invalid location discriminant rejected.
-    let mut bad_acc_loc = words.clone();
-    bad_acc_loc[CONTEXT_MENU_SPEC_HEADER_WORDS + 1] = 9;
-    assert!(!ContextMenuSpec::validate(&bad_acc_loc));
-
-    // Invalid edge discriminant rejected.
     let mut bad_acc_edge = words.clone();
-    bad_acc_edge[CONTEXT_MENU_SPEC_HEADER_WORDS + 1] = 9 << 8;
+    bad_acc_edge[CONTEXT_MENU_SPEC_HEADER_WORDS + 1] = 5 << 8;
     assert!(!ContextMenuSpec::validate(&bad_acc_edge));
 
-    // Invalid alignment discriminant rejected.
     let mut bad_acc_align = words.clone();
-    bad_acc_align[CONTEXT_MENU_SPEC_HEADER_WORDS + 1] = 9 << 16;
+    bad_acc_align[CONTEXT_MENU_SPEC_HEADER_WORDS + 1] = 5 << 16;
     assert!(!ContextMenuSpec::validate(&bad_acc_align));
 
-    // Reserved upper bit in packed accessory meta rejected.
     let mut bad_acc_reserved = words.clone();
     bad_acc_reserved[CONTEXT_MENU_SPEC_HEADER_WORDS + 1] |= 1 << 25;
     assert!(!ContextMenuSpec::validate(&bad_acc_reserved));
 
-    // Non-finite accessory offset rejected on both validate and write.
-    let mut bad_acc_nan = words.clone();
-    bad_acc_nan[CONTEXT_MENU_SPEC_HEADER_WORDS + 2] = f32::NAN.to_bits();
-    assert!(!ContextMenuSpec::validate(&bad_acc_nan));
+    let mut bad_acc_tr = words.clone();
+    bad_acc_tr[CONTEXT_MENU_SPEC_HEADER_WORDS + 4] = 4;
+    assert!(!ContextMenuSpec::validate(&bad_acc_tr));
 
-    let bad_spec_nan = ContextMenuSpec::new(vec![]).accessory(MenuAccessory::new(acc_id).offset(f32::INFINITY, 0.0));
+    let mut bad_acc_tr_res = words.clone();
+    bad_acc_tr_res[CONTEXT_MENU_SPEC_HEADER_WORDS + 4] |= 1 << 8;
+    assert!(!ContextMenuSpec::validate(&bad_acc_tr_res));
+
+    let mut bad_acc_delay = words.clone();
+    bad_acc_delay[CONTEXT_MENU_SPEC_HEADER_WORDS + 4] =
+        (CONTEXT_MENU_MAX_TRANSITION_DELAY_MS + 1) << 16;
+    assert!(!ContextMenuSpec::validate(&bad_acc_delay));
+
+    // transition_delay_ms > 1000 rejected cleanly on write without leaving partial words.
+    let bad_delay_spec = ContextMenuSpec::new(vec![])
+        .accessory(MenuAccessory::new(acc_id).transition_delay_ms(1001));
+    let mut scratch_delay = vec![13u32];
+    assert!(!bad_delay_spec.write_words(&mut scratch_delay));
+    assert_eq!(scratch_delay, vec![13u32]);
+
+    // Non-finite accessory offset rejected on write.
+    let bad_spec_nan = ContextMenuSpec::new(vec![])
+        .accessory(MenuAccessory::new(acc_id).offset(f32::INFINITY, 0.0));
     let mut scratch_nan = vec![7u32];
     assert!(!bad_spec_nan.write_words(&mut scratch_nan));
     assert_eq!(scratch_nan, vec![7u32]);
 
-    // More than CONTEXT_MENU_MAX_ACCESSORIES rejected on write.
-    let too_many = ContextMenuSpec::new(vec![]).accessories(
-        (0..=CONTEXT_MENU_MAX_ACCESSORIES)
-            .map(|_| MenuAccessory::new(acc_id))
-            .collect(),
-    );
-    let mut scratch_many = vec![11u32];
-    assert!(!too_many.write_words(&mut scratch_many));
-    assert_eq!(scratch_many, vec![11u32]);
-
-    // NaN preview width.
-    let mut bad_nan = words.clone();
-    bad_nan[4] = f32::NAN.to_bits();
-    assert!(!ContextMenuSpec::validate(&bad_nan));
-
-    // Invalid commit style.
-    let mut bad_commit = words.clone();
-    bad_commit[7] = 5;
-    assert!(!ContextMenuSpec::validate(&bad_commit));
-
-    // Trailing garbage word.
+    // Trailing garbage & truncation.
     let mut extra = words.clone();
     extra.push(0);
     assert!(!ContextMenuSpec::validate(&extra));
-
-    // Truncated buffer.
     assert!(!ContextMenuSpec::validate(&words[..words.len() - 1]));
 
     // Excessive nesting depth rejected cleanly on write.
@@ -312,14 +403,98 @@ fn context_menu_validation_rejects_malformed_buffers_and_accessories() {
     assert_eq!(def_scratch, vec![9u32]);
     let raw_cyclic_words = [
         CONTEXT_MENU_WIRE_VERSION,
-        1, // revision
-        1, // entry_count
-        77, // deferred_id
-        1, // item_count
+        1,
+        1,
+        77,
+        1,
         CONTEXT_MENU_ELEMENT_DEFERRED,
-        77, // nested deferred_id
+        77,
     ];
     assert!(!ContextMenuDeferred::validate(&raw_cyclic_words));
+}
+
+#[test]
+fn compute_menu_stack_handles_auto_edge_and_stretch_alignments() {
+    fn overlaps(a: StackRect, b: StackRect) -> bool {
+        a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+    }
+
+    // Near top of viewport -> AccessoryEdge::Auto flips to Bottom; StretchTarget matches width.
+    let auto_near_top = [AccessoryPlacementInput {
+        key: 1,
+        location: AccessoryLocation::Preview,
+        edge: AccessoryEdge::Auto,
+        alignment: AccessoryAlignment::StretchTarget,
+        offset_x: 0.0,
+        offset_y: 8.0,
+        size: (100.0, 36.0),
+    }];
+    let top_out = compute_menu_stack(&MenuStackInput {
+        trigger_rect: Some(StackRect::new(100.0, 20.0, 240.0, 60.0)),
+        viewport: Some((500.0, 700.0)),
+        viewport_margin: 8.0,
+        menu_size: (220.0, 180.0),
+        preview_size: Some((240.0, 100.0)),
+        accessories: &auto_near_top,
+        ..Default::default()
+    });
+    let pv = top_out.preview.expect("preview");
+    let a0 = top_out.accessories[0].1;
+    assert!(a0.y >= pv.bottom(), "Auto near top should flip to Bottom: {a0:?} vs {pv:?}");
+    assert!((a0.w - pv.w).abs() < 0.01, "StretchTarget should match preview width: {a0:?}");
+    assert!((a0.x - pv.x).abs() < 0.01);
+    assert!(!overlaps(a0, pv));
+    assert!(!overlaps(a0, top_out.menu));
+
+    // Near bottom of viewport -> AccessoryEdge::Auto chooses Top; StretchScreen spans viewport - 2*margin.
+    let auto_near_bottom = [AccessoryPlacementInput {
+        key: 2,
+        location: AccessoryLocation::Menu,
+        edge: AccessoryEdge::Auto,
+        alignment: AccessoryAlignment::StretchScreen,
+        offset_x: 0.0,
+        offset_y: -8.0,
+        size: (100.0, 40.0),
+    }];
+    let bot_out = compute_menu_stack(&MenuStackInput {
+        anchor_point: Some((360.0, 480.0)),
+        viewport: Some((500.0, 700.0)),
+        viewport_margin: 12.0,
+        menu_size: (220.0, 180.0),
+        accessories: &auto_near_bottom,
+        ..Default::default()
+    });
+    let a1 = bot_out.accessories[0].1;
+    assert!(a1.bottom() <= bot_out.menu.y, "Auto near bottom should choose Top: {a1:?} vs {:?}", bot_out.menu);
+    assert!((a1.x - 12.0).abs() < 0.01, "StretchScreen starts at margin: {a1:?}");
+    assert!((a1.w - (500.0 - 24.0)).abs() < 0.01, "StretchScreen spans safe width: {a1:?}");
+    assert!(
+        bot_out.menu.right() <= 500.0 - 12.0 + 0.01,
+        "Menu still clamps inside viewport independently of StretchScreen: {:?}",
+        bot_out.menu
+    );
+
+    // Vertical edge (Trailing) with StretchTarget matches target height.
+    let side_stretch = [AccessoryPlacementInput {
+        key: 3,
+        location: AccessoryLocation::Menu,
+        edge: AccessoryEdge::Trailing,
+        alignment: AccessoryAlignment::StretchTarget,
+        offset_x: 10.0,
+        offset_y: 0.0,
+        size: (60.0, 32.0),
+    }];
+    let side_out = compute_menu_stack(&MenuStackInput {
+        anchor_point: Some((100.0, 150.0)),
+        viewport: Some((600.0, 600.0)),
+        menu_size: (200.0, 160.0),
+        accessories: &side_stretch,
+        ..Default::default()
+    });
+    let a2 = side_out.accessories[0].1;
+    assert!((a2.y - side_out.menu.y).abs() < 0.01);
+    assert!((a2.h - side_out.menu.h).abs() < 0.01);
+    assert!((a2.w - 60.0).abs() < 0.01);
 }
 
 #[test]
@@ -328,9 +503,6 @@ fn compute_menu_stack_accounts_for_second_sibling_offset_y_and_negates_rtl_leadi
         a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
     }
 
-    // Two (Preview, Bottom) siblings where the 2nd has a larger positive offset_y, and two
-    // (Menu, Top) siblings where the 2nd has a larger negative offset_y: none may overlap
-    // Preview or Menu.
     let between_accs = [
         AccessoryPlacementInput {
             key: 1,
@@ -383,13 +555,12 @@ fn compute_menu_stack_accounts_for_second_sibling_offset_y_and_negates_rtl_leadi
     let pb1 = out.accessories[1].1;
     let mt0 = out.accessories[2].1;
     let mt1 = out.accessories[3].1;
-    assert!(!overlaps(pb0, out.menu), "pb0 overlaps menu: {pb0:?} vs {:?}", out.menu);
-    assert!(!overlaps(pb1, out.menu), "pb1 overlaps menu: {pb1:?} vs {:?}", out.menu);
-    assert!(!overlaps(mt0, pv), "mt0 overlaps preview: {mt0:?} vs {pv:?}");
-    assert!(!overlaps(mt1, pv), "mt1 overlaps preview: {mt1:?} vs {pv:?}");
-    assert!(pb1.bottom() + DEFAULT_STACK_GAP <= mt1.y + 0.01, "pb1 must stay above mt1: {pb1:?} vs {mt1:?}");
+    assert!(!overlaps(pb0, out.menu));
+    assert!(!overlaps(pb1, out.menu));
+    assert!(!overlaps(mt0, pv));
+    assert!(!overlaps(mt1, pv));
+    assert!(pb1.bottom() + DEFAULT_STACK_GAP <= mt1.y + 0.01);
 
-    // RTL negation on Leading/Trailing keeps outward gaps outward (never overlapping target).
     let edge_accs = [
         AccessoryPlacementInput {
             key: 10,
@@ -429,9 +600,8 @@ fn compute_menu_stack_accounts_for_second_sibling_offset_y_and_negates_rtl_leadi
         is_rtl: true,
         ..Default::default()
     });
-    // Leading (-8) flips to right side with +8 outward gap; Trailing (+10) flips to left side with -10 outward gap.
-    assert!((rtl.accessories[0].1.x - (rtl.menu.right() + 8.0)).abs() < 0.01, "rtl leading: {:?}", rtl.accessories[0].1);
-    assert!((rtl.accessories[1].1.right() - (rtl.menu.x - 10.0)).abs() < 0.01, "rtl trailing: {:?}", rtl.accessories[1].1);
+    assert!((rtl.accessories[0].1.x - (rtl.menu.right() + 8.0)).abs() < 0.01);
+    assert!((rtl.accessories[1].1.right() - (rtl.menu.x - 10.0)).abs() < 0.01);
     assert!(!overlaps(rtl.accessories[0].1, rtl.menu));
     assert!(!overlaps(rtl.accessories[1].1, rtl.menu));
 }

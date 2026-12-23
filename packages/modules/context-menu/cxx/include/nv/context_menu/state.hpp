@@ -1,6 +1,6 @@
 // Shared C++20 `nv.context_menu` state decoder, strict flat-word validator for
-// `nv.res.context_menu_spec` and `nv.res.context_menu_deferred`, `ContextMenuCache`, and
-// single-source policy accessors shared across Apple, GTK4, Qt 6, and Windows leaves.
+// `nv.res.context_menu_spec` and `nv.res.context_menu_deferred` (wire v3), `ContextMenuCache`,
+// and single-source policy accessors shared across Apple, GTK4, Qt 6, and Windows leaves.
 #pragma once
 
 #include <nv/context_menu/nv_context_menu_policy.generated.h>
@@ -40,12 +40,15 @@ inline constexpr size_t kMaxDepth = NV_CONTEXT_MENU_MAX_DEPTH;
 inline constexpr size_t kMaxStrBytes = NV_CONTEXT_MENU_MAX_STR_BYTES;
 inline constexpr size_t kMaxDeferredEntries = NV_CONTEXT_MENU_MAX_DEFERRED_ENTRIES;
 inline constexpr size_t kMaxAccessories = NV_CONTEXT_MENU_MAX_ACCESSORIES;
+inline constexpr uint32_t kMaxTransitionDelayMs = NV_CONTEXT_MENU_MAX_TRANSITION_DELAY_MS;
 inline constexpr size_t kAccessoryWords = NV_CONTEXT_MENU_ACCESSORY_WORDS;
 inline constexpr size_t kSpecHeaderWords = NV_CONTEXT_MENU_SPEC_HEADER_WORDS;
 
 inline constexpr uint32_t kSpecFlagHasPreview = NV_CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW;
 inline constexpr uint32_t kSpecFlagHasAccessories = NV_CONTEXT_MENU_SPEC_FLAG_HAS_ACCESSORIES;
-inline constexpr uint32_t kSpecFlagsAll = kSpecFlagHasPreview | kSpecFlagHasAccessories;
+inline constexpr uint32_t kSpecFlagHasPreviewBgColor = NV_CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW_BG_COLOR;
+inline constexpr uint32_t kSpecFlagsAll =
+    kSpecFlagHasPreview | kSpecFlagHasAccessories | kSpecFlagHasPreviewBgColor;
 
 inline constexpr uint32_t kElementAction = NV_CONTEXT_MENU_ELEMENT_ACTION;
 inline constexpr uint32_t kElementSubmenu = NV_CONTEXT_MENU_ELEMENT_SUBMENU;
@@ -70,7 +73,30 @@ enum class MenuItemState : uint8_t {
   On = NV_CONTEXT_MENU_ITEM_STATE_ON,
   Mixed = NV_CONTEXT_MENU_ITEM_STATE_MIXED,
 };
-enum class PreviewCommitStyle : uint8_t { Dismiss = 0, Pop = 1 };
+
+enum class MenuElementSize : uint8_t {
+  Default = NV_CONTEXT_MENU_ELEMENT_SIZE_DEFAULT,
+  Small = NV_CONTEXT_MENU_ELEMENT_SIZE_SMALL,
+  Medium = NV_CONTEXT_MENU_ELEMENT_SIZE_MEDIUM,
+  Large = NV_CONTEXT_MENU_ELEMENT_SIZE_LARGE,
+};
+
+enum class MenuIconRenderingMode : uint8_t {
+  Automatic = NV_CONTEXT_MENU_ICON_RENDERING_AUTOMATIC,
+  Monochrome = NV_CONTEXT_MENU_ICON_RENDERING_MONOCHROME,
+  Hierarchical = NV_CONTEXT_MENU_ICON_RENDERING_HIERARCHICAL,
+  Multicolor = NV_CONTEXT_MENU_ICON_RENDERING_MULTICOLOR,
+};
+
+enum class PreviewCommitStyle : uint8_t {
+  Dismiss = NV_CONTEXT_MENU_PREVIEW_COMMIT_DISMISS,
+  Pop = NV_CONTEXT_MENU_PREVIEW_COMMIT_POP,
+};
+
+enum class PreviewSize : uint8_t {
+  Inherit = NV_CONTEXT_MENU_PREVIEW_SIZE_INHERIT,
+  Stretch = NV_CONTEXT_MENU_PREVIEW_SIZE_STRETCH,
+};
 
 enum class AccessoryLocation : uint8_t {
   Preview = NV_CONTEXT_MENU_ACCESSORY_LOCATION_PREVIEW,
@@ -82,12 +108,22 @@ enum class AccessoryEdge : uint8_t {
   Bottom = NV_CONTEXT_MENU_ACCESSORY_EDGE_BOTTOM,
   Leading = NV_CONTEXT_MENU_ACCESSORY_EDGE_LEADING,
   Trailing = NV_CONTEXT_MENU_ACCESSORY_EDGE_TRAILING,
+  Auto = NV_CONTEXT_MENU_ACCESSORY_EDGE_AUTO,
 };
 
 enum class AccessoryAlignment : uint8_t {
   Start = NV_CONTEXT_MENU_ACCESSORY_ALIGNMENT_START,
   Center = NV_CONTEXT_MENU_ACCESSORY_ALIGNMENT_CENTER,
   End = NV_CONTEXT_MENU_ACCESSORY_ALIGNMENT_END,
+  StretchTarget = NV_CONTEXT_MENU_ACCESSORY_ALIGNMENT_STRETCH_TARGET,
+  StretchScreen = NV_CONTEXT_MENU_ACCESSORY_ALIGNMENT_STRETCH_SCREEN,
+};
+
+enum class AccessoryTransition : uint8_t {
+  FadeScale = NV_CONTEXT_MENU_ACCESSORY_TRANSITION_FADE_SCALE,
+  None = NV_CONTEXT_MENU_ACCESSORY_TRANSITION_NONE,
+  Fade = NV_CONTEXT_MENU_ACCESSORY_TRANSITION_FADE,
+  Slide = NV_CONTEXT_MENU_ACCESSORY_TRANSITION_SLIDE,
 };
 
 struct MenuAccessory {
@@ -98,16 +134,21 @@ struct MenuAccessory {
   float offset_x = 0.0f;
   float offset_y = 0.0f;
   bool interactive = true;
+  AccessoryTransition transition = AccessoryTransition::FadeScale;
+  uint16_t transition_delay_ms = 0u;
 
   friend bool operator==(const MenuAccessory&, const MenuAccessory&) = default;
 };
 
 struct PreviewConfig {
   uint32_t custom_node_id = 0u;
+  uint32_t target_node_id = 0u;
   float width = 0.0f;
   float height = 0.0f;
   float border_radius = -1.0f;
+  std::optional<uint32_t> background_color;
   PreviewCommitStyle commit_style = PreviewCommitStyle::Dismiss;
+  PreviewSize size_mode = PreviewSize::Inherit;
 
   friend bool operator==(const PreviewConfig&, const PreviewConfig&) = default;
 };
@@ -117,6 +158,9 @@ struct MenuItem {
   uint32_t id = 0u;           // action id, submenu id, or deferred_id
   uint32_t flags = 0u;        // action attributes or submenu options
   MenuItemState state = MenuItemState::Off;
+  MenuElementSize preferred_element_size = MenuElementSize::Default;
+  std::optional<uint32_t> icon_color;
+  MenuIconRenderingMode icon_rendering = MenuIconRenderingMode::Automatic;
   std::string title;
   std::string subtitle;
   std::string icon;
@@ -150,6 +194,7 @@ struct MenuSpec {
   std::vector<MenuItem> items;
   std::optional<PreviewConfig> preview;
   std::vector<MenuAccessory> accessories;
+  MenuElementSize preferred_element_size = MenuElementSize::Default;
 
   friend bool operator==(const MenuSpec&, const MenuSpec&) = default;
 };
@@ -212,24 +257,48 @@ inline bool push_str(std::vector<uint8_t>& out, std::string_view s) {
     MenuItem item{};
     item.kind = kind;
     if (kind == kElementAction) {
-      if (pos + 3u > total_words) return false;
+      if (pos + 4u > total_words) return false;
       item.id = nv_load_u32_le(bytes.data() + pos * 4u);
       item.flags = nv_load_u32_le(bytes.data() + (pos + 1u) * 4u);
-      const uint32_t state = nv_load_u32_le(bytes.data() + (pos + 2u) * 4u);
-      if ((item.flags & ~kActionAttrAll) != 0u || state > NV_CONTEXT_MENU_ITEM_STATE_MIXED) return false;
+      const uint32_t packed = nv_load_u32_le(bytes.data() + (pos + 2u) * 4u);
+      const uint32_t raw_color = nv_load_u32_le(bytes.data() + (pos + 3u) * 4u);
+      const uint32_t state = packed & 0xFFu;
+      const uint32_t rendering = (packed >> 8u) & 0xFFu;
+      const uint32_t has_color = (packed >> 16u) & 0xFFu;
+      const uint32_t reserved = (packed >> 24u) & 0xFFu;
+      if ((item.flags & ~kActionAttrAll) != 0u || state > NV_CONTEXT_MENU_ITEM_STATE_MIXED ||
+          rendering > NV_CONTEXT_MENU_ICON_RENDERING_MULTICOLOR || has_color > 1u || reserved != 0u ||
+          (has_color == 0u && raw_color != 0u)) {
+        return false;
+      }
       item.state = static_cast<MenuItemState>(state);
-      pos += 3u;
+      item.icon_rendering = static_cast<MenuIconRenderingMode>(rendering);
+      if (has_color != 0u) item.icon_color = raw_color;
+      pos += 4u;
       if (!read_str(bytes, pos, total_words, item.title) || !read_str(bytes, pos, total_words, item.subtitle) ||
           !read_str(bytes, pos, total_words, item.icon)) {
         return false;
       }
     } else if (kind == kElementSubmenu) {
-      if (pos + 3u > total_words || depth + 1u > kMaxDepth) return false;
+      if (pos + 5u > total_words || depth + 1u > kMaxDepth) return false;
       item.id = nv_load_u32_le(bytes.data() + pos * 4u);
       item.flags = nv_load_u32_le(bytes.data() + (pos + 1u) * 4u);
       const uint32_t child_count = nv_load_u32_le(bytes.data() + (pos + 2u) * 4u);
-      if ((item.flags & ~kSubmenuOptAll) != 0u) return false;
-      pos += 3u;
+      const uint32_t packed = nv_load_u32_le(bytes.data() + (pos + 3u) * 4u);
+      const uint32_t raw_color = nv_load_u32_le(bytes.data() + (pos + 4u) * 4u);
+      const uint32_t elem_size = packed & 0xFFu;
+      const uint32_t rendering = (packed >> 8u) & 0xFFu;
+      const uint32_t has_color = (packed >> 16u) & 0xFFu;
+      const uint32_t reserved = (packed >> 24u) & 0xFFu;
+      if ((item.flags & ~kSubmenuOptAll) != 0u || elem_size > NV_CONTEXT_MENU_ELEMENT_SIZE_LARGE ||
+          rendering > NV_CONTEXT_MENU_ICON_RENDERING_MULTICOLOR || has_color > 1u || reserved != 0u ||
+          (has_color == 0u && raw_color != 0u)) {
+        return false;
+      }
+      item.preferred_element_size = static_cast<MenuElementSize>(elem_size);
+      item.icon_rendering = static_cast<MenuIconRenderingMode>(rendering);
+      if (has_color != 0u) item.icon_color = raw_color;
+      pos += 5u;
       if (!read_str(bytes, pos, total_words, item.title) || !read_str(bytes, pos, total_words, item.subtitle) ||
           !read_str(bytes, pos, total_words, item.icon)) {
         return false;
@@ -259,15 +328,24 @@ inline bool encode_items(std::span<const MenuItem> items, size_t depth, size_t& 
     host::words::append(out, item.kind);
     if (item.kind == kElementAction) {
       if ((item.flags & ~kActionAttrAll) != 0u) return false;
+      const uint32_t packed = static_cast<uint32_t>(item.state) |
+                              (static_cast<uint32_t>(item.icon_rendering) << 8u) |
+                              ((item.icon_color.has_value() ? 1u : 0u) << 16u);
       host::words::append(out, item.id);
       host::words::append(out, item.flags);
-      host::words::append(out, static_cast<uint32_t>(item.state));
+      host::words::append(out, packed);
+      host::words::append(out, item.icon_color.value_or(0u));
       if (!push_str(out, item.title) || !push_str(out, item.subtitle) || !push_str(out, item.icon)) return false;
     } else if (item.kind == kElementSubmenu) {
       if ((item.flags & ~kSubmenuOptAll) != 0u || depth + 1u > kMaxDepth) return false;
+      const uint32_t packed = static_cast<uint32_t>(item.preferred_element_size) |
+                              (static_cast<uint32_t>(item.icon_rendering) << 8u) |
+                              ((item.icon_color.has_value() ? 1u : 0u) << 16u);
       host::words::append(out, item.id);
       host::words::append(out, item.flags);
       host::words::append(out, static_cast<uint32_t>(item.children.size()));
+      host::words::append(out, packed);
+      host::words::append(out, item.icon_color.value_or(0u));
       if (!push_str(out, item.title) || !push_str(out, item.subtitle) || !push_str(out, item.icon)) return false;
       if (!encode_items(item.children, depth + 1u, total, allow_deferred, out)) return false;
     } else if (item.kind == kElementSeparator) {
@@ -284,7 +362,7 @@ inline bool encode_items(std::span<const MenuItem> items, size_t depth, size_t& 
 
 }  // namespace detail
 
-/// Strictly decodes `nv.res.context_menu_spec` little-endian bytes into `out`.
+/// Strictly decodes `nv.res.context_menu_spec` little-endian bytes (wire v3) into `out`.
 [[nodiscard]] inline bool decode_spec(std::span<const uint8_t> bytes, MenuSpec& out) {
   out = MenuSpec{};
   if (bytes.size() < (kSpecHeaderWords + 2u) * 4u || (bytes.size() % 4u) != 0u) return false;
@@ -292,19 +370,29 @@ inline bool encode_items(std::span<const MenuItem> items, size_t depth, size_t& 
   if (nv_load_u32_le(bytes.data()) != kWireVersion) return false;
   const uint32_t flags = nv_load_u32_le(bytes.data() + 4u);
   if ((flags & ~kSpecFlagsAll) != 0u) return false;
-  const uint32_t acc_count = nv_load_u32_le(bytes.data() + 8u);
+  const bool has_preview = (flags & kSpecFlagHasPreview) != 0u;
   const bool has_acc = (flags & kSpecFlagHasAccessories) != 0u;
+  const bool has_pv_bg = (flags & kSpecFlagHasPreviewBgColor) != 0u;
+  if (has_pv_bg && !has_preview) return false;
+  const uint32_t acc_count = nv_load_u32_le(bytes.data() + 8u);
   if (acc_count > kMaxAccessories || (!has_acc && acc_count != 0u) || (has_acc && acc_count == 0u)) {
     return false;
   }
+  const uint32_t elem_size = nv_load_u32_le(bytes.data() + 12u);
+  if (elem_size > NV_CONTEXT_MENU_ELEMENT_SIZE_LARGE) return false;
 
-  const uint32_t pv_node = nv_load_u32_le(bytes.data() + 12u);
-  const float pv_w = detail::bits_to_f32(nv_load_u32_le(bytes.data() + 16u));
-  const float pv_h = detail::bits_to_f32(nv_load_u32_le(bytes.data() + 20u));
-  const float pv_r = detail::bits_to_f32(nv_load_u32_le(bytes.data() + 24u));
-  const uint32_t commit = nv_load_u32_le(bytes.data() + 28u);
+  const uint32_t pv_node = nv_load_u32_le(bytes.data() + 16u);
+  const uint32_t pv_target = nv_load_u32_le(bytes.data() + 20u);
+  const float pv_w = detail::bits_to_f32(nv_load_u32_le(bytes.data() + 24u));
+  const float pv_h = detail::bits_to_f32(nv_load_u32_le(bytes.data() + 28u));
+  const float pv_r = detail::bits_to_f32(nv_load_u32_le(bytes.data() + 32u));
+  const uint32_t pv_bg = nv_load_u32_le(bytes.data() + 36u);
+  const uint32_t pv_meta = nv_load_u32_le(bytes.data() + 40u);
+  const uint32_t commit = pv_meta & 0xFFu;
+  const uint32_t pv_size = (pv_meta >> 8u) & 0xFFu;
   if (!std::isfinite(pv_w) || pv_w < 0.0f || !std::isfinite(pv_h) || pv_h < 0.0f || !std::isfinite(pv_r) ||
-      commit > 1u) {
+      commit > NV_CONTEXT_MENU_PREVIEW_COMMIT_POP || pv_size > NV_CONTEXT_MENU_PREVIEW_SIZE_STRETCH ||
+      (pv_meta >> 16u) != 0u) {
     return false;
   }
 
@@ -313,8 +401,18 @@ inline bool encode_items(std::span<const MenuItem> items, size_t depth, size_t& 
   if (pos + acc_words + 2u > total_words) return false;
 
   MenuSpec parsed{};
-  if ((flags & kSpecFlagHasPreview) != 0u) {
-    parsed.preview = PreviewConfig{pv_node, pv_w, pv_h, pv_r, static_cast<PreviewCommitStyle>(commit)};
+  parsed.preferred_element_size = static_cast<MenuElementSize>(elem_size);
+  if (has_preview) {
+    parsed.preview = PreviewConfig{
+        pv_node,
+        pv_target,
+        pv_w,
+        pv_h,
+        pv_r,
+        has_pv_bg ? std::optional<uint32_t>{pv_bg} : std::nullopt,
+        static_cast<PreviewCommitStyle>(commit),
+        static_cast<PreviewSize>(pv_size),
+    };
   }
   parsed.accessories.reserve(acc_count);
   for (uint32_t i = 0u; i < acc_count; ++i) {
@@ -322,16 +420,21 @@ inline bool encode_items(std::span<const MenuItem> items, size_t depth, size_t& 
     const uint32_t packed = nv_load_u32_le(bytes.data() + (pos + 1u) * 4u);
     const float ox = detail::bits_to_f32(nv_load_u32_le(bytes.data() + (pos + 2u) * 4u));
     const float oy = detail::bits_to_f32(nv_load_u32_le(bytes.data() + (pos + 3u) * 4u));
+    const uint32_t packed_tr = nv_load_u32_le(bytes.data() + (pos + 4u) * 4u);
     pos += kAccessoryWords;
 
     const uint32_t loc = packed & 0xFFu;
     const uint32_t edge = (packed >> 8u) & 0xFFu;
     const uint32_t align = (packed >> 16u) & 0xFFu;
     const uint32_t interactive = (packed >> 24u) & 0xFFu;
+    const uint32_t tr = packed_tr & 0xFFu;
+    const uint32_t tr_reserved = (packed_tr >> 8u) & 0xFFu;
+    const uint32_t delay_ms = (packed_tr >> 16u) & 0xFFFFu;
     if (node_id == 0u || loc > NV_CONTEXT_MENU_ACCESSORY_LOCATION_MENU ||
-        edge > NV_CONTEXT_MENU_ACCESSORY_EDGE_TRAILING ||
-        align > NV_CONTEXT_MENU_ACCESSORY_ALIGNMENT_END || interactive > 1u ||
-        !std::isfinite(ox) || !std::isfinite(oy)) {
+        edge > NV_CONTEXT_MENU_ACCESSORY_EDGE_AUTO ||
+        align > NV_CONTEXT_MENU_ACCESSORY_ALIGNMENT_STRETCH_SCREEN || interactive > 1u ||
+        !std::isfinite(ox) || !std::isfinite(oy) || tr > NV_CONTEXT_MENU_ACCESSORY_TRANSITION_SLIDE ||
+        tr_reserved != 0u || delay_ms > kMaxTransitionDelayMs) {
       return false;
     }
     parsed.accessories.push_back(MenuAccessory{
@@ -342,6 +445,8 @@ inline bool encode_items(std::span<const MenuItem> items, size_t depth, size_t& 
         ox,
         oy,
         interactive != 0u,
+        static_cast<AccessoryTransition>(tr),
+        static_cast<uint16_t>(delay_ms),
     });
   }
 
@@ -395,30 +500,41 @@ inline bool encode_items(std::span<const MenuItem> items, size_t depth, size_t& 
       return {};
     }
     flags |= kSpecFlagHasPreview;
+    if (pv.background_color.has_value()) flags |= kSpecFlagHasPreviewBgColor;
   }
   if (spec.accessories.size() > kMaxAccessories) return {};
   for (const auto& acc : spec.accessories) {
-    if (acc.node_id == 0u || !std::isfinite(acc.offset_x) || !std::isfinite(acc.offset_y)) return {};
+    if (acc.node_id == 0u || !std::isfinite(acc.offset_x) || !std::isfinite(acc.offset_y) ||
+        static_cast<uint32_t>(acc.transition_delay_ms) > kMaxTransitionDelayMs) {
+      return {};
+    }
   }
   if (!spec.accessories.empty()) flags |= kSpecFlagHasAccessories;
   uint32_t w_bits = 0u, h_bits = 0u, r_bits = 0u;
   std::memcpy(&w_bits, &pv.width, sizeof(w_bits));
   std::memcpy(&h_bits, &pv.height, sizeof(h_bits));
   std::memcpy(&r_bits, &pv.border_radius, sizeof(r_bits));
+  const uint32_t pv_meta =
+      static_cast<uint32_t>(pv.commit_style) | (static_cast<uint32_t>(pv.size_mode) << 8u);
 
   host::words::append(out, kWireVersion);
   host::words::append(out, flags);
   host::words::append(out, static_cast<uint32_t>(spec.accessories.size()));
+  host::words::append(out, static_cast<uint32_t>(spec.preferred_element_size));
   host::words::append(out, pv.custom_node_id);
+  host::words::append(out, pv.target_node_id);
   host::words::append(out, w_bits);
   host::words::append(out, h_bits);
   host::words::append(out, r_bits);
-  host::words::append(out, static_cast<uint32_t>(pv.commit_style));
+  host::words::append(out, pv.background_color.value_or(0u));
+  host::words::append(out, pv_meta);
   for (const auto& acc : spec.accessories) {
     const uint32_t packed = static_cast<uint32_t>(acc.location) |
                             (static_cast<uint32_t>(acc.edge) << 8u) |
                             (static_cast<uint32_t>(acc.alignment) << 16u) |
                             ((acc.interactive ? 1u : 0u) << 24u);
+    const uint32_t packed_tr =
+        static_cast<uint32_t>(acc.transition) | (static_cast<uint32_t>(acc.transition_delay_ms) << 16u);
     uint32_t ox_bits = 0u, oy_bits = 0u;
     std::memcpy(&ox_bits, &acc.offset_x, sizeof(ox_bits));
     std::memcpy(&oy_bits, &acc.offset_y, sizeof(oy_bits));
@@ -426,6 +542,7 @@ inline bool encode_items(std::span<const MenuItem> items, size_t depth, size_t& 
     host::words::append(out, packed);
     host::words::append(out, ox_bits);
     host::words::append(out, oy_bits);
+    host::words::append(out, packed_tr);
   }
   if (!detail::push_str(out, spec.title)) return {};
   host::words::append(out, static_cast<uint32_t>(spec.items.size()));
@@ -434,106 +551,6 @@ inline bool encode_items(std::span<const MenuItem> items, size_t depth, size_t& 
   return out;
 }
 
-/// Fully resolved state for one `nv.context_menu` node.
-struct ContextMenuResolvedState {
-  MenuSpec spec;
-  DeferredPayload deferred;
-  bool disabled = false;
-  bool core_disabled = false;
-  bool rtl = false;
-  std::string label;
-  uint32_t dismiss_revision = 0u;
-
-  [[nodiscard]] constexpr bool effective_disabled() const noexcept { return disabled || core_disabled; }
-  friend bool operator==(const ContextMenuResolvedState&, const ContextMenuResolvedState&) = default;
-};
-
-/// Per-node resource decoder and `ResourceBinder` subscription cache shared across desktop leaves.
-class ContextMenuCache {
- public:
-  void prepare_batch(const host::SceneReader& scene, const host::TableReader& table,
-                     std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
-                     std::span<const uint32_t> resource_dirty_owners, host::ResourceBinder& binder,
-                     host::ResourceLookup resources, bool full) {
-    const auto drop_owner = [&](uint32_t nid) {
-      binder.clear(nid);
-      entries_.erase(nid);
-    };
-    host::prune_detached_owners(scene, table, entries_, detached_owners, full, drop_owner);
-
-    const auto sync_owner = [&](uint32_t nid, bool force) {
-      const uint32_t idx = host::node_index(nid);
-      const auto row = (scene.is_live(idx) && scene.node_id(idx) == nid) ? table.row_of_node(idx) : std::nullopt;
-      if (!row) {
-        drop_owner(nid);
-        return;
-      }
-      const uint32_t spec_res = table.resource(*row, NV_TABLE_CONTEXT_MENU_SPEC).value_or(0u);
-      const uint32_t def_res = table.resource(*row, NV_TABLE_CONTEXT_MENU_DEFERRED_RESOLUTION).value_or(0u);
-      const uint32_t res_ids[2] = {spec_res, def_res};
-      binder.set(nid, std::span<const uint32_t>(res_ids, 2u));
-
-      auto [it, inserted] = entries_.try_emplace(nid);
-      Cached& c = it->second;
-      if (inserted || c.spec_res != spec_res || force) {
-        c.spec_res = spec_res;
-        const auto bytes = resources.get(spec_res, kSpecResourceKind);
-        if (inserted || !std::ranges::equal(bytes, c.spec_bytes)) {
-          c.spec_bytes.assign(bytes.begin(), bytes.end());
-          (void)decode_spec(c.spec_bytes, c.spec);
-        }
-      }
-      if (inserted || c.def_res != def_res || force) {
-        c.def_res = def_res;
-        const auto bytes = resources.get(def_res, kDeferredResourceKind);
-        if (inserted || !std::ranges::equal(bytes, c.def_bytes)) {
-          c.def_bytes.assign(bytes.begin(), bytes.end());
-          (void)decode_deferred(c.def_bytes, c.deferred);
-        }
-      }
-    };
-    host::for_each_unique_owner(dirty_owners, resource_dirty_owners, full, sync_owner);
-  }
-
-  struct Cached {
-    uint32_t spec_res = 0u;
-    uint32_t def_res = 0u;
-    std::vector<uint8_t> spec_bytes;
-    std::vector<uint8_t> def_bytes;
-    MenuSpec spec;
-    DeferredPayload deferred;
-  };
-
-  [[nodiscard]] const Cached* find(uint32_t node_id) const noexcept {
-    const auto it = entries_.find(node_id);
-    return it == entries_.end() ? nullptr : &it->second;
-  }
-
-  void erase(uint32_t node_id) { entries_.erase(node_id); }
-  void clear() noexcept { entries_.clear(); }
-
- private:
-  std::unordered_map<uint32_t, Cached> entries_;
-};
-
-/// Resolves one `nv.context_menu` node row + cached resources into `out`.
-[[nodiscard]] inline bool resolve_state(const host::SceneReader& scene, const host::SceneTables& tables,
-                                        const host::TableReader& table, uint32_t node_index,
-                                        const ContextMenuCache::Cached* cached, ContextMenuResolvedState& out) {
-  const auto row_idx = table.row_of_node(node_index);
-  if (!row_idx) return false;
-  const host::RowRef r(&table, *row_idx, &NV_TABLE_CONTEXT_MENU_DESC);
-  out = ContextMenuResolvedState{};
-  if (cached != nullptr) {
-    out.spec = cached->spec;
-    out.deferred = cached->deferred;
-  }
-  out.disabled = r.boolean(NV_TABLE_CONTEXT_MENU_DISABLED);
-  out.label.assign(r.str(NV_TABLE_CONTEXT_MENU_LABEL, scene));
-  out.dismiss_revision = r.opt_u32(NV_TABLE_CONTEXT_MENU_DISMISS_REVISION).value_or(0u);
-  out.rtl = scene.is_rtl(node_index);
-  out.core_disabled = host::is_subtree_disabled(scene, tables.interaction, node_index);
-  return true;
-}
-
 }  // namespace nv::context_menu
+
+#include <nv/context_menu/cache.hpp>

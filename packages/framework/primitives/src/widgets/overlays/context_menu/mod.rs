@@ -25,11 +25,12 @@ mod view;
 
 pub use nativeview_context_menu::{
     decode_context_menu_event, read_context_menu_deferred, read_context_menu_spec,
-    AccessoryAlignment, AccessoryEdge, AccessoryLocation, ContextMenu as ContextMenuTable,
-    ContextMenuDeferred, ContextMenuEvent, ContextMenuEventBufExt, ContextMenuEventData,
-    ContextMenuItem, ContextMenuSpec, ContextMenuValue, DeferredResolution, MenuAccessory,
-    MenuAction, MenuActionAttributes, MenuItemState, MenuSubmenu, MenuSubmenuOptions,
-    PreviewCommitStyle, PreviewConfig,
+    AccessoryAlignment, AccessoryEdge, AccessoryLocation, AccessoryTransition,
+    ContextMenu as ContextMenuTable, ContextMenuDeferred, ContextMenuEvent,
+    ContextMenuEventBufExt, ContextMenuEventData, ContextMenuItem, ContextMenuSpec,
+    ContextMenuValue, DeferredResolution, MenuAccessory, MenuAction, MenuActionAttributes,
+    MenuElementSize, MenuIconRenderingMode, MenuItemState, MenuSubmenu, MenuSubmenuOptions,
+    PreviewCommitStyle, PreviewConfig, PreviewSize,
 };
 
 pub use extras::{Accessory, Deferred, Preview};

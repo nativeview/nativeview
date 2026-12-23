@@ -11,9 +11,9 @@ use nativeview_abi::{
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_context_menu::{
     read_context_menu_deferred, read_context_menu_spec, AccessoryAlignment, AccessoryEdge,
-    AccessoryLocation, ContextMenu as ContextMenuTable, ContextMenuDeferred,
+    AccessoryLocation, AccessoryTransition, ContextMenu as ContextMenuTable, ContextMenuDeferred,
     ContextMenuEventBufExt, ContextMenuItem, ContextMenuSpec, MenuAction, MenuActionAttributes,
-    MenuItemState, PreviewCommitStyle, PreviewConfig,
+    MenuElementSize, MenuItemState, PreviewCommitStyle, PreviewConfig, PreviewSize,
 };
 use nativeview_reactive::LocalSignal;
 use nativeview_tables::tables::{
@@ -117,6 +117,7 @@ fn native_mode_attaches_nv_context_menu_offscreen_previews_and_monotonic_deferre
             .presentation(PresentationPolicy::NATIVE)
             .spec(spec)
             .deferred(base_deferred)
+            .preferred_element_size(MenuElementSize::Medium)
             .accessibility_label("File actions")
             .on_open_change(move |v: bool| open_cb.borrow_mut().push(v))
             .on_action(move |id: u32| actions_cb.borrow_mut().push(id))
@@ -132,13 +133,17 @@ fn native_mode_attaches_nv_context_menu_offscreen_previews_and_monotonic_deferre
                     .children(AnyView::new(Text("Card")))
                     .build(),
                 Preview::builder()
+                    .background_color(0xFF1E_293B)
+                    .size_mode(PreviewSize::Stretch)
                     .children(ChildrenFn::new(|| AnyView::new(Text("Custom Preview"))))
                     .build(),
                 Accessory::builder()
                     .location(AccessoryLocation::Preview)
-                    .edge(AccessoryEdge::Top)
-                    .alignment(AccessoryAlignment::Center)
+                    .edge(AccessoryEdge::Auto)
+                    .alignment(AccessoryAlignment::StretchTarget)
                     .offset_y(-12.0)
+                    .transition(AccessoryTransition::Slide)
+                    .transition_delay_ms(90)
                     .children(ChildrenFn::new(move || {
                         *dismiss_cb_inner.borrow_mut() = Some(use_context_menu_dismiss());
                         AnyView::new(Text("Reactions"))
@@ -147,9 +152,11 @@ fn native_mode_attaches_nv_context_menu_offscreen_previews_and_monotonic_deferre
                 Accessory::builder()
                     .location(AccessoryLocation::Menu)
                     .edge(AccessoryEdge::Bottom)
-                    .alignment(AccessoryAlignment::End)
+                    .alignment(AccessoryAlignment::StretchScreen)
                     .offset_y(8.0)
                     .interactive(false)
+                    .transition(AccessoryTransition::Fade)
+                    .transition_delay_ms(160)
                     .children(ChildrenFn::new(|| AnyView::new(Text("Hint"))))
                     .build(),
                 Deferred::builder()
@@ -186,25 +193,33 @@ fn native_mode_attaches_nv_context_menu_offscreen_previews_and_monotonic_deferre
     assert_eq!(row.dismiss_revision(), 0);
     let spec_view = read_context_menu_spec(surface.store(), row.spec()).unwrap();
     assert_eq!(spec_view.title(), "File");
+    assert_eq!(spec_view.preferred_element_size(), MenuElementSize::Medium);
     assert_eq!(spec_view.items().len(), 3);
 
     // P0 #3: Preview & Accessories stay laid out off-screen (NOT Display::None) so native
     // snapshot/hosting APIs see non-zero bounds, invisible opacity, and pointer_events: None.
-    let pv_node = spec_view.preview().and_then(|p| p.custom_node_id).unwrap();
+    let pv_cfg = spec_view.preview().unwrap();
+    assert_eq!(pv_cfg.background_color, Some(0xFF1E_293B));
+    assert_eq!(pv_cfg.size_mode, PreviewSize::Stretch);
+    let pv_node = pv_cfg.custom_node_id.unwrap();
     let accessories = spec_view.accessories();
     assert_eq!(accessories.len(), 2);
     let acc0 = accessories.get(0).unwrap();
     assert_eq!(acc0.location, AccessoryLocation::Preview);
-    assert_eq!(acc0.edge, AccessoryEdge::Top);
-    assert_eq!(acc0.alignment, AccessoryAlignment::Center);
+    assert_eq!(acc0.edge, AccessoryEdge::Auto);
+    assert_eq!(acc0.alignment, AccessoryAlignment::StretchTarget);
     assert_eq!(acc0.offset_y, -12.0);
     assert!(acc0.interactive);
+    assert_eq!(acc0.transition, AccessoryTransition::Slide);
+    assert_eq!(acc0.transition_delay_ms, 90);
     let acc1 = accessories.get(1).unwrap();
     assert_eq!(acc1.location, AccessoryLocation::Menu);
     assert_eq!(acc1.edge, AccessoryEdge::Bottom);
-    assert_eq!(acc1.alignment, AccessoryAlignment::End);
+    assert_eq!(acc1.alignment, AccessoryAlignment::StretchScreen);
     assert_eq!(acc1.offset_y, 8.0);
     assert!(!acc1.interactive);
+    assert_eq!(acc1.transition, AccessoryTransition::Fade);
+    assert_eq!(acc1.transition_delay_ms, 160);
     for (name, nid) in [("preview", pv_node), ("acc0", acc0.node_id), ("acc1", acc1.node_id)] {
         let lay = surface.store().try_row::<Layout>(nid).expect(name);
         assert_eq!(lay.position(), Position::Absolute, "{name} must be absolute");

@@ -5,10 +5,11 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use nativeview_abi::NodeId;
 use nativeview_context_menu::{
-    AccessoryAlignment, AccessoryEdge, AccessoryLocation, ContextMenuDeferred, ContextMenuItem,
-    ContextMenuSpec, DeferredResolution, MenuAccessory, PreviewConfig,
-    CONTEXT_MENU_MAX_ACCESSORIES,
+    AccessoryAlignment, AccessoryEdge, AccessoryLocation, AccessoryTransition, ContextMenuDeferred,
+    ContextMenuItem, ContextMenuSpec, DeferredResolution, MenuAccessory, MenuElementSize,
+    PreviewConfig, PreviewSize, CONTEXT_MENU_MAX_ACCESSORIES,
 };
 use nativeview_engine::LayoutRect;
 use nativeview_interop::traits::{try_use_trait, ContainerSize, Locale};
@@ -44,6 +45,9 @@ pub enum DeferredState {
 
 #[derive(Clone)]
 pub(super) struct RegisteredPreview {
+    pub target_node_id: CopyProp<Option<NodeId>>,
+    pub background_color: CopyProp<Option<u32>>,
+    pub size_mode: CopyProp<Option<PreviewSize>>,
     pub class: CopyProp<StyleSpec>,
     pub nv_style: CopyProp<Option<TypedStyle>>,
     pub children: ChildrenFn,
@@ -60,6 +64,8 @@ pub(super) struct RegisteredAccessory {
     pub offset_x: CopyProp<f32>,
     pub offset_y: CopyProp<f32>,
     pub interactive: CopyProp<bool>,
+    pub transition: CopyProp<AccessoryTransition>,
+    pub transition_delay_ms: CopyProp<u16>,
     pub class: CopyProp<StyleSpec>,
     pub nv_style: CopyProp<Option<TypedStyle>>,
     pub children: ChildrenFn,
@@ -77,6 +83,7 @@ pub(super) struct ContextMenuContext {
     pub deferred_entries: LocalSignal<(u32, Vec<DeferredResolution>)>,
     pub deferred_handlers: Rc<RefCell<Vec<(u32, Callback<()>)>>>,
     pub preview_config: CopyProp<Option<PreviewConfig>>,
+    pub preferred_element_size: CopyProp<Option<MenuElementSize>>,
     pub trigger_ref: NodeRef,
     pub trigger_rect: ReadSignal<Option<LayoutRect>>,
     pub preview_node: NodeRef,
@@ -409,14 +416,37 @@ impl ContextMenuContext {
 
     pub fn build_effective_spec(&self) -> ContextMenuSpec {
         let mut spec = self.spec.get().unwrap_or_default();
+        if let Some(size) = self.preferred_element_size.get() {
+            spec.preferred_element_size = size;
+        }
         let preview_node_id = self.preview_node.get();
-        if let Some(mut pv) = spec.preview.or_else(|| self.preview_config.get()) {
+        let pv_slot = self.preview_slot.get();
+        let slot_target = pv_slot.as_ref().and_then(|s| s.target_node_id.get());
+        let slot_bg = pv_slot.as_ref().and_then(|s| s.background_color.get());
+        let slot_size_mode = pv_slot.as_ref().and_then(|s| s.size_mode.get());
+        let mut pv_opt = spec.preview.or_else(|| self.preview_config.get());
+        if pv_opt.is_none()
+            && (preview_node_id.is_some()
+                || slot_target.is_some()
+                || slot_bg.is_some()
+                || slot_size_mode.is_some())
+        {
+            pv_opt = Some(PreviewConfig::default());
+        }
+        if let Some(mut pv) = pv_opt {
             if pv.custom_node_id.is_none() {
                 pv.custom_node_id = preview_node_id;
             }
+            if let Some(tid) = slot_target {
+                pv.target_node_id = Some(tid);
+            }
+            if let Some(bg) = slot_bg {
+                pv.background_color = Some(bg);
+            }
+            if let Some(sm) = slot_size_mode {
+                pv.size_mode = sm;
+            }
             spec.preview = Some(pv);
-        } else if let Some(nid) = preview_node_id {
-            spec.preview = Some(PreviewConfig::custom(nid));
         }
         for acc in self.accessories.get() {
             if spec.accessories.len() >= CONTEXT_MENU_MAX_ACCESSORIES {
@@ -431,7 +461,9 @@ impl ContextMenuContext {
                         .edge(acc.edge.get())
                         .alignment(acc.alignment.get())
                         .offset(acc.offset_x.get(), acc.offset_y.get())
-                        .interactive(acc.interactive.get()),
+                        .interactive(acc.interactive.get())
+                        .transition(acc.transition.get())
+                        .transition_delay_ms(acc.transition_delay_ms.get()),
                 );
             }
         }
@@ -486,10 +518,24 @@ pub fn use_context_menu_presentation() -> PresentationMode {
 #[inline]
 pub fn use_context_menu_preview_config() -> PreviewConfig {
     try_use_context::<ContextMenuContext>()
-        .and_then(|c| {
-            c.preview_config
+        .map(|c| {
+            let mut pv = c
+                .preview_config
                 .get()
                 .or_else(|| c.spec.get().and_then(|s| s.preview))
+                .unwrap_or_default();
+            if let Some(slot) = c.preview_slot.get() {
+                if let Some(tid) = slot.target_node_id.get() {
+                    pv.target_node_id = Some(tid);
+                }
+                if let Some(bg) = slot.background_color.get() {
+                    pv.background_color = Some(bg);
+                }
+                if let Some(sm) = slot.size_mode.get() {
+                    pv.size_mode = sm;
+                }
+            }
+            pv
         })
         .unwrap_or_default()
 }

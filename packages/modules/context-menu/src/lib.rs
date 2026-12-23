@@ -6,7 +6,9 @@
 //! dependencies. Attach [`ContextMenu`] to any live host view node to bind platform-native
 //! context menus:
 //! - iOS / iPadOS / visionOS: `UIContextMenuInteraction` + `UIContextMenuInteractionDelegate`
-//!   (`UIAction`, `UIMenu`, `UIDeferredMenuElement`, custom preview `UIViewController`, interactive [`MenuAccessory`] views)
+//!   (`UIAction`, `UIMenu`, `UIDeferredMenuElement`, `MenuElementSize`, tinted SF Symbol icons via
+//!   `MenuIconRenderingMode`, custom/targeted [`PreviewConfig`], interactive [`MenuAccessory`] views
+//!   with `AccessoryEdge::Auto`, `StretchTarget`/`StretchScreen`, and `AccessoryTransition`)
 //! - macOS: AppKit `NSMenu` / `NSMenuItem` with submenus, subtitles, tri-state checkmarks, and right-click popup
 //! - SwiftUI: `.contextMenu` modifier with nested `Menu` and preview support
 //! - Web: `contextmenu` + touch long-press with top-layer `popover="manual"` `role="menu"` and roving focus
@@ -80,6 +82,7 @@
 #![warn(missing_docs)]
 
 mod codec;
+mod events;
 pub mod policy;
 mod preview;
 mod session;
@@ -88,6 +91,7 @@ pub mod stack;
 mod tests;
 mod tree;
 mod types;
+mod wire;
 
 use nativeview_abi::{
     EventBatchBuf, EventFlags, Key64, NodeId, SurfaceId, TimestampUs, ValidatedEvent,
@@ -109,20 +113,32 @@ pub use codec::{
     ContextMenuSpecView,
 };
 pub use types::{
-    AccessoryAlignment, AccessoryEdge, AccessoryLocation, CONTEXT_MENU_ACCESSORY_ALIGNMENT_CENTER,
-    CONTEXT_MENU_ACCESSORY_ALIGNMENT_END, CONTEXT_MENU_ACCESSORY_ALIGNMENT_START,
+    AccessoryAlignment, AccessoryEdge, AccessoryLocation, AccessoryTransition,
+    CONTEXT_MENU_ACCESSORY_ALIGNMENT_CENTER, CONTEXT_MENU_ACCESSORY_ALIGNMENT_END,
+    CONTEXT_MENU_ACCESSORY_ALIGNMENT_START, CONTEXT_MENU_ACCESSORY_ALIGNMENT_STRETCH_SCREEN,
+    CONTEXT_MENU_ACCESSORY_ALIGNMENT_STRETCH_TARGET, CONTEXT_MENU_ACCESSORY_EDGE_AUTO,
     CONTEXT_MENU_ACCESSORY_EDGE_BOTTOM, CONTEXT_MENU_ACCESSORY_EDGE_LEADING,
     CONTEXT_MENU_ACCESSORY_EDGE_TOP, CONTEXT_MENU_ACCESSORY_EDGE_TRAILING,
     CONTEXT_MENU_ACCESSORY_LOCATION_MENU, CONTEXT_MENU_ACCESSORY_LOCATION_PREVIEW,
+    CONTEXT_MENU_ACCESSORY_TRANSITION_FADE, CONTEXT_MENU_ACCESSORY_TRANSITION_FADE_SCALE,
+    CONTEXT_MENU_ACCESSORY_TRANSITION_NONE, CONTEXT_MENU_ACCESSORY_TRANSITION_SLIDE,
     CONTEXT_MENU_ACCESSORY_WORDS, CONTEXT_MENU_ELEMENT_ACTION, CONTEXT_MENU_ELEMENT_DEFERRED,
-    CONTEXT_MENU_ELEMENT_SEPARATOR, CONTEXT_MENU_ELEMENT_SUBMENU, CONTEXT_MENU_MAX_ACCESSORIES,
-    CONTEXT_MENU_MAX_DEFERRED_ENTRIES, CONTEXT_MENU_MAX_DEPTH, CONTEXT_MENU_MAX_ITEMS,
-    CONTEXT_MENU_MAX_STR_BYTES, CONTEXT_MENU_SPEC_FLAG_HAS_ACCESSORIES,
-    CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW, CONTEXT_MENU_SPEC_HEADER_WORDS, CONTEXT_MENU_WIRE_POLICY,
-    CONTEXT_MENU_WIRE_VERSION, ContextMenuDeferred, ContextMenuEvent, ContextMenuEventData,
-    ContextMenuItem, ContextMenuSpec, DeferredResolution, MenuAccessory, MenuAction,
-    MenuActionAttributes, MenuItemState, MenuSubmenu, MenuSubmenuOptions, PreviewCommitStyle,
-    PreviewConfig,
+    CONTEXT_MENU_ELEMENT_SEPARATOR, CONTEXT_MENU_ELEMENT_SIZE_DEFAULT,
+    CONTEXT_MENU_ELEMENT_SIZE_LARGE, CONTEXT_MENU_ELEMENT_SIZE_MEDIUM,
+    CONTEXT_MENU_ELEMENT_SIZE_SMALL, CONTEXT_MENU_ELEMENT_SUBMENU,
+    CONTEXT_MENU_ICON_RENDERING_AUTOMATIC, CONTEXT_MENU_ICON_RENDERING_HIERARCHICAL,
+    CONTEXT_MENU_ICON_RENDERING_MONOCHROME, CONTEXT_MENU_ICON_RENDERING_MULTICOLOR,
+    CONTEXT_MENU_ITEM_STATE_MIXED, CONTEXT_MENU_ITEM_STATE_OFF, CONTEXT_MENU_ITEM_STATE_ON,
+    CONTEXT_MENU_MAX_ACCESSORIES, CONTEXT_MENU_MAX_DEFERRED_ENTRIES, CONTEXT_MENU_MAX_DEPTH,
+    CONTEXT_MENU_MAX_ITEMS, CONTEXT_MENU_MAX_STR_BYTES, CONTEXT_MENU_MAX_TRANSITION_DELAY_MS,
+    CONTEXT_MENU_PREVIEW_COMMIT_DISMISS, CONTEXT_MENU_PREVIEW_COMMIT_POP,
+    CONTEXT_MENU_PREVIEW_SIZE_INHERIT, CONTEXT_MENU_PREVIEW_SIZE_STRETCH,
+    CONTEXT_MENU_SPEC_FLAG_HAS_ACCESSORIES, CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW,
+    CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW_BG_COLOR, CONTEXT_MENU_SPEC_HEADER_WORDS,
+    CONTEXT_MENU_WIRE_POLICY, CONTEXT_MENU_WIRE_VERSION, ContextMenuDeferred, ContextMenuEvent,
+    ContextMenuEventData, ContextMenuItem, ContextMenuSpec, DeferredResolution, MenuAccessory,
+    MenuAction, MenuActionAttributes, MenuElementSize, MenuIconRenderingMode, MenuItemState,
+    MenuSubmenu, MenuSubmenuOptions, PreviewCommitStyle, PreviewConfig, PreviewSize,
 };
 
 /// Declarative native context menu attachment table (`nv.context_menu`).

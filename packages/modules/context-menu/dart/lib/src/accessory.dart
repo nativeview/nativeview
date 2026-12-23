@@ -1,10 +1,60 @@
-/// Pure-Dart accessory placement enums and value model for `nv.res.context_menu_spec`.
+/// Pure-Dart accessory placement enums, customization enums, and geometry solver for
+/// `nv.res.context_menu_spec` (wire v3).
 library;
 
 import 'dart:math' as math;
 
 import 'nv_context_menu_policy.generated.dart';
 import 'nv_context_menu_wire_policy.generated.dart';
+
+enum NvMenuElementSize {
+  defaultSize(NvContextMenuWirePolicy.contextMenuElementSizeDefault),
+  small(NvContextMenuWirePolicy.contextMenuElementSizeSmall),
+  medium(NvContextMenuWirePolicy.contextMenuElementSizeMedium),
+  large(NvContextMenuWirePolicy.contextMenuElementSizeLarge);
+
+  const NvMenuElementSize(this.wire);
+  final int wire;
+
+  static NvMenuElementSize? fromWire(int wire) {
+    for (final v in values) {
+      if (v.wire == wire) return v;
+    }
+    return null;
+  }
+}
+
+enum NvMenuIconRenderingMode {
+  automatic(NvContextMenuWirePolicy.contextMenuIconRenderingAutomatic),
+  monochrome(NvContextMenuWirePolicy.contextMenuIconRenderingMonochrome),
+  hierarchical(NvContextMenuWirePolicy.contextMenuIconRenderingHierarchical),
+  multicolor(NvContextMenuWirePolicy.contextMenuIconRenderingMulticolor);
+
+  const NvMenuIconRenderingMode(this.wire);
+  final int wire;
+
+  static NvMenuIconRenderingMode? fromWire(int wire) {
+    for (final v in values) {
+      if (v.wire == wire) return v;
+    }
+    return null;
+  }
+}
+
+enum NvPreviewSize {
+  inherit(NvContextMenuWirePolicy.contextMenuPreviewSizeInherit),
+  stretch(NvContextMenuWirePolicy.contextMenuPreviewSizeStretch);
+
+  const NvPreviewSize(this.wire);
+  final int wire;
+
+  static NvPreviewSize? fromWire(int wire) {
+    for (final v in values) {
+      if (v.wire == wire) return v;
+    }
+    return null;
+  }
+}
 
 enum NvAccessoryLocation {
   preview(NvContextMenuWirePolicy.contextMenuAccessoryLocationPreview),
@@ -25,7 +75,8 @@ enum NvAccessoryEdge {
   top(NvContextMenuWirePolicy.contextMenuAccessoryEdgeTop),
   bottom(NvContextMenuWirePolicy.contextMenuAccessoryEdgeBottom),
   leading(NvContextMenuWirePolicy.contextMenuAccessoryEdgeLeading),
-  trailing(NvContextMenuWirePolicy.contextMenuAccessoryEdgeTrailing);
+  trailing(NvContextMenuWirePolicy.contextMenuAccessoryEdgeTrailing),
+  auto(NvContextMenuWirePolicy.contextMenuAccessoryEdgeAuto);
 
   const NvAccessoryEdge(this.wire);
   final int wire;
@@ -41,12 +92,31 @@ enum NvAccessoryEdge {
 enum NvAccessoryAlignment {
   start(NvContextMenuWirePolicy.contextMenuAccessoryAlignmentStart),
   center(NvContextMenuWirePolicy.contextMenuAccessoryAlignmentCenter),
-  end(NvContextMenuWirePolicy.contextMenuAccessoryAlignmentEnd);
+  end(NvContextMenuWirePolicy.contextMenuAccessoryAlignmentEnd),
+  stretchTarget(NvContextMenuWirePolicy.contextMenuAccessoryAlignmentStretchTarget),
+  stretchScreen(NvContextMenuWirePolicy.contextMenuAccessoryAlignmentStretchScreen);
 
   const NvAccessoryAlignment(this.wire);
   final int wire;
 
   static NvAccessoryAlignment? fromWire(int wire) {
+    for (final v in values) {
+      if (v.wire == wire) return v;
+    }
+    return null;
+  }
+}
+
+enum NvAccessoryTransition {
+  fadeScale(NvContextMenuWirePolicy.contextMenuAccessoryTransitionFadeScale),
+  none(NvContextMenuWirePolicy.contextMenuAccessoryTransitionNone),
+  fade(NvContextMenuWirePolicy.contextMenuAccessoryTransitionFade),
+  slide(NvContextMenuWirePolicy.contextMenuAccessoryTransitionSlide);
+
+  const NvAccessoryTransition(this.wire);
+  final int wire;
+
+  static NvAccessoryTransition? fromWire(int wire) {
     for (final v in values) {
       if (v.wire == wire) return v;
     }
@@ -63,6 +133,8 @@ final class NvContextMenuAccessory {
     this.offsetX = 0.0,
     this.offsetY = 0.0,
     this.interactive = true,
+    this.transition = NvAccessoryTransition.fadeScale,
+    this.transitionDelayMs = 0,
   });
 
   final int nodeId;
@@ -72,6 +144,8 @@ final class NvContextMenuAccessory {
   final double offsetX;
   final double offsetY;
   final bool interactive;
+  final NvAccessoryTransition transition;
+  final int transitionDelayMs;
 
   @override
   bool operator ==(Object other) =>
@@ -82,11 +156,22 @@ final class NvContextMenuAccessory {
       other.alignment == alignment &&
       other.offsetX == offsetX &&
       other.offsetY == offsetY &&
-      other.interactive == interactive;
+      other.interactive == interactive &&
+      other.transition == transition &&
+      other.transitionDelayMs == transitionDelayMs;
 
   @override
-  int get hashCode =>
-      Object.hash(nodeId, location, edge, alignment, offsetX, offsetY, interactive);
+  int get hashCode => Object.hash(
+        nodeId,
+        location,
+        edge,
+        alignment,
+        offsetX,
+        offsetY,
+        interactive,
+        transition,
+        transitionDelayMs,
+      );
 }
 
 /// Default logical gap between sibling accessories sharing the same `(location, edge)`.
@@ -124,25 +209,66 @@ final class NvAccessoryRect {
   String toString() => 'NvAccessoryRect($x, $y, $width, $height)';
 }
 
-double _alignHorizontal(double start, double targetW, double itemW, NvAccessoryAlignment align, bool isRtl) {
-  return switch (align) {
-    NvAccessoryAlignment.start => isRtl ? start + targetW - itemW : start,
-    NvAccessoryAlignment.center => start + (targetW - itemW) * 0.5,
-    NvAccessoryAlignment.end => isRtl ? start : start + targetW - itemW,
-  };
+NvAccessoryEdge _resolveAutoEdge(
+  NvAccessoryEdge edge,
+  NvAccessoryRect target,
+  NvAccessoryRect? viewport,
+  double margin,
+) {
+  if (edge != NvAccessoryEdge.auto) return edge;
+  if (viewport != null && !viewport.isEmpty) {
+    final spaceAbove = target.y - (viewport.y + margin);
+    final spaceBelow = (viewport.bottom - margin) - target.bottom;
+    return spaceBelow > spaceAbove ? NvAccessoryEdge.bottom : NvAccessoryEdge.top;
+  }
+  return NvAccessoryEdge.top;
 }
 
-double _alignVertical(double start, double targetH, double itemH, NvAccessoryAlignment align) {
-  return switch (align) {
-    NvAccessoryAlignment.start => start,
-    NvAccessoryAlignment.center => start + (targetH - itemH) * 0.5,
-    NvAccessoryAlignment.end => start + targetH - itemH,
+(double, double) _alignCrossAxis(
+  double targetStart,
+  double targetLen,
+  double itemLen,
+  double offset,
+  NvAccessoryAlignment align,
+  bool flip,
+  bool hasVp,
+  double vpStart,
+  double vpLen,
+  double margin,
+) {
+  if (align == NvAccessoryAlignment.stretchTarget) {
+    final len = targetLen > 0.0 ? targetLen : itemLen;
+    return (targetStart + offset, len);
+  }
+  if (align == NvAccessoryAlignment.stretchScreen) {
+    if (hasVp) {
+      final avail = math.max(0.0, vpLen - 2.0 * margin);
+      final len = avail > 0.0 ? avail : itemLen;
+      return (vpStart + margin + offset, len);
+    }
+    final len = targetLen > 0.0 ? targetLen : itemLen;
+    return (targetStart + offset, len);
+  }
+  var eff = align;
+  if (flip) {
+    if (align == NvAccessoryAlignment.start) {
+      eff = NvAccessoryAlignment.end;
+    } else if (align == NvAccessoryAlignment.end) {
+      eff = NvAccessoryAlignment.start;
+    }
+  }
+  final pos = switch (eff) {
+    NvAccessoryAlignment.start => targetStart,
+    NvAccessoryAlignment.end => targetStart + targetLen - itemLen,
+    _ => targetStart + (targetLen - itemLen) * 0.5,
   };
+  return (pos + offset, itemLen);
 }
 
 /// Computes positioned and viewport-clamped rects for [accessories] anchored to [previewRect]
-/// (falling back to [menuRect] when absent) or [menuRect], stacking siblings on the same
-/// `(location, edge)` and mirroring `leading`/`trailing` and horizontal `start`/`end` in RTL.
+/// (falling back to [menuRect] when absent) or [menuRect], resolving `auto` edges and
+/// `stretchTarget`/`stretchScreen` alignments, stacking siblings on the same `(location, edge)`,
+/// and mirroring `leading`/`trailing` and horizontal `start`/`end` in RTL.
 List<NvAccessoryRect> nvComputeAccessoryRects(
   List<NvContextMenuAccessory> accessories,
   List<({double width, double height})> sizes, {
@@ -153,17 +279,19 @@ List<NvAccessoryRect> nvComputeAccessoryRects(
   bool isRtl = false,
   double stackGap = nvContextMenuAccessoryStackGap,
 }) {
-  final margin = (viewportMargin ?? NvContextMenuPolicy.contextMenuViewportMarginPx.toDouble()).clamp(0.0, double.infinity);
+  final margin = (viewportMargin ?? NvContextMenuPolicy.contextMenuViewportMarginPx.toDouble())
+      .clamp(0.0, double.infinity);
   final hasPreview = previewRect != null && !previewRect.isEmpty;
   final hasMenu = !menuRect.isEmpty;
+  final hasVp = viewport != null && !viewport.isEmpty;
   final edgeStacks = List<double>.filled(8, 0.0);
   final out = <NvAccessoryRect>[];
 
   for (var i = 0; i < accessories.length; i++) {
     final acc = accessories[i];
     final sz = i < sizes.length ? sizes[i] : (width: 0.0, height: 0.0);
-    final w = (sz.width.isFinite && sz.width > 0.0) ? sz.width : nvContextMenuAccessoryFallbackWidth;
-    final h = (sz.height.isFinite && sz.height > 0.0) ? sz.height : nvContextMenuAccessoryFallbackHeight;
+    final baseW = (sz.width.isFinite && sz.width > 0.0) ? sz.width : nvContextMenuAccessoryFallbackWidth;
+    final baseH = (sz.height.isFinite && sz.height > 0.0) ? sz.height : nvContextMenuAccessoryFallbackHeight;
     final ox = acc.offsetX.isFinite ? acc.offsetX : 0.0;
     final oy = acc.offsetY.isFinite ? acc.offsetY : 0.0;
 
@@ -183,30 +311,54 @@ List<NvAccessoryRect> nvComputeAccessoryRects(
       target = menuRect;
     }
 
-    final slot = effLoc.index * 4 + acc.edge.index;
+    final resolvedEdge = _resolveAutoEdge(acc.edge, target, viewport, margin);
+    final slot = effLoc.index * 4 + resolvedEdge.index;
     final stack = edgeStacks[slot];
     double x;
     double y;
-    switch (acc.edge) {
+    var w = baseW;
+    var h = baseH;
+    switch (resolvedEdge) {
       case NvAccessoryEdge.top:
-        x = _alignHorizontal(target.x, target.width, w, acc.alignment, isRtl) + ox;
+      case NvAccessoryEdge.auto:
+        final (cx, cw) = _alignCrossAxis(
+          target.x, target.width, baseW, ox, acc.alignment, isRtl, hasVp,
+          hasVp ? viewport.x : 0.0, hasVp ? viewport.width : 0.0, margin,
+        );
+        x = cx;
+        w = cw;
         y = target.y - h + oy - stack;
         edgeStacks[slot] = stack + h + stackGap;
       case NvAccessoryEdge.bottom:
-        x = _alignHorizontal(target.x, target.width, w, acc.alignment, isRtl) + ox;
+        final (cx, cw) = _alignCrossAxis(
+          target.x, target.width, baseW, ox, acc.alignment, isRtl, hasVp,
+          hasVp ? viewport.x : 0.0, hasVp ? viewport.width : 0.0, margin,
+        );
+        x = cx;
+        w = cw;
         y = target.bottom + oy + stack;
         edgeStacks[slot] = stack + h + stackGap;
       case NvAccessoryEdge.leading:
+        final (cy, ch) = _alignCrossAxis(
+          target.y, target.height, baseH, oy, acc.alignment, false, hasVp,
+          hasVp ? viewport.y : 0.0, hasVp ? viewport.height : 0.0, margin,
+        );
         x = isRtl ? (target.right - ox + stack) : (target.x - w + ox - stack);
-        y = _alignVertical(target.y, target.height, h, acc.alignment) + oy;
+        y = cy;
+        h = ch;
         edgeStacks[slot] = stack + w + stackGap;
       case NvAccessoryEdge.trailing:
+        final (cy, ch) = _alignCrossAxis(
+          target.y, target.height, baseH, oy, acc.alignment, false, hasVp,
+          hasVp ? viewport.y : 0.0, hasVp ? viewport.height : 0.0, margin,
+        );
         x = isRtl ? (target.x - w - ox - stack) : (target.right + ox + stack);
-        y = _alignVertical(target.y, target.height, h, acc.alignment) + oy;
+        y = cy;
+        h = ch;
         edgeStacks[slot] = stack + w + stackGap;
     }
 
-    if (viewport != null && !viewport.isEmpty) {
+    if (hasVp) {
       final minX = viewport.x + margin;
       final maxX = math.max(minX, viewport.right - margin - w);
       final minY = viewport.y + margin;

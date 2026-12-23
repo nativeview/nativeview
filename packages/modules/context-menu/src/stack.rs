@@ -155,27 +155,80 @@ fn finite_or_zero(v: f32) -> f32 {
     if v.is_finite() { v } else { 0.0 }
 }
 
+/// Resolves [`AccessoryEdge::Auto`] into `Top` or `Bottom` based on available viewport space above
+/// vs below `target`. Defaults to `Top` when viewport is absent or space is equal.
 #[inline]
-fn align_axis(
+fn resolve_auto_edge(
+    edge: AccessoryEdge,
+    target: StackRect,
+    viewport: Option<(f32, f32)>,
+    margin: f32,
+) -> AccessoryEdge {
+    if edge != AccessoryEdge::Auto {
+        return edge;
+    }
+    if let Some((_, vh)) = viewport {
+        let space_above = target.y - margin;
+        let space_below = (vh - margin) - target.bottom();
+        if space_below > space_above {
+            AccessoryEdge::Bottom
+        } else {
+            AccessoryEdge::Top
+        }
+    } else {
+        AccessoryEdge::Top
+    }
+}
+
+/// Resolves cross-axis `(position, length, pinned_to_viewport)` for an accessory alignment.
+#[inline]
+fn align_cross_axis(
     target_start: f32,
     target_len: f32,
     item_len: f32,
+    offset: f32,
     align: AccessoryAlignment,
     flip: bool,
-) -> f32 {
-    let effective = if flip {
-        match align {
-            AccessoryAlignment::Start => AccessoryAlignment::End,
-            AccessoryAlignment::Center => AccessoryAlignment::Center,
-            AccessoryAlignment::End => AccessoryAlignment::Start,
+    viewport_len: Option<f32>,
+    margin: f32,
+) -> (f32, f32, bool) {
+    match align {
+        AccessoryAlignment::StretchTarget => {
+            let len = if target_len > 0.0 { target_len } else { item_len };
+            (target_start + offset, len, false)
         }
-    } else {
-        align
-    };
-    match effective {
-        AccessoryAlignment::Start => target_start,
-        AccessoryAlignment::Center => target_start + (target_len - item_len) * 0.5,
-        AccessoryAlignment::End => target_start + target_len - item_len,
+        AccessoryAlignment::StretchScreen => {
+            if let Some(vlen) = viewport_len {
+                let avail = (vlen - 2.0 * margin).max(0.0);
+                let len = if avail > 0.0 { avail } else { item_len };
+                let max_pos = (vlen - margin - len).max(margin);
+                let pos = (margin + offset).clamp(margin, max_pos);
+                (pos, len, true)
+            } else {
+                let len = if target_len > 0.0 { target_len } else { item_len };
+                (target_start + offset, len, false)
+            }
+        }
+        AccessoryAlignment::Start | AccessoryAlignment::Center | AccessoryAlignment::End => {
+            let effective = if flip {
+                match align {
+                    AccessoryAlignment::Start => AccessoryAlignment::End,
+                    AccessoryAlignment::End => AccessoryAlignment::Start,
+                    other => other,
+                }
+            } else {
+                align
+            };
+            let pos = match effective {
+                AccessoryAlignment::Start => target_start,
+                AccessoryAlignment::Center => target_start + (target_len - item_len) * 0.5,
+                AccessoryAlignment::End => target_start + target_len - item_len,
+                AccessoryAlignment::StretchTarget | AccessoryAlignment::StretchScreen => {
+                    target_start
+                }
+            };
+            (pos + offset, item_len, false)
+        }
     }
 }
 
@@ -186,7 +239,7 @@ fn slot_index(loc: AccessoryLocation, edge: AccessoryEdge) -> usize {
         AccessoryLocation::Menu => 1,
     };
     let e = match edge {
-        AccessoryEdge::Top => 0,
+        AccessoryEdge::Top | AccessoryEdge::Auto => 0,
         AccessoryEdge::Bottom => 1,
         AccessoryEdge::Leading => 2,
         AccessoryEdge::Trailing => 3,
@@ -194,79 +247,16 @@ fn slot_index(loc: AccessoryLocation, edge: AccessoryEdge) -> usize {
     l * 4 + e
 }
 
-/// Computes non-overlapping, rigidly viewport-clamped rects for a context menu panel, optional
-/// lifted preview, and any attached [`crate::MenuAccessory`] overlays.
-#[must_use]
-pub fn compute_menu_stack(input: &MenuStackInput<'_>) -> MenuStackLayout {
-    let (menu_w, menu_h) = valid_size(input.menu_size, DEFAULT_MENU_SIZE);
-    let preview_sz = input
-        .preview_size
-        .map(|s| valid_size(s, DEFAULT_PREVIEW_SIZE));
-    let has_preview = preview_sz.is_some();
-    let stack_gap = if input.stack_gap.is_finite() && input.stack_gap >= 0.0 {
-        input.stack_gap
-    } else {
-        DEFAULT_STACK_GAP
-    };
-    let acc_gap = if input.accessory_stack_gap.is_finite() && input.accessory_stack_gap >= 0.0 {
-        input.accessory_stack_gap
-    } else {
-        DEFAULT_ACCESSORY_STACK_GAP
-    };
-    let margin = if input.viewport_margin.is_finite() && input.viewport_margin >= 0.0 {
-        input.viewport_margin
-    } else {
-        menu_viewport_margin()
-    };
-
-    let viewport = input.viewport.and_then(|(vw, vh)| {
-        (vw.is_finite() && vh.is_finite() && vw > 0.0 && vh > 0.0).then_some((vw, vh))
-    });
-    let trigger = input.trigger_rect.filter(|r| {
-        r.x.is_finite()
-            && r.y.is_finite()
-            && r.w.is_finite()
-            && r.h.is_finite()
-            && (r.w > 0.0 || r.h > 0.0)
-    });
-
-    // Reserve extra vertical gap between Preview and Menu when accessories sit between them.
-    let mut between_gap = stack_gap;
-    if has_preview {
-        let mut pb_stack = 0.0f32;
-        let mut preview_bottom_span = 0.0f32;
-        let mut mt_stack = 0.0f32;
-        let mut menu_top_span = 0.0f32;
-        for acc in input.accessories {
-            let (_, ah) = valid_size(acc.size, DEFAULT_ACCESSORY_SIZE);
-            let oy = finite_or_zero(acc.offset_y);
-            match (acc.location, acc.edge) {
-                (AccessoryLocation::Preview, AccessoryEdge::Bottom) => {
-                    let reach = (pb_stack + oy + ah).max(0.0);
-                    preview_bottom_span = preview_bottom_span.max(reach);
-                    pb_stack += ah + acc_gap;
-                }
-                (AccessoryLocation::Menu, AccessoryEdge::Top) => {
-                    let reach = (mt_stack - oy + ah).max(0.0);
-                    menu_top_span = menu_top_span.max(reach);
-                    mt_stack += ah + acc_gap;
-                }
-                _ => {}
-            }
-        }
-        if preview_bottom_span > 0.0 {
-            between_gap += preview_bottom_span + stack_gap;
-        }
-        if menu_top_span > 0.0 {
-            between_gap += menu_top_span + stack_gap;
-        }
-    }
-
-    // 1. Place Menu and optional Preview relative to the anchor / trigger / viewport.
-    let (mut menu, mut preview) = if let Some((ax, ay)) = input
-        .anchor_point
-        .filter(|(x, y)| x.is_finite() && y.is_finite())
-    {
+fn place_menu_and_preview(
+    anchor_point: Option<(f32, f32)>,
+    trigger: Option<StackRect>,
+    viewport: Option<(f32, f32)>,
+    menu_size: (f32, f32),
+    preview_sz: Option<(f32, f32)>,
+    between_gap: f32,
+) -> (StackRect, Option<StackRect>) {
+    let (menu_w, menu_h) = menu_size;
+    if let Some((ax, ay)) = anchor_point {
         if let Some((pw, ph)) = preview_sz {
             let menu_r = StackRect::new(ax, ay, menu_w, menu_h);
             let pv_r = StackRect::new(ax, ay - ph - between_gap, pw, ph);
@@ -303,12 +293,105 @@ pub fn compute_menu_stack(input: &MenuStackInput<'_>) -> MenuStackLayout {
         (menu_r, Some(pv_r))
     } else {
         (StackRect::new(48.0, 48.0, menu_w, menu_h), None)
+    }
+}
+
+/// Computes non-overlapping, rigidly viewport-clamped rects for a context menu panel, optional
+/// lifted preview, and any attached [`crate::MenuAccessory`] overlays.
+#[must_use]
+pub fn compute_menu_stack(input: &MenuStackInput<'_>) -> MenuStackLayout {
+    let menu_sz = valid_size(input.menu_size, DEFAULT_MENU_SIZE);
+    let preview_sz = input
+        .preview_size
+        .map(|s| valid_size(s, DEFAULT_PREVIEW_SIZE));
+    let has_preview = preview_sz.is_some();
+    let stack_gap = if input.stack_gap.is_finite() && input.stack_gap >= 0.0 {
+        input.stack_gap
+    } else {
+        DEFAULT_STACK_GAP
     };
+    let acc_gap = if input.accessory_stack_gap.is_finite() && input.accessory_stack_gap >= 0.0 {
+        input.accessory_stack_gap
+    } else {
+        DEFAULT_ACCESSORY_STACK_GAP
+    };
+    let margin = if input.viewport_margin.is_finite() && input.viewport_margin >= 0.0 {
+        input.viewport_margin
+    } else {
+        menu_viewport_margin()
+    };
+
+    let viewport = input.viewport.and_then(|(vw, vh)| {
+        (vw.is_finite() && vh.is_finite() && vw > 0.0 && vh > 0.0).then_some((vw, vh))
+    });
+    let anchor_point = input
+        .anchor_point
+        .filter(|(x, y)| x.is_finite() && y.is_finite());
+    let trigger = input.trigger_rect.filter(|r| {
+        r.x.is_finite()
+            && r.y.is_finite()
+            && r.w.is_finite()
+            && r.h.is_finite()
+            && (r.w > 0.0 || r.h > 0.0)
+    });
+
+    // Resolve `AccessoryEdge::Auto` against the initial anchor positions so flipped accessories
+    // sitting between Preview and Menu are also reserved in `between_gap`.
+    let (init_menu, init_preview) =
+        place_menu_and_preview(anchor_point, trigger, viewport, menu_sz, preview_sz, stack_gap);
+    let resolved_edges: Vec<AccessoryEdge> = input
+        .accessories
+        .iter()
+        .map(|acc| {
+            let target = match (acc.location, init_preview) {
+                (AccessoryLocation::Preview, Some(pv)) => pv,
+                _ => init_menu,
+            };
+            resolve_auto_edge(acc.edge, target, viewport, margin)
+        })
+        .collect();
+
+    // Reserve extra vertical gap between Preview and Menu when accessories sit between them.
+    let mut between_gap = stack_gap;
+    if has_preview {
+        let mut pb_stack = 0.0f32;
+        let mut preview_bottom_span = 0.0f32;
+        let mut mt_stack = 0.0f32;
+        let mut menu_top_span = 0.0f32;
+        for (acc, &edge) in input.accessories.iter().zip(&resolved_edges) {
+            let (_, ah) = valid_size(acc.size, DEFAULT_ACCESSORY_SIZE);
+            let oy = finite_or_zero(acc.offset_y);
+            match (acc.location, edge) {
+                (AccessoryLocation::Preview, AccessoryEdge::Bottom) => {
+                    let reach = (pb_stack + oy + ah).max(0.0);
+                    preview_bottom_span = preview_bottom_span.max(reach);
+                    pb_stack += ah + acc_gap;
+                }
+                (AccessoryLocation::Menu, AccessoryEdge::Top) => {
+                    let reach = (mt_stack - oy + ah).max(0.0);
+                    menu_top_span = menu_top_span.max(reach);
+                    mt_stack += ah + acc_gap;
+                }
+                _ => {}
+            }
+        }
+        if preview_bottom_span > 0.0 {
+            between_gap += preview_bottom_span + stack_gap;
+        }
+        if menu_top_span > 0.0 {
+            between_gap += menu_top_span + stack_gap;
+        }
+    }
+
+    // 1. Place Menu and optional Preview relative to the anchor / trigger / viewport.
+    let (mut menu, mut preview) =
+        place_menu_and_preview(anchor_point, trigger, viewport, menu_sz, preview_sz, between_gap);
 
     // 2. Place each Accessory relative to its anchor surface, stacking siblings on the same edge.
     let mut edge_stacks = [0.0f32; 8];
     let mut accessories = Vec::with_capacity(input.accessories.len());
-    for acc in input.accessories {
+    let mut screen_pins = Vec::with_capacity(input.accessories.len());
+    for (acc, &edge) in input.accessories.iter().zip(&resolved_edges) {
         let (aw, ah) = valid_size(acc.size, DEFAULT_ACCESSORY_SIZE);
         let ox = finite_or_zero(acc.offset_x);
         let oy = finite_or_zero(acc.offset_y);
@@ -316,42 +399,80 @@ pub fn compute_menu_stack(input: &MenuStackInput<'_>) -> MenuStackLayout {
             (AccessoryLocation::Preview, Some(pv)) => (AccessoryLocation::Preview, pv),
             _ => (AccessoryLocation::Menu, menu),
         };
-        let slot = slot_index(eff_loc, acc.edge);
+        let slot = slot_index(eff_loc, edge);
         let stack_off = edge_stacks[slot];
-        let place_left = (acc.edge == AccessoryEdge::Leading && !input.is_rtl)
-            || (acc.edge == AccessoryEdge::Trailing && input.is_rtl);
-        let rect = match acc.edge {
-            AccessoryEdge::Top => {
-                let x = align_axis(target.x, target.w, aw, acc.alignment, input.is_rtl) + ox;
+        let place_left = (edge == AccessoryEdge::Leading && !input.is_rtl)
+            || (edge == AccessoryEdge::Trailing && input.is_rtl);
+        let (rect, pin_x, pin_y) = match edge {
+            AccessoryEdge::Top | AccessoryEdge::Auto => {
+                let (x, w, px) = align_cross_axis(
+                    target.x,
+                    target.w,
+                    aw,
+                    ox,
+                    acc.alignment,
+                    input.is_rtl,
+                    viewport.map(|(vw, _)| vw),
+                    margin,
+                );
                 let y = target.y - ah + oy - stack_off;
                 edge_stacks[slot] += ah + acc_gap;
-                StackRect::new(x, y, aw, ah)
+                (StackRect::new(x, y, w, ah), px, false)
             }
             AccessoryEdge::Bottom => {
-                let x = align_axis(target.x, target.w, aw, acc.alignment, input.is_rtl) + ox;
+                let (x, w, px) = align_cross_axis(
+                    target.x,
+                    target.w,
+                    aw,
+                    ox,
+                    acc.alignment,
+                    input.is_rtl,
+                    viewport.map(|(vw, _)| vw),
+                    margin,
+                );
                 let y = target.bottom() + oy + stack_off;
                 edge_stacks[slot] += ah + acc_gap;
-                StackRect::new(x, y, aw, ah)
+                (StackRect::new(x, y, w, ah), px, false)
             }
             AccessoryEdge::Leading | AccessoryEdge::Trailing if place_left => {
                 let eff_ox = if input.is_rtl { -ox } else { ox };
                 let x = target.x - aw + eff_ox - stack_off;
-                let y = align_axis(target.y, target.h, ah, acc.alignment, false) + oy;
+                let (y, h, py) = align_cross_axis(
+                    target.y,
+                    target.h,
+                    ah,
+                    oy,
+                    acc.alignment,
+                    false,
+                    viewport.map(|(_, vh)| vh),
+                    margin,
+                );
                 edge_stacks[slot] += aw + acc_gap;
-                StackRect::new(x, y, aw, ah)
+                (StackRect::new(x, y, aw, h), false, py)
             }
             AccessoryEdge::Leading | AccessoryEdge::Trailing => {
                 let eff_ox = if input.is_rtl { -ox } else { ox };
                 let x = target.right() + eff_ox + stack_off;
-                let y = align_axis(target.y, target.h, ah, acc.alignment, false) + oy;
+                let (y, h, py) = align_cross_axis(
+                    target.y,
+                    target.h,
+                    ah,
+                    oy,
+                    acc.alignment,
+                    false,
+                    viewport.map(|(_, vh)| vh),
+                    margin,
+                );
                 edge_stacks[slot] += aw + acc_gap;
-                StackRect::new(x, y, aw, ah)
+                (StackRect::new(x, y, aw, h), false, py)
             }
         };
         accessories.push((acc.key, rect));
+        screen_pins.push((pin_x, pin_y));
     }
 
-    // 3. Rigidly clamp the union bounding box inside the viewport (or >= margin).
+    // 3. Rigidly clamp the union bounding box inside the viewport (or >= margin), keeping
+    //    `StretchScreen` axes pinned to the viewport safe area.
     let mut min_x = menu.x;
     let mut min_y = menu.y;
     let mut max_x = menu.right();
@@ -362,11 +483,15 @@ pub fn compute_menu_stack(input: &MenuStackInput<'_>) -> MenuStackLayout {
         max_x = max_x.max(pv.right());
         max_y = max_y.max(pv.bottom());
     }
-    for (_, r) in &accessories {
-        min_x = min_x.min(r.x);
-        min_y = min_y.min(r.y);
-        max_x = max_x.max(r.right());
-        max_y = max_y.max(r.bottom());
+    for ((_, r), &(pin_x, pin_y)) in accessories.iter().zip(&screen_pins) {
+        if !pin_x {
+            min_x = min_x.min(r.x);
+            max_x = max_x.max(r.right());
+        }
+        if !pin_y {
+            min_y = min_y.min(r.y);
+            max_y = max_y.max(r.bottom());
+        }
     }
 
     let mut dx = 0.0f32;
@@ -400,9 +525,13 @@ pub fn compute_menu_stack(input: &MenuStackInput<'_>) -> MenuStackLayout {
             pv.x += dx;
             pv.y += dy;
         }
-        for (_, r) in &mut accessories {
-            r.x += dx;
-            r.y += dy;
+        for ((_, r), &(pin_x, pin_y)) in accessories.iter_mut().zip(&screen_pins) {
+            if !pin_x {
+                r.x += dx;
+            }
+            if !pin_y {
+                r.y += dy;
+            }
         }
     }
 

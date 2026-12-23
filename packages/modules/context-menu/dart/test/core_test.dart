@@ -2,34 +2,42 @@ import 'package:nativeview_context_menu_dart/nativeview_context_menu_dart.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('ContextMenuSpec roundtrip, submenus, preview, and validation', () {
+  test('ContextMenuSpec v3 roundtrip, submenus, preview, icon styling, and validation', () {
     const spec = NvContextMenuSpec(
       title: 'Card',
+      preferredElementSize: NvMenuElementSize.medium,
       preview: NvContextMenuPreviewConfig(
         customNodeId: 12,
+        targetNodeId: 15,
         width: 240,
         height: 160,
         borderRadius: 12,
+        backgroundColor: 0xFF1E293B,
         commitStyle: NvPreviewCommitStyle.pop,
+        sizeMode: NvPreviewSize.stretch,
       ),
       accessories: <NvContextMenuAccessory>[
         NvContextMenuAccessory(
           nodeId: 13,
           location: NvAccessoryLocation.preview,
-          edge: NvAccessoryEdge.top,
-          alignment: NvAccessoryAlignment.center,
+          edge: NvAccessoryEdge.auto,
+          alignment: NvAccessoryAlignment.stretchTarget,
           offsetX: 0,
           offsetY: -12,
           interactive: true,
+          transition: NvAccessoryTransition.slide,
+          transitionDelayMs: 120,
         ),
         NvContextMenuAccessory(
           nodeId: 14,
           location: NvAccessoryLocation.menu,
           edge: NvAccessoryEdge.bottom,
-          alignment: NvAccessoryAlignment.end,
+          alignment: NvAccessoryAlignment.stretchScreen,
           offsetX: -4,
           offsetY: 8,
           interactive: false,
+          transition: NvAccessoryTransition.fade,
+          transitionDelayMs: 1000,
         ),
       ],
       items: <NvContextMenuItem>[
@@ -38,13 +46,18 @@ void main() {
           title: 'Pin',
           subtitle: 'Keep at top',
           icon: 'pin',
+          iconColor: 0xFFEB6325,
+          iconRendering: NvMenuIconRenderingMode.hierarchical,
           attributes: nvActionAttrKeepsPresented,
           state: NvMenuItemState.on,
         ),
         NvContextMenuItem.submenu(
           id: 10,
           title: 'Sort',
+          iconColor: 0,
+          iconRendering: NvMenuIconRenderingMode.multicolor,
           options: nvSubmenuOptDisplayInline | nvSubmenuOptSingleSelection,
+          preferredElementSize: NvMenuElementSize.small,
           children: <NvContextMenuItem>[
             NvContextMenuItem.action(id: 11, title: 'Name', state: NvMenuItemState.mixed),
           ],
@@ -65,19 +78,31 @@ void main() {
     expect(decoded, isNotNull);
     expect(decoded, spec);
     expect(decoded!.title, 'Card');
+    expect(decoded.preferredElementSize, NvMenuElementSize.medium);
+    expect(decoded.preview?.targetNodeId, 15);
+    expect(decoded.preview?.backgroundColor, 0xFF1E293B);
+    expect(decoded.preview?.sizeMode, NvPreviewSize.stretch);
     expect(decoded.accessories.length, 2);
-    expect(decoded.accessories[0].nodeId, 13);
-    expect(decoded.accessories[0].offsetY, -12.0);
-    expect(decoded.accessories[1].nodeId, 14);
-    expect(decoded.accessories[1].interactive, isFalse);
-    expect(decoded.preview?.commitStyle, NvPreviewCommitStyle.pop);
-    expect(decoded.items.length, 5);
-    expect(decoded.items[0].keepsMenuPresented, isTrue);
-    expect(decoded.items[4].isDestructive, isTrue);
+    expect(decoded.accessories[0].edge, NvAccessoryEdge.auto);
+    expect(decoded.accessories[0].alignment, NvAccessoryAlignment.stretchTarget);
+    expect(decoded.accessories[0].transition, NvAccessoryTransition.slide);
+    expect(decoded.accessories[0].transitionDelayMs, 120);
+    expect(decoded.accessories[1].alignment, NvAccessoryAlignment.stretchScreen);
+    expect(decoded.accessories[1].transition, NvAccessoryTransition.fade);
+    expect(decoded.accessories[1].transitionDelayMs, 1000);
+    expect(decoded.items[0].iconColor, 0xFFEB6325);
+    expect(decoded.items[0].iconRendering, NvMenuIconRenderingMode.hierarchical);
+    expect(decoded.items[1].preferredElementSize, NvMenuElementSize.small);
+    expect(decoded.items[1].iconColor, 0);
+    expect(decoded.items[1].iconRendering, NvMenuIconRenderingMode.multicolor);
 
     final badVer = bytes.sublist(0);
-    badVer[0] = 1;
+    badVer[0] = 2;
     expect(NvContextMenuCodec.decodeSpec(badVer), isNull);
+
+    final badBgFlag = bytes.sublist(0);
+    badBgFlag[4] = nvSpecFlagHasPreviewBgColor | nvSpecFlagHasAccessories;
+    expect(NvContextMenuCodec.decodeSpec(badBgFlag), isNull);
 
     final badCount = bytes.sublist(0);
     badCount[8] = 0;
@@ -86,6 +111,15 @@ void main() {
     final badBits = bytes.sublist(0);
     badBits[(nvContextMenuSpecHeaderWords + 1) * 4 + 3] |= 0x02;
     expect(NvContextMenuCodec.decodeSpec(badBits), isNull);
+
+    expect(
+      NvContextMenuCodec.encodeSpec(const NvContextMenuSpec(
+        accessories: <NvContextMenuAccessory>[
+          NvContextMenuAccessory(nodeId: 13, transitionDelayMs: 1001),
+        ],
+      )),
+      isNull,
+    );
 
     // Finite f64 values that overflow IEEE-754 f32 must be rejected on encode.
     expect(
@@ -124,12 +158,11 @@ void main() {
     );
   });
 
-  test('nvComputeAccessoryRects anchors, aligns, mirrors RTL, stacks siblings, and clamps to viewport', () {
+  test('nvComputeAccessoryRects anchors, aligns, auto-flips, stretches, mirrors RTL, stacks, and clamps', () {
     const preview = NvAccessoryRect(100, 120, 200, 100);
     const menu = NvAccessoryRect(100, 240, 220, 180);
     const viewport = NvAccessoryRect(0, 0, 400, 500);
 
-    // Preview top-center + stacked sibling on same edge + menu bottom-end + leading/trailing.
     const accessories = <NvContextMenuAccessory>[
       NvContextMenuAccessory(
         nodeId: 1,
@@ -180,14 +213,49 @@ void main() {
       viewportMargin: 8,
     );
     expect(ltr, hasLength(4));
-    // 0: centered on preview x=100+(200-120)/2=140, y=120-36-12=72
     expect(ltr[0], const NvAccessoryRect(140, 72, 120, 36));
-    // 1: start-aligned on preview x=100, stacked above 0: y=120-30-12-(36+8)=34
     expect(ltr[1], const NvAccessoryRect(100, 34, 80, 30));
-    // 2: end-aligned on menu x=100+220-100-4=216, y=420+8=428
     expect(ltr[2], const NvAccessoryRect(216, 428, 100, 32));
-    // 3: trailing preview x=300+10=310 -> clamped to 400-8-90=302, y=120+(100-40)/2=150
     expect(ltr[3], const NvAccessoryRect(302, 150, 90, 40));
+
+    // Auto edge flip + stretchTarget + stretchScreen.
+    final autoOut = nvComputeAccessoryRects(
+      const <NvContextMenuAccessory>[
+        NvContextMenuAccessory(
+          nodeId: 20,
+          location: NvAccessoryLocation.preview,
+          edge: NvAccessoryEdge.auto,
+          alignment: NvAccessoryAlignment.stretchTarget,
+          offsetY: 8,
+        ),
+        NvContextMenuAccessory(
+          nodeId: 21,
+          location: NvAccessoryLocation.menu,
+          edge: NvAccessoryEdge.auto,
+          alignment: NvAccessoryAlignment.stretchScreen,
+          offsetY: -8,
+        ),
+        NvContextMenuAccessory(
+          nodeId: 22,
+          location: NvAccessoryLocation.preview,
+          edge: NvAccessoryEdge.trailing,
+          alignment: NvAccessoryAlignment.stretchTarget,
+          offsetX: 10,
+        ),
+      ],
+      const <({double width, double height})>[
+        (width: 80, height: 30),
+        (width: 80, height: 32),
+        (width: 40, height: 20),
+      ],
+      previewRect: const NvAccessoryRect(100, 20, 200, 80),
+      menuRect: const NvAccessoryRect(100, 320, 220, 150),
+      viewport: viewport,
+      viewportMargin: 8,
+    );
+    expect(autoOut[0], const NvAccessoryRect(100, 108, 200, 30));
+    expect(autoOut[1], const NvAccessoryRect(8, 280, 384, 32));
+    expect(autoOut[2], const NvAccessoryRect(310, 20, 40, 80));
 
     // RTL flips leading/trailing, start/end on horizontal edges, and leading/trailing offsetX.
     final rtl = nvComputeAccessoryRects(
@@ -224,11 +292,8 @@ void main() {
       viewportMargin: 8,
       isRtl: true,
     );
-    // Start in RTL aligns to right edge of preview: 100 + 200 - 60 = 240.
     expect(rtl[0], const NvAccessoryRect(240, 96, 60, 24));
-    // Leading (-8) in RTL places on right side with +8 outward gap: x = 300 + 8 = 308.
     expect(rtl[1], const NvAccessoryRect(308, 190, 50, 30));
-    // Trailing (+10) in RTL places on left side with -10 outward gap: x = 100 - 40 - 10 = 50.
     expect(rtl[2], const NvAccessoryRect(50, 160, 40, 20));
 
     // Preview fallback to menu when previewRect is absent; viewport clamping at top-left.

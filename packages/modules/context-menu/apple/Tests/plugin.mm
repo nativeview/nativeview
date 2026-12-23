@@ -198,6 +198,7 @@ struct LiveContextMenuApp {
     nv::host::words::append(out, 43u);  // action id
     nv::host::words::append(out, 0u);   // flags
     nv::host::words::append(out, NV_CONTEXT_MENU_ITEM_STATE_OFF);
+    nv::host::words::append(out, 0u);   // icon_color (absent)
     (void)nv::host::words::append_str_block(out, "Translate", kMaxStrBytes);
     (void)nv::host::words::append_str_block(out, "", kMaxStrBytes);
     (void)nv::host::words::append_str_block(out, "", kMaxStrBytes);

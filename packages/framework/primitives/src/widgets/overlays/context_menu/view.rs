@@ -8,7 +8,8 @@ use std::rc::Rc;
 use nativeview_abi::InteractionEvent;
 use nativeview_context_menu::{
     decode_context_menu_event, ContextMenu as ContextMenuTable, ContextMenuDeferred,
-    ContextMenuEvent, ContextMenuEventData, ContextMenuSpec, ContextMenuValue, PreviewConfig,
+    ContextMenuEvent, ContextMenuEventData, ContextMenuSpec, ContextMenuValue, MenuElementSize,
+    PreviewConfig,
 };
 use nativeview_reactive::{
     create_effect, on_cleanup, provide_context, try_use_context, untrack, Callback, CopyProp,
@@ -94,6 +95,7 @@ pub fn Root(
     #[prop(default)] spec: OptProp<ContextMenuSpec>,
     #[prop(default)] deferred: OptProp<ContextMenuDeferred>,
     #[prop(default)] preview: OptProp<PreviewConfig>,
+    #[prop(default)] preferred_element_size: OptProp<MenuElementSize>,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
     #[prop(optional, strip_option, into)] on_action: Option<Callback<u32>>,
@@ -146,6 +148,7 @@ pub fn Root(
         deferred_entries: LocalSignal::new((0, Vec::new())),
         deferred_handlers: Rc::new(RefCell::new(Vec::new())),
         preview_config: preview.into_copy(),
+        preferred_element_size: preferred_element_size.into_copy(),
         trigger_ref,
         trigger_rect,
         preview_node,

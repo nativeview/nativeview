@@ -18,7 +18,9 @@ Declarative native context menu schema (`nv.context_menu`), flat [`ContextMenuSp
 dependencies. Attach [`ContextMenu`](https://docs.rs/nativeview-context-menu/latest/nativeview_context_menu/?search=ContextMenu) to any live host view node to bind platform-native
 context menus:
 - iOS / iPadOS / visionOS: `UIContextMenuInteraction` + `UIContextMenuInteractionDelegate`
-  (`UIAction`, `UIMenu`, `UIDeferredMenuElement`, custom preview `UIViewController`, interactive [`MenuAccessory`](https://docs.rs/nativeview-context-menu/latest/nativeview_context_menu/?search=MenuAccessory) views)
+  (`UIAction`, `UIMenu`, `UIDeferredMenuElement`, `MenuElementSize`, tinted SF Symbol icons via
+  `MenuIconRenderingMode`, custom/targeted [`PreviewConfig`](https://docs.rs/nativeview-context-menu/latest/nativeview_context_menu/?search=PreviewConfig), interactive [`MenuAccessory`](https://docs.rs/nativeview-context-menu/latest/nativeview_context_menu/?search=MenuAccessory) views
+  with `AccessoryEdge::Auto`, `StretchTarget`/`StretchScreen`, and `AccessoryTransition`)
 - macOS: AppKit `NSMenu` / `NSMenuItem` with submenus, subtitles, tri-state checkmarks, and right-click popup
 - SwiftUI: `.contextMenu` modifier with nested `Menu` and preview support
 - Web: `contextmenu` + touch long-press with top-layer `popover="manual"` `role="menu"` and roving focus

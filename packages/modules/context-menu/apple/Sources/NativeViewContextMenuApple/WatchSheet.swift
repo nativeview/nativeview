@@ -34,7 +34,7 @@ public struct NvContextMenuSubmenuRoute: Hashable, Sendable {
             let submenus = Self.collectNonInlineSubmenus(in: current, depth: 0)
             let candidate: NvContextMenuItem? = {
                 if hop.id != 0, let byId = submenus.first(where: {
-                    if case let .submenu(subId, _, _, _, _, _) = $0 { return subId == hop.id }
+                    if case let .submenu(subId, _, _, _, _, _, _, _, _) = $0 { return subId == hop.id }
                     return false
                 }) {
                     return byId
@@ -44,7 +44,7 @@ public struct NvContextMenuSubmenuRoute: Hashable, Sendable {
                 }
                 return nil
             }()
-            guard case let .submenu(_, title, _, _, _, children) = candidate else {
+            guard case let .submenu(_, title, _, _, _, _, _, _, children) = candidate else {
                 return nil
             }
             resolvedTitle = title
@@ -57,7 +57,7 @@ public struct NvContextMenuSubmenuRoute: Hashable, Sendable {
         guard depth <= NvContextMenuCodec.maxDepth else { return [] }
         var out: [NvContextMenuItem] = []
         for item in items {
-            if case let .submenu(_, _, _, _, opts, children) = item {
+            if case let .submenu(_, _, _, _, _, _, opts, _, children) = item {
                 if opts.contains(.displayInline) {
                     out.append(contentsOf: collectNonInlineSubmenus(in: children, depth: depth + 1))
                 } else {
@@ -93,7 +93,7 @@ private func nvContextMenuIndexSections(
                 groups.append(current)
                 current = []
             }
-        } else if case let .submenu(_, _, _, _, opts, children) = item {
+        } else if case let .submenu(_, _, _, _, _, _, opts, _, children) = item {
             if opts.contains(.displayInline) {
                 let startOrd = nextOrdinal
                 nextOrdinal += NvContextMenuSubmenuRoute.collectNonInlineSubmenus(in: children, depth: 0).count
@@ -182,7 +182,7 @@ internal struct NvWatchContextMenuListContent: View {
         ForEach(Array(list.enumerated()), id: \.offset) { _, indexed in
             let item = indexed.item
             switch item {
-            case let .action(id, title, subtitle, icon, attributes, state):
+            case let .action(id, title, subtitle, icon, _, _, attributes, state):
                 let role: ButtonRole? = attributes.contains(.destructive) ? .destructive : nil
                 Button(role: role) {
                     guard !attributes.contains(.disabled) else { return }
@@ -194,7 +194,7 @@ internal struct NvWatchContextMenuListContent: View {
                     nvContextMenuActionLabel(title: title, subtitle: subtitle, icon: icon, state: state)
                 }
                 .disabled(attributes.contains(.disabled))
-            case let .submenu(id, title, subtitle, icon, options, children):
+            case let .submenu(id, title, subtitle, icon, _, _, options, _, children):
                 if options.contains(.displayInline) {
                     if title.isEmpty {
                         Section {

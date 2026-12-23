@@ -131,6 +131,7 @@ pub fn flatten_level<'a>(
                 icon,
                 attributes,
                 state,
+                ..
             } => {
                 if !attributes.is_hidden() {
                     out.push(FlatMenuRow::Action {
@@ -151,6 +152,7 @@ pub fn flatten_level<'a>(
                 icon,
                 options,
                 children,
+                ..
             } => {
                 if options.is_display_inline() {
                     if !out.is_empty() && !matches!(out.last(), Some(FlatMenuRow::Separator)) {

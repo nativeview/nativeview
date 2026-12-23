@@ -70,7 +70,7 @@ public struct NvContextMenuItemsBuilder: View {
         #else
         ForEach(Array(items.enumerated()), id: \.offset) { _, item in
             switch item {
-            case let .action(id, title, subtitle, icon, attributes, state):
+            case let .action(id, title, subtitle, icon, _, _, attributes, state):
                 let role: ButtonRole? = attributes.contains(.destructive) ? .destructive : nil
                 Button(role: role) {
                     if !attributes.contains(.disabled) {
@@ -80,7 +80,7 @@ public struct NvContextMenuItemsBuilder: View {
                     nvContextMenuActionLabel(title: title, subtitle: subtitle, icon: icon, state: state)
                 }
                 .disabled(attributes.contains(.disabled))
-            case let .submenu(_, title, _, icon, options, children):
+            case let .submenu(_, title, _, icon, _, _, options, _, children):
                 if options.contains(.displayInline) {
                     inlineSection(title: title, children: children)
                 } else {

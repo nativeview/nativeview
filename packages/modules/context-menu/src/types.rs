@@ -1,161 +1,16 @@
 //! Owned context menu types, ABI events, action/submenu bitflags, tri-state item state,
-//! and preview configuration for [`crate::ContextMenu`].
+//! element size hints, icon rendering modes, and preview configuration for [`crate::ContextMenu`].
 
 use core::ops::{BitOr, BitOrAssign};
 
-use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
-use nativeview_abi::{EventEnum, NvAbi, ReprEnum};
+use nativeview_abi::{NvAbi, ReprEnum};
 
+pub use crate::events::{ContextMenuEvent, ContextMenuEventData};
 pub use crate::preview::{
-    AccessoryAlignment, AccessoryEdge, AccessoryLocation, MenuAccessory, PreviewCommitStyle,
-    PreviewConfig,
+    AccessoryAlignment, AccessoryEdge, AccessoryLocation, AccessoryTransition, MenuAccessory,
+    PreviewCommitStyle, PreviewConfig, PreviewSize,
 };
-
-nativeview_abi::nv_policy! {
-    /// Flat-word wire layout of `nv.res.context_menu_spec` / `nv.res.context_menu_deferred`: the
-    /// version, bounds, header size, header flags and element discriminants every hand-written
-    /// host codec (C++, Swift, Java, Dart) decodes against.
-    pub policy CONTEXT_MENU_WIRE_POLICY = "context-menu-wire" in PolicyHome::Module("context-menu"), consumers [
-        PolicyConsumer {
-            lang: PolicyLang::C,
-            path: "packages/modules/context-menu/cxx/include/nv/context_menu/",
-        },
-        PolicyConsumer {
-            lang: PolicyLang::Swift,
-            path: "packages/modules/context-menu/apple/Sources/NativeViewContextMenuApple/",
-        },
-        PolicyConsumer {
-            lang: PolicyLang::Java,
-            path: "packages/modules/context-menu/android/src/main/java/",
-        },
-        PolicyConsumer {
-            lang: PolicyLang::Dart,
-            path: "packages/modules/context-menu/dart/lib/",
-        },
-    ];
-    /// Wire format version for [`ContextMenuSpec`] and [`ContextMenuDeferred`].
-    pub const CONTEXT_MENU_WIRE_VERSION: u32 = 2;
-    /// Maximum total elements (actions, submenus, separators, deferred placeholders) in one resource.
-    pub const CONTEXT_MENU_MAX_ITEMS: usize = 512;
-    /// Maximum submenu nesting depth permitted in a context menu tree.
-    pub const CONTEXT_MENU_MAX_DEPTH: usize = 8;
-    /// Maximum UTF-8 byte length permitted for any menu title, subtitle, or icon name.
-    pub const CONTEXT_MENU_MAX_STR_BYTES: usize = 1024;
-    /// Maximum deferred resolution entries in one [`ContextMenuDeferred`] resource.
-    pub const CONTEXT_MENU_MAX_DEFERRED_ENTRIES: usize = 64;
-    /// Maximum [`MenuAccessory`] entries attached to one [`ContextMenuSpec`].
-    pub const CONTEXT_MENU_MAX_ACCESSORIES: usize = 4;
-    /// Number of fixed `u32` words per encoded [`MenuAccessory`] record.
-    pub const CONTEXT_MENU_ACCESSORY_WORDS: usize = 4;
-    /// Number of fixed header `u32` words preceding the accessory table and title in [`ContextMenuSpec`].
-    pub const CONTEXT_MENU_SPEC_HEADER_WORDS: usize = 8;
-    /// Spec header flag bit 0: [`PreviewConfig`] is present.
-    pub const CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW: u32 = 1 << 0;
-    /// Spec header flag bit 1: one or more [`MenuAccessory`] records follow the header.
-    pub const CONTEXT_MENU_SPEC_FLAG_HAS_ACCESSORIES: u32 = 1 << 1;
-    /// Encoded element kind discriminant: leaf action.
-    pub const CONTEXT_MENU_ELEMENT_ACTION: u32 = 0;
-    /// Encoded element kind discriminant: nested submenu.
-    pub const CONTEXT_MENU_ELEMENT_SUBMENU: u32 = 1;
-    /// Encoded element kind discriminant: visual separator.
-    pub const CONTEXT_MENU_ELEMENT_SEPARATOR: u32 = 2;
-    /// Encoded element kind discriminant: async deferred placeholder.
-    pub const CONTEXT_MENU_ELEMENT_DEFERRED: u32 = 3;
-    /// Encoded action state word: [`MenuItemState::Off`].
-    pub const CONTEXT_MENU_ITEM_STATE_OFF: u32 = 0;
-    /// Encoded action state word: [`MenuItemState::On`].
-    pub const CONTEXT_MENU_ITEM_STATE_ON: u32 = 1;
-    /// Encoded action state word: [`MenuItemState::Mixed`] (the largest valid state).
-    pub const CONTEXT_MENU_ITEM_STATE_MIXED: u32 = 2;
-    /// Encoded [`AccessoryLocation::Preview`] discriminant.
-    pub const CONTEXT_MENU_ACCESSORY_LOCATION_PREVIEW: u32 = 0;
-    /// Encoded [`AccessoryLocation::Menu`] discriminant.
-    pub const CONTEXT_MENU_ACCESSORY_LOCATION_MENU: u32 = 1;
-    /// Encoded [`AccessoryEdge::Top`] discriminant.
-    pub const CONTEXT_MENU_ACCESSORY_EDGE_TOP: u32 = 0;
-    /// Encoded [`AccessoryEdge::Bottom`] discriminant.
-    pub const CONTEXT_MENU_ACCESSORY_EDGE_BOTTOM: u32 = 1;
-    /// Encoded [`AccessoryEdge::Leading`] discriminant.
-    pub const CONTEXT_MENU_ACCESSORY_EDGE_LEADING: u32 = 2;
-    /// Encoded [`AccessoryEdge::Trailing`] discriminant.
-    pub const CONTEXT_MENU_ACCESSORY_EDGE_TRAILING: u32 = 3;
-    /// Encoded [`AccessoryAlignment::Start`] discriminant.
-    pub const CONTEXT_MENU_ACCESSORY_ALIGNMENT_START: u32 = 0;
-    /// Encoded [`AccessoryAlignment::Center`] discriminant.
-    pub const CONTEXT_MENU_ACCESSORY_ALIGNMENT_CENTER: u32 = 1;
-    /// Encoded [`AccessoryAlignment::End`] discriminant.
-    pub const CONTEXT_MENU_ACCESSORY_ALIGNMENT_END: u32 = 2;
-}
-
-const _: () = {
-    assert!(CONTEXT_MENU_ITEM_STATE_OFF == MenuItemState::Off as u32);
-    assert!(CONTEXT_MENU_ITEM_STATE_ON == MenuItemState::On as u32);
-    assert!(CONTEXT_MENU_ITEM_STATE_MIXED == MenuItemState::Mixed as u32);
-    assert!(CONTEXT_MENU_ACCESSORY_LOCATION_PREVIEW == AccessoryLocation::Preview as u32);
-    assert!(CONTEXT_MENU_ACCESSORY_LOCATION_MENU == AccessoryLocation::Menu as u32);
-    assert!(CONTEXT_MENU_ACCESSORY_EDGE_TOP == AccessoryEdge::Top as u32);
-    assert!(CONTEXT_MENU_ACCESSORY_EDGE_BOTTOM == AccessoryEdge::Bottom as u32);
-    assert!(CONTEXT_MENU_ACCESSORY_EDGE_LEADING == AccessoryEdge::Leading as u32);
-    assert!(CONTEXT_MENU_ACCESSORY_EDGE_TRAILING == AccessoryEdge::Trailing as u32);
-    assert!(CONTEXT_MENU_ACCESSORY_ALIGNMENT_START == AccessoryAlignment::Start as u32);
-    assert!(CONTEXT_MENU_ACCESSORY_ALIGNMENT_CENTER == AccessoryAlignment::Center as u32);
-    assert!(CONTEXT_MENU_ACCESSORY_ALIGNMENT_END == AccessoryAlignment::End as u32);
-};
-
-/// Mask of all valid spec header flag bits.
-pub(crate) const SPEC_FLAGS_ALL: u32 =
-    CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW | CONTEXT_MENU_SPEC_FLAG_HAS_ACCESSORIES;
-
-/// Events emitted by the [`crate::ContextMenu`] table (`nv.context_menu`).
-///
-/// Inline payload word `payload[0]` carries:
-/// - `item_id` for [`ContextMenuEvent::Action`]
-/// - `deferred_id` for [`ContextMenuEvent::DeferredRequest`]
-/// - `0` for lifecycle and preview-commit events
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
-#[nativeview_abi(name = "NvContextMenuEvent", c_prefix = "NV_CONTEXT_MENU_EVENT_")]
-pub enum ContextMenuEvent {
-    /// User activated a menu action (`payload[0] = item_id`).
-    Action = 0,
-    /// Context menu is about to open.
-    WillOpen = 1,
-    /// Context menu finished opening.
-    DidOpen = 2,
-    /// Context menu is about to close.
-    WillClose = 3,
-    /// Context menu finished closing.
-    DidClose = 4,
-    /// Host requests dynamic items for a deferred placeholder (`payload[0] = deferred_id`).
-    DeferredRequest = 5,
-    /// User committed (tapped) the lifted preview.
-    PreviewCommit = 6,
-}
-
-/// Decoded typed event payload for [`ContextMenuEvent`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ContextMenuEventData {
-    /// User selected action `item_id`.
-    Action {
-        /// Identifier of the activated [`MenuAction`].
-        item_id: u32,
-    },
-    /// Menu is about to open.
-    WillOpen,
-    /// Menu finished opening.
-    DidOpen,
-    /// Menu is about to close.
-    WillClose,
-    /// Menu finished closing.
-    DidClose,
-    /// Host requests resolved elements for `deferred_id`.
-    DeferredRequest {
-        /// Identifier of the [`ContextMenuItem::Deferred`] placeholder.
-        deferred_id: u32,
-    },
-    /// User tapped the lifted preview.
-    PreviewCommit,
-}
+pub use crate::wire::*;
 
 /// Bitflags describing action presentation and behavior (`UIMenuElementAttributes` parity).
 #[repr(transparent)]
@@ -329,6 +184,44 @@ pub enum MenuItemState {
     Mixed = 2,
 }
 
+/// Preferred layout size for menu elements (`UIMenuElementSize` parity).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, ReprEnum, NvAbi)]
+#[nativeview_abi(
+    name = "NvContextMenuElementSize",
+    c_prefix = "NV_CONTEXT_MENU_ELEMENT_SIZE_"
+)]
+pub enum MenuElementSize {
+    /// Platform default element layout (`UIMenuElementSizeAutomatic` / standard rows).
+    #[default]
+    Default = 0,
+    /// Compact horizontal icon strip (`UIMenuElementSizeSmall`).
+    Small = 1,
+    /// Medium tiled/labeled strip (`UIMenuElementSizeMedium`).
+    Medium = 2,
+    /// Standard full-width list rows (`UIMenuElementSizeLarge`).
+    Large = 3,
+}
+
+/// Symbol/icon color rendering mode for a [`MenuAction`] or [`MenuSubmenu`] icon.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, ReprEnum, NvAbi)]
+#[nativeview_abi(
+    name = "NvContextMenuIconRenderingMode",
+    c_prefix = "NV_CONTEXT_MENU_ICON_RENDERING_"
+)]
+pub enum MenuIconRenderingMode {
+    /// Platform default icon rendering.
+    #[default]
+    Automatic = 0,
+    /// Single-color monochrome tint rendering.
+    Monochrome = 1,
+    /// Layered opacity hierarchy tinted by `icon_color` (`SF Symbols` hierarchical mode).
+    Hierarchical = 2,
+    /// Intrinsic multi-color palette rendering (`SF Symbols` multicolor mode).
+    Multicolor = 3,
+}
+
 /// Owned leaf menu action entry.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct MenuAction {
@@ -340,6 +233,11 @@ pub struct MenuAction {
     pub subtitle: Option<String>,
     /// Optional SF Symbol or platform icon name.
     pub icon: Option<String>,
+    /// Optional icon tint color as a packed engine `Rgba` word
+    /// (`r | g << 8 | b << 16 | a << 24`).
+    pub icon_color: Option<u32>,
+    /// Icon symbol rendering mode.
+    pub icon_rendering: MenuIconRenderingMode,
     /// Action attributes bitflags (`DESTRUCTIVE`, `DISABLED`, `HIDDEN`, `KEEPS_MENU_PRESENTED`).
     pub attributes: MenuActionAttributes,
     /// Tri-state checkmark state (`Off`, `On`, `Mixed`).
@@ -356,6 +254,8 @@ impl MenuAction {
             title: title.into(),
             subtitle: None,
             icon: None,
+            icon_color: None,
+            icon_rendering: MenuIconRenderingMode::Automatic,
             attributes: MenuActionAttributes::NONE,
             state: MenuItemState::Off,
         }
@@ -374,6 +274,23 @@ impl MenuAction {
     #[must_use]
     pub fn icon(mut self, icon: impl Into<String>) -> Self {
         self.icon = Some(icon.into());
+        self
+    }
+
+    /// Sets an optional icon tint color as a packed engine `Rgba` word
+    /// (`r | g << 8 | b << 16 | a << 24`).
+    #[inline]
+    #[must_use]
+    pub const fn icon_color(mut self, color: u32) -> Self {
+        self.icon_color = Some(color);
+        self
+    }
+
+    /// Sets the icon symbol rendering mode.
+    #[inline]
+    #[must_use]
+    pub const fn icon_rendering(mut self, mode: MenuIconRenderingMode) -> Self {
+        self.icon_rendering = mode;
         self
     }
 
@@ -440,8 +357,15 @@ pub struct MenuSubmenu {
     pub subtitle: Option<String>,
     /// Optional SF Symbol / icon name.
     pub icon: Option<String>,
+    /// Optional icon tint color as a packed engine `Rgba` word
+    /// (`r | g << 8 | b << 16 | a << 24`).
+    pub icon_color: Option<u32>,
+    /// Icon symbol rendering mode.
+    pub icon_rendering: MenuIconRenderingMode,
     /// Submenu options (`DISPLAY_INLINE`, `DESTRUCTIVE`, `SINGLE_SELECTION`).
     pub options: MenuSubmenuOptions,
+    /// Preferred element size hint for children of this submenu.
+    pub preferred_element_size: MenuElementSize,
     /// Child menu items.
     pub items: Vec<ContextMenuItem>,
 }
@@ -456,7 +380,10 @@ impl MenuSubmenu {
             title: title.into(),
             subtitle: None,
             icon: None,
+            icon_color: None,
+            icon_rendering: MenuIconRenderingMode::Automatic,
             options: MenuSubmenuOptions::NONE,
+            preferred_element_size: MenuElementSize::Default,
             items,
         }
     }
@@ -477,11 +404,36 @@ impl MenuSubmenu {
         self
     }
 
+    /// Sets an optional icon tint color as a packed engine `Rgba` word
+    /// (`r | g << 8 | b << 16 | a << 24`).
+    #[inline]
+    #[must_use]
+    pub const fn icon_color(mut self, color: u32) -> Self {
+        self.icon_color = Some(color);
+        self
+    }
+
+    /// Sets the icon symbol rendering mode.
+    #[inline]
+    #[must_use]
+    pub const fn icon_rendering(mut self, mode: MenuIconRenderingMode) -> Self {
+        self.icon_rendering = mode;
+        self
+    }
+
     /// Sets submenu options bitflags.
     #[inline]
     #[must_use]
     pub const fn options(mut self, options: MenuSubmenuOptions) -> Self {
         self.options = options;
+        self
+    }
+
+    /// Sets the preferred element size hint for children of this submenu.
+    #[inline]
+    #[must_use]
+    pub const fn preferred_element_size(mut self, size: MenuElementSize) -> Self {
+        self.preferred_element_size = size;
         self
     }
 
@@ -553,6 +505,8 @@ pub struct ContextMenuSpec {
     pub preview: Option<PreviewConfig>,
     /// Optional companion [`MenuAccessory`] views anchored to the preview or menu surface.
     pub accessories: Vec<MenuAccessory>,
+    /// Preferred element layout size hint for top-level menu items.
+    pub preferred_element_size: MenuElementSize,
 }
 
 impl ContextMenuSpec {
@@ -565,6 +519,7 @@ impl ContextMenuSpec {
             items,
             preview: None,
             accessories: Vec::new(),
+            preferred_element_size: MenuElementSize::Default,
         }
     }
 
@@ -573,6 +528,14 @@ impl ContextMenuSpec {
     #[must_use]
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.title = title.into();
+        self
+    }
+
+    /// Sets the preferred element size hint for top-level menu items.
+    #[inline]
+    #[must_use]
+    pub const fn preferred_element_size(mut self, size: MenuElementSize) -> Self {
+        self.preferred_element_size = size;
         self
     }
 

@@ -61,19 +61,34 @@ inline CGSize sanitize_accessory_size(CGSize raw) noexcept {
   return CGSizeMake(w, h);
 }
 
-inline CGFloat align_accessory_axis(CGFloat target_start, CGFloat target_len, CGFloat item_len,
-                                    AccessoryAlignment align, bool flip_rtl) noexcept {
+inline std::pair<CGFloat, CGFloat> align_accessory_axis(CGFloat target_start, CGFloat target_len, CGFloat item_len,
+                                                        CGFloat offset, AccessoryAlignment align, bool flip_rtl,
+                                                        bool has_safe, CGFloat safe_start, CGFloat safe_len) noexcept {
+  if (align == AccessoryAlignment::StretchTarget) {
+    const CGFloat len = (target_len > 0.0) ? target_len : item_len;
+    return {target_start + offset, len};
+  }
+  if (align == AccessoryAlignment::StretchScreen) {
+    if (has_safe && safe_len > 0.0) {
+      return {safe_start + offset, safe_len};
+    }
+    const CGFloat len = (target_len > 0.0) ? target_len : item_len;
+    return {target_start + offset, len};
+  }
   AccessoryAlignment eff = align;
   if (flip_rtl) {
     if (align == AccessoryAlignment::Start) eff = AccessoryAlignment::End;
     else if (align == AccessoryAlignment::End) eff = AccessoryAlignment::Start;
   }
   switch (eff) {
-    case AccessoryAlignment::Start: return target_start;
-    case AccessoryAlignment::Center: return target_start + (target_len - item_len) * 0.5;
-    case AccessoryAlignment::End: return target_start + target_len - item_len;
+    case AccessoryAlignment::Start: return {target_start + offset, item_len};
+    case AccessoryAlignment::Center: return {target_start + (target_len - item_len) * 0.5 + offset, item_len};
+    case AccessoryAlignment::End: return {target_start + target_len - item_len + offset, item_len};
+    case AccessoryAlignment::StretchTarget:
+    case AccessoryAlignment::StretchScreen:
+      return {target_start + offset, item_len};
   }
-  return target_start;
+  return {target_start + offset, item_len};
 }
 
 inline CGRect clamp_rect_to_bounds(CGRect r, CGRect bounds) noexcept {
@@ -107,39 +122,54 @@ inline std::vector<CGRect> compute_accessory_frames(std::span<const MenuAccessor
     const bool use_preview = (acc.location == AccessoryLocation::Preview && has_preview);
     const CGRect target = use_preview ? preview_rect : menu_rect;
 
-    // Resolve logical Leading/Trailing into visual edge (0=Top, 1=Bottom, 2=Left, 3=Right).
+    // Resolve logical Leading/Trailing/Auto into visual edge (0=Top, 1=Bottom, 2=Left, 3=Right).
+    const bool has_safe = (safe_bounds.size.width > 0.0 && safe_bounds.size.height > 0.0);
     size_t visual_edge = 0u;
     switch (acc.edge) {
       case AccessoryEdge::Top: visual_edge = 0u; break;
       case AccessoryEdge::Bottom: visual_edge = 1u; break;
       case AccessoryEdge::Leading: visual_edge = is_rtl ? 3u : 2u; break;
       case AccessoryEdge::Trailing: visual_edge = is_rtl ? 2u : 3u; break;
+      case AccessoryEdge::Auto: {
+        if (has_safe) {
+          const CGFloat above = target.origin.y - CGRectGetMinY(safe_bounds);
+          const CGFloat below = CGRectGetMaxY(safe_bounds) - CGRectGetMaxY(target);
+          visual_edge = (below > above) ? 1u : 0u;
+        } else {
+          visual_edge = 0u;
+        }
+        break;
+      }
     }
     const size_t slot = (use_preview ? 0u : 4u) + visual_edge;
     const CGFloat stack_off = edge_stacks[slot];
 
     CGRect r = CGRectZero;
     if (visual_edge == 0u) {  // Top
-      const CGFloat x = align_accessory_axis(target.origin.x, target.size.width, sz.width, acc.alignment, is_rtl) + ox;
+      auto [x, w] = align_accessory_axis(target.origin.x, target.size.width, sz.width, ox, acc.alignment, is_rtl,
+                                         has_safe, CGRectGetMinX(safe_bounds), safe_bounds.size.width);
       const CGFloat y = target.origin.y - sz.height + oy - stack_off;
-      r = CGRectMake(x, y, sz.width, sz.height);
+      r = CGRectMake(x, y, w, sz.height);
       edge_stacks[slot] += sz.height + kAccessoryStackGap;
     } else if (visual_edge == 1u) {  // Bottom
-      const CGFloat x = align_accessory_axis(target.origin.x, target.size.width, sz.width, acc.alignment, is_rtl) + ox;
+      auto [x, w] = align_accessory_axis(target.origin.x, target.size.width, sz.width, ox, acc.alignment, is_rtl,
+                                         has_safe, CGRectGetMinX(safe_bounds), safe_bounds.size.width);
       const CGFloat y = CGRectGetMaxY(target) + oy + stack_off;
-      r = CGRectMake(x, y, sz.width, sz.height);
+      r = CGRectMake(x, y, w, sz.height);
       edge_stacks[slot] += sz.height + kAccessoryStackGap;
     } else if (visual_edge == 2u) {  // Left
       const CGFloat eff_ox = is_rtl ? -ox : ox;
       const CGFloat x = target.origin.x - sz.width + eff_ox - stack_off;
-      const CGFloat y = align_accessory_axis(target.origin.y, target.size.height, sz.height, acc.alignment, false) + oy;
-      r = CGRectMake(x, y, sz.width, sz.height);
+      auto [y, h] = align_accessory_axis(target.origin.y, target.size.height, sz.height, oy, acc.alignment, false,
+                                         has_safe, CGRectGetMinY(safe_bounds), safe_bounds.size.height);
+      r = CGRectMake(x, y, sz.width, h);
       edge_stacks[slot] += sz.width + kAccessoryStackGap;
     } else {  // Right
       const CGFloat eff_ox = is_rtl ? -ox : ox;
       const CGFloat x = CGRectGetMaxX(target) + eff_ox + stack_off;
-      const CGFloat y = align_accessory_axis(target.origin.y, target.size.height, sz.height, acc.alignment, false) + oy;
-      r = CGRectMake(x, y, sz.width, sz.height);
+      auto [y, h] = align_accessory_axis(target.origin.y, target.size.height, sz.height, oy, acc.alignment, false,
+                                         has_safe, CGRectGetMinY(safe_bounds), safe_bounds.size.height);
+      r = CGRectMake(x, y, sz.width, h);
       edge_stacks[slot] += sz.width + kAccessoryStackGap;
     }
 

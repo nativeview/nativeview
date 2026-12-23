@@ -3,7 +3,8 @@
 
 use crate::{
     CONTEXT_MENU_MAX_DEPTH, ContextMenuDeferredView, ContextMenuElementRef, ContextMenuItemsView,
-    MenuActionAttributes, MenuItemState, MenuSubmenuOptions,
+    MenuActionAttributes, MenuElementSize, MenuIconRenderingMode, MenuItemState,
+    MenuSubmenuOptions,
 };
 
 /// One owned menu element, with resolved `ContextMenuDeferred` items spliced in.
@@ -19,6 +20,10 @@ pub enum MenuNode {
         subtitle: Option<String>,
         /// Optional icon name.
         icon: Option<String>,
+        /// Optional icon tint color as a packed engine `Rgba` word.
+        icon_color: Option<u32>,
+        /// Icon rendering mode.
+        icon_rendering: MenuIconRenderingMode,
         /// Action bitflags.
         attributes: MenuActionAttributes,
         /// Tri-state checkmark state.
@@ -34,8 +39,14 @@ pub enum MenuNode {
         subtitle: Option<String>,
         /// Optional icon name.
         icon: Option<String>,
+        /// Optional icon tint color as a packed engine `Rgba` word.
+        icon_color: Option<u32>,
+        /// Icon rendering mode.
+        icon_rendering: MenuIconRenderingMode,
         /// Submenu option flags.
         options: MenuSubmenuOptions,
+        /// Preferred element layout size hint for children.
+        preferred_element_size: MenuElementSize,
         /// Child elements.
         children: Vec<MenuNode>,
     },
@@ -72,26 +83,50 @@ fn build_level(
     let mut out = Vec::with_capacity(view.len());
     for elem in view.iter() {
         match elem {
-            ContextMenuElementRef::Action { id, title, subtitle, icon, attributes, state } => {
+            ContextMenuElementRef::Action {
+                id,
+                title,
+                subtitle,
+                icon,
+                icon_color,
+                icon_rendering,
+                attributes,
+                state,
+            } => {
                 if !attributes.is_hidden() {
                     out.push(MenuNode::Action {
                         id,
                         title: title.to_owned(),
                         subtitle: subtitle.map(str::to_owned),
                         icon: icon.map(str::to_owned),
+                        icon_color,
+                        icon_rendering,
                         attributes,
                         state,
                     });
                 }
             }
-            ContextMenuElementRef::Submenu { id, title, subtitle, icon, options, children } => {
+            ContextMenuElementRef::Submenu {
+                id,
+                title,
+                subtitle,
+                icon,
+                icon_color,
+                icon_rendering,
+                options,
+                preferred_element_size,
+                children,
+            } => {
                 let children = build_level(children, deferred, pending, visited, depth + 1);
                 out.push(MenuNode::Submenu {
                     id,
                     title: title.to_owned(),
                     subtitle: subtitle.map(str::to_owned),
                     icon: icon.map(str::to_owned),
+                    icon_color,
+                    icon_rendering,
                     options,
+                    preferred_element_size,
                     children,
                 });
             }

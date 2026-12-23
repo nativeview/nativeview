@@ -1,7 +1,9 @@
 //! Preview, interactive accessory, and deferred async menu components for [`super`] (`context_menu`).
 
+use nativeview_abi::NodeId;
 use nativeview_context_menu::{
-    AccessoryAlignment, AccessoryEdge, AccessoryLocation, ContextMenuItem,
+    AccessoryAlignment, AccessoryEdge, AccessoryLocation, AccessoryTransition, ContextMenuItem,
+    PreviewSize,
 };
 use nativeview_reactive::{create_effect, on_cleanup, try_use_context, untrack, Callback, CopyProp};
 use nativeview_style::{StyleSpec, TypedStyle};
@@ -148,6 +150,8 @@ fn render_custom_accessory(
     let class_copy = acc.class;
     let nv_copy = acc.nv_style;
     let interactive_copy = acc.interactive;
+    let edge_copy = acc.edge;
+    let alignment_copy = acc.alignment;
     let key = acc.key;
     AnyView::new(
         Node::new()
@@ -160,6 +164,19 @@ fn render_custom_accessory(
                 let mut st = base.position_fixed();
                 if let Some((_, rect)) = layout.accessories.iter().find(|(ak, _)| *ak == key) {
                     st = st.inset_left_px(rect.x).inset_top_px(rect.y);
+                    if matches!(
+                        alignment_copy.get(),
+                        AccessoryAlignment::StretchTarget | AccessoryAlignment::StretchScreen
+                    ) {
+                        match edge_copy.get() {
+                            AccessoryEdge::Top | AccessoryEdge::Bottom | AccessoryEdge::Auto => {
+                                st = st.width_px(rect.w);
+                            }
+                            AccessoryEdge::Leading | AccessoryEdge::Trailing => {
+                                st = st.height_px(rect.h);
+                            }
+                        }
+                    }
                 }
                 st.pointer_events(if interactive_copy.get() {
                     PointerEvents::Auto
@@ -176,15 +193,24 @@ fn render_custom_accessory(
 /// (`custom_node_id`) in native mode.
 #[component]
 pub fn Preview(
+    #[prop(default)] target_node_id: OptProp<NodeId>,
+    #[prop(default)] background_color: OptProp<u32>,
+    #[prop(default)] size_mode: OptProp<PreviewSize>,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     children: ChildrenFn,
 ) -> impl View {
     let ctx = try_use_context::<ContextMenuContext>();
+    let target_copy = target_node_id.into_copy();
+    let bg_copy = background_color.into_copy();
+    let size_mode_copy = size_mode.into_copy();
     let class_copy = class.into_copy();
     let nv_copy = nv_style.into_copy();
     if let Some(c) = ctx.as_ref() {
         c.register_preview(RegisteredPreview {
+            target_node_id: target_copy,
+            background_color: bg_copy,
+            size_mode: size_mode_copy,
             class: class_copy,
             nv_style: nv_copy,
             children: children.clone(),
@@ -230,6 +256,8 @@ pub fn Accessory(
     #[prop(default = 0.0)] offset_x: Prop<f32>,
     #[prop(default = -12.0)] offset_y: Prop<f32>,
     #[prop(default = true)] interactive: Prop<bool>,
+    #[prop(default = AccessoryTransition::FadeScale)] transition: Prop<AccessoryTransition>,
+    #[prop(default = 0)] transition_delay_ms: Prop<u16>,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     children: ChildrenFn,
@@ -243,6 +271,8 @@ pub fn Accessory(
     let offset_x_copy = offset_x.into_copy();
     let offset_y_copy = offset_y.into_copy();
     let interactive_copy = interactive.into_copy();
+    let transition_copy = transition.into_copy();
+    let transition_delay_copy = transition_delay_ms.into_copy();
     let class_copy = class.into_copy();
     let nv_copy = nv_style.into_copy();
 
@@ -258,6 +288,8 @@ pub fn Accessory(
             offset_x: offset_x_copy,
             offset_y: offset_y_copy,
             interactive: interactive_copy,
+            transition: transition_copy,
+            transition_delay_ms: transition_delay_copy,
             class: class_copy,
             nv_style: nv_copy,
             children: children.clone(),

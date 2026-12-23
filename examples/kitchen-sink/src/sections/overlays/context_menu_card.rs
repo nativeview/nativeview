@@ -5,9 +5,10 @@
 
 use nativeview_reactive::{Callback, LocalSignal};
 use nativeview_ui::primitives::context_menu::{
-    self, AccessoryAlignment, AccessoryEdge, AccessoryLocation, ContextMenuDeferred,
-    ContextMenuItem, ContextMenuSpec, DeferredResolution, DeferredState, MenuAction,
-    MenuActionAttributes, MenuItemState, MenuSubmenu, PreviewCommitStyle, PreviewConfig,
+    self, AccessoryAlignment, AccessoryEdge, AccessoryLocation, AccessoryTransition,
+    ContextMenuDeferred, ContextMenuItem, ContextMenuSpec, DeferredResolution, DeferredState,
+    MenuAction, MenuActionAttributes, MenuElementSize, MenuIconRenderingMode, MenuItemState,
+    MenuSubmenu, PreviewCommitStyle, PreviewConfig, PreviewSize,
 };
 use nativeview_ui::{
     use_toast, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, PresentationMode,
@@ -54,16 +55,48 @@ impl ContextPolicyChoice {
     }
 }
 
+/// Packed engine `Rgba` word (`r | g << 8 | b << 16 | a << 24`) for SF Symbol tinting.
+const fn pack_rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
+    u32::from_le_bytes([r, g, b, a])
+}
+
 fn build_context_menu_spec(pinned: bool, compact: MenuItemState) -> ContextMenuSpec {
     let pin_state = if pinned { MenuItemState::On } else { MenuItemState::Off };
+    let accent_blue = pack_rgba(0x25, 0x63, 0xEB, 0xFF);
+    let accent_indigo = pack_rgba(0x63, 0x66, 0xF1, 0xFF);
+    let accent_teal = pack_rgba(0x0D, 0x94, 0x88, 0xFF);
+
     ContextMenuSpec::new(vec![
-        MenuAction::new(1, "Pin to Top")
-            .icon("pin")
-            .state(pin_state)
-            .attributes(MenuActionAttributes::KEEPS_MENU_PRESENTED)
-            .into(),
+        MenuSubmenu::new(
+            100,
+            "Quick Actions",
+            vec![
+                MenuAction::new(1, "Pin")
+                    .icon("pin.fill")
+                    .icon_color(accent_blue)
+                    .icon_rendering(MenuIconRenderingMode::Hierarchical)
+                    .state(pin_state)
+                    .attributes(MenuActionAttributes::KEEPS_MENU_PRESENTED)
+                    .into(),
+                MenuAction::new(11, "Copy")
+                    .icon("doc.on.doc")
+                    .icon_color(accent_indigo)
+                    .icon_rendering(MenuIconRenderingMode::Hierarchical)
+                    .into(),
+                MenuAction::new(13, "Share")
+                    .icon("square.and.arrow.up")
+                    .icon_color(accent_teal)
+                    .icon_rendering(MenuIconRenderingMode::Hierarchical)
+                    .into(),
+            ],
+        )
+        .display_inline()
+        .preferred_element_size(MenuElementSize::Small)
+        .into(),
         MenuAction::new(2, "Compact Rows")
-            .icon("list")
+            .icon("list.bullet")
+            .icon_color(accent_blue)
+            .icon_rendering(MenuIconRenderingMode::Hierarchical)
             .state(compact)
             .attributes(MenuActionAttributes::KEEPS_MENU_PRESENTED)
             .into(),
@@ -71,11 +104,21 @@ fn build_context_menu_spec(pinned: bool, compact: MenuItemState) -> ContextMenuS
             10,
             "Share & Export",
             vec![
-                MenuAction::new(11, "Copy Link").icon("link").into(),
-                MenuAction::new(12, "Export JSON").icon("doc").into(),
+                MenuAction::new(11, "Copy Link")
+                    .icon("link")
+                    .icon_color(accent_indigo)
+                    .icon_rendering(MenuIconRenderingMode::Hierarchical)
+                    .into(),
+                MenuAction::new(12, "Export JSON")
+                    .icon("doc.text")
+                    .icon_color(accent_teal)
+                    .icon_rendering(MenuIconRenderingMode::Hierarchical)
+                    .into(),
             ],
         )
         .icon("square.and.arrow.up")
+        .icon_color(accent_blue)
+        .icon_rendering(MenuIconRenderingMode::Hierarchical)
         .into(),
         ContextMenuItem::Deferred { deferred_id: 1 },
         ContextMenuItem::Separator,
@@ -236,7 +279,8 @@ pub(super) fn ContextMenuShowcaseStage(handle: AppHandle) -> impl View {
                     PreviewConfig::default()
                         .size(280.0, 116.0)
                         .border_radius(12.0)
-                        .commit_style(PreviewCommitStyle::Pop),
+                        .commit_style(PreviewCommitStyle::Pop)
+                        .size_mode(PreviewSize::Inherit),
                 ),
                 accessibility_label: "Design asset context menu",
                 on_open_change: Callback::new(move |next: bool| cm_open.set(next)),
@@ -246,6 +290,7 @@ pub(super) fn ContextMenuShowcaseStage(handle: AppHandle) -> impl View {
                         2 => "Compact Rows",
                         11 => "Copy Link",
                         12 => "Export JSON",
+                        13 => "Share Asset",
                         21 => "Recent: Design Tokens",
                         22 => "Recent: Release Notes",
                         99 => "Delete Item",
@@ -312,6 +357,8 @@ pub(super) fn ContextMenuShowcaseStage(handle: AppHandle) -> impl View {
                     offset_x: 0.0,
                     offset_y: -12.0,
                     interactive: true,
+                    transition: AccessoryTransition::Slide,
+                    transition_delay_ms: 40,
                     class: "px-2 py-1 rounded-full bg-background border border-border shadow-md flex-row items-center gap-1.5",
                     children: ChildrenFn::new(move || {
                         let dismiss = context_menu::use_context_menu_dismiss();

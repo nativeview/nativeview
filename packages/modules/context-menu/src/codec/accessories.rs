@@ -1,11 +1,12 @@
 //! Zero-copy flat-word encoding, validation, and borrowed slice view for [`MenuAccessory`]
-//! records inside [`crate::ContextMenuSpec`].
+//! records inside [`crate::ContextMenuSpec`] (wire v3).
 
 use nativeview_abi::NodeId;
 
 use crate::types::{
-    AccessoryAlignment, AccessoryEdge, AccessoryLocation, CONTEXT_MENU_ACCESSORY_WORDS,
-    CONTEXT_MENU_MAX_ACCESSORIES, MenuAccessory,
+    AccessoryAlignment, AccessoryEdge, AccessoryLocation, AccessoryTransition,
+    CONTEXT_MENU_ACCESSORY_WORDS, CONTEXT_MENU_MAX_ACCESSORIES,
+    CONTEXT_MENU_MAX_TRANSITION_DELAY_MS, MenuAccessory,
 };
 
 /// Zero-copy borrowed value decoded from one encoded [`MenuAccessory`] record inside
@@ -26,6 +27,10 @@ pub struct ContextMenuAccessoryRef {
     pub offset_y: f32,
     /// Whether this accessory accepts user interaction.
     pub interactive: bool,
+    /// Entrance/exit transition style.
+    pub transition: AccessoryTransition,
+    /// Entrance transition delay in milliseconds (`0..=1000`).
+    pub transition_delay_ms: u16,
 }
 
 impl ContextMenuAccessoryRef {
@@ -41,6 +46,8 @@ impl ContextMenuAccessoryRef {
             offset_x: self.offset_x,
             offset_y: self.offset_y,
             interactive: self.interactive,
+            transition: self.transition,
+            transition_delay_ms: self.transition_delay_ms,
         }
     }
 }
@@ -143,6 +150,11 @@ pub(crate) fn pack_accessory_meta(acc: &MenuAccessory) -> u32 {
 }
 
 #[inline]
+pub(crate) fn pack_accessory_transition(acc: &MenuAccessory) -> u32 {
+    (acc.transition as u32) | (u32::from(acc.transition_delay_ms) << 16)
+}
+
+#[inline]
 pub(crate) fn decode_accessory_words(chunk: &[u32]) -> Option<ContextMenuAccessoryRef> {
     if chunk.len() < CONTEXT_MENU_ACCESSORY_WORDS {
         return None;
@@ -164,6 +176,14 @@ pub(crate) fn decode_accessory_words(chunk: &[u32]) -> Option<ContextMenuAccesso
     if !offset_x.is_finite() || !offset_y.is_finite() {
         return None;
     }
+    let packed_tr = chunk[4];
+    let tr_raw = packed_tr & 0xFF;
+    let tr_reserved = (packed_tr >> 8) & 0xFF;
+    let delay_ms = (packed_tr >> 16) & 0xFFFF;
+    if tr_reserved != 0 || delay_ms > CONTEXT_MENU_MAX_TRANSITION_DELAY_MS {
+        return None;
+    }
+    let transition = AccessoryTransition::try_from_u8(tr_raw as u8)?;
     Some(ContextMenuAccessoryRef {
         node_id,
         location,
@@ -172,6 +192,8 @@ pub(crate) fn decode_accessory_words(chunk: &[u32]) -> Option<ContextMenuAccesso
         offset_x,
         offset_y,
         interactive: interactive_raw != 0,
+        transition,
+        transition_delay_ms: delay_ms as u16,
     })
 }
 
@@ -180,13 +202,17 @@ pub(crate) fn write_accessories(accessories: &[MenuAccessory], out: &mut Vec<u32
         return false;
     }
     for acc in accessories {
-        if !acc.offset_x.is_finite() || !acc.offset_y.is_finite() {
+        if !acc.offset_x.is_finite()
+            || !acc.offset_y.is_finite()
+            || u32::from(acc.transition_delay_ms) > CONTEXT_MENU_MAX_TRANSITION_DELAY_MS
+        {
             return false;
         }
         out.push(acc.node_id.raw());
         out.push(pack_accessory_meta(acc));
         out.push(acc.offset_x.to_bits());
         out.push(acc.offset_y.to_bits());
+        out.push(pack_accessory_transition(acc));
     }
     true
 }
