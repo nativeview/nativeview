@@ -16,7 +16,6 @@ fn unit_http_wasip2_and_rpc_ext_purity_positive_and_negative() {
         ("wasm-bindgen", "0.2.0"),
         ("wstd", "0.5.0"),
         ("axum", "0.8.0"),
-        ("serde_json", "1.0.0"),
     ];
 
     let mut ext_pkgs = Vec::new();
@@ -61,7 +60,6 @@ fn unit_http_wasip2_and_rpc_ext_purity_positive_and_negative() {
                 "manifest_path": "/repo/packages/framework/rpc-edge/Cargo.toml",
                 "targets": {t_rpc_edge}, "features": {{}},
                 "dependencies": [
-                    {{ "name": "serde_json", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }},
                     {{ "name": "axum", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }}
                 ]
             }},
@@ -86,11 +84,9 @@ fn unit_http_wasip2_and_rpc_ext_purity_positive_and_negative() {
                 {{
                     "id": "path+file:///repo/packages/framework/rpc-edge#0.1.0",
                     "dependencies": [
-                        "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0",
                         "registry+https://github.com/rust-lang/crates.io-index#axum@0.8.0"
                     ],
                     "deps": [
-                        {{ "name": "serde_json", "pkg": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
                         {{ "name": "axum", "pkg": "registry+https://github.com/rust-lang/crates.io-index#axum@0.8.0", "dep_kinds": [{{ "kind": null, "target": null }}] }}
                     ]
                 }},
@@ -126,12 +122,6 @@ fn unit_http_wasip2_and_rpc_ext_purity_positive_and_negative() {
             "must ban `{name}` in packages/framework/http-wasip2: {violations:?}"
         );
     }
-    assert!(
-        violations
-            .iter()
-            .any(|v| v.path.contains("framework/rpc-edge") && v.snippet.contains("serde_json")),
-        "must ban `serde_json` in packages/framework/rpc-*: {violations:?}"
-    );
     assert!(
         violations
             .iter()
@@ -286,10 +276,10 @@ fn unit_rpc_purity_ignores_non_target_cfg_hax_and_unenabled_optional_third_party
                 "name": "crypto-dep", "version": "1.0.0",
                 "manifest_path": "/cargo/crypto-dep/Cargo.toml",
                 "targets": {t_crypto},
-                "features": {{ "default": [], "json-debug": ["dep:serde_json"] }},
+                "features": {{ "default": [], "axum-debug": ["dep:axum"] }},
                 "dependencies": [
                     {{ "name": "hax-lib", "req": "^0.4", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": "cfg(hax)" }},
-                    {{ "name": "serde_json", "req": "^1", "kind": null, "optional": true, "uses_default_features": true, "features": [], "target": null }}
+                    {{ "name": "axum", "req": "^0.8", "kind": null, "optional": true, "uses_default_features": true, "features": [], "target": null }}
                 ]
             }},
             {{
@@ -298,10 +288,10 @@ fn unit_rpc_purity_ignores_non_target_cfg_hax_and_unenabled_optional_third_party
                 "manifest_path": "/cargo/hax-lib/Cargo.toml",
                 "targets": {t_hax}, "features": {{}},
                 "dependencies": [
-                    {{ "name": "serde_json", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }}
+                    {{ "name": "axum", "req": "^0.8", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }}
                 ]
             }},
-            {p_sj}
+            {p_axum}
         ],
         "resolve": {{
             "nodes": [
@@ -318,21 +308,21 @@ fn unit_rpc_purity_ignores_non_target_cfg_hax_and_unenabled_optional_third_party
                     "id": "registry+https://github.com/rust-lang/crates.io-index#crypto-dep@1.0.0",
                     "dependencies": [
                         "registry+https://github.com/rust-lang/crates.io-index#hax-lib@0.4.0",
-                        "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0"
+                        "registry+https://github.com/rust-lang/crates.io-index#axum@0.8.0"
                     ],
                     "deps": [
                         {{ "name": "hax_lib", "pkg": "registry+https://github.com/rust-lang/crates.io-index#hax-lib@0.4.0", "dep_kinds": [{{ "kind": null, "target": "cfg(hax)" }}] }},
-                        {{ "name": "serde_json", "pkg": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0", "dep_kinds": [{{ "kind": null, "target": null }}] }}
+                        {{ "name": "axum", "pkg": "registry+https://github.com/rust-lang/crates.io-index#axum@0.8.0", "dep_kinds": [{{ "kind": null, "target": null }}] }}
                     ]
                 }},
                 {{
                     "id": "registry+https://github.com/rust-lang/crates.io-index#hax-lib@0.4.0",
-                    "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0"],
+                    "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#axum@0.8.0"],
                     "deps": [
-                        {{ "name": "serde_json", "pkg": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0", "dep_kinds": [{{ "kind": null, "target": null }}] }}
+                        {{ "name": "axum", "pkg": "registry+https://github.com/rust-lang/crates.io-index#axum@0.8.0", "dep_kinds": [{{ "kind": null, "target": null }}] }}
                     ]
                 }},
-                {n_sj}
+                {n_axum}
             ]
         }}
     }}"#,
@@ -341,8 +331,8 @@ fn unit_rpc_purity_ignores_non_target_cfg_hax_and_unenabled_optional_third_party
         t_rpc_wire = lib_target("nativeview_rpc_wire", "/repo/packages/framework/rpc-wire"),
         t_crypto = lib_target("crypto_dep", "/cargo/crypto-dep"),
         t_hax = lib_target("hax_lib", "/cargo/hax-lib"),
-        p_sj = ext_pkg("serde_json", "1.0.0"),
-        n_sj = ext_node("serde_json", "1.0.0"),
+        p_axum = ext_pkg("axum", "0.8.0"),
+        n_axum = ext_node("axum", "0.8.0"),
     );
 
     let graph = PackageGraph::from_json(&meta).expect("valid cfg(hax) synthetic graph");
@@ -352,10 +342,10 @@ fn unit_rpc_purity_ignores_non_target_cfg_hax_and_unenabled_optional_third_party
         "cfg(hax) and disabled optional third-party features must not false-positive: {violations:?}"
     );
 
-    // Positive 1: enabling the optional third-party `json-debug` feature MUST catch `serde_json`.
+    // Positive 1: enabling the optional third-party `axum-debug` feature MUST catch `axum`.
     let enabled_feature_meta = meta.replace(
         r#""features": [], "target": null"#,
-        r#""features": ["json-debug"], "target": null"#,
+        r#""features": ["axum-debug"], "target": null"#,
     );
     let enabled_graph =
         PackageGraph::from_json(&enabled_feature_meta).expect("valid feature-enabled graph");
@@ -363,8 +353,8 @@ fn unit_rpc_purity_ignores_non_target_cfg_hax_and_unenabled_optional_third_party
     assert!(
         enabled_violations
             .iter()
-            .any(|v| v.path.contains("framework/rpc-wire") && v.snippet.contains("serde_json")),
-        "enabling third-party optional feature `json-debug` must catch serde_json: {enabled_violations:?}"
+            .any(|v| v.path.contains("framework/rpc-wire") && v.snippet.contains("axum")),
+        "enabling third-party optional feature `axum-debug` must catch axum: {enabled_violations:?}"
     );
 
     // Positive 2: a real target-gated edge (`cfg(target_os = "ios")`) MUST still be caught.
@@ -377,8 +367,8 @@ fn unit_rpc_purity_ignores_non_target_cfg_hax_and_unenabled_optional_third_party
     assert!(
         ios_violations
             .iter()
-            .any(|v| v.path.contains("framework/rpc-wire") && v.snippet.contains("serde_json")),
-        "real target_os = ios edge must catch transitive serde_json: {ios_violations:?}"
+            .any(|v| v.path.contains("framework/rpc-wire") && v.snippet.contains("axum")),
+        "real target_os = ios edge must catch transitive axum: {ios_violations:?}"
     );
 }
 

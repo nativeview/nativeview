@@ -140,8 +140,7 @@ pub struct LottieAsset {
 }
 
 impl LottieAsset {
-    /// Parses standard Lottie JSON (using `nativeview_codec::json::JsonScanner`, zero `serde_json`)
-    /// into a validated flat [`LottieAsset`].
+    /// Parses standard Lottie JSON into a validated flat [`LottieAsset`].
     pub fn from_json(json: &str) -> Result<Self, crate::parser::LottieParseError> {
         crate::parser::parse_lottie_json(json)
     }

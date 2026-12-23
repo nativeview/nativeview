@@ -18,7 +18,7 @@ in-flight deduplication, rebaseable optimistic layers, and `NV0Q` v2 streaming S
 slabs, indexes cache tags in a flat doubly-linked edge pool for O(k) invalidation and O(1)
 wildcard `*` invalidation, separates server-committed truth from ordered optimistic patch
 layers, and serializes settled or streaming-pending entries into compact binary `NV0Q` v2
-snapshots without `serde_json`.
+snapshots.
 
 Most fullstack applications access this crate through the
 [`nativeview`](https://crates.io/crates/nativeview) umbrella crate with the `query`, `ssr`, or

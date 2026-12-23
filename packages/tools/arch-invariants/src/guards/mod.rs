@@ -196,7 +196,6 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     graph dag::check_no_memmap2_dep,
     graph dag::check_desktop_zero_gtk3_muda_tray_icon,
     graph dag::check_core_zero_platform_crates,
-    graph dag::check_zero_serde_json,
     graph dag::check_companion_runtime_zero_wasm,
     graph dag::check_core_backend_module_deps,
     graph dag::check_module_root_spec_and_wasm32_dev_deps,

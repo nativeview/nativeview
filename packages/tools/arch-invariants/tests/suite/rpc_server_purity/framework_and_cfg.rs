@@ -168,12 +168,6 @@ fn unit_framework_rpc_server_purity_positive_and_negative() {
     assert!(
         violations
             .iter()
-            .any(|v| v.path.contains("framework/rpc") && v.snippet.contains("serde_json")),
-        "must catch serde_json in nativeview-rpc: {violations:?}"
-    );
-    assert!(
-        violations
-            .iter()
             .any(|v| v.path.contains("framework/rpc") && v.snippet.contains("tokio")),
         "must catch tokio in sans-I/O nativeview-rpc: {violations:?}"
     );
@@ -204,20 +198,8 @@ fn unit_framework_rpc_server_purity_positive_and_negative() {
     assert!(
         violations
             .iter()
-            .any(|v| v.path.contains("framework/http-hyper") && v.snippet.contains("serde_json")),
-        "must catch serde_json in nativeview-http-hyper: {violations:?}"
-    );
-    assert!(
-        violations
-            .iter()
             .any(|v| v.path.contains("framework/ssr") && v.snippet.contains("axum")),
         "must catch runtime axum in nativeview-ssr: {violations:?}"
-    );
-    assert!(
-        violations
-            .iter()
-            .any(|v| v.path.contains("framework/ssr") && v.snippet.contains("serde_json")),
-        "must catch serde_json in nativeview-ssr: {violations:?}"
     );
 
     let fnv_violations = check_zero_fnv_crate_dep(&bad_graph);
@@ -391,7 +373,7 @@ fn unit_rpc_purity_cfg_agnostic_walk_catches_target_gated_and_transitive_build_d
                 "manifest_path": "/repo/packages/framework/server/Cargo.toml",
                 "targets": {t_server}, "features": {{}},
                 "dependencies": [
-                    {{ "name": "serde_json", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": "cfg(target_os = \"freebsd\")" }}
+                    {{ "name": "tokio", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": "cfg(target_os = \"freebsd\")" }}
                 ]
             }},
             {{
@@ -400,7 +382,7 @@ fn unit_rpc_purity_cfg_agnostic_walk_catches_target_gated_and_transitive_build_d
                 "manifest_path": "/repo/packages/framework/http-hyper/Cargo.toml",
                 "targets": {t_hyper}, "features": {{}},
                 "dependencies": [
-                    {{ "name": "serde_json", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": "cfg(target_os = \"android\")" }}
+                    {{ "name": "axum", "req": "^0.8", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": "cfg(target_os = \"android\")" }}
                 ]
             }},
             {{
@@ -412,7 +394,7 @@ fn unit_rpc_purity_cfg_agnostic_walk_catches_target_gated_and_transitive_build_d
                     {{ "name": "fnv", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }}
                 ]
             }},
-            {p_sj}, {p_tokio}, {p_fnv}
+            {p_axum}, {p_tokio}, {p_fnv}
         ],
         "resolve": {{
             "nodes": [
@@ -428,20 +410,20 @@ fn unit_rpc_purity_cfg_agnostic_walk_catches_target_gated_and_transitive_build_d
                 }},
                 {{
                     "id": "path+file:///repo/packages/framework/server#0.1.0",
-                    "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0"],
-                    "deps": [{{ "name": "serde_json", "pkg": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0", "dep_kinds": [{{ "kind": null, "target": "cfg(target_os = \"freebsd\")" }}] }}]
+                    "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#tokio@1.0.0"],
+                    "deps": [{{ "name": "tokio", "pkg": "registry+https://github.com/rust-lang/crates.io-index#tokio@1.0.0", "dep_kinds": [{{ "kind": null, "target": "cfg(target_os = \"freebsd\")" }}] }}]
                 }},
                 {{
                     "id": "path+file:///repo/packages/framework/http-hyper#0.1.0",
-                    "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0"],
-                    "deps": [{{ "name": "serde_json", "pkg": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0", "dep_kinds": [{{ "kind": null, "target": "cfg(target_os = \"android\")" }}] }}]
+                    "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#axum@0.8.0"],
+                    "deps": [{{ "name": "axum", "pkg": "registry+https://github.com/rust-lang/crates.io-index#axum@0.8.0", "dep_kinds": [{{ "kind": null, "target": "cfg(target_os = \"android\")" }}] }}]
                 }},
                 {{
                     "id": "registry+https://github.com/rust-lang/crates.io-index#build-helper@1.0.0",
                     "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#fnv@1.0.7"],
                     "deps": [{{ "name": "fnv", "pkg": "registry+https://github.com/rust-lang/crates.io-index#fnv@1.0.7", "dep_kinds": [{{ "kind": null, "target": null }}] }}]
                 }},
-                {n_sj}, {n_tokio}, {n_fnv}
+                {n_axum}, {n_tokio}, {n_fnv}
             ]
         }}
     }}"#,
@@ -450,10 +432,10 @@ fn unit_rpc_purity_cfg_agnostic_walk_catches_target_gated_and_transitive_build_d
         t_server = lib_target("nativeview_server", "/repo/packages/framework/server"),
         t_hyper = lib_target("nativeview_http_hyper", "/repo/packages/framework/http-hyper"),
         t_helper = lib_target("build_helper", "/cargo/build-helper"),
-        p_sj = ext_pkg("serde_json", "1.0.0"),
+        p_axum = ext_pkg("axum", "0.8.0"),
         p_tokio = ext_pkg("tokio", "1.0.0"),
         p_fnv = ext_pkg("fnv", "1.0.7"),
-        n_sj = ext_node("serde_json", "1.0.0"),
+        n_axum = ext_node("axum", "0.8.0"),
         n_tokio = ext_node("tokio", "1.0.0"),
         n_fnv = ext_node("fnv", "1.0.7"),
     );
@@ -469,14 +451,14 @@ fn unit_rpc_purity_cfg_agnostic_walk_catches_target_gated_and_transitive_build_d
     assert!(
         violations
             .iter()
-            .any(|v| v.path.contains("framework/server") && v.snippet.contains("serde_json")),
-        "must catch freebsd-gated serde_json in nativeview-server: {violations:?}"
+            .any(|v| v.path.contains("framework/server") && v.snippet.contains("tokio")),
+        "must catch freebsd-gated tokio in nativeview-server: {violations:?}"
     );
     assert!(
         violations
             .iter()
-            .any(|v| v.path.contains("framework/http-hyper") && v.snippet.contains("serde_json")),
-        "must catch android-gated serde_json in nativeview-http-hyper: {violations:?}"
+            .any(|v| v.path.contains("framework/http-hyper") && v.snippet.contains("axum")),
+        "must catch android-gated axum in nativeview-http-hyper: {violations:?}"
     );
     let fnv_violations = check_zero_fnv_crate_dep(&graph);
     assert!(

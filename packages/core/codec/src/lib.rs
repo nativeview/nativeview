@@ -52,8 +52,8 @@
 //! - [`FlatOpStreamDesc`] & `flat_op_str` helpers — Schema descriptors and 4-byte-aligned word
 //!   string codecs for flat `u32` operation streams.
 //! - [`json`] — Strict, bounded RFC 8259 JSON pull scanner ([`json::JsonScanner`]) and string
-//!   escaper ([`json::push_string`]) for the few JSON text formats the engine reads and writes
-//!   (Connect error bodies, manifests) without `serde_json`.
+//!   escaper ([`json::push_string`]) for the small JSON text formats the engine reads and writes
+//!   (Connect error bodies, manifests).
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]

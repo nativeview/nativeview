@@ -2,9 +2,8 @@
 //! `@theme` / `@variant` CSS stylesheet parser with exact byte spans and bounded edit-distance
 //! error suggestions.
 //!
-//! `nativeview-style-syntax` depends only on `nativeview-hash` (no `syn`, `proc-macro2`, or
-//! `serde_json`), making it reusable across compile-time proc-macros, CLI/hot-reload tooling, and
-//! build scripts.
+//! `nativeview-style-syntax` depends only on `nativeview-hash` (no `syn` or `proc-macro2`),
+//! making it reusable across compile-time proc-macros, CLI/hot-reload tooling, and build scripts.
 //!
 //! ## Quick Start
 //!

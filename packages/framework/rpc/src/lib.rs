@@ -69,7 +69,7 @@
 //! - [`Transport`], [`call`], [`call_with_codec`], and [`classify_http_reply`]: Bytes-only async
 //!   transport seam portable across multi-threaded native runtimes and single-threaded `wasm32`.
 //! - [`RpcStatus`], [`RpcError`], [`DomainStatus`], and [`TransportError`]: HTTP-native status
-//!   classification and Connect-compatible JSON protocol errors without `serde_json`.
+//!   classification and Connect-compatible JSON protocol errors.
 //! - [`FormDecode`], [`FormPairs`], and [`FieldErrors`]: Bounded `application/x-www-form-urlencoded`
 //!   decoding for progressive zero-JS HTML forms.
 

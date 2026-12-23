@@ -6,7 +6,7 @@ order: 2
 
 # Chart Types, Axes & Palettes
 
-Every visualization in `nativeview-charts` is described by a `ChartSpec` paired with a 14-slot `ChartPalette`. Both types implement `nativeview_store::FlatResource`, so they serialize into compact flat `u32` word buffers without `serde_json`.
+Every visualization in `nativeview-charts` is described by a `ChartSpec` paired with a 14-slot `ChartPalette`. Both types implement `nativeview_store::FlatResource`, so they serialize directly into compact flat `u32` word buffers.
 
 ## Cartesian & Sparkline Charts
 

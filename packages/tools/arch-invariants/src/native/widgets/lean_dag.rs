@@ -19,7 +19,6 @@ pub const APPEX_BANNED_NORMAL_DEPS: &[&str] = &[
     "libloading",
     "tokio",
     "hyper",
-    "serde_json",
 ];
 
 /// Web-only crates forbidden from native `.appex` / desktop / mobile widget targets.
@@ -88,7 +87,7 @@ pub fn check_banned_appex_normal_dep(crate_name: &str, dep_name: &str) -> Option
 
 /// Enforces `widgets-appex-lean-dag`:
 /// 1. `nativeview-widgets` and `nativeview-widgets-view` (default features, normal
-///    dependencies) have zero direct or transitive dependency on `skia-safe`, `taffy`, `memmap2`, `libloading`, `tokio`, `hyper`, or `serde_json` across iOS,
+///    dependencies) have zero direct or transitive dependency on `skia-safe`, `taffy`, `memmap2`, `libloading`, `tokio`, or `hyper` across iOS,
 ///    macOS, Linux, Windows, and wasm, and zero `web-sys` / `wasm-bindgen` / `js-sys` on native.
 /// 2. Both additionally have zero direct or transitive normal dependency on `nativeview-ui`.
 /// 3. Non-widget capability modules (`svg`, `gauge`, `progress`, `date-text`, `toggle`, ...) have

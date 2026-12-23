@@ -3,7 +3,7 @@
 //!
 //! `nativeview-http-wasip2` runs any `nativeview-server` RPC service on WASI Preview 2 edge
 //! runtimes (such as Wasmtime `wasi:http/proxy`) without `wstd`, `tokio`, `hyper`, `tower`,
-//! `axum`, or `serde_json`. It enforces header and URI ceilings, executes zero-body-read
+//! or `axum`. It enforces header and URI ceilings, executes zero-body-read
 //! preflight (`Server::preflight_request`) before consuming `IncomingBody`, streams bounded
 //! request bodies with `monotonic-clock` deadlines, chunks outgoing writes safely via
 //! `check_write` + `subscribe`, and exports the component entrypoint declaratively with

@@ -63,15 +63,14 @@ fn core_crates_compile_zero_native_cxx() {
     );
 }
 
-/// Enforces [INV:zero-runtime-serde-json] and [INV:module-and-host-boundaries].
+/// Enforces [INV:module-and-host-boundaries].
 #[test]
-fn core_backends_modules_zero_serde_json_and_zero_module_deps() {
+fn core_backends_modules_zero_module_deps() {
     let idx = repo_index();
-    let mut violations = dag::check_zero_serde_json(&idx.graph);
-    violations.extend(dag::check_core_backend_module_deps(&idx.graph));
+    let mut violations = dag::check_core_backend_module_deps(&idx.graph);
     violations.extend(dag::check_web_backend_new_auto_reg(idx));
     assert_no_violations(
-        "Zero runtime serde_json, zero core/backend -> modules deps, zero WebBackend::new auto-reg",
+        "Zero core/backend -> modules deps, zero WebBackend::new auto-reg",
         &violations,
     );
 }
@@ -105,7 +104,7 @@ fn zero_fnv_crate_dependency_workspace_wide() {
     assert_no_violations("Zero `fnv` crate dependency across workspace", &violations);
 }
 
-/// Enforces [INV:zero-runtime-serde-json] and [INV:sync-sans-io-purity].
+/// Enforces [INV:sync-sans-io-purity].
 #[test]
 fn framework_rpc_and_server_layer_purity() {
     let idx = repo_index();
@@ -119,11 +118,11 @@ fn framework_rpc_and_server_layer_purity() {
     );
     assert!(
         rpc_dag::workspace_has_sync_server_crate(&idx.graph),
-        "expected `packages/framework/sync-server` to be registered and scanned by purity guards (zero axum + zero serde_json)"
+        "expected `packages/framework/sync-server` to be registered and scanned by purity guards (zero axum)"
     );
     let violations = rpc_dag::check_framework_rpc_server_purity(&idx.graph);
     assert_no_violations(
-        "Framework RPC/server/sync layer purity (zero serde_json; zero tokio/hyper/axum/wasip2/smol/tungstenite/web-sys in sans-I/O crates; zero core -> framework deps)",
+        "Framework RPC/server/sync layer purity (zero tokio/hyper/axum/wasip2/smol/tungstenite/web-sys in sans-I/O crates; zero core -> framework deps)",
         &violations,
     );
 }

@@ -14,7 +14,7 @@ Minimal-WASM browser `fetch` transport, monotonic clock, and page lifecycle brid
 [`nativeview_rpc`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/) and [`nativeview_query`](https://docs.rs/nativeview-query/latest/nativeview_query/).
 
 `nativeview-http-web` connects browser WASM applications to a `nativeview-server` endpoint
-without pulling in `web-sys`, `reqwest`, `http`, `serde_json`, or `wasm-bindgen-futures`. On
+without pulling in `web-sys`, `reqwest`, `http`, or `wasm-bindgen-futures`. On
 `wasm32`, it binds directly to `globalThis.fetch`, `AbortController`, `ReadableStream`, and
 `performance.now()`, enforcing response byte limits before allocating into WASM linear memory
 and aborting in-flight requests automatically when futures drop.

@@ -24,7 +24,7 @@ Native View Engine.
 `nativeview-sync` is the portable protocol and state core shared across
 native desktop/mobile clients, `wasm32-unknown-unknown` browsers,
 `wasm32-wasip2` edge hosts, and authoritative servers. It has zero async
-runtime, UI, browser, or `serde_json` dependencies.
+runtime, UI, or browser dependencies.
 
 Rooms combine convergent CRDT state in [`SyncDoc`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncDoc) (64-byte cache-line
 aligned hot metadata paired with cold CRDT payloads) with hard-bounded,

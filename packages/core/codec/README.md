@@ -68,8 +68,8 @@ r.finish().unwrap();
 - [`FlatOpStreamDesc`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=FlatOpStreamDesc) & `flat_op_str` helpers — Schema descriptors and 4-byte-aligned word
   string codecs for flat `u32` operation streams.
 - [`json`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=json) — Strict, bounded RFC 8259 JSON pull scanner ([`json::JsonScanner`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=json%3A%3AJsonScanner)) and string
-  escaper ([`json::push_string`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=json%3A%3Apush_string)) for the few JSON text formats the engine reads and writes
-  (Connect error bodies, manifests) without `serde_json`.
+  escaper ([`json::push_string`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=json%3A%3Apush_string)) for the small JSON text formats the engine reads and writes
+  (Connect error bodies, manifests).
 
 ## License
 

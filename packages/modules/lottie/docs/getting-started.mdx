@@ -73,7 +73,7 @@ export {};
 
 <LangOnly lang="rust">
 
-Compile Lottie JSON bytes once into a `LottieAsset` (for example in a `OnceLock` or app state) and pass it to `LottieView`. `LottieAsset::from_json` validates the asset into a compact flat resource without using `serde_json`.
+Compile Lottie JSON bytes once into a `LottieAsset` (for example in a `OnceLock` or app state) and pass it to `LottieView`. `LottieAsset::from_json` validates the asset into a compact flat resource.
 
 ```rust,ignore
 use std::sync::OnceLock;

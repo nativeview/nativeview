@@ -293,7 +293,7 @@ fn unit_restored_active_and_staged_scanners_positive_and_negative() {
             {{
                 "id": "path+file:///repo/packages/core/foo#0.1.0", "name": "nv-foo", "version": "0.1.0",
                 "manifest_path": "/repo/packages/core/foo/Cargo.toml", "targets": {t_foo},
-                "features": {{"opt": ["third-party/json"]}},
+                "features": {{"opt": ["third-party/mmap"]}},
                 "dependencies": [
                     {{"name": "third-party", "req": "^1", "kind": null, "optional": false, "uses_default_features": false, "features": [], "target": "cfg(target_os = \"macos\")"}}
                 ]
@@ -301,12 +301,12 @@ fn unit_restored_active_and_staged_scanners_positive_and_negative() {
             {{
                 "id": "registry+https://github.com/rust-lang/crates.io-index#third-party@1.0.0", "name": "third-party", "version": "1.0.0",
                 "manifest_path": "/cargo/third-party/Cargo.toml", "targets": {t_tp},
-                "features": {{"json": ["dep:serde_json"]}},
+                "features": {{"mmap": ["dep:memmap2"]}},
                 "dependencies": [
-                    {{"name": "serde_json", "req": "^1", "kind": null, "optional": true, "uses_default_features": true, "features": [], "target": null}}
+                    {{"name": "memmap2", "req": "^0.7", "kind": null, "optional": true, "uses_default_features": true, "features": [], "target": null}}
                 ]
             }},
-            {{"id": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0", "name": "serde_json", "version": "1.0.0", "manifest_path": "/cargo/serde_json/Cargo.toml", "targets": {t_sj}, "features": {{}}, "dependencies": []}}
+            {{"id": "registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0", "name": "memmap2", "version": "0.7.0", "manifest_path": "/cargo/memmap2/Cargo.toml", "targets": {t_mm}, "features": {{}}, "dependencies": []}}
         ],
         "resolve": {{
             "nodes": [
@@ -317,23 +317,23 @@ fn unit_restored_active_and_staged_scanners_positive_and_negative() {
                 }},
                 {{
                     "id": "registry+https://github.com/rust-lang/crates.io-index#third-party@1.0.0",
-                    "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0"],
-                    "deps": [{{"name": "serde_json", "pkg": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
+                    "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0"],
+                    "deps": [{{"name": "memmap2", "pkg": "registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
                 }},
-                {{"id": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0", "dependencies": [], "deps": []}}
+                {{"id": "registry+https://github.com/rust-lang/crates.io-index#memmap2@0.7.0", "dependencies": [], "deps": []}}
             ]
         }}
     }}"#,
         t_foo = lib_target("nv_foo", "/repo/packages/core/foo"),
         t_tp = lib_target("third_party", "/cargo/third-party"),
-        t_sj = lib_target("serde_json", "/cargo/serde_json"),
+        t_mm = lib_target("memmap2", "/cargo/memmap2"),
     );
     let multi_graph = PackageGraph::from_json(&multi_json).expect("valid multi-platform graph");
-    let v_sj = dag::check_zero_serde_json(&multi_graph);
+    let v_mm = dag::check_no_memmap2_dep(&multi_graph);
     assert!(
-        v_sj.iter()
-            .any(|x| x.snippet.contains("nv-foo -> third-party -> serde_json")),
-        "CargoSet must catch macOS-gated optional third-party serde_json: {v_sj:?}"
+        v_mm.iter()
+            .any(|x| x.snippet.contains("nv-foo -> third-party -> memmap2")),
+        "CargoSet must catch macOS-gated optional third-party memmap2: {v_mm:?}"
     );
 }
 

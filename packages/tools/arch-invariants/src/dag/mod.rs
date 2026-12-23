@@ -448,39 +448,6 @@ pub fn check_core_zero_platform_crates(graph: &PackageGraph) -> Vec<Violation> {
     violations
 }
 
-pub fn check_zero_serde_json(graph: &PackageGraph) -> Vec<Violation> {
-    let mut violations = Vec::new();
-
-    for pkg in graph.workspace().iter() {
-        let Some(dir) = workspace_rel_dir(&pkg) else {
-            continue;
-        };
-        let in_scope = dir.starts_with("packages/core/")
-            || dir.starts_with("packages/backends/")
-            || dir.starts_with("packages/modules/")
-            || dir == "packages/framework/guest-wasm"
-            || dir == "packages/framework/companion"
-            || dir.starts_with("packages/framework/companion/");
-        if !in_scope {
-            continue;
-        }
-        for (dep_id, chain) in transitive_chains(graph, pkg.id(), false, TARGET_TRIPLES_ALL) {
-            if let Ok(dep) = graph.metadata(dep_id)
-                && dep.name() == "serde_json"
-            {
-                violations.push(Violation::new(
-                    rel_manifest(&pkg),
-                    1,
-                    chain.join(" -> "),
-                    "Runtime/build `serde_json` dependency is banned in packages/{core,backends,modules}/*, guest-wasm, and companion",
-                ));
-            }
-        }
-    }
-
-    violations
-}
-
 pub fn check_core_backend_module_deps(graph: &PackageGraph) -> Vec<Violation> {
     let mut violations = Vec::new();
     for pkg in graph.workspace().iter() {

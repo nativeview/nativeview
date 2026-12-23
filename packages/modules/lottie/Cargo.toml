@@ -3,7 +3,7 @@ name = "nativeview-lottie"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Declarative Lottie vector animation table (nv.lottie), zero-serde_json Lottie JSON parser, flat FlatResource asset, zero-alloc frame evaluator, and view modifiers."
+description = "Declarative Lottie vector animation table (nv.lottie), Lottie JSON parser, flat FlatResource asset, zero-alloc frame evaluator, and view modifiers."
 publish = false
 
 [features]

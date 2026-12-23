@@ -1,6 +1,6 @@
 ---
 title: "Lottie"
-description: "Declarative Lottie vector animation primitive (nv.lottie) with a zero-serde_json JSON compiler, procedural LottieBuilder, 0 Hz idle playback, and native rendering across all hosts."
+description: "Declarative Lottie vector animation primitive (nv.lottie) with a Lottie JSON compiler, procedural LottieBuilder, 0 Hz idle playback, and native rendering across all hosts."
 order: 0
 ---
 
@@ -138,7 +138,7 @@ nativeview-store = "0.1"
 
 ## Capabilities
 
-- **Zero-`serde_json` Lottie JSON parser**: `LottieAsset::from_json` and `parse_lottie_json_bytes` parse standard Lottie JSON directly into a compact, content-hashed `LottieAsset` (`FlatResource`).
+- **Lottie JSON parser**: `LottieAsset::from_json` and `parse_lottie_json_bytes` parse standard Lottie JSON directly into a compact, content-hashed `LottieAsset` (`FlatResource`).
 - **Supported Lottie features**: composition metadata (`fr`, `ip`, `op`, `w`, `h`), precompositions (`assets` / `ty: 0`), solid layers (`ty: 1`), null transform parents (`ty: 3`), shape layers (`ty: 4`), parent-child transform chains (`ks` anchor, position, scale, rotation, opacity), cubic-bezier easing keyframes (`o` / `i`), bezier paths (`sh`) including animated morphing, rounded rectangles (`rc`), ellipses (`el`), polystars/polygons (`sr`), fills (`fl`), strokes (`st` with cap, join, miter limit), trim paths (`tm` in Simultaneous and Individual modes), and nested groups (`gr`).
 - **Playback controls**: `LottieLoopMode` (`Once`, `Loop`, `PingPong`), `LottieFit` (`Contain`, `Cover`, `Fill`), arbitrary finite `speed` (negative plays in reverse, `0.0` pauses), segment bounds (`start_frame`, `end_frame`), deterministic progress scrubbing (`0.0..=1.0`), `play_seq` restart counter, and `LottieEvent::Complete`.
 - **Reduced motion & 0 Hz idle power**: `LOTTIE_REDUCED_MOTION_BIT` (and OS/browser reduced-motion preferences) pin playback to `reduced_motion_frame`. Whenever paused, scrubbed, finished in `Once` mode, or in reduced-motion poster mode, `LottiePlaybackState::step` returns `TickDemand::Idle` and hosts stop scheduling animation ticks.

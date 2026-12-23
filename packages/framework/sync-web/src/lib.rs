@@ -9,8 +9,7 @@
 //! browser client and a `nativeview-sync-server` room. Its protocol core —
 //! [`WebSyncDriver`], [`RoomDriverAdapter`], [`WireStreamDeframer`], and
 //! [`ReconnectBackoff`] — is completely sans-I/O so it compiles, benchmarks,
-//! and tests deterministically on native hosts with zero `tokio`, `hyper`, or
-//! `serde_json` dependencies.
+//! and tests deterministically on native hosts with zero `tokio` or `hyper` dependencies.
 //!
 //! On `wasm32-unknown-unknown`, [`BrowserSyncClient`] connects a
 //! [`nativeview_sync::RoomHandle`] directly to `WebTransport` (with automatic

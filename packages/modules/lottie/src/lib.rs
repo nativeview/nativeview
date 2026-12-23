@@ -1,9 +1,8 @@
 //! Standalone Lottie-class vector animation player (`nv.lottie` / `nv.res.lottie`) for
 //! Native View Engine.
 //!
-//! Parses standard Lottie JSON with zero `serde_json` (`nativeview_codec::json::JsonScanner`) into
-//! a flat validated [`LottieAsset`] (`FlatResource`), evaluates frames into reusable scratch
-//! buffers with **0 heap allocations per frame**, idles at **0 Hz** when paused, scrubbed,
+//! Parses standard Lottie JSON into a flat validated [`LottieAsset`] (`FlatResource`),
+//! evaluates frames into reusable scratch buffers with **0 heap allocations per frame**, idles at **0 Hz** when paused, scrubbed,
 //! finished, or under `prefers-reduced-motion`, and renders natively across Skia, Web Canvas2D,
 //! Apple CoreGraphics / SwiftUI, Android Views / Compose, Flutter, Direct2D, GTK4, Qt 6, and TUI.
 
