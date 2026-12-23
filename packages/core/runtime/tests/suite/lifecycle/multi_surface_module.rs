@@ -121,13 +121,12 @@ unsafe extern "C" fn c_set_props(ctx: *mut c_void, entries: *const NvMapEntry, c
             unsafe {{ std::slice::from_raw_parts(entry.key.ptr, entry.key.len) }}
         }};
         if kbytes == b"surface_key" && entry.value.tag == 4 {{
-            let ptr = entry.value.payload[0] as usize as *const u8;
-            let len = entry.value.payload[1] as usize;
-            if !ptr.is_null() && len > 0 {{
-                inst.key = unsafe {{ std::slice::from_raw_parts(ptr, len) }}.to_vec();
+            let s = unsafe {{ entry.value.data.str_val }};
+            if !s.ptr.is_null() && s.len > 0 {{
+                inst.key = unsafe {{ std::slice::from_raw_parts(s.ptr, s.len) }}.to_vec();
             }}
         }} else if kbytes == b"shared_val" && entry.value.tag == 2 {{
-            let next_val = entry.value.payload[0];
+            let next_val = unsafe {{ entry.value.data.i64_val }} as u64;
             SHARED_VALUE.store(next_val, Ordering::Release);
             let snapshot_peers: Vec<(u32, NvHostCallbacks)> = PEER_HOSTS
                 .lock()

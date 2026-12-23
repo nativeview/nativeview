@@ -62,10 +62,35 @@ pub struct NvStrSlice {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct NvValueArray {
+    pub ptr: *const NvValue,
+    pub len: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NvValueMap {
+    pub ptr: *const NvMapEntry,
+    pub len: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union NvValueData {
+    pub bool_val: u8,
+    pub i64_val: i64,
+    pub f64_val: f64,
+    pub str_val: NvStrSlice,
+    pub bytes_val: NvBufferSlice,
+    pub array_val: NvValueArray,
+    pub map_val: NvValueMap,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct NvValue {
     pub tag: u32,
-    pub _pad: u32,
-    pub payload: [u64; 2],
+    pub data: NvValueData,
 }
 
 #[repr(C)]
