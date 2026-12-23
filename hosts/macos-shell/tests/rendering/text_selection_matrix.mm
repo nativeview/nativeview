@@ -176,7 +176,6 @@ void test_custom_deco_and_overflow_visible_expansion() {
 
   NvAppleStaticTextView *vDeco = [[NvAppleStaticTextView alloc] initWithFrame:NSMakeRect(10, 60, box.width, box.height)];
   vDeco.nvSelectable = YES;
-  vDeco.nvOverline = YES;  // Real SurfaceView sets BOTH nvOverline=YES and @"nv.text.deco"!
   vDeco.attributedStringValue = decorated;
   [root addSubview:vDeco];
   const std::vector<InkBox> idleDeco = render_ink_lines(vDeco, box);
@@ -237,10 +236,14 @@ void test_custom_deco_and_overflow_visible_expansion() {
   [root addSubview:keySpy];
   NSTextView *edKey = [vKey nvBeginTextSelection];
   CHECK(edKey != nil);
-  for (unsigned short kc : {117u, 118u, 120u, 122u}) {
+  const std::array<std::pair<unsigned short, unichar>, 4> nonNavKeys = {{
+      {117u, NSDeleteFunctionKey}, {118u, NSF4FunctionKey}, {120u, NSF2FunctionKey}, {122u, NSF1FunctionKey},
+  }};
+  for (const auto &[kc, ch] : nonNavKeys) {
+    NSString *s = [NSString stringWithCharacters:&ch length:1u];
     NSEvent *ke = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
                                   timestamp:1.0 windowNumber:win.windowNumber context:nil
-                                 characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:kc];
+                                 characters:s charactersIgnoringModifiers:s isARepeat:NO keyCode:kc];
     [edKey keyDown:ke];
   }
   CHECK(keySpy.forwardedKeys == 4);

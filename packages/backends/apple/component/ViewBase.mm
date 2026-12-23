@@ -23,18 +23,7 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
 - (BOOL)wantsUpdateLayer { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { (void)event; return YES; }
 - (void)mouseDown:(NSEvent *)event {
-  BOOL keepFocus = NO;
-  for (NSView *v = self; v != nil; v = v.superview) {
-    if ([v isKindOfClass:[NvAppleContainerView class]] && ((NvAppleContainerView *)v).nvKeepFocusOnPress) {
-      keepFocus = YES;
-      break;
-    }
-  }
-  if (keepFocus) {
-    if (nv_apple_is_selection_editor(self.window.firstResponder)) return;
-  } else {
-    nv_apple_dismiss_selection_editor(self.window);
-  }
+  if (nv_apple_maybe_dismiss_selection_editor_for_hit(self.window, self)) return;
   [super mouseDown:event];
 }
 /// `-[NSWindow sendEvent:]` asks this on mouse-down before making the clicked view first

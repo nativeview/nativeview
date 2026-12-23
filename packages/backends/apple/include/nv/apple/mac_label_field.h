@@ -24,8 +24,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) BOOL nvNoWrap;
 @property (nonatomic, assign) BOOL nvVisibilityHidden;
 @property (nonatomic, assign) BOOL nvPointerEventsNone;
-@property (nonatomic, assign) BOOL nvOverline;
-@property (nonatomic, strong, nullable) NSColor *nvOverlineColor;
 /// Non-nil only while this view actively owns the window's shared selection editor.
 @property (nonatomic, readonly, nullable) NSTextView *nvActiveSelectionEditor;
 /// Lazily attaches and focuses the window's shared selection editor on this view (returns `nil`
@@ -37,7 +35,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Returns `YES` iff `obj` is the window-shared `NvMacSelectionEditor`.
 BOOL nv_apple_is_selection_editor(id _Nullable obj);
-/// Dismisses the window-shared `NvMacSelectionEditor` if it is currently first responder in `window`.
-void nv_apple_dismiss_selection_editor(NSWindow *_Nullable window);
+/// Dismisses the window-shared `NvMacSelectionEditor` on click-outside `hit`, preserving active
+/// selection when `hit` is the editor, selectable text, a focusable control, or inside a
+/// `keep_focus_on_press` ancestor. Returns `YES` when a `keep_focus_on_press` chain preserved it.
+BOOL nv_apple_maybe_dismiss_selection_editor_for_hit(NSWindow *_Nullable window, NSView *_Nullable hit);
 
 NS_ASSUME_NONNULL_END

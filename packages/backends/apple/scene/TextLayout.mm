@@ -25,24 +25,6 @@ CGFloat fixed_line_height(NSParagraphStyle *para) {
              ? para.maximumLineHeight : 0.0;
 }
 
-/// Only explicit left alignment or natural alignment with explicit LTR writing direction is
-/// guaranteed left-anchored regardless of box width (never `NSWritingDirectionNatural`, which
-/// resolves right-aligned for Arabic/Hebrew paragraphs).
-bool is_left_anchored_text(NSAttributedString *text) {
-  if (text.length == 0u) return true;
-  __block bool ok = true;
-  [text enumerateAttribute:NSParagraphStyleAttributeName
-                   inRange:NSMakeRange(0u, text.length)
-                   options:0
-                usingBlock:^(NSParagraphStyle *ps, NSRange, BOOL *stop) {
-                  if (ps == nil) { ok = false; *stop = YES; return; }
-  const bool explicitLeft = (ps.alignment == NSTextAlignmentLeft);
-  const bool explicitLtrNatural = (ps.alignment == NSTextAlignmentNatural && ps.baseWritingDirection == NSWritingDirectionLeftToRight);
-  if (!explicitLeft && !explicitLtrNatural) { ok = false; *stop = YES; }
-                }];
-  return ok;
-}
-
 bool is_paragraph_rtl(NSString *str, NSRange paraRange, NSWritingDirection dir, CTLineRef firstLine) {
   if (dir == NSWritingDirectionLeftToRight) return false;
   if (dir == NSWritingDirectionRightToLeft) return true;
@@ -203,6 +185,28 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
   container.maximumNumberOfLines = static_cast<NSUInteger>(max_lines);
   container.lineBreakMode = max_lines > 0u ? NSLineBreakByTruncatingTail : NSLineBreakByWordWrapping;
 }
+bool text_is_left_anchored(NSAttributedString *_Nullable text) {
+  if (text == nil || text.length == 0u) return true;
+  NSString *str = text.string;
+  for (NSUInteger i = 0u, len = str.length; i < len; ++i) {
+    const unichar ch = [str characterAtIndex:i];
+    if ((ch >= 0x0590u && ch <= 0x08FFu) || ch == 0x200Fu ||
+        (ch >= 0xFB1Du && ch <= 0xFDFFu) || (ch >= 0xFE70u && ch <= 0xFEFFu)) {
+      return false;
+    }
+  }
+  __block bool ok = true;
+  [text enumerateAttribute:NSParagraphStyleAttributeName inRange:NSMakeRange(0u, text.length) options:0
+                usingBlock:^(NSParagraphStyle *ps, NSRange, BOOL *stop) {
+                  if (ps == nil) return;
+                  if (ps.alignment == NSTextAlignmentCenter || ps.alignment == NSTextAlignmentRight ||
+                      ps.alignment == NSTextAlignmentJustified ||
+                      (ps.alignment == NSTextAlignmentNatural && ps.baseWritingDirection == NSWritingDirectionRightToLeft)) {
+                    ok = false; *stop = YES;
+                  }
+                }];
+  return ok;
+}
 }  // namespace nv::apple
 
 @implementation NvAppleTextLayout {
@@ -223,7 +227,7 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
     ++cache.misses;
   }
   NvAppleTextLayout *built = [[NvAppleTextLayout alloc] initWithText:text width:width maxLines:maxLines];
-  const bool leftAnchored = is_left_anchored_text(text);
+  const bool leftAnchored = nv::apple::text_is_left_anchored(text);
   std::lock_guard<std::mutex> lock(cache.mu);
   if (cache.generation.load(std::memory_order_acquire) == genBefore) {
     cache.insert_locked(key, built, leftAnchored);

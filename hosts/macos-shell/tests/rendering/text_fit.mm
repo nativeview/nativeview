@@ -852,7 +852,7 @@ void check_coretext_prewarm_and_idle_view_prealloc() {
     CHECK([selAView isKindOfClass:[NvAppleStaticTextView class]]);
     NvAppleStaticTextView *selA = (NvAppleStaticTextView *)selAView;
     CHECK(selA.nvMaxLines == 2u);
-    CHECK(selA.nvOverline == YES);
+    CHECK([selA.attributedStringValue attribute:@"nv.text.deco" atIndex:0u effectiveRange:nullptr] != nil);
     CHECK(selA.nvSelectable == YES);
     CHECK(selA.nvActiveSelectionEditor == nil);
     // Lazily attach the window's shared selection editor and verify VoiceOver + selection clamping.
@@ -883,8 +883,7 @@ void check_coretext_prewarm_and_idle_view_prealloc() {
     CHECK([staticBView isKindOfClass:[NvAppleStaticTextView class]]);
     NvAppleStaticTextView *selB = (NvAppleStaticTextView *)selBView;
     CHECK(selB.nvMaxLines == 0u);
-    CHECK(selB.nvOverline == NO);
-    CHECK(selB.nvOverlineColor == nil);
+    CHECK([selB.attributedStringValue attribute:@"nv.text.deco" atIndex:0u effectiveRange:nullptr] == nil);
     CHECK(selB.nvSelectable == YES);
     CHECK(selB.nvActiveSelectionEditor == nil);
     CHECK([selB.stringValue isEqualToString:@"Page B Selectable"]);

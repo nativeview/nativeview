@@ -19,6 +19,10 @@ namespace nv::apple {
 /// most that many lines, the last one ending in an ellipsis as `-webkit-line-clamp` does.
 void configure_css_text_container(NSTextContainer *container, uint32_t max_lines);
 
+/// Returns `true` when every paragraph in `text` is left-anchored (explicit left alignment, or
+/// natural alignment with non-RTL base direction and no strong RTL characters).
+bool text_is_left_anchored(NSAttributedString *_Nullable text);
+
 /// Idempotently prewarms CoreText system font descriptors and `CTFramesetter` on a
 /// user-initiated-QoS background queue without touching main-thread-only AppKit/UIKit objects.
 void prewarm_text_stack_async() noexcept;

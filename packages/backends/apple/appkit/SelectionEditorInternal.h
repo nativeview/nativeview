@@ -29,31 +29,27 @@ inline NSRange clamp_composed_range(NSString *str, NSRange r) {
   return [str rangeOfComposedCharacterSequencesForRange:NSMakeRange(loc, rawLen)];
 }
 
-inline bool is_left_anchored_selectable_text(NSAttributedString *text) {
-  if (text.length == 0u) return true;
-  NSString *str = text.string;
-  for (NSUInteger i = 0u, len = str.length; i < len; ++i) {
-    const unichar ch = [str characterAtIndex:i];
-    if ((ch >= 0x0590u && ch <= 0x08FFu) || ch == 0x200Fu ||
-        (ch >= 0xFB1Du && ch <= 0xFDFFu) || (ch >= 0xFE70u && ch <= 0xFEFFu)) {
+inline bool is_selection_nav_key_event(NSEvent *event) {
+  const NSEventModifierFlags mods = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+  if ((mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) != 0u) return true;
+  NSString *chars = event.charactersIgnoringModifiers;
+  if (chars.length != 1u) return false;
+  switch ([chars characterAtIndex:0u]) {
+    case NSTabCharacter:
+    case NSBackTabCharacter:
+    case 0x1Bu:  // Escape
+    case NSUpArrowFunctionKey:
+    case NSDownArrowFunctionKey:
+    case NSLeftArrowFunctionKey:
+    case NSRightArrowFunctionKey:
+    case NSHomeFunctionKey:
+    case NSEndFunctionKey:
+    case NSPageUpFunctionKey:
+    case NSPageDownFunctionKey:
+      return true;
+    default:
       return false;
-    }
   }
-  __block bool ok = true;
-  [text enumerateAttribute:NSParagraphStyleAttributeName
-                   inRange:NSMakeRange(0u, text.length)
-                   options:0
-                usingBlock:^(NSParagraphStyle *ps, NSRange, BOOL *stop) {
-                  if (ps == nil) return;
-                  if (ps.alignment == NSTextAlignmentCenter || ps.alignment == NSTextAlignmentRight ||
-                      ps.alignment == NSTextAlignmentJustified ||
-                      (ps.alignment == NSTextAlignmentNatural &&
-                       ps.baseWritingDirection == NSWritingDirectionRightToLeft)) {
-                    ok = false;
-                    *stop = YES;
-                  }
-                }];
-  return ok;
 }
 
 inline void draw_custom_deco_for_layout_manager(NSLayoutManager *lm, NSRange glyphsToShow, NSPoint origin) {

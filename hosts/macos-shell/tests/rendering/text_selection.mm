@@ -359,8 +359,6 @@ void test_padded_content_box_zero_jump_parity() {
   NvAppleStaticTextView *label = [[NvAppleStaticTextView alloc] initWithFrame:NSMakeRect(20, 20, box.width, box.height)];
   label.nvSelectable = YES;
   label.nvMaxLines = 2u;
-  label.nvOverline = YES;
-  label.nvOverlineColor = NSColor.blackColor;
   [label setNvContentBox:CGRectMake(12.0, 10.0, 136.0, 76.0)];
   label.attributedStringValue = attr;
   [content addSubview:label];

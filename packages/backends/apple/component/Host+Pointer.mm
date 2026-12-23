@@ -372,25 +372,11 @@ static char kNvNativeDragOwnerKey;
     }
   }
 
-  // Dismiss any active window-shared text selection editor on mouse-down outside it (preserving
-  // `keep_focus_on_press` toolbars and letting focusable views transition responder atomically).
+  // Dismiss any active window-shared text selection editor on mouse-down outside it.
   if ((t == NSEventTypeLeftMouseDown || t == NSEventTypeRightMouseDown || t == NSEventTypeOtherMouseDown) &&
-      hitRoot.superview != nil && hitRoot.window != nil &&
-      nv_apple_is_selection_editor(hitRoot.window.firstResponder)) {
+      hitRoot.superview != nil) {
     NSView *hit = [hitRoot hitTest:[hitRoot.superview convertPoint:event.locationInWindow fromView:nil]];
-    const BOOL isSelectableTarget = [hit isKindOfClass:[NvAppleStaticTextView class]] &&
-                                    ((NvAppleStaticTextView *)hit).nvSelectable &&
-                                    ((NvAppleStaticTextView *)hit).stringValue.length > 0u;
-    if (!isSelectableTarget && !nv_apple_is_selection_editor(hit) && ![hit acceptsFirstResponder]) {
-      BOOL keepFocus = NO;
-      for (NSView *v = hit; v != nil; v = v.superview) {
-        if ([v isKindOfClass:[NvAppleContainerView class]] && ((NvAppleContainerView *)v).nvKeepFocusOnPress) {
-          keepFocus = YES;
-          break;
-        }
-      }
-      if (!keepFocus) nv_apple_dismiss_selection_editor(hitRoot.window);
-    }
+    (void)nv_apple_maybe_dismiss_selection_editor_for_hit(hitRoot.window, hit);
   }
   // Latch native pointer ownership across LeftMouseDown -> LeftMouseDragged -> LeftMouseUp so
   // native drag gestures (sliders, selectable text) never send orphan move/up events to core.
