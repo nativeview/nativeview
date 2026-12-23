@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Anti-Slop Mechanical Guards (`packages/tools/arch-invariants`)
+
+- **`[INV:module-foreign-leaf-thin]`**: every directory of a module is a leaf capped at 250 production non-Rust LOC (`gtk/`, `qt/`, `compose/`, `js/`, `watchos/`, shader files and directories added later included); an unclassified file extension fails.
+- **`[INV:ui-composes-primitives]`**: components match headless widgets by the head noun of their exported name or file, and only a production use of `nativeview_primitives::<widget>` composes one.
+- **`[INV:no-duplicate-host-runtime]`**: backends, hosts and packs are checked against all five `packages/core/host-*` runtimes, nested, private, backticked and prefixed declarations included.
+- **`[INV:no-near-duplicate-functions]`**: Type-3 clones of at least 60 tokens in every language, robust against inserted and reordered bindings.
+- **Growth ratchet**: a table row whose size is not a plain integer literal fails to parse instead of skipping the comparison, and `Placement-Growth` trailers match row keys that contain `: `.
+
+---
+
 ## Virtualized Views: Stale Recycled Slots & the Surface Frame-Job Queue
 
 - **`FrameJob` (`packages/core/view/src/events/frame_job.rs`)**: one queue and one time budget per surface for work spread over frames. `ReactiveSurface::reconcile` runs it after the effects settled, in `FrameRank` order, and flushes the reactive work of each step before it reads the clock again. `ProgressiveMount` and `Deferred` run on it (their own scheduler is gone), and `create_deferred_effect` follows a value within the budget, skipping values that were replaced before their turn. `nativeview_engine::ext::frame::set_work_clock` lets a `wasm32` host supply the clock.

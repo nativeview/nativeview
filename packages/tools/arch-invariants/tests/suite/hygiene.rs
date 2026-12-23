@@ -444,10 +444,16 @@ fn spec_module_docs_avoid_rust_only_idioms() {
 /// Enforces [INV:ui-composes-primitives].
 #[test]
 fn ui_components_compose_headless_primitives() {
-    let idx = repo_index();
+    let report = ui_primitives_guard::check_ui_composes_primitives(repo_index());
+    assert!(
+        report.widgets >= 20 && report.matched >= 20,
+        "the UI scan must find the headless widgets and the components of their kind so it cannot pass vacuously ({} widgets, {} files)",
+        report.widgets,
+        report.matched
+    );
     assert_no_violations(
-        "Styled UI components compose `nativeview_primitives::` and `packages/framework/docs/src/primitives/` holds no shadow primitives ([INV:ui-composes-primitives])",
-        &ui_primitives_guard::check_ui_composes_primitives(idx),
+        "Styled UI components compose the headless widget they are a kind of, and `packages/framework/docs/src/primitives/` holds no shadow primitives ([INV:ui-composes-primitives])",
+        &report.violations,
     );
 }
 
@@ -457,12 +463,12 @@ fn no_near_duplicate_functions_workspace_wide() {
     let idx = repo_index();
     let report = dup_functions::check_near_duplicate_functions(idx);
     assert!(
-        report.functions > 10_000,
-        "the near-duplicate function scan must extract the workspace's functions so it cannot pass vacuously (got {})",
+        report.functions > 5_000,
+        "the near-duplicate function scan must extract the workspace's functions of >= 60 tokens so it cannot pass vacuously (got {})",
         report.functions
     );
     assert_no_violations(
-        "Zero unbaselined Type-3 near-duplicate functions (>= 60 tokens, 7-gram Jaccard >= 0.80, size ratio >= 0.70) ([INV:no-near-duplicate-functions])",
+        "Zero unbaselined Type-3 near-duplicate functions (>= 60 tokens, 5-token window Jaccard >= 0.80, size ratio >= 0.70) ([INV:no-near-duplicate-functions])",
         &report.violations,
     );
 }

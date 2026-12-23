@@ -17,6 +17,7 @@ mod file_sizes;
 mod graph;
 mod layout_and_specs;
 mod manifest_boundaries;
+mod near_duplicates;
 mod repr_enums;
 mod scanners;
 mod tracked_files;

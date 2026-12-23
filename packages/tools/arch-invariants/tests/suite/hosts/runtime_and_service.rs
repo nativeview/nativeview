@@ -29,24 +29,24 @@ fn host_runtime_validators_stay_in_place() {
     );
 }
 
-/// Enforces [INV:no-duplicate-host-runtime]: backends (`swiftui`, `apple`, `android`, `compose`,
-/// `flutter`) and `hosts/*/` never redeclare runtime types already defined in `packages/core/host-*`.
+/// Enforces [INV:no-duplicate-host-runtime]: backends, host shells and packs never redeclare a type
+/// of the host runtimes (`packages/core/host-*`).
 #[test]
 fn no_duplicate_host_runtime_types() {
     use nativeview_arch_invariants::host_runtimes::duplicates::{
-        check_no_duplicate_host_runtime, collect_canonical_host_types, HostRuntimeFamily,
+        canonical_host_types, check_no_duplicate_host_runtime, HostRuntimeFamily::{Cxx, Dart, Jvm, Script, Swift},
+        CANONICAL_HOST_ROOTS, CONSUMER_ROOTS,
     };
     let idx = repo_index();
-    let canonical = collect_canonical_host_types(idx);
-    assert!(
-        canonical.contains_key(&(HostRuntimeFamily::Swift, "SceneReader".to_string()))
-            && canonical.contains_key(&(HostRuntimeFamily::Jvm, "NvTransport".to_string()))
-            && canonical.contains_key(&(HostRuntimeFamily::Dart, "SceneReader".to_string())),
-        "canonical host runtime scanner must index Swift, JVM, and Dart core types (found {} types)",
-        canonical.len()
-    );
+    for root in CANONICAL_HOST_ROOTS.iter().chain(CONSUMER_ROOTS) {
+        assert!(idx.tracked.iter().any(|rel| rel.starts_with(root)), "`{root}` holds no tracked file");
+    }
+    let canonical = canonical_host_types(idx).top_level;
+    for (family, name) in [(Swift, "SceneReader"), (Jvm, "Transport"), (Dart, "SceneReader"), (Cxx, "SceneReader"), (Script, "SceneReader")] {
+        assert!(canonical.contains_key(&(family, name.to_string())), "the host runtime scan must index {family:?} `{name}` so it cannot pass vacuously");
+    }
     assert_no_violations(
-        "Backends and hosts never redeclare canonical core host runtime types ([INV:no-duplicate-host-runtime])",
+        "Backends, hosts and packs never redeclare host runtime types ([INV:no-duplicate-host-runtime])",
         &check_no_duplicate_host_runtime(idx),
     );
 }

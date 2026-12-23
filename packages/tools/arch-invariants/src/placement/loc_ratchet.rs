@@ -88,9 +88,12 @@ fn unit_of<'a>(units: &'a [String], rel: &str) -> Option<&'a String> {
 
 /// Tracked files under `units` whose extension is neither code nor a reviewed non-code kind.
 pub fn unknown_unit_extensions(idx: &RepoIndex, units: &[String]) -> Vec<Violation> {
-    idx.tracked
-        .iter()
-        .filter(|rel| unit_of(units, rel).is_some())
+    unknown_extensions(idx.tracked.iter().filter(|rel| unit_of(units, rel).is_some()))
+}
+
+/// `files` whose extension is neither code nor a reviewed non-code kind.
+pub fn unknown_extensions<'a>(files: impl Iterator<Item = &'a String>) -> Vec<Violation> {
+    files
         .filter_map(|rel| {
             let ext = unknown_ext(rel)?;
             Some(Violation::new(rel, 0, ext, format!("unknown file extension `.{ext}`: add it to source_files::CODE_EXTS (and source_lexer::Lang) when it is source code, else to NON_CODE_EXTS")))
@@ -137,14 +140,18 @@ pub fn host_units(idx: &RepoIndex) -> Vec<String> {
     units
 }
 
-/// One ceiling: over it fails; more than `slack` under it fails until `what` is lowered.
-pub fn ceiling_violation(at: &str, loc: usize, ceiling: usize, slack: usize, what: &str) -> Option<Violation> {
+/// What to do about a unit over its ceiling.
+const UNIT_ADVICE: &str = "move capability logic into a module leaf or core";
+
+/// One ceiling: over it fails with `advice`; more than `slack` under it fails until `what` is
+/// lowered.
+pub fn ceiling_violation(at: &str, loc: usize, ceiling: usize, slack: usize, what: &str, advice: &str) -> Option<Violation> {
     if loc > ceiling {
         Some(Violation::new(
             at,
             0,
             format!("{loc} production LOC > ceiling {ceiling}"),
-            "production LOC grew past its ceiling: move capability logic into a module leaf or core, or raise the ceiling with a `Placement-Growth` commit trailer",
+            format!("production LOC grew past its ceiling: {advice}, or raise the ceiling with a `Placement-Growth` commit trailer"),
         ))
     } else if loc + slack < ceiling {
         Some(Violation::new(
@@ -170,7 +177,7 @@ pub fn check_loc_ceilings(
             v.push(Violation::new(unit, 0, "", format!("stale {table_name} entry: the unit is gone, delete it")));
             continue;
         };
-        v.extend(ceiling_violation(unit, loc, ceiling, LOC_SLACK, &format!("{table_name} for this unit")));
+        v.extend(ceiling_violation(unit, loc, ceiling, LOC_SLACK, &format!("{table_name} for this unit"), UNIT_ADVICE));
     }
     for (unit, loc) in measured {
         if !ceilings.iter().any(|&(u, _)| u == unit) {

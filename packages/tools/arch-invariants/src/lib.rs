@@ -15,6 +15,7 @@ pub mod inline_style_keys;
 pub mod manifest_boundaries;
 pub mod native;
 pub mod placement;
+pub mod ratchet;
 pub mod scene;
 pub mod single_source_abi_guard;
 pub mod source;

@@ -34,7 +34,7 @@ pub enum Strip {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Lang {
     Rust,
-    /// C, Objective-C and any C-like text of unknown origin: `'` opens a char literal.
+    /// C, Objective-C, shaders and any C-like text of unknown origin: `'` opens a char literal.
     C,
     /// C++ and Objective-C++: adds raw strings and digit separators.
     Cpp,
@@ -52,7 +52,7 @@ impl Lang {
     pub fn of_ext(ext: &str) -> Option<Self> {
         Some(match ext {
             "rs" => Self::Rust,
-            "c" | "m" => Self::C,
+            "c" | "m" | "frag" | "vert" | "glsl" | "hlsl" | "metal" | "wgsl" | "wesl" => Self::C,
             "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" | "inl" | "ipp" | "mm" => Self::Cpp,
             "swift" => Self::Swift,
             "kt" | "kts" => Self::Kotlin,

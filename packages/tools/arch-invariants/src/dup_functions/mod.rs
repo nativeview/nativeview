@@ -18,21 +18,22 @@ mod keywords;
 pub mod near;
 pub(crate) mod tokenize;
 
-use std::num::NonZero;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
 
 pub use fingerprint::{DuplicateGroup, Family, FnRecord, Member, Rule, R1_MIN_TOKENS, R2_MIN_TOKENS};
 pub use near::{
     check_near_duplicate_functions, evaluate_near_duplicates, find_near_duplicate_pairs,
-    find_near_duplicates, NearDuplicatePair, NearDuplicateReport, NEAR_DUP_FUNCTION_ALLOWLIST,
+    find_near_duplicates, near_records, NearDuplicatePair, NearDuplicateReport,
     NEAR_DUP_MIN_TOKENS,
 };
 
+use crate::source::lines::LineIndex;
 use crate::source::memo::ContentMemo;
+use crate::source::parallel;
 use crate::source_lexer::Lang;
 use crate::{RepoIndex, Violation, CODEGEN_FIXTURES_DIR};
 
+use extract::FnDef;
 use tokenize::Tokens;
 
 #[derive(Debug, Default)]
@@ -90,15 +91,37 @@ pub fn scanned_files(idx: &RepoIndex) -> Vec<(&str, Lang)> {
 
 /// Duplicate groups of the workspace, enforced at zero tolerance.
 pub fn check_duplicate_functions(idx: &RepoIndex) -> DuplicateFunctionReport {
-    let records = parallel_records(&scanned_files(idx), |rel| idx.read_text_arc(rel));
+    let records = parallel_records(&scanned_files(idx), |rel| idx.read_text_arc(rel), function_records);
     evaluate(records.len(), fingerprint::duplicate_groups(&records))
 }
 
 /// Duplicate groups among in-memory `(path, text)` sources, the language taken from the path.
 pub fn find_duplicates(sources: &[(&str, &str)]) -> Vec<DuplicateGroup> {
+    fingerprint::duplicate_groups(&source_records(sources, function_records))
+}
+
+/// `per_file` records of in-memory `(path, text)` sources, the language taken from the path.
+fn source_records<R: Send>(sources: &[(&str, &str)], per_file: PerFile<R>) -> Vec<R> {
     let files: Vec<(&str, Lang)> = sources.iter().filter_map(|&(rel, _)| Some((rel, Lang::of_path(rel)?))).collect();
-    let records = parallel_records(&files, |rel| sources.iter().find(|s| s.0 == rel).map(|s| s.1));
-    fingerprint::duplicate_groups(&records)
+    parallel_records(&files, |rel| sources.iter().find(|s| s.0 == rel).map(|s| s.1), per_file)
+}
+
+/// `summarize(tokens, function, line, body tokens)` of every function defined in one file.
+///
+/// # Panics
+/// When a Rust file does not lex (every workspace Rust file must).
+fn map_functions<R>(rel: &str, lang: Lang, text: &str, mut summarize: impl FnMut(&Tokens<'_>, &FnDef, usize, usize) -> Option<R>) -> Vec<R> {
+    let Some(t) = Tokens::new(lang, text) else {
+        #[expect(clippy::panic, reason = "workspace Rust files must lex")]
+        {
+            panic!("{rel}: Rust source does not lex")
+        }
+    };
+    let lines = LineIndex::new(text);
+    extract::extract(lang, &t)
+        .iter()
+        .filter_map(|def| summarize(&t, def, lines.line_of(def.offset as usize), def.end - def.body + 1))
+        .collect()
 }
 
 /// Path-independent per-function summary memoized across repository overlays by `(Lang, content)`.
@@ -109,8 +132,7 @@ struct FnTemplate {
     tokens: usize,
     hash: u64,
     is_free: bool,
-    family: fingerprint::Family,
-    near: Option<Arc<near::NearFingerprint>>,
+    family: Family,
 }
 
 static FN_RECORDS_MEMO: LazyLock<ContentMemo<Lang, Arc<[FnTemplate]>>> = LazyLock::new(ContentMemo::new);
@@ -121,53 +143,12 @@ static FN_RECORDS_MEMO: LazyLock<ContentMemo<Lang, Arc<[FnTemplate]>>> = LazyLoc
 /// When a Rust file does not lex (every workspace Rust file must).
 pub fn function_records(rel: &str, lang: Lang, text: &str, buf: &mut Vec<u8>) -> Vec<FnRecord> {
     let templates = FN_RECORDS_MEMO.get_or_insert(lang, text, || {
-        let Some(t) = Tokens::new(lang, text) else {
-            #[expect(clippy::panic, reason = "workspace Rust files must lex")]
-            {
-                panic!("{rel}: Rust source does not lex")
-            }
-        };
-        let defs = extract::extract(lang, &t);
-        if defs.is_empty() {
-            return Arc::from([]);
-        }
-        let newlines: Vec<usize> = text.bytes().enumerate().filter_map(|(i, b)| (b == b'\n').then_some(i)).collect();
-        let family = fingerprint::Family::of(lang);
-        let mut offsets: Vec<usize> = Vec::new();
-        let items: Vec<FnTemplate> = defs
-            .iter()
-            .map(|def| {
-                let tokens = def.end - def.body + 1;
-                let (hash, near_fp) = if tokens < R2_MIN_TOKENS || (!def.is_free && tokens < R1_MIN_TOKENS) {
-                    (0, None)
-                } else {
-                    let declared = bindings::declared(lang, &t, def);
-                    if tokens >= near::NEAR_DUP_MIN_TOKENS {
-                        let h = fingerprint::body_hash_with_offsets(
-                            lang,
-                            &t,
-                            def,
-                            &declared,
-                            buf,
-                            Some(&mut offsets),
-                        );
-                        let fp = near::build_near_fingerprint(buf, &offsets).map(Arc::new);
-                        (h, fp)
-                    } else {
-                        (fingerprint::body_hash(lang, &t, def, &declared, buf), None)
-                    }
-                };
-                FnTemplate {
-                    name: def.name.clone(),
-                    line: newlines.partition_point(|&nl| nl < def.offset as usize) + 1,
-                    tokens,
-                    hash,
-                    is_free: def.is_free,
-                    family,
-                    near: near_fp,
-                }
-            })
-            .collect();
+        let family = Family::of(lang);
+        let items = map_functions(rel, lang, text, |t, def, line, tokens| {
+            let hashed = tokens >= if def.is_free { R2_MIN_TOKENS } else { R1_MIN_TOKENS };
+            let hash = if hashed { fingerprint::body_hash(lang, t, def, &bindings::declared(lang, t, def), buf, None) } else { 0 };
+            Some(FnTemplate { name: def.name.clone(), line, tokens, hash, is_free: def.is_free, family })
+        });
         Arc::from(items)
     });
     let is_cargo_build_script = rel == "build.rs" || rel.ends_with("/build.rs");
@@ -182,29 +163,18 @@ pub fn function_records(rel: &str, lang: Lang, text: &str, buf: &mut Vec<u8>) ->
             hash: tpl.hash,
             is_free: tpl.is_free,
             family: tpl.family,
-            near: tpl.near.clone(),
         })
         .collect()
 }
 
-/// [`function_records`] of every file, read and lexed on all cores.
-fn parallel_records<T: AsRef<str>>(files: &[(&str, Lang)], read: impl Fn(&str) -> Option<T> + Sync) -> Vec<FnRecord> {
-    let next = AtomicUsize::new(0);
-    let workers = std::thread::available_parallelism().map_or(4, NonZero::get).min(files.len()).max(1);
-    std::thread::scope(|s| {
-        let handles: Vec<_> = (0..workers)
-            .map(|_| {
-                s.spawn(|| {
-                    let (mut out, mut buf) = (Vec::new(), Vec::new());
-                    while let Some(&(rel, lang)) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
-                        if let Some(text) = read(rel) {
-                            out.extend(function_records(rel, lang, text.as_ref(), &mut buf));
-                        }
-                    }
-                    out
-                })
-            })
-            .collect();
-        handles.into_iter().flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
-    })
+/// The records of one file from `(path, language, text, scratch)`.
+type PerFile<R> = fn(&str, Lang, &str, &mut Vec<u8>) -> Vec<R>;
+
+/// `per_file` of every file, read and lexed on all cores (in no particular order).
+fn parallel_records<T: AsRef<str>, R: Send>(
+    files: &[(&str, Lang)],
+    read: impl Fn(&str) -> Option<T> + Sync,
+    per_file: PerFile<R>,
+) -> Vec<R> {
+    parallel::flat_map(files, |&(rel, lang), buf| read(rel).map_or_else(Vec::new, |text| per_file(rel, lang, text.as_ref(), buf)))
 }

@@ -11,14 +11,12 @@
 //!   and at least [`R2_MIN_TOKENS`] tokens (bodies of R1 size are R1's).
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::Arc;
 
 use nativeview_hash::xxh64;
 
 use crate::source_lexer::Lang;
 
 use super::extract::FnDef;
-use super::near::NearFingerprint;
 use super::tokenize::{Kind, Tokens};
 
 pub const R1_MIN_TOKENS: usize = 30;
@@ -50,6 +48,14 @@ impl Family {
             Lang::CSharp => Self::CSharp,
         }
     }
+
+    /// Whether one scope may hold several functions of one name with a body each.
+    pub const fn has_overloading(self) -> bool {
+        match self {
+            Self::C | Self::Swift | Self::Kotlin | Self::Java | Self::CSharp => true,
+            Self::Rust | Self::Script | Self::Dart => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -70,7 +76,6 @@ pub struct FnRecord {
     pub hash: u64,
     pub is_free: bool,
     pub family: Family,
-    pub near: Option<Arc<NearFingerprint>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -221,33 +226,35 @@ fn binding_slot<'a>(order: &mut Vec<&'a str>, name: &'a str) -> u32 {
     }) as u32
 }
 
-/// The alpha-renamed hash of `def`'s body; `buf` is scratch space.
-pub fn body_hash(lang: Lang, t: &Tokens<'_>, def: &FnDef, declared: &[&str], buf: &mut Vec<u8>) -> u64 {
-    body_hash_with_offsets(lang, t, def, declared, buf, None)
+/// One body token as [`super::near`] shingles it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NormToken {
+    /// Hash of the text kept verbatim (a renamed binding keeps none).
+    pub text: u64,
+    /// The binding's first-use index in the body, or [`NO_SLOT`].
+    pub slot: u32,
 }
 
-/// The alpha-renamed hash of `def`'s body, optionally recording each normalized token's byte start
-/// offset in `buf` (plus the final byte length as the sentinel element so token `i` spans
-/// `offsets[i]..offsets[i + 1]`).
-pub fn body_hash_with_offsets(
+pub const NO_SLOT: u32 = u32::MAX;
+
+/// The alpha-renamed hash of `def`'s body; `buf` is scratch space and `norm` receives one
+/// [`NormToken`] per body token.
+pub fn body_hash(
     lang: Lang,
     t: &Tokens<'_>,
     def: &FnDef,
     declared: &[&str],
     buf: &mut Vec<u8>,
-    mut offsets: Option<&mut Vec<usize>>,
+    mut norm: Option<&mut Vec<NormToken>>,
 ) -> u64 {
     buf.clear();
-    if let Some(offs) = offsets.as_deref_mut() {
-        offs.clear();
-        offs.reserve(def.end - def.body + 2);
+    if let Some(norm) = norm.as_deref_mut() {
+        norm.clear();
+        norm.reserve(def.end - def.body + 1);
     }
     let mut order: Vec<&str> = Vec::with_capacity(declared.len());
     let mut frames: Vec<Frame> = Vec::with_capacity(8);
     for k in def.body..=def.end {
-        if let Some(offs) = offsets.as_deref_mut() {
-            offs.push(buf.len());
-        }
         let tok = t.toks[k];
         let prev = t.prev(k);
         let next = if k < def.end { t.text(k + 1) } else { "" };
@@ -256,18 +263,23 @@ pub fn body_hash_with_offsets(
         } else {
             IdentHash::Verbatim
         };
+        let slot = if mode == IdentHash::Verbatim { NO_SLOT } else { binding_slot(&mut order, tok.text) };
         match mode {
             IdentHash::Verbatim => buf.extend_from_slice(tok.text.as_bytes()),
             IdentHash::Renamed => {
                 buf.push(0x01);
-                buf.extend_from_slice(&binding_slot(&mut order, tok.text).to_le_bytes());
+                buf.extend_from_slice(&slot.to_le_bytes());
             }
             IdentHash::Shorthand => {
                 buf.push(0x02);
                 buf.extend_from_slice(tok.text.as_bytes());
                 buf.push(0x00);
-                buf.extend_from_slice(&binding_slot(&mut order, tok.text).to_le_bytes());
+                buf.extend_from_slice(&slot.to_le_bytes());
             }
+        }
+        if let Some(norm) = norm.as_deref_mut() {
+            let text = if mode == IdentHash::Renamed { 0 } else { xxh64(tok.text.as_bytes(), 0) };
+            norm.push(NormToken { text, slot });
         }
         buf.push(0x00);
 
@@ -360,9 +372,6 @@ pub fn body_hash_with_offsets(
                 _ => {}
             }
         }
-    }
-    if let Some(offs) = offsets {
-        offs.push(buf.len());
     }
     xxh64(buf, 0)
 }

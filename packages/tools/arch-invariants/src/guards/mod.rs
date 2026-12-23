@@ -72,23 +72,23 @@ impl IntoViolations for hygiene::bench::BenchAllocReport {
     }
 }
 
-impl IntoViolations for spec_registry::SpecCoverageReport {
-    fn into_violations(self) -> Vec<Violation> {
-        self.violations
-    }
+/// Reports that carry their violations next to scan counts.
+macro_rules! report_violations {
+    ($($report:path),* $(,)?) => {
+        $(impl IntoViolations for $report {
+            fn into_violations(self) -> Vec<Violation> {
+                self.violations
+            }
+        })*
+    };
 }
 
-impl IntoViolations for dup_functions::DuplicateFunctionReport {
-    fn into_violations(self) -> Vec<Violation> {
-        self.violations
-    }
-}
-
-impl IntoViolations for dup_functions::near::NearDuplicateReport {
-    fn into_violations(self) -> Vec<Violation> {
-        self.violations
-    }
-}
+report_violations![
+    spec_registry::SpecCoverageReport,
+    dup_functions::DuplicateFunctionReport,
+    dup_functions::near::NearDuplicateReport,
+    guards::ui_primitives::UiPrimitivesReport,
+];
 
 macro_rules! repo_guards {
     ($($input:ident $path:path),* $(,)?) => {

@@ -1,110 +1,178 @@
-//! `[INV:no-near-duplicate-functions]`: Type-3 structural clone detector over every production
-//! source language, built on `dup_functions`'s existing lexer, extractor, binding collector, and
-//! alpha-renamed token stream.
+//! `[INV:no-near-duplicate-functions]`: a Type-3 clone detector (copies with small edits) over
+//! every production source language, on the lexer, extractor and binding collector of
+//! [`super`].
 //!
-//! Algorithm (O(N) candidate generation + exact Jaccard verification):
-//! - Scope: production functions with `>= 60` normalized tokens (exact Type-2 duplicates already
-//!   caught by `check_duplicate_functions`, and same-file same-name overloads, are skipped).
-//! - Shingling: 7-grams (`k = 7`) over the alpha-renamed token stream hashed with
-//!   `nativeview_hash::xxh64` (zero FNV-1a `[INV:zero-fnv1a]`).
-//! - MinHash: 64 independent universal permutations seeded via `const fn xxh64`.
-//! - LSH banding: 16 bands × 4 rows to find candidate pairs within the same [`Family`].
-//! - Verification: exact Jaccard similarity over sorted unique k-gram sets (`>= 0.80`) with size
-//!   ratio `>= 0.70`.
-//! - Enforcement: shrink-only [`NEAR_DUP_FUNCTION_ALLOWLIST`] registered in `RATCHET_TABLES` with
-//!   stale-entry enforcement.
+//! - Scope: functions of at least [`NEAR_DUP_MIN_TOKENS`] body tokens.
+//! - Shingles: every [`NEAR_DUP_SHINGLE_K`]-token window hashed with `nativeview_hash::xxh64`
+//!   (`[INV:zero-fnv1a]`). A declared name becomes its first-use index *within the window*, so an
+//!   inserted `let` changes only the windows it touches, never the rest of the body. The n-th
+//!   occurrence of one window is its own shingle, so similarity is a multiset Jaccard and one
+//!   edited token costs at most `k` shingles even in a repetitive body: a single edit in the
+//!   smallest body in scope still scores `51 / 61 = 0.836`.
+//! - Candidates: [`NEAR_DUP_MINHASH_LEN`] MinHash rows in [`NEAR_DUP_LSH_BANDS`] LSH bands of
+//!   [`NEAR_DUP_LSH_ROWS`], one representative per class of exact (Type-2) duplicates.
+//! - Verdict: exact Jaccard `>= 0.80` and token count ratio `>= 0.70`.
+//!
+//! Exact duplicates are `[INV:no-duplicate-functions]`'s, and one name twice in one file is an
+//! overload set where the language has overloading ([`Family::has_overloading`]). Existing pairs
+//! are the shrink-only [`NEAR_DUP_TABLES`].
 
 pub mod baseline;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, LazyLock};
 
 use nativeview_hash::xxh64;
 
-use super::fingerprint::{Family, FnRecord, Member};
-use super::{parallel_records, scanned_files};
+use super::fingerprint::{body_hash, Family, Member, NormToken, NO_SLOT};
+use super::{bindings, map_functions, parallel_records, scanned_files, source_records};
+use crate::source::memo::ContentMemo;
+use crate::source::parallel;
+use crate::source_lexer::Lang;
 use crate::{RepoIndex, Violation};
 
-pub use baseline::{NEAR_DUP_BASELINE_FILE, NEAR_DUP_FUNCTION_ALLOWLIST};
+pub use baseline::{NearDupTable, NEAR_DUP_TABLES};
 
-/// Minimum normalized body token count for Type-3 near-duplicate detection.
+/// Minimum body token count.
 pub const NEAR_DUP_MIN_TOKENS: usize = 60;
-/// Shingle window length (`k`-grams over the alpha-renamed token stream).
-pub const NEAR_DUP_SHINGLE_K: usize = 7;
-/// Number of MinHash rows per function signature.
-pub const NEAR_DUP_MINHASH_LEN: usize = 64;
-/// Number of LSH bands.
+/// Shingle window length in tokens.
+pub const NEAR_DUP_SHINGLE_K: usize = 5;
+/// MinHash rows per function.
+pub const NEAR_DUP_MINHASH_LEN: usize = NEAR_DUP_LSH_BANDS * NEAR_DUP_LSH_ROWS;
 pub const NEAR_DUP_LSH_BANDS: usize = 16;
-/// Rows per LSH band (`NEAR_DUP_LSH_BANDS * NEAR_DUP_LSH_ROWS == NEAR_DUP_MINHASH_LEN`).
 pub const NEAR_DUP_LSH_ROWS: usize = 4;
 
-/// Minimum exact Jaccard similarity (`80 / 100 = 0.80`).
-pub const NEAR_DUP_JACCARD_NUM: usize = 80;
-pub const NEAR_DUP_JACCARD_DEN: usize = 100;
+/// Minimum Jaccard similarity, in percent.
+const MIN_JACCARD_PCT: usize = 80;
+/// Minimum token count ratio of the shorter to the longer body, in percent.
+const MIN_SIZE_RATIO_PCT: usize = 70;
 
-/// Minimum token-count size ratio (`70 / 100 = 0.70`).
-pub const NEAR_DUP_SIZE_RATIO_NUM: usize = 70;
-pub const NEAR_DUP_SIZE_RATIO_DEN: usize = 100;
+// One edited token replaces `k` of the `tokens - k + 1` shingles: it must stay detectable in the
+// smallest body in scope.
+const _: () = {
+    let shingles = NEAR_DUP_MIN_TOKENS - NEAR_DUP_SHINGLE_K + 1;
+    assert!((shingles - NEAR_DUP_SHINGLE_K) * 100 >= (shingles + NEAR_DUP_SHINGLE_K) * MIN_JACCARD_PCT);
+};
 
-const _: () = assert!(NEAR_DUP_LSH_BANDS * NEAR_DUP_LSH_ROWS == NEAR_DUP_MINHASH_LEN);
-
-const fn minhash_coeffs() -> ([u64; NEAR_DUP_MINHASH_LEN], [u64; NEAR_DUP_MINHASH_LEN]) {
-    let mut a = [0u64; NEAR_DUP_MINHASH_LEN];
-    let mut b = [0u64; NEAR_DUP_MINHASH_LEN];
+/// The `(multiplier, increment)` of every MinHash row.
+const MINHASH_ROWS: [(u64, u64); NEAR_DUP_MINHASH_LEN] = {
+    let mut rows = [(0, 0); NEAR_DUP_MINHASH_LEN];
     let mut i = 0;
     while i < NEAR_DUP_MINHASH_LEN {
-        let ka = (i as u64).wrapping_mul(2).wrapping_add(1).to_le_bytes();
-        let kb = (i as u64).wrapping_mul(2).wrapping_add(2).to_le_bytes();
-        a[i] = xxh64(&ka, 0x517C_C1B7_2722_0A95) | 1;
-        b[i] = xxh64(&kb, 0x94D0_49BB_1331_11EB);
+        let seed = (i as u64).to_le_bytes();
+        rows[i] = (xxh64(&seed, 1) | 1, xxh64(&seed, 2));
         i += 1;
     }
-    (a, b)
-}
+    rows
+};
 
-const MINHASH_A: [u64; NEAR_DUP_MINHASH_LEN] = minhash_coeffs().0;
-const MINHASH_B: [u64; NEAR_DUP_MINHASH_LEN] = minhash_coeffs().1;
-
-/// Precomputed sorted unique k-gram shingles and 64-row MinHash signature of one function body.
+/// The shingles of one body and their MinHash signature.
 #[derive(Clone, Debug)]
 pub struct NearFingerprint {
+    /// Strictly sorted.
     pub shingles: Box<[u64]>,
     pub minhash: [u64; NEAR_DUP_MINHASH_LEN],
 }
 
-/// Computes sorted unique 7-gram XXH64 shingles and a 64-row MinHash signature from the
-/// alpha-renamed byte buffer and token start offsets (`offsets.len() == tokens + 1`).
-pub fn build_near_fingerprint(buf: &[u8], offsets: &[usize]) -> Option<NearFingerprint> {
-    let token_count = offsets.len().checked_sub(1)?;
-    if token_count < NEAR_DUP_MIN_TOKENS || token_count < NEAR_DUP_SHINGLE_K {
-        return None;
+/// One window with its bindings renumbered by first use inside it.
+fn window_hash(window: &[NormToken]) -> u64 {
+    let mut bytes = [0u8; NEAR_DUP_SHINGLE_K * 9];
+    let mut slots = [NO_SLOT; NEAR_DUP_SHINGLE_K];
+    let mut bound = 0;
+    for (tok, out) in window.iter().zip(bytes.chunks_exact_mut(9)) {
+        out[..8].copy_from_slice(&tok.text.to_le_bytes());
+        if tok.slot != NO_SLOT {
+            let local = slots[..bound].iter().position(|&s| s == tok.slot).unwrap_or_else(|| {
+                slots[bound] = tok.slot;
+                bound += 1;
+                bound - 1
+            });
+            out[8] = local as u8 + 1;
+        }
     }
-    let count = token_count - NEAR_DUP_SHINGLE_K + 1;
-    let mut shingles = Vec::with_capacity(count);
-    for i in 0..count {
-        let start = offsets[i];
-        let end = offsets[i + NEAR_DUP_SHINGLE_K];
-        shingles.push(xxh64(&buf[start..end], 0));
+    xxh64(&bytes, 0)
+}
+
+fn fingerprint(tokens: &[NormToken]) -> NearFingerprint {
+    let mut shingles: Vec<u64> = tokens.windows(NEAR_DUP_SHINGLE_K).map(window_hash).collect();
+    shingles.sort_unstable();
+    let (mut previous, mut occurrence) = (None, 0u64);
+    for s in &mut shingles {
+        let window = *s;
+        occurrence = if previous == Some(window) { occurrence + 1 } else { 0 };
+        previous = Some(window);
+        if occurrence > 0 {
+            *s = xxh64(&window.to_le_bytes(), occurrence);
+        }
     }
     shingles.sort_unstable();
     shingles.dedup();
 
     let mut minhash = [u64::MAX; NEAR_DUP_MINHASH_LEN];
     for &s in &shingles {
-        for ((slot, &a), &b) in minhash.iter_mut().zip(&MINHASH_A).zip(&MINHASH_B) {
+        for (row, &(a, b)) in minhash.iter_mut().zip(&MINHASH_ROWS) {
             let x = a.wrapping_mul(s).wrapping_add(b);
-            let mixed = x ^ (x >> 32);
-            if mixed < *slot {
-                *slot = mixed;
-            }
+            *row = (*row).min(x ^ (x >> 32));
         }
     }
-    Some(NearFingerprint {
-        shingles: shingles.into_boxed_slice(),
-        minhash,
-    })
+    NearFingerprint { shingles: shingles.into_boxed_slice(), minhash }
 }
 
-/// One detected Type-3 near-duplicate pair, canonically ordered (`a <= b`).
+/// One function in scope, without its path (memoized by file content).
+#[derive(Debug)]
+struct NearFn {
+    name: String,
+    line: usize,
+    tokens: usize,
+    hash: u64,
+    print: NearFingerprint,
+}
+
+/// One function of at least [`NEAR_DUP_MIN_TOKENS`] tokens.
+#[derive(Clone, Debug)]
+pub struct NearRecord {
+    path: String,
+    family: Family,
+    function: Arc<NearFn>,
+}
+
+impl NearRecord {
+    fn member(&self) -> Member {
+        Member { path: self.path.clone(), line: self.function.line, name: self.function.name.clone() }
+    }
+
+    fn order(&self) -> (&str, usize, &str) {
+        (&self.path, self.function.line, &self.function.name)
+    }
+
+    fn is_overload_of(&self, other: &Self) -> bool {
+        self.family.has_overloading() && self.path == other.path && self.function.name == other.function.name
+    }
+}
+
+/// Fingerprints apart from [`super::function_records`]'s memo: only this guard pays for them.
+static NEAR_MEMO: LazyLock<ContentMemo<Lang, Arc<[Arc<NearFn>]>>> = LazyLock::new(ContentMemo::new);
+
+/// The functions of one file in scope of the near-duplicate guard.
+///
+/// # Panics
+/// When a Rust file does not lex (every workspace Rust file must).
+pub fn near_records(rel: &str, lang: Lang, text: &str, buf: &mut Vec<u8>) -> Vec<NearRecord> {
+    let functions = NEAR_MEMO.get_or_insert(lang, text, || {
+        let mut norm = Vec::new();
+        Arc::from(map_functions(rel, lang, text, |t, def, line, tokens| {
+            if tokens < NEAR_DUP_MIN_TOKENS {
+                return None;
+            }
+            let hash = body_hash(lang, t, def, &bindings::declared(lang, t, def), buf, Some(&mut norm));
+            Some(Arc::new(NearFn { name: def.name.clone(), line, tokens, hash, print: fingerprint(&norm) }))
+        }))
+    });
+    let family = Family::of(lang);
+    functions.iter().map(|f| NearRecord { path: rel.to_string(), family, function: Arc::clone(f) }).collect()
+}
+
+/// One near-duplicate pair, `a` before `b`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NearDuplicatePair {
     pub family: Family,
@@ -112,257 +180,143 @@ pub struct NearDuplicatePair {
     pub b: Member,
     pub tokens_a: usize,
     pub tokens_b: usize,
-    /// Exact Jaccard similarity in basis points (`0..=10_000`, e.g. `8421` = `84.21%`).
-    pub jaccard_bp: u32,
+    /// Jaccard similarity in basis points (`8421` = `84.21%`).
+    pub jaccard_bp: usize,
 }
 
 impl NearDuplicatePair {
-    /// Canonical allowlist key `(left_id, right_id)` formatted as `"path::name"`.
+    /// The allowlist row: both `path::name`, sorted.
     pub fn allowlist_key(&self) -> (String, String) {
-        let ka = format!("{}::{}", self.a.path, self.a.name);
-        let kb = format!("{}::{}", self.b.path, self.b.name);
-        if ka <= kb { (ka, kb) } else { (kb, ka) }
+        let a = format!("{}::{}", self.a.path, self.a.name);
+        let b = format!("{}::{}", self.b.path, self.b.name);
+        if a <= b { (a, b) } else { (b, a) }
     }
 }
 
-/// Exact Jaccard `(intersection, union)` of two strictly sorted unique shingle slices.
-pub fn sorted_jaccard_counts(a: &[u64], b: &[u64]) -> (usize, usize) {
-    let (mut i, mut j, mut inter) = (0, 0, 0);
+/// `(intersection, union)` of two strictly sorted slices.
+fn jaccard(a: &[u64], b: &[u64]) -> (usize, usize) {
+    let (mut i, mut j, mut shared) = (0, 0, 0);
     while i < a.len() && j < b.len() {
-        match a[i].cmp(&b[j]) {
-            std::cmp::Ordering::Equal => {
-                inter += 1;
-                i += 1;
-                j += 1;
-            }
-            std::cmp::Ordering::Less => i += 1,
-            std::cmp::Ordering::Greater => j += 1,
-        }
+        let (x, y) = (a[i], b[j]);
+        shared += usize::from(x == y);
+        i += usize::from(x <= y);
+        j += usize::from(y <= x);
     }
-    let union = a.len() + b.len() - inter;
-    (inter, union)
+    (shared, a.len() + b.len() - shared)
 }
 
-fn size_ratio_ok(ta: usize, tb: usize) -> bool {
-    let (lo, hi) = if ta <= tb { (ta, tb) } else { (tb, ta) };
-    lo * NEAR_DUP_SIZE_RATIO_DEN >= hi * NEAR_DUP_SIZE_RATIO_NUM
-}
+/// The near-duplicate pairs among `records`, sorted, whatever the order of `records`. A class of
+/// exact duplicates takes part once, by its first member that is no overload of the other side.
+pub fn find_near_duplicate_pairs(records: &[NearRecord]) -> Vec<NearDuplicatePair> {
+    let mut sorted: Vec<&NearRecord> = records.iter().collect();
+    sorted.sort_by_key(|r| r.order());
+    let mut class_at: HashMap<(Family, u64, usize), usize> = HashMap::with_capacity(sorted.len());
+    let mut classes: Vec<Vec<&NearRecord>> = Vec::with_capacity(sorted.len());
+    for r in sorted {
+        let at = *class_at.entry((r.family, r.function.hash, r.function.tokens)).or_insert(classes.len());
+        if at == classes.len() {
+            classes.push(Vec::new());
+        }
+        classes[at].push(r);
+    }
 
-/// Finds all Type-3 near-duplicate pairs among `records`, deterministic and sorted.
-pub fn find_near_duplicate_pairs(records: &[FnRecord]) -> Vec<NearDuplicatePair> {
-    // Index only eligible functions (>= 60 tokens with a precomputed NearFingerprint).
-    let eligible: Vec<usize> = records
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, r)| (r.tokens >= NEAR_DUP_MIN_TOKENS && r.near.is_some()).then_some(idx))
+    let bands: Vec<usize> = (0..NEAR_DUP_LSH_BANDS).collect();
+    let candidates: HashSet<(usize, usize)> = parallel::flat_map(&bands, |band, _| {
+        let mut buckets: HashMap<(Family, &[u64]), Vec<usize>> = HashMap::with_capacity(classes.len());
+        for (at, class) in classes.iter().enumerate() {
+            let rows = &class[0].function.print.minhash[band * NEAR_DUP_LSH_ROWS..][..NEAR_DUP_LSH_ROWS];
+            buckets.entry((class[0].family, rows)).or_default().push(at);
+        }
+        let pairs = |bucket: &Vec<usize>| -> Vec<(usize, usize)> {
+            bucket.iter().enumerate().flat_map(|(i, &x)| bucket[i + 1..].iter().map(move |&y| (x, y))).collect()
+        };
+        buckets.values().flat_map(pairs).collect()
+    })
+    .into_iter()
+    .collect();
+
+    let mut pairs: Vec<NearDuplicatePair> = candidates
+        .into_iter()
+        .filter_map(|(x, y)| {
+            let (fx, fy) = (&classes[x][0].function, &classes[y][0].function);
+            let (short, long) = (fx.tokens.min(fy.tokens), fx.tokens.max(fy.tokens));
+            if short * 100 < long * MIN_SIZE_RATIO_PCT {
+                return None;
+            }
+            let (shared, union) = jaccard(&fx.print.shingles, &fy.print.shingles);
+            if shared * 100 < union * MIN_JACCARD_PCT {
+                return None;
+            }
+            let (a, b) = classes[x]
+                .iter()
+                .flat_map(|a| classes[y].iter().map(move |b| (a, b)))
+                .find(|(a, b)| !a.is_overload_of(b))?;
+            let (a, b) = if a.order() <= b.order() { (a, b) } else { (b, a) };
+            Some(NearDuplicatePair {
+                family: a.family,
+                a: a.member(),
+                b: b.member(),
+                tokens_a: a.function.tokens,
+                tokens_b: b.function.tokens,
+                jaccard_bp: shared * 10_000 / union,
+            })
+        })
         .collect();
-    if eligible.len() < 2 {
-        return Vec::new();
-    }
-
-    // LSH banding: 16 bands × 4 rows, partitioned by language family.
-    let mut candidates: Vec<(usize, usize)> = Vec::new();
-    let mut buckets: HashMap<(Family, [u64; NEAR_DUP_LSH_ROWS]), Vec<usize>> =
-        HashMap::with_capacity(eligible.len());
-
-    for band in 0..NEAR_DUP_LSH_BANDS {
-        buckets.clear();
-        let start = band * NEAR_DUP_LSH_ROWS;
-        for &rec_idx in &eligible {
-            let rec = &records[rec_idx];
-            let Some(fp) = rec.near.as_deref() else {
-                continue;
-            };
-            let key: [u64; NEAR_DUP_LSH_ROWS] = [
-                fp.minhash[start],
-                fp.minhash[start + 1],
-                fp.minhash[start + 2],
-                fp.minhash[start + 3],
-            ];
-            buckets.entry((rec.family, key)).or_default().push(rec_idx);
-        }
-        for group in buckets.values() {
-            if group.len() < 2 {
-                continue;
-            }
-            for x in 0..group.len() {
-                for y in (x + 1)..group.len() {
-                    let (i, j) = if group[x] < group[y] {
-                        (group[x], group[y])
-                    } else {
-                        (group[y], group[x])
-                    };
-                    candidates.push((i, j));
-                }
-            }
-        }
-    }
-
-    candidates.sort_unstable();
-    candidates.dedup();
-
-    let mut pairs = Vec::new();
-    for (i, j) in candidates {
-        let ra = &records[i];
-        let rb = &records[j];
-        if ra.family != rb.family {
-            continue;
-        }
-        // Skip exact Type-2 duplicates (handled by `[INV:no-duplicate-functions]`).
-        if ra.hash == rb.hash && ra.tokens == rb.tokens {
-            continue;
-        }
-        // Skip same-file same-name overloads (e.g. C++ `const` / non-`const` overloads).
-        if ra.path == rb.path && ra.name == rb.name {
-            continue;
-        }
-        if !size_ratio_ok(ra.tokens, rb.tokens) {
-            continue;
-        }
-        let (Some(fa), Some(fb)) = (ra.near.as_deref(), rb.near.as_deref()) else {
-            continue;
-        };
-        let (inter, union) = sorted_jaccard_counts(&fa.shingles, &fb.shingles);
-        if union == 0 || inter * NEAR_DUP_JACCARD_DEN < union * NEAR_DUP_JACCARD_NUM {
-            continue;
-        }
-        let jaccard_bp = ((inter * 10_000) / union) as u32;
-        let ma = Member {
-            path: ra.path.clone(),
-            line: ra.line,
-            name: ra.name.clone(),
-        };
-        let mb = Member {
-            path: rb.path.clone(),
-            line: rb.line,
-            name: rb.name.clone(),
-        };
-        let (a, tokens_a, b, tokens_b) = if ma <= mb {
-            (ma, ra.tokens, mb, rb.tokens)
-        } else {
-            (mb, rb.tokens, ma, ra.tokens)
-        };
-        pairs.push(NearDuplicatePair {
-            family: ra.family,
-            a,
-            b,
-            tokens_a,
-            tokens_b,
-            jaccard_bp,
-        });
-    }
-
-    pairs.sort_by(|x, y| (&x.a, &x.b).cmp(&(&y.a, &y.b)));
+    pairs.sort_by(|p, q| (&p.a, &p.b).cmp(&(&q.a, &q.b)));
     pairs
 }
 
 /// Near-duplicate pairs among in-memory `(path, text)` sources.
 pub fn find_near_duplicates(sources: &[(&str, &str)]) -> Vec<NearDuplicatePair> {
-    let files: Vec<(&str, crate::source_lexer::Lang)> = sources
-        .iter()
-        .filter_map(|&(rel, _)| Some((rel, crate::source_lexer::Lang::of_path(rel)?)))
-        .collect();
-    let records = parallel_records(&files, |rel| sources.iter().find(|s| s.0 == rel).map(|s| s.1));
-    find_near_duplicate_pairs(&records)
+    find_near_duplicate_pairs(&source_records(sources, near_records))
 }
 
 #[derive(Debug, Default)]
 pub struct NearDuplicateReport {
+    /// Functions in scope.
     pub functions: usize,
     pub pairs: Vec<NearDuplicatePair>,
     pub violations: Vec<Violation>,
 }
 
-/// Evaluates `pairs` against a shrink-only `allowlist`, failing on any unlisted pair, unsorted or
-/// duplicate allowlist entry, or stale allowlist entry.
-pub fn evaluate_near_duplicates(
-    functions: usize,
-    pairs: Vec<NearDuplicatePair>,
-    allowlist: &[(&str, &str)],
-) -> NearDuplicateReport {
-    let mut violations = Vec::new();
-    let mut allowed: BTreeSet<(&str, &str)> = BTreeSet::new();
-
-    for window in allowlist.windows(2) {
-        if window[0] > window[1] {
-            violations.push(Violation::new(
-                NEAR_DUP_BASELINE_FILE,
-                0,
-                format!("({:?}, {:?}) > ({:?}, {:?})", window[0].0, window[0].1, window[1].0, window[1].1),
-                "NEAR_DUP_FUNCTION_ALLOWLIST must stay sorted alphabetically ([INV:no-near-duplicate-functions])",
-            ));
-        }
-    }
-    for &entry in allowlist {
-        if entry.0 > entry.1 {
-            violations.push(Violation::new(
-                NEAR_DUP_BASELINE_FILE,
-                0,
-                format!("({:?}, {:?})", entry.0, entry.1),
-                "NEAR_DUP_FUNCTION_ALLOWLIST pair must be canonically ordered (left <= right) ([INV:no-near-duplicate-functions])",
-            ));
-        }
-        if !allowed.insert(entry) {
-            violations.push(Violation::new(
-                NEAR_DUP_BASELINE_FILE,
-                0,
-                format!("({:?}, {:?})", entry.0, entry.1),
-                "duplicate NEAR_DUP_FUNCTION_ALLOWLIST entry ([INV:no-near-duplicate-functions])",
-            ));
-        }
-    }
-
-    let mut active_by_key: BTreeMap<(String, String), &NearDuplicatePair> = BTreeMap::new();
+/// `pairs` against the shrink-only `tables`: a pair missing from its family's table and unsorted,
+/// duplicate, misordered or stale rows fail.
+pub fn evaluate_near_duplicates(functions: usize, pairs: Vec<NearDuplicatePair>, tables: &[NearDupTable<'_>]) -> NearDuplicateReport {
+    let mut live: BTreeMap<(String, String), &NearDuplicatePair> = BTreeMap::new();
     for pair in &pairs {
-        active_by_key.entry(pair.allowlist_key()).or_insert(pair);
+        live.entry(pair.allowlist_key()).or_insert(pair);
     }
-
-    for (key, pair) in &active_by_key {
-        if !allowed.contains(&(key.0.as_str(), key.1.as_str())) {
+    let mut violations = Vec::new();
+    let mut allowed: BTreeSet<(Family, &str, &str)> = BTreeSet::new();
+    for table in tables {
+        let rows: BTreeSet<(&str, &str)> = live
+            .iter()
+            .filter(|(_, pair)| table.families.contains(&pair.family))
+            .map(|((left, right), _)| (left.as_str(), right.as_str()))
+            .collect();
+        violations.extend(table.baseline.check(table.rows, |row| rows.contains(row)));
+        allowed.extend(table.families.iter().flat_map(|&family| table.rows.iter().map(move |&(left, right)| (family, left, right))));
+    }
+    for ((left, right), pair) in &live {
+        let NearDuplicatePair { family, a, b, tokens_a, tokens_b, jaccard_bp } = pair;
+        if !allowed.contains(&(*family, left.as_str(), right.as_str())) {
             violations.push(Violation::new(
-                &pair.a.path,
-                pair.a.line,
-                format!("({:?}, {:?}),", key.0, key.1),
+                &a.path,
+                a.line,
+                format!("({left:?}, {right:?}),"),
                 format!(
-                    "Type-3 near-duplicate functions (Jaccard {}.{:02}%, {} vs {} tokens): {}:{} `{}` and {}:{} `{}` — factor out a shared helper ([INV:no-near-duplicate-functions])",
-                    pair.jaccard_bp / 100,
-                    pair.jaccard_bp % 100,
-                    pair.tokens_a,
-                    pair.tokens_b,
-                    pair.a.path,
-                    pair.a.line,
-                    pair.a.name,
-                    pair.b.path,
-                    pair.b.line,
-                    pair.b.name,
+                    "near-duplicate functions ({}.{:02}% similar, {tokens_a} vs {tokens_b} tokens): {}:{} `{}` and {}:{} `{}`; extract one shared helper ([INV:no-near-duplicate-functions])",
+                    jaccard_bp / 100, jaccard_bp % 100, a.path, a.line, a.name, b.path, b.line, b.name,
                 ),
             ));
         }
     }
-
-    for &(left, right) in allowlist {
-        if !active_by_key.contains_key(&(left.to_string(), right.to_string())) {
-            violations.push(Violation::new(
-                NEAR_DUP_BASELINE_FILE,
-                0,
-                format!("({left:?}, {right:?})"),
-                format!(
-                    "stale NEAR_DUP_FUNCTION_ALLOWLIST entry `({left}, {right})`: pair is no longer a near-duplicate; delete this row ([INV:no-near-duplicate-functions])"
-                ),
-            ));
-        }
-    }
-
-    NearDuplicateReport {
-        functions,
-        pairs,
-        violations,
-    }
+    NearDuplicateReport { functions, pairs, violations }
 }
 
 /// Live `[INV:no-near-duplicate-functions]` guard over `idx`.
 pub fn check_near_duplicate_functions(idx: &RepoIndex) -> NearDuplicateReport {
-    let records = parallel_records(&scanned_files(idx), |rel| idx.read_text_arc(rel));
+    let records = parallel_records(&scanned_files(idx), |rel| idx.read_text_arc(rel), near_records);
     let pairs = find_near_duplicate_pairs(&records);
-    evaluate_near_duplicates(records.len(), pairs, NEAR_DUP_FUNCTION_ALLOWLIST)
+    evaluate_near_duplicates(records.len(), pairs, NEAR_DUP_TABLES)
 }
