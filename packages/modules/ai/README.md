@@ -10,7 +10,7 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 
 [Docs](https://nativeview.org/docs/modules/ai) · [API Reference](https://docs.rs/nativeview-ai) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/ai)
 
-Universal pluggable AI capability module (`SLOT_AI`, Direct-FFI).
+Universal pluggable AI capability module (`SLOT_AI`, Direct-FFI `interface_id = 0x0024`).
 
 `nativeview-ai` unifies on-device OS AI engines, cloud/local HTTP LLM providers, offline
 on-device model runtimes, and zero-dependency heuristic fallbacks behind one object-safe

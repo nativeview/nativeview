@@ -14,7 +14,7 @@ TUI [`TuiTableSystem`](https://docs.rs/nativeview-charts-tui/latest/nativeview_c
 
 Rasterizes Bar, StackedBar, Line, Area, Sparkline, Treemap, and Heatmap charts through
 `tiny-skia` into [`TuiPainter::paint_raster_keyed`](https://docs.rs/nativeview-charts-tui/latest/nativeview_charts_tui/?search=TuiPainter%3A%3Apaint_raster_keyed), overlays terminal text labels for
-titles, legends, axes, and selections, and caches rendered surfaces in a bounded `SlabLru`
+legends, axes, axis titles, and selections, and caches rendered surfaces in a bounded `SlabLru`
 ([`ChartsTuiCache`](https://docs.rs/nativeview-charts-tui/latest/nativeview_charts_tui/?search=ChartsTuiCache)) so steady-state repaints perform zero heap allocations.
 
 ## Registration

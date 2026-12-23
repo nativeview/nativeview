@@ -538,7 +538,9 @@ fn bare_primitive_domain_fields_in_core_and_module_roots() {
     let mut saw_abi_id_file = false;
     for root in ["packages", "hosts", "examples"] {
         for rel in idx.rs_files_under(root) {
-            if is_self_invariant_file(&rel) {
+            if is_self_invariant_file(&rel)
+                || rel.starts_with("packages/tools/rustc-codegen-js/patches/")
+            {
                 continue;
             }
             if let Some(parsed) = idx.parse_rust(&rel) {

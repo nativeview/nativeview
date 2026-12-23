@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "WidgetsSwiftExample",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v14), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     dependencies: [
         .package(path: "../.."),
         .package(path: "../../../../core/host-swift"),

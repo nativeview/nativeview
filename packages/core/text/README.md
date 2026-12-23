@@ -1,11 +1,22 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-text`
 
-Skia-free text shaping, layout measurement, rich multi-run paragraph shaping, glyph outline extraction, and OS font discovery for Native View Engine, powered by `cosmic-text` (HarfBuzz / `harfrust`) and `skrifa`.
+[![crates.io](https://img.shields.io/crates/v/nativeview-text.svg)](https://crates.io/crates/nativeview-text)
+[![docs.rs](https://docs.rs/nativeview-text/badge.svg)](https://docs.rs/nativeview-text)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Capabilities
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- **`CosmicTextEngine`**: Thread-safe `nativeview_layout::TextMeasurer` with bounded LRU measurement and paragraph hit-test caches, lock-free thread-local L1 cache, and `MemoryTrimParticipant` integration.
-- **Backend-neutral shaping**: `ShapedRuns` / `ShapedGlyph` and `ShapedParagraph` / `ParagraphGlyph` shared across raster (`nativeview-backend-skia`) and vector (`nativeview-backend-svg`) renderers.
-- **Cached glyph outlines**: `CosmicTextEngine::glyph_outline` and `glyph_outline_scaled` extract unscaled font-unit vector contours (`OutlineCommand`) via `skrifa` with zero heap allocations on cache hits.
-- **CSS font-family resolution & generic overrides**: Resolves CSS `font-family` stacks left-to-right (supporting runtime [`GenericFamily`] mappings and installed OS defaults without short-circuiting on uninstalled generic defaults) and selects installed OS families deterministically.
-- **Synchronous full-DB loading**: `CosmicTextEngine::new_with_full_system_fonts` and `ensure_full_system_fonts_loaded` give headless and one-shot exporters a complete font database with no async scan race.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-text) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/core/text)
+
+Skia-free system font discovery, HarfBuzz/Unicode shaping, cached vector glyph outlines,
+and layout measurement powered by `cosmic-text` and `skrifa`.
+
+Shared across raster (`nativeview-backend-skia`) and vector (`nativeview-backend-svg`)
+backends with graceful fallback to the embedded 5x7 bitmap font when zero system fonts are
+installed.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

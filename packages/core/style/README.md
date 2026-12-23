@@ -72,8 +72,8 @@ assert_eq!(store.row::<Visual>(node).border_radius(), 12.0);
 
 - [`TypedStyle`](https://docs.rs/nativeview-style/latest/nativeview_style/?search=TypedStyle) (aliased [`Style`](https://docs.rs/nativeview-style/latest/nativeview_style/?search=Style)) — fluent binary style builder with bitmask field tracking
   and zero-alloc `Arc::clone` sharing for state, `@media`, and `@container` rule vectors.
-- [`PendingStylePatch`](https://docs.rs/nativeview-style/latest/nativeview_style/?search=PendingStylePatch), [`PendingStateRule`](https://docs.rs/nativeview-style/latest/nativeview_style/?search=PendingStateRule), [`PendingResponsiveRule`](https://docs.rs/nativeview-style/latest/nativeview_style/?search=PendingResponsiveRule), &
-  [`PendingContainerRule`](https://docs.rs/nativeview-style/latest/nativeview_style/?search=PendingContainerRule) — staged table patches for `:hover`/`:focus`/`:active`, viewport
+- [`PendingStylePatch`](https://docs.rs/nativeview-style/latest/nativeview_style/?search=PendingStylePatch) & [`PendingRule`](https://docs.rs/nativeview-style/latest/nativeview_style/?search=PendingRule) — staged table patches for `:hover`/`:focus`/`:active`,
+  viewport `@media`, `@container`, `group`, `peer`, `data-*`, `:has()`, and structural rules.
   queries, and ancestor `@container` queries.
 - [`LayoutMask`](https://docs.rs/nativeview-style/latest/nativeview_style/?search=LayoutMask), [`StyleMask`](https://docs.rs/nativeview-style/latest/nativeview_style/?search=StyleMask), [`LayoutExtMask`](https://docs.rs/nativeview-style/latest/nativeview_style/?search=LayoutExtMask), & [`StyleOverrideMask`](https://docs.rs/nativeview-style/latest/nativeview_style/?search=StyleOverrideMask) — O(1) bitmasks
   coordinating standalone fast-lane modifiers with `.style(...)` updates and clears.

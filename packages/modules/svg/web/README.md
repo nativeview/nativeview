@@ -14,7 +14,7 @@ Web DOM & SSR adapter for `nativeview-svg` (`WebTableSystem`).
 
 [`SvgWebSystem`](https://docs.rs/nativeview-svg-web/latest/nativeview_svg_web/?search=SvgWebSystem) renders `nv.svg` nodes as inline `<svg>` elements in SSR and the live `wasm32`
 DOM. The markup is generated from the node's validated `SvgPicture` vector data rather than copied
-from the source file, `<defs>` ids are scoped per node so two icons never collide on `url(#...)`,
+from the source file, `<defs>` IDs include the surface scope and node to distinguish `url(#...)`,
 `tint` maps to `currentColor` through `--nv-svg-tint`, and directional icons carry
 `data-nv-mirror="directional"` so they flip in right-to-left layouts.
 

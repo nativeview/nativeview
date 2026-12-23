@@ -63,10 +63,10 @@ pub mod ffi {
     )]
     pub trait FilesystemSpec {
         /// Returns the absolute path of the given standard directory as a string, e.g.
-        /// `"/Users/ann/Documents"`, or an error status if it cannot be resolved.
+        /// `"/path/to/Documents"`, or an error status if it cannot be resolved.
         fn standard_path(&self, kind: StandardPathKind) -> Result<String, NvModStatus>;
         /// Shows the native open dialog and waits for the user. Returns the chosen paths, e.g.
-        /// `["/Users/ann/a.png"]`, or fails with `Cancelled` if the user cancelled, or
+        /// `["/path/to/a.png"]`, or fails with `Cancelled` if the user cancelled, or
         /// another error status on failure.
         async fn pick_files(&self, opts: FilePickerOptions) -> Result<Vec<String>, NvModStatus>;
         /// Shows the native save dialog and waits for the user. Returns the chosen path,

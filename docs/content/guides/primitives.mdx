@@ -1,13 +1,13 @@
 ---
 title: "Headless Primitives"
 description: "Unstyled, accessible compound UI primitives (nativeview-primitives), the 3-layer design system architecture, and trait-driven PresentationPolicy."
-badge: "24"
+badge: "25"
 order: 10
 ---
 
 # Headless Primitives (`nativeview-primitives`)
 
-`nativeview-primitives` provides 24 unstyled, accessible compound UI primitives with zero visual opinions. Every primitive owns its WAI-ARIA roles and relations (`aria-labelledby`, `aria-describedby`, `aria-expanded`, `aria-controls`, `aria-checked`, `aria-selected`, `aria-activedescendant`, `aria-invalid`), keyboard navigation, focus management, overlay close-request routing, `data-slot` attributes, and native semantic table wiring (`nv.pressable`, `nv.text_input`, `nv.context_menu`, `nv.drag_drop`, `Overlay`).
+`nativeview-primitives` provides 25 unstyled, accessible compound UI primitives with zero visual opinions. Every primitive owns its WAI-ARIA roles and relations (`aria-labelledby`, `aria-describedby`, `aria-expanded`, `aria-controls`, `aria-checked`, `aria-selected`, `aria-activedescendant`, `aria-invalid`), keyboard navigation, focus management, overlay close-request routing, `data-slot` attributes, and native semantic table wiring (`nv.pressable`, `nv.text_input`, `nv.context_menu`, `nv.drag_drop`, `Overlay`).
 
 ## The 3-Layer Design System
 
@@ -100,7 +100,7 @@ pub fn resolved_mode_label() -> &'static str {
 
 When using `UiProvider`, pass `presentation: PresentationPolicy::ADAPTIVE` (or a custom rule set) once at the root and override individual controls with their `presentation:` prop when needed.
 
-## Primitive Catalog (24 Primitives)
+## Primitive Catalog (25 Primitives)
 
 | Category | Primitive (`nativeview_primitives::*`) | Compound Parts & Behavior |
 | :--- | :--- | :--- |
@@ -121,6 +121,7 @@ When using `UiProvider`, pass `presentation: PresentationPolicy::ADAPTIVE` (or a
 | **Inputs & Selection** | `Switch` (`switch`) | Boolean `role="switch"` toggle with `aria-checked` |
 | **Inputs & Selection** | `RadioGroup` (`radio_group`) | Arrow-key roving radio group (`Root`, `Item`) |
 | **Inputs & Selection** | `Slider` (`slider`) | Bounded range slider (`Root`, `Track`, `Range`, `Thumb`) with arrow/Page/Home/End stepping |
+| **Inputs & Selection** | `RotaryDial` (`rotary_dial`) | Bounded or unbounded angular dial (`Root`, `use_rotary_dial`, `RotaryDialMapping`) with pointer/angular drag, detent snapping, inertia, and arrow/Page/Home/End keyboard stepping |
 | **Inputs & Selection** | `Select` (`select`) | Controlled option picker (`Root`, `Trigger`, `Value`, `Content`, `Item`) with `PresentationPolicy` and typeahead |
 | **Compound Form Primitives** | `Field` (`field`) | Shared `id`, `aria-labelledby`, `aria-describedby`, `aria-invalid`, `aria-required`, `disabled` wiring (`Root`, `Label`, `Control`, `Description`, `Error`) |
 | **Compound Form Primitives** | `NumberField` (`number_field`) | Clamped, step-snapped numeric input (`Root`, `Input`, `Increment`, `Decrement`, `ScrubArea`) with drag scrubbing and keyboard stepping |

@@ -144,7 +144,7 @@ fn rejects_forbidden_schemes_traversal_and_oversized_data_uris() {
 
     let forbidden = [
         "file:///etc/passwd",
-        "FILE:///Users/secret.png",
+        "FILE:///var/secret.png",
         "nv-path://private/key.pem",
         "asset://../secret.png",
         "asset://icons/../../etc/passwd",

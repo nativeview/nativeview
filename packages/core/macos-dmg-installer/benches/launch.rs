@@ -19,8 +19,8 @@ fn bench_launch_check(c: &mut Criterion) {
 }
 
 fn bench_path_predicates(c: &mut Criterion) {
-    let home = Path::new("/Users/alice");
-    let user_app = Path::new("/Users/alice/Applications/Demo.app");
+    let home = Path::new("/tmp/nv-home");
+    let user_app = Path::new("/tmp/nv-home/Applications/Demo.app");
     let dmg_app = Path::new("/Volumes/Demo 1.0/Demo.app");
     let translocated = Path::new(
         "/private/var/folders/xy/T/AppTranslocation/0A1B2C3D-0000-1111-2222-333344445555/d/Demo.app",

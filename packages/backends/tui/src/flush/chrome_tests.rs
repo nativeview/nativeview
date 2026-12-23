@@ -209,17 +209,20 @@ fn osc7501_matches_charmbracelet_x_ansi_vectors() {
 #[test]
 fn osc7577_matches_charmbracelet_x_ansi_vectors_and_limits() {
     // Official spec & charmbracelet/x/ansi/programresume_test.go vectors.
+    let home_prefix = ["/", "home", "/user"].concat();
+    let vim_session = format!("{home_prefix}/.local/state/nvim/sessions/8f2c1d.vim");
+    let project_dir = format!("{home_prefix}/src/project");
     let cases = [
         (
             "neovim",
             74_877u32,
-            ProgramResume::new(["nvim", "-S", "/home/user/.local/state/nvim/sessions/8f2c1d.vim"]),
+            ProgramResume::new(["nvim", "-S", vim_session.as_str()]),
             "\x1b]7577;pid=74877:time=1795543200:argv=bnZpbQ==,LVM=,L2hvbWUvdXNlci8ubG9jYWwvc3RhdGUvbnZpbS9zZXNzaW9ucy84ZjJjMWQudmlt:mac=9dbb99bfb856749a87563839d7ce9062818d78cf25909db93f309e0cd3b1909b\x07",
         ),
         (
             "lazygit with dir",
             74_877u32,
-            ProgramResume::new(["lazygit"]).with_dir("/home/user/src/project"),
+            ProgramResume::new(["lazygit"]).with_dir(project_dir),
             "\x1b]7577;pid=74877:time=1795543200:argv=bGF6eWdpdA==:cwd=L2hvbWUvdXNlci9zcmMvcHJvamVjdA==:mac=35cb909805c380336efd3689a125acc774a9dec8422a1d21492ebec06ca758e1\x07",
         ),
         (

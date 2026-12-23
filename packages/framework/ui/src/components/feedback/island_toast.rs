@@ -270,7 +270,7 @@ pub fn IslandToastViewport(
                 .inset_left_px(frame.x)
                 .inset_top_px(frame.y)
                 .width_px(frame.width)
-                .height_px(frame.height)
+                .min_height_px(frame.height)
                 .border_radius(frame.corner_radius)
                 .bg(bg)
                 .border(1.0, border)
@@ -365,7 +365,7 @@ pub fn IslandToastViewport(
                     .unwrap_or(ToastVariant::Info);
                 TypedStyle::new()
                     .width_px(9.0)
-                    .height_px(9.0)
+                    .min_height_px(9.0)
                     .border_radius(4.5)
                     .flex_shrink(0.0)
                     .bg(severity_dot_color(variant, use_theme()))
@@ -482,15 +482,19 @@ pub fn IslandToastViewport(
         let dismiss_btn = Node::new()
             .test_id(dismiss_tid)
             .data_slot("island-toast-dismiss")
-            .style(TypedStyle::new()
-                .width_px(22.0)
-                .height_px(22.0)
-                .border_radius(11.0)
-                .flex_shrink(0.0)
-                .align_items(FlexAlign::Center)
-                .justify_content(FlexJustify::Center)
-                .cursor(CursorKind::Pointer)
-                .bg(ColorRgba::rgba(140, 144, 160, 42)))
+            .style(move || {
+                let theme = use_theme();
+                let dim = theme.scaled_control_px(22.0);
+                TypedStyle::new()
+                    .min_width_px(dim)
+                    .min_height_px(dim)
+                    .border_radius(theme.radius.full)
+                    .flex_shrink(0.0)
+                    .align_items(FlexAlign::Center)
+                    .justify_content(FlexJustify::Center)
+                    .cursor(CursorKind::Pointer)
+                    .bg(ColorRgba::rgba(140, 144, 160, 42))
+            })
             .on_press(move |cx| {
                 cx.stop_propagation();
                 if let Some(id) = display_item.with_untracked(|d| d.as_ref().map(|it| it.id)) {

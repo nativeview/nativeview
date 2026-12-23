@@ -53,7 +53,7 @@ pub const fn is_non_global_ipv4(ip: Ipv4Addr) -> bool {
     if o[0] == 0 {
         return true;
     }
-    // 10.0.0.0/8 (RFC 1918 private)
+    // RFC 1918 private (10/8)
     if o[0] == 10 {
         return true;
     }
@@ -69,7 +69,7 @@ pub const fn is_non_global_ipv4(ip: Ipv4Addr) -> bool {
     if o[0] == 169 && o[1] == 254 {
         return true;
     }
-    // 172.16.0.0/12 (RFC 1918 private)
+    // RFC 1918 private (172.16/12)
     if o[0] == 172 && (o[1] & 0xF0) == 16 {
         return true;
     }
@@ -85,7 +85,7 @@ pub const fn is_non_global_ipv4(ip: Ipv4Addr) -> bool {
     if o[0] == 192 && o[1] == 88 && o[2] == 99 {
         return true;
     }
-    // 192.168.0.0/16 (RFC 1918 private)
+    // RFC 1918 private (192.168/16)
     if o[0] == 192 && o[1] == 168 {
         return true;
     }
