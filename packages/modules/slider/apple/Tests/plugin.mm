@@ -10,6 +10,7 @@
 // - Visual children guard + dynamic child removal and `display: none` swaps (`NvAppleContainerView`
 //   <-> `NSSlider`), and clean target detachment on teardown with zero UAF.
 
+#import <QuartzCore/QuartzCore.h>
 #import <nv/macos_shell/testing/harness.hpp>
 #import <nv/slider/apple/plugin.h>
 #import "../MacFluidView.h"
@@ -708,6 +709,7 @@ void test_fluid_slider_ticks_neutral_stretch_and_style_swap() {
   EXPECT(fw > 0.0 && fh > 0.0);
   [fluid mouseDown:make_mouse(NSEventTypeLeftMouseDown, NSMakePoint(fw * 0.5, fh * 0.5))];
   [fluid mouseDragged:make_mouse(NSEventTypeLeftMouseDragged, NSMakePoint(fw + 20.0, fh * 0.5))];
+  EXPECT(fluid.layer != nil && !CATransform3DIsIdentity(fluid.layer.transform));
   [fluid mouseUp:make_mouse(NSEventTypeLeftMouseUp, NSMakePoint(fw + 20.0, fh * 0.5))];
 
   bool sawPosStretch = false;

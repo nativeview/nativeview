@@ -162,6 +162,7 @@
 }
 
 #if TARGET_OS_OSX
+- (BOOL)wantsUpdateLayer { return NO; }
 - (void)viewDidChangeBackingProperties { [super viewDidChangeBackingProperties]; [self _nvSyncBackingScale]; }
 - (void)viewDidMoveToWindow { [super viewDidMoveToWindow]; if (self.window != nil) [self _nvSyncBackingScale]; }
 - (void)setFrameSize:(NSSize)newSize { [super setFrameSize:newSize]; _foregroundOverlay.frame = self.bounds; }

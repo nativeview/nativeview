@@ -1,6 +1,7 @@
 #import "MacFluidView.h"
 
 #if TARGET_OS_OSX
+#import <QuartzCore/QuartzCore.h>
 #include <nv/slider/nv_slider_policy.generated.h>
 #include <nv/slider/state.hpp>
 
@@ -60,8 +61,60 @@ constexpr float kAnimSpeed = 16.0f;
     _maxValue = 100.0f;
     _enabled = YES;
     self.wantsLayer = YES;
+    self.layer.masksToBounds = NO;
+    if (@available(macOS 14.0, *)) {
+      self.clipsToBounds = NO;
+    }
   }
   return self;
+}
+
+- (BOOL)_isDarkAppearance {
+  NSAppearanceName match = [self.effectiveAppearance
+      bestMatchFromAppearancesWithNames:@[NSAppearanceNameDarkAqua, NSAppearanceNameAqua]];
+  return [match isEqualToString:NSAppearanceNameDarkAqua];
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  [self setNeedsDisplay:YES];
+}
+
+- (void)setFrameSize:(NSSize)newSize {
+  [super setFrameSize:newSize];
+  [self _updateStretchTransform];
+}
+
+- (void)_updateStretchTransform {
+  if (self.layer == nil) return;
+  const NSRect b = self.bounds;
+  const float len = static_cast<float>(_vertical ? b.size.height : b.size.width);
+  CATransform3D t = CATransform3DIdentity;
+  if (std::abs(_stretchPx) > 1e-3f && len > 0.0f) {
+    const CGFloat cx = b.size.width * 0.5;
+    const CGFloat cy = b.size.height * 0.5;
+    const CGFloat scaleAlong = 1.0 + static_cast<CGFloat>(std::abs(_stretchPx)) / static_cast<CGFloat>(len);
+    CGFloat tx = 0.0;
+    CGFloat ty = 0.0;
+    CGFloat sx = 1.0;
+    CGFloat sy = 1.0;
+    if (_vertical) {
+      ty = static_cast<CGFloat>(_stretchPx) * 0.5;
+      sy = scaleAlong;
+    } else {
+      const float signedShift = _rtl ? -_stretchPx : _stretchPx;
+      tx = static_cast<CGFloat>(signedShift) * 0.5;
+      sx = scaleAlong;
+    }
+    t = CATransform3DTranslate(t, cx + tx, cy + ty, 0.0);
+    t = CATransform3DScale(t, sx, sy, 1.0);
+    t = CATransform3DTranslate(t, -cx, -cy, 0.0);
+  }
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  self.layer.masksToBounds = NO;
+  self.layer.transform = t;
+  [CATransaction commit];
 }
 
 - (void)dealloc {
@@ -75,6 +128,7 @@ constexpr float kAnimSpeed = 16.0f;
   _targetActiveT = 0.0f;
   _stretchPx = 0.0f;
   _targetStretchPx = 0.0f;
+  [self _updateStretchTransform];
   [self _emitStretchIfChanged:0.0f];
   _nvDelegate = nil;
   _nvFocusHost = nil;
@@ -92,6 +146,7 @@ constexpr float kAnimSpeed = 16.0f;
     } else {
       _activeT = 0.0f;
       _stretchPx = 0.0f;
+      [self _updateStretchTransform];
       [self _stopTimer];
     }
     [self setNeedsDisplay:YES];
@@ -186,6 +241,7 @@ constexpr float kAnimSpeed = 16.0f;
   const bool stretchDone = _dragging || std::abs(_targetStretchPx - _stretchPx) < 0.05f;
   if (activeDone) _activeT = _targetActiveT;
   if (!_dragging && stretchDone) _stretchPx = _targetStretchPx;
+  [self _updateStretchTransform];
   [self setNeedsDisplay:YES];
   if (activeDone && stretchDone) {
     [self _stopTimer];
@@ -243,6 +299,7 @@ constexpr float kAnimSpeed = 16.0f;
   _dragValue = val;
   _stretchPx = stretch;
   _targetStretchPx = stretch;
+  [self _updateStretchTransform];
   [self _startTimerIfNeeded];
   [self.nvDelegate fluidSliderDidChangeValue:val commit:NO];
   [self _emitStretchIfChanged:stretch];
@@ -258,6 +315,7 @@ constexpr float kAnimSpeed = 16.0f;
   _dragValue = val;
   _stretchPx = stretch;
   _targetStretchPx = stretch;
+  [self _updateStretchTransform];
   [self.nvDelegate fluidSliderDidChangeValue:val commit:NO];
   [self _emitStretchIfChanged:stretch];
   [self setNeedsDisplay:YES];
@@ -369,29 +427,25 @@ constexpr float kAnimSpeed = 16.0f;
   const float thick = std::min(rawThick, crossBound);
   const CGFloat radius = static_cast<CGFloat>(thick) * 0.5;
 
-  // Subtle rubber-band elongation along the primary axis while preserving capsule bounds.
-  const float stretchVisual = _stretchPx * 0.25f;
   NSRect trackRect = NSZeroRect;
   if (_vertical) {
     const CGFloat x = (b.size.width - thick) * 0.5;
-    const CGFloat minY = stretchVisual < 0.0f ? static_cast<CGFloat>(stretchVisual) : 0.0;
-    const CGFloat maxY = b.size.height + (stretchVisual > 0.0f ? static_cast<CGFloat>(stretchVisual) : 0.0);
-    trackRect = NSMakeRect(x, minY, thick, std::max<CGFloat>(thick, maxY - minY));
+    trackRect = NSMakeRect(x, 0.0, thick, std::max<CGFloat>(thick, b.size.height));
   } else {
     const CGFloat y = (b.size.height - thick) * 0.5;
-    const float signedShift = _rtl ? -stretchVisual : stretchVisual;
-    const CGFloat minX = signedShift < 0.0f ? static_cast<CGFloat>(signedShift) : 0.0;
-    const CGFloat maxX = b.size.width + (signedShift > 0.0f ? static_cast<CGFloat>(signedShift) : 0.0);
-    trackRect = NSMakeRect(minX, y, std::max<CGFloat>(thick, maxX - minX), thick);
+    trackRect = NSMakeRect(0.0, y, std::max<CGFloat>(thick, b.size.width), thick);
   }
 
   NSGraphicsContext *gctx = [NSGraphicsContext currentContext];
   if (gctx == nil) return;
   [gctx saveGraphicsState];
 
+  const BOOL isDark = [self _isDarkAppearance];
   NSBezierPath *capsule = [NSBezierPath bezierPathWithRoundedRect:trackRect xRadius:radius yRadius:radius];
   const float alphaScale = _enabled ? 1.0f : 0.5f;
-  NSColor *trackColor = ns_color_from_rgba(nv::host::scale_rgba_alpha(nv::slider::policy_track_color(), alphaScale));
+  NSColor *trackColor = isDark
+                            ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.22 * alphaScale]
+                            : ns_color_from_rgba(nv::host::scale_rgba_alpha(nv::slider::policy_track_color(), alphaScale));
   [trackColor setFill];
   [capsule fill];
 
@@ -432,7 +486,8 @@ constexpr float kAnimSpeed = 16.0f;
     const CGFloat inset = std::min<CGFloat>(radius, (_vertical ? NSHeight(trackRect) : NSWidth(trackRect)) * 0.25);
     const CGFloat usable = std::max<CGFloat>(0.0, (_vertical ? NSHeight(trackRect) : NSWidth(trackRect)) - inset * 2.0);
     NSColor *tickOnFill = [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.65];
-    NSColor *tickOnTrack = [NSColor colorWithSRGBRed:0.25 green:0.30 blue:0.38 alpha:0.45];
+    NSColor *tickOnTrack = isDark ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.42]
+                                  : [NSColor colorWithSRGBRed:0.25 green:0.30 blue:0.38 alpha:0.45];
     for (uint16_t i = 0; i < visualTicks; ++i) {
       const float tf = nv::slider::slider_tick_fraction(i, visualTicks);
       const bool inFill = tf >= spanStart && tf <= spanEnd && spanEnd > spanStart;
