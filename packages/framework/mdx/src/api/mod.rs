@@ -15,9 +15,9 @@ mod shard;
 #[cfg(test)]
 mod tests;
 
-pub use code_refs::{
-    CodeRef, CodeRefTarget, LinkedRun, highlighted_source, overlay_code_refs, rust_std_doc_url,
-};
+pub use code_refs::{LinkedRun, highlighted_source, overlay_code_refs};
+#[cfg(feature = "compile")]
+pub use code_refs::{CodeRef, CodeRefTarget, rust_std_doc_url};
 pub use codec::{
     API_INDEX_FILE_NAME, API_INDEX_MAGIC, API_INDEX_VERSION, API_MANIFEST_FILE_NAME,
     ApiIndexError, api_crate_shard_path,

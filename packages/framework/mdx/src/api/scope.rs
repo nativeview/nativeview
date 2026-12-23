@@ -72,6 +72,7 @@ impl ApiIndex {
         };
         for_each_code(blocks, &mut |code, is_block| {
             if is_block {
+                #[cfg(feature = "compile")]
                 for r in self.resolve_code_refs(code, scope) {
                     if let Some(link) = r.target.into_api() {
                         count(link.item_idx);

@@ -3,6 +3,7 @@
 
 pub mod host;
 pub mod live_demo;
+#[cfg(feature = "compile")]
 pub mod page_markdown;
 
 pub use nativeview_markdown::{
@@ -103,8 +104,21 @@ fn CopyMarkdownIconButton(state: DocsState, page: CompiledPage) -> impl View {
                 .on_hover_with(|p| p.color(hover_fg))
         })
         .on_press(move |_| {
-            let markdown =
-                state.with_untracked(|s| page_markdown::page_markdown(&page, &s.config, &s.playgrounds));
+            #[cfg(feature = "compile")]
+            let markdown = state.with_untracked(|s| {
+                page_markdown::page_markdown(&page, &s.config, &s.playgrounds)
+            });
+            #[cfg(not(feature = "compile"))]
+            let markdown = {
+                let mut out = format!("# {}\n", page.title);
+                let desc = page.description.trim();
+                if !desc.is_empty() {
+                    out.push('\n');
+                    out.push_str(desc);
+                    out.push('\n');
+                }
+                out
+            };
             state.copy_code(COPY_MARKDOWN_KEY, &markdown);
         })
         .child(Show::new(copied, || icon(icons::CHECK, 15.0, |t| t.status.success.text)))

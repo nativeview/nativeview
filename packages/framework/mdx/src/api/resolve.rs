@@ -116,19 +116,26 @@ impl ApiIndex {
         // Expressions and type expressions (`client.cancel(req_id)`, `Option<CameraFormatInfo>`,
         // `Ok(CameraPermissionState::Granted)`): link the chip to its primary symbol, the first
         // call, else the first type.
-        let refs = self.resolve_code_refs(trimmed, scope);
-        let mut api = refs.into_iter().filter_map(|r| r.target.into_api());
-        let mut first_type = None;
-        for link in api.by_ref() {
-            let is_call = link.member.is_some_and(|m| m.kind == ApiMemberKind::Method)
-                || matches!(link.item.kind, ApiItemKind::Function | ApiItemKind::Macro)
-                    && link.member.is_none();
-            if is_call {
-                return Some(link);
+        #[cfg(feature = "compile")]
+        {
+            let refs = self.resolve_code_refs(trimmed, scope);
+            let mut api = refs.into_iter().filter_map(|r| r.target.into_api());
+            let mut first_type = None;
+            for link in api.by_ref() {
+                let is_call = link.member.is_some_and(|m| m.kind == ApiMemberKind::Method)
+                    || matches!(link.item.kind, ApiItemKind::Function | ApiItemKind::Macro)
+                        && link.member.is_none();
+                if is_call {
+                    return Some(link);
+                }
+                first_type.get_or_insert(link);
             }
-            first_type.get_or_insert(link);
+            first_type
         }
-        first_type
+        #[cfg(not(feature = "compile"))]
+        {
+            None
+        }
     }
 
     fn resolve_simple_path(

@@ -2,6 +2,7 @@
 //! `LiveDemoView`, scroll-spy heading tracking, themed docs SVGs, and timed clipboard copy reset)
 //! into `nativeview-markdown`'s [`MarkdownHostContext`] extension seam.
 
+#[cfg(feature = "compile")]
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -13,7 +14,9 @@ use nativeview_markdown::{
 use nativeview_mdx::{Block, CodeHighlighter, ComponentNode, PropValue};
 use nativeview_view::{AnyView, Prop, View, component};
 
-use crate::api_view::code_links::{code_link_view, page_scope, resolve_code_links};
+use crate::api_view::code_links::page_scope;
+#[cfg(feature = "compile")]
+use crate::api_view::code_links::{code_link_view, resolve_code_links};
 use crate::api_view::popover::{ApiSymbol, api_inline_code_link};
 use crate::api_view::{repo_file_link, repo_file_url};
 use crate::primitives::lang::{
@@ -151,20 +154,28 @@ impl MarkdownHost for DocsMarkdownHost {
 
     /// Links Rust identifiers of code blocks to their API pages, crates, and `std` docs.
     fn code_references(&self, lang: Option<&str>, code: &str) -> Vec<CodeReference> {
-        if !matches!(lang, Some("rust" | "rs")) {
-            return Vec::new();
+        #[cfg(feature = "compile")]
+        {
+            if !matches!(lang, Some("rust" | "rs")) {
+                return Vec::new();
+            }
+            let state = self.state;
+            resolve_code_links(state, code)
+                .into_iter()
+                .map(|link| {
+                    let target = link.target;
+                    CodeReference {
+                        range: link.range,
+                        wrap: Rc::new(move |token| code_link_view(state, target.clone(), token, true)),
+                    }
+                })
+                .collect()
         }
-        let state = self.state;
-        resolve_code_links(state, code)
-            .into_iter()
-            .map(|link| {
-                let target = link.target;
-                CodeReference {
-                    range: link.range,
-                    wrap: Rc::new(move |token| code_link_view(state, target.clone(), token, true)),
-                }
-            })
-            .collect()
+        #[cfg(not(feature = "compile"))]
+        {
+            let _ = (lang, code);
+            Vec::new()
+        }
     }
 
     fn is_code_copied(&self, key: &str) -> Option<bool> {

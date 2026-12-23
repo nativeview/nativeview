@@ -8,24 +8,36 @@
 //! and `let` / parameter annotations. Bindings are block scoped and shadow outer ones. Unknown
 //! receivers fall back to the page's [`ApiScope`].
 
+#[cfg(feature = "compile")]
 mod bindings;
+#[cfg(feature = "compile")]
 mod infer;
+#[cfg(feature = "compile")]
 mod lex;
 mod overlay;
+#[cfg(feature = "compile")]
 mod paths;
+#[cfg(feature = "compile")]
 mod std_urls;
 
+#[cfg(feature = "compile")]
 use std::ops::Range;
 
 pub use overlay::{LinkedRun, highlighted_source, overlay_code_refs};
+#[cfg(feature = "compile")]
 pub use std_urls::rust_std_doc_url;
 
+#[cfg(feature = "compile")]
 use crate::api::{ApiCrate, ApiIndex, ApiItemKind, ApiScope, ResolvedApiLink};
+#[cfg(feature = "compile")]
 use bindings::Bindings;
+#[cfg(feature = "compile")]
 use infer::scan_closure_header;
+#[cfg(feature = "compile")]
 use lex::{Tok, Token, lex};
 
 /// Target of one [`CodeRef`].
+#[cfg(feature = "compile")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeRefTarget<'a> {
     /// A documented API item or member.
@@ -36,6 +48,7 @@ pub enum CodeRefTarget<'a> {
     Std(&'static str),
 }
 
+#[cfg(feature = "compile")]
 impl<'a> CodeRefTarget<'a> {
     /// The API link, if this target is an API item or member.
     #[must_use]
@@ -48,6 +61,7 @@ impl<'a> CodeRefTarget<'a> {
 }
 
 /// One resolved identifier in a Rust snippet.
+#[cfg(feature = "compile")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeRef<'a> {
     /// Byte range of the identifier in the snippet.
@@ -56,6 +70,7 @@ pub struct CodeRef<'a> {
     pub target: CodeRefTarget<'a>,
 }
 
+#[cfg(feature = "compile")]
 const DEFINITION_KEYWORDS: &[&str] = &[
     "fn",
     "struct",
@@ -71,6 +86,7 @@ const DEFINITION_KEYWORDS: &[&str] = &[
 ];
 
 /// Crate the paths of the current `use` tree resolve in.
+#[cfg(feature = "compile")]
 #[derive(Debug, Clone, Copy)]
 enum UseTree {
     /// After `use`, before the first path segment.
@@ -82,6 +98,7 @@ enum UseTree {
 }
 
 /// A `let` or `for` statement whose binding takes effect at `;` (or `{` for `if`/`while let`/`for`).
+#[cfg(feature = "compile")]
 struct PendingLet<'s> {
     name: &'s str,
     depth: usize,
@@ -93,12 +110,14 @@ struct PendingLet<'s> {
 }
 
 /// Pending call metadata staged between a callee identifier and its opening `(`.
+#[cfg(feature = "compile")]
 struct StagedCall {
     ret_ty: Option<usize>,
     closure_params: Vec<Option<usize>>,
 }
 
 /// Enclosing call that may supply callback closure parameter types to its direct argument closures.
+#[cfg(feature = "compile")]
 struct ActiveCall {
     depth: usize,
     parens: usize,
@@ -109,6 +128,7 @@ struct ActiveCall {
 }
 
 /// Active closure parameter header `|p0, p1: T|` while the scanner traverses its tokens.
+#[cfg(feature = "compile")]
 struct ClosureHeader {
     end_tok: usize,
     param_idx: usize,
@@ -121,6 +141,7 @@ struct ClosureHeader {
 }
 
 /// Scrutinee expression of a `match` before its `{` opens.
+#[cfg(feature = "compile")]
 struct PendingMatch {
     depth: usize,
     parens: usize,
@@ -128,6 +149,7 @@ struct PendingMatch {
 }
 
 /// Open `match scrutinee { ... }` block tracking pattern vs. body side of each arm's `=>`.
+#[cfg(feature = "compile")]
 struct ActiveMatch {
     depth: usize,
     parens: usize,
@@ -136,6 +158,7 @@ struct ActiveMatch {
     block_body: bool,
 }
 
+#[cfg(feature = "compile")]
 struct Resolver<'a, 's> {
     index: &'a ApiIndex,
     scope: &'s ApiScope,
@@ -170,6 +193,7 @@ struct Resolver<'a, 's> {
     parens: usize,
 }
 
+#[cfg(feature = "compile")]
 impl<'a, 's> Resolver<'a, 's> {
     fn text(&self, i: usize) -> &'s str {
         let t = self.toks[i];
@@ -579,6 +603,7 @@ impl<'a, 's> Resolver<'a, 's> {
     }
 }
 
+#[cfg(feature = "compile")]
 impl ApiIndex {
     /// Resolve every identifier of the Rust snippet `source` that names an indexed crate, item,
     /// or member, or a standard-library type, in source order.
