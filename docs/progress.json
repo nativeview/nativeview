@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-22",
+  "updated": "2026-12-23",
   "rubric": {
     "L0": {
       "name": "Stub / Mock / Spec-Only",
@@ -1381,23 +1381,23 @@
       {
         "id": "media-picker",
         "category": "os-service",
-        "level": "L0",
+        "level": "L1",
         "direct_spec": true,
         "leaves": {
-          "android": "stub",
-          "apple": "stub",
-          "cxx": "stub",
-          "dart": "stub",
-          "flutter": "stub",
-          "linux": "stub",
-          "skia": "stub",
-          "web": "stub",
-          "windows": "stub"
+          "android": "cross-verified",
+          "apple": "cross-verified",
+          "cxx": "cross-verified",
+          "dart": "cross-verified",
+          "flutter": "cross-verified",
+          "linux": "cross-verified",
+          "skia": "cross-verified",
+          "web": "cross-verified",
+          "windows": "cross-verified"
         },
-        "disposition": "implement",
-        "summary": "Zero-permission native photo/video picker, embedded inline picker view, and system camera capture. Scaffolded by `nv new module`: leaf registration stubs and a Direct-FFI `src/spec.rs` host interface, no capability logic yet.",
+        "disposition": "keep-and-harden",
+        "summary": "Zero-permission native photo/video picker, embedded inline picker presentation table (nv.media_picker), system camera capture, MemoryMediaPicker, CountingAlloc zero-alloc guard, standalone showcase example, and platform leaves across Apple, Android, Web, Skia, C++/Linux/Windows, Dart, and Flutter.",
         "gaps": [
-          "Scaffolded L0 stub; implement capability logic and real-target verification."
+          "Live real-target device/OS verification across platform leaves has not been recorded yet."
         ]
       },
       {
