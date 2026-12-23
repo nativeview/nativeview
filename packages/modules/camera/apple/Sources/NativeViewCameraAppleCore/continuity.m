@@ -63,7 +63,7 @@ const char* nv_cam_apple_continuity_lens_suffix(NvCameraAppleContinuityLens lens
   return "";
 }
 
-#if TARGET_OS_OSX
+#if TARGET_OS_OSX && NV_ALLOW_PRIVATE_APIS
 
 static NSString* const kNvContinuitySettingEntity = @"ControlCenterModules";
 
@@ -84,6 +84,7 @@ static SEL nv_sel_get_fov_wide(void) {
 }
 
 bool nv_camera_apple_continuity_lens_supported(void) {
+  if (!nv_private_apis_allowed()) return false;
   Class cls = [AVCaptureDevice class];
   return ([cls respondsToSelector:nv_sel_set_cs_type()] ||
           [cls respondsToSelector:nv_sel_set_fov_wide()])
@@ -121,7 +122,7 @@ bool nv_cam_apple_device_supports_continuity_lens_switch(AVCaptureDevice* dev) {
 }
 
 bool nv_cam_apple_continuity_set_lens_ns(NSString* unique_id, NvCameraAppleContinuityLens lens) {
-  if (unique_id.length == 0u) return false;
+  if (!nv_private_apis_allowed() || unique_id.length == 0u) return false;
   if (lens != NV_CAMERA_APPLE_CONTINUITY_LENS_WIDE &&
       lens != NV_CAMERA_APPLE_CONTINUITY_LENS_ULTRA_WIDE) {
     return false;
@@ -144,7 +145,7 @@ bool nv_cam_apple_continuity_set_lens_ns(NSString* unique_id, NvCameraAppleConti
 }
 
 NvCameraAppleContinuityLens nv_cam_apple_continuity_get_lens_ns(NSString* unique_id) {
-  if (unique_id.length == 0u) return NV_CAMERA_APPLE_CONTINUITY_LENS_NONE;
+  if (!nv_private_apis_allowed() || unique_id.length == 0u) return NV_CAMERA_APPLE_CONTINUITY_LENS_NONE;
   Class cls = [AVCaptureDevice class];
   SEL getType = nv_sel_get_cs_type();
   if ([cls respondsToSelector:getType]) {

@@ -231,12 +231,13 @@ A frame hook cannot create store resources, and the corner-shape step solved tha
 
 ### Private API gating (Apple)
 
-`CAFilter` and `CABackdropLayer` are looked up at runtime: `NSClassFromString(@"CAFilter")`,
-`respondsToSelector:@selector(filterWithType:)`, and the type is checked against
-`+[CAFilter filterTypes]`. No private symbol is linked. The result is computed once per process.
-When the class or a type is missing, UIKit falls back to a Core Image snapshot path for content
-filters (static, re-rendered on change) and skips backdrop filters; AppKit uses only public
-Core Image.
+`CAFilter` and `CABackdropLayer` are gated by the single shared private-API switch
+`NV_ALLOW_PRIVATE_APIS` (`nv/host/private_api.h`: compile-time `-DNV_ALLOW_PRIVATE_APIS=0` strips
+all private lookups; runtime `NV_ALLOW_PRIVATE_APIS=0` disables them on the fly). When enabled,
+`CAFilter` and `CABackdropLayer` are looked up at runtime (`NSClassFromString`,
+`respondsToSelector:`, `+[CAFilter filterTypes]`) with no private symbol linked. When disabled or
+missing, UIKit skips private `CAFilter`s and both platforms skip `CABackdropLayer` cleanly; AppKit
+content filters use only public Core Image.
 
 ## Blur materials (`nativeview-blur`)
 

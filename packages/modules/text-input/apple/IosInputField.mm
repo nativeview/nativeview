@@ -2,12 +2,7 @@
 
 #if !TARGET_OS_OSX
 #import <objc/message.h>
-
-#ifndef NV_APPLE_USE_PRIVATE_TEXTVIEW_PLACEHOLDER
-#define NV_APPLE_USE_PRIVATE_TEXTVIEW_PLACEHOLDER 1
-#endif
-
-static BOOL gNvUsePrivatePlaceholderApi = (NV_APPLE_USE_PRIVATE_TEXTVIEW_PLACEHOLDER != 0) ? YES : NO;
+#include <nv/host/private_api.h>
 
 @implementation NvIosTextField {
   UIEdgeInsets _nvContentInsets;
@@ -48,8 +43,6 @@ static BOOL gNvUsePrivatePlaceholderApi = (NV_APPLE_USE_PRIVATE_TEXTVIEW_PLACEHO
   BOOL _usingPrivatePlaceholder;
 }
 
-+ (BOOL)nvUsePrivatePlaceholderApi { return gNvUsePrivatePlaceholderApi; }
-+ (void)setNvUsePrivatePlaceholderApi:(BOOL)enabled { gNvUsePrivatePlaceholderApi = enabled; }
 - (BOOL)nvUsingPrivatePlaceholderApi { return _usingPrivatePlaceholder; }
 
 - (instancetype)initWithFrame:(CGRect)frame textContainer:(NSTextContainer *)textContainer {
@@ -85,9 +78,9 @@ static BOOL gNvUsePrivatePlaceholderApi = (NV_APPLE_USE_PRIVATE_TEXTVIEW_PLACEHO
               NSParagraphStyleAttributeName: ps,
             }];
   }
-#if NV_APPLE_USE_PRIVATE_TEXTVIEW_PLACEHOLDER
+#if NV_ALLOW_PRIVATE_APIS
   SEL privSel = NSSelectorFromString(@"setAttributedPlaceholder:");
-  if (gNvUsePrivatePlaceholderApi && [self respondsToSelector:privSel]) {
+  if (nv_private_apis_allowed() && [self respondsToSelector:privSel]) {
     _usingPrivatePlaceholder = YES;
     _nvPlaceholderAttr = nil;
     ((void (*)(id, SEL, NSAttributedString *_Nullable))objc_msgSend)(self, privSel, attr);

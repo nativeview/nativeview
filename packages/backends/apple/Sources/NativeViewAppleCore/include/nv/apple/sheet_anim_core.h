@@ -17,7 +17,7 @@ extern "C" {
 #endif
 
 /// Returns `true` on iOS when UIKit's private `_UISheetAnimationController` passes runtime
-/// class & selector probing and `NV_APPLE_PUBLIC_API_ONLY` is not enabled. Returns `false` on
+/// class & selector probing and `nv_private_apis_allowed()` (`nv/host/private_api.h`). Returns `false` on
 /// macOS, tvOS, watchOS, visionOS, and strict public-API-only builds.
 bool nv_apple_docked_sheet_spi_available(void);
 
@@ -25,7 +25,7 @@ bool nv_apple_docked_sheet_spi_available(void);
 /// Constructs a dynamically subclassed `_UISheetAnimationController` configured with
 /// `source_frame` (in window coordinates) and `is_reversed`, wiring optional non-interactive
 /// cross-fade animations, completion, and `animationEnded:` cleanup hooks. Returns `nil` when
-/// the SPI is unavailable or stripped via `NV_APPLE_PUBLIC_API_ONLY=1`.
+/// the SPI is unavailable or disabled via `NV_ALLOW_PRIVATE_APIS=0`.
 id<UIViewControllerAnimatedTransitioning> _Nullable nv_apple_make_docked_sheet_animator(
     CGRect source_frame,
     bool is_reversed,

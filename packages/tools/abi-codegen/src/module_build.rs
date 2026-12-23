@@ -27,6 +27,7 @@ const ROOTS: &[&str] = &[
     "include/nv/generated/nv_wire_c11.generated.h",
     "include/nv/host/xxh64.h",
     "include/nv/host/monotonic.h",
+    "include/nv/host/private_api.h",
     "include/nv/host/platform/apple_foundation.h",
     // macOS Hyper-Fast Launch core (`nativeview-backend-skia-desktop`).
     "apple/fast_launch.m",

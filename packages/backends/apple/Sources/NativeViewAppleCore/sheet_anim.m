@@ -1,6 +1,8 @@
 #import <nv/apple/sheet_anim_core.h>
 
-#if defined(NV_APPLE_PUBLIC_API_ONLY) && NV_APPLE_PUBLIC_API_ONLY
+#include <nv/host/private_api.h>
+
+#if !NV_ALLOW_PRIVATE_APIS
 
 bool nv_apple_docked_sheet_spi_available(void) {
   return false;
@@ -86,7 +88,7 @@ static Class _Nullable nv_docked_sheet_subclass(void) {
 }
 
 bool nv_apple_docked_sheet_spi_available(void) {
-  return nv_docked_sheet_subclass() != nil;
+  return nv_private_apis_allowed() && nv_docked_sheet_subclass() != nil;
 }
 
 id<UIViewControllerAnimatedTransitioning> _Nullable nv_apple_make_docked_sheet_animator(

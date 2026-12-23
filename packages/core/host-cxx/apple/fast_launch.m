@@ -1,4 +1,5 @@
 #import <nv/host/platform/macos_fast_launch.h>
+#include <nv/host/private_api.h>
 #import "fast_launch_snapshot.h"
 
 #import <AppKit/AppKit.h>
@@ -74,6 +75,10 @@ static bool nv_sl_ready(const NvSkyLightApi* sl) {
 }
 
 static bool nv_sl_load_locked(void) {
+#if !NV_ALLOW_PRIVATE_APIS
+  return false;
+#else
+  if (!nv_private_apis_allowed()) return false;
   if (g_sl.loaded) return nv_sl_ready(&g_sl);
   g_sl.loaded = true;
   g_sl.handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
@@ -98,6 +103,7 @@ static bool nv_sl_load_locked(void) {
   NV_SL_SYM(get_window_bounds, "SLSGetWindowBounds");
 #undef NV_SL_SYM
   return nv_sl_ready(&g_sl);
+#endif
 }
 
 static void nv_sl_teardown_window(NvCgsConn cid, NvCgsWin wid) {
@@ -139,7 +145,10 @@ static void nv_trace_line(const NvMacosFastLaunchState* s, const char* label, co
   else fprintf(stderr, "[nv-startup] %s=%.3fms\n", label, ms);
 }
 
+static _Atomic uint64_t g_snap_tmp_seq = 0u;
+
 /* Phase 2: Guarded AppKit init-deferral swizzles. */
+#if NV_ALLOW_PRIVATE_APIS
 typedef void (*NvVoidMsgSend)(id, SEL);
 typedef BOOL (*NvBoolClassMsgSend)(id, SEL);
 
@@ -147,7 +156,6 @@ static _Atomic bool g_defer_appkit_init = false;
 static _Atomic bool g_ui_intelligence_deferred = false;
 static _Atomic(IMP) g_orig_ui_intelligence = NULL;
 static _Atomic(IMP) g_orig_writing_tools = NULL;
-static _Atomic uint64_t g_snap_tmp_seq = 0u;
 static bool g_swizzles_hooked = false;
 
 static void nv_swizzled_ui_intelligence(id self, SEL _cmd) {
@@ -164,8 +172,13 @@ static BOOL nv_swizzled_writing_tools_available(id self, SEL _cmd) {
   IMP imp = atomic_load_explicit(&g_orig_writing_tools, memory_order_acquire);
   return imp ? ((NvBoolClassMsgSend)imp)(self, _cmd) : NO;
 }
+#endif
 
 static bool nv_install_appkit_swizzles(void) {
+#if !NV_ALLOW_PRIVATE_APIS
+  return false;
+#else
+  if (!nv_private_apis_allowed()) return false;
   os_unfair_lock_lock(&g_lock);
   atomic_store_explicit(&g_defer_appkit_init, true, memory_order_release);
   if (g_swizzles_hooked) {
@@ -204,6 +217,7 @@ static bool nv_install_appkit_swizzles(void) {
   g_swizzles_hooked = any;
   os_unfair_lock_unlock(&g_lock);
   return any;
+#endif
 }
 
 static void nv_activate_app(void) {
@@ -297,7 +311,7 @@ NvMacosFastLaunchHandle nv_macos_fast_launch_begin(const NvMacosFastLaunchConfig
 
   if (!s->enabled) { nv_trace_line(s, "fast_launch_disabled", NULL); return s; }
   nv_spawn_phase0_prewarm();
-  if (!nv_env_truthy("NV_DISABLE_APPKIT_SWIZZLE")) s->swizzles_installed = nv_install_appkit_swizzles();
+  if (nv_private_apis_allowed()) s->swizzles_installed = nv_install_appkit_swizzles();
 
   const double scale = nv_macos_fast_launch_primary_scale();
   const bool dark = nv_macos_fast_launch_resolve_dark(config->theme);
@@ -350,7 +364,7 @@ NvMacosFastLaunchHandle nv_macos_fast_launch_begin(const NvMacosFastLaunchConfig
       .snapshot_hit = snap_hit ? 1u : 0u, .dark_mode = dark ? 1u : 0u,
   };
 
-  if (nv_env_truthy("NV_DISABLE_SKYLIGHT_LAUNCH")) {
+  if (!nv_private_apis_allowed()) {
     nv_unmap_snapshot(&disk_snap);
     nv_trace_line(s, "skylight_disabled", NULL);
     return s;
@@ -490,6 +504,7 @@ void nv_macos_fast_launch_handoff(NvMacosFastLaunchHandle handle, void* ns_windo
 
 void nv_macos_fast_launch_complete_deferred_init(NvMacosFastLaunchHandle handle) {
   (void)handle;
+#if NV_ALLOW_PRIVATE_APIS
   atomic_store_explicit(&g_defer_appkit_init, false, memory_order_release);
   IMP orig_imp = atomic_load_explicit(&g_orig_ui_intelligence, memory_order_acquire);
   if (atomic_exchange_explicit(&g_ui_intelligence_deferred, false, memory_order_acq_rel) &&
@@ -499,6 +514,7 @@ void nv_macos_fast_launch_complete_deferred_init(NvMacosFastLaunchHandle handle)
       if (NSApp != nil) orig(NSApp, sel_registerName("_registerApplicationWithUIIntelligence"));
     });
   }
+#endif
 }
 
 bool nv_macos_fast_launch_save_snapshot(const char* frame0_path, const uint8_t* pixels,

@@ -128,7 +128,7 @@ final class NvAppleCoreSmokeTests: XCTestCase {
     }
 
     func testDockedSheetSpiProbeAndDynamicSubclass() {
-        #if os(iOS) && !NV_APPLE_PUBLIC_API_ONLY
+        #if os(iOS) && !NV_PRIVATE_APIS_STRIPPED
         XCTAssertTrue(
             nv_apple_docked_sheet_spi_available(),
             "_UISheetAnimationController SPI probe must succeed on iOS Simulator"

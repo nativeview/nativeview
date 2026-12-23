@@ -71,9 +71,9 @@ if(NOT TARGET nv_backend_apple)
   )
   target_compile_options(nv_backend_apple PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 
-  option(NV_APPLE_PUBLIC_API_ONLY "Strip runtime-probed Apple private SPIs for strict App Store builds" OFF)
-  if(NV_APPLE_PUBLIC_API_ONLY)
-    target_compile_definitions(nv_backend_apple PUBLIC NV_APPLE_PUBLIC_API_ONLY=1)
+  option(NV_ALLOW_PRIVATE_APIS "Probe Apple private SPIs at runtime; OFF strips them for strict App Store builds" ON)
+  if(NOT NV_ALLOW_PRIVATE_APIS)
+    target_compile_definitions(nv_backend_apple PUBLIC NV_ALLOW_PRIVATE_APIS=0)
   endif()
 
   target_link_libraries(nv_backend_apple PUBLIC
