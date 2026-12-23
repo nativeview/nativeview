@@ -182,7 +182,7 @@ internal struct NvWatchContextMenuListContent: View {
         ForEach(Array(list.enumerated()), id: \.offset) { _, indexed in
             let item = indexed.item
             switch item {
-            case let .action(id, title, subtitle, icon, _, _, attributes, state):
+            case let .action(id, title, subtitle, icon, iconColor, iconRendering, attributes, state):
                 let role: ButtonRole? = attributes.contains(.destructive) ? .destructive : nil
                 Button(role: role) {
                     guard !attributes.contains(.disabled) else { return }
@@ -191,12 +191,24 @@ internal struct NvWatchContextMenuListContent: View {
                         onDismiss?()
                     }
                 } label: {
-                    nvContextMenuActionLabel(title: title, subtitle: subtitle, icon: icon, state: state)
+                    nvContextMenuActionLabel(
+                        title: title,
+                        subtitle: subtitle,
+                        icon: icon,
+                        iconColor: iconColor,
+                        iconRendering: iconRendering,
+                        state: state
+                    )
                 }
                 .disabled(attributes.contains(.disabled))
-            case let .submenu(id, title, subtitle, icon, _, _, options, _, children):
+            case let .submenu(id, title, subtitle, icon, iconColor, iconRendering, options, elemSize, children):
                 if options.contains(.displayInline) {
-                    if title.isEmpty {
+                    if elemSize == .small && !children.isEmpty && children.allSatisfy({
+                        if case .action = $0 { return true }
+                        return false
+                    }) {
+                        compactActionBar(title: title, items: children)
+                    } else if title.isEmpty {
                         Section {
                             NvWatchContextMenuListContent(
                                 items: children,
@@ -224,7 +236,14 @@ internal struct NvWatchContextMenuListContent: View {
                         NvContextMenuSubmenuHop(id: id, index: ordinalBase + indexed.submenuOrdinal)
                     )
                     NavigationLink(value: target) {
-                        submenuLabel(title: title, subtitle: subtitle, icon: icon, destructive: options.contains(.destructive))
+                        submenuLabel(
+                            title: title,
+                            subtitle: subtitle,
+                            icon: icon,
+                            iconColor: iconColor,
+                            iconRendering: iconRendering,
+                            destructive: options.contains(.destructive)
+                        )
                     }
                 } else {
                     NavigationLink {
@@ -239,7 +258,14 @@ internal struct NvWatchContextMenuListContent: View {
                         }
                         .navigationTitle(title)
                     } label: {
-                        submenuLabel(title: title, subtitle: subtitle, icon: icon, destructive: options.contains(.destructive))
+                        submenuLabel(
+                            title: title,
+                            subtitle: subtitle,
+                            icon: icon,
+                            iconColor: iconColor,
+                            iconRendering: iconRendering,
+                            destructive: options.contains(.destructive)
+                        )
                     }
                 }
             case .separator:
@@ -256,7 +282,53 @@ internal struct NvWatchContextMenuListContent: View {
     }
 
     @ViewBuilder
-    private func submenuLabel(title: String, subtitle: String?, icon: String?, destructive: Bool) -> some View {
+    private func compactActionBar(title: String, items: [NvContextMenuItem]) -> some View {
+        Section {
+            HStack(spacing: 6) {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    if case let .action(id, label, _, icon, iconColor, iconRendering, attributes, state) = item {
+                        let role: ButtonRole? = attributes.contains(.destructive) ? .destructive : nil
+                        Button(role: role) {
+                            guard !attributes.contains(.disabled) else { return }
+                            onAction?(id)
+                            if !attributes.contains(.keepsMenuPresented) {
+                                onDismiss?()
+                            }
+                        } label: {
+                            Group {
+                                if let icon, !icon.isEmpty {
+                                    nvContextMenuSymbolImage(
+                                        systemName: icon,
+                                        iconColor: state == .off ? iconColor : nil,
+                                        iconRendering: state == .off ? iconRendering : .automatic
+                                    )
+                                } else {
+                                    Text(label).font(.caption2).lineLimit(1)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .accessibilityLabel(Text(label))
+                        .disabled(attributes.contains(.disabled))
+                    }
+                }
+            }
+        } header: {
+            if !title.isEmpty {
+                Text(title)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func submenuLabel(
+        title: String,
+        subtitle: String?,
+        icon: String?,
+        iconColor: UInt32?,
+        iconRendering: NvMenuIconRenderingMode,
+        destructive: Bool
+    ) -> some View {
         let content = Group {
             if let icon, !icon.isEmpty {
                 if let subtitle, !subtitle.isEmpty {
@@ -268,10 +340,22 @@ internal struct NvWatchContextMenuListContent: View {
                                 .foregroundStyle(.secondary)
                         }
                     } icon: {
-                        Image(systemName: icon)
+                        nvContextMenuSymbolImage(
+                            systemName: icon,
+                            iconColor: iconColor,
+                            iconRendering: iconRendering
+                        )
                     }
                 } else {
-                    Label(title, systemImage: icon)
+                    Label {
+                        Text(title)
+                    } icon: {
+                        nvContextMenuSymbolImage(
+                            systemName: icon,
+                            iconColor: iconColor,
+                            iconRendering: iconRendering
+                        )
+                    }
                 }
             } else if let subtitle, !subtitle.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {

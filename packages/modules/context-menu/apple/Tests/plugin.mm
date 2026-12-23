@@ -132,6 +132,116 @@ void test_accessory_layout_geometry_stacking_rtl_and_safe_area_clamping() {
   EXPECT(!CGRectIntersectsRect(nudged[0], nudged[1]));
   EXPECT(!CGRectIntersectsRect(nudged[1], midPreview));
   EXPECT(CGRectGetMaxY(nudged[1]) <= CGRectGetMinY(nudged[0]) - 7.9);
+
+  // 5. Auto edge chooses Bottom when preview sits near top of safe area, Top when near bottom;
+  //    StretchTarget matches target width and StretchScreen matches safe area width;
+  //    slide offsets point 12pt toward the resolved anchor edge.
+  std::vector<MenuAccessory> deepAccs = {
+      MenuAccessory{30u, AccessoryLocation::Preview, AccessoryEdge::Auto, AccessoryAlignment::StretchTarget, 0.0f, 4.0f,
+                    true, AccessoryTransition::Slide, 40u},
+      MenuAccessory{31u, AccessoryLocation::Menu, AccessoryEdge::Bottom, AccessoryAlignment::StretchScreen, 0.0f, 8.0f,
+                    true, AccessoryTransition::None, 0u},
+  };
+  std::vector<CGSize> deepSizes = {CGSizeMake(100.0, 36.0), CGSizeMake(100.0, 32.0)};
+  std::vector<size_t> visualEdges;
+  const auto stretched =
+      apple::compute_accessory_frames(deepAccs, deepSizes, topPreview, menu, true, safe, false, &visualEdges);
+  EXPECT(stretched.size() == 2u && visualEdges.size() == 2u);
+  EXPECT(visualEdges[0] == 1u);  // Auto resolved to Bottom (more space below topPreview).
+  EXPECT(std::abs(stretched[0].size.width - topPreview.size.width) < 0.1);
+  EXPECT(std::abs(stretched[1].size.width - safe.size.width) < 0.1);
+  EXPECT(std::abs(apple::accessory_slide_offset_top_down(0u).y - 12.0) < 0.01);
+  EXPECT(std::abs(apple::accessory_slide_offset_top_down(1u).y + 12.0) < 0.01);
+  EXPECT(std::abs(apple::accessory_slide_offset_top_down(2u).x - 12.0) < 0.01);
+  EXPECT(std::abs(apple::accessory_slide_offset_top_down(3u).x + 12.0) < 0.01);
+
+  // 6. RGBA unpacking matches engine little-endian word layout (r | g << 8 | b << 16 | a << 24).
+  const auto u = apple::unpack_rgba(0x80EB6325u);
+  EXPECT(std::abs(u.r - 0x25 / 255.0) < 0.002);
+  EXPECT(std::abs(u.g - 0x63 / 255.0) < 0.002);
+  EXPECT(std::abs(u.b - 0xEB / 255.0) < 0.002);
+  EXPECT(std::abs(u.a - 0x80 / 255.0) < 0.002);
+}
+
+void test_deep_customization_wire_v3_icons_and_transitions() {
+  using namespace nv::context_menu;
+  MenuSpec spec{};
+  spec.title = "Deep Actions";
+  spec.preferred_element_size = MenuElementSize::Medium;
+  spec.preview = PreviewConfig{
+      7u, 8u, 0.0f, 140.0f, 14.0f, 0xFF1E293Bu, PreviewCommitStyle::Pop, PreviewSize::Stretch};
+
+  MenuItem sub{};
+  sub.kind = kElementSubmenu;
+  sub.id = 50u;
+  sub.title = "Quick Bar";
+  sub.icon = "sparkles";
+  sub.icon_color = 0xFFEB6325u;
+  sub.icon_rendering = MenuIconRenderingMode::Hierarchical;
+  sub.preferred_element_size = MenuElementSize::Small;
+  MenuItem monoAct{};
+  monoAct.kind = kElementAction;
+  monoAct.id = 51u;
+  monoAct.title = "Pin";
+  monoAct.icon = "pin.fill";
+  monoAct.icon_color = 0xFF88940Du;
+  monoAct.icon_rendering = MenuIconRenderingMode::Monochrome;
+  MenuItem multiAct{};
+  multiAct.kind = kElementAction;
+  multiAct.id = 52u;
+  multiAct.title = "Share";
+  multiAct.icon = "square.and.arrow.up";
+  multiAct.icon_rendering = MenuIconRenderingMode::Multicolor;
+  sub.children = {monoAct, multiAct};
+  spec.items.push_back(sub);
+
+  MenuItem autoAct{};
+  autoAct.kind = kElementAction;
+  autoAct.id = 53u;
+  autoAct.title = "Auto Tinted";
+  autoAct.icon = "star.fill";
+  autoAct.icon_color = 0xFFF16663u;
+  autoAct.icon_rendering = MenuIconRenderingMode::Automatic;
+  spec.items.push_back(autoAct);
+
+  spec.accessories = {
+      MenuAccessory{3u, AccessoryLocation::Menu, AccessoryEdge::Top, AccessoryAlignment::StretchTarget, 0.0f, -8.0f,
+                    true, AccessoryTransition::None, 0u},
+      MenuAccessory{4u, AccessoryLocation::Menu, AccessoryEdge::Bottom, AccessoryAlignment::StretchScreen, 0.0f, 8.0f,
+                    true, AccessoryTransition::Slide, 25u},
+  };
+
+  const auto encoded = encode_spec_bytes(spec);
+  EXPECT(!encoded.empty());
+  MenuSpec decoded{};
+  EXPECT(decode_spec(encoded, decoded));
+  EXPECT(decoded.preferred_element_size == MenuElementSize::Medium);
+  EXPECT(decoded.items.size() == 2u);
+  EXPECT(decoded.items[0].preferred_element_size == MenuElementSize::Small);
+  EXPECT(decoded.items[0].icon_color == std::optional<uint32_t>{0xFFEB6325u});
+  EXPECT(decoded.items[0].icon_rendering == MenuIconRenderingMode::Hierarchical);
+  EXPECT(decoded.preview.has_value());
+  EXPECT(decoded.preview->target_node_id == 8u);
+  EXPECT(decoded.preview->background_color == std::optional<uint32_t>{0xFF1E293Bu});
+  EXPECT(decoded.preview->size_mode == PreviewSize::Stretch);
+  EXPECT(decoded.accessories[0].transition == AccessoryTransition::None);
+  EXPECT(decoded.accessories[1].transition == AccessoryTransition::Slide);
+  EXPECT(decoded.accessories[1].transition_delay_ms == 25u);
+
+  // Verify AppKit builds tinted symbol images for both actions and submenus.
+  NvMacContextMenuTarget *target = [[NvMacContextMenuTarget alloc] initWithHost:nil nodeId:1u];
+  target->spec_ = decoded;
+  NSMenu *menu = [target buildContextMenu];
+  EXPECT(menu != nil);
+  NSMenuItem *subItem = [menu itemWithTitle:@"Quick Bar"];
+  EXPECT(subItem != nil && subItem.image != nil && subItem.submenu != nil);
+  NSMenuItem *pinItem = [subItem.submenu itemWithTag:51];
+  NSMenuItem *shareItem = [subItem.submenu itemWithTag:52];
+  NSMenuItem *autoItem = [menu itemWithTag:53];
+  EXPECT(pinItem != nil && pinItem.image != nil);
+  EXPECT(shareItem != nil && shareItem.image != nil);
+  EXPECT(autoItem != nil && autoItem.image != nil);
+  [target invalidate];
 }
 
 struct RecordedMenuEvent {
@@ -180,9 +290,11 @@ struct LiveContextMenuApp {
     spec.items.push_back(del);
 
     spec.accessories.push_back(MenuAccessory{
-        kAccInteractive, AccessoryLocation::Preview, AccessoryEdge::Top, AccessoryAlignment::Center, 0.0f, -12.0f, true});
+        kAccInteractive, AccessoryLocation::Preview, AccessoryEdge::Top, AccessoryAlignment::StretchTarget, 0.0f, -12.0f,
+        true, AccessoryTransition::None, 0u});
     spec.accessories.push_back(MenuAccessory{
-        kAccPassive, AccessoryLocation::Menu, AccessoryEdge::Bottom, AccessoryAlignment::End, 0.0f, 8.0f, false});
+        kAccPassive, AccessoryLocation::Menu, AccessoryEdge::Bottom, AccessoryAlignment::End, 0.0f, 8.0f,
+        false, AccessoryTransition::Slide, 30u});
     return spec;
   }
 
@@ -272,7 +384,7 @@ struct LiveContextMenuApp {
       };
       patch_box(1u, 0.0f, 0.0f, 640.0f, 480.0f, false);
       patch_box(kTrigger, 40.0f, 80.0f, 260.0f, 90.0f, true);
-      patch_box(kAccInteractive, -10000.0f, 0.0f, 180.0f, 40.0f, true);
+      patch_box(kAccInteractive, -10000.0f, 0.0f, 60.0f, 40.0f, true);
       patch_box(kAccPassive, -10000.0f, 60.0f, 140.0f, 32.0f, true);
     } else {
       if (app->include_deferred_resolution) {
@@ -386,19 +498,33 @@ void test_macos_accessories_live_mounting_restoration_and_dismiss_revision() {
   EXPECT((interPanel.styleMask & NSWindowStyleMaskTitled) == 0u);
   EXPECT((interPanel.styleMask & NSWindowStyleMaskNonactivatingPanel) != 0u);
   EXPECT(interPanel.level == NSPopUpMenuWindowLevel);
+  const CGFloat expectedMenuW =
+      menu.size.width > 1.0 ? menu.size.width : static_cast<CGFloat>(NV_CONTEXT_MENU_MIN_WIDTH_PX);
   EXPECT(interPanel.ignoresMouseEvents == NO);
+  EXPECT(interPanel.alphaValue > 0.99);
+  EXPECT(std::abs(interPanel.frame.size.width - expectedMenuW) < 0.5);
+  EXPECT(interPanel.frame.size.width > origInterFrame.size.width + 10.0);
+  EXPECT(NSEqualRects(accInter.frame, interPanel.contentView.bounds));
   EXPECT(accInter.hidden == NO);
   EXPECT(accInter.layer.opacity > 0.99f);
   EXPECT(accInter.nvPointerEventsNone == NO);
 
-  // Verify passive accessory panel ignores mouse events and keeps `nvPointerEventsNone == YES`.
+  // Verify passive accessory panel ignores mouse events, honors delayed Slide start (alpha == 0 before delay),
+  // and keeps `nvPointerEventsNone == YES`.
   EXPECT([accPassive.window isKindOfClass:[NSPanel class]]);
   NSPanel *passivePanel = (NSPanel *)accPassive.window;
   EXPECT(passivePanel.ignoresMouseEvents == YES);
+  EXPECT(passivePanel.alphaValue < 0.01);
   EXPECT(accPassive.hidden == NO);
   EXPECT(accPassive.layer.opacity > 0.99f);
   EXPECT(accPassive.nvPointerEventsNone == YES);
   EXPECT(!NSIntersectsRect(interPanel.frame, passivePanel.frame));
+  // Drain run loop past the 30ms delay + 200ms Slide transition and verify panel finishes visible.
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:1.5];
+  while (passivePanel.alphaValue <= 0.95 && [deadline timeIntervalSinceNow] > 0.0) {
+    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+  }
+  EXPECT(passivePanel.alphaValue > 0.95);
 
   // Verify live deferred resolution AND a scene commit re-patching off-screen layout while open
   // keep the externally hosted accessory inside its panel at origin (0, 0).
@@ -480,6 +606,7 @@ int main() {
   @autoreleasepool {
     [NSApplication sharedApplication];
     test_accessory_layout_geometry_stacking_rtl_and_safe_area_clamping();
+    test_deep_customization_wire_v3_icons_and_transitions();
     test_macos_accessories_live_mounting_restoration_and_dismiss_revision();
     std::printf("apple_context_menu_plugin_test: %s (%d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", g_failures);
   }

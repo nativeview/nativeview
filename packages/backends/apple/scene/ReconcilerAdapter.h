@@ -597,7 +597,7 @@ struct NvAppleAdapter {
 
   void place(AppleView &h, const NodeGeometry &g) {
     CGRect local = cg_rect(g.local);
-    if (is_externally_hosted(h.node_id)) local.origin = h.view.frame.origin;
+    if (external_hosts.contains(h.node_id)) local = h.view.frame; else if (is_externally_hosted(h.node_id)) local.origin = h.view.frame.origin;
     const bool moved = nv::apple::set_view_frame(h.view, local);
     nv::apple::set_view_transform(h.view, g.transform);
     if (moved) {

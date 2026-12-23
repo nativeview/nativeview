@@ -74,18 +74,27 @@ struct NvContextMenuPreviewCard: View {
             : CGFloat(NvContextMenuModel.previewDefaultRadiusPx)
         let width: CGFloat? = config.width > 0 ? CGFloat(config.width) : nil
         let height: CGFloat? = config.height > 0 ? CGFloat(config.height) : nil
+        let stretchWidth = config.sizeMode == .stretch && width == nil
         let displayTitle = !title.isEmpty ? title : label
-        RoundedRectangle(cornerRadius: radius)
-            .fill(.regularMaterial)
-            .overlay {
-                if !displayTitle.isEmpty {
-                    Text(displayTitle)
-                        .font(.headline)
-                        .multilineTextAlignment(.center)
-                        .padding()
-                }
+        Group {
+            if let bg = config.backgroundColor {
+                RoundedRectangle(cornerRadius: radius)
+                    .fill(nvContextMenuColor(rgba: bg))
+            } else {
+                RoundedRectangle(cornerRadius: radius)
+                    .fill(.regularMaterial)
             }
-            .frame(width: width, height: height)
+        }
+        .overlay {
+            if !displayTitle.isEmpty {
+                Text(displayTitle)
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                    .padding()
+            }
+        }
+        .frame(width: width, height: height)
+        .frame(maxWidth: stretchWidth ? .infinity : nil)
     }
 }
 

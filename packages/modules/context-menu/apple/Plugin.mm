@@ -125,6 +125,7 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
       const bool defChanged = !(target->deferred_ == deferred);
       target->deferred_ = std::move(deferred);
       if (defChanged) [target applyDeferredResolutionsLive];
+      [target syncMountedAccessoryBounds];
       [target syncDismissRevision:dismiss_rev];
       if (!interactive) [target dismissActiveMenu];
     }
@@ -163,6 +164,7 @@ class ContextMenuViewComponent final : public nv::apple::NativeViewComponent {
       const bool defChanged = !(delegate->deferred_ == deferred);
       delegate->deferred_ = std::move(deferred);
       if (defChanged) [delegate resolvePendingDeferredElements];
+      [delegate syncMountedSurfaceBounds];
       [delegate syncDismissRevision:dismiss_rev];
       if (!interactive) [delegate dismissActiveMenu];
     }

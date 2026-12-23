@@ -20,9 +20,59 @@ namespace nv::context_menu::apple {
 
 inline constexpr CGFloat kAccessoryStackGap = 8.0;
 inline constexpr CGFloat kAccessoryMargin = 8.0;
+inline constexpr CGFloat kAccessorySlideDistance = 12.0;
 inline constexpr CGFloat kDefaultAccessoryWidth = 220.0;
 inline constexpr CGFloat kDefaultAccessoryHeight = 44.0;
 inline constexpr CGFloat kPreviewMenuGap = 10.0;
+
+struct UnpackedRgba {
+  CGFloat r = 0.0;
+  CGFloat g = 0.0;
+  CGFloat b = 0.0;
+  CGFloat a = 1.0;
+};
+
+/// Unpacks engine `Rgba` (`r | g << 8 | b << 16 | a << 24`) into normalized `[0, 1]` channels.
+inline constexpr UnpackedRgba unpack_rgba(uint32_t c) noexcept {
+  return UnpackedRgba{
+      static_cast<CGFloat>(c & 0xFFu) / 255.0,
+      static_cast<CGFloat>((c >> 8u) & 0xFFu) / 255.0,
+      static_cast<CGFloat>((c >> 16u) & 0xFFu) / 255.0,
+      static_cast<CGFloat>((c >> 24u) & 0xFFu) / 255.0,
+  };
+}
+
+/// Resolves logical `AccessoryEdge` into visual edge (`0=Top`, `1=Bottom`, `2=Left`, `3=Right`).
+inline size_t resolve_accessory_visual_edge(AccessoryEdge edge, CGRect target, CGRect safe_bounds,
+                                            bool is_rtl) noexcept {
+  const bool has_safe = (safe_bounds.size.width > 0.0 && safe_bounds.size.height > 0.0);
+  switch (edge) {
+    case AccessoryEdge::Top: return 0u;
+    case AccessoryEdge::Bottom: return 1u;
+    case AccessoryEdge::Leading: return is_rtl ? 3u : 2u;
+    case AccessoryEdge::Trailing: return is_rtl ? 2u : 3u;
+    case AccessoryEdge::Auto: {
+      if (has_safe) {
+        const CGFloat above = target.origin.y - CGRectGetMinY(safe_bounds);
+        const CGFloat below = CGRectGetMaxY(safe_bounds) - CGRectGetMaxY(target);
+        return (below > above) ? 1u : 0u;
+      }
+      return 0u;
+    }
+  }
+  return 0u;
+}
+
+/// Top-down `(dx, dy)` offset from resting position toward the anchor edge for `Slide` transitions.
+inline constexpr CGPoint accessory_slide_offset_top_down(size_t visual_edge) noexcept {
+  switch (visual_edge) {
+    case 0u: return CGPointMake(0.0, kAccessorySlideDistance);   // Top: slide up from anchor edge
+    case 1u: return CGPointMake(0.0, -kAccessorySlideDistance);  // Bottom: slide down from anchor edge
+    case 2u: return CGPointMake(kAccessorySlideDistance, 0.0);   // Left: slide left from anchor edge
+    case 3u: return CGPointMake(-kAccessorySlideDistance, 0.0);  // Right: slide right from anchor edge
+    default: return CGPointZero;
+  }
+}
 
 inline bool decode_nsdata_spec(NSData *_Nullable data, MenuSpec &out) {
   if (data == nil || data.length == 0u) {
@@ -109,9 +159,14 @@ inline std::vector<CGRect> compute_accessory_frames(std::span<const MenuAccessor
                                                     CGRect menu_rect,
                                                     bool has_preview,
                                                     CGRect safe_bounds,
-                                                    bool is_rtl) {
+                                                    bool is_rtl,
+                                                    std::vector<size_t> *_Nullable out_visual_edges = nullptr) {
   std::vector<CGRect> out;
   out.reserve(accessories.size());
+  if (out_visual_edges != nullptr) {
+    out_visual_edges->clear();
+    out_visual_edges->reserve(accessories.size());
+  }
   std::array<CGFloat, 8u> edge_stacks{};
 
   for (size_t i = 0u; i < accessories.size(); ++i) {
@@ -122,25 +177,9 @@ inline std::vector<CGRect> compute_accessory_frames(std::span<const MenuAccessor
     const bool use_preview = (acc.location == AccessoryLocation::Preview && has_preview);
     const CGRect target = use_preview ? preview_rect : menu_rect;
 
-    // Resolve logical Leading/Trailing/Auto into visual edge (0=Top, 1=Bottom, 2=Left, 3=Right).
     const bool has_safe = (safe_bounds.size.width > 0.0 && safe_bounds.size.height > 0.0);
-    size_t visual_edge = 0u;
-    switch (acc.edge) {
-      case AccessoryEdge::Top: visual_edge = 0u; break;
-      case AccessoryEdge::Bottom: visual_edge = 1u; break;
-      case AccessoryEdge::Leading: visual_edge = is_rtl ? 3u : 2u; break;
-      case AccessoryEdge::Trailing: visual_edge = is_rtl ? 2u : 3u; break;
-      case AccessoryEdge::Auto: {
-        if (has_safe) {
-          const CGFloat above = target.origin.y - CGRectGetMinY(safe_bounds);
-          const CGFloat below = CGRectGetMaxY(safe_bounds) - CGRectGetMaxY(target);
-          visual_edge = (below > above) ? 1u : 0u;
-        } else {
-          visual_edge = 0u;
-        }
-        break;
-      }
-    }
+    const size_t visual_edge = resolve_accessory_visual_edge(acc.edge, target, safe_bounds, is_rtl);
+    if (out_visual_edges != nullptr) out_visual_edges->push_back(visual_edge);
     const size_t slot = (use_preview ? 0u : 4u) + visual_edge;
     const CGFloat stack_off = edge_stacks[slot];
 
@@ -266,6 +305,7 @@ inline std::vector<CGRect> compute_accessory_frames(std::span<const MenuAccessor
 - (void)dismissActiveMenu;
 - (nullable NSMenu *)buildContextMenu;
 - (void)applyDeferredResolutionsLive;
+- (void)syncMountedAccessoryBounds;
 @end
 
 @interface NvMacContextMenuContainerView : NvAppleContainerView
@@ -301,6 +341,7 @@ namespace nv::context_menu::apple {
 struct MountedUiViewRecord {
   uint32_t node_id = 0u;
   MenuAccessory accessory{};
+  size_t resolved_visual_edge = 0u;
   __weak UIView *_Nullable view = nil;
   __weak UIView *_Nullable original_superview = nil;
   __weak UIView *_Nullable slot_view = nil;
@@ -318,10 +359,25 @@ struct MountedUiViewRecord {
   UIViewAutoresizing original_autoresizing = UIViewAutoresizingNone;
 };
 
+UIColor *uikit_color_from_rgba(uint32_t rgba);
+UIImage *_Nullable build_uikit_menu_icon(const std::string &icon,
+                                         std::optional<uint32_t> icon_color,
+                                         MenuIconRenderingMode rendering);
+void apply_uikit_element_size(UIMenu *_Nullable menu, MenuElementSize size);
+CGAffineTransform uikit_accessory_hidden_transform(AccessoryTransition transition, size_t visual_edge) noexcept;
+void uikit_animate_accessories_in(const std::vector<MountedUiViewRecord> &mounted,
+                                  id<UIContextMenuInteractionAnimating> _Nullable animator,
+                                  BOOL (^isValid)(void),
+                                  void (^ _Nullable relayout)(void));
+void uikit_animate_accessories_out(const std::vector<MountedUiViewRecord> &mounted,
+                                   id<UIContextMenuInteractionAnimating> _Nullable animator,
+                                   BOOL (^isValid)(void));
+CGSize uikit_resolve_preview_preferred_size(const PreviewConfig &pv, UIView *src, UIView *_Nullable anchor);
+
 MountedUiViewRecord capture_ui_view_record(uint32_t node_id, UIView *view);
 void restore_ui_view_record(const MountedUiViewRecord &rec);
 UIWindow *_Nullable resolve_uikit_overlay_window(UIView *_Nullable anchor);
-void layout_uikit_mounted_accessories(const std::vector<MountedUiViewRecord> &mounted,
+void layout_uikit_mounted_accessories(std::vector<MountedUiViewRecord> &mounted,
                                       const MenuSpec &spec,
                                       UIWindow *_Nullable win,
                                       UIView *_Nullable anchor_view,
@@ -336,12 +392,16 @@ void layout_uikit_mounted_accessories(const std::vector<MountedUiViewRecord> &mo
 @interface NvIOSContextMenuPreviewController : UIViewController
 @property (nonatomic, strong, nullable) UIView *contentView;
 @property (nonatomic, assign) CGFloat cornerRadius;
+@property (nonatomic, strong, nullable) UIColor *previewBackgroundColor;
+@property (nonatomic, assign) nv::context_menu::PreviewSize sizeMode;
 @property (nonatomic, copy, nullable) void (^onTeardown)(void);
 @property (nonatomic, copy, nullable) void (^onLayout)(void);
 @property (nonatomic, copy, nullable) void (^onHostViewLoaded)(UIView *hostView);
 - (instancetype)initWithContentView:(UIView *)contentView
                       preferredSize:(CGSize)preferredSize
                        cornerRadius:(CGFloat)cornerRadius
+                    backgroundColor:(nullable UIColor *)backgroundColor
+                           sizeMode:(nv::context_menu::PreviewSize)sizeMode
                          onTeardown:(nullable void (^)(void))onTeardown;
 @end
 
@@ -362,6 +422,7 @@ void layout_uikit_mounted_accessories(const std::vector<MountedUiViewRecord> &mo
 - (void)syncDismissRevision:(uint32_t)revision;
 - (void)dismissActiveMenu;
 - (void)resolvePendingDeferredElements;
+- (void)syncMountedSurfaceBounds;
 @end
 
 #endif
