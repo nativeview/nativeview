@@ -41,6 +41,21 @@ inline constexpr int kSliderIntRange = 10000;
 [[nodiscard]] constexpr float policy_thumb_diameter_px() noexcept {
   return static_cast<float>(NV_SLIDER_THUMB_DIAMETER_PX);
 }
+[[nodiscard]] constexpr float policy_fluid_rest_thickness_px() noexcept {
+  return static_cast<float>(NV_SLIDER_FLUID_REST_THICKNESS_PX);
+}
+[[nodiscard]] constexpr float policy_fluid_expanded_thickness_px() noexcept {
+  return static_cast<float>(NV_SLIDER_FLUID_EXPANDED_THICKNESS_PX);
+}
+[[nodiscard]] constexpr float policy_fluid_stretch_limit_px() noexcept {
+  return static_cast<float>(NV_SLIDER_FLUID_STRETCH_LIMIT_PX);
+}
+[[nodiscard]] constexpr float policy_fluid_icon_nudge_px() noexcept {
+  return static_cast<float>(NV_SLIDER_FLUID_ICON_NUDGE_PX);
+}
+[[nodiscard]] constexpr float policy_tick_diameter_px() noexcept {
+  return static_cast<float>(NV_SLIDER_TICK_DIAMETER_PX);
+}
 
 [[nodiscard]] constexpr host::Rgba policy_fill_color() noexcept {
   return host::Rgba{static_cast<uint32_t>(NV_SLIDER_FILL_RGBA)};
@@ -142,6 +157,79 @@ inline constexpr int kSliderIntRange = 10000;
   return clamped == 0.0f ? 0.0f : clamped;
 }
 
+/// Apple-style asymptotic rubber-band stretch in logical px, matching Rust `rubber_band_stretch`.
+[[nodiscard]] inline float rubber_band_stretch(float overscroll_px,
+                                               float limit_px = policy_fluid_stretch_limit_px()) noexcept {
+  if (!std::isfinite(overscroll_px) || !std::isfinite(limit_px) || limit_px <= 0.0f || overscroll_px == 0.0f) {
+    return 0.0f;
+  }
+  const double c = static_cast<double>(NV_SLIDER_FLUID_RUBBER_BAND_COEFF_MILLE) / 1000.0;
+  const double abs_x = std::fabs(static_cast<double>(overscroll_px));
+  const double d = static_cast<double>(limit_px);
+  const double mag = (abs_x * d * c) / (d + c * abs_x);
+  const float signed_v = static_cast<float>(overscroll_px < 0.0f ? -mag : mag);
+  return signed_v == 0.0f ? 0.0f : signed_v;
+}
+
+/// Volume-conserving fluid track cross-axis thickness, matching Rust `fluid_track_thickness`.
+[[nodiscard]] inline float fluid_track_thickness(float resting_px, float expanded_px, float active_t,
+                                                 float stretch_ratio) noexcept {
+  if (!std::isfinite(resting_px) || !std::isfinite(expanded_px)) return 0.0f;
+  const float t = std::isfinite(active_t) ? std::clamp(active_t, 0.0f, 1.0f) : 0.0f;
+  const float sr = std::isfinite(stretch_ratio) ? std::clamp(std::fabs(stretch_ratio), 0.0f, 1.0f) : 0.0f;
+  const float base = resting_px + (expanded_px - resting_px) * t;
+  const float thickness = std::max(1.0f, base * (1.0f - 0.14f * sr));
+  return thickness == 0.0f ? 0.0f : thickness;
+}
+
+/// Normalized `[0.0, 1.0]` neutral anchor fraction when `neutral_value` is present and finite.
+[[nodiscard]] inline std::optional<float> slider_neutral_fraction(std::optional<float> neutral_value, float min,
+                                                                  float max) noexcept {
+  if (!neutral_value || !std::isfinite(*neutral_value)) return std::nullopt;
+  const auto [lo, hi] = normalize_slider_bounds(min, max);
+  if (hi <= lo) return std::nullopt;
+  return slider_fraction(*neutral_value, lo, hi);
+}
+
+/// Normalized `(start, end)` active fill span in `[0.0, 1.0]` for optional neutral anchor.
+[[nodiscard]] inline std::pair<float, float> slider_fill_span(float value_fraction,
+                                                              std::optional<float> neutral_fraction) noexcept {
+  const float v = std::isfinite(value_fraction) ? std::clamp(value_fraction, 0.0f, 1.0f) : 0.0f;
+  if (neutral_fraction && std::isfinite(*neutral_fraction)) {
+    const float nc = std::clamp(*neutral_fraction, 0.0f, 1.0f);
+    return nc <= v ? std::pair<float, float>{nc, v} : std::pair<float, float>{v, nc};
+  }
+  return {0.0f, v};
+}
+
+/// Normalized `[0.0, 1.0]` position of tick `index` within `tick_count` evenly spaced ticks.
+[[nodiscard]] inline float slider_tick_fraction(uint16_t index, uint16_t tick_count) noexcept {
+  if (tick_count < 2) return 0.0f;
+  const uint16_t idx = std::min<uint16_t>(index, static_cast<uint16_t>(tick_count - 1));
+  const float frac = static_cast<float>(static_cast<double>(idx) / static_cast<double>(tick_count - 1));
+  return frac == 0.0f ? 0.0f : frac;
+}
+
+/// Quantizes `value` into `[min, max]`, snapping to `tick_count` evenly spaced ticks when enabled.
+[[nodiscard]] inline float quantize_slider_ticks(float value, float min, float max, float step, uint16_t tick_count,
+                                                 bool snap_to_ticks) noexcept {
+  if (snap_to_ticks && tick_count >= 2) {
+    const auto [lo, hi] = normalize_slider_bounds(min, max);
+    if (!std::isfinite(value) || hi <= lo) return lo;
+    const float clamped = std::clamp(value, lo, hi);
+    const double intervals = static_cast<double>(tick_count - 1);
+    const double lo64 = static_cast<double>(lo);
+    const double hi64 = static_cast<double>(hi);
+    const double frac = std::clamp((static_cast<double>(clamped) - lo64) / (hi64 - lo64), 0.0, 1.0);
+    const double idx = std::clamp(std::round(frac * intervals), 0.0, intervals);
+    const float snapped = idx >= intervals ? hi
+                          : idx <= 0.0     ? lo
+                                           : static_cast<float>(lo64 + (hi64 - lo64) * (idx / intervals));
+    return snapped == 0.0f ? 0.0f : snapped;
+  }
+  return quantize_slider_value(value, min, max, step);
+}
+
 /// Maps a continuous slider value into an integer track position in `[0, range]`.
 [[nodiscard]] inline int slider_value_to_int(float value, float min, float max, int range = kSliderIntRange) noexcept {
   if (range <= 0) return 0;
@@ -199,6 +287,11 @@ struct SliderEntry {
   bool has_explicit_bg = false;
   bool has_explicit_opacity = false;
   bool defer_to_children = false;
+  uint32_t slider_style = NV_SLIDER_STYLE_DEFAULT;
+  std::optional<float> neutral_value;
+  uint16_t tick_count = 0;
+
+  [[nodiscard]] constexpr bool is_fluid() const noexcept { return slider_style == NV_SLIDER_STYLE_FLUID; }
 
   friend bool operator==(const SliderEntry&, const SliderEntry&) = default;
 };
@@ -210,6 +303,7 @@ struct SliderGeometry {
   bool draw_fill = false;
   float fill_x = 0.0f, fill_y = 0.0f, fill_w = 0.0f, fill_h = 0.0f;
   float rail_radius = 0.0f;
+  bool draw_thumb = true;
   float thumb_cx = 0.0f, thumb_cy = 0.0f, thumb_r = 0.0f;
   bool draw_thumb_border = false;
   host::Rgba track_color{};
@@ -318,11 +412,16 @@ struct SliderResolvedState {
   bool rtl = false;
   std::string label;
   std::optional<host::Rgba> tint;
+  uint32_t slider_style = NV_SLIDER_STYLE_DEFAULT;
+  std::optional<float> neutral_value;
+  uint16_t tick_count = 0;
+  bool snap_to_ticks = false;
   bool has_visual_children = false;
   host::ControlStyleOverrides style;
 
   [[nodiscard]] constexpr bool effective_disabled() const noexcept { return disabled || core_disabled; }
   [[nodiscard]] constexpr bool defer_to_children() const noexcept { return has_visual_children; }
+  [[nodiscard]] constexpr bool is_fluid() const noexcept { return slider_style == NV_SLIDER_STYLE_FLUID; }
   [[nodiscard]] std::pair<float, float> normalized_bounds() const noexcept {
     return normalize_slider_bounds(min, max);
   }
@@ -330,7 +429,9 @@ struct SliderResolvedState {
     const auto [lo, hi] = normalized_bounds();
     return hi <= lo;
   }
-  [[nodiscard]] float quantized_value() const noexcept { return quantize_slider_value(value, min, max, step); }
+  [[nodiscard]] float quantized_value() const noexcept {
+    return quantize_slider_ticks(value, min, max, step, tick_count, snap_to_ticks);
+  }
   [[nodiscard]] float fraction() const noexcept { return slider_fraction(quantized_value(), min, max); }
   [[nodiscard]] int to_int_pos(int range = kSliderIntRange) const noexcept {
     return slider_value_to_int(quantized_value(), min, max, range);
@@ -358,6 +459,9 @@ struct SliderResolvedState {
         style.visual_background.has_value(),
         style.has_explicit_opacity,
         has_visual_children,
+        slider_style,
+        neutral_value,
+        tick_count,
     };
   }
 
@@ -383,6 +487,10 @@ struct SliderResolvedState {
   out.rtl = scene.is_rtl(node_index);
   out.label.assign(r.str(NV_TABLE_SLIDER_LABEL, scene));
   out.tint = r.opt_color(NV_TABLE_SLIDER_TINT);
+  out.slider_style = r.u32(NV_TABLE_SLIDER_STYLE);
+  out.neutral_value = r.opt_f32(NV_TABLE_SLIDER_NEUTRAL_VALUE);
+  out.tick_count = static_cast<uint16_t>(r.u32(NV_TABLE_SLIDER_TICK_COUNT));
+  out.snap_to_ticks = r.boolean(NV_TABLE_SLIDER_SNAP_TO_TICKS);
   out.has_visual_children = host::has_visual_children(scene, node_index);
   out.core_disabled = host::is_subtree_disabled(scene, tables.interaction, node_index);
   host::read_control_style_overrides(scene, tables, node_index, out.style);

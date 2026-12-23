@@ -11,6 +11,10 @@ public struct NvSliderModel: Hashable, Sendable {
     public let vertical: Bool
     public let label: String
     public let tint: Rgba?
+    public let style: NvSliderTables.Values.SliderStyle
+    public let neutralValue: Float?
+    public let tickCount: UInt16
+    public let snapToTicks: Bool
 
     public init(
         value: Float = 0,
@@ -20,7 +24,11 @@ public struct NvSliderModel: Hashable, Sendable {
         disabled: Bool = false,
         vertical: Bool = false,
         label: String = "",
-        tint: Rgba? = nil
+        tint: Rgba? = nil,
+        style: NvSliderTables.Values.SliderStyle = .default_,
+        neutralValue: Float? = nil,
+        tickCount: UInt16 = 0,
+        snapToTicks: Bool = false
     ) {
         self.value = value
         self.min = min
@@ -30,7 +38,13 @@ public struct NvSliderModel: Hashable, Sendable {
         self.vertical = vertical
         self.label = label
         self.tint = tint
+        self.style = style
+        self.neutralValue = neutralValue
+        self.tickCount = tickCount
+        self.snapToTicks = snapToTicks
     }
+
+    public var isFluid: Bool { style == .fluid }
 
     /// Ordered finite `(lo, hi)` bounds matching Rust `normalize_slider_bounds`.
     public var normalizedBounds: (lo: Float, hi: Float) {
@@ -42,14 +56,45 @@ public struct NvSliderModel: Hashable, Sendable {
         Self.fraction(value: value, min: min, max: max)
     }
 
-    /// Quantized value within `normalizedBounds` snapped to `step`.
+    /// Quantized value within `normalizedBounds` snapped to ticks or `step`.
     public var quantizedValue: Float {
-        Self.quantize(value: value, min: min, max: max, step: step)
+        Self.quantizeTicks(
+            value: value,
+            min: min,
+            max: max,
+            step: step,
+            tickCount: tickCount,
+            snapToTicks: snapToTicks
+        )
     }
 
-    /// Quantizes `raw` against this slider's `(min, max, step)` bounds.
+    /// Quantizes `raw` against this slider's `(min, max, step, tickCount, snapToTicks)` bounds.
     public func quantize(_ raw: Float) -> Float {
-        Self.quantize(value: raw, min: min, max: max, step: step)
+        Self.quantizeTicks(
+            value: raw,
+            min: min,
+            max: max,
+            step: step,
+            tickCount: tickCount,
+            snapToTicks: snapToTicks
+        )
+    }
+
+    /// Normalized `[0.0, 1.0]` neutral anchor fraction if `neutralValue` is set and finite.
+    public var neutralFraction: Float? {
+        guard let nv = neutralValue, nv.isFinite else { return nil }
+        let (lo, hi) = normalizedBounds
+        guard hi > lo else { return nil }
+        return Self.fraction(value: nv, min: lo, max: hi)
+    }
+
+    /// Normalized `(start, end)` active fill span in `[0.0, 1.0]`.
+    public var fillSpan: (start: Float, end: Float) {
+        let v = fraction
+        if let n = neutralFraction {
+            return n <= v ? (n, v) : (v, n)
+        }
+        return (0, v)
     }
 
     public static func normalizeBounds(min: Float, max: Float) -> (lo: Float, hi: Float) {
@@ -88,11 +133,52 @@ public struct NvSliderModel: Hashable, Sendable {
         return clamped == 0 ? 0 : clamped
     }
 
+    public static func quantizeTicks(
+        value: Float,
+        min: Float,
+        max: Float,
+        step: Float,
+        tickCount: UInt16,
+        snapToTicks: Bool
+    ) -> Float {
+        if snapToTicks && tickCount >= 2 {
+            let (lo, hi) = normalizeBounds(min: min, max: max)
+            guard value.isFinite, hi > lo else { return lo }
+            let clamped = Swift.min(Swift.max(value, lo), hi)
+            let intervals = Double(tickCount - 1)
+            let lo64 = Double(lo)
+            let hi64 = Double(hi)
+            let frac = Swift.min(Swift.max((Double(clamped) - lo64) / (hi64 - lo64), 0), 1)
+            let idx = Swift.min(Swift.max((frac * intervals).rounded(), 0), intervals)
+            let snapped: Float = idx >= intervals ? hi : (idx <= 0 ? lo : Float(lo64 + (hi64 - lo64) * (idx / intervals)))
+            return snapped == 0 ? 0 : snapped
+        }
+        return quantize(value: value, min: min, max: max, step: step)
+    }
+
+    public static func rubberBandStretch(
+        overscrollPx: Float,
+        limitPx: Float = Float(NvSliderPolicy.sliderFluidStretchLimitPx)
+    ) -> Float {
+        guard overscrollPx.isFinite, limitPx.isFinite, limitPx > 0, overscrollPx != 0 else { return 0 }
+        let c = Double(NvSliderPolicy.sliderFluidRubberBandCoeffMille) / 1000.0
+        let absX = abs(Double(overscrollPx))
+        let d = Double(limitPx)
+        let mag = (absX * d * c) / (d + c * absX)
+        let signed = Float(overscrollPx < 0 ? -mag : mag)
+        return signed == 0 ? 0 : signed
+    }
+
     /// Single-sourced `SLIDER_POLICY` geometry and colors.
     public static var defaultLengthPx: Double { Double(NvSliderPolicy.sliderDefaultLengthPx) }
     public static var thicknessPx: Double { Double(NvSliderPolicy.sliderThicknessPx) }
     public static var railThicknessPx: Double { Double(NvSliderPolicy.sliderRailThicknessPx) }
     public static var thumbDiameterPx: Double { Double(NvSliderPolicy.sliderThumbDiameterPx) }
+    public static var fluidRestThicknessPx: Double { Double(NvSliderPolicy.sliderFluidRestThicknessPx) }
+    public static var fluidExpandedThicknessPx: Double { Double(NvSliderPolicy.sliderFluidExpandedThicknessPx) }
+    public static var fluidStretchLimitPx: Double { Double(NvSliderPolicy.sliderFluidStretchLimitPx) }
+    public static var fluidIconNudgePx: Double { Double(NvSliderPolicy.sliderFluidIconNudgePx) }
+    public static var tickDiameterPx: Double { Double(NvSliderPolicy.sliderTickDiameterPx) }
     public static var defaultFillColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSliderPolicy.sliderFillRgba)) }
     public static var defaultTrackColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSliderPolicy.sliderTrackRgba)) }
     public static var defaultThumbColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSliderPolicy.sliderThumbRgba)) }
@@ -149,6 +235,11 @@ public struct NvSliderModel: Hashable, Sendable {
         else { return nil }
         let label = table.str(row, NvSliderTables.Slider.label).flatMap(resolveText) ?? ""
         let tint = table.color(row, NvSliderTables.Slider.tint)
+        let rawStyle = table.u32(row, NvSliderTables.Slider.style) ?? 0
+        let style = NvSliderTables.Values.SliderStyle(rawValue: rawStyle) ?? .default_
+        let neutralValue = table.optF32(row, NvSliderTables.Slider.neutralValue)
+        let tickCount = UInt16(truncatingIfNeeded: table.u32(row, NvSliderTables.Slider.tickCount) ?? 0)
+        let snapToTicks = table.bool(row, NvSliderTables.Slider.snapToTicks) ?? false
         return NvSliderModel(
             value: value,
             min: minV,
@@ -157,7 +248,11 @@ public struct NvSliderModel: Hashable, Sendable {
             disabled: disabled,
             vertical: vertical,
             label: label,
-            tint: tint
+            tint: tint,
+            style: style,
+            neutralValue: neutralValue,
+            tickCount: tickCount,
+            snapToTicks: snapToTicks
         )
     }
 }

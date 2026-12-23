@@ -63,6 +63,7 @@ fn main() {
         vertical: false,
         label: "Volume".to_owned(),
         tint: Some(Rgba::rgb(37, 99, 235)),
+        ..Default::default()
     }
     .write(&mut tx, node);
     tx.edit::<Slider>(node)

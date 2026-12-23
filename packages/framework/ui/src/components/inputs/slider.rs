@@ -7,7 +7,7 @@
 use std::borrow::Cow;
 
 use nativeview_abi::InteractionEvent;
-use nativeview_reactive::{untrack, Callback, CopyProp};
+use nativeview_reactive::{untrack, Callback, CopyProp, LocalSignal};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaOrientation, AriaRole};
 use nativeview_tables::LayoutDirection;
@@ -18,6 +18,11 @@ use nativeview_view::{
 
 #[cfg(feature = "slider")]
 use crate::components::native_slider::NativeSlider;
+#[cfg(feature = "slider")]
+use nativeview_slider::{quantize_slider_ticks, slider_fill_span, slider_neutral_fraction};
+use crate::components::inputs::slider_fluid::{
+    apply_fluid_rail_style, fluid_stretch_for_norm, wrap_flanking_slots, SliderStyle,
+};
 use crate::presentation::PresentationPolicy;
 
 use crate::components::control_chrome::{
@@ -54,6 +59,13 @@ pub fn Slider(
     #[prop(default = 10)] page_steps: Prop<i32>,
     #[prop(optional, strip_option, into)] on_change: Option<Callback<f64>>,
     #[prop(optional, strip_option, into)] on_commit: Option<Callback<f64>>,
+    #[prop(optional, strip_option, into)] on_stretch: Option<Callback<f64>>,
+    #[prop(default)] style: Prop<SliderStyle>,
+    #[prop(default)] neutral_value: OptProp<f64>,
+    #[prop(default = 0u16)] tick_count: Prop<u16>,
+    #[prop(default = false)] snap_to_ticks: Prop<bool>,
+    #[prop(optional, strip_option)] leading: Option<AnyView>,
+    #[prop(optional, strip_option)] trailing: Option<AnyView>,
     #[prop(default)] label: OptTextProp,
     #[prop(default)] value_text: OptTextProp,
     #[prop(default = false)] show_value: Prop<bool>,
@@ -93,6 +105,15 @@ pub fn Slider(
     let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
     let presentation = presentation.into_copy();
+    let style_copy = style.into_copy();
+    let neutral_copy = neutral_value.into_copy();
+    let tick_count_copy = tick_count.into_copy();
+    let snap_to_ticks_copy = snap_to_ticks.into_copy();
+    let stretch_sig = LocalSignal::new(0.0f32);
+    let dragging_sig = LocalSignal::new(false);
+    let has_flanking = leading.is_some() || trailing.is_some();
+    let leading_cell = std::rc::Rc::new(std::cell::RefCell::new(leading));
+    let trailing_cell = std::rc::Rc::new(std::cell::RefCell::new(trailing));
 
     let recipe_theme = try_use_recipe_theme();
     let resolve_slider = move || {
@@ -108,7 +129,38 @@ pub fn Slider(
     let range = CopyProp::from_derived(move || {
         SliderRange::new(min_copy.get(), max_copy.get(), step_copy.get())
     });
-    let current = CopyProp::from_derived(move || range.get().quantize(value_copy.get()));
+    let current = CopyProp::from_derived(move || {
+        let r = range.get();
+        #[cfg(feature = "slider")]
+        if snap_to_ticks_copy.get() && tick_count_copy.get() >= 2 {
+            return f64::from(quantize_slider_ticks(
+                value_copy.get() as f32,
+                r.min() as f32,
+                r.max() as f32,
+                r.step().unwrap_or(0.0) as f32,
+                tick_count_copy.get(),
+                true,
+            ));
+        }
+        r.quantize(value_copy.get())
+    });
+    let wrap_flanking = {
+        let leading_cell = std::rc::Rc::clone(&leading_cell);
+        let trailing_cell = std::rc::Rc::clone(&trailing_cell);
+        move |control: AnyView| -> AnyView {
+            if !has_flanking {
+                return control;
+            }
+            wrap_flanking_slots(
+                control,
+                &leading_cell,
+                &trailing_cell,
+                stretch_sig,
+                orientation_copy,
+                direction_copy,
+            )
+        }
+    };
     let field_text = move || {
         FieldText::new(&field_base_id("nv-slider", id_copy, tid_copy), label_copy, a11y_copy)
             .with_messages(helper_copy, error_copy)
@@ -148,6 +200,7 @@ pub fn Slider(
         let name = name.clone();
         let with = with.clone();
         let chrome = chrome.clone();
+        let wrap_flanking = wrap_flanking.clone();
         move || {
             let field = field_text();
             let mut mods = with.call();
@@ -163,6 +216,10 @@ pub fn Slider(
                 .disabled(disabled_copy)
                 .label(label_copy)
                 .value_text(value_text_copy)
+                .style(style_copy)
+                .neutral_value(neutral_copy)
+                .tick_count(tick_count_copy)
+                .snap_to_ticks(snap_to_ticks_copy)
                 .id(id_copy)
                 .aria_describedby(field.described_by(Some(aria_desc_copy), None))
                 .accessibility_label(a11y_copy)
@@ -182,7 +239,15 @@ pub fn Slider(
             if let Some(cb) = on_commit {
                 native = native.on_commit(cb);
             }
-            chrome(&field, AnyView::new(native.build()), ModifierList::new(), false)
+            if has_flanking || on_stretch.is_some() {
+                native = native.on_stretch(Callback::new(move |s: f64| {
+                    stretch_sig.set(s as f32);
+                    if let Some(cb) = on_stretch {
+                        let _ = cb.try_call(s);
+                    }
+                }));
+            }
+            chrome(&field, wrap_flanking(AnyView::new(native.build())), ModifierList::new(), false)
         }
     };
 
@@ -234,8 +299,36 @@ pub fn Slider(
             let invert_axis = is_vertical || is_rtl;
             let norm = if is_vertical { norm_y } else { norm_x };
             if let Some(n) = norm {
-                let next = untrack(|| range.get().value_from_norm(n, invert_axis));
+                let raw = untrack(|| range.get().value_from_norm(n, invert_axis));
+                #[cfg(feature = "slider")]
+                let next = {
+                    let tc = untrack(|| tick_count_copy.get());
+                    if untrack(|| snap_to_ticks_copy.get()) && tc >= 2 {
+                        let r = untrack(|| range.get());
+                        f64::from(quantize_slider_ticks(
+                            raw as f32,
+                            r.min() as f32,
+                            r.max() as f32,
+                            r.step().unwrap_or(0.0) as f32,
+                            tc,
+                            true,
+                        ))
+                    } else {
+                        raw
+                    }
+                };
+                #[cfg(not(feature = "slider"))]
+                let next = raw;
                 emit(next);
+                if untrack(|| style_copy.get()) == SliderStyle::Fluid {
+                    let st = fluid_stretch_for_norm(n, invert_axis);
+                    if (st - untrack(|| stretch_sig.get())).abs() > 1e-4 {
+                        stretch_sig.set(st);
+                        if let Some(cb) = on_stretch {
+                            let _ = cb.try_call(f64::from(st));
+                        }
+                    }
+                }
             }
         };
 
@@ -308,8 +401,21 @@ pub fn Slider(
                             return;
                         }
                         match pan.phase {
-                            PanPhase::Start | PanPhase::Move => apply_norm(pan.norm_x, pan.norm_y),
-                            PanPhase::End | PanPhase::Cancel => commit(untrack(|| current.get())),
+                            PanPhase::Start => {
+                                dragging_sig.set(true);
+                                apply_norm(pan.norm_x, pan.norm_y);
+                            }
+                            PanPhase::Move => apply_norm(pan.norm_x, pan.norm_y),
+                            PanPhase::End | PanPhase::Cancel => {
+                                dragging_sig.set(false);
+                                if untrack(|| stretch_sig.get()).abs() > 1e-4 {
+                                    stretch_sig.set(0.0);
+                                    if let Some(cb) = on_stretch {
+                                        let _ = cb.try_call(0.0);
+                                    }
+                                }
+                                commit(untrack(|| current.get()));
+                            }
                         }
                     })
                     .on_custom("setnumericvalue", move |cx| {
@@ -357,7 +463,17 @@ pub fn Slider(
                                 let theme = use_theme();
                                 let m = SliderMetrics::new(&theme);
                                 let is_vertical = orientation_copy.get() == Orientation::Vertical;
-                                slider_rail_style(&theme, m, is_vertical)
+                                let mut s = slider_rail_style(&theme, m, is_vertical);
+                                if style_copy.get() == SliderStyle::Fluid {
+                                    s = apply_fluid_rail_style(
+                                        s,
+                                        is_vertical,
+                                        use_is_rtl(direction_copy.get()),
+                                        dragging_sig.get(),
+                                        stretch_sig.get(),
+                                    );
+                                }
+                                s
                             })
                             .child(
                                 Node::new()
@@ -368,34 +484,52 @@ pub fn Slider(
                                         let is_vertical =
                                             orientation_copy.get() == Orientation::Vertical;
                                         let is_rtl = use_is_rtl(direction_copy.get());
-                                        let pct = range.get().percent(current.get());
-                                        slider_fill_style(&theme, 0.0, pct, is_vertical, is_rtl)
+                                        let r = range.get();
+                                        let pct = r.percent(current.get());
+                                        #[cfg(feature = "slider")]
+                                        let (start_pct, len_pct) = {
+                                            let nf = slider_neutral_fraction(
+                                                neutral_copy.get().map(|v| v as f32),
+                                                r.min() as f32,
+                                                r.max() as f32,
+                                            );
+                                            let (s0, s1) = slider_fill_span(pct / 100.0, nf);
+                                            (s0 * 100.0, (s1 - s0) * 100.0)
+                                        };
+                                        #[cfg(not(feature = "slider"))]
+                                        let (start_pct, len_pct) = (0.0, pct);
+                                        slider_fill_style(&theme, start_pct, len_pct, is_vertical, is_rtl)
                                     }),
                             ),
                     )
-                    .child(
-                        Node::new()
-                            .test_id(thumb_tid)
-                            .data_slot("slider-thumb")
-                            .class(move || resolve_slider().thumb.merge(slot_thumb.clone()))
-                            .style(move || {
-                                let theme = use_theme();
-                                let m = SliderMetrics::new(&theme);
-                                let is_vertical = orientation_copy.get() == Orientation::Vertical;
-                                let is_rtl = use_is_rtl(direction_copy.get());
-                                let pct = range.get().percent(current.get());
-                                slider_thumb_style(
-                                    &theme,
-                                    m,
-                                    pct,
-                                    is_vertical,
-                                    is_rtl,
-                                    disabled_copy.get(),
-                                    tip_ctx,
-                                )
-                            }),
-                    );
-        AnyView::new(chrome(&field, AnyView::new((track, hidden_field)), with, true))
+                    .child(Show::new(
+                        CopyProp::from_derived(move || style_copy.get() != SliderStyle::Fluid),
+                        move || {
+                            let thumb_tid = thumb_tid.clone();
+                            let slot_thumb = slot_thumb.clone();
+                            Node::new()
+                                .test_id(thumb_tid)
+                                .data_slot("slider-thumb")
+                                .class(move || resolve_slider().thumb.merge(slot_thumb.clone()))
+                                .style(move || {
+                                    let theme = use_theme();
+                                    let m = SliderMetrics::new(&theme);
+                                    let is_vertical = orientation_copy.get() == Orientation::Vertical;
+                                    let is_rtl = use_is_rtl(direction_copy.get());
+                                    let pct = range.get().percent(current.get());
+                                    slider_thumb_style(
+                                        &theme,
+                                        m,
+                                        pct,
+                                        is_vertical,
+                                        is_rtl,
+                                        disabled_copy.get(),
+                                        tip_ctx,
+                                    )
+                                })
+                        },
+                    ));
+        AnyView::new(chrome(&field, wrap_flanking(AnyView::new((track, hidden_field))), with, true))
     };
 
     #[cfg(feature = "slider")]

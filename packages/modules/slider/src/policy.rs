@@ -35,6 +35,18 @@ nativeview_abi::nv_policy! {
     pub const SLIDER_RAIL_THICKNESS_PX: u16 = 4;
     /// Default circular thumb diameter in logical px.
     pub const SLIDER_THUMB_DIAMETER_PX: u16 = 20;
+    /// Default resting fluid capsule track thickness in logical px (`SliderStyle::Fluid`).
+    pub const SLIDER_FLUID_REST_THICKNESS_PX: u16 = 7;
+    /// Default expanded fluid capsule track thickness while pressed/dragging (`expansionFactor = 2`).
+    pub const SLIDER_FLUID_EXPANDED_THICKNESS_PX: u16 = 14;
+    /// Default maximum edge rubber-band stretch in logical px (`stretchLimit = 17`).
+    pub const SLIDER_FLUID_STRETCH_LIMIT_PX: u16 = 17;
+    /// Classic Apple rubber-band resistance coefficient in thousandths (`0.55`).
+    pub const SLIDER_FLUID_RUBBER_BAND_COEFF_MILLE: u16 = 550;
+    /// Default maximum nudge displacement in logical px for flanking icons at full edge stretch.
+    pub const SLIDER_FLUID_ICON_NUDGE_PX: u16 = 8;
+    /// Default circular tick mark diameter in logical px when `tick_count >= 2`.
+    pub const SLIDER_TICK_DIAMETER_PX: u16 = 4;
     /// Default active fill RGBA word (`#2563EB`).
     pub const SLIDER_FILL_RGBA: u64 = 0xFFEB_6325;
     /// Default inactive track rail RGBA word (`#E2E8F0`).
@@ -77,6 +89,36 @@ pub const fn slider_rail_thickness() -> f32 {
 #[inline]
 pub const fn slider_thumb_diameter() -> f32 {
     SLIDER_THUMB_DIAMETER_PX as f32
+}
+
+/// Default resting fluid capsule track thickness in logical px (`7px`).
+#[inline]
+pub const fn slider_fluid_rest_thickness() -> f32 {
+    SLIDER_FLUID_REST_THICKNESS_PX as f32
+}
+
+/// Default expanded fluid capsule track thickness while pressed/dragging (`14px`).
+#[inline]
+pub const fn slider_fluid_expanded_thickness() -> f32 {
+    SLIDER_FLUID_EXPANDED_THICKNESS_PX as f32
+}
+
+/// Default maximum fluid edge rubber-band stretch in logical px (`17px`).
+#[inline]
+pub const fn slider_fluid_stretch_limit() -> f32 {
+    SLIDER_FLUID_STRETCH_LIMIT_PX as f32
+}
+
+/// Default maximum flanking icon nudge displacement in logical px (`8px`).
+#[inline]
+pub const fn slider_fluid_icon_nudge() -> f32 {
+    SLIDER_FLUID_ICON_NUDGE_PX as f32
+}
+
+/// Default circular tick mark diameter in logical px (`4px`).
+#[inline]
+pub const fn slider_tick_diameter() -> f32 {
+    SLIDER_TICK_DIAMETER_PX as f32
 }
 
 /// Default active fill color.

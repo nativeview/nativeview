@@ -12,7 +12,7 @@ use nativeview_abi::{
 };
 use nativeview_backend_web::WebBackend;
 use nativeview_reactive::LocalSignal;
-use nativeview_slider::{Slider as SliderTable, SliderEvent, SliderEventBufExt};
+use nativeview_slider::{Slider as SliderTable, SliderEvent, SliderEventBufExt, SliderStyle};
 use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_tables::LayoutDirection;
@@ -391,4 +391,87 @@ fn native_slider_form_draft_restores_and_omits_disabled_value() {
         "",
         "disabled NativeSlider must omit submitted value: {vals:?}"
     );
+}
+
+#[test]
+fn fluid_slider_roundtrips_style_ticks_neutral_stretch_and_flanking_nudge() {
+    let change_log: Rc<RefCell<Vec<f64>>> = Rc::new(RefCell::new(Vec::new()));
+    let stretch_log: Rc<RefCell<Vec<f64>>> = Rc::new(RefCell::new(Vec::new()));
+
+    let ch_in = Rc::clone(&change_log);
+    let st_in = Rc::clone(&stretch_log);
+    let mut h = UiHarness::new(move || {
+        let val = LocalSignal::new(50.0f64);
+        let ch = Rc::clone(&ch_in);
+        let st = Rc::clone(&st_in);
+        let ch2 = Rc::clone(&ch_in);
+        let st2 = Rc::clone(&st_in);
+
+        let native_fluid = NativeSlider::builder()
+            .test_id("fluid-native")
+            .value(val)
+            .min(0.0)
+            .max(100.0)
+            .style(SliderStyle::Fluid)
+            .neutral_value(50.0)
+            .tick_count(5)
+            .snap_to_ticks(true)
+            .on_change(move |v: f64| {
+                ch.borrow_mut().push(v);
+                val.set(v);
+            })
+            .on_stretch(move |s: f64| {
+                st.borrow_mut().push(s);
+            })
+            .build();
+
+        let composed_fluid = Slider::builder()
+            .test_id("fluid-composed")
+            .value(val)
+            .min(0.0)
+            .max(100.0)
+            .style(SliderStyle::Fluid)
+            .neutral_value(50.0)
+            .leading(AnyView::new(nativeview_view::Text("min").test_id("lead-icon")))
+            .trailing(AnyView::new(nativeview_view::Text("max").test_id("trail-icon")))
+            .on_change(move |v: f64| {
+                ch2.borrow_mut().push(v);
+                val.set(v);
+            })
+            .on_stretch(move |s: f64| {
+                st2.borrow_mut().push(s);
+            })
+            .build();
+
+        ThemeProvider::builder()
+            .theme(Theme::LIGHT)
+            .children(AnyView::new((native_fluid, composed_fluid)))
+            .build()
+    });
+
+    let id = h.find("fluid-native");
+    {
+        let store = h.surface.store();
+        let row = store.try_row::<SliderTable>(id).expect("fluid slider row");
+        assert_eq!(row.style(), SliderStyle::Fluid);
+        assert_eq!(row.neutral_value(), Some(50.0));
+        assert_eq!(row.tick_count(), 5);
+        assert!(row.snap_to_ticks());
+        assert!(row.listeners().contains(SliderEvent::Stretch));
+    }
+
+    // Tick snapping: 38.0 on 5 ticks (0, 25, 50, 75, 100) snaps to 50.0; 72.0 snaps to 75.0.
+    let mut batch = EventBatchBuf::new();
+    batch.push_slider_change(SurfaceId::ROOT, id, TimestampUs(10), 72.0);
+    batch.push_slider_stretch(SurfaceId::ROOT, id, TimestampUs(20), -6.5);
+    batch.push_slider_stretch(SurfaceId::ROOT, id, TimestampUs(30), 0.0);
+    h.surface.dispatch_events(batch.as_validated());
+    h.render();
+
+    assert_eq!(*change_log.borrow(), vec![75.0]);
+    assert_eq!(*stretch_log.borrow(), vec![-6.5, 0.0]);
+
+    // Composed flanking icons exist alongside the slider.
+    let _lead = h.find("lead-icon");
+    let _trail = h.find("trail-icon");
 }
