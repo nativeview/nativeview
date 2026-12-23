@@ -29,6 +29,23 @@ public struct NvGaugeModel: Hashable, Sendable {
         self.tint = tint
     }
 
+    /// Creates a model from a generated `NvGaugeTables.Gauge.Row` and resolved label/value strings.
+    public init(
+        row: NvGaugeTables.Gauge.Row,
+        label: String = "",
+        valueText: String = ""
+    ) {
+        self.init(
+            value: row.value,
+            min: row.min,
+            max: row.max,
+            style: NvGaugeTables.Values.GaugeStyle(rawValue: row.style) ?? .circular,
+            label: label,
+            valueText: valueText,
+            tint: row.tint
+        )
+    }
+
     /// Normalizes `value` within `[min, max]` into `[0.0, 1.0]`, returning `+0.0` on non-finite
     /// inputs, `max <= min`, or `-0.0` (exact parity with `nativeview_gauge::Gauge::normalize`).
     public static func normalize(value: Float, min: Float, max: Float) -> Double {
@@ -67,7 +84,7 @@ public struct NvGaugeModel: Hashable, Sendable {
         return decode(table: table, row: row) { reader.text($0) }
     }
 
-    /// Decodes row `row` from a validated `nv.gauge` `TableReader`.
+    /// Decodes row `row` from a validated `nv.gauge` `TableReader` via generated `NvGaugeTables.Gauge.Row.decode`.
     public static func decode(
         table: TableReader,
         row: Int,
@@ -75,23 +92,11 @@ public struct NvGaugeModel: Hashable, Sendable {
     ) -> NvGaugeModel? {
         guard table.key == NvGaugeTables.Gauge.key,
               table.words >= NvGaugeTables.Gauge.words,
-              let value = table.f32(row, NvGaugeTables.Gauge.value),
-              let min = table.f32(row, NvGaugeTables.Gauge.min),
-              let max = table.f32(row, NvGaugeTables.Gauge.max),
-              let rawStyle = table.enumValue(row, NvGaugeTables.Gauge.style)
+              row >= 0, row < table.rowCount
         else { return nil }
-        let style = NvGaugeTables.Values.GaugeStyle(rawValue: rawStyle) ?? .circular
-        let label = table.str(row, NvGaugeTables.Gauge.label).flatMap(resolveText) ?? ""
-        let valueText = table.str(row, NvGaugeTables.Gauge.valueText).flatMap(resolveText) ?? ""
-        let tint = table.color(row, NvGaugeTables.Gauge.tint)
-        return NvGaugeModel(
-            value: value,
-            min: min,
-            max: max,
-            style: style,
-            label: label,
-            valueText: valueText,
-            tint: tint
-        )
+        let decoded = NvGaugeTables.Gauge.Row.decode(table: table, row: row)
+        let label = resolveText(decoded.label) ?? ""
+        let valueText = resolveText(decoded.valueText) ?? ""
+        return NvGaugeModel(row: decoded, label: label, valueText: valueText)
     }
 }

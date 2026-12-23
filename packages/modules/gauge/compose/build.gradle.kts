@@ -52,6 +52,7 @@ dependencies {
     implementation(composeBom)
     implementation("androidx.compose.runtime:runtime")
     implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
 
     testImplementation(testFixtures("io.github.nativeview:nativeview-host-java"))
     testImplementation(testFixtures("io.github.nativeview:nativeview-backend-android"))

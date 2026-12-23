@@ -130,17 +130,21 @@ class GaugePaintState {
         drop_owner(nid);
         continue;
       }
+      const NvGaugeRow decoded = nv_decode_gauge_row(table, *row);
       GaugeEntry next{};
-      next.value = table.f32(*row, NV_TABLE_GAUGE_VALUE).value_or(0.0f);
-      next.min_value = table.f32(*row, NV_TABLE_GAUGE_MIN).value_or(0.0f);
-      next.max_value = table.f32(*row, NV_TABLE_GAUGE_MAX).value_or(1.0f);
-      const uint32_t raw_style = table.enum_value(*row, NV_TABLE_GAUGE_STYLE).value_or(0u);
-      next.style = raw_style <= NV_GAUGE_STYLE_LINEAR_CAPACITY ? static_cast<GaugeStyle>(raw_style)
-                                                                : GaugeStyle::Circular;
-      if (const auto span = table.str(*row, NV_TABLE_GAUGE_VALUE_TEXT); span && span->len > 0u) {
-        if (const auto sv = scene.text(span->offset, span->len)) next.value_text.assign(sv->begin(), sv->end());
+      next.value = decoded.value;
+      next.min_value = decoded.min;
+      next.max_value = decoded.max;
+      next.style = decoded.style <= NV_GAUGE_STYLE_LINEAR_CAPACITY ? static_cast<GaugeStyle>(decoded.style)
+                                                                   : GaugeStyle::Circular;
+      if (decoded.value_text_len > 0u) {
+        if (const auto sv = scene.text(decoded.value_text_offset, decoded.value_text_len)) {
+          next.value_text.assign(sv->begin(), sv->end());
+        }
       }
-      next.tint = table.color(*row, NV_TABLE_GAUGE_TINT);
+      if (decoded.has_tint) {
+        next.tint = host::Rgba{decoded.tint};
+      }
       next.text_color = host::Rgba{host::resolve_inherited_text_color(scene, tables.typography, idx)};
 
       auto [it, inserted] = entries_.try_emplace(nid);

@@ -8,18 +8,56 @@ public enum NvGaugeDensity: Sendable {
     case standard
 }
 
-/// Concrete SwiftUI renderer for a decoded `NvGaugeModel` (zero `AnyView`).
-public struct NvGaugeView: View {
+/// Standalone SwiftUI gauge component (zero `NvSurfaceController` or `AnyView` required).
+public struct NvGauge: View {
     public nonisolated let model: NvGaugeModel
     public nonisolated let density: NvGaugeDensity
     public nonisolated let tintOverride: Color?
 
+    /// Creates a standalone gauge directly from typed value, range, style, labels, and optional tint.
+    public nonisolated init(
+        value: Float,
+        min: Float = 0,
+        max: Float = 1,
+        style: NvGaugeTables.Values.GaugeStyle = .circular,
+        label: String = "",
+        valueText: String = "",
+        tint: Color? = nil,
+        density: NvGaugeDensity = .accessory
+    ) {
+        self.model = NvGaugeModel(
+            value: value,
+            min: min,
+            max: max,
+            style: style,
+            label: label,
+            valueText: valueText,
+            tint: nil
+        )
+        self.density = density
+        self.tintOverride = tint
+    }
+
+    /// Creates a gauge from a decoded `NvGaugeModel`.
     public nonisolated init(
         model: NvGaugeModel,
         density: NvGaugeDensity = .accessory,
         tintOverride: Color? = nil
     ) {
         self.model = model
+        self.density = density
+        self.tintOverride = tintOverride
+    }
+
+    /// Creates a gauge from a generated `NvGaugeTables.Gauge.Row`.
+    public nonisolated init(
+        row: NvGaugeTables.Gauge.Row,
+        label: String = "",
+        valueText: String = "",
+        density: NvGaugeDensity = .accessory,
+        tintOverride: Color? = nil
+    ) {
+        self.model = NvGaugeModel(row: row, label: label, valueText: valueText)
         self.density = density
         self.tintOverride = tintOverride
     }
@@ -90,4 +128,7 @@ public struct NvGaugeView: View {
     }
     #endif
 }
+
+/// Alias for `NvGauge` retained for WidgetKit / showcase call sites.
+public typealias NvGaugeView = NvGauge
 #endif
