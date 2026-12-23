@@ -2,7 +2,9 @@
 //! [`DeclarativeMotionTickHook`]: per-slot [`crate::engine::KeyframePlayer`] sync on commit,
 //! resource redefinition, and reduced-motion changes, plus frame-0 mount entry.
 
-use crate::engine::KeyframeChange;
+use nativeview_abi::NodeId;
+
+use crate::engine::{ChannelMask, KeyframeChange};
 use crate::spring::MotionPreference;
 
 use super::source::MotionSource;
@@ -44,54 +46,93 @@ impl DeclarativeMotionTickHook {
         self.report_presence_exit(idx);
     }
 
-    /// Re-reads slot `idx`'s `nv.res.animations` words (0 allocations when unchanged).
-    pub(super) fn sync_keyframes<S: MotionSource>(&mut self, src: &S, idx: usize) {
+    /// Re-reads slot `idx`'s `nv.res.animations` words (0 allocations when unchanged), returning
+    /// the channels whose visible keyframe values changed or ended.
+    pub(crate) fn sync_keyframes<S: MotionSource>(&mut self, src: &S, idx: usize) -> ChannelMask {
         let pref = self.shared.preference();
         let Some(id) = self.slots.get(idx).and_then(Option::as_ref).map(|s| s.id) else {
-            return;
+            return ChannelMask::NONE;
         };
         let mut words = core::mem::take(&mut self.animation_words);
         src.read_animations_into(id, &mut words);
-        let change = self
-            .slots
-            .get_mut(idx)
-            .and_then(Option::as_mut)
-            .map(|s| s.keyframes.set_words(&words, pref));
+        let outcome = self.slots.get_mut(idx).and_then(Option::as_mut).map(|s| {
+            let before = s.keyframes.visible();
+            let change = s.keyframes.set_words(&words, pref);
+            let after = s.keyframes.visible();
+            let dirty = if change.moved { before.union(after) } else { change.ended };
+            (change, dirty)
+        });
         self.animation_words = words;
-        if let Some(change) = change {
+        if let Some((change, dirty)) = outcome {
             self.apply_keyframe_change(idx, change);
+            dirty
+        } else {
+            ChannelMask::NONE
         }
     }
 
     /// Re-reads every tracked keyframe slot after in-place resource redefinitions.
     pub(super) fn refresh_all_keyframes<S: MotionSource>(&mut self, src: &S) {
+        self.refresh_all_keyframes_with(src, |_, _| {});
+    }
+
+    /// Re-reads every tracked keyframe slot, notifying `on_change(id, dirty_channels)` for slots
+    /// whose visible keyframe channels changed.
+    pub(crate) fn refresh_all_keyframes_with<S: MotionSource>(
+        &mut self,
+        src: &S,
+        mut on_change: impl FnMut(NodeId, ChannelMask),
+    ) {
         for i in (0..self.keyframe_slots.len()).rev() {
-            if let Some(&idx) = self.keyframe_slots.get(i) {
-                self.sync_keyframes(src, idx);
+            let Some(&idx) = self.keyframe_slots.get(i) else {
+                continue;
+            };
+            let Some(id) = self.slots.get(idx).and_then(Option::as_ref).map(|s| s.id) else {
+                continue;
+            };
+            let dirty = self.sync_keyframes(src, idx);
+            if !dirty.is_empty() {
+                on_change(id, dirty);
             }
         }
     }
 
     /// Re-resolves every keyframe slot under `pref` (`prefers-reduced-motion` toggled).
     pub(super) fn sync_keyframe_preference(&mut self, pref: MotionPreference) {
+        let _ = self.sync_keyframe_preference_with(pref, |_, _| {});
+    }
+
+    /// Re-resolves every keyframe slot under `pref`, notifying `on_change(id, dirty_channels)`.
+    pub(super) fn sync_keyframe_preference_with(
+        &mut self,
+        pref: MotionPreference,
+        mut on_change: impl FnMut(NodeId, ChannelMask),
+    ) -> bool {
+        let mut changed = false;
         for i in (0..self.keyframe_slots.len()).rev() {
             let Some(&idx) = self.keyframe_slots.get(i) else {
                 continue;
             };
-            let change = self
-                .slots
-                .get_mut(idx)
-                .and_then(Option::as_mut)
-                .map(|s| s.keyframes.set_preference(pref));
-            if let Some(change) = change {
+            let outcome = self.slots.get_mut(idx).and_then(Option::as_mut).map(|s| {
+                let before = s.keyframes.visible();
+                let change = s.keyframes.set_preference(pref);
+                let after = s.keyframes.visible();
+                (s.id, change, before.union(after))
+            });
+            if let Some((id, change, mask)) = outcome {
                 self.apply_keyframe_change(idx, change);
+                if change.moved {
+                    changed = true;
+                    on_change(id, mask);
+                }
             }
         }
+        changed
     }
 
     /// Frame-0 `@starting-style` entry: a node created with a starting pose starts its enter
     /// transition in the same commit, so its first published frame already shows the pose.
-    pub(super) fn start_mount_entry<S: MotionSource>(&mut self, src: &S, idx: usize) {
+    pub(crate) fn start_mount_entry<S: MotionSource>(&mut self, src: &S, idx: usize) {
         let Some(id) = self.slots.get(idx).and_then(Option::as_ref).map(|s| s.id) else {
             return;
         };

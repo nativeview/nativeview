@@ -1,31 +1,30 @@
-//! Compositor adapter for `nativeview-motion`: [`MotionDriver`], a zero-idle-CPU [`CompositorFrameHook`] animating
-//! declarative [`Motion`] transitions read zero-copy from `&NodeStore` through the shared
-//! `crate::engine` channel state machine (velocity-preserving spring retargeting), and
-//! FLIP layout / shared-element projection through the shared
-//! [`crate::ProjectionEngine`].
+//! Compositor adapter for `nativeview-motion`: [`MotionDriver`], a thin zero-idle-CPU
+//! [`CompositorFrameHook`] wrapping [`DeclarativeMotionTickHook`] so compositor renderers
+//! (Skia, TUI) and native hosts share ONE motion state machine (transitions, `@keyframes`,
+//! `Presence`, anchored layout-rect glides, scroll-driven animations, and FLIP / shared-element
+//! projection) with zero steady-state allocations.
 
-use nativeview_abi::hash::{HashMap, HashSet};
+use core::fmt;
+
+use nativeview_abi::hash::HashSet;
 use nativeview_abi::NvScrollContainer;
-use nativeview_compositor::{CompositorFrameHook, NodeTargets, StyleCascade, TargetsOf};
-use nativeview_engine::LayoutRect;
-use crate::engine::{filter_list_of, Channel, ChannelMask, ChannelValues, CornerValue, NodeChannels};
-use nativeview_tables::filter::FilterList;
-use nativeview_tables::shape::{BoxShapeRes, RectShape};
-use crate::{
-    read_presence_motion, resolve_transition_for, Motion, MotionPose, MotionPreference,
-    Transitions,
-};
-use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, ResourceId};
+use nativeview_compositor::{CompositorFrameHook, StyleCascade, TargetsOf};
 use nativeview_engine::snapshots::VisualSnapshot;
+use nativeview_engine::LayoutRect;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
+use nativeview_tables::filter::FilterList;
+use nativeview_tables::shape::RectShape;
 use nativeview_tables::tables::Responsive;
 use nativeview_tables::transform::Transform2D;
 
-mod cascade;
-mod keyframes;
-mod layout_rect;
-mod presence;
-mod projection;
-mod scroll_anim;
+use crate::declarative::direct::{push_channel_dirty, register_motion_table_slot};
+use crate::engine::ChannelMask;
+use crate::projection::ProjectionHandle;
+use crate::{DeclarativeMotionTickHook, Motion, MotionPreference};
+
+mod commit;
+mod rect_descendants;
+mod source;
 mod value;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod anchor_glide_tests;
@@ -38,67 +37,89 @@ mod presence_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 
-use keyframes::KeyframeStore;
-use layout_rect::RectGlideStore;
-use presence::PresenceExits;
-use projection::Projection;
-use scroll_anim::ScrollAnimStore;
+use rect_descendants::RectDescendants;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use source::{channel_values, targets_values};
+use source::CompositorLayout;
 
 pub use value::MotionValueHook;
 
-/// The animatable channels of a resolved Skia paint target.
-#[inline]
-fn channel_values(visual: &VisualSnapshot, transform: Transform2D, corners: CornerValue) -> ChannelValues {
-    ChannelValues {
-        background: visual.background,
-        border_color: visual.border_color,
-        border_radius: visual.border_radius,
-        opacity: visual.opacity,
-        text_color: visual.text_color,
-        transform,
-        corners,
-        ..ChannelValues::default()
-    }
-}
-
-/// The animatable channels of `t`, its corners read from `store` (`t.border_shape`).
-#[inline]
-fn targets_values(store: &NodeStore, t: &NodeTargets) -> ChannelValues {
-    let shape = (!t.border_shape.is_none()).then(|| store.resource::<BoxShapeRes>(t.border_shape)).flatten();
-    let corners = CornerValue::of_shaped(
-        shape,
-        t.visual.border_radius,
-        t.visual.corner_shape,
-        t.visual.corner_curve,
-    );
-    ChannelValues {
-        filter: filter_list_of(store, t.filter),
-        backdrop_filter: filter_list_of(store, t.backdrop_filter),
-        ..channel_values(&t.visual, t.transform, corners)
-    }
-}
-
-/// Per-node declarative transition driver for `nativeview_backend_skia::SkiaBackend`.
+/// Per-node declarative transition driver for compositor-backed renderers (Skia, TUI).
 ///
-/// Tracks nodes carrying a [`Motion`] row, remembers each node's last resolved target, and
-/// animates the changed channels from the currently painted value. Work per commit is
-/// proportional to the changed nodes (and tracked descendants of changed ancestors, whose
-/// inherited styles may have moved), never to every tracked node.
-#[derive(Debug, Clone, Default)]
+/// Wraps [`DeclarativeMotionTickHook`] directly so transitions, `@keyframes`, `Presence`,
+/// scroll-driven animations, anchored rect glides, and layout projection execute the exact same
+/// single state machine across all platforms.
 pub struct MotionDriver {
-    preference: MotionPreference,
-    tracked: HashSet<NodeId>,
-    last_target: HashMap<NodeId, ChannelValues>,
-    active: HashMap<NodeId, NodeChannels>,
-    rect_glides: RectGlideStore,
-    scroll_anims: ScrollAnimStore,
-    keyframes: KeyframeStore,
-    exits: PresenceExits,
-    projection: Projection,
+    inner: DeclarativeMotionTickHook,
+    projection_handle: ProjectionHandle,
+    rect_descendants: RectDescendants,
+    /// Keyframe dirty channels collected during `after_commit` (resource redefinitions), flushed
+    /// in `after_layout`.
+    pending_kf_dirty: Vec<(NodeId, ChannelMask)>,
+    /// Scroll-driven overrides cleared during `after_commit`, flushed in `after_layout`.
+    pending_scroll_comp: Vec<NodeId>,
+    pending_scroll_paint: Vec<NodeId>,
     changed: HashSet<NodeId>,
     scratch: Vec<NodeId>,
+    settled_scratch: Vec<NodeId>,
     override_epoch: u64,
     last_responsive_epoch: u64,
+    needs_full_sync: bool,
+}
+
+impl Default for MotionDriver {
+    fn default() -> Self {
+        Self {
+            inner: DeclarativeMotionTickHook::new_direct(),
+            projection_handle: ProjectionHandle::default(),
+            rect_descendants: RectDescendants::default(),
+            pending_kf_dirty: Vec::new(),
+            pending_scroll_comp: Vec::new(),
+            pending_scroll_paint: Vec::new(),
+            changed: HashSet::default(),
+            scratch: Vec::new(),
+            settled_scratch: Vec::new(),
+            override_epoch: 0,
+            last_responsive_epoch: 0,
+            needs_full_sync: false,
+        }
+    }
+}
+
+impl Clone for MotionDriver {
+    fn clone(&self) -> Self {
+        Self {
+            inner: self.inner.clone_direct(),
+            projection_handle: self.projection_handle.clone(),
+            rect_descendants: self.rect_descendants.clone(),
+            pending_kf_dirty: self.pending_kf_dirty.clone(),
+            pending_scroll_comp: self.pending_scroll_comp.clone(),
+            pending_scroll_paint: self.pending_scroll_paint.clone(),
+            changed: self.changed.clone(),
+            scratch: self.scratch.clone(),
+            settled_scratch: self.settled_scratch.clone(),
+            override_epoch: self.override_epoch,
+            last_responsive_epoch: self.last_responsive_epoch,
+            needs_full_sync: self.needs_full_sync,
+        }
+    }
+}
+
+impl fmt::Debug for MotionDriver {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MotionDriver")
+            .field("override_epoch", &self.override_epoch)
+            .field("needs_full_sync", &self.needs_full_sync)
+            .field("inner", &DebugInner(&self.inner))
+            .finish()
+    }
+}
+
+struct DebugInner<'a>(&'a DeclarativeMotionTickHook);
+impl fmt::Debug for DebugInner<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt_direct(f)
+    }
 }
 
 impl MotionDriver {
@@ -111,161 +132,30 @@ impl MotionDriver {
     /// Returns the active [`MotionPreference`] (`Full` or `Reduce`).
     #[inline]
     pub fn preference(&self) -> MotionPreference {
-        self.preference
+        self.inner.preference()
     }
 
     /// Queue for scrubbing / releasing shared-element flights from gesture code; commands apply
     /// on the next frame.
     #[inline]
-    pub fn projection_handle(&self) -> crate::projection::ProjectionHandle {
-        self.projection.handle()
-    }
-
-    fn untrack(&mut self, id: NodeId) {
-        self.tracked.remove(&id);
-        self.last_target.remove(&id);
-        self.active.remove(&id);
-        self.rect_glides.untrack(id);
-        self.scroll_anims.untrack(id);
-        self.keyframes.untrack(id);
-        self.exits.untrack(id);
+    pub fn projection_handle(&self) -> ProjectionHandle {
+        self.projection_handle.clone()
     }
 
     #[inline]
-    fn bump_override_epoch(&mut self) {
+    pub(super) fn bump_override_epoch(&mut self) {
         self.override_epoch = self.override_epoch.wrapping_add(1);
     }
 
     #[inline]
-    fn has_any_overrides(&self) -> bool {
-        !self.active.is_empty()
-            || !self.keyframes.is_empty()
-            || !self.scroll_anims.is_empty()
-            || !self.exits.is_empty()
-            || self.projection.has_promotions()
-            || self.projection.has_active_poses()
-    }
-
-    fn retain_live(&mut self, store: &NodeStore) {
-        self.tracked.retain(|&id| store.is_live(id));
-        self.last_target.retain(|&id, _| store.is_live(id));
-        self.active.retain(|&id, _| store.is_live(id));
-        self.rect_glides.retain_live(store);
-        self.scroll_anims.retain_live(store);
-        self.keyframes.retain_live(store);
-        self.exits.retain_live(store);
-    }
-
-    /// `id` or one of its ancestors changed this frame.
-    fn affected(&self, store: &NodeStore, id: NodeId) -> bool {
-        let mut cur = Some(id);
-        while let Some(n) = cur {
-            if self.changed.contains(&n) {
-                return true;
-            }
-            cur = store.parent(n);
-        }
-        false
-    }
-
-    /// `id` references a changed `Transitions` resource, or `id` / an ancestor references a
-    /// changed `StateRules` resource (whose in-place `Op::DefineResources` update can alter
-    /// active `:hover`/`:focus`/`:active`/`:disabled` targets or inherited text color).
-    fn affected_by_resource(
-        store: &NodeStore,
-        id: NodeId,
-        res_changed: &impl Fn(ResourceId) -> bool,
-    ) -> bool {
-        if store
-            .try_row::<Motion>(id)
-            .is_some_and(|m| {
-                res_changed(m.transitions())
-                    || res_changed(m.scroll_animations())
-                    || res_changed(m.animations())
-            })
-        {
-            return true;
-        }
-        let mut cur = Some(id);
-        while let Some(n) = cur {
-            if store
-                .try_row::<Responsive>(n)
-                .is_some_and(|r| res_changed(r.style_rules()))
-            {
-                return true;
-            }
-            cur = store.parent(n);
-        }
-        false
-    }
-
-    /// Retargets every channel whose resolved target changed, starting from the painted value.
-    /// In-flight springs keep their velocity (shared `crate::engine` state machine).
-    fn sync(
-        &mut self,
-        store: &NodeStore,
-        id: NodeId,
-        targets: TargetsOf<'_>,
-        transitions_res: ResourceId,
-    ) {
-        let next = self.exits.apply(id, targets_values(store, &targets(id)));
-        let Some(prev) = self.last_target.insert(id, next) else {
-            return;
-        };
-        let mask = ChannelMask::differing(&prev, &next);
-        if mask.is_empty() {
-            return;
-        }
-        let channels = self.active.entry(id).or_default();
-        let current = channels.overlay(prev);
-        let specs = (!transitions_res.is_none())
-            .then(|| store.resource::<Transitions>(transitions_res))
-            .flatten();
-        channels.retarget(
-            mask,
-            true,
-            &current,
-            &next,
-            |p| specs.and_then(|s| resolve_transition_for(s.iter(), p)),
-            self.preference,
-        );
-        channels.clear_just_started();
-        if !channels.has_active() {
-            self.active.remove(&id);
-        }
-    }
-}
-
-impl MotionDriver {
-    /// Frame-0 `@starting-style` entry for a node created with a starting pose: its first painted
-    /// frame shows the pose and every set channel transitions to the authored target.
-    fn start_mount_entry(&mut self, store: &NodeStore, id: NodeId, pose: MotionPose, targets: TargetsOf<'_>) {
-        let target = targets_values(store, &targets(id));
-        self.last_target.insert(id, target);
-        let specs = store
-            .try_row::<Motion>(id)
-            .and_then(|m| store.resource::<Transitions>(m.transitions()));
-        let enter = read_presence_motion(store, id).and_then(|p| p.enter);
-        let (mask, start) = pose.split(target);
-        let channels = self.active.entry(id).or_default();
-        channels.retarget(
-            mask,
-            false,
-            &start,
-            &target,
-            |p| enter.or_else(|| specs.and_then(|s| resolve_transition_for(s.iter(), p))),
-            self.preference,
-        );
-        channels.clear_just_started();
-        if !channels.has_active() {
-            self.active.remove(&id);
-        }
+    pub(super) fn has_any_overrides(&self) -> bool {
+        self.inner.has_any_direct_overrides()
     }
 }
 
 impl CompositorFrameHook for MotionDriver {
     fn register_tables(&self) {
-        let _ = Motion::slot();
+        register_motion_table_slot();
     }
 
     fn after_commit(&mut self, store: &NodeStore, changes: &ChangeSet, targets: TargetsOf<'_>) {
@@ -324,115 +214,47 @@ impl CompositorFrameHook for MotionDriver {
     }
 
     fn needs_next_frame(&self) -> bool {
-        !self.active.is_empty()
-            || self.rect_glides.has_active()
-            || self.keyframes.is_running()
-            || self.projection.needs_next_frame()
+        self.inner.has_active_motion() || self.projection_handle.has_pending()
     }
 
     fn set_reduce_animations(&mut self, reduced: bool) -> bool {
-        let pref = MotionPreference::from_reduced_motion(reduced);
-        if self.preference == pref {
-            return false;
-        }
-        self.preference = pref;
-        let mut changed = self.scroll_anims.set_preference(None, pref, None, None);
-        changed |= self.keyframes.set_preference(pref, None, None);
-        changed |= self.projection.set_preference(pref);
-        if pref.is_reduced() {
-            changed |= self.step_all_collecting(0.0, None, None);
-        }
-        self.report_settled_exits();
-        if changed {
-            self.bump_override_epoch();
-        }
-        changed
+        self.set_reduce_animations_impl(reduced, None, None)
     }
 
     fn set_reduce_animations_collecting(
         &mut self,
-        store: &NodeStore,
+        _store: &NodeStore,
         reduced: bool,
         composite_dirty: &mut Vec<NodeId>,
         paint_dirty: &mut Vec<NodeId>,
     ) -> bool {
-        let pref = MotionPreference::from_reduced_motion(reduced);
-        if self.preference == pref {
-            return false;
-        }
-        self.preference = pref;
-        let mut changed = self.scroll_anims.set_preference(
-            Some(store),
-            pref,
-            Some(composite_dirty),
-            Some(paint_dirty),
-        );
-        changed |= self.keyframes.set_preference(pref, Some(composite_dirty), Some(paint_dirty));
-        changed |= self.projection.set_preference(pref);
-        if pref.is_reduced() {
-            changed |= self.step_all_collecting(0.0, Some(composite_dirty), Some(paint_dirty));
-        }
-        self.report_settled_exits();
-        if changed {
-            self.bump_override_epoch();
-        }
-        changed
+        self.set_reduce_animations_impl(reduced, Some(composite_dirty), Some(paint_dirty))
     }
 
     fn watches_changes(&self, changes: &ChangeSet) -> bool {
         changes.table(Motion::slot()).is_some()
-            || changes.table(nativeview_tables::tables::Responsive::slot()).is_some()
+            || changes.table(Responsive::slot()).is_some()
             || changes.tokens_changed
             || changes.suppress_transitions
-            || self.keyframes.has_pending()
-            || ((!self.scroll_anims.is_empty() || !self.keyframes.is_empty())
+            || !self.pending_kf_dirty.is_empty()
+            || ((self.inner.has_scroll_anims() || self.inner.has_keyframes())
                 && (!changes.resources_defined.is_empty()
                     || !changes.resources_released.is_empty()))
     }
 
+    #[inline]
     fn apply_visual(&self, node: NodeId, style: &mut VisualSnapshot) {
-        let authored = channel_values(style, Transform2D::IDENTITY, CornerValue::default());
-        let held = self.exits.pose(node).map(|p| p.split(authored).1);
-        let base = held.unwrap_or(authored);
-        let transitioned = self.active.get(&node).map(|c| c.overlay_visual(base)).or(held);
-        let visual = ChannelMask::ALL.without(ChannelMask::of(Channel::Transform));
-        if let Some(v) = self.keyframes.apply(node, transitioned.unwrap_or(base), visual).or(transitioned) {
-            style.background = v.background;
-            style.border_color = v.border_color;
-            style.border_radius = v.border_radius;
-            style.opacity = v.opacity;
-            style.text_color = v.text_color;
-        }
-        if !self.scroll_anims.is_empty() {
-            self.scroll_anims.apply_visual(node, style);
-        }
-        self.projection.apply_visual(node, style);
+        self.inner.apply_visual_direct(node, style);
     }
 
+    #[inline]
     fn overrides_text_color(&self, node: NodeId) -> bool {
-        self.active.get(&node).is_some_and(|c| c.text_color.is_some())
-            || self.keyframes.visible(node).contains(Channel::TextColor)
-            || self.exits.pose(node).is_some_and(|p| p.text_color.is_some())
+        self.inner.overrides_text_color_direct(node)
     }
 
+    #[inline]
     fn resolve_transform(&self, node: NodeId, target: Option<Transform2D>) -> Option<Transform2D> {
-        let base = self
-            .active
-            .get(&node)
-            .and_then(|c| c.transform)
-            .map(|a| a.current())
-            .or(self.exits.pose(node).and_then(|p| p.transform))
-            .or(target);
-        let base = if self.keyframes.visible(node).contains(Channel::Transform) {
-            let under = ChannelValues { transform: base.unwrap_or(Transform2D::IDENTITY), ..ChannelValues::default() };
-            self.keyframes
-                .apply(node, under, ChannelMask::of(Channel::Transform))
-                .map_or(base, |v| Some(v.transform))
-        } else {
-            base
-        };
-        let base = if self.scroll_anims.is_empty() { base } else { self.scroll_anims.resolve_transform(node, base) };
-        self.projection.resolve_transform(node, base)
+        self.inner.resolve_transform_direct(node, target)
     }
 
     fn after_layout(
@@ -447,22 +269,47 @@ impl CompositorFrameHook for MotionDriver {
         let c0 = composite_dirty.len();
         let p0 = paint_dirty.len();
         let had = self.has_any_overrides();
-        self.rect_glides
-            .sync_layout(store, &self.tracked, layout_of, scroll_only, self.preference);
-        self.keyframes.sync_layout(layout_of, composite_dirty);
-        self.keyframes.flush_dirty(composite_dirty, paint_dirty);
-        self.projection.after_layout(store, layout_of, scroll_of, scroll_only, composite_dirty, paint_dirty);
+
+        self.inner.sync_layout_rects_direct(layout_of, scroll_only);
+        self.rect_descendants
+            .sync_after_layout(&self.inner, store, layout_of);
+
+        self.inner
+            .sync_keyframes_layout_direct(layout_of, composite_dirty);
+        if !self.pending_kf_dirty.is_empty() {
+            let (mut c, mut p) = (Some(&mut *composite_dirty), Some(&mut *paint_dirty));
+            for (id, mask) in self.pending_kf_dirty.drain(..) {
+                push_channel_dirty(id, mask, &mut c, &mut p);
+            }
+        }
+
+        if self.inner.projection_ref().tracked_len() > 0 {
+            let proj = self.inner.projection_mut();
+            proj.on_layout(&CompositorLayout { store, layout_of, scroll_of }, scroll_only);
+            self.projection_handle.apply_to(proj);
+            self.drain_projection(Some(composite_dirty), Some(paint_dirty), false);
+        }
+
         if !scroll_only {
-            self.scroll_anims.sync_layout(
+            for id in self.pending_scroll_comp.drain(..) {
+                if store.is_live(id) && !composite_dirty.contains(&id) {
+                    composite_dirty.push(id);
+                }
+            }
+            for id in self.pending_scroll_paint.drain(..) {
+                if store.is_live(id) && !paint_dirty.contains(&id) {
+                    paint_dirty.push(id);
+                }
+            }
+            self.inner.sync_scroll_layout_direct(
                 store,
-                &self.tracked,
                 layout_of,
                 scroll_of,
-                self.preference,
                 composite_dirty,
                 paint_dirty,
             );
         }
+
         if had || self.has_any_overrides() || composite_dirty.len() != c0 || paint_dirty.len() != p0 {
             self.bump_override_epoch();
         }
@@ -470,7 +317,7 @@ impl CompositorFrameHook for MotionDriver {
 
     fn on_scroll(
         &mut self,
-        store: &NodeStore,
+        _store: &NodeStore,
         scroll_id: NodeId,
         scroll_x: f32,
         scroll_y: f32,
@@ -479,66 +326,75 @@ impl CompositorFrameHook for MotionDriver {
     ) {
         let c0 = composite_dirty.len();
         let p0 = paint_dirty.len();
-        self.scroll_anims.on_scroll(
-            store,
-            scroll_id,
-            (scroll_x, scroll_y),
-            self.preference,
-            composite_dirty,
-            paint_dirty,
-        );
-        self.projection.on_scroll(scroll_id, scroll_x, scroll_y, composite_dirty, paint_dirty);
+        self.inner
+            .on_scroll_direct(scroll_id, scroll_x, scroll_y, composite_dirty, paint_dirty);
+        if self.inner.projection_mut().set_scroll_offset(scroll_id, scroll_x, scroll_y) {
+            self.drain_projection(Some(composite_dirty), Some(paint_dirty), false);
+        }
         if composite_dirty.len() != c0 || paint_dirty.len() != p0 {
             self.bump_override_epoch();
         }
     }
 
+    #[inline]
     fn has_rect_overrides(&self) -> bool {
-        self.rect_glides.has_active()
+        self.inner.has_active_rect_glides()
     }
 
+    #[inline]
     fn resolve_rect(&self, node: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> {
-        self.rect_glides.resolve_rect(node, base)
+        self.inner
+            .current_rect_override(node)
+            .or_else(|| self.rect_descendants.resolve(node))
+            .or(base)
     }
 
     fn take_rect_dirty(&mut self, out: &mut Vec<NodeId>) {
-        self.rect_glides.take_dirty(out);
+        self.rect_descendants.take_dirty(out);
     }
 
+    #[inline]
     fn has_top_layer_promotions(&self) -> bool {
-        self.projection.has_promotions()
+        self.inner.projection_ref().has_promotions()
     }
 
     fn take_needs_full_sync(&mut self) -> bool {
-        self.projection.take_needs_full_sync()
+        core::mem::take(&mut self.needs_full_sync)
     }
 
+    #[inline]
     fn is_top_layer_promoted(&self, node: NodeId) -> bool {
-        self.projection.is_promoted(node)
+        self.inner
+            .projection_ref()
+            .pose(node)
+            .is_some_and(|p| p.promote)
     }
 
+    #[inline]
     fn resolve_border_shape(&self, node: NodeId) -> Option<RectShape> {
-        self.active.get(&node).and_then(|c| c.corners).map(|a| a.current())
+        self.inner.resolve_border_shape_direct(node)
     }
 
+    #[inline]
     fn resolve_filter(&self, node: NodeId, backdrop: bool) -> Option<FilterList> {
-        let c = self.active.get(&node)?;
-        if backdrop { c.backdrop_filter } else { c.filter }.map(|a| a.current())
+        self.inner.resolve_filter_direct(node, backdrop)
     }
 
+    #[inline]
     fn resolve_clip_rect(&self, node: NodeId) -> Option<(LayoutRect, f32)> {
-        self.projection.clip(node)
+        self.inner.projection_ref().pose(node).and_then(|p| p.clip)
     }
 
+    #[inline]
     fn overrides_epoch(&self) -> Option<u64> {
         Some(self.override_epoch)
     }
 
     fn reset(&mut self) {
-        let handle = self.projection.handle();
+        let handle = self.projection_handle.clone();
         let next_epoch = self.override_epoch.wrapping_add(1);
         *self = Self::default();
-        self.projection = Projection::with_handle(handle);
+        self.projection_handle = handle;
         self.override_epoch = next_epoch;
     }
 
@@ -547,43 +403,89 @@ impl CompositorFrameHook for MotionDriver {
         &self,
         out: &mut Vec<nativeview_engine::devtools::ActiveAnimationInfo>,
     ) {
-        for (&node_id, channels) in &self.active {
-            crate::devtools::collect_node_channels_animations(node_id, channels, out);
-        }
+        nativeview_engine::FrameTickHook::collect_active_animations(&self.inner, out);
     }
 }
 
-impl MotionDriver {
-    /// Steps every running animation by `dt_s` (zero steady-state allocations), pushing each moved
-    /// node once into `paint_dirty` and/or `composite_dirty`; returns whether any painted value
-    /// changed.
-    fn step_all_collecting(
-        &mut self,
-        dt_s: f32,
-        mut composite_dirty: Option<&mut Vec<NodeId>>,
-        mut paint_dirty: Option<&mut Vec<NodeId>>,
-    ) -> bool {
-        let pref = self.preference;
-        let mut changed = false;
-        self.active.retain(|&id, channels| {
-            let step = channels.step(dt_s, pref);
-            changed |= step.moved();
-            if step.paint_moved
-                && let Some(out) = paint_dirty.as_deref_mut()
-            {
-                out.push(id);
-            }
-            if step.composite_moved
-                && let Some(out) = composite_dirty.as_deref_mut()
-            {
-                out.push(id);
-            }
-            channels.has_active()
-        });
-        changed |= self.rect_glides.step(dt_s, pref);
-        changed |= self.keyframes.step(dt_s, composite_dirty.as_deref_mut(), paint_dirty.as_deref_mut());
-        self.report_settled_exits();
-        changed |= self.projection.advance(dt_s, composite_dirty, paint_dirty);
-        changed
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod projection_override_tests {
+    use nativeview_compositor::{CompositorFrameHook, NodeTargets};
+    use nativeview_engine::snapshots::VisualSnapshot;
+    use nativeview_engine::LayoutRect;
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_tables::transform::Transform2D;
+
+    use super::MotionDriver;
+    use crate::projection::{write_layout_projection, LayoutAnimMode, LayoutProjection};
+
+    #[test]
+    fn motion_driver_has_any_overrides_tracks_non_promoted_projection_poses() {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let node = {
+            let mut tx = store.tx();
+            let n = tx.create();
+            tx.set_children(NodeId::ROOT, &[n]);
+            write_layout_projection(
+                &mut tx,
+                n,
+                Some(LayoutProjection::new(LayoutAnimMode::Bounds)),
+            );
+            tx.commit_into(&mut changes);
+            n
+        };
+
+        let mut driver = MotionDriver::new();
+        let targets = |_: NodeId| NodeTargets {
+            visual: VisualSnapshot::default(),
+            transform: Transform2D::IDENTITY,
+            border_shape: nativeview_store::ResourceId::NONE,
+            filter: nativeview_store::ResourceId::NONE,
+            backdrop_filter: nativeview_store::ResourceId::NONE,
+        };
+        driver.after_commit(&store, &changes, &targets);
+
+        let rect_at = |x: f32| LayoutRect { x, y: 0.0, width: 100.0, height: 50.0 };
+        let no_scroll = |_: NodeId| None;
+        let (mut c_dirty, mut p_dirty) = (Vec::new(), Vec::new());
+
+        driver.after_layout(
+            &store,
+            &|id| {
+                (id == node)
+                    .then_some(rect_at(0.0))
+                    .or(Some(LayoutRect { x: 0.0, y: 0.0, width: 400.0, height: 300.0 }))
+            },
+            &no_scroll,
+            false,
+            &mut c_dirty,
+            &mut p_dirty,
+        );
+        assert!(!driver.has_top_layer_promotions());
+        assert!(!driver.inner.projection_ref().has_poses());
+        assert!(!driver.has_any_overrides());
+        let ep_before = driver.overrides_epoch().unwrap();
+
+        c_dirty.clear();
+        p_dirty.clear();
+        driver.after_layout(
+            &store,
+            &|id| {
+                (id == node)
+                    .then_some(rect_at(200.0))
+                    .or(Some(LayoutRect { x: 0.0, y: 0.0, width: 400.0, height: 300.0 }))
+            },
+            &no_scroll,
+            false,
+            &mut c_dirty,
+            &mut p_dirty,
+        );
+        assert!(!driver.has_top_layer_promotions(), "plain FLIP pose is not top-layer promoted");
+        assert!(driver.inner.projection_ref().has_poses(), "projection pose must be active");
+        assert!(
+            driver.has_any_overrides(),
+            "has_any_overrides must include non-promoted projection poses"
+        );
+        assert!(driver.overrides_epoch().unwrap() > ep_before);
     }
 }

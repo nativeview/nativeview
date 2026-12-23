@@ -201,7 +201,7 @@ fn drag_modifier_moves_bound_values_from_touches_and_settles_on_release() {
     assert_eq!(store.children(parent), [c.node], "every modifier lands on the node itself: no wrapper");
     let mut channels: Vec<_> = bound(c.values, c.node).into_iter().map(|(ch, _)| ch).collect();
     channels.sort_by_key(|ch| *ch as u8);
-    assert_eq!(channels, [MotionChannel::TranslateX, MotionChannel::Opacity], "only the dragged axis binds");
+    assert_eq!(channels, [MotionChannel::Opacity, MotionChannel::TranslateX], "only the dragged axis binds");
 
     c.fx.touch(Down, 0, 50.0, 50.0);
     let t = c.fx.drag(0, [50.0, 50.0], [190.0, 70.0], 7);

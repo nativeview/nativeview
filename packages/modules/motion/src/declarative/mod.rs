@@ -11,6 +11,8 @@
 mod c_abi_bridge;
 mod commands;
 mod compositor;
+#[cfg(feature = "compositor")]
+pub(crate) mod direct;
 mod keyframes;
 mod layout;
 mod presence;
@@ -36,7 +38,7 @@ use crate::projection::{ProjectionCommand, ProjectionEngine};
 use crate::spring::MotionPreference;
 use crate::table::Motion;
 use layout::read_rect_specs;
-use source::MotionSource;
+pub(crate) use source::MotionSource;
 use state::{hold_groups, MotionCommand, NodeMotionState, SharedMotionControl};
 
 pub use state::DeclarativeMotionHandle;
@@ -71,6 +73,8 @@ pub struct DeclarativeMotionTickHook {
     settled_transform: Vec<NodeId>,
     settled_typography: Vec<NodeId>,
     settled_rect: Vec<NodeId>,
+    /// Whether `emit_settled` records into `settled_*` (disabled for direct `CompositorFrameHook`).
+    record_settled: bool,
     /// Payload encoding scratch for C-ABI resource overrides.
     resource_scratch: Vec<u32>,
     command_scratch: Vec<MotionCommand>,
@@ -128,6 +132,7 @@ impl DeclarativeMotionTickHook {
             settled_transform: Vec::new(),
             settled_typography: Vec::new(),
             settled_rect: Vec::new(),
+            record_settled: true,
             resource_scratch: Vec::new(),
             command_scratch: Vec::new(),
             store_commands: Vec::new(),
@@ -203,22 +208,13 @@ impl DeclarativeMotionTickHook {
     }
 
     pub(super) fn emit_settled(&mut self, id: NodeId, groups: SettledGroups, rect: bool) {
-        if groups.visual {
-            self.settled_visual.push(id);
-            self.publish_dirty = true;
+        if !self.record_settled {
+            return;
         }
-        if groups.text {
-            self.settled_typography.push(id);
-            self.publish_dirty = true;
-        }
-        if groups.transform {
-            self.settled_transform.push(id);
-            self.publish_dirty = true;
-        }
-        if rect {
-            self.settled_rect.push(id);
-            self.publish_dirty = true;
-        }
+        if groups.visual { self.settled_visual.push(id); self.publish_dirty = true; }
+        if groups.text { self.settled_typography.push(id); self.publish_dirty = true; }
+        if groups.transform { self.settled_transform.push(id); self.publish_dirty = true; }
+        if rect { self.settled_rect.push(id); self.publish_dirty = true; }
     }
 
     fn untrack_slot(&mut self, idx: usize, emit_settled: bool) {
@@ -261,7 +257,7 @@ impl DeclarativeMotionTickHook {
         }
     }
 
-    fn retain_live<S: MotionSource>(&mut self, src: &S) {
+    pub(crate) fn retain_live<S: MotionSource>(&mut self, src: &S) {
         let mut i = 0usize;
         while i < self.tracked_slots.len() {
             let idx = self.tracked_slots[i];
@@ -276,7 +272,7 @@ impl DeclarativeMotionTickHook {
         }
     }
 
-    fn ensure_tracked<S: MotionSource>(&mut self, src: &S, id: NodeId) -> Option<usize> {
+    pub(crate) fn ensure_tracked<S: MotionSource>(&mut self, src: &S, id: NodeId) -> Option<usize> {
         if !src.is_live(id) || !src.has_motion(id) {
             return None;
         }
@@ -369,7 +365,7 @@ impl DeclarativeMotionTickHook {
         }
     }
 
-    fn sync_or_snap_node<S: MotionSource>(&mut self, src: &S, idx: usize, suppress: bool) {
+    pub(crate) fn sync_or_snap_node<S: MotionSource>(&mut self, src: &S, idx: usize, suppress: bool) {
         if suppress { self.snap_node(src, idx); } else { self.sync_node(src, idx); }
     }
 

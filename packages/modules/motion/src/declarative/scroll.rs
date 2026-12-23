@@ -88,15 +88,16 @@ impl DeclarativeMotionTickHook {
     }
 
     /// Synchronizes whether tracked slot `idx` carries `Motion::scroll_animations` and refreshes
-    /// its cached flat words on commit.
-    pub(super) fn sync_scroll_metadata<S: MotionSource>(&mut self, src: &S, idx: usize) {
+    /// its cached flat words on commit. Returns `(had_comp, had_paint)` when an active scroll
+    /// animation was removed from the node.
+    pub(crate) fn sync_scroll_metadata<S: MotionSource>(&mut self, src: &S, idx: usize) -> (bool, bool) {
         let Some((id, was_scroll_anim)) = self
             .slots
             .get(idx)
             .and_then(Option::as_ref)
             .map(|s| (s.id, s.has_scroll_anim))
         else {
-            return;
+            return (false, false);
         };
         let has_scroll_anim = src.has_scroll_animations(id);
         if has_scroll_anim {
@@ -114,16 +115,20 @@ impl DeclarativeMotionTickHook {
             if words_changed {
                 self.scroll_specs_dirty = true;
             }
-            return;
+            return (false, false);
         }
         if !was_scroll_anim {
-            return;
+            return (false, false);
         }
         let mut vis_settled = false;
         let mut tf_settled = false;
+        let mut prev_comp = false;
+        let mut prev_paint = false;
         if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) {
             state.has_scroll_anim = false;
             state.scroll_scrollers_valid = false;
+            prev_comp = state.scroll_active.opacity.is_some() || state.scroll_active.has_transform();
+            prev_paint = state.scroll_active.border_radius.is_some();
             vis_settled = state.scroll_active.has_visual() && !state.channels.has_visual();
             tf_settled = state.scroll_active.has_transform() && state.channels.transform.is_none();
             state.scroll_v_scroller = None;
@@ -133,15 +138,16 @@ impl DeclarativeMotionTickHook {
         }
         self.clear_scroll_driven_slot(idx);
         self.emit_settled(
-                id,
-                SettledGroups { visual: vis_settled, text: false, transform: tf_settled },
-                false,
-            );
+            id,
+            SettledGroups { visual: vis_settled, text: false, transform: tf_settled },
+            false,
+        );
+        (prev_comp, prev_paint)
     }
 
     /// Refreshes cached `ScrollAnimations` flat words for all scroll-driven slots (catches
     /// in-place `Op::DefineResources` updates where the node row itself was not touched).
-    pub(super) fn refresh_all_scroll_specs<S: MotionSource>(&mut self, src: &S) {
+    pub(crate) fn refresh_all_scroll_specs<S: MotionSource>(&mut self, src: &S) {
         let count = self.scroll_driven_slots.len();
         for i in 0..count {
             let idx = self.scroll_driven_slots[i];
@@ -310,7 +316,7 @@ impl DeclarativeMotionTickHook {
         TickDemand::Idle
     }
 
-    fn eval_scroll_slot(
+    pub(super) fn eval_scroll_slot(
         &mut self,
         idx: usize,
         v_sc: Option<NodeId>,
@@ -318,9 +324,9 @@ impl DeclarativeMotionTickHook {
         scroll_offsets: &[NvScrollOffset],
         scroll_containers: &[NvScrollContainer],
         pref: MotionPreference,
-    ) {
+    ) -> (bool, bool) {
         let Some(id) = self.slots.get(idx).and_then(Option::as_ref).map(|s| s.id) else {
-            return;
+            return (false, false);
         };
         let next_active = if let Some(subject) = self.cached_visible_rect(id)
             && let Some(state) = self.slots.get(idx).and_then(Option::as_ref)
@@ -344,17 +350,19 @@ impl DeclarativeMotionTickHook {
         };
         let mut vis_settled = false;
         let mut tf_settled = false;
-        let mut changed = false;
+        let mut comp_changed = false;
+        let mut paint_changed = false;
         if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) {
             let prev = state.scroll_active;
-            changed = prev.compositor_differs(&next_active) || prev.paint_differs(&next_active);
+            comp_changed = prev.compositor_differs(&next_active);
+            paint_changed = prev.paint_differs(&next_active);
             vis_settled =
                 prev.has_visual() && !next_active.has_visual() && !state.channels.has_visual();
             tf_settled =
                 prev.has_transform() && !next_active.has_transform() && state.channels.transform.is_none();
             state.scroll_active = next_active;
         }
-        if changed {
+        if comp_changed || paint_changed {
             self.publish_dirty = true;
         }
         if vis_settled || tf_settled {
@@ -364,28 +372,174 @@ impl DeclarativeMotionTickHook {
                 false,
             );
         }
+        (comp_changed, paint_changed)
+    }
+
+    /// Evaluates every scroll-driven slot matching `pred(v_scroller, h_scroller)` against the
+    /// cached scroller geometry under `pref`, calling `on_change(id, comp_changed, paint_changed)`.
+    fn eval_cached_scroll_slots(
+        &mut self,
+        pref: MotionPreference,
+        pred: impl Fn(Option<NodeId>, Option<NodeId>) -> bool,
+        mut on_change: impl FnMut(NodeId, bool, bool),
+    ) -> bool {
+        if self.scroll_driven_slots.is_empty() {
+            return false;
+        }
+        let offsets = core::mem::take(&mut self.cached_scroll_offsets);
+        let containers = core::mem::take(&mut self.cached_scroll_containers);
+        let mut any_changed = false;
+        for i in 0..self.scroll_driven_slots.len() {
+            let idx = self.scroll_driven_slots[i];
+            let Some((id, v_sc, h_sc)) = self
+                .slots
+                .get(idx)
+                .and_then(Option::as_ref)
+                .map(|s| (s.id, s.scroll_v_scroller, s.scroll_h_scroller))
+            else {
+                continue;
+            };
+            if !pred(v_sc, h_sc) {
+                continue;
+            }
+            let (comp, paint) = self.eval_scroll_slot(idx, v_sc, h_sc, &offsets, &containers, pref);
+            if comp || paint {
+                any_changed = true;
+                on_change(id, comp, paint);
+            }
+        }
+        self.cached_scroll_offsets = offsets;
+        self.cached_scroll_containers = containers;
+        any_changed
     }
 
     /// Re-evaluates all scroll-driven nodes immediately when `prefers-reduced-motion` toggles
     /// (zero heap allocations).
     pub(super) fn sync_scroll_reduced_motion(&mut self, reduced: bool) {
-        let pref = MotionPreference::from_reduced_motion(reduced);
-        let offsets = core::mem::take(&mut self.cached_scroll_offsets);
-        let containers = core::mem::take(&mut self.cached_scroll_containers);
-        let count = self.scroll_driven_slots.len();
-        for i in 0..count {
+        let _ = self.sync_scroll_reduced_motion_with(reduced, |_, _, _| {});
+    }
+
+    /// Re-evaluates all scroll-driven nodes under `reduced`, notifying `on_change(id, comp, paint)`
+    /// for every node whose scroll-driven channels changed.
+    pub(super) fn sync_scroll_reduced_motion_with(
+        &mut self,
+        reduced: bool,
+        on_change: impl FnMut(NodeId, bool, bool),
+    ) -> bool {
+        self.eval_cached_scroll_slots(MotionPreference::from_reduced_motion(reduced), |_, _| true, on_change)
+    }
+
+    /// Refreshes subject rects, nearest cascaded scrollers, live scroll offsets, and scroll-driven
+    /// poses after layout for direct compositor hosts, pushing changed nodes into `composite_dirty`
+    /// and `paint_dirty`.
+    #[cfg(feature = "compositor")]
+    pub(crate) fn sync_scroll_layout_direct(
+        &mut self,
+        store: &nativeview_store::NodeStore,
+        layout_of: &dyn Fn(NodeId) -> Option<nativeview_engine::LayoutRect>,
+        scroll_of: &dyn Fn(NodeId) -> Option<(NvScrollContainer, (f32, f32))>,
+        composite_dirty: &mut Vec<NodeId>,
+        paint_dirty: &mut Vec<NodeId>,
+    ) {
+        self.cached_scroll_containers.clear();
+        self.cached_scroll_offsets.clear();
+        if self.scroll_driven_slots.is_empty() {
+            return;
+        }
+        for i in 0..self.scroll_driven_slots.len() {
             let idx = self.scroll_driven_slots[i];
-            let Some((v_sc, h_sc)) = self
-                .slots
-                .get(idx)
-                .and_then(Option::as_ref)
-                .map(|s| (s.scroll_v_scroller, s.scroll_h_scroller))
-            else {
+            let Some(id) = self.slots.get(idx).and_then(Option::as_ref).map(|s| s.id) else {
                 continue;
             };
-            self.eval_scroll_slot(idx, v_sc, h_sc, &offsets, &containers, pref);
+            self.set_cached_rect(idx, layout_of(id));
+            let v_sc = find_nearest_cascaded(store, id, false, scroll_of);
+            let h_sc = find_nearest_cascaded(store, id, true, scroll_of);
+            let origin = store
+                .try_row::<nativeview_tables::tables::Transform>(id)
+                .map_or((0.5, 0.5), |t| (t.origin_x(), t.origin_y()));
+            if let Some(slot) = self.slots.get_mut(idx).and_then(Option::as_mut) {
+                slot.scroll_v_scroller = v_sc;
+                slot.scroll_h_scroller = h_sc;
+                slot.scroll_origin = origin;
+                slot.scroll_scrollers_valid = true;
+            }
+            for sc in [v_sc, h_sc].into_iter().flatten() {
+                let raw = sc.raw();
+                if let Err(pos) = self
+                    .cached_scroll_containers
+                    .binary_search_by_key(&raw, |c| c.node_id.raw())
+                    && let Some((info, (sx, sy))) = scroll_of(sc)
+                {
+                    self.cached_scroll_containers.insert(pos, info);
+                    self.cached_scroll_offsets
+                        .insert(pos, NvScrollOffset { node_id: raw, x: sx, y: sy });
+                    self.set_cached_rect(sc.index(), layout_of(sc));
+                }
+            }
         }
-        self.cached_scroll_offsets = offsets;
-        self.cached_scroll_containers = containers;
+        let pref = self.shared.preference();
+        self.eval_cached_scroll_slots(pref, |_, _| true, |id, comp, paint| {
+            if comp && !composite_dirty.contains(&id) { composite_dirty.push(id); }
+            if paint && !paint_dirty.contains(&id) { paint_dirty.push(id); }
+        });
     }
+
+    /// Updates a single scroller's cached offset and re-evaluates bound scroll-driven nodes with
+    /// zero heap allocations.
+    #[cfg(feature = "compositor")]
+    pub(crate) fn on_scroll_direct(
+        &mut self,
+        scroll_id: NodeId,
+        scroll_x: f32,
+        scroll_y: f32,
+        composite_dirty: &mut Vec<NodeId>,
+        paint_dirty: &mut Vec<NodeId>,
+    ) {
+        if self.scroll_driven_slots.is_empty() {
+            return;
+        }
+        let Ok(pos) = self
+            .cached_scroll_offsets
+            .binary_search_by_key(&scroll_id.raw(), |o| o.node_id)
+        else {
+            return;
+        };
+        let o = &mut self.cached_scroll_offsets[pos];
+        if (o.x - scroll_x).abs() <= 1e-4 && (o.y - scroll_y).abs() <= 1e-4 {
+            return;
+        }
+        o.x = scroll_x;
+        o.y = scroll_y;
+        let pref = self.shared.preference();
+        self.eval_cached_scroll_slots(
+            pref,
+            |v, h| v == Some(scroll_id) || h == Some(scroll_id),
+            |id, comp, paint| {
+                if comp && !composite_dirty.contains(&id) { composite_dirty.push(id); }
+                if paint && !paint_dirty.contains(&id) { paint_dirty.push(id); }
+            },
+        );
+    }
+}
+
+#[cfg(feature = "compositor")]
+#[inline]
+fn find_nearest_cascaded(
+    store: &nativeview_store::NodeStore,
+    node: NodeId,
+    horizontal: bool,
+    scroll_of: &dyn Fn(NodeId) -> Option<(NvScrollContainer, (f32, f32))>,
+) -> Option<NodeId> {
+    let mut cur = store.parent(node);
+    for _ in 0..256 {
+        let id = cur?;
+        if let Some((info, _)) = scroll_of(id) {
+            let allows = if horizontal { info.allow_x() } else { info.allow_y() };
+            if allows {
+                return Some(id);
+            }
+        }
+        cur = store.parent(id);
+    }
+    None
 }

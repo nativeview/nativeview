@@ -5,6 +5,7 @@
 use nativeview_abi::{ColorRgba, NodeId};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use nativeview_engine::snapshots::VisualSnapshot;
 use nativeview_engine::{
     FrameTickHook, NodePublishOverride, SlotWaker, ScenePublishOverrides, TickDemand, TickPriority, OVERRIDE_BACKGROUND,
     OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_PERSPECTIVE,
@@ -12,6 +13,7 @@ use nativeview_engine::{
     OVERRIDE_TEXT_COLOR, OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y, OVERRIDE_TRANSLATE_Z,
 };
 use nativeview_store::Transaction;
+use nativeview_tables::transform::Transform2D;
 
 pub use crate::keyframes::MotionChannel;
 
@@ -40,6 +42,12 @@ impl MotionChannel {
             Self::BorderColor => OVERRIDE_BORDER_COLOR,
             Self::TextColor => OVERRIDE_TEXT_COLOR,
         }
+    }
+
+    /// Whether changes on this channel can be applied on the compositor tier without repainting.
+    #[inline]
+    pub const fn is_composite(self) -> bool {
+        self.is_transform() || matches!(self, Self::Opacity)
     }
 
     /// Writes `value` / `color` into `ov`'s field for this channel and sets its mask bit.
@@ -227,6 +235,76 @@ impl MotionValueArena {
     pub fn has_pending_publish(&self) -> bool {
         self.publish_dirty || !self.released.is_empty()
     }
+
+    /// Overrides `style` with every bound visual / text-color channel of `node` (0 allocations).
+    pub fn apply_visual(&self, node: NodeId, style: &mut VisualSnapshot) {
+        for b in self.bindings_of(node) {
+            let slot = &self.slots[b.value as usize];
+            match b.channel {
+                MotionChannel::Opacity => style.opacity = slot.value.clamp(0.0, 1.0),
+                MotionChannel::BorderRadius => style.border_radius = slot.value.max(0.0),
+                MotionChannel::Background => style.background = slot.color,
+                MotionChannel::BorderColor => style.border_color = slot.color,
+                MotionChannel::TextColor => style.text_color = slot.color,
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether `node` has a direct `TextColor` motion-value binding.
+    #[inline]
+    pub fn overrides_text_color(&self, node: NodeId) -> bool {
+        self.bindings_of(node).iter().any(|b| b.channel == MotionChannel::TextColor)
+    }
+
+    /// Applies every bound transform channel of `node` onto `target` (0 allocations).
+    pub fn resolve_transform(&self, node: NodeId, target: Option<Transform2D>) -> Option<Transform2D> {
+        let bindings = self.bindings_of(node);
+        if !bindings.iter().any(|b| b.channel.is_transform()) {
+            return target;
+        }
+        let mut tf = target.unwrap_or(Transform2D::IDENTITY);
+        for b in bindings {
+            let v = self.slots[b.value as usize].value;
+            match b.channel {
+                MotionChannel::TranslateX => tf.translate_x = v,
+                MotionChannel::TranslateY => tf.translate_y = v,
+                MotionChannel::ScaleX => tf.scale_x = v,
+                MotionChannel::ScaleY => tf.scale_y = v,
+                MotionChannel::RotateDeg => tf.rotate_deg = v,
+                MotionChannel::RotateX => tf.rotate_x = v,
+                MotionChannel::RotateY => tf.rotate_y = v,
+                MotionChannel::TranslateZ => tf.translate_z = v,
+                MotionChannel::Perspective => tf.perspective = v.max(0.0),
+                _ => {}
+            }
+        }
+        Some(tf)
+    }
+
+    /// Routes every changed and released binding into `composite` / `paint` dirty lists and clears
+    /// the publish flag (0 allocations once warm).
+    #[cfg(feature = "compositor")]
+    pub(crate) fn drain_dirty_tiers(&mut self, composite: &mut Vec<NodeId>, paint: &mut Vec<NodeId>) {
+        self.take_publish_dirty();
+        self.drain_changed(|node, channel| route_dirty_tier(channel, node, composite, paint));
+        self.drain_released_with(|node, channel| route_dirty_tier(channel, node, composite, paint));
+    }
+}
+
+/// Routes a changed channel to the compositor tier (`transform` / `opacity`) or the paint tier.
+#[cfg(feature = "compositor")]
+#[inline]
+pub(crate) fn route_dirty_tier(
+    channel: MotionChannel,
+    node: NodeId,
+    composite: &mut Vec<NodeId>,
+    paint: &mut Vec<NodeId>,
+) {
+    let list = if channel.is_composite() { composite } else { paint };
+    if list.last() != Some(&node) {
+        list.push(node);
+    }
 }
 
 /// `FrameTickHook` advancing a [`MotionValues`] arena and publishing its bindings as
@@ -274,20 +352,36 @@ impl MotionValueTickHook {
         &mut self.scratch
     }
 
-    /// Advances the arena by `dt_s` after dropping bindings of nodes `live` rejects, then runs
-    /// finished completion callbacks. Returns the demand for the next frame.
-    pub(crate) fn advance(&mut self, dt_s: f32, live: impl FnMut(NodeId) -> bool) -> TickDemand {
-        let needs = self.values.tick_collecting(dt_s, &mut self.completions, |a| {
-            if !a.bindings().is_empty() {
-                a.retain_bound_nodes(live);
-            }
-        }, |_| {});
+    /// Advances the arena by `dt_s`, running `before_tick` / `after_tick` under the arena lock and
+    /// invoking finished completion callbacks outside the lock. Returns the demand for the next
+    /// frame.
+    pub(crate) fn advance_with(
+        &mut self,
+        dt_s: f32,
+        before_tick: impl FnMut(&mut MotionValueArena),
+        after_tick: impl FnMut(&mut MotionValueArena),
+    ) -> TickDemand {
+        let needs = self.values.tick_collecting(dt_s, &mut self.completions, before_tick, after_tick);
         if self.completions.is_empty() {
             return demand_of(needs);
         }
         MotionValues::run_completions(&mut self.completions);
         // Callbacks may have started new animations (their bindings publish with this frame).
         demand_of(self.values.with_arena_ref(MotionValueArena::needs_frame))
+    }
+
+    /// Advances the arena by `dt_s` after dropping bindings of nodes `live` rejects, then runs
+    /// finished completion callbacks. Returns the demand for the next frame.
+    pub(crate) fn advance(&mut self, dt_s: f32, mut live: impl FnMut(NodeId) -> bool) -> TickDemand {
+        self.advance_with(
+            dt_s,
+            |a| {
+                if !a.bindings().is_empty() {
+                    a.retain_bound_nodes(&mut live);
+                }
+            },
+            |_| {},
+        )
     }
 
     /// Binds the arena's waker to this hook's driver.

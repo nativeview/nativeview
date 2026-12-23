@@ -11,7 +11,7 @@ use super::DeclarativeMotionTickHook;
 
 impl DeclarativeMotionTickHook {
     /// Applies slot `idx`'s current [`crate::PresenceMotion`] exit token.
-    pub(super) fn sync_presence<S: MotionSource>(&mut self, src: &S, idx: usize) {
+    pub(crate) fn sync_presence<S: MotionSource>(&mut self, src: &S, idx: usize) {
         let Some(state) = self.slots.get(idx).and_then(Option::as_ref) else {
             return;
         };

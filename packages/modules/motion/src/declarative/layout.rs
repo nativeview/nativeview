@@ -48,7 +48,7 @@ impl DeclarativeMotionTickHook {
 
     /// Synchronizes cached anchor eligibility and `[Inset, Width, Height]` transition specs for
     /// tracked slot `idx` during `on_commit` (0 allocs once warm).
-    pub(super) fn sync_anchor_metadata<S: MotionSource>(&mut self, src: &S, idx: usize) {
+    pub(crate) fn sync_anchor_metadata<S: MotionSource>(&mut self, src: &S, idx: usize) {
         let Some((id, was_anchored, had_rect_anim)) = self
             .slots
             .get(idx)
@@ -102,11 +102,27 @@ impl DeclarativeMotionTickHook {
         box_kinds: &[u8],
         flags: u32,
     ) -> TickDemand {
+        let scroll_only = (flags & NV_LAYOUT_FLAG_SCROLL_ONLY) != 0;
+        self.sync_layout_rects_with(
+            |idx, _| {
+                (idx < rects.len() && box_kinds.get(idx).copied() == Some(NV_BOX_KIND_BOX))
+                    .then(|| rects[idx])
+            },
+            scroll_only,
+        )
+    }
+
+    /// Zero-alloc post-layout anchored rect reconciliation reading each anchored node's laid-out
+    /// rect via `rect_of(slot_idx, node_id)`.
+    pub(super) fn sync_layout_rects_with(
+        &mut self,
+        rect_of: impl Fn(usize, nativeview_abi::NodeId) -> Option<NvLayoutRect>,
+        scroll_only: bool,
+    ) -> TickDemand {
         if self.anchored_slots.is_empty() {
             return TickDemand::Idle;
         }
         let pref = self.shared.preference();
-        let scroll_only = (flags & NV_LAYOUT_FLAG_SCROLL_ONLY) != 0;
         let count = self.anchored_slots.len();
         for i in 0..count {
             let idx = self.anchored_slots[i];
@@ -114,10 +130,7 @@ impl DeclarativeMotionTickHook {
                 continue;
             };
             let id = state.id;
-            let raw_next = (idx < rects.len()
-                && box_kinds.get(idx).copied() == Some(NV_BOX_KIND_BOX))
-            .then(|| rects[idx])
-            .filter(|&r| r.is_finite());
+            let raw_next = rect_of(idx, id).filter(|&r| r.is_finite());
             let Some(raw_r) = raw_next else {
                 let had_rect = state.rect.is_active();
                 state.target_rect = None;

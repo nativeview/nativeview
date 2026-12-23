@@ -23,7 +23,7 @@ use crate::table::{
 
 use crate::engine::{ChannelValues, CornerValue};
 
-pub(super) trait MotionSource {
+pub(crate) trait MotionSource {
     fn is_live(&self, id: NodeId) -> bool;
     fn has_motion(&self, id: NodeId) -> bool;
     fn has_scroll_animations(&self, id: NodeId) -> bool;
