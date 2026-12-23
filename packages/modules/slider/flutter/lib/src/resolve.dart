@@ -25,6 +25,8 @@ final class NvSliderDecodedNode {
     required this.label,
     required this.a11yLabel,
     required this.a11yHint,
+    this.colorScheme = NvColorSchemeHint.auto,
+    this.hasExplicitTrackBg = false,
   });
 
   final double value;
@@ -42,6 +44,8 @@ final class NvSliderDecodedNode {
   final String label;
   final String a11yLabel;
   final String a11yHint;
+  final int colorScheme;
+  final bool hasExplicitTrackBg;
 
   bool get isFluid => sliderStyle == NvSliderStyle.fluid;
 }
@@ -84,12 +88,15 @@ NvSliderDecodedNode decodeSliderNode(
     }
   }
 
+  final colorScheme = tree.inheritedColorScheme(index);
+  final hasExplicitTrackBg = ((visBg >>> 24) & 0xFF) > 0;
   final style = resolveSliderStyle(
     disabled: disabled,
     coreDisabled: coreDisabled,
     tintRgba: tintRgba,
     visBackgroundRgba: visBg,
     explicitOpacity: explicitOpacity,
+    dark: colorScheme == NvColorSchemeHint.dark,
   );
   final a11y = tree.accessibilityText(index);
   return NvSliderDecodedNode(
@@ -108,5 +115,7 @@ NvSliderDecodedNode decodeSliderNode(
     label: label,
     a11yLabel: a11y.label,
     a11yHint: a11y.hint,
+    colorScheme: colorScheme,
+    hasExplicitTrackBg: hasExplicitTrackBg,
   );
 }

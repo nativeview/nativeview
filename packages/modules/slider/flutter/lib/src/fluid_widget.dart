@@ -23,6 +23,7 @@ final class NvFluidSliderWidget extends StatefulWidget {
     required this.vertical,
     required this.isRtl,
     required this.interactive,
+    this.isDark = false,
     required this.activeColor,
     required this.trackColor,
     required this.onChanged,
@@ -40,6 +41,7 @@ final class NvFluidSliderWidget extends StatefulWidget {
   final bool vertical;
   final bool isRtl;
   final bool interactive;
+  final bool isDark;
   final Color activeColor;
   final Color trackColor;
   final ValueChanged<double> onChanged;
@@ -237,6 +239,7 @@ final class _NvFluidSliderWidgetState extends State<NvFluidSliderWidget>
                     isRtl: widget.isRtl,
                     activeT: _activeT.value,
                     stretchPx: _stretchPx,
+                    isDark: widget.isDark,
                     activeColor: widget.activeColor,
                     trackColor: widget.trackColor,
                     fillPaint: _fill,
@@ -260,6 +263,7 @@ final class _FluidSliderPainter extends CustomPainter {
     required this.isRtl,
     required this.activeT,
     required this.stretchPx,
+    required this.isDark,
     required this.activeColor,
     required this.trackColor,
     required this.fillPaint,
@@ -272,6 +276,7 @@ final class _FluidSliderPainter extends CustomPainter {
   final bool isRtl;
   final double activeT;
   final double stretchPx;
+  final bool isDark;
   final Color activeColor;
   final Color trackColor;
   final Paint fillPaint;
@@ -288,6 +293,7 @@ final class _FluidSliderPainter extends CustomPainter {
       isRtl: isRtl,
       activeT: activeT,
       stretchPx: stretchPx,
+      isDark: isDark,
       activeColor: activeColor,
       trackColor: trackColor,
       fillPaint: fillPaint,
@@ -303,6 +309,7 @@ final class _FluidSliderPainter extends CustomPainter {
       old.isRtl != isRtl ||
       old.activeT != activeT ||
       old.stretchPx != stretchPx ||
+      old.isDark != isDark ||
       old.activeColor != activeColor ||
       old.trackColor != trackColor;
 }

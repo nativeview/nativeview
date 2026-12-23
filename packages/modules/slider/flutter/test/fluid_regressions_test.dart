@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
 import 'package:nativeview_slider_flutter/nativeview_slider_flutter.dart';
+import 'package:nativeview_slider_flutter/src/fluid_widget.dart';
 
 final _sliderShape = TableShape(
   SliderTable.key,
@@ -291,5 +292,85 @@ void main() {
     expect(afterDispose.any((v) => v > 0.0), isTrue);
     expect(afterDispose.last, closeTo(0.0, 1e-4));
     await gesture2.up();
+  });
+
+  test('NvSliderTablePainter fluid style honors dark colorScheme track and paints neutral anchor marker',
+      () async {
+    final painter = NvScenePainter(tablePainters: <NvTablePainter>[NvSliderTablePainter()]);
+    addTearDown(painter.dispose);
+
+    final b = SceneBuilder();
+    final r = b.node(const Rect.fromLTWH(0, 0, 160, 28));
+    final sl = b.node(const Rect.fromLTWH(0, 0, 160, 28), parent: r);
+    b
+      ..pinSlot(_sliderShape, 24)
+      ..f32(_sliderShape, sl, SliderTable.value, 0)
+      ..f32(_sliderShape, sl, SliderTable.min, -50)
+      ..f32(_sliderShape, sl, SliderTable.max, 50)
+      ..bits(_sliderShape, sl, SliderTable.style, NvSliderStyle.fluid)
+      ..optBits(_sliderShape, sl, SliderTable.neutralValue, f32ToBits(0.0))
+      ..bits(visualShape, sl, VisualTable.colorScheme, NvColorSchemeHint.dark)
+      ..primarySlot(sl, 24);
+
+    final rgba = await _renderRgba(b.tree(), painter, 160, 28);
+    // Inactive track in dark mode uses #334155 (51, 65, 85), not light #E2E8F0.
+    final trackOff = ((14 * 160) + 30) * 4;
+    expect(
+      (rgba.getUint8(trackOff), rgba.getUint8(trackOff + 1), rgba.getUint8(trackOff + 2)),
+      (0x33, 0x41, 0x55),
+    );
+    // Neutral marker at 50% (x=80) is visibly lighter than the dark track even when value == neutral.
+    final markerOff = ((14 * 160) + 80) * 4;
+    expect(rgba.getUint8(markerOff), greaterThan(0x80));
+    expect(rgba.getUint8(markerOff + 1), greaterThan(0x80));
+    expect(rgba.getUint8(markerOff + 2), greaterThan(0x80));
+  });
+
+  testWidgets('NvSliderFlutterOverlay propagates dark colorScheme and host ThemeData.dark() to NvFluidSliderWidget',
+      (tester) async {
+    SceneReader buildScene(int colorScheme) {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 200, 60));
+      final sl = b.node(const Rect.fromLTWH(10, 10, 180, 36), parent: root);
+      b
+        ..pinSlot(_sliderShape, 24)
+        ..f32(_sliderShape, sl, SliderTable.value, 50)
+        ..f32(_sliderShape, sl, SliderTable.min, 0)
+        ..f32(_sliderShape, sl, SliderTable.max, 100)
+        ..bits(_sliderShape, sl, SliderTable.style, NvSliderStyle.fluid)
+        ..bits(visualShape, sl, VisualTable.colorScheme, colorScheme)
+        ..primarySlot(sl, 24);
+      return b.build();
+    }
+
+    final controller = _MutableController(buildScene(NvColorSchemeHint.auto));
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: SizedBox(
+          width: 200,
+          height: 60,
+          child: NvCanvasView(
+            controller: controller,
+            tablePainters: <NvTablePainter>[NvSliderTablePainter()],
+            overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[NvSliderFlutterOverlay()],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final fluidDarkAuto = tester.widget<NvFluidSliderWidget>(find.byType(NvFluidSliderWidget));
+    expect(fluidDarkAuto.isDark, isTrue);
+    expect(fluidDarkAuto.trackColor, nvColor(nvSliderDarkTrackRgba));
+
+    // Explicit light colorScheme overrides dark host theme.
+    controller.updateScene(buildScene(NvColorSchemeHint.light));
+    await tester.pump();
+    final fluidExplicitLight = tester.widget<NvFluidSliderWidget>(find.byType(NvFluidSliderWidget));
+    expect(fluidExplicitLight.isDark, isFalse);
+    expect(fluidExplicitLight.trackColor, nvColor(NvSliderPolicy.sliderTrackRgba));
   });
 }

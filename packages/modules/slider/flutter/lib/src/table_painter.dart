@@ -78,6 +78,7 @@ final class NvSliderTablePainter extends NvTablePainter {
         );
       }
       try {
+        final isDark = decoded.colorScheme == NvColorSchemeHint.dark;
         if (decoded.isFluid) {
           paintFluidSliderCapsule(
             canvas: canvas,
@@ -89,6 +90,7 @@ final class NvSliderTablePainter extends NvTablePainter {
             isRtl: decoded.isRtl,
             activeT: 0.0,
             stretchPx: 0.0,
+            isDark: isDark,
             activeColor: nvColor(st.activeRgba),
             trackColor: nvColor(st.trackRgba),
             fillPaint: _fill,
@@ -228,6 +230,7 @@ void paintFluidSliderCapsule({
   required bool isRtl,
   required double activeT,
   required double stretchPx,
+  bool isDark = false,
   required Color activeColor,
   required Color trackColor,
   required Paint fillPaint,
@@ -312,15 +315,15 @@ void paintFluidSliderCapsule({
       final tickR = math.min(nvSliderTickDiameter * 0.5, radius * 0.6);
       if (tickR >= 0.5) {
         final inset = math.max(radius, tickR + 1.0);
-        const onFill = Color(0xB4FFFFFF);
-        const onTrack = Color(0x78475569);
+        const onFill = Color(0xCCFFFFFF);
+        final onTrack = isDark ? const Color(0xB094A3B8) : const Color(0xB064748B);
         if (vertical) {
           final cx = trackRect.center.dx;
           final usable = math.max(0.0, trackRect.height - inset * 2.0);
           for (var i = 0; i < renderedTicks; i++) {
             final tf = sliderTickFraction(i, renderedTicks);
             final cy = trackRect.bottom - inset - usable * tf;
-            final inside = tf >= span.start && tf <= span.end && span.end > span.start;
+            final inside = tf >= span.start - 1e-4 && tf <= span.end + 1e-4 && span.end > span.start;
             fillPaint.color = inside ? onFill : onTrack;
             canvas.drawCircle(Offset(cx, cy), tickR, fillPaint);
           }
@@ -330,12 +333,29 @@ void paintFluidSliderCapsule({
           for (var i = 0; i < renderedTicks; i++) {
             final tf = sliderTickFraction(i, renderedTicks);
             final cx = isRtl ? (trackRect.right - inset - usable * tf) : (trackRect.left + inset + usable * tf);
-            final inside = tf >= span.start && tf <= span.end && span.end > span.start;
+            final inside = tf >= span.start - 1e-4 && tf <= span.end + 1e-4 && span.end > span.start;
             fillPaint.color = inside ? onFill : onTrack;
             canvas.drawCircle(Offset(cx, cy), tickR, fillPaint);
           }
         }
       }
+    }
+
+    if (neutralFraction != null && neutralFraction.isFinite) {
+      final nf = neutralFraction.clamp(0.0, 1.0);
+      final markerW = math.min(2.0, thick);
+      fillPaint.color = isDark ? const Color(0xCCCBD5E1) : const Color(0xB0475569);
+      final Rect markerRect;
+      if (vertical) {
+        final my = trackRect.bottom - trackRect.height * nf;
+        markerRect = Rect.fromLTRB(trackRect.left, my - markerW * 0.5, trackRect.right, my + markerW * 0.5);
+      } else {
+        final mx = isRtl
+            ? (trackRect.right - trackRect.width * nf)
+            : (trackRect.left + trackRect.width * nf);
+        markerRect = Rect.fromLTRB(mx - markerW * 0.5, trackRect.top, mx + markerW * 0.5, trackRect.bottom);
+      }
+      canvas.drawRect(markerRect, fillPaint);
     }
   } finally {
     canvas.restore();

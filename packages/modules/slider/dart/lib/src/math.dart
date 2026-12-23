@@ -39,6 +39,12 @@ double get nvSliderTickDiameter => NvSliderPolicy.sliderTickDiameterPx.toDouble(
 /// Default disabled muted RGBA word from [NvSliderPolicy].
 int get nvSliderDefaultDisabledRgba => NvSliderPolicy.sliderDisabledRgba;
 
+/// Default dark-mode inactive track RGBA word (`#334155`, packed `0xAABBGGRR`), matching Skia.
+const int nvSliderDarkTrackRgba = 0xFF554133;
+
+/// Default dark-mode thumb border RGBA word (`#475569`, packed `0xAABBGGRR`), matching Skia.
+const int nvSliderDarkThumbBorderRgba = 0xFF695547;
+
 /// Encodes a slider value as an unsigned 32-bit IEEE-754 `f32` bit pattern (`payload[0]`).
 int encodeSliderValueBits(double v) => f32ToBits(v == 0.0 ? 0.0 : v);
 
@@ -267,19 +273,22 @@ final class NvResolvedSliderStyle {
       );
 }
 
-/// Resolves `nv.slider` colors and opacity from [NvSliderPolicy] merged with optional `tint` and
-/// `Visual` (`background`, `opacity`) overrides.
+/// Resolves `nv.slider` colors and opacity from [NvSliderPolicy] merged with optional `tint`,
+/// `Visual` (`background`, `opacity`) overrides, and [dark] color-scheme defaults.
 NvResolvedSliderStyle resolveSliderStyle({
   bool disabled = false,
   bool coreDisabled = false,
   int? tintRgba,
   int visBackgroundRgba = 0,
   double? explicitOpacity,
+  bool dark = false,
 }) {
   final effectiveDisabled = disabled || coreDisabled;
   final activeRgba = tintRgba ?? NvSliderPolicy.sliderFillRgba;
-  final trackRgba =
-      ((visBackgroundRgba >>> 24) & 0xFF) > 0 ? visBackgroundRgba : NvSliderPolicy.sliderTrackRgba;
+  final trackRgba = ((visBackgroundRgba >>> 24) & 0xFF) > 0
+      ? visBackgroundRgba
+      : (dark ? nvSliderDarkTrackRgba : NvSliderPolicy.sliderTrackRgba);
+  final thumbBorderRgba = dark ? nvSliderDarkThumbBorderRgba : NvSliderPolicy.sliderThumbBorderRgba;
   final hasExplicitOpacity =
       explicitOpacity != null && explicitOpacity.isFinite && explicitOpacity.clamp(0.0, 1.0) < 1.0;
   final opacity = hasExplicitOpacity
@@ -289,7 +298,7 @@ NvResolvedSliderStyle resolveSliderStyle({
     activeRgba: activeRgba,
     trackRgba: trackRgba,
     thumbRgba: NvSliderPolicy.sliderThumbRgba,
-    thumbBorderRgba: NvSliderPolicy.sliderThumbBorderRgba,
+    thumbBorderRgba: thumbBorderRgba,
     opacity: opacity,
     hasExplicitOpacity: hasExplicitOpacity,
     effectiveDisabled: effectiveDisabled,

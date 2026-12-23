@@ -44,6 +44,8 @@ final class NvSliderOverlaySnapshot extends NvOverlayNodeSnapshot {
     required this.label,
     required this.a11yLabel,
     required this.a11yHint,
+    this.colorScheme = NvColorSchemeHint.auto,
+    this.hasExplicitTrackBg = false,
   });
 
   final double value;
@@ -61,6 +63,8 @@ final class NvSliderOverlaySnapshot extends NvOverlayNodeSnapshot {
   final String label;
   final String a11yLabel;
   final String a11yHint;
+  final int colorScheme;
+  final bool hasExplicitTrackBg;
 
   bool get isFluid => sliderStyle == NvSliderStyle.fluid;
 
@@ -89,7 +93,9 @@ final class NvSliderOverlaySnapshot extends NvOverlayNodeSnapshot {
       other.pointerEventsNone == pointerEventsNone &&
       other.label == label &&
       other.a11yLabel == a11yLabel &&
-      other.a11yHint == a11yHint;
+      other.a11yHint == a11yHint &&
+      other.colorScheme == colorScheme &&
+      other.hasExplicitTrackBg == hasExplicitTrackBg;
 
   @override
   int get hashCode => Object.hashAll(<Object?>[
@@ -116,6 +122,8 @@ final class NvSliderOverlaySnapshot extends NvOverlayNodeSnapshot {
         label,
         a11yLabel,
         a11yHint,
+        colorScheme,
+        hasExplicitTrackBg,
       ]);
 }
 
@@ -212,6 +220,8 @@ final class NvSliderFlutterOverlay extends NvTableOverlay<NvSliderOverlaySnapsho
       label: decoded.label,
       a11yLabel: decoded.a11yLabel,
       a11yHint: decoded.a11yHint,
+      colorScheme: decoded.colorScheme,
+      hasExplicitTrackBg: decoded.hasExplicitTrackBg,
     );
   }
 
@@ -246,8 +256,13 @@ final class NvSliderFlutterOverlay extends NvTableOverlay<NvSliderOverlaySnapsho
             ? math.min(snapshot.tickCount, NvSliderPolicy.sliderMaxRenderedTicks) - 1
             : sliderDivisions(bounds.min, bounds.max, snapshot.step))
         : null;
+    final hostDark = Theme.of(context).brightness == Brightness.dark;
+    final isDark = snapshot.colorScheme == NvColorSchemeHint.dark ||
+        (snapshot.colorScheme == NvColorSchemeHint.auto && hostDark);
     final activeColor = nvColor(st.activeRgba);
-    final inactiveColor = nvColor(st.trackRgba);
+    final inactiveColor = (!snapshot.hasExplicitTrackBg && isDark)
+        ? nvColor(nvSliderDarkTrackRgba)
+        : nvColor(st.trackRgba);
 
     void dispatchRawEvent(int eventId, double payloadValue) {
       final bits = encodeSliderValueBits(payloadValue);
@@ -300,6 +315,7 @@ final class NvSliderFlutterOverlay extends NvTableOverlay<NvSliderOverlaySnapsho
         vertical: snapshot.vertical,
         isRtl: snapshot.isRtl,
         interactive: interactive && hasRange,
+        isDark: isDark,
         activeColor: activeColor,
         trackColor: inactiveColor,
         onChanged: (v) => dispatchRawEvent(SliderTable.eventChange, v),
