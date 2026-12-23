@@ -152,7 +152,8 @@ Every platform leaf splits rendering into a standalone view taking flat `nv.res.
 | **Desktop Skia**                 | Skia (`Metal` / `Vulkan` / `D3D12` / CPU)                 |       Yes       |         Yes         | `packages/modules/canvas/skia`            |
 | **Web**                          | HTML5 `<canvas>` `CanvasRenderingContext2D` + DPR watcher |       Yes       |         Yes         | `packages/modules/canvas/web`             |
 | **macOS & iOS (AppKit / UIKit)** | CoreGraphics (`CGContextRef`)                             |       No        |         Yes         | `packages/modules/canvas/apple`           |
-| **macOS & iOS (SwiftUI)**        | `GraphicsContext` via `NativeViewCanvasAppleCore`         |       No        |         Yes         | `packages/modules/canvas/swiftui`         |
+| **macOS & iOS (SwiftUI)**        | CoreGraphics via `NvCanvas`                               |       No        |         Yes         | `packages/modules/canvas/apple`           |
+| **watchOS**                      | SwiftUI `GraphicsContext`                                 |       No        |         Yes         | `packages/modules/canvas/watchos`         |
 | **Android (Views)**              | `android.graphics.Canvas` / `Paint` / `Path`              |       No        |         Yes         | `packages/modules/canvas/android`         |
 | **Android (Compose)**            | `DrawScope` via `NvDrawListPainter`                       |       No        |         Yes         | `packages/modules/canvas/compose`         |
 | **Windows**                      | Direct2D (`ID2D1RenderTarget` / `ID2D1PathGeometry`)      |       No        |         Yes         | `packages/modules/canvas/windows`         |

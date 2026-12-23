@@ -295,7 +295,8 @@ fn main() {
 | :--- | :--- | :--- | :--- |
 | **macOS (AppKit)** | `NSSwitch` (`NvMacSwitch`) | Child container | `packages/modules/toggle/apple` (`nv::toggle_apple`); first-click activation + focus forwarding. |
 | **iOS / visionOS (UIKit)** | `UISwitch` | Child container | `packages/modules/toggle/apple` (`nv::toggle_apple`); sets `UIAccessibilityTraitToggleButton`. |
-| **Apple SwiftUI / WidgetKit** | `NvToggleDisplayView` / `NvToggleWidgetView<Intent>` | Overlay deferral | `packages/modules/toggle/swiftui` (`NvToggleDescriptor`) + `apple` (`WidgetKit` requires iOS 17+ / macOS 14+). |
+| **Apple SwiftUI / WidgetKit** | `NvToggleDisplayView` / `NvToggleWidgetView<Intent>` | Overlay deferral | `packages/modules/toggle/apple` (`WidgetKit` requires iOS 17+ / macOS 14+). |
+| **watchOS** | SwiftUI `Toggle` (`NvToggleDescriptor`) | Overlay deferral | `packages/modules/toggle/watchos`. |
 | **Android (Views)** | `android.widget.Switch` | `FrameLayout` | `packages/modules/toggle/android` (`NvToggleAndroidComponent`); also provides `ToggleRemoteViews` (API 31+ `@RemoteView` `Switch`, API 24–30 compat) and `ToggleCanvasPainter`. |
 | **Android (Jetpack Compose)** | Material 3 `Switch` | Child container | `packages/modules/toggle/compose` (`NvToggleComposeComponent`); sets `Role.Switch` and `ToggleableState`. |
 | **Web** | `<input type="checkbox" role="switch">` | Preserves tag/children, syncs ARIA | `packages/modules/toggle/web` (`nativeview-toggle-web`); `@layer nv-base` styles below user `@layer nv-s`, controlled snapback on `wasm32`. |

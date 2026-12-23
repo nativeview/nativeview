@@ -223,7 +223,7 @@ crate-type = ["rlib", "cdylib"]
 nativeview = { workspace = true, features = ["core", "ui"] }
 ```
 ::step{title="Export App via nv_get_interface"}
-Place the `App()` component from the Rust tab above in `examples/my-app/src/lib.rs`, then wire it into `ReactiveSurfaceApp` and `export_nv_app!`. Only a leaf package may invoke `export_nv_app!`: one no other crate depends on and without `[[bin]]` targets. Otherwise every artifact linking two apps (or the app's own binary) carries a duplicate `nv_get_interface`. Once another crate depends on your app, move the export into a thin `crate-type = ["cdylib"]` crate that depends on it (see `examples/studio-workspace/cdylib`).
+Place the `App()` component from the Rust tab above in your app's `src/lib.rs`, then wire it into `ReactiveSurfaceApp` and `export_nv_app!`. Only a leaf package may invoke `export_nv_app!`: one no other crate depends on and without `[[bin]]` targets. Otherwise every artifact linking two apps (or the app's own binary) carries a duplicate `nv_get_interface`. Once another crate depends on your app, move the export into a thin `crate-type = ["cdylib"]` crate that depends on it (see `examples/studio-workspace/cdylib`).
 
 ```rust title="examples/my-app/src/lib.rs"
 #[cfg(not(target_arch = "wasm32"))]
