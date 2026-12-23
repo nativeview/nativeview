@@ -390,3 +390,164 @@ fn closes_non_rust_langonly_nested_langtabs_and_incomplete_subpage_loopholes() {
     );
     assert!(validate_langtabs_allowlist_format("# comment\nalpha\nbeta\n").is_empty());
 }
+
+#[test]
+fn recognizes_md_and_mdx_doc_page_paths() {
+    assert!(is_doc_page_path("docs/content/guides/routing.mdx"));
+    assert!(is_doc_page_path("docs/content/guides/routing.md"));
+    assert!(is_doc_page_path("index.md"));
+    assert!(!is_doc_page_path("docs/content/_meta.toml"));
+    assert!(!is_doc_page_path("docs/content/image.png"));
+    assert!(!is_doc_page_path("docs/content/readme.txt"));
+}
+
+#[test]
+fn parses_and_validates_lang_only_language_lists() {
+    assert_eq!(
+        parse_lang_only_languages("rust, swift, rs"),
+        Ok(vec![ApiLanguage::Rust, ApiLanguage::Swift])
+    );
+    assert!(parse_lang_only_languages("").is_err());
+    assert!(parse_lang_only_languages(" , ").is_err());
+    assert!(parse_lang_only_languages("rust,python").is_err());
+}
+
+#[test]
+fn partial_langtabs_still_requires_at_least_two_distinct_sdk_languages() {
+    // A 1-language `<LangTabs>` under `docs/content/hosts/` must FAIL so it cannot bypass
+    // unwrapped-Rust checks.
+    let single = compile_document(
+        "/hosts/sneaky",
+        "docs/content/hosts/sneaky.mdx",
+        "---\ntitle: Sneaky\n---\n\n<LangTabs>\n\n```rust\nfn leak() {}\n```\n\n</LangTabs>\n",
+    );
+    let single_issues = validate_page_lang_blocks(&single.blocks, true);
+    assert!(
+        single_issues
+            .iter()
+            .any(|i| i.message.contains("at least 2 distinct SDK languages")),
+        "1-language <LangTabs> must fail even when allow_partial_langtabs is true: {single_issues:?}"
+    );
+
+    // Two duplicate Rust blocks count as only 1 distinct language and also fail duplicate check.
+    let dup_single = compile_document(
+        "/hosts/dup",
+        "docs/content/hosts/dup.mdx",
+        "---\ntitle: Dup\n---\n\n<LangTabs>\n\n```rust\nfn a() {}\n```\n\n```rs\nfn b() {}\n```\n\n</LangTabs>\n",
+    );
+    let dup_issues = validate_page_lang_blocks(&dup_single.blocks, true);
+    assert!(
+        dup_issues
+            .iter()
+            .any(|i| i.message.contains("has two Rust blocks")),
+        "duplicate language tab must be flagged: {dup_issues:?}"
+    );
+    assert!(
+        dup_issues
+            .iter()
+            .any(|i| i.message.contains("at least 2 distinct SDK languages")),
+        "duplicate 1-language <LangTabs> must fail distinct-language count: {dup_issues:?}"
+    );
+
+    // A 2-language `<LangTabs>` (e.g. `hosts/swiftui-flutter.mdx`) passes when partial is allowed
+    // and fails when all 6 languages are required.
+    let pair = compile_document(
+        "/hosts/swiftui-flutter",
+        "docs/content/hosts/swiftui-flutter.mdx",
+        "---\ntitle: SwiftUI & Flutter\n---\n\n<LangTabs>\n\n```swift\nlet a = 1\n```\n\n```dart\nfinal a = 1;\n```\n\n</LangTabs>\n",
+    );
+    assert!(
+        validate_page_lang_blocks(&pair.blocks, true).is_empty(),
+        "2-language host comparison <LangTabs> must pass when allow_partial_langtabs is true"
+    );
+    assert!(
+        validate_page_lang_blocks(&pair.blocks, false)
+            .iter()
+            .any(|i| i.message.contains("missing SDK language(s)")),
+        "2-language <LangTabs> must fail when all 6 languages are required"
+    );
+}
+
+#[test]
+fn validate_page_lang_blocks_catches_structural_langtabs_and_langonly_errors() {
+    let mdx = "\
+---
+title: Broken
+---
+
+<LangTabs>
+</LangTabs>
+
+<LangTabs>
+
+Not a code block.
+
+```bash
+echo no sdk meta
+```
+
+```rust
+fn a() {}
+```
+
+```rust
+fn b() {}
+```
+
+</LangTabs>
+
+<LangOnly lang=\"\">
+
+Plain text
+
+</LangOnly>
+
+<LangOnly lang=\"rust,bogus\">
+
+```rust
+fn leaked_because_langonly_invalid() {}
+```
+
+</LangOnly>
+";
+    let page = compile_document("/broken", "broken.mdx", mdx);
+    let issues = validate_page_lang_blocks(&page.blocks, false);
+    assert!(
+        issues.iter().any(|i| i.message.contains("<LangTabs> is empty")),
+        "empty <LangTabs> must fail: {issues:?}"
+    );
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.message.contains("children must be fenced code blocks")),
+        "non-codeblock child must fail: {issues:?}"
+    );
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.message.contains("names no SDK language")),
+        "unrecognized language block must fail: {issues:?}"
+    );
+    assert!(
+        issues.iter().any(|i| i.message.contains("has two Rust blocks")),
+        "duplicate language tab must fail: {issues:?}"
+    );
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.message.contains("requires a non-empty `lang` attribute")),
+        "empty <LangOnly lang> must fail: {issues:?}"
+    );
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.message.contains("unknown SDK language `bogus`")),
+        "invalid <LangOnly> token must fail: {issues:?}"
+    );
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.message.contains("Unwrapped `rust` code block")),
+        "rust block inside invalid <LangOnly> must also be flagged as unwrapped: {issues:?}"
+    );
+}

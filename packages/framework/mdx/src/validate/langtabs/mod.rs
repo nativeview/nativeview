@@ -36,9 +36,15 @@ pub fn frontmatter_is_rust_only(fm: &Frontmatter) -> bool {
         .is_some_and(|badge| badge.trim().eq_ignore_ascii_case("rust-only"))
 }
 
+/// Returns `true` when `path` is a Markdown or MDX documentation page (`.mdx` or `.md`).
+#[must_use]
+pub fn is_doc_page_path(path: &str) -> bool {
+    path.ends_with(".mdx") || path.ends_with(".md")
+}
+
 /// Returns `true` when a `docs/content/` page lives under `hosts/` (where host-specific
 /// comparison pages such as `hosts/swiftui-flutter.mdx` intentionally show a subset of SDK
-/// languages in `<LangTabs>`).
+/// languages in `<LangTabs>`, still requiring at least 2 distinct SDK languages).
 #[must_use]
 pub fn content_page_allows_partial_langtabs(path: &str) -> bool {
     let normalized = path.trim_start_matches('/');
@@ -46,6 +52,65 @@ pub fn content_page_allows_partial_langtabs(path: &str) -> bool {
         .strip_prefix("docs/content/")
         .unwrap_or(normalized);
     rel.starts_with("hosts/")
+}
+
+/// Parses the comma-separated `lang` attribute of `<LangOnly lang="rust,cpp">`.
+///
+/// Returns deduplicated [`ApiLanguage`] values in source order, or an actionable error message
+/// when the attribute is empty or names an unknown SDK language token.
+pub fn parse_lang_only_languages(raw: &str) -> Result<Vec<ApiLanguage>, String> {
+    let mut out = Vec::new();
+    for part in raw.split(',') {
+        let token = part.trim();
+        if token.is_empty() {
+            continue;
+        }
+        let Some(lang) = ApiLanguage::parse(token) else {
+            return Err(format!(
+                "unknown SDK language `{token}` in <{LANG_ONLY_COMPONENT} lang=...> (expected rust, swift, kotlin, dart, cpp, or typescript)"
+            ));
+        };
+        if !out.contains(&lang) {
+            out.push(lang);
+        }
+    }
+    if out.is_empty() {
+        return Err(format!(
+            "<{LANG_ONLY_COMPONENT}> requires a non-empty `lang` attribute"
+        ));
+    }
+    Ok(out)
+}
+
+/// One page-level `<LangTabs>` / `<LangOnly>` / unwrapped-Rust validation issue produced by
+/// [`validate_page_lang_blocks`] or [`validate_page_lang_blocks_with_coverage`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LangPageIssue {
+    /// 1-based starting line number in the source document.
+    pub line: usize,
+    /// 1-based starting column number in the source document.
+    pub column: usize,
+    /// Short offending snippet (for example `` ```rust ``, `<LangTabs>`, or missing language names).
+    pub snippet: String,
+    /// Actionable human-readable diagnostic message.
+    pub message: String,
+}
+
+/// Language-coverage policy for `<LangTabs>` blocks checked by
+/// [`validate_page_lang_blocks_with_coverage`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LangTabsCoverage {
+    /// Every `<LangTabs>` must cover all 6 SDK languages ([`ApiLanguage::ALL`]) and never nest
+    /// inside `<LangOnly>`.
+    AllSix,
+    /// Host comparison pages (`docs/content/hosts/`): every `<LangTabs>` must cover at least 2
+    /// distinct SDK languages (a 1-language `<LangTabs>` is rejected so it cannot bypass
+    /// unwrapped-Rust checks) and never nest inside `<LangOnly>`.
+    AtLeastTwo,
+    /// Allowlisted spec crate entry pages (`docs/langtabs-allowlist.txt`): unwrapped Rust/TOML,
+    /// `<LangOnly>` syntax, and `<LangTabs>` structural checks still run, while missing-language
+    /// coverage and nesting checks are deferred to the allowlist ratchet.
+    Allowlisted,
 }
 
 /// A `<LangTabs>` block that omits one or more of the 6 SDK languages or is nested inside
@@ -64,21 +129,11 @@ pub struct IncompleteLangTabs {
 /// Returns `true` when `comp` (`<LangOnly>`) restricts visibility strictly to Rust (`lang="rust"`,
 /// case-insensitive, with at least one token and every token parsing to [`ApiLanguage::Rust`]).
 fn lang_only_is_strictly_rust(comp: &ComponentNode) -> bool {
-    let Some(PropValue::String(raw)) = comp.prop("lang") else {
-        return false;
-    };
-    let mut found_any = false;
-    for part in raw.split(',') {
-        let token = part.trim();
-        if token.is_empty() {
-            continue;
-        }
-        found_any = true;
-        if ApiLanguage::parse(token) != Some(ApiLanguage::Rust) {
-            return false;
-        }
-    }
-    found_any
+    matches!(
+        comp.prop("lang"),
+        Some(PropValue::String(raw))
+            if parse_lang_only_languages(raw).as_deref() == Ok([ApiLanguage::Rust].as_slice())
+    )
 }
 
 /// Returns `true` for a cross-language `nativeview.toml` app build manifest block
@@ -142,21 +197,8 @@ fn walk_blocks_for_unwrapped_rust(blocks: &[Block], out: &mut Vec<UnwrappedRustC
     for block in blocks {
         match block {
             Block::CodeBlock(cb) => {
-                if let Some(raw_lang) = cb.lang.as_deref() {
-                    let token = raw_lang
-                        .split(',')
-                        .next()
-                        .unwrap_or(raw_lang)
-                        .trim()
-                        .to_ascii_lowercase();
-                    if matches!(token.as_str(), "rust" | "rs" | "toml")
-                        && !is_cross_language_manifest(&token, cb)
-                    {
-                        out.push(UnwrappedRustCodeBlock {
-                            line: cb.line,
-                            lang: token,
-                        });
-                    }
+                if let Some(lang) = unwrapped_rust_fence_token(cb) {
+                    out.push(UnwrappedRustCodeBlock { line: cb.line, lang });
                 }
             }
             Block::Component(comp) => {
@@ -338,6 +380,236 @@ fn walk_blocks_for_langtabs(blocks: &[Block], best_missing: &mut Option<Vec<ApiL
                 walk_blocks_for_langtabs(children, best_missing);
             }),
         }
+    }
+}
+
+/// Validates all page-level `<LangTabs>`, `<LangOnly>`, and unwrapped Rust/TOML rules in a single
+/// pass.
+///
+/// When `allow_partial_langtabs` is `false`, every `<LangTabs>` must cover all 6 SDK languages;
+/// when `true` (`docs/content/hosts/`), every `<LangTabs>` must still cover at least 2 distinct
+/// SDK languages so a 1-language `<LangTabs>` cannot bypass unwrapped-Rust checks.
+#[must_use]
+pub fn validate_page_lang_blocks(blocks: &[Block], allow_partial_langtabs: bool) -> Vec<LangPageIssue> {
+    let coverage = if allow_partial_langtabs {
+        LangTabsCoverage::AtLeastTwo
+    } else {
+        LangTabsCoverage::AllSix
+    };
+    validate_page_lang_blocks_with_coverage(blocks, coverage)
+}
+
+/// Validates all page-level `<LangTabs>`, `<LangOnly>`, and unwrapped Rust/TOML rules using an
+/// explicit [`LangTabsCoverage`] policy:
+///
+/// - Unwrapped `rust`, `rs`, or non-`nativeview.toml` `toml` code blocks outside `<LangTabs>` and
+///   strictly Rust `<LangOnly lang="rust">`.
+/// - `<LangOnly lang="...">` attribute validation via [`parse_lang_only_languages`].
+/// - `<LangTabs>` structural checks (non-empty, fenced `CodeBlock` children only, recognized SDK
+///   language on every child, no duplicate SDK language tabs).
+/// - `<LangTabs>` nesting inside `<LangOnly>` and SDK language coverage per `coverage`.
+#[must_use]
+pub fn validate_page_lang_blocks_with_coverage(
+    blocks: &[Block],
+    coverage: LangTabsCoverage,
+) -> Vec<LangPageIssue> {
+    let mut out = Vec::new();
+    walk_page_lang_blocks(blocks, false, false, coverage, &mut out);
+    out
+}
+
+fn walk_page_lang_blocks(
+    blocks: &[Block],
+    in_strict_rust_lang_only: bool,
+    in_any_lang_only: bool,
+    coverage: LangTabsCoverage,
+    out: &mut Vec<LangPageIssue>,
+) {
+    for block in blocks {
+        match block {
+            Block::CodeBlock(cb) => {
+                if !in_strict_rust_lang_only
+                    && let Some(token) = unwrapped_rust_fence_token(cb)
+                {
+                    out.push(LangPageIssue {
+                        line: cb.line,
+                        column: 1,
+                        snippet: format!("```{token}"),
+                        message: format!(
+                            "Unwrapped `{token}` code block: upgrade to a 6-language `<LangTabs>` block or wrap Rust-only snippets in `<LangOnly lang=\"rust\">` ([INV:langtabs-complete])"
+                        ),
+                    });
+                }
+            }
+            Block::Component(comp) if comp.name == LANG_ONLY_COMPONENT => {
+                let raw = match comp.prop("lang") {
+                    Some(PropValue::String(s)) => s.as_str(),
+                    _ => "",
+                };
+                let is_strictly_rust = match parse_lang_only_languages(raw) {
+                    Ok(langs) => langs.as_slice() == [ApiLanguage::Rust],
+                    Err(msg) => {
+                        out.push(LangPageIssue {
+                            line: comp.pos.line,
+                            column: comp.pos.column,
+                            snippet: format!("<{LANG_ONLY_COMPONENT}>"),
+                            message: format!("{msg} ([INV:langtabs-complete])"),
+                        });
+                        false
+                    }
+                };
+                walk_page_lang_blocks(
+                    &comp.children,
+                    in_strict_rust_lang_only || is_strictly_rust,
+                    true,
+                    coverage,
+                    out,
+                );
+            }
+            Block::Component(comp) if comp.name == LANG_TABS_COMPONENT => {
+                validate_lang_tabs_component(comp, in_any_lang_only, coverage, out);
+            }
+            Block::Component(comp) => {
+                walk_page_lang_blocks(
+                    &comp.children,
+                    in_strict_rust_lang_only,
+                    in_any_lang_only,
+                    coverage,
+                    out,
+                );
+            }
+            other => visit_non_component_children(other, &mut |children| {
+                walk_page_lang_blocks(
+                    children,
+                    in_strict_rust_lang_only,
+                    in_any_lang_only,
+                    coverage,
+                    out,
+                );
+            }),
+        }
+    }
+}
+
+fn unwrapped_rust_fence_token(cb: &CodeBlock) -> Option<String> {
+    let raw_lang = cb.lang.as_deref()?;
+    let token = raw_lang
+        .split(',')
+        .next()
+        .unwrap_or(raw_lang)
+        .trim()
+        .to_ascii_lowercase();
+    if matches!(token.as_str(), "rust" | "rs" | "toml") && !is_cross_language_manifest(&token, cb) {
+        Some(token)
+    } else {
+        None
+    }
+}
+
+fn validate_lang_tabs_component(
+    comp: &ComponentNode,
+    in_any_lang_only: bool,
+    coverage: LangTabsCoverage,
+    out: &mut Vec<LangPageIssue>,
+) {
+    if in_any_lang_only && coverage != LangTabsCoverage::Allowlisted {
+        out.push(LangPageIssue {
+            line: comp.pos.line,
+            column: comp.pos.column,
+            snippet: format!("<{LANG_TABS_COMPONENT}>"),
+            message: format!(
+                "nests `<{LANG_TABS_COMPONENT}>` inside `<{LANG_ONLY_COMPONENT}>`, hiding it from non-matching languages ([INV:langtabs-complete])"
+            ),
+        });
+    }
+
+    if comp.children.is_empty() {
+        out.push(LangPageIssue {
+            line: comp.pos.line,
+            column: comp.pos.column,
+            snippet: format!("<{LANG_TABS_COMPONENT}>"),
+            message: format!("<{LANG_TABS_COMPONENT}> is empty ([INV:langtabs-complete])"),
+        });
+        return;
+    }
+
+    let mut present = BTreeSet::new();
+    for child in &comp.children {
+        match child {
+            Block::CodeBlock(cb) => match code_block_sdk_language(cb) {
+                Some(language) if !present.insert(language) => out.push(LangPageIssue {
+                    line: cb.line,
+                    column: 1,
+                    snippet: format!("<{LANG_TABS_COMPONENT}> ({})", language.as_str()),
+                    message: format!(
+                        "<{LANG_TABS_COMPONENT}> has two {} blocks ([INV:langtabs-complete])",
+                        language.label()
+                    ),
+                }),
+                Some(_) => {}
+                None => out.push(LangPageIssue {
+                    line: cb.line,
+                    column: 1,
+                    snippet: cb.lang.clone().unwrap_or_default(),
+                    message: format!(
+                        "<{LANG_TABS_COMPONENT}> block `{}` names no SDK language: use a language fence tag or add `sdk=<rust|swift|kotlin|dart|cpp|typescript>` ([INV:langtabs-complete])",
+                        cb.lang.as_deref().unwrap_or("")
+                    ),
+                }),
+            },
+            _ => out.push(LangPageIssue {
+                line: comp.pos.line,
+                column: comp.pos.column,
+                snippet: format!("<{LANG_TABS_COMPONENT}>"),
+                message: format!(
+                    "<{LANG_TABS_COMPONENT}> children must be fenced code blocks ([INV:langtabs-complete])"
+                ),
+            }),
+        }
+    }
+
+    match coverage {
+        LangTabsCoverage::AllSix => {
+            let missing: Vec<&str> = ApiLanguage::ALL
+                .into_iter()
+                .filter(|lang| !present.contains(lang))
+                .map(ApiLanguage::as_str)
+                .collect();
+            if !missing.is_empty() {
+                let names = missing.join(", ");
+                out.push(LangPageIssue {
+                    line: comp.pos.line,
+                    column: comp.pos.column,
+                    snippet: names.clone(),
+                    message: format!(
+                        "`<{LANG_TABS_COMPONENT}>` is missing SDK language(s): {names} ([INV:langtabs-complete])"
+                    ),
+                });
+            }
+        }
+        LangTabsCoverage::AtLeastTwo => {
+            if present.len() < 2 {
+                let found: Vec<&str> = present.iter().map(|l| l.as_str()).collect();
+                let found_desc = if found.is_empty() {
+                    "0".to_owned()
+                } else {
+                    format!("{} ({})", found.len(), found.join(", "))
+                };
+                out.push(LangPageIssue {
+                    line: comp.pos.line,
+                    column: comp.pos.column,
+                    snippet: if found.is_empty() {
+                        format!("<{LANG_TABS_COMPONENT}>")
+                    } else {
+                        found.join(", ")
+                    },
+                    message: format!(
+                        "`<{LANG_TABS_COMPONENT}>` requires at least 2 distinct SDK languages (found {found_desc}); wrap single-language snippets in `<{LANG_ONLY_COMPONENT}>` instead ([INV:langtabs-complete])"
+                    ),
+                });
+            }
+        }
+        LangTabsCoverage::Allowlisted => {}
     }
 }
 

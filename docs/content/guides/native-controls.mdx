@@ -24,7 +24,13 @@ Both families bind to the same reactive signals and can be mixed freely inside t
 - **Use styled `nativeview-ui` components** (`Button`, `Switch`, `Checkbox`, `Slider`, `Select`, `DatePicker`) when you need identical custom visual styling across every platform, design-system tokens on every state layer, or arbitrary child trees inside a button or option.
 - **Use `Native*` controls** (`NativeButton`, `NativeSwitch`, `NativeCheckbox`, `NativeProgress`, `NativeSlider`, `NativeStepper`, `NativeSelect`, `NativeSegmentedControl`, `NativeDatePicker`, `NativeTimePicker`, `NativeColorPicker`) when you want OS-native appearance, platform popovers and dialogs (system select menus, date and time pickers, color wells), and built-in platform accessibility and input behavior.
 
-All 11 `Native*` components are leaf views: they accept props and callbacks directly and take no child elements. A leaf draws no text of its own: its `label` is the control's accessible name, not visible text. Every type shown below is re-exported from `nativeview_ui::prelude::*`, with `CalendarDate` and `CalendarTime` from `nativeview_i18n`, `ColorRgba` from `nativeview_abi`, `PressHaptic` from `nativeview_haptics`, and `LayoutDirection` from `nativeview_tables`.
+All 11 `Native*` components are leaf views: they accept props and callbacks directly and take no child elements. A leaf draws no text of its own: its `label` is the control's accessible name, not visible text.
+
+<LangOnly lang="rust">
+
+Every type shown below is re-exported from `nativeview_ui::prelude::*`, with `CalendarDate` and `CalendarTime` from `nativeview_i18n`, `ColorRgba` from `nativeview_abi`, `PressHaptic` from `nativeview_haptics`, and `LayoutDirection` from `nativeview_tables`.
+
+</LangOnly>
 
 ## Visible Labels, Helper and Error Text
 
@@ -132,7 +138,7 @@ pub fn ActionsAndBooleans() -> impl View {
 </LangOnly>
 
 - `NativeButton` supports `variant` (`ButtonVariant::Primary`, `Secondary`, `Outline`, `Ghost`, `Destructive`), `size` (`ButtonSize::Sm`, `Md`, `Lg`), `role` (`ButtonRole`), `disabled`, `loading`, `tint`, and optional `haptic` (`nativeview_haptics::PressHaptic`).
-- `NativeCheckbox` emits the toggled boolean in `on_change: Callback<bool>`. For standard two-state checkboxes, map `true` / `false` to `CheckboxState::Checked` / `CheckboxState::Unchecked`; for tri-state checkboxes, compute the next `CheckboxState` from your signal as shown above.
+- `NativeCheckbox` emits the toggled boolean in `on_change: Callback<bool>`. For standard two-state checkboxes, map `true` / `false` to `CheckboxState::Checked` / `CheckboxState::Unchecked`; for tri-state checkboxes, compute the next `CheckboxState` directly from your signal state.
 
 ## Numeric & Progress
 

@@ -367,6 +367,22 @@ fn enforces_docs_content_unwrapped_fences_partial_langtabs_and_exemptions() {
                 "docs/content/hosts/probe-nested.mdx".into(),
                 "---\ntitle: Nested Host\n---\n\n<LangOnly lang=\"swift\">\n\n<LangTabs>\n\n```swift\nlet _ = 1\n```\n\n```dart\nfinal x = 1;\n```\n\n</LangTabs>\n\n</LangOnly>\n".into(),
             ),
+            (
+                "docs/content/hosts/probe-single.mdx".into(),
+                "---\ntitle: Single Host\n---\n\n<LangTabs>\n\n```rust\nfn sneaky() {}\n```\n\n</LangTabs>\n".into(),
+            ),
+            (
+                "docs/content/guides/probe-plain.md".into(),
+                "---\ntitle: Plain Markdown\n---\n\n```rust\nfn md_leak() {}\n```\n".into(),
+            ),
+            (
+                "packages/modules/probe-md/docs/index.mdx".into(),
+                COMPLETE_MDX.into(),
+            ),
+            (
+                "packages/modules/probe-md/docs/extra.md".into(),
+                "---\ntitle: Extra MD\n---\n\n```rust\nfn module_md_leak() {}\n```\n".into(),
+            ),
         ],
         &dir.join("bad"),
     );
@@ -396,6 +412,25 @@ fn enforces_docs_content_unwrapped_fences_partial_langtabs_and_exemptions() {
             v.path == "docs/content/hosts/probe-nested.mdx" && v.reason.contains("nests `<LangTabs>` inside `<LangOnly>`")
         }),
         "<LangTabs> nested inside <LangOnly> under docs/content/hosts/ must fail: {bad_v:?}"
+    );
+    assert!(
+        bad_v.iter().any(|v| {
+            v.path == "docs/content/hosts/probe-single.mdx"
+                && v.reason.contains("at least 2 distinct SDK languages")
+        }),
+        "1-language <LangTabs> under docs/content/hosts/ must fail: {bad_v:?}"
+    );
+    assert!(
+        bad_v.iter().any(|v| {
+            v.path == "docs/content/guides/probe-plain.md" && v.reason.contains("Unwrapped `rust`")
+        }),
+        "unwrapped rust fence on docs/content/guides/*.md must fail: {bad_v:?}"
+    );
+    assert!(
+        bad_v.iter().any(|v| {
+            v.path == "packages/modules/probe-md/docs/extra.md" && v.reason.contains("Unwrapped `rust`")
+        }),
+        "unwrapped rust fence on colocated module docs/*.md must fail: {bad_v:?}"
     );
 
     let ok_idx = base.overlaid(

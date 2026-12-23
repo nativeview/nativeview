@@ -131,7 +131,7 @@ let tab = TypedStyle::new()
 
 </LangOnly>
 
-`BoxShape::scoop(r)` and `BoxShape::notch(r)` set the other corner styles on all four corners; `.corner_shape(kind)` restyles every corner of an existing rectangle.
+`BoxShape::rect(r)`, `BoxShape::squircle(r)`, `BoxShape::bevel(r)`, `BoxShape::scoop(r)`, `BoxShape::notch(r)`, and `BoxShape::capsule()` build rectangles with uniform corner styles; `BoxShape::corners(tl, tr, br, bl)` sets each corner individually, and `.corner_shape(kind)` restyles every corner of an existing rectangle.
 
 Two corner kinds have a parameter:
 

@@ -140,12 +140,14 @@ pub use stream::{StreamDelta, StreamOptions, StreamingMarkdownParser};
 pub use validate::{
     ChildPropRef, ComponentRegistry, ComponentSchema, DOCS_CONTENT_DIR, Diagnostic, DiagnosticKind,
     DiagnosticSeverity, DocsDiagnostic, IncompleteLangTabs, LANG_ONLY_COMPONENT,
-    LANG_TABS_COMPONENT, LANGTABS_ALLOWLIST_PATH, LangTabsCompleteness, MdxPropType, PropSchema,
-    UnwrappedRustCodeBlock, VALID_PAGE_TYPES, check_blocks_langtabs_complete,
-    code_block_sdk_language, content_page_allows_partial_langtabs, find_incomplete_langtabs,
-    find_unwrapped_rust_code_blocks, frontmatter_is_rust_only, is_allowed_badge,
-    parse_langtabs_allowlist, validate_langtabs_allowlist_format, validate_meta_manifests,
-    validate_page_guidelines, validate_site, validate_site_guidelines,
+    LANG_TABS_COMPONENT, LANGTABS_ALLOWLIST_PATH, LangPageIssue, LangTabsCompleteness,
+    LangTabsCoverage, MdxPropType, PropSchema, UnwrappedRustCodeBlock, VALID_PAGE_TYPES,
+    check_blocks_langtabs_complete, code_block_sdk_language, content_page_allows_partial_langtabs,
+    find_incomplete_langtabs, find_unwrapped_rust_code_blocks, frontmatter_is_rust_only,
+    is_allowed_badge, is_doc_page_path, parse_lang_only_languages, parse_langtabs_allowlist,
+    validate_langtabs_allowlist_format, validate_meta_manifests, validate_page_guidelines,
+    validate_page_lang_blocks, validate_page_lang_blocks_with_coverage, validate_site,
+    validate_site_guidelines,
 };
 
 /// Compilation options for [`compile_document_with_options`] and [`compile_site`].

@@ -241,6 +241,16 @@ fn validate_content_dir_guards_docs_content_pages_and_exempts_manifest_and_hosts
         "---\ntitle: Nested\n---\n\n<LangOnly lang=\"swift\">\n\n<LangTabs>\n\n```swift\nlet _ = 1\n```\n\n```dart\nfinal x = 1;\n```\n\n</LangTabs>\n\n</LangOnly>\n",
     )
     .unwrap();
+    std::fs::write(
+        hosts.join("single.mdx"),
+        "---\ntitle: Single Host\n---\n\n<LangTabs>\n\n```rust\nfn sneaky() {}\n```\n\n</LangTabs>\n",
+    )
+    .unwrap();
+    std::fs::write(
+        guides.join("plain.md"),
+        "---\ntitle: Plain Markdown\n---\n\n```rust\nfn md_leak() {}\n```\n",
+    )
+    .unwrap();
     // Exempt: nativeview.toml manifest + 2-language Swift/Dart <LangTabs> under hosts/.
     std::fs::write(
         guides.join("manifest.mdx"),
@@ -283,6 +293,20 @@ fn validate_content_dir_guards_docs_content_pages_and_exempts_manifest_and_hosts
             d.file == "hosts/nested.mdx" && d.message.contains("nests `<LangTabs>` inside `<LangOnly>`")
         }),
         "<LangTabs> nested inside <LangOnly> under hosts/ must fail: {:?}",
+        report.diagnostics
+    );
+    assert!(
+        report.diagnostics.iter().any(|d| {
+            d.file == "hosts/single.mdx" && d.message.contains("at least 2 distinct SDK languages")
+        }),
+        "1-language <LangTabs> under hosts/ must fail: {:?}",
+        report.diagnostics
+    );
+    assert!(
+        report.diagnostics.iter().any(|d| {
+            d.file == "guides/plain.md" && d.message.contains("Unwrapped `rust`")
+        }),
+        "unwrapped rust fence on guides/*.md must fail: {:?}",
         report.diagnostics
     );
     assert!(

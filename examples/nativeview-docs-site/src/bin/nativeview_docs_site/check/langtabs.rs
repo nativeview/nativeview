@@ -1,14 +1,15 @@
 //! Site-wide `[INV:langtabs-complete]` validation for `nativeview-docs-site check`, covering
-//! both colocated module/framework crates and all `docs/content/**/*.mdx` pages.
+//! both colocated module/framework crates and all `docs/content/` `.md`/`.mdx` pages.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use nativeview_mdx::{
     CompiledPage, CompiledSite, DocsDiagnostic, LANGTABS_ALLOWLIST_PATH, LangTabsCompleteness,
-    check_blocks_langtabs_complete, colocated_crates, content_page_allows_partial_langtabs,
-    find_incomplete_langtabs, find_unwrapped_rust_code_blocks, frontmatter_is_rust_only,
-    parse_langtabs_allowlist, validate_langtabs_allowlist_format,
+    LangTabsCoverage, check_blocks_langtabs_complete, colocated_crates,
+    content_page_allows_partial_langtabs, find_incomplete_langtabs, frontmatter_is_rust_only,
+    is_doc_page_path, parse_langtabs_allowlist, validate_langtabs_allowlist_format,
+    validate_page_lang_blocks_with_coverage,
 };
 
 fn crate_has_spec(crate_dir: &Path) -> bool {
@@ -52,15 +53,19 @@ pub(super) fn validate_site_lang_coverage(
     site: &CompiledSite,
     out: &mut Vec<DocsDiagnostic>,
 ) {
-    // 1. Validate all top-level `docs/content/**/*.mdx` pages (not merged from colocated crates).
+    // 1. Validate all top-level `docs/content/` `.md`/`.mdx` pages (not merged from colocated crates).
     for page in site.pages.iter().filter(|p| {
-        p.source_path.ends_with(".mdx") && !colocated_vpaths.contains(&p.source_path)
+        is_doc_page_path(&p.source_path) && !colocated_vpaths.contains(&p.source_path)
     }) {
+        let coverage = if content_page_allows_partial_langtabs(&page.source_path) {
+            LangTabsCoverage::AtLeastTwo
+        } else {
+            LangTabsCoverage::AllSix
+        };
         check_page_blocks(
             &format!("Docs page `{}`", page.source_path),
             page,
-            true,
-            content_page_allows_partial_langtabs(&page.source_path),
+            coverage,
             out,
         );
     }
@@ -190,15 +195,19 @@ pub(super) fn validate_site_lang_coverage(
         for page in site
             .pages
             .iter()
-            .filter(|p| p.source_path.starts_with(&prefix) && p.source_path.ends_with(".mdx"))
+            .filter(|p| p.source_path.starts_with(&prefix) && is_doc_page_path(&p.source_path))
         {
-            let allowlist_exempt_tabs =
-                allowlisted && (page.source_path == index_vpath || page.source_path == gs_vpath);
+            let coverage = if allowlisted
+                && (page.source_path == index_vpath || page.source_path == gs_vpath)
+            {
+                LangTabsCoverage::Allowlisted
+            } else {
+                LangTabsCoverage::AllSix
+            };
             check_page_blocks(
                 &format!("Module `{slug}` `{}`", page.source_path),
                 page,
-                !allowlist_exempt_tabs,
-                false,
+                coverage,
                 out,
             );
         }
@@ -208,51 +217,16 @@ pub(super) fn validate_site_lang_coverage(
 fn check_page_blocks(
     scope_label: &str,
     page: &CompiledPage,
-    check_langtabs: bool,
-    allow_partial_langtabs: bool,
+    coverage: LangTabsCoverage,
     out: &mut Vec<DocsDiagnostic>,
 ) {
-    for hit in find_unwrapped_rust_code_blocks(&page.blocks) {
+    for issue in validate_page_lang_blocks_with_coverage(&page.blocks, coverage) {
         out.push(DocsDiagnostic {
             file: page.source_path.clone(),
-            line: hit.line,
-            column: 1,
-            message: format!(
-                "Unwrapped `{}` code block in `{}` (line {}): upgrade to a 6-language `<LangTabs>` block or wrap Rust-only snippets in `<LangOnly lang=\"rust\">` ([INV:langtabs-complete])",
-                hit.lang, page.source_path, hit.line
-            ),
+            line: issue.line,
+            column: issue.column,
+            message: format!("{scope_label} (line {}): {}", issue.line, issue.message),
         });
-    }
-
-    if !check_langtabs {
-        return;
-    }
-
-    for hit in find_incomplete_langtabs(&page.blocks) {
-        if hit.inside_lang_only {
-            out.push(DocsDiagnostic {
-                file: page.source_path.clone(),
-                line: hit.line,
-                column: 1,
-                message: format!(
-                    "{scope_label} (line {}) nests `<LangTabs>` inside `<LangOnly>`, hiding it from non-matching languages ([INV:langtabs-complete])",
-                    hit.line
-                ),
-            });
-        }
-        if !allow_partial_langtabs && !hit.missing.is_empty() {
-            let names: Vec<&str> = hit.missing.iter().map(|l| l.as_str()).collect();
-            out.push(DocsDiagnostic {
-                file: page.source_path.clone(),
-                line: hit.line,
-                column: 1,
-                message: format!(
-                    "{scope_label} (line {}) `<LangTabs>` is missing SDK language(s): {} ([INV:langtabs-complete])",
-                    hit.line,
-                    names.join(", ")
-                ),
-            });
-        }
     }
 }
 

@@ -224,9 +224,9 @@ RouterProvider::new(AppRoute::Home, |route: &AppRoute| match route {
 
 ### Deep Links & Notification Taps
 
-`.with_deep_links(config)` on `RouterProvider` or `Tabs` routes inbound links matched by `config`: URLs the OS opened the app with (`nativeview-linking`) and taps on notifications whose `url` matches (`nativeview-notifications`). Links queued before the router mounted (cold launch) or while the host was unbound route once on mount/rebind; later links route as they arrive. Hosts without the linking or notifications service are ignored.
-
 <LangOnly lang="rust">
+
+`.with_deep_links(config)` on `RouterProvider` or `Tabs` routes inbound links matched by `config`: URLs the OS opened the app with (`nativeview-linking`) and taps on notifications whose `url` matches (`nativeview-notifications`). Links queued before the router mounted (cold launch) or while the host was unbound route once on mount/rebind; later links route as they arrive. Hosts without the linking or notifications service are ignored.
 
 ```rust title="Routing notification taps"
 RouterProvider::new(AppRoute::Home, render)
@@ -243,9 +243,15 @@ RouterProvider::new(AppRoute::Home, render)
     })
 ```
 
+A notification shown with `NotificationRequest::new("msg-7", "New message").url("myapp://app/issues/42")` opens `AppRoute::IssueDetail { id: 42 }` when tapped. Dismissals, notifications without a `url`, and URLs `config` rejects never navigate. The router consumes the notifications event queue (`poll_events()`); call `.notification_deep_links(false)` if your app polls it itself.
+
 </LangOnly>
 
-A notification shown with `NotificationRequest::new("msg-7", "New message").url("myapp://app/issues/42")` opens `AppRoute::IssueDetail { id: 42 }` when tapped. Dismissals, notifications without a `url`, and URLs `config` rejects never navigate. The router consumes the notifications event queue (`poll_events()`); call `.notification_deep_links(false)` if your app polls it itself.
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+In Swift, Kotlin, Dart, C++, and TypeScript apps, pass inbound URLs from the [Linking module](/modules/linking) or notification tap payloads directly to `RouterClient` with `applyDeepLink` (`apply_deep_link` in C++) using a `DeepLinkConfig`, or extract normalized paths with `extractDeepLink` (`extract_deep_link` in C++) and navigate via `push`. See the [Router module](/modules/router) and [Linking module](/modules/linking) for client setup and examples.
+
+</LangOnly>
 
 ## Route retention
 

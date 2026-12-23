@@ -4,16 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use nativeview_docs::primitives::lang::code_block_language;
 use nativeview_docs::{
-    LANG_ONLY_TAG, LANG_TABS_TAG, MODULE_BENTO_REGISTRY_PREFIX, PlaygroundRegistry,
-    default_component_registry, parse_lang_only_list,
+    MODULE_BENTO_REGISTRY_PREFIX, PlaygroundRegistry, default_component_registry,
 };
 use nativeview_mdx::{
-    Block, CompileOptions, CompiledPage, CompiledSite, ComponentNode, DiagnosticSeverity,
-    DirectiveBlock, DocsDiagnostic, Inline, PropValue, SiteSource, colocated_crates,
-    compile_site_with_validation, expand_code_includes, validate_meta_manifests,
-    validate_site_guidelines,
+    Block, CompileOptions, CompiledPage, CompiledSite, DiagnosticSeverity, DirectiveBlock,
+    DocsDiagnostic, Inline, PropValue, SiteSource, colocated_crates, compile_site_with_validation,
+    expand_code_includes, is_doc_page_path, validate_meta_manifests, validate_site_guidelines,
 };
 
 mod langtabs;
@@ -55,7 +52,7 @@ pub(crate) fn validate_content_dir(content_dir: &Path) -> Result<CheckResult, St
     let mut raw_sources: BTreeMap<String, String> = BTreeMap::new();
     let mut include_diagnostics = Vec::new();
     for (virtual_path, content) in &mut source.files {
-        if !(virtual_path.ends_with(".mdx") || virtual_path.ends_with(".md")) {
+        if !is_doc_page_path(virtual_path) {
             continue;
         }
         raw_sources.insert(virtual_path.clone(), content.clone());
@@ -257,12 +254,6 @@ fn walk_blocks_for_demos(
                         });
                     }
                 }
-                if comp.name == LANG_TABS_TAG {
-                    check_lang_tabs(comp, file, out);
-                }
-                if comp.name == LANG_ONLY_TAG {
-                    check_lang_only(comp, file, out);
-                }
                 walk_blocks_for_demos(&comp.children, file, playgrounds, seen_ids, out);
             }
             Block::Heading { content, .. } | Block::Paragraph { content, .. } => {
@@ -338,54 +329,6 @@ fn check_demo_id(
                 playgrounds.ids().join(", ")
             ),
         });
-    }
-}
-
-/// Validates `<LangOnly lang="...">` names only known SDK language tokens.
-fn check_lang_only(comp: &nativeview_mdx::ComponentNode, file: &str, out: &mut Vec<DocsDiagnostic>) {
-    let raw = match comp.prop("lang") {
-        Some(PropValue::String(s)) => s.as_str(),
-        _ => "",
-    };
-    if let Err(message) = parse_lang_only_list(raw) {
-        out.push(DocsDiagnostic {
-            file: file.to_owned(),
-            line: comp.pos.line,
-            column: comp.pos.column,
-            message,
-        });
-    }
-}
-
-/// Every `<LangTabs>` child is a fenced block in a distinct SDK language (fence tag or
-/// `sdk=<language>` meta).
-fn check_lang_tabs(comp: &ComponentNode, file: &str, out: &mut Vec<DocsDiagnostic>) {
-    if comp.children.is_empty() {
-        out.push(DocsDiagnostic {
-            file: file.to_owned(),
-            line: comp.pos.line,
-            column: comp.pos.column,
-            message: "<LangTabs> is empty".to_owned(),
-        });
-    }
-    let mut seen = BTreeSet::new();
-    for child in &comp.children {
-        let problem = match child {
-            Block::CodeBlock(cb) => match code_block_language(cb) {
-                Some(language) if !seen.insert(language.as_str()) => {
-                    Some(format!("<LangTabs> has two {} blocks", language.label()))
-                }
-                Some(_) => None,
-                None => Some(format!(
-                    "<LangTabs> block `{}` names no SDK language: use a language fence tag or add `sdk=<rust|swift|kotlin|dart|cpp|typescript>`",
-                    cb.lang.as_deref().unwrap_or("")
-                )),
-            },
-            _ => Some("<LangTabs> children must be fenced code blocks".to_owned()),
-        };
-        if let Some(message) = problem {
-            out.push(DocsDiagnostic { file: file.to_owned(), line: comp.pos.line, column: comp.pos.column, message });
-        }
     }
 }
 
