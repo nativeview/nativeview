@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Hot-reloaded apps drive motion values & macOS text selection fixes
+
+- **`MotionValue`s of a hot-reloaded `cdylib` animate on Skia desktop and in the terminal (`packages/core/{engine,runtime,compositor}/`, `packages/backends/skia-desktop/`, `hosts/tui-shell/`)**:
+  - `HotAppInstance` installs the module's `NV_IFACE_TICK_HOOKS`, and `AppTickHooksCompositorHook` feeds them to the compositor. Before, a value such as `x = -56` started at `0` under `nv dev`, because the host only read its own copy of the registry. Hooks are destroyed before the surface and before the library is unloaded.
+  - One C ABI wrapper (`CAbiAppInstance`) replaces the two in `engine` and `runtime`, and one `ManagedHotApp` replaces the two hot-reload lifecycles in `skia-desktop` and `tui-shell`.
+- **Selectable text on macOS (`packages/backends/apple/`)**:
+  - Selecting text no longer moves it, drops its decorations, presses the card around it, or takes app shortcuts such as `Cmd+Z`. VoiceOver reads exact line and word positions before a selection starts, and `Tab` leaves the selection.
+  - Overlined labels are drawn once, at the font's ascent. Solid underline, overline and strikethrough rules snap to device pixels.
 ## `nativeview-http` v2 Core Hardening
 
 - **One HTTP/1.1 wire layer (`packages/modules/http/src/framing/{wire,decode}.rs`)**: buffered and streaming responses share the body framing, content decoding, and cancellation code. Output is pulled in caller-sized steps, so compressed payloads cannot expand past their limit, and a connection returns to the pool only after its body was read completely.
