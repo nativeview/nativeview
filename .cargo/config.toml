@@ -12,19 +12,6 @@ rustflags = ["-C", "split-debuginfo=unpacked"]
 # Note: Rust >= 1.90 uses bundled `rust-lld` by default on `x86_64-unknown-linux-gnu`
 # (passing `-C linker-features=+lld` directly requires `-Z unstable-options` on stable rustc).
 
-# Resolve features once for the whole workspace, whatever `-p` selection a command makes
-# (rust-lang/cargo#14774, nightly-only; `rust-toolchain.toml` pins nightly). With Cargo's default
-# (`selected`) every crate is compiled once per distinct selection: `nativeview-ui` alone had 11,
-# 35 and 37 features for `-p nativeview-ui`, `-p nativeview-example-kitchen-sink` and
-# `--workspace`, so each `test-affected.sh` subset rebuilt it and its dependents under a new unit
-# hash, missed the seeded target (`scripts/worktree-setup.sh`) and the shared build store, and
-# left another `incremental/` session behind (~5 per crate, over half of a worktree's target).
-[unstable]
-feature-unification = true
-
-[resolver]
-feature-unification = "workspace"
-
 [alias]
 nv = "run --package nativeview-cli --"
 xtask = "run --package nativeview-xtask --"
