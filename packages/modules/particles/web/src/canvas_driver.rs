@@ -97,13 +97,7 @@ pub(crate) fn ensure_canvas(existing: Option<Element>) -> Option<HtmlCanvasEleme
     }
     let doc = web_sys::window()?.document()?;
     let el = doc.create_element("canvas").ok()?;
-    let canvas: HtmlCanvasElement = el.dyn_into().ok()?;
-    let _ = canvas.set_attribute(
-        "style",
-        "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:block;",
-    );
-    let _ = canvas.set_attribute("aria-hidden", "true");
-    Some(canvas)
+    el.dyn_into::<HtmlCanvasElement>().ok()
 }
 
 fn measure_canvas_css(canvas: &HtmlCanvasElement) -> (f32, f32, f64) {

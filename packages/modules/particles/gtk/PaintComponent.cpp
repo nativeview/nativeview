@@ -25,6 +25,7 @@ bool GtkParticlesPaintComponent::paint(nv::gtk::GtkPaintContext& ctx, uint32_t n
 
   cairo_t* cr = ctx.cr;
   cairo_save(cr);
+  cairo_new_path(cr);
   cairo_translate(cr, content_rect.x, content_rect.y);
   if (entry->config.clip_to_bounds()) {
     cairo_rectangle(cr, 0.0, 0.0, w, h);

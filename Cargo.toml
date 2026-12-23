@@ -446,7 +446,7 @@ nativeview-gauge-tui = { version = "=0.1.0", path = "packages/modules/gauge/tui"
 nativeview-gauge-web = { path = "packages/modules/gauge/web" }
 nativeview-gestures = { version = "=0.1.0", path = "packages/modules/gestures" }
 nativeview-gestures-web = { path = "packages/modules/gestures/web" }
-nativeview-glass = { path = "packages/modules/glass" }
+nativeview-glass = { version = "=0.1.0", path = "packages/modules/glass" }
 nativeview-glass-skia = { path = "packages/modules/glass/skia" }
 nativeview-glass-tui = { path = "packages/modules/glass/tui" }
 nativeview-glass-web = { path = "packages/modules/glass/web" }

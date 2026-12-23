@@ -1,6 +1,6 @@
 /// Opt-in [NvTableLayerPainter] for `nv.glass` ([GlassTable]) combining:
 /// - Shared per-tier [BackdropKey] so multiple glass surfaces share an O(1) engine backdrop blur.
-/// - Impeller [ui.FragmentProgram] (`shaders/liquid_glass.frag`) via [ui.ImageFilter.shader] for
+/// - Impeller [ui.FragmentProgram] (`shaders/liquid.frag`) via [ui.ImageFilter.shader] for
 ///   lens SDF refraction, chromatic edge dispersion, saturation, smooth-union merging, and dual
 ///   specular rim highlights.
 /// - Graceful fallback to [BackdropFilterLayer] blur + saturation color filter + translucent tint
@@ -15,7 +15,7 @@ import 'package:flutter/rendering.dart';
 import 'package:nativeview_flutter/web.dart';
 import 'package:nativeview_glass_dart/nativeview_glass_dart.dart';
 
-const String _kGlassShaderAsset = 'packages/nativeview_glass_flutter/shaders/liquid_glass.frag';
+const String _kGlassShaderAsset = 'packages/nativeview_glass_flutter/shaders/liquid.frag';
 
 /// `nv.glass` (`packages/modules/glass`): renders Liquid Glass inside the node clip pushed by
 /// [NvScenePainter] with shared O(1) [BackdropKey] blur grouping and 0 Hz at rest.

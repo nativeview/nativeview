@@ -39,6 +39,14 @@ impl WebSystemCommitCtx<'_> {
         }
     }
 
+    /// Attaches a decorative `aria-hidden="true"` trailing child with inline `css` (`[INV:web-plugin-dom-ownership]`).
+    #[cfg(target_arch = "wasm32")]
+    pub fn set_styled_decoration_element(&mut self, node: NodeId, tag: &str, el: web_sys::Element, css: &str) {
+        let _ = el.set_attribute("aria-hidden", "true");
+        let _ = el.set_attribute("style", css);
+        self.set_decoration_element(node, tag, el);
+    }
+
     /// Headless/native mirror of `set_decoration_element` recording `tag` for the current
     /// plugin slot on `node` (used by native unit tests simulating live DOM commits).
     #[cfg(not(target_arch = "wasm32"))]

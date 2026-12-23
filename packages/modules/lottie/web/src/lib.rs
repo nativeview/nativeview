@@ -138,7 +138,12 @@ impl WebTableSystem for LottieWebSystem {
             if let Some((cfg, asset_view)) = nativeview_lottie::read_lottie_node(store, node) {
                 let existing = ctx.current_decoration_element(node);
                 if let Some(canvas_el) = canvas_driver::ensure_canvas(existing) {
-                    ctx.set_decoration_element(node, "canvas", canvas_el.clone().into());
+                    ctx.set_styled_decoration_element(
+                        node,
+                        "canvas",
+                        canvas_el.clone().into(),
+                        "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:block;",
+                    );
                     if let Some(asset) = nativeview_lottie::LottieAsset::from_words(asset_view.words()) {
                         canvas_driver::sync_node(self.system_id, node, canvas_el, cfg, asset);
                     }
