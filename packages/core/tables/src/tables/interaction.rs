@@ -84,7 +84,8 @@ impl TouchAction {
     name = "nv.interaction",
     storage = "sparse",
     flags = "publish",
-    events = nativeview_abi::InteractionEvent
+    events = nativeview_abi::InteractionEvent,
+    events_witness = crate::usage::mark_interaction_events
 )]
 pub struct Interaction {
     /// Pointer cursor shape displayed while hovering this node.
@@ -107,6 +108,7 @@ pub struct Interaction {
     pub tab_index: Option<i16>,
     /// Synchronous pointer-capture policy applied on pointer press.
     #[effect(semantics, events)]
+    #[witness(crate::usage::POINTER_EVENTS)]
     pub capture_mode: PointerCaptureMode,
     /// CSS `touch-action` ([`TouchAction`], `auto` by default).
     #[effect(semantics, events)]
@@ -137,6 +139,7 @@ pub struct Interaction {
     /// Receives fallback global `KeyDown` events when no focused ancestor handles them (e.g.
     /// global shortcut providers, command palettes, media key handlers) without a table-specific fallback.
     #[effect(semantics, events)]
+    #[witness(crate::usage::KEY_EVENTS)]
     pub global_key_target: bool,
     /// Pointer hit-area outset past the top border edge in logical px ([`HitOutset`]).
     #[effect(semantics, events)]

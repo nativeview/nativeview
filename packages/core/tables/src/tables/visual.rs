@@ -283,12 +283,15 @@ pub struct Visual {
     pub visibility: Visibility,
     /// Corner curve geometry (`Circular` arc vs `Continuous` G2 squircle; packs into `visibility`'s paint word).
     #[effect(paint)]
+    #[witness(crate::usage::BOX_SHAPE)]
     pub corner_curve: CornerCurve,
     /// Per-subtree color-scheme hint for native controls & scrollbars (packs into `visibility`'s paint word).
     #[effect(paint)]
+    #[witness(crate::usage::COLOR_SCHEME)]
     pub color_scheme: ColorSchemeHint,
     /// Composable uniform corner shape (`round`, `squircle`, `bevel`, `scoop`, `notch`, `square`; packs into `visibility`'s paint word).
     #[effect(paint)]
+    #[witness(crate::usage::BOX_SHAPE)]
     pub corner_shape: CornerShapeKind,
     /// Outline stroke style (`solid`, `dashed`, `dotted`, `double`, `none`; packs into `visibility`'s paint word).
     #[effect(paint)]
@@ -308,10 +311,12 @@ pub struct Visual {
     /// Optional CSS `clip-path` shape (`nv.res.box_shape`): clips paint and hit-testing of the
     /// node and its subtree to a [`crate::BoxShape`].
     #[effect(paint)]
+    #[witness(crate::usage::BOX_SHAPE)]
     pub clip_path: Res<BoxShapeRes>,
     /// Optional unified box shape (`nv.res.box_shape`) redefining fill, border, shadow, outline,
     /// overflow clip, and hit-testing geometry.
     #[effect(paint)]
+    #[witness(crate::usage::BOX_SHAPE)]
     pub border_shape: Res<BoxShapeRes>,
     /// Layout-neutral outline color (never affects layout sizing).
     #[effect(paint)]

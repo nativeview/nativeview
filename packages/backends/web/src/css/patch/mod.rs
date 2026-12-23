@@ -58,11 +58,14 @@ impl<'a> PatchNodeCtx<'a> {
             node_id: Some(id),
             naming,
             composed_hpad,
-            custom_border_shape: vis
-                .and_then(|v| node_border_shape(store, v))
-                .is_some_and(|s| classify_box_shape_web(s) == BoxShapeWebTier::CustomHybrid),
-            clip_path: vis.is_some_and(|v| !v.clip_path().is_none()),
-            scalar_squircle: vis.and_then(scalar_squircle).is_some(),
+            custom_border_shape: nativeview_tables::usage::box_shape_used()
+                && vis
+                    .and_then(|v| node_border_shape(store, v))
+                    .is_some_and(|s| classify_box_shape_web(s) == BoxShapeWebTier::CustomHybrid),
+            clip_path: nativeview_tables::usage::box_shape_used()
+                && vis.is_some_and(|v| !v.clip_path().is_none()),
+            scalar_squircle: nativeview_tables::usage::box_shape_used()
+                && vis.and_then(scalar_squircle).is_some(),
         }
     }
 }
@@ -139,15 +142,19 @@ fn emit_row_patch_decls(
     // The shape in effect while the patch applies: the patched one, else the base's.
     // The shape in effect while the patch applies: the patched one, else the base's. A scalar
     // squircle follows the patched radius, an authored shape owns its corner radii.
-    let (custom_border_shape, shape_owns_radius) = match t.border_shape_id {
-        Some(rid) => {
-            let custom = store
-                .filter(|_| !rid.is_none())
-                .and_then(|s| s.resource::<BoxShapeRes>(rid))
-                .is_some_and(|shape| classify_box_shape_web(shape) == BoxShapeWebTier::CustomHybrid);
-            (custom, custom)
+    let (custom_border_shape, shape_owns_radius) = if nativeview_tables::usage::box_shape_used() {
+        match t.border_shape_id {
+            Some(rid) => {
+                let custom = store
+                    .filter(|_| !rid.is_none())
+                    .and_then(|s| s.resource::<BoxShapeRes>(rid))
+                    .is_some_and(|shape| classify_box_shape_web(shape) == BoxShapeWebTier::CustomHybrid);
+                (custom, custom)
+            }
+            None => (node.custom_border_shape, node.custom_border_shape && !node.scalar_squircle),
         }
-        None => (node.custom_border_shape, node.custom_border_shape && !node.scalar_squircle),
+    } else {
+        (false, false)
     };
     if t.has_v || t.bg_sem.is_some() || t.border_sem.is_some() || t.outline_sem.is_some() {
         emit_border_decls(

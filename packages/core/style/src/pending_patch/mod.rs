@@ -245,6 +245,7 @@ impl PendingStylePatch {
     /// Stages a [`BoxShape`] `clip-path` override on this patch.
     #[inline]
     pub fn clip_path(mut self, shape: BoxShape) -> Self {
+        nativeview_tables::usage::BOX_SHAPE.mark();
         self.clip_path = Some(shape);
         self
     }
@@ -263,6 +264,9 @@ impl PendingStylePatch {
     /// Stages `Visual::corner_curve`, also updating any staged [`BoxShape::Rect`] corner kinds.
     #[inline]
     pub fn corner_curve(mut self, curve: nativeview_tables::tables::CornerCurve) -> Self {
+        if curve != nativeview_tables::tables::CornerCurve::Circular {
+            nativeview_tables::usage::BOX_SHAPE.mark();
+        }
         self.patch.set(nativeview_tables::tables::Visual::CORNER_CURVE, curve);
         self.patch.set(nativeview_tables::tables::Visual::CORNER_SHAPE, CornerShapeKind::Round);
         if let Some(BoxShape::Rect { ref mut corners }) = self.border_shape {
@@ -281,6 +285,7 @@ impl PendingStylePatch {
     /// Stages a unified [`BoxShape`] override on this patch.
     #[inline]
     pub fn border_shape(mut self, shape: BoxShape) -> Self {
+        nativeview_tables::usage::BOX_SHAPE.mark();
         self.border_shape = Some(shape);
         self.shape_edits.clear();
         self
@@ -294,6 +299,7 @@ impl PendingStylePatch {
             && !s.is_none()
             && !matches!(s, BoxShape::Rect { .. } | BoxShape::Inset { .. })
         {
+            nativeview_tables::usage::BOX_SHAPE.mark();
             self.border_shape = Some(s.clone().corner_shape(kind));
             return self;
         }

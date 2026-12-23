@@ -372,6 +372,9 @@ impl TypedStyle {
 
     /// Sets the automatic pointer-capture mode.
     pub fn capture_mode(mut self, mode: nativeview_tables::PointerCaptureMode) -> Self {
+        if mode != nativeview_tables::PointerCaptureMode::None {
+            nativeview_tables::usage::POINTER_EVENTS.mark();
+        }
         self.extra_mut().capture_mode = Some(mode);
         self
     }

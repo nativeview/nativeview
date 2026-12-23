@@ -53,6 +53,9 @@ fn write_anchor_fields(
     allow_decl: bool,
     allow_pos: bool,
 ) {
+    if !nativeview_tables::usage::anchor_used() {
+        return;
+    }
     let flag_updates = [
         (
             AnchorFlags::SCOPE_ALL,
@@ -72,24 +75,23 @@ fn write_anchor_fields(
             .try_row::<Responsive>(node)
             .map_or(AnchorFlags::EMPTY, |r| r.anchor_flags())
     });
-    let mut row = tx.edit::<Responsive>(node);
     if allow_decl
         && let Some(ref name) = a.anchor_name
     {
-        row = row.anchor_name(name.as_ref());
+        tx.set_str(node, Responsive::ANCHOR_NAME, name.as_ref());
     }
     if allow_pos {
         if let Some(ref target) = a.anchor_target {
-            row = row.anchor_target(target.as_ref());
+            tx.set_str(node, Responsive::ANCHOR_TARGET, target.as_ref());
         }
         if let Some(off) = a.anchor_offset_px {
-            row = row.anchor_offset_px(off);
+            tx.set(node, Responsive::ANCHOR_OFFSET_PX, off);
         }
         if let Some(pl) = a.anchor_placement {
-            row = row.anchor_placement(pl);
+            tx.set(node, Responsive::ANCHOR_PLACEMENT, pl);
         }
         if let Some(sm) = a.anchor_size_match {
-            row = row.anchor_size_match(sm);
+            tx.set(node, Responsive::ANCHOR_SIZE_MATCH, sm);
         }
     }
     if let Some(mut flags) = existing {
@@ -98,7 +100,7 @@ fn write_anchor_fields(
                 flags.set(bit, on);
             }
         }
-        let _ = row.anchor_flags(flags);
+        tx.set(node, Responsive::ANCHOR_FLAGS, flags);
     }
 }
 
@@ -157,17 +159,21 @@ impl TypedStyle {
             tx.edit::<Visual>(node)
                 .background_fill(Some(&BackgroundFillRes(fill.clone())));
         }
-        if (ov_extra & OVERRIDE_CLIP_PATH == 0)
-            && let Some(ref shape) = extra.clip_path
-        {
-            let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
-            tx.edit::<Visual>(node).clip_path(res.as_ref());
-        }
-        if (ov_extra & OVERRIDE_BORDER_SHAPE == 0)
-            && let Some(ref shape) = extra.border_shape
-        {
-            let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
-            tx.edit::<Visual>(node).border_shape(res.as_ref());
+        if nativeview_tables::usage::box_shape_used() {
+            if (ov_extra & OVERRIDE_CLIP_PATH == 0)
+                && let Some(ref shape) = extra.clip_path
+            {
+                let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
+                tx.edit_row_writer::<Visual>(node)
+                    .put_resource(Visual::CLIP_PATH.word() as usize, res.as_ref());
+            }
+            if (ov_extra & OVERRIDE_BORDER_SHAPE == 0)
+                && let Some(ref shape) = extra.border_shape
+            {
+                let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
+                tx.edit_row_writer::<Visual>(node)
+                    .put_resource(Visual::BORDER_SHAPE.word() as usize, res.as_ref());
+            }
         }
         if (ov_extra & OVERRIDE_BOX_BORDERS == 0)
             && let Some(ref borders) = extra.box_borders
@@ -226,21 +232,25 @@ impl TypedStyle {
                     .background_fill(Some(&BackgroundFillRes(fill.clone())));
             }
         }
-        if (ov_extra & OVERRIDE_CLIP_PATH == 0)
-            && let Some(ref shape) = extra.clip_path
-            && ((prev_ov_extra & OVERRIDE_CLIP_PATH != 0)
-                || !prev_ex.is_some_and(|p| p.clip_path.as_ref() == Some(shape)))
-        {
-            let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
-            tx.edit::<Visual>(node).clip_path(res.as_ref());
-        }
-        if (ov_extra & OVERRIDE_BORDER_SHAPE == 0)
-            && let Some(ref shape) = extra.border_shape
-            && ((prev_ov_extra & OVERRIDE_BORDER_SHAPE != 0)
-                || !prev_ex.is_some_and(|p| p.border_shape.as_ref() == Some(shape)))
-        {
-            let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
-            tx.edit::<Visual>(node).border_shape(res.as_ref());
+        if nativeview_tables::usage::box_shape_used() {
+            if (ov_extra & OVERRIDE_CLIP_PATH == 0)
+                && let Some(ref shape) = extra.clip_path
+                && ((prev_ov_extra & OVERRIDE_CLIP_PATH != 0)
+                    || !prev_ex.is_some_and(|p| p.clip_path.as_ref() == Some(shape)))
+            {
+                let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
+                tx.edit_row_writer::<Visual>(node)
+                    .put_resource(Visual::CLIP_PATH.word() as usize, res.as_ref());
+            }
+            if (ov_extra & OVERRIDE_BORDER_SHAPE == 0)
+                && let Some(ref shape) = extra.border_shape
+                && ((prev_ov_extra & OVERRIDE_BORDER_SHAPE != 0)
+                    || !prev_ex.is_some_and(|p| p.border_shape.as_ref() == Some(shape)))
+            {
+                let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
+                tx.edit_row_writer::<Visual>(node)
+                    .put_resource(Visual::BORDER_SHAPE.word() as usize, res.as_ref());
+            }
         }
         if (ov_extra & OVERRIDE_BOX_BORDERS == 0)
             && let Some(ref borders) = extra.box_borders
@@ -277,23 +287,25 @@ impl TypedStyle {
         overrides: Option<&StyleOverrideMask>,
     ) {
         let ex = self.extra.as_deref();
-        let has_scroll_extras = ex.is_some_and(|e| {
-            e.overscroll_behavior_x.is_some()
-                || e.overscroll_behavior_y.is_some()
-                || e.overflow_anchor.is_some()
-                || e.fading_edge_length.is_some()
-                || e.scroll_snap_axis.is_some()
-                || e.scroll_snap_strictness.is_some()
-                || e.scroll_padding_top.is_some()
-                || e.scroll_padding_right.is_some()
-                || e.scroll_padding_bottom.is_some()
-                || e.scroll_padding_left.is_some()
-        });
-        let has_overflow_axes_sync = self.overflow.is_some()
-            && overrides.is_none_or(|o| o.extra & OVERRIDE_SCROLL_AXES == 0)
-            && tx.store().has::<Scroll>(node);
-        if has_scroll_extras || has_overflow_axes_sync {
-            self.apply_scroll_extras(tx, node, overrides);
+        if nativeview_tables::usage::scroll_used() {
+            let has_scroll_extras = ex.is_some_and(|e| {
+                e.overscroll_behavior_x.is_some()
+                    || e.overscroll_behavior_y.is_some()
+                    || e.overflow_anchor.is_some()
+                    || e.fading_edge_length.is_some()
+                    || e.scroll_snap_axis.is_some()
+                    || e.scroll_snap_strictness.is_some()
+                    || e.scroll_padding_top.is_some()
+                    || e.scroll_padding_right.is_some()
+                    || e.scroll_padding_bottom.is_some()
+                    || e.scroll_padding_left.is_some()
+            });
+            let has_overflow_axes_sync = self.overflow.is_some()
+                && overrides.is_none_or(|o| o.extra & OVERRIDE_SCROLL_AXES == 0)
+                && tx.store().has::<Scroll>(node);
+            if has_scroll_extras || has_overflow_axes_sync {
+                self.apply_scroll_extras(tx, node, overrides);
+            }
         }
         if let Some(e) = ex {
             if let Some(tf) = e.transform
@@ -387,7 +399,7 @@ impl TypedStyle {
             return;
         }
         if has_scroll || derived_axes.is_some() {
-            let mut sc = tx.edit::<Scroll>(node);
+            let mut sc = tx.edit_unmarked::<Scroll>(node);
             if let Some(axes) = derived_axes { sc = sc.axes(axes); }
             if let Some(ox) = write_ox { sc = sc.overscroll_behavior_x(ox); }
             if let Some(oy) = write_oy { sc = sc.overscroll_behavior_y(oy); }

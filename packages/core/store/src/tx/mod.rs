@@ -80,6 +80,19 @@ pub(crate) fn writer_at_typed<T: NvTable>(
     store: &mut NodeStore,
     index: NodeIndex,
 ) -> RowWriter<'_> {
+    T::mark_written();
+    let slot = T::slot();
+    store.column_mut_typed::<T>(slot);
+    writer_at_existing(store, index, slot)
+}
+
+/// Typed writer that does not mark `T::WRITE_WITNESS`, used strictly inside guarded diff/clear
+/// paths that only execute when `T::was_written()` is already `true`.
+#[inline]
+pub(crate) fn writer_at_typed_unmarked<T: NvTable>(
+    store: &mut NodeStore,
+    index: NodeIndex,
+) -> RowWriter<'_> {
     let slot = T::slot();
     store.column_mut_typed::<T>(slot);
     writer_at_existing(store, index, slot)
@@ -378,6 +391,20 @@ impl TxCore<'_> {
             "NodeStore: write to dead node {id:?}"
         );
         writer_at_typed::<T>(self.store, id.node_index())
+    }
+
+    /// Fluent typed writer for `T` on `id` that skips `T::mark_written()`.
+    ///
+    /// Strictly for guarded diff/clear code paths that only run when `T::was_written()` is
+    /// already `true`, so unreachable writers do not defeat link-time dead-stripping.
+    #[doc(hidden)]
+    #[inline]
+    pub fn edit_unmarked<T: NvTable>(&mut self, id: NodeId) -> T::Mut<'_> {
+        assert!(
+            self.store.is_live(id),
+            "NodeStore: write to dead node {id:?}"
+        );
+        T::from_row_writer(writer_at_typed_unmarked::<T>(self.store, id.node_index()))
     }
 
     /// Attaches `T` with its defaults (no-op if attached).

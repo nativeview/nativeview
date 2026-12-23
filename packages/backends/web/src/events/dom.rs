@@ -8,24 +8,21 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use nativeview_abi::hash::HashMap;
-use nativeview_abi::{
-    EventBatchBuf, EventFlags, InteractionEvent, NodeId, ScrollEvent, SurfaceId, TimestampUs,
-};
+use nativeview_abi::{EventBatchBuf, EventFlags, InteractionEvent, NodeId, SurfaceId, TimestampUs};
 use nativeview_store::TableSlot;
-use nativeview_tables::tables::{Interaction, Scroll};
+use nativeview_tables::tables::Interaction;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
-use crate::events::scroll_snap::{
-    attach_keyboard_dismiss_scroll, attach_scroll_listener, attach_scroll_prepare_listener,
-    attach_scroll_snap_listener, ScrollSnapListenerGuard,
+use crate::events::hooks::{
+    DragEventsHook, KeyEventsHook, PointerEventsHook, ScrollEventsHook, ensure_drag_events,
+    ensure_key_events, ensure_pointer_events, ensure_scroll_events,
 };
 use crate::events::{
     collect_ancestors, notify_event, now_us, resolve_anchor_click, target_to_element,
     AnchorClickDisposition, DomListenerGuard, ProgrammaticScrollGuard, WebEventState,
 };
 use crate::key_events::{parse_dom_node_id, WebKeyDown, WebKeyHooks};
-use crate::pointer_dom::{PointerCaptures, SharedCaptures};
 use crate::table_system::{WebTableEntry, WebTableRegistry};
 
 pub(crate) use crate::events::EventSinks;
@@ -210,38 +207,17 @@ pub(crate) struct RootEventDelegator {
     plugin_listeners: HashMap<TableSlot, Vec<DomListenerGuard>>,
     programmatic_scroll_guard: Rc<RefCell<ProgrammaticScrollGuard>>,
     programmatic_snap_guard: Rc<RefCell<ProgrammaticScrollGuard>>,
-    /// One browser pointer capture per `pointerId`.
-    captures: SharedCaptures,
-    entered_chain: crate::pointer_dom::SharedHover,
+    dropped_files: Rc<RefCell<nativeview_engine::drag::DroppedFileLru<web_sys::File>>>,
     click: Option<DomListenerGuard>,
     /// `mousedown` keep-focus guard (attached whenever any live `keep_focus_on_press` node exists).
     keep_focus: Option<DomListenerGuard>,
-    contextmenu: Option<DomListenerGuard>,
     focusin: Option<DomListenerGuard>,
     focusout: Option<DomListenerGuard>,
-    scroll: Option<DomListenerGuard>,
-    scroll_prepare: Option<[DomListenerGuard; 2]>,
-    scrollsnapchange: Option<ScrollSnapListenerGuard>,
-    /// Lazy capture-phase `touchmove` + `scroll` listeners for `Scroll::keyboard_dismiss_mode`.
-    keyboard_dismiss_scroll: Option<[DomListenerGuard; 2]>,
-    /// Registration with the document's child-first `keydown` dispatcher.
-    keydown: Option<crate::document_host::KeySurfaceRegistration>,
-    /// Lazy `keyup` listener attached only while a `KeyUp` subscriber exists.
-    keyup: Option<DomListenerGuard>,
-    /// `pointerdown`, `pointerup`, `pointercancel`, `got/lostpointercapture`, window
-    /// `scroll` / `resize` (capture-owner rect invalidation).
-    pointer_core: Option<[DomListenerGuard; 7]>,
-    /// Lazy `pointermove` listener attached only while a `PointerMove` subscriber exists.
-    pointer_move: Option<DomListenerGuard>,
-    /// `pointerover` + `pointerout` synthesizing non-bubbling `PointerLeave`/`PointerEnter`.
-    pointer_hover: Option<[DomListenerGuard; 2]>,
-    drag_state: crate::drag_dom::DragDomState,
-    /// Lazy `dragstart` + `dragend` (attached iff draggable or DragStart/DragEnd listeners exist).
-    drag_source: Option<[DomListenerGuard; 2]>,
-    /// Lazy `drag` listener (attached iff a DragMove listener exists).
-    drag_move: Option<DomListenerGuard>,
-    /// Lazy `dragenter` + `dragover` + `dragleave` + `drop` (attached iff drop zones/listeners exist).
-    drop_target: Option<[DomListenerGuard; 4]>,
+    /// Lazy trait-object slots (`None` until a writer marks the corresponding `UsageWitness`).
+    scroll_events: Option<Box<dyn ScrollEventsHook>>,
+    key_events: Option<Box<dyn KeyEventsHook>>,
+    pointer_events: Option<Box<dyn PointerEventsHook>>,
+    drag_events: Option<Box<dyn DragEventsHook>>,
     /// When suspended, key surface registration is detached so keys route cleanly to enclosing hosts.
     suspended: bool,
 }
@@ -268,26 +244,15 @@ impl RootEventDelegator {
             plugin_listeners: HashMap::default(),
             programmatic_scroll_guard: Rc::clone(&backend.programmatic_scroll_guard),
             programmatic_snap_guard: Rc::clone(&backend.programmatic_snap_guard),
-            captures: Rc::new(RefCell::new(PointerCaptures::default())),
-            entered_chain: crate::pointer_dom::SharedHover::default(),
+            dropped_files: Rc::clone(&backend.dropped_files),
             click: None,
             keep_focus: None,
-            contextmenu: None,
             focusin: None,
             focusout: None,
-            scroll: None,
-            scroll_prepare: None,
-            scrollsnapchange: None,
-            keyboard_dismiss_scroll: None,
-            keydown: None,
-            keyup: None,
-            pointer_core: None,
-            pointer_move: None,
-            pointer_hover: None,
-            drag_state: crate::drag_dom::DragDomState::new(Rc::clone(&backend.dropped_files)),
-            drag_source: None,
-            drag_move: None,
-            drop_target: None,
+            scroll_events: None,
+            key_events: None,
+            pointer_events: None,
+            drag_events: None,
             suspended: false,
         }
     }
@@ -307,31 +272,32 @@ impl RootEventDelegator {
 
     #[inline]
     pub(crate) fn has_drag_source_listeners(&self) -> bool {
-        self.drag_source.is_some() || self.drag_move.is_some()
+        self.drag_events.as_deref().is_some_and(|d| d.has_drag_source_listeners())
     }
 
     #[inline]
     pub(crate) fn has_drop_target_listeners(&self) -> bool {
-        self.drop_target.is_some()
+        self.drag_events.as_deref().is_some_and(|d| d.has_drop_target_listeners())
     }
 
     pub(crate) fn clear_pointer_state(&mut self) {
-        self.captures.borrow_mut().retain(|_| false, |_| {});
-        self.entered_chain.borrow_mut().clear();
-        self.drag_state.clear_all();
+        if let Some(p) = self.pointer_events.as_deref_mut() {
+            p.clear();
+        }
+        if let Some(d) = self.drag_events.as_deref_mut() {
+            d.clear_all();
+        }
     }
 
     /// Prunes removed or capture-ineligible nodes from the capture slots (releasing their browser
     /// capture before the elements detach) and from `entered_chain`.
     pub(crate) fn prune_pointer_state(&mut self, store: &nativeview_store::NodeStore) {
-        self.entered_chain.borrow_mut().retain(|id| store.is_connected(id));
-        self.drag_state.prune_removed(store);
-        self.captures.borrow_mut().retain(
-            |c| store.is_connected(c.node_id) && !crate::events::is_ancestor_disabled(store, c.node_id),
-            |c| {
-                let _ = c.element.release_pointer_capture(c.pointer_id);
-            },
-        );
+        if let Some(p) = self.pointer_events.as_deref_mut() {
+            p.prune(store);
+        }
+        if let Some(d) = self.drag_events.as_deref_mut() {
+            d.prune_removed(store);
+        }
     }
 
     /// Applies an app `set/releasePointerCapture` request (`EventCx::set_pointer_capture`).
@@ -341,8 +307,8 @@ impl RootEventDelegator {
         el: Option<&web_sys::Element>,
         req: nativeview_engine::tracker::PointerCaptureRequest,
     ) {
-        if self.pointer_core.is_some() {
-            crate::pointer_dom::apply_capture_request(&self.captures, &self.root, st, el, req);
+        if let Some(p) = self.pointer_events.as_deref() {
+            p.request_capture(&self.root, st, el, req);
         }
     }
 
@@ -374,63 +340,40 @@ impl RootEventDelegator {
         }
 
         let want_click = st.tracker.has_active_of::<Interaction>(InteractionEvent::Press);
-        let want_contextmenu = st.tracker.has_active_of::<Interaction>(InteractionEvent::ContextMenu);
         let want_focusin = st.tracker.has_active_of::<Interaction>(InteractionEvent::Focus);
         let want_focusout =
             st.tracker.has_active_of::<Interaction>(InteractionEvent::Blur) || any_control_active;
-        let want_scroll = st.tracker.has_active_of::<Scroll>(ScrollEvent::Scroll);
-        let want_scroll_prepare = st.want_scroll_prepare_listener();
-        let want_scroll_snap = st.want_scroll_snap_listener();
-        let want_keydown = !self.suspended
-            && (st.tracker.has_active_of::<Interaction>(InteractionEvent::KeyDown)
-                || st.global_key_target_count > 0
-                || any_control_active
-                || self.key_hooks.has_active_interceptors());
-        let want_keyup = !self.suspended
-            && st.tracker.has_active_of::<Interaction>(InteractionEvent::KeyUp);
-        let want_pointer_core = st.capture_count > 0
-            || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerDown)
-            || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerUp)
-            || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerCancel);
-        let want_pointer_move =
-            st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerMove);
-        let want_pointer_hover =
-            st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerEnter)
-                || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerLeave);
 
         sync_listener_slot!(self.click, want_click, self.attach_click());
         sync_listener_slot!(self.keep_focus, st.keep_focus_count > 0, self.attach_keep_focus_mousedown());
-        sync_listener_slot!(self.contextmenu, want_contextmenu, crate::pointer_dom::attach_contextmenu(&self.root, &self.sinks));
         sync_listener_slot!(self.focusin, want_focusin, self.attach_focusin());
         sync_listener_slot!(self.focusout, want_focusout, self.attach_focusout());
-        sync_listener_slot!(self.scroll, want_scroll, attach_scroll_listener(&self.root, &self.sinks, &self.programmatic_scroll_guard));
-        sync_listener_slot!(self.scroll_prepare, want_scroll_prepare, attach_scroll_prepare_listener(&self.root, &self.sinks));
-        sync_listener_slot!(self.scrollsnapchange, want_scroll_snap, attach_scroll_snap_listener(&self.root, &self.sinks, &self.programmatic_snap_guard));
-        sync_listener_slot!(self.keyboard_dismiss_scroll, st.keyboard_dismiss_scroll_count > 0, attach_keyboard_dismiss_scroll(&self.root, &self.sinks, &self.programmatic_scroll_guard));
-        if !want_keydown {
-            self.keydown = None;
-        } else if self.keydown.is_none() {
-            self.keydown = crate::key_events::attach_keydown(&self.root, &self.sinks, &self.control_systems, &self.key_hooks);
+        if let Some(scroll) = ensure_scroll_events(&mut self.scroll_events) {
+            scroll.sync(
+                &self.root,
+                &self.sinks,
+                st,
+                &self.programmatic_scroll_guard,
+                &self.programmatic_snap_guard,
+            );
         }
-        sync_listener_slot!(self.keyup, want_keyup, self.attach_keyup());
-        if !want_pointer_core {
-            self.pointer_core = None;
-            self.captures.borrow_mut().retain(|_| false, |c| { let _ = c.element.release_pointer_capture(c.pointer_id); });
+        if let Some(keys) = ensure_key_events(&mut self.key_events) {
+            keys.sync(
+                &self.root,
+                &self.sinks,
+                st,
+                self.suspended,
+                any_control_active,
+                &self.control_systems,
+                &self.key_hooks,
+            );
         }
-        sync_listener_slot!(self.pointer_core, want_pointer_core, crate::pointer_dom::attach_pointer_core(&self.root, &self.sinks, &self.captures));
-        sync_listener_slot!(self.pointer_move, want_pointer_move, crate::pointer_dom::attach_pointer_move(&self.root, &self.sinks, &self.captures));
-        if !want_pointer_hover {
-            self.entered_chain.borrow_mut().clear();
+        if let Some(pointer) = ensure_pointer_events(&mut self.pointer_events) {
+            pointer.sync(&self.root, &self.sinks, st);
         }
-        sync_listener_slot!(self.pointer_hover, want_pointer_hover, crate::pointer_dom::attach_pointer_hover(&self.root, &self.sinks, &self.entered_chain));
-        let want_drag_source = st.want_drag_source_listeners();
-        let want_drag_move = st.want_drag_move_listener();
-        let want_drop_target = st.want_drop_target_listeners();
-        if !want_drag_source { *self.drag_state.active.borrow_mut() = None; }
-        if !want_drop_target { self.drag_state.clear_entered_attrs(); }
-        sync_listener_slot!(self.drag_source, want_drag_source, crate::drag_dom::attach_drag_source(&self.root, &self.sinks, &self.drag_state));
-        sync_listener_slot!(self.drag_move, want_drag_move, crate::drag_dom::attach_drag_move(&self.root, &self.sinks, &self.drag_state));
-        sync_listener_slot!(self.drop_target, want_drop_target, crate::drag_dom::attach_drop_targets(&self.root, &self.sinks, &self.drag_state));
+        if let Some(drag) = ensure_drag_events(&mut self.drag_events, &self.dropped_files) {
+            drag.sync(&self.root, &self.sinks, st);
+        }
     }
 
     /// Attaches `cb` on the mount root. Uses `Fn` (not `FnMut`) so re-entry from a synchronous
@@ -476,7 +419,7 @@ impl RootEventDelegator {
             // unowned targets, so one walk handles both surface ownership and ancestor collection.
             let chain = collect_ancestors(&el, &r);
             let Some((id, press_el)) =
-                Self::find_enabled_listener(&sinks, &chain, InteractionEvent::Press)
+                find_enabled_listener(&sinks, &chain, InteractionEvent::Press)
             else {
                 return;
             };
@@ -509,50 +452,6 @@ impl RootEventDelegator {
             sinks.emit(|q, sid, ts| q.push_press_with_detail(sid, id, ts, x, y, detail));
         })
     }
-
-    fn find_enabled_listener<'c>(
-        sinks: &EventSinks,
-        chain: &'c [(NodeId, web_sys::Element)],
-        event: InteractionEvent,
-    ) -> Option<&'c (NodeId, web_sys::Element)> {
-        let st = sinks.state.borrow();
-        if chain.iter().any(|(cid, cel)| {
-            st.is_disabled(*cid)
-                || cel.has_attribute("disabled")
-                || cel.get_attribute("aria-disabled").as_deref() == Some("true")
-        }) {
-            return None;
-        }
-        chain.iter().find(|(cid, _)| st.listens::<Interaction>(*cid, event))
-    }
-
-    fn attach_keyup(&self) -> DomListenerGuard {
-        let r = self.root.clone();
-        let sinks = self.sinks.clone();
-        self.on_root("keyup", false, move |ev| {
-            let Some(ke) = ev.dyn_ref::<web_sys::KeyboardEvent>() else { return };
-            if ke.is_composing() {
-                return;
-            }
-            let Some(el) = target_to_element(ev.target()) else { return };
-            let chain = collect_ancestors(&el, &r);
-            let Some(&(id, _)) =
-                Self::find_enabled_listener(&sinks, &chain, InteractionEvent::KeyUp)
-            else {
-                return;
-            };
-            let (key, code) = (ke.key(), ke.code());
-            let flags = EventFlags::from_modifiers(
-                ke.meta_key(),
-                ke.ctrl_key(),
-                ke.shift_key(),
-                ke.alt_key(),
-                false,
-            );
-            sinks.emit(|q, sid, ts| q.push_key_up(nativeview_abi::KeyEventInput { surface: sid, node: id, timestamp: ts, key: &key, code: &code, flags, key_code: ke.key_code() }));
-        })
-    }
-
 
     fn attach_focusin(&self) -> DomListenerGuard {
         let r = self.root.clone();
@@ -615,4 +514,20 @@ impl RootEventDelegator {
             });
         })
     }
+}
+
+pub(crate) fn find_enabled_listener<'c>(
+    sinks: &EventSinks,
+    chain: &'c [(NodeId, web_sys::Element)],
+    event: InteractionEvent,
+) -> Option<&'c (NodeId, web_sys::Element)> {
+    let st = sinks.state.borrow();
+    if chain.iter().any(|(cid, cel)| {
+        st.is_disabled(*cid)
+            || cel.has_attribute("disabled")
+            || cel.get_attribute("aria-disabled").as_deref() == Some("true")
+    }) {
+        return None;
+    }
+    chain.iter().find(|(cid, _)| st.listens::<Interaction>(*cid, event))
 }

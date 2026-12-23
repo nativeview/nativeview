@@ -56,6 +56,9 @@ impl TypedStyle {
     /// `Notch`, `Square`) without allocating or baking `BoxShape::Rect`.
     #[inline]
     pub fn corner_shape_kind(mut self, kind: CornerShapeKind) -> Self {
+        if kind != CornerShapeKind::Round {
+            nativeview_tables::usage::BOX_SHAPE.mark();
+        }
         self.style.corner_shape = kind;
         self.style_mask |= S_CORNER_SHAPE;
         if kind == CornerShapeKind::Round {
@@ -74,6 +77,7 @@ impl TypedStyle {
     // --- Per-corner / per-side / logical border radii ---
 
     fn set_corners_radius(mut self, corner_mask: u8, radius: f32, logical: bool) -> Self {
+        nativeview_tables::usage::BOX_SHAPE.mark();
         let r = Self::sanitize(radius).max(0.0);
         let base_r = if self.style_mask.bits() & crate::mask::S_BORDER_RADIUS != 0 {
             self.style.border_radius.max(0.0)

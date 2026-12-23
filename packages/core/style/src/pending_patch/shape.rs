@@ -85,6 +85,7 @@ impl RuleBase<'_> {
 impl PendingStylePatch {
     /// Applies `edit` to the explicitly staged shape, or queues it onto the node's base shape.
     pub(super) fn edit_shape(mut self, edit: ShapeEdit) -> Self {
+        nativeview_tables::usage::BOX_SHAPE.mark();
         match self.border_shape.take() {
             Some(s) if !s.is_none() => self.border_shape = Some(edit.apply(s)),
             _ => self.shape_edits.push(edit),
@@ -136,6 +137,9 @@ impl PendingStylePatch {
     }
 
     pub(crate) fn resolve_border_shape(&self, base: RuleBase<'_>) -> Option<BoxShape> {
+        if !nativeview_tables::usage::box_shape_used() {
+            return None;
+        }
         if let Some(ref s) = self.border_shape {
             return Some(s.clone());
         }

@@ -31,21 +31,27 @@ pub struct Responsive {
     pub container_name: Str,
     /// Local or global anchor name declared by this element (`anchor-name`; empty = not an anchor).
     #[effect(layout, paint)]
+    #[witness(crate::usage::ANCHOR)]
     pub anchor_name: Str,
     /// Target anchor name for an in-tree positioned element (`position-anchor`; empty = unanchored).
     #[effect(layout, paint)]
+    #[witness(crate::usage::ANCHOR)]
     pub anchor_target: Str,
     /// Main-axis gap in logical pixels for adjacent in-tree anchor placements (default `0.0`).
     #[effect(layout, paint)]
+    #[witness(crate::usage::ANCHOR)]
     pub anchor_offset_px: f32,
     /// Placement area relative to the target anchor (`Inset` = align directly over anchor box).
     #[effect(layout, paint)]
+    #[witness(crate::usage::ANCHOR)]
     pub anchor_placement: AnchorPlacement,
     /// Anchor dimension matching mode (`None`, `Width`, `Height`, or `Both` for `anchor-fill`).
     #[effect(layout, paint)]
+    #[witness(crate::usage::ANCHOR)]
     pub anchor_size_match: AnchorSizeMatch,
     /// Subtree anchor scoping (`SCOPE_ALL`) and collision flags (`FLIP`, `SHIFT`).
     #[effect(layout, paint)]
+    #[witness(crate::usage::ANCHOR)]
     pub anchor_flags: AnchorFlags,
 }
 

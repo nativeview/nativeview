@@ -181,6 +181,7 @@ impl TypedStyle {
     // --- Element anchoring, subtree `anchor_scope`, `anchor-fill`, & fallback queries ---
 
     fn anchor_mut(&mut self) -> &mut crate::AnchorStyle {
+        nativeview_tables::usage::ANCHOR.mark();
         self.extra_mut()
             .anchor
             .get_or_insert_with(|| Box::new(crate::AnchorStyle::default()))

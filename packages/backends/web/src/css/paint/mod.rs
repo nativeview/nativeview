@@ -120,7 +120,7 @@ pub(super) fn write_patch_scroll_css(
     has_sc: bool,
     out: &mut String,
 ) {
-    if !has_sc {
+    if !has_sc || !nativeview_tables::usage::scroll_used() {
         return;
     }
     if nativeview_store::prop_written(scm, Scroll::SCROLL_SNAP_AXIS)
@@ -198,15 +198,17 @@ pub(super) fn write_patch_corner_and_clip_css(
             ColorSchemeHint::Dark => "color-scheme:dark;",
         });
     }
-    if let (Some(store), Some(rid)) = (store, border_shape_id) {
-        let shape = (!rid.is_none()).then(|| store.resource::<BoxShapeRes>(rid)).flatten();
-        write_border_shape_patch_decls(shape, ShapePatchCtx::new(visual, clip_id.is_some(), node), out);
-    }
-    if let (Some(store), Some(rid)) = (store, clip_id) {
-        if rid.is_none() {
-            out.push_str("clip-path:none;");
-        } else if let Some(shape) = store.resource::<BoxShapeRes>(rid) {
-            write_clip_path_decl(shape, out);
+    if nativeview_tables::usage::box_shape_used() {
+        if let (Some(store), Some(rid)) = (store, border_shape_id) {
+            let shape = (!rid.is_none()).then(|| store.resource::<BoxShapeRes>(rid)).flatten();
+            write_border_shape_patch_decls(shape, ShapePatchCtx::new(visual, clip_id.is_some(), node), out);
+        }
+        if let (Some(store), Some(rid)) = (store, clip_id) {
+            if rid.is_none() {
+                out.push_str("clip-path:none;");
+            } else if let Some(shape) = store.resource::<BoxShapeRes>(rid) {
+                write_clip_path_decl(shape, out);
+            }
         }
     }
 }
@@ -239,9 +241,14 @@ pub(super) fn write_visual_and_typography_css(
             ColorRgba::from(v.background()).write_css(out);
             out.push(';');
         }
-        let bs = node_border_shape(store, v);
-        let tier = bs.map_or(BoxShapeWebTier::None, classify_box_shape_web);
-        let has_clip = active_box_shape(store, v.clip_path()).is_some();
+        let (bs, tier, has_clip) = if nativeview_tables::usage::box_shape_used() {
+            let bs = node_border_shape(store, v);
+            let tier = bs.map_or(BoxShapeWebTier::None, classify_box_shape_web);
+            let has_clip = active_box_shape(store, v.clip_path()).is_some();
+            (bs, tier, has_clip)
+        } else {
+            (None, BoxShapeWebTier::None, false)
+        };
         let b_style = v.border_style();
         if v.border_width() > 0.0 && b_style != BorderStyle::None {
             out.push_str("border:");
@@ -275,8 +282,10 @@ pub(super) fn write_visual_and_typography_css(
             }
             write_box_borders_sides_css(borders, b_style, store.tokens().has_any_palette(), out);
         }
-        if tier == BoxShapeWebTier::CustomHybrid { write_custom_border_decls(store, id, v, out); }
-        if let Some(shape) = bs && tier != BoxShapeWebTier::None {
+        if nativeview_tables::usage::box_shape_used() && tier == BoxShapeWebTier::CustomHybrid {
+            write_custom_border_decls(store, id, v, out);
+        }
+        if nativeview_tables::usage::box_shape_used() && let Some(shape) = bs && tier != BoxShapeWebTier::None {
             write_border_shape_node_decls(shape, !has_clip, v.corners_logical(), out);
         } else {
             if v.corner_shape() == CornerShapeKind::Square {
@@ -363,7 +372,9 @@ pub(super) fn write_visual_and_typography_css(
                 out.push(';');
             }
         }
-        if let Some(shape) = active_box_shape(store, v.clip_path()) {
+        if nativeview_tables::usage::box_shape_used()
+            && let Some(shape) = active_box_shape(store, v.clip_path())
+        {
             write_clip_path_decl(shape, out);
         }
         write_combined_box_shadow_css(
@@ -392,7 +403,9 @@ pub(super) fn write_visual_and_typography_css(
 
     write_plugin_decls(out);
 
-    if let Some(sc) = store.try_row::<Scroll>(id) {
+    if nativeview_tables::usage::scroll_used()
+        && let Some(sc) = store.try_row::<Scroll>(id)
+    {
         match sc.axes() {
             ScrollAxes::Vertical => out.push_str("overflow-y:auto;overflow-x:clip;"),
             ScrollAxes::Horizontal => out.push_str("overflow-x:auto;overflow-y:clip;"),

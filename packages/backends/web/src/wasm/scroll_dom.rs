@@ -2,6 +2,7 @@
 //! exact controlled scroll sync (`sync_requested_scroll`), and thin browser DOM adapter for
 //! cross-browser `maintainVisibleContentPosition` scroll anchor compensation.
 
+use nativeview_abi::hash::HashMap;
 use nativeview_abi::table::effect;
 use nativeview_abi::ScrollEvent;
 use nativeview_engine::LayoutRect;
@@ -17,6 +18,7 @@ use nativeview_tables::tables::{
 use wasm_bindgen::{JsCast, JsValue};
 
 use super::dom::check_visibility;
+use super::hooks::MaintainScrollHook;
 use crate::WebBackend;
 
 const WEB_ANCHOR_AXIS_X: u8 = 1 << 0;
@@ -130,73 +132,102 @@ fn web_axis_target(post: f64, pre: f64, cur: f64, prev: f64, threshold: f32, rtl
     }
 }
 
-impl WebBackend {
-    #[inline]
-    pub(crate) fn clear_scroll_seq(&mut self, id: NodeId) {
-        let idx = id.index();
-        if self.last_requested_scroll_seq.get(idx).is_some_and(|&(nid, _)| nid == id) {
-            self.last_requested_scroll_seq[idx] = (NodeId::NULL, 0);
-        }
-        self.programmatic_scroll_guard.borrow_mut().remove(id);
-        self.programmatic_snap_guard.borrow_mut().remove(id);
+/// Lazy state for `Scroll::maintain_visible_content_position` anchor capture and restoration.
+#[derive(Default)]
+pub(crate) struct MaintainScrollState {
+    nodes: Vec<(NodeId, Option<NodeId>)>,
+    captured: Vec<WebCapturedScrollAnchor>,
+}
+
+impl MaintainScrollHook for MaintainScrollState {
+    fn clear(&mut self) {
+        self.nodes.clear();
+        self.captured.clear();
     }
 
-    pub(crate) fn sync_maintain_scroll_nodes(&mut self, store: &NodeStore, changes: &ChangeSet) {
+    fn sync_nodes(&mut self, store: &NodeStore, changes: &ChangeSet) {
         let remove = |list: &mut Vec<(NodeId, Option<NodeId>)>, id: NodeId| {
-            if let Some(i) = list.iter().position(|&(n, _)| n == id) { list.swap_remove(i); }
+            if let Some(i) = list.iter().position(|&(n, _)| n == id) {
+                list.swap_remove(i);
+            }
         };
-        if !self.maintain_scroll_nodes.is_empty() {
-            for &id in &changes.removed { remove(&mut self.maintain_scroll_nodes, id); }
+        if !self.nodes.is_empty() {
+            for &id in &changes.removed {
+                remove(&mut self.nodes, id);
+            }
         }
         if let Some(tc) = changes.table(Scroll::slot()) {
-            for &id in &tc.detached { remove(&mut self.maintain_scroll_nodes, id); }
+            for &id in &tc.detached {
+                remove(&mut self.nodes, id);
+            }
             for &id in &tc.nodes {
                 let on = store.is_live(id)
-                    && store.try_row::<Scroll>(id).is_some_and(|s| s.maintain_visible_content_position());
-                match (on, self.maintain_scroll_nodes.iter().position(|&(n, _)| n == id)) {
-                    (true, None) => self.maintain_scroll_nodes.push((id, None)),
-                    (false, Some(i)) => { self.maintain_scroll_nodes.swap_remove(i); }
+                    && store
+                        .try_row::<Scroll>(id)
+                        .is_some_and(|s| s.maintain_visible_content_position());
+                match (on, self.nodes.iter().position(|&(n, _)| n == id)) {
+                    (true, None) => self.nodes.push((id, None)),
+                    (false, Some(i)) => {
+                        self.nodes.swap_remove(i);
+                    }
                     _ => {}
                 }
             }
         }
     }
 
-    /// Captures pre-mutation DOM anchors for `maintainVisibleContentPosition` containers, skipping
-    /// all DOM reads when no container is active or no layout/structural mutation affects it.
-    pub(crate) fn capture_maintain_scroll_anchors(&mut self, store: &NodeStore, changes: &ChangeSet) {
-        self.captured_maintain_anchors.clear();
-        if self.maintain_scroll_nodes.is_empty() { return; }
-        let pending_css = self.stylesheet.has_pending_rules();
+    fn capture_anchors(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        pending_css: bool,
+        live_elements: &HashMap<NodeId, web_sys::Element>,
+    ) {
+        self.captured.clear();
+        if self.nodes.is_empty() {
+            return;
+        }
         let has_layout_change = pending_css
             || !changes.created.is_empty()
             || !changes.removed.is_empty()
             || !changes.children.is_empty()
-            || changes.effects.iter().any(|&fx| (fx & (effect::LAYOUT | effect::MEASURE | effect::REALIZE)) != 0);
-        if !has_layout_change { return; }
+            || changes
+                .effects
+                .iter()
+                .any(|&fx| (fx & (effect::LAYOUT | effect::MEASURE | effect::REALIZE)) != 0);
+        if !has_layout_change {
+            return;
+        }
 
-        for i in 0..self.maintain_scroll_nodes.len() {
-            let (container, hint) = self.maintain_scroll_nodes[i];
+        for i in 0..self.nodes.len() {
+            let (container, hint) = self.nodes[i];
             if !store.is_live(container)
                 || !store_maintain_container_affected(store, changes, container, pending_css)
             {
                 continue;
             }
-            let Some(sc) = store.try_row::<Scroll>(container).filter(|s| s.maintain_visible_content_position()) else {
+            let Some(sc) = store
+                .try_row::<Scroll>(container)
+                .filter(|s| s.maintain_visible_content_position())
+            else {
                 continue;
             };
             let (ax, ay) = sc.axes().allow();
-            if !ax && !ay { continue; }
-            let Some(el) = self.live_elements.get(&container).filter(|e| e.is_connected()) else { continue };
-            let Some(vp) = dom_rect_as_layout(el) else { continue };
-            // Capture from the styles that produced the current DOM geometry. New nodes lack a
-            // previous DOM box, but their authored box still informs wrapper resolution.
+            if !ax && !ay {
+                continue;
+            }
+            let Some(el) = live_elements.get(&container).filter(|e| e.is_connected()) else {
+                continue;
+            };
+            let Some(vp) = dom_rect_as_layout(el) else {
+                continue;
+            };
             let fallback = StyleCascade {
                 responsive: &NoResponsivePatches,
                 interaction: None,
                 inert: None,
             };
-            let connected_el = |id| self.live_elements.get(&id).filter(|e| e.is_connected());
+            let connected_el = |id| live_elements.get(&id).filter(|e| e.is_connected());
             let style_of = |id| {
                 connected_el(id)
                     .and_then(computed_style)
@@ -207,16 +238,16 @@ impl WebBackend {
             };
             let is_contents = |id| {
                 let el = connected_el(id);
-                // A rendered box rules out display: contents. A negative answer is ambiguous
-                // (for example display: none), so check the live cascade for those elements.
                 el.and_then(check_visibility) != Some(true)
                     && el.and_then(computed_style).map_or_else(
                         || fallback.display(store, id) == Display::Contents,
                         |style| dom_anchor_display(&style) == Display::Contents,
                     )
             };
-            let is_rtl = computed_style(el)
-                .map_or_else(|| fallback.is_rtl(store, container), |style| css_keyword(&style, "direction") == "rtl");
+            let is_rtl = computed_style(el).map_or_else(
+                || fallback.is_rtl(store, container),
+                |style| css_keyword(&style, "direction") == "rtl",
+            );
             let is_connected = |id| connected_el(id).is_some();
             let list_parent =
                 store_resolve_maintain_list_parent(store, container, &style_of, is_connected);
@@ -239,11 +270,15 @@ impl WebBackend {
                 is_contents,
                 is_connected,
                 |id| connected_el(id).and_then(dom_rect_as_layout),
-            ) else { continue };
-            self.maintain_scroll_nodes[i].1 = Some(anchor);
+            ) else {
+                continue;
+            };
+            self.nodes[i].1 = Some(anchor);
             let px = ax && axis_anchor_is_partial(r.x, r.x + r.width, vp.x, vp.x + vp.width, is_rtl);
             let py = ay && axis_anchor_is_partial(r.y, r.y + r.height, vp.y, vp.y + vp.height, false);
-            let Some(ael) = self.live_elements.get(&anchor) else { continue };
+            let Some(ael) = live_elements.get(&anchor) else {
+                continue;
+            };
             let (vp_d, cr_d) = (el.get_bounding_client_rect(), ael.get_bounding_client_rect());
             let vp_ox = if is_rtl { vp_d.right() } else { vp_d.left() };
             let pre_visual_x = if px ^ is_rtl { cr_d.right() } else { cr_d.left() } - vp_ox;
@@ -254,20 +289,121 @@ impl WebBackend {
                 | (if py { WEB_ANCHOR_PARTIAL_Y } else { 0 })
                 | (if is_rtl { WEB_ANCHOR_RTL_X } else { 0 });
             let (cur_x, cur_y) = read_scroll_xy_f64(el);
-            self.captured_maintain_anchors.push(WebCapturedScrollAnchor {
+            self.captured.push(WebCapturedScrollAnchor {
                 container,
                 anchor,
                 pre_visual_x,
                 pre_visual_y,
                 prev_scroll_x: if is_rtl { cur_x.min(0.0) } else { cur_x.max(0.0) },
                 prev_scroll_y: cur_y.max(0.0),
-                autoscroll_threshold: sc.autoscroll_to_top_threshold().filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(f32::NAN),
+                autoscroll_threshold: sc
+                    .autoscroll_to_top_threshold()
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .unwrap_or(f32::NAN),
                 flags,
             });
         }
     }
 
-    fn apply_scroll_f64(&self, id: NodeId, el: &web_sys::Element, nx: f64, ny: f64) -> bool {
+    fn restore_anchors(
+        &mut self,
+        store: &NodeStore,
+        live_elements: &HashMap<NodeId, web_sys::Element>,
+        last_requested_scroll_seq: &[(NodeId, u32)],
+        apply_scroll: &mut dyn FnMut(NodeId, &web_sys::Element, f64, f64) -> bool,
+    ) -> bool {
+        if self.captured.is_empty() {
+            return false;
+        }
+        let mut any_scrolled = false;
+        for cap in self.captured.drain(..) {
+            if !store.is_live(cap.container) || !store.is_live(cap.anchor) {
+                continue;
+            }
+            let Some(sc) = store
+                .try_row::<Scroll>(cap.container)
+                .filter(|s| s.maintain_visible_content_position())
+            else {
+                continue;
+            };
+            let seq = sc.requested_scroll_seq();
+            let prev_seq = last_requested_scroll_seq
+                .get(cap.container.index())
+                .copied()
+                .filter(|&(nid, _)| nid == cap.container)
+                .map_or(0, |(_, s)| s);
+            if seq != 0 && seq != prev_seq {
+                continue;
+            }
+            let (Some(cel), Some(ael)) = (
+                live_elements.get(&cap.container),
+                live_elements.get(&cap.anchor),
+            ) else {
+                continue;
+            };
+            if !cel.is_connected() || !ael.is_connected() {
+                continue;
+            }
+            let (vp, cr) = (cel.get_bounding_client_rect(), ael.get_bounding_client_rect());
+            if !vp.left().is_finite()
+                || !vp.top().is_finite()
+                || vp.width() <= 0.0
+                || vp.height() <= 0.0
+                || !cr.left().is_finite()
+                || !cr.top().is_finite()
+                || cr.width() <= 0.0
+                || cr.height() <= 0.0
+            {
+                continue;
+            }
+            let (cur_x, cur_y) = read_scroll_xy_f64(cel);
+            let is_rtl = (cap.flags & WEB_ANCHOR_RTL_X) != 0;
+            let tx = if (cap.flags & WEB_ANCHOR_AXIS_X) != 0 {
+                let vp_ox = if is_rtl { vp.right() } else { vp.left() };
+                let post_x = if ((cap.flags & WEB_ANCHOR_PARTIAL_X) != 0) ^ is_rtl {
+                    cr.right()
+                } else {
+                    cr.left()
+                } - vp_ox;
+                web_axis_target(post_x, cap.pre_visual_x, cur_x, cap.prev_scroll_x, cap.autoscroll_threshold, is_rtl)
+            } else {
+                None
+            };
+            let ty = if (cap.flags & WEB_ANCHOR_AXIS_Y) != 0 {
+                let post_y = if (cap.flags & WEB_ANCHOR_PARTIAL_Y) != 0 {
+                    cr.bottom()
+                } else {
+                    cr.top()
+                } - vp.top();
+                web_axis_target(post_y, cap.pre_visual_y, cur_y, cap.prev_scroll_y, cap.autoscroll_threshold, false)
+            } else {
+                None
+            };
+            if (tx.is_some() || ty.is_some())
+                && apply_scroll(cap.container, cel, tx.unwrap_or(cur_x), ty.unwrap_or(cur_y))
+            {
+                any_scrolled = true;
+            }
+        }
+        any_scrolled
+    }
+}
+
+impl WebBackend {
+    #[inline]
+    pub(crate) fn clear_scroll_seq(&mut self, id: NodeId) {
+        if !nativeview_tables::usage::scroll_used() {
+            return;
+        }
+        let idx = id.index();
+        if self.last_requested_scroll_seq.get(idx).is_some_and(|&(nid, _)| nid == id) {
+            self.last_requested_scroll_seq[idx] = (NodeId::NULL, 0);
+        }
+        self.programmatic_scroll_guard.borrow_mut().remove(id);
+        self.programmatic_snap_guard.borrow_mut().remove(id);
+    }
+
+    pub(crate) fn apply_scroll_f64(&self, id: NodeId, el: &web_sys::Element, nx: f64, ny: f64) -> bool {
         let before = read_scroll_xy_f64(el);
         if (nx - before.0).abs() <= 1e-4 && (ny - before.1).abs() <= 1e-4 { return false; }
         el.scroll_to_with_x_and_y(nx, ny);
@@ -285,55 +421,12 @@ impl WebBackend {
         false
     }
 
-    /// Reconciles post-mutation scroll offsets for `maintainVisibleContentPosition` containers
-    /// across all browsers without double-adjusting native `overflow-anchor`.
-    pub(crate) fn restore_maintain_scroll_anchors(&mut self, store: &NodeStore) -> bool {
-        if self.captured_maintain_anchors.is_empty() { return false; }
-        let mut captured = std::mem::take(&mut self.captured_maintain_anchors);
-        let mut any_scrolled = false;
-        for cap in captured.drain(..) {
-            if !store.is_live(cap.container) || !store.is_live(cap.anchor) { continue; }
-            let Some(sc) = store.try_row::<Scroll>(cap.container).filter(|s| s.maintain_visible_content_position()) else {
-                continue;
-            };
-            let seq = sc.requested_scroll_seq();
-            let prev_seq = self.last_requested_scroll_seq.get(cap.container.index()).copied()
-                .filter(|&(nid, _)| nid == cap.container).map_or(0, |(_, s)| s);
-            if seq != 0 && seq != prev_seq { continue; }
-            let (Some(cel), Some(ael)) = (self.live_elements.get(&cap.container), self.live_elements.get(&cap.anchor)) else {
-                continue;
-            };
-            if !cel.is_connected() || !ael.is_connected() { continue; }
-            let (vp, cr) = (cel.get_bounding_client_rect(), ael.get_bounding_client_rect());
-            if !vp.left().is_finite() || !vp.top().is_finite() || vp.width() <= 0.0 || vp.height() <= 0.0
-                || !cr.left().is_finite() || !cr.top().is_finite() || cr.width() <= 0.0 || cr.height() <= 0.0
-            {
-                continue;
-            }
-            let (cur_x, cur_y) = read_scroll_xy_f64(cel);
-            let is_rtl = (cap.flags & WEB_ANCHOR_RTL_X) != 0;
-            let tx = if (cap.flags & WEB_ANCHOR_AXIS_X) != 0 {
-                let vp_ox = if is_rtl { vp.right() } else { vp.left() };
-                let post_x = if ((cap.flags & WEB_ANCHOR_PARTIAL_X) != 0) ^ is_rtl { cr.right() } else { cr.left() } - vp_ox;
-                web_axis_target(post_x, cap.pre_visual_x, cur_x, cap.prev_scroll_x, cap.autoscroll_threshold, is_rtl)
-            } else { None };
-            let ty = if (cap.flags & WEB_ANCHOR_AXIS_Y) != 0 {
-                let post_y = if (cap.flags & WEB_ANCHOR_PARTIAL_Y) != 0 { cr.bottom() } else { cr.top() } - vp.top();
-                web_axis_target(post_y, cap.pre_visual_y, cur_y, cap.prev_scroll_y, cap.autoscroll_threshold, false)
-            } else { None };
-            if (tx.is_some() || ty.is_some())
-                && self.apply_scroll_f64(cap.container, cel, tx.unwrap_or(cur_x), ty.unwrap_or(cur_y))
-            {
-                any_scrolled = true;
-            }
-        }
-        self.captured_maintain_anchors = captured;
-        any_scrolled
-    }
-
     /// Reconciles declarative `Scroll::requested_scroll_{x,y,seq}` to live DOM scroll offsets
     /// without clobbering user scroll or echoing feedback loops.
     pub(crate) fn sync_requested_scroll(&mut self, store: &NodeStore, id: NodeId, el: &web_sys::Element, defer_to_step6: bool) {
+        if !nativeview_tables::usage::scroll_used() {
+            return;
+        }
         let Some(sc) = store.try_row::<Scroll>(id) else { self.clear_scroll_seq(id); return; };
         let seq = sc.requested_scroll_seq();
         let idx = id.index();
@@ -374,49 +467,51 @@ pub(crate) fn apply_compositor_properties_live(store: &NodeStore, id: NodeId, el
     } else {
         return;
     };
-    if let Some(sc) = store.try_row::<Scroll>(id) {
-        if sc.maintain_visible_content_position() { let _ = style.set_property("overflow-anchor", "auto"); }
-        else if sc.overflow_anchor() == OverflowAnchor::None { let _ = style.set_property("overflow-anchor", "none"); }
-        else { let _ = style.remove_property("overflow-anchor"); }
-        let snap_type = match sc.scroll_snap_axis() {
-            nativeview_tables::tables::ScrollSnapAxis::X => match sc.scroll_snap_strictness() {
-                nativeview_tables::tables::ScrollSnapStrictness::Mandatory => Some("x mandatory"),
-                nativeview_tables::tables::ScrollSnapStrictness::Proximity => Some("x proximity"),
-            },
-            nativeview_tables::tables::ScrollSnapAxis::Y => match sc.scroll_snap_strictness() {
-                nativeview_tables::tables::ScrollSnapStrictness::Mandatory => Some("y mandatory"),
-                nativeview_tables::tables::ScrollSnapStrictness::Proximity => Some("y proximity"),
-            },
-            nativeview_tables::tables::ScrollSnapAxis::Both => match sc.scroll_snap_strictness() {
-                nativeview_tables::tables::ScrollSnapStrictness::Mandatory => Some("both mandatory"),
-                nativeview_tables::tables::ScrollSnapStrictness::Proximity => Some("both proximity"),
-            },
-            nativeview_tables::tables::ScrollSnapAxis::None if sc.paging() => match sc.axes() {
-                nativeview_tables::tables::ScrollAxes::Horizontal => Some("x mandatory"),
-                nativeview_tables::tables::ScrollAxes::Vertical => Some("y mandatory"),
-                nativeview_tables::tables::ScrollAxes::Both => Some("both mandatory"),
-                nativeview_tables::tables::ScrollAxes::None => None,
-            },
-            nativeview_tables::tables::ScrollSnapAxis::None => None,
-        };
-        if let Some(val) = snap_type { let _ = style.set_property("scroll-snap-type", val); }
-        else { let _ = style.remove_property("scroll-snap-type"); }
-        for (prop, px) in [
-            ("scroll-padding-top", sc.scroll_padding_top()),
-            ("scroll-padding-right", sc.scroll_padding_right()),
-            ("scroll-padding-bottom", sc.scroll_padding_bottom()),
-            ("scroll-padding-left", sc.scroll_padding_left()),
-        ] {
-            if px > 0 { let _ = style.set_property(prop, &format!("{px}px")); }
-            else { let _ = style.remove_property(prop); }
+    if nativeview_tables::usage::scroll_used() {
+        if let Some(sc) = store.try_row::<Scroll>(id) {
+            if sc.maintain_visible_content_position() { let _ = style.set_property("overflow-anchor", "auto"); }
+            else if sc.overflow_anchor() == OverflowAnchor::None { let _ = style.set_property("overflow-anchor", "none"); }
+            else { let _ = style.remove_property("overflow-anchor"); }
+            let snap_type = match sc.scroll_snap_axis() {
+                nativeview_tables::tables::ScrollSnapAxis::X => match sc.scroll_snap_strictness() {
+                    nativeview_tables::tables::ScrollSnapStrictness::Mandatory => Some("x mandatory"),
+                    nativeview_tables::tables::ScrollSnapStrictness::Proximity => Some("x proximity"),
+                },
+                nativeview_tables::tables::ScrollSnapAxis::Y => match sc.scroll_snap_strictness() {
+                    nativeview_tables::tables::ScrollSnapStrictness::Mandatory => Some("y mandatory"),
+                    nativeview_tables::tables::ScrollSnapStrictness::Proximity => Some("y proximity"),
+                },
+                nativeview_tables::tables::ScrollSnapAxis::Both => match sc.scroll_snap_strictness() {
+                    nativeview_tables::tables::ScrollSnapStrictness::Mandatory => Some("both mandatory"),
+                    nativeview_tables::tables::ScrollSnapStrictness::Proximity => Some("both proximity"),
+                },
+                nativeview_tables::tables::ScrollSnapAxis::None if sc.paging() => match sc.axes() {
+                    nativeview_tables::tables::ScrollAxes::Horizontal => Some("x mandatory"),
+                    nativeview_tables::tables::ScrollAxes::Vertical => Some("y mandatory"),
+                    nativeview_tables::tables::ScrollAxes::Both => Some("both mandatory"),
+                    nativeview_tables::tables::ScrollAxes::None => None,
+                },
+                nativeview_tables::tables::ScrollSnapAxis::None => None,
+            };
+            if let Some(val) = snap_type { let _ = style.set_property("scroll-snap-type", val); }
+            else { let _ = style.remove_property("scroll-snap-type"); }
+            for (prop, px) in [
+                ("scroll-padding-top", sc.scroll_padding_top()),
+                ("scroll-padding-right", sc.scroll_padding_right()),
+                ("scroll-padding-bottom", sc.scroll_padding_bottom()),
+                ("scroll-padding-left", sc.scroll_padding_left()),
+            ] {
+                if px > 0 { let _ = style.set_property(prop, &format!("{px}px")); }
+                else { let _ = style.remove_property(prop); }
+            }
+        } else {
+            let _ = style.remove_property("overflow-anchor");
+            let _ = style.remove_property("scroll-snap-type");
+            let _ = style.remove_property("scroll-padding-top");
+            let _ = style.remove_property("scroll-padding-right");
+            let _ = style.remove_property("scroll-padding-bottom");
+            let _ = style.remove_property("scroll-padding-left");
         }
-    } else {
-        let _ = style.remove_property("overflow-anchor");
-        let _ = style.remove_property("scroll-snap-type");
-        let _ = style.remove_property("scroll-padding-top");
-        let _ = style.remove_property("scroll-padding-right");
-        let _ = style.remove_property("scroll-padding-bottom");
-        let _ = style.remove_property("scroll-padding-left");
     }
     if crate::css::layout_ext::node_uses_stylesheet_compositor(store, id) {
         let _ = style.remove_property("opacity");

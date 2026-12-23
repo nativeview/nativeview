@@ -589,6 +589,7 @@ impl crate::WebBackend {
         &mut self,
         interceptor: impl InputInterceptor<WebKeyContext> + 'static,
     ) -> InputHookId {
+        nativeview_tables::usage::KEY_EVENTS.mark();
         let id = self.key_hooks.interceptors.borrow_mut().push(KEY_DOWN, Box::new(interceptor));
         self.sync_dom_listeners();
         id
@@ -600,6 +601,7 @@ impl crate::WebBackend {
         &mut self,
         action: impl DefaultAction<WebKeyContext> + 'static,
     ) -> InputHookId {
+        nativeview_tables::usage::KEY_EVENTS.mark();
         let id = self.key_hooks.default_actions.borrow_mut().push(KEY_DOWN, Box::new(action));
         self.sync_dom_listeners();
         id
@@ -624,6 +626,7 @@ impl crate::WebBackend {
     /// then default actions unless the app consumed it (`prevent_default()` or a consumed close
     /// key prevents the default). Zero allocations once warm.
     pub fn run_key_down(&self, key: &WebKeyDown<'_>, app: impl FnOnce() -> Option<KeyOutcome>) -> Disposition {
+        nativeview_tables::usage::KEY_EVENTS.mark();
         self.key_hooks.run(self.surface_id.get(), key, app)
     }
 

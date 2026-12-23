@@ -382,12 +382,13 @@ macro_rules! impl_element_builders {
             }
 
             /// Registers a typed event listener for `T::Event`, syncing `T::LISTENERS` automatically.
-            #[inline]
+            #[inline(always)]
             pub fn on_event<T: HasEvents>(
                 mut self,
                 event: T::Event,
                 handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
             ) -> Self {
+                T::mark_events(nativeview_abi::EventSet::one(event));
                 self.core.push_static_mod(TypedEventModifier::<T> {
                     event,
                     listener: Rc::new(handler),

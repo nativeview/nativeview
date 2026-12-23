@@ -171,6 +171,7 @@ impl WireDecoder {
     /// `nativeview_tables::tables::register_core_tables()` once up front so core tables bind to
     /// their static slots.
     pub fn apply(&mut self, tx: &mut Transaction<'_>, bytes: &[u8]) -> Result<u64, WireError> {
+        crate::WIRE_DECODER_WITNESS.mark();
         let (frame, ops) = Self::validate_header(bytes)?;
         let fresh_store = tx.store().frame() == 0
             && tx.store().capacity() <= 1

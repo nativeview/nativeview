@@ -1,0 +1,410 @@
+//! Trait-object lazy subsystem hook slots for `wasm32` [`crate::WebBackend`].
+//!
+//! Storing `Option<Box<dyn *Hook>>` (initialized to `None`) keeps every concrete subsystem type,
+//! its vtable, and its `Drop` glue completely absent from `WebBackend::new` and `WebBackend::drop`.
+//! Each `ensure_*` helper guards lazy instantiation behind a 1-byte link-time
+//! `nativeview_tables::usage::*_used()` witness so LTO automatically dead-strips unused
+//! subsystems (including `nativeview-layout` and `nativeview-engine::shape`) with zero manual
+//! Cargo feature flags.
+
+use nativeview_abi::hash::{HashMap, HashSet};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{Overlay, Responsive};
+
+use crate::events::{EventSinks, WebEventState};
+use crate::overlay_anchor::{
+    FallbackSyncState, OverlayAnchorFallbackManager, should_reposition_overlay_anchors,
+};
+use crate::table_system::shadow::DomShadow;
+use crate::wasm::anchors::reconcile_anchor_targets_inner;
+use crate::wasm::box_shape::BoxShapeOverlayManager;
+use crate::wasm::layout_observer::LayoutObserver;
+use crate::wasm::scroll_dom::MaintainScrollState;
+use crate::wasm::theme_color::DocumentColorScheme;
+
+/// Lazy hook slot for CSS anchor positioning fallback + anchor-target ownership tracking.
+pub(crate) trait AnchorFallbackHook {
+    fn clear(&mut self);
+    fn remove(&mut self, id: NodeId) -> FallbackSyncState;
+    fn sync_node(&mut self, store: &NodeStore, id: NodeId, el: &web_sys::Element) -> FallbackSyncState;
+    fn reapply_cached_inline(&self, id: NodeId, el: &web_sys::Element);
+    fn reposition_if_dirty(&mut self);
+    fn on_detached(&mut self, changes: &ChangeSet, dom_shadow: &mut DomShadow);
+    fn reconcile_targets(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        created: &HashSet<NodeId>,
+    ) -> Vec<NodeId>;
+    fn post_commit_reposition(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        scroll_synced: bool,
+        live_elements: &HashMap<NodeId, web_sys::Element>,
+        dom_shadow: &mut DomShadow,
+    );
+}
+
+#[derive(Default)]
+struct AnchorFallbackState {
+    manager: OverlayAnchorFallbackManager,
+    targets: HashMap<NodeId, NodeId>,
+}
+
+impl AnchorFallbackHook for AnchorFallbackState {
+    fn clear(&mut self) {
+        self.manager.clear();
+        self.targets.clear();
+    }
+
+    fn remove(&mut self, id: NodeId) -> FallbackSyncState {
+        self.manager.remove(id)
+    }
+
+    fn sync_node(&mut self, store: &NodeStore, id: NodeId, el: &web_sys::Element) -> FallbackSyncState {
+        self.manager.sync_node(store, id, el)
+    }
+
+    fn reapply_cached_inline(&self, id: NodeId, el: &web_sys::Element) {
+        self.manager.reapply_cached_inline(id, el);
+    }
+
+    fn reposition_if_dirty(&mut self) {
+        if self.manager.take_dirty() && !self.manager.is_empty() {
+            self.manager.reposition_all();
+        }
+    }
+
+    fn on_detached(&mut self, changes: &ChangeSet, dom_shadow: &mut DomShadow) {
+        for slot in [Overlay::slot(), Responsive::slot()] {
+            if let Some(tc) = changes.table(slot) {
+                for &id in &tc.detached {
+                    if self.manager.remove(id) == FallbackSyncState::Exited {
+                        dom_shadow.invalidate_attr(id, "style");
+                    }
+                }
+            }
+        }
+    }
+
+    fn reconcile_targets(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        created: &HashSet<NodeId>,
+    ) -> Vec<NodeId> {
+        reconcile_anchor_targets_inner(&mut self.targets, store, changes, created)
+    }
+
+    fn post_commit_reposition(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        scroll_synced: bool,
+        live_elements: &HashMap<NodeId, web_sys::Element>,
+        dom_shadow: &mut DomShadow,
+    ) {
+        if let Some(tc) = changes.table(Responsive::slot()) {
+            for &nid in tc.nodes.iter().chain(&tc.detached) {
+                let mut cur = store.parent(nid).filter(|&p| p != nid);
+                for _ in 0..nativeview_store::MAX_TREE_DEPTH {
+                    let Some(anc) = cur else { break };
+                    if store.is_live(anc)
+                        && (store.has::<Overlay>(anc)
+                            || store
+                                .try_row::<Responsive>(anc)
+                                .is_some_and(|r| r.has_anchor_target()))
+                    {
+                        if let Some(ael) = live_elements.get(&anc) {
+                            if self.manager.sync_node(store, anc, ael) == FallbackSyncState::Exited {
+                                dom_shadow.invalidate_attr(anc, "style");
+                            }
+                        }
+                        break;
+                    }
+                    cur = store.parent(anc).filter(|&p| p != anc);
+                }
+            }
+        }
+        let fallback_dirty = self.manager.take_dirty();
+        if should_reposition_overlay_anchors(
+            !self.manager.is_empty(),
+            fallback_dirty,
+            scroll_synced,
+            store,
+            changes,
+            &self.targets,
+        ) {
+            self.manager.resolve_anchor_elements(store, live_elements);
+            self.manager.reposition_all();
+        }
+    }
+}
+
+#[inline(always)]
+pub(crate) fn ensure_anchor_fallback(
+    slot: &mut Option<Box<dyn AnchorFallbackHook>>,
+) -> Option<&mut dyn AnchorFallbackHook> {
+    if !nativeview_tables::usage::anchor_used() {
+        return None;
+    }
+    Some(&mut **slot.get_or_insert_with(|| Box::new(AnchorFallbackState::default())))
+}
+
+/// Lazy hook slot for sparse custom `Visual::border_shape` / `clip_path` SVG overlays.
+pub(crate) trait BoxShapeHook {
+    fn clear(&mut self);
+    fn remove(&mut self, id: NodeId);
+    fn has_chrome_element(&self, parent: NodeId) -> bool;
+    fn is_chrome_element(&self, parent: NodeId, el: &web_sys::Element) -> bool;
+    fn is_tracked(&self, id: NodeId) -> bool;
+    fn reapply_cached_inline(&self, id: NodeId, el: &web_sys::Element);
+    fn sync(
+        &mut self,
+        doc: &web_sys::Document,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        live_elements: &HashMap<NodeId, web_sys::Element>,
+        retagged: &[NodeId],
+        dom_shadow: &mut DomShadow,
+    );
+}
+
+impl BoxShapeHook for BoxShapeOverlayManager {
+    fn clear(&mut self) { BoxShapeOverlayManager::clear(self); }
+    fn remove(&mut self, id: NodeId) { let _ = BoxShapeOverlayManager::remove(self, id); }
+    fn has_chrome_element(&self, parent: NodeId) -> bool { BoxShapeOverlayManager::has_chrome_element(self, parent) }
+    fn is_chrome_element(&self, parent: NodeId, el: &web_sys::Element) -> bool { BoxShapeOverlayManager::is_chrome_element(self, parent, el) }
+    fn is_tracked(&self, id: NodeId) -> bool { BoxShapeOverlayManager::is_tracked(self, id) }
+    fn reapply_cached_inline(&self, id: NodeId, el: &web_sys::Element) { BoxShapeOverlayManager::reapply_cached_inline(self, id, el); }
+    fn sync(
+        &mut self,
+        doc: &web_sys::Document,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        live_elements: &HashMap<NodeId, web_sys::Element>,
+        retagged: &[NodeId],
+        dom_shadow: &mut DomShadow,
+    ) {
+        BoxShapeOverlayManager::sync(self, doc, store, changes, live_elements, retagged, dom_shadow);
+    }
+}
+
+#[inline(always)]
+pub(crate) fn ensure_box_shape(
+    slot: &mut Option<Box<dyn BoxShapeHook>>,
+) -> Option<&mut dyn BoxShapeHook> {
+    if !nativeview_tables::usage::box_shape_used() {
+        return None;
+    }
+    Some(&mut **slot.get_or_insert_with(|| Box::new(BoxShapeOverlayManager::default())))
+}
+
+/// Lazy hook slot for page-surface document `color-scheme` and `<meta name="theme-color">`.
+pub(crate) trait ThemeColorHook {
+    fn sync(&mut self, doc: &web_sys::Document, store: &NodeStore, changes: &ChangeSet);
+    fn release(&mut self, doc: &web_sys::Document);
+}
+
+impl ThemeColorHook for DocumentColorScheme {
+    fn sync(&mut self, doc: &web_sys::Document, store: &NodeStore, changes: &ChangeSet) {
+        DocumentColorScheme::sync(self, doc, store, changes);
+    }
+    fn release(&mut self, doc: &web_sys::Document) {
+        DocumentColorScheme::release(self, doc);
+    }
+}
+
+#[inline(always)]
+pub(crate) fn ensure_theme_color(
+    slot: &mut Option<Box<dyn ThemeColorHook>>,
+) -> Option<&mut dyn ThemeColorHook> {
+    if !nativeview_tables::usage::color_scheme_used() {
+        return None;
+    }
+    Some(&mut **slot.get_or_insert_with(|| Box::new(DocumentColorScheme::default())))
+}
+
+/// Lazy hook slot for `Scroll::maintain_visible_content_position` anchor capture & restore.
+pub(crate) trait MaintainScrollHook {
+    fn clear(&mut self);
+    fn sync_nodes(&mut self, store: &NodeStore, changes: &ChangeSet);
+    fn capture_anchors(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        pending_css: bool,
+        live_elements: &HashMap<NodeId, web_sys::Element>,
+    );
+    fn restore_anchors(
+        &mut self,
+        store: &NodeStore,
+        live_elements: &HashMap<NodeId, web_sys::Element>,
+        last_requested_scroll_seq: &[(NodeId, u32)],
+        apply_scroll: &mut dyn FnMut(NodeId, &web_sys::Element, f64, f64) -> bool,
+    ) -> bool;
+}
+
+#[inline(always)]
+pub(crate) fn ensure_maintain_scroll(
+    slot: &mut Option<Box<dyn MaintainScrollHook>>,
+) -> Option<&mut dyn MaintainScrollHook> {
+    if !nativeview_tables::usage::maintain_scroll_used() {
+        return None;
+    }
+    Some(&mut **slot.get_or_insert_with(|| Box::new(MaintainScrollState::default())))
+}
+
+/// Lazy hook slot for document-unique `SharedTransition` `view-transition-name` tracking.
+pub(crate) trait ViewTransitionHook {
+    fn clear(&mut self);
+    fn name_of(&self, id: NodeId) -> Option<&str>;
+    fn refresh(&mut self, store: &NodeStore, changes: &ChangeSet) -> Vec<NodeId>;
+}
+
+#[derive(Default)]
+struct ViewTransitionState {
+    names: HashMap<NodeId, String>,
+}
+
+impl ViewTransitionHook for ViewTransitionState {
+    fn clear(&mut self) {
+        self.names.clear();
+    }
+
+    fn name_of(&self, id: NodeId) -> Option<&str> {
+        self.names.get(&id).map(String::as_str)
+    }
+
+    fn refresh(&mut self, store: &NodeStore, changes: &ChangeSet) -> Vec<NodeId> {
+        crate::wasm::element::refresh_view_transition_names_inner(&mut self.names, store, changes)
+    }
+}
+
+#[inline(always)]
+pub(crate) fn ensure_view_transition(
+    slot: &mut Option<Box<dyn ViewTransitionHook>>,
+) -> Option<&mut dyn ViewTransitionHook> {
+    if !nativeview_tables::usage::shared_transition_used() {
+        return None;
+    }
+    Some(&mut **slot.get_or_insert_with(|| Box::new(ViewTransitionState::default())))
+}
+
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+export function nv_install_view_transition_listeners() {
+  const win = typeof window !== "undefined" ? window : null;
+  const doc = typeof document !== "undefined" ? document : null;
+  if (!win || !doc || win.__nvVtInit) return;
+  win.__nvVtInit = 1;
+  const KEY = "__nv_vt_dir";
+  const resolveDir = (act) => {
+    if (!act) return null;
+    const t = act.navigationType;
+    if (t === "traverse") {
+      const f = act.from?.index, to = act.entry?.index;
+      if (typeof f === "number" && typeof to === "number" && f >= 0 && to >= 0) {
+        if (to < f) return "back";
+        if (to > f) return "forward";
+      }
+      return "traverse";
+    }
+    if (t === "push") return "forward";
+    if (t === "replace" || t === "reload") return t;
+    return null;
+  };
+  const apply = (vt, dir) => {
+    if (!vt) return;
+    const root = doc.documentElement;
+    if (win.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+      root.dataset.nvVtReduced = "1";
+      delete root.dataset.nvVtDir;
+      try { vt.types?.add?.("reduced-motion"); } catch {}
+      try { vt.skipTransition?.(); } catch {}
+      vt.finished?.finally?.(() => { delete root.dataset.nvVtReduced; delete root.dataset.nvVtDir; });
+      return;
+    }
+    delete root.dataset.nvVtReduced;
+    root.dataset.nvVtDir = dir;
+    try { vt.types?.add?.(dir); } catch {}
+    vt.finished?.finally?.(() => { delete root.dataset.nvVtDir; });
+  };
+  win.addEventListener("pageswap", (ev) => {
+    const dir = resolveDir(ev.activation) ?? "forward";
+    try { sessionStorage.setItem(KEY, JSON.stringify({ d: dir, u: ev.activation?.entry?.url ?? "", t: Date.now() })); } catch {}
+    apply(ev.viewTransition, dir);
+  });
+  win.addEventListener("pagereveal", (ev) => {
+    let dir = resolveDir(win.navigation?.activation);
+    if (!dir) {
+      try {
+        const raw = sessionStorage.getItem(KEY);
+        if (raw) {
+          sessionStorage.removeItem(KEY);
+          const p = JSON.parse(raw);
+          if (p && typeof p.d === "string" && Date.now() - (p.t ?? 0) < 5000 && (!p.u || p.u === location.href)) dir = p.d;
+        }
+      } catch {}
+    } else {
+      try { sessionStorage.removeItem(KEY); } catch {}
+    }
+    apply(ev.viewTransition, dir ?? "forward");
+  });
+}
+"#)]
+extern "C" {
+    fn nv_install_view_transition_listeners();
+}
+
+#[inline(always)]
+pub(crate) fn install_view_transition_listeners() {
+    nv_install_view_transition_listeners();
+}
+
+/// Lazy hook slot for per-node `LayoutEvent::{Layout, Resize}` `ResizeObserver`.
+pub(crate) trait LayoutObserverHook {
+    fn attach(&mut self, mount_root: web_sys::Element, sinks: EventSinks);
+    fn is_active(&self) -> bool;
+    fn observed_count(&self) -> usize;
+    fn clear(&mut self);
+    fn detach(&mut self);
+    fn sync(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        state: &WebEventState,
+        live_elements: &HashMap<NodeId, web_sys::Element>,
+        retagged: &[NodeId],
+    );
+}
+
+impl LayoutObserverHook for LayoutObserver {
+    fn attach(&mut self, mount_root: web_sys::Element, sinks: EventSinks) {
+        LayoutObserver::attach(self, mount_root, sinks);
+    }
+    fn is_active(&self) -> bool { LayoutObserver::is_active(self) }
+    fn observed_count(&self) -> usize { LayoutObserver::observed_count(self) }
+    fn clear(&mut self) { LayoutObserver::clear(self); }
+    fn detach(&mut self) { LayoutObserver::detach(self); }
+    fn sync(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        state: &WebEventState,
+        live_elements: &HashMap<NodeId, web_sys::Element>,
+        retagged: &[NodeId],
+    ) {
+        LayoutObserver::sync(self, store, changes, state, live_elements, retagged);
+    }
+}
+
+#[inline(always)]
+pub(crate) fn ensure_layout_observer(
+    slot: &mut Option<Box<dyn LayoutObserverHook>>,
+) -> Option<&mut dyn LayoutObserverHook> {
+    if !nativeview_tables::usage::layout_events_used() {
+        return None;
+    }
+    Some(&mut **slot.get_or_insert_with(|| Box::new(LayoutObserver::default())))
+}

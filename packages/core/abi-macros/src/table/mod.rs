@@ -9,6 +9,7 @@ use crate::tok::{
     expect_ident, is_ident, is_punct, paren_inner, render_tokens, skip_vis, Delim, Tok,
 };
 
+mod defaults;
 mod emit;
 mod validate;
 mod value;
@@ -42,6 +43,7 @@ struct Field {
     default_toks: Option<Vec<Tok>>,
     bits: Option<u32>,
     no_inherit: bool,
+    witness: Option<String>,
     doc: Vec<String>,
 }
 
@@ -55,6 +57,7 @@ struct Table {
     semantic_role: Option<String>,
     inherited: bool,
     events_ty: Option<String>,
+    events_witness: Option<String>,
     fields: Vec<Field>,
 }
 
@@ -117,8 +120,8 @@ fn parse_effects_list(tokens: &[Tok]) -> Result<u8, String> {
 fn parse(tokens: &[Tok]) -> Result<Table, String> {
     let mut pos = 0;
     let mut semantic_role = None;
-    let (mut name, mut dense, mut flags, mut priority, mut inherited, mut events_ty) =
-        (None, true, 0u16, None::<u8>, false, None::<String>);
+    let (mut name, mut dense, mut flags, mut priority, mut inherited, mut events_ty, mut events_witness) =
+        (None, true, 0u16, None::<u8>, false, None::<String>, None::<String>);
     while is_punct(tokens, pos, '#') {
         if let Some(Tok::Group(Delim::Bracket, inner)) = tokens.get(pos + 1)
             && matches!(inner.first(), Some(Tok::Ident(i)) if i == "nv_table")
@@ -183,6 +186,30 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
                             );
                         }
                         events_ty = Some(render_tokens(&kv[start..i]));
+                    }
+                    "events_witness" => {
+                        if !is_punct(kv, i + 1, '=') {
+                            return Err("expected `=` after #[nv_table] key `events_witness`".into());
+                        }
+                        i += 2;
+                        let start = i;
+                        let mut depth = 0i32;
+                        while i < kv.len() {
+                            match &kv[i] {
+                                Tok::Punct('<', _) => depth += 1,
+                                Tok::Punct('>', _) => depth -= 1,
+                                Tok::Punct(',', _) if depth == 0 => break,
+                                _ => {}
+                            }
+                            i += 1;
+                        }
+                        if i == start {
+                            return Err(
+                                "#[nv_table]: `events_witness = <fn_path>` requires a function path"
+                                    .into(),
+                            );
+                        }
+                        events_witness = Some(render_tokens(&kv[start..i]));
                     }
                     "priority" => {
                         if !is_punct(kv, i + 1, '=') {
@@ -326,6 +353,7 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
         semantic_role,
         inherited,
         events_ty,
+        events_witness,
         fields,
     })
 }
@@ -333,8 +361,8 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
 fn parse_fields(tokens: &[Tok]) -> Result<Vec<Field>, String> {
     let (mut pos, mut out) = (0, Vec::new());
     while pos < tokens.len() {
-        let (mut effects, mut default_toks, mut bits, mut no_inherit, mut doc) =
-            (0u8, None, None, false, Vec::new());
+        let (mut effects, mut default_toks, mut bits, mut no_inherit, mut witness, mut doc) =
+            (0u8, None, None, false, None, Vec::new());
         while is_punct(tokens, pos, '#') {
             let Some(Tok::Group(Delim::Bracket, inner)) = tokens.get(pos + 1) else {
                 return Err("bad attribute".into());
@@ -376,6 +404,13 @@ fn parse_fields(tokens: &[Tok]) -> Result<Vec<Field>, String> {
                         return Err("duplicate #[no_inherit] attribute".into());
                     }
                     no_inherit = true;
+                }
+                "witness" => {
+                    let g = paren_inner(&inner[1..]).ok_or("expected `#[witness(path)]`")?;
+                    if g.is_empty() {
+                        return Err("#[witness(...)] requires a UsageWitness path".into());
+                    }
+                    witness = Some(render_tokens(g));
                 }
                 "doc" => {
                     if let Some(Tok::Literal(l)) = inner.get(2) {
@@ -485,6 +520,7 @@ fn parse_fields(tokens: &[Tok]) -> Result<Vec<Field>, String> {
             default_toks,
             bits,
             no_inherit,
+            witness,
             doc,
         });
     }

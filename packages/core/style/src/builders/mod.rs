@@ -378,6 +378,7 @@ impl TypedStyle {
 
     /// Sets both `overscroll-behavior-x` and `overscroll-behavior-y`.
     pub fn overscroll_behavior(mut self, mode: OverscrollBehavior) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         let ex = self.extra_mut();
         ex.overscroll_behavior_x = Some(mode);
         ex.overscroll_behavior_y = Some(mode);
@@ -386,24 +387,28 @@ impl TypedStyle {
 
     /// Sets `overscroll-behavior-x`.
     pub fn overscroll_behavior_x(mut self, mode: OverscrollBehavior) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         self.extra_mut().overscroll_behavior_x = Some(mode);
         self
     }
 
     /// Sets `overscroll-behavior-y`.
     pub fn overscroll_behavior_y(mut self, mode: OverscrollBehavior) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         self.extra_mut().overscroll_behavior_y = Some(mode);
         self
     }
 
     /// Sets `overflow-anchor`.
     pub fn overflow_anchor(mut self, mode: OverflowAnchor) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         self.extra_mut().overflow_anchor = Some(mode);
         self
     }
 
     /// Sets `Scroll::scroll_snap_axis` (`None`, `X`, `Y`, `Both`).
     pub fn scroll_snap_axis(mut self, axis: ScrollSnapAxis) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         self.extra_mut().scroll_snap_axis = Some(axis);
         self
     }
@@ -430,6 +435,7 @@ impl TypedStyle {
 
     /// Sets `Scroll::scroll_snap_strictness` (`Proximity` or `Mandatory`).
     pub fn scroll_snap_strictness(mut self, strictness: ScrollSnapStrictness) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         self.extra_mut().scroll_snap_strictness = Some(strictness);
         self
     }
@@ -451,6 +457,7 @@ impl TypedStyle {
 
     /// Sets uniform scroll padding on all four edges (`scroll-padding`).
     pub fn scroll_padding(mut self, px: f32) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         let v = Self::sanitize_scroll_pad(px);
         let ex = self.extra_mut();
         ex.scroll_padding_top = Some(v);
@@ -462,6 +469,7 @@ impl TypedStyle {
 
     /// Sets horizontal scroll padding (`scroll-padding-left` and `scroll-padding-right`).
     pub fn scroll_padding_x(mut self, px: f32) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         let v = Self::sanitize_scroll_pad(px);
         let ex = self.extra_mut();
         ex.scroll_padding_left = Some(v);
@@ -471,6 +479,7 @@ impl TypedStyle {
 
     /// Sets vertical scroll padding (`scroll-padding-top` and `scroll-padding-bottom`).
     pub fn scroll_padding_y(mut self, px: f32) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         let v = Self::sanitize_scroll_pad(px);
         let ex = self.extra_mut();
         ex.scroll_padding_top = Some(v);
@@ -480,24 +489,28 @@ impl TypedStyle {
 
     /// Sets `scroll-padding-top` in logical pixels.
     pub fn scroll_padding_top(mut self, px: f32) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         self.extra_mut().scroll_padding_top = Some(Self::sanitize_scroll_pad(px));
         self
     }
 
     /// Sets `scroll-padding-right` in logical pixels.
     pub fn scroll_padding_right(mut self, px: f32) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         self.extra_mut().scroll_padding_right = Some(Self::sanitize_scroll_pad(px));
         self
     }
 
     /// Sets `scroll-padding-bottom` in logical pixels.
     pub fn scroll_padding_bottom(mut self, px: f32) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         self.extra_mut().scroll_padding_bottom = Some(Self::sanitize_scroll_pad(px));
         self
     }
 
     /// Sets `scroll-padding-left` in logical pixels.
     pub fn scroll_padding_left(mut self, px: f32) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         self.extra_mut().scroll_padding_left = Some(Self::sanitize_scroll_pad(px));
         self
     }

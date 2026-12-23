@@ -78,6 +78,26 @@ pub unsafe trait NvTable: 'static {
 
     /// Process-local slot, registered on first use.
     fn slot() -> TableSlot;
+
+    /// Per-table 1-byte link-time write witness (overridden by `#[derive(NvTable)]`).
+    #[doc(hidden)]
+    const WRITE_WITNESS: &'static crate::UsageWitness = &crate::ALWAYS_USED_WITNESS;
+
+    /// Marks this table as written by a typed writer in the current binary.
+    #[doc(hidden)]
+    #[inline(always)]
+    fn mark_written() {
+        Self::WRITE_WITNESS.mark();
+    }
+
+    /// Returns `true` if any typed writer for this table (or wire decoding) has executed.
+    ///
+    /// Under LTO, folds to constant `false` when no writer for `Self` is reachable.
+    #[doc(hidden)]
+    #[inline(always)]
+    fn was_written() -> bool {
+        Self::WRITE_WITNESS.is_used() || crate::WIRE_DECODER_WITNESS.is_used()
+    }
 }
 
 /// Owned value snapshot of one table row: the `<Table>Value` type `#[derive(NvTable)]` emits for
@@ -106,6 +126,11 @@ pub unsafe trait HasEvents: NvTable + Sized {
     type Event: nativeview_abi::EventEnum;
     /// Typed property handle to word `0`, storing the node's [`nativeview_abi::EventSet`] bitmask.
     const LISTENERS: Prop<Self, nativeview_abi::EventSet<Self::Event>>;
+
+    /// Records fine-grained link-time event-category witnesses for `set` (default no-op).
+    #[doc(hidden)]
+    #[inline(always)]
+    fn mark_events(_set: nativeview_abi::EventSet<Self::Event>) {}
 }
 
 /// Owned descriptor for a runtime/wire-declared dynamic table scoped to a single

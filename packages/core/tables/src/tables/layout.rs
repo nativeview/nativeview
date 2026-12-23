@@ -185,7 +185,8 @@ pub enum ScrollSnapStop {
     name = "nv.layout",
     storage = "dense",
     flags = "publish",
-    events = nativeview_abi::LayoutEvent
+    events = nativeview_abi::LayoutEvent,
+    events_witness = crate::usage::mark_layout_events
 )]
 pub struct Layout {
     /// Preferred box width (`Length::AUTO` by default).

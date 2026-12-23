@@ -216,7 +216,7 @@ impl WebBackend {
         if !resolved.compositor_in_stylesheet {
             write_compositor_css(store, id, &mut inline);
         }
-        if let Some(vt_name) = self.view_transition_names.get(&id) {
+        if let Some(vt_name) = self.view_transitions.as_deref().and_then(|v| v.name_of(id)) {
             inline.push_str("view-transition-name:");
             inline.push_str(vt_name);
             inline.push(';');
@@ -228,10 +228,14 @@ impl WebBackend {
         // and snap CSS `transition: inset` from `auto`).
         let ov = store.try_row::<Overlay>(id);
         let resp = store.try_row::<nativeview_tables::tables::Responsive>(id);
-        let fb_state = if ov.is_some() || resp.as_ref().is_some_and(|r| r.has_anchor_target()) {
-            self.overlay_anchors.sync_node(store, id, el)
+        let fb_state = if let Some(anchors) = crate::wasm::hooks::ensure_anchor_fallback(&mut self.anchor_fallback) {
+            if ov.is_some() || resp.as_ref().is_some_and(|r| r.has_anchor_target()) {
+                anchors.sync_node(store, id, el)
+            } else {
+                anchors.remove(id)
+            }
         } else {
-            self.overlay_anchors.remove(id)
+            crate::overlay_anchor::FallbackSyncState::Inactive
         };
         if fb_state == crate::overlay_anchor::FallbackSyncState::Exited {
             self.renderer.dom_shadow.invalidate_attr(id, "style");
@@ -344,11 +348,11 @@ impl WebBackend {
         if id != NodeId::ROOT {
             crate::aria::sync_accessibility_dom_attrs(attrs.shadow, store, id, el, id_scope, plugin_attrs);
         }
-        if reapply_fallback {
-            self.overlay_anchors.reapply_cached_inline(id, el);
+        if reapply_fallback && let Some(anchors) = self.anchor_fallback.as_deref() {
+            anchors.reapply_cached_inline(id, el);
         }
-        if style_rewritten && self.box_shapes.is_tracked(id) {
-            self.box_shapes.reapply_cached_inline(id, el);
+        if style_rewritten && let Some(shapes) = self.box_shapes.as_deref() && shapes.is_tracked(id) {
+            shapes.reapply_cached_inline(id, el);
         }
         if autofocus_added {
             self.pending_autofocus.push(id);
@@ -363,71 +367,71 @@ impl WebBackend {
         self.sync_own_text_node(store, id, el, tag);
         defer_tabindex && store.has::<Interaction>(id)
     }
+}
 
-    /// Recomputes document-unique `view-transition-name` values across all visible native
-    /// `SharedTransition` nodes in document order (matching SSR), returning live nodes whose
-    /// assigned name changed and must re-sync inline `style`.
-    pub(crate) fn refresh_view_transition_names(
-        &mut self,
-        store: &NodeStore,
-        changes: &nativeview_store::ChangeSet,
-    ) -> Vec<NodeId> {
-        use nativeview_store::NvTable;
-        use nativeview_tables::tables::{
-            is_node_display_none, Layout, Overlay, SharedTransition, HeroTransitionMode,
-            SharedTransitionRole,
-        };
-        use crate::css::ViewTransitionNameScope;
-        let has_rows = store
-            .table_storage(SharedTransition::slot())
-            .is_some_and(|s| !s.owners.is_empty());
-        if !has_rows && self.view_transition_names.is_empty() {
-            return Vec::new();
-        }
-        let dirty = changes.table(SharedTransition::slot()).is_some()
-            || changes.table(Layout::slot()).is_some()
-            || changes.table(Overlay::slot()).is_some()
-            || !changes.children.is_empty()
-            || !changes.removed.is_empty();
-        if !dirty {
-            return Vec::new();
-        }
-        let mut next: nativeview_abi::hash::HashMap<NodeId, String> = Default::default();
-        if has_rows && store.is_live(NodeId::ROOT) {
-            let mut scope = ViewTransitionNameScope::new();
-            let mut stack: Vec<(NodeId, bool)> = vec![(NodeId::ROOT, false)];
-            while let Some((id, anc_hidden)) = stack.pop() {
-                if !store.is_live(id) {
-                    continue;
-                }
-                let hidden = anc_hidden || is_node_display_none(store, id);
-                if !hidden
-                    && let Some(st) = store.try_row::<SharedTransition>(id)
-                    && st.mode() == HeroTransitionMode::Native
-                    && st.role() == SharedTransitionRole::Element
-                    && let Some(name) = scope.allocate(st.tag())
-                {
-                    next.insert(id, name);
-                }
-                for &cid in store.children(id).iter().rev() {
-                    stack.push((cid, hidden));
-                }
-            }
-        }
-        let mut changed = Vec::new();
-        for (id, prev) in &self.view_transition_names {
-            if next.get(id) != Some(prev) {
-                changed.push(*id);
-            }
-        }
-        for (id, cur) in &next {
-            if self.view_transition_names.get(id) != Some(cur) {
-                changed.push(*id);
-            }
-        }
-        self.view_transition_names = next;
-        changed
+/// Recomputes document-unique `view-transition-name` values across all visible native
+/// `SharedTransition` nodes in document order (matching SSR), returning live nodes whose
+/// assigned name changed and must re-sync inline `style`.
+pub(crate) fn refresh_view_transition_names_inner(
+    names: &mut nativeview_abi::hash::HashMap<NodeId, String>,
+    store: &NodeStore,
+    changes: &nativeview_store::ChangeSet,
+) -> Vec<NodeId> {
+    use nativeview_store::NvTable;
+    use nativeview_tables::tables::{
+        is_node_display_none, Layout, Overlay, SharedTransition, HeroTransitionMode,
+        SharedTransitionRole,
+    };
+    use crate::css::ViewTransitionNameScope;
+    let has_rows = store
+        .table_storage(SharedTransition::slot())
+        .is_some_and(|s| !s.owners.is_empty());
+    if !has_rows && names.is_empty() {
+        return Vec::new();
     }
+    let dirty = changes.table(SharedTransition::slot()).is_some()
+        || changes.table(Layout::slot()).is_some()
+        || changes.table(Overlay::slot()).is_some()
+        || !changes.children.is_empty()
+        || !changes.removed.is_empty();
+    if !dirty {
+        return Vec::new();
+    }
+    let mut next: nativeview_abi::hash::HashMap<NodeId, String> = Default::default();
+    if has_rows && store.is_live(NodeId::ROOT) {
+        let mut scope = ViewTransitionNameScope::new();
+        let mut stack: Vec<(NodeId, bool)> = vec![(NodeId::ROOT, false)];
+        while let Some((id, anc_hidden)) = stack.pop() {
+            if !store.is_live(id) {
+                continue;
+            }
+            let hidden = anc_hidden || is_node_display_none(store, id);
+            if !hidden
+                && let Some(st) = store.try_row::<SharedTransition>(id)
+                && st.mode() == HeroTransitionMode::Native
+                && st.role() == SharedTransitionRole::Element
+                && let Some(name) = scope.allocate(st.tag())
+            {
+                next.insert(id, name);
+            }
+            for &cid in store.children(id).iter().rev() {
+                stack.push((cid, hidden));
+            }
+        }
+    }
+    let mut changed = Vec::new();
+    for (id, prev) in names.iter() {
+        if next.get(id) != Some(prev) {
+            changed.push(*id);
+        }
+    }
+    for (id, cur) in &next {
+        if names.get(id) != Some(cur) {
+            changed.push(*id);
+        }
+    }
+    *names = next;
+    changed
 }
 
 // Use the browser's variadic classList API for large changes. Only the two owned

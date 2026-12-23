@@ -29,6 +29,9 @@ impl PendingStylePatch {
     /// `Square`) without baking `BoxShape::Rect`.
     #[inline]
     pub fn corner_shape_kind(mut self, kind: CornerShapeKind) -> Self {
+        if kind != CornerShapeKind::Round {
+            nativeview_tables::usage::BOX_SHAPE.mark();
+        }
         self.patch.set(Visual::CORNER_SHAPE, kind);
         if kind == CornerShapeKind::Round {
             self.patch.set(Visual::CORNER_CURVE, CornerCurve::Circular);

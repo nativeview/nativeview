@@ -79,6 +79,9 @@ impl TypedStyle {
         node: NodeId,
         ov_extra: u64,
     ) {
+        if !nativeview_tables::usage::scroll_used() {
+            return;
+        }
         let Some(ref extra) = self.extra else {
             return;
         };
@@ -110,7 +113,7 @@ impl TypedStyle {
         let drop_spb = allow_sp && extra.scroll_padding_bottom.is_some() && next_ex.is_none_or(|n| n.scroll_padding_bottom.is_none());
         let drop_spl = allow_sp && extra.scroll_padding_left.is_some() && next_ex.is_none_or(|n| n.scroll_padding_left.is_none());
         if drop_ox || drop_oy || drop_oa || drop_fe || drop_sa || drop_ss || drop_spt || drop_spr || drop_spb || drop_spl {
-            let mut sc = tx.edit::<Scroll>(node);
+            let mut sc = tx.edit_unmarked::<Scroll>(node);
             if drop_ox { sc = sc.overscroll_behavior_x(OverscrollBehavior::Auto); }
             if drop_oy { sc = sc.overscroll_behavior_y(OverscrollBehavior::Auto); }
             if drop_oa { sc = sc.overflow_anchor(OverflowAnchor::Auto); }
@@ -247,7 +250,7 @@ impl TypedStyle {
                     .selector_meta((!cur.is_empty()).then_some(&cur));
             }
         }
-        if let Some(ref a) = extra.anchor {
+        if nativeview_tables::usage::anchor_used() && let Some(ref a) = extra.anchor {
             let allow_decl = (ov_extra & crate::OVERRIDE_ANCHOR_DECL) == 0;
             let allow_pos = (ov_extra & crate::OVERRIDE_ANCHOR_POS) == 0;
             if allow_decl || allow_pos {
@@ -266,42 +269,40 @@ impl TypedStyle {
                         .try_row::<Responsive>(node)
                         .map_or(AnchorFlags::EMPTY, |r| r.anchor_flags())
                 });
-                let mut row = tx.edit::<Responsive>(node);
                 if allow_decl
                     && a.anchor_name.is_some()
                     && next_a.is_none_or(|n| n.anchor_name.is_none())
                 {
-                    row = row.anchor_name("");
+                    tx.set_str(node, Responsive::ANCHOR_NAME, "");
                 }
                 if allow_pos {
                     if a.anchor_target.is_some()
                         && next_a.is_none_or(|n| n.anchor_target.is_none())
                     {
-                        row = row.anchor_target("");
+                        tx.set_str(node, Responsive::ANCHOR_TARGET, "");
                     }
                     if a.anchor_offset_px.is_some()
                         && next_a.is_none_or(|n| n.anchor_offset_px.is_none())
                     {
-                        row = row.anchor_offset_px(0.0);
+                        tx.set(node, Responsive::ANCHOR_OFFSET_PX, 0.0);
                     }
                     if a.anchor_placement.is_some()
                         && next_a.is_none_or(|n| n.anchor_placement.is_none())
                     {
-                        row = row.anchor_placement(AnchorPlacement::Inset);
+                        tx.set(node, Responsive::ANCHOR_PLACEMENT, AnchorPlacement::Inset);
                     }
                     if a.anchor_size_match.is_some()
                         && next_a.is_none_or(|n| n.anchor_size_match.is_none())
                     {
-                        row = row.anchor_size_match(AnchorSizeMatch::None);
+                        tx.set(node, Responsive::ANCHOR_SIZE_MATCH, AnchorSizeMatch::None);
                     }
                 }
                 if let Some(mut flags) = cur_flags {
                     if drop_scope { flags.set(AnchorFlags::SCOPE_ALL, false); }
                     if drop_flip { flags.set(AnchorFlags::FLIP, false); }
                     if drop_shift { flags.set(AnchorFlags::SHIFT, false); }
-                    row = row.anchor_flags(flags);
+                    tx.set(node, Responsive::ANCHOR_FLAGS, flags);
                 }
-                let _ = row;
             }
         }
     }

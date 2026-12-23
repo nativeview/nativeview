@@ -121,6 +121,9 @@ impl TypedStyle {
 
     /// Sets corner rounding curve (`CornerCurve::Circular` vs `CornerCurve::Continuous` squircle).
     pub fn corner_curve(mut self, curve: CornerCurve) -> Self {
+        if curve != CornerCurve::Circular {
+            nativeview_tables::usage::BOX_SHAPE.mark();
+        }
         self.style.corner_curve = curve;
         self.style.corner_shape = CornerShapeKind::Round;
         self.style_mask |= S_CORNER_CURVE | S_CORNER_SHAPE;
@@ -141,7 +144,11 @@ impl TypedStyle {
     /// Sets per-subtree color-scheme hint for native OS controls and scrollbars (`color-scheme`).
     #[inline]
     pub fn color_scheme(mut self, scheme: impl Into<ColorSchemeHint>) -> Self {
-        self.style.color_scheme = scheme.into();
+        let hint = scheme.into();
+        if hint != ColorSchemeHint::Auto {
+            nativeview_tables::usage::COLOR_SCHEME.mark();
+        }
+        self.style.color_scheme = hint;
         self.style_mask |= S_COLOR_SCHEME;
         self
     }
@@ -160,6 +167,7 @@ impl TypedStyle {
 
     /// Sets a typed CSS `clip-path` basic shape ([`BoxShape`]) with zero string serialization.
     pub fn clip_path(mut self, shape: BoxShape) -> Self {
+        nativeview_tables::usage::BOX_SHAPE.mark();
         self.extra_mut().clip_path = Some(shape);
         self
     }
@@ -217,6 +225,7 @@ impl TypedStyle {
     /// Sets a unified [`BoxShape`] redefining fill, inner border, shadow, outline, overflow clip,
     /// and hit-testing geometry.
     pub fn border_shape(mut self, shape: BoxShape) -> Self {
+        nativeview_tables::usage::BOX_SHAPE.mark();
         self.extra_mut().border_shape = Some(shape);
         self
     }
@@ -231,6 +240,7 @@ impl TypedStyle {
         if let Some(csk) = CornerShapeKind::from_corner_kind(kind) {
             return self.corner_shape_kind(csk);
         }
+        nativeview_tables::usage::BOX_SHAPE.mark();
         let base = self.take_or_promote_border_shape();
         self.style.corner_shape = CornerShapeKind::Round;
         self.style_mask |= S_CORNER_SHAPE;
@@ -246,6 +256,7 @@ impl TypedStyle {
         br: CornerSpec,
         bl: CornerSpec,
     ) -> Self {
+        nativeview_tables::usage::BOX_SHAPE.mark();
         self.style.corner_shape = CornerShapeKind::Round;
         self.style.corners_logical = false;
         self.style_mask |= S_CORNER_SHAPE | S_CORNERS_LOGICAL;
@@ -333,6 +344,7 @@ impl TypedStyle {
 
     /// Sets scroll container `fadingEdgeLength` in logical pixels (`0.0` disables fading edges).
     pub fn fading_edge_length(mut self, dp: f32) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         self.extra_mut().fading_edge_length = Some(Self::sanitize(dp).max(0.0));
         self
     }

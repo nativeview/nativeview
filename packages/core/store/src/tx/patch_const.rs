@@ -168,6 +168,7 @@ impl TxCore<'_> {
         has_semantic_colors: bool,
         fallback_palette: Option<&[ColorRgba; SEMANTIC_COLOR_COUNT]>,
     ) {
+        crate::CONST_PATCH_WITNESS.mark();
         assert!(self.store.is_live(id), "NodeStore: write to dead node {id:?}");
         let pal_ptr: *const [ColorRgba; SEMANTIC_COLOR_COUNT] = if has_semantic_colors {
             fallback_palette
@@ -229,6 +230,7 @@ impl TxCore<'_> {
         fallback_palette: Option<&[ColorRgba; SEMANTIC_COLOR_COUNT]>,
         can_detach: &mut dyn FnMut(TableKey) -> bool,
     ) {
+        crate::CONST_PATCH_WITNESS.mark();
         assert!(self.store.is_live(id), "NodeStore: write to dead node {id:?}");
         let pal_ptr: *const [ColorRgba; SEMANTIC_COLOR_COUNT] = if next_has_semantic {
             fallback_palette

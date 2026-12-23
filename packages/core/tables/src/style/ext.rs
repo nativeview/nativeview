@@ -182,7 +182,7 @@ pub trait StylePatchExt: Sized {
         /// Sets uniform `Visual::border_radius` in logical points.
         radius(r: f32) => Visual::BORDER_RADIUS, sanitize(r).max(0.0);
         /// Sets `Visual::corner_curve` (`Circular` vs `Continuous` G2 squircle).
-        corner_curve(curve: CornerCurve) => Visual::CORNER_CURVE, curve;
+        corner_curve(curve: CornerCurve) => Visual::CORNER_CURVE, { if curve != CornerCurve::Circular { crate::usage::BOX_SHAPE.mark(); } curve };
         /// Sets `Visual::opacity` clamped to `0.0..=1.0`.
         opacity(o: f32) => Visual::OPACITY, sanitize(o).clamp(0.0, 1.0);
         /// Sets `Visual::visibility`.
@@ -262,7 +262,7 @@ pub trait StylePatchExt: Sized {
         /// Sets `Visual::outline_style` (`Solid`, `Dashed`, `Dotted`, `Double`, `None`).
         outline_style(style: BorderStyle) => Visual::OUTLINE_STYLE, style;
         /// Sets `Visual::corner_shape` (`Round`, `Squircle`, `Bevel`, `Scoop`, `Notch`, `Square`).
-        corner_shape_kind(kind: CornerShapeKind) => Visual::CORNER_SHAPE, kind;
+        corner_shape_kind(kind: CornerShapeKind) => Visual::CORNER_SHAPE, { if kind != CornerShapeKind::Round { crate::usage::BOX_SHAPE.mark(); } kind };
         /// Sets `Visual::corners_logical` (`true` => `[SS, SE, EE, ES]` mirror in RTL).
         corners_logical(logical: bool) => Visual::CORNERS_LOGICAL, logical;
         /// Sets `Typography::vertical_align`.
@@ -274,7 +274,7 @@ pub trait StylePatchExt: Sized {
         /// Sets `Interaction::touch_action`.
         touch_action(action: TouchAction) => Interaction::TOUCH_ACTION, action;
         /// Sets `Interaction::capture_mode`.
-        capture_mode(mode: PointerCaptureMode) => Interaction::CAPTURE_MODE, mode;
+        capture_mode(mode: PointerCaptureMode) => Interaction::CAPTURE_MODE, { if mode != PointerCaptureMode::None { crate::usage::POINTER_EVENTS.mark(); } mode };
         /// Sets `Transform::translate_x` in logical points.
         translate_x(x: f32) => Transform::TRANSLATE_X, sanitize(x);
         /// Sets `Transform::translate_y` in logical points.
@@ -310,10 +310,6 @@ pub trait StylePatchExt: Sized {
         grid_rows_id => GridLayout::TEMPLATE_ROWS;
         /// Sets `Visual::background_fill` to a pre-interned gradient [`ResourceId`].
         background_fill_id => Visual::BACKGROUND_FILL;
-        /// Sets `Visual::clip_path` to a pre-interned [`crate::BoxShapeRes`] [`ResourceId`].
-        clip_path_id => Visual::CLIP_PATH;
-        /// Sets `Visual::border_shape` to a pre-interned [`crate::BoxShapeRes`] [`ResourceId`].
-        border_shape_id => Visual::BORDER_SHAPE;
         /// Sets `Visual::box_borders` to a pre-interned [`crate::BoxBorders`] [`ResourceId`].
         box_borders_id => Visual::BOX_BORDERS;
         /// Sets `Typography::font_family` to a pre-interned [`nativeview_store::TextRes`] [`ResourceId`].
@@ -468,10 +464,28 @@ pub trait StylePatchExt: Sized {
     /// Grows the pointer hit area by `px` logical px on every side ([`HitOutset::all`]).
     #[inline]
     fn hit_outset(self, px: f32) -> Self { self.hit_outset_edges(HitOutset::all(px)) }
+    /// Sets `Visual::clip_path` to a pre-interned [`crate::BoxShapeRes`] [`ResourceId`].
+    #[inline]
+    fn clip_path_id(mut self, id: ResourceId) -> Self {
+        if !id.is_none() { crate::usage::BOX_SHAPE.mark(); }
+        self.row_patch_mut().set_res_id(Visual::CLIP_PATH, id);
+        self
+    }
+    /// Sets `Visual::border_shape` to a pre-interned [`crate::BoxShapeRes`] [`ResourceId`].
+    #[inline]
+    fn border_shape_id(mut self, id: ResourceId) -> Self {
+        if !id.is_none() { crate::usage::BOX_SHAPE.mark(); }
+        self.row_patch_mut().set_res_id(Visual::BORDER_SHAPE, id);
+        self
+    }
     /// Sets `Visual::color_scheme` (`Auto`, `Light`, or `Dark`) for native controls & scrollbars.
     #[inline]
     fn color_scheme(mut self, scheme: impl Into<ColorSchemeHint>) -> Self {
-        self.row_patch_mut().set(Visual::COLOR_SCHEME, scheme.into());
+        let hint = scheme.into();
+        if hint != ColorSchemeHint::Auto {
+            crate::usage::COLOR_SCHEME.mark();
+        }
+        self.row_patch_mut().set(Visual::COLOR_SCHEME, hint);
         self
     }
 

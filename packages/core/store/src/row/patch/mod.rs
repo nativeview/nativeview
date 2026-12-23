@@ -316,6 +316,7 @@ impl RowPatch {
     /// `#[nv_table(inherited)]` tables.
     #[inline]
     pub fn set<T: NvTable, V: ScalarField>(&mut self, prop: Prop<T, V>, value: V) -> &mut Self {
+        T::mark_written();
         let _ = T::slot();
         let key = T::DESC.key;
         value.encode_patch_ops(
@@ -355,6 +356,7 @@ impl RowPatch {
         prop: ResProp<T, R>,
         id: ResourceId,
     ) -> &mut Self {
+        T::mark_written();
         let _ = T::slot();
         let key = T::DESC.key;
         self.push_raw_op(key, prop.word, WordOpKind::Resource, WordMask::ALL, id.0);
@@ -389,6 +391,7 @@ impl RowPatch {
         if !slot.is_some() {
             return self;
         }
+        T::mark_written();
         let _ = T::slot();
         let key = T::DESC.key;
         self.push_raw_op(

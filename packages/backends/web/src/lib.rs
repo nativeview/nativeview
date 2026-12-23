@@ -272,11 +272,11 @@ pub struct WebBackend {
     #[cfg(target_arch = "wasm32")]
     pub(crate) doc: Option<web_sys::Document>,
     #[cfg(target_arch = "wasm32")]
-    pub(crate) document_color_scheme: wasm::theme_color::DocumentColorScheme,
+    pub(crate) document_color_scheme: Option<Box<dyn wasm::hooks::ThemeColorHook>>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) delegated_events: Option<events::RootEventDelegator>,
     #[cfg(target_arch = "wasm32")]
-    pub(crate) layout_observer: wasm::layout_observer::LayoutObserver,
+    pub(crate) layout_observer: Option<Box<dyn wasm::hooks::LayoutObserverHook>>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) dropped_files: Rc<RefCell<nativeview_engine::drag::DroppedFileLru<web_sys::File>>>,
     #[cfg(target_arch = "wasm32")]
@@ -290,9 +290,7 @@ pub struct WebBackend {
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_scroll_sync: Vec<NodeId>,
     #[cfg(target_arch = "wasm32")]
-    pub(crate) maintain_scroll_nodes: Vec<(NodeId, Option<NodeId>)>,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) captured_maintain_anchors: Vec<wasm::scroll_dom::WebCapturedScrollAnchor>,
+    pub(crate) maintain_scroll: Option<Box<dyn wasm::hooks::MaintainScrollHook>>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_autofocus: Vec<NodeId>,
     #[cfg(target_arch = "wasm32")]
@@ -305,10 +303,9 @@ pub struct WebBackend {
     pub(crate) last_input_modality: nativeview_tables::FocusModality,
     #[cfg(target_arch = "wasm32")] pub(crate) programmatic_scroll_guard: Rc<RefCell<events::ProgrammaticScrollGuard>>,
     #[cfg(target_arch = "wasm32")] pub(crate) programmatic_snap_guard: Rc<RefCell<events::ProgrammaticScrollGuard>>,
-    #[cfg(target_arch = "wasm32")] pub(crate) overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager,
-    #[cfg(target_arch = "wasm32")] pub(crate) overlay_anchor_targets: HashMap<NodeId, NodeId>,
-    #[cfg(target_arch = "wasm32")] pub(crate) box_shapes: wasm::box_shape::BoxShapeOverlayManager,
-    #[cfg(target_arch = "wasm32")] pub(crate) view_transition_names: HashMap<NodeId, String>,
+    #[cfg(target_arch = "wasm32")] pub(crate) anchor_fallback: Option<Box<dyn wasm::hooks::AnchorFallbackHook>>,
+    #[cfg(target_arch = "wasm32")] pub(crate) box_shapes: Option<Box<dyn wasm::hooks::BoxShapeHook>>,
+    #[cfg(target_arch = "wasm32")] pub(crate) view_transitions: Option<Box<dyn wasm::hooks::ViewTransitionHook>>,
     #[cfg(target_arch = "wasm32")] pub(crate) transition_suppress_epoch: Rc<Cell<u64>>,
     pub(crate) overlay_layer: Option<Box<table_system::OverlaySlot>>,
 }
@@ -388,17 +385,16 @@ impl WebBackend {
             #[cfg(target_arch = "wasm32")] own_text: Default::default(),
             #[cfg(target_arch = "wasm32")] text_lane: Default::default(),
             #[cfg(target_arch = "wasm32")] doc: None,
-            #[cfg(target_arch = "wasm32")] document_color_scheme: Default::default(),
+            #[cfg(target_arch = "wasm32")] document_color_scheme: None,
             #[cfg(target_arch = "wasm32")] delegated_events: None,
-            #[cfg(target_arch = "wasm32")] layout_observer: wasm::layout_observer::LayoutObserver::default(),
+            #[cfg(target_arch = "wasm32")] layout_observer: None,
             #[cfg(target_arch = "wasm32")] dropped_files: Rc::new(RefCell::new(nativeview_engine::drag::DroppedFileLru::new())),
             #[cfg(target_arch = "wasm32")] native_event_bridges: native_events::NativeEventBridges::default(),
             #[cfg(target_arch = "wasm32")] created_scratch: nativeview_abi::hash::HashSet::default(),
             #[cfg(target_arch = "wasm32")] retagged_scratch: Vec::new(),
             #[cfg(target_arch = "wasm32")] last_requested_scroll_seq: Vec::new(),
             #[cfg(target_arch = "wasm32")] pending_scroll_sync: Vec::new(),
-            #[cfg(target_arch = "wasm32")] maintain_scroll_nodes: Vec::new(),
-            #[cfg(target_arch = "wasm32")] captured_maintain_anchors: Vec::new(),
+            #[cfg(target_arch = "wasm32")] maintain_scroll: None,
             #[cfg(target_arch = "wasm32")] pending_autofocus: Vec::new(),
             #[cfg(target_arch = "wasm32")] pending_roving_focus: Vec::new(),
             #[cfg(target_arch = "wasm32")] focus_anchor: nativeview_engine::FocusAnchor::default(),
@@ -406,10 +402,9 @@ impl WebBackend {
             #[cfg(target_arch = "wasm32")] last_input_modality: nativeview_tables::FocusModality::Pointer,
             #[cfg(target_arch = "wasm32")] programmatic_scroll_guard: Rc::new(RefCell::new(events::ProgrammaticScrollGuard::default())),
             #[cfg(target_arch = "wasm32")] programmatic_snap_guard: Rc::new(RefCell::new(events::ProgrammaticScrollGuard::default())),
-            #[cfg(target_arch = "wasm32")] overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager::default(),
-            #[cfg(target_arch = "wasm32")] overlay_anchor_targets: HashMap::default(),
-            #[cfg(target_arch = "wasm32")] box_shapes: wasm::box_shape::BoxShapeOverlayManager::default(),
-            #[cfg(target_arch = "wasm32")] view_transition_names: HashMap::default(),
+            #[cfg(target_arch = "wasm32")] anchor_fallback: None,
+            #[cfg(target_arch = "wasm32")] box_shapes: None,
+            #[cfg(target_arch = "wasm32")] view_transitions: None,
             #[cfg(target_arch = "wasm32")] transition_suppress_epoch: Rc::new(Cell::new(0)),
             overlay_layer: None,
         }
@@ -461,7 +456,7 @@ impl WebBackend {
     }
 
     /// Registers a drag-payload contributor for table `slot`.
-    #[inline] pub fn register_drag_contributor(&mut self, slot: nativeview_store::TableSlot, contributor: std::sync::Arc<dyn nativeview_engine::drag::DragPayloadContributor>) -> bool { self.drag_contributors.register(slot, contributor) }
+    #[inline] pub fn register_drag_contributor(&mut self, slot: nativeview_store::TableSlot, contributor: std::sync::Arc<dyn nativeview_engine::drag::DragPayloadContributor>) -> bool { nativeview_tables::usage::DRAG_CONTRIBUTOR.mark(); self.drag_contributors.register(slot, contributor) }
     /// Unregisters any drag-payload contributor registered for `slot`.
     #[inline] pub fn unregister_drag_contributor(&mut self, slot: nativeview_store::TableSlot) -> bool { self.drag_contributors.unregister(slot) }
     /// Returns the registered drag-payload contributor registry.
@@ -627,6 +622,7 @@ impl WebBackend {
     /// capture: `gotpointercapture` / `lostpointercapture` then deliver `GotPointerCapture` /
     /// `LostPointerCapture`. No-op off `wasm32` or before mount.
     pub fn request_pointer_capture(&mut self, req: nativeview_engine::tracker::PointerCaptureRequest) {
+        nativeview_tables::usage::POINTER_EVENTS.mark();
         #[cfg(target_arch = "wasm32")]
         if let Some(delegator) = self.delegated_events.as_ref() {
             delegator.request_pointer_capture(&self.event_state.borrow(), self.live_elements.get(&req.node), req);

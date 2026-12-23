@@ -339,7 +339,8 @@ pub(crate) fn write_store_node_css_scoped_opts(
     let size_ct = store
         .try_row::<Layout>(id)
         .map_or(ContainerType::Normal, |l| l.container_type());
-    let anchored_ct = crate::overlay_anchor::is_anchored_query_container(store, id);
+    let anchored_ct = nativeview_tables::usage::anchor_used()
+        && crate::overlay_anchor::is_anchored_query_container(store, id);
     if size_ct != ContainerType::Normal || anchored_ct {
         out.push_str("container-type:");
         if size_ct != ContainerType::Normal {
@@ -616,5 +617,7 @@ pub(crate) fn write_store_node_css_scoped_opts(
     }
 
     paint::write_visual_and_typography_css(store, id, include_compositor, write_plugin_decls, out);
-    crate::overlay_anchor::write_overlay_anchor_css_scoped(store, id, id_scope, out);
+    if nativeview_tables::usage::anchor_used() {
+        crate::overlay_anchor::write_overlay_anchor_css_scoped(store, id, id_scope, out);
+    }
 }

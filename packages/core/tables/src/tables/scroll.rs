@@ -253,6 +253,7 @@ pub struct Scroll {
     pub bounce: bool,
     /// Enables synchronous pre-paint `maintainVisibleContentPosition` anchor preservation.
     #[effect(composite)]
+    #[witness(crate::usage::MAINTAIN_SCROLL)]
     pub maintain_visible_content_position: bool,
     /// Minimum child index eligible for `maintainVisibleContentPosition` anchoring.
     #[effect(composite)]

@@ -370,6 +370,9 @@ impl WebTableRegistry {
         let prio = system.priority();
         let watched = system.watched_slots();
         let caps = system.capabilities();
+        if caps.contains(WebTableCaps::VALUE_CONTROL) {
+            nativeview_tables::usage::KEY_EVENTS.mark();
+        }
         let owns_children = system.owns_children();
         let tracked_events = system.tracked_events_word().is_some();
         self.slots

@@ -226,16 +226,22 @@ impl WebEventState {
                 adjust_count(&mut self.keyboard_dismiss_scroll_count, (prev & NODE_KIND_KEYBOARD_DISMISS_ON_DRAG) != 0, false);
                 self.node_kinds[idx] = 0;
             }
-            if idx < self.drag_meta.len() {
-                let prev = self.drag_meta[idx];
-                adjust_count(&mut self.draggable_count, prev.is_draggable(), false);
-                adjust_count(&mut self.drop_target_count, prev.is_drop_target(), false);
-                self.drag_meta[idx] = DragNodeMeta::EMPTY;
+            if nativeview_tables::usage::drag_drop_used() {
+                if idx < self.drag_meta.len() {
+                    let prev = self.drag_meta[idx];
+                    adjust_count(&mut self.draggable_count, prev.is_draggable(), false);
+                    adjust_count(&mut self.drop_target_count, prev.is_drop_target(), false);
+                    self.drag_meta[idx] = DragNodeMeta::EMPTY;
+                }
+                self.drag_payloads.remove(&removed);
+                self.contributed_drag_payloads.remove(&removed);
             }
-            self.drag_payloads.remove(&removed);
-            self.contributed_drag_payloads.remove(&removed);
         }
-        let active_contribs = drag_contributors.filter(|r| !r.is_empty());
+        let active_contribs = if nativeview_tables::usage::drag_drop_used() {
+            drag_contributors.filter(|r| !r.is_empty())
+        } else {
+            None
+        };
         for &id in changes.created.iter().chain(changes.touched.iter()) {
             if !store.is_live(id) {
                 continue;
@@ -270,42 +276,35 @@ impl WebEventState {
                 adjust_count(&mut self.keep_focus_count, (prev & NODE_KIND_KEEP_FOCUS) != 0, (next & NODE_KIND_KEEP_FOCUS) != 0);
                 adjust_count(&mut self.keyboard_dismiss_scroll_count, (prev & NODE_KIND_KEYBOARD_DISMISS_ON_DRAG) != 0, (next & NODE_KIND_KEYBOARD_DISMISS_ON_DRAG) != 0);
             }
-            let next_drag = if let Some(dd) = store.try_row::<DragDrop>(id) {
-                let (mime, data) = (dd.drag_mime(), dd.drag_data());
-                if mime.is_empty() && data.is_empty() {
-                    self.drag_payloads.remove(&id);
-                } else {
-                    match self.drag_payloads.get_mut(&id) {
-                        Some((m, d)) => {
-                            if m != mime { m.clear(); m.push_str(mime); }
-                            if d != data { d.clear(); d.push_str(data); }
-                        }
-                        None => { self.drag_payloads.insert(id, (mime.to_owned(), data.to_owned())); }
+            if nativeview_tables::usage::drag_drop_used() {
+                let next_drag = if let Some(dd) = store.try_row::<DragDrop>(id) {
+                    let (mime, data) = (dd.drag_mime(), dd.drag_data());
+                    if mime.is_empty() && data.is_empty() {
+                        self.drag_payloads.remove(&id);
+                    } else if let Some((m, d)) = self.drag_payloads.get_mut(&id) {
+                        if m != mime { m.clear(); m.push_str(mime); }
+                        if d != data { d.clear(); d.push_str(data); }
+                    } else {
+                        self.drag_payloads.insert(id, (mime.to_owned(), data.to_owned()));
                     }
-                }
-                if data.is_empty()
-                    && let Some(p) = active_contribs.and_then(|r| r.contribute(store, id))
-                {
-                    self.contributed_drag_payloads.insert(id, p);
+                    if data.is_empty() && let Some(p) = active_contribs.and_then(|r| r.contribute(store, id)) {
+                        self.contributed_drag_payloads.insert(id, p);
+                    } else {
+                        self.contributed_drag_payloads.remove(&id);
+                    }
+                    DragNodeMeta::from_parts(dd.draggable(), dd.accept(), dd.drop_effect())
                 } else {
+                    self.drag_payloads.remove(&id);
                     self.contributed_drag_payloads.remove(&id);
+                    DragNodeMeta::EMPTY
+                };
+                let prev_drag = self.drag_meta.get(idx).copied().unwrap_or(DragNodeMeta::EMPTY);
+                if prev_drag != next_drag {
+                    if !next_drag.is_empty() && idx >= self.drag_meta.len() { self.drag_meta.resize(idx + 1, DragNodeMeta::EMPTY); }
+                    if idx < self.drag_meta.len() { self.drag_meta[idx] = next_drag; }
+                    adjust_count(&mut self.draggable_count, prev_drag.is_draggable(), next_drag.is_draggable());
+                    adjust_count(&mut self.drop_target_count, prev_drag.is_drop_target(), next_drag.is_drop_target());
                 }
-                DragNodeMeta::from_parts(dd.draggable(), dd.accept(), dd.drop_effect())
-            } else {
-                self.drag_payloads.remove(&id);
-                self.contributed_drag_payloads.remove(&id);
-                DragNodeMeta::EMPTY
-            };
-            let prev_drag = self.drag_meta.get(idx).copied().unwrap_or(DragNodeMeta::EMPTY);
-            if prev_drag != next_drag {
-                if !next_drag.is_empty() && idx >= self.drag_meta.len() {
-                    self.drag_meta.resize(idx + 1, DragNodeMeta::EMPTY);
-                }
-                if idx < self.drag_meta.len() {
-                    self.drag_meta[idx] = next_drag;
-                }
-                adjust_count(&mut self.draggable_count, prev_drag.is_draggable(), next_drag.is_draggable());
-                adjust_count(&mut self.drop_target_count, prev_drag.is_drop_target(), next_drag.is_drop_target());
             }
         }
         self.tracker.sync(store, changes, on_transition);
