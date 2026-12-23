@@ -29,6 +29,10 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::Dart,
             path: "packages/modules/lottie/dart/lib/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::TypeScript,
+            path: "packages/modules/lottie/js/",
+        },
     ];
     /// Flag bit on `Lottie::lottie_flags` forcing static `reduced_motion_frame` poster rendering.
     pub const LOTTIE_FLAG_REDUCED_MOTION: u32 = 1 << 0;
@@ -36,7 +40,7 @@ nativeview_abi::nv_policy! {
 
 nativeview_abi::nv_policy! {
     /// Flat `nv.res.lottie` binary format layout and evaluator bounds shared across C++, Android
-    /// Java, and Dart (Apple evaluates through C++ `NativeViewLottieAppleCore`).
+    /// Java, Dart, and TypeScript (Apple evaluates through C++ `NativeViewLottieAppleCore`).
     pub policy LOTTIE_FORMAT_POLICY = "lottie-format" in PolicyHome::Module("lottie"), consumers [
         PolicyConsumer {
             lang: PolicyLang::C,
@@ -49,6 +53,10 @@ nativeview_abi::nv_policy! {
         PolicyConsumer {
             lang: PolicyLang::Dart,
             path: "packages/modules/lottie/dart/lib/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::TypeScript,
+            path: "packages/modules/lottie/js/",
         },
     ];
     /// Magic word (`"NVLT"` in big-endian ASCII) at header word 0 of `nv.res.lottie`.
