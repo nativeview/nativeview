@@ -173,6 +173,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `nativeview-http` v2 Proxies & Background Transfers on Linux
+
+- **Proxies (`packages/modules/http/src/proxy/`)**: sessions of the Rust engine reach servers through HTTP and SOCKS5 proxies, configured explicitly or, on Linux, taken from `https_proxy`/`no_proxy` and the desktop portal (GNOME, KDE, PAC). Loopback targets are never proxied. A request that would be proxied is refused when the session restricts target addresses, because the client cannot see the address behind a proxy.
+- **Background transfers that outlive the app (`packages/modules/http/src/transfer/journal.rs`)**: transfers of a session with a `background_session_id` are recorded on disk. They continue with a range request when the app runs again, wait out lost connections, and stay listed until `ack_background_session`. Interrupted uploads are repeated only for idempotent methods. Available on Linux and unpackaged Windows.
+- **C++ and Dart client tests (`packages/modules/http/{cxx/tests,dart/test}/`)**: sessions, credit-gated streams, pushed uploads, pause and resume, cookies, cache, and beacons run against the native module.
+
+---
+
 ## `nativeview-http` v2 Core Hardening
 
 - **One HTTP/1.1 wire layer (`packages/modules/http/src/framing/{wire,decode}.rs`)**: buffered and streaming responses share the body framing, content decoding, and cancellation code. Output is pulled in caller-sized steps, so compressed payloads cannot expand past their limit, and a connection returns to the pool only after its body was read completely.
