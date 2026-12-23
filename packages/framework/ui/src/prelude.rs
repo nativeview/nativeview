@@ -65,7 +65,8 @@ pub use crate::components::{
     DisabledDatePredicate, DragHandoff, DropdownMenu, HeroTransitionMode, HourCycle, HoverCard,
     MenuItem, Modal, Popover, PresenterEffectConfig, PresenterTransform, RangeEndpoint,
     SegmentKeyOutcome, Select, SelectAction, SelectState, Sheet, SheetCloseKind, SheetConfig,
-    SheetDetent, SheetDock, SheetDockHandle, SheetDockRect, IslandToastViewport, SheetEdge,
+    SheetDetent, SheetDock, SheetDockHandle, SheetDockMetrics, SheetDockRect, IslandToastViewport,
+    SheetEdge,
     SheetHost, SheetLifecycleState, SheetMorphFrame, SheetPresenter, SheetPresenterContext,
     SheetPresenterState, SheetSnapOutcome, SheetState, SheetToken, SheetVariant, TimeOfDay,
     ToastAction, ToastController, ToastItem, ToastLive, ToastMeta,
@@ -229,9 +230,9 @@ pub use crate::recipes::{
     ComboboxRecipeProps, ComboboxSlots, ContextMenuRecipe, ContextMenuRecipeProps,
     ContextMenuSlots, DropdownMenuRecipe, DropdownMenuRecipeProps, DropdownMenuSlots,
     HoverCardRecipe, HoverCardRecipeProps, HoverCardSlots, PopoverRecipe, PopoverRecipeProps,
-    PopoverSlots, SelectRecipe, SelectRecipeProps, SelectSlots, SheetRecipe, SheetRecipeProps,
-    SheetSlots, ToastRecipe, ToastRecipeProps, ToastSlots, TooltipRecipe, TooltipRecipeProps,
-    TooltipSlots,
+    PopoverSlots, SelectRecipe, SelectRecipeProps, SelectSlots, SheetDockRecipe,
+    SheetDockRecipeProps, SheetDockSlots, SheetRecipe, SheetRecipeProps, SheetSlots, ToastRecipe,
+    ToastRecipeProps, ToastSlots, TooltipRecipe, TooltipRecipeProps, TooltipSlots,
 };
 #[cfg(feature = "button")]
 pub use crate::recipes::{ButtonRecipe, ButtonRecipeProps, ButtonSlots};

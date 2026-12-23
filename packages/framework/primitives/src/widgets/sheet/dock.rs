@@ -6,10 +6,12 @@
 //! outer box, continuous squircle corners, and header/dock-preview cross-fade opacities directly
 //! into the docked anchor rectangle instead of sliding off-screen.
 
+use nativeview_physics::SpringState;
 use nativeview_tables::tables::Side;
 use nativeview_tables::LayoutDirection;
 
-use super::state::{SheetLifecycleState, SheetState, EPS};
+use super::edge::MIN_SHEET_EXTENT_PX;
+use super::state::{AxisLock, SheetLifecycleState, SheetState, EPS};
 
 /// How a sheet transitions when opening from `progress == 0.0` or closing to `progress == 0.0`.
 #[repr(u8)]
@@ -182,6 +184,64 @@ impl SheetState {
         self.transition_kind
     }
 
+    /// Updates the measured dock anchor extent along the sheet's edge axis (e.g. docked lip height
+    /// for a bottom sheet) so interactive drags between docked and open track 1:1 with the pointer.
+    #[inline]
+    pub fn set_dock_extent_px(&mut self, extent_px: f32) {
+        self.dock_extent_px = if extent_px.is_finite() && extent_px > 0.0 {
+            extent_px
+        } else {
+            0.0
+        };
+    }
+
+    /// Travel distance in logical pixels between `progress == 0.0` (docked) and `progress == 1.0`
+    /// (open at lowest detent). Equals `min_extent_px - dock_extent_px` when a valid dock extent
+    /// is set, falling back to `min_extent_px`.
+    #[inline]
+    pub(super) fn dock_travel_px(&self) -> f32 {
+        let min_px = self.min_extent_px();
+        if self.dock_extent_px > 0.5 && self.dock_extent_px < min_px - MIN_SHEET_EXTENT_PX {
+            min_px - self.dock_extent_px
+        } else {
+            min_px.max(MIN_SHEET_EXTENT_PX)
+        }
+    }
+
+    /// Begins an interactive 1:1 drag gesture originating from the docked anchor (e.g. pulling up
+    /// on a bottom `SheetDock` lip). If the sheet is already mid-dock (`Closing`), catches it at
+    /// its exact live progress without jumping.
+    pub fn begin_drag_from_dock(&mut self, index: usize) {
+        let idx = index.min(self.detent_count().saturating_sub(1));
+        self.active_index = idx;
+        let start_p = if self.is_mounted() {
+            self.progress.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let target_px = if self.detent_count() == 1 {
+            self.detent_px(idx)
+        } else {
+            self.min_extent_px()
+        };
+        self.open = true;
+        self.docked = false;
+        self.transition_kind = SheetCloseKind::Dock;
+        self.dragging = true;
+        self.lifecycle = SheetLifecycleState::Dragging;
+        self.extent_px = target_px;
+        self.extent_spring = SpringState::settled(target_px);
+        self.progress = start_p;
+        self.progress_spring = SpringState::settled(start_p);
+        self.slide_offset_px = 0.0;
+        self.overscroll_spring = SpringState::settled(0.0);
+        self.drag_start_extent_px = target_px;
+        self.drag_start_progress = start_p;
+        self.drag_start_slide_offset_px = 0.0;
+        self.drag_from_handle = true;
+        self.axis_lock = AxisLock::SheetAxis;
+    }
+
     /// Opens the sheet directly from its docked target rectangle, morphing `progress` from
     /// `0.0 -> 1.0` when `animate` is `true` (or settling open immediately when `false`).
     pub fn open_from_dock(&mut self, index: usize, animate: bool) {
@@ -248,10 +308,10 @@ impl SheetState {
         ];
 
         // Cross-fade curves matching Mail's docked sheet transition:
-        // dock preview fades out over the first ~55% of expansion; full sheet header/content
-        // fades in smoothly from 25% -> 80% so text never squashes or jumps.
-        let content_opacity = smoothstep(0.25, 0.80, t);
-        let dock_preview_opacity = 1.0 - smoothstep(0.10, 0.55, t);
+        // dock preview fades cleanly over the first ~54% of expansion; full sheet content fades in
+        // smoothly from 22% -> 78% so header and draft title never clash or jump.
+        let content_opacity = smoothstep(0.22, 0.78, t);
+        let dock_preview_opacity = 1.0 - smoothstep(0.08, 0.54, t);
         let panel_opacity = if self.lifecycle == SheetLifecycleState::Closed {
             0.0
         } else {

@@ -291,7 +291,8 @@ pub use nativeview_primitives::hover_intent::{
 pub use sheet::{
     host_supports_native_docked_sheet, use_sheet_dock, use_sheet_presenter, DragHandoff,
     HeroTransitionMode, PresenterEffectConfig, PresenterTransform, Sheet, SheetCloseKind,
-    SheetConfig, SheetDetent, SheetDock, SheetDockHandle, SheetDockRect, SheetEdge, SheetHost,
+    SheetConfig, SheetDetent, SheetDock, SheetDockHandle, SheetDockMetrics, SheetDockRect,
+    SheetEdge, SheetHost,
     SheetLifecycleState, SheetMorphFrame, SheetPresenter, SheetPresenterContext,
     SheetPresenterState, SheetSnapOutcome, SheetState, SheetToken, SheetVariant,
 };

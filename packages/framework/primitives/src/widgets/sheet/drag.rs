@@ -8,18 +8,30 @@ use super::dock::SheetCloseKind;
 use super::edge::MIN_SHEET_EXTENT_PX;
 use super::state::{
     AxisLock, DragHandoff, SheetLifecycleState, SheetSnapOutcome, SheetState,
-    DEFAULT_AXIS_LOCK_SLOP_PX, EPS, REDUCED_MOTION_FADE_S,
+    DEFAULT_AXIS_LOCK_SLOP_PX, DEFAULT_DOCK_OPEN_PROGRESS_THRESHOLD, EPS, REDUCED_MOTION_FADE_S,
 };
 
 impl SheetState {
     /// Begins an interactive drag gesture. Set `from_handle = true` when dragging from an explicit
     /// grab handle or header so inner scroll and cross-axis lock do not defer the drag.
+    ///
+    /// Interruptible mid-flight: calling `begin_drag` while the sheet is `Opening` or `Closing`
+    /// catches it at its exact live `progress`, `extent_px`, and `slide_offset_px` without jumping.
     pub fn begin_drag(&mut self, from_handle: bool) {
-        if !self.open {
+        if !self.is_mounted() {
             return;
         }
+        if !self.open {
+            self.open = true;
+            self.docked = false;
+        }
+        self.progress = self.progress.clamp(0.0, 1.0);
+        self.progress_spring = SpringState::settled(self.progress);
+        self.extent_spring = SpringState::settled(self.extent_px);
+        self.overscroll_spring = SpringState::settled(self.slide_offset_px);
         self.drag_start_extent_px = self.extent_px;
-        self.drag_start_progress = self.progress.clamp(0.0, 1.0);
+        self.drag_start_progress = self.progress;
+        self.drag_start_slide_offset_px = self.slide_offset_px;
         self.drag_from_handle = from_handle;
         self.axis_lock = if from_handle {
             AxisLock::SheetAxis
@@ -152,8 +164,18 @@ impl SheetState {
         self.dragging = true;
         self.lifecycle = SheetLifecycleState::Dragging;
 
+        let travel = if self.transition_kind == SheetCloseKind::Dock || self.config.dockable {
+            self.dock_travel_px()
+        } else {
+            min_px.max(1.0)
+        };
+        let anchor_px = if self.drag_start_progress < 1.0 - EPS {
+            min_px
+        } else {
+            self.drag_start_extent_px
+        };
         let start_virtual =
-            self.drag_start_extent_px - (1.0 - self.drag_start_progress) * min_px;
+            anchor_px - (1.0 - self.drag_start_progress) * travel - self.drag_start_slide_offset_px;
         let raw_virtual = start_virtual - effective_dismiss;
 
         if raw_virtual > max_px {
@@ -176,7 +198,7 @@ impl SheetState {
                 if self.config.dockable {
                     self.transition_kind = SheetCloseKind::Dock;
                 }
-                self.progress = (1.0 - below / min_px.max(1.0)).clamp(0.0, 1.0);
+                self.progress = (1.0 - below / travel).clamp(0.0, 1.0);
                 self.slide_offset_px = 0.0;
             } else {
                 self.progress = 1.0;
@@ -217,9 +239,14 @@ impl SheetState {
             0.0
         };
         let min_px = self.min_extent_px();
+        let travel = if self.transition_kind == SheetCloseKind::Dock || self.config.dockable {
+            self.dock_travel_px()
+        } else {
+            min_px.max(1.0)
+        };
 
         let current_virtual =
-            self.extent_px - (1.0 - self.progress) * min_px - self.slide_offset_px;
+            self.extent_px - (1.0 - self.progress) * travel - self.slide_offset_px;
         let projected_virtual = current_virtual - v * self.config.projection_time_s;
 
         let can_collapse = self.config.dismissible || self.config.dockable;
@@ -229,7 +256,8 @@ impl SheetState {
                 .rev()
                 .find(|&i| self.detent_px(i) < self.extent_px - 2.0);
             let fast_dismiss = can_collapse
-                && (lower.is_none()
+                && (self.progress < 1.0 - EPS
+                    || lower.is_none()
                     || (v >= self.config.flick_velocity_threshold * 2.2
                         && self.extent_px
                             <= self.detent_px(1.min(self.detent_count() - 1)) + 2.0));
@@ -247,17 +275,44 @@ impl SheetState {
             return self.snap_to_animated(0, -v, animate);
         }
 
-        // 2. Fast flick inward (expand to next higher detent).
+        // 2. Fast flick inward (open from dock, or expand to next higher detent).
         if v <= -self.config.flick_velocity_threshold {
+            if self.progress < 1.0 - EPS {
+                let target = if v <= -self.config.flick_velocity_threshold * 2.2 {
+                    self.detent_count().saturating_sub(1)
+                } else {
+                    self.active_index
+                };
+                return self.snap_to_animated(target, -v, animate);
+            }
             let higher = (0..self.detent_count())
                 .find(|&i| self.detent_px(i) > self.extent_px + 2.0)
                 .unwrap_or(self.detent_count().saturating_sub(1));
             return self.snap_to_animated(higher, -v, animate);
         }
 
-        // 3. Position + velocity projection below dismiss/dock threshold.
+        // 3. Dragging up from docked/low state: commit open once past dock-open threshold or
+        //    velocity projection crosses it, otherwise spring smoothly back into the docked lip.
+        if self.drag_start_progress < 0.5 && self.config.dockable {
+            let projected_progress =
+                (self.progress - (v * self.config.projection_time_s) / travel).clamp(0.0, 2.0);
+            if self.progress >= DEFAULT_DOCK_OPEN_PROGRESS_THRESHOLD
+                || projected_progress >= DEFAULT_DOCK_OPEN_PROGRESS_THRESHOLD
+            {
+                let target_idx = if projected_virtual > min_px + 2.0 {
+                    self.nearest_detent_for_px(projected_virtual)
+                } else {
+                    self.active_index
+                };
+                return self.snap_to_animated(target_idx, -v, animate);
+            }
+            self.dock(animate, v);
+            return SheetSnapOutcome::Docked;
+        }
+
+        // 4. Position + velocity projection below dismiss/dock threshold.
         let dismiss_cutoff =
-            min_px * (1.0 - self.config.dismiss_progress_threshold.clamp(0.1, 0.9));
+            min_px - travel * (1.0 - self.config.dismiss_progress_threshold.clamp(0.1, 0.9));
         if can_collapse
             && (self.progress < self.config.dismiss_progress_threshold
                 || projected_virtual < dismiss_cutoff)
@@ -270,7 +325,7 @@ impl SheetState {
             return SheetSnapOutcome::Dismissed;
         }
 
-        // 4. Nearest detent to projected virtual extent.
+        // 5. Nearest detent to projected virtual extent.
         let target_idx = self.nearest_detent_for_px(projected_virtual.max(min_px));
         self.snap_to_animated(target_idx, -v, animate)
     }
@@ -347,13 +402,19 @@ impl SheetState {
         animate: bool,
     ) -> SheetSnapOutcome {
         let idx = index.min(self.detent_count().saturating_sub(1));
+        self.open = true;
+        self.docked = false;
         self.active_index = idx;
         let detent = self.detents[idx];
         let target_px = self.detent_px(idx);
         let frac = (target_px / self.viewport_extent).clamp(0.05, 1.0);
         if animate {
-            let ext = self.extent_px.max(MIN_SHEET_EXTENT_PX);
-            let prog_vel = (extent_vel_px_s / ext).clamp(-15.0, 15.0);
+            let denom = if self.transition_kind == SheetCloseKind::Dock {
+                self.dock_travel_px()
+            } else {
+                self.extent_px.max(MIN_SHEET_EXTENT_PX)
+            };
+            let prog_vel = (extent_vel_px_s / denom).clamp(-15.0, 15.0);
             self.progress_spring = SpringState::with_velocity(self.progress, prog_vel, 1.0);
             self.extent_spring =
                 SpringState::with_velocity(self.extent_px, extent_vel_px_s, target_px);

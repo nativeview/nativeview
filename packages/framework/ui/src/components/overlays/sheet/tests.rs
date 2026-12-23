@@ -532,4 +532,105 @@ fn floating_sheet_dock_emits_manual_popover_overlay_and_bottom_lip_geometry() {
     let layout = surface.store().try_row::<Layout>(dock_id).expect("layout row");
     assert_eq!(layout.position(), Position::Fixed);
     assert_eq!(layout.inset_bottom(), Length::points(0.0));
+    let vis = surface.store().try_row::<nativeview_tables::tables::Visual>(dock_id).expect("visual");
+    assert_eq!(vis.z_index(), Some(crate::theme::Layer::Drawer.z()));
+    // Floating dock renders its built-in grabber bar and content children by default.
+    assert!(
+        surface.store().children(dock_id).len() >= 2,
+        "floating SheetDock must mount grabber and content slots"
+    );
+}
+
+#[test]
+fn sheet_dock_metrics_derive_from_theme_and_drag_up_opens_linked_sheet() {
+    use nativeview_abi::{InteractionEvent, PointerEventInput, NV_POINTER_TYPE_TOUCH};
+
+    use super::{use_sheet_dock, SheetDock, SheetDockMetrics};
+
+    // Metrics derive cleanly from Light, Dark, and High-Contrast themes without magic literals.
+    let light_m = SheetDockMetrics::from_theme(&Theme::LIGHT);
+    let dark_m = SheetDockMetrics::from_theme(&Theme::DARK);
+    let hc_m = SheetDockMetrics::from_theme(&Theme::HIGH_CONTRAST_DARK);
+    assert_eq!(light_m.z_index, crate::theme::Layer::Drawer.z());
+    assert!(light_m.ambient_shadow.is_some());
+    assert!(dark_m.ambient_shadow.is_some());
+    assert!(hc_m.ambient_shadow.is_none(), "HC theme must stay flat with zero shadows");
+    assert!(!light_m.is_wide(390.0));
+    assert!(light_m.is_wide(1200.0));
+
+    // Dragging UP on a docked SheetDock scrubs the linked Sheet open 1:1 and commits open past threshold.
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+        let open = Signal::new(false);
+        let dock = use_sheet_dock("drag-up-draft");
+        dock.set_docked(true);
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                SheetDock(
+                    dock: dock,
+                    floating: true,
+                    test_id: "drag-up-dock",
+                    on_press: move |()| open.set(true),
+                ) {
+                    Text("Draft")
+                }
+                Sheet(
+                    open: open,
+                    edge: SheetEdge::Bottom,
+                    dock: dock,
+                    detents: vec![SheetDetent::Full],
+                    viewport_extent: 800.0,
+                    test_id: "drag-up-sheet",
+                    on_open_change: move |next: bool| open.set(next),
+                ) {
+                    Text("Compose body")
+                }
+            }
+        }
+    });
+    let mut headless = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut headless).unwrap();
+    assert!(surface.store().find_by_test_id("drag-up-sheet").is_none());
+
+    let dock_id = surface.store().find_by_test_id("drag-up-dock").expect("dock mounted");
+    let mut batch = EventBatchBuf::new();
+    let ptr = |ev: InteractionEvent, ts: u64, y: f32, buttons: u16| PointerEventInput {
+        surface: SurfaceId::ROOT,
+        node: dock_id,
+        timestamp: TimestampUs(ts),
+        event: ev,
+        x: 200.0,
+        y,
+        pointer_id: 1,
+        buttons,
+        pointer_type: NV_POINTER_TYPE_TOUCH,
+        primary: true,
+        flags: EventFlags::EMPTY,
+        norm: None,
+    };
+    batch.push_pointer(ptr(InteractionEvent::PointerDown, 1_000, 770.0, 1));
+    batch.push_pointer(ptr(InteractionEvent::PointerMove, 17_000, 740.0, 1));
+    batch.push_pointer(ptr(InteractionEvent::PointerMove, 33_000, 520.0, 1));
+    assert!(surface.dispatch_events(batch.as_validated()));
+    surface.commit_to(FrameId(2), &mut headless).unwrap();
+
+    // Mid-drag: sheet is mounted and tracking 1:1 while dock stays alive at opacity 0.0 (not visibility:hidden).
+    assert!(
+        surface.store().find_by_test_id("drag-up-sheet").is_some(),
+        "dragging up on SheetDock must immediately mount the linked Sheet"
+    );
+    let dock_vis = surface
+        .store()
+        .try_row::<nativeview_tables::tables::Visual>(dock_id)
+        .expect("dock visual");
+    assert_eq!(dock_vis.opacity(), 0.0, "active drag-up hides dock via opacity 0 to preserve pointer capture");
+
+    // Release past threshold commits the sheet open.
+    let mut end = EventBatchBuf::new();
+    end.push_pointer(ptr(InteractionEvent::PointerUp, 50_000, 500.0, 0));
+    assert!(surface.dispatch_events(end.as_validated()));
+    surface.commit_to(FrameId(3), &mut headless).unwrap();
+    assert!(
+        surface.store().find_by_test_id("drag-up-sheet").is_some(),
+        "releasing drag-up past threshold must keep Sheet open"
+    );
 }

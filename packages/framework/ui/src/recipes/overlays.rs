@@ -197,6 +197,45 @@ recipe! {
 }
 
 recipe! {
+    /// Multi-part slot recipe for [`crate::SheetDock`] (Apple Mail-style docked sheet lip).
+    pub struct SheetDockRecipe {
+        slots: { root, grabber, grabber_bar, content },
+        base: {
+            root: "flex flex-col items-center justify-center bg-popover text-popover-foreground border-border select-none",
+            grabber: "w-full shrink-0 flex flex-row items-center justify-center pt-2 pb-1",
+            grabber_bar: "w-9 h-1 rounded-full bg-border-strong opacity-65",
+            content: "w-full flex flex-row items-center justify-center gap-2 min-w-0",
+        },
+        variants: {
+            floating: bool {
+                true => {
+                    root: "fixed bottom-0",
+                },
+            },
+            wide: bool {
+                true => {},
+            },
+            dragging: bool {
+                true => {
+                    root: "cursor-grabbing",
+                },
+            },
+            clickable: bool {
+                true => {
+                    root: "cursor-grab hover:bg-accent active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                },
+            },
+        },
+        default_variants: {
+            floating: false,
+            wide: false,
+            dragging: false,
+            clickable: false,
+        },
+    }
+}
+
+recipe! {
     /// Multi-part slot recipe for [`crate::BottomSheet`].
     pub struct BottomSheetRecipe {
         slots: { root, handle, handle_bar, title, content },
@@ -428,6 +467,8 @@ pub type SelectSlots = SelectRecipeSlots;
 pub type ComboboxSlots = ComboboxRecipeSlots;
 /// Concise alias for [`SheetRecipeSlots`] used on [`crate::Sheet`] `slots:`.
 pub type SheetSlots = SheetRecipeSlots;
+/// Concise alias for [`SheetDockRecipeSlots`] used on [`crate::SheetDock`] `slots:`.
+pub type SheetDockSlots = SheetDockRecipeSlots;
 /// Concise alias for [`BottomSheetRecipeSlots`] used on [`crate::BottomSheet`] `slots:`.
 pub type BottomSheetSlots = BottomSheetRecipeSlots;
 /// Concise alias for [`PopoverRecipeSlots`] used on [`crate::Popover`] `slots:`.

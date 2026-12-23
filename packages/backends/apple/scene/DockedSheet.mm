@@ -154,7 +154,7 @@ static UIView *_Nullable render_dock_snapshot(UIView *src) {
 
 @end
 
-@interface NvUiKitDockedSheetViewController : UIViewController
+@interface NvUiKitDockedSheetViewController : UIViewController <UISheetPresentationControllerDelegate>
 @property (nonatomic, assign) uint32_t destinationNodeId;
 @property (nonatomic, assign) BOOL closingFromRust;
 @property (nonatomic, assign) CGRect destSurfaceRect;
@@ -223,17 +223,38 @@ static UIView *_Nullable render_dock_snapshot(UIView *src) {
   }
 }
 
+- (void)_notifyOsDismissIfNeeded {
+  if (self.closingFromRust || self.onOsDismiss == nil || self.destinationNodeId == 0u) return;
+  UIView *dockSrc = self.sheetDelegate.resolveSourceView ? self.sheetDelegate.resolveSourceView() : nil;
+  [self.sheetDelegate restoreHiddenSource];
+  if (dockSrc != nil) {
+    UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, dockSrc);
+  }
+  const uint32_t nid = self.destinationNodeId;
+  void (^cb)(uint32_t, BOOL) = self.onOsDismiss;
+  self.onOsDismiss = nil;
+  cb(nid, dockSrc != nil);
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+  [super viewDidAppear:animated];
+  UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, self.hostedView ?: self.view);
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+  [super viewWillDisappear:animated];
+  if (self.isBeingDismissed) [self.view endEditing:YES];
+}
+
 - (void)viewDidDisappear:(BOOL)animated {
   [super viewDidDisappear:animated];
   [self clearDismissSnapshot];
-  if (!self.closingFromRust && (self.isBeingDismissed || self.presentingViewController == nil)) {
-    const BOOL hasDock = self.sheetDelegate.resolveSourceView != nil && self.sheetDelegate.resolveSourceView() != nil;
-    [self.sheetDelegate restoreHiddenSource];
-    const uint32_t nid = self.destinationNodeId;
-    void (^cb)(uint32_t, BOOL) = self.onOsDismiss;
-    self.onOsDismiss = nil;
-    if (cb != nil && nid != 0u) cb(nid, hasDock);
-  }
+  if (self.isBeingDismissed || self.presentingViewController == nil) [self _notifyOsDismissIfNeeded];
+}
+
+- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
+  (void)presentationController;
+  [self _notifyOsDismissIfNeeded];
 }
 
 @end
@@ -272,6 +293,7 @@ struct DockedSheetHost::Impl : std::enable_shared_from_this<Impl> {
     presented_tag.clear();
     vc.closingFromRust = YES;
     vc.onOsDismiss = nil;
+    [vc.view endEditing:YES];
     if (!animated) [vc clearDismissSnapshot];
     if (vc.pressRecognizer != nil) {
       [vc.view removeGestureRecognizer:vc.pressRecognizer];
@@ -332,9 +354,10 @@ struct DockedSheetHost::Impl : std::enable_shared_from_this<Impl> {
     vc.hostedView = destView;
 
     if (UISheetPresentationController *sheet = vc.sheetPresentationController) {
-      sheet.prefersGrabberVisible = NO;
+      sheet.prefersGrabberVisible = YES;
       sheet.prefersEdgeAttachedInCompactHeight = YES;
       sheet.detents = @[UISheetPresentationControllerDetent.largeDetent];
+      sheet.delegate = vc;
     }
 
     [destView removeFromSuperview];
@@ -400,12 +423,13 @@ struct DockedSheetHost::Impl : std::enable_shared_from_this<Impl> {
     presented_tag = tagCopy;
     [presenter presentViewController:vc animated:YES completion:nil];
     if (vc.presentingViewController == nil) {
-      // UIKit refused presentation (e.g. concurrent transition): revert cleanly and keep pending.
+      // UIKit refused presentation (e.g. concurrent transition): revert cleanly and retry pending.
       [destView removeFromSuperview];
       presented_vc = nil;
       presented_dest_id = 0u;
       presented_tag.clear();
       vc.onOsDismiss = nil;
+      if (remaining_retries > 0) schedule_pending_retry(remaining_retries);
     } else {
       pending.dest_id = 0u;
     }

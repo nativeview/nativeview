@@ -58,8 +58,10 @@ pub use overlays::{
     DropdownMenuSlots, HoverCardRecipe, HoverCardRecipeProps, HoverCardRecipeResolved,
     HoverCardRecipeSlots, HoverCardSlots, PopoverRecipe, PopoverRecipeProps, PopoverRecipeResolved,
     PopoverRecipeSlots, PopoverSlots, SelectRecipe, SelectRecipeProps, SelectRecipeResolved,
-    SelectRecipeSlots, SelectSlots, SheetRecipe, SheetRecipeProps, SheetRecipeResolved,
-    SheetRecipeSlots, SheetSlots, ToastRecipe, ToastRecipeProps, ToastRecipeResolved,
+    SelectRecipeSlots, SelectSlots, SheetDockRecipe, SheetDockRecipeProps,
+    SheetDockRecipeResolved, SheetDockRecipeSlots, SheetDockSlots, SheetRecipe, SheetRecipeProps,
+    SheetRecipeResolved, SheetRecipeSlots, SheetSlots, ToastRecipe, ToastRecipeProps,
+    ToastRecipeResolved,
     ToastRecipeSlots, ToastSlots, TooltipRecipe, TooltipRecipeProps, TooltipRecipeResolved,
     TooltipRecipeSlots, TooltipSlots,
 };

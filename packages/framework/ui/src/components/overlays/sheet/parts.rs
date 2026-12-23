@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::{ColorRgba, InteractionEvent};
+use nativeview_abi::{ColorRgba, EdgeInsets, InteractionEvent};
 use nativeview_interop::traits::{use_trait, ContainerSize, HostToolkit};
 use nativeview_primitives::sheet::{
     DragHandoff, PresenterEffectConfig, SheetDetent, SheetEdge, SheetPresenterContext,
@@ -25,9 +25,10 @@ use nativeview_view::{table_effect, AriaProps, ModifierList, Node, OptTextProp, 
 use crate::components::control_chrome::use_is_rtl;
 use crate::components::html_tables::{html_dialog_mod, OverlaySpec};
 use crate::components::interactive::{custom_event_f64, InteractionProps};
+use crate::components::layout::keyboard::avoiding::{effective_bottom_inset, use_keyboard_insets};
 use crate::components::layout::safe_area::SafeAreaEdges;
 use crate::components::layout::Separator;
-use crate::components::overlays::sheet::dock::{apply_morph_style, ResolvedSheetMorph};
+use crate::components::overlays::sheet::dock_morph::{apply_morph_style, ResolvedSheetMorph};
 use crate::components::overlays::{register_trap_cleanup, TrapCleanupState};
 use crate::components::pan::{pan_modifier, PanNodeExt, PanPhase};
 use crate::focus::{
@@ -128,6 +129,7 @@ pub(super) fn build_sheet_handle(
     resolve_sheet: impl Fn() -> SheetSlots + Copy + 'static,
     sync_presenter: impl Fn() + Copy + 'static,
     apply_outcome: Callback<SheetSnapOutcome>,
+    handle_opacity: impl Fn() -> Option<f32> + Copy + 'static,
 ) -> Node {
     Node::new()
         .test_id(handle_id)
@@ -149,7 +151,10 @@ pub(super) fn build_sheet_handle(
         )
         .with(InteractionProps::new().focusable(true).tab_index(0i16))
         .class(move || resolve_sheet().handle.merge(slot_handle.clone()))
-        .style(TypedStyle::new().capture_on_primary_down())
+        .style(move || {
+            let s = TypedStyle::new().capture_on_primary_down();
+            if let Some(op) = handle_opacity() { s.opacity(op) } else { s }
+        })
         .on_pan(move |pan| {
             if !untrack(|| draggable_copy.get()) {
                 return;
@@ -445,8 +450,8 @@ pub(super) fn build_sheet_overlay_mods(
         ];
         let mut spec = OverlaySpec::modal(
             mounted,
-            dis && close_bd_copy.get(),
-            dis && close_esc_copy.get(),
+            is_open && dis && close_bd_copy.get(),
+            is_open && dis && close_esc_copy.get(),
             initial_scrim,
         )
         .with_return_focus_id(return_focus);
@@ -507,9 +512,16 @@ pub(super) fn resolve_sheet_root_style(
     let theme = use_theme();
     let side = edge.resolve(dir);
     let safe = use_safe_area_insets().masked(safe_edges_for_side(safe_mask, side));
+    let kb = use_keyboard_insets();
+    let eff_bottom = if side == Side::Bottom {
+        effective_bottom_inset(safe.bottom, kb)
+    } else {
+        safe.bottom
+    };
     if native_docked {
         // Match UIKit `UIModalPresentationPageSheet` (`largeDetent`) content height so bottom
-        // actions and `sheet-content` scrolling never clip past the presented sheet's bottom edge.
+        // actions and `sheet-content` scrolling never clip past the presented sheet's bottom edge,
+        // while keeping clean top clearance under UIKit's native grabber and avoiding the soft keyboard.
         let cs = use_trait::<ContainerSize>();
         let win_safe = use_window_safe_area_insets();
         let mut s = TypedStyle::new().width_pct(100.0).max_height_pct(100.0);
@@ -519,7 +531,12 @@ pub(super) fn resolve_sheet_root_style(
         } else {
             s = s.height_pct(100.0);
         }
-        return s.merge_opt(nv_style).add_padding_insets(safe.to_edge_insets());
+        return s.merge_opt(nv_style).add_padding_insets(EdgeInsets {
+            top: safe.top.max(theme.spacing.md),
+            right: safe.right,
+            bottom: eff_bottom,
+            left: safe.left,
+        });
     }
     let (fit_only, ext) = state.with(|s| (s.is_fit_content_only(), s.extent_px()));
     let mut s = apply_edge_corners(
@@ -534,9 +551,11 @@ pub(super) fn resolve_sheet_root_style(
             s.width_px(ext)
         };
     }
-    s = s
-        .merge_opt(nv_style)
-        .add_padding_insets(safe.to_edge_insets());
+    let mut insets = safe.to_edge_insets();
+    if side == Side::Bottom && morph.is_none_or(|m| !m.frame.morphing) {
+        insets.bottom = eff_bottom;
+    }
+    s = s.merge_opt(nv_style).add_padding_insets(insets);
     if let Some(m) = morph
         && m.frame.morphing
     {
@@ -559,6 +578,7 @@ pub(super) fn build_sheet_handles(
     resolve_sheet: impl Fn() -> SheetSlots + Copy + 'static,
     sync_presenter: impl Fn() + Copy + 'static,
     apply_outcome: Callback<SheetSnapOutcome>,
+    handle_opacity: impl Fn() -> Option<f32> + Copy + 'static,
 ) -> (impl View, impl View) {
     let want_handle = move || {
         !use_native_docked()
@@ -585,6 +605,7 @@ pub(super) fn build_sheet_handles(
             resolve_sheet,
             sync_presenter,
             apply_outcome,
+            handle_opacity,
         )
     });
     let trailing = Show::new(move || want_handle() && handle_after(), move || {
@@ -599,6 +620,7 @@ pub(super) fn build_sheet_handles(
             resolve_sheet,
             sync_presenter,
             apply_outcome,
+            handle_opacity,
         )
     });
     (leading, trailing)

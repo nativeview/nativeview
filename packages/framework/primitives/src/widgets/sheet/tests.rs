@@ -422,3 +422,88 @@ fn dock_morph_respects_reduced_motion_and_all_edges_and_invalid_rect() {
     assert_eq!(mid_lip.corner_radii[3], 0.0);
 }
 
+#[test]
+fn dock_drag_up_tracks_1_to_1_commits_or_rebounds_and_catches_mid_flight() {
+    let mut st = SheetState::new(SheetEdge::Bottom, &[SheetDetent::Full], 0, 800.0)
+        .with_dockable(true);
+    let open_rect = SheetDockRect::for_open_edge(Side::Bottom, 390.0, 800.0, st.detent_px(0), 20.0);
+    let dock_rect = SheetDockRect::new(0.0, 744.0, 390.0, 56.0, 22.0);
+    st.set_dock_extent_px(dock_rect.height);
+    // Travel = 736 - 56 = 680 px.
+
+    // 1. Drag UP 170px from dock -> progress = 170 / 680 = 0.25, top edge moves exactly 170px up!
+    st.begin_drag_from_dock(0);
+    assert!(st.is_dragging());
+    assert!(st.is_mounted());
+    let _ = st.update_drag_2d(LayoutDirection::Ltr, 0.0, -170.0, 0.0);
+    assert!((st.progress() - 0.25).abs() < 1e-2, "progress={}", st.progress());
+    let f = st.morph_frame(LayoutDirection::Ltr, open_rect, dock_rect).unwrap();
+    assert!((f.y - (dock_rect.y - 170.0)).abs() < 1.0, "expected 1:1 y={}, got {}", dock_rect.y - 170.0, f.y);
+
+    // 2. Pulling back below threshold (68px = 0.10) and releasing with zero velocity springs back to dock.
+    let _ = st.update_drag_2d(LayoutDirection::Ltr, 0.0, -68.0, 0.0);
+    assert!((st.progress() - 0.10).abs() < 1e-2);
+    let rebound = st.end_drag_2d(LayoutDirection::Ltr, 0.0, 0.0, true);
+    assert_eq!(rebound, SheetSnapOutcome::Docked);
+    assert_eq!(st.lifecycle(), SheetLifecycleState::Closing);
+    for _ in 0..180 {
+        if !st.step(1.0 / 60.0) {
+            break;
+        }
+    }
+    assert!(st.is_docked());
+    assert!(!st.is_mounted());
+
+    // 3. Fast upward flick from just 40px commits open with upward velocity handoff.
+    st.begin_drag_from_dock(0);
+    let _ = st.update_drag_2d(LayoutDirection::Ltr, 0.0, -40.0, 0.0);
+    let snap = st.end_drag_2d(LayoutDirection::Ltr, 0.0, -900.0, true);
+    assert!(matches!(snap, SheetSnapOutcome::Snapped { index: 0, .. }));
+    assert_eq!(st.lifecycle(), SheetLifecycleState::Opening);
+    let p0 = st.progress();
+    let _ = st.step(1.0 / 60.0);
+    assert!(st.progress() > p0 + 0.04, "upward flick must accelerate open immediately");
+    for _ in 0..180 {
+        if !st.step(1.0 / 60.0) {
+            break;
+        }
+    }
+    assert_eq!(st.lifecycle(), SheetLifecycleState::Open);
+    assert!((st.progress() - 1.0).abs() < 1e-3);
+
+    // 4. Mid-flight catch while docking: start animated dock, step halfway, catch with begin_drag,
+    //    pull back up without any discontinuity, and snap open cleanly.
+    st.dock(true, 400.0);
+    assert_eq!(st.lifecycle(), SheetLifecycleState::Closing);
+    for _ in 0..8 {
+        let _ = st.step(1.0 / 60.0);
+    }
+    let caught_p = st.progress();
+    assert!(caught_p > 0.1 && caught_p < 0.9, "expected mid-flight progress, got {caught_p}");
+    st.begin_drag(true);
+    let _ = st.update_drag_2d(LayoutDirection::Ltr, 0.0, 0.0, 0.0);
+    assert!((st.progress() - caught_p).abs() < 1e-3, "mid-flight catch must not jump");
+    let _ = st.update_drag_2d(LayoutDirection::Ltr, 0.0, -200.0, 0.0);
+    assert!(st.progress() > caught_p + 0.2, "pulling caught sheet upward must increase progress");
+    let reversed = st.end_drag_2d(LayoutDirection::Ltr, 0.0, -500.0, true);
+    assert!(matches!(reversed, SheetSnapOutcome::Snapped { .. }));
+    for _ in 0..180 {
+        if !st.step(1.0 / 60.0) {
+            break;
+        }
+    }
+    assert_eq!(st.lifecycle(), SheetLifecycleState::Open);
+    assert!(st.is_open());
+
+    // 5. RTL side sheet drag-inward from dock: Leading in RTL is Right, so dragging LEFT (-dx) opens.
+    let mut rtl = SheetState::new(SheetEdge::Leading, &[SheetDetent::Px(320.0)], 0, 1200.0)
+        .with_dockable(true);
+    rtl.set_dock_extent_px(48.0);
+    rtl.begin_drag_from_dock(0);
+    let _ = rtl.update_drag_2d(LayoutDirection::Rtl, -136.0, 0.0, 0.0); // 136 / (320 - 48) = 0.5
+    assert!((rtl.progress() - 0.5).abs() < 1e-2, "RTL dock drag progress={}", rtl.progress());
+    let rtl_out = rtl.end_drag_2d(LayoutDirection::Rtl, -100.0, 0.0, false);
+    assert!(matches!(rtl_out, SheetSnapOutcome::Snapped { .. }));
+    assert_eq!(rtl.lifecycle(), SheetLifecycleState::Open);
+}
+

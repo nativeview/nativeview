@@ -40,9 +40,10 @@ use super::overlays::{
     BottomSheetRecipe, BottomSheetRecipeProps, BottomSheetRecipeSlots, ComboboxRecipeProps,
     ComboboxRecipeSlots, ContextMenuRecipeProps, ContextMenuRecipeSlots, DropdownMenuRecipeProps,
     DropdownMenuRecipeSlots, HoverCardRecipe, HoverCardRecipeProps, HoverCardRecipeSlots,
-    PopoverRecipeProps, PopoverRecipeSlots, SelectRecipeProps, SelectRecipeSlots, SheetRecipe,
-    SheetRecipeProps, SheetRecipeSlots, ToastRecipe, ToastRecipeProps, ToastRecipeSlots,
-    TooltipRecipe, TooltipRecipeProps, TooltipRecipeSlots,
+    PopoverRecipeProps, PopoverRecipeSlots, SelectRecipeProps, SelectRecipeSlots, SheetDockRecipe,
+    SheetDockRecipeProps, SheetDockRecipeSlots, SheetRecipe, SheetRecipeProps, SheetRecipeSlots,
+    ToastRecipe, ToastRecipeProps, ToastRecipeSlots, TooltipRecipe, TooltipRecipeProps,
+    TooltipRecipeSlots,
 };
 use crate::theme::{PlatformLook, Skin};
 
@@ -466,6 +467,16 @@ define_recipe_theme_slots! {
         SheetRecipeProps,
         SheetRecipeSlots,
         "[`crate::Sheet`]"
+    ),
+    #[cfg(feature = "overlays")]
+    sheet_dock => (
+        with_sheet_dock_recipe,
+        extend_sheet_dock,
+        resolve_sheet_dock,
+        |_, _, props: &SheetDockRecipeProps| SheetDockRecipe.resolve_slots(props),
+        SheetDockRecipeProps,
+        SheetDockRecipeSlots,
+        "[`crate::SheetDock`]"
     ),
     #[cfg(feature = "overlays")]
     bottom_sheet => (

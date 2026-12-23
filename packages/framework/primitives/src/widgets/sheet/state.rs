@@ -19,6 +19,8 @@ pub const DEFAULT_FLICK_VELOCITY_PX_S: f32 = 600.0;
 pub const DEFAULT_PROJECTION_TIME_S: f32 = 0.16;
 /// Default dismissal progress threshold below which releasing a drag dismisses the sheet.
 pub const DEFAULT_DISMISS_PROGRESS_THRESHOLD: f32 = 0.5;
+/// Progress threshold above which releasing an upward drag from the dock snaps the sheet open.
+pub const DEFAULT_DOCK_OPEN_PROGRESS_THRESHOLD: f32 = 0.25;
 /// Reduced-motion cross-fade duration in seconds.
 pub const REDUCED_MOTION_FADE_S: f32 = 0.12;
 
@@ -183,6 +185,10 @@ pub struct SheetState {
     pub(super) drag_start_extent_px: f32,
     /// Drag start progress for drift-free drag tracking.
     pub(super) drag_start_progress: f32,
+    /// Drag start slide offset (px) for jump-free mid-flight / overscroll catch.
+    pub(super) drag_start_slide_offset_px: f32,
+    /// Measured dock extent along the edge axis (`0.0` when unknown), enabling exact 1:1 drag travel.
+    pub(super) dock_extent_px: f32,
     /// Whether drag started on an explicit handle (bypasses axis-lock & scroll deferral).
     pub(super) drag_from_handle: bool,
     /// Current drag axis lock.
@@ -222,6 +228,8 @@ impl SheetState {
             dragging: false,
             drag_start_extent_px: vp * 0.5,
             drag_start_progress: 1.0,
+            drag_start_slide_offset_px: 0.0,
+            dock_extent_px: 0.0,
             drag_from_handle: false,
             axis_lock: AxisLock::Undecided,
             transition_kind: SheetCloseKind::Edge,
@@ -584,9 +592,13 @@ impl SheetState {
         self.slide_offset_px = 0.0;
         self.overscroll_spring = SpringState::settled(0.0);
         if animate && self.progress > EPS {
-            let ext = self.extent_px.max(MIN_SHEET_EXTENT_PX);
+            let denom = if kind == SheetCloseKind::Dock {
+                self.dock_travel_px()
+            } else {
+                self.extent_px.max(MIN_SHEET_EXTENT_PX)
+            };
             let vel_progress = if release_velocity_px_s.is_finite() {
-                -(release_velocity_px_s / ext).clamp(-15.0, 15.0)
+                -(release_velocity_px_s / denom).clamp(-15.0, 15.0)
             } else {
                 0.0
             };
