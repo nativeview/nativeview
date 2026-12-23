@@ -501,7 +501,7 @@ pub(crate) fn attach_keyboard_dismiss_scroll(
     sinks: &EventSinks,
     prog_scroll: &Rc<RefCell<ProgrammaticScrollGuard>>,
 ) -> [DomListenerGuard; 2] {
-    fn blur_active_text_input(root: &web_sys::Element) {
+    fn blur_active_field(root: &web_sys::Element) {
         let Some(active) = crate::root_active_element(root) else { return };
         let tag = active.tag_name();
         let is_text = tag.eq_ignore_ascii_case("INPUT")
@@ -519,7 +519,7 @@ pub(crate) fn attach_keyboard_dismiss_scroll(
         let st = state_touch.borrow();
         if chain.iter().any(|&(id, _)| !st.is_disabled(id) && st.has_keyboard_dismiss_on_drag(id)) {
             drop(st);
-            blur_active_text_input(&r_touch);
+            blur_active_field(&r_touch);
         }
     });
     let r_scroll = root.clone();
@@ -537,7 +537,7 @@ pub(crate) fn attach_keyboard_dismiss_scroll(
             !st.is_disabled(id) && st.has_keyboard_dismiss_on_drag(id)
         };
         if should_blur {
-            blur_active_text_input(&r_scroll);
+            blur_active_field(&r_scroll);
         }
     });
     [

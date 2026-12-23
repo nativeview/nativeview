@@ -33,7 +33,7 @@ mod native {
     const DIRECT_SERVICES_SPEC: &str =
         include_str!("../../../core/codegen/tests/fixtures/direct_services.rs");
 
-    const SVC_ID: u32 = 0x10BB_0001;
+    const SVC_ID: u32 = nativeview_abi::Key64::of("nv.bench.direct_ffi").lo();
     const METHOD_CLEAR: u32 = 1;
     const METHOD_SET_SCHEME: u32 = 2;
     const METHOD_WRITE_TEXT: u32 = 3;

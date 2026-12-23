@@ -71,7 +71,6 @@ pub const CAPABILITY_NAME_EXCEPTIONS: &[CapabilityException] = &[
     shares_word("packages/backends/web/src/css/text.rs", "select", 1, "emits standard CSS user-select property from core Typography, not the nv.select module"),
     shares_word("packages/backends/web/src/events/keys.rs", "button", 1, "suppresses HTML <button> Enter/Space click synthesis when keydown is consumed, not nv.button"),
     shares_word("packages/backends/web/src/events/replay.rs", "island", 1, "replays pre-hydration DOM events across nested mount roots, not the nv.island module"),
-    shares_word("packages/backends/web/src/events/scroll_snap.rs", "text_input", 1, "blurs focused DOM input elements during touch drag-scroll, not the nv.text-input module"),
     shares_word("packages/backends/web/src/events/state.rs", "http", 1, "checks anchor href http(s) scheme for same-origin link interception, not the nv.http module"),
     shares_word("packages/backends/web/src/snapshot/mod.rs", "storage", 7, "instant-snapshot persistence through window.localStorage, not the nv.storage capability"),
     shares_word("packages/backends/web/src/ssr/streaming.rs", "http", 1, "returns standard HTTP response headers for streaming SSR HTML, not the nv.http module"),

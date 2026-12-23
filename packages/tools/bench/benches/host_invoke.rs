@@ -22,7 +22,7 @@ use nv_runtime::RuntimeBuilder;
 #[global_allocator]
 static ALLOC: CountingAlloc = CountingAlloc;
 
-const SVC_BENCH: u32 = 0x5100;
+const SVC_BENCH: u32 = nativeview_abi::Key64::of("nv.bench.host_invoke.echo").lo();
 
 struct BenchEchoHandler;
 
@@ -311,7 +311,7 @@ fn bench_host_invoke(c: &mut Criterion) {
     });
 
     // 5. DirectWireBridge sync fallback (0 heap allocations)
-    const SVC_BENCH_DIRECT: u32 = 0x6102;
+    const SVC_BENCH_DIRECT: u32 = nativeview_abi::Key64::of("nv.bench.host_invoke.direct").lo();
     const SCHEMA_BENCH_DIRECT: u64 = 0x6102_0000_0001;
     static BENCH_OPS: nativeview_abi::DirectOpsHeader = nativeview_abi::DirectOpsHeader {
         abi_version: nativeview_abi::NV_DIRECT_ABI_VERSION,
