@@ -36,8 +36,9 @@ pub mod html;
 #[cfg(feature = "bundle")]
 pub mod js_bundle;
 #[cfg(feature = "bundle")]
-mod pack;
+pub mod js_codegen;
 #[cfg(feature = "bundle")]
+mod pack;
 #[cfg(feature = "bundle")]
 pub mod wasm_split;
 

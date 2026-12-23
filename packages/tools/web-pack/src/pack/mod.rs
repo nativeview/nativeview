@@ -380,6 +380,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         chunks: chunk_records,
         wasm: wasm_record,
         wasm_chunks,
+        js_fallback: None,
         assets: assets_map,
         dictionaries,
         fonts,

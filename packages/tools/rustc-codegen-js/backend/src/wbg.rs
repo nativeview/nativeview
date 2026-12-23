@@ -354,8 +354,17 @@ fn program_to_js(
         }
     }
     let mut exports = Vec::new();
+    let mut start_sym: Option<&str> = None;
     for exp in &prog.exports {
-        if let Some(e) = export_to_js(exp, reachable) {
+        if !matches!(exp.start, StartKind::None) && exp.class.is_none() {
+            let base_sym = wasm_bindgen_shared::free_function_export_name(exp.function.name);
+            if let Some(sym) = find_export_sym(reachable, &base_sym) {
+                start_sym = Some(sym);
+            }
+        }
+        if !matches!(exp.start, StartKind::Private)
+            && let Some(e) = export_to_js(exp, reachable)
+        {
             exports.push(e);
         }
     }
@@ -376,7 +385,7 @@ fn program_to_js(
             structs.push(jsast::object_of(fields));
         }
     }
-    if imports.is_empty() && exports.is_empty() && structs.is_empty() {
+    if imports.is_empty() && exports.is_empty() && structs.is_empty() && start_sym.is_none() {
         return None;
     }
     let inline_js = jsast::array(prog.inline_js.iter().map(|s| jsast::string(*s)).collect());
@@ -387,6 +396,9 @@ fn program_to_js(
     ];
     if !structs.is_empty() {
         obj_fields.push(("structs", jsast::array(structs)));
+    }
+    if let Some(sym) = start_sym {
+        obj_fields.push(("start", jsast::id(sym)));
     }
     Some(jsast::object_of(obj_fields))
 }
@@ -540,4 +552,79 @@ fn export_to_js(exp: &Export<'_>, reachable: &HashSet<String>) -> Option<Expr> {
         fields.push(("desc", jsast::id(desc_sym)));
     }
     Some(jsast::object_of(fields))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_program<'a>() -> Program<'a> {
+        Program {
+            exports: Vec::new(),
+            enums: Vec::new(),
+            imports: Vec::new(),
+            structs: Vec::new(),
+            typescript_custom_sections: Vec::new(),
+            local_modules: Vec::new(),
+            inline_js: Vec::new(),
+            unique_crate_identifier: "test",
+            module_path: "test",
+            package_json: None,
+            linked_modules: Vec::new(),
+        }
+    }
+
+    fn export_fn<'a>(name: &'a str, start: StartKind) -> Export<'a> {
+        Export {
+            class: None,
+            comments: Vec::new(),
+            consumed: false,
+            function: Function {
+                args: Vec::new(),
+                asyncness: false,
+                jspi: false,
+                name,
+                generate_typescript: false,
+                generate_jsdoc: false,
+                variadic: false,
+                ret_ty_override: None,
+                ret_desc: None,
+            },
+            js_namespace: None,
+            method_kind: MethodKind::Operation(Operation {
+                is_static: false,
+                kind: OperationKind::Regular,
+            }),
+            start,
+        }
+    }
+
+    #[test]
+    fn program_to_js_emits_start_for_public_and_private_start_exports() {
+        let mut prog = empty_program();
+        prog.exports.push(export_fn("boot_app", StartKind::Private));
+        let reachable = HashSet::from(["boot_app_0123456789abcdef".to_owned()]);
+        let shims = HashSet::new();
+        let mut seen = HashSet::new();
+
+        let expr = program_to_js(&prog, &mut seen, &reachable, &shims).expect("emitted program");
+        let js = jsast::program_to_string_styled(
+            &[jsast::expr_stmt(expr)],
+            jsast::Style::Compact,
+        );
+        assert!(js.contains("start:boot_app_0123456789abcdef"), "js={js}");
+        assert!(js.contains("exports:[]"), "private start stays out of exports: {js}");
+
+        let mut pub_prog = empty_program();
+        pub_prog.exports.push(export_fn("boot_pub", StartKind::Public));
+        let reachable_pub = HashSet::from(["boot_pub".to_owned()]);
+        let expr_pub =
+            program_to_js(&pub_prog, &mut seen, &reachable_pub, &shims).expect("emitted public");
+        let js_pub = jsast::program_to_string_styled(
+            &[jsast::expr_stmt(expr_pub)],
+            jsast::Style::Compact,
+        );
+        assert!(js_pub.contains("start:boot_pub"), "js={js_pub}");
+        assert!(js_pub.contains("name:\"boot_pub\""), "public start stays exported: {js_pub}");
+    }
 }

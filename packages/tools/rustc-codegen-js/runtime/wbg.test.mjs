@@ -422,4 +422,38 @@ function loadRuntime() {
   assert.equal(rt.bytes_str(wSlot.buf, wSlot.off, wLen), "wbg-🚀-ok");
 }
 
+// 9. #[wasm_bindgen(start)] runs after every program's imports & exports are bound.
+{
+  const ctx = loadRuntime();
+  const rt = ctx.__rt;
+  const events = [];
+  ctx.__wbg_programs = [
+    {
+      inline_js: [],
+      imports: [],
+      exports: [],
+      start: () => {
+        events.push(`start:${typeof ctx.__wbg_exports.ping}:${rt.__wbg_tag_test().prim1 >= 1028}`);
+        events.push(`ping:${ctx.__wbg_exports.ping(40)}`);
+      },
+    },
+    {
+      inline_js: [],
+      imports: [{ kind: "string", shim: "__wbg_tag_test", value: "ready" }],
+      exports: [
+        {
+          name: "ping",
+          fn: (x) => ({ prim1: (x | 0) + 2 }),
+          desc: () => {
+            for (const t of [15, 0, 1, 4, 4, 4]) rt.__wbindgen_describe(t);
+          },
+        },
+      ],
+    },
+  ];
+  const ex = rt.initWbg();
+  assert.equal(ex.ping(1), 3);
+  assert.deepEqual(events, ["start:function:true", "ping:42"]);
+}
+
 console.log("wbg.test.mjs: all assertions passed");

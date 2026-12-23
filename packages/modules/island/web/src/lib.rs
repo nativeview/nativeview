@@ -377,6 +377,9 @@ mod tests {
             "deviceTier",
             "nvTier",
             "constrained",
+            "typeof WebAssembly!==\"object\"",
+            "data-nv-js-src",
+            "mark(s,\"static\")",
         ] {
             assert!(script.contains(token), "standalone boot script missing {token}");
         }

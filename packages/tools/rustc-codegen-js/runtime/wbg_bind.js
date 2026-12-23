@@ -380,6 +380,7 @@
       }
       return Cls;
     };
+    const starts = [];
     for (const prog of programs) {
       const inlineMods = (prog.inline_js || []).map(evalInlineJs);
       for (const imp of prog.imports || []) {
@@ -400,8 +401,14 @@
           exports[exp.name] = wrapExportFn(exp, false);
         }
       }
+      if (typeof prog.start === "function") {
+        starts.push(prog.start);
+      }
     }
     globalThis.__wbg_exports = exports;
+    for (const startFn of starts) {
+      startFn();
+    }
     return exports;
   };
 })();

@@ -7,8 +7,8 @@ use rustc_middle::ty::{self, Ty};
 use crate::cgu::CguCx;
 use crate::value::{self, typing_env};
 
-use super::body::{IrConst, IrReloc, IrRelocTarget};
-use super::types::TypeId;
+use crate::ir::body::{IrConst, IrReloc, IrRelocTarget};
+use crate::ir::types::TypeId;
 
 pub(super) fn extract_const_value<'tcx>(
     cgu: &CguCx<'tcx>,

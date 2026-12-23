@@ -49,10 +49,20 @@ pub struct DictionaryRecord {
     pub dcb_bytes: u64,
 }
 
+/// Zero-WASM JS fallback assets (`rustc-codegen-js` runtime shim + compiled app fallback script)
+/// loaded exclusively when `WebAssembly` is unavailable (e.g. Safari Lockdown Mode).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JsFallbackAssets {
+    /// Content-hashed runtime shim (`assets/shim.<12hex>.js`).
+    pub shim: AssetRecord,
+    /// Content-hashed compiled app fallback script (`assets/<stem>.fallback.<12hex>.js`).
+    pub app: AssetRecord,
+}
+
 /// Canonical web bundle asset manifest (`assets.manifest.json`, schema v1).
 ///
 /// Designed to be backend-agnostic across `wasm-bindgen` single-entry builds, multi-chunk ESM
-/// splits, and future `mires` / JS-only outputs.
+/// splits, and zero-WASM JS fallback outputs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssetManifest {
     pub schema_version: u32,
@@ -67,6 +77,10 @@ pub struct AssetManifest {
     /// Lazy split `.wasm` chunks keyed by `chunk_id` (loaded on demand, never eagerly preloaded).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub wasm_chunks: BTreeMap<String, AssetRecord>,
+    /// Optional zero-WASM JS fallback bundle (`shim` + compiled `app`), excluded from
+    /// `code_records()` and `head_preload_entries()` so WASM browsers never preload or budget it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub js_fallback: Option<JsFallbackAssets>,
     /// Extra content-hashed static assets keyed by logical source path (e.g. `"styles/app.css"`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub assets: BTreeMap<String, AssetRecord>,
@@ -112,6 +126,7 @@ impl AssetManifest {
             chunks: Vec::new(),
             wasm: None,
             wasm_chunks: BTreeMap::new(),
+            js_fallback: None,
             assets: BTreeMap::new(),
             dictionaries: Vec::new(),
             fonts: Vec::new(),
@@ -366,6 +381,10 @@ impl AssetManifest {
         }
         for record in self.wasm_chunks.values() {
             rows.push((record.path.clone(), record));
+        }
+        if let Some(fb) = &self.js_fallback {
+            rows.push((fb.shim.path.clone(), &fb.shim));
+            rows.push((fb.app.path.clone(), &fb.app));
         }
         for record in self.assets.values() {
             rows.push((record.path.clone(), record));

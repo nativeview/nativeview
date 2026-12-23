@@ -95,7 +95,7 @@ export default (mountId, escapeKey) => {
               nextDoc,
               doc.head,
               doc.head,
-              "style[data-nv-ssr],style[data-nv-ssr-chunk]",
+              "style[data-nv-ssr],style[data-nv-ssr-chunk],style[data-nv-docs-appearance],style[data-nv-ssr-variant]",
             );
             swapMatchingNodes(
               nextDoc,

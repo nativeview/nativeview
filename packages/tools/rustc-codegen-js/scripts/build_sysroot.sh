@@ -69,9 +69,12 @@ for arg in "$@"; do
 done
 
 target=wasm32-unknown-unknown
-stdlib="$root/build/stdlib"
-sysroot="$root/build/sysroot"
+stdlib="${NV_CODEGEN_JS_STDLIB_OUT:-$root/build/stdlib}"
+sysroot="${NV_CODEGEN_JS_SYSROOT_OUT:-$root/build/sysroot}"
 libdir="$sysroot/lib/rustlib/$target/lib"
+if [ -n "${NV_CODEGEN_JS_DYLIB:-}" ]; then
+	dylib="$NV_CODEGEN_JS_DYLIB"
+fi
 
 # ---------------------------------------------------------------------------
 # 0. the backend itself
