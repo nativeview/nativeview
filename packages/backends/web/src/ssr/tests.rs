@@ -86,6 +86,7 @@ fn external_ssr_stylesheet_links_hashed_css_and_preserves_page_chunk() {
         rule_hashes: vec!["n1".to_owned()],
         html: "<div class=\"nv n1\">hi</div>".to_owned(),
         root_hash: 42,
+        discovered_islands: Vec::new(),
     };
     let opts = SsrDocumentOptions {
         title: "External CSS".to_owned(),

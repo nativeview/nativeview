@@ -20,7 +20,7 @@ pub(crate) fn inline_flags(store: &NodeStore, id: NodeId) -> (bool, bool) {
 }
 
 impl WebTableRegistry {
-    #[cfg(any(target_arch = "wasm32", test))]
+    #[cfg(target_arch = "wasm32")]
     pub(crate) fn has_class_tokens(&self, store: &NodeStore, id: NodeId) -> bool {
         let mask = self.active_mask(store, id) & self.class_tokens_mask();
         if mask == 0 {

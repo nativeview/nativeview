@@ -571,17 +571,13 @@ impl WebBackend {
         #[cfg(target_arch = "wasm32")] { self.stylesheet.as_deref().map_or(0, |s| s.rule_count()) }
     }
     /// Returns the active surface [`Viewport`].
-    #[inline]
-    pub fn viewport(&self) -> Viewport { self.viewport }
+    #[inline] pub fn viewport(&self) -> Viewport { self.viewport }
     /// Returns this backend instance's unique monotonic identifier.
-    #[inline]
-    pub fn instance_id(&self) -> u64 { self.instance_id }
+    #[inline] pub fn instance_id(&self) -> u64 { self.instance_id }
     /// Returns a weak liveness token invalidated when this [`WebBackend`] is dropped.
-    #[inline]
-    pub fn liveness_token(&self) -> Weak<()> { Rc::downgrade(&self.liveness) }
+    #[inline] pub fn liveness_token(&self) -> Weak<()> { Rc::downgrade(&self.liveness) }
     /// Returns the active [`SurfaceId`].
-    #[inline]
-    pub fn surface_id(&self) -> SurfaceId { self.surface_id.get() }
+    #[inline] pub fn surface_id(&self) -> SurfaceId { self.surface_id.get() }
     /// Mutably accesses the backend's pending [`EventBatchBuf`] inside `f`.
     #[inline]
     pub fn with_pending_events<R>(&mut self, f: impl FnOnce(&mut EventBatchBuf) -> R) -> R {
