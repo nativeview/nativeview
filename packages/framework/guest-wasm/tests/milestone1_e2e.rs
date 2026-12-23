@@ -85,6 +85,12 @@ fn compiled_guests() -> &'static CompiledGuests {
             .args([
                 "build",
                 "--locked",
+                // Optimized and stripped like a shipped guest: a dev build is over 150 MB, far above
+                // the loader's size limit.
+                "--profile",
+                "docs-build",
+                "--config",
+                "profile.docs-build.strip=true",
                 "--target",
                 "wasm32-unknown-unknown",
                 "--no-default-features",
@@ -101,7 +107,7 @@ fn compiled_guests() -> &'static CompiledGuests {
             .expect("invoke cargo build for workspace wasm-guest crates");
         assert!(status.success(), "workspace wasm-guest build failed");
 
-        let out_dir = target_dir.join("wasm32-unknown-unknown/debug");
+        let out_dir = target_dir.join("wasm32-unknown-unknown/docs-build");
         let kitchen_sink = std::fs::read(out_dir.join("nativeview_example_kitchen_sink.wasm"))
             .expect("read compiled kitchen-sink guest wasm");
         let docs_site = std::fs::read(out_dir.join("nativeview_docs_site_cdylib.wasm"))
