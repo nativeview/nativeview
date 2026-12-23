@@ -8,7 +8,7 @@ order: 1
 
 ## Using from Other Languages
 
-`nativeview-image` is a UI component crate, not a callable Direct-FFI service SDK (`<Name>Client`) and not a Rust-only internal crate. Foreign apps embed a Rust surface rendering `nv.image` with the standard host packs (or individual host leaves), or export a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export`. For standalone placement/crop math or asset loading from foreign code, use the callable `media-fit` (`MediaFitClient`) and `assets` (`AssetsClient`) service SDKs.
+`nativeview-image` ships standalone `NvImage` UI components across SwiftUI, Jetpack Compose, Android Views (`NvImageView`), Flutter, C++20 (GTK4/Qt 6 `ImageWidget`), and Web (`@nativeview/image` Light-DOM `<nv-image>` and zero-dep React wrapper), alongside thin scene adapters for embedded Native View surfaces. For standalone placement/crop math or asset loading from foreign code, see `nativeview-media-fit` (`MediaFitClient`) and `nativeview-assets` (`AssetsClient`).
 
 <LangTabs>
 
@@ -25,54 +25,94 @@ fn attach_hero(store: &mut NodeStore, node: NodeId) {
 }
 ```
 
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Or import NativeViewImageSwiftUI and call registry.register(NvImagePaintComponent()).
+```swift title="SwiftUI (standalone NvImage)"
+import NativeViewImageWatchOS
+import NativeViewMediaFit
+import SwiftUI
 
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
-)
-```
-
-```kotlin title="Kotlin (Jetpack Compose or Android Views)"
-import io.github.nativeview.compose.NvStandardAndroidComponents
-// Or register directly from nativeview-image-compose / nativeview-image-android:
-// NvComposeComponentRegistry().register(io.github.nativeview.modules.image.compose.NvImageComposeComponent())
-// NvAndroidComponentRegistry().register(io.github.nativeview.modules.image.NvImageAndroidComponent())
-
-val composeComponents = NvStandardAndroidComponents.composeRegistry()
-val viewsComponents = NvStandardAndroidComponents.androidRegistry()
-```
-
-```dart title="Dart / Flutter (standard pack or individual leaf)"
-import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
-// Individual leaf: package:nativeview_image_flutter/nativeview_image_flutter.dart
-// provides NvImageTablePainter(imageCache) and NvSceneImageCache (paint-only).
-
-Widget buildSurface(NvCanvasController controller) => NvCanvasView(
-  controller: controller,
-  tablePainters: standardFlutterTablePainters(),
-);
-```
-
-```cpp title="C++20 (GTK4, Qt 6, Windows)"
-#include <nv/image/gtk/component.hpp>             // nv::image_gtk::make_image_component()
-// #include <nv/image/qt/paint_component.hpp>     // nv::image_qt::make_image_paint_component()
-// #include <nv/image/windows/paint_component.hpp> // nv::image_windows::make_image_paint_component()
-
-void register_image(nv::gtk::NvGtkHost& host) {
-  host.register_component(nv::image_gtk::make_image_component());
+struct HeroBanner: View {
+    var body: some View {
+        NvImage(
+            url: "asset://hero.png",
+            alt: "Hero banner",
+            fit: .cover,
+            cornerRadius: 12
+        )
+        .frame(width: 320, height: 180)
+    }
 }
+// Scene adapter: NvImagePaintComponent() (included in NvStandardComponents.makeRegistry()).
 ```
 
-```typescript title="TypeScript (Web & React Native exported surface)"
-// `nativeview-image` has no standalone TS wrapper package.
-// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
-// `--target rn-pkg` (@nativeview/rn), or export a wrapper via `cargo nv codegen export --target web,rn`.
-// Web renders `<img>` via `nativeview-image-web`. For standalone placement math, use `MediaFitClient`.
-export {};
+```kotlin title="Kotlin (Jetpack Compose & Android Views)"
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.github.nativeview.mediafit.generated.NvMediaFitValues
+import io.github.nativeview.modules.image.compose.NvImage
+
+@Composable
+fun HeroBanner() {
+    NvImage(
+        url = "asset://hero.png",
+        alt = "Hero banner",
+        fit = NvMediaFitValues.ImageFit.COVER,
+        modifier = Modifier.size(320.dp, 180.dp),
+    )
+}
+// Android Views: instantiate NvImageView(context) directly.
+// Scene adapters: NvImageComposeComponent() / NvImageAndroidComponent().
+```
+
+```dart title="Dart / Flutter (standalone NvImage)"
+import 'package:flutter/widgets.dart';
+import 'package:nativeview_image_flutter/nativeview_image_flutter.dart';
+
+Widget buildHeroBanner() => const SizedBox(
+  width: 320,
+  height: 180,
+  child: NvImage.url(
+    'asset://hero.png',
+    alt: 'Hero banner',
+    fit: NvImageFit.cover,
+    borderRadius: 12,
+  ),
+);
+// Inline bytes: NvImage.bytes(pngBytes, alt: 'Hero banner', fit: NvImageFit.cover)
+// Scene adapter: NvImageTablePainter(imageCache).
+```
+
+```cpp title="C++20 (standalone ImageWidget)"
+#include <nv/image/gtk/widget.hpp>
+// Qt 6:    #include <nv/image/qt/widget.hpp>              (nv::image_qt::ImageWidget)
+// Windows: #include <nv/image/windows/paint_component.hpp> (D2DImageCache)
+
+nv::image_gtk::ImageWidget make_hero_banner() {
+  nv::image_gtk::ImageWidget widget;
+  widget.set_url("asset://hero.png");
+  widget.set_alt("Hero banner");
+  widget.set_framing(nv::media_fit::Framing{NV_IMAGE_FIT_COVER});
+  return widget;
+}
+// Scene adapters: nv::image_gtk::make_image_component() / nv::image_{qt,windows}::make_image_paint_component().
+```
+
+```typescript title="TypeScript (@nativeview/image Web Custom Element & React)"
+import '@nativeview/image/web';
+import * as React from 'react';
+import { createNvImage } from '@nativeview/image/react';
+
+export const NvImage = createNvImage(React);
+
+// Light-DOM HTML:
+// <nv-image src="asset://hero.png" alt="Hero banner" fit="cover"></nv-image>
+export function HeroBanner() {
+  return React.createElement(NvImage, {
+    src: 'asset://hero.png',
+    alt: 'Hero banner',
+    fit: 'cover',
+  });
+}
 ```
 
 </LangTabs>

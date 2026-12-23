@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## All 14 Tier 2 Standalone Cross-Language UI Components & Typed `NvTable` `Row` Codegen
+
+- **`NvTable` typed `Row` structs & `decode(table, row)` codegen (`41748955c1`, `packages/core/codegen/`)**:
+  - Extended `cargo xtask codegen abi` to emit typed `Row` structs with decoded defaults and zero-boilerplate `decode(table, row)` helpers across Swift, Java, Dart, TypeScript, and C/C++, eliminating hand-written column-index decoding in cross-language scene adapters.
+- **Standalone Public Component + Thin Scene Adapter architecture across all 14 Tier 2 UI modules (`packages/modules/{lottie,svg,charts,particles,gauge,canvas,glass,shader,date-text,image,video,camera,webview,gpu-canvas}/`)**:
+  - Factored all 14 Tier 2 UI modules into standalone native components (`Nv<Name>` / native widgets) paired with Direct-FFI clients where applicable (`LottieClient`, `SvgClient`, media/embed clients) and thin `NvTable` `Row.decode`-backed scene adapters across SwiftUI/Apple, Jetpack Compose & Android Views, Dart/Flutter, C++20 (GTK4, Qt 6, Windows), and TypeScript/Web.
+  - Shipped standalone `@nativeview/*` Web packages with Light-DOM Custom Elements (`<nv-*>`) and zero-dependency typed React wrappers (`createNv*`).
+- **3-tier SDK taxonomy & module documentation (`docs/content/sdks/index.mdx`, `packages/modules/*/docs/`)**:
+  - Updated `docs/content/sdks/index.mdx` to reflect all 14 shipped Tier 2 standalone cross-language UI modules (moving `date-text` from Tier 3 control tables to Tier 2) and updated `svg` and `image` module guides to document standalone `NvSvg` + `SvgClient` (`@nativeview/svg`) and `NvImage` (`@nativeview/image`).
+
+---
+
 ## Dual-Engine Dynamic ESM JS Splitting in `docs-site` & `nv build -t web` (Track 3B Integration)
 
 - **Dual-engine boot wrapper & route-scoped preloads (`packages/framework/web-delivery/src/{manifest,manifest_url,boot_plan/mod}.rs`, `packages/tools/web-pack/src/{js_codegen,html,hosting}/`, `packages/tools/cli/src/build/web_bundle/`, `examples/nativeview-docs-site/src/bin/nativeview_docs_site/{wasm_bundle,document}.rs`)**:
