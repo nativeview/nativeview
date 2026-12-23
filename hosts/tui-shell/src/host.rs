@@ -8,9 +8,9 @@ use nativeview_abi::{
     OwnedHostOps, SurfaceId, SurfaceToken, NV_DIRECT_EVENT_FLAG_RETAINED,
 };
 use nativeview_backend_tui::terminal::tty::TerminalSize;
-use nativeview_backend_tui::TuiBackend;
+use nativeview_backend_tui::{AppTickHooksCompositorHook, TuiBackend};
 use nativeview_engine::loader::HotAppInstance;
-use nativeview_engine::{HotPatchMsg, StoreBackend, StoreWireReplica, TickDemand};
+use nativeview_engine::{HotPatchMsg, SharedTickHooks, StoreBackend, StoreWireReplica, TickDemand};
 use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_system_env::{
     emit_system_env_theme_changed, LocaleSnapshot, NvModSystemEnvHostOps, RawThemeSnapshot,
@@ -112,6 +112,7 @@ pub(crate) enum AppHost {
         instance: Box<HotAppInstance>,
         replica: Box<StoreWireReplica<TuiBackend>>,
         bindings: HostBindingState,
+        tick_hooks: SharedTickHooks,
         launch_props: Vec<(String, String)>,
     },
 }
@@ -198,6 +199,14 @@ impl AppHost {
                 // Declare `bindings` BEFORE `instance` so any panic unwind drops `instance`
                 // (unbinding and destroying the dylib) strictly before freeing its host bindings.
                 let mut bindings = HostBindingState::default();
+                let tick_hooks = match services {
+                    Some(svc) => {
+                        let svc = Arc::clone(svc);
+                        SharedTickHooks::with_on_wake(Arc::new(move || svc.request_frame_wake()))
+                    }
+                    None => SharedTickHooks::new(),
+                };
+                backend.register_frame_hook(AppTickHooksCompositorHook::new(tick_hooks.clone()));
                 let mut instance = Box::new(
                     HotAppInstance::load(path, SurfaceId::ROOT, 1, None)
                         .map_err(|e| format!("failed to load dylib '{}': {e}", path.display()))?,
@@ -212,6 +221,7 @@ impl AppHost {
                 );
                 // SAFETY: `bindings` outlives `instance` and clears the callback in `Drop` / reload.
                 bindings.install_wake(|cb, ctx| unsafe { instance.set_wake_callback(cb, ctx) });
+                let _ = instance.bind_tick_hooks(Some(tick_hooks.clone()));
                 apply_launch_props_to_dylib(&mut instance, launch_props);
                 let replica = Box::new(StoreWireReplica::new(backend, core_realization_order()));
                 Ok(Self::HotDylib {
@@ -219,6 +229,7 @@ impl AppHost {
                     instance,
                     replica,
                     bindings,
+                    tick_hooks,
                     launch_props: launch_props.to_vec(),
                 })
             }
@@ -321,7 +332,13 @@ impl AppHost {
     pub(crate) fn tick_demand(&self, now_ms: u64) -> TickDemand {
         match self {
             Self::InProcess { surface, .. } => surface.tick_demand(now_ms),
-            Self::HotDylib { instance, .. } => instance.tick_demand(now_ms),
+            Self::HotDylib {
+                instance,
+                tick_hooks,
+                ..
+            } => instance
+                .tick_demand(now_ms)
+                .merge(tick_hooks.next_demand(now_ms)),
         }
         .normalize()
     }
@@ -398,6 +415,7 @@ impl AppHost {
             instance,
             replica,
             bindings,
+            tick_hooks,
             launch_props,
         } = self
         else {
@@ -445,6 +463,7 @@ impl AppHost {
                     bindings.swap_active(next_slot.take(), next_direct.take(), next_wake.take());
                 let old = std::mem::replace(&mut **instance, next);
                 drop(old);
+                let _ = instance.bind_tick_hooks(Some(tick_hooks.clone()));
                 HostBindingState::discard_pair(bindings.services(), old_slot, old_direct);
                 *dylib_path = path;
                 let _ = sync_hot_theme(instance, bindings, sys_env.snapshot());

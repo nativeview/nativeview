@@ -117,6 +117,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         let mut demand = self
             .tick_hooks
             .next_demand(now_ms)
+            .merge(self.app_tick_hooks.next_demand(now_ms))
             .merge(self.replica.backend().gesture_demand(now_ms))
             .merge(self.app_deadline.demand(now_ms));
         if self.needs_next_frame() {

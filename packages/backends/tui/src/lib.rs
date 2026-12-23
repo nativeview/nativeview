@@ -101,6 +101,7 @@ pub mod terminal;
 pub mod text;
 pub mod units;
 
+pub use nativeview_compositor::AppTickHooksCompositorHook;
 pub use cell::{
     Cell, CellAttrs, CellBuffer, CellDiffIter, CellFlags, CellGrid, CellUpdate, GlyphRef,
     GraphemeArena, UriTable, INLINE_GLYPH_MAX_BYTES,

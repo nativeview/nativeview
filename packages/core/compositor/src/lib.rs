@@ -73,6 +73,7 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+pub mod app_tick_hooks;
 pub mod chunks;
 pub mod damage;
 #[cfg(feature = "devtools")]
@@ -89,6 +90,7 @@ mod scene;
 pub mod sync;
 pub mod table_registry;
 
+pub use app_tick_hooks::AppTickHooksCompositorHook;
 pub use chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 pub use damage::{DamageHistory, DamageRegion, DAMAGE_HISTORY_LEN, MAX_DAMAGE_RECTS};
 pub use frame_ring::BufferAgeRing;

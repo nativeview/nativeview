@@ -8,20 +8,22 @@ mod copy;
 mod in_place;
 mod reap;
 mod staging;
+mod types;
 
 use std::ffi::c_void;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use nativeview_abi::{
     query_interface, query_interface_prefix, slab_ptr, DispatchResult, HostServiceId, NvAppHandle,
-    NvBufferSlice, NvComponentApi, NvDevApi, NvDirectHostApi, NvDirectHostEnv,
+    NvBufferSlice, NvComponentApi, NvDevApi, NvDirectHostApi, NvDirectHostEnv, NvFrameApi,
     NvGestureDisposition, NvHostApi, NvHostCallbacks, NvIntrinsicSize, NvLayoutApi, NvMapEntry,
-    NvFrameApi, NvPointerApi, NvSizeConstraints, NvSurfaceApi, NvSurfaceWakeFn, SurfaceId, ValidatedEvents,
-    NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST, NV_IFACE_FRAME, NV_IFACE_HOST,
-    NV_IFACE_LAYOUT, NV_IFACE_POINTER, NV_IFACE_SURFACE,
+    NvPointerApi, NvSizeConstraints, NvSurfaceApi, NvSurfaceWakeFn, NvTickHooksApi, SurfaceId,
+    ValidatedEvents, NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST, NV_IFACE_FRAME,
+    NV_IFACE_HOST, NV_IFACE_LAYOUT, NV_IFACE_POINTER, NV_IFACE_SURFACE, NV_IFACE_TICK_HOOKS,
 };
 
-use crate::ext::frame::TickDemand;
+use crate::app::c_abi_hook::SharedTickHooks;
+use crate::ext::frame::{TickDemand, TickHookId};
 use crate::tracker::PointerCaptureRequest;
 
 pub use reap::reap_stale_staged_copies;
@@ -32,48 +34,7 @@ pub use staging::{
 
 use crate::app_module::NvAppModule;
 
-/// Error returned when staging, loading, or querying a dynamic application `cdylib`.
-#[derive(Debug)]
-pub enum LoaderError {
-    /// The library could not be staged (missing / unreadable source, temp dir failure).
-    Io(std::io::Error),
-    /// The OS loader rejected the staged copy (`dlopen` / `LoadLibraryW`).
-    Load(libloading::Error),
-    /// The requested symbol does not match `nv_get_interface` or `nv_get_interface_[A-Za-z0-9_]+`.
-    InvalidSymbol,
-    /// The library loaded but exports no matching `nv_get_interface` entry point.
-    MissingEntry(libloading::Error),
-    /// The process image does not export the requested `nv_get_interface*` symbol.
-    MissingSymbol,
-    /// Module's `nv_get_interface` did not provide the required `NV_IFACE_SURFACE` vtable.
-    MissingSurfaceInterface,
-    /// Module's `NvSurfaceApi::create` returned a null app handle.
-    NullHandle,
-    /// Loading in place (no staging root) a file whose bytes changed since this process already
-    /// loaded that inode or canonical path in place: the OS loader would hand back the mapped
-    /// image, silently running the old code.
-    AlreadyLoadedInPlace(PathBuf),
-}
-
-impl std::fmt::Display for LoaderError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
-    }
-}
-
-impl std::error::Error for LoaderError {}
-
-
-/// Summary returned after a successful transactional [`HotAppInstance::reload`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReloadOutcome {
-    /// Module generation active prior to the hot-swap.
-    pub previous_generation: u64,
-    /// Newly activated module generation.
-    pub generation: u64,
-    /// Number of serialized application state bytes transferred across the reload.
-    pub preserved_state_bytes: usize,
-}
+pub use types::{LoaderError, ReloadOutcome};
 
 /// Live surface instance backed by a hot-swappable `cdylib` implementing `nv_get_interface`.
 pub struct HotAppInstance {
@@ -86,8 +47,11 @@ pub struct HotAppInstance {
     direct_host: Option<NvDirectHostApi>,
     pointer: Option<NvPointerApi>,
     frame: Option<NvFrameApi>,
+    tick_hooks: Option<NvTickHooksApi>,
     bound_host: Option<NvHostCallbacks>,
     bound_direct_host: Option<NvDirectHostEnv>,
+    bound_tick_hooks: Option<SharedTickHooks>,
+    installed_tick_hooks: Vec<TickHookId>,
     handle: NvAppHandle,
     surface_id: SurfaceId,
     generation: u64,
@@ -126,7 +90,7 @@ impl HotAppInstance {
         // SAFETY: `get_iface` returns static, properly aligned NV C-ABI vtable pointers (or null)
         // that remain valid while `module` keeps the dylib loaded; `query_interface*` rejects null,
         // unaligned, or partially NULL required function-pointer slots before copying.
-        let (surface, layout, component, dev, host, direct_host, pointer, frame, handle) = unsafe {
+        let (surface, layout, component, dev, host, direct_host, pointer, frame, tick_hooks, handle) = unsafe {
             let surface = query_interface_prefix::<NvSurfaceApi>(
                 get_iface,
                 NV_IFACE_SURFACE,
@@ -142,6 +106,7 @@ impl HotAppInstance {
                 query_interface::<NvDirectHostApi>(get_iface, NV_IFACE_DIRECT_HOST);
             let pointer = query_interface::<NvPointerApi>(get_iface, NV_IFACE_POINTER);
             let frame = query_interface::<NvFrameApi>(get_iface, NV_IFACE_FRAME);
+            let tick_hooks = query_interface::<NvTickHooksApi>(get_iface, NV_IFACE_TICK_HOOKS);
 
             let handle = (surface.create)(surface_id);
             if handle.is_null() {
@@ -152,7 +117,7 @@ impl HotAppInstance {
             {
                 (dev_api.restore_state)(handle, NvBufferSlice::from_slice(state));
             }
-            (surface, layout, component, dev, host, direct_host, pointer, frame, handle)
+            (surface, layout, component, dev, host, direct_host, pointer, frame, tick_hooks, handle)
         };
 
         Ok(Self {
@@ -165,8 +130,11 @@ impl HotAppInstance {
             direct_host,
             pointer,
             frame,
+            tick_hooks,
             bound_host: None,
             bound_direct_host: None,
+            bound_tick_hooks: None,
+            installed_tick_hooks: Vec::new(),
             handle,
             surface_id,
             generation: module.generation(),
@@ -453,6 +421,32 @@ impl HotAppInstance {
         }
     }
 
+    /// Returns `true` if the loaded module exports `NV_IFACE_TICK_HOOKS = 10`.
+    pub fn has_tick_hooks_interface(&self) -> bool {
+        self.tick_hooks.is_some()
+    }
+
+    /// Binds (or unbinds when `None`) the host's [`SharedTickHooks`] registry, installing this
+    /// module's `NV_IFACE_TICK_HOOKS` hooks into it. Previously installed hooks are removed and
+    /// destroyed first; hooks are always destroyed before `surface.destroy` on reload or `Drop`.
+    pub fn bind_tick_hooks(&mut self, hooks: Option<SharedTickHooks>) -> bool {
+        self.clear_tick_hooks();
+        self.bound_tick_hooks = hooks;
+        let (Some(api), Some(shared)) = (self.tick_hooks, self.bound_tick_hooks.as_ref()) else {
+            return false;
+        };
+        // SAFETY: `self.handle` and `api` remain live until `clear_tick_hooks` runs on rebind,
+        // reload, or `Drop` (strictly before `surface.destroy` and `dlclose`).
+        unsafe { shared.install_from_api(api, self.handle, &mut self.installed_tick_hooks) };
+        true
+    }
+
+    fn clear_tick_hooks(&mut self) {
+        if let Some(shared) = self.bound_tick_hooks.as_ref() {
+            shared.remove_ids(&mut self.installed_tick_hooks);
+        }
+    }
+
     /// Transactionally hot-swaps this live instance to a freshly compiled dylib while preserving
     /// app state.
     ///
@@ -562,6 +556,7 @@ impl HotAppInstance {
     ) -> ReloadOutcome {
         let previous_generation = self.generation;
         let next_gen = candidate.generation;
+        let next_tick_hooks = self.bound_tick_hooks.clone();
         if let Some(cb) = next_host {
             candidate.bind_host(Some(cb));
         }
@@ -569,6 +564,7 @@ impl HotAppInstance {
             candidate.bind_direct_host(Some(env));
         }
         let mut old = std::mem::replace(self, candidate);
+        old.clear_tick_hooks();
         on_old_direct_deactivate();
         if old.bound_direct_host.is_some() {
             let _ = old.bind_direct_host(None);
@@ -578,6 +574,9 @@ impl HotAppInstance {
         }
         on_old_unbound();
         drop(old);
+        if let Some(hooks) = next_tick_hooks {
+            let _ = self.bind_tick_hooks(Some(hooks));
+        }
         ReloadOutcome {
             previous_generation,
             generation: next_gen,
@@ -589,6 +588,7 @@ impl HotAppInstance {
 impl Drop for HotAppInstance {
     fn drop(&mut self) {
         if !self.handle.is_null() {
+            self.clear_tick_hooks();
             if self.has_wake_callback
                 && let Some(set_cb) = self.surface.set_wake_callback
             {

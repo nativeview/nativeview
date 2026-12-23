@@ -258,6 +258,9 @@ struct NvTickHookVtable {
     on_layout: Slot,
     on_scroll: Slot,
     bind_waker: Option<unsafe extern "C" fn(*mut c_void, unsafe extern "C" fn(*mut c_void), *mut c_void)>,
+    set_compositor_anim_caps: Slot,
+    collect_compositor_animations: Slot,
+    on_clock: Slot,
 }
 
 #[repr(C)]
@@ -309,6 +312,9 @@ unsafe extern "C" fn install(_: *mut c_void, registrar: *const NvTickHookRegistr
         on_layout: None,
         on_scroll: None,
         bind_waker: Some(h_bind_waker),
+        set_compositor_anim_caps: None,
+        collect_compositor_animations: None,
+        on_clock: None,
     };
     let ctx = Box::into_raw(Box::new(Hook(Box::new(0)))).cast();
     log(1);

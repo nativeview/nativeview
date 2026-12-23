@@ -1,10 +1,25 @@
 //! Integration tests for [`CompositorFrameHookList`] registration and DevTools reporting.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use nativeview_compositor::{CompositorFrameHook, CompositorFrameHookList, TargetsOf};
-use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_abi::{ColorRgba, NvLayoutRect};
+use nativeview_compositor::{
+    AppTickHooksCompositorHook, CompositorFrameHook, CompositorFrameHookList, NodeTargets,
+    TargetsOf,
+};
+use nativeview_engine::snapshots::VisualSnapshot;
+use nativeview_engine::{
+    FrameTickHook, NodePublishOverride, ScenePublishOverrides, SharedTickHooks, SlotWaker,
+    TickDemand, OVERRIDE_BACKGROUND, OVERRIDE_CLIP_RECT, OVERRIDE_OPACITY, OVERRIDE_RECT,
+    OVERRIDE_TOP_LAYER_PROMOTE, OVERRIDE_TRANSLATE_X,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Transaction};
+use nativeview_tables::transform::Transform2D;
+use nativeview_test_support::{count_allocs, CountingAlloc};
+
+#[global_allocator]
+static ALLOC: CountingAlloc = CountingAlloc;
 
 struct HookA(Arc<AtomicUsize>);
 impl CompositorFrameHook for HookA {
@@ -89,4 +104,150 @@ fn collect_active_animations_aggregates_registered_hooks() {
     assert_eq!(active.len(), 1);
     assert_eq!(active[0].node_id, 7);
     assert_eq!(active[0].label, "hook_a.opacity");
+}
+
+struct SharedMotionState {
+    node: NodeId,
+    tx: std::sync::Mutex<f32>,
+    active: AtomicBool,
+    settled: AtomicBool,
+    waker: std::sync::Mutex<Option<SlotWaker>>,
+}
+
+struct MockMotionTickHook(Arc<SharedMotionState>);
+
+impl FrameTickHook for MockMotionTickHook {
+    fn demand(&self) -> TickDemand {
+        if self.0.active.load(Ordering::Relaxed) {
+            TickDemand::NextFrame
+        } else {
+            TickDemand::Idle
+        }
+    }
+
+    fn bind_waker(&mut self, waker: SlotWaker) {
+        *self.0.waker.lock().unwrap() = Some(waker);
+    }
+
+    fn tick(&mut self, _tx: &mut Transaction<'_>, dt_s: f32, _now_ms: u64) -> TickDemand {
+        let mut x = self.0.tx.lock().unwrap();
+        *x += dt_s * 100.0;
+        if *x >= 56.0 {
+            *x = 56.0;
+            self.0.active.store(false, Ordering::Relaxed);
+            self.0.settled.store(true, Ordering::Relaxed);
+            TickDemand::Idle
+        } else {
+            TickDemand::NextFrame
+        }
+    }
+
+    fn has_publish_overrides(&self) -> bool {
+        !self.0.settled.load(Ordering::Relaxed)
+    }
+
+    fn collect_publish_overrides(&mut self, out: &mut ScenePublishOverrides) {
+        if self.0.settled.load(Ordering::Relaxed) {
+            out.settled_transform.push(self.0.node);
+            return;
+        }
+        let mut ov = NodePublishOverride::new(self.0.node);
+        ov.mask = OVERRIDE_TRANSLATE_X
+            | OVERRIDE_OPACITY
+            | OVERRIDE_BACKGROUND
+            | OVERRIDE_RECT
+            | OVERRIDE_CLIP_RECT
+            | OVERRIDE_TOP_LAYER_PROMOTE;
+        ov.transform.translate_x = *self.0.tx.lock().unwrap();
+        ov.opacity = 0.75;
+        ov.background = ColorRgba::rgb(10, 20, 30);
+        ov.rect = NvLayoutRect { x: 1.0, y: 2.0, width: 30.0, height: 40.0 };
+        ov.clip_rect = NvLayoutRect { x: 0.0, y: 0.0, width: 15.0, height: 20.0 };
+        ov.clip_radius = 4.0;
+        out.entries.push(ov);
+    }
+}
+
+#[test]
+fn app_tick_hooks_compositor_hook_drives_initial_overrides_ticks_and_zero_allocs() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.commit_into(&mut changes);
+        n
+    };
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wakes_cb = Arc::clone(&wakes);
+    let shared = SharedTickHooks::with_on_wake(Arc::new(move || {
+        wakes_cb.fetch_add(1, Ordering::Relaxed);
+    }));
+    let state = Arc::new(SharedMotionState {
+        node,
+        tx: std::sync::Mutex::new(-56.0),
+        active: AtomicBool::new(false),
+        settled: AtomicBool::new(false),
+        waker: std::sync::Mutex::new(None),
+    });
+    shared.with_registry(|reg| {
+        let _ = reg.push(Box::new(MockMotionTickHook(Arc::clone(&state))));
+    });
+
+    let mut hook = AppTickHooksCompositorHook::new(shared.clone());
+    let targets = |_id: NodeId| NodeTargets {
+        visual: VisualSnapshot::default(),
+        transform: Transform2D::IDENTITY,
+        border_shape: nativeview_store::ResourceId::NONE,
+        filter: nativeview_store::ResourceId::NONE,
+        backdrop_filter: nativeview_store::ResourceId::NONE,
+    };
+
+    // Frame 0: initial static MotionValue (-56.0) must be active right after after_commit even when Idle!
+    hook.after_commit(&store, &changes, &targets);
+    let tf = hook.resolve_transform(node, None).expect("initial translate_x override");
+    assert!((tf.translate_x - (-56.0)).abs() < 1e-4, "expected -56.0, got {}", tf.translate_x);
+    let mut vis = VisualSnapshot::default();
+    hook.apply_visual(node, &mut vis);
+    assert!((vis.opacity - 0.75).abs() < 1e-4);
+    assert_eq!(vis.background, ColorRgba::rgb(10, 20, 30));
+    assert!(hook.has_rect_overrides());
+    assert!(hook.is_top_layer_promoted(node));
+    assert!(hook.promoted_rect(node).is_some());
+    assert!(hook.resolve_clip_rect(node).is_some());
+    assert!(!hook.needs_next_frame(), "idle hook must not request next frame");
+
+    // Wake via SlotWaker -> host on_wake fires AND needs_next_frame becomes true.
+    state.active.store(true, Ordering::Relaxed);
+    state.waker.lock().unwrap().as_ref().unwrap().wake();
+    assert_eq!(wakes.load(Ordering::Relaxed), 1);
+    assert!(hook.needs_next_frame());
+
+    // Warm up one tick so scratch buffers have capacity.
+    let mut comp = Vec::with_capacity(8);
+    let mut paint = Vec::with_capacity(8);
+    assert!(hook.advance_collecting(0.1, &mut comp, &mut paint));
+    assert!(comp.contains(&node));
+    let tf1 = hook.resolve_transform(node, None).unwrap();
+    assert!((tf1.translate_x - (-46.0)).abs() < 1e-4);
+
+    // Steady-state tick + paint queries must perform 0 heap allocations.
+    comp.clear();
+    paint.clear();
+    let ((), allocs) = count_allocs(|| {
+        assert!(hook.advance_collecting(0.1, &mut comp, &mut paint));
+        let tf2 = hook.resolve_transform(node, None).unwrap();
+        assert!((tf2.translate_x - (-36.0)).abs() < 1e-4);
+        let mut v = VisualSnapshot::default();
+        hook.apply_visual(node, &mut v);
+    });
+    assert_eq!(allocs, 0, "steady-state AppTickHooksCompositorHook tick + queries must allocate 0 bytes");
+
+    // Step to settle: override clears and node is reported dirty.
+    comp.clear();
+    paint.clear();
+    assert!(hook.advance_collecting(1.0, &mut comp, &mut paint));
+    assert!(comp.contains(&node));
+    assert!(hook.resolve_transform(node, None).is_none());
+    assert!(!hook.needs_next_frame());
 }

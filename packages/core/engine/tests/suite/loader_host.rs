@@ -190,3 +190,200 @@ fn loader_zero_copy_borrows_dylib_buffers_directly_and_handles_null_or_empty_sli
         assert!(inst.snapshot_state().is_empty());
     }
 }
+
+#[test]
+fn hot_app_instance_drives_tick_hooks_and_destroys_before_reload_and_drop() {
+    use nativeview_abi::NodeId;
+    use nativeview_engine::{ScenePublishOverrides, SharedTickHooks, OVERRIDE_TRANSLATE_X};
+    use nativeview_store::{ChangeSet, NodeStore};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let dir = TempDirGuard::new("nv_hot_tick_hooks");
+    let log_file = dir.path().join("lifecycle.log");
+    let src = format!(
+        r#"
+        use std::ffi::c_void;
+        use std::io::Write;
+        const LOG: &str = r"{log}";
+        fn log(line: &str) {{
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(LOG) {{
+                let _ = writeln!(f, "{{line}}");
+            }}
+        }}
+        #[repr(C)] #[derive(Clone, Copy)] struct NvBufferSlice {{ ptr: *const u8, len: usize }}
+        #[repr(C)] #[derive(Clone, Copy)] struct NvEventBatch {{ events: *const c_void, count: u32, payload: *const u8, payload_len: usize }}
+        #[repr(C)] struct NvSurfaceApi {{
+            create: unsafe extern "C" fn(u32) -> *mut c_void,
+            destroy: unsafe extern "C" fn(*mut c_void),
+            render: unsafe extern "C" fn(*mut c_void, u64) -> NvBufferSlice,
+            dispatch_events: unsafe extern "C" fn(*mut c_void, NvEventBatch) -> u32,
+            poll_work: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
+            set_wake_callback: Option<unsafe extern "C" fn(*mut c_void, Option<unsafe extern "C" fn(*mut c_void)>, *mut c_void)>,
+        }}
+        #[repr(C)] struct NvPublishOverride {{
+            node_id: u32, mask: u32, background: u32, border_color: u32, border_radius: f32,
+            opacity: f32, text_color: u32, translate_x: f32, translate_y: f32, scale_x: f32,
+            scale_y: f32, rotate_deg: f32, origin_x: f32, origin_y: f32, rect_x: f32, rect_y: f32,
+            rect_width: f32, rect_height: f32, clip_x: f32, clip_y: f32, clip_width: f32,
+            clip_height: f32, clip_radius: f32, rotate_x: f32, rotate_y: f32, translate_z: f32,
+            perspective: f32, perspective_origin_x: f32, perspective_origin_y: f32,
+            transform_flags: u32, skew_x: f32, skew_y: f32,
+        }}
+        #[repr(C)] struct NvTickHookVtable {{
+            struct_size: u32,
+            priority: i32,
+            demand: Option<unsafe extern "C" fn(*mut c_void, *mut u32) -> u32>,
+            on_commit: Option<unsafe extern "C" fn(*mut c_void, *const c_void, *mut u32) -> u32>,
+            tick: Option<unsafe extern "C" fn(*mut c_void, f32, u64, *mut u32) -> u32>,
+            set_reduced_motion: Option<unsafe extern "C" fn(*mut c_void, u32, *mut u32) -> u32>,
+            has_publish_overrides: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
+            take_publish_dirty: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
+            collect_publish_overrides: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, unsafe extern "C" fn(*mut c_void, *const NvPublishOverride), *const c_void, *const c_void)>,
+            on_scene_reset: Option<unsafe extern "C" fn(*mut c_void)>,
+            destroy: Option<unsafe extern "C" fn(*mut c_void)>,
+            on_layout: *const c_void,
+            on_scroll: *const c_void,
+            bind_waker: Option<unsafe extern "C" fn(*mut c_void, unsafe extern "C" fn(*mut c_void), *mut c_void)>,
+            set_compositor_anim_caps: *const c_void,
+            collect_compositor_animations: *const c_void,
+            on_clock: *const c_void,
+        }}
+        #[repr(C)] struct NvTickHookRegistrar {{
+            ctx: *mut c_void,
+            add: unsafe extern "C" fn(*mut c_void, *const NvTickHookVtable, *mut c_void) -> i32,
+        }}
+        #[repr(C)] struct NvTickHooksApi {{
+            install: unsafe extern "C" fn(*mut c_void, *const NvTickHookRegistrar),
+        }}
+        unsafe impl Sync for NvSurfaceApi {{}}
+        unsafe impl Sync for NvTickHooksApi {{}}
+
+        struct HookCtx {{ tx: f32 }}
+        unsafe extern "C" fn hook_demand(_: *mut c_void, _: *mut u32) -> u32 {{ 0 }}
+        unsafe extern "C" fn hook_tick(ctx: *mut c_void, dt: f32, _: u64, _: *mut u32) -> u32 {{
+            let h = unsafe {{ &mut *ctx.cast::<HookCtx>() }};
+            h.tx += dt * 10.0;
+            0
+        }}
+        unsafe extern "C" fn hook_has_ov(_: *mut c_void) -> u32 {{ 1 }}
+        unsafe extern "C" fn hook_collect(
+            ctx: *mut c_void,
+            sink: *mut c_void,
+            emit: unsafe extern "C" fn(*mut c_void, *const NvPublishOverride),
+            _: *const c_void,
+            _: *const c_void,
+        ) {{
+            let h = unsafe {{ &*ctx.cast::<HookCtx>() }};
+            let ov = NvPublishOverride {{
+                node_id: {node_raw}u32, mask: 1 << 7, background: 0, border_color: 0,
+                border_radius: 0.0, opacity: 1.0, text_color: 0, translate_x: h.tx,
+                translate_y: 0.0, scale_x: 1.0, scale_y: 1.0, rotate_deg: 0.0, origin_x: 0.5,
+                origin_y: 0.5, rect_x: 0.0, rect_y: 0.0, rect_width: 0.0, rect_height: 0.0,
+                clip_x: 0.0, clip_y: 0.0, clip_width: 0.0, clip_height: 0.0, clip_radius: 0.0,
+                rotate_x: 0.0, rotate_y: 0.0, translate_z: 0.0, perspective: 0.0,
+                perspective_origin_x: 0.5, perspective_origin_y: 0.5, transform_flags: 0,
+                skew_x: 0.0, skew_y: 0.0,
+            }};
+            unsafe {{ emit(sink, &raw const ov) }};
+        }}
+        unsafe extern "C" fn hook_bind_waker(_: *mut c_void, wake: unsafe extern "C" fn(*mut c_void), wctx: *mut c_void) {{
+            unsafe {{ wake(wctx) }};
+        }}
+        unsafe extern "C" fn hook_destroy(ctx: *mut c_void) {{
+            log("hook_destroy");
+            drop(unsafe {{ Box::from_raw(ctx.cast::<HookCtx>()) }});
+        }}
+        unsafe extern "C" fn install(_: *mut c_void, reg: *const NvTickHookRegistrar) {{
+            let vt = NvTickHookVtable {{
+                struct_size: std::mem::size_of::<NvTickHookVtable>() as u32,
+                priority: -90,
+                demand: Some(hook_demand),
+                on_commit: None,
+                tick: Some(hook_tick),
+                set_reduced_motion: None,
+                has_publish_overrides: Some(hook_has_ov),
+                take_publish_dirty: None,
+                collect_publish_overrides: Some(hook_collect),
+                on_scene_reset: None,
+                destroy: Some(hook_destroy),
+                on_layout: std::ptr::null(),
+                on_scroll: std::ptr::null(),
+                bind_waker: Some(hook_bind_waker),
+                set_compositor_anim_caps: std::ptr::null(),
+                collect_compositor_animations: std::ptr::null(),
+                on_clock: std::ptr::null(),
+            }};
+            let ctx = Box::into_raw(Box::new(HookCtx {{ tx: -56.0 }})).cast();
+            let r = unsafe {{ &*reg }};
+            assert_eq!(unsafe {{ (r.add)(r.ctx, &raw const vt, ctx) }}, 0);
+        }}
+        unsafe extern "C" fn create(_: u32) -> *mut c_void {{ Box::into_raw(Box::new(1u8)).cast() }}
+        unsafe extern "C" fn destroy(h: *mut c_void) {{
+            log("surface_destroy");
+            drop(unsafe {{ Box::from_raw(h.cast::<u8>()) }});
+        }}
+        unsafe extern "C" fn render(_: *mut c_void, _: u64) -> NvBufferSlice {{ NvBufferSlice {{ ptr: std::ptr::null(), len: 0 }} }}
+        unsafe extern "C" fn dispatch(_: *mut c_void, _: NvEventBatch) -> u32 {{ 0 }}
+
+        static SURFACE: NvSurfaceApi = NvSurfaceApi {{ create, destroy, render, dispatch_events: dispatch, poll_work: None, set_wake_callback: None }};
+        static TICK_HOOKS: NvTickHooksApi = NvTickHooksApi {{ install }};
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {{
+            match id {{
+                8 => (&raw const SURFACE).cast(),
+                10 => (&raw const TICK_HOOKS).cast(),
+                _ => std::ptr::null(),
+            }}
+        }}
+        "#,
+        log = log_file.display(),
+        node_raw = NodeId::new(1, 1).raw()
+    );
+    let dylib = compile_test_cdylib(dir.path(), "hot_tick_hooks_probe", &src);
+
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wakes_cb = Arc::clone(&wakes);
+    let shared = SharedTickHooks::with_on_wake(Arc::new(move || {
+        wakes_cb.fetch_add(1, Ordering::Relaxed);
+    }));
+
+    let mut inst = HotAppInstance::load(&dylib, SurfaceId::ROOT, 1, None).expect("load gen 1");
+    assert!(inst.has_tick_hooks_interface());
+    assert!(inst.bind_tick_hooks(Some(shared.clone())));
+    assert!(shared.has_hooks());
+    assert_eq!(wakes.load(Ordering::Relaxed), 1, "bind_waker wake must fire host on_wake");
+
+    let store = NodeStore::new();
+    let changes = ChangeSet::default();
+    let mut ov = ScenePublishOverrides::default();
+    shared.with_registry(|reg| {
+        reg.refresh_active_with_store(&store, &changes, 0);
+        reg.collect_publish_overrides(&mut ov);
+    });
+    assert_eq!(ov.entries.len(), 1);
+    assert_eq!(ov.entries[0].node, NodeId::new(1, 1));
+    assert_eq!(ov.entries[0].mask, OVERRIDE_TRANSLATE_X);
+    assert!((ov.entries[0].transform.translate_x - (-56.0)).abs() < 1e-4);
+
+    // Reload: Gen 1 hook must be destroyed BEFORE Gen 1 surface_destroy, and Gen 2 hook installed.
+    let outcome = inst.reload(&dylib).expect("reload gen 2");
+    assert_eq!(outcome.generation, 2);
+    assert!(shared.has_hooks());
+    assert_eq!(wakes.load(Ordering::Relaxed), 2);
+
+    // Drop HotAppInstance while `shared` is STILL alive: Gen 2 hook must destroy BEFORE surface_destroy.
+    drop(inst);
+    assert!(!shared.has_hooks(), "dropping HotAppInstance must clear its hooks from SharedTickHooks");
+
+    let lines: Vec<String> = std::fs::read_to_string(&log_file)
+        .expect("read lifecycle log")
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        lines,
+        vec!["hook_destroy", "surface_destroy", "hook_destroy", "surface_destroy"],
+        "tick hooks must ALWAYS be destroyed strictly before surface.destroy on reload and drop"
+    );
+}

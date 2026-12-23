@@ -112,7 +112,8 @@ pub(crate) use nativeview_compositor::next_plugin_epoch;
 
 pub use font::{bitmap_font_metrics, BitmapFontMetrics, BitmapFontTextMeasurer};
 pub use nativeview_compositor::{
-    CompositorFrameHook, CompositorFrameHookList, NodeTargets, TargetsOf,
+    AppTickHooksCompositorHook, CompositorFrameHook, CompositorFrameHookList, NodeTargets,
+    TargetsOf,
 };
 pub use gpu::d3d12::D3D12SwapchainConfig;
 #[cfg(all(feature = "skia-d3d", target_os = "windows"))]

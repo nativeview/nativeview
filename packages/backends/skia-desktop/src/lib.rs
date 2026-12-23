@@ -448,6 +448,9 @@ pub trait DesktopApp {
     fn tick(&mut self, _now_ms: u64) -> bool { false }
     /// The frame the app needs next at `now_ms` ([`nativeview_engine::TickDemand::Idle`]: none).
     fn tick_demand(&self, _now_ms: u64) -> nativeview_engine::TickDemand { nativeview_engine::TickDemand::Idle }
+    /// Binds (or unbinds when `None`) the session's [`nativeview_engine::SharedTickHooks`] so
+    /// `NV_IFACE_TICK_HOOKS` cdylib hooks are driven by the compositor frame loop.
+    fn bind_tick_hooks(&mut self, _hooks: Option<nativeview_engine::SharedTickHooks>) -> bool { false }
     /// Updates the host's ambient OS [`ColorScheme`] (`Light` / `Dark`) on this app.
     /// Returns `true` when the active scheme changed and the session should re-render.
     fn set_color_scheme(&mut self, _scheme: ColorScheme) -> bool { false }

@@ -11,7 +11,7 @@ use nativeview_abi::{
 };
 use nativeview_engine::loader::HotAppInstance;
 use nativeview_engine::tracker::PointerCaptureRequest;
-use nativeview_engine::NvAppModule;
+use nativeview_engine::{NvAppModule, SharedTickHooks};
 use nv_runtime::direct::DirectSurfaceBinding;
 use nv_runtime::{with_mount_prop_entries, HostBindingState};
 
@@ -64,6 +64,7 @@ pub struct HotAppSlot {
     generation: u64,
     last_saved_state: Vec<u8>,
     bindings: HostBindingState,
+    tick_hooks: Option<SharedTickHooks>,
 }
 
 impl HotAppSlot {
@@ -104,6 +105,7 @@ impl HotAppSlot {
             generation,
             last_saved_state: Vec::new(),
             bindings: HostBindingState::default(),
+            tick_hooks: None,
         })
     }
 
@@ -124,6 +126,7 @@ impl HotAppSlot {
             generation,
             last_saved_state: prior_state.map(|s| s.to_vec()).unwrap_or_default(),
             bindings: HostBindingState::default(),
+            tick_hooks: None,
         })
     }
     fn capture_saved_state(&mut self) {
@@ -184,6 +187,11 @@ impl DesktopApp for HotAppSlot {
 
     fn tick_demand(&self, now_ms: u64) -> nativeview_engine::TickDemand {
         self.instance.as_ref().map_or(nativeview_engine::TickDemand::Idle, |inst| inst.tick_demand(now_ms))
+    }
+
+    fn bind_tick_hooks(&mut self, hooks: Option<SharedTickHooks>) -> bool {
+        self.tick_hooks = hooks.clone();
+        self.instance.as_mut().is_some_and(|inst| inst.bind_tick_hooks(hooks))
     }
 
     fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
@@ -251,6 +259,7 @@ impl DesktopApp for HotAppSlot {
             let (next_binding, next_direct) = self.bindings.next_bindings(surface_id);
             if let Some(nb) = next_binding.as_ref() { let _ = loaded.bind_host(Some(nb.callbacks())); }
             if let Some(nd) = next_direct.as_ref() { let _ = loaded.bind_direct_host(Some(nd.env())); }
+            if let Some(th) = self.tick_hooks.as_ref() { let _ = loaded.bind_tick_hooks(Some(th.clone())); }
             self.bindings.replace_active(next_binding, next_direct);
             self.surface_id = surface_id;
             self.generation = loaded.generation();
@@ -279,6 +288,9 @@ impl DesktopApp for HotAppSlot {
             let _ = old_inst.bind_direct_host(None);
             let _ = old_inst.bind_host(None);
             drop(old_inst);
+        }
+        if let (Some(inst), Some(th)) = (self.instance.as_mut(), self.tick_hooks.as_ref()) {
+            let _ = inst.bind_tick_hooks(Some(th.clone()));
         }
         self.bindings.replace_active(next_binding, next_direct);
         self.generation = new_module.generation();

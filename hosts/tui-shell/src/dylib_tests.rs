@@ -261,6 +261,50 @@ unsafe extern "C" fn restore_state(_h: *mut c_void, b: NvBufferSlice) {{
     append_log(&format!("restore:{{}}", b.len));
 }}
 
+#[repr(C)]
+struct NvTickHookVtable {{
+    struct_size: u32, priority: i32,
+    demand: *const c_void, on_commit: *const c_void,
+    tick: Option<unsafe extern "C" fn(*mut c_void, f32, u64, *mut u32) -> u32>,
+    set_reduced_motion: *const c_void, has_publish_overrides: *const c_void,
+    take_publish_dirty: *const c_void, collect_publish_overrides: *const c_void,
+    on_scene_reset: *const c_void, destroy: Option<unsafe extern "C" fn(*mut c_void)>,
+    on_layout: *const c_void, on_scroll: *const c_void, bind_waker: *const c_void,
+    set_compositor_anim_caps: *const c_void, collect_compositor_animations: *const c_void,
+    on_clock: *const c_void,
+}}
+#[repr(C)]
+struct NvTickHookRegistrar {{
+    ctx: *mut c_void,
+    add: unsafe extern "C" fn(*mut c_void, *const NvTickHookVtable, *mut c_void) -> i32,
+}}
+#[repr(C)]
+struct NvTickHooksApi {{
+    install: unsafe extern "C" fn(*mut c_void, *const NvTickHookRegistrar),
+}}
+unsafe impl Sync for NvTickHooksApi {{}}
+unsafe extern "C" fn th_tick(_: *mut c_void, _: f32, _: u64, _: *mut u32) -> u32 {{ 0 }}
+unsafe extern "C" fn th_destroy(ctx: *mut c_void) {{
+    append_log("tick_hook_destroy");
+    drop(unsafe {{ Box::from_raw(ctx.cast::<u8>()) }});
+}}
+unsafe extern "C" fn th_install(_: *mut c_void, reg: *const NvTickHookRegistrar) {{
+    append_log("tick_hook_install");
+    let vt = NvTickHookVtable {{
+        struct_size: std::mem::size_of::<NvTickHookVtable>() as u32, priority: -90,
+        demand: std::ptr::null(), on_commit: std::ptr::null(), tick: Some(th_tick),
+        set_reduced_motion: std::ptr::null(), has_publish_overrides: std::ptr::null(),
+        take_publish_dirty: std::ptr::null(), collect_publish_overrides: std::ptr::null(),
+        on_scene_reset: std::ptr::null(), destroy: Some(th_destroy),
+        on_layout: std::ptr::null(), on_scroll: std::ptr::null(), bind_waker: std::ptr::null(),
+        set_compositor_anim_caps: std::ptr::null(), collect_compositor_animations: std::ptr::null(),
+        on_clock: std::ptr::null(),
+    }};
+    let r = unsafe {{ &*reg }};
+    let ctx = Box::into_raw(Box::new(1u8)).cast();
+    assert_eq!(unsafe {{ (r.add)(r.ctx, &raw const vt, ctx) }}, 0);
+}}
+
 static SURFACE_API: NvSurfaceApi = NvSurfaceApi {{
     create, destroy, render, dispatch_events,
     poll_work: Some(poll_work),
@@ -272,6 +316,7 @@ static DIRECT_API: NvDirectHostApi = NvDirectHostApi {{
     bind_direct_host, dispatch_direct_completion, dispatch_direct_event,
 }};
 static FRAME_API: NvFrameApi = NvFrameApi {{ tick, demand }};
+static TICK_HOOKS_API: NvTickHooksApi = NvTickHooksApi {{ install: th_install }};
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {{
@@ -281,6 +326,7 @@ pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {{
         NV_IFACE_HOST => &HOST_API as *const NvHostApi as *const c_void,
         NV_IFACE_DIRECT_HOST => &DIRECT_API as *const NvDirectHostApi as *const c_void,
         NV_IFACE_FRAME => &FRAME_API as *const NvFrameApi as *const c_void,
+        10 => &TICK_HOOKS_API as *const NvTickHooksApi as *const c_void,
         _ => std::ptr::null(),
     }}
 }}
@@ -563,13 +609,20 @@ fn hot_dylib_clean_frames_direct_ffi_wake_tick_and_reload_lifecycle() {
             .iter()
             .position(|&l| l == format!("{tag}:host_unbind"))
             .unwrap_or_else(|| panic!("missing {tag}:host_unbind in:\n{log}"));
+        let tick_hook_destroy = lines
+            .iter()
+            .position(|&l| l == format!("{tag}:tick_hook_destroy"))
+            .unwrap_or_else(|| panic!("missing {tag}:tick_hook_destroy in:\n{log}"));
         let destroy = lines
             .iter()
             .position(|&l| l == format!("{tag}:destroy"))
             .unwrap_or_else(|| panic!("missing {tag}:destroy in:\n{log}"));
         assert!(
-            wake_clear < destroy && direct_unbind < destroy && host_unbind < destroy,
-            "{tag} must clear wake, direct host, and host callbacks before destroy:\n{log}"
+            tick_hook_destroy < destroy
+                && wake_clear < destroy
+                && direct_unbind < destroy
+                && host_unbind < destroy,
+            "{tag} must destroy tick hooks and clear wake, direct host, and host callbacks before destroy:\n{log}"
         );
     }
 }
