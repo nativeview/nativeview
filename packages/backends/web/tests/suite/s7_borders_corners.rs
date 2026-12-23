@@ -223,3 +223,44 @@ fn s7_web_ssr_emits_uniform_border_color_for_side_only_widths_default_ring_color
         "static Display::None must emit HTML `hidden` attribute:\n{doc}"
     );
 }
+
+#[test]
+fn s7_squircle_with_per_side_box_borders_preserves_side_colors() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        let id = tx.create();
+        tx.set_children(NodeId::ROOT, &[id]);
+        let sq = CornerSpec::new(18.0, CornerKind::Squircle);
+        let flat = CornerSpec::new(0.0, CornerKind::Round);
+        let shape = BoxShapeRes(BoxShape::corners(sq, sq, flat, flat));
+        let mut bb = BoxBorders::EMPTY;
+        bb.set_side_width(0, 1.0);
+        bb.set_side_color(0, Rgba::new(24, 24, 27, 18));
+        bb.set_side_width(1, 1.0);
+        bb.set_side_color(1, Rgba::new(24, 24, 27, 18));
+        bb.set_side_width(3, 1.0);
+        bb.set_side_color(3, Rgba::new(24, 24, 27, 18));
+        tx.edit::<Visual>(id)
+            .border_shape(Some(&shape))
+            .box_borders(Some(&bb));
+        tx.commit_into(&mut changes);
+    }
+
+    let css = WebBackend::new().render_ssr_document(&store, &Default::default());
+    assert!(
+        css.contains("border-top-color:rgba(24,24,27,0.071);")
+            || css.contains("border-top-color:rgba(24,24,27,0.07);"),
+        "per-side border-top-color missing:\n{css}"
+    );
+    assert!(
+        !css.contains("border-color:var(--nv-bs-bc);"),
+        "squircle @supports upgrade must not overwrite per-side border colors with transparent --nv-bs-bc:\n{css}"
+    );
+    assert!(
+        css.contains("clip-path:none;"),
+        "squircle @supports upgrade should still clear fallback clip-path:\n{css}"
+    );
+}

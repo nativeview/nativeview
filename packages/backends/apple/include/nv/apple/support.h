@@ -100,6 +100,7 @@ struct NodeSemantics {
   bool disabled{false};
   bool focusable{false};
   bool keep_focus_on_press{false};
+  bool has_children{false};
   bool hidden{false};
   bool modal{false};
   bool required{false};

@@ -1,5 +1,6 @@
 #pragma once
 
+#import <nv/apple/docked_sheet.h>
 #import <nv/apple/table_plugin.h>
 #import <nv/apple/top_layer.h>
 #import <nv/apple/zoom_transition.h>
@@ -133,6 +134,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setNativePopoverCallbacks:(nv::apple::NativePopoverCallbacks)callbacks;
 /// Installs host callbacks for iOS 18+ UIKit native zoom transitions.
 - (void)setZoomTransitionCallbacks:(nv::apple::ZoomTransitionCallbacks)callbacks;
+/// Installs host callbacks for iOS UIKit native docked-sheet transitions.
+- (void)setDockedSheetCallbacks:(nv::apple::DockedSheetCallbacks)callbacks;
 #if TARGET_OS_OSX
 - (std::optional<nv::apple::NativePopoverHit>)findNativePopoverForWindow:(nullable NSWindow *)window;
 - (BOOL)isNativePopoverWindow:(nullable NSWindow *)window;

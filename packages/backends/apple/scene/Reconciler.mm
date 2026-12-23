@@ -20,6 +20,7 @@ using host::SceneTables;
   NvAppleAdapter _adapter;
   nv::host::RetainedTree<NvAppleAdapter> _tree;
   nv::apple::ZoomTransitionHost _zoom;
+  nv::apple::DockedSheetHost _dockedSheet;
   SceneTables _tables;
 }
 
@@ -36,6 +37,7 @@ using host::SceneTables;
     _adapter.tree = &_tree;
     _adapter.tables = &_tables;
     _adapter.zoom = &_zoom;
+    _adapter.docked_sheet = &_dockedSheet;
   }
   return self;
 }
@@ -64,6 +66,10 @@ using host::SceneTables;
 
 - (void)setZoomTransitionCallbacks:(nv::apple::ZoomTransitionCallbacks)callbacks {
   _zoom.set_callbacks(std::move(callbacks));
+}
+
+- (void)setDockedSheetCallbacks:(nv::apple::DockedSheetCallbacks)callbacks {
+  _dockedSheet.set_callbacks(std::move(callbacks));
 }
 
 #if TARGET_OS_OSX
@@ -136,6 +142,7 @@ using host::SceneTables;
   _adapter.plugins.clear_all_plugins();
   _adapter.has_paint_epoch = false;
   _zoom.clear();
+  _dockedSheet.clear();
   _adapter.top_layer.clear();
 }
 
@@ -172,9 +179,13 @@ using host::SceneTables;
       apple::can_skip_cull_sync(_adapter.cull, scene, &_tables, &_tree, true, false);
   std::optional<ScopedDisableActions> disableActions;
   if (!scrollOnlyNoop) disableActions.emplace();
+  _dockedSheet.prepare_unmount(scene);
   size_t updated = _tree.sync(scene, _tables, _adapter);
   if (_adapter.resync_subtag_needed) { _tree.force_resync(); updated += _tree.sync(scene, _tables, _adapter); }
   _zoom.sync(scene, [_adapter.views nvHostRootView]);
+  if (!scrollOnlyNoop || _dockedSheet.has_pending()) {
+    _dockedSheet.sync(scene, [_adapter.views nvHostRootView]);
+  }
   _lastReconciledDirtyCount = static_cast<uint32_t>(updated + _adapter.batch_extra_dirty.size());
   _lastReconciledMovedCount = static_cast<uint32_t>(_tree.moved());
   _lastReconciledRemovedCount = static_cast<uint32_t>(scene.removed_ids().size());

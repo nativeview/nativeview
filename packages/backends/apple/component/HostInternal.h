@@ -183,6 +183,8 @@ NS_ASSUME_NONNULL_BEGIN
 @interface NvAppleComponentHost (TopLayerInternal)
 /// YES when any top-layer overlay (modal or non-modal light-dismiss) is open.
 - (BOOL)hasOpenTopLayerOverlay;
+/// Installs zoom-transition and docked-sheet portal callbacks on `_reconciler`.
+- (void)_installTransitionCallbacks;
 /// Installs / removes the top-layer press and Tab-trap input hooks.
 - (void)_installTopLayerInput;
 - (void)_removeTopLayerInput;
@@ -194,6 +196,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)_handleNativePopoverOsLightDismissForNodeId:(uint32_t)nodeId;
 /// Forwards the generated close-back key when an iOS 18+ zoom transition is interactively dismissed.
 - (void)_handleZoomTransitionOsDismissForNodeId:(uint32_t)nodeId;
+/// Emits a non-bubbling `"dock"` or `"close"` custom event when a native iOS docked sheet dismisses.
+- (void)_handleDockedSheetOsDismissForNodeId:(uint32_t)nodeId docked:(BOOL)docked;
 @end
 
 /// Raw pointer hooks, implemented by `NvAppleComponentHost (Pointer)`.

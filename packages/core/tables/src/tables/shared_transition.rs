@@ -29,6 +29,11 @@ pub enum SharedTransitionRole {
     /// element on native hosts (iOS 18+ `UIViewController.preferredTransition = .zoom` / SwiftUI
     /// `.navigationTransition(.zoom)` and Android Views/Compose shared-element + predictive back).
     ZoomDestination = 1,
+    /// Presented modal sheet container whose entry/dismiss morphs from/to the matching `tag`
+    /// docked source element on native hosts advertising `NV_HOST_CAP_NATIVE_DOCKED_SHEET`
+    /// (iOS UIKit/SwiftUI `UISheetPresentationController` + runtime-probed
+    /// `_UISheetAnimationController`).
+    SheetDestination = 2,
 }
 
 /// Cross-platform shared-element transition descriptor (`nv.shared_transition`).

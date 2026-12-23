@@ -23,7 +23,7 @@ pub type LocCeiling = (&'static str, usize);
 
 pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
     ("packages/backends/android", 9_218),
-    ("packages/backends/apple", 16_300),
+    ("packages/backends/apple", 17_154),
     ("packages/backends/compose", 4_753),
     ("packages/backends/flutter", 6_247),
     ("packages/backends/gtk", 5_737),
@@ -52,7 +52,7 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("hosts/web-kit", 150),
     ("hosts/web-shell", 1_718),
     ("hosts/windows-shell", 804),
-    ("packages/core/host-cxx", 18_199),
+    ("packages/core/host-cxx", 18_200),
     ("packages/core/host-dart", 9_811),
     ("packages/core/host-java", 15_331),
     ("packages/core/host-services", 4_415),

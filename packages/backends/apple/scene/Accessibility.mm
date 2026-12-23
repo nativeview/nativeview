@@ -141,7 +141,7 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
   }
 #if !TARGET_OS_OSX
   const bool needsSubviewCheck = (sem.role == A11yRole::Group || sem.role == A11yRole::ListItem);
-  const bool hasSubviews = needsSubviewCheck ? (view.subviews.count > 0u) : false;
+  const bool hasSubviews = needsSubviewCheck ? (sem.has_children || view.subviews.count > 0u) : false;
   const bool needsInteractiveCheck = (sem.role == A11yRole::ListItem && sem.focusable && hasSubviews);
   const bool hasInteractiveDescendant = needsInteractiveCheck ? uikit_has_interactive_descendant(view) : false;
 #endif

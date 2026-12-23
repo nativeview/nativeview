@@ -215,3 +215,44 @@ impl SheetDetent {
         matches!(self, Self::FitContent)
     }
 }
+
+/// Sorts and deduplicates up to `N` detents ascending by resolved logical pixel extent in place.
+pub(super) fn sort_dedup_detents<const N: usize>(
+    detents: &[SheetDetent],
+    viewport_extent: f32,
+    content_extent: Option<f32>,
+) -> ([SheetDetent; N], usize) {
+    let mut buf = [SheetDetent::Half; N];
+    let mut len = 0usize;
+    if detents.is_empty() {
+        buf[0] = SheetDetent::Half;
+        len = 1;
+    } else {
+        for &d in detents.iter().take(N) {
+            buf[len] = d;
+            len += 1;
+        }
+    }
+    for i in 1..len {
+        let key = buf[i];
+        let key_px = key.resolve_px(viewport_extent, content_extent);
+        let mut j = i;
+        while j > 0 && buf[j - 1].resolve_px(viewport_extent, content_extent) > key_px {
+            buf[j] = buf[j - 1];
+            j -= 1;
+        }
+        buf[j] = key;
+    }
+    let mut write = 1usize;
+    for read in 1..len {
+        let prev_px = buf[write - 1].resolve_px(viewport_extent, content_extent);
+        let cur_px = buf[read].resolve_px(viewport_extent, content_extent);
+        if (cur_px - prev_px).abs() > 0.5
+            || buf[write - 1].is_fit_content() != buf[read].is_fit_content()
+        {
+            buf[write] = buf[read];
+            write += 1;
+        }
+    }
+    (buf, write)
+}

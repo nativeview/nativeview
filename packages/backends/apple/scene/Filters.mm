@@ -59,6 +59,7 @@ struct AppliedFilters {
 
 static char kNvFiltersKey;
 
+#if !(defined(NV_APPLE_PUBLIC_API_ONLY) && NV_APPLE_PUBLIC_API_ONLY)
 /// Private `CAFilter` availability: class, factory selector and the two filter types.
 static bool ca_filters_available() {
   static const bool ok = [] {
@@ -85,9 +86,14 @@ static NSValue *ca_color_matrix(const FilterStage &s) {
   for (int i = 0; i < 20; ++i) m[i] = s.f[i];
   return [NSValue valueWithBytes:m objCType:"{CAColorMatrix=ffffffffffffffffffff}"];
 }
+#endif
 
 /// `CAFilter`s for the blur and matrix stages of `stages` (other kinds have no `CAFilter` type).
 static NSArray *ca_layer_filters(const FilterStages &stages) {
+#if defined(NV_APPLE_PUBLIC_API_ONLY) && NV_APPLE_PUBLIC_API_ONLY
+  (void)stages;
+  return @[];
+#else
   NSMutableArray *out = [NSMutableArray array];
   if (!ca_filters_available()) return out;
   for (const FilterStage &s : stages) {
@@ -102,6 +108,7 @@ static NSArray *ca_layer_filters(const FilterStages &stages) {
     }
   }
   return out;
+#endif
 }
 
 /// The platform filter objects of `stages` (drop shadows excluded).
@@ -167,6 +174,10 @@ static void apply_shadow(CALayer *layer, const FilterStages &stages) {
 }
 
 static CALayer *backdrop_layer(NvAppliedFilters *applied) {
+#if defined(NV_APPLE_PUBLIC_API_ONLY) && NV_APPLE_PUBLIC_API_ONLY
+  (void)applied;
+  return nil;
+#else
   if (applied->backdropLayer != nil) return applied->backdropLayer;
   if (!ca_filters_available()) return nil;
   Class cls = NSClassFromString(@"CABackdropLayer");
@@ -177,6 +188,7 @@ static CALayer *backdrop_layer(NvAppliedFilters *applied) {
                     @"cornerRadius": [NSNull null]};
   applied->backdropLayer = layer;
   return layer;
+#endif
 }
 
 static id _Nullable blend_compositing_filter(uint8_t mode) {
@@ -203,6 +215,9 @@ static id _Nullable blend_compositing_filter(uint8_t mode) {
     default: return nil;
   }
   return [CIFilter filterWithName:name];
+#elif defined(NV_APPLE_PUBLIC_API_ONLY) && NV_APPLE_PUBLIC_API_ONLY
+  (void)mode;
+  return nil;
 #else
   if (!ca_filters_available()) return nil;
   NSString *type = nil;

@@ -4,6 +4,24 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Interactive Docked Sheet Transition (`SheetDock`, Layer 1 Spring Morph & iOS `_UISheetAnimationController`)
+
+- **Core ABI & `SharedTransition` role (`packages/core/abi/src/host/mod.rs`, `packages/core/tables/src/tables/shared_transition.rs`)**:
+  - Added host capability `NV_HOST_CAP_NATIVE_DOCKED_SHEET` (`nv.transition.docked_sheet.native`) and `SharedTransitionRole::SheetDestination = 2` (keeping `SharedTransition` at 3 words).
+- **Layer 1 cross-platform spring morph (`packages/framework/primitives/src/widgets/sheet/`, `packages/framework/ui/src/components/overlays/sheet/`, `packages/framework/ui/src/recipes/overlays.rs`)**:
+  - Added `SheetCloseKind { Edge, Dock }`, `SheetDockRect`, `SheetMorphFrame`, `SheetSnapOutcome::Docked`, `open_from_dock`, `dock`, and `morph_frame` with edge-flush vs floating corner-radius interpolation (`dock_edge_radii`), reduced-motion cross-fade, and 0-allocation steady-state evaluation guarded by `CountingAlloc`.
+  - Added `use_sheet_dock`, `SheetDockHandle`, and `SheetDock` (with built-in `floating: true` bottom-anchored docked sheet lip covering the home-indicator safe area on mobile and centered `440px` lip on desktop) plus dockable `Sheet` props (`dock`, `dock_preview`, `on_dock`, `transition_mode`, `native_chrome` recipe variant), exact `use_node_rect` open-rect measurement, and edge-anchored morph insets (`inset_bottom_px` / `inset_right_px`).
+- **Layer 2 iOS native `_UISheetAnimationController` & `NV_APPLE_PUBLIC_API_ONLY=1` (`packages/backends/apple/`, `packages/core/host-cxx/include/nv/host/scene_nodes.hpp`)**:
+  - Added runtime-probed `_UISheetAnimationController` (`NvUiKitDockedSheetAnimationController` dynamic subclass in `NativeViewAppleCore/sheet_anim.m`) and `DockedSheetHost` (`scene/DockedSheet.mm`) wired into `NvAppleComponentHost` (serving both iOS UIKit and iOS SwiftUI via `NvAppleSurfaceRepresentable`), with deferred pending-present recovery, cached unscaled dismiss `sourceFrame`, offscreen dock snapshot cross-fade, and `[INV:close-request-single-path]` dismiss dispatch (`"dock"` custom event vs `CLOSE_KEY_GO_BACK`).
+  - Added compile-time `NV_APPLE_PUBLIC_API_ONLY=1` opt-out across CMake, SwiftPM (`packages/backends/apple/Package.swift`), `sheet_anim.m`, and `scene/Filters.mm` stripping private SPI symbols/strings cleanly and falling back automatically to Layer 1.
+  - Fixed UIKit accessibility container leaf classification by propagating `NodeSemantics.has_children` (`scene_nodes.hpp`, `Nodes.mm`, `Accessibility.mm`) so labeled `Dialog` / `Group` containers keep child interactive elements exposed to VoiceOver/XCTest.
+- **Web squircle + per-side `BoxBorders` fix (`packages/backends/web/src/css/box_shape.rs`, `tests/suite/s7_borders_corners.rs`)**:
+  - Fixed `push_border_shape_supports_rule` so squircle `@supports` upgrades never overwrite per-side `BoxBorders` colors with transparent `--nv-bs-bc`.
+- **Kitchen Sink showcase & live multi-OS verification (`examples/kitchen-sink/src/sections/overlays/docked_compose_sheet.rs`)**:
+  - Added the Mail-style **Docked Sheet Transition (Mail Compose)** stage and verified live on iOS 27 Simulator (`iPhone 18 Pro` — native `pageSheet`, interactive swipe-down dock, rapid 120ms dock-to-reopen recovery, flush safe-area lip, live VoiceOver tree), Chrome desktop (`1200×919`, `0px` morph drift, visible squircle hairline borders) and mobile (`390×844`), macOS AppKit, and Skia desktop.
+
+---
+
 ## `rustc_codegen_js` Size Refactor (Track 1: Slices 1A & 1B)
 
 - **Slice 1A (`fd5db24f25`) — Compact traps, integer enum tags, stripped panic locations, hoisted constants, generic clone helpers & ZST field erasure (`packages/tools/rustc-codegen-js/`, `packages/tools/web-pack/src/js_codegen/`)**:

@@ -1,5 +1,6 @@
 #import <nv/apple/top_layer.h>
 #import <nv/apple/component_view_base.h>
+#import <nv/apple/sheet_anim_core.h>
 #import "NativePopover.h"
 
 #include <algorithm>
@@ -196,8 +197,18 @@ void TopLayerHost::ensure(NvPlatformView *root) {
 void TopLayerHost::set(const TopLayerPolicy &policy, std::span<NvPlatformView *const> views) {
   if (overlay == nil) return;
   const auto items = policy.overlays();
-  const size_t modal = policy.topmost_modal_index();
-  const bool modal_open = modal < items.size();
+  const bool native_sheet_cap = nv_apple_docked_sheet_spi_available();
+  size_t native_sheet_idx = items.size();
+  size_t inline_modal_idx = items.size();
+  for (size_t i = 0u; i < items.size() && i < views.size(); ++i) {
+    if (views[i] == nil) continue;
+    const NvOverlayItem &ov = items[i];
+    if (ov.layer == NV_OVERLAY_LAYER_MODAL) {
+      if (native_sheet_cap && nv::host::overlay_is_native(ov)) native_sheet_idx = i;
+      else inline_modal_idx = i;
+    }
+  }
+  const bool inline_modal_open = inline_modal_idx < items.size();
   const CGRect bounds = overlay.bounds;
   stack_.clear();
   native_ids_.clear();
@@ -208,12 +219,16 @@ void TopLayerHost::set(const TopLayerPolicy &policy, std::span<NvPlatformView *c
     NvPlatformView *v = views[i];
     if (v == nil) continue;
     const NvOverlayItem &ov = items[i];
-    if (i == modal) active_start = static_cast<NSUInteger>(stack_.size());
     if (ov.layer == NV_OVERLAY_LAYER_POPOVER && nv::host::overlay_is_native(ov) && native_popovers_) {
       native_ids_.push_back(ov.node_id);
       native_popovers_->open_or_update(ov, v, root);
       continue;
     }
+    if (i == native_sheet_idx) {
+      // Presented in a native UIKit modal sheet VC (`DockedSheetHost`): skip inline overlay/scrim.
+      continue;
+    }
+    if (i == inline_modal_idx) active_start = static_cast<NSUInteger>(stack_.size());
     if (nv::host::overlay_blocks_input(ov)) {
       if (scrims == scrims_.size()) scrims_.push_back([[NvAppleOverlayScrimView alloc] initWithFrame:bounds]);
       NvAppleOverlayScrimView *scrim = scrims_[scrims++];
@@ -229,9 +244,10 @@ void TopLayerHost::set(const TopLayerPolicy &policy, std::span<NvPlatformView *c
       sync_outline_layer_host(v.layer);
     }
 #if !TARGET_OS_OSX
-    v.accessibilityViewIsModal = i == modal ? YES : NO;
-    v.accessibilityElementsHidden = policy.is_inert(i) ? YES : NO;
-    v.userInteractionEnabled = policy.is_inert(i) ? NO : YES;
+    const bool item_inert = inline_modal_open && i < inline_modal_idx;
+    v.accessibilityViewIsModal = i == inline_modal_idx ? YES : NO;
+    v.accessibilityElementsHidden = item_inert ? YES : NO;
+    v.userInteractionEnabled = item_inert ? NO : YES;
 #endif
     stack_.push_back(v);
   }
@@ -243,8 +259,8 @@ void TopLayerHost::set(const TopLayerPolicy &policy, std::span<NvPlatformView *c
     if (std::find(stack_.begin(), stack_.end(), sv) == stack_.end()) detach_view(sv);
   }
   stack_views(overlay, stack_, [](NvPlatformView *) { return true; });
-  overlay.nvActiveSubviewStart = modal_open ? active_start : 0u;
-  if (content != nil) content.nvInert = modal_open ? YES : NO;
+  overlay.nvActiveSubviewStart = inline_modal_open ? active_start : 0u;
+  if (content != nil) content.nvInert = inline_modal_open ? YES : NO;
 }
 
 void TopLayerHost::clear() {

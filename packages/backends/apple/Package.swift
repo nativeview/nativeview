@@ -1,5 +1,18 @@
 // swift-tools-version: 5.9
+import Foundation
 import PackageDescription
+
+let publicApiOnly = ProcessInfo.processInfo.environment["NV_APPLE_PUBLIC_API_ONLY"] == "1"
+let coreCSettings: [CSetting] = publicApiOnly ? [.define("NV_APPLE_PUBLIC_API_ONLY", to: "1")] : []
+let surfaceCSettings: [CSetting] =
+    [.define("NV_APPLE_RUNTIME_DLSYM", to: "1")]
+    + (publicApiOnly ? [.define("NV_APPLE_PUBLIC_API_ONLY", to: "1")] : [])
+    + [.unsafeFlags(["-fobjc-arc", "-I", "\(Context.packageDirectory)/../../core/host-cxx/include"])]
+let surfaceCxxSettings: [CXXSetting] =
+    [.define("NV_APPLE_RUNTIME_DLSYM", to: "1")]
+    + (publicApiOnly ? [.define("NV_APPLE_PUBLIC_API_ONLY", to: "1")] : [])
+    + [.unsafeFlags(["-std=c++20", "-fobjc-arc", "-I", "\(Context.packageDirectory)/../../core/host-cxx/include"])]
+let publicSwiftSettings: [SwiftSetting] = publicApiOnly ? [.define("NV_APPLE_PUBLIC_API_ONLY")] : []
 
 let package = Package(
     name: "NativeViewAppleCore",
@@ -20,6 +33,7 @@ let package = Package(
             ],
             path: "Sources/NativeViewAppleCore",
             publicHeadersPath: "include",
+            cSettings: coreCSettings,
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("CoreGraphics"),
@@ -52,21 +66,8 @@ let package = Package(
                 "uikit/SurfaceView.mm",
             ],
             publicHeadersPath: "include",
-            cSettings: [
-                .define("NV_APPLE_RUNTIME_DLSYM", to: "1"),
-                .unsafeFlags([
-                    "-fobjc-arc",
-                    "-I", "\(Context.packageDirectory)/../../core/host-cxx/include",
-                ]),
-            ],
-            cxxSettings: [
-                .define("NV_APPLE_RUNTIME_DLSYM", to: "1"),
-                .unsafeFlags([
-                    "-std=c++20",
-                    "-fobjc-arc",
-                    "-I", "\(Context.packageDirectory)/../../core/host-cxx/include",
-                ]),
-            ],
+            cSettings: surfaceCSettings,
+            cxxSettings: surfaceCxxSettings,
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("QuartzCore"),
@@ -95,7 +96,8 @@ let package = Package(
                 .product(name: "CNvAbi", package: "host-swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "Tests/NativeViewAppleCoreTests"
+            path: "Tests/NativeViewAppleCoreTests",
+            swiftSettings: publicSwiftSettings
         ),
     ],
     cxxLanguageStandard: .cxx20

@@ -3,36 +3,44 @@
 //! inner-scroll handoff, [`SheetPresenter`] scale/corner-rounding/dim/blur scrubbing,
 //! `SheetVariant::Glass` (`nv.glass`), `FocusTrap`, single close-request path, and reduced motion.
 
+mod dock;
 mod parts;
 
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use nativeview_abi::{ColorRgba, InteractionEvent};
+use nativeview_abi::InteractionEvent;
 use nativeview_interop::traits::{use_trait, HostToolkit, ReducedMotion};
 use nativeview_physics::SpringSpec;
 pub use nativeview_primitives::sheet::{
-    use_sheet_presenter, DragHandoff, PresenterEffectConfig, PresenterTransform, SheetConfig,
-    SheetDetent, SheetEdge, SheetHost, SheetLifecycleState, SheetPresenter, SheetPresenterContext,
-    SheetPresenterState, SheetSnapOutcome, SheetState, SheetToken,
+    use_sheet_presenter, DragHandoff, PresenterEffectConfig, PresenterTransform, SheetCloseKind,
+    SheetConfig, SheetDetent, SheetDockRect, SheetEdge, SheetHost, SheetLifecycleState,
+    SheetMorphFrame, SheetPresenter, SheetPresenterContext, SheetPresenterState, SheetSnapOutcome,
+    SheetState, SheetToken,
 };
 use nativeview_reactive::{
     create_effect, on_cleanup, untrack, Callback, LocalSignal, StoredValue, Task,
 };
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaRole, Display, Overlay, ScrollAxes, Transform, Visual};
+pub use nativeview_tables::tables::HeroTransitionMode;
+use nativeview_tables::tables::{AriaRole, Display, ScrollAxes};
 use nativeview_tables::LayoutDirection;
 use nativeview_view::{
-    component, table_effect, use_node_rect, use_node_ref, AnyView, AriaProps, ChildrenFn,
-    ModifierList, Node, OptProp, OptTextProp, Prop, ScrollProps, Show, TraitValueScope, View,
+    component, use_node_rect, use_node_ref, AnyView, AriaProps, ChildrenFn, ModifierList, Node,
+    OptProp, OptTextProp, Prop, ScrollProps, Show, TraitValueScope, View,
+};
+
+pub use self::dock::{host_supports_native_docked_sheet, use_sheet_dock, SheetDock, SheetDockHandle};
+use self::dock::{
+    build_dock_preview_layer, eval_sheet_morph, sheet_destination_mod, spawn_sheet_anim_loop,
+    sync_sheet_presenter, watch_dock_minimize,
 };
 
 use self::parts::{
-    apply_edge_corners, build_body_pan, build_sheet_handle, build_sheet_header,
-    live_viewport_extent, resolve_detents, resolve_layout_dir, safe_edges_for_side, scrub_scrim,
-    sync_focus_on_open, use_sheet_focus_trap,
+    build_body_pan, build_sheet_handles, build_sheet_header, build_sheet_overlay_mods,
+    live_viewport_extent, resolve_detents, resolve_layout_dir, resolve_sheet_root_style,
+    safe_edges_for_side, sync_focus_on_open, use_sheet_focus_trap,
 };
-use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::{use_instance_id, InteractionProps};
 use crate::components::layout::safe_area::{use_safe_area_insets, SafeAreaEdges, SafeAreaInsets};
 use crate::components::overlays::close::use_modal_close_latch_with;
@@ -40,7 +48,7 @@ use crate::focus::{notify_focus_scope, FocusTrapAction};
 use crate::recipes::{
     merge_slot_and_class, try_use_recipe_theme, SheetRecipe, SheetRecipeProps, SheetSlots,
 };
-use crate::theme::{use_theme, Layer};
+use crate::theme::use_theme;
 
 /// Visual surface style for [`Sheet`] and [`crate::BottomSheet`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -85,6 +93,10 @@ pub fn Sheet(
     #[prop(default)] focusable_ids: Prop<Vec<String>>,
     #[prop(default)] previous_focus: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(optional, strip_option)] dock: Option<SheetDockHandle>,
+    #[prop(optional, strip_option)] dock_preview: Option<ChildrenFn>,
+    #[prop(default)] transition_mode: Prop<HeroTransitionMode>,
+    #[prop(optional, strip_option, into)] on_dock: Option<Callback<()>>,
     #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
     #[prop(optional, strip_option, into)] on_close: Option<Callback<()>>,
     #[prop(optional, strip_option, into)] on_detent_change: Option<Callback<SheetDetent>>,
@@ -118,6 +130,7 @@ pub fn Sheet(
     let a11y_copy = accessibility_label.into_copy();
     let focusable_copy = focusable_ids.into_copy();
     let prev_focus_copy = previous_focus.into_copy();
+    let mode_copy = transition_mode.into_copy();
     let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
     let recipe_theme = try_use_recipe_theme();
@@ -153,6 +166,12 @@ pub fn Sheet(
     let closed_by_native = StoredValue::new(false);
     let panel_ref = use_node_ref();
     let panel_rect = use_node_rect(panel_ref);
+    let settled_open_rect = LocalSignal::new(Option::<SheetDockRect>::None);
+
+    let use_native_docked = move || {
+        edge_copy.get() == SheetEdge::Bottom
+            && dock.is_some_and(|d| d.uses_native_transition(mode_copy.get()))
+    };
 
     let state = LocalSignal::new(untrack(|| {
         let e = edge_copy.get();
@@ -160,6 +179,7 @@ pub fn Sheet(
         let vp = live_viewport_extent(e, vp_override_copy.get());
         let mut st = SheetState::new(e, &d, initial_detent_copy.get(), vp)
             .with_dismissible(dismissible_copy.get())
+            .with_dockable(dock.is_some_and(|dk| dk.is_mounted()))
             .with_reduced_motion(use_trait::<ReducedMotion>())
             .with_open_immediate(open_copy.get());
         if let Some(sp) = spring_copy.get() {
@@ -169,25 +189,19 @@ pub fn Sheet(
     }));
 
     let sync_presenter = move || {
-        let Some(p) = presenter else { return };
-        let (prog, mounted) = state.with_untracked(|s| (s.progress(), s.is_mounted()));
         let dir = untrack(|| resolve_layout_dir(dir_copy.get()));
         let side = untrack(|| edge_copy.get().resolve(dir));
         let eff = untrack(|| presenter_eff_copy.get());
-        if mounted {
-            if let Some(tok) = presenter_token.get() {
-                p.update(tok, side, prog, eff);
-            } else {
-                let tok = p.register(side, prog, eff);
-                presenter_token.set(Some(tok));
-            }
-        } else if let Some(tok) = presenter_token.get() {
-            presenter_token.set(None);
-            p.unregister(tok, false);
-        }
-        if let Some(cb) = on_progress {
-            let _ = cb.try_call(prog);
-        }
+        sync_sheet_presenter(
+            state,
+            dock,
+            untrack(use_native_docked),
+            presenter,
+            presenter_token,
+            side,
+            eff,
+            on_progress,
+        );
     };
 
     if untrack(|| open_copy.get()) {
@@ -198,6 +212,9 @@ pub fn Sheet(
         if let Some(t) = anim_task.try_write(Option::take).ok().flatten() {
             t.cancel();
         }
+        if let Some(dk) = dock {
+            dk.set_source_hidden(false);
+        }
         if let Some(p) = presenter
             && let Some(tok) = presenter_token.try_write(Option::take).ok().flatten()
         {
@@ -205,33 +222,7 @@ pub fn Sheet(
         }
     });
 
-    let ensure_anim_loop = move || {
-        if untrack(|| use_trait::<HostToolkit>() == HostToolkit::Headless) {
-            return;
-        }
-        if anim_task.try_with(|t| t.is_some()).unwrap_or(false) {
-            return;
-        }
-        let task = nativeview_reactive::spawn(async move {
-            let mut last_ms = nativeview_timer::now_ms();
-            loop {
-                nativeview_timer::sleep_ms(16).await;
-                let now = nativeview_timer::now_ms();
-                let dt_s = ((now - last_ms) / 1000.0).clamp(0.001, 0.1) as f32;
-                last_ms = now;
-                let mut more = false;
-                if state.try_write(|s| more = s.step(dt_s)).is_err() {
-                    break;
-                }
-                sync_presenter();
-                if !more {
-                    break;
-                }
-            }
-            let _ = anim_task.try_write(|slot| slot.take());
-        });
-        let _ = anim_task.try_write(|slot| *slot = task);
-    };
+    let ensure_anim_loop = move || spawn_sheet_anim_loop(state, anim_task, sync_presenter);
 
     create_effect(move || {
         let e = edge_copy.get();
@@ -240,15 +231,42 @@ pub fn Sheet(
         let dis = dismissible_copy.get();
         let sp = spring_copy.get();
         let reduced = use_trait::<ReducedMotion>();
+        let mode = mode_copy.get();
+        let dockable = dock.is_some_and(|dk| {
+            dk.set_transition_mode(mode);
+            dk.is_mounted()
+        });
         let measured = panel_rect.get().map(|r| if e.is_vertical() { r.height } else { r.width });
+        if let Some(pr) = panel_rect.get()
+            && pr.width > 1.0
+            && pr.height > 1.0
+            && untrack(|| {
+                open_copy.get()
+                    && !use_native_docked()
+                    && state.with(|s| !s.is_dragging() && s.progress() >= 0.999)
+            })
+        {
+            let next = SheetDockRect::new(pr.x, pr.y, pr.width, pr.height, 0.0);
+            if untrack(|| settled_open_rect.get()) != Some(next) {
+                settled_open_rect.set(Some(next));
+            }
+        }
         detents_copy.with(|d| {
             let resolved = resolve_detents(e, d, w);
             state.with_mut(|s| {
                 s.set_reduced_motion(reduced);
+                s.set_dockable(dockable);
                 s.set_content_extent(measured);
                 s.sync_config(e, &resolved, vp, dis, sp);
             });
         });
+    });
+
+    create_effect(move || {
+        let _native = use_native_docked();
+        if untrack(|| open_copy.get()) {
+            sync_presenter();
+        }
     });
 
     let (trap, cleanup) = use_sheet_focus_trap(focusable_copy);
@@ -256,32 +274,42 @@ pub fn Sheet(
     let cleanup_tr = Rc::clone(&cleanup);
     let latch = use_modal_close_latch_with(open_copy, move |is_open| {
         let is_live = untrack(|| use_trait::<HostToolkit>() != HostToolkit::Headless);
+        let native_dk = untrack(use_native_docked);
         sync_focus_on_open(is_open, trap, &cleanup_tr, prev_focus_copy, on_focus_change);
         if is_open {
             closed_by_native.set(false);
             let init_idx = untrack(|| initial_detent_copy.get());
+            let from_dock = dock.is_some_and(|dk| untrack(|| dk.is_docked()));
+            if let Some(dk) = dock {
+                dk.set_docked(false);
+            }
             if !state.with_untracked(|s| s.is_open() && s.progress() >= 0.99) {
-                state.with_mut(|s| s.open_at(init_idx, is_live));
+                let animate_open = is_live && !native_dk;
+                state.with_mut(|s| {
+                    if from_dock {
+                        s.open_from_dock(init_idx, animate_open);
+                    } else {
+                        s.open_at(init_idx, animate_open);
+                    }
+                });
                 inner_scroll.set(0.0);
                 sync_presenter();
-                if is_live {
+                if animate_open {
                     ensure_anim_loop();
                 }
             }
         } else {
             let is_web = untrack(|| use_trait::<HostToolkit>() == HostToolkit::WebDom);
             let native_closed = closed_by_native.get();
-            let animate_close = is_live && !(is_web && native_closed);
+            let animate_close = is_live && !native_dk && !(is_web && native_closed);
             if !animate_close {
                 if let Some(p) = presenter
                     && let Some(tok) = presenter_token.try_write(Option::take).ok().flatten()
                 {
-                    p.unregister(tok, is_live && native_closed);
+                    p.unregister(tok, is_live && !native_dk && native_closed);
                 }
                 state.with_mut(|s| s.close(false, 0.0));
-                if let Some(cb) = on_progress {
-                    let _ = cb.try_call(0.0);
-                }
+                sync_presenter();
             } else {
                 state.with_mut(|s| {
                     if s.is_mounted() && s.lifecycle() != SheetLifecycleState::Closing {
@@ -296,13 +324,17 @@ pub fn Sheet(
 
     let restore_if_still_open = move || {
         if untrack(|| open_copy.get()) {
+            if let Some(dk) = dock {
+                dk.set_docked(false);
+            }
             let is_live = untrack(|| use_trait::<HostToolkit>() != HostToolkit::Headless);
+            let animate = is_live && !untrack(use_native_docked);
             state.with_mut(|s| {
                 let idx = s.active_index();
-                s.open_at(idx, is_live);
+                s.open_at(idx, animate);
             });
             sync_presenter();
-            if is_live {
+            if animate {
                 ensure_anim_loop();
             }
         }
@@ -313,12 +345,40 @@ pub fn Sheet(
             restore_if_still_open();
             return;
         }
+        if let Some(dk) = dock {
+            dk.set_docked(false);
+        }
         let _ = latch.close(on_open_change);
         if let Some(handler) = on_close {
             let _ = handler.try_call(());
         }
         restore_if_still_open();
     });
+
+    let trigger_dock = Callback::new(move |()| {
+        if !latch.is_open() {
+            restore_if_still_open();
+            return;
+        }
+        if let Some(dk) = dock {
+            dk.set_docked(true);
+        }
+        let _ = latch.close(on_open_change);
+        if let Some(handler) = on_dock.or(on_close) {
+            let _ = handler.try_call(());
+        }
+        restore_if_still_open();
+    });
+
+    watch_dock_minimize(
+        dock,
+        open_copy,
+        state,
+        use_native_docked,
+        sync_presenter,
+        ensure_anim_loop,
+        trigger_dock,
+    );
 
     let apply_outcome = Callback::new(move |outcome: SheetSnapOutcome| match outcome {
         SheetSnapOutcome::Snapped { detent, .. } => {
@@ -333,6 +393,11 @@ pub fn Sheet(
             ensure_anim_loop();
             let _ = dismiss.try_call(());
         }
+        SheetSnapOutcome::Docked => {
+            sync_presenter();
+            ensure_anim_loop();
+            let _ = trigger_dock.try_call(());
+        }
     });
 
     let is_glass = move || {
@@ -346,6 +411,7 @@ pub fn Sheet(
             side,
             dragging: state.with(|s| s.is_dragging()),
             glass: is_glass(),
+            native_chrome: use_native_docked(),
         };
         match recipe_theme {
             Some(sig) => sig.with(|rt| rt.resolve_sheet(&props)),
@@ -367,119 +433,51 @@ pub fn Sheet(
         let c_tid = resolved_close_tid.clone();
         let cleanup_key = Rc::clone(&cleanup);
         let children = children.clone();
+        let dock_preview = dock_preview.clone();
 
-        let sheet_mod = crate::components::html_tables::html_dialog_mod(move || {
+        let current_morph = move || {
             let theme = use_theme();
-            let is_open = open_copy.get();
-            let dis = dismissible_copy.get();
             let dir = resolve_layout_dir(dir_copy.get());
-            let edge_val = edge_copy.get();
-            let side = edge_val.resolve(dir);
-            let frac = state.with(|s| (s.extent_fraction() * 100.0).round() / 100.0);
-            let return_focus = prev_focus_copy
-                .get()
-                .filter(|pf| !pf.is_empty())
-                .map(Cow::into_owned);
-            let eff_dim = presenter_eff_copy
-                .get()
-                .or_else(|| presenter.map(|p| p.default_effect()))
-                .map(|c| c.dim_alpha);
-            let initial_scrim = ColorRgba::from(scrub_scrim(
-                theme.scrim,
-                state.with_untracked(|s| s.progress()),
-                eff_dim,
-            ));
-            let mounted = is_open || state.with_untracked(|s| s.is_mounted());
-            let data = vec![
-                ("sheet-edge".to_owned(), edge_val.as_str().to_owned()),
-                ("sheet-side".to_owned(), side.as_str().to_owned()),
-                ("detent-fraction".to_owned(), format!("{frac:.2}")),
-            ];
-            (
-                mounted,
-                OverlaySpec::modal(
-                    mounted,
-                    dis && close_bd_copy.get(),
-                    dis && close_esc_copy.get(),
-                    initial_scrim,
-                )
-                .with_return_focus_id(return_focus),
-                data,
+            eval_sheet_morph(
+                state,
+                dock,
+                use_native_docked(),
+                edge_copy.get(),
+                dir,
+                theme.radius.lg.max(16.0),
+                settled_open_rect.get(),
             )
-        });
+        };
 
-        let transform_mod = table_effect(
-            Prop::Derived(Box::new(move || {
-                let dir = resolve_layout_dir(dir_copy.get());
-                state.with(|s| (s.translate_xy(dir), s.opacity()))
-            })),
-            |tx, node, &((tx_px, ty_px), opacity)| {
-                tx.edit::<Transform>(node).translate_x(tx_px).translate_y(ty_px);
-                tx.set(node, Visual::OPACITY, opacity);
-            },
-        );
-        let scrim_mod = table_effect(
-            Prop::Derived(Box::new(move || {
-                let theme = use_theme();
-                let p = state.with(|s| s.progress());
-                let eff_dim = presenter_eff_copy
-                    .get()
-                    .or_else(|| presenter.map(|pr| pr.default_effect()))
-                    .map(|c| c.dim_alpha);
-                scrub_scrim(theme.scrim, p, eff_dim)
-            })),
-            |tx, node, &scrim_rgba| {
-                tx.set(node, Overlay::BACKDROP_COLOR, scrim_rgba);
-            },
+        let mut root_mods = build_sheet_overlay_mods(
+            open_copy,
+            dismissible_copy,
+            close_bd_copy,
+            close_esc_copy,
+            edge_copy,
+            dir_copy,
+            prev_focus_copy,
+            presenter_eff_copy,
+            presenter,
+            state,
+            use_native_docked,
+            current_morph,
         );
 
-        let want_handle = move || {
-            show_handle_copy
-                .get()
-                .unwrap_or_else(|| edge_copy.get().is_vertical())
-        };
-        let handle_after = move || {
-            let side = edge_copy.get().resolve(resolve_layout_dir(dir_copy.get()));
-            matches!(side, nativeview_tables::tables::Side::Top | nativeview_tables::tables::Side::Left)
-        };
-        let leading_handle = Show::new(move || want_handle() && !handle_after(), {
-            let h_id = h_id.clone();
-            let sh = slot_handle.clone();
-            let shb = slot_handle_bar.clone();
-            move || {
-                build_sheet_handle(
-                    h_id.clone(),
-                    edge_copy,
-                    dir_copy,
-                    draggable_copy,
-                    state,
-                    sh.clone(),
-                    shb.clone(),
-                    resolve_sheet,
-                    sync_presenter,
-                    apply_outcome,
-                )
-            }
-        });
-        let trailing_handle = Show::new(move || want_handle() && handle_after(), {
-            let h_id = h_id.clone();
-            let sh = slot_handle.clone();
-            let shb = slot_handle_bar.clone();
-            move || {
-                build_sheet_handle(
-                    h_id.clone(),
-                    edge_copy,
-                    dir_copy,
-                    draggable_copy,
-                    state,
-                    sh.clone(),
-                    shb.clone(),
-                    resolve_sheet,
-                    sync_presenter,
-                    apply_outcome,
-                )
-            }
-        });
+        let (leading_handle, trailing_handle) = build_sheet_handles(
+            h_id,
+            edge_copy,
+            dir_copy,
+            show_handle_copy,
+            draggable_copy,
+            state,
+            use_native_docked,
+            slot_handle.clone(),
+            slot_handle_bar.clone(),
+            resolve_sheet,
+            sync_presenter,
+            apply_outcome,
+        );
 
         let header_view = build_sheet_header(
             tid_str,
@@ -496,30 +494,15 @@ pub fn Sheet(
         );
 
         let sheet_style = move || {
-            let theme = use_theme();
-            let dir = resolve_layout_dir(dir_copy.get());
-            let e = edge_copy.get();
-            let side = e.resolve(dir);
-            let active_edges = safe_edges_for_side(safe_area_copy.get(), side);
-            let safe = use_safe_area_insets().masked(active_edges);
-            let (fit_only, ext) = state.with(|s| (s.is_fit_content_only(), s.extent_px()));
-            let mut sheet_style = apply_edge_corners(
-                TypedStyle::new().z_index(Layer::Modal.z()),
-                side,
-                theme.radius.lg.max(16.0),
-            );
-            if !fit_only {
-                if e.is_vertical() {
-                    let sheet_h = ext;
-                    sheet_style = sheet_style.height_px(sheet_h);
-                } else {
-                    sheet_style = sheet_style.width_px(ext);
-                }
-            }
-            sheet_style = sheet_style
-                .merge_opt(nv_style_copy.get().as_ref())
-                .add_padding_insets(safe.to_edge_insets());
-            sheet_style
+            resolve_sheet_root_style(
+                edge_copy.get(),
+                resolve_layout_dir(dir_copy.get()),
+                safe_area_copy.get(),
+                use_native_docked(),
+                state,
+                nv_style_copy.get().as_ref(),
+                current_morph(),
+            )
         };
 
         let body_pan = build_body_pan(
@@ -527,16 +510,14 @@ pub fn Sheet(
             dir_copy,
             inner_scroll,
             state,
+            use_native_docked,
             sync_presenter,
             apply_outcome,
         );
 
         let sr = slot_root.clone();
         let scontent = slot_content.clone();
-        let mut root_mods = ModifierList::new();
-        root_mods.push(sheet_mod);
-        root_mods.push(transform_mod);
-        root_mods.push(scrim_mod);
+        root_mods.push(sheet_destination_mod(dock, edge_copy, mode_copy));
         root_mods.push(body_pan);
         #[cfg(feature = "glass")]
         root_mods.push(nativeview_glass::glass_modifier(move || {
@@ -562,11 +543,30 @@ pub fn Sheet(
             ));
 
         let body_column = Node::new()
-            .style(TypedStyle::new().flex_col().flex_grow(1.0).flex_shrink(1.0).min_width_px(0.0).min_height_px(0.0))
+            .style(move || {
+                let mut s = TypedStyle::new()
+                    .flex_col()
+                    .flex_grow(1.0)
+                    .flex_shrink(1.0)
+                    .min_width_px(0.0)
+                    .min_height_px(0.0);
+                if let Some(m) = current_morph()
+                    && m.frame.morphing
+                {
+                    s = s.opacity(m.frame.content_opacity);
+                }
+                s
+            })
             .child(header_view)
             .child(content_node);
 
-        Node::new()
+        let dock_preview_layer = build_dock_preview_layer(dock_preview, move || {
+            current_morph()
+                .filter(|m| m.frame.morphing)
+                .map_or(0.0, |m| m.frame.dock_preview_opacity)
+        });
+
+        let mut panel = Node::new()
             .node_ref(panel_ref)
             .debug_id(dlg_id)
             .test_id(b_id)
@@ -590,6 +590,10 @@ pub fn Sheet(
             })
             .style(sheet_style)
             .on_press(move |cx| cx.stop_propagation())
+            .on_custom("dock", move |_| {
+                closed_by_native.set(true);
+                let _ = trigger_dock.try_call(());
+            })
             .on_custom("close", move |_| {
                 if untrack(|| dismissible_copy.get()) {
                     closed_by_native.set(true);
@@ -616,7 +620,11 @@ pub fn Sheet(
             })
             .child(leading_handle)
             .child(body_column)
-            .child(trailing_handle)
+            .child(trailing_handle);
+        if let Some(preview) = dock_preview_layer {
+            panel = panel.child(preview);
+        }
+        panel
     });
 
     if with.is_empty() {

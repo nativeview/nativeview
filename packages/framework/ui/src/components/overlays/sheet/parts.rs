@@ -8,26 +8,34 @@ use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, InteractionEvent};
 use nativeview_interop::traits::{use_trait, ContainerSize, HostToolkit};
-use nativeview_primitives::sheet::{DragHandoff, SheetDetent, SheetEdge, SheetSnapOutcome, SheetState};
-use nativeview_reactive::{create_effect, untrack, Callback, CopyProp, LocalSignal, StoredValue};
+use nativeview_primitives::sheet::{
+    DragHandoff, PresenterEffectConfig, SheetDetent, SheetEdge, SheetPresenterContext,
+    SheetSnapOutcome, SheetState,
+};
+use nativeview_reactive::{create_effect, untrack, Callback, CopyProp, LocalSignal, Memo, StoredValue};
 use nativeview_store::Rgba;
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::shape::{CornerKind, CornerSpec};
-use nativeview_tables::tables::{AriaOrientation, AriaRole, Side};
+use nativeview_tables::tables::{
+    AriaOrientation, AriaRole, Overlay, OverlayPresentation, Side, Transform, Visual,
+};
 use nativeview_tables::LayoutDirection;
-use nativeview_view::{AriaProps, Node, OptTextProp, Prop, Show, Text, View};
+use nativeview_view::{table_effect, AriaProps, ModifierList, Node, OptTextProp, Prop, Show, Text, View};
 
 use crate::components::control_chrome::use_is_rtl;
+use crate::components::html_tables::{html_dialog_mod, OverlaySpec};
 use crate::components::interactive::{custom_event_f64, InteractionProps};
 use crate::components::layout::safe_area::SafeAreaEdges;
 use crate::components::layout::Separator;
+use crate::components::overlays::sheet::dock::{apply_morph_style, ResolvedSheetMorph};
 use crate::components::overlays::{register_trap_cleanup, TrapCleanupState};
 use crate::components::pan::{pan_modifier, PanNodeExt, PanPhase};
 use crate::focus::{
     current_focused_id, notify_focus_scope, use_focus_scope, FocusTrap, FocusableEntry,
 };
 use crate::recipes::SheetSlots;
-use nativeview_view::Modifier;
+use crate::theme::{use_theme, Layer};
+use nativeview_view::{use_safe_area_insets, use_window_safe_area_insets, Modifier};
 
 #[inline]
 pub(super) fn resolve_layout_dir(override_dir: Option<LayoutDirection>) -> LayoutDirection {
@@ -275,11 +283,12 @@ pub(super) fn build_body_pan(
     dir_copy: CopyProp<Option<LayoutDirection>>,
     inner_scroll: StoredValue<f32>,
     state: LocalSignal<SheetState>,
+    use_native_docked: impl Fn() -> bool + Copy + 'static,
     sync_presenter: impl Fn() + Copy + 'static,
     apply_outcome: Callback<SheetSnapOutcome>,
 ) -> impl Modifier {
     pan_modifier(move |pan| {
-        if !untrack(|| draggable_copy.get()) {
+        if !untrack(|| draggable_copy.get()) || untrack(use_native_docked) {
             return;
         }
         let dir = untrack(|| resolve_layout_dir(dir_copy.get()));
@@ -385,4 +394,212 @@ pub(super) fn sync_focus_on_open(
             let _ = handler.try_call(restored);
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_sheet_overlay_mods(
+    open_copy: CopyProp<bool>,
+    dismissible_copy: CopyProp<bool>,
+    close_bd_copy: CopyProp<bool>,
+    close_esc_copy: CopyProp<bool>,
+    edge_copy: CopyProp<SheetEdge>,
+    dir_copy: CopyProp<Option<LayoutDirection>>,
+    prev_focus_copy: CopyProp<Option<Cow<'static, str>>>,
+    presenter_eff_copy: CopyProp<Option<PresenterEffectConfig>>,
+    presenter: Option<SheetPresenterContext>,
+    state: LocalSignal<SheetState>,
+    use_native_docked: impl Fn() -> bool + Copy + 'static,
+    current_morph: impl Fn() -> Option<ResolvedSheetMorph> + Copy + 'static,
+) -> ModifierList {
+    let mut mods = ModifierList::new();
+    // Memoize the rounded detent percentage so 60 Hz `progress` spring ticks never reallocate
+    // `html_dialog_mod`'s data-attribute strings while `extent_fraction` stays constant.
+    let detent_pct = Memo::new(move || (state.with(|s| s.extent_fraction()) * 100.0).round() as u32);
+    mods.push(html_dialog_mod(move || {
+        let theme = use_theme();
+        let is_open = open_copy.get();
+        let dis = dismissible_copy.get();
+        let native_dk = use_native_docked();
+        let dir = resolve_layout_dir(dir_copy.get());
+        let edge_val = edge_copy.get();
+        let side = edge_val.resolve(dir);
+        let frac = detent_pct.get() as f32 / 100.0;
+        let return_focus = prev_focus_copy
+            .get()
+            .filter(|pf| !pf.is_empty())
+            .map(Cow::into_owned);
+        let eff_dim = presenter_eff_copy
+            .get()
+            .or_else(|| presenter.map(|p| p.default_effect()))
+            .map(|c| c.dim_alpha);
+        let initial_scrim = ColorRgba::from(scrub_scrim(
+            theme.scrim,
+            state.with_untracked(|s| s.progress()),
+            eff_dim,
+        ));
+        let mounted = is_open || state.with_untracked(|s| s.is_mounted());
+        let data = vec![
+            ("sheet-edge".to_owned(), edge_val.as_str().to_owned()),
+            ("sheet-side".to_owned(), side.as_str().to_owned()),
+            ("detent-fraction".to_owned(), format!("{frac:.2}")),
+        ];
+        let mut spec = OverlaySpec::modal(
+            mounted,
+            dis && close_bd_copy.get(),
+            dis && close_esc_copy.get(),
+            initial_scrim,
+        )
+        .with_return_focus_id(return_focus);
+        if native_dk {
+            spec = spec.with_presentation(OverlayPresentation::Native);
+        }
+        (mounted, spec, data)
+    }));
+    mods.push(table_effect(
+        Prop::Derived(Box::new(move || {
+            if use_native_docked() {
+                return ((0.0f32, 0.0f32), 1.0f32);
+            }
+            if let Some(m) = current_morph() {
+                if m.frame.morphing || state.with(|s| s.is_reduced_motion()) {
+                    return ((0.0, 0.0), m.frame.panel_opacity);
+                }
+                let dir = resolve_layout_dir(dir_copy.get());
+                return (state.with(|s| s.translate_xy(dir)), m.frame.panel_opacity);
+            }
+            let dir = resolve_layout_dir(dir_copy.get());
+            state.with(|s| (s.translate_xy(dir), s.opacity()))
+        })),
+        |tx, node, &((tx_px, ty_px), opacity)| {
+            tx.edit::<Transform>(node).translate_x(tx_px).translate_y(ty_px);
+            tx.set(node, Visual::OPACITY, opacity);
+        },
+    ));
+    mods.push(table_effect(
+        Prop::Derived(Box::new(move || {
+            let theme = use_theme();
+            let p = state.with(|s| s.progress());
+            let eff_dim = presenter_eff_copy
+                .get()
+                .or_else(|| presenter.map(|pr| pr.default_effect()))
+                .map(|c| c.dim_alpha);
+            scrub_scrim(theme.scrim, p, eff_dim)
+        })),
+        |tx, node, &scrim_rgba| {
+            tx.set(node, Overlay::BACKDROP_COLOR, scrim_rgba);
+        },
+    ));
+    mods
+}
+
+/// Resolves the sheet container's dynamic [`TypedStyle`]: native Layer 2 fills the OS sheet VC
+/// cleanly without duplicate corners/height; Layer 1 applies edge squircles, extent, and morph.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn resolve_sheet_root_style(
+    edge: SheetEdge,
+    dir: LayoutDirection,
+    safe_mask: SafeAreaEdges,
+    native_docked: bool,
+    state: LocalSignal<SheetState>,
+    nv_style: Option<&TypedStyle>,
+    morph: Option<ResolvedSheetMorph>,
+) -> TypedStyle {
+    let theme = use_theme();
+    let side = edge.resolve(dir);
+    let safe = use_safe_area_insets().masked(safe_edges_for_side(safe_mask, side));
+    if native_docked {
+        // Match UIKit `UIModalPresentationPageSheet` (`largeDetent`) content height so bottom
+        // actions and `sheet-content` scrolling never clip past the presented sheet's bottom edge.
+        let cs = use_trait::<ContainerSize>();
+        let win_safe = use_window_safe_area_insets();
+        let mut s = TypedStyle::new().width_pct(100.0).max_height_pct(100.0);
+        if cs.height.is_finite() && cs.height > 200.0 {
+            let sheet_h = (cs.height - win_safe.top - 12.0).max(240.0);
+            s = s.height_px(sheet_h);
+        } else {
+            s = s.height_pct(100.0);
+        }
+        return s.merge_opt(nv_style).add_padding_insets(safe.to_edge_insets());
+    }
+    let (fit_only, ext) = state.with(|s| (s.is_fit_content_only(), s.extent_px()));
+    let mut s = apply_edge_corners(
+        TypedStyle::new().z_index(Layer::Modal.z()),
+        side,
+        theme.radius.lg.max(16.0),
+    );
+    if !fit_only {
+        s = if edge.is_vertical() {
+            s.height_px(ext)
+        } else {
+            s.width_px(ext)
+        };
+    }
+    s = s
+        .merge_opt(nv_style)
+        .add_padding_insets(safe.to_edge_insets());
+    if let Some(m) = morph
+        && m.frame.morphing
+    {
+        s = apply_morph_style(s, side, m);
+    }
+    s
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_sheet_handles(
+    h_id: String,
+    edge_copy: CopyProp<SheetEdge>,
+    dir_copy: CopyProp<Option<LayoutDirection>>,
+    show_handle_copy: CopyProp<Option<bool>>,
+    draggable_copy: CopyProp<bool>,
+    state: LocalSignal<SheetState>,
+    use_native_docked: impl Fn() -> bool + Copy + 'static,
+    slot_handle: StyleSpec,
+    slot_handle_bar: StyleSpec,
+    resolve_sheet: impl Fn() -> SheetSlots + Copy + 'static,
+    sync_presenter: impl Fn() + Copy + 'static,
+    apply_outcome: Callback<SheetSnapOutcome>,
+) -> (impl View, impl View) {
+    let want_handle = move || {
+        !use_native_docked()
+            && show_handle_copy
+                .get()
+                .unwrap_or_else(|| edge_copy.get().is_vertical())
+    };
+    let handle_after = move || {
+        let side = edge_copy.get().resolve(resolve_layout_dir(dir_copy.get()));
+        matches!(side, Side::Top | Side::Left)
+    };
+    let h_id_trail = h_id.clone();
+    let sh_trail = slot_handle.clone();
+    let shb_trail = slot_handle_bar.clone();
+    let leading = Show::new(move || want_handle() && !handle_after(), move || {
+        build_sheet_handle(
+            h_id.clone(),
+            edge_copy,
+            dir_copy,
+            draggable_copy,
+            state,
+            slot_handle.clone(),
+            slot_handle_bar.clone(),
+            resolve_sheet,
+            sync_presenter,
+            apply_outcome,
+        )
+    });
+    let trailing = Show::new(move || want_handle() && handle_after(), move || {
+        build_sheet_handle(
+            h_id_trail.clone(),
+            edge_copy,
+            dir_copy,
+            draggable_copy,
+            state,
+            sh_trail.clone(),
+            shb_trail.clone(),
+            resolve_sheet,
+            sync_presenter,
+            apply_outcome,
+        )
+    });
+    (leading, trailing)
 }

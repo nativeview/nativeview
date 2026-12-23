@@ -181,11 +181,17 @@ recipe! {
                     root: "bg-transparent border-transparent",
                 },
             },
+            native_chrome: bool {
+                true => {
+                    root: "border-0 shadow-none rounded-none",
+                },
+            },
         },
         default_variants: {
             side: Bottom,
             dragging: false,
             glass: false,
+            native_chrome: false,
         },
     }
 }

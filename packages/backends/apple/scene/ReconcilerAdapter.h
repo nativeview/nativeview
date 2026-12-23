@@ -25,23 +25,12 @@ namespace nv::apple::detail {
 
 namespace apple = nv::apple;
 namespace host = nv::host;
-using apple::ComponentPlugin;
-using apple::NativeViewComponent;
-using apple::NodeKind;
-using apple::NodeView;
-using apple::PaintComponent;
-using apple::PluginKind;
-using apple::RegisteredComponent;
-using apple::TablePluginContext;
-using host::MountItem;
-using host::NodeData;
-using host::NodeGeometry;
-using host::ResourceBinder;
-using host::SceneReader;
-using host::SceneTables;
-using host::SyncItem;
-using host::TableReader;
-using host::UnmountItem;
+using apple::ComponentPlugin; using apple::NativeViewComponent; using apple::NodeKind;
+using apple::NodeView; using apple::PaintComponent; using apple::PluginKind;
+using apple::RegisteredComponent; using apple::TablePluginContext;
+using host::MountItem; using host::NodeData; using host::NodeGeometry;
+using host::ResourceBinder; using host::SceneReader; using host::SceneTables;
+using host::SyncItem; using host::TableReader; using host::UnmountItem;
 
 inline CGRect cg_rect(const NvLayoutRect &r) { return CGRectMake(r.x, r.y, r.width, r.height); }
 
@@ -115,7 +104,13 @@ struct NvAppleAdapter {
   bool skip_cull_sync = false;
   nv::apple::ScrollCullPlanner cull;
   nv::apple::ZoomTransitionHost *zoom = nullptr;
+  nv::apple::DockedSheetHost *docked_sheet = nullptr;
   uint32_t focused_node_id = 0u;
+
+  bool is_externally_hosted(uint32_t node_id) const noexcept {
+    return (zoom != nullptr && zoom->is_presenting(node_id)) ||
+           (docked_sheet != nullptr && docked_sheet->is_presenting(node_id));
+  }
 
   void ensure_containers() { top_layer.ensure([views nvHostRootView]); }
   void resolve_style_resources(NodeView &v, const NvTextParagraphView *para = nullptr) const {
@@ -554,7 +549,7 @@ struct NvAppleAdapter {
     std::vector<const AppleView *> sorted;
     sorted.reserve(kids.size());
     for (const AppleView *k : kids) {
-      if (k != nullptr && !k->culled && k->view != nil && (zoom == nullptr || !zoom->is_presenting(k->node_id))) sorted.push_back(k);
+      if (k != nullptr && !k->culled && k->view != nil && !is_externally_hosted(k->node_id)) sorted.push_back(k);
     }
     std::stable_sort(sorted.begin(), sorted.end(), [](const AppleView *a, const AppleView *b) { return a->z_index < b->z_index; });
     keep.clear();
@@ -597,7 +592,7 @@ struct NvAppleAdapter {
 
   void place(AppleView &h, const NodeGeometry &g) {
     CGRect local = cg_rect(g.local);
-    if (zoom != nullptr && zoom->is_presenting(h.node_id)) local.origin = h.view.frame.origin;
+    if (is_externally_hosted(h.node_id)) local.origin = h.view.frame.origin;
     const bool moved = nv::apple::set_view_frame(h.view, local);
     nv::apple::set_view_transform(h.view, g.transform);
     if (moved) {

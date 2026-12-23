@@ -294,3 +294,131 @@ fn drag_release_spring_velocity_moves_in_release_direction_and_settles_at_target
     assert_eq!(fast_close.progress(), 0.0);
 }
 
+#[test]
+fn dockable_sheet_drag_morph_crossfade_reopen_and_discard() {
+    let mut st = SheetState::new(SheetEdge::Bottom, &[SheetDetent::Full], 0, 800.0)
+        .with_dockable(true)
+        .with_open_immediate(true);
+
+    let open_rect = SheetDockRect::for_open_edge(Side::Bottom, 390.0, 800.0, st.extent_px(), 20.0);
+    let dock_rect = SheetDockRect::new(16.0, 728.0, 358.0, 52.0, 26.0);
+
+    // 1. Freshly opened from edge -> transition_kind is Edge (no dock morph yet).
+    assert_eq!(st.transition_kind(), SheetCloseKind::Edge);
+    assert!(st.morph_frame(LayoutDirection::Ltr, open_rect, dock_rect).is_none());
+
+    // 2. Dragging downward past min detent immediately switches to Dock morph and scrubs geometry.
+    st.begin_drag(true);
+    let _ = st.update_drag_2d(LayoutDirection::Ltr, 0.0, 368.0, 0.0); // 50% of 736px -> progress = 0.5
+    assert_eq!(st.transition_kind(), SheetCloseKind::Dock);
+    assert!((st.progress() - 0.5).abs() < 1e-2, "progress={}", st.progress());
+    let mid = st
+        .morph_frame(LayoutDirection::Ltr, open_rect, dock_rect)
+        .expect("morph frame active during dock drag");
+    assert!(mid.morphing);
+    assert!(mid.hide_dock_source);
+    assert!((mid.x - 8.0).abs() < 1.0, "mid.x={}", mid.x);
+    assert!((mid.width - 374.0).abs() < 1.0, "mid.width={}", mid.width);
+    // Top corners interpolate 26 -> 20 (= 23), bottom corners interpolate 26 -> 0 (= 13).
+    assert!((mid.corner_radii[0] - 23.0).abs() < 0.5);
+    assert!((mid.corner_radii[2] - 13.0).abs() < 0.5);
+    assert!(mid.content_opacity > 0.1 && mid.content_opacity < 0.9);
+    assert!(mid.dock_preview_opacity > 0.0 && mid.dock_preview_opacity < 0.9);
+
+    // 3. Flicking down docks (instead of Dismissed) and settles cleanly at dock_rect.
+    let out = st.end_drag_2d(LayoutDirection::Ltr, 0.0, 800.0, true);
+    assert_eq!(out, SheetSnapOutcome::Docked);
+    assert_eq!(st.lifecycle(), SheetLifecycleState::Closing);
+    for _ in 0..180 {
+        if !st.step(1.0 / 60.0) {
+            break;
+        }
+    }
+    assert!(st.is_docked());
+    assert!(!st.is_mounted());
+    let settled_dock = st
+        .morph_frame(LayoutDirection::Ltr, open_rect, dock_rect)
+        .expect("settled dock morph frame");
+    assert!(!settled_dock.hide_dock_source);
+    assert!((settled_dock.x - dock_rect.x).abs() < 1e-2);
+    assert!((settled_dock.y - dock_rect.y).abs() < 1e-2);
+    assert!((settled_dock.width - dock_rect.width).abs() < 1e-2);
+    assert!((settled_dock.height - dock_rect.height).abs() < 1e-2);
+    assert_eq!(settled_dock.content_opacity, 0.0);
+    assert_eq!(settled_dock.dock_preview_opacity, 1.0);
+
+    // 4. Reopening from docked state automatically uses SheetCloseKind::Dock and springs to open_rect.
+    st.open_at(0, true);
+    assert_eq!(st.transition_kind(), SheetCloseKind::Dock);
+    assert!(!st.is_docked());
+    assert_eq!(st.lifecycle(), SheetLifecycleState::Opening);
+    for _ in 0..180 {
+        if !st.step(1.0 / 60.0) {
+            break;
+        }
+    }
+    assert_eq!(st.lifecycle(), SheetLifecycleState::Open);
+    let settled_open = st
+        .morph_frame(LayoutDirection::Ltr, open_rect, dock_rect)
+        .expect("settled open morph frame");
+    assert!(!settled_open.morphing);
+    assert!(settled_open.hide_dock_source);
+    assert_eq!(settled_open.content_opacity, 1.0);
+    assert_eq!(settled_open.dock_preview_opacity, 0.0);
+    assert!((settled_open.corner_radii[0] - 20.0).abs() < 1e-2);
+    assert!(settled_open.corner_radii[2].abs() < 1e-2);
+
+    // 5. Explicit discard (`close`) switches back to Edge transition and clears docked flag.
+    st.close(false, 0.0);
+    assert_eq!(st.transition_kind(), SheetCloseKind::Edge);
+    assert!(!st.is_docked());
+    assert!(st.morph_frame(LayoutDirection::Ltr, open_rect, dock_rect).is_none());
+}
+
+#[test]
+fn dock_morph_respects_reduced_motion_and_all_edges_and_invalid_rect() {
+    // Reduced motion keeps geometry fixed at open_rect and fades opacity cleanly.
+    let mut rm = SheetState::new(SheetEdge::Bottom, &[SheetDetent::Half], 0, 800.0)
+        .with_dockable(true)
+        .with_reduced_motion(true);
+    rm.open_from_dock(0, true);
+    let _ = rm.step(0.06);
+    let open = SheetDockRect::for_open_edge(Side::Bottom, 400.0, 800.0, 400.0, 16.0);
+    let dock = SheetDockRect::new(20.0, 730.0, 360.0, 48.0, 24.0);
+    let f = rm.morph_frame(LayoutDirection::Ltr, open, dock).unwrap();
+    assert!(!f.morphing);
+    assert_eq!(f.x, open.x);
+    assert_eq!(f.y, open.y);
+    assert_eq!(f.width, open.width);
+    assert_eq!(f.height, open.height);
+    assert!(f.panel_opacity > 0.2 && f.panel_opacity < 0.8);
+    assert_eq!(f.dock_preview_opacity, 0.0);
+
+    // Invalid (zero-sized) dock rect safely returns None (falls back to standard edge slide).
+    assert!(rm
+        .morph_frame(LayoutDirection::Ltr, open, SheetDockRect::new(0.0, 0.0, 0.0, 0.0, 0.0))
+        .is_none());
+
+    // Side edges (Leading in RTL = Right) round only left inner corners when open.
+    let mut side_st = SheetState::new(SheetEdge::Leading, &[SheetDetent::Px(320.0)], 0, 1200.0)
+        .with_dockable(true);
+    side_st.open_from_dock(0, false);
+    let open_r = SheetDockRect::for_open_edge(Side::Right, 1200.0, 800.0, 320.0, 16.0);
+    let dock_r = SheetDockRect::new(1120.0, 360.0, 64.0, 80.0, 20.0);
+    let fr = side_st.morph_frame(LayoutDirection::Rtl, open_r, dock_r).unwrap();
+    assert_eq!(fr.corner_radii, [16.0, 0.0, 0.0, 16.0]);
+
+    // Bottom-flush docked sheet lip keeps bottom corners 0.0 throughout the entire morph.
+    let mut lip_st = SheetState::new(SheetEdge::Bottom, &[SheetDetent::Full], 0, 800.0)
+        .with_dockable(true);
+    lip_st.open_from_dock(0, true);
+    let _ = lip_st.step(0.08);
+    let open_b = SheetDockRect::for_open_edge(Side::Bottom, 400.0, 800.0, 800.0, 20.0);
+    let flush_dock = SheetDockRect::new(0.0, 720.0, 400.0, 80.0, 24.0);
+    let mid_lip = lip_st.morph_frame(LayoutDirection::Ltr, open_b, flush_dock).unwrap();
+    assert!(mid_lip.morphing);
+    assert!(mid_lip.corner_radii[0] >= 20.0 && mid_lip.corner_radii[0] <= 24.0);
+    assert_eq!(mid_lip.corner_radii[2], 0.0);
+    assert_eq!(mid_lip.corner_radii[3], 0.0);
+}
+

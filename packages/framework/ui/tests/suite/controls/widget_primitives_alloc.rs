@@ -140,3 +140,50 @@ fn modifier_list_allocates_zero_when_empty_and_stays_inline_up_to_two() {
     );
     drop(two);
 }
+
+#[test]
+fn docked_sheet_morph_and_spring_step_allocate_zero() {
+    use nativeview_tables::tables::Side;
+    use nativeview_tables::LayoutDirection;
+    use nativeview_ui::{SheetDetent, SheetDockRect, SheetEdge, SheetSnapOutcome, SheetState};
+
+    let open_rect = SheetDockRect::for_open_edge(Side::Bottom, 390.0, 844.0, 776.0, 20.0);
+    let dock_rect = SheetDockRect::new(16.0, 770.0, 358.0, 52.0, 26.0);
+
+    let (frames, allocs) = count_allocs(|| {
+        let mut st = SheetState::new(SheetEdge::Bottom, &[SheetDetent::Full], 0, 844.0)
+            .with_dockable(true)
+            .with_open_immediate(true);
+        st.begin_drag(true);
+        let _ = black_box(st.update_drag_2d(LayoutDirection::Ltr, 0.0, 280.0, 0.0));
+        let out = black_box(st.end_drag_2d(LayoutDirection::Ltr, 0.0, 850.0, true));
+        assert_eq!(out, SheetSnapOutcome::Docked);
+
+        let mut evaluated = 0usize;
+        for _ in 0..120 {
+            if let Some(f) = st.morph_frame(LayoutDirection::Ltr, open_rect, dock_rect) {
+                black_box(f);
+                evaluated += 1;
+            }
+            if !st.step(1.0 / 60.0) {
+                break;
+            }
+        }
+        st.open_from_dock(0, true);
+        for _ in 0..120 {
+            if let Some(f) = st.morph_frame(LayoutDirection::Ltr, open_rect, dock_rect) {
+                black_box(f);
+                evaluated += 1;
+            }
+            if !st.step(1.0 / 60.0) {
+                break;
+            }
+        }
+        evaluated
+    });
+    assert!(frames >= 20, "expected animated morph frames, got {frames}");
+    assert_eq!(
+        allocs, 0,
+        "SheetState drag-to-dock, spring step, and morph_frame must allocate zero heap memory"
+    );
+}

@@ -505,6 +505,7 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
   const RowRef v = t.visual.at(index, *row);
   detail::read_geometry_row(scene, t, index, *row, l, v, n);
   n.kind = NodeKind::View;
+  n.children = scene.node_children(index).value_or(std::span<const uint32_t>());
   n.layout_events = l.events(NV_TABLE_LAYOUT_EVENTS_WORD);
   n.display_none = is_display_none(scene, index);
   n.visibility_hidden = effective_visibility_hidden(scene, t.visual, index);

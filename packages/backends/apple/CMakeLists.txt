@@ -10,6 +10,7 @@ if(NOT TARGET nv_backend_apple)
 
   set(_nv_apple_sources
     "${_nv_apple_core_dir}/text.m"
+    "${_nv_apple_core_dir}/sheet_anim.m"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/ValueBridge.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/Support.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/Filters.mm"
@@ -26,6 +27,7 @@ if(NOT TARGET nv_backend_apple)
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/NativePopover.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/TopLayer.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/Transform.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/DockedSheet.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/ZoomTransition.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/component/Host.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/component/Host+Dispatch.mm"
@@ -68,6 +70,11 @@ if(NOT TARGET nv_backend_apple)
     "${_nv_apple_core_dir}/include"
   )
   target_compile_options(nv_backend_apple PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+
+  option(NV_APPLE_PUBLIC_API_ONLY "Strip runtime-probed Apple private SPIs for strict App Store builds" OFF)
+  if(NV_APPLE_PUBLIC_API_ONLY)
+    target_compile_definitions(nv_backend_apple PUBLIC NV_APPLE_PUBLIC_API_ONLY=1)
+  endif()
 
   target_link_libraries(nv_backend_apple PUBLIC
     nv::host_cxx

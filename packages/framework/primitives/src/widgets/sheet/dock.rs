@@ -1,0 +1,275 @@
+//! Zero-allocation dock target geometry ([`SheetDockRect`]) and closed-form morph frame
+//! computation ([`SheetMorphFrame`]) for dockable sheets.
+//!
+//! When a sheet is configured as dockable, dragging past the dismiss threshold or invoking
+//! [`SheetState::dock`] transitions `progress` smoothly toward `0.0` while morphing the sheet's
+//! outer box, continuous squircle corners, and header/dock-preview cross-fade opacities directly
+//! into the docked anchor rectangle instead of sliding off-screen.
+
+use nativeview_tables::tables::Side;
+use nativeview_tables::LayoutDirection;
+
+use super::state::{SheetLifecycleState, SheetState, EPS};
+
+/// How a sheet transitions when opening from `progress == 0.0` or closing to `progress == 0.0`.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum SheetCloseKind {
+    /// Slides on/off the anchored viewport edge (standard sheet dismiss/open).
+    #[default]
+    Edge = 0,
+    /// Morphs from/into the docked anchor rectangle ([`SheetDockRect`]).
+    Dock = 1,
+}
+
+/// Viewport-space rectangle and corner radius describing a sheet's open or docked resting bounds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SheetDockRect {
+    /// Left edge in logical viewport pixels.
+    pub x: f32,
+    /// Top edge in logical viewport pixels.
+    pub y: f32,
+    /// Width in logical viewport pixels.
+    pub width: f32,
+    /// Height in logical viewport pixels.
+    pub height: f32,
+    /// Continuous corner radius in logical pixels (all four corners when docked; the two inner
+    /// viewport-facing corners when open against a screen edge).
+    pub corner_radius: f32,
+}
+
+impl SheetDockRect {
+    /// Creates a new [`SheetDockRect`], sanitizing non-finite or negative dimensions.
+    #[inline]
+    pub fn new(x: f32, y: f32, width: f32, height: f32, corner_radius: f32) -> Self {
+        Self {
+            x: if x.is_finite() { x } else { 0.0 },
+            y: if y.is_finite() { y } else { 0.0 },
+            width: if width.is_finite() { width.max(0.0) } else { 0.0 },
+            height: if height.is_finite() { height.max(0.0) } else { 0.0 },
+            corner_radius: if corner_radius.is_finite() {
+                corner_radius.max(0.0)
+            } else {
+                0.0
+            },
+        }
+    }
+
+    /// Computes the canonical open edge-anchored sheet rectangle inside `(viewport_w, viewport_h)`.
+    #[inline]
+    pub fn for_open_edge(
+        side: Side,
+        viewport_w: f32,
+        viewport_h: f32,
+        extent_px: f32,
+        corner_radius: f32,
+    ) -> Self {
+        let vw = if viewport_w.is_finite() { viewport_w.max(1.0) } else { 1200.0 };
+        let vh = if viewport_h.is_finite() { viewport_h.max(1.0) } else { 800.0 };
+        let ext = if extent_px.is_finite() { extent_px.max(1.0) } else { 400.0 };
+        match side {
+            Side::Bottom => Self::new(0.0, (vh - ext).max(0.0), vw, ext.min(vh), corner_radius),
+            Side::Top => Self::new(0.0, 0.0, vw, ext.min(vh), corner_radius),
+            Side::Left => Self::new(0.0, 0.0, ext.min(vw), vh, corner_radius),
+            Side::Right => Self::new((vw - ext).max(0.0), 0.0, ext.min(vw), vh, corner_radius),
+        }
+    }
+
+    /// Returns `true` when this rectangle has strictly positive width and height.
+    #[inline]
+    pub fn is_valid(&self) -> bool {
+        self.width > 0.5 && self.height > 0.5
+    }
+}
+
+/// Interpolated geometry, per-corner squircle radii, and cross-fade opacities for one frame of a
+/// dockable sheet morph. Pure value type; zero heap allocations.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SheetMorphFrame {
+    /// `true` while geometry is actively morphing between the dock target and open sheet (`0 < p < 1`).
+    pub morphing: bool,
+    /// `true` while the real docked anchor view should stay visually hidden (sheet is open or in flight).
+    pub hide_dock_source: bool,
+    /// Left origin in viewport logical pixels.
+    pub x: f32,
+    /// Top origin in viewport logical pixels.
+    pub y: f32,
+    /// Outer panel width in viewport logical pixels.
+    pub width: f32,
+    /// Outer panel height in viewport logical pixels.
+    pub height: f32,
+    /// Continuous squircle corner radii in clockwise order: `[top_left, top_right, bottom_right, bottom_left]`.
+    pub corner_radii: [f32; 4],
+    /// Outer panel opacity (`0.0..=1.0`; fades with `progress` under reduced motion).
+    pub panel_opacity: f32,
+    /// Opacity of the full sheet chrome/content (`0.0` near dock -> `1.0` once open).
+    pub content_opacity: f32,
+    /// Opacity of the docked-bar preview overlay (`1.0` at dock -> `0.0` mid-flight).
+    pub dock_preview_opacity: f32,
+}
+
+#[inline]
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+#[inline]
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[inline]
+fn open_edge_radii(side: Side, r: f32) -> [f32; 4] {
+    match side {
+        Side::Bottom => [r, r, 0.0, 0.0],
+        Side::Top => [0.0, 0.0, r, r],
+        Side::Left => [0.0, r, r, 0.0],
+        Side::Right => [r, 0.0, 0.0, r],
+    }
+}
+
+/// Computes the dock anchor's 4 corner radii: when the dock sits flush against the sheet's
+/// anchored viewport edge (like a bottom-anchored Mail docked sheet lip), its outer edge corners
+/// stay `0.0` so morphing never pops unwanted bottom rounding; floating pills keep all 4 corners.
+#[inline]
+fn dock_edge_radii(side: Side, open: SheetDockRect, dock: SheetDockRect) -> [f32; 4] {
+    const EDGE_TOL: f32 = 2.0;
+    let r = dock.corner_radius;
+    let flush = match side {
+        Side::Bottom => dock.y + dock.height >= open.y + open.height - EDGE_TOL,
+        Side::Top => dock.y <= open.y + EDGE_TOL,
+        Side::Left => dock.x <= open.x + EDGE_TOL,
+        Side::Right => dock.x + dock.width >= open.x + open.width - EDGE_TOL,
+    };
+    if flush {
+        open_edge_radii(side, r)
+    } else {
+        [r, r, r, r]
+    }
+}
+
+impl SheetState {
+    /// Configures whether dragging/flicking past the dismiss threshold docks the sheet into a
+    /// target dock rectangle instead of dismissing off-screen.
+    #[inline]
+    pub fn with_dockable(mut self, dockable: bool) -> Self {
+        self.config.dockable = dockable;
+        self
+    }
+
+    /// Updates whether this sheet is dockable.
+    #[inline]
+    pub fn set_dockable(&mut self, dockable: bool) {
+        self.config.dockable = dockable;
+    }
+
+    /// Returns `true` when dragging past the dismiss threshold docks the sheet.
+    #[inline]
+    pub const fn is_dockable(&self) -> bool {
+        self.config.dockable
+    }
+
+    /// Returns `true` when the sheet is currently settled in its docked resting state.
+    #[inline]
+    pub const fn is_docked(&self) -> bool {
+        self.docked && !self.open && matches!(self.lifecycle, SheetLifecycleState::Closed)
+    }
+
+    /// Returns whether the current open/close transition targets the viewport edge or dock rect.
+    #[inline]
+    pub const fn transition_kind(&self) -> SheetCloseKind {
+        self.transition_kind
+    }
+
+    /// Opens the sheet directly from its docked target rectangle, morphing `progress` from
+    /// `0.0 -> 1.0` when `animate` is `true` (or settling open immediately when `false`).
+    pub fn open_from_dock(&mut self, index: usize, animate: bool) {
+        self.transition_kind = SheetCloseKind::Dock;
+        self.docked = false;
+        self.open_at_with_kind(index, animate, SheetCloseKind::Dock);
+    }
+
+    /// Minimizes the sheet into its dock target rectangle, springing `progress` from current value
+    /// to `0.0` with exact release velocity when `animate` is `true`.
+    pub fn dock(&mut self, animate: bool, release_velocity_px_s: f32) {
+        self.finish_collapse(true, SheetCloseKind::Dock, animate, release_velocity_px_s);
+    }
+
+    /// Evaluates the interpolated [`SheetMorphFrame`] between `dock_rect` (`progress == 0.0`) and
+    /// `open_rect` (`progress == 1.0`). Returns `None` when the current transition is a standard
+    /// edge slide (`SheetCloseKind::Edge`) or `dock_rect` is invalid.
+    ///
+    /// Allocation-free; safe to call every frame at 120 Hz.
+    pub fn morph_frame(
+        &self,
+        direction: LayoutDirection,
+        open_rect: SheetDockRect,
+        dock_rect: SheetDockRect,
+    ) -> Option<SheetMorphFrame> {
+        if self.transition_kind != SheetCloseKind::Dock || !dock_rect.is_valid() || !open_rect.is_valid() {
+            return None;
+        }
+        let side = self.config.edge.resolve(direction);
+        let t = self.progress.clamp(0.0, 1.0);
+        let hide_dock_source = self.is_mounted();
+
+        if self.reduced_motion {
+            return Some(SheetMorphFrame {
+                morphing: false,
+                hide_dock_source,
+                x: open_rect.x,
+                y: open_rect.y,
+                width: open_rect.width,
+                height: open_rect.height,
+                corner_radii: open_edge_radii(side, open_rect.corner_radius),
+                panel_opacity: t,
+                content_opacity: 1.0,
+                dock_preview_opacity: 0.0,
+            });
+        }
+
+        let (over_x, over_y) = self
+            .config
+            .edge
+            .dismiss_offset_to_xy(direction, self.slide_offset_px);
+        let x = lerp(dock_rect.x, open_rect.x, t) + over_x;
+        let y = lerp(dock_rect.y, open_rect.y, t) + over_y;
+        let width = lerp(dock_rect.width, open_rect.width, t).max(1.0);
+        let height = lerp(dock_rect.height, open_rect.height, t).max(1.0);
+
+        let open_r = open_edge_radii(side, open_rect.corner_radius);
+        let dock_r = dock_edge_radii(side, open_rect, dock_rect);
+        let corner_radii = [
+            lerp(dock_r[0], open_r[0], t),
+            lerp(dock_r[1], open_r[1], t),
+            lerp(dock_r[2], open_r[2], t),
+            lerp(dock_r[3], open_r[3], t),
+        ];
+
+        // Cross-fade curves matching Mail's docked sheet transition:
+        // dock preview fades out over the first ~55% of expansion; full sheet header/content
+        // fades in smoothly from 25% -> 80% so text never squashes or jumps.
+        let content_opacity = smoothstep(0.25, 0.80, t);
+        let dock_preview_opacity = 1.0 - smoothstep(0.10, 0.55, t);
+        let panel_opacity = if self.lifecycle == SheetLifecycleState::Closed {
+            0.0
+        } else {
+            1.0
+        };
+        let morphing = t < 1.0 - EPS;
+
+        Some(SheetMorphFrame {
+            morphing,
+            hide_dock_source,
+            x,
+            y,
+            width,
+            height,
+            corner_radii,
+            panel_opacity,
+            content_opacity,
+            dock_preview_opacity,
+        })
+    }
+}

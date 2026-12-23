@@ -4,6 +4,7 @@
 use nativeview_physics::SpringState;
 use nativeview_tables::LayoutDirection;
 
+use super::dock::SheetCloseKind;
 use super::edge::MIN_SHEET_EXTENT_PX;
 use super::state::{
     AxisLock, DragHandoff, SheetLifecycleState, SheetSnapOutcome, SheetState,
@@ -171,7 +172,10 @@ impl SheetState {
         } else {
             let below = min_px - raw_virtual;
             self.extent_px = min_px;
-            if self.config.dismissible {
+            if self.config.dismissible || self.config.dockable {
+                if self.config.dockable {
+                    self.transition_kind = SheetCloseKind::Dock;
+                }
                 self.progress = (1.0 - below / min_px.max(1.0)).clamp(0.0, 1.0);
                 self.slide_offset_px = 0.0;
             } else {
@@ -218,17 +222,22 @@ impl SheetState {
             self.extent_px - (1.0 - self.progress) * min_px - self.slide_offset_px;
         let projected_virtual = current_virtual - v * self.config.projection_time_s;
 
-        // 1. Fast flick toward dismissal.
+        let can_collapse = self.config.dismissible || self.config.dockable;
+        // 1. Fast flick toward dismissal / dock.
         if v >= self.config.flick_velocity_threshold {
             let lower = (0..self.detent_count())
                 .rev()
                 .find(|&i| self.detent_px(i) < self.extent_px - 2.0);
-            let fast_dismiss = self.config.dismissible
+            let fast_dismiss = can_collapse
                 && (lower.is_none()
                     || (v >= self.config.flick_velocity_threshold * 2.2
                         && self.extent_px
                             <= self.detent_px(1.min(self.detent_count() - 1)) + 2.0));
             if fast_dismiss {
+                if self.config.dockable {
+                    self.dock(animate, v);
+                    return SheetSnapOutcome::Docked;
+                }
                 self.close(animate, v);
                 return SheetSnapOutcome::Dismissed;
             }
@@ -246,13 +255,17 @@ impl SheetState {
             return self.snap_to_animated(higher, -v, animate);
         }
 
-        // 3. Position + velocity projection below dismiss threshold.
+        // 3. Position + velocity projection below dismiss/dock threshold.
         let dismiss_cutoff =
             min_px * (1.0 - self.config.dismiss_progress_threshold.clamp(0.1, 0.9));
-        if self.config.dismissible
+        if can_collapse
             && (self.progress < self.config.dismiss_progress_threshold
                 || projected_virtual < dismiss_cutoff)
         {
+            if self.config.dockable {
+                self.dock(animate, v);
+                return SheetSnapOutcome::Docked;
+            }
             self.close(animate, v);
             return SheetSnapOutcome::Dismissed;
         }
@@ -382,6 +395,9 @@ impl SheetState {
     pub fn snap_prev(&mut self, animate: bool) -> SheetSnapOutcome {
         if self.active_index > 0 {
             self.snap_to(self.active_index - 1, animate)
+        } else if self.config.dockable {
+            self.dock(animate, 0.0);
+            SheetSnapOutcome::Docked
         } else if self.config.dismissible {
             self.close(animate, 0.0);
             SheetSnapOutcome::Dismissed

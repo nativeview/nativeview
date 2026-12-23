@@ -159,6 +159,14 @@ nativeview_abi_macros::abi_consts! {
     /// the cross-platform spring `FlipFlight4D` solver elsewhere.
     #[nativeview_abi(hex)]
     pub const NV_HOST_CAP_NATIVE_ZOOM_TRANSITION: TableKey = Key64::of("nv.transition.zoom.native");
+    /// Key a host lists in `NV_EVENT_WINDOW_HOST_ENVIRONMENT` when it presents `nv.shared_transition`
+    /// docked sheet destinations (`SharedTransitionRole::SheetDestination`) in a native OS sheet
+    /// controller with source-frame morphing (iOS UIKit/SwiftUI `UISheetPresentationController` +
+    /// runtime-probed `_UISheetAnimationController`). `Sheet` uses native docked-sheet transitions
+    /// by default when this key is advertised and falls back to the cross-platform spring morph
+    /// solver everywhere else (including macOS, non-Apple platforms, and public-API-only iOS builds).
+    #[nativeview_abi(hex)]
+    pub const NV_HOST_CAP_NATIVE_DOCKED_SHEET: TableKey = Key64::of("nv.transition.docked_sheet.native");
     /// Host toolkit: NV's GPU Skia renderer.
     pub const NV_HOST_TOOLKIT_SKIA: u32 = 0;
     /// Host toolkit: macOS AppKit.

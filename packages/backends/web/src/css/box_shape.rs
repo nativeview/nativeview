@@ -15,6 +15,7 @@ use nativeview_tables::{
 
 use crate::caps::WebCap;
 
+use super::borders::load_box_borders;
 use super::resolved_style::ResolvedNodeStyle;
 use super::tokens::write_semantic_color_var;
 use super::{CssClassNaming, WriteCss, format_plugin_class};
@@ -239,13 +240,31 @@ pub(crate) fn push_border_shape_supports_rule(
     else {
         return;
     };
-    let decls = if vis.clip_path().is_none() {
-        "border-color:var(--nv-bs-bc);clip-path:none;"
-    } else {
-        "border-color:var(--nv-bs-bc);"
-    };
-    let cls = format_plugin_class(naming, "nv-bs-", &[cond.as_bytes(), b"\0", decls.as_bytes()]);
-    if allow_new || has_rule(&cls) { out.push_supports_class_rule(cls, cond, decls.to_owned()); }
+    let bb = load_box_borders(store, vis.box_borders());
+    let side_color_mask = bb.as_ref().map_or(0, |b| b.side_color_mask);
+    let mut decls = String::new();
+    if side_color_mask == 0 {
+        decls.push_str("border-color:var(--nv-bs-bc);");
+    } else if vis.border_width() > 0.0 {
+        let names = if bb.as_ref().is_some_and(|b| b.logical_inline) {
+            ["border-top", "border-inline-end", "border-bottom", "border-inline-start"]
+        } else {
+            ["border-top", "border-right", "border-bottom", "border-left"]
+        };
+        for (idx, prop) in names.iter().enumerate() {
+            if (side_color_mask & (1u8 << idx)) == 0 {
+                decls.push_str(prop);
+                decls.push_str("-color:var(--nv-bs-bc);");
+            }
+        }
+    }
+    if vis.clip_path().is_none() {
+        decls.push_str("clip-path:none;");
+    }
+    if !decls.is_empty() {
+        let cls = format_plugin_class(naming, "nv-bs-", &[cond.as_bytes(), b"\0", decls.as_bytes()]);
+        if allow_new || has_rule(&cls) { out.push_supports_class_rule(cls, cond, decls); }
+    }
     if vis.clip_path().is_none() {
         // Without native support the fallback clip is the shape: a CSS `border-radius` would round
         // the background inside corners the clip keeps (any corner squarer than `round`).

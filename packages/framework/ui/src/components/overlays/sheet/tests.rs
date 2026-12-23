@@ -290,3 +290,246 @@ fn sheet_presenter_applies_scale_corners_blur_and_flips_leading_edge_in_rtl() {
     assert!((vis.border_radius() - 16.0).abs() < 1e-2);
     assert!(!vis.filter().is_none(), "blurred presenter must attach Visual::filter");
 }
+
+#[test]
+fn docked_sheet_layer1_hides_source_and_handles_dock_custom_event() {
+    use nativeview_tables::tables::{
+        HeroTransitionMode, OverlayPresentation, SharedTransition, SharedTransitionRole, Visibility,
+    };
+
+    use super::{use_sheet_dock, SheetDock};
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+        let open = Signal::new(true);
+        let dock = use_sheet_dock("compose-draft");
+        view! {
+            ThemeProvider(theme: Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::DOCS)) {
+                SheetPresenter(test_id: "dock-l1-presenter") {
+                    Node {
+                        SheetDock(
+                            dock: dock,
+                            test_id: "compose-dock-bar",
+                            on_press: move |()| open.set(true),
+                        ) {
+                            Text("New Message")
+                        }
+                        Sheet(
+                            open: open,
+                            edge: SheetEdge::Bottom,
+                            dock: dock,
+                            title: "New Message",
+                            test_id: "compose-sheet",
+                            on_dock: move |()| open.set(false),
+                            on_close: move |()| open.set(false),
+                        ) {
+                            Text("Draft body")
+                        }
+                    }
+                }
+            }
+        }
+    });
+    let mut headless = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut headless).unwrap();
+
+    // Dock bar emits SharedTransition::Element and stays hidden (layout-intact) while Layer 1 sheet is open.
+    let dock_id = surface.store().find_by_test_id("compose-dock-bar").expect("dock bar");
+    let dock_st = surface
+        .store()
+        .try_row::<SharedTransition>(dock_id)
+        .expect("dock SharedTransition");
+    assert_eq!(dock_st.tag(), "compose-draft");
+    assert_eq!(dock_st.role(), SharedTransitionRole::Element);
+    assert_eq!(dock_st.mode(), HeroTransitionMode::Native);
+    assert_eq!(
+        surface.store().try_row::<nativeview_tables::tables::Visual>(dock_id).map(|v| v.visibility()),
+        Some(Visibility::Hidden),
+        "Layer 1 must hide dock source while sheet is open"
+    );
+
+    // Without NV_HOST_CAP_NATIVE_DOCKED_SHEET, Sheet stays Inline with no SheetDestination row.
+    let sheet_id = surface.store().find_by_test_id("compose-sheet").expect("sheet");
+    assert_eq!(
+        surface.store().try_row::<Overlay>(sheet_id).map(|o| o.presentation()),
+        Some(OverlayPresentation::Inline)
+    );
+    assert!(surface.store().try_row::<SharedTransition>(sheet_id).is_none());
+
+    // Dispatching "dock" custom event minimizes the sheet and restores dock visibility.
+    let mut batch = EventBatchBuf::new();
+    batch.push_custom(SurfaceId::ROOT, sheet_id, TimestampUs(100), "dock", &[]);
+    assert!(surface.dispatch_events(batch.as_validated()));
+    surface.commit_to(FrameId(2), &mut headless).unwrap();
+
+    assert!(surface.store().find_by_test_id("compose-sheet").is_none());
+    assert_ne!(
+        surface.store().try_row::<nativeview_tables::tables::Visual>(dock_id).map(|v| v.visibility()),
+        Some(Visibility::Hidden),
+        "dock bar must become visible again once sheet docks"
+    );
+}
+
+#[test]
+fn docked_sheet_layer2_activates_native_destination_when_host_advertises_cap() {
+    use nativeview_abi::NV_HOST_CAP_NATIVE_DOCKED_SHEET;
+    use nativeview_interop::traits::RealizedTables;
+    use nativeview_tables::tables::{
+        HeroTransitionMode, OverlayPresentation, SharedTransition, SharedTransitionRole, Transform,
+        Visibility,
+    };
+    use nativeview_view::TraitValueScope;
+
+    use super::{use_sheet_dock, SheetDock};
+
+    let run = |mode: HeroTransitionMode| {
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let open = Signal::new(true);
+            let dock = use_sheet_dock("ios-mail-draft");
+            TraitValueScope::<RealizedTables, _>::new(
+                || RealizedTables::from_keys([NV_HOST_CAP_NATIVE_DOCKED_SHEET.0]),
+                view! {
+                    ThemeProvider(theme: Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::DOCS)) {
+                        SheetPresenter(test_id: "ios-presenter") {
+                            Node {
+                                SheetDock(dock: dock, test_id: "ios-dock") {
+                                    Text("New Message")
+                                }
+                                Sheet(
+                                    open: open,
+                                    edge: SheetEdge::Bottom,
+                                    dock: dock,
+                                    transition_mode: mode,
+                                    title: "New Message",
+                                    test_id: "ios-sheet",
+                                    on_dock: move |()| open.set(false),
+                                ) {
+                                    Text("Body")
+                                }
+                            }
+                        }
+                    }
+                },
+            )
+        });
+        let mut headless = HeadlessBackend::new();
+        surface.commit_to(FrameId(1), &mut headless).unwrap();
+        surface
+    };
+
+    // Native mode on iOS-capable host: SheetDestination + OverlayPresentation::Native + no duplicate presenter scale.
+    let native_surface = run(HeroTransitionMode::Native);
+    let sheet_id = native_surface.store().find_by_test_id("ios-sheet").expect("sheet");
+    let st = native_surface
+        .store()
+        .try_row::<SharedTransition>(sheet_id)
+        .expect("native SheetDestination row");
+    assert_eq!(st.tag(), "ios-mail-draft");
+    assert_eq!(st.role(), SharedTransitionRole::SheetDestination);
+    assert_eq!(st.mode(), HeroTransitionMode::Native);
+    assert_eq!(
+        native_surface.store().try_row::<Overlay>(sheet_id).map(|o| o.presentation()),
+        Some(OverlayPresentation::Native)
+    );
+    assert!(
+        native_surface.store().find_by_test_id("ios-sheet-handle").is_none(),
+        "Layer 2 native sheet must suppress custom Layer 1 grabber handle"
+    );
+    assert_eq!(
+        native_surface
+            .store()
+            .try_row::<nativeview_tables::tables::Visual>(sheet_id)
+            .map(|v| v.border_width()),
+        Some(0.0),
+        "Layer 2 native sheet must strip duplicate Layer 1 outer border"
+    );
+    let pres_id = native_surface.store().find_by_test_id("ios-presenter").expect("presenter");
+    assert!(
+        native_surface.store().try_row::<Transform>(pres_id).is_none(),
+        "Layer 2 defers card scaling to UIKit UISheetPresentationController"
+    );
+    let dock_id = native_surface.store().find_by_test_id("ios-dock").expect("dock");
+    assert_ne!(
+        native_surface.store().try_row::<nativeview_tables::tables::Visual>(dock_id).map(|v| v.visibility()),
+        Some(Visibility::Hidden),
+        "Layer 2 lets UIKit transition coordinate source view visibility"
+    );
+
+    // Explicit CrossPlatform opt-out falls back to Layer 1 even when host advertises the SPI cap.
+    let xp_surface = run(HeroTransitionMode::CrossPlatform);
+    let xp_sheet = xp_surface.store().find_by_test_id("ios-sheet").expect("sheet");
+    assert!(xp_surface.store().try_row::<SharedTransition>(xp_sheet).is_none());
+    assert_eq!(
+        xp_surface.store().try_row::<Overlay>(xp_sheet).map(|o| o.presentation()),
+        Some(OverlayPresentation::Inline)
+    );
+    let xp_pres = xp_surface.store().find_by_test_id("ios-presenter").expect("presenter");
+    assert!(
+        xp_surface.store().try_row::<Transform>(xp_pres).is_some(),
+        "CrossPlatform opt-out restores Layer 1 SheetPresenter scaling"
+    );
+
+    // Non-Bottom dockable edges stay Layer 1 even when the host advertises native bottom sheets.
+    let mut side_surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+        let open = Signal::new(true);
+        let dock = use_sheet_dock("ios-side-dock");
+        TraitValueScope::<RealizedTables, _>::new(
+            || RealizedTables::from_keys([NV_HOST_CAP_NATIVE_DOCKED_SHEET.0]),
+            view! {
+                ThemeProvider(theme: Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::DOCS)) {
+                    SheetDock(dock: dock, test_id: "ios-side-dock-bar") { Text("Dock") }
+                    Sheet(
+                        open: open,
+                        edge: SheetEdge::Leading,
+                        dock: dock,
+                        title: "Side",
+                        test_id: "ios-side-sheet",
+                    ) {
+                        Text("Side body")
+                    }
+                }
+            },
+        )
+    });
+    let mut headless = HeadlessBackend::new();
+    side_surface.commit_to(FrameId(1), &mut headless).unwrap();
+    let side_id = side_surface.store().find_by_test_id("ios-side-sheet").expect("side sheet");
+    assert_eq!(
+        side_surface.store().try_row::<Overlay>(side_id).map(|o| o.presentation()),
+        Some(OverlayPresentation::Inline),
+        "non-Bottom edges must never be hijacked into bottom UIKit page sheets"
+    );
+    assert!(side_surface.store().try_row::<SharedTransition>(side_id).is_none());
+}
+
+#[test]
+fn floating_sheet_dock_emits_manual_popover_overlay_and_bottom_lip_geometry() {
+    use nativeview_web_html::{HtmlSemantics, PopoverMode};
+
+    use super::{use_sheet_dock, SheetDock};
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+        let dock = use_sheet_dock("floating-lip-draft");
+        view! {
+            ThemeProvider(theme: Theme::preset(Polarity::Dark, Skin::Precision).with_tenant(TenantBrand::DOCS)) {
+                SheetDock(dock: dock, floating: true, test_id: "floating-dock") {
+                    Text("New Message")
+                }
+            }
+        }
+    });
+    let mut headless = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut headless).unwrap();
+
+    let dock_id = surface.store().find_by_test_id("floating-dock").expect("floating dock");
+    let ov = surface.store().try_row::<Overlay>(dock_id).expect("overlay row");
+    assert_eq!(ov.layer(), OverlayLayer::Popover);
+    assert!(ov.options().contains(OverlayFlags::OPEN));
+    assert!(ov.options().contains(OverlayFlags::MANUAL));
+    assert_eq!(
+        surface.store().try_row::<HtmlSemantics>(dock_id).and_then(|h| h.popover()),
+        Some(PopoverMode::Manual)
+    );
+    let layout = surface.store().try_row::<Layout>(dock_id).expect("layout row");
+    assert_eq!(layout.position(), Position::Fixed);
+    assert_eq!(layout.inset_bottom(), Length::points(0.0));
+}
