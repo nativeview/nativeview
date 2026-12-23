@@ -93,7 +93,7 @@ pub use crate::components::{
     PalmRejectionConfig, PalmRejectionFilter, PdfFont, PredictedStylusSample, PressAction,
     PressActivationKeys, PrintPreview, RangeSlider, RotaryDial, RotaryDialVariant, Row, SafeArea,
     SafeAreaEdges,
-    SafeAreaInsets, ScaledRow, Separator, SinglePaneMode, Slider, SliderRange, Spacer, SpanIndicator,
+    SafeAreaInsets, ScaledRow, Separator, SinglePaneMode, Slider, SliderRange, SliderStyle, Spacer, SpanIndicator,
     SplitBound, SplitPane, SplitPaneState, Stack, StylusEventDecision, StylusPredictorConfig,
     StylusSample, StylusStrokePredictor, StylusTracker, Table, TableAlign, TableBody,
     TableCell, TableFoot, TableHead, TableHeaderCell, TableHeaderScope, TableRow, TextSpan,

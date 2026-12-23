@@ -278,6 +278,7 @@ pub use range_slider::RangeSlider;
 pub use rotary_dial::{RotaryDial, RotaryDialVariant};
 pub use segmented_control::SegmentedControl;
 pub use slider::Slider;
+pub use inputs::slider_fluid::SliderStyle;
 pub use slider_state::{parse_slider_key, pick_range_thumb, SliderKeyStep, SliderRange};
 pub use stepper::Stepper;
 pub use time_picker::TimePicker;
