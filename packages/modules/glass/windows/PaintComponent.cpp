@@ -18,6 +18,12 @@ namespace nv::glass_windows {
 #if defined(_WIN32)
 namespace {
 
+// Windows SDK `d2d1effects.h` ordinals (missing in MinGW headers).
+constexpr UINT32 kScalePropScale = 0u;              // D2D1_SCALE_PROP_SCALE
+constexpr UINT32 kScalePropInterpolationMode = 2u;  // D2D1_SCALE_PROP_INTERPOLATION_MODE
+constexpr UINT32 kScaleInterpLinear = 1u;           // D2D1_SCALE_INTERPOLATION_MODE_LINEAR
+constexpr UINT32 kSaturationPropSaturation = 0u;    // D2D1_SATURATION_PROP_SATURATION
+
 [[nodiscard]] D2D1_COLOR_F to_d2d_color(host::Rgba c) noexcept {
   return D2D1::ColorF(static_cast<float>(c.r()) / 255.0f, static_cast<float>(c.g()) / 255.0f,
                       static_cast<float>(c.b()) / 255.0f, static_cast<float>(c.a()) / 255.0f);
@@ -179,8 +185,8 @@ bool WinGlassPaintComponent::ensure_backdrop_pyramid(ID2D1DeviceContext* dc, ID2
   // Pass 1 (`mip0`, 1/2 resolution): downsample + light blur (~4px effective for Clear).
   dc->SetTarget(mip0_);
   scale_effect_->SetInput(0, full_copy_);
-  scale_effect_->SetValue(D2D1_SCALE_PROP_SCALE, D2D1::Vector2F(0.5f, 0.5f));
-  scale_effect_->SetValue(D2D1_SCALE_PROP_INTERPOLATION_MODE, D2D1_SCALE_INTERPOLATION_MODE_LINEAR);
+  scale_effect_->SetValue(kScalePropScale, D2D1::Vector2F(0.5f, 0.5f));
+  scale_effect_->SetValue(kScalePropInterpolationMode, kScaleInterpLinear);
   blur_effect_->SetInputEffect(0, scale_effect_);
   blur_effect_->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, 2.0f);
   blur_effect_->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
@@ -189,7 +195,7 @@ bool WinGlassPaintComponent::ensure_backdrop_pyramid(ID2D1DeviceContext* dc, ID2
   // Pass 2 (`mip1`, 1/4 resolution): downsample + blur (~12px effective for Regular / Tinted).
   dc->SetTarget(mip1_);
   scale_effect_->SetInput(0, mip0_);
-  scale_effect_->SetValue(D2D1_SCALE_PROP_SCALE, D2D1::Vector2F(0.5f, 0.5f));
+  scale_effect_->SetValue(kScalePropScale, D2D1::Vector2F(0.5f, 0.5f));
   blur_effect_->SetInputEffect(0, scale_effect_);
   blur_effect_->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, 3.0f);
   dc->DrawImage(blur_effect_, D2D1::Point2F(0.0f, 0.0f), D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_COPY);
@@ -239,7 +245,7 @@ bool WinGlassPaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t node_
     return false;
   }
 #if defined(_WIN32)
-  ID2D1RenderTarget* rt = ctx.render_target();
+  ID2D1RenderTarget* rt = ctx.rt;
   if (rt == nullptr) return false;
   ID2D1DeviceContext* dc = nullptr;
   (void)rt->QueryInterface(__uuidof(ID2D1DeviceContext), reinterpret_cast<void**>(&dc));
@@ -265,12 +271,12 @@ bool WinGlassPaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t node_
 
       // Upsample the shared pyramid level cleanly and apply per-node saturation + lens refraction.
       scale_effect_->SetInput(0, mip);
-      scale_effect_->SetValue(D2D1_SCALE_PROP_SCALE, D2D1::Vector2F(upsample, upsample));
-      scale_effect_->SetValue(D2D1_SCALE_PROP_INTERPOLATION_MODE, D2D1_SCALE_INTERPOLATION_MODE_LINEAR);
+      scale_effect_->SetValue(kScalePropScale, D2D1::Vector2F(upsample, upsample));
+      scale_effect_->SetValue(kScalePropInterpolationMode, kScaleInterpLinear);
       ID2D1Effect* head = scale_effect_;
       if (sat_effect_ != nullptr) {
         sat_effect_->SetInputEffect(0, head);
-        sat_effect_->SetValue(D2D1_SATURATION_PROP_SATURATION, optics.saturation);
+        sat_effect_->SetValue(kSaturationPropSaturation, optics.saturation);
         head = sat_effect_;
       }
       if (disp_effect_ != nullptr && optics.displacement_px > 0.5f) {
@@ -294,7 +300,7 @@ bool WinGlassPaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t node_
   }
   if (dc != nullptr) dc->Release();
 
-  ID2D1SolidColorBrush* shared_brush = ctx.solid_brush();
+  ID2D1SolidColorBrush* shared_brush = ctx.brush;
   const auto fill_overlay = [&](D2D1_COLOR_F color) {
     if (shared_brush != nullptr) {
       shared_brush->SetColor(color);

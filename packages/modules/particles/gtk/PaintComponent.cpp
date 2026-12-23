@@ -19,14 +19,12 @@ bool GtkParticlesPaintComponent::paint(nv::gtk::GtkPaintContext& ctx, uint32_t n
                                        const NvLayoutRect& content_rect) {
   const float w = content_rect.width;
   const float h = content_rect.height;
-  if (ctx.snapshot == nullptr || w <= 0.0f || h <= 0.0f) return false;
+  if (ctx.cr == nullptr || w <= 0.0f || h <= 0.0f) return false;
   auto* entry = state_.step_for_paint(node_id, w, h);
   if (entry == nullptr || entry->pool.active_count() == 0u) return false;
 
-  const graphene_rect_t bounds = GRAPHENE_RECT_INIT(content_rect.x, content_rect.y, w, h);
-  cairo_t* cr = gtk_snapshot_append_cairo(ctx.snapshot, &bounds);
-  if (cr == nullptr) return false;
-
+  cairo_t* cr = ctx.cr;
+  cairo_save(cr);
   cairo_translate(cr, content_rect.x, content_rect.y);
   if (entry->config.clip_to_bounds()) {
     cairo_rectangle(cr, 0.0, 0.0, w, h);
@@ -87,7 +85,7 @@ bool GtkParticlesPaintComponent::paint(nv::gtk::GtkPaintContext& ctx, uint32_t n
     cairo_restore(cr);
   }
 
-  cairo_destroy(cr);
+  cairo_restore(cr);
   return true;
 }
 

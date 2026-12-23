@@ -26,7 +26,7 @@ bool WinParticlesPaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t n
   if (entry == nullptr || entry->pool.active_count() == 0u) return false;
 
 #if defined(_WIN32)
-  ID2D1RenderTarget* rt = ctx.render_target;
+  ID2D1RenderTarget* rt = ctx.rt;
   if (rt == nullptr) return false;
   ID2D1SolidColorBrush* brush = nullptr;
   if (FAILED(rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f), &brush)) ||
@@ -51,7 +51,7 @@ bool WinParticlesPaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t n
     const float sz = p.size * p.life_scale();
     if (sz <= 0.25f) continue;
     const float deg = p.rotation * (180.0f / particles_cxx::kPi);
-    const D2D1::Matrix3x2F xform =
+    const D2D1_MATRIX_3X2_F xform =
         D2D1::Matrix3x2F::Rotation(deg) *
         D2D1::Matrix3x2F::Translation(content_rect.x + p.x, content_rect.y + p.y) *
         saved;

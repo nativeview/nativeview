@@ -15,20 +15,21 @@
 
 namespace nv::lottie_cxx {
 
-inline constexpr NvKey64 kLottieAssetKind{NV_TABLE_LOTTIE_ASSET_RESOURCE_KIND};
+inline constexpr host::Key64 kLottieAssetKind{NV_TABLE_LOTTIE_ASSET_RESOURCE_KIND};
 
 inline LottieConfig decode_config(const host::TableReader& table, uint32_t row) noexcept {
   LottieConfig cfg{};
-  cfg.playing = table.boolean(row, NV_TABLE_LOTTIE_PLAYING);
-  cfg.loop_mode = table.bits(row, NV_TABLE_LOTTIE_LOOP_MODE);
-  cfg.fit = table.bits(row, NV_TABLE_LOTTIE_FIT);
-  cfg.flags = table.bits(row, NV_TABLE_LOTTIE_LOTTIE_FLAGS);
-  cfg.speed = table.f32(row, NV_TABLE_LOTTIE_SPEED);
-  cfg.progress = table.f32(row, NV_TABLE_LOTTIE_PROGRESS);
-  cfg.start_frame = table.f32(row, NV_TABLE_LOTTIE_START_FRAME);
-  cfg.end_frame = table.f32(row, NV_TABLE_LOTTIE_END_FRAME);
-  cfg.reduced_motion_frame = table.f32(row, NV_TABLE_LOTTIE_REDUCED_MOTION_FRAME);
-  cfg.play_seq = table.bits(row, NV_TABLE_LOTTIE_PLAY_SEQ);
+  cfg.playing = table.boolean(row, NV_TABLE_LOTTIE_PLAYING).value_or(cfg.playing);
+  cfg.loop_mode = table.bits(row, NV_TABLE_LOTTIE_LOOP_MODE).value_or(cfg.loop_mode);
+  cfg.fit = table.bits(row, NV_TABLE_LOTTIE_FIT).value_or(cfg.fit);
+  cfg.flags = table.bits(row, NV_TABLE_LOTTIE_LOTTIE_FLAGS).value_or(cfg.flags);
+  cfg.speed = table.f32(row, NV_TABLE_LOTTIE_SPEED).value_or(cfg.speed);
+  cfg.progress = table.f32(row, NV_TABLE_LOTTIE_PROGRESS).value_or(cfg.progress);
+  cfg.start_frame = table.f32(row, NV_TABLE_LOTTIE_START_FRAME).value_or(cfg.start_frame);
+  cfg.end_frame = table.f32(row, NV_TABLE_LOTTIE_END_FRAME).value_or(cfg.end_frame);
+  cfg.reduced_motion_frame =
+      table.f32(row, NV_TABLE_LOTTIE_REDUCED_MOTION_FRAME).value_or(cfg.reduced_motion_frame);
+  cfg.play_seq = table.bits(row, NV_TABLE_LOTTIE_PLAY_SEQ).value_or(cfg.play_seq);
   return cfg;
 }
 
@@ -77,7 +78,7 @@ class LottiePaintState final {
         drop_owner(nid);
         return;
       }
-      const uint32_t res_id = table.bits(*row, NV_TABLE_LOTTIE_ASSET);
+      const uint32_t res_id = table.bits(*row, NV_TABLE_LOTTIE_ASSET).value_or(0u);
       binder.set_one(nid, res_id);
       auto [it, inserted] = entries_.try_emplace(nid);
       Entry& e = it->second;

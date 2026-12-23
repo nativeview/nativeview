@@ -29,7 +29,7 @@ bool WinLottiePaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t node
   if (cmds.empty()) return false;
 
 #if defined(_WIN32)
-  ID2D1RenderTarget* rt = ctx.render_target;
+  ID2D1RenderTarget* rt = ctx.rt;
   if (rt == nullptr) return false;
   ID2D1Factory* factory = nullptr;
   rt->GetFactory(&factory);
