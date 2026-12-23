@@ -168,8 +168,7 @@ using host::SceneTables;
       _adapter.has_paint_epoch && _adapter.last_paint_epoch == scene.scene_epoch() &&
       scene.dirty_indices().empty() && scene.moved_indices().empty() &&
       scene.removed_ids().empty() && scene.dirty_resources().empty() &&
-      scene.compositor_animations().empty() && _adapter.pending_scroll_seeks.empty() &&
-      _adapter.cull_relink_parents.empty() &&
+      _adapter.pending_scroll_seeks.empty() && _adapter.cull_relink_parents.empty() &&
       apple::can_skip_cull_sync(_adapter.cull, scene, &_tables, &_tree, true, false);
   std::optional<ScopedDisableActions> disableActions;
   if (!scrollOnlyNoop) disableActions.emplace();
