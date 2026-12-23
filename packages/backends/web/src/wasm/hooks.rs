@@ -229,6 +229,8 @@ pub(crate) fn ensure_theme_color(
 /// Lazy hook slot for `Scroll::maintain_visible_content_position` anchor capture & restore.
 pub(crate) trait MaintainScrollHook {
     fn clear(&mut self);
+    #[cfg(feature = "hydrate")]
+    fn track_node(&mut self, node: NodeId);
     fn sync_nodes(&mut self, store: &NodeStore, changes: &ChangeSet);
     fn capture_anchors(
         &mut self,

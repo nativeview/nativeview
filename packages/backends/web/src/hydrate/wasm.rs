@@ -460,12 +460,14 @@ impl WebBackend {
             }
             strip_shape_chrome(&el);
             self.live_elements.insert(node, el);
-            if store
-                .try_row::<nativeview_tables::tables::Scroll>(node)
-                .is_some_and(|s| s.maintain_visible_content_position())
-                && !self.maintain_scroll_nodes.iter().any(|&(n, _)| n == node)
+            if nativeview_tables::usage::maintain_scroll_used()
+                && store
+                    .try_row::<nativeview_tables::tables::Scroll>(node)
+                    .is_some_and(|s| s.maintain_visible_content_position())
+                && let Some(hook) =
+                    crate::wasm::hooks::ensure_maintain_scroll(&mut self.maintain_scroll)
             {
-                self.maintain_scroll_nodes.push((node, None));
+                hook.track_node(node);
             }
         }
         self.renderer

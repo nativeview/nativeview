@@ -145,6 +145,13 @@ impl MaintainScrollHook for MaintainScrollState {
         self.captured.clear();
     }
 
+    #[cfg(feature = "hydrate")]
+    fn track_node(&mut self, node: NodeId) {
+        if !self.nodes.iter().any(|&(n, _)| n == node) {
+            self.nodes.push((node, None));
+        }
+    }
+
     fn sync_nodes(&mut self, store: &NodeStore, changes: &ChangeSet) {
         let remove = |list: &mut Vec<(NodeId, Option<NodeId>)>, id: NodeId| {
             if let Some(i) = list.iter().position(|&(n, _)| n == id) {
