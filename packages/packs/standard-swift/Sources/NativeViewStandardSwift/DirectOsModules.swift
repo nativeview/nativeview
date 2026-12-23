@@ -10,7 +10,7 @@ import NativeViewHost
 import NativeViewLinkingApple
 import NativeViewNotificationsApple
 import NativeViewSecureStoreApple
-import NativeViewSwiftUI
+import NativeViewWatchOS
 import NativeViewSystemEnvApple
 
 /// Thin SwiftUI host lifecycle container for the Apple Direct-FFI OS module leaves.

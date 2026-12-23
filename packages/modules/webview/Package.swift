@@ -20,12 +20,9 @@ let package = Package(
         .library(name: "WebviewHybridAbi", targets: ["WebviewHybridAbi"]),
         .library(name: "NativeViewWebViewAppleCore", targets: ["NativeViewWebViewAppleCore"]),
         .library(name: "NativeViewWebViewApple", targets: ["NativeViewWebViewApple"]),
-        .library(name: "NativeViewWebViewSwiftUI", targets: ["NativeViewWebViewSwiftUI"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
-        .package(path: "../../backends/swiftui"),
-        .package(path: "../../tools/test-support/swift"),
     ],
     targets: [
         .target(
@@ -59,17 +56,6 @@ let package = Package(
             path: "apple/Sources/NativeViewWebViewApple",
             swiftSettings: [.define("NV_MODULE_AUTOREGISTER")]
         ),
-        .target(
-            name: "NativeViewWebViewSwiftUI",
-            dependencies: [
-                "NativeViewWebViewApple",
-                "NativeViewWebViewAppleCore",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
-                .product(name: "NativeViewHost", package: "host-swift"),
-                .product(name: "CNvAbi", package: "host-swift"),
-            ],
-            path: "swiftui/Sources/NativeViewWebViewSwiftUI"
-        ),
         .testTarget(
             name: "NativeViewWebViewAppleTests",
             dependencies: [
@@ -81,20 +67,6 @@ let package = Package(
                 .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
             path: "apple/Tests/NativeViewWebViewAppleTests"
-        ),
-        .testTarget(
-            name: "NativeViewWebViewSwiftUITests",
-            dependencies: [
-                "NativeViewWebViewSwiftUI",
-                "NativeViewWebViewApple",
-                "NativeViewWebViewAppleCore",
-                "WebviewHybridAbi",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
-                .product(name: "NativeViewHost", package: "host-swift"),
-                .product(name: "CNvAbi", package: "host-swift"),
-                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
-            ],
-            path: "swiftui/Tests/NativeViewWebViewSwiftUITests"
         ),
     ],
     swiftLanguageModes: [.v6]

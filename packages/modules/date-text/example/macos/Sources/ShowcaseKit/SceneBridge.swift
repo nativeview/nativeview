@@ -2,11 +2,11 @@ import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewDateTextApple
-import NativeViewDateTextSwiftUI
+import NativeViewDateTextWatchOS
 import NativeViewHost
 import NativeViewHostAbi
 import NativeViewShowcase
-import NativeViewSwiftUI
+import NativeViewWatchOS
 
 /// In-memory scene backing `NvSceneCanvasView` + `NvDateTextPaintComponent`
 /// with real `NvDateTextTables.DateText` rows and ancestor `NvTables.Typography` inheritance.

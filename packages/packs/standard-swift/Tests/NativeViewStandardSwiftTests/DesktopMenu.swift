@@ -4,7 +4,7 @@ import Foundation
 import NativeViewDesktopMenuApple
 import NativeViewHost
 import NativeViewStandardSwift
-import NativeViewSwiftUI
+import NativeViewWatchOS
 import XCTest
 
 #if os(macOS)

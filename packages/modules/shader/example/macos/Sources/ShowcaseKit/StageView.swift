@@ -1,7 +1,7 @@
 import NativeViewShaderApple
-import NativeViewShaderSwiftUI
+import NativeViewShaderWatchOS
 import NativeViewShowcase
-import NativeViewSwiftUI
+import NativeViewWatchOS
 import SwiftUI
 
 /// Interactive macOS SwiftUI showcase driving `NvShaderSwiftUIPaintComponent` and

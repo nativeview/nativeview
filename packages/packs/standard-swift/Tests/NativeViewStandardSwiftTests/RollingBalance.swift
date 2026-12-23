@@ -3,7 +3,7 @@ import Darwin
 import Foundation
 import NativeViewHost
 import NativeViewStandardSwift
-@testable import NativeViewSwiftUI
+@testable import NativeViewWatchOS
 import SwiftUI
 import XCTest
 

@@ -1,5 +1,6 @@
 //! `export_swiftui`: `#[nv_hybrid_view]` -> typed zero-boxing SwiftUI `View` wrapping
-//! `NativeViewSwiftUI`'s `NvSurfaceRepresentable` via `NvDirectEncodable` + `NvDirectPropsBuilder`.
+//! `NativeViewApple` (iOS/macOS/tvOS/visionOS) / `NativeViewWatchOS` (watchOS) `NvSurfaceRepresentable`
+//! via `NvDirectEncodable` + `NvDirectPropsBuilder`.
 
 use crate::error::CodegenError;
 use crate::naming::{
@@ -15,7 +16,8 @@ use crate::targets::export_common::{
 };
 use crate::writer::CodeWriter;
 
-/// Generates a typed zero-boxing SwiftUI `View` wrapping `NativeViewSwiftUI.NvSurfaceRepresentable`.
+/// Generates a typed zero-boxing SwiftUI `View` wrapping `NvSurfaceRepresentable`
+/// (`NativeViewApple` on iOS/macOS/tvOS/visionOS, `NativeViewWatchOS` on watchOS).
 pub fn generate_export_swiftui(
     file: &HybridFileSpec,
     view: &HybridViewSpec,
@@ -44,12 +46,16 @@ fn emit_swiftui_view(file: &HybridFileSpec, view: &HybridViewSpec) -> String {
     );
     writeln!(
         out,
-        "// Zero-boxing SwiftUI View wrapping `NativeViewSwiftUI.NvSurfaceRepresentable` via `NvDirectEncodable`."
+        "// Zero-boxing SwiftUI View wrapping `NvSurfaceRepresentable` via `NvDirectEncodable`."
     );
     writeln!(out);
     writeln!(out, "import Foundation");
     writeln!(out, "import SwiftUI");
-    writeln!(out, "import NativeViewSwiftUI");
+    writeln!(out, "#if os(watchOS)");
+    writeln!(out, "import NativeViewWatchOS");
+    writeln!(out, "#else");
+    writeln!(out, "import NativeViewApple");
+    writeln!(out, "#endif");
     writeln!(out);
 
     for e in &enums {
@@ -66,7 +72,7 @@ fn emit_swiftui_view(file: &HybridFileSpec, view: &HybridViewSpec) -> String {
     // Imperative controller
     writeln!(
         out,
-        "/// Imperative command controller for `{}` wrapping `NativeViewSwiftUI.NvSurfaceController`.",
+        "/// Imperative command controller for `{}` wrapping `NvSurfaceController`.",
         sanitize_single_line_comment(name)
     );
     writeln!(out, "public final class {name}Controller: ObservableObject {{");

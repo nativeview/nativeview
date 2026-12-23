@@ -4,7 +4,7 @@ import Foundation
 import NativeViewAppSceneApple
 import NativeViewHost
 import NativeViewStandardSwift
-import NativeViewSwiftUI
+import NativeViewWatchOS
 import XCTest
 
 private final class CapturedAppSceneEvents: @unchecked Sendable {

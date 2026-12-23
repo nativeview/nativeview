@@ -106,6 +106,12 @@ final class PackMockRuntime: @unchecked Sendable {
             outReport?.pointee = NvMemoryTrimReport()
             return 0
         }
+        a.invoke_host_service = { _, _, _, _, _, _, _, outLen, _, _, _ in
+            outLen?.pointee = 0
+            return Int32(NV_RUNTIME_NOT_FOUND.rawValue)
+        }
+        a.cancel_host_request = { _, _, _ in 0 }
+        a.set_host_event_callback = { _, _, _ in 0 }
         let p = UnsafeMutablePointer<NvRuntimeApi>.allocate(capacity: 1)
         p.initialize(to: a)
         return UnsafePointer(p)

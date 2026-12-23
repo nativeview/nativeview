@@ -147,7 +147,7 @@ fn stage_target(repo: &Path, stage: &Path, spec: &TargetSpec) -> Res<()> {
     }
     // In the monorepo `host-swift` is a separate package; the mirror unifies them, so the
     // `@retroactive` on its ABI protocol conformances would be an error.
-    if spec.name == "NativeViewSwiftUI" || spec.name == "NativeViewWidgetsProviderApple" {
+    if spec.name == "NativeViewWatchOS" || spec.name == "NativeViewWidgetsProviderApple" {
         rewrite_files(&dst, &["swift"], |t| RETROACTIVE_ABI.replace_all(t, "$1").into_owned())?;
     }
     Ok(())

@@ -7,7 +7,7 @@ import NativeViewWebViewApple
 import SwiftUI
 
 /// Interactive Apple SwiftUI showcase driving a live `WKWebView` session through
-/// `AppleWebViewHost` and `NativeViewWebViewSwiftUI`'s `NvWebViewHostView` on macOS and iOS.
+/// `AppleWebViewHost` and `NvWebViewHostView` on macOS and iOS.
 public struct WebViewShowcaseView: View {
     @ObservedObject private var controller: WebViewShowcaseController
 

@@ -1,10 +1,10 @@
 import Foundation
 import NativeViewCanvasApple
-import NativeViewCanvasSwiftUI
+import NativeViewCanvasWatchOS
 import NativeViewHost
 
 /// Flat little-endian `u32`-word `nv.res.draw_list` encoder using the single-source opcodes
-/// exported by `NativeViewCanvasSwiftUI.NvDrawListRenderer`.
+/// exported by `NativeViewCanvasWatchOS.NvDrawListRenderer`.
 public struct DrawListEncoder: Sendable {
     private var words: [UInt32] = [0]
     private var opCount: UInt32 = 0

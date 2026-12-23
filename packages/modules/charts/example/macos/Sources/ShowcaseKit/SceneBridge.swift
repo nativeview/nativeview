@@ -2,11 +2,11 @@ import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewChartsApple
-import NativeViewChartsSwiftUI
+import NativeViewChartsWatchOS
 import NativeViewHost
 import NativeViewHostAbi
 import NativeViewShowcase
-import NativeViewSwiftUI
+import NativeViewWatchOS
 
 /// In-memory scene backing `NvSceneCanvasView` + `NvChartPaintComponent`
 /// with real `NvChartsTables.Chart` rows and flat `nv.res.chart_spec` / `nv.res.chart_palette` resources.

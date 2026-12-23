@@ -240,7 +240,7 @@ pub fn export_flutter(
     generate_export_flutter(file, view)
 }
 
-/// Export one `#[nv_hybrid_view]` to a typed SwiftUI `View` wrapping `NativeViewSwiftUI.NvSurfaceRepresentable`.
+/// Export one `#[nv_hybrid_view]` to a typed SwiftUI `View` (`NativeViewApple` / `NativeViewWatchOS`).
 pub fn export_swiftui(
     file: &HybridFileSpec,
     view: &HybridViewSpec,

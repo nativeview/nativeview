@@ -2,11 +2,11 @@ import CNvAbi
 import CoreGraphics
 import Foundation
 import NativeViewGaugeApple
-import NativeViewGaugeSwiftUI
+import NativeViewGaugeWatchOS
 import NativeViewHost
 import NativeViewHostAbi
 import NativeViewShowcase
-import NativeViewSwiftUI
+import NativeViewWatchOS
 
 /// In-memory scene backing `NvSceneCanvasView` + `NvGaugePaintComponent`
 /// with real `NvGaugeTables.Gauge` rows and ancestor `NvTables.Typography` color inheritance.

@@ -348,16 +348,19 @@ fn real_swiftc_typechecks_generated_swiftui_and_nitro_ui() {
     let nitro = export_nitro_ui(&file, &file.views[0]).expect("export_nitro_ui");
     let dir = temp_dir("swift_typecheck");
 
-    // 1. SwiftUI typecheck with minimal NativeViewSwiftUI stubs matching real signatures.
+    // 1. SwiftUI typecheck with minimal surface stubs matching real signatures.
     let swiftui_dir = dir.join("swiftui");
     std::fs::create_dir_all(&swiftui_dir).unwrap();
     let swiftui_gen = swiftui_dir.join(&sw.swift_view.relative_path);
-    // Strip `import NativeViewSwiftUI` / `import SwiftUI` when compiling single-module with local stubs.
+    // Strip backend / SwiftUI imports when compiling single-module with local stubs.
     let swiftui_src = sw
         .swift_view
         .content
         .replace("import SwiftUI\n", "")
-        .replace("import NativeViewSwiftUI\n", "");
+        .replace(
+            "#if os(watchOS)\nimport NativeViewWatchOS\n#else\nimport NativeViewApple\n#endif\n",
+            "",
+        );
     std::fs::write(&swiftui_gen, &swiftui_src).unwrap();
     let swiftui_stubs = swiftui_dir.join("Stubs.swift");
     std::fs::write(

@@ -35,7 +35,7 @@ final class Stage: SceneSurface, @unchecked Sendable {
         }
     }
 }
-// NativeViewSwiftUI: a controller whose runtime is `SceneRuntime.api`.
+// NativeViewWatchOS: a controller whose runtime is `SceneRuntime.api`.
 let controller = try NvSurfaceController(scene: stage, components: components)
 ```
 

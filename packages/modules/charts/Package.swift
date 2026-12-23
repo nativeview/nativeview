@@ -6,12 +6,12 @@ let package = Package(
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
         .library(name: "NativeViewChartsApple", targets: ["NativeViewChartsApple"]),
-        .library(name: "NativeViewChartsSwiftUI", targets: ["NativeViewChartsSwiftUI"]),
+        .library(name: "NativeViewChartsWatchOS", targets: ["NativeViewChartsWatchOS"]),
         .library(name: "NativeViewChartsDirect", targets: ["NativeViewChartsDirect"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
-        .package(path: "../../backends/swiftui"),
+        .package(path: "../../backends/watchos"),
         .package(path: "../../tools/test-support/swift"),
     ],
     targets: [
@@ -41,13 +41,13 @@ let package = Package(
             path: "apple/Sources/NativeViewChartsApple"
         ),
         .target(
-            name: "NativeViewChartsSwiftUI",
+            name: "NativeViewChartsWatchOS",
             dependencies: [
                 "NativeViewChartsApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "swiftui/Sources/NativeViewChartsSwiftUI"
+            path: "watchos/Sources/NativeViewChartsWatchOS"
         ),
         .testTarget(
             name: "NativeViewChartsDirectTests",
@@ -70,16 +70,16 @@ let package = Package(
             path: "apple/Tests/NativeViewChartsAppleTests"
         ),
         .testTarget(
-            name: "NativeViewChartsSwiftUITests",
+            name: "NativeViewChartsWatchOSTests",
             dependencies: [
-                "NativeViewChartsSwiftUI",
+                "NativeViewChartsWatchOS",
                 "NativeViewChartsApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
-                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
+                .product(name: "NativeViewWatchOSTestSupport", package: "swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Tests/NativeViewChartsSwiftUITests"
+            path: "watchos/Tests/NativeViewChartsWatchOSTests"
         ),
     ],
     swiftLanguageModes: [.v6]

@@ -15,7 +15,7 @@ import NativeViewLinkingApple
 import NativeViewNotificationsApple
 import NativeViewSecureStoreApple
 import NativeViewStandardSwift
-import NativeViewSwiftUI
+import NativeViewWatchOS
 import NativeViewSystemEnvApple
 import NotificationsHybridAbi
 import SecureStoreHybridAbi

@@ -140,8 +140,8 @@ suite_swiftui_kit() {
     --scratch-path "$BUILD_ROOT/backend-apple" \
     -Xswiftc -warnings-as-errors
   swift test \
-    --package-path "$REPO_ROOT/packages/backends/swiftui" \
-    --scratch-path "$BUILD_ROOT/backend-swiftui" \
+    --package-path "$REPO_ROOT/packages/backends/watchos" \
+    --scratch-path "$BUILD_ROOT/backend-watchos" \
     -Xswiftc -warnings-as-errors
   for mod in media-fit svg canvas image text-input toggle gauge progress date-text charts glass lottie particles; do
     swift test \

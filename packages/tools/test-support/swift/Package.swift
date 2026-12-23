@@ -2,26 +2,26 @@
 import PackageDescription
 
 let package = Package(
-    name: "NativeViewSwiftUITestSupport",
+    name: "NativeViewWatchOSTestSupport",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
-        .library(name: "NativeViewSwiftUITestSupport", targets: ["NativeViewSwiftUITestSupport"]),
+        .library(name: "NativeViewWatchOSTestSupport", targets: ["NativeViewWatchOSTestSupport"]),
         .library(name: "NativeViewHostTestSupport", targets: ["NativeViewHostTestSupport"]),
     ],
     dependencies: [
         .package(path: "../../../core/host-swift"),
-        .package(path: "../../../backends/swiftui"),
+        .package(path: "../../../backends/watchos"),
     ],
     targets: [
         .target(
-            name: "NativeViewSwiftUITestSupport",
+            name: "NativeViewWatchOSTestSupport",
             dependencies: [
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
                 .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
-            path: "Sources/NativeViewSwiftUITestSupport"
+            path: "Sources/NativeViewWatchOSTestSupport"
         ),
         .target(
             name: "NativeViewHostTestSupport",

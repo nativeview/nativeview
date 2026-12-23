@@ -3,31 +3,27 @@ import CoreGraphics
 import Darwin
 import Foundation
 import NativeViewButtonApple
-import NativeViewButtonSwiftUI
+import NativeViewButtonWatchOS
 import NativeViewCheckboxApple
-import NativeViewCheckboxSwiftUI
-import NativeViewColorPickerApple
-import NativeViewColorPickerSwiftUI
-import NativeViewDatePickerApple
-import NativeViewDatePickerSwiftUI
+import NativeViewCheckboxWatchOS
 import NativeViewHost
 import NativeViewProgressApple
-import NativeViewProgressSwiftUI
+import NativeViewProgressWatchOS
 import NativeViewSegmentedControlApple
-import NativeViewSegmentedControlSwiftUI
+import NativeViewSegmentedControlWatchOS
 import NativeViewSelectApple
-import NativeViewSelectSwiftUI
+import NativeViewSelectWatchOS
 import NativeViewSliderApple
-import NativeViewSliderSwiftUI
+import NativeViewSliderWatchOS
 import NativeViewStandardSwift
 import NativeViewStepperApple
-import NativeViewStepperSwiftUI
-@testable import NativeViewSwiftUI
-import NativeViewSwiftUITestSupport
+import NativeViewStepperWatchOS
+@testable import NativeViewWatchOS
+import NativeViewWatchOSTestSupport
 import NativeViewTimePickerApple
-import NativeViewTimePickerSwiftUI
+import NativeViewTimePickerWatchOS
 import NativeViewToggleApple
-import NativeViewToggleSwiftUI
+import NativeViewToggleWatchOS
 import SwiftUI
 import XCTest
 
@@ -52,7 +48,7 @@ final class NvLeafMeasurerAndPointerTests: XCTestCase {
         return nil
     }
 
-    func testAllElevenOverlaysImplementMeasureLeafAndDeferWithVisualChildren() {
+    func testAllNineWatchOSOverlaysImplementMeasureLeafAndDeferWithVisualChildren() {
         let overlays: [any NvSwiftUIOverlayComponent] = [
             NvButtonOverlayComponent(),
             NvToggleOverlayComponent(),
@@ -60,11 +56,9 @@ final class NvLeafMeasurerAndPointerTests: XCTestCase {
             NvCheckboxOverlayComponent(),
             NvSliderOverlayComponent(),
             NvSelectOverlayComponent(),
-            NvDatePickerOverlayComponent(),
             NvTimePickerOverlayComponent(),
             NvStepperOverlayComponent(),
             NvSegmentedControlOverlayComponent(),
-            NvColorPickerOverlayComponent(),
         ]
         let textMeasurer = NvLeafTextMeasurer { text, fontSize, _, _ in
             CGSize(width: CGFloat(text.count) * CGFloat(fontSize) * 0.6, height: CGFloat(fontSize) * 1.2)
@@ -90,7 +84,6 @@ final class NvLeafMeasurerAndPointerTests: XCTestCase {
                          "\(type(of: ov)) must return nil when hasVisualChildren is set")
         }
 
-        XCTAssertTrue(NvColorPickerOverlayComponent().ownsNativePointer)
         XCTAssertTrue(NvSegmentedControlOverlayComponent().ownsNativePointer)
         XCTAssertTrue(NvSliderOverlayComponent().ownsNativePointer)
         XCTAssertTrue(NvTimePickerOverlayComponent().ownsNativePointer)
@@ -100,7 +93,6 @@ final class NvLeafMeasurerAndPointerTests: XCTestCase {
         XCTAssertFalse(NvProgressOverlayComponent().ownsNativePointer)
         XCTAssertFalse(NvCheckboxOverlayComponent().ownsNativePointer)
         XCTAssertFalse(NvSelectOverlayComponent().ownsNativePointer)
-        XCTAssertFalse(NvDatePickerOverlayComponent().ownsNativePointer)
     }
 
     @MainActor
@@ -238,9 +230,7 @@ final class NvLeafMeasurerAndPointerTests: XCTestCase {
             ("nv.checkbox", NvCheckboxTables.Checkbox.key),
             ("nv.slider", NvSliderTables.Slider.key),
             ("nv.select", NvSelectTables.Select.key),
-            ("nv.date_picker", NvDatePickerTables.DatePicker.key),
             ("nv.segmented_control", NvSegmentedControlTables.SegmentedControl.key),
-            ("nv.color_picker", NvColorPickerTables.ColorPicker.key),
         ]
         var measuredSizes: [String: [CGSize]] = [:]
         controller.store.withTables { t in
@@ -361,18 +351,6 @@ final class NvLeafMeasurerAndPointerTests: XCTestCase {
             XCTAssertEqual(afterIdx, beforeSel, "Raw pointerDown on NativeSegmentedControl must yield and not spuriously switch segments")
         } else {
             XCTFail("Expected an enabled visible NativeSegmentedControl in Kitchen Sink Forms")
-        }
-
-        scrollNodeIntoViewport(tableKey: NvColorPickerTables.ColorPicker.key, targetTop: 420)
-        if let cp = controller.store.colorPickers().first(where: { !$0.isDisabled && $0.frame.midY > 0 && $0.frame.midY < viewport.height }) {
-            let beforeHex = cp.model.hexString
-            let pt = CGPoint(x: cp.frame.midX, y: cp.frame.midY)
-            _ = controller.scenePointers.sample(0, kind: .mouse, at: pt, ended: false, button: 0)
-            _ = controller.scenePointers.sample(0, kind: .mouse, at: pt, ended: true, button: 0)
-            let afterHex = controller.store.colorPickers().first(where: { $0.id == cp.id })?.model.hexString
-            XCTAssertEqual(afterHex, beforeHex, "Raw pointerDown on NativeColorPicker must yield and not nudge hue (+30°)")
-        } else {
-            XCTFail("Expected an enabled visible NativeColorPicker in Kitchen Sink Forms")
         }
 
         try capturePng("kitchen-sink-forms-bottom.png")

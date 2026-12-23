@@ -10,7 +10,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../.."),
-        .package(path: "../../../../backends/swiftui"),
+        .package(path: "../../../../backends/watchos"),
         .package(path: "../../../../core/host-swift"),
         .package(path: "../../../../tools/showcase-kit/apple-ui"),
     ],
@@ -19,9 +19,9 @@ let package = Package(
             name: "ShowcaseKit",
             dependencies: [
                 .product(name: "NativeViewShowcase", package: "apple-ui"),
-                .product(name: "NativeViewGaugeSwiftUI", package: "gauge"),
+                .product(name: "NativeViewGaugeWatchOS", package: "gauge"),
                 .product(name: "NativeViewGaugeApple", package: "gauge"),
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "NativeViewHostAbi", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
@@ -37,9 +37,9 @@ let package = Package(
             name: "ShowcaseKitTests",
             dependencies: [
                 "ShowcaseKit",
-                .product(name: "NativeViewGaugeSwiftUI", package: "gauge"),
+                .product(name: "NativeViewGaugeWatchOS", package: "gauge"),
                 .product(name: "NativeViewGaugeApple", package: "gauge"),
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "NativeViewHostAbi", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),

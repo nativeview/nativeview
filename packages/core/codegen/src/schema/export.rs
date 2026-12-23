@@ -302,7 +302,7 @@ pub enum ExportTarget {
     NitroUi,
     /// Flutter `StatefulWidget` wrapping `nativeview_flutter`.
     Flutter,
-    /// SwiftUI `View` wrapping `NativeViewSwiftUI.NvSurfaceRepresentable`.
+    /// SwiftUI `View` wrapping `NvSurfaceRepresentable` (`NativeViewApple` / `NativeViewWatchOS`).
     SwiftUi,
     /// Jetpack Compose `@Composable` wrapping `io.github.nativeview.compose.NvSurface`.
     Compose,
@@ -469,7 +469,7 @@ impl ExportFlutterOutput {
     }
 }
 
-/// Output bundle for `export_swiftui`: typed SwiftUI `View` wrapping `NativeViewSwiftUI.NvSurfaceRepresentable`.
+/// Output bundle for `export_swiftui`: typed SwiftUI `View` wrapping `NvSurfaceRepresentable`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExportSwiftUiOutput {
     /// Exported view component name.

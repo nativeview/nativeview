@@ -6,11 +6,11 @@ let package = Package(
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
         .library(name: "NativeViewButtonApple", targets: ["NativeViewButtonApple"]),
-        .library(name: "NativeViewButtonSwiftUI", targets: ["NativeViewButtonSwiftUI"]),
+        .library(name: "NativeViewButtonWatchOS", targets: ["NativeViewButtonWatchOS"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
-        .package(path: "../../backends/swiftui"),
+        .package(path: "../../backends/watchos"),
         .package(path: "../../tools/test-support/swift"),
     ],
     targets: [
@@ -22,14 +22,14 @@ let package = Package(
             path: "apple/Sources/NativeViewButtonApple"
         ),
         .target(
-            name: "NativeViewButtonSwiftUI",
+            name: "NativeViewButtonWatchOS",
             dependencies: [
                 "NativeViewButtonApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Sources/NativeViewButtonSwiftUI"
+            path: "watchos/Sources/NativeViewButtonWatchOS"
         ),
         .testTarget(
             name: "NativeViewButtonAppleTests",
@@ -41,16 +41,16 @@ let package = Package(
             path: "apple/Tests/NativeViewButtonAppleTests"
         ),
         .testTarget(
-            name: "NativeViewButtonSwiftUITests",
+            name: "NativeViewButtonWatchOSTests",
             dependencies: [
-                "NativeViewButtonSwiftUI",
+                "NativeViewButtonWatchOS",
                 "NativeViewButtonApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
-                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+                .product(name: "NativeViewWatchOSTestSupport", package: "swift"),
             ],
-            path: "swiftui/Tests/NativeViewButtonSwiftUITests"
+            path: "watchos/Tests/NativeViewButtonWatchOSTests"
         ),
     ],
     swiftLanguageModes: [.v6]

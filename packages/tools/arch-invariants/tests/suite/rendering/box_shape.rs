@@ -64,7 +64,7 @@ fn a_kernel_call_only_in_comments_fails() {
         let v = check_sources(reader(file, doctored.to_owned()), &backends());
         assert!(v.iter().any(|v| v.path == file), "comment-only kernel use must fail: {doctored:?} -> {v:?}");
     }
-    let swift = "packages/backends/swiftui/Sources/NativeViewSwiftUI/Scene/Store.swift";
+    let swift = "packages/backends/watchos/Sources/NativeViewWatchOS/Scene/Store.swift";
     let v = check_sources(reader(swift, "// NvBoxShape.containsPoint(\n".to_owned()), &backends());
     assert!(v.iter().any(|v| v.path == swift && v.snippet == "NvBoxShape.containsPoint("), "{v:?}");
 }

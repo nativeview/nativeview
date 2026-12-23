@@ -1,20 +1,21 @@
 ---
 title: "Swift"
-description: "Embed Native View surfaces in SwiftUI, AppKit, and UIKit apps and bridge Apple OS modules with NativeViewHost, NativeViewSwiftUI, and NativeViewStandardSwift."
+description: "Embed Native View surfaces in SwiftUI, AppKit, and UIKit apps and bridge Apple OS modules with NativeViewHost, NativeViewApple, NativeViewWatchOS, and NativeViewStandardSwift."
 order: 2
 ---
 
 # Swift SDK
 
-The Swift SDK consists of three Swift Package Manager packages in this repository:
+The Swift SDK consists of four Swift Package Manager packages in this repository:
 
 | Package | Directory | Products | Minimum Platforms |
 | :--- | :--- | :--- | :--- |
 | `NativeViewHost` | `packages/core/host-swift` | `NativeViewHost`, `CNvAbi`, `NativeViewHostAbi` | macOS 13, iOS 16, tvOS 16, watchOS 9, visionOS 1 |
-| `NativeViewSwiftUI` | `packages/backends/swiftui` | `NativeViewSwiftUI` | macOS 13, iOS 16, tvOS 16, watchOS 9, visionOS 1 |
+| `NativeViewAppleCore` | `packages/backends/apple` | `NativeViewApple`, `NativeViewAppleSurface`, `NativeViewAppleCore` | macOS 13, iOS 16, tvOS 16, visionOS 1 (Core also on watchOS 9) |
+| `NativeViewWatchOS` | `packages/backends/watchos` | `NativeViewWatchOS` | watchOS 9 (macOS 13 for host `swift test`) |
 | `NativeViewStandardSwift` | `packages/packs/standard-swift` | `NativeViewStandardSwift` | macOS 13, iOS 16, tvOS 16, watchOS 9, visionOS 1 |
 
-`NativeViewHost` compiles in Swift 6 language mode with strict concurrency enabled. `NativeViewSwiftUI` is module-free; add `NativeViewStandardSwift` when you want the built-in visual components and Apple OS module bridges.
+`NativeViewHost` compiles in Swift 6 language mode with strict concurrency enabled. `NativeViewApple` renders directly through UIKit / AppKit + Core Animation on iOS, iPadOS, macOS, tvOS, and visionOS (exposed to SwiftUI via `NvAppleSurfaceRepresentable`); `NativeViewWatchOS` renders pure SwiftUI `Canvas` + watchOS controls on watchOS. Add `NativeViewStandardSwift` when you want the built-in watchOS visual components and Apple OS module bridges.
 
 For Objective-C++ standalone AppKit and UIKit shells (`hosts/macos-shell`, `hosts/ios-shell`), see [Apple (macOS & iOS)](/hosts/apple-ios-macos) and [SwiftUI & Flutter](/hosts/swiftui-flutter).
 
@@ -31,7 +32,8 @@ let package = Package(
     platforms: [.iOS(.v16), .macOS(.v13)],
     dependencies: [
         .package(path: "../packages/core/host-swift"),
-        .package(path: "../packages/backends/swiftui"),
+        .package(path: "../packages/backends/apple"),
+        .package(path: "../packages/backends/watchos"),
         .package(path: "../packages/packs/standard-swift"),
     ],
     targets: [
@@ -39,7 +41,8 @@ let package = Package(
             name: "MyAppleApp",
             dependencies: [
                 .product(name: "NativeViewHost", package: "host-swift"),
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewApple", package: "apple"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewStandardSwift", package: "standard-swift"),
             ]
         ),
@@ -63,7 +66,7 @@ Link `libnv_runtime` (built via `cargo build -p nativeview-runtime-cdylib` or as
 
 ```swift title="Dynamic props with NvSurfaceRepresentable"
 import SwiftUI
-import NativeViewSwiftUI
+import NativeViewWatchOS
 
 struct CounterHostView: View {
     @StateObject private var controller = try! NvSurfaceController(vtableSymbol: "nv_get_interface")
@@ -100,7 +103,7 @@ To avoid `[String: Any]` boxing, conform a Swift struct to `NvDirectEncodable & 
 
 ```swift title="Typed props with NvDirectEncodable and NvDirectPropsBuilder"
 import SwiftUI
-import NativeViewSwiftUI
+import NativeViewWatchOS
 
 struct CounterProps: Equatable, NvDirectEncodable {
     let title: String

@@ -6,11 +6,11 @@ let package = Package(
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
         .library(name: "NativeViewSegmentedControlApple", targets: ["NativeViewSegmentedControlApple"]),
-        .library(name: "NativeViewSegmentedControlSwiftUI", targets: ["NativeViewSegmentedControlSwiftUI"]),
+        .library(name: "NativeViewSegmentedControlWatchOS", targets: ["NativeViewSegmentedControlWatchOS"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
-        .package(path: "../../backends/swiftui"),
+        .package(path: "../../backends/watchos"),
         .package(path: "../../tools/test-support/swift"),
     ],
     targets: [
@@ -22,13 +22,13 @@ let package = Package(
             path: "apple/Sources/NativeViewSegmentedControlApple"
         ),
         .target(
-            name: "NativeViewSegmentedControlSwiftUI",
+            name: "NativeViewSegmentedControlWatchOS",
             dependencies: [
                 "NativeViewSegmentedControlApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "swiftui/Sources/NativeViewSegmentedControlSwiftUI"
+            path: "watchos/Sources/NativeViewSegmentedControlWatchOS"
         ),
         .testTarget(
             name: "NativeViewSegmentedControlAppleTests",
@@ -40,16 +40,16 @@ let package = Package(
             path: "apple/Tests/NativeViewSegmentedControlAppleTests"
         ),
         .testTarget(
-            name: "NativeViewSegmentedControlSwiftUITests",
+            name: "NativeViewSegmentedControlWatchOSTests",
             dependencies: [
-                "NativeViewSegmentedControlSwiftUI",
+                "NativeViewSegmentedControlWatchOS",
                 "NativeViewSegmentedControlApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
-                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
+                .product(name: "NativeViewWatchOSTestSupport", package: "swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Tests/NativeViewSegmentedControlSwiftUITests"
+            path: "watchos/Tests/NativeViewSegmentedControlWatchOSTests"
         ),
     ],
     swiftLanguageModes: [.v6]

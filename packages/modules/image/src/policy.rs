@@ -6,7 +6,7 @@ use nativeview_media_fit::{compute_scaled_dimensions, ImageFit};
 nativeview_abi::nv_policy! {
     /// Cross-host image-cache policy (decode buckets, sync-decode limits, queue cap, retry backoff).
     pub policy IMAGE_CACHE_POLICY = "image-cache" in PolicyHome::Module("image"), consumers [
-        PolicyConsumer { lang: PolicyLang::Swift, path: "packages/modules/image/swiftui/Sources/" },
+        PolicyConsumer { lang: PolicyLang::Swift, path: "packages/modules/image/watchos/Sources/" },
         PolicyConsumer { lang: PolicyLang::Java, path: "packages/modules/image/android/src/main/java/" },
         PolicyConsumer { lang: PolicyLang::C, path: "packages/modules/image/apple/" },
         PolicyConsumer { lang: PolicyLang::Dart, path: "packages/modules/image/dart/lib/src/" },

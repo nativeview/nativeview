@@ -1,39 +1,32 @@
-import NativeViewButtonSwiftUI
-import NativeViewCanvasSwiftUI
-import NativeViewChartsSwiftUI
-import NativeViewContextMenuSwiftUI
-import NativeViewCheckboxSwiftUI
-import NativeViewColorPickerSwiftUI
-import NativeViewDatePickerSwiftUI
-import NativeViewDateTextSwiftUI
-import NativeViewGaugeSwiftUI
-import NativeViewGlassSwiftUI
-import NativeViewImageSwiftUI
-import NativeViewLottieSwiftUI
-import NativeViewNativeComponentSwiftUI
-import NativeViewParticlesSwiftUI
-import NativeViewProgressSwiftUI
-import NativeViewSegmentedControlSwiftUI
-import NativeViewSelectSwiftUI
-import NativeViewShaderSwiftUI
-import NativeViewSliderSwiftUI
-import NativeViewStepperSwiftUI
-import NativeViewSvgSwiftUI
-import NativeViewSwiftUI
-import NativeViewTextInputSwiftUI
-import NativeViewTimePickerSwiftUI
-import NativeViewToggleSwiftUI
-import NativeViewVideoSwiftUI
-import NativeViewWebViewSwiftUI
+import NativeViewButtonWatchOS
+import NativeViewCanvasWatchOS
+import NativeViewChartsWatchOS
+import NativeViewContextMenuWatchOS
+import NativeViewCheckboxWatchOS
+import NativeViewDateTextWatchOS
+import NativeViewGaugeWatchOS
+import NativeViewGlassWatchOS
+import NativeViewImageWatchOS
+import NativeViewProgressWatchOS
+import NativeViewSegmentedControlWatchOS
+import NativeViewSelectWatchOS
+import NativeViewShaderWatchOS
+import NativeViewSliderWatchOS
+import NativeViewStepperWatchOS
+import NativeViewSvgWatchOS
+import NativeViewTextInputWatchOS
+import NativeViewTimePickerWatchOS
+import NativeViewToggleWatchOS
+import NativeViewWatchOS
 
-/// Registers the standard SwiftUI paint & interactive overlay module leaves (`nv.svg`,
+/// Registers the 19 watchOS-capable SwiftUI paint & interactive overlay module leaves (`nv.svg`,
 /// `nv.image`, `nv.canvas`, `nv.shader`, `nv.toggle`, `nv.gauge`, `nv.progress`, `nv.checkbox`,
-/// `nv.slider`, `nv.select`, `nv.date_picker`, `nv.time_picker`, `nv.stepper`,
-/// `nv.segmented_control`, `nv.color_picker`, `nv.date_text`, `nv.chart`, `nv.text_input`,
-/// `nv.button`, `nv.pressable`, `nv.glass`, `nv.web_view`, `nv.video_player`,
-/// `nv.native_component`, and `nv.context_menu`).
+/// `nv.slider`, `nv.select`, `nv.time_picker`, `nv.stepper`, `nv.segmented_control`,
+/// `nv.date_text`, `nv.chart`, `nv.text_input`, `nv.button`, `nv.pressable`, `nv.glass`, and
+/// `nv.context_menu`). On iOS, iPadOS, macOS, tvOS, and visionOS, `NativeViewApple` renders
+/// directly through UIKit / AppKit + Core Animation.
 public enum NvStandardComponents {
-    /// Registers all 7 standard visual `PaintComponent` modules and the 18 overlay components onto `registry`.
+    /// Registers all 7 watchOS `PaintComponent` modules and 13 overlay components onto `registry`.
     public static func register(on registry: NvSwiftUIComponentRegistry) {
         registry.register([
             NvSvgPaintComponent(), NvImagePaintComponent(), NvCanvasPaintComponent(),
@@ -44,15 +37,15 @@ public enum NvStandardComponents {
             NvTextInputOverlayComponent(), NvButtonOverlayComponent(), NvPressableOverlayComponent(),
             NvToggleOverlayComponent(),
             NvProgressOverlayComponent(), NvCheckboxOverlayComponent(), NvSliderOverlayComponent(),
-            NvSelectOverlayComponent(), NvDatePickerOverlayComponent(),
+            NvSelectOverlayComponent(),
             NvTimePickerOverlayComponent(), NvStepperOverlayComponent(),
-            NvSegmentedControlOverlayComponent(), NvColorPickerOverlayComponent(),
-            NvGlassOverlayComponent(), NvLottieOverlayComponent(), NvParticlesOverlayComponent(), NvWebViewOverlayComponent(), NvVideoOverlayComponent(),
-            NvNativeComponentOverlayComponent(), NvContextMenuOverlayComponent(),
+            NvSegmentedControlOverlayComponent(),
+            NvGlassOverlayComponent(),
+            NvContextMenuOverlayComponent(),
         ])
     }
 
-    /// Creates a new `NvSwiftUIComponentRegistry` pre-populated with all 25 standard components.
+    /// Creates a new `NvSwiftUIComponentRegistry` pre-populated with all 20 watchOS components.
     public static func makeRegistry() -> NvSwiftUIComponentRegistry {
         let registry = NvSwiftUIComponentRegistry()
         register(on: registry)
@@ -61,11 +54,11 @@ public enum NvStandardComponents {
 }
 
 public extension NvSceneStore {
-    /// Registers the standard SwiftUI `PaintComponent` modules on this store.
+    /// Registers the standard watchOS `PaintComponent` and overlay modules on this store.
     func registerStandardComponents() { NvStandardComponents.register(on: components) }
 }
 
 public extension NvSurfaceController {
-    /// Registers the standard SwiftUI `PaintComponent` modules on this controller's store.
+    /// Registers the standard watchOS `PaintComponent` and overlay modules on this controller's store.
     func registerStandardComponents() { store.registerStandardComponents() }
 }

@@ -15,7 +15,7 @@ pub const WAVE1_LIBRARY_PRODUCTS: &[&str] = &[
     "NativeViewHost",
     "NativeViewHostAbi",
     "NativeViewAppleCore",
-    "NativeViewSwiftUI",
+    "NativeViewWatchOS",
     "NativeViewAppSceneApple",
     "NativeViewAppleImageCore",
     "NativeViewCameraApple",
@@ -28,7 +28,7 @@ pub const WAVE1_LIBRARY_PRODUCTS: &[&str] = &[
     "NativeViewGaugeApple",
     "NativeViewHapticsApple",
     "NativeViewImageApple",
-    "NativeViewImageSwiftUI",
+    "NativeViewImageWatchOS",
     "NativeViewLinkingApple",
     "NativeViewLinkingTables",
     "NativeViewMediaFit",
@@ -36,10 +36,10 @@ pub const WAVE1_LIBRARY_PRODUCTS: &[&str] = &[
     "NativeViewSecureStoreApple",
     "NativeViewSvgApple",
     "NativeViewSvgAppleCore",
-    "NativeViewSvgSwiftUI",
+    "NativeViewSvgWatchOS",
     "NativeViewSystemEnvApple",
     "NativeViewTextInputApple",
-    "NativeViewTextInputSwiftUI",
+    "NativeViewTextInputWatchOS",
     "NativeViewToggleApple",
     "NativeViewWidgetsHostApple",
     "NativeViewWidgetsProviderApple",
@@ -237,8 +237,8 @@ pub fn target_specs() -> Vec<TargetSpec> {
         TargetSpec {
             swift_language_mode: Some(".v5"),
             ..target(
-                "NativeViewSwiftUI",
-                "packages/backends/swiftui/Sources/NativeViewSwiftUI",
+                "NativeViewWatchOS",
+                "packages/backends/watchos/Sources/NativeViewWatchOS",
                 &["NativeViewAppleCore", "CNvAbi", "NativeViewHost", "NativeViewHostAbi"],
             )
         },
@@ -266,12 +266,12 @@ pub fn target_specs() -> Vec<TargetSpec> {
     }
     for (dir, pascal) in SWIFTUI_LEAF_MODULES {
         let apple = format!("NativeView{pascal}Apple");
-        let swiftui = format!("NativeView{pascal}SwiftUI");
+        let watchos = format!("NativeView{pascal}WatchOS");
         specs.push(target(&apple, &format!("packages/modules/{dir}/apple/Sources/{apple}"), &["NativeViewHost"]));
         specs.push(target(
-            &swiftui,
-            &format!("packages/modules/{dir}/swiftui/Sources/{swiftui}"),
-            &[&apple, "NativeViewSwiftUI", "NativeViewHost"],
+            &watchos,
+            &format!("packages/modules/{dir}/watchos/Sources/{watchos}"),
+            &[&apple, "NativeViewWatchOS", "NativeViewHost"],
         ));
     }
     specs.extend([
@@ -282,9 +282,9 @@ pub fn target_specs() -> Vec<TargetSpec> {
         },
         target("NativeViewSvgApple", "packages/modules/svg/apple/Sources/NativeViewSvgApple", &["NativeViewHost"]),
         target(
-            "NativeViewSvgSwiftUI",
-            "packages/modules/svg/swiftui/Sources/NativeViewSvgSwiftUI",
-            &["NativeViewSvgAppleCore", "NativeViewSvgApple", "NativeViewSwiftUI", "NativeViewHost"],
+            "NativeViewSvgWatchOS",
+            "packages/modules/svg/watchos/Sources/NativeViewSvgWatchOS",
+            &["NativeViewSvgAppleCore", "NativeViewSvgApple", "NativeViewWatchOS", "NativeViewHost"],
         ),
         target(
             "NativeViewAdaptivePaintApple",
@@ -307,15 +307,15 @@ pub fn target_specs() -> Vec<TargetSpec> {
             &["NativeViewHost", "NativeViewMediaFit"],
         ),
         target(
-            "NativeViewImageSwiftUI",
-            "packages/modules/image/swiftui/Sources/NativeViewImageSwiftUI",
-            &["NativeViewAppleImageCore", "NativeViewImageApple", "NativeViewMediaFit", "NativeViewSwiftUI", "NativeViewHost", "CNvAbi"],
+            "NativeViewImageWatchOS",
+            "packages/modules/image/watchos/Sources/NativeViewImageWatchOS",
+            &["NativeViewAppleImageCore", "NativeViewImageApple", "NativeViewMediaFit", "NativeViewWatchOS", "NativeViewHost", "CNvAbi"],
         ),
         target("NativeViewTextInputApple", "packages/modules/text-input/apple/Sources/NativeViewTextInputApple", &["NativeViewHost"]),
         target(
-            "NativeViewTextInputSwiftUI",
-            "packages/modules/text-input/swiftui/Sources/NativeViewTextInputSwiftUI",
-            &["NativeViewTextInputApple", "NativeViewSwiftUI", "NativeViewHost", "CNvAbi"],
+            "NativeViewTextInputWatchOS",
+            "packages/modules/text-input/watchos/Sources/NativeViewTextInputWatchOS",
+            &["NativeViewTextInputApple", "NativeViewWatchOS", "NativeViewHost", "CNvAbi"],
         ),
         hybrid_abi(
             "WidgetsHybridAbi",
@@ -364,7 +364,7 @@ pub fn target_specs() -> Vec<TargetSpec> {
             "NativeViewStandardSwift",
             "packages/packs/standard-swift/Sources/NativeViewStandardSwift",
             &[
-                "NativeViewSwiftUI",
+                "NativeViewWatchOS",
                 "CNvAbi",
                 "NativeViewHost",
                 "NativeViewHostAbi",
@@ -380,14 +380,14 @@ pub fn target_specs() -> Vec<TargetSpec> {
                 "NativeViewCameraApple",
                 "AppSceneHybridAbi",
                 "NativeViewAppSceneApple",
-                "NativeViewSvgSwiftUI",
-                "NativeViewImageSwiftUI",
-                "NativeViewToggleSwiftUI",
-                "NativeViewGaugeSwiftUI",
-                "NativeViewProgressSwiftUI",
-                "NativeViewDateTextSwiftUI",
-                "NativeViewChartsSwiftUI",
-                "NativeViewTextInputSwiftUI",
+                "NativeViewSvgWatchOS",
+                "NativeViewImageWatchOS",
+                "NativeViewToggleWatchOS",
+                "NativeViewGaugeWatchOS",
+                "NativeViewProgressWatchOS",
+                "NativeViewDateTextWatchOS",
+                "NativeViewChartsWatchOS",
+                "NativeViewTextInputWatchOS",
             ],
         ),
     ]);

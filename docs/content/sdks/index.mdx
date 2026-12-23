@@ -21,7 +21,7 @@ See [Bi-Directional Codegen](/reference/codegen) for generating typed wrappers f
 
 | Language | Core Runtime | Host Backends / Packs | Install Source | Platforms |
 | :--- | :--- | :--- | :--- | :--- |
-| **Swift** | `NativeViewHost`, `CNvAbi`, `NativeViewHostAbi` (`packages/core/host-swift`) | `NativeViewSwiftUI` (`packages/backends/swiftui`), `NativeViewStandardSwift` (`packages/packs/standard-swift`) | SwiftPM local path dependency | iOS 16+, macOS 13+, tvOS 16+, watchOS 9+, visionOS 1+ |
+| **Swift** | `NativeViewHost`, `CNvAbi`, `NativeViewHostAbi` (`packages/core/host-swift`) | `NativeViewApple` (`packages/backends/apple`), `NativeViewWatchOS` (`packages/backends/watchos`), `NativeViewStandardSwift` (`packages/packs/standard-swift`) | SwiftPM local path dependency | iOS 16+, macOS 13+, tvOS 16+, watchOS 9+, visionOS 1+ |
 | **Kotlin / Android** | `io.github.nativeview:nativeview-host-java` (`packages/core/host-java`) | `nativeview-backend-android` (`packages/backends/android`), `nativeview-backend-compose` (`packages/backends/compose`), `nativeview-standard-android` (`packages/packs/standard-android`) | Gradle `includeBuild(...)` composite build | Android API 24+ (Views & Compose), JVM 11+ |
 | **Dart / Flutter** | `nativeview_host` (`packages/core/host-dart`) | `nativeview_flutter` (`packages/backends/flutter`), `nativeview_standard_flutter` (`packages/packs/standard-flutter`) | `pubspec.yaml` path dependency or Dart workspace | Flutter (`>=3.27.0`) on iOS, Android, macOS, Linux, Windows; pure-Dart codecs on Web |
 | **C++** | `nv::host_cxx` (`packages/core/host-cxx`) | `nv::backend_gtk` (`packages/backends/gtk`), `nv::backend_qt` / `nv::backend_qt_quick` (`packages/backends/qt`), `nv::backend_windows` (`packages/backends/windows`) | CMake `add_subdirectory(...)` | Linux (GTK4, Qt 6), macOS (Qt 6, GTK4), Windows (Direct2D/Win32, Qt 6) |
@@ -48,14 +48,16 @@ nativeview-view = { path = "../packages/core/view", features = ["macros"] }
 ```swift title="Package.swift"
 dependencies: [
     .package(path: "../packages/core/host-swift"),
-    .package(path: "../packages/backends/swiftui"),
+    .package(path: "../packages/backends/apple"),
+    .package(path: "../packages/backends/watchos"),
     .package(path: "../packages/packs/standard-swift"),
 ],
 targets: [
     .target(
         name: "MyApp",
         dependencies: [
-            .product(name: "NativeViewSwiftUI", package: "swiftui"),
+            .product(name: "NativeViewApple", package: "apple"),
+            .product(name: "NativeViewWatchOS", package: "watchos"),
             .product(name: "NativeViewStandardSwift", package: "standard-swift"),
         ]
     ),
@@ -121,7 +123,7 @@ nativeview_engine::export_nv_app!(EmbedCardNvApp);
 
 ```swift title="ContentView.swift"
 import SwiftUI
-import NativeViewSwiftUI
+import NativeViewWatchOS
 
 struct HostView: View {
     @StateObject private var controller = try! NvSurfaceController(vtableSymbol: "nv_get_interface")
@@ -223,7 +225,8 @@ cargo test --locked -p nativeview-view -p nativeview-app
 
 ```bash title="Swift" sdk=swift
 swift test --package-path packages/core/host-swift --scratch-path "$TMPDIR/nv-host-swift" -Xswiftc -warnings-as-errors
-swift test --package-path packages/backends/swiftui
+swift test --package-path packages/backends/apple
+swift test --package-path packages/backends/watchos
 swift test --package-path packages/packs/standard-swift
 ```
 

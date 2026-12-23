@@ -1,14 +1,14 @@
 import AppKit
 import Foundation
 import NativeViewDateTextApple
-import NativeViewDateTextSwiftUI
+import NativeViewDateTextWatchOS
 import NativeViewHost
 import NativeViewShowcase
-import NativeViewSwiftUI
+import NativeViewWatchOS
 import SwiftUI
 
 /// Interactive macOS SwiftUI showcase rendering live `nv.date_text` nodes through
-/// `NvDateTextPaintComponent` (`NativeViewDateTextSwiftUI`) and `NvDateTextView` (`NativeViewDateTextApple`).
+/// `NvDateTextPaintComponent` (`NativeViewDateTextWatchOS`) and `NvDateTextView` (`NativeViewDateTextApple`).
 public struct DateTextShowcaseView: View {
     @State private var config: DateTextShowcaseConfig
     @StateObject private var bridge: DateTextShowcaseSceneBridge

@@ -11,20 +11,25 @@ let visualModules = [
     "date-text", "charts", "text-input", "button", "glass", "lottie", "particles", "webview", "video", "native-component",
     "context-menu",
 ]
-let visualProducts: [(String, String)] = [
+let watchosVisualProducts: [(String, String)] = [
     ("Svg", "svg"), ("Image", "image"), ("Canvas", "canvas"), ("Shader", "shader"),
     ("Toggle", "toggle"), ("Gauge", "gauge"),
     ("Progress", "progress"), ("Checkbox", "checkbox"), ("Slider", "slider"),
-    ("Select", "select"), ("DatePicker", "date-picker"), ("TimePicker", "time-picker"),
+    ("Select", "select"), ("TimePicker", "time-picker"),
     ("Stepper", "stepper"), ("SegmentedControl", "segmented-control"),
-    ("ColorPicker", "color-picker"), ("DateText", "date-text"), ("Charts", "charts"),
-    ("TextInput", "text-input"), ("Button", "button"), ("Glass", "glass"), ("Lottie", "lottie"), ("Particles", "particles"),
-    ("WebView", "webview"), ("Video", "video"), ("NativeComponent", "native-component"),
+    ("DateText", "date-text"), ("Charts", "charts"),
+    ("TextInput", "text-input"), ("Button", "button"), ("Glass", "glass"),
     ("ContextMenu", "context-menu"),
+]
+let appleOnlyVisualProducts: [(String, String)] = [
+    ("DatePicker", "date-picker"), ("ColorPicker", "color-picker"),
+    ("Lottie", "lottie"), ("Particles", "particles"),
+    ("WebView", "webview"), ("Video", "video"), ("NativeComponent", "native-component"),
 ]
 
 let sharedTargetDeps: [Target.Dependency] = [
-    .product(name: "NativeViewSwiftUI", package: "swiftui"),
+    .product(name: "NativeViewApple", package: "apple"),
+    .product(name: "NativeViewWatchOS", package: "watchos"),
     .product(name: "CNvAbi", package: "host-swift"),
     .product(name: "NativeViewHost", package: "host-swift"),
     .product(name: "NativeViewHostAbi", package: "host-swift"),
@@ -41,17 +46,17 @@ let sharedTargetDeps: [Target.Dependency] = [
     .product(name: "NativeViewCameraApple", package: "camera"),
     .product(name: "AppSceneHybridAbi", package: "app-scene"),
     .product(name: "NativeViewAppSceneApple", package: "app-scene"),
-] + visualProducts.map { .product(name: "NativeView\($0.0)SwiftUI", package: $0.1) }
+] + watchosVisualProducts.map { .product(name: "NativeView\($0.0)WatchOS", package: $0.1) }
 
 let testOnlyVisualAppleDeps: [Target.Dependency] = [
     "NativeViewStandardSwift",
-    .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+    .product(name: "NativeViewWatchOSTestSupport", package: "swift"),
     .product(name: "NativeViewMediaFit", package: "media-fit"),
     .product(name: "NativeViewWebViewAppleCore", package: "webview"),
     .product(name: "WebviewHybridAbi", package: "webview"),
     .product(name: "NativeViewVideoAppleCore", package: "video"),
     .product(name: "VideoHybridAbi", package: "video"),
-] + visualProducts.map { .product(name: "NativeView\($0.0)Apple", package: $0.1) }
+] + (watchosVisualProducts + appleOnlyVisualProducts).map { .product(name: "NativeView\($0.0)Apple", package: $0.1) }
 
 let package = Package(
     name: "NativeViewStandardSwift",
@@ -59,7 +64,8 @@ let package = Package(
     products: [.library(name: "NativeViewStandardSwift", targets: ["NativeViewStandardSwift"])],
     dependencies: [
         .package(path: "../../core/host-swift"),
-        .package(path: "../../backends/swiftui"),
+        .package(path: "../../backends/apple"),
+        .package(path: "../../backends/watchos"),
         .package(path: "../../tools/test-support/swift"),
     ] + (osModules + visualModules).map { .package(path: "../../modules/\($0)") },
     targets: [

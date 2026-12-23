@@ -6,11 +6,11 @@ let package = Package(
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
         .library(name: "NativeViewContextMenuApple", targets: ["NativeViewContextMenuApple"]),
-        .library(name: "NativeViewContextMenuSwiftUI", targets: ["NativeViewContextMenuSwiftUI"]),
+        .library(name: "NativeViewContextMenuWatchOS", targets: ["NativeViewContextMenuWatchOS"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
-        .package(path: "../../backends/swiftui"),
+        .package(path: "../../backends/watchos"),
         .package(path: "../../tools/test-support/swift"),
     ],
     targets: [
@@ -22,13 +22,13 @@ let package = Package(
             path: "apple/Sources/NativeViewContextMenuApple"
         ),
         .target(
-            name: "NativeViewContextMenuSwiftUI",
+            name: "NativeViewContextMenuWatchOS",
             dependencies: [
                 "NativeViewContextMenuApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "swiftui/Sources/NativeViewContextMenuSwiftUI"
+            path: "watchos/Sources/NativeViewContextMenuWatchOS"
         ),
         .testTarget(
             name: "NativeViewContextMenuAppleTests",
@@ -39,16 +39,16 @@ let package = Package(
             path: "apple/Tests/NativeViewContextMenuAppleTests"
         ),
         .testTarget(
-            name: "NativeViewContextMenuSwiftUITests",
+            name: "NativeViewContextMenuWatchOSTests",
             dependencies: [
-                "NativeViewContextMenuSwiftUI",
+                "NativeViewContextMenuWatchOS",
                 "NativeViewContextMenuApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
-                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
+                .product(name: "NativeViewWatchOSTestSupport", package: "swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Tests/NativeViewContextMenuSwiftUITests"
+            path: "watchos/Tests/NativeViewContextMenuWatchOSTests"
         ),
     ],
     swiftLanguageModes: [.v6]

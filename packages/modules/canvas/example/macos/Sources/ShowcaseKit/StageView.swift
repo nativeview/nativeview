@@ -1,12 +1,12 @@
 import AppKit
 import NativeViewCanvasApple
-import NativeViewCanvasSwiftUI
+import NativeViewCanvasWatchOS
 import NativeViewShowcase
-import NativeViewSwiftUI
+import NativeViewWatchOS
 import SwiftUI
 
 /// Interactive macOS SwiftUI showcase rendering live `nv.canvas` scenes through
-/// `NvCanvasPaintComponent` (`NativeViewCanvasSwiftUI`) and `NativeViewCanvasAppleCore` (CoreGraphics).
+/// `NvCanvasPaintComponent` (`NativeViewCanvasWatchOS`) and `NativeViewCanvasAppleCore` (CoreGraphics).
 public struct CanvasShowcaseView: View {
     @State private var config: CanvasShowcaseConfig
     @StateObject private var bridge: CanvasShowcaseSceneBridge

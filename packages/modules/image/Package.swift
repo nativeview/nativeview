@@ -7,11 +7,11 @@ let package = Package(
     products: [
         .library(name: "NativeViewAppleImageCore", targets: ["NativeViewAppleImageCore"]),
         .library(name: "NativeViewImageApple", targets: ["NativeViewImageApple"]),
-        .library(name: "NativeViewImageSwiftUI", targets: ["NativeViewImageSwiftUI"]),
+        .library(name: "NativeViewImageWatchOS", targets: ["NativeViewImageWatchOS"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
-        .package(path: "../../backends/swiftui"),
+        .package(path: "../../backends/watchos"),
         .package(path: "../media-fit"),
         .package(path: "../../tools/test-support/swift"),
     ],
@@ -43,16 +43,16 @@ let package = Package(
             path: "apple/Sources/NativeViewImageApple"
         ),
         .target(
-            name: "NativeViewImageSwiftUI",
+            name: "NativeViewImageWatchOS",
             dependencies: [
                 "NativeViewAppleImageCore",
                 "NativeViewImageApple",
                 .product(name: "NativeViewMediaFit", package: "media-fit"),
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Sources/NativeViewImageSwiftUI"
+            path: "watchos/Sources/NativeViewImageWatchOS"
         ),
         .testTarget(
             name: "NativeViewImageAppleTests",
@@ -64,18 +64,18 @@ let package = Package(
             path: "apple/Tests/NativeViewImageAppleTests"
         ),
         .testTarget(
-            name: "NativeViewImageSwiftUITests",
+            name: "NativeViewImageWatchOSTests",
             dependencies: [
-                "NativeViewImageSwiftUI",
+                "NativeViewImageWatchOS",
                 "NativeViewImageApple",
                 "NativeViewAppleImageCore",
                 .product(name: "NativeViewMediaFit", package: "media-fit"),
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
-                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+                .product(name: "NativeViewWatchOSTestSupport", package: "swift"),
             ],
-            path: "swiftui/Tests/NativeViewImageSwiftUITests"
+            path: "watchos/Tests/NativeViewImageWatchOSTests"
         ),
     ],
     swiftLanguageModes: [.v6]

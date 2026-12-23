@@ -86,6 +86,7 @@ fn generated_swift_uses_the_static_host_runtime() {
         "unwrapOrThrow",
         "extension Optional",
         "NativeViewSwiftUI",
+        "NativeViewWatchOS",
     ] {
         assert!(!src.contains(copied), "generated Swift still contains `{copied}`");
     }

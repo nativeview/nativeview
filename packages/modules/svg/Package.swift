@@ -7,11 +7,11 @@ let package = Package(
     products: [
         .library(name: "NativeViewSvgAppleCore", targets: ["NativeViewSvgAppleCore"]),
         .library(name: "NativeViewSvgApple", targets: ["NativeViewSvgApple"]),
-        .library(name: "NativeViewSvgSwiftUI", targets: ["NativeViewSvgSwiftUI"]),
+        .library(name: "NativeViewSvgWatchOS", targets: ["NativeViewSvgWatchOS"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
-        .package(path: "../../backends/swiftui"),
+        .package(path: "../../backends/watchos"),
         .package(path: "../../tools/test-support/swift"),
     ],
     targets: [
@@ -41,14 +41,14 @@ let package = Package(
             path: "apple/Sources/NativeViewSvgApple"
         ),
         .target(
-            name: "NativeViewSvgSwiftUI",
+            name: "NativeViewSvgWatchOS",
             dependencies: [
                 "NativeViewSvgAppleCore",
                 "NativeViewSvgApple",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],
-            path: "swiftui/Sources/NativeViewSvgSwiftUI"
+            path: "watchos/Sources/NativeViewSvgWatchOS"
         ),
         .testTarget(
             name: "NativeViewSvgAppleTests",
@@ -61,16 +61,16 @@ let package = Package(
             path: "apple/Tests/NativeViewSvgAppleTests"
         ),
         .testTarget(
-            name: "NativeViewSvgSwiftUITests",
+            name: "NativeViewSvgWatchOSTests",
             dependencies: [
-                "NativeViewSvgSwiftUI",
+                "NativeViewSvgWatchOS",
                 "NativeViewSvgApple",
                 "NativeViewSvgAppleCore",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewWatchOS", package: "watchos"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
-            path: "swiftui/Tests/NativeViewSvgSwiftUITests"
+            path: "watchos/Tests/NativeViewSvgWatchOSTests"
         ),
     ],
     swiftLanguageModes: [.v6]

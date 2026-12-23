@@ -5,8 +5,8 @@ import NativeViewHost
 import NativeViewHostAbi
 import NativeViewShowcase
 import NativeViewImageApple
-import NativeViewImageSwiftUI
-import NativeViewSwiftUI
+import NativeViewImageWatchOS
+import NativeViewWatchOS
 
 /// In-memory scene backing `NvSceneCanvasView` + `NvImagePaintComponent`.
 internal final class ImageSceneState: SceneSurface, @unchecked Sendable {

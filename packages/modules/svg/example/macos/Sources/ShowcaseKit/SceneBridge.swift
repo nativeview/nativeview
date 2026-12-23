@@ -5,8 +5,8 @@ import NativeViewHost
 import NativeViewHostAbi
 import NativeViewShowcase
 import NativeViewSvgApple
-import NativeViewSvgSwiftUI
-import NativeViewSwiftUI
+import NativeViewSvgWatchOS
+import NativeViewWatchOS
 
 /// In-memory scene backing `NvSceneCanvasView` + `NvSvgPaintComponent` with real
 /// `NvSvgTables.Svg` rows, inherited `NvTables.Typography.color`, RTL `SceneFacts`,

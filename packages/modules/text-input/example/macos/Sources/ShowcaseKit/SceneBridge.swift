@@ -3,9 +3,9 @@ import CoreGraphics
 import Foundation
 import NativeViewHost
 import NativeViewHostAbi
-import NativeViewSwiftUI
+import NativeViewWatchOS
 import NativeViewTextInputApple
-import NativeViewTextInputSwiftUI
+import NativeViewTextInputWatchOS
 
 public let kShowcaseSpansResourceId: UInt32 = 600
 
@@ -14,7 +14,7 @@ internal final class TextInputSceneState: SceneSurface, @unchecked Sendable {
     private var currentInputNodeId: NodeId = .null
     private var currentConfig = TextInputShowcaseConfig()
     private var currentStageSize = CGSize(width: 520, height: 132)
-    private var onDispatchedEvents: (@Sendable ([NativeViewSwiftUI.NvEvent]) -> Void)?
+    private var onDispatchedEvents: (@Sendable ([NativeViewWatchOS.NvEvent]) -> Void)?
 
     internal var inputNodeId: NodeId {
         withLock { currentInputNodeId }
@@ -24,7 +24,7 @@ internal final class TextInputSceneState: SceneSurface, @unchecked Sendable {
         withLock { currentConfig.value }
     }
 
-    func setEventObserver(_ observer: (@Sendable ([NativeViewSwiftUI.NvEvent]) -> Void)?) {
+    func setEventObserver(_ observer: (@Sendable ([NativeViewWatchOS.NvEvent]) -> Void)?) {
         withLock { onDispatchedEvents = observer }
     }
 
@@ -248,7 +248,7 @@ public final class TextInputSceneBridge: ObservableObject {
 
     public var inputNodeId: NodeId { sceneState.inputNodeId }
 
-    private func recordEvents(_ events: [NativeViewSwiftUI.NvEvent]) {
+    private func recordEvents(_ events: [NativeViewWatchOS.NvEvent]) {
         for ev in events {
             guard case let .tableText(table, eventId, text) = ev.payload,
                   table == NvTextInputTables.TextInput.key

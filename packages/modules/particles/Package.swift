@@ -7,11 +7,9 @@ let package = Package(
     products: [
         .library(name: "NativeViewParticlesAppleCore", targets: ["NativeViewParticlesAppleCore"]),
         .library(name: "NativeViewParticlesApple", targets: ["NativeViewParticlesApple"]),
-        .library(name: "NativeViewParticlesSwiftUI", targets: ["NativeViewParticlesSwiftUI"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
-        .package(path: "../../backends/swiftui"),
     ],
     targets: [
         .target(
@@ -32,17 +30,6 @@ let package = Package(
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],
             path: "apple/Sources/NativeViewParticlesApple"
-        ),
-        .target(
-            name: "NativeViewParticlesSwiftUI",
-            dependencies: [
-                "NativeViewParticlesApple",
-                "NativeViewParticlesAppleCore",
-                .product(name: "NativeViewSwiftUI", package: "swiftui"),
-                .product(name: "NativeViewHost", package: "host-swift"),
-                .product(name: "CNvAbi", package: "host-swift"),
-            ],
-            path: "swiftui/Sources/NativeViewParticlesSwiftUI"
         ),
         .testTarget(
             name: "NativeViewParticlesAppleTests",

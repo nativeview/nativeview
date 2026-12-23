@@ -1,5 +1,5 @@
-import NativeViewImageSwiftUI
-import NativeViewSwiftUI
+import NativeViewImageWatchOS
+import NativeViewWatchOS
 import SwiftUI
 
 @MainActor

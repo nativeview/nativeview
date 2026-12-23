@@ -77,7 +77,7 @@ Take a Rust `#[nativeview_hybrid_spec]` file declaring one or more `#[nv_hybrid_
 | `rn` | `<Name>NativeComponent.generated.ts`, `<Name>ComponentView.generated.mm`, `<Name>ViewManager.generated.kt`, `<Name>ReactPackage.generated.kt`, `<Name>RnwComponentView.generated.hpp` | Binary `RCTNvComponentView` (iOS), pure-`FrameLayout` `NvAndroidViewSurface` (Android, zero Compose), and `hosts/windows-shell` (RNW) |
 | `nitro-ui` | `src/specs/Native<Name>.nitro.ts`, `src/<Name>.ts`, `ios/HybridNative<Name>.swift`, `android/.../HybridNative<Name>.kt`, `nitro.json` | `margelo/nitro-ui` 0.3.0 bare view module over `RCTNvComponentView` (iOS) and `NvAndroidViewSurface` (Android) |
 | `web` | Light-DOM Custom Element `<nv-...>.generated.js` + `.generated.d.ts` + typed React `<Name>.generated.tsx` | `wasm-bindgen` `nativeview-web-shell` + `@nativeview/host` binary codecs |
-| `swiftui` | Typed SwiftUI `View` + `NvDirectEncodable` props struct | `NativeViewSwiftUI.NvSurfaceRepresentable` |
+| `swiftui` | Typed SwiftUI `View` + `NvDirectEncodable` props struct | `NativeViewApple` / `NativeViewWatchOS` (`NvSurfaceRepresentable`) |
 | `compose` | Typed Kotlin `@Composable` wrapper | `io.github.nativeview.compose.NvSurface` |
 | `flutter` | Typed Dart `StatefulWidget` + `dart:ffi` wrapper | `package:nativeview_flutter/nativeview_flutter.dart` (`NvCanvasView` + `NvCanvasController`) |
 
