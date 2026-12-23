@@ -9,6 +9,7 @@
     ],
     "types": [],
     "strict": true,
+    "allowJs": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
@@ -25,6 +26,7 @@
   },
   "include": [
     "index.ts",
+    "router.ts",
     "web.ts",
     "test/*.ts",
     "../../../core/host-ts/test/node.d.ts",

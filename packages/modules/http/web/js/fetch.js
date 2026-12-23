@@ -1,30 +1,49 @@
 // @ts-check
 /**
- * Browser `fetch()` implementation for the `nativeview-http` capability module.
- *
- * Enforces single-sourced limits from `./nv_http_policy.generated.js` (`HTTP_POLICY`,
- * `[INV:host-policy-single-source]`): URL length ceiling, default timeout, hard streaming
- * response byte ceiling (via `ReadableStream`), and redirect handling.
+ * Browser `fetch()` executor and lifecycle-safe `sendBrowserBeacon` for `nativeview-http`.
  */
 
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
+import { extractResourceTimingMetrics } from './metrics.js';
+import {
+  HttpStatus,
+  buildMultipartBody,
+  buildRequestInit,
+  httpStatusError,
+  isHttpStatusError,
+  resolveMethod,
+  resolveRequestBounds,
+  resolveStreamAndTransferBounds,
+  validateBrowserUrl,
+} from './request.js';
+
+export {
+  HttpStatus,
+  buildMultipartBody,
+  buildRequestInit,
+  httpStatusError,
+  isHttpStatusError,
+  resolveMethod,
+  resolveRequestBounds,
+  resolveStreamAndTransferBounds,
+  validateBrowserUrl,
+};
 
 /**
- * @typedef {{ name: string, value: string }} HttpHeader
- * @typedef {{
- *   method: string,
- *   url: string,
- *   headers?: HttpHeader[],
- *   body?: Uint8Array | null,
- *   timeoutMs?: number,
- *   maxResponseBytes?: number,
- *   followRedirects?: boolean,
- * }} BrowserHttpRequest
+ * @typedef {import('./request.js').HttpHeader} HttpHeader
+ * @typedef {import('./request.js').BrowserHttpRequest} BrowserHttpRequest
+ * @typedef {import('./request.js').BrowserWebFetchOptions} BrowserWebFetchOptions
+ * @typedef {import('./request.js').BrowserBodySource} BrowserBodySource
+ * @typedef {import('./request.js').BrowserMultipartPart} BrowserMultipartPart
+ * @typedef {import('./metrics.js').BrowserHttpMetrics} BrowserHttpMetrics
+ * @typedef {import('./metrics.js').PerformanceLike} PerformanceLike
  * @typedef {{
  *   status: number,
  *   headers: HttpHeader[],
  *   body: Uint8Array,
  *   finalUrl: string,
+ *   protocol: number,
+ *   metrics: BrowserHttpMetrics,
  * }} BrowserHttpResponse
  * @typedef {{
  *   promise: Promise<BrowserHttpResponse>,
@@ -32,138 +51,160 @@ import { NvHttpPolicy } from './nv_http_policy.generated.js';
  * }} CancellableHttpCall
  */
 
-const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
-const FORBIDDEN_HEADER_RE = /[\r\n\0]/;
-const NV_HTTP_ERR = Symbol('nvHttpStatus');
-
 /**
- * Creates a typed error carrying a Direct-FFI `NvModStatus` code.
- * @param {number} code
- * @param {string} message
+ * Extracts raw bytes from a beacon request body and enforces `NvHttpPolicy.maxBeaconBytes`.
+ * @param {BrowserHttpRequest} req
+ * @returns {Uint8Array<ArrayBuffer>}
  */
-function httpStatusError(code, message) {
-  return Object.assign(new Error(message), { code, [NV_HTTP_ERR]: true });
-}
-
-export const HttpStatus = Object.freeze({
-  Unsupported: -2,
-  PermissionDenied: -3,
-  InvalidArg: -4,
-  Cancelled: -6,
-  IoError: -7,
-});
-
-/**
- * Validates URL length, control chars, and scheme (`http:` / `https:`) against `NvHttpPolicy`.
- * @param {string} rawUrl
- * @returns {string}
- */
-export function validateBrowserUrl(rawUrl) {
-  const url = String(rawUrl ?? '').trim();
-  if (!url) {
-    throw httpStatusError(HttpStatus.InvalidArg, 'HTTP URL must not be empty');
+function extractBeaconBytes(req) {
+  /** @type {Uint8Array} */
+  let raw = new Uint8Array(0);
+  if (req.bodySource) {
+    if (req.bodySource.tag === 'Empty') {
+      raw = new Uint8Array(0);
+    } else if (req.bodySource.tag === 'Bytes') {
+      raw = req.bodySource.value;
+    } else {
+      throw httpStatusError(
+        HttpStatus.InvalidArg,
+        `send_beacon only supports Empty or Bytes body sources (got ${req.bodySource.tag})`,
+      );
+    }
+  } else if (req.body instanceof Uint8Array) {
+    raw = req.body;
+  } else if (req.body !== null && req.body !== undefined) {
+    throw httpStatusError(HttpStatus.InvalidArg, 'send_beacon requires Uint8Array body');
   }
-  const utf8Bytes = new TextEncoder().encode(url).byteLength;
-  if (utf8Bytes > NvHttpPolicy.maxUrlBytes) {
+  if (raw.byteLength > NvHttpPolicy.maxBeaconBytes) {
     throw httpStatusError(
       HttpStatus.InvalidArg,
-      `HTTP URL length (${utf8Bytes}) exceeds limit (${NvHttpPolicy.maxUrlBytes})`,
+      `HTTP beacon payload (${raw.byteLength}) exceeds limit (${NvHttpPolicy.maxBeaconBytes})`,
     );
   }
-  if (/[\x00-\x1f\x7f]/.test(url)) {
-    throw httpStatusError(HttpStatus.InvalidArg, 'HTTP URL contains control characters');
-  }
-  let parsed;
-  try {
-    const base =
-      typeof globalThis.location?.href === 'string' ? globalThis.location.href : undefined;
-    parsed = new URL(url, base);
-  } catch {
-    throw httpStatusError(HttpStatus.InvalidArg, `malformed HTTP URL: ${url}`);
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw httpStatusError(
-      HttpStatus.PermissionDenied,
-      `blocked non-HTTP scheme '${parsed.protocol}'`,
-    );
-  }
-  if (parsed.username || parsed.password) {
-    throw httpStatusError(HttpStatus.InvalidArg, 'URL userinfo credentials are not permitted');
-  }
-  return parsed.href;
-}
-
-/**
- * Resolves effective request bounds clamped to `NvHttpPolicy`.
- * @param {BrowserHttpRequest} req
- */
-export function resolveRequestBounds(req) {
-  const timeoutMs =
-    typeof req.timeoutMs === 'number' && req.timeoutMs > 0
-      ? req.timeoutMs
-      : NvHttpPolicy.defaultTimeoutMs;
-  const requestedCap =
-    typeof req.maxResponseBytes === 'number' && req.maxResponseBytes > 0
-      ? req.maxResponseBytes
-      : NvHttpPolicy.maxResponseBytes;
-  const maxResponseBytes = Math.min(requestedCap, NvHttpPolicy.maxResponseBytes);
-  const maxRedirects = req.followRedirects === false ? 0 : NvHttpPolicy.maxRedirects;
-  return { timeoutMs, maxResponseBytes, maxRedirects };
-}
-
-/**
- * Resolves single-sourced streaming credit, transfer progress throttle, and beacon limits
- * from `NvHttpPolicy` (`[INV:host-policy-single-source]`).
- */
-export function resolveStreamAndTransferBounds() {
-  return {
-    progressMinIntervalMs: NvHttpPolicy.progressMinIntervalMs,
-    progressMinBytesDelta: NvHttpPolicy.progressMinBytesDelta,
-    defaultStreamReadCredits: NvHttpPolicy.defaultStreamReadCredits,
-    maxBeaconBytes: NvHttpPolicy.maxBeaconBytes,
-  };
+  return /** @type {Uint8Array<ArrayBuffer>} */ (
+    raw.buffer instanceof ArrayBuffer ? raw : new Uint8Array(raw)
+  );
 }
 
 /**
  * Dispatches a lifecycle-safe browser beacon bounded by `NvHttpPolicy.maxBeaconBytes`.
- * @param {string} rawUrl
- * @param {Uint8Array | null | undefined} body
+ *
+ * Uses `fetch(..., { keepalive: true })` with `navigator.sendBeacon` fallback for header-free POST.
+ * Also supports the legacy 4-arg positional `(rawUrl, body, contentType, beaconImpl)` form.
+ *
+ * @param {string | BrowserHttpRequest} reqOrUrl
+ * @param {Uint8Array | null | {
+ *   fetchImpl?: typeof globalThis.fetch | null,
+ *   beaconImpl?: ((url: string, data?: BodyInit | null) => boolean) | null,
+ *   preferNavigatorBeacon?: boolean,
+ * }} [bodyOrOpts]
  * @param {string} [contentType]
- * @param {((url: string, data?: BodyInit | null) => boolean) | null} [beaconImpl]
+ * @param {((url: string, data?: BodyInit | null) => boolean) | null} [legacyBeaconImpl]
  * @returns {boolean}
  */
-export function sendBrowserBeacon(rawUrl, body, contentType, beaconImpl) {
-  const targetUrl = validateBrowserUrl(rawUrl);
-  const bytes = body ? new Uint8Array(body) : new Uint8Array(0);
-  if (bytes.byteLength > NvHttpPolicy.maxBeaconBytes) {
-    throw httpStatusError(
-      HttpStatus.InvalidArg,
-      `HTTP beacon payload (${bytes.byteLength}) exceeds limit (${NvHttpPolicy.maxBeaconBytes})`,
-    );
+export function sendBrowserBeacon(reqOrUrl, bodyOrOpts, contentType, legacyBeaconImpl) {
+  if (typeof reqOrUrl === 'string') {
+    const targetUrl = validateBrowserUrl(reqOrUrl);
+    const bytes = bodyOrOpts instanceof Uint8Array ? new Uint8Array(bodyOrOpts) : new Uint8Array(0);
+    if (bytes.byteLength > NvHttpPolicy.maxBeaconBytes) {
+      throw httpStatusError(
+        HttpStatus.InvalidArg,
+        `HTTP beacon payload (${bytes.byteLength}) exceeds limit (${NvHttpPolicy.maxBeaconBytes})`,
+      );
+    }
+    const fn =
+      typeof legacyBeaconImpl === 'function'
+        ? legacyBeaconImpl
+        : typeof globalThis.navigator?.sendBeacon === 'function'
+          ? globalThis.navigator.sendBeacon.bind(globalThis.navigator)
+          : null;
+    if (fn) {
+      const payload =
+        typeof Blob === 'function' && contentType ? new Blob([bytes], { type: contentType }) : bytes;
+      return Boolean(fn(targetUrl, payload));
+    }
+    if (typeof globalThis.fetch === 'function') {
+      /** @type {RequestInit} */
+      const init = { method: 'POST', keepalive: true, body: bytes.byteLength > 0 ? bytes : undefined };
+      if (contentType) init.headers = { 'content-type': contentType };
+      void Promise.resolve(globalThis.fetch(targetUrl, init)).catch(() => {});
+      return true;
+    }
+    throw httpStatusError(HttpStatus.Unsupported, 'neither navigator.sendBeacon nor fetch is available');
   }
-  const fn =
-    typeof beaconImpl === 'function'
-      ? beaconImpl
-      : typeof globalThis.navigator?.sendBeacon === 'function'
-        ? globalThis.navigator.sendBeacon.bind(globalThis.navigator)
-        : null;
-  if (!fn) {
-    throw httpStatusError(HttpStatus.Unsupported, 'navigator.sendBeacon is unavailable');
+
+  const opts = bodyOrOpts && !(bodyOrOpts instanceof Uint8Array) ? bodyOrOpts : {};
+  const bytes = extractBeaconBytes(reqOrUrl);
+  const built = buildRequestInit({
+    ...reqOrUrl,
+    method: reqOrUrl.method ?? 'POST',
+    bodySource: bytes.byteLength > 0 ? { tag: 'Bytes', value: bytes } : { tag: 'Empty' },
+    webOptions: { ...(reqOrUrl.webOptions ?? {}), keepalive: true },
+  });
+
+  const hdrs = Array.isArray(reqOrUrl.headers) ? reqOrUrl.headers : [];
+  const headerFreePost =
+    built.method === 'POST' &&
+    hdrs.every((h) => h.name.toLowerCase() === 'content-type') &&
+    !reqOrUrl.webOptions?.integrity &&
+    !reqOrUrl.webOptions?.referrerPolicy &&
+    reqOrUrl.webOptions?.mode === undefined;
+
+  const beaconFn =
+    typeof opts.beaconImpl === 'function'
+      ? opts.beaconImpl
+      : opts.beaconImpl === null
+        ? null
+        : typeof globalThis.navigator?.sendBeacon === 'function'
+          ? globalThis.navigator.sendBeacon.bind(globalThis.navigator)
+          : null;
+  const fetchFn =
+    typeof opts.fetchImpl === 'function'
+      ? opts.fetchImpl
+      : opts.fetchImpl === null
+        ? null
+        : typeof globalThis.fetch === 'function'
+          ? globalThis.fetch
+          : null;
+
+  const tryNavigatorBeacon = () => {
+    if (!beaconFn || !headerFreePost) return null;
+    const ct = hdrs.find((h) => h.name.toLowerCase() === 'content-type')?.value;
+    const payload = typeof Blob === 'function' && ct ? new Blob([bytes], { type: ct }) : bytes;
+    return Boolean(beaconFn(built.targetUrl, payload));
+  };
+
+  if (opts.preferNavigatorBeacon) {
+    const sent = tryNavigatorBeacon();
+    if (sent !== null) return sent;
   }
-  const payload =
-    typeof Blob === 'function' && contentType
-      ? new Blob([bytes], { type: contentType })
-      : bytes;
-  return Boolean(fn(targetUrl, payload));
+
+  if (fetchFn) {
+    try {
+      const p = fetchFn(built.targetUrl, built.init);
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+      return true;
+    } catch {
+      const fallback = tryNavigatorBeacon();
+      if (fallback !== null) return fallback;
+      return false;
+    }
+  }
+
+  const fallback = tryNavigatorBeacon();
+  if (fallback !== null) return fallback;
+  throw httpStatusError(HttpStatus.Unsupported, 'neither fetch(keepalive) nor navigator.sendBeacon is available');
 }
 
 /**
- * Starts a cancellable browser `fetch()` request enforcing `NvHttpPolicy` bounds.
+ * Starts a cancellable browser `fetch()` request enforcing `NvHttpPolicy` bounds and capturing
+ * `PerformanceResourceTiming` metrics.
  * @param {BrowserHttpRequest} req
  * @param {typeof globalThis.fetch} [fetchImpl]
+ * @param {PerformanceLike | null} [perfImpl]
  * @returns {CancellableHttpCall}
  */
-export function sendBrowserHttp(req, fetchImpl = globalThis.fetch) {
+export function sendBrowserHttp(req, fetchImpl = globalThis.fetch, perfImpl = undefined) {
   const ac = new AbortController();
   let timedOut = false;
   let timer = /** @type {ReturnType<typeof setTimeout> | null} */ (null);
@@ -184,32 +225,8 @@ export function sendBrowserHttp(req, fetchImpl = globalThis.fetch) {
     if (typeof fetchImpl !== 'function') {
       throw httpStatusError(HttpStatus.Unsupported, 'globalThis.fetch is unavailable');
     }
-    const method = String(req.method ?? 'GET').toUpperCase();
-    if (!ALLOWED_METHODS.has(method)) {
-      throw httpStatusError(HttpStatus.InvalidArg, `unsupported HTTP method '${method}'`);
-    }
-    const targetUrl = validateBrowserUrl(req.url);
-    const { timeoutMs, maxResponseBytes, maxRedirects } = resolveRequestBounds(req);
-
-    const headers = new Headers();
-    if (Array.isArray(req.headers)) {
-      for (const h of req.headers) {
-        if (!h || !h.name || FORBIDDEN_HEADER_RE.test(h.name) || FORBIDDEN_HEADER_RE.test(h.value)) {
-          throw httpStatusError(HttpStatus.InvalidArg, 'invalid HTTP header name or value');
-        }
-        try {
-          headers.append(h.name, h.value);
-        } catch {
-          throw httpStatusError(HttpStatus.InvalidArg, 'invalid HTTP header name or value');
-        }
-      }
-    }
-
-    const canSendBody = method !== 'GET' && method !== 'HEAD';
-    const body =
-      canSendBody && req.body && req.body.byteLength > 0
-        ? new Uint8Array(req.body)
-        : undefined;
+    const { targetUrl, method, init, timeoutMs, maxResponseBytes, maxRedirects, requestWireBytes } =
+      buildRequestInit(req, ac.signal);
 
     if (timeoutMs > 0) {
       timer = setTimeout(() => {
@@ -222,18 +239,13 @@ export function sendBrowserHttp(req, fetchImpl = globalThis.fetch) {
       }, timeoutMs);
     }
 
+    const perf = perfImpl === undefined ? globalThis.performance : perfImpl;
+    const now = () => (typeof perf?.now === 'function' ? perf.now() : Date.now());
+    const startMs = now();
+
     try {
-      /** @type {RequestInit} */
-      const init = {
-        method,
-        headers,
-        redirect: maxRedirects > 0 ? 'follow' : 'manual',
-        signal: ac.signal,
-      };
-      if (body !== undefined) {
-        init.body = body;
-      }
       const res = await fetchImpl(targetUrl, init);
+      const finalUrl = res.url || targetUrl;
 
       if (maxRedirects === 0 && res.type === 'opaqueredirect') {
         try {
@@ -241,14 +253,26 @@ export function sendBrowserHttp(req, fetchImpl = globalThis.fetch) {
         } catch {
           // ignore
         }
+        const metrics = extractResourceTimingMetrics({
+          requestUrl: targetUrl,
+          finalUrl,
+          startMs,
+          endMs: now(),
+          decodedBytes: 0,
+          requestWireBytes,
+          perf,
+        });
         return {
           status: res.status || 302,
           headers: [],
           body: new Uint8Array(0),
-          finalUrl: res.url || targetUrl,
+          finalUrl,
+          protocol: metrics.protocol,
+          metrics,
         };
       }
 
+      /** @type {Uint8Array} */
       let outBody;
       if (method === 'HEAD' || res.status === 204 || res.status === 304) {
         try {
@@ -323,29 +347,30 @@ export function sendBrowserHttp(req, fetchImpl = globalThis.fetch) {
       /** @type {HttpHeader[]} */
       const respHeaders = [];
       if (res.headers && typeof res.headers.forEach === 'function') {
-        res.headers.forEach((value, name) => {
-          respHeaders.push({ name, value });
-        });
+        res.headers.forEach((value, name) => respHeaders.push({ name, value }));
       }
-
+      const metrics = extractResourceTimingMetrics({
+        requestUrl: targetUrl,
+        finalUrl,
+        startMs,
+        endMs: now(),
+        decodedBytes: outBody.byteLength,
+        requestWireBytes,
+        perf,
+      });
       return {
         status: res.status,
         headers: respHeaders,
         body: outBody,
-        finalUrl: res.url || targetUrl,
+        finalUrl,
+        protocol: metrics.protocol,
+        metrics,
       };
     } catch (err) {
-      if (err && typeof err === 'object' && NV_HTTP_ERR in err) {
-        throw err;
-      }
-      if (timedOut) {
-        throw httpStatusError(HttpStatus.IoError, 'browser fetch timed out');
-      }
-      if (ac.signal.aborted) {
-        throw httpStatusError(HttpStatus.Cancelled, 'browser fetch cancelled');
-      }
-      const msg = err instanceof Error ? err.message : String(err);
-      throw httpStatusError(HttpStatus.IoError, msg);
+      if (isHttpStatusError(err)) throw err;
+      if (timedOut) throw httpStatusError(HttpStatus.IoError, 'browser fetch timed out');
+      if (ac.signal.aborted) throw httpStatusError(HttpStatus.Cancelled, 'browser fetch cancelled');
+      throw httpStatusError(HttpStatus.IoError, err instanceof Error ? err.message : String(err));
     } finally {
       if (timer !== null) {
         clearTimeout(timer);

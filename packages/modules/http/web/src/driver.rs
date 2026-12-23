@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::NvModStatus;
 use nativeview_http::{
-    HttpAsyncBackend, HttpDoneFn, HttpRequest, HttpResponse, MAX_RESPONSE_BYTES, MAX_URL_BYTES,
-    parse_url, validate_header_name, validate_header_value,
+    HttpAsyncBackend, HttpBodySource, HttpDoneFn, HttpRequest, HttpResponse, MAX_RESPONSE_BYTES,
+    MAX_URL_BYTES, parse_url, validate_header_name, validate_header_value,
 };
 
 /// Low-level driver bridging [`BrowserHttpBackend`] to `globalThis.fetch` on `wasm32` or a
@@ -20,12 +20,38 @@ pub trait FetchDriver: Send + Sync {
     fn cancel(&self, _request_id: u64) {}
 }
 
+fn is_valid_http_token(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(
+                    b,
+                    b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'.' | b'^'
+                        | b'_' | b'`' | b'|' | b'~'
+                )
+        })
+}
+
 /// Validates and normalizes `req` against single-sourced `nativeview-http` rules before passing
 /// it to the browser `fetch()` bridge.
 pub fn validate_browser_request(req: &HttpRequest) -> Result<HttpRequest, NvModStatus> {
     let parsed = parse_url(&req.url, MAX_URL_BYTES as usize).map_err(|e| {
         nativeview_http::http_error_to_status(&e)
     })?;
+    if let Some(ref custom) = req.custom_method {
+        let trimmed = custom.trim();
+        if !is_valid_http_token(trimmed)
+            || matches!(
+                trimmed.to_ascii_uppercase().as_str(),
+                "CONNECT" | "TRACE" | "TRACK"
+            )
+        {
+            return Err(NvModStatus::InvalidArg);
+        }
+    }
+    if matches!(req.body_source, Some(HttpBodySource::File { .. })) {
+        return Err(NvModStatus::Unsupported);
+    }
     for h in &req.headers {
         validate_header_name(&h.name).map_err(|e| nativeview_http::http_error_to_status(&e))?;
         validate_header_value(&h.value).map_err(|e| nativeview_http::http_error_to_status(&e))?;

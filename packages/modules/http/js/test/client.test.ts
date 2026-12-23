@@ -249,6 +249,93 @@ test('HttpClient.fromWasm + WasmServiceRouter execute live Rust wasm32 HttpHybri
         () => pending,
         (e: unknown) => e instanceof _nv.DirectError && e.code === _nv.ModStatus.Cancelled,
       );
+
+      // 5. v2 Capabilities + credit-gated openStream + sendBeacon through WASM & WasmServiceRouter
+      const caps = routedClient.capabilities();
+      assert.equal(caps.streamingResponse, true);
+      assert.equal(caps.pauseResume, true);
+      assert.equal(caps.transactionMetrics, true);
+      assert.equal(caps.keepaliveBeacon, true);
+      assert.equal(caps.hardenedSsrf, false);
+
+      const streamAc = new AbortController();
+      let streamId = 0n;
+      let streamStatus = 0;
+      const chunks: string[] = [];
+      let closedStatus = -1;
+      const headDone = (async () => {
+        for await (const ev of routedClient.responseHead(streamAc.signal)) {
+          if (ev.streamId === streamId) {
+            streamStatus = ev.head.status;
+            break;
+          }
+        }
+      })();
+      const chunkDone = (async () => {
+        for await (const ev of routedClient.streamChunk(streamAc.signal)) {
+          if (ev.streamId !== streamId) continue;
+          assert.ok(ev.chunk.byteLength <= 8, `credit window violated: ${ev.chunk.byteLength} > 8`);
+          chunks.push(_nv.decodeUtf8Strict(ev.chunk));
+          if (!ev.eof) routedClient.grantReadCredits(streamId, 8);
+          else break;
+        }
+      })();
+      const closedDone = (async () => {
+        for await (const ev of routedClient.streamClosed(streamAc.signal)) {
+          if (ev.streamId === streamId) {
+            closedStatus = ev.status;
+            break;
+          }
+        }
+      })();
+      streamId = routedClient.openStream(
+        0n,
+        makeReq({
+          method: HttpMethod.Get,
+          url: `${srv.baseUrl}/hello`,
+          headers: [],
+          body: new Uint8Array(0),
+          timeoutMs: 5_000,
+          maxResponseBytes: 65_536,
+          followRedirects: true,
+        }),
+        8,
+      );
+      await Promise.all([headDone, chunkDone, closedDone]);
+      streamAc.abort();
+      assert.equal(streamStatus, 200);
+      assert.equal(chunks.join(''), 'hello-from-node-http-server');
+      assert.equal(closedStatus, _nv.ModStatus.Ok);
+
+      const beaconOk = routedClient.sendBeacon(
+        0n,
+        makeReq({
+          method: HttpMethod.Post,
+          url: `${srv.baseUrl}/echo`,
+          headers: [],
+          body: _nv.encodeUtf8Strict('beacon-ping'),
+          timeoutMs: 0,
+          maxResponseBytes: 0,
+          followRedirects: false,
+        }),
+      );
+      assert.equal(beaconOk, true);
+      assert.throws(
+        () =>
+          routedClient.sendBeacon(
+            0n,
+            makeReq({
+              method: HttpMethod.Post,
+              url: `${srv.baseUrl}/echo`,
+              headers: [],
+              body: new Uint8Array(70_000),
+              timeoutMs: 0,
+              maxResponseBytes: 0,
+              followRedirects: false,
+            }),
+          ),
+        (e: unknown) => e instanceof _nv.DirectError && e.code === _nv.ModStatus.InvalidArg,
+      );
     } finally {
       loaded.dispose();
     }
