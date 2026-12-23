@@ -228,7 +228,6 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
   - **Deep-Link Delivery**: live off-machine Win32 `WM_COPYDATA`, Linux GIO/desktop `AF_UNIX`, and Android APK runtime QA.
   - **Native `WebView` & `VideoPlayer` Desktop**: live Linux (`webkitgtk-6.0`/`gstreamer-1.0`/`Qt6WebEngineWidgets`/`Qt6MultimediaWidgets`) and Windows (`samuel-pc` Edge WebView2 / Media Foundation) runtime QA.
   - **Track 1B-2 / 3B & TV**: Android emulator / Compose instrumentation CI; Dart/TS `wasm32` `SceneReader` wiring once a `wasm32` `libnv_runtime` publisher exists; Linux Vulkan DMA-BUF hardware parity tests; physical on-device Tizen/webOS TV validation.
-- [ ] **Tooling: `kache` compiler wrapper**: local repo scripts (`scripts/lib/cargo.sh`) now auto-route through `forge +<pinned>` when installed locally (bypassing global `~/.cargo/config.toml` `kache`, which stalled proc-macro compiles and moved incremental dirs). Keep `RUSTC_WRAPPER= CARGO_INCREMENTAL=0` as escape hatch for plain `cargo` until global `kache` is retired or fixed.
 
 ---
 
