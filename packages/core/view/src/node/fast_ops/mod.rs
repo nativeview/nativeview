@@ -208,14 +208,6 @@ impl FastOp {
     }
 
     #[inline]
-    pub(crate) fn memo_copy<T: Copy + 'static>(
-        memo: Memo<T>,
-        write: fn(&mut Transaction<'_>, NodeId, T),
-    ) -> Self {
-        Self::from_payload(SourceCopy(memo, write))
-    }
-
-    #[inline]
     pub(crate) fn fn_copy<T: Copy + 'static, F: Fn() -> T + 'static>(
         f: F,
         write: fn(&mut Transaction<'_>, NodeId, T),
@@ -248,22 +240,6 @@ impl FastOp {
         write: fn(&mut Transaction<'_>, NodeId, Option<T>),
     ) -> Self {
         Self::from_payload(SourceSomeCopy(sig, write))
-    }
-
-    #[inline]
-    pub(crate) fn memo_opt_copy<T: Copy + 'static>(
-        memo: Memo<Option<T>>,
-        write: fn(&mut Transaction<'_>, NodeId, Option<T>),
-    ) -> Self {
-        Self::from_payload(SourceCopy(memo, write))
-    }
-
-    #[inline]
-    pub(crate) fn memo_some_copy<T: Copy + 'static>(
-        memo: Memo<T>,
-        write: fn(&mut Transaction<'_>, NodeId, Option<T>),
-    ) -> Self {
-        Self::from_payload(SourceSomeCopy(memo, write))
     }
 
     #[inline]

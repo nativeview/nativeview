@@ -398,17 +398,6 @@ impl View for ScopedTheme {
                 });
                 Some(ScopedEnvSource::Always(sig))
             }
-            OptProp::MemoSome(src) => {
-                let initial = in_scope(effect_scope, || untrack(|| src.get()));
-                let sig = LocalSignal::new_in_scope(effect_scope, initial);
-                create_effect_in_scope(effect_scope, move || {
-                    let next = src.get();
-                    if sig.with_untracked(|cur| !style_env_bits_eq(cur, &next)) {
-                        let _ = sig.try_set(next);
-                    }
-                });
-                Some(ScopedEnvSource::Always(sig))
-            }
             reactive_env => {
                 let parent_env = parent_scope.as_ref().and_then(|p| p.env);
                 let initial = in_scope(effect_scope, || {

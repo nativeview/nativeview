@@ -8,7 +8,7 @@ use nativeview_reactive::{ReadSignal, ScopeId};
 
 use super::range::ForKeyedRange;
 use super::retain::RetainPolicy;
-use super::rows::{mount_keyed, RowHooks};
+use super::rows::{make_retain_factory, mount_keyed, RetainFactory, RowHooks};
 use crate::context::{ChildTarget, MountCx};
 use crate::prop::{IntoProp, Prop};
 use crate::view::View;
@@ -20,7 +20,7 @@ use crate::view::View;
 pub struct ForKeyed<K: 'static, VF, V> {
     each: Prop<Vec<K>>,
     render_row: VF,
-    retain: Option<RetainPolicy>,
+    retain: Option<RetainFactory<K, ()>>,
     _marker: PhantomData<fn() -> V>,
 }
 
@@ -56,7 +56,7 @@ where
     #[inline]
     #[must_use]
     pub fn retain(mut self, policy: RetainPolicy) -> Self {
-        self.retain = Some(policy);
+        self.retain = Some(make_retain_factory(policy));
         self
     }
 }

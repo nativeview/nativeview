@@ -237,7 +237,7 @@ impl<T: 'static> IntoProp<T, ReadSignalMarker> for ReadSignal<T> {
 impl<T: 'static> IntoProp<T, MemoMarker> for Memo<T> {
     #[inline]
     fn into_prop(self) -> Prop<T> {
-        Prop::Memo(self)
+        Prop::Signal(self.read_only())
     }
 
     #[inline]
@@ -245,7 +245,7 @@ impl<T: 'static> IntoProp<T, MemoMarker> for Memo<T> {
     where
         T: Copy,
     {
-        FastOp::memo_copy(self, write)
+        FastOp::signal_copy(self.read_only(), write)
     }
 }
 

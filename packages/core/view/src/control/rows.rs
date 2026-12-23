@@ -1,6 +1,7 @@
 //! Shared keyed-row reconciler behind [`super::For`] and [`super::ForKeyed`]: duplicate-key
 //! deduplication, reusable zero-alloc steady-state scratch buffers, panic/fault-safe row
-//! mounting, and optional retention of rows that leave the list.
+//! mounting, and opt-in retention of rows that leave the list (never instantiated for
+//! non-retaining lists).
 
 use core::hash::Hash;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
@@ -39,6 +40,51 @@ impl<K, X> RetainSlot for Row<K, X> {
     }
 }
 
+/// Type-erased retention store constructed ONLY when `.retain(policy)` is called, so the 99% of
+/// keyed lists without retention never monomorphize `RetainSet` or `LruMap`.
+pub(super) trait ErasedRowRetain<K, X> {
+    fn track_pressure(&self) -> Option<MemoryPressureLevel>;
+    fn show(&mut self, key: &K) -> Option<Row<K, X>>;
+    fn take_snapshot(&mut self, key: &K) -> Option<Vec<u8>>;
+    fn hide(&mut self, cx: &mut MountCx<'_>, key: K, row: Row<K, X>);
+    fn trim(&mut self, cx: &mut MountCx<'_>, pressure: Option<MemoryPressureLevel>);
+}
+
+impl<K: Eq + Hash + Clone + 'static, X> ErasedRowRetain<K, X> for RetainSet<K, Row<K, X>> {
+    fn track_pressure(&self) -> Option<MemoryPressureLevel> {
+        RetainSet::track_pressure(self)
+    }
+
+    fn show(&mut self, key: &K) -> Option<Row<K, X>> {
+        RetainSet::show(self, key)
+    }
+
+    fn take_snapshot(&mut self, key: &K) -> Option<Vec<u8>> {
+        RetainSet::take_snapshot(self, key)
+    }
+
+    fn hide(&mut self, cx: &mut MountCx<'_>, key: K, row: Row<K, X>) {
+        RetainSet::hide(self, cx, key, row, KeepAlive::Inherit);
+    }
+
+    fn trim(&mut self, cx: &mut MountCx<'_>, pressure: Option<MemoryPressureLevel>) {
+        RetainSet::trim(self, cx, pressure);
+    }
+}
+
+/// Lazy factory creating a boxed [`ErasedRowRetain`] when `.retain(policy)` was configured.
+pub(super) type RetainFactory<K, X> =
+    Box<dyn FnOnce(ScopeId, RegionId) -> Box<dyn ErasedRowRetain<K, X>>>;
+
+/// Constructs a [`RetainFactory`] for `policy` (called only from `.retain(policy)`).
+pub(super) fn make_retain_factory<K: Eq + Hash + Clone + 'static, X: 'static>(
+    policy: RetainPolicy,
+) -> RetainFactory<K, X> {
+    Box::new(move |parent_scope, pool| {
+        Box::new(RetainSet::<K, Row<K, X>>::new(parent_scope, policy).pooled(pool))
+    })
+}
+
 /// How a list builds, renders, and reuses its rows.
 pub(super) trait RowHooks<K, Item> {
     /// Per-row state created in the row scope before rendering.
@@ -74,22 +120,11 @@ pub(super) enum Staged {
     New,
 }
 
-/// Rows of one keyed list plus the scratch buffers of its two-phase reconciliation.
-///
-/// Phase 1 ([`Self::begin_plan`] / [`Self::stage`]) runs while the source slice is borrowed and
-/// stages only new items. Phase 2 ([`Self::commit`]) runs after the source borrow is released, so
-/// row cleanup and rendering may write back to the source signal.
-pub(super) struct KeyedRows<K, Item, X> {
-    rows: Vec<Row<K, X>>,
-    old_index: FxHashMap<K, usize>,
-    seen_keys: FxHashMap<K, ()>,
+/// Non-generic core state & reconciliation driver shared by every [`KeyedRows<K, Item, X>`].
+struct KeyedCore {
     used_old: Vec<bool>,
     new_to_old: Vec<usize>,
-    new_keys: Vec<Option<K>>,
-    new_items: Vec<Option<Item>>,
-    old_slots: Vec<Option<Row<K, X>>>,
     next_children: Vec<RegionChild>,
-    retain: Option<RetainSet<K, Row<K, X>>>,
     pressure: Option<MemoryPressureLevel>,
     parent: NodeId,
     token_palette: Option<TokenPaletteId>,
@@ -98,98 +133,75 @@ pub(super) struct KeyedRows<K, Item, X> {
     enclosing_error: Option<ErrorContext>,
 }
 
-impl<K: Eq + Hash + Clone + 'static, Item, X> KeyedRows<K, Item, X> {
-    /// Allocates the list region under `target`. With `retain`, the list sits in the active
-    /// branch of a switch whose inactive branch parks hidden rows.
-    pub(super) fn new(
+/// Type-erased row operations bridging typed `KeyedRows` storage to non-generic [`KeyedCore::commit`].
+trait CommitOps {
+    fn old_len(&self) -> usize;
+    fn move_live_to_old_slots(&mut self);
+    fn release_old_slot(&mut self, cx: &mut MountCx<'_>, old_idx: usize);
+    fn take_old_slot_to_live(&mut self, old_idx: usize) -> Option<RegionId>;
+    fn restore_remaining(&mut self, next_children: &mut Vec<RegionChild>);
+    fn try_reuse_retained(&mut self, pos: usize) -> Option<RegionId>;
+    fn has_staged(&self, pos: usize) -> bool;
+    fn take_snapshot(&mut self, pos: usize) -> Option<Vec<u8>>;
+    fn prepare_and_mount(
+        &mut self,
+        cx: &mut MountCx<'_>,
+        pos: usize,
+        scope: ScopeId,
+        region: RegionId,
+        parent: NodeId,
+        palette: Option<TokenPaletteId>,
+        snapshot: Option<Vec<u8>>,
+    ) -> Result<bool, Box<dyn core::any::Any + Send>>;
+    fn finish_retain(&mut self, cx: &mut MountCx<'_>, pressure: Option<MemoryPressureLevel>);
+}
+
+impl KeyedCore {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn new(
         cx: &mut MountCx<'_>,
         target: &mut ChildTarget<'_>,
-        retain: Option<RetainPolicy>,
-    ) -> Self {
+        has_retain: bool,
+    ) -> (Self, Option<RegionId>) {
         let parent_scope = current_scope_id();
-        let (list_region, retain) = match retain {
-            Some(policy) => {
-                let (_, [list_region, pool]) = target.push_switch(cx, 0);
-                let set = RetainSet::new(parent_scope, policy).pooled(pool);
-                (list_region, Some(set))
-            }
-            None => (target.push_group(cx), None),
-        };
-        Self {
-            rows: Vec::new(),
-            old_index: FxHashMap::default(),
-            seen_keys: FxHashMap::default(),
-            used_old: Vec::new(),
-            new_to_old: Vec::new(),
-            new_keys: Vec::new(),
-            new_items: Vec::new(),
-            old_slots: Vec::new(),
-            next_children: Vec::new(),
-            retain,
-            pressure: None,
-            parent: target.parent(),
-            token_palette: target.token_palette(),
-            list_region,
-            parent_scope,
-            enclosing_error: try_use_context::<ErrorContext>(),
-        }
-    }
-
-    /// Live row at `idx` (in list order).
-    #[inline]
-    pub(super) fn row(&self, idx: usize) -> &Row<K, X> {
-        &self.rows[idx]
-    }
-
-    /// Resets the scratch buffers and indexes the live rows by key.
-    pub(super) fn begin_plan(&mut self) {
-        self.old_index.clear();
-        for (idx, row) in self.rows.iter().enumerate() {
-            self.old_index.insert(row.key.clone(), idx);
-        }
-        self.seen_keys.clear();
-        self.used_old.clear();
-        self.used_old.resize(self.rows.len(), false);
-        self.new_to_old.clear();
-        self.new_keys.clear();
-        self.new_items.clear();
-    }
-
-    /// Stages the source item at `item_idx` with `key`, cloning it via `item` only when new.
-    pub(super) fn stage(&mut self, item_idx: usize, key: K, item: impl FnOnce() -> Item) -> Staged {
-        if self.seen_keys.insert(key.clone(), ()).is_some() {
-            #[cfg(debug_assertions)]
-            eprintln!("nativeview-view: duplicate key in keyed list skipped (index {item_idx})");
-            #[cfg(not(debug_assertions))]
-            let _ = item_idx;
-            return Staged::Duplicate;
-        }
-        if let Some(&old_idx) = self.old_index.get(&key) {
-            self.used_old[old_idx] = true;
-            self.new_to_old.push(old_idx);
-            self.new_keys.push(None);
-            self.new_items.push(None);
-            Staged::Matched(old_idx)
+        let (list_region, pool) = if has_retain {
+            let (_, [list_region, pool]) = target.push_switch(cx, 0);
+            (list_region, Some(pool))
         } else {
-            self.new_to_old.push(usize::MAX);
-            self.new_keys.push(Some(key));
-            self.new_items.push(Some(item()));
-            Staged::New
-        }
+            (target.push_group(cx), None)
+        };
+        (
+            Self {
+                used_old: Vec::new(),
+                new_to_old: Vec::new(),
+                next_children: Vec::new(),
+                pressure: None,
+                parent: target.parent(),
+                token_palette: target.token_palette(),
+                list_region,
+                parent_scope,
+                enclosing_error: try_use_context::<ErrorContext>(),
+            },
+            pool,
+        )
     }
 
-    /// Whether the staged batch keeps every live row at its index (Phase 2 can be skipped).
-    pub(super) fn in_place(&self) -> bool {
-        self.new_to_old.len() == self.rows.len()
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn begin_plan(&mut self, row_count: usize) {
+        self.used_old.clear();
+        self.used_old.resize(row_count, false);
+        self.new_to_old.clear();
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn in_place(&self, row_count: usize) -> bool {
+        self.new_to_old.len() == row_count
             && self.new_to_old.iter().enumerate().all(|(i, &old)| old == i)
     }
 
-    /// Mounts, reuses, moves, hides, and disposes rows to match the staged batch.
-    pub(super) fn commit<H>(&mut self, cx: &mut MountCx<'_>, hooks: &H)
-    where
-        H: RowHooks<K, Item, Extra = X>,
-    {
-        let old_len = self.rows.len();
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn commit(&mut self, cx: &mut MountCx<'_>, ops: &mut dyn CommitOps) {
+        let old_len = ops.old_len();
         let count = self.new_to_old.len();
         let pure_append = count > old_len
             && self.new_to_old[..old_len]
@@ -199,48 +211,39 @@ impl<K: Eq + Hash + Clone + 'static, Item, X> KeyedRows<K, Item, X> {
         self.next_children.clear();
 
         if pure_append {
-            // Existing rows stay at `0..old_len`; only the tail is added.
             for pos in old_len..count {
-                let Some((row, faulted)) = self.acquire(cx, pos, hooks, true) else {
+                let Some((region, faulted)) = self.acquire(cx, pos, ops, true) else {
                     continue;
                 };
-                self.next_children.push(RegionChild::Group(row.region));
-                self.rows.push(row);
+                self.next_children.push(RegionChild::Group(region));
                 if faulted {
                     break;
                 }
             }
             cx.regions
                 .append_group_children(self.list_region, &self.next_children);
-            self.finish(cx);
+            self.finish(cx, ops);
             return;
         }
 
-        // Move old rows into reusable `Option` slots (0 heap allocations in steady state).
-        self.old_slots.clear();
-        self.old_slots.extend(self.rows.drain(..).map(Some));
+        ops.move_live_to_old_slots();
 
-        // Release removed rows in deterministic old order (never iterating the hash map).
         for old_idx in 0..self.used_old.len() {
-            if !self.used_old[old_idx]
-                && let Some(removed) = self.old_slots[old_idx].take()
-            {
-                self.release(cx, removed);
+            if !self.used_old[old_idx] {
+                ops.release_old_slot(cx, old_idx);
             }
         }
 
         for pos in 0..count {
             let old_idx = self.new_to_old[pos];
             if old_idx != usize::MAX
-                && let Some(row) = self.old_slots[old_idx].take()
+                && let Some(region) = ops.take_old_slot_to_live(old_idx)
             {
-                self.next_children.push(RegionChild::Group(row.region));
-                self.rows.push(row);
-            } else if let Some((row, faulted)) = self.acquire(cx, pos, hooks, false) {
-                self.next_children.push(RegionChild::Group(row.region));
-                self.rows.push(row);
+                self.next_children.push(RegionChild::Group(region));
+            } else if let Some((region, faulted)) = self.acquire(cx, pos, ops, false) {
+                self.next_children.push(RegionChild::Group(region));
                 if faulted {
-                    self.restore_remaining();
+                    ops.restore_remaining(&mut self.next_children);
                     break;
                 }
             }
@@ -248,39 +251,159 @@ impl<K: Eq + Hash + Clone + 'static, Item, X> KeyedRows<K, Item, X> {
 
         cx.regions
             .replace_group_children(self.list_region, &self.next_children);
-        self.finish(cx);
+        self.finish(cx, ops);
     }
 
-    /// Re-shows the retained row of staged position `pos` or mounts a new one. Returns the row
-    /// and whether mounting it faulted or tripped the enclosing error boundary.
-    fn acquire<H>(
+    fn acquire(
         &mut self,
         cx: &mut MountCx<'_>,
         pos: usize,
-        hooks: &H,
+        ops: &mut dyn CommitOps,
         appending: bool,
-    ) -> Option<(Row<K, X>, bool)>
-    where
-        H: RowHooks<K, Item, Extra = X>,
-    {
-        let key = self.new_keys[pos].take()?;
-        let item = self.new_items[pos].take()?;
-        let snapshot = match self.retain.as_mut() {
-            Some(retain) => {
-                if let Some(row) = retain.show(&key) {
-                    hooks.reuse(&row.extra, item);
-                    return Some((row, false));
-                }
-                retain.take_snapshot(&key)
-            }
-            None => None,
-        };
-
+    ) -> Option<(RegionId, bool)> {
+        if !ops.has_staged(pos) {
+            return None;
+        }
+        if let Some(region) = ops.try_reuse_retained(pos) {
+            return Some((region, false));
+        }
+        let snapshot = ops.take_snapshot(pos);
         let scope = create_child_scope(self.parent_scope)?;
-        let extra = hooks.prepare(scope, item);
         let region = cx.regions.create_detached_group(self.parent, self.list_region);
-        let parent = self.parent;
-        let palette = self.token_palette;
+        match ops.prepare_and_mount(
+            cx,
+            pos,
+            scope,
+            region,
+            self.parent,
+            self.token_palette,
+            snapshot,
+        ) {
+            Ok(_) => {
+                let faulted = row_faulted_or_boundary_tripped(scope, &self.enclosing_error);
+                Some((region, faulted))
+            }
+            Err(panic_payload) => {
+                cx.dispose_scope(scope);
+                cx.regions.free_region_subtree(region);
+                if appending {
+                    cx.regions
+                        .append_group_children(self.list_region, &self.next_children);
+                } else {
+                    ops.restore_remaining(&mut self.next_children);
+                    cx.regions
+                        .replace_group_children(self.list_region, &self.next_children);
+                }
+                self.finish(cx, ops);
+                resume_unwind(panic_payload);
+            }
+        }
+    }
+
+    fn finish(&mut self, cx: &mut MountCx<'_>, ops: &mut dyn CommitOps) {
+        let pressure = self.pressure.take();
+        ops.finish_retain(cx, pressure);
+    }
+}
+
+/// Typed storage for [`KeyedRows`], separated from [`KeyedCore`] so `CommitOps` can borrow both
+/// cleanly without duplicating reconciliation code.
+struct KeyedStorage<K, Item, X> {
+    rows: Vec<Row<K, X>>,
+    old_index: FxHashMap<K, usize>,
+    seen_keys: FxHashMap<K, ()>,
+    new_keys: Vec<Option<K>>,
+    new_items: Vec<Option<Item>>,
+    old_slots: Vec<Option<Row<K, X>>>,
+    retain: Option<Box<dyn ErasedRowRetain<K, X>>>,
+}
+
+struct TypedCommitOps<'a, K, Item, X, H> {
+    storage: &'a mut KeyedStorage<K, Item, X>,
+    hooks: &'a H,
+}
+
+impl<K, Item, X, H> CommitOps for TypedCommitOps<'_, K, Item, X, H>
+where
+    K: Eq + Hash + Clone + 'static,
+    H: RowHooks<K, Item, Extra = X>,
+{
+    fn old_len(&self) -> usize {
+        self.storage.rows.len()
+    }
+
+    fn move_live_to_old_slots(&mut self) {
+        self.storage.old_slots.clear();
+        self.storage
+            .old_slots
+            .extend(self.storage.rows.drain(..).map(Some));
+    }
+
+    fn release_old_slot(&mut self, cx: &mut MountCx<'_>, old_idx: usize) {
+        if let Some(removed) = self.storage.old_slots[old_idx].take() {
+            match self.storage.retain.as_mut() {
+                Some(retain) => retain.hide(cx, removed.key.clone(), removed),
+                None => {
+                    cx.dispose_scope(removed.scope);
+                    cx.regions.free_region_subtree(removed.region);
+                }
+            }
+        }
+    }
+
+    fn take_old_slot_to_live(&mut self, old_idx: usize) -> Option<RegionId> {
+        let row = self.storage.old_slots[old_idx].take()?;
+        let region = row.region;
+        self.storage.rows.push(row);
+        Some(region)
+    }
+
+    fn restore_remaining(&mut self, next_children: &mut Vec<RegionChild>) {
+        for slot in &mut self.storage.old_slots {
+            if let Some(rem) = slot.take() {
+                next_children.push(RegionChild::Group(rem.region));
+                self.storage.rows.push(rem);
+            }
+        }
+    }
+
+    fn has_staged(&self, pos: usize) -> bool {
+        self.storage.new_keys[pos].is_some() && self.storage.new_items[pos].is_some()
+    }
+
+    fn try_reuse_retained(&mut self, pos: usize) -> Option<RegionId> {
+        let retain = self.storage.retain.as_mut()?;
+        let key_ref = self.storage.new_keys[pos].as_ref()?;
+        let row = retain.show(key_ref)?;
+        let _ = self.storage.new_keys[pos].take();
+        if let Some(item) = self.storage.new_items[pos].take() {
+            self.hooks.reuse(&row.extra, item);
+        }
+        let region = row.region;
+        self.storage.rows.push(row);
+        Some(region)
+    }
+
+    fn take_snapshot(&mut self, pos: usize) -> Option<Vec<u8>> {
+        let retain = self.storage.retain.as_mut()?;
+        let key_ref = self.storage.new_keys[pos].as_ref()?;
+        retain.take_snapshot(key_ref)
+    }
+
+    fn prepare_and_mount(
+        &mut self,
+        cx: &mut MountCx<'_>,
+        pos: usize,
+        scope: ScopeId,
+        region: RegionId,
+        parent: NodeId,
+        palette: Option<TokenPaletteId>,
+        snapshot: Option<Vec<u8>>,
+    ) -> Result<bool, Box<dyn core::any::Any + Send>> {
+        let key = self.storage.new_keys[pos].take().expect("staged key");
+        let item = self.storage.new_items[pos].take().expect("staged item");
+        let extra = self.hooks.prepare(scope, item);
+        let hooks = self.hooks;
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             let mount = || {
                 let mut sub = ChildTarget::region(parent, region, palette);
@@ -293,71 +416,127 @@ impl<K: Eq + Hash + Clone + 'static, Item, X> KeyedRows<K, Item, X> {
                 None => in_scope(scope, mount),
             }
         }));
-        if let Err(panic_payload) = outcome {
-            cx.dispose_scope(scope);
-            cx.regions.free_region_subtree(region);
-            if appending {
-                cx.regions
-                    .append_group_children(self.list_region, &self.next_children);
-            } else {
-                self.restore_remaining();
-                cx.regions
-                    .replace_group_children(self.list_region, &self.next_children);
-            }
-            self.finish(cx);
-            resume_unwind(panic_payload);
-        }
-        let faulted = row_faulted_or_boundary_tripped(scope, &self.enclosing_error);
-        Some((
-            Row {
-                key,
-                scope,
-                region,
-                extra,
-            },
-            faulted,
-        ))
+        outcome?;
+        self.storage.rows.push(Row {
+            key,
+            scope,
+            region,
+            extra,
+        });
+        Ok(true)
     }
 
-    /// Hides (with retention) or disposes a row that left the list.
-    fn release(&mut self, cx: &mut MountCx<'_>, row: Row<K, X>) {
-        match self.retain.as_mut() {
-            Some(retain) => retain.hide(cx, row.key.clone(), row, KeepAlive::Inherit),
-            None => {
-                cx.dispose_scope(row.scope);
-                cx.regions.free_region_subtree(row.region);
-            }
-        }
-    }
-
-    /// Moves rows still parked in `old_slots` back into `rows` after a mid-loop fault or panic
-    /// so neither scopes nor regions leak or dangle.
-    fn restore_remaining(&mut self) {
-        for slot in &mut self.old_slots {
-            if let Some(rem) = slot.take() {
-                self.next_children.push(RegionChild::Group(rem.region));
-                self.rows.push(rem);
-            }
-        }
-    }
-
-    /// Enforces the retention bounds (including pending memory pressure) after a commit.
-    fn finish(&mut self, cx: &mut MountCx<'_>) {
-        let pressure = self.pressure.take();
-        if let Some(retain) = self.retain.as_mut() {
+    fn finish_retain(&mut self, cx: &mut MountCx<'_>, pressure: Option<MemoryPressureLevel>) {
+        if let Some(retain) = self.storage.retain.as_mut() {
             retain.trim(cx, pressure);
         }
     }
 }
 
+/// Rows of one keyed list plus the scratch buffers of its two-phase reconciliation.
+pub(super) struct KeyedRows<K, Item, X> {
+    core: KeyedCore,
+    storage: KeyedStorage<K, Item, X>,
+}
+
+impl<K: Eq + Hash + Clone + 'static, Item, X> KeyedRows<K, Item, X> {
+    pub(super) fn new(
+        cx: &mut MountCx<'_>,
+        target: &mut ChildTarget<'_>,
+        retain_factory: Option<RetainFactory<K, X>>,
+    ) -> Self {
+        let (core, pool) = KeyedCore::new(cx, target, retain_factory.is_some());
+        let retain = match (retain_factory, pool) {
+            (Some(factory), Some(pool)) => Some(factory(core.parent_scope, pool)),
+            _ => None,
+        };
+        Self {
+            core,
+            storage: KeyedStorage {
+                rows: Vec::new(),
+                old_index: FxHashMap::default(),
+                seen_keys: FxHashMap::default(),
+                new_keys: Vec::new(),
+                new_items: Vec::new(),
+                old_slots: Vec::new(),
+                retain,
+            },
+        }
+    }
+
+    #[inline]
+    pub(super) fn row(&self, idx: usize) -> &Row<K, X> {
+        &self.storage.rows[idx]
+    }
+
+    pub(super) fn begin_plan(&mut self) {
+        self.storage.old_index.clear();
+        for (idx, row) in self.storage.rows.iter().enumerate() {
+            self.storage.old_index.insert(row.key.clone(), idx);
+        }
+        self.storage.seen_keys.clear();
+        self.storage.new_keys.clear();
+        self.storage.new_items.clear();
+        self.core.begin_plan(self.storage.rows.len());
+    }
+
+    pub(super) fn stage(&mut self, item_idx: usize, key: K, item: impl FnOnce() -> Item) -> Staged {
+        if self.storage.seen_keys.insert(key.clone(), ()).is_some() {
+            #[cfg(debug_assertions)]
+            eprintln!("nativeview-view: duplicate key in keyed list skipped (index {item_idx})");
+            #[cfg(not(debug_assertions))]
+            let _ = item_idx;
+            return Staged::Duplicate;
+        }
+        if let Some(&old_idx) = self.storage.old_index.get(&key) {
+            self.core.used_old[old_idx] = true;
+            self.core.new_to_old.push(old_idx);
+            self.storage.new_keys.push(None);
+            self.storage.new_items.push(None);
+            Staged::Matched(old_idx)
+        } else {
+            self.core.new_to_old.push(usize::MAX);
+            self.storage.new_keys.push(Some(key));
+            self.storage.new_items.push(Some(item()));
+            Staged::New
+        }
+    }
+
+    #[inline]
+    pub(super) fn in_place(&self) -> bool {
+        self.core.in_place(self.storage.rows.len())
+    }
+
+    pub(super) fn commit<H>(&mut self, cx: &mut MountCx<'_>, hooks: &H)
+    where
+        H: RowHooks<K, Item, Extra = X>,
+    {
+        let mut ops = TypedCommitOps {
+            storage: &mut self.storage,
+            hooks,
+        };
+        self.core.commit(cx, &mut ops);
+    }
+
+    fn finish<H>(&mut self, cx: &mut MountCx<'_>, hooks: &H)
+    where
+        H: RowHooks<K, Item, Extra = X>,
+    {
+        let mut ops = TypedCommitOps {
+            storage: &mut self.storage,
+            hooks,
+        };
+        self.core.finish(cx, &mut ops);
+    }
+}
+
 /// Mounts a keyed list over `each`: `plan` stages the current items (Phase 1, while the source
-/// is borrowed) and `hooks` build rows in Phase 2. Static sources reconcile once; reactive ones
-/// re-run on every change (and on memory pressure while retaining).
+/// is borrowed) and `hooks` build rows in Phase 2.
 pub(super) fn mount_keyed<T, K, Item, H>(
     cx: &mut MountCx<'_>,
     target: &mut ChildTarget<'_>,
     each: Prop<Vec<T>>,
-    retain: Option<RetainPolicy>,
+    retain: Option<RetainFactory<K, H::Extra>>,
     mut plan: impl FnMut(&mut KeyedRows<K, Item, H::Extra>, &[T]) + 'static,
     hooks: H,
 ) where
@@ -378,26 +557,30 @@ pub(super) fn mount_keyed<T, K, Item, H>(
         }
         reactive_each => {
             let mut rows = KeyedRows::new(cx, target, retain);
-            let parent_scope = rows.parent_scope;
+            let parent_scope = rows.core.parent_scope;
             create_effect_with_payload_in_scope(parent_scope, move |payload| {
-                rows.pressure = rows.retain.as_ref().and_then(|r| r.track_pressure());
+                rows.core.pressure = rows
+                    .storage
+                    .retain
+                    .as_ref()
+                    .and_then(|r| r.track_pressure());
                 let in_place = reactive_each.with(|items| {
                     rows.begin_plan();
                     plan(&mut rows, items);
                     rows.in_place()
                 });
-                if !in_place || rows.pressure.is_some() {
+                if !in_place || rows.core.pressure.is_some() {
                     untrack(|| {
                         let _ = with_mount_cx(payload, |cx| {
                             if in_place {
-                                rows.finish(cx);
+                                rows.finish(cx, &hooks);
                             } else {
                                 rows.commit(cx, &hooks);
                             }
                         });
                     });
                 }
-                rows.new_items.clear();
+                rows.storage.new_items.clear();
             });
         }
     }

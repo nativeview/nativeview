@@ -19,14 +19,12 @@ pub use opt_text::IntoOptTextProp;
 pub use style_spec::{style_markers, IntoStyleSpecProp};
 pub use text::IntoTextProp;
 
-/// Required value prop: static value, reactive handle (`ReadSignal`/`Memo`), or derived closure.
+/// Required value prop: static value, reactive handle (`ReadSignal` covering `Signal`/`LocalSignal`/`Memo`/`FieldSignal`), or derived closure.
 pub enum Prop<T: 'static> {
     /// Constant value applied once on mount with zero effect allocation.
     Static(T),
-    /// Reactive read-only signal handle.
+    /// Reactive read-only signal handle (also covers `Memo<T>` via `Memo::read_only`).
     Signal(ReadSignal<T>),
-    /// Reactive memoized derived handle.
-    Memo(Memo<T>),
     /// Boxed reactive closure evaluated inside an effect.
     Derived(Box<dyn Fn() -> T>),
 }
@@ -71,7 +69,6 @@ impl<T: 'static> Prop<T> {
         let handle = match self {
             Self::Static(v) => return f(v),
             Self::Signal(sig) => sig.erased(),
-            Self::Memo(memo) => memo.erased(),
             Self::Derived(func) => {
                 let val = func();
                 return f(&val);
@@ -122,24 +119,19 @@ impl<T: 'static> Prop<T> {
         match self {
             Self::Static(v) => CopyProp::from_static(v),
             Self::Signal(sig) => CopyProp::from_read_signal(sig),
-            Self::Memo(memo) => CopyProp::from_memo(memo),
             Self::Derived(func) => CopyProp::from_derived(func),
         }
     }
 }
 
-/// Optional value prop with zero-Box, zero-`T: Clone` `SignalSome` / `MemoSome` fast variants.
+/// Optional value prop with zero-Box, zero-`T: Clone` `SignalSome` fast variant.
 pub enum OptProp<T: 'static> {
     /// Constant optional value applied once on mount.
     Static(Option<T>),
-    /// Reactive signal holding `Option<T>`.
+    /// Reactive signal or memo holding `Option<T>`.
     Signal(ReadSignal<Option<T>>),
-    /// Reactive signal holding `T`, treated as always `Some(v)` without cloning.
+    /// Reactive signal or memo holding `T`, treated as always `Some(v)` without cloning.
     SignalSome(ReadSignal<T>),
-    /// Reactive memo holding `Option<T>`.
-    Memo(Memo<Option<T>>),
-    /// Reactive memo holding `T`, treated as always `Some(v)` without cloning.
-    MemoSome(Memo<T>),
     /// Boxed reactive closure returning `Option<T>`.
     Derived(Box<dyn Fn() -> Option<T>>),
 }
@@ -185,9 +177,7 @@ impl<T: 'static> OptProp<T> {
         let (handle, is_opt) = match self {
             Self::Static(opt) => return f(opt.as_ref()),
             Self::Signal(sig) => (sig.erased(), true),
-            Self::Memo(memo) => (memo.erased(), true),
             Self::SignalSome(sig) => (sig.erased(), false),
-            Self::MemoSome(memo) => (memo.erased(), false),
             Self::Derived(func) => {
                 let opt = func();
                 return f(opt.as_ref());
@@ -248,8 +238,6 @@ impl<T: 'static> OptProp<T> {
             Self::Static(opt) => CopyProp::from_static(opt),
             Self::Signal(sig) => CopyProp::from_read_signal(sig),
             Self::SignalSome(sig) => CopyProp::from_derived(move || Some(sig.get())),
-            Self::Memo(memo) => CopyProp::from_memo(memo),
-            Self::MemoSome(memo) => CopyProp::from_derived(move || Some(memo.get())),
             Self::Derived(func) => CopyProp::from_derived(func),
         }
     }

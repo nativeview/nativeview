@@ -188,7 +188,7 @@ impl<T: 'static> IntoOptProp<T, ReadSignalOptMarker> for ReadSignal<Option<T>> {
 impl<T: 'static> IntoOptProp<T, MemoMarker> for Memo<T> {
     #[inline]
     fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::MemoSome(self)
+        OptProp::SignalSome(self.read_only())
     }
 
     #[inline]
@@ -196,14 +196,14 @@ impl<T: 'static> IntoOptProp<T, MemoMarker> for Memo<T> {
     where
         T: Copy,
     {
-        FastOp::memo_some_copy(self, write)
+        FastOp::signal_some_copy(self.read_only(), write)
     }
 }
 
 impl<T: 'static> IntoOptProp<T, MemoOptMarker> for Memo<Option<T>> {
     #[inline]
     fn into_opt_prop(self) -> OptProp<T> {
-        OptProp::Memo(self)
+        OptProp::Signal(self.read_only())
     }
 
     #[inline]
@@ -211,7 +211,7 @@ impl<T: 'static> IntoOptProp<T, MemoOptMarker> for Memo<Option<T>> {
     where
         T: Copy,
     {
-        FastOp::memo_opt_copy(self, write)
+        FastOp::signal_opt_copy(self.read_only(), write)
     }
 }
 
