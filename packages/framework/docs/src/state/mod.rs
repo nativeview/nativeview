@@ -635,8 +635,9 @@ fn first_toc_heading(
     config: &DocsSiteConfig,
     route: &DocsRoute,
 ) -> Option<String> {
-    page_toc_for_route(site, config, route)?
-        .iter()
-        .find(|h| h.level == 2 || h.level == 3)
+    let toc = page_toc_for_route(site, config, route)?;
+    toc.iter()
+        .find(|h| h.level == 2)
+        .or_else(|| toc.iter().find(|h| h.level == 3))
         .map(|h| h.id.clone())
 }

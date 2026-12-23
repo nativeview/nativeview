@@ -421,38 +421,36 @@ struct NvAppleAdapter {
     proto.node_id = n.id;
     proto.kind = nv::apple::node_kind(n);
     proto.style.user_select = n.text_style.user_select;
-    if (proto.kind != NodeKind::Scroll && cull.should_cull(n.index)) {
-      return AppleView{.view = nil, .kind = proto.kind, .node_id = n.id, .culled = true};
-    }
+    if (cull.should_cull(n.index)) return AppleView{.view = nil, .kind = proto.kind, .node_id = n.id, .culled = true};
     NvPlatformView *view = prealloc.acquire_for_node(proto) ?: [views nvCreateNativeViewForNode:proto] ?: [[NvPlatformView alloc] initWithFrame:CGRectZero];
     ids[(__bridge const void *)view] = n.id;
     return AppleView{.view = view, .kind = proto.kind, .node_id = n.id};
   }
 
   void cull_view(uint32_t node_id, Handle &h) {
-    if (h.culled || h.view == nil) { h.culled = true; h.view = nil; return; }
-    const NodeKind kind = h.kind;
-    destroy_view_only(node_id, h);
+    if (h.culled || h.view == nil) { h.culled = true; return; }
+    if (h.kind == NodeKind::Scroll || h.native_plugin != nullptr || h.paint_plugin != nullptr) {
+      note_superview_children_changed(h.view); [h.view removeFromSuperview]; h.culled = true; return;
+    }
+    const NodeKind kind = h.kind; destroy_view_only(node_id, h);
     h = AppleView{.view = nil, .kind = kind, .node_id = node_id, .culled = true};
   }
 
   void realize_culled_view(const SceneReader &s, const SceneTables &t, uint32_t idx, Handle &h) {
     if (!h.culled) return;
-    const host::TextStyle style = host::resolve_inherited_text_style(s, t.typography, idx);
-    const NodeData n = host::read_node(s, t, idx, style);
-    NodeView proto{};
-    proto.node_id = n.id; proto.kind = nv::apple::node_kind(n); proto.style.user_select = n.text_style.user_select;
-    NvPlatformView *view = prealloc.acquire_for_node(proto) ?: [views nvCreateNativeViewForNode:proto] ?: [[NvPlatformView alloc] initWithFrame:CGRectZero];
-    ids[(__bridge const void *)view] = n.id;
-    h.view = view; h.kind = proto.kind; h.culled = false;
-    NodeView v = apple::node_view(n);
-    resolve_style_resources(v, n.paragraph ? &*n.paragraph : nullptr);
+    if (h.view != nil && (h.native_plugin != nullptr || h.paint_plugin != nullptr)) { h.culled = false; return; }
+    const NodeData n = host::read_node(s, t, idx, host::resolve_inherited_text_style(s, t.typography, idx));
+    NodeView proto{}; proto.node_id = n.id; proto.kind = nv::apple::node_kind(n); proto.style.user_select = n.text_style.user_select;
+    if (h.view == nil) {
+      h.view = prealloc.acquire_for_node(proto) ?: [views nvCreateNativeViewForNode:proto] ?: [[NvPlatformView alloc] initWithFrame:CGRectZero];
+      ids[(__bridge const void *)h.view] = n.id;
+    }
+    h.kind = proto.kind; h.culled = false;
+    NodeView v = apple::node_view(n); resolve_style_resources(v, n.paragraph ? &*n.paragraph : nullptr);
     [views nvUpdateNativeView:h.view forNode:v];
     h.border_radius = v.style.border_shape_bytes.empty() ? v.style.border_radius : 0.0f;
     apply_z_and_place(h, v.style.z_index, n);
-    if (h.kind == NodeKind::Scroll) {
-      apple::sync_scroll_view_after_update(views, h, s, ids, [this](const AppleView &cv) { return container_of(cv); });
-    }
+    if (h.kind == NodeKind::Scroll) apple::sync_scroll_view_after_update(views, h, s, ids, [this](const AppleView &cv) { return container_of(cv); });
   }
 
   void relink_box_parent(const SceneReader &s, const SceneTables &t, uint32_t p_idx) {
@@ -471,14 +469,16 @@ struct NvAppleAdapter {
   }
 
   void update(Handle &h, const NodeData &n) {
-    if (h.native_plugin == nullptr && h.kind != NodeKind::Scroll) {
+    if (h.native_plugin == nullptr) {
       const bool want_culled = cull.should_cull(n.index);
       if (h.culled && want_culled) { queue_parent_scroll(n.parent); return; }
       if (!h.culled && want_culled) { cull_view(n.id, h); queue_parent_scroll(n.parent); return; }
       if (h.culled && !want_culled) {
-        NodeView proto{}; proto.node_id = n.id; proto.kind = h.kind; proto.style.user_select = n.text_style.user_select;
-        h.view = prealloc.acquire_for_node(proto) ?: [views nvCreateNativeViewForNode:proto] ?: [[NvPlatformView alloc] initWithFrame:CGRectZero];
-        ids[(__bridge const void *)h.view] = n.id;
+        if (h.view == nil) {
+          NodeView proto{}; proto.node_id = n.id; proto.kind = h.kind; proto.style.user_select = n.text_style.user_select;
+          h.view = prealloc.acquire_for_node(proto) ?: [views nvCreateNativeViewForNode:proto] ?: [[NvPlatformView alloc] initWithFrame:CGRectZero];
+          ids[(__bridge const void *)h.view] = n.id;
+        }
         h.culled = false;
         cull_relink_parents.push_back(n.index);
         if (n.parent != 0u) cull_relink_parents.push_back(host::node_index(n.parent));
@@ -543,7 +543,7 @@ struct NvAppleAdapter {
   }
 
   void destroy(uint32_t node_id, Handle &h) {
-    if (!h.culled && h.view != nil) destroy_view_only(node_id, h);
+    if (h.view != nil) destroy_view_only(node_id, h);
     h = AppleView{};
   }
 

@@ -164,7 +164,15 @@ using host::SceneTables;
 
 - (void)syncFromScene:(const SceneReader &)scene {
   if (_adapter.views == nil) return;
-  const ScopedDisableActions disableActions;
+  const bool scrollOnlyNoop =
+      _adapter.has_paint_epoch && _adapter.last_paint_epoch == scene.scene_epoch() &&
+      scene.dirty_indices().empty() && scene.moved_indices().empty() &&
+      scene.removed_ids().empty() && scene.dirty_resources().empty() &&
+      scene.compositor_animations().empty() && _adapter.pending_scroll_seeks.empty() &&
+      _adapter.cull_relink_parents.empty() &&
+      apple::can_skip_cull_sync(_adapter.cull, scene, &_tables, &_tree, true, false);
+  std::optional<ScopedDisableActions> disableActions;
+  if (!scrollOnlyNoop) disableActions.emplace();
   size_t updated = _tree.sync(scene, _tables, _adapter);
   if (_adapter.resync_subtag_needed) { _tree.force_resync(); updated += _tree.sync(scene, _tables, _adapter); }
   _zoom.sync(scene, [_adapter.views nvHostRootView]);

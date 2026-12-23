@@ -504,25 +504,24 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
   CGContextRef ctx = UIGraphicsGetCurrentContext();
 #endif
   if (ctx == nullptr || _lines.empty()) return;
-
+  const CGRect clip = CGContextGetClipBoundingBox(ctx);
+  const bool hasClip = !CGRectIsEmpty(clip) && !CGRectIsInfinite(clip);
   CGContextSaveGState(ctx);
   for (const LaidOutLine &entry : _lines) {
-    if (entry.line == nullptr) continue;
+    if (entry.line == nullptr || (hasClip && origin.y + entry.top + entry.height + 8.0 < clip.origin.y)) continue;
+    if (hasClip && origin.y + entry.top - 8.0 > CGRectGetMaxY(clip)) break;
     CFArrayRef runs = entry.hasDecoration ? CTLineGetGlyphRuns(entry.line) : nullptr;
     const CFIndex runCount = runs != nullptr ? CFArrayGetCount(runs) : 0;
     for (CFIndex ri = 0; ri < runCount; ++ri) {
       CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, ri);
       CFDictionaryRef attrs = CTRunGetAttributes(run);
       NvLayoutColor *bg = attrs != nullptr
-                              ? (__bridge NvLayoutColor *)CFDictionaryGetValue(attrs, (__bridge const void *)NSBackgroundColorAttributeName)
-                              : nil;
+          ? (__bridge NvLayoutColor *)CFDictionaryGetValue(attrs, (__bridge const void *)NSBackgroundColorAttributeName) : nil;
       if (bg == nil) continue;
       const CFRange rRange = CTRunGetStringRange(run);
       const CGFloat x0 = CTLineGetOffsetForStringIndex(entry.line, rRange.location, nullptr);
       const CGFloat x1 = CTLineGetOffsetForStringIndex(entry.line, rRange.location + rRange.length, nullptr);
-      // CSS paints an inline box's background over its content area (the font's ascent +
-      // descent around the baseline), not the line box, so the chip hugs the glyphs however
-      // tall `line-height` makes the line.
+      // Paint inline background over the glyph ascent+descent box, not the full line-height box.
       CGFloat runAsc = 0.0, runDesc = 0.0;
       CTRunGetTypographicBounds(run, CFRangeMake(0, 0), &runAsc, &runDesc, nullptr);
       CGContextSetFillColorWithColor(ctx, bg.CGColor);

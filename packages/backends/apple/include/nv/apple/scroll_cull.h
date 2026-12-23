@@ -194,14 +194,14 @@ struct ScrollCullPlanner {
         }
       }
       if (!keep_scroll) {
-        cull_mask[idx] = 0u;
+        cull_mask[idx] = 1u;
         if (const auto kids = scene.node_children(idx)) {
           for (const uint32_t child : *kids) {
             (void)walk_prepare(scene, tables, plugins, nv::host::node_index(child), active_band,
                                focused_node_id, get_scroll_offset, is_currently_realized);
           }
         }
-        return true;
+        return false;
       }
       cull_mask[idx] = 0u;
       const auto [ox, oy] = get_scroll_offset(id, idx);
@@ -288,17 +288,21 @@ struct ScrollCullPlanner {
       }
       if (!in_band) {
         bands.erase(id);
-        cull_mask[idx] = 0u;
+        const uint8_t prev = cull_mask[idx];
+        cull_mask[idx] = 1u;
+        if (prev != 1u) out_transitions.push_back(idx);
         if (const auto kids = scene.node_children(idx)) {
           for (const uint32_t child : *kids) {
             (void)walk_update_subtree(scene, tables, plugins, nv::host::node_index(child), active_band,
                                       focused_node_id, is_currently_realized, out_transitions);
           }
         }
-        return true;
+        return false;
       }
       // Nested scroll container is in the outer band: evaluate its children against its own band.
+      const uint8_t prev = cull_mask[idx];
       cull_mask[idx] = 0u;
+      if (prev != 0u) out_transitions.push_back(idx);
       const NvScrollOffset off = scene.scroll_offset(id);
       ScrollViewportBand inner_band = make_band(scene, tables, id, idx, off.x, off.y);
       bands[id] = inner_band;
@@ -445,7 +449,9 @@ inline bool can_skip_cull_sync(const ScrollCullPlanner &cull, const nv::host::Sc
   }
   for (const auto &[sid, band] : cull.bands) {
     const auto [ox, oy] = resolved_scroll_target_offset(s, sid, tree->find(sid));
-    if (std::abs(ox - band.offset_x) > 0.5f || std::abs(oy - band.offset_y) > 0.5f) return false;
+    const float thresh_x = std::max(0.5f, band.viewport_w * ScrollViewportBand::kRewalkThreshold);
+    const float thresh_y = std::max(0.5f, band.viewport_h * ScrollViewportBand::kRewalkThreshold);
+    if (std::abs(ox - band.offset_x) >= thresh_x || std::abs(oy - band.offset_y) >= thresh_y) return false;
   }
   for (const uint32_t idx : s.dirty_indices()) {
     if (idx >= cull.cull_mask.size() || !s.is_live(idx)) return false;

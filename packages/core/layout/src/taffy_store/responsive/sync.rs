@@ -551,30 +551,33 @@ impl TaffyStoreLayout {
         }
         if let Some(resp_td) = changes.table(Responsive::slot()) {
             self.responsive_dirty_epoch = self.responsive_dirty_epoch.wrapping_add(1).max(1);
-            if self.responsive_dirty_epoch == 1 {
-                self.responsive_dirty_marks.fill(0);
-            }
+            if self.responsive_dirty_epoch == 1 { self.responsive_dirty_marks.fill(0); }
             if self.responsive_dirty_marks.len() < store.capacity() {
                 self.responsive_dirty_marks.resize(store.capacity(), 0);
             }
             let r_epoch = self.responsive_dirty_epoch;
+            let has_anchors = self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty();
+            let mut resp_may_affect_anchors = false;
             for &id in resp_td.nodes.iter().chain(&resp_td.detached) {
-                if let Some(slot) = self.responsive_dirty_marks.get_mut(id.index()) {
-                    *slot = r_epoch;
-                }
+                if let Some(slot) = self.responsive_dirty_marks.get_mut(id.index()) { *slot = r_epoch; }
                 if store.is_live(id) {
+                    let prev_f = self.style_flags.get(id.index()).copied().unwrap_or_default();
                     self.sync_node_responsive_counters(store, id);
-                    for &child in store.children(id) {
-                        if store.is_live(child) {
-                            self.sync_node_responsive_counters(store, child);
-                        }
+                    if has_anchors && !resp_may_affect_anchors {
+                        let both = prev_f | self.style_flags.get(id.index()).copied().unwrap_or_default();
+                        resp_may_affect_anchors = both.contains(NodeStyleFlags::ANCHORED)
+                            || (both.contains(NodeStyleFlags::LAYOUT_RULES) && store.has::<DebugId>(id));
                     }
+                    for &child in store.children(id) {
+                        if store.is_live(child) { self.sync_node_responsive_counters(store, child); }
+                    }
+                } else if has_anchors {
+                    resp_may_affect_anchors = true;
                 }
             }
             self.responsive_changed_this_pass = true;
-            // `@media { display: none }` or `show_on` on open overlays/ancestors may flip hoisting.
             self.top_layer.invalidate();
-            if self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty() {
+            if resp_may_affect_anchors {
                 self.layout_dirty = true;
                 self.full_layout_needed = true;
             }

@@ -263,6 +263,8 @@ using nv::apple::NodeView;
       NvMacScrollView *scroll = [[NvMacScrollView alloc] initWithFrame:NSZeroRect];
       scroll.hasVerticalScroller = YES;
       scroll.drawsBackground = NO;
+      scroll.automaticallyAdjustsContentInsets = NO;
+      scroll.contentInsets = NSEdgeInsetsZero;
       scroll.wantsLayer = YES;
       NvMacScrollDocumentView *doc = [[NvMacScrollDocumentView alloc] initWithFrame:NSZeroRect];
       doc.nvNodeId = node.node_id;

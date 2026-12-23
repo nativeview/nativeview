@@ -18,6 +18,7 @@
   if ((self = [super initWithFrame:frame])) {
 #if TARGET_OS_OSX
     self.wantsLayer = YES;
+    self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
 #else
     self.opaque = NO;
     self.backgroundColor = UIColor.clearColor;
@@ -57,6 +58,7 @@
   if ((self = [super initWithFrame:frame])) {
 #if TARGET_OS_OSX
     self.wantsLayer = YES;
+    self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
 #else
     self.opaque = NO;
     self.backgroundColor = UIColor.clearColor;
