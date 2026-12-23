@@ -156,6 +156,27 @@ Form controls take their current value and an `on_change` callback. Keep the val
 
 </LangOnly>
 
+## Use a fluid slider
+
+Set `style: SliderStyle::Fluid` on `Slider` for a thumbless capsule track that expands while pressed and rubber-band stretches past either bound.
+
+| Prop | Purpose |
+|---|---|
+| `neutral_value` | Anchors the active fill at an interior midpoint such as `0.0` for bidirectional controls. |
+| `tick_count` | Draws evenly spaced tick marks when set to `2` or more. |
+| `snap_to_ticks` | Constrains pointer drags and keyboard steps strictly to tick stops. |
+| `leading`, `trailing` | Optional flanking icon views that nudge and scale on overscroll. |
+| `on_stretch` | Reports signed overscroll displacement in logical pixels and `0.0` on release. |
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=fluid_slider
+```
+
+</LangOnly>
+
+See the [slider module guide](/modules/slider) for platform rendering details and low-level range helpers.
+
 ## Ask for confirmation
 
 A dialog blocks the screen until the user answers. Focus moves into the dialog, Escape closes it, and focus returns to the button that opened it.

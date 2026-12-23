@@ -65,6 +65,52 @@ pub fn SettingsScreen() -> impl View {
 }
 // endregion: form
 
+// region: fluid_slider
+#[component]
+pub fn AudioControls() -> impl View {
+    let volume = Signal::new(65.0_f64);
+    let balance = Signal::new(0.0_f64);
+    let preset = Signal::new(50.0_f64);
+
+    view! {
+        Col(gap: 12.0) {
+            Slider(
+                value: volume,
+                min: 0.0,
+                max: 100.0,
+                step: 0.0,
+                style: SliderStyle::Fluid,
+                label: "Volume",
+                show_value: true,
+                leading: AnyView::new(view! { Text("-") }),
+                trailing: AnyView::new(view! { Text("+") }),
+                on_change: move |v: f64| volume.set(v),
+            )
+            Slider(
+                value: balance,
+                min: -50.0,
+                max: 50.0,
+                step: 0.0,
+                neutral_value: 0.0,
+                style: SliderStyle::Fluid,
+                label: "Balance",
+                on_change: move |v: f64| balance.set(v),
+            )
+            Slider(
+                value: preset,
+                min: 0.0,
+                max: 100.0,
+                tick_count: 5u16,
+                snap_to_ticks: true,
+                style: SliderStyle::Fluid,
+                label: "Level",
+                on_change: move |v: f64| preset.set(v),
+            )
+        }
+    }
+}
+// endregion: fluid_slider
+
 // region: dialog
 #[component]
 pub fn DeleteProjectButton() -> impl View {

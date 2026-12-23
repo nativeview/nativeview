@@ -205,6 +205,72 @@ pub fn NumericAndProgress() -> impl View {
 - `NativeProgress` defaults `total` to `1.0` and also supports timer intervals via `counts_down`, `timer_start_s`, and `timer_end_s`.
 - `NativeStepper` clamps values to `min..=max` when `wraps` is `false` and wraps around at boundaries when `wraps` is `true`.
 
+### Fluid slider style
+
+Set `style: SliderStyle::Fluid` on `NativeSlider` for a thumbless capsule track that expands while pressed and rubber-band stretches when dragged past its bounds.
+
+- Use `neutral_value` to anchor the active fill at an interior midpoint, such as `0.0` for a bidirectional balance control.
+- Set `tick_count` to draw evenly spaced tick marks (two or more stops), and enable `snap_to_ticks` to constrain pointer drags and keyboard steps strictly to those stops.
+- Pass `on_stretch` to receive signed overscroll displacement in logical pixels: negative past the minimum, positive past the maximum, and `0.0` on release.
+
+<LangOnly lang="rust">
+
+```rust title="Fluid NativeSlider with neutral anchor, ticks, and on_stretch"
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_ui::prelude::*;
+use nativeview_view::{component, view, View};
+
+#[component]
+pub fn FluidNativeSliders() -> impl View {
+    let volume = LocalSignal::new(65.0_f64);
+    let balance = LocalSignal::new(15.0_f64);
+    let preset = LocalSignal::new(50.0_f64);
+    let stretch = LocalSignal::new(0.0_f64);
+
+    view! {
+        Col(gap: 12.0) {
+            NativeSlider(
+                value: volume,
+                min: 0.0,
+                max: 100.0,
+                style: SliderStyle::Fluid,
+                label: "Volume",
+                on_change: move |v: f64| volume.set(v),
+                on_stretch: move |px: f64| stretch.set(px),
+                nv_style: TypedStyle::new().width_pct(100.0),
+            )
+            NativeSlider(
+                value: balance,
+                min: -50.0,
+                max: 50.0,
+                neutral_value: 0.0,
+                style: SliderStyle::Fluid,
+                label: "Stereo balance",
+                on_change: move |v: f64| balance.set(v),
+                on_stretch: move |px: f64| stretch.set(px),
+                nv_style: TypedStyle::new().width_pct(100.0),
+            )
+            NativeSlider(
+                value: preset,
+                min: 0.0,
+                max: 100.0,
+                tick_count: 5u16,
+                snap_to_ticks: true,
+                style: SliderStyle::Fluid,
+                label: "Preset level",
+                on_change: move |v: f64| preset.set(v),
+                nv_style: TypedStyle::new().width_pct(100.0),
+            )
+        }
+    }
+}
+```
+
+</LangOnly>
+
+See the [slider module guide](/modules/slider) for platform-specific rendering and event details.
+
 ## Selection & Pickers
 
 Use native select menus and segmented controls (`NativeSelect` and `NativeSegmentedControl`) with `Vec<ListOption>` (`ListOption::new(value, label)`, with optional `.disabled(true)`), and native date, time, and color pickers (`NativeDatePicker`, `NativeTimePicker`, and `NativeColorPicker`) with typed `CalendarDate`, `CalendarTime`, and `ColorRgba` values.

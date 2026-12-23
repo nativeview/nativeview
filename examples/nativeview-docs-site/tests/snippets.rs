@@ -21,6 +21,7 @@ fn ui_components_snippets_compile_and_mount() {
                         ui_components::App()
                         ui_components::ProjectActions()
                         ui_components::SettingsScreen()
+                        ui_components::AudioControls()
                         ui_components::DeleteProjectButton()
                         ui_components::SaveButton()
                     }
