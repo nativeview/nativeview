@@ -6,20 +6,21 @@ import 'nv_lottie_format_policy.generated.dart';
 import 'nv_lottie_policy.generated.dart';
 import 'nv_lottie_tables.generated.dart';
 
-/// Decoded `nv.lottie` table row using single-source generated field specs & policy.
+/// Decoded `nv.lottie` table row or standalone playback configuration using single-source
+/// generated field specs & policy.
 final class LottieProps {
   const LottieProps({
-    required this.assetId,
-    required this.playing,
-    required this.loopMode,
-    required this.fit,
-    required this.flags,
-    required this.speed,
-    required this.progress,
-    required this.startFrame,
-    required this.endFrame,
-    required this.reducedMotionFrame,
-    required this.playSeq,
+    this.assetId = 0,
+    this.playing = true,
+    this.loopMode = NvLottieLoopMode.loop,
+    this.fit = NvLottieFit.contain,
+    this.flags = 0,
+    this.speed = 1.0,
+    this.progress = -1.0,
+    this.startFrame = -1.0,
+    this.endFrame = -1.0,
+    this.reducedMotionFrame = -1.0,
+    this.playSeq = 0,
   });
 
   final int assetId;
@@ -57,6 +58,49 @@ final class LottieProps {
       playSeq: table.u32(row, LottieTable.playSeq),
     );
   }
+}
+
+/// Validated flat `nv.res.lottie` asset: decoded little-endian word slab and header metadata.
+final class LottieAsset {
+  LottieAsset._(this.words, this.header);
+
+  /// Decodes and validates canonical little-endian `nv.res.lottie` bytes.
+  ///
+  /// Returns `null` if [bytes] is malformed or fails header validation.
+  static LottieAsset? tryDecode(Uint8List bytes) {
+    final words = LottieHeader.decodeWords(bytes);
+    if (words == null) return null;
+    final header = LottieHeader();
+    if (!header.parse(words)) return null;
+    return LottieAsset._(words, header);
+  }
+
+  /// Decodes and validates canonical little-endian `nv.res.lottie` bytes, throwing a
+  /// [FormatException] when invalid.
+  factory LottieAsset.decode(Uint8List bytes) {
+    final asset = tryDecode(bytes);
+    if (asset == null) {
+      throw const FormatException('Invalid nv.res.lottie asset bytes');
+    }
+    return asset;
+  }
+
+  final Uint32List words;
+  final LottieHeader header;
+
+  int get hashLo => header.hashLo;
+  int get hashHi => header.hashHi;
+  double get width => header.width;
+  double get height => header.height;
+  double get fps => header.fps;
+  double get inFrame => header.inFrame;
+  double get outFrame => header.outFrame;
+  double get durationSecs =>
+      header.fps > 0.0 ? (header.outFrame - header.inFrame) / header.fps : 0.0;
+  int get layerCount => header.layerCount;
+  int get shapeCount => header.shapeCount;
+  int get compCount => header.compCount;
+  int get wordCount => words.length;
 }
 
 /// Decoded header metadata of a validated flat `nv.res.lottie` word slab.

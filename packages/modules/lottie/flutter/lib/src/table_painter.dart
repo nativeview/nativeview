@@ -1,6 +1,6 @@
-/// Opt-in [NvTablePainter] for `nv.lottie` ([LottieTable]) evaluating flat `nv.res.lottie`
-/// assets via typed-data [LottieEvaluator] and scheduling VSync frames **only while playing**
-/// (0 Hz at rest when paused, scrubbed, completed, or under reduced motion).
+/// Opt-in [NvTablePainter] Scene Adapter for `nv.lottie` ([LottieTable]) evaluating flat
+/// `nv.res.lottie` assets via typed-data [LottieEvaluator], painting through the shared
+/// [LottieCanvasPainter], and scheduling VSync frames **only while playing** (0 Hz at rest).
 library;
 
 import 'dart:async' show Timer;
@@ -13,6 +13,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:nativeview_flutter/web.dart';
 import 'package:nativeview_lottie_dart/nativeview_lottie_dart.dart';
+
+import 'canvas_painter.dart';
 
 final class _NodePlayer {
   final LottiePlayback playback = LottiePlayback();
@@ -27,12 +29,15 @@ final class _NodePlayer {
   bool active = false;
 }
 
-/// Paints `nv.lottie` directly onto Flutter's [Canvas] with on-demand VSync ticks (0 Hz at rest).
+/// Thin Scene Adapter painting `nv.lottie` table rows onto Flutter's [Canvas] via
+/// [LottieCanvasPainter] with on-demand VSync ticks (0 Hz at rest).
 final class NvLottieTablePainter extends NvTablePainter {
   NvLottieTablePainter({
     int Function()? nowMicros,
     this.liveTickerEnabled = true,
-  }) : _nowMicros = nowMicros ?? _defaultNowMicros;
+    LottieCanvasPainter? canvasPainter,
+  })  : _nowMicros = nowMicros ?? _defaultNowMicros,
+        _canvasPainter = canvasPainter ?? LottieCanvasPainter();
 
   static const Key64 key = LottieTable.key;
   static const Duration _frameInterval = Duration(milliseconds: 16);
@@ -41,18 +46,10 @@ final class NvLottieTablePainter extends NvTablePainter {
 
   final int Function() _nowMicros;
   final bool liveTickerEnabled;
+  final LottieCanvasPainter _canvasPainter;
 
   final NvRepaintNotifier _repaint = NvRepaintNotifier();
   final Map<int, _NodePlayer> _players = <int, _NodePlayer>{};
-  final Paint _fillPaint = Paint()
-    ..style = PaintingStyle.fill
-    ..isAntiAlias = true;
-  final Paint _strokePaint = Paint()
-    ..style = PaintingStyle.stroke
-    ..isAntiAlias = true;
-  final Path _path = Path();
-  final Float32List _fit6 = Float32List(6);
-  final Float64List _mat16 = Float64List(16);
 
   Timer? _tickTimer;
   bool _frameScheduled = false;
@@ -125,7 +122,11 @@ final class NvLottieTablePainter extends NvTablePainter {
   @override
   void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
     final resources = ctx.resources;
-    if (resources == null || !rect.width.isFinite || !rect.height.isFinite || rect.width <= 0.0 || rect.height <= 0.0) {
+    if (resources == null ||
+        !rect.width.isFinite ||
+        !rect.height.isFinite ||
+        rect.width <= 0.0 ||
+        rect.height <= 0.0) {
       return;
     }
     final nodeId = table.owner(row);
@@ -162,67 +163,17 @@ final class NvLottieTablePainter extends NvTablePainter {
     entry.lastTickMicros = entry.active ? now : null;
     entry.evaluator.evaluateFrame(entry.words!, entry.header, entry.playback.frame);
 
-    if (entry.evaluator.cmdCount > 0) {
-      final canvas = ctx.canvas;
-      canvas.save();
-      if (radius > 0.0) {
-        canvas.clipRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius)));
-      } else {
-        canvas.clipRect(rect);
-      }
-      canvas.translate(rect.left, rect.top);
-      lottieComputeFit(entry.header.width, entry.header.height, rect.width, rect.height, props.fit, _fit6);
-      _mat16[0] = _fit6[0]; _mat16[1] = _fit6[1]; _mat16[2] = 0.0; _mat16[3] = 0.0;
-      _mat16[4] = _fit6[2]; _mat16[5] = _fit6[3]; _mat16[6] = 0.0; _mat16[7] = 0.0;
-      _mat16[8] = 0.0;      _mat16[9] = 0.0;      _mat16[10] = 1.0; _mat16[11] = 0.0;
-      _mat16[12] = _fit6[4]; _mat16[13] = _fit6[5]; _mat16[14] = 0.0; _mat16[15] = 1.0;
-      canvas.transform(_mat16);
-      _paintCommands(canvas, entry.evaluator);
-      canvas.restore();
-    }
+    _canvasPainter.paintFitted(
+      ctx.canvas,
+      rect,
+      entry.header,
+      entry.evaluator,
+      fit: props.fit,
+      radius: radius,
+    );
 
     if (entry.active) {
       _scheduleTick();
-    }
-  }
-
-  void _paintCommands(Canvas canvas, LottieEvaluator eval) {
-    final pb = eval.pathCmds;
-    for (var i = 0; i < eval.cmdCount; i++) {
-      _path.reset();
-      _path.fillType = eval.cmdEvenOdd[i] != 0 ? PathFillType.evenOdd : PathFillType.nonZero;
-      final s = eval.cmdStart[i];
-      final e = eval.cmdEnd[i];
-      for (var k = s; k < e; k++) {
-        final o = k * 6;
-        switch (pb.kinds[k]) {
-          case lottieCmdMove:
-            _path.moveTo(pb.coords[o], pb.coords[o + 1]);
-          case lottieCmdLine:
-            _path.lineTo(pb.coords[o], pb.coords[o + 1]);
-          case lottieCmdCubic:
-            _path.cubicTo(pb.coords[o], pb.coords[o + 1], pb.coords[o + 2], pb.coords[o + 3], pb.coords[o + 4], pb.coords[o + 5]);
-          case lottieCmdClose:
-            _path.close();
-        }
-      }
-      final color = Color(eval.cmdArgb[i]);
-      if (eval.cmdIsStroke[i] == 0) {
-        _fillPaint.color = color;
-        canvas.drawPath(_path, _fillPaint);
-      } else {
-        _strokePaint
-          ..color = color
-          ..strokeWidth = eval.cmdStrokeWidth[i]
-          ..strokeCap = eval.cmdCap[i] == 0
-              ? StrokeCap.butt
-              : (eval.cmdCap[i] == 2 ? StrokeCap.square : StrokeCap.round)
-          ..strokeJoin = eval.cmdJoin[i] == 0
-              ? StrokeJoin.miter
-              : (eval.cmdJoin[i] == 2 ? StrokeJoin.bevel : StrokeJoin.round)
-          ..strokeMiterLimit = eval.cmdMiter[i];
-        canvas.drawPath(_path, _strokePaint);
-      }
     }
   }
 
