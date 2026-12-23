@@ -78,6 +78,24 @@ final class NvSliderTablePainter extends NvTablePainter {
         );
       }
       try {
+        if (decoded.isFluid) {
+          paintFluidSliderCapsule(
+            canvas: canvas,
+            rect: rect,
+            valueFraction: frac,
+            neutralFraction: sliderNeutralFraction(decoded.neutralValue, decoded.min, decoded.max),
+            tickCount: decoded.tickCount,
+            vertical: decoded.vertical,
+            isRtl: decoded.isRtl,
+            activeT: 0.0,
+            stretchPx: 0.0,
+            activeColor: nvColor(st.activeRgba),
+            trackColor: nvColor(st.trackRgba),
+            fillPaint: _fill,
+          );
+          return;
+        }
+
         final double thumbCx;
         final double thumbCy;
         if (decoded.vertical) {
@@ -185,5 +203,123 @@ final class NvSliderTablePainter extends NvTablePainter {
     } finally {
       canvas.restore();
     }
+  }
+}
+
+/// Shared fluid capsule track painter used by both [NvSliderTablePainter] (resting headless canvas)
+/// and [NvSliderFlutterOverlay] (animated live interactive widget).
+void paintFluidSliderCapsule({
+  required Canvas canvas,
+  required Rect rect,
+  required double valueFraction,
+  required double? neutralFraction,
+  required int tickCount,
+  required bool vertical,
+  required bool isRtl,
+  required double activeT,
+  required double stretchPx,
+  required Color activeColor,
+  required Color trackColor,
+  required Paint fillPaint,
+}) {
+  final w = rect.width;
+  final h = rect.height;
+  if (w <= 0.0 || h <= 0.0) return;
+
+  final limit = nvSliderFluidStretchLimit;
+  final stretchRatio = limit > 0.0 ? (stretchPx / limit) : 0.0;
+  final thick = fluidTrackThickness(
+    nvSliderFluidRestThickness,
+    nvSliderFluidExpandedThickness,
+    activeT,
+    stretchRatio,
+  ).clamp(1.0, vertical ? w : h);
+  final radius = thick * 0.5;
+
+  final Rect trackRect;
+  if (vertical) {
+    final cx = rect.left + w * 0.5;
+    var top = rect.top;
+    var bottom = rect.bottom;
+    if (stretchPx > 0.0) {
+      top -= stretchPx;
+    } else if (stretchPx < 0.0) {
+      bottom -= stretchPx;
+    }
+    trackRect = Rect.fromLTRB(cx - radius, top, cx + radius, bottom);
+  } else {
+    final cy = rect.top + h * 0.5;
+    var left = rect.left;
+    var right = rect.right;
+    if (isRtl) {
+      if (stretchPx > 0.0) {
+        left -= stretchPx;
+      } else if (stretchPx < 0.0) {
+        right -= stretchPx;
+      }
+    } else {
+      if (stretchPx > 0.0) {
+        right += stretchPx;
+      } else if (stretchPx < 0.0) {
+        left += stretchPx;
+      }
+    }
+    trackRect = Rect.fromLTRB(left, cy - radius, right, cy + radius);
+  }
+
+  final capsule = RRect.fromRectAndRadius(trackRect, Radius.circular(radius));
+  fillPaint.color = trackColor;
+  canvas.drawRRect(capsule, fillPaint);
+
+  final span = sliderFillSpan(valueFraction, neutralFraction);
+  canvas.save();
+  canvas.clipRRect(capsule);
+  try {
+    if (span.end > span.start) {
+      final Rect fillRect;
+      if (vertical) {
+        final len = trackRect.height;
+        final fTop = trackRect.bottom - len * span.end;
+        final fBot = trackRect.bottom - len * span.start;
+        fillRect = Rect.fromLTRB(trackRect.left, fTop, trackRect.right, fBot);
+      } else {
+        final len = trackRect.width;
+        final fLeft = isRtl ? (trackRect.right - len * span.end) : (trackRect.left + len * span.start);
+        final fRight = isRtl ? (trackRect.right - len * span.start) : (trackRect.left + len * span.end);
+        fillRect = Rect.fromLTRB(fLeft, trackRect.top, fRight, trackRect.bottom);
+      }
+      fillPaint.color = activeColor;
+      canvas.drawRect(fillRect, fillPaint);
+    }
+
+    if (tickCount >= 2) {
+      final tickR = (nvSliderTickDiameter * 0.5).clamp(1.0, radius * 0.6);
+      final inset = math.max(radius, tickR + 1.0);
+      const onFill = Color(0xB4FFFFFF);
+      const onTrack = Color(0x78475569);
+      if (vertical) {
+        final cx = trackRect.center.dx;
+        final usable = math.max(0.0, trackRect.height - inset * 2.0);
+        for (var i = 0; i < tickCount; i++) {
+          final tf = sliderTickFraction(i, tickCount);
+          final cy = trackRect.bottom - inset - usable * tf;
+          final inside = tf >= span.start && tf <= span.end && span.end > span.start;
+          fillPaint.color = inside ? onFill : onTrack;
+          canvas.drawCircle(Offset(cx, cy), tickR, fillPaint);
+        }
+      } else {
+        final cy = trackRect.center.dy;
+        final usable = math.max(0.0, trackRect.width - inset * 2.0);
+        for (var i = 0; i < tickCount; i++) {
+          final tf = sliderTickFraction(i, tickCount);
+          final cx = isRtl ? (trackRect.right - inset - usable * tf) : (trackRect.left + inset + usable * tf);
+          final inside = tf >= span.start && tf <= span.end && span.end > span.start;
+          fillPaint.color = inside ? onFill : onTrack;
+          canvas.drawCircle(Offset(cx, cy), tickR, fillPaint);
+        }
+      }
+    }
+  } finally {
+    canvas.restore();
   }
 }

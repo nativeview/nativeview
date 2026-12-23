@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_slider_dart/nativeview_slider_dart.dart';
 
+import 'fluid_widget.dart';
 import 'resolve.dart';
 
 /// Frame-independent snapshot of one live `nv.slider` node captured by [NvSliderFlutterOverlay].
@@ -35,6 +36,10 @@ final class NvSliderOverlaySnapshot extends NvOverlayNodeSnapshot {
     required this.vertical,
     required this.isRtl,
     required this.style,
+    required this.sliderStyle,
+    required this.neutralValue,
+    required this.tickCount,
+    required this.snapToTicks,
     required this.pointerEventsNone,
     required this.label,
     required this.a11yLabel,
@@ -48,10 +53,16 @@ final class NvSliderOverlaySnapshot extends NvOverlayNodeSnapshot {
   final bool vertical;
   final bool isRtl;
   final NvResolvedSliderStyle style;
+  final int sliderStyle;
+  final double? neutralValue;
+  final int tickCount;
+  final bool snapToTicks;
   final bool pointerEventsNone;
   final String label;
   final String a11yLabel;
   final String a11yHint;
+
+  bool get isFluid => sliderStyle == NvSliderStyle.fluid;
 
   @override
   bool operator ==(Object other) =>
@@ -71,13 +82,17 @@ final class NvSliderOverlaySnapshot extends NvOverlayNodeSnapshot {
       other.vertical == vertical &&
       other.isRtl == isRtl &&
       other.style == style &&
+      other.sliderStyle == sliderStyle &&
+      other.neutralValue == neutralValue &&
+      other.tickCount == tickCount &&
+      other.snapToTicks == snapToTicks &&
       other.pointerEventsNone == pointerEventsNone &&
       other.label == label &&
       other.a11yLabel == a11yLabel &&
       other.a11yHint == a11yHint;
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll(<Object?>[
         nodeId,
         rect,
         textStyle,
@@ -93,11 +108,15 @@ final class NvSliderOverlaySnapshot extends NvOverlayNodeSnapshot {
         vertical,
         isRtl,
         style,
+        sliderStyle,
+        neutralValue,
+        tickCount,
+        snapToTicks,
         pointerEventsNone,
         label,
         a11yLabel,
         a11yHint,
-      );
+      ]);
 }
 
 /// Interactive Flutter widget overlay for `nv.slider`, mounted via [NvCanvasView.overlays].
@@ -185,6 +204,10 @@ final class NvSliderFlutterOverlay extends NvTableOverlay<NvSliderOverlaySnapsho
       vertical: decoded.vertical,
       isRtl: decoded.isRtl,
       style: decoded.style,
+      sliderStyle: decoded.sliderStyle,
+      neutralValue: decoded.neutralValue,
+      tickCount: decoded.tickCount,
+      snapToTicks: decoded.snapToTicks,
       pointerEventsNone: decoded.pointerEventsNone,
       label: decoded.label,
       a11yLabel: decoded.a11yLabel,
@@ -208,15 +231,26 @@ final class NvSliderFlutterOverlay extends NvTableOverlay<NvSliderOverlaySnapsho
     final hasRange = bounds.max > bounds.min;
     final sliderMin = hasRange ? bounds.min : 0.0;
     final sliderMax = hasRange ? bounds.max : 1.0;
-    final clampedValue =
-        hasRange ? quantizeSliderValue(snapshot.value, bounds.min, bounds.max, snapshot.step) : 0.0;
-    final divisions = hasRange ? sliderDivisions(bounds.min, bounds.max, snapshot.step) : null;
+    final clampedValue = hasRange
+        ? quantizeSliderTicks(
+            snapshot.value,
+            bounds.min,
+            bounds.max,
+            snapshot.step,
+            snapshot.tickCount,
+            snapshot.snapToTicks,
+          )
+        : 0.0;
+    final divisions = hasRange
+        ? (snapshot.snapToTicks && snapshot.tickCount >= 2
+            ? snapshot.tickCount - 1
+            : sliderDivisions(bounds.min, bounds.max, snapshot.step))
+        : null;
     final activeColor = nvColor(st.activeRgba);
     final inactiveColor = nvColor(st.trackRgba);
 
-    void dispatchEvent(int eventId, double raw) {
-      final q = quantizeSliderValue(raw, bounds.min, bounds.max, snapshot.step);
-      final bits = encodeSliderValueBits(q);
+    void dispatchRawEvent(int eventId, double payloadValue) {
+      final bits = encodeSliderValueBits(payloadValue);
       controller.dispatch(<RuntimeEvent>[
         RuntimeEvent.table(
           SliderTable.key,
@@ -228,60 +262,100 @@ final class NvSliderFlutterOverlay extends NvTableOverlay<NvSliderOverlaySnapsho
       ]);
     }
 
+    void dispatchEvent(int eventId, double raw) {
+      final q = quantizeSliderTicks(
+        raw,
+        bounds.min,
+        bounds.max,
+        snapshot.step,
+        snapshot.tickCount,
+        snapshot.snapToTicks,
+      );
+      dispatchRawEvent(eventId, q);
+    }
+
     void dispatchStep(double delta) {
-      final target = quantizeSliderValue(clampedValue + delta, bounds.min, bounds.max, snapshot.step);
+      final target = quantizeSliderTicks(
+        clampedValue + delta,
+        bounds.min,
+        bounds.max,
+        snapshot.step,
+        snapshot.tickCount,
+        snapshot.snapToTicks,
+      );
       dispatchEvent(SliderTable.eventChange, target);
       dispatchEvent(SliderTable.eventCommit, target);
     }
 
-    final effectiveDir = snapshot.vertical
-        ? TextDirection.ltr
-        : (snapshot.isRtl ? TextDirection.rtl : TextDirection.ltr);
-
-    Widget slider = Directionality(
-      textDirection: effectiveDir,
-      child: Slider.adaptive(
+    Widget sliderContent;
+    if (snapshot.isFluid) {
+      sliderContent = NvFluidSliderWidget(
         value: clampedValue,
-        min: sliderMin,
-        max: sliderMax,
-        divisions: divisions,
+        min: bounds.min,
+        max: bounds.max,
+        step: snapshot.step,
+        neutralValue: snapshot.neutralValue,
+        tickCount: snapshot.tickCount,
+        snapToTicks: snapshot.snapToTicks,
+        vertical: snapshot.vertical,
+        isRtl: snapshot.isRtl,
+        interactive: interactive && hasRange,
         activeColor: activeColor,
-        inactiveColor: inactiveColor,
-        thumbColor: activeColor,
-        onChanged: (interactive && hasRange)
-            ? (v) => dispatchEvent(SliderTable.eventChange, v)
-            : null,
-        onChangeEnd: (interactive && hasRange)
-            ? (v) => dispatchEvent(SliderTable.eventCommit, v)
-            : null,
-      ),
-    );
+        trackColor: inactiveColor,
+        onChanged: (v) => dispatchRawEvent(SliderTable.eventChange, v),
+        onCommitted: (v) => dispatchRawEvent(SliderTable.eventCommit, v),
+        onStretch: (s) => dispatchRawEvent(SliderTable.eventStretch, s),
+      );
+    } else {
+      final effectiveDir = snapshot.vertical
+          ? TextDirection.ltr
+          : (snapshot.isRtl ? TextDirection.rtl : TextDirection.ltr);
 
-    if (snapshot.vertical) {
-      slider = RotatedBox(quarterTurns: 3, child: slider);
-    }
-
-    final Widget centeredSlider = Center(child: slider);
-    final sliderWidget = Material(
-      type: MaterialType.transparency,
-      child: Theme(
-        data: Theme.of(context).copyWith(
-          visualDensity: VisualDensity.standard,
-          sliderTheme: SliderTheme.of(context).copyWith(
-            trackHeight: NvSliderPolicy.sliderRailThicknessPx.toDouble(),
-            overlayShape: SliderComponentShape.noOverlay,
-            disabledActiveTrackColor: activeColor,
-            disabledInactiveTrackColor: inactiveColor,
-            disabledThumbColor: activeColor,
-          ),
+      Widget slider = Directionality(
+        textDirection: effectiveDir,
+        child: Slider.adaptive(
+          value: clampedValue,
+          min: sliderMin,
+          max: sliderMax,
+          divisions: divisions,
+          activeColor: activeColor,
+          inactiveColor: inactiveColor,
+          thumbColor: activeColor,
+          onChanged: (interactive && hasRange)
+              ? (v) => dispatchEvent(SliderTable.eventChange, v)
+              : null,
+          onChangeEnd: (interactive && hasRange)
+              ? (v) => dispatchEvent(SliderTable.eventCommit, v)
+              : null,
         ),
-        // Material Slider uses OverlayPortal internally; fall back to Overlay.wrap when embedded
-        // without an ancestor Overlay (e.g. standalone NvCanvasView without MaterialApp).
-        child: Overlay.maybeOf(context) != null
-            ? centeredSlider
-            : Overlay.wrap(child: centeredSlider),
-      ),
-    );
+      );
+
+      if (snapshot.vertical) {
+        slider = RotatedBox(quarterTurns: 3, child: slider);
+      }
+
+      final Widget centeredSlider = Center(child: slider);
+      sliderContent = Material(
+        type: MaterialType.transparency,
+        child: Theme(
+          data: Theme.of(context).copyWith(
+            visualDensity: VisualDensity.standard,
+            sliderTheme: SliderTheme.of(context).copyWith(
+              trackHeight: NvSliderPolicy.sliderRailThicknessPx.toDouble(),
+              overlayShape: SliderComponentShape.noOverlay,
+              disabledActiveTrackColor: activeColor,
+              disabledInactiveTrackColor: inactiveColor,
+              disabledThumbColor: activeColor,
+            ),
+          ),
+          // Material Slider uses OverlayPortal internally; fall back to Overlay.wrap when embedded
+          // without an ancestor Overlay (e.g. standalone NvCanvasView without MaterialApp).
+          child: Overlay.maybeOf(context) != null
+              ? centeredSlider
+              : Overlay.wrap(child: centeredSlider),
+        ),
+      );
+    }
 
     // Opaque Listener absorbs margin hits across the full slider rect without competing against
     // Slider's drag recognizer; AbsorbPointer blocks disabled hits from reaching RenderNvCanvas.
@@ -290,7 +364,7 @@ final class NvSliderFlutterOverlay extends NvTableOverlay<NvSliderOverlaySnapsho
         absorbing: !enabled,
         child: Listener(
           behavior: HitTestBehavior.opaque,
-          child: sliderWidget,
+          child: sliderContent,
         ),
       ),
     );
@@ -300,15 +374,31 @@ final class NvSliderFlutterOverlay extends NvTableOverlay<NvSliderOverlaySnapsho
         : (snapshot.label.isNotEmpty ? snapshot.label : null);
     final semanticHint = snapshot.a11yHint.isNotEmpty ? snapshot.a11yHint : null;
     final stepDelta = hasRange
-        ? ((snapshot.step.isFinite && snapshot.step > 0.0)
-            ? snapshot.step
-            : (bounds.max - bounds.min) / 10.0)
+        ? ((snapshot.snapToTicks && snapshot.tickCount >= 2)
+            ? (bounds.max - bounds.min) / (snapshot.tickCount - 1)
+            : ((snapshot.step.isFinite && snapshot.step > 0.0)
+                ? snapshot.step
+                : (bounds.max - bounds.min) / 10.0))
         : 0.0;
     final incValue = hasRange
-        ? quantizeSliderValue(clampedValue + stepDelta, bounds.min, bounds.max, snapshot.step)
+        ? quantizeSliderTicks(
+            clampedValue + stepDelta,
+            bounds.min,
+            bounds.max,
+            snapshot.step,
+            snapshot.tickCount,
+            snapshot.snapToTicks,
+          )
         : clampedValue;
     final decValue = hasRange
-        ? quantizeSliderValue(clampedValue - stepDelta, bounds.min, bounds.max, snapshot.step)
+        ? quantizeSliderTicks(
+            clampedValue - stepDelta,
+            bounds.min,
+            bounds.max,
+            snapshot.step,
+            snapshot.tickCount,
+            snapshot.snapToTicks,
+          )
         : clampedValue;
 
     wrapped = Semantics(

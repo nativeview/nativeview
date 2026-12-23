@@ -17,6 +17,10 @@ final class NvSliderDecodedNode {
     required this.vertical,
     required this.isRtl,
     required this.style,
+    required this.sliderStyle,
+    required this.neutralValue,
+    required this.tickCount,
+    required this.snapToTicks,
     required this.pointerEventsNone,
     required this.label,
     required this.a11yLabel,
@@ -30,10 +34,16 @@ final class NvSliderDecodedNode {
   final bool vertical;
   final bool isRtl;
   final NvResolvedSliderStyle style;
+  final int sliderStyle;
+  final double? neutralValue;
+  final int tickCount;
+  final bool snapToTicks;
   final bool pointerEventsNone;
   final String label;
   final String a11yLabel;
   final String a11yHint;
+
+  bool get isFluid => sliderStyle == NvSliderStyle.fluid;
 }
 
 /// Reads `nv.slider` together with node-own `nv.visual`, `nv.accessibility`, and ancestor
@@ -54,6 +64,10 @@ NvSliderDecodedNode decodeSliderNode(
   final vertical = table.boolean(row, SliderTable.vertical);
   final label = s.str(table, row, SliderTable.label);
   final tintRgba = table.optColor(row, SliderTable.tint)?.packed;
+  final sliderStyle = table.enumValue(row, SliderTable.style);
+  final neutralValue = table.optF32(row, SliderTable.neutralValue);
+  final tickCount = table.u32(row, SliderTable.tickCount) & 0xFFFF;
+  final snapToTicks = table.boolean(row, SliderTable.snapToTicks);
   final coreDisabled = coreDisabledOverride ?? tree.isSubtreeDisabled(index);
   final pointerEventsNone = tree.isPointerEventsNone(index);
   final isRtl = s.facts.layoutDirectionAt(index) == nvLayoutDirRtl;
@@ -86,6 +100,10 @@ NvSliderDecodedNode decodeSliderNode(
     vertical: vertical,
     isRtl: isRtl,
     style: style,
+    sliderStyle: sliderStyle,
+    neutralValue: neutralValue,
+    tickCount: tickCount,
+    snapToTicks: snapToTicks,
     pointerEventsNone: pointerEventsNone,
     label: label,
     a11yLabel: a11y.label,
