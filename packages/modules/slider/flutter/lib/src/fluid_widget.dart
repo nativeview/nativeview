@@ -3,6 +3,7 @@
 /// `SliderTable.eventStretch` (`0.0` on release/cancel), and paints via [paintFluidSliderCapsule].
 library;
 
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/widgets.dart';
 import 'package:nativeview_slider_dart/nativeview_slider_dart.dart';
 
@@ -53,7 +54,9 @@ final class _NvFluidSliderWidgetState extends State<NvFluidSliderWidget>
     with SingleTickerProviderStateMixin {
   late final AnimationController _expandController;
   late final Animation<double> _activeT;
-  int? _activePointer;
+  final Paint _fill = Paint()
+    ..style = PaintingStyle.fill
+    ..isAntiAlias = true;
   bool _dragging = false;
   double _dragValue = 0.0;
   double _stretchPx = 0.0;
@@ -75,16 +78,29 @@ final class _NvFluidSliderWidgetState extends State<NvFluidSliderWidget>
   @override
   void didUpdateWidget(covariant NvFluidSliderWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!_dragging) {
+    if (!widget.interactive && (_dragging || _stretchPx != 0.0 || _lastDispatchedStretch != 0.0)) {
+      _dragging = false;
+      _lastUserValue = null;
       _dragValue = widget.value;
-    }
-    if (!widget.interactive && _dragging) {
-      _finishDrag(commit: false);
+      _stretchPx = 0.0;
+      _expandController.reverse();
+      if (_lastDispatchedStretch != 0.0) {
+        _lastDispatchedStretch = 0.0;
+        final cb = widget.onStretch;
+        WidgetsBinding.instance.addPostFrameCallback((_) => cb(0.0));
+      }
+    } else if (!_dragging) {
+      _dragValue = widget.value;
     }
   }
 
   @override
   void dispose() {
+    if (_lastDispatchedStretch != 0.0) {
+      _lastDispatchedStretch = 0.0;
+      final cb = widget.onStretch;
+      WidgetsBinding.instance.addPostFrameCallback((_) => cb(0.0));
+    }
     _expandController.dispose();
     super.dispose();
   }
@@ -140,9 +156,17 @@ final class _NvFluidSliderWidgetState extends State<NvFluidSliderWidget>
     }
   }
 
+  void _startDrag(Offset localPosition, Size size) {
+    if (!widget.interactive) return;
+    _dragging = true;
+    _lastUserValue = null;
+    _expandController.forward();
+    _handlePosition(localPosition, size, emitAlways: true);
+  }
+
   void _finishDrag({required bool commit}) {
+    if (!_dragging && _stretchPx == 0.0 && _lastDispatchedStretch == 0.0) return;
     final commitVal = _lastUserValue ?? widget.value;
-    _activePointer = null;
     _dragging = false;
     _lastUserValue = null;
     _expandController.reverse();
@@ -160,55 +184,66 @@ final class _NvFluidSliderWidgetState extends State<NvFluidSliderWidget>
     return LayoutBuilder(
       builder: (context, constraints) {
         final size = constraints.biggest;
+        final canInteract = widget.interactive;
         return Listener(
-          behavior: HitTestBehavior.opaque,
-          onPointerDown: widget.interactive
-              ? (event) {
-                  if (_activePointer != null) return;
-                  _activePointer = event.pointer;
-                  _dragging = true;
-                  _lastUserValue = null;
-                  _expandController.forward();
-                  _handlePosition(event.localPosition, size, emitAlways: true);
-                }
-              : null,
-          onPointerMove: widget.interactive
-              ? (event) {
-                  if (!_dragging || event.pointer != _activePointer) return;
-                  _handlePosition(event.localPosition, size, emitAlways: false);
-                }
-              : null,
-          onPointerUp: widget.interactive
-              ? (event) {
-                  if (!_dragging || event.pointer != _activePointer) return;
-                  _finishDrag(commit: true);
-                }
-              : null,
-          onPointerCancel: widget.interactive
-              ? (event) {
-                  if (!_dragging || event.pointer != _activePointer) return;
-                  _finishDrag(commit: false);
-                }
-              : null,
-          child: AnimatedBuilder(
-            animation: _activeT,
-            builder: (context, _) {
-              final displayValue = _dragging ? _dragValue : widget.value;
-              return CustomPaint(
-                size: Size.infinite,
-                painter: _FluidSliderPainter(
-                  valueFraction: sliderFraction(displayValue, widget.min, widget.max),
-                  neutralFraction: sliderNeutralFraction(widget.neutralValue, widget.min, widget.max),
-                  tickCount: widget.tickCount,
-                  vertical: widget.vertical,
-                  isRtl: widget.isRtl,
-                  activeT: _activeT.value,
-                  stretchPx: _stretchPx,
-                  activeColor: widget.activeColor,
-                  trackColor: widget.trackColor,
-                ),
-              );
-            },
+          onPointerCancel: canInteract ? (_) => _finishDrag(commit: false) : null,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            dragStartBehavior: DragStartBehavior.down,
+            onTapDown: canInteract ? (details) => _startDrag(details.localPosition, size) : null,
+            onTapUp: canInteract ? (_) => _finishDrag(commit: true) : null,
+            onTapCancel: canInteract ? () => _finishDrag(commit: false) : null,
+            onHorizontalDragStart: (canInteract && !widget.vertical)
+                ? (details) => _startDrag(details.localPosition, size)
+                : null,
+            onHorizontalDragUpdate: (canInteract && !widget.vertical)
+                ? (details) {
+                    if (!_dragging) return;
+                    _handlePosition(details.localPosition, size, emitAlways: false);
+                  }
+                : null,
+            onHorizontalDragEnd: (canInteract && !widget.vertical)
+                ? (_) => _finishDrag(commit: true)
+                : null,
+            onHorizontalDragCancel: (canInteract && !widget.vertical)
+                ? () => _finishDrag(commit: false)
+                : null,
+            onVerticalDragStart: (canInteract && widget.vertical)
+                ? (details) => _startDrag(details.localPosition, size)
+                : null,
+            onVerticalDragUpdate: (canInteract && widget.vertical)
+                ? (details) {
+                    if (!_dragging) return;
+                    _handlePosition(details.localPosition, size, emitAlways: false);
+                  }
+                : null,
+            onVerticalDragEnd: (canInteract && widget.vertical)
+                ? (_) => _finishDrag(commit: true)
+                : null,
+            onVerticalDragCancel: (canInteract && widget.vertical)
+                ? () => _finishDrag(commit: false)
+                : null,
+            child: AnimatedBuilder(
+              animation: _activeT,
+              builder: (context, _) {
+                final displayValue = _dragging ? _dragValue : widget.value;
+                return CustomPaint(
+                  size: Size.infinite,
+                  painter: _FluidSliderPainter(
+                    valueFraction: sliderFraction(displayValue, widget.min, widget.max),
+                    neutralFraction: sliderNeutralFraction(widget.neutralValue, widget.min, widget.max),
+                    tickCount: widget.tickCount,
+                    vertical: widget.vertical,
+                    isRtl: widget.isRtl,
+                    activeT: _activeT.value,
+                    stretchPx: _stretchPx,
+                    activeColor: widget.activeColor,
+                    trackColor: widget.trackColor,
+                    fillPaint: _fill,
+                  ),
+                );
+              },
+            ),
           ),
         );
       },
@@ -227,6 +262,7 @@ final class _FluidSliderPainter extends CustomPainter {
     required this.stretchPx,
     required this.activeColor,
     required this.trackColor,
+    required this.fillPaint,
   });
 
   final double valueFraction;
@@ -238,9 +274,7 @@ final class _FluidSliderPainter extends CustomPainter {
   final double stretchPx;
   final Color activeColor;
   final Color trackColor;
-  final Paint _fill = Paint()
-    ..style = PaintingStyle.fill
-    ..isAntiAlias = true;
+  final Paint fillPaint;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -256,7 +290,7 @@ final class _FluidSliderPainter extends CustomPainter {
       stretchPx: stretchPx,
       activeColor: activeColor,
       trackColor: trackColor,
-      fillPaint: _fill,
+      fillPaint: fillPaint,
     );
   }
 

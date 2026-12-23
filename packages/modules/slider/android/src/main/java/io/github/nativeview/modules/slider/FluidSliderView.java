@@ -111,6 +111,7 @@ final class FluidSliderView extends View {
         this.rtl = rtl;
         this.hasNeutralValue = hasNeutralValue;
         this.neutralValue = neutralValue;
+        final boolean wasInteractive = this.interactive;
         this.tickCount = Math.max(0, tickCount);
         this.snapToTicks = snapToTicks;
         this.interactive = interactive;
@@ -118,6 +119,12 @@ final class FluidSliderView extends View {
         this.fillArgb = fillArgb;
         this.trackArgb = trackArgb;
         this.value = value;
+        if ((wasInteractive && !interactive) || (!interactive && (trackingTouch || stretchDp != 0f || activeT != 0f))) {
+            cancelExpandAnimator();
+            trackingTouch = false;
+            activeT = 0f;
+            emitStretch(0f);
+        }
         if (!trackingTouch) {
             this.displayValue = value;
             this.lastUserValue = value;
@@ -135,9 +142,10 @@ final class FluidSliderView extends View {
 
     void detach() {
         cancelExpandAnimator();
-        listener = null;
         trackingTouch = false;
         activeT = 0f;
+        emitStretch(0f);
+        listener = null;
         stretchDp = 0f;
         lastDispatchedStretchDp = 0f;
     }
@@ -321,7 +329,8 @@ final class FluidSliderView extends View {
                 activeT,
                 stretchRatio);
         final float maxCrossPx = vertical ? w : h;
-        final float thickPx = Math.max(1f, Math.min(maxCrossPx, thickDp * density));
+        final float thickPx = Math.min(maxCrossPx, thickDp * density);
+        if (thickPx <= 0f) return;
         final float radius = thickPx * 0.5f;
         final float stretchPx = stretchDp * density;
 
@@ -399,35 +408,36 @@ final class FluidSliderView extends View {
                 canvas.drawRect(fillRect, fillPaint);
             }
 
-            // Draw evenly spaced tick dots when tickCount >= 2.
-            if (tickCount >= 2) {
-                final float tickR = Math.max(
-                        1f,
-                        Math.min(radius * 0.6f, SliderModel.defaultTickDiameterDp() * density * 0.5f));
-                final float inset = Math.max(radius, tickR + density);
-                final int onFillColor = Color.argb(180, 255, 255, 255);
-                final int onTrackColor = Color.argb(120, 71, 85, 105);
-                if (vertical) {
-                    final float cx = trackRect.centerX();
-                    final float usable = Math.max(0f, trackRect.height() - inset * 2f);
-                    for (int i = 0; i < tickCount; i++) {
-                        final float tf = SliderModel.tickFraction(i, tickCount);
-                        final float cy = trackRect.bottom - inset - usable * tf;
-                        final boolean insideFill = tf >= spanStart && tf <= spanEnd && spanEnd > spanStart;
-                        tickPaint.setColor(insideFill ? onFillColor : onTrackColor);
-                        canvas.drawCircle(cx, cy, tickR, tickPaint);
-                    }
-                } else {
-                    final float cy = trackRect.centerY();
-                    final float usable = Math.max(0f, trackRect.width() - inset * 2f);
-                    for (int i = 0; i < tickCount; i++) {
-                        final float tf = SliderModel.tickFraction(i, tickCount);
-                        final float cx = rtl
-                                ? (trackRect.right - inset - usable * tf)
-                                : (trackRect.left + inset + usable * tf);
-                        final boolean insideFill = tf >= spanStart && tf <= spanEnd && spanEnd > spanStart;
-                        tickPaint.setColor(insideFill ? onFillColor : onTrackColor);
-                        canvas.drawCircle(cx, cy, tickR, tickPaint);
+            // Draw evenly spaced tick dots when tickCount >= 2 (capped to SLIDER_MAX_RENDERED_TICKS).
+            final int renderedTicks = Math.min(tickCount, NvSliderPolicy.SLIDER_MAX_RENDERED_TICKS);
+            if (renderedTicks >= 2) {
+                final float tickR = Math.min(radius * 0.6f, SliderModel.defaultTickDiameterDp() * density * 0.5f);
+                if (tickR >= 0.5f) {
+                    final float inset = Math.max(radius, tickR + density);
+                    final int onFillColor = Color.argb(180, 255, 255, 255);
+                    final int onTrackColor = Color.argb(120, 71, 85, 105);
+                    if (vertical) {
+                        final float cx = trackRect.centerX();
+                        final float usable = Math.max(0f, trackRect.height() - inset * 2f);
+                        for (int i = 0; i < renderedTicks; i++) {
+                            final float tf = SliderModel.tickFraction(i, renderedTicks);
+                            final float cy = trackRect.bottom - inset - usable * tf;
+                            final boolean insideFill = tf >= spanStart && tf <= spanEnd && spanEnd > spanStart;
+                            tickPaint.setColor(insideFill ? onFillColor : onTrackColor);
+                            canvas.drawCircle(cx, cy, tickR, tickPaint);
+                        }
+                    } else {
+                        final float cy = trackRect.centerY();
+                        final float usable = Math.max(0f, trackRect.width() - inset * 2f);
+                        for (int i = 0; i < renderedTicks; i++) {
+                            final float tf = SliderModel.tickFraction(i, renderedTicks);
+                            final float cx = rtl
+                                    ? (trackRect.right - inset - usable * tf)
+                                    : (trackRect.left + inset + usable * tf);
+                            final boolean insideFill = tf >= spanStart && tf <= spanEnd && spanEnd > spanStart;
+                            tickPaint.setColor(insideFill ? onFillColor : onTrackColor);
+                            canvas.drawCircle(cx, cy, tickR, tickPaint);
+                        }
                     }
                 }
             }
@@ -513,6 +523,9 @@ final class FluidSliderView extends View {
     @Override
     protected void onDetachedFromWindow() {
         cancelExpandAnimator();
+        trackingTouch = false;
+        activeT = 0f;
+        emitStretch(0f);
         super.onDetachedFromWindow();
     }
 }

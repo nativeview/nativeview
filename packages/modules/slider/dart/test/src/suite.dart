@@ -130,7 +130,10 @@ void runSliderSuite(SliderCheck c) {
 
   c.near(fluidTrackThickness(7.0, 14.0, 0.0, 0.0), 7.0, 1e-5, 'fluidTrackThickness rest');
   c.near(fluidTrackThickness(7.0, 14.0, 1.0, 0.0), 14.0, 1e-5, 'fluidTrackThickness expanded');
-  c.that(fluidTrackThickness(7.0, 14.0, 1.0, 1.0) < 14.0, 'fluidTrackThickness thins on stretch');
+  final expectedThinned = 14.0 * (1.0 - NvSliderPolicy.sliderFluidThinningMille / 1000.0);
+  c.near(fluidTrackThickness(7.0, 14.0, 1.0, 1.0), expectedThinned, 1e-5, 'fluidTrackThickness uses policy thinning');
+  c.eq(NvSliderPolicy.sliderMaxRenderedTicks, 128, 'policy max rendered ticks == 128');
+  c.eq(NvSliderPolicy.sliderFluidThinningMille, 140, 'policy thinning mille == 140');
 
   c.eq(sliderNeutralFraction(null, -1.0, 1.0), null, 'neutralFraction null');
   c.near(sliderNeutralFraction(0.0, -1.0, 1.0)!, 0.5, 1e-6, 'neutralFraction midpoint');
@@ -144,4 +147,5 @@ void runSliderSuite(SliderCheck c) {
   c.eq(quantizeSliderTicks(37.0, 0.0, 100.0, 1.0, 5, true), 25.0, 'quantizeTicks 37 -> 25');
   c.eq(quantizeSliderTicks(38.0, 0.0, 100.0, 1.0, 5, true), 50.0, 'quantizeTicks 38 -> 50');
   c.eq(quantizeSliderTicks(37.0, 0.0, 100.0, 5.0, 5, false), 35.0, 'quantizeTicks fallback step');
+  c.near(quantizeSliderTicks(50.0, 0.0, 65534.0, 0.0, 65535, true), 50.0, 1e-3, 'quantizeTicks exact full u16');
 }

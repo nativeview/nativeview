@@ -140,7 +140,8 @@ double fluidTrackThickness(
   final t = activeT.isFinite ? activeT.clamp(0.0, 1.0) : 0.0;
   final sr = stretchRatio.isFinite ? stretchRatio.abs().clamp(0.0, 1.0) : 0.0;
   final base = restingPx + (expandedPx - restingPx) * t;
-  final thickness = (base * (1.0 - 0.14 * sr));
+  final thinning = NvSliderPolicy.sliderFluidThinningMille / 1000.0;
+  final thickness = base * (1.0 - thinning * sr);
   return thickness < 1.0 ? 1.0 : thickness;
 }
 

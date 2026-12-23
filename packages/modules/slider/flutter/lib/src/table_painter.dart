@@ -96,6 +96,9 @@ final class NvSliderTablePainter extends NvTablePainter {
           return;
         }
 
+        final neutralFrac = sliderNeutralFraction(decoded.neutralValue, decoded.min, decoded.max);
+        final span = sliderFillSpan(frac, neutralFrac);
+        final renderedTicks = math.min(decoded.tickCount, NvSliderPolicy.sliderMaxRenderedTicks);
         final double thumbCx;
         final double thumbCy;
         if (decoded.vertical) {
@@ -106,27 +109,43 @@ final class NvSliderTablePainter extends NvTablePainter {
           final travel = math.max(0.0, railEnd - railStart);
           final cy = railStart + travel * (1.0 - frac);
 
-          final inactiveH = (cy - railStart).clamp(0.0, travel);
-          if (inactiveH > 0.0) {
+          if (travel > 0.0) {
             _fill.color = nvColor(st.trackRgba);
             canvas.drawRRect(
               RRect.fromRectAndRadius(
-                Rect.fromLTWH(railX, railStart, railThick, inactiveH),
+                Rect.fromLTWH(railX, railStart, railThick, travel),
                 Radius.circular(railR),
               ),
               _fill,
             );
-          }
-          final fillH = (railEnd - cy).clamp(0.0, travel);
-          if (fillH > 0.0) {
-            _fill.color = nvColor(st.activeRgba);
-            canvas.drawRRect(
-              RRect.fromRectAndRadius(
-                Rect.fromLTWH(railX, cy, railThick, fillH),
-                Radius.circular(railR),
-              ),
-              _fill,
-            );
+            if (span.end > span.start) {
+              final fTop = railEnd - travel * span.end;
+              final fBot = railEnd - travel * span.start;
+              if (fBot > fTop) {
+                _fill.color = nvColor(st.activeRgba);
+                canvas.drawRRect(
+                  RRect.fromRectAndRadius(
+                    Rect.fromLTRB(railX, fTop, railX + railThick, fBot),
+                    Radius.circular(railR),
+                  ),
+                  _fill,
+                );
+              }
+            }
+            if (renderedTicks >= 2) {
+              final tickR = math.min(nvSliderTickDiameter * 0.5, railR * 0.85);
+              if (tickR >= 0.5) {
+                const onFill = Color(0xB4FFFFFF);
+                const onTrack = Color(0x78475569);
+                for (var i = 0; i < renderedTicks; i++) {
+                  final tf = sliderTickFraction(i, renderedTicks);
+                  final ty = railEnd - travel * tf;
+                  final inside = tf >= span.start && tf <= span.end && span.end > span.start;
+                  _fill.color = inside ? onFill : onTrack;
+                  canvas.drawCircle(Offset(cx, ty), tickR, _fill);
+                }
+              }
+            }
           }
           thumbCx = cx;
           thumbCy = cy;
@@ -138,51 +157,42 @@ final class NvSliderTablePainter extends NvTablePainter {
           final travel = math.max(0.0, railEnd - railStart);
           final cx = decoded.isRtl ? (railEnd - travel * frac) : (railStart + travel * frac);
 
-          if (decoded.isRtl) {
-            final inactiveW = (cx - railStart).clamp(0.0, travel);
-            if (inactiveW > 0.0) {
-              _fill.color = nvColor(st.trackRgba);
-              canvas.drawRRect(
-                RRect.fromRectAndRadius(
-                  Rect.fromLTWH(railStart, railY, inactiveW, railThick),
-                  Radius.circular(railR),
-                ),
-                _fill,
-              );
+          if (travel > 0.0) {
+            _fill.color = nvColor(st.trackRgba);
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(
+                Rect.fromLTWH(railStart, railY, travel, railThick),
+                Radius.circular(railR),
+              ),
+              _fill,
+            );
+            if (span.end > span.start) {
+              final fLeft = decoded.isRtl ? (railEnd - travel * span.end) : (railStart + travel * span.start);
+              final fRight = decoded.isRtl ? (railEnd - travel * span.start) : (railStart + travel * span.end);
+              if (fRight > fLeft) {
+                _fill.color = nvColor(st.activeRgba);
+                canvas.drawRRect(
+                  RRect.fromRectAndRadius(
+                    Rect.fromLTRB(fLeft, railY, fRight, railY + railThick),
+                    Radius.circular(railR),
+                  ),
+                  _fill,
+                );
+              }
             }
-            final fillW = (railEnd - cx).clamp(0.0, travel);
-            if (fillW > 0.0) {
-              _fill.color = nvColor(st.activeRgba);
-              canvas.drawRRect(
-                RRect.fromRectAndRadius(
-                  Rect.fromLTWH(cx, railY, fillW, railThick),
-                  Radius.circular(railR),
-                ),
-                _fill,
-              );
-            }
-          } else {
-            final inactiveW = (railEnd - cx).clamp(0.0, travel);
-            if (inactiveW > 0.0) {
-              _fill.color = nvColor(st.trackRgba);
-              canvas.drawRRect(
-                RRect.fromRectAndRadius(
-                  Rect.fromLTWH(cx, railY, inactiveW, railThick),
-                  Radius.circular(railR),
-                ),
-                _fill,
-              );
-            }
-            final fillW = (cx - railStart).clamp(0.0, travel);
-            if (fillW > 0.0) {
-              _fill.color = nvColor(st.activeRgba);
-              canvas.drawRRect(
-                RRect.fromRectAndRadius(
-                  Rect.fromLTWH(railStart, railY, fillW, railThick),
-                  Radius.circular(railR),
-                ),
-                _fill,
-              );
+            if (renderedTicks >= 2) {
+              final tickR = math.min(nvSliderTickDiameter * 0.5, railR * 0.85);
+              if (tickR >= 0.5) {
+                const onFill = Color(0xB4FFFFFF);
+                const onTrack = Color(0x78475569);
+                for (var i = 0; i < renderedTicks; i++) {
+                  final tf = sliderTickFraction(i, renderedTicks);
+                  final tx = decoded.isRtl ? (railEnd - travel * tf) : (railStart + travel * tf);
+                  final inside = tf >= span.start && tf <= span.end && span.end > span.start;
+                  _fill.color = inside ? onFill : onTrack;
+                  canvas.drawCircle(Offset(tx, cy), tickR, _fill);
+                }
+              }
             }
           }
           thumbCx = cx;
@@ -228,12 +238,17 @@ void paintFluidSliderCapsule({
 
   final limit = nvSliderFluidStretchLimit;
   final stretchRatio = limit > 0.0 ? (stretchPx / limit) : 0.0;
-  final thick = fluidTrackThickness(
-    nvSliderFluidRestThickness,
-    nvSliderFluidExpandedThickness,
-    activeT,
-    stretchRatio,
-  ).clamp(1.0, vertical ? w : h);
+  final maxCross = vertical ? w : h;
+  final thick = math.min(
+    fluidTrackThickness(
+      nvSliderFluidRestThickness,
+      nvSliderFluidExpandedThickness,
+      activeT,
+      stretchRatio,
+    ),
+    maxCross,
+  );
+  if (thick <= 0.0) return;
   final radius = thick * 0.5;
 
   final Rect trackRect;
@@ -292,30 +307,33 @@ void paintFluidSliderCapsule({
       canvas.drawRect(fillRect, fillPaint);
     }
 
-    if (tickCount >= 2) {
-      final tickR = (nvSliderTickDiameter * 0.5).clamp(1.0, radius * 0.6);
-      final inset = math.max(radius, tickR + 1.0);
-      const onFill = Color(0xB4FFFFFF);
-      const onTrack = Color(0x78475569);
-      if (vertical) {
-        final cx = trackRect.center.dx;
-        final usable = math.max(0.0, trackRect.height - inset * 2.0);
-        for (var i = 0; i < tickCount; i++) {
-          final tf = sliderTickFraction(i, tickCount);
-          final cy = trackRect.bottom - inset - usable * tf;
-          final inside = tf >= span.start && tf <= span.end && span.end > span.start;
-          fillPaint.color = inside ? onFill : onTrack;
-          canvas.drawCircle(Offset(cx, cy), tickR, fillPaint);
-        }
-      } else {
-        final cy = trackRect.center.dy;
-        final usable = math.max(0.0, trackRect.width - inset * 2.0);
-        for (var i = 0; i < tickCount; i++) {
-          final tf = sliderTickFraction(i, tickCount);
-          final cx = isRtl ? (trackRect.right - inset - usable * tf) : (trackRect.left + inset + usable * tf);
-          final inside = tf >= span.start && tf <= span.end && span.end > span.start;
-          fillPaint.color = inside ? onFill : onTrack;
-          canvas.drawCircle(Offset(cx, cy), tickR, fillPaint);
+    final renderedTicks = math.min(tickCount, NvSliderPolicy.sliderMaxRenderedTicks);
+    if (renderedTicks >= 2) {
+      final tickR = math.min(nvSliderTickDiameter * 0.5, radius * 0.6);
+      if (tickR >= 0.5) {
+        final inset = math.max(radius, tickR + 1.0);
+        const onFill = Color(0xB4FFFFFF);
+        const onTrack = Color(0x78475569);
+        if (vertical) {
+          final cx = trackRect.center.dx;
+          final usable = math.max(0.0, trackRect.height - inset * 2.0);
+          for (var i = 0; i < renderedTicks; i++) {
+            final tf = sliderTickFraction(i, renderedTicks);
+            final cy = trackRect.bottom - inset - usable * tf;
+            final inside = tf >= span.start && tf <= span.end && span.end > span.start;
+            fillPaint.color = inside ? onFill : onTrack;
+            canvas.drawCircle(Offset(cx, cy), tickR, fillPaint);
+          }
+        } else {
+          final cy = trackRect.center.dy;
+          final usable = math.max(0.0, trackRect.width - inset * 2.0);
+          for (var i = 0; i < renderedTicks; i++) {
+            final tf = sliderTickFraction(i, renderedTicks);
+            final cx = isRtl ? (trackRect.right - inset - usable * tf) : (trackRect.left + inset + usable * tf);
+            final inside = tf >= span.start && tf <= span.end && span.end > span.start;
+            fillPaint.color = inside ? onFill : onTrack;
+            canvas.drawCircle(Offset(cx, cy), tickR, fillPaint);
+          }
         }
       }
     }

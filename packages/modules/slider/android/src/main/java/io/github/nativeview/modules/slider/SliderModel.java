@@ -204,7 +204,8 @@ public final class SliderModel {
                 ? Math.max(0f, Math.min(1f, Math.abs(stretchRatio)))
                 : 0f;
         final float base = restingPx + (expandedPx - restingPx) * t;
-        final float thickness = Math.max(1f, base * (1f - 0.14f * sr));
+        final float thinning = NvSliderPolicy.SLIDER_FLUID_THINNING_MILLE / 1000f;
+        final float thickness = Math.max(1f, base * (1f - thinning * sr));
         return thickness == 0f ? 0f : thickness;
     }
 

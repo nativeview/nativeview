@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import io.github.nativeview.compose.NvSurfaceController
 import io.github.nativeview.modules.slider.SliderModel
+import io.github.nativeview.modules.slider.generated.NvSliderPolicy
 import io.github.nativeview.modules.slider.generated.NvSliderTables
 import kotlin.math.abs
 
@@ -173,7 +174,8 @@ internal fun FluidSliderContent(
                 stretchRatio,
             )
             val maxCrossPx = if (snap.vertical) w else h
-            val thickPx = (thickDp * density).coerceIn(1f, maxCrossPx)
+            val thickPx = minOf(thickDp * density, maxCrossPx)
+            if (thickPx <= 0f) return@Canvas
             val radius = thickPx * 0.5f
             val stretchPx = stretchDp * density
 
@@ -233,41 +235,43 @@ internal fun FluidSliderContent(
                     }
                 }
 
-                if (snap.tickCount >= 2) {
-                    val tickR = (SliderModel.defaultTickDiameterDp() * density * 0.5f)
-                        .coerceIn(1f, radius * 0.6f)
-                    val inset = maxOf(radius, tickR + density)
-                    val onFill = Color(0xB4FFFFFF)
-                    val onTrack = Color(0x78475569)
-                    if (snap.vertical) {
-                        val cx = trackRect.center.x
-                        val usable = (trackRect.height - inset * 2f).coerceAtLeast(0f)
-                        for (i in 0 until snap.tickCount) {
-                            val tf = SliderModel.tickFraction(i, snap.tickCount)
-                            val cy = trackRect.bottom - inset - usable * tf
-                            val insideFill = tf in spanStart..spanEnd && spanEnd > spanStart
-                            drawCircle(
-                                color = if (insideFill) onFill else onTrack,
-                                radius = tickR,
-                                center = Offset(cx, cy),
-                            )
-                        }
-                    } else {
-                        val cy = trackRect.center.y
-                        val usable = (trackRect.width - inset * 2f).coerceAtLeast(0f)
-                        for (i in 0 until snap.tickCount) {
-                            val tf = SliderModel.tickFraction(i, snap.tickCount)
-                            val cx = if (isRtl) {
-                                trackRect.right - inset - usable * tf
-                            } else {
-                                trackRect.left + inset + usable * tf
+                val renderedTicks = minOf(snap.tickCount, NvSliderPolicy.SLIDER_MAX_RENDERED_TICKS)
+                if (renderedTicks >= 2) {
+                    val tickR = minOf(SliderModel.defaultTickDiameterDp() * density * 0.5f, radius * 0.6f)
+                    if (tickR >= 0.5f) {
+                        val inset = maxOf(radius, tickR + density)
+                        val onFill = Color(0xB4FFFFFF)
+                        val onTrack = Color(0x78475569)
+                        if (snap.vertical) {
+                            val cx = trackRect.center.x
+                            val usable = (trackRect.height - inset * 2f).coerceAtLeast(0f)
+                            for (i in 0 until renderedTicks) {
+                                val tf = SliderModel.tickFraction(i, renderedTicks)
+                                val cy = trackRect.bottom - inset - usable * tf
+                                val insideFill = tf in spanStart..spanEnd && spanEnd > spanStart
+                                drawCircle(
+                                    color = if (insideFill) onFill else onTrack,
+                                    radius = tickR,
+                                    center = Offset(cx, cy),
+                                )
                             }
-                            val insideFill = tf in spanStart..spanEnd && spanEnd > spanStart
-                            drawCircle(
-                                color = if (insideFill) onFill else onTrack,
-                                radius = tickR,
-                                center = Offset(cx, cy),
-                            )
+                        } else {
+                            val cy = trackRect.center.y
+                            val usable = (trackRect.width - inset * 2f).coerceAtLeast(0f)
+                            for (i in 0 until renderedTicks) {
+                                val tf = SliderModel.tickFraction(i, renderedTicks)
+                                val cx = if (isRtl) {
+                                    trackRect.right - inset - usable * tf
+                                } else {
+                                    trackRect.left + inset + usable * tf
+                                }
+                                val insideFill = tf in spanStart..spanEnd && spanEnd > spanStart
+                                drawCircle(
+                                    color = if (insideFill) onFill else onTrack,
+                                    radius = tickR,
+                                    center = Offset(cx, cy),
+                                )
+                            }
                         }
                     }
                 }

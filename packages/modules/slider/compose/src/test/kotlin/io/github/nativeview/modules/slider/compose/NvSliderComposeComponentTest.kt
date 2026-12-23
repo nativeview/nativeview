@@ -39,6 +39,7 @@ import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SurfaceMeasure
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
+import io.github.nativeview.modules.slider.generated.NvSliderPolicy
 import io.github.nativeview.modules.slider.generated.NvSliderTables
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -524,5 +525,79 @@ class NvSliderComposeComponentTest {
                 it.nodeId == scene.id(2) && it.eventId == NvSliderTables.Slider.Event.COMMIT && it.value == 25f
             },
         )
+    }
+
+    @Test
+    fun fluidSliderHandlesTinyBoxMaxU16TicksAndMidDragDisableSettlesStretch() {
+        val scene = TestScene(capacity = 12, frameId = 1L)
+            .node(2, 1, 0f, 0f, 0.5f, 0.5f)
+            .node(3, 1, 0f, 4f, 160f, 2f)
+            .node(4, 1, 0f, 12f, 160f, 36f)
+            .node(5, 1, 0f, 56f, 160f, 36f)
+
+        val tbl = scene.table(NvSliderTables.Slider.KEY, NvSliderTables.Slider.WORDS)
+        tbl.set(2, NvSliderTables.Slider.VALUE, 50f)
+            .set(2, NvSliderTables.Slider.MAX, 100f)
+            .set(2, NvSliderTables.Slider.STYLE, NvSliderTables.Values.SliderStyle.FLUID)
+            .set(2, NvSliderTables.Slider.TICK_COUNT, 65535)
+        tbl.set(3, NvSliderTables.Slider.VALUE, 50f)
+            .set(3, NvSliderTables.Slider.MAX, 100f)
+            .set(3, NvSliderTables.Slider.STYLE, NvSliderTables.Values.SliderStyle.FLUID)
+            .set(3, NvSliderTables.Slider.TICK_COUNT, 65535)
+        tbl.set(4, NvSliderTables.Slider.VALUE, 50f)
+            .set(4, NvSliderTables.Slider.MAX, 100f)
+            .set(4, NvSliderTables.Slider.TICK_COUNT, 65535)
+            .set(4, NvSliderTables.Slider.SNAP_TO_TICKS, true)
+        tbl.set(5, NvSliderTables.Slider.VALUE, 50f)
+            .set(5, NvSliderTables.Slider.MAX, 100f)
+            .set(5, NvSliderTables.Slider.STYLE, NvSliderTables.Values.SliderStyle.FLUID)
+            .set(5, NvSliderTables.Slider.TICK_COUNT, 65535)
+        scene.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+            .set(4, NvTables.DebugId.TEST_ID, "def-u16-ticks")
+            .set(5, NvTables.DebugId.TEST_ID, "fl-disable-mid")
+
+        val host = FakeRuntimeHost(scene)
+        val controller = NvSurfaceController(host, registry())
+        controller.start(NvSource.App("/libnv_app.so"))
+
+        compose.setContent {
+            NvSurface(controller, Modifier.size(200.dp, 120.dp))
+        }
+        compose.waitForIdle()
+
+        // Default slider steps capped to SLIDER_MAX_RENDERED_TICKS - 2 (126).
+        compose.onNodeWithTag("def-u16-ticks")
+            .assertRangeInfoEquals(ProgressBarRangeInfo(50f, 0f..100f, NvSliderPolicy.SLIDER_MAX_RENDERED_TICKS - 2))
+
+        // Drag fluid slider past right edge, then disable mid-drag -> STRETCH must settle to 0f.
+        compose.onNodeWithTag("fl-disable-mid").performTouchInput {
+            down(Offset(width * 0.5f, height * 0.5f))
+            moveTo(Offset(width + 40f, height * 0.5f))
+        }
+        compose.waitForIdle()
+        assertTrue(
+            "overscroll STRETCH > 0 before disable",
+            host.sliderEvents.any {
+                it.nodeId == scene.id(5) && it.eventId == NvSliderTables.Slider.Event.STRETCH && it.value > 0f
+            },
+        )
+
+        val disabledScene = TestScene(capacity = 12, frameId = 2L)
+            .node(5, 1, 0f, 56f, 160f, 36f)
+        disabledScene.table(NvSliderTables.Slider.KEY, NvSliderTables.Slider.WORDS)
+            .set(5, NvSliderTables.Slider.VALUE, 50f)
+            .set(5, NvSliderTables.Slider.MAX, 100f)
+            .set(5, NvSliderTables.Slider.STYLE, NvSliderTables.Values.SliderStyle.FLUID)
+            .set(5, NvSliderTables.Slider.DISABLED, true)
+        disabledScene.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+            .set(5, NvTables.DebugId.TEST_ID, "fl-disable-mid")
+        host.scene = disabledScene
+        compose.runOnIdle { host.render() }
+        compose.waitForIdle()
+
+        val lastStretch = host.sliderEvents.last {
+            it.nodeId == scene.id(5) && it.eventId == NvSliderTables.Slider.Event.STRETCH
+        }
+        assertEquals("mid-drag disable settles STRETCH to 0f", 0f, lastStretch.value, 1e-4f)
     }
 }

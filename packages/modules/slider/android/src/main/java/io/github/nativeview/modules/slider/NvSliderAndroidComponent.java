@@ -213,7 +213,7 @@ public final class NvSliderAndroidComponent extends NvStatefulViewComponent<NvSl
 
                 @Override
                 public void onStretchChanged(float stretchDp) {
-                    if (state.syncing || reconcileDepth != 0) return;
+                    if ((state.syncing || reconcileDepth != 0) && stretchDp != 0f) return;
                     dispatchSliderEvent(state, nodeId, NvSliderTables.Slider.Event.STRETCH, stretchDp);
                 }
 

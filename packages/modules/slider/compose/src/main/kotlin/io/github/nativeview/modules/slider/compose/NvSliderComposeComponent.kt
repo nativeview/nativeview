@@ -92,7 +92,8 @@ private fun computeComposeSteps(
     snapToTicks: Boolean,
 ): Int {
     if (snapToTicks && tickCount >= 2) {
-        return (tickCount - 2).coerceAtLeast(0)
+        val capped = minOf(tickCount, NvSliderPolicy.SLIDER_MAX_RENDERED_TICKS)
+        return (capped - 2).coerceAtLeast(0)
     }
     if (!step.isFinite() || step <= 0f || hi <= lo) return 0
     val span = hi.toDouble() - lo.toDouble()
@@ -223,9 +224,8 @@ class NvSliderComposeComponent : NvComposeNativeViewComponent {
             Color(Rgba.toArgb(NvSliderPolicy.SLIDER_TRACK_RGBA.toInt()))
         }
 
-        val containerMod = alphaMod
-            .nvControlBox(node.box, fill = false)
-            .clipToBounds()
+        val baseContainerMod = alphaMod.nvControlBox(node.box, fill = false)
+        val containerMod = (if (snap.isFluid) baseContainerMod else baseContainerMod.clipToBounds())
             .semantics(mergeDescendants = true) {
                 progressBarRangeInfo = ProgressBarRangeInfo(quantized, range, steps)
                 if (effectiveDisabled || !hasRange) disabled()
