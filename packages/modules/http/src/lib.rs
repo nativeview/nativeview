@@ -226,6 +226,17 @@ impl HttpRequest {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl HttpNetworkConstraints {
+    /// Whether any network the device could use is excluded, or waiting for one is asked for.
+    pub(crate) fn restricts(&self) -> bool {
+        !self.allows_cellular
+            || !self.allows_expensive
+            || !self.allows_constrained
+            || self.waits_for_connectivity
+    }
+}
+
 impl HttpResponse {
     /// Returns the first header value matching `name` ASCII case-insensitively.
     #[must_use]

@@ -25,13 +25,15 @@ use crate::policy::{DEFAULT_MAX_INFLIGHT, DEFAULT_WORKER_THREADS};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::session::SessionRegistry;
 use crate::spec::wire::WireHttpClient;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::spec::{
-    HttpCookie, HttpRequest, HttpResponse,
+    HttpCookie, HttpSessionConfig,
 };
+use crate::spec::{HttpRequest, HttpResponse};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::streaming::StreamManager;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::transfer::TransferManager;
+use crate::transfer::{Owner, TransferManager};
 
 /// Completion callback delivered once for an asynchronous HTTP request.
 pub type HttpDoneFn = Box<dyn FnOnce(Result<HttpResponse, NvModStatus>) + Send>;
@@ -151,6 +153,38 @@ impl DirectHttpEngine {
             handles: Mutex::new(Vec::new()),
         });
         Self { inner }
+    }
+
+    /// Keeps the journals of background sessions below `root` instead of the per-user default.
+    /// Must be called before the engine is used.
+    #[must_use]
+    pub fn with_state_dir(mut self, root: impl Into<std::path::PathBuf>) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.sessions.state_root = Some(root.into());
+        }
+        self
+    }
+
+    /// Creates a session and, for a background session, continues the transfers recorded under its
+    /// identifier.
+    pub(super) fn create_session_impl(
+        &self,
+        config: HttpSessionConfig,
+    ) -> Result<u64, NvModStatus> {
+        let session_id = self.inner.sessions.create_session(config)?;
+        let session = self.inner.sessions.get(session_id)?;
+        self.inner.transfers.restore(&session.owner(session_id));
+        Ok(session_id)
+    }
+
+    pub(super) fn ack_background_session_impl(&self, id: &str) -> Result<(), NvModStatus> {
+        let session_id = self
+            .inner
+            .sessions
+            .find_background(id)
+            .ok_or(NvModStatus::NotFound)?;
+        self.inner.transfers.acknowledge(session_id);
+        Ok(())
     }
 
     /// Returns a reference to the default session's underlying [`HttpClient`].
@@ -378,10 +412,10 @@ impl DirectHttpEngine {
         &self,
         session_id: u64,
         req: R,
-        start: fn(&TransferManager, u64, Arc<HttpClient>, R) -> Result<String, NvModStatus>,
+        start: fn(&TransferManager, Owner, R) -> Result<String, NvModStatus>,
     ) -> Result<String, NvModStatus> {
         let session = self.inner.sessions.get(session_id)?;
-        let id = start(&self.inner.transfers, session_id, Arc::clone(&session.client), req)?;
+        let id = start(&self.inner.transfers, session.owner(session_id), req)?;
         self.ensure_session_open(session_id, id, |inner, id| {
             inner.transfers.cancel_transfer(id)
         })
@@ -469,7 +503,7 @@ fn worker_loop(pool: Arc<PoolInner>) {
 impl Drop for DirectHttpEngine {
     fn drop(&mut self) {
         self.inner.streams.cancel_all();
-        self.inner.transfers.cancel_all();
+        self.inner.transfers.shut_down();
         let mut drained = Vec::new();
         {
             let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());

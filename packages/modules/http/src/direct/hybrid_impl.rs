@@ -41,7 +41,7 @@ macro_rules! impl_http_hybrid_for_engine {
             }
 
             fn create_session(&mut self, config: HttpSessionConfig) -> Result<u64, NvModStatus> {
-                self.inner.sessions.create_session(config)
+                self.create_session_impl(config)
             }
 
             fn close_session(&mut self, session_id: u64) -> Result<(), NvModStatus> {
@@ -175,9 +175,9 @@ macro_rules! impl_http_hybrid_for_engine {
 
             fn ack_background_session(
                 &mut self,
-                _background_session_id: &str,
+                background_session_id: &str,
             ) -> Result<(), NvModStatus> {
-                Ok(())
+                self.ack_background_session_impl(background_session_id)
             }
 
             fn clear_cache(&mut self, session_id: u64) -> Result<(), NvModStatus> {

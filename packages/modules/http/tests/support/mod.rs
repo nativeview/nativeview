@@ -3,8 +3,10 @@
 
 use core::ffi::c_void;
 use std::io::Read;
+use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use nativeview_abi::codec::{ByteReader, NvDecode};
@@ -29,6 +31,24 @@ pub fn read_http_req_head(stream: &mut impl Read) -> Option<String> {
         }
     }
     String::from_utf8(buf).ok()
+}
+
+/// Serves each connection on its own thread until the test process ends.
+pub fn serve(handler: impl Fn(&str, &mut TcpStream) + Send + Sync + 'static) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let handler = Arc::new(handler);
+    thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let handler = Arc::clone(&handler);
+            thread::spawn(move || {
+                if let Some(head) = read_http_req_head(&mut stream) {
+                    handler(&head, &mut stream);
+                }
+            });
+        }
+    });
+    base
 }
 
 /// Every HTTP module event emitted while an [`EventSinkGuard`] is installed.

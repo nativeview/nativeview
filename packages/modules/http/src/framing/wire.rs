@@ -210,8 +210,8 @@ impl BodyState {
         let want = clamp_len(self.remaining, buf.len());
         let n = guard.read(reader, &mut buf[..want])?;
         if n == 0 {
-            return Err(HttpError::MalformedResponse(
-                "unexpected EOF inside HTTP response body".into(),
+            return Err(HttpError::Io(
+                "connection closed inside the HTTP response body".into(),
             ));
         }
         self.remaining -= n as u64;

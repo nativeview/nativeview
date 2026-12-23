@@ -4,6 +4,7 @@
 pub mod metrics;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -19,6 +20,7 @@ use crate::spec::{
     HttpTracePropagation,
 };
 use crate::ssrf::{SchemePolicy, SsrfPolicy};
+use crate::transfer::{Journal, Owner, default_state_root};
 
 pub use metrics::{MetricsTracker, generate_traceparent, inject_w3c_trace_headers};
 
@@ -31,8 +33,8 @@ pub const fn rust_engine_capabilities() -> HttpCapabilities {
         streaming_response: true,
         streaming_request: true,
         multipart_file_stream: true,
-        background_download: false,
-        background_upload: false,
+        background_download: cfg!(any(target_os = "linux", windows)),
+        background_upload: cfg!(any(target_os = "linux", windows)),
         pause_resume: true,
         cert_pinning: false,
         mtls_os_keystore: false,
@@ -112,11 +114,25 @@ pub fn default_session_config() -> HttpSessionConfig {
 /// HTTP cache, and cookie jar).
 pub(crate) struct HttpSession {
     pub client: Arc<HttpClient>,
+    /// Present when the session was given a background identifier.
+    pub journal: Option<Arc<Journal>>,
+}
+
+impl HttpSession {
+    pub(crate) fn owner(&self, session_id: u64) -> Owner {
+        Owner {
+            session_id,
+            client: Arc::clone(&self.client),
+            journal: self.journal.clone(),
+        }
+    }
 }
 
 /// Registry of live sessions (`session_id = 0` default + created sessions).
 pub(crate) struct SessionRegistry {
     default_session: Arc<HttpSession>,
+    /// Where background sessions keep their journals; without it they are unsupported.
+    pub state_root: Option<PathBuf>,
     next_session_id: AtomicU64,
     sessions: Mutex<HashMap<u64, Arc<HttpSession>>>,
 }
@@ -127,7 +143,9 @@ impl SessionRegistry {
         Self {
             default_session: Arc::new(HttpSession {
                 client: Arc::new(default_client),
+                journal: None,
             }),
+            state_root: default_state_root(),
             next_session_id: AtomicU64::new(1),
             sessions: Mutex::new(HashMap::new()),
         }
@@ -149,13 +167,18 @@ impl SessionRegistry {
             .ok_or(NvModStatus::NotFound)
     }
 
+    /// Finds the open session with this background identifier.
+    pub(crate) fn find_background(&self, background_session_id: &str) -> Option<u64> {
+        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions.iter().find_map(|(id, session)| {
+            let journal = session.journal.as_ref()?;
+            (journal.background_session_id() == background_session_id).then_some(*id)
+        })
+    }
+
     pub(crate) fn create_session(&self, config: HttpSessionConfig) -> Result<u64, NvModStatus> {
         // Fail closed when callers ask for protection this engine cannot provide: silently ignoring
         // a pin, a proxy, or a network restriction would send traffic the caller meant to prevent.
-        let restricts_network = !config.constraints.allows_cellular
-            || !config.constraints.allows_expensive
-            || !config.constraints.allows_constrained
-            || config.constraints.waits_for_connectivity;
         if !config.tls.spki_sha256_pins.is_empty()
             || config.tls.client_identity.is_some()
             || config.tls.min_version != HttpTlsVersion::Tls12
@@ -163,9 +186,9 @@ impl SessionRegistry {
             || (config.proxy == HttpProxyConfig::System && !cfg!(target_os = "linux"))
             || (matches!(config.proxy, HttpProxyConfig::Manual { .. })
                 && config.ssrf_policy != HttpSsrfPolicy::AllowAll)
-            || restricts_network
+            || config.constraints.restricts()
             || config.cookies.mode == HttpCookieMode::SharedWithWebView
-            || config.background_session_id.is_some()
+            || (config.background_session_id.is_some() && self.state_root.is_none())
         {
             return Err(NvModStatus::Unsupported);
         }
@@ -175,6 +198,10 @@ impl SessionRegistry {
             return Err(NvModStatus::Unsupported);
         }
 
+        let journal = match (&config.background_session_id, &self.state_root) {
+            (Some(id), Some(root)) => Some(Arc::new(Journal::open(root, id)?)),
+            _ => None,
+        };
         let base_cfg = self.default_session.client.config().clone();
         let max_redirects = match config.redirect_policy {
             HttpRedirectPolicy::Follow { max_hops } => max_hops,
@@ -214,6 +241,7 @@ impl SessionRegistry {
                 id,
                 Arc::new(HttpSession {
                     client: Arc::new(client),
+                    journal,
                 }),
             );
         Ok(id)

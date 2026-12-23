@@ -18,24 +18,18 @@ use crate::spec::{
 };
 use crate::streaming::HttpResponseStream;
 
-use super::ActiveTransfer;
+use super::active::ActiveTransfer;
 use super::resume::ResumeToken;
 
 const TRANSFER_BUF_BYTES: usize = 32 * 1024;
 
+/// What to download; where to continue is the business of its [`ResumeToken`].
 pub(super) struct DownloadPlan {
-    pub url: String,
     pub method: HttpMethod,
     pub headers: Vec<HttpHeader>,
-    pub dest_path: PathBuf,
-    pub temp_path: PathBuf,
     pub conflict_policy: HttpConflictPolicy,
     pub expected_sha256: Option<Vec<u8>>,
     pub timeout_ms: u32,
-    pub resume_from: u64,
-    pub prior_etag: Option<String>,
-    pub prior_last_modified: Option<String>,
-    pub prior_total_bytes: Option<u64>,
 }
 
 pub(super) fn default_temp_path(dest_path: &str, transfer_id: &str, nonce: u64) -> PathBuf {
@@ -108,8 +102,13 @@ impl Stop {
 /// Runs a transfer body on its worker thread and publishes the resulting state exactly once.
 pub(super) fn run_worker(
     entry: &ActiveTransfer,
+    begin: Option<Duration>,
     body: impl FnOnce(&mut Report) -> Result<(), Stop>,
 ) {
+    if begin.is_some_and(|delay| !entry.sleep(delay)) {
+        entry.conclude(Err(Stop::Interrupted(None)), Report::default());
+        return;
+    }
     entry.set_state(HttpTransferState::Running, Report::default(), None);
     let mut report = Report::default();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body(&mut report)))
@@ -117,47 +116,82 @@ pub(super) fn run_worker(
     entry.conclude(result, report);
 }
 
+/// Longest time a background transfer keeps trying to reach its server, as on Apple platforms.
+const MAX_OFFLINE: Duration = Duration::from_secs(7 * 86_400);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(60);
+/// Bounds on what a background download repeats after the process was killed.
+const CHECKPOINT_BYTES: u64 = 4 * 1024 * 1024;
+const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Runs a download from `token` on. A background download outlives lost connections.
 pub(super) fn download(
     client: &HttpClient,
     entry: &ActiveTransfer,
     plan: &DownloadPlan,
+    mut token: ResumeToken,
     report: &mut Report,
 ) -> Result<(), Stop> {
-    if plan.conflict_policy == HttpConflictPolicy::FailIfExists && plan.dest_path.exists() {
-        return Err(Stop::failed(DEST_EXISTS));
+    let mut offline_since: Option<Instant> = None;
+    let mut delay = Duration::from_millis(500);
+    loop {
+        let before = token.bytes_written;
+        let message = match download_once(client, entry, plan, &mut token, report) {
+            Ok(()) => return finalize_file(plan, &token).map_err(Stop::Failed),
+            Err(DownloadError::Http(HttpError::Cancelled)) => {
+                return Err(Stop::Interrupted(Some(Box::new(token))));
+            }
+            Err(DownloadError::File(message)) => return Err(Stop::Failed(message)),
+            Err(DownloadError::Http(err)) => {
+                let lost_connection = matches!(err, HttpError::Io(_) | HttpError::Timeout(_));
+                if !lost_connection || !entry.is_background() {
+                    return Err(Stop::failed(err));
+                }
+                err.to_string()
+            }
+        };
+        if token.bytes_written > before {
+            offline_since = None;
+            delay = Duration::from_millis(500);
+        }
+        if offline_since.get_or_insert_with(Instant::now).elapsed() >= MAX_OFFLINE {
+            return Err(Stop::Failed(message));
+        }
+        entry.checkpoint(&token);
+        entry.set_state(
+            HttpTransferState::WaitingForConnectivity,
+            Report::default(),
+            None,
+        );
+        if !entry.sleep(delay) {
+            return Err(Stop::Interrupted(Some(Box::new(token))));
+        }
+        delay = (delay * 2).min(MAX_RETRY_DELAY);
+        entry.set_state(HttpTransferState::Running, Report::default(), None);
     }
+}
 
-    let mut token = ResumeToken {
-        url: plan.url.clone(),
-        etag: plan.prior_etag.clone(),
-        last_modified: plan.prior_last_modified.clone(),
-        bytes_written: plan.resume_from,
-        temp_path: plan.temp_path.to_string_lossy().into_owned(),
-        dest_path: plan.dest_path.to_string_lossy().into_owned(),
-        total_bytes: plan.prior_total_bytes,
-    };
-    let req = download_request(plan, &token);
-    let mut stream = match client.open_exchange(
-        &req,
+fn download_once(
+    client: &HttpClient,
+    entry: &ActiveTransfer,
+    plan: &DownloadPlan,
+    token: &mut ResumeToken,
+    report: &mut Report,
+) -> Result<(), DownloadError> {
+    if plan.conflict_policy == HttpConflictPolicy::FailIfExists
+        && Path::new(&token.dest_path).exists()
+    {
+        return Err(DownloadError::File(DEST_EXISTS.to_owned()));
+    }
+    let mut stream = client.open_exchange(
+        &download_request(plan, token),
         Arc::clone(&entry.stop_io),
         ExchangeKind::Transfer,
         None,
-    ) {
-        Ok(stream) => stream,
-        Err(HttpError::Cancelled) => return Err(Stop::Interrupted(Some(Box::new(token)))),
-        Err(err) => return Err(Stop::failed(err)),
-    };
+    )?;
     report.status = Some(stream.head().status);
-    let result = download_body(entry, plan, &mut stream, &mut token);
+    let result = download_body(entry, plan, &mut stream, token);
     report.metrics = Some(stream.finish_metrics());
-    match result {
-        Err(DownloadError::Http(HttpError::Cancelled)) => {
-            Err(Stop::Interrupted(Some(Box::new(token))))
-        }
-        Err(DownloadError::Http(err)) => Err(Stop::failed(err)),
-        Err(DownloadError::File(message)) => Err(Stop::Failed(message)),
-        Ok(()) => finalize_file(plan).map_err(Stop::Failed),
-    }
+    result
 }
 
 const DEST_EXISTS: &str = "destination file already exists";
@@ -194,13 +228,13 @@ fn download_request(plan: &DownloadPlan, token: &ResumeToken) -> HttpRequest {
     {
         push("Accept-Encoding", "identity".to_owned());
     }
-    if plan.resume_from > 0 {
-        push("Range", format!("bytes={}-", plan.resume_from));
+    if token.bytes_written > 0 {
+        push("Range", format!("bytes={}-", token.bytes_written));
         if let Some(validator) = token.if_range_validator() {
             push("If-Range", validator.to_owned());
         }
     }
-    let mut req = HttpRequest::get(&plan.url);
+    let mut req = HttpRequest::get(&token.url);
     req.method = plan.method;
     req.headers = headers;
     req.timeout_ms = plan.timeout_ms;
@@ -232,13 +266,13 @@ fn download_body(
         let (start, total) = parse_content_range(head).ok_or_else(|| {
             DownloadError::File("HTTP 206 missing or invalid Content-Range header".into())
         })?;
-        if start != plan.resume_from {
+        if start != token.bytes_written {
             return Err(DownloadError::File(format!(
                 "HTTP 206 Content-Range start {start} does not match expected resume offset {}",
-                plan.resume_from
+                token.bytes_written
             )));
         }
-        if let (Some(total), Some(prior)) = (total, plan.prior_total_bytes)
+        if let (Some(total), Some(prior)) = (total, token.total_bytes)
             && total != prior
         {
             return Err(DownloadError::File(format!(
@@ -261,12 +295,12 @@ fn download_body(
     }
     token.total_bytes = total_bytes;
 
-    if let Some(parent) = plan.dest_path.parent()
+    if let Some(parent) = Path::new(&token.dest_path).parent()
         && !parent.as_os_str().is_empty()
     {
         std::fs::create_dir_all(parent).map_err(DownloadError::file("creating directory for"))?;
     }
-    let mut file = open_download_temp_file(&plan.temp_path, token.bytes_written)
+    let mut file = open_download_temp_file(Path::new(&token.temp_path), token.bytes_written)
         .map_err(DownloadError::file("opening"))?;
     let mut hasher = plan.expected_sha256.as_ref().map(|_| Sha256::new());
     if let Some(ref mut h) = hasher {
@@ -276,6 +310,7 @@ fn download_body(
 
     let mut throttle = ProgressThrottle::new(token.bytes_written);
     entry.update_progress(token.bytes_written, total_bytes, true);
+    let (mut saved_bytes, mut saved_at) = (token.bytes_written, Instant::now());
     let mut buf = [0u8; TRANSFER_BUF_BYTES];
     loop {
         let n = stream.read_chunk(&mut buf)?;
@@ -290,6 +325,15 @@ fn download_body(
         token.bytes_written = token.bytes_written.saturating_add(n as u64);
         let emit = throttle.should_emit(token.bytes_written, false);
         entry.update_progress(token.bytes_written, total_bytes, emit);
+        if entry.is_background()
+            && (token.bytes_written - saved_bytes >= CHECKPOINT_BYTES
+                || saved_at.elapsed() >= CHECKPOINT_INTERVAL)
+        {
+            // Data first: the record must never promise bytes that are not on disk.
+            file.sync_data().map_err(DownloadError::file("syncing"))?;
+            entry.checkpoint(token);
+            (saved_bytes, saved_at) = (token.bytes_written, Instant::now());
+        }
     }
     // A server may answer a range request with less than was asked for.
     if let Some(total) = total_bytes
@@ -318,8 +362,8 @@ fn download_body(
 }
 
 /// Moves the finished temporary file to its destination, honoring the conflict policy atomically.
-fn finalize_file(plan: &DownloadPlan) -> Result<(), String> {
-    let (temp, dest) = (&plan.temp_path, &plan.dest_path);
+fn finalize_file(plan: &DownloadPlan, token: &ResumeToken) -> Result<(), String> {
+    let (temp, dest) = (Path::new(&token.temp_path), Path::new(&token.dest_path));
     let result = match plan.conflict_policy {
         HttpConflictPolicy::Overwrite | HttpConflictPolicy::ResumeIfCompatible => {
             std::fs::rename(temp, dest)

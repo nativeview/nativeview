@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::io::Write;
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -21,27 +21,9 @@ use nativeview_http::{
 use nativeview_test_support::loader_common::TempDirGuard;
 
 mod support;
-use support::{EventSinkGuard, read_http_req_head};
+use support::{EventSinkGuard, serve};
 
 const WAIT: Duration = Duration::from_secs(5);
-
-/// Serves each connection on its own thread until the test process ends.
-fn serve(handler: impl Fn(&str, &mut TcpStream) + Send + Sync + 'static) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let handler = Arc::new(handler);
-    thread::spawn(move || {
-        for mut stream in listener.incoming().flatten() {
-            let handler = Arc::clone(&handler);
-            thread::spawn(move || {
-                if let Some(head) = read_http_req_head(&mut stream) {
-                    handler(&head, &mut stream);
-                }
-            });
-        }
-    });
-    base
-}
 
 fn dribble(stream: &mut TcpStream, head: &str, chunk: &[u8], count: usize, gap: Duration) {
     let _ = stream.write_all(head.as_bytes());
