@@ -19,6 +19,7 @@ mod search_index;
 mod toc_scroll;
 
 pub use controller::DocsWebController;
+pub(crate) use pump::schedule_in_session_and_repaint;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;

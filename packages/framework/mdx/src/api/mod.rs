@@ -165,6 +165,19 @@ impl ApiMemberKind {
         }
     }
 
+    /// Parses a docs.rs member anchor prefix (`"field"`, `"variant"`, `"method"`, ...).
+    #[must_use]
+    pub fn from_anchor_prefix(prefix: &str) -> Option<Self> {
+        match prefix {
+            "field" => Some(Self::Field),
+            "variant" => Some(Self::Variant),
+            "method" => Some(Self::Method),
+            "associatedtype" => Some(Self::AssocType),
+            "associatedconstant" => Some(Self::AssocConst),
+            _ => None,
+        }
+    }
+
     /// Plural section heading on an API item page.
     #[must_use]
     pub const fn section_title(self) -> &'static str {
@@ -406,10 +419,16 @@ impl ApiIndex {
             Some((c, t)) => (c, Some(t)),
             None => (rest, None),
         };
+        if crate_seg.is_empty() {
+            return None;
+        }
         let (crate_idx, krate) = self.crate_by_name(crate_seg)?;
         let Some(tail) = tail else {
             return Some(ApiRouteMatch::Crate { crate_idx, krate });
         };
+        if tail.is_empty() || tail.split('/').any(str::is_empty) {
+            return None;
+        }
 
         let (mod_slug, leaf) = match tail.rsplit_once('/') {
             Some((m, l)) => (m, l),
@@ -442,6 +461,9 @@ impl ApiIndex {
             .trim_end_matches('/')
             .strip_prefix("/api/")?;
         let (crate_seg, tail) = rest.split_once('/')?;
+        if crate_seg.is_empty() || tail.is_empty() || tail.split('/').any(str::is_empty) {
+            return None;
+        }
         let (crate_idx, _) = self.crate_by_name(crate_seg)?;
         let (mod_slug, leaf) = match tail.rsplit_once('/') {
             Some((m, l)) => (m, l),

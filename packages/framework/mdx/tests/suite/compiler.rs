@@ -471,6 +471,41 @@ fn validator_checks_api_links_syntactically_and_against_api_index() {
     assert!(api_diags.iter().any(|d| d.kind == DiagnosticKind::BrokenInternalLink && d.message.contains("NoSuchWidget")));
     assert!(api_diags.iter().any(|d| d.kind == DiagnosticKind::BrokenAnchor && d.message.contains("method.missing")));
     assert!(api_diags.iter().any(|d| d.kind == DiagnosticKind::BrokenInternalLink && d.message.contains("bogus.Sheet")));
+
+    // Canonical hyphenated crate names, empty segments, and populated section anchors:
+    assert!(api.has_route("/api"));
+    assert!(api.has_route("/api/nativeview-ui"));
+    assert!(api.has_route("/api/nativeview-ui/struct.Sheet"));
+    assert!(!api.has_route("/api/nativeview_ui"));
+    assert!(!api.has_route("/api/nativeview_ui/struct.Sheet"));
+    assert!(!api.has_route("/api/nativeview-ui//struct.Sheet"));
+    assert!(api.lookup_route("/api/nativeview-ui//struct.Sheet").is_none());
+    assert!(api.unavailable_route_context("/api/nativeview-ui//struct.Sheet").is_none());
+
+    assert!(api.has_route_anchor("/api", "crate-nativeview-ui"));
+    assert!(!api.has_route_anchor("/api", "crate-nativeview_ui"));
+    assert!(api.has_route_anchor("/api/nativeview-ui", "section-struct"));
+    assert!(!api.has_route_anchor("/api/nativeview-ui", "section-enum"));
+    assert!(!api.has_route_anchor("/api/nativeview-ui", "section-start"));
+    assert!(api.has_route_anchor("/api/nativeview-ui/struct.Sheet", "section-method"));
+    assert!(api.has_route_anchor("/api/nativeview-ui/struct.Sheet", "method.new"));
+    assert!(!api.has_route_anchor("/api/nativeview-ui/struct.Sheet", "section-field"));
+    assert!(!api.has_route_anchor("/api/nativeview-ui/struct.Sheet", "section-variant"));
+    assert!(!api.has_route_anchor("/api/nativeview_ui", "section-struct"));
+
+    // Crate whose `//!` docs reference its own item emits `#section-start`.
+    let api_with_start = ApiIndex::new(
+        vec![ApiCrate {
+            name: "nativeview-ui".to_owned(),
+            lib_name: "nativeview_ui".to_owned(),
+            version: "0.1.0".to_owned(),
+            summary: "UI primitives".to_owned(),
+            docs: "Start with [`Sheet`] for modal drawers.".to_owned(),
+            published: true,
+        }],
+        api.items.clone(),
+    );
+    assert!(api_with_start.has_route_anchor("/api/nativeview-ui", "section-start"));
 }
 
 #[test]

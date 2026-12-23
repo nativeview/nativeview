@@ -17,7 +17,7 @@ use crate::api_pages::{
     ApiPageInputs, ApiPagesStamp, api_crate_for_public_route, collect_api_ssr_routes,
     emit_api_routes_parallel, load_optional_api_index, remove_api_pages,
 };
-use crate::check::validate_content_dir;
+use crate::check::validate_content_dir_with_api;
 use crate::document::{
     RoutePreloads, build_minimal_favicon_ico, build_sitemap_xml, canonical_url_for,
     docs_head_chrome, hydration_bootstrap_script, island_example_body_scripts,
@@ -68,7 +68,17 @@ pub(crate) struct BuildSummary {
 /// Execute the full static documentation site build pipeline.
 pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let build_started = Instant::now();
-    let report = validate_content_dir(&opts.content)?;
+    let repo_root = env::current_dir()
+        .ok()
+        .and_then(|cwd| nativeview_cargo::find_workspace_root(&cwd))
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(".."));
+    let target_dir = resolve_target_dir(&repo_root, opts.target_dir.as_deref());
+    let api_index = load_optional_api_index(&target_dir, opts.api_index.as_deref())?;
+
+    let report = validate_content_dir_with_api(
+        &opts.content,
+        api_index.as_ref().map(|(idx, _)| idx.as_ref()),
+    )?;
     if !report.diagnostics.is_empty() {
         for diag in &report.diagnostics {
             eprintln!("  [error] {diag}");
@@ -85,11 +95,6 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         "{}{base_path}",
         opts.site_url.trim().trim_end_matches('/')
     );
-    let repo_root = env::current_dir()
-        .ok()
-        .and_then(|cwd| nativeview_cargo::find_workspace_root(&cwd))
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(".."));
-    let target_dir = resolve_target_dir(&repo_root, opts.target_dir.as_deref());
 
     fs::create_dir_all(&opts.out)
         .map_err(|e| format!("failed to create output dir {}: {e}", opts.out.display()))?;
@@ -146,7 +151,6 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         ssg_assets.benchmarks_bytes as f64 / 1024.0,
     );
 
-    let api_index = load_optional_api_index(&target_dir, opts.api_index.as_deref())?;
     let api_ref = api_index.as_ref().map(|(idx, _)| idx);
     let api_routes = collect_api_ssr_routes(api_ref.map(Arc::as_ref), &site_cfg);
     let api_stamp = ApiPagesStamp::new(&target_dir, &opts.out);

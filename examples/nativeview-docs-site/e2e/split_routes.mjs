@@ -39,21 +39,50 @@ async function verifySplitRoutes(distDir) {
         try {
           const origin = `http://127.0.0.1:${port}`;
           const assetUrls = chunks.map((chunk) => new URL(manifest.wasm_chunks[chunk].path, origin).href);
+          const isDevtoolsRoute = route === "/docs/guides/devtools/";
           await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
             source: `
               window.__SSR_ROOT__ = null;
               window.__SSR_H1__ = null;
               window.__BLANK_FRAME_SEEN__ = false;
+              window.__BLANK_FRAME_REASON__ = null;
               document.addEventListener("DOMContentLoaded", () => {
                 window.__SSR_ROOT__ = document.querySelector('#app [data-nv-id="1"]');
                 window.__SSR_H1__ = document.querySelector('#app h1');
                 const app = document.getElementById("app");
-                if (app) {
-                  new MutationObserver(() => {
-                    if ((app.textContent || "").trim().length === 0) {
-                      window.__BLANK_FRAME_SEEN__ = true;
+                const hadMain = Boolean(document.querySelector('#app main, #app [role="main"]'));
+                const isDevtoolsRoute = ${JSON.stringify(isDevtoolsRoute)};
+                const flagBlank = (reason) => {
+                  if (!window.__BLANK_FRAME_SEEN__) {
+                    window.__BLANK_FRAME_SEEN__ = true;
+                    window.__BLANK_FRAME_REASON__ = reason;
+                  }
+                };
+                const checkLive = () => {
+                  if (window.__BLANK_FRAME_SEEN__) return;
+                  if (!app || app.childElementCount === 0 || (app.textContent || "").trim().length === 0) {
+                    flagBlank("#app dropped to empty");
+                    return;
+                  }
+                  if (window.__SSR_H1__ && !window.__SSR_H1__.isConnected) {
+                    flagBlank("SSR <h1> disconnected during hydration");
+                    return;
+                  }
+                  const main = document.querySelector('#app main, #app [role="main"]');
+                  if (hadMain && (!main || main.childElementCount === 0 || (main.textContent || "").trim().length === 0)) {
+                    flagBlank("route <main> dropped to empty or detached");
+                    return;
+                  }
+                  if (isDevtoolsRoute) {
+                    const demo = document.querySelector('[data-testid="docs-demo-devtools-sandbox"]');
+                    if (!demo || demo.childElementCount === 0 || (demo.textContent || "").trim().length === 0) {
+                      flagBlank("devtools-sandbox demo dropped to empty or detached");
+                      return;
                     }
-                  }).observe(app, { childList: true, subtree: true });
+                  }
+                };
+                if (app) {
+                  new MutationObserver(checkLive).observe(app, { childList: true, subtree: true });
                 }
               });
             `,
@@ -83,6 +112,7 @@ async function verifySplitRoutes(distDir) {
             rootSame: window.__SSR_ROOT__ !== null && window.__SSR_ROOT__ === document.querySelector('#app [data-nv-id="1"]'),
             h1Same: window.__SSR_H1__ !== null && window.__SSR_H1__ === document.querySelector('#app h1'),
             blankFrameSeen: window.__BLANK_FRAME_SEEN__,
+            blankFrameReason: window.__BLANK_FRAME_REASON__,
             chunksLoaded: ${JSON.stringify(chunks)}.every((id) => Boolean(document.__nvHost?.isChunkLoaded?.(id))),
           }))()`);
           assert(!report.error, `${route} hydration failed: ${report.error}`);
@@ -92,7 +122,10 @@ async function verifySplitRoutes(distDir) {
           assert(report.replaced === 0, `${route} expected 0 replaced_nodes, got ${report.replaced}`);
           assert(report.rootSame, `${route} SSR root DOM identity was NOT preserved across hydration`);
           assert(report.h1Same, `${route} SSR <h1> DOM identity was NOT preserved across hydration`);
-          assert(!report.blankFrameSeen, `${route} flashed blank during split-chunk hydration`);
+          assert(
+            !report.blankFrameSeen,
+            `${route} flashed blank during split-chunk hydration (${report.blankFrameReason || "unknown"})`,
+          );
           assert(report.chunksLoaded, `${route} initial chunks were not marked loaded before hydration`);
 
           if (route === "/examples/" && manifest.wasm_chunks?.pg_devtools?.path) {

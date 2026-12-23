@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::OnceLock;
 
-use crate::api::{ApiIndex, ApiItemKind, ApiLanguage, ApiRouteMatch};
+use crate::api::{ApiIndex, ApiItemKind, ApiLanguage, ApiMemberKind, ApiRouteMatch};
 
 /// Lookup tables derived from [`ApiIndex::crates`] and [`ApiIndex::items`] on first use. Not
 /// part of the index's value: ignored by equality and the codec, reset by `clone`.
@@ -99,48 +99,108 @@ impl ApiIndex {
             .map_or(&[], Vec::as_slice)
     }
 
+    fn canonical_crate_segment<'a>(content_route: &'a str) -> Option<&'a str> {
+        let trimmed = content_route.trim().trim_end_matches('/');
+        let rest = trimmed.strip_prefix("/api/")?;
+        Some(rest.split_once('/').map_or(rest, |(c, _)| c))
+    }
+
+    fn crate_has_start_section(&self, crate_idx: usize) -> bool {
+        let krate = &self.crates[crate_idx];
+        if krate.docs.trim().is_empty() {
+            return false;
+        }
+        #[cfg(feature = "compile")]
+        {
+            let page = crate::compile_document(&krate.route(), "", &krate.docs);
+            let scope = crate::api::ApiScope::for_crate(Some(&krate.name));
+            self.referenced_items(&page.blocks, &scope)
+                .into_iter()
+                .any(|idx| usize::from(self.items[idx].crate_idx) == crate_idx)
+        }
+        #[cfg(not(feature = "compile"))]
+        {
+            self.crate_has_language(crate_idx, ApiLanguage::Rust)
+        }
+    }
+
     /// Returns `true` when `content_route` resolves to `/api`, an indexed crate (`/api/<crate>`),
     /// or an indexed item (`/api/<crate>/[mod/]<kind>.<Item>`) in any supported SDK language.
+    ///
+    /// Enforces canonical hyphenated package names (`krate.name`) and rejects empty segments (`//`)
+    /// so static SSG routes never 404.
     #[must_use]
     pub fn has_route(&self, content_route: &str) -> bool {
-        if self.lookup_route(content_route).is_some() {
+        let trimmed = content_route.trim().trim_end_matches('/');
+        if trimmed == "/api" {
             return true;
         }
+        if !is_valid_api_route(content_route) {
+            return false;
+        }
+        let Some(crate_seg) = Self::canonical_crate_segment(content_route) else {
+            return false;
+        };
+        if let Some(matched) = self.lookup_route(content_route) {
+            return match matched {
+                ApiRouteMatch::Index => true,
+                ApiRouteMatch::Crate { krate, .. } | ApiRouteMatch::Item { krate, .. } => {
+                    krate.name == crate_seg
+                }
+            };
+        }
         self.unavailable_route_context(content_route)
-            .is_some_and(|(_, _, langs)| !langs.is_empty())
+            .is_some_and(|(crate_idx, _, langs)| {
+                !langs.is_empty() && self.crates[crate_idx].name == crate_seg
+            })
     }
 
     /// Returns `true` when `anchor` (without leading `#`) is a valid heading anchor on the API
-    /// route `content_route` (crate card on `/api`, section on `/api/<crate>`, or member/section
-    /// on an item page).
+    /// route `content_route` (crate card on `/api`, populated section on `/api/<crate>`, or
+    /// populated member/section on an item page).
     #[must_use]
     pub fn has_route_anchor(&self, content_route: &str, anchor: &str) -> bool {
+        if !self.has_route(content_route) {
+            return false;
+        }
         if anchor.is_empty() {
             return true;
         }
+        let crate_seg = Self::canonical_crate_segment(content_route);
         for lang in ApiLanguage::ALL {
             match self.lookup_route_in(content_route, lang) {
                 Some(ApiRouteMatch::Index) => {
-                    return anchor
-                        .strip_prefix("crate-")
-                        .is_some_and(|c| self.crate_by_name(c).is_some());
+                    return anchor.strip_prefix("crate-").is_some_and(|c| {
+                        self.crate_by_name(c).is_some_and(|(_, k)| k.name == c)
+                    });
                 }
-                Some(ApiRouteMatch::Crate { .. }) => {
-                    return anchor == "section-start"
-                        || anchor
-                            .strip_prefix("section-")
-                            .and_then(ApiItemKind::from_slug)
-                            .is_some();
+                Some(ApiRouteMatch::Crate { crate_idx, krate }) => {
+                    if crate_seg != Some(krate.name.as_str()) {
+                        return false;
+                    }
+                    if anchor == "section-start" {
+                        return self.crate_has_start_section(crate_idx);
+                    }
+                    let Some(kind) = anchor
+                        .strip_prefix("section-")
+                        .and_then(ApiItemKind::from_slug)
+                    else {
+                        return false;
+                    };
+                    return ApiLanguage::ALL.into_iter().any(|l| {
+                        self.items_for_crate_in(crate_idx, l)
+                            .any(|it| it.kind == kind)
+                    });
                 }
-                Some(ApiRouteMatch::Item { item, .. }) => {
-                    let valid = matches!(
-                        anchor,
-                        "section-field"
-                            | "section-variant"
-                            | "section-method"
-                            | "section-associatedtype"
-                            | "section-associatedconstant"
-                    ) || item.members.iter().any(|m| m.anchor_id() == anchor);
+                Some(ApiRouteMatch::Item { krate, item, .. }) => {
+                    if crate_seg != Some(krate.name.as_str()) {
+                        return false;
+                    }
+                    let valid = anchor
+                        .strip_prefix("section-")
+                        .and_then(ApiMemberKind::from_anchor_prefix)
+                        .is_some_and(|mkind| item.members.iter().any(|m| m.kind == mkind))
+                        || item.members.iter().any(|m| m.anchor_id() == anchor);
                     if valid {
                         return true;
                     }

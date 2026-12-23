@@ -35,12 +35,8 @@ pub(crate) fn validate_content_dir(content_dir: &Path) -> Result<CheckResult, St
     let resolved_content = content_dir
         .canonicalize()
         .unwrap_or_else(|_| content_dir.to_path_buf());
-    let api_index = if let Some(repo_root) = resolved_content
-        .parent()
-        .and_then(Path::parent)
-        .filter(|p| p.join("Cargo.toml").is_file())
-    {
-        let target_dir = crate::ssg_assets::resolve_target_dir(repo_root, None);
+    let api_index = if let Some(repo_root) = nativeview_cargo::find_workspace_root(&resolved_content) {
+        let target_dir = crate::ssg_assets::resolve_target_dir(&repo_root, None);
         crate::api_pages::load_optional_api_index(&target_dir, None)?.map(|(idx, _)| idx)
     } else {
         None

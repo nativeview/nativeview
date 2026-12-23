@@ -136,3 +136,28 @@ pub(super) fn schedule_session_repaint(session: Weak<RefCell<DocsWebSession>>) {
     }
     schedule_session_retry(session, schedule_session_repaint);
 }
+
+/// Runs `f` inside the live hydrated docs surface's reactive runtime and repaints the next frame,
+/// deferring via a 0ms timer if the session is currently borrowed.
+pub(crate) fn schedule_in_session_and_repaint(f: Box<dyn FnOnce()>) {
+    REPAINT_SESSION.with(|slot| {
+        let Some(strong) = slot.borrow().upgrade() else {
+            return;
+        };
+        match strong.try_borrow_mut() {
+            Ok(mut guard) => {
+                guard.app.surface().run_in_runtime(f);
+                guard.repaint_external();
+            }
+            Err(_) => {
+                if let Some(window) = web_sys::window() {
+                    let retry = Closure::once_into_js(move || schedule_in_session_and_repaint(f));
+                    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+                        retry.unchecked_ref(),
+                        0,
+                    );
+                }
+            }
+        }
+    });
+}
