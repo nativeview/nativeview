@@ -1,6 +1,6 @@
 //! HTML and JS entry rewriting helpers for standalone web apps (`nv build -t web --release`).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -54,6 +54,60 @@ pub fn render_js_fallback_boot_module(
 ) -> String {
     let shim_file = asset_filename(&fallback.shim.path);
     let app_file = asset_filename(&fallback.app.path);
+    let is_esm_split = !fallback.chunks.is_empty() || fallback.shared.is_some();
+    if is_esm_split {
+        let mut chunk_files: BTreeMap<String, String> = BTreeMap::new();
+        let mut chunk_sri: BTreeMap<String, String> = BTreeMap::new();
+        for (id, rec) in &fallback.chunks {
+            chunk_files.insert(id.clone(), format!("./{}", asset_filename(&rec.path)));
+            if let Some(ref integrity) = rec.integrity {
+                chunk_sri.insert(id.clone(), integrity.clone());
+            }
+        }
+        let loader = crate::js_codegen::render_js_chunk_loader_js(&chunk_files, &chunk_sri);
+        let mut preloads = String::new();
+        for rec in [Some(&fallback.shim), Some(&fallback.app), fallback.shared.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(ref sri) = rec.integrity
+                && !sri.is_empty()
+            {
+                let u = escape_js_str(&format!("./{}", asset_filename(&rec.path)));
+                let i = escape_js_str(sri);
+                preloads.push_str(&format!("p(\"{u}\",\"{i}\");"));
+            }
+        }
+        let app_url = escape_js_str(&format!("./{app_file}"));
+        let preload_helper = if preloads.is_empty() {
+            ""
+        } else {
+            "const p=(u,i)=>{if(typeof document===\"undefined\")return;const k=document.createElement(\"link\");k.rel=\"modulepreload\";k.href=new URL(u,import.meta.url).href;k.integrity=i;k.crossOrigin=\"anonymous\";document.head.appendChild(k);};"
+        };
+        let boot_body = format!(
+            "if(globalThis.__wbg_exports)return globalThis.__wbg_exports;\
+             const h=__nvInstallJsChunks();{preloads}\
+             await import(\"{app_url}\");\
+             const exp=globalThis.__rt.initWbg();\
+             const initIds=h._initialChunks;\
+             if(Array.isArray(initIds)&&initIds.length){{\
+             const todo=initIds.filter((id)=>h._jsChunks[id]&&!h.isChunkLoaded(id));\
+             if(todo.length)await Promise.all(todo.map((id)=>h.loadChunk(id)));\
+             }}return exp;"
+        );
+        return match wasm_entry_specifier {
+            Some(wasm_spec) => {
+                let escaped_wasm = escape_js_str(wasm_spec);
+                format!(
+                    "{loader}{preload_helper}export default async function init(a){{if(typeof WebAssembly===\"object\")return(await import(\"{escaped_wasm}\")).default(a);{boot_body}}}\n"
+                )
+            }
+            None => format!(
+                "{loader}{preload_helper}export default async function init(){{{boot_body}}}\n"
+            ),
+        };
+    }
+
     let shim_call = format_load_call(&format!("./{shim_file}"), fallback.shim.integrity.as_deref());
     let app_call = format_load_call(&format!("./{app_file}"), fallback.app.integrity.as_deref());
     let loader = "const l=(u,i)=>new Promise((r,j)=>{const s=document.createElement(\"script\");s.src=new URL(u,import.meta.url).href;if(i){s.integrity=i;s.crossOrigin=\"anonymous\";}s.onload=r;s.onerror=j;document.head.appendChild(s);});";
@@ -444,6 +498,8 @@ mod tests {
                 br_bytes: None,
                 integrity: Some("sha384-appDigest".to_owned()),
             },
+            shared: None,
+            chunks: BTreeMap::new(),
         };
 
         let dual = emit_js_fallback_boot_module(
@@ -480,5 +536,66 @@ mod tests {
             std::fs::read_to_string(dir.path().join(&js_only.path)).expect("read js-only boot");
         assert!(!js_only_src.contains("typeof WebAssembly"), "{js_only_src}");
         assert!(js_only_src.contains("globalThis.__rt.initWbg()"), "{js_only_src}");
+    }
+
+    #[test]
+    fn emit_js_fallback_boot_module_uses_esm_import_and_load_chunk_when_split() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut chunks = BTreeMap::new();
+        chunks.insert(
+            "lazy".to_owned(),
+            AssetRecord {
+                path: "assets/chunk_lazy.333333333333.js".to_owned(),
+                hash: "333333333333".to_owned(),
+                raw_bytes: 150,
+                gz_bytes: None,
+                br_bytes: None,
+                integrity: Some("sha384-lazyDigest".to_owned()),
+            },
+        );
+        let fb = JsFallbackAssets {
+            shim: AssetRecord {
+                path: "assets/shim.111111111111.js".to_owned(),
+                hash: "111111111111".to_owned(),
+                raw_bytes: 100,
+                gz_bytes: None,
+                br_bytes: None,
+                integrity: Some("sha384-shimDigest".to_owned()),
+            },
+            app: AssetRecord {
+                path: "assets/demo.fallback.222222222222.js".to_owned(),
+                hash: "222222222222".to_owned(),
+                raw_bytes: 200,
+                gz_bytes: None,
+                br_bytes: None,
+                integrity: Some("sha384-appDigest".to_owned()),
+            },
+            shared: Some(AssetRecord {
+                path: "assets/shared.444444444444.js".to_owned(),
+                hash: "444444444444".to_owned(),
+                raw_bytes: 80,
+                gz_bytes: None,
+                br_bytes: None,
+                integrity: Some("sha384-sharedDigest".to_owned()),
+            }),
+            chunks,
+        };
+        let rec = emit_js_fallback_boot_module(
+            dir.path(),
+            "assets",
+            "demo",
+            Some("./demo.abcdef123456.js"),
+            &fb,
+            false,
+            true,
+        )
+        .expect("emit split esm boot");
+        let js = std::fs::read_to_string(dir.path().join(&rec.path)).expect("read boot");
+        assert!(js.contains("await import(\"./demo.fallback.222222222222.js\")"), "{js}");
+        assert!(js.contains("chunk_lazy.333333333333.js"), "{js}");
+        assert!(js.contains("sha384-lazyDigest"), "{js}");
+        assert!(js.contains("h.loadChunk"), "{js}");
+        assert!(js.contains("globalThis.__rt.initWbg()"), "{js}");
+        assert!(!js.contains("document.createElement(\"script\")"), "{js}");
     }
 }

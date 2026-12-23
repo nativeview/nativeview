@@ -52,7 +52,7 @@ if [ ! -f "$dir/package.json" ]; then
 fi
 
 # Derived once per change of the source, not once per test.
-if [ ! -f "$esm_shim" ] || [ "$shim" -nt "$esm_shim" ]; then
+if [ ! -f "$esm_shim" ] || [ "$shim" -nt "$esm_shim" ] || [ "$script_dir/make-esm-shim.mjs" -nt "$esm_shim" ]; then
 	if ! node "$script_dir/make-esm-shim.mjs" "$shim" "$esm_shim"; then
 		echo "run-esm.sh: could not derive the ES module shim from $shim" >&2
 		exit 1

@@ -356,9 +356,23 @@
     };
   };
 
-  globalThis.__rt.initWbg = () => {
-    const programs = globalThis.__wbg_programs || [];
-    const exports = {};
+  globalThis.__rt.__nv_split_table =
+    globalThis.__rt.__nv_split_table || Object.create(null);
+
+  globalThis.__rt.bindWbgChunk = (programs, localMods, stringEnums) => {
+    if (localMods) {
+      globalThis.__wbg_local_modules = Object.assign(
+        globalThis.__wbg_local_modules || {},
+        localMods,
+      );
+    }
+    if (stringEnums) {
+      globalThis.__wbg_string_enums = Object.assign(
+        globalThis.__wbg_string_enums || {},
+        stringEnums,
+      );
+    }
+    const exports = globalThis.__wbg_exports || (globalThis.__wbg_exports = {});
     const getOrCreateClass = (name, freeFn) => {
       let Cls = exportedClasses.get(name);
       if (!Cls) {
@@ -381,7 +395,7 @@
       return Cls;
     };
     const starts = [];
-    for (const prog of programs) {
+    for (const prog of programs || []) {
       const inlineMods = (prog.inline_js || []).map(evalInlineJs);
       for (const imp of prog.imports || []) {
         globalThis.__rt[imp.shim] = bindImport(imp, inlineMods);
@@ -426,10 +440,12 @@
         starts.push(prog.start);
       }
     }
-    globalThis.__wbg_exports = exports;
     for (const startFn of starts) {
       startFn();
     }
     return exports;
   };
+
+  globalThis.__rt.initWbg = () =>
+    globalThis.__rt.bindWbgChunk(globalThis.__wbg_programs || [], null, null);
 })();

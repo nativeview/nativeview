@@ -1,5 +1,9 @@
 //! Chunks: splitting a program into several files that import from one another.
 
+mod dynamic;
+
+pub(super) use dynamic::write_dynamic_splits;
+
 use super::*;
 
 /// One requested chunk and what its entry point reaches.
@@ -178,15 +182,19 @@ pub(super) fn entry_item<'a>(table: &'a BTreeMap<JsName, LinkItem>, entry: &str)
 /// declaration like any other, so both ends of the import come out spelled the same way.
 pub(super) fn cross_chunk_import(chunk: &str, names: &BTreeSet<&str>) -> LinkItem {
     let source = format!("./{chunk}.js");
+    cross_chunk_import_spec(&source, names)
+}
+
+pub(super) fn cross_chunk_import_spec(source: &str, names: &BTreeSet<&str>) -> LinkItem {
     let named: Vec<(String, String)> =
         names.iter().map(|name| ((*name).to_owned(), (*name).to_owned())).collect();
-    let decl = jsast::import_named(named, source.clone());
+    let decl = jsast::import_named(named, source.to_owned());
     let style = match crate::opts::get().minify {
         true => jsast::Style::Compact,
         false => jsast::Style::Readable,
     };
     LinkItem {
-        name: JsName::new(format!("$chunk${chunk}")),
+        name: JsName::new(format!("$chunk${source}")),
         kind: ItemKind::Import,
         js: jsast::program_to_string_styled(std::slice::from_ref(&decl), style),
         refs: Default::default(),
@@ -194,7 +202,7 @@ pub(super) fn cross_chunk_import(chunk: &str, names: &BTreeSet<&str>) -> LinkIte
         seeds: Vec::new(),
         ir: None,
         linkage: Linkage::internal(),
-        debug_path: source,
+        debug_path: source.to_owned(),
         map: ItemMap::default(),
         dts: None,
     }

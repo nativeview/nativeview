@@ -369,6 +369,7 @@ pub fn function(name: impl Into<String>, params: Vec<String>, body: Vec<Stmt>) -
 }
 
 /// `import * as name from "source";`.
+#[allow(dead_code)]
 pub fn import_namespace(name: impl Into<String>, source: impl Into<String>) -> Stmt {
     Stmt::Import {
         specifiers: ImportSpecifiers::Namespace(name.into()),

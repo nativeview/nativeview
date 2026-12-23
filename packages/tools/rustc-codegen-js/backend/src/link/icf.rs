@@ -23,6 +23,15 @@ pub(super) fn fold_identical_functions(
 ) -> usize {
     let mut properties: HashSet<String> = HashSet::new();
     for name in reachable.iter() {
+        // Skip dynamic split roots so Primary helpers are never folded into a lazy chunk entry.
+        if let Some(prefix) = crate::opts::get().split_prefix.as_deref()
+            && let Some(item) = table.get(name)
+        {
+            let raw = item.linkage.fixed_name.as_deref().unwrap_or(item.name.as_str());
+            if raw.starts_with(prefix) {
+                continue;
+            }
+        }
         let Some(item) = table.get(name) else { continue };
         for_each_ident_kind(&item.js, |_, ident, kind| {
             if kind == IdentKind::Property {
@@ -51,7 +60,16 @@ pub(super) fn fold_identical_functions(
             if redirects.contains_key(name.as_str()) {
                 continue;
             }
-            let Some(item) = table.get(name) else { continue };
+            // Skip dynamic split roots so Primary helpers are never folded into a lazy chunk entry.
+        if let Some(prefix) = crate::opts::get().split_prefix.as_deref()
+            && let Some(item) = table.get(name)
+        {
+            let raw = item.linkage.fixed_name.as_deref().unwrap_or(item.name.as_str());
+            if raw.starts_with(prefix) {
+                continue;
+            }
+        }
+        let Some(item) = table.get(name) else { continue };
             let Some(suffix) = fn_body_suffix(item) else { continue };
             let sig = hash_normalized(suffix, name.as_str(), &redirects);
             buckets.entry(sig).or_default().push(name.clone());

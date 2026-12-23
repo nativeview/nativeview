@@ -148,12 +148,41 @@ fn js_fallback_is_excluded_from_preloads_and_code_budget() {
             br_bytes: Some(45_000),
             integrity: Some("sha384-app".to_owned()),
         },
+        shared: None,
+        chunks: BTreeMap::new(),
     });
 
     let json = serde_json::to_string(&m).expect("serialize with js_fallback");
     assert!(json.contains("\"js_fallback\""));
+    assert!(!json.contains("\"shared\""));
     let parsed = serde_json::from_str::<AssetManifest>(&json).expect("round-trip");
     assert_eq!(parsed, m);
+
+    // Split JS fallback with `shared` + `chunks` serializes, round-trips, appears in size table,
+    // and remains excluded from WASM preloads and code budget.
+    let fb = m.js_fallback.as_mut().expect("js_fallback");
+    fb.shared = Some(AssetRecord {
+        path: "assets/shared.111122223333.js".to_owned(),
+        hash: "111122223333".to_owned(),
+        raw_bytes: 12_000,
+        gz_bytes: Some(4_000),
+        br_bytes: Some(3_200),
+        integrity: Some("sha384-shared".to_owned()),
+    });
+    fb.chunks.insert(
+        "playground".to_owned(),
+        AssetRecord {
+            path: "assets/chunk_playground.444455556666.js".to_owned(),
+            hash: "444455556666".to_owned(),
+            raw_bytes: 34_000,
+            gz_bytes: Some(10_000),
+            br_bytes: Some(8_000),
+            integrity: Some("sha384-playground".to_owned()),
+        },
+    );
+    let split_json = serde_json::to_string(&m).expect("serialize split js_fallback");
+    let split_parsed = serde_json::from_str::<AssetManifest>(&split_json).expect("round-trip split");
+    assert_eq!(split_parsed, m);
 
     assert_eq!(m.code_records().count(), 2);
     assert_eq!(m.total_code_raw_bytes(), 300);
@@ -163,12 +192,16 @@ fn js_fallback_is_excluded_from_preloads_and_code_budget() {
     let tags = m.head_preload_tags("/");
     assert!(!tags.contains("shim.0123456789ab.js"), "tags={tags}");
     assert!(!tags.contains("fallback.fedcba987654.js"), "tags={tags}");
+    assert!(!tags.contains("chunk_playground.444455556666.js"), "tags={tags}");
     let hints = m.early_hints_link_header("/");
     assert!(!hints.contains("shim.0123456789ab.js"), "hints={hints}");
     assert!(!hints.contains("fallback.fedcba987654.js"), "hints={hints}");
+    assert!(!hints.contains("chunk_playground.444455556666.js"), "hints={hints}");
 
     let table = m.format_size_table(Some(120));
     assert!(table.contains("shim.0123456789ab.js"));
     assert!(table.contains("app.fallback.fedcba987654.js"));
+    assert!(table.contains("shared.111122223333.js"));
+    assert!(table.contains("chunk_playground.444455556666.js"));
     assert!(table.contains("[PASS]"));
 }

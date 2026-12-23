@@ -379,6 +379,7 @@ impl fmt::Display for Stmt {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ImportSpecifiers {
     /// `* as name`: the module's namespace object under one name.
+    #[allow(dead_code)]
     Namespace(String),
     /// `{ exported as local, .. }`: one binding per exported name. The `as` clause is left out
     /// where the two names are equal, so `("insert", "insert")` prints as `insert`.

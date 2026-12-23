@@ -6,8 +6,10 @@
 //! minify the runtime shim via `oxc` in release mode, compute `sha384-` SRI digests, and emit
 //! `.br` + `.gz` precompressed sidecars.
 
+mod split;
 mod toolchain;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -26,6 +28,10 @@ use crate::compress::{
 };
 use crate::pack::join_rel;
 
+pub use self::split::{
+    JsSplitManifest, assemble_esm_shim_js, find_split_manifest, minify_esm_module,
+    pack_js_fallback_from_split_dir, render_js_chunk_loader_js,
+};
 pub use self::toolchain::{
     ENV_DYLIB, ENV_RUNTIME_DIR, ENV_SYSROOT, ENV_TOOLCHAIN, JsCodegenPaths, ensure_backend_dylib,
     ensure_cached_sysroot, resolve_toolchain_paths,
@@ -99,14 +105,39 @@ pub fn pack_js_fallback(spec: &JsCodegenBuildSpec) -> Result<JsFallbackAssets, P
     let dylib = ensure_backend_dylib(&paths)?;
     let sysroot = ensure_cached_sysroot(&paths, &dylib, &spec.target_dir, spec.release)?;
     let compiled_path = compile_cdylib_to_js(spec, &paths, &dylib, &sysroot)?;
-    let compiled_bytes = fs::read(&compiled_path).map_err(|e| {
-        PackError::Message(format!(
-            "failed to read rustc-codegen-js output {}: {e}",
-            compiled_path.display()
-        ))
-    })?;
-    pack_js_fallback_from_compiled(
-        &compiled_bytes,
+    pack_js_fallback_from_split_dir(
+        &compiled_path,
+        &paths.runtime_dir,
+        &spec.lib_stem,
+        &spec.out_dir,
+        &spec.assets_subdir,
+        spec.release,
+        spec.precompress,
+        spec.emit_sri,
+        spec.cache_dir.as_deref(),
+    )
+}
+
+/// Compiles a `wasm32-unknown-unknown` `cdylib` with `rustc-codegen-js` dynamic ESM splitting
+/// (`-Cllvm-args=js-modules=esm -Cllvm-args=js-split-prefix=<split_prefix>`) and packs the
+/// primary ES module, ESM runtime shim, optional shared chunk, and all lazy `chunk_<id>.js`
+/// modules into content-hashed assets with `.br`/`.gz` sidecars and `sha384-` SRI digests.
+pub fn pack_js_fallback_split(
+    spec: &JsCodegenBuildSpec,
+    split_prefix: &str,
+) -> Result<JsFallbackAssets, PackError> {
+    let search_from = spec
+        .manifest_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let paths = resolve_toolchain_paths(search_from)?;
+    let dylib = ensure_backend_dylib(&paths)?;
+    let sysroot = ensure_cached_sysroot(&paths, &dylib, &spec.target_dir, spec.release)?;
+    let compiled_path =
+        compile_cdylib_to_js_with_split(spec, &paths, &dylib, &sysroot, Some(split_prefix))?;
+    pack_js_fallback_from_split_dir(
+        &compiled_path,
         &paths.runtime_dir,
         &spec.lib_stem,
         &spec.out_dir,
@@ -169,7 +200,7 @@ pub fn pack_js_fallback_from_compiled(
         &mut stats,
     )?;
 
-    Ok(JsFallbackAssets { shim, app })
+    Ok(JsFallbackAssets { shim, app, shared: None, chunks: BTreeMap::new() })
 }
 
 /// Compiles the configured `cdylib` crate into `<target_dir>/nv-codegen-js/app-target` using
@@ -179,6 +210,18 @@ pub fn compile_cdylib_to_js(
     paths: &JsCodegenPaths,
     dylib: &Path,
     sysroot: &Path,
+) -> Result<PathBuf, PackError> {
+    compile_cdylib_to_js_with_split(spec, paths, dylib, sysroot, None)
+}
+
+/// Like [`compile_cdylib_to_js`], optionally enabling ESM dynamic lazy-chunk splitting via
+/// `-Cllvm-args=js-modules=esm -Cllvm-args=js-split-prefix=<prefix>`.
+pub fn compile_cdylib_to_js_with_split(
+    spec: &JsCodegenBuildSpec,
+    paths: &JsCodegenPaths,
+    dylib: &Path,
+    sysroot: &Path,
+    split_prefix: Option<&str>,
 ) -> Result<PathBuf, PackError> {
     let app_target = spec.target_dir.join("nv-codegen-js/app-target");
     fs::create_dir_all(&app_target).map_err(|e| {
@@ -195,6 +238,13 @@ pub fn compile_cdylib_to_js(
         rustflags.push_str(
             " -Cllvm-args=js-minify=on -Cllvm-args=js-comments=off -Cllvm-args=js-strip-locations=on",
         );
+    }
+    if let Some(prefix) = split_prefix
+        && !prefix.is_empty()
+    {
+        rustflags.push_str(&format!(
+            " -Cllvm-args=js-modules=esm -Cllvm-args=js-split-prefix={prefix}"
+        ));
     }
 
     let profile_name = if spec.profile.is_empty() {
@@ -384,7 +434,7 @@ pub fn minify_classic_script(source: &str) -> Result<String, String> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn write_hashed_js_asset(
+pub(super) fn write_hashed_js_asset(
     stem: &str,
     bytes: &[u8],
     out_dir: &Path,

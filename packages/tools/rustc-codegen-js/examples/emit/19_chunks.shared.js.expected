@@ -1,4 +1,4 @@
-import * as __rt from "./shim.js";
+import { __rt } from "./shim.js";
 function x19_chunks$shared_add$hc9865bfa68abd03f(x) {
   return x + x | 0;
 }

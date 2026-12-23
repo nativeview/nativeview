@@ -517,4 +517,65 @@ function loadRuntime() {
   assert.equal(rt.from_addr(8, 8), 8);
 }
 
+// 9. Incremental bindWbgChunk + __nv_split_table registration for lazy split chunks.
+{
+  const ctx = loadRuntime();
+  const rt = ctx.__rt;
+  assert.equal(typeof rt.bindWbgChunk, "function");
+  assert.equal(typeof rt.__nv_split_table, "object");
+  ctx.__wbg_rt = { malloc: (n, a) => rt.lin_alloc(n, a) };
+  ctx.__wbg_programs = [
+    {
+      inline_js: [],
+      imports: [],
+      exports: [
+        {
+          name: "primary_fn",
+          fn: () => ({ prim1: 10 }),
+          desc: () => {
+            for (const t of [15, 0, 0, 4, 4]) rt.__wbindgen_describe(t);
+          },
+        },
+      ],
+    },
+  ];
+  const primaryExp = rt.initWbg();
+  assert.equal(primaryExp.primary_fn(), 10);
+
+  // Simulate lazy chunk load: merges localMods + stringEnums + binds chunk-only wbg import.
+  const chunkExp = rt.bindWbgChunk(
+    [
+      {
+        inline_js: ["export function lazyGreet(s) { return 'lazy:' + s; }"],
+        imports: [
+          {
+            module: { inline: 0 },
+            kind: "fn",
+            shim: "__wbg_lazy_greet_chunk",
+            name: "lazyGreet",
+            desc: () => {
+              for (const t of [15, 0, 1, 18, 18, 18]) rt.__wbindgen_describe(t);
+            },
+          },
+        ],
+        exports: [],
+      },
+    ],
+    { "/snippets/chunk/mod.js": "export const answer = 7;" },
+    { LazyEnum: ["a", "b"] },
+  );
+  assert.equal(chunkExp.primary_fn(), 10);
+  assert.equal(ctx.__wbg_local_modules["/snippets/chunk/mod.js"], "export const answer = 7;");
+  assert.deepEqual(ctx.__wbg_string_enums.LazyEnum, ["a", "b"]);
+  const bytes = new TextEncoder().encode("ok");
+  const ptr = rt.lin_alloc(bytes.length, 1);
+  rt.U8.set(bytes, ptr);
+  const ret = rt.__wbg_lazy_greet_chunk(ptr, bytes.length, undefined, undefined);
+  const got = new TextDecoder().decode(rt.U8.subarray(ret.prim1, ret.prim1 + ret.prim2));
+  assert.equal(got, "lazy:ok");
+
+  rt.__nv_split_table.lazy = (x) => x + 1;
+  assert.equal(rt.__nv_split_table.lazy(41), 42);
+}
+
 console.log("wbg.test.mjs: all assertions passed");

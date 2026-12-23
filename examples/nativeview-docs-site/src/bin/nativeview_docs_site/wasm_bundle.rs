@@ -443,6 +443,8 @@ export default async function init(p) {{
                 br_bytes: None,
                 integrity: Some("sha384-fb".to_owned()),
             },
+            shared: None,
+            chunks: std::collections::BTreeMap::new(),
         });
         clean_stale_docs_wasm_assets(&assets, &dual).expect("clean dual");
         assert!(assets.join(active_shim).is_file());

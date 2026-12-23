@@ -367,7 +367,7 @@ mod tests {
     fn rewrites_hot_rt_helpers_and_views_after_esm_imports() {
         let input = concat!(
             "// rustc_codegen_js — program\n",
-            "import*as __rt from\"./shim.js\";\n",
+            "import{__rt}from\"./shim.js\";\n",
             "function f(a){let b=__rt.sp_alloc(8,4),c=__rt.sp_alloc(4,4);",
             "__rt.DV.setUint32(b,a,!0);__rt.DV.setUint32(c,__rt.U8[b]+__rt.U8[b+1],!0);",
             "__rt.lin_copy(b,c,4);__rt.lin_copy(c,b,4);let s=\"__rt.sp_alloc\";",
@@ -375,7 +375,7 @@ mod tests {
         );
         let mut excluded = BTreeSet::new();
         let out = shorten_rt_helpers(input, &mut excluded);
-        assert!(out.starts_with("// rustc_codegen_js — program\nimport*as __rt from\"./shim.js\";\nlet "));
+        assert!(out.starts_with("// rustc_codegen_js — program\nimport{__rt}from\"./shim.js\";\nlet "));
         assert!(out.contains("._on_views((_0,_1)=>{"), "{out}");
         assert!(out.contains("let s=\"__rt.sp_alloc\";"), "string literal mutated:\n{out}");
         assert!(!out.contains("__rt.DV"), "{out}");

@@ -22,6 +22,7 @@
 //! -Cllvm-args=js-shim-module=...  a module specifier where `__rt` is imported from
 //! -Cllvm-args=js-chunk=NAME:ENTRY repeatable         split the program per entry point (link/)
 //! -Cllvm-args=js-chunk-shared=... a chunk name       where two chunks' common items go
+//! -Cllvm-args=js-split-prefix=... symbol prefix      dynamic lazy chunks rooted at `<prefix><id>` (link/)
 //! -Cllvm-args=js-byteset-report=off on|off           print ByteSet and ByteSeed stats to stderr
 //! ```
 //!
@@ -133,6 +134,10 @@ pub(crate) struct Opts {
     pub(crate) chunks: Vec<(String, String)>,
     /// The name of the chunk holding what two or more chunks both reach.
     pub(crate) shared_chunk: String,
+    /// Dynamic lazy-chunk symbol prefix (e.g. `"__nv_split_"`). Every reachable item whose
+    /// fixed/emitted name begins with `<prefix><chunk_id>` becomes a lazy ES module
+    /// `chunk_<chunk_id>.js` invoked through `__rt.__nv_split_table`.
+    pub(crate) split_prefix: Option<String>,
     /// Whether the link step writes a `.d.ts` beside each output file. See [`crate::dts`].
     ///
     /// NOT emit affecting: it is synthesized at the link step from what the object files already
@@ -172,6 +177,7 @@ impl Default for Opts {
             dts: false,
             byteset_report: false,
             shared_chunk: "shared".to_owned(),
+            split_prefix: None,
         }
     }
 }
@@ -292,6 +298,17 @@ fn parse(sess: &EarlySession) -> Opts {
                 Some(name) if is_chunk_name(name) => opts.shared_chunk = name.to_owned(),
                 other => bad_value(sess, key, other, "a chunk name"),
             },
+            "js-split-prefix" => match value {
+                Some(prefix)
+                    if !prefix.is_empty()
+                        && prefix
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$')) =>
+                {
+                    opts.split_prefix = Some(prefix.to_owned());
+                }
+                other => bad_value(sess, key, other, "an identifier prefix (e.g. `__nv_split_`)"),
+            },
             _ => {
                 dcx.warn(format!("`-Cllvm-args={arg}` is not understood by rustc_codegen_js"));
             }
@@ -317,6 +334,20 @@ fn parse(sess: &EarlySession) -> Opts {
             if opts.chunks[..index].iter().any(|(earlier, _)| earlier == name) {
                 dcx.err(format!("`-Cllvm-args=js-chunk={name}:..` was given twice"));
             }
+        }
+    }
+
+    if opts.split_prefix.is_some() {
+        if opts.modules != Modules::Esm {
+            dcx.err(
+                "`-Cllvm-args=js-split-prefix` needs `-Cllvm-args=js-modules=esm`: lazy chunks \
+                 import shared bindings from the primary module, and a plain script cannot",
+            );
+        }
+        if !opts.chunks.is_empty() {
+            dcx.err(
+                "`-Cllvm-args=js-split-prefix` cannot be combined with `-Cllvm-args=js-chunk`",
+            );
         }
     }
 

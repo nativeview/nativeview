@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `rustc_codegen_js` Link-Time `UsageWitness` Folding & Dynamic ESM Splitting (Track 3B)
+
+- **Link-time write-never `UsageWitness` static folding (`6af1442055`, `packages/tools/rustc-codegen-js/backend/src/link/const_fold/`)**:
+  - Added multi-round MIR-IR alias/escape analysis (`escape.rs`), scalar/enum/newtype lattice evaluation (`eval.rs`), pure pointer-helper + constant-param + constant-return + pure-call propagation (`interproc.rs`), and dead-branch / unreachable-block pruning (`mod.rs`, `refs.rs`, `graph.rs`) mirroring LLVM fat-LTO `GlobalOpt` for `UnsafeCell<bool>` / `UsageWitness` statics.
+  - Added unit tests (`const_fold/tests.rs`) and end-to-end core test `examples/core-tests/42_usage_witness_fold.{rs,expected,absent}`.
+  - Measured on `nativeview-embed-card` (`--features web`, `js-minify=on`, `js-strip-locations=on`, `oxc`, live headless Chrome `--js-flags=--jitless` with `WebAssembly` undefined): stripped **10/10** unused optional `WebBackend` subsystems, cutting functions `9,426` -> `7,184` (`-23.8%`), raw JS `2.89 MiB` -> `2.14 MiB` (`-26.0%`), gzip `693.8 KiB` -> `514.9 KiB` (`-25.8%`), brotli `509.1 KiB` -> `382.3 KiB` (`-24.9%`), and cold mount `238.3 ms` -> `84.1 ms` (`0` errors, `<svg>` rendered, `Count: 0 -> 1` + `on_increment`).
+- **Dynamic ESM module splitting & per-chunk `bindWbgChunk` (`packages/tools/rustc-codegen-js/`, `packages/framework/web-delivery/src/manifest.rs`, `packages/tools/web-pack/src/{js_codegen,html}.rs`)**:
+  - Added `-Cllvm-args=js-split-prefix=<prefix>` (requiring `js-modules=esm`) in `opts.rs` and `link/chunks/dynamic.rs`, partitioning reachable `<prefix><id>` roots into Primary forwarding stubs (`__rt.__nv_split_table`), optional `shared.js`, per-chunk `chunk_<id>.js` modules, and `<stem>.split-manifest.json` with synchronized minified item names and `$f$` property names across all units.
+  - Switched ESM shim imports to mutable named bindings (`import { __rt } from "./shim.js";` with `export const __rt = globalThis.__rt;`) and factored `runtime/wbg_bind.js` + `backend/src/wbg/emit.rs` around incremental `__rt.bindWbgChunk(programs, localMods, stringEnums)`.
+  - Extended `JsFallbackAssets` with optional `shared` and `chunks: BTreeMap<String, AssetRecord>`, added `web-pack::js_codegen::{pack_js_fallback_split, pack_js_fallback_from_split_dir, render_js_chunk_loader_js}` rewriting sibling ESM imports to content-hashed filenames with `.br`/`.gz` + `sha384-` SRI and unified `document.__nvHost.{loadChunk,prefetchChunk,isChunkLoaded}`, and updated `html.rs` boot wrapper to load split ESM fallbacks via `await import(appUrl)` with classic `<script>` fallback when unsplit.
+
+---
+
 ## Interactive Docked Sheet Transition (`SheetDock`, Layer 1 Spring Morph & iOS `_UISheetAnimationController`)
 
 - **Core ABI & `SharedTransition` role (`packages/core/abi/src/host/mod.rs`, `packages/core/tables/src/tables/shared_transition.rs`)**:

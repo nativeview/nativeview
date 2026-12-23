@@ -49,14 +49,24 @@ pub struct DictionaryRecord {
     pub dcb_bytes: u64,
 }
 
-/// Zero-WASM JS fallback assets (`rustc-codegen-js` runtime shim + compiled app fallback script)
-/// loaded exclusively when `WebAssembly` is unavailable (e.g. Safari Lockdown Mode).
+/// Zero-WASM JS fallback assets (`rustc-codegen-js` runtime shim + compiled app fallback script
+/// or ESM primary + optional lazy split chunks) loaded exclusively when `WebAssembly` is
+/// unavailable (e.g. Safari Lockdown Mode).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JsFallbackAssets {
     /// Content-hashed runtime shim (`assets/shim.<12hex>.js`).
     pub shim: AssetRecord,
-    /// Content-hashed compiled app fallback script (`assets/<stem>.fallback.<12hex>.js`).
+    /// Content-hashed compiled app fallback script or primary ES module
+    /// (`assets/<stem>.fallback.<12hex>.js`).
     pub app: AssetRecord,
+    /// Optional content-hashed shared ES module chunk (`assets/shared.<12hex>.js`) holding items
+    /// shared across `>= 2` lazy JS split chunks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<AssetRecord>,
+    /// Lazy split JS ES module chunks keyed by `chunk_id` (`assets/chunk_<id>.<12hex>.js`),
+    /// loaded on demand via `document.__nvHost.loadChunk(chunkId)`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub chunks: BTreeMap<String, AssetRecord>,
 }
 
 /// Canonical web bundle asset manifest (`assets.manifest.json`, schema v1).
@@ -385,6 +395,12 @@ impl AssetManifest {
         if let Some(fb) = &self.js_fallback {
             rows.push((fb.shim.path.clone(), &fb.shim));
             rows.push((fb.app.path.clone(), &fb.app));
+            if let Some(shared) = &fb.shared {
+                rows.push((shared.path.clone(), shared));
+            }
+            for chunk in fb.chunks.values() {
+                rows.push((chunk.path.clone(), chunk));
+            }
         }
         for record in self.assets.values() {
             rows.push((record.path.clone(), record));

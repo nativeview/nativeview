@@ -85,6 +85,8 @@ fn hydration_bootstrap_script_supports_dual_and_js_only_engines() {
             br_bytes: Some(45000),
             integrity: Some("sha384-appHash".into()),
         },
+        shared: None,
+        chunks: std::collections::BTreeMap::new(),
     });
 
     let dual_script = hydration_bootstrap_script("/nv", &dual, "", false, None);
