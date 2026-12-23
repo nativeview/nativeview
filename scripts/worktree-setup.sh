@@ -14,6 +14,13 @@ source "scripts/lib/cargo.sh"
 if [ "${1:-}" = refresh ]; then
   # A dedicated checkout, so no agent's edits reach the seed and its own target stays warm.
   checkout="${NV_SEED_WORKTREE:-$HOME/.cache/native-view-engine/seed-worktree}"
+  # A full build writes tens of GB: never take the space that running builds need.
+  need="${NV_SEED_MIN_FREE_GB:-100}"
+  free="$(( $(df -Pk "$HOME" | awk 'NR == 2 { print $4 }') / 1048576 ))"
+  if [ "$free" -lt "$need" ]; then
+    echo "worktree-seed: $free GB free, a refresh needs $need GB; keeping the current seed" >&2
+    exit 1
+  fi
   git fetch --quiet origin main
   [ -e "$checkout/.git" ] || git worktree add --quiet --detach "$checkout" origin/main
   git -C "$checkout" checkout --quiet --detach origin/main
