@@ -70,6 +70,7 @@ pub mod media_type;
 mod reader;
 mod traits;
 pub mod transport;
+mod wire_protocol;
 mod writer;
 
 pub use traits::{NvDecode, NvEncode};
@@ -202,6 +203,7 @@ pub use transport::{
     try_with_stack_writer, with_stack_writer, ByteTransport, StackWriter, TransportDoneFn,
     TransportError,
 };
+pub use wire_protocol::{WireField, WireFieldDesc, WireFieldType, WireProtocolDesc, WireVariantDesc};
 pub use writer::{
     encode_var_u64, try_write_fixed, write_fixed, write_fixed_into, ByteSink, ByteWriter, SliceWriter,
     MAX_VAR_U64_LEN,

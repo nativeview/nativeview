@@ -93,6 +93,7 @@ pub mod ffi;
 pub mod guest;
 pub mod hash;
 pub mod host;
+pub mod hot_patch;
 #[cfg(feature = "wire")]
 pub mod hybrid;
 pub mod id;
@@ -223,6 +224,10 @@ pub use host::{
     NV_WINDOW_REDUCED_MOTION_BYTES, NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_CHANNEL,
     SERVICE_WINDOW, LatchIntercept,
     WindowStateLatch,
+};
+pub use hot_patch::{
+    HotPatchDecodeError, HotPatchMsg, HOT_PATCH_PROTOCOL_DESC, HOT_PATCH_VERSION,
+    HOT_PATCH_WIRE_MAGIC,
 };
 pub use table::NV_PRIMARY_SLOT_NONE;
 pub use runtime::{

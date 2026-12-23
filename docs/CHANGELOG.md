@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Hot-Patch Codec Generated for C++ from the Rust Protocol
+
+- **One declaration of the `NV_HOT_PATCH` protocol (`packages/core/{abi,codec,codegen}/`)**:
+  - `define_wire_protocol!` declares the messages once. The Rust codec and the C++20 codec (`nv_hot_patch.generated.hpp`) both come from it, and frames encoded by Rust are checked byte for byte in C++.
+  - The hand-written C++ copy is gone. It rejected the two DevTools messages as unknown; C++ hosts now recognise them from the header and skip them without copying their payload.
+
+---
+
 ## One Motion State Machine, One Private-API Gate, `placeholder_color` & Flat Code Highlighting
 
 - **One motion state machine (`packages/modules/motion/`)**:

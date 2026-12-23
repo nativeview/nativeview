@@ -66,6 +66,38 @@ fn hot_patch_msg_roundtrip_all_variants_and_wire_tags() {
             },
             3,
         ),
+        (
+            HotPatchMsg::ReloadAck {
+                generation: 42,
+                ok: true,
+                applied: true,
+                applied_ms: 9,
+                detail: String::new(),
+            },
+            4,
+        ),
+        (
+            HotPatchMsg::ClientHello {
+                client_kind: "desktop".into(),
+                bundle_hash: "deadbeef".into(),
+                reloaded_generation: 42,
+            },
+            5,
+        ),
+        (
+            HotPatchMsg::DebugRequest {
+                req_id: 11,
+                payload: vec![1, 2, 3, 4],
+            },
+            6,
+        ),
+        (
+            HotPatchMsg::DebugResponse {
+                req_id: 11,
+                payload: vec![9, 8, 7],
+            },
+            7,
+        ),
     ];
 
     for (msg, expected_tag) in cases {

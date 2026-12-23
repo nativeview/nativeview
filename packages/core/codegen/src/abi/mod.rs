@@ -19,6 +19,7 @@ pub mod shared_values;
 pub mod spell;
 pub mod tables;
 pub mod top_layer_vectors;
+pub mod wire_protocol;
 mod validate;
 
 pub use flat_op::{FlatOpModule, generate_flat_op_codec_files};
@@ -256,6 +257,7 @@ pub fn generate_abi_files() -> Result<Vec<GeneratedFile>, CodegenError> {
             &CxxJavaContract { rt: &runtime, jni: &jni },
             format!("{CXX}/include/nv/generated/nv_java_contract.generated.hpp"),
         )?,
+        wire_protocol::generate_hot_patch_cxx_header()?,
         render(
             &DartAbiConst { m: &m, rt: &runtime },
             format!("{DART}/lib/src/generated/nv_abi_const.generated.dart"),
@@ -608,6 +610,7 @@ pub fn generate_all_abi_files(tables: &[&TableDesc]) -> Result<Vec<GeneratedFile
     let mut files = generate_abi_files()?;
     files.extend(generate_table_files(tables)?);
     files.extend(generate_hash_vector_files()?);
+    files.push(wire_protocol::generate_hot_patch_vector_file()?);
     files.extend(policy::generate_policy_files(nativeview_abi::runtime::CORE_POLICIES, &[])?);
     Ok(files)
 }

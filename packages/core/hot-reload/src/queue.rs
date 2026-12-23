@@ -60,7 +60,7 @@ pub struct PendingHotPatchQueue {
     entries: Vec<QueuedPatchMeta>,
     row_patch_words: Vec<u32>,
     test_ids: String,
-    text_updates: Vec<(usize, Range<usize>)>,
+    text_updates: Vec<(u32, Range<usize>)>,
     text_replacements: Vec<(Range<usize>, Range<usize>)>,
     text_arena: String,
     overflowed: bool,
@@ -107,7 +107,7 @@ impl PendingHotPatchQueue {
     pub fn arena_bytes(&self) -> usize {
         self.row_patch_words.len() * core::mem::size_of::<u32>()
             + self.test_ids.len()
-            + self.text_updates.len() * core::mem::size_of::<(usize, Range<usize>)>()
+            + self.text_updates.len() * core::mem::size_of::<(u32, Range<usize>)>()
             + self.text_replacements.len() * core::mem::size_of::<(Range<usize>, Range<usize>)>()
             + self.text_arena.len()
     }
@@ -155,7 +155,7 @@ impl PendingHotPatchQueue {
             .saturating_add(
                 text_updates
                     .len()
-                    .saturating_mul(core::mem::size_of::<(usize, Range<usize>)>()),
+                    .saturating_mul(core::mem::size_of::<(u32, Range<usize>)>()),
             )
             .saturating_add(
                 text_replacements

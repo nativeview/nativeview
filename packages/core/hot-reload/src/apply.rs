@@ -52,7 +52,7 @@ pub(crate) fn apply_hot_patch_inner<'a>(
     target_test_id: Option<&str>,
     row_patch_words: &[u32],
     text_updates_len: usize,
-    text_update_at: impl Fn(usize) -> (usize, &'a str),
+    text_update_at: impl Fn(usize) -> (u32, &'a str),
     text_replacements_len: usize,
     text_replacement_at: impl Fn(usize) -> (&'a str, &'a str),
 ) -> bool {
@@ -92,7 +92,7 @@ pub(crate) fn apply_hot_patch_inner<'a>(
             .retain(|&nid| store.has::<TextContent>(nid) && store.children(nid).is_empty());
         for i in 0..text_updates_len {
             let (idx, new_text) = text_update_at(i);
-            if let Some(&nid) = index.candidates.get(idx) {
+            if let Some(&nid) = index.candidates.get(idx as usize) {
                 tx.edit::<TextContent>(nid).text(new_text);
                 index.matched_text.push(nid);
                 changed = true;
