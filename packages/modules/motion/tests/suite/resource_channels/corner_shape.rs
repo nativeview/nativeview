@@ -3,11 +3,10 @@
 //! resource behind the node's published `Visual::border_shape`, readable through
 //! `resource_payload` like an authored shape.
 
-use crate::common::{make_runtime, read_table_row, submit_delta};
+use crate::common::{attach_declarative_motion, make_runtime, read_table_row, submit_delta, CAbiRuntime};
 use nativeview_abi::NvSceneView;
 use nativeview_motion::{
-    DeclarativeMotionTickHook, EasingCurve, Motion, SpringSpec, TransitionProperty,
-    TransitionSpec, Transitions,
+    EasingCurve, Motion, SpringSpec, TransitionProperty, TransitionSpec, Transitions,
 };
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, FlatResource, Length, NodeId, NodeStore, NvTable, ResourceId, ValidatedWords};
@@ -15,7 +14,7 @@ use nativeview_engine::shape::superellipse_half_corner;
 use nativeview_tables::shape::{BoxShape, BoxShapeRes, CornerKind, CornerSpec, RectShape};
 use nativeview_tables::tables::{CornerCurve, Layout, Visual, VisualMut};
 use nativeview_test_support::count_allocs;
-use nv_runtime::{SurfaceRuntime, TickDemand, TickPriority};
+use nv_runtime::{SurfaceRuntime, TickDemand};
 
 struct Harness {
     rt: SurfaceRuntime,
@@ -29,10 +28,7 @@ struct Harness {
 impl Harness {
     fn new(spec: TransitionSpec, init: impl FnOnce(VisualMut<'_>)) -> Self {
         let mut rt = make_runtime();
-        let hook = DeclarativeMotionTickHook::new();
-        let handle = hook.handle();
-        let (_id, waker) = rt.add_tick_hook_with_priority(TickPriority::MOTION, Box::new(hook)).expect("hook");
-        handle.bind_waker(waker);
+        let _ = attach_declarative_motion(&mut rt);
         let mut src = NodeStore::new();
         let mut changes = ChangeSet::default();
         let node = {
@@ -261,7 +257,6 @@ fn shape_words_round_trip_as_a_resource_override() {
 /// runtime publishes as its own resource.
 #[test]
 fn c_abi_hook_publishes_corner_shapes_through_resource_payload() {
-    use crate::c_abi_declarative_runtime::CAbiRuntime;
     let rt = CAbiRuntime::new();
     rt.install_motion();
     let mut src = NodeStore::new();

@@ -2,12 +2,11 @@
 //! tests for [`DeclarativeMotionTickHook`] inside [`SurfaceRuntime`] and across the C ABI,
 //! reading published `NvSceneView` slabs, with `CountingAlloc` steady-state proofs.
 
-use super::c_abi_declarative_runtime::CAbiRuntime;
-use super::common::{make_runtime, read_prop, submit_delta};
+use super::common::{attach_declarative_motion, make_runtime, read_prop, submit_delta, CAbiRuntime};
 use nativeview_abi::{NV_TICK_DEMAND_IDLE, NV_TICK_DEMAND_NEXT_FRAME};
 use nativeview_motion::{
     write_animations, write_starting_pose, write_transitions, AnimationFillMode,
-    AnimationPlayState, AnimationSpec, DeclarativeMotionTickHook, EasingCurve, KeyframeStep,
+    AnimationPlayState, AnimationSpec, EasingCurve, KeyframeStep,
     MotionPose, ReducedMotionBehavior, TransitionProperty, TransitionSpec,
 };
 use nativeview_store::wire::WireEncoder;
@@ -15,7 +14,7 @@ use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::{Layout, Transform, Visual};
 use nativeview_tables::transform::Transform2D;
 use nativeview_test_support::count_allocs;
-use nv_runtime::{SurfaceRuntime, TickDemand, TickPriority};
+use nv_runtime::{SurfaceRuntime, TickDemand};
 
 struct Harness {
     handle: nativeview_motion::DeclarativeMotionHandle,
@@ -30,12 +29,7 @@ struct Harness {
 impl Harness {
     fn new() -> Self {
         let mut rt = make_runtime();
-        let hook = DeclarativeMotionTickHook::new();
-        let handle = hook.handle();
-        let (_id, waker) = rt
-            .add_tick_hook_with_priority(TickPriority::MOTION, Box::new(hook))
-            .expect("add hook");
-        handle.bind_waker(waker);
+        let handle = attach_declarative_motion(&mut rt);
         Self { handle, now_ms: 0, rt, src: NodeStore::new(), changes: ChangeSet::default(), enc: WireEncoder::default(), buf: Vec::new() }
     }
 

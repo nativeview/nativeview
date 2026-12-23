@@ -431,10 +431,9 @@ fn detaching_the_app_removes_both_hooks_and_unbinds_the_values_waker() {
 
 #[test]
 fn semantic_colors_rect_glide_and_c_abi_commit_flags_snap_on_suppress() {
-    use nativeview_abi::{
-        ColorRgba, NvCommitView, NvLayoutRect, NV_BOX_KIND_BOX, NV_COMMIT_FLAG_SUPPRESS_TRANSITIONS,
-    };
-    use nativeview_engine::{AppTickHook, FrameTickHook, ScenePublishOverrides};
+    use nativeview_abi::{ColorRgba, NvLayoutRect, NV_BOX_KIND_BOX};
+    use nativeview_engine::app::tick_hooks::tick_hook_vtable;
+    use nativeview_engine::{CAbiTickHook, FrameTickHook, ScenePublishOverrides};
     use nativeview_motion::{DeclarativeMotionTickHook, TransitionProperty, TransitionSpec, Transitions};
     use nativeview_store::{
         ChangeSet, NodeId, NodeStore, SemanticColorBindings, SemanticColorSlot, SEMANTIC_COLOR_COUNT,
@@ -501,34 +500,24 @@ fn semantic_colors_rect_glide_and_c_abi_commit_flags_snap_on_suppress() {
     assert!(ov.settled_visual.contains(&node), "visual transition must settle on suppress");
     assert!(ov.settled_rect.contains(&node), "active rect glide must settle on suppress");
 
-    // Verify C-ABI `AppTickHook::on_commit` forwards `NV_COMMIT_FLAG_SUPPRESS_TRANSITIONS`.
+    // Verify C-ABI `CAbiTickHook::on_commit` -> `AppTickHook::on_commit` forwards
+    // `NV_COMMIT_FLAG_SUPPRESS_TRANSITIONS` via the production vtable path.
     {
         let mut tx = store.tx();
         assert!(tx.update_token_palette(pid, pal_b));
         tx.commit_into(&mut changes);
     }
     assert_eq!(FrameTickHook::on_commit(&mut hook, &store, &changes), TickDemand::NextFrame);
-    let mut tables = Vec::new();
-    let mut dirty_buf = Vec::new();
-    let empty_ch = ChangeSet::default();
-    store.publish_table_views(&empty_ch, &mut tables, &mut dirty_buf);
-    let rows = store.node_rows();
-    let commit_view = NvCommitView {
-        node_capacity: rows.len() as u32,
-        table_count: tables.len() as u32,
-        created_count: 0,
-        touched_count: 0,
-        removed_count: 0,
-        flags: NV_COMMIT_FLAG_SUPPRESS_TRANSITIONS,
-        rows: rows.as_ptr().cast(),
-        tables: tables.as_ptr(),
-        created: core::ptr::null(),
-        touched: core::ptr::null(),
-        removed: core::ptr::null(),
-        resource_ctx: core::ptr::null_mut(),
-        resource_payload: None,
+    let mut suppress_ch = ChangeSet::default();
+    suppress_ch.suppress_transitions = true;
+    // SAFETY: Unarmed `CAbiTickHook` borrows `hook` for this synchronous call and skips `destroy`.
+    let mut c_abi = unsafe {
+        CAbiTickHook::new(
+            tick_hook_vtable::<DeclarativeMotionTickHook>(),
+            (&raw mut hook).cast(),
+        )
     };
-    // SAFETY: `commit_view` pointers reference live slices for this synchronous call.
-    assert_eq!(unsafe { AppTickHook::on_commit(&mut hook, &commit_view) }, TickDemand::Idle);
+    assert_eq!(FrameTickHook::on_commit(&mut c_abi, &store, &suppress_ch), TickDemand::Idle);
+    drop(c_abi);
     assert_eq!(hook.active_node_count(), 0, "C-ABI suppress flag must snap active transitions");
 }

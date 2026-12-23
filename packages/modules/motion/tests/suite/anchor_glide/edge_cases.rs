@@ -8,13 +8,15 @@
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
-use crate::common::{assert_rect_near, make_runtime, scene_moved_indices, scene_rect, submit_delta};
+use crate::common::{
+    assert_rect_near, empty_tick_hook_vtable, make_runtime, scene_moved_indices, scene_rect,
+    submit_delta, CAbiRuntime,
+};
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, EventSet, FlexDirection, FrameId, InteractionEvent, NvBufferSlice,
+    EventBatchBuf, EventFlags, EventSet, FlexDirection, FrameId, InteractionEvent,
     NvEmitPublishOverrideFn, NvEmitSettledOverrideFn, NvLayoutRect, NvPublishOverride,
-    NvRuntimeConfig, NvRuntimeStatus, NvSceneView, NvTickHookVtable, SurfaceId, TimestampUs,
-    ValidatedEvents, NV_OVERRIDE_RECT, NV_POINTER_TYPE_MOUSE, NV_RUNTIME_ABI_VERSION,
-    NV_TICK_DEMAND_IDLE,
+    NvRuntimeStatus, NvTickHookVtable, SurfaceId, TimestampUs, ValidatedEvents,
+    NV_OVERRIDE_RECT, NV_POINTER_TYPE_MOUSE, NV_TICK_DEMAND_IDLE,
 };
 use nativeview_engine::{FrameTickHook, TickDemand, TickPriority};
 use nativeview_layout::{FocusMove, FocusTraverseFlags};
@@ -475,20 +477,29 @@ fn rect_shadow_skips_fixed_anchored_and_hidden_descendants_and_marks_stationary_
 
 #[test]
 fn c_abi_rejects_short_vtable_and_non_finite_rect_override() {
-    let ptr = nv_runtime::nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
-    let cfg = NvRuntimeConfig { surface_id: 1, width: 400.0, height: 300.0, scale_factor: 1.0, flags: 0, _reserved: 0 };
-    // SAFETY: `ptr` is the static C-ABI runtime interface returned for the current ABI version.
-    let (api, handle) = unsafe { (&*ptr, ((*ptr).create)(&raw const cfg)) };
-    assert!(!handle.is_null());
+    let mut src = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = src.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Layout>(n).width(Length::points(50.0)).height(Length::points(25.0));
+        tx.commit_into(&mut changes);
+        n
+    };
+    let mut enc = WireEncoder::default();
+    let mut buf = Vec::new();
+    // Declared before `rt` so `rt` drops (and tears down the hook) before `boxed_node` frees.
+    let mut boxed_node = Box::new(node);
+    let rt = CAbiRuntime::with_viewport(400.0, 300.0);
 
     // 1. Short 4-byte struct carrying mismatched struct_size must be rejected BEFORE full vtable read!
     #[repr(C, align(8))]
     struct ShortVtable { struct_size: u32 }
     let short = ShortVtable { struct_size: 4 };
-    let mut out_id = 0u64;
     // SAFETY: `short` is 8-byte aligned and readable for `size_of::<u32>()`; runtime checks `struct_size` first.
-    let rc_short = unsafe {
-        (api.add_tick_hook)(handle, (&raw const short).cast::<NvTickHookVtable>(), core::ptr::null_mut(), &raw mut out_id)
+    let (rc_short, _) = unsafe {
+        rt.add_raw_tick_hook((&raw const short).cast::<NvTickHookVtable>(), core::ptr::null_mut())
     };
     assert_eq!(rc_short, NvRuntimeStatus::InvalidArg.as_i32());
 
@@ -512,38 +523,17 @@ fn c_abi_rejects_short_vtable_and_non_finite_rect_override() {
             emit_ov(sink, &raw const ov);
         }
     }
-    let mut src = NodeStore::new();
-    let mut changes = ChangeSet::default();
-    let node = {
-        let mut tx = src.tx();
-        let n = tx.create();
-        tx.set_children(NodeId::ROOT, &[n]);
-        tx.edit::<Layout>(n).width(Length::points(50.0)).height(Length::points(25.0));
-        tx.commit_into(&mut changes);
-        n
-    };
-    let mut enc = WireEncoder::default();
-    let mut buf = Vec::new();
-    enc.encode(&src, &changes, &mut buf);
-    let mut boxed_node = Box::new(node);
     let vtable = NvTickHookVtable {
-        struct_size: core::mem::size_of::<NvTickHookVtable>() as u32,
-        priority: 10, demand: None, on_commit: None, tick: Some(dummy_tick), set_reduced_motion: None,
-        has_publish_overrides: Some(always_has), take_publish_dirty: None, collect_publish_overrides: Some(emit_nan),
-        on_scene_reset: None, destroy: None, on_layout: None, on_scroll: None, bind_waker: None,
-        set_compositor_anim_caps: None, collect_compositor_animations: None, on_clock: None,
+        tick: Some(dummy_tick),
+        has_publish_overrides: Some(always_has),
+        collect_publish_overrides: Some(emit_nan),
+        ..empty_tick_hook_vtable(10)
     };
-    let mut view = NvSceneView::default();
-    // SAFETY: `handle`, `vtable`, `boxed_node`, `buf`, and `view` are valid for the duration of this FFI sequence.
-    let r = unsafe {
-        assert_eq!((api.add_tick_hook)(handle, &raw const vtable, (&raw mut *boxed_node).cast(), &raw mut out_id), NvRuntimeStatus::Ok.as_i32());
-        assert_eq!((api.submit_nv02)(handle, NvBufferSlice::from_slice(&buf)), NvRuntimeStatus::Ok.as_i32());
-        assert_eq!((api.scene_acquire)(handle, &raw mut view), NvRuntimeStatus::Ok.as_i32());
-        let r = scene_rect(&view, node).unwrap();
-        assert_eq!((api.scene_release)(handle), NvRuntimeStatus::Ok.as_i32());
-        (api.destroy)(handle);
-        r
-    };
+    // SAFETY: `vtable` and `boxed_node` outlive `rt` (declared above).
+    let (rc_ok, _) = unsafe { rt.add_raw_tick_hook(&raw const vtable, (&raw mut *boxed_node).cast()) };
+    assert_eq!(rc_ok, NvRuntimeStatus::Ok.as_i32());
+    rt.submit_delta(&src, &changes, &mut enc, &mut buf);
+    let r = rt.with_scene(|view| scene_rect(view, node).unwrap());
     assert!(r.x.is_finite() && r.y.is_finite() && (r.width - 50.0).abs() < 1e-3 && (r.height - 25.0).abs() < 1e-3);
 }
 
