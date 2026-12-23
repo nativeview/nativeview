@@ -1,6 +1,7 @@
 //! Clean, human-first Hero section with live interactive Spring & Controls demo.
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_docs::tokens::{card_radius, control_radius};
 use nativeview_docs::{DocsRoute, navigate_to, use_docs_state};
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
@@ -81,9 +82,9 @@ pub fn LandingHero() -> impl View {
                         .style(TypedStyle::new().width_pct(100.0).flex_col())
                         .child(Text("Real native views.\nOne Rust codebase.").style(move || {
                             TypedStyle::new()
-                                .font_size(46.0)
-                                .font_weight(750)
-                                .letter_spacing(-1.2)
+                                .font_size(44.0)
+                                .font_weight(600)
+                                .letter_spacing(-1.0)
                                 .line_height_ratio(1.08)
                                 .color(state.theme().text.primary)
                                 .at(
@@ -125,7 +126,7 @@ pub fn LandingHero() -> impl View {
                                             .justify_content(FlexJustify::Center)
                                             .align_items(FlexAlign::Center)
                                             .padding_xy(16.0, 10.0)
-                                            .radius(8.0)
+                                            .radius(control_radius(&theme))
                                             .bg(fill)
                                             .border(1.0, ColorRgba::TRANSPARENT),
                                         &theme,
@@ -139,7 +140,7 @@ pub fn LandingHero() -> impl View {
                                 .child(Text("Explore Camera Guide →").style(move || {
                                     TypedStyle::new()
                                         .font_size(14.0)
-                                        .font_weight(650)
+                                        .font_weight(600)
                                         .color(state.theme().text.on_accent)
                                 })),
                         )
@@ -160,7 +161,7 @@ pub fn LandingHero() -> impl View {
                                             .justify_content(FlexJustify::Center)
                                             .align_items(FlexAlign::Center)
                                             .padding_xy(16.0, 10.0)
-                                            .radius(8.0)
+                                            .radius(control_radius(&theme))
                                             .bg(theme.surface.base)
                                             .border(1.0, theme.border.default),
                                         &theme,
@@ -195,7 +196,7 @@ pub fn LandingHero() -> impl View {
                                             .justify_content(FlexJustify::Center)
                                             .align_items(FlexAlign::Center)
                                             .padding_xy(14.0, 10.0)
-                                            .radius(8.0)
+                                            .radius(control_radius(&theme))
                                             .bg(ColorRgba::TRANSPARENT)
                                             .border(1.0, theme.border.default),
                                         &theme,
@@ -224,7 +225,7 @@ pub fn LandingHero() -> impl View {
                                 .justify_content(FlexJustify::SpaceBetween)
                                 .gap(10.0)
                                 .padding_xy(12.0, 8.0)
-                                .radius(8.0)
+                                .radius(card_radius(&theme))
                                 .bg(theme.surface.sunken)
                                 .border(1.0, theme.border.default)
                         })
@@ -252,7 +253,7 @@ pub fn LandingHero() -> impl View {
                                     with_pressable_states(
                                         TypedStyle::new()
                                             .padding_xy(8.0, 3.0)
-                                            .radius(6.0)
+                                            .radius(control_radius(&theme))
                                             .bg(theme.surface.base)
                                             .border(1.0, theme.border.default),
                                         &theme,
@@ -264,14 +265,14 @@ pub fn LandingHero() -> impl View {
                                     state.copy_code(CLI_COPY_KEY, CLI_DEV_CMD);
                                 })
                                 .child(
-                                    Text(move || if copied() { "Copied" } else { "Copy" }).style(
+                                    Text(move || if copied() { "✓ Copied" } else { "Copy" }).style(
                                         move || {
                                             let theme = state.theme();
                                             TypedStyle::new()
                                                 .font_size(11.5)
                                                 .font_weight(600)
                                                 .color(if copied() {
-                                                    theme.status.success.text
+                                                    theme.text.link
                                                 } else {
                                                     theme.text.secondary
                                                 })

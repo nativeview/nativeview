@@ -465,13 +465,20 @@ fn hero_code_panel_theme_reactive_puck_sync_custom_stiffness_and_plain_copy() {
     let strip_text = text_of(&site, "landing-examples-strip");
     assert!(footer_text.contains("Web & SSR"), "{footer_text}");
     assert!(footer_text.contains("Instant Server-Rendered Hydration"), "{footer_text}");
-    assert!(strip_text.contains("live scene inspection, and custom GPU canvas drawing"), "{strip_text}");
+    assert!(strip_text.contains("live scene inspection, and vector canvas drawing"), "{strip_text}");
     for banned in [
         "Web WASM & SSR",
         "Web WASM SSR from one binary ABI",
         "Zero-Flicker WASM Hydration",
         "time-travel CommandBuffer scrubbing",
-        "NV_DRAW1 telemetry canvas",
+        "NV_DRAW1",
+        "NvCrdtDelta",
+        "Fenwick",
+        "Aether Workspace",
+        "NV Kitchen Sink",
+        "LIVE INTERACTIVE DEMOS",
+        "5 Live Playgrounds",
+        "SSR + Hydrate",
     ] {
         assert!(!footer_text.contains(banned) && !strip_text.contains(banned), "found stale copy: {banned}");
     }

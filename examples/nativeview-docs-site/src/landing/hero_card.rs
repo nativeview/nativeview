@@ -1,6 +1,7 @@
 //! Live interactive Spring & Controls Hero instrument (`Live` | `Rust`).
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_docs::tokens::{card_radius, control_radius};
 use nativeview_docs::{DocsState, syntax_color, use_docs_state};
 use nativeview_mdx::highlight_code;
 use nativeview_motion::value::{use_motion_value, with_spring};
@@ -226,7 +227,7 @@ fn render_live_panel(
                             .flex_col()
                             .gap(8.0)
                             .padding(12.0)
-                            .radius(10.0)
+                            .radius(card_radius(&theme))
                             .bg(theme.surface.sunken)
                             .border(1.0, theme.border.subtle)
                     })
@@ -271,7 +272,7 @@ fn render_live_panel(
                                         with_pressable_states(
                                             TypedStyle::new()
                                                 .padding_xy(10.0, 4.0)
-                                                .radius(999.0)
+                                                .radius(control_radius(&theme))
                                                 .bg(fill),
                                             &theme,
                                             fill,
@@ -321,7 +322,7 @@ fn render_live_panel(
                                                 TypedStyle::new()
                                                     .width_px(24.0)
                                                     .height_px(24.0)
-                                                    .radius(12.0)
+                                                    .radius(12.0) // circular primitive
                                                     .bg(theme.status.accent.solid)
                                                     .border(2.0, theme.surface.base)
                                             }),
@@ -398,7 +399,7 @@ fn render_live_panel(
                                 .align_items(FlexAlign::Center)
                                 .justify_content(FlexJustify::SpaceBetween)
                                 .padding_xy(8.0, 5.0)
-                                .radius(8.0)
+                                .radius(control_radius(&theme))
                                 .cursor(CursorKind::Pointer),
                             &theme,
                             false,
@@ -427,7 +428,7 @@ fn render_live_panel(
                                     .width_px(32.0)
                                     .height_px(18.0)
                                     .padding(2.0)
-                                    .radius(999.0)
+                                    .radius(999.0) // circular primitive
                                     .bg(if on {
                                         theme.text.primary
                                     } else {
@@ -447,7 +448,7 @@ fn render_live_panel(
                                 TypedStyle::new()
                                     .width_px(12.0)
                                     .height_px(12.0)
-                                    .radius(999.0)
+                                    .radius(999.0) // circular primitive
                                     .bg(if reduced.get() {
                                         theme.surface.base
                                     } else {
@@ -530,7 +531,7 @@ pub(crate) fn HeroInteractiveCard() -> impl View {
                 .min_width_px(0.0)
                 .max_width_px(500.0)
                 .flex_col()
-                .radius(14.0)
+                .radius(card_radius(&theme))
                 .bg(theme.surface.base)
                 .border(1.0, theme.border.default)
         })
@@ -545,23 +546,12 @@ pub(crate) fn HeroInteractiveCard() -> impl View {
                         .gap(8.0)
                         .padding_xy(14.0, 10.0),
                 )
-                .child(
-                    Node::new()
-                        .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0))
-                        .child(Node::new().style(move || {
-                            TypedStyle::new()
-                                .width_px(7.0)
-                                .height_px(7.0)
-                                .radius(999.0)
-                                .bg(state.theme().status.success.text)
-                        }))
-                        .child(Text("Spring & Controls").style(move || {
-                            TypedStyle::new()
-                                .font_size(13.0)
-                                .font_weight(600)
-                                .color(state.theme().text.primary)
-                        })),
-                )
+                .child(Text("Spring & Controls").style(move || {
+                    TypedStyle::new()
+                        .font_size(13.0)
+                        .font_weight(600)
+                        .color(state.theme().text.primary)
+                }))
                 .child(
                     Node::new()
                         .aria(AriaProps::new().role(AriaRole::TabList).label("Demo view"))

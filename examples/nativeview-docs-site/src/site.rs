@@ -62,37 +62,37 @@ pub const CUSTOM_ROUTES: &[CustomRouteMeta] = &[
     CustomRouteMeta {
         route: "/",
         title: "Native View Engine — Cross-platform UI engine in Rust",
-        description: "Write declarative UI once in Rust with binary FFI and one binary ABI across 12 native, GPU Skia, and Web WASM hosts.",
+        description: "Build desktop, mobile, and web apps with platform-native controls, GPU canvas, and opt-in OS modules from one Rust codebase.",
     },
     CustomRouteMeta {
         route: "/progress",
-        title: "Project Progress & Maturity Matrix — Native View Engine",
-        description: "Live honest L0–L4 maturity dashboard, 100+ package squarified treemap, 30-module platform matrix, and UI Tiers 1–3 inventory from docs/progress.json.",
+        title: "Project progress — Native View Engine",
+        description: "Package readiness overview, module platform matrix, and component inventory generated from the repository audit.",
     },
     CustomRouteMeta {
         route: "/benchmarks",
-        title: "Live Benchmarks & Performance — Native View Engine",
-        description: "Verified Criterion Rust, C++20 SceneReader, WASM Brotli budget, and deterministic NV02 wire performance baselines from benchmarks/baseline.json.",
+        title: "Benchmarks — Native View Engine",
+        description: "Measured runtime, rendering, and web bundle baselines generated from the repository benchmark suite.",
     },
     CustomRouteMeta {
         route: "/examples",
-        title: "Interactive Examples & Live Playgrounds — Native View Engine",
-        description: "Launch lazy-loaded WebAssembly apps (Aether Workspace + NV Studio, Kitchen Sink) and explore 5 live embedded docs playgrounds.",
+        title: "Examples — Native View Engine",
+        description: "Run standalone example applications or try individual components and subsystems inline.",
     },
     CustomRouteMeta {
         route: "/examples/studio",
-        title: "Aether Workspace + NV Studio — Native View Engine",
-        description: "Multi-pane workspace, 100k Fenwick VirtualList, X-Ray inspector, and NvCrdtDelta CRDTs in WASM.",
+        title: "Workspace — Native View Engine",
+        description: "Multi-pane issue tracker, docs workbench, virtualized list, and offline sync example application.",
     },
     CustomRouteMeta {
         route: "/examples/kitchen-sink",
-        title: "NV Kitchen Sink Gallery — Native View Engine",
-        description: "Interactive showcase of every nativeview-ui component, theme/density/i18n switching, Canvas draw lists, and ErrorBoundary recovery.",
+        title: "Component gallery — Native View Engine",
+        description: "Interactive showcase of UI components with theme, density, locale, overlays, vector canvas, and error recovery.",
     },
     CustomRouteMeta {
         route: "/download",
         title: "Download Native View Companion — Native View Engine",
-        description: "Install the Native View Companion Shell for macOS, iOS, Android, Windows, and Linux to open nativeview.org URLs and pair with cargo nv dev --companion.",
+        description: "Install the Native View Companion app for macOS, iOS, Android, Windows, and Linux to open nativeview.org URLs and pair with cargo nv dev --companion.",
     },
 ];
 
@@ -223,7 +223,7 @@ pub fn nv_docs_site_config(base_path: &str) -> DocsSiteConfig {
 pub fn nv_docs_site_config_with_theme(base_path: &str, default_dark: bool) -> DocsSiteConfig {
     DocsSiteConfig::new("Native View Engine")
         .with_tagline(
-            "Binary Rust UI runtime across Native, Skia, and Web SSR/WASM",
+            "Cross-platform Rust UI across native hosts, Skia, and Web",
         )
         .with_brand_mark("NV")
         .with_github_repo(GITHUB_REPO_URL)

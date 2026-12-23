@@ -11,7 +11,7 @@ use regex::Regex;
 use crate::{RepoIndex, Violation};
 
 /// Promotional adjectives that tell the reader how to feel instead of stating concrete facts.
-static HYPE_ADJECTIVES: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static HYPE_ADJECTIVES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)\b(flagship|high-performance|blazing|world-class|revolutionary|unmatched|best-in-class|cutting-edge|jaw-dropping|effortless|native-speed)\b",
     )

@@ -13,6 +13,7 @@ pub mod progression;
 use std::sync::{Arc, OnceLock};
 
 use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_docs::tokens::{card_radius, control_radius};
 use nativeview_docs::{CustomPageRegistry, DocsRoute, navigate_to, use_docs_state};
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
@@ -138,7 +139,7 @@ pub fn LandingPage() -> impl View {
                             .width_pct(100.0)
                             .max_width_px(1180.0)
                             .flex_col()
-                            .gap(56.0)
+                            .gap(48.0)
                             .padding_bottom(64.0),
                     )
                     .child(bento::BentoArchitectureGrid::new())
@@ -149,47 +150,7 @@ pub fn LandingPage() -> impl View {
         )
 }
 
-/// Compact pill badge used across Landing and Examples sections.
-#[component]
-pub(crate) fn PillBadge(
-    label: String,
-    #[prop(default = false)] accent: bool,
-    #[prop(default = false)] secondary: bool,
-) -> impl View {
-    let state = use_docs_state();
-
-    Node::new()
-        .style(move || {
-            let theme = state.theme();
-            let (bg, border) = if accent {
-                (theme.status.accent.subtle, theme.status.accent.border)
-            } else {
-                (theme.surface.subtle, theme.border.default)
-            };
-            TypedStyle::new()
-                .flex_shrink(0.0)
-                .padding_xy(9.0, 3.0)
-                .radius(999.0)
-                .bg(bg)
-                .border(1.0, border)
-        })
-        .child(Text(label).style(move || {
-            let theme = state.theme();
-            let fg = if accent {
-                theme.status.accent.text
-            } else if secondary {
-                theme.status.info.text
-            } else {
-                theme.text.secondary
-            };
-            TypedStyle::new()
-                .font_size(11.0)
-                .font_weight(600)
-                .color(fg)
-        }))
-}
-
-/// Clean multi-column footer shared by `/` and `/examples/`.
+/// Clean multi-column footer shared by `/`, `/examples/`, and `/download`.
 #[component]
 pub(crate) fn SiteFooter() -> impl View {
     let state = use_docs_state();
@@ -212,13 +173,13 @@ pub(crate) fn SiteFooter() -> impl View {
     type FooterLink = (&'static str, &'static str, bool);
     let columns: [(&'static str, &[FooterLink]); 4] = [
         (
-            "Getting Started",
+            "Getting started",
             &[
                 ("Introduction", "/docs", false),
                 ("Quickstart", "/docs/getting-started/quickstart", false),
-                ("Why NV?", "/docs/getting-started/why-nativeview", false),
-                ("Download Companion", "/download", false),
-                ("Live Examples", "/examples", false),
+                ("Why Native View", "/docs/getting-started/why-nativeview", false),
+                ("Companion app", "/download", false),
+                ("Examples", "/examples", false),
             ],
         ),
         (
@@ -231,21 +192,21 @@ pub(crate) fn SiteFooter() -> impl View {
             ],
         ),
         (
-            "Hosts (All 12)",
+            "Platforms",
             &[
-                ("Platform Matrix", "/docs/hosts/overview", false),
+                ("Platform overview", "/docs/hosts/overview", false),
                 ("Apple AppKit & UIKit", "/docs/hosts/apple-ios-macos", false),
-                ("Windows RNW & D2D", "/docs/hosts/windows-rnw", false),
+                ("Windows", "/docs/hosts/windows-rnw", false),
                 ("Web & SSR", "/docs/hosts/web-wasm-ssr", false),
             ],
         ),
         (
             "Reference",
             &[
-                ("Live Progress", "/progress", false),
-                ("Live Benchmarks", "/benchmarks", false),
-                ("Benchmark Methodology", "/docs/reference/benchmarks", false),
-                ("GitHub Repository ↗", GITHUB_REPO_URL, true),
+                ("Progress", "/progress", false),
+                ("Benchmarks", "/benchmarks", false),
+                ("Benchmark methodology", "/docs/reference/benchmarks", false),
+                ("GitHub ↗", GITHUB_REPO_URL, true),
             ],
         ),
     ];
@@ -307,8 +268,8 @@ pub(crate) fn SiteFooter() -> impl View {
                     .child(Text(heading).style(move || {
                         let theme = state.theme();
                         TypedStyle::new()
-                            .font_size(12.0)
-                            .font_weight(700)
+                            .font_size(12.5)
+                            .font_weight(600)
                             .color(theme.text.primary)
                     }))
                     .child(
@@ -330,7 +291,7 @@ pub(crate) fn SiteFooter() -> impl View {
                 .flex_col()
                 .gap(28.0)
                 .border(1.0, theme.border.default)
-                .radius(14.0)
+                .radius(card_radius(&theme))
                 .padding(28.0)
                 .bg(theme.surface.base)
         })
@@ -354,7 +315,7 @@ pub(crate) fn SiteFooter() -> impl View {
                                             let theme = state.theme();
                                             TypedStyle::new()
                                                 .padding_xy(7.0, 3.0)
-                                                .radius(6.0)
+                                                .radius(control_radius(&theme))
                                                 .bg(theme.status.accent.subtle)
                                                 .border(1.0, theme.status.accent.border)
                                         })
@@ -362,7 +323,7 @@ pub(crate) fn SiteFooter() -> impl View {
                                             let theme = state.theme();
                                             TypedStyle::new()
                                                 .font_size(11.0)
-                                                .font_weight(700)
+                                                .font_weight(600)
                                                 .color(theme.text.link)
                                         })),
                                 )
@@ -370,12 +331,12 @@ pub(crate) fn SiteFooter() -> impl View {
                                     let theme = state.theme();
                                     TypedStyle::new()
                                         .font_size(15.0)
-                                        .font_weight(700)
+                                        .font_weight(600)
                                         .color(theme.text.primary)
                                 })),
                         )
                         .child(
-                            Text("Binary Rust + C++20 multi-backend UI runtime driving real native views, GPU Skia canvases, and interactive Web & server-rendered output from one codebase.")
+                            Text("Build desktop, mobile, and web apps with platform-native controls, GPU canvas, and opt-in OS modules from one Rust codebase.")
                                 .style(move || {
                                     let theme = state.theme();
                                     TypedStyle::new()
@@ -403,7 +364,7 @@ pub(crate) fn SiteFooter() -> impl View {
                                 .gap(8.0),
                         )
                         .child(
-                            Text("Rendered 100% with Native View Engine · Semantic HTML5 SSR + Instant Server-Rendered Hydration")
+                            Text("Built with Native View Engine · Semantic HTML5 SSR + Instant Server-Rendered Hydration")
                                 .style(move || {
                                     let theme = state.theme();
                                     TypedStyle::new()

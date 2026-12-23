@@ -3,9 +3,9 @@
 
 use nativeview_arch_invariants::{
     apple_platforms_guard, assert_no_violations, assert_staged_ratchet, ast_layout, bench, dag,
-    dom_readback, hot_path, hygiene, inline_style_keys, is_self_invariant_file, langtabs_guard,
-    progress_guard, purity, repo_index, scene_abi_guard, showcase_docs_guard, spec_registry,
-    theme_hygiene, ui_focus_guard, viewport_meta_guard, Stage, Violation,
+    docs_site_ui_guard, dom_readback, hot_path, hygiene, inline_style_keys, is_self_invariant_file,
+    langtabs_guard, progress_guard, purity, repo_index, scene_abi_guard, showcase_docs_guard,
+    spec_registry, theme_hygiene, ui_focus_guard, viewport_meta_guard, Stage, Violation,
 };
 
 // ============================================================================
@@ -387,6 +387,16 @@ fn user_facing_docs_honesty_hygiene() {
     assert_no_violations(
         "User-facing docs use factual prose without promotional adjectives, L0-L4 marketing badges, or raw internal hex service IDs ([INV:honest-user-docs])",
         &hygiene::docs_prose::check_user_facing_docs_honesty(idx),
+    );
+}
+
+/// Enforces [INV:docs-site-visual-guidelines].
+#[test]
+fn docs_site_visual_guidelines() {
+    let idx = repo_index();
+    assert_no_violations(
+        "Docs site landing, routes, and playground metadata follow docs/design/guidelines.md ([INV:docs-site-visual-guidelines])",
+        &docs_site_ui_guard::check_docs_site_visual_guidelines(idx),
     );
 }
 

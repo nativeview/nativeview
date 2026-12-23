@@ -48,11 +48,11 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
     reg.register(
         PlaygroundMeta::new(
             "native-controls",
-            "Native OS Controls (All 11 Primitives)",
+            "Native OS controls",
             NATIVE_CONTROLS_SOURCE,
         )
         .with_description(
-            "Live NativeButton, NativeSwitch, NativeCheckbox, NativeSlider, NativeProgress, NativeStepper, NativeSelect, NativeSegmentedControl, NativeDatePicker, NativeTimePicker, and NativeColorPicker.",
+            "Buttons, switches, checkboxes, sliders, progress bars, steppers, selects, segmented controls, and date, time, and color pickers.",
         )
         .with_default_height(560),
         NativeControlsDemo::new,
@@ -61,11 +61,11 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
     reg.register(
         PlaygroundMeta::new(
             "virtual-list-100k",
-            "100,000-Row VirtualList Benchmark Sandbox",
+            "Virtual list",
             VIRTUAL_LIST_SOURCE,
         )
         .with_description(
-            "O(1) windowed virtualization across 100,000 rows with instant filters and jump controls.",
+            "Windowed scrolling over large datasets with live filters and row jump controls.",
         )
         .with_default_height(300),
         VirtualList100kDemo::new,
@@ -74,11 +74,11 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
     reg.register(
         PlaygroundMeta::new(
             "router-sandbox",
-            "nativeview-router Stack, Tabs, Modal & Guard Sandbox",
+            "Router sandbox",
             ROUTER_SANDBOX_SOURCE,
         )
         .with_description(
-            "Push/pop routes, toggle auth redirect guards, switch tabs, and inspect live history state.",
+            "Push and pop routes, toggle auth redirect guards, switch tabs, and inspect history state.",
         )
         .with_default_height(260),
         RouterSandboxDemo::new,
@@ -87,11 +87,11 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
     reg.register(
         PlaygroundMeta::new(
             "canvas-draw1",
-            "NV_DRAW1 Binary Vector Canvas",
+            "Vector canvas",
             CANVAS_DRAW1_SOURCE,
         )
         .with_description(
-            "Switch scenes, palettes, and stroke widths compiled directly to binary NV_DRAW1 draw ops.",
+            "Switch scenes, palettes, and stroke widths on a vector drawing surface.",
         )
         .with_default_height(260),
         CanvasDraw1Demo::new,
@@ -100,20 +100,20 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
     reg.register(
         PlaygroundMeta::new(
             "crdt-simulator",
-            "Two-Peer Local-First Binary CRDT Simulator",
+            "Offline sync",
             CRDT_SIMULATOR_SOURCE,
         )
         .with_description(
-            "Simulate offline partitions and binary NvCrdtDelta sync across LwwRegister, PnCounter, and OrSet.",
+            "Edit two peers while offline and merge concurrent changes across registers, counters, and sets.",
         )
         .with_default_height(290),
         CrdtSimulatorDemo::new,
     );
 
     reg.register(
-        PlaygroundMeta::new("box-shapes", "Shapes, Cutouts & Clipping", BOX_SHAPES_SOURCE)
+        PlaygroundMeta::new("box-shapes", "Shapes, cutouts, and clipping", BOX_SHAPES_SOURCE)
             .with_description(
-                "Switch one card between corner cutouts, corner styles, edge notches, callouts, and rounded polygons; toggle border, shadow, and child clipping.",
+                "Switch a card between corner cutouts, corner styles, edge notches, callouts, and rounded polygons with border and clipping toggles.",
             )
             .with_default_height(380),
         BoxShapesDemo::new,
@@ -123,11 +123,11 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
     reg.register(
         PlaygroundMeta::new(
             "devtools-sandbox",
-            "Live NativeView DevTools & Runtime Plugin Sandbox",
+            "DevTools",
             DEVTOOLS_SANDBOX_SOURCE,
         )
         .with_description(
-            "Inspect a live isolated app over NV_DEVTOOLS: edit styles, inspect Reactivity & A11y, and drive live Theme & Env, Router, Console, and custom Cart plugins.",
+            "Inspect a live app, edit styles, review accessibility audits, and test runtime plugins.",
         )
         .with_default_height(600),
         DevToolsSandboxDemo::new,
@@ -136,11 +136,11 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
     reg.register(
         PlaygroundMeta::new(
             "theme-studio",
-            "ThemeStudio & nv1:... ThemePresetCode",
+            "Theme studio",
             THEME_STUDIO_SOURCE,
         )
         .with_description(
-            "Tune Skin, light/dark/system mode, corner radius, OKLCH accents, density, and PresentationPolicy with live WCAG/APCA contrast readouts and Rust/TOML export.",
+            "Adjust skin, polarity, corner radius, accent color, density, and presentation policy with contrast readouts and Rust or TOML export.",
         )
         .with_default_height(640),
         ThemeStudioDemo::new,
@@ -149,11 +149,11 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
     reg.register(
         PlaygroundMeta::new(
             "headless-forms",
-            "Headless Form Primitives (Field, NumberField, PinInput, TagInput, Combobox, Dropzone, SelectionArea)",
+            "Headless form primitives",
             HEADLESS_FORMS_SOURCE,
         )
         .with_description(
-            "Interact with unstyled compound primitives from nativeview-primitives including ARIA field relations, numeric stepping, OTP slots, tags, autocomplete, file validation, and cross-paragraph selection.",
+            "Unstyled field, number input, PIN, tag, combobox, dropzone, and selection primitives with keyboard navigation and ARIA relations.",
         )
         .with_default_height(560),
         HeadlessFormsDemo::new,

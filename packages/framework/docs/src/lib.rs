@@ -119,8 +119,8 @@ pub use primitives::{
 pub use render::{
     focusable_mod, try_use_markdown_callbacks, BlocksView, CodeBlockView, ComponentBlockView,
     DirectiveBlockView, DocsMarkdownHost, DocsMarkdownHostProvider, HighlightedCodeView,
-    InlineComponentView, InlineMathView, InlinesView, MarkdownCallbacks, MarkdownCopyCallback,
-    MarkdownCustomBlockFn, MarkdownLinkCallback, MarkdownLinkContext,
+    InlineComponentView, InlineMathView, InlinesView, LiveDemoView, MarkdownCallbacks,
+    MarkdownCopyCallback, MarkdownCustomBlockFn, MarkdownLinkCallback, MarkdownLinkContext,
     MarkdownLinkContextCallback, MarkdownView, MathBlockView, ModuleBentoView,
     StreamingMarkdownHandle, StreamingMarkdownView, MODULE_BENTO_REGISTRY_PREFIX,
 };

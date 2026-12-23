@@ -5,19 +5,19 @@
 //! local pairing instructions.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_docs::tokens::{card_radius, control_radius, layer_state, press_ms, surface};
 use nativeview_docs::{DocsRoute, DocsState, focusable_mod, navigate_to, use_docs_state};
 use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::{GridSingleTrack, GridTrack, GridTrackUnit};
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{AriaRole, CursorKind, FlexWrap};
+use nativeview_tables::tables::{AriaRole, CursorKind, FlexWrap, Overflow};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{
     Separator, external_link_modifier, link_href_modifier, with_pressable_states,
-    with_subtle_nav_states,
 };
 use nativeview_view::{AnyView, AriaProps, Node, Text, View, component};
 
-use crate::landing::{PillBadge, SiteFooter, hard_nav_link_mod};
+use crate::landing::{SiteFooter, hard_nav_link_mod};
 use crate::site::GITHUB_REPO_URL;
 
 fn github_releases_url() -> String {
@@ -31,7 +31,7 @@ fn github_latest_release_url() -> String {
 struct CompanionPlatform {
     id: &'static str,
     name: &'static str,
-    format_badge: &'static str,
+    format_label: &'static str,
     host_stack: &'static str,
     artifact: &'static str,
     details: &'static str,
@@ -42,7 +42,7 @@ const PLATFORMS: [CompanionPlatform; 5] = [
     CompanionPlatform {
         id: "macos",
         name: "macOS",
-        format_badge: ".dmg · Universal",
+        format_label: ".dmg · Universal",
         host_stack: "AppKit (macos-shell)",
         artifact: "NativeViewCompanion-v<ver>-universal.dmg",
         details: "Universal arm64 + x86_64 disk image. Opens nv:// links and provides the Cmd+Shift+K Dev Sheet.",
@@ -51,7 +51,7 @@ const PLATFORMS: [CompanionPlatform; 5] = [
     CompanionPlatform {
         id: "ios",
         name: "iOS",
-        format_badge: "TestFlight · .ipa",
+        format_label: "TestFlight · .ipa",
         host_stack: "UIKit (ios-shell)",
         artifact: "TestFlight build + ios-sim .app.zip",
         details: "Distributed via TestFlight for physical devices (with Simulator .app.zip on Releases). Supports camera QR scanning, Universal Links, and shake-to-open Dev Sheet.",
@@ -60,7 +60,7 @@ const PLATFORMS: [CompanionPlatform; 5] = [
     CompanionPlatform {
         id: "android",
         name: "Android",
-        format_badge: ".apk · Multi-ABI",
+        format_label: ".apk · Multi-ABI",
         host_stack: "Jetpack Compose (standard-android)",
         artifact: "NativeViewCompanion-v<ver>.apk (+ .aab)",
         details: "Multi-ABI arm64-v8a + x86_64 package. Handles nv:// intents, verified Android App Links for nativeview.org, camera QR scanning, and shake Dev Sheet.",
@@ -69,7 +69,7 @@ const PLATFORMS: [CompanionPlatform; 5] = [
     CompanionPlatform {
         id: "windows",
         name: "Windows",
-        format_badge: ".msix · x64",
+        format_label: ".msix · x64",
         host_stack: "Win32 + Direct2D (windows-shell)",
         artifact: "NativeViewCompanion-v<ver>-x64.msix (+ .zip)",
         details: "Packaged MSIX installer and portable zip archive. Registers the nv:// protocol handler, single-instance URI forwarding, and Ctrl+Shift+K Dev Sheet.",
@@ -78,7 +78,7 @@ const PLATFORMS: [CompanionPlatform; 5] = [
     CompanionPlatform {
         id: "linux",
         name: "Linux",
-        format_badge: ".AppImage · x86_64 / aarch64",
+        format_label: ".AppImage · x86_64 / aarch64",
         host_stack: "GTK4 (gtk-shell)",
         artifact: "NativeViewCompanion-v<ver>-{x86_64,aarch64}.AppImage",
         details: "Self-contained AppImage with x-scheme-handler/nv desktop integration, camera QR scanning, and Ctrl+Shift+K Dev Sheet.",
@@ -119,64 +119,61 @@ fn platform_card(state: DocsState, spec: &'static CompanionPlatform, latest_url:
                     .justify_content(FlexJustify::SpaceBetween)
                     .gap(16.0)
                     .padding(20.0)
-                    .radius(12.0)
+                    .radius(card_radius(&theme))
                     .bg(theme.surface.base)
                     .border(1.0, theme.border.default)
             })
             .child(
                 Node::new()
-                    .style(TypedStyle::new().flex_col().gap(10.0))
+                    .style(TypedStyle::new().flex_col().gap(8.0))
                     .child(
                         Node::new()
                             .style(
                                 TypedStyle::new()
                                     .flex_row()
                                     .justify_content(FlexJustify::SpaceBetween)
-                                    .align_items(FlexAlign::Center)
+                                    .align_items(FlexAlign::Baseline)
                                     .flex_wrap(FlexWrap::Wrap)
                                     .gap(8.0),
                             )
                             .child(Text(spec.name).style(move || {
                                 let theme = state.theme();
                                 TypedStyle::new()
-                                    .font_size(17.0)
-                                    .font_weight(700)
+                                    .font_size(16.0)
+                                    .font_weight(600)
                                     .color(theme.text.primary)
                             }))
-                            .child(PillBadge::new(spec.format_badge.to_owned()).accent(true)),
+                            .child(Text(spec.format_label).style(move || {
+                                let theme = state.theme();
+                                TypedStyle::new()
+                                    .font_size(12.0)
+                                    .font_weight(500)
+                                    .font_family(theme.typography.code.family.css())
+                                    .color(theme.text.secondary)
+                            })),
                     )
                     .child(Text(spec.host_stack).style(move || {
                         let theme = state.theme();
                         TypedStyle::new()
-                            .font_size(12.0)
-                            .font_weight(600)
+                            .font_size(12.5)
+                            .font_weight(500)
                             .color(theme.text.secondary)
                     }))
                     .child(Text(spec.details).style(move || {
                         let theme = state.theme();
                         TypedStyle::new()
-                            .font_size(13.0)
+                            .font_size(13.5)
                             .color(theme.text.secondary)
                             .line_height_ratio(1.55)
                     }))
-                    .child(
-                        Node::new()
-                            .style(move || {
-                                let theme = state.theme();
-                                TypedStyle::new()
-                                    .padding_xy(10.0, 6.0)
-                                    .radius(6.0)
-                                    .bg(theme.surface.subtle)
-                                    .border(1.0, theme.border.subtle)
-                            })
-                            .child(Text(spec.artifact).style(move || {
-                                let theme = state.theme();
-                                TypedStyle::new()
-                                    .font_size(11.5)
-                                    .color(theme.text.primary)
-                                    .font_family(theme.typography.code.family.css())
-                            })),
-                    ),
+                    .child(Text(spec.artifact).style(move || {
+                        let theme = state.theme();
+                        TypedStyle::new()
+                            .padding_top(4.0)
+                            .font_size(12.0)
+                            .color(theme.text.secondary)
+                            .font_family(theme.typography.code.family.css())
+                    })),
             )
             .child(
                 Node::new()
@@ -193,7 +190,7 @@ fn platform_card(state: DocsState, spec: &'static CompanionPlatform, latest_url:
                                 .justify_content(FlexJustify::Center)
                                 .align_items(FlexAlign::Center)
                                 .padding_xy(12.0, 8.0)
-                                .radius(8.0)
+                                .radius(control_radius(&theme))
                                 .bg(theme.surface.raised)
                                 .border(1.0, theme.border.default)
                                 .cursor(CursorKind::Pointer),
@@ -206,7 +203,7 @@ fn platform_card(state: DocsState, spec: &'static CompanionPlatform, latest_url:
                         let theme = state.theme();
                         TypedStyle::new()
                             .font_size(13.0)
-                            .font_weight(600)
+                            .font_weight(500)
                             .color(theme.text.primary)
                     })),
             ),
@@ -232,22 +229,26 @@ fn cli_command_row(
             .with(focusable_mod())
             .style(move || {
                 let theme = state.theme();
-                with_subtle_nav_states(
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_row()
-                        .justify_content(FlexJustify::SpaceBetween)
-                        .align_items(FlexAlign::Center)
-                        .flex_wrap(FlexWrap::Wrap)
-                        .gap(12.0)
-                        .padding_xy(14.0, 10.0)
-                        .radius(8.0)
-                        .bg(theme.surface.subtle)
-                        .border(1.0, theme.border.subtle)
-                        .cursor(CursorKind::Pointer),
-                    &theme,
-                    false,
-                )
+                let base = surface::elevated(&theme);
+                let hover = layer_state(&theme, theme.state.hover, base);
+                let active = layer_state(&theme, theme.state.active, base);
+                let focus = theme.border.focus;
+                TypedStyle::new()
+                    .width_pct(100.0)
+                    .flex_row()
+                    .justify_content(FlexJustify::SpaceBetween)
+                    .align_items(FlexAlign::Center)
+                    .flex_wrap(FlexWrap::Wrap)
+                    .gap(12.0)
+                    .padding_xy(16.0, 12.0)
+                    .bg(base)
+                    .cursor(CursorKind::Pointer)
+                    .transition_colors()
+                    .duration_ms(press_ms(&theme))
+                    .ease_out()
+                    .on_hover_with(|s| s.bg(hover))
+                    .on_active_with(|s| s.bg(active))
+                    .on_focus_visible_with(|s| s.outline(2.0, focus).outline_offset(-2.0))
             })
             .on_press(move |_| {
                 state.copy_code(key, command);
@@ -259,25 +260,25 @@ fn cli_command_row(
                         let theme = state.theme();
                         TypedStyle::new()
                             .font_size(13.0)
-                            .font_weight(600)
+                            .font_weight(500)
                             .color(theme.text.primary)
                             .font_family(theme.typography.code.family.css())
                     }))
                     .child(Text(caption).style(move || {
                         let theme = state.theme();
                         TypedStyle::new()
-                            .font_size(12.0)
+                            .font_size(12.5)
                             .color(theme.text.secondary)
                     })),
             )
             .child(Text(move || if copied() { "Copied" } else { "Copy" }).style(move || {
                 let theme = state.theme();
                 let fg = if copied() {
-                    theme.status.success.text
+                    theme.text.link
                 } else {
                     theme.text.secondary
                 };
-                TypedStyle::new().font_size(12.0).font_weight(600).color(fg)
+                TypedStyle::new().font_size(12.5).font_weight(500).color(fg)
             })),
     )
 }
@@ -348,20 +349,11 @@ pub fn DownloadPage() -> impl View {
                         .width_pct(100.0)
                         .max_width_px(1120.0)
                         .flex_col()
-                        .gap(40.0),
+                        .gap(48.0),
                 )
-                // Header
                 .child(
                     Node::new()
-                        .style(TypedStyle::new().flex_col().gap(14.0).max_width_px(760.0))
-                        .child(Text("COMPANION SHELL").style(move || {
-                            let theme = state.theme();
-                            TypedStyle::new()
-                                .font_size(11.5)
-                                .font_weight(700)
-                                .letter_spacing(0.8)
-                                .color(theme.text.link)
-                        }))
+                        .style(TypedStyle::new().flex_col().gap(16.0).max_width_px(740.0))
                         .child(
                             Node::new()
                                 .test_id("download-hero-h1")
@@ -369,10 +361,10 @@ pub fn DownloadPage() -> impl View {
                                 .child(Text("Download Native View Companion").style(move || {
                                     let theme = state.theme();
                                     TypedStyle::new()
-                                        .font_size(34.0)
-                                        .font_weight(700)
-                                        .letter_spacing(-0.8)
-                                        .line_height_ratio(1.12)
+                                        .font_size(32.0)
+                                        .font_weight(600)
+                                        .letter_spacing(-0.6)
+                                        .line_height_ratio(1.15)
                                         .color(theme.text.primary)
                                 })),
                         )
@@ -381,7 +373,7 @@ pub fn DownloadPage() -> impl View {
                                 .style(move || {
                                     let theme = state.theme();
                                     TypedStyle::new()
-                                        .font_size(15.0)
+                                        .font_size(15.5)
                                         .color(theme.text.secondary)
                                         .line_height_ratio(1.6)
                                 }),
@@ -407,7 +399,7 @@ pub fn DownloadPage() -> impl View {
                                             with_pressable_states(
                                                 TypedStyle::new()
                                                     .padding_xy(14.0, 8.0)
-                                                    .radius(8.0)
+                                                    .radius(control_radius(&theme))
                                                     .bg(theme.text.primary)
                                                     .cursor(CursorKind::Pointer),
                                                 &theme,
@@ -419,7 +411,7 @@ pub fn DownloadPage() -> impl View {
                                             let theme = state.theme();
                                             TypedStyle::new()
                                                 .font_size(13.0)
-                                                .font_weight(600)
+                                                .font_weight(500)
                                                 .color(theme.surface.canvas)
                                         })),
                                 )
@@ -437,7 +429,7 @@ pub fn DownloadPage() -> impl View {
                                             with_pressable_states(
                                                 TypedStyle::new()
                                                     .padding_xy(14.0, 8.0)
-                                                    .radius(8.0)
+                                                    .radius(control_radius(&theme))
                                                     .bg(theme.surface.base)
                                                     .border(1.0, theme.border.default)
                                                     .cursor(CursorKind::Pointer),
@@ -446,143 +438,141 @@ pub fn DownloadPage() -> impl View {
                                                 false,
                                             )
                                         })
-                                        .child(Text("Live Pairing Docs →").style(move || {
+                                        .child(Text("Live pairing guide →").style(move || {
                                             let theme = state.theme();
                                             TypedStyle::new()
                                                 .font_size(13.0)
-                                                .font_weight(600)
+                                                .font_weight(500)
                                                 .color(theme.text.primary)
                                         })),
                                 ),
                         ),
                 )
-                // All 5 Platforms Grid
                 .child(
                     Node::new()
-                        .test_id("download-platforms-grid")
-                        .style(
-                            TypedStyle::new()
-                                .width_pct(100.0)
-                                .display_grid()
-                                .grid_cols(grid_tracks)
-                                .gap(16.0)
-                                .at_with(MediaQuery::max_width(1023), move |p| {
-                                    p.grid_cols(grid_tracks_md.clone())
-                                })
-                                .at_with(MediaQuery::max_width(639), |p| {
-                                    p.grid_cols(vec![GridTrack::Fr(1.0)])
-                                }),
-                        )
-                        .children(cards),
-                )
-                .child(
-                    Node::new()
-                        .style(TypedStyle::new().flex_col().gap(6.0))
-                        .child(
-                            Text("Every GitHub Release publishes SHA256SUMS.txt and build provenance attestations alongside all 5 platform binaries.")
-                                .style(move || {
-                                    let theme = state.theme();
-                                    TypedStyle::new()
-                                        .font_size(12.5)
-                                        .color(theme.text.secondary)
-                                }),
-                        )
+                        .style(TypedStyle::new().width_pct(100.0).flex_col().gap(16.0))
                         .child(
                             Node::new()
-                                .test_id("download-signpath-attribution")
+                                .test_id("download-platforms-grid")
                                 .style(
                                     TypedStyle::new()
-                                        .flex_row()
-                                        .flex_wrap(FlexWrap::Wrap)
-                                        .align_items(FlexAlign::Center)
-                                        .gap(4.0),
+                                        .width_pct(100.0)
+                                        .display_grid()
+                                        .grid_cols(grid_tracks)
+                                        .gap(16.0)
+                                        .at_with(MediaQuery::max_width(1023), move |p| {
+                                            p.grid_cols(grid_tracks_md.clone())
+                                        })
+                                        .at_with(MediaQuery::max_width(639), |p| {
+                                            p.grid_cols(vec![GridTrack::Fr(1.0)])
+                                        }),
                                 )
-                                .child(
-                                    Text("Free code signing for Windows binaries provided by").style(move || {
-                                        let theme = state.theme();
-                                        TypedStyle::new()
-                                            .font_size(12.5)
-                                            .color(theme.text.secondary)
-                                    }),
-                                )
-                                .child(
-                                    Node::new()
-                                        .aria(AriaProps::new().role(AriaRole::Link).label("SignPath.io"))
-                                        .with(focusable_mod())
-                                        .with(signpath_io_mods)
-                                        .child(Text("SignPath.io").style(move || {
-                                            let theme = state.theme();
-                                            TypedStyle::new()
-                                                .font_size(12.5)
-                                                .font_weight(500)
-                                                .color(theme.text.link)
-                                        })),
-                                )
-                                .child(
-                                    Text(", certificate by").style(move || {
-                                        let theme = state.theme();
-                                        TypedStyle::new()
-                                            .font_size(12.5)
-                                            .color(theme.text.secondary)
-                                    }),
-                                )
-                                .child(
-                                    Node::new()
-                                        .aria(
-                                            AriaProps::new()
-                                                .role(AriaRole::Link)
-                                                .label("SignPath Foundation"),
-                                        )
-                                        .with(focusable_mod())
-                                        .with(signpath_org_mods)
-                                        .child(Text("SignPath Foundation").style(move || {
-                                            let theme = state.theme();
-                                            TypedStyle::new()
-                                                .font_size(12.5)
-                                                .font_weight(500)
-                                                .color(theme.text.link)
-                                        })),
-                                )
-                                .child(Text(".").style(move || {
-                                    let theme = state.theme();
-                                    TypedStyle::new()
-                                        .font_size(12.5)
-                                        .color(theme.text.secondary)
-                                })),
-                        ),
-                )
-                .child(Separator::new())
-                // Local development section: `cargo nv dev --companion`
-                .child(
-                    Node::new()
-                        .test_id("download-cli-section")
-                        .style(move || {
-                            let theme = state.theme();
-                            TypedStyle::new()
-                                .width_pct(100.0)
-                                .flex_col()
-                                .gap(16.0)
-                                .padding(24.0)
-                                .radius(14.0)
-                                .bg(theme.surface.base)
-                                .border(1.0, theme.border.default)
-                        })
+                                .children(cards),
+                        )
                         .child(
                             Node::new()
                                 .style(TypedStyle::new().flex_col().gap(6.0))
-                                .child(Text("Local development with cargo nv dev --companion").style(move || {
-                                    let theme = state.theme();
-                                    TypedStyle::new()
-                                        .font_size(19.0)
-                                        .font_weight(700)
-                                        .color(theme.text.primary)
-                                }))
                                 .child(
-                                    Text("Pass --companion to cargo nv dev (or press [c] in a running dev terminal) to open the installed Companion Shell with the live nv://pair URI—no per-app native host compilation required. On mobile devices, scan the terminal QR code from the Companion camera scanner.")
+                                    Text("Every GitHub Release publishes SHA256SUMS.txt and build provenance attestations alongside all 5 platform binaries.")
                                         .style(move || {
                                             let theme = state.theme();
                                             TypedStyle::new()
-                                                .font_size(13.5)
+                                                .font_size(12.5)
+                                                .color(theme.text.secondary)
+                                        }),
+                                )
+                                .child(
+                                    Node::new()
+                                        .test_id("download-signpath-attribution")
+                                        .style(
+                                            TypedStyle::new()
+                                                .flex_row()
+                                                .flex_wrap(FlexWrap::Wrap)
+                                                .align_items(FlexAlign::Center)
+                                                .gap(4.0),
+                                        )
+                                        .child(
+                                            Text("Free code signing for Windows binaries provided by").style(move || {
+                                                let theme = state.theme();
+                                                TypedStyle::new()
+                                                    .font_size(12.5)
+                                                    .color(theme.text.secondary)
+                                            }),
+                                        )
+                                        .child(
+                                            Node::new()
+                                                .aria(AriaProps::new().role(AriaRole::Link).label("SignPath.io"))
+                                                .with(focusable_mod())
+                                                .with(signpath_io_mods)
+                                                .child(Text("SignPath.io").style(move || {
+                                                    let theme = state.theme();
+                                                    TypedStyle::new()
+                                                        .font_size(12.5)
+                                                        .font_weight(500)
+                                                        .color(theme.text.link)
+                                                })),
+                                        )
+                                        .child(
+                                            Text(", certificate by").style(move || {
+                                                let theme = state.theme();
+                                                TypedStyle::new()
+                                                    .font_size(12.5)
+                                                    .color(theme.text.secondary)
+                                            }),
+                                        )
+                                        .child(
+                                            Node::new()
+                                                .aria(
+                                                    AriaProps::new()
+                                                        .role(AriaRole::Link)
+                                                        .label("SignPath Foundation"),
+                                                )
+                                                .with(focusable_mod())
+                                                .with(signpath_org_mods)
+                                                .child(Text("SignPath Foundation").style(move || {
+                                                    let theme = state.theme();
+                                                    TypedStyle::new()
+                                                        .font_size(12.5)
+                                                        .font_weight(500)
+                                                        .color(theme.text.link)
+                                                })),
+                                        )
+                                        .child(Text(".").style(move || {
+                                            let theme = state.theme();
+                                            TypedStyle::new()
+                                                .font_size(12.5)
+                                                .color(theme.text.secondary)
+                                        })),
+                                ),
+                        ),
+                )
+                .child(Separator::new())
+                .child(
+                    Node::new()
+                        .test_id("download-cli-section")
+                        .style(TypedStyle::new().width_pct(100.0).flex_col().gap(16.0))
+                        .child(
+                            Node::new()
+                                .style(TypedStyle::new().flex_col().gap(6.0).max_width_px(740.0))
+                                .child(
+                                    Node::new()
+                                        .aria(AriaProps::new().role(AriaRole::Heading).level(2u8))
+                                        .child(
+                                            Text("Pair with cargo nv dev").style(move || {
+                                                let theme = state.theme();
+                                                TypedStyle::new()
+                                                    .font_size(20.0)
+                                                    .font_weight(600)
+                                                    .color(theme.text.primary)
+                                            }),
+                                        ),
+                                )
+                                .child(
+                                    Text("Pass --companion to cargo nv dev (or press [c] in a running dev terminal) to open the installed Companion app with the live nv://pair URI—no per-app native host compilation required. On mobile devices, scan the terminal QR code from the Companion camera scanner.")
+                                        .style(move || {
+                                            let theme = state.theme();
+                                            TypedStyle::new()
+                                                .font_size(14.0)
                                                 .color(theme.text.secondary)
                                                 .line_height_ratio(1.6)
                                         }),
@@ -590,7 +580,17 @@ pub fn DownloadPage() -> impl View {
                         )
                         .child(
                             Node::new()
-                                .style(TypedStyle::new().width_pct(100.0).flex_col().gap(8.0))
+                                .style(move || {
+                                    let theme = state.theme();
+                                    TypedStyle::new()
+                                        .width_pct(100.0)
+                                        .flex_col()
+                                        .gap(1.0)
+                                        .radius(card_radius(&theme))
+                                        .border(1.0, theme.border.default)
+                                        .bg(theme.border.subtle)
+                                        .overflow_mode(Overflow::Hidden)
+                                })
                                 .children(cmd_rows),
                         )
                         .child(
@@ -604,7 +604,7 @@ pub fn DownloadPage() -> impl View {
                                         .child(Text("Build from source on GitHub ↗").style(move || {
                                             let theme = state.theme();
                                             TypedStyle::new()
-                                                .font_size(12.5)
+                                                .font_size(13.0)
                                                 .font_weight(500)
                                                 .color(theme.text.link)
                                         })),

@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Docs Site Visual Guidelines Redesign & `[INV:docs-site-visual-guidelines]`
+
+- **Examples gallery & landing pages cleanup (`examples/nativeview-docs-site/src/landing/`, `src/site.rs`, `src/playgrounds/mod.rs`, `packages/framework/docs/src/lib.rs`)**:
+  - Re-exported `LiveDemoView` at `nativeview_docs::LiveDemoView` and redesigned `/examples/` around a 2-column hairline `SpanGrid` for standalone apps (`Workspace`, `Component gallery`) and a CSS-responsive master-detail split rail backed directly by `LiveDemoView` (`Preview | Code` WAI-ARIA tabs, neutral canvas, zero nested title bars).
+  - Deleted `PillBadge` completely across `examples/nativeview-docs-site/src/`, replaced separate card walls in `bento.rs` and `strip.rs` with hairline-divided `SpanGrid` tables, removed uppercase eyebrows, status dots outside callouts, nested cards, heavy font weights (`> 600`), oversized card/control radii (`> 8px`), and internal-plumbing or promotional copy across all `landing/` pages, `CUSTOM_ROUTES`, and `PlaygroundMeta`.
+- **Mechanical visual & copy guard (`packages/tools/arch-invariants/src/guards/docs_site_ui.rs`, `src/hygiene/docs_prose.rs`, `tests/suite/hygiene.rs`, `docs/architecture.md`)**:
+  - Added `[INV:docs-site-visual-guidelines]` (`guards::docs_site_ui::check_docs_site_visual_guidelines`, registered in `REPO_GUARDS`) enforcing zero `PillBadge` symbols, `landing/` font weights `<= 600` and radii `<= 8.0` (unless marked `// circular primitive`), and clean app-developer string literals across `landing/`, `site.rs`, and `playgrounds/mod.rs`.
+
+---
+
 ## Fluid Slider (`SliderStyle::Fluid`), Neutral Anchor, Ticks & Stretch Events
 
 - **Core `nv.slider` schema, policy & math (`packages/modules/slider/`)**: Added `SliderStyle::{Default, Fluid}`, `neutral_value: Option<f32>`, `tick_count: u16`, `snap_to_ticks: bool`, `SliderEvent::Stretch`, single-source `SLIDER_POLICY` fluid constants, and pure-Rust `rubber_band_stretch`, `fluid_track_thickness`, `fluid_icon_nudge`, `slider_neutral_fraction`, `slider_fill_span`, `slider_tick_fraction`, and `quantize_slider_ticks`.
@@ -16,6 +26,8 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 - **Top-level `docs/content/` guides, quickstart, host, and reference pages**: Added verified 6-language `<LangTabs>` examples (`rust`, `swift`, `kotlin`, `dart`, `cpp`, `typescript`) and `<LangOnly>` scoping across `docs/content/getting-started/quickstart.mdx`, core `docs/content/guides/*.mdx`, `docs/content/hosts/*.mdx`, and `docs/content/reference/{cli,codegen}.mdx`, completing language-switcher responsiveness across all 267 site pages.
 - **Site-wide mechanical `[INV:langtabs-complete]` enforcement (`nativeview-mdx`, `nativeview-arch-invariants`, `nativeview-docs-site check`)**: Exempted cross-language `toml title="nativeview.toml"` manifests while continuing to flag untitled `toml` and `Cargo.toml` blocks, and extended the shared AST guard across all `docs/content/**/*.mdx` pages (enforcing zero unwrapped `rust`/`rs`/non-`nativeview.toml` `toml` blocks, zero `<LangTabs>` nested inside `<LangOnly>`, and complete 6-language `<LangTabs>` on every non-`hosts/` page).
+
+---
 
 ## `rustc_codegen_js` Phase 3: Production Safari Lockdown Mode (Zero-WASM) Web & Docs Integration
 
