@@ -58,6 +58,7 @@ let package = Package(
             name: "NativeViewLottieApple",
             dependencies: [
                 "NativeViewLottieAppleCore",
+                "NativeViewLottieDirect",
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],
             path: "apple/Sources/NativeViewLottieApple"
@@ -79,9 +80,22 @@ let package = Package(
             dependencies: [
                 "NativeViewLottieApple",
                 "NativeViewLottieAppleCore",
+                "NativeViewLottieDirect",
                 .product(name: "NativeViewHost", package: "host-swift"),
             ],
             path: "apple/Tests/NativeViewLottieAppleTests"
+        ),
+        .testTarget(
+            name: "NativeViewLottieSwiftUITests",
+            dependencies: [
+                "NativeViewLottieSwiftUI",
+                "NativeViewLottieApple",
+                "NativeViewLottieAppleCore",
+                "NativeViewLottieDirect",
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "NativeViewHostAbi", package: "host-swift"),
+            ],
+            path: "swiftui/Tests/NativeViewLottieSwiftUITests"
         ),
     ],
     swiftLanguageModes: [.v6]

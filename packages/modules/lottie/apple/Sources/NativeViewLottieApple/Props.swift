@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import NativeViewHost
 import NativeViewLottieAppleCore
+import NativeViewLottieDirect
 
 public typealias NvLottieLoopMode = NvLottieTables.Values.LottieLoopMode
 public typealias NvLottieFit = NvLottieTables.Values.LottieFit
