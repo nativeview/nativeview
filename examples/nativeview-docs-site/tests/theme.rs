@@ -464,7 +464,7 @@ fn hero_code_panel_theme_reactive_puck_sync_custom_stiffness_and_plain_copy() {
     let footer_text = text_of(&site, "landing-footer");
     let strip_text = text_of(&site, "landing-examples-strip");
     assert!(footer_text.contains("Web & SSR"), "{footer_text}");
-    assert!(footer_text.contains("Instant Server-Rendered Hydration"), "{footer_text}");
+    assert!(footer_text.contains("Server-rendered HTML with client hydration"), "{footer_text}");
     assert!(strip_text.contains("live scene inspection, and vector canvas drawing"), "{strip_text}");
     for banned in [
         "Web WASM & SSR",

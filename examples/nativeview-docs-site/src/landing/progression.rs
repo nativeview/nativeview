@@ -1,7 +1,7 @@
 //! Progress and benchmarks teaser section on `/` driven from `docs/progress.json`,
 //! `docs/progress-history.jsonl`, and `benchmarks/baseline.json` via `nativeview-charts`.
 
-use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_abi::FlexAlign;
 use nativeview_docs::tokens::{card_radius, control_radius};
 use nativeview_docs::{DocsRoute, focusable_mod, navigate_to, use_docs_state};
 use nativeview_style::TypedStyle;
@@ -12,6 +12,7 @@ use nativeview_ui::{ChartView, Progress, link_href_modifier, with_pressable_stat
 use nativeview_view::{AriaProps, Node, Text, View, component};
 
 use crate::benchmarks::BenchmarkExplorerPanel;
+use crate::landing::typo;
 use crate::progress::data::{
     PROGRESS_LEVEL_COUNTS, PROGRESS_TRACKED_DIRS, build_maturity_trend_spec, readiness_percentages,
 };
@@ -28,6 +29,8 @@ pub fn DevAndBenchProgression() -> impl View {
     let l2_count = PROGRESS_LEVEL_COUNTS[2];
     let l3_l4_count = PROGRESS_LEVEL_COUNTS[3] + PROGRESS_LEVEL_COUNTS[4];
     let l2_plus_count = l2_count + l3_l4_count;
+    let proto_word = if l1_count == 1 { "prototype" } else { "prototypes" };
+    let stub_word = if l0_count == 1 { "stub" } else { "stubs" };
     let progress_href = config.resolve_href("/progress");
     let benchmarks_href = config.resolve_href("/benchmarks");
     let maturity_spec = build_maturity_trend_spec();
@@ -47,21 +50,14 @@ pub fn DevAndBenchProgression() -> impl View {
                 .child(
                     Node::new()
                         .aria(AriaProps::new().role(AriaRole::Heading).level(2))
-                        .child(Text("Progress and benchmarks").style(move || {
-                            TypedStyle::new()
-                                .font_size(24.0)
-                                .font_weight(600)
-                                .color(state.theme().text.primary)
-                        })),
+                        .child(
+                            Text("Progress and benchmarks")
+                                .style(move || typo::h2(&state.theme())),
+                        ),
                 )
                 .child(
                     Text("Compiled from the repository package audit and benchmark baseline and rendered with nativeview-charts.")
-                        .style(move || {
-                            TypedStyle::new()
-                                .font_size(14.5)
-                                .color(state.theme().text.secondary)
-                                .line_height_ratio(1.55)
-                        }),
+                        .style(move || typo::body(&state.theme())),
                 ),
         )
         .child(
@@ -88,28 +84,22 @@ pub fn DevAndBenchProgression() -> impl View {
                                         .flex_1()
                                         .min_width_px(0.0)
                                         .flex_col()
-                                        .justify_content(FlexJustify::SpaceBetween)
                                         .gap(16.0),
                                 )
                                 .child(
                                     Node::new()
                                         .style(TypedStyle::new().flex_col().gap(8.0))
                                         .child(Text("Package readiness").style(move || {
-                                            TypedStyle::new()
-                                                .font_size(16.0)
+                                            let theme = state.theme();
+                                            typo::body(&theme)
                                                 .font_weight(600)
-                                                .color(state.theme().text.primary)
+                                                .color(theme.text.primary)
                                         }))
                                         .child(
                                             Text(format!(
-                                                "{l2_plus_count} of {PROGRESS_TRACKED_DIRS} packages have a working core ({l2_plus_pct:.0}%), alongside {l1_count} prototypes and {l0_count} stubs."
+                                                "{l2_plus_count} of {PROGRESS_TRACKED_DIRS} packages have a working core ({l2_plus_pct:.0}%), alongside {l1_count} {proto_word} and {l0_count} {stub_word}."
                                             ))
-                                            .style(move || {
-                                                TypedStyle::new()
-                                                    .font_size(13.5)
-                                                    .color(state.theme().text.secondary)
-                                                    .line_height_ratio(1.55)
-                                            }),
+                                            .style(move || typo::small(&state.theme())),
                                         )
                                         .child(
                                             Progress::new()
@@ -151,10 +141,10 @@ pub fn DevAndBenchProgression() -> impl View {
                                                     navigate_to(state, DocsRoute::new("/progress"));
                                                 })
                                                 .child(Text("Explore progress →").style(move || {
-                                                    TypedStyle::new()
-                                                        .font_size(13.0)
+                                                    let theme = state.theme();
+                                                    typo::small(&theme)
                                                         .font_weight(500)
-                                                        .color(state.theme().text.link)
+                                                        .color(theme.text.link)
                                                 })),
                                         )
                                         .child(
@@ -183,10 +173,10 @@ pub fn DevAndBenchProgression() -> impl View {
                                                     );
                                                 })
                                                 .child(Text("Open benchmarks →").style(move || {
-                                                    TypedStyle::new()
-                                                        .font_size(13.0)
+                                                    let theme = state.theme();
+                                                    typo::small(&theme)
                                                         .font_weight(500)
-                                                        .color(state.theme().text.primary)
+                                                        .color(theme.text.primary)
                                                 })),
                                         ),
                                 ),
@@ -201,10 +191,7 @@ pub fn DevAndBenchProgression() -> impl View {
                                         .gap(6.0),
                                 )
                                 .child(Text("Readiness over time (%)").style(move || {
-                                    TypedStyle::new()
-                                        .font_size(12.5)
-                                        .font_weight(500)
-                                        .color(state.theme().text.secondary)
+                                    typo::small(&state.theme()).font_weight(500)
                                 }))
                                 .child(
                                     ChartView::new(maturity_spec)
@@ -218,8 +205,7 @@ pub fn DevAndBenchProgression() -> impl View {
                                                     .width_px(520.0)
                                                     .max_width_pct(100.0)
                                                     .height_px(190.0)
-                                                    .radius(card_radius(&theme))
-                                                    .border(1.0, theme.border.default)
+                                                    .radius(control_radius(&theme))
                                                     .overflow_mode(Overflow::Hidden)
                                                     .at(
                                                         MediaQuery::max_width(959),

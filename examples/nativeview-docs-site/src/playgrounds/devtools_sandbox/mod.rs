@@ -10,9 +10,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use nativeview_abi::{
-    EventBatchBuf, FlexAlign, FlexJustify, FrameId, NodeId, SurfaceId, TimestampUs,
-};
+use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
 use nativeview_devtools::{
     devtools_view, DevToolsCallbacks, DevToolsDockMode, DevToolsState, FnTransport,
 };
@@ -39,7 +37,7 @@ use nativeview_view::devtools::{
     console_devtools_plugin, theme_env_devtools_plugin, DevToolsConsoleLog,
     PluginSurfaceMirrorHandle, PluginSurfaceView, ThemeEnvDevToolsHandle,
 };
-use nativeview_view::{component, Node, ReactiveSurface, Text, View};
+use nativeview_view::{Node, ReactiveSurface, View, component};
 
 use app::{build_cart_plugin, MiniAppSignals, MiniRoute, OrderCardApp, SandboxData};
 use backend::SandboxBackend;
@@ -394,8 +392,6 @@ pub fn DevToolsSandboxDemo() -> impl View {
             .width_pct(100.0)
             .height_px(580.0)
             .flex_row()
-            .border(1.0, theme.border.default)
-            .radius(10.0)
             .overflow(Overflow::Hidden)
             .bg(theme.surface.base)
             .at(
@@ -414,29 +410,6 @@ pub fn DevToolsSandboxDemo() -> impl View {
             MediaQuery::max_width(820),
             RowPatch::new().width_pct(100.0).height_px(260.0),
         );
-
-    let left_header_style = move || {
-        let theme = use_theme();
-        TypedStyle::new()
-            .width_pct(100.0)
-            .flex_row()
-            .align_items(FlexAlign::Center)
-            .justify_content(FlexJustify::SpaceBetween)
-            .padding_xy(10.0, 7.0)
-            .bg(theme.surface.subtle)
-            .font_size(11.0)
-            .font_weight(600)
-            .text_color(theme.text.secondary)
-    };
-
-    let h_divider_style = move || {
-        let theme = use_theme();
-        TypedStyle::new()
-            .width_pct(100.0)
-            .height_px(1.0)
-            .flex_shrink(0.0)
-            .bg(theme.border.default)
-    };
 
     let v_divider_style = move || {
         let theme = use_theme();
@@ -458,12 +431,6 @@ pub fn DevToolsSandboxDemo() -> impl View {
             Node::new()
                 .test_id("pg-devtools-app-pane")
                 .style(left_pane_style)
-                .child(
-                    Node::new()
-                        .style(left_header_style)
-                        .child(Text("LIVE APP · OrderCardApp")),
-                )
-                .child(Node::new().style(h_divider_style))
                 .child(
                     PluginSurfaceView::new(
                         "pg-devtools-app-preview",

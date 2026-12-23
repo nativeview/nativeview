@@ -13,13 +13,17 @@ pub mod progression;
 use std::sync::{Arc, OnceLock};
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_docs::tokens::{card_radius, control_radius};
-use nativeview_docs::{CustomPageRegistry, DocsRoute, navigate_to, use_docs_state};
+use nativeview_docs::tokens::{card_radius, control_radius, row_radius};
+use nativeview_docs::{
+    CustomPageRegistry, DocsRoute, DocsState, SpanGrid, focusable_mod, navigate_to, use_docs_state,
+};
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{AriaRole, FlexWrap};
+use nativeview_tables::tables::{AriaRole, FlexWrap, Overflow};
 use nativeview_tables::{RowPatch, StylePatchExt};
-use nativeview_ui::{Separator, link_href_modifier, with_subtle_nav_states};
+use nativeview_ui::{
+    Separator, Theme, external_link_modifier, link_href_modifier, with_subtle_nav_states,
+};
 #[cfg(feature = "web")]
 use nativeview_view::modifier::table_fn;
 use nativeview_view::{
@@ -44,6 +48,83 @@ define_split_view!(examples_gallery_split, "docs_examples", || {
 define_split_view!(download_page_split, "docs_download", || {
     download::DownloadPage::new()
 });
+
+/// Four-step typography scale shared across `/`, `/examples/`, `/download`, and benchmarks.
+/// Every role scales with `theme.text_scale` and uses only weights `400`, `500`, and `600`.
+pub(crate) mod typo {
+    use nativeview_style::TypedStyle;
+    use nativeview_tables::media::MediaQuery;
+    use nativeview_tables::{RowPatch, StylePatchExt};
+    use nativeview_ui::Theme;
+
+    pub(crate) fn h1(theme: &Theme) -> TypedStyle {
+        TypedStyle::new()
+            .font_size(36.0 * theme.text_scale)
+            .font_weight(600)
+            .letter_spacing(-0.6)
+            .line_height_ratio(1.12)
+            .color(theme.text.primary)
+            .at(
+                MediaQuery::max_width(959),
+                RowPatch::new().font_size(28.0 * theme.text_scale),
+            )
+    }
+
+    pub(crate) fn h2(theme: &Theme) -> TypedStyle {
+        TypedStyle::new()
+            .font_size(20.0 * theme.text_scale)
+            .font_weight(600)
+            .letter_spacing(-0.2)
+            .line_height_ratio(1.25)
+            .color(theme.text.primary)
+    }
+
+    pub(crate) fn body(theme: &Theme) -> TypedStyle {
+        TypedStyle::new()
+            .font_size(15.0 * theme.text_scale)
+            .font_weight(400)
+            .line_height_ratio(1.55)
+            .color(theme.text.secondary)
+    }
+
+    pub(crate) fn small(theme: &Theme) -> TypedStyle {
+        TypedStyle::new()
+            .font_size(13.0 * theme.text_scale)
+            .font_weight(400)
+            .line_height_ratio(1.45)
+            .color(theme.text.secondary)
+    }
+}
+
+/// Outer frame style for hairline-divided multi-cell containers (`SpanGrid` or vertical rows).
+pub(crate) fn hairline_frame_style(theme: &Theme) -> TypedStyle {
+    TypedStyle::new()
+        .width_pct(100.0)
+        .min_width_px(0.0)
+        .flex_col()
+        .radius(card_radius(theme))
+        .border(1.0, theme.border.default)
+        .bg(theme.border.subtle)
+        .overflow_mode(Overflow::Hidden)
+}
+
+/// Hairline-divided `SpanGrid` container shared across landing pillars, showcase strips, and
+/// examples applications.
+pub(crate) fn hairline_grid_frame(
+    state: DocsState,
+    cols: u16,
+    collapse_below: u16,
+    cells: Vec<AnyView>,
+) -> Node {
+    Node::new()
+        .style(move || hairline_frame_style(&state.theme()))
+        .child(
+            SpanGrid::new(cols)
+                .gap(1.0)
+                .collapse_below(collapse_below)
+                .build(cells),
+        )
+}
 
 /// Modifier list setting `<a href>` plus `data-nv-hard-nav="true"` for external / standalone WASM links.
 pub(crate) fn hard_nav_link_mod(href: String) -> ModifierList {
@@ -227,22 +308,28 @@ pub(crate) fn SiteFooter() -> impl View {
                     };
                     let spa_target = (!is_ext && !*hard_nav).then(|| DocsRoute::new(raw_target));
                     let is_hard = *hard_nav || is_ext;
-                    let mods = if is_hard {
+                    let mut mods = if is_hard {
                         hard_nav_link_mod(href)
                     } else {
                         let mut list = ModifierList::new();
                         list.push(link_href_modifier(href));
                         list
                     };
+                    if is_ext {
+                        mods.extend_list(external_link_modifier(raw_target));
+                    }
 
                     AnyView::new(
                         Node::new()
                             .aria(AriaProps::new().role(AriaRole::Link))
+                            .with(focusable_mod())
                             .with(mods)
                             .style(move || {
                                 let theme = state.theme();
                                 with_subtle_nav_states(
-                                    TypedStyle::new().padding_xy(4.0, 2.0).radius(4.0),
+                                    TypedStyle::new()
+                                        .padding_xy(4.0, 2.0)
+                                        .radius(row_radius(&theme)),
                                     &theme,
                                     false,
                                 )
@@ -254,9 +341,7 @@ pub(crate) fn SiteFooter() -> impl View {
                             })
                             .child(Text(*label).style(move || {
                                 let theme = state.theme();
-                                TypedStyle::new()
-                                    .font_size(13.0)
-                                    .color(theme.text.secondary)
+                                typo::small(&theme)
                             })),
                     )
                 })
@@ -267,8 +352,7 @@ pub(crate) fn SiteFooter() -> impl View {
                     .style(TypedStyle::new().flex_col().gap(10.0).min_width_px(136.0))
                     .child(Text(heading).style(move || {
                         let theme = state.theme();
-                        TypedStyle::new()
-                            .font_size(12.5)
+                        typo::small(&theme)
                             .font_weight(600)
                             .color(theme.text.primary)
                     }))
@@ -316,21 +400,19 @@ pub(crate) fn SiteFooter() -> impl View {
                                             TypedStyle::new()
                                                 .padding_xy(7.0, 3.0)
                                                 .radius(control_radius(&theme))
-                                                .bg(theme.status.accent.subtle)
-                                                .border(1.0, theme.status.accent.border)
+                                                .bg(theme.surface.subtle)
+                                                .border(1.0, theme.border.default)
                                         })
                                         .child(Text("NV").style(move || {
                                             let theme = state.theme();
-                                            TypedStyle::new()
-                                                .font_size(11.0)
+                                            typo::small(&theme)
                                                 .font_weight(600)
-                                                .color(theme.text.link)
+                                                .color(theme.text.primary)
                                         })),
                                 )
                                 .child(Text("Native View Engine").style(move || {
                                     let theme = state.theme();
-                                    TypedStyle::new()
-                                        .font_size(15.0)
+                                    typo::body(&theme)
                                         .font_weight(600)
                                         .color(theme.text.primary)
                                 })),
@@ -339,10 +421,7 @@ pub(crate) fn SiteFooter() -> impl View {
                             Text("Build desktop, mobile, and web apps with platform-native controls, GPU canvas, and opt-in OS modules from one Rust codebase.")
                                 .style(move || {
                                     let theme = state.theme();
-                                    TypedStyle::new()
-                                        .font_size(13.0)
-                                        .color(theme.text.secondary)
-                                        .line_height_ratio(1.5)
+                                    typo::small(&theme)
                                 }),
                         ),
                 )
@@ -364,12 +443,10 @@ pub(crate) fn SiteFooter() -> impl View {
                                 .gap(8.0),
                         )
                         .child(
-                            Text("Built with Native View Engine · Semantic HTML5 SSR + Instant Server-Rendered Hydration")
+                            Text("Built with Native View Engine · Server-rendered HTML with client hydration")
                                 .style(move || {
                                     let theme = state.theme();
-                                    TypedStyle::new()
-                                        .font_size(12.0)
-                                        .color(theme.text.secondary)
+                                    typo::small(&theme)
                                 }),
                         ),
                 ),

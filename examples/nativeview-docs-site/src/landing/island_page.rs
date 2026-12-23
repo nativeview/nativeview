@@ -6,14 +6,17 @@
 use std::collections::BTreeMap;
 use std::sync::RwLock;
 
-use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_docs::{DocsRoute, navigate_to, use_docs_state};
-use nativeview_island::{IslandValue, IslandTrigger, percent_decode, percent_encode};
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_docs::tokens::{active_fill, control_radius, quiet_row};
+use nativeview_docs::{DocsRoute, focusable_mod, navigate_to, use_docs_state};
+use nativeview_island::{IslandTrigger, IslandValue, percent_decode, percent_encode};
 use nativeview_reactive::Signal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::AriaRole;
 use nativeview_ui::{link_href_modifier, with_subtle_nav_states};
-use nativeview_view::{component, table_value, AriaProps, Node, Text, View};
+use nativeview_view::{AriaProps, Node, Text, View, component, table_value};
+
+use crate::landing::typo;
 
 static ISLAND_MODULE_SRCS: RwLock<BTreeMap<String, String>> = RwLock::new(BTreeMap::new());
 
@@ -147,8 +150,8 @@ pub fn ExampleIslandPage(slug: &'static str) -> impl View {
     let initial_demo = browser_demo_query();
 
     let title = match slug {
-        "studio" => "Studio",
-        "kitchen-sink" => "Kitchen Sink",
+        "studio" => "Workspace",
+        "kitchen-sink" => "Component gallery",
         other => other,
     };
 
@@ -164,23 +167,21 @@ pub fn ExampleIslandPage(slug: &'static str) -> impl View {
     let make_tab_style = move |active: bool| {
         move || {
             let theme = state.theme();
-            let mut s = TypedStyle::new()
+            quiet_row(&theme)
                 .padding_xy(10.0, 5.0)
-                .radius(6.0)
-                .font_size(12.0)
-                .font_weight(500);
-            if active {
-                s = s
-                    .bg(theme.status.accent.subtle)
-                    .color(theme.status.accent.text)
-                    .border(1.0, theme.status.accent.border);
-            } else {
-                s = s
-                    .bg(theme.surface.sunken)
-                    .color(theme.text.secondary)
-                    .border(1.0, theme.border.default);
-            }
-            with_subtle_nav_states(s, &theme, active)
+                .radius(control_radius(&theme))
+                .font_size(13.0 * theme.text_scale)
+                .font_weight(if active { 600 } else { 500 })
+                .bg(if active {
+                    active_fill(&theme)
+                } else {
+                    ColorRgba::TRANSPARENT
+                })
+                .color(if active {
+                    theme.text.primary
+                } else {
+                    theme.text.secondary
+                })
         }
     };
 
@@ -189,8 +190,8 @@ pub fn ExampleIslandPage(slug: &'static str) -> impl View {
         with_subtle_nav_states(
             TypedStyle::new()
                 .padding_xy(10.0, 5.0)
-                .radius(6.0)
-                .font_size(12.0)
+                .radius(control_radius(&theme))
+                .font_size(13.0 * theme.text_scale)
                 .font_weight(500)
                 .bg(theme.surface.sunken)
                 .color(theme.text.primary)
@@ -253,16 +254,17 @@ pub fn ExampleIslandPage(slug: &'static str) -> impl View {
                             Node::new()
                                 .test_id("portal-back-examples")
                                 .aria(AriaProps::new().role(AriaRole::Link))
+                                .with(focusable_mod())
                                 .with(link_href_modifier(examples_href))
                                 .style(make_btn_style)
                                 .on_press(move |_| navigate_to(state, DocsRoute::new("/examples")))
                                 .child(Text("← Examples")),
                         )
                         .child(Text(title).style(move || {
-                            TypedStyle::new()
-                                .font_size(13.0)
+                            let theme = state.theme();
+                            typo::small(&theme)
                                 .font_weight(600)
-                                .color(state.theme().text.primary)
+                                .color(theme.text.primary)
                         })),
                 )
                 .child(
@@ -277,34 +279,37 @@ pub fn ExampleIslandPage(slug: &'static str) -> impl View {
                             Node::new()
                                 .test_id("portal-switch-studio")
                                 .aria(AriaProps::new().role(AriaRole::Link))
+                                .with(focusable_mod())
                                 .with(link_href_modifier(studio_href))
                                 .style(make_tab_style(studio_active))
                                 .on_press(move |_| {
                                     navigate_to(state, DocsRoute::new("/examples/studio"));
                                 })
-                                .child(Text("Studio")),
+                                .child(Text("Workspace")),
                         )
                         .child(
                             Node::new()
                                 .test_id("portal-switch-kitchen-sink")
                                 .aria(AriaProps::new().role(AriaRole::Link))
+                                .with(focusable_mod())
                                 .with(link_href_modifier(kitchen_sink_href))
                                 .style(make_tab_style(kitchen_sink_active))
                                 .on_press(move |_| {
                                     navigate_to(state, DocsRoute::new("/examples/kitchen-sink"));
                                 })
-                                .child(Text("Kitchen Sink")),
+                                .child(Text("Component gallery")),
                         )
                         .child(
                             Node::new()
                                 .test_id("portal-suspend-btn")
                                 .aria(AriaProps::new().role(AriaRole::Button).label(move || {
                                     Some(if suspended.get() {
-                                        "Resume example island".to_owned()
+                                        "Resume example".to_owned()
                                     } else {
-                                        "Suspend example island".to_owned()
+                                        "Pause example".to_owned()
                                     })
                                 }))
+                                .with(focusable_mod())
                                 .style(make_btn_style)
                                 .on_press(move |_| suspended.update(|s| *s = !*s))
                                 .child(Text(move || {
@@ -317,8 +322,9 @@ pub fn ExampleIslandPage(slug: &'static str) -> impl View {
                                 .aria(
                                     AriaProps::new()
                                         .role(AriaRole::Button)
-                                        .label("Reset example island"),
+                                        .label("Reset example"),
                                 )
+                                .with(focusable_mod())
                                 .style(make_btn_style)
                                 .on_press(move |_| {
                                     generation.update(|g| *g = g.wrapping_add(1));

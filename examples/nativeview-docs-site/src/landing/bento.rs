@@ -1,13 +1,15 @@
 //! Three concise factual pillars on `/`: Platform-native views, Opt-in OS modules, and
 //! Multi-language SDKs, rendered as one hairline-divided 3-column grid.
 
-use nativeview_docs::tokens::{card_radius, layer_state, press_ms, surface};
-use nativeview_docs::{DocsRoute, SpanGrid, focusable_mod, navigate_to, use_docs_state};
+use nativeview_docs::tokens::{layer_state, press_ms, surface};
+use nativeview_docs::{DocsRoute, focusable_mod, navigate_to, use_docs_state};
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::tables::{AriaRole, CursorKind, Overflow};
+use nativeview_tables::tables::{AriaRole, CursorKind};
 use nativeview_ui::link_href_modifier;
 use nativeview_view::{AnyView, AriaProps, Node, Text, View, component};
+
+use crate::landing::{hairline_grid_frame, typo};
 
 struct Pillar {
     id: &'static str,
@@ -81,41 +83,25 @@ pub fn BentoArchitectureGrid() -> impl View {
                     })
                     .on_press(move |_| navigate_to(state, target.clone()))
                     .child(Text(p.title).style(move || {
-                        TypedStyle::new()
-                            .font_size(16.0)
+                        let theme = state.theme();
+                        typo::body(&theme)
                             .font_weight(600)
-                            .color(state.theme().text.primary)
+                            .color(theme.text.primary)
                     }))
                     .child(Text(p.body).style(move || {
-                        TypedStyle::new()
-                            .flex_grow(1.0)
-                            .font_size(13.5)
-                            .line_height_ratio(1.55)
-                            .color(state.theme().text.secondary)
+                        let theme = state.theme();
+                        typo::small(&theme).flex_grow(1.0)
                     }))
                     .child(Text(p.cta).style(move || {
-                        TypedStyle::new()
+                        let theme = state.theme();
+                        typo::small(&theme)
                             .padding_top(6.0)
-                            .font_size(13.5)
                             .font_weight(500)
-                            .color(state.theme().text.link)
+                            .color(theme.text.link)
                     })),
             )
         })
         .collect();
 
-    Node::new()
-        .test_id("landing-bento")
-        .style(move || {
-            let theme = state.theme();
-            TypedStyle::new()
-                .width_pct(100.0)
-                .min_width_px(0.0)
-                .flex_col()
-                .radius(card_radius(&theme))
-                .border(1.0, theme.border.default)
-                .bg(theme.border.subtle)
-                .overflow_mode(Overflow::Hidden)
-        })
-        .child(SpanGrid::new(3).gap(1.0).collapse_below(959).build(cells))
+    hairline_grid_frame(state, 3, 959, cells).test_id("landing-bento")
 }

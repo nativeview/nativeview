@@ -51,10 +51,9 @@ pub(crate) fn docs_head_chrome(base_path: &str) -> String {
             "[data-testid=\"docs-custom-scroll\"]{{min-height:0;width:100%;height:100%;overflow-y:auto;overflow-x:hidden;align-items:center;scrollbar-width:thin;}}",
             "[data-testid=\"docs-article-container\"]{{flex-shrink:0;padding-bottom:64px;}}",
             "[data-testid=\"landing-page\"],[data-testid=\"examples-gallery-page\"],[data-testid=\"progress-page\"],[data-testid=\"benchmarks-page\"],[data-testid=\"download-page\"]{{flex-shrink:0;}}",
-            "[data-testid=\"landing-hero-h1\"] span,[data-testid=\"examples-hero-h1\"] span{{letter-spacing:-0.03em;line-height:1.1;}}",
             "[data-testid=\"docs-inlines\"] a{{text-underline-offset:3px;}}",
             "[data-testid^=\"docs-code-\"][data-testid$=\"-link\"]{{text-decoration-style:dotted;text-decoration-thickness:1px;text-underline-offset:3px;}}",
-            "[data-testid=\"landing-cta-row\"] a,[data-testid=\"hero-tab-live\"],[data-testid=\"hero-tab-code\"],[data-testid=\"hero-tab-ir\"],[data-testid=\"landing-cli-copy\"],[data-testid^=\"examples-pg-tab-\"]{{white-space:nowrap;}}",
+            "[data-testid=\"landing-cta-row\"] a,[data-testid=\"hero-tab-live\"],[data-testid=\"hero-tab-code\"],[data-testid=\"landing-cli-copy\"],[data-testid^=\"examples-pg-tab-\"]{{white-space:nowrap;}}",
             "a,button,[role=\"button\"],[role=\"link\"],[role=\"tab\"]{{cursor:pointer;}}",
             "a{{color:inherit;text-decoration:none;}}",
             "code,pre{{font-family:{code_font};}}",
@@ -292,7 +291,7 @@ pub(crate) fn island_example_body_scripts(base_path: &str) -> String {
         const ok=next?api.suspend(islandId):api.resume(islandId);
         if(!ok)return;
         suspBtn.textContent=next?"Resume":"Suspend";
-        suspBtn.setAttribute("aria-label",next?"Resume example island":"Suspend example island");
+        suspBtn.setAttribute("aria-label",next?"Resume example":"Pause example");
       }});
     }}
     const resetBtn=d.querySelector('[data-testid="portal-reset-btn"]');

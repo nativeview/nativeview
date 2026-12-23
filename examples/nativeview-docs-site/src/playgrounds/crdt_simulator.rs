@@ -9,7 +9,7 @@ use nativeview_crdt::{
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
-use nativeview_ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Switch, use_theme};
+use nativeview_ui::{Button, ButtonSize, ButtonVariant, Switch, use_theme};
 use nativeview_view::{component, Node, Text, View};
 
 pub const CRDT_SIMULATOR_SOURCE: &str = r#"use nativeview_crdt::{
@@ -237,37 +237,43 @@ pub fn CrdtSimulatorDemo() -> impl View {
                         .style(
                             TypedStyle::row()
                                 .flex_wrap(FlexWrap::Wrap)
-                                .gap(6.0)
+                                .gap(12.0)
                                 .align(FlexAlign::Center),
                         )
                         .child(
-                            Badge::new(move || {
+                            Text(move || {
                                 if sim.with(CrdtSimState::is_converged) {
-                                    "Converged ✓"
+                                    "Converged"
                                 } else {
                                     "Diverged (Offline)"
                                 }
                             })
                             .test_id("pg-crdt-convergence")
-                            .variant(move || {
-                                if sim.with(CrdtSimState::is_converged) {
-                                    BadgeVariant::Success
-                                } else {
-                                    BadgeVariant::Warning
-                                }
+                            .style(move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(12.0)
+                                    .font_weight(600)
+                                    .color(theme.text.primary)
                             }),
                         )
                         .child(
-                            Badge::new(move || {
+                            Text(move || {
                                 sim.with(|s| {
                                     format!(
-                                        "Last CRDT Sync: {} B ({}x)",
+                                        "Last sync: {} B ({}x)",
                                         s.last_sync_bytes, s.sync_rounds
                                     )
                                 })
                             })
                             .test_id("pg-crdt-bytes")
-                            .variant(BadgeVariant::Accent),
+                            .style(move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(12.0)
+                                    .font_family(theme.typography.code.family.css())
+                                    .color(theme.text.secondary)
+                            }),
                         ),
                 )
                 .child(
@@ -317,16 +323,22 @@ pub fn CrdtSimulatorDemo() -> impl View {
                                 .child(Text("Peer A (iOS · id=1)").style(move || {
                                     TypedStyle::new()
                                         .font_size(13.0)
-                                        .font_weight(700)
-                                        .color(use_theme().status.accent.text)
+                                        .font_weight(600)
+                                        .color(use_theme().text.primary)
                                 }))
                                 .child(
-                                    Badge::new(move || {
+                                    Text(move || {
                                         sim.with(|s| {
                                             format!("Queue: {}", s.peer_a.pending_records.len())
                                         })
                                     })
-                                    .variant(BadgeVariant::Neutral),
+                                    .style(move || {
+                                        let theme = use_theme();
+                                        TypedStyle::new()
+                                            .font_size(12.0)
+                                            .font_family(theme.typography.code.family.css())
+                                            .color(theme.text.secondary)
+                                    }),
                                 ),
                         )
                         .child(
@@ -405,16 +417,22 @@ pub fn CrdtSimulatorDemo() -> impl View {
                                 .child(Text("Peer B (Web · id=2)").style(move || {
                                     TypedStyle::new()
                                         .font_size(13.0)
-                                        .font_weight(700)
-                                        .color(use_theme().status.success.text)
+                                        .font_weight(600)
+                                        .color(use_theme().text.primary)
                                 }))
                                 .child(
-                                    Badge::new(move || {
+                                    Text(move || {
                                         sim.with(|s| {
                                             format!("Queue: {}", s.peer_b.pending_records.len())
                                         })
                                     })
-                                    .variant(BadgeVariant::Neutral),
+                                    .style(move || {
+                                        let theme = use_theme();
+                                        TypedStyle::new()
+                                            .font_size(12.0)
+                                            .font_family(theme.typography.code.family.css())
+                                            .color(theme.text.secondary)
+                                    }),
                                 ),
                         )
                         .child(
@@ -486,7 +504,7 @@ pub fn CrdtSimulatorDemo() -> impl View {
                         .variant(ButtonVariant::Primary)
                         .size(ButtonSize::Sm)
                         .on_press(move |_| sim.with_mut(CrdtSimState::sync_now))
-                        .children(Text("Sync Binary CRDT Delta / Heal")),
+                        .children(Text("Sync peers")),
                 )
                 .child(
                     Button::new()

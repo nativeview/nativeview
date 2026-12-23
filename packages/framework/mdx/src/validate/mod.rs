@@ -12,7 +12,9 @@ mod langtabs;
 mod meta;
 mod schema;
 pub use self::guidelines::{
-    VALID_PAGE_TYPES, is_allowed_badge, validate_page_guidelines, validate_site_guidelines,
+    EXTRA_HYPE_ADJECTIVES, FORBIDDEN_INTERNAL_TERMS, FORBIDDEN_INTERNAL_TYPES,
+    FORBIDDEN_PROMO_WORDS, VALID_PAGE_TYPES, contains_internal_type, contains_layer_number,
+    contains_word_phrase, is_allowed_badge, validate_page_guidelines, validate_site_guidelines,
 };
 pub use self::langtabs::{
     DOCS_CONTENT_DIR, IncompleteLangTabs, LANG_ONLY_COMPONENT, LANG_TABS_COMPONENT,

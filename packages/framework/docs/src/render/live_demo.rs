@@ -7,6 +7,7 @@ use nativeview_island::{IslandRegionValue, IslandTrigger};
 use nativeview_mdx::Block;
 use nativeview_reactive::LocalSignal;
 use nativeview_style::{TypedStyle, tw};
+use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{AriaRole, FlexWrap, Overflow};
 use nativeview_ui::{accent_indicator, use_theme, Separator, TabList, TabPanel, TabTrigger, TabsRoot, TabsSlots};
 use nativeview_view::{component, table_value, AnyView, AriaProps, Node, Show, Text, View};
@@ -88,6 +89,26 @@ pub fn LiveDemoView(
         })
     };
 
+    let trigger_style = move || {
+        let theme = use_theme();
+        let hover = theme.state.hover;
+        let active = theme.state.active;
+        let focus = theme.border.focus;
+        Some(
+            TypedStyle::new()
+                .position_relative()
+                .padding_xy(10.0, 9.0)
+                .bg(ColorRgba::TRANSPARENT)
+                .border(0.0, ColorRgba::TRANSPARENT)
+                .radius(0.0)
+                .on_hover_with(|s| s.bg(hover))
+                .on_active_with(|s| s.bg(active))
+                .on_focus_visible_with(|s| s.outline(2.0, focus).outline_offset(-2.0)),
+        )
+    };
+    let is_preview_for_label = is_preview_active.clone();
+    let is_code_for_label = is_code_active.clone();
+
     let header = Node::new()
         .style(
             TypedStyle::new()
@@ -114,26 +135,40 @@ pub fn LiveDemoView(
                 .children((
                     TabTrigger::new("preview")
                         .test_id(format!("docs-demo-tab-preview-{id}"))
-                        .nv_style(
-                            TypedStyle::new()
-                                .position_relative()
-                                .padding_xy(10.0, 9.0)
-                                .bg(ColorRgba::TRANSPARENT)
-                                .border(0.0, ColorRgba::TRANSPARENT)
-                                .radius(0.0),
-                        )
-                        .children((Text("Preview"), Show::new(is_preview_active, underline))),
+                        .nv_style(trigger_style)
+                        .children((
+                            Text("Preview").style(move || {
+                                let theme = use_theme();
+                                let active = is_preview_for_label();
+                                TypedStyle::new()
+                                    .font_size(theme.typography.ui.size)
+                                    .font_weight(if active { 600 } else { 500 })
+                                    .color(if active {
+                                        theme.text.primary
+                                    } else {
+                                        theme.text.secondary
+                                    })
+                            }),
+                            Show::new(is_preview_active, underline),
+                        )),
                     TabTrigger::new("code")
                         .test_id(format!("docs-demo-tab-code-{id}"))
-                        .nv_style(
-                            TypedStyle::new()
-                                .position_relative()
-                                .padding_xy(10.0, 9.0)
-                                .bg(ColorRgba::TRANSPARENT)
-                                .border(0.0, ColorRgba::TRANSPARENT)
-                                .radius(0.0),
-                        )
-                        .children((Text("Code"), Show::new(is_code_active, underline))),
+                        .nv_style(trigger_style)
+                        .children((
+                            Text("Code").style(move || {
+                                let theme = use_theme();
+                                let active = is_code_for_label();
+                                TypedStyle::new()
+                                    .font_size(theme.typography.ui.size)
+                                    .font_weight(if active { 600 } else { 500 })
+                                    .color(if active {
+                                        theme.text.primary
+                                    } else {
+                                        theme.text.secondary
+                                    })
+                            }),
+                            Show::new(is_code_active, underline),
+                        )),
                 )),
         );
 
@@ -227,7 +262,8 @@ pub fn LiveDemoView(
             TabsRoot::new()
                 .slots(TabsSlots {
                     list: tw!("w-auto p-0 gap-1 bg-transparent border-0 rounded-none"),
-                    trigger: tw!("min-h-7 px-2.5 py-1 border-0 rounded-md"),
+                    trigger: tw!("min-h-7 px-2.5 py-1 border-0 rounded-none bg-transparent hover:bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0"),
+                    trigger_label: tw!("font-medium text-muted-foreground"),
                     ..Default::default()
                 })
                 .value(move || {

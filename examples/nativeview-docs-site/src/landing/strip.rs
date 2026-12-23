@@ -1,14 +1,14 @@
 //! Interactive Examples showcase strip on the landing page.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_docs::tokens::{card_radius, quiet_row, surface};
-use nativeview_docs::{DocsRoute, SpanGrid, focusable_mod, navigate_to, use_docs_state};
+use nativeview_docs::tokens::{quiet_row, surface};
+use nativeview_docs::{DocsRoute, focusable_mod, navigate_to, use_docs_state};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, FlexWrap, Overflow};
+use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_ui::link_href_modifier;
 use nativeview_view::{AnyView, AriaProps, Node, Text, View, component};
 
-use crate::landing::{hard_nav_link_mod, resolve_example_app_href};
+use crate::landing::{hairline_grid_frame, hard_nav_link_mod, resolve_example_app_href, typo};
 
 /// Examples showcase strip on the landing page.
 #[component]
@@ -43,10 +43,10 @@ pub fn LiveExamplesStrip() -> impl View {
                     })
                     .on_press(move |_| navigate_to(state, target.clone()))
                     .child(Text(format!("{label} →")).style(move || {
-                        TypedStyle::new()
-                            .font_size(13.0)
+                        let theme = state.theme();
+                        typo::small(&theme)
                             .font_weight(500)
-                            .color(state.theme().text.link)
+                            .color(theme.text.link)
                     })),
             )
         })
@@ -73,19 +73,14 @@ pub fn LiveExamplesStrip() -> impl View {
                     Node::new()
                         .style(TypedStyle::new().flex_col().gap(8.0))
                         .child(Text("Workspace").style(move || {
-                            TypedStyle::new()
-                                .font_size(16.0)
+                            let theme = state.theme();
+                            typo::body(&theme)
                                 .font_weight(600)
-                                .color(state.theme().text.primary)
+                                .color(theme.text.primary)
                         }))
                         .child(
                             Text("Multi-pane workspace with layout overlays, live scene inspection, and vector canvas drawing.")
-                                .style(move || {
-                                    TypedStyle::new()
-                                        .font_size(13.5)
-                                        .color(state.theme().text.secondary)
-                                        .line_height_ratio(1.55)
-                                }),
+                                .style(move || typo::small(&state.theme())),
                         ),
                 )
                 .child(
@@ -102,10 +97,10 @@ pub fn LiveExamplesStrip() -> impl View {
                                     quiet_row(&theme).padding_xy(4.0, 2.0)
                                 })
                                 .child(Text("Open Workspace →").style(move || {
-                                    TypedStyle::new()
-                                        .font_size(13.5)
+                                    let theme = state.theme();
+                                    typo::small(&theme)
                                         .font_weight(500)
-                                        .color(state.theme().text.link)
+                                        .color(theme.text.link)
                                 })),
                         ),
                 ),
@@ -118,19 +113,14 @@ pub fn LiveExamplesStrip() -> impl View {
                     Node::new()
                         .style(TypedStyle::new().flex_col().gap(8.0))
                         .child(Text("Component gallery").style(move || {
-                            TypedStyle::new()
-                                .font_size(16.0)
+                            let theme = state.theme();
+                            typo::body(&theme)
                                 .font_weight(600)
-                                .color(state.theme().text.primary)
+                                .color(theme.text.primary)
                         }))
                         .child(
                             Text("Interactive showcase of UI components, theme, density, locale switching, virtualized lists, vector canvas, and error recovery.")
-                                .style(move || {
-                                    TypedStyle::new()
-                                        .font_size(13.5)
-                                        .color(state.theme().text.secondary)
-                                        .line_height_ratio(1.55)
-                                }),
+                                .style(move || typo::small(&state.theme())),
                         ),
                 )
                 .child(
@@ -147,10 +137,10 @@ pub fn LiveExamplesStrip() -> impl View {
                                     quiet_row(&theme).padding_xy(4.0, 2.0)
                                 })
                                 .child(Text("Open gallery →").style(move || {
-                                    TypedStyle::new()
-                                        .font_size(13.5)
+                                    let theme = state.theme();
+                                    typo::small(&theme)
                                         .font_weight(500)
-                                        .color(state.theme().text.link)
+                                        .color(theme.text.link)
                                 })),
                         ),
                 ),
@@ -163,19 +153,14 @@ pub fn LiveExamplesStrip() -> impl View {
                     Node::new()
                         .style(TypedStyle::new().flex_col().gap(8.0))
                         .child(Text("Embedded playgrounds").style(move || {
-                            TypedStyle::new()
-                                .font_size(16.0)
+                            let theme = state.theme();
+                            typo::body(&theme)
                                 .font_weight(600)
-                                .color(state.theme().text.primary)
+                                .color(theme.text.primary)
                         }))
                         .child(
                             Text("Interactive demos running inline inside documentation guides for components, routing, canvas, and offline sync.")
-                                .style(move || {
-                                    TypedStyle::new()
-                                        .font_size(13.5)
-                                        .color(state.theme().text.secondary)
-                                        .line_height_ratio(1.55)
-                                }),
+                                .style(move || typo::small(&state.theme())),
                         ),
                 )
                 .child(
@@ -209,12 +194,7 @@ pub fn LiveExamplesStrip() -> impl View {
                 .child(
                     Node::new()
                         .aria(AriaProps::new().role(AriaRole::Heading).level(2))
-                        .child(Text("Examples").style(move || {
-                            TypedStyle::new()
-                                .font_size(24.0)
-                                .font_weight(600)
-                                .color(state.theme().text.primary)
-                        })),
+                        .child(Text("Examples").style(move || typo::h2(&state.theme()))),
                 )
                 .child(
                     Node::new()
@@ -228,26 +208,12 @@ pub fn LiveExamplesStrip() -> impl View {
                         })
                         .on_press(move |_| navigate_to(state, DocsRoute::new("/examples")))
                         .child(Text("View all examples →").style(move || {
-                            TypedStyle::new()
-                                .font_size(13.5)
+                            let theme = state.theme();
+                            typo::small(&theme)
                                 .font_weight(500)
-                                .color(state.theme().text.link)
+                                .color(theme.text.link)
                         })),
                 ),
         )
-        .child(
-            Node::new()
-                .style(move || {
-                    let theme = state.theme();
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .min_width_px(0.0)
-                        .flex_col()
-                        .radius(card_radius(&theme))
-                        .border(1.0, theme.border.default)
-                        .bg(theme.border.subtle)
-                        .overflow_mode(Overflow::Hidden)
-                })
-                .child(SpanGrid::new(3).gap(1.0).collapse_below(899).build(cells)),
-        )
+        .child(hairline_grid_frame(state, 3, 899, cells))
 }

@@ -6,7 +6,7 @@ use super::super::{Diagnostic, DiagnosticKind, DiagnosticSeverity};
 use super::push;
 
 /// Internal engine terms forbidden on public documentation pages (word-boundary matched).
-const FORBIDDEN_INTERNAL_TERMS: [&str; 6] = [
+pub const FORBIDDEN_INTERNAL_TERMS: &[&str] = &[
     "zero-copy",
     "zero copy",
     "ffi",
@@ -16,7 +16,7 @@ const FORBIDDEN_INTERNAL_TERMS: [&str; 6] = [
 ];
 
 /// Internal engine type names forbidden on public pages (matched even with an `Nv` prefix).
-const FORBIDDEN_INTERNAL_TYPES: [&str; 4] = [
+pub const FORBIDDEN_INTERNAL_TYPES: &[&str] = &[
     "sceneview",
     "nodestore",
     "commandbuffer",
@@ -24,7 +24,7 @@ const FORBIDDEN_INTERNAL_TYPES: [&str; 4] = [
 ];
 
 /// Promotional adjectives forbidden on public documentation pages.
-const FORBIDDEN_PROMO_WORDS: [&str; 10] = [
+pub const FORBIDDEN_PROMO_WORDS: &[&str] = &[
     "flagship",
     "seamless",
     "seamlessly",
@@ -35,6 +35,18 @@ const FORBIDDEN_PROMO_WORDS: [&str; 10] = [
     "world-class",
     "native-speed",
     "zero-overhead",
+];
+
+/// Additional promotional adjectives banned by repo-wide docs-honesty and docs-site guards.
+pub const EXTRA_HYPE_ADJECTIVES: &[&str] = &[
+    "high-performance",
+    "ultra-fast",
+    "revolutionary",
+    "unmatched",
+    "best-in-class",
+    "cutting-edge",
+    "jaw-dropping",
+    "effortless",
 ];
 
 /// Nouns that indicate a count-as-selling-point phrase when preceded by a number in titles/headings.
@@ -449,7 +461,8 @@ pub(super) fn check_forbidden_terms(
     }
 }
 
-fn contains_word_phrase(lower: &str, needle: &str) -> bool {
+/// Returns `true` when `lower` contains `needle` bounded on both sides by non-word ASCII bytes.
+pub fn contains_word_phrase(lower: &str, needle: &str) -> bool {
     let mut start = 0;
     while let Some(rel) = lower[start..].find(needle) {
         let idx = start + rel;
@@ -464,7 +477,9 @@ fn contains_word_phrase(lower: &str, needle: &str) -> bool {
     false
 }
 
-fn contains_internal_type(lower: &str, needle: &str) -> bool {
+/// Returns `true` when `lower` contains an internal engine type name `needle` (with optional `nv`
+/// prefix and/or plural `s` suffix) bounded by non-word ASCII bytes.
+pub fn contains_internal_type(lower: &str, needle: &str) -> bool {
     let mut start = 0;
     while let Some(rel) = lower[start..].find(needle) {
         let idx = start + rel;
@@ -486,7 +501,8 @@ fn contains_internal_type(lower: &str, needle: &str) -> bool {
     false
 }
 
-fn contains_layer_number(lower: &str) -> bool {
+/// Returns `true` when `lower` refers to an internal architecture layer (`layer <digit>`).
+pub fn contains_layer_number(lower: &str) -> bool {
     let mut start = 0;
     while let Some(rel) = lower[start..].find("layer ") {
         let idx = start + rel;

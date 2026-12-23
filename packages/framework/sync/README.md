@@ -68,7 +68,7 @@ assert_eq!(bob_title, Some("Launch Plan"));
 
 - **Typed Handles & Values**: Compile-time `XXH64` keys ([`RoomId`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=RoomId),
   [`StateKey`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=StateKey), [`SyncKey`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncKey), [`SyncListKey`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncListKey), [`SyncCounterKey`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncCounterKey),
-  [`SyncKeyScope`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncKeyScope)) and zero-overhead primitive or bounded-CBOR [`SyncValue`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncValue)
+  [`SyncKeyScope`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncKeyScope)) and direct primitive or bounded-CBOR [`SyncValue`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncValue)
   encoding ([`CborSync`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=CborSync), [`impl_sync_value_cbor!`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=impl_sync_value_cbor)).
 - **CRDT Document**: [`SyncDoc`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=SyncDoc) stores LWW registers, RGA ordered lists,
   OR-Sets, and PN/G-Counters with CSPRNG-seeded lookup maps and O(changed)

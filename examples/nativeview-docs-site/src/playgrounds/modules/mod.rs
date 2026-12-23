@@ -133,7 +133,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
             MODULE_CONTEXT_MENU_SOURCE,
         )
         .with_description(
-            "Switch PresentationPolicy between Custom, Adaptive, NativePopup, and Native, toggle tri-state items, and trigger destructive actions.",
+            "Switch presentation policy between custom, adaptive, and native menus, toggle checked items, and trigger destructive actions.",
         )
         .with_default_height(340),
         ModuleContextMenuDemo::new,
@@ -242,7 +242,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     reg.register(
         PlaygroundMeta::new("module-svg", "SVG", MODULE_SVG_SOURCE)
             .with_description(
-                "Switch vector icons, currentColor tints, and render sizes on the nv.svg table.",
+                "Switch vector icons, currentColor tints, and render sizes.",
             )
             .with_default_height(220),
         ModuleSvgDemo::new,
@@ -251,7 +251,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     reg.register(
         PlaygroundMeta::new("module-canvas", "Canvas", MODULE_CANVAS_SOURCE)
             .with_description(
-                "Switch procedural vector scenes, palettes, and stroke widths rendered through CanvasPainter and DrawList.",
+                "Switch procedural vector scenes, palettes, and stroke widths on a vector drawing surface.",
             )
             .with_default_height(260),
         ModuleCanvasDemo::new,
@@ -270,7 +270,7 @@ pub fn register_all(reg: &mut PlaygroundRegistry) {
     reg.register(
         PlaygroundMeta::new("module-ai", "Smart replies", MODULE_AI_SOURCE)
             .with_description(
-                "Pick or type an incoming message and tap one of the LocalOnly smart replies computed by HeuristicSmartReplyProvider.",
+                "Pick or type an incoming message and tap one of the on-device smart reply suggestions.",
             )
             .with_default_height(280),
         ModuleAiDemo::new,

@@ -15,6 +15,10 @@ use crate::include::has_file_include;
 use crate::parser::parse_code_fence_open;
 
 use super::{Diagnostic, DiagnosticKind, DiagnosticSeverity};
+pub use rules::{
+    EXTRA_HYPE_ADJECTIVES, FORBIDDEN_INTERNAL_TERMS, FORBIDDEN_INTERNAL_TYPES,
+    FORBIDDEN_PROMO_WORDS, contains_internal_type, contains_layer_number, contains_word_phrase,
+};
 use rules::{
     check_forbidden_terms, check_heading, check_inline_code_density, check_selling_point_count,
 };

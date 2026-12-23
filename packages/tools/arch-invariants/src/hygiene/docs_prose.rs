@@ -6,16 +6,21 @@
 
 use std::sync::LazyLock;
 
+use nativeview_mdx::validate::{EXTRA_HYPE_ADJECTIVES, FORBIDDEN_PROMO_WORDS};
 use regex::Regex;
 
 use crate::{RepoIndex, Violation};
 
 /// Promotional adjectives that tell the reader how to feel instead of stating concrete facts.
+/// Built from the single-source tables in `nativeview-mdx`.
 pub(crate) static HYPE_ADJECTIVES: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?i)\b(flagship|high-performance|blazing|world-class|revolutionary|unmatched|best-in-class|cutting-edge|jaw-dropping|effortless|native-speed)\b",
-    )
-    .expect("hype adjectives regex")
+    let joined = FORBIDDEN_PROMO_WORDS
+        .iter()
+        .chain(EXTRA_HYPE_ADJECTIVES.iter())
+        .map(|w| regex::escape(w))
+        .collect::<Vec<_>>()
+        .join("|");
+    Regex::new(&format!(r"(?i)\b({joined})\b")).expect("hype adjectives regex")
 });
 
 /// `badge: "L4"` (frontmatter) or `badge = "L4"` (`_meta.toml`) in module docs.
