@@ -1,3 +1,5 @@
+#import <TargetConditionals.h>
+#if TARGET_OS_OSX
 #import "SurfaceViewInternal.h"
 #import "../component/HostInternal.h"
 #import <nv/apple/component_host.h>
@@ -254,10 +256,7 @@ using nv::apple::NodeView;
 - (NSView *)nvCreateNativeViewForNode:(const NodeView &)node {
   switch (node.kind) {
     case NodeKind::Text: {
-      const bool selectable = (node.style.user_select == NV_USER_SELECT_TEXT ||
-                               node.style.user_select == NV_USER_SELECT_ALL);
-      return selectable ? [[NvLabelTextField alloc] initWithFrame:NSZeroRect]
-                        : [[NvAppleStaticTextView alloc] initWithFrame:NSZeroRect];
+      return [[NvAppleStaticTextView alloc] initWithFrame:NSZeroRect];
     }
     case NodeKind::Scroll: {
       NvMacScrollView *scroll = [[NvMacScrollView alloc] initWithFrame:NSZeroRect];
@@ -309,39 +308,12 @@ using nv::apple::NodeView;
   if ([view isKindOfClass:[NvAppleStaticTextView class]]) {
     NvAppleStaticTextView *lbl = (NvAppleStaticTextView *)view;
     const nv::apple::TextSpec spec = nv::apple::text_spec_from_style(node.style);
+    const BOOL selectable = (node.style.user_select == NV_USER_SELECT_TEXT ||
+                             node.style.user_select == NV_USER_SELECT_ALL) ? YES : NO;
+    lbl.nvSelectable = selectable;
     lbl.nvMaxLines = node.style.max_lines;
     const BOOL overline = (node.style.text_decoration & NV_TEXT_DECORATION_OVERLINE) != 0u;
     NSColor *nextOverlineColor = overline ? nv::apple::color_from_rgba(node.style.text_rgba) : nil;
-    const BOOL overlineColorChanged =
-        overline && (lbl.nvOverlineColor == nil || ![lbl.nvOverlineColor isEqual:nextOverlineColor]);
-    if (lbl.nvOverline != overline || overlineColorChanged) {
-      lbl.nvOverline = overline;
-      lbl.nvOverlineColor = nextOverlineColor;
-      [lbl setNeedsDisplay:YES];
-    }
-    NSAttributedString *attributed =
-        node.attributed_text != nil ? node.attributed_text : nv::apple::attributed_text(node.text, spec);
-    if (![lbl.attributedStringValue isEqualToAttributedString:attributed]) {
-      lbl.attributedStringValue = attributed;
-    }
-  } else if ([view isKindOfClass:[NvLabelTextField class]]) {
-    NvLabelTextField *lbl = (NvLabelTextField *)view;
-    NSColor *color = nv::apple::color_from_rgba(node.style.text_rgba);
-    // A label draws its attributed string (font, color, alignment, wrap mode, line height all in
-    // its attributes) through `NvLabelCell`; field-level font / color / alignment setters would
-    // only rewrite that string on every update. Wrapping still steers the field editor.
-    const nv::apple::TextSpec spec = nv::apple::text_spec_from_style(node.style);
-    const BOOL singleLineNoWrap = node.style.white_space == NV_WHITE_SPACE_NO_WRAP ? YES : NO;
-    const BOOL wraps = (node.style.white_space == NV_WHITE_SPACE_NO_WRAP ||
-                        node.style.white_space == NV_WHITE_SPACE_PRE) ? NO : YES;
-    const BOOL selectable = (node.style.user_select == NV_USER_SELECT_TEXT ||
-                             node.style.user_select == NV_USER_SELECT_ALL) ? YES : NO;
-    if (lbl.usesSingleLineMode != singleLineNoWrap) lbl.usesSingleLineMode = singleLineNoWrap;
-    if (lbl.cell.wraps != wraps) lbl.cell.wraps = wraps;
-    if (lbl.selectable != selectable) lbl.selectable = selectable;
-    lbl.nvMaxLines = node.style.max_lines;
-    const BOOL overline = (node.style.text_decoration & NV_TEXT_DECORATION_OVERLINE) != 0u;
-    NSColor *nextOverlineColor = overline ? color : nil;
     const BOOL overlineColorChanged =
         overline && (lbl.nvOverlineColor == nil || ![lbl.nvOverlineColor isEqual:nextOverlineColor]);
     if (lbl.nvOverline != overline || overlineColorChanged) {
@@ -645,3 +617,4 @@ using nv::apple::NodeView;
 }
 
 @end
+#endif

@@ -19,6 +19,13 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
 - (BOOL)isFlipped { return YES; }
 - (BOOL)wantsUpdateLayer { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { (void)event; return YES; }
+- (void)mouseDown:(NSEvent *)event {
+  if (self.window != nil && [self.window.firstResponder isKindOfClass:[NSTextView class]] &&
+      !((NSTextView *)self.window.firstResponder).isEditable) {
+    [self.window makeFirstResponder:nil];
+  }
+  [super mouseDown:event];
+}
 /// `-[NSWindow sendEvent:]` asks this on mouse-down before making the clicked view first
 /// responder: a `keep_focus_on_press` view declines only for that press (Tab / programmatic focus
 /// still land), so clicking a toolbar button leaves the editor focused.
