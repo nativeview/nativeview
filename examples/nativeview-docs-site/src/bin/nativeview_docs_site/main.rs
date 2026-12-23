@@ -24,6 +24,8 @@ mod machine_readable;
 #[cfg(not(target_arch = "wasm32"))]
 mod readme_svgs;
 #[cfg(not(target_arch = "wasm32"))]
+mod ssg_assets;
+#[cfg(not(target_arch = "wasm32"))]
 mod wasm_bundle;
 
 #[cfg(target_arch = "wasm32")]

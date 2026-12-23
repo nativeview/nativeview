@@ -9,12 +9,16 @@
 //! `ReactiveSurface::poll_work` for cross-platform `nativeview-timer` tasks.
 
 mod chrome;
+mod controller;
 mod direct;
 mod events;
 pub(crate) mod inspector;
 mod pump;
+mod remote;
 mod search_index;
 mod toc_scroll;
+
+pub use controller::DocsWebController;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -27,7 +31,7 @@ use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::{HydrationReport, WebBackend};
 use nativeview_docs::{DocsLanguage, DocsRoute, DocsViewport, SearchIndexSource};
 use nativeview_engine::{RuntimeApp, StoreBackend, Viewport};
-use nativeview_mdx::ApiIndex;
+use nativeview_mdx::{ApiIndex, CompiledPage, CompiledSite, NavManifest};
 use nativeview_interop::traits::reactive::use_trait_store;
 use nativeview_interop::traits::TextScale;
 use nativeview_router::web::{BrowserHistoryBackend, HistoryBackend, WebHistoryAdapter};
@@ -37,12 +41,13 @@ use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 use wasm_bindgen::prelude::*;
 
 use crate::host::DocsHost;
-use crate::site::embedded_compiled_site;
+use crate::site::remote_compiled_site;
 use direct::DocsDirectHost;
 use pump::{
     DocsSessionWaker, REPAINT_SESSION, now_ms, schedule_frame_tick, schedule_session_repaint,
     schedule_session_retry, wake_live_session,
 };
+use remote::{DataAssetPaths, parse_data_srcs, sync_remote_assets};
 use chrome::{
     device_pixel_ratio, install_panic_hook, measure_browser_viewport, persist_language,
     persist_theme_mode, remove_ssr_appearance_overrides, stored_language, stored_theme_mode,
@@ -62,21 +67,37 @@ const MAX_ASYNC_POLL_STEPS: usize = 16;
 fn mount_app(
     host: &DocsHost,
     backend: &WebBackend,
+    site: Arc<CompiledSite>,
     route: &str,
     base_path: &str,
     viewport: DocsViewport,
 ) -> (ReactiveRuntimeApp, DocsDirectHost) {
     let direct = DocsDirectHost::new(Arc::new(wake_live_session));
-    let surface =
-        host.mount_eager(DOCS_SURFACE_ID, embedded_compiled_site(), route, base_path, viewport);
+    let surface = host.mount_eager(DOCS_SURFACE_ID, site, route, base_path, viewport);
     let mut app = ReactiveRuntimeApp::new(surface);
-    let _ = app.dispatch_host_events(&backend.host_environment_batch());
+    let _ = app.dispatch_host_events(&crate::web_systems::docs_host_environment_batch(backend));
     app.set_wake_sink(Arc::new(wake_live_session));
     let _ = app.bind_direct_host_sync(Some(direct.env()));
     (app, direct)
 }
 
-pub(super) struct DocsWebSession {
+struct LazyFetchState {
+    data_paths: DataAssetPaths,
+    search_in_flight: Rc<Cell<bool>>,
+    search_unavailable: Rc<Cell<bool>>,
+    api_in_flight: Rc<Cell<bool>>,
+    api_unavailable: Rc<Cell<bool>>,
+    api_shards_in_flight: Rc<RefCell<HashSet<String>>>,
+    api_shards_loaded: Rc<RefCell<HashSet<String>>>,
+    pages_in_flight: Rc<RefCell<HashSet<String>>>,
+    pages_failed: Rc<RefCell<HashSet<String>>>,
+    progress_in_flight: Rc<Cell<bool>>,
+    progress_unavailable: Rc<Cell<bool>>,
+    bench_in_flight: Rc<Cell<bool>>,
+    bench_unavailable: Rc<Cell<bool>>,
+}
+
+struct DocsWebSession {
     base_path: String,
     /// Declared before `direct`: the app unbinds (cancelling its host slots) before the host that
     /// backs them tears down.
@@ -88,12 +109,7 @@ pub(super) struct DocsWebSession {
     viewport: DocsViewport,
     last_route: String,
     last_anchor_seq: u64,
-    search_fetch_in_flight: Rc<Cell<bool>>,
-    search_fetch_unavailable: Rc<Cell<bool>>,
-    api_fetch_in_flight: Rc<Cell<bool>>,
-    api_fetch_unavailable: Rc<Cell<bool>>,
-    api_shards_in_flight: Rc<RefCell<HashSet<String>>>,
-    api_shards_loaded: Rc<RefCell<HashSet<String>>>,
+    fetches: LazyFetchState,
     persisted_mode: ThemeMode,
     persisted_language: DocsLanguage,
     rendered_dark_mode: bool,
@@ -238,7 +254,7 @@ impl DocsWebSession {
                     .backend_mut()
                     .push_state_with_entry_id(&href, entry_id);
             }
-            sync_document_title(&route, &self.base_path);
+            sync_document_title(&route, &self.base_path, &self.host);
         }
 
         if route_changed {
@@ -252,31 +268,33 @@ impl DocsWebSession {
             }
         }
 
+        sync_remote_assets(self);
+
         if search_open
             && search_source != SearchIndexSource::BinaryFetched
-            && !self.search_fetch_in_flight.get()
-            && !self.search_fetch_unavailable.get()
+            && !self.fetches.search_in_flight.get()
+            && !self.fetches.search_unavailable.get()
         {
             fetch_and_install_search_index(
                 &self.base_path,
                 Rc::downgrade(&self.host),
                 self.self_weak.clone(),
-                Rc::clone(&self.search_fetch_in_flight),
-                Rc::clone(&self.search_fetch_unavailable),
+                Rc::clone(&self.fetches.search_in_flight),
+                Rc::clone(&self.fetches.search_unavailable),
             );
         }
 
         if self.host.api_index().is_none()
-            && !self.api_fetch_in_flight.get()
-            && !self.api_fetch_unavailable.get()
+            && !self.fetches.api_in_flight.get()
+            && !self.fetches.api_unavailable.get()
             && (route_needs_api_index(&self.last_route) || search_open)
         {
             fetch_and_install_api_index(
                 &self.base_path,
                 Rc::downgrade(&self.host),
                 self.self_weak.clone(),
-                Rc::clone(&self.api_fetch_in_flight),
-                Rc::clone(&self.api_fetch_unavailable),
+                Rc::clone(&self.fetches.api_in_flight),
+                Rc::clone(&self.fetches.api_unavailable),
             );
         }
 
@@ -290,8 +308,8 @@ impl DocsWebSession {
                 language.to_api(),
                 Rc::downgrade(&self.host),
                 self.self_weak.clone(),
-                Rc::clone(&self.api_shards_in_flight),
-                Rc::clone(&self.api_shards_loaded),
+                Rc::clone(&self.fetches.api_shards_in_flight),
+                Rc::clone(&self.fetches.api_shards_loaded),
             );
         }
     }
@@ -351,92 +369,6 @@ thread_local! {
     static ACTIVE_DOCS_APP: RefCell<Option<ActiveDocsApp>> = const { RefCell::new(None) };
 }
 
-/// Handle returned by [`hydrate_docs_app`] for E2E telemetry & programmatic inspection.
-#[wasm_bindgen]
-pub struct DocsWebController {
-    session: Rc<RefCell<DocsWebSession>>,
-}
-
-#[wasm_bindgen]
-impl DocsWebController {
-    #[wasm_bindgen(getter)]
-    pub fn hydrated(&self) -> bool {
-        self.session.borrow().hydration_report.adopted_nodes > 0
-    }
-
-    #[wasm_bindgen(getter)]
-    pub fn adopted_nodes(&self) -> usize {
-        self.session.borrow().hydration_report.adopted_nodes as usize
-    }
-
-    #[wasm_bindgen(getter)]
-    pub fn mismatches(&self) -> usize {
-        self.session.borrow().hydration_report.mismatches.len()
-    }
-
-    #[wasm_bindgen(getter)]
-    pub fn replaced_nodes(&self) -> usize {
-        self.session.borrow().hydration_report.replaced_nodes as usize
-    }
-
-    #[wasm_bindgen(getter)]
-    pub fn seeded_rules(&self) -> usize {
-        self.session.borrow().hydration_report.reused_css_rules as usize
-    }
-
-    #[wasm_bindgen(getter)]
-    pub fn replayed_events(&self) -> usize {
-        self.session.borrow().hydration_report.replayed_events as usize
-    }
-
-    #[wasm_bindgen(getter)]
-    pub fn reconciled_dirty_controls(&self) -> usize {
-        self.session
-            .borrow()
-            .hydration_report
-            .reconciled_dirty_controls as usize
-    }
-
-    #[wasm_bindgen(getter)]
-    pub fn current_route(&self) -> String {
-        self.session.borrow().last_route.clone()
-    }
-
-    #[wasm_bindgen(getter)]
-    pub fn dark_mode(&self) -> bool {
-        self.session.borrow().rendered_dark_mode
-    }
-
-    #[wasm_bindgen(getter)]
-    pub fn theme_mode(&self) -> String {
-        self.session
-            .borrow()
-            .host
-            .theme_mode()
-            .as_str()
-            .to_string()
-    }
-
-    #[wasm_bindgen(getter)]
-    pub fn search_index_source(&self) -> String {
-        self.session
-            .borrow()
-            .host
-            .state_handle()
-            .read_with(|s| s.search_index_source().as_str().to_owned())
-            .unwrap_or_else(|| "embedded".to_owned())
-    }
-
-    #[wasm_bindgen(getter)]
-    pub fn viewport_mode(&self) -> String {
-        self.session.borrow().viewport.mode_label().to_string()
-    }
-
-    pub fn node_count(&self) -> usize {
-        self.session.borrow().app.surface().store().stats().live_nodes
-    }
-}
-
 /// Decodes the `api.nv-api` bytes the bootstrap fetched; `None` (no file, or a corrupt one)
 /// mounts without API links, as SSR did when the build had no index.
 fn decode_api_index(bytes: Option<Vec<u8>>) -> Option<Arc<ApiIndex>> {
@@ -450,23 +382,55 @@ fn decode_api_index(bytes: Option<Vec<u8>>) -> Option<Arc<ApiIndex>> {
 }
 
 /// Progressively hydrate the SSR-rendered `nativeview-docs-site` DOM inside `#<container_id>`.
-///
-/// `api_index` is the site's slim `api-manifest.nv-api` (`undefined` when it has none): SSR
-/// rendered API links from it, so Frame 0 must mount with the same index to adopt them. On
-/// `/docs/api/<crate>/**` routes, `api_shard` carries the preloaded `api/<crate>.nv-api` shard
-/// merged into `api_index` before Frame 0 so API pages hydrate with zero mismatches.
 #[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
 pub fn hydrate_docs_app(
     container_id: &str,
     base_path: &str,
     island_srcs: Option<String>,
+    data_srcs: Option<String>,
+    nav_manifest: Option<Vec<u8>>,
+    initial_page: Option<Vec<u8>>,
+    progress_data: Option<Vec<u8>>,
+    benchmarks_data: Option<Vec<u8>>,
     api_index: Option<Vec<u8>>,
     api_shard: Option<Vec<u8>>,
 ) -> Result<DocsWebController, JsValue> {
     install_panic_hook();
+    nativeview_backend_web_runtime::wasm::view_host::install();
     if let Some(ref srcs) = island_srcs {
         crate::landing::island_page::parse_and_set_island_srcs(srcs);
     }
+    if let Some(ref bytes) = progress_data
+        && let Err(err) = crate::progress::data::install_progress_dataset_bytes(bytes)
+    {
+        web_sys::console::warn_1(&JsValue::from_str(&format!("[nativeview-docs-site] progress.nv-data: {err}")));
+    }
+    if let Some(ref bytes) = benchmarks_data
+        && let Err(err) = crate::benchmarks::data::install_benchmarks_dataset_bytes(bytes)
+    {
+        web_sys::console::warn_1(&JsValue::from_str(&format!("[nativeview-docs-site] benchmarks.nv-data: {err}")));
+    }
+    let decoded_manifest = nav_manifest
+        .as_deref()
+        .and_then(|b| match NavManifest::decode(b) {
+            Ok(m) => Some(m),
+            Err(err) => {
+                web_sys::console::warn_1(&JsValue::from_str(&format!("[nativeview-docs-site] manifest.nv-nav: {err}")));
+                None
+            }
+        })
+        .unwrap_or_default();
+    let decoded_page = initial_page
+        .as_deref()
+        .and_then(|b| match CompiledPage::decode(b) {
+            Ok(p) => Some(p),
+            Err(err) => {
+                web_sys::console::warn_1(&JsValue::from_str(&format!("[nativeview-docs-site] initial.nv-page: {err}")));
+                None
+            }
+        });
+    let compiled_site = remote_compiled_site(decoded_manifest, decoded_page.into_iter().collect());
 
     let window = web_sys::window().ok_or_else(|| JsValue::from_str("missing window"))?;
     let document = window
@@ -484,7 +448,7 @@ pub fn hydrate_docs_app(
     let initial_route = history.initial_route().unwrap_or_else(DocsRoute::root);
 
     let mut backend = WebBackend::hydrate_into(container.clone());
-    crate::register_web_systems(backend.table_registry_mut());
+    crate::register_shell_web_systems(backend.table_registry_mut());
     let _ = nativeview_shortcuts_web::install_shortcuts_web(&mut backend);
     nativeview_motion_web::waapi_value::install_motion_value_driver(
         nativeview_motion::MotionValues::global(),
@@ -499,9 +463,6 @@ pub fn hydrate_docs_app(
         },
     );
 
-    // Frame 0 mounts in the state SSR rendered (System theme mode, default language) so it adopts
-    // the server DOM node for node; the reader's stored mode and language are applied right after
-    // it, in the same task (no paint in between).
     let persisted_mode = stored_theme_mode();
     let persisted_language = stored_language();
     let mut host = DocsHost::web(ThemeMode::System, true);
@@ -524,14 +485,30 @@ pub fn hydrate_docs_app(
         host = host.with_api_index(index);
     }
     let host = Rc::new(host);
-    let (app, direct) = mount_app(&host, &backend, initial_route.as_str(), base_path, actual_vp);
+    let (app, direct) = mount_app(
+        &host,
+        &backend,
+        compiled_site,
+        initial_route.as_str(),
+        base_path,
+        actual_vp,
+    );
 
-    let search_fetch_in_flight = Rc::new(Cell::new(false));
-    let search_fetch_unavailable = Rc::new(Cell::new(false));
-    let api_fetch_in_flight = Rc::new(Cell::new(false));
-    let api_fetch_unavailable = Rc::new(Cell::new(false));
-    let api_shards_in_flight = Rc::new(RefCell::new(HashSet::new()));
-    let api_shards_loaded = Rc::new(RefCell::new(initial_loaded_shards));
+    let fetches = LazyFetchState {
+        data_paths: parse_data_srcs(data_srcs.as_deref()),
+        search_in_flight: Rc::new(Cell::new(false)),
+        search_unavailable: Rc::new(Cell::new(false)),
+        api_in_flight: Rc::new(Cell::new(false)),
+        api_unavailable: Rc::new(Cell::new(false)),
+        api_shards_in_flight: Rc::new(RefCell::new(HashSet::new())),
+        api_shards_loaded: Rc::new(RefCell::new(initial_loaded_shards)),
+        pages_in_flight: Rc::new(RefCell::new(HashSet::new())),
+        pages_failed: Rc::new(RefCell::new(HashSet::new())),
+        progress_in_flight: Rc::new(Cell::new(false)),
+        progress_unavailable: Rc::new(Cell::new(false)),
+        bench_in_flight: Rc::new(Cell::new(false)),
+        bench_unavailable: Rc::new(Cell::new(false)),
+    };
     let waker = Waker::from(Arc::new(DocsSessionWaker));
     let session = Rc::new(RefCell::new(DocsWebSession {
         base_path: base_path.to_string(),
@@ -543,12 +520,7 @@ pub fn hydrate_docs_app(
         viewport: actual_vp,
         last_route: initial_route.as_str().to_string(),
         last_anchor_seq: 0,
-        search_fetch_in_flight,
-        search_fetch_unavailable,
-        api_fetch_in_flight,
-        api_fetch_unavailable,
-        api_shards_in_flight,
-        api_shards_loaded,
+        fetches,
         persisted_mode,
         persisted_language,
         rendered_dark_mode: host.theme().is_dark(),

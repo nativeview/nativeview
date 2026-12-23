@@ -3,7 +3,6 @@
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_docs::tokens::{card_radius, control_radius};
 use nativeview_docs::{DocsState, focusable_mod, syntax_color, use_docs_state};
-use nativeview_mdx::highlight_code;
 use nativeview_motion::value::{use_motion_value, with_spring};
 use nativeview_motion::{NodeMotionExt, SpringPreset, SpringSpec};
 use nativeview_reactive::LocalSignal;
@@ -22,18 +21,10 @@ use crate::playgrounds::motion_stage::{
     CURVE_H, build_response_curve_svg, format_readout,
 };
 
-const HERO_RUST_SAMPLE: &str = r#"#[component]
-pub fn SpringControl() -> impl View {
-    let x = use_motion_value(0.0);
-    let spec = SpringSpec::snappy();
-
-    Node::new()
-        .motion_x(x)
-        .on_press(move |_| {
-            x.animate(with_spring(84.0, spec));
-        })
-        .child(Text("Impulse"))
-}"#;
+include!(concat!(
+    env!("OUT_DIR"),
+    "/embedded_hero_highlight.generated.rs"
+));
 
 const PRESETS: [(&str, &str, SpringPreset); 3] = [
     ("hero-preset-snappy", "Snappy", SpringPreset::Snappy),
@@ -47,16 +38,13 @@ fn matched_preset(spec: SpringSpec) -> Option<SpringPreset> {
 }
 
 fn render_code_panel(state: DocsState) -> AnyView {
-    let highlighted = highlight_code(Some("rust"), HERO_RUST_SAMPLE, &[]);
-    let line_views: Vec<AnyView> = highlighted
-        .into_iter()
-        .map(|line| {
-            let tok_views: Vec<AnyView> = line
-                .tokens
-                .into_iter()
-                .map(|tok| {
-                    let kind = tok.kind;
-                    AnyView::new(Text(tok.text).style(move || {
+    let line_views: Vec<AnyView> = HERO_RUST_LINES
+        .iter()
+        .map(|&(line_no, tokens)| {
+            let tok_views: Vec<AnyView> = tokens
+                .iter()
+                .map(|&(kind, text)| {
+                    AnyView::new(Text(text).style(move || {
                         let theme = state.theme();
                         typo::small(&theme)
                             .font_family(theme.typography.code.family.css())
@@ -73,7 +61,7 @@ fn render_code_panel(state: DocsState) -> AnyView {
                             .align_items(FlexAlign::Center)
                             .gap(10.0),
                     )
-                    .child(Text(line.line_no.to_string()).style(move || {
+                    .child(Text(line_no.to_string()).style(move || {
                         let theme = state.theme();
                         typo::small(&theme)
                             .min_width_px(18.0)

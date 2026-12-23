@@ -121,37 +121,61 @@ fn escape_inline_js_string(raw: &str) -> String {
         .replace('\u{2029}', "\\u2029")
 }
 
+/// Route-scoped binary payloads and split chunks preloaded in `<head>` and fetched in parallel
+/// with `init()` before Frame 0 hydration so every route mounts with 0 hydration mismatches.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct RoutePreloads<'a> {
+    pub initial_chunks: &'a [&'a str],
+    pub nav_manifest: Option<&'a str>,
+    pub initial_page: Option<&'a str>,
+    pub progress_data: Option<&'a str>,
+    pub benchmarks_data: Option<&'a str>,
+    pub has_api_index: bool,
+    pub api_crate_shard: Option<&'a str>,
+}
+
+fn push_fetch_preload(out: &mut String, base_path: &str, rel_path: &str) {
+    let url = resolve_asset_url(base_path, rel_path);
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    let _ = write!(
+        out,
+        "<link rel=\"preload\" href=\"{}\" as=\"fetch\" crossorigin>",
+        escape_xml(&url),
+    );
+}
+
 pub(crate) fn docs_head_preloads(
     base_path: &str,
     wasm_manifest: &AssetManifest,
-    has_api_index: bool,
-    api_crate_shard: Option<&str>,
+    preloads: &RoutePreloads<'_>,
 ) -> String {
     let mut out = if wasm_manifest.wasm.is_none() && wasm_manifest.js_fallback.is_some() {
         String::new()
     } else {
         WebBootPlan::from_manifest(wasm_manifest, base_path)
+            .with_initial_chunks(preloads.initial_chunks)
             .with_speculation(SpeculationPolicy::Disabled)
             .head_html()
     };
-    if has_api_index {
-        let api_url = resolve_asset_url(base_path, API_MANIFEST_FILE_NAME);
-        if !out.is_empty() {
-            out.push('\n');
-        }
-        let _ = write!(
-            out,
-            "<link rel=\"preload\" href=\"{}\" as=\"fetch\" crossorigin>",
-            escape_xml(&api_url),
-        );
-        if let Some(crate_name) = api_crate_shard {
-            let shard_url =
-                resolve_asset_url(base_path, &api_crate_shard_path(crate_name, ApiLanguage::Rust));
-            let _ = write!(
-                out,
-                "\n<link rel=\"preload\" href=\"{}\" as=\"fetch\" crossorigin>",
-                escape_xml(&shard_url),
-            );
+    if let Some(nav) = preloads.nav_manifest {
+        push_fetch_preload(&mut out, base_path, nav);
+    }
+    if let Some(page) = preloads.initial_page {
+        push_fetch_preload(&mut out, base_path, page);
+    }
+    if let Some(prog) = preloads.progress_data {
+        push_fetch_preload(&mut out, base_path, prog);
+    }
+    if let Some(bench) = preloads.benchmarks_data {
+        push_fetch_preload(&mut out, base_path, bench);
+    }
+    if preloads.has_api_index {
+        push_fetch_preload(&mut out, base_path, API_MANIFEST_FILE_NAME);
+        if let Some(crate_name) = preloads.api_crate_shard {
+            let shard_rel = api_crate_shard_path(crate_name, ApiLanguage::Rust);
+            push_fetch_preload(&mut out, base_path, &shard_rel);
         }
     }
     if let Some(font_style) = wasm_manifest.font_style_tag(base_path, None) {
@@ -326,47 +350,53 @@ pub(crate) fn island_example_body_scripts(base_path: &str) -> String {
     )
 }
 
+fn push_opt_fetch(
+    stmts: &mut String,
+    var_name: &str,
+    base_path: &str,
+    rel_path: Option<&str>,
+) -> String {
+    let Some(rel) = rel_path else {
+        return "undefined".to_owned();
+    };
+    let url = escape_inline_js_string(&resolve_asset_url(base_path, rel));
+    let _ = writeln!(
+        stmts,
+        "             const {var_name} = fetch(\"{url}\").then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? new Uint8Array(b) : undefined)).catch(() => undefined);"
+    );
+    format!("await {var_name}")
+}
+
 pub(crate) fn hydration_bootstrap_script(
     base_path: &str,
     wasm_manifest: &AssetManifest,
     encoded_island_srcs: &str,
-    include_api_index: bool,
-    api_crate_shard: Option<&str>,
+    encoded_data_srcs: &str,
+    preloads: &RoutePreloads<'_>,
 ) -> String {
     let entry_url = wasm_manifest.entry_url(base_path);
     let escaped_entry = escape_inline_js_string(&entry_url);
     let escaped_base = escape_inline_js_string(base_path);
     let escaped_srcs = escape_inline_js_string(encoded_island_srcs);
-    let (mut api_fetch_stmt, api_arg) = if include_api_index {
-        let api_index_url = resolve_asset_url(base_path, API_MANIFEST_FILE_NAME);
-        let escaped_api_index = escape_inline_js_string(&api_index_url);
-        (
-            format!(
-                "             const apiIndex = fetch(\"{escaped_api_index}\").then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? new Uint8Array(b) : undefined)).catch(() => undefined);\n"
-            ),
-            "await apiIndex",
-        )
+    let escaped_data_srcs = escape_inline_js_string(encoded_data_srcs);
+    let mut fetch_stmts = String::new();
+    let nav_arg = push_opt_fetch(&mut fetch_stmts, "navManifest", base_path, preloads.nav_manifest);
+    let page_arg = push_opt_fetch(&mut fetch_stmts, "initialPage", base_path, preloads.initial_page);
+    let prog_arg = push_opt_fetch(&mut fetch_stmts, "progressData", base_path, preloads.progress_data);
+    let bench_arg = push_opt_fetch(&mut fetch_stmts, "benchData", base_path, preloads.benchmarks_data);
+    let api_rel = preloads.has_api_index.then_some(API_MANIFEST_FILE_NAME);
+    let api_arg = push_opt_fetch(&mut fetch_stmts, "apiIndex", base_path, api_rel);
+    let shard_rel = if preloads.has_api_index {
+        preloads
+            .api_crate_shard
+            .map(|c| api_crate_shard_path(c, ApiLanguage::Rust))
     } else {
-        (String::new(), "undefined")
+        None
     };
-    let shard_arg = if include_api_index
-        && let Some(crate_name) = api_crate_shard
-    {
-        let shard_url =
-            resolve_asset_url(base_path, &api_crate_shard_path(crate_name, ApiLanguage::Rust));
-        let escaped_shard = escape_inline_js_string(&shard_url);
-        let _ = writeln!(
-            api_fetch_stmt,
-            "             const apiShard = fetch(\"{escaped_shard}\").then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? new Uint8Array(b) : undefined)).catch(() => undefined);"
-        );
-        ", await apiShard"
-    } else {
-        ""
-    };
-    // SSR rendered API links from `api-manifest.nv-api` (on `/docs/**`) plus the per-crate
-    // `api/<crate>.nv-api` shard (on `/docs/api/<crate>/**`): hand `apiIndex` / `apiShard` only
-    // when this route requires them so Frame 0 adopts every node unchanged without fetching API
-    // data on custom non-docs routes.
+    let shard_arg = push_opt_fetch(&mut fetch_stmts, "apiShard", base_path, shard_rel.as_deref());
+    let hydrate_args = format!(
+        "\"app\", \"{escaped_base}\", \"{escaped_srcs}\", \"{escaped_data_srcs}\", {nav_arg}, {page_arg}, {prog_arg}, {bench_arg}, {api_arg}, {shard_arg}"
+    );
     if let Some(fb) = &wasm_manifest.js_fallback {
         let shim_url = escape_inline_js_string(&resolve_asset_url(base_path, &fb.shim.path));
         let shim_sri = escape_inline_js_string(fb.shim.integrity.as_deref().unwrap_or(""));
@@ -407,10 +437,10 @@ pub(crate) fn hydration_bootstrap_script(
              }});\n\
              (async () => {{\n\
                try {{\n\
-{api_fetch_stmt}\
+{fetch_stmts}\
 {load_engine}\
                  while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;\n\
-                 const controller = hydrate(\"app\", \"{escaped_base}\", \"{escaped_srcs}\", {api_arg}{shard_arg});\n\
+                 const controller = hydrate({hydrate_args});\n\
                  window.__NV_DOCS__ = controller;\n\
                  window.dispatchEvent(new CustomEvent(\"nv:docs-hydrated\", {{ detail: {{ engine, adopted: controller.adopted_nodes, mismatches: controller.mismatches, replayed_events: controller.replayed_events, reconciled_dirty_controls: controller.reconciled_dirty_controls }} }}));\n\
                }} catch (err) {{\n\
@@ -427,10 +457,10 @@ pub(crate) fn hydration_bootstrap_script(
          import init, {{ hydrate_docs_app }} from \"{escaped_entry}\";\n\
          (async () => {{\n\
            try {{\n\
-{api_fetch_stmt}\
+{fetch_stmts}\
              await init();\n\
              while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;\n\
-             const controller = hydrate_docs_app(\"app\", \"{escaped_base}\", \"{escaped_srcs}\", {api_arg}{shard_arg});\n\
+             const controller = hydrate_docs_app({hydrate_args});\n\
              window.__NV_DOCS__ = controller;\n\
              window.dispatchEvent(new CustomEvent(\"nv:docs-hydrated\", {{ detail: {{ engine: \"wasm\", adopted: controller.adopted_nodes, mismatches: controller.mismatches, replayed_events: controller.replayed_events, reconciled_dirty_controls: controller.reconciled_dirty_controls }} }}));\n\
            }} catch (err) {{\n\
@@ -448,10 +478,10 @@ pub(crate) fn render_404_page(
     site: &Arc<CompiledSite>,
     base_path: &str,
     site_root: &str,
-    head_chrome: &str,
+    build_head: impl Fn(&[&str]) -> String,
     body_scripts: Option<&str>,
 ) -> Result<String, String> {
-    let (ssr_out, head) = nativeview_docs_site::ssr::render_docs_ssr_with_backend(
+    let (ssr_out, head, chunks) = nativeview_docs_site::ssr::render_docs_ssr_with_chunks(
         backend,
         site,
         None,
@@ -459,6 +489,7 @@ pub(crate) fn render_404_page(
         base_path,
         DocsViewport::desktop_default(),
     )?;
+    let head_chrome = build_head(&chunks);
     let favicon = resolve_asset_url(base_path, "assets/docs/favicon.svg");
     Ok(WebBackend::format_ssr_document(
         &ssr_out,

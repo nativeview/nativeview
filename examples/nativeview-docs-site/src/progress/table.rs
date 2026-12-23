@@ -13,7 +13,7 @@ use nativeview_ui::{
 use nativeview_view::{component, AnyView, AriaProps, Match, Node, Text, View};
 
 use super::data::{
-    EmbeddedModuleEntry, MATRIX_LEAF_COLUMNS, PROGRESS_MODULES, module_category_label,
+    MATRIX_LEAF_COLUMNS, ModuleEntry, ProgressDataset, module_category_label, progress_dataset,
 };
 use crate::site::contains_ascii_ci;
 
@@ -33,11 +33,11 @@ fn category_matches(cat: &str, filter: &str) -> bool {
     }
 }
 
-fn leaf_cell_status(entry: &EmbeddedModuleEntry, keys: &[&str]) -> (&'static str, u8) {
+fn leaf_cell_status(entry: &ModuleEntry, keys: &[&str]) -> (&'static str, u8) {
     let mut best = 0u8;
-    for &(k, status) in entry.leaves {
-        if keys.contains(&k) {
-            let rank = match status {
+    for (k, status) in &entry.leaves {
+        if keys.contains(&k.as_str()) {
+            let rank = match status.as_str() {
                 "verified" => 3,
                 "cross-verified" => 2,
                 _ => 1,
@@ -55,23 +55,24 @@ fn leaf_cell_status(entry: &EmbeddedModuleEntry, keys: &[&str]) -> (&'static str
     }
 }
 
-fn filtered_modules(
+fn filtered_modules<'a>(
+    ds: &'a ProgressDataset,
     q: &str,
     active_cat: Option<&'static str>,
     active_lvl: Option<&'static str>,
-) -> Vec<&'static EmbeddedModuleEntry> {
-    PROGRESS_MODULES
+) -> Vec<&'a ModuleEntry> {
+    ds.modules
         .iter()
-        .filter(|m| active_cat.is_none_or(|c| category_matches(m.category, c)))
+        .filter(|m| active_cat.is_none_or(|c| category_matches(&m.category, c)))
         .filter(|m| active_lvl.is_none_or(|l| m.level == l))
         .filter(|m| {
             if q.is_empty() {
                 return true;
             }
-            contains_ascii_ci(m.id, q)
-                || contains_ascii_ci(m.summary, q)
-                || contains_ascii_ci(m.category, q)
-                || m.leaves.iter().any(|&(leaf, _)| contains_ascii_ci(leaf, q))
+            contains_ascii_ci(&m.id, q)
+                || contains_ascii_ci(&m.summary, q)
+                || contains_ascii_ci(&m.category, q)
+                || m.leaves.iter().any(|(leaf, _)| contains_ascii_ci(leaf, q))
                 || m.gaps.iter().any(|g| contains_ascii_ci(g, q))
         })
         .collect()
@@ -274,7 +275,8 @@ pub fn ModuleMatrixSection() -> impl View {
     let body_rows = Match::new(
         move || (search.get(), category_filter.get(), level_filter.get()),
         move |(q, active_cat, active_lvl): &(String, Option<&'static str>, Option<&'static str>)| {
-            let rows = filtered_modules(q.trim(), *active_cat, *active_lvl);
+            let ds = progress_dataset();
+            let rows = filtered_modules(&ds, q.trim(), *active_cat, *active_lvl);
             let row_views: Vec<AnyView> = rows
                 .into_iter()
                 .map(|m| {
@@ -296,9 +298,9 @@ pub fn ModuleMatrixSection() -> impl View {
                     } else {
                         m.example_platforms.join(", ")
                     };
-                    let gap_label = match m.gaps {
+                    let gap_label = match m.gaps.as_slice() {
                         [] => "None".to_string(),
-                        [only] => (*only).to_string(),
+                        [only] => only.clone(),
                         [first, rest @ ..] => format!("{first} (+{})", rest.len()),
                     };
 
@@ -307,7 +309,7 @@ pub fn ModuleMatrixSection() -> impl View {
                         TableCell::new().children(
                             Node::new()
                                 .style(TypedStyle::new().flex_col().gap(2.0))
-                                .child(Text(m.id).style(move || {
+                                .child(Text(m.id.clone()).style(move || {
                                     let theme = state.theme();
                                     TypedStyle::new()
                                         .font_size(12.0)
@@ -315,7 +317,7 @@ pub fn ModuleMatrixSection() -> impl View {
                                         .font_family(theme.typography.code.family.css())
                                         .color(theme.text.primary)
                                 }))
-                                .child(Text(module_category_label(m.category)).style(move || {
+                                .child(Text(module_category_label(&m.category)).style(move || {
                                     TypedStyle::new()
                                         .font_size(11.0)
                                         .color(state.theme().text.secondary)
@@ -325,7 +327,7 @@ pub fn ModuleMatrixSection() -> impl View {
                     cells.push(AnyView::new(
                         TableCell::new()
                             .align(TableAlign::Center)
-                            .children(Badge::new(m.level).variant(level_var)),
+                            .children(Badge::new(m.level.clone()).variant(level_var)),
                     ));
                     cells.push(AnyView::new(
                         TableCell::new().align(TableAlign::Center).children(
@@ -420,8 +422,10 @@ pub fn ModuleMatrixSection() -> impl View {
                         .style(TypedStyle::new().flex_col().gap(3.0))
                         .child(
                             Text(move || {
+                                let ds = progress_dataset();
                                 let count = search.with_view(|qv| {
                                     filtered_modules(
+                                        &ds,
                                         qv.trim(),
                                         category_filter.get(),
                                         level_filter.get(),
@@ -430,7 +434,7 @@ pub fn ModuleMatrixSection() -> impl View {
                                 });
                                 format!(
                                     "Per-Module Capability & Platform Matrix ({count} / {} Modules)",
-                                    PROGRESS_MODULES.len()
+                                    ds.modules.len()
                                 )
                             })
                             .style(move || {

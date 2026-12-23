@@ -13,8 +13,8 @@ use nativeview_ui::{
 use nativeview_view::{component, AnyView, Match, Node, Text, View};
 
 use super::data::{
-    BASELINE_BENCHMARKS, BenchCategory, EmbeddedBaselineEntry, classify_metric, format_ns,
-    format_ops,
+    BaselineEntry, BenchCategory, BenchmarksDataset, benchmarks_dataset, classify_metric,
+    format_ns, format_ops,
 };
 use crate::site::contains_ascii_ci;
 
@@ -47,29 +47,31 @@ fn apply_sort(
     }
 }
 
-fn filtered_sorted_rows(
+fn filtered_sorted_rows<'a>(
+    ds: &'a BenchmarksDataset,
     category: BenchCategory,
     q: &str,
     cur_col: SortCol,
     cur_dir: TableSortDirection,
-) -> Vec<&'static EmbeddedBaselineEntry> {
-    let mut rows: Vec<&'static EmbeddedBaselineEntry> = BASELINE_BENCHMARKS
+) -> Vec<&'a BaselineEntry> {
+    let mut rows: Vec<&'a BaselineEntry> = ds
+        .baseline
         .iter()
         .filter(|e| category == BenchCategory::All || classify_metric(e) == category)
         .filter(|e| {
             if q.is_empty() {
                 return true;
             }
-            contains_ascii_ci(e.key, q)
-                || contains_ascii_ci(e.name, q)
-                || contains_ascii_ci(e.suite, q)
-                || contains_ascii_ci(e.group, q)
+            contains_ascii_ci(&e.key, q)
+                || contains_ascii_ci(&e.name, q)
+                || contains_ascii_ci(&e.suite, q)
+                || contains_ascii_ci(&e.group, q)
         })
         .collect();
 
     rows.sort_by(|a, b| {
         let ord = match cur_col {
-            SortCol::Name => a.name.cmp(b.name),
+            SortCol::Name => a.name.cmp(&b.name),
             SortCol::Median => a.median_ns.total_cmp(&b.median_ns),
             SortCol::Ops => a
                 .ops_per_sec
@@ -129,13 +131,14 @@ pub fn BenchmarkMetricsTable(
             )
             .child(
                 Text(move || {
+                    let ds = benchmarks_dataset();
                     let count = query.with_view(|qv| {
-                        filtered_sorted_rows(category, qv.trim(), sort_col.get(), sort_dir.get())
+                        filtered_sorted_rows(&ds, category, qv.trim(), sort_col.get(), sort_dir.get())
                             .len()
                     });
                     format!(
                         "Showing {count} / {} metrics (click headers to sort)",
-                        BASELINE_BENCHMARKS.len()
+                        ds.baseline.len()
                     )
                 })
                 .style(move || {
@@ -149,7 +152,8 @@ pub fn BenchmarkMetricsTable(
     let body_rows = Match::new(
         move || (query.get(), sort_col.get(), sort_dir.get()),
         move |(qv, cur_col, cur_dir): &(String, SortCol, TableSortDirection)| {
-            let rows = filtered_sorted_rows(category, qv.trim(), *cur_col, *cur_dir);
+            let ds = benchmarks_dataset();
+            let rows = filtered_sorted_rows(&ds, category, qv.trim(), *cur_col, *cur_dir);
             let row_views: Vec<AnyView> = rows
                 .into_iter()
                 .map(|entry| {
@@ -164,7 +168,7 @@ pub fn BenchmarkMetricsTable(
                         TableRow::new()
                             .test_id(format!("bench-row-{}", entry.key))
                             .children((
-                                TableCell::new().children(Text(entry.name).style(move || {
+                                TableCell::new().children(Text(entry.name.clone()).style(move || {
                                     let theme = state.theme();
                                     TypedStyle::new()
                                         .font_size(12.0)
@@ -172,8 +176,12 @@ pub fn BenchmarkMetricsTable(
                                         .color(theme.text.primary)
                                 })),
                                 TableCell::new().children(
-                                    Badge::new(if is_cxx { "cxx" } else { entry.suite })
-                                        .variant(badge_var),
+                                    Badge::new(if is_cxx {
+                                        "cxx".to_owned()
+                                    } else {
+                                        entry.suite.clone()
+                                    })
+                                    .variant(badge_var),
                                 ),
                                 TableCell::new()
                                     .align(TableAlign::Right)

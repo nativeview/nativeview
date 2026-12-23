@@ -16,8 +16,8 @@ use nativeview_view::{
 };
 
 use super::data::{
-    EmbeddedPackageEntry, PROGRESS_AREAS, PROGRESS_PACKAGES, area_label, build_treemap_spec,
-    find_treemap_selection, format_loc, resolve_treemap_selection,
+    PROGRESS_AREAS, PackageEntry, ProgressDataset, area_label, build_treemap_spec,
+    find_treemap_selection, format_loc, progress_dataset, resolve_treemap_selection,
 };
 
 fn level_badge_variant(level: &str) -> BadgeVariant {
@@ -28,11 +28,13 @@ fn level_badge_variant(level: &str) -> BadgeVariant {
     }
 }
 
-fn resolve_selected_entry(
+fn resolve_selected_entry<'a>(
+    ds: &'a ProgressDataset,
     active_area: Option<&'static str>,
-    sel: (&'static str, &'static str),
-) -> Option<&'static EmbeddedPackageEntry> {
-    let mut visible = PROGRESS_PACKAGES
+    sel: &(String, String),
+) -> Option<&'a PackageEntry> {
+    let mut visible = ds
+        .packages
         .iter()
         .filter(|p| active_area.is_none_or(|a| p.area == a));
     let first = visible.next()?;
@@ -47,14 +49,15 @@ fn resolve_selected_entry(
 #[component]
 pub fn TreemapSection() -> impl View {
     let state = use_docs_state();
+    let ds = progress_dataset();
 
     let weighting = LocalSignal::new(TreemapWeighting::Sqrt);
     let area_filter = LocalSignal::new(Option::<&'static str>::None);
     let selected_pkg = LocalSignal::new(
-        PROGRESS_PACKAGES
+        ds.packages
             .first()
-            .map(|p| (p.area, p.id))
-            .unwrap_or(("core", "abi")),
+            .map(|p| (p.area.clone(), p.id.clone()))
+            .unwrap_or_else(|| ("core".to_owned(), "abi".to_owned())),
     );
 
     let weight_options: [(&'static str, &'static str, TreemapWeighting); 3] = [
@@ -154,7 +157,7 @@ pub fn TreemapSection() -> impl View {
             })
             .on_press(move |_| area_filter.set(None))
             .child(
-                Text(format!("All ({})", PROGRESS_PACKAGES.len())).style(move || {
+                Text(format!("All ({})", ds.packages.len())).style(move || {
                     let theme = state.theme();
                     let sel = area_filter.get().is_none();
                     TypedStyle::new()
@@ -169,7 +172,8 @@ pub fn TreemapSection() -> impl View {
             ),
     ));
     for &(area_key, area_title) in PROGRESS_AREAS {
-        let count = PROGRESS_PACKAGES
+        let count = ds
+            .packages
             .iter()
             .filter(|p| p.area == area_key)
             .count();
@@ -225,8 +229,9 @@ pub fn TreemapSection() -> impl View {
 
     let detail_drawer = Match::new(
         move || (area_filter.get(), selected_pkg.get()),
-        move |&(active_area, sel): &(Option<&'static str>, (&'static str, &'static str))| {
-            let Some(pkg) = resolve_selected_entry(active_area, sel) else {
+        move |(active_area, sel): &(Option<&'static str>, (String, String))| {
+            let ds = progress_dataset();
+            let Some(pkg) = resolve_selected_entry(&ds, *active_area, sel) else {
                 return AnyView::new(());
             };
             let gaps_section = (!pkg.gaps.is_empty()).then(|| {
@@ -300,26 +305,27 @@ pub fn TreemapSection() -> impl View {
                                         },
                                     ))
                                     .child(
-                                        Badge::new(pkg.level)
-                                            .variant(level_badge_variant(pkg.level)),
+                                        Badge::new(pkg.level.clone())
+                                            .variant(level_badge_variant(&pkg.level)),
                                     )
                                     .child(
                                         Badge::new(format_loc(pkg.loc))
                                             .variant(BadgeVariant::Neutral),
                                     )
                                     .child(
-                                        Badge::new(pkg.disposition).variant(BadgeVariant::Accent),
+                                        Badge::new(pkg.disposition.clone())
+                                            .variant(BadgeVariant::Accent),
                                     ),
                             )
                             .child(
-                                Text(format!("Area: {}", area_label(pkg.area))).style(move || {
+                                Text(format!("Area: {}", area_label(&pkg.area))).style(move || {
                                     TypedStyle::new()
                                         .font_size(12.0)
                                         .color(state.theme().text.secondary)
                                 }),
                             ),
                     )
-                    .child(Text(pkg.summary).style(move || {
+                    .child(Text(pkg.summary.clone()).style(move || {
                         TypedStyle::new()
                             .font_size(13.0)
                             .color(state.theme().text.primary)
@@ -359,8 +365,10 @@ pub fn TreemapSection() -> impl View {
                         .style(TypedStyle::new().flex_col().gap(3.0))
                         .child(
                             Text(move || {
+                                let ds = progress_dataset();
                                 let active_area = area_filter.get();
-                                let count = PROGRESS_PACKAGES
+                                let count = ds
+                                    .packages
                                     .iter()
                                     .filter(|p| active_area.is_none_or(|a| p.area == a))
                                     .count();
@@ -414,13 +422,16 @@ pub fn TreemapSection() -> impl View {
                 .title("Workspace Package Maturity Treemap")
                 .aria_label("Hierarchical squarified treemap of all tracked packages sized by source LOC. Select any tile to inspect package details.")
                 .selected(move || {
+                    let ds = progress_dataset();
                     let active_area = area_filter.get();
-                    resolve_selected_entry(active_area, selected_pkg.get())
-                        .and_then(|pkg| find_treemap_selection(active_area, pkg.area, pkg.id))
+                    let sel = selected_pkg.get();
+                    resolve_selected_entry(&ds, active_area, &sel)
+                        .and_then(|pkg| find_treemap_selection(&ds, active_area, &pkg.area, &pkg.id))
                 })
                 .on_select(move |sel: ChartSelection| {
-                    if let Some(pkg) = resolve_treemap_selection(area_filter.get(), sel) {
-                        selected_pkg.set((pkg.area, pkg.id));
+                    let ds = progress_dataset();
+                    if let Some(pair) = resolve_treemap_selection(&ds, area_filter.get(), sel) {
+                        selected_pkg.set(pair);
                     }
                 })
                 .nv_style(move || {

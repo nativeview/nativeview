@@ -130,6 +130,28 @@ pub fn render_docs_ssr_with_backend(
     base_path: &str,
     viewport: DocsViewport,
 ) -> Result<(SsrOutput, String), String> {
+    let (output, head, _) = render_docs_ssr_with_chunks(
+        backend,
+        site,
+        api_index,
+        route,
+        base_path,
+        viewport,
+    )?;
+    Ok((output, head))
+}
+
+/// Like [`render_docs_ssr_with_backend`], also returning the sorted list of split chunk IDs
+/// mounted on Frame 0 so static HTML preloads only the chunks required for this route.
+#[allow(clippy::too_many_arguments)]
+pub fn render_docs_ssr_with_chunks(
+    backend: &WebBackend,
+    site: &Arc<CompiledSite>,
+    api_index: Option<&Arc<ApiIndex>>,
+    route: &str,
+    base_path: &str,
+    viewport: DocsViewport,
+) -> Result<(SsrOutput, String, Vec<&'static str>), String> {
     let (surface, head) = render_docs_surface_and_head(
         backend,
         site,
@@ -138,8 +160,9 @@ pub fn render_docs_ssr_with_backend(
         base_path,
         viewport,
     )?;
+    let chunks: Vec<&'static str> = surface.mounted_split_chunks().iter().copied().collect();
     let output = backend.render_ssr(surface.store());
-    Ok((output, head))
+    Ok((output, head, chunks))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -303,15 +326,23 @@ mod tests {
         let route = "/docs/getting-started/installation";
 
         // Reference path: full `WebBackend::commit_to` on base and every appearance variant.
-        let mut ref_base = os_host(BASE, None).mount(SurfaceId::ROOT, Arc::clone(&site), route, "", viewport);
+        let mut ref_base = os_host(BASE, None).mount_eager(SurfaceId::ROOT, Arc::clone(&site), route, "", viewport);
         let mut ref_backend = new_docs_web_backend(None);
+        {
+            let _enter = ref_base.runtime().enter();
+            provide_root_host_traits(PlatformOs::Web, &ref_backend.host_environment_batch());
+        }
         ref_base.commit_to(FrameId(1), &mut ref_backend).expect("ref base commit");
         let ref_out = ref_backend.render_ssr(ref_base.store());
 
         let mut ref_nodes = String::new();
         for appearance in VARIANTS {
-            let mut var_surface = os_host(appearance, None).mount(SurfaceId::ROOT, Arc::clone(&site), route, "", viewport);
+            let mut var_surface = os_host(appearance, None).mount_eager(SurfaceId::ROOT, Arc::clone(&site), route, "", viewport);
             let mut var_backend = new_docs_web_backend(None);
+            {
+                let _enter = var_surface.runtime().enter();
+                provide_root_host_traits(PlatformOs::Web, &var_backend.host_environment_batch());
+            }
             var_surface.commit_to(FrameId(1), &mut var_backend).expect("ref variant commit");
             let rules = ssr_style_overrides_with_naming(
                 ref_base.store(),

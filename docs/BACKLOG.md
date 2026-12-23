@@ -251,7 +251,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
   - Startup Skia shader/PSO warmup + persistent pipeline caching; long-term pure-Rust `wgpu` / Vello evaluation.
 - [ ] **Web WASM Phase 4 (Stage-3 `nv_dom.js` Raw `NV02` Boundary) & Route-Level Code Splitting**:
   - Stage-3 raw `NV02` boundary (`nv_dom.js`, 0-import / 5-export WASM pinned to `WebDomMirror`, [docs/research/wasm-size/boundary.md](./research/wasm-size/boundary.md)).
-  - Extend `packages/tools/web-pack/src/wasm_split/` to split `.data`/`.rodata` per chunk, extract shared multi-route chunks, add incremental per-route `nv dev --web` builds, and verify on real 100+ route apps.
+  - Extend `packages/tools/web-pack/src/wasm_split/` (per-chunk `.data`/`.rodata` partitioning + `nativeview-docs-site` 13-chunk SSG split shipped in Track 3A) to extract shared multi-route chunks, add incremental per-route `nv dev --web` builds, and verify on real 100+ route apps.
 
 ---
 

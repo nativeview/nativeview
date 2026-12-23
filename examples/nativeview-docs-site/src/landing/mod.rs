@@ -38,10 +38,48 @@ use crate::site::{CUSTOM_ROUTES, GITHUB_REPO_URL};
 
 pub use examples::ExamplesGalleryPage;
 
-define_split_view!(progress_page_split, "docs_progress", || ProgressPage::new());
-define_split_view!(benchmarks_page_split, "docs_benchmarks", || {
-    BenchmarksPage::new()
-});
+define_split_view!(
+    landing_page_split,
+    "docs_landing",
+    || LandingPage::new(),
+    setup: |cx| {
+        #[cfg(all(target_arch = "wasm32", feature = "web"))]
+        nativeview_backend_web::register_lazy_web_systems(cx, "web:landing", |reg| {
+            nativeview_slider_web::register(reg);
+            nativeview_progress_web::register(reg);
+            reg.register(nativeview_charts_web::ChartWebSystem);
+        });
+        let _ = cx;
+    }
+);
+define_split_view!(
+    progress_page_split,
+    "docs_progress",
+    || ProgressPage::new(),
+    setup: |cx| {
+        #[cfg(all(target_arch = "wasm32", feature = "web"))]
+        nativeview_backend_web::register_lazy_web_systems(cx, "web:progress", |reg| {
+            nativeview_progress_web::register(reg);
+            reg.register(nativeview_charts_web::ChartWebSystem)
+                .register(nativeview_gauge_web::GaugeWebSystem);
+        });
+        let _ = cx;
+    }
+);
+define_split_view!(
+    benchmarks_page_split,
+    "docs_benchmarks",
+    || BenchmarksPage::new(),
+    setup: |cx| {
+        #[cfg(all(target_arch = "wasm32", feature = "web"))]
+        nativeview_backend_web::register_lazy_web_systems(cx, "web:benchmarks", |reg| {
+            nativeview_progress_web::register(reg);
+            reg.register(nativeview_charts_web::ChartWebSystem)
+                .register(nativeview_gauge_web::GaugeWebSystem);
+        });
+        let _ = cx;
+    }
+);
 define_split_view!(examples_gallery_split, "docs_examples", || {
     ExamplesGalleryPage::new()
 });
@@ -149,7 +187,7 @@ pub fn nv_site_custom_pages() -> Arc<CustomPageRegistry> {
         for meta in CUSTOM_ROUTES {
             match meta.route {
                 "/" => {
-                    reg.register(meta.route, LandingPage::new);
+                    reg.register(meta.route, || LazyView::from_split(landing_page_split()));
                 }
                 "/progress" => {
                     reg.register(meta.route, || LazyView::from_split(progress_page_split()));

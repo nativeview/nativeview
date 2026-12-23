@@ -9,26 +9,34 @@ use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, FlexWrap, Overflow};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{ChartView, Progress, link_href_modifier, with_pressable_states};
-use nativeview_view::{AriaProps, Node, Text, View, component};
+use nativeview_view::{AnyView, AriaProps, Match, Node, Text, View, component};
 
 use crate::benchmarks::BenchmarkExplorerPanel;
 use crate::landing::typo;
 use crate::progress::data::{
-    PROGRESS_LEVEL_COUNTS, PROGRESS_TRACKED_DIRS, build_maturity_trend_spec, readiness_percentages,
+    build_maturity_trend_spec, progress_data_rev, progress_dataset, readiness_percentages_for,
 };
 
 /// Progress and benchmarks teaser rendered on `/`.
 #[component]
 pub fn DevAndBenchProgression() -> impl View {
+    let rev = progress_data_rev().subscribe();
+    Match::new(move || rev.get(), |_: &u64| AnyView::new(DevAndBenchProgressionInner::new()))
+}
+
+#[component]
+fn DevAndBenchProgressionInner() -> impl View {
     let state = use_docs_state();
     let config = state.config();
+    let ds = progress_dataset();
 
-    let (_, _, l2_plus_pct) = readiness_percentages();
-    let l0_count = PROGRESS_LEVEL_COUNTS[0];
-    let l1_count = PROGRESS_LEVEL_COUNTS[1];
-    let l2_count = PROGRESS_LEVEL_COUNTS[2];
-    let l3_l4_count = PROGRESS_LEVEL_COUNTS[3] + PROGRESS_LEVEL_COUNTS[4];
+    let (_, _, l2_plus_pct) = readiness_percentages_for(&ds);
+    let l0_count = ds.level_counts[0];
+    let l1_count = ds.level_counts[1];
+    let l2_count = ds.level_counts[2];
+    let l3_l4_count = ds.level_counts[3] + ds.level_counts[4];
     let l2_plus_count = l2_count + l3_l4_count;
+    let tracked_dirs = ds.tracked_dirs;
     let proto_word = if l1_count == 1 { "prototype" } else { "prototypes" };
     let stub_word = if l0_count == 1 { "stub" } else { "stubs" };
     let progress_href = config.resolve_href("/progress");
@@ -97,14 +105,14 @@ pub fn DevAndBenchProgression() -> impl View {
                                         }))
                                         .child(
                                             Text(format!(
-                                                "{l2_plus_count} of {PROGRESS_TRACKED_DIRS} packages have a working core ({l2_plus_pct:.0}%), alongside {l1_count} {proto_word} and {l0_count} {stub_word}."
+                                                "{l2_plus_count} of {tracked_dirs} packages have a working core ({l2_plus_pct:.0}%), alongside {l1_count} {proto_word} and {l0_count} {stub_word}."
                                             ))
                                             .style(move || typo::small(&state.theme())),
                                         )
                                         .child(
                                             Progress::new()
                                                 .value(l2_plus_count as f32)
-                                                .total(PROGRESS_TRACKED_DIRS.max(1) as f32)
+                                                .total(tracked_dirs.max(1) as f32)
                                                 .tint(move || Some(state.theme().status.accent.solid))
                                                 .accessibility_label("Working core package readiness"),
                                         ),

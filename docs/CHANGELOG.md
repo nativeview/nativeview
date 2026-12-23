@@ -4,6 +4,25 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Track 3A: NVE Module Splitting, `wasm-split` DataSection Partitioning & SSG-Native `docs-site`
+
+- **Unified Core Split & Lazy-Extension Contract (`packages/core/{engine,view,app}/`, `packages/framework/router/`, `packages/backends/{web,web-runtime}/`)**:
+  - Added `StoreBackend::apply_extension`, per-surface `pending_extensions` / `applied_extension_keys` / `mounted_split_chunks` on `ReactiveSurface`, and `MountCx::register_backend_extension_once` / `record_split_chunk`, drained in `ReactiveRuntimeApp::commit_to` between `reconcile(frame_id)` and `backend.commit(...)` so lazy `WebTableSystem`s activate on the exact frame a split chunk mounts.
+  - Extended `define_split_view!` and `define_split_route!` with optional `setup: |cx| { ... }` inside `__nv_split_<chunk_id>`, unified the browser loader on `document.__nvHost.{loadChunk,prefetchChunk,isChunkLoaded}`, implemented `StoreBackend::apply_extension` + `register_lazy_web_systems` on `WebBackend`, and added `WebDirectState::register_ops` for lazy Direct-FFI ops.
+- **`wasm-split` `DataSection` Partitioning & Route-Scoped Cold-Load Preload (`packages/tools/web-pack/src/wasm_split/`, `packages/framework/web-delivery/src/boot_plan/`)**:
+  - Partitioned chunk-exclusive `DataObject` intervals out of Primary's `DataSection` into secondary chunks' active memory-0 segments (validated by `wasmparser::Validator`), with `reloc.DATA` integrity verification, out-of-object `reloc.CODE` addend attribution (`sym_addr + addend`, handling LLVM Loop Strength Reduction negative induction variables even after `wasm-bindgen` re-encodes `CodeSection`), and a joint fixed-point soundness closure across `elem[0]` slots and `DataObject`s.
+  - Added `WebBootPlan::with_initial_chunks(&[&str])` so SSR routes preload only the split chunks mounted on that route before Frame 0 hydration (`0` mismatches).
+- **SSG-Native Binary Page & Dataset Codecs (`packages/framework/{mdx,markdown,docs}/`)**:
+  - Feature-gated `compile` (default on) across `nativeview-mdx`, `nativeview-markdown`, and `nativeview-docs` so `wasm32` builds omit `limn-hl` and the runtime MDX/Markdown parser while rendering pre-tokenized `HighlightLine`s directly.
+  - Added XXH64-checked `PageCodec` (`*.nv-page`) and `NavManifestCodec` (`pages/manifest.nv-nav`), `CompiledSite::with_remote_pages`, and `PlaygroundRegistry::register_split`.
+- **SSG-Native `nativeview-docs-site` with 13 Lazy WASM Chunks (`examples/nativeview-docs-site/`)**:
+  - Removed embedded docs deflate blob, `flate2`, `limn-hl`, and static `progress.json`/`benchmarks.json` arrays from `wasm32`; emitted content-hashed `pages/manifest.nv-nav`, `pages/<slug>.<h12>.nv-page`, `data/progress.<h12>.nv-data`, and `data/benchmarks.<h12>.nv-data` at SSG build time with route-scoped preloads and on-demand SPA fetching.
+  - Moved landing/progress/benchmarks/examples/download routes, inspector, and 7 playground groups into 13 `__nv_split_*` chunks with lazy `*-web` table system and camera Direct-FFI registration.
+  - **Measured bundle sizes** (vs `8.45 MiB` raw / `2.97 MiB` brotli baseline): Primary WASM **`5.67 MiB` (`5,948,403 B`, `-32.9%`) raw / `2.10 MiB` (`2,201,054 B`) gzip / `1.49 MiB` (`1,566,877 B`, `-49.7%`) brotli**, Primary JS `34.0 KiB` brotli, plus 13 lazy chunks (`1.2 KiB`–`343.8 KiB` raw, `545 B`–`97.0 KiB` brotli).
+  - **Live headless Chrome verification**: cold-load `/` (`301` adopted), `/docs/getting-started/quickstart/` (`1,042` adopted), `/progress/` (`2,993` adopted), `/benchmarks/` (`2,445` adopted), `e2e/split_routes.mjs` (`/download/`, `/examples/`, `/benchmarks/`, `/progress/`), and SPA navigation across routes + `pg_theme_studio` (`theme-studio-accent-cyan` click) all passed with `0` hydration mismatches, `0` replaced nodes, `0` console/page errors, and `0` NUL bytes in DOM.
+
+---
+
 ## `rustc_codegen_js` Link-Time `UsageWitness` Folding & Dynamic ESM Splitting (Track 3B)
 
 - **Link-time write-never `UsageWitness` static folding (`6af1442055`, `packages/tools/rustc-codegen-js/backend/src/link/const_fold/`)**:

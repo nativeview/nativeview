@@ -14,16 +14,24 @@ use nativeview_view::{AnyView, AriaProps, Match, Node, Text, View, component};
 use crate::landing::typo;
 
 use super::data::{
-    BASELINE_BENCHMARKS, BASELINE_COMMIT, BASELINE_GENERATED_AT, BASELINE_MACHINE,
-    BASELINE_MACHINE_ID, BenchCategory, build_deterministic_spec, build_hot_path_bar_spec,
-    build_wall_clock_trend_spec, filtered_hot_bars, format_ns,
+    BenchCategory, benchmarks_data_rev, benchmarks_dataset, build_deterministic_spec,
+    build_hot_path_bar_spec, build_wall_clock_trend_spec, filtered_hot_bars, format_ns,
 };
 use super::table::BenchmarkMetricsTable;
 
 /// Interactive benchmark explorer panel shared by `/` (teaser) and `/benchmarks` (full page).
 #[component]
 pub fn BenchmarkExplorerPanel(#[prop(default = false)] show_trends: bool) -> impl View {
+    let rev = benchmarks_data_rev().subscribe();
+    Match::new(move || rev.get(), move |_: &u64| {
+        AnyView::new(BenchmarkExplorerPanelInner::new().show_trends(show_trends))
+    })
+}
+
+#[component]
+fn BenchmarkExplorerPanelInner(#[prop(default = false)] show_trends: bool) -> impl View {
     let state = use_docs_state();
+    let ds = benchmarks_dataset();
 
     let category = LocalSignal::new(BenchCategory::All);
     let log_scale = Signal::new(true);
@@ -89,7 +97,8 @@ pub fn BenchmarkExplorerPanel(#[prop(default = false)] show_trends: bool) -> imp
                         .test_id("bench-latest-table"),
                 )
             } else {
-                let bars = filtered_hot_bars(active_cat);
+                let ds = benchmarks_dataset();
+                let bars = filtered_hot_bars(&ds, active_cat);
                 let legend_views: Vec<AnyView> = bars
                     .into_iter()
                     .map(|(short, entry)| {
@@ -178,6 +187,8 @@ pub fn BenchmarkExplorerPanel(#[prop(default = false)] show_trends: bool) -> imp
         )
     };
 
+    let machine_id_trend = ds.machine_id.clone();
+    let machine_id_desc = ds.machine_id.clone();
     let trends_section = show_trends.then(move || {
         Node::new()
             .test_id("bench-trends-row")
@@ -212,7 +223,7 @@ pub fn BenchmarkExplorerPanel(#[prop(default = false)] show_trends: bool) -> imp
                                     .font_weight(600)
                                     .color(theme.text.primary)
                             }))
-                            .child(Text(BASELINE_MACHINE_ID).style(move || {
+                            .child(Text(machine_id_trend.clone()).style(move || {
                                 let theme = state.theme();
                                 typo::small(&theme)
                                     .font_family(theme.typography.code.family.css())
@@ -220,7 +231,7 @@ pub fn BenchmarkExplorerPanel(#[prop(default = false)] show_trends: bool) -> imp
                     )
                     .child(
                         Text(format!(
-                            "Scoped to {BASELINE_MACHINE_ID} wall-clock runs so different machines are never mixed."
+                            "Scoped to {machine_id_desc} wall-clock runs so different machines are never mixed."
                         ))
                         .style(move || typo::small(&state.theme())),
                     )
@@ -416,8 +427,11 @@ pub fn BenchmarkExplorerPanel(#[prop(default = false)] show_trends: bool) -> imp
                                         }))
                                         .child(
                                             Text(format!(
-                                                "{BASELINE_MACHINE} · {BASELINE_GENERATED_AT} ({BASELINE_COMMIT}) · {} metrics",
-                                                BASELINE_BENCHMARKS.len()
+                                                "{} · {} ({}) · {} metrics",
+                                                ds.machine,
+                                                ds.generated_at,
+                                                ds.commit,
+                                                ds.baseline.len()
                                             ))
                                             .style(move || typo::small(&state.theme())),
                                         ),

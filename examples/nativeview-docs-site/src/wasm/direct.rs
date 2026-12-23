@@ -1,37 +1,39 @@
-//! The docs page's Direct-FFI host (`NV_IFACE_DIRECT_HOST = 6`): the browser camera leaf
-//! (`getUserMedia`, `ImageCapture`, `nv.camera.preview` binding) behind a [`WebDirectState`], so
-//! module playgrounds reach real browser capabilities through the same `use_direct_host()` clients
-//! the native docs app binds. One host per mounted surface: dropping it closes every camera session
-//! that surface opened.
+//! The docs page's Direct-FFI host (`NV_IFACE_DIRECT_HOST = 6`): starts empty on Frame 0 so
+//! Primary links zero capability `*-web` crates. Split chunks (e.g. `pg_camera_stage`) lazily
+//! register their Direct-FFI ops and event subscription guards via [`WebDirectState::from_env`],
+//! [`WebDirectState::register_op`], and [`WebDirectState::retain_guard`].
 
 use std::sync::Arc;
 
 use nativeview_abi::{NvDirectHostEnv, SurfaceToken};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web_runtime::{
-    DirectOpsEntry, WebDirectCompletion, WebDirectEvent, WebDirectState, next_web_surface_gen,
+    WebDirectCompletion, WebDirectEvent, WebDirectState, next_web_surface_gen,
 };
-use nativeview_camera_web::{WebCameraEvents, subscribe_web_camera, web_camera, web_camera_host_ops};
 use nativeview_engine::RuntimeApp;
 
 use super::DOCS_SURFACE_ID;
 
 pub(super) struct DocsDirectHost {
     state: Arc<WebDirectState>,
-    _camera_events: Option<WebCameraEvents>,
     completions: Vec<WebDirectCompletion>,
     events: Vec<WebDirectEvent>,
 }
 
 impl DocsDirectHost {
-    /// A host for one surface mount; `on_ready` runs whenever a completion or event is queued.
+    /// An initially empty Direct-FFI host for one surface mount; `on_ready` runs whenever a
+    /// completion or event is queued.
     pub(super) fn new(on_ready: Arc<dyn Fn() + Send + Sync>) -> Self {
-        let camera = web_camera();
-        let ops: Vec<Box<dyn DirectOpsEntry>> = vec![Box::new(web_camera_host_ops(Arc::clone(&camera)))];
-        let state = WebDirectState::new(SurfaceToken::new(DOCS_SURFACE_ID, next_web_surface_gen()), ops);
-        let camera_events = subscribe_web_camera(&camera, state.event_sink(), state.direct_env().surface).ok();
+        let state = WebDirectState::new(
+            SurfaceToken::new(DOCS_SURFACE_ID, next_web_surface_gen()),
+            Vec::new(),
+        );
         state.set_on_ready(Some(on_ready));
-        Self { state, _camera_events: camera_events, completions: Vec::new(), events: Vec::new() }
+        Self {
+            state,
+            completions: Vec::new(),
+            events: Vec::new(),
+        }
     }
 
     pub(super) fn env(&self) -> NvDirectHostEnv {
@@ -55,10 +57,7 @@ impl DocsDirectHost {
 }
 
 impl Drop for DocsDirectHost {
-    /// Unsubscribes first: teardown closes the surface's sessions, and their `Closed` events
-    /// have no app left to reach.
     fn drop(&mut self) {
-        self._camera_events = None;
         self.state.teardown();
     }
 }

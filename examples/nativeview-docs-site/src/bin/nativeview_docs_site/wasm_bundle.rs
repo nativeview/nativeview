@@ -193,7 +193,7 @@ pub(crate) fn wasm_manifest_stamp(manifest: &AssetManifest) -> String {
         ),
         None => ("", "", "", ""),
     };
-    format!(
+    let mut out = format!(
         "{}|{}|{}|{}|{}|{}|{}|{}",
         manifest.entry.path,
         manifest.entry.integrity.as_deref().unwrap_or(""),
@@ -207,7 +207,14 @@ pub(crate) fn wasm_manifest_stamp(manifest: &AssetManifest) -> String {
         shim_i,
         app_p,
         app_i,
-    )
+    );
+    for (id, rec) in &manifest.wasm_chunks {
+        out.push('|');
+        out.push_str(id);
+        out.push('=');
+        out.push_str(&rec.path);
+    }
+    out
 }
 
 /// Packs the generated glue pair into `out_dir` using `nativeview-web-pack`, pruning any stale unhashed or previously hashed docs-site WASM/JS files and `snippets/`.
@@ -240,6 +247,13 @@ fn clean_stale_docs_wasm_assets(
     }
     let mut keep_names: HashSet<String> = HashSet::new();
     for (_, rec) in manifest.code_records() {
+        if let Some(name) = Path::new(&rec.path).file_name().and_then(|n| n.to_str()) {
+            keep_names.insert(name.to_owned());
+            keep_names.insert(format!("{name}.br"));
+            keep_names.insert(format!("{name}.gz"));
+        }
+    }
+    for rec in manifest.wasm_chunks.values() {
         if let Some(name) = Path::new(&rec.path).file_name().and_then(|n| n.to_str()) {
             keep_names.insert(name.to_owned());
             keep_names.insert(format!("{name}.br"));
@@ -281,7 +295,9 @@ fn clean_stale_docs_wasm_assets(
         let Some(name_str) = name.to_str() else {
             continue;
         };
-        let owned_prefix = name_str.starts_with(BUNDLE_STEM) || name_str.starts_with("shim.");
+        let owned_prefix = name_str.starts_with(BUNDLE_STEM)
+            || name_str.starts_with("shim.")
+            || name_str.starts_with(nativeview_view::SPLIT_CHUNK_FILE_PREFIX);
         if !owned_prefix || keep_names.contains(name_str) {
             continue;
         }

@@ -283,7 +283,9 @@ fn landing_hero_preview_tabs_and_examples_gallery_are_interactive() {
         pr.maybe_find("treemap-pkg-chips").is_none(),
         "treemap package chips must be removed; tiles inside the treemap are clickable instead"
     );
+    let progress_ds = nativeview_docs_site::progress::data::progress_dataset();
     let cam_sel = nativeview_docs_site::progress::data::find_treemap_selection(
+        &progress_ds,
         Some("modules"),
         "modules",
         "camera",

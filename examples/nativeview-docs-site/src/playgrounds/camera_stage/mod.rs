@@ -26,7 +26,7 @@ use std::cell::Cell;
 
 use nativeview_reactive::{LocalSignal, create_effect, on_cleanup};
 use nativeview_style::TypedStyle;
-use nativeview_view::{Node, View, component};
+use nativeview_view::{Node, View, component, define_split_view};
 
 use adaptive::CameraChapter;
 use model::{Phase, Stage};
@@ -61,12 +61,49 @@ Node::new().with(table_effect(move || session_id.get(), |tx, node, &id| {
 camera.take_photo(session, PhotoCaptureOptions { format: PhotoCaptureFormat::Jpeg, quality: 92, .. },
     Box::new(|photo| println!("{} × {}", photo?.width, photo?.height)));"#;
 
+define_split_view!(
+    pg_camera_stage_split,
+    "pg_camera_stage",
+    || CameraStage::new(),
+    setup: |cx| {
+        #[cfg(all(target_arch = "wasm32", feature = "web"))]
+        {
+            use std::sync::Arc;
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static REGISTERED_GEN: AtomicU32 = AtomicU32::new(0);
+
+            nativeview_backend_web::register_lazy_web_systems(cx, "web:pg_camera_stage", |reg| {
+                reg.register(nativeview_camera_web::CameraWebSystem::new());
+            });
+            if let Some(env) = use_direct_host().peek_env()
+                && let Some(state) = nativeview_backend_web_runtime::WebDirectState::from_env(env)
+            {
+                let surface_gen = state.surface().reload_gen;
+                if REGISTERED_GEN.swap(surface_gen, Ordering::AcqRel) != surface_gen {
+                    let camera = nativeview_camera_web::web_camera();
+                    state.register_op(Box::new(nativeview_camera_web::web_camera_host_ops(
+                        Arc::clone(&camera),
+                    )));
+                    if let Ok(events) = nativeview_camera_web::subscribe_web_camera(
+                        &camera,
+                        state.event_sink(),
+                        state.surface(),
+                    ) {
+                        state.retain_guard(Box::new(events));
+                    }
+                }
+            }
+        }
+        let _ = cx;
+    }
+);
+
 /// Registers the stage under [`PLAYGROUND_ID`].
 pub fn register(reg: &mut PlaygroundRegistry) {
-    reg.register(
+    reg.register_split(
         PlaygroundMeta::new(PLAYGROUND_ID, "Live Camera", SOURCE)
             .with_default_height(440),
-        CameraStage::new,
+        pg_camera_stage_split,
     );
 }
 
