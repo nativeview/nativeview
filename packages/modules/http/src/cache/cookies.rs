@@ -4,10 +4,11 @@
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use minicbor::{Decode, Encode};
 
-use crate::cache::http_date::parse_http_date_ms;
+use crate::cache::date::parse_http_date_ms;
 use crate::cache::store::now_unix_ms;
 use crate::spec::{HttpCookie, HttpCookieConfig, HttpCookieMode, HttpCookieSameSite, HttpHeader};
 use crate::url::ParsedUrl;
@@ -85,6 +86,8 @@ struct JarInner {
 pub struct CookieJar {
     mode: HttpCookieMode,
     storage_path: Option<PathBuf>,
+    persist_lock: Mutex<()>,
+    tmp_nonce: AtomicU64,
     inner: Mutex<JarInner>,
 }
 
@@ -120,6 +123,8 @@ impl CookieJar {
         Self {
             mode: config.mode,
             storage_path,
+            persist_lock: Mutex::new(()),
+            tmp_nonce: AtomicU64::new(1),
             inner: Mutex::new(JarInner {
                 cookies: loaded,
                 next_seq,
@@ -144,8 +149,9 @@ impl CookieJar {
             if !h.name.eq_ignore_ascii_case("set-cookie") {
                 continue;
             }
-            if let Some(cookie) = parse_set_cookie(&h.value, parsed, now_ms) {
-                self.upsert_stored(cookie, now_ms);
+            if let Some(cookie) = parse_set_cookie(&h.value, parsed, now_ms)
+                && self.upsert_stored(cookie, parsed.is_https, now_ms)
+            {
                 changed = true;
             }
         }
@@ -156,7 +162,13 @@ impl CookieJar {
 
     /// Inserts or updates one explicit [`HttpCookie`] scoped to `parsed`.
     pub fn set_cookie(&self, parsed: &ParsedUrl, cookie: &HttpCookie) -> bool {
-        if !self.is_enabled() || cookie.name.is_empty() {
+        if !self.is_enabled()
+            || !is_valid_cookie_name(&cookie.name)
+            || !is_valid_cookie_value(&cookie.value)
+        {
+            return false;
+        }
+        if cookie.secure && !parsed.is_https {
             return false;
         }
         let now_ms = now_unix_ms();
@@ -172,8 +184,13 @@ impl CookieJar {
             _ => (req_host, true),
         };
         let path = match cookie.path.as_deref() {
-            Some(p) if p.starts_with('/') => p.to_owned(),
-            _ => default_cookie_path(&parsed.path_and_query),
+            Some(p)
+                if p.starts_with('/') && !p.bytes().any(|b| b < 0x20 || b == 0x7F || b == b';') =>
+            {
+                p.to_owned()
+            }
+            Some(_) => return false,
+            None => default_cookie_path(&parsed.path_and_query),
         };
         let expires_unix_ms = if let Some(max_age) = cookie.max_age_secs {
             if max_age <= 0 {
@@ -197,7 +214,9 @@ impl CookieJar {
             same_site,
             creation_seq: 0,
         };
-        self.upsert_stored(stored, now_ms);
+        if !self.upsert_stored(stored, parsed.is_https, now_ms) {
+            return false;
+        }
         self.persist();
         true
     }
@@ -246,6 +265,7 @@ impl CookieJar {
 
     /// Removes all cookies from memory and any persistent storage file.
     pub fn clear(&self) {
+        let _persist_guard = self.persist_lock.lock().unwrap_or_else(|e| e.into_inner());
         {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             st.cookies.clear();
@@ -255,24 +275,56 @@ impl CookieJar {
         }
     }
 
-    fn upsert_stored(&self, mut cookie: StoredCookie, now_ms: i64) {
+    fn upsert_stored(&self, mut cookie: StoredCookie, parsed_is_https: bool, now_ms: i64) -> bool {
+        if cookie.secure && !parsed_is_https {
+            return false;
+        }
         let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let expired = cookie.is_expired(now_ms);
-        st.cookies.retain(|c| {
-            !(c.name == cookie.name && c.domain == cookie.domain && c.path == cookie.path)
-                && !c.is_expired(now_ms)
+        st.cookies.retain(|c| !c.is_expired(now_ms));
+
+        // RFC 6265bis §5.7: an insecure origin may neither replace nor shadow a `Secure` cookie.
+        if !parsed_is_https
+            && st.cookies.iter().any(|c| {
+                c.secure
+                    && c.name == cookie.name
+                    && (domain_matches(&c.domain, &cookie.domain, false)
+                        || domain_matches(&cookie.domain, &c.domain, false))
+                    && path_matches(&cookie.path, &c.path)
+            })
+        {
+            return false;
+        }
+
+        let existing_idx = st.cookies.iter().position(|c| {
+            c.name == cookie.name
+                && c.domain == cookie.domain
+                && c.host_only == cookie.host_only
+                && c.path == cookie.path
         });
-        if !expired {
+        if let Some(idx) = existing_idx {
+            let existing = &st.cookies[idx];
+            let preserved_seq = existing.creation_seq;
+            st.cookies.remove(idx);
+            if !cookie.is_expired(now_ms) {
+                cookie.creation_seq = preserved_seq;
+                st.cookies.push(cookie);
+            }
+            return true;
+        }
+
+        if !cookie.is_expired(now_ms) {
             cookie.creation_seq = st.next_seq;
             st.next_seq = st.next_seq.wrapping_add(1);
             st.cookies.push(cookie);
         }
+        true
     }
 
     fn persist(&self) {
         let Some(ref path) = self.storage_path else {
             return;
         };
+        let _persist_guard = self.persist_lock.lock().unwrap_or_else(|e| e.into_inner());
         let now_ms = now_unix_ms();
         let persistent: Vec<StoredCookie> = {
             let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -282,16 +334,34 @@ impl CookieJar {
                 .cloned()
                 .collect()
         };
-        if let Some(parent) = path.parent() {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
             let _ = std::fs::create_dir_all(parent);
         }
         if let Ok(encoded) = minicbor::to_vec(&persistent) {
-            let tmp = path.with_extension("nvcookies.tmp");
+            let nonce = self.tmp_nonce.fetch_add(1, Ordering::Relaxed);
+            let tmp = path.with_extension(format!("{nonce}.nvcookies.tmp"));
             if std::fs::write(&tmp, &encoded).is_ok() {
-                let _ = std::fs::rename(&tmp, path);
+                if std::fs::rename(&tmp, path).is_err() {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+            } else {
+                let _ = std::fs::remove_file(&tmp);
             }
         }
     }
+}
+
+/// Accepts what user agents accept (RFC 6265bis §5.6), which is wider than the server grammar:
+/// names such as `cart[id]` and values such as base64 with `=` padding occur in practice. Only
+/// bytes that would break the `Cookie` header are refused.
+fn is_valid_cookie_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains('=') && is_valid_cookie_value(name)
+}
+
+fn is_valid_cookie_value(value: &str) -> bool {
+    value.trim().len() == value.len() && value.bytes().all(|b| b >= 0x20 && b != 0x7F && b != b';')
 }
 
 fn parse_set_cookie(raw: &str, parsed: &ParsedUrl, now_ms: i64) -> Option<StoredCookie> {
@@ -299,10 +369,10 @@ fn parse_set_cookie(raw: &str, parsed: &ParsedUrl, now_ms: i64) -> Option<Stored
     let first = parts.next()?.trim();
     let (name, value) = first.split_once('=')?;
     let name = name.trim();
-    if name.is_empty() {
+    let value = value.trim();
+    if !is_valid_cookie_name(name) || !is_valid_cookie_value(value) {
         return None;
     }
-    let value = value.trim();
 
     let req_host = parsed.host.to_ascii_lowercase();
     let mut domain = req_host.clone();
@@ -363,6 +433,10 @@ fn parse_set_cookie(raw: &str, parsed: &ParsedUrl, now_ms: i64) -> Option<Stored
         }
     }
 
+    if secure && !parsed.is_https {
+        return None;
+    }
+
     Some(StoredCookie {
         name: name.to_owned(),
         value: value.to_owned(),
@@ -414,6 +488,5 @@ fn path_matches(request_path: &str, cookie_path: &str) -> bool {
     if !request_path.starts_with(cookie_path) {
         return false;
     }
-    cookie_path.ends_with('/')
-        || request_path.as_bytes().get(cookie_path.len()) == Some(&b'/')
+    cookie_path.ends_with('/') || request_path.as_bytes().get(cookie_path.len()) == Some(&b'/')
 }

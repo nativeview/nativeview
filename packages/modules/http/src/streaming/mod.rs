@@ -5,24 +5,29 @@ pub mod body;
 pub mod ndjson;
 pub mod reader;
 pub mod sse;
+pub(crate) mod upload_channel;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use nativeview_abi::NvModStatus;
 
-use crate::client::HttpClient;
+use crate::client::{ExchangeKind, HttpClient};
 use crate::error::http_error_to_status;
+use crate::policy::DEFAULT_MAX_INFLIGHT;
 use crate::spec::{
-    HttpBodySource, HttpRequest, push_http_response_head, push_http_stream_chunk,
-    push_http_stream_closed,
+    HttpBodySource, HttpRequest, HttpTransactionMetrics, push_http_response_head,
+    push_http_stream_chunk, push_http_stream_closed,
 };
 
 pub use ndjson::{DEFAULT_MAX_NDJSON_LINE_BYTES, NdjsonParser, NdjsonStream};
 pub use reader::HttpResponseStream;
-pub use sse::{ReconnectingSseStream, SseEvent, SseParser, SseReconnectConfig, SseStream};
+pub use sse::{
+    DEFAULT_MAX_SSE_EVENT_BYTES, ReconnectingSseStream, SseEvent, SseParser, SseReconnectConfig,
+    SseStream,
+};
 
 use body::UploadChunkChannel;
 
@@ -52,21 +57,24 @@ impl StreamControl {
         self.cv.notify_all();
     }
 
-    /// Blocks until `credits > 0` or `cancel` is triggered, returning how many bytes may be read
-    /// in the next chunk (clamped to `MAX_CHUNK_EMIT_BYTES`).
-    fn wait_for_credit(&self) -> Option<usize> {
+    /// Blocks until `credits > 0`, `cancel` is triggered, or `deadline` expires, returning how many
+    /// bytes may be read in the next chunk (clamped to `MAX_CHUNK_EMIT_BYTES`).
+    fn wait_for_credit(&self, deadline: Instant) -> Result<usize, NvModStatus> {
         let mut guard = self.credits.lock().unwrap_or_else(|e| e.into_inner());
         loop {
             if self.cancel.load(Ordering::Acquire) {
-                return None;
+                return Err(NvModStatus::Cancelled);
             }
             if *guard > 0 {
                 let avail = usize::try_from(*guard).unwrap_or(MAX_CHUNK_EMIT_BYTES);
-                return Some(avail.min(MAX_CHUNK_EMIT_BYTES));
+                return Ok(avail.min(MAX_CHUNK_EMIT_BYTES));
             }
+            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+                return Err(NvModStatus::IoError);
+            };
             let (next, _) = self
                 .cv
-                .wait_timeout(guard, Duration::from_millis(50))
+                .wait_timeout(guard, rem.min(Duration::from_millis(50)))
                 .unwrap_or_else(|e| e.into_inner());
             guard = next;
         }
@@ -81,6 +89,7 @@ impl StreamControl {
 /// Manages active credit-gated streams across sessions for `HttpSpec`.
 pub(crate) struct StreamManager {
     next_stream_id: AtomicU64,
+    max_active_streams: usize,
     active: Arc<Mutex<HashMap<u64, Arc<StreamControl>>>>,
 }
 
@@ -93,8 +102,14 @@ impl Default for StreamManager {
 impl StreamManager {
     #[must_use]
     pub(crate) fn new() -> Self {
+        Self::with_max_active(DEFAULT_MAX_INFLIGHT)
+    }
+
+    #[must_use]
+    pub(crate) fn with_max_active(max_active_streams: usize) -> Self {
         Self {
             next_stream_id: AtomicU64::new(1),
+            max_active_streams: max_active_streams.max(1),
             active: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -109,8 +124,8 @@ impl StreamManager {
         initial_read_credits: u32,
     ) -> Result<u64, NvModStatus> {
         let is_push_upload = matches!(req.body_source, Some(HttpBodySource::Stream));
-        let upload_channel = is_push_upload
-            .then(|| Arc::new(UploadChunkChannel::new(UPLOAD_CHANNEL_BUFFER_BYTES)));
+        let upload_channel =
+            is_push_upload.then(|| Arc::new(UploadChunkChannel::new(UPLOAD_CHANNEL_BUFFER_BYTES)));
 
         let stream_id = self.next_stream_id.fetch_add(1, Ordering::Relaxed);
         let control = Arc::new(StreamControl {
@@ -123,6 +138,9 @@ impl StreamManager {
 
         {
             let mut map = self.active.lock().unwrap_or_else(|e| e.into_inner());
+            if map.len() >= self.max_active_streams {
+                return Err(NvModStatus::IoError);
+            }
             map.insert(stream_id, Arc::clone(&control));
         }
 
@@ -130,11 +148,18 @@ impl StreamManager {
         let spawn_res = std::thread::Builder::new()
             .name(format!("nv-http-stream-{stream_id}"))
             .spawn(move || {
-                run_stream_worker(stream_id, client, req, control, upload_channel);
+                let (status, metrics) =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        run_stream_worker(stream_id, &client, &req, &control, upload_channel)
+                    }))
+                    .unwrap_or((NvModStatus::InternalError, None));
+                // Releases producers still waiting in `write_stream_chunk`.
+                control.cancel();
                 active_map
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(&stream_id);
+                let _ = push_http_stream_closed(stream_id, status, metrics);
             });
         if spawn_res.is_err() {
             self.active
@@ -162,23 +187,30 @@ impl StreamManager {
         Ok(())
     }
 
-    pub(crate) fn write_stream_chunk(
+    pub(crate) fn write_stream_chunk_async(
         &self,
         stream_id: u64,
         data: Vec<u8>,
         eof: bool,
-    ) -> Result<(), NvModStatus> {
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+    ) {
         let ctrl = {
             let map = self.active.lock().unwrap_or_else(|e| e.into_inner());
             map.get(&stream_id).cloned()
         };
         let Some(ctrl) = ctrl else {
-            return Err(NvModStatus::NotFound);
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                on_done(Err(NvModStatus::NotFound));
+            }));
+            return;
         };
         let Some(ref ch) = ctrl.upload_channel else {
-            return Err(NvModStatus::InvalidArg);
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                on_done(Err(NvModStatus::InvalidArg));
+            }));
+            return;
         };
-        ch.push(data, eof).map_err(|e| http_error_to_status(&e))
+        ch.write_async(data, eof, on_done);
     }
 
     pub(crate) fn cancel_stream(&self, stream_id: u64) -> Result<(), NvModStatus> {
@@ -217,56 +249,43 @@ impl StreamManager {
     }
 }
 
+/// Delivers one stream and returns the status and metrics it closes with.
 fn run_stream_worker(
     stream_id: u64,
-    client: Arc<HttpClient>,
-    req: HttpRequest,
-    control: Arc<StreamControl>,
+    client: &HttpClient,
+    req: &HttpRequest,
+    control: &StreamControl,
     upload_channel: Option<Arc<UploadChunkChannel>>,
-) {
-    let mut stream = match client.open_response_stream_internal(
-        &req,
+) -> (NvModStatus, Option<HttpTransactionMetrics>) {
+    let mut stream = match client.open_exchange(
+        req,
         Arc::clone(&control.cancel),
+        ExchangeKind::Stream,
         upload_channel,
-        false,
     ) {
-        Ok(s) => s,
-        Err(err) => {
-            let _ = push_http_stream_closed(stream_id, http_error_to_status(&err), None);
-            return;
-        }
+        Ok(stream) => stream,
+        Err(err) => return (http_error_to_status(&err), None),
     };
-
     let _ = push_http_response_head(stream_id, stream.head().clone());
 
+    let deadline = stream.deadline();
     let mut scratch = vec![0u8; MAX_CHUNK_EMIT_BYTES];
-    loop {
-        let Some(allowed) = control.wait_for_credit() else {
-            let metrics = stream.finish_metrics();
-            let _ = push_http_stream_closed(stream_id, NvModStatus::Cancelled, Some(metrics));
-            return;
+    let status = loop {
+        let allowed = match control.wait_for_credit(deadline) {
+            Ok(n) => n,
+            Err(status) => break status,
         };
-        let want = allowed.min(scratch.len());
-        match stream.read_chunk(&mut scratch[..want]) {
+        match stream.read_chunk(&mut scratch[..allowed]) {
             Ok(0) => {
                 let _ = push_http_stream_chunk(stream_id, &[], true);
-                let metrics = stream.finish_metrics();
-                let _ = push_http_stream_closed(stream_id, NvModStatus::Ok, Some(metrics));
-                return;
+                break NvModStatus::Ok;
             }
             Ok(n) => {
                 control.consume_credit(n);
                 let _ = push_http_stream_chunk(stream_id, &scratch[..n], false);
             }
-            Err(err) => {
-                let metrics = stream.finish_metrics();
-                let _ = push_http_stream_closed(
-                    stream_id,
-                    http_error_to_status(&err),
-                    Some(metrics),
-                );
-                return;
-            }
+            Err(err) => break http_error_to_status(&err),
         }
-    }
+    };
+    (status, Some(stream.finish_metrics()))
 }

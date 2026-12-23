@@ -20,8 +20,8 @@ extension AppleUrlSessionEngine {
 
         let url = try SessionConfigBuilder.validateUrl(req.url, schemePolicy: session.config.schemePolicy)
         let methodStr = try SessionConfigBuilder.resolveMethod(method: req.method, customMethod: nil)
-        let timeoutMs = req.timeoutMs > 0 ? Int(req.timeoutMs) : NvHttpPolicy.defaultTimeoutMs
-        var urlReq = URLRequest(url: url, timeoutInterval: TimeInterval(timeoutMs) / 1000.0)
+        let limits = TimeLimits(timeoutMs: req.timeoutMs, kind: .transfer)
+        var urlReq = URLRequest(url: url, timeoutInterval: limits.idle)
         urlReq.httpMethod = methodStr
         if url.scheme?.lowercased() == "https" {
             urlReq.assumesHTTP3Capable = true
@@ -61,6 +61,7 @@ extension AppleUrlSessionEngine {
             expectedSha256: req.expectedSha256
         )
         transfers.markRunning(transferId: transferId)
+        session.delegate.enforce(limits, on: task)
         task.resume()
         return transferId
     }
@@ -79,8 +80,8 @@ extension AppleUrlSessionEngine {
             throw DirectError.status(ModStatus.invalidArg.rawValue)
         }
 
-        let timeoutMs = req.timeoutMs > 0 ? Int(req.timeoutMs) : NvHttpPolicy.defaultTimeoutMs
-        var urlReq = URLRequest(url: url, timeoutInterval: TimeInterval(timeoutMs) / 1000.0)
+        let limits = TimeLimits(timeoutMs: req.timeoutMs, kind: .transfer)
+        var urlReq = URLRequest(url: url, timeoutInterval: limits.idle)
         urlReq.httpMethod = methodStr
         if url.scheme?.lowercased() == "https" {
             urlReq.assumesHTTP3Capable = true
@@ -145,6 +146,7 @@ extension AppleUrlSessionEngine {
             stagedTempUploadURL: stagedTempUrl
         )
         transfers.markRunning(transferId: transferId)
+        session.delegate.enforce(limits, on: task)
         task.resume()
         return transferId
     }
@@ -179,6 +181,7 @@ extension AppleUrlSessionEngine {
             mode: req.mode,
             constraints: req.constraints
         )
+        let limits = TimeLimits(timeoutMs: req.timeoutMs, kind: .transfer)
         let task = targetSession.downloadTask(withResumeData: Data(req.resumeToken))
         if case .background(let opts) = req.mode, let earliestMs = opts.earliestBeginUnixMs {
             task.earliestBeginDate = Date(timeIntervalSince1970: Double(earliestMs) / 1000.0)
@@ -205,6 +208,7 @@ extension AppleUrlSessionEngine {
             expectedSha256: req.expectedSha256
         )
         transfers.markRunning(transferId: transferId)
+        session.delegate.enforce(limits, on: task)
         task.resume()
         return transferId
     }

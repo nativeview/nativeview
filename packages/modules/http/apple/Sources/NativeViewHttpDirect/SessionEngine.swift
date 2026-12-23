@@ -223,6 +223,11 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
 
         let existingContentType = req.headers
             .first(where: { $0.name.lowercased() == "content-type" })?.value
+        let limits = TimeLimits(
+            timeoutMs: req.timeoutMs,
+            readTimeoutMs: req.readTimeoutMs,
+            kind: .buffered
+        )
         let preparedBody: BodyStreamFactory.PreparedBody
         let urlReq: URLRequest
         let cachePolicy: HttpCachePolicy
@@ -238,7 +243,8 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
             (urlReq, cachePolicy) = try SessionConfigBuilder.buildUrlRequest(
                 req: req,
                 sessionConfig: session.config,
-                preparedBody: preparedBody
+                preparedBody: preparedBody,
+                limits: limits
             )
         } catch let err as DirectError {
             completion(.failure(err))
@@ -272,6 +278,7 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
             }
         )
         session.delegate.registerBuffered(task: task, entry: entry)
+        session.delegate.enforce(limits, on: task)
         task.resume()
     }
 
@@ -295,10 +302,16 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
             bodySource: req.bodySource,
             existingContentType: existingContentType
         )
+        let limits = TimeLimits(
+            timeoutMs: req.timeoutMs,
+            readTimeoutMs: req.readTimeoutMs,
+            kind: .stream(pushed: preparedBody.pushChannel != nil)
+        )
         let (urlReq, cachePolicy) = try SessionConfigBuilder.buildUrlRequest(
             req: req,
             sessionConfig: session.config,
-            preparedBody: preparedBody
+            preparedBody: preparedBody,
+            limits: limits
         )
         let (followRedirects, maxRedirects) = SessionConfigBuilder.resolveRedirectPolicy(
             req: req,
@@ -326,6 +339,7 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
             remainingCredits: UInt64(initialReadCredits)
         )
         session.delegate.registerStream(entry)
+        session.delegate.enforce(limits, on: task)
         task.resume()
         return streamId
     }
@@ -397,13 +411,20 @@ public final class AppleUrlSessionEngine: HybridHttpSpec, @unchecked Sendable {
             bodySource: nil,
             existingContentType: req.headers.first(where: { $0.name.lowercased() == "content-type" })?.value
         )
+        let limits = TimeLimits(
+            timeoutMs: req.timeoutMs,
+            readTimeoutMs: req.readTimeoutMs,
+            kind: .buffered
+        )
         let (urlReq, _) = try SessionConfigBuilder.buildUrlRequest(
             req: req,
             sessionConfig: session.config,
-            preparedBody: prepared
+            preparedBody: prepared,
+            limits: limits
         )
         let task = session.urlSession.dataTask(with: urlReq)
         task.priority = URLSessionTask.lowPriority
+        session.delegate.enforce(limits, on: task)
         task.resume()
         return true
     }

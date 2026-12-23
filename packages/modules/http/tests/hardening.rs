@@ -36,7 +36,11 @@ fn read_request(stream: &mut std::net::TcpStream) -> String {
 
 fn spawn_raw_server(
     responses: Vec<Vec<u8>>,
-) -> (std::net::SocketAddr, Arc<Mutex<Vec<String>>>, thread::JoinHandle<()>) {
+) -> (
+    std::net::SocketAddr,
+    Arc<Mutex<Vec<String>>>,
+    thread::JoinHandle<()>,
+) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
     let addr = listener.local_addr().expect("local_addr");
     let recorded = Arc::new(Mutex::new(Vec::new()));
@@ -74,7 +78,11 @@ fn rejects_excess_response_headers_and_premature_eof_before_terminator() {
     }
     exact.push_str("Content-Length: 2\r\n\r\nok");
 
-    let (addr, _, srv) = spawn_raw_server(vec![too_many.into_bytes(), premature_eof, exact.into_bytes()]);
+    let (addr, _, srv) = spawn_raw_server(vec![
+        too_many.into_bytes(),
+        premature_eof,
+        exact.into_bytes(),
+    ]);
     let client = HttpClient::with_ssrf_policy(SsrfPolicy::AllowLoopback);
 
     assert!(matches!(
@@ -321,7 +329,10 @@ fn request_headers_are_validated_upfront_before_dialing_and_duration_max_does_no
         name: "X-Bad".into(),
         value: "evil\r\nInjected: 1".into(),
     });
-    assert!(matches!(client.send(&bad), Err(HttpError::InvalidHeader(_))));
+    assert!(matches!(
+        client.send(&bad),
+        Err(HttpError::InvalidHeader(_))
+    ));
     assert!(
         listener.accept().is_err(),
         "invalid request header must fail before opening TCP connection"
@@ -358,7 +369,8 @@ fn direct_engine_survives_callback_panic_rejects_duplicate_id_supports_wire_canc
                         thread::sleep(Duration::from_millis(10));
                     }
                 } else {
-                    let resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+                    let resp =
+                        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
                     let _ = stream.write_all(resp.as_bytes());
                     let _ = stream.flush();
                 }
@@ -415,7 +427,9 @@ fn direct_engine_survives_callback_panic_rejects_duplicate_id_supports_wire_canc
         }),
     );
     assert!(matches!(
-        bad_cancel_rx.recv_timeout(Duration::from_secs(1)).expect("bad cancel reply"),
+        bad_cancel_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("bad cancel reply"),
         Err(TransportError::Invalid(_))
     ));
 
@@ -432,7 +446,8 @@ fn direct_engine_survives_callback_panic_rejects_duplicate_id_supports_wire_canc
         .expect("stall request id");
 
     let t_wait = Instant::now();
-    while stalled_accepted.load(Ordering::Acquire) < 1 && t_wait.elapsed() < Duration::from_secs(2) {
+    while stalled_accepted.load(Ordering::Acquire) < 1 && t_wait.elapsed() < Duration::from_secs(2)
+    {
         thread::sleep(Duration::from_millis(5));
     }
 
@@ -451,7 +466,9 @@ fn direct_engine_survives_callback_panic_rejects_duplicate_id_supports_wire_canc
         Ok(ref b) if b.is_empty()
     ));
     assert_eq!(
-        stall_rx.recv_timeout(Duration::from_secs(3)).expect("wire-cancelled"),
+        stall_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("wire-cancelled"),
         Err(NvModStatus::Cancelled)
     );
     drop(engine);
@@ -470,7 +487,8 @@ fn direct_engine_survives_callback_panic_rejects_duplicate_id_supports_wire_canc
         let _ = orig_tx.send(res);
     });
     let t_wait2 = Instant::now();
-    while stalled_accepted.load(Ordering::Acquire) < 2 && t_wait2.elapsed() < Duration::from_secs(2) {
+    while stalled_accepted.load(Ordering::Acquire) < 2 && t_wait2.elapsed() < Duration::from_secs(2)
+    {
         thread::sleep(Duration::from_millis(5));
     }
 
@@ -484,13 +502,17 @@ fn direct_engine_survives_callback_panic_rejects_duplicate_id_supports_wire_canc
         },
     );
     assert_eq!(
-        dup_rx.recv_timeout(Duration::from_secs(1)).expect("dup rejected"),
+        dup_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("dup rejected"),
         Err(NvModStatus::InvalidArg)
     );
     // Original cancel token for 777 must still work!
     HttpHybrid::send_cancel(&mut hybrid, 777);
     assert_eq!(
-        orig_rx.recv_timeout(Duration::from_secs(3)).expect("orig cancelled"),
+        orig_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("orig cancelled"),
         Err(NvModStatus::Cancelled)
     );
     drop(hybrid);
@@ -514,7 +536,9 @@ fn direct_engine_survives_callback_panic_rejects_duplicate_id_supports_wire_canc
     );
     drop(self_drop_engine);
     assert_eq!(
-        done_rx.recv_timeout(Duration::from_secs(3)).expect("self-drop must not deadlock"),
+        done_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("self-drop must not deadlock"),
         Ok(200)
     );
 
@@ -531,10 +555,16 @@ fn connect_cancellation_aborts_promptly_without_stalling_for_connect_timeout() {
     let client = HttpClient::with_ssrf_policy(SsrfPolicy::AllowLoopback);
     let cancel = AtomicBool::new(true);
     let err = client
-        .send_cancellable(&HttpRequest::get(format!("http://{addr}/cancelled")), &cancel)
+        .send_cancellable(
+            &HttpRequest::get(format!("http://{addr}/cancelled")),
+            &cancel,
+        )
         .expect_err("pre-cancelled must fail");
     assert_eq!(err, HttpError::Cancelled);
-    assert!(listener.accept().is_err(), "pre-cancelled request must not dial");
+    assert!(
+        listener.accept().is_err(),
+        "pre-cancelled request must not dial"
+    );
 
     // 2. Cancelling a long connect attempt to a non-routable TEST-NET-1 IP must return
     //    promptly (< 2s) rather than stalling for the 10s connect timeout.
@@ -551,7 +581,8 @@ fn connect_cancellation_aborts_promptly_without_stalling_for_connect_timeout() {
         cancel2_bg.store(true, Ordering::Release);
     });
     let t0 = Instant::now();
-    let res = blackhole_client.send_cancellable(&HttpRequest::get("http://192.0.2.1:81/"), &cancel2);
+    let res =
+        blackhole_client.send_cancellable(&HttpRequest::get("http://192.0.2.1:81/"), &cancel2);
     let elapsed = t0.elapsed();
     let _ = flipper.join();
     assert!(res.is_err(), "TEST-NET-1 dial must not succeed");

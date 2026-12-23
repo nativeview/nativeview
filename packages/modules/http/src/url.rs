@@ -50,16 +50,22 @@ pub fn parse_url(raw: &str, max_url_bytes: usize) -> Result<ParsedUrl, HttpError
         )));
     }
     if url.bytes().any(|b| b <= 0x1F || b == 0x7F) {
-        return Err(HttpError::InvalidUrl("URL contains ASCII control characters".into()));
+        return Err(HttpError::InvalidUrl(
+            "URL contains ASCII control characters".into(),
+        ));
     }
     let (is_https, rest) = if let Some(r) = strip_prefix_ignore_ascii_case(url, "https://") {
         (true, r)
     } else if let Some(r) = strip_prefix_ignore_ascii_case(url, "http://") {
         (false, r)
     } else if let Some((scheme, _)) = url.split_once(':') {
-        return Err(HttpError::SchemeBlocked(format!("unsupported scheme '{scheme}'")));
+        return Err(HttpError::SchemeBlocked(format!(
+            "unsupported scheme '{scheme}'"
+        )));
     } else {
-        return Err(HttpError::InvalidUrl("URL is missing http:// or https:// scheme".into()));
+        return Err(HttpError::InvalidUrl(
+            "URL is missing http:// or https:// scheme".into(),
+        ));
     };
 
     let rest = rest.split('#').next().unwrap_or(rest);
@@ -76,22 +82,32 @@ pub fn parse_url(raw: &str, max_url_bytes: usize) -> Result<ParsedUrl, HttpError
     };
 
     if authority.is_empty() {
-        return Err(HttpError::InvalidUrl("URL is missing host authority".into()));
+        return Err(HttpError::InvalidUrl(
+            "URL is missing host authority".into(),
+        ));
     }
     if authority.contains('@') {
-        return Err(HttpError::InvalidUrl("URL userinfo credentials are not permitted".into()));
+        return Err(HttpError::InvalidUrl(
+            "URL userinfo credentials are not permitted".into(),
+        ));
     }
     if authority.bytes().any(|b| b == b' ' || b == b'\\') {
-        return Err(HttpError::InvalidUrl("URL authority contains illegal whitespace or backslash".into()));
+        return Err(HttpError::InvalidUrl(
+            "URL authority contains illegal whitespace or backslash".into(),
+        ));
     }
     if path_and_query.bytes().any(|b| b == b' ') {
-        return Err(HttpError::InvalidUrl("URL path/query contains unencoded space".into()));
+        return Err(HttpError::InvalidUrl(
+            "URL path/query contains unencoded space".into(),
+        ));
     }
 
     let default_port = if is_https { 443 } else { 80 };
     let (host, port) = if let Some(after_open) = authority.strip_prefix('[') {
         let Some(close) = after_open.find(']') else {
-            return Err(HttpError::InvalidUrl("unterminated IPv6 host literal".into()));
+            return Err(HttpError::InvalidUrl(
+                "unterminated IPv6 host literal".into(),
+            ));
         };
         let host = &after_open[..close];
         if host.parse::<core::net::Ipv6Addr>().is_err() {
@@ -105,20 +121,28 @@ pub fn parse_url(raw: &str, max_url_bytes: usize) -> Result<ParsedUrl, HttpError
         } else if tail.is_empty() {
             default_port
         } else {
-            return Err(HttpError::InvalidUrl("invalid trailing characters after IPv6 host".into()));
+            return Err(HttpError::InvalidUrl(
+                "invalid trailing characters after IPv6 host".into(),
+            ));
         };
         (host, port)
     } else if let Some((h, p)) = authority.rsplit_once(':') {
         if h.contains(':') {
-            return Err(HttpError::InvalidUrl("IPv6 literal host must be enclosed in [...]".into()));
+            return Err(HttpError::InvalidUrl(
+                "IPv6 literal host must be enclosed in [...]".into(),
+            ));
         }
         if h.contains('[') || h.contains(']') {
-            return Err(HttpError::InvalidUrl("unexpected bracket in URL host".into()));
+            return Err(HttpError::InvalidUrl(
+                "unexpected bracket in URL host".into(),
+            ));
         }
         (h, parse_port(p)?)
     } else {
         if authority.contains('[') || authority.contains(']') {
-            return Err(HttpError::InvalidUrl("unexpected bracket in URL host".into()));
+            return Err(HttpError::InvalidUrl(
+                "unexpected bracket in URL host".into(),
+            ));
         }
         (authority, default_port)
     };
@@ -169,7 +193,9 @@ pub fn resolve_redirect(
 ) -> Result<ParsedUrl, HttpError> {
     let loc = location.trim();
     if loc.is_empty() {
-        return Err(HttpError::MalformedResponse("HTTP redirect Location header is empty".into()));
+        return Err(HttpError::MalformedResponse(
+            "HTTP redirect Location header is empty".into(),
+        ));
     }
     if starts_with_ignore_ascii_case(loc, "http://")
         || starts_with_ignore_ascii_case(loc, "https://")
@@ -181,11 +207,17 @@ pub fn resolve_redirect(
         return parse_url(&format!("{scheme}://{rest}"), max_url_bytes);
     }
     if loc.starts_with('/') {
-        return parse_url(&format!("{scheme}://{}{loc}", base.host_header), max_url_bytes);
+        return parse_url(
+            &format!("{scheme}://{}{loc}", base.host_header),
+            max_url_bytes,
+        );
     }
     if loc.starts_with('?') {
         let base_path = base.path_and_query.split('?').next().unwrap_or("/");
-        return parse_url(&format!("{scheme}://{}{base_path}{loc}", base.host_header), max_url_bytes);
+        return parse_url(
+            &format!("{scheme}://{}{base_path}{loc}", base.host_header),
+            max_url_bytes,
+        );
     }
     if loc.starts_with('#') {
         return parse_url(&format!("{}{loc}", base.to_url_string()), max_url_bytes);
@@ -209,13 +241,28 @@ pub fn resolve_redirect(
 /// Validates an RFC 7230 HTTP header name token (non-empty ASCII tchar, zero CR/LF/NUL/whitespace).
 pub fn validate_header_name(name: &str) -> Result<(), HttpError> {
     if name.is_empty() {
-        return Err(HttpError::InvalidHeader("header name must not be empty".into()));
+        return Err(HttpError::InvalidHeader(
+            "header name must not be empty".into(),
+        ));
     }
     let valid = name.bytes().all(|b| {
         b.is_ascii_alphanumeric()
             || matches!(
                 b,
-                b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
+                b'!' | b'#'
+                    | b'$'
+                    | b'%'
+                    | b'&'
+                    | b'\''
+                    | b'*'
+                    | b'+'
+                    | b'-'
+                    | b'.'
+                    | b'^'
+                    | b'_'
+                    | b'`'
+                    | b'|'
+                    | b'~'
             )
     });
     if !valid {
@@ -228,7 +275,10 @@ pub fn validate_header_name(name: &str) -> Result<(), HttpError> {
 
 /// Validates an HTTP header value (rejects `\r`, `\n`, `\0` and disallowed control bytes).
 pub fn validate_header_value(value: &str) -> Result<(), HttpError> {
-    if value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0 || (b < 0x20 && b != b'\t') || b == 0x7F) {
+    if value
+        .bytes()
+        .any(|b| b == b'\r' || b == b'\n' || b == 0 || (b < 0x20 && b != b'\t') || b == 0x7F)
+    {
         return Err(HttpError::InvalidHeader(
             "header value contains forbidden control or CRLF characters".into(),
         ));

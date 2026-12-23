@@ -132,6 +132,8 @@ All request/upload APIs share one `HttpBodySource`:
    - **Backpressure invariant**: The host never delivers more unread response bytes via `on_stream_chunk` than the caller's remaining `read_credits`. When credits reach `0`, the host pauses reading from the OS stream (`URLSession` suspend / `ReadableStreamDefaultReader` backpressure / socket stop-reading) until `grant_read_credits` refills the window. This guarantees bounded RAM even when downloading gigabytes over a fast link.
    - **SSE (`EventSource`) & NDJSON**: Built as pure, zero-duplication Rust stream adapters in `nativeview-http` on top of `open_stream` (parsing `data:`/`event:`/`id:`/`retry:`, automatic `Last-Event-ID` reconnect with backoff) rather than re-implementing SSE parsers in 6 languages.
 
+   - **Time limits**: `timeout_ms` is a total limit on every platform. Left at `0`, a buffered request gets `DEFAULT_TIMEOUT_MS`; a stream limits only the wait for the response head, because an event stream may stay open and silent; a file transfer has no total limit but fails after `TRANSFER_IDLE_TIMEOUT_MS` without progress. A pushed request body is not timed; the wait for the response starts when it ends. `read_timeout_ms` limits each wait for more bytes. In browsers a stalled upload is bounded only by `timeout_ms`, because `fetch` reports no upload progress.
+
 3. **Lifecycle-safe fire-and-forget**:
    ```rust
    fn send_beacon(&self, session_id: u64, req: HttpRequest) -> Result<bool, NvModStatus>;
@@ -165,7 +167,7 @@ fn ack_background_session(&self, background_session_id: String) -> Result<(), Nv
   - `conflict_policy`: `Overwrite` | `FailIfExists` | `ResumeIfCompatible`
   - `expected_sha256: Option<Vec<u8>>` (verified before atomic rename; mismatch fails with `NvModStatus::Codec` / `IntegrityMismatch`)
   - `mode: TransferMode`, `constraints: Option<NetworkConstraints>`
-- **Pause & Resume**:
+- **Pause & Resume** (downloads only; pausing an upload fails with `Unsupported`):
   - `pause_transfer` returns an opaque `resume_token: Vec<u8>` when resumable:
     - **Apple**: `URLSessionDownloadTask.cancel(byProducingResumeData:)` plist bytes.
     - **Android / Windows / Linux / Rust**: CBOR-encoded `{ url, etag, last_modified, bytes_written, temp_path }`, resumed with `Range: bytes=<n>-` + `If-Range: <etag-or-date>` (falling back to full restart if server replies `200` instead of `206`).

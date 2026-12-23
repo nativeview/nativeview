@@ -182,6 +182,19 @@ export function resolveMethod(req) {
   return upper;
 }
 
+/** Longest delay `setTimeout` accepts; anything above fires immediately. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * Runs `fn` after `ms`. Limits beyond what a timer can express (24 days) are not enforced.
+ * @param {() => void} fn
+ * @param {number} ms
+ * @returns {ReturnType<typeof setTimeout> | null}
+ */
+export function startTimer(fn, ms) {
+  return ms > 0 && ms <= MAX_TIMER_MS ? setTimeout(fn, ms) : null;
+}
+
 /**
  * Resolves effective request bounds clamped to `NvHttpPolicy`.
  * @param {BrowserHttpRequest} req

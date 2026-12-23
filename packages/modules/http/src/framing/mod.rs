@@ -1,10 +1,11 @@
-//! Bounded HTTP/1.1 request/response framing, keep-alive head parsing, and `CancellableStream`.
+//! Bounded HTTP/1.1 request/response framing, keep-alive head parsing, and body decoding.
 
+mod decode;
 mod response;
+mod wire;
 
-use std::io::{self, BufRead, BufReader, Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::io::{BufReader, Write};
+use std::time::Instant;
 
 use crate::error::HttpError;
 use crate::pool::TransportStream;
@@ -13,7 +14,12 @@ use crate::spec::{HttpHeader, HttpMethod, HttpProtocol};
 use crate::streaming::body::PreparedBody;
 use crate::url::{ParsedUrl, validate_header_name, validate_header_value};
 
+pub(crate) use decode::{ContentEncoding, Decoder};
 pub(crate) use response::{classify_response_body, exchange_http1_buffered, read_response_head};
+pub(crate) use wire::{
+    BodyFraming, BodyState, COMPRESSED_BODY_SLACK_BYTES, GuardedWriter, IoGuard, RawCap, clamp_len,
+    downcast_http_io_err, into_http_err, wrap_http_io_err,
+};
 
 /// Parsed HTTP/1.1 response head before reading the body.
 pub(crate) struct ParsedResponseHead {
@@ -51,128 +57,7 @@ pub(crate) struct ExchangeParams<'a> {
     pub follow_redirects: bool,
     pub keep_alive: bool,
     pub max_bytes: usize,
-    pub deadline: Instant,
-    pub read_timeout: Option<Duration>,
-    pub cancel: &'a AtomicBool,
-}
-
-/// Wraps a `Read + Write` stream with a short socket timeout slice so cooperative cancellation,
-/// per-operation read timeouts, and total request deadlines interrupt stalled reads/writes cleanly.
-pub(crate) struct CancellableStream<'a, S> {
-    inner: S,
-    deadline: Instant,
-    read_timeout: Option<Duration>,
-    cancel: &'a AtomicBool,
-}
-
-impl<'a, S> CancellableStream<'a, S> {
-    pub(crate) fn new(
-        inner: S,
-        deadline: Instant,
-        read_timeout: Option<Duration>,
-        cancel: &'a AtomicBool,
-    ) -> Self {
-        Self {
-            inner,
-            deadline,
-            read_timeout,
-            cancel,
-        }
-    }
-}
-
-impl<S: Read> Read for CancellableStream<'_, S> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let op_start = self.read_timeout.map(|_| Instant::now());
-        loop {
-            if self.cancel.load(Ordering::Acquire) {
-                return Err(wrap_http_io_err(HttpError::Cancelled));
-            }
-            let now = Instant::now();
-            if now >= self.deadline {
-                return Err(wrap_http_io_err(HttpError::Timeout(
-                    "HTTP request deadline exceeded".into(),
-                )));
-            }
-            if let (Some(rt), Some(start)) = (self.read_timeout, op_start)
-                && now.saturating_duration_since(start) >= rt
-            {
-                return Err(wrap_http_io_err(HttpError::Timeout(
-                    "HTTP read timeout exceeded".into(),
-                )));
-            }
-            match self.inner.read(buf) {
-                Ok(n) => return Ok(n),
-                Err(err)
-                    if matches!(
-                        err.kind(),
-                        io::ErrorKind::TimedOut
-                            | io::ErrorKind::WouldBlock
-                            | io::ErrorKind::Interrupted
-                    ) =>
-                {
-                    if self.cancel.load(Ordering::Acquire) {
-                        return Err(wrap_http_io_err(HttpError::Cancelled));
-                    }
-                    let now = Instant::now();
-                    if now >= self.deadline {
-                        return Err(wrap_http_io_err(HttpError::Timeout(err.to_string())));
-                    }
-                    if let (Some(rt), Some(start)) = (self.read_timeout, op_start)
-                        && now.saturating_duration_since(start) >= rt
-                    {
-                        return Err(wrap_http_io_err(HttpError::Timeout(
-                            "HTTP read timeout exceeded".into(),
-                        )));
-                    }
-                    continue;
-                }
-                Err(err) => return Err(err),
-            }
-        }
-    }
-}
-
-impl<S: Write> Write for CancellableStream<'_, S> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        loop {
-            if self.cancel.load(Ordering::Acquire) {
-                return Err(wrap_http_io_err(HttpError::Cancelled));
-            }
-            if Instant::now() >= self.deadline {
-                return Err(wrap_http_io_err(HttpError::Timeout(
-                    "HTTP request deadline exceeded".into(),
-                )));
-            }
-            match self.inner.write(buf) {
-                Ok(n) => return Ok(n),
-                Err(err)
-                    if matches!(
-                        err.kind(),
-                        io::ErrorKind::TimedOut
-                            | io::ErrorKind::WouldBlock
-                            | io::ErrorKind::Interrupted
-                    ) =>
-                {
-                    if self.cancel.load(Ordering::Acquire) {
-                        return Err(wrap_http_io_err(HttpError::Cancelled));
-                    }
-                    if Instant::now() >= self.deadline {
-                        return Err(wrap_http_io_err(HttpError::Timeout(err.to_string())));
-                    }
-                    continue;
-                }
-                Err(err) => return Err(err),
-            }
-        }
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        if self.cancel.load(Ordering::Acquire) {
-            return Err(wrap_http_io_err(HttpError::Cancelled));
-        }
-        self.inner.flush()
-    }
+    pub guard: IoGuard<'a>,
 }
 
 /// Validates an RFC 9110 HTTP method token (non-empty ASCII tchar).
@@ -189,45 +74,6 @@ pub(crate) fn is_idempotent_method(method_str: &str) -> bool {
         || method_str.eq_ignore_ascii_case("OPTIONS")
         || method_str.eq_ignore_ascii_case("PUT")
         || method_str.eq_ignore_ascii_case("DELETE")
-}
-
-#[inline]
-pub(crate) fn check_cancel_or_deadline(
-    cancel: &AtomicBool,
-    deadline: Instant,
-) -> Result<(), HttpError> {
-    if cancel.load(Ordering::Acquire) {
-        return Err(HttpError::Cancelled);
-    }
-    if Instant::now() >= deadline {
-        return Err(HttpError::Timeout("HTTP request deadline exceeded".into()));
-    }
-    Ok(())
-}
-
-pub(crate) fn map_io_err(err: io::Error, cancel: &AtomicBool, deadline: Instant) -> HttpError {
-    if let Some(http_err) = downcast_http_io_err(&err) {
-        return http_err;
-    }
-    if cancel.load(Ordering::Acquire) {
-        return HttpError::Cancelled;
-    }
-    if matches!(err.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)
-        || Instant::now() >= deadline
-    {
-        return HttpError::Timeout(err.to_string());
-    }
-    HttpError::Io(err.to_string())
-}
-
-pub(crate) fn wrap_http_io_err(err: HttpError) -> io::Error {
-    io::Error::other(err)
-}
-
-pub(crate) fn downcast_http_io_err(err: &io::Error) -> Option<HttpError> {
-    err.get_ref()
-        .and_then(|inner| inner.downcast_ref::<HttpError>())
-        .cloned()
 }
 
 /// Encodes an HTTP/1.1 request head into `out` after validating every caller header.
@@ -266,9 +112,7 @@ pub(crate) fn encode_request_head(
         out.extend_from_slice(b"Accept-Encoding: br, gzip, deflate\r\n");
     }
 
-    if !has_content_type
-        && let Some(auto_ct) = params.body.auto_content_type()
-    {
+    if !has_content_type && let Some(auto_ct) = params.body.auto_content_type() {
         let _ = write!(out, "Content-Type: {auto_ct}\r\n");
     }
 
@@ -287,9 +131,15 @@ pub(crate) fn encode_request_head(
     if params.body.is_chunked() {
         out.extend_from_slice(b"Transfer-Encoding: chunked\r\n");
     } else if let Some(len) = params.body.content_length() {
-        let method_expects_length = params.method_str.eq_ignore_ascii_case(HttpMethod::Post.as_str())
-            || params.method_str.eq_ignore_ascii_case(HttpMethod::Put.as_str())
-            || params.method_str.eq_ignore_ascii_case(HttpMethod::Patch.as_str());
+        let method_expects_length = params
+            .method_str
+            .eq_ignore_ascii_case(HttpMethod::Post.as_str())
+            || params
+                .method_str
+                .eq_ignore_ascii_case(HttpMethod::Put.as_str())
+            || params
+                .method_str
+                .eq_ignore_ascii_case(HttpMethod::Patch.as_str());
         if len > 0 || method_expects_length {
             let _ = write!(out, "Content-Length: {len}\r\n");
         }
@@ -310,7 +160,7 @@ pub(crate) fn send_and_read_head(
     metrics: &mut MetricsTracker,
     mut on_upload_progress: Option<&mut dyn FnMut(u64, Option<u64>)>,
 ) -> Result<ParsedResponseHead, HttpError> {
-    check_cancel_or_deadline(params.cancel, params.deadline)?;
+    params.guard.check()?;
 
     let total_body_len = params.body.content_length();
     let inline_coalesce = match params.body {
@@ -327,15 +177,11 @@ pub(crate) fn send_and_read_head(
     let send_start = Instant::now();
     let mut wire_sent = head.len() as u64;
     {
-        let mut cancel_w = CancellableStream::new(
-            reader.get_mut(),
-            params.deadline,
-            params.read_timeout,
-            params.cancel,
-        );
-        cancel_w
-            .write_all(&head)
-            .map_err(|e| map_io_err(e, params.cancel, params.deadline))?;
+        let mut writer = GuardedWriter {
+            inner: reader.get_mut(),
+            guard: params.guard,
+        };
+        writer.write_all(&head).map_err(into_http_err)?;
         if inline_coalesce.is_some() {
             if let Some(cb) = on_upload_progress.as_mut() {
                 cb(total_body_len.unwrap_or(0), total_body_len);
@@ -348,9 +194,8 @@ pub(crate) fn send_and_read_head(
                 }
             };
             let body_written = params.body.write_to(
-                &mut cancel_w,
-                params.cancel,
-                params.deadline,
+                &mut writer,
+                params.guard,
                 if has_progress {
                     Some(&mut progress_cb)
                 } else {
@@ -359,47 +204,12 @@ pub(crate) fn send_and_read_head(
             )?;
             wire_sent = wire_sent.saturating_add(body_written);
         }
-        cancel_w
-            .flush()
-            .map_err(|e| map_io_err(e, params.cancel, params.deadline))?;
+        writer.flush().map_err(into_http_err)?;
     }
     metrics.add_request_send_ms(elapsed_u32(send_start));
     metrics.add_request_wire_bytes(wire_sent);
 
     read_response_head(reader, params, auto_decompress, metrics)
-}
-
-/// Reads a single `\n`-terminated line into `out`, failing cleanly if the line exceeds `max_len`.
-pub(crate) fn read_line_bounded<R: BufRead>(
-    reader: &mut R,
-    out: &mut Vec<u8>,
-    max_len: usize,
-    cancel: &AtomicBool,
-    deadline: Instant,
-) -> Result<usize, HttpError> {
-    let mut total = 0usize;
-    loop {
-        check_cancel_or_deadline(cancel, deadline)?;
-        let avail = reader
-            .fill_buf()
-            .map_err(|e| map_io_err(e, cancel, deadline))?;
-        if avail.is_empty() {
-            return Ok(total);
-        }
-        let nl_pos = avail.iter().position(|&b| b == b'\n');
-        let take = nl_pos.map_or(avail.len(), |pos| pos + 1);
-        if total.saturating_add(take) > max_len {
-            return Err(HttpError::MalformedResponse(format!(
-                "HTTP header/status line exceeded {max_len} bytes"
-            )));
-        }
-        out.extend_from_slice(&avail[..take]);
-        reader.consume(take);
-        total += take;
-        if nl_pos.is_some() {
-            return Ok(total);
-        }
-    }
 }
 
 #[inline]

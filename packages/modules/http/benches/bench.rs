@@ -1,6 +1,8 @@
 //! Criterion micro-benchmarks for `nativeview-http` (SSRF IPv4/IPv6 CIDR classification,
 //! URL parsing, redirect resolution, and binary wire encode/decode of `HttpRequest`/`HttpResponse`).
 
+#![allow(clippy::unwrap_used)]
+
 #[cfg(target_arch = "wasm32")]
 fn main() {}
 

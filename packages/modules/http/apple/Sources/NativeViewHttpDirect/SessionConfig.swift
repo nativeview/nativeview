@@ -83,9 +83,8 @@ internal enum SessionConfigBuilder {
         applyTlsBounds(config.tls, to: cfg)
         try applyProxy(config.proxy, to: cfg)
 
-        let timeoutSec = TimeInterval(NvHttpPolicy.defaultTimeoutMs) / 1000.0
-        cfg.timeoutIntervalForRequest = timeoutSec
-        cfg.timeoutIntervalForResource = max(timeoutSec * 4.0, 60.0)
+        // Every request sets its own idle limit except downloads continued from resume data.
+        cfg.timeoutIntervalForRequest = TimeLimits.transferIdle
         return (cfg, cache, cookies)
     }
 
@@ -98,6 +97,7 @@ internal enum SessionConfigBuilder {
         let cfg = URLSessionConfiguration.background(withIdentifier: identifier)
         cfg.isDiscretionary = options.discretionary
         cfg.sessionSendsLaunchEvents = true
+        cfg.timeoutIntervalForRequest = TimeLimits.transferIdle
 
         var effectiveConstraints = constraintsOverride ?? sessionConfig.constraints
         if options.requiresUnmetered {
@@ -200,17 +200,17 @@ internal enum SessionConfigBuilder {
     static func buildUrlRequest(
         req: HttpRequest,
         sessionConfig: HttpSessionConfig,
-        preparedBody: BodyStreamFactory.PreparedBody
+        preparedBody: BodyStreamFactory.PreparedBody,
+        limits: TimeLimits
     ) throws -> (urlRequest: URLRequest, effectiveCachePolicy: HttpCachePolicy) {
         let url = try validateUrl(req.url, schemePolicy: sessionConfig.schemePolicy)
         let methodStr = try resolveMethod(method: req.method, customMethod: req.customMethod)
         let cachePolicy = req.cachePolicyOverride ?? sessionConfig.cache.policy
 
-        let timeoutMs = req.timeoutMs > 0 ? Int(req.timeoutMs) : NvHttpPolicy.defaultTimeoutMs
         var urlReq = URLRequest(
             url: url,
             cachePolicy: mapCachePolicy(cachePolicy),
-            timeoutInterval: TimeInterval(timeoutMs) / 1000.0
+            timeoutInterval: limits.idle
         )
         urlReq.httpMethod = methodStr
         if url.scheme?.lowercased() == "https" {

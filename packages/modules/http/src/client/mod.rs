@@ -8,7 +8,7 @@ mod execute;
 mod tls;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use crate::cache::{CookieJar, HttpCacheStore};
@@ -24,19 +24,43 @@ use crate::pool::{
 use crate::session::metrics::inject_w3c_trace_headers;
 use crate::session::{build_session_cache, build_session_cookies, merge_session_headers};
 use crate::spec::{
-    HttpCacheConfig, HttpCachePolicy, HttpCookie, HttpCookieConfig, HttpHeader,
-    HttpRedirectPolicy, HttpRequest, HttpResponse, HttpTracePropagation,
+    HttpCacheConfig, HttpCachePolicy, HttpCookie, HttpCookieConfig, HttpHeader, HttpRedirectPolicy,
+    HttpRequest, HttpResponse, HttpTracePropagation,
 };
 use crate::ssrf::{SchemePolicy, SsrfPolicy};
 use crate::streaming::reader::HttpResponseStream;
 use crate::url::{ParsedUrl, parse_url, validate_header_name, validate_header_value};
 
 #[cfg(feature = "https")]
-pub use tls::tls_config_with_roots;
-#[cfg(feature = "https")]
 pub(crate) use tls::tls_config_with_extra_pem;
+#[cfg(feature = "https")]
+pub use tls::tls_config_with_roots;
 
-const MAX_EFFECTIVE_TIMEOUT: Duration = Duration::from_secs(365 * 86_400);
+const UNBOUNDED_TIMEOUT: Duration = Duration::from_secs(10 * 365 * 86_400);
+const TRANSFER_IDLE_TIMEOUT: Duration =
+    Duration::from_millis(crate::policy::TRANSFER_IDLE_TIMEOUT_MS as u64);
+
+/// Kind of exchange, selecting which default limits apply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExchangeKind {
+    /// Response buffered in memory.
+    Buffered,
+    /// Response delivered incrementally to the caller.
+    Stream,
+    /// Payload moved to or from a file.
+    Transfer,
+}
+
+/// Resolved limits of one operation.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Timeouts {
+    pub deadline: Instant,
+    pub connect: Duration,
+    /// Idle limit until the response head has been received.
+    pub head_idle: Option<Duration>,
+    /// Idle limit while the response body is read.
+    pub body_idle: Option<Duration>,
+}
 
 /// Configuration for [`HttpClient`].
 #[derive(Debug, Clone)]
@@ -51,6 +75,8 @@ pub struct HttpClientConfig {
     pub read_timeout: Option<Duration>,
     /// Default total request timeout when [`HttpRequest::timeout_ms`] is `0` (default `15 s`).
     pub default_timeout: Duration,
+    /// Default HTTP 3xx redirect policy (`Follow` or `Manual`) when the request sets no override.
+    pub default_redirect_policy: HttpRedirectPolicy,
     /// Maximum 3xx redirect hops followed when redirects are enabled (default [`MAX_REDIRECTS`]).
     pub max_redirects: u32,
     /// Hard response body ceiling in bytes (default [`MAX_RESPONSE_BYTES`] = 16 MiB).
@@ -86,6 +112,9 @@ impl Default for HttpClientConfig {
             connect_timeout: Duration::from_millis(u64::from(DEFAULT_CONNECT_TIMEOUT_MS)),
             read_timeout: None,
             default_timeout: Duration::from_millis(u64::from(DEFAULT_TIMEOUT_MS)),
+            default_redirect_policy: HttpRedirectPolicy::Follow {
+                max_hops: MAX_REDIRECTS,
+            },
             max_redirects: MAX_REDIRECTS,
             max_response_bytes: MAX_RESPONSE_BYTES as usize,
             max_url_bytes: MAX_URL_BYTES as usize,
@@ -215,17 +244,14 @@ impl HttpClient {
         req: &HttpRequest,
         cancel: &AtomicBool,
     ) -> Result<HttpResponse, HttpError> {
-        self.send_cancellable_with_upload_progress(req, cancel, None)
+        self.execute_buffered(req, cancel, ExchangeKind::Buffered, None)
     }
 
     /// Opens an incremental streaming response without buffering the body in RAM.
-    pub fn open_response_stream(
-        &self,
-        req: &HttpRequest,
-        cancel: &AtomicBool,
-    ) -> Result<HttpResponseStream, HttpError> {
-        let arc_cancel = Arc::new(AtomicBool::new(cancel.load(Ordering::Acquire)));
-        self.open_response_stream_internal(req, arc_cancel, None, false)
+    ///
+    /// For live cooperative cancellation, use [`Self::open_response_stream_cancellable`].
+    pub fn open_response_stream(&self, req: &HttpRequest) -> Result<HttpResponseStream, HttpError> {
+        self.open_response_stream_cancellable(req, Arc::new(AtomicBool::new(false)))
     }
 
     /// Opens an incremental streaming response bound to a shared `Arc<AtomicBool>` cancellation flag.
@@ -234,41 +260,54 @@ impl HttpClient {
         req: &HttpRequest,
         cancel: Arc<AtomicBool>,
     ) -> Result<HttpResponseStream, HttpError> {
-        self.open_response_stream_internal(req, cancel, None, false)
+        self.open_exchange(req, cancel, ExchangeKind::Stream, None)
     }
 
-    pub(super) fn resolve_timeouts(
-        &self,
-        req: &HttpRequest,
-    ) -> Result<(Instant, Duration, Option<Duration>), HttpError> {
-        let total_timeout = if req.timeout_ms == 0 {
-            self.config.default_timeout
-        } else {
-            Duration::from_millis(u64::from(req.timeout_ms))
+    /// Resolves the limits of one operation.
+    ///
+    /// Buffered requests always have a total deadline. Streams and transfers have one only when
+    /// the caller asks for it, because their duration depends on the payload; a stalled peer is
+    /// caught by the idle limits instead.
+    pub(super) fn resolve_timeouts(&self, req: &HttpRequest, kind: ExchangeKind) -> Timeouts {
+        let non_zero = |ms: u32| (ms != 0).then(|| Duration::from_millis(u64::from(ms)));
+        let total = match (non_zero(req.timeout_ms), kind) {
+            (Some(explicit), _) => explicit,
+            (None, ExchangeKind::Buffered) => self.config.default_timeout,
+            (None, ExchangeKind::Stream | ExchangeKind::Transfer) => UNBOUNDED_TIMEOUT,
         };
-        let connect_timeout = if req.connect_timeout_ms == 0 {
-            self.config.connect_timeout
-        } else {
-            Duration::from_millis(u64::from(req.connect_timeout_ms))
+        let idle = non_zero(req.read_timeout_ms).or(self.config.read_timeout);
+        let (head_idle, body_idle) = match kind {
+            ExchangeKind::Buffered => (idle, idle),
+            // An open event stream may stay silent indefinitely once the server has answered.
+            ExchangeKind::Stream => (idle.or(Some(self.config.default_timeout)), idle),
+            ExchangeKind::Transfer => {
+                let limit = idle.or(Some(TRANSFER_IDLE_TIMEOUT));
+                (limit, limit)
+            }
         };
-        let read_timeout = if req.read_timeout_ms == 0 {
-            self.config.read_timeout
-        } else {
-            Some(Duration::from_millis(u64::from(req.read_timeout_ms)))
-        };
-        let now = Instant::now();
-        let deadline = now
-            .checked_add(total_timeout)
-            .or_else(|| now.checked_add(MAX_EFFECTIVE_TIMEOUT))
-            .ok_or_else(|| HttpError::Timeout("HTTP timeout exceeds system clock range".into()))?;
-        Ok((deadline, connect_timeout, read_timeout))
+        Timeouts {
+            deadline: Instant::now() + total.min(UNBOUNDED_TIMEOUT),
+            connect: non_zero(req.connect_timeout_ms).unwrap_or(self.config.connect_timeout),
+            head_idle,
+            body_idle,
+        }
     }
 
     pub(super) fn resolve_redirect_policy(&self, req: &HttpRequest) -> (bool, u32) {
         match req.redirect_policy_override {
             Some(HttpRedirectPolicy::Manual) => (false, 0),
             Some(HttpRedirectPolicy::Follow { max_hops }) => (true, max_hops),
-            None => (req.follow_redirects, self.config.max_redirects),
+            None => match self.config.default_redirect_policy {
+                HttpRedirectPolicy::Manual => (false, 0),
+                HttpRedirectPolicy::Follow { max_hops } => {
+                    let limit = if self.config.max_redirects != MAX_REDIRECTS {
+                        self.config.max_redirects
+                    } else {
+                        max_hops
+                    };
+                    (req.follow_redirects, limit)
+                }
+            },
         }
     }
 
@@ -301,11 +340,7 @@ impl HttpClient {
         Ok(headers)
     }
 
-    pub(super) fn attach_cookies_for_hop(
-        &self,
-        parsed: &ParsedUrl,
-        headers: &mut Vec<HttpHeader>,
-    ) {
+    pub(super) fn attach_cookies_for_hop(&self, parsed: &ParsedUrl, headers: &mut Vec<HttpHeader>) {
         let Some(ref jar) = self.cookies else {
             return;
         };

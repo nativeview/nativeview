@@ -293,3 +293,87 @@ test('BrowserTransferManager verifies SHA-256 mismatch failure, Content-Range pa
   assert.equal(uploadSawFormData, true);
   assert.ok(states.some((s) => s.transferId === ul && s.state === TransferStateCode.Completed && s.statusCode === 201));
 });
+
+test('a foreground download fails once the server stops sending, however long it ran before', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  /** @type {(value: { done: boolean, value?: Uint8Array }) => void} */
+  let deliver = () => {};
+  const states = [];
+  const manager = new BrowserTransferManager({
+    fetchImpl: async (url, init) => ({
+      status: 200,
+      url,
+      headers: new Headers(),
+      body: {
+        getReader: () => ({
+          read: () => new Promise((resolve, reject) => {
+            deliver = resolve;
+            init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+          }),
+          cancel: async () => {},
+        }),
+      },
+    }),
+    onState: (event) => states.push(event.state),
+  });
+  manager.startDownload(0n, { transferId: 'stalled', url: 'https://example.com/big', destPath: 'big.bin' });
+  await settle();
+  for (let i = 0; i < 5; i += 1) {
+    t.mock.timers.tick(NvHttpPolicy.transferIdleTimeoutMs - 1);
+    deliver({ done: false, value: ENC.encode('x') });
+    await settle();
+  }
+  assert.ok(!states.includes(TransferStateCode.Failed));
+  t.mock.timers.tick(NvHttpPolicy.transferIdleTimeoutMs);
+  await settle();
+  assert.equal(states.at(-1), TransferStateCode.Failed);
+});
+
+test('a range response that stops short or starts elsewhere never completes a download', async () => {
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  for (const contentRange of ['bytes 4-5/12', 'bytes 6-11/12', null]) {
+    let calls = 0;
+    let pull = () => {};
+    const states = [];
+    const manager = new BrowserTransferManager({
+      fetchImpl: async (url) => {
+        calls += 1;
+        const first = calls === 1;
+        const headers = new Headers(first ? { etag: '"v1"' } : {});
+        if (!first && contentRange) headers.set('content-range', contentRange);
+        let sent = false;
+        return {
+          status: first ? 200 : 206,
+          url,
+          headers,
+          body: {
+            getReader: () => ({
+              read: async () => {
+                if (!sent) {
+                  sent = true;
+                  return { done: false, value: ENC.encode(first ? 'abcd' : 'ef') };
+                }
+                if (first) await new Promise((resolve) => { pull = () => resolve(undefined); });
+                return { done: true };
+              },
+              cancel: async () => pull(),
+            }),
+            cancel: async () => {},
+          },
+        };
+      },
+      onState: (event) => states.push(event.state),
+    });
+    manager.startDownload(0n, { transferId: 'part', url: 'https://example.com/f', destPath: 'f' });
+    await settle();
+    const pausing = manager.pauseTransfer('part');
+    pull();
+    const token = await pausing;
+    assert.ok(token);
+    states.length = 0;
+    manager.resumeTransfer(0n, { transferId: 'part', resumeToken: token });
+    for (let i = 0; i < 10; i += 1) await settle();
+    assert.equal(states.at(-1), TransferStateCode.Failed, String(contentRange));
+  }
+});

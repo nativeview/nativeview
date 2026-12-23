@@ -86,7 +86,8 @@ mod native_exports {
             req: HttpRequest,
             on_done: impl FnOnce(Result<HttpResponse, NvModStatus>) + Send + 'static,
         ) {
-            self.0.send_with_session(request_id, session_id, req, on_done);
+            self.0
+                .send_with_session(request_id, session_id, req, on_done);
         }
         fn send_with_session_cancel(&mut self, request_id: u64) {
             self.0.send_with_session_cancel(request_id);
@@ -234,9 +235,21 @@ mod wasm_exports {
     unsafe extern "C" {
         fn start_fetch(request_id: u64, req_ptr: *const u8, req_len: usize) -> i32;
         fn cancel_fetch(request_id: u64);
-        fn open_stream(stream_id: u64, session_id: u64, req_ptr: *const u8, req_len: usize, credits: u32) -> i32;
+        fn open_stream(
+            stream_id: u64,
+            session_id: u64,
+            req_ptr: *const u8,
+            req_len: usize,
+            credits: u32,
+        ) -> i32;
         fn grant_read_credits(stream_id: u64, additional_bytes: u32) -> i32;
-        fn write_stream_chunk(request_id: u64, stream_id: u64, data_ptr: *const u8, data_len: usize, eof: u32) -> i32;
+        fn write_stream_chunk(
+            request_id: u64,
+            stream_id: u64,
+            data_ptr: *const u8,
+            data_len: usize,
+            eof: u32,
+        ) -> i32;
         fn cancel_stream(stream_id: u64) -> i32;
         fn send_beacon(req_ptr: *const u8, req_len: usize) -> i32;
         fn start_download(session_id: u64, req_ptr: *const u8, req_len: usize) -> i32;
@@ -259,11 +272,19 @@ mod wasm_exports {
     }
 
     fn slice_ptr(bytes: &[u8]) -> *const u8 {
-        if bytes.is_empty() { core::ptr::null() } else { bytes.as_ptr() }
+        if bytes.is_empty() {
+            core::ptr::null()
+        } else {
+            bytes.as_ptr()
+        }
     }
 
     fn rc_unit(rc: i32) -> Result<(), NvModStatus> {
-        if rc == NvModStatus::Ok.as_i32() { Ok(()) } else { Err(NvModStatus::from_i32(rc)) }
+        if rc == NvModStatus::Ok.as_i32() {
+            Ok(())
+        } else {
+            Err(NvModStatus::from_i32(rc))
+        }
     }
 
     fn encode_wire<T: NvEncode>(v: &T) -> Result<ByteWriter, NvModStatus> {
@@ -282,29 +303,51 @@ mod wasm_exports {
     }
 
     fn ensure_session(session_id: u64) -> Result<(), NvModStatus> {
-        if session_id == 0 || SESSIONS.with(|s| s.borrow().contains_key(&session_id)) { Ok(()) } else { Err(NvModStatus::NotFound) }
+        if session_id == 0 || SESSIONS.with(|s| s.borrow().contains_key(&session_id)) {
+            Ok(())
+        } else {
+            Err(NvModStatus::NotFound)
+        }
     }
 
     fn prepare_request(session_id: u64, mut req: HttpRequest) -> Result<HttpRequest, NvModStatus> {
-        if parse_url(&req.url, MAX_URL_BYTES as usize).is_err() { return Err(NvModStatus::InvalidArg); }
+        if parse_url(&req.url, MAX_URL_BYTES as usize).is_err() {
+            return Err(NvModStatus::InvalidArg);
+        }
         validate_headers(&req.headers)?;
-        if matches!(req.body_source, Some(HttpBodySource::File { .. })) { return Err(NvModStatus::Unsupported); }
+        if matches!(req.body_source, Some(HttpBodySource::File { .. })) {
+            return Err(NvModStatus::Unsupported);
+        }
         if session_id != 0 {
-            let cfg = SESSIONS.with(|s| s.borrow().get(&session_id).cloned()).ok_or(NvModStatus::NotFound)?;
+            let cfg = SESSIONS
+                .with(|s| s.borrow().get(&session_id).cloned())
+                .ok_or(NvModStatus::NotFound)?;
             for h in &cfg.default_headers {
-                if !req.headers.iter().any(|e| e.name.eq_ignore_ascii_case(&h.name)) {
+                if !req
+                    .headers
+                    .iter()
+                    .any(|e| e.name.eq_ignore_ascii_case(&h.name))
+                {
                     req.headers.push(h.clone());
                 }
             }
-            if req.redirect_policy_override.is_none() { req.redirect_policy_override = Some(cfg.redirect_policy); }
-            if req.cache_policy_override.is_none() { req.cache_policy_override = Some(cfg.cache.policy); }
+            if req.redirect_policy_override.is_none() {
+                req.redirect_policy_override = Some(cfg.redirect_policy);
+            }
+            if req.cache_policy_override.is_none() {
+                req.cache_policy_override = Some(cfg.cache.policy);
+            }
         }
         req.session_id = session_id;
         Ok(req)
     }
 
     fn alloc_transfer_id(supplied: &mut Option<String>, prefix: &str) -> String {
-        if let Some(id) = supplied.as_ref() && !id.trim().is_empty() { return id.trim().to_owned(); }
+        if let Some(id) = supplied.as_ref()
+            && !id.trim().is_empty()
+        {
+            return id.trim().to_owned();
+        }
         let id = format!("{prefix}-{}", next_id());
         *supplied = Some(id.clone());
         id
@@ -316,7 +359,12 @@ mod wasm_exports {
     pub struct WasmFetchHttpService;
 
     impl HttpHybrid for WasmFetchHttpService {
-        fn send(&mut self, request_id: u64, req: HttpRequest, on_done: impl FnOnce(Result<HttpResponse, NvModStatus>) + Send + 'static) {
+        fn send(
+            &mut self,
+            request_id: u64,
+            req: HttpRequest,
+            on_done: impl FnOnce(Result<HttpResponse, NvModStatus>) + Send + 'static,
+        ) {
             let sid = req.session_id;
             self.send_with_session(request_id, sid, req, on_done);
         }
@@ -325,24 +373,42 @@ mod wasm_exports {
             let cb = INFLIGHT.with(|slot| slot.borrow_mut().remove(&request_id));
             // SAFETY: Imported JS `nv_http_fetch.cancel_fetch` aborts any in-flight `AbortController`.
             unsafe { cancel_fetch(request_id) };
-            if let Some(done) = cb { done(Err(NvModStatus::Cancelled)); }
+            if let Some(done) = cb {
+                done(Err(NvModStatus::Cancelled));
+            }
         }
 
         fn capabilities(&mut self) -> Result<HttpCapabilities, NvModStatus> {
             // SAFETY: Stateless host query for Service Worker Background Fetch availability.
             let bg = unsafe { has_background_fetch() } != 0;
             Ok(HttpCapabilities {
-                http2: true, http3: true, streaming_response: true, streaming_request: true,
-                multipart_file_stream: false, background_download: bg, background_upload: bg,
-                pause_resume: true, cert_pinning: false, mtls_os_keystore: false, system_proxy: true,
-                auth_challenges: false, http_cache: true, cookie_jar: true, webview_cookie_sync: false,
-                transaction_metrics: true, keepalive_beacon: true, hardened_ssrf: false,
+                http2: true,
+                http3: true,
+                streaming_response: true,
+                streaming_request: true,
+                multipart_file_stream: false,
+                background_download: bg,
+                background_upload: bg,
+                pause_resume: true,
+                cert_pinning: false,
+                mtls_os_keystore: false,
+                system_proxy: true,
+                auth_challenges: false,
+                http_cache: true,
+                cookie_jar: true,
+                webview_cookie_sync: false,
+                transaction_metrics: true,
+                keepalive_beacon: true,
+                hardened_ssrf: false,
             })
         }
 
         fn create_session(&mut self, config: HttpSessionConfig) -> Result<u64, NvModStatus> {
             if config.engine == HttpEngine::HardenedRust
-                || matches!(config.ssrf_policy, HttpSsrfPolicy::BlockNonGlobal | HttpSsrfPolicy::BlockPrivate)
+                || matches!(
+                    config.ssrf_policy,
+                    HttpSsrfPolicy::BlockNonGlobal | HttpSsrfPolicy::BlockPrivate
+                )
             {
                 return Err(NvModStatus::Unsupported);
             }
@@ -353,15 +419,22 @@ mod wasm_exports {
         }
 
         fn close_session(&mut self, session_id: u64) -> Result<(), NvModStatus> {
-            if session_id == 0 { return Err(NvModStatus::InvalidArg); }
-            SESSIONS.with(|s| s.borrow_mut().remove(&session_id)).ok_or(NvModStatus::NotFound)?;
+            if session_id == 0 {
+                return Err(NvModStatus::InvalidArg);
+            }
+            SESSIONS
+                .with(|s| s.borrow_mut().remove(&session_id))
+                .ok_or(NvModStatus::NotFound)?;
             // SAFETY: Host cancels active streams and transfers belonging to `session_id`.
             unsafe { cancel_session(session_id) };
             Ok(())
         }
 
         fn send_with_session(
-            &mut self, request_id: u64, session_id: u64, req: HttpRequest,
+            &mut self,
+            request_id: u64,
+            session_id: u64,
+            req: HttpRequest,
             on_done: impl FnOnce(Result<HttpResponse, NvModStatus>) + Send + 'static,
         ) {
             let wire = match prepare_request(session_id, req).and_then(|r| encode_wire(&r)) {
@@ -379,31 +452,63 @@ mod wasm_exports {
             }
         }
 
-        fn send_with_session_cancel(&mut self, request_id: u64) { self.send_cancel(request_id); }
+        fn send_with_session_cancel(&mut self, request_id: u64) {
+            self.send_cancel(request_id);
+        }
 
-        fn open_stream(&mut self, session_id: u64, req: HttpRequest, initial_read_credits: u32) -> Result<u64, NvModStatus> {
+        fn open_stream(
+            &mut self,
+            session_id: u64,
+            req: HttpRequest,
+            initial_read_credits: u32,
+        ) -> Result<u64, NvModStatus> {
             let wire = encode_wire(&prepare_request(session_id, req)?)?;
             let stream_id = next_id();
             let bytes = wire.as_slice();
             // SAFETY: Host reads `ptr..len` synchronously before returning.
-            rc_unit(unsafe { open_stream(stream_id, session_id, slice_ptr(bytes), bytes.len(), initial_read_credits) })?;
+            rc_unit(unsafe {
+                open_stream(
+                    stream_id,
+                    session_id,
+                    slice_ptr(bytes),
+                    bytes.len(),
+                    initial_read_credits,
+                )
+            })?;
             Ok(stream_id)
         }
 
-        fn grant_read_credits(&mut self, stream_id: u64, additional_bytes: u32) -> Result<(), NvModStatus> {
+        fn grant_read_credits(
+            &mut self,
+            stream_id: u64,
+            additional_bytes: u32,
+        ) -> Result<(), NvModStatus> {
             // SAFETY: Scalar import into host JS stream controller.
             rc_unit(unsafe { grant_read_credits(stream_id, additional_bytes) })
         }
 
         fn write_stream_chunk(
-            &mut self, request_id: u64, stream_id: u64, data: &[u8], eof: bool,
+            &mut self,
+            request_id: u64,
+            stream_id: u64,
+            data: &[u8],
+            eof: bool,
             on_done: impl FnOnce(Result<(), NvModStatus>) + Send + 'static,
         ) {
             INFLIGHT_WRITE.with(|slot| slot.borrow_mut().insert(request_id, Box::new(on_done)));
             // SAFETY: Host synchronously copies `data` into the upload stream before returning.
-            let rc = unsafe { write_stream_chunk(request_id, stream_id, slice_ptr(data), data.len(), u32::from(eof)) };
+            let rc = unsafe {
+                write_stream_chunk(
+                    request_id,
+                    stream_id,
+                    slice_ptr(data),
+                    data.len(),
+                    u32::from(eof),
+                )
+            };
             if rc != NvModStatus::Ok.as_i32()
-                && let Some(done) = INFLIGHT_WRITE.with(|slot| slot.borrow_mut().remove(&request_id))
+                && let Some(done) =
+                    INFLIGHT_WRITE.with(|slot| slot.borrow_mut().remove(&request_id))
             {
                 done(Err(NvModStatus::from_i32(rc)));
             }
@@ -415,23 +520,26 @@ mod wasm_exports {
         }
 
         fn send_beacon(&mut self, session_id: u64, req: HttpRequest) -> Result<bool, NvModStatus> {
-            let payload_len = match req.body_source.as_ref() {
-                None => req.body.len(),
-                Some(HttpBodySource::Empty) => 0,
-                Some(HttpBodySource::Bytes(b)) => b.len(),
-                Some(_) => return Err(NvModStatus::InvalidArg),
-            };
-            if payload_len > MAX_BEACON_BYTES as usize { return Err(NvModStatus::InvalidArg); }
+            req.validate_beacon()?;
             let wire = encode_wire(&prepare_request(session_id, req)?)?;
             let bytes = wire.as_slice();
             // SAFETY: Host reads `ptr..len` synchronously (`1` = true, `0` = false, `< 0` = error).
             let rc = unsafe { send_beacon(slice_ptr(bytes), bytes.len()) };
-            if rc < 0 { Err(NvModStatus::from_i32(rc)) } else { Ok(rc != 0) }
+            if rc < 0 {
+                Err(NvModStatus::from_i32(rc))
+            } else {
+                Ok(rc != 0)
+            }
         }
 
-        fn start_download(&mut self, session_id: u64, mut req: DownloadRequest) -> Result<String, NvModStatus> {
+        fn start_download(
+            &mut self,
+            session_id: u64,
+            mut req: DownloadRequest,
+        ) -> Result<String, NvModStatus> {
             ensure_session(session_id)?;
-            if req.dest_path.trim().is_empty() || parse_url(&req.url, MAX_URL_BYTES as usize).is_err()
+            if req.dest_path.trim().is_empty()
+                || parse_url(&req.url, MAX_URL_BYTES as usize).is_err()
                 || req.expected_sha256.as_ref().is_some_and(|s| s.len() != 32)
             {
                 return Err(NvModStatus::InvalidArg);
@@ -445,13 +553,21 @@ mod wasm_exports {
             Ok(id)
         }
 
-        fn start_upload(&mut self, session_id: u64, mut req: UploadRequest) -> Result<String, NvModStatus> {
+        fn start_upload(
+            &mut self,
+            session_id: u64,
+            mut req: UploadRequest,
+        ) -> Result<String, NvModStatus> {
             ensure_session(session_id)?;
-            if parse_url(&req.url, MAX_URL_BYTES as usize).is_err() || matches!(req.body, HttpBodySource::Stream) {
+            if parse_url(&req.url, MAX_URL_BYTES as usize).is_err()
+                || matches!(req.body, HttpBodySource::Stream)
+            {
                 return Err(NvModStatus::InvalidArg);
             }
             validate_headers(&req.headers)?;
-            if matches!(req.body, HttpBodySource::File { .. }) { return Err(NvModStatus::Unsupported); }
+            if matches!(req.body, HttpBodySource::File { .. }) {
+                return Err(NvModStatus::Unsupported);
+            }
             let id = alloc_transfer_id(&mut req.transfer_id, "ul");
             let wire = encode_wire(&req)?;
             let bytes = wire.as_slice();
@@ -461,7 +577,9 @@ mod wasm_exports {
         }
 
         fn pause_transfer(
-            &mut self, request_id: u64, transfer_id: &str,
+            &mut self,
+            request_id: u64,
+            transfer_id: &str,
             on_done: impl FnOnce(Result<Option<Vec<u8>>, NvModStatus>) + Send + 'static,
         ) {
             INFLIGHT_PAUSE.with(|slot| slot.borrow_mut().insert(request_id, Box::new(on_done)));
@@ -469,16 +587,23 @@ mod wasm_exports {
             // SAFETY: Host synchronously reads UTF-8 `transfer_id`.
             let rc = unsafe { pause_transfer(request_id, slice_ptr(bytes), bytes.len()) };
             if rc != NvModStatus::Ok.as_i32()
-                && let Some(done) = INFLIGHT_PAUSE.with(|slot| slot.borrow_mut().remove(&request_id))
+                && let Some(done) =
+                    INFLIGHT_PAUSE.with(|slot| slot.borrow_mut().remove(&request_id))
             {
                 done(Err(NvModStatus::from_i32(rc)));
             }
         }
 
-        fn resume_transfer(&mut self, session_id: u64, mut req: ResumeTransferRequest) -> Result<String, NvModStatus> {
+        fn resume_transfer(
+            &mut self,
+            session_id: u64,
+            mut req: ResumeTransferRequest,
+        ) -> Result<String, NvModStatus> {
             ensure_session(session_id)?;
             validate_headers(&req.headers)?;
-            if req.expected_sha256.as_ref().is_some_and(|s| s.len() != 32) { return Err(NvModStatus::InvalidArg); }
+            if req.expected_sha256.as_ref().is_some_and(|s| s.len() != 32) {
+                return Err(NvModStatus::InvalidArg);
+            }
             let id = alloc_transfer_id(&mut req.transfer_id, "dl");
             let wire = encode_wire(&req)?;
             let bytes = wire.as_slice();
@@ -503,36 +628,72 @@ mod wasm_exports {
             out.unwrap_or_else(|| Ok(Vec::new()))
         }
 
-        fn ack_background_session(&mut self, _: &str) -> Result<(), NvModStatus> { Ok(()) }
-        fn clear_cache(&mut self, _: u64) -> Result<(), NvModStatus> { Err(NvModStatus::Unsupported) }
-        fn get_cookies(&mut self, _: u64, _: &str) -> Result<Vec<HttpCookie>, NvModStatus> { Err(NvModStatus::Unsupported) }
-        fn set_cookie(&mut self, _: u64, _: &str, _: HttpCookie) -> Result<(), NvModStatus> { Err(NvModStatus::Unsupported) }
-        fn clear_cookies(&mut self, _: u64) -> Result<(), NvModStatus> { Err(NvModStatus::Unsupported) }
-        fn respond_auth_challenge(&mut self, _: u64, _: AuthChallengeDecision) -> Result<(), NvModStatus> { Err(NvModStatus::Unsupported) }
+        fn ack_background_session(&mut self, _: &str) -> Result<(), NvModStatus> {
+            Ok(())
+        }
+        fn clear_cache(&mut self, _: u64) -> Result<(), NvModStatus> {
+            Err(NvModStatus::Unsupported)
+        }
+        fn get_cookies(&mut self, _: u64, _: &str) -> Result<Vec<HttpCookie>, NvModStatus> {
+            Err(NvModStatus::Unsupported)
+        }
+        fn set_cookie(&mut self, _: u64, _: &str, _: HttpCookie) -> Result<(), NvModStatus> {
+            Err(NvModStatus::Unsupported)
+        }
+        fn clear_cookies(&mut self, _: u64) -> Result<(), NvModStatus> {
+            Err(NvModStatus::Unsupported)
+        }
+        fn respond_auth_challenge(
+            &mut self,
+            _: u64,
+            _: AuthChallengeDecision,
+        ) -> Result<(), NvModStatus> {
+            Err(NvModStatus::Unsupported)
+        }
     }
 
     export_http_direct!(WasmFetchHttpService);
     nativeview_abi::export_wasm_direct_alloc!();
 
     unsafe fn raw_slice<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
-        if len == 0 || ptr.is_null() { &[] } else { unsafe { core::slice::from_raw_parts(ptr, len) } }
+        if len == 0 || ptr.is_null() {
+            &[]
+        } else {
+            unsafe { core::slice::from_raw_parts(ptr, len) }
+        }
     }
 
     /// Completes an in-flight WASM `nv_http_fetch` request (`status == 0` + wire `HttpResponse` or `< 0`).
     /// # Safety
     /// When `resp_len > 0`, `resp_ptr` must point to valid linear-memory bytes.
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn nv_http_wasm_complete(request_id: u64, status: i32, resp_ptr: *const u8, resp_len: usize) {
-        let Some(done) = INFLIGHT.with(|slot| slot.borrow_mut().remove(&request_id)) else { return };
-        if status < 0 { return done(Err(NvModStatus::from_i32(status))); }
-        done(HttpResponse::decode_exact(unsafe { raw_slice(resp_ptr, resp_len) }).map_err(|_| NvModStatus::Codec));
+    pub unsafe extern "C" fn nv_http_wasm_complete(
+        request_id: u64,
+        status: i32,
+        resp_ptr: *const u8,
+        resp_len: usize,
+    ) {
+        let Some(done) = INFLIGHT.with(|slot| slot.borrow_mut().remove(&request_id)) else {
+            return;
+        };
+        if status < 0 {
+            return done(Err(NvModStatus::from_i32(status)));
+        }
+        done(
+            HttpResponse::decode_exact(unsafe { raw_slice(resp_ptr, resp_len) })
+                .map_err(|_| NvModStatus::Codec),
+        );
     }
 
     /// Completes an in-flight `write_stream_chunk` call.
     #[unsafe(no_mangle)]
     pub extern "C" fn nv_http_wasm_write_chunk_done(request_id: u64, status: i32) {
         if let Some(done) = INFLIGHT_WRITE.with(|slot| slot.borrow_mut().remove(&request_id)) {
-            done(if status < 0 { Err(NvModStatus::from_i32(status)) } else { Ok(()) });
+            done(if status < 0 {
+                Err(NvModStatus::from_i32(status))
+            } else {
+                Ok(())
+            });
         }
     }
 
@@ -540,17 +701,33 @@ mod wasm_exports {
     /// # Safety
     /// When `token_len > 0`, `token_ptr` must point to valid linear-memory bytes.
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn nv_http_wasm_pause_complete(request_id: u64, status: i32, has_token: u32, token_ptr: *const u8, token_len: usize) {
-        let Some(done) = INFLIGHT_PAUSE.with(|slot| slot.borrow_mut().remove(&request_id)) else { return };
-        if status < 0 { return done(Err(NvModStatus::from_i32(status))); }
-        done(Ok((has_token != 0).then(|| unsafe { raw_slice(token_ptr, token_len) }.to_vec())));
+    pub unsafe extern "C" fn nv_http_wasm_pause_complete(
+        request_id: u64,
+        status: i32,
+        has_token: u32,
+        token_ptr: *const u8,
+        token_len: usize,
+    ) {
+        let Some(done) = INFLIGHT_PAUSE.with(|slot| slot.borrow_mut().remove(&request_id)) else {
+            return;
+        };
+        if status < 0 {
+            return done(Err(NvModStatus::from_i32(status)));
+        }
+        done(Ok((has_token != 0).then(|| {
+            unsafe { raw_slice(token_ptr, token_len) }.to_vec()
+        })));
     }
 
     /// Emits `response_head` for `stream_id` from wire-encoded `HttpResponseHead`.
     /// # Safety
     /// When `head_len > 0`, `head_ptr` must point to valid linear-memory bytes.
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn nv_http_wasm_emit_response_head(stream_id: u64, head_ptr: *const u8, head_len: usize) -> i32 {
+    pub unsafe extern "C" fn nv_http_wasm_emit_response_head(
+        stream_id: u64,
+        head_ptr: *const u8,
+        head_len: usize,
+    ) -> i32 {
         match HttpResponseHead::decode_exact(unsafe { raw_slice(head_ptr, head_len) }) {
             Ok(head) => push_http_response_head(stream_id, head).as_i32(),
             Err(_) => NvModStatus::Codec.as_i32(),
@@ -561,8 +738,18 @@ mod wasm_exports {
     /// # Safety
     /// When `chunk_len > 0`, `chunk_ptr` must point to valid linear-memory bytes.
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn nv_http_wasm_emit_stream_chunk(stream_id: u64, chunk_ptr: *const u8, chunk_len: usize, eof: u32) -> i32 {
-        push_http_stream_chunk(stream_id, unsafe { raw_slice(chunk_ptr, chunk_len) }, eof != 0).as_i32()
+    pub unsafe extern "C" fn nv_http_wasm_emit_stream_chunk(
+        stream_id: u64,
+        chunk_ptr: *const u8,
+        chunk_len: usize,
+        eof: u32,
+    ) -> i32 {
+        push_http_stream_chunk(
+            stream_id,
+            unsafe { raw_slice(chunk_ptr, chunk_len) },
+            eof != 0,
+        )
+        .as_i32()
     }
 
     /// Emits `stream_closed` for `stream_id` with optional wire-encoded `HttpTransactionMetrics`.
@@ -570,12 +757,18 @@ mod wasm_exports {
     /// When `metrics_len > 0`, `metrics_ptr` must point to valid linear-memory bytes.
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn nv_http_wasm_emit_stream_closed(
-        stream_id: u64, status: i32, has_metrics: u32, metrics_ptr: *const u8, metrics_len: usize,
+        stream_id: u64,
+        status: i32,
+        has_metrics: u32,
+        metrics_ptr: *const u8,
+        metrics_len: usize,
     ) -> i32 {
         let metrics = if has_metrics == 0 {
             None
         } else {
-            match HttpTransactionMetrics::decode_exact(unsafe { raw_slice(metrics_ptr, metrics_len) }) {
+            match HttpTransactionMetrics::decode_exact(unsafe {
+                raw_slice(metrics_ptr, metrics_len)
+            }) {
                 Ok(m) => Some(m),
                 Err(_) => return NvModStatus::Codec.as_i32(),
             }
@@ -587,7 +780,10 @@ mod wasm_exports {
     /// # Safety
     /// When `len > 0`, `ptr` must point to valid linear-memory bytes.
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn nv_http_wasm_emit_transfer_progress(ptr: *const u8, len: usize) -> i32 {
+    pub unsafe extern "C" fn nv_http_wasm_emit_transfer_progress(
+        ptr: *const u8,
+        len: usize,
+    ) -> i32 {
         match TransferProgress::decode_exact(unsafe { raw_slice(ptr, len) }) {
             Ok(p) => push_http_transfer_progress(p).as_i32(),
             Err(_) => NvModStatus::Codec.as_i32(),
@@ -611,9 +807,18 @@ mod wasm_exports {
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn nv_http_wasm_set_transfer_list(ptr: *const u8, len: usize) -> i32 {
         let mut r = ByteReader::new(unsafe { raw_slice(ptr, len) });
-        let parsed = Vec::<TransferInfo>::decode(&mut r).and_then(|v| { r.finish()?; Ok(v) }).map_err(|_| NvModStatus::Codec);
+        let parsed = Vec::<TransferInfo>::decode(&mut r)
+            .and_then(|v| {
+                r.finish()?;
+                Ok(v)
+            })
+            .map_err(|_| NvModStatus::Codec);
         let ok = parsed.is_ok();
         LAST_TRANSFERS.with(|slot| *slot.borrow_mut() = Some(parsed));
-        if ok { NvModStatus::Ok.as_i32() } else { NvModStatus::Codec.as_i32() }
+        if ok {
+            NvModStatus::Ok.as_i32()
+        } else {
+            NvModStatus::Codec.as_i32()
+        }
     }
 }

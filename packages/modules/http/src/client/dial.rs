@@ -1,12 +1,12 @@
 //! DNS resolution, SSRF validation, interruptible TCP dialing, TLS handshake, and socket slicing.
 
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use crate::connect::connect_interruptible;
 use crate::error::HttpError;
-use crate::framing::downcast_http_io_err;
+use crate::framing::{IoGuard, downcast_http_io_err};
 use crate::pool::{PooledConn, TransportStream};
 use crate::session::metrics::{MetricsTracker, elapsed_u32};
 use crate::ssrf::{SchemePolicy, is_loopback_ip, validate_resolved_addrs};
@@ -19,21 +19,19 @@ impl HttpClient {
         &self,
         parsed: &ParsedUrl,
         connect_timeout: Duration,
-        read_timeout: Option<Duration>,
-        deadline: Instant,
-        cancel: &AtomicBool,
+        guard: IoGuard<'_>,
         metrics: &mut MetricsTracker,
     ) -> Result<PooledConn, HttpError> {
-        let (tcp, remote_addr) = self.resolve_and_connect(
-            parsed,
-            connect_timeout,
-            read_timeout,
-            deadline,
-            cancel,
-            metrics,
-        )?;
+        let (tcp, remote_addr) =
+            self.resolve_and_connect(parsed, connect_timeout, guard, metrics)?;
         let transport = if parsed.is_https {
-            self.wrap_tls(tcp, &parsed.host, deadline, cancel, metrics)?
+            // The handshake is part of connecting, so a silent peer fails within that budget even
+            // when the request itself has no total deadline.
+            let handshake = IoGuard {
+                deadline: guard.deadline.min(Instant::now() + connect_timeout),
+                ..guard
+            };
+            self.wrap_tls(tcp, &parsed.host, handshake, metrics)?
         } else {
             TransportStream::Plain(tcp)
         };
@@ -44,18 +42,16 @@ impl HttpClient {
         &self,
         parsed: &ParsedUrl,
         connect_timeout: Duration,
-        read_timeout: Option<Duration>,
-        deadline: Instant,
-        cancel: &AtomicBool,
+        guard: IoGuard<'_>,
         metrics: &mut MetricsTracker,
     ) -> Result<(TcpStream, SocketAddr), HttpError> {
-        if cancel.load(Ordering::Acquire) {
-            return Err(HttpError::Cancelled);
-        }
+        guard.check()?;
         let dns_start = Instant::now();
         let addrs: Vec<SocketAddr> = (parsed.host.as_str(), parsed.port)
             .to_socket_addrs()
-            .map_err(|e| HttpError::Io(format!("DNS resolution failed for '{}': {e}", parsed.host)))?
+            .map_err(|e| {
+                HttpError::Io(format!("DNS resolution failed for '{}': {e}", parsed.host))
+            })?
             .collect();
         metrics.add_dns_ms(elapsed_u32(dns_start));
 
@@ -74,25 +70,20 @@ impl HttpClient {
 
         let mut last_err = None;
         for addr in addrs {
-            if cancel.load(Ordering::Acquire) {
-                return Err(HttpError::Cancelled);
-            }
-            if Instant::now() >= deadline {
-                return Err(HttpError::Timeout("HTTP connect deadline exceeded".into()));
-            }
+            guard.check()?;
             let conn_start = Instant::now();
-            match connect_interruptible(addr, connect_timeout, deadline, cancel) {
+            match connect_interruptible(addr, connect_timeout, guard.deadline, guard.cancel) {
                 Ok(stream) => {
                     metrics.add_connect_ms(elapsed_u32(conn_start));
                     let _ = stream.set_nodelay(true);
-                    configure_tcp_slice(&stream, deadline, read_timeout);
+                    configure_tcp_slice(&stream, guard);
                     return Ok((stream, addr));
                 }
                 Err(err) => {
                     if let Some(http_err) = downcast_http_io_err(&err) {
                         return Err(http_err);
                     }
-                    if cancel.load(Ordering::Acquire) {
+                    if guard.cancel.load(Ordering::Acquire) {
                         return Err(HttpError::Cancelled);
                     }
                     last_err = Some(err);
@@ -126,8 +117,7 @@ impl HttpClient {
         &self,
         tcp: TcpStream,
         host: &str,
-        deadline: Instant,
-        cancel: &AtomicBool,
+        guard: IoGuard<'_>,
         metrics: &mut MetricsTracker,
     ) -> Result<TransportStream, HttpError> {
         use std::sync::Arc;
@@ -142,26 +132,12 @@ impl HttpClient {
             .map_err(|e| HttpError::Io(format!("TLS init failed: {e}")))?;
         let mut tcp = tcp;
         while conn.is_handshaking() {
-            if cancel.load(Ordering::Acquire) {
-                return Err(HttpError::Cancelled);
-            }
-            if Instant::now() >= deadline {
-                return Err(HttpError::Timeout("TLS handshake deadline exceeded".into()));
-            }
-            match conn.complete_io(&mut tcp) {
-                Ok(_) => {}
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        std::io::ErrorKind::TimedOut
-                            | std::io::ErrorKind::WouldBlock
-                            | std::io::ErrorKind::Interrupted
-                    ) =>
-                {
-                    continue;
-                }
-                Err(e) => return Err(HttpError::Io(format!("TLS handshake failed: {e}"))),
-            }
+            guard
+                .retry(|| conn.complete_io(&mut tcp))
+                .map_err(|err| match err {
+                    HttpError::Io(e) => HttpError::Io(format!("TLS handshake failed: {e}")),
+                    other => other,
+                })?;
         }
         metrics.add_tls_ms(elapsed_u32(tls_start));
         Ok(TransportStream::Tls(Box::new(rustls::StreamOwned::new(
@@ -174,30 +150,25 @@ impl HttpClient {
         &self,
         _tcp: TcpStream,
         _host: &str,
-        _deadline: Instant,
-        _cancel: &AtomicBool,
+        _guard: IoGuard<'_>,
         _metrics: &mut MetricsTracker,
     ) -> Result<TransportStream, HttpError> {
         Err(HttpError::UnsupportedHttps)
     }
 }
 
-pub(super) fn configure_socket_slice(
-    stream: &TransportStream,
-    deadline: Instant,
-    read_timeout: Option<Duration>,
-) {
-    configure_tcp_slice(stream.tcp_ref(), deadline, read_timeout);
+pub(super) fn configure_socket_slice(stream: &TransportStream, guard: IoGuard<'_>) {
+    configure_tcp_slice(stream.tcp_ref(), guard);
 }
 
-fn configure_tcp_slice(tcp: &TcpStream, deadline: Instant, read_timeout: Option<Duration>) {
-    let rem = deadline
-        .checked_duration_since(Instant::now())
-        .unwrap_or(Duration::from_millis(1));
-    let max_slice = read_timeout.map_or(Duration::from_millis(100), |rt| {
-        rt.min(Duration::from_millis(100))
-    });
-    let slice = rem.min(max_slice).max(Duration::from_millis(1));
+/// Bounds blocking socket calls so [`IoGuard::retry`] regularly observes its limits.
+fn configure_tcp_slice(tcp: &TcpStream, guard: IoGuard<'_>) {
+    const MAX_SLICE: Duration = Duration::from_millis(100);
+    let slice = guard
+        .deadline
+        .saturating_duration_since(Instant::now())
+        .min(guard.idle_timeout.unwrap_or(MAX_SLICE))
+        .clamp(Duration::from_millis(1), MAX_SLICE);
     let _ = tcp.set_read_timeout(Some(slice));
     let _ = tcp.set_write_timeout(Some(slice));
 }

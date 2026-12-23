@@ -12,6 +12,7 @@ extension SessionDelegateBridge {
         didReceive response: URLResponse,
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
+        responseHeadArrived(for: dataTask)
         let key = ObjectIdentifier(dataTask)
         let httpResp = response as? HTTPURLResponse
 

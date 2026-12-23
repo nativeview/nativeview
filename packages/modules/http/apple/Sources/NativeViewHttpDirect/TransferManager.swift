@@ -379,7 +379,7 @@ internal final class AppleTransferTracker: Sendable {
         let extracted: (downloadTask: URLSessionDownloadTask?, destPath: String?, isUpload: Bool)? =
             state.withLockUnchecked { s in
                 guard var rec = s.records[transferId] else { return nil }
-                if rec.finalized || rec.info.state == .paused {
+                if rec.finalized || rec.info.isUpload || rec.info.state == .paused {
                     return (nil, rec.info.destPath, rec.info.isUpload)
                 }
                 rec.isPausing = true

@@ -218,7 +218,8 @@ pub struct HttpRequest {
     pub headers: Vec<HttpHeader>,
     /// Inline request payload bytes (must be empty when `body_source` is set).
     pub body: Vec<u8>,
-    /// Per-request total timeout in milliseconds (`0` uses `DEFAULT_TIMEOUT_MS`).
+    /// Total time allowed for the request in milliseconds. `0` allows `DEFAULT_TIMEOUT_MS` for a
+    /// buffered request and, for a stream, limits only the wait for the response head.
     pub timeout_ms: u32,
     /// Maximum response body size in bytes (`0` uses `MAX_RESPONSE_BYTES`; clamped to `MAX_RESPONSE_BYTES`).
     pub max_response_bytes: u32,
@@ -232,7 +233,7 @@ pub struct HttpRequest {
     pub body_source: Option<HttpBodySource>,
     /// Optional per-request TCP connect timeout in milliseconds (`0` uses session default).
     pub connect_timeout_ms: u32,
-    /// Optional per-request idle read timeout in milliseconds (`0` uses session default).
+    /// Longest wait for the next bytes from the server in milliseconds (`0` uses session default).
     pub read_timeout_ms: u32,
     /// Optional per-request redirect policy overriding `follow_redirects` and session defaults.
     pub redirect_policy_override: Option<HttpRedirectPolicy>,
@@ -308,7 +309,8 @@ pub struct DownloadRequest {
     pub mode: HttpTransferMode,
     /// Optional per-transfer network constraints.
     pub constraints: Option<HttpNetworkConstraints>,
-    /// Optional timeout in milliseconds (`0` uses session default).
+    /// Total time allowed for the transfer in milliseconds. `0` sets no total limit; the transfer
+    /// still fails after `TRANSFER_IDLE_TIMEOUT_MS` without progress.
     pub timeout_ms: u32,
 }
 
@@ -329,7 +331,8 @@ pub struct UploadRequest {
     pub mode: HttpTransferMode,
     /// Optional per-transfer network constraints.
     pub constraints: Option<HttpNetworkConstraints>,
-    /// Optional timeout in milliseconds (`0` uses session default).
+    /// Total time allowed for the transfer in milliseconds. `0` sets no total limit; the transfer
+    /// still fails after `TRANSFER_IDLE_TIMEOUT_MS` without progress.
     pub timeout_ms: u32,
 }
 
@@ -352,7 +355,8 @@ pub struct ResumeTransferRequest {
     pub mode: HttpTransferMode,
     /// Optional per-transfer network constraints.
     pub constraints: Option<HttpNetworkConstraints>,
-    /// Optional timeout in milliseconds (`0` uses session default).
+    /// Total time allowed for the transfer in milliseconds. `0` sets no total limit; the transfer
+    /// still fails after `TRANSFER_IDLE_TIMEOUT_MS` without progress.
     pub timeout_ms: u32,
 }
 

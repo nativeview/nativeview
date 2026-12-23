@@ -4,16 +4,22 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicU64;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use minicbor::{Decode, Encode};
-use nativeview_hash::xxh64;
 
-use crate::cache::http_date::parse_http_date_ms;
-use crate::spec::{HttpCacheConfig, HttpCachePolicy, HttpHeader, HttpMethod, HttpRequest, HttpResponse};
+use crate::cache::disk::{clear_disk_dir, load_disk_key, remove_disk_key, upsert_disk_entry};
+use crate::cache::freshness::{
+    CacheControlDirectives, compute_freshness_lifetime_ms, compute_initial_age_ms,
+    parse_cache_control,
+};
+use crate::spec::{
+    HttpCacheConfig, HttpCachePolicy, HttpHeader, HttpMethod, HttpRequest, HttpResponse,
+};
 
 #[derive(Debug, Clone, Encode, Decode)]
-struct CachedHeader {
+pub(super) struct CachedHeader {
     #[n(0)]
     name: String,
     #[n(1)]
@@ -21,7 +27,7 @@ struct CachedHeader {
 }
 
 #[derive(Debug, Clone, Encode, Decode)]
-struct CachedEntry {
+pub(super) struct CachedEntry {
     #[n(0)]
     status: u16,
     #[n(1)]
@@ -35,7 +41,7 @@ struct CachedEntry {
     #[n(5)]
     last_modified: Option<String>,
     #[n(6)]
-    vary_headers: Vec<(String, String)>,
+    pub(super) vary_headers: Vec<(String, String)>,
     #[n(7)]
     stored_at_ms: i64,
     #[n(8)]
@@ -50,7 +56,11 @@ impl CachedEntry {
     fn byte_size(&self) -> usize {
         self.body.len()
             + self.final_url.len()
-            + self.headers.iter().map(|h| h.name.len() + h.value.len()).sum::<usize>()
+            + self
+                .headers
+                .iter()
+                .map(|h| h.name.len() + h.value.len())
+                .sum::<usize>()
     }
 
     fn is_fresh(&self, now_ms: i64) -> bool {
@@ -110,10 +120,44 @@ struct StoreInner {
     access_seq: u64,
 }
 
+impl StoreInner {
+    fn next_access_seq(&mut self) -> u64 {
+        let seq = self.access_seq;
+        self.access_seq = seq.wrapping_add(1);
+        seq
+    }
+
+    /// Replaces the variant `entry` stands for, keeping `entry` only when it fits in `cap`.
+    fn put(&mut self, key: String, entry: CachedEntry, cap: usize) {
+        let bytes = entry.byte_size();
+        let fits = cap > 0 && bytes <= cap;
+        if !fits && !self.entries.contains_key(&key) {
+            return;
+        }
+        let variants = self.entries.entry(key.clone()).or_default();
+        if let Some(pos) = variants
+            .iter()
+            .position(|existing| existing.vary_headers == entry.vary_headers)
+        {
+            let old = variants.swap_remove(pos);
+            self.total_bytes = self.total_bytes.saturating_sub(old.byte_size());
+        }
+        if fits {
+            variants.push(entry);
+            self.total_bytes = self.total_bytes.saturating_add(bytes);
+            evict_lru_to_cap(self, cap);
+        } else if variants.is_empty() {
+            self.entries.remove(&key);
+        }
+    }
+}
+
 /// Thread-safe RFC 9111 HTTP response cache supporting in-memory and optional on-disk storage.
 pub struct HttpCacheStore {
     config: HttpCacheConfig,
     disk_dir: Option<PathBuf>,
+    disk_lock: Mutex<()>,
+    tmp_nonce: AtomicU64,
     inner: Mutex<StoreInner>,
 }
 
@@ -143,6 +187,8 @@ impl HttpCacheStore {
         Self {
             config,
             disk_dir,
+            disk_lock: Mutex::new(()),
+            tmp_nonce: AtomicU64::new(1),
             inner: Mutex::new(StoreInner {
                 entries: HashMap::new(),
                 total_bytes: 0,
@@ -159,7 +205,18 @@ impl HttpCacheStore {
 
     /// Looks up a cached response for `req` honoring `effective_policy` and `Vary` headers.
     pub fn lookup(&self, req: &HttpRequest, effective_policy: HttpCachePolicy) -> CacheLookup {
-        if !is_cacheable_method(req) {
+        self.lookup_with_headers(req, &req.headers, effective_policy)
+    }
+
+    /// Looks up a cached response using the effective outgoing request headers (including session
+    /// default headers, jar `Cookie`, and `Accept-Encoding`) for accurate `Vary` matching.
+    pub fn lookup_with_headers(
+        &self,
+        req: &HttpRequest,
+        effective_headers: &[HttpHeader],
+        effective_policy: HttpCachePolicy,
+    ) -> CacheLookup {
+        if !is_cacheable_method(req) || has_range_header(effective_headers) {
             return CacheLookup::Miss;
         }
         if matches!(
@@ -168,66 +225,79 @@ impl HttpCacheStore {
         ) {
             return CacheLookup::Miss;
         }
-        let req_cc = parse_cache_control(&req.headers);
+        let req_cc = parse_cache_control(effective_headers);
         if req_cc.no_store {
             return CacheLookup::Miss;
         }
 
         let key = cache_key(req);
         let now_ms = now_unix_ms();
+        let mem_cap = usize::try_from(self.config.memory_capacity_bytes).unwrap_or(usize::MAX);
 
-        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if !st.entries.contains_key(&key)
-            && let Some(disk_entries) = self.load_disk_key(&key)
-        {
-            let added: usize = disk_entries.iter().map(CachedEntry::byte_size).sum();
-            st.entries.insert(key.clone(), disk_entries);
-            st.total_bytes = st.total_bytes.saturating_add(added);
-        }
-
-        let next_seq = st.access_seq;
-        st.access_seq = st.access_seq.wrapping_add(1);
-
-        let Some(variants) = st.entries.get_mut(&key) else {
-            return CacheLookup::Miss;
-        };
-        let Some(entry) = variants.iter_mut().find(|e| e.matches_vary(&req.headers)) else {
-            return CacheLookup::Miss;
-        };
-        entry.last_access_seq = next_seq;
-
-        match effective_policy {
-            HttpCachePolicy::ReturnCacheElseLoad | HttpCachePolicy::ReturnCacheDontLoad => {
-                return CacheLookup::Hit(entry.to_response());
+        // Fast-path in-memory lookup.
+        let need_disk = {
+            let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let next_seq = st.next_access_seq();
+            if let Some(entry) = st
+                .entries
+                .get_mut(&key)
+                .and_then(|list| list.iter_mut().find(|e| e.matches_vary(effective_headers)))
+            {
+                entry.last_access_seq = next_seq;
+                return evaluate_entry(entry, &req_cc, effective_policy, now_ms);
             }
-            _ => {}
+            self.disk_dir.is_some()
+        };
+
+        if !need_disk {
+            return CacheLookup::Miss;
         }
 
-        let force_revalidate = req_cc.no_cache || req_cc.max_age == Some(0);
-        if !force_revalidate && entry.is_fresh(now_ms) {
-            return CacheLookup::Hit(entry.to_response());
+        // Load from disk outside `self.inner` mutex.
+        let disk_entries = {
+            let _disk_guard = self.disk_lock.lock().unwrap_or_else(|e| e.into_inner());
+            self.disk_dir
+                .as_deref()
+                .and_then(|dir| load_disk_key(dir, &key))
+        };
+        let Some(mut entry) = disk_entries
+            .into_iter()
+            .flatten()
+            .find(|e| e.matches_vary(effective_headers))
+        else {
+            return CacheLookup::Miss;
+        };
+        let result = evaluate_entry(&entry, &req_cc, effective_policy, now_ms);
+        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        // A response stored while the disk was read is newer than what the disk returned.
+        let superseded = st
+            .entries
+            .get(&key)
+            .is_some_and(|list| list.iter().any(|e| e.vary_headers == entry.vary_headers));
+        if !superseded {
+            entry.last_access_seq = st.next_access_seq();
+            st.put(key, entry, mem_cap);
         }
-
-        if entry.etag.is_some() || entry.last_modified.is_some() {
-            return CacheLookup::Revalidate {
-                stale: entry.to_response(),
-                etag: entry.etag.clone(),
-                last_modified: entry.last_modified.clone(),
-            };
-        }
-        CacheLookup::Miss
+        result
     }
 
     /// Invalidates cached entries for `url` when an unsafe method (`POST`/`PUT`/`PATCH`/`DELETE`) succeeds.
     pub fn invalidate_url(&self, url: &str) {
-        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        for prefix in ["GET ", "HEAD "] {
-            let key = format!("{prefix}{url}");
-            if let Some(removed) = st.entries.remove(&key) {
-                let bytes: usize = removed.iter().map(CachedEntry::byte_size).sum();
-                st.total_bytes = st.total_bytes.saturating_sub(bytes);
+        let keys = [format!("GET {url}"), format!("HEAD {url}")];
+        {
+            let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            for key in &keys {
+                if let Some(removed) = st.entries.remove(key) {
+                    let bytes: usize = removed.iter().map(CachedEntry::byte_size).sum();
+                    st.total_bytes = st.total_bytes.saturating_sub(bytes);
+                }
             }
-            self.remove_disk_key(&key);
+        }
+        if let Some(ref dir) = self.disk_dir {
+            let _disk_guard = self.disk_lock.lock().unwrap_or_else(|e| e.into_inner());
+            for key in &keys {
+                remove_disk_key(dir, key);
+            }
         }
     }
 
@@ -239,10 +309,25 @@ impl HttpCacheStore {
         requested_at_ms: i64,
         effective_policy: HttpCachePolicy,
     ) {
+        self.store_with_headers(req, &req.headers, resp, requested_at_ms, effective_policy);
+    }
+
+    /// Stores `resp` using the effective outgoing request headers for `Vary` calculation.
+    pub fn store_with_headers(
+        &self,
+        req: &HttpRequest,
+        effective_headers: &[HttpHeader],
+        resp: &HttpResponse,
+        requested_at_ms: i64,
+        effective_policy: HttpCachePolicy,
+    ) {
         if !is_cacheable_method(req) {
             if (200..400).contains(&resp.status) {
                 self.invalidate_url(&req.url);
             }
+            return;
+        }
+        if has_range_header(effective_headers) {
             return;
         }
         if effective_policy == HttpCachePolicy::NoStore {
@@ -254,7 +339,7 @@ impl HttpCacheStore {
         if !is_cacheable_status(resp.status) {
             return;
         }
-        let req_cc = parse_cache_control(&req.headers);
+        let req_cc = parse_cache_control(effective_headers);
         let resp_cc = parse_cache_control(&resp.headers);
         if req_cc.no_store || resp_cc.no_store {
             return;
@@ -282,7 +367,7 @@ impl HttpCacheStore {
         vary_names.sort();
         let vary_headers: Vec<(String, String)> = vary_names
             .iter()
-            .map(|name| (name.clone(), joined_header_value(&req.headers, name)))
+            .map(|name| (name.clone(), joined_header_value(effective_headers, name)))
             .collect();
 
         let etag = resp.header("etag").map(str::to_owned);
@@ -298,7 +383,7 @@ impl HttpCacheStore {
             return;
         }
 
-        let entry = CachedEntry {
+        let mut entry = CachedEntry {
             status: resp.status,
             headers: resp
                 .headers
@@ -320,36 +405,26 @@ impl HttpCacheStore {
         };
 
         let key = cache_key(req);
-        let entry_bytes = entry.byte_size();
-
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let st = &mut *guard;
-        let seq = st.access_seq;
-        st.access_seq = st.access_seq.wrapping_add(1);
-        let mut entry = entry;
-        entry.last_access_seq = seq;
-
         let mem_cap = usize::try_from(self.config.memory_capacity_bytes).unwrap_or(usize::MAX);
-        if mem_cap > 0 && entry_bytes <= mem_cap {
-            let variants = st.entries.entry(key.clone()).or_default();
-            if let Some(pos) = variants
-                .iter()
-                .position(|existing| existing.vary_headers == entry.vary_headers)
-            {
-                let old_bytes = variants[pos].byte_size();
-                st.total_bytes = st.total_bytes.saturating_sub(old_bytes);
-                variants[pos] = entry.clone();
-            } else {
-                variants.push(entry.clone());
-            }
-            st.total_bytes = st.total_bytes.saturating_add(entry_bytes);
-            evict_lru_to_cap(st, mem_cap);
-        }
+        let has_disk = self.disk_dir.is_some();
 
-        if let Some(variants) = st.entries.get(&key) {
-            self.save_disk_key(&key, variants);
-        } else if self.disk_dir.is_some() {
-            self.save_disk_key(&key, &[entry]);
+        let disk_entry: Option<CachedEntry> = {
+            let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            entry.last_access_seq = st.next_access_seq();
+            let for_disk = has_disk.then(|| entry.clone());
+            st.put(key.clone(), entry, mem_cap);
+            for_disk
+        };
+
+        if let (Some(dir), Some(disk_entry)) = (self.disk_dir.as_deref(), disk_entry) {
+            let _disk_guard = self.disk_lock.lock().unwrap_or_else(|e| e.into_inner());
+            upsert_disk_entry(
+                dir,
+                self.config.disk_capacity_bytes,
+                &self.tmp_nonce,
+                &key,
+                disk_entry,
+            );
         }
     }
 
@@ -357,6 +432,26 @@ impl HttpCacheStore {
     pub fn apply_not_modified(
         &self,
         req: &HttpRequest,
+        stale: HttpResponse,
+        not_modified: &HttpResponse,
+        requested_at_ms: i64,
+        effective_policy: HttpCachePolicy,
+    ) -> HttpResponse {
+        self.apply_not_modified_with_headers(
+            req,
+            &req.headers,
+            stale,
+            not_modified,
+            requested_at_ms,
+            effective_policy,
+        )
+    }
+
+    /// Merges headers from a `304 Not Modified` response into `stale` using effective request headers.
+    pub fn apply_not_modified_with_headers(
+        &self,
+        req: &HttpRequest,
+        effective_headers: &[HttpHeader],
         mut stale: HttpResponse,
         not_modified: &HttpResponse,
         requested_at_ms: i64,
@@ -368,7 +463,13 @@ impl HttpCacheStore {
                 .retain(|existing| !existing.name.eq_ignore_ascii_case(&hdr.name));
         }
         stale.headers.extend(not_modified.headers.iter().cloned());
-        self.store(req, &stale, requested_at_ms, effective_policy);
+        self.store_with_headers(
+            req,
+            effective_headers,
+            &stale,
+            requested_at_ms,
+            effective_policy,
+        );
         stale
     }
 
@@ -379,51 +480,39 @@ impl HttpCacheStore {
             st.entries.clear();
             st.total_bytes = 0;
         }
-        if let Some(ref dir) = self.disk_dir
-            && let Ok(rd) = std::fs::read_dir(dir)
-        {
-            for entry in rd.flatten() {
-                let p = entry.path();
-                if p.extension().is_some_and(|e| e == "nvcache") {
-                    let _ = std::fs::remove_file(p);
-                }
-            }
+        if let Some(ref dir) = self.disk_dir {
+            let _disk_guard = self.disk_lock.lock().unwrap_or_else(|e| e.into_inner());
+            clear_disk_dir(dir);
         }
     }
+}
 
-    fn disk_path_for(&self, key: &str) -> Option<PathBuf> {
-        let dir = self.disk_dir.as_ref()?;
-        let hash = xxh64(key.as_bytes(), 0x4E56_4341_4348_4531);
-        Some(dir.join(format!("{hash:016x}.nvcache")))
+fn evaluate_entry(
+    entry: &CachedEntry,
+    req_cc: &CacheControlDirectives,
+    effective_policy: HttpCachePolicy,
+    now_ms: i64,
+) -> CacheLookup {
+    match effective_policy {
+        HttpCachePolicy::ReturnCacheElseLoad | HttpCachePolicy::ReturnCacheDontLoad => {
+            return CacheLookup::Hit(entry.to_response());
+        }
+        _ => {}
     }
 
-    fn load_disk_key(&self, key: &str) -> Option<Vec<CachedEntry>> {
-        let path = self.disk_path_for(key)?;
-        let bytes = std::fs::read(path).ok()?;
-        minicbor::decode::<Vec<CachedEntry>>(&bytes).ok()
+    let force_revalidate = req_cc.no_cache || req_cc.max_age == Some(0);
+    if !force_revalidate && entry.is_fresh(now_ms) {
+        return CacheLookup::Hit(entry.to_response());
     }
 
-    fn save_disk_key(&self, key: &str, entries: &[CachedEntry]) {
-        let Some(path) = self.disk_path_for(key) else {
-            return;
+    if entry.etag.is_some() || entry.last_modified.is_some() {
+        return CacheLookup::Revalidate {
+            stale: entry.to_response(),
+            etag: entry.etag.clone(),
+            last_modified: entry.last_modified.clone(),
         };
-        let Ok(encoded) = minicbor::to_vec(entries) else {
-            return;
-        };
-        if encoded.len() as u64 > self.config.disk_capacity_bytes {
-            return;
-        }
-        let tmp = path.with_extension("nvcache.tmp");
-        if std::fs::write(&tmp, &encoded).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
     }
-
-    fn remove_disk_key(&self, key: &str) {
-        if let Some(path) = self.disk_path_for(key) {
-            let _ = std::fs::remove_file(path);
-        }
-    }
+    CacheLookup::Miss
 }
 
 fn evict_lru_to_cap(st: &mut StoreInner, cap: usize) {
@@ -450,80 +539,11 @@ fn evict_lru_to_cap(st: &mut StoreInner, cap: usize) {
     }
 }
 
-#[derive(Default)]
-struct CacheControlDirectives {
-    no_store: bool,
-    no_cache: bool,
-    max_age: Option<i64>,
+fn has_range_header(headers: &[HttpHeader]) -> bool {
+    headers.iter().any(|h| h.name.eq_ignore_ascii_case("range"))
 }
 
-fn parse_cache_control(headers: &[HttpHeader]) -> CacheControlDirectives {
-    let mut out = CacheControlDirectives::default();
-    for h in headers {
-        if !h.name.eq_ignore_ascii_case("cache-control") {
-            continue;
-        }
-        for raw_dir in h.value.split(',') {
-            let dir = raw_dir.trim();
-            if dir.is_empty() {
-                continue;
-            }
-            let (name, val) = dir.split_once('=').unwrap_or((dir, ""));
-            let name = name.trim();
-            if name.eq_ignore_ascii_case("no-store") {
-                out.no_store = true;
-            } else if name.eq_ignore_ascii_case("no-cache") {
-                out.no_cache = true;
-            } else if name.eq_ignore_ascii_case("max-age") {
-                let cleaned = val.trim().trim_matches('"');
-                if let Ok(secs) = cleaned.parse::<i64>() {
-                    out.max_age = Some(secs.max(0));
-                }
-            }
-        }
-    }
-    out
-}
-
-fn compute_freshness_lifetime_ms(
-    headers: &[HttpHeader],
-    cc: &CacheControlDirectives,
-    now_ms: i64,
-) -> i64 {
-    if let Some(secs) = cc.max_age {
-        return secs.saturating_mul(1000);
-    }
-    let expires_ms = headers
-        .iter()
-        .find(|h| h.name.eq_ignore_ascii_case("expires"))
-        .and_then(|h| parse_http_date_ms(&h.value));
-    if let Some(exp) = expires_ms {
-        let base_ms = headers
-            .iter()
-            .find(|h| h.name.eq_ignore_ascii_case("date"))
-            .and_then(|h| parse_http_date_ms(&h.value))
-            .unwrap_or(now_ms);
-        return exp.saturating_sub(base_ms).max(0);
-    }
-    0
-}
-
-fn compute_initial_age_ms(headers: &[HttpHeader], requested_at_ms: i64, now_ms: i64) -> i64 {
-    let apparent_age = headers
-        .iter()
-        .find(|h| h.name.eq_ignore_ascii_case("date"))
-        .and_then(|h| parse_http_date_ms(&h.value))
-        .map_or(0, |date_ms| now_ms.saturating_sub(date_ms).max(0));
-    let age_val_ms = headers
-        .iter()
-        .find(|h| h.name.eq_ignore_ascii_case("age"))
-        .and_then(|h| h.value.trim().parse::<i64>().ok())
-        .map_or(0, |s| s.max(0).saturating_mul(1000));
-    let response_delay = now_ms.saturating_sub(requested_at_ms).max(0);
-    apparent_age.max(age_val_ms.saturating_add(response_delay))
-}
-
-fn is_cacheable_method(req: &HttpRequest) -> bool {
+pub(crate) fn is_cacheable_method(req: &HttpRequest) -> bool {
     if let Some(ref custom) = req.custom_method {
         custom.eq_ignore_ascii_case("GET") || custom.eq_ignore_ascii_case("HEAD")
     } else {
@@ -532,7 +552,10 @@ fn is_cacheable_method(req: &HttpRequest) -> bool {
 }
 
 fn is_cacheable_status(status: u16) -> bool {
-    matches!(status, 200 | 203 | 204 | 206 | 300 | 301 | 404 | 405 | 410 | 414 | 501)
+    matches!(
+        status,
+        200 | 203 | 204 | 300 | 301 | 404 | 405 | 410 | 414 | 501
+    )
 }
 
 fn cache_key(req: &HttpRequest) -> String {

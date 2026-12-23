@@ -60,33 +60,30 @@ fn parse_asctime(s: &str) -> Option<i64> {
 }
 
 fn parse_month(tok: &str) -> Option<u32> {
-    if tok.len() < 3 {
-        return None;
-    }
-    let prefix = &tok[..3];
-    if prefix.eq_ignore_ascii_case("jan") {
+    let prefix = tok.as_bytes().get(..3)?;
+    if prefix.eq_ignore_ascii_case(b"jan") {
         Some(1)
-    } else if prefix.eq_ignore_ascii_case("feb") {
+    } else if prefix.eq_ignore_ascii_case(b"feb") {
         Some(2)
-    } else if prefix.eq_ignore_ascii_case("mar") {
+    } else if prefix.eq_ignore_ascii_case(b"mar") {
         Some(3)
-    } else if prefix.eq_ignore_ascii_case("apr") {
+    } else if prefix.eq_ignore_ascii_case(b"apr") {
         Some(4)
-    } else if prefix.eq_ignore_ascii_case("may") {
+    } else if prefix.eq_ignore_ascii_case(b"may") {
         Some(5)
-    } else if prefix.eq_ignore_ascii_case("jun") {
+    } else if prefix.eq_ignore_ascii_case(b"jun") {
         Some(6)
-    } else if prefix.eq_ignore_ascii_case("jul") {
+    } else if prefix.eq_ignore_ascii_case(b"jul") {
         Some(7)
-    } else if prefix.eq_ignore_ascii_case("aug") {
+    } else if prefix.eq_ignore_ascii_case(b"aug") {
         Some(8)
-    } else if prefix.eq_ignore_ascii_case("sep") {
+    } else if prefix.eq_ignore_ascii_case(b"sep") {
         Some(9)
-    } else if prefix.eq_ignore_ascii_case("oct") {
+    } else if prefix.eq_ignore_ascii_case(b"oct") {
         Some(10)
-    } else if prefix.eq_ignore_ascii_case("nov") {
+    } else if prefix.eq_ignore_ascii_case(b"nov") {
         Some(11)
-    } else if prefix.eq_ignore_ascii_case("dec") {
+    } else if prefix.eq_ignore_ascii_case(b"dec") {
         Some(12)
     } else {
         None
@@ -159,9 +156,18 @@ mod tests {
     #[test]
     fn parses_imf_rfc850_and_asctime_dates() {
         let expected = 784_111_777_000i64;
-        assert_eq!(parse_http_date_ms("Sun, 06 Nov 1994 08:49:37 GMT"), Some(expected));
-        assert_eq!(parse_http_date_ms("Sunday, 06-Nov-94 08:49:37 GMT"), Some(expected));
-        assert_eq!(parse_http_date_ms("Sun Nov  6 08:49:37 1994"), Some(expected));
+        assert_eq!(
+            parse_http_date_ms("Sun, 06 Nov 1994 08:49:37 GMT"),
+            Some(expected)
+        );
+        assert_eq!(
+            parse_http_date_ms("Sunday, 06-Nov-94 08:49:37 GMT"),
+            Some(expected)
+        );
+        assert_eq!(
+            parse_http_date_ms("Sun Nov  6 08:49:37 1994"),
+            Some(expected)
+        );
         assert_eq!(parse_http_date_ms("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
         assert_eq!(parse_http_date_ms("not a date"), None);
     }

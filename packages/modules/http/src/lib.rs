@@ -18,56 +18,54 @@ pub mod spec;
 /// RFC 9111 HTTP cache and RFC 6265 cookie jar (non-`wasm32`).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cache;
+#[cfg(all(feature = "cdylib", nv_runtime_module))]
+mod cdylib_exports;
 /// Unified SSRF-hardened pooled HTTP/1.1 + `rustls` client (non-`wasm32`).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod client;
+#[cfg(not(target_arch = "wasm32"))]
+mod connect;
 /// Opt-in Network DevTools recorder, fault simulator, and runtime NativeView `view!` plugin.
 #[cfg(feature = "devtools")]
 pub mod devtools;
 /// Off-UI Direct-FFI worker-pool engine, [`HttpAsyncBackend`], and wire dispatcher.
 pub mod direct;
+/// Typed [`HttpError`] and Direct-FFI [`NvModStatus`](nativeview_abi::NvModStatus) mapping.
+pub mod error;
+#[cfg(not(target_arch = "wasm32"))]
+mod framing;
+#[cfg(all(feature = "https", target_os = "ios"))]
+mod ios_trust;
+/// Single-source [`HTTP_POLICY`](policy::HTTP_POLICY) limits shared across native and Web leaves.
+pub mod policy;
+#[cfg(not(target_arch = "wasm32"))]
+mod pool;
+/// Optional [`nativeview_rpc::Transport`] adapter over [`HttpAsyncBackend`].
+#[cfg(feature = "rpc")]
+pub mod rpc_transport;
 /// Runtime-router Direct-FFI wire bridge registration (non-`wasm32`).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod runtime_service;
 /// Isolated HTTP sessions, capabilities, W3C trace propagation, and transaction metrics (non-`wasm32`).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod session;
+/// SSRF IPv4/IPv6 CIDR deny-lists and scheme policies.
+pub mod ssrf;
 /// Credit-gated streaming, zero-RAM request body streaming, SSE, and NDJSON adapters (non-`wasm32`).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod streaming;
 /// Resumable disk downloads and streaming disk uploads (non-`wasm32`).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod transfer;
-#[cfg(all(feature = "cdylib", nv_runtime_module))]
-mod cdylib_exports;
-/// Typed [`HttpError`] and Direct-FFI [`NvModStatus`](nativeview_abi::NvModStatus) mapping.
-pub mod error;
-/// Single-source [`HTTP_POLICY`](policy::HTTP_POLICY) limits shared across native and Web leaves.
-pub mod policy;
-/// Optional [`nativeview_rpc::Transport`] adapter over [`HttpAsyncBackend`].
-#[cfg(feature = "rpc")]
-pub mod rpc_transport;
-/// SSRF IPv4/IPv6 CIDR deny-lists and scheme policies.
-pub mod ssrf;
 /// Strict HTTP/HTTPS URL parsing, redirect resolution, origin checks, and header validation.
 pub mod url;
-#[cfg(not(target_arch = "wasm32"))]
-mod connect;
-#[cfg(not(target_arch = "wasm32"))]
-mod framing;
-#[cfg(all(feature = "https", target_os = "ios"))]
-mod ios_trust;
-#[cfg(not(target_arch = "wasm32"))]
-mod pool;
-#[cfg(not(target_arch = "wasm32"))]
-mod stream;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use cache::{CacheLookup, CookieJar, HttpCacheStore, parse_http_date_ms};
-#[cfg(not(target_arch = "wasm32"))]
-pub use client::{HttpClient, HttpClientConfig};
 #[cfg(all(feature = "https", not(target_arch = "wasm32")))]
 pub use client::tls_config_with_roots;
+#[cfg(not(target_arch = "wasm32"))]
+pub use client::{HttpClient, HttpClientConfig};
 #[cfg(feature = "devtools")]
 pub use devtools::{
     DevToolsHttpClient, HttpDevToolsRecorder, HttpFaultConfig, HttpTraceEntry, HttpTraceInput,
@@ -119,8 +117,8 @@ pub use spec::{
     NV_MOD_HTTP_METHOD_START_DOWNLOAD, NV_MOD_HTTP_METHOD_START_UPLOAD,
     NV_MOD_HTTP_METHOD_WRITE_STREAM_CHUNK, NV_MOD_HTTP_SCHEMA_HASH, NV_MOD_HTTP_SERVICE_ID,
     NvHybridRawHttpCapabilities, ResumeTransferRequest, TransferInfo, TransferProgress,
-    TransferStateEvent, UploadRequest,
-    WebCredentialsMode, WebFetchMode, WebFetchOptions, WebFetchPriority,
+    TransferStateEvent, UploadRequest, WebCredentialsMode, WebFetchMode, WebFetchOptions,
+    WebFetchPriority,
 };
 pub use ssrf::{
     SchemePolicy, SsrfPolicy, extract_embedded_ipv4, is_ip_allowed, is_loopback_host,
@@ -129,8 +127,8 @@ pub use ssrf::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use streaming::{
-    DEFAULT_MAX_NDJSON_LINE_BYTES, HttpResponseStream, NdjsonParser, NdjsonStream,
-    ReconnectingSseStream, SseEvent, SseParser, SseReconnectConfig, SseStream,
+    DEFAULT_MAX_NDJSON_LINE_BYTES, DEFAULT_MAX_SSE_EVENT_BYTES, HttpResponseStream, NdjsonParser,
+    NdjsonStream, ReconnectingSseStream, SseEvent, SseParser, SseReconnectConfig, SseStream,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use transfer::ResumeToken;
@@ -208,16 +206,29 @@ impl HttpRequest {
         self.body_source = Some(source);
         self
     }
+
+    /// Checks that this request carries at most `MAX_BEACON_BYTES` of in-memory payload, as
+    /// `send_beacon` requires.
+    pub fn validate_beacon(&self) -> Result<(), nativeview_abi::NvModStatus> {
+        let payload_len = match self.body_source.as_ref() {
+            None => self.body.len(),
+            Some(_) if !self.body.is_empty() => usize::MAX,
+            Some(HttpBodySource::Empty) => 0,
+            Some(HttpBodySource::Bytes(bytes)) => bytes.len(),
+            Some(_) => usize::MAX,
+        };
+        if payload_len > policy::MAX_BEACON_BYTES as usize {
+            return Err(nativeview_abi::NvModStatus::InvalidArg);
+        }
+        Ok(())
+    }
 }
 
 impl HttpResponse {
     /// Returns the first header value matching `name` ASCII case-insensitively.
     #[must_use]
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .find(|h| h.name.eq_ignore_ascii_case(name))
-            .map(|h| h.value.as_str())
+        find_header(&self.headers, name)
     }
 
     /// Iterates over all header values matching `name` ASCII case-insensitively.
@@ -227,4 +238,19 @@ impl HttpResponse {
             .filter(move |h| h.name.eq_ignore_ascii_case(name))
             .map(|h| h.value.as_str())
     }
+}
+
+impl HttpResponseHead {
+    /// Returns the first header value matching `name` ASCII case-insensitively.
+    #[must_use]
+    pub fn header(&self, name: &str) -> Option<&str> {
+        find_header(&self.headers, name)
+    }
+}
+
+fn find_header<'a>(headers: &'a [HttpHeader], name: &str) -> Option<&'a str> {
+    headers
+        .iter()
+        .find(|h| h.name.eq_ignore_ascii_case(name))
+        .map(|h| h.value.as_str())
 }

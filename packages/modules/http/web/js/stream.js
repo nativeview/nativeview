@@ -17,6 +17,7 @@ import {
   isHttpStatusError,
 } from './fetch.js';
 import { extractResourceTimingMetrics } from './metrics.js';
+import { startTimer } from './request.js';
 
 /**
  * @typedef {import('./fetch.js').BrowserHttpRequest} BrowserHttpRequest
@@ -285,8 +286,8 @@ export function openBrowserStream(req, callbacks, options = {}) {
     }
   };
 
-  if (built.timeoutMs > 0) {
-    timer = setTimeout(() => {
+  const startLimit = () => {
+    timer = startTimer(() => {
       timedOut = true;
       try {
         ac.abort('timeout');
@@ -295,7 +296,11 @@ export function openBrowserStream(req, callbacks, options = {}) {
       }
       finish(HttpStatus.IoError);
     }, built.timeoutMs);
-  }
+  };
+  // A pushed body takes as long as its producer needs, so by default the wait for the response
+  // starts when the body has been sent.
+  const limitsBody = Boolean(req.timeoutMs && req.timeoutMs > 0);
+  if (limitsBody || !isPushUpload) startLimit();
 
   void (async () => {
     try {
@@ -308,6 +313,10 @@ export function openBrowserStream(req, callbacks, options = {}) {
         }
         return;
       }
+
+      // Without an explicit limit only the wait for the response head is timed: the body of an
+      // event stream may stay open indefinitely.
+      if (!limitsBody) clearTimer();
 
       finalUrl = res.url || built.targetUrl;
       /** @type {HttpHeader[]} */
@@ -407,6 +416,7 @@ export function openBrowserStream(req, callbacks, options = {}) {
       if (eof) {
         uploadClosed = true;
         uploadController.close();
+        if (!limitsBody && !headReady) startLimit();
       }
     },
     cancel() {

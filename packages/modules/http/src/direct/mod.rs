@@ -21,18 +21,18 @@ use crate::client::HttpClient;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::error::http_error_to_status;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::policy::{DEFAULT_MAX_INFLIGHT, DEFAULT_WORKER_THREADS, MAX_BEACON_BYTES};
+use crate::policy::{DEFAULT_MAX_INFLIGHT, DEFAULT_WORKER_THREADS};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::session::SessionRegistry;
+use crate::spec::wire::WireHttpClient;
+use crate::spec::{
+    DownloadRequest, HttpCookie, HttpRequest, HttpResponse, ResumeTransferRequest,
+    UploadRequest,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::streaming::StreamManager;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::transfer::TransferManager;
-use crate::spec::wire::WireHttpClient;
-use crate::spec::{
-    DownloadRequest, HttpBodySource, HttpCookie, HttpRequest, HttpResponse, ResumeTransferRequest,
-    UploadRequest,
-};
 
 /// Completion callback delivered once for an asynchronous HTTP request.
 pub type HttpDoneFn = Box<dyn FnOnce(Result<HttpResponse, NvModStatus>) + Send>;
@@ -76,6 +76,7 @@ impl<T: ByteTransport> HttpAsyncBackend for WireHttpClient<T> {
 #[cfg(not(target_arch = "wasm32"))]
 struct QueuedJob {
     request_id: u64,
+    session_id: u64,
     client: Arc<HttpClient>,
     req: HttpRequest,
     cancel: Arc<AtomicBool>,
@@ -85,7 +86,7 @@ struct QueuedJob {
 #[cfg(not(target_arch = "wasm32"))]
 struct PoolState {
     queue: VecDeque<QueuedJob>,
-    inflight: HashMap<u64, Arc<AtomicBool>>,
+    inflight: HashMap<u64, (u64, Arc<AtomicBool>)>,
     shutdown: bool,
     workers_spawned: bool,
 }
@@ -136,7 +137,7 @@ impl DirectHttpEngine {
     pub fn with_pool(client: HttpClient, worker_threads: usize, max_inflight: usize) -> Self {
         let inner = Arc::new(PoolInner {
             sessions: SessionRegistry::new(client),
-            streams: StreamManager::new(),
+            streams: StreamManager::with_max_active(max_inflight.max(1)),
             transfers: TransferManager::new(),
             worker_threads: worker_threads.max(1),
             max_inflight: max_inflight.max(1),
@@ -231,13 +232,6 @@ impl DirectHttpEngine {
         req: HttpRequest,
         on_done: HttpDoneFn,
     ) -> bool {
-        let session = match self.inner.sessions.get(session_id) {
-            Ok(s) => s,
-            Err(status) => {
-                on_done(Err(status));
-                return false;
-            }
-        };
         if let Err(status) = self.ensure_workers_spawned() {
             on_done(Err(status));
             return false;
@@ -259,9 +253,21 @@ impl DirectHttpEngine {
             on_done(Err(NvModStatus::IoError));
             return false;
         }
-        st.inflight.insert(request_id, Arc::clone(&cancel));
+        // Looked up under the queue lock: `close_session` removes the session before it drains the
+        // queue, so a job is either refused here or cancelled there.
+        let session = match self.inner.sessions.get(session_id) {
+            Ok(session) => session,
+            Err(status) => {
+                drop(st);
+                on_done(Err(status));
+                return false;
+            }
+        };
+        st.inflight
+            .insert(request_id, (session_id, Arc::clone(&cancel)));
         st.queue.push_back(QueuedJob {
             request_id,
+            session_id,
             client: Arc::clone(&session.client),
             req,
             cancel,
@@ -275,7 +281,7 @@ impl DirectHttpEngine {
         let mut removed_queued: Option<QueuedJob> = None;
         {
             let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(flag) = st.inflight.get(&request_id) {
+            if let Some((_, flag)) = st.inflight.get(&request_id) {
                 flag.store(true, Ordering::Release);
             }
             if let Some(pos) = st.queue.iter().position(|j| j.request_id == request_id) {
@@ -295,35 +301,58 @@ impl DirectHttpEngine {
         session_id: u64,
         req: HttpRequest,
     ) -> Result<bool, NvModStatus> {
-        let payload_len = match req.body_source.as_ref() {
-            None => req.body.len(),
-            Some(HttpBodySource::Empty) => 0,
-            Some(HttpBodySource::Bytes(b)) => b.len(),
-            Some(_) => return Err(NvModStatus::InvalidArg),
-        };
-        if payload_len > MAX_BEACON_BYTES as usize {
-            return Err(NvModStatus::InvalidArg);
-        }
-        let session = self.inner.sessions.get(session_id)?;
-        let client = Arc::clone(&session.client);
+        req.validate_beacon()?;
+        self.inner.sessions.get(session_id)?;
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
-        if !self.enqueue(
-            id,
-            session_id,
-            req,
-            Box::new(move |_| {
-                let _ = client;
-            }),
-        ) {
-            return Ok(false);
-        }
-        Ok(true)
+        Ok(self.enqueue(id, session_id, req, Box::new(|_| {})))
     }
 
     pub(super) fn close_session_impl(&self, session_id: u64) -> Result<(), NvModStatus> {
+        // Validate and remove the session first so `session_id == 0` / unknown IDs fail with
+        // zero side effects and no concurrent caller can enqueue new work on a closing session.
+        self.inner.sessions.close_session(session_id)?;
         self.inner.streams.cancel_session(session_id);
         self.inner.transfers.cancel_session(session_id);
-        self.inner.sessions.close_session(session_id)
+        let mut drained = Vec::new();
+        {
+            let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            for (sid, flag) in st.inflight.values() {
+                if *sid == session_id {
+                    flag.store(true, Ordering::Release);
+                }
+            }
+            let mut kept = VecDeque::with_capacity(st.queue.len());
+            while let Some(job) = st.queue.pop_front() {
+                if job.session_id == session_id {
+                    st.inflight.remove(&job.request_id);
+                    drained.push(job);
+                } else {
+                    kept.push_back(job);
+                }
+            }
+            st.queue = kept;
+        }
+        for job in drained {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                (job.on_done)(Err(NvModStatus::Cancelled));
+            }));
+        }
+        Ok(())
+    }
+
+    /// Refuses an operation that was registered while its session was being closed, since
+    /// `close_session` may have cancelled the session's operations before this one was added.
+    fn ensure_session_open<T>(
+        &self,
+        session_id: u64,
+        started: T,
+        cancel: impl FnOnce(&PoolInner, &T) -> Result<(), NvModStatus>,
+    ) -> Result<T, NvModStatus> {
+        if let Err(status) = self.inner.sessions.get(session_id) {
+            let _ = cancel(&self.inner, &started);
+            return Err(status);
+        }
+        Ok(started)
     }
 
     pub(super) fn open_stream_impl(
@@ -333,12 +362,15 @@ impl DirectHttpEngine {
         initial_read_credits: u32,
     ) -> Result<u64, NvModStatus> {
         let session = self.inner.sessions.get(session_id)?;
-        self.inner.streams.open_stream(
+        let stream_id = self.inner.streams.open_stream(
             session_id,
             Arc::clone(&session.client),
             req,
             initial_read_credits,
-        )
+        )?;
+        self.ensure_session_open(session_id, stream_id, |inner, id| {
+            inner.streams.cancel_stream(*id)
+        })
     }
 
     pub(super) fn start_download_impl(
@@ -347,9 +379,13 @@ impl DirectHttpEngine {
         req: DownloadRequest,
     ) -> Result<String, NvModStatus> {
         let session = self.inner.sessions.get(session_id)?;
-        self.inner
-            .transfers
-            .start_download(session_id, Arc::clone(&session.client), req)
+        let id =
+            self.inner
+                .transfers
+                .start_download(session_id, Arc::clone(&session.client), req)?;
+        self.ensure_session_open(session_id, id, |inner, id| {
+            inner.transfers.cancel_transfer(id)
+        })
     }
 
     pub(super) fn start_upload_impl(
@@ -358,9 +394,13 @@ impl DirectHttpEngine {
         req: UploadRequest,
     ) -> Result<String, NvModStatus> {
         let session = self.inner.sessions.get(session_id)?;
-        self.inner
+        let id = self
+            .inner
             .transfers
-            .start_upload(session_id, Arc::clone(&session.client), req)
+            .start_upload(session_id, Arc::clone(&session.client), req)?;
+        self.ensure_session_open(session_id, id, |inner, id| {
+            inner.transfers.cancel_transfer(id)
+        })
     }
 
     pub(super) fn resume_transfer_impl(
@@ -369,9 +409,13 @@ impl DirectHttpEngine {
         req: ResumeTransferRequest,
     ) -> Result<String, NvModStatus> {
         let session = self.inner.sessions.get(session_id)?;
-        self.inner
-            .transfers
-            .resume_transfer(session_id, Arc::clone(&session.client), req)
+        let id =
+            self.inner
+                .transfers
+                .resume_transfer(session_id, Arc::clone(&session.client), req)?;
+        self.ensure_session_open(session_id, id, |inner, id| {
+            inner.transfers.cancel_transfer(id)
+        })
     }
 
     pub(super) fn clear_cache_impl(&self, session_id: u64) -> Result<(), NvModStatus> {
@@ -461,7 +505,7 @@ impl Drop for DirectHttpEngine {
         {
             let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
             st.shutdown = true;
-            for flag in st.inflight.values() {
+            for (_, flag) in st.inflight.values() {
                 flag.store(true, Ordering::Release);
             }
             while let Some(job) = st.queue.pop_front() {

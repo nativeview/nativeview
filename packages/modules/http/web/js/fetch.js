@@ -14,6 +14,7 @@ import {
   resolveMethod,
   resolveRequestBounds,
   resolveStreamAndTransferBounds,
+  startTimer,
   validateBrowserUrl,
 } from './request.js';
 
@@ -228,16 +229,14 @@ export function sendBrowserHttp(req, fetchImpl = globalThis.fetch, perfImpl = un
     const { targetUrl, method, init, timeoutMs, maxResponseBytes, maxRedirects, requestWireBytes } =
       buildRequestInit(req, ac.signal);
 
-    if (timeoutMs > 0) {
-      timer = setTimeout(() => {
-        timedOut = true;
-        try {
-          ac.abort('timeout');
-        } catch {
-          // ignore
-        }
-      }, timeoutMs);
-    }
+    timer = startTimer(() => {
+      timedOut = true;
+      try {
+        ac.abort('timeout');
+      } catch {
+        // ignore
+      }
+    }, timeoutMs);
 
     const perf = perfImpl === undefined ? globalThis.performance : perfImpl;
     const now = () => (typeof perf?.now === 'function' ? perf.now() : Date.now());

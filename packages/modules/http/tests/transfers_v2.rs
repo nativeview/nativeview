@@ -1,147 +1,27 @@
 //! Integration tests for resumable disk downloads/uploads, `send_beacon`, and session/capability lifecycle.
 
-use core::ffi::c_void;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use nativeview_abi::codec::ByteReader;
-use nativeview_abi::{
-    HostServiceId, NvDirectEventSink, NvModStatus, SurfaceToken, set_rust_module_event_sink,
-};
+use nativeview_abi::NvModStatus;
 use nativeview_http::{
     DirectHttpEngine, DownloadRequest, HttpBodySource, HttpClient, HttpConflictPolicy, HttpHeader,
     HttpHybrid, HttpMethod, HttpRequest, HttpTransferMode, HttpTransferState, MAX_BEACON_BYTES,
-    NV_MOD_HTTP_EVENT_TRANSFER_PROGRESS, NV_MOD_HTTP_EVENT_TRANSFER_STATE, NV_MOD_HTTP_SERVICE_ID,
-    ResumeToken, ResumeTransferRequest, SsrfPolicy, TransferProgress, TransferStateEvent,
-    UploadRequest,
+    ResumeToken, ResumeTransferRequest, SsrfPolicy, UploadRequest,
 };
 use nativeview_test_support::loader_common::TempDirGuard;
 use sha2::{Digest, Sha256};
 
-static TRANSFER_SINK_LOCK: Mutex<()> = Mutex::new(());
-
-#[derive(Default)]
-struct CapturedTransferEvents {
-    progress: Mutex<Vec<TransferProgress>>,
-    states: Mutex<Vec<TransferStateEvent>>,
-    cv: Condvar,
-    seq: Mutex<u64>,
-}
-
-impl CapturedTransferEvents {
-    fn bump(&self) {
-        let mut g = self.seq.lock().unwrap();
-        *g += 1;
-        self.cv.notify_all();
-    }
-
-    fn wait_state(
-        &self,
-        tid: &str,
-        target: HttpTransferState,
-        timeout: Duration,
-    ) -> Option<TransferStateEvent> {
-        let deadline = Instant::now() + timeout;
-        let mut g = self.seq.lock().unwrap();
-        loop {
-            if let Some(ev) = self
-                .states
-                .lock()
-                .unwrap()
-                .iter()
-                .find(|e| e.transfer_id == tid && e.state == target)
-                .cloned()
-            {
-                return Some(ev);
-            }
-            let rem = deadline.checked_duration_since(Instant::now())?;
-            let (next, _) = self
-                .cv
-                .wait_timeout(g, rem.min(Duration::from_millis(25)))
-                .unwrap();
-            g = next;
-        }
-    }
-}
-
-unsafe extern "C" fn capture_transfer_event(
-    ctx: *mut c_void,
-    _target: SurfaceToken,
-    service_id: HostServiceId,
-    event_id: u32,
-    _flags: u32,
-    ptr: *const u8,
-    len: usize,
-) -> i32 {
-    if service_id != NV_MOD_HTTP_SERVICE_ID {
-        return NvModStatus::Ok.as_i32();
-    }
-    let cap = unsafe { &*ctx.cast::<CapturedTransferEvents>() };
-    let bytes = if len == 0 || ptr.is_null() {
-        &[]
-    } else {
-        unsafe { core::slice::from_raw_parts(ptr, len) }
-    };
-    let mut r = ByteReader::new(bytes);
-    match event_id {
-        NV_MOD_HTTP_EVENT_TRANSFER_PROGRESS => {
-            if let Ok(p) = <TransferProgress as nativeview_abi::codec::NvDecode>::decode(&mut r) {
-                cap.progress.lock().unwrap().push(p);
-                cap.bump();
-            }
-        }
-        NV_MOD_HTTP_EVENT_TRANSFER_STATE => {
-            if let Ok(ev) = <TransferStateEvent as nativeview_abi::codec::NvDecode>::decode(&mut r)
-            {
-                cap.states.lock().unwrap().push(ev);
-                cap.bump();
-            }
-        }
-        _ => {}
-    }
-    NvModStatus::Ok.as_i32()
-}
-
-struct TransferSinkGuard(Arc<CapturedTransferEvents>);
-
-impl TransferSinkGuard {
-    fn install() -> Self {
-        let cap = Arc::new(CapturedTransferEvents::default());
-        set_rust_module_event_sink(NvDirectEventSink {
-            sink_ctx: Arc::as_ptr(&cap) as *mut c_void,
-            emit_fn: Some(capture_transfer_event),
-        });
-        Self(cap)
-    }
-}
-
-impl Drop for TransferSinkGuard {
-    fn drop(&mut self) {
-        set_rust_module_event_sink(NvDirectEventSink::EMPTY);
-    }
-}
-
-fn read_http_req_head(stream: &mut impl Read) -> Option<String> {
-    let mut buf = Vec::new();
-    let mut b = [0u8; 1];
-    while !buf.ends_with(b"\r\n\r\n") {
-        match stream.read(&mut b) {
-            Ok(0) => return None,
-            Ok(_) => buf.push(b[0]),
-            Err(_) => return None,
-        }
-    }
-    String::from_utf8(buf).ok()
-}
+mod support;
+use support::{EventSinkGuard, read_http_req_head};
 
 #[test]
 fn resumable_downloads_sha256_conflict_pause_resume_206_200_cancel_and_upload() {
-    let _serial = TRANSFER_SINK_LOCK.lock().unwrap();
-    let guard = TransferSinkGuard::install();
-    let cap = Arc::clone(&guard.0);
+    let guard = EventSinkGuard::install();
+    let cap = Arc::clone(&guard.capture);
     let tmp = TempDirGuard::new("http-v2-transfers");
 
     let payload: Vec<u8> = (0..180_000usize).map(|i| (i % 239) as u8).collect();
@@ -429,7 +309,11 @@ fn resumable_downloads_sha256_conflict_pause_resume_206_200_cancel_and_upload() 
         )
         .unwrap();
     let ev_200 = cap
-        .wait_state(&tid_200, HttpTransferState::Completed, Duration::from_secs(5))
+        .wait_state(
+            &tid_200,
+            HttpTransferState::Completed,
+            Duration::from_secs(5),
+        )
         .expect("resume 200 fallback completed");
     assert_eq!(ev_200.status_code, Some(200));
     assert_eq!(std::fs::read(&dest_restart).unwrap(), srv_payload_v2);
@@ -465,7 +349,10 @@ fn resumable_downloads_sha256_conflict_pause_resume_206_200_cancel_and_upload() 
     );
     assert!(!dest_cancel.exists());
     let expected_part = tmp.path().join("cancelled.bin.nvpart.dl-cancel");
-    assert!(!expected_part.exists(), "cancelled transfer must delete temp file");
+    assert!(
+        !expected_part.exists(),
+        "cancelled transfer must delete temp file"
+    );
 
     // G) File upload via start_upload.
     let upload_src = tmp.path().join("upload.bin");
@@ -574,8 +461,10 @@ fn beacon_capabilities_and_error_edge_cases() {
     );
 
     // Valid beacon delivered in background.
-    let mut valid_req =
-        HttpRequest::post(format!("http://{addr}/beacon"), br#"{"ev":"exit"}"#.to_vec());
+    let mut valid_req = HttpRequest::post(
+        format!("http://{addr}/beacon"),
+        br#"{"ev":"exit"}"#.to_vec(),
+    );
     valid_req.headers.push(HttpHeader {
         name: "Content-Type".into(),
         value: "application/json".into(),
@@ -585,7 +474,10 @@ fn beacon_capabilities_and_error_edge_cases() {
 
     let (head, body) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(head.starts_with("POST /beacon HTTP/1.1"));
-    assert!(head.to_ascii_lowercase().contains("content-type: application/json"));
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("content-type: application/json")
+    );
     assert_eq!(body, br#"{"ev":"exit"}"#);
     server.join().unwrap();
 }

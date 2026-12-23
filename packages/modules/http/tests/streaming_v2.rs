@@ -5,140 +5,28 @@
 //! - Pure-Rust WHATWG `SseParser` / `SseStream` / `ReconnectingSseStream` (BOM, split UTF-8, CR/LF/CRLF, `Last-Event-ID`)
 //! - Pure-Rust `NdjsonParser` / `NdjsonStream` (split chunks, no trailing newline, blank lines, oversized line error)
 
-use core::ffi::c_void;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nativeview_abi::codec::ByteReader;
-use nativeview_abi::{
-    HostServiceId, NvDirectEventSink, NvModStatus, SurfaceToken, set_rust_module_event_sink,
-};
+use nativeview_abi::NvModStatus;
 use nativeview_http::{
     DirectHttpEngine, HttpBodySource, HttpClient, HttpError, HttpHeader, HttpHybrid, HttpMethod,
-    HttpMultipartPart, HttpMultipartSource, HttpRequest, HttpResponseHead, HttpTransactionMetrics,
-    NV_MOD_HTTP_EVENT_RESPONSE_HEAD, NV_MOD_HTTP_EVENT_STREAM_CHUNK,
-    NV_MOD_HTTP_EVENT_STREAM_CLOSED, NV_MOD_HTTP_SERVICE_ID, NdjsonParser, NdjsonStream,
+    HttpMultipartPart, HttpMultipartSource, HttpRequest, NdjsonParser, NdjsonStream,
     ReconnectingSseStream, SseEvent, SseParser, SseReconnectConfig, SseStream, SsrfPolicy,
 };
 use nativeview_test_support::loader_common::TempDirGuard;
 
-static EVENT_SINK_LOCK: Mutex<()> = Mutex::new(());
-
-#[derive(Default)]
-struct CapturedStreamEvents {
-    heads: Mutex<Vec<(u64, HttpResponseHead)>>,
-    chunks: Mutex<Vec<(u64, Vec<u8>, bool)>>,
-    closed: Mutex<Vec<(u64, NvModStatus, Option<HttpTransactionMetrics>)>>,
-    bytes_delivered: AtomicUsize,
-    cv: Condvar,
-    notify_mu: Mutex<u64>,
-}
-
-impl CapturedStreamEvents {
-    fn bump(&self) {
-        let mut g = self.notify_mu.lock().unwrap();
-        *g += 1;
-        self.cv.notify_all();
-    }
-
-    fn wait_for(&self, timeout: Duration, mut pred: impl FnMut(&Self) -> bool) -> bool {
-        let deadline = Instant::now() + timeout;
-        let mut g = self.notify_mu.lock().unwrap();
-        while !pred(self) {
-            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
-                return false;
-            };
-            let (next, _) = self.cv.wait_timeout(g, rem.min(Duration::from_millis(25))).unwrap();
-            g = next;
-        }
-        true
-    }
-}
-
-unsafe extern "C" fn capture_http_event(
-    ctx: *mut c_void,
-    _target: SurfaceToken,
-    service_id: HostServiceId,
-    event_id: u32,
-    _flags: u32,
-    ptr: *const u8,
-    len: usize,
-) -> i32 {
-    if service_id != NV_MOD_HTTP_SERVICE_ID {
-        return NvModStatus::Ok.as_i32();
-    }
-    let cap = unsafe { &*ctx.cast::<CapturedStreamEvents>() };
-    let bytes = if len == 0 || ptr.is_null() {
-        &[]
-    } else {
-        unsafe { core::slice::from_raw_parts(ptr, len) }
-    };
-    let mut r = ByteReader::new(bytes);
-    match event_id {
-        NV_MOD_HTTP_EVENT_RESPONSE_HEAD => {
-            if let (Ok(sid), Ok(head)) = (
-                r.read_u64(),
-                <HttpResponseHead as nativeview_abi::codec::NvDecode>::decode(&mut r),
-            ) {
-                cap.heads.lock().unwrap().push((sid, head));
-                cap.bump();
-            }
-        }
-        NV_MOD_HTTP_EVENT_STREAM_CHUNK => {
-            if let (Ok(sid), Ok(chunk), Ok(eof)) = (
-                r.read_u64(),
-                <Vec<u8> as nativeview_abi::codec::NvDecode>::decode(&mut r),
-                r.read_bool(),
-            ) {
-                cap.bytes_delivered.fetch_add(chunk.len(), Ordering::Relaxed);
-                cap.chunks.lock().unwrap().push((sid, chunk, eof));
-                cap.bump();
-            }
-        }
-        NV_MOD_HTTP_EVENT_STREAM_CLOSED => {
-            if let (Ok(sid), Ok(status), Ok(metrics)) = (
-                r.read_u64(),
-                <NvModStatus as nativeview_abi::codec::NvDecode>::decode(&mut r),
-                <Option<HttpTransactionMetrics> as nativeview_abi::codec::NvDecode>::decode(&mut r),
-            ) {
-                cap.closed.lock().unwrap().push((sid, status, metrics));
-                cap.bump();
-            }
-        }
-        _ => {}
-    }
-    NvModStatus::Ok.as_i32()
-}
-
-struct SinkGuard(Arc<CapturedStreamEvents>);
-
-impl SinkGuard {
-    fn install() -> Self {
-        let cap = Arc::new(CapturedStreamEvents::default());
-        let ptr = Arc::as_ptr(&cap) as *mut c_void;
-        set_rust_module_event_sink(NvDirectEventSink {
-            sink_ctx: ptr,
-            emit_fn: Some(capture_http_event),
-        });
-        Self(cap)
-    }
-}
-
-impl Drop for SinkGuard {
-    fn drop(&mut self) {
-        set_rust_module_event_sink(NvDirectEventSink::EMPTY);
-    }
-}
+mod support;
+use support::EventSinkGuard;
 
 #[test]
 fn credit_gated_stream_stalls_at_zero_and_streams_33_mib_bounded() {
-    let _serial = EVENT_SINK_LOCK.lock().unwrap();
-    let guard = SinkGuard::install();
-    let cap = Arc::clone(&guard.0);
+    let guard = EventSinkGuard::install();
+    let cap = Arc::clone(&guard.capture);
 
     // 33 MiB payload (> 32 MiB) to prove streaming works cleanly beyond the 16 MiB buffered cap.
     const TOTAL_BYTES: usize = 33 * 1024 * 1024;
@@ -174,11 +62,13 @@ fn credit_gated_stream_stalls_at_zero_and_streams_33_mib_bounded() {
     req.timeout_ms = 30_000;
 
     // Open with ZERO initial read credits -> head arrives, body MUST stall at 0 bytes.
-    let sid = engine
-        .open_stream(0, req, 0)
-        .expect("open_stream succeeds");
+    let sid = engine.open_stream(0, req, 0).expect("open_stream succeeds");
     assert!(
-        cap.wait_for(Duration::from_secs(3), |c| !c.heads.lock().unwrap().is_empty()),
+        cap.wait_for(Duration::from_secs(3), |c| !c
+            .heads
+            .lock()
+            .unwrap()
+            .is_empty()),
         "response_head must arrive even when initial_read_credits == 0"
     );
     thread::sleep(Duration::from_millis(80));
@@ -238,7 +128,11 @@ fn credit_gated_stream_stalls_at_zero_and_streams_33_mib_bounded() {
     // Grant 1 byte so EOF read completes cleanly.
     let _ = engine.grant_read_credits(sid, 64);
     assert!(
-        cap.wait_for(Duration::from_secs(5), |c| !c.closed.lock().unwrap().is_empty()),
+        cap.wait_for(Duration::from_secs(5), |c| !c
+            .closed
+            .lock()
+            .unwrap()
+            .is_empty()),
         "stream_closed event must arrive at EOF"
     );
     drain_and_verify(&mut verified_offset);
@@ -255,9 +149,8 @@ fn credit_gated_stream_stalls_at_zero_and_streams_33_mib_bounded() {
 
 #[test]
 fn cancel_stream_unblocks_stalled_zero_credit_stream() {
-    let _serial = EVENT_SINK_LOCK.lock().unwrap();
-    let guard = SinkGuard::install();
-    let cap = Arc::clone(&guard.0);
+    let guard = EventSinkGuard::install();
+    let cap = Arc::clone(&guard.capture);
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -276,11 +169,15 @@ fn cancel_stream_unblocks_stalled_zero_credit_stream() {
     let sid = engine
         .open_stream(0, HttpRequest::get(format!("http://{addr}/stall")), 0)
         .unwrap();
-    assert!(cap.wait_for(Duration::from_secs(3), |c| !c.heads.lock().unwrap().is_empty()));
+    assert!(cap.wait_for(Duration::from_secs(3), |c| {
+        !c.heads.lock().unwrap().is_empty()
+    }));
 
     let start = Instant::now();
     engine.cancel_stream(sid).unwrap();
-    assert!(cap.wait_for(Duration::from_secs(2), |c| !c.closed.lock().unwrap().is_empty()));
+    assert!(cap.wait_for(Duration::from_secs(2), |c| {
+        !c.closed.lock().unwrap().is_empty()
+    }));
     assert!(start.elapsed() < Duration::from_secs(1));
     assert_eq!(cap.closed.lock().unwrap()[0].1, NvModStatus::Cancelled);
 
@@ -290,9 +187,8 @@ fn cancel_stream_unblocks_stalled_zero_credit_stream() {
 
 #[test]
 fn streaming_chunked_request_upload_via_write_stream_chunk() {
-    let _serial = EVENT_SINK_LOCK.lock().unwrap();
-    let guard = SinkGuard::install();
-    let cap = Arc::clone(&guard.0);
+    let guard = EventSinkGuard::install();
+    let cap = Arc::clone(&guard.capture);
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -311,7 +207,10 @@ fn streaming_chunked_request_upload_via_write_stream_chunk() {
             }
         }
         let text = String::from_utf8_lossy(&raw).into_owned();
-        assert!(text.to_ascii_lowercase().contains("transfer-encoding: chunked"));
+        assert!(
+            text.to_ascii_lowercase()
+                .contains("transfer-encoding: chunked")
+        );
         let resp = format!(
             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             text.len(),
@@ -341,7 +240,9 @@ fn streaming_chunked_request_upload_via_write_stream_chunk() {
     });
     assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), Ok(()));
 
-    assert!(cap.wait_for(Duration::from_secs(3), |c| !c.closed.lock().unwrap().is_empty()));
+    assert!(cap.wait_for(Duration::from_secs(3), |c| {
+        !c.closed.lock().unwrap().is_empty()
+    }));
     assert_eq!(cap.closed.lock().unwrap()[0].1, NvModStatus::Ok);
     let body: Vec<u8> = cap
         .chunks
@@ -464,8 +365,16 @@ fn multipart_file_streaming_and_file_slice_upload_edge_cases() {
     let mp_head = core::str::from_utf8(&mp_raw[..split]).unwrap();
     let mp_body = &mp_raw[split + 4..];
     assert!(mp_head.contains("Content-Type: multipart/form-data; boundary=NVTestBoundary123"));
-    assert!(mp_body.windows("Hello 🦀 UTF-8".len()).any(|w| w == "Hello 🦀 UTF-8".as_bytes()));
-    assert!(mp_body.windows(65_536).any(|w| w == &bin_data[1024..1024 + 65_536]));
+    assert!(
+        mp_body
+            .windows("Hello 🦀 UTF-8".len())
+            .any(|w| w == "Hello 🦀 UTF-8".as_bytes())
+    );
+    assert!(
+        mp_body
+            .windows(65_536)
+            .any(|w| w == &bin_data[1024..1024 + 65_536])
+    );
     assert!(mp_body.ends_with(b"--NVTestBoundary123--\r\n"));
 
     let file_raw = &captured[1];
@@ -475,7 +384,10 @@ fn multipart_file_streaming_and_file_slice_upload_edge_cases() {
     // 3. Validation errors: conflicting body + body_source, out-of-bounds offset.
     let mut bad = HttpRequest::post(format!("http://{addr}/bad"), b"inline".to_vec());
     bad.body_source = Some(HttpBodySource::Empty);
-    assert!(matches!(client.send(&bad), Err(HttpError::InvalidRequest(_))));
+    assert!(matches!(
+        client.send(&bad),
+        Err(HttpError::InvalidRequest(_))
+    ));
 
     let mut bad_offset = HttpRequest::get(format!("http://{addr}/bad2"));
     bad_offset.method = HttpMethod::Post;
@@ -484,7 +396,10 @@ fn multipart_file_streaming_and_file_slice_upload_edge_cases() {
         offset: 999_999,
         length: None,
     });
-    assert!(matches!(client.send(&bad_offset), Err(HttpError::InvalidRequest(_))));
+    assert!(matches!(
+        client.send(&bad_offset),
+        Err(HttpError::InvalidRequest(_))
+    ));
 }
 
 #[test]
@@ -571,7 +486,7 @@ fn sse_parser_covers_bom_split_utf8_crlf_comments_retry_id_and_reconnect() {
     });
 
     let client = HttpClient::with_ssrf_policy(SsrfPolicy::AllowLoopback);
-    let cancel = AtomicBool::new(false);
+    let cancel = Arc::new(AtomicBool::new(false));
     let mut sse = ReconnectingSseStream::connect(
         &client,
         HttpRequest::get(format!("http://{addr}/events")),
@@ -580,7 +495,7 @@ fn sse_parser_covers_bom_split_utf8_crlf_comments_retry_id_and_reconnect() {
             max_reconnects: 1,
             default_retry_ms: 10,
         },
-        &cancel,
+        cancel,
     )
     .expect("connect SSE");
 
@@ -617,10 +532,7 @@ fn ndjson_parser_and_stream_edge_cases() {
     assert!(matches!(err, HttpError::ResponseTooLarge { limit: 10, .. }));
 
     // NdjsonStream over io::Cursor.
-    let mut stream = NdjsonStream::new(
-        std::io::Cursor::new(b"{\"x\":1}\n\n{\"x\":2}"),
-        1024,
-    );
+    let mut stream = NdjsonStream::new(std::io::Cursor::new(b"{\"x\":1}\n\n{\"x\":2}"), 1024);
     assert_eq!(stream.next_line().unwrap().as_deref(), Some("{\"x\":1}"));
     assert_eq!(stream.next_line().unwrap().as_deref(), Some("{\"x\":2}"));
     assert_eq!(stream.next_line().unwrap(), None);

@@ -207,7 +207,10 @@ pub(crate) fn connect_interruptible(
         match TcpStream::connect_timeout(&addr, wait) {
             Ok(stream) => return Ok(stream),
             Err(err)
-                if matches!(err.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) =>
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                ) =>
             {
                 if Instant::now() >= attempt_deadline {
                     return Err(err);

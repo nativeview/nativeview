@@ -4,6 +4,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `nativeview-http` v2 Core Hardening
+
+- **One HTTP/1.1 wire layer (`packages/modules/http/src/framing/{wire,decode}.rs`)**: buffered and streaming responses share the body framing, content decoding, and cancellation code. Output is pulled in caller-sized steps, so compressed payloads cannot expand past their limit, and a connection returns to the pool only after its body was read completely.
+- **Time limits by operation (Rust, Apple, Web)**: `timeout_ms = 0` no longer ends streams and file transfers after a fixed total time. A stream limits the wait for the response head; a transfer fails after 60 seconds without progress.
+- **Transfers**: pause and cancel settle on exactly one final state, a partial file has one owner, a `206` that stops short of the end fails instead of completing a truncated file, and `FailIfExists` never replaces a file created meanwhile.
+- **Cache and cookies**: range and redirected responses are not cached under the requested URL, `Vary` compares the headers that were sent, and insecure origins cannot replace or shadow `Secure` cookies.
+- **Sessions**: options the Rust engine cannot honour (pins, client certificates, proxies, network restrictions, WebView cookies) are refused with `Unsupported`.
+- **Companion guests (`packages/framework/guest-wasm/src/policy/http_streams.rs`)**: guests control and observe only the HTTP streams they opened, including events that arrive before the open call is answered.
+
+---
+
 ## All 14 Tier 2 Standalone Cross-Language UI Components & Typed `NvTable` `Row` Codegen
 
 - **`NvTable` typed `Row` structs & `decode(table, row)` codegen (`41748955c1`, `packages/core/codegen/`)**:

@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import { HttpStatus } from './fetch.js';
 import { openBrowserStream } from './stream.js';
 
+import { NvHttpPolicy } from './nv_http_policy.generated.js';
+
 const ENC = new TextEncoder();
 const DEC = new TextDecoder();
 
@@ -271,4 +273,72 @@ test('openBrowserStream supports re-entrant grantReadCredits inside onChunk and 
   assert.equal(receivedUpload, 'hello-world');
   assert.equal(out, 'uploaded:hello-world');
   assert.equal(closed, HttpStatus.Ok);
+});
+
+test('a stream without an explicit limit times out only while waiting for the response head', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  /** @param {AbortSignal} signal */
+  const untilAborted = (signal) => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+  /** @param {{ timeoutMs?: number }} limits @param {boolean} answers */
+  const open = (limits, answers) => {
+    const closed = /** @type {number[]} */ ([]);
+    const stream = openBrowserStream(
+      { method: 'GET', url: 'https://example.com/events', ...limits },
+      { onHead: () => {}, onChunk: () => {}, onClosed: (status) => closed.push(status) },
+      {
+        initialReadCredits: 1024,
+        fetchImpl: async (url, init) => {
+          if (!answers) await untilAborted(init.signal);
+          return {
+            status: 200,
+            type: 'basic',
+            url,
+            headers: new Headers(),
+            body: { getReader: () => ({ read: () => untilAborted(init.signal), cancel: async () => {} }) },
+          };
+        },
+      },
+    );
+    return { stream, closed };
+  };
+  const quiet = open({}, true);
+  const limited = open({ timeoutMs: 5_000 }, true);
+  const silent = open({}, false);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  t.mock.timers.tick(60 * 60_000);
+  await Promise.all([limited.stream.done, silent.stream.done]);
+  assert.deepEqual(limited.closed, [HttpStatus.IoError]);
+  assert.deepEqual(silent.closed, [HttpStatus.IoError]);
+  assert.deepEqual(quiet.closed, []);
+  quiet.stream.cancel();
+  await quiet.stream.done;
+  assert.deepEqual(quiet.closed, [HttpStatus.Cancelled]);
+});
+
+test('a pushed body is not timed, and a limit no timer can express does not fire at once', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const closed = [];
+  const open = (extra) => openBrowserStream(
+    { method: 'POST', url: 'https://example.com/up', ...extra },
+    { onHead: () => {}, onChunk: () => {}, onClosed: (status) => closed.push(status) },
+    {
+      fetchImpl: (url, init) => new Promise((_, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+      }),
+    },
+  );
+  const pushed = open({ bodySource: { tag: 'Stream' } });
+  const huge = open({ timeoutMs: 2 ** 32 - 1 });
+  t.mock.timers.tick(10 * NvHttpPolicy.defaultTimeoutMs);
+  assert.deepEqual(closed, []);
+
+  await pushed.writeChunk(ENC.encode('end'), true);
+  t.mock.timers.tick(NvHttpPolicy.defaultTimeoutMs);
+  await pushed.done;
+  assert.deepEqual(closed, [HttpStatus.IoError]);
+  huge.cancel();
+  await huge.done;
 });

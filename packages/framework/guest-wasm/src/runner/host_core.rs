@@ -201,11 +201,14 @@ pub(crate) fn handle_nv_host_call(
                 .collect();
             for internal_id in matching_ids {
                 if dispatcher.cancel_call(internal_id) > 0 {
-                    queues
+                    let cancelled = queues
                         .pending_calls
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .remove(&internal_id);
+                    if let Some(call) = cancelled {
+                        core.proxy.abandon_call(&call.post_reply);
+                    }
                 }
             }
         }
@@ -275,7 +278,7 @@ pub(crate) fn handle_nv_host_call(
                         (st, filtered.into_owned())
                     },
                 );
-                write_sync_reply(
+                let written = write_sync_reply(
                     core,
                     mem,
                     status,
@@ -283,7 +286,14 @@ pub(crate) fn handle_nv_host_call(
                     resp_ptr,
                     resp_cap,
                     resp_len_out,
-                )
+                );
+                proxy.release_early_events(
+                    &post_reply,
+                    status,
+                    &reply_owned,
+                    |svc, id, flags, bytes| queues.push_event(svc, id, flags, bytes),
+                );
+                written
             } else {
                 let internal_call_id = queues.next_call_id();
                 {
@@ -292,6 +302,7 @@ pub(crate) fn handle_nv_host_call(
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
                     if map.len() >= MAX_PENDING_ASYNC_CALLS {
+                        proxy.abandon_call(&post_reply);
                         return NvModStatus::IoError.as_i32();
                     }
                     map.insert(

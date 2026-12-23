@@ -5,8 +5,9 @@
  * Worker Background Fetch is unavailable.
  */
 
-import { buildRequestInit, isHttpStatusError } from './request.js';
+import { buildRequestInit, isHttpStatusError, startTimer } from './request.js';
 import { extractResourceTimingMetrics } from './metrics.js';
+import { NvHttpPolicy } from './nv_http_policy.generated.js';
 import {
   TransferStateCode,
   bytesEqual,
@@ -84,11 +85,17 @@ export async function runForegroundDownload(host, entry, plan, ac) {
   let finalUrl = plan.url;
   let timer = /** @type {ReturnType<typeof setTimeout> | null} */ (null);
 
-  if (plan.timeoutMs > 0) {
-    timer = setTimeout(() => {
+  timer = startTimer(() => {
+    try { ac.abort('timeout'); } catch { /* ignore */ }
+  }, plan.timeoutMs);
+  // A server that stops sending must not keep the transfer running forever.
+  let idleTimer = /** @type {ReturnType<typeof setTimeout> | null} */ (null);
+  const progressed = () => {
+    if (idleTimer !== null) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
       try { ac.abort('timeout'); } catch { /* ignore */ }
-    }, plan.timeoutMs);
-  }
+    }, NvHttpPolicy.transferIdleTimeoutMs);
+  };
 
   const savePaused = () => {
     host.partials.set(plan.partialKey, { chunks, bytesWritten });
@@ -120,6 +127,7 @@ export async function runForegroundDownload(host, entry, plan, ac) {
       ac.signal,
     );
 
+    progressed();
     let res = await host.fetchImpl(built.targetUrl, built.init);
     if (res.status === 416 && plan.resumeFrom > 0) {
       try { await res.body?.cancel(); } catch { /* ignore */ }
@@ -135,15 +143,13 @@ export async function runForegroundDownload(host, entry, plan, ac) {
     statusCode = res.status;
     finalUrl = res.url || plan.url;
 
-    if (res.status === 206 && plan.resumeFrom > 0) {
-      const cr = parseContentRange(res.headers?.get('content-range'));
-      if (cr && cr.start === plan.resumeFrom) {
-        totalBytes = cr.total;
-      } else {
-        chunks = [];
-        bytesWritten = 0;
-        totalBytes = cr?.total ?? null;
+    if (res.status === 206) {
+      const range = parseContentRange(res.headers?.get('content-range'));
+      if (range === null || range.start !== bytesWritten) {
+        try { await res.body?.cancel(); } catch { /* ignore */ }
+        throw new Error(`HTTP 206 Content-Range does not continue at byte ${bytesWritten}`);
       }
+      totalBytes = range.total;
     } else if (res.status === 200) {
       if (plan.resumeFrom > 0) {
         chunks = [];
@@ -172,6 +178,7 @@ export async function runForegroundDownload(host, entry, plan, ac) {
           break;
         }
         const { done, value } = await reader.read();
+        progressed();
         if (done) break;
         if (!value || value.byteLength === 0) continue;
         chunks.push(value);
@@ -195,6 +202,12 @@ export async function runForegroundDownload(host, entry, plan, ac) {
     if (entry.pausing) {
       savePaused();
       return;
+    }
+
+    // A server may answer a range request with less than was asked for. `Content-Length` counts
+    // encoded bytes, so only a range total can be compared with what was received.
+    if (statusCode === 206 && totalBytes !== null && bytesWritten !== totalBytes) {
+      throw new Error(`download ended after ${bytesWritten} of ${totalBytes} bytes`);
     }
 
     const fullBytes = concatChunks(chunks, bytesWritten);
@@ -240,6 +253,7 @@ export async function runForegroundDownload(host, entry, plan, ac) {
     }
   } finally {
     if (timer !== null) clearTimeout(timer);
+    if (idleTimer !== null) clearTimeout(idleTimer);
   }
 }
 
@@ -271,12 +285,11 @@ export async function runForegroundUpload(host, entry, plan, ac) {
   const startMs = nowPerf();
 
   host.setState(plan.transferId, TransferStateCode.Running);
+  // `fetch` reports no upload progress, so a stalled upload is only bounded by `timeoutMs`.
   let timer = /** @type {ReturnType<typeof setTimeout> | null} */ (null);
-  if (plan.timeoutMs > 0) {
-    timer = setTimeout(() => {
-      try { ac.abort('timeout'); } catch { /* ignore */ }
-    }, plan.timeoutMs);
-  }
+  timer = startTimer(() => {
+    try { ac.abort('timeout'); } catch { /* ignore */ }
+  }, plan.timeoutMs);
 
   try {
     const res = await host.fetchImpl(plan.targetUrl, plan.init);

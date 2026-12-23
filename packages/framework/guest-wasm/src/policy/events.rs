@@ -5,11 +5,16 @@ use std::borrow::Cow;
 
 use nativeview_abi::{HostServiceId, NvModStatus, NV_DIRECT_EVENT_FLAG_RETAINED};
 use nativeview_codec::{ByteReader, ByteSink, ByteWriter, NvDecode, NvEncode, DEFAULT_MAX_BYTES};
+use nativeview_http::{
+    NV_MOD_HTTP_EVENT_RESPONSE_HEAD, NV_MOD_HTTP_EVENT_STREAM_CHUNK,
+    NV_MOD_HTTP_EVENT_STREAM_CLOSED,
+};
 
 use super::store::{Capability, PermissionDecision};
 use super::{
-    OriginPolicyProxy, PostReplyAction, SVC_APP_SCENE, SVC_CAMERA, SVC_DESKTOP_MENU, SVC_LINKING,
-    SVC_MEDIA_PICKER, SVC_NOTIFICATIONS, SVC_SYSTEM_ENV, SVC_VIDEO, SVC_WEBVIEW, SVC_WIDGETS,
+    OriginPolicyProxy, PostReplyAction, SVC_APP_SCENE, SVC_CAMERA, SVC_DESKTOP_MENU, SVC_HTTP,
+    SVC_LINKING, SVC_MEDIA_PICKER, SVC_NOTIFICATIONS, SVC_SYSTEM_ENV, SVC_VIDEO, SVC_WEBVIEW,
+    SVC_WIDGETS,
 };
 
 /// Encoded empty `Vec<T>` (`u32` count = 0) returned fail-closed on notification filter errors.
@@ -19,6 +24,33 @@ const EMPTY_VEC_WIRE: [u8; 4] = [0, 0, 0, 0];
 const NOTIFICATION_EVENT_DISMISSED: u8 = 2;
 
 impl OriginPolicyProxy {
+    /// Undoes what [`Self::evaluate_call`] prepared for a forwarded call that failed, was
+    /// cancelled, or never started.
+    pub fn abandon_call(&self, action: &PostReplyAction) {
+        if matches!(action, PostReplyAction::RecordHttpStream) {
+            self.http_streams.abandon();
+        }
+    }
+
+    /// Hands over events that arrived before the reply telling the guest their stream id. Call it
+    /// with the reply given to [`Self::apply_post_reply`], once the guest can read that reply.
+    pub fn release_early_events(
+        &self,
+        action: &PostReplyAction,
+        status: i32,
+        payload: &[u8],
+        mut deliver: impl FnMut(HostServiceId, u32, u32, Vec<u8>),
+    ) {
+        if matches!(action, PostReplyAction::RecordHttpStream)
+            && status == NvModStatus::Ok.as_i32()
+            && let Some(sid) = read_u64_head(payload)
+        {
+            self.http_streams.release(sid, |e| {
+                deliver(HostServiceId(SVC_HTTP), e.event_id, e.flags, e.payload);
+            });
+        }
+    }
+
     /// Applies [`PostReplyAction`] to a successful forwarded reply payload.
     pub fn apply_post_reply<'a>(
         &self,
@@ -27,6 +59,7 @@ impl OriginPolicyProxy {
         payload: &'a [u8],
     ) -> Cow<'a, [u8]> {
         if status != NvModStatus::Ok.as_i32() {
+            self.abandon_call(action);
             return Cow::Borrowed(payload);
         }
         match action {
@@ -53,6 +86,10 @@ impl OriginPolicyProxy {
                 if let Some(pid) = read_u32_head(payload) {
                     self.record_media_picker(pid);
                 }
+                Cow::Borrowed(payload)
+            }
+            PostReplyAction::RecordHttpStream => {
+                self.http_streams.claim(read_u64_head(payload).unwrap_or(0));
                 Cow::Borrowed(payload)
             }
             PostReplyAction::FilterNotifications { method_id } => {
@@ -236,6 +273,25 @@ impl OriginPolicyProxy {
                 self.owns_media_picker(pid).then_some(Cow::Borrowed(payload))
             }
 
+            // HTTP: only stream lifecycle events (response_head, stream_chunk, stream_closed)
+            // carrying an owned leading `stream_id: u64` are delivered to guests.
+            SVC_HTTP => {
+                if (flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0 {
+                    return None;
+                }
+                match event_id {
+                    NV_MOD_HTTP_EVENT_RESPONSE_HEAD
+                    | NV_MOD_HTTP_EVENT_STREAM_CHUNK
+                    | NV_MOD_HTTP_EVENT_STREAM_CLOSED => {
+                        let sid = read_u64_head(payload)?;
+                        self.http_streams
+                            .admit(sid, event_id, flags, payload)
+                            .then_some(Cow::Borrowed(payload))
+                    }
+                    _ => None,
+                }
+            }
+
             // Deny-by-default for any other service.
             _ => None,
         }
@@ -283,4 +339,12 @@ fn encode_dismissed_event_record(guest_id: &str) -> Option<Vec<u8>> {
 pub(crate) fn read_u32_head(bytes: &[u8]) -> Option<u32> {
     let head = bytes.get(0..4)?;
     Some(u32::from_le_bytes([head[0], head[1], head[2], head[3]]))
+}
+
+#[inline]
+pub(crate) fn read_u64_head(bytes: &[u8]) -> Option<u64> {
+    let head = bytes.get(0..8)?;
+    Some(u64::from_le_bytes([
+        head[0], head[1], head[2], head[3], head[4], head[5], head[6], head[7],
+    ]))
 }

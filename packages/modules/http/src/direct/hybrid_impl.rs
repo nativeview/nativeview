@@ -2,7 +2,7 @@
 //! across native and `wasm32` targets.
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 #[cfg(not(target_arch = "wasm32"))]
 use std::thread;
 
@@ -88,14 +88,12 @@ macro_rules! impl_http_hybrid_for_engine {
                 eof: bool,
                 on_done: impl FnOnce(Result<(), NvModStatus>) + Send + 'static,
             ) {
-                let inner = Arc::clone(&self.inner);
-                let payload = data.to_vec();
-                let _ = thread::Builder::new()
-                    .name(format!("nv-http-chunk-{stream_id}"))
-                    .spawn(move || {
-                        let res = inner.streams.write_stream_chunk(stream_id, payload, eof);
-                        on_done(res);
-                    });
+                self.inner.streams.write_stream_chunk_async(
+                    stream_id,
+                    data.to_vec(),
+                    eof,
+                    Box::new(on_done),
+                );
             }
 
             fn cancel_stream(&mut self, stream_id: u64) -> Result<(), NvModStatus> {
@@ -134,12 +132,24 @@ macro_rules! impl_http_hybrid_for_engine {
             ) {
                 let inner = Arc::clone(&self.inner);
                 let tid = transfer_id.to_owned();
-                let _ = thread::Builder::new()
-                    .name(format!("nv-http-pause-{tid}"))
+                let cb_slot: Arc<
+                    Mutex<Option<Box<dyn FnOnce(Result<Option<Vec<u8>>, NvModStatus>) + Send>>>,
+                > = Arc::new(Mutex::new(Some(Box::new(on_done))));
+                let cb_worker = Arc::clone(&cb_slot);
+                let spawn_res = thread::Builder::new()
+                    .name("nv-http-pause".to_owned())
                     .spawn(move || {
                         let res = inner.transfers.pause_transfer(&tid);
-                        on_done(res);
+                        if let Some(cb) = cb_worker.lock().unwrap_or_else(|e| e.into_inner()).take()
+                        {
+                            cb(res);
+                        }
                     });
+                if spawn_res.is_err()
+                    && let Some(cb) = cb_slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+                {
+                    cb(Err(NvModStatus::InternalError));
+                }
             }
 
             fn resume_transfer(
@@ -154,7 +164,10 @@ macro_rules! impl_http_hybrid_for_engine {
                 self.inner.transfers.cancel_transfer(transfer_id)
             }
 
-            fn list_transfers(&mut self, session_id: u64) -> Result<Vec<TransferInfo>, NvModStatus> {
+            fn list_transfers(
+                &mut self,
+                session_id: u64,
+            ) -> Result<Vec<TransferInfo>, NvModStatus> {
                 let _ = self.inner.sessions.get(session_id)?;
                 Ok(self.inner.transfers.list_transfers(session_id))
             }
@@ -191,14 +204,13 @@ macro_rules! impl_http_hybrid_for_engine {
                 self.clear_cookies_impl(session_id)
             }
 
+            /// This engine reports `auth_challenges: false` and never emits a challenge.
             fn respond_auth_challenge(
                 &mut self,
-                challenge_id: u64,
-                decision: AuthChallengeDecision,
+                _challenge_id: u64,
+                _decision: AuthChallengeDecision,
             ) -> Result<(), NvModStatus> {
-                self.inner
-                    .sessions
-                    .respond_auth_challenge(challenge_id, decision)
+                Err(NvModStatus::Unsupported)
             }
         }
     };
@@ -306,7 +318,10 @@ macro_rules! impl_wasm_unsupported_http_hybrid {
             fn cancel_transfer(&mut self, _transfer_id: &str) -> Result<(), NvModStatus> {
                 Err(NvModStatus::Unsupported)
             }
-            fn list_transfers(&mut self, _session_id: u64) -> Result<Vec<TransferInfo>, NvModStatus> {
+            fn list_transfers(
+                &mut self,
+                _session_id: u64,
+            ) -> Result<Vec<TransferInfo>, NvModStatus> {
                 Err(NvModStatus::Unsupported)
             }
             fn ack_background_session(

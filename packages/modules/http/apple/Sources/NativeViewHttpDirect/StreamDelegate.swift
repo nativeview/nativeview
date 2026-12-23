@@ -59,6 +59,7 @@ internal final class SessionDelegateBridge: NSObject,
         var buffered: [ObjectIdentifier: BufferedTaskEntry] = [:]
         var streamsByTask: [ObjectIdentifier: UInt64] = [:]
         var streamsById: [UInt64: StreamEntry] = [:]
+        var deadlines: [ObjectIdentifier: TaskDeadline] = [:]
     }
 
     let sessionId: UInt64
@@ -162,6 +163,9 @@ internal final class SessionDelegateBridge: NSObject,
             return false
         }
         try channel.push(data: data, eof: eof)
+        if eof, let task = state.withLockUnchecked({ $0.streamsById[streamId]?.task }) {
+            restartHeadLimit(for: task)
+        }
         return true
     }
 
@@ -323,6 +327,7 @@ internal final class SessionDelegateBridge: NSObject,
         totalBytesSent: Int64,
         totalBytesExpectedToSend: Int64
     ) {
+        requestSentBytes(task)
         transfers.handleProgress(
             task: task,
             bytesTransferred: totalBytesSent,
@@ -333,9 +338,10 @@ internal final class SessionDelegateBridge: NSObject,
     func urlSession(
         _ session: URLSession,
         task: URLSessionTask,
-        didCompleteWithError error: Error?
+        didCompleteWithError taskError: Error?
     ) {
         let key = ObjectIdentifier(task)
+        let error = resolveCompletionError(taskError, for: task)
 
         // 1. Buffered request completion
         if let entry = state.withLockUnchecked({ $0.buffered.removeValue(forKey: key) }) {
