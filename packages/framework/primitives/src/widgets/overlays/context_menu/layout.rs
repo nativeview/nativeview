@@ -31,6 +31,7 @@ pub(super) struct CustomStackInput<'a> {
     pub menu_size: (f32, f32),
     pub preview_size: Option<(f32, f32)>,
     pub accessories: &'a [AccessoryLayoutInput],
+    pub is_rtl: bool,
 }
 
 pub(super) fn compute_custom_stack(input: &CustomStackInput<'_>) -> CustomStackLayout {
@@ -46,7 +47,7 @@ pub(super) fn compute_custom_stack(input: &CustomStackInput<'_>) -> CustomStackL
         menu_size: input.menu_size,
         preview_size: input.preview_size,
         accessories: input.accessories,
-        is_rtl: false,
+        is_rtl: input.is_rtl,
     })
 }
 
@@ -83,6 +84,7 @@ mod tests {
             menu_size: (220.0, 240.0),
             preview_size: Some((280.0, 116.0)),
             accessories: &acc,
+            is_rtl: false,
         });
 
         let pv = out.preview.expect("preview rect");
@@ -114,6 +116,7 @@ mod tests {
             menu_size: (220.0, 200.0),
             preview_size: Some((280.0, 116.0)),
             accessories: &acc,
+            is_rtl: false,
         });
 
         let pv = out.preview.expect("preview");
@@ -174,6 +177,7 @@ mod tests {
             menu_size: (220.0, 220.0),
             preview_size: Some((260.0, 120.0)),
             accessories: &acc,
+            is_rtl: false,
         });
 
         let pv = out.preview.expect("preview");
@@ -313,5 +317,87 @@ mod tests {
         });
         custom_surface.commit_to(FrameId(2), &mut headless).unwrap();
         assert!(custom_surface.store().find_by_test_id("cust-content").is_none());
+    }
+
+    #[test]
+    fn custom_stack_reads_rtl_direction_from_locale_trait() {
+        use nativeview_abi::{FrameId, SurfaceId};
+        use nativeview_backend_headless::HeadlessBackend;
+        use nativeview_context_menu::{AccessoryEdge, AccessoryLocation};
+        use nativeview_interop::traits::{ContainerSize, Locale, TraitOverrides};
+        use nativeview_tables::tables::{DebugId, Layout};
+        use nativeview_tables::TestIdExt;
+        use nativeview_view::{AnyView, ChildrenFn, ReactiveSurface, Text, TraitScope};
+
+        use crate::presentation::PresentationPolicy;
+        use crate::widgets::overlays::context_menu::{Accessory, Content, Root, Trigger};
+
+        let make_surface = |lang: &'static str| {
+            let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+                let menu = Root::builder()
+                    .presentation(PresentationPolicy::CUSTOM)
+                    .default_open(true)
+                    .children(AnyView::new((
+                        Trigger::builder()
+                            .children(AnyView::new(Text("Target")))
+                            .build(),
+                        Accessory::builder()
+                            .location(AccessoryLocation::Menu)
+                            .edge(AccessoryEdge::Trailing)
+                            .offset_x(10.0)
+                            .offset_y(0.0)
+                            .children(ChildrenFn::new(|| AnyView::new(Text("Side"))))
+                            .build(),
+                        Content::builder()
+                            .test_id("rtl-content")
+                            .children(ChildrenFn::new(|| AnyView::new(Text("Menu"))))
+                            .build(),
+                    )))
+                    .build();
+                TraitScope::new(
+                    TraitOverrides::new()
+                        .with::<Locale>(Locale::new(lang))
+                        .with::<ContainerSize>(ContainerSize::new(1000.0, 800.0)),
+                    menu,
+                )
+            });
+            let mut headless = HeadlessBackend::new();
+            surface.commit_to(FrameId(1), &mut headless).unwrap();
+            let content = surface.store().find_by_test_id("rtl-content").unwrap();
+            let acc = surface
+                .store()
+                .live_nodes()
+                .find(|&n| {
+                    surface
+                        .store()
+                        .try_row::<DebugId>(n)
+                        .is_some_and(|d| d.slot() == "context-menu-accessory")
+                })
+                .expect("custom accessory");
+            let content_x = surface
+                .store()
+                .try_row::<Layout>(content)
+                .unwrap()
+                .inset_left()
+                .value();
+            let acc_x = surface
+                .store()
+                .try_row::<Layout>(acc)
+                .unwrap()
+                .inset_left()
+                .value();
+            (content_x, acc_x)
+        };
+
+        let (ltr_menu_x, ltr_acc_x) = make_surface("en-US");
+        let (rtl_menu_x, rtl_acc_x) = make_surface("ar");
+        assert!(
+            ltr_acc_x > ltr_menu_x,
+            "LTR Trailing accessory should sit to the right of menu: acc={ltr_acc_x} menu={ltr_menu_x}"
+        );
+        assert!(
+            rtl_acc_x < rtl_menu_x,
+            "RTL Trailing accessory should sit to the left of menu: acc={rtl_acc_x} menu={rtl_menu_x}"
+        );
     }
 }

@@ -11,7 +11,7 @@ use nativeview_context_menu::{
     CONTEXT_MENU_MAX_ACCESSORIES,
 };
 use nativeview_engine::LayoutRect;
-use nativeview_interop::traits::{try_use_trait, ContainerSize};
+use nativeview_interop::traits::{try_use_trait, ContainerSize, Locale};
 use nativeview_reactive::{
     try_use_context, untrack, Callback, CopyProp, LocalSignal, ReadSignal,
 };
@@ -222,6 +222,8 @@ impl ContextMenuContext {
             })
             .collect();
 
+        let is_rtl = try_use_trait::<Locale>().is_some_and(|l| l.is_rtl());
+
         compute_custom_stack(&CustomStackInput {
             anchor_point: self.anchor_point.get(),
             trigger_rect: self.trigger_rect.get(),
@@ -229,6 +231,7 @@ impl ContextMenuContext {
             menu_size,
             preview_size,
             accessories: &acc_inputs,
+            is_rtl,
         })
     }
 

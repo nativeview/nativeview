@@ -27,7 +27,7 @@ use nativeview_system_env::{
 
 use crate::a11y_adapter::SkiaA11yGeometry;
 use crate::services::{SkiaHostServices, SkiaSystemEnvBackend};
-use crate::adapters::{map_bar_edge, SkiaInspectorOverlay};
+use crate::adapters::{map_bar_edge, ContextMenuOverlayAdapter, SkiaInspectorOverlay};
 
 pub(crate) mod multi_window {
     pub(crate) use super::headless_multi_window_tests::HeadlessMultiWindowHost;
@@ -137,8 +137,11 @@ impl<A: DesktopApp> DesktopSessionTestExt for DesktopSession<A> {
 
     fn attach_shell_capabilities_with_motion(&mut self, values: nativeview_motion::MotionValues) {
         crate::services::register_shell_skia_capabilities_with_motion(self.backend_mut(), values);
+        let cm = nativeview_context_menu_skia::ContextMenuSkiaSystem::new();
+        self.backend_mut().register_table_system(cm.clone());
         let _ = self.report_host_environment();
         self.set_debug_overlay(Box::new(SkiaInspectorOverlay::new()));
+        self.set_transient_overlay(Some(Box::new(ContextMenuOverlayAdapter::new(cm))));
     }
 
     fn inspector_flags(&self) -> InspectorFlags {
@@ -346,6 +349,7 @@ mod a11y_tests;
 mod app_scene_tests;
 mod camera_preview_tests;
 mod conformance_tests;
+mod context_menu_tests;
 mod headless_multi_window_tests;
 mod hidpi_isolation_tests;
 mod env_tests;

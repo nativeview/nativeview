@@ -65,6 +65,9 @@ public final class ContextMenuModel {
     public static final int STATE_ON = NvContextMenuWirePolicy.CONTEXT_MENU_ITEM_STATE_ON;
     public static final int STATE_MIXED = NvContextMenuWirePolicy.CONTEXT_MENU_ITEM_STATE_MIXED;
 
+    public static final int PREVIEW_COMMIT_DISMISS = 0;
+    public static final int PREVIEW_COMMIT_POP = 1;
+
     public static final class MenuItem {
         public final int kind;
         public final int id;
@@ -144,15 +147,33 @@ public final class ContextMenuModel {
         }
     }
 
+    public static final class PreviewConfig {
+        public final int customNodeId;
+        public final float width;
+        public final float height;
+        public final float borderRadius;
+        public final int commitStyle;
+
+        public PreviewConfig(int customNodeId, float width, float height, float borderRadius, int commitStyle) {
+            this.customNodeId = customNodeId;
+            this.width = width;
+            this.height = height;
+            this.borderRadius = borderRadius;
+            this.commitStyle = commitStyle;
+        }
+    }
+
     public static final class Spec {
-        public static final Spec EMPTY = new Spec("", Collections.emptyList(), Collections.emptyList());
+        public static final Spec EMPTY = new Spec("", Collections.emptyList(), null, Collections.emptyList());
         public final String title;
         public final List<MenuItem> items;
+        public final PreviewConfig preview;
         public final List<MenuAccessory> accessories;
 
-        public Spec(String title, List<MenuItem> items, List<MenuAccessory> accessories) {
+        public Spec(String title, List<MenuItem> items, PreviewConfig preview, List<MenuAccessory> accessories) {
             this.title = title;
             this.items = items;
+            this.preview = preview;
             this.accessories = accessories;
         }
     }
@@ -238,6 +259,7 @@ public final class ContextMenuModel {
         if (accCount < 0 || accCount > MAX_ACCESSORIES || (!hasAcc && accCount != 0) || (hasAcc && accCount == 0)) {
             return null;
         }
+        final int pvNode = buf.getInt(12);
         final float pvW = Float.intBitsToFloat(buf.getInt(16));
         final float pvH = Float.intBitsToFloat(buf.getInt(20));
         final float pvR = Float.intBitsToFloat(buf.getInt(24));
@@ -246,6 +268,9 @@ public final class ContextMenuModel {
                 || !Float.isFinite(pvR) || commit < 0 || commit > 1) {
             return null;
         }
+        final PreviewConfig preview = (flags & SPEC_FLAG_HAS_PREVIEW) != 0
+                ? new PreviewConfig(pvNode, pvW, pvH, pvR, commit)
+                : null;
         final int[] pos = new int[] {SPEC_HEADER_WORDS};
         final int accWords = accCount * ACCESSORY_WORDS;
         if (pos[0] + accWords + 2 > totalWords) return null;
@@ -281,6 +306,7 @@ public final class ContextMenuModel {
         return new Spec(
                 title,
                 Collections.unmodifiableList(items),
+                preview,
                 Collections.unmodifiableList(accessories));
     }
 

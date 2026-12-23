@@ -104,10 +104,11 @@ void test_accessory_layout_geometry_stacking_rtl_and_safe_area_clamping() {
     EXPECT(CGRectGetMaxY(frames[i]) <= CGRectGetMaxY(safe) + 0.1);
   }
 
-  // 2. RTL flips Leading -> visual right side of preview.
+  // 2. RTL flips Leading (-8pt outward) -> visual right side of preview with +8pt outward gap.
   const auto rtlFrames = apple::compute_accessory_frames(accs, sizes, preview, menu, true, safe, true);
   EXPECT(rtlFrames.size() == 4u);
-  EXPECT(CGRectGetMinX(rtlFrames[3]) >= CGRectGetMaxX(preview) - 16.0);
+  EXPECT(std::abs(CGRectGetMinX(rtlFrames[3]) - (CGRectGetMaxX(preview) + 8.0)) < 0.1);
+  EXPECT(!CGRectIntersectsRect(rtlFrames[3], preview));
 
   // 3. Clamping two Top accessories right at the top of safe area still keeps them non-overlapping!
   const CGRect topPreview = CGRectMake(60.0, 50.0, 260.0, 120.0);
@@ -118,6 +119,19 @@ void test_accessory_layout_geometry_stacking_rtl_and_safe_area_clamping() {
   EXPECT(!CGRectIntersectsRect(clamped[0], clamped[1]));
   EXPECT(CGRectGetMinY(clamped[0]) >= CGRectGetMinY(safe) - 0.1);
   EXPECT(CGRectGetMinY(clamped[1]) >= CGRectGetMinY(safe) - 0.1);
+
+  // 4. When a second Top accessory collides with the first but space exists above, nudge upward
+  // instead of pushing downward onto preview_rect.
+  const CGRect midPreview = CGRectMake(60.0, 180.0, 260.0, 120.0);
+  std::vector<MenuAccessory> collidingTop = {
+      MenuAccessory{20u, AccessoryLocation::Preview, AccessoryEdge::Top, AccessoryAlignment::Center, 0.0f, -12.0f, true},
+      MenuAccessory{21u, AccessoryLocation::Preview, AccessoryEdge::Top, AccessoryAlignment::Center, 0.0f, 36.0f, true},
+  };
+  const auto nudged = apple::compute_accessory_frames(collidingTop, topSizes, midPreview, menu, true, safe, false);
+  EXPECT(nudged.size() == 2u);
+  EXPECT(!CGRectIntersectsRect(nudged[0], nudged[1]));
+  EXPECT(!CGRectIntersectsRect(nudged[1], midPreview));
+  EXPECT(CGRectGetMaxY(nudged[1]) <= CGRectGetMinY(nudged[0]) - 7.9);
 }
 
 struct RecordedMenuEvent {

@@ -35,6 +35,8 @@ nativeview-checkbox = { workspace = true, features = ["layout"] }
 nativeview-checkbox-skia = { workspace = true }
 nativeview-color-picker = { workspace = true, features = ["layout"] }
 nativeview-color-picker-skia = { workspace = true }
+nativeview-context-menu = { workspace = true }
+nativeview-context-menu-skia = { workspace = true }
 nativeview-date-picker = { workspace = true, features = ["layout"] }
 nativeview-date-picker-skia = { workspace = true }
 nativeview-gauge-skia = { workspace = true }
@@ -108,7 +110,6 @@ nativeview-backend-skia-desktop = { workspace = true, features = ["skia-vulkan"]
 [dev-dependencies]
 nativeview-app = { workspace = true }
 nativeview-canvas = { workspace = true }
-nativeview-context-menu = { workspace = true }
 nativeview-host-conformance = { workspace = true, features = ["pack-probes"] }
 nativeview-test-support = { workspace = true }
 nativeview-text-input = { workspace = true }

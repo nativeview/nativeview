@@ -321,3 +321,117 @@ fn context_menu_validation_rejects_malformed_buffers_and_accessories() {
     ];
     assert!(!ContextMenuDeferred::validate(&raw_cyclic_words));
 }
+
+#[test]
+fn compute_menu_stack_accounts_for_second_sibling_offset_y_and_negates_rtl_leading_trailing_offset_x() {
+    fn overlaps(a: StackRect, b: StackRect) -> bool {
+        a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+    }
+
+    // Two (Preview, Bottom) siblings where the 2nd has a larger positive offset_y, and two
+    // (Menu, Top) siblings where the 2nd has a larger negative offset_y: none may overlap
+    // Preview or Menu.
+    let between_accs = [
+        AccessoryPlacementInput {
+            key: 1,
+            location: AccessoryLocation::Preview,
+            edge: AccessoryEdge::Bottom,
+            alignment: AccessoryAlignment::Start,
+            offset_x: 0.0,
+            offset_y: 4.0,
+            size: (140.0, 28.0),
+        },
+        AccessoryPlacementInput {
+            key: 2,
+            location: AccessoryLocation::Preview,
+            edge: AccessoryEdge::Bottom,
+            alignment: AccessoryAlignment::Start,
+            offset_x: 0.0,
+            offset_y: 36.0,
+            size: (140.0, 28.0),
+        },
+        AccessoryPlacementInput {
+            key: 3,
+            location: AccessoryLocation::Menu,
+            edge: AccessoryEdge::Top,
+            alignment: AccessoryAlignment::End,
+            offset_x: 0.0,
+            offset_y: -4.0,
+            size: (140.0, 28.0),
+        },
+        AccessoryPlacementInput {
+            key: 4,
+            location: AccessoryLocation::Menu,
+            edge: AccessoryEdge::Top,
+            alignment: AccessoryAlignment::End,
+            offset_x: 0.0,
+            offset_y: -36.0,
+            size: (140.0, 28.0),
+        },
+    ];
+    let out = compute_menu_stack(&MenuStackInput {
+        anchor_point: Some((400.0, 480.0)),
+        viewport: Some((1200.0, 900.0)),
+        menu_size: (220.0, 180.0),
+        preview_size: Some((260.0, 110.0)),
+        accessories: &between_accs,
+        is_rtl: false,
+        ..Default::default()
+    });
+    let pv = out.preview.expect("preview rect");
+    let pb0 = out.accessories[0].1;
+    let pb1 = out.accessories[1].1;
+    let mt0 = out.accessories[2].1;
+    let mt1 = out.accessories[3].1;
+    assert!(!overlaps(pb0, out.menu), "pb0 overlaps menu: {pb0:?} vs {:?}", out.menu);
+    assert!(!overlaps(pb1, out.menu), "pb1 overlaps menu: {pb1:?} vs {:?}", out.menu);
+    assert!(!overlaps(mt0, pv), "mt0 overlaps preview: {mt0:?} vs {pv:?}");
+    assert!(!overlaps(mt1, pv), "mt1 overlaps preview: {mt1:?} vs {pv:?}");
+    assert!(pb1.bottom() + DEFAULT_STACK_GAP <= mt1.y + 0.01, "pb1 must stay above mt1: {pb1:?} vs {mt1:?}");
+
+    // RTL negation on Leading/Trailing keeps outward gaps outward (never overlapping target).
+    let edge_accs = [
+        AccessoryPlacementInput {
+            key: 10,
+            location: AccessoryLocation::Menu,
+            edge: AccessoryEdge::Leading,
+            alignment: AccessoryAlignment::Center,
+            offset_x: -8.0,
+            offset_y: 0.0,
+            size: (60.0, 32.0),
+        },
+        AccessoryPlacementInput {
+            key: 11,
+            location: AccessoryLocation::Menu,
+            edge: AccessoryEdge::Trailing,
+            alignment: AccessoryAlignment::Center,
+            offset_x: 10.0,
+            offset_y: 0.0,
+            size: (60.0, 32.0),
+        },
+    ];
+    let ltr = compute_menu_stack(&MenuStackInput {
+        anchor_point: Some((400.0, 200.0)),
+        viewport: Some((1200.0, 900.0)),
+        menu_size: (200.0, 160.0),
+        accessories: &edge_accs,
+        is_rtl: false,
+        ..Default::default()
+    });
+    assert!((ltr.accessories[0].1.right() - (ltr.menu.x - 8.0)).abs() < 0.01);
+    assert!((ltr.accessories[1].1.x - (ltr.menu.right() + 10.0)).abs() < 0.01);
+
+    let rtl = compute_menu_stack(&MenuStackInput {
+        anchor_point: Some((400.0, 200.0)),
+        viewport: Some((1200.0, 900.0)),
+        menu_size: (200.0, 160.0),
+        accessories: &edge_accs,
+        is_rtl: true,
+        ..Default::default()
+    });
+    // Leading (-8) flips to right side with +8 outward gap; Trailing (+10) flips to left side with -10 outward gap.
+    assert!((rtl.accessories[0].1.x - (rtl.menu.right() + 8.0)).abs() < 0.01, "rtl leading: {:?}", rtl.accessories[0].1);
+    assert!((rtl.accessories[1].1.right() - (rtl.menu.x - 10.0)).abs() < 0.01, "rtl trailing: {:?}", rtl.accessories[1].1);
+    assert!(!overlaps(rtl.accessories[0].1, rtl.menu));
+    assert!(!overlaps(rtl.accessories[1].1, rtl.menu));
+}

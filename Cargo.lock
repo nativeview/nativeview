@@ -8234,6 +8234,7 @@ dependencies = [
  "nativeview-color-picker",
  "nativeview-color-picker-skia",
  "nativeview-context-menu",
+ "nativeview-context-menu-skia",
  "nativeview-date-picker",
  "nativeview-date-picker-skia",
  "nativeview-desktop-menu",

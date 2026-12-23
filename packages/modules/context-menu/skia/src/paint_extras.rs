@@ -12,7 +12,7 @@ use skia_safe::{ClipOp, Paint, PaintStyle, RRect, Rect};
 
 use crate::layout::{PlacedAccessory, PlacedPreview};
 
-fn collect_subtree_texts<'a>(store: &'a NodeStore, node: NodeId, depth: usize, out: &mut Vec<&'a str>) {
+pub(crate) fn collect_subtree_texts<'a>(store: &'a NodeStore, node: NodeId, depth: usize, out: &mut Vec<&'a str>) {
     if depth > 6 || !store.is_live(node) || out.len() >= 8 {
         return;
     }
@@ -27,7 +27,7 @@ fn collect_subtree_texts<'a>(store: &'a NodeStore, node: NodeId, depth: usize, o
     }
 }
 
-fn first_subtree_text<'a>(store: &'a NodeStore, node: NodeId, depth: usize) -> Option<&'a str> {
+pub(crate) fn first_subtree_text<'a>(store: &'a NodeStore, node: NodeId, depth: usize) -> Option<&'a str> {
     if depth > 6 || !store.is_live(node) {
         return None;
     }

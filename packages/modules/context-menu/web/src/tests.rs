@@ -383,7 +383,12 @@ fn web_accessory_placement_viewport_clamping_and_rtl_mirroring() {
 
     let rtl = layout_web_stack(&cached, 500.0, 400.0, (1280.0, 800.0), &sizes, true);
     let trailing_rtl = rtl.accessories[2].1;
-    assert!(trailing_rtl.right() <= rtl.menu.x + 8.1);
+    assert!(
+        trailing_rtl.right() <= rtl.menu.x - 7.9,
+        "RTL Trailing(+8) must stay 8px outward to the left of menu: {trailing_rtl:?} vs {:?}",
+        rtl.menu
+    );
+    assert!(!overlaps(trailing_rtl, rtl.menu));
 
     let css = build_popover_css();
     assert!(css.contains(".nv-cm-preview-slot{position:fixed;inset:auto;margin:0;padding:0;display:flex;flex-direction:column;"));

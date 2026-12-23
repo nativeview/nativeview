@@ -10,12 +10,13 @@
 
 pub mod cascade;
 mod layout;
+mod overlay;
 mod paint_extras;
 pub mod state;
 
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, InteractionEvent, SurfaceId, TimestampUs};
 use nativeview_backend_skia::{
     PluginCanvas, PluginTextStyle, SkiaPaintPhase, SkiaTableRegistry, SkiaTableSystem, to_skia_color,
 };
@@ -24,20 +25,31 @@ use nativeview_context_menu::policy::{
     menu_disabled_alpha, menu_hover_bg_color, menu_padding_x, menu_separator_color,
     menu_subtitle_color, menu_text_color,
 };
-use nativeview_context_menu::{ContextMenu, MenuItemState, MenuPopup, MenuRowKind, sync_active_popup};
+use nativeview_context_menu::{
+    ContextMenu, ContextMenuEventBufExt, MenuItemState, MenuPopup, MenuRowKind,
+};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_tables::tables::Interaction;
 use skia_safe::{Paint, PaintStyle, RRect, Rect};
 
 pub use cascade::CascadePanel;
+pub use overlay::ContextMenuPaintLayer;
 pub use state::{
     ContextMenuHit, ContextMenuPopupState, PlacedAccessory, PlacedChildHit, PlacedPreview,
     SkiaMenuRow,
 };
 
+#[derive(Debug, Default)]
+struct ActiveState {
+    popup: Option<ContextMenuPopupState>,
+    pending_close: Option<NodeId>,
+    visual_dirty: bool,
+}
+
 /// [`SkiaTableSystem`] plugin managing and painting interactive [`ContextMenu`] popups on Skia.
 #[derive(Debug, Default, Clone)]
 pub struct ContextMenuSkiaSystem {
-    active: Arc<Mutex<Option<ContextMenuPopupState>>>,
+    state: Arc<Mutex<ActiveState>>,
 }
 
 impl ContextMenuSkiaSystem {
@@ -65,25 +77,91 @@ impl ContextMenuSkiaSystem {
         else {
             return false;
         };
-        *self.active.lock().unwrap_or_else(|e| e.into_inner()) = Some(popup);
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.popup = Some(popup);
+        guard.pending_close = None;
+        guard.visual_dirty = true;
+        true
+    }
+
+    /// Walks `target` and its ancestors in `store` for the nearest node carrying `nv.context_menu`
+    /// and opens its popup at `(x, y)`. Stops and returns `false` if a closer ancestor listens to
+    /// `InteractionEvent::ContextMenu` without a `ContextMenu` row (preserving Custom mode).
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_for_ancestor(
+        &self,
+        store: &NodeStore,
+        target: NodeId,
+        x: f32,
+        y: f32,
+        view_w: f32,
+        view_h: f32,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        events: &mut EventBatchBuf,
+    ) -> bool {
+        let mut cur = target;
+        for _ in 0..nativeview_layout::MAX_TREE_DEPTH {
+            if !store.is_live(cur) {
+                break;
+            }
+            if store.try_row::<ContextMenu>(cur).is_some() {
+                return self.open(store, cur, x, y, view_w, view_h, surface, timestamp, events);
+            }
+            if store
+                .try_row::<Interaction>(cur)
+                .is_some_and(|i| i.listeners().contains(InteractionEvent::ContextMenu))
+            {
+                return false;
+            }
+            let Some(parent) = store.parent(cur) else {
+                break;
+            };
+            if parent == cur {
+                break;
+            }
+            cur = parent;
+        }
+        false
+    }
+
+    /// Dismisses any open popup, pushing `WillClose` and `DidClose` into `events` when supplied.
+    pub fn dismiss(
+        &self,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        events: Option<&mut EventBatchBuf>,
+    ) -> bool {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.pending_close = None;
+        let Some(popup) = guard.popup.take() else {
+            return false;
+        };
+        guard.visual_dirty = true;
+        if let Some(ev) = events {
+            ev.push_context_menu_will_close(surface, popup.node(), timestamp);
+            ev.push_context_menu_did_close(surface, popup.node(), timestamp);
+        }
         true
     }
 
     /// Returns `true` when a context menu popup is currently open.
     #[inline]
     pub fn is_open(&self) -> bool {
-        self.active
+        self.state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .popup
             .is_some()
     }
 
     /// Clones a snapshot of the currently open popup state, if any.
     #[inline]
     pub fn active_popup(&self) -> Option<ContextMenuPopupState> {
-        self.active
+        self.state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .popup
             .clone()
     }
 
@@ -91,19 +169,25 @@ impl ContextMenuSkiaSystem {
     /// accessories, and preview).
     #[inline]
     pub fn hit_test_stack(&self, x: f32, y: f32) -> Option<ContextMenuHit> {
-        self.active
+        self.state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .popup
             .as_ref()
             .and_then(|popup| popup.hit_test_stack(x, y))
     }
 
     /// Routes pointer hover to the active popup.
     pub fn handle_pointer_move(&self, x: f32, y: f32) -> bool {
-        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        guard
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = guard
+            .popup
             .as_mut()
-            .is_some_and(|popup| popup.handle_pointer_move(x, y))
+            .is_some_and(|popup| popup.handle_pointer_move(x, y));
+        if changed {
+            guard.visual_dirty = true;
+        }
+        changed
     }
 
     /// Routes pointer click to the active popup, closing it if an action or outside click occurred.
@@ -115,14 +199,16 @@ impl ContextMenuSkiaSystem {
         timestamp: TimestampUs,
         events: &mut EventBatchBuf,
     ) -> bool {
-        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(popup) = guard.as_mut() else {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(popup) = guard.popup.as_mut() else {
             return false;
         };
         let keep = popup.handle_pointer_down(x, y, surface, timestamp, events);
         if !keep {
-            *guard = None;
+            guard.popup = None;
+            guard.pending_close = None;
         }
+        guard.visual_dirty = true;
         true
     }
 
@@ -134,27 +220,43 @@ impl ContextMenuSkiaSystem {
         timestamp: TimestampUs,
         events: &mut EventBatchBuf,
     ) -> bool {
-        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(popup) = guard.as_mut() else {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(popup) = guard.popup.as_mut() else {
             return false;
         };
         let keep = popup.handle_key(key, surface, timestamp, events);
         if !keep {
-            *guard = None;
+            guard.popup = None;
+            guard.pending_close = None;
         }
+        guard.visual_dirty = true;
         true
     }
 
     /// Refreshes the open popup from `store`, emitting any newly discovered `DeferredRequest`s
-    /// (or closing with `WillClose`/`DidClose` if disabled/detached).
+    /// (or closing with `WillClose`/`DidClose` if disabled/detached/`dismiss_revision` bumped).
+    /// Returns `true` when overlay visuals changed (opened/updated/closed).
     pub fn sync_from_store_with_events(
         &self,
         store: &NodeStore,
         surface: SurfaceId,
         timestamp: TimestampUs,
         events: &mut EventBatchBuf,
-    ) {
-        sync_active_popup(&self.active, store, surface, timestamp, events);
+    ) -> bool {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut visual_changed = std::mem::take(&mut guard.visual_dirty);
+        if let Some(closed_node) = guard.pending_close.take() {
+            events.push_context_menu_will_close(surface, closed_node, timestamp);
+            events.push_context_menu_did_close(surface, closed_node, timestamp);
+            visual_changed = true;
+        }
+        if let Some(popup) = guard.popup.as_mut() {
+            if !popup.sync_from_store_with_events(store, surface, timestamp, events) {
+                guard.popup = None;
+            }
+            visual_changed = true;
+        }
+        visual_changed
     }
 
     /// Paints `popup` (including optional preview, accessories, and cascading submenu panel) onto
@@ -175,6 +277,11 @@ impl ContextMenuSkiaSystem {
         for acc in &popup.accessories {
             paint_extras::paint_accessory(store, acc, target);
         }
+        Self::paint_panels_only(popup, target);
+    }
+
+    /// Paints the primary menu panel and optional cascading submenu panel onto `target`.
+    pub(crate) fn paint_panels_only(popup: &ContextMenuPopupState, target: &PluginCanvas<'_>) {
         Self::paint_panel(
             popup.origin_x,
             popup.origin_y,
@@ -387,40 +494,46 @@ impl SkiaTableSystem for ContextMenuSkiaSystem {
     }
 
     fn prepare_batch(&self, store: &NodeStore, dirty: &[NodeId], detached: &[NodeId]) {
-        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(popup) = guard.as_mut() else {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(node) = guard.popup.as_ref().map(|p| p.node()) else {
             return;
         };
-        if detached.contains(&popup.node()) {
-            *guard = None;
+        if detached.contains(&node) {
+            guard.popup = None;
+            guard.pending_close = Some(node);
+            guard.visual_dirty = true;
             return;
         }
-        if dirty.contains(&popup.node()) && !popup.sync_from_store(store) {
-            *guard = None;
+        if dirty.contains(&node) {
+            let alive = guard.popup.as_mut().is_some_and(|p| p.sync_from_store(store));
+            guard.visual_dirty = true;
+            if !alive {
+                guard.popup = None;
+                guard.pending_close = Some(node);
+            }
         }
     }
 
     fn remove_node(&self, node: NodeId) {
-        let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.as_ref().is_some_and(|p| p.node() == node) {
-            *guard = None;
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.popup.as_ref().is_some_and(|p| p.node() == node) {
+            guard.popup = None;
+            guard.pending_close = Some(node);
+            guard.visual_dirty = true;
         }
     }
 
     fn reset(&self) {
-        *self.active.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.popup = None;
+        guard.pending_close = None;
+        guard.visual_dirty = false;
     }
 
-    fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
-        let popup = {
-            let guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
-            match guard.as_ref() {
-                Some(p) if p.node() == node => p.clone(),
-                _ => return false,
-            }
-        };
-        Self::paint_popup_in_store(Some(store), &popup, target);
-        true
+    fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {
+        // Context menus paint in a top-layer post-scene `ContextMenuPaintLayer` (never clipped
+        // inside the trigger node's `PluginPictureCache`), leaving trigger content untouched.
+        false
     }
 }
 

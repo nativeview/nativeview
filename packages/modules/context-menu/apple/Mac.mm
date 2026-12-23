@@ -398,8 +398,6 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
 
   const CGRect menuRectTopDown = nv::context_menu::apple::clamp_rect_to_bounds(
       CGRectMake(clickTopDown.x, clickTopDown.y, estW, estH), safeBounds);
-  const CGRect previewRectTopDown =
-      (targetRectTopDown.size.width > 0.0 && targetRectTopDown.size.height > 0.0) ? targetRectTopDown : menuRectTopDown;
   const bool isRtl = (anchor != nil && anchor.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionRightToLeft);
 
   std::vector<nv::context_menu::MenuAccessory> activeSpecs;
@@ -418,7 +416,7 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
   if (activeSpecs.empty()) return;
 
   const std::vector<CGRect> framesTopDown = nv::context_menu::apple::compute_accessory_frames(
-      activeSpecs, activeSizes, previewRectTopDown, menuRectTopDown, false, safeBounds, isRtl);
+      activeSpecs, activeSizes, CGRectZero, menuRectTopDown, false, safeBounds, isRtl);
 
   NSAppearance *appearance = anchor.window.effectiveAppearance ?: anchor.effectiveAppearance;
   for (size_t i = 0u; i < activeSpecs.size() && i < framesTopDown.size(); ++i) {

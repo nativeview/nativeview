@@ -29,13 +29,13 @@ final class ContextMenuModelTest {
     void decodesSpecWithAccessoriesActionSubmenuSeparatorAndDeferred() {
         final ByteBuffer buf = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN);
         buf.putInt(ContextMenuModel.WIRE_VERSION);
-        buf.putInt(ContextMenuModel.SPEC_FLAG_HAS_ACCESSORIES); // flags
+        buf.putInt(ContextMenuModel.SPEC_FLAG_HAS_PREVIEW | ContextMenuModel.SPEC_FLAG_HAS_ACCESSORIES); // flags
         buf.putInt(2); // accessory count
-        buf.putInt(0); // pv node
-        buf.putFloat(0f);
-        buf.putFloat(0f);
-        buf.putFloat(-1f);
-        buf.putInt(0); // dismiss
+        buf.putInt(55); // pv node
+        buf.putFloat(240f);
+        buf.putFloat(160f);
+        buf.putFloat(14f);
+        buf.putInt(ContextMenuModel.PREVIEW_COMMIT_POP); // pop
 
         // Accessory 0: preview top center (0, -12), interactive=true
         buf.putInt(77);
@@ -79,6 +79,12 @@ final class ContextMenuModelTest {
         final ContextMenuModel.Spec spec = ContextMenuModel.decodeSpec(buf);
         assertNotNull(spec);
         assertEquals("Actions", spec.title);
+        assertNotNull(spec.preview);
+        assertEquals(55, spec.preview.customNodeId);
+        assertEquals(240f, spec.preview.width);
+        assertEquals(160f, spec.preview.height);
+        assertEquals(14f, spec.preview.borderRadius);
+        assertEquals(ContextMenuModel.PREVIEW_COMMIT_POP, spec.preview.commitStyle);
         assertEquals(2, spec.accessories.size());
         assertEquals(77, spec.accessories.get(0).nodeId);
         assertEquals(ContextMenuModel.ACCESSORY_LOCATION_PREVIEW, spec.accessories.get(0).location);
@@ -101,6 +107,14 @@ final class ContextMenuModelTest {
         buf.putInt(packedOffset, savedPacked | (1 << 25));
         assertNull(ContextMenuModel.decodeSpec(buf));
         buf.putInt(packedOffset, savedPacked);
+
+        // Without SPEC_FLAG_HAS_PREVIEW, spec.preview must decode as null.
+        final int savedFlags = buf.getInt(4);
+        buf.putInt(4, ContextMenuModel.SPEC_FLAG_HAS_ACCESSORIES);
+        final ContextMenuModel.Spec noPreviewSpec = ContextMenuModel.decodeSpec(buf);
+        assertNotNull(noPreviewSpec);
+        assertNull(noPreviewSpec.preview);
+        buf.putInt(4, savedFlags);
 
         // Corrupt version rejected (including wire v1).
         buf.putInt(0, 1);
@@ -209,7 +223,7 @@ final class ContextMenuModelTest {
         assertEquals(new AccessoryPlacement.Rect(216f, 428f, 100f, 32f), ltr.get(2));
         assertEquals(new AccessoryPlacement.Rect(302f, 150f, 90f, 40f), ltr.get(3));
 
-        // RTL mirrors start/end on horizontal edges and leading/trailing edges.
+        // RTL mirrors start/end on horizontal edges, leading/trailing edges, and leading/trailing offsetX.
         final List<AccessoryPlacement.Rect> rtl = AccessoryPlacement.place(
                 Arrays.asList(
                         new ContextMenuModel.MenuAccessory(
@@ -225,12 +239,21 @@ final class ContextMenuModelTest {
                                 ContextMenuModel.ACCESSORY_LOCATION_PREVIEW,
                                 ContextMenuModel.ACCESSORY_EDGE_LEADING,
                                 ContextMenuModel.ACCESSORY_ALIGNMENT_END,
+                                -8f,
                                 0f,
+                                true),
+                        new ContextMenuModel.MenuAccessory(
+                                13,
+                                ContextMenuModel.ACCESSORY_LOCATION_PREVIEW,
+                                ContextMenuModel.ACCESSORY_EDGE_TRAILING,
+                                ContextMenuModel.ACCESSORY_ALIGNMENT_CENTER,
+                                10f,
                                 0f,
                                 true)),
                 Arrays.asList(
                         new AccessoryPlacement.Size(60f, 24f),
-                        new AccessoryPlacement.Size(50f, 30f)),
+                        new AccessoryPlacement.Size(50f, 30f),
+                        new AccessoryPlacement.Size(40f, 20f)),
                 preview,
                 menu,
                 viewport,
@@ -238,7 +261,8 @@ final class ContextMenuModelTest {
                 true,
                 1f);
         assertEquals(new AccessoryPlacement.Rect(240f, 96f, 60f, 24f), rtl.get(0));
-        assertEquals(new AccessoryPlacement.Rect(300f, 190f, 50f, 30f), rtl.get(1));
+        assertEquals(new AccessoryPlacement.Rect(308f, 190f, 50f, 30f), rtl.get(1));
+        assertEquals(new AccessoryPlacement.Rect(50f, 160f, 40f, 20f), rtl.get(2));
 
         // Preview falls back to menu when preview is null; scale=2 doubles dp offsets & margin.
         final List<AccessoryPlacement.Rect> scaled = AccessoryPlacement.place(

@@ -139,13 +139,13 @@ namespace detail {
         edge_stacks[slot] = stack + h + gap;
         break;
       case AccessoryEdge::Leading:
-        x = rtl ? (target->right() + ox + stack) : (target->x - w + ox - stack);
+        x = rtl ? (target->right() - ox + stack) : (target->x - w + ox - stack);
         y = detail::align_vertical(target->y, target->height, h, acc.alignment) + oy;
         edge_stacks[slot] = stack + w + gap;
         break;
       case AccessoryEdge::Trailing:
       default:
-        x = rtl ? (target->x - w + ox - stack) : (target->right() + ox + stack);
+        x = rtl ? (target->x - w - ox - stack) : (target->right() + ox + stack);
         y = detail::align_vertical(target->y, target->height, h, acc.alignment) + oy;
         edge_stacks[slot] = stack + w + gap;
         break;

@@ -205,9 +205,48 @@ impl<A: DesktopApp> DesktopSession<A> {
 
         let mut events = std::mem::take(&mut self.event_batch_scratch);
         events.clear();
+        let ts = TimestampUs(now_us());
+        let mut visual_changed = false;
+
+        if self.transient_overlay.as_ref().is_some_and(|o| o.is_open()) {
+            if button == 2 {
+                if let Some(ov) = self.transient_overlay.as_mut() {
+                    visual_changed |= ov.dismiss(self.surface_id, ts, Some(&mut events));
+                }
+            } else if let Some(ov) = self.transient_overlay.as_mut() {
+                let outcome = ov.handle_pointer_down(x, y, button, self.surface_id, ts, &mut events);
+                if outcome.consumed {
+                    self.transient_overlay_suppress_up = true;
+                    let res = self.finalize_input_turn(&mut events, visual_changed || outcome.visual_changed);
+                    self.event_batch_scratch = events;
+                    return res;
+                }
+                visual_changed |= outcome.visual_changed;
+            }
+        }
+
         let r = self.resolve_mouse(&mut events, InteractionEvent::PointerDown, x, y, button, modifiers);
-        let mut visual_changed = r.changed || r.scrolled;
-        if button == 0 && !r.outcome.contains(nativeview_layout::PointerOutcomeFlags::CONSUMED) {
+        visual_changed |= r.changed || r.scrolled;
+        if button == 2
+            && !r.outcome.contains(nativeview_layout::PointerOutcomeFlags::CONSUMED)
+            && !events.as_validated().iter().any(|ev| ev.interaction() == Some(InteractionEvent::ContextMenu))
+            && let Some(hit) = self.replica.backend().hit_test_any(self.replica.store(), x, y)
+            && let Some(ov) = self.transient_overlay.as_mut()
+            && ov.try_open_at(
+                self.replica.store(),
+                hit,
+                x,
+                y,
+                self.viewport.width,
+                self.viewport.height,
+                self.surface_id,
+                ts,
+                &mut events,
+            )
+        {
+            self.transient_overlay_suppress_up = true;
+            visual_changed = true;
+        } else if button == 0 && !r.outcome.contains(nativeview_layout::PointerOutcomeFlags::CONSUMED) {
             visual_changed |= self.apply_press_focus(&mut events, &r, x, y);
             if r.capture.is_none() && !self.replica.backend().is_dragging_selection() {
                 self.maybe_begin_pending_drag(x, y);
@@ -240,6 +279,18 @@ impl<A: DesktopApp> DesktopSession<A> {
             let prev = self.debug_overlay.hovered_node();
             let next = self.debug_overlay_pick_at(x, y);
             return Ok(next != prev);
+        }
+        if let Some(ov) = self.transient_overlay.as_mut()
+            && ov.is_open()
+        {
+            let outcome = ov.handle_pointer_move(x, y);
+            if outcome.visual_changed {
+                self.pixel_buffer_dirty = true;
+                self.rasterize_current();
+            }
+            if outcome.consumed {
+                return Ok(outcome.visual_changed);
+            }
         }
         if let Some(changed) = self.handle_drag_pointer_move(x, y, modifiers)? {
             return Ok(changed);
@@ -311,8 +362,19 @@ impl<A: DesktopApp> DesktopSession<A> {
 
     /// Cancels every active pointer and hover on OS window unfocus (`WindowEvent::Focused(false)`).
     pub fn handle_window_unfocus(&mut self) -> Result<bool, DesktopHostError> {
+        let mut events = std::mem::take(&mut self.event_batch_scratch);
+        events.clear();
+        let transient_closed = self.transient_overlay.as_mut().is_some_and(|ov| {
+            ov.dismiss(self.surface_id, TimestampUs(now_us()), Some(&mut events))
+        });
+        let transient_changed = if transient_closed {
+            self.finalize_input_turn(&mut events, true)?
+        } else {
+            false
+        };
+        self.event_batch_scratch = events;
         let overlay_changed = self.debug_overlay_clear_hover();
-        Ok(self.cancel_active_pointer_for_picker()? || overlay_changed)
+        Ok(self.cancel_active_pointer_for_picker()? || overlay_changed || transient_changed)
     }
 
     /// Releases a pointer button through the core pointer stage (`PointerUp` to the capture or
@@ -328,6 +390,10 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.modifiers = modifiers;
         self.pointer_buttons &= !pointer_btn_mask(button);
 
+        if self.transient_overlay_suppress_up {
+            self.transient_overlay_suppress_up = false;
+            return Ok(false);
+        }
         if button == 0 && self.picker_suppress_up {
             self.picker_suppress_up = false;
             return Ok(false);

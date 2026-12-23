@@ -6,7 +6,7 @@ use std::any::Any;
 use std::sync::Arc;
 use std::time::Instant;
 
-use nativeview_abi::{EventFlags, NodeId};
+use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, SurfaceId, TimestampUs};
 use nativeview_app_scene::{
     AppPresence as ModAppPresence, AppSceneCommand, DismissPolicy as ModDismissPolicy,
     FlyoutSizing as ModFlyoutSizing, ScreenRect, SurfaceMaterial as ModSurfaceMaterial,
@@ -14,10 +14,11 @@ use nativeview_app_scene::{
 };
 use nativeview_backend_skia::PaintLayer;
 use nativeview_backend_skia_desktop::{
-    DebugOverlayHost, DesktopSceneCommand, DesktopSurfaceRole, ShellSkiaBackend,
-    SurfaceOpenRequest, TextExchange,
+    DebugOverlayHost, DesktopSceneCommand, DesktopSurfaceRole, OverlayInputOutcome,
+    ShellSkiaBackend, SurfaceOpenRequest, TextExchange, TransientOverlayHost,
 };
 use nativeview_clipboard::{ClipboardBackend, FallbackClipboard, NativeClipboard};
+use nativeview_context_menu_skia::{ContextMenuPaintLayer, ContextMenuSkiaSystem};
 use nativeview_inspector_skia::{InspectorFlags, SkiaInspector};
 use nativeview_splash::SplashState;
 use nativeview_splash_skia::{SkiaSplashHost, SkiaSplashPaintLayer};
@@ -287,4 +288,46 @@ pub(crate) struct ClipboardTextExchange(pub(crate) FallbackClipboard<Arc<NativeC
 impl TextExchange for ClipboardTextExchange {
     fn get_text(&mut self) -> Option<String> { self.0.read_text().ok().flatten() }
     fn set_text(&mut self, text: &str) -> bool { self.0.write_text(text).is_ok() }
+}
+
+pub(crate) struct ContextMenuOverlayAdapter {
+    system: ContextMenuSkiaSystem,
+    layer: ContextMenuPaintLayer,
+}
+
+impl ContextMenuOverlayAdapter {
+    pub(crate) fn new(system: ContextMenuSkiaSystem) -> Self {
+        Self { system, layer: ContextMenuPaintLayer::new() }
+    }
+}
+
+impl TransientOverlayHost for ContextMenuOverlayAdapter {
+    fn is_open(&self) -> bool { self.system.is_open() }
+    fn try_open_at(&mut self, store: &NodeStore, target: NodeId, x: f32, y: f32, view_w: f32, view_h: f32, surface: SurfaceId, timestamp: TimestampUs, events: &mut EventBatchBuf) -> bool {
+        self.system.open_for_ancestor(store, target, x, y, view_w, view_h, surface, timestamp, events)
+    }
+    fn handle_pointer_move(&mut self, x: f32, y: f32) -> OverlayInputOutcome {
+        if !self.system.is_open() { return OverlayInputOutcome::default(); }
+        OverlayInputOutcome { consumed: true, visual_changed: self.system.handle_pointer_move(x, y) }
+    }
+    fn handle_pointer_down(&mut self, x: f32, y: f32, _button: u8, surface: SurfaceId, timestamp: TimestampUs, events: &mut EventBatchBuf) -> OverlayInputOutcome {
+        let consumed = self.system.handle_pointer_down(x, y, surface, timestamp, events);
+        OverlayInputOutcome { consumed, visual_changed: consumed }
+    }
+    fn handle_key(&mut self, key: &str, surface: SurfaceId, timestamp: TimestampUs, events: &mut EventBatchBuf) -> OverlayInputOutcome {
+        let consumed = self.system.handle_key(key, surface, timestamp, events);
+        OverlayInputOutcome { consumed, visual_changed: consumed }
+    }
+    fn dismiss(&mut self, surface: SurfaceId, timestamp: TimestampUs, events: Option<&mut EventBatchBuf>) -> bool {
+        self.system.dismiss(surface, timestamp, events)
+    }
+    fn sync_after_commit(&mut self, store: &NodeStore, surface: SurfaceId, timestamp: TimestampUs, events: &mut EventBatchBuf) -> bool {
+        self.system.sync_from_store_with_events(store, surface, timestamp, events)
+    }
+    fn prepare_paint(&mut self, store: &NodeStore, default_is_dark: bool) {
+        self.layer.prepare(&self.system, store, default_is_dark);
+    }
+    fn paint_layer(&self) -> Option<&dyn PaintLayer> {
+        self.layer.is_active().then_some(&self.layer as &dyn PaintLayer)
+    }
 }

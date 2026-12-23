@@ -197,11 +197,11 @@ List<NvAccessoryRect> nvComputeAccessoryRects(
         y = target.bottom + oy + stack;
         edgeStacks[slot] = stack + h + stackGap;
       case NvAccessoryEdge.leading:
-        x = isRtl ? (target.right + ox + stack) : (target.x - w + ox - stack);
+        x = isRtl ? (target.right - ox + stack) : (target.x - w + ox - stack);
         y = _alignVertical(target.y, target.height, h, acc.alignment) + oy;
         edgeStacks[slot] = stack + w + stackGap;
       case NvAccessoryEdge.trailing:
-        x = isRtl ? (target.x - w + ox - stack) : (target.right + ox + stack);
+        x = isRtl ? (target.x - w - ox - stack) : (target.right + ox + stack);
         y = _alignVertical(target.y, target.height, h, acc.alignment) + oy;
         edgeStacks[slot] = stack + w + stackGap;
     }

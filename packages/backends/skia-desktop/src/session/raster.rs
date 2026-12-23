@@ -161,9 +161,18 @@ impl<A: DesktopApp> DesktopSession<A> {
         f: impl FnOnce(&nativeview_store::NodeStore, &ShellSkiaBackend, FramePaintLayers<'_>) -> R,
     ) -> R {
         self.prepare_debug_overlays();
+        if let Some(ov) = self.transient_overlay.as_mut() {
+            let store = self.replica.store();
+            let default_is_dark = self.clear_color.r < 96 && self.clear_color.g < 96 && self.clear_color.b < 96;
+            ov.prepare_paint(store, default_is_dark);
+        }
         let hud = self.show_hud.then_some(self.status_banner.as_deref()).flatten();
-        let mut layers: [&dyn PaintLayer; 2] = [&(); 2];
+        let mut layers: [&dyn PaintLayer; 3] = [&(); 3];
         let mut layer_count = 0usize;
+        if let Some(ov_layer) = self.transient_overlay.as_deref().and_then(|o| o.paint_layer()) {
+            layers[layer_count] = ov_layer;
+            layer_count += 1;
+        }
         if let Some(overlay) = self.debug_overlay.overlay_layer() {
             layers[layer_count] = overlay;
             layer_count += 1;

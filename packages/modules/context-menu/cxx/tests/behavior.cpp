@@ -106,13 +106,15 @@ int main() {
 
     const std::vector<MenuAccessory> rtl_accs = {
         MenuAccessory{10u, AccessoryLocation::Preview, AccessoryEdge::Top, AccessoryAlignment::Start, 0.0f, 0.0f, true},
-        MenuAccessory{11u, AccessoryLocation::Preview, AccessoryEdge::Leading, AccessoryAlignment::End, 0.0f, 0.0f, true},
+        MenuAccessory{11u, AccessoryLocation::Preview, AccessoryEdge::Leading, AccessoryAlignment::End, -8.0f, 0.0f, true},
+        MenuAccessory{12u, AccessoryLocation::Preview, AccessoryEdge::Trailing, AccessoryAlignment::Center, 10.0f, 0.0f, true},
     };
-    const std::vector<AccessorySize> rtl_sizes = {{60.0f, 24.0f}, {50.0f, 30.0f}};
+    const std::vector<AccessorySize> rtl_sizes = {{60.0f, 24.0f}, {50.0f, 30.0f}, {40.0f, 20.0f}};
     const auto rtl = compute_accessory_rects(rtl_accs, rtl_sizes, preview, menu, viewport, 8.0f, true, 1.0f);
-    assert(rtl.size() == 2u);
+    assert(rtl.size() == 3u);
     assert((rtl[0] == AccessoryRect{240.0f, 96.0f, 60.0f, 24.0f}));
-    assert((rtl[1] == AccessoryRect{300.0f, 190.0f, 50.0f, 30.0f}));
+    assert((rtl[1] == AccessoryRect{308.0f, 190.0f, 50.0f, 30.0f}));
+    assert((rtl[2] == AccessoryRect{50.0f, 160.0f, 40.0f, 20.0f}));
 
     // Preview fallback to menu + scale=2 clamping.
     const std::vector<MenuAccessory> fb_accs = {

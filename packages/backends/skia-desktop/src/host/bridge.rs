@@ -15,7 +15,7 @@ use winit::window::{ResizeDirection, Theme as WinitTheme, Window};
 
 use crate::a11y::{A11yWindowAdapter, NoopA11yAdapter};
 pub use crate::core_services::{CoreHostServices, SlotHostBinding};
-use crate::debug_overlay::{DebugOverlayHost, NoopDebugOverlay};
+use crate::debug_overlay::{DebugOverlayHost, NoopDebugOverlay, TransientOverlayHost};
 use crate::multi_window::HostWakeEvent;
 use crate::session::ShellSkiaBackend;
 use nativeview_engine::{default_text_exchange, TextExchange};
@@ -284,6 +284,14 @@ pub trait DesktopHostBridge: Send + Sync {
     /// Creates a per-session post-scene debug overlay controller.
     fn create_debug_overlay(&self) -> Box<dyn DebugOverlayHost> {
         Box::new(NoopDebugOverlay)
+    }
+
+    /// Creates an optional per-session interactive [`TransientOverlayHost`] wired to `backend`.
+    fn create_transient_overlay(
+        &self,
+        _backend: &mut ShellSkiaBackend,
+    ) -> Option<Box<dyn TransientOverlayHost>> {
+        None
     }
 
     /// Creates a per-session plain-text copy/cut/paste exchange adapter.

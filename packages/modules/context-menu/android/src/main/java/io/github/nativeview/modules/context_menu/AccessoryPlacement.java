@@ -159,11 +159,11 @@ public final class AccessoryPlacement {
                 y = target.bottom() + oy + stack;
                 edgeStacks[slot] = stack + h + gap;
             } else if (edge == ContextMenuModel.ACCESSORY_EDGE_LEADING) {
-                x = rtl ? (target.right() + ox + stack) : (target.x - w + ox - stack);
+                x = rtl ? (target.right() - ox + stack) : (target.x - w + ox - stack);
                 y = alignVertical(target.y, target.height, h, acc.alignment) + oy;
                 edgeStacks[slot] = stack + w + gap;
             } else {
-                x = rtl ? (target.x - w + ox - stack) : (target.right() + ox + stack);
+                x = rtl ? (target.x - w - ox - stack) : (target.right() + ox + stack);
                 y = alignVertical(target.y, target.height, h, acc.alignment) + oy;
                 edgeStacks[slot] = stack + w + gap;
             }

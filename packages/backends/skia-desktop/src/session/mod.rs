@@ -13,7 +13,7 @@ use nativeview_layout::DynLayoutEngine;
 use nativeview_store::ChangeSet;
 use nativeview_tables::tables::{core_realization_order, register_core_tables};
 
-use crate::debug_overlay::{DebugOverlayHost, NoopDebugOverlay};
+use crate::debug_overlay::{DebugOverlayHost, NoopDebugOverlay, TransientOverlayHost};
 use crate::host_bridge::{DesktopHostBridge, DesktopHostEvent};
 pub use crate::session_raster::prewarm_frame0_into_replica;
 
@@ -101,6 +101,8 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(crate) latched_scroll_target: Option<NodeId>,
     pub(crate) drag: crate::drag::DragSession,
     pub(crate) debug_overlay: Box<dyn DebugOverlayHost>,
+    pub(crate) transient_overlay: Option<Box<dyn TransientOverlayHost>>,
+    pub(crate) transient_overlay_suppress_up: bool,
     #[cfg(feature = "devtools")]
     pub(crate) devtools: nativeview_layout::DevToolsAgent,
     pub(crate) picker_suppress_up: bool,
@@ -208,6 +210,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// [`new_shell_skia_replica_with_bridge`] or [`prewarm_frame0_into_replica`].
     pub fn attach_configured_host_bridge(&mut self, bridge: Arc<dyn DesktopHostBridge>) {
         self.debug_overlay = bridge.create_debug_overlay();
+        self.transient_overlay = bridge.create_transient_overlay(self.replica.backend_mut());
         self.text_exchange = bridge.create_text_exchange();
         self.host_bridge = Some(bridge);
     }
@@ -270,6 +273,8 @@ impl<A: DesktopApp> DesktopSession<A> {
             latched_scroll_target: None,
             drag: crate::drag::DragSession::default(),
             debug_overlay: Box::new(NoopDebugOverlay),
+            transient_overlay: None,
+            transient_overlay_suppress_up: false,
             #[cfg(feature = "devtools")]
             devtools: nativeview_layout::DevToolsAgent::new(),
             picker_suppress_up: false,
@@ -573,6 +578,9 @@ impl<A: DesktopApp> DesktopSession<A> {
                             self.a11y_synced_wire_frame = 0;
                             self.latched_scroll_target = None;
                             self.debug_overlay.reset();
+                            if let Some(ov) = self.transient_overlay.as_mut() {
+                                let _ = ov.dismiss(self.surface_id, TimestampUs(now_us()), None);
+                            }
                         }
                         self.debug_overlay.record_commit(self.replica.backend(), self.replica.store(), self.replica.last_changes());
                         self.tick_hooks.refresh_active_with_store(self.replica.store(), self.replica.last_changes(), self.monotonic_now_ms());
@@ -603,6 +611,9 @@ impl<A: DesktopApp> DesktopSession<A> {
                         self.a11y_synced_wire_frame = 0;
                         self.latched_scroll_target = None;
                         self.debug_overlay.reset();
+                        if let Some(ov) = self.transient_overlay.as_mut() {
+                            let _ = ov.dismiss(self.surface_id, TimestampUs(now_us()), None);
+                        }
                     }
                     self.debug_overlay.record_commit(self.replica.backend(), self.replica.store(), self.replica.last_changes());
                     self.tick_hooks.refresh_active_with_store(self.replica.store(), self.replica.last_changes(), self.monotonic_origin.elapsed().as_millis() as u64);

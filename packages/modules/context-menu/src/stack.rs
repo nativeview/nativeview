@@ -233,27 +233,23 @@ pub fn compute_menu_stack(input: &MenuStackInput<'_>) -> MenuStackLayout {
     // Reserve extra vertical gap between Preview and Menu when accessories sit between them.
     let mut between_gap = stack_gap;
     if has_preview {
+        let mut pb_stack = 0.0f32;
         let mut preview_bottom_span = 0.0f32;
+        let mut mt_stack = 0.0f32;
         let mut menu_top_span = 0.0f32;
         for acc in input.accessories {
             let (_, ah) = valid_size(acc.size, DEFAULT_ACCESSORY_SIZE);
             let oy = finite_or_zero(acc.offset_y);
             match (acc.location, acc.edge) {
                 (AccessoryLocation::Preview, AccessoryEdge::Bottom) => {
-                    let extra = if preview_bottom_span > 0.0 {
-                        acc_gap
-                    } else {
-                        oy.max(0.0)
-                    };
-                    preview_bottom_span += extra + ah;
+                    let reach = (pb_stack + oy + ah).max(0.0);
+                    preview_bottom_span = preview_bottom_span.max(reach);
+                    pb_stack += ah + acc_gap;
                 }
                 (AccessoryLocation::Menu, AccessoryEdge::Top) => {
-                    let extra = if menu_top_span > 0.0 {
-                        acc_gap
-                    } else {
-                        (-oy).max(0.0)
-                    };
-                    menu_top_span += extra + ah;
+                    let reach = (mt_stack - oy + ah).max(0.0);
+                    menu_top_span = menu_top_span.max(reach);
+                    mt_stack += ah + acc_gap;
                 }
                 _ => {}
             }
@@ -338,13 +334,15 @@ pub fn compute_menu_stack(input: &MenuStackInput<'_>) -> MenuStackLayout {
                 StackRect::new(x, y, aw, ah)
             }
             AccessoryEdge::Leading | AccessoryEdge::Trailing if place_left => {
-                let x = target.x - aw + ox - stack_off;
+                let eff_ox = if input.is_rtl { -ox } else { ox };
+                let x = target.x - aw + eff_ox - stack_off;
                 let y = align_axis(target.y, target.h, ah, acc.alignment, false) + oy;
                 edge_stacks[slot] += aw + acc_gap;
                 StackRect::new(x, y, aw, ah)
             }
             AccessoryEdge::Leading | AccessoryEdge::Trailing => {
-                let x = target.right() + ox + stack_off;
+                let eff_ox = if input.is_rtl { -ox } else { ox };
+                let x = target.right() + eff_ox + stack_off;
                 let y = align_axis(target.y, target.h, ah, acc.alignment, false) + oy;
                 edge_stacks[slot] += aw + acc_gap;
                 StackRect::new(x, y, aw, ah)

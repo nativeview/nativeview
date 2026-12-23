@@ -86,6 +86,42 @@ void main() {
     final badBits = bytes.sublist(0);
     badBits[(nvContextMenuSpecHeaderWords + 1) * 4 + 3] |= 0x02;
     expect(NvContextMenuCodec.decodeSpec(badBits), isNull);
+
+    // Finite f64 values that overflow IEEE-754 f32 must be rejected on encode.
+    expect(
+      NvContextMenuCodec.encodeSpec(const NvContextMenuSpec(
+        accessories: <NvContextMenuAccessory>[
+          NvContextMenuAccessory(nodeId: 13, offsetX: 1e40),
+        ],
+      )),
+      isNull,
+    );
+    expect(
+      NvContextMenuCodec.encodeSpec(const NvContextMenuSpec(
+        accessories: <NvContextMenuAccessory>[
+          NvContextMenuAccessory(nodeId: 13, offsetY: -1e40),
+        ],
+      )),
+      isNull,
+    );
+    expect(
+      NvContextMenuCodec.encodeSpec(const NvContextMenuSpec(
+        preview: NvContextMenuPreviewConfig(width: 1e40, height: 100),
+      )),
+      isNull,
+    );
+    expect(
+      NvContextMenuCodec.encodeSpec(const NvContextMenuSpec(
+        preview: NvContextMenuPreviewConfig(width: 100, height: 1e40),
+      )),
+      isNull,
+    );
+    expect(
+      NvContextMenuCodec.encodeSpec(const NvContextMenuSpec(
+        preview: NvContextMenuPreviewConfig(borderRadius: 1e40),
+      )),
+      isNull,
+    );
   });
 
   test('nvComputeAccessoryRects anchors, aligns, mirrors RTL, stacks siblings, and clamps to viewport', () {
@@ -153,7 +189,7 @@ void main() {
     // 3: trailing preview x=300+10=310 -> clamped to 400-8-90=302, y=120+(100-40)/2=150
     expect(ltr[3], const NvAccessoryRect(302, 150, 90, 40));
 
-    // RTL flips leading/trailing and start/end on horizontal edges.
+    // RTL flips leading/trailing, start/end on horizontal edges, and leading/trailing offsetX.
     final rtl = nvComputeAccessoryRects(
       <NvContextMenuAccessory>[
         const NvContextMenuAccessory(
@@ -167,11 +203,20 @@ void main() {
           location: NvAccessoryLocation.preview,
           edge: NvAccessoryEdge.leading,
           alignment: NvAccessoryAlignment.end,
+          offsetX: -8,
+        ),
+        const NvContextMenuAccessory(
+          nodeId: 13,
+          location: NvAccessoryLocation.preview,
+          edge: NvAccessoryEdge.trailing,
+          alignment: NvAccessoryAlignment.center,
+          offsetX: 10,
         ),
       ],
       <({double width, double height})>[
         (width: 60, height: 24),
         (width: 50, height: 30),
+        (width: 40, height: 20),
       ],
       previewRect: preview,
       menuRect: menu,
@@ -181,8 +226,10 @@ void main() {
     );
     // Start in RTL aligns to right edge of preview: 100 + 200 - 60 = 240.
     expect(rtl[0], const NvAccessoryRect(240, 96, 60, 24));
-    // Leading in RTL places on right side of preview: x = 300, end vertically: y = 120 + 100 - 30 = 190.
-    expect(rtl[1], const NvAccessoryRect(300, 190, 50, 30));
+    // Leading (-8) in RTL places on right side with +8 outward gap: x = 300 + 8 = 308.
+    expect(rtl[1], const NvAccessoryRect(308, 190, 50, 30));
+    // Trailing (+10) in RTL places on left side with -10 outward gap: x = 100 - 40 - 10 = 50.
+    expect(rtl[2], const NvAccessoryRect(50, 160, 40, 20));
 
     // Preview fallback to menu when previewRect is absent; viewport clamping at top-left.
     final fallback = nvComputeAccessoryRects(

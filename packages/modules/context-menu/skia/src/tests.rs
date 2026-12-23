@@ -334,10 +334,15 @@ fn skia_preview_accessories_clamping_hit_routing_painting_and_dismiss_revision()
         }
     }
 
-    // Paint into a real Skia raster surface to verify preview + accessories render cleanly.
+    // Paint via the top-layer `ContextMenuPaintLayer` (while `SkiaTableSystem::paint` returns
+    // `false` so the trigger node's own content is never overwritten or clipped).
     let mut surface = skia_safe::surfaces::raster_n32_premul((800, 600)).expect("skia surface");
     let target = PluginCanvas::new(surface.canvas(), 800.0, 600.0, Rgba::BLACK);
-    assert!(SkiaTableSystem::paint(&sys, &store, trigger, &target));
+    assert!(!SkiaTableSystem::paint(&sys, &store, trigger, &target));
+    let mut layer = crate::ContextMenuPaintLayer::new();
+    layer.prepare(&sys, &store, false);
+    assert!(layer.is_active());
+    nativeview_backend_skia::PaintLayer::paint(&layer, surface.canvas(), 1.0);
 
     // Clicking the second reaction button inside the interactive accessory routes Press to
     // `react_fire` and keeps the menu open!

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -19,6 +20,47 @@
 namespace nv::context_menu_windows {
 
 namespace {
+
+constexpr wchar_t kAccessoryPopupClass[] = L"NvContextMenuAccessoryPopup";
+
+LRESULT CALLBACK accessory_popup_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+  if (msg == WM_NCCREATE) {
+    const auto* cs = reinterpret_cast<const CREATESTRUCTW*>(lparam);
+    if (cs != nullptr) {
+      ::SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+    }
+    return ::DefWindowProcW(hwnd, msg, wparam, lparam);
+  }
+  if (msg == WM_MOUSEACTIVATE) {
+    return MA_NOACTIVATE;
+  }
+  if (msg == WM_COMMAND || msg == WM_NOTIFY) {
+    HWND host_hwnd = reinterpret_cast<HWND>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (host_hwnd == nullptr || !::IsWindow(host_hwnd)) {
+      host_hwnd = ::GetWindow(hwnd, GW_OWNER);
+    }
+    if (host_hwnd != nullptr && ::IsWindow(host_hwnd)) {
+      return ::SendMessageW(host_hwnd, msg, wparam, lparam);
+    }
+  }
+  return ::DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+bool ensure_accessory_popup_class() {
+  static std::once_flag once;
+  static bool registered = false;
+  std::call_once(once, [] {
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.style = CS_HREDRAW | CS_VREDRAW;
+    wc.lpfnWndProc = &accessory_popup_wnd_proc;
+    wc.hInstance = ::GetModuleHandleW(nullptr);
+    wc.hCursor = ::LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = kAccessoryPopupClass;
+    registered = (::RegisterClassExW(&wc) != 0u) || (::GetLastError() == ERROR_CLASS_ALREADY_EXISTS);
+  });
+  return registered;
+}
 
 std::wstring utf8_to_wide(std::string_view utf8) {
   if (utf8.empty()) return {};
@@ -170,6 +212,9 @@ void WinContextMenuComponent::present_accessories(nv::win::WinNativeSyncContext&
       valid, sizes, preview_rect, menu_rect, viewport, nv::context_menu::policy_viewport_margin_px(), e.state.rtl,
       scale);
 
+  if (!ensure_accessory_popup_class()) return;
+  HINSTANCE hinst = ::GetModuleHandleW(nullptr);
+
   for (size_t i = 0u; i < valid.size(); ++i) {
     const auto& acc = valid[i];
     HWND child = children[i];
@@ -196,8 +241,9 @@ void WinContextMenuComponent::present_accessories(nv::win::WinNativeSyncContext&
     const int pw = std::max(1, static_cast<int>(std::lround(r.width)));
     const int ph = std::max(1, static_cast<int>(std::lround(r.height)));
 
-    HWND popup = ::CreateWindowExW(ex_style, L"STATIC", L"", WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN, px, py, pw,
-                                   ph, parent, nullptr, nullptr, nullptr);
+    HWND popup = ::CreateWindowExW(ex_style, kAccessoryPopupClass, L"",
+                                   WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN, px, py, pw, ph, parent, nullptr,
+                                   hinst, parent);
     if (popup == nullptr) continue;
     ::SetParent(child, popup);
     ::SetWindowPos(child, nullptr, 0, 0, pw, ph, SWP_NOZORDER | SWP_NOACTIVATE);

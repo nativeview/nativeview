@@ -130,12 +130,14 @@ inline std::vector<CGRect> compute_accessory_frames(std::span<const MenuAccessor
       r = CGRectMake(x, y, sz.width, sz.height);
       edge_stacks[slot] += sz.height + kAccessoryStackGap;
     } else if (visual_edge == 2u) {  // Left
-      const CGFloat x = target.origin.x - sz.width + ox - stack_off;
+      const CGFloat eff_ox = is_rtl ? -ox : ox;
+      const CGFloat x = target.origin.x - sz.width + eff_ox - stack_off;
       const CGFloat y = align_accessory_axis(target.origin.y, target.size.height, sz.height, acc.alignment, false) + oy;
       r = CGRectMake(x, y, sz.width, sz.height);
       edge_stacks[slot] += sz.width + kAccessoryStackGap;
     } else {  // Right
-      const CGFloat x = CGRectGetMaxX(target) + ox + stack_off;
+      const CGFloat eff_ox = is_rtl ? -ox : ox;
+      const CGFloat x = CGRectGetMaxX(target) + eff_ox + stack_off;
       const CGFloat y = align_accessory_axis(target.origin.y, target.size.height, sz.height, acc.alignment, false) + oy;
       r = CGRectMake(x, y, sz.width, sz.height);
       edge_stacks[slot] += sz.width + kAccessoryStackGap;
@@ -144,32 +146,61 @@ inline std::vector<CGRect> compute_accessory_frames(std::span<const MenuAccessor
     r = clamp_rect_to_bounds(r, safe_bounds);
 
     // If safe-area clamping pushed this accessory onto an already-placed sibling, nudge it along
-    // the edge stacking axis to preserve non-overlapping layout whenever space permits.
+    // the edge stacking axis, preferring the outward direction away from `preview_rect`/`menu_rect`.
     const bool vertical_edge = (visual_edge == 0u || visual_edge == 1u);
+    auto fits_safe = [&](CGRect cand) noexcept {
+      if (safe_bounds.size.width <= 0.0 || safe_bounds.size.height <= 0.0) return true;
+      return CGRectGetMinX(cand) >= CGRectGetMinX(safe_bounds) - 0.5 &&
+             CGRectGetMaxX(cand) <= CGRectGetMaxX(safe_bounds) + 0.5 &&
+             CGRectGetMinY(cand) >= CGRectGetMinY(safe_bounds) - 0.5 &&
+             CGRectGetMaxY(cand) <= CGRectGetMaxY(safe_bounds) + 0.5;
+    };
+    auto hits_anchor = [&](CGRect cand) noexcept {
+      if (has_preview && !CGRectIsEmpty(preview_rect) && CGRectIntersectsRect(cand, preview_rect)) return true;
+      if (!CGRectIsEmpty(menu_rect) && CGRectIntersectsRect(cand, menu_rect)) return true;
+      return false;
+    };
     for (size_t pass = 0u; pass < out.size(); ++pass) {
       bool shifted = false;
       for (const CGRect &prev : out) {
         if (!CGRectIntersectsRect(r, prev)) continue;
+        CGRect first = r;
+        CGRect second = r;
         if (vertical_edge) {
-          const CGFloat belowY = CGRectGetMaxY(prev) + kAccessoryStackGap;
           const CGFloat aboveY = CGRectGetMinY(prev) - kAccessoryStackGap - r.size.height;
-          if (safe_bounds.size.height <= 0.0 || belowY + r.size.height <= CGRectGetMaxY(safe_bounds) + 0.5) {
-            r.origin.y = belowY;
-            shifted = true;
-          } else if (aboveY >= CGRectGetMinY(safe_bounds) - 0.5) {
-            r.origin.y = aboveY;
-            shifted = true;
+          const CGFloat belowY = CGRectGetMaxY(prev) + kAccessoryStackGap;
+          if (visual_edge == 0u) {  // Top: try upward first to avoid pushing onto preview/menu
+            first.origin.y = aboveY;
+            second.origin.y = belowY;
+          } else {  // Bottom: try downward first
+            first.origin.y = belowY;
+            second.origin.y = aboveY;
           }
         } else {
-          const CGFloat rightX = CGRectGetMaxX(prev) + kAccessoryStackGap;
           const CGFloat leftX = CGRectGetMinX(prev) - kAccessoryStackGap - r.size.width;
-          if (safe_bounds.size.width <= 0.0 || rightX + r.size.width <= CGRectGetMaxX(safe_bounds) + 0.5) {
-            r.origin.x = rightX;
-            shifted = true;
-          } else if (leftX >= CGRectGetMinX(safe_bounds) - 0.5) {
-            r.origin.x = leftX;
-            shifted = true;
+          const CGFloat rightX = CGRectGetMaxX(prev) + kAccessoryStackGap;
+          if (visual_edge == 2u) {  // Left: try leftward first
+            first.origin.x = leftX;
+            second.origin.x = rightX;
+          } else {  // Right: try rightward first
+            first.origin.x = rightX;
+            second.origin.x = leftX;
           }
+        }
+        const bool firstFits = fits_safe(first);
+        const bool secondFits = fits_safe(second);
+        if (firstFits && !hits_anchor(first)) {
+          r = first;
+          shifted = true;
+        } else if (secondFits && !hits_anchor(second)) {
+          r = second;
+          shifted = true;
+        } else if (firstFits) {
+          r = first;
+          shifted = true;
+        } else if (secondFits) {
+          r = second;
+          shifted = true;
         }
         r = clamp_rect_to_bounds(r, safe_bounds);
       }

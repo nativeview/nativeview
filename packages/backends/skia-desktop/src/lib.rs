@@ -138,7 +138,9 @@ pub use app_headless::{
     crop_rect_rgba, has_non_uniform_pixels, press_test_id, render_node_interior,
     render_surface_rgba, HeadlessRgbaFrame,
 };
-pub use debug_overlay::{DebugOverlayHost, NoopDebugOverlay};
+pub use debug_overlay::{
+    DebugOverlayHost, NoopDebugOverlay, OverlayInputOutcome, TransientOverlayHost,
+};
 pub use host_bridge::{
     chrome_hit_to_resize_direction, chrome_hit_to_scene_command, resolve_surface_token,
     scale_to_x100, CoreHostServices,

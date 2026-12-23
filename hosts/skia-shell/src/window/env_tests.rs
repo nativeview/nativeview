@@ -53,8 +53,8 @@ fn skia_shell_reports_its_registered_tables_and_native_gets_only_those_leaves() 
     let cm_key = <nativeview_context_menu::ContextMenu as NvTable>::DESC.key.0;
     assert_eq!(
         registered.realizes(cm_key),
-        Some(false),
-        "skia-shell must not advertise nv.context_menu without interactive right-click and overlay paint hooks so Adaptive keeps Custom working"
+        Some(true),
+        "skia-shell registers ContextMenuSkiaSystem with right-click, Shift+F10, and top-layer overlay paint hooks"
     );
 
     host.session_mut().render_and_rasterize().expect("render");

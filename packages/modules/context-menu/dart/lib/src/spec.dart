@@ -263,6 +263,13 @@ bool _deferredMapEquals(Map<int, List<NvContextMenuItem>> a, Map<int, List<NvCon
 abstract final class NvContextMenuCodec {
   static const Key64 specResourceKind = ContextMenuTable.specResourceKind;
   static const Key64 deferredResourceKind = ContextMenuTable.deferredResolutionResourceKind;
+  static final Float32List _f32Scratch = Float32List(1);
+
+  static bool _isFiniteF32(double v) {
+    if (!v.isFinite) return false;
+    _f32Scratch[0] = v;
+    return _f32Scratch[0].isFinite;
+  }
 
   static NvContextMenuSpec? decodeSpec(Uint8List bytes) {
     if (bytes.length < (nvContextMenuSpecHeaderWords + 2) * 4 || (bytes.length % 4) != 0) {
@@ -434,14 +441,18 @@ abstract final class NvContextMenuCodec {
     var flags = 0;
     final pv = spec.preview ?? const NvContextMenuPreviewConfig();
     if (spec.preview != null) {
-      if (!pv.width.isFinite || pv.width < 0 || !pv.height.isFinite || pv.height < 0 || !pv.borderRadius.isFinite) {
+      if (!_isFiniteF32(pv.width) ||
+          pv.width < 0 ||
+          !_isFiniteF32(pv.height) ||
+          pv.height < 0 ||
+          !_isFiniteF32(pv.borderRadius)) {
         return null;
       }
       flags |= nvSpecFlagHasPreview;
     }
     if (spec.accessories.length > nvContextMenuMaxAccessories) return null;
     for (final acc in spec.accessories) {
-      if (acc.nodeId == 0 || !acc.offsetX.isFinite || !acc.offsetY.isFinite) return null;
+      if (acc.nodeId == 0 || !_isFiniteF32(acc.offsetX) || !_isFiniteF32(acc.offsetY)) return null;
     }
     if (spec.accessories.isNotEmpty) flags |= nvSpecFlagHasAccessories;
 
