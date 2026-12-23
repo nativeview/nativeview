@@ -8,7 +8,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use nativeview_backend_web::{SsrDocumentOptions, SsrHydrationMode, WebBackend};
+use nativeview_backend_web::{
+    ExternalSsrStylesheet, NV_BASE_RESET_CSS, NV_VIEW_TRANSITION_CSS, SsrDocumentOptions,
+    SsrHydrationMode, WebBackend,
+};
+use nativeview_web_pack::cache::CacheStats;
+use nativeview_web_pack::css::StaticCssCollector;
 use nativeview_docs::DocsViewport;
 use nativeview_mdx::{API_MANIFEST_FILE_NAME, SEARCH_INDEX_FILE_NAME};
 use nativeview_web_delivery::manifest::resolve_asset_url;
@@ -20,7 +25,7 @@ use crate::api_pages::{
 use crate::check::validate_content_dir_with_api;
 use crate::document::{
     RoutePreloads, build_minimal_favicon_ico, build_sitemap_xml, canonical_url_for,
-    docs_head_chrome, hydration_bootstrap_script, island_example_body_scripts,
+    docs_chrome_css, docs_head_chrome, hydration_bootstrap_script, island_example_body_scripts,
     island_head_preloads, render_404_page,
 };
 use crate::examples::{
@@ -199,9 +204,32 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     fs::write(opts.out.join("sitemap.xml"), &sitemap)
         .map_err(|e| format!("failed to write sitemap.xml: {e}"))?;
 
-    // 4. Emit static semantic HTML5 + Option 5 CSS pages.
+    // 4. Extract shared base + view-transition + docs chrome CSS into a single content-hashed
+    //    static `.css` asset linked via `<link rel="stylesheet">`, then emit static HTML5 pages.
+    let mut static_css_collector = StaticCssCollector::new();
+    static_css_collector
+        .push_base_css(NV_VIEW_TRANSITION_CSS)
+        .push_base_css(NV_BASE_RESET_CSS)
+        .push_base_css(&docs_chrome_css(&base_path));
+    let mut css_cache_stats = CacheStats::default();
+    let static_css_asset = static_css_collector
+        .emit_asset(&opts.out, "assets", "docs", true, true, None, &mut css_cache_stats)
+        .map_err(|e| format!("failed to emit static docs CSS asset: {e}"))?;
+    println!(
+        "  Static CSS: {} ({:.1} KiB raw, {:.1} KiB br)",
+        static_css_asset.record.path,
+        static_css_asset.record.raw_bytes as f64 / 1024.0,
+        static_css_asset.record.br_bytes.unwrap_or(0) as f64 / 1024.0,
+    );
+    let external_ssr_css = ExternalSsrStylesheet {
+        href: resolve_asset_url(&base_path, &static_css_asset.record.path),
+        integrity: static_css_asset.record.integrity.clone(),
+        rule_hashes: static_css_asset.rule_hashes.clone(),
+        includes_base_css: true,
+    };
+
     let mut total_html_bytes = 0usize;
-    let mut total_css_bytes = 0usize;
+    let mut total_css_bytes = static_css_asset.record.raw_bytes as usize;
     let mut pages_emitted = 0usize;
     let base_head = docs_head_chrome(&base_path);
     let build_head = |preloads: &RoutePreloads<'_>| match &wasm_manifest {
@@ -288,6 +316,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             &page_head_chrome,
             page_body_scripts.as_deref(),
             hydration_mode,
+            Some(&external_ssr_css),
         )?;
         total_html_bytes += html_len;
         total_css_bytes += css_len;
@@ -335,6 +364,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             &page_head,
             Some(page_scripts.as_str()),
             SsrHydrationMode::IslandsOnly,
+            Some(&external_ssr_css),
         )?;
         total_html_bytes += html_len;
         total_css_bytes += css_len;
@@ -392,6 +422,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
                     &page_head,
                     page_scripts.as_deref(),
                     api_mode,
+                    Some(&external_ssr_css),
                 )
             },
         )?;
@@ -443,6 +474,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             })
         },
         fallback_scripts.as_deref(),
+        Some(&external_ssr_css),
     )?;
     fs::write(opts.out.join("404.html"), &not_found_html)
         .map_err(|e| format!("failed to write 404.html: {e}"))?;
@@ -514,8 +546,13 @@ fn write_ssr_document(
     head_chrome: &str,
     body_scripts: Option<&str>,
     hydration_mode: SsrHydrationMode,
+    external_ssr_css: Option<&ExternalSsrStylesheet>,
 ) -> Result<(usize, usize), String> {
-    let css_bytes = ssr_out.base_css.len() + ssr_out.style_css.len() + head.len();
+    let css_bytes = if external_ssr_css.is_some() {
+        ssr_out.style_css.len() + head.len()
+    } else {
+        ssr_out.base_css.len() + ssr_out.style_css.len() + head.len()
+    };
 
     let canonical = canonical_url_for(site_root, public_route);
     let og_image = nativeview_docs_site::bento::og_bento_for_route(public_route)
@@ -531,6 +568,7 @@ fn write_ssr_document(
             favicon: Some(favicon),
             lang: Some("en".to_string()),
             stylesheet_links: Vec::new(),
+            external_ssr_css: external_ssr_css.cloned(),
             head_extra: Some(format!("{head}{head_chrome}")),
             body_scripts: body_scripts.map(str::to_string),
             enable_event_replay: body_scripts.is_some(),

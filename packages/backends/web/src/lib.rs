@@ -213,7 +213,7 @@ pub use ssg::{
     prerender_nv_app_frame0, WebSsgDocumentOptions,
 };
 #[cfg(feature = "ssr")]
-pub use ssr::{minify_css, SsrDocumentOptions, SsrHydrationMode, SsrOutput};
+pub use ssr::{ExternalSsrStylesheet, minify_css, SsrDocumentOptions, SsrHydrationMode, SsrOutput};
 #[cfg(feature = "ssr")]
 pub use ssr_stream::{
     PendingStreamSlot, SsrDeltaChunk, SsrStyleTracker, StreamSlotState, StreamingShellOutput,
@@ -564,13 +564,11 @@ impl WebBackend {
     #[cfg(not(target_arch = "wasm32"))]
     #[inline]
     pub fn stylesheet(&self) -> &StyleSheetCache { &self.stylesheet }
-    /// Returns the number of deduplicated rules currently stored in the stylesheet cache.
+    /// Returns the number of cached CSS rules currently held by this backend's stylesheet.
     #[inline]
     pub fn stylesheet_rule_count(&self) -> usize {
-        #[cfg(not(target_arch = "wasm32"))]
-        { self.stylesheet.rule_count() }
-        #[cfg(target_arch = "wasm32")]
-        { self.stylesheet.as_deref().map_or(0, |s| s.rule_count()) }
+        #[cfg(not(target_arch = "wasm32"))] { self.stylesheet.rule_count() }
+        #[cfg(target_arch = "wasm32")] { self.stylesheet.as_deref().map_or(0, |s| s.rule_count()) }
     }
     /// Returns the active surface [`Viewport`].
     #[inline]

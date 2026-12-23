@@ -84,6 +84,22 @@ pub enum SsrHydrationMode {
     Static,
 }
 
+/// External content-hashed stylesheet emitted by build-time static CSS extraction
+/// (`nativeview_web_pack::css::emit_static_css_asset`) and linked via `<link rel="stylesheet">`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalSsrStylesheet {
+    /// Public URL of the extracted `.css` asset (e.g. `"/assets/app.a1b2c3d4e5f6.css"`).
+    pub href: String,
+    /// Optional `sha384-...` Subresource Integrity digest.
+    pub integrity: Option<String>,
+    /// Content-addressed CSS class hashes covered by this external stylesheet (stamped on
+    /// `data-nv-hashes="..."` so `WebBackend::hydrate_into` seeds them with zero duplicates).
+    pub rule_hashes: Vec<String>,
+    /// When `true`, `NV_BASE_RESET_CSS` (and view-transition CSS) are already bundled in `href`,
+    /// so inline `<style data-nv-base>` is omitted.
+    pub includes_base_css: bool,
+}
+
 /// Options for [`WebBackend::render_ssr_document`] standalone HTML5 document emission.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SsrDocumentOptions {
@@ -101,6 +117,9 @@ pub struct SsrDocumentOptions {
     pub lang: Option<String>,
     /// External stylesheets in cascade order, before `head_extra`.
     pub stylesheet_links: Vec<String>,
+    /// Optional build-time extracted external static stylesheet replacing inline `<style data-nv-base>`
+    /// and/or `<style data-nv-ssr>` (with `data-nv-ssr` + `data-nv-hashes` for hydration seeding).
+    pub external_ssr_css: Option<ExternalSsrStylesheet>,
     /// Optional raw HTML appended inside `<head>`.
     pub head_extra: Option<String>,
     /// Optional raw HTML `<script>` tags appended before `</body>`.
@@ -143,6 +162,15 @@ impl SsrDocumentOptions {
     /// Sets an opt-in per-request CSP `nonce` stamped onto emitted `<style>` elements.
     pub fn with_style_nonce(mut self, nonce: impl Into<String>) -> Self {
         self.style_nonce = non_empty_string(nonce);
+        self
+    }
+
+    /// Attaches a build-time extracted external static `.css` stylesheet linked via
+    /// `<link rel="stylesheet" data-nv-ssr ...>`.
+    pub fn with_external_ssr_css(mut self, sheet: ExternalSsrStylesheet) -> Self {
+        if !sheet.href.trim().is_empty() {
+            self.external_ssr_css = Some(sheet);
+        }
         self
     }
 }
@@ -447,8 +475,40 @@ impl WebBackend {
             }
         }
         push_favicon_link_tag(opts.favicon.as_deref(), &mut doc);
-        push_base_style_tag_with_vt(ssr, nonce, !opts.disable_view_transitions, &mut doc);
-        push_ssr_style_tag(ssr, nonce, &mut doc);
+        if let Some(ref ext) = opts.external_ssr_css {
+            if !ext.includes_base_css {
+                push_base_style_tag_with_vt(ssr, nonce, !opts.disable_view_transitions, &mut doc);
+            }
+            doc.push_str("<link rel=\"stylesheet\" href=\"");
+            push_attr_escaped(&ext.href, &mut doc);
+            doc.push('"');
+            if let Some(ref sri) = ext.integrity
+                && !sri.is_empty()
+            {
+                doc.push_str(" integrity=\"");
+                push_attr_escaped(sri, &mut doc);
+                doc.push_str("\" crossorigin=\"anonymous\"");
+            }
+            doc.push_str(" data-nv-ssr");
+            if !ext.rule_hashes.is_empty() {
+                doc.push_str(" data-nv-hashes=\"");
+                push_hashes_csv(&ext.rule_hashes, &mut doc);
+                doc.push('"');
+            }
+            doc.push('>');
+            if !ssr.style_css.is_empty() {
+                doc.push_str("<style data-nv-ssr-chunk");
+                write_style_nonce_attr(nonce, &mut doc);
+                doc.push_str(" data-nv-hashes=\"");
+                push_hashes_csv(&ssr.rule_hashes, &mut doc);
+                doc.push_str("\">");
+                push_style_css_escaped(&ssr.style_css, &mut doc);
+                doc.push_str("</style>");
+            }
+        } else {
+            push_base_style_tag_with_vt(ssr, nonce, !opts.disable_view_transitions, &mut doc);
+            push_ssr_style_tag(ssr, nonce, &mut doc);
+        }
         push_stylesheet_links(&opts.stylesheet_links, &mut doc);
         if let Some(ref extra) = opts.head_extra {
             doc.push_str(extra);

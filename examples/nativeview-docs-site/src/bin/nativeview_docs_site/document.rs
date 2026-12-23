@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use nativeview_backend_web::{SsrDocumentOptions, WebBackend};
+use nativeview_backend_web::{ExternalSsrStylesheet, SsrDocumentOptions, WebBackend};
 use nativeview_docs::{DocsSiteConfig, DocsViewport};
 use nativeview_interop::CHANNEL_ID_THEME;
 use nativeview_island::attr as island_attr;
@@ -20,7 +20,9 @@ use nativeview_web_delivery::manifest::{AssetManifest, resolve_asset_url};
 pub(crate) const INTER_WOFF2_ASSET: &str = "assets/fonts/inter-latin.woff2";
 pub(crate) const JETBRAINS_MONO_WOFF2_ASSET: &str = "assets/fonts/jetbrains-mono-latin.woff2";
 
-pub(crate) fn docs_head_chrome(base_path: &str) -> String {
+/// Static docs chrome + `@font-face` rules extracted into the shared content-hashed `.css`
+/// asset during `nativeview-docs-site build`.
+pub(crate) fn docs_chrome_css(base_path: &str) -> String {
     let code_font = Theme::preset(Polarity::Dark, Skin::Precision)
         .with_tenant(TenantBrand::DOCS)
         .typography
@@ -31,8 +33,6 @@ pub(crate) fn docs_head_chrome(base_path: &str) -> String {
     let mono_url = escape_xml(&resolve_asset_url(base_path, JETBRAINS_MONO_WOFF2_ASSET));
     format!(
         concat!(
-            "<link rel=\"preload\" href=\"{inter_url}\" as=\"font\" type=\"font/woff2\" crossorigin>",
-            "<style data-nv-docs-chrome>",
             "@font-face{{font-family:\"Inter\";src:url(\"{inter_url}\") format(\"woff2\");font-weight:400 700;font-style:normal;font-display:swap;}}",
             "@font-face{{font-family:\"JetBrains Mono\";src:url(\"{mono_url}\") format(\"woff2\");font-weight:400 600;font-style:normal;font-display:swap;}}",
             "*,*::before,*::after{{box-sizing:border-box;}}",
@@ -56,12 +56,18 @@ pub(crate) fn docs_head_chrome(base_path: &str) -> String {
             "[data-testid=\"landing-cta-row\"] a,[data-testid=\"hero-tab-live\"],[data-testid=\"hero-tab-code\"],[data-testid=\"landing-cli-copy\"],[data-testid^=\"examples-pg-tab-\"]{{white-space:nowrap;}}",
             "a,button,[role=\"button\"],[role=\"link\"],[role=\"tab\"]{{cursor:pointer;}}",
             "a{{color:inherit;text-decoration:none;}}",
-            "code,pre{{font-family:{code_font};}}",
-            "</style>"
+            "code,pre{{font-family:{code_font};}}"
         ),
         inter_url = inter_url,
         mono_url = mono_url,
         code_font = code_font,
+    )
+}
+
+pub(crate) fn docs_head_chrome(base_path: &str) -> String {
+    let inter_url = escape_xml(&resolve_asset_url(base_path, INTER_WOFF2_ASSET));
+    format!(
+        "<link rel=\"preload\" href=\"{inter_url}\" as=\"font\" type=\"font/woff2\" crossorigin>"
     )
 }
 
@@ -452,6 +458,7 @@ pub(crate) fn render_404_page(
     site_root: &str,
     build_head: impl Fn(&[&str]) -> String,
     body_scripts: Option<&str>,
+    external_ssr_css: Option<&ExternalSsrStylesheet>,
 ) -> Result<String, String> {
     let (ssr_out, head, chunks) = nativeview_docs_site::ssr::render_docs_ssr_with_chunks(
         backend,
@@ -473,6 +480,7 @@ pub(crate) fn render_404_page(
             favicon: Some(favicon),
             lang: Some("en".to_string()),
             stylesheet_links: Vec::new(),
+            external_ssr_css: external_ssr_css.cloned(),
             head_extra: Some(format!("{head}{head_chrome}")),
             body_scripts: body_scripts.map(str::to_string),
             enable_event_replay: body_scripts.is_some(),

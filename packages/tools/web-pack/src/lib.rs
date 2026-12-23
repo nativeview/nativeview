@@ -30,6 +30,8 @@ pub mod cache;
 #[cfg(feature = "bundle")]
 pub mod compress;
 #[cfg(feature = "bundle")]
+pub mod css;
+#[cfg(feature = "bundle")]
 pub mod dictionary;
 #[cfg(feature = "bundle")]
 pub mod html;
