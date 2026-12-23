@@ -11,18 +11,134 @@ order: 2
 
 <LiveDemo id="ui-components" hydrate="interaction" height={360} />
 
+## Mount a Native View UI Surface
+
+`nativeview-ui` components are authored in Rust with `view!` and embedded natively in Swift, Kotlin, Dart, C++, and TypeScript apps through the standard host packs or exported `#[nv_hybrid_view]` wrappers (`cargo nv codegen export`).
+
+<LangTabs>
+
+```rust title="Rust (mount nativeview-ui inside UiProvider)"
+use nativeview_ui::prelude::*;
+use nativeview_view::{View, component, view};
+
+#[component]
+pub fn App() -> impl View {
+    view! {
+        UiProvider {
+            Row(gap: 8.0) {
+                Button(label: "Save", variant: ButtonVariant::Primary)
+                Button(label: "Cancel", variant: ButtonVariant::Secondary)
+            }
+        }
+    }
+}
+```
+
+```swift title="Swift (SwiftUI + NativeViewStandardSwift)"
+import SwiftUI
+import NativeViewSwiftUI
+import NativeViewStandardSwift
+
+struct UiSurfaceView: View {
+    @StateObject private var controller = try! NvSurfaceController(
+        dylibPath: "/path/to/libmy_app.dylib",
+        components: NvStandardComponents.makeRegistry()
+    )
+
+    var body: some View {
+        NvSurfaceRepresentable(
+            componentName: "App",
+            props: [:],
+            controller: controller
+        )
+    }
+}
+```
+
+```kotlin title="Kotlin (Jetpack Compose + NvStandardAndroidComponents)"
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import io.github.nativeview.compose.NvSource
+import io.github.nativeview.compose.NvStandardAndroidComponents
+import io.github.nativeview.compose.NvSurface
+import io.github.nativeview.compose.rememberNvSurfaceController
+
+@Composable
+fun UiSurfaceScreen(nativeLibDir: String) {
+    val controller = rememberNvSurfaceController(
+        source = NvSource.App("$nativeLibDir/libnv_app.so"),
+        components = NvStandardAndroidComponents.composeRegistry(),
+    )
+    NvSurface(controller = controller, modifier = Modifier.fillMaxSize())
+}
+```
+
+```dart title="Dart / Flutter (NvCanvasView + nativeview_standard_flutter)"
+import 'package:flutter/widgets.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
+
+Widget buildUiSurface(NvCanvasController controller) => NvCanvasView(
+  controller: controller,
+  tablePainters: standardFlutterTablePainters(),
+  layerPainters: standardFlutterLayerPainters(),
+  overlays: standardFlutterOverlays(),
+);
+```
+
+```cpp title="C++20 (GTK4, Qt 6, Windows)"
+#include <nv/button/gtk/component.hpp>
+#include <nv/gtk/host.hpp>
+// Qt 6: #include <nv/qt/widget.hpp> + <nv/button/qt/component.hpp>
+// Windows: #include <nv/windows/host_window.hpp> + <nv/button/windows/component.hpp>
+
+void mount_ui_surface(nv::gtk::NvGtkHost& host, const char* dylib_path) {
+  host.register_component(nv::button_gtk::make_button_components());
+  host.load_dylib(dylib_path);
+}
+```
+
+```typescript title="TypeScript (@nativeview/web or @nativeview/rn exported surface)"
+import { useState } from 'react';
+import { EmbedCard, ThemeTone } from '@nativeview/embed-card';
+
+export function App() {
+  const [count, setCount] = useState(1);
+  return (
+    <EmbedCard
+      title="Embedded Card"
+      count={count}
+      tone={ThemeTone.Ocean}
+      tags={['rust', 'wasm']}
+      onIncrement={(detail) => setCount(detail.newCount)}
+    />
+  );
+}
+```
+
+</LangTabs>
+
+<LangOnly lang="rust">
+
 ## Add the crate
 
 ```sh
 cargo add nativeview-ui --features forms,overlays
 ```
 
+</LangOnly>
+
 ## Wrap your app in a provider
 
 Components read colors, spacing and typography from the nearest `UiProvider`. Put one around your root view. It follows the system light or dark appearance unless you set `mode`.
 
+<LangOnly lang="rust">
+
 ```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=provider
 ```
+
+</LangOnly>
 
 ## Choose a button variant
 
@@ -36,22 +152,34 @@ Pick the variant by how important the action is:
 | `Ghost` | Toolbar and inline actions. |
 | `Destructive` | Actions that delete or discard data. |
 
+<LangOnly lang="rust">
+
 ```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=buttons
 ```
+
+</LangOnly>
 
 ## Build a form
 
 Form controls take their current value and an `on_change` callback. Keep the value in a signal so the rest of your view updates with it.
 
+<LangOnly lang="rust">
+
 ```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=form
 ```
+
+</LangOnly>
 
 ## Ask for confirmation
 
 A dialog blocks the screen until the user answers. Focus moves into the dialog, Escape closes it, and focus returns to the button that opened it.
 
+<LangOnly lang="rust">
+
 ```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=dialog
 ```
+
+</LangOnly>
 
 Use a `Sheet` instead when the user should still see the screen behind it, for example an inspector or a filter panel. See the [sheet reference](/api/nativeview-ui/struct.Sheet) for edges, sizes and drag behavior.
 
@@ -59,8 +187,12 @@ Use a `Sheet` instead when the user should still see the screen behind it, for e
 
 A toast reports the result of an action without interrupting the user. Add a `ToastProvider` once near the root, then call `use_toast()` wherever you need it.
 
+<LangOnly lang="rust">
+
 ```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=toast
 ```
+
+</LangOnly>
 
 Screen readers announce toasts automatically.
 

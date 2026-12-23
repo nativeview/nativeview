@@ -8,7 +8,17 @@ order: 1
 
 `packages/core/view` is the only UI frontend of Native View Engine. It has no virtual DOM: `Node`, `LeafNode`, and `Text` write straight into single-owner `NodeStore` word tables through a `Transaction`, and fine-grained `nativeview-reactive` signals re-run only the props and regions that read them. The same tree renders in-process (`ReactiveSurface`), across FFI as `NV02` frames, and as streaming SSR HTML.
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Authored in Rust, embedded in every host language">
+Native View UI trees (`view!`), reactive signals (`Signal`, `Memo`, `Effect`), and `StateSlab` snapshots are authored in Rust (`nativeview-view` / `nativeview-reactive`) and consumed natively by Swift, Kotlin, Dart, C++, and TypeScript hosts through embedded surfaces or `cargo nv codegen export`. See [Language SDKs](/sdks) to embed a surface, or switch the language selector to **Rust** to inspect the authoring snippets below.
+</Callout>
+
+</LangOnly>
+
 ## Nodes and the `view!` macro
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_view::prelude::*;
@@ -27,6 +37,8 @@ pub fn Counter() -> impl View {
 }
 ```
 
+</LangOnly>
+
 - `Node` is a container, `LeafNode` a compile-time child-free node, and `Text` a single text node; bare string literals are text children.
 - Props take static values, signals, memos, or closures (`style: move || ...`); only reactive props subscribe.
 - The builder API is the same tree without the macro: `Node::new().style(...).on_press(...).child(Text("..."))`.
@@ -42,7 +54,9 @@ Styling flows only through `TypedStyle` (`style:`) and typed modifiers (`AriaPro
 
 ## Accessibility
 
-`AriaProps` writes the core `nv.accessibility` table read by every backend (UIAccessibility, AccessibilityNodeInfo, NSAccessibility, UIA, AT-SPI, Web ARIA):
+`AriaProps` writes the core `nv.accessibility` table read by every backend (UIAccessibility, AccessibilityNodeInfo, NSAccessibility, UIA, AT-SPI, Web ARIA).
+
+<LangOnly lang="rust">
 
 ```rust
 Node::new()
@@ -50,13 +64,17 @@ Node::new()
     .on_press(move |_| save())
 ```
 
+</LangOnly>
+
 ## Signals and `StateSlab` hydration
 
 `Signal<T>`, `Memo<T>`, `Effect`, and `StoredValue` are 8-byte `Copy` generational handles. `#[derive(FlatState)]` state lives in a flat `StateSlab`, so a surface dumps it as one binary snapshot (`ReactiveSurface::dump_persisted_state`) and a fresh surface resumes from it (`ReactiveSurface::with_state_snapshot`) — the same path SSR uses to hydrate the browser and hot reload uses to keep state across rebuilds.
 
 ## Retaining hidden views (`For::retain`, `KeepAliveSwitch`)
 
-By default, `For` and `ForKeyed` dispose rows whose key leaves the list. Call `.retain(RetainPolicy::new(max_hidden))` to keep removed rows mounted in a bounded LRU instead:
+By default, `For` and `ForKeyed` dispose rows whose key leaves the list. Call `.retain(RetainPolicy::new(max_hidden))` to keep removed rows mounted in a bounded LRU instead.
+
+<LangOnly lang="rust">
 
 ```rust
 use nativeview_reactive::LocalSignal;
@@ -70,6 +88,8 @@ Node::new().child(
     .retain(RetainPolicy::new(256)),
 )
 ```
+
+</LangOnly>
 
 - Hidden list rows are detached from the parent's child list, so they do not participate in layout, paint, hit testing, focus/tab order, accessibility, or find-in-page, and SSR output matches the visible rows.
 - Each hidden row's reactive scope is set to `ScopeActivity::Suspended`, so its effects do no work while hidden. When its key returns, the existing nodes move back into place, the row receives its updated item, and effects that became dirty while hidden run once.

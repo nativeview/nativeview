@@ -8,6 +8,14 @@ order: 3
 
 `packages/backends/web` compiles the exact same `NodeStore` / `NV02` pipeline to `wasm32-unknown-unknown` (browser DOM + CSS Flexbox/Grid + HTML5 `<canvas>`) and native Rust (static **HTML5 SSR**). `hosts/web-shell` packages it into one production bundle per app (Cargo features `app-studio` / `app-kitchen-sink`) plus a `dev` bundle with `NV_HOT_PATCH` hot reload, multi-surface `ACTIVE_SHELLS` popups, and live `?pair=ws://...` device pairing. Frame 0 comes from SSR HTML.
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Embedding Web surfaces from TypeScript and other hosts">
+`nativeview-backend-web` compiles Rust UI trees to WASM and static HTML5 SSR. To embed exported components inside an existing React, Vite, or Custom Elements app, see the [TypeScript SDK](/sdks/typescript) (`@nativeview/web`). Switch the language selector to **Rust** to view the low-level Rust WASM mount snippet below.
+</Callout>
+
+</LangOnly>
+
 ## Option 5 Hybrid CSS Architecture
 
 Naive WASM DOM engines rewrite inline `element.style.cssText` on every node mutation, triggering massive JS/WASM boundary crossings and preventing Blink's Matched Properties Cache (MPC) and Firefox Stylo from sharing computed styles across rows.
@@ -72,7 +80,11 @@ Split and floating keyboards (narrower than the page), hardware keyboards and pi
 
 ### Overlay or resize
 
-`KeyboardMode` chooses how the keyboard meets the surface. `Auto` (the default) overlays where the browser reports the keyboard's geometry (Chromium) and resizes elsewhere. Set it on the surface controller:
+`KeyboardMode` chooses how the keyboard meets the surface. `Auto` (the default) overlays where the browser reports the keyboard's geometry (Chromium) and resizes elsewhere.
+
+<LangOnly lang="rust">
+
+Set it on the surface controller:
 
 ```rust
 use nativeview_backend_web_runtime::mount_reactive_app_with;
@@ -82,6 +94,8 @@ let controller = mount_reactive_app_with(app, "nv-root", |_| {})?;
 // Let the browser shrink the page instead of overlaying it.
 controller.set_keyboard_mode(KeyboardMode::Resize);
 ```
+
+</LangOnly>
 
 `Overlay` keeps the page size in every browser (`interactive-widget=resizes-visual` where the VirtualKeyboard API is missing); `Resize` turns `overlaysContent` off on Chromium. The setting applies to the whole document. In the web shell, `window.__nvController.set_keyboard_mode("resize")` and `window.__nvController.keyboard_tier()` (`"virtual-keyboard"` or `"visual-viewport"`) do the same from JavaScript.
 

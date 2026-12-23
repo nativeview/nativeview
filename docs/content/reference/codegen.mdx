@@ -51,6 +51,8 @@ The parser handles both TypeScript and Flow syntax, resolves re-export wrapper f
 - For Fabric components, a typed `view!` component (`#[component]`) that mounts one `nv.native_component` node (module `nativeview-native-component`, feature `view`): RN props become `Prop`/`OptProp`/`TextProp`/`OptTextProp` parameters (`WithDefault<T, v>` defaults to `v`, default-less required props go through the typestate builder), events become typed `Callback<Payload>` handlers (`on_change`), and components spreading `ViewProps` accept children; the others are compile-time leaves. Keyword names are escaped (`r#type`, `crate_`), names the component itself owns get a `_prop` suffix (`with_prop`, `children_prop`).
 - For TurboModules, a std-only C++20 pure-virtual host interface (`<module>_turbomodule_host.generated.hpp`) that a native host implements.
 
+<LangOnly lang="rust">
+
 ```rust title="Using an imported Fabric component"
 // build.rs or `nv codegen import-rn` wrote switch.generated.rs
 include!(concat!(env!("OUT_DIR"), "/switch.generated.rs"));
@@ -61,6 +63,8 @@ view! {
     }
 }
 ```
+
+</LangOnly>
 
 Each host realizes `nv.native_component` through a factory registry keyed by the component name; host events come back as custom named events (name = the RN event prop, e.g. `onChange`; data = the `NvBinValue` payload).
 
@@ -89,3 +93,71 @@ Author custom native modules once in a Rust `src/spec.rs` module annotated with 
 ```bash title="Generate 5-target foreign binary hybrid FFI bindings"
 cargo nv codegen hybrid packages/modules/my-audio/src/spec.rs --target all --out generated/hybrid
 ```
+
+### Consuming Generated Hybrid Clients Side by Side
+
+Every `#[nativeview_hybrid_spec]` module generates the same client surface across all six languages. Below is the generated `ClipboardClient` from `packages/modules/clipboard/src/spec.rs`:
+
+<LangTabs>
+
+```rust title="Rust (inline proc-macro client)"
+use nativeview_app::DirectHostHandle;
+use nativeview_clipboard::{ClipboardBackend, ClipboardFormat, DirectClipboardClient};
+
+fn demo_clipboard(host: &DirectHostHandle) -> Result<Option<String>, nativeview_abi::NvModStatus> {
+    let clipboard = host
+        .client::<DirectClipboardClient>()
+        .ok_or(nativeview_abi::NvModStatus::Unsupported)?;
+    clipboard.write_text("Hello from Rust")?;
+    let _has_html = clipboard.has_format(ClipboardFormat::Html)?;
+    clipboard.read_text()
+}
+```
+
+```swift title="Swift (generated ClipboardClient)"
+import NativeViewClipboardApple
+
+let clipboard = ClipboardClient()
+try clipboard.writeText("Hello from Swift")
+let text = try clipboard.readText()
+let hasHtml = try clipboard.hasFormat(.html)
+```
+
+```kotlin title="Kotlin (generated ClipboardClient)"
+import io.github.nativeview.hybrid.ClipboardClient
+import io.github.nativeview.hybrid.ClipboardFormat
+
+val clipboard = ClipboardClient()
+clipboard.writeText("Hello from Kotlin")
+val text = clipboard.readText()
+val hasHtml = clipboard.hasFormat(ClipboardFormat.Html)
+```
+
+```dart title="Dart (generated ClipboardClient)"
+import 'package:nativeview_clipboard_dart/nativeview_clipboard_dart.dart';
+
+final clipboard = ClipboardClient();
+clipboard.writeText('Hello from Dart');
+final text = clipboard.readText();
+final hasHtml = clipboard.hasFormat(ClipboardFormat.html);
+```
+
+```cpp title="C++20 (generated ClipboardClient)"
+#include <nv/clipboard/ClipboardHybridSpec.generated.hpp>
+
+nv::hybrid::ClipboardClient clipboard;
+auto wrote = clipboard.write_text("Hello from C++");
+auto text = clipboard.read_text();
+auto has_html = clipboard.has_format(nv::hybrid::ClipboardFormat::Html);
+```
+
+```typescript title="TypeScript (generated ClipboardClient)"
+import { ClipboardClient, ClipboardFormat } from '@nativeview/clipboard';
+
+const clipboard = new ClipboardClient();
+clipboard.writeText('Hello from TypeScript');
+const text = clipboard.readText();
+const hasHtml = clipboard.hasFormat(ClipboardFormat.Html);
+```
+
+</LangTabs>

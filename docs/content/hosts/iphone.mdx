@@ -8,6 +8,14 @@ order: 5
 
 `cargo nv build -t ios` and `cargo nv run -t ios` target physical iPhones (`aarch64-apple-ios` / `iphoneos`). Every build emits a self-contained `<Executable>.xcodeproj` you can open directly in Xcode for signing, LLDB debugging, and TestFlight / App Store archiving, and `cargo nv run -t ios` installs and launches straight onto a USB or Wi-Fi iPhone through `xcrun devicectl`.
 
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Embedding inside an existing iOS app">
+This guide covers packaging and pairing a Rust-authored app onto a physical iPhone with `cargo nv`. If you are embedding Native View surfaces or modules inside an existing SwiftUI/UIKit, Flutter, or React Native iOS app, see the [Swift SDK](/sdks/swift), [Dart / Flutter SDK](/sdks/dart), or [TypeScript SDK](/sdks/typescript).
+</Callout>
+
+</LangOnly>
+
 ## Prerequisites
 
 1. **Xcode** installed on macOS (Xcode 15+ / 27+ with the `iphoneos` SDK and `xcrun devicectl`).
