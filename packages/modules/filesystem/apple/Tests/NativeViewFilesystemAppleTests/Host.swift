@@ -270,7 +270,7 @@ final class AppleFilesystemHostTests: XCTestCase {
 
         // Finding 6: RFC 8089 URI parsing (case-insensitive FILE://, localhost boundary, non-local host, malformed %).
         let spacedFile = tmpDir.appendingPathComponent("hello world.txt")
-        try await client.writeFile(uri: spacedFile.path, data: Array("ok".utf8))
+        try await client.writeFile(uri: spacedFile.path, data: "ok")
         let encodedPath = spacedFile.path.replacingOccurrences(of: " ", with: "%20")
         let readUpper = try await client.readFile("FILE://LOCALHOST\(encodedPath)")
         XCTAssertEqual(readUpper, Array("ok".utf8))

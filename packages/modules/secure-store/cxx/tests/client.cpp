@@ -44,7 +44,7 @@ class MemorySecureStoreProvider final : public SecureStoreProvider {
   }
 
   void set(NvSurfaceToken, std::string_view service, std::string_view account,
-           std::span<const uint8_t> secret) override {
+           nv::host::ByteView secret) override {
     validate_key(service, account);
     entries[{std::string(service), std::string(account)}] =
         std::vector<uint8_t>(secret.begin(), secret.end());

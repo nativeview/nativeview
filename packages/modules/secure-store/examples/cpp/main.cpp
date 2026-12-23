@@ -23,7 +23,7 @@ class DemoSecureStoreProvider final : public SecureStoreProvider {
     return it == map.end() ? std::nullopt : std::optional<std::vector<uint8_t>>(it->second);
   }
   void set(NvSurfaceToken, std::string_view svc, std::string_view acct,
-           std::span<const uint8_t> secret) override {
+           nv::host::ByteView secret) override {
     map[{std::string(svc), std::string(acct)}] = std::vector<uint8_t>(secret.begin(), secret.end());
   }
   bool delete_(NvSurfaceToken, std::string_view svc, std::string_view acct) override {
@@ -36,8 +36,7 @@ class DemoSecureStoreProvider final : public SecureStoreProvider {
 std::optional<std::vector<uint8_t>> run_quickstart() {
   // #region quickstart
   SecureStoreClient store;
-  const std::vector<uint8_t> token{'s', 'k', '_', 'd', 'e', 'm', 'o'};
-  (void)store.set("com.example.myapp", "api-token", token);
+  (void)store.set("com.example.myapp", "api-token", "sk_demo");
   auto secret = store.get("com.example.myapp", "api-token");
   (void)store.delete_("com.example.myapp", "api-token");
   // #endregion quickstart

@@ -453,9 +453,7 @@ final class BinWriter {
     _admit(4, n);
     _ensure(4 + n);
     u32(n);
-    for (var i = 0; i < s.length; i += utf16UnitsAt(s, i)) {
-      _len = encodeUtf8CodePointAt(s, i, _buf, _len);
-    }
+    _len = encodeUtf8Into(s, _buf, _len);
   }
 
   /// Opens an array of [count] values; returns the mark for [end].

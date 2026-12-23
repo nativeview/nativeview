@@ -25,7 +25,7 @@ import 'router_transport.dart';
 import 'service_transport.dart';
 import '../scene/reader.dart';
 import '../ffi/scene_view.dart';
-import '../codec/utf8.dart' show utf8EncodedLength;
+import '../codec/utf8.dart' show encodeUtf8Into, utf8EncodedLength;
 import '../ffi/value_tree.dart' show NvValueTree;
 
 export '../ffi/scene_view.dart' show readScene;

@@ -388,35 +388,7 @@ public final class NvRuntimeRouterTransport: NvDirectDecodeTransport, @unchecked
     public func invokeAsyncDecoded<T: Sendable>(
         serviceId: UInt32,
         methodId: UInt32,
-        request: [UInt8],
-        decode: @escaping @Sendable (UnsafeBufferPointer<UInt8>) throws -> T
-    ) async throws -> T {
-        try await _invokeAsyncCore(
-            serviceId: serviceId,
-            methodId: methodId,
-            withRequestBytes: { body in request.withUnsafeBufferPointer { buf in body(buf) } },
-            decode: decode
-        )
-    }
-
-    public func invokeAsyncDecoded<T: Sendable>(
-        serviceId: UInt32,
-        methodId: UInt32,
-        requestString: String,
-        decode: @escaping @Sendable (UnsafeBufferPointer<UInt8>) throws -> T
-    ) async throws -> T {
-        try await _invokeAsyncCore(
-            serviceId: serviceId,
-            methodId: methodId,
-            withRequestBytes: { body in var s = requestString; return s.withUTF8 { buf in body(buf) } },
-            decode: decode
-        )
-    }
-
-    private func _invokeAsyncCore<T: Sendable>(
-        serviceId: UInt32,
-        methodId: UInt32,
-        withRequestBytes: @escaping @Sendable ((UnsafeBufferPointer<UInt8>) -> Int32) -> Int32,
+        request: some WireBytes,
         decode: @escaping @Sendable (UnsafeBufferPointer<UInt8>) throws -> T
     ) async throws -> T {
         if closedFlag.withLock({ $0 }) || Task.isCancelled {
@@ -444,7 +416,7 @@ public final class NvRuntimeRouterTransport: NvDirectDecodeTransport, @unchecked
                 var syncResult: Result<T, Error>? = nil
                 var diag: String? = nil
                 let rc: Int32 = withUnsafeTemporaryAllocation(of: UInt8.self, capacity: _nvStackScratchCap) { outPtr in
-                    withRequestBytes { reqPtr in
+                    request.withWireByteBuffer { reqPtr in
                         let reqSlice = NvBufferSlice(ptr: reqPtr.isEmpty ? nil : reqPtr.baseAddress, len: reqPtr.count)
                         let status = self.api.pointee.invoke_host_service(
                             self.handle, self.ownerTag, serviceId, methodId, reqSlice,

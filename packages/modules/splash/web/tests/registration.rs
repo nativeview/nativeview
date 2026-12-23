@@ -2,7 +2,7 @@
 
 use nativeview_abi::SurfaceToken;
 use nativeview_host_services::ServiceSlotsBuilder;
-use nativeview_splash::{DirectSplashClient, SplashBackend, SplashExit, SplashService, SplashState};
+use nativeview_splash::{DirectSplashClient, SplashExit, SplashService, SplashState};
 use nativeview_splash_web::{web_splash, web_splash_host_ops, web_splash_service};
 
 #[test]

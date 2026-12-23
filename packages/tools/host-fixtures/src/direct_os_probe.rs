@@ -14,7 +14,6 @@ use nativeview_abi::{
     NvModStatus, NvPropsRef, SurfaceId, TimestampUs, ValidatedEvents,
 };
 use nativeview_engine::NvApp;
-use nativeview_linking::spec::LinkingBackend as _;
 use nativeview_linking::{
     DirectLinkingClient, EVENT_URL_RECEIVED, NV_MOD_LINKING_SERVICE_ID,
 };

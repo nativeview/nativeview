@@ -103,10 +103,26 @@ public struct WireWriter: Sendable {
         putU32(raw)
     }
 
-    public mutating func putBytes(_ data: [UInt8]) throws(WireCodecError) {
-        guard data.count <= wireDefaultMaxBytes else { throw .lenOverflow }
-        try putLen(data.count)
-        bytes.append(contentsOf: data)
+    @usableFromInline
+    mutating func _putRawWireBytes(_ raw: UnsafeRawBufferPointer) throws(WireCodecError) {
+        guard raw.count <= wireDefaultMaxBytes else { throw .lenOverflow }
+        try putLen(raw.count)
+        if !raw.isEmpty {
+            bytes.append(contentsOf: raw)
+        }
+    }
+
+    @inlinable
+    public mutating func putBytes<B: WireBytes>(_ data: B) throws(WireCodecError) {
+        let err = data.withWireBytes { raw -> WireCodecError? in
+            do throws(WireCodecError) {
+                try _putRawWireBytes(raw)
+                return nil
+            } catch {
+                return error
+            }
+        }
+        if let err { throw err }
     }
 
     public mutating func putStr(_ s: String) throws(WireCodecError) {

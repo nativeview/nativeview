@@ -32,7 +32,8 @@ use super::codec::{
 use super::host::emit_dart_direct_host_module;
 use super::super::pod_abi::pod_opt_struct_name;
 use super::super::type_helpers::{
-    dart_direct_method_sig, dart_key64_const, dart_read_ptr_expr, dart_type,
+    dart_direct_method_sig, dart_key64_const, dart_param_type, dart_read_ptr_expr, dart_type,
+    emit_dart_bytes_param_doc,
 };
 
 pub(crate) fn emit_dart_direct_host_ffi_only(
@@ -209,6 +210,7 @@ fn emit_dart_direct_rust_client(
 
     writeln!(out, "abstract interface class Hybrid{pascal}Spec {{");
     for method in &m.methods {
+        emit_dart_bytes_param_doc(out, "  ", &method.params);
         writeln!(out, "  {};", dart_direct_method_sig(method));
     }
     writeln!(out, "}}");
@@ -396,7 +398,7 @@ fn emit_dart_direct_async_method(
     let mut sig_params: Vec<String> = method
         .params
         .iter()
-        .map(|p| format!("{} {}", dart_type(&p.ty), dart_ident(&p.name)))
+        .map(|p| format!("{} {}", dart_param_type(&p.ty), dart_ident(&p.name)))
         .collect();
     sig_params.push(format!("{{NvCancelToken? {tok}}}"));
 

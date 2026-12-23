@@ -78,7 +78,7 @@ final class {{ t.ident }}Row {
 {%- else %}
   const {{ t.ident }}Row({
 {%- for f in t.fields %}
-    this.{{ tables::row::dart_ident(f.name()) }} = {{ tables::row::dart_default(f) }},
+    this.{{ tables::row::dart_ident(f.name()) }}{% if !tables::row::dart_default(f).is_null() %} = {{ tables::row::dart_default(f) }}{% endif %},
 {%- endfor %}
   });
 {%- endif %}

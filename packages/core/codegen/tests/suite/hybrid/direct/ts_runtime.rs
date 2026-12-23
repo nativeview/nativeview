@@ -200,6 +200,12 @@ assert(math.formatLabel('tag', 7) === 'tag:7', 'wasm formatLabel');
 assert(math.formatLabel('\uFEFFbom', 1) === '\uFEFFbom:1', 'wasm BOM preserved');
 const xored = math.xorBytes(new Uint8Array([0x0f, 0xf0]), 0xff);
 assert(xored[0] === 0xf0 && xored[1] === 0x0f, 'wasm xorBytes');
+// A string argument is its UTF-8 bytes: empty, emoji, embedded NUL, and larger than the scratch.
+for (const s of ['', 'account:alice', 'é世🚀', 'a\0b', 'é世🚀'.repeat(20000)]) {
+  const want = new TextEncoder().encode(s);
+  const got = math.xorBytes(s, 0);
+  assert(got.length === want.length && got.every((b: number, i: number) => b === want[i]), 'wasm xorBytes(string)');
+}
 assert(math.checkedDiv(84n, 2n) === 42n, 'wasm checkedDiv');
 let divZero = false;
 try { math.checkedDiv(1n, 0n); } catch (e) { divZero = e instanceof _nv.DirectError && e.code === _nv.ModStatus.InvalidArg; }

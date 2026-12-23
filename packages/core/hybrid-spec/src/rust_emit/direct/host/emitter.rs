@@ -4,7 +4,7 @@
 //! - Delegates `box_<snake>_host_ops` and `wire_to_direct_<snake>` to sibling emitters.
 
 use crate::naming::{rust_ident, to_pascal_case};
-use crate::schema::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec};
+use crate::schema::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType};
 use crate::model::batch::DirectBatchSpec;
 use crate::model::direct::{
     DirectErrKind, DirectOkKind, DirectParamKind, DirectReturnSpec, classify_direct_param,
@@ -20,7 +20,7 @@ use super::box_impl::emit_box_host_ops;
 use super::ops::{emit_host_ops_struct, emit_host_traits};
 use super::super::wire_bridge::emit_wire_to_direct_bridge;
 use super::super::super::{GENERATED_ALLOW_ATTR, emit_doc_comments};
-use super::super::super::type_map::{RESULT, raw_c_type, raw_decode_expr, raw_encode_expr, rust_owned_type, rust_param_type};
+use super::super::super::type_map::{RESULT, raw_c_type, raw_decode_expr, raw_encode_expr, rust_concrete_param_type, rust_owned_type, rust_param_type};
 use super::super::super::wire::codec_gen::wire_decode_exact_expr;
 
 pub(crate) fn emit_direct_host_module(
@@ -117,52 +117,66 @@ fn emit_direct_client(
         out,
         "    pub unsafe fn from_env(env: nativeview_abi::NvDirectHostEnv, local_async: ::std::sync::Arc<nativeview_abi::LocalAsyncTable>) -> ::core::option::Option<Self> {{ unsafe {{ nativeview_abi::DirectClientCore::from_env(env, local_async) }}.map(Self) }}"
     );
-    if m.surface_scoped {
-        for method in sync_methods {
-            let mn = rust_ident(&method.name);
-            let mut sig_p = String::new();
-            let mut call_p = String::from("self, self.0.surface()");
-            for p in &method.params {
-                let pn = rust_ident(&p.name);
-                sig_p.push_str(&format!(", {pn}: {}", rust_param_type(&p.ty)));
+    for method in sync_methods {
+        let mn = rust_ident(&method.name);
+        let mut sig_p = String::new();
+        let mut call_p = if m.surface_scoped {
+            String::from("self, self.0.surface()")
+        } else {
+            String::from("self")
+        };
+        for p in &method.params {
+            let pn = rust_ident(&p.name);
+            sig_p.push_str(&format!(", {pn}: {}", rust_concrete_param_type(&p.ty)));
+            if matches!(p.ty, HybridType::Bytes) {
+                call_p.push_str(&format!(", {pn}.as_ref()"));
+            } else {
                 call_p.push_str(&format!(", {pn}"));
             }
-            emit_doc_comments(out, "    ", method.doc.as_deref());
-            writeln!(out, "    #[inline]");
-            writeln!(
-                out,
-                "    pub fn {mn}(&self{sig_p}) -> {} {{ <Self as {pascal}Backend>::{mn}({call_p}) }}",
-                rust_owned_type(&method.return_type)
-            );
         }
-        for method in async_methods {
-            let mn = rust_ident(&method.name);
-            let ret_ty = rust_owned_type(&method.return_type);
-            let mut sig_p = String::new();
-            let mut call_p = String::from("self, self.0.surface()");
-            for p in &method.params {
-                let pn = rust_ident(&p.name);
-                sig_p.push_str(&format!(", {pn}: {}", rust_param_type(&p.ty)));
+        emit_doc_comments(out, "    ", method.doc.as_deref());
+        writeln!(out, "    #[inline]");
+        writeln!(
+            out,
+            "    pub fn {mn}(&self{sig_p}) -> {} {{ <Self as {pascal}Backend>::{mn}({call_p}) }}",
+            rust_owned_type(&method.return_type)
+        );
+    }
+    for method in async_methods {
+        let mn = rust_ident(&method.name);
+        let ret_ty = rust_owned_type(&method.return_type);
+        let mut sig_p = String::new();
+        let mut call_p = if m.surface_scoped {
+            String::from("self, self.0.surface()")
+        } else {
+            String::from("self")
+        };
+        for p in &method.params {
+            let pn = rust_ident(&p.name);
+            sig_p.push_str(&format!(", {pn}: {}", rust_concrete_param_type(&p.ty)));
+            if matches!(p.ty, HybridType::Bytes) {
+                call_p.push_str(&format!(", {pn}.as_ref()"));
+            } else {
                 call_p.push_str(&format!(", {pn}"));
             }
-            emit_doc_comments(out, "    ", method.doc.as_deref());
-            writeln!(out, "    #[inline]");
-            writeln!(
-                out,
-                "    pub fn {mn}(&self{sig_p}, on_done: ::std::boxed::Box<dyn ::core::ops::FnOnce({ret_ty}) + ::core::marker::Send>) -> ::core::option::Option<u64> {{ <Self as {pascal}AsyncBackend>::{mn}({call_p}, on_done) }}"
-            );
         }
-        if has_async {
-            writeln!(
-                out,
-                "    /// Cancels an in-flight async request identified by `request_id` (returned as `Some(request_id)` by an async method on this client)."
-            );
-            writeln!(out, "    #[inline]");
-            writeln!(
-                out,
-                "    pub fn cancel(&self, request_id: u64) {{ <Self as {pascal}AsyncBackend>::cancel(self, request_id) }}"
-            );
-        }
+        emit_doc_comments(out, "    ", method.doc.as_deref());
+        writeln!(out, "    #[inline]");
+        writeln!(
+            out,
+            "    pub fn {mn}(&self{sig_p}, on_done: ::std::boxed::Box<dyn ::core::ops::FnOnce({ret_ty}) + ::core::marker::Send>) -> ::core::option::Option<u64> {{ <Self as {pascal}AsyncBackend>::{mn}({call_p}, on_done) }}"
+        );
+    }
+    if has_async {
+        writeln!(
+            out,
+            "    /// Cancels an in-flight async request identified by `request_id` (returned as `Some(request_id)` by an async method on this client)."
+        );
+        writeln!(out, "    #[inline]");
+        writeln!(
+            out,
+            "    pub fn cancel(&self, request_id: u64) {{ <Self as {pascal}AsyncBackend>::cancel(self, request_id) }}"
+        );
     }
     let batch = DirectBatchSpec::from_module(m, spec);
     if let Some(ref b) = batch {

@@ -87,7 +87,7 @@ class StubFilesystemProvider final : public FilesystemProvider {
     on_done(NV_MOD_OK, it->second);
   }
 
-  void writeFile(NvSurfaceToken, uint64_t, std::string_view uri, std::span<const uint8_t> data,
+  void writeFile(NvSurfaceToken, uint64_t, std::string_view uri, nv::host::ByteView data,
                  std::function<void(int32_t)> on_done) override {
     files[std::string(uri)] = std::vector<uint8_t>(data.begin(), data.end());
     on_done(NV_MOD_OK);

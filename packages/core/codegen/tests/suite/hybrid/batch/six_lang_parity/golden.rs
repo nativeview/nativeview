@@ -99,7 +99,7 @@ fn six_language_golden_byte_parity_across_rust_cpp_swift_kotlin_ts_and_dart() {
     // 4. Kotlin / JVM
     if common::tool_available("kotlinc") && common::tool_available("javac") && common::tool_available("java") {
         let host_classes = dir.join("host-java");
-        let host_sources = walk_ext(&workspace_root().join("packages/core/host-java/src/main"), "java");
+        let host_sources = walk_ext(&workspace_root().join("packages/core/host-java/src/main/java"), "java");
         let jc = Command::new("javac")
             .args(["--release", "11", "-Xlint:all", "-Werror", "-d"])
             .arg(&host_classes)
@@ -110,9 +110,9 @@ fn six_language_golden_byte_parity_across_rust_cpp_swift_kotlin_ts_and_dart() {
         let kt_main = dir.join("ParityMain.kt");
         std::fs::write(&kt_main, KOTLIN_PARITY_KT).unwrap();
         let jar = dir.join("parity-kt.jar");
+        let kt_cp = common::kotlin_classpath(&host_classes);
         let kc = Command::new("kotlinc")
-            .args(["-Werror", "-jvm-target", "11", "-cp"])
-            .arg(&host_classes)
+            .args(["-Werror", "-jvm-target", "11", "-cp", &kt_cp])
             .arg(dir.join("BatchServicesHybridSpec.generated.kt"))
             .arg(&kt_main)
             .args(["-include-runtime", "-d"])
@@ -120,7 +120,7 @@ fn six_language_golden_byte_parity_across_rust_cpp_swift_kotlin_ts_and_dart() {
             .output()
             .expect("kotlinc");
         assert!(kc.status.success(), "kotlinc failed:\n{}", String::from_utf8_lossy(&kc.stderr));
-        let cp = format!("{}{}{}", jar.display(), if cfg!(windows) { ";" } else { ":" }, host_classes.display());
+        let cp = format!("{}{}{}", jar.display(), if cfg!(windows) { ";" } else { ":" }, kt_cp);
         let jr = Command::new("java")
             .args(["-cp", &cp, "io.github.nativeview.hybrid.ParityMainKt"])
             .output()

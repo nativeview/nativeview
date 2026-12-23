@@ -55,14 +55,11 @@ void main() {
   // #region quickstart
   final storage = StorageClient();
 
-  final key = Uint8List.fromList(utf8.encode('session:theme'));
-  final value = Uint8List.fromList(utf8.encode('dark'));
+  storage.put('prefs', 'session:theme', 'dark');
+  final loaded = storage.getValue('prefs', 'session:theme');
 
-  storage.put('prefs', key, value);
-  final loaded = storage.getValue('prefs', key);
-
-  final deleted = storage.delete('prefs', key);
-  final afterDelete = storage.getValue('prefs', key);
+  final deleted = storage.delete('prefs', 'session:theme');
+  final afterDelete = storage.getValue('prefs', 'session:theme');
   // #endregion quickstart
 
   assert(loaded != null && utf8.decode(loaded) == 'dark');

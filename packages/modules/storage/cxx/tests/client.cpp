@@ -29,9 +29,8 @@ void require(bool cond, const char* msg) {
   }
 }
 
-std::vector<uint8_t> to_bytes(std::string_view s) {
-  return std::vector<uint8_t>(reinterpret_cast<const uint8_t*>(s.data()),
-                              reinterpret_cast<const uint8_t*>(s.data()) + s.size());
+std::string_view as_sv(const std::vector<uint8_t>& v) {
+  return std::string_view(reinterpret_cast<const char*>(v.data()), v.size());
 }
 
 }  // namespace
@@ -47,12 +46,27 @@ int main() {
   nv::hybrid::StorageClient client(router);
 
   // 1. Verify load-time auto-registration works immediately with zero manual register calls.
-  const auto auto_key = to_bytes("autoload_key");
-  const auto auto_val = to_bytes("autoload_ok");
-  require(client.put("autoload_ns", auto_key, auto_val).has_value(), "autoload put");
-  auto auto_got = client.get("autoload_ns", auto_key);
-  require(auto_got.has_value() && auto_got.value().has_value() && auto_got.value().value() == auto_val,
+  require(client.put("autoload_ns", "autoload_key", "autoload_ok").has_value(), "autoload put");
+  auto auto_got = client.get("autoload_ns", "autoload_key");
+  require(auto_got.has_value() && auto_got.value().has_value() && as_sv(*auto_got.value()) == "autoload_ok",
           "autoload get");
+
+  // Direct string args: empty value, non-ASCII/emoji UTF-8, embedded NUL, mixed string key + binary value.
+  require(client.put("autoload_ns", "empty_val_key", "").has_value(), "empty value put");
+  auto empty_got = client.get("autoload_ns", "empty_val_key");
+  require(empty_got.has_value() && empty_got.value().has_value() && empty_got.value()->empty(), "empty value get");
+
+  require(client.put("autoload_ns", "emoji:🔑", "héllo 🌍 日本語").has_value(), "emoji put");
+  auto emoji_got = client.get("autoload_ns", "emoji:🔑");
+  require(emoji_got.has_value() && emoji_got.value().has_value() && as_sv(*emoji_got.value()) == "héllo 🌍 日本語",
+          "emoji get");
+
+  const std::string_view nul_key("k\0nul", 5u);
+  const std::string_view nul_val("v\0nul", 5u);
+  require(client.put("autoload_ns", nul_key, nul_val).has_value(), "embedded NUL put");
+  auto nul_got = client.get("autoload_ns", nul_key);
+  require(nul_got.has_value() && nul_got.value().has_value() && as_sv(*nul_got.value()) == nul_val,
+          "embedded NUL get");
 
   // 2. Point the auto-registered module at a fresh WAL directory and verify persistence across reopen.
   const auto wal_dir =
@@ -67,7 +81,7 @@ int main() {
               reinterpret_cast<const uint8_t*>(wal_dir_str.data()), wal_dir_str.size()) == 0,
           "nv_mod_storage_set_data_dir");
 
-  const auto key = to_bytes("cpp_router_key");
+  constexpr std::string_view key = "cpp_router_key";
   const std::vector<uint8_t> val{0x00u, 0xDEu, 0xADu, 0xBEu, 0xEFu, 0x55u};
 
   auto missing = client.get("cpp_ns", key);

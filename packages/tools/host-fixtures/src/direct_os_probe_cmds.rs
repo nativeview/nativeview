@@ -4,20 +4,13 @@
 use std::sync::Arc;
 
 use nativeview_abi::{BinWriter, NvModStatus, NvPropsRef};
-use nativeview_clipboard::spec::ClipboardBackend as _;
-use nativeview_clipboard::{ClipboardAsyncBackend as _, DirectClipboardClient};
-use nativeview_filesystem::spec::FilesystemBackend as _;
+use nativeview_clipboard::DirectClipboardClient;
 use nativeview_filesystem::{
-    DirectFilesystemClient, FileFilter, FilePickerOptions, FilesystemAsyncBackend as _,
-    SaveFileOptions, StandardPathKind,
+    DirectFilesystemClient, FileFilter, FilePickerOptions, SaveFileOptions, StandardPathKind,
 };
-use nativeview_haptics::spec::HapticsBackend as _;
 use nativeview_haptics::{DirectHapticsClient, ImpactStyle, NotificationHaptic};
-use nativeview_linking::spec::LinkingBackend as _;
 use nativeview_linking::DirectLinkingClient;
-use nativeview_secure_store::spec::SecureStoreBackend as _;
 use nativeview_secure_store::DirectSecureStoreClient;
-use nativeview_system_env::spec::SystemEnvBackend as _;
 use nativeview_system_env::DirectSystemEnvClient;
 
 use super::{status_code, status_code_val, text_direction_u8, AsyncModuleKind, DirectOsProbeApp};

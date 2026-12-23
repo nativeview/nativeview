@@ -114,7 +114,7 @@ void main() {
     final fromStr = client.parseMarkup('<svg viewBox="0 0 24 24"></svg>');
     expect(fromStr, equals(compiled));
 
-    final fromBytes = client.parseMarkupBytes(Uint8List.fromList(utf8.encode('<svg viewBox="0 0 24 24"></svg>')));
+    final fromBytes = client.parseMarkupBytes('<svg viewBox="0 0 24 24"></svg>');
     expect(fromBytes, equals(compiled));
 
     expect(client.validatePicture(compiled), isTrue);

@@ -17,6 +17,26 @@ public extension StorageStore {
     func listKeys(namespace: String) throws -> [[UInt8]] {
         try scanPrefix(namespace: namespace, prefix: [], limit: StorageLimits.maxBatchOps).map(\.key)
     }
+
+    @inlinable
+    func get(namespace: String, key: some WireBytes) throws -> [UInt8]? {
+        try get(namespace: namespace, key: key.copyWireBytes())
+    }
+
+    @inlinable
+    func put(namespace: String, key: some WireBytes, value: some WireBytes) throws {
+        try put(namespace: namespace, key: key.copyWireBytes(), value: value.copyWireBytes())
+    }
+
+    @inlinable
+    func delete(namespace: String, key: some WireBytes) throws -> Bool {
+        try delete(namespace: namespace, key: key.copyWireBytes())
+    }
+
+    @inlinable
+    func scanPrefix(namespace: String, prefix: some WireBytes, limit: Int) throws -> [StorageEntry] {
+        try scanPrefix(namespace: namespace, prefix: prefix.copyWireBytes(), limit: limit)
+    }
 }
 
 /// Real Apple `UserDefaults(suiteName:)` storage host conforming to `StorageStore`.

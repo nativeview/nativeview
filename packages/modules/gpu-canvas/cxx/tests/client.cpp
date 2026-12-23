@@ -65,7 +65,7 @@ class MemoryGpuSurfaceProvider final : public GpuSurfaceProvider {
 
   void publishCpuFrame(NvSurfaceToken,
                        const CpuFrameDescriptor& frame,
-                       std::span<const uint8_t> pixels) override {
+                       nv::host::ByteView pixels) override {
     if (frame.surfaceId == 0u || frame.width == 0u || frame.height == 0u) {
       throw DirectError(NV_MOD_INVALID_ARG, "invalid CPU frame descriptor");
     }

@@ -11,7 +11,9 @@ use crate::targets::direct_model::{
 };
 use crate::writer::CodeWriter;
 
-use super::super::type_helpers::kotlin_type;
+use super::super::type_helpers::{
+    kotlin_bytes_overload_masks, kotlin_param_type_for_mask, kotlin_type,
+};
 use super::codec::{emit_kotlin_decode_reply, emit_kotlin_encode_req};
 
 fn emit_kotlin_bind_returned_handles(
@@ -44,13 +46,20 @@ fn emit_kotlin_bind_returned_handles(
 }
 
 /// Renders the idiomatic Kotlin method signature for `<Pascal>Client`.
-pub(crate) fn kotlin_client_method_sig(cm: &DirectClientMethod<'_>) -> String {
+pub(crate) fn kotlin_client_method_sig_with_mask(cm: &DirectClientMethod<'_>, mask: &[bool]) -> String {
     let mname = kotlin_ident(&cm.camel_name);
     let params: Vec<String> = cm
         .spec
         .params
         .iter()
-        .map(|p| format!("{}: {}", kotlin_ident(&p.name), kotlin_type(&p.ty)))
+        .enumerate()
+        .map(|(idx, p)| {
+            format!(
+                "{}: {}",
+                kotlin_ident(&p.name),
+                kotlin_param_type_for_mask(&p.ty, mask.get(idx).copied().unwrap_or(false))
+            )
+        })
         .collect();
     let ok_kt = kotlin_type(cm.ok_ty);
     let ret_part = if cm.is_void_ok {
@@ -210,15 +219,18 @@ pub(crate) fn emit_kotlin_unified_client(
     writeln!(out);
 
     for cm in &model.methods {
-        emit_kotlin_client_method(out, api, model, cm, spec);
+        for (mask_idx, mask) in kotlin_bytes_overload_masks(&cm.spec.params).iter().enumerate() {
+            emit_kotlin_client_method(out, api, model, cm, spec, mask, mask_idx == 0);
+        }
     }
 
-    if model.is_rust_impl && model.batch.is_some() {
+    if let Some(batch) = model.batch.as_ref().filter(|_| model.is_rust_impl) {
         let batch_ty = format!("{pascal}Batch");
-        let sig = format!("fun submitBatch(batch: {batch_ty}): BatchRuntime.BatchReplyTable");
+        let (ret, kw) = if batch.has_replies { (": BatchRuntime.BatchReplyTable", "return ") } else { ("", "") };
+        let sig = format!("fun submitBatch(batch: {batch_ty}){ret}");
         writeln!(out, "    {sig} {{");
         writeln!(out, "        val _nvDirect = directClient ?: throw BatchRuntime.BatchException(WireCodec.ModStatus.UNSUPPORTED.code, null, \"submitBatch requires direct JNI backend\", false)");
-        writeln!(out, "        return _nvDirect.submitBatch(batch)");
+        writeln!(out, "        {kw}_nvDirect.submitBatch(batch)");
         writeln!(out, "    }}");
         writeln!(out);
         api.push_member(
@@ -273,24 +285,28 @@ fn emit_kotlin_client_method(
     model: &DirectClientModel<'_>,
     cm: &DirectClientMethod<'_>,
     spec: &HybridFileSpec,
+    mask: &[bool],
+    record_api: bool,
 ) {
     let pascal = &model.pascal;
     let mname = kotlin_ident(&cm.camel_name);
     let m_upper = to_snake_case(&cm.spec.name).to_ascii_uppercase();
     let ok_kt = kotlin_type(cm.ok_ty);
-    let sig = kotlin_client_method_sig(cm);
+    let sig = kotlin_client_method_sig_with_mask(cm, mask);
     let closed_handle = handle_closed_by(cm, spec);
     let has_bound_ret = !cm.is_void_ok && type_has_bound_handle(cm.ok_ty, model, spec);
 
     write_sdk_block_doc(out, "    ", cm.spec.doc.as_deref(), "kotlin");
     writeln!(out, "    {sig} {{");
-    api.push_member(
-        &model.client_name,
-        &mname,
-        GeneratedApiKind::Method,
-        sig,
-        cm.spec.doc.as_deref(),
-    );
+    if record_api {
+        api.push_member(
+            &model.client_name,
+            &mname,
+            GeneratedApiKind::Method,
+            sig,
+            cm.spec.doc.as_deref(),
+        );
+    }
 
     let consumed_param = closed_handle.and_then(|alias| {
         cm.spec.params.first().map(|p| (kotlin_ident(&p.name), alias.name.clone()))
@@ -307,7 +323,15 @@ fn emit_kotlin_client_method(
             .spec
             .params
             .iter()
-            .map(|p| kotlin_ident(&p.name))
+            .enumerate()
+            .map(|(idx, p)| {
+                let pn = kotlin_ident(&p.name);
+                if mask.get(idx).copied().unwrap_or(false) {
+                    format!("WireCodec.rawBytes({pn})")
+                } else {
+                    pn
+                }
+            })
             .collect();
         if cm.is_async {
             writeln!(
@@ -450,7 +474,7 @@ fn emit_kotlin_client_method(
         writeln!(out, "        val _nvW = WireCodec.Writer(); _nvW.putU64(_nvTakenId)");
         writeln!(out, "        val _nvReqBytes = _nvW.toByteArray()");
     } else {
-        emit_kotlin_encode_req(out, "        ", cm, spec);
+        emit_kotlin_encode_req(out, "        ", cm, spec, mask);
     }
 
     if cm.is_async {

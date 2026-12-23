@@ -49,6 +49,63 @@ pub(super) fn swift_type(ty: &HybridType) -> String {
     }
 }
 
+/// Opens a method whose bytes parameters are generic. Callers live in other modules, where an
+/// opaque generic body would dispatch through witness tables, so the public method is an
+/// `@inlinable` wrapper that borrows each argument and calls a body typed on
+/// `UnsafeBufferPointer<UInt8>`. `sig` is the public signature after its access modifier
+/// (`[mutating ]func name(params)[ throws][ -> R]`); the caller emits the body and its closing brace.
+pub(super) fn emit_swift_borrowing_method_open(
+    out: &mut CodeWriter,
+    sig: &str,
+    params: &[crate::schema::hybrid::HybridParamSpec],
+    unlabeled: bool,
+    borrow: bool,
+) {
+    let is_bytes = |p: &&crate::schema::hybrid::HybridParamSpec| matches!(p.ty, HybridType::Bytes);
+    if !borrow || !params.iter().any(|p| is_bytes(&p)) {
+        writeln!(out, "    public {sig} {{");
+        return;
+    }
+    let (head, rest) = sig.split_once("func ").expect("signature declares a func");
+    let (name, tail) = rest.split_once('(').expect("signature has a parameter list");
+    let body = format!("_nvBorrowed{}", to_pascal_case(name.trim_matches('`')));
+    let try_kw = if tail.contains(") throws") { "try " } else { "" };
+    writeln!(out, "    @inlinable");
+    writeln!(out, "    public {sig} {{");
+    let mut indent = "        ".to_owned();
+    for p in params.iter().filter(is_bytes) {
+        let pn = swift_ident(&p.name);
+        writeln!(out, "{indent}{try_kw}{pn}.withWireByteBuffer {{ {pn} in");
+        indent.push_str("    ");
+    }
+    let args: Vec<String> = params
+        .iter()
+        .map(|p| {
+            let pn = swift_ident(&p.name);
+            if unlabeled { pn } else { format!("{}: {pn}", swift_label(&p.name)) }
+        })
+        .collect();
+    writeln!(out, "{indent}{try_kw}self.{body}({})", args.join(", "));
+    while indent.len() > 8 {
+        indent.truncate(indent.len() - 4);
+        writeln!(out, "{indent}}}");
+    }
+    writeln!(out, "    }}");
+    writeln!(out);
+    writeln!(out, "    @usableFromInline");
+    writeln!(out, "    {head}func {body}({} {{", tail.replace("some WireBytes", "UnsafeBufferPointer<UInt8>"));
+}
+
+/// Swift parameter type for client / batch / spec entry points: widens `HybridType::Bytes`
+/// to `some WireBytes` so callers pass UTF-8 `String` / `Substring` or byte buffers with zero copies.
+/// An optional stays `[UInt8]?`: `nil` could not infer an optional generic argument.
+pub(super) fn swift_param_type(ty: &HybridType) -> String {
+    match ty {
+        HybridType::Bytes => "some WireBytes".to_string(),
+        other => swift_type(other),
+    }
+}
+
 pub(super) fn swift_default_value(
     ty: &HybridType,
     def: Option<&HybridDefaultValue>,

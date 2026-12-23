@@ -19,7 +19,7 @@ use std::sync::Arc;
 use nativeview_app::DirectHostHandle;
 use nativeview_host_services::{ServiceError, ServiceSlots};
 use nativeview_notifications::{
-    DirectNotificationsClient, NotificationsBackend as _, NotificationsService,
+    DirectNotificationsClient, NotificationsService,
 };
 pub use nativeview_notifications::{
     NotificationEventKind, NotificationEventRecord, EVENT_CLICKED as EVENT_NOTIFICATION_CLICKED,

@@ -73,7 +73,6 @@ fun main() {
     // #region quickstart
     DocumentExtractClient().use { extractor ->
         val html = "<h1>Lease Notice</h1><p>Rent: 1,500 &euro; &amp; utilities.</p>"
-            .toByteArray(Charsets.UTF_8)
 
         val kind = extractor.detectKind("notice.html", html)
         check(kind == DocumentKind.Html)

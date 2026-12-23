@@ -43,7 +43,7 @@ void LinuxSecureStoreHost::set(
     NvSurfaceToken /*surface*/,
     std::string_view service,
     std::string_view account,
-    std::span<const uint8_t> secret) {
+    nv::host::ByteView secret) {
   const int32_t rc = nv_secure_store_linux_set(
       service.empty() ? nullptr : reinterpret_cast<const uint8_t*>(service.data()),
       service.size(),

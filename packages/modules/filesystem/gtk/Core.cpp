@@ -467,7 +467,7 @@ void GtkFilesystemHost::writeFile(
     NvSurfaceToken /*surface*/,
     uint64_t /*request_id*/,
     std::string_view uri,
-    std::span<const uint8_t> data,
+    nv::host::ByteView data,
     std::function<void(int32_t)> on_done) {
   nv::filesystem_cxx::dispatch_local_write_file(uri, data, on_done);
 }

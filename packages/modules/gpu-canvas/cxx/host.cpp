@@ -25,7 +25,7 @@ void GpuSurfaceDirectHost::publishGpuFrame(NvSurfaceToken surface,
 
 void GpuSurfaceDirectHost::publishCpuFrame(NvSurfaceToken surface,
                                            const nv::hybrid::CpuFrameDescriptor& frame,
-                                           std::span<const uint8_t> pixels) {
+                                           nv::host::ByteView pixels) {
   const int32_t st = store_->publish_cpu_frame(surface, frame, pixels);
   if (st != NV_MOD_OK) {
     throw nv::host::DirectError(st, "GpuSurfaceDirectHost::publishCpuFrame failed");

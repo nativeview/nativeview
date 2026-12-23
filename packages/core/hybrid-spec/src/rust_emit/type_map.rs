@@ -76,6 +76,17 @@ pub(super) fn rust_param_type(ty: &HybridType) -> String {
     }
 }
 
+/// Inherent method parameter type on concrete Rust clients/builders: accepts `&str`, `String`,
+/// `b".."`, `&[u8]`, `Vec<u8>`, etc. for `HybridType::Bytes` via monomorphized `impl AsRef<[u8]>`.
+/// An optional stays owned: `None` could not infer an optional generic argument.
+pub(super) fn rust_concrete_param_type(ty: &HybridType) -> String {
+    match ty {
+        HybridType::String => "&str".to_owned(),
+        HybridType::Bytes => "impl ::core::convert::AsRef<[u8]>".to_owned(),
+        other => rust_owned_type(other),
+    }
+}
+
 /// Whether a by-value POD type has bit patterns a C caller may pass that are undefined behavior
 /// for its Rust type (`bool`, enums, and aggregates holding one), so it crosses as a raw carrier.
 pub(super) fn needs_raw(ty: &HybridType, spec: &HybridFileSpec) -> bool {

@@ -7,8 +7,6 @@ import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_storage_dart/ffi.dart';
 import 'package:test/test.dart';
 
-Uint8List _utf8(String text) => Uint8List.fromList(utf8.encode(text));
-
 String? _findRepoRoot() {
   for (var dir = Directory.current.absolute; dir.parent.path != dir.path; dir = dir.parent) {
     if (File('${dir.path}/Cargo.lock').existsSync()) {
@@ -77,7 +75,7 @@ void main() {
   test('StorageClient.transport round-trips binary payloads and errors', () {
     final tx = _MemoryStorageTransport();
     final client = StorageClient.transport(tx);
-    final key = _utf8('dart:wire:key');
+    final key = 'dart:wire:key';
     final value = Uint8List.fromList(<int>[0x00, 0x01, 0x7F, 0x80, 0xFE, 0xFF]);
 
     expect(client.getValue('app', key), isNull);
@@ -91,6 +89,18 @@ void main() {
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
     expect(tx.calls, greaterThanOrEqualTo(6));
+  });
+
+  test('strings are their UTF-8 bytes in keys and values', () {
+    final client = StorageClient.transport(_MemoryStorageTransport());
+    for (final text in <String>['account:alice', 'héllo 世界 🚀', 'a\u0000b']) {
+      final bytes = utf8.encode(text);
+      client.put('app', text, text);
+      expect(client.getValue('app', bytes), bytes);
+      client.put('app', bytes, '');
+      expect(client.getValue('app', text), isEmpty);
+      expect(client.delete('app', text), isTrue);
+    }
   });
 
   final repoRoot = _findRepoRoot();
@@ -119,15 +129,15 @@ void main() {
 
       try {
         // 1. Verify load-time auto-registration works immediately with zero manual register calls.
-        final autoKey = _utf8('dart_autoload');
-        final autoVal = _utf8('ok');
+        final autoKey = 'dart_autoload';
+        final autoVal = 'ok';
         client.put('autoload_ns', autoKey, autoVal);
         expect(client.getValue('autoload_ns', autoKey), autoVal);
 
         // 2. Point the auto-registered module at a fresh WAL directory and verify persistence.
         storageMod.setDataDir(walDir.path);
 
-        final key = _utf8('dart_router_wal_key');
+        final key = 'dart_router_wal_key';
         final val = Uint8List.fromList(<int>[0x00, 0xCA, 0xFE, 0xBA, 0xBE, 0x7F]);
 
         expect(client.getValue('dart_ns', key), isNull);

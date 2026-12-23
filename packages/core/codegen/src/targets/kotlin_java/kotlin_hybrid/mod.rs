@@ -95,6 +95,7 @@ fn emit_kotlin_spec(spec: &HybridFileSpec, api: &mut GeneratedApi) -> String {
     if spec_has_direct_modules(spec) {
         writeln!(out, "import io.github.nativeview.host.DirectException");
         writeln!(out, "import io.github.nativeview.host.NvTransport");
+        writeln!(out, "import io.github.nativeview.host.DirectArgs");
         writeln!(out, "import io.github.nativeview.host.WireCodec");
         if spec.modules.iter().any(|m| crate::targets::batch_model::DirectBatchSpec::from_module(m, spec).is_some()) {
             writeln!(out, "import io.github.nativeview.host.BatchRuntime");

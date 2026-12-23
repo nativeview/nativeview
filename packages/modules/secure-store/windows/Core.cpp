@@ -54,7 +54,7 @@ void WinSecureStoreHost::set(
     NvSurfaceToken /*surface*/,
     std::string_view service,
     std::string_view account,
-    std::span<const uint8_t> secret) {
+    nv::host::ByteView secret) {
   uint32_t win_err = 0u;
   const int32_t rc = nv_secure_store_win_set(
       service.empty() ? nullptr : reinterpret_cast<const uint8_t*>(service.data()),

@@ -22,7 +22,7 @@ private class DemoSecureStoreProvider : SecureStoreProvider {
 private fun runQuickstart(): ByteArray? {
     // #region quickstart
     val store = SecureStoreClient()
-    store.set("com.example.myapp", "api-token", "sk_demo".toByteArray(Charsets.UTF_8))
+    store.set("com.example.myapp", "api-token", "sk_demo")
     val secret = store.get("com.example.myapp", "api-token")
     store.delete("com.example.myapp", "api-token")
     // #endregion quickstart

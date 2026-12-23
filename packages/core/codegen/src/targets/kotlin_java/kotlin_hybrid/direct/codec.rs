@@ -12,6 +12,26 @@ use super::super::KOTLIN_PACKAGE;
 use super::super::type_helpers::{kotlin_qualified_type, kotlin_type};
 
 /// Emits Kotlin statements writing `expr` of type `ty` into `WireCodec.Writer` `w`.
+/// Writes one method parameter: `as_string` marks the non-null `String` overload of a bytes
+/// parameter, whose optional form is always present.
+pub(crate) fn emit_kotlin_param_write(
+    out: &mut CodeWriter,
+    indent: &str,
+    w: &str,
+    expr: &str,
+    ty: &HybridType,
+    as_string: bool,
+    spec: &HybridFileSpec,
+) {
+    match ty {
+        HybridType::Optional(inner) if as_string => {
+            writeln!(out, "{indent}{w}.putBool(true)");
+            emit_kotlin_wire_write(out, indent, w, expr, inner, spec, 0);
+        }
+        _ => emit_kotlin_wire_write(out, indent, w, expr, ty, spec, 0),
+    }
+}
+
 pub(crate) fn emit_kotlin_wire_write(
     out: &mut CodeWriter,
     indent: &str,
@@ -301,6 +321,7 @@ pub(crate) fn emit_kotlin_encode_req(
     indent: &str,
     cm: &DirectClientMethod<'_>,
     spec: &HybridFileSpec,
+    mask: &[bool],
 ) {
     match &cm.req_wire_shape {
         WirePayloadShape::Empty => {
@@ -315,7 +336,7 @@ pub(crate) fn emit_kotlin_encode_req(
         }
         WirePayloadShape::RawBytes => {
             let p = kotlin_ident(&cm.spec.params[0].name);
-            writeln!(out, "{indent}val _nvReqBytes = {p}");
+            writeln!(out, "{indent}val _nvReqBytes = WireCodec.rawBytes({p})");
         }
         WirePayloadShape::OptRawStr => {
             let p = kotlin_ident(&cm.spec.params[0].name);
@@ -335,9 +356,9 @@ pub(crate) fn emit_kotlin_encode_req(
         | WirePayloadShape::FixedStruct { .. }
         | WirePayloadShape::Positional => {
             writeln!(out, "{indent}val _nvW = WireCodec.Writer()");
-            for p in &cm.spec.params {
+            for (p, as_string) in cm.spec.params.iter().zip(mask) {
                 let pname = kotlin_ident(&p.name);
-                emit_kotlin_wire_write(out, indent, "_nvW", &pname, &p.ty, spec, 0);
+                emit_kotlin_param_write(out, indent, "_nvW", &pname, &p.ty, *as_string, spec);
             }
             writeln!(out, "{indent}val _nvReqBytes = _nvW.toByteArray()");
         }

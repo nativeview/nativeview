@@ -7,7 +7,7 @@ use crate::schema::hybrid::{HybridMethodSpec, HybridModuleSpec, HybridType};
 use crate::writer::CodeWriter;
 
 use super::super::TsImports;
-use super::super::bin_emitter::{ts_param_ident, ts_type};
+use super::super::bin_emitter::{ts_param_ident, ts_param_type, ts_type};
 
 /// Parameter name for the optional trailing `DirectCallOptions` argument on async TS methods.
 pub(crate) fn ts_async_options_param(m: &HybridMethodSpec) -> &'static str {
@@ -28,7 +28,7 @@ pub(crate) fn ts_direct_method_sig(
     let params: Vec<String> = m
         .params
         .iter()
-        .map(|p| format!("{}: {}", ts_param_ident(&p.name), ts_type(&p.ty, imports)))
+        .map(|p| format!("{}: {}", ts_param_ident(&p.name), ts_param_type(&p.ty, imports)))
         .collect();
     let ok_ty = ts_ok_type(m, imports);
     let mut params = params;

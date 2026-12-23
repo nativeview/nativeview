@@ -64,7 +64,7 @@ public final class SecureStoreShowcaseController: ObservableObject {
     }
 
     public func storeUtf8Secret() {
-        storeBytes(Array(secretText.utf8), description: "UTF-8 secret (\(secretText.utf8.count) B)")
+        storeBytes(secretText, description: "UTF-8 secret (\(secretText.utf8.count) B)")
     }
 
     public func storeBinarySample() {
@@ -72,9 +72,9 @@ public final class SecureStoreShowcaseController: ObservableObject {
         storeBytes(sample, description: "binary sample (\(sample.count) B, includes 0x00)")
     }
 
-    public func storeBytes(_ bytes: [UInt8], description: String) {
+    public func storeBytes(_ bytes: some WireBytes, description: String) {
         do {
-            try activeDriver.set(service: service, account: account, secret: bytes)
+            try activeDriver.set(service: service, account: account, secret: bytes.copyWireBytes())
             lastError = nil
             statusMessage = "Stored \(description) under (\(service), \(account))"
             appendLog("SET [\(mode.rawValue)] \(service)/\(account) -> \(description)", isError: false)

@@ -38,7 +38,7 @@ class LinuxFilesystemHost final : public nv::hybrid::FilesystemProvider {
       NvSurfaceToken surface,
       uint64_t request_id,
       std::string_view uri,
-      std::span<const uint8_t> data,
+      nv::host::ByteView data,
       std::function<void(int32_t)> on_done) override;
   void deleteFile(
       NvSurfaceToken surface,

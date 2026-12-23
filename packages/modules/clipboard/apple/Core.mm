@@ -162,7 +162,7 @@ std::optional<std::vector<uint8_t>> AppleClipboardHost::readImagePng(NvSurfaceTo
   return out;
 }
 
-void AppleClipboardHost::writeImagePng(NvSurfaceToken /*surface*/, std::span<const uint8_t> png) {
+void AppleClipboardHost::writeImagePng(NvSurfaceToken /*surface*/, nv::host::ByteView png) {
   const PasteboardSlice pb = name_slice(pasteboard_name_);
   const int32_t rc = nv_clip_apple_write_image_png(
       pb.ptr, pb.len, png.empty() ? nullptr : png.data(), png.size());
@@ -179,7 +179,7 @@ void AppleClipboardHost::readImagePngAsync(
 void AppleClipboardHost::writeImagePngAsync(
     NvSurfaceToken surface,
     uint64_t request_id,
-    std::span<const uint8_t> png,
+    nv::host::ByteView png,
     std::function<void(int32_t)> on_done) {
   nv::clipboard_detail::run_sync_write_png_async(*this, tombstones_, surface, request_id, png, on_done);
 }

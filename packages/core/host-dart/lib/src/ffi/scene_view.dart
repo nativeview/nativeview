@@ -13,7 +13,6 @@ import 'native_heap.dart';
 import '../runtime/api.dart' show key64FromBits;
 import '../scene/reader.dart';
 import '../scene/table_reader.dart';
-import '../codec/utf8.dart' show encodeUtf8CodePointAt, utf16UnitsAt;
 
 /// Growable zero-filled native block reused across FFI calls (never shrinks).
 final class NativeBlock {
@@ -55,14 +54,6 @@ final class NativeBlock {
     ptr = ffi.nullptr;
     capacity = 0;
   }
-}
-
-/// Encodes [s] into `out[o ..]` in place (lone surrogates throw); returns the end offset.
-int encodeUtf8Into(String s, Uint8List out, int o) {
-  for (var i = 0; i < s.length; i += utf16UnitsAt(s, i)) {
-    o = encodeUtf8CodePointAt(s, i, out, o);
-  }
-  return o;
 }
 
 /// Per-session cache of [TableReader] wrappers reused across frames whenever a table's slab

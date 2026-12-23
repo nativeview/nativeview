@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Hybrid `Vec<u8>` Parameters Accept Strings in Every Language
+
+- **Generated clients, batches, and services (`packages/core/{codegen,hybrid-spec}/`)**: every `Vec<u8>` parameter of a hybrid spec takes a string or bytes: `some WireBytes` in Swift, `ByteArray` / `String` overloads in Kotlin, `Object` (`String`, `Uint8List`, `List<int>`) in Dart, `nv::host::ByteView` in C++, `Uint8Array | string` in TypeScript, and `impl AsRef<[u8]>` in Rust. C++ provider interfaces receive `nv::host::ByteView` too.
+- **Cost**: Swift, C++, and Rust borrow the string's own UTF-8 storage. Kotlin, Dart, and TypeScript encode once into the outgoing buffer. A string with a lone surrogate is rejected, so two different strings never become the same key.
+- **JNI argument staging (`DirectArgs`)**: Kotlin calls into Rust stage their buffer arguments on a reusable per-thread stack instead of allocating a direct buffer per argument. Nested calls from synchronous callbacks stage above the outer call.
+- **String encoders**: the Java, Dart, and TypeScript wire writers encode every string parameter in one pass when the buffer has room, and TypeScript uses `TextEncoder.encodeInto` past 64 UTF-16 units.
+- **Fixes**: `submitBatch` compiles for batches whose methods return nothing in Swift, Kotlin, Dart, TypeScript, and C++.
+
+---
+
 ## One Token Table, One Dispatch Funnel, One Scope Stack & One Guest Runner Core
 
 - **Close requests (`packages/core/{layout,runtime}/`)**: an `Escape` or Back key that closes an overlay does so before later keys of the same batch are delivered, on every host. Of several such keys the first one closes, and several context-menu keys in one batch open one menu.

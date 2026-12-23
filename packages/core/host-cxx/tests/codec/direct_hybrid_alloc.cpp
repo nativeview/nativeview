@@ -205,12 +205,46 @@ void test_borrowed_sink_protocol_matrix() {
   }
 }
 
+void test_byte_view_and_wire_put_bytes_zero_alloc() {
+  const std::string owned(256u, 'k');
+  const std::string_view sv(owned);
+  const std::vector<uint8_t> vec(256u, static_cast<uint8_t>('k'));
+  const char* cstr = owned.c_str();
+
+  WireWriter writer;
+  writer.reserve(2048u);
+
+  const uint8_t* seen_ptr = nullptr;
+  {
+    AllocScope scope;
+    for (int i = 0; i < 64; ++i) {
+      writer.clear();
+      const ByteView v_lit("account:alice");
+      const ByteView v_cstr(cstr);
+      const ByteView v_sv(sv);
+      const ByteView v_str(owned);
+      const ByteView v_vec(vec);
+      seen_ptr = v_str.data();
+      writer.put_bytes(v_lit);
+      writer.put_bytes(v_cstr);
+      writer.put_bytes(v_sv);
+      writer.put_bytes(v_str);
+      writer.put_bytes(v_vec);
+    }
+    CHECK(scope.allocs() == 0u);
+    CHECK(scope.bytes() == 0u);
+  }
+  CHECK(writer.ok());
+  CHECK(seen_ptr == reinterpret_cast<const uint8_t*>(owned.data()));
+}
+
 }  // namespace
 
 int main() {
   test_invoke_borrow_zero_alloc_and_zero_copy();
   test_string_single_alloc_vs_collector_double_alloc();
   test_borrowed_sink_protocol_matrix();
+  test_byte_view_and_wire_put_bytes_zero_alloc();
   if (g_failures != 0) {
     std::fprintf(stderr, "direct_hybrid_alloc tests: %d failure(s)\n", g_failures);
     return 1;

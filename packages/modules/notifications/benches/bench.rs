@@ -17,7 +17,7 @@ mod native {
     use nativeview_notifications::{
         box_notifications_host_ops, sanitize_single_line, validate_notification_request,
         DirectNotificationsClient, MemoryNotifications, NotificationAction, NotificationPermission,
-        NotificationRequest, NotificationUrgency, NotificationsBackend, NotificationsService,
+        NotificationRequest, NotificationUrgency, NotificationsService,
     };
 
     fn bench_notifications(c: &mut Criterion) {

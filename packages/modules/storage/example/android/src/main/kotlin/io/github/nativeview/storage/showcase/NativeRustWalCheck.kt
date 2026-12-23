@@ -17,7 +17,7 @@ import java.io.File
  * (e.g. JVM Robolectric unit tests).
  */
 internal object NativeRustWalCheck {
-    private val key = "android_dyn_wal_key".toByteArray(Charsets.UTF_8)
+    private const val KEY = "android_dyn_wal_key"
     private val payload = byteArrayOf(0x00, 0xCA.toByte(), 0xFE.toByte(), 0xBA.toByte(), 0xBE.toByte(), 0x42)
 
     fun run(context: Context): String? {
@@ -38,10 +38,10 @@ internal object NativeRustWalCheck {
         return try {
             JniNvTransport(handle).use { tx ->
                 StorageClient(tx).use { client ->
-                    val preexisting = client.get("android_dyn_ns", key)
+                    val preexisting = client.get("android_dyn_ns", KEY)
                     val persistedFromPrevRun = preexisting != null && preexisting.contentEquals(payload)
-                    client.put("android_dyn_ns", key, payload)
-                    val readBack = client.get("android_dyn_ns", key)
+                    client.put("android_dyn_ns", KEY, payload)
+                    val readBack = client.get("android_dyn_ns", KEY)
                     val match = readBack != null && readBack.contentEquals(payload)
                     if (!match) {
                         "Rust WAL (libnv_runtime + libnativeview_storage): FAIL (readback mismatch)"

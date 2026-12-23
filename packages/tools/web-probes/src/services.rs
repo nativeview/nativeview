@@ -112,7 +112,6 @@ pub fn host_services_clipboard(surface_id: u32, op: &str) -> JsValue {
     use std::cell::RefCell;
     use std::sync::Arc;
     use nativeview_abi::LocalAsyncTable;
-    use nativeview_clipboard::spec::ClipboardAsyncBackend as _;
     use nativeview_clipboard::DirectClipboardClient;
 
     thread_local! {

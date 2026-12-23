@@ -65,7 +65,7 @@ function startBrowserHarnessServer() {
       const { instance } = await WebAssembly.instantiate(bytes, host.imports());
       const client = StorageClient.fromWasm(instance.exports, host);
       try {
-        const key = new TextEncoder().encode('chrome_key');
+        const key = 'chrome_key';
         const val = new Uint8Array([0x00, 0xca, 0xfe, 0xba, 0xbe, 0x7f]);
         const missing = client.get('chrome_ns', key);
         client.put('chrome_ns', key, val);
@@ -73,8 +73,8 @@ function startBrowserHarnessServer() {
         const otherNs = client.get('other_ns', key);
 
         const batch = new StorageBatch();
-        const k2 = new TextEncoder().encode('batch_k2');
-        const v2 = new TextEncoder().encode('batch_v2');
+        const k2 = 'batch_k2';
+        const v2 = 'batch_v2';
         batch.put('chrome_ns', k2, v2);
         const tRead = batch.get('chrome_ns', k2);
         const tDel = batch.delete('chrome_ns', key);

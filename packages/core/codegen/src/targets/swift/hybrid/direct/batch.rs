@@ -10,7 +10,7 @@ use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::mod_c_fn_name;
 use crate::writer::CodeWriter;
 
-use super::super::codec_emitter::swift_type;
+use super::super::codec_emitter::{emit_swift_borrowing_method_open, swift_param_type, swift_type};
 use super::codec::{emit_swift_wire_read, emit_swift_wire_write};
 use super::super::swift_label;
 
@@ -78,16 +78,13 @@ pub(crate) fn emit_swift_batch_builder(
         let mn_snake = to_snake_case(&bm.method.name);
         let mut params = Vec::new();
         for p in &bm.method.params {
-            params.push(format!("{}: {}", swift_ident(&p.name), swift_type(&p.ty)));
+            params.push(format!("{}: {}", swift_ident(&p.name), swift_param_type(&p.ty)));
         }
         writeln!(out);
         if bm.has_reply {
             let ok_ty = swift_type(bm.ok_ty);
-            writeln!(
-                out,
-                "    public mutating func {mname}({}) -> BatchReplyToken<{ok_ty}> {{",
-                params.join(", ")
-            );
+            let sig = format!("mutating func {mname}({}) -> BatchReplyToken<{ok_ty}>", params.join(", "));
+            emit_swift_borrowing_method_open(out, &sig, &bm.method.params, false, true);
             writeln!(out, "        let _ridx = expectedReplies");
             writeln!(out, "        if encodeErr == ModStatus.ok.rawValue {{");
             writeln!(out, "            if opCount >= nvDirectBatchMaxOps {{");
@@ -122,7 +119,8 @@ pub(crate) fn emit_swift_batch_builder(
             );
             writeln!(out, "    }}");
         } else {
-            writeln!(out, "    public mutating func {mname}({}) {{", params.join(", "));
+            let sig = format!("mutating func {mname}({})", params.join(", "));
+            emit_swift_borrowing_method_open(out, &sig, &bm.method.params, false, true);
             writeln!(out, "        if encodeErr == ModStatus.ok.rawValue {{");
             writeln!(out, "            if opCount >= nvDirectBatchMaxOps {{");
             writeln!(out, "                encodeErr = ModStatus.codec.rawValue");

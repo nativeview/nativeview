@@ -292,10 +292,11 @@ pub(crate) fn emit_ts_unified_client(
     if let Some(ref b) = model.batch {
         if model.is_rust_impl {
             let b_name = format!("{pascal}Batch");
-            let sig = format!("submitBatch(batch: {b_name}): _nv.BatchReplyTable");
+            let (ret, kw) = if b.has_replies { ("_nv.BatchReplyTable", "return ") } else { ("void", "") };
+            let sig = format!("submitBatch(batch: {b_name}): {ret}");
             writeln!(out, "  {sig} {{");
             writeln!(out, "    if (!this._wasm) throw new _nv.DirectError(_nv.ModStatus.Unsupported, 'submitBatch requires WASM backend');");
-            writeln!(out, "    return this._wasm.submitBatch(batch);");
+            writeln!(out, "    {kw}this._wasm.submitBatch(batch);");
             writeln!(out, "  }}");
             writeln!(out);
             api.push_member(client, "submitBatch", GeneratedApiKind::Method, sig, None);
@@ -378,7 +379,16 @@ fn emit_ts_client_method(
             .then(|| "this._surface".to_owned())
             .into_iter()
             .collect();
-        args.extend(cm.spec.params.iter().map(|p| ts_param_ident(&p.name)));
+        args.extend(cm.spec.params.iter().map(|p| {
+            let pn = ts_param_ident(&p.name);
+            match &p.ty {
+                HybridType::Bytes => format!("_nv.toWireBytes({pn})"),
+                HybridType::Optional(inner) if matches!(inner.as_ref(), HybridType::Bytes) => {
+                    format!("{pn} === null ? null : _nv.toWireBytes({pn})")
+                }
+                _ => pn,
+            }
+        }));
         if cm.is_async {
             writeln!(out, "      const _sig = {opt}?.signal;");
             writeln!(out, "      if (_sig?.aborted) throw new _nv.DirectError(_nv.ModStatus.Cancelled, 'aborted');");
@@ -501,7 +511,7 @@ fn emit_ts_req_encode(
         }
         WirePayloadShape::RawBytes => {
             let pn = ts_param_ident(&cm.spec.params[0].name);
-            writeln!(out, "{ind}const _req = {pn};");
+            writeln!(out, "{ind}const _req = _nv.toWireBytes({pn});");
         }
         WirePayloadShape::OptRawStr => {
             let pn = ts_param_ident(&cm.spec.params[0].name);

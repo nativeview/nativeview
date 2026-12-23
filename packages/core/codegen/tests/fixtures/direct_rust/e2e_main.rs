@@ -737,6 +737,9 @@ fn main() {
     assert_eq!(w_math.add(10, 32).unwrap(), 42);
     assert_eq!(w_math.format_label("nv", 9).unwrap(), "nv:9");
     assert_eq!(w_math.xor_bytes(&[0xAA, 0x55], 0xFF).unwrap(), vec![0x55, 0xAA]);
+    for text in ["", "account:alice", "é世🚀", "a\0b"] {
+        assert_eq!(w_math.xor_bytes(text, 0).unwrap(), text.as_bytes());
+    }
     assert_eq!(w_math.checked_div(20, 0), Err(NvModStatus::InvalidArg));
     assert_eq!(w_math.parse_non_empty(None), Ok(None));
     assert_eq!(w_math.parse_non_empty(Some(String::new())), Ok(Some(String::new())));

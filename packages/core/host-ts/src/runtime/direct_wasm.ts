@@ -285,11 +285,12 @@ export class DirectWasmHost {
   }
 
   /**
-   * `b` in linear memory: copied once, or passed by pointer when it already views this memory
-   * (borrowed input: Rust reads it during the call only, and the caller must not resize or
-   * overwrite that region before the call returns).
+   * `b` in linear memory: a string is encoded once by {@link str}; bytes are copied once, or passed
+   * by pointer when they already view this memory (borrowed input: Rust reads it during the call
+   * only, and the caller must not resize or overwrite that region before the call returns).
    */
-  bytes(b: Uint8Array): number {
+  bytes(b: Uint8Array | string): number {
+    if (typeof b === 'string') return this.str(b);
     if (this.writerBusy && this.wireWriter.owns(b)) this.writerBusy = false;
     if ('detached' in b.buffer && b.buffer.detached) throw new DirectError(ModStatus.InvalidArg, 'bytes argument views a detached buffer');
     const n = b.byteLength;

@@ -56,7 +56,7 @@ NvServiceRegistry.shared.setDefaultTransport(LocalDocumentExtractTransport())
 
 // #region quickstart
 let extractor = DocumentExtractClient()
-let html = Array("<h1>Lease Notice</h1><p>Rent: 1,500 &euro; &amp; utilities.</p>".utf8)
+let html = "<h1>Lease Notice</h1><p>Rent: 1,500 &euro; &amp; utilities.</p>"
 
 let kind = try extractor.detectKind(name: "notice.html", bytes: html)
 precondition(kind == .html)

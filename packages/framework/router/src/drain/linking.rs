@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use nativeview_app::DirectHostHandle;
 use nativeview_host_services::{ServiceError, ServiceSlots};
-use nativeview_linking::spec::LinkingBackend as DirectLinkingOps;
 use nativeview_linking::{DirectLinkingClient, LinkingService};
 pub use nativeview_linking::{EVENT_URL_RECEIVED, MAX_PENDING_URLS, NV_MOD_LINKING_SERVICE_ID};
 

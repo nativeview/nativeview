@@ -86,17 +86,16 @@ int main() {
   // #region quickstart
   nv::hybrid::DocumentExtractClient extractor;
 
-  const std::string raw = "<h1>Lease Notice</h1><p>Rent: 1,500 &euro; &amp; utilities.</p>";
-  const std::vector<uint8_t> bytes(raw.begin(), raw.end());
+  constexpr std::string_view html = "<h1>Lease Notice</h1><p>Rent: 1,500 &euro; &amp; utilities.</p>";
 
-  auto kind = extractor.detect_kind("notice.html", bytes);
+  auto kind = extractor.detect_kind("notice.html", html);
   assert(kind.has_value() && *kind == nv::hybrid::DocumentKind::Html);
 
-  auto mime = extractor.detect_mime(*kind, "notice.html", bytes);
+  auto mime = extractor.detect_mime(*kind, "notice.html", html);
   assert(mime.has_value() && *mime == "text/html");
 
   nv::hybrid::ExtractOptions opts{32u * 1024u * 1024u, 500000u, {"en-US"}, false};
-  auto doc = extractor.extract_bytes("notice.html", bytes, opts);
+  auto doc = extractor.extract_bytes("notice.html", html, opts);
   assert(doc.has_value() && doc->text.find("1,500") != std::string::npos);
   assert(!doc->truncated);
   // #endregion quickstart

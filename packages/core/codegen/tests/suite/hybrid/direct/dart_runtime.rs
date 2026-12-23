@@ -24,8 +24,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
 use direct_services::{
-    ClipboardBackend, ColorScheme, DirectClipboardClient, DirectCounterHybrid, DirectMathHybrid,
-    DirectSystemThemeClient, NvModClipboardHostOps, NvModSystemThemeHostOps, SystemThemeBackend,
+    ColorScheme, DirectClipboardClient, DirectCounterHybrid, DirectMathHybrid,
+    DirectSystemThemeClient, NvModClipboardHostOps, NvModSystemThemeHostOps,
     ThemeSnapshot, decode_clipboard_on_text_changed, decode_system_theme_on_theme_changed,
 };
 use nativeview_abi::{
@@ -215,6 +215,7 @@ pub unsafe extern "C" fn nv_test_verify_event_sink(
 "#;
 
 const DART_E2E_DRIVER: &str = r#"
+import 'dart:convert';
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
@@ -301,6 +302,15 @@ Future<void> main(List<String> args) async {
   expect(math.formatLabel('\uFEFFbom', 2) == '\uFEFFbom:2', 'BOM preserved');
   final xored = math.xorBytes(Uint8List.fromList([0x10, 0x20, 0xFF]), 0xAA);
   expect(xored.length == 3 && xored[0] == 0xBA && xored[1] == 0x8A && xored[2] == 0x55, 'xorBytes');
+  // A string argument is its UTF-8 bytes: empty, emoji, embedded NUL, and larger than an arena chunk.
+  for (final s in <String>['', 'account:alice', 'é世🚀', 'a\u0000b', 'é世🚀' * 20000]) {
+    final want = Uint8List.fromList(utf8.encode(s));
+    final got = math.xorBytes(s, 0);
+    expect(got.length == want.length, 'xorBytes(String) length');
+    for (var i = 0; i < want.length; i++) {
+      if (got[i] != want[i]) expect(false, 'xorBytes(String) byte $i');
+    }
+  }
   expect(math.checkedDiv(84, 2) == 42, 'checkedDiv');
 
   var caughtZero = false;
@@ -497,7 +507,7 @@ use core::ffi::c_void;
 use std::sync::Mutex;
 
 use dart_edge::{
-    BoolClientHybrid, DirectEdgeHostClient, EdgeHostBackend, NvHybridOptBool,
+    BoolClientHybrid, DirectEdgeHostClient, NvHybridOptBool,
     NvModEdgeHostHostOps,
 };
 use nativeview_abi::{

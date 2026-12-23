@@ -371,6 +371,13 @@ fn write_f32_dart(f: &mut fmt::Formatter<'_>, v: f32) -> fmt::Result {
 #[derive(Clone, Copy)]
 pub struct DartDefault(DefaultVal);
 
+impl DartDefault {
+    /// `null` is Dart's implicit default, so spelling it out is an analyzer finding.
+    pub fn is_null(&self) -> bool {
+        matches!(self.0, DefaultVal::None)
+    }
+}
+
 impl fmt::Display for DartDefault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {

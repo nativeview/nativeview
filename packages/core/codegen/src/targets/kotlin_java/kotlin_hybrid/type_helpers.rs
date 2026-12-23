@@ -3,12 +3,53 @@ use crate::writer::CodeWriter;
 
 use super::*;
 
-pub(super) fn kotlin_method_sig(m: &HybridMethodSpec) -> String {
+pub(super) fn kotlin_bytes_overload_masks(
+    params: &[crate::schema::hybrid::HybridParamSpec],
+) -> Vec<Vec<bool>> {
+    let bytes_indices: Vec<usize> = params
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, p)| match &p.ty {
+            HybridType::Bytes => Some(idx),
+            HybridType::Optional(inner) if matches!(inner.as_ref(), HybridType::Bytes) => Some(idx),
+            _ => None,
+        })
+        .collect();
+    let k = bytes_indices.len();
+    let mut out = Vec::with_capacity(1usize << k);
+    for bits in 0..(1usize << k) {
+        let mut mask = vec![false; params.len()];
+        for (bit, &param_idx) in bytes_indices.iter().enumerate() {
+            if (bits & (1usize << bit)) != 0 {
+                mask[param_idx] = true;
+            }
+        }
+        out.push(mask);
+    }
+    out
+}
+
+pub(super) fn kotlin_param_type_for_mask(ty: &HybridType, as_string: bool) -> String {
+    if as_string {
+        "String".to_string()
+    } else {
+        kotlin_type(ty)
+    }
+}
+
+pub(super) fn kotlin_method_sig_with_mask(m: &HybridMethodSpec, mask: &[bool]) -> String {
     let mname = kotlin_ident(&to_camel_case(&m.name));
     let params: Vec<String> = m
         .params
         .iter()
-        .map(|p| format!("{}: {}", kotlin_ident(&p.name), kotlin_type(&p.ty)))
+        .enumerate()
+        .map(|(idx, p)| {
+            format!(
+                "{}: {}",
+                kotlin_ident(&p.name),
+                kotlin_param_type_for_mask(&p.ty, mask.get(idx).copied().unwrap_or(false))
+            )
+        })
         .collect();
     let ret = match &m.return_type {
         HybridType::Result { ok, .. } => kotlin_type(ok),

@@ -11,7 +11,7 @@ use nativeview_abi::SurfaceToken;
 use nativeview_host_services::ServiceSlotsBuilder;
 use nativeview_splash::{
     box_splash_host_ops, validate_splash_exit, validate_splash_metrics, DirectSplashClient,
-    MemorySplash, SplashBackend, SplashExit, SplashExitKind, SplashMetrics, SplashService,
+    MemorySplash, SplashExit, SplashExitKind, SplashMetrics, SplashService,
     SplashState,
 };
 use nativeview_test_support::count_allocs;

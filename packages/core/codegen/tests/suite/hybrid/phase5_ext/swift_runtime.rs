@@ -166,13 +166,13 @@ struct Phase5ExtSwiftMain {
         let updatedEvents = NvLockedState<[Phase5ExtOnDocUpdatedEvent]>([])
         let statusEvents = NvLockedState<[Phase5ExtOnLastStatusEvent]>([])
         let t1 = Task {
-            for await ev in client.docUpdated {
+            for try await ev in client.docUpdated {
                 updatedEvents.withLock { $0.append(ev) }
                 break
             }
         }
         let t2 = Task {
-            for await ev in client.lastStatus {
+            for try await ev in client.lastStatus {
                 statusEvents.withLock { $0.append(ev) }
                 break
             }
@@ -188,8 +188,8 @@ struct Phase5ExtSwiftMain {
         let nextAst: AstNode = .span(3, 9)
         let rev = try client.updateDoc(doc: doc, root: nextAst)
         assertEqual(rev, 2, "revision 2")
-        await t1.value
-        await t2.value
+        try await t1.value
+        try await t2.value
         assertEqual(updatedEvents.withLock { $0.count }, 1, "received onDocUpdated")
         assertEqual(updatedEvents.withLock { $0[0].node }, nextAst, "event payload matched")
         assertEqual(statusEvents.withLock { $0.first?.status }, "doc:1:rev:2", "retained status matched")

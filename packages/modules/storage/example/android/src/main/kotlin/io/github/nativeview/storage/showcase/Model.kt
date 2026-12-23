@@ -151,22 +151,12 @@ class ShowcaseModel(
 
     fun reload(label: String = "Reloaded") {
         try {
-            val prefixBytes = prefixFilter.toByteArray(StandardCharsets.UTF_8)
-            val scanned = host.scanPrefix(namespace, prefixBytes, DEFAULT_SCAN_LIMIT)
+            val scanned = host.scanPrefix(namespace, prefixFilter, DEFAULT_SCAN_LIMIT)
 
             // Read preset keys directly via O(1) get() so >256 entries never hide them.
-            themePref = host.get(
-                namespace,
-                ShowcasePresets.KEY_THEME_PREF.toByteArray(StandardCharsets.UTF_8),
-            )?.let { String(it, StandardCharsets.UTF_8) }
-            draftNote = host.get(
-                namespace,
-                ShowcasePresets.KEY_DRAFT_NOTE.toByteArray(StandardCharsets.UTF_8),
-            )?.let { String(it, StandardCharsets.UTF_8) }
-            counterRaw = host.get(
-                namespace,
-                ShowcasePresets.KEY_COUNTER_BYTES.toByteArray(StandardCharsets.UTF_8),
-            )?.copyOf()
+            themePref = host.get(namespace, ShowcasePresets.KEY_THEME_PREF)?.let { String(it, StandardCharsets.UTF_8) }
+            draftNote = host.get(namespace, ShowcasePresets.KEY_DRAFT_NOTE)?.let { String(it, StandardCharsets.UTF_8) }
+            counterRaw = host.get(namespace, ShowcasePresets.KEY_COUNTER_BYTES)?.copyOf()
 
             entries = scanned.map { entry ->
                 val keyText = String(entry.key, StandardCharsets.UTF_8)

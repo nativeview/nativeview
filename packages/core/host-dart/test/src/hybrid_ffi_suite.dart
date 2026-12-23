@@ -1,4 +1,5 @@
 // VM-only FFI tests for `HybridArena`, `NvValueTree`, and multi-Option argument scoping.
+import 'dart:convert' show utf8;
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
@@ -70,6 +71,24 @@ void _testArenaLifecycleAndUtf8(Check c) {
     final emptyBuf = arena.bufferSlice(const <int>[]);
     c.eq(emptyBuf.ptr, ffi.nullptr, 'empty bufferSlice ptr is nullptr');
     c.eq(emptyBuf.len, 0, 'empty bufferSlice len is 0');
+    final emptyStrBuf = arena.bufferSlice('');
+    c.eq(emptyStrBuf.ptr, ffi.nullptr, 'empty String bufferSlice ptr is nullptr');
+    c.eq(emptyStrBuf.len, 0, 'empty String bufferSlice len is 0');
+
+    // bufferSlice accepts String directly (single-pass UTF-8 into arena), Uint8List, and List<int>.
+    const strBytesPayload = 'account:alice 🌍 café';
+    final sBuf = arena.bufferSlice(strBytesPayload);
+    c.eq(utf8.decode(sBuf.ptr.asTypedList(sBuf.len)), strBytesPayload, 'bufferSlice String utf8+emoji');
+    final nulBuf = arena.bufferSlice('a\u0000b');
+    c.that(_sameBytes(nulBuf.ptr.asTypedList(nulBuf.len), <int>[0x61, 0x00, 0x62]), 'bufferSlice String embedded NUL');
+    c.throwsA<BinCodecException>(() => arena.bufferSlice('\uD800'), 'bufferSlice rejects a lone surrogate');
+    final longStr = 'é' * 5000;
+    final longBuf = arena.bufferSlice(longStr);
+    c.eq(longBuf.len, 10000, 'bufferSlice large String byte len');
+    c.eq(utf8.decode(longBuf.ptr.asTypedList(longBuf.len)), longStr, 'bufferSlice large String content');
+    final u8Buf = arena.bufferSlice(Uint8List.fromList(<int>[7, 8, 9]));
+    c.that(_sameBytes(u8Buf.ptr.asTypedList(u8Buf.len), <int>[7, 8, 9]), 'bufferSlice Uint8List');
+    c.throwsA<ArgumentError>(() => arena.bufferSlice(123), 'bufferSlice rejects int');
 
     // BOM + emoji UTF-8 encoding preserves leading U+FEFF cleanly.
     const rich = '\uFEFFhéllo 🚀 \u{10FFFF}';

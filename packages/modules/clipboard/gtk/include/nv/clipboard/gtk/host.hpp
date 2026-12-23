@@ -55,7 +55,7 @@ class GtkClipboardHost final : public nv::hybrid::ClipboardProvider {
       const nv::hybrid::RichClipboardPayload& payload,
       std::function<void(int32_t)> on_done) override;
   std::optional<std::vector<uint8_t>> readImagePng(NvSurfaceToken surface) override;
-  void writeImagePng(NvSurfaceToken surface, std::span<const uint8_t> png) override;
+  void writeImagePng(NvSurfaceToken surface, nv::host::ByteView png) override;
   void readImagePngAsync(
       NvSurfaceToken surface,
       uint64_t request_id,
@@ -63,7 +63,7 @@ class GtkClipboardHost final : public nv::hybrid::ClipboardProvider {
   void writeImagePngAsync(
       NvSurfaceToken surface,
       uint64_t request_id,
-      std::span<const uint8_t> png,
+      nv::host::ByteView png,
       std::function<void(int32_t)> on_done) override;
   std::optional<std::vector<std::string>> readFiles(NvSurfaceToken surface) override;
   void writeFiles(NvSurfaceToken surface, const std::vector<std::string>& paths) override;

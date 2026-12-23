@@ -6,7 +6,6 @@ use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_skia_desktop::press_test_id;
-use nativeview_secure_store::SecureStoreBackend as _;
 use nativeview_secure_store_showcase::app::SecureStoreShowcaseApp;
 use nativeview_secure_store_showcase::desktop::SecureStoreDesktopBridge;
 use nativeview_tables::TestIdExt;

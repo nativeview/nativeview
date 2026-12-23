@@ -36,7 +36,7 @@ class GpuSurfaceDirectHost final : public nv::hybrid::GpuSurfaceProvider {
                        const nv::hybrid::GpuFrameDescriptor& frame) override;
   void publishCpuFrame(NvSurfaceToken surface,
                        const nv::hybrid::CpuFrameDescriptor& frame,
-                       std::span<const uint8_t> pixels) override;
+                       nv::host::ByteView pixels) override;
   void removeSurface(NvSurfaceToken surface, uint32_t surfaceId) override;
   void onSurfaceTeardown(NvSurfaceToken surface) noexcept override;
 
