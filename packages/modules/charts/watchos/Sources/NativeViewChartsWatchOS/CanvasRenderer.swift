@@ -7,6 +7,22 @@ import SwiftUI
 /// Pure SwiftUI `GraphicsContext` renderer for all 7 `NvChartKind`s reusing `NvChartModel`,
 /// `NvChartPalette`, `NvChartLayout`, and `NvAxisFormat` from `NativeViewChartsApple`.
 public enum NvChartCanvasRenderer {
+    /// Paints `model` into `rect` of `context`, clipping to `cornerRadius` when positive.
+    public static func draw(
+        _ model: NvChartModel,
+        in rect: CGRect,
+        cornerRadius: CGFloat,
+        into context: inout GraphicsContext
+    ) {
+        if cornerRadius > 0 {
+            var clipped = context
+            clipped.clip(to: Path(roundedRect: rect, cornerRadius: cornerRadius))
+            draw(model, in: rect, into: &clipped)
+        } else {
+            draw(model, in: rect, into: &context)
+        }
+    }
+
     /// Paints `model` into `rect` of `context`.
     public static func draw(_ model: NvChartModel, in rect: CGRect, into context: inout GraphicsContext) {
         let w = rect.width

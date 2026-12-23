@@ -11,9 +11,7 @@ stage: module-charts
 
 Use `nativeview-charts` when your app needs structured data visualizations—metrics dashboards, sparklines, breakdown treemaps, or 2D heatmaps—with shared layout math across every host backend. For arbitrary freeform vector drawing or custom shaders, use a `canvas` node instead.
 
-<Callout kind="info" title="UI Component & Headless ChartsClient SDK">
-The `nv.chart` UI component in `nativeview-charts` is rendered across languages by embedding a NativeView surface (with the standard host pack or `charts` paint leaf) or exporting a `#[nv_hybrid_view]` wrapper with `cargo nv codegen export`. For standalone headless SVG rendering, treemap layout, hit-testing, and nice-tick formatting without a UI surface, `nativeview-charts` also ships the 6-language `ChartsClient` Direct-FFI SDK. See [Getting Started & App Wiring](/modules/charts/getting-started) for both `ChartsClient` and per-language UI surface wiring.
-</Callout>
+`nativeview-charts` ships both **standalone public UI components** (`NvChart` across SwiftUI, Jetpack Compose, Flutter, and React, `ChartCanvasView` on Android Views, `<nv-chart>` Light-DOM Custom Element on Web, and `NvChartRenderer` / `NvChartWidget` in C++20 for GTK4, Qt 6, and Windows D2D) and the 6-language **`ChartsClient` Direct-FFI SDK** for headless SVG rendering, treemap layout, hit-testing, and nice-tick formatting. Every NativeView scene adapter (`ChartWebSystem`, `NvChartPaintComponent`, `NvChartsAndroidComponent`, `NvChartsComposeComponent`, `NvChartTablePainter`, `make_charts_paint_component`) delegates to the exact same underlying renderer.
 
 ## Quickstart
 
@@ -83,19 +81,81 @@ fn main() {
 
 Every platform leaf renders all seven `ChartKind` variants from the same flat `ChartSpec` and `ChartPalette` binary resources. Interactive tap selection and accessibility bindings vary by host:
 
-| Platform                          | Underlying API                                 | Host Leaf / Entry Point                                                                               | Selection & Accessibility                                                                                                 |
-| :-------------------------------- | :--------------------------------------------- | :---------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------ |
-| **Web**                           | Inline `<svg>` + CSS custom properties         | `nativeview-charts-web` (`ChartWebSystem`)                                                            | Interactive tile/cell selection (`ChartEvent::Select`), `role="button"`, `aria-pressed`, `data-selected`                  |
-| **Desktop Skia**                  | Skia `PluginCanvas`                            | `nativeview-charts-skia` (`ChartSkiaSystem`)                                                          | Paint-only with selection highlight; call `hit_test_chart` on pointer events                                              |
-| **iOS & macOS (SwiftUI)**         | SwiftUI + Swift Charts                         | `NativeViewChartsApple` (`NvChartView`)                                                               | Interactive `Button` selection overlay on tiles/cells, VoiceOver labels, `AXChartDescriptor`                              |
-| **iOS & macOS (Canvas / AppKit)** | SwiftUI `Canvas` / CoreGraphics + CoreText     | `NativeViewChartsSwiftUI` (`NvChartPaintComponent`), `nv::charts::apple::make_charts_paint_component` | Paint-only with selection highlight                                                                                       |
-| **Android (View)**                | Android `Canvas` + `Paint` + `GestureDetector` | `ChartCanvasView`                                                                                     | Tap selection via `ChartLayout.hitTestChart` (`OnSelectListener`), `contentDescription` (no per-tile accessibility nodes) |
-| **Android (Jetpack Compose)**     | Compose `DrawScope` / `nativeCanvas`           | `NvChartsComposeComponent`                                                                            | Paint-only with selection highlight                                                                                       |
-| **Windows**                       | Direct2D + DirectWrite                         | `nv::charts_windows::make_charts_paint_component`                                                     | Paint-only with selection highlight                                                                                       |
-| **Linux (GTK4)**                  | Cairo + Pango                                  | `nv::charts_gtk::make_charts_paint_component`                                                         | Paint-only with selection highlight                                                                                       |
-| **Linux (Qt 6)**                  | `QPainter` + `QFont`                           | `nv::charts_qt::make_charts_paint_component`                                                          | Paint-only with selection highlight                                                                                       |
-| **Flutter / Dart**                | Flutter `Canvas` + `TextPainter`               | `nativeview_charts_flutter` (`NvChartPainter`, `NvChartTablePainter`)                                 | Paint-only (`hitTestChart` exists in `nativeview_charts_dart`, not wired to gestures or `Semantics`)                      |
-| **Headless / Server**             | Pure Rust                                      | `nativeview-charts` (`render_standalone_svg`, `geometry`, `parity`)                                   | Full layout, `hit_test_chart`, and SVG export with zero GPU or browser                                                    |
+| Platform                          | Underlying API                                 | Standalone Public Component                                                                             | Thin Scene Adapter                                                                                   | Selection & Accessibility                                                                                                 |
+| :-------------------------------- | :--------------------------------------------- | :------------------------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------ |
+| **Web / TypeScript**              | Inline `<svg>` + CSS custom properties         | `<nv-chart>` (`NvChartElement`, `defineNvChartElement`), React `createNvChart(React)`                   | `nativeview-charts-web` (`ChartWebSystem`)                                                           | Interactive tile/cell selection (`nv-select` / `onSelect` / `ChartEvent::Select`), `role="button"`, `aria-pressed`        |
+| **Desktop Skia**                  | Skia `PluginCanvas`                            | `render_standalone_svg` / `ChartSkiaSystem`                                                             | `nativeview-charts-skia` (`ChartSkiaSystem`)                                                         | Paint-only with selection highlight; call `hit_test_chart` on pointer events                                              |
+| **iOS & macOS (SwiftUI)**         | SwiftUI `Canvas` / Swift Charts                | `NativeViewChartsWatchOS` (`NvChart`), `NativeViewChartsApple` (`NvChartView`)                          | `NvChartPaintComponent`, `nv::charts::apple::make_charts_paint_component`                            | Interactive tap selection (`onSelect` via `hitTestChart` or Swift Charts overlay), VoiceOver labels, `AXChartDescriptor`  |
+| **Android (View)**                | Android `Canvas` + `Paint` + `GestureDetector` | `ChartCanvasView` (`setSpec`, `setSpecBytes`, `setOnSelectListener`)                                    | `NvChartsAndroidComponent`                                                                           | Tap selection via `ChartLayout.hitTestChart` (`OnSelectListener`), `contentDescription`                                   |
+| **Android (Jetpack Compose)**     | Compose `DrawScope` / `nativeCanvas`           | `@Composable fun NvChart(...)` (`io.github.nativeview.modules.charts.compose`)                          | `NvChartsComposeComponent`                                                                           | Tap selection via `onSelect` (`ChartLayout.hitTestChart`), `semantics { contentDescription }`                             |
+| **Flutter / Dart**                | Flutter `Canvas` + `TextPainter`               | `NvChart` (`NvChart.fromBytes`, `NvChartPainter`)                                                       | `NvChartTablePainter`                                                                                | Tap selection via `onSelect` (`hitTestChart`), `Semantics(label: ...)`                                                    |
+| **Linux (GTK4)**                  | Cairo + Pango                                  | `nv::charts_gtk::NvChartWidget`, `NvChartRenderer`, `render_chart_to_cairo`                             | `nv::charts_gtk::make_charts_paint_component`                                                        | Click selection via `GtkGestureClick` (`set_on_select`) + `NvChartRenderer::hit_test`                                     |
+| **Linux (Qt 6)**                  | `QPainter` + `QFont`                           | `nv::charts_qt::NvChartRenderer`, `NvChartWidget`, `paint_chart`                                        | `nv::charts_qt::make_charts_paint_component`                                                         | Click selection via `NvChartWidget::set_on_select` + `NvChartRenderer::hit_test`                                          |
+| **Windows**                       | Direct2D + DirectWrite                         | `nv::charts_windows::NvChartRenderer`, `render_chart_to_d2d`                                            | `nv::charts_windows::make_charts_paint_component`                                                    | Selection highlight + `NvChartRenderer::hit_test`                                                                         |
+| **Headless / Server**             | Pure Rust                                      | `nativeview-charts` (`render_standalone_svg`, `geometry`, `parity`), `ChartsClient`                     | —                                                                                                    | Full layout, `hit_test_chart`, and SVG export with zero GPU or browser                                                    |
+
+## Standalone UI Components
+
+Mount charts directly in any native or web view hierarchy without creating a `NvSurfaceController` or `NvSceneView`:
+
+<LangTabs>
+
+```swift
+import NativeViewChartsWatchOS
+
+NvChart(spec: spec, palette: .defaultDark, title: "Revenue") { selection in
+    selected = selection
+}
+.frame(height: 220)
+```
+
+```kotlin
+import io.github.nativeview.modules.charts.compose.NvChart
+
+NvChart(
+    spec = spec,
+    palette = ChartModel.Palette.DEFAULT_DARK,
+    title = "Revenue",
+    modifier = Modifier.fillMaxWidth().height(220.dp),
+    onSelect = { selection -> selected = selection },
+)
+```
+
+```dart
+import 'package:nativeview_charts_flutter/nativeview_charts_flutter.dart';
+
+NvChart(
+  spec: spec,
+  palette: NvChartPalette.defaultDark,
+  title: 'Revenue',
+  onSelect: (selection) => setState(() => selected = selection),
+)
+```
+
+```cpp
+#include <nv/charts/gtk/chart.hpp>
+
+nv::charts_gtk::NvChartWidget chart;
+chart.set_spec_bytes(spec_bytes);
+chart.set_on_select([](nv::charts::ChartSelection sel) {
+  // Handle treemap tile or heatmap cell selection.
+});
+// Attach chart.widget() to any GTK4 container.
+```
+
+```typescript
+import { defineNvChartElement, loadChartsWasm } from '@nativeview/charts';
+
+defineNvChartElement();
+const { client } = await loadChartsWasm(wasmBytes);
+const el = document.createElement('nv-chart');
+el.client = client;
+el.spec = spec;
+el.onSelect = (selection) => console.log(selection);
+document.body.appendChild(el);
+```
+
+</LangTabs>
 
 ## Guides
 

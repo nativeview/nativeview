@@ -433,4 +433,32 @@ public final class ChartCanvasViewTest {
         up3.recycle();
         assertTrue("ACTION_CANCEL with null listener must clear active touch", hits.isEmpty());
     }
+
+    @Test
+    public void standaloneSetSpecAndSetSpecBytesConfigureModelAndSelection() {
+        final Context ctx = RuntimeEnvironment.getApplication();
+        final ChartCanvasView view = new ChartCanvasView(ctx);
+        view.layout(0, 0, 320, 180);
+
+        final byte[] hmBytes = ChartTestFixtures.sampleSpec(ChartModel.Kind.HEATMAP);
+        final ChartModel.Spec hmSpec = ChartModel.Spec.decode(hmBytes);
+        assertNotNull(hmSpec);
+
+        view.setSpec(hmSpec, ChartModel.Palette.DEFAULT_LIGHT, new ChartModel.Selection(0, 1));
+        assertNotNull(view.getModel());
+        assertEquals(hmSpec, view.getModel().spec);
+        assertEquals(ChartModel.Palette.DEFAULT_LIGHT, view.getModel().palette);
+        assertEquals(new ChartModel.Selection(0, 1), view.getModel().selected);
+
+        view.setSpecBytes(hmBytes);
+        assertNotNull(view.getModel());
+        assertEquals(ChartModel.Kind.HEATMAP, view.getModel().spec.kind);
+        assertEquals(ChartModel.Palette.DEFAULT_DARK, view.getModel().palette);
+
+        // Malformed bytes clear model cleanly without throwing.
+        final byte[] bad = hmBytes.clone();
+        bad[4] ^= (byte) 0xFF;
+        view.setSpecBytes(bad);
+        assertEquals(null, view.getModel());
+    }
 }

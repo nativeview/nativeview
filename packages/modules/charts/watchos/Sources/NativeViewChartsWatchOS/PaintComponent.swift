@@ -69,14 +69,7 @@ public final class NvChartPaintComponent: NvSwiftUIPaintComponent, Sendable {
         let ariaLabel = table.str(row, NvChartsTables.Chart.ariaLabel).flatMap { scene.text($0) } ?? ""
         let selected = NvChartSelection.decode(table: table, row: row)
         let model = NvChartModel(spec: spec, palette: palette, title: title, ariaLabel: ariaLabel, selected: selected)
-
-        if paintContext.cornerRadius > 0 {
-            var clipped = context
-            clipped.clip(to: Path(roundedRect: paintContext.rect, cornerRadius: paintContext.cornerRadius))
-            NvChartCanvasRenderer.draw(model, in: paintContext.rect, into: &clipped)
-        } else {
-            NvChartCanvasRenderer.draw(model, in: paintContext.rect, into: &context)
-        }
+        NvChartCanvasRenderer.draw(model, in: paintContext.rect, cornerRadius: paintContext.cornerRadius, into: &context)
     }
 
     @inline(__always)

@@ -1,6 +1,7 @@
 // Unit tests for `nv_charts_cxx`: recording mock canvas across all 7 chart kinds, Log10/negative/
 // non-finite/reversed/equal axis bounds, AxisFormat, TreemapWeighting, reference lines, heatmap
 // labels, axis titles, `ChartLayoutCache`, and `ChartPaintState` decode-once caching.
+#include <nv/charts/chart_view_state.hpp>
 #include <nv/charts/layout.hpp>
 #include <nv/charts/paint_state.hpp>
 #include <nv/charts/spec_encoder.hpp>
@@ -534,6 +535,42 @@ void test_hit_test_and_selection_rendering() {
   }
 }
 
+void test_chart_view_state_standalone() {
+  ChartViewState state;
+  CHECK(!state.has_spec());
+  CHECK(!state.hit_test(320.0f, 200.0f, 50.0f, 50.0f).has_value());
+
+  ChartSpecEncoder hm(ChartKind::Heatmap, 0u);
+  hm.axis_label(kAxisX, 0u, "C0")
+      .axis_label(kAxisX, 1u, "C1")
+      .axis_label(kAxisY, 0u, "R0")
+      .axis_label(kAxisY, 1u, "R1")
+      .heatmap_cell(0u, 0u, 1.0f, ColorSlot::Series0, "1")
+      .heatmap_cell(0u, 1u, 5.0f, ColorSlot::Series1, "5");
+  const auto bytes = hm.finish();
+  CHECK(state.set_spec_bytes(bytes));
+  CHECK(state.has_spec());
+  const uint64_t gen1 = state.spec_generation();
+  // Setting identical bytes is a no-op and preserves spec_generation.
+  CHECK(state.set_spec_bytes(bytes));
+  CHECK(state.spec_generation() == gen1);
+
+  state.set_palette(kDefaultLightPalette);
+  CHECK(state.palette().bg == kDefaultLightPalette.bg);
+  state.set_selected(ChartSelection{0u, 1u});
+  CHECK(state.selected() == std::optional<ChartSelection>(ChartSelection{0u, 1u}));
+
+  const ChartFrame frame = compute_chart_frame(*state.spec(), 320.0f, 200.0f);
+  const auto hit = state.hit_test(320.0f, 200.0f, frame.plot.x + 12.0f, frame.plot.y + 12.0f);
+  CHECK(hit == std::optional<ChartSelection>(ChartSelection{0u, 0u}));
+
+  // Malformed bytes clear spec cleanly.
+  auto bad = bytes;
+  bad[4] ^= 0xFFu;
+  CHECK(!state.set_spec_bytes(bad));
+  CHECK(!state.has_spec());
+}
+
 }  // namespace
 
 int main() {
@@ -542,6 +579,7 @@ int main() {
   test_all_seven_kinds_and_titles();
   test_paint_state_decode_once_and_layout_cache();
   test_hit_test_and_selection_rendering();
+  test_chart_view_state_standalone();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;

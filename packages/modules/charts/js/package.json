@@ -15,6 +15,14 @@
     "./web": {
       "types": "./dist/js/web.d.ts",
       "import": "./dist/js/web.js"
+    },
+    "./element": {
+      "types": "./dist/js/element.d.ts",
+      "import": "./dist/js/element.js"
+    },
+    "./react": {
+      "types": "./dist/js/react.d.ts",
+      "import": "./dist/js/react.js"
     }
   },
   "dependencies": {

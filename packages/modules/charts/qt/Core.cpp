@@ -1,6 +1,7 @@
 // `nv.chart` on Qt 6 (Widgets + Quick share it): Bar/StackedBar/Line/Area/Sparkline/Treemap/
 // Heatmap charts rendered via `QPainter` through `nv::charts::draw_chart` as a `QtPaintComponent`.
 #include <nv/charts/layout.hpp>
+#include <nv/charts/qt/chart.hpp>
 #include <nv/charts/qt/paint_component.hpp>
 
 #include <QFont>
@@ -180,6 +181,59 @@ bool paint_chart(QPainter& p, const QRectF& bounds, std::span<const uint8_t> spe
 
 std::unique_ptr<nv::qt::QtPaintComponent> make_charts_paint_component() {
   return std::make_unique<QtChartsPaintComponent>();
+}
+
+struct NvChartRenderer::Impl {
+  charts::ChartViewState state;
+  QFontCache fonts;
+};
+
+NvChartRenderer::NvChartRenderer() : impl_(std::make_unique<Impl>()) {}
+NvChartRenderer::~NvChartRenderer() = default;
+
+bool NvChartRenderer::set_spec_bytes(std::span<const uint8_t> spec_bytes) {
+  return impl_->state.set_spec_bytes(spec_bytes);
+}
+
+void NvChartRenderer::set_palette(const charts::ChartPalette& palette) noexcept {
+  impl_->state.set_palette(palette);
+}
+
+bool NvChartRenderer::set_palette_bytes(std::span<const uint8_t> palette_bytes) {
+  return impl_->state.set_palette_bytes(palette_bytes);
+}
+
+void NvChartRenderer::set_selected(std::optional<charts::ChartSelection> selected) noexcept {
+  impl_->state.set_selected(selected);
+}
+
+void NvChartRenderer::clear() noexcept { impl_->state.clear(); }
+
+void NvChartRenderer::prune_resources() noexcept { impl_->fonts.clear(); }
+
+bool NvChartRenderer::has_spec() const noexcept { return impl_->state.has_spec(); }
+
+const charts::ChartPalette& NvChartRenderer::palette() const noexcept { return impl_->state.palette(); }
+
+std::optional<charts::ChartSelection> NvChartRenderer::selected() const noexcept { return impl_->state.selected(); }
+
+bool NvChartRenderer::paint(QPainter& p, const QRectF& bounds) {
+  const charts::ChartSpecModelView* spec = impl_->state.spec();
+  if (spec == nullptr) return false;
+  return paint_chart_impl(p, bounds, *spec, impl_->state.palette(), &impl_->state.layout_cache(),
+                          impl_->state.spec_generation(), &impl_->fonts, impl_->state.selected());
+}
+
+std::optional<charts::ChartSelection> NvChartRenderer::hit_test(const QRectF& bounds, const QPointF& pos) const {
+  if (!std::isfinite(bounds.width()) || !std::isfinite(bounds.height()) || bounds.width() <= 0.0 ||
+      bounds.height() <= 0.0) {
+    return std::nullopt;
+  }
+  const double lx = pos.x() - bounds.x();
+  const double ly = pos.y() - bounds.y();
+  if (!std::isfinite(lx) || !std::isfinite(ly)) return std::nullopt;
+  return impl_->state.hit_test(static_cast<float>(bounds.width()), static_cast<float>(bounds.height()),
+                               static_cast<float>(lx), static_cast<float>(ly));
 }
 
 }  // namespace nv::charts_qt
