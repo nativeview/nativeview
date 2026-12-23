@@ -432,6 +432,9 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
 
 - (NvPlatformView *)nativeViewForNodeId:(uint32_t)nodeId { return [_reconciler nativeViewForNodeId:nodeId]; }
 - (uint32_t)nodeIdForNativeView:(NvPlatformView *)view { return [_reconciler nodeIdForNativeView:view]; }
+- (void)setNodeId:(uint32_t)nodeId externallyHosted:(BOOL)hosted {
+  [_reconciler setNodeId:nodeId externallyHosted:hosted];
+}
 - (void)clearNativeNodeViews {
   [self _disarmIdlePreallocObserver];
   const BOOL prev = _reconciling; _reconciling = YES;

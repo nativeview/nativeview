@@ -25,6 +25,21 @@ fn offscreen_native_style(base: TypedStyle) -> TypedStyle {
         .pointer_events_none()
 }
 
+fn native_slot_style(base: TypedStyle, presenting: bool, interactive: bool) -> TypedStyle {
+    if !presenting {
+        return offscreen_native_style(base);
+    }
+    let st = base
+        .position_absolute()
+        .inset_left_px(-10_000.0)
+        .opacity(1.0);
+    if interactive {
+        st.pointer_events(PointerEvents::Auto)
+    } else {
+        st.pointer_events_none()
+    }
+}
+
 /// Builds the canonical `Overlay(Menu, OPEN | LIGHT_DISMISS | CLOSE_ON_ESCAPE)` + Web
 /// `popover="auto"` + `return_focus_id` modifiers shared by plain `Content` and unified
 /// `context-menu-stack` Custom overlays.
@@ -185,10 +200,14 @@ pub fn Preview(
         move || ctx.as_ref().is_some_and(ContextMenuContext::is_native)
     }));
     Show::new(should_mount_native, move || {
+        let ctx_style = ctx.clone();
         let mut node = Node::new()
             .data_slot("context-menu-preview")
             .class(move || class_copy.get())
-            .style(move || offscreen_native_style(nv_copy.get().unwrap_or_default()));
+            .style(move || {
+                let presenting = ctx_style.as_ref().is_some_and(|c| c.native_presenting.get());
+                native_slot_style(nv_copy.get().unwrap_or_default(), presenting, false)
+            });
         if let Some(c) = ctx.as_ref() {
             node = node.node_ref(c.preview_node);
         }
@@ -254,11 +273,19 @@ pub fn Accessory(
         move || ctx.as_ref().is_some_and(ContextMenuContext::is_native)
     }));
     Show::new(should_mount_native, move || {
+        let ctx_style = ctx.clone();
         Node::new()
             .data_slot("context-menu-accessory")
             .node_ref(acc_node)
             .class(move || class_copy.get())
-            .style(move || offscreen_native_style(nv_copy.get().unwrap_or_default()))
+            .style(move || {
+                let presenting = ctx_style.as_ref().is_some_and(|c| c.native_presenting.get());
+                native_slot_style(
+                    nv_copy.get().unwrap_or_default(),
+                    presenting,
+                    interactive_copy.get(),
+                )
+            })
             .child(children.call())
     })
 }

@@ -133,7 +133,11 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
 }
 
 - (void)_restoreAccessoriesNow {
+  NvAppleComponentHost *host = self.host;
   for (auto &rec : mountedAccessories_) {
+    if (host != nil && rec.node_id != 0u) {
+      [host setNodeId:rec.node_id externallyHosted:NO];
+    }
     restore_ns_view_record(rec);
   }
   mountedAccessories_.clear();
@@ -162,11 +166,11 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
 }
 
 - (void)invalidate {
+  [self _restoreAccessoriesNow];
   _host = nil;
   _anchorView = nil;
   _nodeId = 0u;
   _interactive = NO;
-  [self _restoreAccessoriesNow];
   NSMenu *menu = _activeMenu;
   _activeMenu = nil;
   menu.delegate = nil;
@@ -422,6 +426,7 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
     const NSRect panelFrame = top_down_rect_to_appkit_screen(framesTopDown[i], screenMaxY);
 
     MountedNsViewRecord rec = capture_ns_view_record(acc.node_id, src);
+    [self.host setNodeId:acc.node_id externallyHosted:YES];
     NvMacContextMenuAccessoryPanel *panel = [[NvMacContextMenuAccessoryPanel alloc]
         initWithContentRect:panelFrame
                   styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
@@ -463,8 +468,8 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
 }
 
 - (void)menuWillOpen:(NSMenu *)menu {
-  [self _mountAccessoryPanelsForMenu:menu];
   [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_WILL_OPEN word0:0u hasWord:NO];
+  [self _mountAccessoryPanelsForMenu:menu];
   [self _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_OPEN word0:0u hasWord:NO];
 }
 

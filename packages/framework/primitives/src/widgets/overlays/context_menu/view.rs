@@ -159,6 +159,7 @@ pub fn Root(
         next_accessory_key: Rc::new(Cell::new(0)),
         accessories: LocalSignal::new(Vec::new()),
         dismiss_revision: LocalSignal::new(0),
+        native_presenting: LocalSignal::new(false),
         content_id: format!("{base}-content"),
         trigger_id: LocalSignal::new(format!("{base}-trigger")),
         return_focus_id: LocalSignal::new(None),

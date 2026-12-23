@@ -109,19 +109,107 @@ void layout_uikit_mounted_accessories(const std::vector<MountedUiViewRecord> &mo
                                       UIView *_Nullable anchor_view,
                                       UIViewController *_Nullable preview_vc) {
   if (mounted.empty() || win == nil) return;
+  auto rectInOverlayWin = [&](UIView *v) -> CGRect {
+    if (v == nil || v.window == nil || v.bounds.size.width <= 1.0 || v.bounds.size.height <= 1.0) {
+      return CGRectZero;
+    }
+    const CGRect inVWin = [v convertRect:v.bounds toView:nil];
+    return (v.window == win) ? inVWin : [win convertRect:inVWin fromWindow:v.window];
+  };
+  auto isVisiblePlatterRect = [&](CGRect r) -> bool {
+    if (CGRectIsNull(r) || CGRectIsEmpty(r)) return false;
+    if (!CGRectIntersectsRect(r, win.bounds)) return false;
+    const bool fullScreen =
+        r.size.width >= win.bounds.size.width - 1.0 && r.size.height >= win.bounds.size.height - 1.0;
+    return !fullScreen;
+  };
+
   CGRect previewRect = CGRectZero;
+  UIView *previewPlatter = nil;
   UIView *pvView = preview_vc.viewIfLoaded;
-  if (pvView != nil && pvView.window != nil && pvView.bounds.size.width > 1.0 && pvView.bounds.size.height > 1.0) {
-    previewRect = [pvView convertRect:pvView.bounds toView:win];
-  } else if (anchor_view != nil && anchor_view.window != nil) {
-    previewRect = [anchor_view convertRect:anchor_view.bounds toView:win];
-  } else {
-    previewRect = CGRectMake(CGRectGetMidX(win.bounds) - 110.0, CGRectGetMidY(win.bounds) - 60.0, 220.0, 120.0);
+  const CGSize expectedPvSize =
+      (preview_vc != nil && preview_vc.preferredContentSize.width > 1.0 && preview_vc.preferredContentSize.height > 1.0)
+          ? preview_vc.preferredContentSize
+          : (pvView != nil ? pvView.bounds.size : CGSizeZero);
+
+  // 1. Direct/ancestor match for OS versions that mount `preview_vc.view` on-screen inside the platter.
+  for (UIView *cur = pvView; cur != nil && cur != win; cur = cur.superview) {
+    const CGRect candidate = rectInOverlayWin(cur);
+    const bool atUnpositionedOrigin =
+        std::abs(candidate.origin.x) < 1.0 && std::abs(candidate.origin.y) < 1.0;
+    if (isVisiblePlatterRect(candidate) &&
+        (!atUnpositionedOrigin || anchor_view == nil || anchor_view.window == nil)) {
+      previewRect = candidate;
+      previewPlatter = cur;
+      break;
+    }
+  }
+
+  // 2. On iOS 16+/27+, UIKit stages `preview_vc.view` off-screen (`x = -windowWidth`) and portals
+  // it into a lifted platter inside UIKit's context-menu sibling container in `win.subviews`.
+  // Scan only non-app, non-overlay subviews of `win` (depth <= 4) without private APIs.
+  if (CGRectIsEmpty(previewRect) && expectedPvSize.width > 1.0 && expectedPvSize.height > 1.0) {
+    struct PlatterSearch {
+      UIView *match = nil;
+      CGRect rect = CGRectZero;
+      CGFloat bestErr = 1e9;
+    } search;
+    auto visit = [&](auto &&self, UIView *v, int depth) -> void {
+      if (v == nil || v.hidden || v.alpha <= 0.01 || depth > 4) return;
+      const CGRect r = rectInOverlayWin(v);
+      if (isVisiblePlatterRect(r)) {
+        const CGFloat dw = std::abs(r.size.width - expectedPvSize.width);
+        const CGFloat dh = std::abs(r.size.height - expectedPvSize.height);
+        if (dw <= 6.0 && dh <= 6.0) {
+          const CGFloat err = dw + dh;
+          if (err < search.bestErr) {
+            search.bestErr = err;
+            search.match = v;
+            search.rect = r;
+          }
+          return;
+        }
+      }
+      for (UIView *child in v.subviews) {
+        self(self, child, depth + 1);
+      }
+    };
+    for (UIView *sub in win.subviews.reverseObjectEnumerator) {
+      if ([sub isKindOfClass:[NvContextMenuPassthroughContainer class]]) continue;
+      if (anchor_view != nil && [anchor_view isDescendantOfView:sub]) continue;
+      visit(visit, sub, 0);
+      if (search.match != nil) {
+        previewPlatter = search.match;
+        previewRect = search.rect;
+        break;
+      }
+    }
+  }
+
+  if (CGRectIsEmpty(previewRect)) {
+    if (anchor_view != nil && anchor_view.window != nil) {
+      previewRect = rectInOverlayWin(anchor_view);
+    } else {
+      previewRect = CGRectMake(CGRectGetMidX(win.bounds) - 110.0, CGRectGetMidY(win.bounds) - 60.0, 220.0, 120.0);
+    }
   }
 
   const CGRect safeArea = UIEdgeInsetsInsetRect(win.bounds, win.safeAreaInsets);
   const CGRect safeBounds = CGRectInset(safeArea, kAccessoryMargin, kAccessoryMargin);
-  const CGRect menuRect = estimate_uikit_menu_rect(previewRect, safeBounds, count_visible_top_items(spec.items));
+  CGRect menuRect = CGRectZero;
+  if (previewPlatter != nil && previewPlatter.superview != nil) {
+    for (UIView *sib in previewPlatter.superview.subviews) {
+      if (sib == previewPlatter || sib.hidden || sib.alpha <= 0.01) continue;
+      const CGRect candidate = rectInOverlayWin(sib);
+      if (isVisiblePlatterRect(candidate) && candidate.size.width >= 100.0 && candidate.size.height >= 40.0) {
+        menuRect = candidate;
+        break;
+      }
+    }
+  }
+  if (CGRectIsEmpty(menuRect)) {
+    menuRect = estimate_uikit_menu_rect(previewRect, safeBounds, count_visible_top_items(spec.items));
+  }
   const bool isRtl = (anchor_view != nil &&
                       anchor_view.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft);
 
@@ -164,6 +252,11 @@ void layout_uikit_mounted_accessories(const std::vector<MountedUiViewRecord> &mo
 - (nullable UIView *)hitTest:(CGPoint)point withEvent:(nullable UIEvent *)event {
   UIView *hit = [super hitTest:point withEvent:event];
   return (hit == self) ? nil : hit;
+}
+
+- (void)layoutSubviews {
+  [super layoutSubviews];
+  if (self.onLayout != nil) self.onLayout();
 }
 
 @end
@@ -219,6 +312,12 @@ void layout_uikit_mounted_accessories(const std::vector<MountedUiViewRecord> &mo
       self.contentView.frame = self.view.bounds;
     }
   }
+  if (self.onLayout != nil) self.onLayout();
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+  [super viewDidAppear:animated];
+  if (self.onLayout != nil) self.onLayout();
 }
 
 @end

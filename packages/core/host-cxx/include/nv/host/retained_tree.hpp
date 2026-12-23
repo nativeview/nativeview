@@ -291,9 +291,15 @@ class RetainedTree {
     detail::note_children_watchers(scene, adapter, entries_, typo_watchers_, cascade_, batch_, epoch_, incremental_, idx, row);
   }
 
+  static uint8_t inherited_flags(const SceneReader& scene, const SceneTables& tables, uint32_t i) noexcept {
+    return static_cast<uint8_t>((scene.layout_direction(i) & 0x3u) |
+                                (effective_pointer_events_none(scene, tables.interaction, i) ? 0x4u : 0u) |
+                                (effective_visibility_hidden(scene, tables.visual, i) ? 0x8u : 0u));
+  }
+
   /// Mirrors `display: contents` node `i` (view-less): a node that just lost its box (or appeared)
   /// hands its children to its box ancestor (their local rects match their scene parent's).
-  void visit_contents(const SceneReader& scene, Adapter& adapter, uint32_t i,
+  void visit_contents(const SceneReader& scene, const SceneTables& tables, Adapter& adapter, uint32_t i,
                       const TextStyle& style) {
     Entry& e = entries_[i];
     const NvNodeRow& row = *scene.row(i);
@@ -303,9 +309,9 @@ class RetainedTree {
     if (e.live) queue_destroy(i, adapter);  // box -> contents: its view goes, its children reattach
     if (entered) relink_.push_back(node_index(box_parent(scene, i, row)));
     users_.clear(i);
-    const uint8_t dir = scene.layout_direction(i);
-    const bool style_changed = entered || !detail::same_applied_style(e, style, dir);
-    e.id = id; e.contents = true; detail::store_applied_style(e, style, dir);
+    const uint8_t flags = inherited_flags(scene, tables, i);
+    const bool style_changed = entered || !detail::same_applied_style(e, style, flags);
+    e.id = id; e.contents = true; detail::store_applied_style(e, style, flags);
     if (style_changed) {
       if (const auto kids = scene.node_children(i)) {
         for (const uint32_t child : *kids) cascade_.push_back(node_index(child));  // bounds-checked on pop
@@ -323,7 +329,7 @@ class RetainedTree {
     e.stamp = epoch_;
     if (is_display_contents(scene, i)) {
       const TextStyle style = resolve_style(scene, tables, i);
-      visit_contents(scene, adapter, i, style);
+      visit_contents(scene, tables, adapter, i, style);
       return;
     }
     if (batch_.try_visit_batch(
@@ -331,13 +337,24 @@ class RetainedTree {
             [&] { queue_destroy(i, adapter); },
             [&](bool was_live) {
               const TextStyle style = resolve_style(scene, tables, i);
-              const uint8_t dir = scene.layout_direction(i);
-              if (!was_live || !detail::same_applied_style(e, style, dir)) {
-                detail::store_applied_style(e, style, dir);
-                if constexpr (TableWatchAdapter<Adapter>) if (incremental_ && adapter.has_typography_watchers()) {
+              const uint8_t flags = inherited_flags(scene, tables, i);
+              if (!was_live || !detail::same_applied_style(e, style, flags)) {
+                const uint8_t prev_flags = e.applied_dir;
+                detail::store_applied_style(e, style, flags);
+                if (incremental_) {
                   if (const NvNodeRow* r = scene.row(i)) {
                     const uint32_t nid = make_node_id(i, r->generation);
-                    adapter.for_each_typography_watcher(*r, [&](uint8_t s) { batch_.extra_dirty.push(s, nid); });
+                    if constexpr (TableWatchAdapter<Adapter>) if (adapter.has_typography_watchers()) {
+                      adapter.for_each_typography_watcher(*r, [&](uint8_t s) { batch_.extra_dirty.push(s, nid); });
+                    }
+                    if constexpr (ExtraTableWatchAdapter<Adapter>) {
+                      if (((prev_flags ^ flags) & 0x4u) != 0u && adapter.has_interaction_watchers()) {
+                        adapter.for_each_interaction_watcher(*r, [&](uint8_t s) { batch_.extra_dirty.push(s, nid); });
+                      }
+                      if (((prev_flags ^ flags) & 0x8u) != 0u && adapter.has_visual_watchers()) {
+                        adapter.for_each_visual_watcher(*r, [&](uint8_t s) { batch_.extra_dirty.push(s, nid); });
+                      }
+                    }
                   }
                 }
                 if (scene.paragraph_of(i) == nullptr) if (const auto kids = scene.node_children(i)) {
@@ -351,8 +368,10 @@ class RetainedTree {
     }
     const TextStyle style = resolve_style(scene, tables, i);
     const NodeData node = read_node(scene, tables, i, style);
-    const uint8_t dir = scene.layout_direction(i);
-    const bool style_changed = !e.live || !detail::same_applied_style(e, style, dir);
+    const uint8_t flags = static_cast<uint8_t>((scene.layout_direction(i) & 0x3u) |
+                                               (node.pointer_events_none ? 0x4u : 0u) |
+                                               (node.visibility_hidden ? 0x8u : 0u));
+    const bool style_changed = !e.live || !detail::same_applied_style(e, style, flags);
     if constexpr (TableWatchAdapter<Adapter>) if (const NvNodeRow* r = scene.row(i)) {
       note_children_watchers(scene, adapter, i, *r);
       if (incremental_ && style_changed && adapter.has_typography_watchers()) {
@@ -391,7 +410,7 @@ class RetainedTree {
     }
     copy_entry_table_set<Adapter>(e, scene.row(i));
     set_node_resources(i, adapter, node);
-    detail::store_applied_style(e, style, dir);
+    detail::store_applied_style(e, style, flags);
     ++updated_;
     if (style_changed && !node.paragraph.has_value()) {
       for (const uint32_t child : node.children) cascade_.push_back(node_index(child));  // bounds-checked on pop

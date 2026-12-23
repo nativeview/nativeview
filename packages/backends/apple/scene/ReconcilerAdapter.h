@@ -105,11 +105,20 @@ struct NvAppleAdapter {
   nv::apple::ScrollCullPlanner cull;
   nv::apple::ZoomTransitionHost *zoom = nullptr;
   nv::apple::DockedSheetHost *docked_sheet = nullptr;
+  std::unordered_map<uint32_t, uint32_t> external_hosts;
   uint32_t focused_node_id = 0u;
 
   bool is_externally_hosted(uint32_t node_id) const noexcept {
     return (zoom != nullptr && zoom->is_presenting(node_id)) ||
-           (docked_sheet != nullptr && docked_sheet->is_presenting(node_id));
+           (docked_sheet != nullptr && docked_sheet->is_presenting(node_id)) ||
+           external_hosts.contains(node_id);
+  }
+  void set_externally_hosted(uint32_t node_id, bool hosted) {
+    if (node_id == 0u) return;
+    if (hosted) { ++external_hosts[node_id]; return; }
+    if (const auto it = external_hosts.find(node_id); it != external_hosts.end()) {
+      if (it->second <= 1u) external_hosts.erase(it); else --it->second;
+    }
   }
 
   void ensure_containers() { top_layer.ensure([views nvHostRootView]); }
@@ -137,14 +146,9 @@ struct NvAppleAdapter {
   }
   void note_superview_children_changed(NvPlatformView *v) {
     if (v == nil || v.superview == nil) return;
-    if (const auto it = ids.find((__bridge const void *)v.superview); it != ids.end()) {
-      note_parent_children_changed(it->second);
-    }
+    if (const auto it = ids.find((__bridge const void *)v.superview); it != ids.end()) note_parent_children_changed(it->second);
   }
-
-  void register_plugin(std::shared_ptr<ComponentPlugin> plugin) {
-    if (plugins.add(std::move(plugin)) && tree != nullptr) tree->force_resync();
-  }
+  void register_plugin(std::shared_ptr<ComponentPlugin> plugin) { if (plugins.add(std::move(plugin)) && tree != nullptr) tree->force_resync(); }
   void register_lazy_plugin(apple::LazyPluginDescriptor desc) {
     if (plugins.add_lazy(desc) && tree != nullptr) tree->force_resync();
   }
@@ -381,10 +385,11 @@ struct NvAppleAdapter {
     if (nv == nullptr) return;
     const bool wants_view = nv->needs_view_data();
     for (const SyncItem<AppleView> &it : items) {
-      if (it.handle == nullptr || !it.handle->batch_mounted || it.handle->native_plugin.get() != nv) continue;
+      if (it.handle == nullptr || it.handle->view == nil || it.handle->native_plugin.get() != nv) continue;
       if (it.index < view_updated_stamp.size() && view_updated_stamp[it.index] == sync_epoch) continue;
       const auto chrome = wants_view ? std::optional<apple::NodeChrome>(apple::read_node_chrome(s, t, it.index, true)) : std::nullopt;
       nv->update_view(it.handle->view, TablePluginContext{&s, nullptr, chrome ? &chrome->view : nullptr, host, resources, it.id, it.index, &t, span_resources});
+      if (it.index < view_updated_stamp.size()) view_updated_stamp[it.index] = sync_epoch;
     }
   }
 
@@ -484,8 +489,8 @@ struct NvAppleAdapter {
     if (h.native_plugin != nullptr) {
       apply_plugin_chrome(h, v);
       apply_z_and_place(h, v.style.z_index, n);
-      const TablePluginContext ctx{scene, &n, &v, host, resources, n.id, n.index, tables, span_resources};
-      h.native_plugin->update_view(h.view, ctx);
+      h.native_plugin->update_view(h.view, TablePluginContext{scene, &n, &v, host, resources, n.id, n.index, tables, span_resources});
+      if (n.index < view_updated_stamp.size()) view_updated_stamp[n.index] = sync_epoch;
       note_parent_children_changed(n.parent);
       return;
     }

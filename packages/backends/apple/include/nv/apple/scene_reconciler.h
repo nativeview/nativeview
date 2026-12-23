@@ -84,6 +84,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (nullable NvPlatformView *)nativeViewForNodeId:(uint32_t)nodeId;
 - (uint32_t)nodeIdForNativeView:(NvPlatformView *)view;
+/// Marks a mounted native view as temporarily reparented into an external OS surface (such as a
+/// native context-menu preview or accessory overlay) so scene sync preserves its external host and
+/// local origin until restored. Calls are refcounted per `nodeId`.
+- (void)setNodeId:(uint32_t)nodeId externallyHosted:(BOOL)hosted;
 /// Records a native user scroll offset already forwarded to Rust so subsequent scene syncs
 /// only apply independent Rust-side changes (anchor compensation / layout clamps).
 - (void)recordNativeScrollOffset:(CGPoint)offset forNodeId:(uint32_t)nodeId;

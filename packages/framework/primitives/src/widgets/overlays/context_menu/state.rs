@@ -90,6 +90,10 @@ pub(super) struct ContextMenuContext {
     pub next_accessory_key: Rc<Cell<usize>>,
     pub accessories: LocalSignal<Vec<RegisteredAccessory>>,
     pub dismiss_revision: LocalSignal<u32>,
+    /// Tracks whether a native OS context menu presentation is active (`WillOpen`..`DidClose`) so
+    /// off-screen native `Preview` / interactive `Accessory` subtrees become opaque and hittable
+    /// while mounted without disturbing the public `open` signal contract.
+    pub native_presenting: LocalSignal<bool>,
     pub content_id: String,
     pub trigger_id: LocalSignal<String>,
     pub return_focus_id: LocalSignal<Option<String>>,
@@ -346,12 +350,14 @@ impl ContextMenuContext {
     }
 
     pub fn dispatch_will_open(&self) {
+        let _ = self.native_presenting.try_set(true);
         if let Some(cb) = self.on_will_open {
             let _ = cb.try_call(());
         }
     }
 
     pub fn dispatch_did_open(&self) {
+        let _ = self.native_presenting.try_set(true);
         if !untrack(|| self.open.get()) {
             self.open.set(true);
         }
@@ -367,6 +373,7 @@ impl ContextMenuContext {
     }
 
     pub fn dispatch_did_close(&self) {
+        let _ = self.native_presenting.try_set(false);
         let s = self.open.clone();
         let _ = self.latch.close(move || s.set(false));
         let _ = self.anchor_point.try_set(None);

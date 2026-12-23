@@ -269,12 +269,14 @@ void layout_uikit_mounted_accessories(const std::vector<MountedUiViewRecord> &mo
 }  // namespace nv::context_menu::apple
 
 @interface NvContextMenuPassthroughContainer : UIView
+@property (nonatomic, copy, nullable) void (^onLayout)(void);
 @end
 
 @interface NvIOSContextMenuPreviewController : UIViewController
 @property (nonatomic, strong, nullable) UIView *contentView;
 @property (nonatomic, assign) CGFloat cornerRadius;
 @property (nonatomic, copy, nullable) void (^onTeardown)(void);
+@property (nonatomic, copy, nullable) void (^onLayout)(void);
 - (instancetype)initWithContentView:(UIView *)contentView
                       preferredSize:(CGSize)preferredSize
                        cornerRadius:(CGFloat)cornerRadius

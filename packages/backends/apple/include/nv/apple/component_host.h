@@ -77,6 +77,8 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 
 - (nullable NvPlatformView *)nativeViewForNodeId:(uint32_t)nodeId;
 - (uint32_t)nodeIdForNativeView:(NvPlatformView *)view;
+/// Refcounted marker for plugins temporarily reparenting a live node view into an OS surface.
+- (void)setNodeId:(uint32_t)nodeId externallyHosted:(BOOL)hosted;
 /// Deterministically tears down the attached local/paired `RuntimeSession` and native views
 /// (idempotent; releases all runtime `HostOpsKeepAlive` leases before host OS modules unregister).
 - (void)teardownSession;

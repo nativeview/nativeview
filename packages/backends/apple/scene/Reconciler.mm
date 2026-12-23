@@ -104,6 +104,10 @@ using host::SceneTables;
   return it != _adapter.ids.end() ? it->second : 0u;
 }
 
+- (void)setNodeId:(uint32_t)nodeId externallyHosted:(BOOL)hosted {
+  _adapter.set_externally_hosted(nodeId, hosted ? true : false);
+}
+
 - (void)recordNativeScrollOffset:(CGPoint)offset forNodeId:(uint32_t)nodeId {
   if (AppleView *h = _tree.find(nodeId)) {
     h->has_applied_scroll = true;
@@ -143,6 +147,7 @@ using host::SceneTables;
   _adapter.has_paint_epoch = false;
   _zoom.clear();
   _dockedSheet.clear();
+  _adapter.external_hosts.clear();
   _adapter.top_layer.clear();
 }
 

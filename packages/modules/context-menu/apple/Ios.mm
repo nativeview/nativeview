@@ -50,22 +50,45 @@ using nv::context_menu::apple::restore_ui_view_record;
 }
 
 - (void)_restoreAccessoriesNow {
+  NvAppleComponentHost *host = self.host;
   for (const auto &rec : mountedAccessories_) {
+    if (host != nil && rec.node_id != 0u) {
+      [host setNodeId:rec.node_id externallyHosted:NO];
+    }
     restore_ui_view_record(rec);
   }
   mountedAccessories_.clear();
+  _mountedAccessoryContainer.onLayout = nil;
   [_mountedAccessoryContainer removeFromSuperview];
   _mountedAccessoryContainer = nil;
 }
 
 - (void)_restorePreviewNow {
   ++previewToken_;
+  NvAppleComponentHost *host = self.host;
   if (mountedPreview_.has_value()) {
     const MountedUiViewRecord rec = *mountedPreview_;
     mountedPreview_.reset();
+    if (host != nil && rec.node_id != 0u) {
+      [host setNodeId:rec.node_id externallyHosted:NO];
+    }
     restore_ui_view_record(rec);
   }
+  if (activePreviewController_ != nil) {
+    activePreviewController_.onLayout = nil;
+  }
   activePreviewController_ = nil;
+}
+
+- (void)_relayoutAccessoriesIfToken:(uint64_t)token {
+  if (presentationToken_ != token || mountedAccessories_.empty()) return;
+  UIView *overlay = self.mountedAccessoryContainer;
+  UIWindow *win = overlay.window ?: resolve_uikit_overlay_window(self.interaction.view);
+  if (win == nil) return;
+  if (overlay != nil && overlay.superview == win) {
+    [win bringSubviewToFront:overlay];
+  }
+  layout_uikit_mounted_accessories(mountedAccessories_, spec_, win, self.interaction.view, activePreviewController_);
 }
 
 - (void)_restorePreviewIfToken:(uint64_t)token {
@@ -254,6 +277,7 @@ using nv::context_menu::apple::restore_ui_view_record;
 
 - (void)resolvePendingDeferredElements {
   if (self.pendingDeferred.count == 0u) return;
+  BOOL resolvedAny = NO;
   for (NSNumber *key in [self.pendingDeferred.allKeys copy]) {
     const uint32_t defId = key.unsignedIntValue;
     const auto *resolved = deferred_.find(defId);
@@ -264,8 +288,27 @@ using nv::context_menu::apple::restore_ui_view_record;
       if (cb != nil) {
         std::unordered_set<uint32_t> visited{defId};
         cb([self _buildElements:*resolved depth:0u visited:visited]);
+        resolvedAny = YES;
       }
     }
+  }
+  if (resolvedAny && !mountedAccessories_.empty()) {
+    const uint64_t token = presentationToken_;
+    __weak NvIOSContextMenuDelegate *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weakSelf _relayoutAccessoriesIfToken:token];
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(0.35 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+                     [UIView animateWithDuration:0.18
+                                           delay:0.0
+                                         options:(UIViewAnimationOptionBeginFromCurrentState |
+                                                  UIViewAnimationOptionAllowUserInteraction)
+                                      animations:^{
+                                        [weakSelf _relayoutAccessoriesIfToken:token];
+                                      }
+                                      completion:nil];
+                   });
   }
 }
 
@@ -299,6 +342,7 @@ using nv::context_menu::apple::restore_ui_view_record;
         [s _restorePreviewNow];
         MountedUiViewRecord rec = capture_ui_view_record(pv.custom_node_id, src);
         s->mountedPreview_ = rec;
+        [s.host setNodeId:pv.custom_node_id externallyHosted:YES];
         const uint64_t pvTok = ++s->previewToken_;
 
         src.hidden = NO;
@@ -314,6 +358,12 @@ using nv::context_menu::apple::restore_ui_view_record;
                   preferredSize:pref
                    cornerRadius:radius
                      onTeardown:^{ [weakSelf _restorePreviewIfToken:pvTok]; }];
+        vc.onLayout = ^{
+          NvIOSContextMenuDelegate *strongSelf = weakSelf;
+          if (strongSelf != nil) {
+            [strongSelf _relayoutAccessoriesIfToken:strongSelf->presentationToken_];
+          }
+        };
         s->activePreviewController_ = vc;
         return vc;
       }
@@ -392,6 +442,7 @@ using nv::context_menu::apple::restore_ui_view_record;
       }
       MountedUiViewRecord rec = capture_ui_view_record(acc.node_id, src);
       rec.accessory = acc;
+      [self.host setNodeId:acc.node_id externallyHosted:YES];
       const CGSize sz = nv::context_menu::apple::sanitize_accessory_size(rec.original_frame.size);
       UIView *slot = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, sz.width, sz.height)];
       slot.backgroundColor = [UIColor clearColor];
@@ -417,6 +468,15 @@ using nv::context_menu::apple::restore_ui_view_record;
     }
 
     if (!mountedAccessories_.empty()) {
+      __weak NvIOSContextMenuDelegate *weakSelf = self;
+      overlay.onLayout = ^{
+        [weakSelf _relayoutAccessoriesIfToken:token];
+      };
+      if (activePreviewController_ != nil) {
+        activePreviewController_.onLayout = ^{
+          [weakSelf _relayoutAccessoriesIfToken:token];
+        };
+      }
       [win addSubview:overlay];
       [win bringSubviewToFront:overlay];
       self.mountedAccessoryContainer = overlay;
@@ -430,18 +490,10 @@ using nv::context_menu::apple::restore_ui_view_record;
             slot.transform = CGAffineTransformMakeScale(0.92, 0.92);
           }
         }
-        __weak NvIOSContextMenuDelegate *weakSelf = self;
-        __weak UIWindow *weakWin = win;
-        __weak UIView *weakAnchor = interaction.view;
         [animator addAnimations:^{
           NvIOSContextMenuDelegate *s = weakSelf;
           if (s == nil || s->presentationToken_ != token) return;
-          UIWindow *w = weakWin;
-          if (w != nil && s.mountedAccessoryContainer != nil) {
-            [w bringSubviewToFront:s.mountedAccessoryContainer];
-            layout_uikit_mounted_accessories(s->mountedAccessories_, s->spec_, w, weakAnchor,
-                                             s->activePreviewController_);
-          }
+          [s _relayoutAccessoriesIfToken:token];
           for (const auto &rec : s->mountedAccessories_) {
             UIView *slot = rec.slot_view;
             if (slot != nil) {
@@ -451,6 +503,13 @@ using nv::context_menu::apple::restore_ui_view_record;
           }
         }];
       }
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [weakSelf _relayoutAccessoriesIfToken:token];
+      });
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(0.25 * NSEC_PER_SEC)),
+                     dispatch_get_main_queue(), ^{
+                       [weakSelf _relayoutAccessoriesIfToken:token];
+                     });
     }
   }
 
@@ -459,6 +518,7 @@ using nv::context_menu::apple::restore_ui_view_record;
     [animator addCompletion:^{
       NvIOSContextMenuDelegate *s = weakSelf;
       if (s == nil || s->presentationToken_ != token) return;
+      [s _relayoutAccessoriesIfToken:token];
       [s _dispatchEvent:NV_CONTEXT_MENU_EVENT_DID_OPEN word0:0u hasWord:NO];
     }];
   } else {
