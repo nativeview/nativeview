@@ -506,7 +506,7 @@ pub(crate) fn ensure_stylesheet<'a>(
         return None;
     }
     Some(&mut **slot.get_or_insert_with(|| {
-        let mut sheet = crate::StyleSheetCache::new();
+        let mut sheet = crate::StyleSheetCache::live();
         if let Some(scope) = id_scope {
             sheet.set_id_scope(Some(scope.to_owned()));
         }

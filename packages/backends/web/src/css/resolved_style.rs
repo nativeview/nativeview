@@ -17,7 +17,8 @@ use crate::table_system::WebTableRegistry;
 pub struct ResolvedNodeStyle {
     /// Space-separated CSS class list attached to the element.
     pub classes: String,
-    /// Inline CSS declarations used when the dynamic rule cache hits `MAX_DYNAMIC_RULES`.
+    /// Inline CSS declarations for structural rules the sheet did not admit (unshared live
+    /// classes, or the `MAX_DYNAMIC_RULES` budget).
     pub inline_fallback: String,
     /// Optional `(class_name, decls)` structural base rule for this node.
     pub structural_rule: Option<(String, String)>,
@@ -129,6 +130,21 @@ impl ResolvedNodeStyle {
 
     fn push_class(&mut self, class: &str) {
         super::class_tokens::append(&mut self.classes, class);
+    }
+
+    /// Moves the structural rule's declarations inline and drops its class token, keeping every
+    /// other token in order.
+    pub(crate) fn demote_structural_rule(&mut self) {
+        let Some((cls, decls)) = self.structural_rule.take() else { return };
+        let mut kept = String::with_capacity(self.classes.len());
+        for token in self.classes.split_ascii_whitespace().filter(|t| *t != cls) {
+            if !kept.is_empty() {
+                kept.push(' ');
+            }
+            kept.push_str(token);
+        }
+        self.classes = kept;
+        self.inline_fallback.insert_str(0, &decls);
     }
 
     /// Resolve stylesheet providers before merging any attribute-only tokens.

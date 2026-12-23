@@ -2,6 +2,7 @@
 //! cursor, and plugin-contributed (`WebTableSystem::resolve_style`) stylesheet cache directly over
 //! `NodeStore` word tables.
 
+mod admission;
 mod memo;
 mod resolve;
 #[cfg(target_arch = "wasm32")]
@@ -61,17 +62,6 @@ impl Default for CssWatermark {
     }
 }
 
-/// Number of distinct structural style mutations on a single node without state/responsive rules
-/// before unseen structural rules fall back to inline `style` instead of calling `sheet.insertRule`.
-const DYNAMIC_STYLE_CHURN_THRESHOLD: u8 = 2;
-
-#[derive(Clone, Copy, Default)]
-pub(crate) struct NodeStyleChurn {
-    raw_id: u32,
-    last_hash: u64,
-    changes: u8,
-}
-
 /// Content-addressed CSS stylesheet cache shared between SSR and live `wasm32` DOM.
 pub struct StyleSheetCache {
     memo: memo::Memo,
@@ -104,10 +94,9 @@ pub struct StyleSheetCache {
     /// Unified Option-5 `@layer` buckets (`0..LAYER_COUNT` matching [`LAYER_NAMES`]).
     pub(crate) layered: [Vec<CompiledStyleRule>; LAYER_COUNT],
     pub(crate) layered_seen: HashSet<String>,
-    /// Per-node structural style churn tracker indexed by `NodeId::index()` to route continuously
-    /// mutating layout dimensions (virtual-list spacers/offsets, sliders, progress bars) to inline
-    /// `style` instead of invalidating the document stylesheet via `insertRule`.
-    pub(crate) node_style_churn: Vec<NodeStyleChurn>,
+    /// Live-DOM admission ([`Self::live`]): unshared structural classes stay inline. `None`
+    /// (SSR, snapshots) admits every class so strict-CSP output never relies on inline `style`.
+    shared_admission: Option<admission::SharedAdmission>,
     /// Pending top-level blocks ([`ResolvedNodeStyle::push_at_rule`] / `@keyframes`), each one or
     /// more complete rules; the only cascade input split into rules by the browser's parser.
     #[cfg(target_arch = "wasm32")]
@@ -145,7 +134,7 @@ impl Default for StyleSheetCache {
             media_seen: HashSet::default(),
             layered: core::array::from_fn(|_| Vec::new()),
             layered_seen: HashSet::default(),
-            node_style_churn: Vec::new(),
+            shared_admission: None,
             #[cfg(target_arch = "wasm32")]
             pending_blocks: Vec::new(),
             #[cfg(target_arch = "wasm32")]
@@ -163,9 +152,17 @@ impl Default for StyleSheetCache {
 }
 
 impl StyleSheetCache {
-    /// Creates an empty [`StyleSheetCache`] with default class naming.
+    /// Creates an empty [`StyleSheetCache`] with default class naming that admits every rule
+    /// (SSR, snapshots).
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Creates the live-DOM [`StyleSheetCache`]: a new structural class enters the sheet only
+    /// once two live nodes share it, so per-instance declarations (virtualized cell positions,
+    /// animated sizes) stay inline instead of growing the sheet on every mount or frame.
+    pub fn live() -> Self {
+        Self { shared_admission: Some(admission::SharedAdmission::new()), ..Self::default() }
     }
 
     /// Sets the surface's optional CSS anchor-name scope (`None` for the root page surface).
@@ -210,7 +207,9 @@ impl StyleSheetCache {
         for bucket in &mut self.layered { bucket.clear(); }
         self.layered_seen.clear();
         self.memo.clear();
-        self.node_style_churn.clear();
+        if let Some(shared) = &mut self.shared_admission {
+            shared.clear();
+        }
         #[cfg(target_arch = "wasm32")]
         { self.pending_blocks.clear(); self.pending_structural.clear(); self.pending_media.clear(); self.pending_state = Default::default(); self.pending_palette = None; self.palette_sheet = None; }
     }
@@ -288,17 +287,8 @@ impl StyleSheetCache {
         active: u128,
     ) -> Rc<AppliedStyle> {
         let has_layered_overrides = store.has::<Responsive>(id);
-        let idx = id.index();
-        let raw_id = id.raw();
-        let is_churning = !has_layered_overrides
-            && self
-                .node_style_churn
-                .get(idx)
-                .is_some_and(|c| c.raw_id == raw_id && c.changes >= DYNAMIC_STYLE_CHURN_THRESHOLD);
-        let allow_new = !is_churning && self.rule_count() < MAX_DYNAMIC_RULES;
-        let style = self.resolve_cached(store, id, systems, active, has_layered_overrides, allow_new);
-        self.record_churn(store, id, &style);
-        style
+        let allow_new = self.rule_count() < MAX_DYNAMIC_RULES;
+        self.resolve_cached(store, id, systems, active, has_layered_overrides, allow_new)
     }
 
     fn register(&mut self, resolved: &mut ResolvedNodeStyle) {

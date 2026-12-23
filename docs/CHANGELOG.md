@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web: Live Stylesheet Admits Only Shared Structural Classes
+
+- **Root cause of the laggy web `DataGrid` (`packages/backends/web/src/css/stylesheet/`)**: every keyed virtualized mount carried a never-seen `top`/`left`, so each new cell compiled a new content-addressed class and `insertRule`d it into the adopted sheet (~3,000 rules per 8,000 px scrolled, 16k after a minute), each insert invalidating document style, until `MAX_DYNAMIC_RULES` was exhausted and every other new style in the app fell back to inline. The per-node churn tracker only caught one node changing repeatedly, never fresh nodes per value.
+- **`StyleSheetCache::live()` + `SharedAdmission`**: the live DOM sheet admits a new structural class only once two live nodes hold it at the same time (direct-mapped holder table checked with `NodeStore::is_live`); unshared declarations stay inline and are never memoized, so the next identical node still reaches admission. Nodes with state / responsive rules always keep their class (inline would outrank the `@layer` overrides). SSR and snapshots (`StyleSheetCache::new()`) admit every class so strict-CSP output never relies on inline `style`. The per-node churn tracker is deleted.
+- **Measured** (kitchen-sink `DataGrid 10k×50`, Chrome, 120 Hz): 600 px wheel steps went from p95 62 ms / 30 long tasks (1.9 s) to p95 14 ms / 0 long tasks; 120 px steps from p95 28 ms to 8.4 ms; the sheet stays at a constant rule count while scrolling.
+
+---
+
 ## All 14 Tier 2 Standalone Cross-Language UI Components & Typed `NvTable` `Row` Codegen
 
 - **`NvTable` typed `Row` structs & `decode(table, row)` codegen (`41748955c1`, `packages/core/codegen/`)**:
