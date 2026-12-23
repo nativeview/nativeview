@@ -27,6 +27,7 @@ final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
     super.transform,
     required this.value,
     required this.placeholder,
+    this.placeholderColorRgba,
     required this.secure,
     required this.multiline,
     required this.readOnly,
@@ -45,6 +46,7 @@ final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
 
   final String value;
   final String placeholder;
+  final int? placeholderColorRgba;
   final bool secure;
   final bool multiline;
   final bool readOnly;
@@ -73,6 +75,7 @@ final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
       other.transform == transform &&
       other.value == value &&
       other.placeholder == placeholder &&
+      other.placeholderColorRgba == placeholderColorRgba &&
       other.secure == secure &&
       other.multiline == multiline &&
       other.readOnly == readOnly &&
@@ -100,6 +103,7 @@ final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
         transform,
         value,
         placeholder,
+        placeholderColorRgba,
         secure,
         multiline,
         readOnly,
@@ -175,6 +179,7 @@ final class NvTextInputFlutterOverlay extends NvTableOverlay<NvTextInputOverlayS
       transform: transform,
       value: s.str(table, row, TextInputTable.value),
       placeholder: s.str(table, row, TextInputTable.placeholder),
+      placeholderColorRgba: table.optU32(row, TextInputTable.placeholderColor),
       secure: secure,
       multiline: table.boolean(row, TextInputTable.multiline),
       readOnly: table.boolean(row, TextInputTable.readOnly),
@@ -558,12 +563,19 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
     final masked = isSecureInput(snap.secure, snap.inputKind);
     final effectiveMultiline = snap.multiline && !masked;
     final enabled = snap.visible && !snap.disabled;
-    final placeholderColor = Color.fromARGB(
-      ((cursorColor.toARGB32() >>> 24) * 0.5).round().clamp(0, 255),
-      (cursorColor.toARGB32() >>> 16) & 0xFF,
-      (cursorColor.toARGB32() >>> 8) & 0xFF,
-      cursorColor.toARGB32() & 0xFF,
-    );
+    final placeholderColor = snap.placeholderColorRgba != null
+        ? Color.fromARGB(
+            (snap.placeholderColorRgba! >>> 24) & 0xFF,
+            snap.placeholderColorRgba! & 0xFF,
+            (snap.placeholderColorRgba! >>> 8) & 0xFF,
+            (snap.placeholderColorRgba! >>> 16) & 0xFF,
+          )
+        : Color.fromARGB(
+            ((cursorColor.toARGB32() >>> 24) * 0.5).round().clamp(0, 255),
+            (cursorColor.toARGB32() >>> 16) & 0xFF,
+            (cursorColor.toARGB32() >>> 8) & 0xFF,
+            cursorColor.toARGB32() & 0xFF,
+          );
 
     return IgnorePointer(
       ignoring: !enabled,

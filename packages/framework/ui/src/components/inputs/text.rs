@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{ColorRgba, InteractionEvent};
 use nativeview_reactive::{Callback, CopyProp};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{
@@ -39,6 +39,8 @@ pub fn NativeTextInput(
     #[prop(default)] selection: OptProp<TextSelection>,
     #[prop(default = 0)] selection_gen: Prop<u32>,
     #[prop(default)] placeholder: OptTextProp,
+    /// Placeholder text color (the platform's placeholder color when unset).
+    #[prop(default)] placeholder_color: OptProp<ColorRgba>,
     #[prop(default)] pattern: OptTextProp,
     #[prop(default = false)] multiline: Prop<bool>,
     #[prop(default = false)] secure: Prop<bool>,
@@ -90,6 +92,7 @@ pub fn NativeTextInput(
     let selection_copy = selection.into_copy();
     let selection_gen_copy = selection_gen.into_copy();
     let placeholder_copy = placeholder.into_copy();
+    let placeholder_color_copy = placeholder_color.into_copy();
     let pattern_copy = pattern.into_copy();
     let multiline_copy = multiline.into_copy();
     let secure_copy = secure.into_copy();
@@ -127,6 +130,7 @@ pub fn NativeTextInput(
                 .get()
                 .map(Cow::into_owned)
                 .unwrap_or_default(),
+            placeholder_color: placeholder_color_copy.get().map(nativeview_store::Rgba::from),
             pattern: pattern_copy
                 .get()
                 .map(Cow::into_owned)

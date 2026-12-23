@@ -80,7 +80,8 @@ fn ssr_renders_input_and_textarea_attributes_and_escapes_values() {
             .multiline(true)
             .value("line1\n<script>x</script>")
             .pattern("ignored-on-textarea")
-            .placeholder("Notes");
+            .placeholder("Notes")
+            .placeholder_color(Some(nativeview_store::Rgba::new(10, 20, 30, 128)));
 
         tx.commit_into(&mut changes);
     }
@@ -112,6 +113,8 @@ fn ssr_renders_input_and_textarea_attributes_and_escapes_values() {
         !doc.contains("ignored-on-textarea"),
         "textarea must not emit pattern attr: {doc}"
     );
+    assert!(doc.contains("--nv-placeholder-color:rgba(10,20,30,"), "{doc}");
+    assert!(doc.contains("::placeholder{color:var(--nv-placeholder-color);opacity:1}"), "{doc}");
 }
 
 #[test]

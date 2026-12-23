@@ -264,12 +264,28 @@ impl WebTableSystem for TextInputWebSystem {
         out: &mut ResolvedNodeStyle,
     ) {
         if let Some(ti) = store.try_row::<TextInput>(node) {
+            if ti.placeholder_color().is_some() {
+                out.push_at_rule(
+                    "nv-ti-ph",
+                    "input[style*=\"--nv-placeholder-color\"]::placeholder,textarea[style*=\"--nv-placeholder-color\"]::placeholder{color:var(--nv-placeholder-color);opacity:1}",
+                );
+            }
             spans::resolve_spans_style(store, ti, out);
         }
     }
 
     fn write_inline_css(&self, store: &NodeStore, node: NodeId, out: &mut String) {
         if let Some(ti) = store.try_row::<TextInput>(node) {
+            if let Some(c) = ti.placeholder_color() {
+                let _ = write!(
+                    out,
+                    "--nv-placeholder-color:rgba({},{},{},{:.4});",
+                    c.r(),
+                    c.g(),
+                    c.b(),
+                    f32::from(c.a()) / 255.0
+                );
+            }
             spans::write_spans_inline_css(store, node, ti, out);
         }
     }

@@ -48,6 +48,7 @@ import io.github.nativeview.modules.textinput.generated.NvTextInputValues.InputM
 data class NvTextInputSnapshot(
     val value: String,
     val placeholder: String = "",
+    val placeholderColorRgba: Int? = null,
     val secure: Boolean = false,
     val multiline: Boolean = false,
     val readOnly: Boolean = false,
@@ -160,6 +161,11 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
         return NvTextInputSnapshot(
             value = scene.text(table, row, TextInput.VALUE),
             placeholder = scene.text(table, row, TextInput.PLACEHOLDER),
+            placeholderColorRgba = if (table.isPresent(row, TextInput.PLACEHOLDER_COLOR)) {
+                table.u32(row, TextInput.PLACEHOLDER_COLOR)
+            } else {
+                null
+            },
             secure = secure,
             multiline = table.bool(row, TextInput.MULTILINE),
             readOnly = table.bool(row, TextInput.READ_ONLY),
@@ -447,7 +453,10 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
                 // Single-line text centres vertically in its content box, as a web `<input>` does.
                 Box(contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart) {
                     if (fieldValue.text.isEmpty() && input.placeholder.isNotEmpty()) {
-                        BasicText(input.placeholder, style = style.copy(color = style.color.copy(alpha = 0.5f)))
+                        val phColor = input.placeholderColorRgba?.let { rgba ->
+                            Color((rgba and 0xFF000000.toInt()) or ((rgba and 0xFF) shl 16) or (rgba and 0xFF00) or ((rgba ushr 16) and 0xFF))
+                        } ?: style.color.copy(alpha = 0.5f)
+                        BasicText(input.placeholder, style = style.copy(color = phColor))
                     }
                     field()
                 }

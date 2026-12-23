@@ -224,12 +224,19 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
         const QString css = input_style_sheet(f->visual, node, f->text_color);
         if (f->widget->styleSheet() != css) f->widget->setStyleSheet(css);
       }
-      if (color_changed) {
+      {
+        QColor ph_col = style.color;
+        if (snap.placeholder_color_rgba.has_value()) {
+          const uint32_t c = *snap.placeholder_color_rgba;
+          ph_col = QColor(c & 0xFFu, (c >> 8u) & 0xFFu, (c >> 16u) & 0xFFu, (c >> 24u) & 0xFFu);
+        } else {
+          ph_col.setAlpha(style.color.alpha() / 2);
+        }
         QPalette pal = f->widget->palette();
-        QColor dim = style.color;
-        dim.setAlpha(style.color.alpha() / 2);
-        pal.setColor(QPalette::PlaceholderText, dim);
-        f->widget->setPalette(pal);
+        if (color_changed || pal.color(QPalette::PlaceholderText) != ph_col) {
+          pal.setColor(QPalette::PlaceholderText, ph_col);
+          f->widget->setPalette(pal);
+        }
       }
       if (f->widget->font() != style.font) f->widget->setFont(style.font);
 

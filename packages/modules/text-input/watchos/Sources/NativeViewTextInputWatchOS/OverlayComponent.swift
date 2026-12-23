@@ -26,6 +26,7 @@ public struct NvTextInputProps: Equatable, Sendable {
     public let selectionEnd: UInt32
     public let selectionGen: UInt32
     public let listensSelectionChange: Bool
+    public let placeholderColorRgba: UInt32?
 
     public init(
         value: String,
@@ -44,7 +45,8 @@ public struct NvTextInputProps: Equatable, Sendable {
         selectionStart: UInt32 = 0,
         selectionEnd: UInt32 = 0,
         selectionGen: UInt32 = 0,
-        listensSelectionChange: Bool = false
+        listensSelectionChange: Bool = false,
+        placeholderColorRgba: UInt32? = nil
     ) {
         self.value = value
         self.placeholder = placeholder
@@ -63,6 +65,7 @@ public struct NvTextInputProps: Equatable, Sendable {
         self.selectionEnd = selectionEnd
         self.selectionGen = selectionGen
         self.listensSelectionChange = listensSelectionChange
+        self.placeholderColorRgba = placeholderColorRgba
     }
 
     public var hintInput: NvTextInputHintInput {
@@ -111,7 +114,8 @@ public struct NvTextInputProps: Equatable, Sendable {
                 row,
                 eventsWord: NvTextInputTables.TextInput.eventsWord,
                 bit: NvTextInputTables.TextInput.Listeners.selectionChange
-            )
+            ),
+            placeholderColorRgba: table.u32(row, NvTextInputTables.TextInput.placeholderColor)
         )
     }
 }
@@ -247,12 +251,17 @@ public final class NvTextInputOverlayComponent: NvSwiftUIOverlayComponent, Senda
             fill = baseColor
         } else if !input.placeholder.isEmpty {
             text = input.placeholder
-            fill = NvColor(Rgba(
-                r: UInt8(min(255, max(0, Int((baseColor.red * 255).rounded())))),
-                g: UInt8(min(255, max(0, Int((baseColor.green * 255).rounded())))),
-                b: UInt8(min(255, max(0, Int((baseColor.blue * 255).rounded())))),
-                a: UInt8(min(255, max(1, Int((baseColor.alpha * 0.45 * 255).rounded()))))
-            )) ?? baseColor
+            if let packed = input.placeholderColorRgba {
+                guard let color = NvColor(Rgba(packed: packed)) else { return }
+                fill = color
+            } else {
+                fill = NvColor(Rgba(
+                    r: UInt8(min(255, max(0, Int((baseColor.red * 255).rounded())))),
+                    g: UInt8(min(255, max(0, Int((baseColor.green * 255).rounded())))),
+                    b: UInt8(min(255, max(0, Int((baseColor.blue * 255).rounded())))),
+                    a: UInt8(min(255, max(1, Int((baseColor.alpha * 0.45 * 255).rounded()))))
+                )) ?? baseColor
+            }
         } else {
             return
         }
@@ -331,12 +340,26 @@ private struct NvWatchTextInputView: View {
         )
     }
 
+    /// Styled prompt when the app sets `placeholder_color`; `nil` keeps the system prompt color.
+    private var prompt: Text? {
+        descriptor.props.placeholderColorRgba.map { packed in
+            let rgba = Rgba(packed: packed)
+            return Text(descriptor.props.placeholder).foregroundColor(Color(
+                .sRGB,
+                red: Double(rgba.r) / 255,
+                green: Double(rgba.g) / 255,
+                blue: Double(rgba.b) / 255,
+                opacity: Double(rgba.a) / 255
+            ))
+        }
+    }
+
     var body: some View {
         Group {
             if descriptor.props.secure {
-                SecureField(descriptor.props.placeholder, text: binding)
+                SecureField(descriptor.props.placeholder, text: binding, prompt: prompt)
             } else {
-                TextField(descriptor.props.placeholder, text: binding)
+                TextField(descriptor.props.placeholder, text: binding, prompt: prompt)
             }
         }
         .disabled(descriptor.props.disabled || descriptor.props.readOnly)
