@@ -291,20 +291,6 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     }
 
     let docs_backend = nativeview_docs_site::ssr::new_docs_web_backend(None);
-    let prose_island_scripts = docs_prose_islands_body_scripts(
-        &base_path,
-        wasm_manifest.as_ref(),
-        &encoded_island_srcs,
-        api_ref.is_some(),
-        false,
-    );
-    let playground_island_scripts = docs_prose_islands_body_scripts(
-        &base_path,
-        wasm_manifest.as_ref(),
-        &encoded_island_srcs,
-        api_ref.is_some(),
-        true,
-    );
     for page in &site.pages {
         let public_route = site_cfg.docs_route_for_content(&page.route);
         let page_title = format!("{} — Native View Engine", page.title);
@@ -323,11 +309,16 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             "{base_head}{}",
             markdown_alternate_link(&site_root, public_route.as_str(), &page.title)
         );
-        let page_scripts = if has_playground {
-            &playground_island_scripts
-        } else {
-            &prose_island_scripts
-        };
+        let page_scripts = docs_prose_islands_body_scripts(
+            &base_path,
+            wasm_manifest.as_ref(),
+            &encoded_island_srcs,
+            &ssg_assets.encoded_data_srcs,
+            Some(&ssg_assets.nav_manifest_rel),
+            ssg_assets.page_paths.get(&page.route).map(String::as_str),
+            api_ref.is_some(),
+            has_playground,
+        );
         let (html_len, css_len) = write_ssr_document(
             &ssr_out,
             &head,

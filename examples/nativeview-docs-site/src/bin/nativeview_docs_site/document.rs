@@ -426,6 +426,7 @@ pub(crate) fn hydration_bootstrap_script(
         "<script type=\"module\">\n\
          import init, {{ hydrate_docs_app }} from \"{escaped_entry}\";\n\
          (async () => {{\n\
+           if (typeof WebAssembly !== \"object\") return;\n\
            try {{\n\
 {fetch_stmts}\
              await init();\n\
