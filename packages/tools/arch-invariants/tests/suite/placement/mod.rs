@@ -163,6 +163,18 @@ fn host_prod_loc_within_ratchet() {
     assert_no_violations("[INV:host-prod-loc-ratchet]", &live::check_host_prod_loc(repo_index()));
 }
 
+/// [INV:module-foreign-leaf-thin] production non-Rust LOC per `packages/modules/<module>/<platform>/`
+/// foreign leaf stays <= 250 LOC (or within its shrink-only ceiling in `MODULE_FOREIGN_LEAF_LOC_CEILINGS`).
+#[test]
+fn module_foreign_leaves_stay_thin() {
+    assert_no_violations(
+        "[INV:module-foreign-leaf-thin]",
+        &nativeview_arch_invariants::placement::module_leaves::check_module_foreign_leaf_thin(
+            repo_index(),
+        ),
+    );
+}
+
 /// [INV:backend-prod-loc-ratchet] [INV:host-prod-loc-ratchet] mutation: a one-line bump, a shrink
 /// past the slack, an unknown unit and a vanished unit each fail.
 #[test]

@@ -11,12 +11,14 @@
 //!   and at least [`R2_MIN_TOKENS`] tokens (bodies of R1 size are R1's).
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use nativeview_hash::xxh64;
 
 use crate::source_lexer::Lang;
 
 use super::extract::FnDef;
+use super::near::NearFingerprint;
 use super::tokenize::{Kind, Tokens};
 
 pub const R1_MIN_TOKENS: usize = 30;
@@ -68,6 +70,7 @@ pub struct FnRecord {
     pub hash: u64,
     pub is_free: bool,
     pub family: Family,
+    pub near: Option<Arc<NearFingerprint>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -220,10 +223,31 @@ fn binding_slot<'a>(order: &mut Vec<&'a str>, name: &'a str) -> u32 {
 
 /// The alpha-renamed hash of `def`'s body; `buf` is scratch space.
 pub fn body_hash(lang: Lang, t: &Tokens<'_>, def: &FnDef, declared: &[&str], buf: &mut Vec<u8>) -> u64 {
+    body_hash_with_offsets(lang, t, def, declared, buf, None)
+}
+
+/// The alpha-renamed hash of `def`'s body, optionally recording each normalized token's byte start
+/// offset in `buf` (plus the final byte length as the sentinel element so token `i` spans
+/// `offsets[i]..offsets[i + 1]`).
+pub fn body_hash_with_offsets(
+    lang: Lang,
+    t: &Tokens<'_>,
+    def: &FnDef,
+    declared: &[&str],
+    buf: &mut Vec<u8>,
+    mut offsets: Option<&mut Vec<usize>>,
+) -> u64 {
     buf.clear();
+    if let Some(offs) = offsets.as_deref_mut() {
+        offs.clear();
+        offs.reserve(def.end - def.body + 2);
+    }
     let mut order: Vec<&str> = Vec::with_capacity(declared.len());
     let mut frames: Vec<Frame> = Vec::with_capacity(8);
     for k in def.body..=def.end {
+        if let Some(offs) = offsets.as_deref_mut() {
+            offs.push(buf.len());
+        }
         let tok = t.toks[k];
         let prev = t.prev(k);
         let next = if k < def.end { t.text(k + 1) } else { "" };
@@ -336,6 +360,9 @@ pub fn body_hash(lang: Lang, t: &Tokens<'_>, def: &FnDef, declared: &[&str], buf
                 _ => {}
             }
         }
+    }
+    if let Some(offs) = offsets {
+        offs.push(buf.len());
     }
     xxh64(buf, 0)
 }

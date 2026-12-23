@@ -8,6 +8,7 @@ use nativeview_arch_invariants::{
     is_cfg_test_attr, native_build, purity,
 };
 
+mod anti_slop;
 mod app_export;
 mod ast;
 mod dup_functions;

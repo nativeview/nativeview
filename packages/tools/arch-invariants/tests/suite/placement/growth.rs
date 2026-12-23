@@ -101,6 +101,37 @@ fn growth_is_detected_and_needs_a_justification() {
         ["CORE_CMAKE_NV_TARGETS nv::camera_apple (new row)"]
     );
 
+    let mod_leaf = |rows: &str| format!("pub const MODULE_FOREIGN_LEAF_LOC_CEILINGS: &[ModuleForeignLeafCeiling] = &[{rows}];");
+    assert_eq!(
+        growth_keys("MODULE_FOREIGN_LEAF_LOC_CEILINGS", &mod_leaf(r#"("camera", "apple", 400)"#), &mod_leaf(r#"("camera", "apple", 401), ("audio", "android", 300)"#)),
+        [
+            "MODULE_FOREIGN_LEAF_LOC_CEILINGS audio android (new row)",
+            "MODULE_FOREIGN_LEAF_LOC_CEILINGS camera apple (raised 400 → 401)",
+        ]
+    );
+    assert!(growth_keys("MODULE_FOREIGN_LEAF_LOC_CEILINGS", &mod_leaf(r#"("camera", "apple", 400)"#), &mod_leaf(r#"("camera", "apple", 350)"#)).is_empty());
+
+    let ui_prim = |rows: &str| format!("pub const UI_BYPASSES_PRIMITIVES_ALLOWLIST: &[&str] = &[{rows}];");
+    assert_eq!(
+        growth_keys("UI_BYPASSES_PRIMITIVES_ALLOWLIST", &ui_prim(r#""a.rs""#), &ui_prim(r#""a.rs", "b.rs""#)),
+        ["UI_BYPASSES_PRIMITIVES_ALLOWLIST b.rs (new row)"]
+    );
+    let docs_prim = |rows: &str| format!("pub const DOCS_SHADOW_PRIMITIVES_ALLOWLIST: &[&str] = &[{rows}];");
+    assert_eq!(
+        growth_keys("DOCS_SHADOW_PRIMITIVES_ALLOWLIST", &docs_prim(r#""a.rs""#), &docs_prim(r#""a.rs", "b.rs""#)),
+        ["DOCS_SHADOW_PRIMITIVES_ALLOWLIST b.rs (new row)"]
+    );
+    let dup_host = |rows: &str| format!("pub const DUPLICATE_HOST_RUNTIME_ALLOWLIST: &[(&str, &str)] = &[{rows}];");
+    assert_eq!(
+        growth_keys("DUPLICATE_HOST_RUNTIME_ALLOWLIST", &dup_host(r#"("a.swift", "Foo")"#), &dup_host(r#"("a.swift", "Foo"), ("b.swift", "Bar")"#)),
+        ["DUPLICATE_HOST_RUNTIME_ALLOWLIST b.swift Bar (new row)"]
+    );
+    let near_dup = |rows: &str| format!("pub const NEAR_DUP_FUNCTION_ALLOWLIST: &[(&str, &str)] = &[{rows}];");
+    assert_eq!(
+        growth_keys("NEAR_DUP_FUNCTION_ALLOWLIST", &near_dup(r#"("a::f", "b::g")"#), &near_dup(r#"("a::f", "b::g"), ("c::h", "d::k")"#)),
+        ["NEAR_DUP_FUNCTION_ALLOWLIST c::h d::k (new row)"]
+    );
+
     // An unparseable element inside a ratcheted table is reported instead of silently skipped.
     let cmake_table = RATCHET_TABLES.iter().find(|t| t.constant == "APPROVED_HOST_CMAKE_TARGETS").expect("table");
     let broken = approved_cmake(r#"("hosts/android-shell/CMakeLists.txt", "nv_android_shell"), obfuscated_const_row"#);

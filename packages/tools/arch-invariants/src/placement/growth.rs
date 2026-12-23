@@ -95,6 +95,12 @@ fn pair_row(atoms: &[Atom]) -> Option<Row> {
     Some(Row { key: format!("{} {}", ss.first()?, ss.get(1)?), grade: grade.into(), size: first_int(atoms) })
 }
 
+/// `(a, b)` keyed rows with optional numeric ceiling (no permanent/retiring grade).
+fn pair_key_row(atoms: &[Atom]) -> Option<Row> {
+    let ss = strs(atoms);
+    Some(Row { key: format!("{} {}", ss.first()?, ss.get(1)?), grade: String::new(), size: first_int(atoms) })
+}
+
 /// `(unit, ceiling)` rows and plain name lists.
 fn first_str_row(atoms: &[Atom]) -> Option<Row> {
     Some(Row { key: (*strs(atoms).first()?).to_string(), grade: String::new(), size: first_int(atoms) })
@@ -120,6 +126,11 @@ pub const RATCHET_TABLES: &[RatchetTable] = &[
     table("packages/tools/arch-invariants/src/native/tui.rs", "TUI_LEAF_EXEMPTIONS", Direction::ShrinkOnly, first_str_row),
     table("packages/tools/arch-invariants/src/dag/web/slim.rs", "ALLOWED_SSR_WEB_MODULE_LEAVES", Direction::ShrinkOnly, first_str_row),
     table("packages/tools/arch-invariants/src/scene/schema_only.rs", "CORE_TABLES_ALLOWED_MODULES", Direction::ShrinkOnly, first_str_row),
+    table("packages/tools/arch-invariants/src/placement/module_leaves/baseline.rs", "MODULE_FOREIGN_LEAF_LOC_CEILINGS", Direction::ShrinkOnly, pair_key_row),
+    table("packages/tools/arch-invariants/src/guards/ui_primitives.rs", "UI_BYPASSES_PRIMITIVES_ALLOWLIST", Direction::ShrinkOnly, first_str_row),
+    table("packages/tools/arch-invariants/src/guards/ui_primitives.rs", "DOCS_SHADOW_PRIMITIVES_ALLOWLIST", Direction::ShrinkOnly, first_str_row),
+    table("packages/tools/arch-invariants/src/host_runtimes/duplicates.rs", "DUPLICATE_HOST_RUNTIME_ALLOWLIST", Direction::ShrinkOnly, pair_key_row),
+    table("packages/tools/arch-invariants/src/dup_functions/near/baseline.rs", "NEAR_DUP_FUNCTION_ALLOWLIST", Direction::ShrinkOnly, pair_key_row),
 ];
 
 fn atoms(expr: &syn::Expr, out: &mut Vec<Atom>) {

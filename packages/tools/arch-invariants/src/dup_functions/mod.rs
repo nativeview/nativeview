@@ -15,6 +15,7 @@ mod bindings;
 mod extract;
 mod fingerprint;
 mod keywords;
+pub mod near;
 pub(crate) mod tokenize;
 
 use std::num::NonZero;
@@ -22,6 +23,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
 
 pub use fingerprint::{DuplicateGroup, Family, FnRecord, Member, Rule, R1_MIN_TOKENS, R2_MIN_TOKENS};
+pub use near::{
+    check_near_duplicate_functions, evaluate_near_duplicates, find_near_duplicate_pairs,
+    find_near_duplicates, NearDuplicatePair, NearDuplicateReport, NEAR_DUP_FUNCTION_ALLOWLIST,
+    NEAR_DUP_MIN_TOKENS,
+};
 
 use crate::source::memo::ContentMemo;
 use crate::source_lexer::Lang;
@@ -104,6 +110,7 @@ struct FnTemplate {
     hash: u64,
     is_free: bool,
     family: fingerprint::Family,
+    near: Option<Arc<near::NearFingerprint>>,
 }
 
 static FN_RECORDS_MEMO: LazyLock<ContentMemo<Lang, Arc<[FnTemplate]>>> = LazyLock::new(ContentMemo::new);
@@ -126,15 +133,29 @@ pub fn function_records(rel: &str, lang: Lang, text: &str, buf: &mut Vec<u8>) ->
         }
         let newlines: Vec<usize> = text.bytes().enumerate().filter_map(|(i, b)| (b == b'\n').then_some(i)).collect();
         let family = fingerprint::Family::of(lang);
+        let mut offsets: Vec<usize> = Vec::new();
         let items: Vec<FnTemplate> = defs
             .iter()
             .map(|def| {
                 let tokens = def.end - def.body + 1;
-                let hash = if tokens < R2_MIN_TOKENS || (!def.is_free && tokens < R1_MIN_TOKENS) {
-                    0
+                let (hash, near_fp) = if tokens < R2_MIN_TOKENS || (!def.is_free && tokens < R1_MIN_TOKENS) {
+                    (0, None)
                 } else {
                     let declared = bindings::declared(lang, &t, def);
-                    fingerprint::body_hash(lang, &t, def, &declared, buf)
+                    if tokens >= near::NEAR_DUP_MIN_TOKENS {
+                        let h = fingerprint::body_hash_with_offsets(
+                            lang,
+                            &t,
+                            def,
+                            &declared,
+                            buf,
+                            Some(&mut offsets),
+                        );
+                        let fp = near::build_near_fingerprint(buf, &offsets).map(Arc::new);
+                        (h, fp)
+                    } else {
+                        (fingerprint::body_hash(lang, &t, def, &declared, buf), None)
+                    }
                 };
                 FnTemplate {
                     name: def.name.clone(),
@@ -143,6 +164,7 @@ pub fn function_records(rel: &str, lang: Lang, text: &str, buf: &mut Vec<u8>) ->
                     hash,
                     is_free: def.is_free,
                     family,
+                    near: near_fp,
                 }
             })
             .collect();
@@ -160,6 +182,7 @@ pub fn function_records(rel: &str, lang: Lang, text: &str, buf: &mut Vec<u8>) ->
             hash: tpl.hash,
             is_free: tpl.is_free,
             family: tpl.family,
+            near: tpl.near.clone(),
         })
         .collect()
 }

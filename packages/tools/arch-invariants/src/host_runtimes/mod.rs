@@ -16,6 +16,7 @@ use nativeview_store::Length;
 use crate::{RepoIndex, Violation};
 
 pub mod decl;
+pub mod duplicates;
 
 use decl::Syntax;
 

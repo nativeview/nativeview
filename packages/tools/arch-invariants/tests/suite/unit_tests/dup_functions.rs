@@ -1,7 +1,10 @@
 //! `[INV:no-duplicate-functions]` detector: Type-2 catches across languages and the false
 //! positives it must never report.
 
-use nativeview_arch_invariants::dup_functions::{evaluate, find_duplicates, function_records, DuplicateGroup, Rule};
+use nativeview_arch_invariants::dup_functions::{
+    evaluate, evaluate_near_duplicates, find_duplicates, find_near_duplicates, function_records,
+    DuplicateGroup, Rule,
+};
 use nativeview_arch_invariants::source_lexer::Lang;
 
 fn names(g: &DuplicateGroup) -> Vec<&str> {
@@ -346,4 +349,142 @@ fn script_default_values_and_kotlin_generic_destructuring_do_not_leak_bindings()
         &[("a/A.kt", &kotlin("String", "a", "b")), ("b/B.kt", &kotlin("String", "map", "count"))],
         &[(Rule::SameBody, &["inspect", "inspect"])],
     );
+}
+
+#[test]
+fn near_duplicate_detector_catches_type3_clones_and_rejects_dissimilar_or_exact() {
+    let base = r#"
+fn compute_layout_metrics(items: &[f32], scale: f32, pad: f32) -> (f32, f32, f32) {
+    let mut sum = 0.0_f32;
+    let mut sq_sum = 0.0_f32;
+    let mut min_val = f32::MAX;
+    let mut max_val = f32::MIN;
+    let mut finite_count = 0usize;
+    for &raw in items {
+        if !raw.is_finite() {
+            continue;
+        }
+        let adjusted = (raw * scale) + pad;
+        sum += adjusted;
+        sq_sum += adjusted * adjusted;
+        finite_count += 1;
+        if adjusted < min_val {
+            min_val = adjusted;
+        }
+        if adjusted > max_val {
+            max_val = adjusted;
+        }
+    }
+    let count = finite_count.max(1) as f32;
+    let mean = sum / count;
+    let spread = (sq_sum / count) - (mean * mean);
+    (min_val, mean + spread * 0.0, max_val)
+}
+"#;
+    // Type-3 clone: renamed variables + tiny 1-token difference (`max(1)` -> `max(2)`) -> Jaccard >= 0.80, size ratio >= 0.70, >= 60 tokens.
+    let near = r#"
+fn measure_track_bounds(values: &[f32], factor: f32, margin: f32) -> (f32, f32, f32) {
+    let mut total = 0.0_f32;
+    let mut sq_total = 0.0_f32;
+    let mut lo = f32::MAX;
+    let mut hi = f32::MIN;
+    let mut valid = 0usize;
+    for &v in values {
+        if !v.is_finite() {
+            continue;
+        }
+        let scaled = (v * factor) + margin;
+        total += scaled;
+        sq_total += scaled * scaled;
+        valid += 1;
+        if scaled < lo {
+            lo = scaled;
+        }
+        if scaled > hi {
+            hi = scaled;
+        }
+    }
+    let denom = valid.max(2) as f32;
+    let avg = total / denom;
+    let variance = (sq_total / denom) - (avg * avg);
+    (lo, avg + variance * 0.0, hi)
+}
+"#;
+    // Partial clone below 0.80 Jaccard threshold (must NOT be flagged).
+    let partial = r#"
+fn compute_clamped_metrics(items: &[f32], scale: f32, pad: f32) -> (f32, f32, f32) {
+    let mut sum = 1.0_f32;
+    let mut min_val = 0.0_f32;
+    let mut max_val = 100.0_f32;
+    for &raw in items {
+        let adjusted = ((raw * scale) + pad).clamp(min_val, max_val);
+        sum += adjusted * 2.0;
+        if adjusted < min_val {
+            min_val = adjusted + 1.0;
+        }
+        if adjusted > max_val {
+            max_val = adjusted - 1.0;
+        }
+    }
+    let count = items.len().max(1) as f32;
+    (min_val, sum / count, max_val)
+}
+"#;
+    // Different logic of similar length (must NOT be flagged).
+    let different = r#"
+fn parse_header_tokens(input: &str, limit: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in input.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = trimmed.split_once(':') {
+            out.push(format!("{}={}", k.trim(), v.trim()));
+            if out.len() >= limit {
+                break;
+            }
+        }
+    }
+    out
+}
+"#;
+
+    let pairs = find_near_duplicates(&[
+        ("a/src/metrics.rs", base),
+        ("b/src/tracks.rs", near),
+        ("c/src/partial.rs", partial),
+        ("d/src/headers.rs", different),
+    ]);
+    assert_eq!(pairs.len(), 1, "expected exactly 1 Type-3 near-duplicate pair: {pairs:#?}");
+    assert_eq!(pairs[0].a.name, "compute_layout_metrics");
+    assert_eq!(pairs[0].b.name, "measure_track_bounds");
+    assert!(pairs[0].jaccard_bp >= 8_000, "Jaccard should be >= 80%: {}", pairs[0].jaccard_bp);
+
+    // Exact Type-2 duplicate is skipped (already handled by `check_duplicate_functions`).
+    let exact_pairs = find_near_duplicates(&[("a/src/a.rs", base), ("b/src/b.rs", base)]);
+    assert!(exact_pairs.is_empty(), "exact Type-2 duplicates must be skipped: {exact_pairs:#?}");
+
+    // Short functions (< 60 tokens) are out of scope.
+    let short_a = "fn s1(x: i32) -> i32 { let a = x + 1; let b = a * 2; b + 3 }\n";
+    let short_b = "fn s2(y: i32) -> i32 { let a = y + 1; let b = a * 2; b + 4 }\n";
+    assert!(find_near_duplicates(&[("a/a.rs", short_a), ("b/b.rs", short_b)]).is_empty());
+
+    // Evaluation enforces allowlist + stale removal.
+    let key = pairs[0].allowlist_key();
+    let allow = [(key.0.as_str(), key.1.as_str())];
+    assert!(evaluate_near_duplicates(3, pairs.clone(), &allow).violations.is_empty());
+    let unlisted = evaluate_near_duplicates(3, pairs, &[]);
+    assert_eq!(unlisted.violations.len(), 1);
+    let stale = evaluate_near_duplicates(3, Vec::new(), &allow);
+    assert_eq!(stale.len_violations(), 1);
+}
+
+trait ReportExt {
+    fn len_violations(&self) -> usize;
+}
+impl ReportExt for nativeview_arch_invariants::dup_functions::NearDuplicateReport {
+    fn len_violations(&self) -> usize {
+        self.violations.len()
+    }
 }

@@ -3,9 +3,10 @@
 
 use nativeview_arch_invariants::{
     apple_platforms_guard, assert_no_violations, assert_staged_ratchet, ast_layout, bench, dag,
-    docs_site_ui_guard, dom_readback, hot_path, hygiene, inline_style_keys, is_self_invariant_file,
-    langtabs_guard, progress_guard, purity, repo_index, scene_abi_guard, showcase_docs_guard,
-    spec_registry, theme_hygiene, ui_focus_guard, viewport_meta_guard, Stage, Violation,
+    docs_site_ui_guard, dom_readback, dup_functions, hot_path, hygiene, inline_style_keys,
+    is_self_invariant_file, langtabs_guard, progress_guard, purity, repo_index, scene_abi_guard,
+    showcase_docs_guard, spec_registry, theme_hygiene, ui_focus_guard, ui_primitives_guard,
+    viewport_meta_guard, Stage, Violation,
 };
 
 // ============================================================================
@@ -437,5 +438,31 @@ fn spec_module_docs_avoid_rust_only_idioms() {
     assert_no_violations(
         "Spec `///` doc comments under packages/modules/<cap>/src/spec.rs stay language-neutral across all SDK targets ([INV:spec-docs-language-neutral])",
         &langtabs_guard::check_spec_docs_language_neutral(idx),
+    );
+}
+
+/// Enforces [INV:ui-composes-primitives].
+#[test]
+fn ui_components_compose_headless_primitives() {
+    let idx = repo_index();
+    assert_no_violations(
+        "Styled UI components compose `nativeview_primitives::` and `packages/framework/docs/src/primitives/` holds no shadow primitives ([INV:ui-composes-primitives])",
+        &ui_primitives_guard::check_ui_composes_primitives(idx),
+    );
+}
+
+/// Enforces [INV:no-near-duplicate-functions].
+#[test]
+fn no_near_duplicate_functions_workspace_wide() {
+    let idx = repo_index();
+    let report = dup_functions::check_near_duplicate_functions(idx);
+    assert!(
+        report.functions > 10_000,
+        "the near-duplicate function scan must extract the workspace's functions so it cannot pass vacuously (got {})",
+        report.functions
+    );
+    assert_no_violations(
+        "Zero unbaselined Type-3 near-duplicate functions (>= 60 tokens, 7-gram Jaccard >= 0.80, size ratio >= 0.70) ([INV:no-near-duplicate-functions])",
+        &report.violations,
     );
 }
