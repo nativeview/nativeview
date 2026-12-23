@@ -322,6 +322,7 @@ pub(crate) fn rebuild_dev_web(
                 manifest,
                 out_dir,
                 crate::cargo_env::BuildProfile::Debug,
+                nativeview_cli::manifest::WebEngine::Wasm,
                 &[],
                 &toolchain,
                 Some(&sink),

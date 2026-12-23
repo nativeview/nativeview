@@ -710,6 +710,7 @@ fn web_bundle_errors_without_web_feature_or_missing_assets() {
         &NvManifest::default(),
         Path::new("/tmp/out"),
         BuildProfile::Debug,
+        nativeview_cli::manifest::WebEngine::Wasm,
         &[],
     )
     .expect_err("must reject package without [features] web");

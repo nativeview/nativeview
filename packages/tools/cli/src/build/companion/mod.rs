@@ -469,6 +469,7 @@ pub(crate) fn run_companion_build(opts: AppBuildOptions, cwd: &Path) -> Result<S
     let plan_cfg = ResolvedBuildPlan {
         target,
         shell,
+        web_engine: nativeview_cli::manifest::WebEngine::Wasm,
         out_dir,
         release: opts.release,
         profile: BuildProfile::from_release(opts.release, false),

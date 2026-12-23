@@ -4,7 +4,7 @@ mod mobile;
 
 use std::collections::BTreeMap;
 
-use nativeview_cli::manifest::NvManifest;
+use nativeview_cli::manifest::{NvManifest, WebEngine};
 
 use self::mobile::{format_android_plan, format_ios_sim_plan};
 use super::apple::ios_device::IosDeviceBuildOptions;
@@ -90,14 +90,38 @@ pub(crate) fn format_app_plan(
             }
         }
         BuildTarget::Web => {
-            let wasm_cmd = app_wasm_spec(app, plan.profile, &plan.features).cargo_args().join(" ");
             let pwa_dir = plan.out_dir.join("pwa");
-            out.push_str(&format!("[1/3] WASM cdylib\n  cmd  cargo {wasm_cmd}\n\n"));
-            out.push_str(&format!(
-                "[2/3] JS/WASM bindings (--target web)\n  out  {}/pkg\n\n",
-                pwa_dir.display()
-            ));
-            out.push_str(&format!("[3/3] Web bundle\n  pwa  {}\n", pwa_dir.display()));
+            match plan.web_engine {
+                WebEngine::Wasm => {
+                    let wasm_cmd = app_wasm_spec(app, plan.profile, &plan.features).cargo_args().join(" ");
+                    out.push_str(&format!("[1/3] WASM cdylib\n  cmd  cargo {wasm_cmd}\n\n"));
+                    out.push_str(&format!(
+                        "[2/3] JS/WASM bindings (--target web)\n  out  {}/pkg\n\n",
+                        pwa_dir.display()
+                    ));
+                    out.push_str(&format!("[3/3] Web bundle (engine=wasm)\n  pwa  {}\n", pwa_dir.display()));
+                }
+                WebEngine::Dual => {
+                    let wasm_cmd = app_wasm_spec(app, plan.profile, &plan.features).cargo_args().join(" ");
+                    out.push_str(&format!("[1/4] WASM cdylib\n  cmd  cargo {wasm_cmd}\n\n"));
+                    out.push_str(&format!(
+                        "[2/4] JS/WASM bindings (--target web)\n  out  {}/pkg\n\n",
+                        pwa_dir.display()
+                    ));
+                    out.push_str(&format!(
+                        "[3/4] Zero-WASM JS fallback (rustc-codegen-js)\n  out  {}/assets\n\n",
+                        pwa_dir.display()
+                    ));
+                    out.push_str(&format!("[4/4] Dual web bundle (engine=dual)\n  pwa  {}\n", pwa_dir.display()));
+                }
+                WebEngine::Js => {
+                    out.push_str(&format!(
+                        "[1/2] Zero-WASM JS cdylib (rustc-codegen-js)\n  out  {}/assets\n\n",
+                        pwa_dir.display()
+                    ));
+                    out.push_str(&format!("[2/2] JS-only web bundle (engine=js)\n  pwa  {}\n", pwa_dir.display()));
+                }
+            }
             if manifest.web.extension.is_some() {
                 out.push_str(&format!("  ext  {}\n", plan.out_dir.join("extension").display()));
             }

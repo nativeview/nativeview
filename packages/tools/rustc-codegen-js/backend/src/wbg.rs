@@ -541,6 +541,27 @@ fn export_to_js(exp: &Export<'_>, reachable: &HashSet<String>) -> Option<Expr> {
         if let Some(free_sym) = find_export_sym(reachable, &free_base) {
             fields.push(("free", jsast::id(free_sym)));
         }
+        match &exp.method_kind {
+            MethodKind::Constructor => {
+                fields.push(("op", jsast::string("constructor")));
+            }
+            MethodKind::Operation(op) => {
+                if op.is_static {
+                    fields.push(("is_static", jsast::boolean(true)));
+                }
+                match &op.kind {
+                    OperationKind::Getter(prop) => {
+                        fields.push(("op", jsast::string("getter")));
+                        fields.push(("prop", jsast::string(*prop)));
+                    }
+                    OperationKind::Setter(prop) => {
+                        fields.push(("op", jsast::string("setter")));
+                        fields.push(("prop", jsast::string(*prop)));
+                    }
+                    _ => {}
+                }
+            }
+        }
         wasm_bindgen_shared::struct_function_export_name(c, exp.function.name)
     } else {
         wasm_bindgen_shared::free_function_export_name(exp.function.name)
@@ -580,21 +601,12 @@ mod tests {
             comments: Vec::new(),
             consumed: false,
             function: Function {
-                args: Vec::new(),
-                asyncness: false,
-                jspi: false,
-                name,
-                generate_typescript: false,
-                generate_jsdoc: false,
-                variadic: false,
-                ret_ty_override: None,
-                ret_desc: None,
+                args: Vec::new(), asyncness: false, jspi: false, name,
+                generate_typescript: false, generate_jsdoc: false, variadic: false,
+                ret_ty_override: None, ret_desc: None,
             },
             js_namespace: None,
-            method_kind: MethodKind::Operation(Operation {
-                is_static: false,
-                kind: OperationKind::Regular,
-            }),
+            method_kind: MethodKind::Operation(Operation { is_static: false, kind: OperationKind::Regular }),
             start,
         }
     }

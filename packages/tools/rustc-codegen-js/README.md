@@ -6,18 +6,44 @@ library's MIR stay rustc's, and where an LLVM backend would write machine code t
 JavaScript, with source maps, an optional minifier and an ES module mode.
 
 NativeView uses it to run Rust where WebAssembly is unavailable, for example Safari with Lockdown
-Mode enabled. It is not wired into NativeView's web build yet; see Status below.
+Mode enabled. Use `--web-engine dual` (WASM primary + zero-WASM JS fallback with 0 bytes downloaded
+in WASM browsers) or `--web-engine js` (JS-only) with `nv build -t web` and `nv docs build`, or set
+`[web].engine = "dual"` in `nativeview.toml`.
+
+## Using with `nv build` and `nv docs build`
+
+```sh
+# Dual bundle: WASM primary (0 bytes of JS fallback fetched in normal browsers) + automatic
+# zero-WASM JS fallback with SHA-384 SRI when WebAssembly is unavailable (e.g. Safari Lockdown Mode).
+nv build -t web --release --web-engine dual
+
+# JS-only bundle (skips wasm-bindgen and wasm-opt):
+nv build -t web --release --web-engine js
+
+# Documentation site dual bundle:
+nv docs build --web-engine dual
+```
+
+You can also configure the default web engine declaratively in `nativeview.toml`:
+
+```toml
+[web]
+engine = "dual" # "wasm" (default) | "dual" | "js"
+```
+
+Environment overrides for `nativeview_web_pack::js_codegen`: `NV_CODEGEN_JS_DYLIB`,
+`NV_CODEGEN_JS_SYSROOT`, `NV_CODEGEN_JS_RUNTIME_DIR`, and `NV_CODEGEN_JS_TOOLCHAIN`.
 
 ## Status
 
-The backend compiles `#![no_core]`, `#![no_std]`, and full `std` crates (including `web-sys` / `js-sys` / `#[wasm_bindgen]` apps) against `core`, `alloc`, and `std`, which `scripts/build_sysroot.sh` compiles into a `wasm32-unknown-unknown` sysroot. `{:?}` (`Debug`), `std::collections::{HashMap, HashSet}` (backed by a two-tier JS `Map` kernel rather than `hashbrown`), `Mutex`, `OnceLock`, `thread_local!`, and a zero-WASM `wasm-bindgen` runtime (`backend/src/wbg.rs`, `runtime/{wbg,wbg_bind}.js`) are supported.
+The backend compiles `#![no_core]`, `#![no_std]`, and full `std` crates (including `web-sys` / `js-sys` / `#[wasm_bindgen]` apps with `#[wasm_bindgen(start)]` and exported struct getters/setters) against `core`, `alloc`, and `std`, which `scripts/build_sysroot.sh` (and `nativeview_web_pack::js_codegen`'s cached sysroot builder under `<target_dir>/nv-codegen-js/`) compiles into a `wasm32-unknown-unknown` sysroot. `{:?}` (`Debug`), `std::collections::{HashMap, HashSet}` (backed by a two-tier JS `Map` kernel rather than `hashbrown`), `Mutex`, `OnceLock`, `thread_local!`, and a zero-WASM `wasm-bindgen` runtime (`backend/src/wbg.rs`, `runtime/{wbg,wbg_bind}.js`) are supported.
 
-Verified in headless Chrome with `--js-flags=--jitless` (`WebAssembly` undefined, runtime `shim.js` is `171.5 KiB` raw / `43.4 KiB` gzip):
+Verified in headless Chrome with `--js-flags=--jitless` (`WebAssembly` undefined; `oxc`-minified runtime `shim.js` is `71.0 KiB` raw / `18.6 KiB` gzip / `16.8 KiB` brotli):
 
-| Crate | Mode | Raw JS | Gzip JS | Hybrid funcs | `--jitless` init / mount | Verified interactions |
+| Crate | Mode | Raw JS | Gzip / Brotli JS | Hybrid funcs | `--jitless` hydrate / mount | Verified interactions |
 |---|---|---:|---:|---:|---:|---|
-| `nativeview-embed-card` (`--features web`) | `js-minify=on` | `5.08 MiB` | `875.6 KiB` | `0 / 15,398` (`0.0%`) | `4.1 ms` / `107.1 ms` | Renders `20×20` `#0ea5e9` `<svg>` icon; button increments `Count: 0 -> 1` and emits `on_increment`, 0 errors |
-| `nativeview-docs-site` (default features) | `js-minify=on` | `40.16 MiB` | `5.49 MiB` | `3 / 134,576` (`0.0%`) | `11.5 ms` / `3.62 s` | Full docs page render (1,074 DOM nodes, sidebar, top nav, code block, TOC), 0 errors |
+| `nativeview-embed-card` (`--features web`) | `js-minify=on` | `5.08 MiB` | `875.6 KiB` gz | `0 / 15,398` (`0.0%`) | `4.1 ms` / `107.1 ms` | Renders `20×20` `#0ea5e9` `<svg>` icon; button increments `Count: 0 -> 1` and emits `on_increment`, 0 errors |
+| `nativeview-docs-site` (`--web-engine dual`) | `js-minify=on` | `36.64 MiB` | `5.15 MiB` gz / `3.56 MiB` br | `3 / 134,576` (`0.0%`) | `3.65 s` (518 adopted, 0 mismatches) | Normal Chrome loads WASM (`272 ms`, 0 bytes of fallback requested); `--jitless` Chrome loads `shim` + `fallback` with SRI, hydrates `/docs/`, and SPA-navigates to `/docs/modules`, 0 errors |
 
 Stdlib collections and smart pointers (`HashMap`, `HashSet`, `BTreeMap`, `Vec<T>`, `String`, `Box`, `Rc`/`Arc`) use JS-native storage in the Object-model path (`patches/hash/`, `patches/btree/`, `patches/raw_vec/mod.rs`, `patches/0005-string-js-native.patch`, `patches/0006-box-rc-arc-js-native.patch`, `backend/src/interop/{hmap,vec,str,alloc_markers}.rs`): `HashMap`/`HashSet` use a direct JS `Map` for stdlib primitive, string, and `TypeId` keys with standard hashers and a hash-bucket JS `Map` fallback for all other `(K, S)` pairs; `Vec<T>` allocates plain JS `Array` buffers for non-ZST `T ∉ ByteSet` (zero allocation for ZSTs, linear memory for `T ∈ ByteSet`); and `String` keeps a native JS `string` on the fast path while lazily demoting to `Vec<u8>` on mutable byte access (`as_mut_vec`, `as_mut_str`, `into_bytes`, `into_raw_parts`).
 

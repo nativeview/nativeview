@@ -456,4 +456,65 @@ function loadRuntime() {
   assert.deepEqual(events, ["start:function:true", "ping:42"]);
 }
 
+// 10. Exported struct #[wasm_bindgen(getter)] / setter bindings.
+{
+  const ctx = loadRuntime();
+  const rt = ctx.__rt;
+  const w = rt._wbg;
+  let stored = 17;
+  ctx.__wbg_programs = [{
+    inline_js: [],
+    imports: [],
+    structs: [{ name: "DocsCtrl", new_shim: "__wbg_docsctrl_new_test" }],
+    exports: [
+      {
+        name: "adopted_nodes",
+        class: "DocsCtrl",
+        op: "getter",
+        prop: "adopted_nodes",
+        fn: (_selfPtr) => ({ prim1: stored }),
+        desc: () => {
+          const nm = Array.from("DocsCtrl", (c) => c.charCodeAt(0));
+          for (const t of [15, 0, 1, 23, nm.length, ...nm, 5, 5]) rt.__wbindgen_describe(t);
+        },
+      },
+      {
+        name: "set_adopted_nodes",
+        class: "DocsCtrl",
+        op: "setter",
+        prop: "adopted_nodes",
+        fn: (_selfPtr, v) => { stored = v >>> 0; },
+        desc: () => {
+          const nm = Array.from("DocsCtrl", (c) => c.charCodeAt(0));
+          for (const t of [15, 0, 2, 23, nm.length, ...nm, 5, 33, 33]) rt.__wbindgen_describe(t);
+        },
+      },
+    ],
+  }];
+  rt.initWbg();
+  const ctrl = w.takeObject(rt.__wbg_docsctrl_new_test(99));
+  assert.equal(ctrl.adopted_nodes, 17);
+  ctrl.adopted_nodes = 42;
+  assert.equal(ctrl.adopted_nodes, 42);
+
+  // __rt.addr <-> __rt.from_addr round-trips Object-model field slots (e.g. Rc::into_raw / from_raw)
+  // and array slots while leaving null / dangling / linear addresses untouched.
+  const rcInner = { strong: 1, weak: 1, value: { count: 99 } };
+  const fieldSlot = { buf: rcInner, off: "value" };
+  const fieldAddr = rt.addr(fieldSlot, 8);
+  assert.ok(fieldAddr >= rt._ADDR_BASE);
+  const recoveredField = rt.from_addr(fieldAddr, 8);
+  assert.equal(recoveredField.buf, rcInner);
+  assert.equal(recoveredField.off, "value");
+  assert.equal(recoveredField.buf[recoveredField.off].count, 99);
+
+  const arrBuf = [10, 20, 30];
+  const arrAddr = rt.addr({ buf: arrBuf, off: 2 }, 4);
+  const recoveredArr = rt.from_addr(arrAddr, 4);
+  assert.equal(recoveredArr.buf, arrBuf);
+  assert.equal(recoveredArr.off, 2);
+  assert.equal(rt.from_addr(0, 8), 0);
+  assert.equal(rt.from_addr(8, 8), 8);
+}
+
 console.log("wbg.test.mjs: all assertions passed");

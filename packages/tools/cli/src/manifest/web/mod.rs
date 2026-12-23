@@ -14,6 +14,52 @@ use serde::Deserialize;
 use super::validate::{validate_non_empty_label, validate_rel_asset_path, validate_rel_path_inner};
 use super::ManifestError;
 
+/// Web compilation engine (`wasm` default | `dual` | `js`).
+///
+/// - `wasm`: standard LLVM `wasm32-unknown-unknown` + `wasm-bindgen` bundle.
+/// - `dual`: standard WASM bundle plus zero-WASM `rustc-codegen-js` fallback (`shim.<h>.js` +
+///   `<lib>.fallback.<h>.js`), booted through a tiny wrapper that fetches 0 bytes of fallback JS
+///   on WASM-capable browsers and automatically switches to JS when `WebAssembly` is unavailable.
+/// - `js`: zero-WASM `rustc-codegen-js` bundle only (skips `wasm-bindgen` and `wasm-opt`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum WebEngine {
+    /// Standard LLVM `wasm32-unknown-unknown` + `wasm-bindgen` bundle.
+    #[default]
+    Wasm,
+    /// Standard WASM bundle plus zero-WASM `rustc-codegen-js` fallback for Safari Lockdown Mode.
+    Dual,
+    /// Zero-WASM `rustc-codegen-js` bundle only (skips `wasm-bindgen` and `wasm-opt`).
+    Js,
+}
+
+impl WebEngine {
+    /// Parses a `[web].engine` or `--web-engine` value (`wasm`, `dual`, `js`).
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("wasm") {
+            Ok(Self::Wasm)
+        } else if trimmed.eq_ignore_ascii_case("dual") {
+            Ok(Self::Dual)
+        } else if trimmed.eq_ignore_ascii_case("js") {
+            Ok(Self::Js)
+        } else {
+            Err(format!(
+                "invalid web engine '{trimmed}' (expected one of: wasm, dual, js)"
+            ))
+        }
+    }
+
+    /// Canonical lowercase CLI/manifest spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Wasm => "wasm",
+            Self::Dual => "dual",
+            Self::Js => "js",
+        }
+    }
+}
+
 /// `[web.extension]` section of `nativeview.toml` (Manifest V3 browser extension).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebExtensionSection {
@@ -66,6 +112,8 @@ pub struct WebSection {
     pub index: String,
     /// Hosting adapter (`static`, `cloudflare`, `netlify`, `vercel`, `server`).
     pub adapter: HostingAdapter,
+    /// Web compilation engine (`wasm` default, `dual` for Safari Lockdown Mode fallback, `js` only).
+    pub engine: WebEngine,
     /// Optional brotli size budget in bytes for packed JS + WASM release output.
     pub brotli_budget_bytes: Option<u64>,
     /// Fail release web builds when `brotli_budget_bytes` is exceeded (default `false`).
@@ -105,6 +153,7 @@ impl Default for WebSection {
             root: "web".to_owned(),
             index: "index.html".to_owned(),
             adapter: HostingAdapter::Static,
+            engine: WebEngine::Wasm,
             brotli_budget_bytes: None,
             strict_budget: false,
             dictionaries: true,
@@ -150,6 +199,7 @@ pub(super) struct RawWebSection {
     root: Option<String>,
     index: Option<String>,
     adapter: Option<String>,
+    engine: Option<String>,
     #[serde(alias = "budget", alias = "brotli_budget")]
     brotli_budget_bytes: Option<u64>,
     #[serde(default)]
@@ -171,6 +221,7 @@ impl Default for RawWebSection {
             root: None,
             index: None,
             adapter: None,
+            engine: None,
             brotli_budget_bytes: None,
             strict_budget: false,
             dictionaries: true,
@@ -198,6 +249,13 @@ pub(super) fn parse_web_section(raw: RawWebSection) -> Result<WebSection, Manife
             reason,
         })?,
         None => HostingAdapter::Static,
+    };
+    let engine = match raw.engine.as_deref() {
+        Some(v) => WebEngine::parse(v).map_err(|reason| ManifestError::InvalidField {
+            field: "web.engine",
+            reason,
+        })?,
+        None => WebEngine::Wasm,
     };
     if let Some(0) = raw.brotli_budget_bytes {
         return Err(ManifestError::InvalidField {
@@ -304,6 +362,7 @@ pub(super) fn parse_web_section(raw: RawWebSection) -> Result<WebSection, Manife
         root,
         index,
         adapter,
+        engine,
         brotli_budget_bytes: raw.brotli_budget_bytes,
         strict_budget: raw.strict_budget,
         dictionaries: raw.dictionaries,

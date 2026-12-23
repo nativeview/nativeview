@@ -203,6 +203,9 @@ pub(crate) struct BuildArgs {
     /// Host shell (`macos`, `skia`, `tui`, `gtk`, `qt`, `windows`, `view`, `compose`; overrides `nativeview.toml [app.shell]`).
     #[arg(long)]
     pub(crate) shell: Option<String>,
+    /// Web compilation engine (`wasm`, `dual`, `js`; overrides `nativeview.toml [web].engine`, `--target web`).
+    #[arg(long, value_name = "ENGINE")]
+    pub(crate) web_engine: Option<String>,
     /// Build a shared mobile host runtime kit (`rn` | `nitro-ui`) with `NvRuntime.xcframework` and `libnv_android_shell.so`.
     #[arg(long)]
     pub(crate) kit: Option<String>,

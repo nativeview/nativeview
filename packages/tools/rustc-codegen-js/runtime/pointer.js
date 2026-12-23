@@ -123,8 +123,21 @@ globalThis.__rt._dangling = (align) => {
 // tests when it looks at `bits & 1`.
 globalThis.__rt._addrs = new WeakMap();
 globalThis.__rt._addrToBuf = new Map();
+globalThis.__rt._addrToSlot = new Map();
 globalThis.__rt._addrNext = 0;
 globalThis.__rt._ADDR_BASE = 0x40000000;
+globalThis.__rt.from_addr = (addr, size) => {
+  if (typeof addr !== "number") return addr;
+  const a = addr >>> 0;
+  if (a < globalThis.__rt._ADDR_BASE) return a;
+  const slot = globalThis.__rt._addrToSlot.get(a);
+  if (slot !== undefined) return slot;
+  const base = (a & ~4095) >>> 0;
+  const buf = globalThis.__rt._addrToBuf.get(base);
+  if (buf === undefined) return a;
+  const step = size > 0 ? size : 1;
+  return { buf, off: ((a - base) / step) | 0 };
+};
 globalThis.__rt.addr = (p, size) => {
   if (typeof p === "number") return p;
   if (p === null || p === undefined) return 0;
@@ -160,6 +173,10 @@ globalThis.__rt.addr = (p, size) => {
   }
   // A slot keyed by a property name (a field of an aggregate) has no address of
   // its own, and reports the address of the object it is a field of.
+  if (typeof p.off === "string") {
+    globalThis.__rt._addrToSlot.set(base, { buf: key, off: p.off });
+    return base;
+  }
   const off = typeof p.off === "number" ? p.off : 0;
   if (p.sc !== undefined) return base + off;
   // `es` is the element size a `*const ()` remembers (see `erase`): the caller

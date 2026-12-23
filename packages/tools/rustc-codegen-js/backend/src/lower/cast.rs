@@ -138,18 +138,19 @@ pub(super) fn lower_cast(
         }
         IrCastKind::PointerWithExposedProvenance => {
             let v = if is_big_int(cx.types, from_ty) {
-                jsast::call(
-                    jsast::id("Number"),
-                    vec![jsast::method_call(
-                        jsast::id("BigInt"),
-                        "asUintN",
-                        vec![jsast::num(32), val],
-                    )],
-                )
+                let u32_val = jsast::method_call(jsast::id("BigInt"), "asUintN", vec![jsast::num(32), val]);
+                jsast::call(jsast::id("Number"), vec![u32_val])
             } else {
                 val
             };
-            (Vec::new(), jsast::binary(BinOp::UShr, v, jsast::num(0)))
+            let u = jsast::binary(BinOp::UShr, v, jsast::num(0));
+            let to_p = ptr_pointee(cx.types, to_ty);
+            if to_p.is_some_and(|p| !cx.byte_set.contains(p)) {
+                let sz = to_p.map_or(1, |p| cx.type_size(p).max(1));
+                (Vec::new(), jsast::rt_call("from_addr", vec![u, jsast::num(sz as f64)]))
+            } else {
+                (Vec::new(), u)
+            }
         }
         IrCastKind::IntToInt => {
             let from_big = is_big_int(cx.types, from_ty);

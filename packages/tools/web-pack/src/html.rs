@@ -1,12 +1,19 @@
 //! HTML and JS entry rewriting helpers for standalone web apps (`nv build -t web --release`).
 
 use std::collections::HashSet;
+use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::{NoExpand, Regex};
 
 use nativeview_web_delivery::boot_plan::WebBootPlan;
-use nativeview_web_delivery::manifest::AssetManifest;
+use nativeview_web_delivery::manifest::{AssetManifest, AssetRecord, JsFallbackAssets};
+
+use crate::PackError;
+use crate::compress::{
+    content_hash_12, hashed_filename, sri_sha384, write_asset_with_sidecars,
+};
+use crate::pack::join_rel;
 
 static LINK_TAG_RE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?is)<link\b[^>]*>").ok());
@@ -32,6 +39,83 @@ static OPEN_HTML_RE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?is)<html(?:\s[^>]*)?>").ok());
 static DOCTYPE_RE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?is)<!doctype\b[^>]*>").ok());
+
+/// Renders a compact ES module boot wrapper (`~250–350 B`) that:
+/// - In dual mode (`wasm_entry_specifier: Some(...)`): dynamically imports the packed WASM entry
+///   when `typeof WebAssembly === "object"` (fetching 0 bytes of fallback JS), and otherwise loads
+///   `fallback.shim` then `fallback.app` with SRI and invokes `globalThis.__rt.initWbg()`.
+/// - In JS-only mode (`wasm_entry_specifier: None`): skips WebAssembly entirely and loads
+///   `fallback.shim` + `fallback.app` with SRI before invoking `globalThis.__rt.initWbg()`.
+pub fn render_js_fallback_boot_module(
+    wasm_entry_specifier: Option<&str>,
+    fallback: &JsFallbackAssets,
+) -> String {
+    let shim_file = asset_filename(&fallback.shim.path);
+    let app_file = asset_filename(&fallback.app.path);
+    let shim_call = format_load_call(&format!("./{shim_file}"), fallback.shim.integrity.as_deref());
+    let app_call = format_load_call(&format!("./{app_file}"), fallback.app.integrity.as_deref());
+    let loader = "const l=(u,i)=>new Promise((r,j)=>{const s=document.createElement(\"script\");s.src=new URL(u,import.meta.url).href;if(i){s.integrity=i;s.crossOrigin=\"anonymous\";}s.onload=r;s.onerror=j;document.head.appendChild(s);});";
+    match wasm_entry_specifier {
+        Some(wasm_spec) => {
+            let escaped_wasm = escape_js_str(wasm_spec);
+            format!(
+                "{loader}export default async function init(a){{if(typeof WebAssembly===\"object\")return(await import(\"{escaped_wasm}\")).default(a);if(globalThis.__wbg_exports)return globalThis.__wbg_exports;await {shim_call};await {app_call};return globalThis.__rt.initWbg();}}\n"
+            )
+        }
+        None => format!(
+            "{loader}export default async function init(){{if(globalThis.__wbg_exports)return globalThis.__wbg_exports;await {shim_call};await {app_call};return globalThis.__rt.initWbg();}}\n"
+        ),
+    }
+}
+
+/// Emits the hashed boot wrapper module `<assets_subdir>/<lib_stem>.boot.<12hex>.js` (plus
+/// optional `.br`/`.gz` sidecars and `sha384-` SRI) and returns its [`AssetRecord`].
+#[allow(clippy::too_many_arguments)]
+pub fn emit_js_fallback_boot_module(
+    out_dir: &Path,
+    assets_subdir: &str,
+    lib_stem: &str,
+    wasm_entry_specifier: Option<&str>,
+    fallback: &JsFallbackAssets,
+    precompress: bool,
+    emit_sri: bool,
+) -> Result<AssetRecord, PackError> {
+    let code = render_js_fallback_boot_module(wasm_entry_specifier, fallback);
+    let bytes = code.as_bytes();
+    let hash = content_hash_12(bytes);
+    let filename = hashed_filename(&format!("{lib_stem}.boot"), &hash, "js");
+    let rel_path = join_rel(assets_subdir.trim_matches('/'), &filename);
+    let out_path = out_dir.join(&rel_path);
+    let sizes = write_asset_with_sidecars(&out_path, bytes, precompress)
+        .map_err(|e| PackError::Message(format!("failed to write {}: {e}", out_path.display())))?;
+    let integrity = emit_sri.then(|| sri_sha384(bytes));
+    Ok(AssetRecord {
+        path: rel_path,
+        hash,
+        raw_bytes: sizes.raw_bytes,
+        gz_bytes: sizes.gz_bytes,
+        br_bytes: sizes.br_bytes,
+        integrity,
+    })
+}
+
+fn asset_filename(rel_path: &str) -> &str {
+    rel_path.rsplit('/').next().unwrap_or(rel_path)
+}
+
+fn escape_js_str(raw: &str) -> String {
+    raw.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn format_load_call(rel_url: &str, sri: Option<&str>) -> String {
+    let u = escape_js_str(rel_url);
+    match sri {
+        Some(integrity) if !integrity.is_empty() => {
+            format!("l(\"{u}\",\"{}\")", escape_js_str(integrity))
+        }
+        _ => format!("l(\"{u}\")"),
+    }
+}
 
 /// Rewrites unhashed `pkg/<stem>.js` module specifiers (supporting `./pkg/`, `/pkg/`, `pkg/`,
 /// `../pkg/`, `../../pkg/`, etc. and stripping optional `?query`/`#hash` suffixes) to
@@ -327,5 +411,63 @@ mod tests {
         assert!(once.contains(r#"<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">"#));
         let twice = rewrite_standalone_html_with_plan(&once, "app", &plan);
         assert_eq!(twice, once);
+    }
+
+    #[test]
+    fn emit_js_fallback_boot_module_supports_dual_and_js_only_modes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fb = JsFallbackAssets {
+            shim: AssetRecord {
+                path: "assets/shim.111111111111.js".to_owned(),
+                hash: "111111111111".to_owned(),
+                raw_bytes: 100,
+                gz_bytes: None,
+                br_bytes: None,
+                integrity: Some("sha384-shimDigest".to_owned()),
+            },
+            app: AssetRecord {
+                path: "assets/demo.fallback.222222222222.js".to_owned(),
+                hash: "222222222222".to_owned(),
+                raw_bytes: 200,
+                gz_bytes: None,
+                br_bytes: None,
+                integrity: Some("sha384-appDigest".to_owned()),
+            },
+        };
+
+        let dual = emit_js_fallback_boot_module(
+            dir.path(),
+            "assets",
+            "demo",
+            Some("./demo.abcdef123456.js"),
+            &fb,
+            true,
+            true,
+        )
+        .expect("emit dual boot");
+        assert!(dual.path.starts_with("assets/demo.boot."));
+        assert!(dual.path.ends_with(".js"));
+        assert!(dual.br_bytes.is_some());
+        let dual_js = std::fs::read_to_string(dir.path().join(&dual.path)).expect("read dual boot");
+        assert!(dual_js.contains("typeof WebAssembly===\"object\""), "{dual_js}");
+        assert!(dual_js.contains("import(\"./demo.abcdef123456.js\")"), "{dual_js}");
+        assert!(dual_js.contains("l(\"./shim.111111111111.js\",\"sha384-shimDigest\")"), "{dual_js}");
+        assert!(dual_js.contains("l(\"./demo.fallback.222222222222.js\",\"sha384-appDigest\")"), "{dual_js}");
+        assert!(dual_js.contains("globalThis.__rt.initWbg()"), "{dual_js}");
+
+        let js_only = emit_js_fallback_boot_module(
+            dir.path(),
+            "assets",
+            "demo",
+            None,
+            &fb,
+            false,
+            false,
+        )
+        .expect("emit js-only boot");
+        let js_only_src =
+            std::fs::read_to_string(dir.path().join(&js_only.path)).expect("read js-only boot");
+        assert!(!js_only_src.contains("typeof WebAssembly"), "{js_only_src}");
+        assert!(js_only_src.contains("globalThis.__rt.initWbg()"), "{js_only_src}");
     }
 }

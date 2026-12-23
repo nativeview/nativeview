@@ -1,0 +1,263 @@
+//! Zero-WASM (`rustc-codegen-js`) fallback and JS-only web bundling for `nv build -t web`.
+
+use std::fs;
+use std::path::Path;
+
+use nativeview_cli::manifest::WebSection;
+use nativeview_web_delivery::boot_plan::{PreconnectOrigin, WebBootPlan};
+use nativeview_web_delivery::manifest::{
+    ASSET_MANIFEST_FILENAME, AssetManifest, JsFallbackAssets, resolve_asset_url,
+};
+use nativeview_web_pack::hosting::{HostingAdapter, HostingConfigOptions, emit_hosting_config};
+use nativeview_web_pack::html::{
+    emit_js_fallback_boot_module, rewrite_pkg_entry_specifiers, rewrite_standalone_html_with_plan,
+};
+use nativeview_web_pack::js_codegen::{JsCodegenBuildSpec, pack_js_fallback};
+use nativeview_web_pack::manifest_json::encode_asset_manifest;
+
+use crate::cargo_env::{AppContext, BuildProfile, LogLineSink};
+
+use super::emit_web_info;
+use super::pack::relative_base_prefix;
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_js_fallback_for_app(
+    app: &AppContext,
+    pwa_stage: &Path,
+    profile: BuildProfile,
+    extra_features: &[String],
+    precompress: bool,
+    emit_sri: bool,
+    state_root: Option<&Path>,
+    log_sink: Option<&LogLineSink>,
+) -> Result<JsFallbackAssets, String> {
+    let is_release = profile.is_release();
+    emit_web_info(
+        log_sink,
+        &format!(
+            "==> Compiling zero-WASM JS fallback for '{}' (rustc-codegen-js, {})...",
+            app.package_name,
+            if is_release { "release" } else { "dev" }
+        ),
+    );
+    let mut features = vec!["web".to_owned()];
+    for f in extra_features {
+        if !features.iter().any(|existing| existing == f) {
+            features.push(f.clone());
+        }
+    }
+    let spec = JsCodegenBuildSpec {
+        manifest_path: app.manifest_path.clone(),
+        package: Some(app.package_name.clone()),
+        lib: true,
+        crate_type_override: None,
+        locked: app.has_lockfile,
+        lib_stem: app.lib_name.clone(),
+        profile: if is_release { "release" } else { "dev" }.to_owned(),
+        features,
+        no_default_features: true,
+        extra_cargo_args: Vec::new(),
+        target_dir: app.target_directory.clone(),
+        out_dir: pwa_stage.to_path_buf(),
+        assets_subdir: "assets".to_owned(),
+        release: is_release,
+        precompress,
+        emit_sri,
+        cache_dir: state_root.map(|r| r.join("nv-web-cache")),
+    };
+    pack_js_fallback(&spec).map_err(|e| format!("js-codegen fallback failed: {e}"))
+}
+
+/// Attaches a `JsFallbackAssets` pair and hashed dual-boot wrapper (`assets/<lib>.boot.<h>.js`)
+/// to a packed release `AssetManifest`, rewriting `assets.manifest.json`, optional hosting config,
+/// and `pwa_stage/<web.index>` (zero user HTML changes).
+pub(super) fn attach_dual_boot_to_release_manifest(
+    mut manifest: AssetManifest,
+    pwa_stage: &Path,
+    lib_name: &str,
+    web: &WebSection,
+    fallback: JsFallbackAssets,
+) -> Result<AssetManifest, String> {
+    let wasm_entry_file = manifest
+        .entry
+        .path
+        .rsplit('/')
+        .next()
+        .unwrap_or(&manifest.entry.path)
+        .to_owned();
+    let boot_rec = emit_js_fallback_boot_module(
+        pwa_stage,
+        "assets",
+        lib_name,
+        Some(&format!("./{wasm_entry_file}")),
+        &fallback,
+        true,
+        true,
+    )
+    .map_err(|e| format!("failed to emit dual-boot wrapper: {e}"))?;
+
+    let prev_entry = std::mem::replace(&mut manifest.entry, boot_rec);
+    manifest.chunks.insert(0, prev_entry);
+    manifest.js_fallback = Some(fallback);
+
+    write_manifest_and_hosting(pwa_stage, &manifest, web)?;
+    rewrite_index_with_manifest(pwa_stage, lib_name, web, &manifest)?;
+    Ok(manifest)
+}
+
+/// Builds a JS-only (`WebEngine::Js`) web bundle without running LLVM `wasm32`, `wasm-bindgen`,
+/// or `wasm-opt`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn pack_js_only_web_pwa(
+    app: &AppContext,
+    pwa_stage: &Path,
+    web: &WebSection,
+    profile: BuildProfile,
+    extra_features: &[String],
+    state_root: Option<&Path>,
+    log_sink: Option<&LogLineSink>,
+) -> Result<AssetManifest, String> {
+    let is_release = profile.is_release();
+    let fallback = build_js_fallback_for_app(
+        app,
+        pwa_stage,
+        profile,
+        extra_features,
+        is_release,
+        is_release,
+        state_root,
+        log_sink,
+    )?;
+    let boot_rec = emit_js_fallback_boot_module(
+        pwa_stage,
+        "assets",
+        &app.lib_name,
+        None,
+        &fallback,
+        is_release,
+        is_release,
+    )
+    .map_err(|e| format!("failed to emit JS-only boot wrapper: {e}"))?;
+
+    let manifest = AssetManifest {
+        js_fallback: Some(fallback),
+        ..AssetManifest::new(boot_rec)
+    };
+    write_manifest_and_hosting(pwa_stage, &manifest, web)?;
+    rewrite_index_with_manifest(pwa_stage, &app.lib_name, web, &manifest)?;
+    for line in manifest.format_size_table(None).lines() {
+        emit_web_info(log_sink, &format!("    {line}"));
+    }
+    Ok(manifest)
+}
+
+/// Attaches a dev dual-boot wrapper (`assets/<lib>.boot.<h>.js`) pointing to `../pkg/<lib>.js`
+/// when `WebAssembly` is present and `./shim.<h>.js` + `./<lib>.fallback.<h>.js` otherwise.
+pub(super) fn attach_dev_dual_boot(
+    app: &AppContext,
+    pwa_stage: &Path,
+    web: &WebSection,
+    extra_features: &[String],
+    log_sink: Option<&LogLineSink>,
+) -> Result<(), String> {
+    let fallback = build_js_fallback_for_app(
+        app,
+        pwa_stage,
+        BuildProfile::Debug,
+        extra_features,
+        false,
+        false,
+        None,
+        log_sink,
+    )?;
+    let boot_rec = emit_js_fallback_boot_module(
+        pwa_stage,
+        "assets",
+        &app.lib_name,
+        Some(&format!("../pkg/{}.js", app.lib_name)),
+        &fallback,
+        false,
+        false,
+    )
+    .map_err(|e| format!("failed to emit dev dual-boot wrapper: {e}"))?;
+
+    let index_path = pwa_stage.join(&web.index);
+    if index_path.is_file() {
+        let html = fs::read_to_string(&index_path)
+            .map_err(|e| format!("failed to read '{}': {e}", index_path.display()))?;
+        let base_prefix = relative_base_prefix(&web.index);
+        let boot_url = resolve_asset_url(&base_prefix, &boot_rec.path);
+        let rewritten = rewrite_pkg_entry_specifiers(&html, &app.lib_name, &boot_url);
+        if rewritten != html {
+            fs::write(&index_path, rewritten)
+                .map_err(|e| format!("failed to write '{}': {e}", index_path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn write_manifest_and_hosting(
+    pwa_stage: &Path,
+    manifest: &AssetManifest,
+    web: &WebSection,
+) -> Result<(), String> {
+    let manifest_path = pwa_stage.join(ASSET_MANIFEST_FILENAME);
+    let json = encode_asset_manifest(manifest)
+        .map_err(|e| format!("failed to serialize {ASSET_MANIFEST_FILENAME}: {e}"))?;
+    fs::write(&manifest_path, json)
+        .map_err(|e| format!("failed to write '{}': {e}", manifest_path.display()))?;
+
+    if web.adapter != HostingAdapter::Static {
+        let preconnect_origins: Vec<PreconnectOrigin> = web
+            .preconnect
+            .iter()
+            .filter_map(|url| PreconnectOrigin::from_url(url, None))
+            .collect();
+        let mut routes = vec!["/".to_owned()];
+        let idx_route = format!("/{}", web.index.trim_start_matches('/'));
+        if !routes.contains(&idx_route) {
+            routes.push(idx_route);
+        }
+        let hosting_opts = HostingConfigOptions {
+            base_path: "/".to_owned(),
+            assets_subdir: "assets".to_owned(),
+            html_routes: routes,
+            enable_dictionaries: web.dictionaries,
+            preconnect_origins,
+        };
+        emit_hosting_config(pwa_stage, manifest, web.adapter, &hosting_opts)
+            .map_err(|e| format!("failed to emit hosting config: {e}"))?;
+    }
+    Ok(())
+}
+
+fn rewrite_index_with_manifest(
+    pwa_stage: &Path,
+    lib_name: &str,
+    web: &WebSection,
+    manifest: &AssetManifest,
+) -> Result<(), String> {
+    let index_path = pwa_stage.join(&web.index);
+    if !index_path.is_file() {
+        return Ok(());
+    }
+    let html = fs::read_to_string(&index_path)
+        .map_err(|e| format!("failed to read staged web index '{}': {e}", index_path.display()))?;
+    let base_prefix = relative_base_prefix(&web.index);
+    let preconnect_origins: Vec<PreconnectOrigin> = web
+        .preconnect
+        .iter()
+        .filter_map(|url| PreconnectOrigin::from_url(url, None))
+        .collect();
+    let mut boot_plan = WebBootPlan::from_manifest(manifest, &base_prefix);
+    for origin in &preconnect_origins {
+        boot_plan.add_preconnect_origin(origin.clone());
+    }
+    let rewritten = rewrite_standalone_html_with_plan(&html, lib_name, &boot_plan);
+    if rewritten != html {
+        fs::write(&index_path, rewritten).map_err(|e| {
+            format!("failed to write packed web index '{}': {e}", index_path.display())
+        })?;
+    }
+    Ok(())
+}

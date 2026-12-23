@@ -31,7 +31,7 @@ use crate::machine_readable::{
     DocsCorpus, bento_og_url, emit_machine_readable, markdown_alternate_link,
 };
 use crate::readme_svgs::emit_readme_svgs;
-use crate::wasm_bundle::{build_wasm_hydration_bundle, wasm_manifest_stamp};
+use crate::wasm_bundle::{DocsWebEngine, build_wasm_hydration_bundle, wasm_manifest_stamp};
 
 /// Build configuration for `nativeview-docs-site build`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +41,7 @@ pub(crate) struct BuildOptions {
     pub base_path: String,
     pub site_url: String,
     pub skip_wasm: bool,
+    pub web_engine: DocsWebEngine,
     pub web_shell_dist: Option<PathBuf>,
     pub with_examples: bool,
     pub target_dir: Option<PathBuf>,
@@ -107,7 +108,8 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         None
     } else {
         let t_wasm = Instant::now();
-        let manifest = build_wasm_hydration_bundle(&repo_root, &target_dir, &opts.out)?;
+        let manifest =
+            build_wasm_hydration_bundle(&repo_root, &target_dir, &opts.out, opts.web_engine)?;
         println!("  Phase [wasm bundle]: {:.1}s", t_wasm.elapsed().as_secs_f64());
         Some(manifest)
     };

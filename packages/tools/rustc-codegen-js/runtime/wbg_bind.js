@@ -396,7 +396,28 @@
         if (!exp.fn) continue;
         if (exp.class) {
           const Cls = getOrCreateClass(exp.class, exp.free);
-          Cls.prototype[exp.name] = wrapExportFn(exp, true);
+          const target = exp.is_static ? Cls : Cls.prototype;
+          if (exp.op === "getter") {
+            const prop = exp.prop || exp.name;
+            const prev = Object.getOwnPropertyDescriptor(target, prop);
+            Object.defineProperty(target, prop, {
+              get: wrapExportFn(exp, !exp.is_static),
+              set: prev?.set,
+              enumerable: true,
+              configurable: true,
+            });
+          } else if (exp.op === "setter") {
+            const prop = exp.prop || exp.name;
+            const prev = Object.getOwnPropertyDescriptor(target, prop);
+            Object.defineProperty(target, prop, {
+              get: prev?.get,
+              set: wrapExportFn(exp, !exp.is_static),
+              enumerable: true,
+              configurable: true,
+            });
+          } else {
+            target[exp.name] = wrapExportFn(exp, !exp.is_static);
+          }
         } else {
           exports[exp.name] = wrapExportFn(exp, false);
         }

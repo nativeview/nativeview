@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use clap::Args;
-use nativeview_cli::manifest::{AppPresenceConfig, LinkMode, NvManifest, SizeProfileMode, WireMode};
+use nativeview_cli::manifest::{
+    AppPresenceConfig, LinkMode, NvManifest, SizeProfileMode, WebEngine, WireMode,
+};
 
 use super::host_cache::HostShell;
 use super::signing::SigningCliArgs;
@@ -387,6 +389,7 @@ pub(crate) fn prepare_build_plan(
     selector: &AppSelector,
     target_opt: Option<&str>,
     shell_opt: Option<&str>,
+    web_engine_opt: Option<&str>,
     sdk_root_opt: Option<&Path>,
     out_opt: Option<&Path>,
     release: bool,
@@ -421,6 +424,7 @@ pub(crate) fn prepare_build_plan(
     // Load `nativeview.toml` before resolving `[build]` wire/profile/link policy and target shell.
     let manifest = app.load_manifest()?;
     let (target, shell) = resolve_target_and_shell(target_opt, shell_opt, &manifest)?;
+    let web_engine = web_engine_opt.map(WebEngine::parse).transpose()?.unwrap_or(manifest.web.engine);
     let wire_enabled =
         resolve_wire_enabled(profile_cli.wire.as_deref(), manifest.build.wire, release, is_pair)?;
     let has_runtime_sources = sdk_root.as_ref().is_some_and(|sdk| {
@@ -544,6 +548,7 @@ pub(crate) fn prepare_build_plan(
     let plan = ResolvedBuildPlan {
         target,
         shell,
+        web_engine,
         out_dir,
         release,
         profile,

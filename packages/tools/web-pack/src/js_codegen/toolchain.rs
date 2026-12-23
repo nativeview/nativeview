@@ -219,11 +219,13 @@ pub fn ensure_cached_sysroot(
 }
 
 pub(super) fn cargo_command(toolchain: Option<&str>) -> Command {
-    let mut cmd = Command::new("cargo");
     if let Some(ch) = toolchain {
-        cmd.arg(format!("+{ch}"));
+        let mut cmd = Command::new("rustup");
+        cmd.args(["run", ch, "cargo"]);
+        cmd
+    } else {
+        Command::new("cargo")
     }
-    cmd
 }
 
 fn emit_affecting_js_args(release: bool) -> &'static str {
@@ -381,10 +383,13 @@ fn env_path(key: &str) -> Option<PathBuf> {
 }
 
 fn capture_rustc_version(toolchain: Option<&str>) -> Result<String, PackError> {
-    let mut cmd = Command::new("rustc");
-    if let Some(ch) = toolchain {
-        cmd.arg(format!("+{ch}"));
-    }
+    let mut cmd = if let Some(ch) = toolchain {
+        let mut c = Command::new("rustup");
+        c.args(["run", ch, "rustc"]);
+        c
+    } else {
+        Command::new("rustc")
+    };
     cmd.arg("-vV");
     let out = cmd
         .output()

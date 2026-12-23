@@ -69,10 +69,23 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 };
                 mask_ty(self.tcx, to_ty, address)
             }
-            // Re-materializing from an integer keeps the number, and `Subtype` never changes the
-            // value; `ptr::cast_str_ptr` answers `None` for both and the value goes through
-            // unchanged.
-            CastKind::PointerWithExposedProvenance | CastKind::Subtype => {
+            // Re-materializing from an integer recovers synthetic Object-model slots (`>= _ADDR_BASE`)
+            // while passing null, dangling alignments, and linear addresses (`< _ADDR_BASE`) through.
+            CastKind::PointerWithExposedProvenance => {
+                if let Some(converted) =
+                    crate::ptr::cast_str_ptr(self, from_ty, to_ty, value.clone())
+                {
+                    converted
+                } else if let Some(pointee) = to_ty.builtin_deref(true)
+                    && crate::ptr::is_slot_pointee(self.tcx, pointee)
+                {
+                    let size = crate::ptr::size_of(self.tcx, pointee).unwrap_or(1).max(1);
+                    jsast::rt_call("from_addr", vec![value, jsast::num(size as f64)])
+                } else {
+                    value
+                }
+            }
+            CastKind::Subtype => {
                 crate::ptr::cast_str_ptr(self, from_ty, to_ty, value.clone()).unwrap_or(value)
             }
             CastKind::PointerCoercion(coercion, _) => {

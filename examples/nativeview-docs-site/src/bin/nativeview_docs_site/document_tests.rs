@@ -1,0 +1,187 @@
+use super::*;
+use nativeview_web_delivery::manifest::{AssetRecord, JsFallbackAssets};
+
+fn sample_manifest() -> AssetManifest {
+    AssetManifest {
+        wasm: Some(AssetRecord {
+            path: "assets/nativeview_docs_site.112233445566.wasm".into(),
+            hash: "112233445566".into(),
+            raw_bytes: 250000,
+            gz_bytes: Some(90000),
+            br_bytes: Some(72000),
+            integrity: Some("sha384-wasmHash".into()),
+        }),
+        ..AssetManifest::new(AssetRecord {
+            path: "assets/nativeview_docs_site.a1b2c3d4e5f6.js".into(),
+            hash: "a1b2c3d4e5f6".into(),
+            raw_bytes: 12000,
+            gz_bytes: Some(4000),
+            br_bytes: Some(3200),
+            integrity: Some("sha384-jsHash".into()),
+        })
+    }
+}
+
+#[test]
+fn hydration_bootstrap_script_inlines_hashed_entry_and_escapes_strings() {
+    let manifest = sample_manifest();
+    let empty = hydration_bootstrap_script("", &manifest, "", false, None);
+    assert!(!empty.contains("__NV_DEMOS_MANIFEST__"));
+    assert!(empty.contains("from \"/assets/nativeview_docs_site.a1b2c3d4e5f6.js\""));
+    assert!(
+        !empty.contains(API_MANIFEST_FILE_NAME),
+        "custom route bootstrap must not fetch api-manifest.nv-api: {empty}"
+    );
+    assert!(empty.contains("hydrate_docs_app(\"app\", \"\", \"\", undefined)"));
+    assert!(empty.contains("engine: \"wasm\""));
+
+    let script =
+        hydration_bootstrap_script("/nv", &manifest, "studio=/nv/assets/s.js", true, None);
+    assert!(script.contains("from \"/nv/assets/nativeview_docs_site.a1b2c3d4e5f6.js\""));
+    assert!(script.contains(&format!("fetch(\"/nv/{API_MANIFEST_FILE_NAME}\")")));
+    assert!(!script.contains("apiShard"));
+    assert!(script.contains("while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;"));
+    assert!(script.contains("hydrate_docs_app(\"app\", \"/nv\", \"studio=/nv/assets/s.js\", await apiIndex)"));
+    assert_eq!(script.matches("</script>").count(), 1, "script breakout detected: {script}");
+    assert!(!script.contains("<!--"), "raw HTML comment leaked into script: {script}");
+
+    let shard_script = hydration_bootstrap_script(
+        "/nv",
+        &manifest,
+        "",
+        true,
+        Some("nativeview-camera"),
+    );
+    assert!(shard_script.contains(&format!("fetch(\"/nv/{API_MANIFEST_FILE_NAME}\")")));
+    assert!(shard_script.contains("fetch(\"/nv/api/rust/nativeview-camera.nv-api\")"));
+    assert!(shard_script.contains("hydrate_docs_app(\"app\", \"/nv\", \"\", await apiIndex, await apiShard)"));
+
+    let breakout =
+        hydration_bootstrap_script("/", &manifest, "x=</script><!--y-->", true, None);
+    assert!(breakout.contains(&format!("fetch(\"/{API_MANIFEST_FILE_NAME}\")")));
+    assert!(!breakout.contains(&format!("fetch(\"//{API_MANIFEST_FILE_NAME}\")")));
+    assert!(breakout.contains("x=\\u003c/script\\u003e\\u003c!--y--\\u003e"));
+    assert_eq!(breakout.matches("</script>").count(), 1, "module script breakout: {breakout}");
+    assert!(!breakout.contains("<!--"), "HTML comment leaked into module script: {breakout}");
+}
+
+#[test]
+fn hydration_bootstrap_script_supports_dual_and_js_only_engines() {
+    let mut dual = sample_manifest();
+    dual.js_fallback = Some(JsFallbackAssets {
+        shim: AssetRecord {
+            path: "assets/shim.aaaaaaaaaaaa.js".into(),
+            hash: "aaaaaaaaaaaa".into(),
+            raw_bytes: 50000,
+            gz_bytes: Some(15000),
+            br_bytes: Some(12000),
+            integrity: Some("sha384-shimHash".into()),
+        },
+        app: AssetRecord {
+            path: "assets/nativeview_docs_site.fallback.bbbbbbbbbbbb.js".into(),
+            hash: "bbbbbbbbbbbb".into(),
+            raw_bytes: 200000,
+            gz_bytes: Some(60000),
+            br_bytes: Some(45000),
+            integrity: Some("sha384-appHash".into()),
+        },
+    });
+
+    let dual_script = hydration_bootstrap_script("/nv", &dual, "", false, None);
+    assert!(dual_script.contains("typeof WebAssembly === \"object\""), "{dual_script}");
+    assert!(dual_script.contains("await import(\"/nv/assets/nativeview_docs_site.a1b2c3d4e5f6.js\")"), "{dual_script}");
+    assert!(dual_script.contains("loadScript(\"/nv/assets/shim.aaaaaaaaaaaa.js\", \"sha384-shimHash\")"), "{dual_script}");
+    assert!(dual_script.contains("loadScript(\"/nv/assets/nativeview_docs_site.fallback.bbbbbbbbbbbb.js\", \"sha384-appHash\")"), "{dual_script}");
+    assert!(dual_script.contains("globalThis.__rt.initWbg().hydrate_docs_app"), "{dual_script}");
+    assert!(dual_script.contains("engine = \"wasm\"") && dual_script.contains("engine = \"js\""), "{dual_script}");
+    assert_eq!(dual_script.matches("</script>").count(), 1);
+
+    // Preloads for dual mode never include shim or fallback JS.
+    let dual_preloads = docs_head_preloads("/nv", &dual, false, None);
+    assert!(dual_preloads.contains("nativeview_docs_site.a1b2c3d4e5f6.js"));
+    assert!(dual_preloads.contains("nativeview_docs_site.112233445566.wasm"));
+    assert!(!dual_preloads.contains("shim.aaaaaaaaaaaa.js"));
+    assert!(!dual_preloads.contains("fallback.bbbbbbbbbbbb.js"));
+
+    // JS-only mode omits WASM branch and modulepreload.
+    let mut js_only = dual;
+    js_only.wasm = None;
+    let js_script = hydration_bootstrap_script("/nv", &js_only, "", false, None);
+    assert!(!js_script.contains("typeof WebAssembly"), "{js_script}");
+    assert!(js_script.contains("const engine = \"js\""), "{js_script}");
+    let js_preloads = docs_head_preloads("/nv", &js_only, false, None);
+    assert!(!js_preloads.contains("modulepreload"), "{js_preloads}");
+}
+
+#[test]
+fn docs_head_preloads_emits_hashed_js_wasm_and_optional_api_index() {
+    let manifest = sample_manifest();
+    let without_api = docs_head_preloads("", &manifest, false, None);
+    assert!(without_api.contains("<link rel=\"modulepreload\" href=\"/assets/nativeview_docs_site.a1b2c3d4e5f6.js\" integrity=\"sha384-jsHash\" crossorigin=\"anonymous\">"));
+    assert!(without_api.contains("<link rel=\"preload\" href=\"/assets/nativeview_docs_site.112233445566.wasm\" as=\"fetch\" integrity=\"sha384-wasmHash\" crossorigin>"));
+    assert!(!without_api.contains(API_MANIFEST_FILE_NAME));
+
+    let with_api = docs_head_preloads("/nv", &manifest, true, None);
+    assert!(with_api.contains("<link rel=\"modulepreload\" href=\"/nv/assets/nativeview_docs_site.a1b2c3d4e5f6.js\" integrity=\"sha384-jsHash\" crossorigin=\"anonymous\">"));
+    assert!(with_api.contains("<link rel=\"preload\" href=\"/nv/assets/nativeview_docs_site.112233445566.wasm\" as=\"fetch\" integrity=\"sha384-wasmHash\" crossorigin>"));
+    assert!(with_api.contains(&format!("<link rel=\"preload\" href=\"/nv/{API_MANIFEST_FILE_NAME}\" as=\"fetch\" crossorigin>")));
+    assert!(!with_api.contains("/api/"));
+
+    let with_shard = docs_head_preloads("/nv", &manifest, true, Some("nativeview-camera"));
+    assert!(with_shard.contains(&format!("<link rel=\"preload\" href=\"/nv/{API_MANIFEST_FILE_NAME}\" as=\"fetch\" crossorigin>")));
+    assert!(with_shard.contains("<link rel=\"preload\" href=\"/nv/api/rust/nativeview-camera.nv-api\" as=\"fetch\" crossorigin>"));
+
+    let root_slash = docs_head_preloads("/", &manifest, true, None);
+    assert!(root_slash.contains(&format!("<link rel=\"preload\" href=\"/{API_MANIFEST_FILE_NAME}\" as=\"fetch\" crossorigin>")));
+    assert!(!root_slash.contains(&format!("href=\"//{API_MANIFEST_FILE_NAME}\"")));
+}
+
+#[test]
+fn island_head_preloads_and_body_scripts_exclude_docs_site_wasm() {
+    let head = island_head_preloads(
+        "/nv",
+        "examples/_islands/kitchen-sink/dist/nativeview_web_shell.abc123.js",
+        Some("examples/_islands/kitchen-sink/dist/nativeview_web_shell.998877.wasm"),
+    );
+    assert!(
+        head.contains("<link rel=\"modulepreload\" href=\"/nv/examples/_islands/kitchen-sink/dist/nativeview_web_shell.abc123.js\">"),
+        "{head}"
+    );
+    assert!(
+        head.contains("<link rel=\"preload\" href=\"/nv/examples/_islands/kitchen-sink/dist/nativeview_web_shell.998877.wasm\" as=\"fetch\" crossorigin>"),
+        "{head}"
+    );
+    assert!(!head.contains("nativeview_docs_site"), "{head}");
+
+    let body = island_example_body_scripts("/nv");
+    assert!(body.contains("data-nv-example-chrome"), "{body}");
+    assert!(body.contains("data-nv-island-boot"), "{body}");
+    assert!(body.contains("location.assign(\"/nv/docs/?search=1\")"), "{body}");
+    assert!(body.contains("portal-suspend-btn"), "{body}");
+    assert!(body.contains("portal-reset-btn"), "{body}");
+    assert!(body.contains("docs-theme-toggle"), "{body}");
+    assert!(body.contains("docs-theme-mode-"), "{body}");
+    assert!(!body.contains("hydrate_docs_app"), "{body}");
+    assert!(!body.contains("nativeview_docs_site"), "{body}");
+    assert_eq!(body.matches("</script>").count(), 2, "script breakout: {body}");
+}
+
+#[test]
+fn docs_head_chrome_emits_self_hosted_fonts_and_preload() {
+    let chrome = docs_head_chrome("/nv");
+    assert!(chrome.contains("<link rel=\"preload\" href=\"/nv/assets/fonts/inter-latin.woff2\" as=\"font\" type=\"font/woff2\" crossorigin>"));
+    assert!(chrome.contains("font-family:\"Inter\""));
+    assert!(chrome.contains("font-family:\"JetBrains Mono\""));
+    assert!(chrome.contains("font-display:swap"));
+}
+
+#[test]
+fn minimal_favicon_ico_has_valid_header_and_size() {
+    let ico = build_minimal_favicon_ico();
+    assert_eq!(ico.len(), 198);
+    assert_eq!(&ico[0..6], &[0, 0, 1, 0, 1, 0]);
+    assert_eq!(ico[6], 16);
+    assert_eq!(ico[7], 16);
+    assert_eq!(u32::from_le_bytes(ico[14..18].try_into().unwrap()), 176);
+    assert_eq!(u32::from_le_bytes(ico[18..22].try_into().unwrap()), 22);
+}

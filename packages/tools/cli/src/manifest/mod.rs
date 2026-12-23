@@ -58,7 +58,7 @@ pub use types::{
     AppleSection, EntitlementValue, ManifestAppInfo, ManifestError, NvManifest,
     APPLE_PLIST_KEY_AUTO_INSTALL_FROM_DMG,
 };
-pub use web::{WebExtensionSection, WebFontSpec, WebSection};
+pub use web::{WebEngine, WebExtensionSection, WebFontSpec, WebSection};
 pub use ui::{
     RegistryTarget, UiSection, DEFAULT_UI_DIR, DEFAULT_UI_PRESET, DEFAULT_UI_PRIMITIVES,
 };

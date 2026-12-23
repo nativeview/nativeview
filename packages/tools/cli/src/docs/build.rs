@@ -16,6 +16,7 @@ pub(crate) struct BuildOptions {
     pub base_path: String,
     pub site_url: String,
     pub skip_wasm: bool,
+    pub web_engine: String,
     pub web_shell_dist: Option<PathBuf>,
     pub with_examples: bool,
     pub site_package: Option<String>,
@@ -137,6 +138,7 @@ pub(crate) fn run_build_with_bin(
     site_bin: &SitePackageBin,
     opts: &BuildOptions,
 ) -> Result<(), String> {
+    let parsed_engine = crate::manifest::WebEngine::parse(&opts.web_engine)?;
     if !opts.skip_wasm
         && !skip_abi_codegen_from_env()
         && let Some(abi_root) = &site_bin.abi_codegen_root
@@ -155,6 +157,9 @@ pub(crate) fn run_build_with_bin(
         .arg(&opts.site_url)
         .arg("--target-dir")
         .arg(&site_bin.target_dir);
+    if parsed_engine != crate::manifest::WebEngine::Wasm {
+        cmd.arg("--web-engine").arg(parsed_engine.as_str());
+    }
     if opts.skip_wasm {
         cmd.arg("--skip-wasm");
     }

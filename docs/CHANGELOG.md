@@ -4,6 +4,27 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `rustc_codegen_js` Phase 3: Production Safari Lockdown Mode (Zero-WASM) Web & Docs Integration
+
+- **Zero-WASM `wasm-bindgen` start/getter/pointer fixes (`packages/tools/rustc-codegen-js/{backend/src/{wbg,link/mod,rvalue/cast,lower/cast,ir/extract/const_eval}.rs,runtime/{wbg_bind,pointer}.js,scripts/build_sysroot.sh}`)**:
+  - Added `#[wasm_bindgen(start)]` emission (`prog.start`) and invocation at the end of `globalThis.__rt.initWbg()`, plus exported struct `#[wasm_bindgen(getter)]` / `setter` / `is_static` bindings.
+  - Fixed `Link` `cdylib` output naming (`rustc_session::output::out_filename`) so Cargo locates and hardlinks `*.wasm` JS artifacts cleanly under `cargo rustc --crate-type cdylib`.
+  - Added `__rt.from_addr(addr, size)` and lowered `CastKind::PointerWithExposedProvenance` (`usize as *const T`) so `wasm-bindgen` exported struct methods, getters, and `free()` recover Object-model `{ buf, off }` slots from synthetic `u32` handles while leaving null, dangling, and linear addresses untouched.
+  - Switched `build_sysroot.sh` and `js_codegen` to invoke `rustup run <channel> cargo|rustc` (avoiding nested-`cargo` PATH shadowing) and added `NV_CODEGEN_JS_{DYLIB,SYSROOT_OUT,STDLIB_OUT}` overrides.
+- **Canonical `AssetManifest::js_fallback`, shared `js_codegen`, and dual/JS boot wrapper (`packages/framework/web-delivery/src/manifest.rs`, `packages/tools/web-pack/src/{js_codegen/{mod,toolchain},html}.rs`)**:
+  - Added `JsFallbackAssets { shim, app }` and optional `js_fallback` on `AssetManifest`, excluded from `code_records()`, `head_preload_entries()`, and `early_hints_link_header()` so WASM browsers fetch 0 bytes of fallback JS and WASM brotli budgets stay unchanged.
+  - Added `nativeview_web_pack::js_codegen` to auto-build `librustc_codegen_js`, cache per-mode `xxh64`-keyed sysroots under `<target_dir>/nv-codegen-js/sysroot-<hash>/`, compile `cdylib`s via `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS`, assemble and `oxc`-minify the 12-fragment `shim.js` (`71.0 KiB` raw / `16.4 KiB` brotli), content-hash assets, compute `sha384-` SRI, and emit `.br`/`.gz` sidecars.
+  - Added `emit_js_fallback_boot_module` to emit `assets/<lib>.boot.<hash>.js` so `nv build -t web --web-engine dual|js` works with zero changes to user `index.html`.
+- **Unified `nv build -t web --web-engine <wasm|dual|js>`, `[web].engine`, `nativeview-docs-site` dual loader & SSR Lockdown polish (`packages/tools/cli/`, `examples/nativeview-docs-site/`, `packages/backends/web/js/replay_page.js`, `packages/modules/island/web/src/standalone.rs`)**:
+  - Added `WebEngine` (`wasm` default, `dual`, `js`) in `nativeview.toml` (`[web].engine`), `nv build -t web --web-engine`, and `nv docs build --web-engine`.
+  - Wired `nativeview-docs-site` dual-bundle hydration (`document.rs`, `wasm_bundle.rs`) to dynamically import WASM when `typeof WebAssembly === "object"` or load `shim.<hash>.js` + `nativeview_docs_site.fallback.<hash>.js` with SRI and dispatch `nv:docs-hydrated` with `engine: "wasm" | "js"`.
+  - Extended `replay_page.js` pre-hydration head swap with `style[data-nv-docs-appearance],style[data-nv-ssr-variant]` and guarded `standalone.rs` islands without `data-nv-js-src` to stay `"static"` when `WebAssembly` is unavailable.
+- **Verified live in headless Chrome on `nativeview-docs-site build --web-engine dual` (275 pages)**:
+  - **Normal Chrome**: `typeof WebAssembly === "object"`, `engine: "wasm"`, `518` adopted nodes, `0` mismatches, `272 ms`, `0` console errors, and **0 bytes (`0` HTTP requests)** of `shim.*.js` / `*.fallback.*.js`.
+  - **Lockdown Mode simulation (`--js-flags=--jitless`)**: `typeof WebAssembly === "undefined"`, `engine: "js"`, `shim` (`71.0 KiB` raw / `16.4 KiB` brotli) + `nativeview_docs_site.fallback` (`36.64 MiB` raw / `3.56 MiB` brotli) loaded with `sha384-` SRI, `518` adopted nodes, `0` mismatches, `3.65 s`, `0` console errors, client-side SPA navigation to `/docs/modules` verified via screenshots.
+
+---
+
 ## `rustc_codegen_js` Phase 2H: Object-Model Chunk Views, `#[repr(C)]` Prefix Casts, `wasm32` `FastOp`, Tagged `LazyLock` & Interned Clone Helpers
 
 - **Object-model `as_chunks` / `as_chunks_mut` / `as_rchunks` / `as_flattened` (`backend/src/{lower/{aggregate,cast,mod,touch},link/graph,minify/rt_aliases}.rs`, `runtime/{casts,core,pointer,runs}.js`)**:

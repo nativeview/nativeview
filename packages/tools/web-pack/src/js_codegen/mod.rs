@@ -56,6 +56,10 @@ pub struct JsCodegenBuildSpec {
     pub package: Option<String>,
     /// Pass `--lib` to Cargo (recommended when the package also defines native binaries).
     pub lib: bool,
+    /// Optional `--crate-type` override (e.g. `Some("cdylib")`), using `cargo rustc` when set.
+    pub crate_type_override: Option<String>,
+    /// Pass `--locked` to Cargo.
+    pub locked: bool,
     /// Output asset stem (underscored library name, e.g. `"nativeview_docs_site"`).
     pub lib_stem: String,
     /// Cargo profile (`"dev"`, `"release"`, `"wasm-release"`, etc.).
@@ -189,8 +193,13 @@ pub fn compile_cdylib_to_js(
     };
 
     let mut cmd = toolchain::cargo_command(paths.toolchain_channel.as_deref());
+    let subcmd = if spec.crate_type_override.is_some() {
+        "rustc"
+    } else {
+        "build"
+    };
     cmd.args([
-        "build",
+        subcmd,
         "--target",
         "wasm32-unknown-unknown",
         "--message-format=json-render-diagnostics",
@@ -202,6 +211,9 @@ pub fn compile_cdylib_to_js(
     .arg("--config")
     .arg(format!("profile.{profile_name}.lto=false"));
 
+    if spec.locked {
+        cmd.arg("--locked");
+    }
     match profile_name {
         "dev" => {}
         "release" => {
@@ -216,6 +228,9 @@ pub fn compile_cdylib_to_js(
     }
     if spec.lib {
         cmd.arg("--lib");
+    }
+    if let Some(ref ct) = spec.crate_type_override {
+        cmd.args(["--crate-type", ct]);
     }
     if spec.no_default_features {
         cmd.arg("--no-default-features");
@@ -346,7 +361,7 @@ fn write_hashed_js_asset(
 
 fn extract_cdylib_artifact(cargo_json: &str, lib_stem: &str) -> Option<PathBuf> {
     let expected_name = format!("{lib_stem}.wasm");
-    let mut fallback_cdylib = None;
+    let mut fallback_wasm = None;
     for line in cargo_json.lines() {
         if !line.starts_with('{') {
             continue;
@@ -357,26 +372,21 @@ fn extract_cdylib_artifact(cargo_json: &str, lib_stem: &str) -> Option<PathBuf> 
         if val.get("reason").and_then(|v| v.as_str()) != Some("compiler-artifact") {
             continue;
         }
-        let is_cdylib = val
-            .pointer("/target/crate_types")
-            .and_then(|v| v.as_array())
-            .is_some_and(|arr| arr.iter().any(|ct| ct.as_str() == Some("cdylib")));
-        if !is_cdylib {
-            continue;
-        }
         if let Some(files) = val.get("filenames").and_then(|v| v.as_array()) {
             for f in files.iter().filter_map(|v| v.as_str()) {
                 let path = PathBuf::from(f);
-                if path.file_name().and_then(|n| n.to_str()) == Some(expected_name.as_str()) {
+                if path.file_name().and_then(|n| n.to_str()) == Some(expected_name.as_str())
+                    && path.is_file()
+                {
                     return Some(path);
                 }
-                if path.extension().and_then(|e| e.to_str()) == Some("wasm") {
-                    fallback_cdylib = Some(path);
+                if path.extension().and_then(|e| e.to_str()) == Some("wasm") && path.is_file() {
+                    fallback_wasm = Some(path);
                 }
             }
         }
     }
-    fallback_cdylib
+    fallback_wasm
 }
 
 #[cfg(test)]
