@@ -3,6 +3,8 @@
 #import <nv/apple/component_view_base.h>
 #import <nv/apple/mac_label_field.h>
 #import <nv/apple/node_press.h>
+#import <objc/runtime.h>
+static char kNvNativeDragOwnerKey;
 #endif
 #import <nv/apple/top_layer.h>
 
@@ -390,14 +392,24 @@
       if (!keepFocus) nv_apple_dismiss_selection_editor(hitRoot.window);
     }
   }
-  // Let native pointer-owning controls (e.g. sliders, segmented controls, color wells, selectable text)
-  // handle `LeftMouseDown` directly; run `pressTopLayerAtPoint:hitView:` first if an overlay is open.
+  // Latch native pointer ownership across LeftMouseDown -> LeftMouseDragged -> LeftMouseUp so
+  // native drag gestures (sliders, selectable text) never send orphan move/up events to core.
+  if (t == NSEventTypeLeftMouseDragged || t == NSEventTypeLeftMouseUp) {
+    if (objc_getAssociatedObject(self, &kNvNativeDragOwnerKey) != nil) {
+      if (t == NSEventTypeLeftMouseUp) {
+        objc_setAssociatedObject(self, &kNvNativeDragOwnerKey, nil, OBJC_ASSOCIATION_ASSIGN);
+      }
+      return NO;
+    }
+  }
   if (t == NSEventTypeLeftMouseDown && hitRoot.superview != nil) {
     NSView *hit = [hitRoot hitTest:[hitRoot.superview convertPoint:event.locationInWindow fromView:nil]];
     if (nv::apple::owns_native_pointer(hit)) {
       if (inRootWindow && ![_reconciler topLayer].empty() && [self pressTopLayerAtPoint:p hitView:hit]) return YES;
+      objc_setAssociatedObject(self, &kNvNativeDragOwnerKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
       return NO;
     }
+    objc_setAssociatedObject(self, &kNvNativeDragOwnerKey, nil, OBJC_ASSOCIATION_ASSIGN);
   }
   if (kind == NV_INTERACTION_EVENT_POINTER_DOWN) { _mouseButtonsMask |= nv::host::w3c_button_bit(button); }
   else if (kind == NV_INTERACTION_EVENT_POINTER_UP) { _mouseButtonsMask &= static_cast<uint16_t>(~nv::host::w3c_button_bit(button)); }

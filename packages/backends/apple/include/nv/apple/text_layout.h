@@ -69,6 +69,13 @@ bool is_text_stack_prewarmed() noexcept;
 /// origin), or `NSNotFound` outside every glyph (between lines, past a line's end, trailing spaces).
 - (NSUInteger)characterIndexAtPoint:(CGPoint)point;
 
+/// Zero-based laid-out line index containing UTF-16 `index` (clamped to last line).
+- (NSInteger)lineIndexForCharacterIndex:(NSUInteger)index;
+/// UTF-16 character range of `lineIndex`, or `{NSNotFound, 0}` if out of bounds.
+- (NSRange)characterRangeForLineIndex:(NSInteger)lineIndex;
+/// Bounding rect (layout coordinates, top-left origin) covering UTF-16 `range`, or `CGRectZero`.
+- (CGRect)boundingRectForCharacterRange:(NSRange)range;
+
 @end
 
 NS_ASSUME_NONNULL_END

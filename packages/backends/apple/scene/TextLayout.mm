@@ -36,11 +36,9 @@ bool is_left_anchored_text(NSAttributedString *text) {
                    options:0
                 usingBlock:^(NSParagraphStyle *ps, NSRange, BOOL *stop) {
                   if (ps == nil) { ok = false; *stop = YES; return; }
-                  const bool explicitLeft = (ps.alignment == NSTextAlignmentLeft);
-                  const bool explicitLtrNatural =
-                      (ps.alignment == NSTextAlignmentNatural &&
-                       ps.baseWritingDirection == NSWritingDirectionLeftToRight);
-                  if (!explicitLeft && !explicitLtrNatural) { ok = false; *stop = YES; }
+  const bool explicitLeft = (ps.alignment == NSTextAlignmentLeft);
+  const bool explicitLtrNatural = (ps.alignment == NSTextAlignmentNatural && ps.baseWritingDirection == NSWritingDirectionLeftToRight);
+  if (!explicitLeft && !explicitLtrNatural) { ok = false; *stop = YES; }
                 }];
   return ok;
 }
@@ -70,15 +68,11 @@ bool is_paragraph_rtl(NSString *str, NSRange paraRange, NSWritingDirection dir, 
 /// paints explicit foreground colors identically on macOS and iOS without AppKit/UIKit TextKit.
 NSAttributedString *create_ct_attributed_string(NSAttributedString *src) {
   NSMutableAttributedString *out = [src mutableCopy];
-  [src enumerateAttribute:NSForegroundColorAttributeName
-                  inRange:NSMakeRange(0u, out.length)
-                  options:0
+  [src enumerateAttribute:NSForegroundColorAttributeName inRange:NSMakeRange(0u, out.length) options:0
                usingBlock:^(NvLayoutColor *color, NSRange range, BOOL *) {
                  if (color == nil) return;
                  if (CGColorRef cg = color.CGColor; cg != nullptr) {
-                   [out addAttribute:(__bridge NSAttributedStringKey)kCTForegroundColorAttributeName
-                               value:(__bridge id)cg
-                               range:range];
+                   [out addAttribute:(__bridge NSAttributedStringKey)kCTForegroundColorAttributeName value:(__bridge id)cg range:range];
                  }
                }];
   return out;
@@ -119,13 +113,9 @@ void draw_line_flipped(CGContextRef ctx, CTLineRef line, CGFloat x, CGFloat y) {
 
 struct LaidOutLine {
   CTLineRef line = nullptr;
-  CGFloat x = 0.0;
-  CGFloat top = 0.0;
-  CGFloat height = 0.0;
-  CGFloat baselineY = 0.0;
-  CGFloat visibleWidth = 0.0;
-  CGFloat clipWidth = 0.0;  // > 0 when an over-narrow truncated line clips at container width
+  CGFloat x = 0.0, top = 0.0, height = 0.0, baselineY = 0.0, visibleWidth = 0.0, clipWidth = 0.0;
   bool hasDecoration = false;
+  NSRange stringRange = NSMakeRange(0, 0);
 };
 
 struct LayoutCacheKey {
@@ -136,22 +126,14 @@ struct LayoutCacheKey {
     return text_hash == o.text_hash && max_lines == o.max_lines && length == o.length;
   }
 };
-
 struct LayoutCacheKeyHash {
   size_t operator()(const LayoutCacheKey &k) const noexcept {
     uint64_t h = k.text_hash ^ ((static_cast<uint64_t>(k.max_lines) << 32u) | static_cast<uint64_t>(k.length));
-    h ^= h >> 33u;
-    h *= 0xFF51AFD7ED558CCDULL;
-    h ^= h >> 33u;
+    h ^= h >> 33u; h *= 0xFF51AFD7ED558CCDULL; h ^= h >> 33u;
     return static_cast<size_t>(h);
   }
 };
-
-struct LayoutCacheEntry {
-  LayoutCacheKey key;
-  NvAppleTextLayout *layout;
-  bool left_anchored;
-};
+struct LayoutCacheEntry { LayoutCacheKey key; NvAppleTextLayout *layout; bool left_anchored; };
 
 struct SharedLayoutCache {
   std::mutex mu;
@@ -207,28 +189,20 @@ struct SharedLayoutCache {
   }
 };
 
-SharedLayoutCache &shared_cache() {
-  static auto *cache = new SharedLayoutCache();
-  return *cache;
-}
-
+SharedLayoutCache &shared_cache() { static auto *cache = new SharedLayoutCache(); return *cache; }
 bool run_has_decoration(CFDictionaryRef attrs) {
   return attrs != nullptr &&
          (CFDictionaryContainsKey(attrs, (__bridge const void *)NSBackgroundColorAttributeName) ||
           CFDictionaryContainsKey(attrs, (__bridge const void *)NSStrikethroughStyleAttributeName) ||
           CFDictionaryContainsKey(attrs, (__bridge const void *)@"nv.text.deco"));
 }
-
 }  // namespace
-
 namespace nv::apple {
-
 void configure_css_text_container(NSTextContainer *container, uint32_t max_lines) {
   container.lineFragmentPadding = 0.0;
   container.maximumNumberOfLines = static_cast<NSUInteger>(max_lines);
   container.lineBreakMode = max_lines > 0u ? NSLineBreakByTruncatingTail : NSLineBreakByWordWrapping;
 }
-
 }  // namespace nv::apple
 
 @implementation NvAppleTextLayout {
@@ -236,13 +210,9 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
   CGSize _cachedSize;
 }
 
-+ (NvAppleTextLayout *)cachedLayoutForText:(NSAttributedString *)text
-                                     width:(CGFloat)width
-                                  maxLines:(uint32_t)maxLines {
++ (NvAppleTextLayout *)cachedLayoutForText:(NSAttributedString *)text width:(CGFloat)width maxLines:(uint32_t)maxLines {
   if (text == nil || text.length == 0u || text.length > kMaxCachedTextLen) {
-    return [[NvAppleTextLayout alloc] initWithText:(text ?: [[NSAttributedString alloc] init])
-                                             width:width
-                                          maxLines:maxLines];
+    return [[NvAppleTextLayout alloc] initWithText:(text ?: [[NSAttributedString alloc] init]) width:width maxLines:maxLines];
   }
   const LayoutCacheKey key{static_cast<uint64_t>(text.string.hash), maxLines, text.length};
   SharedLayoutCache &cache = shared_cache();
@@ -307,6 +277,7 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
       CTLineRef line;
       CGFloat visibleWidth, top, height, baselineY, flush, clipWidth;
       bool hasDecoration;
+      NSRange stringRange;
     };
     std::vector<PendingLine> pending;
     CGFloat cursorY = 0.0, maxLineWidth = 0.0;
@@ -340,7 +311,8 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
         const CGFloat asc = f != nil ? f.ascender : 12.0, desc = f != nil ? -f.descender : 3.0;
         const CGFloat lh = fixedLH > 0.0 ? fixedLH : std::ceil(asc + desc);
         const CGFloat base = fixedLH > 0.0 ? (fixedLH - (asc + desc)) * 0.5 + asc : asc;
-        pending.push_back(PendingLine{nullptr, 0.0, cursorY, lh, cursorY + base, 0.0, 0.0, false});
+        pending.push_back(PendingLine{nullptr, 0.0, cursorY, lh, cursorY + base, 0.0, 0.0, false,
+                                      NSMakeRange(paraPos, nextParaPos - paraPos)});
         cursorY += lh;
         if (maxLines > 0u && pending.size() >= maxLines) hitMaxLines = true;
         paraPos = nextParaPos;
@@ -451,8 +423,10 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
                               : align == NSTextAlignmentCenter ? 0.5
                               : align == NSTextAlignmentRight  ? 1.0
                                                                : (paraIsRtl ? 1.0 : 0.0);
-        pending.push_back(
-            PendingLine{line, visibleWidth, cursorY, lineHeight, cursorY + baselineOffset, flush, lineClipWidth, hasDeco});
+        const NSUInteger endOfLine = pos + static_cast<NSUInteger>(lineLen);
+        const NSUInteger rangeLen = (endOfLine == hardEnd) ? (nextParaPos - pos) : static_cast<NSUInteger>(lineLen);
+        pending.push_back(PendingLine{line, visibleWidth, cursorY, lineHeight, cursorY + baselineOffset, flush,
+                                      lineClipWidth, hasDeco, NSMakeRange(pos, rangeLen)});
         cursorY += lineHeight;
         pos += static_cast<NSUInteger>(lineLen);
         if (isLastCapped) hitMaxLines = true;
@@ -467,7 +441,8 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
       const CGFloat x = (p.line == nullptr || p.clipWidth > 0.0)
                             ? 0.0
                             : (CGFloat)CTLineGetPenOffsetForFlush(p.line, p.flush, alignWidth);
-      _lines.push_back(LaidOutLine{p.line, x, p.top, p.height, p.baselineY, p.visibleWidth, p.clipWidth, p.hasDecoration});
+      _lines.push_back(LaidOutLine{p.line, x, p.top, p.height, p.baselineY, p.visibleWidth, p.clipWidth,
+                                   p.hasDecoration, p.stringRange});
     }
     _cachedSize = CGSizeMake(maxLineWidth, cursorY);
   }
@@ -602,44 +577,62 @@ void configure_css_text_container(NSTextContainer *container, uint32_t max_lines
   return NSNotFound;
 }
 
+- (NSInteger)lineIndexForCharacterIndex:(NSUInteger)index {
+  if (_lines.empty()) return 0;
+  for (size_t i = 0; i < _lines.size(); ++i) {
+    const NSRange r = _lines[i].stringRange;
+    if (index >= r.location && index < NSMaxRange(r)) return static_cast<NSInteger>(i);
+  }
+  return static_cast<NSInteger>(_lines.size() - 1u);
+}
+- (NSRange)characterRangeForLineIndex:(NSInteger)lineIndex {
+  return (lineIndex < 0 || static_cast<size_t>(lineIndex) >= _lines.size())
+             ? NSMakeRange(NSNotFound, 0) : _lines[static_cast<size_t>(lineIndex)].stringRange;
+}
+- (CGRect)boundingRectForCharacterRange:(NSRange)range {
+  if (_lines.empty() || range.location >= _text.length) return CGRectZero;
+  const NSUInteger reqStart = range.location;
+  const NSUInteger reqEnd = std::min(_text.length, reqStart + std::max<NSUInteger>(1u, range.length));
+  CGRect out = CGRectNull;
+  for (const LaidOutLine &entry : _lines) {
+    const NSUInteger s = std::max(reqStart, entry.stringRange.location);
+    const NSUInteger e = std::min(reqEnd, NSMaxRange(entry.stringRange));
+    if (s >= e) continue;
+    CGFloat x0 = entry.x, x1 = entry.x + entry.visibleWidth;
+    if (entry.line != nullptr) {
+      const CGFloat o0 = CTLineGetOffsetForStringIndex(entry.line, static_cast<CFIndex>(s), nullptr);
+      const CGFloat o1 = CTLineGetOffsetForStringIndex(entry.line, static_cast<CFIndex>(e), nullptr);
+      x0 = entry.x + std::min(o0, o1); x1 = entry.x + std::max(o0, o1);
+    }
+    const CGRect seg = CGRectMake(x0, entry.top, std::max<CGFloat>(1.0, x1 - x0), entry.height);
+    out = CGRectIsNull(out) ? seg : CGRectUnion(out, seg);
+  }
+  return CGRectIsNull(out) ? CGRectZero : out;
+}
+
 @end
 
 @implementation NvCssLineBaselines
 
-- (BOOL)layoutManager:(NSLayoutManager *)layoutManager
-    shouldSetLineFragmentRect:(inout CGRect *)lineFragmentRect
-         lineFragmentUsedRect:(inout CGRect *)lineFragmentUsedRect
-               baselineOffset:(inout CGFloat *)baselineOffset
-              inTextContainer:(NSTextContainer *)textContainer
-                forGlyphRange:(NSRange)glyphRange {
+- (BOOL)layoutManager:(NSLayoutManager *)layoutManager shouldSetLineFragmentRect:(inout CGRect *)lineFragmentRect
+ lineFragmentUsedRect:(inout CGRect *)lineFragmentUsedRect baselineOffset:(inout CGFloat *)baselineOffset
+      inTextContainer:(NSTextContainer *)textContainer forGlyphRange:(NSRange)glyphRange {
   (void)textContainer;
   NSTextStorage *storage = layoutManager.textStorage;
   const NSRange chars = [layoutManager characterRangeForGlyphRange:glyphRange actualGlyphRange:nullptr];
   if (storage == nil || chars.length == 0u || NSMaxRange(chars) > storage.length) return NO;
-  const CGFloat height =
-      fixed_line_height([storage attribute:NSParagraphStyleAttributeName atIndex:chars.location effectiveRange:nullptr]);
+  const CGFloat height = fixed_line_height([storage attribute:NSParagraphStyleAttributeName atIndex:chars.location effectiveRange:nullptr]);
   __block CGFloat baseline = 0.0, maxAsc = 0.0, maxDesc = 0.0, maxLead = 0.0;
   [storage enumerateAttribute:NSFontAttributeName inRange:chars options:0
                    usingBlock:^(NvPlatformFont *font, NSRange, BOOL *) {
                      if (font == nil) return;
-                     if (height > 0.0) {
-                       baseline = std::max(baseline, (height - (font.ascender - font.descender)) * 0.5 + font.ascender);
-                     } else {
-                       maxAsc = std::max(maxAsc, font.ascender);
-                       maxDesc = std::max(maxDesc, -font.descender);
-                       maxLead = std::max(maxLead, std::max<CGFloat>(0.0, font.leading));
-                     }
+                     if (height > 0.0) baseline = std::max(baseline, (height - (font.ascender - font.descender)) * 0.5 + font.ascender);
+                     else { maxAsc = std::max(maxAsc, font.ascender); maxDesc = std::max(maxDesc, -font.descender); maxLead = std::max(maxLead, std::max<CGFloat>(0.0, font.leading)); }
                    }];
-  if (height > 0.0) {
-    if (baseline <= 0.0) return NO;
-    *baselineOffset = baseline;
-    return YES;
-  }
+  if (height > 0.0) { if (baseline <= 0.0) return NO; *baselineOffset = baseline; return YES; }
   if (maxAsc <= 0.0) return NO;
   const CGFloat lh = std::max<CGFloat>(maxAsc + maxDesc + maxLead, 1.0);
-  lineFragmentRect->size.height = lh;
-  lineFragmentUsedRect->size.height = lh;
-  *baselineOffset = maxAsc;
+  lineFragmentRect->size.height = lh; lineFragmentUsedRect->size.height = lh; *baselineOffset = maxAsc;
   return YES;
 }
 

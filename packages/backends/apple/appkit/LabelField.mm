@@ -4,6 +4,7 @@
 #import <nv/apple/node_press.h>
 #import <nv/apple/support.h>
 #import <nv/apple/text_layout.h>
+#import "SelectionEditorInternal.h"
 
 #import <objc/runtime.h>
 
@@ -18,6 +19,16 @@ static char kNvWindowSelectionEditorKey;
 /// nodes. Configured with TextKit 1 (`NvCssLineBaselines` + zero `lineFragmentPadding` + `max_lines`
 /// truncation) so mounting on top of `NvAppleTextLayout` causes zero baseline jump while delivering
 /// 100% native macOS selection, double/triple-click, `Cmd+C`/`Cmd+A`, Services, Look Up, and BiDi.
+@interface NvMacSelectionLayoutManager : NSLayoutManager
+@end
+
+@implementation NvMacSelectionLayoutManager
+- (void)drawGlyphsForGlyphRange:(NSRange)glyphsToShow atPoint:(NSPoint)origin {
+  [super drawGlyphsForGlyphRange:glyphsToShow atPoint:origin];
+  nv::apple::draw_custom_deco_for_layout_manager(self, glyphsToShow, origin);
+}
+@end
+
 @interface NvMacSelectionEditor : NSTextView <NvContinuousDragView>
 @property (nonatomic, weak, nullable) NvAppleStaticTextView *nvHostView;
 @property (nonatomic, assign) BOOL nvDetaching;
@@ -34,7 +45,7 @@ static char kNvWindowSelectionEditorKey;
   NvMacSelectionEditor *editor = objc_getAssociatedObject(window, &kNvWindowSelectionEditorKey);
   if (editor == nil) {
     NSTextStorage *storage = [[NSTextStorage alloc] init];
-    NSLayoutManager *layout = [[NSLayoutManager alloc] init];
+    NSLayoutManager *layout = [[NvMacSelectionLayoutManager alloc] init];
     NvCssLineBaselines *baselines = [[NvCssLineBaselines alloc] init];
     layout.delegate = baselines;
     NSTextContainer *container = [[NSTextContainer alloc] initWithSize:NSMakeSize(100.0, CGFLOAT_MAX)];
@@ -166,57 +177,9 @@ void nv_apple_dismiss_selection_editor(NSWindow *_Nullable window) {
   }
 }
 
-namespace {
-
-NSRect sanitize_editor_box(NSRect r) noexcept {
-  const CGFloat x = std::isfinite(r.origin.x) ? r.origin.x : 0.0;
-  const CGFloat y = std::isfinite(r.origin.y) ? r.origin.y : 0.0;
-  const CGFloat w = (std::isfinite(r.size.width) && r.size.width > 0.0) ? r.size.width : 0.0;
-  const CGFloat h = (std::isfinite(r.size.height) && r.size.height > 0.0) ? r.size.height : 0.0;
-  return NSMakeRect(x, y, w, h);
-}
-
-NSRange clamp_composed_range(NSString *str, NSRange r) {
-  const NSUInteger len = str.length;
-  if (len == 0u) return NSMakeRange(0, 0);
-  NSUInteger loc = std::min(r.location, len);
-  if (loc < len) {
-    const NSRange cluster = [str rangeOfComposedCharacterSequenceAtIndex:loc];
-    if (cluster.location < loc) loc = cluster.location;
-  }
-  const NSUInteger rawLen = std::min(r.length, len - loc);
-  if (rawLen == 0u) return NSMakeRange(loc, 0);
-  return [str rangeOfComposedCharacterSequencesForRange:NSMakeRange(loc, rawLen)];
-}
-
-bool is_left_anchored_text(NSAttributedString *text) {
-  if (text.length == 0u) return true;
-  NSString *str = text.string;
-  for (NSUInteger i = 0u, len = str.length; i < len; ++i) {
-    const unichar ch = [str characterAtIndex:i];
-    if ((ch >= 0x0590u && ch <= 0x08FFu) || ch == 0x200Fu ||
-        (ch >= 0xFB1Du && ch <= 0xFDFFu) || (ch >= 0xFE70u && ch <= 0xFEFFu)) {
-      return false;
-    }
-  }
-  __block bool ok = true;
-  [text enumerateAttribute:NSParagraphStyleAttributeName
-                   inRange:NSMakeRange(0u, text.length)
-                   options:0
-                usingBlock:^(NSParagraphStyle *ps, NSRange, BOOL *stop) {
-                  if (ps == nil) return;
-                  if (ps.alignment == NSTextAlignmentCenter || ps.alignment == NSTextAlignmentRight ||
-                      ps.alignment == NSTextAlignmentJustified ||
-                      (ps.alignment == NSTextAlignmentNatural &&
-                       ps.baseWritingDirection == NSWritingDirectionRightToLeft)) {
-                    ok = false;
-                    *stop = YES;
-                  }
-                }];
-  return ok;
-}
-
-}  // namespace
+using nv::apple::clamp_composed_range;
+using nv::apple::is_left_anchored_selectable_text;
+using nv::apple::sanitize_editor_box;
 
 @implementation NvAppleStaticTextView {
   CGRect _nvContentBox;
@@ -241,7 +204,10 @@ bool is_left_anchored_text(NSAttributedString *text) {
 - (BOOL)isFlipped { return YES; }
 - (NSString *)stringValue { return _attributedStringValue != nil ? _attributedStringValue.string : @""; }
 - (NSArray *)accessibilityChildren { return @[]; }
-- (NSAccessibilityRole)accessibilityRole { return [super accessibilityRole] ?: NSAccessibilityStaticTextRole; }
+- (NSAccessibilityRole)accessibilityRole {
+  NSAccessibilityRole r = [super accessibilityRole];
+  return (r == nil || [r isEqualToString:NSAccessibilityGroupRole]) ? NSAccessibilityStaticTextRole : r;
+}
 - (id)accessibilityValue { return _accessibilityValueOverride ?: self.stringValue; }
 - (void)setAccessibilityValue:(id)accessibilityValue { _accessibilityValueOverride = accessibilityValue; }
 - (NSInteger)accessibilityNumberOfCharacters { return static_cast<NSInteger>(self.stringValue.length); }
@@ -367,10 +333,21 @@ bool is_left_anchored_text(NSAttributedString *text) {
   editor.userInterfaceLayoutDirection = self.userInterfaceLayoutDirection;
   const NSRect box = sanitize_editor_box(nv_content_rect(self.bounds, _nvContentBox, _nvHasContentBox));
   if (!NSEqualRects(editor.frame, box)) editor.frame = box;
-  const BOOL unboundedWidth = _nvNoWrap && _nvMaxLines == 0u && is_left_anchored_text(text);
+  const BOOL unboundedWidth = _nvNoWrap && _nvMaxLines == 0u && is_left_anchored_selectable_text(text);
   editor.nvContainer.widthTracksTextView = !unboundedWidth;
   editor.nvContainer.containerSize = NSMakeSize(unboundedWidth ? CGFLOAT_MAX : box.size.width, CGFLOAT_MAX);
   nv::apple::configure_css_text_container(editor.nvContainer, _nvMaxLines);
+}
+
+- (void)_nvExpandOverflowEditorFrame:(NvMacSelectionEditor *)editor box:(NSRect)box unbounded:(BOOL)unbounded {
+  [editor.nvLayoutManager ensureLayoutForTextContainer:editor.nvContainer];
+  if (unbounded && !self.layer.masksToBounds) {
+    const NSRect used = [editor.nvLayoutManager usedRectForTextContainer:editor.nvContainer];
+    const NSRect expanded = NSMakeRect(box.origin.x, box.origin.y,
+                                       std::max(box.size.width, std::ceil(used.size.width)),
+                                       std::max(box.size.height, std::ceil(used.size.height)));
+    if (!NSEqualRects(editor.frame, expanded)) editor.frame = expanded;
+  }
 }
 
 - (void)_nvSyncActiveEditor {
@@ -381,6 +358,8 @@ bool is_left_anchored_text(NSAttributedString *text) {
     [self nvEndTextSelection];
     return;
   }
+  const NSRect box = sanitize_editor_box(nv_content_rect(self.bounds, _nvContentBox, _nvHasContentBox));
+  const BOOL unbounded = _nvNoWrap && _nvMaxLines == 0u && is_left_anchored_selectable_text(text);
   [self _nvConfigureEditor:editor text:text];
   if (![editor.nvStorage isEqualToAttributedString:text]) {
     NSArray<NSValue *> *prevRanges = [editor.selectedRanges copy];
@@ -396,7 +375,7 @@ bool is_left_anchored_text(NSAttributedString *text) {
       editor.selectedRange = clamp_composed_range(text.string, prevSel);
     }
   }
-  [editor.nvLayoutManager ensureLayoutForTextContainer:editor.nvContainer];
+  [self _nvExpandOverflowEditorFrame:editor box:box unbounded:unbounded];
 }
 
 - (nullable NSTextView *)nvBeginTextSelection {
@@ -419,10 +398,12 @@ bool is_left_anchored_text(NSAttributedString *text) {
   editor.nvHostView = self;
   _activeEditor = editor;
   NSAttributedString *text = self.attributedStringValue;
+  const NSRect box = sanitize_editor_box(nv_content_rect(self.bounds, _nvContentBox, _nvHasContentBox));
+  const BOOL unbounded = _nvNoWrap && _nvMaxLines == 0u && is_left_anchored_selectable_text(text);
   [self _nvConfigureEditor:editor text:text];
   [editor.nvStorage setAttributedString:text];
   editor.selectedRange = NSMakeRange(0, 0);
-  [editor.nvLayoutManager ensureLayoutForTextContainer:editor.nvContainer];
+  [self _nvExpandOverflowEditorFrame:editor box:box unbounded:unbounded];
   if (editor.superview != self) [self addSubview:editor];
   if (![self.window makeFirstResponder:editor]) {
     [self nvEndTextSelection];
@@ -536,29 +517,34 @@ bool is_left_anchored_text(NSAttributedString *text) {
   [super quickLookWithEvent:event];
 }
 
+- (nullable NvAppleTextLayout *)_nvEnsureLayoutForBox:(CGRect)box {
+  NSAttributedString *text = _attributedStringValue;
+  const CGFloat width = box.size.width;
+  if (text.length == 0u || width <= 0.0) return nil;
+  const BOOL unboundedWidth = _nvNoWrap && _nvMaxLines == 0u && is_left_anchored_selectable_text(text);
+  const CGFloat layoutW = unboundedWidth ? CGFLOAT_MAX : width;
+  const uint64_t gen = [NvAppleTextLayout cacheGeneration];
+  if (_layout == nil || _layoutGen != gen || _layoutDrawWidth != layoutW || _layoutNoWrap != unboundedWidth ||
+      ![_layout matchesText:text maxLines:_nvMaxLines]) {
+    _layout = [NvAppleTextLayout cachedLayoutForText:text width:layoutW maxLines:_nvMaxLines];
+    _layoutDrawWidth = layoutW;
+    _layoutGen = gen;
+    _layoutNoWrap = unboundedWidth;
+  }
+  return _layout;
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
   (void)dirtyRect;
-  NSAttributedString *text = _attributedStringValue;
   const CGRect box = nv_content_rect(self.bounds, _nvContentBox, _nvHasContentBox);
-  const CGFloat width = box.size.width;
-  if (text.length == 0u || width <= 0.0) return;
-  const BOOL unboundedWidth = _nvNoWrap && _nvMaxLines == 0u && is_left_anchored_text(text);
+  if (_attributedStringValue.length == 0u || box.size.width <= 0.0) return;
   if (self.nvActiveSelectionEditor == nil) {
-    const CGFloat layoutW = unboundedWidth ? CGFLOAT_MAX : width;
-    const uint64_t gen = [NvAppleTextLayout cacheGeneration];
-    if (_layout == nil || _layoutGen != gen || _layoutDrawWidth != layoutW || _layoutNoWrap != unboundedWidth ||
-        ![_layout matchesText:text maxLines:_nvMaxLines]) {
-      _layout = [NvAppleTextLayout cachedLayoutForText:text width:layoutW maxLines:_nvMaxLines];
-      _layoutDrawWidth = layoutW;
-      _layoutGen = gen;
-      _layoutNoWrap = unboundedWidth;
-    }
-    [_layout drawAtPoint:box.origin];
+    [[self _nvEnsureLayoutForBox:box] drawAtPoint:box.origin];
   }
-  if (self.nvOverline && (self.nvActiveSelectionEditor != nil || [text attribute:@"nv.text.deco" atIndex:0u effectiveRange:nullptr] == nil)) {
+  if (self.nvOverline && (self.nvActiveSelectionEditor != nil || [_attributedStringValue attribute:@"nv.text.deco" atIndex:0u effectiveRange:nullptr] == nil)) {
     NSColor *col = self.nvOverlineColor ?: NSColor.labelColor;
     [col setFill];
-    NSRectFill(NSMakeRect(box.origin.x, box.origin.y, width, 1.0));
+    NSRectFill(NSMakeRect(box.origin.x, box.origin.y, box.size.width, 1.0));
   }
 }
 
@@ -604,18 +590,27 @@ bool is_left_anchored_text(NSAttributedString *text) {
   }
   NSWindow *win = self.window;
   if (win == nil) return NSZeroRect;
-  const NSRect inWin = [self convertRect:nv_content_rect(self.bounds, _nvContentBox, _nvHasContentBox) toView:nil];
-  return [win convertRectToScreen:inWin];
+  const CGRect box = nv_content_rect(self.bounds, _nvContentBox, _nvHasContentBox);
+  NvAppleTextLayout *layout = [self _nvEnsureLayoutForBox:box];
+  const CGRect local = layout != nil ? [layout boundingRectForCharacterRange:range] : CGRectZero;
+  const NSRect target = !CGRectIsEmpty(local)
+                            ? NSMakeRect(box.origin.x + local.origin.x, box.origin.y + local.origin.y,
+                                         local.size.width, local.size.height)
+                            : box;
+  return [win convertRectToScreen:[self convertRect:target toView:nil]];
 }
 
 - (NSInteger)accessibilityLineForIndex:(NSInteger)index {
   if (NSTextView *ed = self.nvActiveSelectionEditor) return [ed accessibilityLineForIndex:index];
-  return 0;
+  if (index < 0) return 0;
+  NvAppleTextLayout *layout = [self _nvEnsureLayoutForBox:nv_content_rect(self.bounds, _nvContentBox, _nvHasContentBox)];
+  return layout != nil ? [layout lineIndexForCharacterIndex:static_cast<NSUInteger>(index)] : 0;
 }
 
 - (NSRange)accessibilityRangeForLine:(NSInteger)line {
   if (NSTextView *ed = self.nvActiveSelectionEditor) return [ed accessibilityRangeForLine:line];
-  return line == 0 ? NSMakeRange(0, self.stringValue.length) : NSMakeRange(NSNotFound, 0);
+  NvAppleTextLayout *layout = [self _nvEnsureLayoutForBox:nv_content_rect(self.bounds, _nvContentBox, _nvHasContentBox)];
+  return layout != nil ? [layout characterRangeForLineIndex:line] : NSMakeRange(NSNotFound, 0);
 }
 
 - (void)nvResetForRecycle {
@@ -634,6 +629,7 @@ bool is_left_anchored_text(NSAttributedString *text) {
   self.nvOverline = NO;
   self.nvOverlineColor = nil;
   _accessibilityValueOverride = nil;
+  self.accessibilityRole = nil;
   [self setNeedsDisplay:YES];
 }
 
