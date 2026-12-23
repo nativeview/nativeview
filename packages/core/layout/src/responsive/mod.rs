@@ -95,6 +95,7 @@ pub enum RuleVisitScope {
 
 /// Resolves inherited `Direction::Rtl` accounting for `@media` / `@container` / state `StyleRules`
 /// patching `Layout::DIRECTION` on `id` or its ancestors. Zero allocations.
+#[cfg(feature = "taffy")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_responsive_is_rtl(
     store: &NodeStore,
