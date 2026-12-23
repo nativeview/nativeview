@@ -76,7 +76,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             // saved locals sit beside the tag and outlive the state change.
             crate::value::EnumRepr::Tag { fieldless: false } | crate::value::EnumRepr::State => {
                 vec![jsast::assign_stmt(
-                    jsast::member(self.read(&target), crate::value::TAG),
+                    jsast::member(self.read(&target), crate::value::tag_key()),
                     tag,
                 )]
             }

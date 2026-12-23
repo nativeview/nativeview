@@ -230,7 +230,7 @@ pub(super) fn cargo_command(toolchain: Option<&str>) -> Command {
 
 fn emit_affecting_js_args(release: bool) -> &'static str {
     if release {
-        "js-minify=on js-comments=off"
+        "js-minify=on js-comments=off js-strip-locations=on"
     } else {
         ""
     }
@@ -433,7 +433,7 @@ mod tests {
             "rustc 1.90",
             &dylib,
             &patches,
-            "js-minify=on js-comments=off",
+            "js-minify=on js-comments=off js-strip-locations=on",
         )
         .expect("rel");
         assert_ne!(k_dbg, k_rel);

@@ -379,13 +379,25 @@ fn elide_niche_enum_transmute(
     }
     let bound = jsast::id("$n");
     let niche_lit = super::mem::int_lit(bits, *niche_value_start);
-    let empty_expr = if *fieldless {
-        jsast::string(empty_v.name.clone())
+    let int_tags = crate::value::use_int_tags();
+    let tk = crate::value::tag_key();
+    let empty_tag = if int_tags {
+        jsast::num(f64::from(*niche_start))
     } else {
-        jsast::object_of(vec![("TAG", jsast::string(empty_v.name.clone()))])
+        jsast::string(empty_v.name.clone())
+    };
+    let payload_tag = if int_tags {
+        jsast::num(f64::from(*untagged_variant))
+    } else {
+        jsast::string(payload_v.name.clone())
+    };
+    let empty_expr = if *fieldless {
+        empty_tag
+    } else {
+        jsast::object_of(vec![(tk, empty_tag)])
     };
     let filled_expr = jsast::object(vec![
-        ("TAG".to_owned(), jsast::string(payload_v.name.clone())),
+        (tk.to_owned(), payload_tag),
         (sole_field.name.clone(), bound.clone()),
     ]);
     let decoded = jsast::cond(jsast::binary(BinOp::StrictEq, bound, niche_lit), empty_expr, filled_expr);

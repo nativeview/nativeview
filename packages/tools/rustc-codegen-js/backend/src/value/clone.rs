@@ -41,8 +41,104 @@ pub(crate) fn needs_clone<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
 /// one level deep — correct unless a payload is itself an aggregate.
 pub(super) const MAX_CLONED_VARIANTS: usize = 8;
 
+/// Maximum recursion depth when checking whether a type is a pure-value tree.
+const MAX_PURE_DEPTH: usize = 16;
+
+/// Whether `peeled` (already stripped of transparent wrappers) has no child field/element that
+/// itself requires cloning — so a one-level `__rt.shallow_copy(v)` is an exact copy.
+fn is_flat_aggregate<'tcx>(tcx: TyCtxt<'tcx>, peeled: Ty<'tcx>) -> bool {
+    match peeled.kind() {
+        ty::Adt(def, args) if def.is_struct() || def.is_union() => {
+            def.non_enum_variant().fields.iter().all(|f| {
+                let fty = tcx.normalize_erasing_regions(typing_env(), f.ty(tcx, args));
+                !needs_clone(tcx, fty)
+            })
+        }
+        ty::Adt(def, args) if def.is_enum() => def.variants().iter().all(|v| {
+            v.fields.iter().all(|f| {
+                let fty = tcx.normalize_erasing_regions(typing_env(), f.ty(tcx, args));
+                !needs_clone(tcx, fty)
+            })
+        }),
+        ty::Tuple(tys) => tys.iter().all(|t| !needs_clone(tcx, t)),
+        ty::Array(el, _) => !needs_clone(tcx, el),
+        ty::Closure(_, args) => args.as_closure().upvar_tys().iter().all(|t| !needs_clone(tcx, t)),
+        _ => false,
+    }
+}
+
+/// Whether `ty` is a pure-value tree containing zero references (other than immutable `&str`, which
+/// is a JS primitive string), raw pointers, boxes, trait objects, or opaque foreign values — so
+/// `__rt.clone_val(v)` recursively copies every nested aggregate without breaking any aliasing.
+fn is_pure_value_tree<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, depth: usize) -> bool {
+    if depth > MAX_PURE_DEPTH {
+        return false;
+    }
+    if is_zst(tcx, ty) {
+        return true;
+    }
+    let peeled = peel_pattern(peel_transparent(tcx, ty));
+    match peeled.kind() {
+        ty::Bool
+        | ty::Char
+        | ty::Int(_)
+        | ty::Uint(_)
+        | ty::Float(_)
+        | ty::FnDef(..)
+        | ty::FnPtr(..)
+        | ty::Never => true,
+        // Immutable `&str` is a JS primitive string (no mutable backing object).
+        ty::Ref(_, inner, ty::Mutability::Not) if inner.is_str() => true,
+        ty::Adt(def, _) if def.is_box() || def.is_unsafe_cell() => false,
+        ty::Adt(def, args) if def.is_struct() || def.is_union() => {
+            def.non_enum_variant().fields.iter().all(|f| {
+                let fty = tcx.normalize_erasing_regions(typing_env(), f.ty(tcx, args));
+                is_pure_value_tree(tcx, fty, depth + 1)
+            })
+        }
+        ty::Adt(def, args) if def.is_enum() => {
+            if is_primitive_enum(tcx, peeled) {
+                return true;
+            }
+            def.variants().iter().all(|v| {
+                v.fields.iter().all(|f| {
+                    let fty = tcx.normalize_erasing_regions(typing_env(), f.ty(tcx, args));
+                    is_pure_value_tree(tcx, fty, depth + 1)
+                })
+            })
+        }
+        ty::Tuple(tys) => tys.iter().all(|t| is_pure_value_tree(tcx, t, depth + 1)),
+        ty::Array(el, _) => is_pure_value_tree(tcx, el, depth + 1),
+        ty::Closure(_, args) => {
+            args.as_closure().upvar_tys().iter().all(|t| is_pure_value_tree(tcx, t, depth + 1))
+        }
+        _ => false,
+    }
+}
+
+/// Strategy for cloning a non-primitive aggregate `peeled` (already stripped of transparent wrappers).
+enum CloneStrategy {
+    /// One-level shallow copy (`__rt.shallow_copy(v)`): handles flat structs/tuples/arrays/enums
+    /// and `undefined` from `MaybeUninit`, preserving aliasing of any ref/pointer fields.
+    Shallow,
+    /// Recursive pure-value copy (`__rt.clone_val(v)`): zero per-type `clone$*` helpers.
+    DeepPure,
+    /// Rare nested aggregate that mixes nested value aggregates with references/pointers/boxes.
+    Custom,
+}
+
+fn clone_strategy<'tcx>(tcx: TyCtxt<'tcx>, peeled: Ty<'tcx>) -> CloneStrategy {
+    if is_flat_aggregate(tcx, peeled) {
+        CloneStrategy::Shallow
+    } else if is_pure_value_tree(tcx, peeled, 0) {
+        CloneStrategy::DeepPure
+    } else {
+        CloneStrategy::Custom
+    }
+}
+
 /// Whether copying `peeled` (already stripped of transparent wrappers) is wide or nested enough
-/// to justify interning a shared `clone$<Type>(v)` helper function.
+/// to justify interning a shared `clone$<Type>(v)` helper function (only reached for `Custom`).
 fn should_outline<'tcx>(tcx: TyCtxt<'tcx>, peeled: Ty<'tcx>) -> bool {
     match peeled.kind() {
         ty::Adt(def, args) if def.is_struct() || def.is_union() => {
@@ -106,45 +202,50 @@ pub(crate) fn clone_fn_expr<'tcx>(cgu: &CguCx<'tcx>, ty: Ty<'tcx>, param: &str) 
     let tcx = cgu.tcx;
     let ty = tcx.erase_and_anonymize_regions(ty);
     let peeled = peel_transparent(tcx, ty);
-    if peeled != ty {
-        if !needs_clone(tcx, peeled) {
-            return jsast::arrow(vec![param.to_string()], jsast::id(param));
-        }
-        if !crosses_transparent_union(tcx, ty) {
-            return clone_fn_expr(cgu, peeled, param);
-        }
-        if should_outline(tcx, peeled) {
-            return intern_clone_fn(cgu, ty);
-        }
-    } else if should_outline(tcx, peeled) {
-        return intern_clone_fn(cgu, ty);
+    if peeled != ty && !needs_clone(tcx, peeled) {
+        return jsast::arrow(vec![param.to_string()], jsast::id(param));
     }
-    jsast::arrow(vec![param.to_string()], clone_inline(cgu, ty, jsast::id(param)))
+    match clone_strategy(tcx, peeled) {
+        CloneStrategy::Shallow => jsast::member(jsast::id("__rt"), "shallow_copy"),
+        CloneStrategy::DeepPure => jsast::member(jsast::id("__rt"), "clone_val"),
+        CloneStrategy::Custom => {
+            if peeled != ty && !crosses_transparent_union(tcx, ty) {
+                return clone_fn_expr(cgu, peeled, param);
+            }
+            if should_outline(tcx, peeled) {
+                return intern_clone_fn(cgu, ty);
+            }
+            jsast::arrow(vec![param.to_string()], clone_inline(cgu, ty, jsast::id(param)))
+        }
+    }
 }
 
 /// A copy of an aggregate value that shares nothing with the original.
 ///
-/// Small flat aggregates (<= 3 primitive fields) stay inline; wider or nested aggregates call an
-/// interned per-type helper (`clone$<Type>(value)`) so repeated `Operand::Copy` sites do not blow
-/// up emitted JS size.
+/// Flat aggregates call `__rt.shallow_copy(v)` and pure-value nested trees call `__rt.clone_val(v)`
+/// (both aliased to 2-char helpers in minified builds), avoiding thousands of monomorphized
+/// `clone$*` functions. Only nested aggregates mixing value children with references/pointers fall
+/// back to a per-type clone helper.
 pub(crate) fn clone_expr<'tcx>(cgu: &CguCx<'tcx>, ty: Ty<'tcx>, value: Expr) -> Expr {
     let tcx = cgu.tcx;
     let ty = tcx.erase_and_anonymize_regions(ty);
     let peeled = peel_transparent(tcx, ty);
-    if peeled != ty {
-        if !needs_clone(tcx, peeled) {
-            return value;
-        }
-        if !crosses_transparent_union(tcx, ty) {
-            return clone_expr(cgu, peeled, value);
-        }
-        if should_outline(tcx, peeled) {
-            return jsast::call(intern_clone_fn(cgu, ty), vec![value]);
-        }
-    } else if should_outline(tcx, peeled) {
-        return jsast::call(intern_clone_fn(cgu, ty), vec![value]);
+    if peeled != ty && !needs_clone(tcx, peeled) {
+        return value;
     }
-    clone_inline(cgu, ty, value)
+    match clone_strategy(tcx, peeled) {
+        CloneStrategy::Shallow => jsast::rt_call("shallow_copy", vec![value]),
+        CloneStrategy::DeepPure => jsast::rt_call("clone_val", vec![value]),
+        CloneStrategy::Custom => {
+            if peeled != ty && !crosses_transparent_union(tcx, ty) {
+                return clone_expr(cgu, peeled, value);
+            }
+            if should_outline(tcx, peeled) {
+                return jsast::call(intern_clone_fn(cgu, ty), vec![value]);
+            }
+            clone_inline(cgu, ty, value)
+        }
+    }
 }
 
 /// Builds the inline clone expression for `ty` (used directly for small types and as the body of
@@ -182,11 +283,14 @@ fn clone_inline<'tcx>(cgu: &CguCx<'tcx>, ty: Ty<'tcx>, value: Expr) -> Expr {
             let entries = variant
                 .fields
                 .iter_enumerated()
-                .map(|(idx, field)| {
-                    let key = Namer::field_name(variant, idx);
+                .filter_map(|(idx, field)| {
                     let field_ty = tcx.normalize_erasing_regions(typing_env(), field.ty(tcx, args));
+                    if is_zst(tcx, field_ty) {
+                        return None;
+                    }
+                    let key = Namer::field_name(variant, idx);
                     let read = clone_field(field_ty, jsast::member(value.clone(), key.clone()));
-                    (key, read)
+                    Some((key, read))
                 })
                 .collect();
             jsast::object(entries)
@@ -258,10 +362,14 @@ pub(super) fn clone_enum<'tcx>(
 
     let variant_copy = |index: VariantIdx| {
         let variant = def.variant(index);
-        let mut entries = vec![(TAG.to_string(), tag_literal(variant))];
+        let tag = tag_literal(variant, index);
+        let mut entries = vec![(tag_key().to_string(), tag.clone())];
         for (idx, field) in variant.fields.iter_enumerated() {
-            let key = Namer::field_name(variant, idx);
             let field_ty = tcx.normalize_erasing_regions(typing_env(), field.ty(tcx, args));
+            if is_zst(tcx, field_ty) {
+                continue;
+            }
+            let key = Namer::field_name(variant, idx);
             let read = jsast::member(value.clone(), key.clone());
             let read = if needs_clone(tcx, field_ty) {
                 clone_expr(cgu, field_ty, read)
@@ -270,7 +378,7 @@ pub(super) fn clone_enum<'tcx>(
             };
             entries.push((key, read));
         }
-        (tag_literal(variant), jsast::object(entries))
+        (tag, jsast::object(entries))
     };
 
     // The last variant is the fallback of the chain, so it needs no test of its own.
@@ -282,7 +390,7 @@ pub(super) fn clone_enum<'tcx>(
         copy = jsast::cond(
             jsast::binary(
                 jsast::BinOp::StrictEq,
-                jsast::member(value.clone(), TAG),
+                jsast::member(value.clone(), tag_key()),
                 tag,
             ),
             variant,

@@ -338,6 +338,27 @@ pub fn throw_error(message: impl Into<String>) -> Stmt {
     throw(new(id("Error"), vec![string(message)]))
 }
 
+/// An unreachable/trap statement: `__rt.u()` in minified builds (aliased to a 2-char helper
+/// like `$a()` at link time), or `throw new Error(message)` in readable builds.
+pub fn trap(message: impl Into<String>) -> Stmt {
+    if crate::opts::get().minify {
+        expr_stmt(rt_call("u", Vec::new()))
+    } else {
+        throw_error(message)
+    }
+}
+
+/// Whether `stmt` is a `throw` or minified `__rt.u()` trap statement.
+pub fn is_trap(stmt: &Stmt) -> bool {
+    match stmt {
+        Stmt::Throw(_) => true,
+        Stmt::Expr(Expr::Call(callee, args)) if args.is_empty() => {
+            matches!(&**callee, Expr::Member(obj, prop) if matches!(&**obj, Expr::Ident(id) if id == "__rt") && prop == "u")
+        }
+        _ => false,
+    }
+}
+
 /// A top level function declaration.
 pub fn function(name: impl Into<String>, params: Vec<String>, body: Vec<Stmt>) -> Stmt {
     Stmt::FunctionDecl {

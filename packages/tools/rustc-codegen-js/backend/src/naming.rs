@@ -61,14 +61,21 @@ pub(crate) const LOCATION_PREFIX: &str = "loc";
 /// The `prefix` [`Namer::synthetic_name`] is called with for a hoisted string literal.
 pub(crate) const STRING_PREFIX: &str = "s";
 
+/// The `prefix` [`Namer::synthetic_name`] is called with for a hoisted immutable aggregate/blob.
+pub(crate) const CONST_PREFIX: &str = "c";
+
 /// Whether `name` is one of the hoisted constants [`crate::cgu::CguCx::hoist`] invents.
 ///
-/// Such a name is `loc$h<16 hex digits>` or `s$h<16 hex digits>` exactly, and no item that has a
-/// `DefId` can be spelled that way: a derived name is its crate name *plus* at least one path
-/// segment before the hash, so its readable half can never be just `loc` or `s`. That is what lets
-/// `body/queue/` treat a read of one as a constant on the strength of its spelling alone.
+/// Such a name is `loc$h<16 hex digits>`, `s$h<16 hex digits>` or `c$h<16 hex digits>` exactly,
+/// and no item that has a `DefId` can be spelled that way: a derived name is its crate name *plus*
+/// at least one path segment before the hash, so its readable half can never be just `loc`, `s` or
+/// `c`. That is what lets `body/queue/` treat a read of one as a constant on the strength of its
+/// spelling alone.
 pub(crate) fn is_hoisted_const(name: &str) -> bool {
-    let Some(rest) = name.strip_prefix(LOCATION_PREFIX).or_else(|| name.strip_prefix(STRING_PREFIX))
+    let Some(rest) = name
+        .strip_prefix(LOCATION_PREFIX)
+        .or_else(|| name.strip_prefix(STRING_PREFIX))
+        .or_else(|| name.strip_prefix(CONST_PREFIX))
     else {
         return false;
     };

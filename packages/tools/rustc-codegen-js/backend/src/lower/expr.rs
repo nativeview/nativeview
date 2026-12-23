@@ -46,35 +46,9 @@ pub(super) fn lower_rvalue(cx: &LowerCx<'_>, rv: &IrRvalue) -> (Vec<Stmt>, Expr)
                 ResolvedPlace::JsVar { expr, .. } => match &info.kind {
                     TypeKind::Enum { js_repr: EnumJsRepr::Number, .. } => expr,
                     TypeKind::Enum { js_repr: EnumJsRepr::Tag { fieldless }, byte_layout, variants } => {
-                        let tag_expr = if *fieldless { expr } else { jsast::member(expr, "TAG") };
-                        let entries: Vec<(String, Expr)> = variants
-                            .iter()
-                            .enumerate()
-                            .map(|(v_idx, v)| {
-                                let discr = match byte_layout {
-                                    crate::ir::types::EnumByteLayout::Direct {
-                                        discriminants,
-                                        ..
-                                    } => {
-                                        discriminants
-                                            .iter()
-                                            .find(|(i, _)| *i == v_idx as u32)
-                                            .map(|(_, d)| *d)
-                                            .unwrap_or(v_idx as u128)
-                                    }
-                                    _ => v_idx as u128,
-                                };
-                                let lit = if discr > u32::MAX as u128 {
-                                    jsast::bigint(discr)
-                                } else {
-                                    jsast::num(discr as f64)
-                                };
-                                (v.name.clone(), lit)
-                            })
-                            .collect();
-                        jsast::index(jsast::object(entries), tag_expr)
+                        js_enum_discriminant(expr, *fieldless, byte_layout, variants)
                     }
-                    TypeKind::Coroutine { .. } => jsast::member(expr, "TAG"),
+                    TypeKind::Coroutine { .. } => jsast::member(expr, crate::value::tag_key()),
                     _ => jsast::num(0),
                 },
                 ResolvedPlace::DualSlotPtr { ptr, .. } => {
@@ -85,35 +59,8 @@ pub(super) fn lower_rvalue(cx: &LowerCx<'_>, rv: &IrRvalue) -> (Vec<Stmt>, Expr)
                             js_repr: EnumJsRepr::Tag { fieldless },
                             byte_layout,
                             variants,
-                        } => {
-                            let tag_expr =
-                                if *fieldless { expr } else { jsast::member(expr, "TAG") };
-                            let entries: Vec<(String, Expr)> = variants
-                                .iter()
-                                .enumerate()
-                                .map(|(v_idx, v)| {
-                                    let discr = match byte_layout {
-                                        crate::ir::types::EnumByteLayout::Direct {
-                                            discriminants,
-                                            ..
-                                        } => discriminants
-                                            .iter()
-                                            .find(|(i, _)| *i == v_idx as u32)
-                                            .map(|(_, d)| *d)
-                                            .unwrap_or(v_idx as u128),
-                                        _ => v_idx as u128,
-                                    };
-                                    let lit = if discr > u32::MAX as u128 {
-                                        jsast::bigint(discr)
-                                    } else {
-                                        jsast::num(discr as f64)
-                                    };
-                                    (v.name.clone(), lit)
-                                })
-                                .collect();
-                            jsast::index(jsast::object(entries), tag_expr)
-                        }
-                        TypeKind::Coroutine { .. } => jsast::member(expr, "TAG"),
+                        } => js_enum_discriminant(expr, *fieldless, byte_layout, variants),
+                        TypeKind::Coroutine { .. } => jsast::member(expr, crate::value::tag_key()),
                         _ => jsast::num(0),
                     }
                 }
@@ -130,37 +77,7 @@ pub(super) fn lower_rvalue(cx: &LowerCx<'_>, rv: &IrRvalue) -> (Vec<Stmt>, Expr)
                             js_repr: EnumJsRepr::Tag { fieldless },
                             byte_layout,
                             variants,
-                        } => {
-                            let tag_expr = if *fieldless {
-                                slot_expr
-                            } else {
-                                jsast::member(slot_expr, "TAG")
-                            };
-                            let entries: Vec<(String, Expr)> = variants
-                                .iter()
-                                .enumerate()
-                                .map(|(v_idx, v)| {
-                                    let discr = match byte_layout {
-                                        crate::ir::types::EnumByteLayout::Direct {
-                                            discriminants,
-                                            ..
-                                        } => discriminants
-                                            .iter()
-                                            .find(|(i, _)| *i == v_idx as u32)
-                                            .map(|(_, d)| *d)
-                                            .unwrap_or(v_idx as u128),
-                                        _ => v_idx as u128,
-                                    };
-                                    let lit = if discr > u32::MAX as u128 {
-                                        jsast::bigint(discr)
-                                    } else {
-                                        jsast::num(discr as f64)
-                                    };
-                                    (v.name.clone(), lit)
-                                })
-                                .collect();
-                            jsast::index(jsast::object(entries), tag_expr)
-                        }
+                        } => js_enum_discriminant(slot_expr, *fieldless, byte_layout, variants),
                         _ => jsast::num(0),
                     };
                     jsast::cond(is_num, lin, js_discr)
@@ -248,6 +165,55 @@ pub(super) fn lower_rvalue(cx: &LowerCx<'_>, rv: &IrRvalue) -> (Vec<Stmt>, Expr)
         }
         IrRvalue::Unsupported(msg) => (Vec::new(), cx.zombie(msg.clone())),
     }
+}
+
+fn js_enum_discriminant(
+    expr: Expr,
+    fieldless: bool,
+    byte_layout: &crate::ir::types::EnumByteLayout,
+    variants: &[crate::ir::types::VariantLayout],
+) -> Expr {
+    let tag_expr = if fieldless { expr } else { jsast::member(expr, crate::value::tag_key()) };
+    let discr_for = |v_idx: usize| -> u128 {
+        match byte_layout {
+            crate::ir::types::EnumByteLayout::Direct { discriminants, .. } => discriminants
+                .iter()
+                .find(|(i, _)| *i == v_idx as u32)
+                .map(|(_, d)| *d)
+                .unwrap_or(v_idx as u128),
+            _ => v_idx as u128,
+        }
+    };
+    if crate::value::use_int_tags() {
+        let is_seq = variants.iter().enumerate().all(|(i, _)| {
+            let d = discr_for(i);
+            d == i as u128 && d <= u32::MAX as u128
+        });
+        if is_seq {
+            return tag_expr;
+        }
+        let lits: Vec<Expr> = (0..variants.len())
+            .map(|i| {
+                let d = discr_for(i);
+                if d > u32::MAX as u128 { jsast::bigint(d) } else { jsast::num(d as f64) }
+            })
+            .collect();
+        return jsast::index(jsast::array(lits), tag_expr);
+    }
+    let entries: Vec<(String, Expr)> = variants
+        .iter()
+        .enumerate()
+        .map(|(v_idx, v)| {
+            let discr = discr_for(v_idx);
+            let lit = if discr > u32::MAX as u128 {
+                jsast::bigint(discr)
+            } else {
+                jsast::num(discr as f64)
+            };
+            (v.name.clone(), lit)
+        })
+        .collect();
+    jsast::index(jsast::object(entries), tag_expr)
 }
 
 fn lower_binop(

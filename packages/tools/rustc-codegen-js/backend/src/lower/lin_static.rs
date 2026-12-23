@@ -107,6 +107,39 @@ impl LinStaticPool {
         jsast::id(name.as_str())
     }
 
+    /// Interns a single shared stripped `Location` constant (`{ filename: "", line: 0, col: 0 }`)
+    /// so hybrid-lowered panic sites share one minified identifier and fold via ICF.
+    pub(crate) fn intern_empty_loc(&mut self) -> Expr {
+        const KEY: &str = "empty_loc";
+        if let Some(existing) = self.by_key.get(KEY) {
+            return jsast::id(existing.as_str());
+        }
+        let name = JsName::new("loc$empty".to_owned());
+        let obj = jsast::object_of(vec![
+            ("filename", jsast::string("")),
+            ("line", jsast::num(0.0)),
+            ("col", jsast::num(0.0)),
+        ]);
+        let stmt = Stmt::Const(name.as_str().to_owned(), obj);
+        let style = if crate::opts::get().minify { Style::Compact } else { Style::Readable };
+        let js = jsast::program_to_string_styled(std::slice::from_ref(&stmt), style);
+        self.by_key.insert(KEY.to_owned(), name.clone());
+        self.pending.push(LinkItem {
+            name: name.clone(),
+            kind: ItemKind::Const,
+            js,
+            refs: BTreeSet::new(),
+            zombies: Vec::new(),
+            seeds: Vec::new(),
+            ir: None,
+            linkage: Linkage::internal(),
+            debug_path: "stripped caller location".to_owned(),
+            map: ItemMap::default(),
+            dts: None,
+        });
+        jsast::id(name.as_str())
+    }
+
     /// Drains newly interned `LinkItem`s created since the last drain.
     pub(crate) fn drain_new(&mut self) -> Vec<LinkItem> {
         std::mem::take(&mut self.pending)

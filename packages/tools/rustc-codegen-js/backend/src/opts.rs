@@ -17,6 +17,7 @@
 //! -Cllvm-args=js-scoped-lets      flag               declare a local where it is assigned
 //! -Cllvm-args=js-minify=off       on|locals|off      rename and print for size (minify/)
 //! -Cllvm-args=js-hoist-consts=off on|off             share repeated constants (cgu.rs)
+//! -Cllvm-args=js-strip-locations=off on|off          replace panic Location literals with a shared dummy constant
 //! -Cllvm-args=js-modules=script   esm|script         ES module or plain script (link/)
 //! -Cllvm-args=js-shim-module=...  a module specifier where `__rt` is imported from
 //! -Cllvm-args=js-chunk=NAME:ENTRY repeatable         split the program per entry point (link/)
@@ -113,10 +114,14 @@ pub(crate) struct Opts {
     /// grep for a def path and is how the two halves of the win were measured apart. Meaningless
     /// unless [`Opts::minify`] is on.
     pub(crate) minify_items: bool,
-    /// Whether repeated constants — `#[track_caller]` locations, long string literals — are
-    /// emitted once as a module level `const` instead of being written out at every use. See
-    /// [`crate::cgu::CguCx::hoist`].
+    /// Whether repeated constants — `#[track_caller]` locations, long string literals, large
+    /// immutable constant tables/blobs — are emitted once as a module level `const` instead of
+    /// being written out at every use. See [`crate::cgu::CguCx::hoist`].
     pub(crate) hoist_consts: bool,
+    /// Whether `#[track_caller]` / panic `Location` literals are stripped to a single shared empty
+    /// constant (`filename: "", line: 0, col: 0`), saving bundle bytes and enabling ICF across
+    /// functions that differ only by panic source coordinates.
+    pub(crate) strip_locations: bool,
     /// Whether the program is an ES module or a plain script. See [`Modules`].
     pub(crate) modules: Modules,
     /// The module the runtime shim's `__rt` namespace is imported from, in ES module output.
@@ -160,6 +165,7 @@ impl Default for Opts {
             // it wins raw minified bytes. The mechanism stays for a future per-item reuse-count
             // gate; `--remap-path-prefix` (the actual win) is unconditional in the scripts.
             hoist_consts: false,
+            strip_locations: false,
             modules: Modules::Script,
             shim_module: "./shim.js".to_owned(),
             chunks: Vec::new(),
@@ -184,6 +190,7 @@ pub(crate) fn get() -> &'static Opts {
 
 fn parse(sess: &EarlySession) -> Opts {
     let mut opts = Opts::default();
+    let mut hoist_consts_explicit: Option<bool> = None;
     let dcx = sess.dcx();
 
     for arg in &sess.opts.cg.llvm_args {
@@ -259,7 +266,11 @@ fn parse(sess: &EarlySession) -> Opts {
                 None => bad_value(sess, key, value, "on`, `off"),
             },
             "js-hoist-consts" => match on_off(value) {
-                Some(on) => opts.hoist_consts = on,
+                Some(on) => hoist_consts_explicit = Some(on),
+                None => bad_value(sess, key, value, "on`, `off"),
+            },
+            "js-strip-locations" => match on_off_flag(value) {
+                Some(on) => opts.strip_locations = on,
                 None => bad_value(sess, key, value, "on`, `off"),
             },
             "js-modules" => match value {
@@ -328,6 +339,10 @@ fn parse(sess: &EarlySession) -> Opts {
             opts.source_map = false;
         }
     }
+    // Under `js-minify`, hoisted const names are shortened to 2-3 char `$xx` identifiers at link
+    // time, so hoisting repeated strings and large constant tables wins both raw and compressed
+    // bytes unless the caller explicitly disables it with `js-hoist-consts=off`.
+    opts.hoist_consts = hoist_consts_explicit.unwrap_or(opts.minify);
 
     opts
 }

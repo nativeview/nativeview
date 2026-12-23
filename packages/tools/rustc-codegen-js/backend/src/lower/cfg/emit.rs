@@ -40,8 +40,8 @@ impl FlowEmitOps<IrScrutinee> for IrEmitter<'_, '_> {
         let mut out = Vec::new();
         for r in regions {
             let emitted = self.region(r);
-            if out.last().is_some_and(|s| matches!(s, Stmt::Throw(_)))
-                && emitted.iter().all(|s| matches!(s, Stmt::Throw(_)))
+            if out.last().is_some_and(jsast::is_trap)
+                && emitted.iter().all(jsast::is_trap)
             {
                 continue;
             }
@@ -215,14 +215,18 @@ impl IrEmitter<'_, '_> {
         if trailing_break && let Some(last) = cases.last_mut() {
             last.body.push(Stmt::Break(None));
         }
-        cases.push(jsast::default_case(vec![jsast::throw(jsast::new(
-            jsast::id("Error"),
-            vec![jsast::binary(
-                BinOp::Add,
-                jsast::string("rustc_codegen_js: bad block "),
-                selector.clone(),
-            )],
-        ))]));
+        cases.push(jsast::default_case(vec![if crate::opts::get().minify {
+            jsast::trap("rustc_codegen_js: bad block")
+        } else {
+            jsast::throw(jsast::new(
+                jsast::id("Error"),
+                vec![jsast::binary(
+                    BinOp::Add,
+                    jsast::string("rustc_codegen_js: bad block "),
+                    selector.clone(),
+                )],
+            ))
+        }]));
         let mut body = vec![jsast::switch(selector, cases)];
         if trailing_break {
             body.push(Stmt::Break(None));

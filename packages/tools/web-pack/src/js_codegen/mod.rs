@@ -183,7 +183,9 @@ pub fn compile_cdylib_to_js(
         sysroot.display(),
     );
     if spec.release {
-        rustflags.push_str(" -Cllvm-args=js-minify=on -Cllvm-args=js-comments=off");
+        rustflags.push_str(
+            " -Cllvm-args=js-minify=on -Cllvm-args=js-comments=off -Cllvm-args=js-strip-locations=on",
+        );
     }
 
     let profile_name = if spec.profile.is_empty() {

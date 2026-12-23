@@ -27,6 +27,10 @@ globalThis.__rt = {
   js_abort: (msg) => {
     throw new Error("rust abort: " + msg);
   },
+  // Compact trap helper emitted in minified builds (`js-minify=on`) for unreachable paths.
+  u: () => {
+    throw new Error("unreachable");
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -83,7 +87,10 @@ globalThis.__rt.f2i_big = (x, bits, signed) => {
 globalThis.__rt.overwrite = (target, value) => {
   if (target !== null && typeof target === "object" && target._enumLinAddr !== undefined) {
     if (target._enumWrite !== undefined) target._enumWrite(value);
-    else if (value !== null && typeof value === "object") target.TAG = value.TAG;
+    else if (value !== null && typeof value === "object") {
+      if ("$" in target) target.$ = value.$;
+      else target.TAG = value.TAG;
+    }
     return target;
   }
   if (globalThis.__rt._elem_views && globalThis.__rt._elem_views.has(target)) {
@@ -104,6 +111,22 @@ globalThis.__rt.shallow_copy = (v) => {
   if (Array.isArray(v)) return v.slice();
   if (v !== null && typeof v === "object") return Object.assign({}, v);
   return v;
+};
+
+// Deep-copies a pure-value JS aggregate tree (no references, pointers, slices, or boxes inside),
+// replacing thousands of monomorphized per-type `clone$*` helpers.
+globalThis.__rt.clone_val = function clone_val(v) {
+  if (v === null || typeof v !== "object") return v;
+  if (Array.isArray(v)) {
+    const n = v.length;
+    const out = new Array(n);
+    for (let i = 0; i < n; i++) out[i] = clone_val(v[i]);
+    return out;
+  }
+  if (ArrayBuffer.isView(v)) return v.slice();
+  const out = {};
+  for (const k in v) out[k] = clone_val(v[k]);
+  return out;
 };
 
 // carrying_mul_add(lhs, rhs, carry, add, bits, signed):

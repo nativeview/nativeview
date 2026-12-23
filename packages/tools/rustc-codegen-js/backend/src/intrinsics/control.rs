@@ -66,6 +66,21 @@ pub(crate) fn caller_location_value<'tcx>(fx: &FnCx<'_, 'tcx>, span: Span) -> Ex
         ));
     }
 
+    if fx.cgu.opts.strip_locations {
+        return fx.cgu.hoist_always(
+            crate::naming::LOCATION_PREFIX,
+            "loc\u{1}\u{1}0\u{1}0",
+            "stripped caller location".to_owned(),
+            || {
+                jsast::object(vec![
+                    (Namer::field_name(variant, FieldIdx::ZERO), wrap_file(jsast::string(""))),
+                    (Namer::field_name(variant, FieldIdx::from_u32(1)), jsast::num(0.0)),
+                    (Namer::field_name(variant, FieldIdx::from_u32(2)), jsast::num(0.0)),
+                ])
+            },
+        );
+    }
+
     // The outermost macro expansion, which is the location a user recognises.
     let topmost = span.ctxt().outer_expn().expansion_cause().unwrap_or(span);
     let caller = tcx.sess.source_map().lookup_char_pos(topmost.lo());
@@ -111,7 +126,7 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
             ))]),
             // Normally rewritten to `TerminatorKind::Unreachable` by `LowerIntrinsics`.
             "unreachable" => {
-                Outcome::Done(vec![jsast::throw_error("rustc_codegen_js: entered unreachable code")])
+                Outcome::Done(vec![jsast::trap("rustc_codegen_js: entered unreachable code")])
             }
             // A `debugger` statement would stop every run under attached devtools, which is not
             // what a stray `breakpoint()` inside a library should do.

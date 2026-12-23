@@ -231,8 +231,12 @@ impl<'tcx> FnCx<'_, 'tcx> {
             AggregateKind::Tuple => {
                 if values.is_empty() { jsast::undefined() } else { jsast::array(values) }
             }
-            AggregateKind::Adt(def_id, variant_index, _, _, active_field) => {
+            AggregateKind::Adt(def_id, variant_index, args, _, active_field) => {
+                if value::is_zst(self.tcx, ty) {
+                    return jsast::undefined();
+                }
                 let def = self.tcx.adt_def(*def_id);
+                let args = self.monomorphize(*args);
                 let variant = value::variant_def(def, Some(*variant_index));
                 let mut entries = Vec::new();
 
@@ -263,18 +267,30 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 match active_field {
                     // A union write names the one field it initializes.
                     Some(field) => {
-                        if let Some(value) = values.into_iter().next() {
+                        let field_ty = self.tcx.normalize_erasing_regions(
+                            typing_env(),
+                            variant.fields[*field].ty(self.tcx, args),
+                        );
+                        if !value::is_zst(self.tcx, field_ty)
+                            && let Some(value) = values.into_iter().next()
+                        {
                             entries.push((crate::naming::Namer::field_name(variant, *field), value));
                         }
                     }
                     None => {
                         for (field, value) in variant.fields.indices().zip(values) {
-                            entries.push((crate::naming::Namer::field_name(variant, field), value));
+                            let field_ty = self.tcx.normalize_erasing_regions(
+                                typing_env(),
+                                variant.fields[field].ty(self.tcx, args),
+                            );
+                            if !value::is_zst(self.tcx, field_ty) {
+                                entries.push((crate::naming::Namer::field_name(variant, field), value));
+                            }
                         }
                     }
                 }
 
-                // An enum's shape is `value/`'s to spell: the variant's name, or the number a
+                // An enum's shape is `value/`'s to spell: the variant's tag, or the number a
                 // `#[repr(int)]` fieldless one is.
                 if def.is_enum() {
                     return value::enum_value(self.tcx, ty, *variant_index, entries)

@@ -179,13 +179,20 @@ pub(super) fn resolve(
         report_zombies(sess, &table, &reachable, &parents, None, &mut BTreeSet::new());
     }
 
+    // Insert missing unreachable stubs before ICF so in minified builds all identical
+    // `function stub(){__rt.u()}` bodies collapse into a single representative.
+    let stubs = stub_missing(&table, &reachable);
+    for stub in stubs {
+        let name = stub.name.clone();
+        table.insert(name.clone(), stub);
+        reachable.push(name);
+    }
+
     if !opts.source_map {
         icf::fold_identical_functions(&mut table, &mut reachable);
     }
 
-    let stubs = stub_missing(&table, &reachable);
-    let mut ordered = order(&table, &reachable);
-    ordered.extend(stubs.iter());
+    let ordered = order(&table, &reachable);
     let unit = Unit {
         label: label.to_owned(),
         path: path.map(Path::to_path_buf),
@@ -330,19 +337,29 @@ pub(super) fn stub_missing(table: &BTreeMap<JsName, LinkItem>, reachable: &[JsNa
             {
                 continue;
             }
-            let js = format!(
-                "\nfunction {name}() {{\n  throw new Error(\"rustc_codegen_js: `{name}` was \
-                 never codegenned; the monomorphization collector proved every call to it \
-                 unreachable\");\n}}\n",
-                name = referenced.as_str(),
-            );
+            let minify = crate::opts::get().minify;
+            let (js, refs) = if minify {
+                let mut refs = BTreeSet::new();
+                refs.insert(JsName::new(SHIM_NAMESPACE.to_owned()));
+                (format!("function {name}(){{__rt.u()}}\n", name = referenced.as_str()), refs)
+            } else {
+                (
+                    format!(
+                        "\nfunction {name}() {{\n  throw new Error(\"rustc_codegen_js: `{name}` was \
+                         never codegenned; the monomorphization collector proved every call to it \
+                         unreachable\");\n}}\n",
+                        name = referenced.as_str(),
+                    ),
+                    BTreeSet::new(),
+                )
+            };
             missing.insert(
                 referenced.clone(),
                 LinkItem {
                     name: referenced.clone(),
                     kind: ItemKind::Fn,
                     js,
-                    refs: Default::default(),
+                    refs,
                     zombies: Vec::new(),
                     seeds: Vec::new(),
                     ir: None,

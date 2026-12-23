@@ -154,6 +154,7 @@ pub(in crate::lower) fn load_linear_pooled(
             let a = jsast::id("$a");
             let entries = fields
                 .iter()
+                .filter(|f| !types.get(f.ty).is_some_and(|i| i.is_zst))
                 .map(|f| {
                     (
                         f.name.clone(),
@@ -379,8 +380,9 @@ fn store_linear_inner(
             let tag_expr = if *fieldless {
                 jsast::id(&v_name)
             } else {
-                jsast::member(jsast::id(&v_name), "TAG")
+                jsast::member(jsast::id(&v_name), crate::value::tag_key())
             };
+            let int_tags = crate::value::use_int_tags();
             let mut stmts = vec![
                 Stmt::Const(a_name.clone(), addr),
                 Stmt::Const(v_name.clone(), value),
@@ -401,8 +403,13 @@ fn store_linear_inner(
                 if let Some(tag_stmt) = store_discriminant(info, jsast::id(&a_name), idx as u32) {
                     branch.push(tag_stmt);
                 }
+                let expected = if int_tags {
+                    jsast::num(idx as f64)
+                } else {
+                    jsast::string(v.name.clone())
+                };
                 stmts.push(jsast::if_(
-                    jsast::binary(BinOp::StrictEq, tag_expr.clone(), jsast::string(v.name.clone())),
+                    jsast::binary(BinOp::StrictEq, tag_expr.clone(), expected),
                     branch,
                 ));
             }

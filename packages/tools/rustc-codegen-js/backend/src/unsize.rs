@@ -77,14 +77,17 @@ pub(crate) fn coerce_unsized<'tcx>(
             let mut coerced = false;
 
             for (idx, field) in variant.fields.iter_enumerated() {
-                let key = Namer::field_name(variant, idx);
-                let read = jsast::member(value.clone(), key.clone());
                 let field_from =
                     tcx.normalize_erasing_regions(typing_env(), field.ty(tcx, args_a));
                 let field_to = tcx.normalize_erasing_regions(typing_env(), field.ty(tcx, args_b));
+                if is_1zst(fx, field_from) {
+                    continue;
+                }
+                let key = Namer::field_name(variant, idx);
+                let read = jsast::member(value.clone(), key.clone());
 
                 // Everything but the pointer field is carried across unchanged.
-                if field_from == field_to || is_1zst(fx, field_from) {
+                if field_from == field_to {
                     entries.push((key, read));
                     continue;
                 }

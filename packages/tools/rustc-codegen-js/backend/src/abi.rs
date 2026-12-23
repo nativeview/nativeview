@@ -306,8 +306,11 @@ impl<'tcx> FnCx<'_, 'tcx> {
 
         if diverges {
             // A call that never returns: the shim's `js_abort` throws, so nothing follows it.
+            // In minified builds omit the dead trailing throw to save code size.
             out.push(jsast::expr_stmt(call));
-            out.push(jsast::throw_error("rustc_codegen_js: diverging call returned"));
+            if !self.cgu.opts.minify {
+                out.push(jsast::throw_error("rustc_codegen_js: diverging call returned"));
+            }
         } else {
             out.extend(self.write_place(destination, call));
         }

@@ -5,7 +5,7 @@ use rustc_middle::mir::interpret::Allocation;
 use rustc_middle::ty::{self, Ty};
 use rustc_span::Span;
 
-use super::{HOIST_STRING_BYTES, read_alloc, zombie};
+use super::{HOIST_STRING_BYTES, maybe_hoist_b64_str, maybe_hoist_const, read_alloc, zombie};
 use crate::cgu::CguCx;
 use crate::item::ZombieLog;
 use crate::jsast::{self, Expr};
@@ -55,6 +55,7 @@ pub(super) fn static_slice_expr<'tcx>(
 }
 
 /// The `&[T]` whose `meta` elements start at `offset` in `alloc`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn slice_expr<'tcx>(
     cgu: &CguCx<'tcx>,
     log: &ZombieLog,
@@ -62,6 +63,7 @@ pub(super) fn slice_expr<'tcx>(
     offset: Size,
     pointee: Ty<'tcx>,
     meta: Option<u64>,
+    immutable: bool,
     span: Span,
 ) -> Expr {
     let tcx = cgu.tcx;
@@ -81,9 +83,11 @@ pub(super) fn slice_expr<'tcx>(
             format!("a `&{pointee}` constant runs past the end of its allocation"),
         );
     }
+    let can_hoist = immutable && element_ty.is_freeze(tcx, typing_env());
     if let Some(encoded) = super::raw::encode_u8_slice_b64(tcx, alloc, offset, element_ty, length) {
-        let buf = jsast::rt_call("b64a", vec![jsast::string(encoded)]);
-        return crate::ptr::fat_slice(buf, jsast::num(0), jsast::num(length as f64));
+        let buf = jsast::rt_call("b64a", vec![maybe_hoist_b64_str(cgu, encoded)]);
+        let fat = crate::ptr::fat_slice(buf, jsast::num(0), jsast::num(length as f64));
+        return if can_hoist { maybe_hoist_const(cgu, fat, "const byte slice") } else { fat };
     }
     let elements = (0..length)
         .map(|index| {
@@ -91,7 +95,8 @@ pub(super) fn slice_expr<'tcx>(
             read_alloc(cgu, log, alloc, at, element_ty, span)
         })
         .collect();
-    crate::ptr::fat_slice(jsast::array(elements), jsast::num(0), jsast::num(length as f64))
+    let fat = crate::ptr::fat_slice(jsast::array(elements), jsast::num(0), jsast::num(length as f64));
+    if can_hoist { maybe_hoist_const(cgu, fat, "const slice") } else { fat }
 }
 
 /// The `&str` whose bytes start at `offset` in `alloc` and run for `meta` bytes.

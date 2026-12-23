@@ -121,11 +121,15 @@ pub(super) fn lower_call(
         }
     }
     if let Some((file, line, col)) = caller_loc {
-        arg_exprs.push(jsast::object_of(vec![
-            ("file", jsast::string(file.clone())),
-            ("line", jsast::num(*line as f64)),
-            ("col", jsast::num(*col as f64)),
-        ]));
+        if crate::opts::get().strip_locations {
+            arg_exprs.push(cx.lin_statics.borrow_mut().intern_empty_loc());
+        } else {
+            arg_exprs.push(jsast::object_of(vec![
+                ("filename", jsast::string(file.clone())),
+                ("line", jsast::num(*line as f64)),
+                ("col", jsast::num(*col as f64)),
+            ]));
+        }
     }
 
     if let IrCallee::Marker { section, type_args } = callee {
@@ -173,7 +177,9 @@ pub(super) fn lower_call(
 
     if diverges {
         out.push(jsast::expr_stmt(call));
-        out.push(jsast::throw_error("rustc_codegen_js: diverging call returned"));
+        if !crate::opts::get().minify {
+            out.push(jsast::throw_error("rustc_codegen_js: diverging call returned"));
+        }
     } else if cx.is_zst(cx.local_info(dest.local).ty) && dest.projections.is_empty() {
         out.push(jsast::expr_stmt(call));
     } else {
@@ -480,9 +486,11 @@ fn lower_intrinsic(
         "caller_location" => {
             let loc_expr = if cx.ir_fn.tracks_caller {
                 jsast::id("$caller")
+            } else if crate::opts::get().strip_locations {
+                cx.lin_statics.borrow_mut().intern_empty_loc()
             } else {
                 jsast::object_of(vec![
-                    ("file", jsast::string("<inlined>")),
+                    ("filename", jsast::string("<inlined>")),
                     ("line", jsast::num(0)),
                     ("col", jsast::num(0)),
                 ])

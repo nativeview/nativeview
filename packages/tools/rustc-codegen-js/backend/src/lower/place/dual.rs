@@ -130,12 +130,16 @@ pub(in crate::lower) fn lower_set_discriminant(
                 jsast::index(jsast::member(ptr.clone(), "buf"), jsast::member(ptr.clone(), "off"));
             let js_stmt = match &info.kind {
                 TypeKind::Enum { js_repr: EnumJsRepr::Tag { fieldless }, variants, .. } => {
-                    let name = variants.get(variant as usize).map_or("", |v| v.name.as_str());
-                    let tag = jsast::string(name);
+                    let tag = if crate::value::use_int_tags() {
+                        jsast::num(f64::from(variant))
+                    } else {
+                        let name = variants.get(variant as usize).map_or("", |v| v.name.as_str());
+                        jsast::string(name)
+                    };
                     if *fieldless {
                         jsast::assign_stmt(slot_expr, tag)
                     } else {
-                        jsast::assign_stmt(jsast::member(slot_expr, "TAG"), tag)
+                        jsast::assign_stmt(jsast::member(slot_expr, crate::value::tag_key()), tag)
                     }
                 }
                 _ => jsast::expr_stmt(jsast::undefined()),
@@ -154,20 +158,28 @@ pub(in crate::lower) fn lower_set_discriminant(
                     }
                     EnumJsRepr::State => jsast::num(variant as f64),
                     EnumJsRepr::Tag { .. } => {
-                        let name = variants.get(variant as usize).map_or("", |v| v.name.as_str());
-                        jsast::string(name)
+                        if crate::value::use_int_tags() {
+                            jsast::num(f64::from(variant))
+                        } else {
+                            let name =
+                                variants.get(variant as usize).map_or("", |v| v.name.as_str());
+                            jsast::string(name)
+                        }
                     }
                 };
                 match js_repr {
                     EnumJsRepr::Tag { fieldless: false } | EnumJsRepr::State => {
-                        out.push(jsast::assign_stmt(jsast::member(expr, "TAG"), tag));
+                        out.push(jsast::assign_stmt(
+                            jsast::member(expr, crate::value::tag_key()),
+                            tag,
+                        ));
                     }
                     _ => out.push(jsast::assign_stmt(expr, tag)),
                 }
             }
             TypeKind::Coroutine { .. } => {
                 out.push(jsast::assign_stmt(
-                    jsast::member(expr, "TAG"),
+                    jsast::member(expr, crate::value::tag_key()),
                     jsast::num(variant as f64),
                 ));
             }

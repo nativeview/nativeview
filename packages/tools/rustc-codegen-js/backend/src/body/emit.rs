@@ -58,6 +58,9 @@ pub(crate) fn tmp_name(tmp: TmpId) -> String {
     format!("$s{}", tmp.0)
 }
 
+/// One switch's arm list: `(case values, body)`.
+pub(crate) type SwitchArms<C> = Vec<(Vec<u128>, Flow<Vec<Stmt>, C>)>;
+
 /// Hooks for emitting a structured [`Flow<Vec<Stmt>, C>`] tree into JavaScript statements.
 pub(crate) trait FlowEmitOps<C> {
     fn emit_seq(&mut self, regions: Vec<Flow<Vec<Stmt>, C>>) -> Vec<Stmt>;
@@ -73,7 +76,7 @@ pub(crate) trait FlowEmitOps<C> {
     fn emit_switch(
         &mut self,
         scrut: Scrut<C>,
-        arms: Vec<(Vec<u128>, Flow<Vec<Stmt>, C>)>,
+        arms: SwitchArms<C>,
         default: Flow<Vec<Stmt>, C>,
         label: Option<Label>,
     ) -> Vec<Stmt>;
@@ -117,10 +120,10 @@ pub(crate) fn emit_flow_region<C, O: FlowEmitOps<C>>(
         Flow::Continue(label) => vec![Stmt::Continue(label.map(label_name))],
         Flow::Return => ops.emit_return(),
         Flow::Unreachable => {
-            vec![jsast::throw_error("rustc_codegen_js: entered unreachable code")]
+            vec![jsast::trap("rustc_codegen_js: entered unreachable code")]
         }
         Flow::Throw => {
-            vec![jsast::throw_error("rustc_codegen_js: unwinding is not supported")]
+            vec![jsast::trap("rustc_codegen_js: unwinding is not supported")]
         }
     }
 }
@@ -280,14 +283,18 @@ impl<'tcx> Emitter<'_, '_, 'tcx> {
         }
         // Every jump the backend emits assigns a selector value that names a case, so reaching
         // this is a backend bug, and it says so rather than returning `undefined`.
-        cases.push(jsast::default_case(vec![jsast::throw(jsast::new(
-            jsast::id("Error"),
-            vec![jsast::binary(
-                BinOp::Add,
-                jsast::string("rustc_codegen_js: bad block "),
-                selector.clone(),
-            )],
-        ))]));
+        cases.push(jsast::default_case(vec![if crate::opts::get().minify {
+            jsast::trap("rustc_codegen_js: bad block")
+        } else {
+            jsast::throw(jsast::new(
+                jsast::id("Error"),
+                vec![jsast::binary(
+                    BinOp::Add,
+                    jsast::string("rustc_codegen_js: bad block "),
+                    selector.clone(),
+                )],
+            ))
+        }]));
 
         let mut body = vec![jsast::switch(selector, cases)];
         if trailing_break {
@@ -326,7 +333,8 @@ impl<'tcx> Emitter<'_, '_, 'tcx> {
         match scrut.tag_enum {
             Some(enum_ty) => {
                 match value::variant_with_discriminant(self.fx.tcx, enum_ty, raw) {
-                    Some(variant) => value::tag_literal(variant),
+                    Some((idx, variant)) => value::tag_literal(variant, idx),
+                    None if value::use_int_tags() => jsast::num(-1.0),
                     None => jsast::string(format!("$no-variant-{raw}")),
                 }
             }
@@ -364,7 +372,7 @@ impl<'tcx> Emitter<'_, '_, 'tcx> {
             if !keep(value::resign(signed, bits, discr.val)) {
                 continue;
             }
-            tests.push(jsast::binary(op, value.clone(), value::tag_literal(variant)));
+            tests.push(jsast::binary(op, value.clone(), value::tag_literal(variant, index)));
         }
         let mut tests = tests.into_iter();
         let Some(first) = tests.next() else { return jsast::boolean(negated) };

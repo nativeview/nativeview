@@ -195,6 +195,9 @@ pub(super) fn decode_const_bytes(
         TypeKind::Struct { fields, transparent_field: None, .. } => {
             let mut entries = Vec::with_capacity(fields.len());
             for f in fields {
+                if types.get(f.ty).is_some_and(|i| i.is_zst) {
+                    continue;
+                }
                 let val =
                     decode_const_bytes(types, f.ty, bytes, relocs, offset + f.offset as usize)?;
                 entries.push((f.name.clone(), val));
@@ -249,12 +252,24 @@ pub(super) fn decode_const_bytes(
                     Some(super::operand::enum_discr_expr(discr, bits, signed))
                 }
                 crate::ir::types::EnumJsRepr::Tag { fieldless: true } => {
-                    Some(jsast::string(variant.name.clone()))
+                    Some(if crate::value::use_int_tags() {
+                        jsast::num(f64::from(v_idx))
+                    } else {
+                        jsast::string(variant.name.clone())
+                    })
                 }
                 crate::ir::types::EnumJsRepr::Tag { fieldless: false } => {
                     let mut entries = Vec::with_capacity(variant.fields.len() + 1);
-                    entries.push(("TAG".to_owned(), jsast::string(variant.name.clone())));
+                    let tag = if crate::value::use_int_tags() {
+                        jsast::num(f64::from(v_idx))
+                    } else {
+                        jsast::string(variant.name.clone())
+                    };
+                    entries.push((crate::value::tag_key().to_owned(), tag));
                     for f in &variant.fields {
+                        if types.get(f.ty).is_some_and(|i| i.is_zst) {
+                            continue;
+                        }
                         let val = decode_const_bytes(
                             types,
                             f.ty,

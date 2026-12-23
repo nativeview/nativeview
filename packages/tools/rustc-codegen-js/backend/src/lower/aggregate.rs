@@ -190,9 +190,12 @@ pub(super) fn lower_aggregate(
         }
         IrAggregateKind::Struct => {
             let entries = match cx.types.get(ty).map(|i| &i.kind) {
-                Some(TypeKind::Struct { fields, .. }) => {
-                    fields.iter().zip(vals).map(|(f, v)| (f.name.clone(), v)).collect()
-                }
+                Some(TypeKind::Struct { fields, .. }) => fields
+                    .iter()
+                    .zip(vals)
+                    .filter(|(f, _)| !cx.is_zst(f.ty))
+                    .map(|(f, v)| (f.name.clone(), v))
+                    .collect(),
                 _ => Vec::new(),
             };
             jsast::object(entries)
@@ -209,15 +212,26 @@ pub(super) fn lower_aggregate(
                     TypeKind::Enum { js_repr: EnumJsRepr::Tag { fieldless: true }, variants, .. },
                 ..
             }) => {
-                let name = variants.get(*variant as usize).map_or("", |v| v.name.as_str());
-                jsast::string(name)
+                if crate::value::use_int_tags() {
+                    jsast::num(f64::from(*variant))
+                } else {
+                    let name = variants.get(*variant as usize).map_or("", |v| v.name.as_str());
+                    jsast::string(name)
+                }
             }
             Some(crate::ir::TypeInfo { kind: TypeKind::Enum { variants, .. }, .. }) => {
                 let mut entries = Vec::new();
                 if let Some(v) = variants.get(*variant as usize) {
-                    entries.push(("TAG".to_owned(), jsast::string(v.name.clone())));
+                    let tag = if crate::value::use_int_tags() {
+                        jsast::num(f64::from(*variant))
+                    } else {
+                        jsast::string(v.name.clone())
+                    };
+                    entries.push((crate::value::tag_key().to_owned(), tag));
                     for (f, val) in v.fields.iter().zip(vals) {
-                        entries.push((f.name.clone(), val));
+                        if !cx.is_zst(f.ty) {
+                            entries.push((f.name.clone(), val));
+                        }
                     }
                 }
                 jsast::object(entries)
@@ -236,7 +250,7 @@ pub(super) fn lower_aggregate(
         }
         IrAggregateKind::Coroutine => {
             let mut entries = Vec::with_capacity(vals.len() + 1);
-            entries.push(("TAG".to_owned(), jsast::num(0.0)));
+            entries.push((crate::value::tag_key().to_owned(), jsast::num(0.0)));
             for (i, v) in vals.into_iter().enumerate() {
                 entries.push((i.to_string(), v));
             }

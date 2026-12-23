@@ -41,8 +41,13 @@ fn scalar_niche_meta_args(
     niche: &crate::classify::ScalarNicheEnum<'_>,
     mut pool: Option<&mut LinStaticPool>,
 ) -> Option<Vec<Expr>> {
-    let name_refs: Vec<&str> = niche.variants.iter().map(|v| v.name.as_str()).collect();
-    let names = variant_names_expr(&name_refs, pool.as_deref_mut());
+    let int_tags = crate::value::use_int_tags();
+    let names = if int_tags {
+        jsast::null()
+    } else {
+        let name_refs: Vec<&str> = niche.variants.iter().map(|v| v.name.as_str()).collect();
+        variant_names_expr(&name_refs, pool.as_deref_mut())
+    };
     let (n_start, n_end, n_val) = match niche.niche {
         Some((s, e, v)) => (f64::from(s), f64::from(e), (v as u32) as f64),
         None => (-1.0, -1.0, 0.0),
@@ -63,8 +68,12 @@ fn scalar_niche_meta_args(
             args.push(jsast::string("tag"));
             let p_info = types.get(p_id)?;
             if let TypeKind::Enum { variants: p_vs, byte_layout: p_layout, .. } = &p_info.kind {
-                let p_refs: Vec<&str> = p_vs.iter().map(|v| v.name.as_str()).collect();
-                args.push(variant_names_expr(&p_refs, pool));
+                if int_tags {
+                    args.push(jsast::null());
+                } else {
+                    let p_refs: Vec<&str> = p_vs.iter().map(|v| v.name.as_str()).collect();
+                    args.push(variant_names_expr(&p_refs, pool));
+                }
                 if let EnumByteLayout::Direct { discriminants, .. } = p_layout {
                     let is_seq = p_vs.iter().enumerate().all(|(idx, _)| {
                         discriminants
@@ -104,7 +113,12 @@ pub(super) fn load_object_enum(
         return jsast::undefined();
     };
     let fieldless = *fieldless;
+    let int_tags = crate::value::use_int_tags();
+    let tk = crate::value::tag_key();
     if fieldless && let Some(vs) = is_simple_u8_direct_enum(info) {
+        if int_tags {
+            return jsast::index(rt_member("U8"), addr);
+        }
         let name_refs: Vec<&str> = vs.iter().map(|v| v.name.as_str()).collect();
         let names = variant_names_expr(&name_refs, pool);
         return jsast::index(names, jsast::index(rt_member("U8"), addr));
@@ -113,9 +127,12 @@ pub(super) fn load_object_enum(
         && let Some(vs) = is_simple_u8_direct_enum(info)
         && vs.iter().all(|v| v.fields.iter().all(|f| types.get(f.ty).is_some_and(|fi| fi.is_zst)))
     {
+        if int_tags {
+            return jsast::object_of(vec![(tk, jsast::index(rt_member("U8"), addr))]);
+        }
         let name_refs: Vec<&str> = vs.iter().map(|v| v.name.as_str()).collect();
         let names = variant_names_expr(&name_refs, pool);
-        return jsast::object_of(vec![("TAG", jsast::index(names, jsast::index(rt_member("U8"), addr)))]);
+        return jsast::object_of(vec![(tk, jsast::index(names, jsast::index(rt_member("U8"), addr)))]);
     }
     if !fieldless
         && let Some(niche) = scalar_niche_enum(types, ty)
@@ -127,13 +144,17 @@ pub(super) fn load_object_enum(
         return jsast::rt_call("lin_load_niche", args);
     }
     let a = jsast::id("$a");
-    let mut build_variant = |v: &VariantLayout| -> Expr {
+    let mut build_variant = |idx: usize, v: &VariantLayout| -> Expr {
+        let tag = if int_tags { jsast::num(idx as f64) } else { jsast::string(v.name.clone()) };
         if fieldless {
-            return jsast::string(v.name.clone());
+            return tag;
         }
         let mut entries = Vec::with_capacity(1 + v.fields.len());
-        entries.push(("TAG".to_owned(), jsast::string(v.name.clone())));
+        entries.push((tk.to_owned(), tag));
         for f in &v.fields {
+            if types.get(f.ty).is_some_and(|fi| fi.is_zst) {
+                continue;
+            }
             entries.push((
                 f.name.clone(),
                 load_linear_pooled(
@@ -172,10 +193,10 @@ pub(super) fn load_object_enum(
         }
         jsast::num(idx as f64)
     };
-    let mut expr = variants.first().map(&mut build_variant).unwrap_or_else(jsast::undefined);
+    let mut expr = variants.first().map(|v| build_variant(0, v)).unwrap_or_else(jsast::undefined);
     for (idx, v) in variants.iter().enumerate().skip(1) {
         let cond = jsast::binary(BinOp::StrictEq, discr.clone(), discr_for(idx));
-        expr = jsast::cond(cond, build_variant(v), expr);
+        expr = jsast::cond(cond, build_variant(idx, v), expr);
     }
     jsast::call(jsast::arrow(vec!["$a".to_owned()], expr), vec![addr])
 }
@@ -209,6 +230,17 @@ pub(super) fn try_store_simple_fieldless_enum(
             .all(|v| v.fields.iter().all(|f| types.get(f.ty).is_some_and(|fi| fi.is_zst)))
     {
         return None;
+    }
+    if crate::value::use_int_tags() {
+        let tag_val = if *fieldless {
+            value.clone()
+        } else {
+            jsast::member(value.clone(), crate::value::tag_key())
+        };
+        return Some(vec![jsast::assign_stmt(
+            jsast::index(rt_member("U8"), addr.clone()),
+            tag_val,
+        )]);
     }
     if *fieldless
         && let Expr::Str(lit) = value
@@ -388,15 +420,24 @@ pub(in crate::lower) fn zst_tag_enum_view_call(
         return None;
     }
     let helper = if *fieldless { "lin_tag_slot" } else { "lin_zst_enum" };
+    let int_tags = crate::value::use_int_tags();
     match byte_layout {
         EnumByteLayout::Single { variant } => {
-            let single_name = variants.get(*variant as usize).map_or("", |v| v.name.as_str());
-            let single = variant_names_expr(&[single_name], pool);
+            let single = if int_tags {
+                jsast::array(vec![jsast::num(f64::from(*variant))])
+            } else {
+                let single_name = variants.get(*variant as usize).map_or("", |v| v.name.as_str());
+                variant_names_expr(&[single_name], pool)
+            };
             Some(jsast::rt_call(helper, vec![addr, single]))
         }
         EnumByteLayout::Direct { tag_offset, tag_size, tag_signed, discriminants } => {
-            let name_refs: Vec<&str> = variants.iter().map(|v| v.name.as_str()).collect();
-            let names = variant_names_expr(&name_refs, pool);
+            let names = if int_tags {
+                jsast::null()
+            } else {
+                let name_refs: Vec<&str> = variants.iter().map(|v| v.name.as_str()).collect();
+                variant_names_expr(&name_refs, pool)
+            };
             let tag_kind = match (*tag_size, *tag_signed) {
                 (1, false) => "u8",
                 (1, true) => "i8",

@@ -347,10 +347,15 @@ fn ir_zero_value(types: &TypeTable, ty: TypeId, depth: u8) -> Option<Expr> {
             if !v.fields.is_empty() {
                 return None;
             }
-            if *fieldless {
-                Some(jsast::string(v.name.clone()))
+            let tag = if crate::value::use_int_tags() {
+                jsast::num(f64::from(*niche_start))
             } else {
-                Some(jsast::object(vec![("TAG".to_owned(), jsast::string(v.name.clone()))]))
+                jsast::string(v.name.clone())
+            };
+            if *fieldless {
+                Some(tag)
+            } else {
+                Some(jsast::object(vec![(crate::value::tag_key().to_owned(), tag)]))
             }
         }
         TypeKind::Struct { fields, transparent_field: Some(idx), .. }

@@ -635,6 +635,53 @@ test("lin_tag_slot, lin_zst_enum, box_new, and rc_from_raw preserve linear/Objec
   rt.lin_dealloc(mem, 8, 4);
 });
 
+test("integer-tag ($) linear enum views, clone_val, and compact trap helper u()", () => {
+  const rt = loadRuntime();
+  assert.throws(() => rt.u(), /unreachable/);
+
+  // Deep clone pure-value trees without aliasing nested structs/arrays.
+  const orig = { a: 1, nested: { b: [2, { c: 3 }] }, s: "hi", u: undefined };
+  const cloned = rt.clone_val(orig);
+  assert.equal(cloned.a, 1);
+  assert.equal(cloned.nested.b[0], 2);
+  assert.equal(cloned.nested.b[1].c, 3);
+  assert.equal(cloned.s, "hi");
+  assert.equal(cloned.u, undefined);
+  cloned.nested.b[1].c = 99;
+  assert.equal(orig.nested.b[1].c, 3);
+  assert.equal(rt.clone_val(undefined), undefined);
+  assert.equal(rt.clone_val(42), 42);
+
+  const mem = rt.lin_alloc(8, 4);
+  rt.U8[mem] = 1;
+  rt.U8[mem + 1] = 0;
+  const tagSlot = rt.lin_tag_slot(mem, null);
+  assert.equal(tagSlot.buf[tagSlot.off], 1);
+  tagSlot.buf[tagSlot.off] = 2;
+  assert.equal(rt.U8[mem], 2);
+
+  const zstView = rt.lin_zst_enum(mem + 1, null);
+  assert.equal(zstView.$, 0);
+  rt.overwrite(zstView, { $: 1 });
+  assert.equal(rt.U8[mem + 1], 1);
+  assert.equal(zstView.$, 1);
+  assert.deepEqual([...Object.keys(rt.shallow_copy(zstView))], ["$"]);
+
+  rt.U8[mem + 2] = 2;
+  const resView = rt.lin_niche_enum(mem + 2, null, 1, 0, 0, 2, "_0", "tag", null);
+  assert.equal(resView.$, 0);
+  assert.equal(resView._0, undefined);
+  rt.overwrite(resView, { $: 1, _0: 1 });
+  assert.equal(rt.U8[mem + 2], 1);
+  assert.equal(resView.$, 1);
+  assert.equal(resView._0, 1);
+  const loaded = rt.lin_load_niche(mem + 2, null, 1, 0, 0, 2, "_0", "tag", null);
+  assert.equal(loaded.$, 1);
+  assert.equal(loaded._0, 1);
+
+  rt.lin_dealloc(mem, 8, 4);
+});
+
 test("hmap runtime helpers handle Tier 1 direct ops, Tier 2 collisions, tokens, and TypeId", () => {
   const rt = loadRuntime();
   const m = rt.hmap_new();

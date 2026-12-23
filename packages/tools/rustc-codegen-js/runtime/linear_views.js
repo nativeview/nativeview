@@ -180,13 +180,23 @@
     else rt.U8[p] = v;
   };
 
+  const isIntTagMode = (names) => names === null || (Array.isArray(names) && typeof names[0] === "number");
+
   const decodeTag = (raw, names, discrs) => {
+    if (names === null) {
+      if (!discrs) return raw;
+      const idx = discrs.indexOf(raw);
+      return idx >= 0 ? idx : 0;
+    }
     if (!discrs) return names[raw] !== undefined ? names[raw] : names[0];
     const idx = discrs.indexOf(raw);
     return idx >= 0 ? names[idx] : names[0];
   };
 
   const encodeTag = (name, names, discrs) => {
+    if (names === null) {
+      return discrs ? (discrs[name] !== undefined ? discrs[name] : discrs[0]) : name;
+    }
     const idx = names.indexOf(name);
     if (idx < 0) return discrs ? discrs[0] : 0;
     return discrs ? discrs[idx] : idx;
@@ -212,10 +222,15 @@
     globalThis.__rt.lin_init();
     const base = addr >>> 0;
     const p = (base + (tagOff | 0)) >>> 0;
-    const obj = {
-      get TAG() { return decodeTag(readTagVal(p, tagKind), names, discrs); },
-      set TAG(v) { writeTagVal(p, tagKind, encodeTag(v, names, discrs)); },
-    };
+    const obj = isIntTagMode(names)
+      ? {
+          get $() { return decodeTag(readTagVal(p, tagKind), names, discrs); },
+          set $(v) { writeTagVal(p, tagKind, encodeTag(v, names, discrs)); },
+        }
+      : {
+          get TAG() { return decodeTag(readTagVal(p, tagKind), names, discrs); },
+          set TAG(v) { writeTagVal(p, tagKind, encodeTag(v, names, discrs)); },
+        };
     Object.defineProperty(obj, "_enumLinAddr", { value: base, enumerable: false });
     return obj;
   };
@@ -235,17 +250,24 @@
 
   const linLoadNiche = (addr, names, untagged, nStart, nEnd, nVal, field, pKind, pNames, pDiscrs) => {
     const raw = globalThis.__rt.U8[addr >>> 0];
+    const intTag = names === null;
     if (nStart >= 0) {
       const rel = (raw - nVal) & 0xff;
-      if (rel <= ((nEnd - nStart) >>> 0)) return { TAG: names[nStart + rel] };
+      if (rel <= ((nEnd - nStart) >>> 0)) {
+        const tag = nStart + rel;
+        return intTag ? { $: tag } : { TAG: names[tag] };
+      }
     }
-    return { TAG: names[untagged], [field]: decodeNichePayload(raw, pKind, pNames, pDiscrs) };
+    const payload = decodeNichePayload(raw, pKind, pNames, pDiscrs);
+    return intTag
+      ? { $: untagged, [field]: payload }
+      : { TAG: names[untagged], [field]: payload };
   };
 
   const linStoreNiche = (addr, val, names, untagged, nStart, nEnd, nVal, field, pKind, pNames, pDiscrs) => {
     if (val === null || typeof val !== "object") return;
     const p = addr >>> 0;
-    const idx = names.indexOf(val.TAG);
+    const idx = names === null ? val.$ : names.indexOf(val.TAG);
     if (idx === untagged) {
       globalThis.__rt.U8[p] = encodeNichePayload(val[field], pKind, pNames, pDiscrs);
     } else if (nStart >= 0 && idx >= nStart && idx <= nEnd) {
@@ -259,32 +281,45 @@
     const p = addr >>> 0;
     const hasNiche = nStart >= 0;
     const nCount = hasNiche ? ((nEnd - nStart) >>> 0) : -1;
-    const obj = {
-      get TAG() {
-        if (!hasNiche) return names[untagged];
-        const raw = globalThis.__rt.U8[p];
-        const rel = (raw - nVal) & 0xff;
-        return rel <= nCount ? names[nStart + rel] : names[untagged];
-      },
-      set TAG(v) {
-        if (!hasNiche) return;
-        const idx = names.indexOf(v);
-        if (idx >= nStart && idx <= nEnd) {
-          globalThis.__rt.U8[p] = (nVal + (idx - nStart)) & 0xff;
-        }
-      },
-      get [field]() {
-        const raw = globalThis.__rt.U8[p];
-        return hasNiche && ((raw - nVal) & 0xff) <= nCount
-          ? undefined
-          : decodeNichePayload(raw, pKind, pNames, pDiscrs);
-      },
-      set [field](v) {
-        if (v !== undefined) {
-          globalThis.__rt.U8[p] = encodeNichePayload(v, pKind, pNames, pDiscrs);
-        }
-      },
+    const intTag = names === null;
+    const readTag = () => {
+      if (!hasNiche) return intTag ? untagged : names[untagged];
+      const raw = globalThis.__rt.U8[p];
+      const rel = (raw - nVal) & 0xff;
+      const idx = rel <= nCount ? nStart + rel : untagged;
+      return intTag ? idx : names[idx];
     };
+    const writeTag = (v) => {
+      if (!hasNiche) return;
+      const idx = intTag ? v : names.indexOf(v);
+      if (idx >= nStart && idx <= nEnd) {
+        globalThis.__rt.U8[p] = (nVal + (idx - nStart)) & 0xff;
+      }
+    };
+    const readField = () => {
+      const raw = globalThis.__rt.U8[p];
+      return hasNiche && ((raw - nVal) & 0xff) <= nCount
+        ? undefined
+        : decodeNichePayload(raw, pKind, pNames, pDiscrs);
+    };
+    const writeField = (v) => {
+      if (v !== undefined) {
+        globalThis.__rt.U8[p] = encodeNichePayload(v, pKind, pNames, pDiscrs);
+      }
+    };
+    const obj = intTag
+      ? {
+          get $() { return readTag(); },
+          set $(v) { writeTag(v); },
+          get [field]() { return readField(); },
+          set [field](v) { writeField(v); },
+        }
+      : {
+          get TAG() { return readTag(); },
+          set TAG(v) { writeTag(v); },
+          get [field]() { return readField(); },
+          set [field](v) { writeField(v); },
+        };
     Object.defineProperty(obj, "_enumLinAddr", { value: p, enumerable: false });
     Object.defineProperty(obj, "_enumWrite", {
       value: (val) => linStoreNiche(p, val, names, untagged, nStart, nEnd, nVal, field, pKind, pNames, pDiscrs),
